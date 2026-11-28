@@ -149,15 +149,25 @@ async def test_request_cancellation_propagates(probe_client, db_session, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_unexpected_programming_error_is_not_readiness_false(probe_client, monkeypatch):
+async def test_unexpected_programming_error_is_not_readiness_false(probe_client, monkeypatch, caplog):
     client, _ = probe_client
 
     def broken_factory():
         raise ValueError("programming defect")
 
     monkeypatch.setattr(db, "SessionLocal", broken_factory)
+    response = await client.get("/readyz")
+    assert response.status_code == 500
+    assert response.json()["code"] == "INTERNAL_ERROR"
+    assert response.json()["request_id"] == response.headers["x-request-id"]
+    assert "programming defect" not in response.text
+    assert "http_unexpected_error" in caplog.text and "exception_type=ValueError" in caplog.text
+    assert response.headers["x-request-id"] in caplog.text
+    assert "programming defect" not in caplog.text
+    from app.readiness import readiness_response
+
     with pytest.raises(ValueError, match="programming defect"):
-        await client.get("/readyz")
+        await readiness_response("direct-fixture")
 
 
 @pytest.mark.asyncio

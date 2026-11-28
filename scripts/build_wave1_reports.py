@@ -489,6 +489,14 @@ def render(record: dict) -> str:
     body += table(["检查", "实际观察", "证据"], record["verification"]["checks"])
     for command in record["verification"]["commands"]:
         body += f'<pre>{e(command)}</pre>'
+    integration = record.get("integration_review")
+    if integration:
+        body += '</section><section id="integration-review"><h2>整波回归为什么还要修正验收</h2>'
+        body += paragraphs(integration["explanation"])
+        body += table(["检查对象", "旧假设为何失败", "本次如何验证"], integration["rows"])
+        for item in integration["files"]:
+            path = item["path"]
+            body += f'<p><a href="{REPO_URL}/blob/{e(integration["source_ref"])}/{e(path)}"><code>{e(path)}</code></a></p><p>{e(item["why"])}</p>'
     body += '</section><section><h2>仍要知道的边界</h2><div class="boundary">' + paragraphs(record["limits"]) + '</div></section>'
     body += '<section><h2>面试时可以怎样解释</h2>' + paragraphs(record["interview"]) + '</section><section><h2>检验自己是否理解</h2>'
     for item in record["questions"]:

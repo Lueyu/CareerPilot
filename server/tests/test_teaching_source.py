@@ -148,7 +148,7 @@ async def test_help_retries_legacy_rule_cache_after_failed_generation(db_session
 
 @pytest.mark.asyncio
 async def test_learning_task_language_switch_preserves_lesson_and_reuses_help_by_language(
-    db_session, test_workspace, monkeypatch,
+    db_session, test_workspace, monkeypatch, enrolled_default_owner, synthetic_generation_quota,
 ):
     task, _ = await source_task(db_session, test_workspace)
     task.status = "IN_PROGRESS"
@@ -172,8 +172,12 @@ async def test_learning_task_language_switch_preserves_lesson_and_reuses_help_by
     monkeypatch.setattr(learning, "_llm", SimpleNamespace(active=False))
     path = f"/api/v1/learning/tasks/{task.id}"
     zh, en = {"Accept-Language": "zh-CN"}, {"Accept-Language": "en-US"}
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        lesson = (await client.get(f"{path}/content", headers=en)).json()["content"]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                 headers={"Authorization": "Bearer " + enrolled_default_owner,
+                                          "X-Workspace": test_workspace.slug}) as client:
+        content_response = await client.get(f"{path}/content", headers=en)
+        assert content_response.status_code == 200, content_response.text
+        lesson = content_response.json()["content"]
         assert lesson["source"] == "rule"
         assert "pipeline" in lesson["analogy"]
         assert lesson["example"] == "Original answer: 我的原始回答\nWhat to add: 幂等"
@@ -188,7 +192,9 @@ async def test_learning_task_language_switch_preserves_lesson_and_reuses_help_by
         await db_session.commit()
 
         async def help_for(headers, mode="simpler"):
-            return await client.post(f"{path}/help", json={"mode": mode}, headers=headers)
+            response = await client.post(f"{path}/help", json={"mode": mode}, headers=headers)
+            assert response.status_code == (422 if mode == "invalid" else 200), response.text
+            return response
 
         invalid = await help_for(en, "invalid")
         assert invalid.status_code == 422

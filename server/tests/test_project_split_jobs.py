@@ -123,12 +123,23 @@ async def test_split_children_resume_independently_and_keep_parent_queue_positio
     first_saved = row_value(first_row)
     second = await jobs.claim_step(db_session, 'worker-lost', lease_seconds=5, now=at + timedelta(seconds=102))
     assert second.step_key == specs[1]['key']
+    assert await jobs.claim_step(db_session, 'no-paid-replay', now=at + timedelta(seconds=108)) is None
+    second_row = await db_session.get(AnalysisStep, second.step_id, populate_existing=True)
+    await db_session.refresh(run)
+    assert second_row.status == run.status == 'BLOCKED'
+    assert second_row.error_category == 'OUTCOME_UNKNOWN' and run.usage['model_calls'] == 4
+    second_history = deepcopy(second_row.attempts)
+    assert second_history[-1]['outcome'] == 'OUTCOME_UNKNOWN'
+    assert await jobs.claim_step(db_session, 'still-blocked', now=at + timedelta(seconds=109)) is None
+    await jobs.control_run(db_session, run.id, test_workspace.id, 'resume')
     recovered = await jobs.claim_step(db_session, 'worker-after-restart', now=at + timedelta(seconds=108))
     assert recovered.step_id == second.step_id and recovered.fencing_token > second.fencing_token
     assert not await jobs.complete_step(db_session, second, {'stale': True}, now=at + timedelta(seconds=109))
     assert await jobs.complete_step(db_session, recovered, {'explicit_queue_fixture': 'child-two'},
         now=at + timedelta(seconds=109))
     merge = await jobs.claim_step(db_session, 'worker-after-restart', now=at + timedelta(seconds=110))
+    await db_session.refresh(second_row)
+    assert second_row.attempts[:-1] == second_history
     assert merge.step_key == specs[-1]['key']
     await db_session.refresh(run)
     assert run.usage['model_calls'] == 5  # two original failures, child one, child two and its lease recovery

@@ -132,7 +132,8 @@ async def test_explicit_policy_reaches_stream_adapter_without_changing_wire_payl
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('explicit', [None, 300])
-async def test_worker_total_budget_reads_only_run_metadata(monkeypatch, explicit):
+async def test_worker_total_budget_reads_only_run_metadata(monkeypatch, explicit, normal_recovery_for_session_double):
+    normal_recovery_for_session_double(worker)
     step = SimpleNamespace(error_category=None, attempts=[])
     metadata = {'transport_mode': 'sse-v1'}
     if explicit is not None: metadata['stage_timeout_seconds'] = explicit

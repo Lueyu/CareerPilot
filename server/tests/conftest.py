@@ -68,10 +68,12 @@ async def db_session(monkeypatch):
     # Middleware admission owns independent transactions on this test's engine/loop.
     from app import db
     from app.api import rate_limits
+    from app.services import private_model_billing
 
     monkeypatch.setattr(rate_limits, "SessionLocal", factory)
     # Middleware/credential guards own independent transactions on this same loop.
     monkeypatch.setattr(db, "SessionLocal", factory)
+    monkeypatch.setattr(private_model_billing, "SessionLocal", factory)
     async with factory() as session:
         from app.models import LocalAuthFailure
         # Each test owns its failure allowance; HTTP/peer checks within it share durable state.
@@ -177,3 +179,16 @@ def synthetic_model_dns(monkeypatch):
         return ("93.184.216.34",)
 
     monkeypatch.setattr(model_outbound, "_resolve", resolve)
+
+
+@pytest.fixture
+def normal_recovery_for_session_double(monkeypatch):
+    """Opt-in NORMAL seam for focused doubles; real quarantine tests do not use it."""
+    from unittest.mock import AsyncMock
+
+    def allow(module):
+        guard = AsyncMock(return_value=None)
+        monkeypatch.setattr(module, "require_normal", guard)
+        return guard
+
+    return allow

@@ -43,8 +43,19 @@ async def main():
     await refused(project_scheduler.tick(SessionLocal))
     await refused(study_notes.process_next_note_job(SessionLocal))
     await refused(podcast_jobs.process_next())
+    workspace_id = int(sys.argv[1])
+    from app.models import AppSetting, Workspace
+
     async with SessionLocal() as session:
-        await refused(repository_credentials(session, 1))
+        assert await session.get(Workspace, workspace_id) is not None
+        encrypted = await session.get(AppSetting, f'github:{workspace_id}')
+        assert encrypted is not None and isinstance(encrypted.value, dict)
+        assert 'f6-synthetic-original-secret-9911' not in str(encrypted.value)
+        token = encrypted.value.get('token')
+        assert isinstance(token, dict) and token.get('$secret') == 'fernet-v1' and token.get('ciphertext')
+        await refused(repository_credentials(session, workspace_id))
+        missing_id = await session.scalar(text('SELECT COALESCE(MAX(id), 0) + 1 FROM workspaces'))
+        assert await repository_credentials(session, missing_id) == {'github_token': '', 'gitcode_token': ''}
         # Even an access-only state change cannot enable paid or credential state.
         await session.execute(text("UPDATE recovery_control SET access_state='NORMAL'"))
         await session.commit()

@@ -202,7 +202,7 @@ async def test_actual_encrypted_drill_and_controlled_standby(db_session, test_wo
     child_env = {**env, 'DATABASE_URL': url.set(database=target).render_as_string(hide_password=False), 'API_TOKEN': archived_token}
     worker = command([sys.executable, '-m', 'app.project_worker', '--once'], child_env)
     assert 'RECOVERY_QUARANTINED' in worker.stderr
-    child = command([sys.executable, ROOT / 'server/tests/recovery_probe.py'], child_env)
+    child = command([sys.executable, ROOT / 'server/tests/recovery_probe.py', str(test_workspace.id)], child_env)
     assert 'all boundaries refused' in child.stdout
     check = await asyncpg.connect(url.set(database=target).render_as_string(hide_password=False).replace('+asyncpg', ''))
     assert dict(await check.fetchrow('SELECT * FROM study_note_jobs WHERE id=$1', note_job.id)) == frozen_job

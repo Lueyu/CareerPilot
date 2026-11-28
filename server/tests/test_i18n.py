@@ -26,12 +26,14 @@ def test_language_negotiation(header, expected):
 
 def test_backend_catalogs_have_the_same_keys():
     root = Path(__file__).resolve().parents[1] / "app" / "locales"
-    read = lambda name: json.loads((root / name).read_text(encoding="utf-8"))
+    def read(name):
+        return json.loads((root / name).read_text(encoding="utf-8"))
+
     assert read("en.json").keys() == read("zh-CN.json").keys()
 
 
 @pytest.mark.asyncio
-async def test_concurrent_registered_auth_errors_use_request_language(monkeypatch):
+async def test_concurrent_registered_auth_errors_use_request_language(monkeypatch, db_session):
     monkeypatch.setenv("SEED_PUBLIC_ORIGIN", "https://seed.test")
     monkeypatch.setenv("SEED_SESSION_SECRET", secrets.token_urlsafe(48))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=public_app), base_url="https://seed.test") as client:
@@ -41,9 +43,13 @@ async def test_concurrent_registered_auth_errors_use_request_language(monkeypatc
         en, zh = await asyncio.gather(rejected("en-US"), rejected("zh-CN"))
     assert en.status_code == zh.status_code == 403
     for response, locale in ((en, "en"), (zh, "zh-CN")):
-        assert response.json() == {"detail": message("auth.origin", locale)}
+        body = response.json()
+        assert body["detail"] == body["message"] == message("auth.origin", locale)
+        assert body["code"] == "FORBIDDEN"
+        assert body["request_id"] == response.headers["x-request-id"]
         assert response.headers["content-language"] == locale
         assert "accept-language" in response.headers["vary"].lower()
+    assert en.json()["request_id"] != zh.json()["request_id"]
     assert request_language() == "zh-CN"
 
 
