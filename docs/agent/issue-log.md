@@ -128,3 +128,10 @@
 - PR：https://github.com/Lueyu/CareerPilot/pull/70
 - 验证 SHA：702f9ec534d2cbd4fdd68e1de4ff434568960308
 - 证据：.agent-runs/20261128-wave1/f8/final-runtime-summary.json
+
+## G3 · 2026-11-29 · DONE
+- 结论：五类证据周期巡检与持久通知；UNKNOWN不判恢复，SMTP不确定不自动重发；Windows回执并发修正，256项门禁和真实镜像5告警5恢复通过
+- PR：https://github.com/Lueyu/CareerPilot/pull/71
+- 验证 SHA：1bf82a0b9b67ee97fbff9dd989e0ddd88af21c85
+- 证据：.agent-runs/20261128-wave1/g3/combined-final-source.command.json;.agent-runs/20261128-wave1/g3/runtime-probe/executions/finalwave1g3-r1
+- 遗留/后续：全量测试契约修复与最终集成回执另行完成；未启用个人实例SMTP或巡检日程

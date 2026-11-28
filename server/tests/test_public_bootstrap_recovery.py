@@ -51,6 +51,10 @@ async def test_fresh_bootstrap_requires_explicit_provision_and_retains_generatio
     assert await tables(engine) == []
     await public_main.initialize_public_database()
     assert "recovery_control" in await tables(engine)
+    assert {'alert_conditions', 'alert_deliveries', 'alert_channels'} <= set(await tables(engine))
+    async with engine.connect() as db:
+        columns = await db.run_sync(lambda sync: inspect(sync).get_columns('project_worker_heartbeats'))
+    assert {'role', 'deployment'} <= {column['name'] for column in columns}
     async with sessions.begin() as session:
         assert await session.scalar(text("SELECT count(*) FROM recovery_control")) == 0
         with pytest.raises(RecoveryBlocked):

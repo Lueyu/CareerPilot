@@ -146,7 +146,9 @@ async def test_actual_encrypted_drill_and_controlled_standby(db_session, test_wo
     common = ['-HostName', url.host, '-Port', str(url.port or 5432), '-Username', url.username, '-PgBin', PGBIN]
     storage = tmp_path / 'backups'
     start = time.monotonic()
-    result = powershell('backup.ps1', '-Database', url.database, '-OutDir', storage, *common, env=env)
+    success_path = tmp_path / 'latest-success.json'
+    result = powershell('backup.ps1', '-Database', url.database, '-OutDir', storage,
+                        '-SuccessReceiptFile', success_path, *common, env=env)
     await revoke(db_session, archived_credential.id)
     await db_session.commit()
     bundle = Path(result.stdout.strip().splitlines()[-1])
@@ -155,6 +157,26 @@ async def test_actual_encrypted_drill_and_controlled_standby(db_session, test_wo
     assert manifest['tools']['age'] == 'v1.3.2'
     assert manifest['files']['database.dump.age']['sha256'].lower() == hashlib.sha256((bundle / 'database.dump.age').read_bytes()).hexdigest()
     assert secret.encode() not in (bundle / 'database.dump.age').read_bytes()
+    success = json.loads(success_path.read_text(encoding='utf-8-sig'))
+    assert success == json.loads((bundle / 'success-receipt.json').read_text(encoding='utf-8-sig'))
+    stable_path = storage / 'latest-success-receipt.json'
+    assert success == json.loads(stable_path.read_text(encoding='utf-8-sig'))
+    assert success['manifest_sha256'].lower() == hashlib.sha256((bundle / 'manifest.json').read_bytes()).hexdigest()
+    from app.services.alert_config import AlertConfig
+    from app.services.alert_observers import backup_receipt
+    alert_config = AlertConfig(backup_receipt=str(stable_path), backup_database=url.database,
+                               backup_owner_id=manifest['owner_id'])
+    assert backup_receipt(alert_config, datetime.now(timezone.utc)).state == 'OK'
+    second = powershell('backup.ps1', '-Database', url.database, '-OutDir', storage, *common, env=env)
+    second_bundle = Path(second.stdout.strip().splitlines()[-1])
+    latest = json.loads(stable_path.read_text(encoding='utf-8-sig'))
+    assert latest['backup_id'] != success['backup_id'] and latest['owner_id'] == success['owner_id']
+    assert latest == json.loads((second_bundle / 'success-receipt.json').read_text(encoding='utf-8-sig'))
+    assert json.loads((bundle / 'success-receipt.json').read_text(encoding='utf-8-sig')) == success
+    assert backup_receipt(alert_config, datetime.now(timezone.utc)).state == 'OK'
+    powershell('backup.ps1', '-Database', url.database, '-OutDir', storage, '-RecipientsFile',
+               tmp_path / 'missing-recipients.txt', *common, env=env, ok=False)
+    assert json.loads(stable_path.read_text(encoding='utf-8-sig')) == latest
     assert not list(storage.rglob('*.dump')) and not list(storage.glob('.partial-*'))
     target = 'f6_drill_' + uuid4().hex[:12] + '_test'
     receipt = RUN / ('drill-' + target + '.json')

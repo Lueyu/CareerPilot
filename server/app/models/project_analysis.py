@@ -75,6 +75,8 @@ class AnalysisStep(Base):
 class WorkerHeartbeat(Base):
     __tablename__ = 'project_worker_heartbeats'
     worker_id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    role: Mapped[str] = mapped_column(String(48), default='legacy', server_default='legacy')
+    deployment: Mapped[str] = mapped_column(String(48), default='legacy', server_default='legacy')
     pid: Mapped[int] = mapped_column(Integer)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

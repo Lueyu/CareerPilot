@@ -297,7 +297,7 @@
 - **为什么是问题**：工业级标准是 metrics/traces/logs 三支柱可被外部系统抓取与关联；队列积压不可见意味着"用户等 10 分钟"无人知晓。
 - **目标方案**：prometheus_client 暴露 /metrics（HTTP 延迟直方图、队列深度 gauge、LLM 调用计数器按 model/kind/error 分维度）；或 OTel SDK 导出；保留 DB 明细做审计回放。
 
-### G3. 零告警：成本暴涨/worker 死亡/备份失败全靠人发现 `P1` `OPEN`
+### G3. 零告警：成本暴涨/worker 死亡/备份失败全靠人发现 `P1` `DONE`
 - **现状**：无任何告警通道（邮件/webhook/IM）。LLM 网关挂掉、成本环比翻倍、worker 心跳丢失、备份失败——都要等人主动打开看板。
 - **代码**：全仓 grep alert 零命中（业务代码）；`api/v1/ops.py` 只展示不告警；WorkerHeartbeat 存在（`project_worker.py:184-189`）但无人消费其超时。
 - **为什么是问题**：按 token 花钱的系统，"错误率没动但成本翻倍"这类事故完全无人值守；工业级 SLO 必须配告警。但在单人求职阶段应排在 Agent 核心能力与评测之后。

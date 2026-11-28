@@ -42,6 +42,23 @@ async def test_ops_summary_requires_owner(db_session, test_workspace, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_ops_alerts_owner_only_safe_unknown_and_no_file_input(db_session, test_workspace, monkeypatch):
+    _, cfg, _ = await _setup(db_session, monkeypatch)
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture/api/v1') as client:
+            assert (await client.get('/ops/alerts')).status_code == 401
+            response = await client.get('/ops/alerts?scope=unconfigured', headers={'X-Api-Token': cfg.api_token})
+            assert response.status_code == 200
+            data = response.json()
+            assert data['health'] == 'UNKNOWN' and data['notification_readiness'] == 'UNKNOWN'
+            assert len(data['monitors']) == 5 and all(item['observation'] == 'UNKNOWN' for item in data['monitors'])
+            invalid = await client.get('/ops/alerts?scope=../private/file', headers={'X-Api-Token': cfg.api_token})
+            assert invalid.status_code == 422
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
 async def test_ops_summary_aggregates_agent_metrics(db_session, test_workspace, monkeypatch):
     db, cfg, _ = await _setup(db_session, monkeypatch)
     try:
