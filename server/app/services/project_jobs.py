@@ -191,6 +191,12 @@ async def claim_step(session, owner, lease_seconds=45, now=None):
             step.retry_count+=1
             step.attempts=[*(step.attempts or []),{'attempt':step.attempt_count,'outcome':'OUTCOME_UNKNOWN',
                 'at':now.isoformat(),'reason':'lease_expired; external billing cannot be guaranteed exactly once'}]
+            if step.uses_model:
+                step.status='BLOCKED';step.error_category='OUTCOME_UNKNOWN'
+                step.error='后台租约已过期，模型调用结果与费用未知；请检查后显式恢复。'
+                step.lease_owner=None;step.lease_expires_at=None;step.fencing_token+=1
+                run.status='BLOCKED';run.error=step.error;run.updated_at=now
+                continue
             if step.retry_count>=3:
                 step.status='BLOCKED';step.error_category='WORKER_LOST'
                 step.error='本阶段连续丢失 Worker 租约；已停止自动接管，请检查 Worker 后恢复。'
@@ -226,6 +232,7 @@ async def _owned(session, claim, now):
         ProjectAnalysis.workspace_id==claim.workspace_id).with_for_update().execution_options(populate_existing=True))
     step=await session.scalar(select(AnalysisStep).where(AnalysisStep.id==claim.step_id).with_for_update()
         .execution_options(populate_existing=True))
+    now=now or utcnow()
     if not run or not step or run.status not in ACTIVE or step.status!='RUNNING' or \
         step.lease_owner!=claim.owner or step.fencing_token!=claim.fencing_token or \
         not step.lease_expires_at or step.lease_expires_at<=now:
@@ -233,17 +240,18 @@ async def _owned(session, claim, now):
     return step,run
 
 async def heartbeat(session,claim,lease_seconds=45,now=None):
-    now=now or utcnow();step,run=await _owned(session,claim,now)
+    step,run=await _owned(session,claim,now)
     if not step:
         await session.commit();return False
-    step.lease_expires_at=now+timedelta(seconds=lease_seconds)
+    step.lease_expires_at=(now or utcnow())+timedelta(seconds=lease_seconds)
     # Heartbeat is liveness, not meaningful progress; don't update progress time.
     await session.commit();return True
 
 async def complete_step(session,claim,artifact,usage=None,request_meta=None,now=None):
-    now=now or utcnow();step,run=await _owned(session,claim,now)
+    step,run=await _owned(session,claim,now)
     if not step:
         await session.commit();return False
+    now=now or utcnow()
     step.status='SUCCEEDED';step.output_json=artifact;step.usage=usage or {'known':False}
     step.request_meta=request_meta or {};step.error=None;step.error_category=None
     step.attempts=[*(step.attempts or []),{'attempt':step.attempt_count,'outcome':'SUCCEEDED',
@@ -290,9 +298,10 @@ def _retry_allowed(step, category):
 
 
 async def fail_step(session,claim,category,message,retry_after=None,request_id=None,now=None,usage=None,request_meta=None):
-    now=now or utcnow();step,run=await _owned(session,claim,now)
+    step,run=await _owned(session,claim,now)
     if not step:
         await session.commit();return False
+    now=now or utcnow()
     # Messages originate in controlled adapters; never persist HTTP bodies/keys.
     step.error_category=category;step.error=str(message)[:600];step.retry_count+=1
     step.usage=usage or {'known':False};step.request_meta=request_meta or {}

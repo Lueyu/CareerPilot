@@ -122,3 +122,9 @@
 - PR：https://github.com/Lueyu/CareerPilot/pull/69
 - 验证 SHA：d2e8286a4e9873f4f003363b21de8a1c76c3c09c
 - 证据：docs/known-issues/reports/wave1/F7.html
+
+## F8 · 2026-11-29 · DONE
+- 结论：64项组合测试及18个Python文件Ruff通过。确认租约覆盖生成与围栏发布，评分原件精确ACK后清理，损坏回执保留并继续查找；未知调用须显式恢复。最终个人镜像实测断库恢复、长笔记、主服务诊断与1440/390浏览器，未调用真实模型。历史失败及解析errno未知边界保留；PR70独立终审后合入dev。
+- PR：https://github.com/Lueyu/CareerPilot/pull/70
+- 验证 SHA：702f9ec534d2cbd4fdd68e1de4ff434568960308
+- 证据：.agent-runs/20261128-wave1/f8/final-runtime-summary.json

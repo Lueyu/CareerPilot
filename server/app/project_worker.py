@@ -192,6 +192,8 @@ async def worker_heartbeat(factory,worker_id,step_id=None):
         await session.commit()
 
 async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,heartbeat_seconds=10):
+    from app.services.failure_signals import FailureCode, record_failure
+    from app.services.lease_execution import ConfirmedLease, LostLease, run_with_lease, transient_io
     async with factory() as session:
         await require_normal(session)
         if not await jobs.heartbeat(session,claim,lease_seconds):return
@@ -218,27 +220,42 @@ async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,he
             language=saved_language(run_meta['generation_language']) if 'generation_language' in run_meta else None)
         # Recheck immediately before dispatch; a queued cancellation must not
         # launch a new external request merely because a lease was once valid.
+        lease = ConfirmedLease.before_rpc(lease_seconds)
         if not await jobs.heartbeat(session,claim,lease_seconds):return
-    task=asyncio.create_task(analysis.execute_stage(claim.stage,{'context':context,'payload':claim.payload,'artifacts':artifacts,
-        'repair_diagnostic':repair},runtime))
-    async def keep_alive():
+    async def renew():
+        async with factory() as session:
+            return await jobs.heartbeat(session,claim,lease_seconds)
+    async def report_presence():
         while True:
             await asyncio.sleep(heartbeat_seconds)
-            async with factory() as session:
-                valid=await jobs.heartbeat(session,claim,lease_seconds)
-            await worker_heartbeat(factory,worker_id,claim.step_id)
-            if not valid:
-                task.cancel();return
-    keeper=asyncio.create_task(keep_alive())
+            try:
+                async with asyncio.timeout(heartbeat_seconds):
+                    await worker_heartbeat(factory,worker_id,claim.step_id)
+            except Exception as error:
+                record_failure(FailureCode.WORKER_BEAT)
+                if not transient_io(error):return
+    health_task=asyncio.create_task(report_presence())
     started=time.monotonic()
-    try:
-        result=await task
+    async def execute_and_publish():
+        result=await analysis.execute_stage(claim.stage,
+            {'context':context,'payload':claim.payload,'artifacts':artifacts,'repair_diagnostic':repair},runtime)
+        if lease.remaining()<=0:raise LostLease
+        lease.publishing=True
         async with factory() as session:
-            await jobs.complete_step(session,claim,result['artifact'],result.get('usage'),
+            lease.applied=await jobs.complete_step(session,claim,result['artifact'],result.get('usage'),
                 {**result.get('request_meta',{}),'elapsed_ms':int((time.monotonic()-started)*1000)})
-    except asyncio.CancelledError:
-        # Leave current lease for takeover on process shutdown; controls already fenced it.
+    try:
+        await run_with_lease(execute_and_publish(),renew,lease,heartbeat_seconds)
+    except LostLease:
         pass
+    except asyncio.CancelledError:
+        try:
+            async with asyncio.timeout(2):
+                async with factory() as session:
+                    await jobs.fail_step(session,claim,'OUTCOME_UNKNOWN',
+                        '后台任务已中断，调用结果与费用未知；请检查后显式恢复。')
+        except Exception:
+            record_failure(FailureCode.LEASE_EXPIRED)
     except Exception as exc:
         category=getattr(exc,'category','INTERNAL_ERROR')
         message=str(exc) if getattr(exc,'safe_for_user',False) else '本阶段失败，已保留完成步骤；请检查高级详情。'
@@ -248,8 +265,8 @@ async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,he
                     'elapsed_ms':int((time.monotonic()-started)*1000)})
         log.warning('run=%s step=%s category=%s',claim.run_id,claim.step_id,category)
     finally:
-        keeper.cancel()
-        with suppress(asyncio.CancelledError):await keeper
+        health_task.cancel()
+        await asyncio.gather(health_task,return_exceptions=True)
 
 async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=False,factory=SessionLocal,*,ready_file=None):
     from app.config import get_settings
@@ -301,12 +318,18 @@ async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=Fals
             except Exception:log.warning('scheduler check failed; persisted due time retained')
             await asyncio.sleep(30)
     scheduler=asyncio.create_task(scheduler_loop()) if not once else None
+    next_outbox_sweep=0.0
     try:
         while True:
             if not await allowed():
                 return
             await announce_worker()
             from app.services import assessment_jobs, assessment_worker
+            if time.monotonic()>=next_outbox_sweep:
+                async with factory() as session:
+                    database_identity=str(session.get_bind().url)
+                await assessment_worker.sweep_outbox(factory,database_identity)
+                next_outbox_sweep=time.monotonic()+60
             await assessment_worker.reconcile(factory)
             async with factory() as session:
                 grading=await assessment_jobs.claim_step(session,worker_id,scoring_lease)

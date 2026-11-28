@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,6 +80,28 @@ asyncio.run(project_worker.serve(poll_seconds=.05,lease_seconds=1.2,heartbeat_se
 class LearningProcesses(Fixture):
     """Owns only handles it spawned; inherited state reads actual scoring tables."""
 
+    def model_calls(self):
+        path=self.folder/'model-calls.jsonl'
+        return [json.loads(line) for line in path.read_text('utf-8').splitlines()] if path.exists() else []
+
+    async def until_model_call(self, step_id):
+        deadline=time.monotonic()+15
+        while time.monotonic()<deadline:
+            calls=self.model_calls()
+            if any(call['step_id']==step_id for call in calls):return calls
+            await asyncio.sleep(.05)
+        raise AssertionError('Interrupted fixture must actually enter its controlled provider')
+
+    async def read_only_snapshot(self):
+        url=make_url(self.env['DATABASE_URL'])
+        assert url.database.endswith('_test')
+        connection=await asyncpg.connect(database=url.database,
+            server_settings={'default_transaction_read_only':'on'},**options(url))
+        try:
+            async with connection.transaction(isolation='repeatable_read',readonly=True):
+                return await database_snapshot(connection)
+        finally:await connection.close()
+
     def start(self, kind, port=None):
         assert kind in ('worker','api')
         env=dict(self.env)
@@ -138,7 +161,13 @@ async def isolated_learning_processes(folder, seed):
                 await connection.execute(migration.read_text('utf-8'))
         finally:await connection.close()
         factory=async_sessionmaker(engine,expire_on_commit=False,autoflush=False)
+        token='learning-process-fixture-'+uuid4().hex
         async with factory() as session:
+            from credential_fixtures import enroll_token
+
+            from app.services.recovery_control import provision_known_installation
+            await provision_known_installation(session)
+            await enroll_token(session,token)
             ids=await seed(session)
             await session.commit()
         env={k:v for k,v in os.environ.items() if k.upper() in {
@@ -146,7 +175,7 @@ async def isolated_learning_processes(folder, seed):
             'PROGRAMFILES','PROGRAMFILES(X86)','SYSTEMDRIVE','TEMP','TMP','PATHEXT'}}
         env.update(DATABASE_URL=isolated.render_as_string(hide_password=False),
             CAREERPILOT_SECRETS_KEY=os.environ.get('CAREERPILOT_SECRETS_KEY', ''),
-            API_TOKEN='learning-process-fixture',DEFAULT_WORKSPACE_SLUG=ids['workspace_slug'],
+            API_TOKEN=token,DEFAULT_WORKSPACE_SLUG=ids['workspace_slug'],
             LLM_PROVIDER='',LLM_MODEL='',LLM_BASE_URL='',LLM_API_KEY='',GITHUB_TOKEN='',
             GITCODE_TOKEN='',PYTHONIOENCODING='utf-8')
         processes=LearningProcesses(folder,database,ids['exam_id'],ids['run_id'],ids['workspace_id'],factory,env)

@@ -6,7 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text
 
-from app.i18n import message as localized_message, request_language
+from app.i18n import message as localized_message
+from app.i18n import request_language
 from app.models import AnalysisStep, Exam, ExamAnswer, ScoringRun, ScoringStep, Workspace
 from app.services.assessment_rubric import JUDGE_VERSION
 from app.services.assessment_versions import digest, ensure_revision, question_snapshot
@@ -180,10 +181,10 @@ async def claim_step(session, owner, lease_seconds=45, at=None):
 
 
 async def owned(session, claim, at=None):
-    at=at or now()
     run,exam=await lock_run(session,claim.run_id)
     if not run:return None,None
     step=await session.scalar(select(ScoringStep).where(ScoringStep.id==claim.step_id).with_for_update().execution_options(populate_existing=True))
+    at=at or now()
     if not run or not step or run.status not in ACTIVE or step.status!='RUNNING' or \
         step.lease_owner!=claim.owner or step.fencing_token!=claim.fencing_token or \
         not step.lease_expires_at or step.lease_expires_at<=at or run.generation!=claim.generation:
@@ -222,11 +223,13 @@ def attempt_record(step,result,outcome):
         'raw_response_sha256':digest(raw) if isinstance(raw,str) else None}
 
 
-async def complete_step(session,claim,result):
+async def complete_step(session,claim,result,*,outbox_identity=None):
     step,run=await owned(session,claim)
     if not step:await session.commit();return False
     step.result_json=public_result(result);step.status='SUCCEEDED';step.error=None;step.error_category=None
-    step.attempts=[*step.attempts,attempt_record(step,result,'SUCCEEDED')]
+    record=attempt_record(step,result,'SUCCEEDED')
+    if outbox_identity is not None:record['outbox_identity']=outbox_identity
+    step.attempts=[*step.attempts,record]
     step.lease_owner=None;step.lease_expires_at=None;step.updated_at=now();run.updated_at=now()
     if run.mode in ('OFFICIAL', 'PRACTICE'):
         answer=await session.scalar(select(ExamAnswer).where(ExamAnswer.exam_question_id==step.exam_question_id))
@@ -274,6 +277,7 @@ async def resume(session,ws,exam):
     rows=(await session.scalars(select(ScoringStep).where(ScoringStep.run_id==run.id).with_for_update())).all()
     for step in rows:
         if step.status=='SUCCEEDED':continue
+        step.attempts=[*step.attempts,{'attempt':step.attempt_count,'outcome':'RETRY_AUTHORIZED','at':now().isoformat()}]
         step.status='QUEUED';step.next_retry_at=None;step.retry_count=0;step.repair_count=0
         step.fencing_token+=1;step.lease_owner=None;step.lease_expires_at=None
     run.status='QUEUED';run.error=None;run.error_category=None;run.updated_at=now()

@@ -21,6 +21,7 @@ from sqlalchemy.pool import NullPool
 from test_assessment_reliability import prepared
 
 from app.models import Base, CompetencySnapshot, Evidence, Exam, ScoringRun, ScoringStep, Workspace
+from app.services import assessment_jobs as jobs
 
 SERVER = Path(__file__).resolve().parents[1]
 HARNESS = r'''
@@ -125,14 +126,20 @@ async def assessment_process(tmp_path, monkeypatch):
         for migration in sorted((SERVER / 'migrations').glob('*.sql')):await connection.execute(migration.read_text('utf-8'))
     finally:await connection.close()
     factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+    token='assessment-process-fixture-'+uuid4().hex
     async with factory() as session:
+        from credential_fixtures import enroll_token
+
+        from app.services.recovery_control import provision_known_installation
+        await provision_known_installation(session)
+        await enroll_token(session,token)
         workspace = Workspace(slug='assessment-process-fixture', name='Explicit assessment process fixture')
         session.add(workspace);await session.flush()
         exam, run, _ = await prepared(session, workspace, monkeypatch, count=2)
     env = {key: value for key, value in os.environ.items() if key.upper() in {
         'PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
         'PROGRAMFILES', 'PROGRAMFILES(X86)', 'SYSTEMDRIVE', 'TEMP', 'TMP', 'PATHEXT'}}
-    env.update(DATABASE_URL=isolated.render_as_string(hide_password=False), API_TOKEN='assessment-process-fixture',
+    env.update(DATABASE_URL=isolated.render_as_string(hide_password=False), API_TOKEN=token,
         DEFAULT_WORKSPACE_SLUG=workspace.slug, LLM_PROVIDER='', LLM_MODEL='', LLM_BASE_URL='', LLM_API_KEY='',
         GITHUB_TOKEN='', GITCODE_TOKEN='', PYTHONIOENCODING='utf-8')
     fixture = Fixture(tmp_path, database, exam.id, run.id, workspace.id, factory, env)
@@ -146,19 +153,32 @@ async def assessment_process(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_real_worker_kill_preserves_success_and_recovers_only_interrupted_question(assessment_process):
+async def test_real_worker_kill_requires_explicit_retry_for_unknown_paid_question(assessment_process):
     f = assessment_process
     first = f.start('worker')
     interrupted = await f.until(lambda s: s['steps'][2]['status'] == 'RUNNING')
     assert interrupted['steps'][1]['status'] == 'SUCCEEDED'
     assert interrupted['evidence'] == interrupted['snapshots'] == 0
+    for _ in range(100):
+        if len((f.folder/'model-calls.jsonl').read_text().splitlines())==2:break
+        await asyncio.sleep(.05)
+    assert len((f.folder/'model-calls.jsonl').read_text().splitlines())==2
     f.stop(first)
     (f.folder / 'release-slow').touch()
     second = f.start('worker')
+    unknown = await f.until(lambda s: s['run_status'] == 'FAILED')
+    assert unknown['steps'][1]['attempts'] == 1
+    calls = [json.loads(line) for line in (f.folder/'model-calls.jsonl').read_text().splitlines()]
+    assert len(calls)==2  # One original invocation for each question, no automatic duplicate.
+    async with f.factory() as session:
+        ws=await session.get(Workspace,f.workspace_id)
+        exam=await session.get(Exam,f.exam_id)
+        await jobs.resume(session,ws,exam)
+        await session.commit()
     completed = await f.until(lambda s: s['run_status'] == 'COMPLETED')
     assert second.poll() is None and completed['exam_status'] == 'COMPLETED'
     assert completed['steps'][1]['result'] == interrupted['steps'][1]['result']
-    assert completed['steps'][1]['attempts'] == 1 and completed['steps'][2]['attempts'] == 2
+    assert completed['steps'][1]['attempts'] == 1 and completed['steps'][2]['attempts'] == 3
     assert any(a['outcome'] == 'OUTCOME_UNKNOWN' for a in completed['steps'][2]['history'])
     assert completed['evidence'] == 2 and completed['snapshots'] == 1
 
@@ -184,7 +204,7 @@ async def test_http_disconnect_and_real_api_restart_leave_grading_worker_alive(a
         sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
     api = f.start('api', port)
     await ready(api, port)
-    headers = {'X-API-Token': 'assessment-process-fixture', 'X-Workspace': 'assessment-process-fixture'}
+    headers = {'X-API-Token': f.env['API_TOKEN'], 'X-Workspace': 'assessment-process-fixture'}
     async with httpx.AsyncClient(trust_env=False) as client:
         response = await client.post(f'http://127.0.0.1:{port}/api/v1/exams/{f.exam_id}/submit', headers=headers)
         assert response.status_code == 202 and response.json()['task_id'] == f.run_id

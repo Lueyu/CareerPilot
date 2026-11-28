@@ -556,6 +556,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             timeout=remaining, total_timeout=remaining,
             first_content_timeout=first_content_timeout,
             billing_scope=BillingScope(turn["row"].workspace_id, f"study_message:{message_id}:attempt:{attempt}")))
+        timed_out = False
         try:
             async with asyncio.timeout(remaining):
                 while not operation.done():
@@ -575,8 +576,8 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                         outcome="denied" if exc.phase == "admission" else "unknown")
             raise
         except TimeoutError:
-            adapter.last_error = {"kind": "timeout"}
             result = None
+            timed_out = True
         finally:
             ended = time.monotonic()
             call["elapsed_ms"] = int((ended - started) * 1000)
@@ -584,6 +585,9 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             if not operation.done():
                 operation.cancel()
                 await asyncio.gather(operation, return_exceptions=True)
+        if timed_out:
+            # Adapter cancellation cleanup records cancellation; the outer deadline owns the reason.
+            adapter.last_error = {"kind": "timeout"}
         return result, fragments
 
     max_calls = 2 if mode == "auto" and (alternate or artifact) else 1

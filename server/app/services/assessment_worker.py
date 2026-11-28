@@ -4,7 +4,6 @@ import json
 import logging
 import os
 import time
-from contextlib import suppress
 from copy import deepcopy
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,6 +19,8 @@ from app.services import assessment_jobs as jobs
 from app.services.assessment_rubric import JUDGE_VERSION, AssessmentJudgeError, Judgement, validate_judgement
 from app.services.assessment_versions import digest
 from app.services.bank_practice import is_bank_practice_snapshot
+from app.services.failure_signals import FailureCode, record_failure
+from app.services.lease_execution import ConfirmedLease, LostLease, run_with_lease
 from app.services.llm import AgentAdapter
 from app.services.llm_judge import judge_frozen_answer
 from app.services.private_model_billing import BillingScope
@@ -27,6 +28,113 @@ from app.services.project_autopilot_config import model_fingerprint, runtime_con
 
 log=logging.getLogger('careerpilot.assessment_worker')
 OUTBOX_ROOT=Path(__file__).resolve().parents[3]/'personal'/'assessment-outbox'
+OUTBOX_TTL_SECONDS=7*24*3600
+OUTBOX_SWEEP_LIMIT=50
+_outbox_scan=None
+_outbox_scan_folder=None
+
+
+def outbox_identity(path):
+    if path.is_symlink() or path.stat().st_size > 2_000_000:
+        raise ValueError('invalid outbox record')
+    saved=json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(saved,dict) or not isinstance(saved.get('result'),dict):
+        raise ValueError('invalid outbox record')
+    if saved.get('schema')!=2:return None  # Legacy records may replay, but never sweep.
+    for key in ('run_id','step_id','generation','fencing_token'):
+        if type(saved.get(key)) is not int or saved[key]<1:raise ValueError('invalid outbox identity')
+    if not isinstance(saved.get('input_hash'),str):raise ValueError('invalid outbox identity')
+    identity={key:saved[key] for key in ('database_scope','run_id','step_id','generation','input_hash','fencing_token','sha256')}
+    if identity['sha256']!=digest(saved['result']) or identity['database_scope']!=path.parent.name:
+        raise ValueError('invalid outbox digest or scope')
+    if path.name!=_record_name(identity):raise ValueError('invalid outbox filename')
+    return identity
+
+
+def _record_name(identity):
+    return (f"{identity['run_id']}-{identity['step_id']}-{identity['input_hash']}"
+            f"-g{identity['generation']}-f{identity['fencing_token']}-{identity['sha256']}.json")
+
+
+async def acknowledged_outbox(factory,identity):
+    if identity is None:return False
+    async with factory() as session:
+        from app.services.recovery_control import require_normal
+        await require_normal(session)
+        row=(await session.execute(select(ScoringStep,ScoringRun).join(ScoringRun)
+            .where(ScoringStep.id==identity['step_id'],ScoringRun.id==identity['run_id']))).first()
+        if not row:return False
+        step,run=row
+        return (step.status=='SUCCEEDED' and step.input_hash==identity['input_hash']
+            and run.generation==identity['generation']
+            and any(attempt.get('outbox_identity')==identity and attempt.get('outcome')=='SUCCEEDED'
+                    for attempt in step.attempts))
+
+
+async def remove_acknowledged_outbox(factory,path,identity):
+    # Result paths are immutable and include producer fence and result digest.
+    # Writers use exclusive hard-link installation, never replacement of this path.
+    try:
+        if identity is None or outbox_identity(path)!=identity:return False
+        if not await acknowledged_outbox(factory,identity):return False
+        path.unlink()
+        return True
+    except (OSError,ValueError,TypeError,KeyError):
+        record_failure(FailureCode.OUTBOX_CLEANUP)
+        return False
+
+
+async def sweep_outbox(factory,database_identity,*,ttl_seconds=OUTBOX_TTL_SECONDS,limit=OUTBOX_SWEEP_LIMIT):
+    """Scan only this database folder; age never substitutes for application ACK."""
+    global _outbox_scan,_outbox_scan_folder
+    folder=OUTBOX_ROOT/digest(database_identity)[:24]
+    if folder.is_symlink() or not folder.is_dir():return 0
+    removed=0
+    try:
+        async with factory() as session:
+            from app.services.recovery_control import require_normal
+            await require_normal(session)
+        if _outbox_scan_folder!=folder or _outbox_scan is None:
+            if _outbox_scan is not None:_outbox_scan.close()
+            _outbox_scan=os.scandir(folder)
+            _outbox_scan_folder=folder
+        for _ in range(max(0,min(limit,OUTBOX_SWEEP_LIMIT))):
+            entry=next(_outbox_scan,None)
+            if entry is None:
+                _outbox_scan.close();_outbox_scan=None
+                break
+            if entry.is_symlink() or not entry.name.endswith('.json'):continue
+            path=Path(entry.path)
+            if time.time()-entry.stat().st_mtime<ttl_seconds:continue
+            try:identity=outbox_identity(path)
+            except (OSError,ValueError,TypeError,KeyError):
+                record_failure(FailureCode.OUTBOX_INVALID)
+                continue
+            removed+=bool(await remove_acknowledged_outbox(factory,path,identity))
+    except Exception:
+        record_failure(FailureCode.OUTBOX_CLEANUP)
+    return removed
+
+
+def recoverable_outbox(base,claim):
+    paths=[]
+    if base.exists():paths.append(base)
+    if base.parent.is_symlink():raise ValueError('invalid outbox scope')
+    if base.parent.exists():
+        with os.scandir(base.parent) as entries:
+            for entry in entries:
+                if entry.name.startswith(base.stem+f'-g{claim.generation}-') and entry.name.endswith('.json'):
+                    paths.append(Path(entry.path))
+                    if len(paths)>OUTBOX_SWEEP_LIMIT:raise ValueError('outbox recovery limit')
+    for path in sorted(paths):
+        try:
+            outbox_identity(path)
+            result=cached_result(path,claim)
+        except (OSError,ValueError,TypeError,KeyError,RecursionError,AssessmentJudgeError):
+            record_failure(FailureCode.OUTBOX_INVALID)
+            continue
+        if result is not None:return path,result
+    return None,None
 
 
 def outbox_path(database_identity,claim):
@@ -38,12 +146,21 @@ def outbox_path(database_identity,claim):
 
 def save_outbox(path,claim,result):
     path.parent.mkdir(parents=True,exist_ok=True)
-    payload={'run_id':claim.run_id,'step_id':claim.step_id,'input_hash':claim.input_hash,
-        'generation':claim.generation,'completed_at':jobs.now().isoformat(),'result':result}
-    temp=path.with_suffix(f'.{os.getpid()}.partial')
-    with temp.open('w',encoding='utf-8') as stream:
-        json.dump(payload,stream,ensure_ascii=False,allow_nan=False);stream.flush();os.fsync(stream.fileno())
-    os.replace(temp,path)
+    identity={'database_scope':path.parent.name,'run_id':claim.run_id,'step_id':claim.step_id,
+        'input_hash':claim.input_hash,'generation':claim.generation,'fencing_token':claim.fencing_token,
+        'sha256':digest(result)}
+    payload={**identity,'schema':2,'completed_at':jobs.now().isoformat(),'result':result}
+    target=path.parent/_record_name(identity)
+    temp=path.with_suffix(f'.{uuid4().hex}.partial')
+    try:
+        with temp.open('x',encoding='utf-8') as stream:
+            json.dump(payload,stream,ensure_ascii=False,allow_nan=False);stream.flush();os.fsync(stream.fileno())
+        try:os.link(temp,target)  # Atomic exclusive install; no worker can replace a result.
+        except FileExistsError:
+            if outbox_identity(target)!=identity:raise ValueError('outbox collision')
+    finally:
+        temp.unlink(missing_ok=True)
+    return target
 
 
 def rule_result(payload):
@@ -80,7 +197,8 @@ def rule_result(payload):
 def cached_result(path,claim):
     if not path.exists():return None
     saved=json.loads(path.read_text(encoding='utf-8'))
-    if any(saved.get(k)!=getattr(claim,k) for k in ('run_id','step_id','input_hash','generation')):return None
+    if any(saved.get(k)!=getattr(claim,k) for k in ('run_id','step_id','input_hash','generation')):
+        raise ValueError('outbox identity mismatch')
     result=saved['result'];payload=claim.payload
     if result.get('judge_version')=='rule-v2':
         return rule_result(payload)
@@ -154,38 +272,49 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
                 return
         step=await session.get(ScoringStep,claim.step_id)
         repair=step.error if step.repair_count else None
+        unknown=bool(step.attempts and step.attempts[-1].get('outcome')=='OUTCOME_UNKNOWN')
         path=outbox_path(str(session.get_bind().url),claim)
+        lease=ConfirmedLease.before_rpc(lease_seconds)
         if not await jobs.heartbeat(session,claim,lease_seconds):return
-    async def evaluate_or_recover():
-        recovered=cached_result(path,claim)
-        if recovered is not None:return recovered
-        result=await evaluate(claim,cfg,repair)
-        save_outbox(path,claim,result)
-        return result
-    task=asyncio.create_task(evaluate_or_recover())
-    async def keepalive():
-        while True:
-            await asyncio.sleep(heartbeat_seconds)
-            try:
-                async with factory() as session:valid=await jobs.heartbeat(session,claim,lease_seconds)
-            except Exception:valid=False
-            if not valid:task.cancel();return
-    keeper=asyncio.create_task(keepalive())
+    record_path=None
+    identity=None
+    async def evaluate_and_publish():
+        nonlocal record_path,identity
+        record_path,recovered=recoverable_outbox(path,claim)
+        if recovered is not None:
+            result=recovered
+        else:
+            if unknown:
+                raise AssessmentJudgeError('OUTCOME_UNKNOWN','调用结果与费用未知，未自动重复调用；请检查后显式重试')
+            result=await evaluate(claim,cfg,repair)
+            if lease.remaining()<=0:raise LostLease
+            record_path=save_outbox(path,claim,result)
+        identity=outbox_identity(record_path)
+        lease.publishing=True
+        async with factory() as session:
+            applied=await jobs.complete_step(session,claim,result,outbox_identity=identity)
+        lease.applied=applied
+        return applied
+    async def renew():
+        async with factory() as session:return await jobs.heartbeat(session,claim,lease_seconds)
     try:
-        result=await task
-        # If DB commit fails, retain the validated local outbox; takeover can
-        # publish it under a new lease without another paid model call.
-        async with factory() as session:await jobs.complete_step(session,claim,result)
-    except asyncio.CancelledError:
+        applied=await run_with_lease(evaluate_and_publish(),renew,lease,heartbeat_seconds)
+        if applied:await remove_acknowledged_outbox(factory,record_path,identity)
+    except LostLease:
         pass
+    except asyncio.CancelledError:
+        try:
+            async with asyncio.timeout(2):
+                async with factory() as session:
+                    await jobs.fail_step(session,claim,AssessmentJudgeError('OUTCOME_UNKNOWN',
+                        '后台任务已中断，调用结果与费用未知；请检查后显式重试'))
+        except Exception:
+            record_failure(FailureCode.OUTBOX_RETAINED)
     except Exception as exc:
-        if path.exists() and not isinstance(exc,AssessmentJudgeError):
-            log.warning('grading result publication pending run=%s step=%s; outbox retained',claim.run_id,claim.step_id)
+        if (record_path is not None or path.exists()) and not isinstance(exc,AssessmentJudgeError):
+            record_failure(FailureCode.OUTBOX_RETAINED)
         else:
             async with factory() as session:await jobs.fail_step(session,claim,exc)
-    finally:
-        keeper.cancel()
-        with suppress(asyncio.CancelledError):await keeper
 
 
 PUBLICATION_MAX_ATTEMPTS=3
