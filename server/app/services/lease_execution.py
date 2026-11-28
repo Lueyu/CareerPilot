@@ -19,7 +19,8 @@ def transient_io(error: Exception) -> bool:
         return True
     # Only used after an established lease, never for initial configuration admission.
     if isinstance(error, socket.gaierror):
-        return error.errno in {socket.EAI_AGAIN, socket.EAI_NONAME}
+        return error.errno in {getattr(socket, name) for name in
+                              ('EAI_AGAIN', 'EAI_NONAME', 'EAI_FAIL', 'EAI_NODATA') if hasattr(socket, name)}
     if isinstance(error, OSError):
         return error.errno in {errno.ECONNREFUSED, errno.ECONNRESET, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.ETIMEDOUT}
     if isinstance(error, DBAPIError):

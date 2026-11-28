@@ -96,12 +96,14 @@ async def test_shutdown_cancels_both_tasks_and_retains_reason():
 
 
 @pytest.mark.asyncio
-async def test_established_dns_endpoint_recovers_without_restarting_work(caplog):
+@pytest.mark.parametrize('resolver_code', [getattr(socket, name) for name in
+                         ('EAI_AGAIN', 'EAI_NONAME', 'EAI_FAIL', 'EAI_NODATA') if hasattr(socket, name)])
+async def test_established_dns_endpoint_recovers_without_restarting_work(caplog, resolver_code):
     beats, calls = [], []
 
     async def renew():
         beats.append(1)
-        if len(beats) == 1: raise socket.gaierror(socket.EAI_NONAME, 'PRIVATE_DB_HOST_KEY')
+        if len(beats) == 1: raise socket.gaierror(resolver_code, 'PRIVATE_DB_HOST_KEY')
         return True
 
     async def work():
