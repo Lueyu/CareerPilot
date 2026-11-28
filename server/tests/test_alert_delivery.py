@@ -26,7 +26,7 @@ from test_alerts import observation
 
 from app.models import WorkerHeartbeat
 from app.models.alert import AlertChannel, AlertCondition, AlertDelivery
-from app.services import alerts
+from app.services import alert_transport, alerts
 from app.services.alert_config import AlertConfig
 
 
@@ -214,12 +214,21 @@ async def test_restart_leftover_claim_and_unknown_hold_recovery(alert_db, smtp_c
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('cancel', [False, True])
-async def test_total_deadline_and_cancellation_reap_sender_before_unlock(alert_db, smtp_capture, cancel):
-    cfg = AlertConfig(smtp_timeout_seconds=2)
+async def test_total_deadline_and_cancellation_reap_sender_before_unlock(alert_db, smtp_capture, cancel, monkeypatch):
+    cfg = AlertConfig()
+    children = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def tracked_spawn(*args, **kwargs):
+        child = await spawn(*args, **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(alert_transport.asyncio, 'create_subprocess_exec', tracked_spawn)
     async with smtp_capture('stall') as sink:
         await alerts.persist(alert_db, cfg, observation())
         task = asyncio.create_task(alerts.deliver(alert_db, cfg, 'heartbeat'))
-        await asyncio.wait_for(sink.entered.wait(), 5)
+        await asyncio.wait_for(sink.entered.wait(), 15)
         await alerts.deliver(alert_db, cfg, 'heartbeat')
         assert len(sink.messages) == 1
         if cancel:
@@ -227,10 +236,28 @@ async def test_total_deadline_and_cancellation_reap_sender_before_unlock(alert_d
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(task, 5)
         else:
-            await asyncio.wait_for(task, 5)
+            await asyncio.wait_for(task, cfg.smtp_timeout_seconds + 5)
+        assert len(children) == 1 and children[0].returncode is not None
         assert (await delivery_rows(alert_db))[0].status == 'UNCERTAIN'
         await alerts.deliver(alert_db, cfg, 'heartbeat')
         assert len(sink.messages) == 1
+
+
+@pytest.mark.asyncio
+async def test_short_total_deadline_reaps_child_before_smtp_start(monkeypatch):
+    spawn = asyncio.create_subprocess_exec
+    children = []
+
+    async def stalled_child(*args, **kwargs):
+        child = await spawn(sys.executable, '-c', 'import sys,time;sys.stdin.buffer.read();time.sleep(60)', **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(alert_transport.asyncio, 'create_subprocess_exec', stalled_child)
+    result = await asyncio.wait_for(alert_transport.send_mail(
+        'synthetic', 'synthetic', 'synthetic-deadline', AlertConfig(smtp_timeout_seconds=2)), 7)
+    assert result == ('UNCERTAIN', 'smtp_total_timeout')
+    assert len(children) == 1 and children[0].returncode is not None
 
 
 @pytest.mark.asyncio
