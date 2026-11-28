@@ -62,7 +62,6 @@ async def persist(factory, cfg, observation):
                 await _intent(db, row, 'RECOVERY', observation.observed_at)
             elif initial and initial.status in ('PENDING', 'FAILED'):
                 initial.status, initial.updated_at = 'CANCELLED', observation.observed_at
-        # UNKNOWN changes observation evidence only. It never closes an incident.
     return True
 
 
@@ -71,7 +70,7 @@ def _lock_key(scope, monitor):
 
 
 async def deliver(factory, cfg, monitor):
-    """A pinned session lock excludes senders even across transaction commits."""
+    """A live session lock excludes senders across transaction commits."""
     engine = factory.kw['bind']
     key = _lock_key(cfg.scope, monitor)
     async with engine.connect() as connection:
@@ -89,8 +88,6 @@ async def deliver(factory, cfg, monitor):
                 rows = (await db.scalars(select(AlertDelivery).where(
                     AlertDelivery.scope == cfg.scope, AlertDelivery.monitor == monitor)
                     .order_by(AlertDelivery.incident_no, AlertDelivery.kind))).all()
-                # The previous owner can no longer run: this connection owns its
-                # session lock, and each SMTP child is reaped before releasing it.
                 for row in rows:
                     if row.status == 'SENDING':
                         row.status, row.error_code, row.updated_at = 'UNCERTAIN', 'sender_ack_lost', utcnow()
@@ -131,8 +128,6 @@ async def deliver(factory, cfg, monitor):
                         status, code = 'UNCERTAIN', 'sender_failed_unknown'
                     row.status, row.error_code, row.updated_at = status, code, utcnow()
                     row.next_attempt_at = row.updated_at + timedelta(seconds=cfg.retry_seconds)
-                    # If this acknowledgement fails, SENDING is retained or the
-                    # result committed. Next owner never assumes it was unsent.
                     try:
                         await db.commit()
                     except SQLAlchemyError:
@@ -167,7 +162,6 @@ async def snapshot(db, scope, at=None):
             'facts': row.facts if fresh else {}})
     deliveries = (await db.scalars(select(AlertDelivery).where(AlertDelivery.scope == scope)
         .order_by(AlertDelivery.updated_at.desc()).limit(100))).all()
-    # Older unresolved failures still matter even beyond the display limit.
     problem = await db.scalar(select(AlertDelivery.id).where(AlertDelivery.scope == scope,
         AlertDelivery.status.in_(('PENDING', 'SENDING', 'FAILED', 'UNCERTAIN'))).limit(1))
     channel = await db.get(AlertChannel, scope)

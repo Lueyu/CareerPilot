@@ -70,8 +70,6 @@ try {
     Write-JsonFile @{ version = 1; status = $(if ($OffsiteConfig) { 'PENDING' } else { 'NOT_CONFIGURED' }); remote_restore_verified = $false } (Join-Path $work 'offsite-receipt.json')
     Move-Item -LiteralPath $work -Destination $bundle
     [void](Read-BackupBundle $bundle)
-    # A stable optional operator path lets G3 consume new runs without scanning
-    # arbitrary directories. Only verified, fully published local bundles qualify.
     $success = @{ version = 1; owner = $script:BackupOwner; owner_id = $manifest.owner_id
         backup_id = $id; source_database = $Database; status = 'ENCRYPTED_LOCAL_VERIFIED'
         created_at = $manifest.created_at; completed_at = [DateTimeOffset]::UtcNow.ToString('o')

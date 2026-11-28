@@ -426,6 +426,32 @@ def query_understanding_demo(cases: list[dict]) -> str:
     return template.replace("__QUERY_DATA__", data)
 
 
+def alert_lifecycle_diagram() -> str:
+    return r'''
+<section id="alert-lifecycle" aria-label="告警状态图">
+<h2>看图理解：发生了什么，与邮件到了哪一步，是两件事</h2>
+<p>这张图只解释状态，不会连接服务或发送邮件。先看上排的观测，再看下排的通知。数据库保留两份记录，重启后继续按记录处理。</p>
+<style>
+#alert-lifecycle .lanes{display:grid;gap:18px}#alert-lifecycle .lane{border:1px solid #cad8d0;border-radius:10px;padding:18px;background:#f7faf8}#alert-lifecycle .lane h3{margin:0 0 14px}#alert-lifecycle .branches{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}#alert-lifecycle .branch{border-radius:8px;padding:14px;background:white;border-top:4px solid #527c69;min-width:0}#alert-lifecycle .branch strong,#alert-lifecycle .branch span{display:block;overflow-wrap:anywhere}#alert-lifecycle .branch span{margin-top:8px}#alert-lifecycle .unknown{border-color:#aa792d}#alert-lifecycle .fault{border-color:#aa5142}#alert-lifecycle .connector{font-size:1.3em;line-height:1.3;margin:8px 0;color:#527c69}#alert-lifecycle .rule{padding:16px;border-left:4px solid #527c69;background:#eaf3ee;margin-top:16px}
+</style>
+<div class="lanes">
+<div class="lane"><h3>① 观测与故障：现在有什么证据？</h3><div class="branches">
+<div class="branch fault"><strong>明确异常 · ALERT</strong><div class="connector" aria-hidden="true">↓</div><span>新故障成为 ACTIVE；同一故障再次出现时沿用编号，避免每轮都新建。</span></div>
+<div class="branch unknown"><strong>证据不足 · UNKNOWN</strong><div class="connector" aria-hidden="true">↓</div><span>保留已有故障。不把没有数据解释成正常，也不据此发送恢复邮件。</span></div>
+<div class="branch"><strong>新证据确认正常 · OK</strong><div class="connector" aria-hidden="true">↓</div><span>关闭当前故障。是否发送恢复通知，还要检查首封告警的接收记录。</span></div>
+</div></div>
+<div class="lane"><h3>② 通知记录：SMTP 的结果能确认吗？</h3><p>唯一通知意图 PENDING → 占有发送权 SENDING → 根据实际结果记录：</p><div class="branches">
+<div class="branch"><strong>服务器接收确认 · DELIVERED</strong><div class="connector" aria-hidden="true">↓</div><span>收到 SMTP 250。这里只确认服务器接收，不代表邮件已到收件箱。</span></div>
+<div class="branch fault"><strong>明确未被接收 · FAILED</strong><div class="connector" aria-hidden="true">↓</div><span>按持久化的等待时间有界重试，总尝试次数最多三次；连接失败或明确拒绝都不能写成已接收。</span></div>
+<div class="branch unknown"><strong>可能已经接收 · UNCERTAIN</strong><div class="connector" aria-hidden="true">↓</div><span>保留不确定性，停止自动重发。稳定 Message-ID 也不能保证外部邮箱只收到一次。</span></div>
+</div></div>
+</div>
+<div class="rule"><strong>恢复通知要同时满足两件事</strong><p>有新鲜的正常证据，而且同一故障的首封告警已得到 SMTP 接收确认。未知观测或未确认的首封通知，都不能代替这两个条件。</p></div>
+</section>
+
+'''
+
+
 def render(record: dict) -> str:
     issue = record["id"]
     body = '<nav><a href="index.html">第 1 波报告目录</a> · <a href="../../timeline.html">施工时间线</a></nav>'
@@ -449,6 +475,8 @@ def render(record: dict) -> str:
         body += import_authority_demo()
     if record.get("calculator") == "document-isolation":
         body += document_isolation_demo()
+    if issue == "G3":
+        body += alert_lifecycle_diagram()
     if record.get("calculator") == "query-understanding":
         body += query_understanding_demo(record["query_examples"])
     body += '<section><h2>读懂这些概念就能读懂代码</h2>' + table(["概念", "人话解释", "在这里的作用"], record["concepts"]) + '</section>'

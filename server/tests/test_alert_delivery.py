@@ -123,7 +123,6 @@ async def test_actual_tls_accept_concurrent_dedup_restart_and_one_recovery(alert
         assert len(sink.messages) == 1 and sink.auth == 1
         rows = await delivery_rows(alert_db)
         assert rows[0].status == 'DELIVERED' and rows[0].attempts == 1
-        # A fresh factory/process state reads the same durable intent.
         await alerts.deliver(alert_db, cfg, 'heartbeat')
         assert len(sink.messages) == 1
         await alerts.persist(alert_db, cfg, observation('OK'))
@@ -201,7 +200,6 @@ async def test_restart_leftover_claim_and_unknown_hold_recovery(alert_db, smtp_c
             row.status, row.attempts = 'SENDING', 1
         await alerts.deliver(alert_db, cfg, 'heartbeat')
         assert (await delivery_rows(alert_db))[0].status == 'UNCERTAIN' and sink.messages == []
-        # A second incident gets an acknowledged initial acceptance.
         await alerts.persist(alert_db, cfg, observation('OK'))
         await alerts.persist(alert_db, cfg, observation('ALERT'))
         await alerts.deliver(alert_db, cfg, 'heartbeat')
@@ -222,7 +220,6 @@ async def test_total_deadline_and_cancellation_reap_sender_before_unlock(alert_d
         await alerts.persist(alert_db, cfg, observation())
         task = asyncio.create_task(alerts.deliver(alert_db, cfg, 'heartbeat'))
         await asyncio.wait_for(sink.entered.wait(), 5)
-        # Concurrent takeover is excluded while the original SMTP child waits.
         await alerts.deliver(alert_db, cfg, 'heartbeat')
         assert len(sink.messages) == 1
         if cancel:
@@ -250,7 +247,6 @@ async def test_missing_smtp_is_visible_failure_not_silent_disable(alert_db, monk
 
 @pytest.mark.asyncio
 async def test_actual_periodic_cli_ticks_restart_and_signal_shutdown(cli_db, smtp_capture, tmp_path):
-    # This is the runner-created fresh *_test database, not the private schemas.
     db_session = cli_db
     cfg = AlertConfig(scope='cli', deployment='cli', interval_seconds=0.1)
     path = tmp_path/'config.json'

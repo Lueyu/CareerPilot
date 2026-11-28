@@ -15,3 +15,12 @@ Fresh OK closes the incident. Recovery mail requires acknowledged initial SMTP a
 The rejected shape was a callback in project_worker. It saves an entry point but cannot observe its own process death and may wait behind model work. A general outbox platform or Alertmanager is unnecessary for five fixed monitors. The chosen delivery table is limited to these notification intents, not a general task queue.
 
 F6 now atomically publishes a bound local success receipt after its existing encrypted bundle verification. The immutable per-bundle receipt and stable owned-directory latest receipt describe local publication only. Offsite confirmation and restore verification remain separate. Older bundles without this receipt are unverified; no historical receipt is fabricated. See [operator configuration](../../deploy/ALERTS.md).
+## Windows 回执并发修正（G3-R1）
+
+独立审核复现了巡检读者挡住稳定回执替换的问题。发布方在同目录写完临时文件，已有目标使用 `File.Replace`，首次发布使用 `File.Move`；Windows 的短暂共享冲突在三秒重试窗口内等待，失败仍抛错并保留旧回执，不刷新时间。
+
+读取方在 Windows 以允许读、写、删除共享的句柄持有文件快照，读者仍能读完旧版本，发布方可以换到新版本。文件替换期间短暂的打开失败在有限窗口内重试；真正缺失或拒绝访问仍返回 UNKNOWN。读取重试不超过 200 毫秒，并进一步限制为配置采集窗口的一半；仍只读取最多 65537 字节来识别超限。
+
+三个真实文件回归分别覆盖普通外部读者短占用后释放、巡检保持旧快照时发布新版本，以及连续一百次发布期间只读到完整回执。初次红证据和修正过程保留在运行目录，不能将旧 0e113fe 证据改标为当前源码。
+
+数据库会话断开会释放锁，旧 SMTP 子进程可能短暂继续运行。接管者把遗留 SENDING 保留为 UNCERTAIN，同一通知不自动重发；不同事故的发送可能重叠。会话锁只保证连接存活时的排他，不能承诺断连后全局只有一个 SMTP 子进程。

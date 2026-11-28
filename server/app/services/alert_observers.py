@@ -1,6 +1,8 @@
 """Five scoped evidence populations. UNKNOWN is never a healthy measurement."""
 import json
+import os
 import re
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -140,8 +142,45 @@ async def model_errors(db, cfg, at):
     return measured('model_errors', at, errors * 100 >= cfg.error_percent * total, 'model_error_rate', facts)
 
 
-def _read_json(path):
-    with path.open('rb') as file:
+def _open_receipt(path, max_wait=.2):
+    """Keep this snapshot readable while the publisher atomically replaces its path."""
+    if os.name != 'nt':
+        return path.open('rb')
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    deadline = time.monotonic() + max_wait
+    while True:
+        handle = create(str(path), 0x80000000, 1 | 2 | 4, None, 3, 0x80, None)
+        if handle != ctypes.c_void_p(-1).value:
+            break
+        error = ctypes.get_last_error()
+        remaining = deadline - time.monotonic()
+        if error not in (2, 5, 32, 33) or remaining <= 0:
+            raise ctypes.WinError(error)
+        time.sleep(min(.005, remaining))
+    try:
+        descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        kernel.CloseHandle(handle)
+        raise
+    try:
+        return os.fdopen(descriptor, 'rb')
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def _read_json(path, max_wait=.2):
+    with _open_receipt(path, max_wait) as file:
         raw = file.read(65537)
     if len(raw) > 65536:
         raise ValueError
@@ -153,7 +192,7 @@ def backup_receipt(cfg, at):
     if not cfg.backup_receipt:
         return unknown('backup', at, 'backup_not_configured')
     try:
-        manifest = _read_json(Path(cfg.backup_receipt))
+        manifest = _read_json(Path(cfg.backup_receipt), min(.2, cfg.collection_timeout_seconds / 2))
         if (manifest['owner'] != 'careerpilot-encrypted-backup-v1' or type(manifest['version']) is not int
                 or manifest['version'] != 1 or manifest['owner_id'] != cfg.backup_owner_id
                 or manifest['source_database'] != cfg.backup_database
@@ -179,7 +218,6 @@ def backup_receipt(cfg, at):
 
 
 async def backup(db, cfg, at):
-    # A bounded local receipt read; no archive, remote access, or decryption.
     return backup_receipt(cfg, at)
 
 

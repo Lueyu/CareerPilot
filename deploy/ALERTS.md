@@ -63,3 +63,8 @@ F6 writes `success-receipt.json` inside each successfully verified bundle and at
 Only definite SMTP failures retry automatically, at most three times. DATA or database acknowledgement loss is UNCERTAIN, with no automatic resend or recovery mail. Keep the uncertain intent for operator investigation. A new incident requires a fresh OK followed by a new ALERT. SMTP acceptance is not exactly-once inbox delivery. This release adds no reconciliation UI, recipient management or external monitoring platform.
 
 For controlled tests only, `smtp_loopback_test=true` additionally permits `FEEDBACK_SMTP_TLS=loopback`, host exactly127.0.0.1 and a synthetic `.invalid` or `.test` recipient, without authentication. Production defaults always require secure SMTP. New tests use pinned aiosmtpd1.4.6 with real STARTTLS/AUTH and a disposable trusted certificate.
+## Windows 文件共享
+
+使用 PowerShell 7 运行备份。稳定回执通过同目录完整文件替换发布；巡检读者允许替换并保留自己的旧快照。对短暂文件共享冲突，发布方使用三秒重试窗口，读取方最多等待 200 毫秒（且不超过采集窗口的一半）。持续占用或权限不足会失败并保持可观察的未知状态，不会强制关闭其他程序的文件，也不会把旧备份时间改成现在。
+
+数据库会话断开会释放锁，旧 SMTP 子进程可能短暂继续运行。接管者把遗留 SENDING 保留为 UNCERTAIN，同一通知不自动重发；不同事故的发送可能重叠。会话锁只保证连接存活时的排他，不能承诺断连后全局只有一个 SMTP 子进程。

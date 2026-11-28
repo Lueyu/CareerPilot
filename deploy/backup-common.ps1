@@ -57,7 +57,25 @@ function Write-AtomicBackupReceipt($Value, [string]$Path) {
     $temporary = Join-Path $parent ('.receipt-' + [guid]::NewGuid().ToString('N'))
     try {
         Write-JsonFile $Value $temporary
-        Move-Item -LiteralPath $temporary -Destination $target -Force
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            try {
+                if ([IO.File]::Exists($target)) {
+                    [IO.File]::Replace($temporary, $target, [NullString]::Value)
+                } else {
+                    [IO.File]::Move($temporary, $target)
+                }
+                break
+            } catch {
+                $cause = $_.Exception
+                while ($cause.InnerException) { $cause = $cause.InnerException }
+                $nativeCode = $cause.HResult -band 0xffff
+                $sharingConflict = ($cause -is [IO.IOException] -and $nativeCode -in @(32, 33)) -or
+                    ($cause -is [UnauthorizedAccessException] -and $nativeCode -eq 5)
+                if (-not $IsWindows -or -not $sharingConflict -or $wait.Elapsed.TotalSeconds -ge 3) { throw }
+                Start-Sleep -Milliseconds 50
+            }
+        }
     } finally {
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
     }
