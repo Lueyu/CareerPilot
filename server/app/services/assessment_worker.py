@@ -127,8 +127,12 @@ def recoverable_outbox(base,claim):
                     paths.append(Path(entry.path))
                     if len(paths)>OUTBOX_SWEEP_LIMIT:raise ValueError('outbox recovery limit')
     for path in sorted(paths):
-        if path!=base:outbox_identity(path)
-        result=cached_result(path,claim)
+        try:
+            outbox_identity(path)
+            result=cached_result(path,claim)
+        except (OSError,ValueError,TypeError,KeyError,RecursionError,AssessmentJudgeError):
+            record_failure(FailureCode.OUTBOX_INVALID)
+            continue
         if result is not None:return path,result
     return None,None
 
