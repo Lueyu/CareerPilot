@@ -8,7 +8,8 @@ param(
     [string]$Username = $env:PGUSER,
     [string]$PgBin = '', [string]$AgeBin = '',
     [string]$RecipientsFile = $env:CAREERPILOT_BACKUP_RECIPIENTS,
-    [string]$OffsiteConfig = '', [switch]$ApplyRetention, [switch]$Pin
+    [string]$OffsiteConfig = '', [switch]$ApplyRetention, [switch]$Pin,
+    [string]$SuccessReceiptFile = ''
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'backup-common.ps1')
@@ -69,6 +70,16 @@ try {
     Write-JsonFile @{ version = 1; status = $(if ($OffsiteConfig) { 'PENDING' } else { 'NOT_CONFIGURED' }); remote_restore_verified = $false } (Join-Path $work 'offsite-receipt.json')
     Move-Item -LiteralPath $work -Destination $bundle
     [void](Read-BackupBundle $bundle)
+    # A stable optional operator path lets G3 consume new runs without scanning
+    # arbitrary directories. Only verified, fully published local bundles qualify.
+    $success = @{ version = 1; owner = $script:BackupOwner; owner_id = $manifest.owner_id
+        backup_id = $id; source_database = $Database; status = 'ENCRYPTED_LOCAL_VERIFIED'
+        created_at = $manifest.created_at; completed_at = [DateTimeOffset]::UtcNow.ToString('o')
+        manifest_sha256 = (Get-FileHash -LiteralPath (Join-Path $bundle 'manifest.json') -Algorithm SHA256).Hash
+        files = $manifest.files }
+    Write-AtomicBackupReceipt $success (Join-Path $bundle 'success-receipt.json')
+    Write-AtomicBackupReceipt $success (Join-Path $targetDir 'latest-success-receipt.json')
+    if ($SuccessReceiptFile) { Write-AtomicBackupReceipt $success $SuccessReceiptFile }
     Write-Host "Encrypted backup verified: $bundle"
 } finally {
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath (Assert-SafeDirectory $work) -Recurse -Force }

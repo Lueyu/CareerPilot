@@ -48,6 +48,21 @@ function Write-JsonFile($Value, [string]$Path) {
     $Value | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $Path -Encoding utf8
 }
 
+function Write-AtomicBackupReceipt($Value, [string]$Path) {
+    $target = Assert-SafeDirectory $Path
+    if (Test-Path -LiteralPath $target -PathType Container) { throw 'Receipt target must be a file' }
+    if ([IO.Path]::GetFileName($target) -in @('manifest.json', 'metadata.age', 'database.dump.age', '.careerpilot-backups.json')) { throw 'Receipt target cannot replace backup metadata or archive' }
+    $parent = [IO.Path]::GetDirectoryName($target)
+    if (-not (Test-Path -LiteralPath $parent -PathType Container)) { throw 'Receipt parent must exist' }
+    $temporary = Join-Path $parent ('.receipt-' + [guid]::NewGuid().ToString('N'))
+    try {
+        Write-JsonFile $Value $temporary
+        Move-Item -LiteralPath $temporary -Destination $target -Force
+    } finally {
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
+    }
+}
+
 function Read-BackupBundle([string]$Bundle) {
     $dir = Assert-SafeDirectory $Bundle
     foreach ($name in @('manifest.json', 'database.dump.age', 'metadata.age')) {

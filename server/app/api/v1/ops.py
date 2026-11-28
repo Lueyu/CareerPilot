@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -422,3 +422,15 @@ async def ops_health(
 async def http_errors(request: Request, _owner=Depends(require_local_owner)):
     """Only this app worker since startup. Not a durable fleet-wide error rate."""
     return request.app.state.http_error_counts.snapshot()
+
+
+@router.get('/ops/alerts')
+async def alert_status(scope: str = Query('default', pattern=r'^[a-zA-Z0-9_-]{1,48}$'),
+                       session: AsyncSession = Depends(get_session), _owner=Depends(require_local_owner)):
+    """Read durable safe status only. Never sends mail or accepts filesystem input."""
+    from app.services.alerts import snapshot
+    try:
+        return await snapshot(session, scope)
+    except Exception:
+        record_failure(FailureCode.ALERT_STATE)
+        raise HTTPException(503, detail={'code': 'ALERT_STATE_UNAVAILABLE'}) from None

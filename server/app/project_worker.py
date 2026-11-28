@@ -184,12 +184,29 @@ async def reconcile(factory=SessionLocal):
                 project.next_check_at=jobs.utcnow()
                 await session.commit()
 
-async def worker_heartbeat(factory,worker_id,step_id=None):
+async def worker_heartbeat(factory,worker_id,step_id=None,*,presence_only=False):
     async with factory() as session:
-        stmt=insert(WorkerHeartbeat).values(worker_id=worker_id,pid=os.getpid(),last_seen_at=jobs.utcnow(),current_step_id=step_id)
-        await session.execute(stmt.on_conflict_do_update(index_elements=['worker_id'],set_={
-            'last_seen_at':jobs.utcnow(),'current_step_id':step_id}))
+        deployment=os.environ.get('CAREERPILOT_DEPLOYMENT','default')
+        from app.services.alert_config import AlertConfig
+        AlertConfig(deployment=deployment)
+        stmt=insert(WorkerHeartbeat).values(worker_id=worker_id,pid=os.getpid(),last_seen_at=jobs.utcnow(),
+            current_step_id=step_id,role='project_worker',deployment=deployment)
+        updates={'last_seen_at':jobs.utcnow(),'role':'project_worker','deployment':deployment}
+        if not presence_only:updates['current_step_id']=step_id
+        await session.execute(stmt.on_conflict_do_update(index_elements=['worker_id'],set_=updates))
         await session.commit()
+
+
+async def worker_presence(factory, worker_id, heartbeat_seconds):
+    """Combined-worker metadata only, independent of scoring/project leases."""
+    from app.services.failure_signals import FailureCode, record_failure
+    while True:
+        await asyncio.sleep(heartbeat_seconds)
+        try:
+            async with asyncio.timeout(max(1, heartbeat_seconds)):
+                await worker_heartbeat(factory, worker_id, presence_only=True)
+        except Exception:
+            record_failure(FailureCode.WORKER_BEAT)
 
 async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,heartbeat_seconds=10):
     from app.services.failure_signals import FailureCode, record_failure
@@ -318,6 +335,7 @@ async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=Fals
             except Exception:log.warning('scheduler check failed; persisted due time retained')
             await asyncio.sleep(30)
     scheduler=asyncio.create_task(scheduler_loop()) if not once else None
+    presence=asyncio.create_task(worker_presence(factory,worker_id,heartbeat_seconds))
     next_outbox_sweep=0.0
     try:
         while True:
@@ -348,6 +366,9 @@ async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=Fals
             if once:return
             if not (grading or note or claim):await asyncio.sleep(poll_seconds)
     finally:
+        if presence:
+            presence.cancel()
+            with suppress(asyncio.CancelledError):await presence
         if scheduler:
             scheduler.cancel()
             with suppress(asyncio.CancelledError):await scheduler

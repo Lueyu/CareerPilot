@@ -1,0 +1,17 @@
+# Durable five-monitor alert loop
+
+G3 needs scheduled observations and a notification record that survives crashes. The existing feedback transport already distinguishes SMTP rejection from acceptance uncertainty. The project worker has long scoring and note tasks, so attaching its own watchdog there would share their delays and failures.
+
+Run `app.alert_worker` separately and opt in through an operator JSON file. The fixed registry reads the combined worker heartbeat, pending queue, private model cost, persisted adapter error outcomes, and F6 encrypted publication receipt. No UI or OS scheduler is added. Figma is not applicable.
+
+`Observation` has OK, ALERT and UNKNOWN. `AlertCondition` retains the incident generation independently. Evidence-time comparison rejects older results. A policy fingerprint prevents two configurations sharing a scope. Changing policy requires a new scope. UNKNOWN never closes an active incident. A separate channel record reports missing SMTP declarations even when all five measurements are normal.
+
+`AlertDelivery` uniquely identifies the initial alert or recovery for an incident. Claim commits before SMTP. A pinned PostgreSQL connection holds a session advisory lock across claim, send and acknowledgement, with no long SQL transaction across the send. Other observers can persist new evidence meanwhile. The same lock excludes concurrent senders. A leftover SENDING record becomes UNCERTAIN after restart. Stale acknowledgements update only their original delivery row.
+
+The sender reuses feedback SMTP settings and its stdlib protocol, without model moderation. A narrowly scoped subprocess bounds the entire exchange, including TLS, authentication and DATA. Parent timeout or cancellation kills and reaps it before releasing send ownership. The child also has an independent deadline watchdog. Definite rejection/unavailability retries up to three attempts, with a persisted delay. UNKNOWN acceptance has no automatic retry. A stable Message-ID identifies the intent but cannot provide exactly-once delivery. DELIVERED means the SMTP server's 250 acceptance was acknowledged, not that a mailbox received it. Database acknowledgement loss is also retained conservatively as uncertainty.
+
+Fresh OK closes the incident. Recovery mail requires acknowledged initial SMTP acceptance for that same generation. UNKNOWN cannot release recovery mail. An uncertain initial alert never automatically receives a recovery. Unsent alerts are cancelled after recovery; obsolete pending recovery is cancelled on a new breach. The sender cannot retract mail already accepted when a concurrent observation changes condition.
+
+The rejected shape was a callback in project_worker. It saves an entry point but cannot observe its own process death and may wait behind model work. A general outbox platform or Alertmanager is unnecessary for five fixed monitors. The chosen delivery table is limited to these notification intents, not a general task queue.
+
+F6 now atomically publishes a bound local success receipt after its existing encrypted bundle verification. The immutable per-bundle receipt and stable owned-directory latest receipt describe local publication only. Offsite confirmation and restore verification remain separate. Older bundles without this receipt are unverified; no historical receipt is fabricated. See [operator configuration](../../deploy/ALERTS.md).

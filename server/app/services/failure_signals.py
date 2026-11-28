@@ -5,6 +5,10 @@ from enum import StrEnum
 
 
 class FailureCode(StrEnum):
+    ALERT_COLLECT = 'alert_collect_failed'
+    ALERT_STATE = 'alert_state_failed'
+    ALERT_SEND = 'alert_send_failed'
+    ALERT_UNCERTAIN = 'alert_send_uncertain'
     OPS_TELEMETRY = 'ops_telemetry_read'
     OPS_AGENT = 'ops_agent_read'
     OPS_ENGINE = 'ops_engine_read'
