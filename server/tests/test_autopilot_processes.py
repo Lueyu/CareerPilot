@@ -20,9 +20,9 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.models import AnalysisStep, AppSetting, Base, Project, ProjectAnalysis, WorkerHeartbeat, Workspace
@@ -125,6 +125,7 @@ class Fixture:
 
     async def state(self):
         async with self.factory() as session:
+            await session.connection(execution_options={'isolation_level': 'REPEATABLE READ'})
             run = await session.get(ProjectAnalysis, self.run_id)
             steps = list(await session.scalars(select(AnalysisStep).where(AnalysisStep.run_id == self.run_id)))
             beats = list(await session.scalars(select(WorkerHeartbeat)))
@@ -214,6 +215,34 @@ async def process_fixture(tmp_path, request):
         for stream in fixture.streams:
             stream.close()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_process_observer_keeps_atomic_status_snapshot(process_fixture, monkeypatch):
+    f = process_fixture
+    async with f.factory.begin() as session:
+        await session.execute(update(ProjectAnalysis).where(ProjectAnalysis.id == f.run_id).values(status='RUNNING'))
+        await session.execute(update(AnalysisStep).where(AnalysisStep.run_id == f.run_id).values(status='RUNNING'))
+    original = AsyncSession.get
+    committed = False
+
+    async def commit_between_reads(session, entity, identity, *args, **kwargs):
+        nonlocal committed
+        row = await original(session, entity, identity, *args, **kwargs)
+        if entity is ProjectAnalysis and identity == f.run_id and not committed:
+            committed = True
+            async with f.factory.begin() as writer:
+                await writer.execute(update(ProjectAnalysis).where(ProjectAnalysis.id == f.run_id).values(status='RETRY_WAIT'))
+                await writer.execute(update(AnalysisStep).where(AnalysisStep.run_id == f.run_id).values(status='RETRY_WAIT'))
+        return row
+
+    monkeypatch.setattr(AsyncSession, 'get', commit_between_reads)
+    before = await f.state()
+    assert committed and before['status'] == 'RUNNING'
+    assert {step['status'] for step in before['steps'].values()} == {'RUNNING'}
+    after = await f.state()
+    assert after['status'] == 'RETRY_WAIT'
+    assert {step['status'] for step in after['steps'].values()} == {'RETRY_WAIT'}
 
 
 @pytest.mark.asyncio
