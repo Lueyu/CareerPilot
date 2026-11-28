@@ -275,7 +275,7 @@
 - **为什么是问题**：用户报障时无法定位；错误契约不一致增加前端处理成本。工业级 API 统一错误信封（code/message/request_id）。
 - **目标方案**：全局 handler：未处理异常→统一 500 信封 + 结构化日志（带 request_id）+ 指标计数；422 统一形态；业务错误码表文档化。
 
-### F8. 观测/配置路径静默吞错 + Worker 心跳协程脆弱 `P1` `OPEN`
+### F8. 观测/配置路径静默吞错 + Worker 心跳协程脆弱 `P1` `DONE`
 - **现状**：① ops 聚合、指标落库、配置读取等路径存在 `except Exception: pass` 静默吞错；② `project_worker.py:220-227` 的 `keep_alive()` 心跳协程完全没有 `try/except`，一次 DB 瞬断会让心跳协程静默崩溃，导致后续租约过期任务被误判 `WORKER_LOST`；③ `assessment_worker.py:166-169` 一旦心跳捕获任意 DB 瞬断直接 `task.cancel()` 杀掉正在跑的付费 LLM 调用，缺少瞬态重连宽限；④ `assessment_worker.py` 本地 outbox 文件没有任何清理机制，只增不减；⑤ `study_notes.py:220-225` 写死 120s 租约不续期、过期即 `FAILED` 不重试。
 - **代码**：`server/app/api/v1/ops.py:109-110,134-135,226-227,249-250`；`services/llm.py:51-52,290-291,307-308`；`server/app/project_worker.py:220-227`；`server/app/services/assessment_worker.py:166-169`；`server/app/services/study_notes.py:220-225`。
 - **为什么是问题**：分布式队列是你最硬的后台工程卖点，但心跳在 DB 瞬断下直接挂掉或错杀付费任务是真实线上炸弹；观测吞错使排障自盲。
