@@ -160,7 +160,12 @@ async def test_sources_are_safe_visible_and_partial_import_is_idempotent(db_sess
         unavailable = await api.post(ROOT + "/import", json={"question_ids": [hidden.id], "series": False})
         missing = await api.post(ROOT + "/import", json={"question_ids": [2**31 - 1], "series": False})
         assert unavailable.status_code == missing.status_code == 422
-        assert unavailable.json() == missing.json()
+        for response in (unavailable, missing):
+            assert response.json()["request_id"] == response.headers["x-request-id"]
+        assert unavailable.json()["request_id"] != missing.json()["request_id"]
+        assert {key: value for key, value in unavailable.json().items() if key != "request_id"} == {
+            key: value for key, value in missing.json().items() if key != "request_id"
+        }
         assert "reference answer" in unavailable.json()["detail"]
     assert not await exposed_families(db_session, test_workspace.id)
 

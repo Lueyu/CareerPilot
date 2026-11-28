@@ -50,7 +50,10 @@ def completion(*episodes):
 
 
 @pytest.fixture
-def configured(monkeypatch):
+def configured(monkeypatch, normal_recovery_for_session_double):
+    from app.services import recovery_control
+
+    normal_recovery_for_session_double(recovery_control)
     env = Settings(
         _env_file=None,
         llm_provider="existing",

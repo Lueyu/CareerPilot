@@ -94,8 +94,12 @@ async def test_runtime_requires_an_unscoped_personal_workspace_for_fallback(repo
 @pytest.mark.asyncio
 @pytest.mark.parametrize('provider', ['github', 'gitcode'])
 @pytest.mark.parametrize('configured', [False, True])
-async def test_worker_repository_requests_use_workspace_credentials(repository_settings, monkeypatch, provider, configured):
+async def test_worker_repository_requests_use_workspace_credentials(
+    repository_settings, monkeypatch, provider, configured, normal_recovery_for_session_double,
+):
     from app import project_worker as worker
+
+    normal_recovery_for_session_double(worker)
 
     own_token = f'fixture-scoped-{provider}' if configured else None
     if configured:

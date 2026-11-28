@@ -1,6 +1,7 @@
 """Windows process lifecycle acceptance with local fake modules, no DB or LLM."""
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -52,7 +53,9 @@ def sandbox(tmp_path):
     (tmp_path / 'web').mkdir()
     for path in [server / 'bootstrap.py', server / 'migrate.py', app / '__init__.py', app / 'seed.py']:
         path.write_text('', encoding='utf-8')
-    (app / 'config.py').write_text('class Settings:\n    api_token="fixture-token"\ndef get_settings():\n    return Settings()\n', encoding='utf-8')
+    # Run the actual credential guard before fake lifecycle modules start.
+    shutil.copy2(ROOT / "server/personal_credentials.py", server / "personal_credentials.py")
+    shutil.copy2(ROOT / "server/app/config.py", app / "config.py")
     (app / 'project_worker.py').write_text('''import json,os,sys,time
 from pathlib import Path
 Path('worker.started.json').write_text(json.dumps({'pid':os.getpid(),'cwd':str(Path.cwd()),'workspace':os.getenv('DEFAULT_WORKSPACE_SLUG'),'args':sys.argv[1:],'started':time.time()}))
@@ -81,7 +84,11 @@ HTTPServer(('127.0.0.1',int(sys.argv[sys.argv.index('--port')+1])),Handler).serv
         'PROGRAMFILES', 'PROGRAMFILES(X86)', 'SYSTEMDRIVE', 'TEMP', 'TMP', 'PATHEXT'}}
     for name in ('LLM_PROVIDER', 'LLM_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL'):
         env[name] = ''
-    env['DATABASE_URL'] = 'postgresql+asyncpg://disabled:disabled@127.0.0.1:1/never_connect_test'
+    env['API_TOKEN'] = secrets.token_urlsafe(32)
+    env['DATABASE_URL'] = 'postgresql+asyncpg://disabled:' + secrets.token_hex(32) + '@127.0.0.1:1/never_connect_test'
+    preflight = subprocess.run([sys.executable, 'personal_credentials.py', 'check'], cwd=server,
+                               env=env, capture_output=True, text=True, timeout=20)
+    assert preflight.returncode == 0, preflight.stderr
     try:
         yield tmp_path, env
     finally:
@@ -241,3 +248,14 @@ def test_deploy_powershell_scripts_parse():
     code = "$errors=@(); Get-ChildItem -LiteralPath '" + str(ROOT / 'deploy').replace("'", "''") + "' -Filter *.ps1 | ForEach-Object { $tokens=$null; $parseErrors=$null; [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$parseErrors); $errors += $parseErrors }; if ($errors.Count) { $errors | Out-String | Write-Error; exit 1 }"
     result = subprocess.run([POWERSHELL, '-NoProfile', '-Command', code], capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("credential", ["API_TOKEN", "DATABASE_URL"])
+def test_actual_launcher_refuses_weak_credentials_before_starting_anything(sandbox, credential):
+    root, env = sandbox
+    env[credential] = "short" if credential == "API_TOKEN" else "postgresql+asyncpg://disabled:short@127.0.0.1:1/never_connect_test"
+    result = launch(root, env)
+    assert result.returncode != 0
+    assert "Insecure personal credentials" in result.stderr
+    assert not (root / "server/worker.started.json").exists()
+    assert not (root / "server/api.started.json").exists()

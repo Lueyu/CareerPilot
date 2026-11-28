@@ -129,7 +129,8 @@ async def test_run_encoding_opt_in_reaches_context_without_rewriting_steps(db_se
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode', [None, 'sse-v1'])
-async def test_worker_reads_transport_only_from_explicit_run_metadata(monkeypatch, mode):
+async def test_worker_reads_transport_only_from_explicit_run_metadata(monkeypatch, mode, normal_recovery_for_session_double):
+    normal_recovery_for_session_double(worker)
     step = SimpleNamespace(error_category=None, attempts=[])
     run = SimpleNamespace(model_config_fingerprint='', budget={}, result_meta={'transport_mode': mode} if mode else {})
     project = SimpleNamespace(id=2)

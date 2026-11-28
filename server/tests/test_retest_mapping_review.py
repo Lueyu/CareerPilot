@@ -12,7 +12,9 @@ from app.services.learning_exposure import exposed_families
 
 
 @pytest.mark.asyncio
-async def test_only_confirmed_current_criteria_are_reviewed_in_the_active_workspace(db_session, test_workspace):
+async def test_only_confirmed_current_criteria_are_reviewed_in_the_active_workspace(
+    db_session, test_workspace, enrolled_default_owner,
+):
     other = Workspace(slug=f"test-{uuid4().hex}", name="Other workspace", is_demo=False)
     shared = Question(
         short_code=f"T-{uuid4().hex[:20]}", title="How does retrieval ranking work?",
@@ -33,7 +35,9 @@ async def test_only_confirmed_current_criteria_are_reviewed_in_the_active_worksp
     app.dependency_overrides[get_session] = lambda: db_session
 
     try:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                     headers={"Authorization": "Bearer " + enrolled_default_owner,
+                                              "X-Workspace": test_workspace.slug}) as client:
             question_url = f"/api/v1/retest-mappings/{shared.id}"
             criterion_url = f"{question_url}/c1"
             review = await client.get(question_url)
@@ -63,6 +67,7 @@ async def test_only_confirmed_current_criteria_are_reviewed_in_the_active_worksp
             assert await exposed_families(db_session, test_workspace.id) == set()
 
             current_workspace = other
+            client.headers["X-Workspace"] = other.slug
             assert (await client.get(f"/api/v1/retest-mappings/{owned.id}")).status_code == 404
             owned_approval = {**approval, "rubric_version": question_snapshot(owned)["rubric"]["rubric_version"]}
             assert (await client.put(f"/api/v1/retest-mappings/{owned.id}/c1", json=owned_approval)).status_code == 404
@@ -71,10 +76,12 @@ async def test_only_confirmed_current_criteria_are_reviewed_in_the_active_worksp
             other_saved = await client.put(criterion_url, json=other_approval)
             assert other_saved.status_code == 200
             current_workspace = test_workspace
+            client.headers["X-Workspace"] = test_workspace.slug
             assert (await client.get(question_url)).json()["criteria"][0]["behavior_key"] == "retrieval.rerank"
             assert (await client.delete(criterion_url, params={"rubric_version": version})).status_code == 204
             assert (await client.get(question_url)).json()["criteria"][0]["behavior_key"] is None
             current_workspace = other
+            client.headers["X-Workspace"] = other.slug
             assert (await client.get(question_url)).json()["criteria"][0]["behavior_key"] == "ranking.quality"
 
             shared.rubric = {"points": ["A changed criterion", "A new criterion"]}
