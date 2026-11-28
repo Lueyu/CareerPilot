@@ -165,7 +165,7 @@ def parse_plan(md: str) -> tuple[list[dict], list[str], list[str]]:
                         "track": cells[0], "ids": cells[1],
                         "work": cells[2], "dep": cells[3],
                     })
-            elif s.startswith("**门禁**") or s.startswith("**注意**") or s.startswith("**为什么"):
+            elif s.startswith(("**门禁**", "**注意**", "**为什么")):
                 wave["notes"].append(s)
         elif section == "deps" and line.startswith("- "):
             deps.append(line[2:].strip())
@@ -436,7 +436,7 @@ footer{color:var(--dim);font-size:12px;text-align:center;padding:20px}
 </head>
 <body>
 <header>
-  <h1>CareerPilot 施工时间线 <span class="sub">60 项短板 · 7 波排程 · 同波可并行 / 跨波硬依赖 · 事实源 KNOWN_ISSUES.md</span></h1>
+  <h1>CareerPilot 施工时间线 <span class="sub">__ITEM_COUNT__ 项短板 · __WAVE_COUNT__ 波排程 · 同波可并行 / 跨波硬依赖 · 事实源 KNOWN_ISSUES.md</span></h1>
   <a class="chip" href="index.html">← 返回短板看板</a>
   <span class="sub" id="stats" style="margin-left:12px"></span>
 </header>
@@ -577,7 +577,11 @@ def main() -> None:
     waves, deps, miles = parse_plan(SRC.read_text(encoding="utf-8"))
     if waves:
         tdata = {"items": items, "waves": waves, "deps": deps, "miles": miles}
-        thtml = TIMELINE_TEMPLATE.replace("__DATA__", json.dumps(tdata, ensure_ascii=False))
+        thtml = (
+            TIMELINE_TEMPLATE.replace("__DATA__", json.dumps(tdata, ensure_ascii=False))
+            .replace("__ITEM_COUNT__", str(len(items)))
+            .replace("__WAVE_COUNT__", str(len(waves)))
+        )
         OUT_TIMELINE.write_text(thtml, encoding="utf-8")
         n_tracks = sum(len(w["tracks"]) for w in waves)
         print(f"生成 {OUT_TIMELINE.relative_to(ROOT)}：{len(waves)} 波 / {n_tracks} 轨道 / "
