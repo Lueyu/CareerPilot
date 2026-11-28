@@ -5,6 +5,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import text
 
 from app.api.public_dashboard import dashboard, router
 from app.api.public_library import ORIGIN
@@ -20,17 +21,25 @@ def thread(workspace, mode, title, updated_at):
 
 
 @pytest.mark.asyncio
-async def test_dashboard_rejects_anonymous_workspace_selection(monkeypatch):
+async def test_dashboard_rejects_anonymous_workspace_selection(monkeypatch, db_session):
     origin = "https://dashboard.test"
     monkeypatch.setenv("SEED_PUBLIC_ORIGIN", origin)
     monkeypatch.setenv("SEED_SESSION_SECRET", token_urlsafe(48))
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")
-    app.dependency_overrides[get_session] = lambda: None
+    app.dependency_overrides[get_session] = lambda: db_session
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=origin) as client:
         response = await client.get("/api/v1/dashboard", headers={"X-Expected-Workspace": "42"})
-    assert response.status_code == 401
-    assert response.json()["detail"]["code"] == "session_required"
+        assert response.status_code == 401
+        assert response.json()["detail"]["code"] == "session_required"
+        quarantine = await db_session.begin_nested()
+        try:
+            await db_session.execute(text("UPDATE recovery_control SET access_state='QUARANTINED'"))
+            blocked = await client.get("/api/v1/dashboard", headers={"X-Expected-Workspace": "42"})
+            assert blocked.status_code == 503
+            assert blocked.json()["detail"]["code"] == "RECOVERY_QUARANTINED"
+        finally:
+            await quarantine.rollback()
 
 
 @pytest.mark.asyncio
