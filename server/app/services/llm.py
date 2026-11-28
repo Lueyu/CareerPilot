@@ -22,6 +22,7 @@ import httpx
 from sqlalchemy import select
 
 from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
+from app.services.failure_signals import FailureCode, record_failure
 from app.services.llm_endpoint_config import resolve_llm_config
 from app.services.llm_stream import ChatCompletionStream, StreamFailure
 from app.services.model_outbound import ModelOutboundPolicy, OutboundPolicyError, model_client
@@ -49,9 +50,11 @@ async def get_llm_config() -> dict[str, Any]:
             raise SecretStorageError()
     except SecretStorageError:
         set_llm_config_cache({})
+        record_failure(FailureCode.CONFIG_DENIED)
         raise
     except Exception:
         set_llm_config_cache({})
+        record_failure(FailureCode.CONFIG_READ)
         raise SecretStorageError() from None
     set_llm_config_cache(merged)
     return merged
@@ -296,6 +299,7 @@ class AgentAdapter:
             self.last_error = {"kind": "cancelled"}
             raise
         except Exception:
+            record_failure(FailureCode.ADAPTER_FAILED)
             self.last_error = {"kind": "invalid_response"}
             # Keep the existing None-return contract; callers decide whether a
             # fallback is valid for their operation.
@@ -350,7 +354,7 @@ class AgentAdapter:
                              duration_ms=duration_ms, cost_cny=cost or 0.0, detail=detail,
                              status="OK" if result is not None else "ERROR")
                 except Exception:  # span 记录失败不影响主流程
-                    pass
+                    record_failure(FailureCode.SPAN_WRITE)
             # Caller-facing last_error keeps its coarse `kind` contract: failover
             # and user diagnostics read it. Only the persisted metric carries the
             # finer SSE code, so every failure has an actionable reason. Codes
@@ -379,7 +383,7 @@ class AgentAdapter:
                     billing_call_id=call_id, workspace_id=billing_scope.workspace_id if billing_scope else None,
                 )
             except Exception:
-                pass
+                record_failure(FailureCode.METRIC_WRITE)
 
     async def _record_metric(self, *, kind: str, provider: str | None, model: str | None,
                              duration_ms: int, ttft_ms: int | None, usage: dict,
