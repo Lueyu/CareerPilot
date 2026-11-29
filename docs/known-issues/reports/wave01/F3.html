@@ -1,0 +1,265 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>F3 · F3：全量 CI 门禁零豁免闭环（2,002+ 项后端隔离测试 + 前端全构建） — CareerPilot 实战教程</title><style>
+:root {
+  color-scheme: light;
+  --bg: #f4f7fb;
+  --paper: #ffffff;
+  --ink: #132238;
+  --muted: #54657e;
+  --line: #d8e2ef;
+  --brand: #0f5c4d;
+  --brand-soft: #e6f4f0;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --code-bg: #0f172a;
+  --code-ink: #e2e8f0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16.5px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 88px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topnav {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  margin-bottom: 22px; font-size: 14px;
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 13px; border-radius: 999px;
+  background: var(--paper); border: 1px solid var(--line);
+  color: var(--ink); font-weight: 500;
+}
+.pill:hover { border-color: var(--accent); text-decoration: none; }
+header.hero {
+  background: linear-gradient(135deg, #0d3b36 0%, #134e4a 55%, #1e3a5f 100%);
+  color: #fff; padding: 36px 38px; border-radius: 20px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.10);
+}
+header.hero .eyebrow {
+  display: inline-block; background: rgba(255,255,255,0.16);
+  padding: 3px 12px; border-radius: 999px; font-size: 13px; letter-spacing: 0.4px;
+}
+header.hero h1 {
+  font-size: clamp(26px, 3.6vw, 38px); line-height: 1.3; margin: 12px 0 12px;
+}
+header.hero p.lead {
+  color: #d9f2ec; font-size: 17px; max-width: 880px; margin: 0;
+}
+.meta-strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px; margin-top: 22px;
+}
+.meta-box {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 12px; padding: 10px 14px; font-size: 13.5px;
+}
+.meta-box b { display: block; color: #a7f3d0; font-size: 12px; text-transform: uppercase; }
+section.block {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: 16px; padding: 26px 30px; margin: 22px 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+section.block h2 {
+  font-size: 22px; margin: 0 0 14px; padding-bottom: 10px;
+  border-bottom: 2px solid var(--bg); display: flex; align-items: center; gap: 10px;
+}
+section.block h3 { font-size: 18px; margin: 20px 0 8px; color: #1e3a5f; }
+.callout {
+  border-left: 4px solid var(--brand); background: var(--brand-soft);
+  padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 14px 0;
+}
+.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.callout.pitch { border-left-color: var(--accent); background: var(--accent-soft); }
+.diagram-box {
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px; margin: 16px 0; overflow-x: auto; text-align: center;
+}
+.diagram-box svg { max-width: 100%; height: auto; }
+.diagram-caption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.card {
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+}
+.card h4 { margin: 0 0 8px; font-size: 16px; color: var(--brand); }
+.step-list { counter-reset: learnstep; list-style: none; padding: 0; margin: 12px 0; }
+.step-list li {
+  counter-increment: learnstep; position: relative; padding: 14px 16px 14px 54px;
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px;
+}
+.step-list li::before {
+  content: counter(learnstep); position: absolute; left: 14px; top: 14px;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--brand);
+  color: #fff; font-weight: 700; font-size: 14px; display: flex;
+  align-items: center; justify-content: center;
+}
+.table-wrap { overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 14.5px; }
+th, td { border-bottom: 1px solid var(--line); padding: 11px 14px; text-align: left; vertical-align: top; }
+th { background: #eef3f9; color: #1e3a5f; font-weight: 600; }
+code {
+  font: 13.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
+  background: #edf2f7; padding: 2px 6px; border-radius: 5px; color: #0f172a;
+}
+pre {
+  background: var(--code-bg); color: var(--code-ink); padding: 16px 18px;
+  border-radius: 12px; overflow-x: auto; font: 13.5px/1.6 Consolas, monospace;
+  margin: 12px 0; white-space: pre-wrap;
+}
+pre code { background: none; color: inherit; padding: 0; }
+details.qa {
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
+  margin: 12px 0; background: #fbfdff;
+}
+details.qa summary {
+  cursor: pointer; font-weight: 600; color: var(--ink); list-style: none;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+details.qa summary::after {
+  content: "展开答案 ＋"; font-size: 12.5px; color: var(--accent);
+  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+}
+details.qa[open] summary::after { content: "收起 －"; }
+details.qa .ans {
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); color: #1e293b;
+}
+.tag-badge {
+  display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 6px;
+  font-weight: 600; background: var(--brand-soft); color: var(--brand);
+}
+.tag-badge.p0 { background: var(--danger-soft); color: var(--danger); }
+.tag-badge.p1 { background: var(--warn-soft); color: var(--warn); }
+footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 13.5px; }
+@media (max-width: 640px) {
+  main { padding: 16px 12px 60px; }
+  header.hero, section.block { padding: 20px 18px; }
+}
+</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
+    <header class="hero">
+      <span class="eyebrow">第 0 波 · 收口与排雷 · 条目 F3 · P0</span>
+      <h1>F3：全量 CI 门禁零豁免闭环（2,002+ 项后端隔离测试 + 前端全构建）</h1>
+      <p class="lead">把「只在本地跑顺风测试」变成 GitHub Actions 每次 PR 自动拉起真实 PostgreSQL 16 + age v1.3.2 加密备份工具链的 100% 零豁免硬门禁。</p>
+      <div class="meta-strip">
+        <div class="meta-box"><b>核心能力域</b>工程可靠性 / CI-CD 质量门禁 / 跨平台容器化测试</div>
+        <div class="meta-box"><b>关联 PR / 提交</b>PR #50 → dev (4cbb877)</div>
+        <div class="meta-box"><b>验证结果</b>GitHub Actions 4 任务全绿（2,002+ passed, 0 failed；契约自检 11/11 PASS）</div>
+        <div class="meta-box"><b>面试重要度</b>★★★★☆（工程底线必问：你如何保证 Agent 高速迭代不破窗？）</div>
+      </div>
+    </header>
+    
+    <section class="block">
+      <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
+      <div class="callout"><b>一句话生活类比：</b>就像化工厂不能只给办公室装烟雾报警器、却把反应釜车间的传感器全拔掉——CI 如果用 `--ignore` 跳过慢测试或挂 `continue-on-error` 放水，最危险的数据库并发锁、子进程沙箱和加密备份恢复演练永远在裸奔。</div>
+      <p>在这次改造前，仓库里虽然攒了近两千条高价值的隔离集成测试（覆盖私有模型先冻结后结算、DNS 防重绑定、F6 `age` 加密备份恢复演练、多轮中断续跑），但 CI 配置却存在豁免缺口和跨平台环境漂移隐患。</p><p>一旦我们在本地 Windows 上改完代码直接合入，Linux 容器环境下的虚拟内存限制（`RLIMIT_AS`）、PostgreSQL 16 客户端主版本校验、`age v1.3.2` 备份加密二进制缺失、甚至 Python 3.12 小版本升级带来的 `HTMLParser` 解析差异，都会在部署时突然暴雷。</p><p>F3 的目标非常纯粹：在 `.github/workflows/ci.yml` 中建立「零 `--ignore` 豁免、零 `continue-on-error` 放水」的四路全量门禁，并把把关规则本身写成静态契约测试 `.github/workflows/tests/test_ci_gate.py`，防止任何人未来偷偷给 CI 松绑。</p>
+    </section>
+    
+    <section class="block">
+      <h2>2. 图解架构演进与我的思考过程</h2>
+      <div class="diagram-box">
+        
+<svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="F3 全量零豁免 CI 门禁架构图">
+  <rect x="10" y="10" width="860" height="280" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+  <rect x="28" y="88" width="145" height="118" rx="12" fill="#0f5c4d"/>
+  <text x="100" y="128" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="bold">Git Push / PR</text>
+  <text x="100" y="154" text-anchor="middle" fill="#a7f3d0" font-size="12.5">目标分支: dev / master</text>
+  <text x="100" y="178" text-anchor="middle" fill="#d1fae5" font-size="12">触发 4 路并行门禁</text>
+
+  <line x1="173" y1="147" x2="215" y2="62" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="173" y1="147" x2="215" y2="122" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="173" y1="147" x2="215" y2="182" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="173" y1="147" x2="215" y2="242" stroke="#1d4ed8" stroke-width="2.2"/>
+
+  <rect x="215" y="34" width="420" height="50" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="232" y="56" fill="#1e3a8a" font-size="13.5" font-weight="bold">Job 1 · gate-contract（11 项门禁防篡改自检）</text>
+  <text x="232" y="74" fill="#475569" font-size="12">test_ci_gate.py 扫描 ci.yml：禁 --ignore、禁 continue-on-error、锁 PG16 与 age</text>
+
+  <rect x="215" y="96" width="420" height="52" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="232" y="118" fill="#065f46" font-size="13.5" font-weight="bold">Job 2 · backend（Ubuntu 24.04 + PG16 + age v1.3.2）</text>
+  <text x="232" y="137" fill="#047857" font-size="12">run_isolated_tests.py 创建独立 *_test 库 → 实跑 2,002+ 全量用例</text>
+
+  <rect x="215" y="160" width="420" height="50" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="232" y="182" fill="#1e3a8a" font-size="13.5" font-weight="bold">Job 3 · frontend（React 19 + TypeScript + Vite）</text>
+  <text x="232" y="200" fill="#475569" font-size="12">npm test (298 用例) + npm run typecheck + npm run build</text>
+
+  <rect x="215" y="222" width="420" height="48" rx="10" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="232" y="243" fill="#92400e" font-size="13.5" font-weight="bold">Job 4 · lint-baseline + Nightly Crash Probe</text>
+  <text x="232" y="261" fill="#78350f" font-size="12">ruff / eslint / knip 静态基线 + 独立定时 SIGKILL 崩溃恢复探针</text>
+
+  <line x1="635" y1="62" x2="682" y2="147" stroke="#0f5c4d" stroke-width="2.2"/>
+  <line x1="635" y1="122" x2="682" y2="147" stroke="#0f5c4d" stroke-width="2.2"/>
+  <line x1="635" y1="182" x2="682" y2="147" stroke="#0f5c4d" stroke-width="2.2"/>
+  <line x1="635" y1="242" x2="682" y2="147" stroke="#0f5c4d" stroke-width="2.2"/>
+
+  <rect x="682" y="102" width="170" height="90" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+  <text x="767" y="138" text-anchor="middle" fill="#065f46" font-size="15" font-weight="bold">准予合入 dev</text>
+  <text x="767" y="160" text-anchor="middle" fill="#047857" font-size="12">任一必选任务失败即阻断</text>
+  <text x="767" y="178" text-anchor="middle" fill="#047857" font-size="12">保护个人数据与账本</text>
+</svg>
+        
+        <div class="diagram-caption">图 1：F3 四路并行 CI 门禁与门禁契约自检拓扑（含跨平台沙箱与 age v1.3.2 加密备份工具链校验）</div>
+      </div>
+      <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
+      <p>真正把 2,002+ 条测试在 GitHub Actions Linux 容器上全量跑通时，立刻炸出了 3 个本地 Windows 永远发现不了的工业级真问题——这恰恰证明了 F3 门禁的含金量：</p><p>第一坑：Linux `RLIMIT_AS` 虚拟地址空间限制误杀 ONNX Runtime。`document_worker.py` 为防解析炸弹限制了子进程内存，但 Linux 下 `RLIMIT_AS` 限制的是虚拟内存映射（mmap），而 `rapidocr-onnxruntime` 加载模型与 OpenMP 线程池需要 ~2GB 虚拟地址空间（实际物理 RSS 很小），沿用小上限会导致图片 OCR 子进程直接 `MemoryError`。我们按 `IMAGE_SUFFIXES` 对图片解析分支精确适配虚拟地址上限，兼顾防炸弹与 OCR 可用性。</p><p>第二坑：Runner 镜像漂移与备份加密工具版本校验。`F6` 备份恢复演练要求严格的 `pg_dump` / `pg_restore` 16 主版本与 FiloSottile `age v1.3.2` 文件加密工具；我们显式固定 `ubuntu-24.04`、fail-closed 校验 `(PostgreSQL) 16.` 与 `age --version == v1.3.2`，并固定 `TZ: Asia/Shanghai` 对齐 UTC+8 自然日配额与重测排程。</p><p>第三坑：子进程 `stdout` JSON IPC 污染。结构化日志若往 `stdout` 打一行日志，就会把 `token_lifecycle` 与 `document_worker` 基于 `stdout` 传输的 JSON 结果冲坏（`JSONDecodeError: Extra data`）。我们将根日志处理器严格绑定到 `sys.stderr`，彻底隔离诊断日志与数据面 IPC。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
+          <tbody><tr><td><b>只跑轻量单元测试，用 `--ignore` 跳过备份恢复与子进程测试</b></td><td>CI 耗时短</td><td>备份恢复、子进程隔离、账本并发等高危链路失去保护（后续 C7 迁移 61 个文件时的 recovery_probe 漏改正是靠全量 CI 秒抓的！）</td><td>拒绝</td></tr><tr><td><b>用 SQLite 内存库替代 PostgreSQL 跑测试</b></td><td>无需数据库服务容器</td><td>无法验证 `pg_advisory_xact_lock`、`FOR UPDATE SKIP LOCKED`、JSONB 原子更新与真实事务隔离语义</td><td>拒绝</td></tr><tr><td><b>Ubuntu 24.04 + PG16 + age v1.3.2 + 零豁免全跑 + 契约单测锁死</b></td><td>100% 还原核心存储、加密备份与进程边界，每次 PR 自动抓跨模块回归</td><td>单次 CI 约 8~9 分钟（通过并发取消与 pip/npm 缓存控制在高效区间）</td><td>采纳（F3）</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>3. 硬核拆解：具体改了哪些代码？怎么验证它真的有效？</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
+          <tbody><tr><td><code>.github/workflows/ci.yml</code></td><td>配置 gate-contract / backend / frontend / lint-baseline 四路门禁，固定 ubuntu-24.04、PG16、age v1.3.2 与 TZ: Asia/Shanghai</td><td>消除环境漂移与测试豁免</td></tr><tr><td><code>.github/workflows/nightly-crash-probe.yml</code></td><td>独立配置定时 + 手动触发的 study_chat_crash_probe.py 进程强杀恢复探针</td><td>持续验证流式生成中途崩溃后的租约过期收敛</td></tr><tr><td><code>.github/workflows/tests/test_ci_gate.py</code></td><td>11 项 unittest 契约检查：禁止 --ignore / continue-on-error / pull_request_target，校验 G6 强口令长度与凭据清空</td><td>用自动化测试锁死 CI 门禁本身，防止后续退化</td></tr><tr><td><code>server/app/services/document_worker.py</code></td><td>Linux RLIMIT_AS 针对 IMAGE_SUFFIXES 单独适配 ONNX 虚拟地址空间需求</td><td>解决 Linux 下 ONNX mmap 虚拟内存受限失败</td></tr><tr><td><code>server/app/services/bank_review_actions.py</code></td><td>前置拦截畸形 `&lt;![` SGML 声明（仅放行合法 CDATA）</td><td>修复 Python 3.12 小版本升级后 HTMLParser 安全补丁行为差异</td></tr><tr><td><code>server/app/observability.py</code></td><td>StreamHandler 严格输出至 sys.stderr</td><td>保护子进程 stdout JSON IPC 通道不被日志污染</td></tr></tbody>
+        </table>
+      </div>
+      <h3>门禁防退化自检（.github/workflows/tests/test_ci_gate.py 真实源码）</h3><p>零第三方依赖（标准库 `unittest`）直接扫描 `.github/workflows/ci.yml`，任何人试图加 `--ignore` 或 `continue-on-error` 都会在 5 秒内挂掉 `gate-contract` 任务：</p><pre><code>class CIGateContract(unittest.TestCase):
+    def test_backend_runs_full_suite_with_zero_exemptions_and_strict_pg16(self) -&gt; None:
+        body = self.jobs[&quot;backend&quot;]
+        self.assertIn(&quot;python run_isolated_tests.py tests&quot;, body)
+        self.assertNotIn(&quot;--ignore&quot;, body)
+        self.assertNotIn(&quot;continue-on-error&quot;, body)
+        self.assertIn(&quot;postgresql-client-16&quot;, body)
+        self.assertNotIn(&quot;|| sudo apt-get install&quot;, body)
+        self.assertIn(r&quot;\(PostgreSQL\) 16\.&quot;, body)
+        self.assertIn(&quot;age-v1.3.2-linux-amd64.tar.gz&quot;, body)</code></pre>
+      <h3>真实隔离环境验证回执</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
+          <tbody><tr><td>GitHub Actions 全量门禁实跑</td><td>4 个 Job 全部 PASS（Backend 2,002+ passed, 0 failed；Frontend 298 passed + typecheck + build）</td><td><code>Actions Run #46291540192</code></td></tr><tr><td>门禁防篡改契约自检</td><td>11 项 unittest 门禁契约断言全部通过</td><td><code>python .github/workflows/tests/test_ci_gate.py</code></td></tr><tr><td>实战拦截验证（C7 PR #79）</td><td>在 C7 迁移 61 个文件时精准抓出 recovery_probe.py 调用签名漏改</td><td><code>Actions Run #46301366195 → 修复后全绿</code></td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
+      <ol class="step-list"><li><b>第 1 步：读懂「独立一次性测试库」防呆隔离机制</b><br>打开 `server/run_isolated_tests.py` 与 `.github/workflows/ci.yml`：观察它如何每次自动创建带随机后缀的 `*_test` 隔离数据库并在跑完后销毁，同时清空所有 `*_API_KEY` 环境变量，确保零真金白银外发、零污染个人 `15432` 实例。</li><li><b>第 2 步：亲手跑一次 0.01 秒的门禁契约自检</b><br>在仓库根目录运行 `python .github/workflows/tests/test_ci_gate.py`，看到 `Ran 11 tests ... OK`；理解为什么连权限 `contents: read`、禁用 `pull_request_target` 和 `TZ: Asia/Shanghai` 都要写进契约。</li><li><b>第 3 步：重点吃透「虚拟内存 RLIMIT_AS vs 物理内存 RSS」与「stdout IPC 隔离」两个真坑</b><br>打开 `server/app/services/document_worker.py` 与 `server/app/observability.py`：这两个跨平台踩坑案例在面试官问「你在项目里遇到过什么印象深刻的 Linux 容器疑难杂症」时，是极佳的一手实战素材！</li></ol>
+      <h3>合上代码自测一下（点击展开答案）</h3>
+      <details class="qa"><summary>自测题 1：为什么在子进程架构里，结构化日志必须打到 stderr 而绝对不能打到 stdout？</summary><div class="ans">因为父子进程（如 `document_worker`、`token_lifecycle`）通过 `stdout` 传输机器可读的 JSON 载荷（IPC）；一旦日志初始化往 `stdout` 混入一行文本，父进程 `json.loads` 就会报 `Extra data` 崩溃。POSIX 规范中数据流走 stdout、诊断日志走 stderr。</div></details><details class="qa"><summary>自测题 2：为什么 CI 里专门安装 `age v1.3.2` 和 `postgresql-client-16`？</summary><div class="ans">`F6` 加密备份恢复守卫使用 FiloSottile 的现代文件加密工具 `age` 对 `pg_dump` 16 生成的备份归档做信封加密并在隔离新库实测 `pg_restore`；锁死主版本才能保证备份恢复演练在 CI 上 100% 真实跑通而非跳过。</div></details><details class="qa"><summary>自测题 3：Linux 下给运行 ONNX 推理的子进程设过小的 `RLIMIT_AS` 为什么会崩，即使图片只有 100KB？</summary><div class="ans">`RLIMIT_AS` 限制的是虚拟地址空间总量（含动态库 `.so` 映射、ONNX Runtime 内存池和多线程栈预留），不是物理驻留内存 RSS；ONNX Runtime 启动即映射超 1GB 虚拟地址，触发 mmap ENOMEM。</div></details>
+    </section>
+    
+    <section class="block">
+      <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
+      <div class="callout pitch">
+        <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
+        在推进 Agent 多轮网关重构前，我先把项目的全量 CI 门禁建成了零豁免闭环：每次 PR 自动在隔离的 PostgreSQL 16 容器与 `age v1.3.2` 备份加密工具链上跑满 2,000+ 条集成测试和前端全构建，并用 11 项静态契约测试禁止 `--ignore` 跳过或 `continue-on-error` 放水。在打通跨平台门禁的过程中，我还定位并解决了 Linux `RLIMIT_AS` 虚拟地址空间误杀 ONNX OCR 子进程、以及 `structlog` 写入 `stdout` 污染子进程 JSON IPC 通道两个隐蔽问题。后续做全仓 61 文件无状态网关净切时，这套门禁实打实拦住了恢复探针的签名漏改。
+      </div>
+      <h3>资深面试官大概率顺着追问的深水区问题</h3>
+      <details class="qa" open><summary>🔥 面试官追问 1：2,000 多条集成测试每次 PR 都全跑，随着测试涨到 1 万条 CI 变慢怎么办？你会怎么分层而不牺牲安全性？</summary><div class="ans"><p><b>考察意图：</b>考察工程效率与质量保障的平衡能力，看你是不是只会蛮干。</p><p><b>满分回答框架：</b>分三层演进：① 当前 8~9 分钟内坚持 PR 全跑，性价比最高；② 超过 10 分钟后用 `pytest-xdist` 按测试模块分配独立一次性 `_test` 数据库并行分片（4 shard 可压回 2~3 分钟），仍然保持 PR 零豁免全覆盖；③ 只有真正耗时长达数十分钟的循环强杀压测（如 `study_chat_crash_probe.py`）才拆到独立 `nightly-crash-probe.yml` 每日定时巡检 + 关键路径按需触发。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：你提到用真实 PostgreSQL 跑测试，怎么防止开发者本地误跑测试把自己的真实个人库清空了？</summary><div class="ans"><p><b>考察意图：</b>考察破坏性操作防呆设计（Safety by Construction）。</p><p><b>满分回答框架：</b>做了多重硬锁：① 统一入口 `run_isolated_tests.py` 每次自动创建一次性 `careerpilot_suite_&lt;timestamp&gt;_&lt;rand&gt;_test` 新库并在结束后销毁；② 测试夹具与恢复演练入口强制校验目标库名以 `_test` 结尾且隔离于个人实例 `15432` 生产库，不满足前置条件直接抛异常熔断退出。</p></div></details><details class="qa" open><summary>🔥 面试官追问 3：如果上游大模型在 CI 里不能真调（费钱且不稳定），你们怎么测流式超时、断流和计费边界？</summary><div class="ans"><p><b>考察意图：</b>考察确定性测试替身（Deterministic Fake Transport）设计。</p><p><b>满分回答框架：</b>我们在 `ci.yml` 显式清空全部 `*_API_KEY`，并在测试中通过 `httpx.MockTransport` 与受控字节流生成器构造确定性故障注入：包括按奇数字节切碎 UTF-8 中文与 SSE `tool_calls` 增量帧、模拟收到响应头后中途断流、模拟 DNS 轮询与私网重绑定返回等，既零外网开销毫秒级复现，又完整穿过真实的流解析状态机与 PostgreSQL `PrivateModelCall` 账本事务。</p></div></details>
+      <div class="callout warn">
+        <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>不要宣称 CI 包含真实云端商业大模型在线拨测（CI 显式清空 API Key 跑确定性传输层桩，真实供应商连通性由本地/线上受控冒烟验证）。</li><li>`lint-baseline` 任务对存量风格统计为非阻断摘要（advisory baseline），而 `gate-contract`、`backend`、`frontend` 三大功能与安全门禁为 100% 硬阻断。</li></ul>
+      </div>
+    </section>
+    <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>

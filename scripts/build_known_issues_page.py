@@ -260,6 +260,8 @@ a{color:var(--p2)}
   <div class="bar" id="filters"></div>
   <div class="bar">
     <a class="chip" href="timeline.html" style="text-decoration:none">📅 施工时间线 →</a>
+    <a class="chip" href="reports/wave01/index.html" style="text-decoration:none;border-color:#3ecf8e;color:#3ecf8e">📘 第 0+1 波 Agent 底座 10 篇图文教程 →</a>
+    <a class="chip" href="reports/wave1/index.html" style="text-decoration:none">🛡️ 安全止血 16 篇报告 →</a>
     <input type="search" id="q" placeholder="搜索标题 / 代码路径 / 关键词…">
     <button class="chip" id="expandAll">全部展开</button>
     <button class="chip" id="collapseAll">全部收起</button>
@@ -454,6 +456,8 @@ footer{color:var(--dim);font-size:12px;text-align:center;padding:20px}
 <header>
   <h1>CareerPilot 施工时间线 <span class="sub">__SUMMARY__ · 同波可并行 / 跨波硬依赖 · 事实源 KNOWN_ISSUES.md</span></h1>
   <a class="chip" href="index.html">← 返回短板看板</a>
+  <a class="chip" href="reports/wave01/index.html" style="border-color:#3ecf8e;color:#3ecf8e">📘 第 0+1 波 Agent 底座 10 篇图文教程 →</a>
+  <a class="chip" href="reports/wave1/index.html">🛡️ 安全止血 16 篇报告 →</a>
   <span class="sub" id="stats" style="margin-left:12px"></span>
 </header>
 <main>

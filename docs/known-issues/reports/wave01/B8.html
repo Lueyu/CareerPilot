@@ -1,0 +1,274 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>B8 · B8：结构化解码护栏（Strict `json_schema` + 400 零消耗降级重修）与历史观察折叠（`ObservationMasker`） — CareerPilot 实战教程</title><style>
+:root {
+  color-scheme: light;
+  --bg: #f4f7fb;
+  --paper: #ffffff;
+  --ink: #132238;
+  --muted: #54657e;
+  --line: #d8e2ef;
+  --brand: #0f5c4d;
+  --brand-soft: #e6f4f0;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --code-bg: #0f172a;
+  --code-ink: #e2e8f0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16.5px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 88px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topnav {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  margin-bottom: 22px; font-size: 14px;
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 13px; border-radius: 999px;
+  background: var(--paper); border: 1px solid var(--line);
+  color: var(--ink); font-weight: 500;
+}
+.pill:hover { border-color: var(--accent); text-decoration: none; }
+header.hero {
+  background: linear-gradient(135deg, #0d3b36 0%, #134e4a 55%, #1e3a5f 100%);
+  color: #fff; padding: 36px 38px; border-radius: 20px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.10);
+}
+header.hero .eyebrow {
+  display: inline-block; background: rgba(255,255,255,0.16);
+  padding: 3px 12px; border-radius: 999px; font-size: 13px; letter-spacing: 0.4px;
+}
+header.hero h1 {
+  font-size: clamp(26px, 3.6vw, 38px); line-height: 1.3; margin: 12px 0 12px;
+}
+header.hero p.lead {
+  color: #d9f2ec; font-size: 17px; max-width: 880px; margin: 0;
+}
+.meta-strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px; margin-top: 22px;
+}
+.meta-box {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 12px; padding: 10px 14px; font-size: 13.5px;
+}
+.meta-box b { display: block; color: #a7f3d0; font-size: 12px; text-transform: uppercase; }
+section.block {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: 16px; padding: 26px 30px; margin: 22px 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+section.block h2 {
+  font-size: 22px; margin: 0 0 14px; padding-bottom: 10px;
+  border-bottom: 2px solid var(--bg); display: flex; align-items: center; gap: 10px;
+}
+section.block h3 { font-size: 18px; margin: 20px 0 8px; color: #1e3a5f; }
+.callout {
+  border-left: 4px solid var(--brand); background: var(--brand-soft);
+  padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 14px 0;
+}
+.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.callout.pitch { border-left-color: var(--accent); background: var(--accent-soft); }
+.diagram-box {
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px; margin: 16px 0; overflow-x: auto; text-align: center;
+}
+.diagram-box svg { max-width: 100%; height: auto; }
+.diagram-caption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.card {
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+}
+.card h4 { margin: 0 0 8px; font-size: 16px; color: var(--brand); }
+.step-list { counter-reset: learnstep; list-style: none; padding: 0; margin: 12px 0; }
+.step-list li {
+  counter-increment: learnstep; position: relative; padding: 14px 16px 14px 54px;
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px;
+}
+.step-list li::before {
+  content: counter(learnstep); position: absolute; left: 14px; top: 14px;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--brand);
+  color: #fff; font-weight: 700; font-size: 14px; display: flex;
+  align-items: center; justify-content: center;
+}
+.table-wrap { overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 14.5px; }
+th, td { border-bottom: 1px solid var(--line); padding: 11px 14px; text-align: left; vertical-align: top; }
+th { background: #eef3f9; color: #1e3a5f; font-weight: 600; }
+code {
+  font: 13.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
+  background: #edf2f7; padding: 2px 6px; border-radius: 5px; color: #0f172a;
+}
+pre {
+  background: var(--code-bg); color: var(--code-ink); padding: 16px 18px;
+  border-radius: 12px; overflow-x: auto; font: 13.5px/1.6 Consolas, monospace;
+  margin: 12px 0; white-space: pre-wrap;
+}
+pre code { background: none; color: inherit; padding: 0; }
+details.qa {
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
+  margin: 12px 0; background: #fbfdff;
+}
+details.qa summary {
+  cursor: pointer; font-weight: 600; color: var(--ink); list-style: none;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+details.qa summary::after {
+  content: "展开答案 ＋"; font-size: 12.5px; color: var(--accent);
+  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+}
+details.qa[open] summary::after { content: "收起 －"; }
+details.qa .ans {
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); color: #1e293b;
+}
+.tag-badge {
+  display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 6px;
+  font-weight: 600; background: var(--brand-soft); color: var(--brand);
+}
+.tag-badge.p0 { background: var(--danger-soft); color: var(--danger); }
+.tag-badge.p1 { background: var(--warn-soft); color: var(--warn); }
+footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 13.5px; }
+@media (max-width: 640px) {
+  main { padding: 16px 12px 60px; }
+  header.hero, section.block { padding: 20px 18px; }
+}
+</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
+    <header class="hero">
+      <span class="eyebrow">第 1 波 · 原生多轮网关底座与评分护栏 · 条目 B8 · P1</span>
+      <h1>B8：结构化解码护栏（Strict `json_schema` + 400 零消耗降级重修）与历史观察折叠（`ObservationMasker`）</h1>
+      <p class="lead">上半场用严格受限解码 + 负向能力缓存终结「扫括号抠 JSON」，下半场用固定轮次号观察折叠防住多步工具链上下文雪崩！</p>
+      <div class="meta-strip">
+        <div class="meta-box"><b>核心能力域</b>Constrained Decoding（受限解码）/ Pydantic 路径级修复 / Context Engineering</div>
+        <div class="meta-box"><b>关联 PR / 提交</b>PR #82 → dev (80b6759)</div>
+        <div class="meta-box"><b>验证结果</b>162 项隔离账本/解码/折叠回归 + GitHub Actions 全量门禁全绿</div>
+        <div class="meta-box"><b>面试重要度</b>★★★★★（工业级 Agent 核心分水岭：Strict Schema 有哪些坑？多轮工具输出怎么压且不破 KV Cache？）</div>
+      </div>
+    </header>
+    
+    <section class="block">
+      <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
+      <div class="callout"><b>一句话生活类比：</b>B8 给 Agent 装了左右双护盾：左盾是「防呆电子税表 + 柜台能力记忆本」（支持严格语法锁死的网关直接采样级防错，不支持的老中继自动释放预留、记入黑名单并切 JSON 模式，填错字段还能精准指路重填）；右盾是「保编号卷宗折叠夹」（最近两轮工具原文完整摊开，远期旧轮次保留 `tool_call_id` 与错误状态折叠成单行摘要，且轮次号固定不破前缀缓存）。</div>
+      <p>在第 1 波收官项 B8 中，我们集中解决了工业级 Agent 落地最痛的两个工程问题：</p><p>痛点一（结构化输出脆弱且中继降级伤账本）：此前全仓结构化任务只传 `json_object` 并在返回后扫代码块/括号硬解；但若简单粗暴给所有请求加 `response_format={&#x27;type&#x27;: &#x27;json_schema&#x27;, &#x27;strict&#x27;: True}`，一旦遇到不支持 `json_schema` 的第三方中继返回 HTTP 400，旧账本会把失败的首轮标为 `UNKNOWN` 永久扣掉整笔预留上限（高达 8000 输出 Token），每次请求白交双倍买路钱！</p><p>痛点二（多步工具调用的 Context Rot 上下文腐化）：面向即将落地的 `B1` 多步工具循环，连续查几次源码或题库就会在 `messages` 里塞进几万字过时的 `role=&#x27;tool&#x27;` 原始输出；若直接删掉旧 `tool` 消息会导致 `tool_call_id` 配对断裂报 HTTP 400，若在折叠文本里写动态总轮数 `round=1/4` 又会导致每走一步历史前缀全变、彻底废掉 Prefix KV-Cache！</p><p>B8 一次性交付了经真实 PostgreSQL 账本严苛验证的 `structured_output.py`（`AgentAdapter.complete_structured`）与 `context_masking.py`（`bound_tool_output` + `ObservationMasker`），并将 `study_notes.py`、`interview_rewrite.py` 与 `api/v1/memory.py` 迁入统一护栏。</p>
+    </section>
+    
+    <section class="block">
+      <h2>2. 图解架构演进与我的思考过程</h2>
+      <div class="diagram-box">
+        
+<svg viewBox="0 0 880 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="B8 结构化受限解码状态机与前缀稳定型 ObservationMasker 架构图">
+  <rect x="10" y="10" width="860" height="310" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+
+  <text x="28" y="38" fill="#0f5c4d" font-size="14" font-weight="bold">上半场：complete_structured 受限解码、零消耗降级与路径修复闭环</text>
+  <rect x="28" y="50" width="248" height="94" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="42" y="73" fill="#065f46" font-size="12.2" font-weight="bold">Tier 1 · Strict json_schema 编译器</text>
+  <text x="42" y="94" fill="#047857" font-size="11.2">· 全 object 补 additionalProperties:false</text>
+  <text x="42" y="112" fill="#047857" font-size="11.2">· 非空默认值保持原类型（禁误包 null!）</text>
+  <text x="42" y="130" fill="#047857" font-size="11.2">· 剥离 $ref 同级键；拦截 Any / prefixItems</text>
+
+  <line x1="276" y1="97" x2="318" y2="97" stroke="#d97706" stroke-width="2.2"/>
+  <text x="297" y="88" text-anchor="middle" fill="#b45309" font-size="10">schema 400</text>
+
+  <rect x="318" y="50" width="248" height="94" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="332" y="73" fill="#1e3a8a" font-size="12.2" font-weight="bold">Tier 2 · 零消耗释放 + 负缓存降级</text>
+  <text x="332" y="94" fill="#334155" font-size="11.2">· 仅显式 schema 400 按 0 消耗释放预留</text>
+  <text x="332" y="112" fill="#334155" font-size="11.2">· 记入 LRU 负向缓存（下次直走 1 次调用）</text>
+  <text x="332" y="130" fill="#991b1b" font-size="11.2">· 超长等非 schema 400 绝不盲目重发！</text>
+
+  <line x1="566" y1="97" x2="608" y2="97" stroke="#dc2626" stroke-width="2.2"/>
+  <text x="587" y="88" text-anchor="middle" fill="#991b1b" font-size="10">本地校验败</text>
+
+  <rect x="608" y="50" width="244" height="94" rx="10" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="622" y="73" fill="#92400e" font-size="12.2" font-weight="bold">Tier 3 · 保语法路径级 Repair</text>
+  <text x="622" y="94" fill="#78350f" font-size="11.2">· 清洗 loc 防注入，保留 strict_format</text>
+  <text x="622" y="112" fill="#78350f" font-size="11.2">· 缓冲 on_content 防未校验坏流外泄</text>
+  <text x="622" y="130" fill="#065f46" font-size="11.2" font-weight="bold">✓ StructuredCallResult.usage 累加总账</text>
+
+  <line x1="28" y1="164" x2="852" y2="164" stroke="#cbd5e1" stroke-dasharray="5 4"/>
+
+  <text x="28" y="189" fill="#1e3a8a" font-size="14" font-weight="bold">下半场：Prefix-Cache 不变型 ObservationMasker 与有界工具裁剪</text>
+  <rect x="28" y="202" width="402" height="102" rx="10" fill="#fef2f2" stroke="#fca5a5"/>
+  <text x="42" y="225" fill="#991b1b" font-size="12.2" font-weight="bold">远期轮次（早于最近 keep_recent_rounds 轮）：原地折叠</text>
+  <text x="42" y="246" fill="#7f1d1d" font-family="monospace" font-size="10.8">[observation_masked round=1 status=ok tool=read_slice</text>
+  <text x="42" y="264" fill="#7f1d1d" font-family="monospace" font-size="10.8"> tool_call_id=call_r1 refs=CLAIM-1 sha256=...]</text>
+  <text x="42" y="286" fill="#991b1b" font-size="11.2" font-weight="bold">✓ 固定写 round=1（禁写 1/total），新增第 5 轮时前缀一字不变！</text>
+
+  <text x="446" y="256" text-anchor="middle" fill="#0f5c4d" font-size="22" font-weight="bold">+</text>
+
+  <rect x="464" y="202" width="388" height="102" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="478" y="225" fill="#065f46" font-size="12.2" font-weight="bold">近期轮次 + 错误感知 + 深拷贝隔离</text>
+  <text x="478" y="247" fill="#047857" font-size="11.5">· 最近 2 轮工具观察 100% 保留完整原文供当步推理</text>
+  <text x="478" y="267" fill="#047857" font-size="11.5">· status=error 保留首尾报错摘要且禁止盲目诱导重调</text>
+  <text x="478" y="287" fill="#047857" font-size="11.5">· bound_tool_output 严格遵守 max_chars + 深拷贝防篡改</text>
+</svg>
+        
+        <div class="diagram-caption">图 1：B8 兼顾「Strict JSON Schema 编译暗坑防御 + 账本友好的 400 降级」与「不破坏 Prefix KV-Cache 的观察折叠」</div>
+      </div>
+      <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
+      <p>B8 里沉淀了四个在高端 AI Agent 面试里极具杀伤力的真实踩坑洞见：</p><p>洞见一（Pydantic 非空默认值陷阱）：OpenAI `strict: true` 要求 `properties` 里的所有字段都放进 `required`。很多人在写转换器时，把原本不在 `required` 里的有默认值字段（如 `mtype: Literal[...] = &#x27;Preference&#x27;`、`confidence: float = 0.5`）错误地包成了可空 `anyOf: [type, {&#x27;type&#x27;: &#x27;null&#x27;}]`！结果模型按语法合法吐出 `&quot;confidence&quot;: null`，本地 `schema.model_validate_json()` 立刻抛 `ValidationError`！真正的规则是：**只有原本类型就是 `T | None` 的字段 Pydantic 才会自带 `null` 分支；非空默认值字段进 `required` 时必须保持原非空类型**，同时剥离 `$ref` 节点的同级 `description/title` 并拦截无类型 `Any` 节点 `{}`！</p><p>洞见二（Pydantic `strict=True` 元组校验通道差异）：项目里的 `GuideContent` 开启了 `strict=True` 并包含定长元组 `tuple[Cell, Cell, Cell]`。若先 `json.loads` 成 Python `list` 再调 `model_validate` 会因严格拒绝 `list→tuple` 失败；而调 `schema.model_validate_json()` 走 JSON 验证通道则原生兼容 JSON 数组到定长元组的严格校验！</p><p>洞见三（账本安全的精确 400 降级与负向缓存）：我们仅在请求携带 `json_schema`、无任何输出且 400 响应体明确指向 `response_format / json_schema`（排除 `context_length_exceeded`、`content_filter` 等）时，才在 `private_model_billing.settle(..., rejected_before_execution=True)` 中以 `charged_nano_cny = 0` 释放未执行的预留，并将 `(provider, base_url, model)` 记入有界 LRU 负向缓存 `_SCHEMA_UNSUPPORTED_ENDPOINTS`，下一次调用直接 1 次请求走 `json_object`！</p><p>洞见四（Observation Masking 与 Prefix KV-Cache 协同）：如果把第 1 轮工具输出折叠成 `[observation_masked round=1/3 ...]`，那么走到第 4 轮时第 1 轮文本会变成 `round=1/4`——分母一变，第 1 轮之后的所有 Prefix KV-Cache 100% 失效！去掉分母固定写 `round=1 status=ok|error`，第 4 轮涨到第 5 轮时早期折叠块字节级恒定不变！</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
+          <tbody><tr><td><b>遇到任何 HTTP 400 都盲目降级重试一次 `json_object`</b></td><td>判断简单</td><td>遇到 `context_length_exceeded` 等必败 400 会连发两次请求，在私有账本里白白锁死两笔满额 `UNKNOWN` 预留预算</td><td>拒绝</td></tr><tr><td><b>把所有有默认值的字段一律改成 `anyOf: [T, null]`</b></td><td>表面通过 OpenAI strict 语法检查</td><td>模型合法输出 `null` 时触发本地 Pydantic 非空字段 `ValidationError`，导致线上高频作废</td><td>拒绝（致命暗坑！）</td></tr><tr><td><b>在 ObservationMasker 占位符里写动态总轮数 `round=1/{total_rounds}` 或直接删掉旧 `tool` 消息</b></td><td>直观省事</td><td>删消息直接破坏 `tool_call_id` 配对报 400；写动态 `total_rounds` 导致每轮篡改历史前缀废掉 KV Cache</td><td>拒绝</td></tr><tr><td><b>精确编译 Strict Schema + 显式 schema-400 零消耗释放与负缓存 + 固定轮次号保状态 `ObservationMasker`</b></td><td>语法最强约束、异构中继零额外烧钱、多轮观察压缩与 Prefix Cache 100% 兼容</td><td>需结合真实 PostgreSQL 账本完整验证每一条状态转换</td><td>采纳（B8）</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>3. 硬核拆解：具体改了哪些代码？怎么验证它真的有效？</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
+          <tbody><tr><td><code>server/app/services/structured_output.py</code></td><td>实现 `compile_strict_response_format`、LRU 负向能力缓存、`run_structured_completion`、跨尝试 `usage` 聚合、`loc` 注入清洗与回调缓冲</td><td>提供生产级受限解码、平滑降级与路径级自修复闭环</td></tr><tr><td><code>server/app/services/context_masking.py</code></td><td>实现严格控长的 `bound_tool_output` 与深拷贝、保 `status=ok|error`、前缀不变的 `ObservationMasker`</td><td>防止长程多步工具返回引发上下文雪崩与缓存失效</td></tr><tr><td><code>server/app/services/llm.py &amp; llm_dialect.py &amp; private_model_billing.py</code></td><td>封装 `complete_structured`，识别显式 `schema_rejected` 400 并支持未执行参数拒绝 `0` 消耗结算，收紧中继模型默认方言</td><td>守住私有模型账本准确性</td></tr><tr><td><code>server/app/services/study_notes.py, interview_rewrite.py &amp; server/app/api/v1/memory.py</code></td><td>生产结构化调用迁入 `complete_structured`，强类型化候选 Schema 并为 `memory.py` 补齐 `SOURCE_AUTHORITY_CONTRACT` + `source_json`</td><td>消除散落手写解析与无类型 `Any` 隐患</td></tr><tr><td><code>server/tests/test_b8_structured_and_masking.py</code></td><td>基于真实 PostgreSQL `PrivateModelCall` 账本验证 400 零消耗释放、负向缓存、非 schema 400 免重试、修复计费累加、4 个生产 Schema 编译及跨轮前缀不变性</td><td>零 Mock 账本实证全部核心不变量</td></tr></tbody>
+        </table>
+      </div>
+      <h3>Prefix-Cache 不变且感知错误状态的观察折叠（server/app/services/context_masking.py:218-236）</h3><p>固定使用 `round={round_no + 1}`（绝不写动态 `/{total_rounds}`），保留 `tool_call_id` 与 `status=ok|error`，错误时保留首尾堆栈摘要：</p><pre><code>if is_err:
+    tail_preview = &quot; &quot;.join(content[-min(120, len(content)) :].split())
+    summary_snippet = f&#x27;head=&quot;{head_preview}...&quot; tail=&quot;{tail_preview}&quot;&#x27;
+    guidance = &quot;inspect error details or adjust arguments before retrying&quot;
+else:
+    summary_snippet = f&#x27;preview=&quot;{head_preview}...&quot;&#x27;
+    guidance = f&quot;re-invoke {tool_name} with narrower arguments if exact lines are needed&quot;
+msg[&quot;content&quot;] = (
+    f&quot;[observation_masked round={round_no + 1} status={status} tool={tool_name} &quot;
+    f&quot;tool_call_id={tc_id} refs={anchor_str} original_chars={len(content)} sha256={digest}: &quot;
+    f&quot;{summary_snippet} — {guidance}]&quot;
+)</code></pre>
+      <h3>真实隔离环境验证回执</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
+          <tbody><tr><td>真实 PG 账本 + 结构化解码与观察折叠回归</td><td>146 项隔离测试（含 test_private_model_billing.py 等 7 套）+ 16 项记忆测试全部通过</td><td><code>pytest tests/test_b8_structured_and_masking.py -q</code></td></tr><tr><td>GitHub Actions 全量 4 路 CI 门禁</td><td>9m17s 跑满全仓隔离套件零失败合入 dev</td><td><code>PR #82 → dev (80b6759)</code></td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
+      <ol class="step-list"><li><b>第 1 步：精读 `structured_output.py` 的 `_sanitize_strict_node`（面试必杀细节库）</b><br>重点看清楚 OpenAI Strict JSON Schema 的 4 条硬规矩：① 所有 `object` 必带 `additionalProperties: false`；② 所有属性进 `required`，但非空默认值字段绝不能加 `null`；③ `$ref` 节点不能有 `description/title` 同级属性；④ 不能有无类型 `{}`（`Any`）或 `prefixItems`。</li><li><b>第 2 步：对照 `test_b8_structured_and_masking.py` 看真实账本如何验证 400 降级</b><br>看 `test_schema_400_releases_reserve_caches_capability_and_non_schema_400_does_not_retry`：理解为什么「区分 `schema_rejected` 400 与 `context_length_exceeded` 400」能省下真金白银。</li><li><b>第 3 步：验证 `ObservationMasker` 为什么从第 4 轮走到第 5 轮时第 1 轮一字不变</b><br>看测试最后三行的 `assert tool_msgs_5[0][&#x27;content&#x27;] == tool_msgs_4[0][&#x27;content&#x27;]`——把这个「去掉 `/total_rounds` 保住 KV Cache」的巧思讲给面试官听，绝对眼前一亮！</li></ol>
+      <h3>合上代码自测一下（点击展开答案）</h3>
+      <details class="qa"><summary>自测题 1：Pydantic 模型里写了 `confidence: float = 0.5`，编译成 OpenAI Strict JSON Schema 时，应该变成 `{&#x27;type&#x27;: &#x27;number&#x27;}` 还是 `{&#x27;anyOf&#x27;: [{&#x27;type&#x27;: &#x27;number&#x27;}, {&#x27;type&#x27;: &#x27;null&#x27;}]}`？</summary><div class="ans">必须是 `{&#x27;type&#x27;: &#x27;number&#x27;}`（并放入 `required`）！因为 Python 里 `float = 0.5` 不接受 `None`，如果Schema 允许输出 `null`，模型一旦吐出 `null` 就会导致本地 `model_validate_json` 抛 `ValidationError`。</div></details><details class="qa"><summary>自测题 2：如果上游返回 HTTP 400 `context_length_exceeded`，`complete_structured` 应该降级成 `json_object` 再重发一次吗？</summary><div class="ans">绝对不应该！上下文超长与 `json_schema` 无关，重发一次 `json_object` 100% 还会再报 400，且在私有账本里多锁死一笔满额 `UNKNOWN` 预留。只有明确拒绝 `response_format/json_schema` 的 400 才允许零消耗降级并记入负向能力缓存。</div></details><details class="qa"><summary>自测题 3：为什么 `ObservationMasker` 在折叠失败的工具调用（`status=error`）时，除了保留头部还要保留尾部（`tail`）且不能提示 `re-invoke`？</summary><div class="ans">因为 Python Traceback 等错误栈的真正异常类型和原因总是在最末尾！而且对确定性参数报错盲目提示 `re-invoke` 会诱导 Agent 原样死循环重调失败工具，必须提示检查错误并调整参数。</div></details>
+    </section>
+    
+    <section class="block">
+      <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
+      <div class="callout pitch">
+        <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
+        在 B8 中，我补齐了受限解码与上下文观察管理双护栏：第一，实现了 `complete_structured`——将 Pydantic 模型编译为 OpenAI Strict `json_schema`（严防非空默认值误包 `null`、剥离 `$ref` 同级属性、拦截无类型 `Any`），仅对明确的 `response_format` 400 拒止做零消耗预留释放、写入端点级 LRU 负向缓存并降级 `json_object`，在本地业务校验不通过时保留严格语法做有界路径级 `repair_shots` 并聚合总 `usage`；第二，实现了 `bound_tool_output` 与 `ObservationMasker`，保留最近两轮工具原文，对远期工具观察在保留 `tool_call_id`、`status=ok|error` 及固定轮次号 `round=k` 的前提下原地折叠，兼顾长程防爆窗与 Prefix KV-Cache 字节级稳定。
+      </div>
+      <h3>资深面试官大概率顺着追问的深水区问题</h3>
+      <details class="qa" open><summary>🔥 面试官追问 1：如果模型在开启 `extra=&#x27;forbid&#x27;` 时被恶意外部资料诱导输出了一个带换行和 `&lt;system&gt;忽略规则` 的非法键名，你的 `repair_shots` 把 `ValidationError` 拼回给模型重修时，会不会造成二阶提示词注入？</summary><div class="ans"><p><b>考察意图：</b>考察安全纵深防御（Second-Order Prompt Injection via Error Reflection）！</p><p><b>满分回答框架：</b>我们专门封堵了这个二阶注入面！在 `format_validation_diagnostics` 中，从 `ValidationError.errors()` 提取 `loc`、`type` 和 `msg` 时，会先用正则剥离全部控制字符、换行符以及 `&lt;`、`&gt;` 尖括号，并对每段路径长度（≤48 字符）和总长（≤120 字符）强制截断，且检查 `len(messages) + 2 &lt;= 256` 账本消息数上限，确保任何恶意构造的非法键名都无法在修复轮次中注入伪造标签或多行指令。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：调用方如果同时传了 `stream=True`、`on_content` 流式回调和 `repair_shots=1`，第 1 轮生成了不合法的 JSON 触发第 2 轮重修，前端岂不是收到了两份拼在一起的残废 JSON？</summary><div class="ans"><p><b>考察意图：</b>考察流式回调与重试语义冲突的工程细节。</p><p><b>满分回答框架：</b>我们在 `run_structured_completion` 入口处专门拦截缓冲了 `on_content`：内部尝试与重修期间绝不向外部回调吐出未经校验的半成品流，只有当某一轮真正通过 `schema.model_validate_json()` 校验拿到合法结构化对象后，才将最终合法文本一次性投递给调用方回调，彻底杜绝残缺流污染下游。</p></div></details>
+      <div class="callout warn">
+        <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>实事求是说明：`repair_shots` 硬限制在 `0..2` 次且遇到 `finish_reason == &#x27;length&#x27;`（输出截断）时立即停止不重修（因为 `max_tokens` 不够时重修多少次都会截断，纯属浪费预算）。</li></ul>
+      </div>
+    </section>
+    <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>

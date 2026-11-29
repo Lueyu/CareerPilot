@@ -1,0 +1,250 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>I2 · I2：架构决策记录（ADR 0001–0012）与 ACCEPTED 取舍边界收口 — CareerPilot 实战教程</title><style>
+:root {
+  color-scheme: light;
+  --bg: #f4f7fb;
+  --paper: #ffffff;
+  --ink: #132238;
+  --muted: #54657e;
+  --line: #d8e2ef;
+  --brand: #0f5c4d;
+  --brand-soft: #e6f4f0;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --code-bg: #0f172a;
+  --code-ink: #e2e8f0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16.5px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 88px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topnav {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  margin-bottom: 22px; font-size: 14px;
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 13px; border-radius: 999px;
+  background: var(--paper); border: 1px solid var(--line);
+  color: var(--ink); font-weight: 500;
+}
+.pill:hover { border-color: var(--accent); text-decoration: none; }
+header.hero {
+  background: linear-gradient(135deg, #0d3b36 0%, #134e4a 55%, #1e3a5f 100%);
+  color: #fff; padding: 36px 38px; border-radius: 20px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.10);
+}
+header.hero .eyebrow {
+  display: inline-block; background: rgba(255,255,255,0.16);
+  padding: 3px 12px; border-radius: 999px; font-size: 13px; letter-spacing: 0.4px;
+}
+header.hero h1 {
+  font-size: clamp(26px, 3.6vw, 38px); line-height: 1.3; margin: 12px 0 12px;
+}
+header.hero p.lead {
+  color: #d9f2ec; font-size: 17px; max-width: 880px; margin: 0;
+}
+.meta-strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px; margin-top: 22px;
+}
+.meta-box {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 12px; padding: 10px 14px; font-size: 13.5px;
+}
+.meta-box b { display: block; color: #a7f3d0; font-size: 12px; text-transform: uppercase; }
+section.block {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: 16px; padding: 26px 30px; margin: 22px 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+section.block h2 {
+  font-size: 22px; margin: 0 0 14px; padding-bottom: 10px;
+  border-bottom: 2px solid var(--bg); display: flex; align-items: center; gap: 10px;
+}
+section.block h3 { font-size: 18px; margin: 20px 0 8px; color: #1e3a5f; }
+.callout {
+  border-left: 4px solid var(--brand); background: var(--brand-soft);
+  padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 14px 0;
+}
+.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.callout.pitch { border-left-color: var(--accent); background: var(--accent-soft); }
+.diagram-box {
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px; margin: 16px 0; overflow-x: auto; text-align: center;
+}
+.diagram-box svg { max-width: 100%; height: auto; }
+.diagram-caption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.card {
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+}
+.card h4 { margin: 0 0 8px; font-size: 16px; color: var(--brand); }
+.step-list { counter-reset: learnstep; list-style: none; padding: 0; margin: 12px 0; }
+.step-list li {
+  counter-increment: learnstep; position: relative; padding: 14px 16px 14px 54px;
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px;
+}
+.step-list li::before {
+  content: counter(learnstep); position: absolute; left: 14px; top: 14px;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--brand);
+  color: #fff; font-weight: 700; font-size: 14px; display: flex;
+  align-items: center; justify-content: center;
+}
+.table-wrap { overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 14.5px; }
+th, td { border-bottom: 1px solid var(--line); padding: 11px 14px; text-align: left; vertical-align: top; }
+th { background: #eef3f9; color: #1e3a5f; font-weight: 600; }
+code {
+  font: 13.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
+  background: #edf2f7; padding: 2px 6px; border-radius: 5px; color: #0f172a;
+}
+pre {
+  background: var(--code-bg); color: var(--code-ink); padding: 16px 18px;
+  border-radius: 12px; overflow-x: auto; font: 13.5px/1.6 Consolas, monospace;
+  margin: 12px 0; white-space: pre-wrap;
+}
+pre code { background: none; color: inherit; padding: 0; }
+details.qa {
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
+  margin: 12px 0; background: #fbfdff;
+}
+details.qa summary {
+  cursor: pointer; font-weight: 600; color: var(--ink); list-style: none;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+details.qa summary::after {
+  content: "展开答案 ＋"; font-size: 12.5px; color: var(--accent);
+  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+}
+details.qa[open] summary::after { content: "收起 －"; }
+details.qa .ans {
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); color: #1e293b;
+}
+.tag-badge {
+  display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 6px;
+  font-weight: 600; background: var(--brand-soft); color: var(--brand);
+}
+.tag-badge.p0 { background: var(--danger-soft); color: var(--danger); }
+.tag-badge.p1 { background: var(--warn-soft); color: var(--warn); }
+footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 13.5px; }
+@media (max-width: 640px) {
+  main { padding: 16px 12px 60px; }
+  header.hero, section.block { padding: 20px 18px; }
+}
+</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
+    <header class="hero">
+      <span class="eyebrow">第 0 波 · 收口与排雷 · 条目 I2 · P1</span>
+      <h1>I2：架构决策记录（ADR 0001–0012）与 ACCEPTED 取舍边界收口</h1>
+      <p class="lead">把「没来得及做」与「深思熟虑后主动取舍」彻底分清：用 12 份编号化 ADR 沉淀全局并发锁、Fail-Closed 评分、零厂商 SDK、预留结算账本与复核触发条件。</p>
+      <div class="meta-strip">
+        <div class="meta-box"><b>核心能力域</b>系统架构治理 / Architecture Decision Records / 技术取舍表达</div>
+        <div class="meta-box"><b>关联 PR / 提交</b>PR #53 → dev (db2051a)</div>
+        <div class="meta-box"><b>验证结果</b>ADR 0001–0012 索引与 KNOWN_ISSUES ACCEPTED 状态对账一致</div>
+        <div class="meta-box"><b>面试重要度</b>★★★★★（架构面必考：为什么单并发锁？为什么不用厂商 SDK？什么时候推翻重来？）</div>
+      </div>
+    </header>
+    
+    <section class="block">
+      <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
+      <div class="callout"><b>一句话生活类比：</b>就像买一辆城市通勤轿车，如果工程师被问「为什么不装越野差速锁」时支支吾吾说「以后再补」，面试官只会觉得这是个半成品；但如果拿出完整底盘设计书说明「单租户本地工作台为保上游速率配额与零双写事故，显式采用 PG 事务级 advisory lock，并在多租户并发超阈值时按分片锁演进」，这就是高级工程师的架构自信。</div>
+      <p>很多候选人在做个人 Agent 项目时最容易掉进两个极端：要么盲目堆砌 Kafka + Redis + LangChain 全家桶，结果本地启动要拉 6 个容器、一断网就丢账；要么被问到「为什么后台队列单并发、为什么不做代码执行沙箱」时心虚道歉说「时间不够还没做」。</p><p>CareerPilot 明确定位为「AI 工程师本地私有备战工作台」：核心红线是保护个人数据、评分证据真实性与私有 API 预算不透支。在这个前提下，很多克制的设计（如 `ADR-0001` 全局单并发防打爆个人 API 限流、`ADR-0002` 评分证据不足宁可标 `INSUFFICIENT_EVIDENCE` 绝不伪造分数、`ADR-0003` 不引入隐式重试的厂商重 SDK）恰恰是深思熟虑的工程亮点！</p><p>I2 在 `docs/adr/` 下建立了完整的 `0001`–`0012` 编号化架构决策记录体系，并将 `KNOWN_ISSUES.md` 中的 `B5, B6, D7, D8, J4` 五项正式收口为 `ACCEPTED`：每篇都严格包含背景、决定、备选方案、正负面代价、面向面试的诚实表述口径以及量化的**复核触发条件（Revisit Triggers）**。</p>
+    </section>
+    
+    <section class="block">
+      <h2>2. 图解架构演进与我的思考过程</h2>
+      <div class="diagram-box">
+        
+<svg viewBox="0 0 880 295" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="I2 ADR 0001-0012 架构决策全景矩阵">
+  <rect x="10" y="10" width="860" height="275" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+  <rect x="28" y="34" width="248" height="226" rx="12" fill="#0f5c4d"/>
+  <text x="152" y="66" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="bold">CareerPilot 四大架构铁律</text>
+  <text x="152" y="96" text-anchor="middle" fill="#a7f3d0" font-size="12">1. 评分与证据 Fail-Closed (0002)</text>
+  <text x="152" y="120" text-anchor="middle" fill="#a7f3d0" font-size="12">2. 预留先行防取消账本 (0008)</text>
+  <text x="152" y="144" text-anchor="middle" fill="#a7f3d0" font-size="12">3. 零厂商重 SDK 直连可控 (0003)</text>
+  <text x="152" y="168" text-anchor="middle" fill="#a7f3d0" font-size="12">4. 不可信输入硬隔离 (0009/0010)</text>
+  <rect x="46" y="192" width="212" height="48" rx="8" fill="#064e3b" stroke="#34d399"/>
+  <text x="152" y="213" text-anchor="middle" fill="#ecfdf5" font-size="12" font-weight="bold">动态演进生命周期：</text>
+  <text x="152" y="231" text-anchor="middle" fill="#fde68a" font-size="11">0004 已被 C1 正式标为 SUPERSEDED</text>
+
+  <line x1="276" y1="84" x2="320" y2="84" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="276" y1="150" x2="320" y2="150" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="276" y1="216" x2="320" y2="216" stroke="#1d4ed8" stroke-width="2.2"/>
+
+  <rect x="320" y="32" width="530" height="66" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="338" y="56" fill="#1e3a8a" font-size="13.5" font-weight="bold">并发、账本与安全底座 ADR (0001, 0002, 0008, 0009, 0010)</text>
+  <text x="338" y="77" fill="#475569" font-size="11.8">advisory lock 串行认领决策 · 评分拒造假 · 预留-结算账本 · 字面 IP 直拨 · 子进程解析池</text>
+
+  <rect x="320" y="112" width="530" height="66" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="338" y="136" fill="#065f46" font-size="13.5" font-weight="bold">网关协议与分词演进 ADR (0003, 0004 → SUPERSEDED, 0012)</text>
+  <text x="338" y="157" fill="#047857" font-size="11.8">httpx 直连可控超时与计费 · C7 原生无状态 messages 协议 · C1 取代早期 UTF-8 字节估算</text>
+
+  <rect x="320" y="192" width="530" height="68" rx="10" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="338" y="216" fill="#92400e" font-size="13.5" font-weight="bold">显式收口 ACCEPTED 的五项战略取舍 (0005, 0006, 0007, 0011)</text>
+  <text x="338" y="237" fill="#78350f" font-size="11.8">B5 策略激活熔断 · B6 确定性学习计划 · D7 静态代码评审不执行沙箱 · D8/J4 延后多模态播客评测</text>
+</svg>
+        
+        <div class="diagram-caption">图 1：I2 架构决策体系（0001–0012）——既沉淀核心安全/账本不变量，又忠实记录如 0004→C1 的架构升级轨迹</div>
+      </div>
+      <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
+      <p>梳理 73 项 `KNOWN_ISSUES` 时，最重要的一步是把「真缺陷（如 C6 题干字面量污染、C7 单字符串反模式、D9 单字绕过）」与「有意架构边界（如 D7 不在用户本机直接跑不可信代码、B5 小样本下熔断在线策略自激活）」严格分开。</p><p>我们在编写 ADR 时坚持两条硬标准：① 绝不粉饰太平——每篇 ADR 的「后果」小节必须如实写出负面代价与已知短板（例如 `ADR-0001` 直言 `pg_advisory_xact_lock` 全局单并发在多用户场景下会排队，但换来了单用户私有 API 绝不并发打爆上游 TPM 限流且认领事务锁不跨网络窗口）；② 必须给出可证伪的「复核触发条件」，说明未来业务形态变化时如何按 `workspace_id % N` 分片锁或 `FOR UPDATE SKIP LOCKED` 横向扩展。</p><p>更棒的是，ADR 体系在今晚的实战中已经发挥了动态演进价值：第 1 波 `C7` 落地后我们将 `0012-native-multiturn-gateway-and-focused-workflow-scope.md` 推进为 `ACCEPTED`，`C1` 落地后我们将启动期的 `0004-utf8-byte-token-budget.md` 正式标为 `SUPERSEDED`，让面试官看到一条清晰、诚实的系统成长脉络。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
+          <tbody><tr><td><b>为了简历好看强塞重型厂商 SDK、分布式 MQ 与本地代码执行容器</b></td><td>技术名词堆得多</td><td>隐式重试破坏 E2 两阶段账本精确性，重容器破坏本地一键启动体验并引入宿主机逃逸风险</td><td>拒绝</td></tr><tr><td><b>在 KNOWN_ISSUES 里把不做的功能一直挂着 OPEN</b></td><td>省去写文档时间</td><td>显得项目到处是未完工半成品，缺乏产品与架构定力</td><td>拒绝</td></tr><tr><td><b>建立编号化 ADR 0001–0012 + 明确 ACCEPTED 表述口径与复核条件</b></td><td>边界清晰、论据扎实，把『为什么不做』变成展示工程判断力的加分项</td><td>需逐篇核对真实代码实现与历史演进事实</td><td>采纳（I2）</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>3. 硬核拆解：具体改了哪些代码？怎么验证它真的有效？</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
+          <tbody><tr><td><code>docs/adr/README.md</code></td><td>建立 ADR 0001–0012 总索引表、状态机规范（PROPOSED / ACCEPTED / DEPRECATED / SUPERSEDED）及第 1 波细则归档</td><td>让评审者 1 分钟掌握全局架构取舍</td></tr><tr><td><code>docs/adr/0001-*.md ~ 0012-*.md</code></td><td>编写覆盖单并发锁(0001)、fail-closed 评分(0002)、零厂商 SDK(0003)、私有账本(0008)、IP 直拨(0009)、无状态多轮网关(0012)及 ACCEPTED 项的 12 篇决策记录</td><td>锚定每一处核心设计背后的工程权衡</td></tr><tr><td><code>KNOWN_ISSUES.md</code></td><td>将 B5、B6、D7、D8、J4 标记为 ACCEPTED 并关联对应 ADR，I2 标记为 DONE</td><td>聚焦核心 Agent 战役，冻结低 ROI 外围项</td></tr></tbody>
+        </table>
+      </div>
+      <h3>ADR 真实索引结构示范（摘自 docs/adr/README.md）</h3><p>熟记这几条核心 ADR 编号与核心论点，面试官问任何架构选型都能对答如流：</p><pre><code>0001: 后台任务全局单并发 (ACCEPTED) — pg_advisory_xact_lock 串行化评分与项目分析认领决策，锁不跨网络执行窗口
+0002: 评分与证据链 fail-closed (ACCEPTED) — 样本不足标 INSUFFICIENT_EVIDENCE，未执行验证禁止伪装成已验证
+0003: 不引入 LLM 与可观测性厂商 SDK (ACCEPTED) — httpx 直连兼容接口，避免黑盒隐式重试破坏计费与流式控制
+0004: 用 UTF-8 字节估算 token 预算 (SUPERSEDED) — 已由 C1 模型感知 TokenCounter 正式取代
+0012: 原生多轮消息网关契约与收敛状态验证工作流 (ACCEPTED) — 升级 AgentAdapter.complete，仅保留 mock 工作流</code></pre>
+      <h3>真实隔离环境验证回执</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
+          <tbody><tr><td>ADR 索引与文件完整性核对</td><td>0001–0012 及 11 篇第 1 波专项细则双向链接全部有效</td><td><code>PR #53 独立审查 PASS</code></td></tr><tr><td>第 1 波架构状态联动验证</td><td>0012 推进为 ACCEPTED、0004 演进为 SUPERSEDED 均已合入 dev</td><td><code>docs/adr/README.md</code></td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
+      <ol class="step-list"><li><b>第 1 步：通读 `docs/adr/README.md` 建立 12 条决策索引卡</b><br>花 10 分钟把 `0001`–`0012` 的一句话摘要过一遍，尤其分清 `0001`（全局单并发锁）、`0002`（评分 fail-closed）与 `0003`（不引入厂商 SDK）各自解决的痛点。</li><li><b>第 2 步：精读 `0003`（零厂商 SDK）与 `0008`（预留先行账本）的联动逻辑</b><br>理解为什么一旦引入 `openai` 官方 SDK 默认的后台自动重试（`max_retries=2`），在网络超时场景下就会绕过我们的 `PrivateModelCall` 预留闸门偷偷发 3 次付费请求——这就是自研薄网关的硬核理由！</li><li><b>第 3 步：掌握五项 `ACCEPTED`（`0005/0006/0007/0011`）的诚实回答模板</b><br>比如被问代码沙箱（`D7 / ADR-0007`）：先坦诚说明当前桌面个人版采用静态评审并强制打 `NOT_EXECUTED` 标签防伪造，再讲清若做多租户沙箱需采用 gVisor/Firecracker 无网只读容器 + `rlimit/seccomp`。</li></ol>
+      <h3>合上代码自测一下（点击展开答案）</h3>
+      <details class="qa"><summary>自测题 1：根据 ADR-0003，为什么 CareerPilot 不用官方 `openai` Python SDK 或 LangChain，而用 `httpx` 直连？</summary><div class="ans">① 阻止 SDK 内部黑盒自动重试绕过 `PrivateModelCall` 每次网络请求必须独立预留计费的红线；② 需要底层挂载 `PinnedModelTransport` 在 TCP 拨号瞬间钉死已核验公网 IP 防 DNS Rebinding；③ 精细控制流式首包/空闲超时与多厂商方言字段。</div></details><details class="qa"><summary>自测题 2：ADR-0001 中评分和项目分析 Worker 为什么用 `pg_advisory_xact_lock` 限制单并发，而不是一开始就开 16 路并发？</summary><div class="ans">单用户本地备战场景受限于个人 API Key 严格的 RPM/TPM 速率配额与日预算，单并发串行认领（且事务锁仅在毫秒级认领决策期持有、绝不跨长耗时 LLM 网络请求持有！）能避免自相踩踏触发 429 风暴；多租户扩展时可平滑切换为 `FOR UPDATE SKIP LOCKED`（如播客队列已采用）或按 `workspace_id % N` 分片锁。</div></details><details class="qa"><summary>自测题 3：当早期架构假设被新实现推翻时（如 ADR-0004 的 UTF-8 字节估算），应该直接删掉 0004 文件吗？</summary><div class="ans">不删！应将其状态更新为 `SUPERSEDED` 并注明由 `C1 TokenCounter` 取代，保留历史演进上下文，证明架构是在持续迭代优化的。</div></details>
+    </section>
+    
+    <section class="block">
+      <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
+      <div class="callout pitch">
+        <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
+        为了让项目的每一处技术选型都经得起深挖，我建立了编号化的 ADR（0001–0012）架构决策记录体系。比如用 `ADR-0003` 与 `0009` 解释为什么不用黑盒厂商 SDK 而用 `httpx` 配合字面 IP 绑定传输层——既防止隐式重试绕过 `ADR-0008` 的两阶段计费账本，又根除 DNS Rebinding；用 `ADR-0002` 确立评分证据链的 Fail-Closed 铁律；同时对不做本地不可信代码执行沙箱（`0007`）、小样本下熔断策略在线自激活（`0005`）等五项 `ACCEPTED` 边界给出诚实代价分析与量化的复核触发条件。
+      </div>
+      <h3>资深面试官大概率顺着追问的深水区问题</h3>
+      <details class="qa" open><summary>🔥 面试官追问 1：你在 ADR-0001 写了评分与项目分析 Worker 用全局 advisory lock 串行认领；如果持有锁期间调大模型卡了 60 秒，岂不是把数据库锁死 60 秒？</summary><div class="ans"><p><b>考察意图：</b>考察数据库事务锁粒度与长耗时外部 IO 分离的底线意识！</p><p><b>满分回答框架：</b>绝对不会跨网络请求持锁！`ADR-0001` 特别强调了『锁不跨网络执行窗口』：`pg_advisory_xact_lock` 只包裹毫秒级的『检查无其它运行中步骤并写入租约状态提交』这一个极短数据库事务；事务 `COMMIT` 释放数据库锁之后，Worker 才去发起耗时几十秒的大模型网络请求，期间靠数据库里的确认租约（Lease + Heartbeat）维持互斥。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：如果明天把 CareerPilot 演进成 500 人训练营共用的多租户服务，ADR-0001 的复核条件触发后怎么改最小代价支持横向扩容？</summary><div class="ans"><p><b>考察意图：</b>考察从单机串行到多 Worker 并发消费的平滑演进能力。</p><p><b>满分回答框架：</b>分两步平滑升级：① 将认领事务从全局单个 `advisory_lock` 改为按 `workspace_id` 维度的锁或直接复用项目中播客任务已验证的 `SELECT ... FOR UPDATE SKIP LOCKED` 模式，保证单租户内部有序控速、不同租户之间多 Worker 并行吞吐；② 搭配第 4 波 `F1` 的 PG 持久化 Outbox 表替代单机本地结果回执文件，即可无状态横向拉起多个 Worker 容器。</p></div></details>
+      <div class="callout warn">
+        <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>记准编号：0001 是全局单并发认领锁，0002 是评分与证据链 fail-closed，0003 是不引入厂商 SDK，0004（已 SUPERSEDED）是早期字节估算，0012 是原生多轮网关与收敛 `mock` 工作流——千万别张冠李戴。</li></ul>
+      </div>
+    </section>
+    <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>

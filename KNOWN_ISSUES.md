@@ -102,27 +102,27 @@
 - **为什么是问题**：牺牲了部分长尾灵活性，但换来了学习计划与失分证据 100% 可追溯、零幻觉派单。
 - **目标方案**：维持 `ACCEPTED`；待题池难度标定（D3）成熟后再评估"确定性候选召回 + 轻量重排"。
 
-### B7. LLM 网关拒绝流式 `tool_calls`、直塞厂商私有字段、每次请求新建连接且无并发安全返回契约 `P0` `OPEN`
-- **现状**：① `llm_stream.py:132-133,171-178` 遇 `tool_calls`/`function_call`/`refusal` 直接 `fail('unsupported_delta')`，`finish_reason == 'tool_calls'` 直接报 `unsupported_finish`，彻底堵死流式工具调用；② `llm.py:121-122` 不分厂商把 `thinking: {"type": ...}` 直塞所有 OpenAI 兼容端点，`llm_stream.py:155` 只认 `reasoning_content`；③ `model_outbound.py:216-220` 每次调用新建 `httpx.AsyncClient`（零连接池复用，每次重新 TLS 握手），且全局单例 `adapter` 用实例可变属性 `self.last_error / last_usage / last_response_meta` 传回诊断信息，并发调用下存在状态互相覆盖隐患；④ `study_chat.py:544` 在流式回调内同步 `await save(...)` 写库，DB 抖动直接反向阻塞上游 SSE 读取。
-- **代码**：`server/app/services/llm.py:100-135,210-245`；`server/app/services/llm_stream.py:130-180`；`server/app/services/model_outbound.py:196-225`；`server/app/services/study_chat.py:523-545`。
-- **为什么是问题**：LLM 网关是整个 Agent Runtime 的底座。流式 `tool_calls` 分片拼装、多厂商方言隔离、连接池复用与无状态并发契约，是高级 Agent 基础设施岗必考的硬核工程细节。
-- **目标方案**：① 扩展 `ChatCompletionStream` 支持按 `index` 增量拼装 `tool_calls`（含函数名与 JSON arguments 字节上限保护）及 `finish_reason='tool_calls'` 正常完结；② 抽象 Provider Dialect 层（OpenAI / DeepSeek / Qwen / Anthropic / Gemini）按目标厂商注入 `thinking`/`reasoning_effort`/cache 参数；③ 进程级复用经过安全策略绑定的 `httpx.AsyncClient` 连接池，将可变 `self.last_*` 彻底重构为每次调用独立返回的不可变 `LLMCallResult`；④ 流式草稿落库改为有界异步刷盘协程解耦。
+### B7. LLM 网关拒绝流式 `tool_calls`、直塞厂商私有字段、每次请求新建连接且无并发安全返回契约 `P0` `DONE`
+- **现状（已闭环）**：PR #80（`641d056`）已合入 `dev`。① `ChatCompletionStream` 支持受控 `allow_tools` 按 `index` 增量拼装 `tool_calls`（含槽位数与参数字节上限保护）及双字段 `reasoning_content` / `reasoning` 进展保活；② `llm_dialect.py` 声明式隔离 OpenAI / DeepSeek / Qwen / Gemini / Anthropic 兼容网关方言参数；③ `model_outbound.py` 实现绑定 `VettedDialTarget.allowed_ips` 的进程级 Keep-Alive 连接池，DNS IP 轮转或切换时仅驱逐 `is_idle()` 空闲连接而不误杀在途 SSE 流；④ `study_chat.py` 引入基于 `asyncio.Event` 的后台合并刷盘协程 `_draft_flusher`（68 项专项测试 + 全量 CI 通过）。图文实战教程见 `docs/known-issues/reports/wave01/B7.html`。
+- **代码**：`server/app/services/llm_stream.py`；`server/app/services/llm_dialect.py`；`server/app/services/model_outbound.py`；`server/app/services/study_chat.py`；`server/tests/test_b7_streaming_tools_dialect_pool.py`。
+- **为什么是问题**：已全面打通流式工具调用、多厂商方言、防重绑定长连接复用与异步草稿落库底座。
+- **目标方案**：已完成并合入 `dev`（供第 3 波 `B1` Bounded ReAct Loop 直接调用）。
 
-### B8. 结构化输出停留在 `json_object` + 扫括号，缺受限解码（Structured Outputs）与多轮工具观察压缩 `P1` `OPEN`
-- **现状（四轮新增）**：① 全仓结构化调用（`llm.py:125`、`llm_judge.py`、`question_generation.py`、`project_autopilot_engine.py`）仅传 `response_format={"type": "json_object"}`，靠提示词手写字段说明 + 返回后正则扫代码块/括号（如 `_decode_response` 循环扫 64 次括号）+ Pydantic 事后报错付费重试；未接入现代网关标准的 `json_schema`（`strict: true` 语法受限解码）；② 面向 B1 多轮工具调用尚无 **Observation Masking / 工具输出预算裁剪层**——若连续读取多份源码或题库，历史轮次冗长原始工具输出会迅速撑爆窗口并引发注意力退化（Context Rot）。
-- **代码**：`server/app/services/llm.py:125`；`server/app/services/question_generation.py`（`_decode_response`）；`server/app/services/project_autopilot_engine.py:500-564`。
-- **为什么是问题**：上海一线 Agent 团队极看重候选人是否懂 **Constrained Decoding（FSM/CFG Logit Masking 保证 100% Schema 合法）vs Prompted JSON + Repair** 的边界与成本差异，以及多步 Agent 循环中的 **Context Engineering（工具返回限流 + 旧轮次观察折叠保留引用锚点）**。
-- **目标方案**：① 在网关层封装 `generate_structured(schema: type[BaseModel])`：支持 `json_schema` 的模型直传编译后 Strict JSON Schema，不支持的自动降级 `json_object` + 携带精确 Pydantic `ValidationError` 路径的单次定向修复；② 为 B1 工具执行器内置输出字符/行数预算闸与 **Observation Masking**（历史第 $t-2$ 轮之前的工具大文本自动折叠为 `[已读摘要 + source_id/行号范围]`，模型需重读可再次调工具）。
+### B8. 结构化输出停留在 `json_object` + 扫括号，缺受限解码（Structured Outputs）与多轮工具观察压缩 `P1` `DONE`
+- **现状（已闭环）**：PR #82（`80b6759`）已合入 `dev`。① 新增 `structured_output.py` 与 `AgentAdapter.complete_structured()`：将 Pydantic 模型递归编译为 OpenAI Strict `json_schema`（`additionalProperties: false`、全字段 `required`、保持非空默认值类型不误包 `null`、剥离 `$ref` 同级关键字并拒绝无类型 `Any`），遇显式 `response_format` 400 拒止自动按 0 消耗释放预留、写入 `(provider, base_url, model)` 负向能力缓存并降级 `json_object`，支持有界字段路径级 `repair_shots` 并聚合跨尝试真实 `usage`；`study_notes.py`、`interview_rewrite.py`、`server/app/api/v1/memory.py` 已迁入统一护栏；② 新增 `context_masking.py`（`bound_tool_output` 头尾限流 + `ObservationMasker` 保留 `tool_call_id`、`status=ok|error` 且固定 `round=k` 不破坏 Prefix KV-Cache 的历史工具观察折叠）。图文实战教程见 `docs/known-issues/reports/wave01/B8.html`。
+- **代码**：`server/app/services/structured_output.py`；`server/app/services/context_masking.py`；`server/app/services/llm.py`；`server/tests/test_b8_structured_and_masking.py`。
+- **为什么是问题**：受限解码护栏与多步工具观察压缩组件已就绪。
+- **目标方案**：已完成并合入 `dev`。
 
 ---
 
 ## C. 上下文工程与记忆
 
-### C1. token 计数用 UTF-8 字节估算，"保守上界"对英文与代码不成立 `P1` `OPEN`
-- **现状**：无 `tiktoken` 或模型分词器；`study_chat.py:141,468` 用 `len(instruction.encode())` 充当容量预算并注释称"UTF-8 字节是保守上界"——实际上中文 3 字节≈0.6–1.5 token 严重高估浪费一半窗口，而高密度符号/缩进代码/罕见 ASCII 序列在部分 BPE 下反而可能低估触发 400。
-- **代码**：`server/app/services/study_chat.py:141,468`；`project_autopilot_engine.py:511-513`；`public_model.py:151-160`。ADR 见 `docs/adr/0004`。
-- **为什么是问题**：上下文预算是 Agent 多轮循环、摘要触发阈值与成本预留的标尺，标尺失真会导致窗口浪费或线上溢出失败。
-- **目标方案**：封装统一 `TokenCounter`（OpenAI/DeepSeek/Qwen 走 `tiktoken`/对应编码表，未知模型保留字节转换但配显式安全系数并修正错误注释），同时按消息角色结构计入 framing overhead。
+### C1. token 计数用 UTF-8 字节估算，"保守上界"对英文与代码不成立 `P1` `DONE`
+- **现状（已闭环）**：PR #81（`333d9f7`）已合入 `dev`。新增模型感知零外网 `TokenCounter`（`token_counter.py`）：通过 `_has_local_tiktoken_cache` 先验核对本地 SHA-1 词表缓存文件，命中原生 OpenAI 模型族时启用精确 `o200k_base` / `cl100k_base` 分词（`exact=True`），冷缓存或第三方/中继模型 0ms 零网络降级至校准亚词估算（`exact=False`）并在 `billing_ceiling` 自动叠加安全裕度，同时统一归一化 `ToolCallItem` 与 `tools` 结构开销；`ADR-0004` 已正式演进为 `SUPERSEDED`（145 项测试通过）。图文实战教程见 `docs/known-issues/reports/wave01/C1.html`。
+- **代码**：`server/app/services/token_counter.py`；`server/app/services/private_model_billing.py`；`server/app/services/study_chat.py`；`docs/adr/0004-utf8-byte-token-budget.md`；`server/tests/test_c1_token_counter.py`。
+- **为什么是问题**：已消除中文窗口严重浪费与代码/符号预留低估问题，且根除运行期隐式联网风险。
+- **目标方案**：已完成并合入 `dev`。
 
 ### C2. 长对话机械截断，关键约束静默丢失，无 Schema 化滚动摘要 `P1` `OPEN`
 - **现状**：`fit_request`（`study_chat.py:126-155`）超限时把早期对话直接硬截前 180 字符（`old["text"][:180]`），仍超限则把近轮每条硬截 1400 字符；题库 `answer_gen.py:96` 自己就收录了"预算 5 万被截成有预算"的反面教材。
@@ -154,11 +154,11 @@
 - **为什么是问题**：已消除展示与快照污染缺陷。
 - **目标方案**：已完成并合入 `dev`。
 
-### C7. 多轮对话与动态检索被 `json.dumps` 塞进单条 `user` 消息，破坏角色边界、工具协议与前缀缓存 `P0` `OPEN`
-- **现状（四轮新挖出的底层架构硬伤）**：① `llm.py:118` 的 `AgentAdapter.chat_with` 签名只接收 `(system: str, user: str)` 两个字符串，硬编码构造两元消息 `[{"role": "system", ...}, {"role": "user", "content": user}]`，**根本不支持传入原生多轮 `messages` 数组**；② `study_chat.py:115-155,335-350` 的 `render_conversation` 与 `fit_request` 把整个多轮历史 `turns`、会话主题以及**本轮刚检索出的动态 `materials`（且排在 `turns` 前面！）**全部序列化成一个巨大的 JSON 字符串塞进唯一一条 `user` 消息里发给模型。
-- **代码**：`server/app/services/llm.py:95-125`；`server/app/services/study_chat.py:115-155,335-350`。
-- **为什么是问题**：这是资深 LLM/Agent 面试官一眼看穿的**反模式三连击**：① 现代指令微调与 Agent 模型依赖原生 Chat Template（`<|im_start|>user / assistant / tool`）区分谁说了什么，把历史对话压成 JSON 字段与外部不可信 `materials` 混在同一条 `user` 文本里，既削弱多轮指令遵循又放大角色伪造面；② 不支持 `[system, user, assistant(tool_calls), tool, assistant]` 消息序列，B1 原生工具循环寸步难行；③ 每轮变化的 `materials` 插在 `turns` 之前，加上滑窗改动 JSON 头部，导致每轮请求的 Token 前缀从第 10 个词起就彻底改变，**Prefix KV-Cache 命中率恒等于 0%**。
-- **目标方案**：① 升级 `AgentAdapter` 核心接口原生接收类型化 `messages: Sequence[ChatMessage]`（完整支持 `system` / `user` / `assistant` / `tool` 角色与 `tool_calls` 结构），兼容旧 `(system, user)` 包装器平滑过渡；② 重构 `study_chat` 消息组装：历史对话还原为真实 `user`/`assistant` 交替消息，本轮检索参考材料仅以受控数据块挂载在最末轮（或由 B1 `tool` 消息按需返回），确保多轮前缀严格单调追加，直接喂饱 C3 Prefix Cache。
+### C7. 多轮对话与动态检索被 `json.dumps` 塞进单条 `user` 消息，破坏角色边界、工具协议与前缀缓存 `P0` `DONE`
+- **现状（已闭环）**：PR #79（`e4dbe51`）已合入 `dev`。全仓 61 个模块完成净切（Clean-Cut）升级：`AgentAdapter.complete(messages, tools=...) -> LLMCallResult` 彻底取代 `(system, user)` 双字符串 `chat_with` / `chat` 与可变实例属性 `self.last_*`；`study_chat.fit_messages` 还原原生 `system / user / assistant / tool` 角色序列、预留输出天花板 `reserve`、把动态 `materials` 经 `source_json` 标签防逃逸挂载于末轮并保持静态前缀稳定，`ADR-0012` 已置为 `ACCEPTED`（全量 2,000+ 隔离测试通过）。图文实战教程见 `docs/known-issues/reports/wave01/C7.html`。
+- **代码**：`server/app/services/llm.py`；`server/app/services/study_chat.py`；`docs/adr/0012-native-multiturn-gateway-and-focused-workflow-scope.md`。
+- **为什么是问题**：已终结单条 `user` JSON 硬塞历史与实例可变状态并发竞态两大反模式。
+- **目标方案**：已完成并合入 `dev`。
 
 ---
 
@@ -506,7 +506,7 @@
 
 - ❌ **"我做了混合检索 RAG"** —— A1 未完成前只有 `ILIKE` 字面匹配；切忌不懂装懂跳过 512-token 切块截断问题。
 - ❌ **"我的系统是自主多步 Agent"** —— B1 未完成前模型尚不能自主调用工具（第 0 波 `I1` 已下线 5 个空壳 Workflow，仅保留受确定性状态门禁约束的 `mock` 模拟面试）。
-- ❌ **"我的对话上下文支持 Prefix Caching"** —— C7 未修前，全量对话与前置 `materials` 被 `json.dumps` 塞在单条 `user` 消息里，前缀每轮全变，缓存命中率为 0。
+- ✅ **"我的对话与流式网关已具备 Prefix-Cache 友好排布与工具增量底座"** —— 第 1 波 `C7/B7/C1/B8` 已重构为原生无状态 `messages` 协议、流式 `tool_calls` 重组、防重绑定连接池与固定轮次号观察折叠，但第 4 波 `C3` 完成前尚未采集线上 `cached_tokens` 命中率实测报表。
 - ❌ **"LLM 评分已经过人工统计校准"** —— D9 已补齐规范化引用匹配与单字/虚词拦截，但 D1 尚未完成前不得宣称已与人工打分校准过 $\kappa$ 一致率。
 - ❌ **"能力画像能预测真实面试通过率"** —— 启发式均值估计（J1），诚实讲清 `UNKNOWN ≠ 0` 与防污染边界即可，这反而是加分项。
 - ❌ **"代码题在沙箱里跑单测 / 策略自动在线进化"** —— 明确作为安全与样本量权衡下的 `ACCEPTED` 取舍（D7 / B5），主动讲为什么不做比硬凑玩具实现高级得多。
@@ -532,6 +532,16 @@
 | **H3** | #65 | `7d1de95` | `untrusted_source` 不可信外部资料权限隔离合同、分隔符转义与五类注入标记 |
 | **H4** | #66 | `c7d42ee` | 个人版与公开版共享受控子进程文档解析池（防内存打爆/压缩炸弹/超页超像素） |
 | **H8** | #63 | `e3d2571` | 请求体嵌套 JSON 深度/体积硬边界中间件与全路由显式 Schema 收口 |
+| **F3** | #50 | `4cbb877` | GitHub Actions 全量 2,002+ 隔离测试零豁免门禁与契约防退化自检（`reports/wave01/F3.html`） |
+| **G1** | #52 / #50 | `95bb961` / `4cbb877` | `structlog` `stderr` JSON 轮转日志与 HTTP → Worker → `AgentMetric` 全链路 `correlation_id`（`reports/wave01/G1.html`） |
+| **I2** | #53 | `db2051a` | ADR `0001`–`0012` 架构决策体系与 `B5/B6/D7/D8/J4` 诚实取舍重评阈值（`reports/wave01/I2.html`） |
+| **C6** | #77 | `03c189a` | 消除练习生成 `_format_context_notes` 混入 Python `str(notes)` 字面量污染（`reports/wave01/C6.html`） |
+| **I1** | #78 | `7bee713` | 源码实证重写 `ARCHITECTURE.md`、删除 `judge-v1` 死代码与下线 5 个空壳工作流（`reports/wave01/I1.html`） |
+| **D9** | #76 | `31a7bd9` | 判卷引用 NFKC/标点空白归一化、`...`/`…` 有序跨度锚定与单字/虚词绕过拦截（`reports/wave01/D9.html`） |
+| **C7** | #79 | `e4dbe51` | 无状态原生多轮 `messages` 协议、冻结 `LLMCallResult` 与前缀缓存友好裁剪（`reports/wave01/C7.html`） |
+| **B7** | #80 | `641d056` | 流式 `tool_calls` 增量拼装、多厂商方言层、防重绑定长连接池与异步合并刷盘（`reports/wave01/B7.html`） |
+| **C1** | #81 | `333d9f7` | 零外网本地缓存 `TokenCounter`、中继模型安全裕度 `billing_ceiling` 与 `ADR-0004` 替代（`reports/wave01/C1.html`） |
+| **B8** | #82 | `80b6759` | Strict `json_schema` 受限解码编译器、400 零消耗降级负缓存、字段路径级修复与 `ObservationMasker`（`reports/wave01/B8.html`） |
 
 ## 附录：开工计划（聚焦版 5 波核心冲刺 + 冻结池，全量 73 项中已合入第 1 波底座 16 项 + 本表覆盖 57 项）
 

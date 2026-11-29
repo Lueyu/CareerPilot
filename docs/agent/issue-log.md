@@ -135,3 +135,64 @@
 - 验证 SHA：1bf82a0b9b67ee97fbff9dd989e0ddd88af21c85
 - 证据：.agent-runs/20261128-wave1/g3/combined-final-source.command.json;.agent-runs/20261128-wave1/g3/runtime-probe/executions/finalwave1g3-r1
 - 遗留/后续：全量测试契约修复与最终集成回执另行完成；未启用个人实例SMTP或巡检日程
+
+
+## F3 · 2026-11-30 · DONE
+- 结论：全量零豁免 CI 门禁（backend 2,002+ 隔离测试、frontend 298 项单测+类型+构建、gate-contract 11 项防篡改自检、lint-baseline）在 ubuntu-24.04 + PG16 + age v1.3.2 全绿闭环；修复 Linux ONNX RLIMIT_AS 虚拟内存上限与 stderr 日志隔离。
+- PR：https://github.com/Lueyu/CareerPilot/pull/50
+- 验证 SHA：4cbb877
+- 证据：docs/known-issues/reports/wave01/F3.html
+
+## G1 · 2026-11-30 · DONE
+- 结论：structlog stderr JSON 结构化输出、RotatingFileHandler 大小轮转、默认防伪反射的统一 X-Request-ID（访问日志仅打最小安全标量不记录头/Query），以及 HTTP 请求 → DB 任务记录（StudyMessage / ScoringRun / ProjectRun）→ 3 类后台 Worker → AgentMetric.correlation_id 全链路贯通。
+- PR：https://github.com/Lueyu/CareerPilot/pull/52
+- 验证 SHA：95bb961
+- 证据：docs/known-issues/reports/wave01/G1.html
+
+## I2 · 2026-11-30 · DONE
+- 结论：建立 docs/adr/0001–0012 架构决策记录与索引，明确全局单并发认领锁、fail-closed 评分、零厂商 SDK、私有账本、出站 IP 钉死及 B5/B6/D7/D8/J4 五项 ACCEPTED 取舍的复核触发条件。
+- PR：https://github.com/Lueyu/CareerPilot/pull/53
+- 验证 SHA：db2051a
+- 证据：docs/known-issues/reports/wave01/I2.html
+
+## C6 · 2026-11-30 · DONE
+- 结论：learning_feedback.py 引入 _format_context_notes 纯函数（安全处理 str / Iterable[str]、拦截 Mapping/bytes 并保序去重），彻底根除 Python 列表字面量 ['...'] 混入 prepare_path 练习活动题干与冻结快照（36 项测试通过）。
+- PR：https://github.com/Lueyu/CareerPilot/pull/77
+- 验证 SHA：03c189a
+- 证据：docs/known-issues/reports/wave01/C6.html
+
+## I1 · 2026-11-30 · DONE
+- 结论：依据最新源码重写 ARCHITECTURE.md；删除 exams.py 遗留 judge-v1 死代码；下线 /chat 5 个空壳工作流（仅保留带真实阶段门禁的 mock 并保留旧会话读兼容）；统一 73 项 KNOWN_ISSUES 口径。
+- PR：https://github.com/Lueyu/CareerPilot/pull/78
+- 验证 SHA：7bee713
+- 证据：docs/known-issues/reports/wave01/I1.html
+
+## D9 · 2026-11-30 · DONE
+- 结论：升级判卷证据引用核验（带偏移反查的 NFKC/大小写/标点空白归一化、... 与 … 跨句有序分段锚定、实质字符下限与单字/虚词黑名单防绕过），111 项测试通过。
+- PR：https://github.com/Lueyu/CareerPilot/pull/76
+- 验证 SHA：31a7bd9
+- 证据：docs/known-issues/reports/wave01/D9.html
+
+## C7 · 2026-11-30 · DONE
+- 结论：全仓 61 个文件净切升级至无状态 AgentAdapter.complete(messages, tools) -> LLMCallResult，删除 chat/chat_with 与实例可变 self.last_*；study_chat.fit_messages 实现 Prefix-Cache 友好的多轮组装与 source_json 防逃逸，ADR-0012 置为 ACCEPTED。
+- PR：https://github.com/Lueyu/CareerPilot/pull/79
+- 验证 SHA：e4dbe51
+- 证据：docs/known-issues/reports/wave01/C7.html
+
+## B7 · 2026-11-30 · DONE
+- 结论：ChatCompletionStream 支持受控流式 tool_calls 分片重组与双推理字段进展保活；新增 llm_dialect.py 方言层；model_outbound.py 实现多 IP 轮询 DNS 兼容的长连接池与仅驱逐空闲连接保护；study_chat.py 引入异步合并草稿刷盘（68 项专项测试通过）。
+- PR：https://github.com/Lueyu/CareerPilot/pull/80
+- 验证 SHA：641d056
+- 证据：docs/known-issues/reports/wave01/B7.html
+
+## C1 · 2026-11-30 · DONE
+- 结论：新增零外网本地缓存守卫的模型感知 TokenCounter，区分窗口裁剪估计与带安全裕度的 billing_ceiling，支持 ToolCallItem 归一化，ADR-0004 演进为 SUPERSEDED（145 项测试通过）。
+- PR：https://github.com/Lueyu/CareerPilot/pull/81
+- 验证 SHA：333d9f7
+- 证据：docs/known-issues/reports/wave01/C1.html
+
+## B8 · 2026-11-30 · DONE
+- 结论：新增 structured_output.py（Strict json_schema 递归编译器 + 显式 schema 400 零消耗释放预留与负向能力缓存 + 有界字段路径级 repair_shots 及跨尝试 usage 聚合）与 context_masking.py（bound_tool_output + Prefix-Cache 不变型 ObservationMasker），迁移 study_notes / interview_rewrite / api/v1/memory（162 项隔离测试通过）。
+- PR：https://github.com/Lueyu/CareerPilot/pull/82
+- 验证 SHA：80b6759
+- 证据：docs/known-issues/reports/wave01/B8.html

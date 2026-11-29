@@ -1,0 +1,274 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>B7 · B7：流式 `tool_calls` 分片拼装、厂商方言层、防重绑定长连接池与异步草稿刷盘 — CareerPilot 实战教程</title><style>
+:root {
+  color-scheme: light;
+  --bg: #f4f7fb;
+  --paper: #ffffff;
+  --ink: #132238;
+  --muted: #54657e;
+  --line: #d8e2ef;
+  --brand: #0f5c4d;
+  --brand-soft: #e6f4f0;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --code-bg: #0f172a;
+  --code-ink: #e2e8f0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16.5px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 88px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topnav {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  margin-bottom: 22px; font-size: 14px;
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 13px; border-radius: 999px;
+  background: var(--paper); border: 1px solid var(--line);
+  color: var(--ink); font-weight: 500;
+}
+.pill:hover { border-color: var(--accent); text-decoration: none; }
+header.hero {
+  background: linear-gradient(135deg, #0d3b36 0%, #134e4a 55%, #1e3a5f 100%);
+  color: #fff; padding: 36px 38px; border-radius: 20px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.10);
+}
+header.hero .eyebrow {
+  display: inline-block; background: rgba(255,255,255,0.16);
+  padding: 3px 12px; border-radius: 999px; font-size: 13px; letter-spacing: 0.4px;
+}
+header.hero h1 {
+  font-size: clamp(26px, 3.6vw, 38px); line-height: 1.3; margin: 12px 0 12px;
+}
+header.hero p.lead {
+  color: #d9f2ec; font-size: 17px; max-width: 880px; margin: 0;
+}
+.meta-strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px; margin-top: 22px;
+}
+.meta-box {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 12px; padding: 10px 14px; font-size: 13.5px;
+}
+.meta-box b { display: block; color: #a7f3d0; font-size: 12px; text-transform: uppercase; }
+section.block {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: 16px; padding: 26px 30px; margin: 22px 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+section.block h2 {
+  font-size: 22px; margin: 0 0 14px; padding-bottom: 10px;
+  border-bottom: 2px solid var(--bg); display: flex; align-items: center; gap: 10px;
+}
+section.block h3 { font-size: 18px; margin: 20px 0 8px; color: #1e3a5f; }
+.callout {
+  border-left: 4px solid var(--brand); background: var(--brand-soft);
+  padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 14px 0;
+}
+.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.callout.pitch { border-left-color: var(--accent); background: var(--accent-soft); }
+.diagram-box {
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px; margin: 16px 0; overflow-x: auto; text-align: center;
+}
+.diagram-box svg { max-width: 100%; height: auto; }
+.diagram-caption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.card {
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+}
+.card h4 { margin: 0 0 8px; font-size: 16px; color: var(--brand); }
+.step-list { counter-reset: learnstep; list-style: none; padding: 0; margin: 12px 0; }
+.step-list li {
+  counter-increment: learnstep; position: relative; padding: 14px 16px 14px 54px;
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px;
+}
+.step-list li::before {
+  content: counter(learnstep); position: absolute; left: 14px; top: 14px;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--brand);
+  color: #fff; font-weight: 700; font-size: 14px; display: flex;
+  align-items: center; justify-content: center;
+}
+.table-wrap { overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 14.5px; }
+th, td { border-bottom: 1px solid var(--line); padding: 11px 14px; text-align: left; vertical-align: top; }
+th { background: #eef3f9; color: #1e3a5f; font-weight: 600; }
+code {
+  font: 13.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
+  background: #edf2f7; padding: 2px 6px; border-radius: 5px; color: #0f172a;
+}
+pre {
+  background: var(--code-bg); color: var(--code-ink); padding: 16px 18px;
+  border-radius: 12px; overflow-x: auto; font: 13.5px/1.6 Consolas, monospace;
+  margin: 12px 0; white-space: pre-wrap;
+}
+pre code { background: none; color: inherit; padding: 0; }
+details.qa {
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
+  margin: 12px 0; background: #fbfdff;
+}
+details.qa summary {
+  cursor: pointer; font-weight: 600; color: var(--ink); list-style: none;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+details.qa summary::after {
+  content: "展开答案 ＋"; font-size: 12.5px; color: var(--accent);
+  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+}
+details.qa[open] summary::after { content: "收起 －"; }
+details.qa .ans {
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); color: #1e293b;
+}
+.tag-badge {
+  display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 6px;
+  font-weight: 600; background: var(--brand-soft); color: var(--brand);
+}
+.tag-badge.p0 { background: var(--danger-soft); color: var(--danger); }
+.tag-badge.p1 { background: var(--warn-soft); color: var(--warn); }
+footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 13.5px; }
+@media (max-width: 640px) {
+  main { padding: 16px 12px 60px; }
+  header.hero, section.block { padding: 20px 18px; }
+}
+</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
+    <header class="hero">
+      <span class="eyebrow">第 1 波 · 原生多轮网关底座与评分护栏 · 条目 B7 · P0</span>
+      <h1>B7：流式 `tool_calls` 分片拼装、厂商方言层、防重绑定长连接池与异步草稿刷盘</h1>
+      <p class="lead">一次性打通流式 Agent 四大底层血管：SSE 工具增量重组、DeepSeek/Qwen/OpenAI 推理方言隔离、多 IP 轮询 DNS 安全连接池、流式推送与写库解耦。</p>
+      <div class="meta-strip">
+        <div class="meta-box"><b>核心能力域</b>高性能流式网络层 / TCP Keep-Alive 与 SSRF 防护 / 异步背压合并</div>
+        <div class="meta-box"><b>关联 PR / 提交</b>PR #80 → dev (641d056)</div>
+        <div class="meta-box"><b>验证结果</b>专项 68 项流式/方言/连接池测试 + GitHub Actions 全量门禁全绿</div>
+        <div class="meta-box"><b>面试重要度</b>★★★★★（高级基础设施王炸题：流式 tool_calls 怎么拼？DNS 防重绑定和长连接池怎么兼得？）</div>
+      </div>
+    </header>
+    
+    <section class="block">
+      <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
+      <div class="callout"><b>一句话生活类比：</b>就像把一条既要每趟拆桥重修（每次新建客户端重新 TLS 握手）、每吐一个字都停下来刻石碑（回调内同步写库阻塞 SSE 读取）、还不认识外地快递面单（拒绝 `tool_calls` 增量、混发私有 `thinking` 字段）的土路，升级成带「已核验公网 IP 白名单 ETC 长连接池 + 后台合并刷盘协程 + 多厂商方言转换器」的高速公路。</div>
+      <p>有了 C7 的原生多轮协议后，一旦进入真实的流式（SSE）Agent 运行态，底层网关立刻迎面撞上四个硬核工程障碍：</p><p>障碍一（流式 `tool_calls` 被直接报错拒收）：大模型流式调工具时，会把函数名和 JSON 参数切成几十个 `delta.tool_calls` 帧按 `index` 分批吐出；旧版 `llm_stream.py` 一见到 `tool_calls` 或 `finish_reason == &#x27;tool_calls&#x27;` 就直接 `fail(&#x27;unsupported_delta&#x27;)`！</p><p>障碍二（厂商私有字段乱塞引发 400）：旧版不分青红皂白把 DeepSeek 风格的 `thinking: {&#x27;type&#x27;: ...}` 发给所有网关（OpenAI 收到未知顶层字段直接报 HTTP 400），且流读取器只认 `reasoning_content` 不兼容 `reasoning`。</p><p>障碍三（防 DNS Rebinding 与连接池复用的冲突）：为防恶意域名二次解析指向 `127.0.0.1`（SSRF），旧版 `model_outbound.py` 每次请求都新建 `httpx.AsyncClient` 用完即毁，零 TLS Keep-Alive 复用；而如果遇到负载均衡多 IP 轮询（Round-Robin DNS）粗暴调 `pool.aclose()`，又会把正在推流的在途 SSE 请求当场掐断！</p><p>障碍四（流式回调内同步写库反向卡死读取）：旧版 `study_chat.py` 在收到流式分片时同步 `await` 写数据库，DB 轻微抖动就会阻塞上游 socket 读取。B7 将这四大障碍全部用生产级方案彻底攻克！</p>
+    </section>
+    
+    <section class="block">
+      <h2>2. 图解架构演进与我的思考过程</h2>
+      <div class="diagram-box">
+        
+<svg viewBox="0 0 880 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="B7 流式状态机、方言层、安全长连接池与异步合并刷盘架构图">
+  <rect x="10" y="10" width="860" height="300" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+
+  <rect x="26" y="32" width="255" height="122" rx="12" fill="#1e3a5f"/>
+  <text x="153" y="58" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">1. Vetted Keep-Alive 安全连接池</text>
+  <text x="42" y="82" fill="#bfdbfe" font-size="11.5">· 每次请求重解析 DNS 核验全公网 IP</text>
+  <text x="42" y="102" fill="#a7f3d0" font-size="11.5">· VettedDialTarget.allowed_ips 集合复用</text>
+  <text x="42" y="122" fill="#fde68a" font-size="11.5">· IP 变更仅驱逐 conn.is_idle() 空闲连接</text>
+  <text x="42" y="141" fill="#e2e8f0" font-size="11">  绝不误杀正在推流的活跃 SSE 长连接！</text>
+
+  <rect x="26" y="170" width="255" height="120" rx="12" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="153" y="196" text-anchor="middle" fill="#1e3a8a" font-size="13" font-weight="bold">2. ProviderDialect 方言层</text>
+  <text x="42" y="220" fill="#334155" font-size="11.5">· OpenAI → reasoning_effort (禁发 thinking)</text>
+  <text x="42" y="240" fill="#334155" font-size="11.5">· DeepSeek → thinking: {type}</text>
+  <text x="42" y="260" fill="#334155" font-size="11.5">· Qwen → enable_thinking 布尔开关</text>
+  <text x="42" y="278" fill="#334155" font-size="11.5">· 流式双兼容 reasoning_content / reasoning</text>
+
+  <line x1="281" y1="95" x2="318" y2="155" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="281" y1="225" x2="318" y2="165" stroke="#1d4ed8" stroke-width="2.2"/>
+
+  <rect x="318" y="54" width="268" height="216" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
+  <text x="452" y="82" text-anchor="middle" fill="#065f46" font-size="13.5" font-weight="bold">3. ChatCompletionStream 状态机</text>
+  <rect x="336" y="98" width="232" height="68" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="348" y="118" fill="#065f46" font-size="11.5" font-weight="bold">self._tool_builders[idx] 槽位重组：</text>
+  <text x="348" y="137" fill="#047857" font-family="monospace" font-size="11">entry["id"] = "call_abc"</text>
+  <text x="348" y="154" fill="#047857" font-family="monospace" font-size="11">entry["args_parts"].append(chunk)</text>
+  <text x="336" y="188" fill="#065f46" font-size="11.5">✓ 推理 / 文本 / 工具增量均推进首包看门狗</text>
+  <text x="336" y="208" fill="#991b1b" font-size="11.5">✓ 默认 allow_tools=False 强拦截非预期工具帧</text>
+  <text x="336" y="228" fill="#065f46" font-size="11.5">✓ StreamLimits 严控槽位数、标识符长与总字节</text>
+  <text x="336" y="248" fill="#065f46" font-size="11.5">✓ 异常统一抛 StreamFailure(code) 精确分类</text>
+
+  <line x1="586" y1="162" x2="622" y2="162" stroke="#0f5c4d" stroke-width="2.2"/>
+
+  <rect x="622" y="68" width="232" height="188" rx="12" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="738" y="96" text-anchor="middle" fill="#92400e" font-size="13.5" font-weight="bold">4. 异步合并草稿刷盘器</text>
+  <text x="638" y="124" fill="#78350f" font-size="11.5">· 流式回调仅更新内存缓冲并置位 Event</text>
+  <text x="638" y="148" fill="#78350f" font-size="11.5">· 后台 _draft_flusher 协程异步批量写库</text>
+  <text x="638" y="172" fill="#78350f" font-size="11.5">· 高频分片自动合并（Coalescing）</text>
+  <text x="638" y="196" fill="#78350f" font-size="11.5">· 流结束 finally 显式排空对齐终态</text>
+  <text x="638" y="220" fill="#065f46" font-size="11.5" font-weight="bold">➜ 上游 SSE 读取零 DB 阻塞！</text>
+</svg>
+        
+        <div class="diagram-caption">图 1：B7 四大组件协同——安全连接池复用、声明式方言隔离、有界流式 `tool_calls` 重组与异步合并刷盘</div>
+      </div>
+      <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
+      <p>B7 最具面试杀伤力的硬核亮点，是经独立审查两轮打磨的「多 IP 轮询 DNS（Round-Robin DNS）下的安全 Keep-Alive 连接池」：</p><p>云厂商 API 域名通常挂着多个公网负载均衡 IP，每次 DNS 解析返回顺序会轮转（如 `[IP_1, IP_2]` 变成 `[IP_2, IP_1]`）。如果连接池一看到首选 IP 顺序变了就粗暴调用 `pool.aclose()`，一方面每次轮转都废掉 TLS Keep-Alive 复用，另一方面**会直接掐断其他协程正在流式接收的长连接**！</p><p>我们在 `model_outbound.py` 中将当次经私网/元数据黑名单全量核验通过的公网 IP 存为 `VettedDialTarget.allowed_ips` 不可变集合：只要轮询返回的公网 IP 集合兼容就直接复用池中热连接；一旦域名底层网段真的发生变更，调用 `_evict_idle_connections` **仅关闭 `conn.is_idle()` 的空闲连接**，让正在推流的活跃连接安全读完，同时新连接立即按新核验 IP 拨号——兼顾了零 SSRF 重绑定漏洞、零在途断流与完整 TLS 复用！</p><p>在 `llm_stream.py` 中，我们坚持默认安全（`allow_tools=False`）：普通问答请求若收到上游异常吐出的 `tool_calls` 仍立即 `self.fail(&#x27;unsupported_delta&#x27;)`；仅在显式挂载 `tools` 时开启 `self._tool_builders` 槽位累积，并通过 `StreamLimits`（`max_tool_calls`、`max_tool_identifier_chars`、`content_bytes`）防止超长参数打爆内存。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
+          <tbody><tr><td><b>继续每次请求新建销毁 `httpx.AsyncClient`</b></td><td>代码简单</td><td>每次调用重复承担完整 TCP + TLS 握手延迟，未来多步工具连调 5 次就白白多等 1~2 秒</td><td>拒绝</td></tr><tr><td><b>全局裸用普通 `httpx.AsyncClient` 不做拨号 IP 钉死</b></td><td>复用简单</td><td>存在 DNS Rebinding TOCTOU 漏洞，自定义网关域名可在 TTL 过期后重绑定至 127.0.0.1 或内网元数据服务</td><td>拒绝（违背 H2 / ADR-0009 安全红线！）</td></tr><tr><td><b>IP 集合核验连接池 + 仅驱逐 `is_idle()` 空闲连接 + 表驱动方言层 + 异步合并刷盘</b></td><td>零 SSRF 风险、兼容负载均衡多 IP 轮询、不伤在途 SSE 流且流式读取与 DB 写盘彻底解耦</td><td>需精细管理连接池生命周期与应用停机 `aclose` 钩子</td><td>采纳（B7）</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>3. 硬核拆解：具体改了哪些代码？怎么验证它真的有效？</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
+          <tbody><tr><td><code>server/app/services/llm_stream.py</code></td><td>新增 `_accumulate_tool_calls`（`self._tool_builders` + `StreamLimits` 容量守卫）、双推理字段 `reasoning_content`/`reasoning` 兼容与 `finish_reason=&#x27;tool_calls&#x27;` 支持</td><td>安全打通流式工具调用与推理思考链读取</td></tr><tr><td><code>server/app/services/llm_dialect.py</code></td><td>实现 OpenAI / DeepSeek / Qwen / Gemini / Anthropic 声明式 `ProviderDialect` 方言映射</td><td>防止厂商私有参数跨网关泄漏引发 HTTP 400</td></tr><tr><td><code>server/app/services/model_outbound.py</code></td><td>实现进程级复用连接池、`VettedDialTarget.allowed_ips` 多 IP 兼容及 `_evict_idle_connections` 空闲连接精准驱逐，并在 `main.py` / `public_main.py` / `project_worker.py` 注册停机回收</td><td>兼得防 DNS 重绑定安全与长连接高性能</td></tr><tr><td><code>server/app/services/study_chat.py</code></td><td>引入 `_draft_flusher` 后台合并刷盘协程解耦流式回调与数据库提交</td><td>消除 DB 写抖动反向阻塞上游 SSE 读取</td></tr><tr><td><code>server/tests/test_b7_streaming_tools_dialect_pool.py</code></td><td>新增 68 项测试（分片工具拼装、容量超限拦截、多厂商方言、Round-Robin DNS 复用与在途流免误杀、合并刷盘）</td><td>全方位锁死流式与网络边界</td></tr></tbody>
+        </table>
+      </div>
+      <h3>受 `StreamLimits` 保护的流式 `tool_calls` 增量拼装（llm_stream.py:94-142）</h3><p>未授权工具时直接 `fail(&#x27;unsupported_delta&#x27;)`；授权时按 `index` 槽位拼接 `id`、`name` 与 `arguments` 分片并严控长度上限：</p><pre><code>def _accumulate_tool_calls(self, raw_tool_calls: Any) -&gt; None:
+    if not self.allow_tools:
+        self.fail(&quot;unsupported_delta&quot;)
+    for item in raw_tool_calls:
+        idx = item.get(&quot;index&quot;)
+        if type(idx) is not int or not 0 &lt;= idx &lt; self.limits.max_tool_calls:
+            self.fail(&quot;invalid_delta&quot;)
+        entry = self._tool_builders.get(idx)
+        if entry is None:
+            entry = {&quot;id&quot;: &quot;&quot;, &quot;name&quot;: &quot;&quot;, &quot;args_parts&quot;: []}
+            self._tool_builders[idx] = entry
+        if fn := item.get(&quot;function&quot;):
+            if fn_name := fn.get(&quot;name&quot;):
+                entry[&quot;name&quot;] += fn_name
+                if len(entry[&quot;name&quot;]) &gt; self.limits.max_tool_identifier_chars:
+                    self.fail(&quot;content_limit&quot;)</code></pre>
+      <h3>真实隔离环境验证回执</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
+          <tbody><tr><td>B7 专项 68 项测试套件</td><td>流式分片工具组装、双推理字段、DNS 轮询零断流复用、重绑定秒拦全部 PASS</td><td><code>pytest tests/test_b7_streaming_tools_dialect_pool.py -q</code></td></tr><tr><td>全仓 4 路 CI 门禁验证</td><td>2,000+ 后端隔离测试 8m4s 零豁免全绿通过</td><td><code>PR #80 Actions Run #46305654856</code></td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
+      <ol class="step-list"><li><b>第 1 步：读懂 `llm_stream.py` 的 `_accumulate_tool_calls` 与 `StreamFailure` 状态机</b><br>对照 `test_b7_streaming_tools_dialect_pool.py` 里的分片测试样例，看清一个完整的 `ToolCallItem(id, name, arguments)` 是怎么从十几个零碎的 SSE `data:` 行里长出来的。</li><li><b>第 2 步：把 `model_outbound.py` 的「多 IP 轮询 DNS 空闲驱逐」变成你的王牌回答</b><br>面试官问连接池或 SSRF 时，主动讲出「每次请求重验 DNS → `allowed_ips` 集合比对 → 漂移时只关 `conn.is_idle()` 保护在途活跃 SSE 流」，这个深度直接拉满区分度！</li><li><b>第 3 步：对照 `llm_dialect.py` 记住三家主流推理参数差异</b><br>OpenAI 用 `reasoning_effort`（发 `thinking` 会 400）；DeepSeek 用 `thinking: {&#x27;type&#x27;: &#x27;enabled&#x27;|&#x27;disabled&#x27;}`；阿里千问 Qwen 用布尔值 `enable_thinking: True|False`。</li></ol>
+      <h3>合上代码自测一下（点击展开答案）</h3>
+      <details class="qa"><summary>自测题 1：为什么向 OpenAI 官方 `/v1/chat/completions` 发送 DeepSeek 的 `thinking: {&#x27;type&#x27;: &#x27;disabled&#x27;}` 会直接失败？</summary><div class="ans">OpenAI 对未知顶层请求字段执行严格拒绝策略，直接返回 HTTP 400 `Unrecognized request argument supplied: thinking`；`ProviderDialect` 将厂商扩展参数隔离在各自方言子类内。</div></details><details class="qa"><summary>自测题 2：为什么负载均衡域名发生 IP 变化时，不能直接对共享连接池调 `await pool.aclose()`？</summary><div class="ans">`pool.aclose()` 会强制关闭池中所有连接——包括其他协程正在流式读取到一半的活跃 SSE 响应，造成无辜请求断流失败；只驱逐 `conn.is_idle()` 空闲连接才能既清掉旧缓存连接又不伤在途请求。</div></details><details class="qa"><summary>自测题 3：当流式响应只返回了合法的 `tool_calls`（`content` 全程为 `None` 或空串），`ChatCompletionStream` 应该判成功还是空内容报错？</summary><div class="ans">在 `allow_tools=True` 且成功组装出非空 `tool_calls` 时，无文本正文完全符合标准协议（模型决定直接调工具），应正常收敛返回；仅在既无文本也无工具调用时抛 `StreamFailure(&#x27;empty_output&#x27;)`。</div></details>
+    </section>
+    
+    <section class="block">
+      <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
+      <div class="callout pitch">
+        <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
+        在 B7 中，我完成了流式模型网关的四项生产级升级：第一，在 `ChatCompletionStream` 中实现了受 `StreamLimits` 容量守卫约束的流式 `tool_calls` 按槽位分片重组，并同时兼容 `reasoning_content` 与 `reasoning` 推理增量；第二，抽象了声明式 `ProviderDialect` 层，隔离 OpenAI `reasoning_effort`、DeepSeek `thinking` 与 Qwen `enable_thinking` 参数差异；第三，在防 DNS 重绑定传输层实现了进程级 Keep-Alive 连接池，通过 `allowed_ips` 集合校验和仅驱逐 `is_idle()` 空闲连接，在严守 SSRF 防线的同时兼容多 IP 轮询 DNS 且不误杀在途 SSE 流；第四，用后台 `_draft_flusher` 合并刷盘解耦了流式推送与数据库写入。
+      </div>
+      <h3>资深面试官大概率顺着追问的深水区问题</h3>
+      <details class="qa" open><summary>🔥 面试官追问 1：如果上游流在吐出一半 `tool_calls` JSON 参数时突然断网（没发 `finish_reason` 或 `[DONE]`），你们会把这半截参数交给工具执行吗？</summary><div class="ans"><p><b>考察意图：</b>考察流式工具调用的完整性边界与异常收敛。</p><p><b>满分回答框架：</b>绝对不会！`ChatCompletionStream` 严格校验流完整性（收到完整终止帧与合法 `finish_reason`），半路断流会立即清空未完成构建器并抛出 `StreamFailure` 进入失败与账本结算分支（在途若无有效 `usage` 则按 ADR-0008 保留 `UNKNOWN` 预留），残缺的半截 JSON 永远不可能逃逸到上层工具执行器。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：异步合并刷盘 `_draft_flusher` 如果遇到数据库短暂慢查询，内存里的流式分片会不会无限堆积？</summary><div class="ans"><p><b>考察意图：</b>考察生产者-消费者模型的内存界限设计。</p><p><b>满分回答框架：</b>不会无限堆积！有两个机制共同兜底：① `_draft_flusher` 并不把每次分片排进无限长的队列，而是共享最新累积快照 + 单个 `asyncio.Event` 信号——DB 慢一次醒来后直接把期间收到的几十个分片合并为**单次最新快照写盘**（O(1) 待写状态）；② 上游总接收字节本身受 `StreamLimits.content_bytes` 硬上限封顶。</p></div></details>
+      <div class="callout warn">
+        <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>清晰交代分工：B7 交付的是网关层流式 `tool_calls` 解析、方言适配与安全连接池底座；上层多步工具自动调度闭环（Bounded ReAct Loop）将在第 3 波 `B1` 挂载于此底座之上。</li></ul>
+      </div>
+    </section>
+    <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>
