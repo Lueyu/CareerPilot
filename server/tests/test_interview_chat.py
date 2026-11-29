@@ -38,17 +38,27 @@ async def test_durable_role_and_workflow_scope(db_session, test_workspace):
     try:
         created = await api.create(api.StartSession(), db, ws)
         sid = created["id"]
-        command = Change(operation="start", workflow="project", expected_revision=0)
+        with pytest.raises(Exception):
+            Change(operation="start", workflow="project", expected_revision=0)
+        row = await api.owned(db, ws.id, sid, lock=True)
+        row.context = {**row.context, "interview_workflow": {"id": "prep", "revision": 3, "current": 1, "status": "running", "steps": ["解析 JD"]}}
+        await db.commit()
+        legacy_detail = await api.detail(sid, db, ws)
+        assert "interview_workflow" not in legacy_detail["context"]
+
+        command = Change(operation="start", workflow="mock", expected_revision=0)
         run = await api.edit_interview_workflow(sid, command, db, ws)
         with pytest.raises(HTTPException, match="409"):
             await api.edit_interview_workflow(sid, command, db, ws)
         with pytest.raises(HTTPException, match="404"):
             await api.edit_interview_workflow(sid, command, db, foreign)
+        await api.edit_interview_workflow(sid, Change(operation="pause", expected_revision=run["revision"]), db, ws)
         body = api.NewMessage(request_id="role", content="请按 STAR 解释这段经历", agent_role="resume")
         queue = BackgroundTasks()
         turn = await api.send(sid, body, queue, db, ws)
         detail = await api.detail(sid, db, ws)
-        assert detail["context"]["interview_workflow"] == run
+        assert detail["context"]["interview_workflow"]["id"] == "mock"
+        assert detail["context"]["interview_workflow"]["status"] == "paused"
         assert [item["agent_role"] for item in detail["messages"]] == ["resume", "resume"]
         assert detail["messages"][0]["content"] == body.content
         loaded = await worker._load_turn(db, turn["assistant_message_id"], 1, {}, {})

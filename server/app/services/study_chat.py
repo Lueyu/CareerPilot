@@ -323,7 +323,7 @@ async def _gather_sources(session, turn, timeout, save):
 
 def _compose_request(turn, trace, language: Locale):
     """Route the turn and build the model prompt; fills turn with the request pieces."""
-    from app.services.interview_workflow import ROLE_INSTRUCTIONS
+    from app.services.interview_workflow import ROLE_INSTRUCTIONS, normalize_workflow
     from app.services.study_blocks import TEXT_ONLY, block_prompt, wants_teaching_diagram
     from app.services.study_teaching import teaching_prompt
     action = turn["action"]
@@ -363,7 +363,7 @@ def _compose_request(turn, trace, language: Locale):
             "and the explicitly requested study-blocks format."
         )
         trace["agent_role"] = agent_role
-        workflow = context.get("interview_workflow")
+        workflow = normalize_workflow(context.get("interview_workflow"))
         if workflow and workflow["status"] != "completed":
             request_data["interview_workflow"] = {
                 "status": workflow["status"],

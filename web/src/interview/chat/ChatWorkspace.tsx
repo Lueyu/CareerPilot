@@ -25,7 +25,6 @@ import {
 import { JdCard, MaterialCard, SaveNote } from "./MaterialCards";
 import { MemoryPanel } from "./MemoryPanel";
 import { Flashcards, PracticeCard } from "./PracticeCards";
-import WorkflowCard from "./WorkflowCard";
 import MockInterviewGuide from "./MockInterviewGuide";
 import { mockInterviewProgress } from "./mockInterview";
 import { useLocale } from "../../i18n";
@@ -184,12 +183,7 @@ function Conversation({
   ].filter((id) => !hiddenReports.includes(id));
   const externalTopic = params.get("topic")?.trim().slice(0, 500);
   const externalSkill = params.get("skill");
-  const linkedWorkflow = workflows.find(
-    (item) =>
-      item.id === externalSkill ||
-      (item.id === "project" && externalSkill === "project-polish") ||
-      (item.id === "review" && externalSkill === "spaced-review"),
-  );
+  const linkedWorkflow = workflows.find((item) => item.id === externalSkill);
   const externalQuestion = positiveId(params.get("question"));
   const queryPanel: Panel | undefined = params.get("kind") === "jd" ? { intent: "jd" } : undefined;
   const visiblePanel = panel ?? queryPanel;
@@ -619,18 +613,8 @@ function Conversation({
     }
   }
 
-  const lastUserMessage = messages[messages.length - 2];
-  const lastAssistantMessage = messages[messages.length - 1];
-  const workflowBesideBenchmark =
-    !!run &&
-    lastAssistantMessage?.role === "assistant" &&
-    lastAssistantMessage.status !== "generating" &&
-    !!lastUserMessage?.agent_role &&
-    parsePrompt(lastUserMessage.content, lastUserMessage.agent_role).intent === "benchmark";
   const mockGuide = (run?.id === "mock" ||
-    (!run &&
-      (!sessionId || linkedWorkflow?.id === "mock") &&
-      (!linkedWorkflow || linkedWorkflow.id === "mock"))) && (
+    (!run && (!sessionId || linkedWorkflow?.id === "mock"))) && (
     <MockInterviewGuide
       key={`${run?.run_id ?? "intro"}:${run?.step_revision ?? 0}`}
       run={run?.id === "mock" ? run : undefined}
@@ -646,57 +630,6 @@ function Conversation({
       update={updateWorkflow}
       retry={(message) => void changeReply(message, "retry")}
     />
-  );
-  const workflowContent = run && run.id !== "mock" && (
-    <>
-      <WorkflowCard key={run.id} run={run} busy={busy || unavailable} update={updateWorkflow} />
-      {run.status === "running" && (
-        <div className="ia-chat-actions">
-          <button
-            disabled={busy || !!generating || unavailable}
-            onClick={() => {
-              const definition = workflows.find((item) => item.id === run.id);
-              if (!definition) return;
-              void sendMessage(
-                "继续「" +
-                  definition.name +
-                  "」的「" +
-                  run.steps[run.current] +
-                  "」。解释这一步的目的，并一次只给一个可执行的任务。",
-                definition.role,
-              );
-            }}
-          >
-            {t("interview.workflow.assist")}
-          </button>
-          {run.id === "prep" && (
-            <button
-              onClick={() =>
-                open(run.current === 0 ? "jd" : run.current === 1 ? "benchmark" : "plan")
-              }
-            >
-              {t("interview.workflow.materials")}
-            </button>
-          )}
-          {run.id === "digest" && (
-            <button onClick={() => open(run.current < 2 ? "import" : "exam")}>
-              {t("interview.workflow.tools")}
-            </button>
-          )}
-          {run.id === "project" && (
-            <button onClick={() => open("project")}>{t("interview.workflow.project")}</button>
-          )}
-          {run.id === "review" && (
-            <button onClick={() => open("flashcard")}>{t("interview.workflow.flashcards")}</button>
-          )}
-          {run.id === "boost" && (
-            <button onClick={() => open(run.current < 2 ? "benchmark" : "practice")}>
-              {t("interview.workflow.practice")}
-            </button>
-          )}
-        </div>
-      )}
-    </>
   );
 
   return (
@@ -764,21 +697,6 @@ function Conversation({
                 </button>
               ))}
             </div>
-          )}
-          {linkedWorkflow && linkedWorkflow.id !== "mock" && !run && (
-            <Card title={t("interview.workflow." + linkedWorkflow.id)}>
-              <p>
-                {t("interview.workflow." + linkedWorkflow.id + ".prompt")}
-                {externalTopic && " " + t("interview.workflow.topic", { topic: externalTopic })}
-              </p>
-              <button
-                className="ia-chat-primary"
-                disabled={busy || unavailable}
-                onClick={() => void start(linkedWorkflow.id, externalTopic)}
-              >
-                {t("interview.workflow.start")}
-              </button>
-            </Card>
           )}
           {replaceWorkflow && (
             <Card title={t("interview.workflow.replace")}>
@@ -906,20 +824,14 @@ function Conversation({
                 {intent &&
                   !(inventory && intent === "questions") &&
                   user &&
-                  message.status !== "generating" &&
-                  (workflowBesideBenchmark && message === lastAssistantMessage ? (
-                    <div className="ia-chat-action-grid">
-                      <div>{renderPanel({ intent, topic: user.content }, message)}</div>
-                      <div className="ia-chat-tools">{workflowContent}</div>
-                    </div>
-                  ) : (
+                  message.status !== "generating" && (
                     <div className="ia-chat-tools">
                       {renderPanel(
                         { intent, topic: user.content },
                         message.status === "completed" ? message : undefined,
                       )}
                     </div>
-                  ))}
+                  )}
                 {text && !message.workflow && message.status === "completed" && sessionId && (
                   <div className="ia-chat-actions ia-chat-reply-actions">
                     <button onClick={() => open("practice", undefined, message.id)}>
@@ -934,7 +846,6 @@ function Conversation({
               </article>
             );
           })}
-          {!workflowBesideBenchmark && workflowContent}
           {mockGuide}
           {question && (
             <AnswerQuestion

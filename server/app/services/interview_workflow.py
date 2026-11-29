@@ -3,16 +3,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-WorkflowId = Literal["mock", "prep", "digest", "project", "review", "boost"]
+WorkflowId = Literal["mock"]
 AgentRole = Literal["interviewer", "exam", "coach", "analyst", "resume", "collect"]
 
 STEPS: dict[WorkflowId, tuple[str, ...]] = {
     "mock": ("面试准备", "自我介绍", "技术问答", "系统设计", "行为问题", "复盘报告"),
-    "prep": ("解析 JD", "更新能力对标", "生成学习计划", "每日练习", "周复盘"),
-    "digest": ("导入面经", "提取考点", "生成试卷", "练习", "错题入库"),
-    "project": ("选择项目", "分析岗位关注点", "优化描述", "生成问题", "生成话术"),
-    "review": ("提取今日复习题", "作答", "检查掌握度", "更新复习计划"),
-    "boost": ("评估", "定位短板", "专项训练", "重评估"),
 }
 
 ROLE_INSTRUCTIONS: dict[AgentRole, str] = {
@@ -25,6 +20,13 @@ ROLE_INSTRUCTIONS: dict[AgentRole, str] = {
 }
 
 
+def normalize_workflow(raw: object) -> dict | None:
+    """Only state-verified workflows ('mock') remain active; legacy shell IDs degrade safely to None."""
+    if isinstance(raw, dict) and raw.get("id") in STEPS:
+        return raw
+    return None
+
+
 class WorkflowChange(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     operation: Literal["start", "pause", "resume", "skip", "advance", "change"]
@@ -35,6 +37,7 @@ class WorkflowChange(BaseModel):
 
 
 def change_workflow(current: dict | None, command: WorkflowChange, *, answer_ready: bool = False) -> dict:
+    current = normalize_workflow(current)
     if command.expected_revision != (current or {}).get("revision", 0):
         raise ValueError("技能进度已在其他窗口更新，请刷新后重试。")
     revision = command.expected_revision + 1
@@ -77,6 +80,6 @@ def change_workflow(current: dict | None, command: WorkflowChange, *, answer_rea
     if op == "skip":
         result["skipped"] = [*current["skipped"], current["current"]]
     result["current"] = current["current"] + 1
-    if result["current"] == len(current["steps"]):
+    if result["current"] == len(result["steps"]):
         result["status"] = "completed"
     return result

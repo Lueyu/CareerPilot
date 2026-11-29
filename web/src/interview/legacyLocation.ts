@@ -49,10 +49,10 @@ export function interviewLocation({ pathname, search = "", hash = "" }: Address)
             (id === "report" || params.get("mode") === "review" ? "/report" : ""),
         );
       }
-      if (section === "retest") context("skill", "review");
+      if (section === "retest") context("topic", "错题复习");
       return section === "train" ? destination("/chat/exam") : chat();
     }
-    if (section === "plan") context("skill", "prep");
+    if (section === "plan") context("topic", "岗位备战计划");
     if (section === "commands") context("palette", "1");
     return chat();
   }
@@ -76,7 +76,7 @@ export function interviewLocation({ pathname, search = "", hash = "" }: Address)
     return destination("/chat/exam");
   }
   if (root === "learning") {
-    context("skill", section === "task" ? "review" : "prep");
+    context("topic", section === "task" ? "错题复习" : "岗位备战计划");
     if (section === "task") context("task", id);
     return chat();
   }

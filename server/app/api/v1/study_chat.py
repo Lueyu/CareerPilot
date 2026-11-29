@@ -21,7 +21,7 @@ from app.observability import current_correlation_id, current_trace_id
 from app.services import mock_interview
 from app.services.answer_guides import example_for
 from app.services.answer_guides import for_question as teaching_guide_for
-from app.services.interview_workflow import AgentRole, WorkflowChange, change_workflow
+from app.services.interview_workflow import AgentRole, WorkflowChange, change_workflow, normalize_workflow
 from app.services.learning_exposure import record_reference_exposure
 from app.services.study_chat import (
     expire_generations,
@@ -97,8 +97,15 @@ class NewMessage(Input):
 
 
 def session_item(row):
-    return dict(id=row.id, title=row.title, status=row.status, context=row.context, mode=row.context.get("mode", "auto"),
-                project_id=row.context.get("project_id"),
+    ctx = dict(row.context or {})
+    if "interview_workflow" in ctx:
+        wf = normalize_workflow(ctx.get("interview_workflow"))
+        if wf is None:
+            ctx.pop("interview_workflow", None)
+        else:
+            ctx["interview_workflow"] = wf
+    return dict(id=row.id, title=row.title, status=row.status, context=ctx, mode=ctx.get("mode", "auto"),
+                project_id=ctx.get("project_id"),
                 created_at=row.created_at, updated_at=row.updated_at)
 
 
@@ -173,7 +180,7 @@ async def detail(session_id: int, session: Db, ws: Owner):
         await session.commit()
     messages = (await session.scalars(select(StudyMessage).where(StudyMessage.session_id == row.id)
                             .order_by(StudyMessage.id).execution_options(populate_existing=True))).all()
-    run = row.context.get("interview_workflow")
+    run = normalize_workflow(row.context.get("interview_workflow"))
     if run and run["id"] == "mock" and not run.get("run_id"):
         row.context = {**row.context, "interview_workflow": mock_interview.initialize(run, messages[-1].id if messages else 0)}
         row.updated_at = datetime.now(timezone.utc)
@@ -215,7 +222,7 @@ async def edit_interview_workflow(session_id: int, body: WorkflowChange, session
     if row.status != "active":
         raise HTTPException(409, localized_message("errors.resume_the_study_session_before_continuing"))
     try:
-        current = row.context.get("interview_workflow")
+        current = normalize_workflow(row.context.get("interview_workflow"))
         messages = (await session.scalars(select(StudyMessage).where(StudyMessage.session_id == row.id)
                     .order_by(StudyMessage.id).execution_options(populate_existing=True))).all()
         is_mock = current and current["id"] == "mock"

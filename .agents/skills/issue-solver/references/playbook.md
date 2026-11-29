@@ -1,8 +1,8 @@
-# 分领域实施要点（2026-11-27 二轮代码复审与上海 AI Agent 社招聚焦版）
+# 分领域实施要点（2026-11-29 四轮终审 · 上海 AI Agent 65–75w 冲刺版）
 
 > 本文件是 issue-solver 的领域参考：动手前只读与当前条目相关的段落。
 > 条目四段详情（现状/代码/为什么/目标方案）在 KNOWN_ISSUES.md，此处只放**跨条目的设计决策、复用基建与坑**。
-> **聚焦原则**：第 0–3 波（约 5 周）是上海 AI Agent 社招核心竞争力主战场（评测校准 + LLM 网关 + Hybrid RAG + Tool-Calling Loop + Memory 闭环 + 上下文/成本）；第 4 波打磨分布式可靠性；第 5 波为通用 Web/SaaS 运维与进阶项，冲刺期不抢占主战场时间。
+> **聚焦原则**：Wave 1 安全与基础护栏已合入 15 项（E1–E3/F6/F7/G4–G6/H1–H4/H8/A2/A3），**严禁再在通用 Web/运维外围耗费精力**。第 0–4 波（约 7.5 周）全火力攻坚上海 AI Agent 核心能力（多轮原生协议与网关底座 → Judge/RAG 评测基线 → Bounded ReAct + 结构化切块 Hybrid RAG + 双向 Memory → 上下文缓存/AI 原生 Span 树/事务性 Outbox）；第 5 波放入冻结备选池，冲刺期不碰。
 
 ## 全局设计哲学（所有改动必须遵守）
 
@@ -28,22 +28,22 @@
 | 路由冻结评测集 | `acceptance/auto_quality_v1.json`（SHA-256 固定）+ `auto_quality.py` | B2 长尾扩展、A4 评测脚本风格参照 |
 | 幂等迁移执行器 | `server/migrate.py` + `migrations/*.sql` | 新表/列走 SQL 幂等文件；F5 前不要引入 alembic 双轨 |
 
-## A 检索（A1–A6）
-- 升级顺序锁死：A2 查询理解修复（PR #37 工作树在 `.agent-runs/20261126-chat-library-ops/library/`）→ A4 基线 → BM25（jieba 离线分词存 tsvector，**不装 PG 中文扩展**）→ pgvector+bge-small-zh → RRF 融合 → 可选 rerank。每步跑 A4 评测出 recall@12/MRR 增量。
-- A3 契约：sources 摘要必须带 total_hits/shown/truncated；清单类请求确定性直出绕过 LLM（PR #37 已含范式）。
-- 坑：`library_terms` 停用词必须按长度降序替换；`study_chat_context.py` 是 A1/A3/A6/B1 共享文件，同波多人需明确分工。
-- A5 用 tree-sitter 而非正则猜符号；保留 `study_evidence_search.py` 字面分作 fallback。
+## A 检索（A1–A7）
+- 升级顺序锁死：A7 修复硬伤（① `return 0` 致命剪枝改加分；② 文件名 Top-100 替换；③ 面经/笔记下推 DB）→ A4 冻结资料库基线 → **结构化切块与父子上下文注入**（面经/笔记按标题与 QA 对切块并前置文档标题，严禁整篇塞入 512-token `bge-small-zh` 截断；代码按函数/类切块替代 8000 字符硬切）→ BM25（jieba 离线分词存 `tsvector`）→ `pgvector` HNSW 混合召回 + RRF 融合 → Cross-Encoder Rerank。每步跑 A4 输出 Recall@K / MRR / NDCG 消融表。
+- A3 契约：sources 摘要必须带 total_hits/shown/truncated；清单类请求确定性直出绕过 LLM（PR #37/#67 已合入）。
+- A5 用 tree-sitter 而非正则猜符号；保留 `study_evidence_search.py` 字面分作 fallback（冲刺期放冻结池）。
 
-## B 编排（B1–B6）
-- B1 受限工具环：白名单工具+≤5 轮+token/时间预算+逐轮 trace；外层代码兜底越界。工具 schema 设计先行，检索实现等 A1。**不要**顺手把主链路改成全自主 agent——workflow 主链路是产品正确性边界。
-- B2 三级路由：正则→小模型→低置信度问用户；决策+置信度落 trace（复用 `models/trace.py` DecisionRecord）。
-- B3/B4：条件边由**确定性评分信号**驱动；保持 expected_revision 乐观锁与"LLM 只读状态"。
-- B5 灰度激活前置：守护指标（得分率/复测率）+自动回滚+小流量；评估目前是投影不是实验，激活前必须有真实对照。
+## B 编排与网关（B1–B8）
+- C7 → B7 → B8 地基先行：先把 `AgentAdapter` 从 `(system, user)` 双字符串升级为原生 `messages: list[ChatMessage]`（消除单条 user JSON 塞全量对话与前置动态检索导致的 KV-Cache 失效和角色混淆），再解 `llm_stream.py` 流式 `tool_calls` 组装 + Provider Dialect + 进程级连接池复用，并支持 `json_schema` 受限解码（Structured Outputs）+ Pydantic 兜底。
+- B1 受限工具环：白名单只读工具+≤5 轮+token/时间/调用数三重预算+逐轮 trace+工具输出截断与旧轮次 Observation Masking（防 Context Rot）。**不要**把评分审计主链路改成全自主 agent——"确定性 Workflow 保审计，受限 Agent 保灵活"是核心边界。
+- K2 真实领域 HITL：严禁编造 `send_email`/支付等脱离产品的假工具；针对真实写操作（`propose_study_note`/`propose_memory_candidate`/`create_question_draft`）实施只读/副作用分层 + `idempotency_key` + `PENDING_CONFIRMATION` 状态机。
+- B2/B3/B4：前后端路由契约合一 + 三级路由（正则→小模型→低置信澄清）；先把 `/chat` 中 5 个未接后端的空壳 Workflow 门控收起防面试穿帮，再把 `mock`（按失分动态追问）与 `project`（仓库深挖子代理）做成由确定性信号驱动的条件状态图。
 
-## C 上下文（C1–C4）
-- C1：tiktoken 对 OpenAI 系；未知模型保留字节估算但**改注释**（"conservative upper bound"对英文不成立）+安全系数；D6 溢出恢复依赖它。
-- C2 摘要必须 schema 化保数字/边界/决策（产品题库 `answer_gen.py:96` 自己写着反面案例）；pinned facts 永不截断；摘要调用计入预算。
-- C3 缓存键：评分=(input_hash, rubric_version, model_fingerprint)；prompt 排布稳定前缀前置。缓存正确性用 D1 golden set 验证。
+## C 上下文与记忆（C1–C7）
+- C1：tiktoken 对 OpenAI 系；未知模型保留字节估算但改注释+安全系数；D6 溢出恢复依赖它。
+- C2 摘要必须 schema 化保数字/边界/决策（`answer_gen.py:96` 反面案例）；pinned facts 永不截断；摘要调用计入预算。
+- C3 缓存：依赖 C7 原生多轮 `messages` 稳定前缀（system + 历史轮次在前，本轮动态检索后置或走 tool result）；评分缓存键=`(input_hash, rubric_version, model_fingerprint)`，正确性用 D1 golden set 验证。
+- C5 双向记忆闭环：不仅把 `learning_memory`/`bank_review_memory`/`project_memory` 统一注入 `study_chat`，还要补对话结束后的候选提取 + 与存量 `ACTIVE` 记忆的语义冲突/替代检测（`SUPERSEDED` 链），并清除 `GET /memory` 内的写事务副作用。
 
 ## D 评估（D1–D8）
 - D1 是全计划杠杆最大的一项：30–50 题人工逐项判档（复用 rubric 5 档锚点格式），指标=逐 criterion 一致率+Cohen's kappa+总分 MAE；评测脚本风格照 `auto_quality.py`（冻结夹具+SHA+结果落 docs/benchmarks/）。

@@ -42,10 +42,8 @@ from app.services.followup import suggest_followups
 from app.services.interview_exam import InterviewExamConfig, answer_format, localized, select_interview_paper
 from app.services.learning_loop import complete_retest_for_exam
 from app.services.llm import adapter as llm_adapter
-from app.services.llm_judge import judge_open_answer
 from app.services.planner import plan_tasks_for_exam
 from app.services.retest_targets import load_retest_plan
-from app.services.scorer import build_feedback, score_question
 from app.services.selection import select_questions_for_exam
 from app.services.tracing import add_span, emit_event, finish_trace, start_trace
 
@@ -540,93 +538,6 @@ def _submitted_answer(eq: ExamQuestion) -> dict:
         "choice_index": a.choice_index if a else None,
         "text_answer": a.text_answer if a else None,
         "transcript": a.transcript if a else None,
-    }
-
-
-async def _score_questions(session: AsyncSession, trace, exam: Exam) -> list[int]:
-    """Score frozen input. Nonblank open answers require a working model."""
-    await llm_adapter._effective()  # DB settings must be loaded before active check.
-    failed: list[int] = []
-    gained = 0.0
-    total = 0.0
-    for eq in exam.questions:
-        q = _assessment_question(eq)
-        answer = eq.answer
-        submitted = _submitted_answer(eq)
-        max_p = (q.rubric or {}).get("max_points", 5.0)
-        total += max_p
-        if answer is None:
-            answer = ExamAnswer(exam_question_id=eq.id, max_points=max_p)
-            session.add(answer)
-            await session.flush()
-            eq.answer = answer
-        answer.max_points = max_p
-
-        if q.qtype == "open" and (submitted.get("text_answer") or "").strip():
-            tq = time.perf_counter()
-            jr = await judge_open_answer(
-                llm_adapter,
-                title=q.title,
-                skill_name=q.skill.name if q.skill else None,
-                rubric={**(q.rubric or {}), "answer_html": q.answer_html},
-                text=submitted.get("text_answer"),
-                trace=trace, session=session, span_name=f"llm:judge_q{eq.order_no}",
-            ) if llm_adapter.active else None
-            qms = int((time.perf_counter() - tq) * 1000)
-            if jr is not None:
-                answer.points = jr["points"]
-                answer.verdict = jr["verdict"]
-                answer.judge_version = "judge-v1"
-                answer.feedback = {
-                    "hit_points": jr["hit"],
-                    "missed_points": jr["missing"],
-                    "advice": jr["reasoning"],
-                    "judge_reasoning": jr["reasoning"],
-                    "followups": suggest_followups(q.title, jr["verdict"], jr["missing"]),
-                }
-                gained += jr["points"]
-                add_span(session, trace, f"judge_q{eq.order_no}", qms, detail={"judge": "judge-v1", "verdict": jr["verdict"], "points": jr["points"]})
-                continue
-            # judge 失败: 该题显式 SCORING_FAILED, 不给任何分数
-            failed.append(eq.order_no)
-            answer.points = None
-            answer.verdict = "SCORING_FAILED"
-            answer.judge_version = None
-            answer.feedback = {"error": "AI 评分失败，未生成分数（不会用假分顶替；可点「重新评分」重试）"}
-            add_span(session, trace, f"judge_q{eq.order_no}", qms, status="ERROR", detail={"reason": "judge_failed"})
-            continue
-
-        # Rules are valid only for MCQ or a literally empty answer.
-        result = score_question(q, choice_index=submitted.get("choice_index"), text=submitted.get("text_answer"))
-        answer.points = result["points"]
-        answer.verdict = result["verdict"]
-        answer.judge_version = "rule-v1"
-        fb = build_feedback(q, result)
-        fb["followups"] = suggest_followups(
-            q.title, result["verdict"],
-            [p.get("title", "") if isinstance(p, dict) else str(p) for p in result.get("misses", [])],
-        )
-        answer.feedback = fb
-        gained += result["points"]
-
-    exam.total_points = total
-    if failed:
-        exam.gained_points = None
-        exam.score = None
-    else:
-        exam.gained_points = round(gained, 1)
-        exam.score = round(100 * gained / total, 1) if total else 0.0
-    return failed
-
-
-async def _failed_summary(exam: Exam, failed: list[int]) -> dict:
-    return {
-        "verdicts": [
-            {"order_no": eq.order_no, "title": _assessment_question(eq).title[:40], "verdict": eq.answer.verdict if eq.answer else "SCORING_FAILED"}
-            for eq in exam.questions
-        ],
-        "score": None,
-        "scoring_failed": failed,
     }
 
 

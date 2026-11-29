@@ -62,7 +62,7 @@ export default function InterviewBrief() {
         {focus && ` 最近的作答记录显示「${focus.name}」尚未达到岗位目标，可以把这项排在前面。`}
       </p>
       <div className="ia-brief-actions">
-        <Link to="/chat?skill=prep">查看备战计划</Link>
+        <Link to="/chat?topic=岗位备战计划">查看备战计划</Link>
         <button
           type="button"
           onClick={() => window.dispatchEvent(new CustomEvent("interview-memory-open"))}
