@@ -20,12 +20,13 @@ from app.api import (
     public_memory,
     public_native,
 )
-from app.api.errors import ErrorBoundary, RequestCorrelation, install_error_handlers
+from app.api.errors import ErrorBoundary, install_error_handlers
 from app.api.rate_limits import ApiRateLimitMiddleware
 from app.api.recovery_guard import RecoveryGuardMiddleware
 from app.api.v1 import ops, telemetry
 from app.db import Base, engine
 from app.i18n import LanguageMiddleware
+from app.observability import RequestContextMiddleware, configure_logging
 from app.readiness import readiness_response
 from app.services.public_native_runtime import close_native_runtime, invalidate_transfer, validate_native_config
 
@@ -54,10 +55,16 @@ async def initialize_public_database():
         if "public_coach_turns" in tables:
             await db.execute(text("ALTER TABLE public_coach_turns ADD COLUMN IF NOT EXISTS "
                                   "response_language VARCHAR(8) NOT NULL DEFAULT 'zh-CN'"))
+        if "agent_metrics" in tables:
+            await db.execute(text("ALTER TABLE agent_metrics ADD COLUMN IF NOT EXISTS correlation_id VARCHAR(128), "
+                                  "ADD COLUMN IF NOT EXISTS trace_id VARCHAR(128)"))
+            await db.execute(text("CREATE INDEX IF NOT EXISTS ix_agent_metrics_correlation_id "
+                                  "ON agent_metrics (correlation_id)"))
 
 
 @asynccontextmanager
 async def lifespan(application):
+    configure_logging()
     public_auth.validate_auth_config()
     validate_native_config()
     await initialize_public_database()
@@ -112,7 +119,7 @@ def error_response_policy(responder):
 
 app.add_middleware(PrivateResponses)
 app.add_middleware(ErrorBoundary, counts=app.state.http_error_counts, response_policy=error_response_policy)
-app.add_middleware(RequestCorrelation, counts=app.state.http_error_counts)
+app.add_middleware(RequestContextMiddleware, counts=app.state.http_error_counts)
 
 
 @app.get("/healthz")

@@ -52,6 +52,14 @@ class Settings(BaseSettings):
     workspace_token_hashes: dict[str, str] = {}  # legacy migration reference only, never runtime authority
     # 正式个人空间; Demo 仅由显式 X-Workspace: demo 访问。
     default_workspace_slug: str = "personal"
+    # 结构化日志 (G1): JSON 输出 + 服务端关联 ID + 按大小轮转。
+    # log_file 为空时只输出 stdout(容器日志), 其余项仍保留给显式文件部署。
+    # 默认不信任外部 X-Request-ID/X-Trace-ID(保持 E3/F7 反反射安全契约), 仅受信网关显式开启。
+    log_level: str = "INFO"
+    log_file: str = "logs/careerpilot.log"
+    log_max_bytes: int = 10 * 1024 * 1024
+    log_backup_count: int = 5
+    trust_request_id_header: bool = False
     # Deployment-only JSON settings. Daily is a strict UTC+8 calendar-day request cap.
     api_rate_limits: ApiRatePolicy = ApiRatePolicy()
 

@@ -8,6 +8,7 @@ from sqlalchemy import select, text
 
 from app.i18n import Locale, request_language
 from app.models import AnalysisStep, AppSetting, Project, ProjectAnalysis
+from app.observability import current_correlation_id, current_trace_id
 
 ACTIVE = ('QUEUED', 'RUNNING', 'RETRY_WAIT')
 OPEN = ACTIVE + ('PAUSED_USER', 'PAUSED_BUDGET', 'BLOCKED', 'WAITING_WORKER')
@@ -31,6 +32,8 @@ class Claim:
     payload: dict
     owner: str
     fencing_token: int
+    correlation_id: str = ''
+    http_trace_id: str = ''
 
 async def enqueue(session, project, request_key, mode='full', target_sha=None, budget=None,
                   model_config_fingerprint='', pipeline_version=None, prompt_bundle_version=None, reuse_open=False,
@@ -85,6 +88,10 @@ async def enqueue(session, project, request_key, mode='full', target_sha=None, b
     trace=await start_trace(session,project.workspace_id,'project_autopilot',f'理解项目：{project.name}',
         trigger='system',trigger_ref=str(run.id))
     run.result_meta={'trace_id':trace.id,'cost_known':False,'generation_language':language}
+    if corr_id := current_correlation_id():
+        run.result_meta['correlation_id'] = corr_id
+    if trace_hdr := current_trace_id():
+        run.result_meta['http_trace_id'] = trace_hdr
     from app.services.project_prompts import PROMPT_BUNDLE_VERSION
     if prompt_bundle_version == PROMPT_BUNDLE_VERSION:
         from app.config import get_settings
@@ -218,8 +225,10 @@ async def claim_step(session, owner, lease_seconds=45, now=None):
         if step.uses_model:
             used['model_calls']=used.get('model_calls',0)+1
             run.usage=used
+        run_meta = run.result_meta or {}
         claim=Claim(step.id,step.step_key,run.id,run.workspace_id,run.project_id,step.stage,
-                    dict(step.input_json),owner,step.fencing_token)
+                    dict(step.input_json),owner,step.fencing_token,
+                    run_meta.get('correlation_id') or '', run_meta.get('http_trace_id') or '')
         await session.commit()
         return claim
     await session.commit()
@@ -339,7 +348,13 @@ async def control_run(session,run_id,workspace_id,action, *, commit=True):
         if action=='resume':step.retry_count=0
     run.status={'pause':'PAUSED_USER','resume':'QUEUED','cancel':'CANCELLED'}[action]
     run.updated_at=utcnow()
-    if action=='resume':run.error=None
+    if action=='resume':
+        run.error=None
+        if corr_id := current_correlation_id():
+            meta = {**(run.result_meta or {}), 'correlation_id': corr_id}
+            if trace_hdr := current_trace_id():
+                meta['http_trace_id'] = trace_hdr
+            run.result_meta = meta
     if action=='cancel':run.finished_at=utcnow()
     if commit:
         await session.commit()

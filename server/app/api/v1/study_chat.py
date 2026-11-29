@@ -17,6 +17,7 @@ from app.i18n import negotiated_language, request_language
 from app.models import Exam, Workspace
 from app.models.project import Project
 from app.models.study_chat import StudyMessage, StudySession
+from app.observability import current_correlation_id, current_trace_id
 from app.services import mock_interview
 from app.services.answer_guides import example_for
 from app.services.answer_guides import for_question as teaching_guide_for
@@ -430,12 +431,18 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
     session.add(user)
     await session.flush()
     language = inventory["language"] if inventory is not None else request_language()
+    corr_id = current_correlation_id()
+    trace_hdr = current_trace_id()
     coach = {
         "mode": mode, "agent_role": body.agent_role, "response_language": language,
         "parent_message_id": user.id, "revision_of": body.revision_of,
         "trace": {"stage": "queued", "calls": [], "library_retrieval": library_trace,
                   "request_id": body.request_id, "workspace_id": ws.id},
     }
+    if corr_id:
+        coach["trace"]["correlation_id"] = corr_id
+    if trace_hdr:
+        coach["trace"]["trace_id"] = trace_hdr
     if admission is not None:
         coach["trace"]["admission"] = admission
         generation_event(coach["trace"], "accepted", 1)
@@ -456,7 +463,15 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
     session.add(reply)
     await session.flush()
     if reply.status == "generating":
-        tasks.add_task(generate_reply, reply.id, reply.attempt, submitted_at=submitted_at, accepted_at=time.monotonic())
+        tasks.add_task(
+            generate_reply,
+            reply.id,
+            reply.attempt,
+            submitted_at=submitted_at,
+            accepted_at=time.monotonic(),
+            correlation_id=corr_id or None,
+            trace_id=trace_hdr or None,
+        )
     await session.commit()
     return ticket(user.id, reply)
 
@@ -522,13 +537,27 @@ async def retry(session_id: int, message_id: int, tasks: BackgroundTasks, sessio
     previous_trace.pop("terminal_write_at", None)
     reply.coach = {**reply.coach, "trace": {**previous_trace, "calls": calls, "stage": "queued", "error_kind": None}}
     reply.attempt += 1
+    corr_id = current_correlation_id()
+    trace_hdr = current_trace_id()
     reply.coach["trace"].update(admission=admission, request_id=reply.request_id, workspace_id=ws.id)
+    if corr_id:
+        reply.coach["trace"]["correlation_id"] = corr_id
+    if trace_hdr:
+        reply.coach["trace"]["trace_id"] = trace_hdr
     generation_event(reply.coach["trace"], "retry", reply.attempt)
     generation_event(reply.coach["trace"], "accepted", reply.attempt)
     reply.status, reply.content, reply.error, reply.model = "generating", "", None, None
     reply.expires_at = lease_deadline()
     row.updated_at = datetime.now(timezone.utc)
-    tasks.add_task(generate_reply, reply.id, reply.attempt, submitted_at=submitted_at, accepted_at=time.monotonic())
+    tasks.add_task(
+        generate_reply,
+        reply.id,
+        reply.attempt,
+        submitted_at=submitted_at,
+        accepted_at=time.monotonic(),
+        correlation_id=reply.coach["trace"].get("correlation_id") or None,
+        trace_id=reply.coach["trace"].get("trace_id") or None,
+    )
     await session.commit()
     notify_stream(reply)
     return ticket(user_id, reply)

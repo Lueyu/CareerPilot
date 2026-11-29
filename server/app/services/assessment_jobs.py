@@ -9,6 +9,7 @@ from sqlalchemy import select, text
 from app.i18n import message as localized_message
 from app.i18n import request_language
 from app.models import AnalysisStep, Exam, ExamAnswer, ScoringRun, ScoringStep, Workspace
+from app.observability import current_correlation_id, current_trace_id
 from app.services.assessment_rubric import JUDGE_VERSION
 from app.services.assessment_versions import digest, ensure_revision, question_snapshot
 from app.services.bank_practice import is_bank_practice_snapshot
@@ -85,15 +86,20 @@ async def enqueue(session, ws, exam, *, mode='OFFICIAL'):
     cfg = scoring_config(cfg, route)
     exam.scoring_generation=(exam.scoring_generation or 0)+1
     trace=await start_trace(session,ws.id,'assessment_scoring',f'评分：{exam.title}',trigger='user',trigger_ref=f'exam:{exam.id}')
+    run_meta = {'scoring_route':route,'model':cfg.get('model'),'provider':cfg.get('provider'),'cost_known':False,
+                'raw_response_visibility':'private_database_only','prompt_version':JUDGE_PROMPT_VERSION,
+                'version_semantics':{
+                    'question_version':'outer immutable question snapshot fingerprint, including rubric and question metadata',
+                    'rubric.question_version':'question material identity bound by the rubric author/compiler; not the outer snapshot hash'},
+                'question_count':len(inputs)}
+    if corr_id := current_correlation_id():
+        run_meta['correlation_id'] = corr_id
+    if trace_hdr := current_trace_id():
+        run_meta['trace_id'] = trace_hdr
     run=ScoringRun(exam_id=exam.id,workspace_id=ws.id,generation=exam.scoring_generation,
         status='QUEUED',mode=mode,judge_version=JUDGE_VERSION,model_fingerprint=model_fingerprint(cfg),
         input_hash=digest([i for _,i in inputs]),trace_id=trace.id,
-        meta={'scoring_route':route,'model':cfg.get('model'),'provider':cfg.get('provider'),'cost_known':False,
-              'raw_response_visibility':'private_database_only','prompt_version':JUDGE_PROMPT_VERSION,
-              'version_semantics':{
-                  'question_version':'outer immutable question snapshot fingerprint, including rubric and question metadata',
-                  'rubric.question_version':'question material identity bound by the rubric author/compiler; not the outer snapshot hash'},
-              'question_count':len(inputs)})
+        meta=run_meta)
     session.add(run);await session.flush();exam.active_scoring_run_id=run.id
     for eq,payload in inputs:
         session.add(ScoringStep(run_id=run.id,exam_question_id=eq.id,order_no=eq.order_no,
@@ -122,6 +128,8 @@ class Claim:
     fencing_token:int
     input_hash:str
     payload:dict
+    correlation_id:str=''
+    trace_id:str=''
 
 
 async def lock_run(session, run_id, *, skip_locked=False):
@@ -175,7 +183,9 @@ async def claim_step(session, owner, lease_seconds=45, at=None):
         step.attempt_count+=1;step.fencing_token+=1
         step.status='RUNNING';step.lease_owner=owner;step.lease_expires_at=at+timedelta(seconds=lease_seconds)
         step.next_retry_at=None;step.updated_at=at;run.status='RUNNING';run.updated_at=at
-        claim=Claim(step.id,run.id,run.exam_id,run.workspace_id,run.generation,owner,step.fencing_token,step.input_hash,deepcopy(step.input_json))
+        run_meta=run.meta or {}
+        claim=Claim(step.id,run.id,run.exam_id,run.workspace_id,run.generation,owner,step.fencing_token,step.input_hash,deepcopy(step.input_json),
+                    run_meta.get('correlation_id') or '',run_meta.get('trace_id') or '')
         await session.commit();return claim
     await session.commit();return None
 
@@ -281,10 +291,17 @@ async def resume(session,ws,exam):
         step.status='QUEUED';step.next_retry_at=None;step.retry_count=0;step.repair_count=0
         step.fencing_token+=1;step.lease_owner=None;step.lease_expires_at=None
     run.status='QUEUED';run.error=None;run.error_category=None;run.updated_at=now()
+    meta_updates={}
+    if corr_id := current_correlation_id():
+        meta_updates['correlation_id']=corr_id
+    if trace_hdr := current_trace_id():
+        meta_updates['trace_id']=trace_hdr
     if (run.meta or {}).get('publication'):
         old=run.meta['publication']
-        run.meta={**run.meta,'publication':{**old,'status':'PENDING','attempt_count':0,
-            'next_retry_at':None,'lease_expires_at':None,'token':None,'manually_resumed_at':now().isoformat()}}
+        meta_updates['publication']={**old,'status':'PENDING','attempt_count':0,
+            'next_retry_at':None,'lease_expires_at':None,'token':None,'manually_resumed_at':now().isoformat()}
+    if meta_updates:
+        run.meta={**(run.meta or {}),**meta_updates}
     exam.status='SCORING';exam.score=None;exam.gained_points=None
     await emit_event(session,ws.id,'exam.scoring_retry',{'exam_id':exam.id,'run_id':run.id,
         'retained_successes':sum(s.status=='SUCCEEDED' for s in rows)},'exam',exam.id)
