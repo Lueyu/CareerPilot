@@ -67,8 +67,8 @@ class ProviderDialect:
 class OpenAIDialect(ProviderDialect):
     """OpenAI /chat/completions: rejects `thinking: {type}` with HTTP 400; uses `reasoning_effort`."""
 
-    def __init__(self) -> None:
-        super().__init__(name="openai", supports_json_schema=True, supports_stream_usage=True)
+    def __init__(self, *, supports_json_schema: bool = True) -> None:
+        super().__init__(name="openai", supports_json_schema=supports_json_schema, supports_stream_usage=True)
 
     def _apply_thinking_and_reasoning(
         self,
@@ -160,7 +160,8 @@ class AnthropicCompatibleDialect(ProviderDialect):
         super().__init__(name="anthropic", supports_json_schema=False, supports_stream_usage=True)
 
 
-OPENAI_DIALECT = OpenAIDialect()
+OPENAI_DIALECT = OpenAIDialect(supports_json_schema=True)
+OPENAI_RELAY_NO_SCHEMA_DIALECT = OpenAIDialect(supports_json_schema=False)
 DEEPSEEK_DIALECT = DeepSeekDialect()
 QWEN_DIALECT = QwenDialect()
 GEMINI_DIALECT = GeminiCompatibleDialect()
@@ -168,12 +169,21 @@ ANTHROPIC_DIALECT = AnthropicCompatibleDialect()
 GENERIC_DIALECT = ProviderDialect(name="generic", supports_json_schema=False, supports_stream_usage=True)
 
 
+def _openai_model_supports_strict_schema(model: str) -> bool:
+    """Only genuine strict-schema OpenAI model families default to `json_schema` under `provider='openai'`."""
+    if not model:
+        return True
+    if model.startswith(("gpt-4o-2024-05-13", "gpt-3.5", "gpt-4-0", "gpt-4-1106", "gpt-4-turbo")):
+        return False
+    return model.startswith(("gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "o1", "o3", "o4", "chatgpt-4o"))
+
+
 def resolve_dialect(provider: str | None, model: str | None = None) -> ProviderDialect:
     """Resolve the wire dialect from configured provider label and model prefix."""
     p = (provider or "").strip().lower()
     m = (model or "").strip().lower()
     if p in {"openai", "azure_openai", "azure-openai"}:
-        return OPENAI_DIALECT
+        return OPENAI_DIALECT if _openai_model_supports_strict_schema(m) else OPENAI_RELAY_NO_SCHEMA_DIALECT
     if p in {"deepseek"}:
         return DEEPSEEK_DIALECT
     if p in {"qwen", "dashscope", "aliyun", "tongyi"}:

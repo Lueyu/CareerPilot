@@ -60,15 +60,16 @@ class GenerationError(ValueError):
     pass
 
 
-async def read_json(system, payload, schema, *, config=None, billing_scope=None):
+async def read_json(system, payload, schema, *, config=None, billing_scope=None, repair_shots: int = 0):
     cfg = await get_llm_config() if config is None else config
     adapter = AgentAdapter()
     try:
-        result = await asyncio.wait_for(
-            adapter.complete(
+        structured = await asyncio.wait_for(
+            adapter.complete_structured(
                 prompt_messages(system, json.dumps(payload, ensure_ascii=False)),
+                schema,
                 cfg=cfg,
-                json_mode=True,
+                repair_shots=repair_shots,
                 timeout=90,
                 stream=True,
                 total_timeout=95,
@@ -76,9 +77,9 @@ async def read_json(system, payload, schema, *, config=None, billing_scope=None)
             ),
             timeout=100,
         )
-        if not result.ok or not result.content:
+        if not structured.ok or structured.parsed is None:
             raise GenerationError(localized_message("errors.the_model_returned_incomplete_content_try_again"))
-        value = schema.model_validate_json(result.content)
+        value = structured.parsed
     except (TimeoutError, KeyError, TypeError, ValidationError) as exc:
         raise GenerationError(localized_message("errors.the_model_timed_out_or_returned_an_incomplete_response")) from exc
     return value, cfg.get("model")

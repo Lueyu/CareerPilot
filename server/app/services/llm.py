@@ -380,6 +380,8 @@ class AgentAdapter:
                                 json=payload,
                                 extensions={"trace": record_transport_event},
                             ) as resp:
+                                if resp.status_code == 400 and isinstance(payload.get("response_format"), Mapping):
+                                    await resp.aread()
                                 resp.raise_for_status()
                                 stream_result = (
                                     await reader.read(resp, on_content, on_reasoning)
@@ -477,6 +479,33 @@ class AgentAdapter:
         except httpx.HTTPStatusError as exc:
             error_info = {"kind": "http", "status": exc.response.status_code}
             error_info.update({key: call_meta[key] for key in ("request_id", "retry_after") if key in call_meta})
+            if exc.response.status_code == 400 and isinstance(payload.get("response_format"), Mapping):
+                if payload["response_format"].get("type") == "json_schema":
+                    try:
+                        err_body = exc.response.content[:4096].decode("utf-8", errors="replace").lower()
+                    except Exception:
+                        err_body = ""
+                    non_schema_400 = any(
+                        tok in err_body
+                        for tok in (
+                            "context_length_exceeded",
+                            "maximum context length",
+                            "content_filter",
+                            "content management policy",
+                            "insufficient_quota",
+                            "model_not_found",
+                            "invalid_api_key",
+                        )
+                    )
+                    schema_markers = (
+                        "response_format",
+                        "json_schema",
+                        "invalid_json_schema",
+                        "structured outputs",
+                        "strict",
+                    )
+                    if not non_schema_400 and any(tok in err_body for tok in schema_markers):
+                        error_info["schema_rejected"] = True
         except httpx.RequestError:
             error_info = {"kind": "network"}
         except StreamFailure as exc:
@@ -497,7 +526,17 @@ class AgentAdapter:
                 or "first_tool_call_ms" in call_meta
                 or bool(call_meta.get("output_chars"))
             )
-            settlement = asyncio.create_task(settle(call_id, billing_usage, has_output=has_output))
+            rejected_before_exec = bool(
+                error_info and error_info.get("schema_rejected") and not has_output and billing_usage is None
+            )
+            settlement = asyncio.create_task(
+                settle(
+                    call_id,
+                    billing_usage,
+                    has_output=has_output,
+                    rejected_before_execution=rejected_before_exec,
+                )
+            )
             try:
                 charge = await asyncio.shield(settlement)
             except BudgetPolicyError as exc:
@@ -583,6 +622,29 @@ class AgentAdapter:
             usage=validated_usage,
             error=None if ok else error_info,
             meta=call_meta,
+        )
+
+    async def complete_structured(
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        schema: type[Any],
+        *,
+        cfg: dict[str, Any] | None = None,
+        repair_shots: int = 0,
+        billing_scope: BillingScope | None = None,
+        **kwargs: Any,
+    ):
+        """Schema-constrained completion (`json_schema` strict -> `json_object` + optional repair, B8)."""
+        from app.services.structured_output import run_structured_completion
+
+        return await run_structured_completion(
+            self,
+            messages,
+            schema,
+            cfg=cfg,
+            repair_shots=repair_shots,
+            billing_scope=billing_scope,
+            **kwargs,
         )
 
     async def _record_metric(
