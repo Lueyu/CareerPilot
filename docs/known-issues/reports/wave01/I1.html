@@ -1,0 +1,250 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>I1 · I1：重写 ARCHITECTURE.md、砍除僵尸死代码与 5 个空壳工作流 — CareerPilot 实战教程</title><style>
+:root {
+  color-scheme: light;
+  --bg: #f4f7fb;
+  --paper: #ffffff;
+  --ink: #132238;
+  --muted: #54657e;
+  --line: #d8e2ef;
+  --brand: #0f5c4d;
+  --brand-soft: #e6f4f0;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --code-bg: #0f172a;
+  --code-ink: #e2e8f0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16.5px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 88px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topnav {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  margin-bottom: 22px; font-size: 14px;
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 13px; border-radius: 999px;
+  background: var(--paper); border: 1px solid var(--line);
+  color: var(--ink); font-weight: 500;
+}
+.pill:hover { border-color: var(--accent); text-decoration: none; }
+header.hero {
+  background: linear-gradient(135deg, #0d3b36 0%, #134e4a 55%, #1e3a5f 100%);
+  color: #fff; padding: 36px 38px; border-radius: 20px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.10);
+}
+header.hero .eyebrow {
+  display: inline-block; background: rgba(255,255,255,0.16);
+  padding: 3px 12px; border-radius: 999px; font-size: 13px; letter-spacing: 0.4px;
+}
+header.hero h1 {
+  font-size: clamp(26px, 3.6vw, 38px); line-height: 1.3; margin: 12px 0 12px;
+}
+header.hero p.lead {
+  color: #d9f2ec; font-size: 17px; max-width: 880px; margin: 0;
+}
+.meta-strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px; margin-top: 22px;
+}
+.meta-box {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 12px; padding: 10px 14px; font-size: 13.5px;
+}
+.meta-box b { display: block; color: #a7f3d0; font-size: 12px; text-transform: uppercase; }
+section.block {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: 16px; padding: 26px 30px; margin: 22px 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+section.block h2 {
+  font-size: 22px; margin: 0 0 14px; padding-bottom: 10px;
+  border-bottom: 2px solid var(--bg); display: flex; align-items: center; gap: 10px;
+}
+section.block h3 { font-size: 18px; margin: 20px 0 8px; color: #1e3a5f; }
+.callout {
+  border-left: 4px solid var(--brand); background: var(--brand-soft);
+  padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 14px 0;
+}
+.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.callout.pitch { border-left-color: var(--accent); background: var(--accent-soft); }
+.diagram-box {
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px; margin: 16px 0; overflow-x: auto; text-align: center;
+}
+.diagram-box svg { max-width: 100%; height: auto; }
+.diagram-caption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.card {
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+}
+.card h4 { margin: 0 0 8px; font-size: 16px; color: var(--brand); }
+.step-list { counter-reset: learnstep; list-style: none; padding: 0; margin: 12px 0; }
+.step-list li {
+  counter-increment: learnstep; position: relative; padding: 14px 16px 14px 54px;
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px;
+}
+.step-list li::before {
+  content: counter(learnstep); position: absolute; left: 14px; top: 14px;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--brand);
+  color: #fff; font-weight: 700; font-size: 14px; display: flex;
+  align-items: center; justify-content: center;
+}
+.table-wrap { overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 14.5px; }
+th, td { border-bottom: 1px solid var(--line); padding: 11px 14px; text-align: left; vertical-align: top; }
+th { background: #eef3f9; color: #1e3a5f; font-weight: 600; }
+code {
+  font: 13.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
+  background: #edf2f7; padding: 2px 6px; border-radius: 5px; color: #0f172a;
+}
+pre {
+  background: var(--code-bg); color: var(--code-ink); padding: 16px 18px;
+  border-radius: 12px; overflow-x: auto; font: 13.5px/1.6 Consolas, monospace;
+  margin: 12px 0; white-space: pre-wrap;
+}
+pre code { background: none; color: inherit; padding: 0; }
+details.qa {
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
+  margin: 12px 0; background: #fbfdff;
+}
+details.qa summary {
+  cursor: pointer; font-weight: 600; color: var(--ink); list-style: none;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+details.qa summary::after {
+  content: "展开答案 ＋"; font-size: 12.5px; color: var(--accent);
+  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+}
+details.qa[open] summary::after { content: "收起 －"; }
+details.qa .ans {
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); color: #1e293b;
+}
+.tag-badge {
+  display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 6px;
+  font-weight: 600; background: var(--brand-soft); color: var(--brand);
+}
+.tag-badge.p0 { background: var(--danger-soft); color: var(--danger); }
+.tag-badge.p1 { background: var(--warn-soft); color: var(--warn); }
+footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 13.5px; }
+@media (max-width: 640px) {
+  main { padding: 16px 12px 60px; }
+  header.hero, section.block { padding: 20px 18px; }
+}
+</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
+    <header class="hero">
+      <span class="eyebrow">第 0 波 · 收口与排雷 · 条目 I1 · P0</span>
+      <h1>I1：重写 ARCHITECTURE.md、砍除僵尸死代码与 5 个空壳工作流</h1>
+      <p class="lead">宁可功能少而硬核，绝不留一处被面试官点进去发现是「空架子」或「文档代码两张皮」的穿帮陷阱！</p>
+      <div class="meta-strip">
+        <div class="meta-box"><b>核心能力域</b>架构诚实性治理 / 死代码清理 / 文档与实现强对齐</div>
+        <div class="meta-box"><b>关联 PR / 提交</b>PR #78 → dev (7bee713)</div>
+        <div class="meta-box"><b>验证结果</b>前后端全量门禁通过（清理死分支与空壳路由后 0 残留引用）</div>
+        <div class="meta-box"><b>面试重要度</b>★★★★★（防翻车头号工程：面试官顺着简历和界面追问时，点哪哪都是真实现！）</div>
+      </div>
+    </header>
+    
+    <section class="block">
+      <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
+      <div class="callout"><b>一句话生活类比：</b>就像迎检前打扫军营：墙上作战地图画了 6 座碉堡，其中 5 座只是纸糊的布景板，地下室还堆着早就废弃的旧式火药桶——最聪明的指挥官会果断拆掉 5 块假布景、清走废火药、重绘精准的新地图，让检查团随便抽查哪座真碉堡都固若金汤。</div>
+      <p>在全面体检代码库时，我们发现了三类最容易让求职者在技术深挖面「当场社死」的隐患：</p><p>第一，旧版 `ARCHITECTURE.md` 还停留在早期蓝图阶段，里面提到的模块划分与第 1 波重构后的双轨判卷、两阶段计费冻结、异步恢复租约完全对不上；面试官一旦对照仓库看文档，立刻怀疑项目是拼凑出来的。</p><p>第二，`server/app/api/v1/exams.py` 里还躺着一套早已被双轨证据判卷引擎取代的 `_score_questions`（`judge-v1`）死代码，留着不仅误导阅读，还会让人误以为系统还在跑无证据裸打分。</p><p>第三，`/chat` 工作台界面上摆着 `mock`、`prep`、`digest`、`project`、`review`、`boost` 六个工作流入口，但除了 `mock`（模拟面试追问）有完整状态机与后端闭环外，其余 5 个只是改了句开场白提示词的「空壳入口」！I1 果断挥刀砍掉这 5 个空壳工作流和 `judge-v1` 死代码，重写源码级实证 `ARCHITECTURE.md`，并统一了 73 项问题清单口径。</p>
+    </section>
+    
+    <section class="block">
+      <h2>2. 图解架构演进与我的思考过程</h2>
+      <div class="diagram-box">
+        
+<svg viewBox="0 0 880 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="I1 减法治理与架构文档对齐示意图">
+  <rect x="10" y="10" width="860" height="260" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+
+  <rect x="28" y="36" width="255" height="208" rx="12" fill="#fef2f2" stroke="#fca5a5"/>
+  <text x="155" y="64" text-anchor="middle" fill="#991b1b" font-size="14" font-weight="bold">清理前：三大「面试穿帮雷区」</text>
+  <text x="44" y="96" fill="#7f1d1d" font-size="12">1. ARCHITECTURE.md 与真实代码脱节</text>
+  <text x="44" y="124" fill="#7f1d1d" font-size="12">2. exams.py 残留废弃 judge-v1 死函数</text>
+  <text x="44" y="152" fill="#7f1d1d" font-size="12">3. /chat 摆设 5 个同质化空壳 Tab：</text>
+  <text x="56" y="174" fill="#b91c1c" font-family="monospace" font-size="11.5">prep / digest / project / review / boost</text>
+  <text x="44" y="206" fill="#7f1d1d" font-size="12">4. KNOWN_ISSUES 统计总数自相矛盾</text>
+
+  <text x="312" y="145" text-anchor="middle" fill="#0f5c4d" font-size="26" font-weight="bold">✂️</text>
+
+  <rect x="342" y="36" width="508" height="208" rx="12" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="596" y="64" text-anchor="middle" fill="#065f46" font-size="14" font-weight="bold">I1 收口后：100% 源码实证与高密度核心链路</text>
+
+  <rect x="362" y="80" width="468" height="44" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="378" y="107" fill="#065f46" font-size="12.5" font-weight="bold">✓ 新版 ARCHITECTURE.md：精确映射双轨判卷、两阶段计费、租约恢复与安全沙箱</text>
+
+  <rect x="362" y="134" width="468" height="44" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="378" y="161" fill="#065f46" font-size="12.5" font-weight="bold">✓ 彻底删除 judge-v1 死代码 &amp; 5 个空壳工作流：/chat 聚焦硬核 mock 模拟面试</text>
+
+  <rect x="362" y="188" width="468" height="42" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="378" y="214" fill="#065f46" font-size="12.5" font-weight="bold">✓ 账本核对闭环：73 项 KNOWN_ISSUES 波次归属、状态计数与看板自动生成对齐</text>
+</svg>
+        
+        <div class="diagram-caption">图 1：I1 通过果断做减法（砍空壳、清死码、对齐架构图），消除面试深挖时的全部虚胖破绽</div>
+      </div>
+      <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
+      <p>做减法往往比堆新功能更考验工程魄力：删掉 5 个前端能点开的 workflow 选项时，必须要考虑「如果老用户的数据库历史会话里存着 `workflow=&#x27;prep&#x27;` 怎么办？」</p><p>这就是工业级变更与暴力删代码的区别：我们在前端入口与新建会话校验上彻底移除 5 个空壳模式（只允许新建有真本事的默认对话与 `mock` 模拟面试），同时对历史库表记录保持平滑读取降级，并同步清理了前后端类型定义、路由枚举与失效测试，确保 `knip`（前端死代码扫描）和 `tsc` 零报错。</p><p>重写 `ARCHITECTURE.md` 时，我们坚持「只写代码里今天已经跑通的事实」，每个核心子系统都直接标明对应的源码文件路径（如 `private_model_billing.py`、`scoring_guard.py`、`model_outbound.py`），把未来的规划严格放进 ADR 和路线图，绝不混淆「现状」与「画饼」。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
+          <tbody><tr><td><b>保留 5 个空壳 Tab，给每个多写两句系统提示词糊弄过去</b></td><td>界面按钮看起来很多</td><td>面试官只要追问「review 模式和普通聊天在状态机、工具集、上下文裁剪上有什么区别？」立刻露馅</td><td>拒绝</td></tr><tr><td><b>只改文档不删 `exams._score_questions` 死代码</b></td><td>改动面最小</td><td>死代码持续产生维护噪音，且给代码审计留下「新旧两套判卷混杂」的坏印象</td><td>拒绝</td></tr><tr><td><b>彻底砍除空壳与死码 + 源码实证重写 ARCHITECTURE.md + 历史数据读兼容</b></td><td>每一处留存功能都有纵深闭环，文档与代码 1:1 咬合</td><td>需同步更新前后端枚举、序列化兼容与关联单测</td><td>采纳（I1）</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>3. 硬核拆解：具体改了哪些代码？怎么验证它真的有效？</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
+          <tbody><tr><td><code>ARCHITECTURE.md</code></td><td>全篇重写：涵盖请求生命周期、无状态模型网关、双轨证据判卷、异步 Worker 租约、安全边界与数据流图</td><td>建立与真实源码 100% 同步的权威架构说明书</td></tr><tr><td><code>server/app/api/v1/exams.py</code></td><td>删除早已无调用方的 `_score_questions`（`judge-v1`）历史遗留实现</td><td>确保全系统判卷唯一走带证据护栏的主干引擎</td></tr><tr><td><code>server/app/services/study_chat.py &amp; web/src/...</code></td><td>移除 `prep / digest / project / review / boost` 5 个空壳 workflow 新建入口，保留核心 `mock` 模式并兼容历史会话读取</td><td>砍掉伪特性，聚焦真实闭环能力</td></tr><tr><td><code>KNOWN_ISSUES.md &amp; .agents/skills/issue-solver/SKILL.md</code></td><td>统一全仓 73 项问题统计口径、波次排程与自动化构建脚本</td><td>消除管理账本数字前后不一</td></tr></tbody>
+        </table>
+      </div>
+      <h3>新输入严格收敛 + 历史落库记录优雅降级的设计范式</h3><p>砍掉前端空壳选项时，绝对不能让老用户打开旧聊天记录报 500 ValidationError：</p><pre><code># 1. 新建/发送入口严格白名单（只开放真正有独立闭环的模式）
+SUPPORTED_CHAT_WORKFLOWS: Final[frozenset[str]] = frozenset({&quot;general&quot;, &quot;mock&quot;})
+
+# 2. 读取历史会话反序列化时平滑兜底回 general，保护老数据不崩
+def normalize_stored_workflow(raw: str | None) -&gt; str:
+    if raw in SUPPORTED_CHAT_WORKFLOWS:
+        return raw
+    return &quot;general&quot;  # 已下线的历史 prep/digest 等旧会话无缝降级查看</code></pre>
+      <h3>真实隔离环境验证回执</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
+          <tbody><tr><td>后端孤儿引用与回归测试</td><td>清理 judge-v1 与 5 个空壳工作流后全量 pytest 零失败</td><td><code>PR #78 Backend Job PASS</code></td></tr><tr><td>前端类型检查与死代码扫描</td><td>tsc --noEmit、298 项 Vitest 单测及 Vite 生产打包全部通过</td><td><code>PR #78 Frontend &amp; Lint Jobs PASS</code></td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
+      <ol class="step-list"><li><b>第 1 步：把重写后的 `ARCHITECTURE.md` 当作你的面试总纲背熟</b><br>打开根目录 `ARCHITECTURE.md`，对着里面的模块路径逐个点开源码看一眼——这是你向面试官做 3 分钟项目全局介绍的最佳蓝本。</li><li><b>第 2 步：体会「砍需求也是核心架构能力」</b><br>思考为什么 1 个做透状态机、追问深度与证据评估的 `mock` 模拟面试，在面试官眼里的价值远超 6 个只换了 Prompt 前缀的套壳按钮。</li></ol>
+      <h3>合上代码自测一下（点击展开答案）</h3>
+      <details class="qa"><summary>自测题 1：下线数据库里可能已经存在枚举值的旧功能时，为什么「写路径拦截」和「读路径兼容」要分开设计？</summary><div class="ans">如果直接在 ORM/响应 Schema 上删掉旧枚举，存量数据一查询就会触发反序列化 500 故障；写路径收紧防止产生新脏数据，读路径降级（或做数据库迁移归并）才能实现零停机平滑下线。</div></details><details class="qa"><summary>自测题 2：如果面试官问「你们的对话系统为什么只有默认助教和 mock 模拟面试两种模式，不多做十几种 Agent 角色？」你该怎么答？</summary><div class="ans">回答：不同角色如果只是换一段 System Prompt，本质只是提示词模板，没有独立的状态转换、工具集隔离或评估闭环。我专门砍掉了早期 5 个纯提示词换皮的伪工作流，把精力集中在需要严格轮次控制、追问压力梯度与结构化复盘的 `mock` 面试与实战演练闭环上。</div></details>
+    </section>
+    
+    <section class="block">
+      <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
+      <div class="callout pitch">
+        <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
+        在进入第 1 波底层网关改造前，我对项目做了一次彻底的「去虚胖与架构对齐」手术：一是删除了早期遗留的无证据判卷死代码 `judge-v1`；二是主动砍掉了 `/chat` 下 5 个只有提示词差异、缺乏独立状态机闭环的套壳工作流，在写入口收敛白名单的同时保留历史会话读降级；三是依据最新真实代码重写了 `ARCHITECTURE.md`，确保文档里的每一张链路图都能直接定位到具体模块和单测。
+      </div>
+      <h3>资深面试官大概率顺着追问的深水区问题</h3>
+      <details class="qa" open><summary>🔥 面试官追问 1：未来如果真的要扩展出『简历精修 Agent』或『项目拷打 Agent』，什么标准才算不是套壳工作流、值得独立建模？</summary><div class="ans"><p><b>考察意图：</b>考察你对 Agent Workflow 与普通 Prompt 模板本质边界的理解。</p><p><b>满分回答框架：</b>必须至少满足以下三个差异化工程要素中的两个：① 具备独立的有限状态机或阶段门禁（如简历解析 → JD 差距对齐 → 逐段重写 diff → 真实性核查）；② 绑定专属受控工具集与数据源权限（如只读挂载指定项目仓库切片）；③ 拥有独立的完成态结构化产物与评估指标（而非只吐一段自由聊天文本）。这也是我们在第 2 波引入显式 Agent Loop 后的演进方向。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：大型重构中你怎么确保删掉的函数真的没有隐式反射或动态调用？</summary><div class="ans"><p><b>考察意图：</b>考察重构安全性方法论。</p><p><b>满分回答框架：</b>四步确认：① AST 符号引用图与全仓正则检索（含字符串路由名与前端 API 常量）；② `knip` / `ruff` 未使用导出静态分析；③ 零豁免全量集成测试与构建；④ 检查数据库历史 JSON/枚举列的反序列化兼容。</p></div></details>
+      <div class="callout warn">
+        <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>千万不要在简历上继续写已经被砍掉的那 5 个空壳工作流名称！只讲真正打磨扎实的模拟面试、弱项诊断、专项练习与独立重测主闭环。</li></ul>
+      </div>
+    </section>
+    <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>

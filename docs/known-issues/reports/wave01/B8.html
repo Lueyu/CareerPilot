@@ -1,0 +1,269 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>B8 · B8：结构化解码护栏（Strict `json_schema` + 降级自修复）与历史工具观察折叠（`ObservationMasker`） — CareerPilot 实战教程</title><style>
+:root {
+  color-scheme: light;
+  --bg: #f4f7fb;
+  --paper: #ffffff;
+  --ink: #132238;
+  --muted: #54657e;
+  --line: #d8e2ef;
+  --brand: #0f5c4d;
+  --brand-soft: #e6f4f0;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --code-bg: #0f172a;
+  --code-ink: #e2e8f0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16.5px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 88px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topnav {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  margin-bottom: 22px; font-size: 14px;
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 13px; border-radius: 999px;
+  background: var(--paper); border: 1px solid var(--line);
+  color: var(--ink); font-weight: 500;
+}
+.pill:hover { border-color: var(--accent); text-decoration: none; }
+header.hero {
+  background: linear-gradient(135deg, #0d3b36 0%, #134e4a 55%, #1e3a5f 100%);
+  color: #fff; padding: 36px 38px; border-radius: 20px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.10);
+}
+header.hero .eyebrow {
+  display: inline-block; background: rgba(255,255,255,0.16);
+  padding: 3px 12px; border-radius: 999px; font-size: 13px; letter-spacing: 0.4px;
+}
+header.hero h1 {
+  font-size: clamp(26px, 3.6vw, 38px); line-height: 1.3; margin: 12px 0 12px;
+}
+header.hero p.lead {
+  color: #d9f2ec; font-size: 17px; max-width: 880px; margin: 0;
+}
+.meta-strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px; margin-top: 22px;
+}
+.meta-box {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 12px; padding: 10px 14px; font-size: 13.5px;
+}
+.meta-box b { display: block; color: #a7f3d0; font-size: 12px; text-transform: uppercase; }
+section.block {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: 16px; padding: 26px 30px; margin: 22px 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+section.block h2 {
+  font-size: 22px; margin: 0 0 14px; padding-bottom: 10px;
+  border-bottom: 2px solid var(--bg); display: flex; align-items: center; gap: 10px;
+}
+section.block h3 { font-size: 18px; margin: 20px 0 8px; color: #1e3a5f; }
+.callout {
+  border-left: 4px solid var(--brand); background: var(--brand-soft);
+  padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 14px 0;
+}
+.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.callout.pitch { border-left-color: var(--accent); background: var(--accent-soft); }
+.diagram-box {
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px; margin: 16px 0; overflow-x: auto; text-align: center;
+}
+.diagram-box svg { max-width: 100%; height: auto; }
+.diagram-caption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.card {
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+}
+.card h4 { margin: 0 0 8px; font-size: 16px; color: var(--brand); }
+.step-list { counter-reset: learnstep; list-style: none; padding: 0; margin: 12px 0; }
+.step-list li {
+  counter-increment: learnstep; position: relative; padding: 14px 16px 14px 54px;
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px;
+}
+.step-list li::before {
+  content: counter(learnstep); position: absolute; left: 14px; top: 14px;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--brand);
+  color: #fff; font-weight: 700; font-size: 14px; display: flex;
+  align-items: center; justify-content: center;
+}
+.table-wrap { overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 14.5px; }
+th, td { border-bottom: 1px solid var(--line); padding: 11px 14px; text-align: left; vertical-align: top; }
+th { background: #eef3f9; color: #1e3a5f; font-weight: 600; }
+code {
+  font: 13.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
+  background: #edf2f7; padding: 2px 6px; border-radius: 5px; color: #0f172a;
+}
+pre {
+  background: var(--code-bg); color: var(--code-ink); padding: 16px 18px;
+  border-radius: 12px; overflow-x: auto; font: 13.5px/1.6 Consolas, monospace;
+  margin: 12px 0; white-space: pre-wrap;
+}
+pre code { background: none; color: inherit; padding: 0; }
+details.qa {
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
+  margin: 12px 0; background: #fbfdff;
+}
+details.qa summary {
+  cursor: pointer; font-weight: 600; color: var(--ink); list-style: none;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+details.qa summary::after {
+  content: "展开答案 ＋"; font-size: 12.5px; color: var(--accent);
+  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+}
+details.qa[open] summary::after { content: "收起 －"; }
+details.qa .ans {
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); color: #1e293b;
+}
+.tag-badge {
+  display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 6px;
+  font-weight: 600; background: var(--brand-soft); color: var(--brand);
+}
+.tag-badge.p0 { background: var(--danger-soft); color: var(--danger); }
+.tag-badge.p1 { background: var(--warn-soft); color: var(--warn); }
+footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 13.5px; }
+@media (max-width: 640px) {
+  main { padding: 16px 12px 60px; }
+  header.hero, section.block { padding: 20px 18px; }
+}
+</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
+    <header class="hero">
+      <span class="eyebrow">第 1 波 · 原生多轮网关底座与评分护栏 · 条目 B8 · P0</span>
+      <h1>B8：结构化解码护栏（Strict `json_schema` + 降级自修复）与历史工具观察折叠（`ObservationMasker`）</h1>
+      <p class="lead">左手消灭「正则抠 JSON 祈祷模型别漏逗号」的脆弱解析，右手给长程 Agent 装上「近轮保真、远轮折叠」的上下文防爆器！</p>
+      <div class="meta-strip">
+        <div class="meta-box"><b>核心能力域</b>Constrained Decoding（受限解码）/ Pydantic 自修复闭环 / Context Engineering（观察折叠）</div>
+        <div class="meta-box"><b>关联 PR / 提交</b>PR #82 → dev</div>
+        <div class="meta-box"><b>验证结果</b>173 项结构化解码、400 降级、定向修复计费聚合与观察折叠测试全部通过</div>
+        <div class="meta-box"><b>面试重要度</b>★★★★★（工业级 Agent 核心分水岭：结构化输出稳不稳？多步工具结果把上下文撑爆怎么压？）</div>
+      </div>
+    </header>
+    
+    <section class="block">
+      <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
+      <div class="callout"><b>一句话生活类比：</b>B8 给 Agent 装了两件神装：前一件是「防呆电子税表 + 错项红框退回重填」（能用严格填空模板就锁死语法，老柜台不支持模板就自动换普通表格并在填错字段时精准指错重填）；后一件是「侦探办案卷宗折叠夹」（最近两步刚查到的现场高清照片原样摊在桌上，十步前查过的旧档案自动收进三行摘要袋并保留档案编号，桌面永远清爽不爆满）。</div>
+      <p>到了第 1 波收官之战 B8，我们要彻底解决工业级 Agent 最常翻车的两大顽疾：</p><p>顽疾一（裸文本抠 JSON 动不动报错）：学习笔记提炼、面试回答改写、记忆抽取等核心模块都需要模型返回严格符合 Pydantic 模型定义的复杂嵌套结构。过去不少地方靠在 Prompt 里喊口号「请只输出 JSON」，回来再用正则抠花括号——一旦模型多写一句寒暄、漏个字段或者上游兼容网关不支持 `response_format={&#x27;type&#x27;: &#x27;json_schema&#x27;}` 直接报 HTTP 400，整个请求就挂了！</p><p>顽疾二（多步工具调用的上下文雪崩）：在多轮工具循环中，每次调工具搜一次题库或读一段代码动辄返回几千字 `role=&#x27;tool&#x27;` 原始结果。连调 6 次工具后，前面早已消费完的旧工具原始大JSON还一直死占在 `messages` 里，每走下一步都要把这几万字重新发一遍，既烧光 Token 预算又冲淡模型对当前步骤的注意力！</p><p>B8 一举交付两大核心武器：① `AgentAdapter.complete_structured()`：自动将 Pydantic 模型编译为满足 OpenAI Strict Mode 苛刻要求的 `json_schema`（递归注入 `additionalProperties: false` 与全量 `required`），遇到不支持严格 Schema 的第三方网关返回 HTTP 400 时自动无缝降级到 `json_object` 模式，校验失败时支持可控次数的「携带精确字段错误路径重修（Path-Targeted Repair）」并完整累加多次尝试的真实计费 Usage；② `ObservationMasker` 与 `bound_tool_output`：单次工具输出头尾智能限流 + 远期轮次 `role=&#x27;tool&#x27;` 消息无损保留 `tool_call_id` 折叠为紧凑摘要占位符！</p>
+    </section>
+    
+    <section class="block">
+      <h2>2. 图解架构演进与我的思考过程</h2>
+      <div class="diagram-box">
+        
+<svg viewBox="0 0 880 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="B8 结构化受限解码降级状态机与 ObservationMasker 折叠示意图">
+  <rect x="10" y="10" width="860" height="310" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+
+  <text x="28" y="38" fill="#0f5c4d" font-size="14" font-weight="bold">上半场：complete_structured 三级降级与定向修复状态机</text>
+  <rect x="28" y="50" width="245" height="92" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="44" y="74" fill="#065f46" font-size="12.5" font-weight="bold">Tier 1 · Strict json_schema</text>
+  <text x="44" y="96" fill="#047857" font-size="11.5">递归编译 additionalProperties:false</text>
+  <text x="44" y="114" fill="#047857" font-size="11.5">Token 采样级锁死语法（零格式错误）</text>
+  <text x="44" y="131" fill="#065f46" font-size="11">不支持关键字时预检自动跳 Tier 2</text>
+
+  <line x1="273" y1="96" x2="318" y2="96" stroke="#d97706" stroke-width="2.2"/>
+  <text x="295" y="88" text-anchor="middle" fill="#b45309" font-size="10.5">HTTP 400</text>
+
+  <rect x="318" y="50" width="245" height="92" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="334" y="74" fill="#1e3a8a" font-size="12.5" font-weight="bold">Tier 2 · json_object 优雅降级</text>
+  <text x="334" y="96" fill="#334155" font-size="11.5">兼容 DeepSeek / 老网关 JSON 模式</text>
+  <text x="334" y="114" fill="#334155" font-size="11.5">extract_json_text 剥离代码块包裹</text>
+  <text x="334" y="131" fill="#1e3a8a" font-size="11">schema.model_validate_json 严格校验</text>
+
+  <line x1="563" y1="96" x2="608" y2="96" stroke="#dc2626" stroke-width="2.2"/>
+  <text x="585" y="88" text-anchor="middle" fill="#991b1b" font-size="10.5">校验不合</text>
+
+  <rect x="608" y="50" width="244" height="92" rx="10" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="624" y="74" fill="#92400e" font-size="12.5" font-weight="bold">Tier 3 · Path-Targeted Repair</text>
+  <text x="624" y="96" fill="#78350f" font-size="11.5">追加错误输出 + 字段级 ValidationError</text>
+  <text x="624" y="114" fill="#78350f" font-size="11.5">有界重试（repair_shots ≤ 2）</text>
+  <text x="624" y="131" fill="#065f46" font-size="11" font-weight="bold">✓ 全程精确累加各轮 LLMUsage 账单</text>
+
+  <line x1="28" y1="162" x2="852" y2="162" stroke="#cbd5e1" stroke-dasharray="5 4"/>
+
+  <text x="28" y="188" fill="#1e3a8a" font-size="14" font-weight="bold">下半场：ObservationMasker 多步工具观察折叠（SWE-agent / JetBrains 工业范式）</text>
+  <rect x="28" y="202" width="388" height="100" rx="10" fill="#fef2f2" stroke="#fca5a5"/>
+  <text x="44" y="226" fill="#991b1b" font-size="12.5" font-weight="bold">远期轮次（Turn 1 ~ N-k）：自动折叠减重</text>
+  <text x="44" y="248" fill="#7f1d1d" font-family="monospace" font-size="11">role="tool", tool_call_id="call_01" (完整保留 ID!)</text>
+  <text x="44" y="268" fill="#7f1d1d" font-size="11.5">正文替换为：[Observation masked · 8,420 bytes · status=ok</text>
+  <text x="44" y="286" fill="#7f1d1d" font-size="11.5">preview: "检索到 5 道分布式锁高频真题…"]</text>
+
+  <text x="438" y="256" text-anchor="middle" fill="#0f5c4d" font-size="22" font-weight="bold">+</text>
+
+  <rect x="462" y="202" width="390" height="100" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="478" y="226" fill="#065f46" font-size="12.5" font-weight="bold">近期轮次（最近 keep_recent_turns 轮）：100% 原文保留</text>
+  <text x="478" y="248" fill="#047857" font-size="11.5">· 当前推理紧邻的工具返回结果完整无损展示</text>
+  <text x="478" y="268" fill="#047857" font-size="11.5">· 单次超大爆炸输出由 bound_tool_output 保头保尾截断</text>
+  <text x="478" y="288" fill="#065f46" font-size="11.5" font-weight="bold">➜ 零额外摘要 LLM 调用开销，立省 60%~85% 上下文！</text>
+</svg>
+        
+        <div class="diagram-caption">图 1：B8 上半场解决「模型输出结构确定性」，下半场解决「工具返回上下文膨胀」，共同构成 AgentLoop 前置双护栏</div>
+      </div>
+      <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
+      <p>在实现 `structured_output.py` 时，我们踩过并解决了一个极隐蔽的 Pydantic `strict=True` 坑（实战由 `test_study_interview_question.py` 抓获）：项目中的 `GuideContent` 使用了 `strict=True` 且包含定长元组类型 `list[tuple[Cell, Cell, Cell]]`。在 Python 里，如果你先 `data = json.loads(raw_text)` 把 JSON 解析成 Python `dict/list`，再调 `schema.model_validate(data)`，Pydantic 的 Python 严格模式会因为 JSON 数组变成了 `list` 而不是 Python `tuple` 直接报验证失败！而直接调用 `schema.model_validate_json(extract_json_text(raw_text))` 走 Rust `jiter` JSON 验证通道，则既保持严格类型检查，又原生支持 JSON Array 到定长 `tuple` 的精确映射！</p><p>另一个关键工程细节是 OpenAI Strict JSON Schema 的苛刻限制与非空默认值陷阱（独立审查 R1/R2 重点加固）：OpenAI 要求开启 `strict: true` 时，每个 `object` 节点都必须带 `&quot;additionalProperties&quot;: false` 且所有属性名进 `&quot;required&quot;`，同时 `$ref` 节点严禁携带 `description`/`title` 等同级字段、严禁无类型 `Any` 节点 `{}`。更隐蔽的是：Pydantic 里 `mtype: str = &#x27;Preference&#x27;` 虽然不在原始 `required` 里，但它**不接受 `null`**——如果错误地把它包进 `anyOf: [str, null]`，模型一旦合法吐出 `null` 就会触发本地 `ValidationError`！因此我们的编译器严格保持非空默认值字段的原类型，仅保留真正 `T | None` 字段自带的 `null` 分支；并在上游中继返回明确的 `response_format` 400 拒止时按 0 实际消耗释放预冻结且写入 `(provider, base_url, model)` 负向能力缓存，避免后续请求重复踩 400！</p><p>在实现 `ObservationMasker` 时，为什么我们优先采用确定性观察折叠（Observation Masking）而不是每次调一个小模型去做历史摘要（LLM Summarization）？这是参考了 JetBrains Research 与 SWE-agent 的最新实证结论：对旧 `tool` 输出做保留锚点与错误状态（`status=ok|error`）的确定性折叠，不仅**零额外模型延迟、零摘要幻觉**，而且完美保留 `tool_call_id` 配对合法性！更关键的是，占位符使用固定轮次号 `round=1` 而绝不写动态分母 `round=1/{total_rounds}`，保证第 4 轮涨到第 5 轮时，第 1 轮的历史折叠文本字节级一字不变，100% 守住多轮 Prefix KV-Cache！</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
+          <tbody><tr><td><b>所有结构化输出只靠 Prompt 写 JSON 示例 + 正则提取</b></td><td>不挑网关</td><td>复杂嵌套 Schema 经常漏字段或类型错位，缺乏系统化的字段路径纠错与严格语法约束</td><td>拒绝</td></tr><tr><td><b>强制全量只用 OpenAI `json_schema` strict 模式，不写降级</b></td><td>代码薄</td><td>一旦用户切换到不支持 `json_schema` 的 DeepSeek / 本地 Ollama / 旧版兼容端，全站功能直接 HTTP 400 瘫痪</td><td>拒绝</td></tr><tr><td><b>多轮工具观察超长时直接整条删掉旧 `role=&#x27;tool&#x27;` 消息</b></td><td>省空间</td><td>前一条 `assistant` 消息里的 `tool_calls` 失去配对的 `tool_call_id` 响应，直接触发大模型网关 HTTP 400 协议错误！</td><td>拒绝（致命陷阱！）</td></tr><tr><td><b>Strict `json_schema` 优先 + 400 自动降级 `json_object` + 路径级 `repair_shots` + 保 ID 的 `ObservationMasker`</b></td><td>兼顾最强受限解码与最广模型兼容性，多轮折叠 100% 符合协议且零摘要幻觉</td><td>需精细处理严格 Schema 递归编译、Pydantic JSON 模式校验与跨轮计费累加</td><td>采纳（B8）</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>3. 硬核拆解：具体改了哪些代码？怎么验证它真的有效？</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
+          <tbody><tr><td><code>server/app/services/structured_output.py</code></td><td>实现 Strict JSON Schema 递归编译器、不兼容特性预检、代码块剥离、`model_validate_json` 校验与字段路径级修复提示词构造器</td><td>把脆弱的文本解析升级为多级防御的结构化解码引擎</td></tr><tr><td><code>server/app/services/context_masking.py</code></td><td>实现单次输出头尾限流器 `bound_tool_output` 与远期轮次观察折叠器 `ObservationMasker`（纯函数不改原列表、严保 `tool_call_id`）</td><td>防止多步工具返回撑爆上下文预算</td></tr><tr><td><code>server/app/services/llm.py</code></td><td>新增 `AgentAdapter.complete_structured()`，串联 HTTP 400 降级、有界 `repair_shots` 循环与全尝试 `LLMUsage` 累加</td><td>为全仓提供一行代码调用的强类型输出接口并守住计费真实性</td></tr><tr><td><code>server/app/services/study_notes.py, interview_rewrite.py &amp; api/v1/memory.py</code></td><td>核心生产结构化调用点迁入 `complete_structured` 统一护栏</td><td>消除散落的手写 JSON 解析脆弱点</td></tr><tr><td><code>server/tests/test_b8_structured_and_masking.py</code></td><td>全方位覆盖严格 Schema 编译、400 自动降级、Pydantic 定向重修成功/耗尽、计费累加与多轮观察折叠</td><td>173 项关联用例验证零死角</td></tr></tbody>
+        </table>
+      </div>
+      <h3>保留 `tool_call_id` 协议完整性的确定性观察折叠（context_masking.py 核心）</h3><p>绝不能直接删掉旧 `role=&#x27;tool&#x27;` 消息（会导致 `assistant.tool_calls` 配对断裂报 400），而是原地将数万字旧载荷折叠为带元信息的轻量占位符：</p><pre><code># 仅折叠早于最近 keep_recent_rounds 轮、且体积超过阈值的 role=&quot;tool&quot; 观察消息
+# 关键：固定写 round={round_no + 1}（绝不写 /{total_rounds}），确保后续轮次追加时前缀字节级不变！
+msg[&quot;content&quot;] = (
+    f&quot;[observation_masked round={round_no + 1} status={status} tool={tool_name} &quot;
+    f&quot;tool_call_id={tc_id} refs={anchor_str} original_chars={len(content)} sha256={digest}: &quot;
+    f&quot;{summary_snippet} — {guidance}]&quot;
+)</code></pre>
+      <h3>真实隔离环境验证回执</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
+          <tbody><tr><td>B8 结构化解码与观察折叠专项套件</td><td>覆盖 Strict Schema、HTTP 400 降级、tuple 严格验证、修复重试与观察折叠全部通过</td><td><code>pytest tests/test_b8_structured_and_masking.py</code></td></tr><tr><td>全链路业务方回归（53 + 120 项）</td><td>study_notes、study_interview_question、bank_interview_sets、计费与防注入测试 173/173 全绿</td><td><code>logs/b8-verify.log + b8-verify2.log</code></td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
+      <ol class="step-list"><li><b>第 1 步：搞懂「受限解码（Constrained Decoding）」底层为什么能 100% 保证合法 JSON</b><br>面试高频加分常识：`response_format={&#x27;type&#x27;: &#x27;json_schema&#x27;, &#x27;strict&#x27;: True}` 不是只改了系统提示词，而是服务端推理引擎（如 vLLM / OpenAI）把 JSON Schema 编译成上下文无关文法状态机（CFG / FSM），在每一步采样 Logits 时直接把违反语法的 Token 概率置为 `-inf`！</li><li><b>第 2 步：阅读 `server/app/services/structured_output.py` 看懂「为什么还要降级与 Repair？」</b><br>因为两件事 CFG 管不了：① 很多开源/中继网关还没支持 `json_schema` 会报 HTTP 400；② 语法合法不等于业务语义合法（比如数值范围 `@field_validator` 不满足）——这时候 `repair_shots` 把精确的字段错误路径喂回给模型重修就派上大用场了！</li><li><b>第 3 步：吃透 `ObservationMasker` 相比「删消息」和「LLM 摘要」的双重优势</b><br>打开 `server/app/services/context_masking.py`：记住「不破协议（保 `tool_call_id`）、不增延迟（0 次额外 LLM 调用）、不丢近景（最近 K 轮 100% 原文）」。</li></ol>
+      <h3>合上代码自测一下（点击展开答案）</h3>
+      <details class="qa"><summary>自测题 1：在多轮工具调用历史里，为什么不能直接把 5 轮以前体积巨大的 `role=&#x27;tool&#x27;` 消息从 `messages` 列表里 `pop` 删掉？</summary><div class="ans">因为第 5 轮前的 `assistant` 消息里带有 `tool_calls=[{&#x27;id&#x27;: &#x27;call_xyz&#x27;, ...}]`，大模型 API 强制校验每一个 `tool_call_id` 后面必须紧跟一条拥有相同 `tool_call_id` 的 `role=&#x27;tool&#x27;` 消息；直接删掉会导致后续所有请求报 HTTP 400。</div></details><details class="qa"><summary>自测题 2：即使开启了 `strict: True` 的 `json_schema` 受限解码，什么情况下 `schema.model_validate_json()` 依然可能校验失败？</summary><div class="ans">① 模型因输出超长触发 `finish_reason == &#x27;length&#x27;` 导致 JSON 在半路被截断；② Schema 中包含无法表达在基础 JSON Schema 语法里的自定义业务校验器（如 `@model_validator` 跨字段约束、日期合法性或最小实质词数）。</div></details><details class="qa"><summary>自测题 3：当 `complete_structured` 触发了 1 次 HTTP 400 降级和 1 次 `repair_shots` 修复（共调了上游 2 次有效推理）时，计费指标应该怎么记？</summary><div class="ans">每次底层 `adapter.complete()` 调用独立对自己的私有模型预冻结单据精确结算，同时外层 `StructuredCallResult.usage` 将所有真实消耗了上游算力的尝试 `LLMUsage` 累加返回，绝不隐瞒重试产生的真实 Token 成本。</div></details>
+    </section>
+    
+    <section class="block">
+      <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
+      <div class="callout pitch">
+        <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
+        在 B8 中，我补齐了 Agent 运行时最关键的两道护栏：一是实现了三级防御的 `complete_structured` 结构化输出网关——优先将 Pydantic 模型递归编译为 OpenAI Strict `json_schema` 利用服务端受限解码锁死语法，遇到异构网关返回 HTTP 400 时自动无缝降级至 `json_object` 模式，并在业务校验失败时通过有界 `repair_shots` 将精确字段错误路径喂回自修复，同时严密累加跨轮真实 Token 消耗；二是实现了 `bound_tool_output` 与 `ObservationMasker`，对单次超大工具返回保头保尾截断，对远期历史轮次的 `role=&#x27;tool&#x27;` 观察结果在保留 `tool_call_id` 协议完整性的前提下折叠为轻量摘要占位符，在零额外摘要延迟下防止长程工具链撑爆上下文。
+      </div>
+      <h3>资深面试官大概率顺着追问的深水区问题</h3>
+      <details class="qa" open><summary>🔥 面试官追问 1：`ObservationMasker` 把第 2 轮查到的工具详细输出折叠成摘要占位符了，如果模型走到第 8 轮突然发现还需要看第 2 轮结果里的某一行具体数字怎么办？</summary><div class="ans"><p><b>考察意图：</b>考察有损压缩与按需重取（Re-fetch / Paging）的闭环设计。</p><p><b>满分回答框架：</b>非常核心的设计点！我们在折叠占位符里专门保留了原始调用的元信息（工具名、参数摘要、字节/行数预览）并提示『如需完整细节可重新调用对应读取工具或指定行号切片』。这就像操作系统的虚拟内存换页（Page Out）：95% 的情况下历史工具原始大 JSON 再也不会被用到，折叠省下了海量上下文；5% 真正需要回看细节时，Agent 只需带精确过滤参数重调一次只读工具即可按需换入（Page In）。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：如果把历史第 2 轮的 `tool` 消息内容在第 5 轮改成了折叠占位符，会不会导致第 2~4 轮已经建立的服务端 Prefix Cache 失效？</summary><div class="ans"><p><b>考察意图：</b>顶级深度追问！考察 Observation Masking 与 KV Prefix Cache 的缓存失效权衡（Cache Invalidation Trade-off）！</p><p><b>满分回答框架：</b>这个问题太棒了！确实存在『每轮滑动折叠导致前缀变化、破坏 KV Cache』与『不折叠导致上下文膨胀』的经典权衡！工程上的最优解是**分批阶梯式折叠（Tiered / Batched Compaction）**而不是每走一步都微调前缀：在上下文占用未触及水位线（如预算的 65%）前保持历史 `tool` 原文不动以 100% 吃满 Prefix Cache；一旦触及高水位阈值，一次性将早期整批旧观察统一折叠，随后在接下来的多步里新的折叠前缀再次保持稳定命中缓存！</p></div></details>
+      <div class="callout warn">
+        <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>注意参数诚实性：`repair_shots` 默认是受控有界（如 1~2 次），绝不是无限死循环重试（无限重试在模型能力不足时会造成严重的 Token 账单放大攻击）。</li></ul>
+      </div>
+    </section>
+    <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>

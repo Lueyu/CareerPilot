@@ -1,0 +1,254 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>I2 · I2：架构决策记录（ADR 0001–0012）与边界诚实收口 — CareerPilot 实战教程</title><style>
+:root {
+  color-scheme: light;
+  --bg: #f4f7fb;
+  --paper: #ffffff;
+  --ink: #132238;
+  --muted: #54657e;
+  --line: #d8e2ef;
+  --brand: #0f5c4d;
+  --brand-soft: #e6f4f0;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --code-bg: #0f172a;
+  --code-ink: #e2e8f0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16.5px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 88px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topnav {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  margin-bottom: 22px; font-size: 14px;
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 13px; border-radius: 999px;
+  background: var(--paper); border: 1px solid var(--line);
+  color: var(--ink); font-weight: 500;
+}
+.pill:hover { border-color: var(--accent); text-decoration: none; }
+header.hero {
+  background: linear-gradient(135deg, #0d3b36 0%, #134e4a 55%, #1e3a5f 100%);
+  color: #fff; padding: 36px 38px; border-radius: 20px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.10);
+}
+header.hero .eyebrow {
+  display: inline-block; background: rgba(255,255,255,0.16);
+  padding: 3px 12px; border-radius: 999px; font-size: 13px; letter-spacing: 0.4px;
+}
+header.hero h1 {
+  font-size: clamp(26px, 3.6vw, 38px); line-height: 1.3; margin: 12px 0 12px;
+}
+header.hero p.lead {
+  color: #d9f2ec; font-size: 17px; max-width: 880px; margin: 0;
+}
+.meta-strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px; margin-top: 22px;
+}
+.meta-box {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 12px; padding: 10px 14px; font-size: 13.5px;
+}
+.meta-box b { display: block; color: #a7f3d0; font-size: 12px; text-transform: uppercase; }
+section.block {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: 16px; padding: 26px 30px; margin: 22px 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+section.block h2 {
+  font-size: 22px; margin: 0 0 14px; padding-bottom: 10px;
+  border-bottom: 2px solid var(--bg); display: flex; align-items: center; gap: 10px;
+}
+section.block h3 { font-size: 18px; margin: 20px 0 8px; color: #1e3a5f; }
+.callout {
+  border-left: 4px solid var(--brand); background: var(--brand-soft);
+  padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 14px 0;
+}
+.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.callout.pitch { border-left-color: var(--accent); background: var(--accent-soft); }
+.diagram-box {
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px; margin: 16px 0; overflow-x: auto; text-align: center;
+}
+.diagram-box svg { max-width: 100%; height: auto; }
+.diagram-caption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.card {
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+}
+.card h4 { margin: 0 0 8px; font-size: 16px; color: var(--brand); }
+.step-list { counter-reset: learnstep; list-style: none; padding: 0; margin: 12px 0; }
+.step-list li {
+  counter-increment: learnstep; position: relative; padding: 14px 16px 14px 54px;
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px;
+}
+.step-list li::before {
+  content: counter(learnstep); position: absolute; left: 14px; top: 14px;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--brand);
+  color: #fff; font-weight: 700; font-size: 14px; display: flex;
+  align-items: center; justify-content: center;
+}
+.table-wrap { overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 14.5px; }
+th, td { border-bottom: 1px solid var(--line); padding: 11px 14px; text-align: left; vertical-align: top; }
+th { background: #eef3f9; color: #1e3a5f; font-weight: 600; }
+code {
+  font: 13.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
+  background: #edf2f7; padding: 2px 6px; border-radius: 5px; color: #0f172a;
+}
+pre {
+  background: var(--code-bg); color: var(--code-ink); padding: 16px 18px;
+  border-radius: 12px; overflow-x: auto; font: 13.5px/1.6 Consolas, monospace;
+  margin: 12px 0; white-space: pre-wrap;
+}
+pre code { background: none; color: inherit; padding: 0; }
+details.qa {
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
+  margin: 12px 0; background: #fbfdff;
+}
+details.qa summary {
+  cursor: pointer; font-weight: 600; color: var(--ink); list-style: none;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+details.qa summary::after {
+  content: "展开答案 ＋"; font-size: 12.5px; color: var(--accent);
+  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+}
+details.qa[open] summary::after { content: "收起 －"; }
+details.qa .ans {
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); color: #1e293b;
+}
+.tag-badge {
+  display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 6px;
+  font-weight: 600; background: var(--brand-soft); color: var(--brand);
+}
+.tag-badge.p0 { background: var(--danger-soft); color: var(--danger); }
+.tag-badge.p1 { background: var(--warn-soft); color: var(--warn); }
+footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 13.5px; }
+@media (max-width: 640px) {
+  main { padding: 16px 12px 60px; }
+  header.hero, section.block { padding: 20px 18px; }
+}
+</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
+    <header class="hero">
+      <span class="eyebrow">第 0 波 · 收口与排雷 · 条目 I2 · P1</span>
+      <h1>I2：架构决策记录（ADR 0001–0012）与边界诚实收口</h1>
+      <p class="lead">把「没来得及做」与「深思熟虑后主动不做」彻底分清：用 12 份可证伪的 ADR 把项目的单机本地定位、成本边界与演进路线焊死。</p>
+      <div class="meta-strip">
+        <div class="meta-box"><b>核心能力域</b>系统架构治理 / Architecture Decision Records / 技术取舍表达</div>
+        <div class="meta-box"><b>关联 PR / 提交</b>PR #53 → dev (db2051a)</div>
+        <div class="meta-box"><b>验证结果</b>ADR 索引一致性校验与 KNOWN_ISSUES 状态同步全部通过</div>
+        <div class="meta-box"><b>面试重要度</b>★★★★★（架构面必考：为什么不用微服务/K8s/LangChain/向量库全家桶？）</div>
+      </div>
+    </header>
+    
+    <section class="block">
+      <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
+      <div class="callout"><b>一句话生活类比：</b>就像买一辆城市通勤轿车，如果销售被问「为什么不装坦克履带」时支支吾吾说「以后再改」，买家只会觉得这车是个半成品；但如果拿出完整的底盘设计书说明「为保油耗与地库限高，显式采用承载式车身，越野需求在触发条件 X 时换平台」，这就是专业工程师的架构自信。</div>
+      <p>很多候选人在做个人 Agent 项目时最容易掉进两个极端：要么盲目堆砌 Kafka + Redis + Milvus + LangGraph，结果一问单机 QPS 只有 1，被面试官当场戳穿「简历驱动开发（RDD）」；要么被问到「为什么只用单库 PostgreSQL、为什么不做分布式队列」时心虚道歉说「时间不够还没做」。</p><p>CareerPilot 明确定位为「AI 工程师本地私有备战工作台」：核心资产是用户的真实面试短板、私有题库和 API 账本。在这个场景下，单容器 PostgreSQL 16（兼顾关系事务、JSONB、`SKIP LOCKED` 队列、pgvector/AGE 扩展）恰恰是最优工程解，而不是短板！</p><p>I2 在 `docs/adr/` 下系统补齐了 `0001` 到 `0012` 共 12 份架构决策记录（ADR），并将 `KNOWN_ISSUES.md` 中的 `B5, B6, D7, D8, J4` 正式收口为 `ACCEPTED`（架构有意取舍）：每一份都写清楚背景（Context）、备选方案对比（Alternatives）、最终决定（Decision）、代价（Consequences）以及未来何时推翻重来的量化触发条件（Revisit Triggers）。</p>
+    </section>
+    
+    <section class="block">
+      <h2>2. 图解架构演进与我的思考过程</h2>
+      <div class="diagram-box">
+        
+<svg viewBox="0 0 880 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="I2 架构决策记录与边界治理矩阵">
+  <rect x="10" y="10" width="860" height="270" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+  <rect x="28" y="34" width="250" height="222" rx="12" fill="#0f5c4d"/>
+  <text x="153" y="68" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="bold">CareerPilot 产品约束底座</text>
+  <text x="153" y="98" text-anchor="middle" fill="#a7f3d0" font-size="12.5">· 本地优先 / 隐私数据不出机</text>
+  <text x="153" y="122" text-anchor="middle" fill="#a7f3d0" font-size="12.5">· 单用户/小团队高频深交互</text>
+  <text x="153" y="146" text-anchor="middle" fill="#a7f3d0" font-size="12.5">· 运维零负担（一键拉起）</text>
+  <text x="153" y="170" text-anchor="middle" fill="#a7f3d0" font-size="12.5">· 评分证据与计费强一致</text>
+  <rect x="48" y="192" width="210" height="44" rx="8" fill="#064e3b" stroke="#34d399"/>
+  <text x="153" y="219" text-anchor="middle" fill="#ecfdf5" font-size="12.5" font-weight="bold">拒绝简历驱动堆砌中间件</text>
+
+  <line x1="278" y1="88" x2="324" y2="88" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="278" y1="150" x2="324" y2="150" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="278" y1="212" x2="324" y2="212" stroke="#1d4ed8" stroke-width="2.2"/>
+
+  <rect x="324" y="34" width="526" height="64" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="342" y="58" fill="#1e3a8a" font-size="13.5" font-weight="bold">存储与并发层 ADR (0001–0003, 0006)</text>
+  <text x="342" y="79" fill="#475569" font-size="12">单 PostgreSQL 16 承载事务 + SKIP LOCKED 任务队列 + 账本两阶段冻结，免除 Redis/MQ 双写不一致</text>
+
+  <rect x="324" y="112" width="526" height="64" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="342" y="136" fill="#065f46" font-size="13.5" font-weight="bold">Agent 网关与安全层 ADR (0004, 0005, 0009–0012)</text>
+  <text x="342" y="157" fill="#047857" font-size="12">自研轻量无状态 AgentAdapter + DNS 防重绑定连接池 + XML 边界转义，拒绝黑盒重框架绑架</text>
+
+  <rect x="324" y="190" width="526" height="66" rx="10" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="342" y="214" fill="#92400e" font-size="13.5" font-weight="bold">显式收口为 ACCEPTED 的 5 项边界 (B5 / B6 / D7 / D8 / J4)</text>
+  <text x="342" y="235" fill="#78350f" font-size="12">全部附带量化 Revisit Trigger（例如并发 Worker &gt; 8 或单库 TPS &gt; 500 时再拆独立消息队列）</text>
+</svg>
+        
+        <div class="diagram-caption">图 1：I2 用「场景约束 → 备选方案权衡 → 量化演进阈值」三段论把架构取舍变成面试加分项</div>
+      </div>
+      <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
+      <p>我们在梳理 73 项 `KNOWN_ISSUES` 时发现，如果把每一条「没上分布式组件」的条目都当成缺陷去改，不仅会把轻量可靠的本地应用改得臃肿脆弱，还会让你在面试时陷入被动防守。</p><p>真正的资深工程师做架构评审，核心是写清 Trade-off（取舍）：选 A 得到了什么、主动放弃了什么、在什么边界条件下 A 会失效并需要切换到 B。因此我们采用轻量级 Michael Nygard ADR 模板，并且强制增加了一个极具杀伤力的章节——`Revisit Triggers`（重评触发条件）。</p><p>同时，ADR 不是一成不变的墓碑，而是活的演进账本：例如 `ADR-0004` 最初记录了用字符启发式估算预算的过渡方案，等我们在第 1 波完成 `C7`（`0012` 无状态原生 `messages` 协议）和 `C1`（精确 `TokenCounter`）后，直接将 `0004` 状态演进为 `SUPERSEDED`，完整保留架构演进脉络。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
+          <tbody><tr><td><b>为了迎合简历强行引入 Redis + Celery + Milvus</b></td><td>名词好看</td><td>本地一键启动从 1 个容器变成 5 个容器，且跨组件事务补偿极易丢账或脏读</td><td>拒绝</td></tr><tr><td><b>在 KNOWN_ISSUES 里一直挂着 OPEN 装作以后要做</b></td><td>省事</td><td>给审计和面试官留下「半拉子工程、架构边界不清」的负面印象</td><td>拒绝</td></tr><tr><td><b>编写 ADR 0001–0012 并标注 ACCEPTED + 量化演进阈值</b></td><td>逻辑自洽、诚实透明，既守住简洁架构又证明你懂大规模演进方案</td><td>需要深入梳理每处存储、并发、计费与网关的代码实证</td><td>采纳（I2）</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>3. 硬核拆解：具体改了哪些代码？怎么验证它真的有效？</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
+          <tbody><tr><td><code>docs/adr/README.md</code></td><td>建立 ADR 总索引表、状态机规范（ACCEPTED / PROPOSED / SUPERSEDED）与阅读指南</td><td>让评审者 30 秒看懂系统核心技术选型</td></tr><tr><td><code>docs/adr/0001-*.md ~ 0012-*.md</code></td><td>撰写 12 篇覆盖存储、队列、出站安全、Token 预算、评分护栏、无状态网关的架构决策记录</td><td>沉淀每一项关键工程折衷与源码证据</td></tr><tr><td><code>KNOWN_ISSUES.md</code></td><td>将 B5、B6、D7、D8、J4 状态更新为 ACCEPTED 并链接对应 ADR，将 I2 标记为 DONE</td><td>区分真缺陷与有意设计边界</td></tr></tbody>
+        </table>
+      </div>
+      <h3>ADR 核心结构示范：把「为什么不用 X」变成可量化的工程判断</h3><p>每篇 ADR 都包含明确的 Revisit Triggers（重评触发条件），面试回答时直接按这个框架输出：</p><pre><code>## Decision
+采用 PostgreSQL `FOR UPDATE SKIP LOCKED` + 心跳租约表实现异步任务认领，不引入独立 Redis/RabbitMQ。
+
+## Consequences
+- 正向：任务入队与业务状态变更处于同一 ACID 事务，100% 杜绝「库写成功但消息没发出去」的双写孤儿问题。
+- 代价：轮询与锁竞争开销落在主库，不适合每秒上万级的超短任务吞吐。
+
+## Revisit Triggers（何时推翻本决定？）
+1. 活跃并发 Worker 进程数 &gt; 8 且数据库锁等待占比 &gt; 5%；
+2. 单机演进为多租户 SaaS 形态，任务吞吐持续 &gt; 500 jobs/s。</code></pre>
+      <h3>真实隔离环境验证回执</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
+          <tbody><tr><td>ADR 编号与状态完整性检查</td><td>0001–0012 共 12 篇文档及 README 索引双向链接零断链</td><td><code>PR #53 独立审查 PASS</code></td></tr><tr><td>后续架构演进联动（C7 &amp; C1）</td><td>C7 合入后 0012 转为 ACCEPTED；C1 合入后 0004 标记 SUPERSEDED</td><td><code>git log docs/adr/</code></td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
+      <ol class="step-list"><li><b>第 1 步：通读 `docs/adr/README.md` 建立全局鸟瞰图</b><br>花 10 分钟把 12 个标题扫一遍，在脑海里把 CareerPilot 拆成四大支柱：① 单库 PG16 事务与队列、② 自研安全模型网关、③ 防作弊双轨评分护栏、④ 本地沙箱与加密备份。</li><li><b>第 2 步：精读 `0002`（为什么不用 LangChain）与 `0012`（无状态 messages 协议）</b><br>这是 AI Agent 岗位面试命中率超过 90% 的必问题。重点背下我们在流式计费冻结、DNS 防重绑定、原生 tool_calls 控制面上的精细掌控需求。</li><li><b>第 3 步：学会「先给当前最优解，再给 100 倍规模演进路线」的回答句式</b><br>拿 `B5/B6/D7` 练习：永远先讲当前业务规模下的 ROI（投入产出比）和一致性收益，再主动抛出 Revisit Trigger，证明你不是不会分布式，而是克制地不做过度设计。</li></ol>
+      <h3>合上代码自测一下（点击展开答案）</h3>
+      <details class="qa"><summary>自测题 1：为什么 CareerPilot 不用 LangChain / LlamaIndex，而是自研几百行的 AgentAdapter？</summary><div class="ans">因为项目核心痛点是「细粒度私有模型两阶段冻结扣费 + DNS 防重绑定复用连接池 + 严格 Schema 降级修复 + 不可信引用防提示词注入」。重框架抽象层太厚、黑盒重试会导致重复扣费且难以精确截获底层流式 chunk 与 usage。</div></details><details class="qa"><summary>自测题 2：用 PostgreSQL `FOR UPDATE SKIP LOCKED` 当异步队列，相比 Redis List 最大的架构优势是什么？</summary><div class="ans">消除了跨存储双写一致性难题：业务记录写入、额度预冻结与异步任务入队在同一个本地事务内原子提交，进程在任意一行崩溃都不会产生孤儿任务或漏扣费。</div></details><details class="qa"><summary>自测题 3：ADR 里的 `ACCEPTED`（针对问题单）代表「完美无缺」吗？</summary><div class="ans">不代表完美，而是代表「在当前单机本地产品定位下，引入更重方案的复杂度成本高于收益，已知代价被显式接受并设有监控/重评阈值」。</div></details>
+    </section>
+    
+    <section class="block">
+      <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
+      <div class="callout pitch">
+        <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
+        为了让项目的架构边界经得起工业级推敲，我为 CareerPilot 建立了完整的 ADR（0001–0012）架构决策体系。我没有盲目堆砌 Redis、Kafka 或 LangChain 等简历名词，而是基于本地单租户、强账本一致性和低运维成本的真实约束，选用单实例 PostgreSQL 16 统一承载 ACID 事务与 `SKIP LOCKED` 租约队列，并自研无状态模型网关。更重要的是，我在每份 ADR 里都明确写出了方案代价和量化的 Revisit Trigger——比如并发超阈值何时拆队列、何时从启发式估算切换到精确分词，做到每一处取舍都有据可查、可演进。
+      </div>
+      <h3>资深面试官大概率顺着追问的深水区问题</h3>
+      <details class="qa" open><summary>🔥 面试官追问 1：如果明天老板让你把 CareerPilot 改成支持 1 万名求职者同时在线模考的多租户 SaaS，你现有的哪些 ADR 触发了重评条件？第一刀先改哪？</summary><div class="ans"><p><b>考察意图：</b>考察你写的 Revisit Trigger 是真懂分布式演进，还是纸上谈兵。</p><p><b>满分回答框架：</b>立刻触发三条重评：① 连接与流式层：SSE 长连接会占满单机文件描述符与数据库连接（哪怕我们做了异步解耦），需前置网关并将落盘合并缓冲迁入 Redis Stream；② 队列与 Worker 层：模考交卷高峰突发任务会放大 PG 锁竞争，需通过 Transactional Outbox（事务发件箱）异步投递到独立消息队列横向扩缩 Worker；③ 租户隔离层：所有核心表启用 PG Row-Level Security (RLS) 并按 `user_id` 哈希分片或读写分离。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：自研模型适配层虽然可控，但市面上模型厂家这么多，维护成本不会爆炸吗？</summary><div class="ans"><p><b>考察意图：</b>考察自研基础设施的边界控制能力。</p><p><b>满分回答框架：</b>关键在于拥抱事实标准协议 + 薄方言表驱动。95% 主流模型（OpenAI、DeepSeek、Qwen、Gemini 兼容端）都收敛到了 OpenAI Chat Completions 语义，真正的差异只有推理字段名（`reasoning_content` vs `reasoning`）、流式 usage 开关等少数开关。我们在 B7 用一张不到 150 行的声明式 `ProviderDialect` 表就抹平了差异，维护成本极低。</p></div></details><details class="qa" open><summary>🔥 面试官追问 3：你们把部分已知问题标成 ACCEPTED，怎么防止团队借着 ACCEPTED 逃避真正的安全或正确性 Bug？</summary><div class="ans"><p><b>考察意图：</b>考察工程治理原则。</p><p><b>满分回答框架：</b>我们在 ADR 规范里划了死线：任何涉及数据损坏、计费漏扣/多扣、SSRF/提示词注入安全漏洞、评分穿帮造假的问题（如 H3、D9、F3、C6）严禁标 ACCEPTED，必须 100% 修复；只有纯扩展性/吞吐量上限类的超前架构折衷才允许在写明触发阈值的前提下收口为 ACCEPTED。</p></div></details>
+      <div class="callout warn">
+        <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>切忌在面试中贬低开源框架说「LangChain 一无是处」——正确姿态是「LangChain 适合快速原型集成，但在需要账本级原子扣费、流式字节级超时控制与自定义安全拨号的生产底座上，薄自研网关确定性更高」。</li></ul>
+      </div>
+    </section>
+    <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>

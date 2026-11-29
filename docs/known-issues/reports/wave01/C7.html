@@ -1,0 +1,256 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>C7 · C7：无状态原生多轮 `messages` 网关底座与前缀缓存最优裁剪 — CareerPilot 实战教程</title><style>
+:root {
+  color-scheme: light;
+  --bg: #f4f7fb;
+  --paper: #ffffff;
+  --ink: #132238;
+  --muted: #54657e;
+  --line: #d8e2ef;
+  --brand: #0f5c4d;
+  --brand-soft: #e6f4f0;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --code-bg: #0f172a;
+  --code-ink: #e2e8f0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16.5px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 88px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topnav {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  margin-bottom: 22px; font-size: 14px;
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 13px; border-radius: 999px;
+  background: var(--paper); border: 1px solid var(--line);
+  color: var(--ink); font-weight: 500;
+}
+.pill:hover { border-color: var(--accent); text-decoration: none; }
+header.hero {
+  background: linear-gradient(135deg, #0d3b36 0%, #134e4a 55%, #1e3a5f 100%);
+  color: #fff; padding: 36px 38px; border-radius: 20px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.10);
+}
+header.hero .eyebrow {
+  display: inline-block; background: rgba(255,255,255,0.16);
+  padding: 3px 12px; border-radius: 999px; font-size: 13px; letter-spacing: 0.4px;
+}
+header.hero h1 {
+  font-size: clamp(26px, 3.6vw, 38px); line-height: 1.3; margin: 12px 0 12px;
+}
+header.hero p.lead {
+  color: #d9f2ec; font-size: 17px; max-width: 880px; margin: 0;
+}
+.meta-strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px; margin-top: 22px;
+}
+.meta-box {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 12px; padding: 10px 14px; font-size: 13.5px;
+}
+.meta-box b { display: block; color: #a7f3d0; font-size: 12px; text-transform: uppercase; }
+section.block {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: 16px; padding: 26px 30px; margin: 22px 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+section.block h2 {
+  font-size: 22px; margin: 0 0 14px; padding-bottom: 10px;
+  border-bottom: 2px solid var(--bg); display: flex; align-items: center; gap: 10px;
+}
+section.block h3 { font-size: 18px; margin: 20px 0 8px; color: #1e3a5f; }
+.callout {
+  border-left: 4px solid var(--brand); background: var(--brand-soft);
+  padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 14px 0;
+}
+.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.callout.pitch { border-left-color: var(--accent); background: var(--accent-soft); }
+.diagram-box {
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px; margin: 16px 0; overflow-x: auto; text-align: center;
+}
+.diagram-box svg { max-width: 100%; height: auto; }
+.diagram-caption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.card {
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+}
+.card h4 { margin: 0 0 8px; font-size: 16px; color: var(--brand); }
+.step-list { counter-reset: learnstep; list-style: none; padding: 0; margin: 12px 0; }
+.step-list li {
+  counter-increment: learnstep; position: relative; padding: 14px 16px 14px 54px;
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px;
+}
+.step-list li::before {
+  content: counter(learnstep); position: absolute; left: 14px; top: 14px;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--brand);
+  color: #fff; font-weight: 700; font-size: 14px; display: flex;
+  align-items: center; justify-content: center;
+}
+.table-wrap { overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 14.5px; }
+th, td { border-bottom: 1px solid var(--line); padding: 11px 14px; text-align: left; vertical-align: top; }
+th { background: #eef3f9; color: #1e3a5f; font-weight: 600; }
+code {
+  font: 13.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
+  background: #edf2f7; padding: 2px 6px; border-radius: 5px; color: #0f172a;
+}
+pre {
+  background: var(--code-bg); color: var(--code-ink); padding: 16px 18px;
+  border-radius: 12px; overflow-x: auto; font: 13.5px/1.6 Consolas, monospace;
+  margin: 12px 0; white-space: pre-wrap;
+}
+pre code { background: none; color: inherit; padding: 0; }
+details.qa {
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
+  margin: 12px 0; background: #fbfdff;
+}
+details.qa summary {
+  cursor: pointer; font-weight: 600; color: var(--ink); list-style: none;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+details.qa summary::after {
+  content: "展开答案 ＋"; font-size: 12.5px; color: var(--accent);
+  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+}
+details.qa[open] summary::after { content: "收起 －"; }
+details.qa .ans {
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); color: #1e293b;
+}
+.tag-badge {
+  display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 6px;
+  font-weight: 600; background: var(--brand-soft); color: var(--brand);
+}
+.tag-badge.p0 { background: var(--danger-soft); color: var(--danger); }
+.tag-badge.p1 { background: var(--warn-soft); color: var(--warn); }
+footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 13.5px; }
+@media (max-width: 640px) {
+  main { padding: 16px 12px 60px; }
+  header.hero, section.block { padding: 20px 18px; }
+}
+</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
+    <header class="hero">
+      <span class="eyebrow">第 1 波 · 原生多轮网关底座与评分护栏 · 条目 C7 · P0</span>
+      <h1>C7：无状态原生多轮 `messages` 网关底座与前缀缓存最优裁剪</h1>
+      <p class="lead">彻底铲除「把多轮历史压扁塞进单条 user 字符串」与「实例可变属性 `self.last_*` 并发串台」两大反模式，解锁一切工业级 Agent 能力。</p>
+      <div class="meta-strip">
+        <div class="meta-box"><b>核心能力域</b>Agent Gateway 核心协议 / KV Prefix Cache 优化 / 并发无状态设计</div>
+        <div class="meta-box"><b>关联 PR / 提交</b>PR #79 → dev (e4dbe51)</div>
+        <div class="meta-box"><b>验证结果</b>全仓 61 个文件平滑迁移，2,000+ 后端隔离测试与前端全构建一次跑通</div>
+        <div class="meta-box"><b>面试重要度</b>★★★★★（Agent 底座核心必问：多轮上下文怎么传？Prompt Cache 怎么命中？并发安全怎么做？）</div>
+      </div>
+    </header>
+    
+    <section class="block">
+      <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
+      <div class="callout"><b>一句话生活类比：</b>以前发多轮对话就像每次给客户寄信，都把前十封来回信件用胶水糊成一张五米长的大字报塞进一个信封（模型分不清哪句是谁说的，也没法复用印好的信头）；而且邮局柜员还把上一位客人的找零金额随手记在自己手心上（并发一来就串账）。C7 换成了标准编号卷宗夹 + 每单独立打印的防伪回执单 `LLMCallResult`。</div>
+      <p>在第 1 波之前，CareerPilot 的模型调用层 `AgentAdapter` 存在三个阻塞后续 ReAct 工具循环演进的硬伤：</p><p>硬伤一（协议降维压扁）：多轮助教对话 `study_chat` 把历史 `user/assistant` 消息用文本拼接成一大坨字符串塞进单条消息里发给大模型。这不仅丢失了底层模型微调对齐过的原生角色边界（Role Boundary）与 `tool_calls` 槽位，还破坏了云端厂商（DeepSeek / OpenAI / Anthropic）自动前缀 KV 缓存（Prefix Caching）的命中条件！</p><p>硬伤二（有状态实例属性竞态）：旧版调用完成后把 `usage`、实际模型名、结束原因挂在 `adapter.last_usage`、`adapter.last_model_id` 等实例属性上；一旦同一个 `AgentAdapter` 在异步协程间并发发起两个请求，后完成的请求瞬间覆盖前一个请求的账单属性！</p><p>硬伤三（多轮输出预算失控）：旧预算只粗看输入字节，没有为模型输出和工具响应预留安全天花板 `reserve`。C7 一次性完成全仓 61 个文件的「净切（Clean-Cut）」重构：以单一无状态 `await adapter.complete(messages=..., tools=...) -&gt; LLMCallResult` 取代全部旧接口，并在 `fit_messages` 中实现保前缀缓存的滑动裁剪与 `source_json` 安全锚定。</p>
+    </section>
+    
+    <section class="block">
+      <h2>2. 图解架构演进与我的思考过程</h2>
+      <div class="diagram-box">
+        
+<svg viewBox="0 0 880 310" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="C7 无状态多轮网关与 Prefix Cache 裁剪架构图">
+  <rect x="10" y="10" width="860" height="290" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+
+  <rect x="26" y="34" width="390" height="118" rx="12" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="44" y="60" fill="#065f46" font-size="13.5" font-weight="bold">Prefix-Cache 友好型 fit_messages 内存布局</text>
+  <rect x="44" y="72" width="108" height="36" rx="6" fill="#0f5c4d"/>
+  <text x="98" y="95" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="bold">[0] System 固定</text>
+  <rect x="158" y="72" width="118" height="36" rx="6" fill="#fee2e2" stroke="#fca5a5" stroke-dasharray="4 2"/>
+  <text x="217" y="95" text-anchor="middle" fill="#991b1b" font-size="11">最早轮次整对滑出</text>
+  <rect x="282" y="72" width="118" height="36" rx="6" fill="#dbeafe" stroke="#93c5fd"/>
+  <text x="341" y="95" text-anchor="middle" fill="#1e3a8a" font-size="11.5" font-weight="bold">近期多轮 + 当前问</text>
+  <text x="44" y="132" fill="#047857" font-size="11.5">✓ 严禁把动态时间戳/检索块塞进头部破坏 System 前缀哈希命中率</text>
+
+  <rect x="26" y="168" width="390" height="114" rx="12" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="44" y="194" fill="#1e3a8a" font-size="13.5" font-weight="bold">不可信引用防注入（H3 联动护栏）</text>
+  <text x="44" y="218" fill="#334155" font-size="12">· 题目/用户笔记以独立包裹块注入，与系统指令物理隔离</text>
+  <text x="44" y="240" fill="#334155" font-size="12">· 强制转义 &lt;/untrusted_source&gt; 伪闭合标签防逃逸</text>
+  <text x="44" y="262" fill="#334155" font-size="12">· 预留输出天花板 reserve，防止输入塞满导致生成被腰斩</text>
+
+  <line x1="416" y1="155" x2="462" y2="155" stroke="#0f5c4d" stroke-width="2.5"/>
+
+  <rect x="462" y="34" width="390" height="248" rx="12" fill="#1e3a5f"/>
+  <text x="657" y="64" text-anchor="middle" fill="#ffffff" font-size="14.5" font-weight="bold">无状态 AgentAdapter.complete()</text>
+  <text x="657" y="88" text-anchor="middle" fill="#93c5fd" font-size="12">零实例可变状态（彻底删除 self.last_* / chat_with）</text>
+
+  <rect x="486" y="106" width="342" height="154" rx="10" fill="#0f172a" stroke="#38bdf8"/>
+  <text x="504" y="132" fill="#38bdf8" font-family="monospace" font-size="12" font-weight="bold">@dataclass(frozen=True, slots=True)</text>
+  <text x="504" y="152" fill="#e2e8f0" font-family="monospace" font-size="12">class LLMCallResult:</text>
+  <text x="504" y="172" fill="#a7f3d0" font-family="monospace" font-size="11.5">  content: str</text>
+  <text x="504" y="192" fill="#fde68a" font-family="monospace" font-size="11.5">  tool_calls: tuple[ToolCallItem, ...]</text>
+  <text x="504" y="212" fill="#c4b5fd" font-family="monospace" font-size="11.5">  reasoning_content: str | None</text>
+  <text x="504" y="232" fill="#93c5fd" font-family="monospace" font-size="11.5">  usage: LLMUsage  # 冻结不可变回执</text>
+  <text x="504" y="250" fill="#94a3b8" font-family="monospace" font-size="11.5">  finish_reason: str | None; model_id: str</text>
+</svg>
+        
+        <div class="diagram-caption">图 1：C7 将全仓 LLM 调用统一收敛到不可变 `LLMCallResult` 原生多轮协议，并保护 System 前缀 KV 缓存</div>
+      </div>
+      <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
+      <p>做 C7 时面临第一个架构抉择：是保留旧的 `adapter.chat(prompt)` / `adapter.chat_with(...)` 慢慢双轨过渡，还是一刀切彻底删除旧接口？我们选择了最硬核的「净切（Clean-Cut）」——只要留着 `self.last_usage` 后门，后续写 Agent 并发工具调用时就一定有人踩进协程串账的坑！全仓 61 个调用与测试文件同步迁移，由 F3 全量 CI 门禁兜底验证。</p><p>第二个深水区细节（独立 Code Review 实战抓获）：在拼接多轮 `messages` 时，如果某一轮 assistant 没有触发工具调用，绝对不能往发给上游网关的 JSON 里塞 `&quot;tool_calls&quot;: []`（空数组）！因为 OpenAI / DeepSeek / vLLM 的严格请求校验器规定 `tool_calls` 一旦出现必须至少包含 1 个元素（`minItems: 1`），传空列表会直接触发线上 HTTP 400。我们在序列化层严格做到「非空才挂载字段」。</p><p>第三个关键设计是 Prefix Cache（前缀缓存）经济学：DeepSeek 与 OpenAI 对命中的前缀输入 Token 只收 10%~50% 的费用且首字延迟（TTFT）大幅下降。`fit_messages` 保证头部静态 System 指令不动，裁剪超长历史时严格从最早的对话轮次整轮滑出（保证 `assistant(tool_calls)` 与紧随其后的 `tool` 结果成对进退，绝不切出孤儿 `tool` 消息导致 400 报错）。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
+          <tbody><tr><td><b>保留单字符串拼接，靠 `&lt;|user|&gt;` 文本标记模拟多轮</b></td><td>不用改老测试</td><td>无法使用原生 Function Calling，破坏模型指令层级防御（极易被用户输入的伪造标记劫持），且前缀缓存命中率极低</td><td>拒绝</td></tr><tr><td><b>用 `ContextVar` 存 `last_usage` 掩盖实例状态问题</b></td><td>表面上躲过协程互踩</td><td>`asyncio.gather` 同一协程内并发扇出多个子请求时依然互相覆盖！返回值自包含才是唯一根治方案</td><td>拒绝</td></tr><tr><td><b>无状态 `complete(messages)` + 冻结 `LLMCallResult` + 成对前缀安全裁剪</b></td><td>天生线程/协程安全、100% 兼容原生 Tool Use 与推理流、最大化 Prefix Cache 省钱提速</td><td>需一次性迁移全仓几十处调用点与测试桩</td><td>采纳（C7，ADR-0012）</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>3. 硬核拆解：具体改了哪些代码？怎么验证它真的有效？</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
+          <tbody><tr><td><code>server/app/services/llm.py</code></td><td>定义不可变 `LLMCallResult` / `ToolCallItem` / `LLMUsage`，实现无状态 `complete()` 并净切删除 `chat` / `chat_with` / `self.last_*`</td><td>建立并发安全、原生支持工具与推理链的统一网关契约</td></tr><tr><td><code>server/app/services/study_chat.py</code></td><td>实现 `fit_messages` 原生多轮窗口组装、成对历史裁剪、输出 `reserve` 预留及 `source_json` 标签防逃逸</td><td>发挥多轮角色语义与前缀缓存优势</td></tr><tr><td><code>docs/adr/0012-stateless-messages-gateway.md</code></td><td>将 ADR-0012 状态正式推进至 ACCEPTED</td><td>固化网关无状态协议规范</td></tr><tr><td><code>server/app/... &amp; server/tests/... (61 files)</code></td><td>全仓业务方（判卷、出题、深挖、恢复探针）与测试替身统一对齐新契约</td><td>零技术债残留</td></tr></tbody>
+        </table>
+      </div>
+      <h3>成对裁剪防止孤儿 `tool` 消息 + 空 `tool_calls` 规避（协议级严谨性）</h3><p>工业级多轮裁剪绝不能按单条消息随便切片——如果切掉了带 `tool_calls` 的 assistant 却留下了下一条 `role=&#x27;tool&#x27;`，所有主流大模型网关都会立刻报 400：</p><pre><code>def to_wire_assistant_message(content: str, tool_calls: Sequence[ToolCallItem]) -&gt; dict[str, Any]:
+    msg: dict[str, Any] = {&quot;role&quot;: &quot;assistant&quot;, &quot;content&quot;: content}
+    if tool_calls:  # 关键：非空才写入，严禁发送 &quot;tool_calls&quot;: [] 触发上游 minItems:1 400 错误
+        msg[&quot;tool_calls&quot;] = [tc.to_wire() for tc in tool_calls]
+    return msg</code></pre>
+      <h3>真实隔离环境验证回执</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
+          <tbody><tr><td>全仓无旧状态残留扫描</td><td>静态检索确认 `.chat_with(`、`self.last_usage` 等可变状态接口清零</td><td><code>PR #79 独立审计 R2 PASS</code></td></tr><tr><td>全量 4 路 CI 门禁验证</td><td>含 `recovery_probe.py` 子进程崩溃探针在内 2,000+ 用例全绿</td><td><code>GitHub Actions Run #46303212696</code></td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
+      <ol class="step-list"><li><b>第 1 步：对比 `docs/adr/0012-stateless-messages-gateway.md` 与 `server/app/services/llm.py`</b><br>重点看 `LLMCallResult` 为什么要加 `@dataclass(frozen=True, slots=True)`：不可变值对象让计费结算、审计日志和重试聚合之间没有任何隐式副作用。</li><li><b>第 2 步：手推一遍 `study_chat.py` 里的 `fit_messages` 裁剪过程</b><br>假设上下文上限是 8,000 Token，`reserve` 留 2,000，当聊到第 15 轮超限时，观察它是如何保留第 0 条 `system`、从最老的轮次整组弹出并始终保住最新用户提问的。</li></ol>
+      <h3>合上代码自测一下（点击展开答案）</h3>
+      <details class="qa"><summary>自测题 1：为了最大化大模型 API 的 Prefix Cache（前缀缓存）命中率，构造 `messages` 时最重要的纪律是什么？</summary><div class="ans">保持头部前缀字节级稳定！静态 System Prompt 与固定 Tool 定义放最前面；严禁在 System Prompt 开头塞「当前精确到秒的时间戳」或每次变化的随机 ID，动态检索上下文放到靠后的轮次；超长裁剪时整组淘汰最早历史而非每轮改写前缀。</div></details><details class="qa"><summary>自测题 2：为什么多轮裁剪时，带 `tool_calls` 的 `assistant` 消息和紧跟它的 `role=&#x27;tool&#x27;` 消息必须「同生共死」？</summary><div class="ans">OpenAI / DeepSeek / Anthropic 协议硬性校验每个 `tool` 消息的 `tool_call_id` 必须紧邻前序 `assistant.tool_calls` 中的对应 ID；如果滑窗把 `assistant` 裁掉了只剩 `tool`，请求会直接报 HTTP 400 瘫痪整个会话。</div></details><details class="qa"><summary>自测题 3：为什么即使在 Python `asyncio` 单线程协程里，`adapter.last_usage` 依然有严重的并发 Bug？</summary><div class="ans">单线程不等于串行！只要遇到 `await` 网络 IO 让出事件循环，`asyncio.gather` 里的第二个请求就会交错执行并改写同一个 `adapter` 实例的 `self.last_usage`，导致第一个请求苏醒后读到张冠李戴的 Token 账单。</div></details>
+    </section>
+    
+    <section class="block">
+      <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
+      <div class="callout pitch">
+        <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
+        在第 1 波底座重构中，我主导了模型网关的无状态原生多轮协议升级（C7）：彻底废除了早期将多轮历史拼成单字符串以及通过 `adapter.last_*` 实例属性传递计费状态的做法，全仓 61 个模块统一收敛到无状态的 `complete(messages, tools) -&gt; LLMCallResult` 冻结回执契约。在多轮窗口管理上，我设计了 Prefix-Cache 友好的 `fit_messages` 裁剪器——固定静态 System 前缀、预留输出预算天花板、按对话轮次原子滑出历史并规避空 `tool_calls` 序列化陷阱，为上层 ReAct 工具循环打下了零竞态底座。
+      </div>
+      <h3>资深面试官大概率顺着追问的深水区问题</h3>
+      <details class="qa" open><summary>🔥 面试官追问 1：你刚提到滑动窗口整组丢弃最早的对话轮次能保住后期轮次不报错，但如果用户在第 1 轮交代了核心约束（比如『我面的是字节跳动推荐算法岗』），第 20 轮滑窗把它丢了怎么办？</summary><div class="ans"><p><b>考察意图：</b>考察短期滑动窗口与会话摘要/结构化记忆（Working Memory）的协同设计。</p><p><b>满分回答框架：</b>纯滑动窗口确实会遗忘远期前置设定，我们分两层解决：① 结构化锚点置顶：会话绑定的目标岗位、关联题目/项目源数据（`source_json`）不放在普通滚动聊天记录里被滑掉，而是作为受控预算的固定上下文槽位随轮次挂载；② 滚动摘要压缩（Rolling Compaction）：当被滑出的历史轮次累积超过阈值时，异步提炼成高密度会话状态摘要块锚定在次级前缀，既不污染第 0 条静态 System 缓存，又不丢长期关键约束。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：既然每次调用都返回了 `LLMCallResult`，如果流式调用中途客户端断开连接（CancelledError），返回值根本没机会 return，你们的计费怎么闭环？</summary><div class="ans"><p><b>考察意图：</b>考察正常返回路径与异常中断路径的账本一致性。</p><p><b>满分回答框架：</b>这正是我们把账本做成两阶段事务（先冻结预估上限 `freeze`，在 `try/finally` 块中按实际已产生消费或超时策略 `settle/refund`）的原因！同步/非流式路径直接用 `LLMCallResult.usage` 精确结算；而流式中断路径由 `ChatCompletionStream` 内部状态机实时累加已接收增量并在 `finally` 中兜底对账，不依赖外层调用者是否成功拿到最终 return 值。</p></div></details>
+      <div class="callout warn">
+        <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>注意区分「服务端 Prefix Cache 自动命中条件优化」与「自己用 Redis 缓存相同问题的完整回答（Semantic Cache）」——我们在 C7 做的是工业界多轮 Agent 最实用的前缀布局对齐，不要混同于离线问答结果缓存。</li></ul>
+      </div>
+    </section>
+    <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>

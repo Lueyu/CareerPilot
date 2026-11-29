@@ -1,0 +1,313 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CareerPilot 第 0 波 + 第 1 波（Agent 底座）10 篇图文实战教程总览</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f4f7fb;
+  --paper: #ffffff;
+  --ink: #132238;
+  --muted: #54657e;
+  --line: #d8e2ef;
+  --brand: #0f5c4d;
+  --brand-soft: #e6f4f0;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --code-bg: #0f172a;
+  --code-ink: #e2e8f0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16.5px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 88px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topnav {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  margin-bottom: 22px; font-size: 14px;
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 13px; border-radius: 999px;
+  background: var(--paper); border: 1px solid var(--line);
+  color: var(--ink); font-weight: 500;
+}
+.pill:hover { border-color: var(--accent); text-decoration: none; }
+header.hero {
+  background: linear-gradient(135deg, #0d3b36 0%, #134e4a 55%, #1e3a5f 100%);
+  color: #fff; padding: 36px 38px; border-radius: 20px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.10);
+}
+header.hero .eyebrow {
+  display: inline-block; background: rgba(255,255,255,0.16);
+  padding: 3px 12px; border-radius: 999px; font-size: 13px; letter-spacing: 0.4px;
+}
+header.hero h1 {
+  font-size: clamp(26px, 3.6vw, 38px); line-height: 1.3; margin: 12px 0 12px;
+}
+header.hero p.lead {
+  color: #d9f2ec; font-size: 17px; max-width: 880px; margin: 0;
+}
+.meta-strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px; margin-top: 22px;
+}
+.meta-box {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 12px; padding: 10px 14px; font-size: 13.5px;
+}
+.meta-box b { display: block; color: #a7f3d0; font-size: 12px; text-transform: uppercase; }
+section.block {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: 16px; padding: 26px 30px; margin: 22px 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+section.block h2 {
+  font-size: 22px; margin: 0 0 14px; padding-bottom: 10px;
+  border-bottom: 2px solid var(--bg); display: flex; align-items: center; gap: 10px;
+}
+section.block h3 { font-size: 18px; margin: 20px 0 8px; color: #1e3a5f; }
+.callout {
+  border-left: 4px solid var(--brand); background: var(--brand-soft);
+  padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 14px 0;
+}
+.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.callout.pitch { border-left-color: var(--accent); background: var(--accent-soft); }
+.diagram-box {
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px; margin: 16px 0; overflow-x: auto; text-align: center;
+}
+.diagram-box svg { max-width: 100%; height: auto; }
+.diagram-caption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.card {
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+}
+.card h4 { margin: 0 0 8px; font-size: 16px; color: var(--brand); }
+.step-list { counter-reset: learnstep; list-style: none; padding: 0; margin: 12px 0; }
+.step-list li {
+  counter-increment: learnstep; position: relative; padding: 14px 16px 14px 54px;
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px;
+}
+.step-list li::before {
+  content: counter(learnstep); position: absolute; left: 14px; top: 14px;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--brand);
+  color: #fff; font-weight: 700; font-size: 14px; display: flex;
+  align-items: center; justify-content: center;
+}
+.table-wrap { overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 14.5px; }
+th, td { border-bottom: 1px solid var(--line); padding: 11px 14px; text-align: left; vertical-align: top; }
+th { background: #eef3f9; color: #1e3a5f; font-weight: 600; }
+code {
+  font: 13.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
+  background: #edf2f7; padding: 2px 6px; border-radius: 5px; color: #0f172a;
+}
+pre {
+  background: var(--code-bg); color: var(--code-ink); padding: 16px 18px;
+  border-radius: 12px; overflow-x: auto; font: 13.5px/1.6 Consolas, monospace;
+  margin: 12px 0; white-space: pre-wrap;
+}
+pre code { background: none; color: inherit; padding: 0; }
+details.qa {
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
+  margin: 12px 0; background: #fbfdff;
+}
+details.qa summary {
+  cursor: pointer; font-weight: 600; color: var(--ink); list-style: none;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+details.qa summary::after {
+  content: "展开答案 ＋"; font-size: 12.5px; color: var(--accent);
+  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+}
+details.qa[open] summary::after { content: "收起 －"; }
+details.qa .ans {
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); color: #1e293b;
+}
+.tag-badge {
+  display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 6px;
+  font-weight: 600; background: var(--brand-soft); color: var(--brand);
+}
+.tag-badge.p0 { background: var(--danger-soft); color: var(--danger); }
+.tag-badge.p1 { background: var(--warn-soft); color: var(--warn); }
+footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 13.5px; }
+@media (max-width: 640px) {
+  main { padding: 16px 12px 60px; }
+  header.hero, section.block { padding: 20px 18px; }
+}
+
+a.card:hover { border-color: var(--brand); transform: translateY(-2px); box-shadow: 0 8px 20px rgba(15,23,42,0.07); }
+</style></head><body><main>
+<nav class="topnav">
+  <a class="pill" href="../../index.html">← 返回 KNOWN_ISSUES 73 项总看板</a>
+  <a class="pill" href="../../timeline.html">查看波次施工时间线</a>
+  <a class="pill" href="../wave1/index.html">前序安全与账本止血 16 篇报告</a>
+</nav>
+<header class="hero">
+  <span class="eyebrow">上海 AI Agent 核心岗位冲刺 · 零基础友好 · 源码级图文精讲</span>
+  <h1>第 0 波（收口排雷）+ 第 1 波（原生多轮网关与评分护栏）10 篇实战教程</h1>
+  <p class="lead">每一篇都按「大白话生活类比 → SVG 架构图解与方案取舍 → 真实代码拆解 → 3 步自学实操与自测闪卡 → 60 秒面试主动出击讲法 + 面试官毒辣连环追问满分答案」编写，完全离线可读。</p>
+  <div class="meta-strip">
+    <div class="meta-box"><b>本次交付覆盖</b>第 0 波 5 项 + 第 1 波 5 项（共 10 篇）</div>
+    <div class="meta-box"><b>累计已闭环</b>原安全止血 16 项 + 本次 10 项 + 5 项 ACCEPTED</div>
+    <div class="meta-box"><b>质量门禁</b>独立 PR 审查 + 2,000+ 隔离测试全绿</div>
+    <div class="meta-box"><b>推荐消化顺序</b>先读 I1/I2 建全局观 → 再啃 C7/B7/C1/B8/D9 核心深度</div>
+  </div>
+</header>
+
+<section class="block">
+  <h2>全景演进地图：这 10 项改造是如何环环相扣的？</h2>
+  <div class="diagram-box">
+    
+<svg viewBox="0 0 920 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="第 0 波 + 第 1 波全景演进地图">
+  <rect x="10" y="10" width="900" height="240" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+  <rect x="28" y="32" width="405" height="196" rx="14" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="230" y="60" text-anchor="middle" fill="#1e3a8a" font-size="15" font-weight="bold">第 0 波 · 收口与排雷（消灭穿帮硬伤 · 5 项全清）</text>
+  <text x="48" y="92" fill="#1e293b" font-size="12.5">· F3：GitHub Actions 2,002+ 隔离测试零豁免硬门禁</text>
+  <text x="48" y="118" fill="#1e293b" font-size="12.5">· G1：structlog JSON + 轮转 + 跨异步 correlation_id</text>
+  <text x="48" y="144" fill="#1e293b" font-size="12.5">· I2：ADR 0001–0012 架构取舍与量化演进阈值</text>
+  <text x="48" y="170" fill="#1e293b" font-size="12.5">· C6：修复练习 Prompt 混入 Python repr 脏字面量</text>
+  <text x="48" y="196" fill="#1e293b" font-size="12.5">· I1：重写 ARCHITECTURE.md + 砍死码与 5 个空壳工作流</text>
+
+  <text x="458" y="136" text-anchor="middle" fill="#0f5c4d" font-size="28" font-weight="bold">➜</text>
+
+  <rect x="485" y="32" width="407" height="196" rx="14" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="688" y="60" text-anchor="middle" fill="#065f46" font-size="15" font-weight="bold">第 1 波 · 原生多轮网关底座与评分护栏（5 项全清）</text>
+  <text x="505" y="92" fill="#064e3b" font-size="12.5">· D9：判卷证据归一化、省略号跨度恢复与短词防绕过</text>
+  <text x="505" y="118" fill="#064e3b" font-size="12.5">· C7：无状态 messages 协议 + 冻结回执 + Prefix Cache</text>
+  <text x="505" y="144" fill="#064e3b" font-size="12.5">· B7：流式 tool_calls 重组 + 方言层 + 安全长连接池</text>
+  <text x="505" y="170" fill="#064e3b" font-size="12.5">· C1：零外网模型感知 TokenCounter + 预冻结安全垫</text>
+  <text x="505" y="196" fill="#064e3b" font-size="12.5">· B8：Strict json_schema 降级重修 + ObservationMasker</text>
+</svg>
+    
+    <div class="diagram-caption">从「清死码、建门禁、串追踪」到「无状态多轮协议、流式工具重组、安全连接池、精确分词、受限解码与观察折叠」的完整工业级链路</div>
+  </div>
+  <div class="callout">
+    <b>💡 高效备战建议（早上验收后怎么学最快？）：</b><br>
+    1. <b>第一遍（30 分钟建框架）：</b>先看 <code>I1</code> 与 <code>I2</code>，把项目的整体边界与「为什么单库 PG16 + 自研薄网关」讲顺；<br>
+    2. <b>第二遍（90 分钟吃透五大硬核杀手锏）：</b>精读 <code>C7 → B7 → C1 → B8 → D9</code>，每看完一篇先不看答案做底部的 3 道自测闪卡；<br>
+    3. <b>第三遍（考前模拟对练）：</b>把每篇第 5 节的「60 秒主动讲法」和「面试官追问」大声脱稿复述一遍——里面埋好的踩坑细节（如 Round-Robin DNS 空闲连接驱逐、tiktoken 冷启动外网阻塞、Strict Schema 默认值非空陷阱、Prefix KV-Cache 观察折叠不变性）每一条都是区分初级调包侠与资深 Agent 工程师的分水岭！
+  </div>
+</section>
+
+<section class="block">
+  <h2>第 0 波 · 收口与排雷（5 篇）</h2>
+  <div class="grid-2">
+        <a class="card" href="F3.html" style="display:block;color:inherit;text-decoration:none;transition:transform .15s,border-color .15s">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="tag-badge p0">F3 · P0</span>
+            <span style="font-size:12.5px;color:#54657e">PR #50 → dev (4cbb877)</span>
+          </div>
+          <h4 style="margin:0 0 8px;color:#132238;font-size:17px">F3：全量 CI 门禁零豁免闭环（2,002 项后端测试 + 前端全构建）</h4>
+          <p style="margin:0 0 10px;font-size:14px;color:#54657e">把「只在本地跑顺风测试」变成 GitHub Actions 每次 PR 自动拉起真实 PostgreSQL 16 + Apache AGE 图扩展的 100% 零豁免硬门禁。</p>
+          <div style="font-size:12.5px;color:#0f5c4d;font-weight:600">面试权重：★★★★☆（工程底线必问：你如何保证 Agent 迭代不破窗？）</div>
+        </a>
+        
+        <a class="card" href="G1.html" style="display:block;color:inherit;text-decoration:none;transition:transform .15s,border-color .15s">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="tag-badge p1">G1 · P1</span>
+            <span style="font-size:12.5px;color:#54657e">PR #52 (95bb961) + PR #50 (4cbb877)</span>
+          </div>
+          <h4 style="margin:0 0 8px;color:#132238;font-size:17px">G1：结构化 JSON 日志、大小轮转与跨异步边界 correlation_id 全链路贯通</h4>
+          <p style="margin:0 0 10px;font-size:14px;color:#54657e">消除 HTTP 请求落库变成后台异步任务就「断线失联」的黑盒：一条 correlation_id 串起网关入口、3 类后台 Worker 与模型计费指标表。</p>
+          <div style="font-size:12.5px;color:#0f5c4d;font-weight:600">面试权重：★★★★★（Agent 系统必考：异步任务出问题你怎么在 1 分钟内定位全链路？）</div>
+        </a>
+        
+        <a class="card" href="I2.html" style="display:block;color:inherit;text-decoration:none;transition:transform .15s,border-color .15s">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="tag-badge p1">I2 · P1</span>
+            <span style="font-size:12.5px;color:#54657e">PR #53 → dev (db2051a)</span>
+          </div>
+          <h4 style="margin:0 0 8px;color:#132238;font-size:17px">I2：架构决策记录（ADR 0001–0012）与边界诚实收口</h4>
+          <p style="margin:0 0 10px;font-size:14px;color:#54657e">把「没来得及做」与「深思熟虑后主动不做」彻底分清：用 12 份可证伪的 ADR 把项目的单机本地定位、成本边界与演进路线焊死。</p>
+          <div style="font-size:12.5px;color:#0f5c4d;font-weight:600">面试权重：★★★★★（架构面必考：为什么不用微服务/K8s/LangChain/向量库全家桶？）</div>
+        </a>
+        
+        <a class="card" href="C6.html" style="display:block;color:inherit;text-decoration:none;transition:transform .15s,border-color .15s">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="tag-badge p0">C6 · P0</span>
+            <span style="font-size:12.5px;color:#54657e">PR #77 → dev (03c189a)</span>
+          </div>
+          <h4 style="margin:0 0 8px;color:#132238;font-size:17px">C6：消除练习出题 Prompt 混入 Python `str(list[dict])` 原始字面量穿帮 Bug</h4>
+          <p style="margin:0 0 10px;font-size:14px;color:#54657e">把喂给大模型的 `&quot;[{&#x27;title&#x27;: &#x27;...&#x27;, &#x27;summary&#x27;: &#x27;...&#x27;}]&quot;` 脏字符串，修复为干净、控长、防注入的结构化 Markdown 笔记上下文。</p>
+          <div style="font-size:12.5px;color:#0f5c4d;font-weight:600">面试权重：★★★☆☆（细节抓手：一眼看出你有没有真正趴在日志里审过发给 LLM 的原始报文！）</div>
+        </a>
+        
+        <a class="card" href="I1.html" style="display:block;color:inherit;text-decoration:none;transition:transform .15s,border-color .15s">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="tag-badge p0">I1 · P0</span>
+            <span style="font-size:12.5px;color:#54657e">PR #78 → dev (7bee713)</span>
+          </div>
+          <h4 style="margin:0 0 8px;color:#132238;font-size:17px">I1：重写 ARCHITECTURE.md、砍除僵尸死代码与 5 个空壳工作流</h4>
+          <p style="margin:0 0 10px;font-size:14px;color:#54657e">宁可功能少而硬核，绝不留一处被面试官点进去发现是「空架子」或「文档代码两张皮」的穿帮陷阱！</p>
+          <div style="font-size:12.5px;color:#0f5c4d;font-weight:600">面试权重：★★★★★（防翻车头号工程：面试官顺着简历和界面追问时，点哪哪都是真实现！）</div>
+        </a>
+        </div>
+</section>
+
+<section class="block">
+  <h2>第 1 波 · 原生多轮网关底座与评分护栏（5 篇）</h2>
+  <div class="grid-2">
+        <a class="card" href="D9.html" style="display:block;color:inherit;text-decoration:none;transition:transform .15s,border-color .15s">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="tag-badge p0">D9 · P0</span>
+            <span style="font-size:12.5px;color:#54657e">PR #76 → dev (31a7bd9)</span>
+          </div>
+          <h4 style="margin:0 0 8px;color:#132238;font-size:17px">D9：判卷证据引用护栏（标点/大小写归一化、省略号跨度恢复与单字绕过封堵）</h4>
+          <p style="margin:0 0 10px;font-size:14px;color:#54657e">既不让诚实引用因为全半角标点或 `...` 省略号被误杀，也绝不允许大模型靠引一个「的」字蒙混过关！</p>
+          <div style="font-size:12.5px;color:#0f5c4d;font-weight:600">面试权重：★★★★★（Agent 评估核心亮点：你的 LLM 评分怎么防幻觉、防胡乱扣帽子？）</div>
+        </a>
+        
+        <a class="card" href="C7.html" style="display:block;color:inherit;text-decoration:none;transition:transform .15s,border-color .15s">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="tag-badge p0">C7 · P0</span>
+            <span style="font-size:12.5px;color:#54657e">PR #79 → dev (e4dbe51)</span>
+          </div>
+          <h4 style="margin:0 0 8px;color:#132238;font-size:17px">C7：无状态原生多轮 `messages` 网关底座与前缀缓存最优裁剪</h4>
+          <p style="margin:0 0 10px;font-size:14px;color:#54657e">彻底铲除「把多轮历史压扁塞进单条 user 字符串」与「实例可变属性 `self.last_*` 并发串台」两大反模式，解锁一切工业级 Agent 能力。</p>
+          <div style="font-size:12.5px;color:#0f5c4d;font-weight:600">面试权重：★★★★★（Agent 底座核心必问：多轮上下文怎么传？Prompt Cache 怎么命中？并发安全怎么做？）</div>
+        </a>
+        
+        <a class="card" href="B7.html" style="display:block;color:inherit;text-decoration:none;transition:transform .15s,border-color .15s">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="tag-badge p0">B7 · P0</span>
+            <span style="font-size:12.5px;color:#54657e">PR #80 → dev (641d056)</span>
+          </div>
+          <h4 style="margin:0 0 8px;color:#132238;font-size:17px">B7：流式 `tool_calls` 碎片拼装、厂商方言适配、防重绑定长连接池与异步草稿刷盘</h4>
+          <p style="margin:0 0 10px;font-size:14px;color:#54657e">一次性打通流式 Agent 四大血管：SSE 工具参数分片重组、DeepSeek/Qwen/OpenAI 推理链兼容、Round-Robin DNS 安全长连接复用、生成与落库解耦。</p>
+          <div style="font-size:12.5px;color:#0f5c4d;font-weight:600">面试权重：★★★★★（高级系统工程王炸题：SSE 流式工具解析、DNS 重绑定防护与连接复用怎么兼得？）</div>
+        </a>
+        
+        <a class="card" href="C1.html" style="display:block;color:inherit;text-decoration:none;transition:transform .15s,border-color .15s">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="tag-badge p1">C1 · P1</span>
+            <span style="font-size:12.5px;color:#54657e">PR #81 → dev (333d9f7)</span>
+          </div>
+          <h4 style="margin:0 0 8px;color:#132238;font-size:17px">C1：模型感知零外网 `TokenCounter` 与两阶段计费安全上限</h4>
+          <p style="margin:0 0 10px;font-size:14px;color:#54657e">正式淘汰「1 个汉字按 3 个 UTF-8 字节乱算 Token」的粗糙估算：兼顾本地离线零网络阻塞、精确 BPE 分词与预冻结安全裕度。</p>
+          <div style="font-size:12.5px;color:#0f5c4d;font-weight:600">面试权重：★★★★☆（工程细节试金石：tiktoken 冷启动外网大坑你踩过吗？不同厂商词表不一致怎么预冻结？）</div>
+        </a>
+        
+        <a class="card" href="B8.html" style="display:block;color:inherit;text-decoration:none;transition:transform .15s,border-color .15s">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="tag-badge p0">B8 · P0</span>
+            <span style="font-size:12.5px;color:#54657e">PR #82 → dev</span>
+          </div>
+          <h4 style="margin:0 0 8px;color:#132238;font-size:17px">B8：结构化解码护栏（Strict `json_schema` + 降级自修复）与历史工具观察折叠（`ObservationMasker`）</h4>
+          <p style="margin:0 0 10px;font-size:14px;color:#54657e">左手消灭「正则抠 JSON 祈祷模型别漏逗号」的脆弱解析，右手给长程 Agent 装上「近轮保真、远轮折叠」的上下文防爆器！</p>
+          <div style="font-size:12.5px;color:#0f5c4d;font-weight:600">面试权重：★★★★★（工业级 Agent 核心分水岭：结构化输出稳不稳？多步工具结果把上下文撑爆怎么压？）</div>
+        </a>
+        </div>
+</section>
+
+<footer>CareerPilot 工业级 Agent 实战图文教程库 · 本地零外部依赖单页构建</footer>
+</main></body></html>

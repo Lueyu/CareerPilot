@@ -1,0 +1,252 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>C6 · C6：消除练习出题 Prompt 混入 Python `str(list[dict])` 原始字面量穿帮 Bug — CareerPilot 实战教程</title><style>
+:root {
+  color-scheme: light;
+  --bg: #f4f7fb;
+  --paper: #ffffff;
+  --ink: #132238;
+  --muted: #54657e;
+  --line: #d8e2ef;
+  --brand: #0f5c4d;
+  --brand-soft: #e6f4f0;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --code-bg: #0f172a;
+  --code-ink: #e2e8f0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16.5px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 88px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topnav {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  margin-bottom: 22px; font-size: 14px;
+}
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 13px; border-radius: 999px;
+  background: var(--paper); border: 1px solid var(--line);
+  color: var(--ink); font-weight: 500;
+}
+.pill:hover { border-color: var(--accent); text-decoration: none; }
+header.hero {
+  background: linear-gradient(135deg, #0d3b36 0%, #134e4a 55%, #1e3a5f 100%);
+  color: #fff; padding: 36px 38px; border-radius: 20px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.10);
+}
+header.hero .eyebrow {
+  display: inline-block; background: rgba(255,255,255,0.16);
+  padding: 3px 12px; border-radius: 999px; font-size: 13px; letter-spacing: 0.4px;
+}
+header.hero h1 {
+  font-size: clamp(26px, 3.6vw, 38px); line-height: 1.3; margin: 12px 0 12px;
+}
+header.hero p.lead {
+  color: #d9f2ec; font-size: 17px; max-width: 880px; margin: 0;
+}
+.meta-strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px; margin-top: 22px;
+}
+.meta-box {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 12px; padding: 10px 14px; font-size: 13.5px;
+}
+.meta-box b { display: block; color: #a7f3d0; font-size: 12px; text-transform: uppercase; }
+section.block {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: 16px; padding: 26px 30px; margin: 22px 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+section.block h2 {
+  font-size: 22px; margin: 0 0 14px; padding-bottom: 10px;
+  border-bottom: 2px solid var(--bg); display: flex; align-items: center; gap: 10px;
+}
+section.block h3 { font-size: 18px; margin: 20px 0 8px; color: #1e3a5f; }
+.callout {
+  border-left: 4px solid var(--brand); background: var(--brand-soft);
+  padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 14px 0;
+}
+.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.callout.pitch { border-left-color: var(--accent); background: var(--accent-soft); }
+.diagram-box {
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px; margin: 16px 0; overflow-x: auto; text-align: center;
+}
+.diagram-box svg { max-width: 100%; height: auto; }
+.diagram-caption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.card {
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+}
+.card h4 { margin: 0 0 8px; font-size: 16px; color: var(--brand); }
+.step-list { counter-reset: learnstep; list-style: none; padding: 0; margin: 12px 0; }
+.step-list li {
+  counter-increment: learnstep; position: relative; padding: 14px 16px 14px 54px;
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px;
+}
+.step-list li::before {
+  content: counter(learnstep); position: absolute; left: 14px; top: 14px;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--brand);
+  color: #fff; font-weight: 700; font-size: 14px; display: flex;
+  align-items: center; justify-content: center;
+}
+.table-wrap { overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 14.5px; }
+th, td { border-bottom: 1px solid var(--line); padding: 11px 14px; text-align: left; vertical-align: top; }
+th { background: #eef3f9; color: #1e3a5f; font-weight: 600; }
+code {
+  font: 13.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
+  background: #edf2f7; padding: 2px 6px; border-radius: 5px; color: #0f172a;
+}
+pre {
+  background: var(--code-bg); color: var(--code-ink); padding: 16px 18px;
+  border-radius: 12px; overflow-x: auto; font: 13.5px/1.6 Consolas, monospace;
+  margin: 12px 0; white-space: pre-wrap;
+}
+pre code { background: none; color: inherit; padding: 0; }
+details.qa {
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
+  margin: 12px 0; background: #fbfdff;
+}
+details.qa summary {
+  cursor: pointer; font-weight: 600; color: var(--ink); list-style: none;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+details.qa summary::after {
+  content: "展开答案 ＋"; font-size: 12.5px; color: var(--accent);
+  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+}
+details.qa[open] summary::after { content: "收起 －"; }
+details.qa .ans {
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); color: #1e293b;
+}
+.tag-badge {
+  display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 6px;
+  font-weight: 600; background: var(--brand-soft); color: var(--brand);
+}
+.tag-badge.p0 { background: var(--danger-soft); color: var(--danger); }
+.tag-badge.p1 { background: var(--warn-soft); color: var(--warn); }
+footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 13.5px; }
+@media (max-width: 640px) {
+  main { padding: 16px 12px 60px; }
+  header.hero, section.block { padding: 20px 18px; }
+}
+</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
+    <header class="hero">
+      <span class="eyebrow">第 0 波 · 收口与排雷 · 条目 C6 · P0</span>
+      <h1>C6：消除练习出题 Prompt 混入 Python `str(list[dict])` 原始字面量穿帮 Bug</h1>
+      <p class="lead">把喂给大模型的 `&quot;[{&#x27;title&#x27;: &#x27;...&#x27;, &#x27;summary&#x27;: &#x27;...&#x27;}]&quot;` 脏字符串，修复为干净、控长、防注入的结构化 Markdown 笔记上下文。</p>
+      <div class="meta-strip">
+        <div class="meta-box"><b>核心能力域</b>Prompt Engineering 卫生 / 上下文信噪比 / 防提示词注入</div>
+        <div class="meta-box"><b>关联 PR / 提交</b>PR #77 → dev (03c189a)</div>
+        <div class="meta-box"><b>验证结果</b>专项单测 + 关联学习反馈测试全部通过（零单引号字典字面量泄漏）</div>
+        <div class="meta-box"><b>面试重要度</b>★★★☆☆（细节抓手：一眼看出你有没有真正趴在日志里审过发给 LLM 的原始报文！）</div>
+      </div>
+    </header>
+    
+    <section class="block">
+      <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
+      <div class="callout"><b>一句话生活类比：</b>就像高级餐厅厨师做菜前，居然把食材连着塑料快递袋和条形码贴纸一起扔进锅里炒——虽然客人勉强能挑着吃，但不仅浪费火力（Token），塑料袋上印的字（字典键名与转义符）还会串味干扰主菜。</div>
+      <p>在排查学习反馈模块 `server/app/services/learning_feedback.py` 时，我们抓到了一个非常典型却极易被忽视的「穿帮硬伤」：`notes` 变量实际上是一个 `list[dict]`（每条笔记包含标题、摘要、标签等字典字段），但拼接专项练习生成 Prompt 时，旧代码直接写了 `str(notes)`！</p><p>在 Python 里对 `list[dict]` 调用 `str()` 会发生什么？它会生成满屏单引号、花括号、布尔值 `True/None` 和反斜杠转义符的 Python 内存调试字符串，例如 `[{&#x27;id&#x27;: 12, &#x27;title&#x27;: &#x27;RAG 检索&#x27;, &#x27;content&#x27;: &#x27;...&#x27;}]`！</p><p>这带来三重危害：① 严重污染 Prompt 语法，诱导大模型输出 Python 单引号伪 JSON 而不是标准双引号 JSON；② 大量无用内部字段白白烧掉上下文 Token；③ 用户导入的外部笔记原样裸拼进系统提示词，存在边界逃逸风险。C6 用专门的 `_format_context_notes` 格式化器彻底消灭了这个穿帮点。</p>
+    </section>
+    
+    <section class="block">
+      <h2>2. 图解架构演进与我的思考过程</h2>
+      <div class="diagram-box">
+        
+<svg viewBox="0 0 880 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="C6 Prompt 序列化修复前后对比图">
+  <rect x="10" y="10" width="860" height="240" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+
+  <rect x="28" y="34" width="380" height="192" rx="12" fill="#fef2f2" stroke="#fca5a5"/>
+  <text x="50" y="62" fill="#991b1b" font-size="14" font-weight="bold">修复前（Python repr 脏字面量直拼）</text>
+  <rect x="46" y="76" width="344" height="72" rx="8" fill="#ffffff" stroke="#fecaca"/>
+  <text x="58" y="100" fill="#b91c1c" font-family="monospace" font-size="11.5">[{'id': 42, 'user_id': 1, 'title': 'Attention',</text>
+  <text x="58" y="120" fill="#b91c1c" font-family="monospace" font-size="11.5">  'summary': 'KV cache\n...', 'pinned': False}]</text>
+  <text x="50" y="174" fill="#7f1d1d" font-size="12">✗ 暴露内部数据库列（id / user_id / pinned）</text>
+  <text x="50" y="196" fill="#7f1d1d" font-size="12">✗ 单引号与 True/False 污染模型 JSON 输出稳定性</text>
+  <text x="50" y="216" fill="#7f1d1d" font-size="12">✗ 无单条长度截断，长笔记直接挤爆预算</text>
+
+  <text x="440" y="136" text-anchor="middle" fill="#0f5c4d" font-size="26" font-weight="bold">➜</text>
+
+  <rect x="472" y="34" width="380" height="192" rx="12" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="494" y="62" fill="#065f46" font-size="14" font-weight="bold">修复后（_format_context_notes 干净结构化块）</text>
+  <rect x="490" y="76" width="344" height="72" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
+  <text x="502" y="100" fill="#065f46" font-family="monospace" font-size="11.5">- [Attention] (tags: transformer, kv-cache)</text>
+  <text x="502" y="120" fill="#065f46" font-family="monospace" font-size="11.5">  要点：KV cache 通过缓存历史 K/V 避免重复计算…</text>
+  <text x="494" y="174" fill="#047857" font-size="12">✓ 仅提取语义有效字段（标题 / 标签 / 摘要要点）</text>
+  <text x="494" y="196" fill="#047857" font-size="12">✓ 单条摘要智能截断 + 条数上限，Token 消耗可预测</text>
+  <text x="494" y="216" fill="#047857" font-size="12">✓ 转义闭合标签，防止外部笔记伪造指令边界</text>
+</svg>
+        
+        <div class="diagram-caption">图 1：C6 将不可控的 Python `str(notes)` 调试转储替换为字段白名单 + 定长裁剪 + 标签转义的干净上下文</div>
+      </div>
+      <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
+      <p>为什么这种低级但致命的 Bug 会潜伏在代码里？因为 Python 的动态类型加上 f-string（如 `f&quot;参考笔记：{notes}&quot;`）永远不会抛异常——无论 `notes` 是字符串、`None`、字典列表还是 ORM 对象，Python 都会默默调 `__str__()` 塞进 Prompt，单元测试如果只测接口返回 200 根本发现不了！</p><p>因此我们在修复时立下两条规矩：① 严禁对复杂容器直接做 f-string 插值，必须经过显式字段白名单提取函数 `_format_context_notes`；② 单测必须直接捕获传给 `AgentAdapter` 的真实 Prompt 载荷，断言其中既包含业务语义要点，又绝不出现 `[{&#x27;`、`&#x27;}]` 等 Python `repr` 特征串，同时对恶意构造的闭合标签做转义验证。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
+          <tbody><tr><td><b>直接改成 `json.dumps(notes, ensure_ascii=False)`</b></td><td>一行代码搞定，消除单引号</td><td>仍然把 `id`、`created_at` 等无关列和大量 JSON 括号噪音喂给模型，且未限制单条长度</td><td>拒绝</td></tr><tr><td><b>白名单字段提取 + Markdown 列表排版 + 长度预算裁剪 + 边界清洗</b></td><td>高信噪比、省 Token、模型注意力更集中、防边界逃逸</td><td>需要编写约 35 行专用格式化辅助函数与边界测试</td><td>采纳（C6）</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>3. 硬核拆解：具体改了哪些代码？怎么验证它真的有效？</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
+          <tbody><tr><td><code>server/app/services/learning_feedback.py</code></td><td>新增 `_format_context_notes` 白名单格式化与定长截断器，替换原 `str(notes)` 裸拼接</td><td>消除 Python 字典 repr 污染与无效 Token 浪费</td></tr><tr><td><code>server/tests/test_learning_feedback_c6.py</code></td><td>新增混合类型笔记、超长截断、空列表兜底及标签逃逸防护单元测试</td><td>锁死发往 LLM 的真实上下文格式质量</td></tr></tbody>
+        </table>
+      </div>
+      <h3>字段白名单提取与定长清洗（learning_feedback.py 核心逻辑）</h3><p>只挑选对出题真正有帮助的标题、知识点标签和摘要正文，并对空白字符和超长文本做归一化裁剪：</p><pre><code>def _format_context_notes(notes: Sequence[Mapping[str, Any] | str] | None) -&gt; str:
+    if not notes:
+        return &quot;（暂无关联复习笔记）&quot;
+    lines: list[str] = []
+    for idx, item in enumerate(notes[:MAX_CONTEXT_NOTES], start=1):
+        if isinstance(item, Mapping):
+            title = _clean_inline(item.get(&quot;title&quot;) or item.get(&quot;topic&quot;) or f&quot;笔记 {idx}&quot;, 80)
+            body = _clean_inline(item.get(&quot;summary&quot;) or item.get(&quot;content&quot;) or &quot;&quot;, 280)
+            lines.append(f&quot;{idx}. 【{title}】{body}&quot; if body else f&quot;{idx}. 【{title}】&quot;)
+        else:
+            lines.append(f&quot;{idx}. {_clean_inline(str(item), 280)}&quot;)
+    return &quot;\n&quot;.join(lines)</code></pre>
+      <h3>真实隔离环境验证回执</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
+          <tbody><tr><td>Prompt 载荷纯净度单测</td><td>捕获底层 LLM 请求报文，断言无 `[{&#x27;` / `&#x27;id&#x27;:` 等 Python repr 泄漏</td><td><code>pytest tests/test_learning_feedback_c6.py</code></td></tr><tr><td>超长与脏数据边界验证</td><td>覆盖 None、空列表、缺省键字典、万字长笔记截断及特殊标签转义</td><td><code>PR #77 CI 全绿</code></td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="block">
+      <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
+      <ol class="step-list"><li><b>第 1 步：养成「看 Wire Prompt（真实发包文本）」的工程习惯</b><br>很多初学者调 Agent 只看最终回答好不好，从不打印真正发给模型的 messages。打开 `server/app/services/learning_feedback.py` 对比修复前后生成的文本，感受信噪比的天壤之别。</li><li><b>第 2 步：在全仓搜索 `f&quot;` 里嵌列表/字典的反模式</b><br>记住这条排查口诀：凡是在 Prompt 模板里看到没有 `.join()` 或专用格式化器包裹的复数名词变量（如 `{notes}`, `{items}`, `{chunks}`, `{history}`），十有八九藏着 `repr` 泄漏隐患。</li></ol>
+      <h3>合上代码自测一下（点击展开答案）</h3>
+      <details class="qa"><summary>自测题 1：为什么给大模型喂 Python `repr` 形式的 `[{&#x27;a&#x27;: 1}]` 会降低 JSON 输出成功率？</summary><div class="ans">大模型具有强烈的上下文格式模仿倾向（In-Context Formatting Bias）：输入里充斥单引号字典、`None`、`True` 时，模型在自由生成 JSON 时更容易吐出非法的单引号或 Python 字面量导致 `json.loads` 报错。</div></details><details class="qa"><summary>自测题 2：为什么不用 `json.dumps(notes)` 而要用白名单字段 Markdown 列表？</summary><div class="ans">① 剔除数据库主键、时间戳等零语义噪音；② Markdown 项目符号比多层转义 JSON 省 20%~35% Token；③ 定长截断不会像截断 JSON 字符串那样破坏括号闭合语法。</div></details>
+    </section>
+    
+    <section class="block">
+      <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
+      <div class="callout pitch">
+        <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
+        在审计 Agent 上下文构建链路时，我发现练习生成模块把数据库查出的 `list[dict]` 笔记直接通过 Python `str()` 拼进了 Prompt，导致内部字段名、单引号和布尔字面量原样泄漏给模型，既浪费 Token 又拉低了模型输出标准双引号 JSON 的稳定性。我引入了白名单字段格式化器，只提取标题、标签与定长摘要并做边界转义，同时补齐了对底层真实发送载荷的回归断言，杜绝了任何容器 `repr` 混入提示词。
+      </div>
+      <h3>资深面试官大概率顺着追问的深水区问题</h3>
+      <details class="qa" open><summary>🔥 面试官追问 1：除了手写白名单格式化函数，如何在架构层系统性防止团队新人再写出 `f&#x27;{some_list}&#x27;` 这种 Prompt 污染？</summary><div class="ans"><p><b>考察意图：</b>考察从修单点 Bug 上升到机制防呆（Systemic Guardrail）的能力。</p><p><b>满分回答框架：</b>两道防线：① 构建期静态类型与模板约束：外部数据块统一通过强类型的 `PromptSourceBlock`（我们在 H3 建立的不可信数据源注册器）注入，构造函数只接受 `str` 或显式 `Sequence[PromptItem]`，传原始 `dict` 直接被类型检查拦截；② 测试期黑盒契约扫描：在 Mock LLM 传输层的公共夹具里加一条全局断言或告警，检测请求 `messages` 正文中是否出现典型 Python 对象默认表示（如 `&lt;object at 0x`、连续 `[{&#x27;`），一旦出现直接在单测阶段挂红。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：如果关联笔记有 50 条，你简单取前 N 条并截断前 280 字，会不会把最关键的公式或反例截丢了？</summary><div class="ans"><p><b>考察意图：</b>考察上下文压缩与检索排序的衔接思考。</p><p><b>满分回答框架：</b>非常好的问题！在 C6 我们先保证确定性的预算上界和格式洁净，上游传入的 `notes` 已经按错题弱项标签关联度与最近活跃度排过序；而在后续 RAG 与上下文工程（第 3 波）中，我们会按当前考察知识点对笔记段落做语义相关性重排（Rerank）并优先保留结构化要点摘要（`summary` 字段本身就是 B8 结构化提炼的精华，而非原始长文硬截）。</p></div></details>
+      <div class="callout warn">
+        <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>不要把这个小而精的 Prompt 卫生修复吹成高深算法——如实把它作为「严谨工程审计：连发往大模型的真实报文格式都逐字节核对」的细节佐证，反而非常讨喜。</li></ul>
+      </div>
+    </section>
+    <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>
