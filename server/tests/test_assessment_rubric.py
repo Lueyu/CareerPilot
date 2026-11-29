@@ -231,6 +231,23 @@ def test_d9_normalized_and_ellipsis_quotes_match_and_recover_spans(quote, expect
     span = spans[0]
     assert span['matched_mode'] == expected_mode
     assert 0 <= span['start'] < span['end'] <= len(answer)
+    if expected_mode == 'exact':
+        assert answer[span['start']:span['end']] == quote
+
+
+def test_d9_exact_mode_preserves_duplicate_phrase_occurrence_and_nfkc_ligature_spans():
+    answer = '先写 幂等键（草稿）；再写 幂等键！第⑩步用 ﬁlter 校验。'
+    exact = api().match_answer_quote('幂等键！', answer)
+    assert exact['matched_mode'] == 'exact'
+    assert answer[exact['start']:exact['end']] == '幂等键！'
+
+    nfkc_num = api().match_answer_quote('第10步', answer)
+    assert nfkc_num['matched_mode'] == 'normalized'
+    assert answer[nfkc_num['start']:nfkc_num['end']] == '第⑩步'
+
+    nfkc_lig = api().match_answer_quote('filter校验', answer)
+    assert nfkc_lig['matched_mode'] == 'normalized'
+    assert answer[nfkc_lig['start']:nfkc_lig['end']] == 'ﬁlter 校验'
 
 
 @pytest.mark.parametrize('bad_quote', [
@@ -247,15 +264,41 @@ def test_d9_normalized_and_ellipsis_quotes_match_and_recover_spans(quote, expect
     '我觉得',
     'the',
     'is',
+    '幂...等...键',                        # single-char subsequence bypass must fail
+    '的...是...锁',                        # particle + 1-char segment bypass must fail
+    '不知道...事务锁',                      # trivial filler segment in ellipsis must fail
     '再写入消息...先用 pg_advisory_xact_lock',  # reversed order must fail
     '先用 Redis 分布式锁串行检查容量',          # altered technical term must fail
 ])
 def test_d9_blocks_single_char_stopword_and_altered_quote_bypasses(bad_quote):
-    answer = '先用的 pg_advisory_xact_lock（事务锁）是可以串行检查容量，我觉得不知道会不会再写入消息！ the result is safe.'
+    answer = '先用的 pg_advisory_xact_lock（事务锁）是可以串行检查容量，我觉得不知道会不会再写入消息！补充幂等性、等待队列与主键约束。 the result is safe.'
     rubric = compiled()
     raw = response(rubric, text=answer)
     raw['criterion_scores'][0]['answer_quotes'] = [bad_quote]
     with pytest.raises(api().AssessmentJudgeError) as caught:
         api().validate_judgement(raw, rubric=rubric, text=answer, question_id=7, answer_revision_id='a1')
     assert caught.value.category == 'INVALID_QUOTE'
+
+
+def test_d9_critical_errors_populate_quote_spans_and_reject_filler_quotes():
+    answer = '我不清楚具体原因，直接跳过幂等校验直接扣款。'
+    rubric = compiled()
+    rubric['critical_errors'] = [
+        {'error_id': 'CE1', 'description': '跳过幂等校验', 'criterion_id': 'c1', 'cap_score': 1, 'cap_overall': 40}
+    ]
+    rubric['rubric_version'] = api().rubric_version(rubric)
+    raw = response(rubric, text=answer)
+    raw['criterion_scores'][0]['answer_quotes'] = ['跳过幂等校验直接扣款']
+    raw['critical_errors'] = [
+        {'error_id': 'CE1', 'answer_quotes': ['不清楚'], 'reasoning_summary': '关键错误'}
+    ]
+    with pytest.raises(api().AssessmentJudgeError) as caught:
+        api().validate_judgement(raw, rubric=rubric, text=answer, question_id=7, answer_revision_id='a1')
+    assert caught.value.category == 'INVALID_QUOTE'
+
+    raw['critical_errors'][0]['answer_quotes'] = ['跳过幂等校验...直接扣款']
+    validated = api().validate_judgement(raw, rubric=rubric, text=answer, question_id=7, answer_revision_id='a1')
+    spans = validated['critical_errors'][0]['quote_spans']
+    assert len(spans) == 1 and spans[0]['matched_mode'] == 'ellipsis'
+    assert answer[spans[0]['start']:spans[0]['end']] == '跳过幂等校验直接扣款'
 

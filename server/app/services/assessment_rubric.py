@@ -224,18 +224,33 @@ def _substantive_stream(value: str) -> tuple[str, list[int]]:
     return ''.join(chars), offsets
 
 
-def match_answer_quote(quote: str, text: str) -> dict:
+def _is_trivial_substantive(compact: str, *, min_len: int) -> bool:
+    return (
+        len(compact) < min_len
+        or compact in _TRIVIAL_FILLER
+        or all(ch in _CJK_PARTICLES for ch in compact)
+    )
+
+
+def match_answer_quote(
+    quote: str,
+    text: str,
+    *,
+    _stream: tuple[str, list[int]] | None = None,
+) -> dict:
     """Match a quote against raw answer text with layout/punctuation normalization and span recovery."""
+    raw_text = text or ''
     stripped = (quote or '').strip()
     if not stripped:
         raise AssessmentJudgeError('INVALID_QUOTE', '评分引用不属于本次原始答案，未生成有效成绩')
     segments = [seg.strip() for seg in _ELLIPSIS_SPLIT.split(stripped) if seg.strip()]
     if not segments:
         raise AssessmentJudgeError('INVALID_QUOTE', '评分引用不属于本次原始答案，未生成有效成绩')
-    text_compact, text_offsets = _substantive_stream(text or '')
+    text_compact, text_offsets = _stream if _stream is not None else _substantive_stream(raw_text)
     if not text_compact:
         raise AssessmentJudgeError('INVALID_QUOTE', '评分引用不属于本次原始答案，未生成有效成绩')
 
+    is_ellipsis = len(segments) > 1
     cursor = 0
     first_start: int | None = None
     last_end: int = 0
@@ -244,6 +259,8 @@ def match_answer_quote(quote: str, text: str) -> dict:
         seg_compact, _ = _substantive_stream(seg)
         if not seg_compact:
             raise AssessmentJudgeError('INVALID_QUOTE', '评分引用不属于本次原始答案，未生成有效成绩')
+        if is_ellipsis and _is_trivial_substantive(seg_compact, min_len=2):
+            raise AssessmentJudgeError('INVALID_QUOTE', '跨句省略引用包含过短或无实质意义的片段，未生成有效成绩')
         pos = text_compact.find(seg_compact, cursor)
         if pos == -1:
             raise AssessmentJudgeError('INVALID_QUOTE', '评分引用不属于本次原始答案，未生成有效成绩')
@@ -254,25 +271,32 @@ def match_answer_quote(quote: str, text: str) -> dict:
         matched_parts.append(seg_compact)
 
     combined = ''.join(matched_parts)
-    if (
-        len(combined) < 3
-        or combined in _TRIVIAL_FILLER
-        or all(ch in _CJK_PARTICLES for ch in combined)
-    ):
+    if _is_trivial_substantive(combined, min_len=3):
         raise AssessmentJudgeError('INVALID_QUOTE', '评分引用过短或仅含无实质意义的虚词，未生成有效成绩')
+    if quote in raw_text:
+        exact_pos = raw_text.index(quote)
+        return {
+            'quote': quote,
+            'start': exact_pos,
+            'end': exact_pos + len(quote),
+            'matched_mode': 'exact',
+        }
     assert first_start is not None
     return {
         'quote': quote,
         'start': first_start,
         'end': last_end,
-        'matched_mode': 'exact' if quote in text else ('ellipsis' if len(segments) > 1 else 'normalized'),
+        'matched_mode': 'ellipsis' if is_ellipsis else 'normalized',
     }
 
 
 def _quotes(values, text, *, required=False):
     if required and not values:
         raise AssessmentJudgeError('INVALID_QUOTE', '得分或关键错误缺少原答直接引用')
-    return [match_answer_quote(quote, text) for quote in values]
+    if not values:
+        return []
+    stream = _substantive_stream(text or '')
+    return [match_answer_quote(quote, text, _stream=stream) for quote in values]
 
 
 def validate_judgement(raw, *, rubric, text, question_id, answer_revision_id):
@@ -301,7 +325,7 @@ def validate_judgement(raw, *, rubric, text, question_id, answer_revision_id):
         raise AssessmentJudgeError('INVALID_SCHEMA', '关键错误未在冻结标准中预设或重复报告')
     total_cap = Decimal(100)
     for detected in value['critical_errors']:
-        _quotes(detected['answer_quotes'], text, required=True)
+        detected['quote_spans'] = _quotes(detected['answer_quotes'], text, required=True)
         preset = presets[detected['error_id']]
         if preset['cap_score'] is not None:
             row = next(r for r in rows if r['criterion_id'] == preset['criterion_id'])
