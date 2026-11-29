@@ -266,6 +266,16 @@ MTYPE_RULES = [
 ]
 
 
+class _ExtractedMemoryItem(BaseModel):
+    mtype: str = "Preference"
+    content: str
+    confidence: float = 0.5
+
+
+class _ExtractedMemoryEnvelope(BaseModel):
+    memories: list[_ExtractedMemoryItem]
+
+
 async def _extract_memories(text: str, *, billing_scope=None) -> list[dict]:
     adapter = AgentAdapter()
     if adapter.active:
@@ -275,18 +285,19 @@ async def _extract_memories(text: str, *, billing_scope=None) -> list[dict]:
             '"content": str(一句话,第三人称), "confidence": 0-1}]}。不要解释。'
         )
         try:
-            out = await adapter.complete(
+            out = await adapter.complete_structured(
                 prompt_messages(with_output_language(sys_prompt), text[:8000]),
-                json_mode=True,
+                _ExtractedMemoryEnvelope,
                 billing_scope=billing_scope,
             )
-            if out.ok and out.content:
-                parsed = json.loads(out.content)
-                items = parsed.get("memories") if isinstance(parsed, dict) else parsed
-                if isinstance(items, list):
-                    cleaned = [x for x in items if isinstance(x, dict) and x.get("content")][:8]
-                    if cleaned:
-                        return cleaned
+            if out.ok and out.parsed is not None:
+                cleaned = [
+                    item.model_dump()
+                    for item in out.parsed.memories
+                    if item.content and item.content.strip()
+                ][:8]
+                if cleaned:
+                    return cleaned
         except (BudgetPolicyError, OutboundPolicyError):
             raise
         except Exception:

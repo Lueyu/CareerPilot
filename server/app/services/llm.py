@@ -585,6 +585,29 @@ class AgentAdapter:
             meta=call_meta,
         )
 
+    async def complete_structured(
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        schema: type[Any],
+        *,
+        cfg: dict[str, Any] | None = None,
+        repair_shots: int = 0,
+        billing_scope: BillingScope | None = None,
+        **kwargs: Any,
+    ):
+        """Schema-constrained completion (`json_schema` strict -> `json_object` + optional repair, B8)."""
+        from app.services.structured_output import run_structured_completion
+
+        return await run_structured_completion(
+            self,
+            messages,
+            schema,
+            cfg=cfg,
+            repair_shots=repair_shots,
+            billing_scope=billing_scope,
+            **kwargs,
+        )
+
     async def _record_metric(
         self,
         *,
