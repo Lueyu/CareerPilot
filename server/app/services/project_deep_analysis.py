@@ -135,21 +135,29 @@ def _numbered(files: list[dict]) -> list[dict]:
 
 
 async def _ask_model(cfg: dict, stage: str, instruction: str, payload: dict, calls: list[dict], billing_scope=None) -> dict:
-    # Each concurrent request owns its diagnostic state. No shared adapter can
-    # overwrite another request's last_error while modules are being reviewed.
+    from app.services.llm import prompt_messages
     adapter = AgentAdapter()
     timeout = 300.0 if stage == 'final_report' else 180.0
     options = {'reasoning_effort': 'low'} if cfg.get('model') in _LOW_EFFORT_MODELS else {}
     system = with_output_language(generation_message('project.deep.system') + '\n' + instruction)
     try:
-        result = await asyncio.wait_for(adapter.chat_with(cfg, system,
-            json.dumps(payload, ensure_ascii=False), json_mode=True, timeout=timeout, billing_scope=billing_scope, **options), timeout=timeout)
+        result = await asyncio.wait_for(
+            adapter.complete(
+                prompt_messages(system, json.dumps(payload, ensure_ascii=False)),
+                cfg=cfg,
+                json_mode=True,
+                timeout=timeout,
+                billing_scope=billing_scope,
+                **options,
+            ),
+            timeout=timeout,
+        )
     except TimeoutError:
         raise ProjectAnalysisError(f'LLM 模型响应超时（{stage}，总等待上限 {int(timeout)} 秒）；未生成分析结果') from None
     except (ValueError, httpx.HTTPError):
         raise ProjectAnalysisError(f'LLM 模型请求失败（{stage}）；请检查模型服务配置') from None
-    if not result or not isinstance(result.get('content'), str):
-        diagnostic = getattr(adapter, 'last_error', None) or {}
+    if not result.ok or not isinstance(result.content, str):
+        diagnostic = result.error or {}
         reasons = {'timeout': f'模型响应超时（等待上限 {int(timeout)} 秒）',
                    'network': '模型服务网络连接失败', 'invalid_response': '模型服务响应格式无效',
                    'configuration': '模型服务配置不完整'}
@@ -158,8 +166,8 @@ async def _ask_model(cfg: dict, stage: str, instruction: str, payload: dict, cal
             code = diagnostic.get('status')
             reason = f'模型服务返回 HTTP {code}' if type(code) is int and 100 <= code <= 599 else '模型服务返回 HTTP 错误'
         raise ProjectAnalysisError(f'LLM {reason}（{stage}）；未用静态扫描冒充 AI 分析')
-    calls.append({'stage': stage, 'usage': result.get('usage') or {}})
-    return redact_value(_json_object(result['content']))
+    calls.append({'stage': stage, 'usage': result.usage or {}})
+    return redact_value(_json_object(result.content))
 
 
 def _module_groups(files):

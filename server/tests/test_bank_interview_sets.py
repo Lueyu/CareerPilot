@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.api.v1 import bank
 from app.api.v1.exams import CreateExamReq, issue_exam
 from app.models import Exam, ExamQuestion, Project, Question, Skill, Workspace
+from app.services.llm import LLMCallResult
 
 
 def screenshot(name, text):
@@ -65,11 +66,11 @@ async def test_long_import_without_model_keeps_late_question_and_sources(
 async def test_long_offline_mixed_import_keeps_order_and_answer_boundaries(
     db_session, test_workspace, isolated_import_sessions, monkeypatch, answer, last,
 ):
-    async def offline_chat(self, *args, **kwargs):
-        return None
+    async def offline_complete(self, *args, **kwargs):
+        return LLMCallResult(ok=False, error={'kind': 'configuration'})
 
     monkeypatch.setattr(bank.AgentAdapter, 'active', False)
-    monkeypatch.setattr(bank.AgentAdapter, 'chat', offline_chat)
+    monkeypatch.setattr(bank.AgentAdapter, 'complete', offline_complete)
     first = 'How do workers claim a job?'
     paired = 'How does a queue preserve insertion order?'
     pasted_text = (
@@ -100,12 +101,12 @@ async def test_long_import_keeps_late_question_when_model_returns_early_item(
     )
     prompts = []
 
-    async def model_reply(self, system, user, **kwargs):
-        prompts.append(user)
-        return {'content': json.dumps({'questions': [{'title': early_title, 'draft_answer': 'Use an atomic update.'}]})}
+    async def model_reply(self, messages, **kwargs):
+        prompts.append(messages[1]['content'])
+        return LLMCallResult(ok=True, content=json.dumps({'questions': [{'title': early_title, 'draft_answer': 'Use an atomic update.'}]}))
 
     monkeypatch.setattr(bank.AgentAdapter, 'active', True)
-    monkeypatch.setattr(bank.AgentAdapter, 'chat', model_reply)
+    monkeypatch.setattr(bank.AgentAdapter, 'complete', model_reply)
     uploaded = await bank.start_import(bank.StartImportReq(pasted_text=pasted_text), test_workspace, db_session)
     for task in list(bank._BG_IMPORT_TASKS):
         await task
@@ -186,21 +187,21 @@ async def test_screenshots_to_project_paper_with_explicit_promotion(db_session, 
     async def configured():
         return {'provider': 'fixture', 'base_url': 'fixture', 'api_key': 'fixture'}
 
-    async def model_reply(self, cfg, system, user, **kwargs):
-        payload = json.loads(user)
+    async def model_reply(self, messages, *, cfg=None, **kwargs):
+        payload = json.loads(messages[1]['content'])
         ref = f'P{manual.id}-responsibilities'
         assert payload['facts'][ref]['provenance'] == 'user_statement'
         assert payload['facts'][ref]['text'] == 'Owned idempotency and duplicate suppression'
         assert [item['item_id'] for item in payload['items']] == [first['id'], second['id']]
         assert cfg['output_limit'] == 4096
-        return {'content': json.dumps({'questions': [
+        return LLMCallResult(ok=True, content=json.dumps({'questions': [
             {'item_id': first['id'], 'question': '你如何验证重复请求不会写入第二条队列记录？', 'fact_refs': [ref]},
             {'item_id': second['id'], 'question': '你如何验证重试不会超过最大预算？', 'fact_refs': ['other-project']},
-        ]})}
+        ]}))
 
     with monkeypatch.context() as patch:
         patch.setattr(interview_rewrite, 'get_llm_config', configured)
-        patch.setattr(interview_rewrite.AgentAdapter, 'chat_with', model_reply)
+        patch.setattr(interview_rewrite.AgentAdapter, 'complete', model_reply)
         result = await bank.create_interview_set(review['id'], req.model_copy(update={'project_id': manual.id, 'request_id': 'manual-fixture'}), test_workspace, db_session)
     assert result['questions'][0]['title'] == '你如何验证重复请求不会写入第二条队列记录？'
     assert result['questions'][0]['fact_refs'][0]['ref'] == f'P{manual.id}-responsibilities'

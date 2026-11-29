@@ -101,16 +101,21 @@ def test_uncalibrated_is_a_quality_label_not_a_probability_or_automatic_zero():
 
 @pytest.mark.asyncio
 async def test_strict_judge_keeps_full_answer_and_returns_typed_schema_failure_with_private_response():
+    from app.services.llm import LLMCallResult
     from app.services.llm_judge import judge_frozen_answer
     rubric = compiled(); text = 'x' * 2100 + ' exact tail'
     class Adapter:
-        last_response_meta = {'request_id': 'fixture-request', 'finish_reason': 'stop'}
-        last_usage = None
-        async def chat(self, system, user, **kwargs):
-            payload = json.loads(user)
+        async def complete(self, messages, **kwargs):
+            payload = json.loads(messages[1]['content'])
             assert payload['answer'] == text
             assert kwargs['timeout'] == 90.0 and 'reasoning_effort' not in kwargs
-            return {'content': '{"wrong":true}', 'usage': {'prompt_tokens': 11, 'completion_tokens': 3, 'total_tokens': 14}}
+            return LLMCallResult(
+                ok=True,
+                content='{"wrong":true}',
+                finish_reason='stop',
+                usage={'prompt_tokens': 11, 'completion_tokens': 3, 'total_tokens': 14},
+                meta={'request_id': 'fixture-request', 'finish_reason': 'stop'},
+            )
     with pytest.raises(api().AssessmentJudgeError) as caught:
         await judge_frozen_answer(Adapter(), question_id=7, answer_revision_id='a1', title='Question', skill_name='RAG', rubric=rubric, text=text)
     err = caught.value
@@ -122,16 +127,17 @@ async def test_strict_judge_keeps_full_answer_and_returns_typed_schema_failure_w
 
 @pytest.mark.asyncio
 async def test_legacy_reference_is_explicitly_not_sent_but_full_scoring_standard_is_kept():
+    from app.services.llm import LLMCallResult
     from app.services.llm_judge import judge_frozen_answer
     rubric = api().compile_rubric(legacy(), question_id=7, title='Question', reference_answer='legacy-reference-marker ' * 6000)
     class Adapter:
-        last_response_meta = {}
-        async def chat(self, system, user, **kwargs):
+        async def complete(self, messages, **kwargs):
+            user = messages[1]['content']
             payload = json.loads(user)
             assert 'legacy-reference-marker' not in user
             assert payload['reference_input_policy'] == 'frozen_criteria_authoritative_legacy_reference_not_sent'
             assert payload['rubric']['criteria'] == rubric['criteria']
-            return {'content': json.dumps(response(rubric))}
+            return LLMCallResult(ok=True, content=json.dumps(response(rubric)))
     result = await judge_frozen_answer(Adapter(), question_id=7, answer_revision_id='a1', title='Question', skill_name='RAG', rubric=rubric, text='Retrieve sources. Refuse unsupported answers.')
     assert result['validation_status'] == 'VALID'
     assert result['request_meta']['prompt_sha256'] and result['request_meta']['prompt_version']
@@ -139,11 +145,14 @@ async def test_legacy_reference_is_explicitly_not_sent_but_full_scoring_standard
 
 @pytest.mark.asyncio
 async def test_rate_limit_retains_safe_adapter_error_retry_metadata():
+    from app.services.llm import LLMCallResult
     from app.services.llm_judge import judge_frozen_answer
     class Adapter:
-        last_response_meta = {}
-        last_error = {'kind': 'http', 'status': 429, 'retry_after': 17, 'request_id': 'fixture-rate-limit'}
-        async def chat(self, *args, **kwargs): return None
+        async def complete(self, messages, **kwargs):
+            return LLMCallResult(
+                ok=False,
+                error={'kind': 'http', 'status': 429, 'retry_after': 17, 'request_id': 'fixture-rate-limit'},
+            )
     with pytest.raises(api().AssessmentJudgeError) as caught:
         await judge_frozen_answer(Adapter(), question_id=7, answer_revision_id='a1', title='Question', skill_name='RAG', rubric=compiled(), text='Answer')
     assert caught.value.category == 'RATE_LIMITED'
@@ -196,13 +205,20 @@ def test_invalid_frozen_rubric_cannot_become_a_valid_standard(mutation):
 async def test_strict_failure_keeps_safe_attempt_metadata_and_no_valid_score(kind):
     import asyncio
 
+    from app.services.llm import LLMCallResult
     from app.services.llm_judge import judge_frozen_answer
     class Adapter:
-        last_response_meta = {'request_id': 'fixture-1', 'finish_reason': 'length' if kind == 'truncated' else 'stop'}
-        async def chat(self, *args, **kwargs):
+        async def complete(self, messages, **kwargs):
             if kind == 'timeout':
                 await asyncio.sleep(1)
-            return {'content': '{"question_id":7,"question_id":8}', 'usage': {'completion_tokens': 9}}
+            finish = 'length' if kind == 'truncated' else 'stop'
+            return LLMCallResult(
+                ok=True,
+                content='{"question_id":7,"question_id":8}',
+                finish_reason=finish,
+                usage={'completion_tokens': 9},
+                meta={'request_id': 'fixture-1', 'finish_reason': finish},
+            )
     expected = {'duplicate_json': 'INVALID_JSON', 'truncated': 'OUTPUT_TRUNCATED', 'timeout': 'REQUEST_TIMEOUT'}[kind]
     with pytest.raises(api().AssessmentJudgeError) as caught:
         await judge_frozen_answer(Adapter(), question_id=7, answer_revision_id='a1', title='Question', skill_name='RAG', rubric=compiled(), text='Answer', timeout=.001 if kind == 'timeout' else 90)

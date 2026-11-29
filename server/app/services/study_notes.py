@@ -16,7 +16,7 @@ from app.models.study_chat import StudyMessage, StudySession
 from app.models.study_notes import StudyCard, StudyNote, StudyNoteJob, StudyNoteVersion
 from app.services.failure_signals import FailureCode, record_failure
 from app.services.lease_execution import ConfirmedLease, LostLease, run_with_lease
-from app.services.llm import AgentAdapter, get_llm_config
+from app.services.llm import AgentAdapter, get_llm_config, prompt_messages
 from app.services.model_outbound import OutboundPolicyError
 from app.services.note_store import create_note, own_note, own_version, utcnow
 from app.services.private_model_billing import BillingScope, BudgetPolicyError
@@ -64,13 +64,21 @@ async def read_json(system, payload, schema, *, config=None, billing_scope=None)
     cfg = await get_llm_config() if config is None else config
     adapter = AgentAdapter()
     try:
-        result = await asyncio.wait_for(adapter.chat_with(
-            cfg, system, json.dumps(payload, ensure_ascii=False), json_mode=True,
-            timeout=90, stream=True, total_timeout=95, billing_scope=billing_scope,
-        ), timeout=100)
-        if not result:
+        result = await asyncio.wait_for(
+            adapter.complete(
+                prompt_messages(system, json.dumps(payload, ensure_ascii=False)),
+                cfg=cfg,
+                json_mode=True,
+                timeout=90,
+                stream=True,
+                total_timeout=95,
+                billing_scope=billing_scope,
+            ),
+            timeout=100,
+        )
+        if not result.ok or not result.content:
             raise GenerationError(localized_message("errors.the_model_returned_incomplete_content_try_again"))
-        value = schema.model_validate_json(result["content"])
+        value = schema.model_validate_json(result.content)
     except (TimeoutError, KeyError, TypeError, ValidationError) as exc:
         raise GenerationError(localized_message("errors.the_model_timed_out_or_returned_an_incomplete_response")) from exc
     return value, cfg.get("model")

@@ -4,7 +4,7 @@ import asyncio
 import json
 
 from app.generation_i18n import with_output_language
-from app.services.llm import AgentAdapter, get_llm_config
+from app.services.llm import AgentAdapter, get_llm_config, prompt_messages
 from app.services.untrusted_source import SOURCE_AUTHORITY_CONTRACT, source_json
 
 
@@ -26,8 +26,19 @@ async def rewrite_interview_questions(project_name: str, items: list[dict], fact
     try:
         adapter = AgentAdapter()
         cfg = {**cfg, 'output_limit': min(int(cfg.get('output_limit') or 4096), 4096)}
-        response = await asyncio.wait_for(adapter.chat_with(cfg, with_output_language(system), payload, json_mode=True, timeout=25, billing_scope=billing_scope), 30)
-        result = json.loads(response.get('content', '') if response else '')
+        response = await asyncio.wait_for(
+            adapter.complete(
+                prompt_messages(with_output_language(system), payload),
+                cfg=cfg,
+                json_mode=True,
+                timeout=25,
+                billing_scope=billing_scope,
+            ),
+            30,
+        )
+        if not response.ok or not response.content:
+            return {}, 'model_unavailable'
+        result = json.loads(response.content)
     except (ValueError, TypeError, TimeoutError):
         return {}, 'model_unavailable'
     return validate_rewrites(result, items), 'model_no_grounded_question'

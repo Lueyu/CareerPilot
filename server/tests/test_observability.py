@@ -550,12 +550,11 @@ async def test_e2e_three_point_correlation_default_mode_and_durable_workers(
     original_evaluate = assessment_worker.evaluate
 
     async def evaluate_with_model_call(claim, cfg, repair=None):
-        # Trigger a real AgentAdapter.chat_with call inside the worker step execution
+        # Trigger a real AgentAdapter.complete call inside the worker step execution
         # so _record_metric captures the worker's bound correlation_id in PostgreSQL.
-        await llm.AgentAdapter().chat_with(
-            cfg,
-            "system",
-            "score check",
+        await llm.AgentAdapter().complete(
+            llm.prompt_messages("system", "score check"),
+            cfg=cfg,
             span_name="exam.score",
             billing_scope=BillingScope(claim.workspace_id, f"assessment:{claim.run_id}:step:{claim.step_id}"),
         )
@@ -596,10 +595,9 @@ async def test_e2e_three_point_correlation_default_mode_and_durable_workers(
         assert obs.current_correlation_id() == ""
 
         async def fake_execute_stage(stage, stage_input, runtime):
-            await llm.AgentAdapter().chat_with(
-                runtime.llm_config,
-                "system",
-                f"stage:{stage}",
+            await llm.AgentAdapter().complete(
+                llm.prompt_messages("system", f"stage:{stage}"),
+                cfg=runtime.llm_config,
                 span_name=f"project.{stage}",
                 billing_scope=BillingScope(runtime.workspace_id, f"project:{runtime.project_id}:{stage}"),
             )

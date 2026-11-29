@@ -18,6 +18,7 @@ from app.models.private_model import PrivateModelCall
 from app.models.question import STUDY_CHAT_REVIEW_META
 from app.models.study_chat import StudyInterviewQuestion, StudyMessage
 from app.services import study_interview_questions, study_notes
+from app.services.llm import LLMCallResult
 
 GUIDE = {
     "title": "如何让队列任务的重复投递安全？",
@@ -66,15 +67,21 @@ def model(monkeypatch):
     async def config():
         return {"model": "fixture-model", "provider": "fixture", "api_key": "fixture", "base_url": "https://fixture.invalid"}
 
-    async def chat_with(self, cfg, system, user, **kwargs):
+    async def complete(self, messages, *, cfg=None, **kwargs):
+        system, user = messages[0]["content"], messages[1]["content"]
         assert cfg["model"] == "fixture-model" and kwargs["json_mode"]
         calls.append((system, json.loads(user)))
         if outcomes:
-            return await outcomes.pop(0)()
-        return {"content": json.dumps(GUIDE, ensure_ascii=False)}
+            out = await outcomes.pop(0)()
+            if isinstance(out, LLMCallResult):
+                return out
+            if out is None:
+                return LLMCallResult(ok=False, error={"kind": "network"})
+            return LLMCallResult(ok=True, content=out["content"])
+        return LLMCallResult(ok=True, content=json.dumps(GUIDE, ensure_ascii=False))
 
     monkeypatch.setattr(study_interview_questions, "get_llm_config", config)
-    monkeypatch.setattr(study_notes.AgentAdapter, "chat_with", chat_with)
+    monkeypatch.setattr(study_notes.AgentAdapter, "complete", complete)
     return calls, outcomes
 
 
@@ -426,13 +433,13 @@ async def test_organizer_routes_the_latest_completed_turn(
 
     calls = []
 
-    async def chat_with(self, cfg, system, user, **kwargs):
+    async def complete(self, messages, *, cfg=None, **kwargs):
         assert kwargs["json_mode"]
-        calls.append((cfg, json.loads(user)))
-        return {"content": json.dumps(GUIDE)}
+        calls.append((cfg, json.loads(messages[1]["content"])))
+        return LLMCallResult(ok=True, content=json.dumps(GUIDE))
 
     monkeypatch.setattr(study_interview_questions, "get_llm_config", config)
-    monkeypatch.setattr(study_notes.AgentAdapter, "chat_with", chat_with)
+    monkeypatch.setattr(study_notes.AgentAdapter, "complete", complete)
     sid = await new_chat(client, owner, mode=session_mode)
     await turn(db_session, sid, "older", "较早的问题", "较早的回答", reply_coach={"trace": {"tier": "flash"}})
     _, latest = await turn(db_session, sid, "latest", "最新已完成的问题", "最新的回答",

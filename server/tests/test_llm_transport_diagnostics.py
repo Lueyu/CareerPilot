@@ -8,7 +8,7 @@ import pytest
 from model_transport_fixtures import install_model_transport
 
 from app.services import project_autopilot_engine as engine
-from app.services.llm import AgentAdapter
+from app.services.llm import AgentAdapter, prompt_messages
 
 CONFIG = {'provider':'fixture','model':'unchanged-model','base_url':'https://fixture.invalid/v1','api_key':'SECRET_KEY'}
 
@@ -34,9 +34,10 @@ async def test_adapter_distinguishes_timeout_phase_without_sensitive_data(monkey
             'authorization':'SECRET_AUTH','set-cookie':'SECRET_COOKIE','x-internal':'SECRET_INTERNAL'},stream=InterruptedBody())
     transport(monkeypatch,handler)
     adapter=AgentAdapter()
-    assert await adapter.chat_with(CONFIG,'system','user') is None
-    assert adapter.last_error=={'kind':'timeout'}
-    meta=adapter.last_response_meta
+    res = await adapter.complete(prompt_messages('system','user'), cfg=CONFIG)
+    assert not res.ok and res.content is None
+    assert res.error=={'kind':'timeout'}
+    meta=res.meta
     assert meta['response_headers_received'] is headers_received
     assert meta['response_body_complete'] is False
     assert meta['transport_phase']==('reading_response_body' if headers_received else 'request_not_yet_traced')
@@ -44,7 +45,7 @@ async def test_adapter_distinguishes_timeout_phase_without_sensitive_data(monkey
         assert meta['status']==200 and meta['request_id']=='request-fixture'
         assert meta['content_type']=='application/json' and meta['response_headers_ms']>=0
     else: assert 'status' not in meta and 'response_headers_ms' not in meta
-    assert 'SECRET' not in json.dumps({'error':adapter.last_error,'meta':meta})
+    assert 'SECRET' not in json.dumps({'error':res.error,'meta':meta})
 
 
 @pytest.mark.asyncio
@@ -77,11 +78,11 @@ async def test_success_keeps_existing_payload_and_only_safe_header_metadata(monk
             'usage':{'prompt_tokens':4,'completion_tokens':3,'total_tokens':7}})
     transport(monkeypatch,handler)
     adapter=AgentAdapter()
-    result=await adapter.chat_with(CONFIG,'exact system','exact user',json_mode=True,timeout=180)
-    assert result=={'content':'{"ok":true}','usage':{'prompt_tokens':4,'completion_tokens':3,'total_tokens':7}}
+    result=await adapter.complete(prompt_messages('exact system','exact user'),cfg=CONFIG,json_mode=True,timeout=180)
+    assert result.ok and result.content=='{"ok":true}' and result.usage=={'prompt_tokens':4,'completion_tokens':3,'total_tokens':7}
     assert captured==[{'model':'unchanged-model','messages':[{'role':'system','content':'exact system'},
         {'role':'user','content':'exact user'}],'temperature':0.2,'max_tokens':4096,'response_format':{'type':'json_object'}}]
-    meta=adapter.last_response_meta
+    meta=result.meta
     assert meta['response_headers_received'] is True and meta['response_body_complete'] is True
     assert meta['transport_phase']=='response_body_received'
     assert meta['response_body_ms']>=meta['response_headers_ms']>=0
@@ -99,8 +100,9 @@ async def test_connection_timeout_never_claims_response_header_wait(monkeypatch,
         raise httpx.ConnectTimeout('SECRET_EXCEPTION')
     transport(monkeypatch,handler)
     adapter=AgentAdapter()
-    assert await adapter.chat_with(CONFIG,'system','user') is None
-    meta=adapter.last_response_meta
+    res = await adapter.complete(prompt_messages('system','user'), cfg=CONFIG)
+    assert not res.ok and res.content is None
+    meta=res.meta
     assert meta['transport_phase']==event+'.failed'
     assert [row['event'] for row in meta['transport_events']]==[event+'.started',event+'.failed']
     assert meta['response_headers_received'] is False
@@ -126,8 +128,9 @@ async def test_proxy_connect_and_target_post_header_waits_are_distinct(monkeypat
         raise httpx.ReadTimeout('SECRET_EXCEPTION')
     transport(monkeypatch,handler)
     adapter=AgentAdapter()
-    assert await adapter.chat_with(CONFIG,'system','user') is None
-    meta=adapter.last_response_meta
+    res = await adapter.complete(prompt_messages('system','user'), cfg=CONFIG)
+    assert not res.ok and res.content is None
+    meta=res.meta
     assert meta['transport_phase']==scope.lower()+':http11.receive_response_headers.failed'
     rows=meta['transport_events']
     assert len(rows)==8 and all(row['request_kind']==scope for row in rows)
@@ -150,11 +153,12 @@ async def test_trace_scope_switches_after_tunnel_without_storing_connect_info(mo
         raise httpx.ReadTimeout('SECRET_EXCEPTION')
     transport(monkeypatch,handler)
     adapter=AgentAdapter()
-    assert await adapter.chat_with(CONFIG,'system','user') is None
-    events=adapter.last_response_meta['transport_events']
+    res = await adapter.complete(prompt_messages('system','user'), cfg=CONFIG)
+    assert not res.ok and res.content is None
+    events=res.meta['transport_events']
     assert events[0]['request_kind']=='PROXY_CONNECT' and events[-1]['request_kind']=='TARGET_POST'
-    assert adapter.last_response_meta['transport_phase']=='target_post:http11.receive_response_headers.started'
-    assert 'SECRET' not in json.dumps(adapter.last_response_meta)
+    assert res.meta['transport_phase']=='target_post:http11.receive_response_headers.started'
+    assert 'SECRET' not in json.dumps(res.meta)
 
 
 @pytest.mark.asyncio
@@ -182,9 +186,10 @@ async def test_real_httpcore_loopback_trace_ignores_environment_proxy(monkeypatc
         monkeypatch.setenv('NO_PROXY', '')
     try:
         adapter=AgentAdapter()
-        assert await adapter.chat_with({**CONFIG,'base_url':origin+'/v1'},'system','user',timeout=0.05) is None
+        res = await adapter.complete(prompt_messages('system','user'), cfg={**CONFIG,'base_url':origin+'/v1'}, timeout=0.05)
+        assert not res.ok and res.content is None
         await asyncio.wait_for(finished.wait(),1)
-        meta=adapter.last_response_meta
+        meta=res.meta
         assert meta['transport_phase']=='target_post:http11.receive_response_headers.failed'
         assert any(e['event']=='connection.connect_tcp.complete' for e in meta['transport_events'])
         assert any(e['event']=='http11.send_request_body.complete' and e['request_kind']=='TARGET_POST' for e in meta['transport_events'])

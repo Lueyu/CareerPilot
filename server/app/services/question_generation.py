@@ -327,21 +327,28 @@ async def generate_response(prompt: str, *, stream_timeout: float | None = None,
     if not (cfg.get("provider") and cfg.get("api_key") and cfg.get("base_url")):
         raise RuntimeError("尚未配置可用的模型 API，请在设置中配置，或新建外部聊天模式任务")
     try:
+        from app.services.llm import prompt_messages
         transport = {} if stream_timeout is None else {"stream": True, "total_timeout": stream_timeout}
-        result = await adapter.chat_with(
-            cfg,
-            "你编辑待审核的面试学习材料。严格遵循用户给定的 JSON 协议和资料边界。\n" + SOURCE_AUTHORITY_CONTRACT,
-            prompt, json_mode=True, timeout=180.0, billing_scope=billing_scope, **transport,
+        result = await adapter.complete(
+            prompt_messages(
+                "你编辑待审核的面试学习材料。严格遵循用户给定的 JSON 协议和资料边界。\n" + SOURCE_AUTHORITY_CONTRACT,
+                prompt,
+            ),
+            cfg=cfg,
+            json_mode=True,
+            timeout=180.0,
+            billing_scope=billing_scope,
+            **transport,
         )
     except (BudgetPolicyError, OutboundPolicyError):
         raise
     except Exception:
         # Provider exceptions may contain credentials or URLs; do not persist them.
         raise RuntimeError("模型 API 调用失败，请检查模型设置和网络后重试") from None
-    if not result or not isinstance(result.get("content"), str) or not result["content"].strip():
+    if not result.ok or not isinstance(result.content, str) or not result.content.strip():
         raise RuntimeError("模型 API 未返回有效内容，请检查模型设置和网络后重试")
     return {
-        "text": result["content"], "model": cfg.get("model") or "",
-        "provider": cfg.get("provider") or "", "usage": result.get("usage") or {},
+        "text": result.content, "model": cfg.get("model") or "",
+        "provider": cfg.get("provider") or "", "usage": result.usage or {},
         "duration_ms": int((time.perf_counter() - started) * 1000),
     }

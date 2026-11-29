@@ -15,7 +15,7 @@ from app.generation_i18n import with_output_language
 from app.i18n import message as localized_message
 from app.models import MemoryItem, Workspace
 from app.services.bank_review_memory import BANK_REVIEW_FEEDBACK_TYPE, review_feedback_eligible
-from app.services.llm import AgentAdapter
+from app.services.llm import AgentAdapter, prompt_messages
 from app.services.model_outbound import OutboundPolicyError
 from app.services.private_model_billing import BillingScope, BudgetPolicyError
 from app.services.project_candidates import eligible
@@ -271,13 +271,22 @@ async def _extract_memories(text: str, *, billing_scope=None) -> list[dict]:
     if adapter.active:
         sys_prompt = (
             "你是记忆提取引擎。从用户与 AI 的对话中提取值得长期记住的记忆。"
-            '返回 JSON 数组, 每项 {"mtype": one of CareerGoal/Preference/KnowledgeGapSignal/ProjectDecision/Feedback, '
-            '"content": str(一句话,第三人称), "confidence": 0-1}。不要解释。'
+            '返回 JSON 对象 {"memories": [{"mtype": one of CareerGoal/Preference/KnowledgeGapSignal/ProjectDecision/Feedback, '
+            '"content": str(一句话,第三人称), "confidence": 0-1}]}。不要解释。'
         )
         try:
-            out = await adapter.chat(with_output_language(sys_prompt), text[:8000], json_mode=True, billing_scope=billing_scope)
-            if out and isinstance(out, list):
-                return [x for x in out if isinstance(x, dict) and x.get("content")][:8]
+            out = await adapter.complete(
+                prompt_messages(with_output_language(sys_prompt), text[:8000]),
+                json_mode=True,
+                billing_scope=billing_scope,
+            )
+            if out.ok and out.content:
+                parsed = json.loads(out.content)
+                items = parsed.get("memories") if isinstance(parsed, dict) else parsed
+                if isinstance(items, list):
+                    cleaned = [x for x in items if isinstance(x, dict) and x.get("content")][:8]
+                    if cleaned:
+                        return cleaned
         except (BudgetPolicyError, OutboundPolicyError):
             raise
         except Exception:

@@ -5,7 +5,7 @@ import httpx
 import pytest
 from model_transport_fixtures import install_model_transport
 
-from app.services.llm import AgentAdapter
+from app.services.llm import AgentAdapter, prompt_messages
 
 CONFIG = {'provider': 'fixture', 'model': 'fixture-model',
           'base_url': 'https://fixture.invalid/v1', 'api_key': 'SECRET_KEY'}
@@ -36,10 +36,11 @@ async def test_stream_failure_persists_concrete_code(monkeypatch):
     transport(monkeypatch, handler)
     calls = capture(monkeypatch)
     adapter = AgentAdapter()
-    assert await adapter.chat_with(CONFIG, 's', 'u', stream=True) is None
+    res = await adapter.complete(prompt_messages('s', 'u'), cfg=CONFIG, stream=True)
+    assert not res.ok and res.content is None
     # Caller-facing contract stays coarse for failover decisions.
-    assert adapter.last_error == {'kind': 'invalid_response'}
-    assert adapter.last_response_meta['stream_error'] == 'empty_content'
+    assert res.error == {'kind': 'invalid_response'}
+    assert res.meta['stream_error'] == 'empty_content'
     assert calls[-1]['ok'] is False
     assert calls[-1]['error_kind'] == 'invalid_response:empty_content'
 
@@ -52,7 +53,8 @@ async def test_non_stream_invalid_body_has_no_stream_code(monkeypatch):
     transport(monkeypatch, handler)
     calls = capture(monkeypatch)
     adapter = AgentAdapter()
-    assert await adapter.chat_with(CONFIG, 's', 'u') is None
+    res = await adapter.complete(prompt_messages('s', 'u'), cfg=CONFIG)
+    assert not res.ok and res.content is None
     assert calls[-1]['error_kind'] == 'invalid_response'
 
 
@@ -68,12 +70,13 @@ async def test_cancelled_call_is_classified_and_reraised(monkeypatch):
     transport(monkeypatch, handler)
     calls = capture(monkeypatch)
     adapter = AgentAdapter()
-    task = asyncio.create_task(adapter.chat_with(CONFIG, 's', 'u'))
+    meta = {}
+    task = asyncio.create_task(adapter.complete(prompt_messages('s', 'u'), cfg=CONFIG, meta_sink=meta))
     await asyncio.wait_for(started.wait(), timeout=2)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert adapter.last_error == {'kind': 'cancelled'}
+    assert vars(adapter) == {} and meta['billing_state']
     assert calls[-1]['ok'] is False
     assert calls[-1]['error_kind'] == 'cancelled'
 
@@ -89,8 +92,8 @@ async def test_success_records_no_error(monkeypatch):
     transport(monkeypatch, handler)
     calls = capture(monkeypatch)
     adapter = AgentAdapter()
-    result = await adapter.chat_with(CONFIG, 's', 'u')
-    assert result['content'] == 'ok'
+    result = await adapter.complete(prompt_messages('s', 'u'), cfg=CONFIG)
+    assert result.ok and result.content == 'ok'
     assert calls[-1]['error_kind'] is None
     assert calls[-1]['ok'] is True
 
@@ -128,11 +131,11 @@ async def test_stream_metric_records_first_content_not_headers(monkeypatch):
     monkeypatch.setattr(ChatCompletionStream, 'elapsed', lambda self: 1234)
     calls = capture(monkeypatch)
     adapter = AgentAdapter()
-    result = await adapter.chat_with({**CONFIG, 'report_usage': True}, 's', 'u', stream=True)
-    assert result['content'] == 'ok'
-    assert adapter.last_response_meta['first_content_ms'] == 1234
+    result = await adapter.complete(prompt_messages('s', 'u'), cfg={**CONFIG, 'report_usage': True}, stream=True)
+    assert result.ok and result.content == 'ok'
+    assert result.meta['first_content_ms'] == 1234
     assert calls[-1]['ttft_ms'] == 1234
-    assert calls[-1]['ttft_ms'] != adapter.last_response_meta['response_headers_ms']
+    assert calls[-1]['ttft_ms'] != result.meta['response_headers_ms']
     assert calls[-1]['usage']['total_tokens'] == 12
 
 
@@ -148,7 +151,8 @@ async def test_failed_stream_keeps_reported_usage(monkeypatch):
     transport(monkeypatch, handler)
     calls = capture(monkeypatch)
     adapter = AgentAdapter()
-    assert await adapter.chat_with(CONFIG, 's', 'u', stream=True) is None
+    res = await adapter.complete(prompt_messages('s', 'u'), cfg=CONFIG, stream=True)
+    assert not res.ok and res.content is None
     assert calls[-1]['ok'] is False
     assert calls[-1]['error_kind'] == 'invalid_response:invalid_json'
     assert calls[-1]['usage']['total_tokens'] == 7
@@ -165,7 +169,7 @@ async def test_non_stream_metric_keeps_header_as_ttft(monkeypatch):
     transport(monkeypatch, handler)
     calls = capture(monkeypatch)
     adapter = AgentAdapter()
-    await adapter.chat_with(CONFIG, 's', 'u')
-    assert calls[-1]['ttft_ms'] == adapter.last_response_meta['response_headers_ms']
+    res = await adapter.complete(prompt_messages('s', 'u'), cfg=CONFIG)
+    assert calls[-1]['ttft_ms'] == res.meta['response_headers_ms']
 
 pytestmark = pytest.mark.usefixtures("mock_private_billing")

@@ -3,9 +3,12 @@ import importlib
 import importlib.util
 import json
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 from test_project_autopilot_engine import context, drive, fixture_pipeline, runtime
+
+from app.services.llm import LLMCallResult
 
 CONTRACT = 'source-registry-v1'
 
@@ -70,10 +73,11 @@ async def test_opt_in_keys_and_requests_preserve_old_module_checkpoints(monkeypa
     retained = {k: deepcopy(v) for k, v in legacy.items()
                 if not k.startswith(('cross:', 'section:', 'candidate-part:')) and k not in ('report', 'candidates')}
     frozen = deepcopy(retained)
-    previous = api.AgentAdapter.chat_with
+    previous = api.AgentAdapter.complete
     observed = []
 
-    async def inspect(self, cfg, system, user, **kwargs):
+    async def inspect(self, messages, *, cfg=None, **kwargs):
+        system, user = messages[0]['content'], messages[1]['content']
         request = json.loads(user)
         if request['task'] in ('verify_cross_module', 'explain_project_section', 'extract_memory_candidates'):
             assert request['input_contract_version'] == CONTRACT
@@ -81,9 +85,9 @@ async def test_opt_in_keys_and_requests_preserve_old_module_checkpoints(monkeypa
             original = codec().decode_claims(request)
             assert all(c['id'].startswith('analyze:') for c in original)
             observed.append((request, system))
-        return await previous(self, cfg, system, user, **kwargs)
+        return await previous(self, messages, cfg=cfg, **kwargs)
 
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', inspect)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', inspect)
     opt = {**ctx, 'claim_input_contract': CONTRACT}
     output, executed = await drive(api, opt, runtime(api), retained)
     assert all(output[k] == v for k, v in frozen.items())
@@ -107,27 +111,27 @@ async def test_candidate_outputs_validate_against_original_claims(monkeypatch, b
     api, _ = await fixture_pipeline(monkeypatch, 1)
     ctx = {**context(), 'claim_input_contract': CONTRACT}
     if bad_kind == 'promoted_document':
-        valid_chat = api.AgentAdapter.chat_with
-        async def document_fixture(self, cfg, system, user, **kwargs):
-            result = await valid_chat(self, cfg, system, user, **kwargs)
-            request, value = json.loads(user), json.loads(result['content'])
+        valid_chat = api.AgentAdapter.complete
+        async def document_fixture(self, messages, *, cfg=None, **kwargs):
+            result = await valid_chat(self, messages, cfg=cfg, **kwargs)
+            request, value = json.loads(messages[1]['content']), json.loads(result.content)
             if request['task'] == 'analyze_module':
                 for claim in value['claims']: claim['kind'] = 'DOC_CLAIM'
             if request['task'] == 'extract_memory_candidates':
                 for candidate in value['candidates']: candidate['fact_type'] = 'DOC_CLAIM'
-            return {**result, 'content': json.dumps(value)}
-        monkeypatch.setattr(api.AgentAdapter, 'chat_with', document_fixture)
+            return replace(result, content=json.dumps(value))
+        monkeypatch.setattr(api.AgentAdapter, 'complete', document_fixture)
     artifacts, _ = await drive(api, ctx, runtime(api))
     spec = next(s for s in api.plan_steps(ctx, artifacts) if s['stage'] == 'extract_candidates')
     original_claim = artifacts['report']['report']['claims'][0]
-    async def invalid(self, cfg, system, user, **kwargs):
-        request = json.loads(user)
+    async def invalid(self, messages, *, cfg=None, **kwargs):
+        request = json.loads(messages[1]['content'])
         assert request['input_contract_version'] == CONTRACT
         assert codec().decode_claims(request)[0] == original_claim
-        return {'content': json.dumps({'candidates': [{'fact_key': 'entry', 'kind': 'architecture',
+        return LLMCallResult(ok=True, content=json.dumps({'candidates': [{'fact_key': 'entry', 'kind': 'architecture',
             'content': 'Fixture', 'claim_ids': ['not-supplied' if bad_kind == 'foreign_claim' else original_claim['id']],
-            'fact_type': 'CODE_OBSERVED'}]})}
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', invalid)
+            'fact_type': 'CODE_OBSERVED'}]}))
+    monkeypatch.setattr(api.AgentAdapter, 'complete', invalid)
     with pytest.raises(api.StageError) as exc:
         await api.execute_stage('extract_candidates', {'context': ctx, 'payload': spec['payload'], 'artifacts': artifacts}, runtime(api))
     assert exc.value.category == 'INVALID_CITATION'
@@ -143,7 +147,7 @@ async def test_registry_requires_explicit_context_and_rejects_changed_frozen_inp
     async def forbidden(*args, **kwargs):
         calls.append(1)
         raise AssertionError('Invalid contract must fail before any provider call')
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', forbidden)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', forbidden)
     with pytest.raises(api.StageError) as exc:
         await api.execute_stage('extract_candidates', {'context': context(), 'payload': spec['payload'], 'artifacts': artifacts}, runtime(api))
     assert exc.value.category == 'CONFIG_CHANGED'
@@ -166,7 +170,7 @@ async def test_full_request_budget_includes_codec_instruction_and_schema(monkeyp
     async def forbidden(*args, **kwargs):
         calls.append(1)
         raise AssertionError('Full request exceeds the retained runtime budget')
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', forbidden)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', forbidden)
     with pytest.raises(api.StageError) as exc:
         await api.execute_stage('cross_module', {'context': ctx, 'payload': spec['payload'], 'artifacts': artifacts}, rt)
     assert exc.value.category == 'INPUT_TOO_LARGE'

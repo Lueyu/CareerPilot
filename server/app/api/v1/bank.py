@@ -44,7 +44,7 @@ from app.services.experienced_bank import is_owned_question, list_installed_pack
 from app.services.interview_import_text import extract_structured_questions as _extract_structured_questions
 from app.services.interview_import_text import read_json
 from app.services.interview_rewrite import rewrite_interview_questions
-from app.services.llm import AgentAdapter
+from app.services.llm import AgentAdapter, prompt_messages
 from app.services.model_outbound import OutboundPolicyError
 from app.services.private_model_billing import BillingScope, BudgetPolicyError
 from app.services.project_context import PROFILE_LABELS, project_profile
@@ -680,9 +680,13 @@ async def _extract_questions(text: str, *, billing_scope=None) -> list[dict]:
         )
         sys_prompt += "\n" + SOURCE_AUTHORITY_CONTRACT
         try:
-            out = await adapter.chat(with_output_language(sys_prompt), source_json({"document": text[:prompt_limit]}), json_mode=True, billing_scope=billing_scope)
-            if out and out.get("content"):
-                parsed = _parse_llm_questions(out["content"])
+            out = await adapter.complete(
+                prompt_messages(with_output_language(sys_prompt), source_json({"document": text[:prompt_limit]})),
+                json_mode=True,
+                billing_scope=billing_scope,
+            )
+            if out.ok and out.content:
+                parsed = _parse_llm_questions(out.content)
                 if parsed:
                     model_candidates = [{**item, "extraction_method": "model"} for item in parsed]
                     if len(text) <= prompt_limit:

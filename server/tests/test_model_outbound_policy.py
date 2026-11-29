@@ -15,7 +15,7 @@ import pytest
 
 from app.config import get_settings
 from app.services import model_outbound as outbound
-from app.services.llm import AgentAdapter
+from app.services.llm import AgentAdapter, prompt_messages
 
 
 @pytest.mark.asyncio
@@ -33,11 +33,13 @@ async def test_unsafe_stored_config_never_sends_credentials(monkeypatch, url):
         **{**kw, "transport": httpx.MockTransport(respond)}))
     adapter = AgentAdapter()
     with pytest.raises(Exception) as error:
-        await adapter.chat_with({"provider": "synthetic", "api_key": "synthetic-only",
-            "model": "fake", "base_url": url}, "s", "u")
+        await adapter.complete(
+            prompt_messages("s", "u"),
+            cfg={"provider": "synthetic", "api_key": "synthetic-only", "model": "fake", "base_url": url},
+        )
     assert error.value.__class__.__name__ == "OutboundPolicyError"
     assert not sent
-    assert adapter.last_error == {"kind": "outbound_policy", "code": "MODEL_OUTBOUND_POLICY"}
+    assert vars(adapter) == {}
 
 
 @pytest.fixture(autouse=True)
@@ -396,13 +398,14 @@ async def test_real_local_provider_requires_exact_allowance_and_retains_identity
     async with local_provider(monkeypatch) as (url, requests):
         adapter = AgentAdapter()
         cfg = {"provider": "synthetic", "api_key": "synthetic-only", "model": "fake", "base_url": url}
-        assert (await adapter.chat_with(cfg, "s", "u", stream=stream))["content"] == "OK"
+        res = await adapter.complete(prompt_messages("s", "u"), cfg=cfg, stream=stream)
+        assert res.ok and res.content == "OK"
         assert cfg["base_url"] == url and len(requests) == 1
         assert b"Authorization: Bearer synthetic-only" in requests[0][0]
         assert b"Host: local.example:" in requests[0][0]
         monkeypatch.setattr(get_settings(), "model_local_origins", [])
         with pytest.raises(outbound.OutboundPolicyError):
-            await adapter.chat_with(cfg, "s", "u", stream=stream)
+            await adapter.complete(prompt_messages("s", "u"), cfg=cfg, stream=stream)
         assert len(requests) == 1 and dialed == ["127.0.0.1"]
 
 
@@ -420,10 +423,14 @@ async def test_redirect_does_not_forward_key(monkeypatch, stream):
     monkeypatch.setattr(outbound.AnyIOBackend, "connect_tcp", observe)
     async with local_provider(monkeypatch, redirect=True) as (url, requests):
         adapter = AgentAdapter()
-        assert await adapter.chat_with({"provider": "synthetic", "api_key": "synthetic-only",
-            "model": "fake", "base_url": url}, "s", "u", stream=stream) is None
+        res = await adapter.complete(
+            prompt_messages("s", "u"),
+            cfg={"provider": "synthetic", "api_key": "synthetic-only", "model": "fake", "base_url": url},
+            stream=stream,
+        )
+        assert not res.ok and res.content is None
         assert len(dialed) == len(requests) == 1
-        assert dialed[0][1] != 1 and adapter.last_error == {"kind": "http", "status": 307}
+        assert dialed[0][1] != 1 and res.error == {"kind": "http", "status": 307}
 
 
 @pytest.mark.asyncio

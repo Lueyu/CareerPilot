@@ -36,7 +36,7 @@ def isolated(monkeypatch, secrets_key):
     for module in (llm, settings, project_autopilot_config, project_autopilot_config.study_routing):
         monkeypatch.setattr(module, "get_settings", lambda: env)
     monkeypatch.setattr(llm, "_CACHE", None)
-    monkeypatch.setattr(settings.adapter, "chat_with", AsyncMock(return_value={"content": "OK"}))
+    monkeypatch.setattr(settings.adapter, "complete", AsyncMock(return_value=llm.LLMCallResult(ok=True, content="OK")))
     return env, session, selected.scalar_one_or_none
 
 
@@ -55,7 +55,7 @@ async def test_endpoint_change_requires_key(isolated, change):
     assert save.value.status_code == 422
     session.add.assert_not_called()
     session.commit.assert_not_awaited()
-    settings.adapter.chat_with.assert_not_awaited()
+    settings.adapter.complete.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -67,12 +67,12 @@ async def test_same_endpoint_edits_and_explicit_key_switch(isolated):
     )
     assert payload["active"] and payload["model"] == "updated"
     await settings.test_llm(settings.LlmTest(model="preview"), ws=SimpleNamespace(id=1))
-    assert settings.adapter.chat_with.call_args.args[0]["api_key"] == env.llm_api_key
+    assert settings.adapter.complete.call_args.kwargs["cfg"]["api_key"] == env.llm_api_key
 
     endpoint = "https://new.invalid/v1"
     body = {"base_url": endpoint, "api_key": "synthetic-new"}
     await settings.test_llm(settings.LlmTest(**body), ws=SimpleNamespace(id=1))
-    sent = settings.adapter.chat_with.call_args.args[0]
+    sent = settings.adapter.complete.call_args.kwargs["cfg"]
     assert (sent["base_url"], sent["api_key"]) == (endpoint, body["api_key"])
     payload = await settings.update_llm(settings.LlmUpdate(**body), session)
     assert payload["api_key_set"] and "api_key" not in payload
@@ -103,7 +103,7 @@ async def test_existing_keyless_override_cannot_inherit_env_key(isolated, monkey
     assert payload["base_url"] == override.value["base_url"]
     probe = await settings.test_llm(settings.LlmTest(), ws=SimpleNamespace(id=1))
     assert not probe["ok"] and "API 密钥" in probe["error"]
-    settings.adapter.chat_with.assert_not_awaited()
+    settings.adapter.complete.assert_not_awaited()
 
     monkeypatch.setattr(project_autopilot_config, "repository_credentials", AsyncMock(return_value={}))
     for key in ("llm:1", "llm", None):

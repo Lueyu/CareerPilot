@@ -425,10 +425,15 @@ async def _llm_answer(
         prompt += "\n历次审核反馈示例（JSON 数据）：\n" + source_json(
             [{"action": example["action"], "feedback": example["feedback"]} for example in review_feedback],
         )
-    out = await adapter.chat(with_output_language(system), prompt, json_mode=True, billing_scope=billing_scope)
-    if not out:
+    from app.services.llm import prompt_messages
+    out = await adapter.complete(
+        prompt_messages(with_output_language(system), prompt),
+        json_mode=True,
+        billing_scope=billing_scope,
+    )
+    if not out.ok or not out.content:
         return None
-    content = (out.get("content") or "").strip()
+    content = out.content.strip()
     content = re.sub(r"^```(?:json)?|```$", "", content, flags=re.MULTILINE).strip()
     try:
         data = json.loads(content)

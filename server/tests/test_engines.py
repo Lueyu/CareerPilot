@@ -154,6 +154,7 @@ def test_followups_wrong_without_missed_is_blank():
 
 
 # ---------------------------------------------------------------- llm_judge
+from app.services.llm import LLMCallResult
 from app.services.llm_judge import judge_open_answer
 
 
@@ -164,10 +165,10 @@ class FakeAdapter:
         self.payload = payload
         self.calls = 0
 
-    async def chat(self, system, user, json_mode=False, timeout=60.0):
+    async def complete(self, messages, **kwargs):
         self.calls += 1
         import json as _j
-        return {"content": _j.dumps(self.payload, ensure_ascii=False)}
+        return LLMCallResult(ok=True, content=_j.dumps(self.payload, ensure_ascii=False))
 
 
 RUBRIC = {
@@ -203,15 +204,15 @@ async def test_judge_empty_text_short_circuits():
 @pytest.mark.asyncio
 async def test_judge_bad_json_and_no_reasoning_fail_closed():
     class Bad(FakeAdapter):
-        async def chat(self, *a, **k):
-            return {"content": "not-json{{"}
+        async def complete(self, *a, **k):
+            return LLMCallResult(ok=True, content="not-json{{")
 
     assert await judge_open_answer(Bad({}), title="t", skill_name="s", rubric=RUBRIC, text="x") is None
 
     class NoReason(FakeAdapter):
-        async def chat(self, *a, **k):
+        async def complete(self, *a, **k):
             import json as _j
-            return {"content": _j.dumps({"points": 5.0})}   # 缺 reasoning → 拒绝
+            return LLMCallResult(ok=True, content=_j.dumps({"points": 5.0}))   # 缺 reasoning → 拒绝
 
     assert await judge_open_answer(NoReason({}), title="t", skill_name="s", rubric=RUBRIC, text="x") is None
 
@@ -224,8 +225,9 @@ from app.services.teaching import HELP_MODES, _parse_json_reply, _rule_content
 def test_parse_json_reply_handles_chat_shape():
     import json as _j
     payload = {"analogy": "像备份", "example": "e", "principles": ["p"], "steps": ["s"], "verify": "v"}
-    assert _parse_json_reply({"content": _j.dumps(payload)}) == payload
-    assert _parse_json_reply({"content": "bad json"}) is None
+    assert _parse_json_reply(LLMCallResult(ok=True, content=_j.dumps(payload))) == payload
+    assert _parse_json_reply(LLMCallResult(ok=True, content="bad json")) is None
+    assert _parse_json_reply(LLMCallResult(ok=False, error={"kind": "invalid_response"})) is None
     assert _parse_json_reply(None) is None
 
 

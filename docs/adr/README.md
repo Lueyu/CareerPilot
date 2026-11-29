@@ -32,7 +32,7 @@
 | [0009: 模型出站白名单与字面 IP 直拨绑定](0009-vetted-ip-pinned-model-outbound.md) | `ACCEPTED` | H2 | 默认仅放行公网 HTTPS（本地 HTTP 须部署侧精确授权），建连重验 DNS 并绑定字面 IP 防御 DNS Rebinding。 |
 | [0010: 外部导入资料降权合同与有界子进程解析](0010-untrusted-source-and-isolated-document-parser.md) | `ACCEPTED` | H3 / H4 | 文档经短期有界子进程（Windows Job / Linux rlimit + 压缩比/页数/像素闸）解析，全文携被动资料合同只告警不静默删文。 |
 | [0011: 暂缓多模态直连与播客主观听感评测](0011-accepted-defer-multimodal-and-podcast-subjective-eval.md) | `ACCEPTED` | D8 / J4 | 战略延后 Vision/ASR 输入与播客听感评测，集中工程与算力预算攻克核心 Agent Runtime、RAG、Memory 与 Judge 校准。 |
-| [0012: 原生多轮消息网关契约与收敛状态验证工作流](0012-native-multiturn-gateway-and-focused-workflow-scope.md) | `PROPOSED` | B3 / B7 | 规划移除单条 `user` JSON 打包反模式改为原生多轮 `messages`，并下线 5 个无后端状态校验的空壳 UI 工作流。 |
+| [0012: 原生多轮消息网关契约与收敛状态验证工作流](0012-native-multiturn-gateway-and-focused-workflow-scope.md) | `ACCEPTED` | B3 / C7 / B7 | 移除单条 `user` JSON 打包反模式与 `self.last_*`，升级为无状态原生多轮 `messages`（`AgentAdapter.complete`），并仅保留有后端状态验证的 `mock` 工作流。 |
 
 ## 附：第 1 波专项实施细则归档
 

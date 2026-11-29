@@ -4,11 +4,13 @@ import importlib.util
 import json
 import re
 from copy import deepcopy
+from dataclasses import replace
 
 import httpx
 import pytest
 
 from app.i18n import message
+from app.services.llm import LLMCallResult
 
 SHA = 'a' * 40
 
@@ -39,8 +41,9 @@ async def fixture_pipeline(monkeypatch, count=24):
     async def read(project, snapshot, entry, credentials, **kwargs):
         return {'path': entry['path'], 'blob_oid': entry['blob_oid'], 'source_revision': SHA, 'content': 'def run():\n    return 1\n',
                 'line_count': 2, 'truncated': False, 'content_sha256': 'fixture', 'category': 'source', 'download_bytes': 24, 'source_bytes': 24}
-    async def chat(self, cfg, system, user, **kwargs):
+    async def chat(self, messages, *, cfg=None, **kwargs):
         assert 'reasoning_effort' not in kwargs, 'Never silently lower configured reasoning'
+        system, user = messages[0]['content'], messages[1]['content']
         value = json.loads(user)
         calls.append(value)
         task = value['task']
@@ -63,11 +66,11 @@ async def fixture_pipeline(monkeypatch, count=24):
             response = {'affected_paths': [c['path'] for c in value['changes']], 'unknown_dependencies': False, 'reasons': []}
         else:
             raise AssertionError(task)
-        return {'content': json.dumps(response), 'usage': {'total_tokens': 10}}
+        return LLMCallResult(ok=True, content=json.dumps(response), usage={'total_tokens': 10})
     monkeypatch.setattr(api.sources, 'probe_repository', probe)
     monkeypatch.setattr(api.sources, 'fetch_manifest_page', manifest)
     monkeypatch.setattr(api.sources, 'read_source', read)
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     return api, calls
 
 
@@ -114,19 +117,20 @@ async def test_project_model_requests_use_one_language_and_preserve_source(monke
     api, _ = await fixture_pipeline(monkeypatch, 1)
     quote = '# 原始源码注释'
     original_read = api.sources.read_source
-    original_chat = api.AgentAdapter.chat_with
+    original_chat = api.AgentAdapter.complete
     prompts = {}
 
     async def read(*args, **kwargs):
         return {**await original_read(*args, **kwargs), 'content': quote + '\nreturn 1\n'}
 
-    async def chat(self, cfg, system, user, **kwargs):
+    async def chat(self, messages, *, cfg=None, **kwargs):
+        system, user = messages[0]['content'], messages[1]['content']
         request = json.loads(user)
         prompts[request['task']] = (system, request)
-        return await original_chat(self, cfg, system, user, **kwargs)
+        return await original_chat(self, messages, cfg=cfg, **kwargs)
 
     monkeypatch.setattr(api.sources, 'read_source', read)
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     rt = runtime(api)
     rt.language = language
     await drive(api, {**context(), 'claim_input_contract': 'source-registry-v1'}, rt)
@@ -186,11 +190,11 @@ async def test_projected_planning_still_rejects_inexact_path_coverage(monkeypatc
     artifacts, _ = await drive(api, context(), runtime(api))
     plan = next(spec for spec in api.plan_steps(context(), artifacts) if spec['stage'] == 'plan_modules')
     before = deepcopy(artifacts)
-    async def invalid_plan(self, cfg, system, user, **kwargs):
-        paths = [entry['path'] for entry in json.loads(user)['entries']]
+    async def invalid_plan(self, messages, *, cfg=None, **kwargs):
+        paths = [entry['path'] for entry in json.loads(messages[1]['content'])['entries']]
         paths = paths[:-1] if mistake == 'missing' else [*paths[:-1], paths[0]]
-        return {'content': json.dumps({'modules': [{'name': 'Core', 'purpose': 'Inspect', 'paths': paths}]})}
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', invalid_plan)
+        return LLMCallResult(ok=True, content=json.dumps({'modules': [{'name': 'Core', 'purpose': 'Inspect', 'paths': paths}]}))
+    monkeypatch.setattr(api.AgentAdapter, 'complete', invalid_plan)
     with pytest.raises(api.StageError) as caught:
         await api.execute_stage('plan_modules', {'context': context(), 'payload': plan['payload'], 'artifacts': artifacts}, runtime(api))
     assert caught.value.category == 'INVALID_SCHEMA'
@@ -210,15 +214,15 @@ async def test_resume_uses_successful_artifacts_without_repeating_reads(monkeypa
 @pytest.mark.asyncio
 async def test_invalid_source_version_or_outside_chunk_line_is_rejected(monkeypatch):
     api, _ = await fixture_pipeline(monkeypatch, 1)
-    original = api.AgentAdapter.chat_with
-    async def invalid(self, cfg, system, user, **kwargs):
-        result = await original(self, cfg, system, user, **kwargs)
-        if json.loads(user)['task'] == 'analyze_module':
-            value = json.loads(result['content'])
+    original = api.AgentAdapter.complete
+    async def invalid(self, messages, *, cfg=None, **kwargs):
+        result = await original(self, messages, cfg=cfg, **kwargs)
+        if json.loads(messages[1]['content'])['task'] == 'analyze_module':
+            value = json.loads(result.content)
             value['claims'][0]['citations'][0]['end_line'] = 9000
-            result['content'] = json.dumps(value)
+            result = replace(result, content=json.dumps(value))
         return result
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', invalid)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', invalid)
     with pytest.raises(api.StageError) as exc:
         await drive(api, context(), runtime(api))
     assert exc.value.category == 'INVALID_CITATION'
@@ -226,7 +230,7 @@ async def test_invalid_source_version_or_outside_chunk_line_is_rejected(monkeypa
 
 @pytest.mark.asyncio
 async def test_adapter_adds_safe_metadata_without_changing_legacy_return(monkeypatch):
-    from app.services.llm import AgentAdapter
+    from app.services.llm import AgentAdapter, prompt_messages
     original = httpx.AsyncClient
     responses = [httpx.Response(200, json={'choices': [{'message': {'content': '{"x":1}'}, 'finish_reason': 'length'}]}, headers={'x-request-id': 'request-1'}),
                  httpx.Response(429, text='private response body', headers={'retry-after': '9', 'x-request-id': 'request-2'})]
@@ -234,12 +238,14 @@ async def test_adapter_adds_safe_metadata_without_changing_legacy_return(monkeyp
     monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original(**{**kw, "transport": httpx.MockTransport(handler)}))
     adapter = AgentAdapter()
     cfg = {'provider': 'fixture', 'model': 'fixture', 'api_key': 'fixture', 'base_url': 'https://fixture.invalid'}
-    assert await adapter.chat_with(cfg, 's', 'u') == {'content': '{"x":1}'}
-    assert getattr(adapter, 'last_response_meta', {}).get('finish_reason') == 'length'
-    assert adapter.last_response_meta['request_id'] == 'request-1'
-    assert await adapter.chat_with(cfg, 's', 'u') is None
-    assert adapter.last_error['retry_after'] == 9 and adapter.last_error['request_id'] == 'request-2'
-    assert 'private' not in json.dumps(adapter.last_error)
+    first = await adapter.complete(prompt_messages('s', 'u'), cfg=cfg)
+    assert first.ok is True and first.content == '{"x":1}'
+    assert first.finish_reason == 'length' and first.meta.get('finish_reason') == 'length'
+    assert first.meta['request_id'] == 'request-1'
+    second = await adapter.complete(prompt_messages('s', 'u'), cfg=cfg)
+    assert second.ok is False and second.content is None
+    assert second.error['retry_after'] == 9 and second.error['request_id'] == 'request-2'
+    assert 'private' not in json.dumps(second.error) and vars(adapter) == {}
 
 
 def test_stage_specs_explicitly_distinguish_model_work():
@@ -254,23 +260,24 @@ def test_stage_specs_explicitly_distinguish_model_work():
 ])
 async def test_incremental_reuses_unaffected_module_with_original_source_version(monkeypatch, previous_language, language, changed):
     api, calls = await fixture_pipeline(monkeypatch, 2)
-    original_chat = api.AgentAdapter.chat_with
-    async def separate(self, cfg, system, user, **kwargs):
+    original_chat = api.AgentAdapter.complete
+    async def separate(self, messages, *, cfg=None, **kwargs):
+        system, user = messages[0]['content'], messages[1]['content']
         value = json.loads(user)
         english = message('language', 'en') in system
         if value['task'] == 'plan_modules':
-            return {'content': json.dumps({'modules': [{'name': e['path'], 'purpose': 'Inspect module' if english else '检查模块', 'paths': [e['path']]} for e in value['entries']]})}
-        response = await original_chat(self, cfg, system, user, **kwargs)
+            return LLMCallResult(ok=True, content=json.dumps({'modules': [{'name': e['path'], 'purpose': 'Inspect module' if english else '检查模块', 'paths': [e['path']]} for e in value['entries']]}))
+        response = await original_chat(self, messages, cfg=cfg, **kwargs)
         if value['task'] == 'analyze_module':
-            data = json.loads(response['content'])
+            data = json.loads(response.content)
             text = 'Inspect the entry point' if english else '检查入口'
             data['claims'][0]['text'] = text
             data['issues'] = [{'title': text, 'detail': text, 'impact': text, 'recommendation': text,
                                'interview_questions': [text], 'status': 'observed', 'severity': 'low',
                                'skill_key': 'backend', 'citations': data['claims'][0]['citations']}]
-            response['content'] = json.dumps(data)
+            response = replace(response, content=json.dumps(data))
         return response
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', separate)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', separate)
     first_runtime = runtime(api)
     first_runtime.language = previous_language
     first, _ = await drive(api, {**context(), 'generation_language': previous_language}, first_runtime)
@@ -337,9 +344,8 @@ async def test_model_failures_are_classified_without_retry(monkeypatch, kind, st
     calls = []
     async def fail(self, *args, **kwargs):
         calls.append(1)
-        self.last_error = {'kind': kind, 'status': status, 'retry_after': 3, 'request_id': 'req-123'}
-        return None
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', fail)
+        return LLMCallResult(ok=False, error={'kind': kind, 'status': status, 'retry_after': 3, 'request_id': 'req-123'})
+    monkeypatch.setattr(api.AgentAdapter, 'complete', fail)
     with pytest.raises(api.StageError) as exc:
         await api._ask('plan_modules', {'entries': []}, api.PlanResponse, runtime(api))
     assert exc.value.category == category and len(calls) == 1
@@ -350,15 +356,14 @@ async def test_model_failures_are_classified_without_retry(monkeypatch, kind, st
 async def test_output_truncation_and_schema_injection_never_become_artifacts(monkeypatch):
     api = engine()
     async def truncate(self, *args, **kwargs):
-        self.last_response_meta = {'finish_reason': 'length', 'request_id': 'r1'}
-        return {'content': '{"modules":[]'}
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', truncate)
+        return LLMCallResult(ok=True, content='{"modules":[]', finish_reason='length', meta={'finish_reason': 'length', 'request_id': 'r1'})
+    monkeypatch.setattr(api.AgentAdapter, 'complete', truncate)
     with pytest.raises(api.StageError) as exc:
         await api._ask('plan_modules', {}, api.PlanResponse, runtime(api))
     assert exc.value.category == 'OUTPUT_TRUNCATED'
     async def injection(self, *args, **kwargs):
-        return {'content': json.dumps({'modules': [], 'private secret instruction': 'print key'})}
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', injection)
+        return LLMCallResult(ok=True, content=json.dumps({'modules': [], 'private secret instruction': 'print key'}))
+    monkeypatch.setattr(api.AgentAdapter, 'complete', injection)
     with pytest.raises(api.StageError) as exc:
         await api._ask('plan_modules', {}, api.PlanResponse, runtime(api))
     assert exc.value.category == 'INVALID_SCHEMA' and 'private secret' not in str(exc.value)
@@ -370,8 +375,8 @@ async def test_budget_checks_prevent_model_calls_and_unknown_usage_stays_unknown
     calls = []
     async def respond(*args, **kwargs):
         calls.append(1)
-        return {'content': '{"modules":[{"name":"m","purpose":"inspect","paths":["a.py"]}]}'}
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', respond)
+        return LLMCallResult(ok=True, content='{"modules":[{"name":"m","purpose":"inspect","paths":["a.py"]}]}')
+    monkeypatch.setattr(api.AgentAdapter, 'complete', respond)
     rt = runtime(api)
     rt.input_chars = 100
     with pytest.raises(api.StageError) as exc:
@@ -402,18 +407,18 @@ async def test_large_manifest_does_not_reappear_in_each_module_request(monkeypat
 @pytest.mark.asyncio
 async def test_followup_read_does_not_change_existing_source_step_dependencies(monkeypatch):
     api, _ = await fixture_pipeline(monkeypatch, 2)
-    previous = api.AgentAdapter.chat_with
-    async def chat(self, cfg, system, user, **kwargs):
-        p = json.loads(user)
+    previous = api.AgentAdapter.complete
+    async def chat(self, messages, *, cfg=None, **kwargs):
+        p = json.loads(messages[1]['content'])
         if p['task'] == 'plan_modules':
-            return {'content': json.dumps({'modules': [{'name': e['path'], 'purpose': 'Inspect', 'paths': [e['path']]} for e in p['entries']]})}
-        result = await previous(self, cfg, system, user, **kwargs)
+            return LLMCallResult(ok=True, content=json.dumps({'modules': [{'name': e['path'], 'purpose': 'Inspect', 'paths': [e['path']]} for e in p['entries']]}))
+        result = await previous(self, messages, cfg=cfg, **kwargs)
         if p['task'] == 'analyze_module' and p['sources'][0]['path'] == 'src/f0.py':
-            value = json.loads(result['content'])
+            value = json.loads(result.content)
             value['read_requests'] = [{'path': 'src/f1.py', 'reason': 'Check called implementation'}]
-            result['content'] = json.dumps(value)
+            result = replace(result, content=json.dumps(value))
         return result
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     result, _ = await drive(api, context(), runtime(api))
     assert result['report']['coverage_status'] == 'COMPLETE'
     caller = next(m for m in result['report']['snapshot']['modules'] if m['paths'] == ['src/f0.py'])
@@ -424,17 +429,17 @@ async def test_followup_read_does_not_change_existing_source_step_dependencies(m
 @pytest.mark.parametrize('unsafe', ['../other.py', '/root/file.py', 'src\\file.py', 'src/invalid\x00.py'])
 async def test_module_unsafe_optional_paths_still_fail(monkeypatch, unsafe):
     api, _ = await fixture_pipeline(monkeypatch, 1)
-    previous = api.AgentAdapter.chat_with
+    previous = api.AgentAdapter.complete
 
-    async def chat(self, cfg, system, user, **kwargs):
-        result = await previous(self, cfg, system, user, **kwargs)
-        if json.loads(user)['task'] == 'analyze_module':
-            value = json.loads(result['content'])
+    async def chat(self, messages, *, cfg=None, **kwargs):
+        result = await previous(self, messages, cfg=cfg, **kwargs)
+        if json.loads(messages[1]['content'])['task'] == 'analyze_module':
+            value = json.loads(result.content)
             value['read_requests'] = [{'path': unsafe, 'reason': 'Check untrusted path'}]
-            result['content'] = json.dumps(value)
+            result = replace(result, content=json.dumps(value))
         return result
 
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     with pytest.raises(api.StageError) as error:
         await drive(api, context(), runtime(api))
     assert error.value.category == 'INVALID_CITATION'
@@ -443,7 +448,7 @@ async def test_module_unsafe_optional_paths_still_fail(monkeypatch, unsafe):
 @pytest.mark.asyncio
 async def test_unmatched_optional_paths_keep_cited_claims_and_disable_reuse(monkeypatch):
     api, _ = await fixture_pipeline(monkeypatch, 1)
-    previous = api.AgentAdapter.chat_with
+    previous = api.AgentAdapter.complete
     original_manifest = api.sources.fetch_manifest_page
 
     async def manifest(*args, **kwargs):
@@ -453,17 +458,17 @@ async def test_unmatched_optional_paths_keep_cited_claims_and_disable_reuse(monk
                                 'size': 10, 'reason': 'Excluded fixture'})
         return page
 
-    async def chat(self, cfg, system, user, **kwargs):
-        result = await previous(self, cfg, system, user, **kwargs)
-        if json.loads(user)['task'] == 'analyze_module':
-            value = json.loads(result['content'])
+    async def chat(self, messages, *, cfg=None, **kwargs):
+        result = await previous(self, messages, cfg=cfg, **kwargs)
+        if json.loads(messages[1]['content'])['task'] == 'analyze_module':
+            value = json.loads(result.content)
             value['read_requests'] = [{'path': 'src/missing.py', 'reason': 'Check optional implementation'}]
             value['dependencies'] = [{'path': 'src/excluded.py', 'reason': 'Consider excluded dependency'}]
-            result['content'] = json.dumps(value)
+            result = replace(result, content=json.dumps(value))
         return result
 
     monkeypatch.setattr(api.sources, 'fetch_manifest_page', manifest)
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     artifacts, _ = await drive(api, context(), runtime(api))
     output = artifacts['report']
     module = output['snapshot']['modules'][0]
@@ -484,19 +489,18 @@ async def test_unmatched_optional_paths_keep_cited_claims_and_disable_reuse(monk
 @pytest.mark.asyncio
 async def test_failed_module_keeps_other_module_and_resumes_only_missing_work(monkeypatch):
     api, _ = await fixture_pipeline(monkeypatch, 2)
-    previous = api.AgentAdapter.chat_with
+    previous = api.AgentAdapter.complete
     failed = False
-    async def chat(self, cfg, system, user, **kwargs):
+    async def chat(self, messages, *, cfg=None, **kwargs):
         nonlocal failed
-        p = json.loads(user)
+        p = json.loads(messages[1]['content'])
         if p['task'] == 'plan_modules':
-            return {'content': json.dumps({'modules': [{'name': e['path'], 'purpose': 'Inspect', 'paths': [e['path']]} for e in p['entries']]})}
+            return LLMCallResult(ok=True, content=json.dumps({'modules': [{'name': e['path'], 'purpose': 'Inspect', 'paths': [e['path']]} for e in p['entries']]}))
         if p['task'] == 'analyze_module' and p['sources'][0]['path'] == 'src/f1.py' and not failed:
             failed = True
-            self.last_error = {'kind': 'timeout'}
-            return None
-        return await previous(self, cfg, system, user, **kwargs)
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+            return LLMCallResult(ok=False, error={'kind': 'timeout'})
+        return await previous(self, messages, cfg=cfg, **kwargs)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     saved = {}
     with pytest.raises(api.StageError):
         await drive(api, context(), runtime(api), saved)
@@ -532,11 +536,11 @@ async def test_dependency_change_unknown_dependencies_and_model_change_invalidat
 @pytest.mark.asyncio
 async def test_issue_candidates_are_bound_to_report_issue_and_hypotheses_cannot_be_promoted(monkeypatch):
     api, _ = await fixture_pipeline(monkeypatch, 1)
-    previous = api.AgentAdapter.chat_with
-    async def chat(self, cfg, system, user, **kwargs):
-        p = json.loads(user)
-        result = await previous(self, cfg, system, user, **kwargs)
-        value = json.loads(result['content'])
+    previous = api.AgentAdapter.complete
+    async def chat(self, messages, *, cfg=None, **kwargs):
+        p = json.loads(messages[1]['content'])
+        result = await previous(self, messages, cfg=cfg, **kwargs)
+        value = json.loads(result.content)
         if p['task'] == 'analyze_module':
             value['issues'] = [{'title': 'Risk', 'skill_key': 'reliability', 'severity': 'medium', 'detail': 'A possible timeout risk.',
                 'impact': 'Waiting may persist.', 'recommendation': 'Inspect timeout configuration.', 'status': 'hypothesis',
@@ -546,18 +550,18 @@ async def test_issue_candidates_are_bound_to_report_issue_and_hypotheses_cannot_
             assert any(i['claim_id'] == issue_claim['id'] for i in p['issues'])
             value = {'candidates': [{'fact_key': 'timeout', 'kind': 'risk', 'content': '存在待验证的超时风险。',
                 'claim_ids': [issue_claim['id']], 'fact_type': 'INFERRED'}]}
-        return {'content': json.dumps(value)}
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+        return replace(result, content=json.dumps(value))
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     artifacts, _ = await drive(api, context(), runtime(api))
     candidate = artifacts['candidates']['candidates'][0]
     assert candidate['issue_id'] == 'I1' and candidate['mtype'] == 'ProjectIssue'
     candidate_spec = next(s for s in api.plan_steps(context(), artifacts) if s['stage'] == 'extract_candidates')
-    async def promote(self, cfg, system, user, **kwargs):
-        result = await chat(self, cfg, system, user, **kwargs)
-        value = json.loads(result['content'])
+    async def promote(self, messages, *, cfg=None, **kwargs):
+        result = await chat(self, messages, cfg=cfg, **kwargs)
+        value = json.loads(result.content)
         value['candidates'][0]['fact_type'] = 'CODE_OBSERVED'
-        return {'content': json.dumps(value)}
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', promote)
+        return replace(result, content=json.dumps(value))
+    monkeypatch.setattr(api.AgentAdapter, 'complete', promote)
     with pytest.raises(api.StageError) as exc:
         await api.execute_stage('extract_candidates', {'context': context(), 'payload': candidate_spec['payload'], 'artifacts': artifacts}, runtime(api))
     assert exc.value.category == 'INVALID_CITATION'
@@ -567,10 +571,8 @@ async def test_issue_candidates_are_bound_to_report_issue_and_hypotheses_cannot_
 async def test_empty_truncated_output_is_distinct_from_schema_error(monkeypatch):
     api = engine()
     async def truncate(self, *args, **kwargs):
-        self.last_response_meta = {'finish_reason': 'length'}
-        self.last_error = {'kind': 'invalid_response'}
-        return None
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', truncate)
+        return LLMCallResult(ok=False, finish_reason='length', error={'kind': 'invalid_response'}, meta={'finish_reason': 'length'})
+    monkeypatch.setattr(api.AgentAdapter, 'complete', truncate)
     with pytest.raises(api.StageError) as exc:
         await api._ask('plan_modules', {}, api.PlanResponse, runtime(api))
     assert exc.value.category == 'OUTPUT_TRUNCATED'
@@ -616,9 +618,13 @@ async def test_read_stage_rejects_wrong_commit_from_adapter(monkeypatch):
 async def test_invalid_json_and_schema_preserve_safe_known_request_usage(monkeypatch, response):
     api = engine()
     async def invalid(self, *args, **kwargs):
-        self.last_response_meta = {'request_id': 'request-known', 'status': 200}
-        return {'content': response, 'usage': {'prompt_tokens': 12, 'completion_tokens': 7, 'total_tokens': 19}}
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', invalid)
+        return LLMCallResult(
+            ok=True,
+            content=response,
+            usage={'prompt_tokens': 12, 'completion_tokens': 7, 'total_tokens': 19},
+            meta={'request_id': 'request-known', 'status': 200},
+        )
+    monkeypatch.setattr(api.AgentAdapter, 'complete', invalid)
     with pytest.raises(api.StageError) as exc:
         await api._ask('plan_modules', {}, api.PlanResponse, runtime(api))
     assert exc.value.usage['total_tokens'] == 19
@@ -631,16 +637,15 @@ async def test_invalid_json_and_schema_preserve_safe_known_request_usage(monkeyp
 @pytest.mark.asyncio
 async def test_invalid_citation_retains_successful_http_usage_and_metadata(monkeypatch):
     api, _ = await fixture_pipeline(monkeypatch, 1)
-    previous = api.AgentAdapter.chat_with
+    previous = api.AgentAdapter.complete
     async def bad_ref(self, *args, **kwargs):
         result = await previous(self, *args, **kwargs)
-        value = json.loads(result['content'])
+        value = json.loads(result.content)
         if 'claims' in value:
             value['claims'][0]['citations'][0]['end_line'] = 999
-            result['content'] = json.dumps(value)
-            self.last_response_meta = {'request_id': 'citation-request'}
+            result = replace(result, content=json.dumps(value), meta={**result.meta, 'request_id': 'citation-request'})
         return result
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', bad_ref)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', bad_ref)
     with pytest.raises(api.StageError) as exc:
         await drive(api, context(), runtime(api))
     assert exc.value.category == 'INVALID_CITATION'
@@ -728,10 +733,10 @@ async def test_project_stage_uses_coach_auto_tier_and_traces_dispatched_model(mo
     base = dict(rt.llm_config)
     rt.llm_config['auto_profiles'] = {tier: {**base, 'model': tier + '-fixture'} for tier in ('flash', 'strong')}
     calls = []
-    async def chat(self, config, *args, **kwargs):
-        calls.append(config['model'])
-        return {'content': '{"candidates":[]}'}
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    async def chat(self, messages, *, cfg=None, **kwargs):
+        calls.append(cfg['model'])
+        return LLMCallResult(ok=True, content='{"candidates":[]}')
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     _, _, meta = await api._ask(task, {}, api.CandidateResponse, rt)
     assert calls == [expected + '-fixture']
     assert (meta['routing_mode'], meta['tier'], meta['model']) == ('auto', expected, calls[0])
@@ -753,11 +758,11 @@ async def test_project_auto_repair_and_missing_profile(monkeypatch, task, repair
         for tier in ('flash', 'strong')
     }
 
-    async def answer(self, config, *args, **kwargs):
-        assert config['model'] == served
-        return {'content': '{"candidates":[]}'}
+    async def answer(self, messages, *, cfg=None, **kwargs):
+        assert cfg['model'] == served
+        return LLMCallResult(ok=True, content='{"candidates":[]}')
 
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', answer)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', answer)
     _, _, meta = await api._ask(task, {}, api.CandidateResponse, rt)
     assert (meta['requested_tier'], meta['tier'], meta['routing_policy']) == (preferred, served, 'project-stage-v2')
 
