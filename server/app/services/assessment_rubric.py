@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
+import unicodedata
 from copy import deepcopy
 from decimal import Decimal
 from typing import Literal
@@ -200,11 +202,77 @@ def compile_rubric(rubric, *, question_id, title, skill_ids=None, role_level=Non
     return validate_rubric(value)
 
 
+_ELLIPSIS_SPLIT = re.compile(r'(?:\.{3,}|…+)')
+_CJK_PARTICLES = frozenset('的了是在有和与或及也很都就把被让给对从向到于吗呢吧啊哦嘛这那我你他她它们')
+_TRIVIAL_FILLER = frozenset({
+    '不知道', '不清楚', '不了解', '忘记了', '不太懂', '我觉得', '我认为', '应该是', '可能是',
+    '因为所以', '如果是', '的话就', 'the', 'and', 'for', 'are', 'was', 'were', 'not', 'but',
+    'you', 'all', 'can', 'has', 'had', 'that', 'this', 'with', 'from', 'have', 'theand',
+    'thefor', 'thisis', 'thatis', 'idontknow',
+})
+
+
+def _substantive_stream(value: str) -> tuple[str, list[int]]:
+    chars: list[str] = []
+    offsets: list[int] = []
+    for index, raw_ch in enumerate(value):
+        norm = unicodedata.normalize('NFKC', raw_ch).lower()
+        for ch in norm:
+            if ch.isalnum() or ch == '_':
+                chars.append(ch)
+                offsets.append(index)
+    return ''.join(chars), offsets
+
+
+def match_answer_quote(quote: str, text: str) -> dict:
+    """Match a quote against raw answer text with layout/punctuation normalization and span recovery."""
+    stripped = (quote or '').strip()
+    if not stripped:
+        raise AssessmentJudgeError('INVALID_QUOTE', '评分引用不属于本次原始答案，未生成有效成绩')
+    segments = [seg.strip() for seg in _ELLIPSIS_SPLIT.split(stripped) if seg.strip()]
+    if not segments:
+        raise AssessmentJudgeError('INVALID_QUOTE', '评分引用不属于本次原始答案，未生成有效成绩')
+    text_compact, text_offsets = _substantive_stream(text or '')
+    if not text_compact:
+        raise AssessmentJudgeError('INVALID_QUOTE', '评分引用不属于本次原始答案，未生成有效成绩')
+
+    cursor = 0
+    first_start: int | None = None
+    last_end: int = 0
+    matched_parts: list[str] = []
+    for seg in segments:
+        seg_compact, _ = _substantive_stream(seg)
+        if not seg_compact:
+            raise AssessmentJudgeError('INVALID_QUOTE', '评分引用不属于本次原始答案，未生成有效成绩')
+        pos = text_compact.find(seg_compact, cursor)
+        if pos == -1:
+            raise AssessmentJudgeError('INVALID_QUOTE', '评分引用不属于本次原始答案，未生成有效成绩')
+        if first_start is None:
+            first_start = text_offsets[pos]
+        last_end = text_offsets[pos + len(seg_compact) - 1] + 1
+        cursor = pos + len(seg_compact)
+        matched_parts.append(seg_compact)
+
+    combined = ''.join(matched_parts)
+    if (
+        len(combined) < 3
+        or combined in _TRIVIAL_FILLER
+        or all(ch in _CJK_PARTICLES for ch in combined)
+    ):
+        raise AssessmentJudgeError('INVALID_QUOTE', '评分引用过短或仅含无实质意义的虚词，未生成有效成绩')
+    assert first_start is not None
+    return {
+        'quote': quote,
+        'start': first_start,
+        'end': last_end,
+        'matched_mode': 'exact' if quote in text else ('ellipsis' if len(segments) > 1 else 'normalized'),
+    }
+
+
 def _quotes(values, text, *, required=False):
     if required and not values:
         raise AssessmentJudgeError('INVALID_QUOTE', '得分或关键错误缺少原答直接引用')
-    if any(not quote.strip() or quote not in text for quote in values):
-        raise AssessmentJudgeError('INVALID_QUOTE', '评分引用不属于本次原始答案，未生成有效成绩')
+    return [match_answer_quote(quote, text) for quote in values]
 
 
 def validate_judgement(raw, *, rubric, text, question_id, answer_revision_id):
@@ -220,7 +288,7 @@ def validate_judgement(raw, *, rubric, text, question_id, answer_revision_id):
     if len(ids) != len(set(ids)) or set(ids) != set(criteria):
         raise AssessmentJudgeError('INVALID_SCHEMA', '评分项遗漏、重复或超出冻结标准')
     for row in rows:
-        _quotes(row['answer_quotes'], text, required=row['score'] > 0)
+        row['quote_spans'] = _quotes(row['answer_quotes'], text, required=row['score'] > 0)
         expected_anchor = f"{row['criterion_id']}:{row['score']}"
         if row['satisfied_anchors'] != [expected_anchor]:
             raise AssessmentJudgeError('INVALID_SCHEMA', '评分档位与引用的冻结锚点不一致')

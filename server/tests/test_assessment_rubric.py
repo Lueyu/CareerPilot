@@ -210,3 +210,52 @@ async def test_strict_failure_keeps_safe_attempt_metadata_and_no_valid_score(kin
     assert caught.value.request_meta['request_started']
     assert caught.value.request_meta['elapsed_ms'] >= 0
     if kind != 'timeout': assert caught.value.usage['completion_tokens'] == 9
+
+
+@pytest.mark.parametrize('quote,expected_mode', [
+    ('先用 pg_advisory_xact_lock (事务锁) 串行检查容量, 再写入消息!', 'normalized'),
+    ('先用  pg_advisory_xact_lock（事务锁）\n串行检查容量，再写入消息！', 'exact'),
+    ('先用 pg_advisory_xact_lock...再写入消息', 'ellipsis'),
+    ('pg_advisory_xact_lock…串行检查容量', 'ellipsis'),
+    ('2PC', 'normalized'),
+    ('幂等键', 'exact'),
+])
+def test_d9_normalized_and_ellipsis_quotes_match_and_recover_spans(quote, expected_mode):
+    answer = '先用  pg_advisory_xact_lock（事务锁）\n串行检查容量，再写入消息！补充方案可用 2pc 或 幂等键 兜底。'
+    rubric = compiled()
+    raw = response(rubric, text=answer)
+    raw['criterion_scores'][0]['answer_quotes'] = [quote]
+    result = api().validate_judgement(raw, rubric=rubric, text=answer, question_id=7, answer_revision_id='a1')
+    spans = result['criterion_scores'][0]['quote_spans']
+    assert len(spans) == 1
+    span = spans[0]
+    assert span['matched_mode'] == expected_mode
+    assert 0 <= span['start'] < span['end'] <= len(answer)
+
+
+@pytest.mark.parametrize('bad_quote', [
+    '',
+    '   ',
+    '...',
+    '…',
+    '，。！？',
+    '的',
+    '是',
+    '可以',
+    '我是在的',
+    '不知道',
+    '我觉得',
+    'the',
+    'is',
+    '再写入消息...先用 pg_advisory_xact_lock',  # reversed order must fail
+    '先用 Redis 分布式锁串行检查容量',          # altered technical term must fail
+])
+def test_d9_blocks_single_char_stopword_and_altered_quote_bypasses(bad_quote):
+    answer = '先用的 pg_advisory_xact_lock（事务锁）是可以串行检查容量，我觉得不知道会不会再写入消息！ the result is safe.'
+    rubric = compiled()
+    raw = response(rubric, text=answer)
+    raw['criterion_scores'][0]['answer_quotes'] = [bad_quote]
+    with pytest.raises(api().AssessmentJudgeError) as caught:
+        api().validate_judgement(raw, rubric=rubric, text=answer, question_id=7, answer_revision_id='a1')
+    assert caught.value.category == 'INVALID_QUOTE'
+
