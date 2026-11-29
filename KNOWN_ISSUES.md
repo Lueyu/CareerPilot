@@ -109,7 +109,7 @@
 - **目标方案**：已完成并合入 `dev`（供第 3 波 `B1` Bounded ReAct Loop 直接调用）。
 
 ### B8. 结构化输出停留在 `json_object` + 扫括号，缺受限解码（Structured Outputs）与多轮工具观察压缩 `P1` `DONE`
-- **现状（已闭环）**：PR #82 已合入 `dev`。① 新增 `structured_output.py` 与 `AgentAdapter.complete_structured()`：将 Pydantic 模型递归编译为 OpenAI Strict `json_schema`（`additionalProperties: false`、全字段 `required`、保持非空默认值类型不误包 `null`、剥离 `$ref` 同级关键字并拒绝无类型 `Any`），遇显式 `response_format` 400 拒止自动按 0 消耗释放预留、写入 `(provider, base_url, model)` 负向能力缓存并降级 `json_object`，支持有界字段路径级 `repair_shots` 并聚合跨尝试真实 `LLMUsage`；`study_notes.py`、`interview_rewrite.py`、`memory.py` 已迁入统一护栏；② 新增 `context_masking.py`（`bound_tool_output` 头尾限流 + `ObservationMasker` 保留 `tool_call_id`、`status=ok|error` 且固定 `round=k` 不破坏 Prefix KV-Cache 的历史工具观察折叠）。图文实战教程见 `docs/known-issues/reports/wave01/B8.html`。
+- **现状（已闭环）**：PR #82（`80b6759`）已合入 `dev`。① 新增 `structured_output.py` 与 `AgentAdapter.complete_structured()`：将 Pydantic 模型递归编译为 OpenAI Strict `json_schema`（`additionalProperties: false`、全字段 `required`、保持非空默认值类型不误包 `null`、剥离 `$ref` 同级关键字并拒绝无类型 `Any`），遇显式 `response_format` 400 拒止自动按 0 消耗释放预留、写入 `(provider, base_url, model)` 负向能力缓存并降级 `json_object`，支持有界字段路径级 `repair_shots` 并聚合跨尝试真实 `usage`；`study_notes.py`、`interview_rewrite.py`、`server/app/api/v1/memory.py` 已迁入统一护栏；② 新增 `context_masking.py`（`bound_tool_output` 头尾限流 + `ObservationMasker` 保留 `tool_call_id`、`status=ok|error` 且固定 `round=k` 不破坏 Prefix KV-Cache 的历史工具观察折叠）。图文实战教程见 `docs/known-issues/reports/wave01/B8.html`。
 - **代码**：`server/app/services/structured_output.py`；`server/app/services/context_masking.py`；`server/app/services/llm.py`；`server/tests/test_b8_structured_and_masking.py`。
 - **为什么是问题**：受限解码护栏与多步工具观察压缩组件已就绪。
 - **目标方案**：已完成并合入 `dev`。
@@ -156,7 +156,7 @@
 
 ### C7. 多轮对话与动态检索被 `json.dumps` 塞进单条 `user` 消息，破坏角色边界、工具协议与前缀缓存 `P0` `DONE`
 - **现状（已闭环）**：PR #79（`e4dbe51`）已合入 `dev`。全仓 61 个模块完成净切（Clean-Cut）升级：`AgentAdapter.complete(messages, tools=...) -> LLMCallResult` 彻底取代 `(system, user)` 双字符串 `chat_with` / `chat` 与可变实例属性 `self.last_*`；`study_chat.fit_messages` 还原原生 `system / user / assistant / tool` 角色序列、预留输出天花板 `reserve`、把动态 `materials` 经 `source_json` 标签防逃逸挂载于末轮并保持静态前缀稳定，`ADR-0012` 已置为 `ACCEPTED`（全量 2,000+ 隔离测试通过）。图文实战教程见 `docs/known-issues/reports/wave01/C7.html`。
-- **代码**：`server/app/services/llm.py`；`server/app/services/study_chat.py`；`docs/adr/0012-stateless-messages-gateway.md`。
+- **代码**：`server/app/services/llm.py`；`server/app/services/study_chat.py`；`docs/adr/0012-native-multiturn-gateway-and-focused-workflow-scope.md`。
 - **为什么是问题**：已终结单条 `user` JSON 硬塞历史与实例可变状态并发竞态两大反模式。
 - **目标方案**：已完成并合入 `dev`。
 
@@ -541,7 +541,7 @@
 | **C7** | #79 | `e4dbe51` | 无状态原生多轮 `messages` 协议、冻结 `LLMCallResult` 与前缀缓存友好裁剪（`reports/wave01/C7.html`） |
 | **B7** | #80 | `641d056` | 流式 `tool_calls` 增量拼装、多厂商方言层、防重绑定长连接池与异步合并刷盘（`reports/wave01/B7.html`） |
 | **C1** | #81 | `333d9f7` | 零外网本地缓存 `TokenCounter`、中继模型安全裕度 `billing_ceiling` 与 `ADR-0004` 替代（`reports/wave01/C1.html`） |
-| **B8** | #82 | `dev` | Strict `json_schema` 受限解码编译器、400 零消耗降级负缓存、字段路径级修复与 `ObservationMasker`（`reports/wave01/B8.html`） |
+| **B8** | #82 | `80b6759` | Strict `json_schema` 受限解码编译器、400 零消耗降级负缓存、字段路径级修复与 `ObservationMasker`（`reports/wave01/B8.html`） |
 
 ## 附录：开工计划（聚焦版 5 波核心冲刺 + 冻结池，全量 73 项中已合入第 1 波底座 16 项 + 本表覆盖 57 项）
 

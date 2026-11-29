@@ -6,17 +6,17 @@ SPECS_F3_G1 = [
         "id": "F3",
         "wave": "第 0 波 · 收口与排雷",
         "priority": "P0",
-        "title": "F3：全量 CI 门禁零豁免闭环（2,002 项后端测试 + 前端全构建）",
-        "subtitle": "把「只在本地跑顺风测试」变成 GitHub Actions 每次 PR 自动拉起真实 PostgreSQL 16 + Apache AGE 图扩展的 100% 零豁免硬门禁。",
+        "title": "F3：全量 CI 门禁零豁免闭环（2,002+ 项后端隔离测试 + 前端全构建）",
+        "subtitle": "把「只在本地跑顺风测试」变成 GitHub Actions 每次 PR 自动拉起真实 PostgreSQL 16 + age v1.3.2 加密备份工具链的 100% 零豁免硬门禁。",
         "domain": "工程可靠性 / CI-CD 质量门禁 / 跨平台容器化测试",
         "pr_info": "PR #50 → dev (4cbb877)",
-        "test_summary": "GitHub Actions 4 任务全绿（2,002 passed, 0 failed）",
-        "interview_weight": "★★★★☆（工程底线必问：你如何保证 Agent 迭代不破窗？）",
-        "analogy": "就像化工厂不能只给办公室装烟雾报警器、却把反应釜车间的传感器全拔掉——CI 如果挑着几个轻量测试跑，最危险的数据库并发锁、子进程沙箱和账本崩溃恢复永远在裸奔。",
+        "test_summary": "GitHub Actions 4 任务全绿（2,002+ passed, 0 failed；契约自检 11/11 PASS）",
+        "interview_weight": "★★★★☆（工程底线必问：你如何保证 Agent 高速迭代不破窗？）",
+        "analogy": "就像化工厂不能只给办公室装烟雾报警器、却把反应釜车间的传感器全拔掉——CI 如果用 `--ignore` 跳过慢测试或挂 `continue-on-error` 放水，最危险的数据库并发锁、子进程沙箱和加密备份恢复演练永远在裸奔。",
         "eli5_story": [
-            "在这次改造前，仓库里虽然攒了近两千条高价值的隔离集成测试（覆盖私有模型先冻结后结算、DNS 防重绑定、备份加密恢复演练、多轮中断续跑），但 CI 配置却存在豁免缺口和跨平台隐患。",
-            "一旦我们在本地 Windows 上改完代码直接合入，Linux 容器环境下的虚拟内存限制（RLIMIT_AS）、PostgreSQL 16 客户端版本校验、Apache AGE 图数据库扩展、甚至 Python 小版本升级带来的 HTMLParser 解析差异，都会在生产部署时突然暴雷。",
-            "F3 的目标非常纯粹：在 `.github/workflows/ci.yml` 中建立「零 `-k` 过滤、零目录跳过、零 `continue-on-error` 放水」的四路全量门禁，并把把关规则本身写成静态契约测试 `test_ci_gate.py`，防止任何人未来偷偷给 CI 松绑。",
+            "在这次改造前，仓库里虽然攒了近两千条高价值的隔离集成测试（覆盖私有模型先冻结后结算、DNS 防重绑定、F6 `age` 加密备份恢复演练、多轮中断续跑），但 CI 配置却存在豁免缺口和跨平台环境漂移隐患。",
+            "一旦我们在本地 Windows 上改完代码直接合入，Linux 容器环境下的虚拟内存限制（`RLIMIT_AS`）、PostgreSQL 16 客户端主版本校验、`age v1.3.2` 备份加密二进制缺失、甚至 Python 3.12 小版本升级带来的 `HTMLParser` 解析差异，都会在部署时突然暴雷。",
+            "F3 的目标非常纯粹：在 `.github/workflows/ci.yml` 中建立「零 `--ignore` 豁免、零 `continue-on-error` 放水」的四路全量门禁，并把把关规则本身写成静态契约测试 `.github/workflows/tests/test_ci_gate.py`，防止任何人未来偷偷给 CI 松绑。",
         ],
         "svg_diagram": """
 <svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="F3 全量零豁免 CI 门禁架构图">
@@ -32,20 +32,20 @@ SPECS_F3_G1 = [
   <line x1="173" y1="147" x2="215" y2="242" stroke="#1d4ed8" stroke-width="2.2"/>
 
   <rect x="215" y="34" width="420" height="50" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
-  <text x="232" y="56" fill="#1e3a8a" font-size="13.5" font-weight="bold">Job 1 · gate-contract（门禁防篡改自检）</text>
-  <text x="232" y="74" fill="#475569" font-size="12">test_ci_gate.py 扫描 ci.yml：禁止 -k 豁免、禁止 --ignore、禁止 continue-on-error</text>
+  <text x="232" y="56" fill="#1e3a8a" font-size="13.5" font-weight="bold">Job 1 · gate-contract（11 项门禁防篡改自检）</text>
+  <text x="232" y="74" fill="#475569" font-size="12">test_ci_gate.py 扫描 ci.yml：禁 --ignore、禁 continue-on-error、锁 PG16 与 age</text>
 
   <rect x="215" y="96" width="420" height="52" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="232" y="118" fill="#065f46" font-size="13.5" font-weight="bold">Job 2 · backend（Ubuntu 24.04 + PG16 + Apache AGE）</text>
+  <text x="232" y="118" fill="#065f46" font-size="13.5" font-weight="bold">Job 2 · backend（Ubuntu 24.04 + PG16 + age v1.3.2）</text>
   <text x="232" y="137" fill="#047857" font-size="12">run_isolated_tests.py 创建独立 *_test 库 → 实跑 2,002+ 全量用例</text>
 
   <rect x="215" y="160" width="420" height="50" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
   <text x="232" y="182" fill="#1e3a8a" font-size="13.5" font-weight="bold">Job 3 · frontend（React 19 + TypeScript + Vite）</text>
-  <text x="232" y="200" fill="#475569" font-size="12">npm test (298 用例) + tsc --noEmit 严格类型检查 + vite build 产物校验</text>
+  <text x="232" y="200" fill="#475569" font-size="12">npm test (298 用例) + npm run typecheck + npm run build</text>
 
   <rect x="215" y="222" width="420" height="48" rx="10" fill="#fffbeb" stroke="#fcd34d"/>
   <text x="232" y="243" fill="#92400e" font-size="13.5" font-weight="bold">Job 4 · lint-baseline + Nightly Crash Probe</text>
-  <text x="232" y="261" fill="#78350f" font-size="12">ruff / eslint / knip 静态扫描 + 每日 SIGKILL 流式崩溃恢复探针</text>
+  <text x="232" y="261" fill="#78350f" font-size="12">ruff / eslint / knip 静态基线 + 独立定时 SIGKILL 崩溃恢复探针</text>
 
   <line x1="635" y1="62" x2="682" y2="147" stroke="#0f5c4d" stroke-width="2.2"/>
   <line x1="635" y1="122" x2="682" y2="147" stroke="#0f5c4d" stroke-width="2.2"/>
@@ -54,238 +54,244 @@ SPECS_F3_G1 = [
 
   <rect x="682" y="102" width="170" height="90" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
   <text x="767" y="138" text-anchor="middle" fill="#065f46" font-size="15" font-weight="bold">准予合入 dev</text>
-  <text x="767" y="160" text-anchor="middle" fill="#047857" font-size="12">任一单测失败即阻断</text>
+  <text x="767" y="160" text-anchor="middle" fill="#047857" font-size="12">任一必选任务失败即阻断</text>
   <text x="767" y="178" text-anchor="middle" fill="#047857" font-size="12">保护个人数据与账本</text>
 </svg>
         """,
-        "diagram_caption": "图 1：F3 四路并行 CI 门禁与门禁契约自检拓扑（含真实踩坑修复的跨平台沙箱与备份工具链）",
+        "diagram_caption": "图 1：F3 四路并行 CI 门禁与门禁契约自检拓扑（含跨平台沙箱与 age v1.3.2 加密备份工具链校验）",
         "thinking_process": [
-            "真正把 2,002 条测试在 GitHub Actions Linux 容器上全量跑通时，立刻炸出了 3 个本地 Windows 永远发现不了的工业级真问题——这恰恰证明了 F3 门禁的含金量：",
-            "第一坑：Linux `RLIMIT_AS` 虚拟地址空间限制误杀 ONNX Runtime。`document_worker.py` 为防解析炸弹限制了子进程内存，但 Linux 下 `RLIMIT_AS` 限制的是虚拟内存映射（mmap），而 `rapidocr-onnxruntime` 加载模型与 OpenMP 线程池需要 ~2GB 虚拟地址空间（实际物理 RSS 很小），沿用 512MB 上限会导致图片 OCR 子进程直接 `MemoryError`。我们按文件后缀对图片解析分支精确上调虚拟地址上限，兼顾防炸弹与 OCR 可用性。",
-            "第二坑：Ubuntu 镜像升级导致 `pg_dump` 16 与 `age` 加密工具缺失。`ubuntu-latest` 漂移到 26.04 后默认带 PostgreSQL 18 客户端，导致备份恢复演练版本失配；我们显式固定 `ubuntu-24.04`、校验 `pg_dump 16.*` 并安装 `age v1.3.2`。",
-            "第三坑：子进程 `stdout` JSON IPC 污染。`G1` 日志若往 `stdout` 打一行日志，就会把 `token_lifecycle` 与 `document_worker` 基于 `stdout` 传输的 JSON 结果冲坏（`JSONDecodeError: Extra data`）。我们将根日志处理器严格绑定到 `sys.stderr`，彻底隔离控制面日志与数据面 IPC。",
+            "真正把 2,002+ 条测试在 GitHub Actions Linux 容器上全量跑通时，立刻炸出了 3 个本地 Windows 永远发现不了的工业级真问题——这恰恰证明了 F3 门禁的含金量：",
+            "第一坑：Linux `RLIMIT_AS` 虚拟地址空间限制误杀 ONNX Runtime。`document_worker.py` 为防解析炸弹限制了子进程内存，但 Linux 下 `RLIMIT_AS` 限制的是虚拟内存映射（mmap），而 `rapidocr-onnxruntime` 加载模型与 OpenMP 线程池需要 ~2GB 虚拟地址空间（实际物理 RSS 很小），沿用小上限会导致图片 OCR 子进程直接 `MemoryError`。我们按 `IMAGE_SUFFIXES` 对图片解析分支精确适配虚拟地址上限，兼顾防炸弹与 OCR 可用性。",
+            "第二坑：Runner 镜像漂移与备份加密工具版本校验。`F6` 备份恢复演练要求严格的 `pg_dump` / `pg_restore` 16 主版本与 FiloSottile `age v1.3.2` 文件加密工具；我们显式固定 `ubuntu-24.04`、fail-closed 校验 `(PostgreSQL) 16.` 与 `age --version == v1.3.2`，并固定 `TZ: Asia/Shanghai` 对齐 UTC+8 自然日配额与重测排程。",
+            "第三坑：子进程 `stdout` JSON IPC 污染。结构化日志若往 `stdout` 打一行日志，就会把 `token_lifecycle` 与 `document_worker` 基于 `stdout` 传输的 JSON 结果冲坏（`JSONDecodeError: Extra data`）。我们将根日志处理器严格绑定到 `sys.stderr`，彻底隔离诊断日志与数据面 IPC。",
         ],
         "alternatives": [
-            ["只跑核心单元测试，跳过备份/子进程慢测试", "CI 耗时缩短到 1 分钟", "备份恢复、进程崩溃、AGE 图查询等高危链路失去保护（事实证明 C7 的 recovery_probe 漏改就是靠全量 CI 秒抓的！）", "拒绝"],
-            ["用 SQLite 内存库替代 PostgreSQL 跑测试", "无需容器服务", "无法验证 advisory lock、FOR UPDATE SKIP LOCKED、JSONB 原子更新与真实事务隔离级别", "拒绝"],
-            ["Ubuntu 24.04 + PG16 + AGE 容器 + 零豁免全跑 + 契约锁死", "100% 还原生产存储与进程边界，每次 PR 自动抓跨模块回归", "单次 CI 约 7~9 分钟（通过并发分组与 pip 缓存控制在可接受范围）", "采纳（F3）"],
+            ["只跑轻量单元测试，用 `--ignore` 跳过备份恢复与子进程测试", "CI 耗时短", "备份恢复、子进程隔离、账本并发等高危链路失去保护（后续 C7 迁移 61 个文件时的 recovery_probe 漏改正是靠全量 CI 秒抓的！）", "拒绝"],
+            ["用 SQLite 内存库替代 PostgreSQL 跑测试", "无需数据库服务容器", "无法验证 `pg_advisory_xact_lock`、`FOR UPDATE SKIP LOCKED`、JSONB 原子更新与真实事务隔离语义", "拒绝"],
+            ["Ubuntu 24.04 + PG16 + age v1.3.2 + 零豁免全跑 + 契约单测锁死", "100% 还原核心存储、加密备份与进程边界，每次 PR 自动抓跨模块回归", "单次 CI 约 8~9 分钟（通过并发取消与 pip/npm 缓存控制在高效区间）", "采纳（F3）"],
         ],
         "files": [
-            {"path": ".github/workflows/ci.yml", "change": "配置 gate-contract / backend / frontend / lint-baseline 四路门禁，固定 ubuntu-24.04、PG16 与 age v1.3.2", "why": "消除环境漂移与测试豁免"},
-            {"path": ".github/workflows/nightly-crash-probe.yml", "change": "独立配置每日定时 + 手动触发的 study_chat SIGKILL 崩溃恢复探针", "why": "持续验证流式生成中途强杀后的租约过期收敛"},
-            {"path": "server/tests/test_ci_gate.py", "change": "静态解析 ci.yml 断言无 -k 过滤、无 --ignore、无 continue-on-error", "why": "用测试锁死门禁本身，防止后续退化"},
+            {"path": ".github/workflows/ci.yml", "change": "配置 gate-contract / backend / frontend / lint-baseline 四路门禁，固定 ubuntu-24.04、PG16、age v1.3.2 与 TZ: Asia/Shanghai", "why": "消除环境漂移与测试豁免"},
+            {"path": ".github/workflows/nightly-crash-probe.yml", "change": "独立配置定时 + 手动触发的 study_chat_crash_probe.py 进程强杀恢复探针", "why": "持续验证流式生成中途崩溃后的租约过期收敛"},
+            {"path": ".github/workflows/tests/test_ci_gate.py", "change": "11 项 unittest 契约检查：禁止 --ignore / continue-on-error / pull_request_target，校验 G6 强口令长度与凭据清空", "why": "用自动化测试锁死 CI 门禁本身，防止后续退化"},
             {"path": "server/app/services/document_worker.py", "change": "Linux RLIMIT_AS 针对 IMAGE_SUFFIXES 单独适配 ONNX 虚拟地址空间需求", "why": "解决 Linux 下 ONNX mmap 虚拟内存受限失败"},
-            {"path": "server/app/services/bank_review_actions.py", "change": "前置拦截畸形 `<![` SGML 声明（仅放行 CDATA）", "why": "修复 Python 3.12.11+ HTMLParser 安全补丁行为差异"},
-            {"path": "server/app/observability.py", "change": "StreamHandler 严格输出至 sys.stderr，未初始化时返回纯净兼容包装", "why": "保护子进程 stdout JSON IPC 通道不被日志污染"},
+            {"path": "server/app/services/bank_review_actions.py", "change": "前置拦截畸形 `<![` SGML 声明（仅放行合法 CDATA）", "why": "修复 Python 3.12 小版本升级后 HTMLParser 安全补丁行为差异"},
+            {"path": "server/app/observability.py", "change": "StreamHandler 严格输出至 sys.stderr", "why": "保护子进程 stdout JSON IPC 通道不被日志污染"},
         ],
         "code_snippets": [
             {
-                "title": "门禁防退化自检（server/tests/test_ci_gate.py 核心思想）",
-                "explain": "不仅配好 CI，还写测试盯住 `.github/workflows/ci.yml`，任何人试图加 `-k` 跳过难跑的测试都会直接挂掉门禁契约任务：",
-                "code": """def test_backend_job_runs_full_isolated_suite_without_exemptions():
-    workflow = yaml.safe_load(CI_PATH.read_text(encoding="utf-8"))
-    backend = workflow["jobs"]["backend"]
-    assert not backend.get("continue-on-error")
-    run_scripts = "\\n".join(step.get("run", "") for step in backend["steps"])
-    assert "python run_isolated_tests.py" in run_scripts
-    for forbidden in (" -k ", "--ignore", "--deselect", "|| true"):
-        assert forbidden not in run_scripts""",
+                "title": "门禁防退化自检（.github/workflows/tests/test_ci_gate.py 真实源码）",
+                "explain": "零第三方依赖（标准库 `unittest`）直接扫描 `.github/workflows/ci.yml`，任何人试图加 `--ignore` 或 `continue-on-error` 都会在 5 秒内挂掉 `gate-contract` 任务：",
+                "code": """class CIGateContract(unittest.TestCase):
+    def test_backend_runs_full_suite_with_zero_exemptions_and_strict_pg16(self) -> None:
+        body = self.jobs["backend"]
+        self.assertIn("python run_isolated_tests.py tests", body)
+        self.assertNotIn("--ignore", body)
+        self.assertNotIn("continue-on-error", body)
+        self.assertIn("postgresql-client-16", body)
+        self.assertNotIn("|| sudo apt-get install", body)
+        self.assertIn(r"\\(PostgreSQL\\) 16\\.", body)
+        self.assertIn("age-v1.3.2-linux-amd64.tar.gz", body)""",
             }
         ],
         "verifications": [
-            ["GitHub Actions 全量门禁实跑", "4 个 Job 全部 PASS（Backend 2,002 passed, 0 failed；Frontend 298 passed + build）", "Actions Run #46291540192"],
-            ["门禁反作弊契约检查", "9 项门禁结构断言全部通过", "pytest tests/test_ci_gate.py"],
-            ["实战拦截验证（C7 PR #79）", "在 C7 迁移 61 个文件时精准抓出 recovery_probe.py 子进程参数漏改", "Actions Run #46301366195 → 修复后全绿"],
+            ["GitHub Actions 全量门禁实跑", "4 个 Job 全部 PASS（Backend 2,002+ passed, 0 failed；Frontend 298 passed + typecheck + build）", "Actions Run #46291540192"],
+            ["门禁防篡改契约自检", "11 项 unittest 门禁契约断言全部通过", "python .github/workflows/tests/test_ci_gate.py"],
+            ["实战拦截验证（C7 PR #79）", "在 C7 迁移 61 个文件时精准抓出 recovery_probe.py 调用签名漏改", "Actions Run #46301366195 → 修复后全绿"],
         ],
         "how_to_learn": [
             {
-                "title": "第 1 步：读懂「独立测试库」隔离机制",
-                "body": "打开 `server/run_isolated_tests.py` 与 `.github/workflows/ci.yml`：观察它如何拒绝非 `_test` 结尾的 `DATABASE_URL`、每次自动创建一次性测试库并在结束后销毁，从而保证绝不污染你的个人 `15432` 数据库。",
+                "title": "第 1 步：读懂「独立一次性测试库」防呆隔离机制",
+                "body": "打开 `server/run_isolated_tests.py` 与 `.github/workflows/ci.yml`：观察它如何每次自动创建带随机后缀的 `*_test` 隔离数据库并在跑完后销毁，同时清空所有 `*_API_KEY` 环境变量，确保零真金白银外发、零污染个人 `15432` 实例。",
             },
             {
-                "title": "第 2 步：亲手跑一次门禁自检",
-                "body": "在本地运行 `pytest tests/test_ci_gate.py -q`，然后试着在 `.github/workflows/ci.yml` 的命令后临时加一个 `-k test_ops` 再跑一次，亲眼看看契约测试如何立刻报警拦截（测完记得 `git checkout -- .github/workflows/ci.yml`）。",
+                "title": "第 2 步：亲手跑一次 0.01 秒的门禁契约自检",
+                "body": "在仓库根目录运行 `python .github/workflows/tests/test_ci_gate.py`，看到 `Ran 11 tests ... OK`；理解为什么连权限 `contents: read`、禁用 `pull_request_target` 和 `TZ: Asia/Shanghai` 都要写进契约。",
             },
             {
                 "title": "第 3 步：重点吃透「虚拟内存 RLIMIT_AS vs 物理内存 RSS」与「stdout IPC 隔离」两个真坑",
-                "body": "打开 `server/app/services/document_worker.py` 与 `server/app/observability.py`：这两个跨平台踩坑案例在面试官问「你在项目里遇到过什么印象深刻的线上/CI 疑难杂症」时，是极佳的一手实战素材！",
+                "body": "打开 `server/app/services/document_worker.py` 与 `server/app/observability.py`：这两个跨平台踩坑案例在面试官问「你在项目里遇到过什么印象深刻的 Linux 容器疑难杂症」时，是极佳的一手实战素材！",
             },
         ],
         "self_quiz": [
             {
                 "q": "为什么在子进程架构里，结构化日志必须打到 stderr 而绝对不能打到 stdout？",
-                "a": "因为父子进程常通过 stdout 传输机器可读的 JSON 载荷（IPC）；一旦第三方库或日志初始化往 stdout 混入哪怕一行日志，父进程 `json.loads(proc.stdout)` 就会报 `Extra data` 崩溃。POSIX 标准中数据流走 stdout、诊断日志走 stderr。",
+                "a": "因为父子进程（如 `document_worker`、`token_lifecycle`）通过 `stdout` 传输机器可读的 JSON 载荷（IPC）；一旦日志初始化往 `stdout` 混入一行文本，父进程 `json.loads` 就会报 `Extra data` 崩溃。POSIX 规范中数据流走 stdout、诊断日志走 stderr。",
             },
             {
-                "q": "为什么不能用 SQLite 内存库替代 PostgreSQL 跑 CareerPilot 的后端门禁？",
-                "a": "CareerPilot 核心依赖 PostgreSQL 的事务级 `pg_advisory_xact_lock`、`FOR UPDATE SKIP LOCKED` 队列抢占、JSONB 原地更新以及 Apache AGE 图扩展，SQLite 语法和并发锁语义完全不同，测过了也是假象。",
+                "q": "为什么 CI 里专门安装 `age v1.3.2` 和 `postgresql-client-16`？",
+                "a": "`F6` 加密备份恢复守卫使用 FiloSottile 的现代文件加密工具 `age` 对 `pg_dump` 16 生成的备份归档做信封加密并在隔离新库实测 `pg_restore`；锁死主版本才能保证备份恢复演练在 CI 上 100% 真实跑通而非跳过。",
             },
             {
-                "q": "Linux 下给运行 ONNX 推理的子进程设 `RLIMIT_AS=512MB` 为什么会崩，即使图片只有 100KB？",
+                "q": "Linux 下给运行 ONNX 推理的子进程设过小的 `RLIMIT_AS` 为什么会崩，即使图片只有 100KB？",
                 "a": "`RLIMIT_AS` 限制的是虚拟地址空间总量（含动态库 `.so` 映射、ONNX Runtime 内存池和多线程栈预留），不是物理驻留内存 RSS；ONNX Runtime 启动即映射超 1GB 虚拟地址，触发 mmap ENOMEM。",
             },
         ],
-        "elevator_pitch": "在推进 Agent 多轮网关重构前，我先把项目的全量 CI 门禁建成了零豁免闭环：每次 PR 自动在隔离的 PostgreSQL 16 + Apache AGE 容器上跑满 2,000+ 条集成测试和前端全构建，并用静态契约测试禁止 `-k` 过滤或 `continue-on-error`。在打通跨平台门禁的过程中，我还定位并解决了 Linux `RLIMIT_AS` 虚拟地址空间误杀 ONNX OCR 子进程、以及 `structlog` 写入 `stdout` 污染子进程 JSON IPC 通道两个隐蔽问题。后续我们做大规模无状态网关切换时，这套门禁实打实拦住了备份恢复子进程探针的签名漏改。",
+        "elevator_pitch": "在推进 Agent 多轮网关重构前，我先把项目的全量 CI 门禁建成了零豁免闭环：每次 PR 自动在隔离的 PostgreSQL 16 容器与 `age v1.3.2` 备份加密工具链上跑满 2,000+ 条集成测试和前端全构建，并用 11 项静态契约测试禁止 `--ignore` 跳过或 `continue-on-error` 放水。在打通跨平台门禁的过程中，我还定位并解决了 Linux `RLIMIT_AS` 虚拟地址空间误杀 ONNX OCR 子进程、以及 `structlog` 写入 `stdout` 污染子进程 JSON IPC 通道两个隐蔽问题。后续做全仓 61 文件无状态网关净切时，这套门禁实打实拦住了恢复探针的签名漏改。",
         "interviewer_grill": [
             {
                 "q": "2,000 多条集成测试每次 PR 都全跑，随着测试涨到 1 万条 CI 变慢怎么办？你会怎么分层而不牺牲安全性？",
                 "intent": "考察工程效率与质量保障的平衡能力，看你是不是只会蛮干。",
-                "a": "分三层演进：① 当前 ~7 分钟内坚持 PR 全跑，性价比最高；② 超过 10 分钟后用 `pytest-xdist` 按测试文件级独立 schema/库并行分片（4 shard 可压回 2~3 分钟），仍然保持 PR 零豁免全覆盖；③ 只有真正耗时长达数十分钟的混沌注入/长稳压测（如我们的 `study_chat_crash_probe.py` SIGKILL 循环探针）才拆到独立 `nightly-crash-probe.yml` 每日定时巡检 + 关键路径标签触发。",
+                "a": "分三层演进：① 当前 8~9 分钟内坚持 PR 全跑，性价比最高；② 超过 10 分钟后用 `pytest-xdist` 按测试模块分配独立一次性 `_test` 数据库并行分片（4 shard 可压回 2~3 分钟），仍然保持 PR 零豁免全覆盖；③ 只有真正耗时长达数十分钟的循环强杀压测（如 `study_chat_crash_probe.py`）才拆到独立 `nightly-crash-probe.yml` 每日定时巡检 + 关键路径按需触发。",
             },
             {
-                "q": "你提到用 PostgreSQL 跑测试，怎么防止开发者本地误跑 `pytest` 把自己的真实业务库清空了？",
+                "q": "你提到用真实 PostgreSQL 跑测试，怎么防止开发者本地误跑测试把自己的真实个人库清空了？",
                 "intent": "考察破坏性操作防呆设计（Safety by Construction）。",
-                "a": "做了双重硬锁：① 默认跑 `run_isolated_tests.py`，自动连测试容器动态建 `careerpilot_suite_<timestamp>_<rand>_test` 新库并在跑完后 `DROP DATABASE`；② 在 `conftest.py` 和恢复演练入口里硬编码校验 `make_url(DATABASE_URL).database.endswith('_test')`，并且禁止连个人实例默认端口 `15432` 的生产库名，一旦不满足直接在收集阶段 `RuntimeError` 熔断退出。",
+                "a": "做了多重硬锁：① 统一入口 `run_isolated_tests.py` 每次自动创建一次性 `careerpilot_suite_<timestamp>_<rand>_test` 新库并在结束后销毁；② 测试夹具与恢复演练入口强制校验目标库名以 `_test` 结尾且隔离于个人实例 `15432` 生产库，不满足前置条件直接抛异常熔断退出。",
             },
             {
                 "q": "如果上游大模型在 CI 里不能真调（费钱且不稳定），你们怎么测流式超时、断流和计费边界？",
                 "intent": "考察确定性测试替身（Deterministic Fake Transport）设计。",
-                "a": "我们在 `httpx.MockTransport` 和本地回环 `asyncio.start_server` 两个层级构造确定性字节流故障注入器：比如按 1~3 字节切碎 UTF-8 多字节汉字和 SSE 帧、注入无限心跳不吐正文、模拟收到响应头后中途断网、模拟 DNS 返回公网+内网混合记录等，既零外部网络依赖、毫秒级稳定复现，又完整穿过了真实的 HTTP 解析器、流状态机和 PostgreSQL 账本事务。",
+                "a": "我们在 `ci.yml` 显式清空全部 `*_API_KEY`，并在测试中通过 `httpx.MockTransport` 与受控字节流生成器构造确定性故障注入：包括按奇数字节切碎 UTF-8 中文与 SSE `tool_calls` 增量帧、模拟收到响应头后中途断流、模拟 DNS 轮询与私网重绑定返回等，既零外网开销毫秒级复现，又完整穿过真实的流解析状态机与 PostgreSQL `PrivateModelCall` 账本事务。",
             },
         ],
         "red_lines": [
-            "不要宣称 CI 已经包含真实云端大模型在线回归或端到端浏览器 Playwright 视觉回归（当前 CI 跑的是全量隔离后端 pytest + 前端单测/类型/构建，真实模型连通性属于部署冒烟范畴）。",
-            "Lint 任务中历史存量风格项是基线管控（advisory baseline），而测试、构建与门禁契约是 100% 硬阻断，回答时区分清楚更显严谨。",
+            "不要宣称 CI 包含真实云端商业大模型在线拨测（CI 显式清空 API Key 跑确定性传输层桩，真实供应商连通性由本地/线上受控冒烟验证）。",
+            "`lint-baseline` 任务对存量风格统计为非阻断摘要（advisory baseline），而 `gate-contract`、`backend`、`frontend` 三大功能与安全门禁为 100% 硬阻断。",
         ],
     },
     {
         "id": "G1",
         "wave": "第 0 波 · 收口与排雷",
-        "priority": "P1",
-        "title": "G1：结构化 JSON 日志、大小轮转与跨异步边界 correlation_id 全链路贯通",
-        "subtitle": "消除 HTTP 请求落库变成后台异步任务就「断线失联」的黑盒：一条 correlation_id 串起网关入口、3 类后台 Worker 与模型计费指标表。",
-        "domain": "可观测性（Observability）/ 分布式异步追踪 / 日志脱敏与轮转",
+        "priority": "P0",
+        "title": "G1：结构化 JSON 日志、大小轮转与跨异步边界 `correlation_id` 全链路贯通",
+        "subtitle": "消除 HTTP 请求落库变成后台异步任务就「断线失联」的黑盒：统一 `X-Request-ID` 串起网关响应头、3 类后台 Worker 日志与 `AgentMetric` 计费表。",
+        "domain": "可观测性（Observability）/ 跨进程异步追踪 / 防日志伪造与轮转",
         "pr_info": "PR #52 (95bb961) + PR #50 (4cbb877)",
-        "test_summary": "140 项可观测性与关联追踪测试全部通过",
+        "test_summary": "test_observability.py 等可观测性与三点同号端到端套件全部通过",
         "interview_weight": "★★★★★（Agent 系统必考：异步任务出问题你怎么在 1 分钟内定位全链路？）",
-        "analogy": "就像医院挂号时的「就诊手环条码」：不管你从门诊（HTTP 请求）转去抽血窗口（数据库任务表），还是半小时后由化验科机器（后台 Worker）出结果、财务科扣费（AgentMetric），所有单据上都印着同一个手环号，一搜就能拼出完整病历，而不会各看各的流水号。",
+        "analogy": "就像医院挂号时的「就诊手环条码」：不管你从门诊（HTTP `X-Request-ID`）转去待检大厅（数据库任务表），还是稍后由独立化验科进程（后台 Worker）出结果、财务科记账（`AgentMetric.correlation_id`），所有单据印的都是同一个手环号，一搜就能拼出完整病历。",
         "eli5_story": [
-            "在传统同步 Web 应用里，打日志很简单：一个请求进来绑一个 `request_id` 放在协程局部变量 `ContextVar` 里就够了。但 Agent 系统大量重活（流式对话生成、长考卷逐题评分、项目多阶段代码深挖）都是「HTTP 先落库返回 202，后台协程或独立 Worker 进程稍后认领执行」。",
-            "一旦跨过 PostgreSQL 任务表这道墙，内存里的 `ContextVar` 就彻底丢了！以前出问题时，你看到前端报错，去查 API 日志只有一行 `POST /submit 200`，再去翻 Worker 纯文本日志和 `agent_metrics` 扣费表，完全不知道哪一次模型超时对应哪一次用户点击；而且日志文件没有大小轮转，长跑还会撑爆本地磁盘。",
-            "G1 一次性补齐了工业级可观测底座：基于 `structlog` 输出统一 JSON 日志 + `RotatingFileHandler` 自动按体积切片轮转 + 敏感凭据自动脱敏 + 把 `correlation_id` 真正写进任务表载荷并在 Worker 认领时恢复到 `ContextVar`，最终落进 `agent_metrics` 表。",
+            "在传统同步 Web 应用里，打日志很简单：一个请求进来绑一个 ID 放在协程局部变量 `ContextVar` 里就够了。但 Agent 系统大量重活（流式助教生成、考卷逐题判卷、项目多阶段代码深挖）都是「HTTP 先落库返回，后台任务或独立 Worker 进程稍后认领执行」。",
+            "一旦跨过 PostgreSQL 任务表这道墙，内存里的 `ContextVar` 就彻底丢了！以前出问题时，你看到前端报错拿到 `request_id`，去翻独立 Worker 日志和 `agent_metrics` 模型扣费表，完全不知道哪一次大模型超时对应哪一次用户操作；而且纯文本日志没有大小轮转，长跑还会撑爆磁盘。",
+            "G1 补齐了轻量硬核的可观测底座：基于 `structlog` 向 `stderr` 输出统一 JSON 日志 + `RotatingFileHandler` 自动按体积轮转 + 默认防反射伪造的统一 `X-Request-ID` 中间件 + 把 `correlation_id` 持久化进任务记录并在 Worker 认领时通过 `bind_correlation_context` 恢复，最终落进 `AgentMetric.correlation_id`。",
         ],
         "svg_diagram": """
-<svg viewBox="0 0 880 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="G1 跨异步边界 correlation_id 传播链路图">
+<svg viewBox="0 0 880 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="G1 跨异步边界 correlation_id 三点同号传播链路图">
   <rect x="10" y="10" width="860" height="270" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
-  <rect x="25" y="55" width="175" height="95" rx="12" fill="#1e3a5f"/>
-  <text x="112" y="84" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="bold">1. HTTP 入口中间件</text>
-  <text x="112" y="106" text-anchor="middle" fill="#bfdbfe" font-size="11.5">受信代理才采纳入站头</text>
-  <text x="112" y="124" text-anchor="middle" fill="#93c5fd" font-size="11.5">否则服务端新签 UUID</text>
-  <text x="112" y="141" text-anchor="middle" fill="#fde68a" font-size="11">回写 X-Correlation-ID</text>
+  <rect x="25" y="55" width="180" height="95" rx="12" fill="#1e3a5f"/>
+  <text x="115" y="82" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">1. RequestContextMiddleware</text>
+  <text x="115" y="104" text-anchor="middle" fill="#bfdbfe" font-size="11">默认服务端自签防伪造反射</text>
+  <text x="115" y="122" text-anchor="middle" fill="#93c5fd" font-size="11">trust_request_id_header 可选开启</text>
+  <text x="115" y="140" text-anchor="middle" fill="#fde68a" font-size="11">回写 X-Request-ID == 错误信封 ID</text>
 
-  <line x1="200" y1="102" x2="238" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
+  <line x1="205" y1="102" x2="240" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
 
-  <rect x="238" y="55" width="188" height="95" rx="12" fill="#eff6ff" stroke="#60a5fa"/>
-  <text x="332" y="84" text-anchor="middle" fill="#1e3a8a" font-size="13.5" font-weight="bold">2. PostgreSQL 持久化载荷</text>
-  <text x="332" y="106" text-anchor="middle" fill="#334155" font-size="11.5">study_messages.coach.trace</text>
-  <text x="332" y="124" text-anchor="middle" fill="#334155" font-size="11.5">assessment_runs / project_runs</text>
-  <text x="332" y="141" text-anchor="middle" fill="#0f5c4d" font-size="11" font-weight="bold">跨越进程与时间边界保存</text>
+  <rect x="240" y="55" width="190" height="95" rx="12" fill="#eff6ff" stroke="#60a5fa"/>
+  <text x="335" y="82" text-anchor="middle" fill="#1e3a8a" font-size="13" font-weight="bold">2. PostgreSQL 跨进程接力</text>
+  <text x="335" y="104" text-anchor="middle" fill="#334155" font-size="11.5">StudyMessage / ScoringRun</text>
+  <text x="335" y="122" text-anchor="middle" fill="#334155" font-size="11.5">ProjectRun 持久化 correlation_id</text>
+  <text x="335" y="140" text-anchor="middle" fill="#0f5c4d" font-size="11" font-weight="bold">跨越进程与时间边界保存</text>
 
-  <line x1="426" y1="102" x2="464" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
+  <line x1="430" y1="102" x2="465" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
 
-  <rect x="464" y="55" width="188" height="95" rx="12" fill="#ecfdf5" stroke="#34d399"/>
-  <text x="558" y="84" text-anchor="middle" fill="#065f46" font-size="13.5" font-weight="bold">3. Worker 认领恢复上下文</text>
-  <text x="558" y="106" text-anchor="middle" fill="#047857" font-size="11.5">bind_correlation_context()</text>
-  <text x="558" y="124" text-anchor="middle" fill="#047857" font-size="11.5">注入 structlog ContextVars</text>
-  <text x="558" y="141" text-anchor="middle" fill="#065f46" font-size="11">退出时 finally 干净重置</text>
+  <rect x="465" y="55" width="185" height="95" rx="12" fill="#ecfdf5" stroke="#34d399"/>
+  <text x="557" y="82" text-anchor="middle" fill="#065f46" font-size="13" font-weight="bold">3. Worker 认领恢复绑定</text>
+  <text x="557" y="104" text-anchor="middle" fill="#047857" font-size="11.5">bind_correlation_context()</text>
+  <text x="557" y="122" text-anchor="middle" fill="#047857" font-size="11.5">注入 structlog ContextVars</text>
+  <text x="557" y="140" text-anchor="middle" fill="#065f46" font-size="11">退出时 finally 干净 reset</text>
 
-  <line x1="652" y1="102" x2="690" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
+  <line x1="650" y1="102" x2="685" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
 
-  <rect x="690" y="55" width="165" height="95" rx="12" fill="#0f5c4d"/>
-  <text x="772" y="84" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="bold">4. 三点同号汇聚</text>
-  <text x="772" y="106" text-anchor="middle" fill="#a7f3d0" font-size="11.5">① API 访问 JSON 日志</text>
-  <text x="772" y="124" text-anchor="middle" fill="#a7f3d0" font-size="11.5">② Worker 阶段 JSON 日志</text>
-  <text x="772" y="141" text-anchor="middle" fill="#fde68a" font-size="11.5">③ agent_metrics 表列</text>
+  <rect x="685" y="55" width="170" height="95" rx="12" fill="#0f5c4d"/>
+  <text x="770" y="82" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">4. 三点同号汇聚</text>
+  <text x="770" y="104" text-anchor="middle" fill="#a7f3d0" font-size="11.5">① HTTP X-Request-ID 头</text>
+  <text x="770" y="122" text-anchor="middle" fill="#a7f3d0" font-size="11.5">② Worker stderr JSON 日志</text>
+  <text x="770" y="140" text-anchor="middle" fill="#fde68a" font-size="11.5">③ AgentMetric.correlation_id</text>
 
-  <rect x="45" y="182" width="790" height="76" rx="10" fill="#fffbeb" stroke="#fbbf24"/>
-  <text x="65" y="206" fill="#92400e" font-size="13" font-weight="bold">安全防伪与轮转护栏：</text>
-  <text x="65" y="227" fill="#78350f" font-size="12">• 零信任入站头：仅当客户端 IP 命中 TRUSTED_PROXY_CIDRS 且格式合法时才信任外部 X-Correlation-ID / traceparent，防日志伪造注入</text>
-  <text x="65" y="246" fill="#78350f" font-size="12">• 敏感键自动递归脱敏（api_key / authorization / cookie / token → [REDACTED]）+ RotatingFileHandler(10MB × 5) 防磁盘打满</text>
+  <rect x="40" y="178" width="800" height="80" rx="10" fill="#fffbeb" stroke="#fbbf24"/>
+  <text x="60" y="202" fill="#92400e" font-size="13" font-weight="bold">安全防伪与零泄密设计：</text>
+  <text x="60" y="224" fill="#78350f" font-size="12">• 防头反射注入：默认 trust_request_id_header=False 服务端强制新签 ID；开启受信反代后亦严格校验 ^[A-Za-z0-9._:-]{1,128}$</text>
+  <text x="60" y="244" fill="#78350f" font-size="12">• 源头零记录敏感面：访问日志仅打 method / path / status / duration_ms（绝不记录 Authorization/Cookie/Query/Body）+ 大小轮转</text>
 </svg>
         """,
-        "diagram_caption": "图 2：G1 从受信代理校验、数据库持久化接力到 Worker ContextVar 恢复与 AgentMetric 落库的完整闭环",
+        "diagram_caption": "图 2：G1 从 `X-Request-ID` 入口防伪、PostgreSQL 任务持久化接力到 Worker ContextVar 恢复与 `AgentMetric` 落库的闭环",
         "thinking_process": [
-            "做 `correlation_id` 最容易犯两个新手错误：一是无脑信任客户端传来的 `X-Request-ID`（攻击者可以传换行符、超长字符串甚至伪造别人的追踪号污染审计日志）；二是只在内存 `asyncio.create_task` 里靠父协程继承 `ContextVar`，忘了独立进程 Worker（`assessment_worker`、`project_worker`）根本不在同一个进程内存里！",
-            "因此我们在入口中间件 `RequestContextMiddleware` 复用了受信代理边界：只有来自配置白名单代理且匹配严格正则 `[A-Za-z0-9._-]{8,128}` 的外部 ID 才予采纳，直连不可信客户端一律由服务端生成全新 32 位十六进制 ID，并通过响应头 `X-Correlation-ID` 回传前端。",
-            "跨越异步边界时，我们在入队阶段显式读取 `current_correlation_id()` 写入 `study_messages`、`assessment_runs` 与 `project_runs` 的 JSON 元数据列；Worker 进程从数据库 `claim_step` 捞出任务后，第一时间用 `with bind_correlation_context(claim.correlation_id, ...):` 包住整个执行期，这样下游 `AgentAdapter.complete` 写 `agent_metrics` 表时无需层层改业务函数签名就能自动拿到完全一致的 `correlation_id`！",
+            "做请求关联追踪最容易犯两个错误：一是默认无条件信任并回显客户端发来的 `X-Request-ID`（违背 E3/F7 安全契约，让不可信客户端能伪造日志追踪号或做头反射污染）；二是只靠进程内 `ContextVar` 传递，忘了独立进程 `project_worker` / `assessment_worker` 根本不在 API 进程内存里！",
+            "因此我们在 `RequestContextMiddleware` 中采用默认防反射策略（`trust_request_id_header=False`）：直连模式下服务端一律生成全新 ID 并统一写入响应头 `X-Request-ID` 与 F7 错误信封的 `request_id`；仅当部署在受控网关后显式开启 `trust_request_id_header=True` 且入站 `X-Request-ID` / `X-Trace-ID` 匹配 `^[A-Za-z0-9._:-]{1,128}$` 时才予采纳。同时访问日志坚持「源头最小化」，只记录 `method / path / status / duration_ms`，从根源杜绝请求头 Token、Cookie 或查询参数落盘。",
+            "跨越异步边界时，入队阶段把 `current_correlation_id()` 写入 `StudyMessage`、`ScoringRun`（评分任务）与 `ProjectRun`（项目分析任务）；Worker 认领步骤后通过 `with bind_correlation_context(correlation_id, trace_id):` 恢复上下文，下游 `AgentAdapter.complete` 落库 `AgentMetric` 时自动写入同一 `correlation_id`（`027_metric_correlation.sql`）。",
         ],
         "alternatives": [
-            ["直接引全套 OpenTelemetry SDK + Jaeger/Collector 容器", "符合云原生大厂标准分布式追踪", "单机/个人部署多出重型 Collector 运维负担，且违反 ADR 0003 零厂商重 SDK 原则", "拒绝（保留 W3C traceparent 解析兼容）"],
-            ["只在所有业务函数参数里层层手传 correlation_id", "数据流显式", "侵入几十个中间函数签名，极易漏传且把领域逻辑搞乱", "拒绝"],
-            ["入队落库持久化 + Worker 入口 ContextVar 恢复 + structlog JSON + 大小轮转", "跨进程不断链、零重型外部依赖、业务代码零侵入、SQL 与 jq 直接联查", "需要在 3 个队列认领入口各写 3 行恢复绑定代码", "采纳（G1）"],
+            ["直接引重型 OpenTelemetry SDK + 独立 Collector 容器", "云原生标准组件齐全", "增加本地单机容器编排负担，且违背 ADR-0003 不引入重厂商/遥测 SDK 的轻量可控原则", "拒绝（第 4 波 K3 按需对齐轻量 Span Schema）"],
+            ["在几十个业务函数签名里层层显式传 `correlation_id` 参数", "调用链显式", "严重污染领域函数接口，漏传一处即断链", "拒绝"],
+            ["入队落库持久化 + Worker 入口 `bind_correlation_context` + `structlog` stderr JSON + `RotatingFileHandler`", "跨进程不断链、零侵入业务函数、API/Worker/DB 三点同号直接联查", "需为 `agent_metrics` 补齐迁移列并覆盖 3 条异步消费入口", "采纳（G1）"],
         ],
         "files": [
-            {"path": "server/app/observability.py", "change": "实现 structlog JSON 管线、敏感字段递归脱敏、RotatingFileHandler 轮转、W3C traceparent 解析与 RequestContextMiddleware", "why": "统一全进程日志格式、脱敏与追踪上下文管理"},
-            {"path": "server/migrations/027_metric_correlation.sql", "change": "为 agent_metrics 表新增 correlation_id 与 trace_id 列及索引", "why": "让每次大模型调用耗时/Token/成本能反查到触发它的用户请求"},
-            {"path": "server/app/services/study_chat.py", "change": "发消息入库保存 correlation_id，generate_reply 恢复绑定上下文并打结构化完成事件", "why": "打通流式学习对话异步追踪"},
-            {"path": "server/app/services/assessment_jobs.py & assessment_worker.py", "change": "交卷入队写入 correlation_id，Worker claim_step 取出并在 execute_claim 绑定", "why": "打通独立进程考试评分追踪"},
-            {"path": "server/app/services/project_jobs.py & project_worker.py", "change": "项目深挖入队写入 result_meta.correlation_id，Worker 阶段执行期恢复绑定", "why": "打通多阶段代码分析 Worker 追踪"},
-            {"path": "server/tests/test_observability.py", "change": "验证日志轮转、凭据脱敏、非受信代理头拦截及 HTTP→DB→Worker→AgentMetric 三点同号端到端测试", "why": "用真实隔离库证明跨进程追踪不断链"},
+            {"path": "server/app/observability.py", "change": "实现 structlog stderr JSON 渲染、RotatingFileHandler 体积轮转、RequestContextMiddleware 统一 X-Request-ID 与 bind_correlation_context", "why": "统一日志结构、轮转防爆盘与跨异步上下文绑定"},
+            {"path": "server/migrations/027_metric_correlation.sql", "change": "为 agent_metrics 表新增 correlation_id 列与查询索引", "why": "让每次付费模型调用可精准关联回触发请求"},
+            {"path": "server/app/services/study_chat.py", "change": "聊天消息入库保存关联 ID，后台生成协程恢复绑定上下文", "why": "打通流式学习对话异步追踪"},
+            {"path": "server/app/services/assessment_jobs.py & assessment_worker.py", "change": "ScoringRun 入队保存关联 ID，Worker 认领执行期恢复绑定", "why": "打通独立进程考试判卷追踪"},
+            {"path": "server/app/services/project_jobs.py & project_worker.py", "change": "ProjectRun 入队保存关联 ID，多阶段代码分析执行期恢复绑定", "why": "打通项目深挖 Worker 追踪"},
+            {"path": "server/tests/test_observability.py", "change": "覆盖 JSON 格式化、轮转、trust_request_id_header 开关及 study_chat / assessment_worker / project_worker 三点同号端到端实测", "why": "在真实隔离 PG 库上验证跨进程不断链"},
         ],
         "code_snippets": [
             {
-                "title": "跨进程 Worker 恢复绑定（以 assessment_worker.py 为例）",
-                "explain": "HTTP 请求早已结束返回，独立 Worker 进程从 PostgreSQL 抢到任务后，用上下文管理器把保存的追踪号重新挂回当前协程：",
-                "code": """async def execute_claim(claim: StepClaim, worker_id: str, session_factory=SessionLocal):
-    with bind_correlation_context(claim.correlation_id, claim.trace_id):
-        log.info("assessment.step.started", run_id=claim.run_id, step_id=claim.step_id)
-        # 下游内部调用 AgentAdapter.complete() 时，_record_metric 自动读取 current_correlation_id()
-        ...""",
+                "title": "默认防伪签发 + 受信网关白名单采纳（server/app/observability.py 真实逻辑）",
+                "explain": "默认绝不反射客户端自带的任意头；开启受信代理开关后也必须通过严格的字符集与长度正则校验：",
+                "code": """if existing:
+    correlation_id = existing
+elif trust_header:
+    headers = Headers(scope=scope)
+    correlation_id = _accepted_id(headers.get(REQUEST_ID_HEADER), generate=True)
+    trace_id = _accepted_id(headers.get(TRACE_ID_HEADER), generate=False)
+else:
+    correlation_id = new_correlation_id()
+    trace_id = ""
+state["request_id"] = correlation_id""",
             }
         ],
         "verifications": [
-            ["三点同号端到端测试（study_chat + assessment_worker + project_worker）", "HTTP 响应头、Worker stderr JSON 日志、PostgreSQL agent_metrics.correlation_id 100% 一致", "pytest tests/test_observability.py -q"],
-            ["非受信客户端伪造 X-Correlation-ID 防护", "伪造头被丢弃并重新签发安全 UUID；受信代理合法头正常透传", "test_untrusted_client_cannot_spoof_correlation_id"],
-            ["日志大小轮转与脱敏验证", "超限自动切出 .1/.2 备份且 api_key/Authorization 全部变为 [REDACTED]", "test_rotating_file_handler_and_secret_redaction"],
+            ["三点同号端到端隔离实测", "验证 HTTP X-Request-ID == Worker stderr JSON 日志 == AgentMetric.correlation_id 在 3 条异步链路全一致", "pytest tests/test_observability.py -q"],
+            ["防反射与错误信封对齐验证", "默认丢弃外部伪造 X-Request-ID，且响应头与 4xx/5xx 错误信封 request_id 严格相等", "pytest tests/test_observability.py -q"],
         ],
         "how_to_learn": [
             {
-                "title": "第 1 步：顺着一条请求的「一生」看 4 个锚点",
-                "body": "依次打开 `observability.py`（中间件签发）→ `assessment_jobs.py`（写入 DB）→ `assessment_worker.py`（认领并 `bind_correlation_context`）→ `llm.py` 的 `_record_metric`（落入 `AgentMetric`），5 分钟就能彻底看懂跨进程追踪的本质。",
+                "title": "第 1 步：顺着一条请求的「一生」走读 4 个源码锚点",
+                "body": "依次打开 `server/app/observability.py`（`RequestContextMiddleware`）→ `server/app/services/assessment_jobs.py`（写入 `ScoringRun`）→ `assessment_worker.py`（`bind_correlation_context`）→ `llm.py`（写入 `AgentMetric.correlation_id`），5 分钟即可贯通。",
             },
             {
-                "title": "第 2 步：在浏览器开发者工具里亲眼看响应头",
-                "body": "明天早上打开本地实例做一次对话或点任意接口，在 Chrome Network 面板点开请求，看 Response Headers 里的 `x-correlation-id`，再去 `logs/careerpilot.log` 里用这个 ID 搜索，体验秒级串起整条调用链。",
+                "title": "第 2 步：在浏览器 Network 面板观察 `X-Request-ID`",
+                "body": "打开本地验收实例点击任意接口，查看响应头 `X-Request-ID`（出错时与响应 JSON 的 `request_id` 完全一致），再用该 ID 在日志与 `agent_metrics` 表中检索整条链路。",
             },
             {
-                "title": "第 3 步：跑一遍可观测性专项测试",
-                "body": "运行 `pytest tests/test_observability.py -q`，重点阅读 `test_e2e_out_of_request_worker_correlation` 是如何断言「HTTP 退出后 ContextVar 已清空，但 Worker 执行时重新恢复原 ID」的。",
+                "title": "第 3 步：阅读 `server/tests/test_observability.py` 的跨进程断言",
+                "body": "看测试如何在 HTTP 请求早已结束后，手动驱动 `assessment_worker` 与 `project_worker` 跑完一步，并同时断言 `stderr` 捕获的 JSON 行与数据库 `AgentMetric` 行的 `correlation_id` 完全相等。",
             },
         ],
         "self_quiz": [
             {
-                "q": "为什么仅靠 Python `contextvars.ContextVar` 无法解决 CareerPilot 评分任务的追踪断链？",
-                "a": "`ContextVar` 只在同一进程的父子异步任务创建时自动浅拷贝；而考试评分和项目分析是由独立的 `project_worker` 进程通过轮询 PostgreSQL 任务表异步认领执行的，必须以数据库载荷作为跨进程传递媒介。",
+                "q": "为什么仅靠 Python `contextvars.ContextVar` 无法解决 CareerPilot 评分与项目分析任务的追踪断链？",
+                "a": "`ContextVar` 只在同一进程的父子协程创建时继承；而考试评分和项目深挖是由独立的 `app.project_worker` 进程轮询 PostgreSQL 任务表异步认领执行的，必须把 `correlation_id` 持久化进数据库任务记录再在 Worker 侧恢复。",
             },
             {
-                "q": "为什么不能直接把用户请求头里的 `X-Correlation-ID` 原样打进日志？",
-                "a": "不可信客户端可能注入超长垃圾串、控制字符，或故意传入他人/系统的已知 ID 制造审计混淆（Log Spoofing）。只有经过 `TRUSTED_PROXY_CIDRS` 校验且满足严格字符集长度约束的代理头才可采纳。",
+                "q": "为什么 `trust_request_id_header` 默认设为 `False`？",
+                "a": "当服务未部署在已剥离外部头的受控反向代理之后时，若直接采纳并回显客户端发来的 `X-Request-ID`，攻击者可伪造任意已有请求 ID 混淆审计日志（Log Spoofing）。默认服务端新签 ID 最安全。",
             },
             {
-                "q": "如果日志处理器在每次模型流式 delta 里把原始响应体打进日志会有什么后果？",
-                "a": "① 严重泄露用户隐私回答与题库内容；② 高频流式帧瞬间放大百倍磁盘 I/O 并冲刷掉有价值的错误日志。因此我们只记录事件元数据、耗时、Token 与错误分类码，并对敏感键名做递归脱敏。",
+                "q": "相比写复杂的正则去日志里替掉密码，G1 的 HTTP 访问日志是怎么防敏感凭据泄露的？",
+                "a": "采用「结构化白名单最小采集」原则：`http.request.completed` 事件只记录 `method`、`path`、`status` 和 `duration_ms` 四个安全标量字段，从源头绝不采集 `Authorization`、`Cookie`、Query 参数或请求/响应正文。",
             },
         ],
-        "elevator_pitch": "针对 Agent 系统里大量任务采用『HTTP 202 入队 + 独立 Worker 进程异步执行』导致日志断链的痛点，我用 `structlog` 落地了统一 JSON 日志、体积轮转与端到端 `correlation_id` 追踪。入口处结合受信代理 CIDR 白名单防止外部伪造追踪号；跨进程边界把 `correlation_id` 持久化进 PostgreSQL 任务载荷，Worker 抢单后通过 `ContextVar` 上下文管理器无侵入恢复，最终让网关响应头、Worker 阶段日志和 `agent_metrics` 计费表三点同号，线上排障直接按一个 ID 就能还原每次大模型调用的来龙去脉。",
+        "elevator_pitch": "针对 Agent 系统大量采用『HTTP 入队 + 独立 Worker 进程异步执行』导致排障断链的痛点，我在 G1 落地了基于 `structlog` 的 `stderr` 结构化 JSON 日志、大小轮转与跨异步边界 `correlation_id` 全链路贯通。入口层默认服务端自签 `X-Request-ID` 防止外部伪造反射并对齐错误信封 `request_id`；跨进程边界将 `correlation_id` 持久化进 `StudyMessage`、`ScoringRun` 和 `ProjectRun`，Worker 抢单后通过 `bind_correlation_context` 恢复到 `ContextVar`，最终实现 HTTP 响应头、Worker JSON 日志与 PostgreSQL `AgentMetric.correlation_id` 三点同号。",
         "interviewer_grill": [
             {
                 "q": "如果一个项目深挖任务失败后被用户第二天点『重试』，它的 correlation_id 应该沿用昨天的还是生成新的？",
-                "intent": "考察对请求级追踪（Correlation ID）与业务实体生命周期（Run/Job ID）语义边界的理解。",
-                "a": "必须区分两个维度：`run_id` / `message_id` 标识业务作业实体，而每一次新的用户触发（包括第二天手动点击重试发起的新 HTTP 请求）代表一次新的因果调用链，应当绑定当次重试请求的新 `correlation_id`（并在作业事件历史里保留历次 `attempt` 的追踪号），这样查当次重试为什么超时不会和昨天的旧日志混成一团。",
+                "intent": "考察对请求级因果追踪（Correlation ID）与业务作业实体（Run ID）语义边界的理解。",
+                "a": "必须分开建模：`run_id` 标识业务作业生命周期，而第二天用户点击重试发起的新 HTTP 请求是一次全新的触发动作，应绑定当次请求的新 `correlation_id` 来追踪本次重试的模型调用与日志，通过 `run_id` 串联多次尝试，通过 `correlation_id` 隔离单次触发。",
             },
             {
-                "q": "多协程并发跑在一个 Worker 进程里，A 任务的 ContextVar 会不会串到 B 任务里去？",
-                "intent": "考察 Python `asyncio` + `contextvars` 底层机制掌握程度。",
-                "a": "不会。Python 每个 `asyncio.Task` 在创建时拥有独立的 `contextvars.Context` 拷贝，且我们在 `execute_claim` 外层使用 `try ... finally` 严格调用 `token` `reset()` 还原上下文，即使任务抛异常或被 `CancelledError` 取消，也不会污染事件循环或复用的协程池。",
+                "q": "多协程在同一进程里交错执行，A 任务的 `bind_correlation_context` 会污染 B 任务吗？",
+                "intent": "考察 Python `asyncio` + `contextvars` 底层机制。",
+                "a": "不会。每个 `asyncio.Task` 拥有独立的 `Context` 快照，且 `bind_correlation_context` 是基于 `ContextVar.set/reset` Token 的 `contextmanager`，在 `finally` 块严格回退到进入前状态，即使任务抛异常或被 `CancelledError` 取消也绝不泄漏。",
             },
             {
-                "q": "Windows 和 Linux 下多进程同时用 `RotatingFileHandler` 写同一个日志文件有什么坑？你们怎么规避的？",
-                "intent": "考察实战运维经验（Windows 文件句柄独占锁导致 `PermissionError` 轮转失败）。",
-                "a": "非常经典的坑！Windows 下两个进程同时打开同一个 `.log` 文件时，`RotatingFileHandler.doRollover()` 执行 `os.rename` 会直接因另一个进程持有文件句柄抛 `PermissionError`。因此在我们的架构里，API 进程默认写 `logs/careerpilot.log`，而独立 `project_worker` 进程在启动入口显式分流到独立的 `logs/careerpilot-worker.log`，两边各自独立轮转、互不抢锁，再靠 JSON 里的 `correlation_id` 逻辑聚合！",
+                "q": "Windows 下 API 进程和独立 Worker 进程如果同时写同一个日志文件做 `RotatingFileHandler` 轮转会发生什么？",
+                "intent": "考察跨平台生产运维实战经验。",
+                "a": "Windows 文件系统对打开的文件句柄加共享锁，多进程写同一文件在触发 `doRollover()` 重命名时会抛 `PermissionError`！所以我们在 `deploy/start-personal.ps1` 等启动脚本中将 API 与 Worker 的日志分流到各自独立的文件句柄，再依靠 JSON 结构里的同一 `correlation_id` 做逻辑关联查询。",
             },
         ],
         "red_lines": [
-            "这是基于 `structlog` + PostgreSQL 载荷接力的轻量级结构化关联日志体系，不要夸大成部署了全套 OpenTelemetry Collector + Tempo/Jaeger 火焰图集群。",
+            "这是遵循 ADR-0003 零重型遥测 SDK 原则构建的 `structlog` JSON + PG `AgentMetric` 三点关联底座；完整的父子层级 OpenTelemetry GenAI Span 树与前端轨迹回放将在第 4 波 `K3` 演进落地。",
         ],
     },
 ]

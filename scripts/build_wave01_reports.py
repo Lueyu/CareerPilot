@@ -47,7 +47,7 @@ def render_hub_index(specs: list[dict]) -> str:
 <svg viewBox="0 0 920 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="第 0 波 + 第 1 波全景演进地图">
   <rect x="10" y="10" width="900" height="240" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
   <rect x="28" y="32" width="405" height="196" rx="14" fill="#eff6ff" stroke="#93c5fd"/>
-  <text x="230" y="60" text-anchor="middle" fill="#1e3a8a" font-size="15" font-weight="bold">第 0 波 · 收口与排雷（消灭穿帮硬伤 · 5 项全清）</text>
+  <text x="230" y="60" text-anchor="middle" fill="#1e3a8a" font-size="14.5" font-weight="bold">第 0 波 · 收口与排雷（6 项全清：本批 5 篇 + 前序 F8）</text>
   <text x="48" y="92" fill="#1e293b" font-size="12.5">· F3：GitHub Actions 2,002+ 隔离测试零豁免硬门禁</text>
   <text x="48" y="118" fill="#1e293b" font-size="12.5">· G1：structlog JSON + 轮转 + 跨异步 correlation_id</text>
   <text x="48" y="144" fill="#1e293b" font-size="12.5">· I2：ADR 0001–0012 架构取舍与量化演进阈值</text>
@@ -82,7 +82,7 @@ a.card:hover {{ border-color: var(--brand); transform: translateY(-2px); box-sha
   <h1>第 0 波（收口排雷）+ 第 1 波（原生多轮网关与评分护栏）10 篇实战教程</h1>
   <p class="lead">每一篇都按「大白话生活类比 → SVG 架构图解与方案取舍 → 真实代码拆解 → 3 步自学实操与自测闪卡 → 60 秒面试主动出击讲法 + 面试官毒辣连环追问满分答案」编写，完全离线可读。</p>
   <div class="meta-strip">
-    <div class="meta-box"><b>本次交付覆盖</b>第 0 波 5 项 + 第 1 波 5 项（共 10 篇）</div>
+    <div class="meta-box"><b>本次交付覆盖</b>第 0 波新 5 项（连同前序 F8 共 6/6 全清）+ 第 1 波 5/5 全清</div>
     <div class="meta-box"><b>累计已闭环</b>原安全止血 16 项 + 本次 10 项 + 5 项 ACCEPTED</div>
     <div class="meta-box"><b>质量门禁</b>独立 PR 审查 + 2,000+ 隔离测试全绿</div>
     <div class="meta-box"><b>推荐消化顺序</b>先读 I1/I2 建全局观 → 再啃 C7/B7/C1/B8/D9 核心深度</div>

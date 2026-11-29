@@ -144,19 +144,19 @@
 - 证据：docs/known-issues/reports/wave01/F3.html
 
 ## G1 · 2026-11-30 · DONE
-- 结论：structlog stderr JSON 结构化输出、RotatingFileHandler 大小轮转、敏感头脱敏，以及 HTTP 请求 → DB 任务载荷 → 3 类后台 Worker → AgentMetric.correlation_id 全链路贯通（140 项测试通过）。
+- 结论：structlog stderr JSON 结构化输出、RotatingFileHandler 大小轮转、默认防伪反射的统一 X-Request-ID（访问日志仅打最小安全标量不记录头/Query），以及 HTTP 请求 → DB 任务记录（StudyMessage / ScoringRun / ProjectRun）→ 3 类后台 Worker → AgentMetric.correlation_id 全链路贯通。
 - PR：https://github.com/Lueyu/CareerPilot/pull/52
 - 验证 SHA：95bb961
 - 证据：docs/known-issues/reports/wave01/G1.html
 
 ## I2 · 2026-11-30 · DONE
-- 结论：建立 docs/adr/0001–0012 架构决策记录与索引，明确单库 PG16、无状态网关、私有账本、出站 IP 钉死及 B5/B6/D7/D8/J4 五项 ACCEPTED 取舍的量化 Revisit Triggers。
+- 结论：建立 docs/adr/0001–0012 架构决策记录与索引，明确全局单并发认领锁、fail-closed 评分、零厂商 SDK、私有账本、出站 IP 钉死及 B5/B6/D7/D8/J4 五项 ACCEPTED 取舍的复核触发条件。
 - PR：https://github.com/Lueyu/CareerPilot/pull/53
 - 验证 SHA：db2051a
 - 证据：docs/known-issues/reports/wave01/I2.html
 
 ## C6 · 2026-11-30 · DONE
-- 结论：learning_feedback.py 引入 _format_context_notes 白名单格式化与定长裁剪，彻底根除 Python str(notes) 列表/字典字面量混入出题提示词与快照（36 项测试通过）。
+- 结论：learning_feedback.py 引入 _format_context_notes 纯函数（安全处理 str / Iterable[str]、拦截 Mapping/bytes 并保序去重），彻底根除 Python 列表字面量 ['...'] 混入 prepare_path 练习活动题干与冻结快照（36 项测试通过）。
 - PR：https://github.com/Lueyu/CareerPilot/pull/77
 - 验证 SHA：03c189a
 - 证据：docs/known-issues/reports/wave01/C6.html
@@ -192,6 +192,7 @@
 - 证据：docs/known-issues/reports/wave01/C1.html
 
 ## B8 · 2026-11-30 · DONE
-- 结论：新增 structured_output.py（Strict json_schema 递归编译器 + 显式 schema 400 零消耗释放预留与负向能力缓存 + 有界字段路径级 repair_shots 及跨尝试 usage 聚合）与 context_masking.py（bound_tool_output + Prefix-Cache 不变型 ObservationMasker），迁移 study_notes / interview_rewrite / memory（162 项隔离测试通过）。
+- 结论：新增 structured_output.py（Strict json_schema 递归编译器 + 显式 schema 400 零消耗释放预留与负向能力缓存 + 有界字段路径级 repair_shots 及跨尝试 usage 聚合）与 context_masking.py（bound_tool_output + Prefix-Cache 不变型 ObservationMasker），迁移 study_notes / interview_rewrite / api/v1/memory（162 项隔离测试通过）。
 - PR：https://github.com/Lueyu/CareerPilot/pull/82
+- 验证 SHA：80b6759
 - 证据：docs/known-issues/reports/wave01/B8.html
