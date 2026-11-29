@@ -279,7 +279,7 @@ class ChatCompletionStream:
             raw_r is not None and not isinstance(raw_r, str)
         ):
             self.fail("invalid_content")
-        reasoning = raw_rc if raw_rc is not None else raw_r
+        reasoning = raw_rc if raw_rc else (raw_r if raw_r is not None else raw_rc)
         if reasoning:
             try:
                 size = len(reasoning.encode("utf-8"))

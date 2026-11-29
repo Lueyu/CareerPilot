@@ -408,8 +408,11 @@ def main():
     )
     configure_logging(settings, log_file=worker_log)
     async def run():
+        from app.services.model_outbound import close_model_clients
         try:await serve(**vars(args))
-        finally:await engine.dispose()
+        finally:
+            await close_model_clients()
+            await engine.dispose()
     asyncio.run(run())
 
 if __name__=='__main__':main()

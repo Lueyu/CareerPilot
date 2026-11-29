@@ -167,6 +167,7 @@ async def _resolve(host: str, port: int, timeout: float) -> tuple[str, ...]:
 class VettedDialTarget:
     ip: str
     port: int
+    allowed_ips: frozenset[str] = frozenset()
 
 
 async def vetted_target(
@@ -185,7 +186,7 @@ async def vetted_target(
         raise OutboundPolicyError()
     for address in addresses:
         policy.check_address(origin, address)
-    return VettedDialTarget(str(addresses[0]), origin.port)
+    return VettedDialTarget(str(addresses[0]), origin.port, frozenset(str(a) for a in addresses))
 
 
 async def validate_model_url(value: str) -> None:
@@ -225,12 +226,12 @@ class PinnedNetworkBackend(httpcore.AsyncNetworkBackend):
 
 
 class PinnedModelTransport(httpx.AsyncHTTPTransport):
-    """Reuse HTTPX's stream/error bridge; bind httpcore keepalive pool to vetted IP."""
+    """Reuse HTTPX's stream/error bridge; bind httpcore keepalive pool to vetted IPs."""
 
     def __init__(self, endpoint: ModelEndpoint, policy: ModelOutboundPolicy):
         self.endpoint = endpoint
         self.policy = policy
-        self._pinned_ip: str | None = None
+        self._dialed_ips: set[str] = set()
         self._pool = httpcore.AsyncConnectionPool(
             ssl_context=_verified_tls(),
             max_connections=32,
@@ -241,7 +242,17 @@ class PinnedModelTransport(httpx.AsyncHTTPTransport):
         )
 
     def _record_dialed_ip(self, ip: str) -> None:
-        self._pinned_ip = ip
+        self._dialed_ips.add(ip)
+
+    def has_active_streams(self) -> bool:
+        return any(not conn.is_idle() and not conn.is_closed() for conn in self._pool.connections)
+
+    async def _evict_idle_connections(self) -> None:
+        idle = [conn for conn in list(self._pool.connections) if conn.is_idle()]
+        if idle:
+            await asyncio.gather(*(conn.aclose() for conn in idle), return_exceptions=True)
+        if not any(not conn.is_closed() for conn in self._pool.connections):
+            self._dialed_ips.clear()
 
     async def handle_async_request(self, request):
         if (
@@ -250,17 +261,23 @@ class PinnedModelTransport(httpx.AsyncHTTPTransport):
             or request.headers.get("host") != httpx.URL(self.endpoint.url).netloc.decode("ascii")
         ):
             raise OutboundPolicyError()
-        # If the pool already holds an open keepalive socket, re-verify DNS before reusing it
-        # so DNS rebinding cannot ride an already-established socket.
-        if any(not conn.is_closed() for conn in self._pool.connections):
-            target = await vetted_target(self.endpoint, self.policy)
-            if self._pinned_ip is not None and target.ip != self._pinned_ip:
-                await self._pool.aclose()
-                self._pinned_ip = None
+        # Only revalidate when idle keepalive sockets exist that httpcore might reuse;
+        # never close active in-flight streams on concurrent requests or round-robin DNS.
+        if any(conn.is_idle() for conn in self._pool.connections):
+            try:
+                target = await vetted_target(self.endpoint, self.policy)
+            except OutboundPolicyError:
+                await self._evict_idle_connections()
+                raise
+            allowed = target.allowed_ips or frozenset({target.ip})
+            if self._dialed_ips and not (self._dialed_ips <= allowed):
+                await self._evict_idle_connections()
+                self._dialed_ips &= allowed
         return await super().handle_async_request(request)
 
 
 _REAL_PINNED_TRANSPORT = PinnedModelTransport
+_CLEANUP_TASKS: set[asyncio.Task] = set()
 
 
 class _BorrowedModelTransport(httpx.AsyncBaseTransport):
@@ -299,10 +316,14 @@ def _acquire_transport(endpoint: ModelEndpoint, policy: ModelOutboundPolicy) -> 
     shared = table.get(key)
     if shared is None:
         if len(table) >= _MAX_POOLED_ORIGINS_PER_LOOP:
-            # Evict oldest idle entry if origin table grows full; fallback to unpooled if busy.
-            oldest_key = next(iter(table))
-            oldest = table.pop(oldest_key)
-            loop.create_task(oldest.aclose())
+            evict_key = next((k for k, cand in table.items() if not cand.has_active_streams()), None)
+            if evict_key is None:
+                # All pooled origins have active streams; fall back to unpooled single-call transport.
+                return PinnedModelTransport(endpoint, policy)
+            oldest = table.pop(evict_key)
+            task = loop.create_task(oldest.aclose())
+            _CLEANUP_TASKS.add(task)
+            task.add_done_callback(_CLEANUP_TASKS.discard)
         shared = PinnedModelTransport(endpoint, policy)
         table[key] = shared
     return _BorrowedModelTransport(shared)
@@ -315,11 +336,12 @@ async def close_model_clients() -> None:
     except RuntimeError:
         return
     table = _LOOP_POOLS.pop(loop, None)
-    if not table:
-        return
-    transports = list(table.values())
-    table.clear()
-    await asyncio.gather(*(t.aclose() for t in transports), return_exceptions=True)
+    pending_cleanups = [t for t in list(_CLEANUP_TASKS) if t.get_loop() is loop]
+    transports = list(table.values()) if table else []
+    if table:
+        table.clear()
+    if transports or pending_cleanups:
+        await asyncio.gather(*(t.aclose() for t in transports), *pending_cleanups, return_exceptions=True)
 
 
 def pooled_origin_count() -> int:

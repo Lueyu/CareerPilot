@@ -248,6 +248,106 @@ async def test_vetted_connection_pool_reuses_keepalive_socket_and_blocks_dns_reb
 
 
 @pytest.mark.asyncio
+async def test_concurrent_active_sse_stream_survives_round_robin_dns_and_reuses_pool(monkeypatch, mock_private_billing):
+    """Round-robin DNS reordering across multi-IP records must NOT kill an active SSE stream or evict warm sockets."""
+    await model_outbound.close_model_clients()
+    first_chunk_arrived = asyncio.Event()
+    release_first_stream = asyncio.Event()
+    dial_count = 0
+
+    real_connect = model_outbound.AnyIOBackend.connect_tcp
+
+    async def counting_connect(self, host, port, **kwargs):
+        nonlocal dial_count
+        dial_count += 1
+        return await real_connect(self, "127.0.0.1", port, **kwargs)
+
+    monkeypatch.setattr(model_outbound.AnyIOBackend, "connect_tcp", counting_connect)
+
+    async def dual_sse_server(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while True:
+                try:
+                    headers = await reader.readuntil(b"\r\n\r\n")
+                except (asyncio.IncompleteReadError, ConnectionResetError):
+                    break
+                length = next(
+                    (
+                        int(line.split(b":", 1)[1].strip())
+                        for line in headers.split(b"\r\n")
+                        if line.lower().startswith(b"content-length:")
+                    ),
+                    0,
+                )
+                raw_body = await reader.readexactly(length) if length else b"{}"
+                req = json.loads(raw_body.decode("utf-8"))
+                tag = req["messages"][-1]["content"]
+                if tag == "stream-a":
+                    writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n")
+                    c1 = event({"choices": [{"index": 0, "delta": {"content": "hello-"}, "finish_reason": None}]})
+                    writer.write(f"{len(c1):x}\r\n".encode() + c1 + b"\r\n")
+                    await writer.drain()
+                    first_chunk_arrived.set()
+                    await release_first_stream.wait()
+                    c2 = event({"choices": [{"index": 0, "delta": {"content": "world"}, "finish_reason": None}]}) + event({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}) + DONE
+                    writer.write(f"{len(c2):x}\r\n".encode() + c2 + b"\r\n0\r\n\r\n")
+                    await writer.drain()
+                else:
+                    body = json.dumps(
+                        {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": f"ok:{tag}"}}]}
+                    ).encode("utf-8")
+                    writer.write(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                        + f"Content-Length: {len(body)}\r\n".encode("ascii")
+                        + b"Connection: keep-alive\r\n\r\n"
+                        + body
+                    )
+                    await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(dual_sse_server, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    origin = f"https://rr-cloud.example:{port}"
+    # Use http local origin so TLS cert isn't needed on local_sse_server
+    origin = f"http://rr-cloud.example:{port}"
+    monkeypatch.setattr(get_settings(), "model_local_origins", [origin])
+
+    dns_order = ["93.184.216.34", "93.184.216.35"]
+    monkeypatch.setattr(get_settings(), "model_local_origins", [origin])
+    # Allow both public IPs via standard check_address (is_global=True!) + http local origin
+    async def round_robin_resolve(host, p, timeout):
+        ans = tuple(dns_order)
+        dns_order.reverse()  # Flip order on every DNS lookup!
+        return ans
+
+    monkeypatch.setattr(model_outbound, "_resolve", round_robin_resolve)
+    cfg = {"provider": "openai", "model": "gpt-4.1-mini", "base_url": f"{origin}/v1", "api_key": "sk-synthetic"}
+    try:
+        adapter = AgentAdapter()
+        stream_task = asyncio.create_task(adapter.complete(prompt_messages("s", "stream-a"), cfg=cfg, stream=True))
+        await asyncio.wait_for(first_chunk_arrived.wait(), 3.0)
+
+        # While stream-a is mid-flight, fire concurrent request b AND sequential request c under round-robin DNS!
+        res_b = await adapter.complete(prompt_messages("s", "req-b"), cfg=cfg)
+        assert res_b.ok and res_b.content == "ok:req-b"
+        res_c = await adapter.complete(prompt_messages("s", "req-c"), cfg=cfg)
+        assert res_c.ok and res_c.content == "ok:req-c"
+        # req-c reused req-b's idle keepalive connection despite DNS flipping [34, 35] <-> [35, 34]!
+        assert dial_count == 2
+
+        release_first_stream.set()
+        res_a = await asyncio.wait_for(stream_task, 3.0)
+        assert res_a.ok and res_a.content == "hello-world"
+    finally:
+        release_first_stream.set()
+        await model_outbound.close_model_clients()
+        server.close()
+        await server.wait_closed()
+
+
+@pytest.mark.asyncio
 async def test_study_chat_async_draft_flusher_decouples_slow_db_writes_from_sse_stream(
     monkeypatch, db_session, test_workspace, mock_private_billing
 ):

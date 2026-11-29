@@ -670,6 +670,8 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             flush_signal.set()
             flusher_task.cancel()
             await asyncio.gather(flusher_task, return_exceptions=True)
+        if flusher_interrupted:
+            raise InterruptedError
         if timed_out or result is None:
             # Adapter cancellation cleanup records cancellation; the outer deadline owns the reason.
             result = LLMCallResult(ok=False, error={"kind": "timeout"}, meta=attempt_meta)
