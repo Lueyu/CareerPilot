@@ -19,7 +19,8 @@ from sqlalchemy.engine import make_url
 
 ROOT = Path(__file__).resolve().parents[2]
 RUN = Path(os.environ.get('F6_EVIDENCE_DIR', ROOT / '.agent-runs/f6-tests'))
-PGBIN = Path(os.environ.get('F6_PG_BIN', 'C:/Users/97956/scoop/apps/postgresql/current/bin'))
+_DEFAULT_PGBIN = 'C:/Users/97956/scoop/apps/postgresql/current/bin' if sys.platform == 'win32' else '/usr/lib/postgresql/16/bin'
+PGBIN = Path(os.environ.get('F6_PG_BIN', _DEFAULT_PGBIN))
 
 
 @pytest_asyncio.fixture
@@ -215,7 +216,16 @@ async def test_actual_encrypted_drill_and_controlled_standby(db_session, test_wo
     # Client acknowledgement can fail after a real successful COMMIT. Keep target and reconcile read-only.
     shim = tmp_path / 'ack-tools'
     shim.mkdir()
-    (shim / 'psql.cmd').write_text(f'@echo off\n"{PGBIN / "psql.exe"}" %*\nif errorlevel 1 exit /b %errorlevel%\necho %* | findstr /C:"--single-transaction" >nul\nif not errorlevel 1 exit /b 31\nexit /b 0\n')
+    if sys.platform == 'win32':
+        (shim / 'psql.cmd').write_text(f'@echo off\n"{PGBIN / "psql.exe"}" %*\nif errorlevel 1 exit /b %errorlevel%\necho %* | findstr /C:"--single-transaction" >nul\nif not errorlevel 1 exit /b 31\nexit /b 0\n')
+    else:
+        real_psql = PGBIN / 'psql' if (PGBIN / 'psql').exists() else Path(shutil.which('psql') or '/usr/bin/psql')
+        psql_sh = shim / 'psql'
+        psql_sh.write_text(
+            f'#!/usr/bin/env sh\n"{real_psql}" "$@"\nrc=$?\nif [ $rc -ne 0 ]; then exit $rc; fi\ncase "$*" in *"--single-transaction"*) exit 31 ;; esac\nexit 0\n',
+            encoding='utf-8',
+        )
+        psql_sh.chmod(0o755)
     ack_env = {**env, 'PATH': str(shim) + os.pathsep + env['PATH']}
     ack_target = 'f6_ack_' + uuid4().hex[:12] + '_test'
     ack_receipt = RUN / 'lost-ack.json'
@@ -302,10 +312,21 @@ async def test_actual_encrypted_drill_and_controlled_standby(db_session, test_wo
     before_failure = {path.name for path in storage.glob('cpbackup-*')}
     tools = tmp_path / 'failed-remote-tools'
     tools.mkdir()
-    (tools / 'ssh.cmd').write_text('@exit /b 0\n')
     signal = tmp_path / 'upload-started'
     release = tmp_path / 'release-upload'
-    (tools / 'rsync.cmd').write_text(f'@echo pending>"{signal}"\n@pwsh -NoProfile -Command "while (-not (Test-Path -LiteralPath $env:F6_RELEASE_FILE)) {{ Start-Sleep -Milliseconds 100 }}; exit 12"\n')
+    if sys.platform == 'win32':
+        (tools / 'ssh.cmd').write_text('@exit /b 0\n')
+        (tools / 'rsync.cmd').write_text(f'@echo pending>"{signal}"\n@pwsh -NoProfile -Command "while (-not (Test-Path -LiteralPath $env:F6_RELEASE_FILE)) {{ Start-Sleep -Milliseconds 100 }}; exit 12"\n')
+    else:
+        ssh_sh = tools / 'ssh'
+        ssh_sh.write_text('#!/usr/bin/env sh\nexit 0\n', encoding='utf-8')
+        ssh_sh.chmod(0o755)
+        rsync_sh = tools / 'rsync'
+        rsync_sh.write_text(
+            f'#!/usr/bin/env sh\nprintf pending > "{signal}"\nwhile [ ! -e "$F6_RELEASE_FILE" ]; do sleep 0.1; done\nexit 12\n',
+            encoding='utf-8',
+        )
+        rsync_sh.chmod(0o755)
     ssh_identity = tmp_path / 'synthetic-ssh-key'
     known_hosts = tmp_path / 'synthetic-known-hosts'
     ssh_identity.write_text('synthetic only')
@@ -415,8 +436,14 @@ def test_offsite_failure_is_explicit_and_local_bundle_survives(tmp_path):
     # Controlled transport executables. No DNS, SSH server, credentials or actual remote is used.
     fake = tmp_path / 'fake-tools'
     fake.mkdir()
-    (fake / 'ssh.cmd').write_text('@exit /b 0\n')
-    (fake / 'rsync.cmd').write_text('@exit /b 12\n')
+    if sys.platform == 'win32':
+        (fake / 'ssh.cmd').write_text('@exit /b 0\n')
+        (fake / 'rsync.cmd').write_text('@exit /b 12\n')
+    else:
+        for name, code in (('ssh', 0), ('rsync', 12)):
+            tool = fake / name
+            tool.write_text(f'#!/usr/bin/env sh\nexit {code}\n', encoding='utf-8')
+            tool.chmod(0o755)
     known = tmp_path / 'known_hosts'
     identity = tmp_path / 'ssh_synthetic_identity'
     known.write_text('synthetic-only')

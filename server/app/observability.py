@@ -150,8 +150,8 @@ class _FallbackBoundLogger:
 
 
 def get_logger(name: str):
-    """Return a structured logger backed by structlog (or stdlib JSON fallback)."""
-    if structlog is not None:
+    """Return a structured logger backed by structlog once configured, else stdlib."""
+    if structlog is not None and _configured:
         return structlog.get_logger(name)
     return _FallbackBoundLogger(name)
 
@@ -208,7 +208,7 @@ def configure_logging(
             root.removeHandler(existing)
             existing.close()
 
-    stream = logging.StreamHandler(sys.stdout)
+    stream = logging.StreamHandler(sys.stderr)
     stream.setFormatter(formatter)
     stream._careerpilot_handler = True
     root.addHandler(stream)

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Literal
@@ -55,10 +56,16 @@ class _VisibleText(HTMLParser):
             self.parts.append(data)
 
 
+_BOGUS_MARKED_DECL = re.compile(r"<!\[(?!CDATA\[)", re.IGNORECASE)
+
+
 def visible_answer(answer_html):
+    raw = answer_html or ""
+    if _BOGUS_MARKED_DECL.search(raw):
+        return ""
     parser = _VisibleText()
     try:
-        parser.feed(answer_html or "")
+        parser.feed(raw)
         parser.close()
     except AssertionError:
         return ""
