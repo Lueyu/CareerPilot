@@ -5,8 +5,7 @@
 #              with ZERO `--ignore` exemptions against ephemeral Postgres 16;
 #              frontend: `npm ci`, `npm test`, `npm run typecheck`, `npm run build`;
 #              gate-contract: `test_ci_gate.py` verifying zero exemptions, cleared
-#              credentials, pinned timezone, and G6-compliant >=24-char ephemeral
-#              test DB secret.
+#              credentials, pinned timezone, PG16/age v1.3.2 parity, and G6 secrets.
 #   ADVISORY   lint-baseline (`ruff` / `eslint` / `knip`): publishes exit codes
 #              to job summary without blocking PRs so style/lint debt is tracked
 #              independently of functional correctness.
@@ -33,7 +32,7 @@ concurrency:
 jobs:
   backend:
     name: Backend · isolated pytest (full suite, zero exemptions)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     services:
       postgres:
@@ -60,14 +59,25 @@ jobs:
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
-      - name: Install PostgreSQL 16 client tools matching service major version
+      - name: Install PostgreSQL 16 client & age v1.3.2 (fail-closed version checks)
         working-directory: .
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-client-16 || sudo apt-get install -y --no-install-recommends postgresql-client
-          if [ -d /usr/lib/postgresql/16/bin ]; then
-            echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
-          fi
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+          test -x /usr/lib/postgresql/16/bin/pg_dump
+          test -x /usr/lib/postgresql/16/bin/pg_restore
+          /usr/lib/postgresql/16/bin/pg_dump --version | grep -E '\(PostgreSQL\) 16\.'
+          /usr/lib/postgresql/16/bin/pg_restore --version | grep -E '\(PostgreSQL\) 16\.'
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+          echo "F6_PG_BIN=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
+
+          curl -fsSL https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz -o /tmp/age.tar.gz
+          tar -xzf /tmp/age.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/age/age /usr/local/bin/age
+          sudo install -m 0755 /tmp/age/age-keygen /usr/local/bin/age-keygen
+          /usr/local/bin/age --version | grep -Fx 'v1.3.2'
+          echo "AGE_BIN=/usr/local/bin/age" >> "$GITHUB_ENV"
+          echo "AGE_KEYGEN_BIN=/usr/local/bin/age-keygen" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -88,6 +98,7 @@ jobs:
           GITCODE_TOKEN: ""
           PORTAL_AUTO_MERGE: "false"
         run: |
+          pg_dump --version | grep -E '\(PostgreSQL\) 16\.'
           python run_isolated_tests.py tests -q --tb=short
 
   frontend:

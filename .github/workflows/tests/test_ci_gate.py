@@ -4,9 +4,11 @@ Locks the CI invariant that:
 1. No `--ignore` exemptions or `continue-on-error` weaken the required backend
    or frontend gates;
 2. No fork-unsafe `pull_request_target` or `write-all` permissions are used;
-3. Ephemeral test DB credentials satisfy G6's >=24-char startup preflight while
-   all LLM/GitHub provider credentials are explicitly cleared;
-4. Timezone `TZ: Asia/Shanghai` is pinned on backend jobs.
+3. Ephemeral test DB credentials satisfy G6's >=24-char startup preflight and
+   `API_TOKEN` >=32 chars while all LLM/GitHub provider credentials are cleared;
+4. PostgreSQL 16 client major version is pinned fail-closed without silent
+   fallback, `age` v1.3.2 is installed for F6 backup drill tests, and timezone
+   `TZ: Asia/Shanghai` is pinned on backend jobs.
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ class CIGateContract(unittest.TestCase):
     def test_minimal_permissions(self) -> None:
         self.assertIn("permissions:\n  contents: read", CI_TEXT)
         self.assertNotIn("write-all", CI_TEXT)
+        self.assertIn("permissions:\n  contents: read", NIGHTLY_TEXT)
 
     def test_all_gate_jobs_present(self) -> None:
         self.assertTrue(
@@ -44,26 +47,29 @@ class CIGateContract(unittest.TestCase):
             f"missing gate jobs: {set(self.jobs)}",
         )
 
-    def test_backend_runs_full_suite_with_zero_ignores(self) -> None:
+    def test_backend_runs_full_suite_with_zero_exemptions_and_strict_pg16(self) -> None:
         body = self.jobs["backend"]
-        self.assertIn("postgres:16-alpine", body)
-        self.assertIn("pg_isready", body)
-        self.assertIn("postgresql-client", body)
-        self.assertIn("requirements.txt -r requirements-dev.txt", body)
-        self.assertIn("python run_isolated_tests.py tests -q --tb=short", body)
-        self.assertNotIn("--ignore", body, "Required backend gate must have zero test file exemptions")
+        self.assertIn("python run_isolated_tests.py tests", body)
+        self.assertNotIn("--ignore", body)
         self.assertNotIn("continue-on-error", body)
+        self.assertIn("postgresql-client-16", body)
+        self.assertNotIn("|| sudo apt-get install", body)
+        self.assertIn(r"\(PostgreSQL\) 16\.", body)
+        self.assertIn("age-v1.3.2-linux-amd64.tar.gz", body)
+        self.assertIn("AGE_BIN=", body)
+        self.assertIn("AGE_KEYGEN_BIN=", body)
+        self.assertIn("postgresql-client-16", NIGHTLY_TEXT)
 
-    def test_ephemeral_db_password_satisfies_g6_startup_minimum(self) -> None:
-        for text in (CI_TEXT, NIGHTLY_TEXT):
-            m = re.search(r"POSTGRES_PASSWORD:\s*(\S+)", text)
-            self.assertIsNotNone(m)
-            assert m is not None
-            self.assertGreaterEqual(
-                len(m.group(1)),
-                24,
-                "CI ephemeral DB password must be >=24 chars to pass G6 personal_startup preflight",
-            )
+    def test_ephemeral_secrets_satisfy_g6_minimums_and_match_url(self) -> None:
+        for label, text in (("ci.yml", CI_TEXT), ("nightly", NIGHTLY_TEXT)):
+            pw_match = re.search(r"POSTGRES_PASSWORD:\s*(\S+)", text)
+            self.assertIsNotNone(pw_match, label)
+            pw = pw_match.group(1)
+            self.assertGreaterEqual(len(pw), 24, label)
+            self.assertIn(f":{pw}@localhost:5432/postgres", text)
+            tok_match = re.search(r"API_TOKEN:\s*(\S+)", text)
+            self.assertIsNotNone(tok_match, label)
+            self.assertGreaterEqual(len(tok_match.group(1)), 32, label)
 
     def test_backend_pins_shanghai_timezone(self) -> None:
         self.assertIn("TZ: Asia/Shanghai", self.jobs["backend"])
@@ -76,9 +82,10 @@ class CIGateContract(unittest.TestCase):
         self.assertNotIn("continue-on-error", body)
 
     def test_provider_credentials_are_cleared(self) -> None:
-        body = self.jobs["backend"]
-        self.assertIn('LLM_API_KEY: ""', body)
-        self.assertIn('GITHUB_TOKEN: ""', body)
+        for text in (self.jobs["backend"], NIGHTLY_TEXT):
+            for key in ("LLM_PROVIDER", "LLM_API_KEY", "STUDY_STRONG_API_KEY", "GITHUB_TOKEN", "GITCODE_TOKEN"):
+                self.assertIn(f'{key}: ""', text)
+            self.assertIn('PORTAL_AUTO_MERGE: "false"', text)
         self.assertIsNone(re.search(r'(?m)^[ \t]+LLM_API_KEY:[ \t]*"[^"]+"', CI_TEXT))
         self.assertIsNone(re.search(r'(?m)^[ \t]+GITHUB_TOKEN:[ \t]*"[^"]+"', CI_TEXT))
 

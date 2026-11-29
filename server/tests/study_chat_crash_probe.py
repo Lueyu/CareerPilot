@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import sysconfig
@@ -20,10 +21,11 @@ from sqlalchemy.engine import make_url
 from test_llm_stream_transport import DONE, frame
 
 from app.models.study_chat import StudyMessage
+from app.services.local_credentials import enroll
 
 SERVER = Path(__file__).resolve().parents[1]
 LOOPBACK = "127.0.0.1"
-TOKEN = "synthetic-crash-probe"
+TOKEN = "cp_crash_probe_" + secrets.token_urlsafe(32)
 MODEL = "fixture-flash"
 PARTIAL = "Durable first sentence."
 FINAL = "Manual retry completed."
@@ -53,6 +55,8 @@ async def test_api_kill_restart_with_shared_database(db_session, test_workspace,
     expected_call = ("/v1/chat/completions", MODEL, True, f"Bearer {TOKEN}")
     calls = []
     release = threading.Event()
+    await enroll(db_session, TOKEN)
+    await db_session.commit()
 
     class Provider(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -88,6 +92,17 @@ async def test_api_kill_restart_with_shared_database(db_session, test_workspace,
         # All HTTP is plain loopback. Avoid loading the host's CA bundle in these children.
         empty_ca = tmp_path / "empty-ca"
         empty_ca.mkdir()
+        base_url = f"http://{LOOPBACK}:{provider.server_port}/v1"
+        origin = f"http://{LOOPBACK}:{provider.server_port}"
+        prices = [
+            {
+                "provider": "deepseek",
+                "base_url": base_url,
+                "model": MODEL,
+                "input_cny_per_million": "1",
+                "output_cny_per_million": "2",
+            }
+        ]
         child_env = {
             **{name: value for name, value in os.environ.items() if not name.startswith("UVICORN_")},
             "DATABASE_URL": os.environ["CAREERPILOT_TEST_DATABASE_URL"],
@@ -95,12 +110,17 @@ async def test_api_kill_restart_with_shared_database(db_session, test_workspace,
             "WORKSPACE_TOKEN_HASHES": "{}",
             "DEFAULT_WORKSPACE_SLUG": test_workspace.slug,
             "LLM_PROVIDER": "deepseek",
-            "LLM_BASE_URL": f"http://{LOOPBACK}:{provider.server_port}/v1",
+            "LLM_BASE_URL": base_url,
             "LLM_API_KEY": TOKEN,
             "LLM_MODEL": MODEL,
+            "MODEL_LOCAL_ORIGINS": json.dumps([origin]),
+            "PRIVATE_LLM_PRICES": json.dumps(prices),
+            "PRIVATE_LLM_DAILY_BUDGET_CNY": "100",
             "STUDY_FLASH_MODEL": MODEL,
+            "STUDY_FLASH_OUTPUT_TOKENS": "1024",
             "STUDY_STRONG_MODEL": "",
             "STUDY_TIMEOUT_SECONDS": "1800",
+            "LOG_FILE": "",
             "NO_PROXY": "*",
             "no_proxy": "*",
             "SSL_CERT_FILE": "",
