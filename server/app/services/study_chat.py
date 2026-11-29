@@ -152,8 +152,10 @@ def fit_messages(data, question, instruction, capacity, *, language: Locale = "z
     ]
 
     def render() -> list[dict]:
+        from app.services.untrusted_source import source_json
+
         envelope = {**material, "recent_turn_ids": [t["id"] for t in turns if t.get("id") is not None]}
-        ctx_json = json.dumps(envelope, ensure_ascii=False)
+        ctx_json = source_json(envelope)
         final_user = f"<context_materials>\n{ctx_json}\n</context_materials>\n\n{tail}"
         msgs: list[dict] = [{"role": "system", "content": instruction}]
         for t in turns:

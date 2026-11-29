@@ -243,11 +243,14 @@ class AgentAdapter:
             or not math.isfinite(first_content_timeout)
         ):
             return LLMCallResult(ok=False, error={"kind": "configuration"}, meta=call_meta)
+        if response_format is not None and not isinstance(response_format, Mapping):
+            return LLMCallResult(ok=False, error={"kind": "configuration"}, meta=call_meta)
         if tools is not None and (
             not isinstance(tools, Sequence)
             or isinstance(tools, (str, bytes))
             or len(tools) == 0
             or len(tools) > 64
+            or any(not isinstance(t, Mapping) for t in tools)
         ):
             return LLMCallResult(ok=False, error={"kind": "configuration"}, meta=call_meta)
 
@@ -384,8 +387,15 @@ class AgentAdapter:
                                 )
                     content_out = stream_result.get("content")
                     raw_stream_tools = stream_result.get("tool_calls")
-                    if raw_stream_tools:
-                        tool_calls_out = _parse_response_tool_calls(raw_stream_tools)
+                    if raw_stream_tools is not None:
+                        if not isinstance(raw_stream_tools, list):
+                            raise ValueError("invalid stream tool_calls")
+                        if raw_stream_tools:
+                            if not tools:
+                                raise ValueError("unsolicited tool_calls in non-tool request")
+                            tool_calls_out = _parse_response_tool_calls(raw_stream_tools)
+                    if call_meta.get("finish_reason") == "tool_calls" and not tool_calls_out:
+                        raise ValueError("finish_reason=tool_calls without tool_calls")
                     ok = True
                 finally:
                     validated_usage = reader.usage
@@ -435,9 +445,14 @@ class AgentAdapter:
                     message_obj = choice["message"]
                     raw_msg_tools = message_obj.get("tool_calls")
                     if raw_msg_tools is not None:
-                        if not tools:
-                            raise ValueError("unsolicited tool_calls in non-tool request")
-                        tool_calls_out = _parse_response_tool_calls(raw_msg_tools)
+                        if not isinstance(raw_msg_tools, list):
+                            raise ValueError("invalid response tool_calls")
+                        if raw_msg_tools:
+                            if not tools:
+                                raise ValueError("unsolicited tool_calls in non-tool request")
+                            tool_calls_out = _parse_response_tool_calls(raw_msg_tools)
+                    if finish == "tool_calls" and not tool_calls_out:
+                        raise ValueError("finish_reason=tool_calls without tool_calls")
                     content = message_obj.get("content")
                     if isinstance(content, str):
                         call_meta.update(

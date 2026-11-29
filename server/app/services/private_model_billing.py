@@ -95,23 +95,28 @@ def messages_input_ceiling(
     """Compute a conservative UTF-8 byte ceiling across a native messages list."""
     if not isinstance(messages, Sequence) or isinstance(messages, (str, bytes)) or not 1 <= len(messages) <= 256:
         raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
-    body_bytes = 0
-    for item in messages:
-        if not isinstance(item, Mapping) or not isinstance(item.get("role"), str):
-            raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
-        content = item.get("content")
-        if isinstance(content, str):
-            body_bytes += len(content.encode("utf-8"))
-        elif content is not None:
-            raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
-        for key in ("name", "tool_call_id"):
-            val = item.get(key)
-            if isinstance(val, str):
-                body_bytes += len(val.encode("utf-8"))
-        if item.get("tool_calls"):
-            body_bytes += len(json.dumps(item["tool_calls"], ensure_ascii=False).encode("utf-8"))
-    extra_framing = 16 * max(0, len(messages) - 2)
-    tool_bytes = (len(json.dumps(list(tools), ensure_ascii=False).encode("utf-8")) + 128) if tools else 0
+    if tools is not None and (not isinstance(tools, Sequence) or isinstance(tools, (str, bytes))):
+        raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
+    try:
+        body_bytes = 0
+        for item in messages:
+            if not isinstance(item, Mapping) or not isinstance(item.get("role"), str):
+                raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
+            content = item.get("content")
+            if isinstance(content, str):
+                body_bytes += len(content.encode("utf-8"))
+            elif content is not None:
+                raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
+            for key in ("name", "tool_call_id"):
+                val = item.get(key)
+                if isinstance(val, str):
+                    body_bytes += len(val.encode("utf-8"))
+            if item.get("tool_calls"):
+                body_bytes += len(json.dumps(item["tool_calls"], ensure_ascii=False).encode("utf-8"))
+        extra_framing = 16 * max(0, len(messages) - 2)
+        tool_bytes = (len(json.dumps(list(tools), ensure_ascii=False).encode("utf-8")) + 128) if tools else 0
+    except (TypeError, ValueError):
+        raise BudgetPolicyError("BILLING_CONFIGURATION", status=503) from None
     return body_bytes + 384 + extra_framing + tool_bytes
 
 

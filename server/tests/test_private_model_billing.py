@@ -618,3 +618,35 @@ async def test_autopilot_settlement_failure_retains_started_request_usage_and_bi
     assert exc.value.request_meta["billing_call_id"] == call.id
     assert exc.value.usage == {"prompt_tokens": 5, "completion_tokens": 3}
     assert len(metered.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_multiturn_tool_calls_and_tools_schema_increment_real_reservation_ceiling(metered):
+    """Multi-turn assistant(tool_calls) + tool(tool_call_id) + tools schema reserve strictly more than bare 2-turn."""
+    metered.transport(lambda r: response({"prompt_tokens": 40, "completion_tokens": 10, "total_tokens": 50}))
+    bare_res = await AgentAdapter().complete(
+        prompt_messages("s", "u"), cfg={**CONFIG, "output_limit": 500}, billing_scope=metered.scope
+    )
+    assert bare_res.ok
+    bare_row = (await metered.rows())[-1]
+
+    rich_messages = [
+        {"role": "system", "content": "s"},
+        {"role": "user", "content": "u"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": '{"k":"v"}'}}],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "name": "lookup", "content": '{"found":true}'},
+        {"role": "user", "content": "summarize"},
+    ]
+    tools = [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]
+    rich_res = await AgentAdapter().complete(
+        rich_messages, cfg={**CONFIG, "output_limit": 500}, tools=tools, billing_scope=metered.scope
+    )
+    assert rich_res.ok
+    rich_row = (await metered.rows())[-1]
+    assert rich_row.reserved_nano_cny > bare_row.reserved_nano_cny
+    assert rich_row.state == "SETTLED"
+
