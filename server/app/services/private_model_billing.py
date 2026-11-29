@@ -1,5 +1,4 @@
 """Private requests reserve money before transport, using independent transactions."""
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -91,33 +90,26 @@ def messages_input_ceiling(
     messages: Sequence[Mapping[str, Any]],
     *,
     tools: Sequence[Mapping[str, Any]] | None = None,
+    provider: str | None = None,
+    model: str | None = None,
 ) -> int:
-    """Compute a conservative UTF-8 byte ceiling across a native messages list."""
+    """Compute a conservative token ceiling across a native messages list (C1 + ADR 0008)."""
     if not isinstance(messages, Sequence) or isinstance(messages, (str, bytes)) or not 1 <= len(messages) <= 256:
         raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
     if tools is not None and (not isinstance(tools, Sequence) or isinstance(tools, (str, bytes))):
         raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
+    for item in messages:
+        if not isinstance(item, Mapping) or not isinstance(item.get("role"), str):
+            raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
+        content = item.get("content")
+        if content is not None and not isinstance(content, str):
+            raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
+    from app.services.token_counter import DEFAULT_TOKEN_COUNTER
+
     try:
-        body_bytes = 0
-        for item in messages:
-            if not isinstance(item, Mapping) or not isinstance(item.get("role"), str):
-                raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
-            content = item.get("content")
-            if isinstance(content, str):
-                body_bytes += len(content.encode("utf-8"))
-            elif content is not None:
-                raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
-            for key in ("name", "tool_call_id"):
-                val = item.get(key)
-                if isinstance(val, str):
-                    body_bytes += len(val.encode("utf-8"))
-            if item.get("tool_calls"):
-                body_bytes += len(json.dumps(item["tool_calls"], ensure_ascii=False).encode("utf-8"))
-        extra_framing = 16 * max(0, len(messages) - 2)
-        tool_bytes = (len(json.dumps(list(tools), ensure_ascii=False).encode("utf-8")) + 128) if tools else 0
+        return DEFAULT_TOKEN_COUNTER.billing_ceiling(messages, tools=tools, provider=provider, model=model)
     except (TypeError, ValueError):
         raise BudgetPolicyError("BILLING_CONFIGURATION", status=503) from None
-    return body_bytes + 384 + extra_framing + tool_bytes
 
 
 async def _lock(db):
@@ -155,7 +147,7 @@ async def reserve(
         raise BudgetPolicyError("DAILY_BUDGET_REQUIRED", status=503)
     if type(max_tokens) is not int or not 0 < max_tokens <= 32000:
         raise BudgetPolicyError("OUTPUT_LIMIT_REQUIRED", status=503)
-    input_ceiling = messages_input_ceiling(messages, tools=tools)
+    input_ceiling = messages_input_ceiling(messages, tools=tools, provider=cfg.get("provider"), model=cfg.get("model"))
     reserved = cost(input_ceiling, max_tokens, input_price, output_price)
     clock = now()
     day = clock.astimezone(CHINA).date()

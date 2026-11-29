@@ -24,7 +24,7 @@
 | [0001: 后台任务全局单并发](0001-global-single-worker-concurrency.md) | `ACCEPTED` | F2 / E1 | 用 PostgreSQL 事务级 advisory lock 串行化评分与项目分析 worker 认领决策，锁不跨网络执行窗口。 |
 | [0002: 评分与证据链 fail-closed](0002-fail-closed-scoring-and-evidence.md) | `ACCEPTED` | B5 / D7 / C5 | LLM 故障走确定性规则降级，样本不足标 `INSUFFICIENT_EVIDENCE`，未执行验证禁止伪装成已验证。 |
 | [0003: 不引入 LLM 与可观测性厂商 SDK](0003-no-vendor-sdk.md) | `ACCEPTED` | B7 / G2 / G1 | 用 `httpx` 直连兼容接口、PostgreSQL 自建指标与轻量日志链路，避免隐式重试和重依赖绑定。 |
-| [0004: 用 UTF-8 字节估算 token 预算](0004-utf8-byte-token-budget.md) | `ACCEPTED` | C1 / D6 | 启动期零分词器依赖的 UTF-8 字节启发式预算并自报口径；待 `C1` 模型感知分词器落地后取代。 |
+| [0004: 用 UTF-8 字节估算 token 预算](0004-utf8-byte-token-budget.md) | `SUPERSEDED` | C1 / D6 | 启动期 UTF-8 字节启发式记录；已由 `C1` 模型感知 `TokenCounter`（区分窗口精确裁剪与账本安全上界）取代。 |
 | [0005: evolution 策略激活默认熔断](0005-accepted-evolution-activation-fuse.md) | `ACCEPTED` | B5 | 离线投影样本不足以证明因果增益，在灰度、指标守护与自动回滚齐备前硬编码关闭策略激活。 |
 | [0006: 追问建议与学习计划保持确定性规则](0006-accepted-rule-based-followup-and-planner.md) | `ACCEPTED` | B6 / D3 | 追问与学习计划由失分项确定性推导以保可复现归因，待 D3 难度标定后再评估模型排序。 |
 | [0007: 代码题不执行用户代码，保持静态评审](0007-accepted-no-code-sandbox.md) | `ACCEPTED` | D7 | 个人实例不直接运行不可信代码，证据显式标注 `NOT_EXECUTED` 并拦截「测试已通过」虚假声明。 |
