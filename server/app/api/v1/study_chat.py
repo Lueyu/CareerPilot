@@ -361,7 +361,7 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
         raise HTTPException(409, localized_message("errors.a_reply_is_still_being_generated_wait_for_it"))
 
     try:
-        workflow_binding = mock_interview.validate_turn(row.context.get("interview_workflow"), body,
+        workflow_binding = mock_interview.validate_turn(normalize_workflow(row.context.get("interview_workflow")), body,
             (await session.scalars(messages.order_by(StudyMessage.id).execution_options(populate_existing=True))).all())
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -525,7 +525,7 @@ async def retry(session_id: int, message_id: int, tasks: BackgroundTasks, sessio
     if row.status != "active":
         raise HTTPException(409, localized_message("errors.resume_the_study_session_before_continuing"))
     try:
-        mock_interview.validate_retry(row.context.get("interview_workflow"), reply)
+        mock_interview.validate_retry(normalize_workflow(row.context.get("interview_workflow")), reply)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     if await session.scalar(select(StudyMessage.id).where(

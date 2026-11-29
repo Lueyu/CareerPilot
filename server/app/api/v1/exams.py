@@ -38,7 +38,6 @@ from app.services.bank_practice import is_bank_practice_snapshot, is_private_lib
 from app.services.competency import recompute_skill_states
 from app.services.experienced_bank import catalog_questions, is_owned_question, load_catalog
 from app.generation_i18n import with_output_language
-from app.services.followup import suggest_followups
 from app.services.interview_exam import InterviewExamConfig, answer_format, localized, select_interview_paper
 from app.services.learning_loop import complete_retest_for_exam
 from app.services.llm import adapter as llm_adapter

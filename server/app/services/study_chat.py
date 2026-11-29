@@ -265,7 +265,8 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             StudyMessage.coach["workflow"]["run_id"].as_string() == scope["run_id"]
         ).order_by(StudyMessage.id))).all()
         by_id = {message.id: message for message in saved}
-        run = row.context.get("interview_workflow", {})
+        from app.services.interview_workflow import normalize_workflow
+        run = normalize_workflow(row.context.get("interview_workflow")) or {}
         for accepted in run.get("accepted_answers", []) if run.get("run_id") == scope["run_id"] else []:
             answer = by_id.get(accepted["answer_message_id"])
             feedback = by_id.get(accepted["feedback_message_id"])

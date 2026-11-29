@@ -78,11 +78,11 @@
 - **为什么是问题**：多套规则漂移会导致 UI 提示角色与后端实际执行策略不一致；纯正则无法应对口语指代与复合意图。
 - **目标方案**：① 建立前后端共享意图测试夹具消除分叉；② 升级三级混合路由：高频明确句式走确定性规则（0 延迟）→ 模糊长尾走 Flash 轻量结构化分类（带置信度与成本上限）→ 低置信度显式反问澄清；③ 路由决策落 `DecisionRecord` 并扩充 `auto_quality` 盲测集量化 F1 增益。
 
-### B3. `/chat` 暴露 5 个空壳 Workflow 进度条 + 线性状态机无条件跳转 `P1` `OPEN`
-- **现状（四轮提级预警）**：`interview_workflow.py:9-82` 定义了 6 个 Agent Workflow（`mock` / `prep` / `digest` / `project` / `review` / `boost`），但除 `mock` 有回合校验外，**其余 5 个只是写死中文步骤名的纯前端/JSON 进度条（点下一步仅做 `current + 1`）**；同时 `mock` 也是固定 6 步线性推进，无法根据候选人回答质量动态追问、降级提示或提前收敛。此外 `exams.py:546-619` 残留仅单测调用的 `judge-v1` 内联死代码 `_score_questions`。
-- **代码**：`server/app/services/interview_workflow.py:9-82`；`server/app/services/mock_interview.py:1-118`；`server/app/api/v1/exams.py:546-619`。
-- **为什么是问题**：**这是演示现场极易引爆的诚信地雷。** 面试官打开你的主力产品看到 6 个"Agent 工作流"，随手点开 `boost` 或 `prep` 追问背后的状态图与工具编排，一查代码只是 `current + 1` 字符串数组，信任度会瞬间归零。
-- **目标方案**：① **第 0 波立即止损**：隐藏或明确标注未接后端执行的空壳 Workflow，清理 `exams.py` 死代码 `_score_questions`；② **第 3 波做深 2 个真旗舰工作流**：将 `mock`（基于 rubric 锚点缺口触发追问/给提示/过关推进的条件状态图）与 `project`（调用只读代码取证子代理定位个人贡献盲区）做成由**确定性评估信号驱动的条件状态机**，保留 `expected_revision` 乐观锁与"LLM 不直接写状态"红线。
+### B3. 模拟面试工作流仍为固定 6 步线性推进，缺基于作答表现的条件状态跳转 `P1` `OPEN`
+- **现状（第 0 波已下线空壳流程）**：第 0 波 `I1` 已从前后端移除 5 个无后端状态机支撑的空壳工作流（`prep/digest/project/review/boost`）与 `exams.py` 死代码 `_score_questions`，仅保留受 `mock_interview.py` 真实阶段门禁（`answer_ready`、`step_revision`、`completed_steps`）保护的 `mock`（完整模拟面试）；但当前 `mock` 仍为固定 6 步线性推进，尚未支持根据候选人作答质量动态追问、降级给提示或提前收敛。
+- **代码**：`server/app/services/interview_workflow.py`；`server/app/services/mock_interview.py:1-118`。
+- **为什么是问题**：将线性步骤升级为由确定性评估信号驱动的条件状态图，是展示工作流状态机设计深度的核心载体。
+- **目标方案**：**第 3 波升级条件状态图**：将 `mock` 升级为基于确定性评估信号触发追问/提示/过关推进的条件状态机，保留 `expected_revision` 乐观锁与"LLM 不直接写状态"红线。
 
 ### B4. 模拟面试多轮靠"对话粘性"正则维持，无显式会话模式 `P2` `OPEN`
 - **现状**：`study_chat.py:248-252` 靠检查上一条 assistant 是否为 `interview` 且本轮不含`结束|暂停|直接讲|解释`正则来维持面试态。
@@ -149,10 +149,10 @@
 - **目标方案**：① 移除 `GET /memory` 内的写副作用，迁入考试完成事件钩子；② 建立统一有预算的 `build_memory_context` 将已确认的 `CareerGoal / Preference / LearningObservation / ProjectDecision`（带出处标签）注入 `study_chat`，并暴露 `get_user_memory` 工具给 B1；③ 增加回合后异步轻量记忆提取器：识别高价值长期事实，若与存量 `ACTIVE` 同槽位记忆冲突则生成带 `supersedes_id` 指针的 `CANDIDATE` 供用户一键确认替换；④ 补齐"对话提取→确认生效→冲突替代/撤回→后续对话不再引用"端到端测试。
 
 ### C6. 练习题干裸拼 Python 列表字面量 `P0` `DONE`
-- **现状**：`learning_feedback.py:227-228` 直接用 `'...：' + str(notes)` 把 Python `list` 的 `['已确认的...']` 源码字面量拼进展示给用户和评分模型的练习题干。
-- **代码**：`server/app/services/learning_feedback.py:227-228`。
-- **为什么是问题**：十分钟能修好的低级展示事故，留在界面和题干快照里会严重拉低工程精致度印象。
-- **目标方案**：改为结构化项目符号列表拼接，并补断言题干不含裸 `['` 的回归单测。
+- **现状（已闭环）**：PR #77（`03c189a`）已在 `learning_feedback.py` 引入 `_format_context_notes`，将 `str` / `list[str]` 规范化去重并渲染为 Markdown 项目符号列表，彻底消除 `['...']` 源码字面量拼入用户题干与冻结快照的缺陷（36 项隔离测试通过）。
+- **代码**：`server/app/services/learning_feedback.py`；`server/tests/test_c6_practice_prompt_notes.py`。
+- **为什么是问题**：已消除展示与快照污染缺陷。
+- **目标方案**：已完成并合入 `dev`。
 
 ### C7. 多轮对话与动态检索被 `json.dumps` 塞进单条 `user` 消息，破坏角色边界、工具协议与前缀缓存 `P0` `OPEN`
 - **现状（四轮新挖出的底层架构硬伤）**：① `llm.py:118` 的 `AgentAdapter.chat_with` 签名只接收 `(system: str, user: str)` 两个字符串，硬编码构造两元消息 `[{"role": "system", ...}, {"role": "user", "content": user}]`，**根本不支持传入原生多轮 `messages` 数组**；② `study_chat.py:115-155,335-350` 的 `render_conversation` 与 `fit_request` 把整个多轮历史 `turns`、会话主题以及**本轮刚检索出的动态 `materials`（且排在 `turns` 前面！）**全部序列化成一个巨大的 JSON 字符串塞进唯一一条 `user` 消息里发给模型。
@@ -212,11 +212,11 @@
 - **为什么是问题**：上海绝大多数 AI Agent 核心研发岗考察重点在推理编排、工具生态、RAG、记忆与评测，盲目铺摊子做 ASR/TTS/Vision 会严重稀释主线深度。
 - **目标方案**：标 `ACCEPTED` 冻结（除非特定目标公司明确为多模态语音 Agent 团队再定向开启）。
 
-### D9. 评分原文引用校验过脆（换行标点即挂）且存在单字绕过漏洞 `P0` `DONE`
-- **现状**：`assessment_rubric.py:203-207` 的 `_quotes()` 直接用 `if any(not quote.strip() or quote not in text for quote in values)` 做裸子串判等：① 连空白折叠与全半角标点归一都没有，模型摘录跨行多一个空格即整题 `INVALID_QUOTE` 作废；② 无最小有效字符长度与停用词拦截，模型只要填 `answer_quotes: ["的"]` 就能完美绕过非零分必引原文的硬护栏。
-- **代码**：`server/app/services/assessment_rubric.py:203-207`。
-- **为什么是问题**："强制逐字引用原答防幻觉给分"是你架构设计最亮眼的招牌之一，但既脆弱又能被单字绕过，面试官深挖实现细节时会反噬成扣分项。
-- **目标方案**：① 实现带字符偏移映射（offset mapping）的规范化子串匹配（折叠连续空白、统一中英常见标点/大小写后匹配并反查原文起止坐标 `[start, end]`）；② 强制引用有效非空白长度门槛（如中文 ≥6 字或含核心技术词元，拒绝纯虚词/单字/纯标点）；③ 对抗样本（单字绕过、跨行折行、全半角混用、改写篡改）全部写入单测与 D1 回归。
+### D9. 评分原文引用规范化匹配、跨句省略号定位与单字虚词防绕过 `P0` `DONE`
+- **现状（已闭环）**：PR #76（`31a7bd9`）已升级 `assessment_rubric.py` 的 `match_answer_quote` 与 `_quotes`：支持 NFKC/空白/全半角标点归一化匹配、`...`/`…` 跨句顺序分段校验、精确与归一化 `[start, end)` 原文切片反查，并强制执行实质字符长度下限与单字/虚词黑名单拦截（含 `critical_errors` 引用切片，111 项测试通过）。
+- **代码**：`server/app/services/assessment_rubric.py`；`server/tests/test_assessment_rubric.py`。
+- **为什么是问题**：已堵死单字 `"的"` 与跨句单字拼接绕过漏洞，同时消除合法折行摘录误判。
+- **目标方案**：已完成并合入 `dev`。
 
 ---
 
@@ -268,11 +268,11 @@
 - **为什么是问题**：架构理由清晰（单租户控成本防打爆上游），不急于大重构合并三套代码，放冻结池准备扩展话术（按 `workspace_id % N` 分片锁或 `FOR UPDATE SKIP LOCKED`）即可。
 - **目标方案**：冲刺期不重构存量三队列；面试讲清 `SKIP LOCKED + fencing token` 水平扩展路径。
 
-### F3. CI 测试门禁在途但尚有豁免红测待清零 `P0` `IN_PROGRESS`
-- **现状（四轮确认）**：PR #50（`codex/wave0-f3-ci-gate`）已建立 GitHub Actions（PG16 service + `run_isolated_tests.py` + 前端单测/类型检查/构建），但把 6 个历史红测文件列入 `known-red-backend-baseline.md` 暂时 `--ignore`（其中部分已在 Wave 1 PR #64/#69 中顺带修复，部分只是旧测试桩漏接 `response_language` 参数或 `cancelled` 断言陈旧）。
-- **代码**：`.github/workflows/ci.yml`；`.github/workflows/known-red-backend-baseline.md`（PR #50）。
-- **为什么是问题**：没有合入主干的全绿 CI，后续第 1–4 波高频改底层网关和协议极易引入隐蔽回归；且 `--ignore` 豁免清单留着会被质疑测试含金量。
-- **目标方案**：第 0 波立即合入 PR #50，在最新 `origin/dev` 基线上重跑那 6 个豁免文件，修完陈旧测试桩后将 `--ignore` 清零。
+### F3. 零豁免全量 CI 门禁与跨平台隔离测试闭环 `P0` `DONE`
+- **现状（已闭环）**：PR #50（`4cbb877`）已合入 `dev` 并全绿通过 GitHub Actions 四个门禁作业（`backend` 在 `ubuntu-24.04` 零 `--ignore` 全量跑通 2,002 项隔离测试、`frontend` 单测/类型检查/构建、`lint-baseline` 统计摘要、`gate-contract` 11 项安全与 PG16/`age v1.3.2` 契约自检），同时将 `study_chat_crash_probe.py` 对齐第 1 波 G6/H1/H2/E2 安全与计费闸门。
+- **代码**：`.github/workflows/ci.yml`；`.github/workflows/nightly-crash-probe.yml`；`.github/workflows/tests/test_ci_gate.py`。
+- **为什么是问题**：零豁免全绿 CI 门禁已立住。
+- **目标方案**：已完成并合入 `dev`。
 
 ### F4. 停机与重启硬杀在飞任务，缺优雅排空（Graceful Drain）与租约主动释放 `P1` `OPEN`
 - **现状**：`deploy/personal-processes.ps1` 直接强杀进程；`project_worker.py` 无 `SIGTERM` 排空与主动释放租约（对比 `podcast_jobs.py:263-271` 已有 `CancelledError` 释放范式）；`study_chat` 在飞生成随 API 进程重启直接中断等 30s 租约超时；`bank.py` 面经导入仍走裸 `asyncio.create_task` 无持久化接管。
@@ -298,21 +298,21 @@
 - **为什么是问题**：API 错误契约与关联 ID 出口已收口。
 - **目标方案**：与 G1 Worker 侧日志关联 ID 打通即可。
 
-### F8. 观测路径静默吞错与 Worker 心跳瞬断脆弱性 `P1` `DONE`
-- **现状（四轮改判）**：Wave 1 当前正在施工收尾本项（见 `.agent-runs/20261128-wave1/state.json` `current: "F8"`）。核心修复点包括：`project_worker.py` 心跳协程补异常退避防瞬断崩溃、`assessment_worker.py` 心跳容忍短暂 DB 抖动避免错杀在飞付费 LLM 调用、`study_notes` 租约续期、以及吞错路径补结构化日志与计数。
-- **代码**：`server/app/project_worker.py`；`server/app/services/assessment_worker.py`；`server/app/services/study_notes.py`。
-- **为什么是问题**：直接加固你最核心的分布式租约队列卖点。
-- **目标方案**：完成 Wave 1 `F8` 独立审核并合入 `dev`。
+### F8. 观测路径静默吞错告警、确认租约续期与评分结果回执 `P1` `DONE`
+- **现状（已闭环）**：PR #70（`702f9ec`）已合入 `dev`。补齐进程级有界失败信号 `failure_signals.py`、`project_worker` / `assessment_worker` / `study_notes` 确认租约围栏与评分原件精确 ACK 回执清理。
+- **代码**：`server/app/services/failure_signals.py`；`server/app/project_worker.py`；`server/app/services/assessment_worker.py`；`server/app/services/study_notes.py`。
+- **为什么是问题**：已加固分布式租约围栏与失败可观测性。
+- **目标方案**：已完成并合入 `dev`（持久表级 Outbox 演进归入 `F1`）。
 
 ---
 
 ## G. 可观测性与运维
 
-### G1. 结构化日志与跨进程 `correlation_id` 全链路贯穿 `P0` `DONE`
-- **现状**：PR #52 已实现 HTTP 入口 `structlog` JSON 与日志轮转，`origin/dev` 的 PR #69 也已上线 `RequestCorrelation` 请求头传递；**尚缺 API → DB 任务表 → Worker 执行日志 → `AgentMetric` / `Trace` 的跨异步边界 `correlation_id` 透传**。
-- **代码**：PR #52 `server/app/observability.py`；`server/app/api/errors.py`；`server/app/models/metric.py`。
-- **为什么是问题**：Agent 任务大量走异步后台与独立 Worker，只覆盖同步 HTTP 入口等于断头路——故障发生时串不起请求与后台哪次 LLM 调用失败。
-- **目标方案**：合入 PR #52 并补齐任务入队携带 `correlation_id`、Worker 认领绑定上下文变量、`AgentMetric` 落库 `correlation_id/trace_id` 列，写一条贯穿三端的集成断言。
+### G1. 结构化 JSON 日志、按大小轮转与跨进程 `correlation_id` 全链路贯穿 `P0` `DONE`
+- **现状（已闭环）**：PR #52（`95bb961`）与 PR #50 已合入 `dev`。`observability.py` 统一 `RequestContextMiddleware`（默认遵循 E3/F7 服务端自生成反反射契约，支持受信网关开关）、`structlog` `stderr` JSON 渲染与 `RotatingFileHandler` 轮转，并打通 HTTP `X-Request-ID` → `study_chat` / `assessment_worker` / `project_worker` JSON 日志 → PostgreSQL `AgentMetric.correlation_id` 三端贯通。
+- **代码**：`server/app/observability.py`；`server/migrations/027_metric_correlation.sql`；`server/tests/test_observability.py`。
+- **为什么是问题**：跨异步与后台 Worker 的请求级追踪已打通。
+- **目标方案**：已完成并合入 `dev`。
 
 ### G2. 缺标准 `/metrics` 指标暴露（HTTP / 队列积压 / LLM 调用维度） `P1` `OPEN`
 - **现状**：仅靠 PG 表查询聚合，无 Prometheus 格式 `/metrics` 端点，队列深度、最老任务等待时长与上游错误率无法被标准监控栈采集。
@@ -320,11 +320,11 @@
 - **为什么是问题**：与 K3 配合构成完整的可观测性底座，避免纯手工查库。
 - **目标方案**：第 4 波随 K3 同步用轻量 `prometheus_client` 暴露核心指标（队列积压年龄、LLM 请求延迟/TTFT/缓存命中/错误码计数），不搞重型运维基建。
 
-### G3. 零主动告警：日成本激增或 Worker 失联无人知晓 `P1` `DONE`
-- **现状**：已有 `WorkerHeartbeat` 与 `cost_cny` 账本，但无定时阈值巡检与通知触发（Wave 1 队尾排期项）。
-- **代码**：`server/app/api/v1/ops.py`；`server/app/services/feedback_delivery.py`（现成 SMTP 能力）。
-- **为什么是问题**：防止 Agent 循环异常或外部调用导致账单静默失控的最后一道防线。
-- **目标方案**：复用现成邮件/Webhook 通道实现极简巡检器（日累计 `cost_cny` 超阈值、Worker 心跳超时、错误率突增告警），点到即止不铺大摊子。
+### G3. 五路阈值周期巡检与 SMTP 持久化监控告警 `P1` `DONE`
+- **现状（已闭环）**：PR #71（`1bf82a0`）已合入 `dev`。`alert_worker.py` 与 `services/alerts.py` 实现 Worker 心跳、队列积压、日成本、错误率与加密备份新鲜度五路证据周期巡检与持久化通知（`UNKNOWN` 不误判恢复，SMTP 不确定状态不盲目重发）。
+- **代码**：`server/app/alert_worker.py`；`server/app/services/alerts.py`；`server/app/services/alert_observers.py`。
+- **为什么是问题**：已具备主动阈值巡检与告警闭环。
+- **目标方案**：已完成并合入 `dev`。
 
 ### G4. 进程存活（Liveness）与数据库就绪（Readiness）探针拆分 `P2` `DONE`
 - **现状（四轮改判）**：**PR #68（`4bd8d41`）已合入 `origin/dev`**。新增 `server/app/readiness.py` 拆分存活检查与真实数据库就绪探针，故障时正确返回非 200 供编排层摘流。
@@ -426,17 +426,17 @@
 
 ## I. 工程化与交付
 
-### I1. 核心架构文档严重滞后于真实代码规模与最新设计 `P1` `DONE`
-- **现状**：`ARCHITECTURE.md` 正文仍写着上古时期的"13 路由 / 19 服务 / 35 张表 / 约 9,600 行、单静态 `cp-dev-token`、内联同步评分"，而真实仓库后端已超 **3.7 万行（近 200 个模块）**、前端 **3 万行**、测试 **3 万行**，且拥有 Judge-v2 冻结队列、Project Autopilot DAG 检查点引擎、预留结算账本与信封加密等重磅设计。
-- **代码**：`ARCHITECTURE.md:18-45,95-165`；`README.md`。
-- **为什么是问题**：**极其吃亏！** 面试官或内推人点开你 GitHub 仓库第一眼看 `README` 和 `ARCHITECTURE.md`，结果文档把一个近 10 万行工业级水准的系统自贬成"9600 行单 Token 玩具项目"，而且描述与现行代码处处冲突——这是第 0 波花 1 小时就能拿回巨大印象分的最高性价比动作。
-- **目标方案**：第 0 波立即重写 `ARCHITECTURE.md` 核心章节与架构图，真实反映当前代码体量、确定性 vs 受限 Agent 边界、Judge-v2 证据链、Project Autopilot DAG 与安全计费底座，并附脚本校验模块统计数字。
+### I1. 重写核心架构文档并清理空壳工作流与遗留死代码 `P1` `DONE`
+- **现状（已闭环）**：本分支（PR #78）已重写 `ARCHITECTURE.md`（如实反映双入口应用、LIFO 中间件链、统一 `app.project_worker` 与 `alert_worker` 拓扑、Judge-v2 + D9 引用切片与安全账本底座），下线前后端 5 个空壳工作流（仅保留 `mock` 并做旧会话读取侧安全降级），删除 `exams.py` 死代码 `_score_questions` / `_failed_summary`，并同步 73 项看板。
+- **代码**：`ARCHITECTURE.md`；`server/app/services/interview_workflow.py`；`server/app/api/v1/exams.py`；`web/src/interview/chat/`。
+- **为什么是问题**：文档与代码架构、界面展示已完全对齐。
+- **目标方案**：随 PR #78 合入 `dev`。
 
-### I2. 架构决策记录（ADR）待合入并补齐核心取舍篇目 `P2` `DONE`
-- **现状**：PR #53（`docs/adr/` 0001–0007）已在途待合入；Wave 1 新落地的账本、出站钉 IP、不可信导入合同及后续 ACCEPTED 项需同步登记。
-- **代码**：PR #53 `docs/adr/`。
-- **为什么是问题**：ADR 是帮你把工程取舍内化成肌肉记忆、应对面试官"为什么不用 X 而自己写 Y"追问的最佳弹药库。
-- **目标方案**：第 0 波合入 PR #53，后续每完成一个核心里程碑或标记 ACCEPTED 补一页精炼 ADR。
+### I2. 建立编号化架构决策记录（ADR 0001–0012）与 ACCEPTED 取舍口径 `P1` `DONE`
+- **现状（已闭环）**：PR #53（`db2051a`）已合入 `dev`。在 `docs/adr/` 建立 `0001`–`0012` 架构决策记录与索引（覆盖全局单并发锁、fail-closed 评分、无厂商 SDK、UTF-8 启发式预算、私有账本、出站 IP 绑定、有界解析子进程，以及 `B5/B6/D7/D8/J4` 五项 `ACCEPTED` 取舍的诚实边界与复核条件），并完整归档第 1 波 11 篇专项细则。
+- **代码**：`docs/adr/README.md`；`docs/adr/0001-*.md` 至 `0012-*.md`。
+- **为什么是问题**：核心架构取舍已全部文档化并与代码对齐。
+- **目标方案**：已完成并合入 `dev`（后续随 `C7`/`C1` 落地同步更新 `0012`/`0004` 状态）。
 
 ### I3. 前端组件测试以静态渲染为主，缺关键流式交互 E2E 常驻门禁 `P2` `OPEN`
 - **现状**：`web/tests/` 使用 `node --test`，Playwright 脚本仅手工验收运行。
@@ -505,13 +505,13 @@
 ## 附录：面试红线（未落地前严禁声称，落地后按实测数字说话）
 
 - ❌ **"我做了混合检索 RAG"** —— A1 未完成前只有 `ILIKE` 字面匹配；切忌不懂装懂跳过 512-token 切块截断问题。
-- ❌ **"我的系统是自主多步 Agent"** —— B1 未完成前模型不能调任何工具；且 `/chat` 里那 5 个未接后端的空壳 Workflow 绝不能拿出来当编排吹（第 0 波先藏起来）。
+- ❌ **"我的系统是自主多步 Agent"** —— B1 未完成前模型尚不能自主调用工具（第 0 波 `I1` 已下线 5 个空壳 Workflow，仅保留受确定性状态门禁约束的 `mock` 模拟面试）。
 - ❌ **"我的对话上下文支持 Prefix Caching"** —— C7 未修前，全量对话与前置 `materials` 被 `json.dumps` 塞在单条 `user` 消息里，前缀每轮全变，缓存命中率为 0。
-- ❌ **"LLM 评分完全防幻觉且经过统计校准"** —— D9 未修前存在单字 `"的"` 绕过漏洞，D1 未做前从未与人工打分算过 $\kappa$ 一致率。
+- ❌ **"LLM 评分已经过人工统计校准"** —— D9 已补齐规范化引用匹配与单字/虚词拦截，但 D1 尚未完成前不得宣称已与人工打分校准过 $\kappa$ 一致率。
 - ❌ **"能力画像能预测真实面试通过率"** —— 启发式均值估计（J1），诚实讲清 `UNKNOWN ≠ 0` 与防污染边界即可，这反而是加分项。
 - ❌ **"代码题在沙箱里跑单测 / 策略自动在线进化"** —— 明确作为安全与样本量权衡下的 `ACCEPTED` 取舍（D7 / B5），主动讲为什么不做比硬凑玩具实现高级得多。
 
-## 附录：已合入基线（15 项已在 `origin/dev` @ `01f1462` 落地，切勿重复施工）
+## 附录：已合入第 1 波安全与运维底座基线（16 项已在 `origin/dev` @ `d8a23b4` 落地，切勿重复施工）
 
 | 条目 | PR | 合入 SHA | 已落地的工业级证据 |
 |---|---|---|---|
@@ -521,7 +521,9 @@
 | **E2** | #54 / #60 | `80ff293` / `50870a0` | 私有模型预留-结算货币账本（`asyncio.shield` 防取消漏结）+ 分模型计价 |
 | **E3** | #55 | `9cfb2cd` | 按可信工作空间分级 API 速率与日配额限制中间件 |
 | **F6** | #57 / #64 | `083ace7` / `a5c7601` | 加密数据库备份、隔离库恢复校验与 `recovery_control` 恢复态守卫 |
-| **F7** | #69 | `01f1462` | 纯 ASGI 全局安全异常边界、422/500 统一错误信封（含 `request_id`）与错误计数 |
+| **F7** | #69 | `d2e8286` | 纯 ASGI 全局安全异常边界、422/500 统一错误信封（含 `request_id`）与错误计数 |
+| **F8** | #70 | `702f9ec` | 确认租约围栏、评分原件精确 ACK 回执清理与进程级有界失败信号 |
+| **G3** | #71 | `1bf82a0` | 五路证据周期巡检与 SMTP 持久化告警（`UNKNOWN` 不误判恢复） |
 | **G4** | #68 | `4bd8d41` | 进程存活（`/healthz`）与数据库真实就绪（`/readyz`）探针分离 |
 | **G5** | #56 | `a2d3eb3` | 后台 API Key / GitHub Token 绑定上下文 AES-GCM 信封加密与存量迁移 |
 | **G6** | #58 | `5a2d633` | 个人版启动安全预检断言（拒绝默认弱口令）与运行时登录收敛 |
@@ -531,10 +533,10 @@
 | **H4** | #66 | `c7d42ee` | 个人版与公开版共享受控子进程文档解析池（防内存打爆/压缩炸弹/超页超像素） |
 | **H8** | #63 | `e3d2571` | 请求体嵌套 JSON 深度/体积硬边界中间件与全路由显式 Schema 收口 |
 
-## 附录：开工计划（聚焦版 5 波核心冲刺 + 冻结池，覆盖剩余全部 55 项）
+## 附录：开工计划（聚焦版 5 波核心冲刺 + 冻结池，全量 73 项中已合入第 1 波底座 16 项 + 本表覆盖 57 项）
 
-> **战略铁律**：Wave 1 已经把后端安全、限流、加密、解析隔离、错误边界 15 项脏活累活全部干完了！**从现在起，严禁再把宝贵脑力消耗在传统 Web/SaaS 运维边角料上。**
-> 前 0–4 波（共 34 项，单人专注约 7.5 周）刀刀砍在上海 AI Agent 65–75w 面试官最看重的命脉上；第 5 波（21 项）作为冻结池封存，冲刺期一眼都不要看。
+> **战略铁律**：第 1 波底座（16 项）与第 0 波收口排雷（6 项）已把安全、限流、加密、解析隔离、零豁免 CI 与全链路 `correlation_id` 全部立住！**从现在起，严禁再把宝贵脑力消耗在传统 Web/SaaS 运维边角料上。**
+> 第 0–4 波（共 33 项）刀刀砍在上海 AI Agent 65–75w 面试官最看重的命脉上；第 5 波（24 项，含 5 项 `ACCEPTED` 与 `G8–G10`）作为冻结池封存，冲刺期一眼都不要看。
 
 ### 第 0 波 · 收口与排雷（清掉在途尾单、消灭穿帮硬伤）≈ 2 天
 | 轨道 | 项 | 内容 | 依赖 |

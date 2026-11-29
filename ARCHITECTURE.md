@@ -5,9 +5,8 @@
 
 CareerPilot 是面向 AI 工程师求职备战的 **Local-First（本地优先）能力诊断、源码级项目复盘与闭环学习系统**。系统坚持一条核心工程红线：**LLM 只做受控生成与逐项锚点判档；路由、检索门控、配额计费、总分折算、能力状态机、复测排程全部由确定性代码掌控，任何异常一律 fail-closed（不给假分、`UNKNOWN ≠ 0`、`user_statement ≠ repository_observation`）**。
 
-- **后端（`server/`）**：FastAPI + SQLAlchemy 2.0 (async) + `asyncpg` + PostgreSQL 16 + `structlog`，双入口应用（个人版 `app/main.py` + 公开体验版 `app/public_main.py`）、3 类持久后台 Worker（评分 `assessment_worker` / 项目分析 `project_worker` / 巡检告警 `alert_worker`）与受限文档解析子进程 `document_worker`，共约 40,000 行 Python 代码、50+ 张 ORM 表、29 个幂等 SQL 迁移脚本。
+- **后端（`server/`）**：FastAPI + SQLAlchemy 2.0 (async) + `asyncpg` + PostgreSQL 16 + `structlog`，双入口应用（个人版 `app/main.py` + 公开体验版 `app/public_main.py`）、统一后台执行进程 `app/project_worker.py`（合并消费项目分析 `project_jobs`、考试评分 `services/assessment_worker.py` 与学习笔记 `study_notes`，而 `podcast_jobs` 在个人版 API Lifespan 内运行）、独立周期巡检 CLI `app/alert_worker.py` 与受限文档解析子进程 `services/document_worker.py`，共约 40,000 行 Python 代码、50+ 张 ORM 表、29 个幂等 SQL 迁移脚本。
 - **前端（`web/`）**：React 18 + TypeScript + Vite，双工作台视图（对话与面试工作台 `/chat` + 题库/项目/能力中心 `/library`、`/competency`、`/settings`），约 30,000 行代码。
-- **公开静态站（`portal/`）**：纯静态门户构建器，与本地私有数据库物理隔离。
 
 ---
 
@@ -19,17 +18,16 @@ flowchart TB
         SPA["React 18 + TS 工作台<br/>/chat · /chat/exam · /library · /competency · /settings"]
     end
 
-    subgraph API["API 进程 (FastAPI)"]
-        MW["外层中间件链<br/>RequestContextMiddleware(G1) → BoundedInput(H8) → ErrorBoundary(F7)"]
-        AUTH["鉴权与限流闸<br/>local_credentials(H1) · api_rate_limits(E3) · recovery_guard(F6)"]
-        ROUTES["业务路由 /api/v1<br/>study_chat · exams · learning · bank · project_autopilot · competency · ops"]
+    subgraph API["API 进程 (app.main 个人版 / app.public_main 公开版)"]
+        MW["外到内中间件链 (个人版)<br/>RequestContextMiddleware(G1) → ErrorBoundary(F7) → CORS → Language<br/>→ RecoveryGuard(F6) → ApiRateLimit(E3) → JsonInputBoundary(H8)"]
+        AUTH["路由鉴权依赖<br/>local_credentials(H1) · workspace 作用域校验"]
+        ROUTES["业务路由 /api/v1 + Lifespan 播客队列(podcast_jobs)<br/>study_chat · exams · learning · bank · project_autopilot · competency · ops"]
         SUBPROC["有界解析子进程<br/>document_runner → document_worker(H4)<br/>Windows Job / Linux rlimit"]
     end
 
-    subgraph Workers["独立后台 Worker 进程"]
-        AW["assessment_worker<br/>冻结快照逐题评分 (Judge-v2 + D9 引用切片) + Outbox 回执(F8)"]
-        PW["project_worker<br/>固定提交快照 DAG 分析 + 检查点续跑"]
-        ALW["alert_worker<br/>五路阈值巡检 + SMTP 持久化告警(G3)"]
+    subgraph Workers["独立后台 Worker 与巡检进程"]
+        PW["app.project_worker (统一后台 Worker)<br/>轮询 project_jobs + assessment_worker(Judge-v2 + D9 引用切片 + F8 Outbox) + study_notes"]
+        ALW["app.alert_worker (周期巡检 CLI)<br/>五路阈值巡检 + SMTP 持久化告警(G3)"]
     end
 
     subgraph Guard["模型出站与账本护栏"]
@@ -43,8 +41,8 @@ flowchart TB
     SPA -->|Bearer / Session + X-Request-ID 回传| MW --> AUTH --> ROUTES
     ROUTES -->|导入 PDF/DOCX/图片| SUBPROC
     ROUTES -->|异步入队 + 透传 correlation_id| DB
-    AW & PW & ALW -->|advisory lock 串行认领 + 心跳续租| DB
-    ROUTES & AW & PW --> LEDGER --> PIN --> LLM
+    PW & ALW -->|advisory lock 串行认领 + 心跳续租| DB
+    ROUTES & PW --> LEDGER --> PIN --> LLM
     LEDGER -->|nano-CNY 账本 + AgentMetric| DB
 ```
 
@@ -55,7 +53,7 @@ flowchart TB
 | 维度 | 模块位置 | 现行机制与不变量 |
 |---|---|---|
 | **启动与凭据安全** | `personal_startup.py`、`services/local_credentials.py`、`services/secret_storage.py` | 启动预检强制校验 `API_TOKEN`（≥32 字符）与 `DATABASE_URL` 口令（≥24 字符）非弱默认（G6）；访问令牌支持过期、轮换、撤销与失败限速（H1）；`app_settings` 中的 API Key 与仓库 Token 经上下文绑定 AES-GCM/Fernet 信封加密落库（G5）。 |
-| **输入与解析隔离** | `api/input_boundary.py`、`services/document_runner.py`、`services/untrusted_source.py` | ASGI 层按路由限制请求体字节与 JSON 嵌套深度（H8）；PDF/DOCX/图片在无密钥子进程中解析，受 Windows Job Object / Linux `RLIMIT_AS` + ZIP 膨胀比/页数/像素闸约束（H4）；外部导入材料统一包裹被动资料防注入合同（H3）。 |
+| **输入与解析隔离** | `api/input_boundary.py`、`services/document_runner.py`、`services/untrusted_source.py` | 个人版 ASGI `JsonInputBoundary` 按路由限制请求体字节与 JSON 嵌套深度（H8）；PDF/DOCX/图片在无密钥子进程中解析，受 Windows Job Object / Linux `RLIMIT_AS` + ZIP 膨胀比/页数/像素闸约束（H4）；外部导入材料统一包裹被动资料防注入合同（H3）。 |
 | **出站与预算准入** | `services/model_outbound.py`、`services/private_model_billing.py`、`services/api_rate_limits.py` | 模型请求默认仅允许公网 HTTPS（本地 HTTP 须由环境变量 `MODEL_LOCAL_ORIGINS` 精确声明），建连时重验 DNS 并直拨字面 IP 防御 DNS Rebinding（H2）；私有模型调用前在独立事务按 `10^9 nano-CNY` 整数精度冻结 `RESERVED`，响应后经 `asyncio.shield` 结算，缺 usage 保守留存 `UNKNOWN`（E2）；API 与生成并发受令牌桶、日配额（E3）与数据库租约槽位（E1）双重约束。 |
 | **可观测性与探针** | `observability.py`、`readiness.py`、`services/alerts.py` | `structlog` JSON 输出 + `RotatingFileHandler` 按大小轮转；服务端生成 `correlation_id`（默认反反射忽略不可信客户端头，支持受信网关开关），跨 HTTP → `study_chat` / `assessment_worker` / `project_worker` → `AgentMetric` 全链路贯通（G1）；拆分 `/healthz`（存活）与 `/readyz`（真实 DB 探针，G4）；五路巡检持久化告警（G3）。 |
 | **备份与隔离恢复** | `deploy/backup.ps1`、`deploy/restore.ps1`、`services/recovery_control.py` | `pg_dump` 归档经外部 `age` 公钥加密并写原子回执；`restore.ps1` 仅允许恢复至全新 `*_test` / `*_standby` 库并自动打入 `RECOVERY_QUARANTINED` 隔离态，阻断旧会话与自动付费调用（F6）。 |
@@ -75,7 +73,7 @@ flowchart TB
 - **间隔复测**：失分项自动生成 `UNDERSTAND → PRACTICE → RETEST` 任务链，复测强制排除已曝光同源题簇（`canonical_question_id`）。
 
 ### 3.3 对话学习与模拟面试工作流（`api/v1/study_chat.py` + `services/study_chat.py` + `mock_interview.py`）
-- **双档模型席位与持久化流式生成**：支持 `flash` / `strong` / `auto` 席位选择，流式增量落库并在进程重启或断连时保留已生成前缀与幂等重试票据（`study_chat_crash_probe.py` 实测）。
+- **双档模型席位与持久化流式生成**：支持 `flash` / `strong` / `auto` 席位选择，流式增量落库并在进程重启或断连时保留已生成前缀与幂等重试票据（`server/tests/study_chat_crash_probe.py` 实测）。
 - **受后端验证的工作流注册表**：仅保留具备真实阶段门禁（`answer_ready` 作答核验、`step_revision` 围栏、`completed_steps` 与终局报告证据绑定）的 `mock`（完整模拟面试）工作流；无后端状态机支撑的纯 UI 步骤条工作流已全部下线（I1 / ADR 0012）。
 
 ### 3.4 项目深挖管线（`project_autopilot_engine.py` + `project_jobs.py` + `project_practice.py`）
