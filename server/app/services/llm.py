@@ -20,6 +20,7 @@ from sqlalchemy import select
 
 from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
 from app.services.failure_signals import FailureCode, record_failure
+from app.services.llm_dialect import resolve_dialect
 from app.services.llm_endpoint_config import resolve_llm_config
 from app.services.llm_stream import ChatCompletionStream, StreamFailure
 from app.services.model_outbound import ModelOutboundPolicy, OutboundPolicyError, model_client
@@ -263,22 +264,17 @@ class AgentAdapter:
         payload["max_tokens"] = cfg.get("output_limit", get_settings().private_llm_max_output_tokens)
         if billing_scope is None and trace is not None:
             billing_scope = BillingScope(trace.workspace_id, f"trace:{trace.id}:{span_name or 'llm'}")
-        if cfg.get("thinking") in ("enabled", "disabled"):
-            payload["thinking"] = {"type": cfg["thinking"]}
-        if stream:
-            payload["stream_options"] = {"include_usage": True}
-        if response_format is not None:
-            payload["response_format"] = dict(response_format)
-        elif json_mode:
-            payload["response_format"] = {"type": "json_object"}
-        if tools:
-            payload["tools"] = [dict(t) for t in tools]
-            if tool_choice is not None:
-                payload["tool_choice"] = dict(tool_choice) if isinstance(tool_choice, Mapping) else tool_choice
-        if reasoning_effort is not None:
-            payload["reasoning_effort"] = reasoning_effort
-        if stream:
-            payload["stream"] = True
+        dialect = resolve_dialect(cfg.get("provider"), cfg.get("model"))
+        dialect.apply_request_options(
+            payload,
+            cfg=cfg,
+            stream=stream,
+            json_mode=json_mode,
+            response_format=response_format,
+            tools=tools,
+            tool_choice=tool_choice,
+            reasoning_effort=reasoning_effort,
+        )
 
         t0 = time.perf_counter()
         retries = 0
@@ -368,7 +364,12 @@ class AgentAdapter:
 
         try:
             if stream:
-                reader = ChatCompletionStream(call_meta, t0, first_content_timeout=first_content_timeout)
+                reader = ChatCompletionStream(
+                    call_meta,
+                    t0,
+                    first_content_timeout=first_content_timeout,
+                    allow_tools=bool(tools),
+                )
                 try:
                     async with asyncio.timeout(timeout if total_timeout is None else total_timeout):
                         async with model_client(cfg["base_url"], timeout=timeout, event_hooks={"response": [record_response_headers]}) as client:
