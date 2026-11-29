@@ -1,0 +1,57 @@
+# 架构决策记录（ADR）
+
+本目录沉淀 CareerPilot 的「为什么这样设计」，与 [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) 的「还差什么」互补。
+
+- **事实源分工**：[KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) 是短板清单与状态流转的唯一事实源；本目录只记录**已生效的架构取舍或明确接受代价的边界决定**，不替代短板状态更新。
+- **来源**：第 0 波 `I2` 建立编号化 ADR 骨架，并吸收第 1 波已落地安全/计费/协议决策与正式 `ACCEPTED` 项。
+- **演进约束**：一决策一页；历史决策被推翻或升级取代时，将旧 ADR 标为 `SUPERSEDED` 并在文件头注明取代项，不抹除历史演进脉络。
+
+## 状态取值
+
+| 状态 | 含义 |
+|---|---|
+| `PROPOSED` | 已提出，尚未落地 |
+| `ACCEPTED` | 架构决定已生效，或明确接受当前取舍（含已知代价与复核条件） |
+| `DEPRECATED` | 决定不再适用，保留历史记录 |
+| `SUPERSEDED` | 启动期或历史方案已被后续 ADR / 新实现取代（文件头注明取代者） |
+
+> 「记录既有决策」不等于「宣称没有缺口」——每篇 ADR 均须如实列出负面代价、已知短板与复核触发条件。
+
+## ADR 索引（`0001`–`0012`）
+
+| 编号与标题 | 状态 | 关联 KNOWN_ISSUES | 一句话摘要 |
+|---|---|---|---|
+| [0001: 后台任务全局单并发](0001-global-single-worker-concurrency.md) | `ACCEPTED` | F2 / E1 | 用 PostgreSQL 事务级 advisory lock 串行化后台 worker 认领决策，锁不跨网络执行窗口。 |
+| [0002: 评分与证据链 fail-closed](0002-fail-closed-scoring-and-evidence.md) | `ACCEPTED` | B5 / D7 / C5 | LLM 故障走确定性规则降级，样本不足标 `INSUFFICIENT_EVIDENCE`，未执行验证禁止伪装成已验证。 |
+| [0003: 不引入 LLM 与可观测性厂商 SDK](0003-no-vendor-sdk.md) | `ACCEPTED` | B7 / G2 / G1 | 用 `httpx` 直连兼容接口、`structlog` + PostgreSQL 自建日志与指标，避免隐式重试和重依赖绑定。 |
+| [0004: 用 UTF-8 字节估算 token 预算](0004-utf8-byte-token-budget.md) | `SUPERSEDED` | C1 / D6 | 启动期零分词器启发式预算并自报估算口径；第 1 波 `C1` 已由模型感知 `TokenCounter` 取代。 |
+| [0005: evolution 策略激活默认熔断](0005-accepted-evolution-activation-fuse.md) | `ACCEPTED` | B5 | 离线投影样本不足以证明因果增益，在灰度、指标守护与自动回滚齐备前硬编码关闭策略激活。 |
+| [0006: 追问建议与学习计划保持确定性规则](0006-accepted-rule-based-followup-and-planner.md) | `ACCEPTED` | B6 / D3 | 追问与学习计划由失分项确定性推导以保可复现归因，待 D3 难度标定后再评估模型排序。 |
+| [0007: 代码题不执行用户代码，保持静态评审](0007-accepted-no-code-sandbox.md) | `ACCEPTED` | D7 | 个人实例不直接运行不可信代码，证据显式标注 `NOT_EXECUTED` 并拦截「测试已通过」虚假声明。 |
+| [0008: 私有模型预留先行与防取消结算账本](0008-private-model-reserve-settle-ledger.md) | `ACCEPTED` | E2 / G3 | 联网前独立事务冻结单价写入 `RESERVED`，返回后 `asyncio.shield` 保护结算，缺失用量保守留存 `UNKNOWN`。 |
+| [0009: 模型出站白名单与字面 IP 直拨绑定](0009-vetted-ip-pinned-model-outbound.md) | `ACCEPTED` | H2 | 默认仅放行公网 HTTPS（本地 HTTP 须部署侧精确授权），建连重验 DNS 并绑定字面 IP 防御 DNS Rebinding。 |
+| [0010: 外部导入资料降权合同与有界子进程解析](0010-untrusted-source-and-isolated-document-parser.md) | `ACCEPTED` | H3 / H4 | 文档经短期有界子进程（Windows Job / Linux rlimit + 压缩比/页数/像素闸）解析，全文携被动资料合同只告警不静默删文。 |
+| [0011: 暂缓多模态直连与播客主观听感评测](0011-accepted-defer-multimodal-and-podcast-subjective-eval.md) | `ACCEPTED` | D8 / J4 | 战略延后 Vision/ASR 输入与播客听感评测，集中工程与算力预算攻克核心 Agent Runtime、RAG、Memory 与 Judge 校准。 |
+| [0012: 原生多轮消息网关契约与收敛状态验证工作流](0012-native-multiturn-gateway-and-focused-workflow-scope.md) | `ACCEPTED` | C7 / B3 | 移除单条 `user` JSON 打包反模式改为原生多轮 `messages`，并下线 5 个无后端状态校验的空壳 UI 工作流。 |
+
+## 附：第 1 波专项实施细则归档
+
+以下非编号文档为第 1 波各交付项落地时留存的实现级协议与验收细则，与上方编号 ADR 互为详略参照：
+
+- 检索理解：[a2-bounded-inventory-subjects.md](a2-bounded-inventory-subjects.md)（A2 有界题库清单句式）
+- 成本账本：[e2-private-model-budget.md](e2-private-model-budget.md)（E2 私有模型货币预算细则，参见 [ADR 0008](0008-private-model-reserve-settle-ledger.md)）
+- 可靠性与错误边界：[f7-safe-http-errors.md](f7-safe-http-errors.md)、[f7-first-send-feedback.md](f7-first-send-feedback.md)（F7 HTTP 错误脱敏与首条发送状态保留）、[f8-confirmed-lease-and-result-receipts.md](f8-confirmed-lease-and-result-receipts.md)（F8 已确认租约与结果回执）
+- 运维探针与告警：[20261128-g4-readiness-liveness.md](20261128-g4-readiness-liveness.md)（G4 存活/就绪探针）、[2026-11-29-durable-alerts.md](2026-11-29-durable-alerts.md)（G3 持久化五路监控告警）
+- 安全与输入边界：[h2-model-outbound-policy.md](h2-model-outbound-policy.md)（H2 出站细则，参见 [ADR 0009](0009-vetted-ip-pinned-model-outbound.md)）、[h3-untrusted-import-contract.md](h3-untrusted-import-contract.md)、[h4-bounded-document-parsing.md](h4-bounded-document-parsing.md)（H3/H4 导入与解析细则，参见 [ADR 0010](0010-untrusted-source-and-isolated-document-parser.md)）、[h8-bounded-json-inputs.md](h8-bounded-json-inputs.md)（H8 领域输入契约与 ASGI 字节上限）
+
+## 新增 ADR 模板字段
+
+编号递增，文件命名 `NNNN-kebab-case-title.md`，包含以下字段：
+
+- 状态 / 日期 / 关联（`KNOWN_ISSUES` 条目编号 + 代码路径）/ 决策者
+- 背景：当时的约束与风险，只写可查证的事实
+- 决定：明确、可执行的结论
+- 备选方案：至少列出被放弃的方案与放弃理由
+- 后果：正面收益 + 负面代价 + 已知短板（不得因写了 ADR 就隐去缺口）
+- 表述口径（`ACCEPTED` 取舍项必填）：面向复盘/面试的诚实边界表述
+- 复核触发条件：什么条件下必须回来更新或新建 ADR 取代本文
