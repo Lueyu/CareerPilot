@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>G1 · G1：结构化 JSON 日志、大小轮转与跨异步边界 correlation_id 全链路贯通 — CareerPilot 实战教程</title><style>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>G1 · G1：结构化 JSON 日志、大小轮转与跨异步边界 `correlation_id` 全链路贯通 — CareerPilot 实战教程</title><style>
 :root {
   color-scheme: light;
   --bg: #f4f7fb;
@@ -143,73 +143,73 @@ footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 1
 }
 </style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
     <header class="hero">
-      <span class="eyebrow">第 0 波 · 收口与排雷 · 条目 G1 · P1</span>
-      <h1>G1：结构化 JSON 日志、大小轮转与跨异步边界 correlation_id 全链路贯通</h1>
-      <p class="lead">消除 HTTP 请求落库变成后台异步任务就「断线失联」的黑盒：一条 correlation_id 串起网关入口、3 类后台 Worker 与模型计费指标表。</p>
+      <span class="eyebrow">第 0 波 · 收口与排雷 · 条目 G1 · P0</span>
+      <h1>G1：结构化 JSON 日志、大小轮转与跨异步边界 `correlation_id` 全链路贯通</h1>
+      <p class="lead">消除 HTTP 请求落库变成后台异步任务就「断线失联」的黑盒：统一 `X-Request-ID` 串起网关响应头、3 类后台 Worker 日志与 `AgentMetric` 计费表。</p>
       <div class="meta-strip">
-        <div class="meta-box"><b>核心能力域</b>可观测性（Observability）/ 分布式异步追踪 / 日志脱敏与轮转</div>
+        <div class="meta-box"><b>核心能力域</b>可观测性（Observability）/ 跨进程异步追踪 / 防日志伪造与轮转</div>
         <div class="meta-box"><b>关联 PR / 提交</b>PR #52 (95bb961) + PR #50 (4cbb877)</div>
-        <div class="meta-box"><b>验证结果</b>140 项可观测性与关联追踪测试全部通过</div>
+        <div class="meta-box"><b>验证结果</b>test_observability.py 等可观测性与三点同号端到端套件全部通过</div>
         <div class="meta-box"><b>面试重要度</b>★★★★★（Agent 系统必考：异步任务出问题你怎么在 1 分钟内定位全链路？）</div>
       </div>
     </header>
     
     <section class="block">
       <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
-      <div class="callout"><b>一句话生活类比：</b>就像医院挂号时的「就诊手环条码」：不管你从门诊（HTTP 请求）转去抽血窗口（数据库任务表），还是半小时后由化验科机器（后台 Worker）出结果、财务科扣费（AgentMetric），所有单据上都印着同一个手环号，一搜就能拼出完整病历，而不会各看各的流水号。</div>
-      <p>在传统同步 Web 应用里，打日志很简单：一个请求进来绑一个 `request_id` 放在协程局部变量 `ContextVar` 里就够了。但 Agent 系统大量重活（流式对话生成、长考卷逐题评分、项目多阶段代码深挖）都是「HTTP 先落库返回 202，后台协程或独立 Worker 进程稍后认领执行」。</p><p>一旦跨过 PostgreSQL 任务表这道墙，内存里的 `ContextVar` 就彻底丢了！以前出问题时，你看到前端报错，去查 API 日志只有一行 `POST /submit 200`，再去翻 Worker 纯文本日志和 `agent_metrics` 扣费表，完全不知道哪一次模型超时对应哪一次用户点击；而且日志文件没有大小轮转，长跑还会撑爆本地磁盘。</p><p>G1 一次性补齐了工业级可观测底座：基于 `structlog` 输出统一 JSON 日志 + `RotatingFileHandler` 自动按体积切片轮转 + 敏感凭据自动脱敏 + 把 `correlation_id` 真正写进任务表载荷并在 Worker 认领时恢复到 `ContextVar`，最终落进 `agent_metrics` 表。</p>
+      <div class="callout"><b>一句话生活类比：</b>就像医院挂号时的「就诊手环条码」：不管你从门诊（HTTP `X-Request-ID`）转去待检大厅（数据库任务表），还是稍后由独立化验科进程（后台 Worker）出结果、财务科记账（`AgentMetric.correlation_id`），所有单据印的都是同一个手环号，一搜就能拼出完整病历。</div>
+      <p>在传统同步 Web 应用里，打日志很简单：一个请求进来绑一个 ID 放在协程局部变量 `ContextVar` 里就够了。但 Agent 系统大量重活（流式助教生成、考卷逐题判卷、项目多阶段代码深挖）都是「HTTP 先落库返回，后台任务或独立 Worker 进程稍后认领执行」。</p><p>一旦跨过 PostgreSQL 任务表这道墙，内存里的 `ContextVar` 就彻底丢了！以前出问题时，你看到前端报错拿到 `request_id`，去翻独立 Worker 日志和 `agent_metrics` 模型扣费表，完全不知道哪一次大模型超时对应哪一次用户操作；而且纯文本日志没有大小轮转，长跑还会撑爆磁盘。</p><p>G1 补齐了轻量硬核的可观测底座：基于 `structlog` 向 `stderr` 输出统一 JSON 日志 + `RotatingFileHandler` 自动按体积轮转 + 默认防反射伪造的统一 `X-Request-ID` 中间件 + 把 `correlation_id` 持久化进任务记录并在 Worker 认领时通过 `bind_correlation_context` 恢复，最终落进 `AgentMetric.correlation_id`。</p>
     </section>
     
     <section class="block">
       <h2>2. 图解架构演进与我的思考过程</h2>
       <div class="diagram-box">
         
-<svg viewBox="0 0 880 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="G1 跨异步边界 correlation_id 传播链路图">
+<svg viewBox="0 0 880 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="G1 跨异步边界 correlation_id 三点同号传播链路图">
   <rect x="10" y="10" width="860" height="270" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
-  <rect x="25" y="55" width="175" height="95" rx="12" fill="#1e3a5f"/>
-  <text x="112" y="84" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="bold">1. HTTP 入口中间件</text>
-  <text x="112" y="106" text-anchor="middle" fill="#bfdbfe" font-size="11.5">受信代理才采纳入站头</text>
-  <text x="112" y="124" text-anchor="middle" fill="#93c5fd" font-size="11.5">否则服务端新签 UUID</text>
-  <text x="112" y="141" text-anchor="middle" fill="#fde68a" font-size="11">回写 X-Correlation-ID</text>
+  <rect x="25" y="55" width="180" height="95" rx="12" fill="#1e3a5f"/>
+  <text x="115" y="82" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">1. RequestContextMiddleware</text>
+  <text x="115" y="104" text-anchor="middle" fill="#bfdbfe" font-size="11">默认服务端自签防伪造反射</text>
+  <text x="115" y="122" text-anchor="middle" fill="#93c5fd" font-size="11">trust_request_id_header 可选开启</text>
+  <text x="115" y="140" text-anchor="middle" fill="#fde68a" font-size="11">回写 X-Request-ID == 错误信封 ID</text>
 
-  <line x1="200" y1="102" x2="238" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
+  <line x1="205" y1="102" x2="240" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
 
-  <rect x="238" y="55" width="188" height="95" rx="12" fill="#eff6ff" stroke="#60a5fa"/>
-  <text x="332" y="84" text-anchor="middle" fill="#1e3a8a" font-size="13.5" font-weight="bold">2. PostgreSQL 持久化载荷</text>
-  <text x="332" y="106" text-anchor="middle" fill="#334155" font-size="11.5">study_messages.coach.trace</text>
-  <text x="332" y="124" text-anchor="middle" fill="#334155" font-size="11.5">assessment_runs / project_runs</text>
-  <text x="332" y="141" text-anchor="middle" fill="#0f5c4d" font-size="11" font-weight="bold">跨越进程与时间边界保存</text>
+  <rect x="240" y="55" width="190" height="95" rx="12" fill="#eff6ff" stroke="#60a5fa"/>
+  <text x="335" y="82" text-anchor="middle" fill="#1e3a8a" font-size="13" font-weight="bold">2. PostgreSQL 跨进程接力</text>
+  <text x="335" y="104" text-anchor="middle" fill="#334155" font-size="11.5">StudyMessage / ScoringRun</text>
+  <text x="335" y="122" text-anchor="middle" fill="#334155" font-size="11.5">ProjectRun 持久化 correlation_id</text>
+  <text x="335" y="140" text-anchor="middle" fill="#0f5c4d" font-size="11" font-weight="bold">跨越进程与时间边界保存</text>
 
-  <line x1="426" y1="102" x2="464" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
+  <line x1="430" y1="102" x2="465" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
 
-  <rect x="464" y="55" width="188" height="95" rx="12" fill="#ecfdf5" stroke="#34d399"/>
-  <text x="558" y="84" text-anchor="middle" fill="#065f46" font-size="13.5" font-weight="bold">3. Worker 认领恢复上下文</text>
-  <text x="558" y="106" text-anchor="middle" fill="#047857" font-size="11.5">bind_correlation_context()</text>
-  <text x="558" y="124" text-anchor="middle" fill="#047857" font-size="11.5">注入 structlog ContextVars</text>
-  <text x="558" y="141" text-anchor="middle" fill="#065f46" font-size="11">退出时 finally 干净重置</text>
+  <rect x="465" y="55" width="185" height="95" rx="12" fill="#ecfdf5" stroke="#34d399"/>
+  <text x="557" y="82" text-anchor="middle" fill="#065f46" font-size="13" font-weight="bold">3. Worker 认领恢复绑定</text>
+  <text x="557" y="104" text-anchor="middle" fill="#047857" font-size="11.5">bind_correlation_context()</text>
+  <text x="557" y="122" text-anchor="middle" fill="#047857" font-size="11.5">注入 structlog ContextVars</text>
+  <text x="557" y="140" text-anchor="middle" fill="#065f46" font-size="11">退出时 finally 干净 reset</text>
 
-  <line x1="652" y1="102" x2="690" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
+  <line x1="650" y1="102" x2="685" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
 
-  <rect x="690" y="55" width="165" height="95" rx="12" fill="#0f5c4d"/>
-  <text x="772" y="84" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="bold">4. 三点同号汇聚</text>
-  <text x="772" y="106" text-anchor="middle" fill="#a7f3d0" font-size="11.5">① API 访问 JSON 日志</text>
-  <text x="772" y="124" text-anchor="middle" fill="#a7f3d0" font-size="11.5">② Worker 阶段 JSON 日志</text>
-  <text x="772" y="141" text-anchor="middle" fill="#fde68a" font-size="11.5">③ agent_metrics 表列</text>
+  <rect x="685" y="55" width="170" height="95" rx="12" fill="#0f5c4d"/>
+  <text x="770" y="82" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">4. 三点同号汇聚</text>
+  <text x="770" y="104" text-anchor="middle" fill="#a7f3d0" font-size="11.5">① HTTP X-Request-ID 头</text>
+  <text x="770" y="122" text-anchor="middle" fill="#a7f3d0" font-size="11.5">② Worker stderr JSON 日志</text>
+  <text x="770" y="140" text-anchor="middle" fill="#fde68a" font-size="11.5">③ AgentMetric.correlation_id</text>
 
-  <rect x="45" y="182" width="790" height="76" rx="10" fill="#fffbeb" stroke="#fbbf24"/>
-  <text x="65" y="206" fill="#92400e" font-size="13" font-weight="bold">安全防伪与轮转护栏：</text>
-  <text x="65" y="227" fill="#78350f" font-size="12">• 零信任入站头：仅当客户端 IP 命中 TRUSTED_PROXY_CIDRS 且格式合法时才信任外部 X-Correlation-ID / traceparent，防日志伪造注入</text>
-  <text x="65" y="246" fill="#78350f" font-size="12">• 敏感键自动递归脱敏（api_key / authorization / cookie / token → [REDACTED]）+ RotatingFileHandler(10MB × 5) 防磁盘打满</text>
+  <rect x="40" y="178" width="800" height="80" rx="10" fill="#fffbeb" stroke="#fbbf24"/>
+  <text x="60" y="202" fill="#92400e" font-size="13" font-weight="bold">安全防伪与零泄密设计：</text>
+  <text x="60" y="224" fill="#78350f" font-size="12">• 防头反射注入：默认 trust_request_id_header=False 服务端强制新签 ID；开启受信反代后亦严格校验 ^[A-Za-z0-9._:-]{1,128}$</text>
+  <text x="60" y="244" fill="#78350f" font-size="12">• 源头零记录敏感面：访问日志仅打 method / path / status / duration_ms（绝不记录 Authorization/Cookie/Query/Body）+ 大小轮转</text>
 </svg>
         
-        <div class="diagram-caption">图 2：G1 从受信代理校验、数据库持久化接力到 Worker ContextVar 恢复与 AgentMetric 落库的完整闭环</div>
+        <div class="diagram-caption">图 2：G1 从 `X-Request-ID` 入口防伪、PostgreSQL 任务持久化接力到 Worker ContextVar 恢复与 `AgentMetric` 落库的闭环</div>
       </div>
       <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
-      <p>做 `correlation_id` 最容易犯两个新手错误：一是无脑信任客户端传来的 `X-Request-ID`（攻击者可以传换行符、超长字符串甚至伪造别人的追踪号污染审计日志）；二是只在内存 `asyncio.create_task` 里靠父协程继承 `ContextVar`，忘了独立进程 Worker（`assessment_worker`、`project_worker`）根本不在同一个进程内存里！</p><p>因此我们在入口中间件 `RequestContextMiddleware` 复用了受信代理边界：只有来自配置白名单代理且匹配严格正则 `[A-Za-z0-9._-]{8,128}` 的外部 ID 才予采纳，直连不可信客户端一律由服务端生成全新 32 位十六进制 ID，并通过响应头 `X-Correlation-ID` 回传前端。</p><p>跨越异步边界时，我们在入队阶段显式读取 `current_correlation_id()` 写入 `study_messages`、`assessment_runs` 与 `project_runs` 的 JSON 元数据列；Worker 进程从数据库 `claim_step` 捞出任务后，第一时间用 `with bind_correlation_context(claim.correlation_id, ...):` 包住整个执行期，这样下游 `AgentAdapter.complete` 写 `agent_metrics` 表时无需层层改业务函数签名就能自动拿到完全一致的 `correlation_id`！</p>
+      <p>做请求关联追踪最容易犯两个错误：一是默认无条件信任并回显客户端发来的 `X-Request-ID`（违背 E3/F7 安全契约，让不可信客户端能伪造日志追踪号或做头反射污染）；二是只靠进程内 `ContextVar` 传递，忘了独立进程 `project_worker` / `assessment_worker` 根本不在 API 进程内存里！</p><p>因此我们在 `RequestContextMiddleware` 中采用默认防反射策略（`trust_request_id_header=False`）：直连模式下服务端一律生成全新 ID 并统一写入响应头 `X-Request-ID` 与 F7 错误信封的 `request_id`；仅当部署在受控网关后显式开启 `trust_request_id_header=True` 且入站 `X-Request-ID` / `X-Trace-ID` 匹配 `^[A-Za-z0-9._:-]{1,128}$` 时才予采纳。同时访问日志坚持「源头最小化」，只记录 `method / path / status / duration_ms`，从根源杜绝请求头 Token、Cookie 或查询参数落盘。</p><p>跨越异步边界时，入队阶段把 `current_correlation_id()` 写入 `StudyMessage`、`ScoringRun`（评分任务）与 `ProjectRun`（项目分析任务）；Worker 认领步骤后通过 `with bind_correlation_context(correlation_id, trace_id):` 恢复上下文，下游 `AgentAdapter.complete` 落库 `AgentMetric` 时自动写入同一 `correlation_id`（`027_metric_correlation.sql`）。</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
-          <tbody><tr><td><b>直接引全套 OpenTelemetry SDK + Jaeger/Collector 容器</b></td><td>符合云原生大厂标准分布式追踪</td><td>单机/个人部署多出重型 Collector 运维负担，且违反 ADR 0003 零厂商重 SDK 原则</td><td>拒绝（保留 W3C traceparent 解析兼容）</td></tr><tr><td><b>只在所有业务函数参数里层层手传 correlation_id</b></td><td>数据流显式</td><td>侵入几十个中间函数签名，极易漏传且把领域逻辑搞乱</td><td>拒绝</td></tr><tr><td><b>入队落库持久化 + Worker 入口 ContextVar 恢复 + structlog JSON + 大小轮转</b></td><td>跨进程不断链、零重型外部依赖、业务代码零侵入、SQL 与 jq 直接联查</td><td>需要在 3 个队列认领入口各写 3 行恢复绑定代码</td><td>采纳（G1）</td></tr></tbody>
+          <tbody><tr><td><b>直接引重型 OpenTelemetry SDK + 独立 Collector 容器</b></td><td>云原生标准组件齐全</td><td>增加本地单机容器编排负担，且违背 ADR-0003 不引入重厂商/遥测 SDK 的轻量可控原则</td><td>拒绝（第 4 波 K3 按需对齐轻量 Span Schema）</td></tr><tr><td><b>在几十个业务函数签名里层层显式传 `correlation_id` 参数</b></td><td>调用链显式</td><td>严重污染领域函数接口，漏传一处即断链</td><td>拒绝</td></tr><tr><td><b>入队落库持久化 + Worker 入口 `bind_correlation_context` + `structlog` stderr JSON + `RotatingFileHandler`</b></td><td>跨进程不断链、零侵入业务函数、API/Worker/DB 三点同号直接联查</td><td>需为 `agent_metrics` 补齐迁移列并覆盖 3 条异步消费入口</td><td>采纳（G1）</td></tr></tbody>
         </table>
       </div>
     </section>
@@ -219,41 +219,46 @@ footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 1
       <div class="table-wrap">
         <table>
           <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
-          <tbody><tr><td><code>server/app/observability.py</code></td><td>实现 structlog JSON 管线、敏感字段递归脱敏、RotatingFileHandler 轮转、W3C traceparent 解析与 RequestContextMiddleware</td><td>统一全进程日志格式、脱敏与追踪上下文管理</td></tr><tr><td><code>server/migrations/027_metric_correlation.sql</code></td><td>为 agent_metrics 表新增 correlation_id 与 trace_id 列及索引</td><td>让每次大模型调用耗时/Token/成本能反查到触发它的用户请求</td></tr><tr><td><code>server/app/services/study_chat.py</code></td><td>发消息入库保存 correlation_id，generate_reply 恢复绑定上下文并打结构化完成事件</td><td>打通流式学习对话异步追踪</td></tr><tr><td><code>server/app/services/assessment_jobs.py &amp; assessment_worker.py</code></td><td>交卷入队写入 correlation_id，Worker claim_step 取出并在 execute_claim 绑定</td><td>打通独立进程考试评分追踪</td></tr><tr><td><code>server/app/services/project_jobs.py &amp; project_worker.py</code></td><td>项目深挖入队写入 result_meta.correlation_id，Worker 阶段执行期恢复绑定</td><td>打通多阶段代码分析 Worker 追踪</td></tr><tr><td><code>server/tests/test_observability.py</code></td><td>验证日志轮转、凭据脱敏、非受信代理头拦截及 HTTP→DB→Worker→AgentMetric 三点同号端到端测试</td><td>用真实隔离库证明跨进程追踪不断链</td></tr></tbody>
+          <tbody><tr><td><code>server/app/observability.py</code></td><td>实现 structlog stderr JSON 渲染、RotatingFileHandler 体积轮转、RequestContextMiddleware 统一 X-Request-ID 与 bind_correlation_context</td><td>统一日志结构、轮转防爆盘与跨异步上下文绑定</td></tr><tr><td><code>server/migrations/027_metric_correlation.sql</code></td><td>为 agent_metrics 表新增 correlation_id 列与查询索引</td><td>让每次付费模型调用可精准关联回触发请求</td></tr><tr><td><code>server/app/services/study_chat.py</code></td><td>聊天消息入库保存关联 ID，后台生成协程恢复绑定上下文</td><td>打通流式学习对话异步追踪</td></tr><tr><td><code>server/app/services/assessment_jobs.py &amp; assessment_worker.py</code></td><td>ScoringRun 入队保存关联 ID，Worker 认领执行期恢复绑定</td><td>打通独立进程考试判卷追踪</td></tr><tr><td><code>server/app/services/project_jobs.py &amp; project_worker.py</code></td><td>ProjectRun 入队保存关联 ID，多阶段代码分析执行期恢复绑定</td><td>打通项目深挖 Worker 追踪</td></tr><tr><td><code>server/tests/test_observability.py</code></td><td>覆盖 JSON 格式化、轮转、trust_request_id_header 开关及 study_chat / assessment_worker / project_worker 三点同号端到端实测</td><td>在真实隔离 PG 库上验证跨进程不断链</td></tr></tbody>
         </table>
       </div>
-      <h3>跨进程 Worker 恢复绑定（以 assessment_worker.py 为例）</h3><p>HTTP 请求早已结束返回，独立 Worker 进程从 PostgreSQL 抢到任务后，用上下文管理器把保存的追踪号重新挂回当前协程：</p><pre><code>async def execute_claim(claim: StepClaim, worker_id: str, session_factory=SessionLocal):
-    with bind_correlation_context(claim.correlation_id, claim.trace_id):
-        log.info(&quot;assessment.step.started&quot;, run_id=claim.run_id, step_id=claim.step_id)
-        # 下游内部调用 AgentAdapter.complete() 时，_record_metric 自动读取 current_correlation_id()
-        ...</code></pre>
+      <h3>默认防伪签发 + 受信网关白名单采纳（server/app/observability.py 真实逻辑）</h3><p>默认绝不反射客户端自带的任意头；开启受信代理开关后也必须通过严格的字符集与长度正则校验：</p><pre><code>if existing:
+    correlation_id = existing
+elif trust_header:
+    headers = Headers(scope=scope)
+    correlation_id = _accepted_id(headers.get(REQUEST_ID_HEADER), generate=True)
+    trace_id = _accepted_id(headers.get(TRACE_ID_HEADER), generate=False)
+else:
+    correlation_id = new_correlation_id()
+    trace_id = &quot;&quot;
+state[&quot;request_id&quot;] = correlation_id</code></pre>
       <h3>真实隔离环境验证回执</h3>
       <div class="table-wrap">
         <table>
           <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
-          <tbody><tr><td>三点同号端到端测试（study_chat + assessment_worker + project_worker）</td><td>HTTP 响应头、Worker stderr JSON 日志、PostgreSQL agent_metrics.correlation_id 100% 一致</td><td><code>pytest tests/test_observability.py -q</code></td></tr><tr><td>非受信客户端伪造 X-Correlation-ID 防护</td><td>伪造头被丢弃并重新签发安全 UUID；受信代理合法头正常透传</td><td><code>test_untrusted_client_cannot_spoof_correlation_id</code></td></tr><tr><td>日志大小轮转与脱敏验证</td><td>超限自动切出 .1/.2 备份且 api_key/Authorization 全部变为 [REDACTED]</td><td><code>test_rotating_file_handler_and_secret_redaction</code></td></tr></tbody>
+          <tbody><tr><td>三点同号端到端隔离实测</td><td>验证 HTTP X-Request-ID == Worker stderr JSON 日志 == AgentMetric.correlation_id 在 3 条异步链路全一致</td><td><code>pytest tests/test_observability.py -q</code></td></tr><tr><td>防反射与错误信封对齐验证</td><td>默认丢弃外部伪造 X-Request-ID，且响应头与 4xx/5xx 错误信封 request_id 严格相等</td><td><code>pytest tests/test_observability.py -q</code></td></tr></tbody>
         </table>
       </div>
     </section>
     
     <section class="block">
       <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
-      <ol class="step-list"><li><b>第 1 步：顺着一条请求的「一生」看 4 个锚点</b><br>依次打开 `observability.py`（中间件签发）→ `assessment_jobs.py`（写入 DB）→ `assessment_worker.py`（认领并 `bind_correlation_context`）→ `llm.py` 的 `_record_metric`（落入 `AgentMetric`），5 分钟就能彻底看懂跨进程追踪的本质。</li><li><b>第 2 步：在浏览器开发者工具里亲眼看响应头</b><br>明天早上打开本地实例做一次对话或点任意接口，在 Chrome Network 面板点开请求，看 Response Headers 里的 `x-correlation-id`，再去 `logs/careerpilot.log` 里用这个 ID 搜索，体验秒级串起整条调用链。</li><li><b>第 3 步：跑一遍可观测性专项测试</b><br>运行 `pytest tests/test_observability.py -q`，重点阅读 `test_e2e_out_of_request_worker_correlation` 是如何断言「HTTP 退出后 ContextVar 已清空，但 Worker 执行时重新恢复原 ID」的。</li></ol>
+      <ol class="step-list"><li><b>第 1 步：顺着一条请求的「一生」走读 4 个源码锚点</b><br>依次打开 `server/app/observability.py`（`RequestContextMiddleware`）→ `server/app/services/assessment_jobs.py`（写入 `ScoringRun`）→ `assessment_worker.py`（`bind_correlation_context`）→ `llm.py`（写入 `AgentMetric.correlation_id`），5 分钟即可贯通。</li><li><b>第 2 步：在浏览器 Network 面板观察 `X-Request-ID`</b><br>打开本地验收实例点击任意接口，查看响应头 `X-Request-ID`（出错时与响应 JSON 的 `request_id` 完全一致），再用该 ID 在日志与 `agent_metrics` 表中检索整条链路。</li><li><b>第 3 步：阅读 `server/tests/test_observability.py` 的跨进程断言</b><br>看测试如何在 HTTP 请求早已结束后，手动驱动 `assessment_worker` 与 `project_worker` 跑完一步，并同时断言 `stderr` 捕获的 JSON 行与数据库 `AgentMetric` 行的 `correlation_id` 完全相等。</li></ol>
       <h3>合上代码自测一下（点击展开答案）</h3>
-      <details class="qa"><summary>自测题 1：为什么仅靠 Python `contextvars.ContextVar` 无法解决 CareerPilot 评分任务的追踪断链？</summary><div class="ans">`ContextVar` 只在同一进程的父子异步任务创建时自动浅拷贝；而考试评分和项目分析是由独立的 `project_worker` 进程通过轮询 PostgreSQL 任务表异步认领执行的，必须以数据库载荷作为跨进程传递媒介。</div></details><details class="qa"><summary>自测题 2：为什么不能直接把用户请求头里的 `X-Correlation-ID` 原样打进日志？</summary><div class="ans">不可信客户端可能注入超长垃圾串、控制字符，或故意传入他人/系统的已知 ID 制造审计混淆（Log Spoofing）。只有经过 `TRUSTED_PROXY_CIDRS` 校验且满足严格字符集长度约束的代理头才可采纳。</div></details><details class="qa"><summary>自测题 3：如果日志处理器在每次模型流式 delta 里把原始响应体打进日志会有什么后果？</summary><div class="ans">① 严重泄露用户隐私回答与题库内容；② 高频流式帧瞬间放大百倍磁盘 I/O 并冲刷掉有价值的错误日志。因此我们只记录事件元数据、耗时、Token 与错误分类码，并对敏感键名做递归脱敏。</div></details>
+      <details class="qa"><summary>自测题 1：为什么仅靠 Python `contextvars.ContextVar` 无法解决 CareerPilot 评分与项目分析任务的追踪断链？</summary><div class="ans">`ContextVar` 只在同一进程的父子协程创建时继承；而考试评分和项目深挖是由独立的 `app.project_worker` 进程轮询 PostgreSQL 任务表异步认领执行的，必须把 `correlation_id` 持久化进数据库任务记录再在 Worker 侧恢复。</div></details><details class="qa"><summary>自测题 2：为什么 `trust_request_id_header` 默认设为 `False`？</summary><div class="ans">当服务未部署在已剥离外部头的受控反向代理之后时，若直接采纳并回显客户端发来的 `X-Request-ID`，攻击者可伪造任意已有请求 ID 混淆审计日志（Log Spoofing）。默认服务端新签 ID 最安全。</div></details><details class="qa"><summary>自测题 3：相比写复杂的正则去日志里替掉密码，G1 的 HTTP 访问日志是怎么防敏感凭据泄露的？</summary><div class="ans">采用「结构化白名单最小采集」原则：`http.request.completed` 事件只记录 `method`、`path`、`status` 和 `duration_ms` 四个安全标量字段，从源头绝不采集 `Authorization`、`Cookie`、Query 参数或请求/响应正文。</div></details>
     </section>
     
     <section class="block">
       <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
       <div class="callout pitch">
         <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
-        针对 Agent 系统里大量任务采用『HTTP 202 入队 + 独立 Worker 进程异步执行』导致日志断链的痛点，我用 `structlog` 落地了统一 JSON 日志、体积轮转与端到端 `correlation_id` 追踪。入口处结合受信代理 CIDR 白名单防止外部伪造追踪号；跨进程边界把 `correlation_id` 持久化进 PostgreSQL 任务载荷，Worker 抢单后通过 `ContextVar` 上下文管理器无侵入恢复，最终让网关响应头、Worker 阶段日志和 `agent_metrics` 计费表三点同号，线上排障直接按一个 ID 就能还原每次大模型调用的来龙去脉。
+        针对 Agent 系统大量采用『HTTP 入队 + 独立 Worker 进程异步执行』导致排障断链的痛点，我在 G1 落地了基于 `structlog` 的 `stderr` 结构化 JSON 日志、大小轮转与跨异步边界 `correlation_id` 全链路贯通。入口层默认服务端自签 `X-Request-ID` 防止外部伪造反射并对齐错误信封 `request_id`；跨进程边界将 `correlation_id` 持久化进 `StudyMessage`、`ScoringRun` 和 `ProjectRun`，Worker 抢单后通过 `bind_correlation_context` 恢复到 `ContextVar`，最终实现 HTTP 响应头、Worker JSON 日志与 PostgreSQL `AgentMetric.correlation_id` 三点同号。
       </div>
       <h3>资深面试官大概率顺着追问的深水区问题</h3>
-      <details class="qa" open><summary>🔥 面试官追问 1：如果一个项目深挖任务失败后被用户第二天点『重试』，它的 correlation_id 应该沿用昨天的还是生成新的？</summary><div class="ans"><p><b>考察意图：</b>考察对请求级追踪（Correlation ID）与业务实体生命周期（Run/Job ID）语义边界的理解。</p><p><b>满分回答框架：</b>必须区分两个维度：`run_id` / `message_id` 标识业务作业实体，而每一次新的用户触发（包括第二天手动点击重试发起的新 HTTP 请求）代表一次新的因果调用链，应当绑定当次重试请求的新 `correlation_id`（并在作业事件历史里保留历次 `attempt` 的追踪号），这样查当次重试为什么超时不会和昨天的旧日志混成一团。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：多协程并发跑在一个 Worker 进程里，A 任务的 ContextVar 会不会串到 B 任务里去？</summary><div class="ans"><p><b>考察意图：</b>考察 Python `asyncio` + `contextvars` 底层机制掌握程度。</p><p><b>满分回答框架：</b>不会。Python 每个 `asyncio.Task` 在创建时拥有独立的 `contextvars.Context` 拷贝，且我们在 `execute_claim` 外层使用 `try ... finally` 严格调用 `token` `reset()` 还原上下文，即使任务抛异常或被 `CancelledError` 取消，也不会污染事件循环或复用的协程池。</p></div></details><details class="qa" open><summary>🔥 面试官追问 3：Windows 和 Linux 下多进程同时用 `RotatingFileHandler` 写同一个日志文件有什么坑？你们怎么规避的？</summary><div class="ans"><p><b>考察意图：</b>考察实战运维经验（Windows 文件句柄独占锁导致 `PermissionError` 轮转失败）。</p><p><b>满分回答框架：</b>非常经典的坑！Windows 下两个进程同时打开同一个 `.log` 文件时，`RotatingFileHandler.doRollover()` 执行 `os.rename` 会直接因另一个进程持有文件句柄抛 `PermissionError`。因此在我们的架构里，API 进程默认写 `logs/careerpilot.log`，而独立 `project_worker` 进程在启动入口显式分流到独立的 `logs/careerpilot-worker.log`，两边各自独立轮转、互不抢锁，再靠 JSON 里的 `correlation_id` 逻辑聚合！</p></div></details>
+      <details class="qa" open><summary>🔥 面试官追问 1：如果一个项目深挖任务失败后被用户第二天点『重试』，它的 correlation_id 应该沿用昨天的还是生成新的？</summary><div class="ans"><p><b>考察意图：</b>考察对请求级因果追踪（Correlation ID）与业务作业实体（Run ID）语义边界的理解。</p><p><b>满分回答框架：</b>必须分开建模：`run_id` 标识业务作业生命周期，而第二天用户点击重试发起的新 HTTP 请求是一次全新的触发动作，应绑定当次请求的新 `correlation_id` 来追踪本次重试的模型调用与日志，通过 `run_id` 串联多次尝试，通过 `correlation_id` 隔离单次触发。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：多协程在同一进程里交错执行，A 任务的 `bind_correlation_context` 会污染 B 任务吗？</summary><div class="ans"><p><b>考察意图：</b>考察 Python `asyncio` + `contextvars` 底层机制。</p><p><b>满分回答框架：</b>不会。每个 `asyncio.Task` 拥有独立的 `Context` 快照，且 `bind_correlation_context` 是基于 `ContextVar.set/reset` Token 的 `contextmanager`，在 `finally` 块严格回退到进入前状态，即使任务抛异常或被 `CancelledError` 取消也绝不泄漏。</p></div></details><details class="qa" open><summary>🔥 面试官追问 3：Windows 下 API 进程和独立 Worker 进程如果同时写同一个日志文件做 `RotatingFileHandler` 轮转会发生什么？</summary><div class="ans"><p><b>考察意图：</b>考察跨平台生产运维实战经验。</p><p><b>满分回答框架：</b>Windows 文件系统对打开的文件句柄加共享锁，多进程写同一文件在触发 `doRollover()` 重命名时会抛 `PermissionError`！所以我们在 `deploy/start-personal.ps1` 等启动脚本中将 API 与 Worker 的日志分流到各自独立的文件句柄，再依靠 JSON 结构里的同一 `correlation_id` 做逻辑关联查询。</p></div></details>
       <div class="callout warn">
         <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
-        <ul style="margin:6px 0 0;padding-left:20px"><li>这是基于 `structlog` + PostgreSQL 载荷接力的轻量级结构化关联日志体系，不要夸大成部署了全套 OpenTelemetry Collector + Tempo/Jaeger 火焰图集群。</li></ul>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>这是遵循 ADR-0003 零重型遥测 SDK 原则构建的 `structlog` JSON + PG `AgentMetric` 三点关联底座；完整的父子层级 OpenTelemetry GenAI Span 树与前端轨迹回放将在第 4 波 `K3` 演进落地。</li></ul>
       </div>
     </section>
     <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>

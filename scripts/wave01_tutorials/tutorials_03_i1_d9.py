@@ -247,7 +247,7 @@ def _is_trivial_substantive(compact: str, *, min_len: int) -> bool:
                 "a": "因为当按 `...`/`…` 拆出多个片段时，D9 强制校验每个独立片段的实质长度 `min_len >= 2` 且非虚词，单字碎片拼贴会直接触发 `INVALID_QUOTE`。",
             },
         ],
-        "elevator_pitch": "在 LLM-as-a-Judge 判卷链路中，为严守 ADR-0002 的 Fail-Closed 原则，我们要求模型在给分（`score > 0`）或标记关键错误时必须附上考生原话引用，由后端确定性校验。我在 D9 升级了 `assessment_rubric.py` 的 `match_answer_quote` 引擎：通过构建保留原文偏移下标的 NFKC 实质字符流，支持跨行空白/全半角标点归一化以及有序 `...`/`…` 跨句分段定位，精确输出 `[start, end)` 原文切片；同时引入分段 `min_len=2`、总长 `min_len=3` 及中英虚词黑名单拦截单字 `"的"` 绕过漏洞，且坚持不用编辑距离模糊匹配以防放行否定词篡改。",
+        "elevator_pitch": "在 LLM-as-a-Judge 判卷链路中，为严守 ADR-0002 的 Fail-Closed 原则，我们要求模型在给分（`score > 0`）或标记关键错误时必须附上考生原话引用，由后端确定性校验。我在 D9 升级了 `assessment_rubric.py` 的 `match_answer_quote` 引擎：通过构建保留原文偏移下标的 NFKC 实质字符流，支持跨行空白/全半角标点归一化以及有序 `...`/`…` 跨句分段定位，精确输出 `[start, end)` 原文切片；同时引入分段 `min_len=2`、总长 `min_len=3` 及中英虚词黑名单拦截单字 `'的'` 绕过漏洞，且坚持不用编辑距离模糊匹配以防放行否定词篡改。",
         "interviewer_grill": [
             {
                 "q": "引用校验证明了『这句话确实是考生说的』，但怎么证明大模型没有曲解这句话的意思乱给高分或低分？",

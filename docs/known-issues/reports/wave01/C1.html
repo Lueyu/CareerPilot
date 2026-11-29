@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>C1 · C1：模型感知零外网 `TokenCounter` 与两阶段计费安全上限 — CareerPilot 实战教程</title><style>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>C1 · C1：模型感知零外网 `TokenCounter` 与两阶段计费安全上界 — CareerPilot 实战教程</title><style>
 :root {
   color-scheme: light;
   --bg: #f4f7fb;
@@ -144,72 +144,72 @@ footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 1
 </style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
     <header class="hero">
       <span class="eyebrow">第 1 波 · 原生多轮网关底座与评分护栏 · 条目 C1 · P1</span>
-      <h1>C1：模型感知零外网 `TokenCounter` 与两阶段计费安全上限</h1>
-      <p class="lead">正式淘汰「1 个汉字按 3 个 UTF-8 字节乱算 Token」的粗糙估算：兼顾本地离线零网络阻塞、精确 BPE 分词与预冻结安全裕度。</p>
+      <h1>C1：模型感知零外网 `TokenCounter` 与两阶段计费安全上界</h1>
+      <p class="lead">正式取代 ADR-0004 的粗糙 UTF-8 字节估算：兼顾冷缓存 100% 离线零网络阻塞、原生 OpenAI 精确分词与异构模型安全裕度。</p>
       <div class="meta-strip">
         <div class="meta-box"><b>核心能力域</b>Token 经济学 / 上下文窗口预算 / 离线确定性分词与计费护栏</div>
         <div class="meta-box"><b>关联 PR / 提交</b>PR #81 → dev (333d9f7)</div>
-        <div class="meta-box"><b>验证结果</b>145 项分词精度、冷缓存零外网熔断与账本预冻结测试全部通过</div>
-        <div class="meta-box"><b>面试重要度</b>★★★★☆（工程细节试金石：tiktoken 冷启动外网大坑你踩过吗？不同厂商词表不一致怎么预冻结？）</div>
+        <div class="meta-box"><b>验证结果</b>145 项分词精度、冷缓存断网熔断桩与账本预留测试全部通过</div>
+        <div class="meta-box"><b>面试重要度</b>★★★★☆（工程细节试金石：tiktoken 冷启动外网阻塞大坑你防了吗？中继模型怎么防少冻？）</div>
       </div>
     </header>
     
     <section class="block">
       <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
-      <div class="callout"><b>一句话生活类比：</b>以前算上下文预算就像机场行李称重时不用秤，而是拿尺子量箱子体积（把装满泡沫的箱子判超重扔掉，却把装铅块的箱子放上飞机超载）；更要命的是如果换个联网电子秤，没网时秤还会卡死整个值机柜台。C1 换上了「本地离线双模精密秤 + 非标航司 8%~15% 安全冗余垫」。</div>
-      <p>在 C1 之前，系统继承了早期的字符/UTF-8 字节数粗估逻辑（曾记录于 `ADR-0004`）：一个中文字符在 UTF-8 下占 3 个字节，但在现代大模型词表（如 OpenAI `o200k_base` 或 DeepSeek/Qwen 大词表）里往往只占 0.6~1.2 个 Token；反过来一段密集的代码符号或 JSON 转义符，1 个字节就可能是一个独立 Token！</p><p>这种高达 2~3 倍的偏差直接引发两个严重后果：① 上下文窗口明明还有一大半空位，助教对话却过早把关键历史消息裁掉了；② 私有模型「先冻结预估上限、调用后多退少补」的账本里，遇到高密度代码/公式输入时预冻结额度不够，触发事后透支风险。</p><p>而直接引入开源库 `tiktoken` 又藏着一个连很多资深工程师都踩过的线上故障大坑：`tiktoken` 安装包里默认不打包词表文件，第一次调用 `tiktoken.get_encoding(&#x27;o200k_base&#x27;)` 时，它会在后台偷偷发起同步无超时的 `requests.get(&#x27;https://openaipublic.blob.core.windows.net/...&#x27;)` 去外网下载！在内网隔离、无外网容器或海外节点抖动时，这一行代码会直接把整个 Python `asyncio` 事件循环卡死几分钟，并且绕过了我们的 `ModelOutboundPolicy` 安全出口管控！</p><p>C1 打造了工业级 `TokenCounter`：在本地词表缓存命中且确属 OpenAI 模型族时给出 `exact=True` 精确计数；在冷缓存或 DeepSeek/Qwen/自定义中继模型下，0 毫秒零外网切换至经中英代码混合语料校准的亚词估算器，并自动在 `billing_ceiling` 上叠加诚实的安全裕度系数。</p>
+      <div class="callout"><b>一句话生活类比：</b>以前算上下文预算就像机场行李称重时不用秤，而是拿尺子量箱子体积（把装满中文汉字的轻箱子按 3 倍字节判超重砍半，遇到密集代码符号却可能低估）；更危险的是普通联网电子秤没网时会卡死整个柜台。C1 换上了「本地词表先验探测离线精密秤 + 异构航司安全裕度垫」。</div>
+      <p>在 C1 之前，系统沿用了启动期的 UTF-8 字节数启发式预算（记录于 `ADR-0004`）：中文 1 个汉字占 3 个 UTF-8 字节，但在现代大模型词表（如 `o200k_base` 或 DeepSeek/Qwen 大词表）里平均只占 0.6~1.2 个 Token，按字节算直接浪费了一半以上的有效中文上下文窗口；反过来一段全由单字节括号、正则或缩进组成的高密度代码，字节数与 Token 数逼近 1:1，又存在低估风险。</p><p>然而直接调开源库 `tiktoken.get_encoding(&#x27;o200k_base&#x27;)` 藏着一个极易引发生产事故的暗坑：`tiktoken` 安装包内默认不打包几 MB 的 `.tiktoken` 词表文件，冷缓存首次调用时它会在底层同步调用无超时的 `requests.get(&#x27;https://openaipublic.blob.core.windows.net/...&#x27;)` 去外网下载！在内网容器或网络抖动时，不仅会直接卡死 FastAPI `asyncio` 事件循环，还会绕过我们的 `ModelOutboundPolicy` 出站白名单！</p><p>C1 交付了零外网隐患的 `TokenCounter`（并将 `ADR-0004` 正式演进为 `SUPERSEDED`）：先用纯本地文件校验 `_has_local_tiktoken_cache` 确认磁盘词表就绪且确属原生 OpenAI 模型族时返回 `exact=True`；冷缓存或第三方/中继模型 0ms 切换至分段校准估算（诚实标记 `exact=False` 并乘 `1.08x~1.15x` 安全系数），同时通过 `TokenCounter.billing_ceiling()` 为私有账本提供保守预留上界。</p>
     </section>
     
     <section class="block">
       <h2>2. 图解架构演进与我的思考过程</h2>
       <div class="diagram-box">
         
-<svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="C1 零外网模型感知 TokenCounter 与计费上限决策树">
+<svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="C1 零外网模型感知 TokenCounter 与 billing_ceiling 决策架构">
   <rect x="10" y="10" width="860" height="280" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
 
-  <rect x="26" y="88" width="180" height="114" rx="12" fill="#1e3a5f"/>
-  <text x="116" y="118" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="bold">输入 messages + tools</text>
-  <text x="116" y="142" text-anchor="middle" fill="#bfdbfe" font-size="11.5">统一归一化 ToolCallItem</text>
-  <text x="116" y="162" text-anchor="middle" fill="#bfdbfe" font-size="11.5">计入每轮角色帧开销 (+3~4)</text>
-  <text x="116" y="182" text-anchor="middle" fill="#fde68a" font-size="11">拒绝非可迭代脏输入 (Fail-Closed)</text>
+  <rect x="24" y="84" width="186" height="118" rx="12" fill="#1e3a5f"/>
+  <text x="117" y="114" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">messages + tools 输入</text>
+  <text x="117" y="138" text-anchor="middle" fill="#bfdbfe" font-size="11.5">归一化 ToolCallItem / dict</text>
+  <text x="117" y="158" text-anchor="middle" fill="#bfdbfe" font-size="11.5">计入角色帧开销与回复引导</text>
+  <text x="117" y="180" text-anchor="middle" fill="#fde68a" font-size="11">脏输入 Fail-Closed 抛 503</text>
 
-  <line x1="206" y1="145" x2="252" y2="92" stroke="#0f5c4d" stroke-width="2.2"/>
-  <line x1="206" y1="145" x2="252" y2="205" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="210" y1="143" x2="252" y2="90" stroke="#0f5c4d" stroke-width="2.2"/>
+  <line x1="210" y1="143" x2="252" y2="205" stroke="#1d4ed8" stroke-width="2.2"/>
 
-  <rect x="252" y="36" width="335" height="106" rx="12" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="270" y="62" fill="#065f46" font-size="13" font-weight="bold">分支 A：OpenAI 原生模型族 + 本地 SHA-1 缓存就绪</text>
-  <text x="270" y="86" fill="#047857" font-size="12">· _has_local_tiktoken_cache() 先验核对磁盘文件</text>
-  <text x="270" y="106" fill="#047857" font-size="12">· GPT-4o / o1 / o3 → o200k_base；GPT-4 → cl100k_base</text>
-  <text x="270" y="126" fill="#065f46" font-size="12" font-weight="bold">➜ exact = True（0 网络 IO，误差 ≈ 0）</text>
+  <rect x="252" y="34" width="340" height="108" rx="12" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="270" y="60" fill="#065f46" font-size="12.8" font-weight="bold">路径 A：原生 OpenAI 模型族 + 本地词表文件 ≥ 100KB</text>
+  <text x="270" y="84" fill="#047857" font-size="11.8">· _has_local_tiktoken_cache() 先验核对 SHA-1 缓存文件</text>
+  <text x="270" y="104" fill="#047857" font-size="11.8">· GPT-4o/4.1/o1/o3 → o200k_base；旧 GPT-4 → cl100k_base</text>
+  <text x="270" y="125" fill="#065f46" font-size="11.8" font-weight="bold">➜ TokenEstimate(exact=True, method="tiktoken:...")</text>
 
-  <rect x="252" y="158" width="335" height="110" rx="12" fill="#eff6ff" stroke="#93c5fd"/>
-  <text x="270" y="184" fill="#1e3a8a" font-size="13" font-weight="bold">分支 B：DeepSeek/Qwen/中继网关 或 离线无缓存</text>
-  <text x="270" y="208" fill="#334155" font-size="12">· 严禁运行期偷偷调 requests.get 下载词表！</text>
-  <text x="270" y="228" fill="#334155" font-size="12">· 区分 CJK 汉字 / ASCII 标识符 / 代码符号分段计量</text>
-  <text x="270" y="248" fill="#1e3a8a" font-size="12" font-weight="bold">➜ exact = False（诚实标记近似态，0ms 极速返回）</text>
+  <rect x="252" y="158" width="340" height="110" rx="12" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="270" y="184" fill="#1e3a8a" font-size="12.8" font-weight="bold">路径 B：DeepSeek/Qwen/中继网关 或 冷缓存离线环境</text>
+  <text x="270" y="208" fill="#334155" font-size="11.8">· 严禁运行期触发 tiktoken 隐式 requests.get 外网下载！</text>
+  <text x="270" y="228" fill="#334155" font-size="11.8">· 本地词表跨族缩放 (×1.08) 或 CJK/代码符号分段校准 (×1.12~1.15)</text>
+  <text x="270" y="249" fill="#1e3a8a" font-size="11.8" font-weight="bold">➜ TokenEstimate(exact=False) 诚实标记近似态</text>
 
-  <line x1="587" y1="92" x2="630" y2="145" stroke="#0f5c4d" stroke-width="2.2"/>
-  <line x1="587" y1="205" x2="630" y2="155" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="592" y1="90" x2="632" y2="143" stroke="#0f5c4d" stroke-width="2.2"/>
+  <line x1="592" y1="205" x2="632" y2="153" stroke="#1d4ed8" stroke-width="2.2"/>
 
-  <rect x="630" y="54" width="222" height="192" rx="12" fill="#fffbeb" stroke="#fcd34d"/>
-  <text x="741" y="82" text-anchor="middle" fill="#92400e" font-size="13.5" font-weight="bold">两阶段分离职责输出</text>
-  <rect x="646" y="98" width="190" height="58" rx="8" fill="#ffffff" stroke="#fde68a"/>
-  <text x="656" y="119" fill="#78350f" font-size="11.5" font-weight="bold">1. count_messages() 上下文裁剪</text>
-  <text x="656" y="139" fill="#78350f" font-size="11">用无偏估计值，充分利用窗口容量</text>
-  <rect x="646" y="168" width="190" height="62" rx="8" fill="#ffffff" stroke="#fde68a"/>
-  <text x="656" y="189" fill="#991b1b" font-size="11.5" font-weight="bold">2. billing_ceiling() 预冻结账本</text>
-  <text x="656" y="209" fill="#78350f" font-size="11">exact=False 时自动 ×1.08~1.15</text>
-  <text x="656" y="223" fill="#78350f" font-size="10.5">安全垫，确保冻结额 ≥ 真实账单</text>
+  <rect x="632" y="54" width="222" height="192" rx="12" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="743" y="82" text-anchor="middle" fill="#92400e" font-size="13.5" font-weight="bold">全链路两大消费场景</text>
+  <rect x="648" y="98" width="190" height="58" rx="8" fill="#ffffff" stroke="#fde68a"/>
+  <text x="658" y="119" fill="#78350f" font-size="11.5" font-weight="bold">1. count_messages() 窗口拟合</text>
+  <text x="658" y="139" fill="#78350f" font-size="11">study_chat / autopilot 释放中文容量</text>
+  <rect x="648" y="168" width="190" height="62" rx="8" fill="#ffffff" stroke="#fde68a"/>
+  <text x="658" y="189" fill="#991b1b" font-size="11.5" font-weight="bold">2. billing_ceiling() 账本预留</text>
+  <text x="658" y="209" fill="#78350f" font-size="11">private_model_billing 保守封顶</text>
+  <text x="658" y="223" fill="#78350f" font-size="10.5">防止跨分词器偏差触发 RESERVATION_EXCEEDED</text>
 </svg>
         
-        <div class="diagram-caption">图 1：C1 零外网 `TokenCounter` 双轨分词与「裁剪用无偏值、预冻结加安全垫」的职责分离设计</div>
+        <div class="diagram-caption">图 1：C1 零外网 `TokenCounter` 架构——本地 SHA-1 缓存探测守卫 + 模型族诚实标记 + `billing_ceiling` 保守预留</div>
       </div>
       <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
-      <p>独立审查 R1 在审视 C1 时一针见血地挑出了三个极具实战价值的盲区，我们在 R2 逐一做到了极致：</p><p>第一，冷缓存静默联网陷阱：我们研究了 `tiktoken_ext/openai_public.py` 源码，发现它把词表下载 URL 做 SHA-1 哈希（例如 `cl100k_base` 固定对应文件名 `9b5ad71b2ce5302211f9c61530b329a4922fc6a4`、`o200k_base` 对应 `fb374d419588a4632f3f557e76b4b70aebbca790`）存在 `TIKTOKEN_CACHE_DIR` 下。于是我们写了 `_has_local_tiktoken_cache()` 先用纯本地 `Path.is_file()` 检查该哈希文件是否存在——文件不在磁盘上就坚决不调 `tiktoken.get_encoding()`，并在单测里直接把 `socket.getaddrinfo` 焊死成抛异常来证明 100% 零网络调用！</p><p>第二，第三方兼容网关的「伪精确」陷阱：很多用户配 `provider=&#x27;openai&#x27;` 调 OneAPI / OpenRouter 中继，底下挂的其实是 `deepseek-chat` 或 `qwen-max`！如果看到 `provider==&#x27;openai&#x27;` 就盲目宣称 `o200k_base` 是 `exact=True` 不加计费安全裕度，因为 DeepSeek/Qwen 的分词器与 OpenAI 不同，极易少冻 5%~8% 的 Token！因此 `_is_exact_openai_family(model)` 严格核验真实模型名前缀，非原生 OpenAI 模型一律诚实标 `exact=False` 并走安全裕度上限。</p><p>第三，`ToolCallItem` 序列化对齐：多轮 Agent 消息里包含冻结数据类 `ToolCallItem` 或 `tools` 函数 Schema 定义，必须先经 `.to_wire()` 归一化再统计结构开销，否则 `json.dumps` 会直接抛 `TypeError`。</p>
+      <p>独立审查 R1/R2 帮我们把 `TokenCounter` 打磨出了三个极具含金量的生产级细节：</p><p>第一，零外网冷缓存守卫（`_has_local_tiktoken_cache`）：`tiktoken` 按下载 URL 的 SHA-1 作为本地缓存文件名（`cl100k_base` 对应 `9b5ad71b2ce5302211f9c61530b329a4922fc6a4`，`o200k_base` 对应 `fb374d419588a4632f3f557e76b4b70aebbca790`），按 `TIKTOKEN_CACHE_DIR → DATA_GYM_CACHE_DIR → &lt;tempdir&gt;/data-gym-cache` 顺序查找。我们在调 `tiktoken` 前先用 `os.path.isfile(candidate) and os.path.getsize(candidate) &gt;= 100_000` 核验本地文件确实完整存在；若未预热则 0ms 直接走纯本地 `_subword_heuristic_raw`，并在单测中把 `socket.getaddrinfo` 焊死成抛异常来证明冷缓存 100% 零 DNS/网络企图！</p><p>第二，防止兼容中继网关「伪精确」：很多开发者把 `provider` 填成 `&#x27;openai&#x27;` 去连 OneAPI / OpenRouter 转发的 `deepseek-chat` 或 `qwen-max`。如果只看 `provider == &#x27;openai&#x27;` 就标 `exact=True`，会因为异构词表差异少预留 5%~8% Token，进而触发 `PrivateModelCall` 的事后超预留日熔断（`RESERVATION_EXCEEDED`）！因此 `_is_exact_openai_family(model)` 严格核验真实模型名前缀，非原生 OpenAI 模型一律诚实标 `exact=False` 并乘跨族安全系数。</p><p>第三，`ToolCallItem` 与 `tools` 定义全覆盖：多轮消息中的 `ToolCallItem` 冻结对象先经 `.to_wire()` 归一化再序列化计量，避免 `json.dumps` 抛 `TypeError` 且确保工具参数与工具 Schema 开销一分不漏。</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
-          <tbody><tr><td><b>直接无保护调用 `tiktoken.encoding_for_model()`</b></td><td>代码最少</td><td>无网/内网环境首次请求直接同步阻塞挂死事件循环，且把第三方中继模型误当精确值导致预冻结不足</td><td>拒绝</td></tr><tr><td><b>在后端捆绑安装每个开源模型家族的 HuggingFace `transformers` AutoTokenizer</b></td><td>各家都能精确算</td><td>镜像体积暴涨数 GB，且无法覆盖闭源或动态新增模型名</td><td>拒绝</td></tr><tr><td><b>本地缓存受控 `tiktoken` + 分词器族映射 + 校准亚词兜底 + `billing_ceiling` 安全裕度</b></td><td>轻量（毫秒级）、100% 离线安全、兼顾窗口利用率与账本零透支</td><td>需维护清晰的模型族识别与双路径单测</td><td>采纳（C1，取代 ADR-0004）</td></tr></tbody>
+          <tbody><tr><td><b>裸调 `tiktoken.encoding_for_model()` 不做本地缓存检查</b></td><td>几行代码</td><td>无外网容器或海外存储抖动时，同步 HTTP 请求直接挂死整个异步事件循环且违反出站安全策略</td><td>拒绝</td></tr><tr><td><b>在镜像里捆绑各家模型的 HuggingFace `transformers` 分词器</b></td><td>开源模型分词准</td><td>镜像膨胀大且仍无法覆盖闭源或动态新增模型名</td><td>拒绝</td></tr><tr><td><b>本地 SHA-1 缓存先验守卫 `tiktoken` + 模型族诚实标记 + 分段校准与 `billing_ceiling` 安全垫</b></td><td>毫秒级零网络开销，释放中文窗口容量，同时守住两阶段账本零超预留底线</td><td>需维护清晰的缓存目录探测与双模式回归测试</td><td>采纳（C1，取代 ADR-0004）</td></tr></tbody>
         </table>
       </div>
     </section>
@@ -219,50 +219,52 @@ footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 1
       <div class="table-wrap">
         <table>
           <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
-          <tbody><tr><td><code>server/app/services/token_counter.py</code></td><td>实现零外网 `TokenCounter`、`TokenEstimate`、`messages_input_ceiling` 与 `ToolCallItem` 归一化计数</td><td>提供统一、离线安全、区分精确态与近似态的 Token 计量基础设施</td></tr><tr><td><code>server/app/services/private_model_billing.py &amp; public_model.py</code></td><td>接入 `messages_input_ceiling` 替代旧字节估算，确保两阶段冻结上限诚实可靠</td><td>堵住高密度代码/符号输入的预冻结缺口</td></tr><tr><td><code>server/app/services/study_chat.py &amp; project_autopilot_engine.py</code></td><td>上下文窗口裁剪 `fit_messages` 与项目深挖预算统一改用 `TokenCounter`</td><td>释放中文场景被字节估算浪费的大量有效窗口</td></tr><tr><td><code>docs/adr/0004-utf8-byte-token-budget.md &amp; docs/adr/README.md</code></td><td>将早期过渡方案 ADR-0004 正式标记为 `SUPERSEDED by C1`</td><td>保持架构决策历史闭环</td></tr><tr><td><code>server/tests/test_c1_token_counter.py &amp; .github/workflows/ci.yml</code></td><td>新增冷缓存断网熔断桩测试、中英代码精度对比与 CI 安装阶段词表缓存预热</td><td>锁死离线安全与分词精度不变量</td></tr></tbody>
+          <tbody><tr><td><code>server/app/services/token_counter.py</code></td><td>实现 `TokenEstimate`、`_has_local_tiktoken_cache`、`TokenCounter`（`count_text` / `count_messages` / `billing_ceiling`）与 `ToolCallItem` 归一化</td><td>建立离线安全、模型感知的统一分词基础设施</td></tr><tr><td><code>server/app/services/private_model_billing.py &amp; public_model.py</code></td><td>接入 `DEFAULT_TOKEN_COUNTER.billing_ceiling` 计算预留上限</td><td>防止高密度代码或跨词表模型预留不足</td></tr><tr><td><code>server/app/services/study_chat.py &amp; project_autopilot_engine.py</code></td><td>多轮消息窗口裁剪与项目深挖分块预算改用 `TokenCounter`</td><td>解决中文 3 字节估算浪费一半上下文窗口的问题</td></tr><tr><td><code>docs/adr/0004-utf8-byte-token-budget.md &amp; docs/adr/README.md</code></td><td>将 ADR-0004 正式标记为 `SUPERSEDED`</td><td>完整记录架构演进</td></tr><tr><td><code>server/tests/test_c1_token_counter.py &amp; .github/workflows/ci.yml</code></td><td>新增断网熔断桩测试、`ToolCallItem` 计数测试及 CI 安装期 `/tmp/tiktoken-cache` 预热</td><td>锁死零外网与精度契约</td></tr></tbody>
         </table>
       </div>
-      <h3>冷缓存零外网守卫（彻底封杀 tiktoken 隐式同步 HTTP 下载）</h3><p>先验检查本地 SHA-1 词表文件是否存在，绝不允许运行期偷偷发同步网络请求阻塞 FastAPI 事件循环：</p><pre><code>_TIKTOKEN_CACHE_SHA1: Final[dict[str, str]] = {
-    &quot;cl100k_base&quot;: &quot;9b5ad71b2ce5302211f9c61530b329a4922fc6a4&quot;,
-    &quot;o200k_base&quot;: &quot;fb374d419588a4632f3f557e76b4b70aebbca790&quot;,
-}
-
-def _has_local_tiktoken_cache(encoding_name: str) -&gt; bool:
-    expected_sha1 = _TIKTOKEN_CACHE_SHA1.get(encoding_name)
-    if not expected_sha1:
+      <h3>冷缓存零外网守卫真实源码（server/app/services/token_counter.py:43-66）</h3><p>先验检查本地 SHA-1 词表文件存在且大小 `&gt;= 100_000` 字节，彻底封死 `tiktoken` 运行期同步联网下载：</p><pre><code>def _has_local_tiktoken_cache(encoding_name: str) -&gt; bool:
+    &quot;&quot;&quot;Verify the BPE rank file exists on local disk so tiktoken never makes an outbound HTTP call.&quot;&quot;&quot;
+    sha1_key = _ENCODING_CACHE_SHA1.get(encoding_name)
+    if not sha1_key:
         return False
-    for cache_dir in _candidate_tiktoken_cache_dirs():
-        target = cache_dir / expected_sha1
-        if target.is_file() and target.stat().st_size &gt; 0:
-            return True
+    ...
+    for directory in dirs:
+        if not directory:
+            continue
+        candidate = os.path.join(directory, sha1_key)
+        try:
+            if os.path.isfile(candidate) and os.path.getsize(candidate) &gt;= 100_000:
+                return True
+        except OSError:
+            continue
     return False</code></pre>
       <h3>真实隔离环境验证回执</h3>
       <div class="table-wrap">
         <table>
           <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
-          <tbody><tr><td>冷缓存断网强熔断单测</td><td>Monkeypatch 禁用 socket.getaddrinfo 后冷缓存分词 0ms 成功降级无任何网络企图</td><td><code>pytest tests/test_c1_token_counter.py</code></td></tr><tr><td>计费账本与助教回归套件</td><td>145 项关联测试一次全绿，CI 契约门禁 11/11 通过</td><td><code>logs/c1-r2-verify.log</code></td></tr></tbody>
+          <tbody><tr><td>冷缓存断网熔断与中继安全系数测试</td><td>禁用 socket.getaddrinfo 后 0ms 无网络降级；中继模型诚实返回 exact=False</td><td><code>pytest tests/test_c1_token_counter.py -q</code></td></tr><tr><td>私有账本与学习对话联调回归</td><td>145 项隔离测试 + GitHub Actions 全量门禁全绿</td><td><code>PR #81 (333d9f7)</code></td></tr></tbody>
         </table>
       </div>
     </section>
     
     <section class="block">
       <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
-      <ol class="step-list"><li><b>第 1 步：记住 `tiktoken` 冷启动联网这个面试王牌踩坑故事</b><br>面试官问「你们怎么算 Token 的？」90% 的候选人只会答一句「调 `tiktoken`」。你只要补上一句：「`tiktoken` wheel 包不带 `.tiktoken` 词表，冷启动会偷偷用同步 `requests.get` 连 Azure Blob 下载，在内网容器里会卡死 `asyncio` 事件循环，所以我们加了本地 SHA-1 缓存探测守卫与构建期预热」——面试官立刻知道你是真上过生产的人！</li><li><b>第 2 步：区分「窗口裁剪估计值」和「计费冻结天花板」为什么不能用同一个数字</b><br>打开 `server/app/services/token_counter.py` 看 `TokenEstimate.tokens` 与 `TokenEstimate.billing_ceiling` 的区别：裁剪追求逼近真实值不浪费窗口，冻结追求宁多冻一点事后退回、绝不穿仓。</li></ol>
+      <ol class="step-list"><li><b>第 1 步：背熟 `tiktoken` 冷启动同步联网这个实战排雷案例</b><br>面试官问上下文预算管理时，主动讲出 `tiktoken` wheel 不含 `.tiktoken` 词表文件、冷缓存会调同步 `requests.get` 卡死 `asyncio` 事件循环，以及你如何用 SHA-1 本地文件探测 + CI 预热根治它——这比背八股文强十倍。</li><li><b>第 2 步：联系 E2 账本理解为什么要防「少预留（Under-Reservation）」</b><br>在 CareerPilot 的 `private_model_billing.py` 中，一旦某次调用真实 `actual_nano_cny &gt; reserved_nano_cny`，出于安全审计会触发当天 `RESERVATION_EXCEEDED` 保护锁！所以 `billing_ceiling()` 对非原生词表必须留足安全垫。</li></ol>
       <h3>合上代码自测一下（点击展开答案）</h3>
-      <details class="qa"><summary>自测题 1：为什么一段 300 汉字的中文简历，按 UTF-8 字节数算会严重高估 Token 数，而一段 300 字节的正则表达式代码却可能低估？</summary><div class="ans">UTF-8 下每个汉字占 3 字节，而 `o200k_base` / DeepSeek 词表把常用汉字和词组编码为 ~0.7~1.1 个 Token；反过来正则里的 `{[(+*?)]}` 每个单字节符号往往独立切成一个 Token，按 `bytes / 3` 就会低估近 3 倍！</div></details><details class="qa"><summary>自测题 2：当用户配置 `provider=&#x27;openai&#x27;` 但 `model=&#x27;deepseek-reasoner&#x27;`（通过兼容网关转发）时，`TokenCounter` 应该返回 `exact=True` 还是 `exact=False`？</summary><div class="ans">必须返回 `exact=False`！因为实际计费端用的是 DeepSeek 的分词器而非 OpenAI 的 `o200k_base`，标记 `exact=False` 才能触发 `billing_ceiling` 乘上跨分词器安全系数，保护预冻结账本不穿仓。</div></details>
+      <details class="qa"><summary>自测题 1：为什么 `_has_local_tiktoken_cache` 除了判断 `os.path.isfile` 还要校验 `getsize &gt;= 100_000`？</summary><div class="ans">防止上次构建或预热中途被截断留下 0 字节或半截损坏缓存文件（真实 `cl100k_base` / `o200k_base` 词表文件均在 MB 级别），确保加载安全可靠。</div></details><details class="qa"><summary>自测题 2：当 `provider=&#x27;openai&#x27;` 但 `model=&#x27;deepseek-v4&#x27;` 时，为什么 `TokenEstimate.exact` 必须为 `False`？</summary><div class="ans">因为底层中继实际运行的是 DeepSeek 分词器而非 OpenAI 分词器，标记 `exact=False` 会自动乘跨词表安全系数并在 `billing_ceiling()` 附加缓冲，避免账本真实扣费超出预留额触发 `RESERVATION_EXCEEDED`。</div></details>
     </section>
     
     <section class="block">
       <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
       <div class="callout pitch">
         <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
-        在 C1 中，我用模型感知的 `TokenCounter` 取代了早期粗糙的 UTF-8 字节预算（正式将 ADR-0004 演进为 SUPERSEDED）。实现时我重点解决了两个生产隐患：一是拦截了 `tiktoken` 冷缓存时同步无超时外网下载词表阻塞 `asyncio` 事件循环的暗坑，通过本地 SHA-1 缓存文件先验检查实现 0 网络开销安全降级；二是把『窗口裁剪无偏估计』与『账本预冻结安全天花板 `billing_ceiling`』解耦，对非原生词表或中继网关模型诚实标记 `exact=False` 并叠加安全裕度，兼顾了中文上下文利用率与两阶段计费零穿仓。
+        在 C1 中，我实现了零外网隐患的模型感知 `TokenCounter`，正式取代了早期浪费中文一半窗口的 UTF-8 字节预算（将 ADR-0004 演进为 SUPERSEDED）。我重点解决了两个工程陷阱：一是针对 `tiktoken` 冷缓存会偷偷发起无超时同步 HTTP 下载词表阻塞 `asyncio` 事件循环的隐患，加了本地 SHA-1 缓存文件先验守卫与构建期预热，冷缓存 0ms 安全降级至校准亚词估算；二是严格核验真实模型族而非盲信 `provider=&#x27;openai&#x27;` 标签，对第三方与中继模型诚实标 `exact=False` 并在 `billing_ceiling()` 留足安全裕度，兼顾了上下文利用率与两阶段账本零超预留。
       </div>
       <h3>资深面试官大概率顺着追问的深水区问题</h3>
-      <details class="qa" open><summary>🔥 面试官追问 1：如果一次请求里还挂了 15 个复杂的 Function Calling `tools` JSON Schema 定义，这部分隐藏输入 Token 你们算进去了吗？</summary><div class="ans"><p><b>考察意图：</b>考察 Agent 系统中经常被漏算的 Tool Schema 隐形 Token 刺客。</p><p><b>满分回答框架：</b>完全算进去了！很多团队只统计 `messages` 忘了统计 `tools` 列表，实际上 15 个带详细参数描述的工具定义动辄消耗 2,000~4,000 输入 Token。我们的 `TokenCounter.count_messages(messages, tools=tools)` 会同时把工具定义的名称、描述、嵌套参数 Schema 以及多轮消息中的 `ToolCallItem` 调用记录一并纳入计量与预冻结上限。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：既然本地估算对第三方模型总有几个百分点的误差，事后怎么校准？</summary><div class="ans"><p><b>考察意图：</b>考察事前估算与事后真实回执的闭环。</p><p><b>满分回答框架：</b>靠『事前保守冻结 + 事后真实 Usage 精确结算』闭环！事前预检只负责卡住恶意超限请求并冻结带裕度的 `billing_ceiling`；调用返回后，`LLMCallResult.usage` 携带上游厂商账单级精确 `prompt_tokens` 与 `completion_tokens`，结算事务按真实消耗扣款并将多冻结的差额原路退回用户余额。</p></div></details>
+      <details class="qa" open><summary>🔥 面试官追问 1：如果一次请求挂载了多个复杂的 Function Calling `tools` 定义和历史 `ToolCallItem` 调用记录，这部分开销怎么算？</summary><div class="ans"><p><b>考察意图：</b>考察 Agent 系统中最容易被漏算的工具 Schema 与调用帧开销。</p><p><b>满分回答框架：</b>全部纳入统一计量！`TokenCounter.count_messages(messages, tools=tools)` 不仅计入每条消息的角色帧开销，还通过 `.to_wire()` 将冻结的 `ToolCallItem` 数据类与 `tools` JSON Schema 参数定义统一归一化后计入输入 Token 与 `billing_ceiling`，杜绝因长工具描述漏算导致窗口溢出或预留穿仓。</p></div></details>
       <div class="callout warn">
         <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
-        <ul style="margin:6px 0 0;padding-left:20px"><li>不要声称 `TokenCounter` 对全世界所有闭源大模型都能做到 100% 零误差离线分词——坦诚说明「原生词表精确匹配 + 异构词表校准估算配安全垫 + 事后网关真实 `usage` 结算兜底」，这才是无懈可击的工业级回答。</li></ul>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>坦诚说明：对非 OpenAI 异构模型，事前计数是带安全系数的本地校准估算（`exact=False`），事后落账则以网关返回的真实 `usage` 精确结算，事前防穿仓、事后保精确。</li></ul>
       </div>
     </section>
     <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>

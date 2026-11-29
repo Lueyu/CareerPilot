@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>B8 · B8：结构化解码护栏（Strict `json_schema` + 降级自修复）与历史工具观察折叠（`ObservationMasker`） — CareerPilot 实战教程</title><style>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>B8 · B8：结构化解码护栏（Strict `json_schema` + 400 零消耗降级重修）与历史观察折叠（`ObservationMasker`） — CareerPilot 实战教程</title><style>
 :root {
   color-scheme: light;
   --bg: #f4f7fb;
@@ -143,81 +143,81 @@ footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 1
 }
 </style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
     <header class="hero">
-      <span class="eyebrow">第 1 波 · 原生多轮网关底座与评分护栏 · 条目 B8 · P0</span>
-      <h1>B8：结构化解码护栏（Strict `json_schema` + 降级自修复）与历史工具观察折叠（`ObservationMasker`）</h1>
-      <p class="lead">左手消灭「正则抠 JSON 祈祷模型别漏逗号」的脆弱解析，右手给长程 Agent 装上「近轮保真、远轮折叠」的上下文防爆器！</p>
+      <span class="eyebrow">第 1 波 · 原生多轮网关底座与评分护栏 · 条目 B8 · P1</span>
+      <h1>B8：结构化解码护栏（Strict `json_schema` + 400 零消耗降级重修）与历史观察折叠（`ObservationMasker`）</h1>
+      <p class="lead">上半场用严格受限解码 + 负向能力缓存终结「扫括号抠 JSON」，下半场用固定轮次号观察折叠防住多步工具链上下文雪崩！</p>
       <div class="meta-strip">
-        <div class="meta-box"><b>核心能力域</b>Constrained Decoding（受限解码）/ Pydantic 自修复闭环 / Context Engineering（观察折叠）</div>
-        <div class="meta-box"><b>关联 PR / 提交</b>PR #82 → dev</div>
-        <div class="meta-box"><b>验证结果</b>173 项结构化解码、400 降级、定向修复计费聚合与观察折叠测试全部通过</div>
-        <div class="meta-box"><b>面试重要度</b>★★★★★（工业级 Agent 核心分水岭：结构化输出稳不稳？多步工具结果把上下文撑爆怎么压？）</div>
+        <div class="meta-box"><b>核心能力域</b>Constrained Decoding（受限解码）/ Pydantic 路径级修复 / Context Engineering</div>
+        <div class="meta-box"><b>关联 PR / 提交</b>PR #82 → dev (80b6759)</div>
+        <div class="meta-box"><b>验证结果</b>162 项隔离账本/解码/折叠回归 + GitHub Actions 全量门禁全绿</div>
+        <div class="meta-box"><b>面试重要度</b>★★★★★（工业级 Agent 核心分水岭：Strict Schema 有哪些坑？多轮工具输出怎么压且不破 KV Cache？）</div>
       </div>
     </header>
     
     <section class="block">
       <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
-      <div class="callout"><b>一句话生活类比：</b>B8 给 Agent 装了两件神装：前一件是「防呆电子税表 + 错项红框退回重填」（能用严格填空模板就锁死语法，老柜台不支持模板就自动换普通表格并在填错字段时精准指错重填）；后一件是「侦探办案卷宗折叠夹」（最近两步刚查到的现场高清照片原样摊在桌上，十步前查过的旧档案自动收进三行摘要袋并保留档案编号，桌面永远清爽不爆满）。</div>
-      <p>到了第 1 波收官之战 B8，我们要彻底解决工业级 Agent 最常翻车的两大顽疾：</p><p>顽疾一（裸文本抠 JSON 动不动报错）：学习笔记提炼、面试回答改写、记忆抽取等核心模块都需要模型返回严格符合 Pydantic 模型定义的复杂嵌套结构。过去不少地方靠在 Prompt 里喊口号「请只输出 JSON」，回来再用正则抠花括号——一旦模型多写一句寒暄、漏个字段或者上游兼容网关不支持 `response_format={&#x27;type&#x27;: &#x27;json_schema&#x27;}` 直接报 HTTP 400，整个请求就挂了！</p><p>顽疾二（多步工具调用的上下文雪崩）：在多轮工具循环中，每次调工具搜一次题库或读一段代码动辄返回几千字 `role=&#x27;tool&#x27;` 原始结果。连调 6 次工具后，前面早已消费完的旧工具原始大JSON还一直死占在 `messages` 里，每走下一步都要把这几万字重新发一遍，既烧光 Token 预算又冲淡模型对当前步骤的注意力！</p><p>B8 一举交付两大核心武器：① `AgentAdapter.complete_structured()`：自动将 Pydantic 模型编译为满足 OpenAI Strict Mode 苛刻要求的 `json_schema`（递归注入 `additionalProperties: false` 与全量 `required`），遇到不支持严格 Schema 的第三方网关返回 HTTP 400 时自动无缝降级到 `json_object` 模式，校验失败时支持可控次数的「携带精确字段错误路径重修（Path-Targeted Repair）」并完整累加多次尝试的真实计费 Usage；② `ObservationMasker` 与 `bound_tool_output`：单次工具输出头尾智能限流 + 远期轮次 `role=&#x27;tool&#x27;` 消息无损保留 `tool_call_id` 折叠为紧凑摘要占位符！</p>
+      <div class="callout"><b>一句话生活类比：</b>B8 给 Agent 装了左右双护盾：左盾是「防呆电子税表 + 柜台能力记忆本」（支持严格语法锁死的网关直接采样级防错，不支持的老中继自动释放预留、记入黑名单并切 JSON 模式，填错字段还能精准指路重填）；右盾是「保编号卷宗折叠夹」（最近两轮工具原文完整摊开，远期旧轮次保留 `tool_call_id` 与错误状态折叠成单行摘要，且轮次号固定不破前缀缓存）。</div>
+      <p>在第 1 波收官项 B8 中，我们集中解决了工业级 Agent 落地最痛的两个工程问题：</p><p>痛点一（结构化输出脆弱且中继降级伤账本）：此前全仓结构化任务只传 `json_object` 并在返回后扫代码块/括号硬解；但若简单粗暴给所有请求加 `response_format={&#x27;type&#x27;: &#x27;json_schema&#x27;, &#x27;strict&#x27;: True}`，一旦遇到不支持 `json_schema` 的第三方中继返回 HTTP 400，旧账本会把失败的首轮标为 `UNKNOWN` 永久扣掉整笔预留上限（高达 8000 输出 Token），每次请求白交双倍买路钱！</p><p>痛点二（多步工具调用的 Context Rot 上下文腐化）：面向即将落地的 `B1` 多步工具循环，连续查几次源码或题库就会在 `messages` 里塞进几万字过时的 `role=&#x27;tool&#x27;` 原始输出；若直接删掉旧 `tool` 消息会导致 `tool_call_id` 配对断裂报 HTTP 400，若在折叠文本里写动态总轮数 `round=1/4` 又会导致每走一步历史前缀全变、彻底废掉 Prefix KV-Cache！</p><p>B8 一次性交付了经真实 PostgreSQL 账本严苛验证的 `structured_output.py`（`AgentAdapter.complete_structured`）与 `context_masking.py`（`bound_tool_output` + `ObservationMasker`），并将 `study_notes.py`、`interview_rewrite.py` 与 `api/v1/memory.py` 迁入统一护栏。</p>
     </section>
     
     <section class="block">
       <h2>2. 图解架构演进与我的思考过程</h2>
       <div class="diagram-box">
         
-<svg viewBox="0 0 880 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="B8 结构化受限解码降级状态机与 ObservationMasker 折叠示意图">
+<svg viewBox="0 0 880 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="B8 结构化受限解码状态机与前缀稳定型 ObservationMasker 架构图">
   <rect x="10" y="10" width="860" height="310" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
 
-  <text x="28" y="38" fill="#0f5c4d" font-size="14" font-weight="bold">上半场：complete_structured 三级降级与定向修复状态机</text>
-  <rect x="28" y="50" width="245" height="92" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="44" y="74" fill="#065f46" font-size="12.5" font-weight="bold">Tier 1 · Strict json_schema</text>
-  <text x="44" y="96" fill="#047857" font-size="11.5">递归编译 additionalProperties:false</text>
-  <text x="44" y="114" fill="#047857" font-size="11.5">Token 采样级锁死语法（零格式错误）</text>
-  <text x="44" y="131" fill="#065f46" font-size="11">不支持关键字时预检自动跳 Tier 2</text>
+  <text x="28" y="38" fill="#0f5c4d" font-size="14" font-weight="bold">上半场：complete_structured 受限解码、零消耗降级与路径修复闭环</text>
+  <rect x="28" y="50" width="248" height="94" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="42" y="73" fill="#065f46" font-size="12.2" font-weight="bold">Tier 1 · Strict json_schema 编译器</text>
+  <text x="42" y="94" fill="#047857" font-size="11.2">· 全 object 补 additionalProperties:false</text>
+  <text x="42" y="112" fill="#047857" font-size="11.2">· 非空默认值保持原类型（禁误包 null!）</text>
+  <text x="42" y="130" fill="#047857" font-size="11.2">· 剥离 $ref 同级键；拦截 Any / prefixItems</text>
 
-  <line x1="273" y1="96" x2="318" y2="96" stroke="#d97706" stroke-width="2.2"/>
-  <text x="295" y="88" text-anchor="middle" fill="#b45309" font-size="10.5">HTTP 400</text>
+  <line x1="276" y1="97" x2="318" y2="97" stroke="#d97706" stroke-width="2.2"/>
+  <text x="297" y="88" text-anchor="middle" fill="#b45309" font-size="10">schema 400</text>
 
-  <rect x="318" y="50" width="245" height="92" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
-  <text x="334" y="74" fill="#1e3a8a" font-size="12.5" font-weight="bold">Tier 2 · json_object 优雅降级</text>
-  <text x="334" y="96" fill="#334155" font-size="11.5">兼容 DeepSeek / 老网关 JSON 模式</text>
-  <text x="334" y="114" fill="#334155" font-size="11.5">extract_json_text 剥离代码块包裹</text>
-  <text x="334" y="131" fill="#1e3a8a" font-size="11">schema.model_validate_json 严格校验</text>
+  <rect x="318" y="50" width="248" height="94" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="332" y="73" fill="#1e3a8a" font-size="12.2" font-weight="bold">Tier 2 · 零消耗释放 + 负缓存降级</text>
+  <text x="332" y="94" fill="#334155" font-size="11.2">· 仅显式 schema 400 按 0 消耗释放预留</text>
+  <text x="332" y="112" fill="#334155" font-size="11.2">· 记入 LRU 负向缓存（下次直走 1 次调用）</text>
+  <text x="332" y="130" fill="#991b1b" font-size="11.2">· 超长等非 schema 400 绝不盲目重发！</text>
 
-  <line x1="563" y1="96" x2="608" y2="96" stroke="#dc2626" stroke-width="2.2"/>
-  <text x="585" y="88" text-anchor="middle" fill="#991b1b" font-size="10.5">校验不合</text>
+  <line x1="566" y1="97" x2="608" y2="97" stroke="#dc2626" stroke-width="2.2"/>
+  <text x="587" y="88" text-anchor="middle" fill="#991b1b" font-size="10">本地校验败</text>
 
-  <rect x="608" y="50" width="244" height="92" rx="10" fill="#fffbeb" stroke="#fcd34d"/>
-  <text x="624" y="74" fill="#92400e" font-size="12.5" font-weight="bold">Tier 3 · Path-Targeted Repair</text>
-  <text x="624" y="96" fill="#78350f" font-size="11.5">追加错误输出 + 字段级 ValidationError</text>
-  <text x="624" y="114" fill="#78350f" font-size="11.5">有界重试（repair_shots ≤ 2）</text>
-  <text x="624" y="131" fill="#065f46" font-size="11" font-weight="bold">✓ 全程精确累加各轮 LLMUsage 账单</text>
+  <rect x="608" y="50" width="244" height="94" rx="10" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="622" y="73" fill="#92400e" font-size="12.2" font-weight="bold">Tier 3 · 保语法路径级 Repair</text>
+  <text x="622" y="94" fill="#78350f" font-size="11.2">· 清洗 loc 防注入，保留 strict_format</text>
+  <text x="622" y="112" fill="#78350f" font-size="11.2">· 缓冲 on_content 防未校验坏流外泄</text>
+  <text x="622" y="130" fill="#065f46" font-size="11.2" font-weight="bold">✓ StructuredCallResult.usage 累加总账</text>
 
-  <line x1="28" y1="162" x2="852" y2="162" stroke="#cbd5e1" stroke-dasharray="5 4"/>
+  <line x1="28" y1="164" x2="852" y2="164" stroke="#cbd5e1" stroke-dasharray="5 4"/>
 
-  <text x="28" y="188" fill="#1e3a8a" font-size="14" font-weight="bold">下半场：ObservationMasker 多步工具观察折叠（SWE-agent / JetBrains 工业范式）</text>
-  <rect x="28" y="202" width="388" height="100" rx="10" fill="#fef2f2" stroke="#fca5a5"/>
-  <text x="44" y="226" fill="#991b1b" font-size="12.5" font-weight="bold">远期轮次（Turn 1 ~ N-k）：自动折叠减重</text>
-  <text x="44" y="248" fill="#7f1d1d" font-family="monospace" font-size="11">role="tool", tool_call_id="call_01" (完整保留 ID!)</text>
-  <text x="44" y="268" fill="#7f1d1d" font-size="11.5">正文替换为：[Observation masked · 8,420 bytes · status=ok</text>
-  <text x="44" y="286" fill="#7f1d1d" font-size="11.5">preview: "检索到 5 道分布式锁高频真题…"]</text>
+  <text x="28" y="189" fill="#1e3a8a" font-size="14" font-weight="bold">下半场：Prefix-Cache 不变型 ObservationMasker 与有界工具裁剪</text>
+  <rect x="28" y="202" width="402" height="102" rx="10" fill="#fef2f2" stroke="#fca5a5"/>
+  <text x="42" y="225" fill="#991b1b" font-size="12.2" font-weight="bold">远期轮次（早于最近 keep_recent_rounds 轮）：原地折叠</text>
+  <text x="42" y="246" fill="#7f1d1d" font-family="monospace" font-size="10.8">[observation_masked round=1 status=ok tool=read_slice</text>
+  <text x="42" y="264" fill="#7f1d1d" font-family="monospace" font-size="10.8"> tool_call_id=call_r1 refs=CLAIM-1 sha256=...]</text>
+  <text x="42" y="286" fill="#991b1b" font-size="11.2" font-weight="bold">✓ 固定写 round=1（禁写 1/total），新增第 5 轮时前缀一字不变！</text>
 
-  <text x="438" y="256" text-anchor="middle" fill="#0f5c4d" font-size="22" font-weight="bold">+</text>
+  <text x="446" y="256" text-anchor="middle" fill="#0f5c4d" font-size="22" font-weight="bold">+</text>
 
-  <rect x="462" y="202" width="390" height="100" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="478" y="226" fill="#065f46" font-size="12.5" font-weight="bold">近期轮次（最近 keep_recent_turns 轮）：100% 原文保留</text>
-  <text x="478" y="248" fill="#047857" font-size="11.5">· 当前推理紧邻的工具返回结果完整无损展示</text>
-  <text x="478" y="268" fill="#047857" font-size="11.5">· 单次超大爆炸输出由 bound_tool_output 保头保尾截断</text>
-  <text x="478" y="288" fill="#065f46" font-size="11.5" font-weight="bold">➜ 零额外摘要 LLM 调用开销，立省 60%~85% 上下文！</text>
+  <rect x="464" y="202" width="388" height="102" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="478" y="225" fill="#065f46" font-size="12.2" font-weight="bold">近期轮次 + 错误感知 + 深拷贝隔离</text>
+  <text x="478" y="247" fill="#047857" font-size="11.5">· 最近 2 轮工具观察 100% 保留完整原文供当步推理</text>
+  <text x="478" y="267" fill="#047857" font-size="11.5">· status=error 保留首尾报错摘要且禁止盲目诱导重调</text>
+  <text x="478" y="287" fill="#047857" font-size="11.5">· bound_tool_output 严格遵守 max_chars + 深拷贝防篡改</text>
 </svg>
         
-        <div class="diagram-caption">图 1：B8 上半场解决「模型输出结构确定性」，下半场解决「工具返回上下文膨胀」，共同构成 AgentLoop 前置双护栏</div>
+        <div class="diagram-caption">图 1：B8 兼顾「Strict JSON Schema 编译暗坑防御 + 账本友好的 400 降级」与「不破坏 Prefix KV-Cache 的观察折叠」</div>
       </div>
       <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
-      <p>在实现 `structured_output.py` 时，我们踩过并解决了一个极隐蔽的 Pydantic `strict=True` 坑（实战由 `test_study_interview_question.py` 抓获）：项目中的 `GuideContent` 使用了 `strict=True` 且包含定长元组类型 `list[tuple[Cell, Cell, Cell]]`。在 Python 里，如果你先 `data = json.loads(raw_text)` 把 JSON 解析成 Python `dict/list`，再调 `schema.model_validate(data)`，Pydantic 的 Python 严格模式会因为 JSON 数组变成了 `list` 而不是 Python `tuple` 直接报验证失败！而直接调用 `schema.model_validate_json(extract_json_text(raw_text))` 走 Rust `jiter` JSON 验证通道，则既保持严格类型检查，又原生支持 JSON Array 到定长 `tuple` 的精确映射！</p><p>另一个关键工程细节是 OpenAI Strict JSON Schema 的苛刻限制与非空默认值陷阱（独立审查 R1/R2 重点加固）：OpenAI 要求开启 `strict: true` 时，每个 `object` 节点都必须带 `&quot;additionalProperties&quot;: false` 且所有属性名进 `&quot;required&quot;`，同时 `$ref` 节点严禁携带 `description`/`title` 等同级字段、严禁无类型 `Any` 节点 `{}`。更隐蔽的是：Pydantic 里 `mtype: str = &#x27;Preference&#x27;` 虽然不在原始 `required` 里，但它**不接受 `null`**——如果错误地把它包进 `anyOf: [str, null]`，模型一旦合法吐出 `null` 就会触发本地 `ValidationError`！因此我们的编译器严格保持非空默认值字段的原类型，仅保留真正 `T | None` 字段自带的 `null` 分支；并在上游中继返回明确的 `response_format` 400 拒止时按 0 实际消耗释放预冻结且写入 `(provider, base_url, model)` 负向能力缓存，避免后续请求重复踩 400！</p><p>在实现 `ObservationMasker` 时，为什么我们优先采用确定性观察折叠（Observation Masking）而不是每次调一个小模型去做历史摘要（LLM Summarization）？这是参考了 JetBrains Research 与 SWE-agent 的最新实证结论：对旧 `tool` 输出做保留锚点与错误状态（`status=ok|error`）的确定性折叠，不仅**零额外模型延迟、零摘要幻觉**，而且完美保留 `tool_call_id` 配对合法性！更关键的是，占位符使用固定轮次号 `round=1` 而绝不写动态分母 `round=1/{total_rounds}`，保证第 4 轮涨到第 5 轮时，第 1 轮的历史折叠文本字节级一字不变，100% 守住多轮 Prefix KV-Cache！</p>
+      <p>B8 里沉淀了四个在高端 AI Agent 面试里极具杀伤力的真实踩坑洞见：</p><p>洞见一（Pydantic 非空默认值陷阱）：OpenAI `strict: true` 要求 `properties` 里的所有字段都放进 `required`。很多人在写转换器时，把原本不在 `required` 里的有默认值字段（如 `mtype: Literal[...] = &#x27;Preference&#x27;`、`confidence: float = 0.5`）错误地包成了可空 `anyOf: [type, {&#x27;type&#x27;: &#x27;null&#x27;}]`！结果模型按语法合法吐出 `&quot;confidence&quot;: null`，本地 `schema.model_validate_json()` 立刻抛 `ValidationError`！真正的规则是：**只有原本类型就是 `T | None` 的字段 Pydantic 才会自带 `null` 分支；非空默认值字段进 `required` 时必须保持原非空类型**，同时剥离 `$ref` 节点的同级 `description/title` 并拦截无类型 `Any` 节点 `{}`！</p><p>洞见二（Pydantic `strict=True` 元组校验通道差异）：项目里的 `GuideContent` 开启了 `strict=True` 并包含定长元组 `tuple[Cell, Cell, Cell]`。若先 `json.loads` 成 Python `list` 再调 `model_validate` 会因严格拒绝 `list→tuple` 失败；而调 `schema.model_validate_json()` 走 JSON 验证通道则原生兼容 JSON 数组到定长元组的严格校验！</p><p>洞见三（账本安全的精确 400 降级与负向缓存）：我们仅在请求携带 `json_schema`、无任何输出且 400 响应体明确指向 `response_format / json_schema`（排除 `context_length_exceeded`、`content_filter` 等）时，才在 `private_model_billing.settle(..., rejected_before_execution=True)` 中以 `charged_nano_cny = 0` 释放未执行的预留，并将 `(provider, base_url, model)` 记入有界 LRU 负向缓存 `_SCHEMA_UNSUPPORTED_ENDPOINTS`，下一次调用直接 1 次请求走 `json_object`！</p><p>洞见四（Observation Masking 与 Prefix KV-Cache 协同）：如果把第 1 轮工具输出折叠成 `[observation_masked round=1/3 ...]`，那么走到第 4 轮时第 1 轮文本会变成 `round=1/4`——分母一变，第 1 轮之后的所有 Prefix KV-Cache 100% 失效！去掉分母固定写 `round=1 status=ok|error`，第 4 轮涨到第 5 轮时早期折叠块字节级恒定不变！</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
-          <tbody><tr><td><b>所有结构化输出只靠 Prompt 写 JSON 示例 + 正则提取</b></td><td>不挑网关</td><td>复杂嵌套 Schema 经常漏字段或类型错位，缺乏系统化的字段路径纠错与严格语法约束</td><td>拒绝</td></tr><tr><td><b>强制全量只用 OpenAI `json_schema` strict 模式，不写降级</b></td><td>代码薄</td><td>一旦用户切换到不支持 `json_schema` 的 DeepSeek / 本地 Ollama / 旧版兼容端，全站功能直接 HTTP 400 瘫痪</td><td>拒绝</td></tr><tr><td><b>多轮工具观察超长时直接整条删掉旧 `role=&#x27;tool&#x27;` 消息</b></td><td>省空间</td><td>前一条 `assistant` 消息里的 `tool_calls` 失去配对的 `tool_call_id` 响应，直接触发大模型网关 HTTP 400 协议错误！</td><td>拒绝（致命陷阱！）</td></tr><tr><td><b>Strict `json_schema` 优先 + 400 自动降级 `json_object` + 路径级 `repair_shots` + 保 ID 的 `ObservationMasker`</b></td><td>兼顾最强受限解码与最广模型兼容性，多轮折叠 100% 符合协议且零摘要幻觉</td><td>需精细处理严格 Schema 递归编译、Pydantic JSON 模式校验与跨轮计费累加</td><td>采纳（B8）</td></tr></tbody>
+          <tbody><tr><td><b>遇到任何 HTTP 400 都盲目降级重试一次 `json_object`</b></td><td>判断简单</td><td>遇到 `context_length_exceeded` 等必败 400 会连发两次请求，在私有账本里白白锁死两笔满额 `UNKNOWN` 预留预算</td><td>拒绝</td></tr><tr><td><b>把所有有默认值的字段一律改成 `anyOf: [T, null]`</b></td><td>表面通过 OpenAI strict 语法检查</td><td>模型合法输出 `null` 时触发本地 Pydantic 非空字段 `ValidationError`，导致线上高频作废</td><td>拒绝（致命暗坑！）</td></tr><tr><td><b>在 ObservationMasker 占位符里写动态总轮数 `round=1/{total_rounds}` 或直接删掉旧 `tool` 消息</b></td><td>直观省事</td><td>删消息直接破坏 `tool_call_id` 配对报 400；写动态 `total_rounds` 导致每轮篡改历史前缀废掉 KV Cache</td><td>拒绝</td></tr><tr><td><b>精确编译 Strict Schema + 显式 schema-400 零消耗释放与负缓存 + 固定轮次号保状态 `ObservationMasker`</b></td><td>语法最强约束、异构中继零额外烧钱、多轮观察压缩与 Prefix Cache 100% 兼容</td><td>需结合真实 PostgreSQL 账本完整验证每一条状态转换</td><td>采纳（B8）</td></tr></tbody>
         </table>
       </div>
     </section>
@@ -227,11 +227,16 @@ footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 1
       <div class="table-wrap">
         <table>
           <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
-          <tbody><tr><td><code>server/app/services/structured_output.py</code></td><td>实现 Strict JSON Schema 递归编译器、不兼容特性预检、代码块剥离、`model_validate_json` 校验与字段路径级修复提示词构造器</td><td>把脆弱的文本解析升级为多级防御的结构化解码引擎</td></tr><tr><td><code>server/app/services/context_masking.py</code></td><td>实现单次输出头尾限流器 `bound_tool_output` 与远期轮次观察折叠器 `ObservationMasker`（纯函数不改原列表、严保 `tool_call_id`）</td><td>防止多步工具返回撑爆上下文预算</td></tr><tr><td><code>server/app/services/llm.py</code></td><td>新增 `AgentAdapter.complete_structured()`，串联 HTTP 400 降级、有界 `repair_shots` 循环与全尝试 `LLMUsage` 累加</td><td>为全仓提供一行代码调用的强类型输出接口并守住计费真实性</td></tr><tr><td><code>server/app/services/study_notes.py, interview_rewrite.py &amp; api/v1/memory.py</code></td><td>核心生产结构化调用点迁入 `complete_structured` 统一护栏</td><td>消除散落的手写 JSON 解析脆弱点</td></tr><tr><td><code>server/tests/test_b8_structured_and_masking.py</code></td><td>全方位覆盖严格 Schema 编译、400 自动降级、Pydantic 定向重修成功/耗尽、计费累加与多轮观察折叠</td><td>173 项关联用例验证零死角</td></tr></tbody>
+          <tbody><tr><td><code>server/app/services/structured_output.py</code></td><td>实现 `compile_strict_response_format`、LRU 负向能力缓存、`run_structured_completion`、跨尝试 `usage` 聚合、`loc` 注入清洗与回调缓冲</td><td>提供生产级受限解码、平滑降级与路径级自修复闭环</td></tr><tr><td><code>server/app/services/context_masking.py</code></td><td>实现严格控长的 `bound_tool_output` 与深拷贝、保 `status=ok|error`、前缀不变的 `ObservationMasker`</td><td>防止长程多步工具返回引发上下文雪崩与缓存失效</td></tr><tr><td><code>server/app/services/llm.py &amp; llm_dialect.py &amp; private_model_billing.py</code></td><td>封装 `complete_structured`，识别显式 `schema_rejected` 400 并支持未执行参数拒绝 `0` 消耗结算，收紧中继模型默认方言</td><td>守住私有模型账本准确性</td></tr><tr><td><code>server/app/services/study_notes.py, interview_rewrite.py &amp; server/app/api/v1/memory.py</code></td><td>生产结构化调用迁入 `complete_structured`，强类型化候选 Schema 并为 `memory.py` 补齐 `SOURCE_AUTHORITY_CONTRACT` + `source_json`</td><td>消除散落手写解析与无类型 `Any` 隐患</td></tr><tr><td><code>server/tests/test_b8_structured_and_masking.py</code></td><td>基于真实 PostgreSQL `PrivateModelCall` 账本验证 400 零消耗释放、负向缓存、非 schema 400 免重试、修复计费累加、4 个生产 Schema 编译及跨轮前缀不变性</td><td>零 Mock 账本实证全部核心不变量</td></tr></tbody>
         </table>
       </div>
-      <h3>保留 `tool_call_id` 协议完整性的确定性观察折叠（context_masking.py 核心）</h3><p>绝不能直接删掉旧 `role=&#x27;tool&#x27;` 消息（会导致 `assistant.tool_calls` 配对断裂报 400），而是原地将数万字旧载荷折叠为带元信息的轻量占位符：</p><pre><code># 仅折叠早于最近 keep_recent_rounds 轮、且体积超过阈值的 role=&quot;tool&quot; 观察消息
-# 关键：固定写 round={round_no + 1}（绝不写 /{total_rounds}），确保后续轮次追加时前缀字节级不变！
+      <h3>Prefix-Cache 不变且感知错误状态的观察折叠（server/app/services/context_masking.py:218-236）</h3><p>固定使用 `round={round_no + 1}`（绝不写动态 `/{total_rounds}`），保留 `tool_call_id` 与 `status=ok|error`，错误时保留首尾堆栈摘要：</p><pre><code>if is_err:
+    tail_preview = &quot; &quot;.join(content[-min(120, len(content)) :].split())
+    summary_snippet = f&#x27;head=&quot;{head_preview}...&quot; tail=&quot;{tail_preview}&quot;&#x27;
+    guidance = &quot;inspect error details or adjust arguments before retrying&quot;
+else:
+    summary_snippet = f&#x27;preview=&quot;{head_preview}...&quot;&#x27;
+    guidance = f&quot;re-invoke {tool_name} with narrower arguments if exact lines are needed&quot;
 msg[&quot;content&quot;] = (
     f&quot;[observation_masked round={round_no + 1} status={status} tool={tool_name} &quot;
     f&quot;tool_call_id={tc_id} refs={anchor_str} original_chars={len(content)} sha256={digest}: &quot;
@@ -241,29 +246,29 @@ msg[&quot;content&quot;] = (
       <div class="table-wrap">
         <table>
           <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
-          <tbody><tr><td>B8 结构化解码与观察折叠专项套件</td><td>覆盖 Strict Schema、HTTP 400 降级、tuple 严格验证、修复重试与观察折叠全部通过</td><td><code>pytest tests/test_b8_structured_and_masking.py</code></td></tr><tr><td>全链路业务方回归（53 + 120 项）</td><td>study_notes、study_interview_question、bank_interview_sets、计费与防注入测试 173/173 全绿</td><td><code>logs/b8-verify.log + b8-verify2.log</code></td></tr></tbody>
+          <tbody><tr><td>真实 PG 账本 + 结构化解码与观察折叠回归</td><td>146 项隔离测试（含 test_private_model_billing.py 等 7 套）+ 16 项记忆测试全部通过</td><td><code>pytest tests/test_b8_structured_and_masking.py -q</code></td></tr><tr><td>GitHub Actions 全量 4 路 CI 门禁</td><td>9m17s 跑满全仓隔离套件零失败合入 dev</td><td><code>PR #82 → dev (80b6759)</code></td></tr></tbody>
         </table>
       </div>
     </section>
     
     <section class="block">
       <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
-      <ol class="step-list"><li><b>第 1 步：搞懂「受限解码（Constrained Decoding）」底层为什么能 100% 保证合法 JSON</b><br>面试高频加分常识：`response_format={&#x27;type&#x27;: &#x27;json_schema&#x27;, &#x27;strict&#x27;: True}` 不是只改了系统提示词，而是服务端推理引擎（如 vLLM / OpenAI）把 JSON Schema 编译成上下文无关文法状态机（CFG / FSM），在每一步采样 Logits 时直接把违反语法的 Token 概率置为 `-inf`！</li><li><b>第 2 步：阅读 `server/app/services/structured_output.py` 看懂「为什么还要降级与 Repair？」</b><br>因为两件事 CFG 管不了：① 很多开源/中继网关还没支持 `json_schema` 会报 HTTP 400；② 语法合法不等于业务语义合法（比如数值范围 `@field_validator` 不满足）——这时候 `repair_shots` 把精确的字段错误路径喂回给模型重修就派上大用场了！</li><li><b>第 3 步：吃透 `ObservationMasker` 相比「删消息」和「LLM 摘要」的双重优势</b><br>打开 `server/app/services/context_masking.py`：记住「不破协议（保 `tool_call_id`）、不增延迟（0 次额外 LLM 调用）、不丢近景（最近 K 轮 100% 原文）」。</li></ol>
+      <ol class="step-list"><li><b>第 1 步：精读 `structured_output.py` 的 `_sanitize_strict_node`（面试必杀细节库）</b><br>重点看清楚 OpenAI Strict JSON Schema 的 4 条硬规矩：① 所有 `object` 必带 `additionalProperties: false`；② 所有属性进 `required`，但非空默认值字段绝不能加 `null`；③ `$ref` 节点不能有 `description/title` 同级属性；④ 不能有无类型 `{}`（`Any`）或 `prefixItems`。</li><li><b>第 2 步：对照 `test_b8_structured_and_masking.py` 看真实账本如何验证 400 降级</b><br>看 `test_schema_400_releases_reserve_caches_capability_and_non_schema_400_does_not_retry`：理解为什么「区分 `schema_rejected` 400 与 `context_length_exceeded` 400」能省下真金白银。</li><li><b>第 3 步：验证 `ObservationMasker` 为什么从第 4 轮走到第 5 轮时第 1 轮一字不变</b><br>看测试最后三行的 `assert tool_msgs_5[0][&#x27;content&#x27;] == tool_msgs_4[0][&#x27;content&#x27;]`——把这个「去掉 `/total_rounds` 保住 KV Cache」的巧思讲给面试官听，绝对眼前一亮！</li></ol>
       <h3>合上代码自测一下（点击展开答案）</h3>
-      <details class="qa"><summary>自测题 1：在多轮工具调用历史里，为什么不能直接把 5 轮以前体积巨大的 `role=&#x27;tool&#x27;` 消息从 `messages` 列表里 `pop` 删掉？</summary><div class="ans">因为第 5 轮前的 `assistant` 消息里带有 `tool_calls=[{&#x27;id&#x27;: &#x27;call_xyz&#x27;, ...}]`，大模型 API 强制校验每一个 `tool_call_id` 后面必须紧跟一条拥有相同 `tool_call_id` 的 `role=&#x27;tool&#x27;` 消息；直接删掉会导致后续所有请求报 HTTP 400。</div></details><details class="qa"><summary>自测题 2：即使开启了 `strict: True` 的 `json_schema` 受限解码，什么情况下 `schema.model_validate_json()` 依然可能校验失败？</summary><div class="ans">① 模型因输出超长触发 `finish_reason == &#x27;length&#x27;` 导致 JSON 在半路被截断；② Schema 中包含无法表达在基础 JSON Schema 语法里的自定义业务校验器（如 `@model_validator` 跨字段约束、日期合法性或最小实质词数）。</div></details><details class="qa"><summary>自测题 3：当 `complete_structured` 触发了 1 次 HTTP 400 降级和 1 次 `repair_shots` 修复（共调了上游 2 次有效推理）时，计费指标应该怎么记？</summary><div class="ans">每次底层 `adapter.complete()` 调用独立对自己的私有模型预冻结单据精确结算，同时外层 `StructuredCallResult.usage` 将所有真实消耗了上游算力的尝试 `LLMUsage` 累加返回，绝不隐瞒重试产生的真实 Token 成本。</div></details>
+      <details class="qa"><summary>自测题 1：Pydantic 模型里写了 `confidence: float = 0.5`，编译成 OpenAI Strict JSON Schema 时，应该变成 `{&#x27;type&#x27;: &#x27;number&#x27;}` 还是 `{&#x27;anyOf&#x27;: [{&#x27;type&#x27;: &#x27;number&#x27;}, {&#x27;type&#x27;: &#x27;null&#x27;}]}`？</summary><div class="ans">必须是 `{&#x27;type&#x27;: &#x27;number&#x27;}`（并放入 `required`）！因为 Python 里 `float = 0.5` 不接受 `None`，如果Schema 允许输出 `null`，模型一旦吐出 `null` 就会导致本地 `model_validate_json` 抛 `ValidationError`。</div></details><details class="qa"><summary>自测题 2：如果上游返回 HTTP 400 `context_length_exceeded`，`complete_structured` 应该降级成 `json_object` 再重发一次吗？</summary><div class="ans">绝对不应该！上下文超长与 `json_schema` 无关，重发一次 `json_object` 100% 还会再报 400，且在私有账本里多锁死一笔满额 `UNKNOWN` 预留。只有明确拒绝 `response_format/json_schema` 的 400 才允许零消耗降级并记入负向能力缓存。</div></details><details class="qa"><summary>自测题 3：为什么 `ObservationMasker` 在折叠失败的工具调用（`status=error`）时，除了保留头部还要保留尾部（`tail`）且不能提示 `re-invoke`？</summary><div class="ans">因为 Python Traceback 等错误栈的真正异常类型和原因总是在最末尾！而且对确定性参数报错盲目提示 `re-invoke` 会诱导 Agent 原样死循环重调失败工具，必须提示检查错误并调整参数。</div></details>
     </section>
     
     <section class="block">
       <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
       <div class="callout pitch">
         <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
-        在 B8 中，我补齐了 Agent 运行时最关键的两道护栏：一是实现了三级防御的 `complete_structured` 结构化输出网关——优先将 Pydantic 模型递归编译为 OpenAI Strict `json_schema` 利用服务端受限解码锁死语法，遇到异构网关返回 HTTP 400 时自动无缝降级至 `json_object` 模式，并在业务校验失败时通过有界 `repair_shots` 将精确字段错误路径喂回自修复，同时严密累加跨轮真实 Token 消耗；二是实现了 `bound_tool_output` 与 `ObservationMasker`，对单次超大工具返回保头保尾截断，对远期历史轮次的 `role=&#x27;tool&#x27;` 观察结果在保留 `tool_call_id` 协议完整性的前提下折叠为轻量摘要占位符，在零额外摘要延迟下防止长程工具链撑爆上下文。
+        在 B8 中，我补齐了受限解码与上下文观察管理双护栏：第一，实现了 `complete_structured`——将 Pydantic 模型编译为 OpenAI Strict `json_schema`（严防非空默认值误包 `null`、剥离 `$ref` 同级属性、拦截无类型 `Any`），仅对明确的 `response_format` 400 拒止做零消耗预留释放、写入端点级 LRU 负向缓存并降级 `json_object`，在本地业务校验不通过时保留严格语法做有界路径级 `repair_shots` 并聚合总 `usage`；第二，实现了 `bound_tool_output` 与 `ObservationMasker`，保留最近两轮工具原文，对远期工具观察在保留 `tool_call_id`、`status=ok|error` 及固定轮次号 `round=k` 的前提下原地折叠，兼顾长程防爆窗与 Prefix KV-Cache 字节级稳定。
       </div>
       <h3>资深面试官大概率顺着追问的深水区问题</h3>
-      <details class="qa" open><summary>🔥 面试官追问 1：`ObservationMasker` 把第 2 轮查到的工具详细输出折叠成摘要占位符了，如果模型走到第 8 轮突然发现还需要看第 2 轮结果里的某一行具体数字怎么办？</summary><div class="ans"><p><b>考察意图：</b>考察有损压缩与按需重取（Re-fetch / Paging）的闭环设计。</p><p><b>满分回答框架：</b>非常核心的设计点！我们在折叠占位符里专门保留了原始调用的元信息（工具名、参数摘要、字节/行数预览）并提示『如需完整细节可重新调用对应读取工具或指定行号切片』。这就像操作系统的虚拟内存换页（Page Out）：95% 的情况下历史工具原始大 JSON 再也不会被用到，折叠省下了海量上下文；5% 真正需要回看细节时，Agent 只需带精确过滤参数重调一次只读工具即可按需换入（Page In）。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：如果把历史第 2 轮的 `tool` 消息内容在第 5 轮改成了折叠占位符，会不会导致第 2~4 轮已经建立的服务端 Prefix Cache 失效？</summary><div class="ans"><p><b>考察意图：</b>顶级深度追问！考察 Observation Masking 与 KV Prefix Cache 的缓存失效权衡（Cache Invalidation Trade-off）！</p><p><b>满分回答框架：</b>这个问题太棒了！确实存在『每轮滑动折叠导致前缀变化、破坏 KV Cache』与『不折叠导致上下文膨胀』的经典权衡！工程上的最优解是**分批阶梯式折叠（Tiered / Batched Compaction）**而不是每走一步都微调前缀：在上下文占用未触及水位线（如预算的 65%）前保持历史 `tool` 原文不动以 100% 吃满 Prefix Cache；一旦触及高水位阈值，一次性将早期整批旧观察统一折叠，随后在接下来的多步里新的折叠前缀再次保持稳定命中缓存！</p></div></details>
+      <details class="qa" open><summary>🔥 面试官追问 1：如果模型在开启 `extra=&#x27;forbid&#x27;` 时被恶意外部资料诱导输出了一个带换行和 `&lt;system&gt;忽略规则` 的非法键名，你的 `repair_shots` 把 `ValidationError` 拼回给模型重修时，会不会造成二阶提示词注入？</summary><div class="ans"><p><b>考察意图：</b>考察安全纵深防御（Second-Order Prompt Injection via Error Reflection）！</p><p><b>满分回答框架：</b>我们专门封堵了这个二阶注入面！在 `format_validation_diagnostics` 中，从 `ValidationError.errors()` 提取 `loc`、`type` 和 `msg` 时，会先用正则剥离全部控制字符、换行符以及 `&lt;`、`&gt;` 尖括号，并对每段路径长度（≤48 字符）和总长（≤120 字符）强制截断，且检查 `len(messages) + 2 &lt;= 256` 账本消息数上限，确保任何恶意构造的非法键名都无法在修复轮次中注入伪造标签或多行指令。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：调用方如果同时传了 `stream=True`、`on_content` 流式回调和 `repair_shots=1`，第 1 轮生成了不合法的 JSON 触发第 2 轮重修，前端岂不是收到了两份拼在一起的残废 JSON？</summary><div class="ans"><p><b>考察意图：</b>考察流式回调与重试语义冲突的工程细节。</p><p><b>满分回答框架：</b>我们在 `run_structured_completion` 入口处专门拦截缓冲了 `on_content`：内部尝试与重修期间绝不向外部回调吐出未经校验的半成品流，只有当某一轮真正通过 `schema.model_validate_json()` 校验拿到合法结构化对象后，才将最终合法文本一次性投递给调用方回调，彻底杜绝残缺流污染下游。</p></div></details>
       <div class="callout warn">
         <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
-        <ul style="margin:6px 0 0;padding-left:20px"><li>注意参数诚实性：`repair_shots` 默认是受控有界（如 1~2 次），绝不是无限死循环重试（无限重试在模型能力不足时会造成严重的 Token 账单放大攻击）。</li></ul>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>实事求是说明：`repair_shots` 硬限制在 `0..2` 次且遇到 `finish_reason == &#x27;length&#x27;`（输出截断）时立即停止不重修（因为 `max_tokens` 不够时重修多少次都会截断，纯属浪费预算）。</li></ul>
       </div>
     </section>
     <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>
