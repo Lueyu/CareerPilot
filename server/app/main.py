@@ -53,6 +53,7 @@ from app.i18n import LanguageMiddleware
 from app.models import Base  # noqa: F401  (注册全部模型)
 from app.observability import RequestContextMiddleware, configure_logging
 from app.readiness import readiness_response
+from app.services.model_outbound import close_model_clients
 from app.services.podcast_jobs import run_worker as run_podcast_worker
 from app.services.recovery_control import RecoveryBlocked, require_normal
 from app.services.study_chat import recover_interrupted as recover_study_chat
@@ -82,6 +83,7 @@ async def lifespan(app: FastAPI):
             podcast_worker.cancel()
             with suppress(asyncio.CancelledError):
                 await podcast_worker
+        await close_model_clients()
         await engine.dispose()
 
 

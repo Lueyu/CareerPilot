@@ -535,6 +535,11 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         attempt_meta: dict = {}
         started = time.monotonic()
         last_publish = last_push = float("-inf")
+        dirty_draft: list[str | None] = [None]
+        flush_signal = asyncio.Event()
+        flush_stopped = False
+        flusher_interrupted = False
+        operation: asyncio.Task | None = None
 
         def live_snapshot():
             return {"id": message_id, "status": "generating", "content": "" if artifact else "".join(fragments),
@@ -546,6 +551,36 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             if now - last_push >= STREAM_LIVE_PUSH_SECONDS:
                 _publish_live(message_id, live_snapshot())
                 last_push = now
+
+        async def _draft_flusher():
+            nonlocal last_publish, flusher_interrupted
+            while not flush_stopped:
+                await flush_signal.wait()
+                flush_signal.clear()
+                if flush_stopped:
+                    break
+                wait_for = STREAM_POLL_SECONDS - (time.monotonic() - last_publish)
+                if wait_for > 0:
+                    try:
+                        await asyncio.sleep(wait_for)
+                    except asyncio.CancelledError:
+                        break
+                    if flush_stopped:
+                        break
+                snapshot = dirty_draft[0]
+                if snapshot is None:
+                    continue
+                dirty_draft[0] = None
+                try:
+                    await save("generating", content=snapshot)
+                    last_publish = time.monotonic()
+                except InterruptedError:
+                    flusher_interrupted = True
+                    if operation is not None and not operation.done():
+                        operation.cancel()
+                    return
+                except Exception:
+                    logging.getLogger(__name__).warning("study draft flush skipped for message %s", message_id)
 
         async def partial(text):
             nonlocal last_publish, last_push
@@ -565,11 +600,13 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 timing.setdefault("body_release_stage", "stream")
                 _publish_live(message_id, live_snapshot())
                 last_push = now
+                await save("generating", content="".join(fragments))
+                last_publish = time.monotonic()
             else:
                 push_live(now)
-            if first_body or ("first_visible_body_ms" in call and now - last_publish >= STREAM_POLL_SECONDS):
-                await save("generating", content="".join(fragments))
-                last_publish = now
+                if "first_visible_body_ms" in call:
+                    dirty_draft[0] = "".join(fragments)
+                    flush_signal.set()
 
         async def thinking(text):
             # Reasoning 只用于实时展示, 不落库、不进 trace, 进程重启后由数据库最终状态收敛。
@@ -578,6 +615,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
 
         call["provider_start_ms"] = round((started - turn["submitted_at"]) * 1000, 2)
         trace["latency"].setdefault("provider_start_ms", call["provider_start_ms"])
+        flusher_task = asyncio.create_task(_draft_flusher())
         operation = asyncio.create_task(
             adapter.complete(
                 messages,
@@ -604,7 +642,13 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                                 StudyMessage.expires_at > func.now()))
                         if not active:
                             raise InterruptedError
+                if flusher_interrupted:
+                    raise InterruptedError
                 result = operation.result()
+        except asyncio.CancelledError:
+            if flusher_interrupted:
+                raise InterruptedError from None
+            raise
         except BudgetPolicyError as exc:
             exc_meta = getattr(exc, "request_meta", None) or attempt_meta
             call.update(error=exc.code, billing_phase=exc.phase,
@@ -622,6 +666,10 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             if not operation.done():
                 operation.cancel()
                 await asyncio.gather(operation, return_exceptions=True)
+            flush_stopped = True
+            flush_signal.set()
+            flusher_task.cancel()
+            await asyncio.gather(flusher_task, return_exceptions=True)
         if timed_out or result is None:
             # Adapter cancellation cleanup records cancellation; the outer deadline owns the reason.
             result = LLMCallResult(ok=False, error={"kind": "timeout"}, meta=attempt_meta)

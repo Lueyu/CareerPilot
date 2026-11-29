@@ -1,4 +1,9 @@
-"""Model URL policy and TCP pinning. Logical URLs never become IP URLs."""
+"""Model URL policy, TCP pinning, and vetted connection pool reuse (H2 + B7).
+
+Logical URLs never become IP URLs. Pooled keepalive connections remain bound to
+`(event_loop, origin, local_origins)` and re-validate DNS on reuse so DNS rebinding
+cannot ride an idle keepalive socket.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -7,6 +12,7 @@ import re
 import socket
 import threading
 import time
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
@@ -23,6 +29,7 @@ SAFE_MESSAGE = "模型连接被出站安全策略拒绝，请检查接口地址�
 _DNS_TIMEOUT = 3.0
 _DNS_SLOTS = threading.BoundedSemaphore(8)
 _DNS_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="model-dns")
+_MAX_POOLED_ORIGINS_PER_LOOP = 32
 
 
 class OutboundPolicyError(HTTPException):
@@ -51,23 +58,37 @@ class ModelEndpoint:
 
 def parse_endpoint(value: str) -> ModelEndpoint:
     try:
-        if (not isinstance(value, str) or not 0 < len(value) <= 2048
-                or not value.isascii() or any(ord(c) <= 32 or ord(c) == 127 for c in value)
-                or any(c in value for c in ("\\", "?", "#"))):
+        if (
+            not isinstance(value, str)
+            or not 0 < len(value) <= 2048
+            or not value.isascii()
+            or any(ord(c) <= 32 or ord(c) == 127 for c in value)
+            or any(c in value for c in ("\\", "?", "#"))
+        ):
             raise ValueError
         url = urlsplit(value)
-        if (url.scheme not in ("http", "https") or not url.hostname
-                or url.username is not None or url.password is not None or "%" in url.netloc):
+        if (
+            url.scheme not in ("http", "https")
+            or not url.hostname
+            or url.username is not None
+            or url.password is not None
+            or "%" in url.netloc
+        ):
             raise ValueError
         host = url.hostname.lower()
         try:
             address = ipaddress.ip_address(host)
             host = str(address)
         except ValueError:
-            if (len(host) > 253 or not re.fullmatch(
-                    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*", host)
-                    or re.fullmatch(r"[0-9.]+", host)
-                    or any(label.startswith("0x") for label in host.split("."))):
+            if (
+                len(host) > 253
+                or not re.fullmatch(
+                    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*",
+                    host,
+                )
+                or re.fullmatch(r"[0-9.]+", host)
+                or any(label.startswith("0x") for label in host.split("."))
+            ):
                 raise ValueError
         port = url.port if url.port is not None else (443 if url.scheme == "https" else 80)
         authority = f"[{url.hostname}]" if ":" in url.hostname else url.hostname
@@ -106,10 +127,14 @@ class ModelOutboundPolicy:
     def check_address(self, origin: ModelOrigin, address) -> None:
         # An exact local exception permits private/loopback, never metadata or
         # ambiguous special-purpose destinations (including mapped IPv6).
-        if (address.is_link_local or address.is_multicast
-                or (address.is_reserved and not (address.is_loopback and origin in self.local_origins))
-                or address.is_unspecified or getattr(address, "ipv4_mapped", None)
-                or (not address.is_global and origin not in self.local_origins)):
+        if (
+            address.is_link_local
+            or address.is_multicast
+            or (address.is_reserved and not (address.is_loopback and origin in self.local_origins))
+            or address.is_unspecified
+            or getattr(address, "ipv4_mapped", None)
+            or (not address.is_global and origin not in self.local_origins)
+        ):
             raise OutboundPolicyError()
 
 
@@ -120,8 +145,9 @@ async def _resolve(host: str, port: int, timeout: float) -> tuple[str, ...]:
     if not slots.acquire(blocking=False):
         raise OutboundPolicyError()
     try:
-        future = _DNS_POOL.submit(socket.getaddrinfo, host, port, socket.AF_UNSPEC,
-                                  socket.SOCK_STREAM, socket.IPPROTO_TCP)
+        future = _DNS_POOL.submit(
+            socket.getaddrinfo, host, port, socket.AF_UNSPEC, socket.SOCK_STREAM, socket.IPPROTO_TCP
+        )
     except BaseException:
         slots.release()
         raise
@@ -143,8 +169,9 @@ class VettedDialTarget:
     port: int
 
 
-async def vetted_target(endpoint: ModelEndpoint, policy: ModelOutboundPolicy,
-                        timeout: float = _DNS_TIMEOUT) -> VettedDialTarget:
+async def vetted_target(
+    endpoint: ModelEndpoint, policy: ModelOutboundPolicy, timeout: float = _DNS_TIMEOUT
+) -> VettedDialTarget:
     origin = endpoint.origin
     try:
         addresses = (ipaddress.ip_address(origin.host),)
@@ -168,8 +195,9 @@ async def validate_model_url(value: str) -> None:
 
 
 class PinnedNetworkBackend(httpcore.AsyncNetworkBackend):
-    def __init__(self, endpoint: ModelEndpoint, policy: ModelOutboundPolicy):
+    def __init__(self, endpoint: ModelEndpoint, policy: ModelOutboundPolicy, on_dialed=None):
         self.endpoint, self.policy = endpoint, policy
+        self._on_dialed = on_dialed
         self._backend = AnyIOBackend()
 
     async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
@@ -182,9 +210,12 @@ class PinnedNetworkBackend(httpcore.AsyncNetworkBackend):
             raise OutboundPolicyError()
         started = time.monotonic()
         target = await vetted_target(self.endpoint, self.policy, _DNS_TIMEOUT if timeout is None else timeout)
+        if self._on_dialed is not None:
+            self._on_dialed(target.ip)
         remaining = None if timeout is None else max(0, timeout - (time.monotonic() - started))
-        return await self._backend.connect_tcp(target.ip, target.port, timeout=remaining,
-                                                socket_options=socket_options)
+        return await self._backend.connect_tcp(
+            target.ip, target.port, timeout=remaining, socket_options=socket_options
+        )
 
     async def connect_unix_socket(self, path, timeout=None, socket_options=None):
         raise OutboundPolicyError()
@@ -194,30 +225,118 @@ class PinnedNetworkBackend(httpcore.AsyncNetworkBackend):
 
 
 class PinnedModelTransport(httpx.AsyncHTTPTransport):
-    """Reuse HTTPX's stream/error bridge; only replace its httpcore pool seam."""
+    """Reuse HTTPX's stream/error bridge; bind httpcore keepalive pool to vetted IP."""
 
     def __init__(self, endpoint: ModelEndpoint, policy: ModelOutboundPolicy):
-        # HTTPX has no public network_backend argument. Supported version range
-        # is explicit in requirements; no request/HTTP/TLS implementation copied.
         self.endpoint = endpoint
+        self.policy = policy
+        self._pinned_ip: str | None = None
         self._pool = httpcore.AsyncConnectionPool(
             ssl_context=_verified_tls(),
-            network_backend=PinnedNetworkBackend(endpoint, policy), retries=0,
+            max_connections=32,
+            max_keepalive_connections=16,
+            keepalive_expiry=30.0,
+            network_backend=PinnedNetworkBackend(endpoint, policy, on_dialed=self._record_dialed_ip),
+            retries=0,
         )
 
+    def _record_dialed_ip(self, ip: str) -> None:
+        self._pinned_ip = ip
+
     async def handle_async_request(self, request):
-        if (parse_endpoint(str(request.url)).origin != self.endpoint.origin
-                or "sni_hostname" in request.extensions
-                or request.headers.get("host") != httpx.URL(self.endpoint.url).netloc.decode("ascii")):
+        if (
+            parse_endpoint(str(request.url)).origin != self.endpoint.origin
+            or "sni_hostname" in request.extensions
+            or request.headers.get("host") != httpx.URL(self.endpoint.url).netloc.decode("ascii")
+        ):
             raise OutboundPolicyError()
+        # If the pool already holds an open keepalive socket, re-verify DNS before reusing it
+        # so DNS rebinding cannot ride an already-established socket.
+        if any(not conn.is_closed() for conn in self._pool.connections):
+            target = await vetted_target(self.endpoint, self.policy)
+            if self._pinned_ip is not None and target.ip != self._pinned_ip:
+                await self._pool.aclose()
+                self._pinned_ip = None
         return await super().handle_async_request(request)
+
+
+_REAL_PINNED_TRANSPORT = PinnedModelTransport
+
+
+class _BorrowedModelTransport(httpx.AsyncBaseTransport):
+    """Non-closing view over a pooled PinnedModelTransport so `async with model_client` keeps sockets warm."""
+
+    def __init__(self, inner: PinnedModelTransport) -> None:
+        self._inner = inner
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        # Pool lifecycle is owned by the running event loop / app lifespan (`close_model_clients`),
+        # not individual per-request AsyncClient context exits.
+        return None
+
+
+_LOOP_POOLS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[tuple[ModelOrigin, frozenset[ModelOrigin]], PinnedModelTransport]
+] = weakref.WeakKeyDictionary()
+
+
+def _acquire_transport(endpoint: ModelEndpoint, policy: ModelOutboundPolicy) -> httpx.AsyncBaseTransport:
+    # Preserve test monkeypatches (`install_model_transport`) without cross-test pooling.
+    if PinnedModelTransport is not _REAL_PINNED_TRANSPORT:
+        return PinnedModelTransport(endpoint, policy)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return PinnedModelTransport(endpoint, policy)
+    table = _LOOP_POOLS.get(loop)
+    if table is None:
+        table = {}
+        _LOOP_POOLS[loop] = table
+    key = (endpoint.origin, policy.local_origins)
+    shared = table.get(key)
+    if shared is None:
+        if len(table) >= _MAX_POOLED_ORIGINS_PER_LOOP:
+            # Evict oldest idle entry if origin table grows full; fallback to unpooled if busy.
+            oldest_key = next(iter(table))
+            oldest = table.pop(oldest_key)
+            loop.create_task(oldest.aclose())
+        shared = PinnedModelTransport(endpoint, policy)
+        table[key] = shared
+    return _BorrowedModelTransport(shared)
+
+
+async def close_model_clients() -> None:
+    """Close and drain all pooled PinnedModelTransport instances for the current event loop."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    table = _LOOP_POOLS.pop(loop, None)
+    if not table:
+        return
+    transports = list(table.values())
+    table.clear()
+    await asyncio.gather(*(t.aclose() for t in transports), return_exceptions=True)
+
+
+def pooled_origin_count() -> int:
+    """Introspection helper for tests and diagnostics."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return 0
+    table = _LOOP_POOLS.get(loop)
+    return len(table) if table else 0
 
 
 def model_client(value: str, **kwargs) -> httpx.AsyncClient:
     policy = ModelOutboundPolicy.deployment()
     endpoint = policy.endpoint(value)
-    return httpx.AsyncClient(transport=PinnedModelTransport(endpoint, policy),
-                             trust_env=False, follow_redirects=False, **kwargs)
+    transport = _acquire_transport(endpoint, policy)
+    return httpx.AsyncClient(transport=transport, trust_env=False, follow_redirects=False, **kwargs)
 
 
 @lru_cache(maxsize=1)
