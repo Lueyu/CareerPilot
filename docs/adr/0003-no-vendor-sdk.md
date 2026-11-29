@@ -17,8 +17,7 @@
 - **LLM 出口用 `httpx` 直连 OpenAI 兼容 `/chat/completions`，不引入 `openai` / 厂商 SDK**
   （`llm.py:1-11`）。厂商差异由本项目的适配层显式处理，不由 SDK 隐式吞掉。
 - **指标与追踪自建，落 PostgreSQL**，不引入 OTel / Prometheus SDK（G2）。
-- **结构化日志用 `structlog` 的 JSON renderer**（0-B / G1 的观测性改造），
-  但采集侧仍不引入 SDK：stdout + 按大小轮转的文件由容器/运维侧采集。
+- **日志与请求关联保持无厂商采集 SDK**：当前 HTTP 层由 [errors.py](../../server/app/api/errors.py) 的 `RequestCorrelation` 生成服务端关联 ID 并配合 Python 标准库日志；后续 G1 演进引入轻量级 `structlog` JSON renderer 与按大小轮转文件时，采集侧仍保持 stdout + 本地文件，不绑定外部观测厂商 SDK。
 - 依赖面变化必须走 `server/requirements.txt` 与独立 PR，不因「方便」顺手加 SDK。
 
 ## 备选方案

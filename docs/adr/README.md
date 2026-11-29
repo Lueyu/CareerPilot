@@ -21,10 +21,10 @@
 
 | 编号与标题 | 状态 | 关联 KNOWN_ISSUES | 一句话摘要 |
 |---|---|---|---|
-| [0001: 后台任务全局单并发](0001-global-single-worker-concurrency.md) | `ACCEPTED` | F2 / E1 | 用 PostgreSQL 事务级 advisory lock 串行化后台 worker 认领决策，锁不跨网络执行窗口。 |
+| [0001: 后台任务全局单并发](0001-global-single-worker-concurrency.md) | `ACCEPTED` | F2 / E1 | 用 PostgreSQL 事务级 advisory lock 串行化评分与项目分析 worker 认领决策，锁不跨网络执行窗口。 |
 | [0002: 评分与证据链 fail-closed](0002-fail-closed-scoring-and-evidence.md) | `ACCEPTED` | B5 / D7 / C5 | LLM 故障走确定性规则降级，样本不足标 `INSUFFICIENT_EVIDENCE`，未执行验证禁止伪装成已验证。 |
-| [0003: 不引入 LLM 与可观测性厂商 SDK](0003-no-vendor-sdk.md) | `ACCEPTED` | B7 / G2 / G1 | 用 `httpx` 直连兼容接口、`structlog` + PostgreSQL 自建日志与指标，避免隐式重试和重依赖绑定。 |
-| [0004: 用 UTF-8 字节估算 token 预算](0004-utf8-byte-token-budget.md) | `SUPERSEDED` | C1 / D6 | 启动期零分词器启发式预算并自报估算口径；第 1 波 `C1` 已由模型感知 `TokenCounter` 取代。 |
+| [0003: 不引入 LLM 与可观测性厂商 SDK](0003-no-vendor-sdk.md) | `ACCEPTED` | B7 / G2 / G1 | 用 `httpx` 直连兼容接口、PostgreSQL 自建指标与轻量日志链路，避免隐式重试和重依赖绑定。 |
+| [0004: 用 UTF-8 字节估算 token 预算](0004-utf8-byte-token-budget.md) | `ACCEPTED` | C1 / D6 | 启动期零分词器依赖的 UTF-8 字节启发式预算并自报口径；待 `C1` 模型感知分词器落地后取代。 |
 | [0005: evolution 策略激活默认熔断](0005-accepted-evolution-activation-fuse.md) | `ACCEPTED` | B5 | 离线投影样本不足以证明因果增益，在灰度、指标守护与自动回滚齐备前硬编码关闭策略激活。 |
 | [0006: 追问建议与学习计划保持确定性规则](0006-accepted-rule-based-followup-and-planner.md) | `ACCEPTED` | B6 / D3 | 追问与学习计划由失分项确定性推导以保可复现归因，待 D3 难度标定后再评估模型排序。 |
 | [0007: 代码题不执行用户代码，保持静态评审](0007-accepted-no-code-sandbox.md) | `ACCEPTED` | D7 | 个人实例不直接运行不可信代码，证据显式标注 `NOT_EXECUTED` 并拦截「测试已通过」虚假声明。 |
@@ -32,7 +32,7 @@
 | [0009: 模型出站白名单与字面 IP 直拨绑定](0009-vetted-ip-pinned-model-outbound.md) | `ACCEPTED` | H2 | 默认仅放行公网 HTTPS（本地 HTTP 须部署侧精确授权），建连重验 DNS 并绑定字面 IP 防御 DNS Rebinding。 |
 | [0010: 外部导入资料降权合同与有界子进程解析](0010-untrusted-source-and-isolated-document-parser.md) | `ACCEPTED` | H3 / H4 | 文档经短期有界子进程（Windows Job / Linux rlimit + 压缩比/页数/像素闸）解析，全文携被动资料合同只告警不静默删文。 |
 | [0011: 暂缓多模态直连与播客主观听感评测](0011-accepted-defer-multimodal-and-podcast-subjective-eval.md) | `ACCEPTED` | D8 / J4 | 战略延后 Vision/ASR 输入与播客听感评测，集中工程与算力预算攻克核心 Agent Runtime、RAG、Memory 与 Judge 校准。 |
-| [0012: 原生多轮消息网关契约与收敛状态验证工作流](0012-native-multiturn-gateway-and-focused-workflow-scope.md) | `ACCEPTED` | C7 / B3 | 移除单条 `user` JSON 打包反模式改为原生多轮 `messages`，并下线 5 个无后端状态校验的空壳 UI 工作流。 |
+| [0012: 原生多轮消息网关契约与收敛状态验证工作流](0012-native-multiturn-gateway-and-focused-workflow-scope.md) | `PROPOSED` | B3 / B7 | 规划移除单条 `user` JSON 打包反模式改为原生多轮 `messages`，并下线 5 个无后端状态校验的空壳 UI 工作流。 |
 
 ## 附：第 1 波专项实施细则归档
 

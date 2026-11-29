@@ -2,7 +2,7 @@
 
 - 状态: `ACCEPTED`（记录既有实现）
 - 日期: 2026-11-27
-- 关联: [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) F2 / E1；代码 [project_jobs.py](../../server/app/services/project_jobs.py)（`claim_step`）、[assessment_jobs.py](../../server/app/services/assessment_jobs.py)、[podcast_jobs.py](../../server/app/services/podcast_jobs.py)
+- 关联: [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) F2 / E1；代码 [project_jobs.py](../../server/app/services/project_jobs.py)（`claim_step`）、[assessment_jobs.py](../../server/app/services/assessment_jobs.py)（共享全局认领锁）；对比 [podcast_jobs.py](../../server/app/services/podcast_jobs.py)（独立 `SKIP LOCKED` 租约循环）
 - 决策者: Lueyu
 
 ## 背景
@@ -15,7 +15,7 @@ deliberately one, including multiple Worker processes.」
 
 ## 决定
 
-用 PostgreSQL 事务级 advisory lock `pg_advisory_xact_lock(20261117, 0)` 串行化**认领决策**：
+在评分队列（`assessment_jobs.py`）与项目分析队列（`project_jobs.py`）中，用 PostgreSQL 事务级 advisory lock `pg_advisory_xact_lock(20261117, 0)` 串行化**认领决策**（播客队列 `podcast_jobs.py` 当前仍使用独立的 `FOR UPDATE SKIP LOCKED` 租约循环，见下方已知短板）：
 锁只覆盖极短的认领事务，不覆盖 provider 执行窗口；认领时检查是否存在
 `status == 'RUNNING'` 且租约未过期的步骤，存在则本次认领返回 `None`。
 跨进程并发度因此固定为 1，且无需引入额外的分布式协调组件。
