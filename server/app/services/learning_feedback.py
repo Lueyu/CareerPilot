@@ -1,5 +1,6 @@
 """Source-bound practice, with the assessment queue as the only grading truth."""
 import importlib.util
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -210,6 +211,29 @@ async def create_activity(session, ws, goal, kind, title, snapshot, question=Non
     return activity
 
 
+def _format_context_notes(notes: str | Iterable[str] | None) -> str:
+    if notes is None:
+        return ''
+    if isinstance(notes, str):
+        raw_items: Iterable[object] = [notes]
+    elif isinstance(notes, (Mapping, bytes, bytearray)) or not isinstance(notes, Iterable):
+        return ''
+    else:
+        raw_items = notes
+    items: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_items:
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            items.append(cleaned)
+    if not items:
+        return ''
+    return '\n相关已确认学习背景（不作为本次评分要求）：\n' + '\n'.join(f'- {item}' for item in items)
+
+
 async def prepare_path(session, ws, task_id):
     await _lock_workspace(session, ws)
     task = await _task(session, ws, task_id)
@@ -224,8 +248,7 @@ async def prepare_path(session, ws, task_id):
         ('设计验证', '说明怎样用一个最小例子或检查验证该机制，并说明检查结果能和不能证明什么。'),
     ]):
         prompt = f'围绕「{title}」练习：{instruction}\n请覆盖本次预先确定的要求：' + '；'.join(requirements)
-        notes = (goal.meta or {}).get('context_notes')
-        if notes: prompt += '\n相关已确认学习背景（不作为本次评分要求）：' + str(notes)
+        prompt += _format_context_notes((goal.meta or {}).get('context_notes'))
         # The same disclosed source criterion remains authoritative. These are
         # practice scaffolds, never unseen transfer questions or LLM-authored facts.
         raw = {'max_points':5, 'points':[{'title':f'{title}：{label}', 'detail':'；'.join([*requirements, instruction])}]}
