@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 
 from pydantic import BaseModel
 
@@ -11,9 +10,9 @@ from app.services.untrusted_source import SOURCE_AUTHORITY_CONTRACT, source_json
 
 
 class _RewriteRowCandidate(BaseModel):
-    item_id: Any = None
-    question: Any = None
-    fact_refs: Any = None
+    item_id: int
+    question: str
+    fact_refs: list[str]
 
 
 class _RewriteBatchEnvelope(BaseModel):

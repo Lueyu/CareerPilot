@@ -181,8 +181,15 @@ async def reserve(
     return call_id
 
 
-async def settle(call_id: str, usage, *, has_output: bool = True) -> Charge:
-    """The first settlement wins. Missing/invalid usage never releases the reserve."""
+async def settle(
+    call_id: str,
+    usage,
+    *,
+    has_output: bool = True,
+    rejected_before_execution: bool = False,
+) -> Charge:
+    """The first settlement wins. Ambiguous missing/invalid usage retains the reserve;
+    explicit pre-execution schema parameter rejection settles at zero actual tokens."""
     try:
         async with SessionLocal.begin() as db:
             call = await db.get(PrivateModelCall, call_id)
@@ -193,14 +200,19 @@ async def settle(call_id: str, usage, *, has_output: bool = True) -> Charge:
                 raise BudgetPolicyError("BILLING_CALL_MISSING", status=503, phase="settlement", call_id=call_id)
             if call.state == "RESERVED":
                 tokens = usage_tokens(usage, has_output=has_output)
-                if tokens is None:
-                    call.state = "UNKNOWN"
-                else:
+                if tokens is not None:
                     call.prompt_tokens, call.completion_tokens = tokens
                     call.actual_nano_cny = cost(*tokens, call.input_price_nano_per_million,
                                                 call.output_price_nano_per_million)
                     call.charged_nano_cny = call.actual_nano_cny
                     call.state = "SETTLED"
+                elif rejected_before_execution and not has_output and usage is None:
+                    call.prompt_tokens, call.completion_tokens = 0, 0
+                    call.actual_nano_cny = 0
+                    call.charged_nano_cny = 0
+                    call.state = "SETTLED"
+                else:
+                    call.state = "UNKNOWN"
                 call.settled_at = now()
             return Charge(call.id, call.state, call.actual_nano_cny, call.charged_nano_cny)
     except SQLAlchemyError:
