@@ -19,16 +19,14 @@ from app.i18n import using_language
 from app.models import AppSetting, Project
 from app.services import llm
 from app.services import study_chat as worker
+from app.services.secret_storage import seal_setting
 
 
 def use_relay_transport(monkeypatch, relay):
-    client = httpx.AsyncClient
-
-    def connect(**options):
-        options.setdefault("transport", httpx.ASGITransport(app=relay))
-        return client(**options)
-
-    monkeypatch.setattr(httpx, "AsyncClient", connect)
+    # Replace the native caller's transport only. The relay's own explicit
+    # upstream MockTransport must keep its separate credential/routing boundary.
+    monkeypatch.setattr("app.services.model_outbound.PinnedModelTransport",
+                        lambda endpoint, policy: httpx.ASGITransport(app=relay))
 
 
 @pytest.mark.asyncio
@@ -40,7 +38,9 @@ async def test_registered_turn_preserves_upstream_retry_class(study, monkeypatch
     ask, _ = study
     token = "synthetic-only-tenant-token-for-this-test"
     base_model = CONFIG["model"]
-    monkeypatch.setattr(llm, "_CACHE", {**CONFIG, "base_url": "http://relay.test/v1", "api_key": token})
+    for field, value in {**CONFIG, "base_url": "http://relay.test/v1", "api_key": token}.items():
+        monkeypatch.setattr(get_settings(), f"llm_{field}", value)
+    monkeypatch.setattr(get_settings(), "model_local_origins", ["http://relay.test"])
     requested = []
 
     async def upstream(request):
@@ -78,9 +78,11 @@ async def test_registered_retry_uses_distinct_physical_models(study, monkeypatch
                 "MODEL_STRONG_MODEL":strong_model, "MODEL_STRONG_BASE_URL":strong_url, "MODEL_STRONG_API_KEY":"strong-key"}
     networks = {"private":"10.9.0.0/28","egress":"10.9.0.16/28","repo_egress":"10.9.0.32/28"}
     env = _compose("seed-fixture","采购","auth","db",networks,upstream,token,"repo")["services"]["api"]["environment"]
-    monkeypatch.setattr(llm,"_CACHE",{"provider":"openai","api_key":token,"base_url":env["LLM_BASE_URL"],"model":"quick"})
+    for field, value in {"provider":"openai","api_key":token,"base_url":env["LLM_BASE_URL"],"model":"quick"}.items():
+        monkeypatch.setattr(settings, f"llm_{field}", value)
     for field in ("study_strong_model","study_strong_base_url","study_strong_api_key","study_strong_provider"):
         monkeypatch.setattr(settings, field, env[field.upper()])
+    monkeypatch.setattr(settings, "model_local_origins", json.loads(env["MODEL_LOCAL_ORIGINS"]))
     monkeypatch.setattr(settings,"study_relay_same_upstream",env["STUDY_RELAY_SAME_UPSTREAM"] == "true")
     seen = []
 
@@ -131,7 +133,7 @@ async def test_personal_model_launcher_inherits_native_profiles(
 
 
 @pytest.fixture
-def study(monkeypatch, db_session, test_workspace):
+def study(monkeypatch, db_session, test_workspace, secrets_key, mock_private_billing):
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False)
     monkeypatch.setattr(worker, "SessionLocal", factory)
     monkeypatch.setattr(db, "SessionLocal", factory)
@@ -153,9 +155,8 @@ def study(monkeypatch, db_session, test_workspace):
         "study_timeout_seconds": 60,
     }.items():
         monkeypatch.setattr(settings, name, value)
-    monkeypatch.setattr(llm, "_CACHE", CONFIG)
-    monkeypatch.setattr(llm, "_CACHE_AT", llm.time.monotonic())
-    monkeypatch.setattr(llm, "_TTL", float("inf"))
+    for field, value in CONFIG.items():
+        monkeypatch.setattr(settings, f"llm_{field}", value)
 
     async def ask(question, *, sid=None, project_id=None, **kwargs):
         if sid is None:
@@ -390,7 +391,7 @@ async def test_settings_db_default_and_explicit_models(study, monkeypatch, db_se
     settings.study_strong_model = ""
     monkeypatch.setattr(settings, "llm_model", "different-env-model")
     llm.set_llm_config_cache(None)
-    setting = AppSetting(key="llm", value={**CONFIG, "model": "tenant-default"})
+    setting = AppSetting(key="llm", value=seal_setting("llm", {**CONFIG, "model": "tenant-default"}))
     db_session.add(setting)
     await db_session.commit()
     try:
@@ -527,3 +528,26 @@ async def test_optional_diagram_keeps_the_streaming_text_with_one_call(study, mo
     assert reply["content"] == "保留已经开始流式展示的文字。"
     assert reply["trace"]["diagram_result"] == "text_only"
     assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_silent_first_attempt_leaves_time_for_the_alternate_tier(study, monkeypatch):
+    ask, settings = study
+    settings.study_timeout_seconds = 90
+    settings.study_attempt_timeout_seconds = 20
+    settings.study_first_content_timeout_seconds = 5.0
+
+    async def provider(request):
+        if json.loads(request.content)["model"] == "fixture-pro":
+            return response("深度档合成回答")
+        return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                              stream=Body([b": heartbeat\r\n\r\n"], stall=True))
+
+    requests = install(monkeypatch, None, handler=provider)
+    reply = await ask("什么是幂等？", mode="auto")
+    assert (reply["status"], reply["content"]) == ("completed", "深度档合成回答"), reply
+    assert len(reply["trace"]["calls"]) == len(requests) == 2
+    assert reply["trace"]["calls"][1]["retry_kind"] == "transport_failover"
+    assert reply["trace"]["calls"][0]["error"] == "timeout"
+
+pytestmark = pytest.mark.usefixtures("mock_private_billing")

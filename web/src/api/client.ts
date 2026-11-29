@@ -4,10 +4,10 @@ import { SeedApiError, type createWorkspaceApi } from '../seed/api';
 // CareerPilot API client — 后端 FastAPI (127.0.0.1:8000)
 // 认证: X-Api-Token; 工作空间: X-Workspace (默认 personal)
 
-import { localFetch, localWorkspace, selectLocalWorkspace, workspaceLogin } from './localTransport';
+import { localFetch, localWorkspace, selectLocalWorkspace, requiresLocalLogin, workspaceLogin } from './localTransport';
 import type { SendFeedback } from './feedback';
 
-export { workspaceLogin };
+export { requiresLocalLogin, workspaceLogin };
 const registeredBuild = (import.meta as any).env?.VITE_REGISTERED;
 type RegisteredAccess = {
   workspaceId: number;
@@ -141,7 +141,7 @@ async function reqForm<T = any>(path: string, form: FormData): Promise<T> {
 }
 
 export const api = {
-  get: <T = any>(path: string) => req<T>('GET', path),
+  get: <T = any>(path: string, signal?: AbortSignal) => req<T>('GET', path, undefined, signal),
   post: <T = any>(path: string, body?: unknown) => req<T>('POST', path, body ?? {}),
   patch: <T = any>(path: string, body?: unknown, signal?: AbortSignal) => req<T>('PATCH', path, body ?? {}, signal),
   put: <T = any>(path: string, body?: unknown) => req<T>('PUT', path, body ?? {}),
@@ -469,10 +469,25 @@ export interface ImportFileMeta {
   name: string; suffix: string; ok: boolean; chars: number; error?: string; warning?: string;
 }
 
+export interface SourceReview {
+  version: 1;
+  flags: {
+    source: string;
+    source_index: number;
+    start: number;
+    end: number;
+    reason: 'instruction_override' | 'role_spoofing' | 'delimiter_closure' | 'workspace_or_approval' | 'secret_request';
+  }[];
+  truncated: boolean;
+}
+
 export interface ImportReview {
   id: number; short_code: string; status: string;
   meta?: {
     generation_task_id?: number;
+    extracted_source_text?: string | null;
+    pasted_text?: string | null;
+    source_review?: SourceReview | null;
     source?: string; chars?: number; files?: ImportFileMeta[]; company?: string | null; level?: string | null;
     progress?: { step: number; total: number; note?: string }; error?: string;
   };

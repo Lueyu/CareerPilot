@@ -8,7 +8,8 @@ import httpx
 import pytest
 from test_llm_stream_transport import CONFIG, DONE, Body, frame, install
 
-from app.config import MAX_STUDY_TIMEOUT_SECONDS
+from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
+from app.services import model_outbound
 from app.services.llm import AgentAdapter
 
 
@@ -24,7 +25,12 @@ async def loopback(monkeypatch,mode):
             async def send(data):
                 writer.write(f'{len(data):x}\r\n'.encode()+data+b'\r\n')
                 await writer.drain()
-            await send(frame(role='assistant'))
+            # Establish activity before scheduler-dependent sleeps. Endless mode
+            # then keeps sending events across the unchanged total deadline.
+            initial = frame(role='assistant')
+            if mode == 'endless':
+                initial += frame(reasoning_content='synthetic heartbeat')
+            await send(initial)
             if mode=='idle':
                 await reader.read()
             else:
@@ -44,15 +50,16 @@ async def loopback(monkeypatch,mode):
             finished.set()
     server=await asyncio.start_server(serve,'127.0.0.1',0)
     port=server.sockets[0].getsockname()[1]
-    original=httpx.AsyncClient
     # Fixture TLS context preparation occurs before the short test deadline.
-    prepared=original(trust_env=False)
+    origin=f"http://127.0.0.1:{port}"
+    monkeypatch.setattr(get_settings(), "model_local_origins", [origin])
+    prepared=model_outbound.model_client(origin,timeout=2)
     def client(**kwargs):
         io_timeouts.append(kwargs['timeout'])
         prepared.timeout=kwargs['timeout']
         prepared.event_hooks=kwargs.get('event_hooks',{})
         return prepared
-    monkeypatch.setattr(httpx,'AsyncClient',client)
+    monkeypatch.setattr('app.services.llm.model_client',lambda value, **kw: client(**kw))
     try:
         yield {**CONFIG,'base_url':f'http://127.0.0.1:{port}/v1'},requests,io_timeouts
     finally:
@@ -71,7 +78,7 @@ async def test_stream_activity_can_outlast_io_timeout_within_explicit_total(monk
         assert result=={'content':'{"ok":true}'} and adapter.last_error is None
         assert elapsed>.08 and elapsed<.75 and timeouts==[.08]
         assert requests==[{'model':'unchanged-model','messages':[{'role':'system','content':'exact system'},{'role':'user','content':'exact user'}],
-                           'temperature':.2,'response_format':{'type':'json_object'},'stream':True}]
+                           'temperature':.2,'max_tokens':4096,'stream_options':{'include_usage':True},'response_format':{'type':'json_object'},'stream':True}]
 
 
 @pytest.mark.asyncio
@@ -114,7 +121,7 @@ async def test_valid_total_override_never_becomes_a_model_payload_parameter(monk
     requests=install(monkeypatch,Body([frame('ok')+frame(finish='stop')+DONE]));adapter=AgentAdapter()
     assert await adapter.chat_with(CONFIG,'s','u',json_mode=True,timeout=180,stream=True,total_timeout=total,reasoning_effort='low')=={'content':'ok'}
     assert requests==[{'model':'unchanged-model','messages':[{'role':'system','content':'s'},{'role':'user','content':'u'}],
-        'temperature':.2,'response_format':{'type':'json_object'},'reasoning_effort':'low','stream':True}]
+        'temperature':.2,'max_tokens':4096,'stream_options':{'include_usage':True},'response_format':{'type':'json_object'},'reasoning_effort':'low','stream':True}]
 
 
 @pytest.mark.asyncio
@@ -123,4 +130,38 @@ async def test_explicit_none_preserves_nonstream_default_request(monkeypatch):
         return httpx.Response(200,json={'choices':[{'finish_reason':'stop','message':{'content':'ok'}}]})
     requests=install(monkeypatch,Body([]),handler=handler);adapter=AgentAdapter()
     assert await adapter.chat_with(CONFIG,'s','u',timeout=180,total_timeout=None)=={'content':'ok'}
-    assert requests==[{'model':'unchanged-model','messages':[{'role':'system','content':'s'},{'role':'user','content':'u'}],'temperature':.2}]
+    assert requests==[{'model':'unchanged-model','messages':[{'role':'system','content':'s'},{'role':'user','content':'u'}],'temperature':.2,'max_tokens':4096}]
+
+
+@pytest.mark.asyncio
+async def test_first_content_guard_aborts_stream_that_never_emits_body(monkeypatch):
+    calls = []
+
+    async def fake_record(self, **kwargs):
+        calls.append(kwargs)
+
+    monkeypatch.setattr(AgentAdapter, '_record_metric', fake_record)
+    install(monkeypatch, Body([b': heartbeat\r\n\r\n'], stall=True))
+    adapter = AgentAdapter()
+    assert await adapter.chat_with(CONFIG, 's', 'u', timeout=2, stream=True,
+                                   total_timeout=3, first_content_timeout=.05) is None
+    assert adapter.last_error == {'kind': 'timeout'}
+    assert adapter.last_response_meta['stream_error'] == 'first_content_timeout'
+    assert calls[-1]['error_kind'] == 'timeout:first_content_timeout'
+
+
+@pytest.mark.asyncio
+async def test_first_content_guard_allows_stream_with_visible_body(monkeypatch):
+    install(monkeypatch, Body([frame('ok') + frame(finish='stop') + DONE]))
+    adapter = AgentAdapter()
+    assert await adapter.chat_with(CONFIG, 's', 'u', timeout=2, stream=True,
+                                   total_timeout=3, first_content_timeout=2) == {'content': 'ok'}
+
+
+@pytest.mark.asyncio
+async def test_first_content_guard_requires_stream(monkeypatch):
+    adapter = AgentAdapter()
+    assert await adapter.chat_with(CONFIG, 's', 'u', first_content_timeout=1) is None
+    assert adapter.last_error == {'kind': 'configuration'}
+
+pytestmark = pytest.mark.usefixtures("mock_private_billing")

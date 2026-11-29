@@ -160,7 +160,12 @@ async def test_sources_are_safe_visible_and_partial_import_is_idempotent(db_sess
         unavailable = await api.post(ROOT + "/import", json={"question_ids": [hidden.id], "series": False})
         missing = await api.post(ROOT + "/import", json={"question_ids": [2**31 - 1], "series": False})
         assert unavailable.status_code == missing.status_code == 422
-        assert unavailable.json() == missing.json()
+        for response in (unavailable, missing):
+            assert response.json()["request_id"] == response.headers["x-request-id"]
+        assert unavailable.json()["request_id"] != missing.json()["request_id"]
+        assert {key: value for key, value in unavailable.json().items() if key != "request_id"} == {
+            key: value for key, value in missing.json().items() if key != "request_id"
+        }
         assert "reference answer" in unavailable.json()["detail"]
     assert not await exposed_families(db_session, test_workspace.id)
 
@@ -320,7 +325,7 @@ async def test_mcq_options_are_frozen_and_versioned_without_leaking_metadata(db_
 
 
 @pytest.mark.asyncio
-async def test_series_partial_retry_playlist_audio_and_exposure(db_session, test_workspace, content, monkeypatch):
+async def test_series_partial_retry_playlist_audio_and_exposure(db_session, test_workspace, content, monkeypatch, synthetic_generation_quota):
     from app.services import podcast_jobs
 
     original = await question(db_session, test_workspace)
@@ -481,7 +486,6 @@ async def test_experienced_catalog_visibility_for_workspace_token(
     track_public_question,
     monkeypatch,
 ):
-    from hashlib import sha256
 
     from app.services import experienced_bank
 
@@ -513,14 +517,9 @@ async def test_experienced_catalog_visibility_for_workspace_token(
     )
     db_session.add_all([installed, decoy])
     await db_session.commit()
-    token = "test-token-" + uuid4().hex
-    monkeypatch.setattr(
-        get_settings(),
-        "workspace_token_hashes",
-        {
-            test_workspace.slug: sha256(token.encode()).hexdigest(),
-        },
-    )
+    token = "podcast-" + uuid4().hex
+    from credential_fixtures import enroll_token
+    await enroll_token(db_session, token, test_workspace.slug)
 
     async with client(test_workspace) as api:
         api.headers["X-Api-Token"] = token
@@ -604,7 +603,7 @@ async def test_real_lifespan_retries_frozen_script_and_delivers_audio_first(
 
 
 @pytest.mark.asyncio
-async def test_languages_keep_frozen_versions_and_reach_jobs(db_session, test_workspace, content, monkeypatch):
+async def test_languages_keep_frozen_versions_and_reach_jobs(db_session, test_workspace, content, monkeypatch, synthetic_generation_quota):
     from app.services import podcast_jobs
 
     original = await question(db_session, test_workspace)
@@ -658,3 +657,6 @@ async def test_languages_keep_frozen_versions_and_reach_jobs(db_session, test_wo
         edited = await api.post(ROOT + "/import", json={"question_ids": [original.id], "language": "en"})
         assert edited.status_code == 200
         assert edited.json()["episode_ids"][0] not in versions.values()
+
+
+pytestmark = pytest.mark.usefixtures("enrolled_default_owner")

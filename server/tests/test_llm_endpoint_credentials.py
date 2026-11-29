@@ -8,12 +8,13 @@ from fastapi import HTTPException
 from app import db
 from app.api.v1 import settings
 from app.services import llm, project_autopilot_config
+from app.services.secret_storage import open_setting
 
 
 @pytest.fixture
-def isolated(monkeypatch):
+def isolated(monkeypatch, secrets_key):
     env = SimpleNamespace(
-        llm_provider="compatible", llm_base_url="https://old.invalid/v1",
+        model_local_origins=[], llm_provider="compatible", llm_base_url="https://old.invalid/v1",
         llm_api_key="synthetic-env", llm_model="original",
         study_flash_model="", study_strong_model="deep",
         study_strong_base_url="", study_strong_api_key="", study_strong_provider="",
@@ -29,10 +30,12 @@ def isolated(monkeypatch):
         yield session
 
     monkeypatch.setattr(db, "SessionLocal", local_session)
+    # This response-only fixture has no recovery table. Recovery guards have
+    # their own real-database tests; this fixture models a normal installation.
+    monkeypatch.setattr("app.services.recovery_control.require_normal", AsyncMock())
     for module in (llm, settings, project_autopilot_config, project_autopilot_config.study_routing):
         monkeypatch.setattr(module, "get_settings", lambda: env)
     monkeypatch.setattr(llm, "_CACHE", None)
-    monkeypatch.setattr(llm, "_CACHE_AT", 0.0)
     monkeypatch.setattr(settings.adapter, "chat_with", AsyncMock(return_value={"content": "OK"}))
     return env, session, selected.scalar_one_or_none
 
@@ -47,7 +50,7 @@ async def test_endpoint_change_requires_key(isolated, change):
     _, session, _ = isolated
     with pytest.raises(HTTPException, match="API 密钥") as save:
         await settings.update_llm(settings.LlmUpdate(**change), session)
-    probe = await settings.test_llm(settings.LlmTest(**change))
+    probe = await settings.test_llm(settings.LlmTest(**change), ws=SimpleNamespace(id=1))
     assert not probe["ok"] and "API 密钥" in probe["error"]
     assert save.value.status_code == 422
     session.add.assert_not_called()
@@ -63,12 +66,12 @@ async def test_same_endpoint_edits_and_explicit_key_switch(isolated):
         settings.LlmUpdate(base_url=env.llm_base_url + "/", model="updated", api_key=""), session
     )
     assert payload["active"] and payload["model"] == "updated"
-    await settings.test_llm(settings.LlmTest(model="preview"))
+    await settings.test_llm(settings.LlmTest(model="preview"), ws=SimpleNamespace(id=1))
     assert settings.adapter.chat_with.call_args.args[0]["api_key"] == env.llm_api_key
 
     endpoint = "https://new.invalid/v1"
     body = {"base_url": endpoint, "api_key": "synthetic-new"}
-    await settings.test_llm(settings.LlmTest(**body))
+    await settings.test_llm(settings.LlmTest(**body), ws=SimpleNamespace(id=1))
     sent = settings.adapter.chat_with.call_args.args[0]
     assert (sent["base_url"], sent["api_key"]) == (endpoint, body["api_key"])
     payload = await settings.update_llm(settings.LlmUpdate(**body), session)
@@ -77,7 +80,7 @@ async def test_same_endpoint_edits_and_explicit_key_switch(isolated):
 
     payload = await settings.update_llm(settings.LlmUpdate(model="next", api_key=" "), session)
     assert payload["active"] and payload["model"] == "next"
-    assert selected().value["api_key"] == body["api_key"]
+    assert open_setting("llm", selected().value)["api_key"] == body["api_key"]
 
     with pytest.raises(HTTPException, match="API 密钥"):
         await settings.update_llm(settings.LlmUpdate(base_url=""), session)
@@ -98,14 +101,16 @@ async def test_existing_keyless_override_cannot_inherit_env_key(isolated, monkey
     payload = await settings.get_llm()
     assert not payload["active"] and not payload["api_key_set"]
     assert payload["base_url"] == override.value["base_url"]
-    probe = await settings.test_llm(settings.LlmTest())
+    probe = await settings.test_llm(settings.LlmTest(), ws=SimpleNamespace(id=1))
     assert not probe["ok"] and "API 密钥" in probe["error"]
     settings.adapter.chat_with.assert_not_awaited()
 
     monkeypatch.setattr(project_autopilot_config, "repository_credentials", AsyncMock(return_value={}))
     for key in ("llm:1", "llm", None):
-        session.get.side_effect = lambda _, name: override if name == key else None
+        session.get.side_effect = lambda _, name, key=key: override if name == key else None
         config, _, _ = await project_autopilot_config.runtime_config(session, 1, require_consent=False)
         expected = "" if key else env.llm_api_key
         assert config["api_key"] == config["auto_profiles"]["flash"]["api_key"] == expected
         assert config["auto_profiles"]["strong"]["api_key"] == expected
+
+pytestmark = pytest.mark.usefixtures("synthetic_model_dns")

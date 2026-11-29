@@ -13,6 +13,7 @@ from sqlalchemy import func, or_, select, update
 from app.db import SessionLocal
 from app.models.podcast import EpisodeStatus, PodcastEpisode, PodcastSource
 from app.services.podcast_library import extend_series_playlists, lock_workspace
+from app.services.private_model_billing import BudgetPolicyError
 
 logger = logging.getLogger(__name__)
 
@@ -238,6 +239,8 @@ async def _run_claim(claim):
         except (Exception, asyncio.CancelledError) as exc:
             logger.warning("Podcast episode %s failed in %s (%s)", claim.episode_id, claim.status, type(exc).__name__)
             status, error = FAILURES[claim.status]
+            if isinstance(exc, BudgetPolicyError):
+                error = str(exc)
             await _finish(claim, status=status, error=error)
             return
 
@@ -255,6 +258,8 @@ async def _run_claim(claim):
 
 
 async def process_next():
+    from app.services.recovery_control import require_normal
+    await require_normal()
     claim = await _claim_next()
     if claim is None:
         return False
@@ -273,10 +278,14 @@ async def process_next():
 
 
 async def run_worker():
+    from app.services.recovery_control import RecoveryBlocked
     while True:
         try:
             if await process_next():
                 continue
+        except RecoveryBlocked:
+            logger.warning('Podcast worker stopped: RECOVERY_QUARANTINED; leases unchanged')
+            return
         except Exception as exc:
             logger.error("Podcast queue transaction failed (%s)", type(exc).__name__)
         await asyncio.sleep(POLL_SECONDS)

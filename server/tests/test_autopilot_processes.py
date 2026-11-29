@@ -6,6 +6,7 @@ creates a fresh isolated database and retains it for recovery inspection.
 import asyncio
 import json
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -19,9 +20,9 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.models import AnalysisStep, AppSetting, Base, Project, ProjectAnalysis, WorkerHeartbeat, Workspace
@@ -54,8 +55,9 @@ folder=Path(os.environ['FIXTURE_FOLDER'])
 def plan(context,artifacts):
     return [
       {'key':'resolve','stage':'resolve','requires':[]},
-      {'key':'module:fast','stage':'analyze_module','requires':['resolve'],'payload':{'name':'fast'}},
-      {'key':'module:slow','stage':'analyze_module','requires':['module:fast'],'payload':{'name':'slow'}},
+      {'key':'module:fast','stage':'analyze_module','requires':['resolve'],'payload':{'name':'fast'},'uses_model':False},
+      {'key':'module:slow','stage':'analyze_module','requires':['module:fast'],'payload':{'name':'slow'},
+       'uses_model':os.environ.get('FIXTURE_PAID_STEP')=='1'},
       {'key':'report','stage':'report','requires':['module:slow']},
       {'key':'candidates','stage':'candidates','requires':['report']}]
 
@@ -64,6 +66,7 @@ async def execute(stage,inputs,runtime):
     with (folder/'calls.jsonl').open('a',encoding='utf-8') as out:
         out.write(json.dumps({'stage':stage,'name':name,'pid':os.getpid(),'at':time.time()})+'\n')
     if name=='slow':
+        (folder/'slow.entered').touch()
         if os.environ.get('FIXTURE_MODE')=='timeout_once' and not (folder/'timeout.recorded').exists():
             (folder/'timeout.recorded').write_text('controlled timeout, no provider called')
             raise analysis.StageError('REQUEST_TIMEOUT','controlled fixture timeout')
@@ -122,12 +125,13 @@ class Fixture:
 
     async def state(self):
         async with self.factory() as session:
+            await session.connection(execution_options={'isolation_level': 'REPEATABLE READ'})
             run = await session.get(ProjectAnalysis, self.run_id)
             steps = list(await session.scalars(select(AnalysisStep).where(AnalysisStep.run_id == self.run_id)))
             beats = list(await session.scalars(select(WorkerHeartbeat)))
             return {'status': run.status, 'steps': {s.step_key: {'status': s.status, 'attempts': s.attempt_count,
                 'artifact': s.output_json, 'history': s.attempts, 'error_category': s.error_category,
-                'lease_expires_at': s.lease_expires_at} for s in steps},
+                'lease_expires_at': s.lease_expires_at, 'fencing_token': s.fencing_token} for s in steps},
                 'heartbeats': {b.pid: b.last_seen_at for b in beats}}
 
     async def until(self, predicate, timeout=PROCESS_CONDITION_TIMEOUT):
@@ -148,7 +152,7 @@ class Fixture:
 
 
 @pytest_asyncio.fixture
-async def process_fixture(tmp_path):
+async def process_fixture(tmp_path, request):
     # This URL is set by conftest, which rejects a personal DB; do not read a
     # restored personal DB's settings or inherit live provider credentials.
     url = make_url(os.environ['CAREERPILOT_TEST_DATABASE_URL'])
@@ -172,7 +176,14 @@ async def process_fixture(tmp_path):
     finally:
         await connection.close()
     factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+    token = secrets.token_urlsafe(32)
     async with factory() as session:
+        from credential_fixtures import enroll_token
+
+        from app.services.recovery_control import provision_known_installation
+
+        await provision_known_installation(session)
+        await enroll_token(session, token)
         workspace = Workspace(slug='process-fixture', name='Explicit OS process fixture')
         session.add(workspace)
         await session.flush()
@@ -189,9 +200,10 @@ async def process_fixture(tmp_path):
     env = {key: value for key, value in os.environ.items() if key.upper() in {
         'PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
         'PROGRAMFILES', 'PROGRAMFILES(X86)', 'SYSTEMDRIVE', 'TEMP', 'TMP', 'PATHEXT'}}
-    env.update(DATABASE_URL=isolated.render_as_string(hide_password=False), API_TOKEN='process-fixture-token',
+    env.update(DATABASE_URL=isolated.render_as_string(hide_password=False), API_TOKEN=token,
         LLM_PROVIDER='', LLM_API_KEY='', LLM_BASE_URL='', LLM_MODEL='', GITHUB_TOKEN='', GITCODE_TOKEN='',
-        PYTHONIOENCODING='utf-8', DEFAULT_WORKSPACE_SLUG=workspace.slug)
+        PYTHONIOENCODING='utf-8', DEFAULT_WORKSPACE_SLUG=workspace.slug,
+        FIXTURE_PAID_STEP='1' if getattr(request, 'param', None) == 'paid' else '0')
     fixture = Fixture(tmp_path, database, workspace.id, workspace.slug, project.id, run.id, factory, env)
     (tmp_path / 'fixture-identifiers.json').write_text(json.dumps({'verification': 'fixture_stages_real_database_and_os_processes_no_model',
         'database': database, 'workspace_id': workspace.id, 'project_id': project.id, 'run_id': run.id}), encoding='utf-8')
@@ -206,10 +218,39 @@ async def process_fixture(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_process_observer_keeps_atomic_status_snapshot(process_fixture, monkeypatch):
+    f = process_fixture
+    async with f.factory.begin() as session:
+        await session.execute(update(ProjectAnalysis).where(ProjectAnalysis.id == f.run_id).values(status='RUNNING'))
+        await session.execute(update(AnalysisStep).where(AnalysisStep.run_id == f.run_id).values(status='RUNNING'))
+    original = AsyncSession.get
+    committed = False
+
+    async def commit_between_reads(session, entity, identity, *args, **kwargs):
+        nonlocal committed
+        row = await original(session, entity, identity, *args, **kwargs)
+        if entity is ProjectAnalysis and identity == f.run_id and not committed:
+            committed = True
+            async with f.factory.begin() as writer:
+                await writer.execute(update(ProjectAnalysis).where(ProjectAnalysis.id == f.run_id).values(status='RETRY_WAIT'))
+                await writer.execute(update(AnalysisStep).where(AnalysisStep.run_id == f.run_id).values(status='RETRY_WAIT'))
+        return row
+
+    monkeypatch.setattr(AsyncSession, 'get', commit_between_reads)
+    before = await f.state()
+    assert committed and before['status'] == 'RUNNING'
+    assert {step['status'] for step in before['steps'].values()} == {'RUNNING'}
+    after = await f.state()
+    assert after['status'] == 'RETRY_WAIT'
+    assert {step['status'] for step in after['steps'].values()} == {'RETRY_WAIT'}
+
+
+@pytest.mark.asyncio
 async def test_killed_worker_resumes_only_unfinished_module_from_durable_checkpoints(process_fixture):
     f = process_fixture
     first = f.start('worker')
-    running = await f.until(lambda s: s['steps'].get('module:slow', {}).get('status') == 'RUNNING')
+    running = await f.until(lambda s: s['steps'].get('module:slow', {}).get('status') == 'RUNNING'
+                            and (f.folder / 'slow.entered').exists())
     assert running['steps']['module:fast']['attempts'] == 1
     f.stop(first)
     (f.folder / 'release-slow').touch()
@@ -263,7 +304,7 @@ async def test_browser_disconnect_and_real_api_restart_preserve_worker_run(proce
         port = sock.getsockname()[1]
     api = f.start('api', port=port)
     await api_ready(api, port)
-    headers = {'X-API-Token': 'process-fixture-token', 'X-Workspace': f.workspace_slug}
+    headers = {'X-API-Token': f.environment['API_TOKEN'], 'X-Workspace': f.workspace_slug}
     path = f'/api/v1/projects/{f.project_id}/analyses/{f.run_id}'
     async with httpx.AsyncClient(base_url=f'http://127.0.0.1:{port}', headers=headers, trust_env=False) as browser:
         response = await browser.get(path)
@@ -282,3 +323,37 @@ async def test_browser_disconnect_and_real_api_restart_preserve_worker_run(proce
     (f.folder / 'release-slow').touch()
     complete = await f.until(lambda s: s['status'] == 'COMPLETED')
     assert complete['steps']['module:slow']['attempts'] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('process_fixture', ['paid'], indirect=True)
+async def test_killed_paid_worker_never_replays_without_explicit_resume(process_fixture):
+    """Real process death with a paid-step flag; the model transport remains forbidden."""
+    f = process_fixture
+    first = f.start('worker')
+    running = await f.until(lambda s: s['steps'].get('module:slow', {}).get('status') == 'RUNNING'
+                            and (f.folder / 'slow.entered').exists())
+    f.stop(first)
+    second = f.start('worker')
+    blocked = await f.until(lambda s: s['status'] == 'BLOCKED')
+    slow = blocked['steps']['module:slow']
+    assert slow['error_category'] == 'OUTCOME_UNKNOWN' and slow['attempts'] == 1
+    assert slow['fencing_token'] > running['steps']['module:slow']['fencing_token']
+    assert slow['history'][-1]['outcome'] == 'OUTCOME_UNKNOWN'
+    beat = blocked['heartbeats'][second.pid]
+    await f.until(lambda s: s['heartbeats'].get(second.pid, beat) > beat)
+    calls = [json.loads(line) for line in (f.folder / 'calls.jsonl').read_text().splitlines()]
+    assert sum(call['name'] == 'slow' for call in calls) == 1
+    async with f.factory() as session:
+        assert await jobs.claim_step(session, 'no-paid-replay') is None
+        run = await session.get(ProjectAnalysis, f.run_id)
+        assert run.usage['model_calls'] == 1
+        await jobs.control_run(session, f.run_id, f.workspace_id, 'resume')
+    (f.folder / 'release-slow').touch()
+    complete = await f.until(lambda s: s['status'] == 'COMPLETED')
+    assert complete['steps']['module:fast']['attempts'] == 1
+    assert complete['steps']['module:slow']['attempts'] == 2
+    assert complete['steps']['module:slow']['history'][:-1] == slow['history']
+    async with f.factory() as session:
+        run = await session.get(ProjectAnalysis, f.run_id)
+        assert run.usage['model_calls'] == 2

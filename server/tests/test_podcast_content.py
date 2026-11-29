@@ -50,7 +50,10 @@ def completion(*episodes):
 
 
 @pytest.fixture
-def configured(monkeypatch):
+def configured(monkeypatch, normal_recovery_for_session_double):
+    from app.services import recovery_control
+
+    normal_recovery_for_session_double(recovery_control)
     env = Settings(
         _env_file=None,
         llm_provider="existing",
@@ -78,6 +81,9 @@ async def test_draft_uses_workspace_model_and_keeps_visible_source_details(confi
     sent = json.loads(request)
     assert session.get.await_args.args[1] == "llm:27"
     assert config["model"] == "workspace-model"
+    # Podcast script generation is the dominant streaming path; ask the gateway
+    # for the terminal usage event so its tokens are not booked as zero.
+    assert config["report_usage"] is True
     assert adapter.await_args.kwargs["json_mode"] is True
     assert all(phrase in prompt for phrase in ("是假设", "是谁公开", "只靠音频", "第一人称", "从中间开始听"))
     assert "补券需要固定单号。\n\n通过 Stripe 公开文档核对。" == sent["answer"]
@@ -408,3 +414,23 @@ async def test_synthesis_joins_worker_that_exceeds_output_limit(monkeypatch, voi
     with pytest.raises(PodcastAudioError, match="超过大小限制"):
         await asyncio.wait_for(synthesize_mp3("测试离线普通话语音。"), 3)
     assert started.result().returncode is not None
+
+
+@pytest.mark.asyncio
+async def test_podcast_timeouts_come_from_settings(configured, monkeypatch):
+    session, adapter = configured
+    env = Settings(
+        _env_file=None,
+        llm_provider="existing",
+        llm_base_url="https://existing.test/v1",
+        llm_api_key="environment-secret",
+        llm_model="global-model",
+        podcast_script_timeout_seconds=95,
+        podcast_first_content_timeout_seconds=40,
+    )
+    monkeypatch.setattr(podcast_content, "get_settings", lambda: env)
+    await make_scripts(session, 27, **_QUESTION)
+    kwargs = adapter.await_args.kwargs
+    assert kwargs["total_timeout"] == 95
+    assert kwargs["first_content_timeout"] == 40
+    assert kwargs["timeout"] == 95

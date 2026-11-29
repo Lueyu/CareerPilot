@@ -1,11 +1,13 @@
 """All database tests are isolated; never default to a personal database."""
 import os
+import secrets
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 
 import asyncpg
+import pytest
 import pytest_asyncio
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -19,8 +21,14 @@ TEST_DATABASE_URL = os.environ.get(
 if not urlparse(TEST_DATABASE_URL).path.endswith("_test"):
     raise RuntimeError("Tests require an explicitly isolated database ending in _test")
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+os.environ["API_TOKEN"] = secrets.token_urlsafe(32)
 os.environ["LLM_PROVIDER"] = ""
 os.environ["LLM_API_KEY"] = ""
+os.environ["STUDY_STRONG_API_KEY"] = ""
+os.environ["GITCODE_TOKEN"] = ""
+for key in tuple(os.environ):
+    if key.startswith("FEEDBACK_") or key.endswith("_API_KEY"):
+        os.environ[key] = ""
 os.environ["GITHUB_TOKEN"] = ""
 os.environ["PORTAL_AUTO_MERGE"] = "false"
 
@@ -41,6 +49,10 @@ async def prepare_schema():
             await conn.run_sync(Base.metadata.create_all)
         for path in sorted((Path(__file__).resolve().parents[1] / "migrations").glob("*.sql")):
             await connection.execute(path.read_text(encoding="utf-8"))
+        # Explicitly owned fresh *_test installation; never a runtime auto-NORMAL.
+        from app.services.recovery_control import provision_known_installation
+        async with async_sessionmaker(engine).begin() as session:
+            await provision_known_installation(session)
         _schema_ready = True
     finally:
         await connection.execute("SELECT pg_advisory_unlock(2026111601)")
@@ -49,11 +61,24 @@ async def prepare_schema():
 
 
 @pytest_asyncio.fixture
-async def db_session():
+async def db_session(monkeypatch):
     await prepare_schema()
     engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
     factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+    # Middleware admission owns independent transactions on this test's engine/loop.
+    from app import db
+    from app.api import rate_limits
+    from app.services import private_model_billing
+
+    monkeypatch.setattr(rate_limits, "SessionLocal", factory)
+    # Middleware/credential guards own independent transactions on this same loop.
+    monkeypatch.setattr(db, "SessionLocal", factory)
+    monkeypatch.setattr(private_model_billing, "SessionLocal", factory)
     async with factory() as session:
+        from app.models import LocalAuthFailure
+        # Each test owns its failure allowance; HTTP/peer checks within it share durable state.
+        await session.execute(delete(LocalAuthFailure))
+        await session.commit()
         yield session
         await session.rollback()
     await engine.dispose()
@@ -91,3 +116,79 @@ async def test_workspace(db_session):
     await db_session.execute(delete(ImportSession).where(ImportSession.workspace_id == workspace_id))
     await db_session.execute(delete(Workspace).where(Workspace.id == workspace_id))
     await db_session.commit()
+
+
+@pytest.fixture
+def secrets_key(monkeypatch):
+    """Explicit synthetic deployment key for credential-storage consumers only."""
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("CAREERPILOT_SECRETS_KEY", Fernet.generate_key().decode())
+
+
+@pytest_asyncio.fixture
+async def enrolled_default_owner(db_session, monkeypatch):
+    """Opt-in fixture for HTTP contracts that need an explicitly enrolled owner."""
+    from credential_fixtures import enroll_token
+
+    from app.config import get_settings
+    token = secrets.token_urlsafe(32)
+    monkeypatch.setattr(get_settings(), "api_token", token)
+    await enroll_token(db_session, token)
+    return token
+
+
+@pytest.fixture
+def synthetic_generation_quota(monkeypatch):
+    """Long transport/content scenarios use explicit synthetic, still-enforced quotas."""
+    from app.config import ApiRatePolicy, get_settings
+
+    cfg = get_settings()
+    policy = cfg.api_rate_limits.model_dump()
+    policy["llm"] = {"burst": 100, "per_minute": 10000, "daily": 1000}
+    monkeypatch.setattr(cfg, "api_rate_limits", ApiRatePolicy.model_validate(policy))
+
+
+@pytest.fixture
+def mock_private_billing(monkeypatch):
+    """Explicit transport-test boundary. Ledger tests must not use this fixture."""
+    from app.services import llm
+    from app.services.private_model_billing import Charge
+
+    async def reserve(*args, **kwargs):
+        return "transport-test-call"
+
+    async def settle(*args, **kwargs):
+        return Charge("transport-test-call", "UNKNOWN", None, 0)
+
+    async def metric(self, **kwargs):
+        pass
+
+    monkeypatch.setattr(llm.AgentAdapter, "_record_metric", metric)
+    monkeypatch.setattr(llm, "reserve", reserve)
+    monkeypatch.setattr(llm, "settle", settle)
+
+
+@pytest.fixture
+def synthetic_model_dns(monkeypatch):
+    """Opt-in settings tests resolve only synthetic names, without external DNS."""
+    from app.services import model_outbound
+
+    async def resolve(host, port, timeout):
+        assert host.endswith((".invalid", ".example", ".test"))
+        return ("93.184.216.34",)
+
+    monkeypatch.setattr(model_outbound, "_resolve", resolve)
+
+
+@pytest.fixture
+def normal_recovery_for_session_double(monkeypatch):
+    """Opt-in NORMAL seam for focused doubles; real quarantine tests do not use it."""
+    from unittest.mock import AsyncMock
+
+    def allow(module):
+        guard = AsyncMock(return_value=None)
+        monkeypatch.setattr(module, "require_normal", guard)
+        return guard
+
+    return allow

@@ -11,6 +11,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
+from app import personal_startup as _personal_startup  # noqa: F401 (before database/worker imports)
 from app.db import SessionLocal, engine
 from app.generation_i18n import saved_language
 from app.models import AnalysisStep, AppSetting, MemoryItem, Project, ProjectAnalysis, WorkerHeartbeat
@@ -22,6 +23,7 @@ from app.services.project_context import project_kind
 from app.services.project_memory import PROJECT_TYPES, active_project_memories
 from app.services.project_report_i18n import report_message
 from app.services.project_run_compatibility import assert_compatible
+from app.services.recovery_control import RecoveryBlocked, require_normal
 from app.services.tracing import emit_event
 
 log=logging.getLogger('careerpilot.project_worker')
@@ -112,6 +114,7 @@ async def context_for(session,run,project):
 
 async def reconcile(factory=SessionLocal):
     async with factory() as session:
+        await require_normal(session)
         ids=(await session.scalars(select(ProjectAnalysis.id).where(ProjectAnalysis.status.in_(jobs.ACTIVE),
             ProjectAnalysis.pipeline_version!='legacy').order_by(ProjectAnalysis.id))).all()
     for run_id in ids:
@@ -181,15 +184,35 @@ async def reconcile(factory=SessionLocal):
                 project.next_check_at=jobs.utcnow()
                 await session.commit()
 
-async def worker_heartbeat(factory,worker_id,step_id=None):
+async def worker_heartbeat(factory,worker_id,step_id=None,*,presence_only=False):
     async with factory() as session:
-        stmt=insert(WorkerHeartbeat).values(worker_id=worker_id,pid=os.getpid(),last_seen_at=jobs.utcnow(),current_step_id=step_id)
-        await session.execute(stmt.on_conflict_do_update(index_elements=['worker_id'],set_={
-            'last_seen_at':jobs.utcnow(),'current_step_id':step_id}))
+        deployment=os.environ.get('CAREERPILOT_DEPLOYMENT','default')
+        from app.services.alert_config import AlertConfig
+        AlertConfig(deployment=deployment)
+        stmt=insert(WorkerHeartbeat).values(worker_id=worker_id,pid=os.getpid(),last_seen_at=jobs.utcnow(),
+            current_step_id=step_id,role='project_worker',deployment=deployment)
+        updates={'last_seen_at':jobs.utcnow(),'role':'project_worker','deployment':deployment}
+        if not presence_only:updates['current_step_id']=step_id
+        await session.execute(stmt.on_conflict_do_update(index_elements=['worker_id'],set_=updates))
         await session.commit()
 
+
+async def worker_presence(factory, worker_id, heartbeat_seconds):
+    """Combined-worker metadata only, independent of scoring/project leases."""
+    from app.services.failure_signals import FailureCode, record_failure
+    while True:
+        await asyncio.sleep(heartbeat_seconds)
+        try:
+            async with asyncio.timeout(max(1, heartbeat_seconds)):
+                await worker_heartbeat(factory, worker_id, presence_only=True)
+        except Exception:
+            record_failure(FailureCode.WORKER_BEAT)
+
 async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,heartbeat_seconds=10):
+    from app.services.failure_signals import FailureCode, record_failure
+    from app.services.lease_execution import ConfirmedLease, LostLease, run_with_lease, transient_io
     async with factory() as session:
+        await require_normal(session)
         if not await jobs.heartbeat(session,claim,lease_seconds):return
         run=await session.get(ProjectAnalysis,claim.run_id);project=await session.get(Project,claim.project_id)
         one_run_consent = (getattr(run, 'result_meta', None) or {}).get('source_transfer_consent') == CONSENT_VERSION
@@ -214,27 +237,42 @@ async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,he
             language=saved_language(run_meta['generation_language']) if 'generation_language' in run_meta else None)
         # Recheck immediately before dispatch; a queued cancellation must not
         # launch a new external request merely because a lease was once valid.
+        lease = ConfirmedLease.before_rpc(lease_seconds)
         if not await jobs.heartbeat(session,claim,lease_seconds):return
-    task=asyncio.create_task(analysis.execute_stage(claim.stage,{'context':context,'payload':claim.payload,'artifacts':artifacts,
-        'repair_diagnostic':repair},runtime))
-    async def keep_alive():
+    async def renew():
+        async with factory() as session:
+            return await jobs.heartbeat(session,claim,lease_seconds)
+    async def report_presence():
         while True:
             await asyncio.sleep(heartbeat_seconds)
-            async with factory() as session:
-                valid=await jobs.heartbeat(session,claim,lease_seconds)
-            await worker_heartbeat(factory,worker_id,claim.step_id)
-            if not valid:
-                task.cancel();return
-    keeper=asyncio.create_task(keep_alive())
+            try:
+                async with asyncio.timeout(heartbeat_seconds):
+                    await worker_heartbeat(factory,worker_id,claim.step_id)
+            except Exception as error:
+                record_failure(FailureCode.WORKER_BEAT)
+                if not transient_io(error):return
+    health_task=asyncio.create_task(report_presence())
     started=time.monotonic()
-    try:
-        result=await task
+    async def execute_and_publish():
+        result=await analysis.execute_stage(claim.stage,
+            {'context':context,'payload':claim.payload,'artifacts':artifacts,'repair_diagnostic':repair},runtime)
+        if lease.remaining()<=0:raise LostLease
+        lease.publishing=True
         async with factory() as session:
-            await jobs.complete_step(session,claim,result['artifact'],result.get('usage'),
+            lease.applied=await jobs.complete_step(session,claim,result['artifact'],result.get('usage'),
                 {**result.get('request_meta',{}),'elapsed_ms':int((time.monotonic()-started)*1000)})
-    except asyncio.CancelledError:
-        # Leave current lease for takeover on process shutdown; controls already fenced it.
+    try:
+        await run_with_lease(execute_and_publish(),renew,lease,heartbeat_seconds)
+    except LostLease:
         pass
+    except asyncio.CancelledError:
+        try:
+            async with asyncio.timeout(2):
+                async with factory() as session:
+                    await jobs.fail_step(session,claim,'OUTCOME_UNKNOWN',
+                        '后台任务已中断，调用结果与费用未知；请检查后显式恢复。')
+        except Exception:
+            record_failure(FailureCode.LEASE_EXPIRED)
     except Exception as exc:
         category=getattr(exc,'category','INTERNAL_ERROR')
         message=str(exc) if getattr(exc,'safe_for_user',False) else '本阶段失败，已保留完成步骤；请检查高级详情。'
@@ -244,10 +282,22 @@ async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,he
                     'elapsed_ms':int((time.monotonic()-started)*1000)})
         log.warning('run=%s step=%s category=%s',claim.run_id,claim.step_id,category)
     finally:
-        keeper.cancel()
-        with suppress(asyncio.CancelledError):await keeper
+        health_task.cancel()
+        await asyncio.gather(health_task,return_exceptions=True)
 
 async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=False,factory=SessionLocal,*,ready_file=None):
+    from app.config import get_settings
+    get_settings().require_secure_personal_startup()
+    async def allowed():
+        try:
+            async with factory() as session:
+                await require_normal(session)
+        except RecoveryBlocked:
+            log.warning('Worker stopped: RECOVERY_QUARANTINED; jobs and leases unchanged')
+            return False
+        return True
+    if not await allowed():
+        return
     # Allow longer host scheduling stalls during streamed project analysis.
     # An explicit lease override still applies to both kinds of job.
     scoring_lease = 45 if lease_seconds is None else lease_seconds
@@ -266,6 +316,8 @@ async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=Fals
     # An upgraded worker may be launched by the ordinary personal startup
     # during the drain. Advertise its version without touching old checkpoints.
     while True:
+        if not await allowed():
+            return
         async with factory() as session:
             handoff = await session.get(AppSetting, jobs.HANDOFF_KEY)
         if not handoff or handoff.value.get('target_prompt') != analysis.PROMPT_BUNDLE_VERSION:
@@ -277,14 +329,25 @@ async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=Fals
     async def scheduler_loop():
         from app.services.project_scheduler import tick
         while True:
+            if not await allowed():
+                return
             try:await tick(factory)
             except Exception:log.warning('scheduler check failed; persisted due time retained')
             await asyncio.sleep(30)
     scheduler=asyncio.create_task(scheduler_loop()) if not once else None
+    presence=asyncio.create_task(worker_presence(factory,worker_id,heartbeat_seconds))
+    next_outbox_sweep=0.0
     try:
         while True:
+            if not await allowed():
+                return
             await announce_worker()
             from app.services import assessment_jobs, assessment_worker
+            if time.monotonic()>=next_outbox_sweep:
+                async with factory() as session:
+                    database_identity=str(session.get_bind().url)
+                await assessment_worker.sweep_outbox(factory,database_identity)
+                next_outbox_sweep=time.monotonic()+60
             await assessment_worker.reconcile(factory)
             async with factory() as session:
                 grading=await assessment_jobs.claim_step(session,worker_id,scoring_lease)
@@ -303,11 +366,16 @@ async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=Fals
             if once:return
             if not (grading or note or claim):await asyncio.sleep(poll_seconds)
     finally:
+        if presence:
+            presence.cancel()
+            with suppress(asyncio.CancelledError):await presence
         if scheduler:
             scheduler.cancel()
             with suppress(asyncio.CancelledError):await scheduler
 
 def main():
+    from app.config import get_settings
+    get_settings().require_secure_personal_startup()
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--poll-seconds',type=float,default=2)
     parser.add_argument('--lease-seconds',type=float,help='override the lease for both scoring and project stages')

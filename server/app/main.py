@@ -10,6 +10,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
+from app import personal_startup as _personal_startup  # noqa: F401 (preflight before runtime imports)
+from app.api.errors import ErrorBoundary, RequestCorrelation, install_error_handlers
+from app.api.input_boundary import JsonInputBoundary
+from app.api.rate_limits import ApiRateLimitMiddleware
+from app.api.recovery_guard import RecoveryGuardMiddleware
 from app.api.v1 import (
     assessment_feedback,
     bank,
@@ -46,25 +51,35 @@ from app.config import get_settings
 from app.db import engine
 from app.i18n import LanguageMiddleware
 from app.models import Base  # noqa: F401  (注册全部模型)
+from app.readiness import readiness_response
 from app.services.podcast_jobs import run_worker as run_podcast_worker
+from app.services.recovery_control import RecoveryBlocked, require_normal
 from app.services.study_chat import recover_interrupted as recover_study_chat
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    get_settings().require_secure_personal_startup()
     # 模型定义用于启动建表；部署入口也会执行 migrations/*.sql。
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    await question_generation.recover_interrupted()
-    await project_analysis.recover_interrupted()
-    await recover_study_chat()
-    podcast_worker = asyncio.create_task(run_podcast_worker())
+    podcast_worker = None
+    try:
+        await require_normal()
+    except RecoveryBlocked:
+        pass  # Health remains available, but no recovered work is resumed.
+    else:
+        await question_generation.recover_interrupted()
+        await project_analysis.recover_interrupted()
+        await recover_study_chat()
+        podcast_worker = asyncio.create_task(run_podcast_worker())
     try:
         yield
     finally:
-        podcast_worker.cancel()
-        with suppress(asyncio.CancelledError):
-            await podcast_worker
+        if podcast_worker is not None:
+            podcast_worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await podcast_worker
         await engine.dispose()
 
 
@@ -75,15 +90,28 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+install_error_handlers(app)
+app.add_middleware(JsonInputBoundary)
+app.add_middleware(ApiRateLimitMiddleware)
+app.add_middleware(RecoveryGuardMiddleware)
 app.add_middleware(LanguageMiddleware)
-app.add_middleware(
-    CORSMiddleware,
+_CORS_OPTIONS = dict(
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_origin_regex=r"http://(?:localhost|127\.0\.0\.1)(?::\d+)?",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
+
+
+def error_response_policy(responder):
+    return CORSMiddleware(LanguageMiddleware(responder), **_CORS_OPTIONS)
+
+
+app.add_middleware(CORSMiddleware, **_CORS_OPTIONS)
+app.add_middleware(ErrorBoundary, counts=app.state.http_error_counts, response_policy=error_response_policy)
+app.add_middleware(RequestCorrelation, counts=app.state.http_error_counts)
 
 # 认证在 get_workspace 依赖链内(require_auth), /healthz 开放
 for router in (study_chat.router, study_notes.router, study_practice.router, dashboard.router, benchmark.router, profile.router, exams.router, bank.router, learning.router, memory.router, observatory.router, ops.router, public_content.router, settings.router, projects.router, career_assets.router, evolution.router, telemetry.router):
@@ -105,6 +133,11 @@ app.include_router(feedback.router, prefix="/api/v1")
 @app.get("/healthz")
 async def healthz():
     return {"ok": True, "service": "careerpilot-api", "scorer_model": get_settings().scorer_model_version}
+
+
+@app.get("/readyz")
+async def readyz():
+    return await readiness_response("careerpilot-api")
 
 
 # 可选静态托管（生产部署：STATIC_DIR 指向前端构建产物目录，如 web/dist）。

@@ -1,5 +1,7 @@
 """模型汇总导入: 保证 Base.metadata 收集所有表。"""
 from app.db import Base  # noqa: F401
+from app.models.alert import AlertChannel, AlertCondition, AlertDelivery  # noqa: F401
+from app.models.api_rate_limit import ApiRateBucket  # noqa: F401
 from app.models.app_setting import AppSetting  # noqa: F401
 from app.models.assessment import AnswerRevision, ScoringRun, ScoringStep  # noqa: F401
 from app.models.competency import CompetencySnapshot  # noqa: F401
@@ -10,9 +12,11 @@ from app.models.jd import JdSource  # noqa: F401
 from app.models.learning import LearningTask  # noqa: F401
 from app.models.learning_feedback import LearningActivity, LearningGoal, LearningSubmission  # noqa: F401
 from app.models.learning_project import LearningProjectSnapshot  # noqa: F401
+from app.models.local_credential import LocalAuthFailure, LocalCredential, LocalWorkspaceBoundary  # noqa: F401
 from app.models.memory import MemoryItem  # noqa: F401
 from app.models.metric import AgentMetric  # noqa: F401
 from app.models.podcast import PodcastEpisode, PodcastPlaylist, PodcastPlaylistEpisode, PodcastSource
+from app.models.private_model import PrivateModelCall  # noqa: F401
 from app.models.product_feedback import FeedbackAttempt, FeedbackSubmission  # noqa: F401
 from app.models.project import (  # noqa: F401
     AssetUpdateRun,

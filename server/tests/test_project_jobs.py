@@ -40,7 +40,7 @@ async def test_enqueue_idempotency_and_separate_project_runs(db_session, test_wo
 
 
 @pytest.mark.asyncio
-async def test_expired_worker_resumes_only_unfinished_step_and_rejects_late_result(db_session, test_workspace):
+async def test_expired_paid_worker_requires_explicit_resume_and_rejects_late_result(db_session, test_workspace):
     jobs, project, run = await setup_run(db_session, test_workspace)
     started = datetime.now(timezone.utc)
     first = await jobs.claim_step(db_session, 'worker-a', lease_seconds=5, now=started)
@@ -50,6 +50,11 @@ async def test_expired_worker_resumes_only_unfinished_step_and_rejects_late_resu
     await db_session.commit()
     second = await jobs.claim_step(db_session, 'worker-a', lease_seconds=5, now=started+timedelta(seconds=2))
     assert second.step_key == 'module:one'
+    stolen = await jobs.claim_step(db_session, 'worker-b', lease_seconds=5, now=started+timedelta(seconds=8))
+    assert stolen is None  # Unknown provider outcome requires an operator's explicit retry.
+    await db_session.refresh(run)
+    assert run.status == 'BLOCKED'
+    await jobs.control_run(db_session, run.id, test_workspace.id, 'resume')
     stolen = await jobs.claim_step(db_session, 'worker-b', lease_seconds=5, now=started+timedelta(seconds=8))
     assert stolen.step_id == second.step_id and stolen.fencing_token > second.fencing_token
     assert not await jobs.complete_step(db_session, second, {'bad':'late'}, now=started+timedelta(seconds=9))

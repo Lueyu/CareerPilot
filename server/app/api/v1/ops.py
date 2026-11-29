@@ -14,13 +14,14 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_local_owner
 from app.db import get_session
 from app.models import AgentMetric, StudyMessage, StudySession, TelemetryEvent, Trace, TraceSpan
+from app.services.failure_signals import FailureCode, failure_snapshot, record_failure
 
 router = APIRouter()
 
@@ -51,67 +52,68 @@ async def _telemetry_block(session: AsyncSession) -> dict:
         "locales": [],
     }
     try:
-        summary["users"]["total"] = int(
-            (await session.execute(select(func.count(func.distinct(TelemetryEvent.client_id))))).scalar() or 0
-        )
-        for label, days in (("active_1d", 1), ("active_7d", 7), ("active_30d", 30)):
-            summary["users"][label] = int(
-                (
-                    await session.execute(
-                        select(func.count(func.distinct(TelemetryEvent.client_id))).where(
-                            TelemetryEvent.created_at >= _window_start(days)
+        async with session.begin_nested():
+            summary["users"]["total"] = int(
+                (await session.execute(select(func.count(func.distinct(TelemetryEvent.client_id))))).scalar() or 0
+            )
+            for label, days in (("active_1d", 1), ("active_7d", 7), ("active_30d", 30)):
+                summary["users"][label] = int(
+                    (
+                        await session.execute(
+                            select(func.count(func.distinct(TelemetryEvent.client_id))).where(
+                                TelemetryEvent.created_at >= _window_start(days)
+                            )
                         )
-                    )
-                ).scalar()
-                or 0
+                    ).scalar()
+                    or 0
+                )
+            summary["events_total"] = int(
+                (await session.execute(select(func.count(TelemetryEvent.id)))).scalar() or 0
             )
-        summary["events_total"] = int(
-            (await session.execute(select(func.count(TelemetryEvent.id)))).scalar() or 0
-        )
 
-        def _top(rows, limit=12):
-            return [{"name": name, "count": int(count)} for name, count in rows if name][:limit]
+            def _top(rows, limit=12):
+                return [{"name": name, "count": int(count)} for name, count in rows if name][:limit]
 
-        events_rows = (
-            await session.execute(
-                select(TelemetryEvent.event, func.count(TelemetryEvent.id))
-                .group_by(TelemetryEvent.event)
-                .order_by(func.count(TelemetryEvent.id).desc())
-                .limit(12)
-            )
-        ).all()
-        summary["top_events"] = _top(events_rows)
-        pages_rows = (
-            await session.execute(
-                select(TelemetryEvent.page, func.count(TelemetryEvent.id))
-                .where(TelemetryEvent.event == "page_view", TelemetryEvent.page.is_not(None))
-                .group_by(TelemetryEvent.page)
-                .order_by(func.count(TelemetryEvent.id).desc())
-                .limit(12)
-            )
-        ).all()
-        summary["top_pages"] = _top(pages_rows)
-        for field, column in (
-            ("devices", TelemetryEvent.device),
-            ("regions", TelemetryEvent.region),
-            ("locales", TelemetryEvent.locale),
-        ):
-            rows = (
+            events_rows = (
                 await session.execute(
-                    select(column, func.count(TelemetryEvent.id))
-                    .where(column.is_not(None))
-                    .group_by(column)
+                    select(TelemetryEvent.event, func.count(TelemetryEvent.id))
+                    .group_by(TelemetryEvent.event)
                     .order_by(func.count(TelemetryEvent.id).desc())
                     .limit(12)
                 )
             ).all()
-            summary[field] = _top(rows)
+            summary["top_events"] = _top(events_rows)
+            pages_rows = (
+                await session.execute(
+                    select(TelemetryEvent.page, func.count(TelemetryEvent.id))
+                    .where(TelemetryEvent.event == "page_view", TelemetryEvent.page.is_not(None))
+                    .group_by(TelemetryEvent.page)
+                    .order_by(func.count(TelemetryEvent.id).desc())
+                    .limit(12)
+                )
+            ).all()
+            summary["top_pages"] = _top(pages_rows)
+            for field, column in (
+                ("devices", TelemetryEvent.device),
+                ("regions", TelemetryEvent.region),
+                ("locales", TelemetryEvent.locale),
+            ):
+                rows = (
+                    await session.execute(
+                        select(column, func.count(TelemetryEvent.id))
+                        .where(column.is_not(None))
+                        .group_by(column)
+                        .order_by(func.count(TelemetryEvent.id).desc())
+                        .limit(12)
+                    )
+                ).all()
+                summary[field] = _top(rows)
     except Exception:  # 表缺失时降级(个人库未开遥测)
-        pass
+        record_failure(FailureCode.OPS_TELEMETRY)
     return summary
 
 
-async def _agent_block(session: AsyncSession) -> dict:
+async def _agent_block(session: AsyncSession, days: int = 14) -> dict:
     """工程/质量/成本指标: AgentMetric 聚合。"""
     out: dict = {
         "calls": 0,
@@ -120,18 +122,24 @@ async def _agent_block(session: AsyncSession) -> dict:
         "latency_ms": {"p50": 0, "p95": 0, "p99": 0, "avg": 0},
         "ttft_ms": {"p50": None, "p95": None},
         "tokens": {"prompt": 0, "completion": 0, "total": 0},
-        "cost_estimate_cny": 0.0,
+        "cost_estimate_cny": None,
+        "configured_cost_cny": 0.0, "unknown_cost_calls": 0, "cost_basis": "unknown",
         "by_model": [],
         "finish_reasons": [],
         "stream_share": None,
     }
     try:
-        metrics = (
-            await session.execute(
-                select(AgentMetric).order_by(AgentMetric.id.desc()).limit(5000)
-            )
-        ).scalars().all()
+        async with session.begin_nested():
+            metrics = (
+                await session.execute(
+                    select(AgentMetric)
+                    .where(((AgentMetric.provider.is_distinct_from("fixture")) | (AgentMetric.billing_call_id.is_not(None))),
+                           AgentMetric.created_at >= _window_start(days))
+                    .order_by(AgentMetric.id.desc()).limit(5000)
+                )
+            ).scalars().all()
     except Exception:
+        record_failure(FailureCode.OPS_AGENT)
         return out
     total = len(metrics)
     if not total:
@@ -157,13 +165,16 @@ async def _agent_block(session: AsyncSession) -> dict:
         "completion": sum(int(m.completion_tokens or 0) for m in metrics),
         "total": sum(int(m.total_tokens or 0) for m in metrics),
     }
-    out["cost_estimate_cny"] = round(sum(float(m.cost_cny or 0) for m in metrics), 4)
+    out["configured_cost_cny"] = round(sum(float(m.cost_cny or 0) for m in metrics if m.cost_basis == "configured_price"), 9)
+    out["unknown_cost_calls"] = sum(m.cost_basis != "configured_price" for m in metrics)
+    out["cost_basis"] = "unknown" if out["unknown_cost_calls"] else "configured_price"
+    out["cost_estimate_cny"] = None if out["unknown_cost_calls"] else out["configured_cost_cny"]
     out["finish_reasons"] = [
         {"name": name, "count": int(count)}
         for name, count in Counter(m.finish_reason for m in metrics if m.finish_reason).most_common(8)
     ]
     out["stream_share"] = round(100.0 * sum(1 for m in metrics if m.stream) / total, 1)
-    by_model: dict = defaultdict(lambda: {"calls": 0, "errors": 0, "total_ms": 0, "tokens": 0, "cost": 0.0})
+    by_model: dict = defaultdict(lambda: {"calls": 0, "errors": 0, "total_ms": 0, "tokens": 0, "cost": 0.0, "unknown_cost_calls": 0})
     for m in metrics:
         bucket = by_model[m.model or "unknown"]
         bucket["calls"] += 1
@@ -171,7 +182,10 @@ async def _agent_block(session: AsyncSession) -> dict:
             bucket["errors"] += 1
         bucket["total_ms"] += int(m.duration_ms or 0)
         bucket["tokens"] += int(m.total_tokens or 0)
-        bucket["cost"] += float(m.cost_cny or 0)
+        if m.cost_basis == "configured_price":
+            bucket["cost"] += float(m.cost_cny or 0)
+        else:
+            bucket["unknown_cost_calls"] += 1
     out["by_model"] = [
         {
             "model": name,
@@ -179,7 +193,8 @@ async def _agent_block(session: AsyncSession) -> dict:
             "errors": b["errors"],
             "avg_ms": int(b["total_ms"] / b["calls"]) if b["calls"] else 0,
             "tokens": b["tokens"],
-            "cost_cny": round(b["cost"], 4),
+            "cost_cny": round(b["cost"], 9) if not b["unknown_cost_calls"] else None,
+            "configured_cost_cny": round(b["cost"], 9), "unknown_cost_calls": b["unknown_cost_calls"],
         }
         for name, b in sorted(by_model.items(), key=lambda kv: -kv[1]["calls"])
     ][:10]
@@ -196,35 +211,36 @@ async def _quality_block(session: AsyncSession) -> dict:
         "retry_rate": None,
     }
     try:
-        out["sessions"] = int((await session.execute(select(func.count(StudySession.id)))).scalar() or 0)
-        out["messages"] = int((await session.execute(select(func.count(StudyMessage.id)))).scalar() or 0)
-        rows = (
-            await session.execute(
-                select(StudyMessage.status, func.count(StudyMessage.id))
-                .where(StudyMessage.role == "assistant")
-                .group_by(StudyMessage.status)
-            )
-        ).all()
-        for status, count in rows:
-            out["assistant"][status] = int(count)
-        assist = out["assistant"]
-        answered = assist["completed"] + assist["failed"] + assist["interrupted"]
-        if answered:
-            out["failure_rate"] = round(100.0 * assist["failed"] / answered, 1)
-        retried = int(
-            (
+        async with session.begin_nested():
+            out["sessions"] = int((await session.execute(select(func.count(StudySession.id)))).scalar() or 0)
+            out["messages"] = int((await session.execute(select(func.count(StudyMessage.id)))).scalar() or 0)
+            rows = (
                 await session.execute(
-                    select(func.count(StudyMessage.id)).where(
-                        StudyMessage.role == "assistant", StudyMessage.attempt > 1
-                    )
+                    select(StudyMessage.status, func.count(StudyMessage.id))
+                    .where(StudyMessage.role == "assistant")
+                    .group_by(StudyMessage.status)
                 )
-            ).scalar()
-            or 0
-        )
-        if answered:
-            out["retry_rate"] = round(100.0 * retried / answered, 1)
+            ).all()
+            for status, count in rows:
+                out["assistant"][status] = int(count)
+            assist = out["assistant"]
+            answered = assist["completed"] + assist["failed"] + assist["interrupted"]
+            if answered:
+                out["failure_rate"] = round(100.0 * assist["failed"] / answered, 1)
+            retried = int(
+                (
+                    await session.execute(
+                        select(func.count(StudyMessage.id)).where(
+                            StudyMessage.role == "assistant", StudyMessage.attempt > 1
+                        )
+                    )
+                ).scalar()
+                or 0
+            )
+            if answered:
+                out["retry_rate"] = round(100.0 * retried / answered, 1)
     except Exception:
-        pass
+        record_failure(FailureCode.OPS_QUALITY)
     return out
 
 
@@ -232,83 +248,96 @@ async def _engine_block(session: AsyncSession) -> dict:
     """引擎运行成功率(最近 500 条 trace 与 span)。"""
     out: dict = {"traces": 0, "success_rate": None, "spans": 0, "span_error_rate": None}
     try:
-        traces = (
-            await session.execute(select(Trace).order_by(Trace.id.desc()).limit(500))
-        ).scalars().all()
-        out["traces"] = len(traces)
-        if traces:
-            success = sum(1 for t in traces if t.status == "SUCCESS")
-            out["success_rate"] = round(100.0 * success / len(traces), 1)
-        spans = (
-            await session.execute(select(TraceSpan).order_by(TraceSpan.id.desc()).limit(2000))
-        ).scalars().all()
-        out["spans"] = len(spans)
-        if spans:
-            errors = sum(1 for s in spans if s.status == "ERROR")
-            out["span_error_rate"] = round(100.0 * errors / len(spans), 1)
+        async with session.begin_nested():
+            traces = (
+                await session.execute(select(Trace).order_by(Trace.id.desc()).limit(500))
+            ).scalars().all()
+            out["traces"] = len(traces)
+            if traces:
+                success = sum(1 for t in traces if t.status == "SUCCESS")
+                out["success_rate"] = round(100.0 * success / len(traces), 1)
+            spans = (
+                await session.execute(select(TraceSpan).order_by(TraceSpan.id.desc()).limit(2000))
+            ).scalars().all()
+            out["spans"] = len(spans)
+            if spans:
+                errors = sum(1 for s in spans if s.status == "ERROR")
+                out["span_error_rate"] = round(100.0 * errors / len(spans), 1)
     except Exception:
-        pass
+        record_failure(FailureCode.OPS_ENGINE)
     return out
 
 
-async def _trend_block(session: AsyncSession) -> list[dict]:
-    """近 14 天: 调用数 + 成本 + 用户数(遥测)。"""
+async def _trend_block(session: AsyncSession, days: int = 14) -> list[dict]:
+    """统计窗口内: 调用数 + 成本 + 用户数(遥测)。"""
     try:
-        rows = (
-            await session.execute(
-                select(
-                    _DAY.label("day"),
-                    func.count(AgentMetric.id),
-                    func.sum(AgentMetric.cost_cny),
+        async with session.begin_nested():
+            rows = (
+                await session.execute(
+                    select(
+                        _DAY.label("day"),
+                        func.count(AgentMetric.id),
+                        func.sum(AgentMetric.cost_cny).filter(AgentMetric.cost_basis == "configured_price"),
+                        func.count(AgentMetric.id).filter(AgentMetric.cost_basis != "configured_price"),
+                    )
+                    .where(AgentMetric.created_at >= _window_start(days),
+                           ((AgentMetric.provider.is_distinct_from("fixture")) | (AgentMetric.billing_call_id.is_not(None))))
+                    .group_by(_DAY)
+                    .order_by(_DAY)
                 )
-                .where(AgentMetric.created_at >= _window_start(14))
-                .group_by(_DAY)
-                .order_by(_DAY)
-            )
-        ).all()
+            ).all()
     except Exception:
+        record_failure(FailureCode.OPS_TREND)
         return []
     by_day = {
-        str(day)[:10]: {"date": str(day)[:10], "calls": int(calls), "cost_cny": round(float(cost or 0), 4), "users": 0}
-        for day, calls, cost in rows
+        str(day)[:10]: {"date": str(day)[:10], "calls": int(calls), "cost_cny": round(float(cost or 0), 9) if not unknown else None,
+                        "configured_cost_cny": round(float(cost or 0), 9), "unknown_cost_calls": int(unknown), "users": 0}
+        for day, calls, cost, unknown in rows
     }
     try:
-        user_rows = (
-            await session.execute(
-                select(
-                    func.date_trunc("day", func.timezone("Asia/Shanghai", TelemetryEvent.created_at)).label("day"),
-                    func.count(func.distinct(TelemetryEvent.client_id)),
+        async with session.begin_nested():
+            user_rows = (
+                await session.execute(
+                    select(
+                        func.date_trunc("day", func.timezone("Asia/Shanghai", TelemetryEvent.created_at)).label("day"),
+                        func.count(func.distinct(TelemetryEvent.client_id)),
+                    )
+                    .where(TelemetryEvent.created_at >= _window_start(days))
+                    .group_by(func.date_trunc("day", func.timezone("Asia/Shanghai", TelemetryEvent.created_at)))
                 )
-                .where(TelemetryEvent.created_at >= _window_start(14))
-                .group_by(func.date_trunc("day", func.timezone("Asia/Shanghai", TelemetryEvent.created_at)))
-            )
-        ).all()
-        for day, users in user_rows:
-            key = str(day)[:10]
-            if key in by_day:
-                by_day[key]["users"] = int(users)
+            ).all()
+            for day, users in user_rows:
+                key = str(day)[:10]
+                if key in by_day:
+                    by_day[key]["users"] = int(users)
     except Exception:
-        pass
+        record_failure(FailureCode.OPS_USERS)
     return list(by_day.values())
 
 
 @router.get("/ops/metrics/summary")
 async def ops_summary(
+    days: int = Query(14, ge=1, le=90),
     session: AsyncSession = Depends(get_session),
     _owner=Depends(require_local_owner),
 ):
     """云服务指标汇总: 业务 / 工程 / 质量 / 成本 / 趋势。仅本地所有者可见。"""
     business = await _telemetry_block(session)
-    agent = await _agent_block(session)
+    agent = await _agent_block(session, days)
     quality = await _quality_block(session)
     engine = await _engine_block(session)
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "window_days": days,
+        "sample_count": agent["calls"],
+        "agent_denominator": "每次模型调用",
+        "quality_denominator": "每条助手回复",
         "business": business,
         "agent": agent,
         "quality": quality,
         "engine": engine,
-        "trend": await _trend_block(session),
+        "trend": await _trend_block(session, days),
+        "failure_signals": failure_snapshot(),
     }
 
 
@@ -320,7 +349,10 @@ async def ops_recent(
 ):
     """最近调用明细(drill-down)。"""
     rows = (
-        await session.execute(select(AgentMetric).order_by(AgentMetric.id.desc()).limit(limit))
+        await session.execute(
+            select(AgentMetric).where(((AgentMetric.provider.is_distinct_from("fixture")) | (AgentMetric.billing_call_id.is_not(None))))
+            .order_by(AgentMetric.id.desc()).limit(limit)
+        )
     ).scalars().all()
     return {
         "items": [
@@ -332,7 +364,8 @@ async def ops_recent(
                 "duration_ms": m.duration_ms,
                 "ttft_ms": m.ttft_ms,
                 "total_tokens": m.total_tokens,
-                "cost_cny": m.cost_cny,
+                "cost_cny": m.cost_cny, "cost_basis": m.cost_basis,
+                "billing_call_id": m.billing_call_id,
                 "ok": m.ok,
                 "error_kind": m.error_kind,
                 "finish_reason": m.finish_reason,
@@ -352,24 +385,27 @@ async def ops_health(
     """服务健康: 数据库 / 模型配置 / 工作进程心跳。"""
     db_ok = True
     try:
-        await session.execute(select(1))
+        async with session.begin_nested():
+            await session.execute(select(1))
     except Exception:
+        record_failure(FailureCode.OPS_DATABASE)
         db_ok = False
     worker = {"last_seen": None, "age_seconds": None, "alive": False}
     try:
-        from app.models.project_analysis import WorkerHeartbeat
+        async with session.begin_nested():
+            from app.models.project_analysis import WorkerHeartbeat
 
-        beat = (
-            await session.execute(select(WorkerHeartbeat).order_by(WorkerHeartbeat.last_seen_at.desc()).limit(1))
-        ).scalar_one_or_none()
-        if beat is not None and beat.last_seen_at is not None:
-            seen = beat.last_seen_at
-            if seen.tzinfo is None:
-                seen = seen.replace(tzinfo=timezone.utc)
-            age = int((datetime.now(timezone.utc) - seen).total_seconds())
-            worker = {"last_seen": seen.isoformat(), "age_seconds": age, "alive": age < 120}
+            beat = (
+                await session.execute(select(WorkerHeartbeat).order_by(WorkerHeartbeat.last_seen_at.desc()).limit(1))
+            ).scalar_one_or_none()
+            if beat is not None and beat.last_seen_at is not None:
+                seen = beat.last_seen_at
+                if seen.tzinfo is None:
+                    seen = seen.replace(tzinfo=timezone.utc)
+                age = int((datetime.now(timezone.utc) - seen).total_seconds())
+                worker = {"last_seen": seen.isoformat(), "age_seconds": age, "alive": age < 120}
     except Exception:
-        pass
+        record_failure(FailureCode.OPS_WORKER)
     llm = {"configured": False, "model": None}
     try:
         from app.services.llm import get_llm_config
@@ -377,5 +413,24 @@ async def ops_health(
         cfg = await get_llm_config()
         llm = {"configured": bool(cfg), "model": (cfg or {}).get("model")}
     except Exception:
-        pass
-    return {"ok": db_ok, "database": db_ok, "llm": llm, "worker": worker}
+        record_failure(FailureCode.OPS_CONFIG)
+    return {"ok": db_ok, "database": db_ok, "llm": llm, "worker": worker,
+            "failure_signals": failure_snapshot()}
+
+
+@router.get("/ops/http-errors")
+async def http_errors(request: Request, _owner=Depends(require_local_owner)):
+    """Only this app worker since startup. Not a durable fleet-wide error rate."""
+    return request.app.state.http_error_counts.snapshot()
+
+
+@router.get('/ops/alerts')
+async def alert_status(scope: str = Query('default', pattern=r'^[a-zA-Z0-9_-]{1,48}$'),
+                       session: AsyncSession = Depends(get_session), _owner=Depends(require_local_owner)):
+    """Read durable safe status only. Never sends mail or accepts filesystem input."""
+    from app.services.alerts import snapshot
+    try:
+        return await snapshot(session, scope)
+    except Exception:
+        record_failure(FailureCode.ALERT_STATE)
+        raise HTTPException(503, detail={'code': 'ALERT_STATE_UNAVAILABLE'}) from None

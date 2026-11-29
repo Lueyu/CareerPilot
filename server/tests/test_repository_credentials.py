@@ -7,12 +7,15 @@ import pytest
 from app.config import get_settings
 from app.models import AppSetting, Workspace
 from app.services.project_autopilot_config import CONSENT_VERSION, runtime_config
+from app.services.secret_storage import seal_setting
 
 REVISION = 'd' * 40
 
 
 @pytest.fixture
-def repository_settings(monkeypatch):
+def repository_settings(monkeypatch, secrets_key):
+    from app.services import recovery_control
+    monkeypatch.setattr(recovery_control, 'require_normal', AsyncMock(return_value='a' * 32))
     settings = get_settings()
     monkeypatch.setattr(settings, 'default_workspace_slug', 'personal')
     monkeypatch.setattr(settings, 'workspace_token_hashes', {'scoped': 'a' * 64, 'other': 'b' * 64})
@@ -31,13 +34,16 @@ class SettingsSession:
         self.rows = rows
 
     async def scalar(self, query):
-        assert query.column_descriptions[0]['expr'] is Workspace.slug
-        return self.slug
+        column = query.column_descriptions[0]['expr']
+        if column is Workspace.slug:
+            return self.slug
+        assert column is Workspace.id
+        return 11 if self.slug in self.rows.get('_tenant_boundaries', {'scoped', 'other'}) else None
 
     async def get(self, model, key):
         assert model is AppSetting
         value = self.rows.get(key)
-        return SimpleNamespace(value=value) if value is not None else None
+        return SimpleNamespace(value=seal_setting(key, value)) if value is not None else None
 
     async def __aenter__(self):
         return self
@@ -79,7 +85,7 @@ async def test_personal_runtime_keeps_database_and_installation_fallbacks(reposi
 @pytest.mark.parametrize('slug', [None, 'other-local-workspace', 'personal'])
 async def test_runtime_requires_an_unscoped_personal_workspace_for_fallback(repository_settings, slug, monkeypatch):
     if slug == 'personal':
-        monkeypatch.setattr(get_settings(), 'workspace_token_hashes', {'personal': 'c' * 64})
+        repository_settings['_tenant_boundaries'] = {'personal'}
     session = SettingsSession(slug, repository_settings)
     _, credentials, _ = await runtime_config(session, 11, require_consent=False)
     assert not any(credentials.values())
@@ -88,8 +94,12 @@ async def test_runtime_requires_an_unscoped_personal_workspace_for_fallback(repo
 @pytest.mark.asyncio
 @pytest.mark.parametrize('provider', ['github', 'gitcode'])
 @pytest.mark.parametrize('configured', [False, True])
-async def test_worker_repository_requests_use_workspace_credentials(repository_settings, monkeypatch, provider, configured):
+async def test_worker_repository_requests_use_workspace_credentials(
+    repository_settings, monkeypatch, provider, configured, normal_recovery_for_session_double,
+):
     from app import project_worker as worker
+
+    normal_recovery_for_session_double(worker)
 
     own_token = f'fixture-scoped-{provider}' if configured else None
     if configured:
@@ -148,7 +158,7 @@ async def test_learning_preview_uses_workspace_repository_access(repository_sett
     activity = SimpleNamespace(id=3, goal_id=2, version=1, snapshot={'project_contract': contract})
     project = SimpleNamespace(owner='example', repo='fixture', meta={})
     session = SettingsSession(slug, repository_settings)
-    session.scalar = AsyncMock(side_effect=[project, slug, None])
+    session.scalar = AsyncMock(side_effect=[project, slug, 11 if slug == 'scoped' else None, None])
     session.commit = AsyncMock()
     snapshots = []
     session.add = snapshots.append

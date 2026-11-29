@@ -10,14 +10,21 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import or_, select
 
-from app.i18n import Locale, message as localized_message, request_language, using_language
+from app.i18n import Locale, request_language, using_language
+from app.i18n import message as localized_message
 from app.models.study_chat import StudyMessage, StudySession
 from app.models.study_notes import StudyCard, StudyNote, StudyNoteJob, StudyNoteVersion
+from app.services.failure_signals import FailureCode, record_failure
+from app.services.lease_execution import ConfirmedLease, LostLease, run_with_lease
 from app.services.llm import AgentAdapter, get_llm_config
+from app.services.model_outbound import OutboundPolicyError
 from app.services.note_store import create_note, own_note, own_version, utcnow
+from app.services.private_model_billing import BillingScope, BudgetPolicyError
 from app.services.study_teaching import teaching_prompt
 
 log = logging.getLogger(__name__)
+NOTE_LEASE_SECONDS = 120
+NOTE_HEARTBEAT_SECONDS = 20
 
 
 class Citation(BaseModel):
@@ -53,13 +60,13 @@ class GenerationError(ValueError):
     pass
 
 
-async def read_json(system, payload, schema, *, config=None):
+async def read_json(system, payload, schema, *, config=None, billing_scope=None):
     cfg = await get_llm_config() if config is None else config
     adapter = AgentAdapter()
     try:
         result = await asyncio.wait_for(adapter.chat_with(
             cfg, system, json.dumps(payload, ensure_ascii=False), json_mode=True,
-            timeout=90, stream=True, total_timeout=95,
+            timeout=90, stream=True, total_timeout=95, billing_scope=billing_scope,
         ), timeout=100)
         if not result:
             raise GenerationError(localized_message("errors.the_model_returned_incomplete_content_try_again"))
@@ -170,13 +177,13 @@ def render_note(output, snapshot):
     return body, sources
 
 
-async def generate_note(snapshot):
+async def generate_note(snapshot, *, billing_scope=None):
     cfg = await get_llm_config()
     cfg = {**cfg, "output_limit": 8000}
     language = note_output_language(snapshot)
     output, model = await read_json(
         teaching_prompt("notes", language) + "\n" + localized_message("note.schema", language),
-        snapshot, NoteOutput, config=cfg
+        snapshot, NoteOutput, config=cfg, billing_scope=billing_scope
     )
     body, sources = render_note(output, snapshot)
     return {"title": output.title, "body": body, "sources": sources, "model": model}
@@ -188,7 +195,8 @@ async def finish_job(db, job_id, generation, result=None, error=None):
     if not note_id:
         return False
     note = await db.scalar(select(StudyNote).where(StudyNote.id == note_id).with_for_update())
-    job = await db.scalar(select(StudyNoteJob).where(StudyNoteJob.id == job_id).with_for_update())
+    job = await db.scalar(select(StudyNoteJob).where(StudyNoteJob.id == job_id).with_for_update()
+                          .execution_options(populate_existing=True))
     if not job or job.status != "RUNNING" or job.generation != generation or not job.lease_until or job.lease_until <= utcnow():
         return False
     job.lease_until = None
@@ -209,44 +217,86 @@ async def finish_job(db, job_id, generation, result=None, error=None):
     return True
 
 
-async def process_next_note_job(factory):
+async def renew_note_job(factory, job_id, generation):
     async with factory() as db:
+        note_id = await db.scalar(select(StudyNoteJob.note_id).where(StudyNoteJob.id == job_id))
+        if note_id is None:return False
+        await db.scalar(select(StudyNote.id).where(StudyNote.id == note_id).with_for_update())
+        job = await db.scalar(select(StudyNoteJob).where(StudyNoteJob.id == job_id).with_for_update()
+                              .execution_options(populate_existing=True))
+        at = utcnow()
+        if not job or job.status != 'RUNNING' or job.generation != generation or not job.lease_until or job.lease_until <= at:
+            return False
+        job.lease_until = at + timedelta(seconds=NOTE_LEASE_SECONDS)
+        await db.commit()
+        return True
+
+
+async def process_next_note_job(factory):
+    lease = ConfirmedLease.before_rpc(NOTE_LEASE_SECONDS)
+    async with factory() as db:
+        from app.services.recovery_control import require_normal
+        await require_normal(db)
         job = await db.scalar(select(StudyNoteJob).where(or_(
             StudyNoteJob.status == "QUEUED",
             (StudyNoteJob.status == "RUNNING") & (StudyNoteJob.lease_until < utcnow()),
-        )).order_by(StudyNoteJob.id).limit(1).with_for_update(skip_locked=True))
+        )).order_by(StudyNoteJob.id).limit(1).with_for_update(skip_locked=True).execution_options(populate_existing=True))
         if not job:
             return False
         if job.status == "RUNNING":
+            if job.lease_until and job.lease_until > utcnow():return False
             job.status, job.error, job.lease_until = "FAILED", interrupted_note_error(job), None
             await db.commit()
             return True
         job.status, job.generation = "RUNNING", job.generation + 1
-        job.lease_until = utcnow() + timedelta(seconds=120)
+        job.lease_until = utcnow() + timedelta(seconds=NOTE_LEASE_SECONDS)
         job_id, generation, snapshot = job.id, job.generation, job.snapshot
+        billing_scope = BillingScope(job.workspace_id, f"note_job:{job.id}")
         await db.commit()
-    error, result = None, None
     language = note_output_language(snapshot)
+    async def generate_and_publish():
+        error, result = None, None
+        try:
+            result = await generate_note(snapshot, billing_scope=billing_scope)
+        except (BudgetPolicyError, OutboundPolicyError, GenerationError) as exc:
+            error = str(exc)
+        except Exception:
+            record_failure(FailureCode.NOTE_FAILED)
+            error = localized_message('note.failed', language)
+        if lease.remaining() <= 0:raise LostLease
+        lease.publishing = True
+        async with factory() as db:
+            lease.applied = await finish_job(db, job_id, generation, result, error)
     try:
         with using_language(language):
-            result = await generate_note(snapshot)
-    except GenerationError as exc:
-        error = str(exc)
+            await run_with_lease(generate_and_publish(),
+                lambda: renew_note_job(factory, job_id, generation), lease, NOTE_HEARTBEAT_SECONDS)
+    except LostLease:
+        return True
+    except asyncio.CancelledError:
+        # Explicit shutdown releases only this generation. It never requeues unknown work.
+        try:
+            async with asyncio.timeout(2):
+                async with factory() as db:
+                    await finish_job(db, job_id, generation, error=localized_message('note.interrupted', language))
+        except Exception:
+            record_failure(FailureCode.NOTE_FAILED)
+        raise
     except Exception:
-        log.exception("note generation failed, job=%s", job_id)
+        record_failure(FailureCode.NOTE_FAILED)
         error = localized_message("note.failed", language)
-    async with factory() as db:
-        await finish_job(db, job_id, generation, result, error)
+        async with factory() as db:
+            await finish_job(db, job_id, generation, error=error)
     return True
 
 
-async def generate_cards(body):
+async def generate_cards(body, *, billing_scope=None):
     prompt = (
         localized_message("note.cards") + "\n" + localized_message("language")
     )
     cfg = await get_llm_config()
     cfg = {**cfg, "output_limit": 4000}
-    result, _model = await read_json(prompt, body, CardBatch, config=cfg)
+    result, _model = await read_json(prompt, body, CardBatch, config=cfg, billing_scope=billing_scope)
     return result.cards
 
 

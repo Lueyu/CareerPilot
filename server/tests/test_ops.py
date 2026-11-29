@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from credential_fixtures import enroll_token
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import get_settings
@@ -17,6 +18,7 @@ async def _setup(db_session, monkeypatch):
     cfg = get_settings()
     monkeypatch.setattr(cfg, "workspace_token_hashes", {})
     monkeypatch.setattr(cfg, "api_token", "owner-" + uuid4().hex)
+    await enroll_token(db, cfg.api_token)
     factory = async_sessionmaker(db.bind, expire_on_commit=False, autoflush=False)
 
     async def request_db():
@@ -40,6 +42,23 @@ async def test_ops_summary_requires_owner(db_session, test_workspace, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_ops_alerts_owner_only_safe_unknown_and_no_file_input(db_session, test_workspace, monkeypatch):
+    _, cfg, _ = await _setup(db_session, monkeypatch)
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture/api/v1') as client:
+            assert (await client.get('/ops/alerts')).status_code == 401
+            response = await client.get('/ops/alerts?scope=unconfigured', headers={'X-Api-Token': cfg.api_token})
+            assert response.status_code == 200
+            data = response.json()
+            assert data['health'] == 'UNKNOWN' and data['notification_readiness'] == 'UNKNOWN'
+            assert len(data['monitors']) == 5 and all(item['observation'] == 'UNKNOWN' for item in data['monitors'])
+            invalid = await client.get('/ops/alerts?scope=../private/file', headers={'X-Api-Token': cfg.api_token})
+            assert invalid.status_code == 422
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
 async def test_ops_summary_aggregates_agent_metrics(db_session, test_workspace, monkeypatch):
     db, cfg, _ = await _setup(db_session, monkeypatch)
     try:
@@ -48,13 +67,13 @@ async def test_ops_summary_aggregates_agent_metrics(db_session, test_workspace, 
         db.add_all([
             AgentMetric(kind="llm", provider="gateway", model="deepseek-v4-pro", duration_ms=1200,
                         ttft_ms=300, prompt_tokens=100, completion_tokens=200, total_tokens=300,
-                        cost_cny=0.0006, ok=True, finish_reason="stop", stream=False),
+                        cost_basis="configured_price", cost_cny=0.0006, ok=True, finish_reason="stop", stream=False),
             AgentMetric(kind="llm", provider="gateway", model="deepseek-v4-flash", duration_ms=300,
                         ttft_ms=80, prompt_tokens=50, completion_tokens=60, total_tokens=110,
-                        cost_cny=0.00022, ok=False, error_kind="timeout", finish_reason=None, stream=True),
+                        cost_basis="configured_price", cost_cny=0.00022, ok=False, error_kind="timeout", finish_reason=None, stream=True),
             AgentMetric(kind="llm", provider="gateway", model="deepseek-v4-flash", duration_ms=450,
                         ttft_ms=90, prompt_tokens=40, completion_tokens=70, total_tokens=110,
-                        cost_cny=0.00022, ok=True, finish_reason="length", stream=True),
+                        cost_basis="configured_price", cost_cny=0.00022, ok=True, finish_reason="length", stream=True),
         ])
         await db.commit()
 
@@ -121,5 +140,74 @@ async def test_ops_summary_handles_empty_metrics(db_session, test_workspace, mon
             resp = await client.get("/ops/metrics/summary", headers={"X-Api-Token": cfg.api_token})
             assert resp.status_code == 200, resp.text
             assert resp.json()["agent"]["calls"] == 0
+    finally:
+        app.dependency_overrides.clear()
+
+@pytest.mark.asyncio
+async def test_ops_summary_excludes_controlled_fixture_calls(db_session, test_workspace, monkeypatch):
+    """Fixture adapters must not distort production success rate or the error list."""
+    db, cfg, _ = await _setup(db_session, monkeypatch)
+    try:
+        await db.execute(AgentMetric.__table__.delete())
+        await db.commit()
+        db.add_all([
+            AgentMetric(kind="llm", provider="gateway", model="deepseek-v4-pro",
+                        duration_ms=900, ok=True, total_tokens=10),
+            AgentMetric(kind="llm", provider="fixture", model="unchanged-model",
+                        duration_ms=2100, ok=False, error_kind="network", total_tokens=0),
+            AgentMetric(kind="llm", provider="fixture", model="unchanged-model",
+                        duration_ms=2200, ok=True, total_tokens=0),
+        ])
+        await db.commit()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture/api/v1") as client:
+            resp = await client.get("/ops/metrics/summary", headers={"X-Api-Token": cfg.api_token})
+            assert resp.status_code == 200, resp.text
+            agent = resp.json()["agent"]
+            assert agent["calls"] == 1
+            assert agent["ok_rate"] == 100.0
+            assert agent["errors"] == {}
+            assert "unchanged-model" not in {m["model"] for m in agent["by_model"]}
+            recent = await client.get("/ops/metrics/recent", headers={"X-Api-Token": cfg.api_token})
+            assert [i["model"] for i in recent.json()["items"]] == ["deepseek-v4-pro"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_ops_summary_honours_time_window(db_session, test_workspace, monkeypatch):
+    """Old rows must not leak into a 14-day success rate; days widens the window."""
+    from datetime import datetime, timedelta, timezone
+    db, cfg, _ = await _setup(db_session, monkeypatch)
+    try:
+        await db.execute(AgentMetric.__table__.delete())
+        await db.commit()
+        db.add_all([
+            AgentMetric(kind="llm", provider="gateway", model="deepseek-v4-pro",
+                        duration_ms=500, ok=True, total_tokens=10),
+            AgentMetric(kind="llm", provider="gateway", model="deepseek-v4-pro",
+                        duration_ms=999999, ok=False, error_kind="timeout", total_tokens=0,
+                        created_at=datetime.now(timezone.utc) - timedelta(days=40)),
+        ])
+        await db.commit()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture/api/v1") as client:
+            resp = await client.get("/ops/metrics/summary", headers={"X-Api-Token": cfg.api_token})
+            assert resp.status_code == 200, resp.text
+            data = resp.json()
+            assert data["window_days"] == 14
+            assert data["sample_count"] == 1
+            assert data["agent"]["calls"] == 1
+            assert data["agent"]["ok_rate"] == 100.0
+            assert data["agent_denominator"] == "每次模型调用"
+            assert data["quality_denominator"] == "每条助手回复"
+
+            wide = await client.get("/ops/metrics/summary?days=90", headers={"X-Api-Token": cfg.api_token})
+            assert wide.status_code == 200, wide.text
+            wide_data = wide.json()
+            assert wide_data["window_days"] == 90
+            assert wide_data["sample_count"] == 2
+            assert wide_data["agent"]["ok_rate"] == 50.0
+
+            bad = await client.get("/ops/metrics/summary?days=0", headers={"X-Api-Token": cfg.api_token})
+            assert bad.status_code == 422
     finally:
         app.dependency_overrides.clear()

@@ -22,10 +22,10 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
 from app.api.deps import get_workspace, require_auth, require_local_owner
 from app.config import get_settings
 from app.db import get_session
+from app.i18n import message as localized_message
 from app.models import (
     AppSetting,
     ContentPublication,
@@ -55,6 +55,10 @@ from app.models import (
 from app.services.github_publish import get_github_token, set_github_token_cache
 from app.services.llm import adapter, get_llm_config, set_llm_config_cache
 from app.services.llm_endpoint_config import endpoint, resolve_llm_config
+from app.services.local_credentials import AuthenticatedPrincipal, tenant_workspace_ids
+from app.services.model_outbound import validate_model_url
+from app.services.private_model_billing import BillingScope
+from app.services.secret_storage import open_setting, seal_setting
 from app.services.workspaces import ensure_personal_workspace
 
 router = APIRouter()
@@ -73,15 +77,15 @@ def _workspace_view(ws: Workspace) -> dict:
 
 
 @router.get("/settings/workspaces")
-async def list_workspaces(session: AsyncSession = Depends(get_session), scope: str | None = Depends(require_auth)):
+async def list_workspaces(session: AsyncSession = Depends(get_session), scope: AuthenticatedPrincipal = Depends(require_auth)):
     cfg = get_settings()
     statement = select(Workspace).order_by(Workspace.is_demo, Workspace.id)
-    if isinstance(scope, str):
-        statement = statement.where(Workspace.slug == scope)
-    elif cfg.workspace_token_hashes:
-        statement = statement.where(Workspace.slug.not_in(list(cfg.workspace_token_hashes)))
+    if not scope.is_owner:
+        statement = statement.where(Workspace.id == scope.workspace_id)
+    else:
+        statement = statement.where(Workspace.id.not_in(tenant_workspace_ids()))
     rows = (await session.scalars(statement)).all()
-    return {"workspaces": [_workspace_view(ws) for ws in rows], "default_slug": scope if isinstance(scope, str) else cfg.default_workspace_slug}
+    return {"workspaces": [_workspace_view(ws) for ws in rows], "default_slug": rows[0].slug if not scope.is_owner and rows else cfg.default_workspace_slug}
 
 
 @router.post("/settings/workspaces/personal", dependencies=[Depends(require_local_owner)])
@@ -119,18 +123,17 @@ async def _allocate_slug(session: AsyncSession, name: str) -> str:
     return f"ws-{uuid.uuid4().hex[:12]}"
 
 
-async def _manageable_workspace(session: AsyncSession, workspace_id: int, scope: str | None) -> Workspace:
-    """按 id 取工作空间, 并执行与 list 一致的可见性防护:
-    - scope 为 str 时只能操作该 slug 的空间;
-    - scope 为 None(本地 owner) 时不得操作 token_hashes 里的租户空间。
-    """
-    cfg = get_settings()
+async def _manageable_workspace(session: AsyncSession, workspace_id: int, scope: AuthenticatedPrincipal) -> Workspace:
+    """Use the same durable workspace boundary as selection and listing."""
+    statement = select(Workspace).where(Workspace.id == workspace_id)
+    if scope.is_owner:
+        statement = statement.where(Workspace.id.not_in(tenant_workspace_ids()))
+    else:
+        statement = statement.where(Workspace.id == scope.workspace_id)
     ws = (
-        await session.execute(select(Workspace).where(Workspace.id == workspace_id))
+        await session.execute(statement)
     ).scalar_one_or_none()
     if ws is None:
-        raise HTTPException(status_code=404, detail=localized_message("errors.this_workspace_does_not_exist"))
-    if (scope is not None and ws.slug != scope) or (scope is None and ws.slug in cfg.workspace_token_hashes):
         raise HTTPException(status_code=404, detail=localized_message("errors.this_workspace_does_not_exist"))
     return ws
 
@@ -145,7 +148,10 @@ async def create_workspace(
         raise HTTPException(status_code=422, detail=localized_message("errors.enter_a_workspace_name"))
     slug = await _allocate_slug(session, name)
     # 本地 owner 身份: 复用 personal 空间的 owner 用户
-    personal = await ensure_personal_workspace(session)
+    try:
+        personal = await ensure_personal_workspace(session)
+    except ValueError:
+        raise HTTPException(409, "personal workspace requires offline review") from None
     owner = await _owner_user(session, personal)
     ws = Workspace(
         slug=slug,
@@ -167,7 +173,7 @@ async def update_workspace_by_id(
     workspace_id: int,
     body: WorkspaceUpdate,
     session: AsyncSession = Depends(get_session),
-    scope: str | None = Depends(require_auth),
+    scope: AuthenticatedPrincipal = Depends(require_auth),
 ):
     ws = await _manageable_workspace(session, workspace_id, scope)
     data = body.model_dump(exclude_none=True)
@@ -184,7 +190,7 @@ async def delete_workspace_by_id(
     workspace_id: int,
     body: WorkspaceDelete,
     session: AsyncSession = Depends(get_session),
-    scope: str | None = Depends(require_auth),
+    scope: AuthenticatedPrincipal = Depends(require_auth),
 ):
     ws = await _manageable_workspace(session, workspace_id, scope)
     if body.confirm_slug != ws.slug:
@@ -556,7 +562,7 @@ async def update_llm(
         raise HTTPException(status_code=422, detail=localized_message("errors.there_are_no_fields_to_update"))
     statement = select(AppSetting).where(AppSetting.key == "llm").with_for_update()
     row = (await session.execute(statement)).scalar_one_or_none()
-    existing = row.value if row and isinstance(row.value, dict) else {}
+    existing = open_setting("llm", row.value) if row else {}
     env = get_settings()
     new_key = data.pop("api_key", "").strip()
     updated = {k: v for k, v in {**existing, **data}.items() if v}
@@ -566,10 +572,12 @@ async def update_llm(
         raise HTTPException(422, error)
     if new_key:
         updated.update(api_key=new_key, provider=proposed["provider"], base_url=proposed["base_url"])
+    if proposed["base_url"]:
+        await validate_model_url(proposed["base_url"])
     if row:
-        row.value = updated
+        row.value = seal_setting("llm", updated)
     else:
-        session.add(AppSetting(key="llm", value=updated))
+        session.add(AppSetting(key="llm", value=seal_setting("llm", updated)))
     await session.commit()
     set_llm_config_cache(None)  # 立即重新解析(下次 get_llm_config 查库)
     return await _llm_payload()
@@ -585,7 +593,7 @@ async def reset_llm(session: AsyncSession = Depends(get_session)):
 
 
 @router.post("/settings/llm/test", dependencies=[Depends(require_local_owner)])
-async def test_llm(body: LlmTest):
+async def test_llm(body: LlmTest, ws: Workspace = Depends(get_workspace)):
     """用「生效配置 + 请求覆盖」真实调用一次 chat, 验证连通性。"""
     current = await get_llm_config()
     data = {k: v for k, v in body.model_dump(exclude_none=True).items() if v.strip()}
@@ -598,7 +606,7 @@ async def test_llm(body: LlmTest):
     if error:
         return {"ok": False, "latency_ms": 0, "model": cfgv.get("model"), "error": error}
     t0 = time.monotonic()
-    result = await adapter.chat_with(cfgv, "你是连接测试助手。", "请只回复两个字符: OK", timeout=30.0)
+    result = await adapter.chat_with(cfgv, "你是连接测试助手。", "请只回复两个字符: OK", timeout=30.0, billing_scope=BillingScope(ws.id, "settings:llm_test"))
     latency_ms = int((time.monotonic() - t0) * 1000)
     if result is None:
         return {"ok": False, "latency_ms": latency_ms, "model": cfgv.get("model"), "error": "调用失败(网络/凭证/模型名), 未返回内容"}
@@ -645,12 +653,13 @@ async def update_github(body: GithubUpdate, session: AsyncSession = Depends(get_
         raise HTTPException(status_code=422, detail=localized_message("errors.enter_a_token"))
     row = (await session.execute(select(AppSetting).where(AppSetting.key == "github"))).scalar_one_or_none()
     if not row:
-        row = AppSetting(key="github", value={"token": token})
+        row = AppSetting(key="github", value=seal_setting("github", {"token": token}))
         session.add(row)
     else:
-        row.value = {"token": token}
+        open_setting("github", row.value)
+        row.value = seal_setting("github", {"token": token})
     await session.commit()
-    set_github_token_cache(token)
+    set_github_token_cache(None)
     return await _github_payload()
 
 
@@ -668,7 +677,8 @@ async def get_gitcode_read_settings(
     ws: Workspace = Depends(get_workspace), session: AsyncSession = Depends(get_session),
 ):
     row = await session.get(AppSetting, f"gitcode:{ws.id}")
-    return {"active": bool(row), "writes_enabled": False}
+    value = open_setting(f"gitcode:{ws.id}", row.value) if row else {}
+    return {"active": bool(value.get("token")), "writes_enabled": False}
 
 
 @router.put("/settings/gitcode")
@@ -681,9 +691,10 @@ async def update_gitcode_read_settings(
     key = f"gitcode:{ws.id}"
     row = await session.get(AppSetting, key)
     if row is None:
-        session.add(AppSetting(key=key, value={"token": token}))
+        session.add(AppSetting(key=key, value=seal_setting(key, {"token": token})))
     else:
-        row.value = {"token": token}
+        open_setting(key, row.value)
+        row.value = seal_setting(key, {"token": token})
     await session.commit()
     return {"active": True, "writes_enabled": False}
 

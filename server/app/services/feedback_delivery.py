@@ -16,6 +16,8 @@ from uuid import UUID
 
 import httpx
 
+from app.services.model_outbound import OutboundPolicyError, model_client
+
 
 class FeedbackRejected(Exception):
     """The message violates the feedback policy."""
@@ -66,6 +68,39 @@ class _Settings:
     recipient: str
 
 
+@dataclass(frozen=True, repr=False)
+class SMTPSettings:
+    smtp_host: str
+    smtp_port: int
+    smtp_tls: str
+    smtp_username: str
+    smtp_password: str
+    sender: str
+    recipient: str
+
+
+def smtp_settings(*, loopback_test: bool = False) -> SMTPSettings:
+    """SMTP-only operator configuration. Never loads model review credentials."""
+    try:
+        mode = os.environ.get('FEEDBACK_SMTP_TLS') or 'ssl'
+        host = _required('FEEDBACK_SMTP_HOST')
+        port = int(os.environ.get('FEEDBACK_SMTP_PORT') or {'ssl': '465', 'starttls': '587'}[mode])
+        if not 1 <= port <= 65535 or not _HOST.fullmatch(host):
+            raise ValueError
+        sender, recipient = _mailbox('FEEDBACK_SMTP_FROM'), _mailbox('FEEDBACK_TO')
+        if loopback_test:
+            if host != '127.0.0.1' or mode != 'loopback' or not recipient.endswith(('.invalid', '.test')):
+                raise ValueError
+            username = password = ''
+        else:
+            if mode not in ('ssl', 'starttls'):
+                raise ValueError
+            username, password = _required('FEEDBACK_SMTP_USERNAME'), _required('FEEDBACK_SMTP_PASSWORD')
+        return SMTPSettings(host, port, mode, username, password, sender, recipient)
+    except (ValueError, KeyError, MessageError):
+        raise FeedbackUnavailable from None
+
+
 def _required(name: str) -> str:
     value = os.environ.get(name, "")
     if not value.strip() or any(ord(char) < 32 or ord(char) == 127 for char in value):
@@ -97,23 +132,18 @@ def _settings() -> _Settings:
         base = httpx.URL(url)
         if base.scheme != "https" or not base.host or base.userinfo or base.query or base.fragment:
             raise ValueError
-        smtp_tls = os.environ.get("FEEDBACK_SMTP_TLS") or "ssl"
-        default_port = {"ssl": "465", "starttls": "587"}[smtp_tls]
-        port = int(os.environ.get("FEEDBACK_SMTP_PORT") or default_port)
-        host = _required("FEEDBACK_SMTP_HOST")
-        if not 1 <= port <= 65535 or not _HOST.fullmatch(host):
-            raise ValueError
+        smtp = smtp_settings()
         return _Settings(
             review_url=base.copy_with(path=base.path.rstrip("/") + "/chat/completions"),
             review_model=model,
             review_api_key=api_key,
-            smtp_host=host,
-            smtp_port=port,
-            smtp_tls=smtp_tls,
-            smtp_username=_required("FEEDBACK_SMTP_USERNAME"),
-            smtp_password=_required("FEEDBACK_SMTP_PASSWORD"),
-            sender=_mailbox("FEEDBACK_SMTP_FROM"),
-            recipient=_mailbox("FEEDBACK_TO"),
+            smtp_host=smtp.smtp_host,
+            smtp_port=smtp.smtp_port,
+            smtp_tls=smtp.smtp_tls,
+            smtp_username=smtp.smtp_username,
+            smtp_password=smtp.smtp_password,
+            sender=smtp.sender,
+            recipient=smtp.recipient,
         )
     except (ValueError, KeyError, MessageError, httpx.InvalidURL):
         raise FeedbackUnavailable from None
@@ -139,7 +169,7 @@ async def _review(settings: _Settings, message: str) -> None:
     }
     try:
         async with asyncio.timeout(_REVIEW_TIMEOUT):
-            async with httpx.AsyncClient(timeout=_REVIEW_TIMEOUT, trust_env=False, follow_redirects=False) as client:
+            async with model_client(str(settings.review_url), timeout=_REVIEW_TIMEOUT) as client:
                 async with client.stream(
                     "POST",
                     settings.review_url,
@@ -174,7 +204,7 @@ async def _review(settings: _Settings, message: str) -> None:
         result = json.loads(reply["content"], object_pairs_hook=_unique_keys)
         if not isinstance(result, dict) or result.keys() != {"verdict"} or result["verdict"] not in _VERDICTS:
             raise ValueError
-    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+    except (OutboundPolicyError, httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise FeedbackUnavailable from None
 
     if result["verdict"] == "reject":
@@ -183,11 +213,14 @@ async def _review(settings: _Settings, message: str) -> None:
         raise FeedbackUnavailable
 
 
-def _send(settings: _Settings, message: str) -> None:
+def _send(settings: _Settings | SMTPSettings, message: str, *,
+          subject: str = 'CareerPilot product feedback', message_id: str | None = None) -> None:
     email = EmailMessage(policy=policy.SMTP)
     email["From"] = settings.sender
     email["To"] = settings.recipient
-    email["Subject"] = "CareerPilot product feedback"
+    email["Subject"] = subject
+    if message_id:
+        email['Message-ID'] = message_id
     email.set_content(message, charset="utf-8", cte="quoted-printable")
     wire_body = re.sub(rb"(?m)^\.", b"..", email.as_bytes()) + b".\r\n"
 
@@ -205,7 +238,8 @@ def _send(settings: _Settings, message: str) -> None:
             smtp.starttls(context=context)
             if smtp.ehlo()[0] != 250:
                 raise FeedbackUnavailable
-        smtp.login(settings.smtp_username, settings.smtp_password)
+        if settings.smtp_tls != 'loopback':
+            smtp.login(settings.smtp_username, settings.smtp_password)
         if smtp.mail(settings.sender)[0] != 250 or smtp.rcpt(settings.recipient)[0] not in (250, 251):
             raise FeedbackUnavailable
         if smtp.docmd("DATA")[0] != 354:

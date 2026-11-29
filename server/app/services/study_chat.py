@@ -13,10 +13,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
 from app.db import SessionLocal
 from app.generation_i18n import generation_message, saved_language
-from app.i18n import Locale, message as localized_message, using_language
+from app.i18n import Locale, using_language
+from app.i18n import message as localized_message
 from app.models.jd import JdSource
 from app.models.study_chat import StudyMessage, StudySession
 from app.services.llm import AgentAdapter, get_llm_config
+from app.services.model_outbound import OutboundPolicyError
+from app.services.private_model_billing import BillingScope, BudgetPolicyError
+from app.services.study_chat_capacity import generation_event, interrupted_coach
 from app.services.study_routing import (
     POLICY_VERSION,
     STREAM_CAPABILITIES,
@@ -48,6 +52,15 @@ class _StreamChannel:
 
 
 _STREAMS: dict[int, _StreamChannel] = {}
+_EXECUTION_SLOTS: asyncio.Semaphore | None = None
+_WAITING_GENERATIONS = 0
+
+
+def execution_slots():
+    global _EXECUTION_SLOTS
+    if _EXECUTION_SLOTS is None:
+        _EXECUTION_SLOTS = asyncio.Semaphore(get_settings().study_generation_global_limit)
+    return _EXECUTION_SLOTS
 
 
 def _release_channel(message_id, channel):
@@ -93,13 +106,15 @@ def expired_reply_error():
                 else_=localized_message("study.error.expired", "zh-CN"))
 
 
-async def expire_generations(session, session_id=None):
+async def expire_generations(session, session_id=None, *, message_id=None):
     query = update(StudyMessage).where(
         StudyMessage.status == "generating", StudyMessage.expires_at <= func.now())
     if session_id is not None:
         query = query.where(StudyMessage.session_id == session_id)
+    if message_id is not None:
+        query = query.where(StudyMessage.id == message_id)
     return await session.execute(query.values(
-        status="interrupted", error=expired_reply_error(), expires_at=None))
+        status="interrupted", error=expired_reply_error(), expires_at=None, coach=interrupted_coach("expired")))
 
 
 async def recover_interrupted():
@@ -212,12 +227,16 @@ async def branch_history(session, reply):
 async def _load_turn(session, message_id, attempt, coach, trace):
     """Load the live reply and its conversation branch. None means no live turn."""
     reply = await session.scalar(select(StudyMessage).where(StudyMessage.id == message_id,
-        StudyMessage.status == "generating", StudyMessage.attempt == attempt))
+        StudyMessage.status == "generating", StudyMessage.attempt == attempt,
+        StudyMessage.expires_at > func.clock_timestamp()))
     if reply is None:
         return None
     coach.update(reply.coach or {})
     previous_trace = coach.get("trace") or {}
     trace["calls"] = previous_trace.get("calls", [])[-20:]
+    for key in ("admission", "lifecycle", "request_id", "workspace_id"):
+        if key in previous_trace:
+            trace[key] = previous_trace[key]
     if "library_retrieval" in previous_trace:
         trace["library_retrieval"] = previous_trace["library_retrieval"]
     coach["trace"] = trace
@@ -404,6 +423,19 @@ def _compose_request(turn, trace, language: Locale):
                 instruction=instruction, proactive_diagram=proactive_diagram)
 
 
+def attempt_deadline(remaining: float, max_calls: int, settings) -> float:
+    """Bound one attempt so a stalled first call cannot consume the retry budget.
+
+    With two chances, the first attempt is also capped at half of what is left,
+    leaving at least a minimal window for the alternate tier when the overall
+    deadline itself is short.
+    """
+    cap = float(settings.study_attempt_timeout_seconds)
+    if max_calls > 1:
+        cap = min(cap, max(5.0, remaining / 2))
+    return min(remaining, cap)
+
+
 async def _generate(turn, settings, deadline, trace, save, fail, language: Locale):
     """Run the selected profile and at most one pre-publication retry."""
     from app.services.study_blocks import TEXT_ONLY, extract_blocks, teaching_diagram_fallback
@@ -470,7 +502,8 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         }.get(skipped.get(preferred), "所选档位更符合本轮能力需求")
         trace["reason"] += localized_message("route.separator") + explanation
 
-    async def stream_attempt(adapter, cfg, model, instruction, request, allowance, call, remaining):
+    async def stream_attempt(adapter, cfg, model, instruction, request, allowance, call, remaining,
+                             first_content_timeout):
         fragments = []
         reasoning_parts = []
         started = time.monotonic()
@@ -520,7 +553,10 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         trace["latency"].setdefault("provider_start_ms", call["provider_start_ms"])
         operation = asyncio.create_task(adapter.chat_with({**cfg, "output_limit":allowance, "report_usage":True},
             instruction, request, stream=True, on_content=partial, on_reasoning=thinking,
-            timeout=remaining, total_timeout=remaining))
+            timeout=remaining, total_timeout=remaining,
+            first_content_timeout=first_content_timeout,
+            billing_scope=BillingScope(turn["row"].workspace_id, f"study_message:{message_id}:attempt:{attempt}")))
+        timed_out = False
         try:
             async with asyncio.timeout(remaining):
                 while not operation.done():
@@ -533,9 +569,15 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                         if not active:
                             raise InterruptedError
                 result = operation.result()
+        except BudgetPolicyError as exc:
+            call.update(error=exc.code, billing_phase=exc.phase,
+                        billing_call_id=exc.billing_call_id or adapter.last_response_meta.get("billing_call_id"),
+                        usage=adapter.last_usage, cost=None, cost_basis="unknown",
+                        outcome="denied" if exc.phase == "admission" else "unknown")
+            raise
         except TimeoutError:
-            adapter.last_error = {"kind": "timeout"}
             result = None
+            timed_out = True
         finally:
             ended = time.monotonic()
             call["elapsed_ms"] = int((ended - started) * 1000)
@@ -543,6 +585,9 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             if not operation.done():
                 operation.cancel()
                 await asyncio.gather(operation, return_exceptions=True)
+        if timed_out:
+            # Adapter cancellation cleanup records cancellation; the outer deadline owns the reason.
+            adapter.last_error = {"kind": "timeout"}
         return result, fragments
 
     max_calls = 2 if mode == "auto" and (alternate or artifact) else 1
@@ -570,13 +615,16 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             trace["reason"] += "；配置中缺少本轮偏好的专长，使用可用档位尝试"
         trace["calls"].append(call)
         await save("generating", model=model, content="")
-        remaining = deadline - time.monotonic()
+        remaining = attempt_deadline(deadline - time.monotonic(), max_calls, settings)
         if remaining <= 0:
             raise TimeoutError
+        first_content_timeout = min(float(settings.study_first_content_timeout_seconds), remaining)
         result, fragments = await stream_attempt(
             adapter, cfg, model, instruction, request, allowance, call, remaining,
+            first_content_timeout,
         )
-        call.update(usage=adapter.last_usage,
+        call.update(cost=adapter.last_response_meta.get("cost_cny"), cost_basis=adapter.last_response_meta.get("cost_basis", "unknown"),
+                    billing_call_id=adapter.last_response_meta.get("billing_call_id"), usage=adapter.last_usage,
                     reported_model=adapter.last_response_meta.get("reported_model"),
                     first_reasoning_ms=adapter.last_response_meta.get("first_reasoning_ms"),
                     first_token_ms=adapter.last_response_meta.get("first_content_ms"),
@@ -664,6 +712,44 @@ async def _keep_generation_lease(message_id: int, attempt: int, stop_at: float):
 
 
 async def generate_reply(message_id: int, attempt: int, *, submitted_at=None, accepted_at=None):
+    global _WAITING_GENERATIONS
+    async with SessionLocal() as session:
+        reply = await session.scalar(select(StudyMessage).where(
+            StudyMessage.id == message_id, StudyMessage.attempt == attempt,
+            StudyMessage.status == "generating", StudyMessage.expires_at > func.clock_timestamp(),
+        ))
+    if reply is None:
+        return
+    slots = execution_slots()
+    remaining = (reply.expires_at - datetime.now(timezone.utc)).total_seconds()
+    try:
+        settings = get_settings()
+        if _WAITING_GENERATIONS >= settings.study_generation_global_limit:
+            raise TimeoutError
+        _WAITING_GENERATIONS += 1
+        try:
+            await asyncio.wait_for(slots.acquire(), min(settings.study_generation_wait_seconds, max(0, remaining)))
+        finally:
+            _WAITING_GENERATIONS -= 1
+    except (TimeoutError, asyncio.CancelledError) as exc:
+        coach = {**reply.coach, "trace": dict((reply.coach or {}).get("trace") or {})}
+        cancelled = isinstance(exc, asyncio.CancelledError)
+        trace = coach["trace"]
+        trace.update(stage="interrupted" if cancelled else "failed", error_kind="cancelled" if cancelled else "capacity")
+        generation_event(trace, "cancelled" if cancelled else "failed", attempt)
+        await publish(message_id, attempt, coach=coach, status="interrupted" if cancelled else "failed",
+                      expires_at=None, error=localized_message("study.error.interrupted" if cancelled else "study.error.failed",
+                                                             coach.get("response_language", "zh-CN")))
+        if cancelled:
+            raise
+        return
+    try:
+        await _execute_reply(message_id, attempt, submitted_at=submitted_at, accepted_at=accepted_at)
+    finally:
+        slots.release()
+
+
+async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, accepted_at=None):
     worker_started_at = time.monotonic()
     submitted_at = worker_started_at if submitted_at is None else submitted_at
 
@@ -684,6 +770,7 @@ async def generate_reply(message_id: int, attempt: int, *, submitted_at=None, ac
     async def save(stage, **values):
         trace["stage"] = stage
         if values.get("status") in {"completed", "failed", "interrupted"}:
+            generation_event(trace, "cancelled" if values["status"] == "interrupted" else values["status"], attempt)
             timing["finalizing_ms"] = since_submit(time.monotonic())
             if (values.get("content") or "").strip() and "first_visible_body_ms" not in timing:
                 timing["first_visible_body_ms"] = timing["finalizing_ms"]
@@ -701,6 +788,8 @@ async def generate_reply(message_id: int, attempt: int, *, submitted_at=None, ac
             turn = await _load_turn(session, message_id, attempt, coach, trace)
             if turn is None:
                 return
+            generation_event(trace, "running", attempt)
+            await save("starting")
             channel = _STREAMS.setdefault(message_id, _StreamChannel())
             if channel.worker_attempt is None or attempt >= channel.worker_attempt:
                 channel.worker_attempt = attempt
@@ -723,6 +812,16 @@ async def generate_reply(message_id: int, attempt: int, *, submitted_at=None, ac
         except InterruptedError:
             pass
         raise
+    except OutboundPolicyError as exc:
+        trace.update(error_kind="outbound_policy", policy_code=exc.code)
+        if trace["calls"]:
+            trace["calls"][-1].update(outcome="denied", error=exc.code)
+        await fail("outbound_policy", str(exc))
+    except BudgetPolicyError as exc:
+        trace.update(error_kind="budget_policy", policy_code=exc.code, policy_phase=exc.phase, retry_after=exc.retry_after)
+        if trace["calls"]:
+            trace["calls"][-1].update(outcome="denied" if exc.phase == "admission" else "unknown", error=exc.code)
+        await fail("budget_policy", str(exc))
     except Exception as exc:
         logging.getLogger(__name__).warning("study generation %s failed during %s (%s)", message_id, trace["stage"], type(exc).__name__)
         trace["error_kind"] = "timeout" if isinstance(exc, TimeoutError) else "tool" if trace["stage"] == "retrieving" else "generation"
@@ -765,10 +864,7 @@ def notify_stream(row):
 async def expire_message_if_stale(message_id):
     """Mirror expire_generations for a single message; returns True when it flipped."""
     async with SessionLocal() as session:
-        result = await session.execute(update(StudyMessage).where(
-            StudyMessage.id == message_id, StudyMessage.status == "generating",
-            StudyMessage.expires_at <= func.now(),
-        ).values(status="interrupted", error=expired_reply_error(), expires_at=None))
+        result = await expire_generations(session, message_id=message_id)
         await session.commit()
         return bool(result.rowcount)
 

@@ -14,10 +14,10 @@ from sqlalchemy import case, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
-from app.i18n import message as localized_message
 from app.api.deps import get_workspace
 from app.db import SessionLocal, get_session
 from app.generation_i18n import generation_message, generation_skill_name, saved_language
+from app.i18n import message as localized_message
 from app.i18n import request_language
 from app.models import (
     ImportItem,
@@ -32,8 +32,10 @@ from app.models import (
 )
 from app.services import question_generation as protocol
 from app.services.bank_review_memory import load_review_feedback
+from app.services.private_model_billing import BillingScope, BudgetPolicyError
 from app.services.project_context import build_project_context
 from app.services.project_memory import issue_targets
+from app.services.untrusted_source import source_review
 
 router = APIRouter(prefix="/question-generation", tags=["question-generation"])
 _running: set[asyncio.Task] = set()
@@ -202,6 +204,7 @@ async def create_task(req: GenerationIn, ws: Workspace = Depends(get_workspace),
     snapshot.update(source_analysis_id=req.source_analysis_id, source_issue_ids=req.source_issue_ids,
                     project_issue_targets=targets, generation_language=request_language())
     snapshot["bank_review_feedback"] = await load_review_feedback(session, ws.id, keys)
+    snapshot["source_review"] = source_review([("source_text", source_text)])
     task = QuestionGeneration(workspace_id=ws.id, kind=req.kind, mode=req.mode, request_key=request_key, request_json=req.model_dump(exclude={"request_key"}), input_snapshot=snapshot, prompt_text="")
     session.add(task)
     await session.flush()
@@ -216,6 +219,8 @@ async def get_task(task_id: int, ws: Workspace = Depends(get_workspace), session
 
 
 async def store_response(session, task, raw, result_meta=None):
+    source_text = task.input_snapshot.get("source_text") or ""
+    review = source_review([("source_text", source_text)])
     task.raw_response = raw
     task.result_meta = result_meta or {"source": task.mode}
     try:
@@ -225,7 +230,12 @@ async def store_response(session, task, raw, result_meta=None):
         task.status, task.error = "FAILED", str(exc)
         await session.commit()
         return
-    imp = ImportSession(short_code=f"IM-G{task.id}", workspace_id=task.workspace_id, paste_text=task.input_snapshot.get("source_text"), status="REVIEW", meta={"generation_task_id": task.id, "source": "question_generation", "mode": task.mode, "purpose": task.input_snapshot.get("purpose")})
+    imp = ImportSession(
+        short_code=f"IM-G{task.id}", workspace_id=task.workspace_id, paste_text=source_text, status="REVIEW",
+        meta={"generation_task_id": task.id, "source": "question_generation", "mode": task.mode,
+              "purpose": task.input_snapshot.get("purpose"), "extracted_source_text": source_text,
+              "source_review": review},
+    )
     session.add(imp)
     await session.flush()
     existing = (await session.scalars(select(Question).options(lazyload("*")).where((Question.workspace_id.is_(None)) | (Question.workspace_id == task.workspace_id), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')))).all()
@@ -259,18 +269,18 @@ async def _run(task_id: int, workspace_id: int):
         async with SessionLocal() as session:
             task = await owned_task(session, workspace_id, task_id)
             prompt = task.prompt_text
-        result = await protocol.generate_response(prompt)
+        result = await protocol.generate_response(prompt, billing_scope=BillingScope(workspace_id, f"generation:{task_id}"))
         async with SessionLocal() as session:
             task = await owned_task(session, workspace_id, task_id, lock=True)
             if task.status == "RUNNING" and not task.import_session_id:
                 await store_response(session, task, result["text"], {key: value for key, value in result.items() if key != "text"})
-    except Exception:
+    except Exception as exc:
         # Provider exceptions may contain credentials or headers: retain safe actionable text only.
         async with SessionLocal() as session:
             task = await owned_task(session, workspace_id, task_id, lock=True)
             if task.status == "RUNNING":
                 task.status = "FAILED"
-                task.error = generation_message("draft.generation_failed", saved_language(task.input_snapshot.get("generation_language")))
+                task.error = str(exc) if isinstance(exc, BudgetPolicyError) else generation_message("draft.generation_failed", saved_language(task.input_snapshot.get("generation_language")))
                 await session.commit()
 
 

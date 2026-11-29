@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 import time
 from typing import Annotated
@@ -17,6 +18,7 @@ from app.api.deps import get_workspace
 from app.db import SessionLocal, get_session
 from app.generation_i18n import with_output_language
 from app.i18n import message as localized_message
+from app.input_contracts import DraftEdit, InputModel, ItemKey, PositiveId
 from app.models import (
     Exam,
     ImportItem,
@@ -43,9 +45,12 @@ from app.services.interview_import_text import extract_structured_questions as _
 from app.services.interview_import_text import read_json
 from app.services.interview_rewrite import rewrite_interview_questions
 from app.services.llm import AgentAdapter
+from app.services.model_outbound import OutboundPolicyError
+from app.services.private_model_billing import BillingScope, BudgetPolicyError
 from app.services.project_context import PROFILE_LABELS, project_profile
-from app.services.text_extract import MAX_FILE_BYTES, MAX_TEXT_CHARS, extract_many
+from app.services.text_extract import MAX_FILE_BYTES, MAX_TEXT_CHARS, extract_many_async
 from app.services.tracing import add_span, emit_event, finish_trace, start_trace
+from app.services.untrusted_source import SOURCE_AUTHORITY_CONTRACT, source_json, source_review
 
 router = APIRouter()
 
@@ -105,7 +110,7 @@ async def list_bank(
     companies: Annotated[list[str] | None, Query()] = None,
     topics: Annotated[list[str] | None, Query()] = None,
     sources: Annotated[list[str] | None, Query()] = None,
-    limit: Annotated[int, Query(ge=1, le=5000)] = 60,
+    limit: Annotated[int, Query(ge=1, le=200)] = 60,
     offset: Annotated[int, Query(ge=0)] = 0,
     scope: str | None = None,
     ws: Workspace = Depends(get_workspace),
@@ -257,14 +262,14 @@ async def bank_detail(
 
 # ---------------- 导入流水线 ----------------
 
-class StartImportReq(BaseModel):
-    pasted_text: str | None = None
-    file_names: list[str] | None = None
+class StartImportReq(InputModel):
+    pasted_text: str | None = Field(default=None, max_length=MAX_TEXT_CHARS)
+    file_names: list[Annotated[str, Field(min_length=1, max_length=255)]] | None = Field(default=None, max_length=12)
 
 
-class ApproveItemReq(BaseModel):
-    item_ids: list[int] | None = None  # None=全部通过
-    edits: dict[int, dict] | None = None  # item_id → {title, skill_key, draft_rubric...}
+class ApproveItemReq(InputModel):
+    item_ids: list[PositiveId] | None = Field(default=None, max_length=200)  # None=全部通过
+    edits: dict[ItemKey, DraftEdit] | None = Field(default=None, max_length=200)
 
 
 @router.post("/bank/imports")
@@ -402,7 +407,7 @@ async def _process_import(
         ).scalar_one()
         trace = await start_trace(
             session, workspace_id, "bank_import", "导入面经: 上传与解析",
-            short_code=await _unique_trace_code(session, f"TR-I{int(t0)}"),
+            short_code=await _unique_trace_code(session, f"TR-IMPORT-{import_id}"),
         )
 
         async def advance(step: int, note: str) -> None:
@@ -416,7 +421,7 @@ async def _process_import(
         text_parts = [("粘贴文本", paste_text)] if paste_text else []
         if raw_items:
             t_stage = time.perf_counter()
-            extracted = await asyncio.to_thread(extract_many, raw_items)
+            extracted = await extract_many_async(raw_items)
             parse_ms = int((time.perf_counter() - t_stage) * 1000)
             file_meta = [x.as_meta() for x in extracted.files]
             ok_names = [f.name for f in extracted.ok_files]
@@ -424,11 +429,20 @@ async def _process_import(
         else:
             file_meta, ok_names = [], []
         source_separator = "\n\n"
-        source_text = source_separator.join(text for _, text in text_parts)[:MAX_TEXT_CHARS].strip()
+        retained_parts = []
+        remaining_chars = MAX_TEXT_CHARS
+        for name, text in text_parts:
+            if remaining_chars <= 0:
+                break
+            retained_parts.append((name, text[:remaining_chars]))
+            remaining_chars -= len(text[:remaining_chars]) + len(source_separator)
+        text_parts = retained_parts
+        source_text = source_separator.join(text for _, text in text_parts)
         imported = await session.get(ImportSession, import_id)
-        imported.meta = {**(imported.meta or {}), "files": file_meta, "extracted_source_text": source_text}
+        imported.meta = {**(imported.meta or {}), "files": file_meta, "extracted_source_text": source_text,
+                         "source_review": source_review(text_parts)}
         await advance(1, f"已解析 {len(file_meta) or '文本'} · {len(source_text)} 字符")
-        if not source_text:
+        if not source_text.strip():
             detail = "没有可解析的内容"
             if file_meta:
                 detail = "; ".join(f"{m['name']}: {m['error']}" for m in file_meta if m["error"]) or detail
@@ -447,7 +461,7 @@ async def _process_import(
             remaining_chars -= len(text) + len(source_separator)
             if not text.strip():
                 continue
-            for candidate in await _extract_questions(text):
+            for candidate in await _extract_questions(text, billing_scope=BillingScope(workspace_id, f"import:{import_id}")):
                 key = re.sub(r"\W+", "", candidate["title"]).casefold()
                 if key in by_title:
                     names = by_title[key]["source_files"]
@@ -601,7 +615,7 @@ async def _fill_answers(session: AsyncSession, candidates: list[dict], sm: dict[
         hints = hints_by_skill.get(skill_key)
         options = {"review_feedback": hints} if hints else {}
         async with sem:
-            html, rubric, source = await generate_answer(c["title"], skill_key, skill_name, "open", **options)
+            html, rubric, source = await generate_answer(c["title"], skill_key, skill_name, "open", billing_scope=BillingScope(workspace_id, "import:answer"), **options)
         c["draft_answer"] = html
         c["rubric"] = {**rubric, "source": source}
         c["answer_source"] = source
@@ -616,30 +630,41 @@ SKILL_KEYS = ("agent", "tools", "memory", "rag", "eval", "backend", "reliability
 def _parse_llm_questions(content: str) -> list[dict]:
     """把 LLM 返回的 JSON 文本(可能带 ``` 围栏 / 包在对象里)解析成题目列表。"""
     data = read_json(content)
+    if isinstance(data, dict) and set(data) != {"questions"}:
+        return []
     items = data.get("questions") if isinstance(data, dict) else data
     if not isinstance(items, list):
         return []
     out = []
-    for x in items:
-        if not isinstance(x, dict) or not str(x.get("title") or "").strip():
-            continue
-        skill = str(x.get("skill_key") or "").strip().lower()
-        title = str(x["title"]).strip()[:200]
+    fields = {"title", "skill_key", "confidence", "draft_answer", "company", "level", "occurred_on"}
+    for x in items[:20]:
+        if not isinstance(x, dict) or set(x) - fields:
+            return []
+        if not isinstance(x.get("title"), str) or not x["title"].strip():
+            return []
+        if any(key in x and x[key] is not None and not isinstance(x[key], str)
+               for key in fields - {"title", "confidence"}):
+            return []
+        confidence = x.get("confidence", 0.8)
+        if type(confidence) not in (int, float) or not 0 <= confidence <= 1 or not math.isfinite(confidence):
+            return []
+        skill = (x.get("skill_key") or "").strip().lower()
+        title = x["title"].strip()[:200]
         out.append(
             {
                 "title": title,
                 "skill_key": skill if skill in SKILL_KEYS else _guess_skill(title),
-                "confidence": float(x.get("confidence") or 0.8),
-                "draft_answer": str(x.get("draft_answer") or "").strip(),
-                "company": str(x.get("company") or "").strip() or None,
-                "level": str(x.get("level") or "").strip() or None,
-                "occurred_on": str(x.get("occurred_on") or "").strip() or None,
+                "confidence": float(confidence),
+                "draft_answer": (x.get("draft_answer") or "").strip(),
+                "company": (x.get("company") or "").strip() or None,
+                "level": (x.get("level") or "").strip() or None,
+                "occurred_on": (x.get("occurred_on") or "").strip() or None,
             }
         )
     return out[:20]
 
 
-async def _extract_questions(text: str) -> list[dict]:
+async def _extract_questions(text: str, *, billing_scope=None) -> list[dict]:
     """LLM 优先。长文本或 LLM 无结果时，用规则扫描全文。"""
     prompt_limit = 8000
     model_candidates = []
@@ -653,14 +678,17 @@ async def _extract_questions(text: str) -> list[dict]:
             '"company": str, "level": str}]}。不要解释。'
             'title、draft_answer、company 和 level 是原文资料，保留原文措辞和语言，不翻译。'
         )
+        sys_prompt += "\n" + SOURCE_AUTHORITY_CONTRACT
         try:
-            out = await adapter.chat(with_output_language(sys_prompt), text[:prompt_limit], json_mode=True)
+            out = await adapter.chat(with_output_language(sys_prompt), source_json({"document": text[:prompt_limit]}), json_mode=True, billing_scope=billing_scope)
             if out and out.get("content"):
                 parsed = _parse_llm_questions(out["content"])
                 if parsed:
                     model_candidates = [{**item, "extraction_method": "model"} for item in parsed]
                     if len(text) <= prompt_limit:
                         return model_candidates
+        except (BudgetPolicyError, OutboundPolicyError):
+            raise
         except Exception:
             pass
 
@@ -845,7 +873,7 @@ async def create_interview_set(
             refs.append(ref)
         model_items.append({'item_id': item.id, 'original_question': original_title[:500], 'allowed_fact_refs': refs})
         prepared.append((item, skill, evidence, original_title))
-    rewrites, fallback_reason = await rewrite_interview_questions(project.name, model_items, facts)
+    rewrites, fallback_reason = await rewrite_interview_questions(project.name, model_items, facts, billing_scope=BillingScope(ws.id, f"project:{project.id}:interview_rewrite"))
     imported = await _owned_import(session, ws, import_id, lock=True)
     entries = (imported.meta or {}).get('interview_sets', [])
     prior = next((entry for entry in entries if entry['request_id'] == req.request_id), None)
@@ -947,7 +975,7 @@ async def regenerate_item_answer(
     title, skill_name = item.title, skill.name if skill else skill_key
     revision = review_actions.review_view(item)["review_revision"]
     await session.commit()
-    answer_html, rubric, source = await generate_answer(title, skill_key, skill_name)
+    answer_html, rubric, source = await generate_answer(title, skill_key, skill_name, billing_scope=BillingScope(ws.id, "bank:answer"))
     _, item = await review_actions.lock_review_item(session, ws, import_id, item_id)
     if item.status != ImportItem.STATUS_DRAFT or review_actions.review_view(item)["review_revision"] != revision:
         raise HTTPException(409, localized_message("errors.the_draft_has_changed_reopen_it_before_editing"))
@@ -1000,7 +1028,7 @@ async def generate_question_answer(
 
     skill_key = question.skill.key if question.skill else _guess_skill(question.title)
     skill_name = question.skill.name if question.skill else skill_key
-    answer_html, rubric, source = await generate_answer(question.title, skill_key, skill_name, question.qtype)
+    answer_html, rubric, source = await generate_answer(question.title, skill_key, skill_name, question.qtype, billing_scope=BillingScope(ws.id, f"question:{question.id}:answer"))
     question.answer_html = answer_html
     if not question.rubric or force:
         question.rubric = {**rubric, "source": source}
@@ -1078,7 +1106,8 @@ async def _approve_locked_import(session, ws, imp, req, *, commit=True, require_
     created = []
     for it in items:
         review_actions.ensure_not_revising(it)
-        edits = (req.edits or {}).get(it.id, {})
+        edit = (req.edits or {}).get(it.id)
+        edits = edit.model_dump(exclude_unset=True) if edit is not None else {}
         title = edits.get("title", it.title)
         skill_key = edits.get("skill_key", it.suggested_skill_key)
         skill = sm.get(skill_key or "") or sm.get("agent")
@@ -1100,6 +1129,7 @@ async def _approve_locked_import(session, ws, imp, req, *, commit=True, require_
         if not require_review_content and (replace_draft or not str(answer_html or "").strip()):
             answer_html, auto_rubric, source = await generate_answer(
                 title, skill.key if skill else "agent", skill.name if skill else "agent", edits.get("qtype", "open"),
+                billing_scope=BillingScope(ws.id, f"import:{imp.id}:merge"),
             )
             rubric = {**auto_rubric, "source": source} if replace_draft or not rubric else rubric
         question = Question(

@@ -92,6 +92,9 @@ async def test_manual_resume_starts_new_finite_window_without_erasing_attempts(d
 @pytest.mark.asyncio
 async def test_expired_worker_consumes_total_window_without_preventing_first_repair(db_session, test_workspace):
     run, step, at = await model_step(db_session, test_workspace)
+    # This scenario tests bounded deterministic recovery; paid work is separate below.
+    step.uses_model = False
+    await db_session.commit()
     abandoned = await jobs.claim_step(db_session, 'lost', now=at, lease_seconds=5)
     assert abandoned and abandoned.step_id == step.id
     takeover = await jobs.claim_step(db_session, 'takeover', now=at + timedelta(seconds=6), lease_seconds=5)
@@ -107,8 +110,35 @@ async def test_expired_worker_consumes_total_window_without_preventing_first_rep
     await db_session.refresh(step)
     await db_session.refresh(run)
     assert step.status == run.status == 'BLOCKED' and step.retry_count == 3
-    assert step.error_category == 'WORKER_LOST' and run.usage['model_calls'] == 3
+    assert step.error_category == 'WORKER_LOST' and run.usage.get('model_calls', 0) == 0
     assert [a['outcome'] for a in step.attempts] == ['OUTCOME_UNKNOWN', 'OUTPUT_TRUNCATED', 'OUTCOME_UNKNOWN']
+
+
+@pytest.mark.asyncio
+async def test_expired_paid_step_blocks_until_explicit_resume_and_keeps_spend(db_session, test_workspace):
+    run, step, at = await model_step(db_session, test_workspace)
+    abandoned = await jobs.claim_step(db_session, 'lost-paid', now=at, lease_seconds=5)
+    assert abandoned and abandoned.step_id == step.id
+    assert await jobs.claim_step(db_session, 'no-paid-replay', now=at + timedelta(seconds=6)) is None
+    await db_session.refresh(step)
+    await db_session.refresh(run)
+    assert run.status == step.status == 'BLOCKED'
+    assert step.error_category == 'OUTCOME_UNKNOWN'
+    assert step.retry_count == step.attempt_count == run.usage['model_calls'] == 1
+    history = deepcopy(step.attempts)
+    assert [record['outcome'] for record in history] == ['OUTCOME_UNKNOWN']
+    assert not await jobs.complete_step(db_session, abandoned, {'stale': True}, now=at + timedelta(seconds=7))
+    assert await jobs.claim_step(db_session, 'still-no-replay', now=at + timedelta(hours=1)) is None
+    await jobs.control_run(db_session, run.id, test_workspace.id, 'resume')
+    await db_session.refresh(step)
+    assert step.attempts == history and step.retry_count == 0
+    resumed = await jobs.claim_step(db_session, 'acknowledged', now=at + timedelta(hours=1))
+    assert resumed.step_id == step.id and resumed.fencing_token > abandoned.fencing_token
+    await db_session.refresh(run)
+    assert run.usage['model_calls'] == 2
+    assert await jobs.complete_step(db_session, resumed, {'acknowledged': True}, now=at + timedelta(hours=1, seconds=1))
+    await db_session.refresh(step)
+    assert step.attempts[:-1] == history and step.attempt_count == 2
 
 
 @pytest.mark.parametrize('action', ['pause', 'resume', 'cancel'])

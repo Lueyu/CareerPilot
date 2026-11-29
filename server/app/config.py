@@ -2,16 +2,34 @@
 
 所有配置来自环境变量或 .env 文件; 生产环境绝不使用默认密码。
 """
+import os
 import re
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 # 单轮学习聊天的硬上限(秒)。配置项、租约和 LLM 适配层的超时守卫共用同一上限,
 # 避免三处各自钳位导致语义漂移。放宽到 30 分钟, 让长文/图解/多轮追问能自然完成。
 MAX_STUDY_TIMEOUT_SECONDS = 1800
+
+
+class ApiCategoryQuota(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    burst: int = Field(strict=True, ge=1, le=100000)
+    per_minute: int = Field(strict=True, ge=1, le=100000)
+    daily: int = Field(strict=True, ge=1, le=10000000)
+
+
+class ApiRatePolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    read: ApiCategoryQuota = ApiCategoryQuota(burst=120, per_minute=600, daily=20000)
+    write: ApiCategoryQuota = ApiCategoryQuota(burst=30, per_minute=120, daily=3000)
+    llm: ApiCategoryQuota = ApiCategoryQuota(burst=5, per_minute=10, daily=300)
 
 
 class Settings(BaseSettings):
@@ -20,26 +38,37 @@ class Settings(BaseSettings):
     # 应用
     app_name: str = "CareerPilot API"
     api_v1_prefix: str = "/api/v1"
-    debug: bool = True
+    debug: bool = False
 
-    # 数据库(本地开发默认值; 生产通过 .env / 环境变量覆盖)
-    database_url: str = "postgresql+asyncpg://careerpilot:careerpilot_dev@localhost:5432/careerpilot"
+    # Deployment credentials have no shared fallback.
+    database_url: str = ""
     db_echo: bool = False
 
-    # 认证(MVP: API token 简单校验; 生产换 JWT/OAuth)
-    api_token: str = "cp-dev-token"
+    # Offline enrollment source only. Runtime authentication never trusts this value.
+    api_token: str = ""
 
     # 可选静态托管: 指向前端构建产物目录(如 web/dist), 非空时 app 挂载 /assets 与 SPA 回退。
     static_dir: str = ""
-    workspace_token_hashes: dict[str, str] = {}
+    workspace_token_hashes: dict[str, str] = {}  # legacy migration reference only, never runtime authority
     # 正式个人空间; Demo 仅由显式 X-Workspace: demo 访问。
     default_workspace_slug: str = "personal"
+    # Deployment-only JSON settings. Daily is a strict UTC+8 calendar-day request cap.
+    api_rate_limits: ApiRatePolicy = ApiRatePolicy()
 
     # LLM 适配(空 = 规则引擎降级模式, 不依赖外部 LLM)
     llm_provider: str = ""          # deepseek | glm | ""(rule)
     llm_api_key: str = ""
     llm_base_url: str = ""
     llm_model: str = ""
+    # Deployment-only exact scheme/host/port origins for private or HTTP models.
+    # Settings API input cannot widen this policy. Empty means public HTTPS only.
+    model_local_origins: list[str] = []
+
+    # Operator-declared private billing. Empty prices fail closed, including connection tests.
+    private_llm_prices: list[dict] = []
+    # Deployment-wide UTC+8 daily cap shared by every private workspace.
+    private_llm_daily_budget_cny: str = "10"
+    private_llm_max_output_tokens: int = Field(default=4096, ge=1, le=32000)
 
     # Flash inherits the active connection and model unless explicitly overridden.
     # An empty strong model disables that seat.
@@ -57,6 +86,9 @@ class Settings(BaseSettings):
     study_strong_output_tokens: int = 12000
     # 用户可调; 默认给足 30 分钟(上限 MAX_STUDY_TIMEOUT_SECONDS)。
     study_timeout_seconds: int = Field(default=MAX_STUDY_TIMEOUT_SECONDS, ge=1, le=MAX_STUDY_TIMEOUT_SECONDS)
+    study_generation_workspace_limit: int = Field(default=2, ge=1, le=100)
+    study_generation_global_limit: int = Field(default=4, ge=1, le=100)
+    study_generation_wait_seconds: float = Field(default=5, gt=0, le=30)
     study_flash_context: int = 24000
     study_strong_context: int = 48000
     # Deployment-declared capabilities. Text and stream are required for chat.
@@ -67,6 +99,15 @@ class Settings(BaseSettings):
     # Frozen onto each new AI scan. Streaming may keep working while the model
     # reasons, with a bounded wall-clock deadline independent of scan budgets.
     project_scan_stage_timeout_seconds: int = Field(default=600, ge=180, le=600)
+    # Podcast script generation: wall-clock cutoff and a guard that aborts a
+    # stream which never emits a first visible token. Both are user-tunable.
+    podcast_script_timeout_seconds: int = Field(default=150, ge=30, le=600)
+    podcast_first_content_timeout_seconds: int = Field(default=90, ge=5, le=300)
+    # Study chat: cap one attempt so Auto keeps a real second chance, and cut
+    # a provider that never emits visible body text. The overall turn deadline
+    # (study_timeout_seconds) stays the outer bound.
+    study_attempt_timeout_seconds: int = Field(default=150, ge=10, le=MAX_STUDY_TIMEOUT_SECONDS)
+    study_first_content_timeout_seconds: int = Field(default=60, ge=5, le=600)
 
     # 评分引擎
     scorer_model_version: str = "rule-v1"
@@ -104,7 +145,36 @@ class Settings(BaseSettings):
         """Alembic / 同步工具用的 psycopg 风格 URL。"""
         return self.database_url.replace("+asyncpg", "")
 
+    def require_secure_personal_startup(self) -> None:
+        """Pure preflight: no database, filesystem or network side effects."""
+        require_secret(self.api_token, "API_TOKEN", minimum=32)
+        try:
+            url = make_url(self.database_url)
+            valid = url.drivername == "postgresql+asyncpg" and url.username and url.host and url.database
+            password = url.password or ""
+        except Exception:
+            raise RuntimeError("DATABASE_URL must be an explicit PostgreSQL asyncpg URL") from None
+        if not valid:
+            raise RuntimeError("DATABASE_URL must be an explicit PostgreSQL asyncpg URL")
+        require_secret(password, "DATABASE_URL credential", minimum=24)
+
+
+def require_secret(value: str, field: str, *, minimum: int) -> None:
+    # This catches known defaults and placeholders, not a claim to measure entropy.
+    placeholders = ("cp-dev-token", "careerpilot_dev", "postgres", "password", "changeme",
+                    "change-me", "replace", "example", "your-", "your_", "test-token")
+    periodic = any(value == (value[:size] * ((len(value) + size - 1) // size))[:len(value)]
+                   for size in range(1, min(17, len(value) // 2 + 1)))
+    sequences = ("0123456789", "1234567890", "abcdefghijklmnopqrstuvwxyz",
+                 "abcdefghijklmnopqrstuvwxyz0123456789", "qwertyuiopasdfghjklzxcvbnm")
+    sequential = any(value.lower() in repeated for sequence in sequences
+                     for repeated in (sequence * 8, sequence[::-1] * 8))
+    if (len(value) < minimum or not value.isascii() or any(char.isspace() for char in value)
+            or periodic or sequential
+            or len(set(value)) < 8 or any(word in value.lower() for word in placeholders)):
+        raise RuntimeError(f"{field} requires a unique random secret of at least {minimum} characters; run personal_credentials.py init or configure existing credentials")
+
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return Settings(_env_file=os.environ.get("CAREERPILOT_ENV_FILE", ".env"))

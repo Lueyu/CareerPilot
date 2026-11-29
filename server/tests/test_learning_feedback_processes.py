@@ -2,11 +2,11 @@
 
 These are not real-user learning or live-model acceptance results.
 """
-import hashlib
+import asyncio
 import json
-import shutil
 import socket
 from copy import deepcopy
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -24,6 +24,9 @@ from sqlalchemy.pool import NullPool
 from test_learning_feedback import task_with_valid_origin
 
 from app.models import AppSetting, CompetencySnapshot, Evidence, ScoringRun, ScoringStep, SkillState, Workspace
+from app.services.secret_storage import seal_setting
+
+pytestmark = pytest.mark.usefixtures("secrets_key")
 
 
 def seed_factory(monkeypatch, *, second_queued=True):
@@ -34,7 +37,8 @@ def seed_factory(monkeypatch, *, second_queued=True):
         session.add(workspace);await session.flush()
         # Real API submission resolves its configuration from this DB, unlike
         # the parent's explicitly patched fixture preparation function.
-        session.add(AppSetting(key=f'llm:{workspace.id}',value=deepcopy(CONFIG)))
+        key = f'llm:{workspace.id}'
+        session.add(AppSetting(key=key, value=seal_setting(key, deepcopy(CONFIG))))
         await session.flush()
         task=await task_with_valid_origin(session,workspace,monkeypatch)
         # The seed helper stubs the origin exam. Queue practice submissions with
@@ -110,6 +114,7 @@ async def durable_feedback(fixture,submission_id):
         step=await session.scalar(select(ScoringStep).where(ScoringStep.run_id==run.id))
         return {'submission_status':submission.status,'run_status':run.status,'mode':run.mode,
             'result':deepcopy(step.result_json),'attempt_count':step.attempt_count,
+            'attempts':deepcopy(step.attempts),
             'input_hash':step.input_hash,'submission_input_hash':submission.input_hash,
             'assistance':deepcopy(submission.assistance),'activity_version':submission.activity_version}
 
@@ -122,6 +127,24 @@ async def competence_snapshot(fixture):
         return {**counts,'skill_states':[{col.name:getattr(row,col.name) for col in SkillState.__table__.columns} for row in states]}
 
 
+async def authorize_retry(fixture):
+    """Use the real HTTP rescore boundary with a persisted synthetic OWNER."""
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+    api=fixture.start('api',port)
+    try:
+        await ready(api,port)
+        endpoint=f'http://127.0.0.1:{port}/api/v1/exams/{fixture.exam_id}/rescore'
+        async with httpx.AsyncClient(trust_env=False) as client:
+            denied=await client.post(endpoint,headers={'X-Workspace':'learning-process-fixture'})
+            assert denied.status_code==401,denied.text
+            response=await client.post(endpoint,headers={
+                'X-API-Token':fixture.env['API_TOKEN'],'X-Workspace':'learning-process-fixture'})
+            assert response.status_code==202,response.text
+            assert response.json()['task_id']==fixture.run_id
+    finally:fixture.stop(api)
+
+
 @pytest.mark.asyncio
 async def test_real_practice_worker_kill_keeps_prior_feedback_and_does_not_add_mastery(tmp_path,monkeypatch):
     async with isolated_learning_processes(tmp_path,seed_factory(monkeypatch)) as (fixture,ids):
@@ -129,14 +152,26 @@ async def test_real_practice_worker_kill_keeps_prior_feedback_and_does_not_add_m
         (tmp_path/'slow-step-id.txt').write_text(str(ids['slow_step_id']),encoding='ascii')
         first_worker=fixture.start('worker')
         await fixture.until(lambda state:state['steps'][1]['status']=='RUNNING')
+        calls=await fixture.until_model_call(ids['slow_step_id'])
+        assert len(calls)==2
         saved=await durable_feedback(fixture,ids['first_submission_id'])
         assert saved['run_status']==saved['submission_status']=='COMPLETED' and saved['mode']=='PRACTICE'
         fixture.stop(first_worker)
         (tmp_path/'release-slow').touch()
         replacement=fixture.start('worker')
+        unknown=await fixture.until(lambda state:state['run_status']=='FAILED')
+        assert unknown['steps'][1]['status']=='FAILED'
+        assert any(row['outcome']=='OUTCOME_UNKNOWN' for row in unknown['steps'][1]['history'])
+        await asyncio.sleep(.4)  # Several live polling cycles must not redispatch UNKNOWN.
+        assert fixture.model_calls()==calls
+        assert await durable_feedback(fixture,ids['first_submission_id'])==saved
+        await authorize_retry(fixture)
         final=await fixture.until(lambda state:state['run_status']=='COMPLETED')
         assert replacement.poll() is None
-        assert final['steps'][1]['attempts']==2
+        assert final['steps'][1]['attempts']==3
+        assert any(row['outcome']=='RETRY_AUTHORIZED' for row in final['steps'][1]['history'])
+        assert len(fixture.model_calls())==3
+        assert fixture.model_calls()[-1]['step_id']==ids['slow_step_id']
         assert any(row['outcome']=='OUTCOME_UNKNOWN' for row in final['steps'][1]['history'])
         assert await durable_feedback(fixture,ids['first_submission_id'])==saved
         assert (await durable_feedback(fixture,ids['submission_id']))['submission_status']=='COMPLETED'
@@ -150,7 +185,7 @@ async def test_real_http_practice_submit_disconnect_and_api_restart_preserve_one
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
         api=fixture.start('api',port);await ready(api,port)
-        headers={'X-API-Token':'learning-process-fixture','X-Workspace':ids['workspace_slug']}
+        headers={'X-API-Token':fixture.env['API_TOKEN'],'X-Workspace':ids['workspace_slug']}
         body={'payload':{'text_answer':'Explicit HTTP fixture answer explains the boundary.','ai_declared':False},
             'request_key':'http-practice-attempt','expected_activity_revision':ids['activity_version']}
         endpoint=f'http://127.0.0.1:{port}/api/v1/learning/activities/{ids["activity_id"]}/submissions'
@@ -224,20 +259,28 @@ async def learning_relations(factory):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('with_project',[False,True],ids=['concept','project-snapshot'])
 async def test_practice_chain_dump_restore_and_real_worker_resume(tmp_path,monkeypatch,with_project):
-    from app.services.assessment_jobs import Claim
-    from app.services.assessment_versions import digest
-    from app.services.assessment_worker import cached_result
+    from credential_fixtures import enroll_token
+
+    from app.services.recovery_control import RecoveryBlocked, require_normal
     seed=project_seed_factory(monkeypatch) if with_project else seed_factory(monkeypatch)
     async with isolated_learning_processes(tmp_path,seed) as (fixture,ids):
         baseline=await competence_snapshot(fixture)
         (tmp_path/'slow-step-id.txt').write_text(str(ids['slow_step_id']),encoding='ascii')
         worker=fixture.start('worker')
         await fixture.until(lambda state:state['steps'][1]['status']=='RUNNING')
+        source_calls=await fixture.until_model_call(ids['slow_step_id'])
+        assert len(source_calls)==2
         fixture.stop(worker)
         source_relations=await learning_relations(fixture.factory)
         assert source_relations=={'linked_goal_activity_submission_revision_scoring_and_source_evidence':2,
             'completed_submissions':1,'running_practice_steps':1,'linked_pending_memory_candidates':1}
         saved_feedback=await durable_feedback(fixture,ids['first_submission_id'])
+        assert saved_feedback['run_status']==saved_feedback['submission_status']=='COMPLETED'
+        assert saved_feedback['mode']=='PRACTICE' and saved_feedback['result']
+        assert any(row['outcome']=='SUCCEEDED' and row.get('outbox_identity')
+            for row in saved_feedback['attempts'])
+        assert not list((tmp_path/'private-outbox').glob('*/*.json')), 'ACKed files must be removed'
+        source_snapshot=await fixture.read_only_snapshot()
         source_url=make_url(fixture.env['DATABASE_URL'])
         restored_url,report=await transactional_dump_restore(source_url,tmp_path/'dump-restore')
         engine=create_async_engine(restored_url,poolclass=NullPool)
@@ -249,6 +292,20 @@ async def test_practice_chain_dump_restore_and_real_worker_resume(tmp_path,monke
         try:
             assert await learning_relations(factory)==source_relations
             assert await durable_feedback(restored,ids['first_submission_id'])==saved_feedback
+            assert await restored.read_only_snapshot()==source_snapshot
+            async with factory() as session:
+                with pytest.raises(RecoveryBlocked) as blocked:
+                    await require_normal(session)
+                assert blocked.value.detail['code']=='RECOVERY_QUARANTINED'
+                old_generation=await session.scalar(text('SELECT restore_id FROM recovery_control'))
+                # TEST ONLY: this byte-verified synthetic clone needs a new local
+                # installation identity to exercise workers. This is not the F6
+                # production restore/release procedure. No outbox is copied or rebound.
+                await session.execute(text('UPDATE recovery_control SET target_database=current_database(), '
+                    'restore_id=:generation'),{'generation':uuid4().hex})
+                assert await require_normal(session)!=old_generation
+                restored.env['API_TOKEN']='learning-restored-fixture-'+uuid4().hex
+                await enroll_token(session,restored.env['API_TOKEN'])
             if with_project:
                 from app.models.learning_project import LearningProjectSnapshot
                 async with factory() as session:
@@ -259,35 +316,35 @@ async def test_practice_chain_dump_restore_and_real_worker_resume(tmp_path,monke
                     assert practice_step.input_json['learning_activity_kind']=='PROJECT'
                     assert practice_step.input_json['submitted_answer']['text_answer']==snapshot.snapshot['answer_text']
                     assert snapshot.content_hash==snapshot.snapshot['content_hash']
-            source_files=list((tmp_path/'private-outbox').glob('*/*.json'))
-            assert source_files,'A successful feedback result must have an outbox artifact'
-            target_outbox=restored_folder/'private-outbox'/digest(str(restored_url))[:24]
-            target_outbox.mkdir(parents=True)
-            attachments=[]
-            async with factory() as session:
-                for source in source_files:
-                    payload=json.loads(source.read_text('utf-8'))
-                    step=await session.get(ScoringStep,payload['step_id'])
-                    run=await session.get(ScoringRun,payload['run_id'])
-                    claim=Claim(step.id,run.id,run.exam_id,run.workspace_id,run.generation,
-                        'read-only-restore-check',step.fencing_token,step.input_hash,step.input_json)
-                    target=target_outbox/source.name
-                    shutil.copyfile(source,target)
-                    assert target.read_bytes()==source.read_bytes()
-                    assert cached_result(target,claim)['points']==step.result_json['points']
-                    attachments.append({'name':source.name,'sha256':hashlib.sha256(source.read_bytes()).hexdigest(),
-                        'revalidated_against_restored_input':True})
             recovered_worker=restored.start('worker')
+            unknown=await restored.until(lambda state:state['run_status']=='FAILED')
+            assert unknown['steps'][1]['status']=='FAILED'
+            assert any(item['outcome']=='OUTCOME_UNKNOWN' for item in unknown['steps'][1]['history'])
+            await asyncio.sleep(.4)
+            assert restored.model_calls()==[], 'UNKNOWN must not invoke the provider automatically'
+            assert await durable_feedback(restored,ids['first_submission_id'])==saved_feedback
+            assert await competence_snapshot(restored)==baseline
+            (restored_folder/'release-slow').touch()
+            await authorize_retry(restored)
             final=await restored.until(lambda state:state['run_status']=='COMPLETED')
             restored.stop(recovered_worker)
-            assert final['steps'][1]['attempts']==2
+            assert final['steps'][1]['attempts']==3
             assert any(item['outcome']=='OUTCOME_UNKNOWN' for item in final['steps'][1]['history'])
+            assert any(item['outcome']=='RETRY_AUTHORIZED' for item in final['steps'][1]['history'])
+            restored_calls=restored.model_calls()
+            assert len(restored_calls)==1 and restored_calls[0]['step_id']==ids['slow_step_id']
+            assert not list((restored_folder/'private-outbox').glob('*/*.json'))
             assert await durable_feedback(restored,ids['first_submission_id'])==saved_feedback
             assert await competence_snapshot(restored)==baseline
             after=await learning_relations(factory)
             assert after=={'linked_goal_activity_submission_revision_scoring_and_source_evidence':2,
                 'completed_submissions':2,'running_practice_steps':0,'linked_pending_memory_candidates':2}
             assert await learning_relations(fixture.factory)==source_relations
+            assert await fixture.read_only_snapshot()==source_snapshot
+            assert fixture.model_calls()==source_calls
+            restored_snapshot=await restored.read_only_snapshot()
+            for table in ('projects','project_analyses','learning_project_snapshots'):
+                assert restored_snapshot['tables'][table]==source_snapshot['tables'][table]
             project_feedback=None
             if with_project:
                 feedback=await durable_feedback(restored,ids['submission_id'])
@@ -298,7 +355,11 @@ async def test_practice_chain_dump_restore_and_real_worker_resume(tmp_path,monke
                     if row['criterion_id'] in ('project_requirements','project_verification'):
                         assert any(quote.startswith('[') and ':L' in quote for quote in row['answer_quotes'])
             report.update(application_recovery_not_yet_checked=False,outbox_attachments_not_yet_checked=False,
-                restored_outbox_attachments=attachments,relations_before_restore=source_relations,
+                restored_outbox_attachments=[],outbox_semantics='ACKed results retained in DB; files removed; no foreign outbox copied',
+                synthetic_restore_rebind='TEST ONLY after exact dump comparison and quarantine denial; target DB and generation rebound, fresh OWNER enrolled; not production F6 release',
+                restored_provider_calls_before_authorized_retry=0,
+                restored_provider_calls_after_authorized_retry=len(restored_calls),
+                relations_before_restore=source_relations,
                 relations_after_resumption=after,prior_feedback_unchanged=True,
                 competency_evidence_and_state_unchanged=True,original_source_unchanged_after_restored_worker=True,
                 restored_real_worker_pid=recovered_worker.pid,

@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -8,9 +8,11 @@ from app.services import assessment_jobs, assessment_worker, project_scheduler, 
 
 
 @pytest.mark.asyncio
-async def test_continuous_grading_and_notes_leave_a_turn_for_project_work(monkeypatch):
+async def test_continuous_grading_and_notes_leave_a_turn_for_project_work(monkeypatch, db_session):
     session = AsyncMock()
     session.get.return_value = None
+    session.execute.side_effect = db_session.execute
+    session.get_bind = Mock(return_value=db_session.get_bind())
 
     @asynccontextmanager
     async def sessions():
@@ -38,6 +40,7 @@ async def test_continuous_grading_and_notes_leave_a_turn_for_project_work(monkey
     monkeypatch.setattr(project_scheduler, "tick", AsyncMock())
     monkeypatch.setattr(worker, "reconcile", AsyncMock())
     monkeypatch.setattr(assessment_worker, "reconcile", AsyncMock())
+    monkeypatch.setattr(assessment_worker, "sweep_outbox", AsyncMock())
     monkeypatch.setattr(assessment_jobs, "claim_step", AsyncMock(return_value=object()))
     monkeypatch.setattr(worker.jobs, "claim_step", AsyncMock(return_value=object()))
     monkeypatch.setattr(assessment_worker, "execute_claim", grade)
