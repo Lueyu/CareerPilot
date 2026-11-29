@@ -6,16 +6,20 @@ from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from threading import Lock
-from uuid import uuid4
 
 from fastapi.exceptions import RequestValidationError
 from fastapi.utils import is_body_allowed_for_status_code
-from starlette.datastructures import Headers, MutableHeaders
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 
 from app.i18n import negotiated_language
+from app.observability import (
+    RequestContextMiddleware,
+    current_correlation_id,
+    new_correlation_id,
+)
 
 logger = logging.getLogger(__name__)
 _CODES = {400: "BAD_REQUEST", 401: "UNAUTHORIZED", 403: "FORBIDDEN", 404: "NOT_FOUND",
@@ -27,7 +31,7 @@ _CODES = {400: "BAD_REQUEST", 401: "UNAUTHORIZED", 403: "FORBIDDEN", 404: "NOT_F
 def request_id(scope) -> str:
     state = scope.setdefault("state", {})
     if "request_id" not in state:
-        state["request_id"] = uuid4().hex
+        state["request_id"] = current_correlation_id() or new_correlation_id()
     return state["request_id"]
 
 
@@ -180,25 +184,16 @@ class ErrorBoundary:
             raise StreamAborted("HTTP stream aborted; request_id=" + request_id(scope))
 
 
-class RequestCorrelation:
-    def __init__(self, app, *, counts):
-        self.app = app
-        self.counts = counts
+class RequestCorrelation(RequestContextMiddleware):
+    """Unified correlation middleware delegating to observability.RequestContextMiddleware."""
 
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            return await self.app(scope, receive, send)
-        scope.setdefault("state", {})["request_id"] = uuid4().hex
-
-        async def identified_send(message):
-            if message["type"] == "http.response.start":
-                MutableHeaders(scope=message)["X-Request-ID"] = request_id(scope)
-                status = message["status"]
-                if 400 <= status <= 599:
-                    self.counts.add("http_" + str(status))
-            await send(message)
-
-        await self.app(scope, receive, identified_send)
+    def __init__(self, app, *, counts=None, log_requests: bool = True, trust_request_id_header: bool | None = None):
+        super().__init__(
+            app,
+            counts=counts,
+            log_requests=log_requests,
+            trust_request_id_header=trust_request_id_header,
+        )
 
 
 def install_error_handlers(app):

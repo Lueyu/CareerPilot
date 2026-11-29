@@ -15,6 +15,12 @@ from sqlalchemy import select
 from app.generation_i18n import generation_message, saved_language
 from app.i18n import message as localized_message
 from app.models import CompetencySnapshot, ScoringRun, ScoringStep, SkillState, Trace, Workspace
+from app.observability import (
+    bind_correlation_context,
+    current_correlation_id,
+    current_trace_id,
+    get_logger,
+)
 from app.services import assessment_jobs as jobs
 from app.services.assessment_rubric import JUDGE_VERSION, AssessmentJudgeError, Judgement, validate_judgement
 from app.services.assessment_versions import digest
@@ -250,32 +256,36 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
         await require_normal(session)
         if not await jobs.heartbeat(session,claim,lease_seconds):return
         run=await session.get(ScoringRun,claim.run_id)
-        cfg,_,_=await runtime_config(session,claim.workspace_id,require_consent=False)
-        cfg = jobs.scoring_config(cfg, (run.meta or {}).get('scoring_route', 'default'))
-        if run.model_fingerprint!=model_fingerprint(cfg) or run.judge_version!=JUDGE_VERSION:
-            await jobs.fail_step(session,claim,AssessmentJudgeError('CONFIG_CHANGED','模型或评分器版本已改变，不能混合旧评分；请创建影子复核'))
-            return
-        if run.mode == 'PRACTICE' and not is_bank_practice_snapshot(claim.payload):
-            from fastapi import HTTPException
-
-            from app.models.learning_feedback import LearningGoal, LearningSubmission
-            from app.services.learning_feedback import assert_goal_sources
-            submission = await session.scalar(select(LearningSubmission).where(
-                LearningSubmission.scoring_run_id == run.id, LearningSubmission.workspace_id == run.workspace_id))
-            goal = await session.get(LearningGoal, submission.goal_id) if submission else None
-            try:
-                if goal is None:
-                    raise HTTPException(409, localized_message("errors.the_practice_source_link_is_missing_and_needs_review"))
-                await assert_goal_sources(session, await session.get(Workspace, run.workspace_id), goal)
-            except HTTPException as error:
-                await jobs.fail_step(session, claim, AssessmentJudgeError('SOURCE_CHANGED', str(error.detail)))
+        run_meta = run.meta or {}
+        corr_id = getattr(claim, 'correlation_id', '') or run_meta.get('correlation_id') or current_correlation_id()
+        trace_hdr = getattr(claim, 'trace_id', '') or run_meta.get('trace_id') or current_trace_id()
+        with bind_correlation_context(corr_id, trace_hdr):
+            cfg,_,_=await runtime_config(session,claim.workspace_id,require_consent=False)
+            cfg = jobs.scoring_config(cfg, run_meta.get('scoring_route', 'default'))
+            if run.model_fingerprint!=model_fingerprint(cfg) or run.judge_version!=JUDGE_VERSION:
+                await jobs.fail_step(session,claim,AssessmentJudgeError('CONFIG_CHANGED','模型或评分器版本已改变，不能混合旧评分；请创建影子复核'))
                 return
-        step=await session.get(ScoringStep,claim.step_id)
-        repair=step.error if step.repair_count else None
-        unknown=bool(step.attempts and step.attempts[-1].get('outcome')=='OUTCOME_UNKNOWN')
-        path=outbox_path(str(session.get_bind().url),claim)
-        lease=ConfirmedLease.before_rpc(lease_seconds)
-        if not await jobs.heartbeat(session,claim,lease_seconds):return
+            if run.mode == 'PRACTICE' and not is_bank_practice_snapshot(claim.payload):
+                from fastapi import HTTPException
+
+                from app.models.learning_feedback import LearningGoal, LearningSubmission
+                from app.services.learning_feedback import assert_goal_sources
+                submission = await session.scalar(select(LearningSubmission).where(
+                    LearningSubmission.scoring_run_id == run.id, LearningSubmission.workspace_id == run.workspace_id))
+                goal = await session.get(LearningGoal, submission.goal_id) if submission else None
+                try:
+                    if goal is None:
+                        raise HTTPException(409, localized_message("errors.the_practice_source_link_is_missing_and_needs_review"))
+                    await assert_goal_sources(session, await session.get(Workspace, run.workspace_id), goal)
+                except HTTPException as error:
+                    await jobs.fail_step(session, claim, AssessmentJudgeError('SOURCE_CHANGED', str(error.detail)))
+                    return
+            step=await session.get(ScoringStep,claim.step_id)
+            repair=step.error if step.repair_count else None
+            unknown=bool(step.attempts and step.attempts[-1].get('outcome')=='OUTCOME_UNKNOWN')
+            path=outbox_path(str(session.get_bind().url),claim)
+            lease=ConfirmedLease.before_rpc(lease_seconds)
+            if not await jobs.heartbeat(session,claim,lease_seconds):return
     record_path=None
     identity=None
     async def evaluate_and_publish():
@@ -297,24 +307,32 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
         return applied
     async def renew():
         async with factory() as session:return await jobs.heartbeat(session,claim,lease_seconds)
-    try:
-        applied=await run_with_lease(evaluate_and_publish(),renew,lease,heartbeat_seconds)
-        if applied:await remove_acknowledged_outbox(factory,record_path,identity)
-    except LostLease:
-        pass
-    except asyncio.CancelledError:
+    with bind_correlation_context(corr_id, trace_hdr):
         try:
-            async with asyncio.timeout(2):
-                async with factory() as session:
-                    await jobs.fail_step(session,claim,AssessmentJudgeError('OUTCOME_UNKNOWN',
-                        '后台任务已中断，调用结果与费用未知；请检查后显式重试'))
-        except Exception:
-            record_failure(FailureCode.OUTBOX_RETAINED)
-    except Exception as exc:
-        if (record_path is not None or path.exists()) and not isinstance(exc,AssessmentJudgeError):
-            record_failure(FailureCode.OUTBOX_RETAINED)
-        else:
-            async with factory() as session:await jobs.fail_step(session,claim,exc)
+            applied=await run_with_lease(evaluate_and_publish(),renew,lease,heartbeat_seconds)
+            if applied:
+                await remove_acknowledged_outbox(factory,record_path,identity)
+                get_logger('careerpilot.assessment_worker').info(
+                    'assessment.step.completed',
+                    run_id=claim.run_id,
+                    step_id=claim.step_id,
+                    exam_id=claim.exam_id,
+                )
+        except LostLease:
+            pass
+        except asyncio.CancelledError:
+            try:
+                async with asyncio.timeout(2):
+                    async with factory() as session:
+                        await jobs.fail_step(session,claim,AssessmentJudgeError('OUTCOME_UNKNOWN',
+                            '后台任务已中断，调用结果与费用未知；请检查后显式重试'))
+            except Exception:
+                record_failure(FailureCode.OUTBOX_RETAINED)
+        except Exception as exc:
+            if (record_path is not None or path.exists()) and not isinstance(exc,AssessmentJudgeError):
+                record_failure(FailureCode.OUTBOX_RETAINED)
+            else:
+                async with factory() as session:await jobs.fail_step(session,claim,exc)
 
 
 PUBLICATION_MAX_ATTEMPTS=3

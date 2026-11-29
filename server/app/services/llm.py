@@ -392,6 +392,7 @@ class AgentAdapter:
                              cost_basis: str, billing_call_id: str, workspace_id: int | None) -> None:
         """写入 agent_metrics 一行。优先复用调用方会话; 否则开独立会话提交。"""
         from app.models.metric import AgentMetric
+        from app.observability import current_correlation_id, current_trace_id
 
         metric = AgentMetric(
             kind=(kind or "llm")[:48],
@@ -407,6 +408,8 @@ class AgentAdapter:
             error_kind=(error_kind or "")[:48] or None,
             finish_reason=(finish_reason or "")[:32] or None,
             stream=bool(stream),
+            correlation_id=(current_correlation_id() or "")[:128] or None,
+            trace_id=(current_trace_id() or "")[:128] or None,
         )
         if session is not None:
             session.add(metric)

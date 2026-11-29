@@ -31,6 +31,7 @@ for key in tuple(os.environ):
         os.environ[key] = ""
 os.environ["GITHUB_TOKEN"] = ""
 os.environ["PORTAL_AUTO_MERGE"] = "false"
+os.environ.setdefault("LOG_FILE", "")
 
 from app.models import Base, Exam, ImportSession, Question, Workspace  # noqa: E402
 

@@ -3,6 +3,7 @@
 !app/__init__.py
 !app/config.py
 !app/db.py
+!app/observability.py
 !app/readiness.py
 !app/public_main.py
 !app/personal_startup.py

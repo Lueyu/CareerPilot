@@ -17,6 +17,12 @@ from app.i18n import Locale, using_language
 from app.i18n import message as localized_message
 from app.models.jd import JdSource
 from app.models.study_chat import StudyMessage, StudySession
+from app.observability import (
+    bind_correlation_context,
+    current_correlation_id,
+    current_trace_id,
+    get_logger,
+)
 from app.services.llm import AgentAdapter, get_llm_config
 from app.services.model_outbound import OutboundPolicyError
 from app.services.private_model_billing import BillingScope, BudgetPolicyError
@@ -234,7 +240,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     coach.update(reply.coach or {})
     previous_trace = coach.get("trace") or {}
     trace["calls"] = previous_trace.get("calls", [])[-20:]
-    for key in ("admission", "lifecycle", "request_id", "workspace_id"):
+    for key in ("admission", "lifecycle", "request_id", "workspace_id", "correlation_id", "trace_id"):
         if key in previous_trace:
             trace[key] = previous_trace[key]
     if "library_retrieval" in previous_trace:
@@ -711,7 +717,15 @@ async def _keep_generation_lease(message_id: int, attempt: int, stop_at: float):
         await asyncio.sleep(max(0, started + GENERATION_HEARTBEAT_SECONDS - time.monotonic()))
 
 
-async def generate_reply(message_id: int, attempt: int, *, submitted_at=None, accepted_at=None):
+async def generate_reply(
+    message_id: int,
+    attempt: int,
+    *,
+    submitted_at=None,
+    accepted_at=None,
+    correlation_id: str | None = None,
+    trace_id: str | None = None,
+):
     global _WAITING_GENERATIONS
     async with SessionLocal() as session:
         reply = await session.scalar(select(StudyMessage).where(
@@ -720,33 +734,37 @@ async def generate_reply(message_id: int, attempt: int, *, submitted_at=None, ac
         ))
     if reply is None:
         return
-    slots = execution_slots()
-    remaining = (reply.expires_at - datetime.now(timezone.utc)).total_seconds()
-    try:
-        settings = get_settings()
-        if _WAITING_GENERATIONS >= settings.study_generation_global_limit:
-            raise TimeoutError
-        _WAITING_GENERATIONS += 1
+    saved_trace = (reply.coach or {}).get("trace") or {}
+    resolved_corr = correlation_id or saved_trace.get("correlation_id") or current_correlation_id()
+    resolved_trace = trace_id if trace_id is not None else (saved_trace.get("trace_id") or current_trace_id())
+    with bind_correlation_context(resolved_corr, resolved_trace):
+        slots = execution_slots()
+        remaining = (reply.expires_at - datetime.now(timezone.utc)).total_seconds()
         try:
-            await asyncio.wait_for(slots.acquire(), min(settings.study_generation_wait_seconds, max(0, remaining)))
+            settings = get_settings()
+            if _WAITING_GENERATIONS >= settings.study_generation_global_limit:
+                raise TimeoutError
+            _WAITING_GENERATIONS += 1
+            try:
+                await asyncio.wait_for(slots.acquire(), min(settings.study_generation_wait_seconds, max(0, remaining)))
+            finally:
+                _WAITING_GENERATIONS -= 1
+        except (TimeoutError, asyncio.CancelledError) as exc:
+            coach = {**reply.coach, "trace": dict((reply.coach or {}).get("trace") or {})}
+            cancelled = isinstance(exc, asyncio.CancelledError)
+            trace = coach["trace"]
+            trace.update(stage="interrupted" if cancelled else "failed", error_kind="cancelled" if cancelled else "capacity")
+            generation_event(trace, "cancelled" if cancelled else "failed", attempt)
+            await publish(message_id, attempt, coach=coach, status="interrupted" if cancelled else "failed",
+                          expires_at=None, error=localized_message("study.error.interrupted" if cancelled else "study.error.failed",
+                                                                 coach.get("response_language", "zh-CN")))
+            if cancelled:
+                raise
+            return
+        try:
+            await _execute_reply(message_id, attempt, submitted_at=submitted_at, accepted_at=accepted_at)
         finally:
-            _WAITING_GENERATIONS -= 1
-    except (TimeoutError, asyncio.CancelledError) as exc:
-        coach = {**reply.coach, "trace": dict((reply.coach or {}).get("trace") or {})}
-        cancelled = isinstance(exc, asyncio.CancelledError)
-        trace = coach["trace"]
-        trace.update(stage="interrupted" if cancelled else "failed", error_kind="cancelled" if cancelled else "capacity")
-        generation_event(trace, "cancelled" if cancelled else "failed", attempt)
-        await publish(message_id, attempt, coach=coach, status="interrupted" if cancelled else "failed",
-                      expires_at=None, error=localized_message("study.error.interrupted" if cancelled else "study.error.failed",
-                                                             coach.get("response_language", "zh-CN")))
-        if cancelled:
-            raise
-        return
-    try:
-        await _execute_reply(message_id, attempt, submitted_at=submitted_at, accepted_at=accepted_at)
-    finally:
-        slots.release()
+            slots.release()
 
 
 async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, accepted_at=None):
@@ -841,6 +859,12 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                     listener.set()
             _release_channel(message_id, channel)
         await asyncio.gather(heartbeat, return_exceptions=True)
+        get_logger("careerpilot.study_chat").info(
+            "study.reply.finished",
+            message_id=message_id,
+            attempt=attempt,
+            stage=trace.get("stage"),
+        )
 
 
 def stream_snapshot(row):
