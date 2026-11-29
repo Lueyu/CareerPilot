@@ -5,7 +5,7 @@ import pytest
 
 from app.config import get_settings
 from app.services import model_outbound
-from app.services.llm import AgentAdapter
+from app.services.llm import AgentAdapter, prompt_messages
 
 
 @pytest.mark.asyncio
@@ -45,21 +45,26 @@ async def test_real_loopback_stream_terminal_phase_distinguishes_cleanup_from_fa
     monkeypatch.setattr('app.services.llm.model_client',lambda value, **kw: client(**kw))
     try:
         adapter=AgentAdapter()
-        result=await adapter.chat_with({'provider':'fixture','model':'fixture','base_url':f'http://127.0.0.1:{port}/v1',
-                                       'api_key':'local-fixture'},'fixture','fixture',timeout=2,stream=True)
+        result=await adapter.complete(
+            prompt_messages('fixture','fixture'),
+            cfg={'provider':'fixture','model':'fixture','base_url':f'http://127.0.0.1:{port}/v1',
+                 'api_key':'local-fixture'},
+            timeout=2,
+            stream=True,
+        )
         await asyncio.wait_for(finished.wait(),1)
         # HTTPcore may finish generator cleanup after client.stream.__aexit__.
         await asyncio.sleep(.02)
-        meta=adapter.last_response_meta
+        meta=result.meta
         assert requests==[b'POST']
         if outcome=='complete':
-            assert result=={'content':'{"ok":true}'} and adapter.last_error is None
+            assert result.ok and result.content=='{"ok":true}' and result.error is None
             assert meta['finish_reason']=='stop' and meta['stream_done'] and meta['response_body_complete']
             # Preserve original diagnostics even when generator closure is marked failed.
             assert any(row['event']=='http11.receive_response_body.failed' for row in meta['transport_events'])
             assert meta['transport_phase']=='stream_complete'
         else:
-            assert result is None and adapter.last_error=={'kind':'network'}
+            assert not result.ok and result.content is None and result.error=={'kind':'network'}
             assert not meta['stream_done'] and not meta['response_body_complete']
             if outcome=='disconnect':
                 assert meta['transport_phase']=='target_post:http11.receive_response_body.failed'

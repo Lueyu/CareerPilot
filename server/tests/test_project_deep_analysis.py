@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from app.i18n import message, using_language
+from app.services.llm import LLMCallResult
 
 
 def module(name):
@@ -65,14 +66,17 @@ async def install_engine_fixture(monkeypatch, responses):
     async def config():
         return {"provider": "fixture", "api_key": "fixture-key", "base_url": "https://invalid.example", "model": "fixture"}
 
-    async def chat(self, cfg, system, user, **kwargs):
+    async def chat(self, messages, *, cfg=None, **kwargs):
+        system, user = messages[0]["content"], messages[1]["content"]
         prompts.append((system, json.loads(user)))
         value = responses[len(prompts) - 1]
-        return None if value is None else {"content": json.dumps(value), "usage": {"total_tokens": 10}}
+        if value is None:
+            return LLMCallResult(ok=False, error={"kind": "invalid_response"})
+        return LLMCallResult(ok=True, content=json.dumps(value), usage={"total_tokens": 10})
 
     monkeypatch.setattr(engine, "open_repository", open_repo)
     monkeypatch.setattr(engine, "get_llm_config", config)
-    monkeypatch.setattr(engine.AgentAdapter, "chat_with", chat)
+    monkeypatch.setattr(engine.AgentAdapter, "complete", chat)
     return engine, repo, prompts
 
 
@@ -320,7 +324,7 @@ async def test_source_errors_are_safely_wrapped(monkeypatch):
 @pytest.mark.parametrize('kind,status,expected', [('timeout', None, '超时'), ('http', 429, 'HTTP 429'),
     ('network', None, '网络'), ('invalid_response', None, '响应格式')])
 async def test_adapter_failure_diagnostics_are_safe_and_reset(monkeypatch, kind, status, expected):
-    from app.services.llm import AgentAdapter
+    from app.services.llm import AgentAdapter, prompt_messages
     original_client = httpx.AsyncClient
     calls = []
     async def handler(request):
@@ -334,11 +338,13 @@ async def test_adapter_failure_diagnostics_are_safe_and_reset(monkeypatch, kind,
     monkeypatch.setattr(httpx, 'AsyncClient', lambda **kwargs: original_client(**{**kwargs, "transport": httpx.MockTransport(handler)}))
     adapter = AgentAdapter()
     cfg = {'provider': 'fixture', 'api_key': 'private-config-secret', 'base_url': 'https://invalid.example', 'model': 'fixture'}
-    assert await adapter.chat_with(cfg, 'system', 'user') is None
-    assert adapter.last_error == {'kind': kind, **({'status': status} if status else {})}
-    assert 'private' not in json.dumps(adapter.last_error)
-    assert await adapter.chat_with(cfg, 'system', 'user') == {'content': 'ok'}
-    assert adapter.last_error is None
+    first = await adapter.complete(prompt_messages('system', 'user'), cfg=cfg)
+    assert first.ok is False and first.content is None
+    assert first.error == {'kind': kind, **({'status': status} if status else {})}
+    assert 'private' not in json.dumps(first.error)
+    second = await adapter.complete(prompt_messages('system', 'user'), cfg=cfg)
+    assert second.ok is True and second.content == 'ok' and second.error is None
+    assert vars(adapter) == {}
 
 
 @pytest.mark.asyncio
@@ -347,12 +353,12 @@ async def test_final_report_has_separate_timeout(monkeypatch):
         {'paths': ['app/api.py'], 'reason': 'entry'},
         {'paths': ['app/search.py'], 'reason': 'dependency'}, report(),
     ])
-    previous = engine.AgentAdapter.chat_with
+    previous = engine.AgentAdapter.complete
     timeouts = []
     async def chat(self, *args, **kwargs):
         timeouts.append(kwargs['timeout'])
         return await previous(self, *args, **kwargs)
-    monkeypatch.setattr(engine.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(engine.AgentAdapter, 'complete', chat)
     await engine.analyze_project({'kind': 'github'})
     assert timeouts == [180.0, 180.0, 300.0]
 
@@ -363,9 +369,8 @@ async def test_final_report_has_separate_timeout(monkeypatch):
 async def test_engine_none_failure_includes_safe_reason(monkeypatch, kind, status, expected):
     engine, _, _ = await install_engine_fixture(monkeypatch, [None])
     async def fail(self, *args, **kwargs):
-        self.last_error = {'kind': kind, **({'status': status} if status else {})}
-        return None
-    monkeypatch.setattr(engine.AgentAdapter, 'chat_with', fail)
+        return LLMCallResult(ok=False, error={'kind': kind, **({'status': status} if status else {})})
+    monkeypatch.setattr(engine.AgentAdapter, 'complete', fail)
     with pytest.raises(engine.ProjectAnalysisError, match=expected):
         await engine.analyze_project({'kind': 'github'})
 
@@ -389,8 +394,9 @@ async def test_large_source_uses_bounded_parallel_reviews_and_small_synthesis(mo
     review = getattr(engine, 'review_inspected_sources', None)
     assert callable(review), 'Large source must be reviewed in bounded groups before synthesis'
     prompts, adapters, active, peak = [], [], 0, 0
-    async def chat(self, cfg, system, user, **kwargs):
+    async def chat(self, messages, *, cfg=None, **kwargs):
         nonlocal active, peak
+        system, user = messages[0]['content'], messages[1]['content']
         payload = json.loads(user)
         assert message('language', language) in system
         if language == 'en':
@@ -405,8 +411,8 @@ async def test_large_source_uses_bounded_parallel_reviews_and_small_synthesis(mo
             result = report_for_paths([f['path'] for f in payload['inspected_files']])
         else:
             result = report()
-        return {'content': json.dumps(result), 'usage': {'total_tokens': 10}}
-    monkeypatch.setattr(engine.AgentAdapter, 'chat_with', chat)
+        return LLMCallResult(ok=True, content=json.dumps(result), usage={'total_tokens': 10})
+    monkeypatch.setattr(engine.AgentAdapter, 'complete', chat)
     phases = []
     async def progress(stage): phases.append(stage)
     files = large_files()
@@ -444,12 +450,12 @@ async def test_small_source_with_large_manifest_uses_bounded_synthesis(monkeypat
     assert len(json.dumps(candidate, ensure_ascii=False)) > engine.MAX_SYNTHESIS_CHARS
     assert len(json.dumps({k: v for k, v in candidate.items() if k != 'manifest'}, ensure_ascii=False)) < engine.MAX_SYNTHESIS_CHARS
     prompts = []
-    async def chat(self, cfg, system, user, **kwargs):
-        payload = json.loads(user)
+    async def chat(self, messages, *, cfg=None, **kwargs):
+        payload = json.loads(messages[1]['content'])
         prompts.append(payload)
         paths = [f['path'] for f in payload['inspected_files']] if 'module_index' in payload else [f['path'] for f in files]
-        return {'content': json.dumps(report_for_paths(paths))}
-    monkeypatch.setattr(engine.AgentAdapter, 'chat_with', chat)
+        return LLMCallResult(ok=True, content=json.dumps(report_for_paths(paths)))
+    monkeypatch.setattr(engine.AgentAdapter, 'complete', chat)
     phases = []
     async def progress(stage): phases.append(stage)
     result = await engine.review_inspected_sources(files, context, coverage,
@@ -473,19 +479,18 @@ async def test_module_review_failure_aborts_instead_of_synthesizing_success(monk
     review = getattr(engine, 'review_inspected_sources', None)
     assert callable(review)
     final_called = False
-    async def chat(self, cfg, system, user, **kwargs):
+    async def chat(self, messages, *, cfg=None, **kwargs):
         nonlocal final_called
-        payload = json.loads(user)
+        payload = json.loads(messages[1]['content'])
         if 'module_index' not in payload:
             final_called = True
-            return {'content': json.dumps(report())}
+            return LLMCallResult(ok=True, content=json.dumps(report()))
         if failure == 'model':
-            self.last_error = {'kind': 'timeout'}
-            return None
+            return LLMCallResult(ok=False, error={'kind': 'timeout'})
         result = report_for_paths([f['path'] for f in payload['inspected_files']])
         result['issues'][0]['citations'][0]['end_line'] = 99999
-        return {'content': json.dumps(result)}
-    monkeypatch.setattr(engine.AgentAdapter, 'chat_with', chat)
+        return LLMCallResult(ok=True, content=json.dumps(result))
+    monkeypatch.setattr(engine.AgentAdapter, 'complete', chat)
     with pytest.raises(engine.ProjectAnalysisError):
         await review(large_files(), {'source_revision': REVISION}, {'files_read': 6}, cfg={'provider': 'fixture', 'model': 'fixture'})
     assert not final_called
@@ -510,9 +515,9 @@ async def test_valid_verbose_modules_are_preserved_and_synthesis_stays_bounded(m
     from copy import deepcopy
     engine = module('app.services.project_deep_analysis')
     final_payload = None
-    async def chat(self, cfg, system, user, **kwargs):
+    async def chat(self, messages, *, cfg=None, **kwargs):
         nonlocal final_payload
-        payload = json.loads(user)
+        payload = json.loads(messages[1]['content'])
         if 'module_index' in payload:
             paths = [f['path'] for f in payload['inspected_files']]
             value = report_for_paths(paths)
@@ -530,8 +535,8 @@ async def test_valid_verbose_modules_are_preserved_and_synthesis_stays_bounded(m
             value['architecture'] = [deepcopy(value['architecture'][0]) for _ in range(7)]
             value['issues'] = [deepcopy(value['issues'][0]) for _ in range(7)]
             for index, entry in enumerate(value['issues'], 1): entry['id'] = f'I{index}'
-        return {'content': json.dumps(value)}
-    monkeypatch.setattr(engine.AgentAdapter, 'chat_with', chat)
+        return LLMCallResult(ok=True, content=json.dumps(value))
+    monkeypatch.setattr(engine.AgentAdapter, 'complete', chat)
     result = await engine.review_inspected_sources(large_files(), {'source_revision': REVISION},
         {'files_read': 6}, cfg={'provider': 'fixture', 'model': 'fixture'})
     assert len(result['module_reviews']) == 3
@@ -567,7 +572,7 @@ def test_extreme_synthesis_budget_fails_explicitly_without_discarding_citations(
 
 @pytest.mark.asyncio
 async def test_adapter_effort_is_explicit_and_does_not_change_default_payload(monkeypatch):
-    from app.services.llm import AgentAdapter
+    from app.services.llm import AgentAdapter, prompt_messages
     original_client = httpx.AsyncClient
     payloads = []
     async def handler(request):
@@ -577,10 +582,10 @@ async def test_adapter_effort_is_explicit_and_does_not_change_default_payload(mo
     adapter = AgentAdapter()
     cfg = {'provider': 'fixture', 'api_key': 'fixture-key', 'base_url': 'https://invalid.example', 'model': 'deepseek-v4-flash'}
     before = dict(cfg)
-    await adapter.chat_with(cfg, 'system', 'user')
+    await adapter.complete(prompt_messages('system', 'user'), cfg=cfg)
     assert payloads[0] == {'model': 'deepseek-v4-flash', 'messages': [{'role': 'system', 'content': 'system'},
         {'role': 'user', 'content': 'user'}], 'temperature': 0.2, 'max_tokens': 4096}
-    await adapter.chat_with(cfg, 'system', 'user', reasoning_effort='low')
+    await adapter.complete(prompt_messages('system', 'user'), cfg=cfg, reasoning_effort='low')
     assert payloads[1] == {**payloads[0], 'reasoning_effort': 'low'}
     assert cfg == before
 
@@ -596,12 +601,12 @@ async def test_only_exact_supported_analysis_models_request_low_effort(monkeypat
     cfg = {'provider': 'fixture', 'api_key': 'fixture-key', 'base_url': 'https://invalid.example', 'model': model}
     async def config(): return cfg
     monkeypatch.setattr(engine, 'get_llm_config', config)
-    previous = engine.AgentAdapter.chat_with
+    previous = engine.AgentAdapter.complete
     options = []
     async def chat(self, *args, **kwargs):
         options.append(kwargs)
         return await previous(self, *args, **kwargs)
-    monkeypatch.setattr(engine.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(engine.AgentAdapter, 'complete', chat)
     result = await engine.analyze_project({'kind': 'github'})
     if expected:
         assert all(item.get('reasoning_effort') == expected for item in options)

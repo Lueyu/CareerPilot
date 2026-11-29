@@ -41,6 +41,7 @@ from app.generation_i18n import with_output_language
 from app.services.interview_exam import InterviewExamConfig, answer_format, localized, select_interview_paper
 from app.services.learning_loop import complete_retest_for_exam
 from app.services.llm import adapter as llm_adapter
+from app.services.llm import prompt_messages
 from app.services.planner import plan_tasks_for_exam
 from app.services.retest_targets import load_retest_plan
 from app.services.selection import select_questions_for_exam
@@ -1004,14 +1005,21 @@ async def exam_report_deep(
         lines.append("")
     lines.append(f"确定性结论（供参考）：{deterministic['conclusion']}")
 
-    resp = await llm_adapter.chat(with_output_language(DEEP_DIAG_SYSTEM), "\n".join(lines), json_mode=True, timeout=120, trace=trace, session=session, span_name="llm:deep_diagnosis")
-    if resp is None:
+    resp = await llm_adapter.complete(
+        prompt_messages(with_output_language(DEEP_DIAG_SYSTEM), "\n".join(lines)),
+        json_mode=True,
+        timeout=120,
+        trace=trace,
+        session=session,
+        span_name="llm:deep_diagnosis",
+    )
+    if not resp.ok or not resp.content:
         await finish_trace(session, trace, "FAILED", int((time.perf_counter() - t0) * 1000), fail_reason="llm call failed")
         await session.commit()
         raise HTTPException(status_code=502, detail=localized_message("errors.the_model_request_failed_try_again_later_the_rule"))
 
     try:
-        deep_raw = _json.loads(resp["content"])
+        deep_raw = _json.loads(resp.content)
         if not isinstance(deep_raw, dict):
             raise ValueError("deep diagnosis must be a JSON object")
     except Exception:
@@ -1028,10 +1036,17 @@ async def exam_report_deep(
         missing_in_order = sorted(missing, key=int)
         fix = [f"第一次输出缺少题目 {'、'.join(missing_in_order)} 的 per_question 条目。请为这些题目补齐讲解。", ""]
         fix.extend(q_material[int(no)] for no in missing_in_order)
-        resp2 = await llm_adapter.chat(with_output_language(DEEP_DIAG_FIX), "\n".join(fix), json_mode=True, timeout=120, trace=trace, session=session, span_name="llm:deep_diagnosis_fix")
-        if resp2:
+        resp2 = await llm_adapter.complete(
+            prompt_messages(with_output_language(DEEP_DIAG_FIX), "\n".join(fix)),
+            json_mode=True,
+            timeout=120,
+            trace=trace,
+            session=session,
+            span_name="llm:deep_diagnosis_fix",
+        )
+        if resp2.ok and resp2.content:
             try:
-                per_q.update(_sanitize_pq(_json.loads(resp2["content"]).get("per_question"), missing))
+                per_q.update(_sanitize_pq(_json.loads(resp2.content).get("per_question"), missing))
                 retried = True
             except Exception:
                 pass

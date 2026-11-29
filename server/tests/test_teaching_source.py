@@ -15,6 +15,7 @@ from app.i18n import message
 from app.main import app
 from app.models import Exam, ExamQuestion, LearningTask, Question, Skill, Workspace
 from app.services import teaching
+from app.services.llm import LLMCallResult
 
 
 class CapturingAdapter:
@@ -23,10 +24,13 @@ class CapturingAdapter:
     def __init__(self):
         self.prompts = []
 
-    async def chat(self, system, user, **kwargs):
-        self.prompts.append(user)
-        return {"content": json.dumps({"analogy": "a", "example": "b", "principles": ["c"],
-                                       "steps": ["d"], "verify": "e", "text": "source explanation"})}
+    async def complete(self, messages, **kwargs):
+        self.prompts.append(messages[1]["content"])
+        return LLMCallResult(
+            ok=True,
+            content=json.dumps({"analogy": "a", "example": "b", "principles": ["c"],
+                                "steps": ["d"], "verify": "e", "text": "source explanation"}),
+        )
 
 
 async def source_task(session, workspace):
@@ -125,20 +129,20 @@ async def test_help_retries_legacy_rule_cache_after_failed_generation(db_session
     task.content = {**task.content, "source_context_version": 2,
                     "help_cache": {"unclear": {"text": "旧模板", "source": "rule"}}}
     adapter = CapturingAdapter()
-    working_chat = adapter.chat
+    working_complete = adapter.complete
 
-    async def invalid_chat(*args, **kwargs):
-        await working_chat(*args, **kwargs)
-        return {"content": '{"text": []}'}
+    async def invalid_complete(*args, **kwargs):
+        await working_complete(*args, **kwargs)
+        return LLMCallResult(ok=True, content='{"text": []}')
 
-    adapter.chat = invalid_chat
+    adapter.complete = invalid_complete
     kwargs = dict(task=task, skill_name=skill.name, skill_key=skill.key, mode="unclear")
     failed = await teaching.help_answer(db_session, adapter, **kwargs)
     assert failed["source"] == "none" and failed["text"] is None and failed["error"]
     assert len(adapter.prompts) == 1
     assert task.content["help_cache"]["unclear"]["text"] == "旧模板"
 
-    adapter.chat = working_chat
+    adapter.complete = working_complete
     result = await teaching.help_answer(db_session, adapter, **kwargs)
     assert result == {"mode": "unclear", "text": "source explanation", "source": "llm"}
     assert "FROZEN_STANDARD" in adapter.prompts[-1]
@@ -206,14 +210,15 @@ async def test_learning_task_language_switch_preserves_lesson_and_reuses_help_by
 
         calls = []
 
-        async def chat(system, user, **kwargs):
+        async def complete(messages, **kwargs):
+            system, user = messages[0]["content"], messages[1]["content"]
             calls.append((system, user))
             if len(calls) == 1:
-                return {"content": '{"text": []}'}
+                return LLMCallResult(ok=True, content='{"text": []}')
             text = "Explain the deduplication boundary." if message("language", "en") in system else "解释去重边界。"
-            return {"content": {"text": text}}
+            return LLMCallResult(ok=True, content=json.dumps({"text": text}, ensure_ascii=False))
 
-        monkeypatch.setattr(learning, "_llm", SimpleNamespace(active=True, chat=chat))
+        monkeypatch.setattr(learning, "_llm", SimpleNamespace(active=True, complete=complete))
         assert (await help_for(en)).json()["error"] == "AI didn’t generate a usable answer. Try again."
         english = (await help_for(en)).json()
         assert english["text"] == "Explain the deduplication boundary."

@@ -23,7 +23,7 @@ from app.observability import (
     current_trace_id,
     get_logger,
 )
-from app.services.llm import AgentAdapter, get_llm_config
+from app.services.llm import AgentAdapter, LLMCallResult, get_llm_config
 from app.services.model_outbound import OutboundPolicyError
 from app.services.private_model_billing import BillingScope, BudgetPolicyError
 from app.services.study_chat_capacity import generation_event, interrupted_coach
@@ -138,25 +138,44 @@ def render_conversation(context, messages, sources):
     }, ensure_ascii=False)
 
 
-def fit_request(data, question, instruction, capacity, *, language: Locale = "zh-CN"):
-    """Keep the newest bounded context and source IDs when an ongoing chat grows."""
-    tail = f"\n\n{generation_message('study_chat.current_turn', language)}\n{question}"
+def _messages_utf8_bytes(messages: list[dict]) -> int:
+    return sum(len((m.get("content") or "").encode("utf-8")) + 16 for m in messages)
+
+
+def fit_messages(data, question, instruction, capacity, *, language: Locale = "zh-CN") -> list[dict]:
+    """Keep the newest bounded context and source IDs as native multi-turn messages."""
+    tail = f"{generation_message('study_chat.current_turn', language)}\n{question}"
     material = dict(data)
-    turns = list(material.get("turns", []))
-    material["turns"] = turns
-    limit = max(0, capacity - len(instruction.encode()) - 1500)
-    def render():
-        return json.dumps(material, ensure_ascii=False) + tail
+    turns = [
+        {"id": t.get("id"), "speaker": t.get("speaker", "user"), "text": str(t.get("text") or "")}
+        for t in material.pop("turns", [])
+    ]
+
+    def render() -> list[dict]:
+        from app.services.untrusted_source import source_json
+
+        envelope = {**material, "recent_turn_ids": [t["id"] for t in turns if t.get("id") is not None]}
+        ctx_json = source_json(envelope)
+        final_user = f"<context_materials>\n{ctx_json}\n</context_materials>\n\n{tail}"
+        msgs: list[dict] = [{"role": "system", "content": instruction}]
+        for t in turns:
+            role = "assistant" if t["speaker"] == "assistant" else "user"
+            msgs.append({"role": role, "content": t["text"]})
+        msgs.append({"role": "user", "content": final_user})
+        return msgs
+
+    limit = max(len(instruction.encode("utf-8")) + 128, capacity - 1500)
     result = render()
-    while len(result.encode()) > limit and len(turns) > 2:
+    while _messages_utf8_bytes(result) > limit and len(turns) > 2:
         old = turns.pop(0)
-        summaries = material.setdefault("earlier_excerpts", [])
-        summaries.append({"id":old["id"],"speaker":old["speaker"],"excerpt":old["text"][:180]})
+        summaries = list(material.get("earlier_excerpts") or [])
+        summaries.append({"id": old["id"], "speaker": old["speaker"], "excerpt": old["text"][:180]})
         material["earlier_excerpts"] = summaries[-12:]
         result = render()
-    if len(result.encode()) > limit:
-        material["turns"] = [{**t,"text":t["text"][:1400]} for t in turns]
-        material["earlier_excerpts"] = (material.get("earlier_excerpts") or [])[-4:]
+    if _messages_utf8_bytes(result) > limit:
+        turns = [{**t, "text": t["text"][:1400]} for t in turns]
+        if "earlier_excerpts" in material:
+            material["earlier_excerpts"] = (material.get("earlier_excerpts") or [])[-4:]
         result = render()
     return result
 
@@ -471,16 +490,16 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         data = dict(request_data)
         if "earlier_excerpts" in data:
             data["earlier_excerpts"] = list(data["earlier_excerpts"])
-        request = fit_request(data, question, system, candidate.context, language=language)
+        messages = fit_messages(data, question, system, candidate.context, language=language)
         # UTF-8 bytes provide a conservative upper bound for these text inputs.
-        available = candidate.context - len((system + request).encode("utf-8")) - 64
-        return request, min(remaining_budget, available, candidate.output_tokens)
+        available = candidate.context - _messages_utf8_bytes(messages) - 64
+        return messages, min(remaining_budget, available, candidate.output_tokens)
 
     options = []
     for candidate in profiles:
-        request, allowance = fit(candidate, instruction, budget)
+        messages, allowance = fit(candidate, instruction, budget)
         if allowance >= 128:
-            options.append((candidate, request, allowance))
+            options.append((candidate, messages, allowance))
         else:
             skipped[candidate.tier] = "budget"
     if not options:
@@ -493,7 +512,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             await fail("unavailable", localized_message("study.error.unavailable"))
         return
 
-    selected, request, allowance = options[0]
+    selected, messages, allowance = options[0]
     alternate = next((candidate for candidate, _, _ in options[1:]
                       if candidate.identity != selected.identity and not (
                           settings.study_relay_same_upstream and candidate.config["model"] == selected.config["model"]
@@ -509,10 +528,11 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         }.get(skipped.get(preferred), "所选档位更符合本轮能力需求")
         trace["reason"] += localized_message("route.separator") + explanation
 
-    async def stream_attempt(adapter, cfg, model, instruction, request, allowance, call, remaining,
+    async def stream_attempt(adapter, cfg, model, messages, allowance, call, remaining,
                              first_content_timeout):
         fragments = []
         reasoning_parts = []
+        attempt_meta: dict = {}
         started = time.monotonic()
         last_publish = last_push = float("-inf")
 
@@ -558,11 +578,20 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
 
         call["provider_start_ms"] = round((started - turn["submitted_at"]) * 1000, 2)
         trace["latency"].setdefault("provider_start_ms", call["provider_start_ms"])
-        operation = asyncio.create_task(adapter.chat_with({**cfg, "output_limit":allowance, "report_usage":True},
-            instruction, request, stream=True, on_content=partial, on_reasoning=thinking,
-            timeout=remaining, total_timeout=remaining,
-            first_content_timeout=first_content_timeout,
-            billing_scope=BillingScope(turn["row"].workspace_id, f"study_message:{message_id}:attempt:{attempt}")))
+        operation = asyncio.create_task(
+            adapter.complete(
+                messages,
+                cfg={**cfg, "output_limit": allowance, "report_usage": True},
+                stream=True,
+                on_content=partial,
+                on_reasoning=thinking,
+                timeout=remaining,
+                total_timeout=remaining,
+                first_content_timeout=first_content_timeout,
+                billing_scope=BillingScope(turn["row"].workspace_id, f"study_message:{message_id}:attempt:{attempt}"),
+                meta_sink=attempt_meta,
+            )
+        )
         timed_out = False
         try:
             async with asyncio.timeout(remaining):
@@ -577,9 +606,10 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                             raise InterruptedError
                 result = operation.result()
         except BudgetPolicyError as exc:
+            exc_meta = getattr(exc, "request_meta", None) or attempt_meta
             call.update(error=exc.code, billing_phase=exc.phase,
-                        billing_call_id=exc.billing_call_id or adapter.last_response_meta.get("billing_call_id"),
-                        usage=adapter.last_usage, cost=None, cost_basis="unknown",
+                        billing_call_id=exc.billing_call_id or exc_meta.get("billing_call_id"),
+                        usage=getattr(exc, "usage", None), cost=None, cost_basis="unknown",
                         outcome="denied" if exc.phase == "admission" else "unknown")
             raise
         except TimeoutError:
@@ -592,9 +622,9 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             if not operation.done():
                 operation.cancel()
                 await asyncio.gather(operation, return_exceptions=True)
-        if timed_out:
+        if timed_out or result is None:
             # Adapter cancellation cleanup records cancellation; the outer deadline owns the reason.
-            adapter.last_error = {"kind": "timeout"}
+            result = LLMCallResult(ok=False, error={"kind": "timeout"}, meta=attempt_meta)
         return result, fragments
 
     max_calls = 2 if mode == "auto" and (alternate or artifact) else 1
@@ -627,22 +657,23 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             raise TimeoutError
         first_content_timeout = min(float(settings.study_first_content_timeout_seconds), remaining)
         result, fragments = await stream_attempt(
-            adapter, cfg, model, instruction, request, allowance, call, remaining,
+            adapter, cfg, model, messages, allowance, call, remaining,
             first_content_timeout,
         )
-        call.update(cost=adapter.last_response_meta.get("cost_cny"), cost_basis=adapter.last_response_meta.get("cost_basis", "unknown"),
-                    billing_call_id=adapter.last_response_meta.get("billing_call_id"), usage=adapter.last_usage,
-                    reported_model=adapter.last_response_meta.get("reported_model"),
-                    first_reasoning_ms=adapter.last_response_meta.get("first_reasoning_ms"),
-                    first_token_ms=adapter.last_response_meta.get("first_content_ms"),
-                    first_nonwhitespace_content_ms=adapter.last_response_meta.get("first_nonwhitespace_content_ms"))
-        if result is not None:
+        meta = result.meta or {}
+        call.update(cost=meta.get("cost_cny"), cost_basis=meta.get("cost_basis", "unknown"),
+                    billing_call_id=meta.get("billing_call_id"), usage=result.usage,
+                    reported_model=meta.get("reported_model"),
+                    first_reasoning_ms=meta.get("first_reasoning_ms"),
+                    first_token_ms=meta.get("first_content_ms"),
+                    first_nonwhitespace_content_ms=meta.get("first_nonwhitespace_content_ms"))
+        if result.ok:
             call["outcome"] = "completed"
-        used = (adapter.last_usage or {}).get("completion_tokens")
+        used = (result.usage or {}).get("completion_tokens")
         budget -= used if type(used) is int and used >= 0 else allowance
         can_retry = index == 0 and max_calls == 2 and budget >= 256 and deadline - time.monotonic() >= 5
-        if result and result.get("content", "").strip():
-            content, blocks = extract_blocks(result["content"], sources)
+        if result.ok and (result.content or "").strip():
+            content, blocks = extract_blocks(result.content, sources)
             if TEXT_ONLY.search(question):
                 blocks = []
             if proactive_diagram and not any(block['type'] == 'diagram' for block in blocks):
@@ -655,14 +686,14 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     trace["diagram_result"] = "text_only"
             if artifact and not any(block["type"] == artifact for block in blocks):
                 call["error"] = "invalid_artifact"
-                repair_draft = content or result["content"]
+                repair_draft = content or result.content
                 if can_retry:
                     repair = generation_message("study_chat.artifact_repair", language)
                     repair_instruction = f"{turn['instruction']}\n{repair}\n\n{output_language}"
-                    next_request, next_allowance = fit(selected, repair_instruction, budget)
+                    next_messages, next_allowance = fit(selected, repair_instruction, budget)
                     if next_allowance >= 256:
                         call["saved_output"] = repair_draft[:16000]
-                        instruction, request, allowance = repair_instruction, next_request, next_allowance
+                        instruction, messages, allowance = repair_instruction, next_messages, next_allowance
                         retry_kind = "artifact_repair"
                         trace["reason"] += "；首版教学产物未通过校验，尝试修复一次"
                         await save("repairing")
@@ -675,10 +706,10 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 block["version_message_id"] = message_id
                 block["parent_message_id"] = coach.get("revision_of") or (prior.id if prior else None)
             coach["blocks"] = blocks
-            await save("completed", status="completed", content=content or result["content"],
+            await save("completed", status="completed", content=content or result.content,
                        error=None, expires_at=None)
             return
-        error = adapter.last_error or {"kind": "invalid_response"}
+        error = result.error or {"kind": "invalid_response"}
         call["error"] = error["kind"]
         if "status" in error:
             call["http_status"] = error["status"]
@@ -689,10 +720,10 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         streamed_answer = "first_visible_body_ms" in call
         if streamed_answer:
             call["fallback_blocked"] = "answer_started"
-        elif can_retry and alternate and transient_failure(error, adapter.last_response_meta.get("stream_error")):
-            next_request, next_allowance = fit(alternate, instruction, budget)
+        elif can_retry and alternate and transient_failure(error, meta.get("stream_error")):
+            next_messages, next_allowance = fit(alternate, instruction, budget)
             if next_allowance >= 256:
-                selected, request, allowance = alternate, next_request, next_allowance
+                selected, messages, allowance = alternate, next_messages, next_allowance
                 retry_kind = "transport_failover"
                 trace["reason"] += "；首档未完成回复，切换到另一可用档位"
                 await save("escalating")

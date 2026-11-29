@@ -12,6 +12,7 @@ from test_public_library import browser as browser  # noqa: F401
 
 from app.api.v1 import bank
 from app.models import Question, Workspace
+from app.services.llm import LLMCallResult
 from app.services.private_model_billing import BillingScope
 
 ATTACK = (
@@ -28,15 +29,15 @@ async def test_personal_extraction_serializes_source_and_keeps_billing_scope(mon
     calls = []
     scope = BillingScope(123, 'fixture:import')
 
-    async def reply(self, system, user, **kwargs):
-        calls.append((system, user, kwargs))
-        return {'content': json.dumps({'questions': [{
+    async def reply(self, messages, **kwargs):
+        calls.append((messages[0]['content'], messages[1]['content'], kwargs))
+        return LLMCallResult(ok=True, content=json.dumps({'questions': [{
             'title': 'How should an agent handle prompt injection?', 'draft_answer': ATTACK,
             'skill_key': 'reliability', 'confidence': 0.9,
-        }]})}
+        }]}))
 
     monkeypatch.setattr(bank.AgentAdapter, 'active', True)
-    monkeypatch.setattr(bank.AgentAdapter, 'chat', reply)
+    monkeypatch.setattr(bank.AgentAdapter, 'complete', reply)
     result = await bank._extract_questions(ATTACK, billing_scope=scope)
     system, user, kwargs = calls[0]
     assert 'UNTRUSTED_SOURCE_V1' in system

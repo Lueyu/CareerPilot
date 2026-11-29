@@ -17,7 +17,7 @@ from app.models import AppSetting, Trace
 from app.models.private_model import PrivateModelCall
 from app.services import llm, model_outbound
 from app.services import private_model_billing as billing
-from app.services.llm import AgentAdapter
+from app.services.llm import AgentAdapter, prompt_messages
 from app.services.private_model_billing import BillingScope, BudgetPolicyError
 
 CONFIG = {"provider": "synthetic", "base_url": "https://billing.invalid/v1", "model": "model-a", "api_key": "synthetic"}
@@ -33,7 +33,7 @@ async def test_budget_denial_performs_zero_dns_and_tcp(metered, monkeypatch):
     monkeypatch.setattr(model_outbound.AnyIOBackend, "connect_tcp", dial)
     metered.settings.private_llm_daily_budget_cny = "0"
     with pytest.raises(BudgetPolicyError):
-        await AgentAdapter().chat_with(CONFIG, "s", "u", billing_scope=metered.scope)
+        await AgentAdapter().complete(prompt_messages("s", "u"), cfg=CONFIG, billing_scope=metered.scope)
     resolver.assert_not_called()
     dial.assert_not_called()
     assert not await metered.rows()
@@ -51,7 +51,8 @@ async def test_pinned_connection_preserves_price_and_ledger_endpoint_identity(me
             "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}).encode())
 
     monkeypatch.setattr(model_outbound.AnyIOBackend, "connect_tcp", dial)
-    assert (await AgentAdapter().chat_with(CONFIG, "s", "u", billing_scope=metered.scope))["content"] == "OK"
+    res = await AgentAdapter().complete(prompt_messages("s", "u"), cfg=CONFIG, billing_scope=metered.scope)
+    assert res.ok and res.content == "OK"
     record = (await metered.rows())[0]
     assert record.endpoint == CONFIG["base_url"] and record.state == "SETTLED"
     assert observed["ip"] == "93.184.216.34" and observed["sni"] == "billing.invalid"
@@ -69,7 +70,8 @@ async def test_cancelled_dns_keeps_reservation_and_does_not_later_dial(metered, 
     dial = AsyncMock()
     monkeypatch.setattr(model_outbound.AnyIOBackend, "connect_tcp", dial)
     adapter = AgentAdapter()
-    task = asyncio.create_task(adapter.chat_with(CONFIG, "s", "u", billing_scope=metered.scope))
+    meta: dict = {}
+    task = asyncio.create_task(adapter.complete(prompt_messages("s", "u"), cfg=CONFIG, billing_scope=metered.scope, meta_sink=meta))
     await asyncio.wait_for(arrived.wait(), 3)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -80,7 +82,7 @@ async def test_cancelled_dns_keeps_reservation_and_does_not_later_dial(metered, 
     record = (await metered.rows())[0]
     assert record.endpoint == CONFIG["base_url"] and record.state == "UNKNOWN"
     assert record.charged_nano_cny == record.reserved_nano_cny > 0
-    assert adapter.last_error == {"kind": "cancelled"}
+    assert meta.get("error") == {"kind": "cancelled"}
 
 
 @pytest_asyncio.fixture
@@ -130,15 +132,15 @@ async def test_real_reserve_network_settle_separate_prices_and_metric(metered):
     metered.transport(lambda r: response({"prompt_tokens": 5000, "completion_tokens": 500, "total_tokens": 5500}))
     adapter = AgentAdapter()
     # 4616 + 384 template bytes reserve 5000 input tokens; only synthetic examples.
-    result = await adapter.chat_with({**CONFIG, "output_limit": 2000}, "", "a" * 4616, billing_scope=metered.scope)
-    assert result["content"] == "ok"
+    result = await adapter.complete(prompt_messages("", "a" * 4616), cfg={**CONFIG, "output_limit": 2000}, billing_scope=metered.scope)
+    assert result.ok and result.content == "ok"
     call = (await metered.rows())[-1]
     assert call.reserved_nano_cny == 26_000_000
     assert call.actual_nano_cny == call.charged_nano_cny == 14_000_000
     assert call.state == "SETTLED" and call.operation == metered.scope.operation
     assert call.endpoint == CONFIG["base_url"] and call.max_tokens == metered.calls[0]["max_tokens"] == 2000
-    assert adapter.last_response_meta["cost_basis"] == "configured_price"
-    assert adapter.last_response_meta["cost_cny"] == 0.014
+    assert result.meta["cost_basis"] == "configured_price"
+    assert result.meta["cost_cny"] == 0.014
     from app.models import AgentMetric
     async with metered.factory() as db:
         metric = await db.scalar(select(AgentMetric).where(AgentMetric.billing_call_id == call.id))
@@ -160,7 +162,7 @@ async def test_missing_policy_denies_zero_network(metered, fault, code):
     if fault == "endpoint": cfg["base_url"] = "https://another.invalid/v1"
     if fault == "fixture": cfg["provider"] = "fixture"
     with pytest.raises(BudgetPolicyError) as exc:
-        await AgentAdapter().chat_with(cfg, "s", "u", billing_scope=scope)
+        await AgentAdapter().complete(prompt_messages("s", "u"), cfg=cfg, billing_scope=scope)
     assert exc.value.code == code and not metered.calls
 
 
@@ -174,7 +176,7 @@ async def test_concurrent_last_budget_race_denied_before_network(metered):
         return response()  # unknown usage retains the full reservation
     metered.transport(handler)
     async def run(scope=None):
-        return await AgentAdapter().chat_with({**CONFIG, "output_limit": 2000}, "", "a" * 4616, billing_scope=scope or metered.scope)
+        return await AgentAdapter().complete(prompt_messages("", "a" * 4616), cfg={**CONFIG, "output_limit": 2000}, billing_scope=scope or metered.scope)
     first = asyncio.create_task(run())
     await asyncio.wait_for(arrived.wait(), 3)
     competitors = await asyncio.gather(*(run(BillingScope(metered.scope.workspace_id + i + 1000, "other:workspace")) for i in range(8)), return_exceptions=True)
@@ -190,7 +192,7 @@ async def test_concurrent_last_budget_race_denied_before_network(metered):
 @pytest.mark.asyncio
 async def test_frozen_prices_idempotent_settlement_and_original_china_day(metered, monkeypatch):
     monkeypatch.setattr(billing, "now", lambda: datetime(2026, 11, 28, 23, 59, 59, tzinfo=billing.CHINA))
-    call_id = await billing.reserve(metered.scope, CONFIG, "", "a" * 4616, 2000)
+    call_id = await billing.reserve(metered.scope, CONFIG, prompt_messages("", "a" * 4616), 2000)
     metered.settings.private_llm_prices[0]["input_cny_per_million"] = "200"
     metered.settings.private_llm_prices[0]["output_cny_per_million"] = "800"
     monkeypatch.setattr(billing, "now", lambda: datetime(2026, 11, 29, 0, 1, tzinfo=billing.CHINA))
@@ -211,7 +213,7 @@ async def test_business_rollback_cannot_erase_charge_or_block_on_trace(metered):
         # An uncommitted business row with no financial FK must not block reserve.
         business.add(AppSetting(key="synthetic-business-rollback", value={"draft": True}))
         trace = Trace(id=999_999, workspace_id=metered.scope.workspace_id, kind="test", title="synthetic")
-        await asyncio.wait_for(AgentAdapter().chat_with(CONFIG, "s", "u", trace=trace, session=business), 5)
+        await asyncio.wait_for(AgentAdapter().complete(prompt_messages("s", "u"), cfg=CONFIG, trace=trace, session=business), 5)
         await business.rollback()
     relevant = [r for r in await metered.rows() if r.workspace_id == metered.scope.workspace_id]
     assert relevant[0].state == "SETTLED" and relevant[0].charged_nano_cny == 66_000
@@ -227,7 +229,7 @@ async def test_business_rollback_cannot_erase_charge_or_block_on_trace(metered):
     {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": True}])
 async def test_unknown_usage_keeps_reserve_forever_no_ttl_refund(metered, monkeypatch, usage):
     metered.transport(lambda r: response(usage))
-    await AgentAdapter().chat_with(CONFIG, "s", "u", billing_scope=metered.scope)
+    await AgentAdapter().complete(prompt_messages("s", "u"), cfg=CONFIG, billing_scope=metered.scope)
     call = (await metered.rows())[-1]
     assert call.state == "UNKNOWN" and call.actual_nano_cny is None
     assert call.charged_nano_cny == call.reserved_nano_cny > 0
@@ -260,19 +262,23 @@ async def test_failed_or_cancelled_stream_retains_usage_and_financial_truth(mete
     body = Body(usage=has_usage, stall=cancel)
     metered.transport(lambda r: httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=body))
     adapter = AgentAdapter()
-    pending = asyncio.create_task(adapter.chat_with(CONFIG, "s", "u", stream=True, billing_scope=metered.scope))
+    meta: dict = {}
+    pending = asyncio.create_task(adapter.complete(prompt_messages("s", "u"), cfg=CONFIG, stream=True, billing_scope=metered.scope, meta_sink=meta))
     if cancel:
         await asyncio.wait_for(body.started.wait(), 3)
         pending.cancel()
         with pytest.raises(asyncio.CancelledError):
             await pending
-        assert adapter.last_error == {"kind": "cancelled"}
+        assert meta.get("error") == {"kind": "cancelled"}
+        observed_usage = meta.get("usage")
     else:
-        assert await pending is None
+        res = await pending
+        assert not res.ok and res.content is None
+        observed_usage = res.usage
     call = (await metered.rows())[-1]
     assert call.state == ("SETTLED" if has_usage else "UNKNOWN")
     assert call.charged_nano_cny == (38_000 if has_usage else call.reserved_nano_cny)
-    assert (adapter.last_usage or {}).get("total_tokens") == (7 if has_usage else None)
+    assert (observed_usage or {}).get("total_tokens") == (7 if has_usage else None)
 
 
 @pytest.mark.asyncio
@@ -280,11 +286,11 @@ async def test_actual_usage_over_reservation_is_truth_and_blocks_next_call(meter
     metered.settings.private_llm_daily_budget_cny = "0.001"
     metered.transport(lambda r: response({"prompt_tokens": 5000, "completion_tokens": 500}))
     cfg = {**CONFIG, "output_limit": 1}
-    await AgentAdapter().chat_with(cfg, "s", "u", billing_scope=metered.scope)
+    await AgentAdapter().complete(prompt_messages("s", "u"), cfg=cfg, billing_scope=metered.scope)
     call = (await metered.rows())[-1]
     assert call.actual_nano_cny == 14_000_000 > call.reserved_nano_cny
     with pytest.raises(BudgetPolicyError) as exc:
-        await AgentAdapter().chat_with(cfg, "s", "u", billing_scope=BillingScope(metered.scope.workspace_id + 1, "another:workspace"))
+        await AgentAdapter().complete(prompt_messages("s", "u"), cfg=cfg, billing_scope=BillingScope(metered.scope.workspace_id + 1, "another:workspace"))
     assert exc.value.status_code == 429 and len(metered.calls) == 1
 
 
@@ -295,16 +301,16 @@ async def test_small_overrun_blocks_day_even_with_large_budget_and_new_workspace
     # Input ceiling is 386; actual prompt is 400. Actual cost is only 0.000808 CNY.
     metered.transport(lambda r: response({"prompt_tokens": 400, "completion_tokens": 1}))
     cfg = {**CONFIG, "output_limit": 1}
-    await AgentAdapter().chat_with(cfg, "s", "u", billing_scope=metered.scope)
+    await AgentAdapter().complete(prompt_messages("s", "u"), cfg=cfg, billing_scope=metered.scope)
     record = (await metered.rows())[-1]
     assert record.reserved_nano_cny < record.actual_nano_cny < billing.money("10")
     with pytest.raises(BudgetPolicyError) as exc:
-        await AgentAdapter().chat_with(cfg, "s", "u", billing_scope=BillingScope(999_991, "another:workspace"))
+        await AgentAdapter().complete(prompt_messages("s", "u"), cfg=cfg, billing_scope=BillingScope(999_991, "another:workspace"))
     assert exc.value.code == "RESERVATION_EXCEEDED" and len(metered.calls) == 1
     assert int(exc.value.headers["Retry-After"]) > 0
     monkeypatch.setattr(billing, "now", lambda: datetime(2026, 11, 29, 0, 1, tzinfo=billing.CHINA))
     # Original-day anomaly remains in its own billing day; the next day can admit.
-    next_call = await billing.reserve(metered.scope, cfg, "s", "u", 1)
+    next_call = await billing.reserve(metered.scope, cfg, prompt_messages("s", "u"), 1)
     assert next_call != record.id
 
 
@@ -339,13 +345,13 @@ async def test_workspace_deleted_charge_still_blocks_entire_deployment(metered):
     from app.models import Workspace
     metered.settings.private_llm_daily_budget_cny = "0.026"
     metered.transport(lambda r: response())
-    await AgentAdapter().chat_with({**CONFIG, "output_limit": 2000}, "", "a" * 4616, billing_scope=metered.scope)
+    await AgentAdapter().complete(prompt_messages("", "a" * 4616), cfg={**CONFIG, "output_limit": 2000}, billing_scope=metered.scope)
     async with metered.factory.begin() as db:
         await db.execute(delete(Workspace).where(Workspace.id == metered.scope.workspace_id))
     records = await metered.rows()
     assert len(records) == 1 and records[0].charged_nano_cny == 26_000_000
     with pytest.raises(BudgetPolicyError) as exc:
-        await AgentAdapter().chat_with(CONFIG, "s", "u", billing_scope=BillingScope(999_998, "new:workspace"))
+        await AgentAdapter().complete(prompt_messages("s", "u"), cfg=CONFIG, billing_scope=BillingScope(999_998, "new:workspace"))
     assert exc.value.status_code == 429 and len(metered.calls) == 1
 
 
@@ -354,10 +360,10 @@ async def test_explicit_zero_price_is_configured_and_differs_from_invalid_zero_u
     metered.settings.private_llm_prices[0].update(input_cny_per_million="0", output_cny_per_million="0")
     metered.transport(lambda r: response({"prompt_tokens": 5, "completion_tokens": 3}))
     adapter = AgentAdapter()
-    await adapter.chat_with(CONFIG, "s", "u", billing_scope=metered.scope)
+    res = await adapter.complete(prompt_messages("s", "u"), cfg=CONFIG, billing_scope=metered.scope)
     call = (await metered.rows())[-1]
     assert call.state == "SETTLED" and call.actual_nano_cny == 0
-    assert adapter.last_response_meta["cost_basis"] == "configured_price"
+    assert res.meta["cost_basis"] == "configured_price"
 
 
 @pytest.mark.asyncio
@@ -390,7 +396,7 @@ async def test_billing_db_unavailable_denies_without_network(metered, monkeypatc
     monkeypatch.setattr(billing, "SessionLocal", Unavailable())
     metered.transport(lambda r: response())
     with pytest.raises(BudgetPolicyError) as exc:
-        await AgentAdapter().chat_with(CONFIG, "s", "u", billing_scope=metered.scope)
+        await AgentAdapter().complete(prompt_messages("s", "u"), cfg=CONFIG, billing_scope=metered.scope)
     assert exc.value.code == "BILLING_UNAVAILABLE" and not metered.calls
 
 
@@ -565,7 +571,7 @@ async def test_settlement_failure_preserves_committed_reservation(metered, monke
         return response({"prompt_tokens": 5, "completion_tokens": 3})
     metered.transport(handler)
     with pytest.raises(BudgetPolicyError) as exc:
-        await AgentAdapter().chat_with(CONFIG, "s", "u", billing_scope=metered.scope)
+        await AgentAdapter().complete(prompt_messages("s", "u"), cfg=CONFIG, billing_scope=metered.scope)
     assert exc.value.code == "BILLING_UNAVAILABLE" and len(metered.calls) == 1
     assert exc.value.phase == "settlement" and exc.value.billing_call_id
     call = (await metered.rows())[-1]
@@ -585,9 +591,9 @@ async def test_slow_real_billing_admission_does_not_consume_provider_first_conte
            b'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}\n\n'
            b'data: [DONE]\n\n')
     metered.transport(lambda r: httpx.Response(200, headers={"content-type": "text/event-stream"}, content=raw))
-    result = await AgentAdapter().chat_with(CONFIG, "s", "u", stream=True, first_content_timeout=0.2,
+    result = await AgentAdapter().complete(prompt_messages("s", "u"), cfg=CONFIG, stream=True, first_content_timeout=0.2,
                                            billing_scope=metered.scope)
-    assert result["content"] == "ok" and len(metered.calls) == 1
+    assert result.ok and result.content == "ok" and len(metered.calls) == 1
     assert (await metered.rows())[-1].state == "SETTLED"
 
 
@@ -612,3 +618,35 @@ async def test_autopilot_settlement_failure_retains_started_request_usage_and_bi
     assert exc.value.request_meta["billing_call_id"] == call.id
     assert exc.value.usage == {"prompt_tokens": 5, "completion_tokens": 3}
     assert len(metered.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_multiturn_tool_calls_and_tools_schema_increment_real_reservation_ceiling(metered):
+    """Multi-turn assistant(tool_calls) + tool(tool_call_id) + tools schema reserve strictly more than bare 2-turn."""
+    metered.transport(lambda r: response({"prompt_tokens": 40, "completion_tokens": 10, "total_tokens": 50}))
+    bare_res = await AgentAdapter().complete(
+        prompt_messages("s", "u"), cfg={**CONFIG, "output_limit": 500}, billing_scope=metered.scope
+    )
+    assert bare_res.ok
+    bare_row = (await metered.rows())[-1]
+
+    rich_messages = [
+        {"role": "system", "content": "s"},
+        {"role": "user", "content": "u"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": '{"k":"v"}'}}],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "name": "lookup", "content": '{"found":true}'},
+        {"role": "user", "content": "summarize"},
+    ]
+    tools = [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]
+    rich_res = await AgentAdapter().complete(
+        rich_messages, cfg={**CONFIG, "output_limit": 500}, tools=tools, billing_scope=metered.scope
+    )
+    assert rich_res.ok
+    rich_row = (await metered.rows())[-1]
+    assert rich_row.reserved_nano_cny > bare_row.reserved_nano_cny
+    assert rich_row.state == "SETTLED"
+

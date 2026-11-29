@@ -43,18 +43,16 @@ async def test_benchmark_over_loopback_production_routes(monkeypatch, db_session
         return {"provider": "fixture", "api_key": "fixture", "base_url": "http://fixture.invalid/v1",
                 "model": "fixture-model"}
 
-    class FixtureAdapter:
-        last_usage = None
-        last_error = None
-        last_response_meta = {}
+    from app.services.llm import LLMCallResult
 
-        async def chat_with(self, cfg, instruction, request, *, on_content, on_reasoning, **kwargs):
+    class FixtureAdapter:
+        async def complete(self, messages, *, on_content=None, on_reasoning=None, **kwargs):
             await on_reasoning("fixture reasoning")
             await on_content("  ")
             await asyncio.sleep(0.03)
             await on_content(" 固定夹具正文")
             await asyncio.sleep(0.03)
-            return {"content": "   固定夹具正文"}
+            return LLMCallResult(ok=True, content="   固定夹具正文")
 
     monkeypatch.setitem(app.dependency_overrides, get_session, isolated_session)
     monkeypatch.setattr(worker, "SessionLocal", factory)

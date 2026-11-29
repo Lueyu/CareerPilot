@@ -41,9 +41,10 @@ async def test_span_and_metric_failure_preserve_response_and_charge(metered, mon
     monkeypatch.setattr(llm.AgentAdapter,'_record_metric',broken_metric)
     monkeypatch.setattr(tracing,'add_span',broken_span)
     metered.transport(lambda request:response({'prompt_tokens':3,'completion_tokens':2}))
-    result=await llm.AgentAdapter().chat_with(CONFIG,'private user question','private answer',
-        billing_scope=metered.scope,trace=SimpleNamespace(id=1),session=object())
-    assert result['content']=='ok' and len(metered.calls)==1
+    result=await llm.AgentAdapter().complete(
+        llm.prompt_messages('private user question','private answer'),
+        cfg=CONFIG,billing_scope=metered.scope,trace=SimpleNamespace(id=1),session=object())
+    assert result.ok and result.content=='ok' and len(metered.calls)==1
     records=await metered.rows()
     assert len(records)==1 and records[0].state=='SETTLED'
     assert 'llm_span_write' in caplog.text and 'llm_metric_write' in caplog.text
@@ -138,7 +139,8 @@ async def test_remaining_ops_health_and_user_trend_catches(monkeypatch, caplog):
 @pytest.mark.asyncio
 async def test_unclassified_adapter_failure_is_observable(metered,caplog):
     metered.transport(lambda request:httpx.Response(200,json={'choices':[{}]}))
-    assert await llm.AgentAdapter().chat_with(CONFIG,'s','u',billing_scope=metered.scope) is None
+    res=await llm.AgentAdapter().complete(llm.prompt_messages('s','u'),cfg=CONFIG,billing_scope=metered.scope)
+    assert not res.ok and res.content is None
     assert 'llm_adapter_failed' in caplog.text
 
 
@@ -157,7 +159,7 @@ async def test_lease_exhaustion_keeps_one_unknown_budget_reservation(metered):
         lease.confirmed_until=min(lease.confirmed_until,time.monotonic()+.05)
         raise ConnectionError('PRIVATE_DB_DISCONNECT')
     with pytest.raises(LostLease):
-        await run_with_lease(llm.AgentAdapter().chat_with(CONFIG,'s','u',stream=True,billing_scope=metered.scope),
+        await run_with_lease(llm.AgentAdapter().complete(llm.prompt_messages('s','u'),cfg=CONFIG,stream=True,billing_scope=metered.scope),
             renew,lease,.02)
     rows=await metered.rows()
     assert len(rows)==len(metered.calls)==1

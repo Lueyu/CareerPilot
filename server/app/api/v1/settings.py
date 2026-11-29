@@ -605,10 +605,16 @@ async def test_llm(body: LlmTest, ws: Workspace = Depends(get_workspace)):
         error = error or "请为当前模型服务商和接口地址填写对应的 API 密钥，再测试连接。"
     if error:
         return {"ok": False, "latency_ms": 0, "model": cfgv.get("model"), "error": error}
+    from app.services.llm import prompt_messages
     t0 = time.monotonic()
-    result = await adapter.chat_with(cfgv, "你是连接测试助手。", "请只回复两个字符: OK", timeout=30.0, billing_scope=BillingScope(ws.id, "settings:llm_test"))
+    result = await adapter.complete(
+        prompt_messages("你是连接测试助手。", "请只回复两个字符: OK"),
+        cfg=cfgv,
+        timeout=30.0,
+        billing_scope=BillingScope(ws.id, "settings:llm_test"),
+    )
     latency_ms = int((time.monotonic() - t0) * 1000)
-    if result is None:
+    if not result.ok:
         return {"ok": False, "latency_ms": latency_ms, "model": cfgv.get("model"), "error": "调用失败(网络/凭证/模型名), 未返回内容"}
     return {"ok": True, "latency_ms": latency_ms, "model": cfgv.get("model")}
 

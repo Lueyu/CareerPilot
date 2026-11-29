@@ -80,22 +80,21 @@ async def judge_open_answer(
     )
 
     trace_options = {"trace": trace, "session": session, "span_name": span_name} if trace is not None and session is not None else {}
-    raw = await adapter.chat(with_output_language(JUDGE_SYSTEM), user, json_mode=True, timeout=90.0, **trace_options)
+    from app.services.llm import prompt_messages
+    res = await adapter.complete(
+        prompt_messages(with_output_language(JUDGE_SYSTEM), user),
+        json_mode=True,
+        timeout=90.0,
+        **trace_options,
+    )
+    if not res.ok or not isinstance(res.content, str):
+        return None
+    try:
+        raw = json.loads(res.content)
+    except ValueError:
+        return None
     if not isinstance(raw, dict):
         return None
-    # chat() 返回 {"content": "<json 字符串>"}——需要二次解析
-    content = raw.get("content")
-    if isinstance(content, str):
-        try:
-            raw = json.loads(content)
-        except ValueError:
-            return None
-        if not isinstance(raw, dict):
-            return None
-    elif not isinstance(content, dict):
-        return None
-    else:
-        raw = content
 
     # ---- 确定性校验与归一化 ----
     try:
@@ -203,18 +202,24 @@ async def judge_frozen_answer(adapter, *, question_id, answer_revision_id, title
     started = time.perf_counter()
     raw_response, usage = None, {'known': False}
     try:
+        from app.services.llm import prompt_messages
         meta['request_started'] = True
-        pending = (adapter.chat_with(llm_config, system, user, **options) if llm_config is not None
-                   else adapter.chat(system, user, **options))
-        result = await asyncio.wait_for(pending, timeout=timeout)
-        meta.update({k: v for k, v in (getattr(adapter, 'last_response_meta', {}) or {}).items()
-                     if k in ('status', 'request_id', 'retry_after', 'finish_reason', 'output_chars', 'output_bytes', 'output_sha256','reported_model')})
-        reported = (result.get('usage') if isinstance(result, dict) else None) or getattr(adapter, 'last_usage', None)
+        call_meta: dict = {}
+        result = await asyncio.wait_for(
+            adapter.complete(prompt_messages(system, user), cfg=llm_config, meta_sink=call_meta, **options),
+            timeout=timeout,
+        )
+        resp_meta = dict(result.meta or call_meta)
+        if result.finish_reason and 'finish_reason' not in resp_meta:
+            resp_meta['finish_reason'] = result.finish_reason
+        meta.update({k: v for k, v in resp_meta.items()
+                     if k in ('status', 'request_id', 'retry_after', 'finish_reason', 'output_chars', 'output_bytes', 'output_sha256', 'reported_model')})
+        reported = result.usage
         if isinstance(reported, dict):
             usage = {k: reported[k] for k in ('prompt_tokens', 'completion_tokens', 'total_tokens')
                      if type(reported.get(k)) is int and reported[k] >= 0} or {'known': False}
-        if not isinstance(result, dict):
-            err = getattr(adapter, 'last_error', None) or {}
+        if not result.ok:
+            err = result.error or {}
             meta.update({k: err[k] for k in ('status', 'retry_after', 'request_id') if k in err})
             kind, status = err.get('kind'), err.get('status')
             category = ('REQUEST_TIMEOUT' if kind == 'timeout' else 'NETWORK_TRANSIENT' if kind == 'network' else
@@ -223,7 +228,7 @@ async def judge_frozen_answer(adapter, *, question_id, answer_revision_id, title
                 'INPUT_TOO_LARGE' if status == 413 else 'PROVIDER_REJECTED' if status else 'INVALID_RESPONSE')
             if meta.get('finish_reason') == 'length': category = 'OUTPUT_TRUNCATED'
             raise AssessmentJudgeError(category, '本题模型请求未得到有效评分响应，原答及已成功题目保留')
-        raw_response = result.get('content')
+        raw_response = result.content
         if isinstance(raw_response, dict):
             raw_response = json.dumps(raw_response, ensure_ascii=False)
         if not isinstance(raw_response, str):

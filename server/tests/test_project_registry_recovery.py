@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_project_autopilot_engine import context, drive, fixture_pipeline, runtime
 from test_project_jobs import setup_run
 
+from app.services.llm import LLMCallResult
 from app.services.project_run_compatibility import assert_compatible
 
 CONTRACT = 'source-registry-v1'
@@ -106,20 +107,20 @@ async def test_incompatible_completed_artifacts_cannot_publish_before_planning(m
 @pytest.mark.parametrize('unknown_dependencies', [False, True])
 async def test_incremental_registry_report_binds_raw_checkpoints_and_resumes(monkeypatch, unknown_dependencies):
     api, _ = await fixture_pipeline(monkeypatch, 2)
-    original_chat = api.AgentAdapter.chat_with
+    original_chat = api.AgentAdapter.complete
     impact_requests = []
-    async def module_fixture(self, cfg, system, user, **kwargs):
-        request = json.loads(user)
+    async def module_fixture(self, messages, *, cfg=None, **kwargs):
+        request = json.loads(messages[1]['content'])
         if request['task'] == 'plan_modules':
-            return {'content': json.dumps({'modules': [
+            return LLMCallResult(ok=True, content=json.dumps({'modules': [
                 {'name': entry['path'], 'purpose': 'Inspect the supplied module', 'paths': [entry['path']]}
-                for entry in request['entries']]})}
+                for entry in request['entries']]}))
         if request['task'] == 'analyze_change_impact':
             impact_requests.append(request)
-            return {'content': json.dumps({'affected_paths': ['src/f0.py'],
-                'unknown_dependencies': unknown_dependencies, 'reasons': []})}
-        return await original_chat(self, cfg, system, user, **kwargs)
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', module_fixture)
+            return LLMCallResult(ok=True, content=json.dumps({'affected_paths': ['src/f0.py'],
+                'unknown_dependencies': unknown_dependencies, 'reasons': []}))
+        return await original_chat(self, messages, cfg=cfg, **kwargs)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', module_fixture)
     ctx = {**context(), 'claim_input_contract': CONTRACT}
     baseline, _ = await drive(api, ctx, runtime(api))
     frozen_baseline = deepcopy(baseline)

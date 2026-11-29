@@ -1,6 +1,6 @@
 """工业级 agent 观测: 每次 LLM 调用一行指标(工程/质量/成本维度)。
 
-- AgentMetric: AgentAdapter 每次 chat_with 尽力而为记录(全局聚合, workspace 可空,
+- AgentMetric: AgentAdapter 每次 complete 尽力而为记录(全局聚合, workspace 可空,
   供 /api/v1/ops/* 汇总; 不阻断主流程, 失败静默)。
 """
 from datetime import datetime

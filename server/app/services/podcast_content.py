@@ -301,11 +301,11 @@ async def make_scripts(
 
     total_timeout = settings.podcast_script_timeout_seconds
     first_content_timeout = min(settings.podcast_first_content_timeout_seconds, total_timeout)
+    from app.services.llm import prompt_messages
     adapter = AgentAdapter()
-    result = await adapter.chat_with(
-        {**config, "output_limit": 11000 if series else 4500, "report_usage": True},
-        _PROMPT + "\n\n" + _LANGUAGE_INSTRUCTIONS[language],
-        json.dumps(payload, ensure_ascii=False),
+    result = await adapter.complete(
+        prompt_messages(_PROMPT + "\n\n" + _LANGUAGE_INSTRUCTIONS[language], json.dumps(payload, ensure_ascii=False)),
+        cfg={**config, "output_limit": 11000 if series else 4500, "report_usage": True},
         json_mode=True,
         timeout=min(120, total_timeout),
         stream=True,
@@ -314,9 +314,9 @@ async def make_scripts(
         billing_scope=BillingScope(workspace_id, "podcast:script"),
         span_name="podcast_script",
     )
-    if not result:
-        kind = (adapter.last_error or {}).get("kind")
-        if adapter.last_response_meta.get("stream_error") == "first_content_timeout":
+    if not result.ok:
+        kind = (result.error or {}).get("kind")
+        if (result.meta or {}).get("stream_error") == "first_content_timeout":
             raise PodcastScriptError("模型长时间没有生成播客正文，请重试或调低讲稿长度。")
         message = {
             "configuration": "请先在 CareerPilot 设置里检查语言模型配置。",
@@ -324,7 +324,7 @@ async def make_scripts(
             "output_truncated": "模型响应达到长度上限，讲稿不完整，请重试。",
         }.get(kind, "已配置的模型未能生成播客讲稿，请检查模型设置或重试。")
         raise PodcastScriptError(message)
-    return _read_drafts(result.get("content"), series, links, language)
+    return _read_drafts(result.content, series, links, language)
 
 
 async def synthesize_mp3(script: str, language: PodcastLanguage = "zh") -> tuple[bytes, float]:
