@@ -1,6 +1,6 @@
-# ADR 0004: 用 UTF-8 字节估算 token 预算（启动期启发式）
+# ADR 0004: 用 UTF-8 字节估算 token 预算（已被 `C1` TokenCounter 取代）
 
-- 状态: `ACCEPTED`（记录既有启动期启发式，含已知偏差与 `C1` 取代条件）
+- 状态: `SUPERSEDED`（2026-11-30 由 `C1` `server/app/services/token_counter.py` 模型感知 `TokenCounter` 取代；保留启动期演进脉络）
 - 日期: 2026-11-27
 - 关联: [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) C1 / D6；代码 [public_model.py](../../server/app/services/public_model.py)、[private_model_billing.py](../../server/app/services/private_model_billing.py)、[project_autopilot_engine.py](../../server/app/services/project_autopilot_engine.py)、[study_chat.py](../../server/app/services/study_chat.py)
 - 决策者: Lueyu

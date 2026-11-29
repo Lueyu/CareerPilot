@@ -509,10 +509,17 @@ async def _ask(task, payload, model, runtime):
             raise StageError('CONFIG_CHANGED', '未知的结论输入契约')
         value['task_prompt_version'] = contract
         system += '\n' + generation_message('project.prompt.source_registry', language)
+    from app.services.llm import prompt_messages
+    from app.services.token_counter import DEFAULT_TOKEN_COUNTER
+
     user = _json(value)
-    estimate = len((system + user).encode('utf-8'))
-    meta = {**route_meta, 'task': task, 'input_chars': len(system) + len(user), 'input_bytes': estimate,
-            'input_tokens_estimate': estimate, 'token_estimate_method': 'conservative_utf8_bytes_not_actual_tokens',
+    input_bytes = len((system + user).encode('utf-8'))
+    token_est = DEFAULT_TOKEN_COUNTER.count_messages(
+        prompt_messages(system, user), provider=cfg.get('provider'), model=cfg.get('model')
+    )
+    estimate = token_est.tokens
+    meta = {**route_meta, 'task': task, 'input_chars': len(system) + len(user), 'input_bytes': input_bytes,
+            'input_tokens_estimate': estimate, 'token_estimate_method': token_est.method,
             'prompt_version': PROMPT_BUNDLE_VERSION, 'model': cfg['model'], 'provider': cfg['provider'],
             'repair_requested': bool(runtime.repair_diagnostic), 'request_started': False,
             'transport_mode': runtime.transport_mode, 'io_timeout_seconds': runtime.request_timeout,

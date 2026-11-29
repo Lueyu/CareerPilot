@@ -158,8 +158,11 @@ def _prepare(
     except (ValueError, UnicodeError):
         raise PublicModelError(422, localized_message("errors.the_model_request_is_invalid_or_too_long")) from None
 
-    # Bound byte-level tokenization and allow for the provider's chat template.
-    input_ceiling = byte_count + 64 * len(clean) + 256
+    # Combine BPE subword safety bound with wire template reserve for quota admission.
+    from app.services.token_counter import DEFAULT_TOKEN_COUNTER
+
+    token_est = DEFAULT_TOKEN_COUNTER.count_messages(clean)
+    input_ceiling = max(math.ceil(token_est.tokens * 1.15) + 64, byte_count + 64 * len(clean) + 256)
     return digest, clean, input_ceiling
 
 

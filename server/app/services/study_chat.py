@@ -24,6 +24,7 @@ from app.observability import (
     get_logger,
 )
 from app.services.llm import AgentAdapter, LLMCallResult, get_llm_config
+from app.services.token_counter import DEFAULT_TOKEN_COUNTER
 from app.services.model_outbound import OutboundPolicyError
 from app.services.private_model_billing import BillingScope, BudgetPolicyError
 from app.services.study_chat_capacity import generation_event, interrupted_coach
@@ -138,12 +139,21 @@ def render_conversation(context, messages, sources):
     }, ensure_ascii=False)
 
 
-def _messages_utf8_bytes(messages: list[dict]) -> int:
-    return sum(len((m.get("content") or "").encode("utf-8")) + 16 for m in messages)
+def _messages_tokens(messages: list[dict], *, provider: str | None = None, model: str | None = None) -> int:
+    return DEFAULT_TOKEN_COUNTER.count_messages(messages, provider=provider, model=model).tokens
 
 
-def fit_messages(data, question, instruction, capacity, *, language: Locale = "zh-CN") -> list[dict]:
-    """Keep the newest bounded context and source IDs as native multi-turn messages."""
+def fit_messages(
+    data,
+    question,
+    instruction,
+    capacity,
+    *,
+    language: Locale = "zh-CN",
+    provider: str | None = None,
+    model: str | None = None,
+) -> list[dict]:
+    """Keep the newest bounded context and source IDs as native multi-turn messages (token-counted)."""
     tail = f"{generation_message('study_chat.current_turn', language)}\n{question}"
     material = dict(data)
     turns = [
@@ -164,15 +174,16 @@ def fit_messages(data, question, instruction, capacity, *, language: Locale = "z
         msgs.append({"role": "user", "content": final_user})
         return msgs
 
-    limit = max(len(instruction.encode("utf-8")) + 128, capacity - 1500)
+    inst_tokens = DEFAULT_TOKEN_COUNTER.count_text(instruction, provider=provider, model=model).tokens
+    limit = max(inst_tokens + 128, capacity - 1500)
     result = render()
-    while _messages_utf8_bytes(result) > limit and len(turns) > 2:
+    while _messages_tokens(result, provider=provider, model=model) > limit and len(turns) > 2:
         old = turns.pop(0)
         summaries = list(material.get("earlier_excerpts") or [])
         summaries.append({"id": old["id"], "speaker": old["speaker"], "excerpt": old["text"][:180]})
         material["earlier_excerpts"] = summaries[-12:]
         result = render()
-    if _messages_utf8_bytes(result) > limit:
+    if _messages_tokens(result, provider=provider, model=model) > limit:
         turns = [{**t, "text": t["text"][:1400]} for t in turns]
         if "earlier_excerpts" in material:
             material["earlier_excerpts"] = (material.get("earlier_excerpts") or [])[-4:]
@@ -490,9 +501,13 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         data = dict(request_data)
         if "earlier_excerpts" in data:
             data["earlier_excerpts"] = list(data["earlier_excerpts"])
-        messages = fit_messages(data, question, system, candidate.context, language=language)
-        # UTF-8 bytes provide a conservative upper bound for these text inputs.
-        available = candidate.context - _messages_utf8_bytes(messages) - 64
+        provider = candidate.config.get("provider")
+        model = candidate.config.get("model")
+        messages = fit_messages(
+            data, question, system, candidate.context, language=language, provider=provider, model=model
+        )
+        prompt_tokens = _messages_tokens(messages, provider=provider, model=model)
+        available = candidate.context - prompt_tokens - 64
         return messages, min(remaining_budget, available, candidate.output_tokens)
 
     options = []

@@ -106,14 +106,15 @@ def test_pinned_remote_snapshot_does_not_confuse_changed_or_uncited_code():
 
 
 def test_long_thread_budget_preserves_latest_question_and_older_source_ids():
-    from app.services.study_chat import _messages_utf8_bytes, fit_messages
-    material = {"turns":[{"id":i,"speaker":"user","text":"重复的背景"*600} for i in range(10)]}
+    from app.services.study_chat import fit_messages
+    from app.services.token_counter import DEFAULT_TOKEN_COUNTER
+    material = {"turns":[{"id":i,"speaker":"user","text":"重复的背景"*1200} for i in range(10)]}
     fitted = fit_messages(material,"这一步为什么重复？","中文教学",16000)
     assert fitted[0] == {"role": "system", "content": "中文教学"}
     assert fitted[-1]["role"] == "user"
     assert fitted[-1]["content"].endswith("这一步为什么重复？")
     assert "earlier_excerpts" in fitted[-1]["content"] and "9" in fitted[-1]["content"]
-    assert _messages_utf8_bytes(fitted) <= 16000
+    assert DEFAULT_TOKEN_COUNTER.count_messages(fitted).tokens <= 16000
 
 
 def test_short_search_terms_are_identifier_words():
