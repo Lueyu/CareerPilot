@@ -161,7 +161,7 @@ def _prepare(
     # Combine BPE subword safety bound with wire template reserve for quota admission.
     from app.services.token_counter import DEFAULT_TOKEN_COUNTER
 
-    token_est = DEFAULT_TOKEN_COUNTER.count_messages(clean)
+    token_est = DEFAULT_TOKEN_COUNTER.count_messages(clean, model=os.environ.get("SEED_MODEL_NAME"))
     input_ceiling = max(math.ceil(token_est.tokens * 1.15) + 64, byte_count + 64 * len(clean) + 256)
     return digest, clean, input_ceiling
 

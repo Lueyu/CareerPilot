@@ -532,7 +532,6 @@ async def _ask(task, payload, model, runtime):
     call_meta: dict = {}
     meta['request_started'] = True
     try:
-        from app.services.llm import prompt_messages
         # No model-name heuristics or effort override. Keep the user's model.
         transport_options = {'stream': True} if runtime.transport_mode == 'sse-v1' else {}
         if runtime.stage_timeout is not None:
