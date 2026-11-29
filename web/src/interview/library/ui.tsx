@@ -259,10 +259,11 @@ export function matches(query: string, ...values: (string | undefined | null)[])
   return values.some((value) => value?.toLocaleLowerCase().includes(term));
 }
 
-export function chatLink(skill: string, topic?: string) {
-  const params = new URLSearchParams({ skill });
+export function chatLink(_legacySkill: string, topic?: string) {
+  const params = new URLSearchParams();
   if (topic) params.set("topic", topic);
-  return "/chat?" + params;
+  const query = params.toString();
+  return query ? "/chat?" + query : "/chat";
 }
 
 export function examLink(topic?: string) {

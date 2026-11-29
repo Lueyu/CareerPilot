@@ -19,11 +19,15 @@ OUT_TIMELINE = ROOT / "docs" / "known-issues" / "timeline.html"
 FIELD_KEYS = {"现状": "state", "代码": "code", "为什么是问题": "why", "目标方案": "fix"}
 
 
+VALID_STATUSES = {"OPEN", "IN_PROGRESS", "DONE", "ACCEPTED"}
+
+
 def parse(md: str) -> tuple[list[dict], str]:
     categories: list[dict] = []
     items: list[dict] = []
     current_cat = None
     current_item = None
+    last_field = None
     appendix_lines: list[str] = []
     in_appendix = False
     for line in md.splitlines():
@@ -32,31 +36,43 @@ def parse(md: str) -> tuple[list[dict], str]:
         if in_appendix:
             appendix_lines.append(line)
             continue
-        m = re.match(r"^## ([A-J])\. (.+)$", line)
+        m = re.match(r"^## ([A-Z])\. (.+)$", line)
         if m:
             current_cat = {"key": m.group(1), "name": m.group(2).strip()}
             categories.append(current_cat)
             current_item = None
             continue
-        m = re.match(r"^### ([A-J]\d+)\. (.+?) `(P\d)` `(\w+)`\s*$", line)
+        m = re.match(r"^### ([A-Z]\d+)\. (.+?) `(P\d)` `(\w+)`\s*$", line)
         if m and current_cat:
+            status = m.group(4)
+            if status not in VALID_STATUSES:
+                raise ValueError(f"条目 {m.group(1)} 状态非法: {status!r}（仅允许 {sorted(VALID_STATUSES)}）")
             current_item = {
                 "id": m.group(1),
                 "cat": current_cat["key"],
                 "catName": current_cat["name"],
                 "title": m.group(2).strip(),
                 "priority": m.group(3),
-                "status": m.group(4),
+                "status": status,
                 "state": "",
                 "code": "",
                 "why": "",
                 "fix": "",
             }
+            last_field = None
             items.append(current_item)
             continue
-        m = re.match(r"^- \*\*(现状|代码|为什么是问题|目标方案)\*\*：(.*)$", line)
+        m = re.match(r"^- \*\*(现状|代码|为什么是问题|目标方案)(?:（[^）]*）)?\*\*：(.*)$", line)
         if m and current_item:
             current_item[FIELD_KEYS[m.group(1)]] = m.group(2).strip()
+            last_field = FIELD_KEYS[m.group(1)]
+            continue
+        # 字段续行：非字段标签、非分隔线、非表头的行（①/② 列表项等）追加到上一个字段
+        if current_item and last_field and line.strip() and not line.strip().startswith(("- ", "---")):
+            if current_item[last_field]:
+                current_item[last_field] += "\n" + line.strip()
+            else:
+                current_item[last_field] = line.strip()
     return items, "\n".join(appendix_lines)
 
 
@@ -165,7 +181,7 @@ def parse_plan(md: str) -> tuple[list[dict], list[str], list[str]]:
                         "track": cells[0], "ids": cells[1],
                         "work": cells[2], "dep": cells[3],
                     })
-            elif s.startswith(("**门禁**", "**注意**", "**为什么")):
+            elif s.startswith("**门禁**") or s.startswith("**注意**") or s.startswith("**为什么"):
                 wave["notes"].append(s)
         elif section == "deps" and line.startswith("- "):
             deps.append(line[2:].strip())
@@ -238,7 +254,7 @@ a{color:var(--p2)}
 </head>
 <body>
 <header>
-  <h1>CareerPilot 短板看板 <span class="sub">目标：工业级 Agent 系统 · 审计 2026-11-27 · 事实源 KNOWN_ISSUES.md</span></h1>
+  <h1>CareerPilot 短板看板 <span class="sub">目标：上海 AI Agent P6/P6+ 工业级竞争力 · 2026-11-29 四轮终审 · 事实源 KNOWN_ISSUES.md</span></h1>
   <div class="sub" id="stats"></div>
   <div class="progress"><div id="pbar"></div></div>
   <div class="bar" id="filters"></div>
@@ -343,7 +359,7 @@ document.getElementById('collapseAll').onclick=()=>document.querySelectorAll('.c
 document.getElementById('resetState').onclick=()=>{if(confirm('清空本浏览器保存的所有状态与笔记？')){store={};save();render();}};
 render();
 function jumpToHash(){
-  const m = location.hash.match(/^#card-([A-J]\\d+)$/);
+  const m = location.hash.match(/^#card-([A-Z]\\d+)$/);
   if(!m) return;
   const card = document.getElementById('card-'+m[1]);
   if(card){card.classList.add('open');card.scrollIntoView({behavior:'smooth',block:'start'});}
@@ -436,7 +452,7 @@ footer{color:var(--dim);font-size:12px;text-align:center;padding:20px}
 </head>
 <body>
 <header>
-  <h1>CareerPilot 施工时间线 <span class="sub">__ITEM_COUNT__ 项短板 · __WAVE_COUNT__ 波排程 · 同波可并行 / 跨波硬依赖 · 事实源 KNOWN_ISSUES.md</span></h1>
+  <h1>CareerPilot 施工时间线 <span class="sub">__SUMMARY__ · 同波可并行 / 跨波硬依赖 · 事实源 KNOWN_ISSUES.md</span></h1>
   <a class="chip" href="index.html">← 返回短板看板</a>
   <span class="sub" id="stats" style="margin-left:12px"></span>
 </header>
@@ -465,19 +481,21 @@ const isDone = id => ['DONE','ACCEPTED'].includes(st(id));
 const S_LABEL = {OPEN:'未动',IN_PROGRESS:'进行中',DONE:'完成',ACCEPTED:'接受'};
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function inline(s){return esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\\*\\*([^*]+)\\*\\*/g,'<strong>$1</strong>');}
-// 从轨道 ids 单元格提取有序 ID 序列（保留 → 串行关系）
+// 从轨道 ids 单元格提取有序 ID 序列（保留 → 串行与 + 并行关系）
 function idSeq(cell){
   const plain = cell.replace(/\\*\\*/g,'');
-  const parts = plain.split(/→/).map(s=>s.trim());
-  return parts.map(p=>{
-    const m = p.match(/([A-J]\\d+)/);
-    return m ? {id:m[1], label:p} : null;
-  }).filter(Boolean);
+  const out = [];
+  const re = /(→|\\+|\\/)?\\s*([A-Z]\\d+)\\b/g;
+  let m;
+  while((m = re.exec(plain)) !== null){
+    out.push({id:m[2], sep:m[1]||'', label:m[2]});
+  }
+  return out;
 }
 // 工时估算（天）：从波次标题提取，缺省 7
 function waveDays(title){
   const m = title.match(/≈\\s*([\\d.]+)(?:–([\\d.]+))?\\s*(天|周)/);
-  if(!m) return 7;
+  if(!m) return 0;
   const lo = parseFloat(m[1]), hi = m[2]?parseFloat(m[2]):lo;
   const mid = (lo+hi)/2;
   return m[3]==='周' ? mid*5 : mid;
@@ -488,9 +506,10 @@ function render(){
   document.getElementById('stats').textContent = `总进度 ${done}/${total}`;
   // 甘特
   const days = waves.map(w=>waveDays(w.title));
-  const totalDays = days.reduce((a,b)=>a+b,0);
+  const totalDays = days.reduce((a,b)=>a+b,0) || 1;
   let acc = 0, gh = '';
   waves.forEach((w,idx)=>{
+    if(!days[idx]) return;
     const ids = [...new Set(w.tracks.flatMap(t=>idSeq(t.ids).map(x=>x.id)))].filter(id=>BY_ID[id]);
     const d = ids.filter(isDone).length;
     const left = 100*acc/totalDays, width = 100*days[idx]/totalDays;
@@ -503,7 +522,7 @@ function render(){
   });
   document.getElementById('gantt').innerHTML = gh;
   let ax = '', cum = 0;
-  waves.forEach((w,idx)=>{cum+=days[idx];ax+=`<div style="flex:${days[idx]}">第${idx}波末 ≈${Math.round(cum)}天</div>`;});
+  waves.forEach((w,idx)=>{if(!days[idx]) return; cum+=days[idx];ax+=`<div style="flex:${days[idx]}">第${idx}波末 ≈${Math.round(cum)}天</div>`;});
   document.getElementById('gaxis').innerHTML = ax;
   // 时间线
   let h = '';
@@ -525,7 +544,7 @@ function render(){
       const seq = idSeq(t.ids);
       let chips = '';
       seq.forEach((x,i)=>{
-        if(i>0) chips += '<span class="arrow">→</span>';
+        if(i>0) chips += `<span class="arrow">${x.sep==='→'?'→':'+'}</span>`;
         const it = BY_ID[x.id];
         const s = st(x.id);
         const pr = it ? it.priority : 'P2';
@@ -577,10 +596,9 @@ def main() -> None:
     waves, deps, miles = parse_plan(SRC.read_text(encoding="utf-8"))
     if waves:
         tdata = {"items": items, "waves": waves, "deps": deps, "miles": miles}
-        thtml = (
-            TIMELINE_TEMPLATE.replace("__DATA__", json.dumps(tdata, ensure_ascii=False))
-            .replace("__ITEM_COUNT__", str(len(items)))
-            .replace("__WAVE_COUNT__", str(len(waves)))
+        summary = f"{len(items)} 项短板 · {len(waves)} 波排程"
+        thtml = TIMELINE_TEMPLATE.replace("__SUMMARY__", summary).replace(
+            "__DATA__", json.dumps(tdata, ensure_ascii=False)
         )
         OUT_TIMELINE.write_text(thtml, encoding="utf-8")
         n_tracks = sum(len(w["tracks"]) for w in waves)

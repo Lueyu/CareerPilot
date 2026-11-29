@@ -22,12 +22,20 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Windows 控制台默认 GBK 打不了 ✅/🔶/⬜ 等符号，统一 UTF-8 输出。
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 ROOT = Path(__file__).resolve().parents[4]
 KI = ROOT / "KNOWN_ISSUES.md"
 LOG = ROOT / "docs" / "agent" / "issue-log.md"
 BUILDER = ROOT / "scripts" / "build_known_issues_page.py"
 
-ITEM_RE = re.compile(r"^### ([A-J]\d+)\. (.+?) `(P\d)` `(\w+)`\s*$", re.M)
+ITEM_RE = re.compile(r"^### ([A-Z]\d+)\. (.+?) `(P\d)` `(\w+)`\s*$", re.M)
 FIELD_KEYS = ("现状", "代码", "为什么是问题", "目标方案")
 
 
@@ -39,8 +47,20 @@ def read_items(md: str) -> dict[str, dict]:
         body = md[m.end():end]
         fields = {}
         for key in FIELD_KEYS:
-            fm = re.search(rf"^- \*\*{key}\*\*：(.*)$", body, re.M)
-            fields[key] = fm.group(1).strip() if fm else ""
+            # 允许字段名后带复核标注（如 `**现状（三轮改判）**：`），并支持多行值：
+            # 冒号后的内容 + 后续缩进续行（①/② 列表项等），直到下一个字段或条目头。
+            fm = re.search(rf"^- \*\*{key}(?:（[^）]*）)?\*\*：(.*)$", body, re.M)
+            if not fm:
+                fields[key] = ""
+                continue
+            cont = []
+            for line in body[fm.end():].splitlines():
+                if re.match(r"^- \*\*|^### |^## |^---", line):
+                    break
+                if line.strip():
+                    cont.append(line.strip())
+            parts = [fm.group(1).strip()] + cont
+            fields[key] = "\n".join(p for p in parts if p)
         items[m.group(1)] = {
             "title": m.group(2), "priority": m.group(3),
             "status": m.group(4), "fields": fields,
@@ -56,6 +76,17 @@ def plan_section(md: str) -> str:
     return re.split(r"^### 依赖速查", part[1], maxsplit=1, flags=re.M)[0]
 
 
+def _track_item_cells(line: str) -> str:
+    """只取排程表第 2 列（项），避免把'内容/依赖'列提到的其他条目误算进本波。"""
+    s = line.strip()
+    if not s.startswith("|"):
+        return ""
+    cells = [c.strip() for c in s.strip("|").split("|")]
+    if len(cells) < 4 or cells[0] == "轨道" or all(re.fullmatch(r":?-{2,}:?", c) for c in cells):
+        return ""
+    return cells[1]
+
+
 def wave_info(plan: str, issue_id: str) -> list[str]:
     """返回条目所在的波次标题与表格行（含轨道/依赖）。"""
     hits: list[str] = []
@@ -63,7 +94,8 @@ def wave_info(plan: str, issue_id: str) -> list[str]:
     for line in plan.splitlines():
         if line.startswith("### "):
             wave = line[4:].strip()
-        if line.strip().startswith("|") and re.search(rf"\b{issue_id}\b", line):
+        cell = _track_item_cells(line)
+        if cell and re.search(rf"\b{issue_id}\b", cell):
             hits.append(f"[{wave}] {line.strip()}")
     return hits
 
@@ -78,7 +110,7 @@ def dep_status(md: str, items: dict[str, dict], issue_id: str) -> list[str]:
         if line.startswith("### ") or line.startswith("## "):
             break
         if line.startswith("- ") and re.search(rf"\b{issue_id}\b", line):
-            refs = re.findall(r"\b([A-J]\d+)\b", line)
+            refs = re.findall(r"\b([A-Z]\d+)\b", line)
             states = ", ".join(
                 f"{r}={items[r]['status']}" for r in dict.fromkeys(refs) if r in items
             )
@@ -155,7 +187,7 @@ def cmd_done(issue_id: str, args: argparse.Namespace) -> int:
 
     if BUILDER.exists():
         r = subprocess.run([sys.executable, str(BUILDER)], cwd=ROOT,
-                           capture_output=True, text=True, encoding="utf-8")
+                           capture_output=True, text=True)
         print(r.stdout.strip() or r.stderr.strip())
     print(f"{issue_id} → {new_status}；日志已记入 {LOG.relative_to(ROOT)}")
     return 0
@@ -171,8 +203,9 @@ def cmd_progress() -> int:
     for line in plan.splitlines():
         if line.startswith("### "):
             wave = line[4:].strip()
-        if line.strip().startswith("|"):
-            for r in re.findall(r"\b([A-J]\d+)\b", line):
+        cell = _track_item_cells(line)
+        if cell:
+            for r in re.findall(r"\b([A-Z]\d+)\b", cell):
                 if r in items and r not in assigned:
                     buckets.setdefault(wave, []).append(r)
                     assigned.add(r)
@@ -183,7 +216,12 @@ def cmd_progress() -> int:
         mark = "✅" if len(done) == len(ids) else ("🔶" if done else "⬜")
         print(f"{mark} {w}: {len(done)}/{len(ids)}"
               + (f"  已完成: {','.join(done)}" if done else ""))
-    print(f"\n总计 {total_done}/{len(items)}")
+    # 全量口径：已完成/已接受的条目无论在不在排程内都要计入，否则"总计"会低报。
+    all_done = [r for r, v in items.items() if v["status"] in ("DONE", "ACCEPTED")]
+    if total_done < len(all_done):
+        print(f"（排程外已完成: {','.join(sorted(set(all_done) - assigned))}）")
+    print(f"\n总计 {len(all_done)}/{len(items)} 已完成/已接受；"
+          f"排程覆盖 {len(assigned)}/{len(items)} 项")
     return 0
 
 

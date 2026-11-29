@@ -17,37 +17,6 @@ export const workflows = [
     prompt:
       "先给我完整模拟面试的大纲，说明每个环节考察什么。准备好后从自我介绍开始，一次只问一个问题。",
   },
-  {
-    id: "prep",
-    name: "岗位备战计划",
-    role: "coach",
-    prompt:
-      "开始岗位备战计划。先确认我的目标岗位与 JD，解释你需要哪些信息以及怎样从要求推导学习优先级。",
-  },
-  {
-    id: "digest",
-    name: "面经深度消化",
-    role: "collect",
-    prompt: "开始面经深度消化。先引导我提供材料，说明如何提取考点、练习并沉淀错题。",
-  },
-  {
-    id: "project",
-    name: "项目经历打磨",
-    role: "resume",
-    prompt: "开始项目经历打磨。先请我选择项目，说明如何用 STAR 组织我本人有依据的项目经历。",
-  },
-  {
-    id: "review",
-    name: "错题本智能复习",
-    role: "coach",
-    prompt: "开始错题复习。请先问我想复习哪次报告里的失分项，并说明怎样选择能验证掌握的题。",
-  },
-  {
-    id: "boost",
-    name: "能力突破训练",
-    role: "analyst",
-    prompt: "开始能力突破训练。请说明怎样从独立作答定位薄弱项、安排专项练习和重评估。",
-  },
 ] as const;
 
 export type Role = (typeof roles)[number]["id"];
