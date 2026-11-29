@@ -19,7 +19,7 @@ import logging
 import logging.handlers
 import re
 import runpy
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr
 from pathlib import Path
 from uuid import uuid4
 
@@ -149,7 +149,7 @@ def test_safe_id_filter_and_context_binding():
 
 def test_default_mode_mints_server_id_and_never_reflects_caller_headers(restored_logging):
     buffer = io.StringIO()
-    with redirect_stdout(buffer):
+    with redirect_stderr(buffer):
         obs.configure_logging(_settings(), force=True)
         status, headers, state = _run_asgi(
             obs.RequestContextMiddleware,
@@ -197,7 +197,7 @@ def test_json_logging_binds_context_for_structlog_and_stdlib_without_clobbering_
     restored_logging, caplog
 ):
     buffer = io.StringIO()
-    with redirect_stdout(buffer), caplog.at_level(logging.INFO):
+    with redirect_stderr(buffer), caplog.at_level(logging.INFO):
         obs.configure_logging(_settings(), force=True)
         with obs.bind_correlation_context("corr-1", "trace-1"):
             structlog.get_logger("careerpilot.test").info("sample.event", answer=42)
@@ -220,7 +220,7 @@ def test_json_logging_binds_context_for_structlog_and_stdlib_without_clobbering_
 
 def test_access_log_is_json_and_leaks_no_sensitive_fields(restored_logging):
     buffer = io.StringIO()
-    with redirect_stdout(buffer):
+    with redirect_stderr(buffer):
         obs.configure_logging(_settings(), force=True)
         _run_asgi(
             obs.RequestContextMiddleware,
@@ -401,7 +401,7 @@ async def test_e2e_three_point_correlation_trusted_proxy_study_chat(
     monkeypatch.setitem(app.dependency_overrides, get_session, override_db)
 
     log_buffer = io.StringIO()
-    with redirect_stdout(log_buffer):
+    with redirect_stderr(log_buffer):
         obs.configure_logging(_settings(), force=True)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
@@ -564,7 +564,7 @@ async def test_e2e_three_point_correlation_default_mode_and_durable_workers(
     monkeypatch.setattr(assessment_worker, "evaluate", evaluate_with_model_call)
 
     worker_log_buf = io.StringIO()
-    with redirect_stdout(worker_log_buf):
+    with redirect_stderr(worker_log_buf):
         obs.configure_logging(_settings(), force=True)
         async with factory() as worker_db:
             claim = await assessment_jobs.claim_step(worker_db, "g1-assessment-worker")
