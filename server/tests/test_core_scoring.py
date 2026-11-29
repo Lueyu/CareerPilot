@@ -159,8 +159,9 @@ async def test_frozen_question_rubric_and_answer_control_scoring():
 
 @pytest.mark.asyncio
 async def test_open_question_fails_closed_without_model():
+    from app.services.llm import LLMCallResult
     from app.services.llm_judge import judge_open_answer
-    adapter = NS(active=False, chat=AsyncMock(return_value=None))
+    adapter = NS(active=False, complete=AsyncMock(return_value=LLMCallResult(ok=False, error={"kind": "configuration"})))
     exam = exam_fixture("open")
     eq = exam.questions[0]
     frozen_q = exams._assessment_question(eq)
@@ -318,12 +319,14 @@ def test_failed_question_breakdown_does_not_invent_zero_score():
 
 @pytest.mark.asyncio
 async def test_judge_rejects_nonfinite_score_and_unmapped_missing_criterion():
+    import json
+    from app.services.llm import LLMCallResult
     from app.services.llm_judge import judge_open_answer
     for payload in [
         {"points": float("nan"), "reasoning": "Fixture quoted answer", "hit": [], "missing": ["grounding"]},
         {"points": 0, "reasoning": "Fixture quoted answer", "hit": [], "missing": ["invented unrelated criterion"]},
     ]:
-        adapter = NS(chat=AsyncMock(return_value={"content": payload}))
+        adapter = NS(complete=AsyncMock(return_value=LLMCallResult(ok=True, content=json.dumps(payload, allow_nan=True))))
         result = await judge_open_answer(adapter, title="Fixture", skill_name="RAG",
                                         rubric={"max_points": 5, "points": [{"title": "grounding"}]}, text="my answer")
         assert result is None
