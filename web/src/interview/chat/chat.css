@@ -1123,6 +1123,12 @@
   padding: 4px 9px;
 }
 
+.ia-chat-composer-actions > button:not(.ia-chat-send):not(:disabled):hover {
+  background: var(--cp-bg-hover);
+  border-color: var(--cp-border-default);
+  color: var(--cp-text-primary);
+}
+
 .ia-summon-row {
   display: inline-flex;
   align-items: center;

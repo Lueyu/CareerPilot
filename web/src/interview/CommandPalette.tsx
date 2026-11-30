@@ -123,13 +123,17 @@ export default function CommandPalette({
       setRecentChats([]);
       setBankQuestions([]);
       setLoading(false);
-      const hasOtherOpenModal =
-        typeof document !== "undefined" &&
-        typeof document.querySelector === "function" &&
-        Boolean(
-          document.querySelector('[role="dialog"][aria-modal="true"], dialog[open], .modal-mask'),
-        );
-      if (!hasOtherOpenModal && previous && previous.isConnected !== false) {
+      const otherModal =
+        typeof document !== "undefined" && typeof document.querySelector === "function"
+          ? document.querySelector('[role="dialog"][aria-modal="true"], dialog[open], .modal-mask')
+          : null;
+      const canRestore =
+        !otherModal ||
+        (previous != null &&
+          typeof (otherModal as { contains?: (node: unknown) => boolean }).contains ===
+            "function" &&
+          (otherModal as { contains: (node: unknown) => boolean }).contains(previous));
+      if (canRestore && previous && previous.isConnected !== false) {
         previous.focus();
       }
     }
