@@ -7,7 +7,8 @@ type BrandEmblemProps = {
 
 /** Continuous-corner squircle brand mark with indigo gradient and navigation star. */
 export function BrandEmblem({ size = 32, className }: BrandEmblemProps) {
-  const gradId = useId();
+  const safeId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const gradId = `cp-brand-grad-${safeId}`;
   return (
     <svg
       data-testid="cp-brand-emblem"

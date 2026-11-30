@@ -28,5 +28,6 @@ export function InterviewIcon({
   if (name === "brand") {
     return <BrandEmblem size={size} />;
   }
-  return <Icon name={name as IconName} size={size} />;
+  const iconName: IconName = name;
+  return <Icon name={iconName} size={size} />;
 }

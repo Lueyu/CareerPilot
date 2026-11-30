@@ -1,20 +1,20 @@
 import {
-  AlertCircle,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
   AudioLines,
-  BarChart3,
   BookOpen,
   Bookmark,
   Brain,
+  ChartColumn,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleAlert,
   Clipboard,
   Clock,
-  Code2,
+  CodeXml,
   Cpu,
   Database,
   FileText,
@@ -47,7 +47,7 @@ import {
 } from "lucide-react";
 
 const iconRegistry = {
-  alert: AlertCircle,
+  alert: CircleAlert,
   "arrow-left": ArrowLeft,
   "arrow-right": ArrowRight,
   "arrow-up": ArrowUp,
@@ -61,7 +61,7 @@ const iconRegistry = {
   "chevron-right": ChevronRight,
   clipboard: Clipboard,
   clock: Clock,
-  code: Code2,
+  code: CodeXml,
   model: Cpu,
   file: FileText,
   filter: Filter,
@@ -89,7 +89,7 @@ const iconRegistry = {
   target: Target,
   user: User,
   close: X,
-  chart: BarChart3,
+  chart: ChartColumn,
   memory: Database,
 } as const satisfies Record<string, LucideIcon>;
 
