@@ -1,6 +1,7 @@
 import { Link, Navigate, useParams } from "react-router-dom";
 import { getWorkspace, type ExamHistoryPage } from "../../api/client";
 import type { PodcastLibrary } from "../../api/podcasts";
+import { LiveWaveform } from "../kit/MotionFeedback";
 import Questions from "./Questions";
 import { History, Materials, Projects, type StudyNoteSummary } from "./Collections";
 import InterviewNotes, { type PendingImports, type InterviewSet } from "./InterviewNotes";
@@ -61,7 +62,12 @@ function LibraryHome() {
   const history = useRead<ExamHistoryPage>("/exams/history");
   const materials = useRead<Items<StudyNoteSummary>>("/study/notes");
   const podcasts = useRead<PodcastLibrary>("/podcasts");
-  const counts = {
+  const ready = readyEpisodes(podcasts.data?.episodes ?? []);
+  const pendingDraftCount = (pending.data?.imports ?? []).reduce(
+    (sum, batch) => sum + batch.items.filter((item) => item.status === "DRAFT").length,
+    0,
+  );
+  const counts: Record<string, number | undefined> = {
     questions: bank.error ? undefined : bank.data?.total,
     projects: projects.error ? undefined : projects.data?.items.length,
     notes:
@@ -70,63 +76,101 @@ function LibraryHome() {
         : undefined,
     history: history.error ? undefined : history.data?.total_count,
     materials: materials.error ? undefined : materials.data?.items.length,
+    podcasts: podcasts.error ? undefined : ready.length,
   };
-  const ready = readyEpisodes(podcasts.data?.episodes ?? []);
   const resumed = ready.find(
     (episode) =>
       episode.position_seconds > 0 && episode.position_seconds < episode.duration_seconds,
   );
   const episode = resumed ?? ready[0];
+  const episodeProgress =
+    episode && episode.duration_seconds > 0
+      ? Math.min(1, Math.max(0, episode.position_seconds / episode.duration_seconds))
+      : 0;
+
+  const badgeFor = (id: string): { label: string; tone: "pass" | "partial" | "neutral" } | null => {
+    if (id === "notes" && pendingDraftCount > 0) {
+      return { label: `${pendingDraftCount} 题待审草稿`, tone: "partial" };
+    }
+    if (id === "questions" && counts.questions != null && counts.questions > 0) {
+      return { label: "已审核题库", tone: "pass" };
+    }
+    if (id === "materials") {
+      return { label: "Markdown / KaTeX", tone: "neutral" };
+    }
+    if (id === "podcasts" && resumed) {
+      return { label: `${duration(resumed.position_seconds)} 待续听`, tone: "pass" };
+    }
+    return null;
+  };
 
   return (
     <>
-      <PageTitle title="资料库" intro="管理题目、项目背景、面经、考试记录与学习资料。">
-        <ButtonLink to="/library/notes?import=1">
+      <PageTitle
+        title="资料库"
+        intro="管理题目、项目背景、面经、考试记录与学习资料；任一条目均可一键带入聊天开练。"
+      >
+        <ButtonLink to="/library/notes?import=1" primary>
           <Icon name="paperclip" />
           导入面经
         </ButtonLink>
       </PageTitle>
-      <div className="ial-library-grid">
-        {sections.slice(0, 5).map(
-          ({ id, title, description, unit }) =>
-            id !== "podcasts" && (
-              <Link
-                key={id}
-                to={`/library/${id}`}
-                className={`ial-panel ial-destination ial-destination-${id}`}
-              >
-                <span className="ial-destination-top">
-                  <Icon name={id} tile />
+      <div className="ial-library-grid cp-lib-grid-6">
+        {sections.map(({ id, title, description, unit }) => {
+          const badge = badgeFor(id);
+          return (
+            <Link
+              key={id}
+              to={`/library/${id}`}
+              className={`ial-panel ial-destination ial-destination-${id}`}
+            >
+              <span className="ial-destination-top">
+                <Icon name={id} tile />
+                {badge ? (
+                  <span className={`cp-lib-badge cp-lib-badge-${badge.tone} cp-tabular`}>
+                    {badge.label}
+                  </span>
+                ) : (
                   <Icon name="arrow" />
-                </span>
-                <h2>{title}</h2>
-                <p>{description}</p>
-                <span className="ial-count">
-                  <strong>{counts[id] ?? "—"}</strong>
-                  <small>{counts[id] == null ? "数量暂不可用" : unit}</small>
-                </span>
-              </Link>
-            ),
-        )}
+                )}
+              </span>
+              <h2>{title}</h2>
+              <p>{description}</p>
+              <span className="ial-count">
+                <strong className="cp-tabular">{counts[id] ?? "—"}</strong>
+                <small>{counts[id] == null ? "数量暂不可用" : unit}</small>
+              </span>
+            </Link>
+          );
+        })}
       </div>
-      <section className="ial-panel ial-library-podcast">
+      <section className="ial-panel ial-library-podcast cp-lib-podcast-bar">
         <header>
           <h2>
             <Icon name="podcasts" tile />
-            通勤播客
+            继续通勤播客
           </h2>
-          <small>{resumed ? "上次听到 " + duration(resumed.position_seconds) : ""}</small>
+          <small className="cp-tabular">
+            {resumed ? "上次听到 " + duration(resumed.position_seconds) : ""}
+          </small>
         </header>
         {episode && !podcasts.error ? (
-          <div className="ial-podcast-home-row">
-            <Icon name="podcasts" tile />
+          <div className="ial-podcast-home-row cp-lib-podcast-row">
+            <div className="cp-lib-wave-wrap">
+              <LiveWaveform
+                playing={false}
+                bars={18}
+                progress={episodeProgress}
+                ariaLabel={`${episode.title} 播放进度`}
+              />
+            </div>
             <div>
               <strong>{episode.title}</strong>
-              <small>
+              <small className="cp-tabular">
                 {[episode.topic, duration(episode.duration_seconds)].filter(Boolean).join(" · ")}
               </small>
             </div>
-            <ButtonLink to={`/library/podcasts?episode=${episode.id}`}>
+            <ButtonLink to={`/library/podcasts?episode=${episode.id}`} primary>
               {resumed ? "继续听" : "播放这集"}
             </ButtonLink>
           </div>

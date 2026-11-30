@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { api, getWorkspace, type BenchmarkData, type ExamHistoryPage } from "../../api/client";
+import { EvidenceGauge } from "../kit/EvidenceGauge";
+import { HonestRadar } from "../kit/HonestRadar";
+import { Icon as KitIcon } from "../kit/Icon";
 import {
   ButtonLink,
   chatLink,
@@ -12,15 +15,7 @@ import {
   useAction,
   useRead,
 } from "./ui";
-import {
-  ExamTrend,
-  MatchRing,
-  Radar,
-  matchPercent,
-  percent,
-  scoreTimeline,
-  type Domain,
-} from "./charts";
+import { ExamTrend, percent, scoreTimeline, type Domain } from "./charts";
 
 type Standard = BenchmarkData["standard"];
 type BenchmarkRow = Omit<BenchmarkData["rows"][number], "skill_key" | "skill"> & {
@@ -166,6 +161,7 @@ function WorkspaceCompetency() {
   const history = useRead<ExamHistoryPage>("/exams/history");
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState<SavedJob>();
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const standard = benchmark.data?.standard;
   const latest = jobs.data?.items.find((job) => job.status === "APPLIED") ?? jobs.data?.items[0];
   const domains: Domain[] = (benchmark.data?.rows ?? []).flatMap((row) =>
@@ -188,17 +184,23 @@ function WorkspaceCompetency() {
       : [],
   );
   const measured = domains.filter((domain) => domain.current !== null).length;
+  const passedDomains = domains.filter(
+    (domain) => domain.current !== null && domain.current >= domain.target,
+  );
   const gaps = domains
     .filter((domain) => domain.current !== null && domain.target > domain.current)
     .sort(
       (a, b) => (b.target - (b.current ?? 0)) * b.weight - (a.target - (a.current ?? 0)) * a.weight,
     );
+  const unknownCount = domains.length - measured;
   const gapsSet = new Set(gaps.map((domain) => domain.key));
   const recommendations = [
     ...gaps,
     ...domains.filter((domain) => domain.status === "NEEDS_VALIDATION" && !gapsSet.has(domain.key)),
   ].slice(0, 3);
   const fallbackUnknown = domains.find((domain) => domain.current == null);
+  const activeDomain =
+    domains.find((d) => d.key === selectedKey) ?? gaps[0] ?? fallbackUnknown ?? domains[0];
   const points = scoreTimeline(history.data?.history ?? []);
   const savedActive = saved?.applied.version && saved.applied.version === standard?.version;
 
@@ -256,28 +258,202 @@ function WorkspaceCompetency() {
           />
         )}
       </section>
-      <div className="ial-bench-grid">
-        <section className="ial-panel">
-          <PanelTitle icon="projects" title="能力对比" detail="0–100 分" />
+      <div className="cp-comp-hero-grid">
+        <section className="ial-panel cp-comp-radar-panel">
+          <PanelTitle
+            icon="projects"
+            title="诚实能力雷达 · 交互下钻"
+            detail="仅依据独立作答证据，证据不足保持 UNKNOWN（绝不折算为 0）"
+          />
           {domains.length ? (
-            <>
-              <div className="ial-chart-pair">
-                <Radar domains={domains} />
-                <MatchRing
-                  value={matchPercent(domains)}
-                  measured={measured}
-                  total={domains.length}
+            <div className="cp-comp-radar-body">
+              <div className="cp-comp-radar-stage">
+                <HonestRadar
+                  domains={domains}
+                  selectedKey={activeDomain?.key ?? null}
+                  onSelectDomain={(domain) => setSelectedKey(domain.key)}
                 />
+                <div className="cp-comp-legend cp-tabular">
+                  <span>
+                    <i className="cp-comp-dot-measured" aria-hidden="true" />
+                    已测能力 ({measured})
+                  </span>
+                  <span>
+                    <i className="cp-comp-dot-target" aria-hidden="true" />
+                    岗位目标
+                  </span>
+                  <span>
+                    <i className="cp-comp-dot-unknown" aria-hidden="true" />
+                    UNKNOWN ({unknownCount})
+                  </span>
+                </div>
               </div>
-              <p className="ial-legend">
-                <span>你的能力</span>
-                <span>岗位要求</span>按有证据维度的岗位权重加权，单项达标计满。
-              </p>
-            </>
+              {activeDomain ? (
+                <div className="cp-comp-drilldown" aria-live="polite">
+                  <div className="cp-comp-drill-head">
+                    <strong>下钻 · {activeDomain.name}</strong>
+                    <span
+                      className={`cp-comp-pill cp-tabular ${
+                        activeDomain.current === null
+                          ? "is-unknown"
+                          : activeDomain.current >= activeDomain.target
+                            ? "is-pass"
+                            : "is-gap"
+                      }`}
+                    >
+                      {activeDomain.current === null
+                        ? "证据不足 UNKNOWN"
+                        : activeDomain.current >= activeDomain.target
+                          ? "已达标"
+                          : `缺口 -${(activeDomain.target - activeDomain.current).toFixed(1)}`}
+                    </span>
+                  </div>
+                  <p className="cp-comp-drill-levels cp-tabular">
+                    当前{" "}
+                    <strong>
+                      {activeDomain.current === null
+                        ? "UNKNOWN"
+                        : `L${activeDomain.current.toFixed(1)}`}
+                    </strong>{" "}
+                    · 目标 <strong>L{activeDomain.target.toFixed(1)}</strong> · 独立覆盖{" "}
+                    <strong>{activeDomain.evidence}</strong> 题组
+                  </p>
+                  <p className="cp-comp-drill-note">
+                    {activeDomain.next ||
+                      (activeDomain.current === null
+                        ? "该能力域尚无独立作答证据，建议先做一次同域限时首测。"
+                        : activeDomain.current >= activeDomain.target
+                          ? "已达当前岗位要求，可安排跨题独立复测巩固稳定性。"
+                          : "建议先在聊天工作台拆解薄弱点，再抽同域新题独立验证。")}
+                  </p>
+                  <div className="ial-actions">
+                    <ButtonLink to={chatLink("boost", activeDomain.name)} primary>
+                      <KitIcon name="chat" size={14} />
+                      在聊天中攻克此域
+                    </ButtonLink>
+                    <ButtonLink to={examLink(activeDomain.name)}>
+                      <KitIcon name="target" size={14} />
+                      {activeDomain.current === null ? "发起同域首测" : "同域新题复测"}
+                    </ButtonLink>
+                  </div>
+                </div>
+              ) : null}
+            </div>
           ) : (
             <QueryState empty="岗位要求和能力证据就绪后显示能力图。" />
           )}
         </section>
+
+        <section className="ial-panel cp-comp-gauge-panel">
+          <PanelTitle
+            icon="chart"
+            title="证据覆盖状态"
+            detail={`${measured} / ${domains.length}`}
+          />
+          {domains.length ? (
+            <div className="cp-comp-gauge-body">
+              <EvidenceGauge
+                domains={domains}
+                selectedKey={activeDomain?.key ?? null}
+                onSelectDomain={(domain) => setSelectedKey(domain.key)}
+                subtitle="有独立证据"
+                unknownLabel="域 UNKNOWN"
+              />
+              <ul className="cp-comp-summary-rows">
+                <li>
+                  <span>已达标能力域</span>
+                  <strong className="cp-tabular is-pass">
+                    {passedDomains.length} / {domains.length}
+                  </strong>
+                </li>
+                <li>
+                  <span>待提升缺口域</span>
+                  <strong className="cp-tabular is-gap">
+                    {gaps.length} / {domains.length}
+                  </strong>
+                </li>
+                <li>
+                  <span>证据不足 UNKNOWN</span>
+                  <strong className="cp-tabular is-unknown">
+                    {unknownCount} / {domains.length}
+                  </strong>
+                </li>
+              </ul>
+              <p className="ial-muted">
+                学习完成仅代表学过，需通过同域新题独立复测才更新能力等级。
+              </p>
+            </div>
+          ) : (
+            <QueryState empty="累积能力证据后显示覆盖分布。" />
+          )}
+        </section>
+      </div>
+
+      {domains.length > 0 && (
+        <section className="ial-panel cp-comp-matrix-panel">
+          <PanelTitle
+            icon="projects"
+            title="分域能力与行动矩阵"
+            detail={`${domains.length} 项能力域`}
+          />
+          <div className="cp-comp-matrix-list">
+            {domains.map((domain) => {
+              const isSelected = activeDomain?.key === domain.key;
+              const isUnknown = domain.current === null;
+              const delta = isUnknown ? null : Number((domain.current! - domain.target).toFixed(1));
+              return (
+                <div
+                  key={domain.key}
+                  className={`cp-comp-matrix-row${isSelected ? " is-selected" : ""}`}
+                >
+                  <button
+                    type="button"
+                    className="cp-comp-matrix-select"
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedKey(domain.key)}
+                  >
+                    <strong>{domain.name}</strong>
+                    <span className="cp-tabular">
+                      {isUnknown ? "UNKNOWN" : `L${domain.current!.toFixed(1)}`} / L
+                      {domain.target.toFixed(1)}
+                    </span>
+                    <span className="cp-tabular">{domain.evidence} 题组</span>
+                    <span
+                      className={`cp-comp-pill cp-tabular ${
+                        isUnknown ? "is-unknown" : delta! >= 0 ? "is-pass" : "is-gap"
+                      }`}
+                    >
+                      {isUnknown
+                        ? "证据不足"
+                        : delta! >= 0
+                          ? delta! > 0
+                            ? `超目标 +${delta}`
+                            : "已达标"
+                          : `低于目标 ${delta}`}
+                    </span>
+                  </button>
+                  <div className="cp-comp-matrix-cta">
+                    <ButtonLink
+                      to={
+                        isUnknown
+                          ? examLink(domain.name)
+                          : delta! < 0
+                            ? chatLink("boost", domain.name)
+                            : examLink(domain.name)
+                      }
+                      primary={isUnknown || delta! < 0}
+                    >
+                      {isUnknown ? "发起首测" : delta! < 0 ? "带入聊天攻克" : "独立复测"}
+                    </ButtonLink>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <div className="ial-bench-grid">
         <section className="ial-panel">
           <PanelTitle icon="chart" title="差距分布" detail="距离岗位要求" />
           <GapList domains={domains} />

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useLocale, useT } from "../../i18n";
 import { Link } from "react-router-dom";
+import { EvidenceGauge } from "../kit/EvidenceGauge";
+import { HonestRadar } from "../kit/HonestRadar";
 import { ReadCard } from "./ui";
 import { chatUrl, questionSearch, type LibraryInventory } from "./model";
 
@@ -17,66 +19,8 @@ interface Benchmark {
   rows: BenchmarkRow[];
 }
 
-function SkillRadar({ rows }: { rows: BenchmarkRow[] }) {
-  const ceiling = Math.max(
-    4,
-    ...rows.map((row) => Math.max(row.target_level, row.current_level ?? 0)),
-  );
-  const axis = (index: number, ratio: number) => {
-    const angle = (index * 2 * Math.PI) / rows.length - Math.PI / 2;
-    return [110 + Math.cos(angle) * 62 * ratio, 96 + Math.sin(angle) * 62 * ratio];
-  };
-  const grid = (ratio: number) => rows.map((_, index) => axis(index, ratio).join(",")).join(" ");
-  const target = rows
-    .map((row, index) => axis(index, row.target_level / ceiling).join(","))
-    .join(" ");
-  const observed = rows.map((row, index) =>
-    row.current_level == null ? null : axis(index, row.current_level / ceiling),
-  );
-  return (
-    <svg
-      className="ia-chat-radar"
-      viewBox="0 0 220 198"
-      role="img"
-      aria-label="实测能力与岗位要求雷达图"
-    >
-      {[0.25, 0.5, 0.75, 1].map((ratio) => (
-        <polygon key={ratio} points={grid(ratio)} fill="none" className="ia-chat-gridline" />
-      ))}
-      <polygon points={target} className="ia-chat-target" />
-      {observed.every((point) => point !== null) && (
-        <polygon points={observed.join(" ")} className="ia-chat-series" />
-      )}
-      {rows.map((row, index) => {
-        const [x, y] = axis(index, 1.17);
-        const point = observed[index];
-        return (
-          <g key={row.skill.key}>
-            <line
-              x1="110"
-              y1="96"
-              x2={axis(index, 1)[0]}
-              y2={axis(index, 1)[1]}
-              className="ia-chat-gridline"
-            />
-            <text x={x} y={y + 4} textAnchor={x < 99 ? "end" : x > 121 ? "start" : "middle"}>
-              {row.skill.name.slice(0, 6)}
-            </text>
-            {point && (
-              <circle cx={point[0]} cy={point[1]} r={3.2} className="ia-chat-point">
-                <title>
-                  {row.skill.name} {row.current_level}
-                </title>
-              </circle>
-            )}
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
 export function BenchmarkCard() {
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   return (
     <ReadCard<Benchmark>
       title="岗位能力快照"
@@ -84,31 +28,30 @@ export function BenchmarkCard() {
       render={({ standard, rows }) => {
         if (!standard || !rows.length)
           return <p>此工作区暂无岗位标准。导入一份 JD 后，可以查看其要求和现有能力证据。</p>;
-        const measured = rows.flatMap((row) =>
-          row.current_level == null ? [] : [{ ...row, level: row.current_level }],
-        );
-        const scored = measured.filter((row) => row.target_level > 0 && row.weight_pct > 0);
-        const weight = scored.reduce((sum, row) => sum + row.weight_pct, 0);
-        const ratio = weight
-          ? Math.round(
-              (100 *
-                scored.reduce(
-                  (sum, row) => sum + row.weight_pct * Math.min(1, row.level / row.target_level),
-                  0,
-                )) /
-                weight,
-            )
-          : null;
+        const radarDomains = rows.slice(0, 6).map((row) => ({
+          key: row.skill.key,
+          name: row.skill.name,
+          current:
+            row.current_level != null && row.evidence_coverage > 0 && row.status !== "UNKNOWN"
+              ? row.current_level
+              : null,
+          target: row.target_level,
+          status: row.status,
+          evidence: row.evidence_coverage,
+        }));
+        const measured = radarDomains.filter((d) => d.current !== null);
         const largest = [...measured].sort(
-          (a, b) => b.target_level - b.level - (a.target_level - a.level),
+          (a, b) => b.target - (b.current ?? 0) - (a.target - (a.current ?? 0)),
         )[0];
-        const missing = rows.length - measured.length;
+        const missing = radarDomains.length - measured.length;
+        const active =
+          radarDomains.find((d) => d.key === selectedKey) ?? largest ?? radarDomains[0];
         return (
           <>
             <p>
-              {largest && largest.level < largest.target_level
+              {largest && (largest.current ?? 0) < largest.target
                 ? "优先检查「" +
-                  largest.skill.name +
+                  largest.name +
                   "」。它在已评估维度里与岗位目标差距最大，适合先用新题验证具体缺口。"
                 : measured.length
                   ? "已测维度达到当前岗位目标，可以安排延迟复测，检查换一道题后是否仍能独立作答。"
@@ -116,32 +59,30 @@ export function BenchmarkCard() {
               {missing > 0 && " 还有 " + missing + " 个维度缺少证据。"}
             </p>
             <div className="ia-chat-metrics">
-              {rows.length >= 3 && <SkillRadar rows={rows.slice(0, 6)} />}
-              <div className="ia-chat-ratio">
-                {ratio === null ? (
-                  <strong>待评估</strong>
-                ) : (
-                  <>
-                    <svg viewBox="0 0 84 84" aria-hidden="true">
-                      <circle cx="42" cy="42" r="36" className="ia-chat-ratio-track" />
-                      <circle
-                        cx="42"
-                        cy="42"
-                        r="36"
-                        pathLength="100"
-                        strokeDasharray={ratio + " 100"}
-                        className="ia-chat-ratio-ring"
-                      />
-                    </svg>
-                    <strong>{ratio}%</strong>
-                  </>
-                )}
-                <small>
-                  已测维度匹配度 · {measured.length}/{rows.length}
-                </small>
-              </div>
+              {radarDomains.length >= 3 && (
+                <HonestRadar
+                  domains={radarDomains}
+                  selectedKey={active?.key ?? null}
+                  onSelectDomain={(d) => setSelectedKey(d.key)}
+                />
+              )}
+              <EvidenceGauge
+                domains={radarDomains}
+                size={136}
+                selectedKey={active?.key ?? null}
+                onSelectDomain={(d) => setSelectedKey(d.key)}
+                subtitle="有独立证据"
+                unknownLabel="域 UNKNOWN"
+              />
             </div>
-            {rows.length >= 3 && (
+            {active ? (
+              <p className="ia-chat-drill-note cp-tabular" aria-live="polite">
+                <strong>{active.name}</strong>：实测{" "}
+                {active.current === null ? "UNKNOWN" : `L${active.current.toFixed(1)}`} / 目标 L
+                {active.target.toFixed(1)} · {active.evidence} 份独立覆盖
+              </p>
+            ) : null}
+            {radarDomains.length >= 3 && (
               <div className="ia-chat-chart-legend">
                 <span>实测能力</span>
                 <span>岗位要求</span>
