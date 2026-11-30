@@ -157,6 +157,7 @@ export default function Podcasts() {
   const waveProgress = safeDuration > 0 ? Math.min(1, safePosition / safeDuration) : 0;
   const handleWaveSeek =
     safeDuration > 0 ? (ratio: number) => audio.seek(ratio * safeDuration) : undefined;
+  const playbackError = audio.error || progressError;
   const playerError = audio.error || action.error || progressError;
 
   function step(direction: -1 | 1, autoplay: boolean) {
@@ -432,7 +433,7 @@ export default function Podcasts() {
         </PodcastDialog>
       )}
       <audio ref={audio.element} preload="auto" hidden />
-      {!device && !showPlayer && playerError && <QueryState error={playerError} />}
+      {!device && !showPlayer && playbackError && <QueryState error={playbackError} />}
       {!device && current && !showPlayer && (
         <aside className="ial-panel ial-player-bar cp-pod-minibar" aria-label="播客迷你播放器">
           <div className="cp-pod-mini-wave">
@@ -717,10 +718,7 @@ export default function Podcasts() {
             </div>
           </details>
           {notice && <p role="status">{notice}</p>}
-          <QueryState
-            loading={audio.loading}
-            error={audio.error || action.error || progressError}
-          />
+          <QueryState loading={audio.loading} error={playerError} />
         </section>
       </PodcastDialog>
     </div>

@@ -591,11 +591,14 @@ test("Podcasts 26-tick RotaryKnob maps all 6 detents 1:1, handles Arrow/PageUp/P
   });
   assert.equal(collectText(view.root.findByProps({ "aria-label": "切换倍速" })).trim(), "0.75×");
 
-  // Audio error while mini-bar is collapsed must surface an alert
+  // Audio error while mini-bar is collapsed must surface exactly one alert
   await act(async () => {
     fakeAudio.dispatchEvent(new Event("error"));
   });
-  assert.match(collectText(view.toJSON()), /音频无法播放，请重试/);
+  const audioAlerts = view.root
+    .findAllByProps({ role: "alert" })
+    .filter((node) => collectText(node).includes("音频无法播放，请重试"));
+  assert.equal(audioAlerts.length, 1);
 
   // Open zero-duration episode #22: LiveWaveform must NOT be an interactive slider, range & ±15s disabled
   const viewZero = await mountView(t, h(Podcasts), {
