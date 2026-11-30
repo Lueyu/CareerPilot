@@ -80,7 +80,7 @@
   width: 100%;
 }
 
-.ia-shell[data-rail-collapsed="true"] .ia-rail-head {
+.ia-shell[data-rail-collapsed="true"] .ia-rail .ia-rail-head {
   flex-direction: column;
   gap: 10px;
 }
@@ -191,7 +191,7 @@
   color: var(--cp-text-on-accent);
 }
 
-.ia-shell[data-rail-collapsed="true"] .ia-new {
+.ia-shell[data-rail-collapsed="true"] .ia-rail .ia-new {
   width: 40px;
   height: 40px;
   padding: 0;
@@ -218,7 +218,7 @@
     color var(--cp-dur-fast) var(--cp-ease-out);
 }
 
-.ia-shell[data-rail-collapsed="true"] .ia-nav a {
+.ia-shell[data-rail-collapsed="true"] .ia-rail .ia-nav a {
   width: 40px;
   height: 40px;
   min-height: 40px;
@@ -322,7 +322,7 @@
   border-color: var(--cp-border-subtle);
 }
 
-.ia-shell[data-rail-collapsed="true"] .ia-account-switch {
+.ia-shell[data-rail-collapsed="true"] .ia-rail .ia-account-switch {
   display: flex;
   justify-content: center;
   padding: 4px;
@@ -370,7 +370,7 @@
   color: var(--cp-status-gap-fg);
 }
 
-.ia-shell[data-rail-collapsed="true"] .ia-signout {
+.ia-shell[data-rail-collapsed="true"] .ia-rail .ia-signout {
   width: 38px;
   height: 36px;
   padding: 0;

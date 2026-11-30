@@ -645,6 +645,40 @@ test("mobile slide-out drawer exposes New Chat, recent chats, Demo badge, Worksp
     });
     assert.equal(view.root.findAllByProps({ className: "ia-drawer" }).length, 0);
 
+    // Reopen drawer and close via backdrop click
+    await act(async () => {
+      menuBtn().props.onClick();
+    });
+    const backdrop = view.root.findByProps({ className: "ia-drawer-backdrop" });
+    await act(async () => {
+      backdrop.props.onClick();
+    });
+    assert.equal(view.root.findAllByProps({ className: "ia-drawer" }).length, 0);
+
+    // Reopen drawer and close on pathname navigation
+    await act(async () => {
+      menuBtn().props.onClick();
+    });
+    assert.equal(view.root.findAllByProps({ className: "ia-drawer" }).length, 1);
+    await act(async () => {
+      await env.router.navigate("/library");
+    });
+    assert.equal(view.root.findAllByProps({ className: "ia-drawer" }).length, 0);
+
+    // Reopen drawer and close on query-param navigation within the same pathname
+    await act(async () => {
+      menuBtn().props.onClick();
+    });
+    assert.equal(view.root.findAllByProps({ className: "ia-drawer" }).length, 1);
+    await act(async () => {
+      await env.router.navigate("/library?view=recent");
+    });
+    assert.equal(
+      view.root.findAllByProps({ className: "ia-drawer" }).length,
+      0,
+      "Mobile drawer must auto-close on query-param navigation",
+    );
+
     // Reopen drawer and click Sign Out -> clears local session and returns to login form
     await act(async () => {
       menuBtn().props.onClick();
@@ -847,6 +881,25 @@ test("interview.css uses strictly 3-tier breakpoints (1120px & 768px only), cons
     ".ia-mobile-nav",
   ]) {
     assert.ok(css.includes(selector), `interview.css missing styles for ${selector}`);
+  }
+
+  // Collapsed-rail descendant rules must stay strictly scoped under .ia-rail so .ia-drawer stays full-width
+  for (const descendant of [".ia-new", ".ia-nav a", ".ia-account-switch", ".ia-signout"]) {
+    const scopedSelector = `.ia-shell[data-rail-collapsed="true"] .ia-rail ${descendant}`;
+    assert.ok(
+      css.includes(scopedSelector),
+      `Expected collapsed-rail style to be scoped strictly under .ia-rail: ${scopedSelector}`,
+    );
+  }
+  const collapsedDescendantSelectors = [
+    ...css.matchAll(/\.ia-shell\[data-rail-collapsed="true"\]\s+([^{,]+)/g),
+  ].map((m) => m[1].trim());
+  assert.ok(collapsedDescendantSelectors.length >= 5, "Expected collapsed-rail descendant rules");
+  for (const tail of collapsedDescendantSelectors) {
+    assert.ok(
+      tail === ".ia-rail" || tail.startsWith(".ia-rail ") || tail.startsWith(".ia-rail>") || tail.startsWith(".ia-rail:"),
+      `Collapsed-rail descendant selector must be scoped to .ia-rail, found: ".ia-shell[data-rail-collapsed=\\"true\\"] ${tail}"`,
+    );
   }
 
   // Respects prefers-reduced-motion

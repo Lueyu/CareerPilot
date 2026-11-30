@@ -64,7 +64,7 @@ export default function InterviewShell() {
 
   useEffect(() => {
     setMobileDrawerOpen(false);
-  }, [location.pathname]);
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     let current = true;
