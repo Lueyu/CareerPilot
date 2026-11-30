@@ -1423,6 +1423,7 @@
 .ia-brief-dismiss {
   width: 26px;
   padding: 0;
+  border: 0;
 }
 
 .ia-brief-toggle:hover,

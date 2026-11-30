@@ -67,7 +67,19 @@
   color: inherit;
 }
 
-.ia-chat button:where(:not(.cp-btn, .cp-hw-toggle, .cp-segmented-option, .cp-knob-detent-btn)) {
+:where(.ia-chat)
+  button:where(
+    :not(
+      .cp-btn,
+      .cp-hw-toggle,
+      .cp-segmented-option,
+      .cp-knob-detent-btn,
+      .ia-brief-toggle,
+      .ia-brief-dismiss,
+      .ia-mock-pressure-pill,
+      .ia-chat-palette-entry
+    )
+  ) {
   display: inline-flex;
   gap: 7px;
   align-items: center;
@@ -83,10 +95,19 @@
     color var(--cp-dur-fast) var(--cp-ease-out);
 }
 
-.ia-chat
-  button:where(:not(.cp-btn, .cp-hw-toggle, .cp-segmented-option, .cp-knob-detent-btn)):not(
-    :disabled
-  ):hover {
+:where(.ia-chat)
+  button:where(
+    :not(
+      .cp-btn,
+      .cp-hw-toggle,
+      .cp-segmented-option,
+      .cp-knob-detent-btn,
+      .ia-brief-toggle,
+      .ia-brief-dismiss,
+      .ia-mock-pressure-pill,
+      .ia-chat-palette-entry
+    )
+  ):not(:disabled):hover {
   background: var(--cp-bg-hover);
   border-color: var(--cp-border-strong);
 }
@@ -257,6 +278,7 @@
   display: grid;
   gap: 10px;
   min-width: 0;
+  scroll-margin-top: 96px;
 }
 
 .ia-chat-assistant > header {
@@ -627,7 +649,7 @@
   justify-self: start;
 }
 
-.ia-chat :is(input:not([type="checkbox"]), select, textarea) {
+.ia-chat :is(input:not([type="checkbox"]):not([type="range"]), select, textarea) {
   width: 100%;
   min-width: 0;
   border: 1px solid var(--chat-line);
@@ -789,26 +811,22 @@
 /* Sticky Compact 6-Stage Mock Interview Progress Bar                         */
 /* -------------------------------------------------------------------------- */
 
-.ia-mock-sticky-slot {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  padding: 12px 20px 6px;
-  background: linear-gradient(180deg, var(--cp-bg-canvas) 70%, transparent 100%);
-}
-
 .ia-mock-bar {
-  width: min(100%, 820px);
-  margin-inline: auto;
   display: grid;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 10px 14px;
   border-radius: var(--cp-radius-lg);
   border: 1px solid var(--cp-border-default);
   background: var(--cp-bg-glass);
   backdrop-filter: var(--cp-glass-blur);
   -webkit-backdrop-filter: var(--cp-glass-blur);
   box-shadow: var(--cp-shadow-ceramic);
+}
+
+.ia-mock-bar.is-sticky {
+  position: sticky;
+  top: 8px;
+  z-index: 10;
 }
 
 .ia-mock-bar-head {
@@ -846,13 +864,24 @@
 }
 
 .ia-chat button.ia-mock-pressure-pill {
-  padding: 4px 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 10px;
   border-radius: var(--cp-radius-full);
-  border-color: var(--cp-accent-border);
+  border: 1px solid var(--cp-accent-border);
   background: var(--cp-accent-tint);
   color: var(--cp-accent-text);
   font-size: 12px;
   font-weight: 600;
+  cursor: pointer;
+}
+
+.ia-chat button.ia-mock-pressure-pill:not(:disabled):hover {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-solid);
+  color: var(--cp-accent-text);
 }
 
 .ia-mock-rail {
@@ -862,6 +891,10 @@
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 6px;
+}
+
+.ia-chat-workspace[data-inspector-open="true"] .ia-mock-rail {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .ia-mock-rail li {
@@ -924,8 +957,11 @@
 .ia-mock-body {
   display: grid;
   gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--cp-border-subtle);
+  padding: 12px 14px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-surface);
+  box-shadow: var(--cp-shadow-sm);
 }
 
 .ia-mock-status {
@@ -940,10 +976,13 @@
 }
 
 .ia-mock-question-preview {
-  padding: 8px 11px;
+  padding: 9px 12px;
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: var(--cp-radius-sm);
   border: 1px solid var(--cp-border-subtle);
-  background: var(--cp-bg-surface);
+  background: var(--cp-bg-well);
   font-size: 13px;
 }
 
@@ -1190,13 +1229,22 @@
   text-align: start;
   justify-items: start;
   border: 1px solid transparent;
+  border-radius: var(--cp-radius-sm);
   background: transparent;
   line-height: 1.45;
   padding: 6px 8px;
+  cursor: pointer;
+}
+
+.ia-chat .ia-chat-palette-entry:not(:disabled):hover {
+  background: var(--cp-bg-hover);
+  border-color: var(--cp-border-subtle);
 }
 
 .ia-chat .ia-chat-palette-entry.is-active,
 .ia-chat .ia-chat-palette-entry[aria-selected="true"],
+.ia-chat .ia-chat-palette-entry.is-active:not(:disabled):hover,
+.ia-chat .ia-chat-palette-entry[aria-selected="true"]:not(:disabled):hover,
 .ia-chat .ia-chat-shortcuts button.is-active,
 .ia-chat .ia-chat-shortcuts button[aria-selected="true"] {
   background: var(--cp-accent-tint);
@@ -1454,6 +1502,7 @@
   white-space: nowrap;
 }
 
+.ia-chat .ia-trace-error[role="alert"],
 .ia-trace-error {
   display: grid;
   gap: 4px;
@@ -1522,6 +1571,7 @@
   border-top: 1px solid var(--cp-border-subtle);
 }
 
+.ia-chat a.ia-inspector-link,
 .ia-inspector-link {
   display: inline-flex;
   align-items: center;
@@ -2060,12 +2110,15 @@
     gap: 8px;
   }
 
-  .ia-mock-sticky-slot {
-    padding: 8px 12px 4px;
+  .ia-mock-rail,
+  .ia-chat-workspace[data-inspector-open="true"] .ia-mock-rail {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .ia-mock-rail {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .ia-chat .ia-inspector-head .cp-segmented--sm .cp-segmented-option {
+    padding: 4px 5px;
+    font-size: 11.5px;
+    gap: 4px;
   }
 
   .ia-inspector-backdrop {

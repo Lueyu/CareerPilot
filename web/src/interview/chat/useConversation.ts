@@ -31,15 +31,19 @@ interface StreamTelemetry {
   steps: MessageTraceStep[];
 }
 
+interface CachedMessageTrace {
+  attempt: number;
+  model?: string | null;
+  trace: MessageTrace;
+}
+
 export function useConversation(sessionId?: number) {
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
   const [stream, setStream] = useState<StreamTelemetry>();
   const sequence = useRef(0);
   const trackerRef = useRef<StreamTelemetry>();
-  const completedTracesRef = useRef<Map<number, { model?: string | null; trace: MessageTrace }>>(
-    new Map(),
-  );
+  const completedTracesRef = useRef<Map<number, CachedMessageTrace>>(new Map());
 
   const refresh = useCallback(async () => {
     if (!sessionId) return;
@@ -97,6 +101,13 @@ export function useConversation(sessionId?: number) {
 
   useEffect(() => {
     if (!sessionId || !messageId) return;
+
+    // Evict any prior attempt's cached trace when a retry starts generating
+    const priorCached = completedTracesRef.current.get(messageId);
+    if (priorCached && priorCached.attempt !== attempt) {
+      completedTracesRef.current.delete(messageId);
+    }
+
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
@@ -140,9 +151,10 @@ export function useConversation(sessionId?: number) {
       const totalMs = Math.max(0, now - startedAt);
       const nextModel = event.model ?? prev?.model ?? null;
       const nextReasoning = event.reasoning ?? prev?.reasoning ?? null;
+      const nextAttempt = attempt ?? 1;
       const nextSnapshot: StreamTelemetry = {
         id: messageId,
-        attempt: attempt ?? 1,
+        attempt: nextAttempt,
         content: event.content,
         error: event.error,
         model: nextModel,
@@ -158,6 +170,7 @@ export function useConversation(sessionId?: number) {
 
       if (event.status !== "generating") {
         completedTracesRef.current.set(messageId, {
+          attempt: nextAttempt,
           model: nextModel,
           trace: {
             stage: nextSnapshot.stage ?? undefined,
@@ -213,7 +226,12 @@ export function useConversation(sessionId?: number) {
       }
 
       const cached = completedTracesRef.current.get(message.id);
-      if (cached && message.role === "assistant") {
+      if (
+        cached &&
+        message.role === "assistant" &&
+        message.status !== "generating" &&
+        cached.attempt === message.attempt
+      ) {
         return {
           ...message,
           model: message.model ?? cached.model,

@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { createElement as h } from "react";
+import { createElement as h, useState } from "react";
 import { act, create } from "react-test-renderer";
 import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router-dom";
 import { workspaceStorageKey } from "../src/api/client.ts";
 import { getLocale, setLocale } from "../src/i18n.ts";
 import InterviewBrief from "../src/interview/InterviewBrief.tsx";
 import ChatWorkspace from "../src/interview/chat/ChatWorkspace.tsx";
+import Composer from "../src/interview/chat/Composer.tsx";
 import { ContextInspector } from "../src/interview/chat/ContextInspector.tsx";
+import { MemoryPanel } from "../src/interview/chat/MemoryPanel.tsx";
 import MockInterviewGuide from "../src/interview/chat/MockInterviewGuide.tsx";
+import { useConversation } from "../src/interview/chat/useConversation.ts";
 
 const CHAT_CSS_PATH = new URL("../src/interview/chat/chat.css", import.meta.url);
 const BRIEF_PATH = new URL("../src/interview/InterviewBrief.tsx", import.meta.url);
@@ -1027,6 +1030,12 @@ test("chat.css enforces 3-tier breakpoints (1120px/768px only), --cp-* tokens, z
     "--cp-glass-blur",
     "--cp-accent-solid",
     "--cp-border-default",
+    ":where(.ia-chat)",
+    '.ia-chat .ia-trace-error[role="alert"]',
+    ".ia-chat a.ia-inspector-link",
+    ".ia-mock-bar.is-sticky",
+    "scroll-margin-top: 96px",
+    '.ia-chat-workspace[data-inspector-open="true"] .ia-mock-rail',
   ]) {
     assert.ok(css.includes(hook), `chat.css missing expected v4.6 hook: ${hook}`);
   }
@@ -1044,5 +1053,523 @@ test("chat.css enforces 3-tier breakpoints (1120px/768px only), --cp-* tokens, z
       false,
       `${name} must import kit primitives explicitly, never from directory barrel`,
     );
+  }
+});
+
+// ============================================================================
+// 8. Quality review regressions: Escape stacking, overlay focus trap,
+//    attempt-scoped trace cache, mode switching, listbox ARIA, MemoryPanel refreshTrigger
+// ============================================================================
+
+test("ContextInspector and Composer respect higher modal Escape stacking without preempting top overlays", async () => {
+  const env = setupEnv({ mobileOverlay: true });
+  let activeSelector = null;
+  globalThis.document.querySelector = (selector) => {
+    if (!activeSelector) return null;
+    return String(selector).includes(activeSelector) ? { className: activeSelector } : null;
+  };
+
+  let inspectorCloses = 0;
+  let lastPaletteOpen = true;
+
+  function StackHarness() {
+    const [paletteOpen, setPaletteOpen] = useState(true);
+    lastPaletteOpen = paletteOpen;
+    return h(
+      MemoryRouter,
+      null,
+      h("div", null, [
+        h(Composer, {
+          key: "composer",
+          input: "",
+          put() {},
+          role: null,
+          selectRole() {},
+          palette: paletteOpen,
+          togglePalette: setPaletteOpen,
+          start() {},
+          open() {},
+          send() {},
+          disabled: false,
+          running: false,
+          interrupt() {},
+        }),
+        h(ContextInspector, {
+          key: "inspector",
+          open: true,
+          tab: "reference",
+          onTabChange() {},
+          onClose: () => {
+            inspectorCloses += 1;
+          },
+          sources: [],
+          memoryRefreshKey: 0,
+          pendingMemoryCount: 0,
+          onPendingCountChange() {},
+          pressure: "realistic",
+          onPressureChange() {},
+          interruptEnabled: false,
+          onInterruptEnabledChange() {},
+        }),
+      ]),
+    );
+  }
+
+  let view;
+  try {
+    setLocale("zh-CN");
+    await act(async () => {
+      view = create(h(StackHarness));
+    });
+
+    // Open podcast popover as well
+    await act(async () => {
+      view.root.findByProps({ "data-summon": "podcast" }).props.onClick();
+    });
+    assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 1);
+
+    // Higher modal (.cp-cmdk-dialog / .ia-drawer) active -> Escape must NOT close inspector, podcast, or palette
+    for (const blocker of [".cp-cmdk-dialog", ".ia-drawer"]) {
+      activeSelector = blocker;
+      const esc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+      await act(async () => {
+        env.viewport.dispatchEvent(esc);
+      });
+      assert.equal(inspectorCloses, 0, `ContextInspector must yield Escape when ${blocker} is open`);
+      assert.equal(lastPaletteOpen, true, `Composer slash palette must yield Escape when ${blocker} is open`);
+      assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 1, `Podcast popover must yield Escape when ${blocker} is open`);
+      assert.equal(esc.defaultPrevented, false, `Lower layers must not call preventDefault when ${blocker} is open`);
+    }
+
+    // 1st Escape: Podcast popover (z-index 26) closes first; slash palette & ContextInspector stay open
+    activeSelector = ".ia-podcast-popover";
+    await act(async () => {
+      env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
+    });
+    assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 0, "Podcast popover closes first on Escape");
+    assert.equal(lastPaletteOpen, true, "Slash palette stays open while podcast popover consumes Escape");
+    assert.equal(inspectorCloses, 0, "ContextInspector yields Escape while podcast popover is open");
+
+    // 2nd Escape: Slash palette (z-index 25) closes next; ContextInspector still yields
+    activeSelector = ".ia-chat-palette";
+    await act(async () => {
+      env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
+    });
+    assert.equal(lastPaletteOpen, false, "Slash palette closes second on Escape");
+    assert.equal(inspectorCloses, 0, "ContextInspector yields Escape while slash palette is open");
+
+    // 3rd Escape: No blocking overlays -> ContextInspector closes on Escape
+    activeSelector = null;
+    await act(async () => {
+      env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
+    });
+    assert.equal(inspectorCloses, 1, "ContextInspector closes on Escape once top popovers are dismissed");
+  } finally {
+    if (view) await act(async () => view.unmount());
+    env.cleanup();
+  }
+});
+
+test("ContextInspector sets role=dialog & aria-modal=true in overlay viewport and traps Tab/Shift+Tab focus", async () => {
+  const env = setupEnv({ mobileOverlay: true });
+  const focusLog = [];
+  const makeFocusTarget = (id) => ({
+    id,
+    isConnected: true,
+    focus() {
+      focusLog.push(id);
+      globalThis.document.activeElement = this;
+    },
+  });
+  const closeBtn = makeFocusTarget("close");
+  const tabBtn = makeFocusTarget("tab");
+  const linkEl = makeFocusTarget("settings-link");
+  const outsideBtn = makeFocusTarget("outside");
+  globalThis.document.activeElement = outsideBtn;
+
+  let view;
+  try {
+    setLocale("zh-CN");
+    await act(async () => {
+      view = create(
+        h(
+          MemoryRouter,
+          null,
+          h(ContextInspector, {
+            open: true,
+            tab: "trace",
+            onTabChange() {},
+            onClose() {},
+            sources: [],
+            memoryRefreshKey: 0,
+            pendingMemoryCount: 0,
+            onPendingCountChange() {},
+            pressure: "realistic",
+            onPressureChange() {},
+            interruptEnabled: false,
+            onInterruptEnabledChange() {},
+          }),
+        ),
+        {
+          createNodeMock(element) {
+            if (element.type === "aside" && element.props?.className === "ia-inspector") {
+              return {
+                focus() {
+                  focusLog.push("panel");
+                },
+                contains(node) {
+                  return node === closeBtn || node === tabBtn || node === linkEl;
+                },
+                querySelectorAll() {
+                  return [closeBtn, tabBtn, linkEl];
+                },
+              };
+            }
+            if (element.type === "button" && element.props?.className === "ia-inspector-close") {
+              return closeBtn;
+            }
+            return null;
+          },
+        },
+      );
+    });
+
+    const aside = view.root.findByProps({ className: "ia-inspector" });
+    assert.equal(aside.props.role, "dialog");
+    assert.equal(aside.props["aria-modal"], "true");
+    assert.equal(globalThis.document.activeElement, closeBtn);
+
+    // Shift+Tab from first wraps to last
+    const shiftTab = Object.assign(new Event("keydown", { cancelable: true }), { key: "Tab", shiftKey: true });
+    await act(async () => {
+      env.viewport.dispatchEvent(shiftTab);
+    });
+    assert.equal(shiftTab.defaultPrevented, true);
+    assert.equal(globalThis.document.activeElement, linkEl);
+
+    // Tab from last wraps to first
+    const forwardTab = Object.assign(new Event("keydown", { cancelable: true }), { key: "Tab", shiftKey: false });
+    await act(async () => {
+      env.viewport.dispatchEvent(forwardTab);
+    });
+    assert.equal(forwardTab.defaultPrevented, true);
+    assert.equal(globalThis.document.activeElement, closeBtn);
+
+    // Outside focus is pulled back into overlay dialog
+    globalThis.document.activeElement = outsideBtn;
+    await act(async () => {
+      env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Tab", shiftKey: false }));
+    });
+    assert.equal(globalThis.document.activeElement, closeBtn);
+  } finally {
+    if (view) await act(async () => view.unmount());
+    env.cleanup();
+  }
+});
+
+test("useConversation scopes cached stream traces to exact attempt so retries never inherit attempt 1 trace/model", async () => {
+  const env = setupEnv();
+  let phase = "attempt1-generating";
+
+  globalThis.fetch = async (url) => {
+    const path = new URL(String(url), "http://localhost").pathname;
+    if (path.endsWith("/study/sessions/30/messages/90/stream")) {
+      const payload =
+        phase === "attempt1-generating"
+          ? 'data: {"id":90,"status":"completed","content":"v1","model":"model-v1","attempt":1,"error":null,"stage":"step-v1"}\n\n'
+          : 'data: {"id":90,"status":"generating","content":"v2...","model":null,"attempt":2,"error":null,"stage":"step-v2"}\n\n';
+      let sent = false;
+      const stream = new ReadableStream({
+        pull(controller) {
+          if (!sent) {
+            sent = true;
+            controller.enqueue(new TextEncoder().encode(payload));
+            if (phase === "attempt1-generating") controller.close();
+          }
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (path.endsWith("/study/sessions/30")) {
+      if (phase === "attempt1-generating") {
+        return Response.json({
+          id: 30,
+          title: "Retry Trace Test",
+          status: "active",
+          context: {},
+          messages: [{ id: 90, request_id: "req-90", role: "assistant", content: "", status: "generating", attempt: 1 }],
+        });
+      }
+      if (phase === "attempt1-completed") {
+        return Response.json({
+          id: 30,
+          title: "Retry Trace Test",
+          status: "active",
+          context: {},
+          messages: [{ id: 90, request_id: "req-90", role: "assistant", content: "v1", status: "completed", attempt: 1 }],
+        });
+      }
+      if (phase === "attempt2-generating") {
+        return Response.json({
+          id: 30,
+          title: "Retry Trace Test",
+          status: "active",
+          context: {},
+          messages: [{ id: 90, request_id: "req-90", role: "assistant", content: "", status: "generating", attempt: 2 }],
+        });
+      }
+      return Response.json({
+        id: 30,
+        title: "Retry Trace Test",
+        status: "active",
+        context: {},
+        messages: [{ id: 90, request_id: "req-90", role: "assistant", content: "v2", status: "completed", attempt: 2 }],
+      });
+    }
+    return Response.json({ items: [] });
+  };
+
+  let latestState;
+  function Harness() {
+    latestState = useConversation(30);
+    return null;
+  }
+
+  let view;
+  try {
+    await act(async () => {
+      view = create(h(Harness));
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // Attempt 1 completed keeps its attempt-1 cached trace & model
+    phase = "attempt1-completed";
+    await act(async () => {
+      await latestState.refresh();
+    });
+    assert.equal(latestState.messages[0].model, "model-v1");
+    assert.equal(latestState.messages[0].trace?.stage, "step-v1");
+
+    // Attempt 2 starts generating -> stale attempt-1 cache is evicted
+    phase = "attempt2-generating";
+    await act(async () => {
+      await latestState.refresh();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    // Attempt 2 finishes without server trace -> attempt 1's model/trace MUST NOT leak
+    phase = "attempt2-completed";
+    await act(async () => {
+      await latestState.refresh();
+    });
+    assert.equal(latestState.messages[0].attempt, 2);
+    assert.equal(latestState.messages[0].model, undefined, "Attempt 2 must not inherit attempt 1 model");
+    assert.equal(latestState.messages[0].trace, undefined, "Attempt 2 must not inherit attempt 1 trace");
+  } finally {
+    if (view) await act(async () => view.unmount());
+    env.cleanup();
+  }
+});
+
+test("ChatWorkspace allows switching Composer mode back to chat after completed mock run or active exam panel", async () => {
+  const env = setupEnv();
+  globalThis.fetch = async (url) => {
+    const path = new URL(String(url), "http://localhost").pathname;
+    if (path.endsWith("/study/sessions/40")) {
+      return Response.json({
+        id: 40,
+        title: "Completed Mock",
+        status: "active",
+        context: {
+          interview_workflow: {
+            id: "mock",
+            run_id: "done-run",
+            revision: 7,
+            step_revision: 6,
+            current: 5,
+            status: "completed",
+            steps: ["准备", "自我介绍", "技术", "系统设计", "行为", "复盘"],
+            skipped: [],
+            completed_steps: [0, 1, 2, 3, 4, 5],
+            boundary_message_id: 1,
+          },
+        },
+        messages: [],
+      });
+    }
+    return Response.json({ items: [] });
+  };
+
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/chat/:sessionId",
+        element: h(ChatWorkspace, {
+          renderExamConfig: () => h("div", { "data-testid": "exam-cap" }, "Exam Cap"),
+        }),
+      },
+    ],
+    { initialEntries: ["/chat/40"] },
+  );
+
+  let view;
+  try {
+    setLocale("zh-CN");
+    await act(async () => {
+      view = create(h(RouterProvider, { router }));
+    });
+
+    const getModeRadios = () =>
+      view.root
+        .findAllByProps({ role: "radiogroup" })
+        .find((g) => /模式|Mode/i.test(String(g.props["aria-label"] ?? "")))
+        .findAllByProps({ role: "radio" });
+
+    // Completed mock run defaults Composer to "chat" rather than trapping user in "mock"
+    const chatRadio = () => getModeRadios().find((r) => /自由对话/.test(textContent(r)));
+    const practiceRadio = () => getModeRadios().find((r) => /出题演练/.test(textContent(r)));
+    assert.equal(chatRadio().props["aria-checked"], true, "Completed mock run must not trap Composer in mock mode");
+
+    // Open exam builder via summon pill -> mode reflects practice
+    await act(async () => {
+      view.root.findByProps({ "data-summon": "exam" }).props.onClick();
+    });
+    assert.equal(view.root.findAllByProps({ "data-testid": "exam-cap" }).length, 1);
+    assert.equal(practiceRadio().props["aria-checked"], true);
+
+    // Click "自由对话" mode -> clears exam panel and returns to chat mode cleanly
+    await act(async () => {
+      chatRadio().props.onClick();
+    });
+    assert.equal(view.root.findAllByProps({ "data-testid": "exam-cap" }).length, 0, "Switching to chat mode must dismiss exam panel");
+    assert.equal(chatRadio().props["aria-checked"], true);
+  } finally {
+    if (view) await act(async () => view.unmount());
+    router.dispose();
+    env.cleanup();
+  }
+});
+
+test("Composer places all role=option items inside role=listbox, disables shortcuts when busy, and ignores IME keyCode 229", async () => {
+  const env = setupEnv();
+  let paletteOpen = true;
+  let sendCount = 0;
+
+  let view;
+  try {
+    setLocale("zh-CN");
+    await act(async () => {
+      view = create(
+        h(
+          MemoryRouter,
+          null,
+          h(Composer, {
+            input: "/",
+            put() {},
+            role: null,
+            selectRole() {},
+            palette: paletteOpen,
+            togglePalette: (open) => {
+              paletteOpen = open;
+            },
+            start() {},
+            open() {},
+            send: () => {
+              sendCount += 1;
+            },
+            disabled: false,
+            running: true,
+            interrupt() {},
+          }),
+        ),
+      );
+    });
+
+    const listbox = view.root.findByProps({ role: "listbox" });
+    const allOptions = view.root.findAllByProps({ role: "option" });
+    const containedOptions = listbox.findAllByProps({ role: "option" });
+    assert.equal(containedOptions.length, allOptions.length, "Every role=option button must be inside role=listbox");
+    assert.ok(allOptions.every((opt) => opt.props.disabled === true), "All slash palette options including shortcuts must disable while running");
+
+    // IME keyCode === 229 on textarea keydown is ignored
+    const textarea = view.root.findByType("textarea");
+    await act(async () => {
+      textarea.props.onKeyDown({ key: "Escape", keyCode: 229, nativeEvent: {}, preventDefault() {} });
+      textarea.props.onKeyDown({ key: "Enter", keyCode: 229, nativeEvent: {}, preventDefault() {} });
+    });
+    assert.equal(paletteOpen, true, "IME keyCode 229 Escape must not close slash palette");
+    assert.equal(sendCount, 0, "IME keyCode 229 Enter must not send");
+  } finally {
+    if (view) await act(async () => view.unmount());
+    env.cleanup();
+  }
+});
+
+test("MemoryPanel refreshTrigger reloads memories silently without remounting or clobbering active edit draft", async () => {
+  const env = setupEnv();
+  let loadCalls = 0;
+
+  globalThis.fetch = async (url) => {
+    const path = new URL(String(url), "http://localhost").pathname;
+    if (path.endsWith("/memory")) {
+      loadCalls += 1;
+      return Response.json({
+        items: [
+          { id: 77, mtype: "UserFact", content: "Original fact", status: "ACTIVE", source: "user_statement" },
+          ...(loadCalls >= 2
+            ? [{ id: 78, mtype: "UserFact", content: "New candidate after reply", status: "CANDIDATE", source: "ai_draft" }]
+            : []),
+        ],
+      });
+    }
+    if (path.endsWith("/memory-candidates")) return Response.json({ items: [] });
+    return Response.json({ items: [] });
+  };
+
+  const pendingCounts = [];
+  let view;
+  try {
+    setLocale("zh-CN");
+    await act(async () => {
+      view = create(
+        h(MemoryPanel, {
+          embedded: true,
+          sources: [],
+          refreshTrigger: 0,
+          onPendingCountChange: (count) => pendingCounts.push(count),
+        }),
+      );
+    });
+    assert.equal(loadCalls, 1);
+
+    // Start editing active memory #77 and type unsaved edits
+    const editBtn = findButtonByText(view.root, /^编辑$/);
+    assert.ok(editBtn, "Expected Edit button on active memory");
+    await act(async () => {
+      editBtn.props.onClick();
+    });
+    const editArea = view.root.findByProps({ className: "ia-memory-textarea" });
+    await act(async () => {
+      editArea.props.onChange({ target: { value: "In-progress user edit" } });
+    });
+
+    // Bump refreshTrigger -> silently reloads new candidate #78 WITHOUT wiping edit draft on #77
+    await act(async () => {
+      view.update(
+        h(MemoryPanel, {
+          embedded: true,
+          sources: [],
+          refreshTrigger: 1,
+          onPendingCountChange: (count) => pendingCounts.push(count),
+        }),
+      );
+    });
+    assert.equal(loadCalls, 2);
+    assert.equal(view.root.findByProps({ className: "ia-memory-textarea" }).props.value, "In-progress user edit");
+    assert.match(textContent(view.toJSON()), /New candidate after reply/);
+    assert.equal(pendingCounts.at(-1), 1);
+  } finally {
+    if (view) await act(async () => view.unmount());
+    env.cleanup();
   }
 });

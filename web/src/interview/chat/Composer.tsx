@@ -23,7 +23,7 @@ import {
 
 export type ComposerMode = "chat" | "practice" | "mock";
 
-export interface MockComposerMode {
+interface MockComposerMode {
   active: boolean;
   stageIndex: number;
   totalStages: number;
@@ -33,6 +33,17 @@ export interface MockComposerMode {
 }
 
 const shortcuts: Intent[] = ["exam", "plan", "quiz", "benchmark", "questions", "jd"];
+
+const HIGHER_MODAL_SELECTOR =
+  "dialog[open], .cp-cmdk-dialog, .cp-dialog-panel, .ia-drawer, .modal-mask";
+
+function hasHigherModal(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    typeof document.querySelector === "function" &&
+    Boolean(document.querySelector(HIGHER_MODAL_SELECTOR))
+  );
+}
 
 type PaletteAction = {
   key: string;
@@ -93,6 +104,8 @@ export default function Composer({
   const label = (zh: string, en: string) => (english ? en : zh);
 
   const localTextarea = useRef<HTMLTextAreaElement | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const prevPaletteRef = useRef(palette);
   const [activeIndex, setActiveIndex] = useState(0);
   const [navigated, setNavigated] = useState(false);
   const [podcastOpen, setPodcastOpen] = useState(false);
@@ -100,16 +113,20 @@ export default function Composer({
   const slash = /^\/([a-z]*)$/i.exec(input.trim());
   const query = slash?.[1].toLowerCase() ?? "";
   const shown = palette || !!slash;
-  const matching = useMemo(
-    () => roles.filter((item) => item.id.startsWith(query)),
-    [query],
-  );
+  const matching = useMemo(() => roles.filter((item) => item.id.startsWith(query)), [query]);
   const visibleWorkflows = useMemo(
     () => (query ? workflows.filter((item) => item.id.startsWith(query)) : [...workflows]),
     [query],
   );
   const visibleShortcuts = useMemo(() => (query ? [] : shortcuts), [query]);
   const selected = roles.find((item) => item.id === role);
+
+  const slashRef = useRef(slash);
+  slashRef.current = slash;
+  const putRef = useRef(put);
+  putRef.current = put;
+  const togglePaletteRef = useRef(togglePalette);
+  togglePaletteRef.current = togglePalette;
 
   const lineCount = Math.min(8, Math.max(1, input.split("\n").length));
 
@@ -137,19 +154,39 @@ export default function Composer({
   }, [shown, query]);
 
   useEffect(() => {
-    if (!podcastOpen || typeof window === "undefined" || typeof window.addEventListener !== "function") {
+    if (palette && !prevPaletteRef.current) {
+      localTextarea.current?.focus?.();
+    }
+    prevPaletteRef.current = palette;
+  }, [palette]);
+
+  useEffect(() => {
+    if (
+      (!shown && !podcastOpen) ||
+      typeof window === "undefined" ||
+      typeof window.addEventListener !== "function"
+    ) {
       return;
     }
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape") {
+      if (hasHigherModal()) return;
+      if (event.key !== "Escape") return;
+      if (podcastOpen) {
         event.preventDefault?.();
         setPodcastOpen(false);
+        return;
+      }
+      if (shown) {
+        event.preventDefault?.();
+        if (slashRef.current) putRef.current("");
+        togglePaletteRef.current(false);
+        localTextarea.current?.focus?.();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener?.("keydown", onKeyDown);
-  }, [podcastOpen]);
+  }, [shown, podcastOpen]);
 
   function focusTextarea() {
     localTextarea.current?.focus?.();
@@ -193,8 +230,21 @@ export default function Composer({
   const safeIndex =
     paletteActions.length > 0 ? Math.min(activeIndex, paletteActions.length - 1) : 0;
 
+  optionRefs.current.length = paletteActions.length;
+
+  useEffect(() => {
+    if (shown && navigated) {
+      optionRefs.current[safeIndex]?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [shown, navigated, safeIndex]);
+
   function inputKey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
+    if (
+      event.keyCode === 229 ||
+      event.nativeEvent?.isComposing ||
+      event.nativeEvent?.keyCode === 229
+    )
+      return;
 
     if (shown && paletteActions.length > 0) {
       if (event.key === "ArrowDown") {
@@ -212,15 +262,15 @@ export default function Composer({
     }
 
     if (event.key === "Escape") {
+      if (podcastOpen) {
+        event.preventDefault();
+        setPodcastOpen(false);
+        return;
+      }
       if (shown) {
         event.preventDefault();
         if (slash) put("");
         togglePalette(false);
-        return;
-      }
-      if (podcastOpen) {
-        event.preventDefault();
-        setPodcastOpen(false);
         return;
       }
     }
@@ -270,39 +320,22 @@ export default function Composer({
               ×
             </button>
           </header>
-          <div className="ia-chat-palette-grid" role="listbox" aria-label={t("interview.palette")}>
-            <div>
-              <h4>{t("interview.roles")}</h4>
-              {matching.map((item) => {
-                const idx = cursor++;
-                const isHighlighted = idx === safeIndex;
-                return (
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={isHighlighted}
-                    className={`ia-chat-palette-entry${isHighlighted ? " is-active" : ""}`}
-                    key={item.id}
-                    disabled={disabled || running}
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => pick(item.id)}
-                  >
-                    <strong>{t("interview.role." + item.id)}</strong>
-                    <code>/{item.id}</code>
-                    <small>{t("interview.role." + item.id + ".detail")}</small>
-                  </button>
-                );
-              })}
-              {!matching.length && <p>{t("interview.roles.empty")}</p>}
-            </div>
-            {visibleWorkflows.length > 0 && (
+          <div
+            className="ia-chat-palette-options"
+            role="listbox"
+            aria-label={t("interview.palette")}
+          >
+            <div className="ia-chat-palette-grid">
               <div>
-                <h4>{t("interview.skills")}</h4>
-                {visibleWorkflows.map((item) => {
+                <h4>{t("interview.roles")}</h4>
+                {matching.map((item) => {
                   const idx = cursor++;
                   const isHighlighted = idx === safeIndex;
                   return (
                     <button
+                      ref={(el) => {
+                        optionRefs.current[idx] = el;
+                      }}
                       type="button"
                       role="option"
                       aria-selected={isHighlighted}
@@ -310,38 +343,71 @@ export default function Composer({
                       key={item.id}
                       disabled={disabled || running}
                       onMouseEnter={() => setActiveIndex(idx)}
-                      onClick={() => runWorkflow(item.id)}
+                      onClick={() => pick(item.id)}
                     >
-                      <strong>{t("interview.workflow." + item.id)}</strong>
-                      <KitIcon name="chevron-right" size={14} />
+                      <strong>{t("interview.role." + item.id)}</strong>
+                      <code>/{item.id}</code>
+                      <small>{t("interview.role." + item.id + ".detail")}</small>
                     </button>
                   );
                 })}
+                {!matching.length && <p>{t("interview.roles.empty")}</p>}
+              </div>
+              {visibleWorkflows.length > 0 && (
+                <div>
+                  <h4>{t("interview.skills")}</h4>
+                  {visibleWorkflows.map((item) => {
+                    const idx = cursor++;
+                    const isHighlighted = idx === safeIndex;
+                    return (
+                      <button
+                        ref={(el) => {
+                          optionRefs.current[idx] = el;
+                        }}
+                        type="button"
+                        role="option"
+                        aria-selected={isHighlighted}
+                        className={`ia-chat-palette-entry${isHighlighted ? " is-active" : ""}`}
+                        key={item.id}
+                        disabled={disabled || running}
+                        onMouseEnter={() => setActiveIndex(idx)}
+                        onClick={() => runWorkflow(item.id)}
+                      >
+                        <strong>{t("interview.workflow." + item.id)}</strong>
+                        <KitIcon name="chevron-right" size={14} />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            {visibleShortcuts.length > 0 && (
+              <div className="ia-chat-actions ia-chat-shortcuts">
+                {visibleShortcuts.map((intent) => {
+                  const idx = cursor++;
+                  const isHighlighted = idx === safeIndex;
+                  return (
+                    <button
+                      ref={(el) => {
+                        optionRefs.current[idx] = el;
+                      }}
+                      type="button"
+                      role="option"
+                      aria-selected={isHighlighted}
+                      className={isHighlighted ? "is-active" : undefined}
+                      key={intent}
+                      disabled={disabled || running}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => runShortcut(intent)}
+                    >
+                      {t("interview.shortcut." + intent)}
+                    </button>
+                  );
+                })}
+                <Link to="/library/questions">{t("interview.library")}</Link>
               </div>
             )}
           </div>
-          {visibleShortcuts.length > 0 && (
-            <div className="ia-chat-actions ia-chat-shortcuts">
-              {visibleShortcuts.map((intent) => {
-                const idx = cursor++;
-                const isHighlighted = idx === safeIndex;
-                return (
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={isHighlighted}
-                    className={isHighlighted ? "is-active" : undefined}
-                    key={intent}
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => runShortcut(intent)}
-                  >
-                    {t("interview.shortcut." + intent)}
-                  </button>
-                );
-              })}
-              <Link to="/library/questions">{t("interview.library")}</Link>
-            </div>
-          )}
         </section>
       )}
 
@@ -463,8 +529,10 @@ export default function Composer({
             aria-expanded={shown}
             aria-label={t("interview.palette.open")}
             onClick={() => {
+              const nextShown = !shown;
               if (shown && slash) put("");
-              togglePalette(!shown);
+              togglePalette(nextShown);
+              if (nextShown) focusTextarea();
             }}
           >
             <KitIcon name="sliders" size={14} />

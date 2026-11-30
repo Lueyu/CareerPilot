@@ -55,8 +55,6 @@ import { Card, Icon } from "./ui";
 import { notifyHistory, sessionPath, sessionsPath, useConversation } from "./useConversation";
 import "./chat.css";
 
-export { MemoryPanel } from "./MemoryPanel";
-
 type ExamConfig = (options: { sessionId?: number; topic?: string }) => ReactNode;
 type Props = { renderExamConfig?: ExamConfig };
 type Panel = { intent: Intent | "project"; topic?: string; focus?: number };
@@ -230,6 +228,8 @@ function Conversation({
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const stickToEnd = useRef(true);
   const prevDraftKeyRef = useRef(activeDraftKey);
+  const activeDraftKeyRef = useRef(activeDraftKey);
+  activeDraftKeyRef.current = activeDraftKey;
   const prevCompletedIdRef = useRef<number | undefined>(undefined);
   const hasSeenCompletedRef = useRef(false);
 
@@ -253,15 +253,20 @@ function Conversation({
   const visiblePanel = panel ?? queryPanel;
   const unavailable = invalidId || (!!sessionId && (!session || session.status !== "active"));
 
-  const hasActiveMockRun = run?.id === "mock";
-  const showMockIntro = !run && (linkedWorkflow?.id === "mock" || mockIntroOpen);
+  const hasMockRun = run?.id === "mock";
+  const hasActiveMockRun = hasMockRun && run.status !== "completed";
+  const showMockIntro =
+    (!run || run.status === "completed") && (linkedWorkflow?.id === "mock" || mockIntroOpen);
+  const isPracticePanel =
+    visiblePanel?.intent === "practice" ||
+    visiblePanel?.intent === "quiz" ||
+    visiblePanel?.intent === "questions" ||
+    visiblePanel?.intent === "exam" ||
+    selectedRole === "exam";
   const composerMode: ComposerMode =
-    hasActiveMockRun || showMockIntro
+    isMockAnswerActive || showMockIntro || (hasActiveMockRun && !isPracticePanel)
       ? "mock"
-      : visiblePanel?.intent === "practice" ||
-          visiblePanel?.intent === "quiz" ||
-          visiblePanel?.intent === "exam" ||
-          selectedRole === "exam"
+      : isPracticePanel
         ? "practice"
         : "chat";
 
@@ -515,6 +520,7 @@ function Conversation({
       );
       return false;
     }
+    const draftKeyBeforeSend = activeDraftKey;
     return perform(async () => {
       const id = await ensureSession(content);
       try {
@@ -523,7 +529,12 @@ function Conversation({
         if (id === sessionId) await moveTo(id);
         throw err;
       }
-      if (options.fromComposer && active.current) put("");
+      if (options.fromComposer) {
+        remember(draftKeyBeforeSend, "");
+        if (active.current && activeDraftKeyRef.current === draftKeyBeforeSend) {
+          setInput("");
+        }
+      }
       stickToEnd.current = true;
       await moveTo(id);
     });
@@ -539,6 +550,7 @@ function Conversation({
             (item) => operation.operation === "start" && operation.workflow === item.id,
           )?.name ?? "技能对话",
         ));
+      let moved = false;
       try {
         const workflow = await api.patch<WorkflowRun>(sessionPath(id) + "/interview-workflow", {
           ...operation,
@@ -567,6 +579,7 @@ function Conversation({
               },
             );
           } finally {
+            moved = true;
             await moveTo(id);
           }
         }
@@ -574,7 +587,7 @@ function Conversation({
         await refresh().catch(() => {});
         throw err;
       }
-      await moveTo(id);
+      if (!moved) await moveTo(id);
     });
   }
 
@@ -585,6 +598,7 @@ function Conversation({
       setReplaceWorkflow(workflow);
       return;
     }
+    const draftKeyBeforeStart = activeDraftKey;
     return perform(async () => {
       const id = await ensureSession(
         (workflow === "mock" && english ? "Full mock interview" : definition.name) +
@@ -596,8 +610,14 @@ function Conversation({
         expected_revision: run?.revision ?? 0,
       });
       try {
-        if (active.current && fromComposer) put("");
+        if (fromComposer) {
+          remember(draftKeyBeforeStart, "");
+          if (active.current && activeDraftKeyRef.current === draftKeyBeforeStart) {
+            setInput("");
+          }
+        }
         if (active.current) {
+          setMockIntroOpen(false);
           const mockBasePrompt =
             (english
               ? "Start with preparation. Ask about my target role and practice goals."
@@ -632,6 +652,7 @@ function Conversation({
   function handleModeChange(next: ComposerMode) {
     if (next === "mock") {
       setPanel(undefined);
+      if (selectedRole === "exam") setLocalRole(null);
       setMockIntroOpen(true);
       return;
     }
@@ -639,10 +660,14 @@ function Conversation({
     removeQuery("skill");
     if (next === "practice") {
       open(sessionId ? "practice" : "questions");
-    } else if (
+      return;
+    }
+    if (selectedRole === "exam") setLocalRole(null);
+    if (
       visiblePanel?.intent === "practice" ||
       visiblePanel?.intent === "quiz" ||
-      visiblePanel?.intent === "questions"
+      visiblePanel?.intent === "questions" ||
+      visiblePanel?.intent === "exam"
     ) {
       setPanel(undefined);
     }
@@ -669,7 +694,13 @@ function Conversation({
           return;
         }
       }
-      if (await updateWorkflow(command)) put("");
+      const draftKeyBeforeCommand = activeDraftKey;
+      if (await updateWorkflow(command)) {
+        remember(draftKeyBeforeCommand, "");
+        if (active.current && activeDraftKeyRef.current === draftKeyBeforeCommand) {
+          setInput("");
+        }
+      }
       return;
     }
     if (isMockAnswerActive && run) {
@@ -790,18 +821,26 @@ function Conversation({
     }
   }
 
-  const mockGuideElement = (
+  const showMockGuide = hasMockRun || showMockIntro;
+  const mockGuideRun = hasActiveMockRun
+    ? run
+    : showMockIntro
+      ? undefined
+      : hasMockRun
+        ? run
+        : undefined;
+
+  const mockGuideElement = showMockGuide ? (
     <MockInterviewGuide
-      key={`${run?.run_id ?? "intro"}:${run?.step_revision ?? 0}`}
-      run={hasActiveMockRun ? run : undefined}
+      key={`${mockGuideRun?.run_id ?? "intro"}:${mockGuideRun?.step_revision ?? 0}`}
+      run={mockGuideRun}
       messages={messages}
-      sessionId={sessionId}
       busy={busy || unavailable}
       pressure={pressure}
       onOpenPressure={() => openInspector("pressure")}
       onFocusComposer={() => composerTextareaRef.current?.focus?.()}
       onCloseIntro={
-        !hasActiveMockRun
+        !mockGuideRun
           ? () => {
               setMockIntroOpen(false);
               removeQuery("skill");
@@ -821,7 +860,7 @@ function Conversation({
       update={updateWorkflow}
       retry={(message) => void changeReply(message, "retry")}
     />
-  );
+  ) : null;
 
   const mockStageIndex = run ? Math.min(run.current, 5) : 0;
   const mockStageName = run
@@ -832,10 +871,7 @@ function Conversation({
 
   return (
     <section className="ia-chat" aria-label={t("interview.workspace")}>
-      <div
-        className="ia-chat-workspace"
-        data-inspector-open={inspectorOpen ? "true" : "false"}
-      >
+      <div className="ia-chat-workspace" data-inspector-open={inspectorOpen ? "true" : "false"}>
         <div className="ia-chat-main">
           <div
             className="ia-chat-scroll"
@@ -846,8 +882,6 @@ function Conversation({
                 element.scrollHeight - element.clientHeight - element.scrollTop < 96;
             }}
           >
-            {hasActiveMockRun && <div className="ia-mock-sticky-slot">{mockGuideElement}</div>}
-
             <div className="ia-chat-content">
               <header className="ia-chat-heading">
                 <div>
@@ -859,6 +893,8 @@ function Conversation({
                   {t("interview.palette.open")}
                 </button>
               </header>
+
+              {mockGuideRun && mockGuideElement}
 
               {!sessionId && !invalidId && <InterviewBrief />}
 
@@ -897,21 +933,17 @@ function Conversation({
                 </div>
               )}
 
-              {!sessionId &&
-                !invalidId &&
-                !report &&
-                !visiblePanel &&
-                !showMockIntro && (
-                  <div className="ia-chat-starters">
-                    {starters.map((intent) => (
-                      <button type="button" key={intent} onClick={() => open(intent)}>
-                        <KitIcon name="target" size={15} />
-                        <span>{t("interview.starter." + intent)}</span>
-                        <KitIcon name="chevron-right" size={14} className="ia-starter-arrow" />
-                      </button>
-                    ))}
-                  </div>
-                )}
+              {!sessionId && !invalidId && !report && !visiblePanel && !showMockIntro && (
+                <div className="ia-chat-starters">
+                  {starters.map((intent) => (
+                    <button type="button" key={intent} onClick={() => open(intent)}>
+                      <KitIcon name="target" size={15} />
+                      <span>{t("interview.starter." + intent)}</span>
+                      <KitIcon name="chevron-right" size={14} className="ia-starter-arrow" />
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {replaceWorkflow && (
                 <Card title={t("interview.workflow.replace")}>
@@ -1031,11 +1063,7 @@ function Conversation({
 
                     {message.status === "completed" &&
                       message.blocks?.map((block) => (
-                        <StudyArtifact
-                          key={block.id}
-                          b={block}
-                          sources={message.sources ?? []}
-                        />
+                        <StudyArtifact key={block.id} b={block} sources={message.sources ?? []} />
                       ))}
 
                     {(message.status === "failed" || message.status === "interrupted") && (
@@ -1187,7 +1215,7 @@ function Conversation({
                 );
               })}
 
-              {showMockIntro && mockGuideElement}
+              {!mockGuideRun && showMockIntro && mockGuideElement}
 
               {question && (
                 <AnswerQuestion

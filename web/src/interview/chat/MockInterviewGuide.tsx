@@ -143,7 +143,6 @@ export default function MockInterviewGuide({
 }: {
   run?: WorkflowRun;
   messages: Message[];
-  sessionId?: number;
   busy: boolean;
   pressure?: InterviewerPressure;
   onOpenPressure?: () => void;
@@ -212,74 +211,77 @@ export default function MockInterviewGuide({
   }
 
   return (
-    <section className="ia-mock-bar" aria-label={c.progress}>
-      <header className="ia-mock-bar-head">
-        <div className="ia-mock-bar-title">
-          <span className="ia-mock-step-badge cp-tabular">
-            {currentStageIndex + 1} / 6
-          </span>
-          <h3>{c.stages[currentStageIndex]}</h3>
-          <small className="cp-tabular">
-            {c.finished} {count} / 6
-          </small>
-        </div>
+    <>
+      <section
+        className={completed ? "ia-mock-bar" : "ia-mock-bar is-sticky"}
+        aria-label={c.progress}
+      >
+        <header className="ia-mock-bar-head">
+          <div className="ia-mock-bar-title">
+            <span className="ia-mock-step-badge cp-tabular">{currentStageIndex + 1} / 6</span>
+            <h3>{c.stages[currentStageIndex]}</h3>
+            <small className="cp-tabular">
+              {c.finished} {count} / 6
+            </small>
+          </div>
 
-        <div className="ia-mock-bar-controls">
-          <button
-            type="button"
-            className="ia-mock-pressure-pill"
-            onClick={() => onOpenPressure?.()}
-          >
-            <KitIcon name="sliders" size={13} />
-            <span>{c.pressureLabels[pressure]}</span>
-          </button>
-          {!completed && (
+          <div className="ia-mock-bar-controls">
             <button
               type="button"
-              disabled={busy}
-              onClick={() => void update({ operation: paused ? "resume" : "pause" })}
+              className="ia-mock-pressure-pill"
+              onClick={() => onOpenPressure?.()}
             >
-              {paused ? c.resume : c.pause}
+              <KitIcon name="sliders" size={13} />
+              <span>{c.pressureLabels[pressure]}</span>
             </button>
-          )}
-          {!completed && !paused && run.current < 5 && (
-            <button
-              type="button"
-              disabled={busy || state?.phase === "question" || state?.phase === "feedback"}
-              onClick={() => void update({ operation: "skip" })}
-            >
-              {c.skip}
-            </button>
-          )}
-        </div>
-      </header>
+            {!completed && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void update({ operation: paused ? "resume" : "pause" })}
+              >
+                {paused ? c.resume : c.pause}
+              </button>
+            )}
+            {!completed && !paused && run.current < 5 && (
+              <button
+                type="button"
+                disabled={busy || state?.phase === "question" || state?.phase === "feedback"}
+                onClick={() => void update({ operation: "skip" })}
+              >
+                {c.skip}
+              </button>
+            )}
+          </div>
+        </header>
 
-      <ol className="ia-mock-rail" aria-label={c.progress}>
-        {c.stages.map((label, index) => {
-          const stepState = run.skipped.includes(index)
-            ? "skipped"
-            : run.completed_steps?.includes(index)
-              ? "done"
-              : index === run.current
-                ? "current"
-                : "later";
-          return (
-            <li
-              key={label}
-              data-step-state={stepState}
-              aria-current={run.current === index ? "step" : undefined}
-            >
-              <span className="ia-mock-step-num cp-tabular">
-                {stepState === "done" ? <KitIcon name="check" size={12} /> : index + 1}
-              </span>
-              <span className="ia-mock-step-name">{label}</span>
-              <small className="ia-mock-step-pill">{c[stepState]}</small>
-            </li>
-          );
-        })}
-      </ol>
+        <ol className="ia-mock-rail" aria-label={c.progress}>
+          {c.stages.map((label, index) => {
+            const stepState = run.skipped.includes(index)
+              ? "skipped"
+              : run.completed_steps?.includes(index)
+                ? "done"
+                : index === run.current
+                  ? "current"
+                  : "later";
+            return (
+              <li
+                key={label}
+                data-step-state={stepState}
+                aria-current={run.current === index ? "step" : undefined}
+              >
+                <span className="ia-mock-step-num cp-tabular">
+                  {stepState === "done" ? <KitIcon name="check" size={12} /> : index + 1}
+                </span>
+                <span className="ia-mock-step-name">{label}</span>
+                <small className="ia-mock-step-pill">{c[stepState]}</small>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
 
-      <div className="ia-mock-body">
+      <section className="ia-mock-body" aria-label={c.stages[currentStageIndex]}>
         <p className="ia-mock-status" role="status" aria-live="polite">
           {completed
             ? c.completed
@@ -365,7 +367,7 @@ export default function MockInterviewGuide({
         )}
 
         <small className="ia-mock-evidence">{c.evidence}</small>
-      </div>
-    </section>
+      </section>
+    </>
   );
 }

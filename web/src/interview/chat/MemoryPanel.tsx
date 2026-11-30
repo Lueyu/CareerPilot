@@ -10,6 +10,7 @@ export interface MemoryPanelProps {
   onClose?: () => void;
   embedded?: boolean;
   onPendingCountChange?: (count: number) => void;
+  refreshTrigger?: number;
 }
 
 type Label = (zh: string, en: string) => string;
@@ -176,6 +177,7 @@ export function MemoryPanel({
   onClose,
   embedded = false,
   onPendingCountChange,
+  refreshTrigger,
 }: MemoryPanelProps) {
   const english = useLocale() === "en";
   const label: Label = useCallback((zh, en) => (english ? en : zh), [english]);
@@ -280,6 +282,8 @@ export function MemoryPanel({
     [setEditing],
   );
 
+  const lastRefreshTriggerRef = useRef(refreshTrigger);
+
   useEffect(() => {
     mountedRef.current = true;
     void loadMemories(true);
@@ -288,6 +292,13 @@ export function MemoryPanel({
       controllerRef.current?.abort();
     };
   }, [loadMemories]);
+
+  useEffect(() => {
+    if (refreshTrigger !== undefined && refreshTrigger !== lastRefreshTriggerRef.current) {
+      lastRefreshTriggerRef.current = refreshTrigger;
+      void loadMemories(false);
+    }
+  }, [refreshTrigger, loadMemories]);
 
   const pendingItems = useMemo(
     () =>

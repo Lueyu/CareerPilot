@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import StudyMarkdown from "../../components/StudyMarkdown";
 import { useLocale, useT } from "../../i18n";
@@ -10,7 +10,7 @@ import { roles, type ChatSource, type InterviewerPressure, type Message } from "
 
 export type InspectorTab = "memory" | "reference" | "trace" | "pressure";
 
-export interface ContextInspectorProps {
+interface ContextInspectorProps {
   open: boolean;
   tab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
@@ -26,13 +26,17 @@ export interface ContextInspectorProps {
   onInterruptEnabledChange: (enabled: boolean) => void;
 }
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const BLOCKING_OVERLAY_SELECTOR =
+  "dialog[open], .cp-cmdk-dialog, .cp-dialog-panel, .ia-drawer, .modal-mask, .ia-podcast-popover, .ia-chat-palette";
+
 type Focusable = { focus: () => void; isConnected?: boolean };
 
 function isFocusable(value: unknown): value is Focusable {
   return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as Focusable).focus === "function"
+    typeof value === "object" && value !== null && typeof (value as Focusable).focus === "function"
   );
 }
 
@@ -41,6 +45,14 @@ function isOverlayViewport(): boolean {
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(max-width: 1120px)").matches
+  );
+}
+
+function hasBlockingOverlay(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    typeof document.querySelector === "function" &&
+    Boolean(document.querySelector(BLOCKING_OVERLAY_SELECTOR))
   );
 }
 
@@ -73,36 +85,49 @@ export function ContextInspector({
   const t = useT();
   const label = (zh: string, en: string) => (english ? en : zh);
 
+  const [isOverlay, setIsOverlay] = useState<boolean>(() => isOverlayViewport());
   const panelRef = useRef<HTMLElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const prevFocusRef = useRef<Focusable | null>(null);
-  const wasOverlayRef = useRef(false);
   const backdropDownRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 1120px)");
+    setIsOverlay(Boolean(mq.matches));
+    const onChange = (event?: MediaQueryListEvent) => {
+      setIsOverlay(Boolean(event ? event.matches : mq.matches));
+    };
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+
   useLayoutEffect(() => {
-    if (!open) return;
-    const overlay = isOverlayViewport();
-    wasOverlayRef.current = overlay;
-    if (overlay) {
-      const focused = typeof document !== "undefined" ? document.activeElement : null;
+    if (!open || !isOverlay) return;
+    const panel = panelRef.current;
+    const focused = typeof document !== "undefined" ? document.activeElement : null;
+    const alreadyInside =
+      focused !== null &&
+      panel !== null &&
+      (focused === panel ||
+        (typeof panel.contains === "function" && panel.contains(focused as Node)));
+    if (!alreadyInside) {
       prevFocusRef.current = isFocusable(focused) ? focused : null;
-      if (closeBtnRef.current?.focus) closeBtnRef.current.focus();
-      else panelRef.current?.focus?.();
     }
+    if (closeBtnRef.current?.focus) closeBtnRef.current.focus();
+    else panel?.focus?.();
 
     return () => {
       backdropDownRef.current = false;
       const previous = prevFocusRef.current;
-      const shouldRestore = wasOverlayRef.current;
       prevFocusRef.current = null;
-      wasOverlayRef.current = false;
-      if (shouldRestore && previous && previous.isConnected !== false) {
+      if (previous && previous.isConnected !== false) {
         previous.focus();
       }
     };
-  }, [open]);
+  }, [open, isOverlay]);
 
   useEffect(() => {
     if (!open || typeof window === "undefined" || typeof window.addEventListener !== "function") {
@@ -110,18 +135,47 @@ export function ContextInspector({
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (event.key !== "Escape") return;
-      const hasBlockingOverlay =
-        typeof document !== "undefined" &&
-        typeof document.querySelector === "function" &&
-        Boolean(document.querySelector("dialog[open], .cp-cmdk-dialog, .cp-dialog-panel"));
-      if (hasBlockingOverlay) return;
-      event.preventDefault?.();
-      onCloseRef.current();
+      if (hasBlockingOverlay()) return;
+
+      if (event.key === "Escape") {
+        event.preventDefault?.();
+        onCloseRef.current();
+        return;
+      }
+
+      if (isOverlay && event.key === "Tab") {
+        const panel = panelRef.current;
+        if (!panel || typeof panel.querySelectorAll !== "function") return;
+        const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+        if (items.length === 0) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+        const insidePanel =
+          activeEl !== null &&
+          (activeEl === panel ||
+            (typeof panel.contains === "function"
+              ? panel.contains(activeEl as Node)
+              : items.includes(activeEl as HTMLElement)));
+        if (!insidePanel) {
+          event.preventDefault?.();
+          (event.shiftKey ? last : first).focus?.();
+          return;
+        }
+        if (event.shiftKey) {
+          if (activeEl === first || activeEl === panel) {
+            event.preventDefault?.();
+            last.focus?.();
+          }
+        } else if (activeEl === last) {
+          event.preventDefault?.();
+          first.focus?.();
+        }
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener?.("keydown", onKeyDown);
-  }, [open]);
+  }, [open, isOverlay]);
 
   if (!open) return null;
 
@@ -209,6 +263,8 @@ export function ContextInspector({
         ref={panelRef}
         className="ia-inspector"
         data-inspector-tab={tab}
+        role={isOverlay ? "dialog" : undefined}
+        aria-modal={isOverlay ? "true" : undefined}
         tabIndex={-1}
         aria-label={label("上下文检查器", "Context inspector")}
       >
@@ -241,9 +297,9 @@ export function ContextInspector({
         <div className="ia-inspector-body">
           {tab === "memory" && (
             <MemoryPanel
-              key={memoryRefreshKey}
               embedded
               sources={sources}
+              refreshTrigger={memoryRefreshKey}
               onPendingCountChange={onPendingCountChange}
             />
           )}
@@ -260,9 +316,7 @@ export function ContextInspector({
                     {inspectedMessage.action && (
                       <span className="ia-inspector-chip">{inspectedMessage.action}</span>
                     )}
-                    {modelName && (
-                      <span className="ia-inspector-chip cp-tabular">{modelName}</span>
-                    )}
+                    {modelName && <span className="ia-inspector-chip cp-tabular">{modelName}</span>}
                   </div>
                   {prose ? (
                     <div className="ia-chat-prose ia-inspector-prose">
@@ -352,9 +406,7 @@ export function ContextInspector({
                         {traceSteps.map((step, idx) => (
                           <li key={`${step.label}:${idx}`}>
                             <span className="ia-trace-step-index cp-tabular">{idx + 1}</span>
-                            <span className="ia-trace-step-label">
-                              {step.label || step.stage}
-                            </span>
+                            <span className="ia-trace-step-label">{step.label || step.stage}</span>
                             {step.durationMs != null && (
                               <small className="cp-tabular">
                                 {formatDuration(step.durationMs)}
@@ -425,11 +477,7 @@ export function ContextInspector({
                   detents={pressureDetents}
                   onChange={onPressureChange}
                   accentTone={
-                    pressure === "stress"
-                      ? "amber"
-                      : pressure === "gentle"
-                        ? "emerald"
-                        : "indigo"
+                    pressure === "stress" ? "amber" : pressure === "gentle" ? "emerald" : "indigo"
                   }
                 />
               </div>
