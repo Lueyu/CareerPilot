@@ -12,7 +12,14 @@
   --ia-sand: #fffbeb;
   background-color: var(--cp-bg-canvas, var(--ia-bg));
   color: var(--cp-text-primary, var(--ia-ink));
-  font-family: var(--cp-font-sans, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif);
+  font-family: var(
+    --cp-font-sans,
+    "PingFang SC",
+    "Noto Sans SC",
+    "Microsoft YaHei",
+    system-ui,
+    sans-serif
+  );
   min-height: 100dvh;
   font-size: 14px;
 }
@@ -872,7 +879,7 @@
 
 .ia-settings-heading p,
 .ia-settings-card p {
-  color: var(--cp-text-muted);
+  color: var(--cp-text-secondary);
   margin: 0;
 }
 
@@ -884,19 +891,48 @@
   padding: 18px;
   display: grid;
   gap: 16px;
+  transition:
+    border-color var(--cp-dur-fast) var(--cp-ease-out),
+    box-shadow var(--cp-dur-fast) var(--cp-ease-out);
 }
 
-.ia-settings-card header {
+.ia-settings-card[data-highlight="true"] {
+  border-color: var(--cp-accent-solid);
+  box-shadow:
+    0 0 0 3px var(--cp-accent-tint),
+    var(--cp-shadow-ceramic);
+}
+
+.ia-settings-card header,
+.ia-settings-card-head {
   display: flex;
   gap: 10px;
-  align-items: start;
-  font-size: 12px;
+  align-items: flex-start;
+  font-size: 12.5px;
+}
+
+.ia-settings-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ia-settings-card-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.ia-settings-card-actions {
+  flex: none;
+  margin-left: auto;
 }
 
 .ia-settings-card h2 {
   color: var(--cp-text-primary);
   font-size: 16px;
-  margin: 0 0 3px;
+  margin: 0;
 }
 
 .ia-settings-icon {
@@ -908,6 +944,64 @@
   height: 34px;
   flex: none;
   border-radius: var(--cp-radius-sm);
+}
+
+.ia-settings-appearance {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.ia-settings-appearance .language-selector {
+  height: 36px;
+  min-width: 112px;
+  padding: 0 10px;
+  border: 1px solid var(--cp-border-default);
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-bg-elevated);
+  color: var(--cp-text-primary);
+  font-family: var(--cp-font-sans);
+  font-size: 13px;
+}
+
+.ia-settings-source-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-default);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.ia-settings-source-badge[data-source="db"] {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
+}
+
+.ia-settings-source-badge[data-source="env"] {
+  background: var(--cp-status-pass-bg);
+  border-color: var(--cp-status-pass-border);
+  color: var(--cp-status-pass-fg);
+}
+
+.ia-settings-source-badge[data-source="none"] {
+  background: var(--cp-status-unknown-bg);
+  border-color: var(--cp-status-unknown-border);
+  color: var(--cp-status-unknown-fg);
+}
+
+.ia-settings-focus-cue {
+  padding: 8px 12px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-accent-border);
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
 .ia-settings-form {
@@ -930,6 +1024,19 @@
   border: 1px solid var(--cp-border-default);
   border-radius: var(--cp-radius-sm);
   padding: 9px 11px;
+  box-shadow: var(--cp-shadow-well);
+}
+
+.ia-settings-form input:focus-visible {
+  outline: 2px solid var(--cp-accent-solid);
+  outline-offset: 2px;
+}
+
+.ia-form-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .ia-settings-actions {
@@ -939,8 +1046,11 @@
   flex-wrap: wrap;
 }
 
-.ia-settings-actions button,
+.ia-settings-actions button:not(.cp-btn),
 .ia-settings-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   width: fit-content;
   padding: 8px 13px;
   background: var(--cp-accent-gradient);
@@ -948,7 +1058,13 @@
   font-weight: 650;
   border-radius: var(--cp-radius-sm);
   border: 1px solid var(--cp-accent-solid);
+  text-decoration: none;
   cursor: pointer;
+}
+
+.ia-settings-link:focus-visible {
+  outline: 2px solid var(--cp-accent-solid);
+  outline-offset: 2px;
 }
 
 .ia-settings-actions .ia-secondary {
@@ -957,16 +1073,278 @@
   border-color: var(--cp-border-default);
 }
 
+.ia-settings-inline-status {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--cp-status-pass-fg);
+}
+
 .ia-settings-card .ia-form-error {
   color: var(--cp-status-gap-fg);
+  background: var(--cp-status-gap-bg);
+  border: 1px solid var(--cp-status-gap-border);
+  border-radius: var(--cp-radius-sm);
+  padding: 8px 11px;
+  font-size: 13px;
 }
 
 .ia-settings-card .ia-form-status {
   background: var(--cp-status-pass-bg);
   color: var(--cp-status-pass-fg);
+  border: 1px solid var(--cp-status-pass-border);
   width: fit-content;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border-radius: var(--cp-radius-xs);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ia-settings-card .ia-form-status[data-configured="false"] {
+  background: var(--cp-status-partial-bg);
+  color: var(--cp-status-partial-fg);
+  border-color: var(--cp-status-partial-border);
+}
+
+.ia-llm-receipt {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-default);
+  font-size: 13px;
+}
+
+.ia-llm-receipt.is-ok {
+  background: var(--cp-status-pass-bg);
+  border-color: var(--cp-status-pass-border);
+  color: var(--cp-status-pass-fg);
+}
+
+.ia-llm-receipt.is-error {
+  background: var(--cp-status-gap-bg);
+  border-color: var(--cp-status-gap-border);
+  color: var(--cp-status-gap-fg);
+}
+
+.ia-llm-receipt-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.ia-llm-receipt-label {
+  font-weight: 600;
+}
+
+.ia-llm-receipt-metric,
+.ia-llm-receipt-model {
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-xs);
+  background: var(--cp-bg-elevated);
+  border: 1px solid var(--cp-border-subtle);
+  color: var(--cp-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Diagnostics & OTel Trace Card */
+
+.ia-diag-block {
+  display: grid;
+  gap: 10px;
+}
+
+.ia-diag-subhead {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--cp-text-primary);
+}
+
+.ia-diag-muted {
+  font-size: 13px;
+  color: var(--cp-text-secondary);
+}
+
+.ia-diag-notice {
+  padding: 9px 12px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-well);
+  color: var(--cp-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ia-diag-pills {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.ia-diag-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+}
+
+.ia-diag-pill[data-status="pass"] {
+  background: var(--cp-status-pass-bg);
+  border-color: var(--cp-status-pass-border);
+  color: var(--cp-status-pass-fg);
+}
+
+.ia-diag-pill[data-status="partial"] {
+  background: var(--cp-status-partial-bg);
+  border-color: var(--cp-status-partial-border);
+  color: var(--cp-status-partial-fg);
+}
+
+.ia-diag-pill[data-status="gap"] {
+  background: var(--cp-status-gap-bg);
+  border-color: var(--cp-status-gap-border);
+  color: var(--cp-status-gap-fg);
+}
+
+.ia-diag-pill[data-status="unknown"] {
+  background: var(--cp-status-unknown-bg);
+  border-color: var(--cp-status-unknown-border);
+  color: var(--cp-status-unknown-fg);
+}
+
+.ia-diag-pill-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
+}
+
+.ia-diag-pill strong {
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ia-diag-pill-meta {
+  font-size: 11.5px;
+  opacity: 0.9;
+}
+
+.ia-diag-traces {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ia-diag-trace-row {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-well);
+}
+
+.ia-diag-trace-main,
+.ia-diag-trace-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ia-diag-trace-code {
+  padding: 1px 6px;
+  border-radius: var(--cp-radius-xs);
+  background: var(--cp-bg-elevated);
+  border: 1px solid var(--cp-border-default);
+  color: var(--cp-text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ia-diag-trace-title {
+  color: var(--cp-text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ia-diag-trace-kind {
+  color: var(--cp-text-secondary);
+  font-size: 12px;
+}
+
+.ia-diag-trace-status {
+  padding: 1px 7px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid transparent;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ia-diag-trace-status[data-status="pass"] {
+  background: var(--cp-status-pass-bg);
+  border-color: var(--cp-status-pass-border);
+  color: var(--cp-status-pass-fg);
+}
+
+.ia-diag-trace-status[data-status="gap"] {
+  background: var(--cp-status-gap-bg);
+  border-color: var(--cp-status-gap-border);
+  color: var(--cp-status-gap-fg);
+}
+
+.ia-diag-trace-status[data-status="partial"] {
+  background: var(--cp-status-partial-bg);
+  border-color: var(--cp-status-partial-border);
+  color: var(--cp-status-partial-fg);
+}
+
+.ia-diag-trace-metric {
+  font-size: 12px;
+  color: var(--cp-text-secondary);
+}
+
+.ia-diag-trace-fail {
+  font-size: 12px;
+  color: var(--cp-status-gap-fg);
+}
+
+.ia-diag-otel-slot {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--cp-radius-md);
+  border: 1px dashed var(--cp-border-strong);
+  background: var(--cp-bg-subtle);
+}
+
+.ia-diag-otel-tag {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-xs);
+  border: 1px solid var(--cp-accent-border);
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ia-diag-otel-slot p {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--cp-text-secondary);
 }
 
 .ia-focus {
@@ -1168,6 +1546,14 @@
     width: min(100% - 24px, 984px);
   }
 
+  .ia-settings-card-head {
+    flex-wrap: wrap;
+  }
+
+  .ia-settings-card-actions {
+    margin-left: 0;
+  }
+
   .cp-cmdk-backdrop {
     padding: 20px 10px 16px;
   }
@@ -1188,7 +1574,8 @@
   .interview-app .ia-drawer,
   .interview-app .ia-drawer-backdrop,
   .interview-app .cp-cmdk-backdrop,
-  .interview-app .cp-cmdk-dialog {
+  .interview-app .cp-cmdk-dialog,
+  .interview-app .ia-settings-card {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
