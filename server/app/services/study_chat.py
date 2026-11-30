@@ -476,6 +476,12 @@ def attempt_deadline(remaining: float, max_calls: int, settings) -> float:
 async def _generate(turn, settings, deadline, trace, save, fail, language: Locale):
     """Run the selected profile and at most one pre-publication retry."""
     from app.services.study_blocks import TEXT_ONLY, extract_blocks, teaching_diagram_fallback
+    from app.services.study_teaching_tools import (
+        MAX_VISUAL_BLOCKS,
+        TEACHING_VISUAL_TOOLS,
+        TOOL_SCHEMAS_VERSION,
+        validate_visual_tool_call,
+    )
     timing = trace["latency"]
     base = await asyncio.wait_for(get_llm_config(), max(0, deadline - time.monotonic()))
     budget = max(0, min(settings.study_output_budget, 32000))
@@ -544,7 +550,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         trace["reason"] += localized_message("route.separator") + explanation
 
     async def stream_attempt(adapter, cfg, model, messages, allowance, call, remaining,
-                             first_content_timeout):
+                             first_content_timeout, *, tools=None, tool_choice=None):
         fragments = []
         reasoning_parts = []
         attempt_meta: dict = {}
@@ -635,6 +641,8 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             adapter.complete(
                 messages,
                 cfg={**cfg, "output_limit": allowance, "report_usage": True},
+                tools=tools,
+                tool_choice=tool_choice,
                 stream=True,
                 on_content=partial,
                 on_reasoning=thinking,
@@ -692,11 +700,23 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             result = LLMCallResult(ok=False, error={"kind": "timeout"}, meta=attempt_meta)
         return result, fragments
 
+    text_only_request = bool(TEXT_ONLY.search(question))
+    allow_native_tools = (
+        not text_only_request
+        and turn["action"] not in ("interview", "interview_question", "notes")
+        and not coach.get("workflow")
+        and selected.context >= 4096
+    )
+    if allow_native_tools:
+        trace["visual_tools_schema_version"] = TOOL_SCHEMAS_VERSION
+    tools_enabled_for_call = allow_native_tools
+
     max_calls = 2 if mode == "auto" and (alternate or artifact) else 1
     trace.update(initial_tier=selected.tier, max_calls=max_calls)
     timing["routing_finished_ms"] = round((time.monotonic() - turn["submitted_at"]) * 1000, 2)
     repair_draft = None
     retry_kind = None
+    tools_fallback_used = False
     for index in range(max_calls):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -721,10 +741,31 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         if remaining <= 0:
             raise TimeoutError
         first_content_timeout = min(float(settings.study_first_content_timeout_seconds), remaining)
+        call_tools = TEACHING_VISUAL_TOOLS if tools_enabled_for_call and selected.context >= 4096 else None
         result, fragments = await stream_attempt(
             adapter, cfg, model, messages, allowance, call, remaining,
             first_content_timeout,
+            tools=call_tools,
+            tool_choice="auto" if call_tools else None,
         )
+        # If an upstream relay rejects OpenAI `tools` with HTTP 400 before emitting text, fall back cleanly without tools.
+        if (
+            not result.ok
+            and call_tools is not None
+            and not tools_fallback_used
+            and "first_visible_body_ms" not in call
+            and (result.error or {}).get("kind") == "http"
+            and (result.error or {}).get("status") in (400, 404, 422)
+        ):
+            tools_fallback_used = True
+            tools_enabled_for_call = False
+            trace["visual_tools_fallback"] = "provider_rejected_tools"
+            remaining_fb = attempt_deadline(deadline - time.monotonic(), max_calls, settings)
+            if remaining_fb > 2.0:
+                result, fragments = await stream_attempt(
+                    adapter, cfg, model, messages, allowance, call, remaining_fb,
+                    min(float(settings.study_first_content_timeout_seconds), remaining_fb),
+                )
         meta = result.meta or {}
         call.update(cost=meta.get("cost_cny"), cost_basis=meta.get("cost_basis", "unknown"),
                     billing_call_id=meta.get("billing_call_id"), usage=result.usage,
@@ -737,43 +778,120 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         used = (result.usage or {}).get("completion_tokens")
         budget -= used if type(used) is int and used >= 0 else allowance
         can_retry = index == 0 and max_calls == 2 and budget >= 256 and deadline - time.monotonic() >= 5
-        if result.ok and (result.content or "").strip():
-            content, blocks = extract_blocks(result.content, sources)
-            if TEXT_ONLY.search(question):
+        has_tool_calls = bool(result.tool_calls)
+        has_content = bool((result.content or "").strip())
+        if result.ok and (has_content or has_tool_calls):
+            tool_blocks: list[dict] = []
+            tool_warnings: list[str] = []
+            tool_results_wire: list[dict] = []
+            if has_tool_calls and not text_only_request:
+                for tc in result.tool_calls[:MAX_VISUAL_BLOCKS]:
+                    block, warn = validate_visual_tool_call(tc.name, tc.arguments, sources, len(tool_blocks))
+                    if block is not None:
+                        tool_blocks.append(block)
+                        tool_results_wire.append({
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": json.dumps({"status": "rendered", "card_id": block["id"], "type": block["type"]}),
+                        })
+                    else:
+                        tool_warnings.append(warn or f"validation_failed:{tc.name}")
+                        tool_results_wire.append({
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": json.dumps({"status": "rejected", "reason": warn or "invalid_schema"}),
+                        })
+            if tool_warnings:
+                trace["visual_tool_warnings"] = tool_warnings
+                logging.getLogger(__name__).warning(
+                    "visual teaching tool validation warnings for message %s: %s", message_id, tool_warnings
+                )
+
+            raw_text = result.content or ""
+            # Standard agentic tool loop: if model stopped on `tool_calls` with empty prose, run one follow-up turn for concise Markdown framing.
+            if not raw_text.strip() and has_tool_calls and result.finish_reason == "tool_calls":
+                rem_follow = deadline - time.monotonic()
+                if budget >= 256 and rem_follow >= 5.0 and tool_results_wire:
+                    followup_messages = [
+                        *messages,
+                        {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [tc.to_wire() for tc in result.tool_calls[:MAX_VISUAL_BLOCKS]],
+                        },
+                        *tool_results_wire,
+                    ]
+                    fu_call = dict(
+                        provider=cfg["provider"], requested_model=model, reported_model=None,
+                        usage=None, cost=None, outcome="unknown", attempt=attempt, generation=index + 1,
+                        escalation=0, elapsed_ms=None, error=None, tier=selected.tier,
+                        retry_kind="tool_followup", output_limit=min(allowance, budget), capability_gaps=missing,
+                    )
+                    trace["calls"].append(fu_call)
+                    fu_result, _fu_frags = await stream_attempt(
+                        adapter, cfg, model, followup_messages, min(allowance, budget), fu_call,
+                        min(rem_follow, float(settings.study_attempt_timeout_seconds)),
+                        min(float(settings.study_first_content_timeout_seconds), rem_follow),
+                    )
+                    if fu_result.ok and (fu_result.content or "").strip():
+                        fu_call["outcome"] = "completed"
+                        fu_call["usage"] = fu_result.usage
+                        raw_text = fu_result.content or ""
+                    else:
+                        fu_call["error"] = (fu_result.error or {}).get("kind", "followup_empty")
+
+            content, fence_blocks = extract_blocks(raw_text, sources)
+            blocks = [*tool_blocks, *fence_blocks][:MAX_VISUAL_BLOCKS]
+            for pos, block in enumerate(blocks):
+                block["id"] = f"b{pos + 1}"
+            if text_only_request:
                 blocks = []
-            if proactive_diagram and not any(block['type'] == 'diagram' for block in blocks):
-                fallback = teaching_diagram_fallback(question, language)
-                if fallback:
-                    fallback['id'] = f'b{min(len(blocks), 2) + 1}'
-                    blocks = [*blocks[:2], fallback]
-                    trace['diagram_result'] = 'teaching_fallback'
-                else:
-                    trace["diagram_result"] = "text_only"
-            if artifact and not any(block["type"] == artifact for block in blocks):
-                call["error"] = "invalid_artifact"
-                repair_draft = content or result.content
-                if can_retry:
-                    repair = generation_message("study_chat.artifact_repair", language)
-                    repair_instruction = f"{turn['instruction']}\n{repair}\n\n{output_language}"
-                    next_messages, next_allowance = fit(selected, repair_instruction, budget)
-                    if next_allowance >= 256:
-                        call["saved_output"] = repair_draft[:16000]
-                        instruction, messages, allowance = repair_instruction, next_messages, next_allowance
-                        retry_kind = "artifact_repair"
-                        trace["reason"] += "；首版教学产物未通过校验，尝试修复一次"
-                        await save("repairing")
-                        continue
-                trace["error_kind"] = "invalid_artifact"
-                await save("failed", status="failed", content=repair_draft,
-                           error=localized_message("study.error.diagram"), expires_at=None)
+            if blocks:
+                trace["visual_tools"] = [b.get("tool") or b.get("type") for b in blocks]
+            if not content.strip() and blocks:
+                content = "\n\n".join(
+                    f"**{b['title']}**：{b['summary']}" for b in blocks[:3] if b.get("title") and b.get("summary")
+                )
+            if not content.strip() and not blocks:
+                # All tool calls were invalid and prose was empty -> treat as failed/retryable instead of blank completion
+                result = LLMCallResult(ok=False, error={"kind": "invalid_response"}, meta=meta)
+            else:
+                if proactive_diagram and not any(block['type'] == 'diagram' for block in blocks):
+                    fallback = teaching_diagram_fallback(question, language)
+                    if fallback:
+                        fallback['id'] = f'b{min(len(blocks), MAX_VISUAL_BLOCKS - 1) + 1}'
+                        blocks = [*blocks[: MAX_VISUAL_BLOCKS - 1], fallback]
+                        trace['diagram_result'] = 'teaching_fallback'
+                    else:
+                        trace["diagram_result"] = "text_only"
+                if artifact and not any(
+                    block["type"] == artifact or (artifact == "demo" and block["type"] == "interactive_lab")
+                    for block in blocks
+                ):
+                    call["error"] = "invalid_artifact"
+                    repair_draft = content or raw_text
+                    if can_retry:
+                        repair = generation_message("study_chat.artifact_repair", language)
+                        repair_instruction = f"{turn['instruction']}\n{repair}\n\n{output_language}"
+                        next_messages, next_allowance = fit(selected, repair_instruction, budget)
+                        if next_allowance >= 256:
+                            call["saved_output"] = repair_draft[:16000]
+                            instruction, messages, allowance = repair_instruction, next_messages, next_allowance
+                            retry_kind = "artifact_repair"
+                            trace["reason"] += "；首版教学产物未通过校验，尝试修复一次"
+                            await save("repairing")
+                            continue
+                    trace["error_kind"] = "invalid_artifact"
+                    await save("failed", status="failed", content=repair_draft,
+                               error=localized_message("study.error.diagram"), expires_at=None)
+                    return
+                for block in blocks:
+                    block["version_message_id"] = message_id
+                    block["parent_message_id"] = coach.get("revision_of") or (prior.id if prior else None)
+                coach["blocks"] = blocks
+                await save("completed", status="completed", content=content or raw_text,
+                           error=None, expires_at=None)
                 return
-            for block in blocks:
-                block["version_message_id"] = message_id
-                block["parent_message_id"] = coach.get("revision_of") or (prior.id if prior else None)
-            coach["blocks"] = blocks
-            await save("completed", status="completed", content=content or result.content,
-                       error=None, expires_at=None)
-            return
         error = result.error or {"kind": "invalid_response"}
         call["error"] = error["kind"]
         if "status" in error:

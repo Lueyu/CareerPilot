@@ -4,6 +4,7 @@ import math
 import re
 
 from app.i18n import Locale, message
+from app.services.study_teaching_tools import MAX_VISUAL_BLOCKS, V4_BLOCK_TYPES, normalize_v4_block, visual_tools_prompt
 
 FENCE = re.compile(r"(?:^|\n)```study-blocks[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*$")
 KINDS = {'architecture', 'flow', 'sequence', 'state'}
@@ -41,7 +42,9 @@ def teaching_diagram_fallback(question, language=None):
 
 
 def block_prompt(action, question, sources, *, language: Locale | None = None):
-    return message("blocks.text_only" if TEXT_ONLY.search(question) else "blocks.instructions", language)
+    if TEXT_ONLY.search(question):
+        return message("blocks.text_only", language)
+    return message("blocks.instructions", language) + "\n" + visual_tools_prompt(language)
 
 
 def text(value, limit):
@@ -65,18 +68,21 @@ def rows(value, low, high):
 def normalize(raw, sources, position):
     if not isinstance(raw, dict):
         raise ValueError('object')
-    kind = raw['type']
-    base = dict(id=f'b{position+1}', type=kind, title=text(raw['title'], 100), summary=text(raw['summary'], 1200))
-    if kind == 'diagram' and raw['kind'] in KINDS and raw['basis'] in ('teaching', 'project', 'proposal'):
+    kind = raw.get('type')
+    # Legacy v3 exact paths preserved for backwards compatibility with existing clients & tests
+    if kind == 'demo' and 'preset' in raw and 'controls' not in raw and raw.get('preset') in PRESETS:
+        base = dict(id=f'b{position+1}', type=kind, title=text(raw['title'], 100), summary=text(raw['summary'], 1200))
+        return dict(base, preset=raw['preset'])
+    if kind == 'diagram' and raw.get('kind') in KINDS and 'layers' not in raw and 'node_details' not in raw and raw.get('basis') in ('teaching', 'project', 'proposal'):
+        base = dict(id=f'b{position+1}', type=kind, title=text(raw['title'], 100), summary=text(raw['summary'], 1200))
         nodes = [text(n, 72) for n in rows(raw['nodes'], 2, 12)]
         edges = [[index(a, len(nodes)), index(b, len(nodes)), text(label, 100)] for a,b,label in rows(raw['edges'], 1, 20)]
         refs = [index(i, len(sources)) for i in rows(raw.get('sources', []),0,16)]
         if raw['basis'] == 'project' and not any(sources[i].get('kind') in ('project_code','project_test','project_caller','code') and not str(sources[i].get('path') or '').lower().endswith(('.md','.rst')) for i in refs):
             raise ValueError('missing code evidence')
         return dict(base, kind=raw['kind'], basis=raw['basis'], nodes=nodes, edges=edges, sources=refs)
-    if kind == 'demo' and raw['preset'] in PRESETS:
-        return dict(base, preset=raw['preset'])
-    if kind == 'chart' and raw['basis'] in ('observed','teaching'):
+    if kind == 'chart' and 'basis' in raw and 'data_origin' not in raw and raw.get('basis') in ('observed','teaching') and isinstance(raw.get('points'), list) and raw['points'] and isinstance(raw['points'][0], list):
+        base = dict(id=f'b{position+1}', type=kind, title=text(raw['title'], 100), summary=text(raw['summary'], 1200))
         points = []
         for p in rows(raw['points'], 1, 12):
             observed = raw['basis'] == 'observed'
@@ -95,15 +101,18 @@ def normalize(raw, sources, position):
                 point.extend([ref,path])
             points.append(point)
         return dict(base, basis=raw['basis'], unit=text(raw['unit'],25), points=points)
+    # W4 11-tool structured v4 blocks
+    if kind in V4_BLOCK_TYPES or isinstance(raw.get('tool'), str):
+        return normalize_v4_block(raw, sources, position)
     raise ValueError('unsupported block')
 
 
 def extract_blocks(content, sources):
     match = FENCE.search(content)
-    if not match or len(match[1]) > 24576:
+    if not match or len(match[1]) > 65536:
         return content, []
     try:
-        blocks = [normalize(raw, sources or [], i) for i,raw in enumerate(rows(json.loads(match[1]),1,3))]
+        blocks = [normalize(raw, sources or [], i) for i,raw in enumerate(rows(json.loads(match[1]),1,MAX_VISUAL_BLOCKS))]
     except (ValueError, KeyError, TypeError, IndexError, OverflowError, RecursionError):
         return content, []
     return content[:match.start()].rstrip(), blocks

@@ -8,8 +8,8 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { api, getWorkspace, workspaceStorageKey } from "../../api/client";
-import StudyArtifact from "../../components/StudyArtifacts";
 import StudyMarkdown from "../../components/StudyMarkdown";
+import { TeachingLayoutComposer } from "../teaching/TeachingLayoutComposer";
 import { useLocale, useT } from "../../i18n";
 import InterviewBrief from "../InterviewBrief";
 import { Icon as KitIcon } from "../kit/Icon";
@@ -1061,10 +1061,14 @@ function Conversation({
                       <p>{message.blocks?.[0]?.summary || t("interview.message.empty")}</p>
                     )}
 
-                    {message.status === "completed" &&
-                      message.blocks?.map((block) => (
-                        <StudyArtifact key={block.id} b={block} sources={message.sources ?? []} />
-                      ))}
+                    {message.status === "completed" && message.blocks?.length ? (
+                      <TeachingLayoutComposer
+                        messageId={message.id}
+                        blocks={message.blocks}
+                        sources={message.sources ?? []}
+                        onRetest={(topic) => open("exam", topic)}
+                      />
+                    ) : null}
 
                     {(message.status === "failed" || message.status === "interrupted") && (
                       <div role="status">
