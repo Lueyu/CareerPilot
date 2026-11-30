@@ -8,7 +8,8 @@ import { useLocale } from "../i18n";
 import { useInterviewAppearance, type ThemePreference } from "./appearance";
 import { Icon, type IconName } from "./kit/Icon";
 import { ConfirmDialog } from "./kit/MotionFeedback";
-import { LiquidSegmented, TactileButton } from "./kit/TactileControls";
+import { HardwareToggle, LiquidSegmented, TactileButton } from "./kit/TactileControls";
+import { useTactileSoundPreference } from "./kit/tactileFeedback";
 
 type Label = (zh: string, en: string) => string;
 type LlmConfigSource = "db" | "env" | "none";
@@ -841,6 +842,7 @@ export default function InterviewSettings() {
   const english = useLocale() === "en";
   const label: Label = (zh, en) => (english ? en : zh);
   const { preference, setPreference } = useInterviewAppearance();
+  const { soundEnabled, setSoundEnabled } = useTactileSoundPreference();
   const [searchParams] = useSearchParams();
   const highlightLlmTest = searchParams.get("testLlm") === "1";
 
@@ -875,6 +877,25 @@ export default function InterviewSettings() {
             options={themeOptions}
           />
           <LanguageSelector />
+        </div>
+        <div className="cp-tactile-pref-row">
+          <div className="cp-tactile-pref-copy">
+            <label htmlFor="cp-tactile-sound-toggle">
+              {label("精密硬件微声与触感反馈", "Precision tactile & micro-sound feedback")}
+            </label>
+            <p>
+              {label(
+                "旋转刻度盘、拨动开关与滑动游标时播放轻微机械咔嗒声（移动端同步触发震动）。",
+                "Play subtle mechanical ticks on dials, switches, and vernier sliders (with haptics on mobile).",
+              )}
+            </p>
+          </div>
+          <HardwareToggle
+            id="cp-tactile-sound-toggle"
+            checked={soundEnabled}
+            onChange={setSoundEnabled}
+            label={label("精密硬件微声与触感反馈", "Precision tactile & micro-sound feedback")}
+          />
         </div>
       </SettingsCard>
       <ModelForm label={label} highlightTest={highlightLlmTest} />

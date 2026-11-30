@@ -6,7 +6,18 @@ import { act, create } from "react-test-renderer";
 import { BrandEmblem } from "../src/interview/kit/BrandEmblem.tsx";
 import { ExamChronometer, formatChronometerTime } from "../src/interview/kit/ExamChronometer.tsx";
 import { Icon } from "../src/interview/kit/Icon.tsx";
-import { RotaryKnob, detentAngleForIndex } from "../src/interview/kit/RotaryKnob.tsx";
+import {
+  RotaryKnob,
+  anchorStepForDetent,
+  detentAngleForIndex,
+  detentIndexForGearStep,
+} from "../src/interview/kit/RotaryKnob.tsx";
+import { PrecisionStepper, VernierSlider } from "../src/interview/kit/PrecisionControls.tsx";
+import {
+  getTactileSoundEnabled,
+  setTactileSoundEnabled,
+  triggerTactile,
+} from "../src/interview/kit/tactileFeedback.ts";
 import {
   HardwareToggle,
   Keycap,
@@ -2006,5 +2017,236 @@ test("ConfirmDialog Tab/Shift+Tab focus trap cycles between first and last butto
     act(() => view.unmount());
     globalThis.window = prevWindow;
     globalThis.document = prevDocument;
+  }
+});
+
+test("RotaryKnob precisionSteps=25 provides 25 micro-gear steps mapped cleanly onto 3 backend detents with sound toggle", () => {
+  assert.equal(anchorStepForDetent(0, 3, 25), 0);
+  assert.equal(anchorStepForDetent(1, 3, 25), 12);
+  assert.equal(anchorStepForDetent(2, 3, 25), 24);
+  assert.equal(detentIndexForGearStep(0, 25, 3), 0);
+  assert.equal(detentIndexForGearStep(5, 25, 3), 0);
+  assert.equal(detentIndexForGearStep(12, 25, 3), 1);
+  assert.equal(detentIndexForGearStep(18, 25, 3), 2);
+  assert.equal(detentIndexForGearStep(24, 25, 3), 2);
+
+  const detents = [
+    { value: "gentle", label: "温和引导", shortLabel: "温和" },
+    { value: "realistic", label: "真实面试", shortLabel: "真实" },
+    { value: "stress", label: "压力追问", shortLabel: "压力" },
+  ];
+
+  const backendChanges = [];
+  const fineSteps = [];
+  const listeners = new Map();
+
+  function Harness() {
+    const [tier, setTier] = useState("realistic");
+    return h(RotaryKnob, {
+      title: "PRESSURE",
+      value: tier,
+      detents,
+      precisionSteps: 25,
+      onChange: (next) => {
+        backendChanges.push(next);
+        setTier(next);
+      },
+      onFineStepChange: (step, mapped) => fineSteps.push([step, mapped]),
+      formatValue: (detent, step, total) =>
+        `${detent.label} · ${Math.round((step / (total - 1)) * 100)}%`,
+    });
+  }
+
+  const view = renderElement(h(Harness), {
+    createNodeMock(element) {
+      if (element.type === "div" && hasClass(element, "cp-knob-dial")) {
+        return {
+          addEventListener(type, fn) {
+            listeners.set(type, fn);
+          },
+          removeEventListener(type) {
+            listeners.delete(type);
+          },
+        };
+      }
+      return null;
+    },
+  });
+
+  try {
+    const dial = () => view.root.findByProps({ role: "slider" });
+    assert.equal(dial().props["aria-valuemin"], 0);
+    assert.equal(dial().props["aria-valuemax"], 24);
+    assert.equal(dial().props["aria-valuenow"], 12);
+    assert.equal(dial().props["aria-valuetext"], "真实面试 · 50%");
+
+    // Renders 36 machined knurl lines on rotor
+    const knurls = view.root.findAll((n) => hasClass(n, "cp-knob-knurl"));
+    assert.equal(knurls.length, 36);
+
+    // Sound toggle button renders in precision mode
+    const soundBtn = view.root.find((n) => hasClass(n, "cp-knob-sound-btn"));
+    assert.equal(soundBtn.props.type, "button");
+
+    // Micro wheel step advances 12 -> 13 without spamming backend onChange (still realistic)
+    const wheel = listeners.get("wheel");
+    assert.equal(typeof wheel, "function");
+    act(() => wheel({ deltaY: -40, preventDefault() {} }));
+    assert.equal(dial().props["aria-valuenow"], 13);
+    assert.deepEqual(backendChanges, []);
+    assert.deepEqual(fineSteps.slice(-1), [[13, "realistic"]]);
+
+    // Advancing across major tier threshold (step 18 -> stress) triggers backend onChange once
+    for (let i = 0; i < 5; i += 1) {
+      act(() => dial().props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
+    }
+    assert.equal(dial().props["aria-valuenow"], 18);
+    assert.deepEqual(backendChanges, ["stress"]);
+
+    // Clicking first major detent snaps back to step 0 and updates backend to gentle
+    const detentBtns = view.root.findAll((n) => hasClass(n, "cp-knob-detent-btn"));
+    act(() => detentBtns[0].props.onClick());
+    assert.equal(dial().props["aria-valuenow"], 0);
+    assert.deepEqual(backendChanges, ["stress", "gentle"]);
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+test("PrecisionStepper and VernierSlider support wheel, keyboard, pointer, and clamping with tactile feedback", () => {
+  const stepperValues = [];
+  const sliderValues = [];
+  const stepperListeners = new Map();
+  const sliderListeners = new Map();
+
+  function Harness() {
+    const [count, setCount] = useState(3);
+    const [ratio, setRatio] = useState(40);
+    return h(
+      "div",
+      null,
+      h(PrecisionStepper, {
+        label: "单选数量",
+        value: count,
+        min: 0,
+        max: 10,
+        step: 1,
+        unit: "题",
+        onChange: (v) => {
+          stepperValues.push(v);
+          setCount(v);
+        },
+      }),
+      h(VernierSlider, {
+        label: "Chunk Size",
+        value: ratio,
+        min: 0,
+        max: 100,
+        step: 10,
+        unit: "%",
+        onChange: (v) => {
+          sliderValues.push(v);
+          setRatio(v);
+        },
+      }),
+    );
+  }
+
+  const view = renderElement(h(Harness), {
+    createNodeMock(element) {
+      if (element.type === "div" && hasClass(element, "cp-stepper-drum")) {
+        return {
+          addEventListener(type, fn) {
+            stepperListeners.set(type, fn);
+          },
+          removeEventListener() {},
+        };
+      }
+      if (element.type === "div" && hasClass(element, "cp-vernier-track")) {
+        return {
+          addEventListener(type, fn) {
+            sliderListeners.set(type, fn);
+          },
+          removeEventListener() {},
+        };
+      }
+      return null;
+    },
+  });
+
+  try {
+    const spin = () => view.root.findByProps({ role: "spinbutton" });
+    const vernier = () => view.root.findByProps({ role: "slider" });
+
+    assert.equal(spin().props["aria-valuenow"], 3);
+    act(() => stepperListeners.get("wheel")({ deltaY: -30, preventDefault() {} }));
+    assert.equal(spin().props["aria-valuenow"], 4);
+    act(() => spin().props.onKeyDown({ key: "End", preventDefault() {} }));
+    assert.equal(spin().props["aria-valuenow"], 10);
+    act(() => spin().props.onKeyDown({ key: "ArrowUp", preventDefault() {} }));
+    assert.equal(spin().props["aria-valuenow"], 10);
+
+    assert.equal(vernier().props["aria-valuenow"], 40);
+    act(() => sliderListeners.get("wheel")({ deltaY: -20, preventDefault() {} }));
+    assert.equal(vernier().props["aria-valuenow"], 50);
+    act(() =>
+      vernier().props.onPointerDown({
+        pointerId: 1,
+        button: 0,
+        clientX: 80,
+        currentTarget: { getBoundingClientRect: () => ({ left: 0, width: 100 }) },
+      }),
+    );
+    assert.equal(vernier().props["aria-valuenow"], 80);
+    assert.deepEqual(stepperValues, [4, 10]);
+    assert.deepEqual(sliderValues, [50, 80]);
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+test("LiveWaveform interactive scrubbing, EvidenceGauge domain selection, and tactile sound preference work safely", () => {
+  // Tactile preference defaults on and toggles safely in Node without DOM AudioContext
+  assert.equal(getTactileSoundEnabled(), true);
+  setTactileSoundEnabled(false);
+  triggerTactile("tick");
+  setTactileSoundEnabled(true);
+
+  const seeks = [];
+  const selectedDomains = [];
+  const domains = [
+    { key: "rag", name: "RAG", current: 4, target: 4, status: "PASS" },
+    { key: "agent", name: "Agent", current: null, target: 4, status: "UNKNOWN" },
+  ];
+
+  const view = renderElement(
+    h(
+      "div",
+      null,
+      h(LiveWaveform, {
+        playing: true,
+        bars: 12,
+        progress: 0.5,
+        onSeek: (r) => seeks.push(r),
+      }),
+      h(EvidenceGauge, {
+        domains,
+        selectedKey: "rag",
+        onSelectDomain: (d) => selectedDomains.push(d.key),
+      }),
+    ),
+  );
+
+  try {
+    const wave = view.root.findByProps({ role: "slider" });
+    assert.equal(wave.props["aria-valuenow"], 50);
+    act(() => wave.props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
+    assert.equal(seeks[0], 0.52);
+
+    const agentArc = view.root.findByProps({ "data-domain-key": "agent" });
+    act(() => agentArc.props.onClick());
+    assert.deepEqual(selectedDomains, ["agent"]);
+  } finally {
+    act(() => view.unmount());
   }
 });

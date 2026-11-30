@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useState } from "react";
+import { triggerTactile } from "./tactileFeedback";
 
 type RadarDomain = {
   key: string;
@@ -158,6 +159,7 @@ export function HonestRadar<T extends RadarDomain = RadarDomain>({
           if (!onSelectDomain) return;
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault?.();
+            triggerTactile("detent");
             onSelectDomain(domain);
           }
         };
@@ -168,9 +170,17 @@ export function HonestRadar<T extends RadarDomain = RadarDomain>({
               tabIndex: 0,
               "aria-label": summary,
               "aria-pressed": selectedKey !== undefined ? isSelected : undefined,
-              onClick: () => onSelectDomain(domain),
+              onClick: () => {
+                triggerTactile("detent");
+                onSelectDomain(domain);
+              },
               onKeyDown: handleKeyDown,
-              onMouseEnter: () => setHoveredKey(domain.key),
+              onMouseEnter: () => {
+                if (hoveredKey !== domain.key) {
+                  triggerTactile("tick");
+                }
+                setHoveredKey(domain.key);
+              },
               onMouseLeave: () => setHoveredKey((prev) => (prev === domain.key ? null : prev)),
             }
           : {};

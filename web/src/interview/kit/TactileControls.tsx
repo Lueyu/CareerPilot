@@ -1,16 +1,39 @@
-import { type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, useRef } from "react";
+import {
+  type ButtonHTMLAttributes,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { triggerTactile, useKeycapPress, useSpotlightHover } from "./tactileFeedback";
 
 type KeycapProps = {
   children: ReactNode;
   className?: string;
   "aria-hidden"?: boolean | "true" | "false";
+  /** When set, highlights & physically depresses the keycap when matching hardware keys are pressed. */
+  livePress?: boolean;
+  shortcutKey?: string;
 };
 
-/** Physical keycap badge for keyboard shortcut hints. */
-export function Keycap({ children, className = "", "aria-hidden": ariaHidden }: KeycapProps) {
-  const classes = className ? `cp-keycap cp-tabular ${className}` : "cp-keycap cp-tabular";
+/** Physical keycap badge for keyboard shortcut hints with optional live hardware press sync. */
+export function Keycap({
+  children,
+  className = "",
+  "aria-hidden": ariaHidden,
+  livePress = false,
+  shortcutKey,
+}: KeycapProps) {
+  const inferred = shortcutKey ?? (typeof children === "string" ? children : undefined);
+  const pressed = useKeycapPress(inferred, livePress);
+  const classes = ["cp-keycap", "cp-tabular", pressed ? "is-pressed" : "", className]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <kbd className={classes} aria-hidden={ariaHidden}>
+    <kbd className={classes} aria-hidden={ariaHidden} data-pressed={pressed ? "true" : undefined}>
       {children}
     </kbd>
   );
@@ -23,29 +46,57 @@ interface TactileButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: "sm" | "md";
   shortcut?: string;
   leadingIcon?: ReactNode;
+  tactile?: boolean;
 }
 
-/** Tactile hardware-inspired button with optional leading icon and keycap shortcut. */
+/** Tactile hardware-inspired button with spotlight specular hover, press acoustics, and keycap shortcut. */
 export function TactileButton({
   variant = "secondary",
   size = "md",
   shortcut,
   leadingIcon,
+  tactile = true,
   className = "",
   type = "button",
   "aria-keyshortcuts": ariaKeyShortcuts,
+  onClick,
+  onPointerMove,
+  onPointerLeave,
+  disabled,
   children,
   ...rest
 }: TactileButtonProps) {
+  const spotlight = useSpotlightHover();
   const classes = ["cp-btn", `cp-btn--${variant}`, `cp-btn--${size}`, className]
     .filter(Boolean)
     .join(" ");
 
+  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
+    if (!disabled && tactile) {
+      triggerTactile("press");
+    }
+    onClick?.(event);
+  };
+
+  const handlePointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    spotlight.onPointerMove(event);
+    onPointerMove?.(event);
+  };
+
+  const handlePointerLeave = (event: PointerEvent<HTMLButtonElement>) => {
+    spotlight.onPointerLeave(event);
+    onPointerLeave?.(event);
+  };
+
   return (
     <button
       type={type}
+      disabled={disabled}
       className={classes}
       aria-keyshortcuts={ariaKeyShortcuts ?? (shortcut || undefined)}
+      onClick={handleClick}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
       {...rest}
     >
       {leadingIcon ? (
@@ -71,7 +122,7 @@ type HardwareToggleProps = {
   id?: string;
 };
 
-/** Machined toggle switch with LED indicator and sliding thumb. */
+/** Machined toggle switch with LED phosphor glow, spring thumb recoil, and mechanical click feedback. */
 export function HardwareToggle({
   checked,
   onChange,
@@ -79,6 +130,15 @@ export function HardwareToggle({
   disabled = false,
   id,
 }: HardwareToggleProps) {
+  const [flipping, setFlipping] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
   return (
     <button
       id={id}
@@ -87,10 +147,15 @@ export function HardwareToggle({
       aria-checked={checked}
       aria-label={label}
       disabled={disabled}
-      className={`cp-hw-toggle${checked ? " is-on" : ""}`}
+      className={`cp-hw-toggle${checked ? " is-on" : ""}${flipping ? " is-flipping" : ""}`}
       onClick={() => {
         if (!disabled) {
-          onChange(!checked);
+          const next = !checked;
+          triggerTactile(next ? "toggle-on" : "toggle-off");
+          setFlipping(true);
+          if (timerRef.current) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => setFlipping(false), 180);
+          onChange(next);
         }
       }}
     >
@@ -116,7 +181,7 @@ type LiquidSegmentedProps<T extends string> = {
   size?: "sm" | "md";
 };
 
-/** Liquid-pill segmented radio group with sliding thumb and roving keyboard navigation. */
+/** Liquid-pill segmented radio group with spring sliding thumb, tactile click, and roving keyboard navigation. */
 export function LiquidSegmented<T extends string>({
   value,
   options,
@@ -125,11 +190,28 @@ export function LiquidSegmented<T extends string>({
   size = "md",
 }: LiquidSegmentedProps<T>) {
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [sliding, setSliding] = useState(false);
+  const slideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const count = options.length;
   buttonRefs.current.length = count;
 
   const foundIndex = options.findIndex((opt) => opt.value === value);
   const activeIndex = foundIndex >= 0 ? foundIndex : 0;
+
+  useEffect(() => {
+    return () => {
+      if (slideTimerRef.current) clearTimeout(slideTimerRef.current);
+    };
+  }, []);
+
+  const commitValue = (nextValue: T) => {
+    if (nextValue === value) return;
+    triggerTactile("segment");
+    setSliding(true);
+    if (slideTimerRef.current) clearTimeout(slideTimerRef.current);
+    slideTimerRef.current = setTimeout(() => setSliding(false), 200);
+    onChange(nextValue);
+  };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (count === 0) return;
@@ -148,17 +230,14 @@ export function LiquidSegmented<T extends string>({
     if (nextIndex !== index) {
       buttonRefs.current[nextIndex]?.focus?.();
     }
-    const nextValue = options[nextIndex].value;
-    if (nextValue !== value) {
-      onChange(nextValue);
-    }
+    commitValue(options[nextIndex].value);
   };
 
   return (
     <div
       role="radiogroup"
       aria-label={ariaLabel}
-      className={`cp-segmented cp-segmented--${size}`}
+      className={`cp-segmented cp-segmented--${size}${sliding ? " is-sliding" : ""}`}
       style={count > 0 ? { gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` } : undefined}
     >
       {foundIndex >= 0 ? (
@@ -184,11 +263,7 @@ export function LiquidSegmented<T extends string>({
             aria-checked={selected}
             tabIndex={index === activeIndex ? 0 : -1}
             className={`cp-segmented-option${selected ? " is-selected" : ""}`}
-            onClick={() => {
-              if (opt.value !== value) {
-                onChange(opt.value);
-              }
-            }}
+            onClick={() => commitValue(opt.value)}
             onKeyDown={(e) => handleKeyDown(e, index)}
           >
             <span>{opt.label}</span>

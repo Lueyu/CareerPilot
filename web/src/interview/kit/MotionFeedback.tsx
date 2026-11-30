@@ -1,6 +1,16 @@
-import { Component, type ErrorInfo, type ReactNode, useEffect, useId, useRef } from "react";
+import {
+  Component,
+  type ErrorInfo,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+} from "react";
 import { Icon } from "./Icon";
 import { TactileButton } from "./TactileControls";
+import { triggerTactile } from "./tactileFeedback";
 
 type AIThinkingOrbProps = {
   label?: string;
@@ -36,6 +46,11 @@ type LiveWaveformProps = {
   playing: boolean;
   bars?: number;
   ariaLabel?: string;
+  /** Playback progress in [0, 1] when used as an interactive tape-deck waveform scrubber. */
+  progress?: number;
+  /** When provided, turns the waveform into a tactile drag/wheel/keyboard audio scrubber. */
+  onSeek?: (ratio: number) => void;
+  seekStep?: number;
 };
 
 function waveformHeightPct(index: number): number {
@@ -43,31 +58,162 @@ function waveformHeightPct(index: number): number {
   return Math.min(96, Math.max(24, Math.round(26 + 68 * wave)));
 }
 
-/** Deterministic multi-bar audio waveform that animates smoothly while playing. */
+/** Deterministic multi-bar audio waveform that animates smoothly and optionally supports tactile scrubbing. */
 export function LiveWaveform({
   playing,
   bars = 24,
   ariaLabel = "播客实时音频波形",
+  progress,
+  onSeek,
+  seekStep = 0.02,
 }: LiveWaveformProps) {
   const safeBars = Number.isFinite(bars) ? Math.min(48, Math.max(1, Math.round(bars))) : 24;
+  const safeProgress =
+    typeof progress === "number" && Number.isFinite(progress)
+      ? Math.min(1, Math.max(0, progress))
+      : undefined;
+  const interactive = typeof onSeek === "function";
+  const waveRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef<number | null>(null);
+  const lastBarRef = useRef<number>(-1);
+
+  const stateRef = useRef({ safeProgress: safeProgress ?? 0, seekStep, onSeek, safeBars });
+  stateRef.current = { safeProgress: safeProgress ?? 0, seekStep, onSeek, safeBars };
+
+  const emitSeek = (rawRatio: number) => {
+    const s = stateRef.current;
+    if (!s.onSeek || !Number.isFinite(rawRatio)) return;
+    const clamped = Math.min(1, Math.max(0, Number(rawRatio.toFixed(4))));
+    const barIndex = Math.round(clamped * (s.safeBars - 1));
+    if (barIndex !== lastBarRef.current) {
+      lastBarRef.current = barIndex;
+      triggerTactile("scrub");
+    }
+    s.onSeek(clamped);
+  };
+
+  const emitSeekRef = useRef(emitSeek);
+  emitSeekRef.current = emitSeek;
+
+  useEffect(() => {
+    if (!interactive) return;
+    const el = waveRef.current;
+    if (!el || typeof el.addEventListener !== "function") return;
+    const onWheel = (event: WheelEvent) => {
+      if (!Number.isFinite(event.deltaY) || event.deltaY === 0) return;
+      event.preventDefault();
+      const dir = event.deltaY < 0 ? 1 : -1;
+      emitSeekRef.current(stateRef.current.safeProgress + dir * stateRef.current.seekStep);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener?.("wheel", onWheel);
+  }, [interactive]);
+
+  const ratioFromPointer = (clientX: number, target: HTMLElement | null): number | null => {
+    if (!target || typeof target.getBoundingClientRect !== "function") return null;
+    const rect = target.getBoundingClientRect();
+    if (!rect.width) return null;
+    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+  };
+
+  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (!interactive || event.isPrimary === false) return;
+    if (typeof event.button === "number" && event.button !== 0) return;
+    draggingRef.current = event.pointerId;
+    try {
+      event.currentTarget?.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore environments without pointer capture.
+    }
+    const ratio = ratioFromPointer(event.clientX, event.currentTarget);
+    if (ratio !== null) emitSeek(ratio);
+  };
+
+  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!interactive || draggingRef.current !== event.pointerId) return;
+    const ratio = ratioFromPointer(event.clientX, event.currentTarget);
+    if (ratio !== null) emitSeek(ratio);
+  };
+
+  const handlePointerEnd = (event: PointerEvent<HTMLDivElement>) => {
+    if (draggingRef.current !== event.pointerId) return;
+    draggingRef.current = null;
+    try {
+      if (event.currentTarget?.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+      }
+    } catch {
+      // Ignore release failure.
+    }
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!interactive) return;
+    const base = safeProgress ?? 0;
+    if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+      event.preventDefault?.();
+      emitSeek(base + seekStep);
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+      event.preventDefault?.();
+      emitSeek(base - seekStep);
+    } else if (event.key === "Home") {
+      event.preventDefault?.();
+      emitSeek(0);
+    } else if (event.key === "End") {
+      event.preventDefault?.();
+      emitSeek(1);
+    }
+  };
+
+  const interactiveProps = interactive
+    ? {
+        role: "slider" as const,
+        tabIndex: 0,
+        "aria-valuemin": 0,
+        "aria-valuemax": 100,
+        "aria-valuenow": Math.round((safeProgress ?? 0) * 100),
+        onPointerDown: handlePointerDown,
+        onPointerMove: handlePointerMove,
+        onPointerUp: handlePointerEnd,
+        onPointerCancel: handlePointerEnd,
+        onLostPointerCapture: handlePointerEnd,
+        onKeyDown: handleKeyDown,
+      }
+    : {
+        role: "img" as const,
+      };
+
   return (
     <div
-      className={`cp-waveform${playing ? " is-playing" : ""}`}
-      role="img"
+      ref={waveRef}
+      className={`cp-waveform${playing ? " is-playing" : ""}${interactive ? " is-interactive" : ""}`}
       aria-label={ariaLabel}
       data-playing={playing ? "true" : "false"}
+      {...interactiveProps}
     >
-      {Array.from({ length: safeBars }, (_, index) => (
+      {Array.from({ length: safeBars }, (_, index) => {
+        const barRatio = safeBars > 1 ? index / (safeBars - 1) : 0;
+        const isPlayed = safeProgress !== undefined && barRatio <= safeProgress + 0.001;
+        return (
+          <span
+            key={index}
+            data-wave-bar="true"
+            data-played={isPlayed ? "true" : undefined}
+            className={`cp-waveform-bar${isPlayed ? " is-played" : ""}`}
+            style={{
+              height: `${waveformHeightPct(index)}%`,
+              animationDelay: `${(index % 8) * 90}ms`,
+            }}
+          />
+        );
+      })}
+      {interactive && safeProgress !== undefined ? (
         <span
-          key={index}
-          data-wave-bar="true"
-          className="cp-waveform-bar"
-          style={{
-            height: `${waveformHeightPct(index)}%`,
-            animationDelay: `${(index % 8) * 90}ms`,
-          }}
+          aria-hidden="true"
+          className="cp-waveform-playhead"
+          style={{ left: `${(safeProgress * 100).toFixed(2)}%` }}
         />
-      ))}
+      ) : null}
     </div>
   );
 }

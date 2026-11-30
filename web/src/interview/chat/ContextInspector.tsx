@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import StudyMarkdown from "../../components/StudyMarkdown";
 import { useLocale, useT } from "../../i18n";
 import { Icon } from "../kit/Icon";
-import { RotaryKnob } from "../kit/RotaryKnob";
+import { anchorStepForDetent, detentIndexForGearStep, RotaryKnob } from "../kit/RotaryKnob";
 import { HardwareToggle, LiquidSegmented } from "../kit/TactileControls";
 import { MemoryPanel } from "./MemoryPanel";
 import { roles, type ChatSource, type InterviewerPressure, type Message } from "./model";
@@ -71,6 +71,30 @@ function cleanMessageProse(content: string): string {
   return content.split(/(?:^|\n)```study-blocks\s*(?:\n|$)/, 1)[0].trim();
 }
 
+const PRESSURE_GEAR_STEPS = 25;
+const PRESSURE_STEP_STORAGE_KEY = "cp-pressure-gear-step";
+const PRESSURE_TIERS: readonly InterviewerPressure[] = ["gentle", "realistic", "stress"];
+
+function readInitialPressureStep(pressure: InterviewerPressure): number {
+  const tierIdx = Math.max(0, PRESSURE_TIERS.indexOf(pressure));
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const raw = Number(window.localStorage.getItem(PRESSURE_STEP_STORAGE_KEY));
+      if (
+        Number.isInteger(raw) &&
+        raw >= 0 &&
+        raw < PRESSURE_GEAR_STEPS &&
+        detentIndexForGearStep(raw, PRESSURE_GEAR_STEPS, PRESSURE_TIERS.length) === tierIdx
+      ) {
+        return raw;
+      }
+    }
+  } catch {
+    // Ignore restricted storage environments.
+  }
+  return anchorStepForDetent(tierIdx, PRESSURE_TIERS.length, PRESSURE_GEAR_STEPS);
+}
+
 export function ContextInspector({
   open,
   tab,
@@ -91,6 +115,27 @@ export function ContextInspector({
   const label = (zh: string, en: string) => (english ? en : zh);
 
   const [isOverlay, setIsOverlay] = useState<boolean>(() => isOverlayViewport());
+  const [pressureStep, setPressureStep] = useState<number>(() => readInitialPressureStep(pressure));
+
+  useEffect(() => {
+    const expectedTier = Math.max(0, PRESSURE_TIERS.indexOf(pressure));
+    setPressureStep((prev) =>
+      detentIndexForGearStep(prev, PRESSURE_GEAR_STEPS, PRESSURE_TIERS.length) === expectedTier
+        ? prev
+        : anchorStepForDetent(expectedTier, PRESSURE_TIERS.length, PRESSURE_GEAR_STEPS),
+    );
+  }, [pressure]);
+
+  const handlePressureStepChange = (nextStep: number) => {
+    setPressureStep(nextStep);
+    try {
+      if (typeof window !== "undefined" && window.localStorage) {
+        window.localStorage.setItem(PRESSURE_STEP_STORAGE_KEY, String(nextStep));
+      }
+    } catch {
+      // Ignore storage failures.
+    }
+  };
   const panelRef = useRef<HTMLElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const prevFocusRef = useRef<Focusable | null>(null);
@@ -481,6 +526,13 @@ export function ContextInspector({
                   value={pressure}
                   detents={pressureDetents}
                   onChange={onPressureChange}
+                  precisionSteps={PRESSURE_GEAR_STEPS}
+                  fineStep={pressureStep}
+                  onFineStepChange={handlePressureStepChange}
+                  formatValue={(detent, step, total) => {
+                    const pct = Math.round((step / Math.max(1, total - 1)) * 100);
+                    return `${detent.label} · ${pct}%`;
+                  }}
                   accentTone={
                     pressure === "stress" ? "amber" : pressure === "gentle" ? "emerald" : "indigo"
                   }

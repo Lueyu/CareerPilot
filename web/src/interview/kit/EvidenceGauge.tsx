@@ -1,6 +1,9 @@
+import { type KeyboardEvent, useState } from "react";
+import { triggerTactile } from "./tactileFeedback";
+
 type EvidenceStatus = "PASS" | "PARTIAL" | "GAP" | "UNKNOWN";
 
-type GaugeDomain = {
+export type GaugeDomain = {
   key: string;
   name: string;
   current: number | null;
@@ -8,11 +11,13 @@ type GaugeDomain = {
   status?: string;
 };
 
-type EvidenceGaugeProps = {
-  domains: ReadonlyArray<GaugeDomain>;
+type EvidenceGaugeProps<T extends GaugeDomain = GaugeDomain> = {
+  domains: ReadonlyArray<T>;
   size?: number;
   subtitle?: string;
   unknownLabel?: string;
+  selectedKey?: string | null;
+  onSelectDomain?: (domain: T) => void;
 };
 
 const GAUGE_CENTER = 84;
@@ -83,12 +88,15 @@ function formatArcTitle(domain: GaugeDomain, status: EvidenceStatus, unknownLabe
 }
 
 /** Segmented capability evidence ring strictly separating UNKNOWN from zero. */
-export function EvidenceGauge({
+export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
   domains,
   size = 156,
   subtitle = "已实证能力域",
   unknownLabel = "未知",
-}: EvidenceGaugeProps) {
+  selectedKey,
+  onSelectDomain,
+}: EvidenceGaugeProps<T>) {
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const safeSize = Number.isFinite(size) && size > 0 ? size : 156;
   const resolved = domains.map((domain) => ({
     domain,
@@ -103,7 +111,7 @@ export function EvidenceGauge({
   return (
     <div
       className="cp-evidence-gauge"
-      role="img"
+      role={onSelectDomain ? "group" : "img"}
       style={{ width: safeSize, height: safeSize }}
       aria-label={`${subtitle} ${measured} / ${count}`}
     >
@@ -112,7 +120,7 @@ export function EvidenceGauge({
         viewBox="0 0 168 168"
         width={safeSize}
         height={safeSize}
-        aria-hidden="true"
+        aria-hidden={onSelectDomain ? undefined : "true"}
       >
         <circle
           cx={GAUGE_CENTER}
@@ -140,7 +148,15 @@ export function EvidenceGauge({
             r={GAUGE_OUTER_RADIUS}
             fill="none"
             data-status={resolved[0].status}
-            className={`cp-gauge-arc cp-gauge-arc--${resolved[0].status}`}
+            className={`cp-gauge-arc cp-gauge-arc--${resolved[0].status}${onSelectDomain ? " is-interactive" : ""}${selectedKey === resolved[0].domain.key || hoveredKey === resolved[0].domain.key ? " is-active" : ""}`}
+            onClick={
+              onSelectDomain
+                ? () => {
+                    triggerTactile("detent");
+                    onSelectDomain(resolved[0].domain);
+                  }
+                : undefined
+            }
           >
             <title>{formatArcTitle(resolved[0].domain, resolved[0].status, unknownLabel)}</title>
           </circle>
@@ -150,15 +166,47 @@ export function EvidenceGauge({
           ? resolved.map(({ domain, status }, index) => {
               const start = index * (360 / count) + gapDeg / 2;
               const end = start + spanDeg;
+              const isSelected = selectedKey !== undefined && selectedKey === domain.key;
+              const isHovered = hoveredKey === domain.key;
+              const titleText = formatArcTitle(domain, status, unknownLabel);
+              const handleKeyDown = (event: KeyboardEvent<SVGPathElement>) => {
+                if (!onSelectDomain) return;
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault?.();
+                  triggerTactile("detent");
+                  onSelectDomain(domain);
+                }
+              };
+              const interactiveProps = onSelectDomain
+                ? {
+                    role: "button" as const,
+                    tabIndex: 0,
+                    "aria-label": titleText,
+                    "aria-pressed": selectedKey !== undefined ? isSelected : undefined,
+                    onClick: () => {
+                      triggerTactile("detent");
+                      onSelectDomain(domain);
+                    },
+                    onKeyDown: handleKeyDown,
+                    onMouseEnter: () => {
+                      if (hoveredKey !== domain.key) triggerTactile("tick");
+                      setHoveredKey(domain.key);
+                    },
+                    onMouseLeave: () =>
+                      setHoveredKey((prev) => (prev === domain.key ? null : prev)),
+                  }
+                : {};
               return (
                 <path
                   key={domain.key}
                   data-status={status}
+                  data-domain-key={domain.key}
                   d={arcPath(GAUGE_CENTER, GAUGE_CENTER, GAUGE_OUTER_RADIUS, start, end)}
                   fill="none"
-                  className={`cp-gauge-arc cp-gauge-arc--${status}`}
+                  className={`cp-gauge-arc cp-gauge-arc--${status}${onSelectDomain ? " is-interactive" : ""}${isSelected || isHovered ? " is-active" : ""}`}
+                  {...interactiveProps}
                 >
-                  <title>{formatArcTitle(domain, status, unknownLabel)}</title>
+                  <title>{titleText}</title>
                 </path>
               );
             })
