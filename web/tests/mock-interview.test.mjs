@@ -35,6 +35,7 @@ test("question-only and failed feedback never expose the advance action", () => 
   assert.match(waiting, /提交回答/);
   assert.match(waiting, /目标岗位和希望练习的方向/);
   assert.doesNotMatch(waiting, /进入自我介绍/);
+  assert.doesNotMatch(waiting, /<textarea/);
   const ready = render({ run, messages: [question, answer, feedback] });
   assert.match(ready, /进入自我介绍/);
   assert.doesNotMatch(ready, /<textarea/);
@@ -71,5 +72,6 @@ test("first use and resumed interview render English through useLocale", () => {
     assert.match(english, /Submit answer/);
     assert.match(english, /target role and practice goals/);
     assert.doesNotMatch(english, /提交回答/);
+    assert.doesNotMatch(english, /<textarea/);
   } finally { setLocale("zh-CN"); }
 });

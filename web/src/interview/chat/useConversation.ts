@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, readMessageStream, type MessageStreamEvent } from "../../api/client";
-import { changeEvent, errorText, type Session, type WorkflowRun } from "./model";
+import {
+  changeEvent,
+  errorText,
+  type MessageTrace,
+  type MessageTraceStep,
+  type Session,
+  type WorkflowRun,
+} from "./model";
 
 export const sessionsPath = "/study/sessions";
 export const sessionPath = (id: number) => sessionsPath + "/" + id;
@@ -9,11 +16,30 @@ export function notifyHistory() {
   window.dispatchEvent(new Event(changeEvent));
 }
 
+interface StreamTelemetry {
+  id: number;
+  attempt: number;
+  content: string;
+  error: string | null;
+  model: string | null;
+  stage: string | null;
+  reasoning: string | null;
+  startedAt: number;
+  lastStage?: string;
+  lastStageAt: number;
+  totalMs: number;
+  steps: MessageTraceStep[];
+}
+
 export function useConversation(sessionId?: number) {
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
-  const [stream, setStream] = useState<MessageStreamEvent>();
+  const [stream, setStream] = useState<StreamTelemetry>();
   const sequence = useRef(0);
+  const trackerRef = useRef<StreamTelemetry>();
+  const completedTracesRef = useRef<Map<number, { model?: string | null; trace: MessageTrace }>>(
+    new Map(),
+  );
 
   const refresh = useCallback(async () => {
     if (!sessionId) return;
@@ -33,6 +59,7 @@ export function useConversation(sessionId?: number) {
   const invalidate = useCallback(() => {
     sequence.current++;
   }, []);
+
   const applyWorkflow = useCallback(
     (workflow: WorkflowRun) => {
       invalidate();
@@ -46,14 +73,28 @@ export function useConversation(sessionId?: number) {
     },
     [invalidate],
   );
+
+  // Clean up active stream tracking & cached traces whenever sessionId changes
   useEffect(() => {
+    trackerRef.current = undefined;
+    completedTracesRef.current.clear();
+    setStream(undefined);
     void refresh().catch(() => {});
     return invalidate;
-  }, [refresh, invalidate]);
+  }, [sessionId, refresh, invalidate]);
 
   const generating = session?.messages.find((message) => message.status === "generating");
   const messageId = generating?.id;
   const attempt = generating?.attempt;
+
+  // Clean up active stream tracking when generation finishes
+  useEffect(() => {
+    if (!messageId) {
+      trackerRef.current = undefined;
+      setStream(undefined);
+    }
+  }, [messageId]);
+
   useEffect(() => {
     if (!sessionId || !messageId) return;
     const controller = new AbortController();
@@ -63,15 +104,84 @@ export function useConversation(sessionId?: number) {
       await refresh().catch(() => {});
       if (!controller.signal.aborted) timer = setTimeout(() => void poll(), 2000);
     };
+
+    const recordEvent = (event: MessageStreamEvent) => {
+      if (controller.signal.aborted || event.id !== messageId || event.attempt !== attempt) return;
+      const now = Date.now();
+      const prev =
+        trackerRef.current &&
+        trackerRef.current.id === messageId &&
+        trackerRef.current.attempt === attempt
+          ? trackerRef.current
+          : undefined;
+      const startedAt = prev?.startedAt ?? now;
+      const steps: MessageTraceStep[] = prev ? prev.steps.map((step) => ({ ...step })) : [];
+      let lastStage = prev?.lastStage;
+      let lastStageAt = prev?.lastStageAt ?? now;
+      const nextStage = event.stage?.trim() || null;
+
+      if (nextStage && nextStage !== lastStage) {
+        if (steps.length > 0) {
+          steps[steps.length - 1] = {
+            ...steps[steps.length - 1],
+            durationMs: Math.max(0, now - lastStageAt),
+          };
+        }
+        steps.push({ label: nextStage, stage: nextStage, durationMs: 0 });
+        lastStage = nextStage;
+        lastStageAt = now;
+      } else if (steps.length > 0) {
+        steps[steps.length - 1] = {
+          ...steps[steps.length - 1],
+          durationMs: Math.max(0, now - lastStageAt),
+        };
+      }
+
+      const totalMs = Math.max(0, now - startedAt);
+      const nextModel = event.model ?? prev?.model ?? null;
+      const nextReasoning = event.reasoning ?? prev?.reasoning ?? null;
+      const nextSnapshot: StreamTelemetry = {
+        id: messageId,
+        attempt: attempt ?? 1,
+        content: event.content,
+        error: event.error,
+        model: nextModel,
+        stage: nextStage ?? prev?.stage ?? null,
+        reasoning: nextReasoning,
+        startedAt,
+        lastStage,
+        lastStageAt,
+        totalMs,
+        steps,
+      };
+      trackerRef.current = nextSnapshot;
+
+      if (event.status !== "generating") {
+        completedTracesRef.current.set(messageId, {
+          model: nextModel,
+          trace: {
+            stage: nextSnapshot.stage ?? undefined,
+            model: nextModel ?? undefined,
+            reasoning: nextReasoning ?? undefined,
+            totalMs,
+            steps,
+          },
+        });
+        if (completedTracesRef.current.size > 20) {
+          const oldest = completedTracesRef.current.keys().next().value;
+          if (oldest !== undefined) completedTracesRef.current.delete(oldest);
+        }
+      }
+
+      setStream(nextSnapshot);
+    };
+
     void readMessageStream(
       sessionPath(sessionId) + "/messages/" + messageId + "/stream",
       controller.signal,
-      (event) => {
-        if (!controller.signal.aborted && event.id === messageId && event.attempt === attempt) {
-          setStream(event);
-        }
-      },
+      recordEvent,
     ).then(poll, poll);
+
     return () => {
       controller.abort();
       clearTimeout(timer);
@@ -81,12 +191,43 @@ export function useConversation(sessionId?: number) {
   const messages =
     session?.messages.map((message) => {
       if (
-        message.status !== "generating" ||
-        stream?.id !== message.id ||
-        stream.attempt !== message.attempt
-      )
-        return message;
-      return { ...message, content: stream.content, error: stream.error };
+        message.status === "generating" &&
+        stream?.id === message.id &&
+        stream.attempt === message.attempt
+      ) {
+        const mergedTrace: MessageTrace = {
+          ...(message.trace ?? {}),
+          stage: stream.stage ?? message.trace?.stage,
+          model: stream.model ?? message.trace?.model ?? message.model ?? undefined,
+          reasoning: stream.reasoning ?? message.trace?.reasoning,
+          totalMs: stream.totalMs,
+          steps: stream.steps.length ? stream.steps : message.trace?.steps,
+        };
+        return {
+          ...message,
+          content: stream.content,
+          error: stream.error,
+          model: stream.model ?? message.model,
+          trace: mergedTrace,
+        };
+      }
+
+      const cached = completedTracesRef.current.get(message.id);
+      if (cached && message.role === "assistant") {
+        return {
+          ...message,
+          model: message.model ?? cached.model,
+          trace: message.trace
+            ? {
+                ...cached.trace,
+                ...message.trace,
+                steps: message.trace.steps?.length ? message.trace.steps : cached.trace.steps,
+              }
+            : cached.trace,
+        };
+      }
+
+      return message;
     }) ?? [];
 
   return { session, generating, messages, error, refresh, applyWorkflow };

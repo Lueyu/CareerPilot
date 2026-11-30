@@ -8,11 +8,14 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { api, getWorkspace, workspaceStorageKey } from "../../api/client";
-import { useT } from "../../i18n";
-import StudyMarkdown from "../../components/StudyMarkdown";
 import StudyArtifact from "../../components/StudyArtifacts";
+import StudyMarkdown from "../../components/StudyMarkdown";
+import { useLocale, useT } from "../../i18n";
 import InterviewBrief from "../InterviewBrief";
-import Composer from "./Composer";
+import { Icon as KitIcon } from "../kit/Icon";
+import { AIThinkingOrb } from "../kit/MotionFeedback";
+import Composer, { type ComposerMode } from "./Composer";
+import ContextInspector, { type InspectorTab } from "./ContextInspector";
 import {
   BenchmarkCard,
   HistoryCard,
@@ -23,12 +26,8 @@ import {
   ReportCard,
 } from "./DataCards";
 import { JdCard, MaterialCard, SaveNote } from "./MaterialCards";
-import { MemoryPanel } from "./MemoryPanel";
-import { Flashcards, PracticeCard } from "./PracticeCards";
-import MockInterviewGuide from "./MockInterviewGuide";
 import { mockInterviewProgress } from "./mockInterview";
-import { useLocale } from "../../i18n";
-import { Card, Icon } from "./ui";
+import MockInterviewGuide from "./MockInterviewGuide";
 import {
   chatUrl,
   errorText,
@@ -42,6 +41,7 @@ import {
   workflowCommand,
   workflows,
   type Intent,
+  type InterviewerPressure,
   type Message,
   type MockPurpose,
   type Role,
@@ -50,6 +50,8 @@ import {
   type WorkflowOperation,
   type WorkflowRun,
 } from "./model";
+import { Flashcards, PracticeCard } from "./PracticeCards";
+import { Card, Icon } from "./ui";
 import { notifyHistory, sessionPath, sessionsPath, useConversation } from "./useConversation";
 import "./chat.css";
 
@@ -71,6 +73,15 @@ const roleActions: Record<Role, Panel["intent"]> = {
   collect: "import",
 };
 
+const enMockStageNames = [
+  "Preparation",
+  "Introduction",
+  "Technical",
+  "System design",
+  "Behavioral",
+  "Review",
+];
+
 function restore(key: string) {
   try {
     return localStorage.getItem(key) ?? "";
@@ -86,6 +97,18 @@ function remember(key: string, value: string) {
   } catch {
     /* Private windows may prevent storage. */
   }
+}
+
+function readPressure(key: string): InterviewerPressure {
+  const saved = restore(key);
+  if (saved === "gentle" || saved === "realistic" || saved === "stress") return saved;
+  return "realistic";
+}
+
+function formatTrustDuration(ms?: number): string | null {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null;
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(2)}s`;
 }
 
 function studyAction(role: Role, content: string, questionId?: number) {
@@ -142,6 +165,9 @@ function Conversation({
   renderExamConfig,
 }: Props & { sessionId?: number; invalidId: boolean }) {
   const t = useT();
+  const locale = useLocale();
+  const english = locale === "en";
+  const label = (zh: string, en: string) => (english ? en : zh);
   const navigate = useNavigate();
   const { key: locationKey } = useLocation();
   const navigationType = useNavigationType();
@@ -154,29 +180,67 @@ function Conversation({
     refresh,
     applyWorkflow,
   } = useConversation(sessionId);
-  const draftKey = workspaceStorageKey("ia-chat-draft:" + (sessionId ?? "new"));
-  const [input, setInput] = useState(() => restore(draftKey));
+
+  const run = session?.context.interview_workflow;
+  const mockState = run?.id === "mock" ? mockInterviewProgress(run, messages) : undefined;
+  const isMockAnswerActive = Boolean(
+    run?.id === "mock" && run.status === "running" && mockState?.phase === "answer",
+  );
+
+  const chatDraftKey = workspaceStorageKey("ia-chat-draft:" + (sessionId ?? "new"));
+  const activeDraftKey =
+    isMockAnswerActive && run
+      ? workspaceStorageKey(
+          `mock-draft:${sessionId}:${run.run_id}:${run.current}:${run.step_revision}`,
+        )
+      : chatDraftKey;
+
+  const pressureStorageKey = workspaceStorageKey("cp-interviewer-pressure");
+  const interruptStorageKey = workspaceStorageKey("cp-interviewer-interrupt");
+
+  const [input, setInput] = useState(() => restore(activeDraftKey));
   const [selectedRole, setLocalRole] = useState<Role | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [palette, setPalette] = useState(params.get("palette") === "1");
-  const [memory, setMemory] = useState(params.get("memory") === "1");
+  const [inspectorOpen, setInspectorOpen] = useState(params.get("memory") === "1");
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("memory");
+  const [inspectedMessageId, setInspectedMessageId] = useState<number>();
+  const [pendingMemoryCount, setPendingMemoryCount] = useState(0);
+  const [memoryRefreshKey, setMemoryRefreshKey] = useState(0);
+  const [pressure, setPressure] = useState<InterviewerPressure>(() =>
+    readPressure(pressureStorageKey),
+  );
+  const [interruptEnabled, setInterruptEnabled] = useState(
+    () => restore(interruptStorageKey) === "1",
+  );
+  const [mockIntroOpen, setMockIntroOpen] = useState(false);
+  const [expandedTrustIds, setExpandedTrustIds] = useState<Record<number, boolean>>({});
   const [panel, setPanel] = useState<Panel>();
   const [question, setQuestion] = useState<Question>();
   const [replaceWorkflow, setReplaceWorkflow] = useState<Workflow>();
   const [benchmarkRevision, setBenchmarkRevision] = useState(0);
   const [hiddenReports, setHiddenReports] = useState<number[]>([]);
+
   const active = useRef(true);
   const inFlight = useRef(false);
   const createdSession = useRef<number>();
   const pendingSend = useRef<{ signature: string; requestId: string }>();
   const scroll = useRef<HTMLDivElement>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const stickToEnd = useRef(true);
-  const run = session?.context.interview_workflow;
-  const locale = useLocale();
+  const prevDraftKeyRef = useRef(activeDraftKey);
+  const prevCompletedIdRef = useRef<number | undefined>(undefined);
+  const hasSeenCompletedRef = useRef(false);
+
   const latest = [...messages]
     .reverse()
     .find((message) => message.role === "assistant" && message.status === "completed");
+  const inspectedMessage =
+    (inspectedMessageId != null
+      ? messages.find((message) => message.id === inspectedMessageId)
+      : undefined) ?? latest;
+
   const report = positiveId(params.get("report"));
   const reports = [
     ...new Set([...(report ? [report] : []), ...(session?.exam_reports ?? [])]),
@@ -189,36 +253,82 @@ function Conversation({
   const visiblePanel = panel ?? queryPanel;
   const unavailable = invalidId || (!!sessionId && (!session || session.status !== "active"));
 
+  const hasActiveMockRun = run?.id === "mock";
+  const showMockIntro = !run && (linkedWorkflow?.id === "mock" || mockIntroOpen);
+  const composerMode: ComposerMode =
+    hasActiveMockRun || showMockIntro
+      ? "mock"
+      : visiblePanel?.intent === "practice" ||
+          visiblePanel?.intent === "quiz" ||
+          visiblePanel?.intent === "exam" ||
+          selectedRole === "exam"
+        ? "practice"
+        : "chat";
+
+  // Sync draft when switching between normal chat and per-step mock answer draft
+  useEffect(() => {
+    if (prevDraftKeyRef.current !== activeDraftKey) {
+      prevDraftKeyRef.current = activeDraftKey;
+      setInput(restore(activeDraftKey));
+    }
+  }, [activeDraftKey]);
+
+  // Bump memoryRefreshKey whenever a new assistant reply finishes
+  useEffect(() => {
+    const latestId = latest?.id;
+    if (!hasSeenCompletedRef.current) {
+      if (session || !sessionId) {
+        hasSeenCompletedRef.current = true;
+        prevCompletedIdRef.current = latestId;
+      }
+      return;
+    }
+    if (latestId && latestId !== prevCompletedIdRef.current) {
+      prevCompletedIdRef.current = latestId;
+      setMemoryRefreshKey((current) => current + 1);
+    }
+  }, [latest?.id, session, sessionId]);
+
   useEffect(() => {
     active.current = true;
-    const openMemory = () => setMemory(true);
+    const openMemory = () => {
+      setInspectorTab("memory");
+      setInspectorOpen(true);
+    };
     window.addEventListener("interview-memory-open", openMemory);
     return () => {
       active.current = false;
       window.removeEventListener("interview-memory-open", openMemory);
     };
   }, []);
+
   const explicitNew = !sessionId && params.get("new") === "1";
   useEffect(() => {
     if (!explicitNew || navigationType !== "PUSH") return;
     setInput("");
-    remember(draftKey, "");
+    remember(chatDraftKey, "");
     setLocalRole(null);
     setPanel(undefined);
     setQuestion(undefined);
     setPalette(false);
+    setMockIntroOpen(false);
     setError("");
     createdSession.current = undefined;
     pendingSend.current = undefined;
-  }, [draftKey, explicitNew, locationKey, navigationType]);
+  }, [chatDraftKey, explicitNew, locationKey, navigationType]);
+
   const queryMemory = params.get("memory") === "1";
   const queryPalette = params.get("palette") === "1";
   useEffect(() => {
-    if (queryMemory) setMemory(true);
+    if (queryMemory) {
+      setInspectorTab("memory");
+      setInspectorOpen(true);
+    }
   }, [queryMemory]);
   useEffect(() => {
     if (queryPalette) setPalette(true);
   }, [queryPalette]);
+
   useEffect(() => {
     if (!externalQuestion) return;
     let current = true;
@@ -258,7 +368,56 @@ function Conversation({
 
   function put(value: string) {
     setInput(value);
-    remember(draftKey, value);
+    remember(activeDraftKey, value);
+  }
+
+  function updatePressure(next: InterviewerPressure) {
+    setPressure(next);
+    remember(pressureStorageKey, next);
+  }
+
+  function updateInterruptEnabled(next: boolean) {
+    setInterruptEnabled(next);
+    remember(interruptStorageKey, next ? "1" : "");
+  }
+
+  function openInspector(tab: InspectorTab, messageId?: number) {
+    if (messageId != null) setInspectedMessageId(messageId);
+    setInspectorTab(tab);
+    setInspectorOpen(true);
+  }
+
+  function closeInspector() {
+    setInspectorOpen(false);
+    removeQuery("memory");
+  }
+
+  function toggleInspectorTab(tab: InspectorTab) {
+    if (inspectorOpen && inspectorTab === tab) {
+      closeInspector();
+    } else {
+      openInspector(tab);
+    }
+  }
+
+  function withPressureDirective(prompt: string) {
+    const styleLine = english
+      ? pressure === "gentle"
+        ? "[Interviewer style: Gentle guidance]"
+        : pressure === "stress"
+          ? "[Interviewer style: High-pressure stress follow-ups]"
+          : "[Interviewer style: Realistic interview]"
+      : pressure === "gentle"
+        ? "[面试官风格：温和引导]"
+        : pressure === "stress"
+          ? "[面试官风格：压力追问]"
+          : "[面试官风格：真实面试]";
+    const interruptLine = interruptEnabled
+      ? english
+        ? " [Follow-up interruptions enabled]"
+        : " [允许打断追问]"
+      : "";
+    return `${prompt}\n${styleLine}${interruptLine}`;
   }
 
   async function perform(operation: () => Promise<void>) {
@@ -350,9 +509,9 @@ function Conversation({
     if (!content.trim() || unavailable || generating) return false;
     if (run?.id === "mock" && run.status !== "completed" && !options.mock) {
       setError(
-        locale === "en"
-          ? "Use the interview card to answer, retry, pause or continue this stage."
-          : "请在面试卡片中作答、重试、暂停或继续当前环节。",
+        english
+          ? "Use the interview bar or unified answer mode to answer, retry, pause or continue this stage."
+          : "请在模拟面试栏或统一作答框中作答、重试、暂停或继续当前环节。",
       );
       return false;
     }
@@ -391,20 +550,19 @@ function Conversation({
           workflow.status === "running" &&
           (operation.operation === "advance" || operation.operation === "skip")
         ) {
+          const isFinalReport = workflow.current === workflow.steps.length - 1;
+          const baseQuestionPrompt = english
+            ? "Ask the current stage question."
+            : "请开始当前环节，一次只问一个问题。";
           try {
             await sendTo(
               id,
-              locale === "en"
-                ? "Ask the current stage question."
-                : "请开始当前环节，一次只问一个问题。",
+              isFinalReport ? baseQuestionPrompt : withPressureDirective(baseQuestionPrompt),
               "interviewer",
               {
                 mock: {
                   run: workflow,
-                  purpose:
-                    workflow.current === workflow.steps.length - 1
-                      ? "mock_report"
-                      : "mock_question",
+                  purpose: isFinalReport ? "mock_report" : "mock_question",
                 },
               },
             );
@@ -429,7 +587,7 @@ function Conversation({
     }
     return perform(async () => {
       const id = await ensureSession(
-        (workflow === "mock" && locale === "en" ? "Full mock interview" : definition.name) +
+        (workflow === "mock" && english ? "Full mock interview" : definition.name) +
           (topic ? " · " + topic : ""),
       );
       const started = await api.patch<WorkflowRun>(sessionPath(id) + "/interview-workflow", {
@@ -439,17 +597,20 @@ function Conversation({
       });
       try {
         if (active.current && fromComposer) put("");
-        if (active.current)
+        if (active.current) {
+          const mockBasePrompt =
+            (english
+              ? "Start with preparation. Ask about my target role and practice goals."
+              : "请从准备环节开始，先问我的目标岗位和练习方向。") + (topic ? "\n" + topic : "");
           await sendTo(
             id,
             workflow === "mock"
-              ? (locale === "en"
-                  ? "Start with preparation. Ask about my target role and practice goals."
-                  : "请从准备环节开始，先问我的目标岗位和练习方向。") + (topic ? "\n" + topic : "")
+              ? withPressureDirective(mockBasePrompt)
               : definition.prompt + (topic ? "\n主题：" + topic : ""),
             definition.role,
             workflow === "mock" ? { mock: { run: started, purpose: "mock_question" } } : {},
           );
+        }
       } finally {
         stickToEnd.current = true;
         await moveTo(id);
@@ -459,12 +620,32 @@ function Conversation({
 
   function open(intent: Panel["intent"], topic?: string, focus?: number) {
     stickToEnd.current = true;
+    setMockIntroOpen(false);
     setPanel({ intent, topic, focus });
   }
 
   function showRole(role: Role | null) {
     setLocalRole(role);
     if (role) open(roleActions[role]);
+  }
+
+  function handleModeChange(next: ComposerMode) {
+    if (next === "mock") {
+      setPanel(undefined);
+      setMockIntroOpen(true);
+      return;
+    }
+    setMockIntroOpen(false);
+    removeQuery("skill");
+    if (next === "practice") {
+      open(sessionId ? "practice" : "questions");
+    } else if (
+      visiblePanel?.intent === "practice" ||
+      visiblePanel?.intent === "quiz" ||
+      visiblePanel?.intent === "questions"
+    ) {
+      setPanel(undefined);
+    }
   }
 
   async function send() {
@@ -491,11 +672,7 @@ function Conversation({
       if (await updateWorkflow(command)) put("");
       return;
     }
-    if (
-      run?.id === "mock" &&
-      run.status === "running" &&
-      mockInterviewProgress(run, messages).phase === "answer"
-    ) {
+    if (isMockAnswerActive && run) {
       await sendMessage(raw, "interviewer", {
         fromComposer: true,
         mock: { run, purpose: "mock_answer" },
@@ -613,18 +790,32 @@ function Conversation({
     }
   }
 
-  const mockGuide = (run?.id === "mock" ||
-    (!run && (!sessionId || linkedWorkflow?.id === "mock"))) && (
+  const mockGuideElement = (
     <MockInterviewGuide
       key={`${run?.run_id ?? "intro"}:${run?.step_revision ?? 0}`}
-      run={run?.id === "mock" ? run : undefined}
+      run={hasActiveMockRun ? run : undefined}
       messages={messages}
       sessionId={sessionId}
       busy={busy || unavailable}
+      pressure={pressure}
+      onOpenPressure={() => openInspector("pressure")}
+      onFocusComposer={() => composerTextareaRef.current?.focus?.()}
+      onCloseIntro={
+        !hasActiveMockRun
+          ? () => {
+              setMockIntroOpen(false);
+              removeQuery("skill");
+            }
+          : undefined
+      }
       start={() => void start("mock", externalTopic)}
       send={(purpose, content) =>
         run
-          ? sendMessage(content, "interviewer", { mock: { run, purpose } })
+          ? sendMessage(
+              purpose === "mock_question" ? withPressureDirective(content) : content,
+              "interviewer",
+              { mock: { run, purpose } },
+            )
           : Promise.resolve(false)
       }
       update={updateWorkflow}
@@ -632,300 +823,491 @@ function Conversation({
     />
   );
 
+  const mockStageIndex = run ? Math.min(run.current, 5) : 0;
+  const mockStageName = run
+    ? english
+      ? (enMockStageNames[mockStageIndex] ?? run.steps[mockStageIndex] ?? "")
+      : (run.steps[mockStageIndex] ?? "")
+    : "";
+
   return (
     <section className="ia-chat" aria-label={t("interview.workspace")}>
       <div
-        className="ia-chat-scroll"
-        ref={scroll}
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          stickToEnd.current = element.scrollHeight - element.clientHeight - element.scrollTop < 96;
-        }}
+        className="ia-chat-workspace"
+        data-inspector-open={inspectorOpen ? "true" : "false"}
       >
-        <div className="ia-chat-content">
-          <header className="ia-chat-heading">
-            <div>
-              <h1>{session?.title || t("interview.heading")}</h1>
-              {session ? <p>{t("interview.assistant")}</p> : <p>{t("interview.intro")}</p>}
-            </div>
-            <button type="button" onClick={() => setPalette(true)}>
-              <Icon name="slash" />
-              {t("interview.palette.open")}
-            </button>
-          </header>
-          {!sessionId && !invalidId && <InterviewBrief />}
-          {invalidId && (
-            <p role="alert">
-              {t("interview.conversation.invalid")}{" "}
-              <Link to="/chat?new=1">{t("interview.conversation.new")}</Link>
-            </p>
-          )}
-          {readError && (
-            <div role="alert">
-              <p>{readError}</p>
-              <button onClick={() => void refresh().catch(() => {})}>
-                {t("interview.conversation.reload")}
-              </button>
-            </div>
-          )}
-          {sessionId && !session && !readError && (
-            <p role="status">{t("interview.conversation.loading")}</p>
-          )}
-          {session?.status === "ended" && (
-            <div className="ia-chat-actions">
-              <p>{t("interview.conversation.ended")}</p>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  void perform(async () => {
-                    await api.patch(sessionPath(session.id), { status: "active" });
-                    await moveTo(session.id);
-                  })
-                }
-              >
-                {t("interview.conversation.resume")}
-              </button>
-            </div>
-          )}
-          {!sessionId && !invalidId && !report && !visiblePanel && !linkedWorkflow && (
-            <div className="ia-chat-starters">
-              {starters.map((intent) => (
-                <button key={intent} onClick={() => open(intent)}>
-                  <Icon name="target" />
-                  {t("interview.starter." + intent)}
-                  <Icon name="chevron" />
+        <div className="ia-chat-main">
+          <div
+            className="ia-chat-scroll"
+            ref={scroll}
+            onScroll={(event) => {
+              const element = event.currentTarget;
+              stickToEnd.current =
+                element.scrollHeight - element.clientHeight - element.scrollTop < 96;
+            }}
+          >
+            {hasActiveMockRun && <div className="ia-mock-sticky-slot">{mockGuideElement}</div>}
+
+            <div className="ia-chat-content">
+              <header className="ia-chat-heading">
+                <div>
+                  <h1>{session?.title || t("interview.heading")}</h1>
+                  {session ? <p>{t("interview.assistant")}</p> : <p>{t("interview.intro")}</p>}
+                </div>
+                <button type="button" onClick={() => setPalette(true)}>
+                  <Icon name="slash" />
+                  {t("interview.palette.open")}
                 </button>
-              ))}
-            </div>
-          )}
-          {replaceWorkflow && (
-            <Card title={t("interview.workflow.replace")}>
-              <p>{t("interview.workflow.replaceHint")}</p>
-              <div className="ia-chat-actions">
-                <button
-                  disabled={busy}
-                  onClick={() => {
-                    const next = replaceWorkflow;
-                    setReplaceWorkflow(undefined);
-                    void start(next, externalTopic, true, requestedWorkflow(input) === next);
-                  }}
-                >
-                  {t("interview.workflow.switch")}
-                </button>
-                <button onClick={() => setReplaceWorkflow(undefined)}>
-                  {t("interview.cancel")}
-                </button>
-              </div>
-            </Card>
-          )}
-          {messages.map((message, index) => {
-            if (message.role === "user")
-              return (
-                <article
-                  className="ia-chat-user"
-                  key={message.id}
-                  aria-label={t("interview.message.mine")}
-                >
-                  <p>{message.content}</p>
-                  <span aria-hidden="true">{t("interview.message.me")}</span>
-                </article>
-              );
-            const user =
-              index > 0 && messages[index - 1].request_id === message.request_id
-                ? messages[index - 1]
-                : undefined;
-            const intent =
-              !user?.workflow &&
-              user?.agent_role &&
-              parsePrompt(user.content, user.agent_role).intent;
-            const role = roles.find((item) => item.id === message.agent_role);
-            const inventory = message.library_inventory;
-            const citations = inventory
-              ? message.sources?.filter(({ kind }) => kind !== "library_summary")
-              : message.sources;
-            const text = message.content.split(/(?:^|\n)```study-blocks\s*(?:\n|$)/, 1)[0].trim();
-            return (
-              <article
-                id={"study-message-" + message.id}
-                className="ia-chat-assistant"
-                key={message.id}
-                aria-label={(role && t("interview.role." + role.id)) ?? t("interview.assistant")}
-              >
-                <header>
-                  <span className="ia-chat-card-icon">
-                    <Icon name="target" />
-                  </span>
-                  <strong>
-                    {(role && t("interview.role." + role.id)) ?? t("interview.assistant")}
-                  </strong>
-                  {message.status !== "generating" && (
-                    <small className="ia-chat-message-ref" title={t("interview.message.reference")}>
-                      #{message.id}
-                    </small>
-                  )}
-                </header>
-                {text && (
-                  <div className="ia-chat-prose">
-                    {message.status === "generating" ? (
-                      <p className="ia-chat-stream">{text}</p>
-                    ) : (
-                      <StudyMarkdown text={text} allowLinks={false} />
-                    )}
-                  </div>
-                )}
-                {inventory && (
-                  <LibraryInventoryCard
-                    inventory={inventory}
-                    select={pickQuestion}
-                    disabled={unavailable || busy || !!generating}
-                  />
-                )}
-                {message.status === "generating" && !text && (
-                  <p role="status">{t("interview.message.preparing")}</p>
-                )}
-                {message.status === "completed" && !text && (
-                  <p>{message.blocks?.[0]?.summary || t("interview.message.empty")}</p>
-                )}
-                {message.status === "completed" &&
-                  message.blocks?.map((block) => (
-                    <StudyArtifact key={block.id} b={block} sources={message.sources ?? []} />
-                  ))}
-                {(message.status === "failed" || message.status === "interrupted") && (
-                  <div role="status">
-                    <p>
-                      {message.error ||
-                        (message.status === "interrupted"
-                          ? t("interview.message.stopped")
-                          : t("interview.message.failed"))}
-                    </p>
-                    {index === messages.length - 1 && (
-                      <button
-                        disabled={busy || unavailable}
-                        onClick={() => void changeReply(message, "retry")}
-                      >
-                        {t("interview.message.retry")}
+              </header>
+
+              {!sessionId && !invalidId && <InterviewBrief />}
+
+              {invalidId && (
+                <p role="alert">
+                  {t("interview.conversation.invalid")}{" "}
+                  <Link to="/chat?new=1">{t("interview.conversation.new")}</Link>
+                </p>
+              )}
+              {readError && (
+                <div role="alert">
+                  <p>{readError}</p>
+                  <button type="button" onClick={() => void refresh().catch(() => {})}>
+                    {t("interview.conversation.reload")}
+                  </button>
+                </div>
+              )}
+              {sessionId && !session && !readError && (
+                <p role="status">{t("interview.conversation.loading")}</p>
+              )}
+              {session?.status === "ended" && (
+                <div className="ia-chat-actions">
+                  <p>{t("interview.conversation.ended")}</p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void perform(async () => {
+                        await api.patch(sessionPath(session.id), { status: "active" });
+                        await moveTo(session.id);
+                      })
+                    }
+                  >
+                    {t("interview.conversation.resume")}
+                  </button>
+                </div>
+              )}
+
+              {!sessionId &&
+                !invalidId &&
+                !report &&
+                !visiblePanel &&
+                !showMockIntro && (
+                  <div className="ia-chat-starters">
+                    {starters.map((intent) => (
+                      <button type="button" key={intent} onClick={() => open(intent)}>
+                        <KitIcon name="target" size={15} />
+                        <span>{t("interview.starter." + intent)}</span>
+                        <KitIcon name="chevron-right" size={14} className="ia-starter-arrow" />
                       </button>
-                    )}
+                    ))}
                   </div>
                 )}
-                {!!citations?.length && (
-                  <details className="ia-chat-sources">
-                    <summary>{t("interview.message.sources", { count: citations.length })}</summary>
-                    <ul>
-                      {citations.map((source, sourceIndex) => (
-                        <li key={source.kind + ":" + source.id + ":" + sourceIndex}>
-                          <strong>{source.label}</strong>
-                          {source.text && <p>{source.text}</p>}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-                {intent &&
-                  !(inventory && intent === "questions") &&
-                  user &&
-                  message.status !== "generating" && (
-                    <div className="ia-chat-tools">
-                      {renderPanel(
-                        { intent, topic: user.content },
-                        message.status === "completed" ? message : undefined,
-                      )}
-                    </div>
-                  )}
-                {text && !message.workflow && message.status === "completed" && sessionId && (
-                  <div className="ia-chat-actions ia-chat-reply-actions">
-                    <button onClick={() => open("practice", undefined, message.id)}>
-                      {t("interview.message.practice")}
+
+              {replaceWorkflow && (
+                <Card title={t("interview.workflow.replace")}>
+                  <p>{t("interview.workflow.replaceHint")}</p>
+                  <div className="ia-chat-actions">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        const next = replaceWorkflow;
+                        setReplaceWorkflow(undefined);
+                        void start(next, externalTopic, true, requestedWorkflow(input) === next);
+                      }}
+                    >
+                      {t("interview.workflow.switch")}
                     </button>
-                    <button onClick={() => open("quiz", undefined, message.id)}>
-                      {t("interview.message.quiz")}
+                    <button type="button" onClick={() => setReplaceWorkflow(undefined)}>
+                      {t("interview.cancel")}
                     </button>
-                    <SaveNote sessionId={sessionId} messageId={message.id} />
                   </div>
-                )}
-              </article>
-            );
-          })}
-          {mockGuide}
-          {question && (
-            <AnswerQuestion
-              key={question.id}
-              question={question}
-              disabled={busy || !!generating || unavailable}
-              submit={async (answer) => {
-                const ok = await sendMessage(
-                  "请按这道题评价我的作答，指出正确处、缺失项和原因。\n\n题目：" +
-                    question.title +
-                    "\n\n我的作答：" +
-                    answer,
-                  "interviewer",
-                  { questionId: question.id },
+                </Card>
+              )}
+
+              {messages.map((message, index) => {
+                if (message.role === "user")
+                  return (
+                    <article
+                      className="ia-chat-user"
+                      key={message.id}
+                      aria-label={t("interview.message.mine")}
+                    >
+                      <p>{message.content}</p>
+                      <span aria-hidden="true">{t("interview.message.me")}</span>
+                    </article>
+                  );
+                const user =
+                  index > 0 && messages[index - 1].request_id === message.request_id
+                    ? messages[index - 1]
+                    : undefined;
+                const intent =
+                  !user?.workflow &&
+                  user?.agent_role &&
+                  parsePrompt(user.content, user.agent_role).intent;
+                const role = roles.find((item) => item.id === message.agent_role);
+                const roleTitle =
+                  (role && t("interview.role." + role.id)) ?? t("interview.assistant");
+                const inventory = message.library_inventory;
+                const citations = inventory
+                  ? message.sources?.filter(({ kind }) => kind !== "library_summary")
+                  : message.sources;
+                const text = message.content
+                  .split(/(?:^|\n)```study-blocks\s*(?:\n|$)/, 1)[0]
+                  .trim();
+                const trustOpen = Boolean(expandedTrustIds[message.id]);
+                const modelName = message.model || message.trace?.model || "";
+                const durationLabel = formatTrustDuration(
+                  message.trace?.duration_ms ?? message.trace?.totalMs,
                 );
-                if (ok && active.current) {
-                  setQuestion(undefined);
-                  removeQuery("question");
-                }
-                return ok;
-              }}
-            />
-          )}
-          {visiblePanel && (
-            <div className="ia-chat-tools">
-              {renderPanel(visiblePanel)}
-              <button
-                className="ia-chat-dismiss"
-                onClick={() => {
-                  setPanel(undefined);
-                  removeQuery("kind");
-                }}
-              >
-                {t("interview.panel.dismiss")}
-              </button>
+                const trustSummaryMeta =
+                  durationLabel ??
+                  (citations?.length
+                    ? label(`${citations.length} 条引用`, `${citations.length} sources`)
+                    : label("已完成", "Completed"));
+
+                return (
+                  <article
+                    id={"study-message-" + message.id}
+                    className="ia-chat-assistant"
+                    key={message.id}
+                    aria-label={roleTitle}
+                  >
+                    <header>
+                      <span className="ia-chat-card-icon">
+                        <KitIcon name="target" size={16} />
+                      </span>
+                      <strong>{roleTitle}</strong>
+                      {message.status !== "generating" && (
+                        <small
+                          className="ia-chat-message-ref cp-tabular"
+                          title={t("interview.message.reference")}
+                        >
+                          {`#${message.id}`}
+                        </small>
+                      )}
+                    </header>
+
+                    {message.status === "generating" && (
+                      <div className="ia-chat-thinking">
+                        <AIThinkingOrb
+                          label={message.trace?.stage || t("interview.message.preparing")}
+                          defaultAriaLabel={label("思考中", "Thinking")}
+                        />
+                      </div>
+                    )}
+
+                    {text && (
+                      <div className="ia-chat-prose">
+                        {message.status === "generating" ? (
+                          <p className="ia-chat-stream">{text}</p>
+                        ) : (
+                          <StudyMarkdown text={text} allowLinks={false} />
+                        )}
+                      </div>
+                    )}
+
+                    {inventory && (
+                      <LibraryInventoryCard
+                        inventory={inventory}
+                        select={pickQuestion}
+                        disabled={unavailable || busy || !!generating}
+                      />
+                    )}
+
+                    {message.status === "completed" && !text && (
+                      <p>{message.blocks?.[0]?.summary || t("interview.message.empty")}</p>
+                    )}
+
+                    {message.status === "completed" &&
+                      message.blocks?.map((block) => (
+                        <StudyArtifact
+                          key={block.id}
+                          b={block}
+                          sources={message.sources ?? []}
+                        />
+                      ))}
+
+                    {(message.status === "failed" || message.status === "interrupted") && (
+                      <div role="status">
+                        <p>
+                          {message.error ||
+                            (message.status === "interrupted"
+                              ? t("interview.message.stopped")
+                              : t("interview.message.failed"))}
+                        </p>
+                        {index === messages.length - 1 && (
+                          <button
+                            type="button"
+                            disabled={busy || unavailable}
+                            onClick={() => void changeReply(message, "retry")}
+                          >
+                            {t("interview.message.retry")}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {message.status !== "generating" && (
+                      <div className="ia-trust-wrap">
+                        <div className="ia-trust-bar">
+                          <button
+                            type="button"
+                            className="ia-trust-toggle"
+                            aria-expanded={trustOpen}
+                            onClick={() =>
+                              setExpandedTrustIds((current) => ({
+                                ...current,
+                                [message.id]: !current[message.id],
+                              }))
+                            }
+                          >
+                            <KitIcon name="model" size={13} />
+                            <span>
+                              {label("执行步骤", "Execution")} · {modelName || roleTitle} ·{" "}
+                              <span className="cp-tabular">{trustSummaryMeta}</span>
+                            </span>
+                            <KitIcon
+                              name="chevron"
+                              size={13}
+                              className={trustOpen ? "is-rotated" : undefined}
+                            />
+                          </button>
+                          <div className="ia-trust-actions">
+                            <button
+                              type="button"
+                              className="ia-trust-link"
+                              onClick={() => openInspector("reference", message.id)}
+                            >
+                              {label("完整解析", "Full reference")}
+                            </button>
+                            <button
+                              type="button"
+                              className="ia-trust-link"
+                              onClick={() => openInspector("trace", message.id)}
+                            >
+                              {label("执行轨迹", "Execution trace")}
+                            </button>
+                          </div>
+                        </div>
+
+                        {trustOpen && (
+                          <div className="ia-trust-details">
+                            <div className="ia-trust-meta-row">
+                              <span className="cp-tabular">{`#${message.id}`}</span>
+                              <span>
+                                {label("模型", "Model")}:{" "}
+                                <strong className="cp-tabular">
+                                  {modelName || label("默认模型", "Default")}
+                                </strong>
+                              </span>
+                              {durationLabel && (
+                                <span>
+                                  {label("耗时", "Elapsed")}:{" "}
+                                  <strong className="cp-tabular">{durationLabel}</strong>
+                                </span>
+                              )}
+                              <span>
+                                {label("引用", "Sources")}:{" "}
+                                <strong className="cp-tabular">{citations?.length ?? 0}</strong>
+                              </span>
+                            </div>
+                            {!!message.trace?.steps?.length && (
+                              <ol className="ia-trust-steps">
+                                {message.trace.steps.map((step, stepIdx) => (
+                                  <li key={`${step.label}:${stepIdx}`}>
+                                    <span>{step.label || step.stage}</span>
+                                    {step.durationMs != null && (
+                                      <small className="cp-tabular">
+                                        {formatTrustDuration(step.durationMs)}
+                                      </small>
+                                    )}
+                                  </li>
+                                ))}
+                              </ol>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {!!citations?.length && (
+                      <details className="ia-chat-sources">
+                        <summary>
+                          {t("interview.message.sources", { count: citations.length })}
+                        </summary>
+                        <ul>
+                          {citations.map((source, sourceIndex) => (
+                            <li key={source.kind + ":" + source.id + ":" + sourceIndex}>
+                              <strong>{source.label}</strong>
+                              {source.text && <p>{source.text}</p>}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+
+                    {intent &&
+                      !(inventory && intent === "questions") &&
+                      user &&
+                      message.status !== "generating" && (
+                        <div className="ia-chat-tools">
+                          {renderPanel(
+                            { intent, topic: user.content },
+                            message.status === "completed" ? message : undefined,
+                          )}
+                        </div>
+                      )}
+
+                    {text && !message.workflow && message.status === "completed" && sessionId && (
+                      <div className="ia-chat-actions ia-chat-reply-actions">
+                        <button
+                          type="button"
+                          onClick={() => open("practice", undefined, message.id)}
+                        >
+                          {t("interview.message.practice")}
+                        </button>
+                        <button type="button" onClick={() => open("quiz", undefined, message.id)}>
+                          {t("interview.message.quiz")}
+                        </button>
+                        <SaveNote sessionId={sessionId} messageId={message.id} />
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+
+              {showMockIntro && mockGuideElement}
+
+              {question && (
+                <AnswerQuestion
+                  key={question.id}
+                  question={question}
+                  disabled={busy || !!generating || unavailable}
+                  submit={async (answer) => {
+                    const ok = await sendMessage(
+                      "请按这道题评价我的作答，指出正确处、缺失项和原因。\n\n题目：" +
+                        question.title +
+                        "\n\n我的作答：" +
+                        answer,
+                      "interviewer",
+                      { questionId: question.id },
+                    );
+                    if (ok && active.current) {
+                      setQuestion(undefined);
+                      removeQuery("question");
+                    }
+                    return ok;
+                  }}
+                />
+              )}
+
+              {visiblePanel && (
+                <div className="ia-chat-tools">
+                  {renderPanel(visiblePanel)}
+                  <button
+                    type="button"
+                    className="ia-chat-dismiss"
+                    onClick={() => {
+                      setPanel(undefined);
+                      removeQuery("kind");
+                    }}
+                  >
+                    {t("interview.panel.dismiss")}
+                  </button>
+                </div>
+              )}
+
+              {reports.map((id) => (
+                <ReportCard
+                  key={id}
+                  id={id}
+                  close={() => {
+                    setHiddenReports((current) => [...current, id]);
+                    if (id === report) removeQuery("report");
+                  }}
+                />
+              ))}
+
+              {params.has("report") && !report && (
+                <p role="alert">{t("interview.report.invalid")}</p>
+              )}
+              {error && <p role="alert">{error}</p>}
             </div>
-          )}
-          {reports.map((id) => (
-            <ReportCard
-              key={id}
-              id={id}
-              close={() => {
-                setHiddenReports((current) => [...current, id]);
-                if (id === report) removeQuery("report");
-              }}
-            />
-          ))}
-          {params.has("report") && !report && <p role="alert">{t("interview.report.invalid")}</p>}
-          {error && <p role="alert">{error}</p>}
+          </div>
+
+          <Composer
+            input={input}
+            put={put}
+            role={selectedRole}
+            selectRole={showRole}
+            palette={palette}
+            togglePalette={(visible) => {
+              setPalette(visible);
+              if (!visible) removeQuery("palette");
+            }}
+            start={(id) => void start(id)}
+            open={open}
+            disabled={busy || unavailable}
+            running={!!generating}
+            status={busy ? t("interview.saving") : undefined}
+            send={() => void send()}
+            interrupt={() => {
+              if (generating) void changeReply(generating, "interrupt");
+            }}
+            mode={composerMode}
+            onModeChange={handleModeChange}
+            pressure={pressure}
+            inspectorOpen={inspectorOpen}
+            inspectorTab={inspectorTab}
+            onTogglePressure={() => toggleInspectorTab("pressure")}
+            examActive={visiblePanel?.intent === "exam"}
+            onToggleExam={() => {
+              if (visiblePanel?.intent === "exam") setPanel(undefined);
+              else open("exam");
+            }}
+            mockMode={
+              isMockAnswerActive && run
+                ? {
+                    active: true,
+                    stageIndex: mockStageIndex,
+                    totalStages: run.steps.length || 6,
+                    stageName: mockStageName,
+                    draftSaved: Boolean(input.trim()),
+                    submitLabel: label("提交回答", "Submit answer"),
+                  }
+                : undefined
+            }
+            textareaRef={composerTextareaRef}
+          />
         </div>
-      </div>
-      <Composer
-        input={input}
-        put={put}
-        role={selectedRole}
-        selectRole={showRole}
-        palette={palette}
-        togglePalette={(visible) => {
-          setPalette(visible);
-          if (!visible) removeQuery("palette");
-        }}
-        start={(id) => void start(id)}
-        open={open}
-        disabled={busy || unavailable}
-        running={!!generating}
-        status={busy ? t("interview.saving") : undefined}
-        send={() => void send()}
-        interrupt={() => {
-          if (generating) void changeReply(generating, "interrupt");
-        }}
-      />
-      {memory && (
-        <MemoryPanel
+
+        <ContextInspector
+          open={inspectorOpen}
+          tab={inspectorTab}
+          onTabChange={setInspectorTab}
+          onClose={closeInspector}
           sources={latest?.sources ?? []}
-          onClose={() => {
-            setMemory(false);
-            removeQuery("memory");
-          }}
+          memoryRefreshKey={memoryRefreshKey}
+          pendingMemoryCount={pendingMemoryCount}
+          onPendingCountChange={setPendingMemoryCount}
+          inspectedMessage={inspectedMessage}
+          pressure={pressure}
+          onPressureChange={updatePressure}
+          interruptEnabled={interruptEnabled}
+          onInterruptEnabledChange={updateInterruptEnabled}
         />
-      )}
+      </div>
     </section>
   );
 }
