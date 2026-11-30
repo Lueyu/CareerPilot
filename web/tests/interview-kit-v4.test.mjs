@@ -17,10 +17,10 @@ import { InterviewIcon } from "../src/interview/InterviewIcon.tsx";
 
 const TOKENS_CSS_PATH = new URL("../src/interview/styles/tokens-v4.css", import.meta.url);
 
-function renderElement(element) {
+function renderElement(element, options) {
   let view;
   act(() => {
-    view = create(element);
+    view = create(element, options);
   });
   return view;
 }
@@ -352,7 +352,7 @@ function hasClass(node, token) {
   return cls.split(/\s+/).includes(token);
 }
 
-test("Keycap and TactileButton render variants, sizes, leadingIcon, and shortcut keycap", () => {
+test("Keycap and TactileButton render variants, sizes, a11y attributes, leadingIcon, and shortcut keycap", () => {
   const view = renderElement(
     h(
       "div",
@@ -370,13 +370,13 @@ test("Keycap and TactileButton render variants, sizes, leadingIcon, and shortcut
         },
         "Submit",
       ),
-      h(TactileButton, { variant: "ghost" }, "Ghost"),
-      h(TactileButton, { variant: "danger" }, "Delete"),
+      h(TactileButton, { variant: "ghost", "aria-label": "Icon only", leadingIcon: "+" }),
+      h(TactileButton, { variant: "danger", shortcut: "Del", "aria-keyshortcuts": "Backspace" }, "Delete"),
     ),
   );
   try {
     const keycaps = view.root.findAllByType("kbd");
-    assert.equal(keycaps.length, 2);
+    assert.equal(keycaps.length, 3);
     assert.ok(hasClass(keycaps[0], "cp-keycap"));
     assert.ok(hasClass(keycaps[0], "cp-tabular"));
     assert.ok(hasClass(keycaps[0], "extra-key"));
@@ -386,6 +386,7 @@ test("Keycap and TactileButton render variants, sizes, leadingIcon, and shortcut
     assert.equal(buttons.length, 4);
 
     assert.equal(buttons[0].props.type, "button");
+    assert.equal(buttons[0].props["aria-keyshortcuts"], undefined);
     assert.ok(hasClass(buttons[0], "cp-btn"));
     assert.ok(hasClass(buttons[0], "cp-btn--secondary"));
     assert.ok(hasClass(buttons[0], "cp-btn--md"));
@@ -393,14 +394,24 @@ test("Keycap and TactileButton render variants, sizes, leadingIcon, and shortcut
     assert.ok(hasClass(buttons[1], "cp-btn--primary"));
     assert.ok(hasClass(buttons[1], "cp-btn--sm"));
     assert.ok(hasClass(buttons[1], "extra-btn"));
+    assert.equal(buttons[1].props["aria-keyshortcuts"], "Enter");
     const iconWrap = buttons[1].find((n) => hasClass(n, "cp-btn-icon"));
+    assert.equal(iconWrap.props["aria-hidden"], "true");
     assert.ok(iconWrap.findByProps({ "data-testid": "lead-icon" }));
     const shortcutKbd = buttons[1].findByType("kbd");
     assert.ok(hasClass(shortcutKbd, "cp-btn-keycap"));
+    assert.equal(shortcutKbd.props["aria-hidden"], "true");
     assert.equal(shortcutKbd.children.join(""), "Enter");
 
     assert.ok(hasClass(buttons[2], "cp-btn--ghost"));
+    // No empty <span> wrapper when children == null
+    assert.equal(
+      buttons[2].findAllByType("span").filter((s) => !hasClass(s, "cp-btn-icon")).length,
+      0,
+    );
+
     assert.ok(hasClass(buttons[3], "cp-btn--danger"));
+    assert.equal(buttons[3].props["aria-keyshortcuts"], "Backspace");
   } finally {
     act(() => view.unmount());
   }
@@ -454,25 +465,43 @@ test("HardwareToggle supports stateful toggling and honors disabled guard", () =
   }
 });
 
-test("LiquidSegmented supports stateful clicks, keyboard wrap/jump, and empty options guard", () => {
+test("LiquidSegmented supports stateful clicks, focus transfer, keyboard wrap/jump, unmatched value, and empty options guard", () => {
   const options = [
     { value: "practice", label: "Practice", badge: "12" },
     { value: "exam", label: "Exam" },
     { value: "review", label: "Review" },
   ];
 
+  const changeCalls = [];
+  const focusCalls = [];
+
   function Harness() {
     const [mode, setMode] = useState("practice");
     return h(LiquidSegmented, {
       value: mode,
       options,
-      onChange: setMode,
+      onChange: (next) => {
+        changeCalls.push(next);
+        setMode(next);
+      },
       ariaLabel: "Study mode",
       size: "sm",
     });
   }
 
-  const view = renderElement(h(Harness));
+  const view = renderElement(h(Harness), {
+    createNodeMock(element) {
+      if (element.type === "button" && element.props?.role === "radio") {
+        const label = element.props?.children?.[0]?.props?.children;
+        return {
+          focus() {
+            focusCalls.push(label);
+          },
+        };
+      }
+      return null;
+    },
+  });
   try {
     const group = view.root.findByProps({ role: "radiogroup" });
     assert.equal(group.props["aria-label"], "Study mode");
@@ -480,8 +509,12 @@ test("LiquidSegmented supports stateful clicks, keyboard wrap/jump, and empty op
     assert.ok(hasClass(group, "cp-segmented--sm"));
     assert.equal(group.props.style.gridTemplateColumns, "repeat(3, minmax(0, 1fr))");
 
+    const badge = group.find((n) => hasClass(n, "cp-segmented-badge"));
+    assert.ok(hasClass(badge, "cp-tabular"));
+    assert.equal(badge.children.join(""), "12");
+
     const thumb = () => view.root.find((n) => hasClass(n, "cp-segmented-thumb"));
-    assert.equal(thumb().props.style.width, "calc((100% - 8px) / 3)");
+    assert.equal(thumb().props.style.width, "calc((100% - var(--cp-segmented-pad, 4px) * 2) / 3)");
     assert.equal(thumb().props.style.transform, "translateX(0%)");
 
     const radios = () => view.root.findAllByProps({ role: "radio" });
@@ -491,32 +524,92 @@ test("LiquidSegmented supports stateful clicks, keyboard wrap/jump, and empty op
     assert.equal(radios()[1].props["aria-checked"], false);
     assert.equal(radios()[1].props.tabIndex, -1);
 
+    // Clicking already-selected option does not re-emit onChange
+    act(() => radios()[0].props.onClick());
+    assert.equal(changeCalls.length, 0);
+
     // Click second option
     act(() => radios()[1].props.onClick());
+    assert.deepEqual(changeCalls, ["exam"]);
     assert.equal(radios()[1].props["aria-checked"], true);
     assert.equal(radios()[1].props.tabIndex, 0);
     assert.equal(thumb().props.style.transform, "translateX(100%)");
 
-    // ArrowRight -> third, ArrowRight -> wraps to first
-    act(() => radios()[1].props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
+    // Unrelated key is ignored without preventDefault or onChange
+    let unrelatedPrevented = false;
+    act(() =>
+      radios()[1].props.onKeyDown({
+        key: "Enter",
+        preventDefault() {
+          unrelatedPrevented = true;
+        },
+      }),
+    );
+    assert.equal(unrelatedPrevented, false);
+    assert.deepEqual(changeCalls, ["exam"]);
+
+    // ArrowDown -> third (with preventDefault & focus transfer)
+    let arrowPrevented = false;
+    act(() =>
+      radios()[1].props.onKeyDown({
+        key: "ArrowDown",
+        preventDefault() {
+          arrowPrevented = true;
+        },
+      }),
+    );
+    assert.equal(arrowPrevented, true);
     assert.equal(radios()[2].props["aria-checked"], true);
     assert.equal(thumb().props.style.transform, "translateX(200%)");
+    assert.deepEqual(focusCalls.slice(-1), ["Review"]);
 
+    // ArrowRight wraps to first
     act(() => radios()[2].props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
     assert.equal(radios()[0].props["aria-checked"], true);
     assert.equal(thumb().props.style.transform, "translateX(0%)");
+    assert.deepEqual(focusCalls.slice(-1), ["Practice"]);
 
-    // ArrowLeft wraps to last
-    act(() => radios()[0].props.onKeyDown({ key: "ArrowLeft", preventDefault() {} }));
+    // ArrowUp wraps to last
+    act(() => radios()[0].props.onKeyDown({ key: "ArrowUp", preventDefault() {} }));
     assert.equal(radios()[2].props["aria-checked"], true);
+    assert.deepEqual(focusCalls.slice(-1), ["Review"]);
+
+    // ArrowLeft -> second
+    act(() => radios()[2].props.onKeyDown({ key: "ArrowLeft", preventDefault() {} }));
+    assert.equal(radios()[1].props["aria-checked"], true);
+    assert.deepEqual(focusCalls.slice(-1), ["Exam"]);
 
     // Home and End
-    act(() => radios()[2].props.onKeyDown({ key: "Home", preventDefault() {} }));
+    act(() => radios()[1].props.onKeyDown({ key: "Home", preventDefault() {} }));
     assert.equal(radios()[0].props["aria-checked"], true);
+    assert.deepEqual(focusCalls.slice(-1), ["Practice"]);
     act(() => radios()[0].props.onKeyDown({ key: "End", preventDefault() {} }));
     assert.equal(radios()[2].props["aria-checked"], true);
+    assert.deepEqual(focusCalls.slice(-1), ["Review"]);
   } finally {
     act(() => view.unmount());
+  }
+
+  // Unmatched value hides thumb while keeping item 0 focusable via tabIndex=0
+  const unmatchedView = renderElement(
+    h(LiquidSegmented, {
+      value: "unknown",
+      options,
+      onChange() {},
+      ariaLabel: "Unmatched",
+    }),
+  );
+  try {
+    assert.equal(
+      unmatchedView.root.findAll((n) => hasClass(n, "cp-segmented-thumb")).length,
+      0,
+    );
+    const radios = unmatchedView.root.findAllByProps({ role: "radio" });
+    assert.equal(radios[0].props.tabIndex, 0);
+    assert.equal(radios[0].props["aria-checked"], false);
+    assert.equal(radios[1].props.tabIndex, -1);
+  } finally {
+    act(() => unmatchedView.unmount());
   }
 
   const emptyView = renderElement(
@@ -535,9 +628,13 @@ test("LiquidSegmented supports stateful clicks, keyboard wrap/jump, and empty op
   }
 });
 
-test("RotaryKnob maps detent angles, steps via keyboard/wheel/pointer/detents, and clamps bounds", () => {
+test("RotaryKnob maps detent angles, registers non-passive wheel, guards pointer/NaN edge cases, and updates SVG", () => {
   assert.equal(detentAngleForIndex(0, 0), 0);
   assert.equal(detentAngleForIndex(0, 1), 0);
+  assert.equal(detentAngleForIndex(0, Number.NaN), 0);
+  assert.equal(detentAngleForIndex(Number.NaN, 3), -135);
+  assert.equal(detentAngleForIndex(Number.POSITIVE_INFINITY, 3), 135);
+  assert.equal(detentAngleForIndex(Number.NEGATIVE_INFINITY, 3), -135);
   assert.equal(detentAngleForIndex(0, 3), -135);
   assert.equal(detentAngleForIndex(1, 3), 0);
   assert.equal(detentAngleForIndex(2, 3), 135);
@@ -550,6 +647,11 @@ test("RotaryKnob maps detent angles, steps via keyboard/wheel/pointer/detents, a
     { value: "hard", label: "Hard", shortLabel: "H" },
     { value: "expert", label: "Expert", shortLabel: "X" },
   ];
+
+  const listeners = new Map();
+  let removedWheel = false;
+  let capturedWheelOptions;
+  let dialMockCount = 0;
 
   function Harness() {
     const [level, setLevel] = useState("medium");
@@ -567,12 +669,31 @@ test("RotaryKnob maps detent angles, steps via keyboard/wheel/pointer/detents, a
         value: level,
         detents,
         onChange: setLevel,
+        size: Number.NaN,
         accentTone: "amber",
       }),
     );
   }
 
-  const view = renderElement(h(Harness));
+  const view = renderElement(h(Harness), {
+    createNodeMock(element) {
+      if (element.type === "div" && hasClass(element, "cp-knob-dial") && dialMockCount++ === 0) {
+        return {
+          addEventListener(type, fn, opts) {
+            listeners.set(type, fn);
+            if (type === "wheel") capturedWheelOptions = opts;
+          },
+          removeEventListener(type, fn) {
+            if (type === "wheel" && listeners.get("wheel") === fn) {
+              removedWheel = true;
+              listeners.delete("wheel");
+            }
+          },
+        };
+      }
+      return null;
+    },
+  });
   try {
     const sliders = view.root.findAllByProps({ role: "slider" });
     assert.equal(sliders.length, 2);
@@ -583,12 +704,31 @@ test("RotaryKnob maps detent angles, steps via keyboard/wheel/pointer/detents, a
     assert.equal(dial().props["aria-valuemax"], 3);
     assert.equal(dial().props["aria-valuenow"], 1);
     assert.equal(dial().props["aria-valuetext"], "Medium");
+    assert.equal(dial().props.style.touchAction, "none");
+    assert.equal(dial().props.style.userSelect, "none");
+    // NaN size falls back to default 136
+    assert.equal(sliders[1].props.style.width, 136);
+    assert.equal(sliders[1].props.style.height, 136);
+
+    // Non-passive native wheel listener registered
+    assert.deepEqual(capturedWheelOptions, { passive: false });
+    const wheelHandler = listeners.get("wheel");
+    assert.equal(typeof wheelHandler, "function");
 
     const svgs = view.root.findAllByType("svg");
     assert.equal(svgs[0].props.viewBox, "0 0 140 140");
-    const ticks = svgs[0].findAll((n) => hasClass(n, "cp-knob-tick"));
-    assert.equal(ticks.length, 25);
-    assert.equal(ticks.filter((t) => hasClass(t, "is-major")).length, 5);
+    const getTicks = () => view.root.findAllByType("svg")[0].findAll((n) => hasClass(n, "cp-knob-tick"));
+    assert.equal(getTicks().length, 25);
+    assert.equal(getTicks().filter((t) => hasClass(t, "is-major")).length, 5);
+    // At index 1 (angle = -45deg), 9 ticks (-135 to -45 at 11.25deg step) are active
+    assert.equal(getTicks().filter((t) => hasClass(t, "is-active")).length, 9);
+
+    const getPointerGroup = () =>
+      view.root
+        .findAllByType("svg")[0]
+        .findAllByType("g")
+        .find((g) => typeof g.props.transform === "string");
+    assert.equal(getPointerGroup().props.transform, "rotate(-45 70 70)");
 
     const gradIds = svgs.map((svg) => {
       const grad = svg.find((n) => n.type === "radialGradient" || n.type === "linearGradient");
@@ -597,44 +737,113 @@ test("RotaryKnob maps detent angles, steps via keyboard/wheel/pointer/detents, a
     });
     assert.notEqual(gradIds[0], gradIds[1]);
 
-    // ArrowRight x2 + upper clamp
+    // ArrowRight x2 + upper clamp + SVG angle update
     act(() => dial().props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
     assert.equal(dial().props["aria-valuenow"], 2);
+    assert.equal(getPointerGroup().props.transform, "rotate(45 70 70)");
     act(() => dial().props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
     assert.equal(dial().props["aria-valuenow"], 3);
+    assert.equal(getPointerGroup().props.transform, "rotate(135 70 70)");
+    assert.equal(getTicks().filter((t) => hasClass(t, "is-active")).length, 25);
     act(() => dial().props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
     assert.equal(dial().props["aria-valuenow"], 3);
 
-    // Wheel down then up
-    act(() => dial().props.onWheel({ deltaY: 120, preventDefault() {} }));
+    // Native wheel listener: preventDefault() + notch + small trackpad delta accumulation
+    let wheelPrevented = false;
+    act(() =>
+      wheelHandler({
+        deltaY: 120,
+        preventDefault() {
+          wheelPrevented = true;
+        },
+      }),
+    );
+    assert.equal(wheelPrevented, true);
     assert.equal(dial().props["aria-valuenow"], 2);
-    act(() => dial().props.onWheel({ deltaY: -120, preventDefault() {} }));
+
+    // Small deltas accumulate to 24px threshold
+    act(() => wheelHandler({ deltaY: -12, preventDefault() {} }));
+    assert.equal(dial().props["aria-valuenow"], 2);
+    act(() => wheelHandler({ deltaY: -12, preventDefault() {} }));
     assert.equal(dial().props["aria-valuenow"], 3);
+
+    // Non-finite or zero deltaY ignored without preventDefault
+    let ignoredPrevented = false;
+    act(() =>
+      wheelHandler({
+        deltaY: Number.NaN,
+        preventDefault() {
+          ignoredPrevented = true;
+        },
+      }),
+    );
+    assert.equal(ignoredPrevented, false);
 
     // Home / End
     act(() => dial().props.onKeyDown({ key: "Home", preventDefault() {} }));
     assert.equal(dial().props["aria-valuenow"], 0);
+    assert.equal(getPointerGroup().props.transform, "rotate(-135 70 70)");
     act(() => dial().props.onKeyDown({ key: "End", preventDefault() {} }));
     assert.equal(dial().props["aria-valuenow"], 3);
 
-    // Pointer vertical drag (moving up by 44px = +2 steps from index 0)
+    // Right click (button: 2) and non-primary pointer ignored
     act(() => dial().props.onKeyDown({ key: "Home", preventDefault() {} }));
-    act(() => dial().props.onPointerDown({ pointerId: 1, clientY: 100, currentTarget: {} }));
+    act(() => dial().props.onPointerDown({ pointerId: 2, button: 2, clientY: 100, currentTarget: {} }));
+    act(() => dial().props.onPointerMove({ pointerId: 2, clientY: 20 }));
+    assert.equal(dial().props["aria-valuenow"], 0);
+    act(() =>
+      dial().props.onPointerDown({
+        pointerId: 3,
+        button: 0,
+        isPrimary: false,
+        clientY: 100,
+        currentTarget: {},
+      }),
+    );
+    act(() => dial().props.onPointerMove({ pointerId: 3, clientY: 20 }));
+    assert.equal(dial().props["aria-valuenow"], 0);
+
+    // Pointer vertical drag + NaN clientY ignored + release capture check
+    let released = false;
+    const captureTarget = {
+      setPointerCapture() {},
+      hasPointerCapture() {
+        return true;
+      },
+      releasePointerCapture() {
+        released = true;
+      },
+    };
+    act(() => dial().props.onPointerDown({ pointerId: 1, button: 0, clientY: 100, currentTarget: captureTarget }));
+    act(() => dial().props.onPointerMove({ pointerId: 1, clientY: Number.NaN }));
+    assert.equal(dial().props["aria-valuenow"], 0);
     act(() => dial().props.onPointerMove({ pointerId: 1, clientY: 56 }));
-    act(() => dial().props.onPointerUp({ pointerId: 1, currentTarget: {} }));
+    assert.equal(dial().props["aria-valuenow"], 2);
+    act(() => dial().props.onPointerCancel({ pointerId: 1, currentTarget: captureTarget }));
+    assert.equal(released, true);
+    // Subsequent move after cancel does nothing
+    act(() => dial().props.onPointerMove({ pointerId: 1, clientY: 10 }));
     assert.equal(dial().props["aria-valuenow"], 2);
 
-    // Detent button click
-    const firstDetentBtn = view.root.findAll((n) => hasClass(n, "cp-knob-detent"))[0];
+    // onLostPointerCapture resets active drag
+    act(() => dial().props.onPointerDown({ pointerId: 4, button: 0, clientY: 100, currentTarget: {} }));
+    act(() => dial().props.onLostPointerCapture({ pointerId: 4, currentTarget: {} }));
+    act(() => dial().props.onPointerMove({ pointerId: 4, clientY: 10 }));
+    assert.equal(dial().props["aria-valuenow"], 2);
+
+    // Detent button click + full aria-label for shortLabel
+    const firstDetentBtn = view.root.findAll((n) => hasClass(n, "cp-knob-detent-btn"))[0];
     assert.equal(firstDetentBtn.children.join(""), "E");
+    assert.equal(firstDetentBtn.props["aria-label"], "Easy");
     act(() => firstDetentBtn.props.onClick());
     assert.equal(dial().props["aria-valuenow"], 0);
   } finally {
     act(() => view.unmount());
   }
+  assert.equal(removedWheel, true);
 });
 
-test("ExamChronometer formats time, renders 60 ticks, warning threshold, and distinct gradient IDs", () => {
+test("ExamChronometer formats time, renders exact 60 ticks, warning boundary, clamping, and distinct gradient IDs", () => {
   assert.equal(formatChronometerTime(1308), "21:48");
   assert.equal(formatChronometerTime(0), "00:00");
   assert.equal(formatChronometerTime(-12), "00:00");
@@ -658,13 +867,44 @@ test("ExamChronometer formats time, renders 60 ticks, warning threshold, and dis
         totalQuestions: 10,
         label: "FINAL",
       }),
+      h(ExamChronometer, {
+        remainingSeconds: 200,
+        totalSeconds: 1000,
+        answeredCount: 5,
+        totalQuestions: 10,
+      }),
+      h(ExamChronometer, {
+        remainingSeconds: 201,
+        totalSeconds: 1000,
+        answeredCount: 5,
+        totalQuestions: 10,
+      }),
+      h(ExamChronometer, {
+        remainingSeconds: 0,
+        totalSeconds: 1000,
+        answeredCount: 10,
+        totalQuestions: 10,
+      }),
+      h(ExamChronometer, {
+        remainingSeconds: 2500,
+        totalSeconds: 1000,
+        answeredCount: 1,
+        totalQuestions: 10,
+        size: Number.NaN,
+      }),
+      h(ExamChronometer, {
+        remainingSeconds: Number.NaN,
+        totalSeconds: -10,
+        answeredCount: 0,
+        totalQuestions: 10,
+      }),
     ),
   );
   try {
     const timers = view.root.findAllByProps({ role: "timer" });
-    assert.equal(timers.length, 2);
+    assert.equal(timers.length, 7);
 
-    const [normal, warning] = timers;
+    const [normal, warn18, warnExact20, nonWarn201, zeroTimer, clampedMax, nanResilient] = timers;
     assert.equal(normal.props["aria-live"], "off");
     assert.equal(normal.props["aria-label"], "REMAINING 21:48");
     assert.equal(normal.props["data-warning"], "false");
@@ -684,9 +924,49 @@ test("ExamChronometer formats time, renders 60 ticks, warning threshold, and dis
     assert.equal(ticks.length, 60);
     assert.equal(ticks.filter((t) => hasClass(t, "is-major")).length, 12);
 
-    assert.equal(warning.props["aria-label"], "FINAL 03:00");
-    assert.equal(warning.props["data-warning"], "true");
-    assert.equal(hasClass(warning, "is-warning"), true);
+    // 0.18 warning -> 11 active ticks
+    assert.equal(warn18.props["aria-label"], "FINAL 03:00");
+    assert.equal(warn18.props["data-warning"], "true");
+    assert.equal(hasClass(warn18, "is-warning"), true);
+    assert.equal(
+      warn18.findAll((n) => hasClass(n, "cp-chrono-tick") && hasClass(n, "is-active")).length,
+      11,
+    );
+
+    // Exact 0.2 boundary -> data-warning="true" and 12 active ticks
+    assert.equal(warnExact20.props["data-warning"], "true");
+    assert.equal(
+      warnExact20.findAll((n) => hasClass(n, "cp-chrono-tick") && hasClass(n, "is-active")).length,
+      12,
+    );
+
+    // Just above 0.2 (201/1000) -> data-warning="false"
+    assert.equal(nonWarn201.props["data-warning"], "false");
+
+    // 00:00 renders 0 active ticks and strokeOpacity === 0
+    assert.equal(
+      zeroTimer.findAll((n) => hasClass(n, "cp-chrono-tick") && hasClass(n, "is-active")).length,
+      0,
+    );
+    assert.equal(
+      zeroTimer.find((n) => hasClass(n, "cp-chrono-progress")).props.strokeOpacity,
+      0,
+    );
+
+    // remainingSeconds > totalSeconds clamps to 60 active ticks, NaN size falls back to 176
+    assert.equal(
+      clampedMax.findAll((n) => hasClass(n, "cp-chrono-tick") && hasClass(n, "is-active")).length,
+      60,
+    );
+    assert.equal(clampedMax.props.style.width, 176);
+
+    // NaN remaining & <= 0 totalSeconds resilience
+    assert.equal(nanResilient.props["aria-label"], "REMAINING 00:00");
+    assert.equal(nanResilient.props["data-warning"], "true");
+    assert.equal(
+      nanResilient.find((n) => hasClass(n, "cp-chrono-progress")).props.strokeOpacity,
+      0,
+    );
 
     const gradIds = timers.map((timer) => {
       const grad = timer.findByType("radialGradient");
@@ -696,7 +976,7 @@ test("ExamChronometer formats time, renders 60 ticks, warning threshold, and dis
       assert.ok(stops.some((s) => s.props.stopColor === "#0E101C"));
       return grad.props.id;
     });
-    assert.notEqual(gradIds[0], gradIds[1]);
+    assert.equal(new Set(gradIds).size, gradIds.length);
   } finally {
     act(() => view.unmount());
   }

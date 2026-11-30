@@ -41,8 +41,9 @@ export function ExamChronometer({
   const safeId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const faceGradId = `cp-chrono-face-${safeId}`;
 
+  const safeSize = Number.isFinite(size) && size > 0 ? size : 176;
   const safeRemaining = Number.isFinite(remainingSeconds) ? Math.max(0, remainingSeconds) : 0;
-  const safeTotal = Number.isFinite(totalSeconds) ? Math.max(1, totalSeconds) : 1;
+  const safeTotal = Number.isFinite(totalSeconds) && totalSeconds > 0 ? totalSeconds : 1;
   const ratio = Math.min(1, Math.max(0, safeRemaining / safeTotal));
   const isWarning = ratio <= 0.2;
   const formatted = formatChronometerTime(remainingSeconds);
@@ -57,9 +58,9 @@ export function ExamChronometer({
       aria-label={`${label} ${formatted}`}
       data-warning={isWarning ? "true" : "false"}
       className={`cp-chrono${isWarning ? " is-warning" : ""}`}
-      style={{ width: size, height: size }}
+      style={{ width: safeSize, height: safeSize }}
     >
-      <svg viewBox="0 0 192 192" width={size} height={size} aria-hidden="true">
+      <svg viewBox="0 0 192 192" width={safeSize} height={safeSize} aria-hidden="true">
         <defs>
           <radialGradient id={faceGradId} cx="50%" cy="38%" r="65%">
             <stop offset="0%" stopColor="#1E2136" />
@@ -78,7 +79,7 @@ export function ExamChronometer({
         <g className="cp-chrono-ticks">
           {Array.from({ length: CHRONO_TICK_COUNT }, (_, idx) => {
             const isMajor = idx % 5 === 0;
-            const isActive = idx / CHRONO_TICK_COUNT <= ratio;
+            const isActive = ratio > 0 && idx / CHRONO_TICK_COUNT < ratio;
             const p1 = tickEndpoint(isMajor ? 79 : 82, idx);
             const p2 = tickEndpoint(86, idx);
             return (
@@ -109,6 +110,7 @@ export function ExamChronometer({
           fill="none"
           strokeDasharray={circumference}
           strokeDashoffset={dashOffset}
+          strokeOpacity={ratio === 0 ? 0 : 1}
           transform={`rotate(-90 ${CHRONO_CENTER} ${CHRONO_CENTER})`}
         />
       </svg>

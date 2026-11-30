@@ -3,17 +3,22 @@ import { type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, useRef }
 type KeycapProps = {
   children: ReactNode;
   className?: string;
+  "aria-hidden"?: boolean | "true" | "false";
 };
 
 /** Physical keycap badge for keyboard shortcut hints. */
-export function Keycap({ children, className = "" }: KeycapProps) {
+export function Keycap({ children, className = "", "aria-hidden": ariaHidden }: KeycapProps) {
   const classes = className ? `cp-keycap cp-tabular ${className}` : "cp-keycap cp-tabular";
-  return <kbd className={classes}>{children}</kbd>;
+  return (
+    <kbd className={classes} aria-hidden={ariaHidden}>
+      {children}
+    </kbd>
+  );
 }
 
-export type TactileButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+type TactileButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 
-export interface TactileButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface TactileButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: TactileButtonVariant;
   size?: "sm" | "md";
   shortcut?: string;
@@ -28,6 +33,7 @@ export function TactileButton({
   leadingIcon,
   className = "",
   type = "button",
+  "aria-keyshortcuts": ariaKeyShortcuts,
   children,
   ...rest
 }: TactileButtonProps) {
@@ -36,10 +42,23 @@ export function TactileButton({
     .join(" ");
 
   return (
-    <button type={type} className={classes} {...rest}>
-      {leadingIcon ? <span className="cp-btn-icon">{leadingIcon}</span> : null}
-      <span>{children}</span>
-      {shortcut ? <Keycap className="cp-btn-keycap">{shortcut}</Keycap> : null}
+    <button
+      type={type}
+      className={classes}
+      aria-keyshortcuts={ariaKeyShortcuts ?? (shortcut || undefined)}
+      {...rest}
+    >
+      {leadingIcon ? (
+        <span className="cp-btn-icon" aria-hidden="true">
+          {leadingIcon}
+        </span>
+      ) : null}
+      {children != null ? <span>{children}</span> : null}
+      {shortcut ? (
+        <Keycap className="cp-btn-keycap" aria-hidden="true">
+          {shortcut}
+        </Keycap>
+      ) : null}
     </button>
   );
 }
@@ -83,7 +102,7 @@ export function HardwareToggle({
   );
 }
 
-export interface SegmentedOption<T extends string> {
+interface SegmentedOption<T extends string> {
   value: T;
   label: string;
   badge?: string;
@@ -107,6 +126,8 @@ export function LiquidSegmented<T extends string>({
 }: LiquidSegmentedProps<T>) {
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const count = options.length;
+  buttonRefs.current.length = count;
+
   const foundIndex = options.findIndex((opt) => opt.value === value);
   const activeIndex = foundIndex >= 0 ? foundIndex : 0;
 
@@ -124,8 +145,13 @@ export function LiquidSegmented<T extends string>({
     }
     if (nextIndex === null) return;
     event.preventDefault?.();
-    onChange(options[nextIndex].value);
-    buttonRefs.current[nextIndex]?.focus?.();
+    if (nextIndex !== index) {
+      buttonRefs.current[nextIndex]?.focus?.();
+    }
+    const nextValue = options[nextIndex].value;
+    if (nextValue !== value) {
+      onChange(nextValue);
+    }
   };
 
   return (
@@ -135,12 +161,12 @@ export function LiquidSegmented<T extends string>({
       className={`cp-segmented cp-segmented--${size}`}
       style={count > 0 ? { gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` } : undefined}
     >
-      {count > 0 ? (
+      {foundIndex >= 0 ? (
         <span
           aria-hidden="true"
           className="cp-segmented-thumb"
           style={{
-            width: `calc((100% - 8px) / ${count})`,
+            width: `calc((100% - var(--cp-segmented-pad, 4px) * 2) / ${count})`,
             transform: `translateX(${activeIndex * 100}%)`,
           }}
         />
@@ -156,9 +182,13 @@ export function LiquidSegmented<T extends string>({
             type="button"
             role="radio"
             aria-checked={selected}
-            tabIndex={selected ? 0 : -1}
+            tabIndex={index === activeIndex ? 0 : -1}
             className={`cp-segmented-option${selected ? " is-selected" : ""}`}
-            onClick={() => onChange(opt.value)}
+            onClick={() => {
+              if (opt.value !== value) {
+                onChange(opt.value);
+              }
+            }}
             onKeyDown={(e) => handleKeyDown(e, index)}
           >
             <span>{opt.label}</span>

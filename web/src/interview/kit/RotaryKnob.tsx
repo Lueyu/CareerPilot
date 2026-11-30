@@ -1,6 +1,6 @@
-import { type KeyboardEvent, type PointerEvent, type WheelEvent, useId, useRef } from "react";
+import { type KeyboardEvent, type PointerEvent, useEffect, useId, useRef } from "react";
 
-export interface KnobDetent<T extends string | number> {
+interface KnobDetent<T extends string | number> {
   value: T;
   label: string;
   shortLabel?: string;
@@ -21,6 +21,7 @@ const MAX_ANGLE = 135;
 const DIAL_CENTER = 70;
 const ARC_RADIUS = 56;
 const DRAG_STEP_PX = 22;
+const WHEEL_STEP_PX = 24;
 
 const TONE_ACCENT_COLOR: Record<"indigo" | "amber" | "emerald", string> = {
   indigo: "var(--cp-accent-solid, #5c56dc)",
@@ -33,7 +34,7 @@ export function detentAngleForIndex(index: number, total: number): number {
   if (!Number.isFinite(total) || total <= 1) {
     return 0;
   }
-  const clamped = Number.isFinite(index) ? Math.min(total - 1, Math.max(0, index)) : 0;
+  const clamped = Number.isNaN(index) ? 0 : Math.min(total - 1, Math.max(0, index));
   return MIN_ANGLE + (clamped / (total - 1)) * (MAX_ANGLE - MIN_ANGLE);
 }
 
@@ -58,7 +59,7 @@ function describeArc(
   return `M ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x} ${end.y}`;
 }
 
-/** Machined rotary detent knob supporting keyboard, wheel, pointer drag, and detent buttons. */
+/** Machined rotary detent knob supporting keyboard, non-passive wheel, pointer drag, and detent buttons. */
 export function RotaryKnob<T extends string | number>({
   title,
   value,
@@ -69,8 +70,16 @@ export function RotaryKnob<T extends string | number>({
 }: RotaryKnobProps<T>) {
   const safeId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const capGradId = `cp-knob-cap-${safeId}`;
-  const dragRef = useRef<{ pointerId: number; originY: number; originIndex: number } | null>(null);
+  const dialRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startIndex: number;
+    lastIndex: number;
+  } | null>(null);
+  const wheelAccumRef = useRef(0);
 
+  const safeSize = Number.isFinite(size) && size > 0 ? size : 136;
   const count = detents.length;
   const foundIndex = detents.findIndex((d) => d.value === value);
   const currentIndex = foundIndex >= 0 ? foundIndex : 0;
@@ -78,13 +87,59 @@ export function RotaryKnob<T extends string | number>({
   const angle = detentAngleForIndex(currentIndex, count);
   const accentColor = TONE_ACCENT_COLOR[accentTone];
 
+  const detentsRef = useRef(detents);
+  const currentIndexRef = useRef(currentIndex);
+  const onChangeRef = useRef(onChange);
+  detentsRef.current = detents;
+  currentIndexRef.current = currentIndex;
+  onChangeRef.current = onChange;
+
   const stepTo = (targetIndex: number) => {
-    if (count === 0) return;
-    const clamped = Math.min(count - 1, Math.max(0, targetIndex));
-    if (clamped !== currentIndex) {
-      onChange(detents[clamped].value);
+    const latestDetents = detentsRef.current;
+    const latestCount = latestDetents.length;
+    if (latestCount === 0 || !Number.isFinite(targetIndex)) return;
+    const clamped = Math.min(latestCount - 1, Math.max(0, targetIndex));
+    if (clamped !== currentIndexRef.current) {
+      onChangeRef.current(latestDetents[clamped].value);
     }
   };
+
+  useEffect(() => {
+    const el = dialRef.current;
+    if (!el || typeof el.addEventListener !== "function") return;
+
+    const handleWheel = (event: WheelEvent) => {
+      if (detentsRef.current.length === 0 || !Number.isFinite(event.deltaY) || event.deltaY === 0) {
+        return;
+      }
+      event.preventDefault();
+
+      if (
+        (wheelAccumRef.current > 0 && event.deltaY < 0) ||
+        (wheelAccumRef.current < 0 && event.deltaY > 0)
+      ) {
+        wheelAccumRef.current = 0;
+      }
+
+      if (Math.abs(event.deltaY) >= WHEEL_STEP_PX) {
+        wheelAccumRef.current = 0;
+        stepTo(currentIndexRef.current + (event.deltaY < 0 ? 1 : -1));
+        return;
+      }
+
+      wheelAccumRef.current += event.deltaY;
+      if (Math.abs(wheelAccumRef.current) >= WHEEL_STEP_PX) {
+        const direction = wheelAccumRef.current < 0 ? 1 : -1;
+        wheelAccumRef.current = 0;
+        stepTo(currentIndexRef.current + direction);
+      }
+    };
+
+    el.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      el.removeEventListener?.("wheel", handleWheel);
+    };
+  }, []);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (count === 0) return;
@@ -103,32 +158,49 @@ export function RotaryKnob<T extends string | number>({
     }
   };
 
-  const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
-    if (count === 0 || event.deltaY === 0) return;
-    event.preventDefault?.();
-    stepTo(currentIndex + (event.deltaY < 0 ? 1 : -1));
-  };
-
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (count === 0) return;
-    event.currentTarget?.setPointerCapture?.(event.pointerId);
+    if (event.isPrimary === false) return;
+    if (typeof event.button === "number" && event.button !== 0) return;
+    if (!Number.isFinite(event.clientY)) return;
+
+    try {
+      event.currentTarget?.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore environments without pointer capture support.
+    }
     dragRef.current = {
       pointerId: event.pointerId,
-      originY: event.clientY,
-      originIndex: currentIndex,
+      startY: event.clientY,
+      startIndex: currentIndex,
+      lastIndex: currentIndex,
     };
   };
 
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current || dragRef.current.pointerId !== event.pointerId) return;
-    const steps = Math.round((dragRef.current.originY - event.clientY) / DRAG_STEP_PX);
-    stepTo(dragRef.current.originIndex + steps);
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!Number.isFinite(event.clientY)) return;
+
+    const steps = Math.round((drag.startY - event.clientY) / DRAG_STEP_PX);
+    const next = Math.min(count - 1, Math.max(0, drag.startIndex + steps));
+    if (next !== drag.lastIndex) {
+      drag.lastIndex = next;
+      stepTo(next);
+    }
   };
 
   const handlePointerRelease = (event: PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current?.pointerId === event.pointerId) {
-      event.currentTarget?.releasePointerCapture?.(event.pointerId);
-      dragRef.current = null;
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+
+    try {
+      if (event.currentTarget?.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+      }
+    } catch {
+      // Ignore if pointer capture was already released.
     }
   };
 
@@ -146,6 +218,7 @@ export function RotaryKnob<T extends string | number>({
       </div>
 
       <div
+        ref={dialRef}
         role="slider"
         tabIndex={0}
         aria-label={title}
@@ -154,15 +227,15 @@ export function RotaryKnob<T extends string | number>({
         aria-valuenow={currentIndex}
         aria-valuetext={currentDetent?.label}
         className="cp-knob-dial"
-        style={{ width: size, height: size }}
+        style={{ width: safeSize, height: safeSize, touchAction: "none", userSelect: "none" }}
         onKeyDown={handleKeyDown}
-        onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerRelease}
         onPointerCancel={handlePointerRelease}
+        onLostPointerCapture={handlePointerRelease}
       >
-        <svg viewBox="0 0 140 140" width={size} height={size} aria-hidden="true">
+        <svg viewBox="0 0 140 140" width={safeSize} height={safeSize} aria-hidden="true">
           <defs>
             <radialGradient id={capGradId} cx="42%" cy="34%" r="68%">
               <stop offset="0%" stopColor="rgba(255, 255, 255, 0.22)" />
@@ -228,8 +301,11 @@ export function RotaryKnob<T extends string | number>({
             <button
               key={String(detent.value)}
               type="button"
-              className={`cp-knob-detent${isActive ? " is-active" : ""}`}
+              className={`cp-knob-detent cp-knob-detent-btn${isActive ? " is-active" : ""}`}
               aria-pressed={isActive}
+              aria-label={
+                detent.shortLabel && detent.shortLabel !== detent.label ? detent.label : undefined
+              }
               onClick={() => {
                 if (detent.value !== value) {
                   onChange(detent.value);
