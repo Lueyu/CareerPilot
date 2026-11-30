@@ -227,6 +227,39 @@ test("WorkspaceLogin with hideTopSignOut omits top sign-out button, exposes sess
   });
 });
 
+test("WorkspaceLogin signOut still resets ready state even if session storage throws", () => {
+  withBrowserSessionEnv({ authenticated: true }, ({ sessionStorage }) => {
+    let session;
+    function WorkspaceRoot() {
+      session = useWorkspaceSession();
+      return h("main", null, "ready");
+    }
+
+    const view = renderElement(h(WorkspaceLogin, { hideTopSignOut: true }, h(WorkspaceRoot)));
+    try {
+      sessionStorage.removeItem = () => {
+        throw new Error("storage unavailable");
+      };
+      let caught;
+      act(() => {
+        try {
+          session.signOut();
+        } catch (err) {
+          caught = err;
+        }
+      });
+      assert.match(caught instanceof Error ? caught.message : "", /storage unavailable/);
+      assert.equal(
+        view.root.findAllByType("form").length,
+        1,
+        "signOut finally block must still return to the login form when storage removal throws",
+      );
+    } finally {
+      act(() => view.unmount());
+    }
+  });
+});
+
 test("WorkspaceLogin without hideTopSignOut preserves backwards-compatible top sign-out button", () => {
   withBrowserSessionEnv({ authenticated: true }, ({ sessionStorage }) => {
     let session;
@@ -258,12 +291,12 @@ test("App.tsx passes hideTopSignOut to WorkspaceLogin so InterviewWorkspace fill
   const appSource = await readFile(APP_PATH, "utf8");
   assert.match(
     appSource,
-    /<WorkspaceLogin\s+hideTopSignOut(?:\s*=\s*\{true\})?\s*>/,
+    /<WorkspaceLogin\b[^>]*\bhideTopSignOut(?:\s*=\s*\{true\})?(?=[\s/>])/,
     "App.tsx must render <WorkspaceLogin hideTopSignOut>",
   );
 });
 
-test("StudyMarkdown.tsx imports ./studyRich.css and renders study-code fenced blocks", async () => {
+test("StudyMarkdown.tsx imports ./studyRich.css and renders highlight.js v11 class_ tokens inside study-code blocks", async () => {
   const source = await readFile(STUDY_MARKDOWN_PATH, "utf8");
   assert.match(
     source,
@@ -273,7 +306,7 @@ test("StudyMarkdown.tsx imports ./studyRich.css and renders study-code fenced bl
 
   const view = renderElement(
     h(StudyMarkdown, {
-      text: "```js\nconst answer = 42;\n```",
+      text: "```ts\nclass AgentRunner {\n  run(): number {\n    return 42;\n  }\n}\n```",
     }),
   );
   try {
@@ -281,12 +314,18 @@ test("StudyMarkdown.tsx imports ./studyRich.css and renders study-code fenced bl
     assert.equal(codeDivs.length, 1);
     assert.equal(codeDivs[0].findAllByType("button").length, 1);
     assert.equal(codeDivs[0].findAllByType("pre").length, 1);
+
+    const classTitleSpans = codeDivs[0].findAll(
+      (node) => node.type === "span" && typeof node.props.className === "string" && node.props.className.split(/\s+/).includes("hljs-title") && node.props.className.split(/\s+/).includes("class_"),
+    );
+    assert.equal(classTitleSpans.length, 1, "Expected highlight.js v11 to emit <span class=\"hljs-title class_\">");
+    assert.deepEqual(classTitleSpans[0].children, ["AgentRunner"]);
   } finally {
     act(() => view.unmount());
   }
 });
 
-test("studyRich.css defines Ceramic Light & Smoked Obsidian Dark code blocks, preserves non-code rules, and passes >= 4.5:1 WCAG contrast", async () => {
+test("studyRich.css defines Ceramic Light & Smoked Obsidian Dark code blocks, cross-theme isolation, preserves non-code rules, and passes WCAG contrast", async () => {
   const rawCss = await readFile(STUDY_RICH_CSS_PATH, "utf8");
   const css = stripCssComments(rawCss);
   const rules = parseCssRules(css);
@@ -300,7 +339,7 @@ test("studyRich.css defines Ceramic Light & Smoked Obsidian Dark code blocks, pr
     ".study-artifact dialog",
     ".study-graphic-scroll svg",
     ".study-edge-label",
-    ".study-simulator input[type=\"range\"]",
+    '.study-simulator input[type="range"]',
     ".study-chart dd",
   ]) {
     assert.ok(
@@ -309,7 +348,7 @@ test("studyRich.css defines Ceramic Light & Smoked Obsidian Dark code blocks, pr
     );
   }
 
-  // Ceramic Light code block container, copy button, and pre
+  // Ceramic Light code block container, copy button, pre, and code (default + explicit light isolation)
   const lightBgRaw = findRuleDeclaration(rules, ".study-code", "background");
   const lightTextRaw = findRuleDeclaration(rules, ".study-code", "color");
   const lightBorder = findRuleDeclaration(rules, ".study-code", "border");
@@ -321,10 +360,40 @@ test("studyRich.css defines Ceramic Light & Smoked Obsidian Dark code blocks, pr
   assert.match(lightBorder ?? "", /var\(--cp-border-subtle,/);
   assert.match(lightRadius ?? "", /var\(--cp-radius-md,\s*12px\)/);
 
+  const explicitLightPrefix = '.interview-app[data-interview-theme="light"] .study-code';
+  assert.match(
+    findRuleDeclaration(rules, explicitLightPrefix, "background") ?? "",
+    /var\(--cp-bg-code,\s*#F3F1EB\)/i,
+    "Explicit light .interview-app must isolate .study-code background from ancestor [data-theme=\"dark\"]",
+  );
+  assert.match(
+    findRuleDeclaration(rules, explicitLightPrefix, "color") ?? "",
+    /var\(--cp-text-code,\s*#27272A\)/i,
+    "Explicit light .interview-app must isolate .study-code color from ancestor [data-theme=\"dark\"]",
+  );
+
   const lightBtnBgRaw = findRuleDeclaration(rules, ".study-code > button", "background");
   const lightBtnColorRaw = findRuleDeclaration(rules, ".study-code > button", "color");
   assert.match(lightBtnBgRaw ?? "", /var\(--cp-bg-surface,/);
   assert.match(lightBtnColorRaw ?? "", /var\(--cp-text-secondary,\s*#52525B\)/i);
+  assert.match(
+    findRuleDeclaration(rules, `${explicitLightPrefix} > button`, "color") ?? "",
+    /var\(--cp-text-secondary,\s*#52525B\)/i,
+    "Explicit light .interview-app must isolate copy button color",
+  );
+
+  const lightBg = extractCssFallbackColor(lightBgRaw);
+  const lightText = extractCssFallbackColor(lightTextRaw);
+  const lightBtnBg = extractCssFallbackColor(lightBtnBgRaw);
+  const lightBtnColor = extractCssFallbackColor(lightBtnColorRaw);
+
+  const lightFocusOutline = findRuleDeclaration(rules, ".study-code > button:focus-visible", "outline-color");
+  assert.ok(lightFocusOutline, ".study-code > button:focus-visible must define outline-color");
+  const lightFocusColor = extractCssFallbackColor(lightFocusOutline);
+  assert.ok(
+    contrastRatio(lightFocusColor, lightBg) >= 3,
+    `Light focus-visible outline (${lightFocusColor}) on ${lightBg} must be >= 3:1`,
+  );
 
   const preFont = findRuleDeclaration(rules, ".study-code pre", "font-family");
   const preBg = findRuleDeclaration(rules, ".study-code pre", "background");
@@ -333,43 +402,72 @@ test("studyRich.css defines Ceramic Light & Smoked Obsidian Dark code blocks, pr
   assert.equal(preBg, "transparent");
   assert.equal(preOverflowX, "auto");
 
-  // Smoked Obsidian Dark code block container & copy button under BOTH theme hooks
-  for (const darkPrefix of [
-    '.interview-app[data-interview-theme="dark"] .study-code',
-    '[data-theme="dark"] .study-code',
-  ]) {
-    const darkBgRaw = findRuleDeclaration(rules, darkPrefix, "background");
-    const darkTextRaw = findRuleDeclaration(rules, darkPrefix, "color");
-    assert.match(darkBgRaw ?? "", /var\(--cp-bg-code,\s*#0D0D12\)/i, `${darkPrefix} background`);
-    assert.match(darkTextRaw ?? "", /var\(--cp-text-code,\s*#E4E4EE\)/i, `${darkPrefix} color`);
+  // Defend code font-family inside legacy .study-prose
+  assert.equal(
+    findRuleDeclaration(rules, ".study-prose .study-code code", "font-family"),
+    "inherit",
+    ".study-prose .study-code code must inherit monospace font-family",
+  );
 
-    const darkBtnBg = findRuleDeclaration(rules, `${darkPrefix} > button`, "background");
-    const darkBtnColor = findRuleDeclaration(rules, `${darkPrefix} > button`, "color");
-    assert.ok(darkBtnBg, `${darkPrefix} > button must define dark background`);
-    assert.ok(darkBtnColor, `${darkPrefix} > button must define dark color`);
-    assert.ok(
-      contrastRatio(darkBtnColor, darkBtnBg, "#0D0D12") >= 4.5,
-      `${darkPrefix} > button contrast must be >= 4.5:1`,
-    );
-  }
-
-  // Light base text & button contrast against #F3F1EB
-  const lightBg = extractCssFallbackColor(lightBgRaw);
-  const lightText = extractCssFallbackColor(lightTextRaw);
-  const lightBtnBg = extractCssFallbackColor(lightBtnBgRaw);
-  const lightBtnColor = extractCssFallbackColor(lightBtnColorRaw);
+  // Light base text & button contrast against extracted Ceramic Light background
   assert.ok(contrastRatio(lightText, lightBg) >= 4.5, `Light base code text (${lightText}) on ${lightBg} must be >= 4.5:1`);
   assert.ok(
     contrastRatio(lightBtnColor, lightBtnBg, lightBg) >= 4.5,
     `Light copy button (${lightBtnColor} on ${lightBtnBg}) must be >= 4.5:1`,
   );
 
-  // Dark base text contrast against #0D0D12
-  const darkBg = "#0D0D12";
-  const darkText = "#E4E4EE";
-  assert.ok(contrastRatio(darkText, darkBg) >= 4.5, `Dark base code text (${darkText}) on ${darkBg} must be >= 4.5:1`);
+  // Smoked Obsidian Dark code block container, copy button, hover, and focus-visible under BOTH theme hooks
+  const darkPrefixes = [
+    '.interview-app[data-interview-theme="dark"] .study-code',
+    '[data-theme="dark"] .study-code',
+  ];
+  const extractedDarkBgByPrefix = new Map();
 
-  // Every syntax token selector must exist in Light + both Dark scopes and meet >= 4.5:1 contrast
+  for (const darkPrefix of darkPrefixes) {
+    const darkBgRaw = findRuleDeclaration(rules, darkPrefix, "background");
+    const darkTextRaw = findRuleDeclaration(rules, darkPrefix, "color");
+    assert.match(darkBgRaw ?? "", /var\(--cp-bg-code,\s*#0D0D12\)/i, `${darkPrefix} background`);
+    assert.match(darkTextRaw ?? "", /var\(--cp-text-code,\s*#E4E4EE\)/i, `${darkPrefix} color`);
+
+    const darkBg = extractCssFallbackColor(darkBgRaw);
+    const darkText = extractCssFallbackColor(darkTextRaw);
+    extractedDarkBgByPrefix.set(darkPrefix, darkBg);
+
+    assert.ok(
+      contrastRatio(darkText, darkBg) >= 4.5,
+      `Dark base code text (${darkText}) on ${darkBg} must be >= 4.5:1`,
+    );
+
+    const darkBtnBg = findRuleDeclaration(rules, `${darkPrefix} > button`, "background");
+    const darkBtnColor = findRuleDeclaration(rules, `${darkPrefix} > button`, "color");
+    assert.ok(darkBtnBg, `${darkPrefix} > button must define dark background`);
+    assert.ok(darkBtnColor, `${darkPrefix} > button must define dark color`);
+    assert.ok(
+      contrastRatio(darkBtnColor, darkBtnBg, darkBg) >= 4.5,
+      `${darkPrefix} > button contrast must be >= 4.5:1`,
+    );
+
+    const darkBtnHoverBg = findRuleDeclaration(rules, `${darkPrefix} > button:not(:disabled):hover`, "background");
+    const darkBtnHoverColor = findRuleDeclaration(rules, `${darkPrefix} > button:not(:disabled):hover`, "color");
+    assert.ok(darkBtnHoverBg, `${darkPrefix} > button:not(:disabled):hover must define dark hover background`);
+    assert.ok(darkBtnHoverColor, `${darkPrefix} > button:not(:disabled):hover must define dark hover color`);
+    assert.ok(
+      contrastRatio(darkBtnHoverColor, darkBtnHoverBg, darkBg) >= 4.5,
+      `${darkPrefix} > button hover contrast must be >= 4.5:1`,
+    );
+
+    const darkFocusOutline = findRuleDeclaration(rules, `${darkPrefix} > button:focus-visible`, "outline-color");
+    assert.ok(darkFocusOutline, `${darkPrefix} > button:focus-visible must define outline-color`);
+    const darkFocusColor = extractCssFallbackColor(darkFocusOutline);
+    const darkFocusRatio = contrastRatio(darkFocusColor, darkBg);
+    assert.ok(
+      darkFocusRatio >= 3,
+      `${darkPrefix} > button:focus-visible outline (${darkFocusColor}) on ${darkBg} contrast is ${darkFocusRatio.toFixed(2)}:1, expected >= 3:1`,
+    );
+  }
+
+  // Every syntax token selector (including highlight.js v11 .hljs-title.class_) must exist in
+  // Light, explicit Light isolation, and both Dark scopes and meet >= 4.5:1 contrast
   const syntaxTokens = [
     ".hljs-keyword",
     ".hljs-selector-tag",
@@ -383,6 +481,7 @@ test("studyRich.css defines Ceramic Light & Smoked Obsidian Dark code blocks, pr
     ".hljs-literal",
     ".hljs-built_in",
     ".hljs-type",
+    ".hljs-title.class_",
     ".hljs-class .hljs-title",
     ".hljs-comment",
     ".hljs-quote",
@@ -391,31 +490,38 @@ test("studyRich.css defines Ceramic Light & Smoked Obsidian Dark code blocks, pr
   ];
 
   for (const token of syntaxTokens) {
-    const lightColor = findRuleDeclaration(rules, `.study-code ${token}`, "color");
-    assert.ok(lightColor, `Light syntax color missing for ".study-code ${token}"`);
-    const lightRatio = contrastRatio(lightColor, lightBg);
-    assert.ok(
-      lightRatio >= 4.5,
-      `Light token ${token} (${lightColor}) on ${lightBg} contrast is ${lightRatio.toFixed(2)}:1, expected >= 4.5:1`,
-    );
+    for (const lightScope of [".study-code", explicitLightPrefix]) {
+      const lightColor = findRuleDeclaration(rules, `${lightScope} ${token}`, "color");
+      assert.ok(lightColor, `Light syntax color missing for "${lightScope} ${token}"`);
+      const lightRatio = contrastRatio(lightColor, lightBg);
+      assert.ok(
+        lightRatio >= 4.5,
+        `Light token ${lightScope} ${token} (${lightColor}) on ${lightBg} contrast is ${lightRatio.toFixed(2)}:1, expected >= 4.5:1`,
+      );
+    }
 
-    for (const darkScope of ['.interview-app[data-interview-theme="dark"]', '[data-theme="dark"]']) {
-      const darkColor = findRuleDeclaration(rules, `${darkScope} .study-code ${token}`, "color");
-      assert.ok(darkColor, `Dark syntax color missing for "${darkScope} .study-code ${token}"`);
+    for (const darkPrefix of darkPrefixes) {
+      const darkBg = extractedDarkBgByPrefix.get(darkPrefix);
+      const darkColor = findRuleDeclaration(rules, `${darkPrefix} ${token}`, "color");
+      assert.ok(darkColor, `Dark syntax color missing for "${darkPrefix} ${token}"`);
       const darkRatio = contrastRatio(darkColor, darkBg);
       assert.ok(
         darkRatio >= 4.5,
-        `Dark token ${darkScope} ${token} (${darkColor}) on ${darkBg} contrast is ${darkRatio.toFixed(2)}:1, expected >= 4.5:1`,
+        `Dark token ${darkPrefix} ${token} (${darkColor}) on ${darkBg} contrast is ${darkRatio.toFixed(2)}:1, expected >= 4.5:1`,
       );
     }
   }
 
-  // Comments & quotes should be italic in both light and dark themes
+  // Comments & quotes must be italic in both light and dark themes
   for (const italicSelector of [
     ".study-code .hljs-comment",
     ".study-code .hljs-quote",
+    `${explicitLightPrefix} .hljs-comment`,
+    `${explicitLightPrefix} .hljs-quote`,
     '.interview-app[data-interview-theme="dark"] .study-code .hljs-comment',
+    '.interview-app[data-interview-theme="dark"] .study-code .hljs-quote',
     '[data-theme="dark"] .study-code .hljs-comment',
+    '[data-theme="dark"] .study-code .hljs-quote',
   ]) {
     assert.equal(
       findRuleDeclaration(rules, italicSelector, "font-style"),

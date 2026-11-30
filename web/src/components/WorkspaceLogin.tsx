@@ -46,8 +46,9 @@ export default function WorkspaceLogin({
   const [busy, setBusy] = useState(false);
 
   const signOut = useCallback(() => {
-    clearLocalSession();
+    if (!requiresLocalLogin) return;
     try {
+      clearLocalSession();
       invalidatePodcastDeviceSession();
     } finally {
       setReady(false);

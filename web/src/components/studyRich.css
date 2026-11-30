@@ -63,8 +63,9 @@
   font-size: 0.92em;
 }
 
-/* Ceramic Light (default) code blocks & high-contrast daylight syntax palette (>= 4.5:1 on #F3F1EB) */
-.study-code {
+/* Ceramic Light (default & explicit light isolation) code blocks and daylight syntax palette (>= 4.5:1 on #F3F1EB) */
+.study-code,
+.interview-app[data-interview-theme="light"] .study-code {
   background: var(--cp-bg-code, #F3F1EB);
   color: var(--cp-text-code, #27272A);
   border: 1px solid var(--cp-border-subtle, rgba(24, 24, 27, 0.08));
@@ -74,7 +75,8 @@
 }
 
 .study-code > button,
-.interview-app .study-code > button {
+.interview-app .study-code > button,
+.interview-app[data-interview-theme="light"] .study-code > button {
   display: block;
   margin: 6px 8px 0 auto;
   padding: 3px 10px;
@@ -90,14 +92,17 @@
 }
 
 .study-code > button:hover,
-.interview-app .study-code > button:not(:disabled):hover {
+.interview-app .study-code > button:not(:disabled):hover,
+.interview-app[data-interview-theme="light"] .study-code > button:not(:disabled):hover {
   background: var(--cp-bg-elevated, #FFFFFF);
   color: var(--cp-text-primary, #18181B);
   border-color: var(--cp-border-default, rgba(24, 24, 27, 0.14));
 }
 
-.study-code > button:focus-visible {
+.study-code > button:focus-visible,
+.interview-app[data-interview-theme="light"] .study-code > button:focus-visible {
   outline: 2px solid var(--cp-accent-text, #4B46C8);
+  outline-color: var(--cp-accent-text, #4B46C8);
   outline-offset: 2px;
 }
 
@@ -116,7 +121,8 @@
   overflow-wrap: normal;
 }
 
-.study-code code {
+.study-code code,
+.study-prose .study-code code {
   font-family: inherit;
   background: transparent;
   padding: 0;
@@ -124,40 +130,59 @@
 
 .study-code .hljs-keyword,
 .study-code .hljs-selector-tag,
-.study-code .hljs-operator {
+.study-code .hljs-operator,
+.interview-app[data-interview-theme="light"] .study-code .hljs-keyword,
+.interview-app[data-interview-theme="light"] .study-code .hljs-selector-tag,
+.interview-app[data-interview-theme="light"] .study-code .hljs-operator {
   color: #4B46C8;
 }
 
 .study-code .hljs-string,
 .study-code .hljs-attr,
-.study-code .hljs-attribute {
+.study-code .hljs-attribute,
+.interview-app[data-interview-theme="light"] .study-code .hljs-string,
+.interview-app[data-interview-theme="light"] .study-code .hljs-attr,
+.interview-app[data-interview-theme="light"] .study-code .hljs-attribute {
   color: #166534;
 }
 
 .study-code .hljs-title,
 .study-code .hljs-section,
 .study-code .hljs-number,
-.study-code .hljs-literal {
+.study-code .hljs-literal,
+.interview-app[data-interview-theme="light"] .study-code .hljs-title,
+.interview-app[data-interview-theme="light"] .study-code .hljs-section,
+.interview-app[data-interview-theme="light"] .study-code .hljs-number,
+.interview-app[data-interview-theme="light"] .study-code .hljs-literal {
   color: #92400E;
 }
 
 .study-code .hljs-built_in,
 .study-code .hljs-type,
-.study-code .hljs-class .hljs-title {
+.study-code .hljs-title.class_,
+.study-code .hljs-class .hljs-title,
+.interview-app[data-interview-theme="light"] .study-code .hljs-built_in,
+.interview-app[data-interview-theme="light"] .study-code .hljs-type,
+.interview-app[data-interview-theme="light"] .study-code .hljs-title.class_,
+.interview-app[data-interview-theme="light"] .study-code .hljs-class .hljs-title {
   color: #0F766E;
 }
 
 .study-code .hljs-comment,
-.study-code .hljs-quote {
+.study-code .hljs-quote,
+.interview-app[data-interview-theme="light"] .study-code .hljs-comment,
+.interview-app[data-interview-theme="light"] .study-code .hljs-quote {
   color: #52525B;
   font-style: italic;
 }
 
-.study-code .hljs-deletion {
+.study-code .hljs-deletion,
+.interview-app[data-interview-theme="light"] .study-code .hljs-deletion {
   color: #B91C1C;
 }
 
-.study-code .hljs-addition {
+.study-code .hljs-addition,
+.interview-app[data-interview-theme="light"] .study-code .hljs-addition {
   color: #166534;
 }
 
@@ -181,6 +206,13 @@
   background: rgba(255, 255, 255, 0.13);
   color: #F4F4F6;
   border-color: rgba(255, 255, 255, 0.16);
+}
+
+.interview-app[data-interview-theme="dark"] .study-code > button:focus-visible,
+[data-theme="dark"] .study-code > button:focus-visible {
+  outline: 2px solid var(--cp-accent-text, #9E9AF9);
+  outline-color: var(--cp-accent-text, #9E9AF9);
+  outline-offset: 2px;
 }
 
 .interview-app[data-interview-theme="dark"] .study-code .hljs-keyword,
@@ -214,9 +246,11 @@
 
 .interview-app[data-interview-theme="dark"] .study-code .hljs-built_in,
 .interview-app[data-interview-theme="dark"] .study-code .hljs-type,
+.interview-app[data-interview-theme="dark"] .study-code .hljs-title.class_,
 .interview-app[data-interview-theme="dark"] .study-code .hljs-class .hljs-title,
 [data-theme="dark"] .study-code .hljs-built_in,
 [data-theme="dark"] .study-code .hljs-type,
+[data-theme="dark"] .study-code .hljs-title.class_,
 [data-theme="dark"] .study-code .hljs-class .hljs-title {
   color: #5EEAD4;
 }
