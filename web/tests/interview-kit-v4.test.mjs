@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { createElement as h } from "react";
+import { createElement as h, useState } from "react";
 import { act, create } from "react-test-renderer";
 import { BrandEmblem } from "../src/interview/kit/BrandEmblem.tsx";
+import { ExamChronometer, formatChronometerTime } from "../src/interview/kit/ExamChronometer.tsx";
 import { Icon } from "../src/interview/kit/Icon.tsx";
+import { RotaryKnob, detentAngleForIndex } from "../src/interview/kit/RotaryKnob.tsx";
+import {
+  HardwareToggle,
+  Keycap,
+  LiquidSegmented,
+  TactileButton,
+} from "../src/interview/kit/TactileControls.tsx";
 import { InterviewIcon } from "../src/interview/InterviewIcon.tsx";
 
 const TOKENS_CSS_PATH = new URL("../src/interview/styles/tokens-v4.css", import.meta.url);
@@ -335,5 +343,361 @@ test("InterviewIcon delegates brand to BrandEmblem and legacy names to Icon with
     } finally {
       act(() => view.unmount());
     }
+  }
+});
+
+
+function hasClass(node, token) {
+  const cls = String(node?.props?.className ?? "");
+  return cls.split(/\s+/).includes(token);
+}
+
+test("Keycap and TactileButton render variants, sizes, leadingIcon, and shortcut keycap", () => {
+  const view = renderElement(
+    h(
+      "div",
+      null,
+      h(Keycap, { className: "extra-key" }, "⌘K"),
+      h(TactileButton, null, "Default"),
+      h(
+        TactileButton,
+        {
+          variant: "primary",
+          size: "sm",
+          shortcut: "Enter",
+          leadingIcon: h("span", { "data-testid": "lead-icon" }, "*"),
+          className: "extra-btn",
+        },
+        "Submit",
+      ),
+      h(TactileButton, { variant: "ghost" }, "Ghost"),
+      h(TactileButton, { variant: "danger" }, "Delete"),
+    ),
+  );
+  try {
+    const keycaps = view.root.findAllByType("kbd");
+    assert.equal(keycaps.length, 2);
+    assert.ok(hasClass(keycaps[0], "cp-keycap"));
+    assert.ok(hasClass(keycaps[0], "cp-tabular"));
+    assert.ok(hasClass(keycaps[0], "extra-key"));
+    assert.equal(keycaps[0].children.join(""), "⌘K");
+
+    const buttons = view.root.findAllByType("button");
+    assert.equal(buttons.length, 4);
+
+    assert.equal(buttons[0].props.type, "button");
+    assert.ok(hasClass(buttons[0], "cp-btn"));
+    assert.ok(hasClass(buttons[0], "cp-btn--secondary"));
+    assert.ok(hasClass(buttons[0], "cp-btn--md"));
+
+    assert.ok(hasClass(buttons[1], "cp-btn--primary"));
+    assert.ok(hasClass(buttons[1], "cp-btn--sm"));
+    assert.ok(hasClass(buttons[1], "extra-btn"));
+    const iconWrap = buttons[1].find((n) => hasClass(n, "cp-btn-icon"));
+    assert.ok(iconWrap.findByProps({ "data-testid": "lead-icon" }));
+    const shortcutKbd = buttons[1].findByType("kbd");
+    assert.ok(hasClass(shortcutKbd, "cp-btn-keycap"));
+    assert.equal(shortcutKbd.children.join(""), "Enter");
+
+    assert.ok(hasClass(buttons[2], "cp-btn--ghost"));
+    assert.ok(hasClass(buttons[3], "cp-btn--danger"));
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+test("HardwareToggle supports stateful toggling and honors disabled guard", () => {
+  function Harness({ disabled = false }) {
+    const [checked, setChecked] = useState(false);
+    return h(HardwareToggle, {
+      id: "hw-sound",
+      label: "Sound feedback",
+      checked,
+      onChange: setChecked,
+      disabled,
+    });
+  }
+
+  const view = renderElement(h(Harness));
+  try {
+    const toggle = () => view.root.findByType("button");
+    assert.equal(toggle().props.id, "hw-sound");
+    assert.equal(toggle().props.role, "switch");
+    assert.equal(toggle().props["aria-checked"], false);
+    assert.equal(toggle().props["aria-label"], "Sound feedback");
+    assert.equal(hasClass(toggle(), "cp-hw-toggle"), true);
+    assert.equal(hasClass(toggle(), "is-on"), false);
+
+    assert.ok(toggle().find((n) => hasClass(n, "cp-hw-toggle-track")));
+    assert.ok(toggle().find((n) => hasClass(n, "cp-hw-toggle-led")));
+    assert.ok(toggle().find((n) => hasClass(n, "cp-hw-toggle-thumb")));
+
+    act(() => toggle().props.onClick());
+    assert.equal(toggle().props["aria-checked"], true);
+    assert.equal(hasClass(toggle(), "is-on"), true);
+
+    act(() => toggle().props.onClick());
+    assert.equal(toggle().props["aria-checked"], false);
+    assert.equal(hasClass(toggle(), "is-on"), false);
+  } finally {
+    act(() => view.unmount());
+  }
+
+  const disabledView = renderElement(h(Harness, { disabled: true }));
+  try {
+    const btn = disabledView.root.findByType("button");
+    assert.equal(btn.props.disabled, true);
+    act(() => btn.props.onClick());
+    assert.equal(btn.props["aria-checked"], false);
+  } finally {
+    act(() => disabledView.unmount());
+  }
+});
+
+test("LiquidSegmented supports stateful clicks, keyboard wrap/jump, and empty options guard", () => {
+  const options = [
+    { value: "practice", label: "Practice", badge: "12" },
+    { value: "exam", label: "Exam" },
+    { value: "review", label: "Review" },
+  ];
+
+  function Harness() {
+    const [mode, setMode] = useState("practice");
+    return h(LiquidSegmented, {
+      value: mode,
+      options,
+      onChange: setMode,
+      ariaLabel: "Study mode",
+      size: "sm",
+    });
+  }
+
+  const view = renderElement(h(Harness));
+  try {
+    const group = view.root.findByProps({ role: "radiogroup" });
+    assert.equal(group.props["aria-label"], "Study mode");
+    assert.ok(hasClass(group, "cp-segmented"));
+    assert.ok(hasClass(group, "cp-segmented--sm"));
+    assert.equal(group.props.style.gridTemplateColumns, "repeat(3, minmax(0, 1fr))");
+
+    const thumb = () => view.root.find((n) => hasClass(n, "cp-segmented-thumb"));
+    assert.equal(thumb().props.style.width, "calc((100% - 8px) / 3)");
+    assert.equal(thumb().props.style.transform, "translateX(0%)");
+
+    const radios = () => view.root.findAllByProps({ role: "radio" });
+    assert.equal(radios().length, 3);
+    assert.equal(radios()[0].props["aria-checked"], true);
+    assert.equal(radios()[0].props.tabIndex, 0);
+    assert.equal(radios()[1].props["aria-checked"], false);
+    assert.equal(radios()[1].props.tabIndex, -1);
+
+    // Click second option
+    act(() => radios()[1].props.onClick());
+    assert.equal(radios()[1].props["aria-checked"], true);
+    assert.equal(radios()[1].props.tabIndex, 0);
+    assert.equal(thumb().props.style.transform, "translateX(100%)");
+
+    // ArrowRight -> third, ArrowRight -> wraps to first
+    act(() => radios()[1].props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
+    assert.equal(radios()[2].props["aria-checked"], true);
+    assert.equal(thumb().props.style.transform, "translateX(200%)");
+
+    act(() => radios()[2].props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
+    assert.equal(radios()[0].props["aria-checked"], true);
+    assert.equal(thumb().props.style.transform, "translateX(0%)");
+
+    // ArrowLeft wraps to last
+    act(() => radios()[0].props.onKeyDown({ key: "ArrowLeft", preventDefault() {} }));
+    assert.equal(radios()[2].props["aria-checked"], true);
+
+    // Home and End
+    act(() => radios()[2].props.onKeyDown({ key: "Home", preventDefault() {} }));
+    assert.equal(radios()[0].props["aria-checked"], true);
+    act(() => radios()[0].props.onKeyDown({ key: "End", preventDefault() {} }));
+    assert.equal(radios()[2].props["aria-checked"], true);
+  } finally {
+    act(() => view.unmount());
+  }
+
+  const emptyView = renderElement(
+    h(LiquidSegmented, {
+      value: "",
+      options: [],
+      onChange() {},
+      ariaLabel: "Empty",
+    }),
+  );
+  try {
+    const group = emptyView.root.findByProps({ role: "radiogroup" });
+    assert.equal(group.findAllByProps({ role: "radio" }).length, 0);
+  } finally {
+    act(() => emptyView.unmount());
+  }
+});
+
+test("RotaryKnob maps detent angles, steps via keyboard/wheel/pointer/detents, and clamps bounds", () => {
+  assert.equal(detentAngleForIndex(0, 0), 0);
+  assert.equal(detentAngleForIndex(0, 1), 0);
+  assert.equal(detentAngleForIndex(0, 3), -135);
+  assert.equal(detentAngleForIndex(1, 3), 0);
+  assert.equal(detentAngleForIndex(2, 3), 135);
+  assert.equal(detentAngleForIndex(-5, 3), -135);
+  assert.equal(detentAngleForIndex(99, 3), 135);
+
+  const detents = [
+    { value: "easy", label: "Easy", shortLabel: "E" },
+    { value: "medium", label: "Medium", shortLabel: "M" },
+    { value: "hard", label: "Hard", shortLabel: "H" },
+    { value: "expert", label: "Expert", shortLabel: "X" },
+  ];
+
+  function Harness() {
+    const [level, setLevel] = useState("medium");
+    return h(
+      "div",
+      null,
+      h(RotaryKnob, {
+        title: "DIFFICULTY",
+        value: level,
+        detents,
+        onChange: setLevel,
+      }),
+      h(RotaryKnob, {
+        title: "SECOND",
+        value: level,
+        detents,
+        onChange: setLevel,
+        accentTone: "amber",
+      }),
+    );
+  }
+
+  const view = renderElement(h(Harness));
+  try {
+    const sliders = view.root.findAllByProps({ role: "slider" });
+    assert.equal(sliders.length, 2);
+    const dial = () => view.root.findAllByProps({ role: "slider" })[0];
+
+    assert.equal(dial().props["aria-label"], "DIFFICULTY");
+    assert.equal(dial().props["aria-valuemin"], 0);
+    assert.equal(dial().props["aria-valuemax"], 3);
+    assert.equal(dial().props["aria-valuenow"], 1);
+    assert.equal(dial().props["aria-valuetext"], "Medium");
+
+    const svgs = view.root.findAllByType("svg");
+    assert.equal(svgs[0].props.viewBox, "0 0 140 140");
+    const ticks = svgs[0].findAll((n) => hasClass(n, "cp-knob-tick"));
+    assert.equal(ticks.length, 25);
+    assert.equal(ticks.filter((t) => hasClass(t, "is-major")).length, 5);
+
+    const gradIds = svgs.map((svg) => {
+      const grad = svg.find((n) => n.type === "radialGradient" || n.type === "linearGradient");
+      assert.match(grad.props.id, /^[a-zA-Z0-9_-]+$/);
+      return grad.props.id;
+    });
+    assert.notEqual(gradIds[0], gradIds[1]);
+
+    // ArrowRight x2 + upper clamp
+    act(() => dial().props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
+    assert.equal(dial().props["aria-valuenow"], 2);
+    act(() => dial().props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
+    assert.equal(dial().props["aria-valuenow"], 3);
+    act(() => dial().props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
+    assert.equal(dial().props["aria-valuenow"], 3);
+
+    // Wheel down then up
+    act(() => dial().props.onWheel({ deltaY: 120, preventDefault() {} }));
+    assert.equal(dial().props["aria-valuenow"], 2);
+    act(() => dial().props.onWheel({ deltaY: -120, preventDefault() {} }));
+    assert.equal(dial().props["aria-valuenow"], 3);
+
+    // Home / End
+    act(() => dial().props.onKeyDown({ key: "Home", preventDefault() {} }));
+    assert.equal(dial().props["aria-valuenow"], 0);
+    act(() => dial().props.onKeyDown({ key: "End", preventDefault() {} }));
+    assert.equal(dial().props["aria-valuenow"], 3);
+
+    // Pointer vertical drag (moving up by 44px = +2 steps from index 0)
+    act(() => dial().props.onKeyDown({ key: "Home", preventDefault() {} }));
+    act(() => dial().props.onPointerDown({ pointerId: 1, clientY: 100, currentTarget: {} }));
+    act(() => dial().props.onPointerMove({ pointerId: 1, clientY: 56 }));
+    act(() => dial().props.onPointerUp({ pointerId: 1, currentTarget: {} }));
+    assert.equal(dial().props["aria-valuenow"], 2);
+
+    // Detent button click
+    const firstDetentBtn = view.root.findAll((n) => hasClass(n, "cp-knob-detent"))[0];
+    assert.equal(firstDetentBtn.children.join(""), "E");
+    act(() => firstDetentBtn.props.onClick());
+    assert.equal(dial().props["aria-valuenow"], 0);
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+test("ExamChronometer formats time, renders 60 ticks, warning threshold, and distinct gradient IDs", () => {
+  assert.equal(formatChronometerTime(1308), "21:48");
+  assert.equal(formatChronometerTime(0), "00:00");
+  assert.equal(formatChronometerTime(-12), "00:00");
+  assert.equal(formatChronometerTime(Number.NaN), "00:00");
+  assert.equal(formatChronometerTime(65.9), "01:05");
+
+  const view = renderElement(
+    h(
+      "div",
+      null,
+      h(ExamChronometer, {
+        remainingSeconds: 1308,
+        totalSeconds: 1800,
+        answeredCount: 3,
+        totalQuestions: 10,
+      }),
+      h(ExamChronometer, {
+        remainingSeconds: 180,
+        totalSeconds: 1000,
+        answeredCount: 8,
+        totalQuestions: 10,
+        label: "FINAL",
+      }),
+    ),
+  );
+  try {
+    const timers = view.root.findAllByProps({ role: "timer" });
+    assert.equal(timers.length, 2);
+
+    const [normal, warning] = timers;
+    assert.equal(normal.props["aria-live"], "off");
+    assert.equal(normal.props["aria-label"], "REMAINING 21:48");
+    assert.equal(normal.props["data-warning"], "false");
+    assert.equal(hasClass(normal, "is-warning"), false);
+
+    assert.equal(normal.find((n) => hasClass(n, "cp-chrono-label")).children.join(""), "REMAINING");
+    const timeEl = normal.find((n) => hasClass(n, "cp-chrono-time"));
+    assert.ok(hasClass(timeEl, "cp-tabular"));
+    assert.equal(timeEl.children.join(""), "21:48");
+    const ansEl = normal.find((n) => hasClass(n, "cp-chrono-answered"));
+    assert.ok(hasClass(ansEl, "cp-tabular"));
+    assert.equal(ansEl.children.join(""), "3 / 10");
+
+    const normalSvg = normal.findByType("svg");
+    assert.equal(normalSvg.props.viewBox, "0 0 192 192");
+    const ticks = normalSvg.findAll((n) => hasClass(n, "cp-chrono-tick"));
+    assert.equal(ticks.length, 60);
+    assert.equal(ticks.filter((t) => hasClass(t, "is-major")).length, 12);
+
+    assert.equal(warning.props["aria-label"], "FINAL 03:00");
+    assert.equal(warning.props["data-warning"], "true");
+    assert.equal(hasClass(warning, "is-warning"), true);
+
+    const gradIds = timers.map((timer) => {
+      const grad = timer.findByType("radialGradient");
+      assert.match(grad.props.id, /^[a-zA-Z0-9_-]+$/);
+      const stops = grad.findAllByType("stop");
+      assert.ok(stops.some((s) => s.props.stopColor === "#1E2136"));
+      assert.ok(stops.some((s) => s.props.stopColor === "#0E101C"));
+      return grad.props.id;
+    });
+    assert.notEqual(gradIds[0], gradIds[1]);
+  } finally {
+    act(() => view.unmount());
   }
 });
