@@ -1,4 +1,4 @@
-import type { Artifact } from "../../components/StudyArtifacts";
+import type { TeachingBlock } from "../teaching/teachingTypes";
 
 export const roles = [
   { id: "interviewer", name: "面试官", detail: "模拟面试和作答评估" },
@@ -110,7 +110,7 @@ export interface Message {
   error?: string | null;
   sources?: ChatSource[];
   action?: string;
-  blocks?: Artifact[];
+  blocks?: TeachingBlock[];
   library_inventory?: LibraryInventory;
   model?: string | null;
   trace?: MessageTrace | null;
