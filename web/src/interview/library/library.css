@@ -800,7 +800,24 @@
   border-radius: var(--cp-radius-sm);
 }
 
-/* Library 6-card balanced 3x2 grid, badges & waveform preview */
+/* Library 6-card balanced 3x2 grid, CTA contrast, badges & waveform preview */
+.interview-app .ial-page .ial-head {
+  flex-wrap: wrap;
+}
+
+.interview-app .ial-page .ial-head > .ial-button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.interview-app .ial-page .ial-button.ial-primary .ial-icon {
+  filter: brightness(0) invert(1);
+}
+
+.interview-app[data-interview-theme="dark"] .ial-page .ial-button.ial-primary .ial-icon {
+  filter: brightness(0) invert(0.12);
+}
+
 .interview-app .cp-lib-grid-6 .ial-destination {
   grid-column: span 2;
 }
