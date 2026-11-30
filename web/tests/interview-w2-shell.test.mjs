@@ -109,13 +109,44 @@ function setupShellEnv({
 
   const trigger = new FocusableElement();
   const input = new FocusableElement();
+  const cmdCloseBtn = new FocusableElement();
+  const drawerCloseBtn = new FocusableElement();
+  const drawerLastBtn = new FocusableElement();
+  const mobileMenuBtn = new FocusableElement();
+
+  const cmdDialogNode = Object.assign(new FocusableElement(), {
+    querySelectorAll: () => [input, cmdCloseBtn],
+    contains: (el) => el === input || el === cmdCloseBtn,
+  });
+  const drawerNode = Object.assign(new FocusableElement(), {
+    querySelectorAll: () => [drawerCloseBtn, drawerLastBtn],
+    contains: (el) => el === drawerCloseBtn || el === drawerLastBtn,
+  });
+
+  const mediaListeners = new Set();
+  const matchMediaState = { matches: false };
   const viewport = Object.assign(new EventTarget(), {
     localStorage,
     sessionStorage,
     navigator: { language: "zh-CN", languages: ["zh-CN"] },
-    matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
+    matchMedia: (query) => {
+      const mql = {
+        media: query,
+        get matches() {
+          return query === "(min-width: 769px)" ? matchMediaState.matches : false;
+        },
+        addEventListener(type, fn) {
+          if (type === "change" && query === "(min-width: 769px)") mediaListeners.add(fn);
+        },
+        removeEventListener(type, fn) {
+          if (type === "change") mediaListeners.delete(fn);
+        },
+      };
+      return mql;
+    },
   });
 
+  const openNativeDialogs = { count: 0 };
   Object.defineProperty(globalThis, "window", { value: viewport, configurable: true, writable: true });
   Object.defineProperty(globalThis, "localStorage", { value: localStorage, configurable: true, writable: true });
   Object.defineProperty(globalThis, "sessionStorage", { value: sessionStorage, configurable: true, writable: true });
@@ -125,6 +156,8 @@ function setupShellEnv({
     value: {
       activeElement: trigger,
       documentElement: { dataset: {} },
+      querySelector: (selector) =>
+        selector === "dialog[open]" && openNativeDialogs.count > 0 ? {} : null,
     },
     configurable: true,
     writable: true,
@@ -212,7 +245,15 @@ function setupShellEnv({
   const mount = async () => {
     await act(async () => {
       view = create(h(RouterProvider, { router }), {
-        createNodeMock: (node) => (node.type === "input" ? input : null),
+        createNodeMock: (node) => {
+          if (node.type === "input") return input;
+          if (node.props?.className === "cp-cmdk-dialog") return cmdDialogNode;
+          if (node.props?.className === "cp-cmdk-close") return cmdCloseBtn;
+          if (node.props?.className === "ia-drawer") return drawerNode;
+          if (node.props?.className === "ia-drawer-close") return drawerCloseBtn;
+          if (node.props?.className === "ia-mobile-menu-btn") return mobileMenuBtn;
+          return null;
+        },
       });
     });
     // Flush microtasks for initial effects
@@ -247,6 +288,15 @@ function setupShellEnv({
     requests,
     trigger,
     input,
+    cmdCloseBtn,
+    drawerCloseBtn,
+    drawerLastBtn,
+    mobileMenuBtn,
+    openNativeDialogs,
+    setDesktopViewport: (matches) => {
+      matchMediaState.matches = matches;
+      for (const fn of [...mediaListeners]) fn({ matches });
+    },
     getView: () => view,
     getLocation: () => `${currentLocation.pathname}${currentLocation.search}`,
     getAppState: () => latestAppState,
@@ -490,16 +540,18 @@ test("CommandPalette gracefully degrades when one search API fails", async () =>
   }
 });
 
-test("CommandPalette supports ArrowUp wraparound, quick commands (new chat, mock interview, memory review), and discards stale async search responses", async () => {
+test("CommandPalette supports ArrowUp wraparound, quick commands (new chat, mock interview, memory review), and aborts/discards stale async search responses", async () => {
   setLocale("zh-CN");
   let resolveSlowSessions;
   let slowSessionsCalls = 0;
+  let slowSignal;
   const env = setupShellEnv();
   const baseFetch = globalThis.fetch;
   globalThis.fetch = async (url, options = {}) => {
     const parsed = new URL(String(url), "http://localhost");
     if (parsed.pathname.endsWith("/study/sessions") && parsed.searchParams.get("q") === "slow") {
       slowSessionsCalls += 1;
+      slowSignal = options.signal;
       return new Promise((resolve) => {
         resolveSlowSessions = () =>
           resolve(Response.json({ items: [{ id: 999, title: "STALE SLOW SESSION" }] }));
@@ -580,6 +632,7 @@ test("CommandPalette supports ArrowUp wraparound, quick commands (new chat, mock
       searchInput().props.onChange({ target: { value: "RAG" } });
       await Promise.resolve();
     });
+    assert.equal(slowSignal?.aborted, true, "Superseded search request must be aborted via AbortController");
     await act(async () => {
       resolveSlowSessions?.();
       await Promise.resolve();
@@ -645,13 +698,23 @@ test("mobile slide-out drawer exposes New Chat, recent chats, Demo badge, Worksp
     });
     assert.equal(view.root.findAllByProps({ className: "ia-drawer" }).length, 0);
 
-    // Reopen drawer and close via backdrop click
+    // Reopen drawer and close via backdrop click (and guard against drag-out)
     await act(async () => {
       menuBtn().props.onClick();
     });
     const backdrop = view.root.findByProps({ className: "ia-drawer-backdrop" });
+    const fakeBackdrop = {};
+    const fakeInner = {};
+    // Drag starting inside drawer and ending on backdrop must NOT close drawer
     await act(async () => {
-      backdrop.props.onClick();
+      backdrop.props.onMouseDown({ target: fakeInner, currentTarget: fakeBackdrop });
+      backdrop.props.onClick({ target: fakeBackdrop, currentTarget: fakeBackdrop });
+    });
+    assert.equal(view.root.findAllByProps({ className: "ia-drawer" }).length, 1);
+    // Clean mousedown + click on backdrop closes drawer
+    await act(async () => {
+      backdrop.props.onMouseDown({ target: fakeBackdrop, currentTarget: fakeBackdrop });
+      backdrop.props.onClick({ target: fakeBackdrop, currentTarget: fakeBackdrop });
     });
     assert.equal(view.root.findAllByProps({ className: "ia-drawer" }).length, 0);
 
@@ -709,24 +772,30 @@ test("Sign Out buttons are omitted when WorkspaceSession.canSignOut is false", a
   }
 });
 
-test("Questions initializes filter query from ?q= URL search param and reacts to URL changes without clobbering typing", async () => {
-  setLocale("zh-CN");
-  const env = setupShellEnv({
-    initialEntries: ["/library/questions?q=Transformer"],
-    routeExtra: [{ path: "/library/questions", element: h(Questions) }],
-  });
-  // Override router specifically to mount Questions directly inside MemoryRouter
-  await env.cleanup();
-
+test("Questions initializes filter query from ?q= URL search param, clears ?q on Clear Filter, and reapplies repeat ?q= navigation", async () => {
   const previousLocale = getLocale();
   const prevFetch = globalThis.fetch;
   const prevStorage = globalThis.localStorage;
+  const prevWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  setLocale("zh-CN");
   const storage = createMemoryStorage();
   globalThis.localStorage = storage;
+  Object.defineProperty(globalThis, "window", {
+    value: Object.assign(new EventTarget(), {
+      localStorage: storage,
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    }),
+    configurable: true,
+    writable: true,
+  });
   const requestedUrls = [];
   globalThis.fetch = async (url) => {
     const parsed = new URL(String(url), "http://localhost");
     requestedUrls.push(parsed.pathname + parsed.search);
+    if (parsed.pathname.endsWith("/bank/Q-201")) {
+      return Response.json({ answer_html: "<p>Ref</p>" });
+    }
     return Response.json({
       total: 1,
       items: [
@@ -762,12 +831,41 @@ test("Questions initializes filter query from ?q= URL search param and reacts to
       `Expected /bank request pre-filtered with q=Transformer, got: ${JSON.stringify(requestedUrls)}`,
     );
 
-    // Manual typing preserves user input
+    // Expand reference panel, then manually type a different query
+    const refBtn = view.root.findAllByType("button").find((b) => textContent(b).includes("参考讲解"));
+    assert.ok(refBtn, "Expected reference toggle button");
+    await act(async () => {
+      refBtn.props.onClick();
+      await Promise.resolve();
+    });
+    assert.equal(refBtn.props["aria-expanded"], true);
+
     await act(async () => {
       searchInput().props.onChange({ target: { value: "KV Cache" } });
       await Promise.resolve();
     });
     assert.equal(searchInput().props.value, "KV Cache");
+
+    // Repeat navigation to the SAME ?q=Transformer reapplies URL filter and resets expanded panel
+    await act(async () => {
+      await router.navigate("/library/questions?q=Transformer");
+      await Promise.resolve();
+    });
+    assert.equal(searchInput().props.value, "Transformer");
+    const refBtnAfterRepeat = view.root
+      .findAllByType("button")
+      .find((b) => textContent(b).includes("参考讲解"));
+    assert.equal(refBtnAfterRepeat.props["aria-expanded"], false);
+
+    // Clicking "清除筛选" clears both local query and ?q= in the URL
+    const clearBtn = view.root.findAllByType("button").find((b) => textContent(b).includes("清除筛选"));
+    assert.ok(clearBtn, "Expected Clear Filter button");
+    await act(async () => {
+      clearBtn.props.onClick();
+      await Promise.resolve();
+    });
+    assert.equal(searchInput().props.value, "");
+    assert.equal(router.state.location.search, "", "Clear Filter must remove ?q= from URL");
 
     // Navigating to a new ?q= updates the search input
     await act(async () => {
@@ -780,7 +878,147 @@ test("Questions initializes filter query from ?q= URL search param and reacts to
     router.dispose();
     globalThis.fetch = prevFetch;
     globalThis.localStorage = prevStorage;
+    if (prevWindow) Object.defineProperty(globalThis, "window", prevWindow);
+    else delete globalThis.window;
     setLocale(previousLocale);
+  }
+});
+
+test("CommandPalette and mobile drawer trap Tab/Shift+Tab focus, guard Cmd+K/Escape/Home/End, and expose accessible memory/mobile labels", async () => {
+  setLocale("zh-CN");
+  const env = setupShellEnv({ memoryCount: 3 });
+  try {
+    const view = await env.mount();
+
+    // Accessible name on .ia-memory-indicator includes count (even when text label hides on mobile)
+    const memBtnZh = view.root.findByProps({ className: "ia-memory-indicator" });
+    assert.equal(memBtnZh.props["aria-label"], "记忆（3）");
+    assert.equal(memBtnZh.props.title, "记忆（3）");
+
+    // Mobile bottom nav chat link aria-label matches visible label ("对话")
+    const mobileNavLinks = view.root.findByProps({ className: "ia-mobile-nav" }).findAllByType("a");
+    assert.equal(mobileNavLinks[0].props["aria-label"], "对话");
+
+    // Shift+Ctrl+K and Alt+Ctrl+K must NOT open CommandPalette
+    for (const mods of [
+      { ctrlKey: true, shiftKey: true },
+      { ctrlKey: true, altKey: true },
+    ]) {
+      const ev = Object.assign(new Event("keydown", { cancelable: true }), { key: "k", ...mods });
+      await act(async () => env.viewport.dispatchEvent(ev));
+      assert.equal(ev.defaultPrevented, false);
+      assert.equal(view.root.findAllByProps({ className: "cp-cmdk-dialog" }).length, 0);
+    }
+
+    // Cmd+K must NOT open while WorkspaceSwitcher (wsOpen) is open
+    await act(async () => {
+      env.getAppState().setWsOpen(true);
+    });
+    const evWhileWs = Object.assign(new Event("keydown", { cancelable: true }), { key: "k", ctrlKey: true });
+    await act(async () => env.viewport.dispatchEvent(evWhileWs));
+    assert.equal(evWhileWs.defaultPrevented, false);
+    assert.equal(view.root.findAllByProps({ className: "cp-cmdk-dialog" }).length, 0);
+    await act(async () => {
+      env.getAppState().setWsOpen(false);
+    });
+
+    // Cmd+K must NOT open while a native <dialog open> is open
+    env.openNativeDialogs.count = 1;
+    const evWhileDialog = Object.assign(new Event("keydown", { cancelable: true }), { key: "k", ctrlKey: true });
+    await act(async () => env.viewport.dispatchEvent(evWhileDialog));
+    assert.equal(evWhileDialog.defaultPrevented, false);
+    assert.equal(view.root.findAllByProps({ className: "cp-cmdk-dialog" }).length, 0);
+    env.openNativeDialogs.count = 0;
+
+    // Open CommandPalette -> Tab / Shift+Tab focus trap cycles input <-> close button
+    await act(async () => {
+      view.root.findByProps({ className: "ia-cmdk-trigger" }).props.onClick();
+      await Promise.resolve();
+    });
+    assert.equal(globalThis.document.activeElement, env.input);
+
+    // Home / End inside combobox input must NOT be prevented so text-caret navigation works
+    for (const key of ["Home", "End"]) {
+      let prevented = false;
+      await act(async () => {
+        view.root.findByProps({ role: "combobox" }).props.onKeyDown({
+          key,
+          nativeEvent: {},
+          preventDefault() {
+            prevented = true;
+          },
+        });
+      });
+      assert.equal(prevented, false, `${key} should not be intercepted on combobox input`);
+    }
+
+    // Shift+Tab from first focusable (input) wraps to last (cmdCloseBtn)
+    const shiftTabCmd = Object.assign(new Event("keydown", { cancelable: true }), { key: "Tab", shiftKey: true });
+    await act(async () => env.viewport.dispatchEvent(shiftTabCmd));
+    assert.equal(shiftTabCmd.defaultPrevented, true);
+    assert.equal(globalThis.document.activeElement, env.cmdCloseBtn);
+
+    // Tab from last focusable (cmdCloseBtn) wraps back to first (input)
+    const tabCmd = Object.assign(new Event("keydown", { cancelable: true }), { key: "Tab" });
+    await act(async () => env.viewport.dispatchEvent(tabCmd));
+    assert.equal(tabCmd.defaultPrevented, true);
+    assert.equal(globalThis.document.activeElement, env.input);
+
+    // Already-prevented Escape on window does not double-trigger close
+    const prePreventedEsc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    prePreventedEsc.preventDefault();
+    await act(async () => env.viewport.dispatchEvent(prePreventedEsc));
+    assert.equal(view.root.findAllByProps({ className: "cp-cmdk-dialog" }).length, 1);
+
+    // Backdrop drag-out must NOT close CommandPalette
+    const cmdBackdrop = view.root.findByProps({ className: "cp-cmdk-backdrop" });
+    const fakeCmdBackdrop = {};
+    const fakeCmdInner = {};
+    await act(async () => {
+      cmdBackdrop.props.onMouseDown({ target: fakeCmdInner, currentTarget: fakeCmdBackdrop });
+      cmdBackdrop.props.onClick({ target: fakeCmdBackdrop, currentTarget: fakeCmdBackdrop });
+    });
+    assert.equal(view.root.findAllByProps({ className: "cp-cmdk-dialog" }).length, 1);
+
+    // Close CommandPalette via Escape -> restores focus to trigger
+    const realEsc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    await act(async () => env.viewport.dispatchEvent(realEsc));
+    assert.equal(view.root.findAllByProps({ className: "cp-cmdk-dialog" }).length, 0);
+    assert.equal(globalThis.document.activeElement, env.trigger);
+
+    // Mobile drawer focus move, Tab/Shift+Tab trap, focus restore fallback, and >=769px auto-close
+    const detachedOpener = new FocusableElement();
+    detachedOpener.isConnected = false;
+    globalThis.document.activeElement = detachedOpener;
+    await act(async () => {
+      view.root.findByProps({ className: "ia-mobile-menu-btn" }).props.onClick();
+    });
+    assert.equal(globalThis.document.activeElement, env.drawerCloseBtn, "Drawer open must move focus into drawer");
+
+    // Shift+Tab from first (drawerCloseBtn) wraps to last (drawerLastBtn)
+    const shiftTabDrawer = Object.assign(new Event("keydown", { cancelable: true }), { key: "Tab", shiftKey: true });
+    await act(async () => env.viewport.dispatchEvent(shiftTabDrawer));
+    assert.equal(shiftTabDrawer.defaultPrevented, true);
+    assert.equal(globalThis.document.activeElement, env.drawerLastBtn);
+
+    // Tab from last (drawerLastBtn) wraps to first (drawerCloseBtn)
+    const tabDrawer = Object.assign(new Event("keydown", { cancelable: true }), { key: "Tab" });
+    await act(async () => env.viewport.dispatchEvent(tabDrawer));
+    assert.equal(tabDrawer.defaultPrevented, true);
+    assert.equal(globalThis.document.activeElement, env.drawerCloseBtn);
+
+    // Viewport resize >=769px auto-closes drawer and restores focus to mobile menu button fallback
+    await act(async () => {
+      env.setDesktopViewport(true);
+    });
+    assert.equal(view.root.findAllByProps({ className: "ia-drawer" }).length, 0);
+    assert.equal(
+      globalThis.document.activeElement,
+      env.mobileMenuBtn,
+      "Drawer close must fall back to mobile menu button when previous focus is detached",
+    );
+  } finally {
+    await env.cleanup();
   }
 });
 
@@ -901,6 +1139,20 @@ test("interview.css uses strictly 3-tier breakpoints (1120px & 768px only), cons
       `Collapsed-rail descendant selector must be scoped to .ia-rail, found: ".ia-shell[data-rail-collapsed=\\"true\\"] ${tail}"`,
     );
   }
+
+  // Stacking z-index above podcast-mini (55) and ConfirmDialog (60), overscroll containment, and mobile hygiene
+  const drawerBackdropZ = css.match(/\.ia-drawer-backdrop\s*\{[^}]*z-index\s*:\s*(\d+)/);
+  const cmdkBackdropZ = css.match(/\.cp-cmdk-backdrop\s*\{[^}]*z-index\s*:\s*(\d+)/);
+  assert.ok(drawerBackdropZ && Number(drawerBackdropZ[1]) >= 70, "Drawer backdrop z-index must be >= 70");
+  assert.ok(cmdkBackdropZ && Number(cmdkBackdropZ[1]) >= 80, "CommandPalette backdrop z-index must be >= 80");
+  assert.ok(css.includes("overscroll-behavior: contain"), "Scroll containers must set overscroll-behavior: contain");
+  assert.ok(css.includes(".ia-brand:focus-visible"), "Brand link must define focus-visible ring");
+  assert.match(css, /\.cp-cmdk-input\s*\{[^}]*font-size:\s*16px;/, "Mobile command palette input must use 16px font-size");
+  assert.match(
+    css,
+    /\.ia-cmdk-trigger\s+\.cp-keycap\s*\{[^}]*display:\s*none;/,
+    "Mobile command palette trigger must hide desktop keycap",
+  );
 
   // Respects prefers-reduced-motion
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);

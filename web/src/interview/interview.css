@@ -55,6 +55,7 @@
   height: 100dvh;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: 18px 14px 16px;
   flex-direction: column;
   gap: 16px;
@@ -150,6 +151,7 @@
   color: var(--cp-text-primary);
 }
 
+.ia-brand:focus-visible,
 .ia-rail-toggle:focus-visible,
 .ia-mobile-menu-btn:focus-visible,
 .ia-drawer-close:focus-visible,
@@ -249,9 +251,14 @@
 }
 
 .ia-recent {
+  flex: 1 1 auto;
+  min-height: 84px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-content: start;
+  grid-auto-rows: max-content;
   border-top: 1px solid var(--cp-border-subtle);
   padding-top: 14px;
-  min-height: 0;
 }
 
 .ia-recent h2,
@@ -291,6 +298,7 @@
 }
 
 .ia-account {
+  flex: none;
   margin-top: auto;
   width: 100%;
   border-top: 1px solid var(--cp-border-subtle);
@@ -584,15 +592,14 @@
 .ia-drawer-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 45;
-  background: rgba(15, 15, 22, 0.44);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  z-index: 70;
+  background: rgba(15, 15, 22, 0.46);
   animation: ia-fade-in var(--cp-dur-fast) var(--cp-ease-out);
 }
 
 .ia-drawer {
   position: fixed;
+  z-index: 71;
   top: 0;
   left: 0;
   bottom: 0;
@@ -603,6 +610,7 @@
   gap: 14px;
   padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--cp-bg-rail);
   backdrop-filter: var(--cp-glass-blur);
   -webkit-backdrop-filter: var(--cp-glass-blur);
@@ -613,6 +621,7 @@
 }
 
 .ia-drawer-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -620,6 +629,7 @@
 }
 
 .ia-drawer-demo {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -638,11 +648,15 @@
 }
 
 .ia-drawer-recent {
-  flex: 1 1 auto;
-  overflow-y: auto;
+  flex: 1 0 auto;
+  min-height: max-content;
+  overflow-y: visible;
+  align-content: start;
+  grid-auto-rows: max-content;
 }
 
 .ia-drawer-footer {
+  flex: none;
   margin-top: auto;
   padding-top: 12px;
   border-top: 1px solid var(--cp-border-subtle);
@@ -657,17 +671,17 @@
 .cp-cmdk-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 80;
   display: grid;
   place-items: start center;
   padding: clamp(44px, 11vh, 112px) 16px 24px;
-  background: rgba(15, 15, 22, 0.48);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(15, 15, 22, 0.5);
   animation: ia-fade-in var(--cp-dur-fast) var(--cp-ease-out);
 }
 
 .cp-cmdk-dialog {
+  position: relative;
+  z-index: 81;
   width: min(620px, 100%);
   max-height: min(74dvh, 560px);
   display: flex;
@@ -728,6 +742,7 @@
 .cp-cmdk-body {
   flex: 1 1 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px;
 }
 
@@ -1104,6 +1119,10 @@
     display: none;
   }
 
+  .ia-cmdk-trigger .cp-keycap {
+    display: none;
+  }
+
   .ia-cmdk-trigger,
   .ia-memory-indicator,
   .ia-theme {
@@ -1151,6 +1170,10 @@
 
   .cp-cmdk-backdrop {
     padding: 20px 10px 16px;
+  }
+
+  .cp-cmdk-input {
+    font-size: 16px;
   }
 
   .cp-cmdk-footer {

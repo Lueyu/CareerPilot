@@ -13,13 +13,16 @@ import { setLocale, useLocale } from "../i18n";
 import { Icon, type IconName } from "./kit/Icon";
 import { Keycap } from "./kit/TactileControls";
 
-export interface CommandPaletteProps {
+interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   onOpenMemory: () => void;
   onToggleTheme: () => void;
   dark: boolean;
 }
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 type Focusable = {
   focus: () => void;
@@ -95,9 +98,11 @@ export default function CommandPalette({
   const [pendingNotes, setPendingNotes] = useState<PendingNoteBatch[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const previousFocusRef = useRef<Focusable | null>(null);
   const activeOptionRef = useRef<HTMLDivElement>(null);
+  const backdropPointerDownRef = useRef(false);
   const wasOpenRef = useRef(false);
   const searchSeqRef = useRef(0);
   const pendingSeqRef = useRef(0);
@@ -114,8 +119,12 @@ export default function CommandPalette({
       wasOpenRef.current = false;
       const previous = previousFocusRef.current;
       previousFocusRef.current = null;
+      backdropPointerDownRef.current = false;
       setQuery("");
       setSelectedId(null);
+      setRecentChats([]);
+      setBankQuestions([]);
+      setLoading(false);
       if (previous && previous.isConnected !== false) {
         previous.focus();
       }
@@ -125,10 +134,40 @@ export default function CommandPalette({
   useEffect(() => {
     if (!open || typeof window === "undefined") return;
     function onWindowKeyDown(event: KeyboardEvent) {
-      if (event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
+        return;
+      }
+      if (event.key === "Tab") {
+        const panel = dialogRef.current;
+        if (!panel || typeof panel.querySelectorAll !== "function") return;
+        const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+        if (items.length === 0) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        const active = typeof document !== "undefined" ? document.activeElement : null;
+        const insidePanel =
+          active !== null &&
+          (active === panel ||
+            (typeof panel.contains === "function"
+              ? panel.contains(active as Node)
+              : items.includes(active as HTMLElement)));
+        if (!insidePanel) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus?.();
+          return;
+        }
+        if (event.shiftKey) {
+          if (active === first || active === panel) {
+            event.preventDefault();
+            last.focus?.();
+          }
+        } else if (active === last) {
+          event.preventDefault();
+          first.focus?.();
+        }
       }
     }
     window.addEventListener("keydown", onWindowKeyDown);
@@ -353,19 +392,13 @@ export default function CommandPalette({
   }
 
   function onInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
-    if (event.nativeEvent?.isComposing) return;
+    if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (flatItems.length === 0) return;
       const step = event.key === "ArrowDown" ? 1 : -1;
       const nextIndex = (activeIndex + step + flatItems.length) % flatItems.length;
       setSelectedId(flatItems[nextIndex].id);
-    } else if (event.key === "Home" && flatItems.length > 0) {
-      event.preventDefault();
-      setSelectedId(flatItems[0].id);
-    } else if (event.key === "End" && flatItems.length > 0) {
-      event.preventDefault();
-      setSelectedId(flatItems[flatItems.length - 1].id);
     } else if (event.key === "Enter") {
       event.preventDefault();
       if (activeItem) {
@@ -381,8 +414,21 @@ export default function CommandPalette({
   if (!open) return null;
 
   return (
-    <div className="cp-cmdk-backdrop" onClick={onClose}>
+    <div
+      className="cp-cmdk-backdrop"
+      onMouseDown={(event) => {
+        backdropPointerDownRef.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        const shouldClose =
+          !event || (backdropPointerDownRef.current && event.target === event.currentTarget);
+        backdropPointerDownRef.current = false;
+        if (shouldClose) onClose();
+      }}
+    >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="cp-cmdk-dialog"
         role="dialog"
         aria-modal="true"
@@ -465,7 +511,9 @@ export default function CommandPalette({
                       className={selected ? "cp-cmdk-option is-active" : "cp-cmdk-option"}
                       role="option"
                       aria-selected={selected}
-                      onMouseEnter={() => setSelectedId(item.id)}
+                      onMouseMove={() => {
+                        if (selectedId !== item.id) setSelectedId(item.id);
+                      }}
                       onClick={() => executeItem(item)}
                     >
                       <span className="cp-cmdk-option-icon" aria-hidden="true">

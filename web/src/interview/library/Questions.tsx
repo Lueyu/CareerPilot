@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { api, workspaceStorageKey, type BankData, type QuestionDetail } from "../../api/client";
 import { bankSourcePresentation } from "../../lib/bankSource";
 import { useBankInventory } from "./useBankInventory";
@@ -147,10 +147,11 @@ function QuestionReference({ question }: { question: Question }) {
 }
 
 export default function Questions() {
-  const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
   const [query, setQuery] = useState(urlQuery);
-  const lastUrlQuery = useRef(urlQuery);
+  const lastSyncRef = useRef({ key: location.key, urlQuery });
   const [topic, setTopic] = useState("");
   const [difficulty, setDifficulty] = useState("");
   const [sort, setSort] = useState("default");
@@ -167,13 +168,19 @@ export default function Questions() {
   const [favorites, setFavorites] = useState(() => readFavorites(key));
 
   useEffect(() => {
-    if (urlQuery !== lastUrlQuery.current) {
-      lastUrlQuery.current = urlQuery;
+    const prev = lastSyncRef.current;
+    const keyChanged = location.key !== prev.key;
+    const queryChanged = urlQuery !== prev.urlQuery;
+    if (queryChanged || (keyChanged && urlQuery !== "")) {
+      lastSyncRef.current = { key: location.key, urlQuery };
       setQuery(urlQuery);
       setOffset(0);
+      setExpanded(undefined);
       setSelection(undefined);
+    } else if (keyChanged) {
+      lastSyncRef.current = { key: location.key, urlQuery };
     }
-  }, [urlQuery]);
+  }, [location.key, urlQuery]);
   const source = useBankInventory(
     "/bank?" +
       new URLSearchParams({
@@ -482,6 +489,11 @@ export default function Questions() {
                 setOffset(0);
                 setExpanded(undefined);
                 setSelection(undefined);
+                if (searchParams.has("q")) {
+                  const next = new URLSearchParams(searchParams);
+                  next.delete("q");
+                  setSearchParams(next, { replace: true });
+                }
               }}
             >
               清除筛选

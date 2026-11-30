@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, getWorkspace, workspaceStorageKey, type SettingsOverview } from "../api/client";
 import { useAppState } from "../components/AppState";
@@ -18,7 +25,19 @@ const destinations = [
   { to: "/settings", icon: "settings", zh: "设置", en: "Settings" },
 ] as const;
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 type Recent = { id: number; title: string };
+type Focusable = { focus: () => void; isConnected?: boolean };
+
+function isFocusable(value: unknown): value is Focusable {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as Focusable).focus === "function"
+  );
+}
 
 function readRailCollapsed(storageKey: string): boolean {
   try {
@@ -30,7 +49,7 @@ function readRailCollapsed(storageKey: string): boolean {
 
 export default function InterviewShell() {
   const { dark, setPreference } = useInterviewAppearance();
-  const { setWsOpen } = useAppState();
+  const { wsOpen, setWsOpen } = useAppState();
   const { canSignOut, signOut } = useWorkspaceSession();
   const t = useT();
   const workspace = getWorkspace();
@@ -43,6 +62,13 @@ export default function InterviewShell() {
   );
   const [cmdOpen, setCmdOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const drawerCloseBtnRef = useRef<HTMLButtonElement>(null);
+  const drawerPrevFocusRef = useRef<Focusable | null>(null);
+  const drawerWasOpenRef = useRef(false);
+  const drawerBackdropDownRef = useRef(false);
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -57,6 +83,10 @@ export default function InterviewShell() {
   const displayName = overview?.account?.display_name || overview?.workspace?.name || "CareerPilot";
   const avatar = Array.from(displayName)[0] ?? "C";
   const memoryCount = overview?.counts?.memory ?? 0;
+  const memoryAriaLabel =
+    memoryCount > 0
+      ? label(`记忆（${memoryCount}）`, `Memory (${memoryCount})`)
+      : label("记忆", "Memory");
 
   useEffect(() => {
     setRailCollapsed(readRailCollapsed(railStorageKey));
@@ -65,6 +95,57 @@ export default function InterviewShell() {
   useEffect(() => {
     setMobileDrawerOpen(false);
   }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    if (
+      !mobileDrawerOpen ||
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mq = window.matchMedia("(min-width: 769px)");
+    if (mq.matches) {
+      setMobileDrawerOpen(false);
+      return;
+    }
+    const onChange = (event?: MediaQueryListEvent) => {
+      if (event ? event.matches : mq.matches) {
+        setMobileDrawerOpen(false);
+      }
+    };
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, [mobileDrawerOpen]);
+
+  useLayoutEffect(() => {
+    if (mobileDrawerOpen) {
+      drawerWasOpenRef.current = true;
+      const focused = typeof document !== "undefined" ? document.activeElement : null;
+      drawerPrevFocusRef.current = isFocusable(focused) ? focused : null;
+      if (drawerCloseBtnRef.current?.focus) {
+        drawerCloseBtnRef.current.focus();
+      } else {
+        const panel = drawerRef.current;
+        const focusables =
+          panel && typeof panel.querySelectorAll === "function"
+            ? Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+            : [];
+        if (focusables.length > 0) focusables[0].focus?.();
+        else panel?.focus?.();
+      }
+    } else if (drawerWasOpenRef.current) {
+      drawerWasOpenRef.current = false;
+      drawerBackdropDownRef.current = false;
+      const previous = drawerPrevFocusRef.current;
+      drawerPrevFocusRef.current = null;
+      if (previous && previous.isConnected !== false) {
+        previous.focus();
+      } else {
+        mobileMenuBtnRef.current?.focus?.();
+      }
+    }
+  }, [mobileDrawerOpen]);
 
   useEffect(() => {
     let current = true;
@@ -104,8 +185,18 @@ export default function InterviewShell() {
 
   useEffect(() => {
     function onWindowKeyDown(event: KeyboardEvent) {
-      if (event.isComposing) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "k"
+      ) {
+        const hasOpenNativeDialog =
+          typeof document !== "undefined" &&
+          typeof document.querySelector === "function" &&
+          Boolean(document.querySelector("dialog[open]"));
+        if (wsOpen || hasOpenNativeDialog) return;
         event.preventDefault();
         if (!event.repeat) {
           setMobileDrawerOpen(false);
@@ -113,14 +204,46 @@ export default function InterviewShell() {
         }
         return;
       }
-      if (event.key === "Escape" && mobileDrawerOpen && !cmdOpen) {
-        event.preventDefault();
-        setMobileDrawerOpen(false);
+      if (mobileDrawerOpen && !cmdOpen) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setMobileDrawerOpen(false);
+          return;
+        }
+        if (event.key === "Tab") {
+          const panel = drawerRef.current;
+          if (!panel || typeof panel.querySelectorAll !== "function") return;
+          const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+          if (items.length === 0) return;
+          const first = items[0];
+          const last = items[items.length - 1];
+          const active = typeof document !== "undefined" ? document.activeElement : null;
+          const insidePanel =
+            active !== null &&
+            (active === panel ||
+              (typeof panel.contains === "function"
+                ? panel.contains(active as Node)
+                : items.includes(active as HTMLElement)));
+          if (!insidePanel) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus?.();
+            return;
+          }
+          if (event.shiftKey) {
+            if (active === first || active === panel) {
+              event.preventDefault();
+              last.focus?.();
+            }
+          } else if (active === last) {
+            event.preventDefault();
+            first.focus?.();
+          }
+        }
       }
     }
     window.addEventListener("keydown", onWindowKeyDown);
     return () => window.removeEventListener("keydown", onWindowKeyDown);
-  }, [cmdOpen, mobileDrawerOpen]);
+  }, [cmdOpen, mobileDrawerOpen, wsOpen]);
 
   const openMemory = useCallback(() => {
     if (isChat && location.pathname !== "/chat/exam") {
@@ -150,20 +273,23 @@ export default function InterviewShell() {
     });
   }
 
-  function renderNav(className: string, options?: { mobile?: boolean; collapsed?: boolean; onNavigate?: () => void }): ReactNode {
+  function renderNav(
+    className: string,
+    options?: { mobile?: boolean; collapsed?: boolean; onNavigate?: () => void },
+  ): ReactNode {
     const mobile = options?.mobile ?? false;
     const collapsed = options?.collapsed ?? false;
     return (
       <nav className={className} aria-label={label("工作区导航", "Workspace navigation")}>
         {destinations.map((item) => {
-          const text =
-            mobile && item.to === "/chat" ? label("对话", "Chat") : label(item.zh, item.en);
+          const fullLabel = label(item.zh, item.en);
+          const text = mobile && item.to === "/chat" ? label("对话", "Chat") : fullLabel;
           return (
             <NavLink
               key={item.to}
               to={item.to}
-              title={label(item.zh, item.en)}
-              aria-label={label(item.zh, item.en)}
+              title={fullLabel}
+              aria-label={mobile ? text : fullLabel}
               onClick={options?.onNavigate}
             >
               <Icon name={item.icon} size={18} />
@@ -268,6 +394,7 @@ export default function InterviewShell() {
         <header className="ia-topbar">
           <div className="ia-location">
             <button
+              ref={mobileMenuBtnRef}
               type="button"
               className="ia-mobile-menu-btn"
               onClick={() => setMobileDrawerOpen((open) => !open)}
@@ -300,7 +427,13 @@ export default function InterviewShell() {
               <Keycap aria-hidden="true">⌘K</Keycap>
             </button>
             <LanguageSelector compact />
-            <button type="button" className="ia-memory-indicator" onClick={openMemory}>
+            <button
+              type="button"
+              className="ia-memory-indicator"
+              onClick={openMemory}
+              aria-label={memoryAriaLabel}
+              title={memoryAriaLabel}
+            >
               <span className="ia-dot" data-ready={memoryCount > 0} />
               <span className="ia-memory-label">
                 {memoryCount > 0 ? label("会话记忆", "Memories") : label("记忆", "Memory")}
@@ -351,8 +484,21 @@ export default function InterviewShell() {
       </div>
 
       {mobileDrawerOpen && (
-        <div className="ia-drawer-backdrop" onClick={() => setMobileDrawerOpen(false)}>
+        <div
+          className="ia-drawer-backdrop"
+          onMouseDown={(event) => {
+            drawerBackdropDownRef.current = event.target === event.currentTarget;
+          }}
+          onClick={(event) => {
+            const shouldClose =
+              !event || (drawerBackdropDownRef.current && event.target === event.currentTarget);
+            drawerBackdropDownRef.current = false;
+            if (shouldClose) setMobileDrawerOpen(false);
+          }}
+        >
           <aside
+            ref={drawerRef}
+            tabIndex={-1}
             id="ia-mobile-drawer"
             className="ia-drawer"
             role="dialog"
@@ -372,6 +518,7 @@ export default function InterviewShell() {
                 <span className="ia-brand-name">CareerPilot</span>
               </Link>
               <button
+                ref={drawerCloseBtnRef}
                 type="button"
                 className="ia-drawer-close"
                 onClick={() => setMobileDrawerOpen(false)}
