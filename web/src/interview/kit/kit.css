@@ -856,6 +856,12 @@
   height: 11px;
 }
 
+.interview-app .cp-workspace-suspense {
+  padding: 24px;
+  max-width: 640px;
+  margin: 0 auto;
+}
+
 /* -------------------------------------------------------------------------- */
 /* ConfirmDialog & ErrorBoundary                                              */
 /* -------------------------------------------------------------------------- */
@@ -985,6 +991,7 @@
 @media (prefers-reduced-motion: reduce) {
   .interview-app .cp-ai-orb,
   .interview-app .cp-waveform-bar,
+  .interview-app .cp-waveform.is-playing .cp-waveform-bar,
   .interview-app .cp-skeleton-title,
   .interview-app .cp-skeleton-line {
     animation: none;

@@ -36,6 +36,7 @@ import { InterviewIcon } from "../src/interview/InterviewIcon.tsx";
 
 const TOKENS_CSS_PATH = new URL("../src/interview/styles/tokens-v4.css", import.meta.url);
 const KIT_CSS_PATH = new URL("../src/interview/kit/kit.css", import.meta.url);
+const INTERVIEW_WORKSPACE_PATH = new URL("../src/interview/InterviewWorkspace.tsx", import.meta.url);
 
 function renderElement(element, options) {
   let view;
@@ -1646,6 +1647,11 @@ test("kit.css is strictly scoped to .interview-app, defines valid --cp-* tokens,
   assert.match(css, /\.interview-app\s+\.cp-gauge-arc--UNKNOWN\s*\{[\s\S]*opacity:\s*0\.7\s*;/);
   assert.equal(/transition\s*:[^;]*\b(d|r)\b/.test(css), false);
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(
+    css,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*\.interview-app\s+\.cp-waveform\.is-playing\s+\.cp-waveform-bar/,
+    "reduced-motion rule must match .cp-waveform.is-playing .cp-waveform-bar specificity",
+  );
 
   for (const cls of [
     ".cp-btn",
@@ -1658,9 +1664,56 @@ test("kit.css is strictly scoped to .interview-app, defines valid --cp-* tokens,
     ".cp-radar-svg",
     ".cp-ai-orb",
     ".cp-waveform",
+    ".cp-workspace-suspense",
     ".cp-dialog-panel",
     ".cp-error-boundary",
   ]) {
     assert.ok(css.includes(cls), `kit.css missing style rule for ${cls}`);
   }
+});
+
+test("InterviewWorkspace imports CSS in optical override order and wraps routes in ErrorBoundary with SkeletonCard fallback", async () => {
+  const source = await readFile(INTERVIEW_WORKSPACE_PATH, "utf8");
+
+  const interviewCssIdx = source.indexOf('import "./interview.css";');
+  const tokensCssIdx = source.indexOf('import "./styles/tokens-v4.css";');
+  const kitCssIdx = source.indexOf('import "./kit/kit.css";');
+
+  assert.notEqual(interviewCssIdx, -1, 'Expected import "./interview.css";');
+  assert.notEqual(tokensCssIdx, -1, 'Expected import "./styles/tokens-v4.css";');
+  assert.notEqual(kitCssIdx, -1, 'Expected import "./kit/kit.css";');
+  assert.ok(
+    interviewCssIdx < tokensCssIdx && tokensCssIdx < kitCssIdx,
+    "Expected CSS import order: ./interview.css -> ./styles/tokens-v4.css -> ./kit/kit.css",
+  );
+
+  assert.match(
+    source,
+    /import\s*\{\s*ErrorBoundary\s*,\s*SkeletonCard\s*\}\s*from\s*"\.\/kit";/,
+    "Expected ErrorBoundary and SkeletonCard imported from ./kit",
+  );
+
+  const ebOpenIdx = source.indexOf("<ErrorBoundary");
+  const suspenseOpenIdx = source.indexOf("<Suspense");
+  const routesOpenIdx = source.indexOf("<Routes>");
+  const routesCloseIdx = source.indexOf("</Routes>");
+  const suspenseCloseIdx = source.indexOf("</Suspense>");
+  const ebCloseIdx = source.indexOf("</ErrorBoundary>");
+
+  assert.ok(
+    ebOpenIdx !== -1 &&
+      ebOpenIdx < suspenseOpenIdx &&
+      suspenseOpenIdx < routesOpenIdx &&
+      routesOpenIdx < routesCloseIdx &&
+      routesCloseIdx < suspenseCloseIdx &&
+      suspenseCloseIdx < ebCloseIdx,
+    "Expected <ErrorBoundary> to wrap <Suspense> and <Routes>",
+  );
+
+  assert.match(
+    source,
+    /<div\s+className="cp-workspace-suspense"\s+role="status"\s+aria-label=\{english \? "Loading workspace…" : "正在打开工作区…"\}\s*>\s*<SkeletonCard\s+lines=\{3\}\s*\/>\s*<\/div>/,
+    "Expected SkeletonCard Suspense fallback inside .cp-workspace-suspense without inline styles",
+  );
+  assert.equal(/style=\{\{/.test(source), false, "InterviewWorkspace.tsx must not use inline style={{}}");
 });
