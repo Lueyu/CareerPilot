@@ -203,7 +203,8 @@ export function ExamConfiguration({
       if (prev[fmt] > 0) {
         return { ...prev, [fmt]: 0 };
       }
-      const remainingCap = Math.max(0, 20 - totalCount);
+      const prevTotal = Object.values(prev).reduce((sum, n) => sum + n, 0);
+      const remainingCap = Math.max(0, 20 - prevTotal);
       if (remainingCap <= 0) return prev;
       return { ...prev, [fmt]: Math.min(remainingCap, 1) };
     });
@@ -211,7 +212,8 @@ export function ExamConfiguration({
 
   const updateFormatCount = (fmt: CanonicalQuestionFormat, nextValue: number) => {
     setMix((prev) => {
-      const others = totalCount - prev[fmt];
+      const prevTotal = Object.values(prev).reduce((sum, n) => sum + n, 0);
+      const others = prevTotal - prev[fmt];
       const clamped = Math.max(0, Math.min(10, Math.min(20 - others, nextValue)));
       return { ...prev, [fmt]: clamped };
     });
@@ -296,7 +298,7 @@ export function ExamConfiguration({
       const msg = errorMessage(failure);
       setError(msg);
       if (failure instanceof ApiError) {
-        if (failure.status === 503 || failure.status === 502 || source === "ai_live") {
+        if (source === "ai_live") {
           setLlmErrorCode(failure.status === 503 ? "AI_LIVE_LLM_UNCONFIGURED" : "AI_LIVE_FAILED");
         }
         if (failure.status >= 400 && failure.status < 500) {
@@ -372,14 +374,18 @@ export function ExamConfiguration({
       </header>
 
       <div className="cp-exam-pod-body">
-        <fieldset className="cp-exam-mix-col" disabled={starting}>
+        <fieldset
+          className="cp-exam-mix-col"
+          disabled={starting}
+          aria-labelledby="cp-exam-mix-heading"
+        >
           <div className="cp-exam-section-bar">
-            <legend>
+            <h3 id="cp-exam-mix-heading" className="cp-exam-mix-heading">
               {copy(
                 "选择出题形式与题量（6 大题型自由组合）",
                 "Question formats & counts (6-format mix)",
               )}
-            </legend>
+            </h3>
             <span className="cp-exam-mix-pill cp-tabular">
               {copy(
                 `已选 ${selectedFormats.length} 种题型 · 共 ${totalCount} 题`,
@@ -496,7 +502,11 @@ export function ExamConfiguration({
                 )}
                 {sets.kind === "ready" &&
                   (sets.items.length ? (
-                    <select value={setId} onChange={(event) => setSetId(event.target.value)}>
+                    <select
+                      aria-label={copy("面经套题", "Interview question set")}
+                      value={setId}
+                      onChange={(event) => setSetId(event.target.value)}
+                    >
                       <option value="">{copy("请选择面经套题", "Select an interview set")}</option>
                       {sets.items.map((item) => (
                         <option key={item.id} value={item.id}>

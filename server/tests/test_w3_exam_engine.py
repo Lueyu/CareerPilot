@@ -309,4 +309,129 @@ async def test_ai_live_formal_exam_full_lifecycle_scores_and_updates_competency(
         assert st is not None
 
 
+@pytest.mark.asyncio
+async def test_w3_security_and_scoring_review_regressions(db_session, test_workspace, factory, monkeypatch, tmp_path):
+    import json
+    from app.services.assessment_rubric import AssessmentJudgeError
+    from app.services.assessment_versions import fill_blank_rubric, spot_bug_rubric
+
+    # 1. Non-contiguous blank placeholder indices rejected
+    with pytest.raises(AssessmentJudgeError):
+        fill_blank_rubric(
+            {"blanks": [{"index": 0, "accepted_keywords": ["CAS"]}]},
+            "Only {{blank_1}} appears",
+        )
+
+    # 2. spot_bug rejects bool answer_index and never awards full credit for blank reason
+    with pytest.raises(AssessmentJudgeError):
+        spot_bug_rubric({"answer_index": True, "keywords": ["cas"]}, ["A", "B"])
+    sb_no_kw = SimpleNamespace(
+        qtype="spot_bug",
+        options=["A", "B"],
+        rubric={"answer_index": 1, "max_points": 5.0, "keywords": ["cas"]},
+    )
+    blank_reason = score_spot_bug(sb_no_kw, choice_index=1, text="   ")
+    assert blank_reason["verdict"] == "PARTIAL"
+    assert blank_reason["points"] == 3.0
+    matched_reason = score_spot_bug(sb_no_kw, choice_index=1, text="use cas guard")
+    assert matched_reason["verdict"] == "CORRECT"
+
+    # 3. AI live HTML-escapes reference_answer and degraded report redacts reference/rubric
+    async def fake_effective():
+        return {"provider": "openai", "base_url": "https://api.example.com/v1", "model": "gpt-4o", "api_key": "sk-test", "source": "db"}
+
+    xss_paper = interview_exam.LiveExamPaperSchema(
+        questions=[
+            interview_exam.LiveExamQuestionSchema(
+                format="fill_blank",
+                title="Status is {{blank_0}}.",
+                difficulty=3,
+                blanks=[interview_exam.LiveBlankSpec(label="status", accepted_keywords=["UNCERTAIN"])],
+                rubric_points=[interview_exam.LiveRubricPoint(title="Status", keywords=["UNCERTAIN"])],
+                reference_answer="<script>alert(1)</script>\nSafe line",
+            ),
+        ]
+    )
+
+    async def fake_call_structured(*args, **kwargs):
+        return StructuredCallResult(ok=True, parsed=xss_paper, calls=1)
+
+    monkeypatch.setattr(interview_exam.llm_adapter, "_effective", fake_effective)
+    monkeypatch.setattr(interview_exam.llm_adapter, "complete_structured", fake_call_structured)
+
+    async with client(test_workspace) as http:
+        created = (
+            await http.post(
+                "exams",
+                json={
+                    "kind": "bank_exam",
+                    "idempotency_key": uuid4().hex,
+                    "question_count": 1,
+                    "duration_minutes": 10,
+                    "interview_agent": {
+                        "mode": "practice",
+                        "source": "ai_live",
+                        "topic": "XSS & Redaction",
+                        "question_mix": {"fill_blank": 1},
+                    },
+                },
+            )
+        ).raise_for_status().json()
+        exam_id = created["id"]
+
+        # Verify persisted Question.answer_html is HTML-escaped
+        q_row = await db_session.scalar(
+            select(Question).where(Question.short_code == created["questions"][0]["short_code"])
+        )
+        assert q_row is not None
+        assert "<script>" not in (q_row.answer_html or "")
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in (q_row.answer_html or "")
+
+        # Verify fill_blank semantic match replay via cached_result preserves semantic credit
+        (await http.post(
+            f"exams/{exam_id}/answers",
+            json={"order_no": 1, "structured_answer": {"blanks": ["indeterminate state"]}, "expected_revision": 0},
+        )).raise_for_status()
+        queued = (await http.post(f"exams/{exam_id}/submit", json={"answers": []})).raise_for_status().json()
+
+        async def fake_semantic(_claim, _cfg, _payload, _blanks, unmatched):
+            return set(unmatched), {"total_tokens": 25}
+
+        monkeypatch.setattr(worker, "_semantic_fill_blank_matches", fake_semantic)
+        claim = await jobs.claim_step(db_session, "w3-worker-sem")
+        assert claim is not None and claim.run_id == queued["task_id"]
+        result = await worker.evaluate(claim, {})
+        assert result["verdict"] == "CORRECT"
+        assert result["judge_version"] == "rule-semantic-v2"
+        assert result["semantic_matches"] == [0]
+        # Replay cached_result via local outbox file without re-running semantic judge
+        outbox_file = tmp_path / "sem_outbox.json"
+        outbox_file.write_text(
+            json.dumps(
+                {
+                    "run_id": claim.run_id,
+                    "step_id": claim.step_id,
+                    "input_hash": claim.input_hash,
+                    "generation": claim.generation,
+                    "result": result,
+                }
+            ),
+            encoding="utf-8",
+        )
+        replayed = worker.cached_result(outbox_file, claim)
+        assert replayed is not None
+        assert replayed["verdict"] == "CORRECT"
+        assert replayed["points"] == 5.0
+        assert replayed["judge_version"] == "rule-semantic-v2"
+
+        # Simulate terminal failure (degraded exam) and verify _exam_report redacts reference_answer and frozen.rubric/answer_html
+        await jobs.fail_step(db_session, claim, AssessmentJudgeError("NOT_CONFIGURED", "degraded"))
+        await worker.reconcile(factory)
+        degraded_report = (await http.get(f"exams/{exam_id}/report")).raise_for_status().json()
+        q0 = degraded_report["questions"][0]
+        assert q0["reference_answer"] is None
+        assert "rubric" not in (q0.get("frozen") or {})
+        assert "answer_html" not in (q0.get("frozen") or {})
+
+
 pytestmark = pytest.mark.usefixtures("enrolled_default_owner")

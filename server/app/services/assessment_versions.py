@@ -93,8 +93,8 @@ def fill_blank_rubric(raw, title):
         or not 0 < maximum <= 1000
     ):
         raise AssessmentJudgeError("INVALID_RUBRIC", "填空题的槽位或满分不合法，需要复核评分标准")
-    if placeholders and len(set(placeholders)) != len(blanks):
-        raise AssessmentJudgeError("INVALID_RUBRIC", "填空题题干占位符数量与标准答案槽位不一致")
+    if placeholders and sorted(set(placeholders)) != list(range(len(blanks))):
+        raise AssessmentJudgeError("INVALID_RUBRIC", "填空题题干占位符必须从 blank_0 连续递增并与标准答案槽位一致")
     normalized_blanks = []
     for idx, item in enumerate(blanks):
         if not isinstance(item, dict):
@@ -133,16 +133,26 @@ def spot_bug_rubric(raw, options):
     if type(maximum) not in (int, float) or not math.isfinite(maximum) or not 0 < maximum <= 1000:
         raise AssessmentJudgeError("INVALID_RUBRIC", "排错题满分不合法")
     answer_index = raw.get("answer_index")
-    has_options = isinstance(options, list) and len(options) >= 2
-    if has_options:
+    if options is not None:
+        if (
+            not isinstance(options, list)
+            or len(options) < 2
+            or len(options) > 50
+            or any(not isinstance(o, str) or not o.strip() for o in options)
+        ):
+            raise AssessmentJudgeError("INVALID_RUBRIC", "排错题选项格式不合法，至少需要 2 个非空选项")
         if type(answer_index) is not int or not 0 <= answer_index < len(options):
             raise AssessmentJudgeError("INVALID_RUBRIC", "排错题的正确选项索引不合法")
     else:
         answer_index = None
         points = raw.get("points") or []
-        keywords = raw.get("keywords") or []
-        if not points and not keywords:
-            raise AssessmentJudgeError("INVALID_RUBRIC", "排错题缺少判分要点或关键词")
+        keywords = [k for k in (raw.get("keywords") or []) if isinstance(k, str) and k.strip()]
+        has_point_kws = any(
+            isinstance(p, dict) and any(isinstance(k, str) and k.strip() for k in (p.get("keywords") or []))
+            for p in points
+        )
+        if not has_point_kws and not keywords:
+            raise AssessmentJudgeError("INVALID_RUBRIC", "无选项排错题必须包含非空判分关键词")
     value = {
         **raw,
         "answer_index": answer_index,

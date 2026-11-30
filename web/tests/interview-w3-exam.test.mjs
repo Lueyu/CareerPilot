@@ -6,6 +6,7 @@ import { act, create } from "react-test-renderer";
 import { answerPayload } from "../src/lib/coreLoop.ts";
 import { answered, canonicalFormat, parseBlankSegments } from "../src/interview/exam/examState.ts";
 import { ExamConfiguration } from "../src/interview/exam/ExamConfiguration.tsx";
+import { TimedExam } from "../src/interview/exam/TimedExam.tsx";
 
 function renderElement(el) {
   let view;
@@ -103,6 +104,74 @@ test("ExamConfiguration renders all 6 format cards with PrecisionSteppers, AI Li
     assert.equal(steppers.length, 6);
     const knob = view.root.findByProps({ role: "slider" });
     assert.equal(knob.props["aria-valuetext"], "30 min");
+    const mixFieldset = view.root.findByProps({ "aria-labelledby": "cp-exam-mix-heading" });
+    assert.equal(mixFieldset.type, "fieldset");
+    assert.equal(view.root.findAllByType("legend").length, 0);
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+test("TimedExam renders Smoked Obsidian cockpit with inline fill_blank slots and multi_choice checkboxes", () => {
+  const attempt = {
+    id: 42,
+    kind: "bank_exam",
+    status: "ACTIVE",
+    source: "ai_live",
+    mode: "test",
+    duration_minutes: 30,
+    started_at: new Date().toISOString(),
+    deadline_at: new Date(Date.now() + 25 * 60_000).toISOString(),
+    server_now: new Date().toISOString(),
+    questions: [
+      {
+        order_no: 1,
+        short_code: "LIVE-1",
+        title: "Mark as {{blank_0}} and verify with {{blank_1}}.",
+        qtype: "fill_blank",
+        answer_format: "fill_blank",
+        blanks_count: 2,
+        ai_live: true,
+        options: null,
+        skill: "Agent 状态机",
+        difficulty: 3,
+      },
+      {
+        order_no: 2,
+        short_code: "LIVE-2",
+        title: "Select cache-safe practices",
+        qtype: "multi_choice",
+        answer_format: "multi_choice",
+        ai_live: true,
+        options: ["Pin prefix", "Add timestamp", "Mask old tool output"],
+        skill: "KV Cache",
+        difficulty: 3,
+      },
+    ],
+  };
+  const view = renderElement(
+    h(
+      MemoryRouter,
+      null,
+      h(TimedExam, {
+        attempt,
+        receivedAt: performance.now(),
+        refresh: async () => attempt,
+      }),
+    ),
+  );
+  try {
+    const blanks = view.root.findAllByProps({ type: "text" });
+    assert.equal(blanks.length, 2);
+    const navButtons = view.root.findAll(
+      (n) => n.type === "button" && n.props?.className?.includes("cp-matrix-key"),
+    );
+    assert.equal(navButtons.length, 2);
+    act(() => {
+      navButtons[1].props.onClick();
+    });
+    const checkboxes = view.root.findAllByProps({ type: "checkbox" });
+    assert.equal(checkboxes.length, 3);
   } finally {
     act(() => view.unmount());
   }

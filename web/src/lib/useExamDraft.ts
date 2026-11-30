@@ -21,8 +21,8 @@ function defaultStructured(q: ExamQuestionView): ExamDraftValue {
     return { choice_indices: Array.isArray(picks) ? [...picks] : [] };
   }
   if (q.qtype === "fill_blank") {
-    const count = Math.max(1, q.blanks_count ?? 1);
     const saved = q.answer?.structured_answer?.blanks;
+    const count = Math.max(1, q.blanks_count ?? 0, Array.isArray(saved) ? saved.length : 0);
     return {
       blanks: Array.from({ length: count }, (_, idx) =>
         Array.isArray(saved) ? String(saved[idx] ?? "") : "",
@@ -39,20 +39,43 @@ function defaultStructured(q: ExamQuestionView): ExamDraftValue {
   return q.answer?.text_answer ?? "";
 }
 
-function sameDraftValue(a: ExamDraftValue | undefined, b: ExamDraftValue | undefined): boolean {
+function sameDraftValue(
+  q: ExamQuestionView,
+  a: ExamDraftValue | undefined,
+  b: ExamDraftValue | undefined,
+): boolean {
   if (a === b) return true;
-  if (typeof a === "object" && typeof b === "object" && a !== null && b !== null) {
-    return JSON.stringify(a) === JSON.stringify(b);
-  }
-  return false;
+  if (a === undefined || b === undefined) return false;
+  return JSON.stringify(answerPayload(q, a)) === JSON.stringify(answerPayload(q, b));
 }
 
-function isValidDraftValue(value: unknown): value is ExamDraftValue {
-  return (
-    typeof value === "string" ||
-    typeof value === "number" ||
-    (typeof value === "object" && value !== null && !Array.isArray(value))
-  );
+function isValidDraftValueForQuestion(
+  q: ExamQuestionView,
+  value: unknown,
+): value is ExamDraftValue {
+  if (q.qtype === "mcq" || q.qtype === "single_choice") {
+    return typeof value === "number" && Number.isInteger(value);
+  }
+  if (q.qtype === "multi_choice") {
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      Array.isArray((value as { choice_indices?: unknown }).choice_indices)
+    );
+  }
+  if (q.qtype === "fill_blank") {
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      Array.isArray((value as { blanks?: unknown }).blanks)
+    );
+  }
+  if (q.qtype === "spot_bug") {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  return typeof value === "string";
 }
 
 const draftStorage = () => globalThis.localStorage || globalThis.sessionStorage;
@@ -128,9 +151,9 @@ export function useExamDraft(exam: ExamDetail | null, enabled: boolean) {
             : null;
       if (
         !saved ||
-        !isValidDraftValue(saved.value) ||
+        !isValidDraftValueForQuestion(q, saved.value) ||
         (!saved.dirty && !saved.conflict) ||
-        sameDraftValue(saved.value, serverValue)
+        sameDraftValue(q, saved.value, serverValue)
       ) {
         return { value: serverValue, revision, dirty: false };
       }
@@ -170,11 +193,14 @@ export function useExamDraft(exam: ExamDetail | null, enabled: boolean) {
         if (!q) return entry;
         const serverValue = defaultStructured(q);
         const serverRevision = q.answer?.revision ?? 0;
-        if (sameDraftValue(entry.value, serverValue)) {
+        if (sameDraftValue(q, entry.value, serverValue)) {
           return { value: serverValue, revision: serverRevision, dirty: false };
         }
         if (!entry.dirty) {
           return { value: serverValue, revision: serverRevision, dirty: false };
+        }
+        if (serverRevision === entry.revision) {
+          return { ...entry, conflict: false, serverValue, serverRevision };
         }
         return { ...entry, conflict: true, serverValue, serverRevision };
       }),
@@ -209,7 +235,7 @@ export function useExamDraft(exam: ExamDetail | null, enabled: boolean) {
                 ? {
                     ...entry,
                     revision: result.revision,
-                    dirty: !sameDraftValue(entry.value, sent.value),
+                    dirty: !sameDraftValue(initial.exam.questions[index], entry.value, sent.value),
                     conflict: false,
                   }
                 : entry,
@@ -258,7 +284,9 @@ export function useExamDraft(exam: ExamDetail | null, enabled: boolean) {
       c.entries.map((entry, i) =>
         i === index
           ? {
-              value: keepLocal ? entry.value : (entry.serverValue ?? ""),
+              value: keepLocal
+                ? entry.value
+                : (entry.serverValue ?? defaultStructured(c.exam.questions[i])),
               revision: entry.serverRevision ?? entry.revision,
               dirty: keepLocal,
               conflict: false,

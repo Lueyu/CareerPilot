@@ -1057,7 +1057,7 @@ async def exam_report_deep(
         hits = "、".join((p.get("title", p) if isinstance(p, dict) else str(p)) for p in (fb.get("hit_points") or [])) or "无"
         misses = "、".join((p.get("title", p) if isinstance(p, dict) else str(p)) for p in (fb.get("missed_points") or [])) or "无"
         submitted = _submitted_answer(eq)
-        yours = submitted.get("text_answer") or (f"选择题，选了 {submitted['choice_index']}" if submitted.get("choice_index") is not None else "未作答")
+        yours = _answer_excerpt(submitted)
         block = "\n".join([
             f"【Q{eq.order_no}】（{q.skill.name if q.skill else '综合'} · {q.qtype} · {a.points if a else 0}/{(q.rubric or {}).get('max_points', 5)} 分 · {a.verdict if a else 'WRONG'}）",
             f"题目：{q.title}",
@@ -1198,7 +1198,7 @@ async def _exam_report(session: AsyncSession, ws: Workspace, exam_id: int) -> di
                 "ai_live": q.ai_live,
                 "skill": q.skill.name if q.skill else None,
                 "skill_key": q.skill.key if q.skill else None,
-                "reference_answer": q.answer_html,
+                "reference_answer": None if degraded else q.answer_html,
                 "answer_format": q.answer_format,
                 "correct_choice_index": q.rubric.get("answer_index") if q.qtype in ("mcq", "single_choice", "spot_bug") and not degraded else None,
                 "correct_choice_indices": q.rubric.get("answer_indices") if q.qtype == "multi_choice" and not degraded else None,
@@ -1214,7 +1214,15 @@ async def _exam_report(session: AsyncSession, ws: Workspace, exam_id: int) -> di
                     "rubric_version": q.rubric.get("rubric_version"),
                     "interview_reference": (eq.frozen_snapshot or {}).get("interview_reference"),
                 },
-                "frozen": eq.frozen_snapshot,
+                "frozen": (
+                    {
+                        k: v
+                        for k, v in (eq.frozen_snapshot or {}).items()
+                        if k not in ("rubric", "answer_html")
+                    }
+                    if degraded and isinstance(eq.frozen_snapshot, dict)
+                    else eq.frozen_snapshot
+                ),
                 "answer": (
                     {
                         "choice_index": _submitted_answer(eq).get("choice_index"),

@@ -57,11 +57,13 @@ function useRemaining(attempt: Attempt, receivedAt: number) {
   useEffect(() => {
     const tick = () => setNow({ monotonic: performance.now(), wall: Date.now() });
     tick();
-    const interval = window.setInterval(tick, 250);
-    document.addEventListener("visibilitychange", tick);
+    const interval = globalThis.setInterval(tick, 250);
+    const hasDoc =
+      typeof document !== "undefined" && typeof document.addEventListener === "function";
+    if (hasDoc) document.addEventListener("visibilitychange", tick);
     return () => {
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", tick);
+      globalThis.clearInterval(interval);
+      if (hasDoc) document.removeEventListener("visibilitychange", tick);
     };
   }, [receivedAt]);
   const effectiveNow = Number.isFinite(serverNow)
@@ -70,11 +72,25 @@ function useRemaining(attempt: Attempt, receivedAt: number) {
   return Number.isFinite(deadline) ? Math.max(0, (deadline - effectiveNow) / 1000) : undefined;
 }
 
-function isEditableElement(target: EventTarget | null): boolean {
+function isTextEditableElement(target: EventTarget | null): boolean {
   if (!target || typeof target !== "object") return false;
-  const tag = String((target as { tagName?: string }).tagName ?? "").toUpperCase();
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-  return Boolean((target as { isContentEditable?: boolean }).isContentEditable);
+  const el = target as { tagName?: string; type?: string; isContentEditable?: boolean };
+  const tag = String(el.tagName ?? "").toUpperCase();
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag === "INPUT") {
+    const inputType = String(el.type ?? "text").toLowerCase();
+    return !["radio", "checkbox", "button", "submit", "reset"].includes(inputType);
+  }
+  return Boolean(el.isContentEditable);
+}
+
+function isRadioInput(target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object") return false;
+  const el = target as { tagName?: string; type?: string };
+  return (
+    String(el.tagName ?? "").toUpperCase() === "INPUT" &&
+    String(el.type ?? "").toLowerCase() === "radio"
+  );
 }
 
 export function TimedExam({
@@ -162,46 +178,80 @@ export function TimedExam({
     draft.edit(index, { choice_indices: next });
   };
 
-  // Keyboard cockpit shortcuts: Left/Right switch question, F mark, 1-4 select option.
   useEffect(() => {
-    if (confirmation || outOfTime || working || checkSubmission) return;
+    blankInputRefs.current = [];
+  }, [order]);
+
+  const shortcutStateRef = useRef({
+    disabled: false,
+    index,
+    questions,
+    question,
+    fmt,
+    entry,
+    select,
+    toggleMark,
+    toggleMultiOption,
+    draftEdit: draft.edit,
+  });
+  shortcutStateRef.current = {
+    disabled: Boolean(confirmation || outOfTime || working || checkSubmission),
+    index,
+    questions,
+    question,
+    fmt,
+    entry,
+    select,
+    toggleMark,
+    toggleMultiOption,
+    draftEdit: draft.edit,
+  };
+
+  // Keyboard cockpit shortcuts: Left/Right switch question, F mark, 1-9 select option.
+  useEffect(() => {
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
     const onKeyDown = (event: KeyboardEvent) => {
+      const s = shortcutStateRef.current;
+      if (s.disabled) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isEditableElement(event.target)) return;
-      if (event.key === "ArrowLeft" && index > 0) {
+      if (isTextEditableElement(event.target)) return;
+      if (event.key === "ArrowLeft" && s.index > 0 && !isRadioInput(event.target)) {
         event.preventDefault();
-        select(questions[index - 1].order_no);
-      } else if (event.key === "ArrowRight" && index < questions.length - 1) {
+        s.select(s.questions[s.index - 1].order_no);
+      } else if (
+        event.key === "ArrowRight" &&
+        s.index < s.questions.length - 1 &&
+        !isRadioInput(event.target)
+      ) {
         event.preventDefault();
-        select(questions[index + 1].order_no);
-      } else if (event.key.toLowerCase() === "f") {
+        s.select(s.questions[s.index + 1].order_no);
+      } else if (event.key.toLowerCase() === "f" && !event.repeat) {
         event.preventDefault();
-        toggleMark();
-      } else if (/^[1-9]$/.test(event.key) && question?.options?.length) {
+        s.toggleMark();
+      } else if (/^[1-9]$/.test(event.key) && s.entry && s.question?.options?.length) {
         const optIdx = Number(event.key) - 1;
-        if (optIdx >= 0 && optIdx < question.options.length) {
-          if (fmt === "single_choice") {
+        if (optIdx >= 0 && optIdx < s.question.options.length) {
+          if (s.fmt === "single_choice") {
             event.preventDefault();
             triggerTactile("tick");
-            draft.edit(index, optIdx);
-          } else if (fmt === "multi_choice") {
+            s.draftEdit(s.index, optIdx);
+          } else if (s.fmt === "multi_choice") {
             event.preventDefault();
-            toggleMultiOption(optIdx);
-          } else if (fmt === "spot_bug") {
+            s.toggleMultiOption(optIdx);
+          } else if (s.fmt === "spot_bug") {
             event.preventDefault();
             triggerTactile("tick");
             const prev = (
-              entry?.value && typeof entry.value === "object" ? entry.value : {}
+              s.entry.value && typeof s.entry.value === "object" ? s.entry.value : {}
             ) as StructuredExamAnswer;
-            draft.edit(index, { choice_index: optIdx, reason: prev.reason ?? "" });
+            s.draftEdit(s.index, { choice_index: optIdx, reason: prev.reason ?? "" });
           }
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  });
+  }, []);
 
   const formatGroups = useMemo(() => {
     const groups: { format: CanonicalQuestionFormat; indices: number[] }[] = [];
@@ -500,45 +550,52 @@ export function TimedExam({
 
             {fmt === "fill_blank" ? (
               <div className="cp-blank-sentence" id="ia-exam-question-title">
-                {blankSegments.map((seg, sIdx) =>
-                  seg.kind === "text" ? (
-                    <span key={`t-${sIdx}`}>{seg.text}</span>
-                  ) : (
-                    <input
-                      key={`b-${seg.index}`}
-                      ref={(el) => {
-                        blankInputRefs.current[seg.index] = el;
-                      }}
-                      type="text"
-                      className={`cp-blank-slot${(blanksValues[seg.index] ?? "").trim() ? " is-filled" : ""}`}
-                      aria-label={copy(`第 ${seg.index + 1} 空`, `Blank ${seg.index + 1}`)}
-                      placeholder={copy(`第 ${seg.index + 1} 空…`, `Slot ${seg.index + 1}…`)}
-                      disabled={!entry || outOfTime || working || checkSubmission}
-                      value={blanksValues[seg.index] ?? ""}
-                      onChange={(event) => {
-                        const count = Math.max(
-                          question.blanks_count ?? 1,
-                          seg.index + 1,
-                          blanksValues.length,
-                        );
-                        const next = Array.from({ length: count }, (_, idx) =>
-                          idx === seg.index ? event.target.value : String(blanksValues[idx] ?? ""),
-                        );
-                        draft.edit(index, { blanks: next });
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Tab" && !event.shiftKey) {
-                          const nextInput = blankInputRefs.current[seg.index + 1];
-                          if (nextInput) {
-                            event.preventDefault();
-                            triggerTactile("tick");
-                            nextInput.focus();
+                {(() => {
+                  let renderedBlankOrdinal = 0;
+                  return blankSegments.map((seg, sIdx) => {
+                    if (seg.kind === "text") {
+                      return <span key={`${order}-t-${sIdx}`}>{seg.text}</span>;
+                    }
+                    const ordinal = renderedBlankOrdinal++;
+                    return (
+                      <input
+                        key={`${order}-b-${sIdx}-${seg.index}`}
+                        ref={(el) => {
+                          blankInputRefs.current[ordinal] = el;
+                        }}
+                        type="text"
+                        className={`cp-blank-slot${(blanksValues[seg.index] ?? "").trim() ? " is-filled" : ""}`}
+                        aria-label={copy(`第 ${seg.index + 1} 空`, `Blank ${seg.index + 1}`)}
+                        placeholder={copy(`第 ${seg.index + 1} 空…`, `Slot ${seg.index + 1}…`)}
+                        disabled={!entry || outOfTime || working || checkSubmission}
+                        value={blanksValues[seg.index] ?? ""}
+                        onChange={(event) => {
+                          const count = Math.max(
+                            question.blanks_count ?? 1,
+                            seg.index + 1,
+                            blanksValues.length,
+                          );
+                          const next = Array.from({ length: count }, (_, idx) =>
+                            idx === seg.index
+                              ? event.target.value
+                              : String(blanksValues[idx] ?? ""),
+                          );
+                          draft.edit(index, { blanks: next });
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Tab" && !event.shiftKey) {
+                            const nextInput = blankInputRefs.current[ordinal + 1];
+                            if (nextInput) {
+                              event.preventDefault();
+                              triggerTactile("tick");
+                              nextInput.focus();
+                            }
                           }
-                        }
-                      }}
-                    />
-                  ),
-                )}
+                        }}
+                      />
+                    );
+                  });
+                })()}
               </div>
             ) : (
               <h2 id="ia-exam-question-title" className="cp-exam-q-title">

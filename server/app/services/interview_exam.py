@@ -1,6 +1,7 @@
 """Build papers for the conversation-first 6-format exam workspace, including AI Live Exam generation."""
 from __future__ import annotations
 
+import html
 import json
 import re
 from typing import Literal
@@ -224,12 +225,16 @@ def _build_question_from_live_item(
         ]
         options = None
     elif fmt == "spot_bug":
-        if options and len(options) >= 2:
-            if item.answer_index is None or not (0 <= item.answer_index < len(options)):
+        if options is not None:
+            cleaned_opts = [str(o).strip() for o in options if isinstance(o, str) and str(o).strip()]
+            if len(cleaned_opts) != len(options) or len(cleaned_opts) < 2:
+                raise ValueError("spot_bug options must contain >=2 non-empty strings")
+            if item.answer_index is None or not (0 <= item.answer_index < len(cleaned_opts)):
                 raise ValueError("spot_bug with options requires a valid answer_index")
+            options = cleaned_opts
             rubric["answer_index"] = item.answer_index
-        else:
-            options = None
+        elif not any(p.get("keywords") for p in pts):
+            raise ValueError("text-only spot_bug requires non-empty rubric keywords")
     elif fmt == "code":
         qtype = "code"
         tags.append("code")
@@ -249,6 +254,7 @@ def _build_question_from_live_item(
     if item.code_snippet and item.code_snippet.strip():
         gen_meta["code_snippet"] = item.code_snippet.strip()
 
+    escaped_ref = html.escape(item.reference_answer.strip()).replace("\n", "<br>")
     q = Question(
         short_code=f"AI-{uuid4().hex[:10].upper()}",
         workspace_id=workspace_id,
@@ -258,7 +264,7 @@ def _build_question_from_live_item(
         skill_id=skill.id if skill else None,
         difficulty=config.difficulty or item.difficulty,
         options=options,
-        answer_html=f"<p>{item.reference_answer.strip()}</p>",
+        answer_html=f"<p>{escaped_ref}</p>",
         rubric=rubric,
         source_type=SOURCE_GENERATED,
         tags=tags,

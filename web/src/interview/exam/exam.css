@@ -42,6 +42,53 @@
   gap: 10px;
 }
 
+.interview-app .ia-exam :where(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--cp-accent-solid);
+  outline-offset: 2px;
+}
+
+.interview-app .ia-exam-actions {
+  border-top: 1px solid var(--cp-border-subtle);
+  padding-top: 14px;
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.interview-app .ia-exam-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  color: var(--cp-text-primary);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.interview-app .ia-exam-button:hover:not(:disabled) {
+  background: var(--cp-bg-hover);
+  border-color: var(--cp-border-strong);
+}
+
+.interview-app .ia-exam-primary {
+  background: var(--cp-accent-gradient);
+  border-color: var(--cp-accent-solid);
+  color: var(--cp-text-on-accent);
+}
+
+.interview-app .ia-exam-primary:hover:not(:disabled) {
+  background: var(--cp-accent-gradient);
+  filter: brightness(1.05);
+}
+
 .interview-app .ia-exam-text-button {
   padding: 2px;
   border: 0;
@@ -156,7 +203,7 @@
   margin-bottom: 12px;
 }
 
-.interview-app .cp-exam-section-bar legend {
+.interview-app .cp-exam-section-bar .cp-exam-mix-heading {
   font-size: 13px;
   font-weight: 600;
   color: var(--cp-text-secondary);
@@ -398,6 +445,24 @@
 
 .interview-app .cp-exam-cockpit {
   min-height: 100dvh;
+  color-scheme: dark;
+  --cp-text-primary: #f4f4f6;
+  --cp-text-secondary: #a1a1aa;
+  --cp-text-muted: #71717a;
+  --cp-bg-elevated: #1c1c28;
+  --cp-bg-surface: #151520;
+  --cp-bg-hover: rgba(255, 255, 255, 0.06);
+  --cp-bg-well: #0d0d13;
+  --cp-border-hairline: rgba(255, 255, 255, 0.08);
+  --cp-border-default: rgba(255, 255, 255, 0.14);
+  --cp-border-strong: rgba(255, 255, 255, 0.24);
+  --cp-accent-primary: #818cf8;
+  --cp-accent-soft: rgba(129, 140, 248, 0.16);
+  --cp-status-gap: #fb7185;
+  --cp-status-gap-bg: rgba(251, 113, 133, 0.14);
+  --cp-status-partial: #fbbf24;
+  --cp-status-partial-bg: rgba(251, 191, 36, 0.14);
+  --cp-shadow-keycap: 0 2px 0 rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.1);
   background:
     radial-gradient(64% 48% at 18% 0%, rgba(92, 86, 220, 0.16), transparent 60%),
     radial-gradient(48% 36% at 88% 4%, rgba(20, 184, 166, 0.08), transparent 55%), #101016;
@@ -760,6 +825,11 @@
   background: rgba(88, 82, 214, 0.22);
   border-color: #8b87f5;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.interview-app .cp-exam-option:has(:focus-visible) {
+  outline: 2px solid #9e9af9;
+  outline-offset: 2px;
 }
 
 .interview-app .cp-exam-option input {
@@ -1152,9 +1222,11 @@
   position: fixed;
   inset: 0 0 0 auto;
   margin: 0;
+  box-sizing: border-box;
   width: min(100%, 565px);
   height: 100%;
   max-height: none;
+  overflow-y: auto;
   padding: 20px;
   background: var(--cp-bg-elevated);
   border: 1px solid var(--cp-border-default);

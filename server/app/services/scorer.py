@@ -29,10 +29,10 @@ def score_mcq(question: Question, choice_index: int | None) -> dict:
 
 def score_multi_choice(question: Question, choice_indices: list[int] | None) -> dict:
     rubric = question.rubric or {}
-    expected = set(rubric.get("answer_indices") or [])
+    expected = {i for i in (rubric.get("answer_indices") or []) if type(i) is int}
     max_points = float(rubric.get("max_points", 5.0))
     options = question.options or []
-    chosen = {i for i in (choice_indices or []) if isinstance(i, int) and 0 <= i < len(options)}
+    chosen = {i for i in (choice_indices or []) if type(i) is int and 0 <= i < len(options)}
 
     def _opt_point(idx: int) -> dict:
         label = chr(65 + idx) if idx < 26 else str(idx + 1)
@@ -146,44 +146,63 @@ def score_spot_bug(question: Question, *, choice_index: int | None, text: str | 
     options = question.options or []
     expected_idx = rubric.get("answer_index")
     points_spec: list[dict] = rubric.get("points") or []
+    top_keywords: list[str] = [str(k).strip() for k in (rubric.get("keywords") or []) if isinstance(k, str) and str(k).strip()]
     reason = (text or "").strip()
 
-    if options and isinstance(expected_idx, int):
-        if choice_index is None:
+    if options and type(expected_idx) is int and 0 <= expected_idx < len(options):
+        if type(choice_index) is not int or not 0 <= choice_index < len(options):
             return {
                 "verdict": "WRONG",
                 "points": 0.0,
                 "hits": [],
                 "misses": points_spec or [{"title": f"正确缺陷定位: {options[expected_idx]}", "keywords": []}],
             }
-        choice_ok = choice_index == expected_idx
-        if not choice_ok:
+        if choice_index != expected_idx:
             return {
                 "verdict": "WRONG",
                 "points": 0.0,
                 "hits": [],
                 "misses": points_spec or [{"title": f"正确缺陷定位: {options[expected_idx]}", "keywords": []}],
             }
-        # Choice is right: check reason coverage if rubric defines reason keywords/points.
+        # Choice is right: evaluate reason against rubric points with non-empty keywords.
+        keyword_points = [
+            p for p in points_spec
+            if isinstance(p, dict) and any(isinstance(k, str) and k.strip() for k in (p.get("keywords") or []))
+        ]
+        if not keyword_points and top_keywords:
+            keyword_points = [{"title": "根因与修复要点", "keywords": top_keywords}]
+        if not keyword_points:
+            # No keyword criteria defined: award full credit if user gave a non-empty explanation, else 60% PARTIAL if points_spec exists.
+            if not points_spec or reason:
+                return {
+                    "verdict": "CORRECT",
+                    "points": max_points,
+                    "hits": [{"title": f"准确识别缺陷: {options[expected_idx]}", "keywords": []}],
+                    "misses": [],
+                }
+            return {
+                "verdict": "PARTIAL",
+                "points": round(max_points * 0.6, 1),
+                "hits": [{"title": f"准确识别缺陷: {options[expected_idx]}", "keywords": []}],
+                "misses": points_spec,
+            }
         reason_hits: list[dict] = []
         reason_misses: list[dict] = []
         tokens = _tokenize(reason)
-        if points_spec:
-            for p in points_spec:
-                kws = p.get("keywords") or []
-                if not kws or (reason and any(k.lower() in reason.lower() or k.lower() in tokens for k in kws)):
-                    reason_hits.append(p)
-                else:
-                    reason_misses.append(p)
-        if not points_spec or not reason_misses:
+        for p in keyword_points:
+            kws = [k.strip() for k in (p.get("keywords") or []) if isinstance(k, str) and k.strip()]
+            if reason and any(k.lower() in reason.lower() or k.lower() in tokens for k in kws):
+                reason_hits.append(p)
+            else:
+                reason_misses.append(p)
+        if not reason_misses:
             return {
                 "verdict": "CORRECT",
                 "points": max_points,
-                "hits": reason_hits or [{"title": f"准确识别缺陷: {options[expected_idx]}", "keywords": []}],
+                "hits": [{"title": f"准确识别缺陷: {options[expected_idx]}", "keywords": []}, *reason_hits],
                 "misses": [],
             }
-        reason_ratio = len(reason_hits) / max(1, len(points_spec))
-        # Option accuracy carries 60% weight, explanation carries 40%.
+        reason_ratio = len(reason_hits) / max(1, len(keyword_points))
         total_ratio = 0.6 + 0.4 * reason_ratio
         return {
             "verdict": "CORRECT" if total_ratio >= 0.95 else "PARTIAL",
@@ -192,8 +211,24 @@ def score_spot_bug(question: Question, *, choice_index: int | None, text: str | 
             "misses": reason_misses,
         }
 
-    # Text-only spot_bug falls back to keyword rubric evaluation.
-    return score_open(question, reason)
+    # Text-only spot_bug: honor point keywords or top-level keywords without auto-crediting keyword-less entries.
+    effective_points = [
+        p for p in points_spec
+        if isinstance(p, dict) and any(isinstance(k, str) and k.strip() for k in (p.get("keywords") or []))
+    ]
+    if not effective_points and top_keywords:
+        effective_points = [{"title": kw, "keywords": [kw]} for kw in top_keywords]
+    if not reason or not effective_points:
+        return {"verdict": "WRONG", "points": 0.0, "hits": [], "misses": effective_points or points_spec}
+    tokens = _tokenize(reason)
+    hits = [
+        p for p in effective_points
+        if any(k.lower() in reason.lower() or k.lower() in tokens for k in (p.get("keywords") or []) if isinstance(k, str) and k.strip())
+    ]
+    misses = [p for p in effective_points if p not in hits]
+    ratio = len(hits) / len(effective_points)
+    verdict = "CORRECT" if ratio >= 0.999 else ("PARTIAL" if ratio >= 0.4 else "WRONG")
+    return {"verdict": verdict, "points": round(max_points * ratio, 1), "hits": hits, "misses": misses}
 
 
 def score_open(question: Question, text: str | None) -> dict:
