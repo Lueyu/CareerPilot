@@ -814,6 +814,10 @@
   filter: brightness(0) invert(1);
 }
 
+.interview-app[data-interview-theme="dark"] .ial-page .ial-button.ial-primary .ial-icon {
+  filter: brightness(0) invert(0.12);
+}
+
 .interview-app .cp-lib-grid-6 .ial-destination {
   grid-column: span 2;
 }

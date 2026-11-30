@@ -794,6 +794,10 @@ test("Library avoids 0 集 flash while loading podcasts and every --cp-* var in 
   assert.match(libraryCss, /\.cp-lib-grid-6\s+\.ial-destination/);
   assert.match(libraryCss, /\.cp-split-source[\s\S]*overflow-wrap:\s*anywhere/);
   assert.match(libraryCss, /\.ial-button\.ial-primary\s+\.ial-icon[\s\S]*invert\(1\)/);
+  assert.match(
+    libraryCss,
+    /\[data-interview-theme="dark"\]\s+\.ial-page\s+\.ial-button\.ial-primary\s+\.ial-icon[\s\S]*invert\(0\.12\)/,
+  );
   assert.match(libraryCss, /\.ial-head\s*>\s*\.ial-button[\s\S]*white-space:\s*nowrap/);
 
   const notesSrc = readFileSync(path.resolve("src/interview/library/InterviewNotes.tsx"), "utf8");
