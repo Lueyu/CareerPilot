@@ -890,10 +890,10 @@ test("CommandPalette and mobile drawer trap Tab/Shift+Tab focus, guard Cmd+K/Esc
   try {
     const view = await env.mount();
 
-    // Accessible name on .ia-memory-indicator includes count (even when text label hides on mobile)
+    // Accessible name on .ia-memory-indicator includes exact visible label + count (WCAG 2.5.3 Label in Name)
     const memBtnZh = view.root.findByProps({ className: "ia-memory-indicator" });
-    assert.equal(memBtnZh.props["aria-label"], "记忆（3）");
-    assert.equal(memBtnZh.props.title, "记忆（3）");
+    assert.equal(memBtnZh.props["aria-label"], "会话记忆（3）");
+    assert.equal(memBtnZh.props.title, "会话记忆（3）");
 
     // Mobile bottom nav chat link aria-label matches visible label ("对话")
     const mobileNavLinks = view.root.findByProps({ className: "ia-mobile-nav" }).findAllByType("a");
@@ -1016,6 +1016,32 @@ test("CommandPalette and mobile drawer trap Tab/Shift+Tab focus, guard Cmd+K/Esc
       globalThis.document.activeElement,
       env.mobileMenuBtn,
       "Drawer close must fall back to mobile menu button when previous focus is detached",
+    );
+
+    // Regression: pressing Ctrl+K while mobile drawer is open must close drawer AND keep focus on CommandPalette input
+    env.setDesktopViewport(false);
+    globalThis.document.activeElement = env.trigger;
+    await act(async () => {
+      view.root.findByProps({ className: "ia-mobile-menu-btn" }).props.onClick();
+    });
+    assert.equal(view.root.findAllByProps({ className: "ia-drawer" }).length, 1);
+    assert.equal(globalThis.document.activeElement, env.drawerCloseBtn);
+
+    const ctrlKFromDrawer = Object.assign(new Event("keydown", { cancelable: true }), {
+      key: "k",
+      ctrlKey: true,
+    });
+    await act(async () => {
+      env.viewport.dispatchEvent(ctrlKFromDrawer);
+      await Promise.resolve();
+    });
+    assert.equal(ctrlKFromDrawer.defaultPrevented, true);
+    assert.equal(view.root.findAllByProps({ className: "ia-drawer" }).length, 0);
+    assert.equal(view.root.findAllByProps({ className: "cp-cmdk-dialog" }).length, 1);
+    assert.equal(
+      globalThis.document.activeElement,
+      env.input,
+      "Drawer close layout effect must not steal focus away from CommandPalette input",
     );
   } finally {
     await env.cleanup();

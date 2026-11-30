@@ -69,6 +69,11 @@ export default function InterviewShell() {
   const drawerPrevFocusRef = useRef<Focusable | null>(null);
   const drawerWasOpenRef = useRef(false);
   const drawerBackdropDownRef = useRef(false);
+  const drawerSkipFocusRestoreRef = useRef(false);
+  const cmdOpenRef = useRef(cmdOpen);
+  cmdOpenRef.current = cmdOpen;
+  const wsOpenRef = useRef(wsOpen);
+  wsOpenRef.current = wsOpen;
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -85,7 +90,7 @@ export default function InterviewShell() {
   const memoryCount = overview?.counts?.memory ?? 0;
   const memoryAriaLabel =
     memoryCount > 0
-      ? label(`记忆（${memoryCount}）`, `Memory (${memoryCount})`)
+      ? label(`会话记忆（${memoryCount}）`, `Memories (${memoryCount})`)
       : label("记忆", "Memory");
 
   useEffect(() => {
@@ -121,6 +126,7 @@ export default function InterviewShell() {
   useLayoutEffect(() => {
     if (mobileDrawerOpen) {
       drawerWasOpenRef.current = true;
+      drawerSkipFocusRestoreRef.current = false;
       const focused = typeof document !== "undefined" ? document.activeElement : null;
       drawerPrevFocusRef.current = isFocusable(focused) ? focused : null;
       if (drawerCloseBtnRef.current?.focus) {
@@ -139,10 +145,15 @@ export default function InterviewShell() {
       drawerBackdropDownRef.current = false;
       const previous = drawerPrevFocusRef.current;
       drawerPrevFocusRef.current = null;
-      if (previous && previous.isConnected !== false) {
-        previous.focus();
-      } else {
-        mobileMenuBtnRef.current?.focus?.();
+      const skipRestore =
+        drawerSkipFocusRestoreRef.current || cmdOpenRef.current || wsOpenRef.current;
+      drawerSkipFocusRestoreRef.current = false;
+      if (!skipRestore) {
+        if (previous && previous.isConnected !== false) {
+          previous.focus();
+        } else {
+          mobileMenuBtnRef.current?.focus?.();
+        }
       }
     }
   }, [mobileDrawerOpen]);
@@ -199,6 +210,7 @@ export default function InterviewShell() {
         if (wsOpen || hasOpenNativeDialog) return;
         event.preventDefault();
         if (!event.repeat) {
+          if (mobileDrawerOpen) drawerSkipFocusRestoreRef.current = true;
           setMobileDrawerOpen(false);
           setCmdOpen((open) => !open);
         }
@@ -416,6 +428,7 @@ export default function InterviewShell() {
               type="button"
               className="ia-cmdk-trigger"
               onClick={() => {
+                if (mobileDrawerOpen) drawerSkipFocusRestoreRef.current = true;
                 setMobileDrawerOpen(false);
                 setCmdOpen(true);
               }}
@@ -577,6 +590,7 @@ export default function InterviewShell() {
                 type="button"
                 className="ia-account-switch"
                 onClick={() => {
+                  drawerSkipFocusRestoreRef.current = true;
                   setMobileDrawerOpen(false);
                   setWsOpen(true);
                 }}
