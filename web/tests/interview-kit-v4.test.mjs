@@ -13,9 +13,29 @@ import {
   LiquidSegmented,
   TactileButton,
 } from "../src/interview/kit/TactileControls.tsx";
+import {
+  AIThinkingOrb,
+  ConfirmDialog,
+  ErrorBoundary,
+  EvidenceGauge,
+  HonestRadar,
+  LiveWaveform,
+  SkeletonCard,
+  BrandEmblem as BarrelBrandEmblem,
+  ExamChronometer as BarrelExamChronometer,
+  HardwareToggle as BarrelHardwareToggle,
+  Icon as BarrelIcon,
+  Keycap as BarrelKeycap,
+  LiquidSegmented as BarrelLiquidSegmented,
+  RotaryKnob as BarrelRotaryKnob,
+  TactileButton as BarrelTactileButton,
+  detentAngleForIndex as barrelDetentAngleForIndex,
+  formatChronometerTime as barrelFormatChronometerTime,
+} from "../src/interview/kit/index.ts";
 import { InterviewIcon } from "../src/interview/InterviewIcon.tsx";
 
 const TOKENS_CSS_PATH = new URL("../src/interview/styles/tokens-v4.css", import.meta.url);
+const KIT_CSS_PATH = new URL("../src/interview/kit/kit.css", import.meta.url);
 
 function renderElement(element, options) {
   let view;
@@ -979,5 +999,414 @@ test("ExamChronometer formats time, renders exact 60 ticks, warning boundary, cl
     assert.equal(new Set(gradIds).size, gradIds.length);
   } finally {
     act(() => view.unmount());
+  }
+});
+
+test("kit/index.ts re-exports all Unit A-C symbols", () => {
+  assert.equal(BarrelBrandEmblem, BrandEmblem);
+  assert.equal(BarrelIcon, Icon);
+  assert.equal(BarrelKeycap, Keycap);
+  assert.equal(BarrelTactileButton, TactileButton);
+  assert.equal(BarrelHardwareToggle, HardwareToggle);
+  assert.equal(BarrelLiquidSegmented, LiquidSegmented);
+  assert.equal(BarrelRotaryKnob, RotaryKnob);
+  assert.equal(barrelDetentAngleForIndex, detentAngleForIndex);
+  assert.equal(BarrelExamChronometer, ExamChronometer);
+  assert.equal(barrelFormatChronometerTime, formatChronometerTime);
+  assert.equal(typeof EvidenceGauge, "function");
+  assert.equal(typeof HonestRadar, "function");
+  assert.equal(typeof AIThinkingOrb, "function");
+  assert.equal(typeof LiveWaveform, "function");
+  assert.equal(typeof SkeletonCard, "function");
+  assert.equal(typeof ConfirmDialog, "function");
+  assert.equal(typeof ErrorBoundary, "function");
+});
+
+test("EvidenceGauge strictly separates UNKNOWN from 0 and handles count=4, count=1, count=0, and NaN", () => {
+  const fourDomains = [
+    { key: "rag", name: "RAG 架构", current: 4.9, target: 5 },
+    { key: "eval", name: "评测体系", current: 3.6, target: 5 },
+    { key: "agent", name: "Agent 编排", current: 1.5, target: 5 },
+    { key: "sec", name: "安全治理", current: null, target: 5, status: "UNKNOWN" },
+  ];
+  const view4 = renderElement(h(EvidenceGauge, { domains: fourDomains }));
+  try {
+    const svg = view4.root.findByType("svg");
+    assert.equal(svg.props.viewBox, "0 0 168 168");
+    assert.equal(svg.props.width, 156);
+    assert.equal(svg.props.height, 156);
+    assert.ok(view4.root.find((n) => n.type === "circle" && hasClass(n, "cp-gauge-inner-ring")));
+
+    const paths = view4.root.findAll((n) => n.type === "path" && hasClass(n, "cp-gauge-arc"));
+    assert.equal(paths.length, 4);
+    assert.deepEqual(
+      paths.map((p) => p.props["data-status"]),
+      ["PASS", "PARTIAL", "GAP", "UNKNOWN"],
+    );
+    for (const p of paths) {
+      assert.equal(p.props.d.includes("NaN"), false);
+    }
+
+    const ratio = view4.root.find((n) => hasClass(n, "cp-gauge-ratio"));
+    assert.ok(hasClass(ratio, "cp-tabular"));
+    assert.equal(ratio.children.join(""), "3 / 4");
+    assert.equal(
+      view4.root.find((n) => hasClass(n, "cp-gauge-sub")).children.join(""),
+      "已实证能力域",
+    );
+  } finally {
+    act(() => view4.unmount());
+  }
+
+  // count = 1 renders <circle> (no degenerate 360deg path) and NaN current is UNKNOWN
+  const singleView = renderElement(
+    h(EvidenceGauge, {
+      domains: [{ key: "only", name: "唯一域", current: Number.NaN, target: 5 }],
+      size: 180,
+      subtitle: "自定义副标题",
+    }),
+  );
+  try {
+    const arcs = singleView.root.findAll((n) => hasClass(n, "cp-gauge-arc"));
+    assert.equal(arcs.length, 1);
+    assert.equal(arcs[0].type, "circle");
+    assert.equal(arcs[0].props["data-status"], "UNKNOWN");
+    assert.equal(singleView.root.findAllByType("path").length, 0);
+    assert.equal(singleView.root.find((n) => hasClass(n, "cp-gauge-ratio")).children.join(""), "0 / 1");
+    assert.equal(
+      singleView.root.find((n) => hasClass(n, "cp-gauge-sub")).children.join(""),
+      "自定义副标题",
+    );
+  } finally {
+    act(() => singleView.unmount());
+  }
+
+  // count = 0 renders unknown circle and 0 / 0, target <= 0 fallback -> PASS, explicit status
+  const emptyView = renderElement(h(EvidenceGauge, { domains: [], size: Number.NaN }));
+  try {
+    const svg = emptyView.root.findByType("svg");
+    assert.equal(svg.props.width, 156);
+    const arc = emptyView.root.find((n) => hasClass(n, "cp-gauge-arc"));
+    assert.equal(arc.type, "circle");
+    assert.equal(arc.props["data-status"], "UNKNOWN");
+    assert.equal(emptyView.root.find((n) => hasClass(n, "cp-gauge-ratio")).children.join(""), "0 / 0");
+  } finally {
+    act(() => emptyView.unmount());
+  }
+
+  // Explicit status variants & target <= 0 & current=0 is measured GAP (not UNKNOWN)
+  const statusView = renderElement(
+    h(EvidenceGauge, {
+      domains: [
+        { key: "a", name: "A", current: 0, target: 5 },
+        { key: "b", name: "B", current: 1, target: 0 },
+        { key: "c", name: "C", current: 4, target: 5, status: "UNKNOWN" },
+        { key: "d", name: "D", current: 2, target: 5, status: "STRONG" },
+      ],
+    }),
+  );
+  try {
+    const paths = statusView.root.findAll((n) => n.type === "path" && hasClass(n, "cp-gauge-arc"));
+    assert.deepEqual(
+      paths.map((p) => p.props["data-status"]),
+      ["GAP", "PASS", "UNKNOWN", "PASS"],
+    );
+    assert.equal(statusView.root.find((n) => hasClass(n, "cp-gauge-ratio")).children.join(""), "3 / 4");
+  } finally {
+    act(() => statusView.unmount());
+  }
+});
+
+test("HonestRadar renders empty state <3, keeps observed polygon with 1 null, observed edge for 2 measured, and handles click + keyboard", () => {
+  const emptyView = renderElement(
+    h(HonestRadar, {
+      domains: [
+        { key: "a", name: "A", current: 3, target: 5 },
+        { key: "b", name: "B", current: 4, target: 5 },
+      ],
+      emptyLabel: "至少需要 3 个能力域",
+    }),
+  );
+  try {
+    const p = emptyView.root.find((n) => n.type === "p" && hasClass(n, "cp-radar-empty"));
+    assert.equal(p.children.join(""), "至少需要 3 个能力域");
+  } finally {
+    act(() => emptyView.unmount());
+  }
+
+  // 4 domains with 1 null (UNKNOWN) MUST still render observed polygon across the 3 measured vertices
+  const selectedCalls = [];
+  const partialDomains = [
+    { key: "rag", name: "RAG", current: 4.2, target: 5 },
+    { key: "eval", name: "评测", current: 3.1, target: 5 },
+    { key: "ops", name: "运维", current: null, target: 4 },
+    { key: "sys", name: "系统设计", current: 4.5, target: 5 },
+  ];
+  const radarView = renderElement(
+    h(HonestRadar, {
+      domains: partialDomains,
+      selectedKey: "rag",
+      onSelectDomain: (d) => selectedCalls.push(d.key),
+    }),
+  );
+  try {
+    const svg = radarView.root.findByType("svg");
+    assert.equal(svg.props.viewBox, "0 0 380 256");
+    assert.equal(svg.props.role, "img");
+    assert.ok(hasClass(svg, "cp-radar-svg"));
+    assert.equal(svg.findAll((n) => hasClass(n, "cp-radar-grid")).length, 4);
+    assert.equal(svg.findAll((n) => hasClass(n, "cp-radar-target")).length, 1);
+
+    const observed = svg.findByProps({ "data-testid": "cp-radar-observed" });
+    assert.equal(observed.type, "polygon");
+    assert.ok(hasClass(observed, "cp-radar-observed"));
+    assert.equal(observed.props.points.trim().split(/\s+/).length, 3);
+
+    const opsSpoke = svg.findByProps({ "data-domain-key": "ops" });
+    assert.equal(opsSpoke.props["data-unknown"], "true");
+    assert.ok(opsSpoke.find((n) => hasClass(n, "cp-radar-axis-unknown")));
+    assert.ok(opsSpoke.find((n) => hasClass(n, "cp-radar-dot-unknown")));
+
+    const ragSpoke = svg.findByProps({ "data-domain-key": "rag" });
+    assert.equal(ragSpoke.props["data-unknown"], "false");
+    assert.equal(ragSpoke.props.role, "button");
+    assert.equal(ragSpoke.props.tabIndex, 0);
+    assert.ok(ragSpoke.find((n) => hasClass(n, "cp-radar-axis")));
+    assert.ok(ragSpoke.find((n) => hasClass(n, "cp-radar-dot")));
+
+    // Click and Enter / Space trigger onSelectDomain
+    act(() => ragSpoke.props.onClick());
+    let enterPrevented = false;
+    act(() =>
+      opsSpoke.props.onKeyDown({
+        key: "Enter",
+        preventDefault() {
+          enterPrevented = true;
+        },
+      }),
+    );
+    let spacePrevented = false;
+    act(() =>
+      svg.findByProps({ "data-domain-key": "eval" }).props.onKeyDown({
+        key: " ",
+        preventDefault() {
+          spacePrevented = true;
+        },
+      }),
+    );
+    assert.equal(enterPrevented, true);
+    assert.equal(spacePrevented, true);
+    assert.deepEqual(selectedCalls, ["rag", "ops", "eval"]);
+  } finally {
+    act(() => radarView.unmount());
+  }
+
+  // 2 measured + 2 unknown renders observed edge <line>
+  const twoMeasuredView = renderElement(
+    h(HonestRadar, {
+      domains: [
+        { key: "d1", name: "D1", current: 3, target: 5 },
+        { key: "d2", name: "D2", current: null, target: 5 },
+        { key: "d3", name: "D3", current: 4, target: 5 },
+        { key: "d4", name: "D4", current: Number.NaN, target: 5 },
+      ],
+    }),
+  );
+  try {
+    const observedEdge = twoMeasuredView.root.findByProps({ "data-testid": "cp-radar-observed" });
+    assert.equal(observedEdge.type, "line");
+    assert.ok(hasClass(observedEdge, "cp-radar-observed-edge"));
+    assert.equal(Number.isFinite(Number(observedEdge.props.x1)), true);
+    assert.equal(Number.isFinite(Number(observedEdge.props.x2)), true);
+  } finally {
+    act(() => twoMeasuredView.unmount());
+  }
+});
+
+test("AIThinkingOrb, LiveWaveform, and SkeletonCard render expected status, bars, and clamped lines", () => {
+  const view = renderElement(
+    h(
+      "div",
+      null,
+      h(AIThinkingOrb, { label: "正在检索证据", size: 24 }),
+      h(LiveWaveform, { playing: false, bars: 24 }),
+      h(LiveWaveform, { playing: true, bars: 99 }),
+      h(SkeletonCard, { lines: 4 }),
+    ),
+  );
+  try {
+    const orbStatus = view.root.findByProps({ role: "status" });
+    assert.equal(orbStatus.props["aria-live"], "polite");
+    assert.ok(hasClass(orbStatus, "cp-ai-orb-wrap"));
+    const orb = orbStatus.find((n) => hasClass(n, "cp-ai-orb"));
+    assert.equal(orb.props.style.width, 24);
+    assert.equal(orb.props.style.height, 24);
+    assert.equal(
+      orbStatus.find((n) => hasClass(n, "cp-ai-orb-label")).children.join(""),
+      "正在检索证据",
+    );
+
+    const waves = view.root.findAll((n) => hasClass(n, "cp-waveform"));
+    assert.equal(waves.length, 2);
+    assert.equal(hasClass(waves[0], "is-playing"), false);
+    assert.equal(waves[0].findAllByProps({ "data-wave-bar": "true" }).length, 24);
+    assert.equal(hasClass(waves[1], "is-playing"), true);
+    assert.equal(waves[1].findAllByProps({ "data-wave-bar": "true" }).length, 48);
+
+    const card = view.root.find((n) => hasClass(n, "cp-skeleton-card"));
+    assert.equal(card.props["aria-busy"], "true");
+    assert.ok(card.find((n) => hasClass(n, "cp-skeleton-title")));
+    const lines = card.findAllByProps({ "data-skeleton-line": "true" });
+    assert.equal(lines.length, 4);
+    assert.equal(lines[3].props.style.width, "64%");
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
+test("ConfirmDialog renders null when closed, dialog with sanitized aria-labelledby when open, and handles Escape", () => {
+  const closedView = renderElement(
+    h(ConfirmDialog, {
+      open: false,
+      title: "删除记录",
+      onConfirm() {},
+      onCancel() {},
+    }),
+  );
+  try {
+    assert.equal(closedView.toJSON(), null);
+  } finally {
+    act(() => closedView.unmount());
+  }
+
+  const prevWindow = globalThis.window;
+  const listeners = new Map();
+  let removedEsc = false;
+  globalThis.window = {
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type, fn) {
+      if (type === "keydown" && listeners.get("keydown") === fn) {
+        removedEsc = true;
+        listeners.delete("keydown");
+      }
+    },
+  };
+
+  let confirmed = 0;
+  let cancelled = 0;
+  const openView = renderElement(
+    h(ConfirmDialog, {
+      open: true,
+      title: "确认重置",
+      description: "此操作不可撤销",
+      confirmLabel: "继续重置",
+      cancelLabel: "暂不",
+      danger: true,
+      onConfirm() {
+        confirmed += 1;
+      },
+      onCancel() {
+        cancelled += 1;
+      },
+    }),
+  );
+  try {
+    const dialog = openView.root.findByProps({ role: "dialog" });
+    assert.equal(dialog.props["aria-modal"], "true");
+    assert.ok(hasClass(dialog, "cp-dialog-panel"));
+    const titleId = dialog.props["aria-labelledby"];
+    assert.match(titleId, /^[a-zA-Z0-9_-]+$/);
+    const titleEl = dialog.findByProps({ id: titleId });
+    assert.equal(titleEl.children.join(""), "确认重置");
+    assert.equal(dialog.find((n) => hasClass(n, "cp-dialog-desc")).children.join(""), "此操作不可撤销");
+
+    const confirmBtn = dialog.find((n) => hasClass(n, "cp-btn--danger"));
+    const cancelBtn = dialog.find((n) => hasClass(n, "cp-btn--ghost"));
+    act(() => confirmBtn.props.onClick());
+    act(() => cancelBtn.props.onClick());
+    assert.equal(confirmed, 1);
+    assert.equal(cancelled, 1);
+
+    const keyHandler = listeners.get("keydown");
+    assert.equal(typeof keyHandler, "function");
+    act(() => keyHandler({ key: "Escape", preventDefault() {} }));
+    assert.equal(cancelled, 2);
+  } finally {
+    act(() => openView.unmount());
+    globalThis.window = prevWindow;
+  }
+  assert.equal(removedEsc, true);
+});
+
+test("ErrorBoundary catches child errors, renders role=alert, and resets cleanly", () => {
+  let shouldThrow = true;
+  function FlakyChild() {
+    if (shouldThrow) {
+      throw new Error("模拟渲染异常");
+    }
+    return h("span", { "data-testid": "recovered" }, "已恢复");
+  }
+
+  let resetCount = 0;
+  const origConsoleError = console.error;
+  console.error = () => {};
+  const view = renderElement(
+    h(
+      ErrorBoundary,
+      {
+        onReset() {
+          resetCount += 1;
+        },
+      },
+      h(FlakyChild),
+    ),
+  );
+  try {
+    const alert = view.root.findByProps({ role: "alert" });
+    assert.ok(hasClass(alert, "cp-error-boundary"));
+    assert.equal(
+      alert.find((n) => hasClass(n, "cp-error-boundary-title")).children.join(""),
+      "当前视图遇到意外错误",
+    );
+    assert.equal(
+      alert.find((n) => hasClass(n, "cp-error-boundary-message")).children.join(""),
+      "模拟渲染异常",
+    );
+
+    shouldThrow = false;
+    const retryBtn = alert.find((n) => hasClass(n, "cp-btn--primary"));
+    act(() => retryBtn.props.onClick());
+    assert.equal(resetCount, 1);
+    assert.equal(view.root.findByProps({ "data-testid": "recovered" }).children.join(""), "已恢复");
+  } finally {
+    console.error = origConsoleError;
+    act(() => view.unmount());
+  }
+});
+
+test("kit.css is scoped to .interview-app, contains zero external URLs, and covers all core kit classes", async () => {
+  const rawCss = await readFile(KIT_CSS_PATH, "utf8");
+  const css = stripCssComments(rawCss);
+
+  assert.equal(/https?:\/\//i.test(css), false, "kit.css must not contain external URLs");
+  assert.equal(/@import\b/i.test(css), false, "kit.css must not contain @import");
+  assert.equal(/(^|[\s,}])(:root|html|body)\b/m.test(css), false, "kit.css must not leak global selectors");
+
+  for (const cls of [
+    ".cp-btn",
+    ".cp-hw-toggle",
+    ".cp-segmented",
+    ".cp-knob",
+    ".cp-chrono",
+    ".cp-evidence-gauge",
+    ".cp-radar-svg",
+    ".cp-ai-orb",
+    ".cp-waveform",
+    ".cp-dialog-panel",
+    ".cp-error-boundary",
+  ]) {
+    assert.ok(css.includes(cls), `kit.css missing style rule for ${cls}`);
   }
 });
