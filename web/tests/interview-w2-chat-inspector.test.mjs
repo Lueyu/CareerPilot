@@ -1036,6 +1036,11 @@ test("chat.css enforces 3-tier breakpoints (1120px/768px only), --cp-* tokens, z
     ".ia-mock-bar.is-sticky",
     "scroll-margin-top: 96px",
     '.ia-chat-workspace[data-inspector-open="true"] .ia-mock-rail',
+    ".ia-chat .ia-chat-starters button:not(:disabled):hover",
+    ".ia-chat button.ia-trust-link:not(:disabled):hover",
+    ".ia-chat button.ia-summon-pill:not(:disabled):hover",
+    ".ia-chat button.ia-podcast-popover-close:not(:disabled):hover",
+    ".ia-chat button.ia-inspector-close:not(:disabled):hover",
   ]) {
     assert.ok(css.includes(hook), `chat.css missing expected v4.6 hook: ${hook}`);
   }
@@ -1061,18 +1066,21 @@ test("chat.css enforces 3-tier breakpoints (1120px/768px only), --cp-* tokens, z
 //    attempt-scoped trace cache, mode switching, listbox ARIA, MemoryPanel refreshTrigger
 // ============================================================================
 
-test("ContextInspector and Composer respect higher modal Escape stacking without preempting top overlays", async () => {
-  const env = setupEnv({ mobileOverlay: true });
-  let activeSelector = null;
+test("ContextInspector and Composer respect desktop docked Escape stacking (higher modal -> podcast -> palette -> docked inspector)", async () => {
+  const env = setupEnv({ mobileOverlay: false });
+  const activeSelectors = new Set();
   globalThis.document.querySelector = (selector) => {
-    if (!activeSelector) return null;
-    return String(selector).includes(activeSelector) ? { className: activeSelector } : null;
+    const tokens = String(selector)
+      .split(",")
+      .map((s) => s.trim());
+    const hit = tokens.find((token) => activeSelectors.has(token));
+    return hit ? { selector: hit } : null;
   };
 
   let inspectorCloses = 0;
   let lastPaletteOpen = true;
 
-  function StackHarness() {
+  function DesktopStackHarness() {
     const [paletteOpen, setPaletteOpen] = useState(true);
     lastPaletteOpen = paletteOpen;
     return h(
@@ -1119,7 +1127,7 @@ test("ContextInspector and Composer respect higher modal Escape stacking without
   try {
     setLocale("zh-CN");
     await act(async () => {
-      view = create(h(StackHarness));
+      view = create(h(DesktopStackHarness));
     });
 
     // Open podcast popover as well
@@ -1128,42 +1136,233 @@ test("ContextInspector and Composer respect higher modal Escape stacking without
     });
     assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 1);
 
-    // Higher modal (.cp-cmdk-dialog / .ia-drawer) active -> Escape must NOT close inspector, podcast, or palette
+    // Docked inspector must NOT expose aria-modal="true"
+    const aside = view.root.findByProps({ className: "ia-inspector" });
+    assert.equal(aside.props["aria-modal"], undefined);
+
+    // Higher modal (.cp-cmdk-dialog / .ia-drawer) active -> Escape yields across inspector, podcast, and palette
     for (const blocker of [".cp-cmdk-dialog", ".ia-drawer"]) {
-      activeSelector = blocker;
+      activeSelectors.clear();
+      activeSelectors.add(blocker);
+      activeSelectors.add(".ia-podcast-popover");
+      activeSelectors.add(".ia-chat-palette");
       const esc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
       await act(async () => {
         env.viewport.dispatchEvent(esc);
       });
-      assert.equal(inspectorCloses, 0, `ContextInspector must yield Escape when ${blocker} is open`);
+      assert.equal(inspectorCloses, 0, `Docked ContextInspector must yield Escape when ${blocker} is open`);
       assert.equal(lastPaletteOpen, true, `Composer slash palette must yield Escape when ${blocker} is open`);
       assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 1, `Podcast popover must yield Escape when ${blocker} is open`);
       assert.equal(esc.defaultPrevented, false, `Lower layers must not call preventDefault when ${blocker} is open`);
     }
 
-    // 1st Escape: Podcast popover (z-index 26) closes first; slash palette & ContextInspector stay open
-    activeSelector = ".ia-podcast-popover";
+    // 1st Escape: Podcast popover (z-index 26) closes first; slash palette & docked inspector stay open
+    activeSelectors.clear();
+    activeSelectors.add(".ia-podcast-popover");
+    activeSelectors.add(".ia-chat-palette");
     await act(async () => {
       env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
     });
     assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 0, "Podcast popover closes first on Escape");
     assert.equal(lastPaletteOpen, true, "Slash palette stays open while podcast popover consumes Escape");
-    assert.equal(inspectorCloses, 0, "ContextInspector yields Escape while podcast popover is open");
+    assert.equal(inspectorCloses, 0, "Docked ContextInspector yields Escape while podcast popover is open");
 
-    // 2nd Escape: Slash palette (z-index 25) closes next; ContextInspector still yields
-    activeSelector = ".ia-chat-palette";
+    // 2nd Escape: Slash palette (z-index 25) closes next; docked inspector still yields
+    activeSelectors.clear();
+    activeSelectors.add(".ia-chat-palette");
     await act(async () => {
       env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
     });
     assert.equal(lastPaletteOpen, false, "Slash palette closes second on Escape");
-    assert.equal(inspectorCloses, 0, "ContextInspector yields Escape while slash palette is open");
+    assert.equal(inspectorCloses, 0, "Docked ContextInspector yields Escape while slash palette is open");
 
-    // 3rd Escape: No blocking overlays -> ContextInspector closes on Escape
-    activeSelector = null;
+    // 3rd Escape: No blocking popovers -> docked ContextInspector closes on Escape
+    activeSelectors.clear();
     await act(async () => {
       env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
     });
-    assert.equal(inspectorCloses, 1, "ContextInspector closes on Escape once top popovers are dismissed");
+    assert.equal(inspectorCloses, 1, "Docked ContextInspector closes on Escape once top popovers are dismissed");
+  } finally {
+    if (view) await act(async () => view.unmount());
+    env.cleanup();
+  }
+});
+
+test("ContextInspector overlay (<=1120px) keeps Tab trap & Escape priority above occluded popovers while yielding to higher modals", async () => {
+  const env = setupEnv({ mobileOverlay: true });
+  const activeSelectors = new Set();
+  globalThis.document.querySelector = (selector) => {
+    const tokens = String(selector)
+      .split(",")
+      .map((s) => s.trim());
+    const hit = tokens.find((token) => activeSelectors.has(token));
+    return hit ? { selector: hit } : null;
+  };
+
+  let textareaFocusCount = 0;
+  const textareaNode = Object.assign(new FocusableElement(), {
+    style: {},
+    scrollHeight: 24,
+    focus() {
+      textareaFocusCount += 1;
+      globalThis.document.activeElement = this;
+    },
+  });
+  const closeBtn = new FocusableElement();
+  const tabBtn = new FocusableElement();
+  const linkEl = new FocusableElement();
+  const triggerBtn = new FocusableElement();
+  globalThis.document.activeElement = triggerBtn;
+
+  let inspectorOpenRef = true;
+  let lastPaletteOpen = true;
+  let inspectorCloses = 0;
+
+  function OverlayStackHarness() {
+    const [paletteOpen, setPaletteOpen] = useState(true);
+    const [inspectorOpen, setInspectorOpen] = useState(true);
+    lastPaletteOpen = paletteOpen;
+    inspectorOpenRef = inspectorOpen;
+    return h(
+      MemoryRouter,
+      null,
+      h("div", null, [
+        h(Composer, {
+          key: "composer",
+          input: "",
+          put() {},
+          role: null,
+          selectRole() {},
+          palette: paletteOpen,
+          togglePalette: setPaletteOpen,
+          start() {},
+          open() {},
+          send() {},
+          disabled: false,
+          running: false,
+          interrupt() {},
+        }),
+        h(ContextInspector, {
+          key: "inspector",
+          open: inspectorOpen,
+          tab: "reference",
+          onTabChange() {},
+          onClose: () => {
+            inspectorCloses += 1;
+            setInspectorOpen(false);
+          },
+          sources: [],
+          memoryRefreshKey: 0,
+          pendingMemoryCount: 0,
+          onPendingCountChange() {},
+          pressure: "realistic",
+          onPressureChange() {},
+          interruptEnabled: false,
+          onInterruptEnabledChange() {},
+        }),
+      ]),
+    );
+  }
+
+  let view;
+  try {
+    setLocale("zh-CN");
+    await act(async () => {
+      view = create(h(OverlayStackHarness), {
+        createNodeMock(element) {
+          if (element.type === "textarea") return textareaNode;
+          if (element.type === "aside" && element.props?.className === "ia-inspector") {
+            return {
+              focus() {},
+              contains(node) {
+                return node === closeBtn || node === tabBtn || node === linkEl;
+              },
+              querySelectorAll() {
+                return [closeBtn, tabBtn, linkEl];
+              },
+            };
+          }
+          if (element.type === "button" && element.props?.className === "ia-inspector-close") {
+            return closeBtn;
+          }
+          return null;
+        },
+      });
+    });
+
+    // Open podcast popover underneath overlay inspector
+    await act(async () => {
+      view.root.findByProps({ "data-summon": "podcast" }).props.onClick();
+    });
+    assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 1);
+    assert.equal(view.root.findByProps({ className: "ia-inspector" }).props["aria-modal"], "true");
+
+    // Reset textarea focus counter after mount
+    textareaFocusCount = 0;
+
+    // 1. Higher modal (.ia-drawer / .cp-cmdk-dialog) active -> BOTH overlay inspector and occluded popovers yield
+    for (const blocker of [".ia-drawer", ".cp-cmdk-dialog"]) {
+      activeSelectors.clear();
+      activeSelectors.add(blocker);
+      activeSelectors.add('.ia-inspector[aria-modal="true"]');
+      activeSelectors.add(".ia-podcast-popover");
+      activeSelectors.add(".ia-chat-palette");
+
+      const esc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+      const tab = Object.assign(new Event("keydown", { cancelable: true }), { key: "Tab", shiftKey: true });
+      await act(async () => {
+        env.viewport.dispatchEvent(esc);
+        env.viewport.dispatchEvent(tab);
+      });
+      assert.equal(inspectorCloses, 0, `Overlay ContextInspector must yield Escape to ${blocker}`);
+      assert.equal(esc.defaultPrevented, false, `Escape must not be intercepted when ${blocker} is open`);
+      assert.equal(tab.defaultPrevented, false, `Tab trap must yield when ${blocker} is open`);
+      assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 1);
+      assert.equal(lastPaletteOpen, true);
+      assert.equal(textareaFocusCount, 0);
+    }
+
+    // 2. No higher modal; overlay inspector sits ABOVE occluded .ia-podcast-popover & .ia-chat-palette
+    activeSelectors.clear();
+    activeSelectors.add('.ia-inspector[aria-modal="true"]');
+    activeSelectors.add(".ia-podcast-popover");
+    activeSelectors.add(".ia-chat-palette");
+
+    // Tab focus trap inside overlay inspector MUST keep working even while occluded popovers exist
+    assert.equal(globalThis.document.activeElement, closeBtn);
+    const shiftTab = Object.assign(new Event("keydown", { cancelable: true }), { key: "Tab", shiftKey: true });
+    await act(async () => {
+      env.viewport.dispatchEvent(shiftTab);
+    });
+    assert.equal(shiftTab.defaultPrevented, true, "Overlay inspector Tab trap must stay active above occluded popovers");
+    assert.equal(globalThis.document.activeElement, linkEl);
+
+    // 1st Escape: overlay inspector closes FIRST; Composer MUST NOT close occluded popovers or focus textarea
+    const esc1 = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    await act(async () => {
+      env.viewport.dispatchEvent(esc1);
+    });
+    assert.equal(esc1.defaultPrevented, true);
+    assert.equal(inspectorCloses, 1, "Overlay inspector (z-index 63) must close before occluded popovers");
+    assert.equal(inspectorOpenRef, false);
+    assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 1, "Occluded podcast popover must stay open when overlay inspector consumes Escape");
+    assert.equal(lastPaletteOpen, true, "Occluded slash palette must stay open when overlay inspector consumes Escape");
+    assert.equal(textareaFocusCount, 0, "Composer must NOT steal focus into textarea while overlay inspector was open");
+
+    // 3. Overlay inspector is now closed -> revealed popovers dismiss on subsequent Escapes (podcast -> palette)
+    activeSelectors.delete('.ia-inspector[aria-modal="true"]');
+    await act(async () => {
+      env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
+    });
+    assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 0, "Revealed podcast popover closes next");
+    assert.equal(lastPaletteOpen, true);
+
+    activeSelectors.delete(".ia-podcast-popover");
+    await act(async () => {
+      env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
+    });
+    assert.equal(lastPaletteOpen, false, "Revealed slash palette closes last");
+    assert.equal(textareaFocusCount, 1, "Closing revealed slash palette restores focus to textarea");
   } finally {
     if (view) await act(async () => view.unmount());
     env.cleanup();

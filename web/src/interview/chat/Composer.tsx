@@ -35,7 +35,7 @@ interface MockComposerMode {
 const shortcuts: Intent[] = ["exam", "plan", "quiz", "benchmark", "questions", "jd"];
 
 const HIGHER_MODAL_SELECTOR =
-  "dialog[open], .cp-cmdk-dialog, .cp-dialog-panel, .ia-drawer, .modal-mask";
+  'dialog[open], .cp-cmdk-dialog, .cp-dialog-panel, .ia-drawer, .modal-mask, .ia-inspector[aria-modal="true"]';
 
 function hasHigherModal(): boolean {
   return (

@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, getWorkspace, workspaceStorageKey, type SettingsOverview } from "../api/client";
 import { useAppState } from "../components/AppState";
@@ -33,9 +26,7 @@ type Focusable = { focus: () => void; isConnected?: boolean };
 
 function isFocusable(value: unknown): value is Focusable {
   return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as Focusable).focus === "function"
+    typeof value === "object" && value !== null && typeof (value as Focusable).focus === "function"
   );
 }
 
@@ -203,11 +194,11 @@ export default function InterviewShell() {
         !event.shiftKey &&
         event.key.toLowerCase() === "k"
       ) {
-        const hasOpenNativeDialog =
+        const hasBlockingDialog =
           typeof document !== "undefined" &&
           typeof document.querySelector === "function" &&
-          Boolean(document.querySelector("dialog[open]"));
-        if (wsOpen || hasOpenNativeDialog) return;
+          Boolean(document.querySelector("dialog[open], .cp-dialog-panel, .modal-mask"));
+        if (wsOpen || hasBlockingDialog) return;
         event.preventDefault();
         if (!event.repeat) {
           if (mobileDrawerOpen) drawerSkipFocusRestoreRef.current = true;
@@ -520,11 +511,7 @@ export default function InterviewShell() {
             onClick={(event) => event.stopPropagation()}
           >
             <header className="ia-drawer-head">
-              <Link
-                className="ia-brand"
-                to="/chat"
-                onClick={() => setMobileDrawerOpen(false)}
-              >
+              <Link className="ia-brand" to="/chat" onClick={() => setMobileDrawerOpen(false)}>
                 <span>
                   <BrandEmblem size={28} />
                 </span>
@@ -545,16 +532,15 @@ export default function InterviewShell() {
               <div className="ia-drawer-demo">
                 <span className="ia-demo">{label("演示数据", "Demo")}</span>
                 <small>
-                  {label("演示工作区 · 与个人数据隔离", "Demo workspace · isolated from personal data")}
+                  {label(
+                    "演示工作区 · 与个人数据隔离",
+                    "Demo workspace · isolated from personal data",
+                  )}
                 </small>
               </div>
             )}
 
-            <Link
-              className="ia-new"
-              to="/chat?new=1"
-              onClick={() => setMobileDrawerOpen(false)}
-            >
+            <Link className="ia-new" to="/chat?new=1" onClick={() => setMobileDrawerOpen(false)}>
               <Icon name="plus" size={17} />
               <span>{label("新对话", "New conversation")}</span>
             </Link>

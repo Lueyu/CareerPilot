@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { createElement as h } from "react";
+import { createElement as h, useEffect, useLayoutEffect, useState } from "react";
 import { act, create } from "react-test-renderer";
 import { createMemoryRouter, RouterProvider, useLocation } from "react-router-dom";
 import { AppStateProvider, useAppState } from "../src/components/AppState.tsx";
@@ -75,6 +75,7 @@ function setupShellEnv({
   authenticated = false,
   initialEntries = ["/chat"],
   routeExtra = [],
+  chatChild = null,
 } = {}) {
   const previousLocale = getLocale();
   const prevDescriptors = {
@@ -147,6 +148,7 @@ function setupShellEnv({
   });
 
   const openNativeDialogs = { count: 0 };
+  const activeModalSelectors = new Set();
   Object.defineProperty(globalThis, "window", { value: viewport, configurable: true, writable: true });
   Object.defineProperty(globalThis, "localStorage", { value: localStorage, configurable: true, writable: true });
   Object.defineProperty(globalThis, "sessionStorage", { value: sessionStorage, configurable: true, writable: true });
@@ -156,8 +158,14 @@ function setupShellEnv({
     value: {
       activeElement: trigger,
       documentElement: { dataset: {} },
-      querySelector: (selector) =>
-        selector === "dialog[open]" && openNativeDialogs.count > 0 ? {} : null,
+      querySelector: (selector) => {
+        const tokens = String(selector)
+          .split(",")
+          .map((part) => part.trim());
+        if (openNativeDialogs.count > 0 && tokens.includes("dialog[open]")) return {};
+        const hit = tokens.find((token) => activeModalSelectors.has(token));
+        return hit ? { selector: hit } : null;
+      },
     },
     configurable: true,
     writable: true,
@@ -214,7 +222,12 @@ function setupShellEnv({
     const loc = useLocation();
     currentLocation = { pathname: loc.pathname, search: loc.search };
     latestAppState = useAppState();
-    return h("div", { "data-testid": "route-outlet" }, `${loc.pathname}${loc.search}`);
+    return h(
+      "div",
+      { "data-testid": "route-outlet" },
+      `${loc.pathname}${loc.search}`,
+      typeof chatChild === "function" ? chatChild({ viewport, activeModalSelectors }) : null,
+    );
   }
 
   const childrenRoutes = [
@@ -293,6 +306,7 @@ function setupShellEnv({
     drawerLastBtn,
     mobileMenuBtn,
     openNativeDialogs,
+    activeModalSelectors,
     setDesktopViewport: (matches) => {
       matchMediaState.matches = matches;
       for (const fn of [...mediaListeners]) fn({ matches });
@@ -922,13 +936,29 @@ test("CommandPalette and mobile drawer trap Tab/Shift+Tab focus, guard Cmd+K/Esc
       env.getAppState().setWsOpen(false);
     });
 
-    // Cmd+K must NOT open while a native <dialog open> is open
+    // Cmd+K must NOT open while a native <dialog open>, ConfirmDialog (.cp-dialog-panel), or .modal-mask is open
     env.openNativeDialogs.count = 1;
     const evWhileDialog = Object.assign(new Event("keydown", { cancelable: true }), { key: "k", ctrlKey: true });
     await act(async () => env.viewport.dispatchEvent(evWhileDialog));
     assert.equal(evWhileDialog.defaultPrevented, false);
     assert.equal(view.root.findAllByProps({ className: "cp-cmdk-dialog" }).length, 0);
     env.openNativeDialogs.count = 0;
+
+    for (const blocker of [".cp-dialog-panel", ".modal-mask"]) {
+      env.activeModalSelectors.add(blocker);
+      const evWhileBlocker = Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "k",
+        ctrlKey: true,
+      });
+      await act(async () => env.viewport.dispatchEvent(evWhileBlocker));
+      assert.equal(evWhileBlocker.defaultPrevented, false, `Cmd+K must yield when ${blocker} is open`);
+      assert.equal(
+        view.root.findAllByProps({ className: "cp-cmdk-dialog" }).length,
+        0,
+        `CommandPalette must not open over ${blocker}`,
+      );
+      env.activeModalSelectors.delete(blocker);
+    }
 
     // Open CommandPalette -> Tab / Shift+Tab focus trap cycles input <-> close button
     await act(async () => {
@@ -1042,6 +1072,77 @@ test("CommandPalette and mobile drawer trap Tab/Shift+Tab focus, guard Cmd+K/Esc
       globalThis.document.activeElement,
       env.input,
       "Drawer close layout effect must not steal focus away from CommandPalette input",
+    );
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("CommandPalette skips restoring previous focus when an executed command opens another aria-modal dialog", async () => {
+  setLocale("zh-CN");
+  const modalCloseBtn = new FocusableElement();
+
+  function OverlayMemoryDialog({ viewport, activeModalSelectors }) {
+    const [open, setOpen] = useState(false);
+
+    useEffect(() => {
+      const onOpen = () => {
+        activeModalSelectors.add('[role="dialog"][aria-modal="true"]');
+        setOpen(true);
+      };
+      viewport.addEventListener("interview-memory-open", onOpen);
+      return () => {
+        viewport.removeEventListener("interview-memory-open", onOpen);
+        activeModalSelectors.delete('[role="dialog"][aria-modal="true"]');
+      };
+    }, [viewport, activeModalSelectors]);
+
+    useLayoutEffect(() => {
+      if (!open) return;
+      modalCloseBtn.focus();
+    }, [open]);
+
+    if (!open) return null;
+    return h(
+      "aside",
+      { className: "ia-inspector", role: "dialog", "aria-modal": "true" },
+      h("button", { type: "button", className: "ia-inspector-close" }, "Close"),
+    );
+  }
+
+  const env = setupShellEnv({
+    chatChild: (ctx) => h(OverlayMemoryDialog, ctx),
+  });
+
+  try {
+    const view = await env.mount();
+    globalThis.document.activeElement = env.trigger;
+
+    // Open CommandPalette
+    await act(async () => {
+      view.root.findByProps({ className: "ia-cmdk-trigger" }).props.onClick();
+      await Promise.resolve();
+    });
+    assert.equal(view.root.findAllByProps({ className: "cp-cmdk-dialog" }).length, 1);
+    assert.equal(globalThis.document.activeElement, env.input);
+
+    // Execute "打开记忆审核" -> opens overlay role="dialog" aria-modal="true" while CommandPalette closes
+    const memoryOpt = view.root
+      .findAllByProps({ role: "option" })
+      .find((opt) => textContent(opt).includes("打开记忆审核"));
+    assert.ok(memoryOpt, "Expected '打开记忆审核' option in CommandPalette");
+
+    await act(async () => {
+      memoryOpt.props.onClick();
+      await Promise.resolve();
+    });
+
+    assert.equal(view.root.findAllByProps({ className: "cp-cmdk-dialog" }).length, 0);
+    assert.equal(view.root.findAllByProps({ className: "ia-inspector" }).length, 1);
+    assert.equal(
+      globalThis.document.activeElement,
+      modalCloseBtn,
+      "CommandPalette close must NOT steal focus back to previous trigger when another aria-modal dialog opened",
     );
   } finally {
     await env.cleanup();

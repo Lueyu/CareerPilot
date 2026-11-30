@@ -235,6 +235,12 @@
   box-shadow: var(--cp-shadow-sm), var(--cp-rim-highlight);
 }
 
+.ia-chat .ia-chat-starters button:not(:disabled):hover {
+  background: var(--cp-bg-hover);
+  border-color: var(--cp-border-default);
+  color: var(--cp-text-primary);
+}
+
 .ia-chat .ia-chat-starters button .ia-starter-arrow {
   margin-left: auto;
   color: var(--cp-text-muted);
@@ -412,6 +418,11 @@
   color: var(--cp-accent-text);
   font-size: 11.5px;
   font-weight: 600;
+}
+
+.ia-chat button.ia-trust-link:not(:disabled):hover {
+  background: var(--cp-bg-hover);
+  border-color: var(--cp-border-default);
 }
 
 .ia-trust-details {
@@ -1129,8 +1140,16 @@
   font-weight: 500;
 }
 
+.ia-chat button.ia-summon-pill:not(:disabled):hover {
+  background: var(--cp-bg-hover);
+  border-color: var(--cp-border-default);
+  color: var(--cp-text-primary);
+}
+
 .ia-chat button.ia-summon-pill.is-active,
-.ia-chat button.ia-summon-pill[aria-pressed="true"] {
+.ia-chat button.ia-summon-pill[aria-pressed="true"],
+.ia-chat button.ia-summon-pill.is-active:not(:disabled):hover,
+.ia-chat button.ia-summon-pill[aria-pressed="true"]:not(:disabled):hover {
   background: var(--cp-accent-tint);
   border-color: var(--cp-accent-border);
   color: var(--cp-accent-text);
@@ -1306,6 +1325,11 @@
   color: var(--cp-text-secondary);
 }
 
+.ia-chat button.ia-podcast-popover-close:not(:disabled):hover {
+  background: var(--cp-bg-hover);
+  color: var(--cp-text-primary);
+}
+
 .ia-podcast-popover p {
   font-size: 12.5px;
   color: var(--cp-text-secondary);
@@ -1394,6 +1418,12 @@
   border: 1px solid var(--cp-border-subtle);
   background: var(--cp-bg-elevated);
   color: var(--cp-text-secondary);
+}
+
+.ia-chat button.ia-inspector-close:not(:disabled):hover {
+  background: var(--cp-bg-hover);
+  border-color: var(--cp-border-default);
+  color: var(--cp-text-primary);
 }
 
 .ia-inspector-body {

@@ -29,8 +29,10 @@ interface ContextInspectorProps {
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-const BLOCKING_OVERLAY_SELECTOR =
-  "dialog[open], .cp-cmdk-dialog, .cp-dialog-panel, .ia-drawer, .modal-mask, .ia-podcast-popover, .ia-chat-palette";
+const HIGHER_MODAL_SELECTOR =
+  "dialog[open], .cp-cmdk-dialog, .cp-dialog-panel, .ia-drawer, .modal-mask";
+
+const DOCKED_POPOVER_SELECTOR = ".ia-podcast-popover, .ia-chat-palette";
 
 type Focusable = { focus: () => void; isConnected?: boolean };
 
@@ -48,11 +50,14 @@ function isOverlayViewport(): boolean {
   );
 }
 
-function hasBlockingOverlay(): boolean {
+function hasBlockingOverlay(isOverlay: boolean): boolean {
+  const selector = isOverlay
+    ? HIGHER_MODAL_SELECTOR
+    : `${HIGHER_MODAL_SELECTOR}, ${DOCKED_POPOVER_SELECTOR}`;
   return (
     typeof document !== "undefined" &&
     typeof document.querySelector === "function" &&
-    Boolean(document.querySelector(BLOCKING_OVERLAY_SELECTOR))
+    Boolean(document.querySelector(selector))
   );
 }
 
@@ -135,7 +140,7 @@ export function ContextInspector({
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (hasBlockingOverlay()) return;
+      if (hasBlockingOverlay(isOverlay)) return;
 
       if (event.key === "Escape") {
         event.preventDefault?.();

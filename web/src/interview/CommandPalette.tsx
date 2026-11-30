@@ -74,9 +74,7 @@ type PaletteGroup = {
 
 function isFocusable(value: unknown): value is Focusable {
   return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as Focusable).focus === "function"
+    typeof value === "object" && value !== null && typeof (value as Focusable).focus === "function"
   );
 }
 
@@ -125,7 +123,13 @@ export default function CommandPalette({
       setRecentChats([]);
       setBankQuestions([]);
       setLoading(false);
-      if (previous && previous.isConnected !== false) {
+      const hasOtherOpenModal =
+        typeof document !== "undefined" &&
+        typeof document.querySelector === "function" &&
+        Boolean(
+          document.querySelector('[role="dialog"][aria-modal="true"], dialog[open], .modal-mask'),
+        );
+      if (!hasOtherOpenModal && previous && previous.isConnected !== false) {
         previous.focus();
       }
     }
@@ -201,7 +205,10 @@ export default function CommandPalette({
     setLoading(true);
 
     const chatsPromise = api
-      .get<{ items?: RecentChatItem[] }>(`/study/sessions?limit=6${querySuffix}`, controller?.signal)
+      .get<{ items?: RecentChatItem[] }>(
+        `/study/sessions?limit=6${querySuffix}`,
+        controller?.signal,
+      )
       .then((res) => (Array.isArray(res?.items) ? res.items : []))
       .catch(() => [] as RecentChatItem[]);
 
@@ -492,12 +499,7 @@ export default function CommandPalette({
             aria-label={english ? "Command palette results" : "命令面板结果"}
           >
             {groups.map((group) => (
-              <div
-                className="cp-cmdk-group"
-                role="group"
-                aria-label={group.label}
-                key={group.id}
-              >
+              <div className="cp-cmdk-group" role="group" aria-label={group.label} key={group.id}>
                 <div className="cp-cmdk-group-title" aria-hidden="true">
                   {group.label}
                 </div>
