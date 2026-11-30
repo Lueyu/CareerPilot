@@ -12,6 +12,7 @@ type EvidenceGaugeProps = {
   domains: ReadonlyArray<GaugeDomain>;
   size?: number;
   subtitle?: string;
+  unknownLabel?: string;
 };
 
 const GAUGE_CENTER = 84;
@@ -68,9 +69,9 @@ function arcPath(cx: number, cy: number, radius: number, startDeg: number, endDe
   return `M ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x} ${end.y}`;
 }
 
-function formatArcTitle(domain: GaugeDomain, status: EvidenceStatus): string {
+function formatArcTitle(domain: GaugeDomain, status: EvidenceStatus, unknownLabel: string): string {
   if (status === "UNKNOWN") {
-    return `${domain.name} · 未知`;
+    return `${domain.name} · ${unknownLabel}`;
   }
   const safeCurrent =
     domain.current !== null && Number.isFinite(domain.current) && domain.current >= 0
@@ -86,6 +87,7 @@ export function EvidenceGauge({
   domains,
   size = 156,
   subtitle = "已实证能力域",
+  unknownLabel = "未知",
 }: EvidenceGaugeProps) {
   const safeSize = Number.isFinite(size) && size > 0 ? size : 156;
   const resolved = domains.map((domain) => ({
@@ -140,7 +142,7 @@ export function EvidenceGauge({
             data-status={resolved[0].status}
             className={`cp-gauge-arc cp-gauge-arc--${resolved[0].status}`}
           >
-            <title>{formatArcTitle(resolved[0].domain, resolved[0].status)}</title>
+            <title>{formatArcTitle(resolved[0].domain, resolved[0].status, unknownLabel)}</title>
           </circle>
         ) : null}
 
@@ -156,7 +158,7 @@ export function EvidenceGauge({
                   fill="none"
                   className={`cp-gauge-arc cp-gauge-arc--${status}`}
                 >
-                  <title>{formatArcTitle(domain, status)}</title>
+                  <title>{formatArcTitle(domain, status, unknownLabel)}</title>
                 </path>
               );
             })

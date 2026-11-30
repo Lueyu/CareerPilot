@@ -5,17 +5,22 @@ import { TactileButton } from "./TactileControls";
 type AIThinkingOrbProps = {
   label?: string;
   size?: number;
+  defaultAriaLabel?: string;
 };
 
 /** Pulsing optical orb communicating active AI reasoning or retrieval. */
-export function AIThinkingOrb({ label, size = 20 }: AIThinkingOrbProps) {
+export function AIThinkingOrb({
+  label,
+  size = 20,
+  defaultAriaLabel = "思考中",
+}: AIThinkingOrbProps) {
   const safeSize = Number.isFinite(size) && size > 0 ? size : 20;
   return (
     <span
       className="cp-ai-orb-wrap"
       role="status"
       aria-live="polite"
-      aria-label={label ? undefined : "思考中"}
+      aria-label={label ? undefined : defaultAriaLabel}
     >
       <span
         className="cp-ai-orb"
@@ -159,6 +164,17 @@ export function ConfirmDialog({
         const first = items[0];
         const last = items[items.length - 1];
         const active = typeof document !== "undefined" ? document.activeElement : null;
+        const insidePanel =
+          active !== null &&
+          (active === panel ||
+            (typeof panel.contains === "function"
+              ? panel.contains(active as Node)
+              : items.includes(active as HTMLElement)));
+        if (!insidePanel) {
+          event.preventDefault?.();
+          (event.shiftKey ? last : first).focus?.();
+          return;
+        }
         if (event.shiftKey) {
           if (active === first || active === panel) {
             event.preventDefault?.();
@@ -248,30 +264,32 @@ type ErrorBoundaryProps = {
   children: ReactNode;
   title?: string;
   resetLabel?: string;
+  fallbackMessage?: string;
   onReset?: () => void;
 };
 
 type ErrorBoundaryState = {
   hasError: boolean;
   errorMessage: string;
+  usedFallback: boolean;
 };
 
-function normalizeErrorMessage(error: unknown): string {
+function normalizeError(error: unknown): { errorMessage: string; usedFallback: boolean } {
   if (error instanceof Error) {
-    return error.message.trim();
+    return { errorMessage: error.message.trim(), usedFallback: false };
   }
   if (typeof error === "string") {
-    return error.trim();
+    return { errorMessage: error.trim(), usedFallback: false };
   }
-  return "未知错误";
+  return { errorMessage: "", usedFallback: true };
 }
 
 /** Resilient error boundary offering inline reset recovery without crashing the shell. */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { hasError: false, errorMessage: "" };
+  state: ErrorBoundaryState = { hasError: false, errorMessage: "", usedFallback: false };
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
-    return { hasError: true, errorMessage: normalizeErrorMessage(error) };
+    return { hasError: true, ...normalizeError(error) };
   }
 
   componentDidCatch(_error: unknown, _info: ErrorInfo) {
@@ -279,7 +297,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   reset = () => {
-    this.setState({ hasError: false, errorMessage: "" });
+    this.setState({ hasError: false, errorMessage: "", usedFallback: false });
     this.props.onReset?.();
   };
 
@@ -287,6 +305,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     if (this.state.hasError) {
       const title = this.props.title ?? "当前视图遇到意外错误";
       const resetLabel = this.props.resetLabel ?? "重试";
+      const displayMessage = this.state.usedFallback
+        ? (this.props.fallbackMessage ?? "未知错误")
+        : this.state.errorMessage;
       return (
         <div role="alert" className="cp-error-boundary">
           <span className="cp-error-boundary-icon" aria-hidden="true">
@@ -294,9 +315,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           </span>
           <div className="cp-error-boundary-body">
             <h3 className="cp-error-boundary-title">{title}</h3>
-            {this.state.errorMessage ? (
-              <p className="cp-error-boundary-message">{this.state.errorMessage}</p>
-            ) : null}
+            {displayMessage ? <p className="cp-error-boundary-message">{displayMessage}</p> : null}
           </div>
           <TactileButton variant="primary" size="sm" onClick={this.reset}>
             {resetLabel}

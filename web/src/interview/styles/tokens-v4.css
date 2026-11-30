@@ -4,6 +4,10 @@
 
 .interview-app {
   color-scheme: light;
+  font-family: var(--cp-font-sans);
+  background-color: var(--cp-bg-canvas);
+  background-image: var(--cp-bg-canvas-glow);
+  color: var(--cp-text-primary);
 
   /* Typography */
   --cp-font-sans:
@@ -43,7 +47,7 @@
   /* Primary Indigo Accent */
   --cp-accent-solid: #4b46c8;
   --cp-accent-hover: #3f3ab8;
-  --cp-accent-gradient: linear-gradient(135deg, #6560f0 0%, #433dc2 100%);
+  --cp-accent-gradient: linear-gradient(180deg, #524dd4 0%, #433dc2 100%);
   --cp-accent-text: #4b46c8;
   --cp-accent-tint: #eef0ff;
   --cp-accent-border: rgba(75, 70, 200, 0.24);
@@ -69,9 +73,15 @@
   --cp-source-ai-fg: #4b46c8;
   --cp-source-ai-bg: #eef0ff;
   --cp-source-ai-border: rgba(75, 70, 200, 0.22);
+  --cp-source-user-fg: #3f3f46;
+  --cp-source-user-bg: #f4f4f5;
+  --cp-source-user-border: rgba(63, 63, 70, 0.2);
+  --cp-source-score-fg: #1d4ed8;
+  --cp-source-score-bg: #eff6ff;
+  --cp-source-score-border: rgba(29, 78, 216, 0.22);
 
   /* Optical Elevation */
-  --cp-glass-blur: blur(24px) saturate(145%);
+  --cp-glass-blur: blur(28px) saturate(180%);
   --cp-shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.04), 0 1px 1px rgba(24, 24, 27, 0.02);
   --cp-shadow-ceramic:
     0 1px 2px rgba(24, 24, 27, 0.04), 0 8px 24px -6px rgba(24, 24, 27, 0.07),
@@ -105,7 +115,7 @@
   --cp-bg-canvas: #101016;
   --cp-bg-canvas-glow:
     radial-gradient(ellipse 80% 50% at 50% -10%, rgba(92, 86, 220, 0.16), transparent 65%),
-    radial-gradient(ellipse 60% 40% at 85% 0%, rgba(245, 158, 11, 0.06), transparent 55%);
+    radial-gradient(ellipse 60% 40% at 85% 0%, rgba(20, 184, 166, 0.08), transparent 55%);
   --cp-bg-rail: rgba(16, 16, 22, 0.82);
   --cp-bg-glass: rgba(22, 22, 30, 0.68);
   --cp-bg-surface: rgba(22, 22, 31, 0.72);
@@ -130,9 +140,9 @@
   --cp-spotlight: radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.08), transparent 70%);
 
   /* Dark Indigo Accent */
-  --cp-accent-solid: #5c56dc;
+  --cp-accent-solid: #5852d6;
   --cp-accent-hover: #6e68ea;
-  --cp-accent-gradient: linear-gradient(135deg, #746ff5 0%, #524cd4 100%);
+  --cp-accent-gradient: linear-gradient(180deg, #5852d6 0%, #4842c4 100%);
   --cp-accent-text: #9e9af9;
   --cp-accent-tint: rgba(92, 86, 220, 0.18);
   --cp-accent-border: rgba(158, 154, 249, 0.28);
@@ -158,6 +168,12 @@
   --cp-source-ai-fg: #a5b4fc;
   --cp-source-ai-bg: rgba(99, 102, 241, 0.16);
   --cp-source-ai-border: rgba(165, 180, 252, 0.26);
+  --cp-source-user-fg: #e4e4e7;
+  --cp-source-user-bg: rgba(255, 255, 255, 0.08);
+  --cp-source-user-border: rgba(228, 228, 231, 0.2);
+  --cp-source-score-fg: #93c5fd;
+  --cp-source-score-bg: rgba(59, 130, 246, 0.15);
+  --cp-source-score-border: rgba(147, 197, 253, 0.26);
 
   /* Dark Optical Elevation */
   --cp-glass-blur: blur(32px) saturate(160%);

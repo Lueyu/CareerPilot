@@ -12,8 +12,10 @@ type HonestRadarProps<T extends RadarDomain = RadarDomain> = {
   domains: ReadonlyArray<T>;
   selectedKey?: string | null;
   onSelectDomain?: (domain: T) => void;
+  ariaLabel?: string;
   emptyLabel?: string;
   unknownLabel?: string;
+  targetLabel?: string;
 };
 
 const RADAR_CX = 190;
@@ -64,8 +66,10 @@ export function HonestRadar<T extends RadarDomain = RadarDomain>({
   domains,
   selectedKey,
   onSelectDomain,
+  ariaLabel = "能力域实证雷达图：展示已实证能力与岗位目标及未实证维度。",
   emptyLabel = "雷达图至少需要三个岗位能力域。",
   unknownLabel = "未实证",
+  targetLabel = "目标",
 }: HonestRadarProps<T>) {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const count = domains.length;
@@ -105,7 +109,7 @@ export function HonestRadar<T extends RadarDomain = RadarDomain>({
       className="cp-radar-svg"
       viewBox="0 0 380 256"
       role={onSelectDomain ? "group" : "img"}
-      aria-label="能力域实证雷达图：展示已实证能力与岗位目标及未实证维度。"
+      aria-label={ariaLabel}
     >
       {GRID_LEVELS.map((level) => (
         <polygon key={level} points={polygonPoints(() => level)} className="cp-radar-grid" />
@@ -147,7 +151,7 @@ export function HonestRadar<T extends RadarDomain = RadarDomain>({
 
         const targetDisplay = formatSafeTarget(domain.target);
         const summary = unknown
-          ? `${domain.name} · ${unknownLabel}（目标 ${targetDisplay}）`
+          ? `${domain.name} · ${unknownLabel} (${targetLabel} ${targetDisplay})`
           : `${domain.name} · ${domain.current} / ${targetDisplay}`;
 
         const handleKeyDown = (event: KeyboardEvent<SVGGElement>) => {

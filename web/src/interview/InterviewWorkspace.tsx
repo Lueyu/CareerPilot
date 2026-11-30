@@ -31,6 +31,7 @@ export default function InterviewWorkspace() {
       <ErrorBoundary
         title={english ? "Something went wrong in this view" : "当前视图遇到意外错误"}
         resetLabel={english ? "Reload view" : "重新加载视图"}
+        fallbackMessage={english ? "Unknown error" : "未知错误"}
       >
         <Suspense
           fallback={

@@ -143,6 +143,21 @@ test("tokens-v4.css defines Ceramic Light, Smoked Obsidian Dark parity, legacy -
 
   // Smoked Obsidian Dark key tokens
   assert.match(darkBlock, /color-scheme:\s*dark;/);
+  assert.match(lightProps.get("--cp-glass-blur") ?? "", /^blur\(28px\) saturate\(180%\)$/i);
+  assert.match(darkProps.get("--cp-bg-canvas-glow") ?? "", /rgba\(20,\s*184,\s*166,\s*0\.08\)/);
+  assert.match(lightBlock, /font-family:\s*var\(--cp-font-sans\);/);
+  assert.match(lightBlock, /background-color:\s*var\(--cp-bg-canvas\);/);
+  assert.match(lightBlock, /background-image:\s*var\(--cp-bg-canvas-glow\);/);
+  assert.match(lightBlock, /color:\s*var\(--cp-text-primary\);/);
+
+  for (const sourceGroup of ["repo", "ai", "user", "score"]) {
+    for (const part of ["fg", "bg", "border"]) {
+      const token = `--cp-source-${sourceGroup}-${part}`;
+      assert.ok(lightProps.has(token), `Ceramic Light missing ${token}`);
+      assert.ok(darkProps.has(token), `Smoked Obsidian Dark missing ${token}`);
+    }
+  }
+
   for (const [token, expected] of [
     ["--cp-bg-canvas", "#101016"],
     ["--cp-bg-glass", "rgba(22, 22, 30, 0.68)"],
@@ -152,7 +167,7 @@ test("tokens-v4.css defines Ceramic Light, Smoked Obsidian Dark parity, legacy -
     ["--cp-bg-code", "#0d0d12"],
     ["--cp-border-subtle", "rgba(255, 255, 255, 0.05)"],
     ["--cp-rim-highlight", "inset 0 1px 0 rgba(255, 255, 255, 0.06)"],
-    ["--cp-accent-solid", "#5c56dc"],
+    ["--cp-accent-solid", "#5852d6"],
     ["--cp-accent-text", "#9e9af9"],
     ["--cp-glass-blur", "blur(32px) saturate(160%)"],
   ]) {
@@ -1712,8 +1727,284 @@ test("InterviewWorkspace imports CSS in optical override order and wraps routes 
 
   assert.match(
     source,
+    /<ErrorBoundary[\s\S]*?fallbackMessage=\{english \? "Unknown error" : "未知错误"\}/,
+    "Expected ErrorBoundary fallbackMessage i18n prop",
+  );
+  assert.match(
+    source,
     /<div\s+className="cp-workspace-suspense"\s+role="status"\s+aria-label=\{english \? "Loading workspace…" : "正在打开工作区…"\}\s*>\s*<SkeletonCard\s+lines=\{3\}\s*\/>\s*<\/div>/,
     "Expected SkeletonCard Suspense fallback inside .cp-workspace-suspense without inline styles",
   );
   assert.equal(/style=\{\{/.test(source), false, "InterviewWorkspace.tsx must not use inline style={{}}");
+});
+
+function parseHexRgb(hex) {
+  const clean = hex.replace("#", "");
+  assert.equal(clean.length, 6, `Expected 6-digit hex color, got "${hex}"`);
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function resolveColorOver(colorStr, backdropHex) {
+  const hexMatch = colorStr.trim().match(/^#([0-9a-f]{6})$/i);
+  if (hexMatch) return parseHexRgb(colorStr.trim());
+  const rgbaMatch = colorStr
+    .trim()
+    .match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i);
+  assert.ok(rgbaMatch, `Unsupported color format "${colorStr}"`);
+  const fg = [Number(rgbaMatch[1]), Number(rgbaMatch[2]), Number(rgbaMatch[3])];
+  const alpha = rgbaMatch[4] !== undefined ? Number(rgbaMatch[4]) : 1;
+  const bg = parseHexRgb(backdropHex);
+  return fg.map((channel, i) => channel * alpha + bg[i] * (1 - alpha));
+}
+
+function relativeLuminance([r8, g8, b8]) {
+  const [r, g, b] = [r8, g8, b8].map((v) => {
+    const s = v / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(fgStr, bgStr, backdropHex = "#000000") {
+  const l1 = relativeLuminance(resolveColorOver(fgStr, backdropHex));
+  const l2 = relativeLuminance(resolveColorOver(bgStr, backdropHex));
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+test("tokens-v4.css meets WCAG AA contrast for Light & Dark text, >= 5.5:1 primary button gradients/solids, and status badges", async () => {
+  const rawCss = await readFile(TOKENS_CSS_PATH, "utf8");
+  const css = stripCssComments(rawCss);
+  const lightProps = parseCustomProperties(extractCssBlock(css, ".interview-app"));
+  const darkProps = parseCustomProperties(extractCssBlock(css, '.interview-app[data-interview-theme="dark"]'));
+
+  for (const [label, props] of [
+    ["Ceramic Light", lightProps],
+    ["Smoked Obsidian Dark", darkProps],
+  ]) {
+    const canvas = props.get("--cp-bg-canvas");
+    const elevated = props.get("--cp-bg-elevated");
+    const onAccent = props.get("--cp-text-on-accent");
+
+    for (const textToken of ["--cp-text-primary", "--cp-text-secondary", "--cp-text-muted"]) {
+      const fg = props.get(textToken);
+      assert.ok(
+        contrastRatio(fg, canvas) >= 4.5,
+        `${label} ${textToken} (${fg}) on canvas (${canvas}) must be >= 4.5:1`,
+      );
+      assert.ok(
+        contrastRatio(fg, elevated) >= 4.5,
+        `${label} ${textToken} (${fg}) on elevated (${elevated}) must be >= 4.5:1`,
+      );
+    }
+
+    const accentSolid = props.get("--cp-accent-solid");
+    assert.ok(
+      contrastRatio(onAccent, accentSolid) >= 5.5,
+      `${label} ${onAccent} on --cp-accent-solid (${accentSolid}) must be >= 5.5:1`,
+    );
+
+    const gradientStops = [...(props.get("--cp-accent-gradient") ?? "").matchAll(/#[0-9a-f]{6}/gi)].map(
+      (m) => m[0],
+    );
+    assert.ok(gradientStops.length >= 2, `${label} --cp-accent-gradient must declare >= 2 hex stops`);
+    for (const stop of gradientStops) {
+      assert.ok(
+        contrastRatio(onAccent, stop) >= 5.5,
+        `${label} ${onAccent} on gradient stop (${stop}) must be >= 5.5:1`,
+      );
+    }
+
+    for (const status of ["pass", "partial", "gap", "unknown"]) {
+      const fg = props.get(`--cp-status-${status}-fg`);
+      const bg = props.get(`--cp-status-${status}-bg`);
+      assert.ok(
+        contrastRatio(fg, bg, elevated) >= 4.5,
+        `${label} --cp-status-${status}-fg (${fg}) on badge bg (${bg} over ${elevated}) must be >= 4.5:1`,
+      );
+      assert.ok(
+        contrastRatio(fg, elevated) >= 4.5,
+        `${label} --cp-status-${status}-fg (${fg}) on elevated (${elevated}) must be >= 4.5:1`,
+      );
+    }
+  }
+});
+
+test("kit.css defends button hovers and active detent pills against .ia-chat specificity and centers ErrorBoundary", async () => {
+  const rawKitCss = await readFile(KIT_CSS_PATH, "utf8");
+  const css = stripCssComments(rawKitCss);
+
+  for (const pattern of [
+    /\.interview-app\s+button\.cp-btn--primary:not\(:disabled\):hover\s*\{[\s\S]*?background:\s*var\(--cp-accent-gradient\);/,
+    /\.interview-app\s+button\.cp-btn--danger:not\(:disabled\):hover\s*\{[\s\S]*?background:/,
+    /\.interview-app\s+button\.cp-btn--secondary:not\(:disabled\):hover\s*\{[\s\S]*?background:\s*var\(--cp-bg-elevated\);/,
+    /\.interview-app\s+button\.cp-btn--ghost:not\(:disabled\):hover\s*\{[\s\S]*?background:\s*var\(--cp-bg-hover\);/,
+    /\.interview-app\s+button\.cp-hw-toggle:not\(:disabled\):hover\s*\{[\s\S]*?background:\s*transparent;/,
+    /\.interview-app\s+button\.cp-segmented-option:not\(:disabled\):hover\s*\{[\s\S]*?background:\s*transparent;/,
+    /\.interview-app\s+button\.cp-knob-detent-btn:not\(:disabled\):hover\s*\{[\s\S]*?background:\s*var\(--cp-bg-hover\);/,
+    /\.interview-app\s+\.cp-knob\s+button\.cp-knob-detent-btn\.is-active/,
+    /\.interview-app\s+button\.cp-dialog-close\s*\{[\s\S]*?padding:\s*0;/,
+    /\.interview-app\s+button\.cp-dialog-close:not\(:disabled\):hover\s*\{[\s\S]*?background:\s*var\(--cp-bg-hover\);/,
+    /\.interview-app\s+\.cp-error-boundary\s*\{[\s\S]*?min-height:\s*48vh;[\s\S]*?display:\s*grid;[\s\S]*?place-items:\s*center;/,
+  ]) {
+    assert.match(css, pattern, `Expected kit.css rule matching ${pattern}`);
+  }
+});
+
+test("HonestRadar, EvidenceGauge, AIThinkingOrb, and ErrorBoundary emit zero hardcoded Chinese when English i18n props are provided", () => {
+  const hasCjk = /[\u4e00-\u9fff]/;
+
+  const radarView = renderElement(
+    h(HonestRadar, {
+      ariaLabel: "Competency evidence radar",
+      emptyLabel: "Need at least 3 domains",
+      unknownLabel: "Unmeasured",
+      targetLabel: "Target",
+      domains: [
+        { key: "sys", name: "System Design", current: 3, target: 4 },
+        { key: "rag", name: "RAG Retrieval", current: null, target: 4, status: "UNKNOWN" },
+        { key: "eval", name: "Evaluation", current: 2, target: 3 },
+      ],
+    }),
+  );
+  const gaugeView = renderElement(
+    h(EvidenceGauge, {
+      subtitle: "Verified Domains",
+      unknownLabel: "Unknown",
+      domains: [
+        { key: "sys", name: "System Design", current: 3, target: 4 },
+        { key: "rag", name: "RAG Retrieval", current: null, target: 4, status: "UNKNOWN" },
+      ],
+    }),
+  );
+  const orbView = renderElement(
+    h(AIThinkingOrb, { defaultAriaLabel: "Thinking" }),
+  );
+
+  function ThrowNull() {
+    throw null;
+  }
+  const origConsoleError = console.error;
+  console.error = () => {};
+  const ebView = renderElement(
+    h(
+      ErrorBoundary,
+      {
+        title: "Something went wrong",
+        resetLabel: "Reload view",
+        fallbackMessage: "Unknown error",
+      },
+      h(ThrowNull),
+    ),
+  );
+
+  try {
+    for (const [name, view] of [
+      ["HonestRadar", radarView],
+      ["EvidenceGauge", gaugeView],
+      ["AIThinkingOrb", orbView],
+      ["ErrorBoundary", ebView],
+    ]) {
+      const serialized = JSON.stringify(view.toJSON());
+      assert.equal(hasCjk.test(serialized), false, `${name} leaked CJK text in English mode: ${serialized}`);
+    }
+  } finally {
+    console.error = origConsoleError;
+    act(() => radarView.unmount());
+    act(() => gaugeView.unmount());
+    act(() => orbView.unmount());
+    act(() => ebView.unmount());
+  }
+});
+
+test("ConfirmDialog Tab/Shift+Tab focus trap cycles between first and last buttons and pulls outside focus back inside", () => {
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const listeners = new Map();
+  let focusLog = [];
+  const makeBtn = (id) => ({
+    id,
+    focus() {
+      focusLog.push(id);
+      globalThis.document.activeElement = this;
+    },
+  });
+  const closeBtn = makeBtn("close");
+  const cancelBtn = makeBtn("cancel");
+  const confirmBtn = makeBtn("confirm");
+  const outsideBtn = makeBtn("outside");
+
+  globalThis.window = {
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type, fn) {
+      if (listeners.get(type) === fn) listeners.delete(type);
+    },
+  };
+  globalThis.document = { activeElement: outsideBtn };
+
+  const view = renderElement(
+    h(ConfirmDialog, {
+      open: true,
+      title: "Delete session",
+      confirmLabel: "Delete",
+      cancelLabel: "Cancel",
+      onConfirm() {},
+      onCancel() {},
+    }),
+    {
+      createNodeMock(element) {
+        if (element.type === "div" && element.props?.role === "dialog") {
+          return {
+            focus() {
+              focusLog.push("panel");
+            },
+            contains(node) {
+              return node === closeBtn || node === cancelBtn || node === confirmBtn;
+            },
+            querySelectorAll() {
+              return [closeBtn, cancelBtn, confirmBtn];
+            },
+          };
+        }
+        return null;
+      },
+    },
+  );
+
+  try {
+    const keydown = listeners.get("keydown");
+    assert.equal(typeof keydown, "function");
+    assert.deepEqual(focusLog, ["close"]);
+
+    // Shift+Tab from first -> wraps to last
+    let prevented = 0;
+    act(() => keydown({ key: "Tab", shiftKey: true, preventDefault: () => { prevented += 1; } }));
+    assert.equal(prevented, 1);
+    assert.equal(globalThis.document.activeElement, confirmBtn);
+
+    // Tab from last -> wraps to first
+    act(() => keydown({ key: "Tab", shiftKey: false, preventDefault: () => { prevented += 1; } }));
+    assert.equal(prevented, 2);
+    assert.equal(globalThis.document.activeElement, closeBtn);
+
+    // Focus escaped outside panel -> Tab pulls to first, Shift+Tab pulls to last
+    globalThis.document.activeElement = outsideBtn;
+    act(() => keydown({ key: "Tab", shiftKey: false, preventDefault: () => { prevented += 1; } }));
+    assert.equal(prevented, 3);
+    assert.equal(globalThis.document.activeElement, closeBtn);
+
+    globalThis.document.activeElement = outsideBtn;
+    act(() => keydown({ key: "Tab", shiftKey: true, preventDefault: () => { prevented += 1; } }));
+    assert.equal(prevented, 4);
+    assert.equal(globalThis.document.activeElement, confirmBtn);
+  } finally {
+    act(() => view.unmount());
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+  }
 });
