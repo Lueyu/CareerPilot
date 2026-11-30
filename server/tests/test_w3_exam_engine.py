@@ -307,6 +307,7 @@ async def test_ai_live_formal_exam_full_lifecycle_scores_and_updates_competency(
             select(SkillState).where(SkillState.workspace_id == test_workspace.id, SkillState.skill_id == skill.id)
         )
         assert st is not None
+        assert st.evidence_coverage == 4
 
 
 @pytest.mark.asyncio
@@ -432,6 +433,49 @@ async def test_w3_security_and_scoring_review_regressions(db_session, test_works
         assert q0["reference_answer"] is None
         assert "rubric" not in (q0.get("frozen") or {})
         assert "answer_html" not in (q0.get("frozen") or {})
+
+
+        # Verify completed rule-semantic-v2 formal exam writes OBSERVED_UNCALIBRATED and passes assessed_observations
+        sem_exam = (
+            await http.post(
+                "exams",
+                json={
+                    "kind": "bank_exam",
+                    "idempotency_key": uuid4().hex,
+                    "question_count": 1,
+                    "duration_minutes": 10,
+                    "interview_agent": {
+                        "mode": "test",
+                        "source": "ai_live",
+                        "topic": "Semantic Fill Blank Evidence",
+                        "question_mix": {"fill_blank": 1},
+                    },
+                },
+            )
+        ).raise_for_status().json()
+        sem_exam_id = sem_exam["id"]
+        (await http.post(
+            f"exams/{sem_exam_id}/answers",
+            json={"order_no": 1, "structured_answer": {"blanks": ["indeterminate state"]}, "expected_revision": 0},
+        )).raise_for_status()
+        sem_queued = (await http.post(f"exams/{sem_exam_id}/submit", json={"answers": []})).raise_for_status().json()
+        sem_claim = await jobs.claim_step(db_session, "w3-worker-sem-formal")
+        assert sem_claim is not None and sem_claim.run_id == sem_queued["task_id"]
+        sem_res = await worker.evaluate(sem_claim, {})
+        assert sem_res["judge_version"] == "rule-semantic-v2"
+        await jobs.complete_step(db_session, sem_claim, sem_res)
+        await worker.reconcile(factory)
+        from app.services.competency import assessed_observations
+        sem_ev = await db_session.scalar(
+            select(Evidence).where(
+                Evidence.workspace_id == test_workspace.id,
+                Evidence.source_ref == f"exam:{sem_exam_id}#q1",
+            )
+        )
+        assert sem_ev is not None
+        assert sem_ev.grade == "OBSERVED_UNCALIBRATED"
+        assert sem_ev.support == 0.0
+        assert len(assessed_observations([sem_ev])) == 1
 
 
 pytestmark = pytest.mark.usefixtures("enrolled_default_owner")

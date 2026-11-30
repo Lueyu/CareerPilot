@@ -113,7 +113,7 @@ export function TimedExam({
   const [checkSubmission, setCheckSubmission] = useState(false);
   const [error, setError] = useState("");
   const action = useRef(false);
-  const blankInputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const blankInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   const remaining = useRemaining(attempt, receivedAt);
   const outOfTime = remaining === 0;
   const draft = useExamDraft(
@@ -177,10 +177,6 @@ export function TimedExam({
       : [...cur, optionIndex].sort((a, b) => a - b);
     draft.edit(index, { choice_indices: next });
   };
-
-  useEffect(() => {
-    blankInputRefs.current = [];
-  }, [order]);
 
   const shortcutStateRef = useRef({
     disabled: false,
@@ -557,11 +553,16 @@ export function TimedExam({
                       return <span key={`${order}-t-${sIdx}`}>{seg.text}</span>;
                     }
                     const ordinal = renderedBlankOrdinal++;
+                    const refKey = `${order}:${ordinal}`;
                     return (
                       <input
                         key={`${order}-b-${sIdx}-${seg.index}`}
                         ref={(el) => {
-                          blankInputRefs.current[ordinal] = el;
+                          if (el) {
+                            blankInputRefs.current.set(refKey, el);
+                          } else {
+                            blankInputRefs.current.delete(refKey);
+                          }
                         }}
                         type="text"
                         className={`cp-blank-slot${(blanksValues[seg.index] ?? "").trim() ? " is-filled" : ""}`}
@@ -584,7 +585,7 @@ export function TimedExam({
                         }}
                         onKeyDown={(event) => {
                           if (event.key === "Tab" && !event.shiftKey) {
-                            const nextInput = blankInputRefs.current[ordinal + 1];
+                            const nextInput = blankInputRefs.current.get(`${order}:${ordinal + 1}`);
                             if (nextInput) {
                               event.preventDefault();
                               triggerTactile("tick");

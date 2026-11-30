@@ -613,6 +613,7 @@ async def _finalize_exam(session: AsyncSession, ws: Workspace, exam: Exam, trace
             "rule_v1": sum(1 for eq in exam.questions if eq.answer and eq.answer.judge_version == "rule-v1"),
             "judge_v2": sum(1 for eq in exam.questions if eq.answer and eq.answer.judge_version == "judge-v2"),
             "rule_v2": sum(1 for eq in exam.questions if eq.answer and eq.answer.judge_version == "rule-v2"),
+            "rule_semantic_v2": sum(1 for eq in exam.questions if eq.answer and eq.answer.judge_version == "rule-semantic-v2"),
         },
     }
 
@@ -667,7 +668,7 @@ async def _finalize_exam(session: AsyncSession, ws: Workspace, exam: Exam, trace
         verdict = answer.verdict if answer else "WRONG"
         support = {"CORRECT": 0.6, "PARTIAL": 0.15, "WRONG": -0.4}.get(verdict, 0.0)
         grade = "VERIFIED" if verdict == "CORRECT" else ("MEDIUM" if verdict == "PARTIAL" else "LOW")
-        if answer.judge_version in ('judge-v2', 'rule-v2') and fb.get('validation_status') == 'VALID' \
+        if answer.judge_version in ('judge-v2', 'rule-v2', 'rule-semantic-v2') and fb.get('validation_status') == 'VALID' \
                 and fb.get('calibration_status') not in ('CALIBRATED', 'HUMAN_CALIBRATED'):
             # Structural validation and a high answer score do not establish
             # calibrated reliability. Retain the scored observation for the
