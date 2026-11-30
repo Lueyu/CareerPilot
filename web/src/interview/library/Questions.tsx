@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api, workspaceStorageKey, type BankData, type QuestionDetail } from "../../api/client";
 import { bankSourcePresentation } from "../../lib/bankSource";
 import { useBankInventory } from "./useBankInventory";
@@ -146,7 +147,10 @@ function QuestionReference({ question }: { question: Question }) {
 }
 
 export default function Questions() {
-  const [query, setQuery] = useState("");
+  const [searchParams] = useSearchParams();
+  const urlQuery = searchParams.get("q") ?? "";
+  const [query, setQuery] = useState(urlQuery);
+  const lastUrlQuery = useRef(urlQuery);
   const [topic, setTopic] = useState("");
   const [difficulty, setDifficulty] = useState("");
   const [sort, setSort] = useState("default");
@@ -161,6 +165,15 @@ export default function Questions() {
   const [favoriteError, setFavoriteError] = useState("");
   const key = workspaceStorageKey("interview-library-favorites");
   const [favorites, setFavorites] = useState(() => readFavorites(key));
+
+  useEffect(() => {
+    if (urlQuery !== lastUrlQuery.current) {
+      lastUrlQuery.current = urlQuery;
+      setQuery(urlQuery);
+      setOffset(0);
+      setSelection(undefined);
+    }
+  }, [urlQuery]);
   const source = useBankInventory(
     "/bank?" +
       new URLSearchParams({
