@@ -8,8 +8,11 @@ import ExamWorkspace, { ExamConfiguration } from "./exam/ExamWorkspace";
 import InterviewSettings from "./InterviewSettings";
 import InterviewShell from "./InterviewShell";
 import { InterviewAppearance } from "./appearance";
+import { ErrorBoundary, SkeletonCard } from "./kit";
 import { interviewLocation } from "./legacyLocation";
 import "./interview.css";
+import "./styles/tokens-v4.css";
+import "./kit/kit.css";
 
 const Library = lazy(() => import("./library/Library"));
 const Competency = lazy(() => import("./library/Competency"));
@@ -25,42 +28,58 @@ export default function InterviewWorkspace() {
   const english = useLocale() === "en";
   return (
     <InterviewAppearance key={getWorkspace()}>
-      <Suspense
-        fallback={<p role="status">{english ? "Loading workspace…" : "正在打开工作区…"}</p>}
+      <ErrorBoundary
+        title={english ? "Something went wrong in this view" : "当前视图遇到意外错误"}
+        resetLabel={english ? "Reload view" : "重新加载视图"}
+        fallbackMessage={english ? "Unknown error" : "未知错误"}
       >
-        <Routes>
-          <Route element={<InterviewShell />}>
+        <Suspense
+          fallback={
+            <div
+              className="cp-workspace-suspense"
+              role="status"
+              aria-label={english ? "Loading workspace…" : "正在打开工作区…"}
+            >
+              <SkeletonCard lines={3} />
+            </div>
+          }
+        >
+          <Routes>
+            <Route element={<InterviewShell />}>
+              <Route
+                path="/chat/:sessionId?"
+                element={
+                  <ChatWorkspace
+                    renderExamConfig={(options) => <ExamConfiguration {...options} />}
+                  />
+                }
+              />
+              <Route path="/chat/exam" element={<ExamWorkspace />} />
+              <Route path="/library/:section?" element={<Library />} />
+              <Route path="/competency" element={<Competency />} />
+              <Route path="/settings" element={<InterviewSettings />} />
+              <Route path="/settings/account" element={<InterviewSettings />} />
+            </Route>
             <Route
-              path="/chat/:sessionId?"
+              path="/chat/exam/:attemptId"
               element={
-                <ChatWorkspace renderExamConfig={(options) => <ExamConfiguration {...options} />} />
+                <div className="ia-focus">
+                  <ExamWorkspace />
+                </div>
               }
             />
-            <Route path="/chat/exam" element={<ExamWorkspace />} />
-            <Route path="/library/:section?" element={<Library />} />
-            <Route path="/competency" element={<Competency />} />
-            <Route path="/settings" element={<InterviewSettings />} />
-            <Route path="/settings/account" element={<InterviewSettings />} />
-          </Route>
-          <Route
-            path="/chat/exam/:attemptId"
-            element={
-              <div className="ia-focus">
-                <ExamWorkspace />
-              </div>
-            }
-          />
-          <Route
-            path="/chat/exam/:attemptId/report"
-            element={
-              <div className="ia-focus">
-                <ExamWorkspace />
-              </div>
-            }
-          />
-          <Route path="*" element={<RedirectToInterview />} />
-        </Routes>
-      </Suspense>
+            <Route
+              path="/chat/exam/:attemptId/report"
+              element={
+                <div className="ia-focus">
+                  <ExamWorkspace />
+                </div>
+              }
+            />
+            <Route path="*" element={<RedirectToInterview />} />
+          </Routes>
+        </Suspense>
+      </ErrorBoundary>
       <WorkspaceSwitcher />
     </InterviewAppearance>
   );

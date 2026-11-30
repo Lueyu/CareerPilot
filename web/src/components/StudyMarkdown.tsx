@@ -6,6 +6,7 @@ import math from 'remark-math';
 import katex from 'rehype-katex';
 import highlight from 'rehype-highlight';
 import 'katex/dist/katex.min.css';
+import './studyRich.css';
 
 function Code({ children }: { children?: ReactNode }) {
   const t = useT();

@@ -21,6 +21,24 @@ export const workflows = [
 
 export type Role = (typeof roles)[number]["id"];
 export type Workflow = (typeof workflows)[number]["id"];
+export type InterviewerPressure = "gentle" | "realistic" | "stress";
+
+export interface MessageTraceStep {
+  label: string;
+  stage?: string;
+  durationMs?: number;
+}
+
+export interface MessageTrace {
+  stage?: string;
+  model?: string;
+  reasoning?: string;
+  error_kind?: string;
+  duration_ms?: number;
+  totalMs?: number;
+  steps?: MessageTraceStep[];
+  [key: string]: unknown;
+}
 export type Intent =
   | "exam"
   | "plan"
@@ -94,6 +112,8 @@ export interface Message {
   action?: string;
   blocks?: Artifact[];
   library_inventory?: LibraryInventory;
+  model?: string | null;
+  trace?: MessageTrace | null;
 }
 
 export interface Session {

@@ -1,11 +1,15 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { api, getWorkspace, type SettingsOverview } from "../api/client";
+import { api, getWorkspace, workspaceStorageKey, type SettingsOverview } from "../api/client";
 import { useAppState } from "../components/AppState";
 import LanguageSelector from "../components/LanguageSelector";
-import { useLocale } from "../i18n";
-import { InterviewIcon } from "./InterviewIcon";
+import { useWorkspaceSession } from "../components/WorkspaceLogin";
+import { useLocale, useT } from "../i18n";
+import CommandPalette from "./CommandPalette";
 import { useInterviewAppearance } from "./appearance";
+import { BrandEmblem } from "./kit/BrandEmblem";
+import { Icon } from "./kit/Icon";
+import { Keycap } from "./kit/TactileControls";
 
 const destinations = [
   { to: "/chat", icon: "chat", zh: "聊天工作台", en: "Chat workspace" },
@@ -14,25 +18,136 @@ const destinations = [
   { to: "/settings", icon: "settings", zh: "设置", en: "Settings" },
 ] as const;
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 type Recent = { id: number; title: string };
+type Focusable = { focus: () => void; isConnected?: boolean };
+
+function isFocusable(value: unknown): value is Focusable {
+  return (
+    typeof value === "object" && value !== null && typeof (value as Focusable).focus === "function"
+  );
+}
+
+function readRailCollapsed(storageKey: string): boolean {
+  try {
+    return localStorage.getItem(storageKey) === "true";
+  } catch {
+    return false;
+  }
+}
+
 export default function InterviewShell() {
   const { dark, setPreference } = useInterviewAppearance();
-  const { setWsOpen } = useAppState();
+  const { wsOpen, setWsOpen } = useAppState();
+  const { canSignOut, signOut } = useWorkspaceSession();
+  const t = useT();
+  const workspace = getWorkspace();
+  const railStorageKey = workspaceStorageKey("cp-rail-collapsed");
+
   const [overview, setOverview] = useState<SettingsOverview>();
   const [recent, setRecent] = useState<Recent[]>([]);
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() =>
+    readRailCollapsed(railStorageKey),
+  );
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const drawerCloseBtnRef = useRef<HTMLButtonElement>(null);
+  const drawerPrevFocusRef = useRef<Focusable | null>(null);
+  const drawerWasOpenRef = useRef(false);
+  const drawerBackdropDownRef = useRef(false);
+  const drawerSkipFocusRestoreRef = useRef(false);
+  const cmdOpenRef = useRef(cmdOpen);
+  cmdOpenRef.current = cmdOpen;
+  const wsOpenRef = useRef(wsOpen);
+  wsOpenRef.current = wsOpen;
+
   const location = useLocation();
   const navigate = useNavigate();
   const english = useLocale() === "en";
   const label = (zh: string, en: string) => (english ? en : zh);
-  const workspace = getWorkspace();
+
   const page = destinations.find(
     (item) => location.pathname === item.to || location.pathname.startsWith(item.to + "/"),
   );
   const currentTitle = page ? label(page.zh, page.en) : label("聊天工作台", "Chat workspace");
   const isChat = page?.to === "/chat";
   const displayName = overview?.account?.display_name || overview?.workspace?.name || "CareerPilot";
-  const avatar = Array.from(displayName)[0];
+  const avatar = Array.from(displayName)[0] ?? "C";
   const memoryCount = overview?.counts?.memory ?? 0;
+  const memoryAriaLabel =
+    memoryCount > 0
+      ? label(`会话记忆（${memoryCount}）`, `Memories (${memoryCount})`)
+      : label("记忆", "Memory");
+
+  useEffect(() => {
+    setRailCollapsed(readRailCollapsed(railStorageKey));
+  }, [railStorageKey]);
+
+  useEffect(() => {
+    setMobileDrawerOpen(false);
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    if (
+      !mobileDrawerOpen ||
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mq = window.matchMedia("(min-width: 769px)");
+    if (mq.matches) {
+      setMobileDrawerOpen(false);
+      return;
+    }
+    const onChange = (event?: MediaQueryListEvent) => {
+      if (event ? event.matches : mq.matches) {
+        setMobileDrawerOpen(false);
+      }
+    };
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, [mobileDrawerOpen]);
+
+  useLayoutEffect(() => {
+    if (mobileDrawerOpen) {
+      drawerWasOpenRef.current = true;
+      drawerSkipFocusRestoreRef.current = false;
+      const focused = typeof document !== "undefined" ? document.activeElement : null;
+      drawerPrevFocusRef.current = isFocusable(focused) ? focused : null;
+      if (drawerCloseBtnRef.current?.focus) {
+        drawerCloseBtnRef.current.focus();
+      } else {
+        const panel = drawerRef.current;
+        const focusables =
+          panel && typeof panel.querySelectorAll === "function"
+            ? Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+            : [];
+        if (focusables.length > 0) focusables[0].focus?.();
+        else panel?.focus?.();
+      }
+    } else if (drawerWasOpenRef.current) {
+      drawerWasOpenRef.current = false;
+      drawerBackdropDownRef.current = false;
+      const previous = drawerPrevFocusRef.current;
+      drawerPrevFocusRef.current = null;
+      const skipRestore =
+        drawerSkipFocusRestoreRef.current || cmdOpenRef.current || wsOpenRef.current;
+      drawerSkipFocusRestoreRef.current = false;
+      if (!skipRestore) {
+        if (previous && previous.isConnected !== false) {
+          previous.focus();
+        } else {
+          mobileMenuBtnRef.current?.focus?.();
+        }
+      }
+    }
+  }, [mobileDrawerOpen]);
 
   useEffect(() => {
     let current = true;
@@ -56,7 +171,7 @@ export default function InterviewShell() {
     let current = true;
     const refresh = () => {
       void api
-        .get<{ items: Recent[] }>("/study/sessions?limit=5")
+        .get<{ items: Recent[] }>("/study/sessions?limit=6")
         .then((value) => {
           if (current) setRecent(value.items ?? []);
         })
@@ -70,97 +185,279 @@ export default function InterviewShell() {
     };
   }, [workspace, location.pathname]);
 
-  function openMemory() {
+  useEffect(() => {
+    function onWindowKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "k"
+      ) {
+        const hasBlockingDialog =
+          typeof document !== "undefined" &&
+          typeof document.querySelector === "function" &&
+          Boolean(document.querySelector("dialog[open], .cp-dialog-panel, .modal-mask"));
+        if (wsOpen || hasBlockingDialog) return;
+        event.preventDefault();
+        if (!event.repeat) {
+          if (mobileDrawerOpen) drawerSkipFocusRestoreRef.current = true;
+          setMobileDrawerOpen(false);
+          setCmdOpen((open) => !open);
+        }
+        return;
+      }
+      if (mobileDrawerOpen && !cmdOpen) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setMobileDrawerOpen(false);
+          return;
+        }
+        if (event.key === "Tab") {
+          const panel = drawerRef.current;
+          if (!panel || typeof panel.querySelectorAll !== "function") return;
+          const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+          if (items.length === 0) return;
+          const first = items[0];
+          const last = items[items.length - 1];
+          const active = typeof document !== "undefined" ? document.activeElement : null;
+          const insidePanel =
+            active !== null &&
+            (active === panel ||
+              (typeof panel.contains === "function"
+                ? panel.contains(active as Node)
+                : items.includes(active as HTMLElement)));
+          if (!insidePanel) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus?.();
+            return;
+          }
+          if (event.shiftKey) {
+            if (active === first || active === panel) {
+              event.preventDefault();
+              last.focus?.();
+            }
+          } else if (active === last) {
+            event.preventDefault();
+            first.focus?.();
+          }
+        }
+      }
+    }
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [cmdOpen, mobileDrawerOpen, wsOpen]);
+
+  const openMemory = useCallback(() => {
     if (isChat && location.pathname !== "/chat/exam") {
       window.dispatchEvent(new CustomEvent("interview-memory-open"));
     } else {
       navigate("/chat?memory=1");
     }
+  }, [isChat, location.pathname, navigate]);
+
+  const toggleTheme = useCallback(() => {
+    setPreference(dark ? "light" : "dark");
+  }, [dark, setPreference]);
+
+  const closeCmd = useCallback(() => {
+    setCmdOpen(false);
+  }, []);
+
+  function toggleRail() {
+    setRailCollapsed((previous) => {
+      const next = !previous;
+      try {
+        localStorage.setItem(railStorageKey, String(next));
+      } catch {
+        /* Storage may be unavailable in private browsing. */
+      }
+      return next;
+    });
   }
 
-  function nav(className: string, mobile = false): ReactNode {
+  function renderNav(
+    className: string,
+    options?: { mobile?: boolean; collapsed?: boolean; onNavigate?: () => void },
+  ): ReactNode {
+    const mobile = options?.mobile ?? false;
+    const collapsed = options?.collapsed ?? false;
     return (
       <nav className={className} aria-label={label("工作区导航", "Workspace navigation")}>
-        {destinations.map((item) => (
-          <NavLink key={item.to} to={item.to}>
-            <InterviewIcon name={item.icon} />
-            <span>
-              {mobile && item.to === "/chat" ? label("对话", "Chat") : label(item.zh, item.en)}
-            </span>
-          </NavLink>
-        ))}
+        {destinations.map((item) => {
+          const fullLabel = label(item.zh, item.en);
+          const text = mobile && item.to === "/chat" ? label("对话", "Chat") : fullLabel;
+          return (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              title={fullLabel}
+              aria-label={mobile ? text : fullLabel}
+              onClick={options?.onNavigate}
+            >
+              <Icon name={item.icon} size={18} />
+              {!collapsed && <span>{text}</span>}
+            </NavLink>
+          );
+        })}
       </nav>
     );
   }
 
+  const railToggleLabel = railCollapsed
+    ? label("展开侧边栏", "Expand sidebar")
+    : label("收起侧边栏", "Collapse sidebar");
+
   return (
-    <div className="ia-shell">
-      <aside className="ia-rail">
-        <Link className="ia-brand" to="/chat">
-          <span>
-            <InterviewIcon name="brand" size={22} />
-          </span>
-          CareerPilot
-        </Link>
-        <Link className="ia-new" to="/chat?new=1">
-          <InterviewIcon name="plus" size={17} />
-          {label("新对话", "New conversation")}
-        </Link>
-        {nav("ia-nav")}
-        <section className="ia-recent" aria-label={label("最近对话", "Recent conversations")}>
-          <h2>{label("最近对话", "Recent conversations")}</h2>
-          {recent.length === 0 && (
-            <p>{label("保存的对话会显示在这里", "Saved conversations appear here")}</p>
-          )}
-          {recent.map((item) => (
-            <NavLink end key={item.id} to={"/chat/" + item.id} title={item.title}>
-              <InterviewIcon name="chat" size={14} />
-              <span>{item.title}</span>
-            </NavLink>
-          ))}
-        </section>
-        <div className="ia-account">
-          <button type="button" onClick={() => setWsOpen(true)} className="ia-account-switch">
-            <span className="ia-avatar">{avatar}</span>
+    <div className="ia-shell" data-rail-collapsed={railCollapsed ? "true" : "false"}>
+      <aside className="ia-rail" aria-label={label("侧边导航栏", "Sidebar navigation")}>
+        <div className="ia-rail-head">
+          <Link className="ia-brand" to="/chat" title="CareerPilot" aria-label="CareerPilot">
             <span>
-              <strong>{displayName}</strong>
-              <small>
-                {overview?.workspace?.is_demo
-                  ? label("演示工作区", "Demo workspace")
-                  : label("个人工作区", "Personal workspace")}
-              </small>
+              <BrandEmblem size={28} />
             </span>
-            <InterviewIcon name="chevron" size={14} />
+            {!railCollapsed && <span className="ia-brand-name">CareerPilot</span>}
+          </Link>
+          <button
+            type="button"
+            className="ia-rail-toggle"
+            onClick={toggleRail}
+            aria-expanded={!railCollapsed}
+            aria-label={railToggleLabel}
+            title={railToggleLabel}
+          >
+            <Icon name={railCollapsed ? "chevron-right" : "chevron-left"} size={15} />
           </button>
         </div>
+
+        <Link
+          className="ia-new"
+          to="/chat?new=1"
+          title={label("新对话", "New conversation")}
+          aria-label={label("新对话", "New conversation")}
+        >
+          <Icon name="plus" size={17} />
+          {!railCollapsed && <span>{label("新对话", "New conversation")}</span>}
+        </Link>
+
+        {renderNav("ia-nav", { collapsed: railCollapsed })}
+
+        {!railCollapsed && (
+          <section className="ia-recent" aria-label={label("最近对话", "Recent conversations")}>
+            <h2>{label("最近对话", "Recent conversations")}</h2>
+            {recent.length === 0 && (
+              <p>{label("保存的对话会显示在这里", "Saved conversations appear here")}</p>
+            )}
+            {recent.map((item) => (
+              <NavLink end key={item.id} to={"/chat/" + item.id} title={item.title}>
+                <Icon name="chat" size={14} />
+                <span>{item.title}</span>
+              </NavLink>
+            ))}
+          </section>
+        )}
+
+        <div className="ia-account">
+          <button
+            type="button"
+            onClick={() => setWsOpen(true)}
+            className="ia-account-switch"
+            title={label("切换工作区", "Switch workspace")}
+            aria-label={label("切换工作区", "Switch workspace")}
+          >
+            <span className="ia-avatar">{avatar}</span>
+            {!railCollapsed && (
+              <span className="ia-account-meta">
+                <strong>{displayName}</strong>
+                <small>
+                  {overview?.workspace?.is_demo
+                    ? label("演示工作区", "Demo workspace")
+                    : label("个人工作区", "Personal workspace")}
+                </small>
+              </span>
+            )}
+            {!railCollapsed && <Icon name="chevron" size={14} />}
+          </button>
+          {canSignOut && (
+            <button
+              type="button"
+              className="ia-signout"
+              onClick={signOut}
+              title={t("shell.signOutWorkspace")}
+              aria-label={t("shell.signOutWorkspace")}
+            >
+              <Icon name="arrow-right" size={15} />
+              {!railCollapsed && <span>{t("shell.signOutWorkspace")}</span>}
+            </button>
+          )}
+        </div>
       </aside>
+
       <div className="ia-main">
         <header className="ia-topbar">
           <div className="ia-location">
-            <InterviewIcon name="panel" size={17} />
+            <button
+              ref={mobileMenuBtnRef}
+              type="button"
+              className="ia-mobile-menu-btn"
+              onClick={() => setMobileDrawerOpen((open) => !open)}
+              aria-expanded={mobileDrawerOpen}
+              aria-controls="ia-mobile-drawer"
+              aria-label={label("打开导航菜单", "Open navigation menu")}
+              title={label("打开导航菜单", "Open navigation menu")}
+            >
+              <Icon name="menu" size={18} />
+            </button>
+            <Icon name={page?.icon ?? "chat"} size={17} className="ia-location-icon" />
             <strong>{currentTitle}</strong>
             {overview?.workspace?.is_demo && (
               <span className="ia-demo">{label("演示数据", "Demo")}</span>
             )}
           </div>
           <div className="ia-top-tools">
+            <button
+              type="button"
+              className="ia-cmdk-trigger"
+              onClick={() => {
+                if (mobileDrawerOpen) drawerSkipFocusRestoreRef.current = true;
+                setMobileDrawerOpen(false);
+                setCmdOpen(true);
+              }}
+              aria-label={label("打开快捷命令面板 (⌘K)", "Open command palette (⌘K)")}
+              aria-keyshortcuts="Meta+K Control+K"
+            >
+              <Icon name="search" size={14} />
+              <span className="ia-cmdk-label">{label("搜索或跳转", "Search or jump")}</span>
+              <Keycap aria-hidden="true">⌘K</Keycap>
+            </button>
             <LanguageSelector compact />
-            <button type="button" className="ia-memory-indicator" onClick={openMemory}>
+            <button
+              type="button"
+              className="ia-memory-indicator"
+              onClick={openMemory}
+              aria-label={memoryAriaLabel}
+              title={memoryAriaLabel}
+            >
               <span className="ia-dot" data-ready={memoryCount > 0} />
-              {memoryCount > 0 ? label("查看会话记忆", "View memories") : label("记忆", "Memory")}
-              <InterviewIcon name="chevron" size={13} />
+              <span className="ia-memory-label">
+                {memoryCount > 0 ? label("会话记忆", "Memories") : label("记忆", "Memory")}
+              </span>
+              {memoryCount > 0 && <span className="ia-memory-count cp-tabular">{memoryCount}</span>}
+              <Icon name="chevron" size={13} />
             </button>
             <button
               type="button"
               className="ia-theme"
-              onClick={() => setPreference(dark ? "light" : "dark")}
+              onClick={toggleTheme}
               aria-label={label(
                 dark ? "切换到浅色" : "切换到深色",
                 dark ? "Switch to light" : "Switch to dark",
               )}
             >
-              <InterviewIcon name={dark ? "sun" : "moon"} size={17} />
-              {dark ? label("浅色", "Light") : label("深色", "Dark")}
+              <Icon name={dark ? "sun" : "moon"} size={16} />
+              <span className="ia-theme-label">
+                {dark ? label("浅色", "Light") : label("深色", "Dark")}
+              </span>
             </button>
             <button
               type="button"
@@ -170,13 +467,156 @@ export default function InterviewShell() {
             >
               {avatar}
             </button>
+            {canSignOut && (
+              <button
+                type="button"
+                className="ia-top-signout"
+                onClick={signOut}
+                title={t("shell.signOutWorkspace")}
+                aria-label={t("shell.signOutWorkspace")}
+              >
+                <Icon name="arrow-right" size={15} />
+                <span>{t("shell.signOutWorkspace")}</span>
+              </button>
+            )}
           </div>
         </header>
         <main className="ia-stage" data-page={page?.icon}>
           <Outlet />
         </main>
-        {nav("ia-mobile-nav", true)}
+        {renderNav("ia-mobile-nav", { mobile: true })}
       </div>
+
+      {mobileDrawerOpen && (
+        <div
+          className="ia-drawer-backdrop"
+          onMouseDown={(event) => {
+            drawerBackdropDownRef.current = event.target === event.currentTarget;
+          }}
+          onClick={(event) => {
+            const shouldClose =
+              !event || (drawerBackdropDownRef.current && event.target === event.currentTarget);
+            drawerBackdropDownRef.current = false;
+            if (shouldClose) setMobileDrawerOpen(false);
+          }}
+        >
+          <aside
+            ref={drawerRef}
+            tabIndex={-1}
+            id="ia-mobile-drawer"
+            className="ia-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={label("导航菜单", "Navigation menu")}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="ia-drawer-head">
+              <Link className="ia-brand" to="/chat" onClick={() => setMobileDrawerOpen(false)}>
+                <span>
+                  <BrandEmblem size={28} />
+                </span>
+                <span className="ia-brand-name">CareerPilot</span>
+              </Link>
+              <button
+                ref={drawerCloseBtnRef}
+                type="button"
+                className="ia-drawer-close"
+                onClick={() => setMobileDrawerOpen(false)}
+                aria-label={label("关闭导航菜单", "Close navigation menu")}
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </header>
+
+            {overview?.workspace?.is_demo && (
+              <div className="ia-drawer-demo">
+                <span className="ia-demo">{label("演示数据", "Demo")}</span>
+                <small>
+                  {label(
+                    "演示工作区 · 与个人数据隔离",
+                    "Demo workspace · isolated from personal data",
+                  )}
+                </small>
+              </div>
+            )}
+
+            <Link className="ia-new" to="/chat?new=1" onClick={() => setMobileDrawerOpen(false)}>
+              <Icon name="plus" size={17} />
+              <span>{label("新对话", "New conversation")}</span>
+            </Link>
+
+            {renderNav("ia-nav ia-drawer-nav", {
+              onNavigate: () => setMobileDrawerOpen(false),
+            })}
+
+            <section
+              className="ia-recent ia-drawer-recent"
+              aria-label={label("最近对话", "Recent conversations")}
+            >
+              <h2>{label("最近对话", "Recent conversations")}</h2>
+              {recent.length === 0 && (
+                <p>{label("保存的对话会显示在这里", "Saved conversations appear here")}</p>
+              )}
+              {recent.map((item) => (
+                <NavLink
+                  end
+                  key={item.id}
+                  to={"/chat/" + item.id}
+                  title={item.title}
+                  onClick={() => setMobileDrawerOpen(false)}
+                >
+                  <Icon name="chat" size={14} />
+                  <span>{item.title}</span>
+                </NavLink>
+              ))}
+            </section>
+
+            <footer className="ia-drawer-footer">
+              <button
+                type="button"
+                className="ia-account-switch"
+                onClick={() => {
+                  drawerSkipFocusRestoreRef.current = true;
+                  setMobileDrawerOpen(false);
+                  setWsOpen(true);
+                }}
+              >
+                <span className="ia-avatar">{avatar}</span>
+                <span className="ia-account-meta">
+                  <strong>{displayName}</strong>
+                  <small>
+                    {overview?.workspace?.is_demo
+                      ? label("演示工作区", "Demo workspace")
+                      : label("个人工作区", "Personal workspace")}
+                  </small>
+                </span>
+                <Icon name="chevron" size={14} />
+              </button>
+              {canSignOut && (
+                <button
+                  type="button"
+                  className="ia-signout"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    signOut();
+                  }}
+                >
+                  <Icon name="arrow-right" size={15} />
+                  <span>{t("shell.signOutWorkspace")}</span>
+                </button>
+              )}
+            </footer>
+          </aside>
+        </div>
+      )}
+
+      <CommandPalette
+        open={cmdOpen}
+        onClose={closeCmd}
+        onOpenMemory={openMemory}
+        onToggleTheme={toggleTheme}
+        dark={dark}
+      />
     </div>
   );
 }
