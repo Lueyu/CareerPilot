@@ -491,3 +491,48 @@ async def test_study_chat_tool_followup_prefix_cache_http400_fallback_and_text_o
     assert text_only_tools == [None]
     assert ((row3.coach or {}).get("blocks") or []) == []
 
+
+@pytest.mark.asyncio
+async def test_llm_adapter_tools_rejected_settles_before_execution_zero_cost(monkeypatch):
+    import httpx
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from app.services import llm as llm_mod
+
+    settled = []
+
+    async def fake_reserve(*args, **kwargs):
+        return "call-tools-400"
+
+    async def fake_settle(call_id, usage, *, has_output, rejected_before_execution=False):
+        settled.append((call_id, usage, has_output, rejected_before_execution))
+        return SimpleNamespace(actual_nano_cny=0, state="SETTLED")
+
+    async def fake_metric(self, **kwargs):
+        pass
+
+    @asynccontextmanager
+    async def fake_client(*args, **kwargs):
+        transport = httpx.MockTransport(
+            lambda _req: httpx.Response(400, json={"error": {"message": "this model does not support tools"}})
+        )
+        async with httpx.AsyncClient(transport=transport) as c:
+            yield c
+
+    monkeypatch.setattr(llm_mod, "reserve", fake_reserve)
+    monkeypatch.setattr(llm_mod, "settle", fake_settle)
+    monkeypatch.setattr(llm_mod, "model_client", fake_client)
+    monkeypatch.setattr(llm_mod.AgentAdapter, "_record_metric", fake_metric)
+
+    adapter = llm_mod.AgentAdapter()
+    res = await adapter.complete(
+        [{"role": "user", "content": "hi"}],
+        cfg={"provider": "openai", "api_key": "sk-test", "base_url": "https://api.openai.com/v1", "model": "gpt-4o"},
+        tools=TEACHING_VISUAL_TOOLS,
+        tool_choice="auto",
+        stream=True,
+    )
+    assert res.ok is False
+    assert (res.error or {}).get("tools_rejected") is True
+    assert settled == [("call-tools-400", None, False, True)]
+

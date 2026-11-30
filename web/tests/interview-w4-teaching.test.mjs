@@ -494,3 +494,53 @@ test("W4 review regressions: knob controls, visible toggle labels, negative line
     act(() => view.unmount());
   }
 });
+
+test("W4 >25-step knob preserves intermediate step across major detent boundary and toggle IDs stay unique across zoom modal", () => {
+  const block = {
+    id: "b1",
+    type: "interactive_lab",
+    layout: "wide",
+    title: "Wide-range Knob & Toggle",
+    summary: "Verify fine steps do not snap-jump to major detent 50",
+    controls: [
+      {
+        id: "pct",
+        label: "缓存比例",
+        kind: "knob",
+        min: 0,
+        max: 100,
+        step: 1,
+        unit: "%",
+        default: 21,
+      },
+      { id: "guard", label: "防击穿", kind: "toggle", default: true },
+    ],
+    scenarios: [
+      { when: { pct: 21 }, outcome: "起始 21%", metrics: [{ label: "命中", value: "21%" }] },
+      { when: { pct: 25 }, outcome: "平滑步进到 25%", metrics: [{ label: "命中", value: "25%" }] },
+    ],
+  };
+
+  const view = renderEl(h(TeachingLayoutComposer, { messageId: 101, blocks: [block] }));
+  try {
+    const slider = view.root.findByProps({ role: "slider" });
+    assert.equal(slider.props["aria-valuetext"], "21%");
+    act(() => {
+      slider.props.onKeyDown({ key: "ArrowRight", preventDefault() {} });
+    });
+    // Must land on 25% (fineStep 6/24), NOT overwritten to major detent 50%
+    assert.equal(slider.props["aria-valuetext"], "25%");
+    assert.ok(textOf(view.root).includes("平滑步进到 25%"));
+
+    // Open zoom modal and assert both rendered toggles have distinct DOM IDs
+    const zoomBtn = view.root.findByProps({ className: "cp-tb-zoom-btn" });
+    act(() => {
+      zoomBtn.props.onClick();
+    });
+    const switches = view.root.findAllByProps({ role: "switch" });
+    assert.equal(switches.length, 2);
+    assert.notEqual(switches[0].props.id, switches[1].props.id);
+  } finally {
+    act(() => view.unmount());
+  }
+});

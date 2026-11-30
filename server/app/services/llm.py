@@ -547,7 +547,10 @@ class AgentAdapter:
                 or bool(call_meta.get("output_chars"))
             )
             rejected_before_exec = bool(
-                error_info and error_info.get("schema_rejected") and not has_output and billing_usage is None
+                error_info
+                and (error_info.get("schema_rejected") or error_info.get("tools_rejected"))
+                and not has_output
+                and billing_usage is None
             )
             settlement = asyncio.create_task(
                 settle(

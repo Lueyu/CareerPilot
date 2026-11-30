@@ -746,6 +746,7 @@ function LegacyPresetLab({ block, copy }: { block: DemoBlock; copy: CopyFn }) {
 }
 
 function DeclarativeLabView({ block, copy }: { block: InteractiveLabBlock; copy: CopyFn }) {
+  const labId = useId();
   const [state, setState] = useState<Record<string, string | number | boolean>>(() => {
     const init: Record<string, string | number | boolean> = {};
     for (const c of block.controls) {
@@ -798,7 +799,7 @@ function DeclarativeLabView({ block, copy }: { block: InteractiveLabBlock; copy:
             );
           }
           if (ctrl.kind === "toggle") {
-            const toggleId = `${block.id}-toggle-${ctrl.id}`;
+            const toggleId = `${labId}-${ctrl.id}`;
             return (
               <div key={ctrl.id} className="cp-tb-toggle-row">
                 <label htmlFor={toggleId} className="cp-tb-lab-label">
@@ -877,7 +878,7 @@ function DeclarativeLabView({ block, copy }: { block: InteractiveLabBlock; copy:
                     );
                     setState((prev) => ({ ...prev, [ctrl.id]: snapped }));
                   }}
-                  onChange={(next) => setState((prev) => ({ ...prev, [ctrl.id]: next }))}
+                  onChange={() => {}}
                 />
               </div>
             );
