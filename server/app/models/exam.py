@@ -88,9 +88,10 @@ class ExamAnswer(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     exam_question_id: Mapped[int] = mapped_column(ForeignKey("exam_questions.id", ondelete="CASCADE"))
-    # MCQ: 选项索引; open: 文本
+    # MCQ: 选项索引; open/code: 文本; multi_choice/fill_blank/spot_bug: structured_answer
     choice_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     text_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    structured_answer: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # 语音转写原文(如使用语音输入)
     transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
     points: Mapped[float | None] = mapped_column(Float, nullable=True)       # 得分

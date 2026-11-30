@@ -169,35 +169,102 @@ def save_outbox(path,claim,result):
     return target
 
 
-def rule_result(payload):
-    from app.services.assessment_versions import mcq_rubric
-    from app.services.scorer import score_question
-    payload=deepcopy(payload)
-    if payload['qtype']=='mcq':payload['rubric']=mcq_rubric(payload.get('rubric'),payload.get('options'))
-    q=SimpleNamespace(**payload)
-    submitted=payload.get('submitted_answer') or {}
+def _format_rule_result(payload, result, *, reasoning: str | None = None, judge_version: str = 'rule-v2'):
     language = saved_language(payload.get('generation_language'))
-    choice=submitted.get('choice_index')
-    if q.qtype=='mcq' and choice is not None and (type(choice) is not int or not 0<=choice<len(payload['options'])):
-        raise AssessmentJudgeError('INVALID_INPUT','冻结选项不属于本题，不能生成有效成绩')
-    if q.qtype=='open' and (submitted.get('text_answer') or '').strip():
-        raise AssessmentJudgeError('INVALID_INPUT','非空开放题不得规则降级评分')
-    result=score_question(q,choice_index=submitted.get('choice_index'),text=None)
-    rubric=payload.get('rubric') or {};maximum=float(rubric.get('max_points',5))
-    criteria=[{'criterion_id':c['criterion_id'],'title':c['title'],'score':0,'max_score':4,
-        'answer_quotes':[],'satisfied_anchors':[next(a['anchor_id'] for a in c['score_anchors'] if a['score']==0)],
-        'missing_points':[c['title']],'reasoning_summary':generation_message('grade.blank_criterion', language),
-        'why_not_higher':generation_message('grade.blank_improve', language)} for c in rubric.get('criteria',[])]
+    qtype = payload.get('qtype', 'open')
+    rubric = payload.get('rubric') or {}
+    maximum = float(rubric.get('max_points', 5))
+    criteria = [{
+        'criterion_id': c['criterion_id'],
+        'title': c['title'],
+        'score': 0,
+        'max_score': 4,
+        'answer_quotes': [],
+        'satisfied_anchors': [next(a['anchor_id'] for a in c['score_anchors'] if a['score'] == 0)],
+        'missing_points': [c['title']],
+        'reasoning_summary': generation_message('grade.blank_criterion', language),
+        'why_not_higher': generation_message('grade.blank_improve', language),
+    } for c in rubric.get('criteria', [])]
+
     def names(values):
-        return [p.get('title','') if isinstance(p,dict) else str(p) for p in values]
-    return {**result,'max_points':maximum,'overall_score':100*result['points']/maximum,
-        'hit':names(result.get('hits',[])),'missing':names(result.get('misses',[])) or [c['title'] for c in criteria],
-        'reasoning':generation_message('grade.blank_answer' if q.qtype=='open' else 'grade.multiple_choice', language),
-        'criterion_scores':criteria,'question_id':payload['question_id'],
-        'answer_revision_id':payload['answer_revision_id'],'rubric_version':rubric.get('rubric_version',digest(rubric)),
-        'judge_version':'rule-v2','validation_status':'VALID','confidence_status':'DETERMINISTIC_RULE',
-        'calibration_status':rubric.get('calibration_status','UNASSESSED'),'needs_human_review':False,
-        'usage':{'model_calls':0},'request_meta':{'request_started':False}}
+        return [p.get('title', '') if isinstance(p, dict) else str(p) for p in values]
+
+    default_reason = (
+        generation_message('grade.blank_answer', language)
+        if qtype in ('open', 'code')
+        else generation_message('grade.multiple_choice', language)
+    )
+    return {
+        'verdict': result['verdict'],
+        'points': float(result['points']),
+        'hits': result.get('hits', []),
+        'misses': result.get('misses', []),
+        'max_points': maximum,
+        'overall_score': round(100 * float(result['points']) / maximum, 1) if maximum else 0.0,
+        'hit': names(result.get('hits', [])),
+        'missing': names(result.get('misses', [])) or [c['title'] for c in criteria],
+        'reasoning': reasoning or default_reason,
+        'criterion_scores': criteria,
+        'question_id': payload['question_id'],
+        'answer_revision_id': payload['answer_revision_id'],
+        'rubric_version': rubric.get('rubric_version', digest(rubric)),
+        'judge_version': judge_version,
+        'validation_status': 'VALID',
+        'confidence_status': 'DETERMINISTIC_RULE' if judge_version == 'rule-v2' else 'HYBRID_SEMANTIC',
+        'calibration_status': rubric.get('calibration_status', 'UNASSESSED'),
+        'needs_human_review': False,
+        'usage': {'model_calls': 0},
+        'request_meta': {'request_started': False},
+    }
+
+
+def rule_result(payload, *, semantic_matches: set[int] | None = None):
+    from app.services.assessment_versions import (
+        fill_blank_rubric,
+        mcq_rubric,
+        multi_choice_rubric,
+        spot_bug_rubric,
+    )
+    from app.services.scorer import score_fill_blank, score_question
+
+    payload = deepcopy(payload)
+    qtype = payload['qtype']
+    if qtype in ('mcq', 'single_choice'):
+        payload['rubric'] = mcq_rubric(payload.get('rubric'), payload.get('options'))
+    elif qtype == 'multi_choice':
+        payload['rubric'] = multi_choice_rubric(payload.get('rubric'), payload.get('options'))
+    elif qtype == 'fill_blank':
+        payload['rubric'] = fill_blank_rubric(payload.get('rubric'), payload.get('title'))
+    elif qtype == 'spot_bug':
+        payload['rubric'] = spot_bug_rubric(payload.get('rubric'), payload.get('options'))
+
+    q = SimpleNamespace(**payload)
+    submitted = payload.get('submitted_answer') or {}
+    structured = submitted.get('structured_answer')
+    choice = submitted.get('choice_index')
+    if qtype in ('mcq', 'single_choice') and choice is not None and (type(choice) is not int or not 0 <= choice < len(payload['options'])):
+        raise AssessmentJudgeError('INVALID_INPUT', '冻结选项不属于本题，不能生成有效成绩')
+    if qtype == 'multi_choice' and structured is not None:
+        indices = structured.get('choice_indices')
+        if not isinstance(indices, list) or any(type(i) is not int or not 0 <= i < len(payload['options']) for i in indices):
+            raise AssessmentJudgeError('INVALID_INPUT', '多选冻结选项不合法，不能生成有效成绩')
+    if qtype in ('open', 'code') and (submitted.get('text_answer') or '').strip():
+        raise AssessmentJudgeError('INVALID_INPUT', '非空开放题不得规则降级评分')
+
+    if qtype == 'fill_blank':
+        blanks = (structured or {}).get('blanks')
+        if blanks is None and isinstance(submitted.get('text_answer'), str) and submitted.get('text_answer').strip():
+            blanks = [part.strip() for part in submitted['text_answer'].split('|')]
+        result = score_fill_blank(q, blanks, semantic_matches=semantic_matches)
+        return _format_rule_result(payload, result)
+
+    result = score_question(
+        q,
+        choice_index=choice,
+        text=submitted.get('text_answer') if qtype == 'spot_bug' else None,
+        structured_answer=structured,
+    )
+    return _format_rule_result(payload, result)
 
 
 def cached_result(path,claim):
@@ -237,16 +304,85 @@ def _validate_project_result(result, payload):
         raise
 
 
-async def evaluate(claim,cfg,repair=None):
-    payload=claim.payload;submitted=payload.get('submitted_answer') or {}
-    if payload['qtype']=='mcq' or not (submitted.get('text_answer') or '').strip():return rule_result(payload)
-    if not all(cfg.get(k) for k in ('provider','model','base_url','api_key')):
-        raise AssessmentJudgeError('NOT_CONFIGURED','尚未配置可用评分模型，原答已保存')
-    result = await judge_frozen_answer(AgentAdapter(),question_id=payload['question_id'],
-        answer_revision_id=payload['answer_revision_id'],title=payload['title'],skill_name=payload.get('skill_name'),
-        rubric=payload['rubric'],text=submitted.get('text_answer'),llm_config=cfg,timeout=90,
-        repair_diagnostic=repair, billing_scope=BillingScope(claim.workspace_id, f"assessment:{claim.run_id}:step:{claim.step_id}"),
-        language=saved_language(payload['generation_language']) if 'generation_language' in payload else None)
+async def _semantic_fill_blank_matches(claim, cfg, payload, blanks, unmatched_indices) -> set[int]:
+    """Optional semantic equivalence track for non-empty fill_blank slots when LLM is configured."""
+    if not unmatched_indices or not all(cfg.get(k) for k in ('provider', 'model', 'base_url', 'api_key')):
+        return set()
+    from pydantic import BaseModel, Field
+
+    class BlankCheck(BaseModel):
+        equivalent_indices: list[int] = Field(default_factory=list)
+
+    spec_blanks = (payload.get('rubric') or {}).get('blanks') or []
+    items = []
+    for idx in unmatched_indices:
+        if idx < len(spec_blanks) and idx < len(blanks) and str(blanks[idx]).strip():
+            spec = spec_blanks[idx]
+            items.append({
+                'index': idx,
+                'label': spec.get('label', f'blank_{idx}'),
+                'accepted_keywords': spec.get('accepted_keywords', []),
+                'semantic_hint': spec.get('semantic_hint', ''),
+                'candidate_answer': str(blanks[idx]).strip(),
+            })
+    if not items:
+        return set()
+    try:
+        from app.services.llm import prompt_messages
+
+        res = await AgentAdapter().complete_structured(
+            prompt_messages(
+                'You check strict technical equivalence for fill-in-the-blank answers. '
+                'Return {"equivalent_indices": [int, ...]} listing only indices where the candidate answer is technically equivalent to accepted_keywords.',
+                json.dumps({'question': payload.get('title', ''), 'blanks': items}, ensure_ascii=False),
+            ),
+            BlankCheck,
+            cfg=cfg,
+            timeout=30,
+            billing_scope=BillingScope(claim.workspace_id, f"assessment:{claim.run_id}:step:{claim.step_id}:blank"),
+        )
+        if res.ok and res.parsed is not None:
+            valid_set = set(unmatched_indices)
+            return {i for i in res.parsed.equivalent_indices if isinstance(i, int) and i in valid_set}
+    except Exception:
+        log.warning('fill_blank semantic check fell back to deterministic keywords', exc_info=True)
+    return set()
+
+
+async def evaluate(claim, cfg, repair=None):
+    payload = claim.payload
+    qtype = payload['qtype']
+    submitted = payload.get('submitted_answer') or {}
+    if qtype in ('mcq', 'single_choice', 'multi_choice', 'spot_bug'):
+        return rule_result(payload)
+    if qtype == 'fill_blank':
+        from app.services.scorer import score_fill_blank
+
+        structured = submitted.get('structured_answer') or {}
+        blanks = structured.get('blanks')
+        if blanks is None and isinstance(submitted.get('text_answer'), str) and submitted.get('text_answer').strip():
+            blanks = [part.strip() for part in submitted['text_answer'].split('|')]
+        base = score_fill_blank(SimpleNamespace(**payload), blanks)
+        semantic = await _semantic_fill_blank_matches(claim, cfg, payload, blanks or [], base.get('unmatched_indices') or [])
+        return rule_result(payload, semantic_matches=semantic)
+    if not (submitted.get('text_answer') or '').strip():
+        return rule_result(payload)
+    if not all(cfg.get(k) for k in ('provider', 'model', 'base_url', 'api_key')):
+        raise AssessmentJudgeError('NOT_CONFIGURED', '尚未配置可用评分模型，原答已保存')
+    result = await judge_frozen_answer(
+        AgentAdapter(),
+        question_id=payload['question_id'],
+        answer_revision_id=payload['answer_revision_id'],
+        title=payload['title'],
+        skill_name=payload.get('skill_name'),
+        rubric=payload['rubric'],
+        text=submitted.get('text_answer'),
+        llm_config=cfg,
+        timeout=90,
+        repair_diagnostic=repair,
+        billing_scope=BillingScope(claim.workspace_id, f"assessment:{claim.run_id}:step:{claim.step_id}"),
+        language=saved_language(payload['generation_language']) if 'generation_language' in payload else None,
+    )
     return _validate_project_result(result, payload)
 
 
