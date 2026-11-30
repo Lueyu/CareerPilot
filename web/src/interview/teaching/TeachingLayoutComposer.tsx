@@ -39,6 +39,11 @@ function TeachingCard({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const meta = blockCategoryMeta(block, copy);
 
+  const closeZoom = () => {
+    dialogRef.current?.close?.();
+    setZoom(false);
+  };
+
   useEffect(() => {
     if (zoom && dialogRef.current && !dialogRef.current.open) {
       dialogRef.current.showModal?.();
@@ -96,22 +101,34 @@ function TeachingCard({
           className="cp-tb-dialog"
           aria-label={block.title}
           onClose={() => setZoom(false)}
+          onClick={(ev) => {
+            if (ev.target === dialogRef.current) {
+              closeZoom();
+            }
+          }}
         >
           <div className="cp-tb-dialog-head">
             <div>
               <span className={`cp-tb-sec-pill cp-tb-sec-${meta.tone}`}>{meta.badgeLabel}</span>
               <h3>{block.title}</h3>
             </div>
-            <button
-              type="button"
-              className="cp-tb-zoom-btn"
-              onClick={() => dialogRef.current?.close?.()}
-            >
+            <button type="button" className="cp-tb-zoom-btn" onClick={closeZoom}>
               {copy("关闭", "Close")}
             </button>
           </div>
           <div className="cp-tb-dialog-body">
-            <TeachingBlockBody block={block} sources={sources} onRetest={onRetest} />
+            <TeachingBlockBody
+              block={block}
+              sources={sources}
+              onRetest={
+                onRetest
+                  ? (topic) => {
+                      closeZoom();
+                      onRetest(topic);
+                    }
+                  : undefined
+              }
+            />
             <p className="cp-tb-card-summary">{block.summary}</p>
           </div>
         </dialog>

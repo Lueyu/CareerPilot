@@ -86,9 +86,35 @@
 .interview-app .cp-tb-check-opt:focus-visible,
 .interview-app .cp-tb-term-pill:focus-visible,
 .interview-app .cp-tb-term-card:focus-visible,
-.interview-app .cp-tb-blank-input:focus-visible {
+.interview-app .cp-tb-blank-input:focus-visible,
+.interview-app .cp-tb-stepper:focus-visible,
+.interview-app .cp-tb-node:focus-visible,
+.interview-app .cp-tb-mm-root:focus-visible,
+.interview-app .cp-tb-mm-branch:focus-visible,
+.interview-app .cp-tb-mm-leaf:focus-visible {
   outline: 2px solid var(--cp-accent-solid);
   outline-offset: 2px;
+}
+
+.interview-app .cp-tb-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.interview-app .cp-tb-basis-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.interview-app .cp-tb-line-zero {
+  stroke: var(--cp-border-strong);
+  stroke-dasharray: 4 3;
+  stroke-width: 1;
 }
 
 /* Deterministic Equal-Height 2-Column / Full-Width Grid */

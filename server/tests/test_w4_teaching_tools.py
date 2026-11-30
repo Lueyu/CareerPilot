@@ -319,3 +319,175 @@ async def test_study_chat_native_tool_calls_silent_degradation_and_followup(monk
     trace = (row.coach or {}).get("trace") or {}
     assert trace.get("visual_tools") == ["render_analogy_card"]
     assert "validation_failed:render_metric_chart" in (trace.get("visual_tool_warnings") or [])
+
+
+def test_w4_strict_validation_review_regressions():
+    # 1. bool-as-int / bool-as-float rejected everywhere
+    bad_cases = [
+        ("render_table", {"title": "T", "summary": "S", "columns": ["A", "B"], "rows": [["1", "2"]], "highlight_row": True}),
+        ("render_micro_check", {"title": "C", "summary": "S", "kind": "single_choice", "prompt": "Q?", "options": ["A", "B"], "answer_index": True, "explanation": "E"}),
+        ("render_diagram", {"title": "D", "summary": "S", "kind": "flow", "basis": "teaching", "nodes": ["A", "B"], "edges": [[0, 1, "go"]], "sources": [True]}),
+        ("render_interactive_lab", {"title": "L", "summary": "S", "controls": [{"id": "x", "label": "X", "kind": "slider", "min": False, "max": True, "default": 0}], "scenarios": [{"when": {"x": 0}, "outcome": "O", "metrics": [{"label": "M", "value": "1"}]}]}),
+        ("render_metric_chart", {"title": "M", "summary": "S", "data_origin": "observed", "unit": "ms", "points": [{"label": "p", "value": 1, "source_ref": 0, "path": [True]}]}),
+    ]
+    for name, payload in bad_cases:
+        blk, warn = validate_visual_tool_call(name, payload, [{"text": "[1, 2]"}], 0)
+        assert blk is None and warn == f"validation_failed:{name}", f"{name} should reject bool coercion"
+
+    # 2. NaN / Infinity JSON rejected
+    nan_raw = '{"title":"L","summary":"S","controls":[{"id":"x","label":"X","kind":"slider","min":0,"max":5,"default":1}],"scenarios":[{"when":{"x":NaN},"outcome":"O","metrics":[{"label":"M","value":"1"}]}]}'
+    blk, warn = validate_visual_tool_call("render_interactive_lab", nan_raw, [], 0)
+    assert blk is None and warn == "validation_failed:render_interactive_lab"
+
+    # 3. Preset + controls mix rejected
+    mixed_lab = {
+        "title": "L", "summary": "S", "preset": "retry",
+        "controls": [{"id": "a", "label": "A", "kind": "toggle", "default": True}],
+        "scenarios": [],
+    }
+    blk, warn = validate_visual_tool_call("render_interactive_lab", mixed_lab, [], 0)
+    assert blk is None and warn == "validation_failed:render_interactive_lab"
+
+    # 4. Teaching metric chart cannot cite source_ref/path
+    teach_with_ref = {
+        "title": "M", "summary": "S", "data_origin": "teaching", "unit": "ms",
+        "points": [{"label": "a", "value": 10, "source_ref": 0, "path": ["a"]}],
+    }
+    blk, warn = validate_visual_tool_call("render_metric_chart", teach_with_ref, [{"text": '{"a": 10}'}], 0)
+    assert blk is None and warn == "validation_failed:render_metric_chart"
+
+    # 5. render_diagram basis="project" requires verified code source (rejects markdown/report)
+    proj_diag = {
+        "title": "Arch", "summary": "Code flow", "kind": "flow", "basis": "project",
+        "nodes": ["API", "Worker"], "edges": [[0, 1, "enqueue"]], "sources": [0],
+    }
+    b_md, _ = validate_visual_tool_call("render_diagram", proj_diag, [{"kind": "project_code", "path": "README.md"}], 0)
+    assert b_md is None
+    b_ok, w_ok = validate_visual_tool_call("render_diagram", proj_diag, [{"kind": "project_code", "path": "app/worker.py"}], 0)
+    assert b_ok is not None and w_ok is None
+
+    # 6. fill_blank rejects spaced out-of-range and duplicate placeholders
+    dup_blank = {
+        "title": "B", "summary": "S", "kind": "fill_blank",
+        "prompt": "Both {{ blank_0 }} and {{blank_0}}",
+        "blanks": [{"accepted_keywords": ["CAS"]}],
+        "explanation": "E",
+    }
+    assert validate_visual_tool_call("render_micro_check", dup_blank, [], 0)[0] is None
+    spaced_bad = {
+        "title": "B", "summary": "S", "kind": "fill_blank",
+        "prompt": "Only {{ blank_5 }}",
+        "blanks": [{"accepted_keywords": ["CAS"]}],
+        "explanation": "E",
+    }
+    assert validate_visual_tool_call("render_micro_check", spaced_bad, [], 0)[0] is None
+
+    # 7. Expanded LaTeX macro blocklist
+    assert validate_visual_tool_call(
+        "render_formula_breakdown",
+        {"title": "F", "summary": "S", "latex": r"\newcommand{\x}{1} x", "terms": [{"symbol": "x", "title": "X", "explanation": "X"}]},
+        [],
+        0,
+    )[0] is None
+
+
+@pytest.mark.asyncio
+async def test_study_chat_tool_followup_prefix_cache_http400_fallback_and_text_only(monkeypatch, db_session, test_workspace):
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(worker, "SessionLocal", factory)
+
+    async def fake_cfg():
+        return {"provider": "openai", "api_key": "sk-test", "base_url": "https://api.example.com/v1", "model": "gpt-4o"}
+
+    monkeypatch.setattr(worker, "get_llm_config", fake_cfg)
+
+    # Case A: Follow-up keeps static `tools` + `tool_choice="none"` and records telemetry/billing on fu_call
+    followup_seen = []
+
+    class FollowupAuditAdapter:
+        async def complete(self, messages, *, tools=None, tool_choice=None, on_content=None, **kwargs):
+            followup_seen.append((tools is not None, len(tools or []), tool_choice))
+            if len(followup_seen) == 1:
+                return LLMCallResult(
+                    ok=True,
+                    content="",
+                    finish_reason="tool_calls",
+                    tool_calls=(
+                        ToolCallItem(id="tc1", name="render_analogy_card", arguments=json.dumps(_sample_calls()[0][1], ensure_ascii=False)),
+                    ),
+                    usage={"prompt_tokens": 500, "completion_tokens": 90, "total_tokens": 590},
+                    meta={"billing_call_id": "bill-1", "cost_cny": 0.01, "cost_basis": "actual", "reported_model": "gpt-4o"},
+                )
+            if on_content:
+                await on_content("总结正文。")
+            return LLMCallResult(
+                ok=True,
+                content="总结正文。",
+                finish_reason="stop",
+                usage={"prompt_tokens": 620, "completion_tokens": 40, "total_tokens": 660},
+                meta={"billing_call_id": "bill-2", "cost_cny": 0.005, "cost_basis": "actual", "reported_model": "gpt-4o"},
+            )
+
+    monkeypatch.setattr(worker, "AgentAdapter", FollowupAuditAdapter)
+    sid = (await api.create(api.StartSession(topic="Followup"), db_session, test_workspace))["id"]
+    sent = await api.send(sid, api.NewMessage(request_id="w4-fu-1", content="解释前缀缓存"), BackgroundTasks(), db_session, test_workspace)
+    await worker.generate_reply(sent["assistant_message_id"], 1)
+    row = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == sent["assistant_message_id"]))
+    assert row is not None and row.status == "completed"
+    assert followup_seen == [(True, 11, "auto"), (True, 11, "none")]
+    calls = (row.coach or {}).get("trace", {}).get("calls", [])
+    assert len(calls) == 2
+    assert calls[0]["billing_call_id"] == "bill-1" and calls[0]["outcome"] == "completed"
+    assert calls[1]["retry_kind"] == "tool_followup" and calls[1]["billing_call_id"] == "bill-2" and calls[1]["cost"] == 0.005
+
+    # Case B: HTTP 400 tool rejection keeps separate failed audit entry and succeeds on fb_call without tools
+    fb_seen = []
+
+    class Http400FallbackAdapter:
+        async def complete(self, messages, *, tools=None, tool_choice=None, on_content=None, **kwargs):
+            fb_seen.append(tools is not None)
+            if tools is not None:
+                return LLMCallResult(
+                    ok=False,
+                    error={"kind": "http", "status": 400, "tools_rejected": True},
+                    meta={"billing_call_id": "bill-400", "cost_cny": 0.0},
+                )
+            if on_content:
+                await on_content("纯文本降级解释成功。")
+            return LLMCallResult(
+                ok=True,
+                content="纯文本降级解释成功。",
+                finish_reason="stop",
+                usage={"prompt_tokens": 100, "completion_tokens": 30, "total_tokens": 130},
+                meta={"billing_call_id": "bill-fb"},
+            )
+
+    monkeypatch.setattr(worker, "AgentAdapter", Http400FallbackAdapter)
+    sent2 = await api.send(sid, api.NewMessage(request_id="w4-fb-1", content="解释重试退避"), BackgroundTasks(), db_session, test_workspace)
+    await worker.generate_reply(sent2["assistant_message_id"], 1)
+    row2 = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == sent2["assistant_message_id"]))
+    assert row2 is not None and row2.status == "completed" and "降级解释成功" in row2.content
+    assert fb_seen == [True, False]
+    calls2 = (row2.coach or {}).get("trace", {}).get("calls", [])
+    assert len(calls2) == 2
+    assert calls2[0]["billing_call_id"] == "bill-400" and calls2[0]["outcome"] == "failed" and calls2[0]["http_status"] == 400
+    assert calls2[1]["retry_kind"] == "tools_fallback" and calls2[1]["billing_call_id"] == "bill-fb" and calls2[1]["outcome"] == "completed"
+
+    # Case C: TEXT_ONLY suppresses native tools and strips blocks
+    text_only_tools = []
+
+    class TextOnlyAdapter:
+        async def complete(self, messages, *, tools=None, on_content=None, **kwargs):
+            text_only_tools.append(tools)
+            if on_content:
+                await on_content("纯文字说明。")
+            return LLMCallResult(ok=True, content="纯文字说明。", finish_reason="stop")
+
+    monkeypatch.setattr(worker, "AgentAdapter", TextOnlyAdapter)
+    sent3 = await api.send(sid, api.NewMessage(request_id="w4-to-1", content="解释队列重试，不要画图只要文字"), BackgroundTasks(), db_session, test_workspace)
+    await worker.generate_reply(sent3["assistant_message_id"], 1)
+    row3 = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == sent3["assistant_message_id"]))
+    assert row3 is not None and row3.status == "completed"
+    assert text_only_tools == [None]
+    assert ((row3.coach or {}).get("blocks") or []) == []
+

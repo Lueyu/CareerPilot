@@ -22,15 +22,19 @@ from app.i18n import Locale
 TOOL_SCHEMAS_VERSION = "careerpilot-visual-tools-v4"
 MAX_VISUAL_BLOCKS = 11
 
-_BLANK_RE = re.compile(r"\{\{blank_(\d+)\}\}")
+_BLANK_RE = re.compile(r"\{\{\s*blank_(\d+)\s*\}\}")
 _DANGEROUS_LATEX_RE = re.compile(
-    r"\\(?:href|url|htmlId|htmlClass|htmlStyle|htmlData|includegraphics|include|input|write|openout|catcode|def|let)\b",
+    r"\\(?:href|url|htmlId|htmlClass|htmlStyle|htmlData|includegraphics|include|input|write|openout|catcode|def|gdef|edef|xdef|global|let|futurelet|newcommand|renewcommand|providecommand)\b",
     re.I,
 )
 _SAFE_LANG_RE = re.compile(r"^[a-zA-Z0-9_+#.-]{1,24}$")
 
 Tone = Literal["accent", "pass", "partial", "gap", "neutral"]
 PaletteTone = Literal["accent", "teal", "amber", "rose"]
+
+
+def _reject_json_constant(value: str) -> Any:
+    raise ValueError(f"disallowed JSON constant: {value}")
 
 
 def _reject_bool_int(v: Any) -> int:
@@ -97,6 +101,13 @@ class DiagramArgs(StrictModel):
     edges: list[list[Any]] = Field(default_factory=list, max_length=24)
     sources: list[int] = Field(default_factory=list, max_length=16)
 
+    @field_validator("sources", mode="before")
+    @classmethod
+    def _strict_sources(cls, v: Any) -> Any:
+        if not isinstance(v, list):
+            raise ValueError("sources must be a list")
+        return [_reject_bool_int(item) for item in v]
+
     @model_validator(mode="after")
     def _validate_structure(self) -> "DiagramArgs":
         if self.kind == "layered_architecture" and self.layers:
@@ -105,6 +116,8 @@ class DiagramArgs(StrictModel):
             flat_nodes = [n.label for layer in self.layers for n in layer.nodes]
             if not self.nodes:
                 self.nodes = flat_nodes[:12]
+            elif any(not isinstance(n, str) or not 0 < len(n.strip()) <= 72 for n in self.nodes):
+                raise ValueError("invalid node label")
         else:
             if not self.nodes and self.node_details:
                 self.nodes = [n.label for n in self.node_details]
@@ -158,6 +171,13 @@ class TableArgs(StrictModel):
     highlight_row: int | None = None
     verdict: str = Field(default="", max_length=320)
     badges: list[TableBadge] = Field(default_factory=list, max_length=24)
+
+    @field_validator("highlight_row", mode="before")
+    @classmethod
+    def _strict_highlight_row(cls, v: Any) -> int | None:
+        if v is None:
+            return None
+        return _reject_bool_int(v)
 
     @model_validator(mode="after")
     def _check_matrix(self) -> "TableArgs":
@@ -220,11 +240,29 @@ class LabControl(StrictModel):
     unit: str = Field(default="", max_length=16)
     default: str | int | float | bool
 
+    @field_validator("min", "max", "step", mode="before")
+    @classmethod
+    def _strict_bounds(cls, v: Any) -> float | None:
+        if v is None:
+            return None
+        return _reject_bool_num(v)
+
+    @field_validator("default", mode="before")
+    @classmethod
+    def _strict_default(cls, v: Any) -> Any:
+        if type(v) in (int, float) and (not math.isfinite(float(v)) or abs(float(v)) > 1e12):
+            raise ValueError("default must be finite")
+        return v
+
     @model_validator(mode="after")
     def _validate_control(self) -> "LabControl":
         if self.kind == "segmented":
-            if len(self.options) < 2 or str(self.default) not in self.options:
-                raise ValueError("segmented control requires >=2 options and matching default")
+            cleaned_opts = [o.strip() for o in self.options if isinstance(o, str) and 0 < len(o.strip()) <= 64]
+            if len(cleaned_opts) != len(self.options) or len(cleaned_opts) < 2:
+                raise ValueError("segmented control requires >=2 non-empty options <= 64 chars")
+            self.options = cleaned_opts
+            if type(self.default) is not str or self.default not in self.options:
+                raise ValueError("segmented default must be a string matching options")
         elif self.kind == "toggle":
             if type(self.default) is not bool:
                 raise ValueError("toggle default must be bool")
@@ -248,6 +286,25 @@ class LabScenario(StrictModel):
     outcome: str = Field(min_length=1, max_length=360)
     metrics: list[StepMetric] = Field(min_length=1, max_length=4)
 
+    @field_validator("when", mode="before")
+    @classmethod
+    def _validate_when(cls, v: Any) -> Any:
+        if not isinstance(v, dict) or len(v) > 8:
+            raise ValueError("when must be a bounded dict")
+        cleaned: dict[str, Any] = {}
+        for k, val in v.items():
+            if not isinstance(k, str) or not 0 < len(k.strip()) <= 32:
+                raise ValueError("invalid when key")
+            if type(val) is bool:
+                cleaned[k.strip()] = val
+            elif type(val) in (int, float):
+                cleaned[k.strip()] = _reject_bool_num(val)
+            elif isinstance(val, str) and len(val) <= 64:
+                cleaned[k.strip()] = val.strip()
+            else:
+                raise ValueError("invalid when value")
+        return cleaned
+
 
 class InteractiveLabArgs(StrictModel):
     title: str = Field(min_length=1, max_length=100)
@@ -261,6 +318,8 @@ class InteractiveLabArgs(StrictModel):
     @model_validator(mode="after")
     def _check_mode(self) -> "InteractiveLabArgs":
         if self.preset is not None:
+            if self.controls or self.scenarios:
+                raise ValueError("preset lab cannot mix declarative controls or scenarios")
             return self
         if not self.controls or not self.scenarios:
             raise ValueError("interactive_lab requires either preset or declarative controls + scenarios")
@@ -338,6 +397,23 @@ class MetricPoint(StrictModel):
             return None
         return _reject_bool_int(v)
 
+    @field_validator("path", mode="before")
+    @classmethod
+    def _strict_path(cls, v: Any) -> Any:
+        if v is None:
+            return []
+        if not isinstance(v, list):
+            raise ValueError("path must be list")
+        cleaned: list[str | int] = []
+        for item in v:
+            if type(item) is int and item >= 0:
+                cleaned.append(item)
+            elif isinstance(item, str) and 0 < len(item.strip()) <= 100:
+                cleaned.append(item.strip())
+            else:
+                raise ValueError("invalid metric path segment")
+        return cleaned
+
 
 class MetricChartArgs(StrictModel):
     title: str = Field(min_length=1, max_length=100)
@@ -378,6 +454,13 @@ class MicroCheckArgs(StrictModel):
     explanation: str = Field(min_length=1, max_length=500)
     retest_topic: str = Field(default="", max_length=120)
 
+    @field_validator("answer_index", mode="before")
+    @classmethod
+    def _strict_answer_idx(cls, v: Any) -> int | None:
+        if v is None:
+            return None
+        return _reject_bool_int(v)
+
     @model_validator(mode="after")
     def _check_format(self) -> "MicroCheckArgs":
         if self.kind == "single_choice":
@@ -393,8 +476,8 @@ class MicroCheckArgs(StrictModel):
             if not self.blanks:
                 raise ValueError("fill_blank requires at least 1 blank")
             placeholders = [int(m.group(1)) for m in _BLANK_RE.finditer(self.prompt)]
-            if placeholders and sorted(set(placeholders)) != list(range(len(self.blanks))):
-                raise ValueError("blank placeholders must be contiguous from blank_0")
+            if placeholders and sorted(placeholders) != list(range(len(self.blanks))):
+                raise ValueError("blank placeholders must be unique and contiguous from blank_0")
         return self
 
 
@@ -717,6 +800,10 @@ def _to_block(tool_name: str, parsed: BaseModel, sources: list[dict[str, Any]], 
         if parsed.data_origin == "observed":
             for pt in parsed.points:
                 _verify_observed_metric(pt, sources)
+        else:
+            for pt in parsed.points:
+                if pt.source_ref is not None or pt.path:
+                    raise ValueError("teaching metric chart cannot cite observed source_ref/path")
         legacy_points = [
             ([pt.label, pt.value, pt.source_ref, pt.path] if parsed.data_origin == "observed" else [pt.label, pt.value])
             for pt in parsed.points
@@ -808,7 +895,7 @@ def validate_visual_tool_call(
         if isinstance(raw_arguments, str):
             if len(raw_arguments) > 32768:
                 return None, f"payload_too_large:{name}"
-            args_dict = json.loads(raw_arguments)
+            args_dict = json.loads(raw_arguments, parse_constant=_reject_json_constant)
         elif isinstance(raw_arguments, dict):
             args_dict = raw_arguments
         else:

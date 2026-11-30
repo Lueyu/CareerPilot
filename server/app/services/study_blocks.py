@@ -41,10 +41,13 @@ def teaching_diagram_fallback(question, language=None):
     }, [], 0)
 
 
-def block_prompt(action, question, sources, *, language: Locale | None = None):
+def block_prompt(action, question, sources, *, language: Locale | None = None, include_visual_tools: bool = True):
     if TEXT_ONLY.search(question):
         return message("blocks.text_only", language)
-    return message("blocks.instructions", language) + "\n" + visual_tools_prompt(language)
+    base = message("blocks.instructions", language)
+    if include_visual_tools and action not in ("interview", "interview_question", "notes"):
+        return base + "\n" + visual_tools_prompt(language)
+    return base
 
 
 def text(value, limit):
@@ -107,12 +110,17 @@ def normalize(raw, sources, position):
     raise ValueError('unsupported block')
 
 
+def _reject_json_const(val):
+    raise ValueError(f"disallowed JSON constant: {val}")
+
+
 def extract_blocks(content, sources):
     match = FENCE.search(content)
     if not match or len(match[1]) > 65536:
         return content, []
     try:
-        blocks = [normalize(raw, sources or [], i) for i,raw in enumerate(rows(json.loads(match[1]),1,MAX_VISUAL_BLOCKS))]
+        parsed_rows = json.loads(match[1], parse_constant=_reject_json_const)
+        blocks = [normalize(raw, sources or [], i) for i, raw in enumerate(rows(parsed_rows, 1, MAX_VISUAL_BLOCKS))]
     except (ValueError, KeyError, TypeError, IndexError, OverflowError, RecursionError):
         return content, []
     return content[:match.start()].rstrip(), blocks

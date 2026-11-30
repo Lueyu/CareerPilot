@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from hmac import compare_digest
 from ipaddress import IPv4Address, ip_address, ip_network
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import anyio
 import httpx
@@ -64,9 +64,33 @@ class StrictInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+class ToolFunctionCall(StrictInput):
+    name: Annotated[str, Field(min_length=1, max_length=128)]
+    arguments: Annotated[str, Field(max_length=65536)]
+
+
+class ToolCall(StrictInput):
+    id: Annotated[str, Field(min_length=1, max_length=128)]
+    type: Literal["function"] = "function"
+    function: ToolFunctionCall
+
+
+class ToolFunctionSpec(StrictInput):
+    name: Annotated[str, Field(min_length=1, max_length=128)]
+    description: Annotated[str, Field(max_length=1024)] | None = None
+    parameters: dict[str, Any] | None = None
+
+
+class ToolSpec(StrictInput):
+    type: Literal["function"]
+    function: ToolFunctionSpec
+
+
 class Message(StrictInput):
-    role: Literal["system", "user", "assistant", "developer"]
-    content: str
+    role: Literal["system", "user", "assistant", "developer", "tool"]
+    content: str | None = ""
+    tool_calls: Annotated[list[ToolCall], Field(max_length=32)] | None = None
+    tool_call_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None
 
 
 class StreamOptions(StrictInput):
@@ -89,6 +113,8 @@ class Completion(StrictInput):
     temperature: Annotated[float, Field(ge=0, le=2)] | None = None
     max_tokens: Annotated[int, Field(ge=1, le=131072)] | None = None
     response_format: ResponseFormat | None = None
+    tools: Annotated[list[ToolSpec], Field(min_length=1, max_length=32)] | None = None
+    tool_choice: Literal["auto", "none", "required"] | dict[str, Any] | None = None
     reasoning_effort: Literal["none", "minimal", "low", "medium", "high", "xhigh"] | None = None
     thinking: Thinking | None = None
 

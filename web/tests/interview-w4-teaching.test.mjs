@@ -320,3 +320,177 @@ test("TeachingLayoutComposer renders 0 cards as null, 2-card 5B with quick-nav, 
     act(() => fullView.unmount());
   }
 });
+
+function textOf(node) {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (!node || typeof node !== "object") return "";
+  if (Array.isArray(node.children)) return node.children.map(textOf).join(" ");
+  return "";
+}
+
+test("W4 review regressions: knob controls, visible toggle labels, negative line chart, fill_blank check, project diagram revision, and zoom modal close", () => {
+  const extraBlocks = [
+    {
+      id: "e1",
+      type: "interactive_lab",
+      layout: "wide",
+      title: "Temperature Knob Lab",
+      summary: "All discrete values reachable",
+      controls: [
+        {
+          id: "temp",
+          label: "采样温度",
+          kind: "knob",
+          min: 0,
+          max: 1,
+          step: 0.2,
+          unit: "",
+          default: 0.4,
+        },
+        { id: "strict", label: "严格 Schema", kind: "toggle", default: true },
+      ],
+      scenarios: [
+        {
+          when: { temp: 0.4, strict: true },
+          outcome: "默认 0.4 命中",
+          metrics: [{ label: "一致性", value: "95%" }],
+        },
+        {
+          when: { temp: 0.6, strict: true },
+          outcome: "中间值 0.6 命中",
+          metrics: [{ label: "一致性", value: "88%" }],
+        },
+      ],
+    },
+    {
+      id: "e2",
+      type: "chart",
+      layout: "compact",
+      basis: "teaching",
+      data_origin: "teaching",
+      chart_kind: "line",
+      unit: "ms",
+      title: "延迟变化折线",
+      summary: "支持正负变化",
+      points: [
+        ["基线", 10],
+        ["优化后", -20],
+      ],
+      series_points: [
+        { label: "基线", value: 10 },
+        { label: "优化后", value: -20 },
+      ],
+    },
+    {
+      id: "e3",
+      type: "micro_check",
+      layout: "wide",
+      title: "填空自检",
+      summary: "检验关键词",
+      kind: "fill_blank",
+      prompt: "超时落盘为 {{blank_0}} 状态。",
+      blanks: [{ label: "状态码", accepted_keywords: ["UNCERTAIN"] }],
+      explanation: "阻断自动重试。",
+      retest_topic: "状态机幂等",
+    },
+    {
+      id: "e4",
+      type: "diagram",
+      layout: "wide",
+      kind: "decision_tree",
+      basis: "project",
+      title: "深层决策树",
+      summary: "含代码版本溯源",
+      nodes: ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8"],
+      edges: [
+        [0, 1, "a"],
+        [0, 2, "b"],
+        [1, 3, "c"],
+        [3, 7, "d"],
+      ],
+      sources: [0],
+    },
+    {
+      id: "e5",
+      type: "demo",
+      layout: "wide",
+      title: "旧版重试预设",
+      summary: "兼容 v3 demo",
+      preset: "retry",
+    },
+  ];
+
+  let retested = "";
+  const view = renderEl(
+    h(TeachingLayoutComposer, {
+      messageId: 99,
+      blocks: extraBlocks,
+      sources: [
+        {
+          label: "worker.py",
+          path: "app/worker.py",
+          line_start: 10,
+          revision: "abc1234",
+          text: "def run(): pass",
+        },
+      ],
+      onRetest: (topic) => {
+        retested = topic;
+      },
+    }),
+  );
+
+  try {
+    // 1. Knob initializes at default 0.4 and reaches intermediate 0.6
+    const knobCard = view.root.find((n) => n.type === "section" && n.props?.id === "cp-tb-99-e1");
+    const slider = knobCard.findByProps({ role: "slider" });
+    assert.equal(slider.props["aria-valuetext"], "0.4");
+    assert.ok(textOf(knobCard).includes("默认 0.4 命中"));
+    act(() => {
+      slider.props.onKeyDown({ key: "ArrowRight", preventDefault() {} });
+    });
+    assert.equal(slider.props["aria-valuetext"], "0.6");
+    assert.ok(textOf(knobCard).includes("中间值 0.6 命中"));
+
+    // 2. HardwareToggle has visible <label htmlFor=...>
+    const toggleLabels = knobCard.findAllByType("label");
+    assert.ok(toggleLabels.some((l) => l.props.htmlFor && textOf(l).includes("严格 Schema")));
+
+    // 3. Line chart renders distinct Y coordinates for positive (10) vs negative (-20) + zero baseline
+    const chartCard = view.root.find((n) => n.type === "section" && n.props?.id === "cp-tb-99-e2");
+    const circles = chartCard.findAllByType("circle");
+    assert.equal(circles.length, 2);
+    assert.ok(circles[1].props.cy > circles[0].props.cy);
+    assert.ok(chartCard.findAllByProps({ className: "cp-tb-line-zero" }).length === 1);
+
+    // 4. fill_blank MicroCheck evaluates keyword and closes zoom dialog on retest
+    const blankCard = view.root.find((n) => n.type === "section" && n.props?.id === "cp-tb-99-e3");
+    const input = blankCard.findByProps({ type: "text" });
+    act(() => {
+      input.props.onChange({ target: { value: "UNCERTAIN" } });
+    });
+    const zoomBtn = blankCard.findByProps({ className: "cp-tb-zoom-btn" });
+    act(() => {
+      zoomBtn.props.onClick();
+    });
+    const dialog = blankCard.findByType("dialog");
+    const modalRetestBtn = dialog
+      .findByProps({ className: "cp-tb-check-actions" })
+      .findAllByType("button")[1];
+    act(() => {
+      modalRetestBtn.props.onClick();
+    });
+    assert.equal(retested, "状态机幂等");
+    assert.equal(blankCard.findAllByType("dialog").length, 0);
+
+    // 5. decision_tree dynamic SVG width >= 1152 for 9 nodes + project basis badge & revision shown
+    const treeCard = view.root.find((n) => n.type === "section" && n.props?.id === "cp-tb-99-e4");
+    const svg = treeCard.findByProps({ className: "cp-tb-svg" });
+    assert.ok(svg.props.width >= 1152);
+    const treeText = textOf(treeCard);
+    assert.ok(treeText.includes("项目代码实证"));
+    assert.ok(treeText.includes("abc1234"));
+  } finally {
+    act(() => view.unmount());
+  }
+});

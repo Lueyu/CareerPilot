@@ -1,5 +1,6 @@
 import katex from "katex";
-import { useId, useMemo, useState, type KeyboardEvent } from "react";
+import "katex/dist/katex.min.css";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { getWorkspace } from "../../api/client";
 import { useLocale } from "../../i18n";
 import { parseBlankSegments } from "../exam/examState";
@@ -71,6 +72,12 @@ function DiagramView({
 }) {
   const markerId = useId().replace(/:/g, "");
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
+  const basisBadge =
+    block.basis === "project"
+      ? { tone: "pass", text: copy("● 项目代码实证", "● Project code evidence") }
+      : block.basis === "proposal"
+        ? { tone: "accent", text: copy("● 建议方案设计", "● Proposed design") }
+        : { tone: "partial", text: copy("● 教学示意结构", "● Teaching illustration") };
 
   if (block.kind === "layered_architecture" && block.layers && block.layers.length > 0) {
     const flatNodes = block.layers.flatMap((layer, lIdx) =>
@@ -84,6 +91,9 @@ function DiagramView({
     let cursor = 0;
     return (
       <div className="cp-tb-diagram">
+        <div className="cp-tb-basis-row">
+          <span className={`cp-tb-badge cp-tb-badge-${basisBadge.tone}`}>{basisBadge.text}</span>
+        </div>
         <div className="cp-tb-layers" role="group" aria-label={block.title}>
           {block.layers.map((layer, lIdx) => (
             <div
@@ -142,11 +152,16 @@ function DiagramView({
       .map(([from, to, lbl]) => `${block.nodes[from]} → ${block.nodes[to]} (${lbl})`)
       .join(" · ");
 
-  const width = isSeq ? Math.max(460, count * 148) : isTree ? 620 : Math.max(480, count * 146);
+  const treeDepth = Math.max(0, Math.floor(Math.log2(Math.max(1, count))));
+  const width = isSeq
+    ? Math.max(460, count * 148)
+    : isTree
+      ? Math.max(620, 2 ** treeDepth * 144)
+      : Math.max(480, count * 146);
   const height = isSeq
     ? 92 + Math.max(1, block.edges.length) * 52
     : isTree
-      ? 68 + Math.ceil(count / 2) * 90
+      ? 74 + (treeDepth + 1) * 86
       : count <= 4
         ? 188
         : 64 + Math.ceil(count / 3) * 102;
@@ -176,6 +191,9 @@ function DiagramView({
 
   return (
     <div className="cp-tb-diagram">
+      <div className="cp-tb-basis-row">
+        <span className={`cp-tb-badge cp-tb-badge-${basisBadge.tone}`}>{basisBadge.text}</span>
+      </div>
       <div className="cp-tb-svg-scroll">
         <svg
           className="cp-tb-svg"
@@ -321,6 +339,10 @@ function DiagramSources({
                 {src.symbol ?? ""}
               </p>
             ) : null}
+            <small className="cp-tabular">
+              {copy("版本：", "Revision: ")}
+              {src.revision || copy("未验证", "unverified")}
+            </small>
             {src.text ? <pre>{src.text}</pre> : null}
           </details>
         );
@@ -568,6 +590,8 @@ function LegacyPresetLab({ block, copy }: { block: DemoBlock; copy: CopyFn }) {
           ? copy("并发 Worker 数", "Concurrent workers")
           : copy("故障发生阶段", "Failure point");
 
+  const checkpointToggleId = useId();
+  const retryToggleId = useId();
   const checkpointLabels = [
     copy("投递前崩溃", "Before side effect"),
     copy("投递后 · ACK 前超时", "After effect · before ACK"),
@@ -600,18 +624,30 @@ function LegacyPresetLab({ block, copy }: { block: DemoBlock; copy: CopyFn }) {
           />
         )}
         {block.preset === "checkpoint" ? (
-          <HardwareToggle
-            checked={flag}
-            onChange={(checked) => update({ n, flag: checked })}
-            label={copy("开启 UNCERTAIN 幂等隔离开关", "Enable UNCERTAIN idempotency isolation")}
-          />
+          <div className="cp-tb-toggle-row">
+            <label htmlFor={checkpointToggleId} className="cp-tb-lab-label">
+              {copy("开启 UNCERTAIN 幂等隔离开关", "Enable UNCERTAIN idempotency isolation")}
+            </label>
+            <HardwareToggle
+              id={checkpointToggleId}
+              checked={flag}
+              onChange={(checked) => update({ n, flag: checked })}
+              label={copy("开启 UNCERTAIN 幂等隔离开关", "Enable UNCERTAIN idempotency isolation")}
+            />
+          </div>
         ) : null}
         {block.preset === "retry" ? (
-          <HardwareToggle
-            checked={flag}
-            onChange={(checked) => update({ n, flag: checked })}
-            label={copy("指数退避 (Exponential Backoff)", "Exponential Backoff")}
-          />
+          <div className="cp-tb-toggle-row">
+            <label htmlFor={retryToggleId} className="cp-tb-lab-label">
+              {copy("指数退避 (Exponential Backoff)", "Exponential Backoff")}
+            </label>
+            <HardwareToggle
+              id={retryToggleId}
+              checked={flag}
+              onChange={(checked) => update({ n, flag: checked })}
+              label={copy("指数退避 (Exponential Backoff)", "Exponential Backoff")}
+            />
+          </div>
         ) : null}
       </div>
 
@@ -762,37 +798,85 @@ function DeclarativeLabView({ block, copy }: { block: InteractiveLabBlock; copy:
             );
           }
           if (ctrl.kind === "toggle") {
+            const toggleId = `${block.id}-toggle-${ctrl.id}`;
             return (
-              <HardwareToggle
-                key={ctrl.id}
-                checked={Boolean(val)}
-                onChange={(checked) => setState((prev) => ({ ...prev, [ctrl.id]: checked }))}
-                label={ctrl.label}
-              />
+              <div key={ctrl.id} className="cp-tb-toggle-row">
+                <label htmlFor={toggleId} className="cp-tb-lab-label">
+                  {ctrl.label}
+                </label>
+                <HardwareToggle
+                  id={toggleId}
+                  checked={Boolean(val)}
+                  onChange={(checked) => setState((prev) => ({ ...prev, [ctrl.id]: checked }))}
+                  label={ctrl.label}
+                />
+              </div>
             );
           }
           if (ctrl.kind === "knob" && ctrl.min != null && ctrl.max != null) {
-            const step = ctrl.step ?? 1;
-            const stepsCount = Math.min(
-              25,
-              Math.max(2, Math.round((ctrl.max - ctrl.min) / step) + 1),
-            );
-            const stops = [
-              { value: ctrl.min, label: `${ctrl.min}${ctrl.unit ?? ""}` },
-              {
-                value: Math.round((ctrl.min + ctrl.max) / 2 / step) * step,
-                label: `${Math.round((ctrl.min + ctrl.max) / 2 / step) * step}${ctrl.unit ?? ""}`,
-              },
-              { value: ctrl.max, label: `${ctrl.max}${ctrl.unit ?? ""}` },
-            ];
+            const minVal = ctrl.min;
+            const maxVal = ctrl.max;
+            const step = ctrl.step && ctrl.step > 0 ? ctrl.step : 1;
+            const fmtNum = (n: number) => `${Number(n.toFixed(4))}${ctrl.unit ?? ""}`;
+            const curNum = Number(Number(val).toFixed(4));
+            const rawCount = Math.max(2, Math.floor((maxVal - minVal) / step + 1e-9) + 1);
+            if (rawCount <= 25) {
+              const seen = new Set<number>();
+              const discreteStops: { value: number; label: string }[] = [];
+              for (let i = 0; i < rawCount; i++) {
+                const v = Number(Math.min(maxVal, minVal + i * step).toFixed(4));
+                if (!seen.has(v)) {
+                  seen.add(v);
+                  discreteStops.push({ value: v, label: fmtNum(v) });
+                }
+              }
+              const maxClean = Number(maxVal.toFixed(4));
+              if (!seen.has(maxClean)) {
+                discreteStops.push({ value: maxClean, label: fmtNum(maxClean) });
+              }
+              return (
+                <div key={ctrl.id} className="cp-tb-lab-knob">
+                  <RotaryKnob<number>
+                    title={ctrl.label}
+                    value={curNum}
+                    detents={discreteStops}
+                    size={84}
+                    onChange={(next) => setState((prev) => ({ ...prev, [ctrl.id]: next }))}
+                  />
+                </div>
+              );
+            }
+            const midRaw = minVal + Math.round((maxVal - minVal) / 2 / step) * step;
+            const midVal = Number(Math.min(maxVal, Math.max(minVal, midRaw)).toFixed(4));
+            const majorStops = [
+              { value: Number(minVal.toFixed(4)), label: fmtNum(minVal) },
+              { value: midVal, label: fmtNum(midVal) },
+              { value: Number(maxVal.toFixed(4)), label: fmtNum(maxVal) },
+            ].filter((item, idx, arr) => arr.findIndex((x) => x.value === item.value) === idx);
+            const fineIdx = Math.round(((curNum - minVal) / (maxVal - minVal)) * 24);
+            const nearestMajor = majorStops.reduce((best, s) =>
+              Math.abs(s.value - curNum) < Math.abs(best.value - curNum) ? s : best,
+            ).value;
             return (
               <div key={ctrl.id} className="cp-tb-lab-knob">
                 <RotaryKnob<number>
                   title={ctrl.label}
-                  value={Number(val)}
-                  detents={stops}
-                  precisionSteps={stepsCount}
+                  value={nearestMajor}
+                  detents={majorStops}
+                  precisionSteps={25}
+                  fineStep={Math.max(0, Math.min(24, fineIdx))}
+                  formatValue={() => fmtNum(curNum)}
                   size={84}
+                  onFineStepChange={(fs) => {
+                    const raw = minVal + (fs / 24) * (maxVal - minVal);
+                    const snapped = Number(
+                      Math.min(
+                        maxVal,
+                        Math.max(minVal, minVal + Math.round((raw - minVal) / step) * step),
+                      ).toFixed(4),
+                    );
+                    setState((prev) => ({ ...prev, [ctrl.id]: snapped }));
+                  }}
                   onChange={(next) => setState((prev) => ({ ...prev, [ctrl.id]: next }))}
                 />
               </div>
@@ -837,6 +921,15 @@ function DeclarativeLabView({ block, copy }: { block: InteractiveLabBlock; copy:
 
 function CodeBlockView({ block, copy }: { block: CodeBlock; copy: CopyFn }) {
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        globalThis.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCopy = async () => {
     const raw = block.lines
@@ -847,7 +940,13 @@ function CodeBlockView({ block, copy }: { block: CodeBlock; copy: CopyFn }) {
       await navigator.clipboard.writeText(raw);
       triggerTactile("tick");
       setCopied(true);
-      globalThis.setTimeout(() => setCopied(false), 1600);
+      if (copyTimerRef.current !== null) {
+        globalThis.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = globalThis.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1600);
     } catch {
       /* Clipboard unavailable in headless/non-HTTPS contexts. */
     }
@@ -945,36 +1044,55 @@ function MetricChartView({
       </div>
 
       {block.chart_kind === "line" && series.length >= 2 ? (
-        <div className="cp-tb-svg-scroll">
-          <svg
-            className="cp-tb-line-svg"
-            role="img"
-            aria-label={block.title}
-            viewBox="0 0 460 156"
-            width={460}
-            height={156}
-          >
-            {series.map((pt, i) => {
-              const x = 44 + (i * 372) / Math.max(1, series.length - 1);
-              const y = 122 - (Math.max(0, pt.value) / maxVal) * 92;
-              const next = series[i + 1];
-              const nx = next ? 44 + ((i + 1) * 372) / Math.max(1, series.length - 1) : x;
-              const ny = next ? 122 - (Math.max(0, next.value) / maxVal) * 92 : y;
-              return (
-                <g key={i}>
-                  {next ? <line x1={x} y1={y} x2={nx} y2={ny} className="cp-tb-line-seg" /> : null}
-                  <circle cx={x} cy={y} r={4.5} className="cp-tb-line-dot" />
-                  <text x={x} y={y - 10} textAnchor="middle" className="cp-tb-line-val cp-tabular">
-                    {pt.value}
-                  </text>
-                  <text x={x} y={144} textAnchor="middle" className="cp-tb-line-lbl">
-                    {pt.label.length > 10 ? pt.label.slice(0, 9) + "…" : pt.label}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-        </div>
+        (() => {
+          const minVal = Math.min(0, ...series.map((p) => p.value));
+          const maxPos = Math.max(0, ...series.map((p) => p.value));
+          const span = Math.max(1e-6, maxPos - minVal);
+          const toY = (v: number) => 122 - ((v - minVal) / span) * 92;
+          const zeroY = toY(0);
+          return (
+            <div className="cp-tb-svg-scroll">
+              <svg
+                className="cp-tb-line-svg"
+                role="img"
+                aria-label={block.title}
+                viewBox="0 0 460 156"
+                width={460}
+                height={156}
+              >
+                {minVal < 0 ? (
+                  <line x1={32} y1={zeroY} x2={428} y2={zeroY} className="cp-tb-line-zero" />
+                ) : null}
+                {series.map((pt, i) => {
+                  const x = 44 + (i * 372) / Math.max(1, series.length - 1);
+                  const y = toY(pt.value);
+                  const next = series[i + 1];
+                  const nx = next ? 44 + ((i + 1) * 372) / Math.max(1, series.length - 1) : x;
+                  const ny = next ? toY(next.value) : y;
+                  return (
+                    <g key={i}>
+                      {next ? (
+                        <line x1={x} y1={y} x2={nx} y2={ny} className="cp-tb-line-seg" />
+                      ) : null}
+                      <circle cx={x} cy={y} r={4.5} className="cp-tb-line-dot" />
+                      <text
+                        x={x}
+                        y={y - 10}
+                        textAnchor="middle"
+                        className="cp-tb-line-val cp-tabular"
+                      >
+                        {pt.value}
+                      </text>
+                      <text x={x} y={144} textAnchor="middle" className="cp-tb-line-lbl">
+                        {pt.label.length > 10 ? pt.label.slice(0, 9) + "…" : pt.label}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          );
+        })()
       ) : (
         <div className="cp-tb-bars">
           {series.map((pt, idx) => {
@@ -1007,7 +1125,7 @@ function MetricChartView({
       )}
 
       {block.footnote ? <p className="cp-tb-footnote">{block.footnote}</p> : null}
-      <DiagramSources refs={sourceRefs} sources={sources} copy={copy} />
+      {isObserved ? <DiagramSources refs={sourceRefs} sources={sources} copy={copy} /> : null}
     </div>
   );
 }
@@ -1091,7 +1209,7 @@ function MicroCheckView({
               <span key={`t-${idx}`}>{seg.text}</span>
             ) : (
               <input
-                key={`b-${seg.index}`}
+                key={`b-${idx}-${seg.index}`}
                 type="text"
                 className={`cp-tb-blank-input${checked ? (blankResults[seg.index] ? " is-correct" : " is-wrong") : ""}`}
                 aria-label={
@@ -1408,6 +1526,16 @@ function MindmapView({ block, copy }: { block: MindmapBlock; copy: CopyFn }) {
               triggerTactile("tick");
               setSelected({ label: block.root.label, detail: block.root.detail || block.summary });
             }}
+            onKeyDown={(ev: KeyboardEvent<SVGGElement>) => {
+              if (ev.key === "Enter" || ev.key === " ") {
+                ev.preventDefault();
+                triggerTactile("tick");
+                setSelected({
+                  label: block.root.label,
+                  detail: block.root.detail || block.summary,
+                });
+              }
+            }}
           >
             <rect x={12} y={rootY - 20} width={136} height={40} rx={12} />
             <text x={80} y={rootY + 5} textAnchor="middle">
@@ -1447,31 +1575,32 @@ export function TeachingBlockBody({
 }) {
   const locale = useLocale();
   const copy: CopyFn = (zh, en) => (locale === "en" ? en : zh);
+  const resetKey = `${block.id}:${block.type}:${block.version_message_id ?? 0}:${block.title}`;
 
   switch (block.type) {
     case "analogy_card":
-      return <AnalogyCardView block={block} copy={copy} />;
+      return <AnalogyCardView key={resetKey} block={block} copy={copy} />;
     case "diagram":
-      return <DiagramView block={block} sources={sources} copy={copy} />;
+      return <DiagramView key={resetKey} block={block} sources={sources} copy={copy} />;
     case "table":
-      return <TableView block={block} copy={copy} />;
+      return <TableView key={resetKey} block={block} copy={copy} />;
     case "step_stepper":
-      return <StepStepperView block={block} copy={copy} />;
+      return <StepStepperView key={resetKey} block={block} copy={copy} />;
     case "demo":
-      return <LegacyPresetLab block={block} copy={copy} />;
+      return <LegacyPresetLab key={resetKey} block={block} copy={copy} />;
     case "interactive_lab":
-      return <DeclarativeLabView block={block} copy={copy} />;
+      return <DeclarativeLabView key={resetKey} block={block} copy={copy} />;
     case "code_block":
-      return <CodeBlockView block={block} copy={copy} />;
+      return <CodeBlockView key={resetKey} block={block} copy={copy} />;
     case "chart":
-      return <MetricChartView block={block} sources={sources} copy={copy} />;
+      return <MetricChartView key={resetKey} block={block} sources={sources} copy={copy} />;
     case "micro_check":
-      return <MicroCheckView block={block} copy={copy} onRetest={onRetest} />;
+      return <MicroCheckView key={resetKey} block={block} copy={copy} onRetest={onRetest} />;
     case "interview_playbook":
-      return <InterviewPlaybookView block={block} copy={copy} />;
+      return <InterviewPlaybookView key={resetKey} block={block} copy={copy} />;
     case "formula_breakdown":
-      return <FormulaBreakdownView block={block} copy={copy} />;
+      return <FormulaBreakdownView key={resetKey} block={block} copy={copy} />;
     case "mindmap":
-      return <MindmapView block={block} copy={copy} />;
+      return <MindmapView key={resetKey} block={block} copy={copy} />;
   }
 }
