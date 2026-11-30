@@ -138,22 +138,25 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
 
   const loadSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const resettingRef = useRef(false);
   const testButtonRef = useRef<HTMLButtonElement>(null);
   const focusedForQueryRef = useRef(false);
 
-  const loadConfig = useCallback(async (signal?: AbortSignal) => {
+  const loadConfig = useCallback(async (signal?: AbortSignal): Promise<boolean> => {
     const seq = ++loadSeqRef.current;
     try {
       const value = await api.get<ModelSettings>("/settings/llm", signal);
-      if (!mountedRef.current || seq !== loadSeqRef.current || signal?.aborted) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || signal?.aborted) return false;
       setConfig(value);
       setProvider(value.provider ?? "");
       setBaseUrl(value.base_url ?? "");
       setModel(value.model ?? "");
       setError("");
+      return true;
     } catch (reason) {
-      if (!mountedRef.current || seq !== loadSeqRef.current || signal?.aborted) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || signal?.aborted) return false;
       setError(errorMessage(reason));
+      return false;
     }
   }, []);
 
@@ -196,6 +199,15 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
       base_url: baseUrl.trim(),
       model: model.trim(),
     };
+    if (!fields.provider || !fields.base_url || !fields.model) {
+      setError(
+        label(
+          "请完整填写服务商、接口地址和模型名称。",
+          "Please fill in provider, API base URL, and model name.",
+        ),
+      );
+      return;
+    }
     if (key.trim()) fields.api_key = key.trim();
     setBusy(true);
     setError("");
@@ -223,7 +235,7 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
     setError("");
     setStatusNotice("");
     setTestReceipt(null);
-    const payload: Record<string, string> = {};
+    const payload: Partial<LlmUpdatePayload> = {};
     if (provider.trim()) payload.provider = provider.trim();
     if (baseUrl.trim()) payload.base_url = baseUrl.trim();
     if (model.trim()) payload.model = model.trim();
@@ -262,6 +274,8 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
   }
 
   async function confirmReset() {
+    if (resettingRef.current) return;
+    resettingRef.current = true;
     setResetting(true);
     setError("");
     setStatusNotice("");
@@ -271,16 +285,19 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
       if (!mountedRef.current) return;
       setResetOpen(false);
       setKey("");
-      await loadConfig();
-      if (!mountedRef.current) return;
-      setStatusNotice(label("已恢复环境变量默认配置", "Reset to environment defaults"));
       window.dispatchEvent(new Event("interview-context-changed"));
+      const reloaded = await loadConfig();
+      if (!mountedRef.current) return;
+      if (reloaded) {
+        setStatusNotice(label("已恢复环境变量默认配置", "Reset to environment defaults"));
+      }
     } catch (reason) {
       if (mountedRef.current) {
         setResetOpen(false);
         setError(errorMessage(reason));
       }
     } finally {
+      resettingRef.current = false;
       if (mountedRef.current) setResetting(false);
     }
   }
@@ -335,6 +352,7 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
               onChange={(event) => {
                 setProvider(event.target.value);
                 setTestReceipt(null);
+                setStatusNotice("");
               }}
               required
             />
@@ -348,6 +366,7 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
               onChange={(event) => {
                 setBaseUrl(event.target.value);
                 setTestReceipt(null);
+                setStatusNotice("");
               }}
               required
             />
@@ -360,6 +379,7 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
               onChange={(event) => {
                 setModel(event.target.value);
                 setTestReceipt(null);
+                setStatusNotice("");
               }}
               required
             />
@@ -374,6 +394,7 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
               onChange={(event) => {
                 setKey(event.target.value);
                 setTestReceipt(null);
+                setStatusNotice("");
               }}
               required={!config.api_key_set}
               placeholder={
@@ -453,7 +474,7 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
         closeLabel={label("关闭对话框", "Close dialog")}
         danger={true}
         onCancel={() => {
-          if (!resetting) setResetOpen(false);
+          if (!resettingRef.current) setResetOpen(false);
         }}
         onConfirm={() => void confirmReset()}
       />
@@ -470,23 +491,24 @@ function AccountForm({ label }: { label: Label }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    let active = true;
+    mountedRef.current = true;
     const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
     void api
       .get<SettingsOverview>("/settings/overview", controller?.signal)
       .then((value) => {
-        if (!active) return;
+        if (!mountedRef.current) return;
         setDisplayName(value.account?.display_name ?? "");
         setEmail(value.account?.email ?? "");
         setLoaded(true);
       })
       .catch((reason) => {
-        if (active && !controller?.signal.aborted) setError(errorMessage(reason));
+        if (mountedRef.current && !controller?.signal.aborted) setError(errorMessage(reason));
       });
     return () => {
-      active = false;
+      mountedRef.current = false;
       controller?.abort();
     };
   }, []);
@@ -501,12 +523,13 @@ function AccountForm({ label }: { label: Label }) {
         display_name: displayName.trim(),
         email: email.trim(),
       });
+      if (!mountedRef.current) return;
       setMessage(label("账户已保存", "Account saved"));
       window.dispatchEvent(new Event("interview-context-changed"));
     } catch (reason) {
-      setError(errorMessage(reason));
+      if (mountedRef.current) setError(errorMessage(reason));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -516,6 +539,7 @@ function AccountForm({ label }: { label: Label }) {
     setMessage("");
     try {
       const archive = await downloadWorkspaceExport();
+      if (!mountedRef.current) return;
       const url = URL.createObjectURL(archive);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -523,9 +547,9 @@ function AccountForm({ label }: { label: Label }) {
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1_000);
     } catch (reason) {
-      setError(errorMessage(reason));
+      if (mountedRef.current) setError(errorMessage(reason));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 

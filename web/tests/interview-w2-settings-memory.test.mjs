@@ -1401,7 +1401,394 @@ test("MemoryPanel surfaces error and reloads if general candidate confirm succee
   }
 });
 
-test("InterviewSettings and MemoryPanel enforce zero inline styles, zero window.confirm/prompt, zero barrel kit imports, zero Dreaming, and v4.6 CSS tokens", async () => {
+test("InterviewSettings PUT /settings/llm save flow, confirmReset double-click guard, and reload failure after DELETE", async () => {
+  const env = setupBrowserEnv();
+  const requests = [];
+  let deleteCalls = 0;
+  let resolveDelete;
+  let failNextGetLlm = false;
+
+  globalThis.fetch = async (url, options = {}) => {
+    const path = new URL(String(url), "http://localhost").pathname;
+    const method = options.method ?? "GET";
+    const body = options.body ? JSON.parse(String(options.body)) : undefined;
+    requests.push({ path, method, body });
+
+    if (path.endsWith("/settings/llm") && method === "GET") {
+      if (failNextGetLlm) {
+        return new Response(JSON.stringify({ detail: "Failed to reload config" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return Response.json({
+        active: true,
+        provider: "openai",
+        base_url: "https://api.openai.com/v1",
+        model: "gpt-4o-mini",
+        api_key_set: true,
+        source: "db",
+      });
+    }
+    if (path.endsWith("/settings/llm") && method === "PUT") {
+      return Response.json({
+        active: true,
+        provider: body.provider,
+        base_url: body.base_url,
+        model: body.model,
+        api_key_set: true,
+        source: "db",
+      });
+    }
+    if (path.endsWith("/settings/llm") && method === "DELETE") {
+      deleteCalls += 1;
+      await new Promise((resolve) => {
+        resolveDelete = resolve;
+      });
+      return Response.json({ reset: true });
+    }
+    if (path.endsWith("/settings/overview")) {
+      return Response.json({ account: { display_name: "Alice" }, counts: { memory: 0 } });
+    }
+    if (path.endsWith("/ops/health")) {
+      return Response.json({ ok: true, database: true, llm: { configured: true }, worker: { alive: true } });
+    }
+    return Response.json({ items: [] });
+  };
+
+  const router = createMemoryRouter(
+    [
+      {
+        element: h(AppStateProvider, null, h(InterviewAppearance, null, h(InterviewSettings))),
+        path: "/settings",
+      },
+    ],
+    { initialEntries: ["/settings"] },
+  );
+
+  let view;
+  try {
+    setLocale("en");
+    await act(async () => {
+      view = create(h(RouterProvider, { router }));
+    });
+
+    // Save flow: whitespace-only model rejected client-side before PUT
+    const modelInput = findInputByLabel(view.root, /Model name/);
+    const llmForm = view.root.findAllByType("form")[0];
+    await act(async () => {
+      modelInput.props.onChange({ target: { value: "   " } });
+    });
+    await act(async () => {
+      await llmForm.props.onSubmit({ preventDefault() {} });
+    });
+    assert.equal(requests.some((r) => r.method === "PUT"), false);
+    assert.ok(view.root.findAllByProps({ role: "alert" }).length >= 1);
+
+    // Valid PUT /settings/llm succeeds, shows Saved, then clears notice on subsequent edit
+    await act(async () => {
+      findInputByLabel(view.root, /Model name/).props.onChange({ target: { value: "gpt-4.1" } });
+    });
+    await act(async () => {
+      await view.root.findAllByType("form")[0].props.onSubmit({ preventDefault() {} });
+    });
+    const putReq = requests.find((r) => r.path.endsWith("/settings/llm") && r.method === "PUT");
+    assert.deepEqual(putReq.body, {
+      provider: "openai",
+      base_url: "https://api.openai.com/v1",
+      model: "gpt-4.1",
+    });
+    assert.match(textContent(view.toJSON()), /Saved/);
+    await act(async () => {
+      findInputByLabel(view.root, /Model name/).props.onChange({ target: { value: "gpt-4.1-nano" } });
+    });
+    assert.equal(textContent(view.toJSON()).includes("Saved"), false, "Editing input should clear stale Saved notice");
+
+    // Reset dialog: rapid double-click fires only 1 DELETE; reload failure suppresses green success notice
+    await act(async () => {
+      findButtonByText(view.root, /Reset to environment defaults/).props.onClick();
+    });
+    const dialog = view.root.findByProps({ role: "dialog" });
+    const confirmBtn = findButtonByText(dialog, /Reset defaults/);
+    failNextGetLlm = true;
+    await act(async () => {
+      const p1 = confirmBtn.props.onClick();
+      const p2 = confirmBtn.props.onClick();
+      resolveDelete();
+      await Promise.all([p1, p2]);
+    });
+
+    assert.equal(deleteCalls, 1, "Rapid double-click must only issue one DELETE /settings/llm");
+    const alerts = view.root.findAllByProps({ role: "alert" });
+    assert.ok(alerts.some((a) => textContent(a).includes("Failed to reload config")));
+    assert.equal(
+      view.root.findAllByProps({ className: "ia-settings-inline-status" }).length,
+      0,
+      "Must not display green reset success notice when reload fails",
+    );
+  } finally {
+    if (view) await act(async () => view.unmount());
+    router.dispose();
+    env.cleanup();
+  }
+});
+
+test("MemoryPanel protects provenance on unchanged edit, isolates concurrent edit B while saving A, reloads on 409, and clears actionError on Retry", async () => {
+  const env = setupBrowserEnv();
+  const requests = [];
+  let resolveSaveA;
+  let failInitialLoad = false;
+  let failActive409 = true;
+
+  let items = [
+    {
+      id: 61,
+      mtype: "ProjectUnderstanding",
+      content: "Unchanged repo insight",
+      source: "repository_observation",
+      status: "PENDING_REVIEW",
+      revision: 2,
+      freshness: "CURRENT",
+    },
+    {
+      id: 62,
+      mtype: "Preference",
+      content: "Active memory A",
+      source: "user_statement",
+      status: "ACTIVE",
+      revision: 1,
+      freshness: "CURRENT",
+    },
+    {
+      id: 63,
+      mtype: "Preference",
+      content: "Active memory B",
+      source: "user_statement",
+      status: "ACTIVE",
+      revision: 1,
+      freshness: "CURRENT",
+    },
+  ];
+
+  globalThis.fetch = async (url, options = {}) => {
+    const path = new URL(String(url), "http://localhost").pathname;
+    const method = options.method ?? "GET";
+    const body = options.body ? JSON.parse(String(options.body)) : undefined;
+    requests.push({ path, method, body });
+
+    if (path.endsWith("/memory") && method === "GET") {
+      if (failInitialLoad) {
+        return new Response(JSON.stringify({ detail: "Temporary load outage" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return Response.json({ items });
+    }
+    if (path.endsWith("/memory-candidates")) {
+      return Response.json({ items: [] });
+    }
+    if (path.endsWith("/memory-candidates/review") && method === "POST") {
+      const reqItem = body.items[0];
+      items = items.map((i) => (i.id === reqItem.candidate_id ? { ...i, status: "ACTIVE" } : i));
+      return Response.json({
+        results: [{ id: reqItem.candidate_id, status: "CONFIRMED", revision: reqItem.expected_revision + 1 }],
+      });
+    }
+    if (path.endsWith("/memory/62/correct") && method === "POST") {
+      await new Promise((resolve) => {
+        resolveSaveA = resolve;
+      });
+      items = items.map((i) => (i.id === 62 ? { ...i, content: body.content, revision: 2 } : i));
+      return Response.json({ id: 162, superseded: 62, status: "ACTIVE" });
+    }
+    if (path.endsWith("/memory/63/correct") && method === "POST") {
+      if (failActive409) {
+        items = items.map((i) => (i.id === 63 ? { ...i, revision: 4 } : i));
+        return new Response(JSON.stringify({ detail: "Stale study memory revision" }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return Response.json({ id: 163, superseded: 63, status: "ACTIVE" });
+    }
+    return Response.json({ items: [] });
+  };
+
+  let view;
+  try {
+    setLocale("en");
+    await act(async () => {
+      view = create(h(MemoryPanel, { embedded: true, sources: [] }));
+    });
+
+    // Embedded root must be a semantic <section> landmark (not <div>)
+    const embeddedSection = view.root.findByProps({ className: "ia-chat-memory-embedded" });
+    assert.equal(embeddedSection.type, "section");
+
+    // 1. Open Edit on #61 without changing text -> Save & approve must omit edited_content
+    await act(async () => {
+      findButtonByText(view.root.findByProps({ "data-memory-id": 61 }), /^Edit$/).props.onClick();
+    });
+    await act(async () => {
+      await findButtonByText(view.root.findByProps({ "data-memory-id": 61 }), /Save & approve/).props.onClick();
+    });
+    const unchangedReview = requests.find((r) => r.path.endsWith("/memory-candidates/review"));
+    assert.deepEqual(unchangedReview.body, {
+      items: [{ candidate_id: 61, expected_revision: 2, action: "confirm" }],
+    });
+    assert.equal("edited_content" in unchangedReview.body.items[0], false);
+
+    // 2. Concurrent edit: start saving A (#62), switch to editing B (#63) while A is in flight
+    await act(async () => {
+      findButtonByText(view.root.findByProps({ "data-memory-id": 62 }), /^Edit$/).props.onClick();
+    });
+    await act(async () => {
+      view.root
+        .findByProps({ "data-memory-id": 62 })
+        .findByType("textarea")
+        .props.onChange({ target: { value: "Updated memory A" } });
+    });
+
+    let saveAPromise;
+    await act(async () => {
+      saveAPromise = findButtonByText(view.root.findByProps({ "data-memory-id": 62 }), /^Save$/).props.onClick();
+    });
+
+    // While A is in flight, start editing B and type a draft
+    await act(async () => {
+      findButtonByText(view.root.findByProps({ "data-memory-id": 63 }), /^Edit$/).props.onClick();
+    });
+    await act(async () => {
+      view.root
+        .findByProps({ "data-memory-id": 63 })
+        .findByType("textarea")
+        .props.onChange({ target: { value: "In-progress draft for B" } });
+    });
+
+    // Now finish A's save + reload -> B's editor and draft must stay intact!
+    await act(async () => {
+      resolveSaveA();
+      await saveAPromise;
+    });
+    const textareaB = view.root.findByProps({ "data-memory-id": 63 }).findByType("textarea");
+    assert.equal(textareaB.props.value, "In-progress draft for B");
+
+    // 3. Active memory 409 on #63 preserves alert AND triggers reload to fetch revision=4
+    const loadsBefore409 = requests.filter((r) => r.path.endsWith("/memory") && r.method === "GET").length;
+    await act(async () => {
+      await findButtonByText(view.root.findByProps({ "data-memory-id": 63 }), /^Save$/).props.onClick();
+    });
+    assert.ok(
+      view.root.findAllByProps({ role: "alert" }).some((a) => textContent(a).includes("Stale study memory revision")),
+      "Expected 409 error in role=alert",
+    );
+    assert.ok(
+      requests.filter((r) => r.path.endsWith("/memory") && r.method === "GET").length > loadsBefore409,
+      "Expected reload after 409 on active correction",
+    );
+
+    // 4. Trigger load error -> Retry clears stale actionError and recovers cleanly
+    failInitialLoad = true;
+    await act(async () => {
+      await findButtonByText(view.root.findByProps({ "data-memory-id": 63 }), /^Save$/).props.onClick();
+    });
+    failInitialLoad = false;
+    const retryBtn = findButtonByText(view.root, /^Retry$/);
+    assert.ok(retryBtn, "Expected Retry button on load failure");
+    await act(async () => {
+      await retryBtn.props.onClick();
+    });
+    assert.equal(view.root.findAllByProps({ role: "alert" }).length, 0, "Retry must clear stale actionError");
+  } finally {
+    if (view) await act(async () => view.unmount());
+    env.cleanup();
+  }
+});
+
+test("MemoryPanel standalone dialog guards drag-out backdrop clicks, closes cleanly on unmount, and restores focus", async () => {
+  const env = setupBrowserEnv();
+  const triggerBtn = new FocusableElement();
+  globalThis.document.activeElement = triggerBtn;
+
+  globalThis.fetch = async (url) => {
+    const path = new URL(String(url), "http://localhost").pathname;
+    if (path.endsWith("/memory")) return Response.json({ items: [] });
+    return Response.json({ items: [] });
+  };
+
+  let closeCount = 0;
+  let dialogNode;
+  let capturedDialogOnClose;
+  let view;
+  try {
+    setLocale("en");
+    await act(async () => {
+      view = create(
+        h(MemoryPanel, {
+          sources: [],
+          onClose: () => {
+            closeCount += 1;
+          },
+        }),
+        {
+          createNodeMock: (node) => {
+            if (node.type === "dialog") {
+              dialogNode = {
+                open: false,
+                closedByCleanup: false,
+                showModal() {
+                  this.open = true;
+                },
+                close() {
+                  this.open = false;
+                  this.closedByCleanup = true;
+                  // Simulate native <dialog> firing its onClose handler synchronously during close()
+                  capturedDialogOnClose?.();
+                },
+              };
+              return dialogNode;
+            }
+            return null;
+          },
+        },
+      );
+    });
+
+    const dialogEl = view.root.findByType("dialog");
+    capturedDialogOnClose = dialogEl.props.onClose;
+    const fakeBackdrop = { id: "backdrop" };
+    const fakeInner = { id: "inner" };
+
+    // Drag-out selection (mousedown inside, click/release on backdrop) must NOT close
+    await act(async () => {
+      dialogEl.props.onMouseDown({ target: fakeInner, currentTarget: fakeBackdrop });
+      dialogEl.props.onClick({ target: fakeBackdrop, currentTarget: fakeBackdrop });
+    });
+    assert.equal(closeCount, 0, "Drag-out release on backdrop must not close dialog");
+
+    // Direct backdrop click (mousedown + click on backdrop) closes dialog
+    await act(async () => {
+      dialogEl.props.onMouseDown({ target: fakeBackdrop, currentTarget: fakeBackdrop });
+      dialogEl.props.onClick({ target: fakeBackdrop, currentTarget: fakeBackdrop });
+    });
+    assert.equal(closeCount, 1);
+
+    // Unmount closes native dialog without spuriously calling onClose again, and restores focus
+    triggerBtn.focused = false;
+    globalThis.document.activeElement = null;
+    await act(async () => view.unmount());
+    view = null;
+    assert.equal(dialogNode.closedByCleanup, true);
+    assert.equal(closeCount, 1, "Cleanup dialog.close() must not spuriously invoke onClose");
+    assert.equal(triggerBtn.focused, true, "Unmounting standalone dialog must restore previous focus");
+  } finally {
+    if (view) await act(async () => view.unmount());
+    env.cleanup();
+  }
+});
+
+test("InterviewSettings and MemoryPanel enforce zero inline styles, zero window.confirm/prompt, zero barrel kit imports, zero Dreaming, and v4.6 CSS tokens/specificity", async () => {
   const [settingsSrc, memorySrc, interviewCss, chatCss] = await Promise.all([
     readFile(SETTINGS_SRC, "utf8"),
     readFile(MEMORY_SRC, "utf8"),
@@ -1421,16 +1808,29 @@ test("InterviewSettings and MemoryPanel enforce zero inline styles, zero window.
   assert.equal(/Dreaming/i.test(memorySrc), false, "MemoryPanel.tsx must not contain Dreaming");
   assert.equal(memorySrc.includes("晨间整理报告"), false, "MemoryPanel.tsx must not contain 晨间整理报告");
 
-  // Verify v4.6 settings & memory CSS hooks
-  for (const selector of [".ia-llm-receipt", ".ia-diag-otel-slot", ".ia-settings-source-badge"]) {
+  // Verify v4.6 settings & memory CSS hooks + scoped specificity selectors
+  for (const selector of [
+    ".ia-llm-receipt",
+    ".ia-diag-otel-slot",
+    ".ia-settings-source-badge",
+    ".ia-settings-card .ia-settings-focus-cue",
+    ".ia-settings-card .ia-settings-inline-status",
+    ".ia-settings-card .ia-diag-trace-fail",
+  ]) {
     assert.ok(interviewCss.includes(selector), `interview.css missing ${selector}`);
   }
+  assert.equal(interviewCss.includes(".ia-settings-actions .ia-secondary"), false);
   for (const token of [
     "--cp-source-repo-fg",
     "--cp-source-user-fg",
     "--cp-source-score-fg",
     "--cp-source-ai-fg",
     ".ia-chat-memory-embedded",
+    ".ia-chat p.ia-memory-section-desc",
+    ".ia-chat p.ia-memory-content",
+    ".ia-chat small.ia-memory-ref",
+    ".ia-chat .ia-memory-edit-box textarea.ia-memory-textarea",
+    ".ia-chat .ia-memory-edit-box textarea.ia-memory-textarea:focus-visible",
   ]) {
     assert.ok(chatCss.includes(token), `chat.css missing ${token}`);
   }

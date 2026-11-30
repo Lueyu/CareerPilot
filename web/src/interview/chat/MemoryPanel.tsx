@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../../api/client";
+import { api, ApiError } from "../../api/client";
 import { useLocale } from "../../i18n";
 import { Icon } from "../kit/Icon";
 import { TactileButton } from "../kit/TactileControls";
@@ -14,21 +14,13 @@ export interface MemoryPanelProps {
 
 type Label = (zh: string, en: string) => string;
 type ProvenanceKind = "repo" | "user" | "score" | "ai";
-
-interface MemoryCitation {
-  path?: string;
-  start_line?: number;
-  end_line?: number;
-}
+type EditBucket = "pending" | "active";
+type EditTarget = { id: number; bucket: EditBucket };
 
 interface MemoryMeta {
   goal_id?: number;
-  project_id?: number;
-  analysis_id?: number;
   scope?: string;
-  fact_type?: string;
   change_reason?: string;
-  citations?: MemoryCitation[];
   [key: string]: unknown;
 }
 
@@ -42,13 +34,9 @@ interface RawMemoryItem {
   status: string;
   revision?: number;
   freshness?: string | null;
-  eligible_for_personalization?: boolean;
-  ineligible_reason?: string | null;
   meta?: MemoryMeta | null;
   goal_id?: number;
-  project_id?: number;
   change_reason?: string | null;
-  citations?: MemoryCitation[];
 }
 
 interface CandidateDetail {
@@ -60,9 +48,7 @@ interface CandidateDetail {
   status?: string;
   revision?: number;
   freshness?: string | null;
-  project_id?: number | null;
   change_reason?: string | null;
-  citations?: MemoryCitation[];
 }
 
 interface MemoryEntry {
@@ -75,12 +61,9 @@ interface MemoryEntry {
   status: string;
   revision?: number;
   freshness?: string | null;
-  eligible_for_personalization?: boolean;
   meta?: MemoryMeta | null;
   goal_id?: number;
-  project_id?: number | null;
   change_reason?: string | null;
-  citations?: MemoryCitation[];
 }
 
 interface BatchReviewResult {
@@ -93,10 +76,14 @@ interface BatchReviewResult {
 type LoadState =
   { kind: "loading" } | { kind: "error"; error: string } | { kind: "ready"; items: MemoryEntry[] };
 
+type Focusable = {
+  focus?: () => void;
+  isConnected?: boolean;
+};
+
 const PROJECT_TYPES = new Set(["ProjectUnderstanding", "ProjectIssue"]);
 const LEARNING_TYPES = new Set(["LearningObservation", "LearningPreference"]);
 const BATCH_OK_STATUSES = new Set(["CONFIRMED", "IGNORED", "ACTIVE", "DISMISSED", "SUCCESS"]);
-const BATCH_PROBLEM_STATUSES = new Set(["CONFLICT", "INVALID", "NOT_FOUND"]);
 
 function isPendingStatus(status: string): boolean {
   return status === "CANDIDATE" || status === "PENDING_REVIEW";
@@ -155,13 +142,10 @@ function mergeMemoryItems(
       status: item.status || detail?.status || "CANDIDATE",
       revision: detail?.revision ?? item.revision,
       freshness: detail?.freshness ?? item.freshness ?? null,
-      eligible_for_personalization: item.eligible_for_personalization,
       meta: item.meta ?? null,
       goal_id: item.goal_id,
-      project_id: detail?.project_id ?? item.meta?.project_id ?? item.project_id ?? null,
       change_reason:
         detail?.change_reason ?? item.meta?.change_reason ?? item.change_reason ?? null,
-      citations: detail?.citations ?? item.meta?.citations ?? item.citations,
     });
   }
 
@@ -179,17 +163,8 @@ function mergeMemoryItems(
       status,
       revision: detail.revision ?? 1,
       freshness: detail.freshness ?? "CURRENT",
-      meta:
-        detail.project_id != null
-          ? {
-              project_id: detail.project_id,
-              citations: detail.citations,
-              change_reason: detail.change_reason ?? undefined,
-            }
-          : null,
-      project_id: detail.project_id ?? null,
+      meta: detail.change_reason ? { change_reason: detail.change_reason } : null,
       change_reason: detail.change_reason ?? null,
-      citations: detail.citations,
     });
   }
 
@@ -212,46 +187,98 @@ export function MemoryPanel({
   const inFlightIdsRef = useRef<Set<number>>(new Set());
   const pendingCountCbRef = useRef(onPendingCountChange);
   pendingCountCbRef.current = onPendingCountChange;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const backdropPointerDownRef = useRef(false);
+  const closingProgrammaticallyRef = useRef(false);
 
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [busyIds, setBusyIds] = useState<Set<number>>(() => new Set());
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingTarget, setEditingTarget] = useState<EditTarget | null>(null);
+  const editingTargetRef = useRef<EditTarget | null>(null);
+  editingTargetRef.current = editingTarget;
   const [editDraft, setEditDraft] = useState("");
   const [actionError, setActionError] = useState("");
 
+  const setEditing = useCallback((next: EditTarget | null, draft = "") => {
+    editingTargetRef.current = next;
+    setEditingTarget(next);
+    setEditDraft(draft);
+  }, []);
+
   useEffect(() => {
-    if (!embedded && modalRef.current && !modalRef.current.open) {
-      modalRef.current.showModal?.();
+    if (embedded) return;
+    const dialog = modalRef.current;
+    const prevFocused =
+      typeof document !== "undefined" ? (document.activeElement as Focusable | null) : null;
+
+    if (dialog && !dialog.open) {
+      dialog.showModal?.();
     }
+
+    return () => {
+      backdropPointerDownRef.current = false;
+      if (dialog?.open) {
+        closingProgrammaticallyRef.current = true;
+        try {
+          dialog.close?.();
+        } finally {
+          closingProgrammaticallyRef.current = false;
+        }
+      }
+      if (prevFocused && prevFocused.isConnected !== false) {
+        prevFocused.focus?.();
+      }
+    };
   }, [embedded]);
 
-  const loadMemories = useCallback(async (showSpinner = false) => {
-    controllerRef.current?.abort();
-    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    controllerRef.current = controller;
-    const seq = ++loadSeqRef.current;
-    if (showSpinner) setState({ kind: "loading" });
+  const loadMemories = useCallback(
+    async (showSpinner = false) => {
+      controllerRef.current?.abort();
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      controllerRef.current = controller;
+      const seq = ++loadSeqRef.current;
+      if (showSpinner) {
+        setActionError("");
+        setState({ kind: "loading" });
+      }
 
-    try {
-      const [memoryRes, candidatesRes] = await Promise.all([
-        api.get<{ items?: RawMemoryItem[] }>("/memory", controller?.signal),
-        api
-          .get<{ items?: CandidateDetail[] }>("/memory-candidates", controller?.signal)
-          .catch(() => ({ items: [] as CandidateDetail[] })),
-      ]);
+      try {
+        const [memoryRes, candidatesRes] = await Promise.all([
+          api.get<{ items?: RawMemoryItem[] }>("/memory", controller?.signal),
+          api
+            .get<{ items?: CandidateDetail[] }>("/memory-candidates", controller?.signal)
+            .catch(() => ({ items: [] as CandidateDetail[] })),
+        ]);
 
-      if (!mountedRef.current || seq !== loadSeqRef.current || controller?.signal.aborted) return;
+        if (!mountedRef.current || seq !== loadSeqRef.current || controller?.signal.aborted) return;
 
-      const rawMemories = Array.isArray(memoryRes?.items) ? memoryRes.items : [];
-      const rawCandidates = Array.isArray(candidatesRes?.items) ? candidatesRes.items : [];
-      const merged = mergeMemoryItems(rawMemories, rawCandidates);
-      setState({ kind: "ready", items: merged });
-      pendingCountCbRef.current?.(merged.filter((item) => isPendingStatus(item.status)).length);
-    } catch (err) {
-      if (!mountedRef.current || seq !== loadSeqRef.current || controller?.signal.aborted) return;
-      setState({ kind: "error", error: errorText(err) });
-    }
-  }, []);
+        const rawMemories = Array.isArray(memoryRes?.items) ? memoryRes.items : [];
+        const rawCandidates = Array.isArray(candidatesRes?.items) ? candidatesRes.items : [];
+        const merged = mergeMemoryItems(rawMemories, rawCandidates);
+
+        const currentEdit = editingTargetRef.current;
+        if (currentEdit) {
+          const reloaded = merged.find((entry) => entry.id === currentEdit.id);
+          const stillInBucket =
+            reloaded != null &&
+            (currentEdit.bucket === "pending"
+              ? isPendingStatus(reloaded.status)
+              : reloaded.status === "ACTIVE");
+          if (!stillInBucket) {
+            setEditing(null, "");
+          }
+        }
+
+        setState({ kind: "ready", items: merged });
+        pendingCountCbRef.current?.(merged.filter((item) => isPendingStatus(item.status)).length);
+      } catch (err) {
+        if (!mountedRef.current || seq !== loadSeqRef.current || controller?.signal.aborted) return;
+        setState({ kind: "error", error: errorText(err) });
+      }
+    },
+    [setEditing],
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -279,15 +306,13 @@ export function MemoryPanel({
     return label("AI 草稿", "AI draft");
   }
 
-  function startEdit(item: MemoryEntry) {
+  function startEdit(item: MemoryEntry, bucket: EditBucket) {
     setActionError("");
-    setEditingId(item.id);
-    setEditDraft(item.content);
+    setEditing({ id: item.id, bucket }, item.content);
   }
 
   function cancelEdit() {
-    setEditingId(null);
-    setEditDraft("");
+    setEditing(null, "");
   }
 
   async function withItemBusy(id: number, fn: () => Promise<void>) {
@@ -298,7 +323,11 @@ export function MemoryPanel({
     try {
       await fn();
     } catch (err) {
-      if (mountedRef.current) setActionError(errorText(err));
+      if (!mountedRef.current) return;
+      setActionError(errorText(err));
+      if (err instanceof ApiError && (err.status === 404 || err.status === 409)) {
+        await loadMemories(false);
+      }
     } finally {
       inFlightIdsRef.current.delete(id);
       if (mountedRef.current) {
@@ -311,12 +340,13 @@ export function MemoryPanel({
     response: { results?: BatchReviewResult[] } | undefined,
     itemId: number,
   ): Promise<boolean> {
-    const result = response?.results?.[0];
-    if (
-      !result ||
-      BATCH_PROBLEM_STATUSES.has(result.status ?? "") ||
-      !BATCH_OK_STATUSES.has(result.status ?? "")
-    ) {
+    if (!mountedRef.current) return false;
+    const results = Array.isArray(response?.results) ? response.results : [];
+    const result = results.find((entry) => entry?.id === itemId) ?? results[0];
+    const succeeded = Boolean(
+      result && result.id === itemId && !result.error && BATCH_OK_STATUSES.has(result.status ?? ""),
+    );
+    if (!succeeded) {
       const fallbackMsg =
         result?.status === "CONFLICT"
           ? label(
@@ -333,9 +363,8 @@ export function MemoryPanel({
                 "Candidate review failed. Please try again.",
               );
       setActionError(result?.error || fallbackMsg);
-      if (editingId === itemId && result?.status === "NOT_FOUND") {
-        setEditingId(null);
-        setEditDraft("");
+      if (editingTargetRef.current?.id === itemId && result?.status === "NOT_FOUND") {
+        setEditing(null, "");
       }
       await loadMemories(false);
       return false;
@@ -345,9 +374,8 @@ export function MemoryPanel({
 
   async function finalizeMutation(itemId: number) {
     if (!mountedRef.current) return;
-    if (editingId === itemId) {
-      setEditingId(null);
-      setEditDraft("");
+    if (editingTargetRef.current?.id === itemId) {
+      setEditing(null, "");
     }
     await loadMemories(false);
     if (mountedRef.current) {
@@ -365,6 +393,8 @@ export function MemoryPanel({
       setActionError(label("记忆内容不能为空。", "Memory content cannot be empty."));
       return;
     }
+    const changedEdit =
+      trimmedEdit && trimmedEdit !== item.content.trim() ? trimmedEdit : undefined;
 
     await withItemBusy(item.id, async () => {
       if (PROJECT_TYPES.has(item.mtype)) {
@@ -378,8 +408,8 @@ export function MemoryPanel({
           expected_revision: item.revision ?? 1,
           action,
         };
-        if (action === "confirm" && trimmedEdit) {
-          entry.edited_content = trimmedEdit;
+        if (action === "confirm" && changedEdit) {
+          entry.edited_content = changedEdit;
         }
         const res = await api.post<{ results?: BatchReviewResult[] }>("/memory-candidates/review", {
           items: [entry],
@@ -415,8 +445,8 @@ export function MemoryPanel({
           expected_revision: item.revision ?? 1,
           action,
         };
-        if (action === "confirm" && trimmedEdit) {
-          entry.edited_content = trimmedEdit;
+        if (action === "confirm" && changedEdit) {
+          entry.edited_content = changedEdit;
         }
         const res = await api.post<{ results?: BatchReviewResult[] }>(
           `/learning/goals/${goalId}/memory-review`,
@@ -435,13 +465,14 @@ export function MemoryPanel({
       }
 
       await api.post(`/memory/${item.id}/confirm`);
-      if (trimmedEdit && trimmedEdit !== item.content.trim()) {
+      if (changedEdit) {
         try {
-          await api.post(`/memory/${item.id}/correct`, { content: trimmedEdit });
+          await api.post(`/memory/${item.id}/correct`, { content: changedEdit });
         } catch (err) {
           if (mountedRef.current) {
-            setEditingId(null);
-            setEditDraft("");
+            if (editingTargetRef.current?.id === item.id) {
+              setEditing(null, "");
+            }
             setActionError(
               label(
                 `候选记忆已批准入库，但保存修改失败：${errorText(err)}`,
@@ -449,7 +480,9 @@ export function MemoryPanel({
               ),
             );
             await loadMemories(false);
-            window.dispatchEvent(new Event("interview-context-changed"));
+            if (mountedRef.current) {
+              window.dispatchEvent(new Event("interview-context-changed"));
+            }
           }
           return;
         }
@@ -542,7 +575,8 @@ export function MemoryPanel({
                   const provenance = resolveProvenance(item);
                   const stale = isStaleFreshness(item.freshness);
                   const isBusy = busyIds.has(item.id);
-                  const isEditing = editingId === item.id;
+                  const isEditing =
+                    editingTarget?.id === item.id && editingTarget.bucket === "pending";
                   const confidencePct =
                     typeof item.extract_confidence === "number"
                       ? `${Math.round(item.extract_confidence * 100)}%`
@@ -616,7 +650,7 @@ export function MemoryPanel({
                               variant="secondary"
                               size="sm"
                               disabled={isBusy || stale}
-                              onClick={() => startEdit(item)}
+                              onClick={() => startEdit(item, "pending")}
                             >
                               {label("编辑", "Edit")}
                             </TactileButton>
@@ -659,7 +693,8 @@ export function MemoryPanel({
                   const provenance = resolveProvenance(item);
                   const stale = isStaleFreshness(item.freshness);
                   const isBusy = busyIds.has(item.id);
-                  const isEditing = editingId === item.id;
+                  const isEditing =
+                    editingTarget?.id === item.id && editingTarget.bucket === "active";
 
                   return (
                     <li key={item.id} className="ia-memory-card is-active" data-memory-id={item.id}>
@@ -714,7 +749,7 @@ export function MemoryPanel({
                               variant="secondary"
                               size="sm"
                               disabled={isBusy}
-                              onClick={() => startEdit(item)}
+                              onClick={() => startEdit(item, "active")}
                             >
                               {label("编辑", "Edit")}
                             </TactileButton>
@@ -779,12 +814,12 @@ export function MemoryPanel({
 
   if (embedded) {
     return (
-      <div
+      <section
         className="ia-chat-memory-embedded"
         aria-label={label("对话记忆与审核", "Memory & candidate review")}
       >
         {content}
-      </div>
+      </section>
     );
   }
 
@@ -793,9 +828,18 @@ export function MemoryPanel({
       ref={modalRef}
       className="ia-chat-memory"
       aria-label={label("对话记忆与审核", "Memory & candidate review")}
-      onClose={() => onClose?.()}
+      onClose={() => {
+        if (!closingProgrammaticallyRef.current) {
+          onCloseRef.current?.();
+        }
+      }}
+      onMouseDown={(event) => {
+        backdropPointerDownRef.current = event.target === event.currentTarget;
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose?.();
+        const shouldClose = backdropPointerDownRef.current && event.target === event.currentTarget;
+        backdropPointerDownRef.current = false;
+        if (shouldClose) onCloseRef.current?.();
       }}
     >
       {content}
