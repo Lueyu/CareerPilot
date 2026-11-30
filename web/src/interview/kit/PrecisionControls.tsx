@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type PointerEvent, useEffect, useId, useRef, useState } from "react";
-import { triggerTactile } from "./tactileFeedback";
+import { prefersReducedMotion, triggerTactile } from "./tactileFeedback";
 
 type PrecisionStepperProps = {
   label: string;
@@ -53,6 +53,7 @@ export function PrecisionStepper({
   stateRef.current = { safeValue, safeMin, safeMax, safeStep, disabled, onChange };
 
   const flashPulse = () => {
+    if (prefersReducedMotion()) return;
     setPulse(true);
     if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
     pulseTimerRef.current = setTimeout(() => setPulse(false), 120);
@@ -190,6 +191,7 @@ export function PrecisionStepper({
         aria-valuemin={safeMin}
         aria-valuemax={safeMax}
         aria-valuenow={safeValue}
+        aria-disabled={disabled || undefined}
         className="cp-stepper-drum"
         onKeyDown={handleKeyDown}
         onPointerDown={handlePointerDown}
@@ -245,8 +247,9 @@ export function VernierSlider({
   onChange,
   disabled = false,
 }: VernierSliderProps) {
-  const id = useId();
+  const labelId = useId();
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const wheelAccumRef = useRef(0);
   const draggingRef = useRef<number | null>(null);
   const [pulse, setPulse] = useState(false);
   const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -283,9 +286,11 @@ export function VernierSlider({
         next === s.safeMax ||
         (s.majorEvery > 0 && stepIndex % s.majorEvery === 0);
       triggerTactile(isMajor ? "detent" : "tick");
-      setPulse(true);
-      if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
-      pulseTimerRef.current = setTimeout(() => setPulse(false), 120);
+      if (!prefersReducedMotion()) {
+        setPulse(true);
+        if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+        pulseTimerRef.current = setTimeout(() => setPulse(false), 120);
+      }
       s.onChange(next);
     }
   };
@@ -296,11 +301,28 @@ export function VernierSlider({
   useEffect(() => {
     const el = trackRef.current;
     if (!el || typeof el.addEventListener !== "function") return;
+    const VERNIER_WHEEL_PX = 18;
     const onWheel = (event: WheelEvent) => {
       if (stateRef.current.disabled || !Number.isFinite(event.deltaY) || event.deltaY === 0) return;
       event.preventDefault();
-      const dir = event.deltaY < 0 ? 1 : -1;
-      commitRef.current(stateRef.current.clamped + dir * stateRef.current.safeStep);
+      if (
+        (wheelAccumRef.current > 0 && event.deltaY < 0) ||
+        (wheelAccumRef.current < 0 && event.deltaY > 0)
+      ) {
+        wheelAccumRef.current = 0;
+      }
+      if (Math.abs(event.deltaY) >= VERNIER_WHEEL_PX) {
+        wheelAccumRef.current = 0;
+        const dir = event.deltaY < 0 ? 1 : -1;
+        commitRef.current(stateRef.current.clamped + dir * stateRef.current.safeStep);
+        return;
+      }
+      wheelAccumRef.current += event.deltaY;
+      if (Math.abs(wheelAccumRef.current) >= VERNIER_WHEEL_PX) {
+        const dir = wheelAccumRef.current < 0 ? 1 : -1;
+        wheelAccumRef.current = 0;
+        commitRef.current(stateRef.current.clamped + dir * stateRef.current.safeStep);
+      }
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener?.("wheel", onWheel);
@@ -363,24 +385,24 @@ export function VernierSlider({
   return (
     <div className={`cp-vernier${pulse ? " is-ticking" : ""}${disabled ? " is-disabled" : ""}`}>
       <div className="cp-vernier-head">
-        <label htmlFor={id} className="cp-vernier-label">
+        <span id={labelId} className="cp-vernier-label">
           {label}
-        </label>
+        </span>
         <span className="cp-vernier-value cp-tabular">
           {clamped}
           {unit}
         </span>
       </div>
       <div
-        id={id}
         ref={trackRef}
         role="slider"
         tabIndex={disabled ? -1 : 0}
-        aria-label={label}
+        aria-labelledby={labelId}
         aria-valuemin={safeMin}
         aria-valuemax={safeMax}
         aria-valuenow={clamped}
         aria-valuetext={`${clamped}${unit}`}
+        aria-disabled={disabled || undefined}
         className="cp-vernier-track"
         onKeyDown={handleKeyDown}
         onPointerDown={handlePointerDown}

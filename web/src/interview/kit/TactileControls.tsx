@@ -8,7 +8,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { triggerTactile, useKeycapPress, useSpotlightHover } from "./tactileFeedback";
+import {
+  prefersReducedMotion,
+  triggerTactile,
+  useKeycapPress,
+  useSpotlightHover,
+} from "./tactileFeedback";
 
 type KeycapProps = {
   children: ReactNode;
@@ -120,6 +125,7 @@ type HardwareToggleProps = {
   label: string;
   disabled?: boolean;
   id?: string;
+  tactile?: boolean;
 };
 
 /** Machined toggle switch with LED phosphor glow, spring thumb recoil, and mechanical click feedback. */
@@ -129,6 +135,7 @@ export function HardwareToggle({
   label,
   disabled = false,
   id,
+  tactile = true,
 }: HardwareToggleProps) {
   const [flipping, setFlipping] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -151,10 +158,14 @@ export function HardwareToggle({
       onClick={() => {
         if (!disabled) {
           const next = !checked;
-          triggerTactile(next ? "toggle-on" : "toggle-off");
-          setFlipping(true);
-          if (timerRef.current) clearTimeout(timerRef.current);
-          timerRef.current = setTimeout(() => setFlipping(false), 180);
+          if (tactile) {
+            triggerTactile(next ? "toggle-on" : "toggle-off");
+          }
+          if (!prefersReducedMotion()) {
+            setFlipping(true);
+            if (timerRef.current) clearTimeout(timerRef.current);
+            timerRef.current = setTimeout(() => setFlipping(false), 180);
+          }
           onChange(next);
         }
       }}

@@ -1241,8 +1241,11 @@
   color: var(--cp-text-secondary);
 }
 
-.interview-app .cp-waveform.is-playing .cp-waveform-bar {
+.interview-app .cp-waveform.is-playing:not(.has-progress) .cp-waveform-bar {
   background: var(--cp-accent-solid);
+}
+
+.interview-app .cp-waveform.is-playing .cp-waveform-bar {
   animation: cp-wave-dance 0.9s var(--cp-ease-out) infinite;
 }
 
@@ -1435,5 +1438,18 @@
   .interview-app .cp-skeleton-title,
   .interview-app .cp-skeleton-line {
     animation: none;
+  }
+
+  .interview-app .cp-hw-toggle.is-flipping .cp-hw-toggle-thumb {
+    transform: translateX(0);
+  }
+
+  .interview-app .cp-hw-toggle.is-on.is-flipping .cp-hw-toggle-thumb {
+    transform: translateX(20px);
+  }
+
+  .interview-app .cp-stepper.is-ticking .cp-stepper-drum,
+  .interview-app .cp-vernier.is-ticking .cp-vernier-carriage {
+    transform: none;
   }
 }

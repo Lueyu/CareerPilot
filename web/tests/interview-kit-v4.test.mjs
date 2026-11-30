@@ -2206,11 +2206,13 @@ test("PrecisionStepper and VernierSlider support wheel, keyboard, pointer, and c
 });
 
 test("LiveWaveform interactive scrubbing, EvidenceGauge domain selection, and tactile sound preference work safely", () => {
-  // Tactile preference defaults on and toggles safely in Node without DOM AudioContext
+  // Tactile preference defaults on and toggles in memory even without DOM localStorage
   assert.equal(getTactileSoundEnabled(), true);
   setTactileSoundEnabled(false);
+  assert.equal(getTactileSoundEnabled(), false);
   triggerTactile("tick");
   setTactileSoundEnabled(true);
+  assert.equal(getTactileSoundEnabled(), true);
 
   const seeks = [];
   const selectedDomains = [];
@@ -2234,18 +2236,54 @@ test("LiveWaveform interactive scrubbing, EvidenceGauge domain selection, and ta
         selectedKey: "rag",
         onSelectDomain: (d) => selectedDomains.push(d.key),
       }),
+      h(EvidenceGauge, {
+        domains: [domains[0]],
+        selectedKey: null,
+        onSelectDomain: (d) => selectedDomains.push(`single:${d.key}`),
+      }),
+      h(RotaryKnob, {
+        title: "EMPTY",
+        value: "",
+        detents: [],
+        precisionSteps: 25,
+        onChange() {},
+      }),
+      h(VernierSlider, {
+        label: "Disabled Slider",
+        value: 50,
+        min: 0,
+        max: 100,
+        disabled: true,
+        onChange() {},
+      }),
     ),
   );
 
   try {
-    const wave = view.root.findByProps({ role: "slider" });
+    const wave = view.root.findByProps({ "data-playing": "true" });
     assert.equal(wave.props["aria-valuenow"], 50);
+    assert.ok(hasClass(wave, "has-progress"));
     act(() => wave.props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
     assert.equal(seeks[0], 0.52);
 
     const agentArc = view.root.findByProps({ "data-domain-key": "agent" });
     act(() => agentArc.props.onClick());
-    assert.deepEqual(selectedDomains, ["agent"]);
+
+    // Single-domain interactive EvidenceGauge has button role, tabIndex, and Enter key support
+    const singleCircle = view.root.find((n) => n.type === "circle" && n.props["data-domain-key"] === "rag");
+    assert.equal(singleCircle.props.role, "button");
+    assert.equal(singleCircle.props.tabIndex, 0);
+    act(() => singleCircle.props.onKeyDown({ key: "Enter", preventDefault() {} }));
+    assert.deepEqual(selectedDomains, ["agent", "single:rag"]);
+
+    // Empty detents disables precisionSteps so aria-valuemax stays 0
+    const emptyDial = view.root.findByProps({ "aria-label": "EMPTY" });
+    assert.equal(emptyDial.props["aria-valuemax"], 0);
+
+    // Disabled VernierSlider exposes aria-disabled and aria-labelledby
+    const disabledSlider = view.root.find((n) => hasClass(n, "cp-vernier-track"));
+    assert.equal(disabledSlider.props["aria-disabled"], true);
+    assert.ok(typeof disabledSlider.props["aria-labelledby"] === "string");
   } finally {
     act(() => view.unmount());
   }

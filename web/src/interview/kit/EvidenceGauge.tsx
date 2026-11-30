@@ -107,11 +107,39 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
 
   const gapDeg = count >= 2 ? Math.min(10, 120 / count) : 0;
   const spanDeg = count >= 2 ? 360 / count - gapDeg : 0;
+  const interactive = Boolean(onSelectDomain) && count > 0;
+
+  const buildInteractiveProps = (domain: T, titleText: string, isSelected: boolean) => {
+    if (!onSelectDomain) return {};
+    const handleKeyDown = (event: KeyboardEvent<SVGElement>) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault?.();
+        triggerTactile("detent");
+        onSelectDomain(domain);
+      }
+    };
+    return {
+      role: "button" as const,
+      tabIndex: 0,
+      "aria-label": titleText,
+      "aria-pressed": selectedKey !== undefined ? isSelected : undefined,
+      onClick: () => {
+        triggerTactile("detent");
+        onSelectDomain(domain);
+      },
+      onKeyDown: handleKeyDown,
+      onMouseEnter: () => {
+        if (hoveredKey !== domain.key) triggerTactile("tick");
+        setHoveredKey(domain.key);
+      },
+      onMouseLeave: () => setHoveredKey((prev) => (prev === domain.key ? null : prev)),
+    };
+  };
 
   return (
     <div
       className="cp-evidence-gauge"
-      role={onSelectDomain ? "group" : "img"}
+      role={interactive ? "group" : "img"}
       style={{ width: safeSize, height: safeSize }}
       aria-label={`${subtitle} ${measured} / ${count}`}
     >
@@ -120,7 +148,7 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
         viewBox="0 0 168 168"
         width={safeSize}
         height={safeSize}
-        aria-hidden={onSelectDomain ? undefined : "true"}
+        aria-hidden={interactive ? undefined : "true"}
       >
         <circle
           cx={GAUGE_CENTER}
@@ -141,26 +169,28 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
           />
         ) : null}
 
-        {count === 1 ? (
-          <circle
-            cx={GAUGE_CENTER}
-            cy={GAUGE_CENTER}
-            r={GAUGE_OUTER_RADIUS}
-            fill="none"
-            data-status={resolved[0].status}
-            className={`cp-gauge-arc cp-gauge-arc--${resolved[0].status}${onSelectDomain ? " is-interactive" : ""}${selectedKey === resolved[0].domain.key || hoveredKey === resolved[0].domain.key ? " is-active" : ""}`}
-            onClick={
-              onSelectDomain
-                ? () => {
-                    triggerTactile("detent");
-                    onSelectDomain(resolved[0].domain);
-                  }
-                : undefined
-            }
-          >
-            <title>{formatArcTitle(resolved[0].domain, resolved[0].status, unknownLabel)}</title>
-          </circle>
-        ) : null}
+        {count === 1
+          ? (() => {
+              const { domain, status } = resolved[0];
+              const isSelected = selectedKey !== undefined && selectedKey === domain.key;
+              const isHovered = hoveredKey === domain.key;
+              const titleText = formatArcTitle(domain, status, unknownLabel);
+              return (
+                <circle
+                  cx={GAUGE_CENTER}
+                  cy={GAUGE_CENTER}
+                  r={GAUGE_OUTER_RADIUS}
+                  fill="none"
+                  data-status={status}
+                  data-domain-key={domain.key}
+                  className={`cp-gauge-arc cp-gauge-arc--${status}${interactive ? " is-interactive" : ""}${isSelected || isHovered ? " is-active" : ""}`}
+                  {...buildInteractiveProps(domain, titleText, isSelected)}
+                >
+                  <title>{titleText}</title>
+                </circle>
+              );
+            })()
+          : null}
 
         {count >= 2
           ? resolved.map(({ domain, status }, index) => {
@@ -169,33 +199,6 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
               const isSelected = selectedKey !== undefined && selectedKey === domain.key;
               const isHovered = hoveredKey === domain.key;
               const titleText = formatArcTitle(domain, status, unknownLabel);
-              const handleKeyDown = (event: KeyboardEvent<SVGPathElement>) => {
-                if (!onSelectDomain) return;
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault?.();
-                  triggerTactile("detent");
-                  onSelectDomain(domain);
-                }
-              };
-              const interactiveProps = onSelectDomain
-                ? {
-                    role: "button" as const,
-                    tabIndex: 0,
-                    "aria-label": titleText,
-                    "aria-pressed": selectedKey !== undefined ? isSelected : undefined,
-                    onClick: () => {
-                      triggerTactile("detent");
-                      onSelectDomain(domain);
-                    },
-                    onKeyDown: handleKeyDown,
-                    onMouseEnter: () => {
-                      if (hoveredKey !== domain.key) triggerTactile("tick");
-                      setHoveredKey(domain.key);
-                    },
-                    onMouseLeave: () =>
-                      setHoveredKey((prev) => (prev === domain.key ? null : prev)),
-                  }
-                : {};
               return (
                 <path
                   key={domain.key}
@@ -203,8 +206,8 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
                   data-domain-key={domain.key}
                   d={arcPath(GAUGE_CENTER, GAUGE_CENTER, GAUGE_OUTER_RADIUS, start, end)}
                   fill="none"
-                  className={`cp-gauge-arc cp-gauge-arc--${status}${onSelectDomain ? " is-interactive" : ""}${isSelected || isHovered ? " is-active" : ""}`}
-                  {...interactiveProps}
+                  className={`cp-gauge-arc cp-gauge-arc--${status}${interactive ? " is-interactive" : ""}${isSelected || isHovered ? " is-active" : ""}`}
+                  {...buildInteractiveProps(domain, titleText, isSelected)}
                 >
                   <title>{titleText}</title>
                 </path>

@@ -74,6 +74,7 @@ export function LiveWaveform({
       : undefined;
   const interactive = typeof onSeek === "function";
   const waveRef = useRef<HTMLDivElement | null>(null);
+  const wheelAccumRef = useRef(0);
   const draggingRef = useRef<number | null>(null);
   const lastBarRef = useRef<number>(-1);
 
@@ -99,11 +100,28 @@ export function LiveWaveform({
     if (!interactive) return;
     const el = waveRef.current;
     if (!el || typeof el.addEventListener !== "function") return;
+    const WAVE_WHEEL_PX = 18;
     const onWheel = (event: WheelEvent) => {
       if (!Number.isFinite(event.deltaY) || event.deltaY === 0) return;
       event.preventDefault();
-      const dir = event.deltaY < 0 ? 1 : -1;
-      emitSeekRef.current(stateRef.current.safeProgress + dir * stateRef.current.seekStep);
+      if (
+        (wheelAccumRef.current > 0 && event.deltaY < 0) ||
+        (wheelAccumRef.current < 0 && event.deltaY > 0)
+      ) {
+        wheelAccumRef.current = 0;
+      }
+      if (Math.abs(event.deltaY) >= WAVE_WHEEL_PX) {
+        wheelAccumRef.current = 0;
+        const dir = event.deltaY < 0 ? 1 : -1;
+        emitSeekRef.current(stateRef.current.safeProgress + dir * stateRef.current.seekStep);
+        return;
+      }
+      wheelAccumRef.current += event.deltaY;
+      if (Math.abs(wheelAccumRef.current) >= WAVE_WHEEL_PX) {
+        const dir = wheelAccumRef.current < 0 ? 1 : -1;
+        wheelAccumRef.current = 0;
+        emitSeekRef.current(stateRef.current.safeProgress + dir * stateRef.current.seekStep);
+      }
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener?.("wheel", onWheel);
@@ -186,7 +204,7 @@ export function LiveWaveform({
   return (
     <div
       ref={waveRef}
-      className={`cp-waveform${playing ? " is-playing" : ""}${interactive ? " is-interactive" : ""}`}
+      className={`cp-waveform${playing ? " is-playing" : ""}${interactive ? " is-interactive" : ""}${safeProgress !== undefined ? " has-progress" : ""}`}
       aria-label={ariaLabel}
       data-playing={playing ? "true" : "false"}
       {...interactiveProps}

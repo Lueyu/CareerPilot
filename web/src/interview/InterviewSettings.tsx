@@ -894,6 +894,7 @@ export default function InterviewSettings() {
             id="cp-tactile-sound-toggle"
             checked={soundEnabled}
             onChange={setSoundEnabled}
+            tactile={false}
             label={label("精密硬件微声与触感反馈", "Precision tactile & micro-sound feedback")}
           />
         </div>

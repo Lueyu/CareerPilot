@@ -11,6 +11,7 @@ type AudioCtxCtor = new () => AudioContext;
 
 let sharedAudioCtx: AudioContext | null = null;
 let lastTriggerTime = 0;
+let memorySoundEnabled: boolean | null = null;
 
 function readStorage(key: string): string | null {
   try {
@@ -23,14 +24,16 @@ function readStorage(key: string): string | null {
   return null;
 }
 
-function writeStorage(key: string, value: string): void {
+function writeStorage(key: string, value: string): boolean {
   try {
     if (typeof window !== "undefined" && window.localStorage) {
       window.localStorage.setItem(key, value);
+      return true;
     }
   } catch {
     // Ignore restricted storage environments.
   }
+  return false;
 }
 
 export function prefersReducedMotion(): boolean {
@@ -45,13 +48,30 @@ export function prefersReducedMotion(): boolean {
   }
 }
 
-/** Global micro-sound preference; enabled by default unless user explicitly turns it off. */
+function hasBrowserUserActivation(): boolean {
+  try {
+    if (typeof navigator === "undefined") return true;
+    const ua = (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } })
+      .userActivation;
+    if (ua && typeof ua.hasBeenActive === "boolean") {
+      return ua.hasBeenActive;
+    }
+  } catch {
+    // Ignore environments without userActivation API.
+  }
+  return true;
+}
+
+/** Global micro-sound preference; enabled by default with in-memory fallback when storage is blocked. */
 export function getTactileSoundEnabled(): boolean {
   const stored = readStorage(SOUND_STORAGE_KEY);
-  return stored !== "off";
+  if (stored === "off") return false;
+  if (stored === "on") return true;
+  return memorySoundEnabled ?? true;
 }
 
 export function setTactileSoundEnabled(enabled: boolean): void {
+  memorySoundEnabled = enabled;
   writeStorage(SOUND_STORAGE_KEY, enabled ? "on" : "off");
   try {
     if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
@@ -62,8 +82,10 @@ export function setTactileSoundEnabled(enabled: boolean): void {
   }
 }
 
-function getAudioContext(): AudioContext | null {
+function getRunningAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
+  if (!hasBrowserUserActivation()) return null;
+
   const ctor =
     (
       window as unknown as {
@@ -74,21 +96,28 @@ function getAudioContext(): AudioContext | null {
     (window as unknown as { webkitAudioContext?: AudioCtxCtor }).webkitAudioContext;
   if (typeof ctor !== "function") return null;
   try {
+    if (sharedAudioCtx && sharedAudioCtx.state === "closed") {
+      sharedAudioCtx = null;
+    }
     if (!sharedAudioCtx) {
       sharedAudioCtx = new ctor();
     }
-    if (sharedAudioCtx.state === "suspended" && typeof sharedAudioCtx.resume === "function") {
-      void sharedAudioCtx.resume().catch(() => undefined);
+    if (sharedAudioCtx.state === "suspended") {
+      if (typeof sharedAudioCtx.resume === "function") {
+        void sharedAudioCtx.resume().catch(() => undefined);
+      }
+      // Never queue oscillators onto a suspended context (prevents burst + node leak).
+      return null;
     }
-    return sharedAudioCtx;
+    return sharedAudioCtx.state === "running" ? sharedAudioCtx : null;
   } catch {
     return null;
   }
 }
 
-function playSynthImpulse(kind: TactileKind): void {
-  const ctx = getAudioContext();
-  if (!ctx) return;
+function playSynthImpulse(kind: TactileKind): boolean {
+  const ctx = getRunningAudioContext();
+  if (!ctx) return false;
 
   try {
     const now = ctx.currentTime;
@@ -100,6 +129,15 @@ function playSynthImpulse(kind: TactileKind): void {
     osc.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        filter.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore teardown errors on closed contexts.
+      }
+    };
 
     switch (kind) {
       case "tick": {
@@ -194,8 +232,9 @@ function playSynthImpulse(kind: TactileKind): void {
         break;
       }
     }
+    return true;
   } catch {
-    // AudioContext may be blocked or unavailable in headless/test contexts.
+    return false;
   }
 }
 
@@ -215,12 +254,13 @@ export function triggerTactile(kind: TactileKind): void {
   if (kind !== "detent" && nowMs - lastTriggerTime < MIN_GAP_MS) {
     return;
   }
-  lastTriggerTime = nowMs;
 
-  if (!prefersReducedMotion()) {
+  let fired = false;
+  if (!prefersReducedMotion() && hasBrowserUserActivation()) {
     try {
       if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
         navigator.vibrate(HAPTIC_PATTERNS[kind]);
+        fired = true;
       }
     } catch {
       // Ignore unsupported vibration APIs.
@@ -228,7 +268,13 @@ export function triggerTactile(kind: TactileKind): void {
   }
 
   if (getTactileSoundEnabled()) {
-    playSynthImpulse(kind);
+    if (playSynthImpulse(kind)) {
+      fired = true;
+    }
+  }
+
+  if (fired) {
+    lastTriggerTime = nowMs;
   }
 }
 
@@ -237,14 +283,20 @@ export function useTactileSoundPreference() {
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
-    const sync = () => setEnabledState(getTactileSoundEnabled());
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === SOUND_STORAGE_KEY) sync();
+    const onCustom = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      setEnabledState(typeof detail === "boolean" ? detail : getTactileSoundEnabled());
     };
-    window.addEventListener(SOUND_CHANGE_EVENT, sync);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SOUND_STORAGE_KEY || event.key === null) {
+        if (event.key === null) memorySoundEnabled = null;
+        setEnabledState(getTactileSoundEnabled());
+      }
+    };
+    window.addEventListener(SOUND_CHANGE_EVENT, onCustom);
     window.addEventListener("storage", onStorage);
     return () => {
-      window.removeEventListener(SOUND_CHANGE_EVENT, sync);
+      window.removeEventListener(SOUND_CHANGE_EVENT, onCustom);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
@@ -295,6 +347,7 @@ export function useSpotlightHover() {
 }
 
 function normalizeShortcutMatch(event: KeyboardEvent, shortcut: string): boolean {
+  if (typeof event.key !== "string") return false;
   const raw = shortcut.trim().toLowerCase();
   if (!raw) return false;
   const key = event.key.toLowerCase();
@@ -319,7 +372,10 @@ export function useKeycapPress(shortcut?: string, enabled = false): boolean {
   const [pressed, setPressed] = useState(false);
 
   useEffect(() => {
-    if (!enabled || !shortcut) return;
+    if (!enabled || !shortcut) {
+      setPressed(false);
+      return;
+    }
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
 
     const handleDown = (event: KeyboardEvent) => {
@@ -334,6 +390,7 @@ export function useKeycapPress(shortcut?: string, enabled = false): boolean {
     window.addEventListener("keyup", handleUp);
     window.addEventListener("blur", handleUp);
     return () => {
+      setPressed(false);
       window.removeEventListener("keydown", handleDown);
       window.removeEventListener("keyup", handleUp);
       window.removeEventListener("blur", handleUp);

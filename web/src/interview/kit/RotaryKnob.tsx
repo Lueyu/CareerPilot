@@ -28,6 +28,10 @@ type RotaryKnobProps<T extends string | number> = {
   formatValue?: (detent: KnobDetent<T>, step: number, totalSteps: number) => string;
   /** Shows a compact mute/unmute toggle in the knob header (default true in precision mode). */
   showSoundToggle?: boolean;
+  /** Localized accessible label for muting tactile ticks. */
+  muteSoundLabel?: string;
+  /** Localized accessible label for enabling tactile ticks. */
+  enableSoundLabel?: string;
 };
 
 const TICK_COUNT = 25;
@@ -117,6 +121,8 @@ export function RotaryKnob<T extends string | number>({
   onFineStepChange,
   formatValue,
   showSoundToggle,
+  muteSoundLabel = "静音机械刻度声",
+  enableSoundLabel = "开启机械刻度声",
 }: RotaryKnobProps<T>) {
   const safeId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const capGradId = `cp-knob-cap-${safeId}`;
@@ -139,10 +145,12 @@ export function RotaryKnob<T extends string | number>({
   const currentDetent = detents[currentDetentIndex];
 
   const isPrecision =
+    count > 0 &&
     typeof precisionSteps === "number" &&
     Number.isFinite(precisionSteps) &&
     Math.round(precisionSteps) > Math.max(1, count);
   const totalSteps = isPrecision ? Math.round(precisionSteps) : count;
+  const hasControlledFineStep = typeof fineStep === "number" && Number.isFinite(fineStep);
 
   const [internalStep, setInternalStep] = useState<number>(() =>
     isPrecision ? anchorStepForDetent(currentDetentIndex, count, totalSteps) : currentDetentIndex,
@@ -154,7 +162,7 @@ export function RotaryKnob<T extends string | number>({
       setInternalStep(currentDetentIndex);
       return;
     }
-    if (typeof fineStep === "number" && Number.isFinite(fineStep)) {
+    if (hasControlledFineStep) {
       return;
     }
     setInternalStep((prev) => {
@@ -163,7 +171,7 @@ export function RotaryKnob<T extends string | number>({
         ? prev
         : anchorStepForDetent(currentDetentIndex, count, totalSteps);
     });
-  }, [currentDetentIndex, count, totalSteps, isPrecision, fineStep]);
+  }, [currentDetentIndex, count, totalSteps, isPrecision, hasControlledFineStep]);
 
   useEffect(() => {
     return () => {
@@ -172,7 +180,7 @@ export function RotaryKnob<T extends string | number>({
   }, []);
 
   const activeStep = isPrecision
-    ? typeof fineStep === "number" && Number.isFinite(fineStep)
+    ? hasControlledFineStep
       ? Math.min(totalSteps - 1, Math.max(0, Math.round(fineStep)))
       : Math.min(totalSteps - 1, Math.max(0, internalStep))
     : currentDetentIndex;
@@ -189,7 +197,7 @@ export function RotaryKnob<T extends string | number>({
     currentDetentIndex,
     onChange,
     onFineStepChange,
-    fineStep,
+    hasControlledFineStep,
   });
   stateRef.current = {
     detents,
@@ -200,7 +208,7 @@ export function RotaryKnob<T extends string | number>({
     currentDetentIndex,
     onChange,
     onFineStepChange,
-    fineStep,
+    hasControlledFineStep,
   };
 
   const triggerRecoil = (kind: "tick" | "snap") => {
@@ -229,7 +237,7 @@ export function RotaryKnob<T extends string | number>({
     );
     const crossedMajor = nextDetentIdx !== prevDetentIdx || isMajorAnchor;
 
-    if (typeof s.fineStep !== "number") {
+    if (!s.hasControlledFineStep) {
       setInternalStep(clamped);
     }
 
@@ -385,8 +393,8 @@ export function RotaryKnob<T extends string | number>({
               type="button"
               className={`cp-knob-sound-btn${soundEnabled ? " is-on" : ""}`}
               aria-pressed={soundEnabled}
-              aria-label={soundEnabled ? "Mute tactile click sound" : "Enable tactile click sound"}
-              title={soundEnabled ? "静音机械刻度声" : "开启机械刻度声"}
+              aria-label={soundEnabled ? muteSoundLabel : enableSoundLabel}
+              title={soundEnabled ? muteSoundLabel : enableSoundLabel}
               onClick={toggleSound}
             >
               <Icon name={soundEnabled ? "volume" : "volume-off"} size={13} />
@@ -510,7 +518,7 @@ export function RotaryKnob<T extends string | number>({
                 if (isPrecision) {
                   const anchor = anchorStepForDetent(index, count, totalSteps);
                   if (anchor !== activeStep || detent.value !== value) {
-                    if (typeof fineStep !== "number") {
+                    if (!hasControlledFineStep) {
                       setInternalStep(anchor);
                     }
                     triggerTactile("detent");

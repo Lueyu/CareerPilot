@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { workspaceStorageKey } from "../../api/client";
 import StudyMarkdown from "../../components/StudyMarkdown";
 import { useLocale, useT } from "../../i18n";
 import { Icon } from "../kit/Icon";
@@ -72,21 +73,24 @@ function cleanMessageProse(content: string): string {
 }
 
 const PRESSURE_GEAR_STEPS = 25;
-const PRESSURE_STEP_STORAGE_KEY = "cp-pressure-gear-step";
+const PRESSURE_STEP_KEY = "cp-pressure-gear-step";
 const PRESSURE_TIERS: readonly InterviewerPressure[] = ["gentle", "realistic", "stress"];
 
 function readInitialPressureStep(pressure: InterviewerPressure): number {
   const tierIdx = Math.max(0, PRESSURE_TIERS.indexOf(pressure));
   try {
     if (typeof window !== "undefined" && window.localStorage) {
-      const raw = Number(window.localStorage.getItem(PRESSURE_STEP_STORAGE_KEY));
-      if (
-        Number.isInteger(raw) &&
-        raw >= 0 &&
-        raw < PRESSURE_GEAR_STEPS &&
-        detentIndexForGearStep(raw, PRESSURE_GEAR_STEPS, PRESSURE_TIERS.length) === tierIdx
-      ) {
-        return raw;
+      const stored = window.localStorage.getItem(workspaceStorageKey(PRESSURE_STEP_KEY));
+      if (stored !== null && stored.trim() !== "") {
+        const raw = Number(stored);
+        if (
+          Number.isInteger(raw) &&
+          raw >= 0 &&
+          raw < PRESSURE_GEAR_STEPS &&
+          detentIndexForGearStep(raw, PRESSURE_GEAR_STEPS, PRESSURE_TIERS.length) === tierIdx
+        ) {
+          return raw;
+        }
       }
     }
   } catch {
@@ -130,7 +134,7 @@ export function ContextInspector({
     setPressureStep(nextStep);
     try {
       if (typeof window !== "undefined" && window.localStorage) {
-        window.localStorage.setItem(PRESSURE_STEP_STORAGE_KEY, String(nextStep));
+        window.localStorage.setItem(workspaceStorageKey(PRESSURE_STEP_KEY), String(nextStep));
       }
     } catch {
       // Ignore storage failures.
@@ -529,6 +533,8 @@ export function ContextInspector({
                   precisionSteps={PRESSURE_GEAR_STEPS}
                   fineStep={pressureStep}
                   onFineStepChange={handlePressureStepChange}
+                  muteSoundLabel={label("静音机械刻度声", "Mute tactile click sound")}
+                  enableSoundLabel={label("开启机械刻度声", "Enable tactile click sound")}
                   formatValue={(detent, step, total) => {
                     const pct = Math.round((step / Math.max(1, total - 1)) * 100);
                     return `${detent.label} · ${pct}%`;
