@@ -119,7 +119,7 @@ export function NativeWorkspace({ registered }: { registered?: RegisteredPages }
 }
 
 export default function App() {
-  return <WorkspaceLogin>
+  return <WorkspaceLogin hideTopSignOut>
     <AppStateProvider>
       <WorkspacePodcastPlayer key={getWorkspace()}>
         <Suspense fallback={<p role="status">正在打开工作区…</p>}>

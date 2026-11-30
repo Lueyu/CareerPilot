@@ -1,11 +1,40 @@
 import { useT } from '../i18n';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { api, requiresLocalLogin } from '../api/client';
 import { beginLocalSession, clearLocalSession } from '../api/localTransport';
 import LanguageSelector from './LanguageSelector';
 import { invalidatePodcastDeviceSession, podcastDeviceLoginState, recordPodcastDeviceLogin } from '../podcasts/podcastOfflineIdentity';
 
-export default function WorkspaceLogin({ children }: { children: ReactNode }) {
+export interface WorkspaceSessionValue {
+  canSignOut: boolean;
+  signOut: () => void;
+}
+
+const WorkspaceSessionContext = createContext<WorkspaceSessionValue>({
+  canSignOut: false,
+  signOut: () => {},
+});
+
+export function useWorkspaceSession(): WorkspaceSessionValue {
+  return useContext(WorkspaceSessionContext);
+}
+
+export default function WorkspaceLogin({
+  children,
+  hideTopSignOut = false,
+}: {
+  children: ReactNode;
+  hideTopSignOut?: boolean;
+}) {
   const t = useT();
   const [ready, setReady] = useState(() => !requiresLocalLogin ||
     (!!sessionStorage.getItem('cp-login-token') && (!isSecureContext || podcastDeviceLoginState() === 'active')));
@@ -16,9 +45,19 @@ export default function WorkspaceLogin({ children }: { children: ReactNode }) {
   const [failure, setFailure] = useState<{ detail?: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  function clear() {
+  const signOut = useCallback(() => {
     clearLocalSession();
-  }
+    try {
+      invalidatePodcastDeviceSession();
+    } finally {
+      setReady(false);
+    }
+  }, []);
+
+  const sessionValue = useMemo<WorkspaceSessionValue>(
+    () => ({ canSignOut: requiresLocalLogin, signOut }),
+    [signOut],
+  );
 
   useEffect(() => {
     if (!restoring) return;
@@ -49,7 +88,7 @@ export default function WorkspaceLogin({ children }: { children: ReactNode }) {
       setToken('');
       setReady(true);
     } catch (error) {
-      clear();
+      clearLocalSession();
       setFailure({ detail: error instanceof Error ? error.message : undefined });
     } finally {
       setBusy(false);
@@ -57,13 +96,18 @@ export default function WorkspaceLogin({ children }: { children: ReactNode }) {
   }
 
   if (restoring) return <p role="status">{t('registered.workspaceOpening')}</p>;
-  if (ready) return <>
-    {requiresLocalLogin && <button className="btn btn-outline" onClick={() => {
-      clear();
-      try { invalidatePodcastDeviceSession(); } finally { setReady(false); }
-    }}>{t('shell.signOutWorkspace')}</button>}
-    {children}
-  </>;
+  if (ready) {
+    return (
+      <WorkspaceSessionContext.Provider value={sessionValue}>
+        {requiresLocalLogin && !hideTopSignOut && (
+          <button type="button" className="btn btn-outline" onClick={signOut}>
+            {t('shell.signOutWorkspace')}
+          </button>
+        )}
+        {children}
+      </WorkspaceSessionContext.Provider>
+    );
+  }
 
   return (
     <form className="card" style={{ maxWidth: 420, margin: '12vh auto', display: 'grid', gap: 12 }} onSubmit={signIn}>

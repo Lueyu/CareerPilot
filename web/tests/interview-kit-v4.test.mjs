@@ -47,7 +47,7 @@ function renderElement(element, options) {
 }
 
 function stripCssComments(css) {
-  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+  return css.replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "");
 }
 
 function extractCssBlock(css, selectorHeader) {
