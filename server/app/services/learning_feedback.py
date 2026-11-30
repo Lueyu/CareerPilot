@@ -63,7 +63,7 @@ async def assert_assessed_origin(session, workspace_id, refs):
     meta = evidence.meta or {}
     if any(meta.get(key) != refs.get(key) for key in ('exam_id','exam_question_id','question_id')):
         raise HTTPException(409, localized_message("errors.the_goal_and_its_current_evidence_disagree_review_the"))
-    if meta.get('judge_version') in ('judge-v2','rule-v2') and any(
+    if meta.get('judge_version') in ('judge-v2','rule-v2','rule-semantic-v2') and any(
             meta.get(key) != refs.get(key) for key in ('answer_revision_id','rubric_version')):
         raise HTTPException(409, localized_message("errors.the_source_grading_version_changed_the_previous_plan_can"))
     source = (await session.execute(select(ExamQuestion, Exam).join(Exam).where(
@@ -72,7 +72,7 @@ async def assert_assessed_origin(session, workspace_id, refs):
     if source is None or source[1].status != 'COMPLETED':
         raise HTTPException(409, localized_message("errors.the_source_submission_was_withdrawn_or_is_no_longer"))
     frozen = source[0].frozen_snapshot or {}
-    if meta.get('judge_version') in ('judge-v2','rule-v2') and (
+    if meta.get('judge_version') in ('judge-v2','rule-v2','rule-semantic-v2') and (
             frozen.get('answer_revision_id') != refs.get('answer_revision_id')
             or (frozen.get('rubric') or {}).get('rubric_version') != refs.get('rubric_version')):
         raise HTTPException(409, localized_message("errors.the_frozen_submission_version_differs_from_the_goal_review"))
@@ -131,7 +131,7 @@ async def ensure_goal(session, ws, task):
         raise HTTPException(409, localized_message("errors.review_the_links_between_the_task_submission_and_evidence"))
     snapshot = eq.frozen_snapshot or {}
     rubric = snapshot.get('rubric') or {}
-    if ev_meta.get('judge_version') in ('judge-v2', 'rule-v2') and (
+    if ev_meta.get('judge_version') in ('judge-v2', 'rule-v2', 'rule-semantic-v2') and (
             ev_meta.get('answer_revision_id') != snapshot.get('answer_revision_id')
             or not snapshot.get('answer_revision_id') or ev_meta.get('rubric_version') != rubric.get('rubric_version')):
         raise HTTPException(409, localized_message("errors.the_observed_submission_or_rubric_version_differs_from_the"))
@@ -139,7 +139,7 @@ async def ensure_goal(session, ws, task):
     criteria = rubric.get('criteria') or rubric.get('points') or []
     criterion = next((c for c in criteria if isinstance(c, dict) and
         (c.get('criterion_id') == refs['criterion_id'] if refs['criterion_id'] else c.get('title') == task.source_criterion)), None)
-    if criterion is None and snapshot.get('qtype') == 'mcq':
+    if criterion is None and snapshot.get('qtype') in ('mcq', 'single_choice', 'multi_choice', 'fill_blank', 'spot_bug'):
         criterion = {'title':task.source_criterion, 'detail':task.acceptance or '解释判断依据和可验证的例子'}
     if criterion is None: raise HTTPException(409, localized_message("errors.the_original_grading_item_could_not_be_linked_to"))
     refs.update(question_id=snapshot.get('question_id', eq.question_id),

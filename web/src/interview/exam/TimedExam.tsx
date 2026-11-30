@@ -1,88 +1,145 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { api, ApiError, workspaceStorageKey } from '../../api/client';
-import { clearSavedDraft, useExamDraft } from '../../lib/useExamDraft';
-import { answered, chatHref, durationLabel, errorMessage, examHref, positiveId, useCopy, type Attempt } from './examState';
-
-const back = new URL('./assets/back.svg', import.meta.url).href;
-const bookmark = new URL('./assets/bookmark.svg', import.meta.url).href;
-const radio = new URL('./assets/radio.svg', import.meta.url).href;
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { api, ApiError, workspaceStorageKey, type StructuredExamAnswer } from "../../api/client";
+import { clearSavedDraft, useExamDraft } from "../../lib/useExamDraft";
+import { ExamChronometer } from "../kit/ExamChronometer";
+import { Icon } from "../kit/Icon";
+import { ConfirmDialog } from "../kit/MotionFeedback";
+import { Keycap, TactileButton } from "../kit/TactileControls";
+import { triggerTactile } from "../kit/tactileFeedback";
+import {
+  answered,
+  CANONICAL_FORMATS,
+  canonicalFormat,
+  chatHref,
+  errorMessage,
+  examHref,
+  formatLabel,
+  parseBlankSegments,
+  positiveId,
+  useCopy,
+  type Attempt,
+  type CanonicalQuestionFormat,
+} from "./examState";
 
 type Position = { current: number; marked: number[] };
+
 function readPosition(key: string): Position {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
-    if (saved && typeof saved === 'object' && 'current' in saved && 'marked' in saved && Array.isArray(saved.marked)) {
-      const current = typeof saved.current === 'number' ? positiveId(saved.current) ?? 1 : 1;
-      const marked = saved.marked.filter((value: unknown): value is number =>
-        typeof value === 'number' && positiveId(value) !== undefined);
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (
+      saved &&
+      typeof saved === "object" &&
+      "current" in saved &&
+      "marked" in saved &&
+      Array.isArray(saved.marked)
+    ) {
+      const current = typeof saved.current === "number" ? (positiveId(saved.current) ?? 1) : 1;
+      const marked = saved.marked.filter(
+        (value: unknown): value is number =>
+          typeof value === "number" && positiveId(value) !== undefined,
+      );
       return { current, marked };
     }
-  } catch { /* The exam can still be answered without browser storage. */ }
+  } catch {
+    /* Exam remains answerable without localStorage. */
+  }
   return { current: 1, marked: [] };
 }
 
 function useRemaining(attempt: Attempt, receivedAt: number) {
   const [now, setNow] = useState(() => ({ monotonic: performance.now(), wall: Date.now() }));
-  const start = Date.parse(attempt.started_at ?? '');
-  const serverNow = Date.parse(attempt.server_now ?? '');
-  const deadline = attempt.deadline_at ? Date.parse(attempt.deadline_at) : start + attempt.duration_minutes * 60_000;
+  const start = Date.parse(attempt.started_at ?? "");
+  const serverNow = Date.parse(attempt.server_now ?? "");
+  const deadline = attempt.deadline_at
+    ? Date.parse(attempt.deadline_at)
+    : start + attempt.duration_minutes * 60_000;
   useEffect(() => {
     const tick = () => setNow({ monotonic: performance.now(), wall: Date.now() });
     tick();
-    const interval = window.setInterval(tick, 250);
-    document.addEventListener('visibilitychange', tick);
+    const interval = globalThis.setInterval(tick, 250);
+    const hasDoc =
+      typeof document !== "undefined" && typeof document.addEventListener === "function";
+    if (hasDoc) document.addEventListener("visibilitychange", tick);
     return () => {
-      window.clearInterval(interval);
-      document.removeEventListener('visibilitychange', tick);
+      globalThis.clearInterval(interval);
+      if (hasDoc) document.removeEventListener("visibilitychange", tick);
     };
   }, [receivedAt]);
-  const effectiveNow = Number.isFinite(serverNow) ? serverNow + Math.max(0, now.monotonic - receivedAt) : now.wall;
+  const effectiveNow = Number.isFinite(serverNow)
+    ? serverNow + Math.max(0, now.monotonic - receivedAt)
+    : now.wall;
   return Number.isFinite(deadline) ? Math.max(0, (deadline - effectiveNow) / 1000) : undefined;
 }
 
-function Confirm({ children, onClose }: { children: ReactNode; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
-  return <dialog ref={ref} className="ia-exam ia-exam-dialog" aria-labelledby="ia-exam-confirm-title"
-    onCancel={event => { event.preventDefault(); onClose(); }}>
-    {children}
-  </dialog>;
+function isTextEditableElement(target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object") return false;
+  const el = target as { tagName?: string; type?: string; isContentEditable?: boolean };
+  const tag = String(el.tagName ?? "").toUpperCase();
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag === "INPUT") {
+    const inputType = String(el.type ?? "text").toLowerCase();
+    return !["radio", "checkbox", "button", "submit", "reset"].includes(inputType);
+  }
+  return Boolean(el.isContentEditable);
 }
 
-export function TimedExam({ attempt, receivedAt, refresh, routeSession }: {
-  attempt: Attempt; receivedAt: number; refresh: () => Promise<Attempt | undefined>; routeSession?: number;
+function isRadioInput(target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object") return false;
+  const el = target as { tagName?: string; type?: string };
+  return (
+    String(el.tagName ?? "").toUpperCase() === "INPUT" &&
+    String(el.type ?? "").toLowerCase() === "radio"
+  );
+}
+
+export function TimedExam({
+  attempt,
+  receivedAt,
+  refresh,
+  routeSession,
+}: {
+  attempt: Attempt;
+  receivedAt: number;
+  refresh: () => Promise<Attempt | undefined>;
+  routeSession?: number;
 }) {
   const copy = useCopy();
   const navigate = useNavigate();
-  const storageKey = workspaceStorageKey('ia-exam-position:' + attempt.id);
+  const storageKey = workspaceStorageKey("ia-exam-position:" + attempt.id);
   const [position, setPosition] = useState(() => readPosition(storageKey));
-  const [confirmation, setConfirmation] = useState<'submit' | 'leave'>();
+  const [confirmation, setConfirmation] = useState<"submit" | "leave">();
   const [working, setWorking] = useState(false);
   const [checkSubmission, setCheckSubmission] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState("");
   const action = useRef(false);
+  const blankInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   const remaining = useRemaining(attempt, receivedAt);
   const outOfTime = remaining === 0;
-  const draft = useExamDraft(attempt, !outOfTime && !checkSubmission && (!working || confirmation === 'leave'));
+  const draft = useExamDraft(
+    attempt,
+    !outOfTime && !checkSubmission && (!working || confirmation === "leave"),
+  );
   const questions = attempt.questions;
-  const order = questions.some(question => question.order_no === position.current)
-    ? position.current : (questions[0]?.order_no ?? 1);
-  const index = questions.findIndex(question => question.order_no === order);
+  const order = questions.some((q) => q.order_no === position.current)
+    ? position.current
+    : (questions[0]?.order_no ?? 1);
+  const index = questions.findIndex((q) => q.order_no === order);
   const question = questions[index];
-  const code = question?.answer_format === 'code';
+  const fmt: CanonicalQuestionFormat = canonicalFormat(question?.answer_format ?? question?.qtype);
   const entry = draft.entries[index];
-  const complete = draft.entries.filter(entry => answered(entry.value)).length;
-  const hasConflict = draft.entries.some(entry => entry.conflict);
+  const complete = draft.entries.filter((item) => answered(item.value)).length;
+  const hasConflict = draft.entries.some((item) => item.conflict);
   const marked = position.marked.includes(order);
   const origin = chatHref(attempt.origin_session_id ?? routeSession);
+  const isAiLive = attempt.source === "ai_live" || Boolean(question?.ai_live);
 
   useEffect(() => {
-    try { localStorage.setItem(storageKey, JSON.stringify(position)); } catch { /* Optional storage. */ }
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(position));
+    } catch {
+      /* Optional storage. */
+    }
   }, [position, storageKey]);
 
   useEffect(() => {
@@ -90,31 +147,148 @@ export function TimedExam({ attempt, receivedAt, refresh, routeSession }: {
   }, [outOfTime, refresh]);
 
   useEffect(() => {
-    if (draft.serverExam && draft.serverExam.status !== 'ACTIVE') void refresh();
+    if (draft.serverExam && draft.serverExam.status !== "ACTIVE") void refresh();
   }, [draft.serverExam, refresh]);
 
-  const select = (newOrder: number) => setPosition(previous => ({ ...previous, current: newOrder }));
+  const select = (newOrder: number) => {
+    triggerTactile("tick");
+    setPosition((previous) => ({ ...previous, current: newOrder }));
+  };
+
+  const toggleMark = () => {
+    triggerTactile("detent");
+    setPosition((previous) => ({
+      ...previous,
+      marked: previous.marked.includes(order)
+        ? previous.marked.filter((value) => value !== order)
+        : [...previous.marked, order],
+    }));
+  };
+
+  const toggleMultiOption = (optionIndex: number) => {
+    if (!entry) return;
+    triggerTactile("tick");
+    const cur =
+      entry.value && typeof entry.value === "object" && Array.isArray(entry.value.choice_indices)
+        ? entry.value.choice_indices
+        : [];
+    const next = cur.includes(optionIndex)
+      ? cur.filter((i) => i !== optionIndex)
+      : [...cur, optionIndex].sort((a, b) => a - b);
+    draft.edit(index, { choice_indices: next });
+  };
+
+  const shortcutStateRef = useRef({
+    disabled: false,
+    index,
+    questions,
+    question,
+    fmt,
+    entry,
+    select,
+    toggleMark,
+    toggleMultiOption,
+    draftEdit: draft.edit,
+  });
+  shortcutStateRef.current = {
+    disabled: Boolean(confirmation || outOfTime || working || checkSubmission),
+    index,
+    questions,
+    question,
+    fmt,
+    entry,
+    select,
+    toggleMark,
+    toggleMultiOption,
+    draftEdit: draft.edit,
+  };
+
+  // Keyboard cockpit shortcuts: Left/Right switch question, F mark, 1-9 select option.
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const s = shortcutStateRef.current;
+      if (s.disabled) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isTextEditableElement(event.target)) return;
+      if (event.key === "ArrowLeft" && s.index > 0 && !isRadioInput(event.target)) {
+        event.preventDefault();
+        s.select(s.questions[s.index - 1].order_no);
+      } else if (
+        event.key === "ArrowRight" &&
+        s.index < s.questions.length - 1 &&
+        !isRadioInput(event.target)
+      ) {
+        event.preventDefault();
+        s.select(s.questions[s.index + 1].order_no);
+      } else if (event.key.toLowerCase() === "f" && !event.repeat) {
+        event.preventDefault();
+        s.toggleMark();
+      } else if (/^[1-9]$/.test(event.key) && s.entry && s.question?.options?.length) {
+        const optIdx = Number(event.key) - 1;
+        if (optIdx >= 0 && optIdx < s.question.options.length) {
+          if (s.fmt === "single_choice") {
+            event.preventDefault();
+            triggerTactile("tick");
+            s.draftEdit(s.index, optIdx);
+          } else if (s.fmt === "multi_choice") {
+            event.preventDefault();
+            s.toggleMultiOption(optIdx);
+          } else if (s.fmt === "spot_bug") {
+            event.preventDefault();
+            triggerTactile("tick");
+            const prev = (
+              s.entry.value && typeof s.entry.value === "object" ? s.entry.value : {}
+            ) as StructuredExamAnswer;
+            s.draftEdit(s.index, { choice_index: optIdx, reason: prev.reason ?? "" });
+          }
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const formatGroups = useMemo(() => {
+    const groups: { format: CanonicalQuestionFormat; indices: number[] }[] = [];
+    for (const f of CANONICAL_FORMATS) {
+      const indices = questions
+        .map((q, idx) => (canonicalFormat(q.answer_format ?? q.qtype) === f ? idx : -1))
+        .filter((idx) => idx >= 0);
+      if (indices.length > 0) groups.push({ format: f, indices });
+    }
+    return groups;
+  }, [questions]);
+
   const submit = async () => {
     if (action.current || outOfTime || hasConflict || checkSubmission) return;
     action.current = true;
     setWorking(true);
-    setError('');
+    setError("");
     try {
       await draft.waitForSave().catch(() => undefined);
       const latest = draft.getEntries();
-      if (latest.some(entry => entry.conflict)) {
-        setError(copy('请先处理草稿冲突。', 'Resolve the draft conflict before submitting.'));
+      if (latest.some((item) => item.conflict)) {
+        setError(copy("请先处理草稿冲突。", "Resolve the draft conflict before submitting."));
         return;
       }
-      // Submit only remaining edits. The server freezes all answers in the same transaction.
-      const edits = draft.payload().filter((_, index) => latest[index]?.dirty);
+      const edits = draft.payload().filter((_, idx) => latest[idx]?.dirty);
       await api.post(`/exams/${attempt.id}/submit`, { answers: edits });
-      try { clearSavedDraft(attempt.id); } catch { /* The submitted record is already safe on the server. */ }
+      try {
+        clearSavedDraft(attempt.id);
+      } catch {
+        /* Submitted record is safe on the server. */
+      }
       navigate(examHref(attempt.id, true, routeSession), { replace: true });
     } catch (failure) {
       const current = await refresh();
-      if (current?.status === 'ACTIVE' && failure instanceof ApiError && failure.status === 409) draft.reconcile(current);
-      if (!current && (!(failure instanceof ApiError) || failure.status >= 500 || failure.status === 409)) {
+      if (current?.status === "ACTIVE" && failure instanceof ApiError && failure.status === 409) {
+        draft.reconcile(current);
+      }
+      if (
+        !current &&
+        (!(failure instanceof ApiError) || failure.status >= 500 || failure.status === 409)
+      ) {
         setCheckSubmission(true);
       }
       setError(errorMessage(failure));
@@ -129,7 +303,7 @@ export function TimedExam({ attempt, receivedAt, refresh, routeSession }: {
     if (action.current) return;
     action.current = true;
     setWorking(true);
-    setError('');
+    setError("");
     try {
       if (!outOfTime && !checkSubmission) await draft.flush();
       navigate(origin);
@@ -142,128 +316,559 @@ export function TimedExam({ attempt, receivedAt, refresh, routeSession }: {
     }
   };
 
-  if (!question) return <section className="ia-exam-card">
-    <p>{copy('此答卷没有可作答的题目。', 'This paper has no answerable questions.')}</p>
-    <Link className="ia-exam-button" to={origin}>{copy('返回对话', 'Return to chat')}</Link>
-  </section>;
+  if (!question) {
+    return (
+      <section className="ia-exam-card">
+        <p>{copy("此答卷没有可作答的题目。", "This paper has no answerable questions.")}</p>
+        <Link className="cp-btn cp-btn--secondary cp-btn--md" to={origin}>
+          {copy("返回对话", "Return to chat")}
+        </Link>
+      </section>
+    );
+  }
 
-  return <>
-    <header className="ia-exam-topbar">
-      <div className="ia-exam-topgroup">
-        <button type="button" className="ia-exam-button ia-exam-icon-button" onClick={() => setConfirmation('leave')}
-          aria-label={copy('返回对话', 'Return to chat')}><img src={back} alt="" /></button>
-        <div><h1>{attempt.title}</h1>
-          <small>{attempt.kind === 'practice' ? copy('限时练习', 'Timed practice') : copy('考试中', 'Test in progress')} · {draft.saving
-            ? copy('正在保存草稿…', 'Saving draft…')
-            : draft.saveError || hasConflict ? copy('草稿待同步', 'Draft needs attention')
-              : draft.entries.some(answer => answer.dirty) ? copy('待保存', 'Waiting to save') : copy('自动保存已启用', 'Autosave enabled')}</small>
-        </div>
-      </div>
-      <div className="ia-exam-topgroup">
-        <span className="ia-exam-badge ia-exam-warn" role="timer" aria-label={copy('剩余时间', 'Time remaining')}>
-          {remaining === undefined ? copy('计时不可用', 'Timer unavailable') : durationLabel(remaining)}
-        </span>
-        <div className="ia-exam-progress">
-          <small>{copy(`已作答 ${complete} / ${questions.length}`, `Answered ${complete} / ${questions.length}`)}</small>
-          <progress value={complete} max={questions.length} aria-label={copy('答题进度', 'Answer progress')} />
-        </div>
-        <button type="button" className="ia-exam-button ia-exam-primary" disabled={outOfTime || working || hasConflict || checkSubmission}
-          onClick={() => setConfirmation('submit')}>{copy('交卷', 'Submit')}</button>
-      </div>
-    </header>
-    <main className="ia-exam-solve">
-      <nav className="ia-exam-card ia-exam-navigator" aria-label={copy('题目导航', 'Question navigator')}>
-        <div className="ia-exam-card-heading"><h2>{copy('题目导航', 'Question navigator')}</h2><span>{copy(`${questions.length} 题`, `${questions.length} questions`)}</span></div>
-        <div className="ia-exam-order">
-          {questions.map((item, offset) => {
-            const saved = answered(draft.entries[offset]?.value);
-            const flagged = position.marked.includes(item.order_no);
-            return <button type="button" key={item.order_no} aria-current={index === offset ? 'step' : undefined}
-              data-answered={saved} data-marked={flagged} onClick={() => select(item.order_no)}
-              aria-label={copy(`第 ${item.order_no} 题`, `Question ${item.order_no}`)
-                + (saved ? copy('，已答', ', answered') : '') + (flagged ? copy('，已标记', ', marked') : '')}>
-              {item.order_no}
-            </button>;
-          })}
-        </div>
-        <p className="ia-exam-legend"><span>{copy('已答', 'Answered')}</span><span>{copy('待答', 'Unanswered')}</span><span>{copy('标记', 'Marked')}</span></p>
-      </nav>
-      <section className="ia-exam-card ia-exam-answer">
-        <div className="ia-exam-card-heading">
-          <span className="ia-exam-badge">{question.qtype === 'mcq' ? copy('单选', 'Single choice')
-            : code ? copy('代码', 'Code') : copy('简答', 'Written answer')}</span>
-          <small>{copy(`第 ${index + 1} / ${questions.length} 题`, `Question ${index + 1} of ${questions.length}`)}</small>
-          <button className="ia-exam-button ia-exam-mark" type="button" aria-pressed={marked}
-            onClick={() => setPosition(previous => ({ ...previous, marked: marked
-              ? previous.marked.filter(value => value !== order) : [...previous.marked, order] }))}>
-            <img src={bookmark} alt="" />{marked ? copy('已标记', 'Marked') : copy('标记', 'Mark')}
-          </button>
-        </div>
-        <h2 id="ia-exam-question-title">{question.order_no}. {question.title}</h2>
-        {(question.skill || question.difficulty) && <p className="ia-exam-question-meta">
-          {[question.skill, question.difficulty && copy(`难度 ${question.difficulty} / 5`, `Difficulty ${question.difficulty} / 5`)].filter(Boolean).join(' · ')}
-        </p>}
-        <fieldset aria-labelledby="ia-exam-question-title" disabled={!entry || outOfTime || working || checkSubmission}>
-          {question.qtype === 'mcq'
-            ? <div className="ia-exam-options">{question.options?.map((option, optionIndex) => <label key={optionIndex}>
-              <input type="radio" name={`ia-exam-answer-${order}`} checked={entry?.value === optionIndex}
-                onChange={() => draft.edit(index, optionIndex)} />
-              <img src={radio} alt="" />
-              <span>{optionIndex < 26 ? String.fromCharCode(65 + optionIndex) : optionIndex + 1}</span>
-              <span>{option}</span>
-            </label>)}</div>
-            : <textarea rows={code ? 12 : 8} maxLength={30000}
-                className={code ? 'ia-exam-code' : undefined} spellCheck={!code}
-                autoCapitalize={code ? 'off' : undefined} autoCorrect={code ? 'off' : undefined}
-                aria-label={code ? copy('我的代码', 'My code') : copy('我的答案', 'My answer')}
-                placeholder={code ? copy('在此填写代码…', 'Write your code here…') : copy('在此填写你的答案…', 'Write your answer here…')}
-                value={typeof entry?.value === 'string' ? entry.value : ''} onChange={event => draft.edit(index, event.target.value)} />}
-        </fieldset>
-        {code && <small>{copy('按原题标准评阅代码。', 'Code is reviewed using the question rubric.')}</small>}
-        {question.qtype === 'mcq' && answered(entry?.value) && <button className="ia-exam-text-button" type="button"
-          disabled={outOfTime || working || checkSubmission} onClick={() => draft.edit(index, -1)}>{copy('清除选择', 'Clear selection')}</button>}
-        {entry?.conflict && <div className="ia-exam-conflict" role="alert">
-          <p>{copy('其他页面修改了这道题。请选择要保留的答案。', 'This answer changed in another page. Choose which version to keep.')}</p>
-          <p>{copy('服务器草稿', 'Server draft')} · {typeof entry.serverValue === 'number'
-            ? question.options?.[entry.serverValue] || copy('未作答', 'Unanswered') : entry.serverValue || copy('未作答', 'Unanswered')}</p>
-          <button type="button" className="ia-exam-button" onClick={() => draft.resolveConflict(index, true)}>{copy('保留我的草稿', 'Keep my draft')}</button>
-          <button type="button" className="ia-exam-button" onClick={() => draft.resolveConflict(index, false)}>{copy('使用服务器草稿', 'Use saved draft')}</button>
-        </div>}
-        {hasConflict && !entry?.conflict && <p role="status">{copy('其他题目有草稿冲突。处理后再交卷。', 'Another question has a draft conflict. Resolve it before submitting.')}</p>}
-        {draft.saveError && <p className="ia-exam-error" role="alert">{draft.saveError} {!outOfTime && !hasConflict && !checkSubmission &&
-          <button type="button" className="ia-exam-text-button" onClick={() => void draft.flush().catch(() => undefined)}>{copy('重试保存', 'Retry save')}</button>}</p>}
-        {error && <p className="ia-exam-error" role="alert">{error}</p>}
-        {checkSubmission && <p role="status">{copy('正在确认交卷结果，原答暂时锁定。', 'Answer editing is paused until submission status is confirmed.')}{' '}
-          <button type="button" className="ia-exam-text-button" onClick={() => void refresh().then(current => {
-            if (current?.status === 'ACTIVE') setCheckSubmission(false);
-          })}>{copy('刷新交卷状态', 'Refresh submission status')}</button>
-        </p>}
-        {outOfTime && <p role="status">{copy('时间已到。', 'Time is up.')} <button type="button" className="ia-exam-text-button"
-          onClick={() => void refresh()}>{copy('刷新状态', 'Refresh status')}</button></p>}
-        <div className="ia-exam-actions ia-exam-spread">
-          <button type="button" className="ia-exam-button" onClick={() => setConfirmation('leave')}>{copy('返回对话', 'Return to chat')}</button>
-          <div>
-            {index > 0 && <button type="button" className="ia-exam-button" onClick={() => select(questions[index - 1].order_no)}>{copy('上一题', 'Previous')}</button>}
-            {index + 1 < questions.length && <button type="button" className="ia-exam-button ia-exam-primary"
-              onClick={() => select(questions[index + 1].order_no)}>{copy('下一题', 'Next question')}</button>}
+  const totalSeconds = Math.max(60, (attempt.duration_minutes || 30) * 60);
+  const blankSegments =
+    fmt === "fill_blank" ? parseBlankSegments(question.title, question.blanks_count ?? 1) : [];
+  const multiSelected =
+    entry?.value && typeof entry.value === "object" && Array.isArray(entry.value.choice_indices)
+      ? entry.value.choice_indices
+      : [];
+  const blanksValues =
+    entry?.value && typeof entry.value === "object" && Array.isArray(entry.value.blanks)
+      ? entry.value.blanks
+      : [];
+  const spotBugVal: StructuredExamAnswer =
+    entry?.value && typeof entry.value === "object"
+      ? entry.value
+      : { choice_index: null, reason: typeof entry?.value === "string" ? entry.value : "" };
+
+  return (
+    <div className="cp-exam-cockpit" data-cockpit="obsidian">
+      <header className="cp-exam-topbar">
+        <div className="cp-exam-topgroup">
+          <TactileButton
+            variant="ghost"
+            size="sm"
+            leadingIcon={<Icon name="arrow-left" size={15} />}
+            onClick={() => setConfirmation("leave")}
+          >
+            {copy("暂存退出", "Save & exit")}
+          </TactileButton>
+          <div className="cp-exam-title-wrap">
+            <h1>{attempt.title}</h1>
+            <div className="cp-exam-title-meta">
+              <span className="cp-exam-meta-pill">
+                {attempt.kind === "practice"
+                  ? copy("自由练习卷", "Practice")
+                  : copy("正式计入画像", "Official · Updates profile")}
+              </span>
+              {isAiLive ? (
+                <span className="cp-exam-meta-pill is-live">
+                  <Icon name="sparkles" size={12} />
+                  {copy("AI 实时出卷", "AI Live")}
+                </span>
+              ) : null}
+              <small className="cp-exam-save-state">
+                {draft.saving
+                  ? copy("正在保存草稿…", "Saving…")
+                  : draft.saveError || hasConflict
+                    ? copy("草稿待同步", "Needs sync")
+                    : draft.entries.some((item) => item.dirty)
+                      ? copy("待保存", "Unsaved")
+                      : copy("自动保存已就绪", "Autosave ready")}
+              </small>
+            </div>
           </div>
         </div>
-      </section>
-    </main>
-    {confirmation && <Confirm onClose={() => { if (!working) setConfirmation(undefined); }}>
-      <h2 id="ia-exam-confirm-title">{confirmation === 'submit' ? copy('提交本次考试？', 'Submit this paper?') : copy('返回聊天工作台？', 'Return to chat?')}</h2>
-      <p>{confirmation === 'submit'
-        ? copy(`还有 ${questions.length - complete} 题未作答。交卷后答案将锁定并进入评分。`,
-          `${questions.length - complete} questions are unanswered. Submission locks your answers and starts scoring.`)
-        : copy('已保存的答案会保留，计时继续。可从组卷页重新打开此答卷。',
-          'Saved answers are kept and the timer keeps running. Reopen the paper from the exam page.')}</p>
-      <div className="ia-exam-actions">
-        <button type="button" className="ia-exam-button" autoFocus disabled={working} onClick={() => setConfirmation(undefined)}>{copy('继续作答', 'Keep answering')}</button>
-        <button type="button" className="ia-exam-button ia-exam-primary" disabled={working || (confirmation === 'submit' && (outOfTime || hasConflict))}
-          onClick={() => void (confirmation === 'submit' ? submit() : leave())}>
-          {confirmation === 'submit' ? copy('确认交卷', 'Confirm submission') : copy('保存并返回', 'Save and return')}
-        </button>
-      </div>
-    </Confirm>}
-  </>;
+        <div className="cp-exam-topgroup">
+          <TactileButton
+            variant="primary"
+            size="md"
+            disabled={outOfTime || working || hasConflict || checkSubmission}
+            onClick={() => setConfirmation("submit")}
+          >
+            {copy("交卷并生成报告", "Submit & grade")}
+          </TactileButton>
+        </div>
+      </header>
+
+      <main className="cp-exam-layout">
+        <aside
+          className="cp-exam-console"
+          aria-label={copy("考试仪表与题目矩阵", "Exam console and question matrix")}
+        >
+          <div className="cp-exam-chrono-wrap">
+            <ExamChronometer
+              remainingSeconds={remaining ?? totalSeconds}
+              totalSeconds={totalSeconds}
+              answeredCount={complete}
+              totalQuestions={questions.length}
+              label={copy("REMAINING", "REMAINING")}
+              size={168}
+            />
+          </div>
+
+          {formatGroups.length > 1 && (
+            <div className="cp-exam-group-list">
+              <h3>
+                {copy(
+                  `题型分布进度（${questions.length} 题）`,
+                  `Format progress (${questions.length})`,
+                )}
+              </h3>
+              <ul>
+                {formatGroups.map((group) => {
+                  const doneCount = group.indices.filter((idx) =>
+                    answered(draft.entries[idx]?.value),
+                  ).length;
+                  const activeInGroup = group.indices.includes(index);
+                  return (
+                    <li key={group.format} className={activeInGroup ? "is-active" : undefined}>
+                      <button
+                        type="button"
+                        onClick={() => select(questions[group.indices[0]].order_no)}
+                      >
+                        <span className="cp-exam-group-name">
+                          {formatLabel(group.format, copy)}
+                        </span>
+                        <span
+                          className={`cp-exam-group-stat cp-tabular${doneCount === group.indices.length ? " is-done" : ""}`}
+                        >
+                          {doneCount}/{group.indices.length}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
+          <nav className="cp-exam-matrix-wrap" aria-label={copy("题目矩阵", "Question matrix")}>
+            <div className="cp-exam-matrix">
+              {questions.map((item, offset) => {
+                const isDone = answered(draft.entries[offset]?.value);
+                const isFlagged = position.marked.includes(item.order_no);
+                const isCurrent = index === offset;
+                return (
+                  <button
+                    type="button"
+                    key={item.order_no}
+                    className={`cp-matrix-key cp-tabular${isCurrent ? " is-current" : ""}${isDone ? " is-done" : ""}${isFlagged ? " is-flagged" : ""}`}
+                    aria-current={isCurrent ? "step" : undefined}
+                    data-answered={isDone}
+                    data-marked={isFlagged}
+                    onClick={() => select(item.order_no)}
+                    aria-label={
+                      copy(`第 ${item.order_no} 题`, `Question ${item.order_no}`) +
+                      (isDone ? copy("，已答", ", answered") : "") +
+                      (isFlagged ? copy("，已标星", ", flagged") : "")
+                    }
+                  >
+                    <span>{item.order_no}</span>
+                    <span className="cp-matrix-led" aria-hidden="true" />
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+
+          <div className="cp-exam-hotkeys" aria-hidden="true">
+            {fmt === "fill_blank" ? (
+              <span>
+                <Keycap livePress shortcutKey="TAB">
+                  TAB
+                </Keycap>{" "}
+                {copy("跳空", "Next slot")}
+              </span>
+            ) : null}
+            <span>
+              <Keycap livePress shortcutKey="←">
+                ←
+              </Keycap>
+              <Keycap livePress shortcutKey="→">
+                →
+              </Keycap>{" "}
+              {copy("切题", "Nav")}
+            </span>
+            <span>
+              <Keycap livePress shortcutKey="F">
+                F
+              </Keycap>{" "}
+              {copy("标星", "Flag")}
+            </span>
+          </div>
+        </aside>
+
+        <section className="cp-exam-stage">
+          <div className="cp-exam-question-card">
+            <header className="cp-exam-q-head">
+              <div className="cp-exam-q-badges">
+                <span className="cp-exam-q-badge cp-tabular">
+                  {copy(
+                    `第 ${index + 1} / ${questions.length} 题`,
+                    `Q${index + 1} / ${questions.length}`,
+                  )}{" "}
+                  · {formatLabel(fmt, copy)}
+                </span>
+                {fmt === "multi_choice" ? (
+                  <span className="cp-exam-q-rule">
+                    {copy(
+                      "漏选得部分分 · 错选不得分",
+                      "Partial credit on subset · 0 on wrong pick",
+                    )}
+                  </span>
+                ) : fmt === "fill_blank" ? (
+                  <span className="cp-exam-q-rule">
+                    {copy(
+                      "关键词 + 语义双轨判分 · Tab 切换空位",
+                      "Keyword + semantic scoring · Tab switches slots",
+                    )}
+                  </span>
+                ) : null}
+              </div>
+              <div className="cp-exam-q-right">
+                {fmt === "multi_choice" ? (
+                  <span className="cp-exam-picked-count cp-tabular">
+                    {copy(`已勾选 ${multiSelected.length} 项`, `${multiSelected.length} selected`)}
+                  </span>
+                ) : null}
+                {(question.skill || question.difficulty) && (
+                  <span className="cp-exam-q-meta cp-tabular">
+                    {[question.skill, question.difficulty ? `L${question.difficulty}` : null]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                )}
+              </div>
+            </header>
+
+            {fmt === "fill_blank" ? (
+              <div className="cp-blank-sentence" id="ia-exam-question-title">
+                {(() => {
+                  let renderedBlankOrdinal = 0;
+                  return blankSegments.map((seg, sIdx) => {
+                    if (seg.kind === "text") {
+                      return <span key={`${order}-t-${sIdx}`}>{seg.text}</span>;
+                    }
+                    const ordinal = renderedBlankOrdinal++;
+                    const refKey = `${order}:${ordinal}`;
+                    return (
+                      <input
+                        key={`${order}-b-${sIdx}-${seg.index}`}
+                        ref={(el) => {
+                          if (el) {
+                            blankInputRefs.current.set(refKey, el);
+                          } else {
+                            blankInputRefs.current.delete(refKey);
+                          }
+                        }}
+                        type="text"
+                        className={`cp-blank-slot${(blanksValues[seg.index] ?? "").trim() ? " is-filled" : ""}`}
+                        aria-label={copy(`第 ${seg.index + 1} 空`, `Blank ${seg.index + 1}`)}
+                        placeholder={copy(`第 ${seg.index + 1} 空…`, `Slot ${seg.index + 1}…`)}
+                        disabled={!entry || outOfTime || working || checkSubmission}
+                        value={blanksValues[seg.index] ?? ""}
+                        onChange={(event) => {
+                          const count = Math.max(
+                            question.blanks_count ?? 1,
+                            seg.index + 1,
+                            blanksValues.length,
+                          );
+                          const next = Array.from({ length: count }, (_, idx) =>
+                            idx === seg.index
+                              ? event.target.value
+                              : String(blanksValues[idx] ?? ""),
+                          );
+                          draft.edit(index, { blanks: next });
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Tab" && !event.shiftKey) {
+                            const nextInput = blankInputRefs.current.get(`${order}:${ordinal + 1}`);
+                            if (nextInput) {
+                              event.preventDefault();
+                              triggerTactile("tick");
+                              nextInput.focus();
+                            }
+                          }
+                        }}
+                      />
+                    );
+                  });
+                })()}
+              </div>
+            ) : (
+              <h2 id="ia-exam-question-title" className="cp-exam-q-title">
+                {question.order_no}. {question.title}
+              </h2>
+            )}
+
+            {question.code_snippet ? (
+              <pre className="cp-exam-snippet">
+                <code>{question.code_snippet}</code>
+              </pre>
+            ) : null}
+
+            <fieldset
+              className="cp-exam-answer-fieldset"
+              aria-labelledby="ia-exam-question-title"
+              disabled={!entry || outOfTime || working || checkSubmission}
+            >
+              {fmt === "single_choice" && (
+                <div className="cp-exam-options">
+                  {question.options?.map((option, optIdx) => {
+                    const selected = entry?.value === optIdx;
+                    return (
+                      <label
+                        key={optIdx}
+                        className={`cp-exam-option${selected ? " is-selected" : ""}`}
+                      >
+                        <input
+                          type="radio"
+                          name={`ia-exam-answer-${order}`}
+                          checked={selected}
+                          onChange={() => {
+                            triggerTactile("tick");
+                            draft.edit(index, optIdx);
+                          }}
+                        />
+                        <span className="cp-exam-option-radio" aria-hidden="true" />
+                        <Keycap>
+                          {optIdx < 26 ? String.fromCharCode(65 + optIdx) : optIdx + 1}
+                        </Keycap>
+                        <span className="cp-exam-option-text">{option}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
+              {fmt === "multi_choice" && (
+                <div className="cp-exam-options">
+                  {question.options?.map((option, optIdx) => {
+                    const checked = multiSelected.includes(optIdx);
+                    return (
+                      <label
+                        key={optIdx}
+                        className={`cp-exam-option is-multi${checked ? " is-selected" : ""}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleMultiOption(optIdx)}
+                        />
+                        <span
+                          className={`cp-exam-option-box${checked ? " is-checked" : ""}`}
+                          aria-hidden="true"
+                        >
+                          {checked ? <Icon name="check" size={12} /> : null}
+                        </span>
+                        <Keycap>
+                          {optIdx < 26 ? String.fromCharCode(65 + optIdx) : optIdx + 1}
+                        </Keycap>
+                        <span className="cp-exam-option-text">{option}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
+              {fmt === "spot_bug" && (
+                <div className="cp-spot-bug-wrap">
+                  {question.options && question.options.length > 0 && (
+                    <div className="cp-exam-options">
+                      {question.options.map((option, optIdx) => {
+                        const selected = spotBugVal.choice_index === optIdx;
+                        return (
+                          <label
+                            key={optIdx}
+                            className={`cp-exam-option${selected ? " is-selected" : ""}`}
+                          >
+                            <input
+                              type="radio"
+                              name={`ia-exam-spot-${order}`}
+                              checked={selected}
+                              onChange={() => {
+                                triggerTactile("tick");
+                                draft.edit(index, {
+                                  choice_index: optIdx,
+                                  reason: spotBugVal.reason ?? "",
+                                });
+                              }}
+                            />
+                            <span className="cp-exam-option-radio" aria-hidden="true" />
+                            <Keycap>
+                              {optIdx < 26 ? String.fromCharCode(65 + optIdx) : optIdx + 1}
+                            </Keycap>
+                            <span className="cp-exam-option-text">{option}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <textarea
+                    rows={4}
+                    maxLength={10000}
+                    className="cp-exam-textarea"
+                    aria-label={copy("简述根因与修复方案", "Explain root cause and fix")}
+                    placeholder={copy(
+                      "简述触发根因及生产修复方案…",
+                      "Briefly explain the root cause and fix…",
+                    )}
+                    value={spotBugVal.reason ?? ""}
+                    onChange={(event) =>
+                      draft.edit(index, {
+                        choice_index: spotBugVal.choice_index ?? null,
+                        reason: event.target.value,
+                      })
+                    }
+                  />
+                </div>
+              )}
+
+              {(fmt === "open" || fmt === "code") && (
+                <textarea
+                  rows={fmt === "code" ? 13 : 8}
+                  maxLength={30000}
+                  className={`cp-exam-textarea${fmt === "code" ? " ia-exam-code" : ""}`}
+                  spellCheck={fmt !== "code"}
+                  autoCapitalize={fmt === "code" ? "off" : undefined}
+                  autoCorrect={fmt === "code" ? "off" : undefined}
+                  aria-label={
+                    fmt === "code" ? copy("我的代码", "My code") : copy("我的答案", "My answer")
+                  }
+                  placeholder={
+                    fmt === "code"
+                      ? copy(
+                          "在此编写核心实现代码或状态机…",
+                          "Write your implementation or state machine here…",
+                        )
+                      : copy(
+                          "在此清晰阐述你的架构思路、取舍与边界处理…",
+                          "Write your structured technical answer here…",
+                        )
+                  }
+                  value={typeof entry?.value === "string" ? entry.value : ""}
+                  onChange={(event) => draft.edit(index, event.target.value)}
+                />
+              )}
+            </fieldset>
+
+            {entry?.conflict && (
+              <div className="ia-exam-conflict" role="alert">
+                <p>
+                  {copy(
+                    "此题在另一处有更新。保留本地内容还是使用服务器版本？",
+                    "This answer changed elsewhere. Keep local edits or use the server version?",
+                  )}
+                </p>
+                <TactileButton
+                  size="sm"
+                  variant="primary"
+                  onClick={() => draft.resolveConflict(index, true)}
+                >
+                  {copy("保留本地修改", "Keep local edits")}
+                </TactileButton>
+                <TactileButton
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => draft.resolveConflict(index, false)}
+                >
+                  {copy("使用服务器版本", "Use server version")}
+                </TactileButton>
+              </div>
+            )}
+
+            {(error || draft.saveError) && (
+              <p className="ia-exam-error" role="alert">
+                {error || draft.saveError}
+              </p>
+            )}
+          </div>
+
+          <footer className="cp-exam-stage-foot">
+            <TactileButton
+              variant="secondary"
+              size="md"
+              disabled={index <= 0}
+              leadingIcon={<Icon name="arrow-left" size={15} />}
+              onClick={() => select(questions[index - 1].order_no)}
+            >
+              {copy("上一题", "Previous")}
+            </TactileButton>
+
+            <div className="cp-exam-stage-right">
+              <TactileButton
+                variant={marked ? "primary" : "secondary"}
+                size="md"
+                aria-pressed={marked}
+                leadingIcon={<Icon name="bookmark" size={15} />}
+                onClick={toggleMark}
+              >
+                {marked ? copy("已标星复查", "Flagged") : copy("标星复查", "Flag")}
+              </TactileButton>
+              {index < questions.length - 1 ? (
+                <TactileButton
+                  variant="primary"
+                  size="md"
+                  onClick={() => select(questions[index + 1].order_no)}
+                >
+                  {copy("下一题 →", "Next →")}
+                </TactileButton>
+              ) : (
+                <TactileButton
+                  variant="primary"
+                  size="md"
+                  disabled={outOfTime || working || hasConflict || checkSubmission}
+                  onClick={() => setConfirmation("submit")}
+                >
+                  {copy("交卷并生成报告", "Submit & grade")}
+                </TactileButton>
+              )}
+            </div>
+          </footer>
+        </section>
+      </main>
+
+      <ConfirmDialog
+        open={confirmation === "submit"}
+        title={copy("确认交卷？", "Submit this paper?")}
+        description={
+          complete < questions.length
+            ? copy(
+                `还有 ${questions.length - complete} 道题未作答。交卷后原答将锁定并进入评分。`,
+                `${questions.length - complete} questions are unanswered. Answers lock after submission.`,
+              )
+            : copy(
+                "交卷后原答将立即锁定并开始逐题评分。",
+                "Your answers will lock and scoring will begin immediately.",
+              )
+        }
+        confirmLabel={
+          working ? copy("正在交卷…", "Submitting…") : copy("确认交卷", "Confirm submit")
+        }
+        cancelLabel={copy("继续作答", "Keep answering")}
+        onConfirm={() => void submit()}
+        onCancel={() => {
+          if (!working) setConfirmation(undefined);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmation === "leave"}
+        title={copy("暂存并返回聊天？", "Save and return to chat?")}
+        description={copy(
+          "当前作答会先同步到服务器，计时器仍按本次截止时间继续运行，你可以随时回到本考场继续作答。",
+          "Current answers will sync first. The exam deadline keeps running so you can resume anytime.",
+        )}
+        confirmLabel={working ? copy("正在保存…", "Saving…") : copy("保存并离开", "Save & leave")}
+        cancelLabel={copy("留在考场", "Stay in exam")}
+        onConfirm={() => void leave()}
+        onCancel={() => {
+          if (!working) setConfirmation(undefined);
+        }}
+      />
+    </div>
+  );
 }

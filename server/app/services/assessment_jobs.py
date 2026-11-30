@@ -24,8 +24,8 @@ def now():return datetime.now(timezone.utc)
 
 
 def scoring_route(inputs):
-    # Only a held-out open retest in this flow can publish new competency evidence.
-    return 'study_strong' if any(p.get('study_practice_id') and p.get('qtype') == 'open'
+    # Only a held-out open/code retest in this flow can publish new competency evidence.
+    return 'study_strong' if any(p.get('study_practice_id') and p.get('qtype') in ('open', 'code')
                                  for _, p in inputs) else 'default'
 
 
@@ -60,8 +60,15 @@ async def enqueue(session, ws, exam, *, mode='OFFICIAL'):
         revision=await ensure_revision(session,eq)
         if (eq.creation_snapshot or {}).get('study_practice_id'):
             paper_type = eq.creation_snapshot['qtype']
-            if ((paper_type == 'mcq' and revision.payload.get('choice_index') is None) or
-                    (paper_type == 'open' and not (revision.payload.get('text_answer') or '').strip())):
+            sa = revision.payload.get('structured_answer') or {}
+            unanswered = (
+                (paper_type in ('mcq', 'single_choice') and revision.payload.get('choice_index') is None)
+                or (paper_type == 'multi_choice' and not (sa.get('choice_indices') or []))
+                or (paper_type == 'fill_blank' and not any(str(b).strip() for b in (sa.get('blanks') or [])))
+                or (paper_type == 'spot_bug' and revision.payload.get('choice_index') is None and sa.get('choice_index') is None and not (revision.payload.get('text_answer') or '').strip())
+                or (paper_type in ('open', 'code') and not (revision.payload.get('text_answer') or '').strip())
+            )
+            if unanswered:
                 raise HTTPException(422, localized_message("errors.submit_your_own_answer_before_retesting_unanswered_learning_goals"))
         if not eq.frozen_snapshot:
             base=deepcopy(eq.creation_snapshot or question_snapshot(eq.question))
@@ -78,7 +85,7 @@ async def enqueue(session, ws, exam, *, mode='OFFICIAL'):
             eq.frozen_snapshot={**base,'submitted_answer':deepcopy(revision.payload),
                 'answer_revision_id':revision.id,'answer_revision':revision.revision,'answer_hash':revision.content_hash}
         frozen=deepcopy(eq.frozen_snapshot)
-        if frozen.get('qtype')=='open' and (frozen.get('rubric') or {}).get('schema_version')!=2:
+        if frozen.get('qtype') in ('open', 'code') and (frozen.get('rubric') or {}).get('schema_version')!=2:
             raise HTTPException(409,localized_message("errors.the_old_open_ended_rubric_is_incompatible_with_the"))
         frozen.setdefault('answer_revision_id',revision.id)
         inputs.append((eq,{**frozen, 'generation_language': language}))

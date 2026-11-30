@@ -1,87 +1,314 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { ApiError, api, workspaceStorageKey } from '../../api/client';
-import { chatHref, errorMessage, examHref, positiveId, useCopy, type Attempt, type ExamMode, type ExamSource, type QuestionType } from './examState';
-import './exam.css';
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { ApiError, api, workspaceStorageKey } from "../../api/client";
+import { Icon, type IconName } from "../kit/Icon";
+import { PrecisionStepper } from "../kit/PrecisionControls";
+import { RotaryKnob } from "../kit/RotaryKnob";
+import { LiquidSegmented, TactileButton } from "../kit/TactileControls";
+import { triggerTactile } from "../kit/tactileFeedback";
+import {
+  CANONICAL_FORMATS,
+  chatHref,
+  errorMessage,
+  examHref,
+  positiveId,
+  useCopy,
+  type Attempt,
+  type CanonicalQuestionFormat,
+  type ExamMode,
+  type ExamSource,
+} from "./examState";
+import "./exam.css";
 
 type InterviewSet = { id: string; title: string; project_name?: string };
-type SetsState = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; items: InterviewSet[] };
-const clipboard = new URL('./assets/clipboard.svg', import.meta.url).href;
+type SetsState =
+  | { kind: "loading" }
+  | { kind: "error"; message: string }
+  | { kind: "ready"; items: InterviewSet[] };
 
-export function ExamConfiguration({ sessionId, topic = '' }: { sessionId?: number; topic?: string }) {
+type FormatCardMeta = {
+  key: CanonicalQuestionFormat;
+  icon: IconName;
+  zhName: string;
+  enName: string;
+  zhDesc: string;
+  enDesc: string;
+  defaultCount: number;
+};
+
+const FORMAT_CARDS: readonly FormatCardMeta[] = [
+  {
+    key: "single_choice",
+    icon: "target",
+    zhName: "单选题",
+    enName: "Single Choice",
+    zhDesc: "快速检验核心概念与边界判断",
+    enDesc: "Fast core concept verification",
+    defaultCount: 2,
+  },
+  {
+    key: "multi_choice",
+    icon: "check",
+    zhName: "多选题",
+    enName: "Multi Choice",
+    zhDesc: "支持漏选按比例得分、错选 0 分",
+    enDesc: "Partial credit on subset, 0 on wrong pick",
+    defaultCount: 2,
+  },
+  {
+    key: "fill_blank",
+    icon: "sliders",
+    zhName: "行内填空",
+    enName: "Fill Blank",
+    zhDesc: "句子或代码关键槽位补全，关键词+语义双轨",
+    enDesc: "Inline slots with keyword + semantic scoring",
+    defaultCount: 1,
+  },
+  {
+    key: "spot_bug",
+    icon: "bug",
+    zhName: "判断 / 排错",
+    enName: "Spot Bug",
+    zhDesc: "定位真实生产事故陷阱与根因",
+    enDesc: "Pinpoint production failure traps",
+    defaultCount: 1,
+  },
+  {
+    key: "open",
+    icon: "file",
+    zhName: "自由问答",
+    enName: "Open Response",
+    zhDesc: "Rubric 逐项证据深度评分",
+    enDesc: "Deep rubric-based evidence evaluation",
+    defaultCount: 1,
+  },
+  {
+    key: "code",
+    icon: "code",
+    zhName: "代码设计",
+    enName: "Code & Design",
+    zhDesc: "手写核心状态机与工程算法片段",
+    enDesc: "Write core state machines & snippets",
+    defaultCount: 0,
+  },
+];
+
+const DURATION_DETENTS = [
+  { value: 15, label: "15m", shortLabel: "15m" },
+  { value: 30, label: "30m", shortLabel: "30m" },
+  { value: 45, label: "45m", shortLabel: "45m" },
+  { value: 60, label: "60m", shortLabel: "60m" },
+] as const;
+
+const DURATION_MIN = 5;
+const DURATION_STEP = 5;
+const DURATION_GEAR_STEPS = 18; // 5m .. 90m by 5m
+
+function stepToMinutes(step: number): number {
+  return DURATION_MIN + Math.min(DURATION_GEAR_STEPS - 1, Math.max(0, step)) * DURATION_STEP;
+}
+
+function minutesToStep(minutes: number): number {
+  return Math.min(
+    DURATION_GEAR_STEPS - 1,
+    Math.max(0, Math.round((minutes - DURATION_MIN) / DURATION_STEP)),
+  );
+}
+
+function nearestDurationDetent(minutes: number): number {
+  let best: number = DURATION_DETENTS[0].value;
+  let bestDist = Math.abs(minutes - best);
+  for (const d of DURATION_DETENTS) {
+    const dist = Math.abs(minutes - d.value);
+    if (dist < bestDist) {
+      best = d.value;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+export function ExamConfiguration({
+  sessionId,
+  topic = "",
+  embedded = false,
+  onDismiss,
+}: {
+  sessionId?: number;
+  topic?: string;
+  embedded?: boolean;
+  onDismiss?: () => void;
+}) {
   const copy = useCopy();
   const navigate = useNavigate();
-  const [mode, setMode] = useState<ExamMode>('test');
-  const [source, setSource] = useState<ExamSource>('bank');
-  const [types, setTypes] = useState<QuestionType[]>(['mcq', 'open']);
+  const [mode, setMode] = useState<ExamMode>("test");
+  const [source, setSource] = useState<ExamSource>("ai_live");
+  const [mix, setMix] = useState<Record<CanonicalQuestionFormat, number>>({
+    single_choice: 2,
+    multi_choice: 2,
+    fill_blank: 1,
+    spot_bug: 1,
+    open: 1,
+    code: 0,
+  });
   const [difficulty, setDifficulty] = useState(0);
-  const [minutes, setMinutes] = useState(30);
-  const [count, setCount] = useState(4);
+  const [durationStep, setDurationStep] = useState(() => minutesToStep(30));
   const [query, setQuery] = useState(topic.slice(0, 120));
-  const [setId, setSetId] = useState('');
-  const [sets, setSets] = useState<SetsState>({ kind: 'loading' });
+  const [setId, setSetId] = useState("");
+  const [sets, setSets] = useState<SetsState>({ kind: "loading" });
   const [setRetry, setSetRetry] = useState(0);
   const [starting, setStarting] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState("");
+  const [llmErrorCode, setLlmErrorCode] = useState<string | null>(null);
   const activeRequest = useRef(false);
   const lastRequest = useRef<{ signature: string; key: string }>();
-  const storageKey = workspaceStorageKey('ia-exam-create:' + (positiveId(sessionId) ?? 'new'));
+  const storageKey = workspaceStorageKey("ia-exam-create:" + (positiveId(sessionId) ?? "new"));
+
+  const minutes = stepToMinutes(durationStep);
+  const selectedFormats = CANONICAL_FORMATS.filter((fmt) => mix[fmt] > 0);
+  const totalCount = selectedFormats.reduce((sum, fmt) => sum + mix[fmt], 0);
 
   useEffect(() => {
-    if (source !== 'interview_set') return;
+    if (source !== "interview_set") return;
     let ignore = false;
-    setSets({ kind: 'loading' });
-    api.get<{ items: InterviewSet[] }>('/bank/interview-sets').then(
-      result => { if (!ignore) setSets({ kind: 'ready', items: result.items }); },
-      error => { if (!ignore) setSets({ kind: 'error', message: errorMessage(error) }); },
+    setSets({ kind: "loading" });
+    api.get<{ items: InterviewSet[] }>("/bank/interview-sets").then(
+      (result) => {
+        if (!ignore) setSets({ kind: "ready", items: result.items });
+      },
+      (err) => {
+        if (!ignore) setSets({ kind: "error", message: errorMessage(err) });
+      },
     );
-    return () => { ignore = true; };
+    return () => {
+      ignore = true;
+    };
   }, [source, setRetry]);
 
-  const selectedSet = sets.kind === 'ready' ? sets.items.find(item => item.id === setId) : undefined;
+  const selectedSet =
+    sets.kind === "ready" ? sets.items.find((item) => item.id === setId) : undefined;
+
   const changeMode = (value: ExamMode) => {
     setMode(value);
-    setSource(value === 'test' ? 'bank' : 'catalog');
-    setError('');
+    if (value === "test" && source !== "ai_live" && source !== "bank") {
+      setSource("bank");
+    }
+    setError("");
+    setLlmErrorCode(null);
   };
+
+  const toggleFormat = (fmt: CanonicalQuestionFormat) => {
+    triggerTactile("press");
+    setMix((prev) => {
+      if (prev[fmt] > 0) {
+        return { ...prev, [fmt]: 0 };
+      }
+      const prevTotal = Object.values(prev).reduce((sum, n) => sum + n, 0);
+      const remainingCap = Math.max(0, 20 - prevTotal);
+      if (remainingCap <= 0) return prev;
+      return { ...prev, [fmt]: Math.min(remainingCap, 1) };
+    });
+  };
+
+  const updateFormatCount = (fmt: CanonicalQuestionFormat, nextValue: number) => {
+    setMix((prev) => {
+      const prevTotal = Object.values(prev).reduce((sum, n) => sum + n, 0);
+      const others = prevTotal - prev[fmt];
+      const clamped = Math.max(0, Math.min(10, Math.min(20 - others, nextValue)));
+      return { ...prev, [fmt]: clamped };
+    });
+  };
+
+  const switchToBankFallback = () => {
+    triggerTactile("detent");
+    setSource("bank");
+    // Bank defaults safely to single_choice + open so audited questions match immediately.
+    setMix({
+      single_choice: 2,
+      multi_choice: 0,
+      fill_blank: 0,
+      spot_bug: 0,
+      open: 2,
+      code: 0,
+    });
+    setError("");
+    setLlmErrorCode(null);
+  };
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (activeRequest.current || !types.length || (source === 'interview_set' && !selectedSet)) return;
+    if (activeRequest.current || totalCount < 1 || (source === "interview_set" && !selectedSet)) {
+      return;
+    }
     activeRequest.current = true;
     setStarting(true);
-    setError('');
+    setError("");
+    setLlmErrorCode(null);
+
+    const activeMix: Partial<Record<CanonicalQuestionFormat, number>> = {};
+    for (const fmt of selectedFormats) {
+      activeMix[fmt] = mix[fmt];
+    }
+
     const body = {
-      kind: 'bank_exam',
-      question_count: count,
+      kind: "bank_exam",
+      question_count: totalCount,
       duration_minutes: minutes,
       interview_agent: {
-        mode, source, question_types: [...types].sort(), difficulty: difficulty || null,
-        origin_session_id: positiveId(sessionId) ?? null, topic: query.trim(),
-        interview_set_id: selectedSet && source === 'interview_set' ? selectedSet.id : null,
+        mode,
+        source,
+        question_types: [...selectedFormats],
+        question_mix: activeMix,
+        duration_minutes: minutes,
+        difficulty: difficulty || null,
+        origin_session_id: positiveId(sessionId) ?? null,
+        topic: query.trim(),
+        interview_set_id: selectedSet && source === "interview_set" ? selectedSet.id : null,
       },
     };
     const signature = JSON.stringify(body);
     let key = lastRequest.current?.signature === signature ? lastRequest.current.key : undefined;
     try {
-      // Only retain the random key and a hash of the configuration between reloads.
-      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(signature));
-      const fingerprint = Array.from(new Uint8Array(bytes)).join('.');
+      const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signature));
+      const fingerprint = Array.from(new Uint8Array(bytes)).join(".");
       try {
-        const [storedFingerprint, storedKey] = (sessionStorage.getItem(storageKey) ?? '').split(':');
+        const [storedFingerprint, storedKey] = (sessionStorage.getItem(storageKey) ?? "").split(
+          ":",
+        );
         if (storedFingerprint === fingerprint && storedKey) key = storedKey;
-      } catch { /* In-memory request identity still covers retries on this page. */ }
+      } catch {
+        /* In-memory request identity covers retries on this page. */
+      }
       key ??= crypto.randomUUID();
       lastRequest.current = { signature, key };
-      try { sessionStorage.setItem(storageKey, fingerprint + ':' + key); } catch { /* Optional storage. */ }
-      const attempt = await api.post<Attempt>('/exams', { ...body, idempotency_key: key });
-      try { sessionStorage.removeItem(storageKey); } catch { /* Optional storage. */ }
+      try {
+        sessionStorage.setItem(storageKey, fingerprint + ":" + key);
+      } catch {
+        /* Optional storage. */
+      }
+      const attempt = await api.post<Attempt>("/exams", { ...body, idempotency_key: key });
+      try {
+        sessionStorage.removeItem(storageKey);
+      } catch {
+        /* Optional storage. */
+      }
       lastRequest.current = undefined;
-      navigate(examHref(attempt.id, attempt.status !== 'ACTIVE'));
+      navigate(examHref(attempt.id, attempt.status !== "ACTIVE"));
     } catch (failure) {
-      setError(errorMessage(failure));
-      if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500) {
-        try { sessionStorage.removeItem(storageKey); } catch { /* Optional storage. */ }
-        lastRequest.current = undefined;
+      const msg = errorMessage(failure);
+      setError(msg);
+      if (failure instanceof ApiError) {
+        if (source === "ai_live") {
+          setLlmErrorCode(failure.status === 503 ? "AI_LIVE_LLM_UNCONFIGURED" : "AI_LIVE_FAILED");
+        }
+        if (failure.status >= 400 && failure.status < 500) {
+          try {
+            sessionStorage.removeItem(storageKey);
+          } catch {
+            /* Optional storage. */
+          }
+          lastRequest.current = undefined;
+        }
       }
     } finally {
       activeRequest.current = false;
@@ -89,88 +316,308 @@ export function ExamConfiguration({ sessionId, topic = '' }: { sessionId?: numbe
     }
   };
 
-  return <form className="ia-exam ia-exam-config ia-exam-card" onSubmit={submit}>
-    <div className="ia-exam-card-heading">
-      <img className="ia-exam-icon-tile" src={clipboard} alt="" />
-      <h2>{query.trim() || copy('配置模拟试卷', 'Configure your paper')}</h2>
-      {count > 0 && <span>{copy(`计划 ${count} 题`, `${count} planned`)}</span>}
-    </div>
-    <p>{mode === 'test'
-      ? copy('从可测且未曝光的题目中组卷。评分完成后，符合条件的独立作答可进入能力评估。',
-        'Build a paper from unseen, assessment-ready questions. Eligible independent answers can inform competency assessment after scoring.')
-      : copy('练习按相同的计时与评分流程进行，成绩只用于回顾。', 'Practice uses the same timer and scoring flow. Its results are for review only.')}</p>
-    <div className="ia-exam-config-grid">
-      <fieldset disabled={starting}>
-        <legend>{copy('作答用途', 'Assessment mode')}</legend>
-        <div className="ia-exam-pills">
-          {(['test', 'practice'] satisfies ExamMode[]).map(value =>
-            <button type="button" key={value} aria-pressed={mode === value} onClick={() => changeMode(value)}>
-              {value === 'test' ? copy('正式测试', 'Test') : copy('限时练习', 'Timed practice')}
-            </button>)}
-        </div>
-        <fieldset className="ia-exam-types">
-          <legend>{copy('题型', 'Question types')}</legend>
-          <div className="ia-exam-pills">
-            {(['mcq', 'open', 'code'] satisfies QuestionType[]).map(value =>
-              <button type="button" key={value} aria-pressed={types.includes(value)}
-                onClick={() => setTypes(current => current.includes(value) ? current.filter(type => type !== value) : [...current, value])}>
-                {value === 'mcq' ? copy('单选', 'Single choice')
-                  : value === 'open' ? copy('简答', 'Written answer') : copy('代码', 'Code')}
-              </button>)}
-            <button type="button" disabled>{copy('多选', 'Multiple selection')}</button>
+  const modeOptions = [
+    {
+      value: "test" as ExamMode,
+      label: copy("正式诊断考 · 计入画像", "Formal Test · Updates Profile"),
+    },
+    { value: "practice" as ExamMode, label: copy("自由练习卷", "Timed Practice") },
+  ] as const;
+
+  const availableSources: { value: ExamSource; label: string; highlight?: boolean }[] = [
+    { value: "ai_live", label: copy("AI 实时出卷", "AI Live Exam"), highlight: true },
+    { value: "bank", label: copy("已审核题库", "Audited Bank") },
+    ...(mode === "practice"
+      ? [
+          { value: "catalog" as ExamSource, label: copy("默认面试题库", "Default Catalog") },
+          { value: "library" as ExamSource, label: copy("我的已入库题", "My Library") },
+          { value: "interview_set" as ExamSource, label: copy("面经套题", "Interview Set") },
+        ]
+      : []),
+  ];
+
+  return (
+    <form
+      className={`ia-exam ia-exam-config ia-exam-card${embedded ? " is-embedded" : ""}`}
+      onSubmit={submit}
+    >
+      <header className="cp-exam-pod-head">
+        <div className="cp-exam-pod-title">
+          <span className="cp-exam-pod-icon" aria-hidden="true">
+            <Icon name="sparkles" size={18} />
+          </span>
+          <div>
+            <h2>
+              {query.trim() ||
+                copy("面试官出卷舱 · 多题型自由组合", "Interviewer Exam Pod · 6-Format Mix")}
+            </h2>
+            <p>
+              {mode === "test"
+                ? copy(
+                    "支持全 AI 实时出卷并附带 Rubric 评分标准，正式考独立作答计入能力画像。",
+                    "Full AI Live Exam with strict rubric validation. Eligible formal test answers update your competency profile.",
+                  )
+                : copy(
+                    "自由练习卷保留相同计时与多题型评分体验，成绩仅用于个人复盘。",
+                    "Practice uses the same multi-format timer and scoring flow for review only.",
+                  )}
+            </p>
           </div>
-          <small>{copy('代码题来自带编程标签的简答题，按题目评分标准评阅。当前题库评分暂不支持多选。',
-            'Code questions come from tagged written-response questions and use their rubric. Multiple selection is unavailable.')}</small>
+        </div>
+        <LiquidSegmented<ExamMode>
+          value={mode}
+          options={modeOptions}
+          onChange={changeMode}
+          ariaLabel={copy("作答用途", "Assessment mode")}
+          size="sm"
+        />
+      </header>
+
+      <div className="cp-exam-pod-body">
+        <fieldset
+          className="cp-exam-mix-col"
+          disabled={starting}
+          aria-labelledby="cp-exam-mix-heading"
+        >
+          <div className="cp-exam-section-bar">
+            <h3 id="cp-exam-mix-heading" className="cp-exam-mix-heading">
+              {copy(
+                "选择出题形式与题量（6 大题型自由组合）",
+                "Question formats & counts (6-format mix)",
+              )}
+            </h3>
+            <span className="cp-exam-mix-pill cp-tabular">
+              {copy(
+                `已选 ${selectedFormats.length} 种题型 · 共 ${totalCount} 题`,
+                `${selectedFormats.length} formats · ${totalCount} questions`,
+              )}
+            </span>
+          </div>
+
+          <div className="cp-exam-format-grid">
+            {FORMAT_CARDS.map((card) => {
+              const qty = mix[card.key];
+              const active = qty > 0;
+              return (
+                <div
+                  key={card.key}
+                  className={`cp-exam-format-card${active ? " is-active" : ""}`}
+                  data-format={card.key}
+                >
+                  <div className="cp-exam-format-top">
+                    <button
+                      type="button"
+                      className="cp-exam-format-toggle"
+                      aria-pressed={active}
+                      onClick={() => toggleFormat(card.key)}
+                    >
+                      <span className="cp-exam-format-icon" aria-hidden="true">
+                        <Icon name={card.icon} size={15} />
+                      </span>
+                      <span className="cp-exam-format-name">{copy(card.zhName, card.enName)}</span>
+                      <span
+                        className={`cp-exam-format-check${active ? " is-checked" : ""}`}
+                        aria-hidden="true"
+                      >
+                        {active ? <Icon name="check" size={12} /> : null}
+                      </span>
+                    </button>
+                  </div>
+                  <p className="cp-exam-format-desc">{copy(card.zhDesc, card.enDesc)}</p>
+                  <div className="cp-exam-format-foot">
+                    <code className="cp-exam-format-code">{card.key}</code>
+                    <PrecisionStepper
+                      label={copy(`${card.zhName}数量`, `${card.enName} count`)}
+                      value={qty}
+                      min={0}
+                      max={Math.min(10, 20 - (totalCount - qty))}
+                      unit={copy("题", "")}
+                      disabled={starting}
+                      onChange={(v) => updateFormatCount(card.key, v)}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </fieldset>
-        <label>{copy('题目来源', 'Question source')}
-          <select value={source} onChange={event => {
-            const value = event.target.value;
-            if (value === 'bank' || value === 'catalog' || value === 'library' || value === 'interview_set') setSource(value);
-          }}>
-            <option value="bank">{copy('题库 · 可测题目', 'Bank · Assessment-ready')}</option>
-            {mode === 'practice' && <>
-              <option value="catalog">{copy('默认面试题库', 'Default interview bank')}</option>
-              <option value="library">{copy('我的已入库题目', 'My accepted questions')}</option>
-              <option value="interview_set">{copy('面经套题', 'Interview question set')}</option>
-            </>}
-          </select>
-        </label>
-        {source === 'interview_set' && <>
-          {sets.kind === 'loading' && <small role="status">{copy('正在读取面经套题…', 'Loading interview sets…')}</small>}
-          {sets.kind === 'error' && <p role="alert">{sets.message} <button type="button" onClick={() => setSetRetry(value => value + 1)}>{copy('重试', 'Retry')}</button></p>}
-          {sets.kind === 'ready' && (sets.items.length ? <label>{copy('面经套题', 'Interview question set')}
-            <select value={setId} onChange={event => setSetId(event.target.value)}>
-              <option value="">{copy('请选择套题', 'Select a set')}</option>
-              {sets.items.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-            </select>
-          </label> : <small>{copy('暂时没有已保存的面经套题。', 'There are no saved interview sets yet.')}</small>)}
-        </>}
-        <label>{copy('主题（可选）', 'Topic (optional)')}
-          <input type="search" maxLength={120} value={query} onChange={event => setQuery(event.target.value)} />
-        </label>
-      </fieldset>
-      <fieldset disabled={starting}>
-        <label className="ia-exam-slider-label">
-          <span>{copy('难度', 'Difficulty')}<output>{difficulty ? `${difficulty} / 5` : copy('不限', 'Any')}</output></span>
-          <input type="range" min="0" max="5" value={difficulty} onChange={event => setDifficulty(event.target.valueAsNumber)} />
-        </label>
-        <label>{copy('考试时长（分钟）', 'Time limit (minutes)')}
-          <input type="number" min={1} max={240} step={1} required value={minutes || ''} onChange={event => setMinutes(event.target.valueAsNumber)} />
-        </label>
-        <label>{copy('题目数量', 'Number of questions')}
-          <input type="number" min={1} max={20} step={1} required value={count || ''} onChange={event => setCount(event.target.valueAsNumber)} />
-        </label>
-        <p className="ia-exam-reference-source"><strong>{copy('标准答案参考项目', 'Project reference for answers')}</strong><br />
-          {selectedSet?.project_name || copy('随题目使用已保存的来源。题目缺少项目来源时，使用题库参考答案。',
-            'Saved sources are inherited from the questions. Where no project source is attached, the report uses the bank’s reference answer.')}</p>
-      </fieldset>
-    </div>
-    {error && <p className="ia-exam-error" role="alert">{error}</p>}
-    <div className="ia-exam-actions">
-      <button className="ia-exam-button ia-exam-primary" disabled={starting || !types.length || (source === 'interview_set' && !selectedSet)}>
-        {starting ? copy('正在组卷…', 'Building paper…') : copy('开始作答', 'Start answering')}
-      </button>
-      <Link className="ia-exam-button" to={chatHref(sessionId)}>{copy('返回当前对话', 'Return to chat')}</Link>
-    </div>
-  </form>;
+
+        <fieldset className="cp-exam-side-col" disabled={starting}>
+          <div className="cp-exam-side-block">
+            <label className="cp-exam-field-label" htmlFor="cp-exam-topic-input">
+              {copy("考察主题与知识点", "Topic & focus area")}
+            </label>
+            <input
+              id="cp-exam-topic-input"
+              type="search"
+              maxLength={120}
+              placeholder={copy(
+                "如：Agent 状态机幂等、KV Cache、RAG 评测…",
+                "e.g. Agent idempotency, KV Cache, RAG eval…",
+              )}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+
+          <div className="cp-exam-side-block">
+            <span className="cp-exam-field-label">{copy("出题引擎与来源", "Paper source")}</span>
+            <div className="cp-exam-source-pills">
+              {availableSources.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  aria-pressed={source === item.value}
+                  className={`cp-exam-pill${source === item.value ? " is-active" : ""}${item.highlight ? " is-live" : ""}`}
+                  onClick={() => {
+                    triggerTactile("segment");
+                    setSource(item.value);
+                    setError("");
+                    setLlmErrorCode(null);
+                  }}
+                >
+                  {item.highlight ? <Icon name="sparkles" size={13} /> : null}
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </div>
+            {source === "interview_set" && (
+              <div className="cp-exam-set-picker">
+                {sets.kind === "loading" && (
+                  <small role="status">
+                    {copy("正在读取面经套题…", "Loading interview sets…")}
+                  </small>
+                )}
+                {sets.kind === "error" && (
+                  <p role="alert" className="ia-exam-error">
+                    {sets.message}{" "}
+                    <button
+                      type="button"
+                      className="ia-exam-text-button"
+                      onClick={() => setSetRetry((v) => v + 1)}
+                    >
+                      {copy("重试", "Retry")}
+                    </button>
+                  </p>
+                )}
+                {sets.kind === "ready" &&
+                  (sets.items.length ? (
+                    <select
+                      aria-label={copy("面经套题", "Interview question set")}
+                      value={setId}
+                      onChange={(event) => setSetId(event.target.value)}
+                    >
+                      <option value="">{copy("请选择面经套题", "Select an interview set")}</option>
+                      {sets.items.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.title}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <small>
+                      {copy("暂时没有已保存的面经套题。", "No saved interview sets yet.")}
+                    </small>
+                  ))}
+              </div>
+            )}
+          </div>
+
+          <div className="cp-exam-side-block">
+            <span className="cp-exam-field-label">{copy("难度目标", "Difficulty target")}</span>
+            <div className="cp-exam-diff-pills">
+              {[0, 2, 3, 4, 5].map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  aria-pressed={difficulty === level}
+                  className={`cp-exam-pill cp-tabular${difficulty === level ? " is-active" : ""}`}
+                  onClick={() => {
+                    triggerTactile("tick");
+                    setDifficulty(level);
+                  }}
+                >
+                  {level === 0 ? copy("自适应", "Auto") : `L${level}`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="cp-exam-knob-block">
+            <RotaryKnob<number>
+              title={copy("模考限时", "EXAM DURATION")}
+              value={nearestDurationDetent(minutes)}
+              detents={DURATION_DETENTS}
+              precisionSteps={DURATION_GEAR_STEPS}
+              fineStep={durationStep}
+              size={112}
+              accentTone="indigo"
+              muteSoundLabel={copy("静音机械刻度声", "Mute tactile click sound")}
+              enableSoundLabel={copy("开启机械刻度声", "Enable tactile click sound")}
+              onFineStepChange={(step) => setDurationStep(step)}
+              onChange={(val) => setDurationStep(minutesToStep(val))}
+              formatValue={(_detent, step) => `${stepToMinutes(step)} min`}
+            />
+          </div>
+        </fieldset>
+      </div>
+
+      {error && (
+        <div role="alert" className="cp-exam-alert">
+          <Icon name="alert" size={16} />
+          <div className="cp-exam-alert-body">
+            <p>{error}</p>
+            {llmErrorCode && (
+              <div className="cp-exam-alert-actions">
+                <TactileButton size="sm" variant="secondary" onClick={switchToBankFallback}>
+                  {copy("一键切换已审核题库", "Switch to Audited Bank")}
+                </TactileButton>
+                <Link className="cp-exam-alert-link" to="/settings?testLlm=1">
+                  {copy("前往设置配置 LLM →", "Configure LLM in Settings →")}
+                </Link>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <footer className="cp-exam-pod-foot">
+        <p className="cp-exam-pod-note">
+          {source === "ai_live"
+            ? copy(
+                "AI 实时出卷将先校验每题标准答案与 Rubric 合法性；校验不通过将拒绝放行，绝不暗中替换题库。",
+                "AI Live Exam validates every answer key & rubric strictly before opening, and never silently substitutes bank questions.",
+              )
+            : copy(
+                "按所选来源与题型严格筛选具备评分标准的题目。",
+                "Selects scorable questions matching your format mix and source.",
+              )}
+        </p>
+        <div className="cp-exam-pod-actions">
+          {onDismiss ? (
+            <TactileButton variant="ghost" size="sm" onClick={onDismiss}>
+              {copy("收起出卷舱", "Collapse pod")}
+            </TactileButton>
+          ) : (
+            <Link className="cp-btn cp-btn--ghost cp-btn--sm" to={chatHref(sessionId)}>
+              {copy("返回聊天", "Back to chat")}
+            </Link>
+          )}
+          <TactileButton
+            type="submit"
+            variant="primary"
+            size="md"
+            disabled={starting || totalCount < 1 || (source === "interview_set" && !selectedSet)}
+            leadingIcon={<Icon name={source === "ai_live" ? "sparkles" : "play"} size={15} />}
+          >
+            {starting
+              ? source === "ai_live"
+                ? copy("正在实时出卷并校验…", "Generating & validating…")
+                : copy("正在组卷…", "Creating paper…")
+              : copy(`生成 ${totalCount} 题并开考`, `Start ${totalCount}-question exam`)}
+          </TactileButton>
+        </div>
+      </footer>
+    </form>
+  );
 }

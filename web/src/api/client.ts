@@ -267,16 +267,34 @@ export interface EvidenceItem {
   };
 }
 
+export interface StructuredExamAnswer {
+  choice_indices?: number[];
+  blanks?: string[];
+  choice_index?: number | null;
+  reason?: string;
+}
+
 export interface ExamQuestionView {
   order_no: number; short_code: string; title: string; qtype: string;
+  answer_format?: string | null;
   options: string[] | null; difficulty?: number; skill: string | null;
+  code_snippet?: string | null;
+  blanks_count?: number;
+  ai_live?: boolean;
   rubric_visible?: boolean;
-  answer?: { choice_index?: number | null; text_answer?: string | null; transcript?: string | null; revision?:number } | null;
+  answer?: {
+    choice_index?: number | null;
+    text_answer?: string | null;
+    structured_answer?: StructuredExamAnswer | null;
+    transcript?: string | null;
+    revision?: number;
+  } | null;
 }
 
 export interface ExamDetail {
   id: number; title: string; kind: string; status: string; duration_minutes: number;
   experienced_bank_practice?: boolean;
+  source?: string | null;
   selection_reason?: string | null; started_at?: string | null;
   interview_set_id?: string | null;
   questions: ExamQuestionView[];
@@ -326,9 +344,15 @@ export interface ExamReportData {
   questions: {
     exam_question_id?:number;
     order_no: number; short_code: string; title: string; qtype: string; options: string[] | null;
-    skill: string | null; reference_answer?: string | null; frozen?: any;
+    code_snippet?: string | null;
+    blanks_count?: number;
+    ai_live?: boolean;
+    skill: string | null; skill_key?: string | null; reference_answer?: string | null; frozen?: any;
+    correct_choice_index?: number | null;
+    correct_choice_indices?: number[] | null;
+    correct_blanks?: { label?: string; accepted_keywords: string[] }[] | null;
     answer?: {
-      choice_index?: number | null; text_answer?: string | null; points: number | null; max_points: number;
+      choice_index?: number | null; text_answer?: string | null; structured_answer?: StructuredExamAnswer | null; points: number | null; max_points: number;
       verdict: string | null; judge_version?: string | null;
       feedback: {
         hit_points?: (string | { title: string; keywords?: string[] })[];
