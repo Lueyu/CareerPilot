@@ -130,6 +130,7 @@ function ReviewRow({
   const [feedback, setFeedback] = useState("");
   const [retry, setRetry] = useState<ReviewOperation>();
   const [notice, setNotice] = useState("");
+  const [expanded, setExpanded] = useState(item.status === "DRAFT");
   const action = useAction();
   const running = item.review_state === "running";
   const reviewable = item.status === "DRAFT" && Number.isInteger(item.review_revision);
@@ -174,17 +175,23 @@ function ReviewRow({
   }
 
   return (
-    <li className="ial-review-item">
-      <details>
+    <li className="ial-review-item cp-review-card">
+      <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
         <summary>
-          <strong>{item.title}</strong>
+          <span className="cp-review-summary-left">
+            {item.status === "DRAFT" ? <span className="cp-ai-draft-badge">AI 草稿</span> : null}
+            <strong>{item.title}</strong>
+          </span>
           <small>{running ? "改写中" : (statuses[item.status] ?? item.status)}</small>
         </summary>
         <div className="ial-inset">
-          <p>
-            {item.suggested_skill_key}
-            {item.is_duplicate_of ? " · 与题库中已有题目重复" : ""}
-          </p>
+          <div className="cp-review-meta-row">
+            <p>
+              {item.suggested_skill_key}
+              {item.is_duplicate_of ? " · 与题库中已有题目重复" : ""}
+            </p>
+            <ButtonLink to={chatLink("boost", item.title)}>带入聊天试答 →</ButtonLink>
+          </div>
           {item.draft_answer ? <Reference html={item.draft_answer} /> : <p>暂无参考讲解。</p>}
           {item.review_error && <p role="alert">{item.review_error}</p>}
           {reviewable && !item.has_reviewable_answer && !item.is_duplicate_of && (
@@ -442,28 +449,35 @@ export default function InterviewNotes() {
                   </ul>
                 )}
                 <ImportSourceReview review={activeBatch.meta?.source_review} />
-                {originalSource && (
-                  <details className="ial-inset">
-                    <summary>查看原文</summary>
-                    <p className="ial-prewrap" style={{ maxHeight: "18rem", overflowY: "auto" }}>{originalSource}</p>
-                  </details>
-                )}
-                <ul className="ial-list">
-                  {activeBatch.items.map((item) => (
-                    <ReviewRow
-                      key={item.id}
-                      item={item}
-                      batchId={activeBatch.id}
-                      onChanged={() => {
-                        current.reload();
-                        pending.reload();
-                      }}
-                    />
-                  ))}
-                </ul>
-                {activeBatch.status === "REVIEW" && !activeBatch.items.length && (
-                  <QueryState empty="未提取到可审核的题目。" />
-                )}
+                <div className={originalSource ? "cp-split-review" : "cp-split-review is-single"}>
+                  {originalSource && (
+                    <aside className="cp-split-source" aria-label="导入面经原文对照">
+                      <header className="cp-split-source-head">
+                        <span className="cp-untrusted-badge">原文对照 · 不可信外部输入</span>
+                        <small className="cp-tabular">{originalSource.length} 字符</small>
+                      </header>
+                      <p className="ial-prewrap">{originalSource}</p>
+                    </aside>
+                  )}
+                  <div className="cp-split-candidates">
+                    <ul className="ial-list">
+                      {activeBatch.items.map((item) => (
+                        <ReviewRow
+                          key={item.id}
+                          item={item}
+                          batchId={activeBatch.id}
+                          onChanged={() => {
+                            current.reload();
+                            pending.reload();
+                          }}
+                        />
+                      ))}
+                    </ul>
+                    {activeBatch.status === "REVIEW" && !activeBatch.items.length && (
+                      <QueryState empty="未提取到可审核的题目。" />
+                    )}
+                  </div>
+                </div>
               </>
             )}
           </section>
