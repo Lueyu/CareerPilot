@@ -11,7 +11,12 @@ type AIThinkingOrbProps = {
 export function AIThinkingOrb({ label, size = 20 }: AIThinkingOrbProps) {
   const safeSize = Number.isFinite(size) && size > 0 ? size : 20;
   return (
-    <span className="cp-ai-orb-wrap" role="status" aria-live="polite">
+    <span
+      className="cp-ai-orb-wrap"
+      role="status"
+      aria-live="polite"
+      aria-label={label ? undefined : "思考中"}
+    >
       <span
         className="cp-ai-orb"
         aria-hidden="true"
@@ -90,41 +95,91 @@ type ConfirmDialogProps = {
   description?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  closeLabel?: string;
   danger?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 };
 
-/** Modal confirmation dialog with backdrop click and Escape-key dismissal. */
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Modal confirmation dialog with focus trap, safe backdrop dismissal, and Escape handling. */
 export function ConfirmDialog({
   open,
   title,
   description,
   confirmLabel = "确认",
   cancelLabel = "取消",
+  closeLabel = "关闭",
   danger = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
   const safeId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const titleId = `cp-dialog-title-${safeId}`;
+  const descId = `cp-dialog-desc-${safeId}`;
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const backdropPointerDownRef = useRef(false);
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
 
   useEffect(() => {
     if (!open) return;
-    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+
+    const prevFocused =
+      typeof document !== "undefined"
+        ? (document.activeElement as { focus?: () => void } | null)
+        : null;
+    const panel = panelRef.current;
+    const focusables =
+      panel && typeof panel.querySelectorAll === "function"
+        ? Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+        : [];
+    if (focusables.length > 0) {
+      focusables[0].focus?.();
+    } else {
+      panel?.focus?.();
+    }
+
+    const canListenWindow =
+      typeof window !== "undefined" && typeof window.addEventListener === "function";
 
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (event.defaultPrevented || event.isComposing) return;
         event.preventDefault?.();
         onCancelRef.current();
+        return;
+      }
+
+      if (event.key === "Tab" && panel && typeof panel.querySelectorAll === "function") {
+        const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+        if (items.length === 0) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        const active = typeof document !== "undefined" ? document.activeElement : null;
+        if (event.shiftKey) {
+          if (active === first || active === panel) {
+            event.preventDefault?.();
+            last.focus?.();
+          }
+        } else if (active === last) {
+          event.preventDefault?.();
+          first.focus?.();
+        }
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown);
+    if (canListenWindow) {
+      window.addEventListener("keydown", handleKeyDown);
+    }
+
     return () => {
-      window.removeEventListener?.("keydown", handleKeyDown);
+      if (canListenWindow) {
+        window.removeEventListener?.("keydown", handleKeyDown);
+      }
+      prevFocused?.focus?.();
     };
   }, [open]);
 
@@ -133,11 +188,26 @@ export function ConfirmDialog({
   }
 
   return (
-    <div className="cp-dialog-backdrop" onClick={onCancel}>
+    <div
+      className="cp-dialog-backdrop"
+      onMouseDown={(event) => {
+        backdropPointerDownRef.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        const shouldClose = backdropPointerDownRef.current && event.target === event.currentTarget;
+        backdropPointerDownRef.current = false;
+        if (shouldClose) {
+          onCancel();
+        }
+      }}
+    >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={description ? descId : undefined}
+        tabIndex={-1}
         className="cp-dialog-panel"
         onClick={(event) => event.stopPropagation?.()}
       >
@@ -148,14 +218,18 @@ export function ConfirmDialog({
           <button
             type="button"
             className="cp-dialog-close"
-            aria-label={cancelLabel}
+            aria-label={closeLabel}
             onClick={onCancel}
           >
             <Icon name="close" size={16} />
           </button>
         </div>
 
-        {description ? <p className="cp-dialog-desc">{description}</p> : null}
+        {description ? (
+          <p id={descId} className="cp-dialog-desc">
+            {description}
+          </p>
+        ) : null}
 
         <div className="cp-dialog-actions">
           <TactileButton variant="ghost" onClick={onCancel}>
@@ -178,28 +252,39 @@ type ErrorBoundaryProps = {
 };
 
 type ErrorBoundaryState = {
-  error: Error | null;
+  hasError: boolean;
+  errorMessage: string;
 };
+
+function normalizeErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message.trim();
+  }
+  if (typeof error === "string") {
+    return error.trim();
+  }
+  return "未知错误";
+}
 
 /** Resilient error boundary offering inline reset recovery without crashing the shell. */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { error: null };
+  state: ErrorBoundaryState = { hasError: false, errorMessage: "" };
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { error };
+  static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
+    return { hasError: true, errorMessage: normalizeErrorMessage(error) };
   }
 
-  componentDidCatch(_error: Error, _info: ErrorInfo) {
+  componentDidCatch(_error: unknown, _info: ErrorInfo) {
     // Error state is surfaced via the inline recovery alert UI.
   }
 
   reset = () => {
-    this.setState({ error: null });
+    this.setState({ hasError: false, errorMessage: "" });
     this.props.onReset?.();
   };
 
   render() {
-    if (this.state.error) {
+    if (this.state.hasError) {
       const title = this.props.title ?? "当前视图遇到意外错误";
       const resetLabel = this.props.resetLabel ?? "重试";
       return (
@@ -209,8 +294,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           </span>
           <div className="cp-error-boundary-body">
             <h3 className="cp-error-boundary-title">{title}</h3>
-            {this.state.error.message ? (
-              <p className="cp-error-boundary-message">{this.state.error.message}</p>
+            {this.state.errorMessage ? (
+              <p className="cp-error-boundary-message">{this.state.errorMessage}</p>
             ) : null}
           </div>
           <TactileButton variant="primary" size="sm" onClick={this.reset}>

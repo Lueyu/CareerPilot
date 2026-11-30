@@ -365,7 +365,7 @@
   pointer-events: none;
 }
 
-.interview-app .cp-knob-tick {
+.interview-app .cp-knob-tick:not(.is-active) {
   stroke: var(--cp-border-strong);
   stroke-width: 1.25;
   stroke-linecap: round;
@@ -378,6 +378,8 @@
 
 .interview-app .cp-knob-tick.is-active {
   stroke-width: 1.75;
+  stroke-linecap: round;
+  transition: stroke var(--cp-dur-fast) var(--cp-ease-out);
 }
 
 .interview-app .cp-knob-track-arc {
@@ -389,7 +391,6 @@
 .interview-app .cp-knob-active-arc {
   stroke-width: 3.25;
   stroke-linecap: round;
-  transition: d var(--cp-dur-fast) var(--cp-spring);
 }
 
 .interview-app .cp-knob-cap-shadow {
@@ -417,7 +418,7 @@
   gap: 6px;
 }
 
-.interview-app .cp-knob-detent {
+.interview-app .cp-knob-detent-btn {
   padding: 4px 8px;
   border-radius: var(--cp-radius-xs);
   border: 1px solid var(--cp-border-default);
@@ -443,6 +444,18 @@
   border-color: var(--cp-accent-border);
   color: var(--cp-accent-text);
   font-weight: 600;
+}
+
+.interview-app .cp-knob--amber .cp-knob-detent-btn.is-active {
+  background: var(--cp-status-partial-bg);
+  border-color: var(--cp-status-partial-border);
+  color: var(--cp-status-partial-fg);
+}
+
+.interview-app .cp-knob--emerald .cp-knob-detent-btn.is-active {
+  background: var(--cp-status-pass-bg);
+  border-color: var(--cp-status-pass-border);
+  color: var(--cp-status-pass-fg);
 }
 
 .interview-app .cp-knob-detent-btn:focus-visible {
@@ -586,7 +599,7 @@
 .interview-app .cp-gauge-arc--UNKNOWN {
   stroke: var(--cp-status-unknown-fg);
   stroke-dasharray: 4 5;
-  opacity: 0.55;
+  opacity: 0.7;
 }
 
 .interview-app .cp-gauge-center {
@@ -690,7 +703,6 @@
   fill: var(--cp-accent-solid);
   stroke: var(--cp-bg-elevated);
   stroke-width: 1.75;
-  transition: r var(--cp-dur-fast) var(--cp-spring);
 }
 
 .interview-app .cp-radar-dot-unknown {
@@ -704,6 +716,13 @@
 .interview-app .cp-radar-spoke.is-hovered .cp-radar-axis {
   stroke: var(--cp-accent-solid);
   stroke-width: 1.75;
+}
+
+.interview-app .cp-radar-spoke.is-selected .cp-radar-axis-unknown,
+.interview-app .cp-radar-spoke.is-hovered .cp-radar-axis-unknown {
+  stroke: var(--cp-accent-solid);
+  stroke-width: 1.75;
+  opacity: 1;
 }
 
 .interview-app .cp-radar-label {
@@ -731,11 +750,11 @@
   0%,
   100% {
     transform: scale(0.92);
-    box-shadow: 0 0 0 0 rgba(75, 70, 200, 0.36);
+    box-shadow: 0 0 0 0 var(--cp-accent-border);
   }
   50% {
     transform: scale(1.06);
-    box-shadow: 0 0 0 6px rgba(75, 70, 200, 0);
+    box-shadow: 0 0 0 6px transparent;
   }
 }
 
@@ -819,9 +838,9 @@
   border-radius: var(--cp-radius-xs);
   background: linear-gradient(
     90deg,
-    var(--cp-bg-well) 25%,
-    var(--cp-bg-subtle) 50%,
-    var(--cp-bg-well) 75%
+    var(--cp-bg-subtle) 25%,
+    var(--cp-bg-elevated) 50%,
+    var(--cp-bg-subtle) 75%
   );
   background-size: 200% 100%;
   animation: cp-skeleton-shimmer 1.6s linear infinite;
@@ -853,6 +872,10 @@
   backdrop-filter: blur(6px);
 }
 
+.interview-app[data-interview-theme="dark"] .cp-dialog-backdrop {
+  background: rgba(4, 4, 10, 0.68);
+}
+
 .interview-app .cp-dialog-panel {
   width: 100%;
   max-width: 420px;
@@ -861,6 +884,10 @@
   border: 1px solid var(--cp-border-default);
   background: var(--cp-bg-elevated);
   box-shadow: var(--cp-shadow-popover), var(--cp-rim-highlight);
+}
+
+.interview-app .cp-dialog-panel:focus {
+  outline: none;
 }
 
 .interview-app .cp-dialog-header {
@@ -953,4 +980,13 @@
   font-size: 12.5px;
   color: var(--cp-text-secondary);
   word-break: break-word;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .interview-app .cp-ai-orb,
+  .interview-app .cp-waveform-bar,
+  .interview-app .cp-skeleton-title,
+  .interview-app .cp-skeleton-line {
+    animation: none;
+  }
 }

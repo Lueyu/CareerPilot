@@ -2,7 +2,7 @@ export { BrandEmblem } from "./BrandEmblem";
 export { ExamChronometer, formatChronometerTime } from "./ExamChronometer";
 export { EvidenceGauge } from "./EvidenceGauge";
 export { HonestRadar } from "./HonestRadar";
-export { Icon, type IconName } from "./Icon";
+export { Icon } from "./Icon";
 export {
   AIThinkingOrb,
   ConfirmDialog,

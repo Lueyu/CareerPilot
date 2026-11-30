@@ -1022,7 +1022,7 @@ test("kit/index.ts re-exports all Unit A-C symbols", () => {
   assert.equal(typeof ErrorBoundary, "function");
 });
 
-test("EvidenceGauge strictly separates UNKNOWN from 0 and handles count=4, count=1, count=0, and NaN", () => {
+test("EvidenceGauge strictly separates UNKNOWN from 0 and handles count=4, count=1, count=0, negative/NaN target & current, and ARIA", () => {
   const fourDomains = [
     { key: "rag", name: "RAG 架构", current: 4.9, target: 5 },
     { key: "eval", name: "评测体系", current: 3.6, target: 5 },
@@ -1031,6 +1031,12 @@ test("EvidenceGauge strictly separates UNKNOWN from 0 and handles count=4, count
   ];
   const view4 = renderElement(h(EvidenceGauge, { domains: fourDomains }));
   try {
+    const wrapper = view4.root.find((n) => hasClass(n, "cp-evidence-gauge"));
+    assert.equal(wrapper.props.role, "img");
+    assert.equal(wrapper.props["aria-label"], "已实证能力域 3 / 4");
+    const center = view4.root.find((n) => hasClass(n, "cp-gauge-center"));
+    assert.equal(center.props["aria-hidden"], "true");
+
     const svg = view4.root.findByType("svg");
     assert.equal(svg.props.viewBox, "0 0 168 168");
     assert.equal(svg.props.width, 156);
@@ -1058,10 +1064,10 @@ test("EvidenceGauge strictly separates UNKNOWN from 0 and handles count=4, count
     act(() => view4.unmount());
   }
 
-  // count = 1 renders <circle> (no degenerate 360deg path) and NaN current is UNKNOWN
+  // count = 1 renders <circle> (no degenerate 360deg path) and NaN/negative current is UNKNOWN
   const singleView = renderElement(
     h(EvidenceGauge, {
-      domains: [{ key: "only", name: "唯一域", current: Number.NaN, target: 5 }],
+      domains: [{ key: "only", name: "唯一域", current: Number.NaN, target: -3 }],
       size: 180,
       subtitle: "自定义副标题",
     }),
@@ -1071,6 +1077,9 @@ test("EvidenceGauge strictly separates UNKNOWN from 0 and handles count=4, count
     assert.equal(arcs.length, 1);
     assert.equal(arcs[0].type, "circle");
     assert.equal(arcs[0].props["data-status"], "UNKNOWN");
+    const title = arcs[0].findByType("title").children.join("");
+    assert.equal(title.includes("NaN"), false);
+    assert.equal(title.includes("-3"), false);
     assert.equal(singleView.root.findAllByType("path").length, 0);
     assert.equal(singleView.root.find((n) => hasClass(n, "cp-gauge-ratio")).children.join(""), "0 / 1");
     assert.equal(
@@ -1081,7 +1090,7 @@ test("EvidenceGauge strictly separates UNKNOWN from 0 and handles count=4, count
     act(() => singleView.unmount());
   }
 
-  // count = 0 renders unknown circle and 0 / 0, target <= 0 fallback -> PASS, explicit status
+  // count = 0 renders unknown circle and 0 / 0
   const emptyView = renderElement(h(EvidenceGauge, { domains: [], size: Number.NaN }));
   try {
     const svg = emptyView.root.findByType("svg");
@@ -1094,7 +1103,7 @@ test("EvidenceGauge strictly separates UNKNOWN from 0 and handles count=4, count
     act(() => emptyView.unmount());
   }
 
-  // Explicit status variants & target <= 0 & current=0 is measured GAP (not UNKNOWN)
+  // Ratio thresholds (0.95/0.7), negative/non-finite current & target -> UNKNOWN (never false PASS), target===0 -> PASS
   const statusView = renderElement(
     h(EvidenceGauge, {
       domains: [
@@ -1102,6 +1111,11 @@ test("EvidenceGauge strictly separates UNKNOWN from 0 and handles count=4, count
         { key: "b", name: "B", current: 1, target: 0 },
         { key: "c", name: "C", current: 4, target: 5, status: "UNKNOWN" },
         { key: "d", name: "D", current: 2, target: 5, status: "STRONG" },
+        { key: "e", name: "E", current: -1, target: 5 },
+        { key: "f", name: "F", current: 3, target: Number.NaN },
+        { key: "g", name: "G", current: 3, target: -2 },
+        { key: "h", name: "H", current: 0.95, target: 1 },
+        { key: "i", name: "I", current: 0.7, target: 1 },
       ],
     }),
   );
@@ -1109,15 +1123,21 @@ test("EvidenceGauge strictly separates UNKNOWN from 0 and handles count=4, count
     const paths = statusView.root.findAll((n) => n.type === "path" && hasClass(n, "cp-gauge-arc"));
     assert.deepEqual(
       paths.map((p) => p.props["data-status"]),
-      ["GAP", "PASS", "UNKNOWN", "PASS"],
+      ["GAP", "PASS", "UNKNOWN", "PASS", "UNKNOWN", "UNKNOWN", "UNKNOWN", "PASS", "PARTIAL"],
     );
-    assert.equal(statusView.root.find((n) => hasClass(n, "cp-gauge-ratio")).children.join(""), "3 / 4");
+    assert.equal(statusView.root.find((n) => hasClass(n, "cp-gauge-ratio")).children.join(""), "5 / 9");
+    for (const p of paths) {
+      const title = p.findByType("title").children.join("");
+      assert.equal(title.includes("NaN"), false);
+      assert.equal(title.includes("-1"), false);
+      assert.equal(title.includes("-2"), false);
+    }
   } finally {
     act(() => statusView.unmount());
   }
 });
 
-test("HonestRadar renders empty state <3, keeps observed polygon with 1 null, observed edge for 2 measured, and handles click + keyboard", () => {
+test("HonestRadar distinguishes role=group vs role=img, keeps observed polygon/edge, handles 0/1 measured & negative/NaN values, and supports hover + keyboard", () => {
   const emptyView = renderElement(
     h(HonestRadar, {
       domains: [
@@ -1134,13 +1154,13 @@ test("HonestRadar renders empty state <3, keeps observed polygon with 1 null, ob
     act(() => emptyView.unmount());
   }
 
-  // 4 domains with 1 null (UNKNOWN) MUST still render observed polygon across the 3 measured vertices
+  // Interactive mode: role="group", 4 domains with 1 null -> observed polygon across 3 measured vertices
   const selectedCalls = [];
   const partialDomains = [
     { key: "rag", name: "RAG", current: 4.2, target: 5 },
-    { key: "eval", name: "评测", current: 3.1, target: 5 },
+    { key: "eval", name: "评测", current: 0, target: 5 },
     { key: "ops", name: "运维", current: null, target: 4 },
-    { key: "sys", name: "系统设计", current: 4.5, target: 5 },
+    { key: "sys", name: "系统架构与高并发分布式设计能力", current: 4.5, target: 5 },
   ];
   const radarView = renderElement(
     h(HonestRadar, {
@@ -1152,7 +1172,7 @@ test("HonestRadar renders empty state <3, keeps observed polygon with 1 null, ob
   try {
     const svg = radarView.root.findByType("svg");
     assert.equal(svg.props.viewBox, "0 0 380 256");
-    assert.equal(svg.props.role, "img");
+    assert.equal(svg.props.role, "group");
     assert.ok(hasClass(svg, "cp-radar-svg"));
     assert.equal(svg.findAll((n) => hasClass(n, "cp-radar-grid")).length, 4);
     assert.equal(svg.findAll((n) => hasClass(n, "cp-radar-target")).length, 1);
@@ -1164,15 +1184,31 @@ test("HonestRadar renders empty state <3, keeps observed polygon with 1 null, ob
 
     const opsSpoke = svg.findByProps({ "data-domain-key": "ops" });
     assert.equal(opsSpoke.props["data-unknown"], "true");
+    assert.equal(opsSpoke.props["aria-pressed"], false);
     assert.ok(opsSpoke.find((n) => hasClass(n, "cp-radar-axis-unknown")));
     assert.ok(opsSpoke.find((n) => hasClass(n, "cp-radar-dot-unknown")));
+
+    const evalSpoke = svg.findByProps({ "data-domain-key": "eval" });
+    assert.equal(evalSpoke.props["data-unknown"], "false");
+
+    const sysSpoke = svg.findByProps({ "data-domain-key": "sys" });
+    assert.equal(sysSpoke.findByType("text").props.children, "系统架构与高并发分布式…");
 
     const ragSpoke = svg.findByProps({ "data-domain-key": "rag" });
     assert.equal(ragSpoke.props["data-unknown"], "false");
     assert.equal(ragSpoke.props.role, "button");
     assert.equal(ragSpoke.props.tabIndex, 0);
+    assert.equal(ragSpoke.props["aria-pressed"], true);
     assert.ok(ragSpoke.find((n) => hasClass(n, "cp-radar-axis")));
     assert.ok(ragSpoke.find((n) => hasClass(n, "cp-radar-dot")));
+
+    // Hover state toggles .is-hovered and dot radius
+    act(() => evalSpoke.props.onMouseEnter());
+    const hoveredEval = svg.findByProps({ "data-domain-key": "eval" });
+    assert.ok(hasClass(hoveredEval, "is-hovered"));
+    assert.equal(hoveredEval.find((n) => hasClass(n, "cp-radar-dot")).props.r, 5);
+    act(() => hoveredEval.props.onMouseLeave());
+    assert.equal(hasClass(svg.findByProps({ "data-domain-key": "eval" }), "is-hovered"), false);
 
     // Click and Enter / Space trigger onSelectDomain
     act(() => ragSpoke.props.onClick());
@@ -1201,50 +1237,103 @@ test("HonestRadar renders empty state <3, keeps observed polygon with 1 null, ob
     act(() => radarView.unmount());
   }
 
-  // 2 measured + 2 unknown renders observed edge <line>
+  // Interactive with selectedKey omitted -> aria-pressed stays undefined
+  const noSelectedView = renderElement(
+    h(HonestRadar, {
+      domains: partialDomains,
+      onSelectDomain() {},
+    }),
+  );
+  try {
+    const ragSpoke = noSelectedView.root.findByProps({ "data-domain-key": "rag" });
+    assert.equal(ragSpoke.props["aria-pressed"], undefined);
+  } finally {
+    act(() => noSelectedView.unmount());
+  }
+
+  // Static mode (no onSelectDomain): role="img", 2 measured + negative/NaN current & target
   const twoMeasuredView = renderElement(
     h(HonestRadar, {
       domains: [
         { key: "d1", name: "D1", current: 3, target: 5 },
-        { key: "d2", name: "D2", current: null, target: 5 },
-        { key: "d3", name: "D3", current: 4, target: 5 },
+        { key: "d2", name: "D2", current: -2, target: Number.NaN },
+        { key: "d3", name: "D3", current: 4, target: -4 },
         { key: "d4", name: "D4", current: Number.NaN, target: 5 },
       ],
     }),
   );
   try {
-    const observedEdge = twoMeasuredView.root.findByProps({ "data-testid": "cp-radar-observed" });
+    const svg = twoMeasuredView.root.findByType("svg");
+    assert.equal(svg.props.role, "img");
+    const observedEdge = svg.findByProps({ "data-testid": "cp-radar-observed" });
     assert.equal(observedEdge.type, "line");
     assert.ok(hasClass(observedEdge, "cp-radar-observed-edge"));
     assert.equal(Number.isFinite(Number(observedEdge.props.x1)), true);
     assert.equal(Number.isFinite(Number(observedEdge.props.x2)), true);
+
+    // Negative current treated as UNKNOWN; non-finite/negative targets sanitized to "—"
+    const d2 = svg.findByProps({ "data-domain-key": "d2" });
+    assert.equal(d2.props["data-unknown"], "true");
+    assert.match(d2.findByType("title").children.join(""), /目标 —/);
+    const d3 = svg.findByProps({ "data-domain-key": "d3" });
+    assert.equal(d3.props["data-unknown"], "false");
+    assert.match(d3.findByType("title").children.join(""), /4 \/ —/);
   } finally {
     act(() => twoMeasuredView.unmount());
   }
+
+  // 0 and 1 measured domains render no cp-radar-observed element
+  for (const currents of [
+    [null, null, null],
+    [3, null, null],
+  ]) {
+    const sparseView = renderElement(
+      h(HonestRadar, {
+        domains: currents.map((current, idx) => ({
+          key: `s${idx}`,
+          name: `S${idx}`,
+          current,
+          target: 5,
+        })),
+      }),
+    );
+    try {
+      assert.equal(
+        sparseView.root.findAllByProps({ "data-testid": "cp-radar-observed" }).length,
+        0,
+      );
+    } finally {
+      act(() => sparseView.unmount());
+    }
+  }
 });
 
-test("AIThinkingOrb, LiveWaveform, and SkeletonCard render expected status, bars, and clamped lines", () => {
+test("AIThinkingOrb, LiveWaveform, and SkeletonCard render expected status, fallback aria-label, bars, and clamped lines", () => {
   const view = renderElement(
     h(
       "div",
       null,
       h(AIThinkingOrb, { label: "正在检索证据", size: 24 }),
+      h(AIThinkingOrb),
       h(LiveWaveform, { playing: false, bars: 24 }),
       h(LiveWaveform, { playing: true, bars: 99 }),
       h(SkeletonCard, { lines: 4 }),
     ),
   );
   try {
-    const orbStatus = view.root.findByProps({ role: "status" });
-    assert.equal(orbStatus.props["aria-live"], "polite");
-    assert.ok(hasClass(orbStatus, "cp-ai-orb-wrap"));
-    const orb = orbStatus.find((n) => hasClass(n, "cp-ai-orb"));
+    const orbs = view.root.findAllByProps({ role: "status" });
+    assert.equal(orbs.length, 2);
+    assert.equal(orbs[0].props["aria-live"], "polite");
+    assert.equal(orbs[0].props["aria-label"], undefined);
+    assert.ok(hasClass(orbs[0], "cp-ai-orb-wrap"));
+    const orb = orbs[0].find((n) => hasClass(n, "cp-ai-orb"));
     assert.equal(orb.props.style.width, 24);
     assert.equal(orb.props.style.height, 24);
     assert.equal(
-      orbStatus.find((n) => hasClass(n, "cp-ai-orb-label")).children.join(""),
+      orbs[0].find((n) => hasClass(n, "cp-ai-orb-label")).children.join(""),
       "正在检索证据",
     );
+    assert.equal(orbs[1].props["aria-label"], "思考中");
 
     const waves = view.root.findAll((n) => hasClass(n, "cp-waveform"));
     assert.equal(waves.length, 2);
@@ -1264,7 +1353,7 @@ test("AIThinkingOrb, LiveWaveform, and SkeletonCard render expected status, bars
   }
 });
 
-test("ConfirmDialog renders null when closed, dialog with sanitized aria-labelledby when open, and handles Escape", () => {
+test("ConfirmDialog handles closed/open states, aria-describedby, backdrop/panel clicks, close button, Escape guards, listener cleanup, and focus restore", () => {
   const closedView = renderElement(
     h(ConfirmDialog, {
       open: false,
@@ -1280,15 +1369,26 @@ test("ConfirmDialog renders null when closed, dialog with sanitized aria-labelle
   }
 
   const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
   const listeners = new Map();
-  let removedEsc = false;
+  let removedEscCount = 0;
+  let restoredFocusCount = 0;
+  let panelFocusCount = 0;
+  const previousActiveEl = {
+    focus() {
+      restoredFocusCount += 1;
+    },
+  };
+  globalThis.document = {
+    activeElement: previousActiveEl,
+  };
   globalThis.window = {
     addEventListener(type, fn) {
       listeners.set(type, fn);
     },
     removeEventListener(type, fn) {
       if (type === "keydown" && listeners.get("keydown") === fn) {
-        removedEsc = true;
+        removedEscCount += 1;
         listeners.delete("keydown");
       }
     },
@@ -1296,56 +1396,144 @@ test("ConfirmDialog renders null when closed, dialog with sanitized aria-labelle
 
   let confirmed = 0;
   let cancelled = 0;
-  const openView = renderElement(
-    h(ConfirmDialog, {
-      open: true,
-      title: "确认重置",
-      description: "此操作不可撤销",
-      confirmLabel: "继续重置",
-      cancelLabel: "暂不",
-      danger: true,
-      onConfirm() {
-        confirmed += 1;
-      },
-      onCancel() {
-        cancelled += 1;
-      },
-    }),
-  );
+
+  function DialogHarness({ initialOpen = true, danger = true, description = "此操作不可撤销" }) {
+    const [isOpen, setIsOpen] = useState(initialOpen);
+    return h(
+      "div",
+      null,
+      h("button", { type: "button", "data-testid": "close-host", onClick: () => setIsOpen(false) }, "hide"),
+      h(ConfirmDialog, {
+        open: isOpen,
+        title: "确认重置",
+        description,
+        confirmLabel: "继续重置",
+        cancelLabel: "暂不",
+        danger,
+        onConfirm() {
+          confirmed += 1;
+        },
+        onCancel() {
+          cancelled += 1;
+        },
+      }),
+    );
+  }
+
+  const openView = renderElement(h(DialogHarness), {
+    createNodeMock(element) {
+      if (element.type === "div" && element.props?.role === "dialog") {
+        return {
+          focus() {
+            panelFocusCount += 1;
+          },
+          querySelectorAll() {
+            return [];
+          },
+        };
+      }
+      return null;
+    },
+  });
   try {
+    assert.equal(panelFocusCount, 1);
+    const backdrop = openView.root.find((n) => hasClass(n, "cp-dialog-backdrop"));
     const dialog = openView.root.findByProps({ role: "dialog" });
     assert.equal(dialog.props["aria-modal"], "true");
     assert.ok(hasClass(dialog, "cp-dialog-panel"));
     const titleId = dialog.props["aria-labelledby"];
+    const descId = dialog.props["aria-describedby"];
     assert.match(titleId, /^[a-zA-Z0-9_-]+$/);
-    const titleEl = dialog.findByProps({ id: titleId });
-    assert.equal(titleEl.children.join(""), "确认重置");
-    assert.equal(dialog.find((n) => hasClass(n, "cp-dialog-desc")).children.join(""), "此操作不可撤销");
+    assert.match(descId, /^[a-zA-Z0-9_-]+$/);
+    assert.equal(dialog.findByProps({ id: titleId }).children.join(""), "确认重置");
+    assert.equal(dialog.findByProps({ id: descId }).children.join(""), "此操作不可撤销");
+
+    const closeBtn = dialog.find((n) => hasClass(n, "cp-dialog-close"));
+    assert.equal(closeBtn.props["aria-label"], "关闭");
+    act(() => closeBtn.props.onClick());
+    assert.equal(cancelled, 1);
 
     const confirmBtn = dialog.find((n) => hasClass(n, "cp-btn--danger"));
     const cancelBtn = dialog.find((n) => hasClass(n, "cp-btn--ghost"));
     act(() => confirmBtn.props.onClick());
     act(() => cancelBtn.props.onClick());
     assert.equal(confirmed, 1);
-    assert.equal(cancelled, 1);
+    assert.equal(cancelled, 2);
 
+    // Clicking inside panel does not cancel
+    let stopPropCalled = false;
+    act(() =>
+      dialog.props.onClick({
+        stopPropagation() {
+          stopPropCalled = true;
+        },
+      }),
+    );
+    assert.equal(stopPropCalled, true);
+    assert.equal(cancelled, 2);
+
+    // Mousedown inside panel followed by backdrop click does not cancel
+    const fakeBackdropTarget = {};
+    const fakeInnerTarget = {};
+    act(() => backdrop.props.onMouseDown({ target: fakeInnerTarget, currentTarget: fakeBackdropTarget }));
+    act(() => backdrop.props.onClick({ target: fakeBackdropTarget, currentTarget: fakeBackdropTarget }));
+    assert.equal(cancelled, 2);
+
+    // Matching mousedown + click on backdrop cancels
+    act(() => backdrop.props.onMouseDown({ target: fakeBackdropTarget, currentTarget: fakeBackdropTarget }));
+    act(() => backdrop.props.onClick({ target: fakeBackdropTarget, currentTarget: fakeBackdropTarget }));
+    assert.equal(cancelled, 3);
+
+    // Escape key handling & guards
     const keyHandler = listeners.get("keydown");
     assert.equal(typeof keyHandler, "function");
+    act(() => keyHandler({ key: "Enter", preventDefault() {} }));
+    assert.equal(cancelled, 3);
+    act(() => keyHandler({ key: "Escape", isComposing: true, preventDefault() {} }));
+    assert.equal(cancelled, 3);
+    act(() => keyHandler({ key: "Escape", defaultPrevented: true, preventDefault() {} }));
+    assert.equal(cancelled, 3);
     act(() => keyHandler({ key: "Escape", preventDefault() {} }));
-    assert.equal(cancelled, 2);
+    assert.equal(cancelled, 4);
+
+    // Toggling open true -> false removes keydown listener and restores focus
+    const hideBtn = openView.root.findByProps({ "data-testid": "close-host" });
+    act(() => hideBtn.props.onClick());
+    assert.equal(removedEscCount, 1);
+    assert.equal(restoredFocusCount, 1);
+    assert.equal(openView.root.findAllByProps({ role: "dialog" }).length, 0);
   } finally {
     act(() => openView.unmount());
     globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
   }
-  assert.equal(removedEsc, true);
+
+  // Non-danger primary variant and undefined description omits aria-describedby
+  const primaryView = renderElement(
+    h(ConfirmDialog, {
+      open: true,
+      title: "确认提交",
+      danger: false,
+      onConfirm() {},
+      onCancel() {},
+    }),
+  );
+  try {
+    const dialog = primaryView.root.findByProps({ role: "dialog" });
+    assert.equal(dialog.props["aria-describedby"], undefined);
+    assert.ok(dialog.find((n) => hasClass(n, "cp-btn--primary")));
+  } finally {
+    act(() => primaryView.unmount());
+  }
 });
 
-test("ErrorBoundary catches child errors, renders role=alert, and resets cleanly", () => {
-  let shouldThrow = true;
+test("ErrorBoundary catches Error, blank Error, string, and falsy throws, renders role=alert, and resets cleanly", () => {
+  let mode = "error";
   function FlakyChild() {
-    if (shouldThrow) {
-      throw new Error("模拟渲染异常");
-    }
+    if (mode === "error") throw new Error("模拟渲染异常");
+    if (mode === "blank") throw new Error("   ");
+    if (mode === "string") throw "boom";
+    if (mode === "null") throw null;
     return h("span", { "data-testid": "recovered" }, "已恢复");
   }
 
@@ -1356,6 +1544,8 @@ test("ErrorBoundary catches child errors, renders role=alert, and resets cleanly
     h(
       ErrorBoundary,
       {
+        title: "自定义异常标题",
+        resetLabel: "重新加载",
         onReset() {
           resetCount += 1;
         },
@@ -1364,21 +1554,48 @@ test("ErrorBoundary catches child errors, renders role=alert, and resets cleanly
     ),
   );
   try {
-    const alert = view.root.findByProps({ role: "alert" });
-    assert.ok(hasClass(alert, "cp-error-boundary"));
+    const alert = () => view.root.findByProps({ role: "alert" });
+    assert.ok(hasClass(alert(), "cp-error-boundary"));
     assert.equal(
-      alert.find((n) => hasClass(n, "cp-error-boundary-title")).children.join(""),
-      "当前视图遇到意外错误",
+      alert().find((n) => hasClass(n, "cp-error-boundary-title")).children.join(""),
+      "自定义异常标题",
     );
     assert.equal(
-      alert.find((n) => hasClass(n, "cp-error-boundary-message")).children.join(""),
+      alert().find((n) => hasClass(n, "cp-error-boundary-message")).children.join(""),
       "模拟渲染异常",
     );
 
-    shouldThrow = false;
-    const retryBtn = alert.find((n) => hasClass(n, "cp-btn--primary"));
-    act(() => retryBtn.props.onClick());
-    assert.equal(resetCount, 1);
+    const retryBtn = () => alert().find((n) => hasClass(n, "cp-btn--primary"));
+    assert.equal(retryBtn().findByType("span").children.join(""), "重新加载");
+
+    // Blank Error message omits .cp-error-boundary-message
+    mode = "blank";
+    act(() => retryBtn().props.onClick());
+    assert.equal(
+      alert().findAll((n) => hasClass(n, "cp-error-boundary-message")).length,
+      0,
+    );
+
+    // String throw surfaces normalized string
+    mode = "string";
+    act(() => retryBtn().props.onClick());
+    assert.equal(
+      alert().find((n) => hasClass(n, "cp-error-boundary-message")).children.join(""),
+      "boom",
+    );
+
+    // Falsy null throw still triggers fallback UI with "未知错误"
+    mode = "null";
+    act(() => retryBtn().props.onClick());
+    assert.equal(
+      alert().find((n) => hasClass(n, "cp-error-boundary-message")).children.join(""),
+      "未知错误",
+    );
+
+    // Clean recovery
+    mode = "ok";
+    act(() => retryBtn().props.onClick());
+    assert.equal(resetCount, 4);
     assert.equal(view.root.findByProps({ "data-testid": "recovered" }).children.join(""), "已恢复");
   } finally {
     console.error = origConsoleError;
@@ -1386,19 +1603,56 @@ test("ErrorBoundary catches child errors, renders role=alert, and resets cleanly
   }
 });
 
-test("kit.css is scoped to .interview-app, contains zero external URLs, and covers all core kit classes", async () => {
-  const rawCss = await readFile(KIT_CSS_PATH, "utf8");
-  const css = stripCssComments(rawCss);
+test("kit.css is strictly scoped to .interview-app, defines valid --cp-* tokens, avoids dead/broken CSS rules, and covers all core classes", async () => {
+  const [rawKitCss, rawTokensCss] = await Promise.all([
+    readFile(KIT_CSS_PATH, "utf8"),
+    readFile(TOKENS_CSS_PATH, "utf8"),
+  ]);
+  const css = stripCssComments(rawKitCss);
+  const tokensCss = stripCssComments(rawTokensCss);
 
   assert.equal(/https?:\/\//i.test(css), false, "kit.css must not contain external URLs");
   assert.equal(/@import\b/i.test(css), false, "kit.css must not contain @import");
   assert.equal(/(^|[\s,}])(:root|html|body)\b/m.test(css), false, "kit.css must not leak global selectors");
+
+  // Every non-@ rule selector in kit.css must start with .interview-app
+  const strippedAtBlocks = css
+    .replace(/@keyframes\s+[^{]+\{(?:[^{}]*|\{[^{}]*\})*\}/g, "")
+    .replace(/@media\s*\([^)]+\)\s*\{([\s\S]*?\})\s*\}/g, "$1");
+  const ruleHeaders = [...strippedAtBlocks.matchAll(/(?:^|\})\s*([^{}]+)\{/g)].map((m) => m[1].trim());
+  assert.ok(ruleHeaders.length > 20, "Expected parsed CSS rule headers in kit.css");
+  for (const header of ruleHeaders) {
+    const selectors = header.split(",").map((s) => s.trim()).filter(Boolean);
+    for (const sel of selectors) {
+      assert.ok(
+        sel.startsWith(".interview-app"),
+        `Selector "${sel}" in kit.css must be scoped under .interview-app`,
+      );
+    }
+  }
+
+  // Every var(--cp-*) used in kit.css (except component-local --cp-segmented-pad) must be defined in tokens-v4.css
+  const lightTokens = parseCustomProperties(extractCssBlock(tokensCss, ".interview-app"));
+  const usedVars = new Set([...css.matchAll(/var\((--cp-[a-zA-Z0-9-]+)/g)].map((m) => m[1]));
+  assert.ok(usedVars.size > 15, "Expected kit.css to consume --cp-* tokens");
+  for (const token of usedVars) {
+    if (token === "--cp-segmented-pad") continue;
+    assert.ok(lightTokens.has(token), `Token ${token} referenced in kit.css is missing from tokens-v4.css`);
+  }
+
+  // Review catches: knob tick cascade, unified detent button, unknown gauge contrast, no invalid SVG transitions
+  assert.match(css, /\.interview-app\s+\.cp-knob-tick:not\(\.is-active\)/);
+  assert.equal(/(^|[^a-zA-Z0-9_-])\.cp-knob-detent(?![a-zA-Z0-9_-])/.test(css), false);
+  assert.match(css, /\.interview-app\s+\.cp-gauge-arc--UNKNOWN\s*\{[\s\S]*opacity:\s*0\.7\s*;/);
+  assert.equal(/transition\s*:[^;]*\b(d|r)\b/.test(css), false);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
 
   for (const cls of [
     ".cp-btn",
     ".cp-hw-toggle",
     ".cp-segmented",
     ".cp-knob",
+    ".cp-knob-detent-btn",
     ".cp-chrono",
     ".cp-evidence-gauge",
     ".cp-radar-svg",

@@ -20,7 +20,12 @@ const GAUGE_INNER_RADIUS = 64;
 
 function resolveDomainStatus(domain: GaugeDomain): EvidenceStatus {
   const explicit = (domain.status ?? "").trim().toUpperCase();
-  if (domain.current === null || !Number.isFinite(domain.current) || explicit === "UNKNOWN") {
+  if (
+    domain.current === null ||
+    !Number.isFinite(domain.current) ||
+    domain.current < 0 ||
+    explicit === "UNKNOWN"
+  ) {
     return "UNKNOWN";
   }
   if (explicit === "PASS" || explicit === "MET" || explicit === "STRONG") {
@@ -32,7 +37,10 @@ function resolveDomainStatus(domain: GaugeDomain): EvidenceStatus {
   if (explicit === "GAP" || explicit === "WEAK" || explicit === "MISSING") {
     return "GAP";
   }
-  if (!Number.isFinite(domain.target) || domain.target <= 0) {
+  if (!Number.isFinite(domain.target) || domain.target < 0) {
+    return "UNKNOWN";
+  }
+  if (domain.target === 0) {
     return "PASS";
   }
   const ratio = domain.current / domain.target;
@@ -64,7 +72,13 @@ function formatArcTitle(domain: GaugeDomain, status: EvidenceStatus): string {
   if (status === "UNKNOWN") {
     return `${domain.name} · 未知`;
   }
-  return `${domain.name} · ${domain.current} / ${domain.target}`;
+  const safeCurrent =
+    domain.current !== null && Number.isFinite(domain.current) && domain.current >= 0
+      ? String(domain.current)
+      : "—";
+  const safeTarget =
+    Number.isFinite(domain.target) && domain.target >= 0 ? String(domain.target) : "—";
+  return `${domain.name} · ${safeCurrent} / ${safeTarget}`;
 }
 
 /** Segmented capability evidence ring strictly separating UNKNOWN from zero. */
@@ -87,6 +101,7 @@ export function EvidenceGauge({
   return (
     <div
       className="cp-evidence-gauge"
+      role="img"
       style={{ width: safeSize, height: safeSize }}
       aria-label={`${subtitle} ${measured} / ${count}`}
     >
@@ -95,7 +110,7 @@ export function EvidenceGauge({
         viewBox="0 0 168 168"
         width={safeSize}
         height={safeSize}
-        aria-hidden={count === 0 ? "true" : undefined}
+        aria-hidden="true"
       >
         <circle
           cx={GAUGE_CENTER}
@@ -148,7 +163,7 @@ export function EvidenceGauge({
           : null}
       </svg>
 
-      <div className="cp-gauge-center">
+      <div className="cp-gauge-center" aria-hidden="true">
         <span className="cp-gauge-ratio cp-tabular">
           {measured} / {count}
         </span>

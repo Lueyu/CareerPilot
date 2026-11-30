@@ -26,6 +26,7 @@ function isDomainUnknown(domain: RadarDomain): boolean {
   return (
     domain.current === null ||
     !Number.isFinite(domain.current) ||
+    domain.current < 0 ||
     (domain.status ?? "").trim().toUpperCase() === "UNKNOWN"
   );
 }
@@ -38,7 +39,13 @@ function radarPoint(index: number, count: number, ratio: number) {
 }
 
 function clampRatio(value: number | null | undefined, ceiling: number): number {
-  if (value === null || value === undefined || !Number.isFinite(value) || ceiling <= 0) {
+  if (
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    ceiling <= 0
+  ) {
     return 0;
   }
   return Math.min(1, Math.max(0, value / ceiling));
@@ -48,10 +55,14 @@ function formatAxisLabel(name: string): string {
   return name.length > 12 ? `${name.slice(0, 11)}…` : name;
 }
 
+function formatSafeTarget(target: number): string {
+  return Number.isFinite(target) && target >= 0 ? String(target) : "—";
+}
+
 /** Honest competency radar that preserves observed polygons/edges even with UNKNOWN spokes. */
 export function HonestRadar<T extends RadarDomain = RadarDomain>({
   domains,
-  selectedKey = null,
+  selectedKey,
   onSelectDomain,
   emptyLabel = "雷达图至少需要三个岗位能力域。",
   unknownLabel = "未实证",
@@ -93,7 +104,7 @@ export function HonestRadar<T extends RadarDomain = RadarDomain>({
     <svg
       className="cp-radar-svg"
       viewBox="0 0 380 256"
-      role="img"
+      role={onSelectDomain ? "group" : "img"}
       aria-label="能力域实证雷达图：展示已实证能力与岗位目标及未实证维度。"
     >
       {GRID_LEVELS.map((level) => (
@@ -126,7 +137,7 @@ export function HonestRadar<T extends RadarDomain = RadarDomain>({
 
       {domains.map((domain, index) => {
         const unknown = isDomainUnknown(domain);
-        const isSelected = selectedKey === domain.key;
+        const isSelected = selectedKey !== undefined && selectedKey === domain.key;
         const isHovered = hoveredKey === domain.key;
         const outer = radarPoint(index, count, 1);
         const labelPt = radarPoint(index, count, 1.16);
@@ -134,9 +145,10 @@ export function HonestRadar<T extends RadarDomain = RadarDomain>({
           ? radarPoint(index, count, UNKNOWN_RADIUS_RATIO)
           : radarPoint(index, count, clampRatio(domain.current, ceiling));
 
+        const targetDisplay = formatSafeTarget(domain.target);
         const summary = unknown
-          ? `${domain.name} · ${unknownLabel}（目标 ${domain.target}）`
-          : `${domain.name} · ${domain.current} / ${domain.target}`;
+          ? `${domain.name} · ${unknownLabel}（目标 ${targetDisplay}）`
+          : `${domain.name} · ${domain.current} / ${targetDisplay}`;
 
         const handleKeyDown = (event: KeyboardEvent<SVGGElement>) => {
           if (!onSelectDomain) return;
@@ -151,7 +163,7 @@ export function HonestRadar<T extends RadarDomain = RadarDomain>({
               role: "button" as const,
               tabIndex: 0,
               "aria-label": summary,
-              "aria-pressed": selectedKey != null ? isSelected : undefined,
+              "aria-pressed": selectedKey !== undefined ? isSelected : undefined,
               onClick: () => onSelectDomain(domain),
               onKeyDown: handleKeyDown,
               onMouseEnter: () => setHoveredKey(domain.key),
