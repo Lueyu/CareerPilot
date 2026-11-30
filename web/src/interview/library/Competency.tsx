@@ -32,8 +32,17 @@ type Job = {
 };
 type SavedJob = { title: string; applied: { version: string | null } };
 
-function isLevel(value: number | null): value is number {
+function isTargetLevel(value: number | null): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 5;
+}
+
+function isCurrentLevel(value: number | null): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 5;
+}
+
+function formatLevelGap(diff: number): string {
+  const abs = Math.abs(diff);
+  return abs < 0.05 ? abs.toFixed(2) : abs.toFixed(1);
 }
 
 function JobForm({
@@ -164,25 +173,39 @@ function WorkspaceCompetency() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const standard = benchmark.data?.standard;
   const latest = jobs.data?.items.find((job) => job.status === "APPLIED") ?? jobs.data?.items[0];
-  const domains: Domain[] = (benchmark.data?.rows ?? []).flatMap((row) =>
-    isLevel(row.target_level)
-      ? [
+  const domains: Domain[] = standard
+    ? (benchmark.data?.rows ?? []).flatMap((row) => {
+        if (!isTargetLevel(row.target_level)) return [];
+        const evidence =
+          typeof row.evidence_coverage === "number" &&
+          Number.isFinite(row.evidence_coverage) &&
+          row.evidence_coverage > 0
+            ? Math.floor(row.evidence_coverage)
+            : 0;
+        const weight =
+          typeof row.weight_pct === "number" &&
+          Number.isFinite(row.weight_pct) &&
+          row.weight_pct >= 0
+            ? row.weight_pct
+            : 0;
+        const normalizedStatus = (row.status ?? "").trim().toUpperCase();
+        return [
           {
             key: row.skill.key,
             name: row.skill.name,
             target: row.target_level,
-            weight: row.weight_pct,
+            weight,
             current:
-              isLevel(row.current_level) && row.evidence_coverage > 0 && row.status !== "UNKNOWN"
+              isCurrentLevel(row.current_level) && evidence > 0 && normalizedStatus !== "UNKNOWN"
                 ? row.current_level
                 : null,
-            evidence: row.evidence_coverage,
-            status: row.status,
+            evidence,
+            status: normalizedStatus || "UNKNOWN",
             next: row.next_step,
           },
-        ]
-      : [],
-  );
+        ];
+      })
+    : [];
   const measured = domains.filter((domain) => domain.current !== null).length;
   const passedDomains = domains.filter(
     (domain) => domain.current !== null && domain.current >= domain.target,
@@ -273,20 +296,22 @@ function WorkspaceCompetency() {
                   selectedKey={activeDomain?.key ?? null}
                   onSelectDomain={(domain) => setSelectedKey(domain.key)}
                 />
-                <div className="cp-comp-legend cp-tabular">
-                  <span>
-                    <i className="cp-comp-dot-measured" aria-hidden="true" />
-                    已测能力 ({measured})
-                  </span>
-                  <span>
-                    <i className="cp-comp-dot-target" aria-hidden="true" />
-                    岗位目标
-                  </span>
-                  <span>
-                    <i className="cp-comp-dot-unknown" aria-hidden="true" />
-                    UNKNOWN ({unknownCount})
-                  </span>
-                </div>
+                {domains.length >= 3 && (
+                  <div className="cp-comp-legend cp-tabular">
+                    <span>
+                      <i className="cp-comp-dot-measured" aria-hidden="true" />
+                      已测能力 ({measured})
+                    </span>
+                    <span>
+                      <i className="cp-comp-dot-target" aria-hidden="true" />
+                      岗位目标
+                    </span>
+                    <span>
+                      <i className="cp-comp-dot-unknown" aria-hidden="true" />
+                      UNKNOWN ({unknownCount})
+                    </span>
+                  </div>
+                )}
               </div>
               {activeDomain ? (
                 <div className="cp-comp-drilldown" aria-live="polite">
@@ -305,7 +330,7 @@ function WorkspaceCompetency() {
                         ? "证据不足 UNKNOWN"
                         : activeDomain.current >= activeDomain.target
                           ? "已达标"
-                          : `缺口 -${(activeDomain.target - activeDomain.current).toFixed(1)}`}
+                          : `缺口 -${formatLevelGap(activeDomain.target - activeDomain.current)}`}
                     </span>
                   </div>
                   <p className="cp-comp-drill-levels cp-tabular">
@@ -357,7 +382,7 @@ function WorkspaceCompetency() {
                 selectedKey={activeDomain?.key ?? null}
                 onSelectDomain={(domain) => setSelectedKey(domain.key)}
                 subtitle="有独立证据"
-                unknownLabel="域 UNKNOWN"
+                unknownLabel="证据不足 UNKNOWN"
               />
               <ul className="cp-comp-summary-rows">
                 <li>
@@ -400,7 +425,9 @@ function WorkspaceCompetency() {
             {domains.map((domain) => {
               const isSelected = activeDomain?.key === domain.key;
               const isUnknown = domain.current === null;
-              const delta = isUnknown ? null : Number((domain.current! - domain.target).toFixed(1));
+              const rawDiff = isUnknown ? null : domain.current! - domain.target;
+              const isGap = rawDiff !== null && rawDiff < 0;
+              const isSurplus = rawDiff !== null && rawDiff > 0;
               return (
                 <div
                   key={domain.key}
@@ -420,16 +447,16 @@ function WorkspaceCompetency() {
                     <span className="cp-tabular">{domain.evidence} 题组</span>
                     <span
                       className={`cp-comp-pill cp-tabular ${
-                        isUnknown ? "is-unknown" : delta! >= 0 ? "is-pass" : "is-gap"
+                        isUnknown ? "is-unknown" : isGap ? "is-gap" : "is-pass"
                       }`}
                     >
                       {isUnknown
                         ? "证据不足"
-                        : delta! >= 0
-                          ? delta! > 0
-                            ? `超目标 +${delta}`
-                            : "已达标"
-                          : `低于目标 ${delta}`}
+                        : isGap
+                          ? `低于目标 -${formatLevelGap(rawDiff!)}`
+                          : isSurplus
+                            ? `超目标 +${formatLevelGap(rawDiff!)}`
+                            : "已达标"}
                     </span>
                   </button>
                   <div className="cp-comp-matrix-cta">
@@ -437,13 +464,13 @@ function WorkspaceCompetency() {
                       to={
                         isUnknown
                           ? examLink(domain.name)
-                          : delta! < 0
+                          : isGap
                             ? chatLink("boost", domain.name)
                             : examLink(domain.name)
                       }
-                      primary={isUnknown || delta! < 0}
+                      primary={isUnknown || isGap}
                     >
-                      {isUnknown ? "发起首测" : delta! < 0 ? "带入聊天攻克" : "独立复测"}
+                      {isUnknown ? "发起首测" : isGap ? "带入聊天攻克" : "独立复测"}
                     </ButtonLink>
                   </div>
                 </div>

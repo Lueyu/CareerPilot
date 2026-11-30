@@ -76,7 +76,7 @@ function LibraryHome() {
         : undefined,
     history: history.error ? undefined : history.data?.total_count,
     materials: materials.error ? undefined : materials.data?.items.length,
-    podcasts: podcasts.error ? undefined : ready.length,
+    podcasts: podcasts.data && !podcasts.error ? ready.length : undefined,
   };
   const resumed = ready.find(
     (episode) =>

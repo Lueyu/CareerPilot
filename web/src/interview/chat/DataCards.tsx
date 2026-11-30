@@ -19,6 +19,14 @@ interface Benchmark {
   rows: BenchmarkRow[];
 }
 
+function isTargetLevel(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 5;
+}
+
+function isCurrentLevel(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 5;
+}
+
 export function BenchmarkCard() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   return (
@@ -28,28 +36,44 @@ export function BenchmarkCard() {
       render={({ standard, rows }) => {
         if (!standard || !rows.length)
           return <p>此工作区暂无岗位标准。导入一份 JD 后，可以查看其要求和现有能力证据。</p>;
-        const radarDomains = rows.slice(0, 6).map((row) => ({
-          key: row.skill.key,
-          name: row.skill.name,
-          current:
-            row.current_level != null && row.evidence_coverage > 0 && row.status !== "UNKNOWN"
+        const domains = rows.flatMap((row) => {
+          if (!isTargetLevel(row.target_level)) return [];
+          const evidence =
+            typeof row.evidence_coverage === "number" &&
+            Number.isFinite(row.evidence_coverage) &&
+            row.evidence_coverage > 0
+              ? Math.floor(row.evidence_coverage)
+              : 0;
+          const normalizedStatus = (row.status ?? "").trim().toUpperCase();
+          const current =
+            isCurrentLevel(row.current_level) && evidence > 0 && normalizedStatus !== "UNKNOWN"
               ? row.current_level
-              : null,
-          target: row.target_level,
-          status: row.status,
-          evidence: row.evidence_coverage,
-        }));
-        const measured = radarDomains.filter((d) => d.current !== null);
-        const largest = [...measured].sort(
-          (a, b) => b.target - (b.current ?? 0) - (a.target - (a.current ?? 0)),
+              : null;
+          return [
+            {
+              key: row.skill.key,
+              name: row.skill.name,
+              current,
+              target: row.target_level,
+              status: normalizedStatus || "UNKNOWN",
+              evidence,
+            },
+          ];
+        });
+        if (!domains.length)
+          return <p>此工作区暂无岗位标准。导入一份 JD 后，可以查看其要求和现有能力证据。</p>;
+        const radarDomains = domains.slice(0, 6);
+        const measured = domains.filter((d) => d.current !== null);
+        const gaps = measured.filter((d) => d.current! < d.target);
+        const largest = [...gaps].sort(
+          (a, b) => b.target - b.current! - (a.target - a.current!),
         )[0];
-        const missing = radarDomains.length - measured.length;
-        const active =
-          radarDomains.find((d) => d.key === selectedKey) ?? largest ?? radarDomains[0];
+        const missing = domains.length - measured.length;
+        const active = domains.find((d) => d.key === selectedKey) ?? largest ?? domains[0];
         return (
           <>
             <p>
-              {largest && (largest.current ?? 0) < largest.target
+              {largest
                 ? "优先检查「" +
                   largest.name +
                   "」。它在已评估维度里与岗位目标差距最大，适合先用新题验证具体缺口。"
@@ -67,12 +91,12 @@ export function BenchmarkCard() {
                 />
               )}
               <EvidenceGauge
-                domains={radarDomains}
+                domains={domains}
                 size={136}
                 selectedKey={active?.key ?? null}
                 onSelectDomain={(d) => setSelectedKey(d.key)}
                 subtitle="有独立证据"
-                unknownLabel="域 UNKNOWN"
+                unknownLabel="证据不足 UNKNOWN"
               />
             </div>
             {active ? (
@@ -90,14 +114,17 @@ export function BenchmarkCard() {
             )}
             <details>
               <summary>各维度与证据</summary>
-              <p>匹配度按岗位权重计算，只汇总已评估维度，各项达到要求后按满分计。</p>
+              <p>
+                证据覆盖仅统计具备独立作答记录的能力域；未测或证据不足的能力域保持 UNKNOWN，不折算为
+                0。
+              </p>
               <ul className="ia-chat-data-list">
-                {rows.map((row) => (
-                  <li key={row.skill.key}>
-                    <strong>{row.skill.name}</strong>
+                {domains.map((domain) => (
+                  <li key={domain.key}>
+                    <strong>{domain.name}</strong>
                     <span>
-                      实测 {row.current_level ?? "未知"} / 目标 {row.target_level} ·{" "}
-                      {row.evidence_coverage} 份覆盖
+                      实测 {domain.current === null ? "UNKNOWN" : `L${domain.current.toFixed(1)}`} /
+                      目标 L{domain.target.toFixed(1)} · {domain.evidence} 份覆盖
                     </span>
                   </li>
                 ))}

@@ -1,5 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PodcastEpisode } from "../api/podcasts";
+
+function safeLength(value: number): number {
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function applyAudioPlaybackRate(audio: HTMLAudioElement | null, rate: number) {
+  if (!audio) return;
+  audio.defaultPlaybackRate = rate;
+  audio.playbackRate = rate;
+}
 
 type Source = {
   episode: PodcastEpisode;
@@ -25,6 +35,7 @@ export function usePodcastAudio(options: AudioOptions) {
   const [episode, setEpisode] = useState<PodcastEpisode>();
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(0);
+  const durationRef = useRef(0);
   const [playing, setPlaying] = useState(false);
   const [playbackRate, setPlaybackRateState] = useState(1.0);
   const playbackRateRef = useRef(1.0);
@@ -39,12 +50,10 @@ export function usePodcastAudio(options: AudioOptions) {
     const clamped = Number(Math.min(2.0, Math.max(0.75, next)).toFixed(2));
     playbackRateRef.current = clamped;
     setPlaybackRateState(clamped);
-    if (element.current) {
-      element.current.playbackRate = clamped;
-    }
+    applyAudioPlaybackRate(element.current, clamped);
   }
 
-  function checkpoint(flush: boolean) {
+  const checkpoint = useCallback((flush: boolean) => {
     const audio = element.current;
     const source = active.current;
     if (!source?.url || !source.started || !audio || audio.ended) return;
@@ -53,9 +62,9 @@ export function usePodcastAudio(options: AudioOptions) {
       source.lastSaved = now;
       callbacks.current.progress(source.episode.id, now, flush);
     }
-  }
+  }, []);
 
-  function dispose() {
+  const dispose = useCallback(() => {
     const source = active.current;
     active.current = null;
     source?.controller.abort();
@@ -64,12 +73,14 @@ export function usePodcastAudio(options: AudioOptions) {
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
+      applyAudioPlaybackRate(audio, playbackRateRef.current);
     }
     if (source?.url) URL.revokeObjectURL(source.url);
-  }
+  }, []);
 
   function reset() {
     dispose();
+    durationRef.current = 0;
     setEpisode(undefined);
     setPosition(0);
     setDuration(0);
@@ -81,6 +92,7 @@ export function usePodcastAudio(options: AudioOptions) {
   function playSource(source: Source) {
     if (!source.url || !element.current || active.current !== source) return;
     setError("");
+    applyAudioPlaybackRate(element.current, playbackRateRef.current);
     void element.current.play().catch((error) => {
       if (active.current !== source || error?.name === "AbortError") return;
       source.wantsPlay = false;
@@ -100,6 +112,7 @@ export function usePodcastAudio(options: AudioOptions) {
       if (!blob.size) throw new Error("节目音频为空");
       source.url = URL.createObjectURL(blob);
       element.current.src = source.url;
+      applyAudioPlaybackRate(element.current, playbackRateRef.current);
       if (source.wantsPlay) playSource(source);
     } catch (error) {
       if (active.current === source && !source.controller.signal.aborted) {
@@ -118,8 +131,9 @@ export function usePodcastAudio(options: AudioOptions) {
     }
     checkpoint(true);
     dispose();
-    const resumeAt =
-      startPosition >= next.duration_seconds && next.duration_seconds > 0 ? 0 : startPosition;
+    const safeDur = safeLength(next.duration_seconds);
+    const safeStart = Number.isFinite(startPosition) && startPosition > 0 ? startPosition : 0;
+    const resumeAt = safeDur > 0 && safeStart >= safeDur ? 0 : safeStart;
     const source: Source = {
       episode: next,
       controller: new AbortController(),
@@ -130,9 +144,10 @@ export function usePodcastAudio(options: AudioOptions) {
       fetching: false,
     };
     active.current = source;
+    durationRef.current = safeDur;
     setEpisode(next);
     setPosition(resumeAt);
-    setDuration(next.duration_seconds);
+    setDuration(safeDur);
     setPlaying(false);
     setLoading(false);
     setError("");
@@ -169,7 +184,8 @@ export function usePodcastAudio(options: AudioOptions) {
 
   function seek(time: number) {
     if (!active.current || !Number.isFinite(time)) return;
-    const next = Math.min(Math.max(0, time), duration || 0);
+    const maxDur = durationRef.current;
+    const next = Math.min(Math.max(0, time), maxDur);
     active.current.position = next;
     if (element.current && active.current.url) element.current.currentTime = next;
     active.current.lastSaved = next;
@@ -183,15 +199,18 @@ export function usePodcastAudio(options: AudioOptions) {
     const metadata = () => {
       const source = active.current;
       if (!source?.url) return;
-      const length = Number.isFinite(audio.duration)
-        ? audio.duration
-        : source.episode.duration_seconds;
+      const length =
+        Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : safeLength(source.episode.duration_seconds);
+      durationRef.current = length;
       setDuration(length);
-      audio.currentTime = Math.min(source.position, length);
-      audio.playbackRate = playbackRateRef.current;
+      audio.currentTime = length > 0 ? Math.min(Math.max(0, source.position), length) : 0;
+      applyAudioPlaybackRate(audio, playbackRateRef.current);
     };
     const onPlay = () => {
       if (!active.current?.url) return;
+      applyAudioPlaybackRate(audio, playbackRateRef.current);
       active.current.started = true;
       setPlaying(true);
     };
@@ -202,7 +221,9 @@ export function usePodcastAudio(options: AudioOptions) {
     };
     const onTime = () => {
       if (!active.current?.url || audio.readyState === 0) return;
-      setPosition(audio.currentTime);
+      if (Number.isFinite(audio.currentTime)) {
+        setPosition(Math.max(0, audio.currentTime));
+      }
       checkpoint(false);
     };
     const onEnd = () => {
@@ -243,7 +264,7 @@ export function usePodcastAudio(options: AudioOptions) {
       document.removeEventListener("visibilitychange", visibility);
       dispose();
     };
-  }, []);
+  }, [checkpoint, dispose]);
 
   return {
     element,

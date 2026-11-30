@@ -130,6 +130,7 @@ function ReviewRow({
   const [feedback, setFeedback] = useState("");
   const [retry, setRetry] = useState<ReviewOperation>();
   const [notice, setNotice] = useState("");
+  const [expanded, setExpanded] = useState(item.status === "DRAFT");
   const action = useAction();
   const running = item.review_state === "running";
   const reviewable = item.status === "DRAFT" && Number.isInteger(item.review_revision);
@@ -175,7 +176,7 @@ function ReviewRow({
 
   return (
     <li className="ial-review-item cp-review-card">
-      <details open={item.status === "DRAFT"}>
+      <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
         <summary>
           <span className="cp-review-summary-left">
             {item.status === "DRAFT" ? <span className="cp-ai-draft-badge">AI 草稿</span> : null}
