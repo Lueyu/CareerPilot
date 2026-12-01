@@ -1,0 +1,391 @@
+{
+  "schema_version": 1,
+  "bundle_count": 17,
+  "manifest_sha256": "0c3934480d584d86ca8f8f1f81b8c43063762ee73ab5d54960cb81a02db9b9df",
+  "bundles": [
+    {
+      "bundle_id": "answer.reference_gen",
+      "bundle_version": "answer-gen-prompts-v2",
+      "category": "answer",
+      "description": "Deep interview reference answer generation prompt with source authority contract.",
+      "eval_gates": [
+        "D1"
+      ],
+      "bundle_sha256": "dfa876b019fee1e5973fa26a1e221fb77bcfd50331187a20ef6b5ea02329553b",
+      "prompt_hashes": {
+        "contract:en": "f9528b5e723c4fd38715ed7f90ce8913f54a0be081d8ac8b1cb7940e4ac16723",
+        "contract:raw": "80be4731c5b5bb1a34e586010caaa45d073a051e352113c472a916a489cd5faa",
+        "contract:zh-CN": "c57ea6b96fdeabd95a42aefcd7ef77f948f94276a5b25ec66280c2f91c05498b",
+        "raw": "8428c7d7d55fc55211f7d74322a34ce6a4ad46a62a0c511b257d266f92e1e378"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "bank.import_extract",
+      "bundle_version": "bank-import-extract-v2",
+      "category": "bank",
+      "description": "Interview bank import question extraction prompt.",
+      "eval_gates": [],
+      "bundle_sha256": "8d8052262b78830cc832602d0dd57ff614fdcdd170edd2ceb5b3f5fe8c72931a",
+      "prompt_hashes": {
+        "en": "97a7710aa158ac53120901d2b81b9b1ca28f406fd758c9cf9ac967436426c37e",
+        "raw": "a33e7ff123ef49cbc9883a5776b58bc874dbec79348fdf0ccdfaece65f171420",
+        "zh-CN": "4adf0b2947b78bd0a93c2b5fc19c871e1ebac57ac0491f29fd65cef0ae79657c"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "exam.deep_diagnosis",
+      "bundle_version": "exam-deep-diag-v1",
+      "category": "exam",
+      "description": "Exam deep diagnosis report and per-question fix prompts.",
+      "eval_gates": [
+        "D1"
+      ],
+      "bundle_sha256": "a463da3aa97b7991665073c56307e78dec3fa6c140a259e3917a8aee1c802151",
+      "prompt_hashes": {
+        "fix:en": "855c358401f51960e671b4eaacd116980dc999ce9f8025dfdfb058b1a6435cab",
+        "fix:raw": "4594ef5963d3752afe0266f6143c338719408699da719c59f3b1a1873d1976f9",
+        "fix:zh-CN": "1031fb6219bfad4c4f44597df6869e96a41f541da9df4e11cde4a5fef78818f3",
+        "system:en": "07ce3ebd4a8ef9d9a7f80e71d2509b30ee123307c7383898a1d343ba73f974c4",
+        "system:raw": "3d260a444d7d45ae8d38c803bd9bac544303508c9dce04fd90dda247923ae502",
+        "system:zh-CN": "8ea3280fbd749e3616ad0c66a023ae1bd531f3d014a481340dd160a87c6bc536"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "exam.live_generation",
+      "bundle_version": "live-exam-prompts-v4",
+      "category": "exam",
+      "description": "Live multi-format AI interview exam paper generation prompt.",
+      "eval_gates": [
+        "D1"
+      ],
+      "bundle_sha256": "c0a973d1a16754a5905688ccfc65c4e8bfd59d24b1dd72f7b6d09b5c87a54fe4",
+      "prompt_hashes": {
+        "en": "906067d017c9dbfe7ac60dbfe0669c96f5c3123578cb8cb53721db94a0dc2761",
+        "raw": "b255818edddca7a401171328af0c9ec1547a1498b80fa8e8a94af96286690415",
+        "zh-CN": "8635a88341de2286d4e542e5c58299bc1ae2d547820d24acde062538d4c07be3"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "interview.rewrite",
+      "bundle_version": "interview-rewrite-prompts-v2",
+      "category": "interview",
+      "description": "Project-grounded interview question rewrite prompt.",
+      "eval_gates": [],
+      "bundle_sha256": "4e15a3935a974d3a18dffd5b1ba613d9c0cde891d8eccdb4664237aeb4cfd17a",
+      "prompt_hashes": {
+        "en": "9bc625ae45abd9df9fc241e7e0d66fae6cb6fd0182f1d1ed4372db6b36090204",
+        "raw": "8fa7afdd4e17716f50577c334a01f2eb0a0ec7b8bb3d794a4fb8665f677daf18",
+        "zh-CN": "90968e2e6fed67d63eaee85411fb052614aea84461cf9358f04cb526a6c045fa"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "judge.fill_blank_semantic",
+      "bundle_version": "judge-fill-blank-v2",
+      "category": "judge",
+      "description": "Fill-in-the-blank semantic equivalence checker prompt.",
+      "eval_gates": [
+        "D1"
+      ],
+      "bundle_sha256": "df5c954f974dc3d2bf538828ed654f36de33f40678dfa4139661242836968c08",
+      "prompt_hashes": {
+        "en": "ea0771685472053297f1b3dd536ee02921a80a20f24510dbd75f166148811b56",
+        "raw": "05d812be2cd21402e4c2f8b625a430f11f0eb6def2d28e8f3f47160b82a66dc6",
+        "zh-CN": "5fbd6d88e7a40e53b165f28b14801ef9f43b2cfae0cb2e1108d956fe1273dae5"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "judge.open_legacy",
+      "bundle_version": "judge-open-v1",
+      "category": "judge",
+      "description": "Legacy open-ended question LLM judge prompt.",
+      "eval_gates": [
+        "D1"
+      ],
+      "bundle_sha256": "25738895c9ade6c7255ab5f86f051975a8e20f7965e3de68013cbe98b565171a",
+      "prompt_hashes": {
+        "en": "de12a4aa6142a7848515943efdd2a4426c28ec45dffdc12ac902817b36906ccd",
+        "raw": "b76d15320fc1b13532de98cdf00db6083fa4bbf0658ed1fe2a108cf652040e06",
+        "zh-CN": "e8e2d944047a59e9bd47c52d53c1a078ab3dea97c11c3443df902d87dec16819"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "judge.strict",
+      "bundle_version": "judge-prompt-v4",
+      "category": "judge",
+      "description": "Strict rubric-grounded assessment judge prompt (v3 raw & v4 localized) and Judgement schema.",
+      "eval_gates": [
+        "D1"
+      ],
+      "bundle_sha256": "3e76c040d35f3845bfb5df92ea2b7fd011c52f1e6ee490669e5cac20ef4b14f4",
+      "prompt_hashes": {
+        "en": "e94f4fa8d7185c4267c4913cd8423ed45fa0ae2cf2b7e11a7f71b02692112e71",
+        "output_schema": "48507b3aefd8e127aaa69c266def3cdb72f33c01aea08c04771cc97831e64a66",
+        "raw": "99a89f897197b9de53869aa51d5775d18d142493fc1ea0f7ae14e427a9de52dc",
+        "zh-CN": "8b29d9a3cd7262b77d6376e709eb5ca3696fc3416911695b3693d9da87ffa08f"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "memory.extract",
+      "bundle_version": "memory-extract-prompts-v2",
+      "category": "memory",
+      "description": "Long-term memory candidate extraction prompt from dialogue.",
+      "eval_gates": [],
+      "bundle_sha256": "32a1f97a895a8801f6aa0ee2cdb18b331169dbe1a7fa68ee852f09703fb84148",
+      "prompt_hashes": {
+        "en": "7d8d7fcf626478b52c8833ab41eb3651050b5f8a7c199bba7012ff5a533ecaa3",
+        "raw": "b3baec9bb45945cd9a038bb6ef93a441c0d652c2c3bbec37ae8fb1c46273e9f3",
+        "zh-CN": "7d356a57c0a2d78c2758179cb1e14ed775398e929a46748a1d1e0387256e562d"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "podcast.episode",
+      "bundle_version": "podcast-prompts-v2",
+      "category": "podcast",
+      "description": "Commute podcast script generation prompt and language instructions.",
+      "eval_gates": [],
+      "bundle_sha256": "f42f289bc50cefdc3173988d4d41c7d228ac2fa09609ad603901d3654db7a969",
+      "prompt_hashes": {
+        "base": "ea18df6ca6cad203b470565caaedd934a5f90ea3a5d80cb6d76f98e49bfa3082",
+        "full:bilingual": "79abb84302e9899f49a12083ffc375c1b5c9a6091356b9e1e81cac0363fac090",
+        "full:en": "e1aee3662393cadf93f55d69383d4ac816a4b7bdd53ca849a1a288ea5acce7e7",
+        "full:zh": "7c9b0babc3ab0f3a425e109ad8fa3d3e5d7b5668214ca290d90bad1082b9d599",
+        "lang:bilingual": "a25c7a79db49a0d4fe0acc5352928fd4e721f17bf203909ea3c1efa1f8649193",
+        "lang:en": "a2df60dc247a9dad811ecfff94ca8510453fab33330cfef40fcdc536d9102159",
+        "lang:zh": "f08830aa56f788873b30047a035692c1d85e19299f11c8b2e1e67143d46fc763"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "project.autopilot",
+      "bundle_version": "project-autopilot-prompts-v3",
+      "category": "project",
+      "description": "Recoverable project autopilot multi-stage prompts across locales.",
+      "eval_gates": [
+        "auto_quality"
+      ],
+      "bundle_sha256": "97b4a3fa4ab768658ddf4d46427ae2f8d7b7ca83997ab5bb1c5f851b7b1efc26",
+      "prompt_hashes": {
+        "en:project.prompt.analyze_change_impact": "4ca7c88ba08755429cdb6aabffd6612c89bf86d80d962db80e530bd58e4c3918",
+        "en:project.prompt.analyze_module": "bb71dda5001d95a179c615e4a3f00fd036fb2376d640562557abc8153c6578ad",
+        "en:project.prompt.contribution": "4ab180395b598d0e4a277183927e9cba118731ab960347c517909acf62b695e2",
+        "en:project.prompt.explain_project_section": "ac40687c239c3675c1eecba8d3aa294d3da4f16af371c94ba9c57c07b0e7178b",
+        "en:project.prompt.extract_memory_candidates": "cd3ed3198eabe6f0e3d1e7298d4a45fdcd4e17a9fb62bd16670479a310552da2",
+        "en:project.prompt.plan_modules": "59763eed765946ed94416ba7cb31bd74d1dae12f75d17412043cd1fcac0c1927",
+        "en:project.prompt.repair": "f60ce4c29bc3c5f710312d4982c4cad6af3aff37c79fc9d8b2040817736ac339",
+        "en:project.prompt.source_registry": "6da12a27cac783af079b78440d5a36a1d624fab3a887dff139b64e4532c3472a",
+        "en:project.prompt.system": "a5bdc3ebca16d50e585952c79b2c7009e90a9e869ca996d4294c6a070ed8a24f",
+        "en:project.prompt.truncated": "d9fc1f396c1abc7533ad1376b8eb215b2099ef58930f04e05c3621c8a5e3b7ba",
+        "en:project.prompt.verify_cross_module": "3df05996d4f68c1149a8ee8e77564e80ebdd0c6b839abb039349c0d8ba81bb69",
+        "en:task:analyze_change_impact": "7e8fc631c44fffdcf09a3756ba19a04a113709acde928ca95eccd9bd4a42dcf0",
+        "en:task:analyze_module": "1144d56bbfc014c548d0e132437151209f6a8945a11ab308a1c0765979dae311",
+        "en:task:explain_project_section": "4a93a7fa16f754985a74e44ff180a21dedcd46db89828216a7c52ec1a4594ac8",
+        "en:task:extract_memory_candidates": "7a9726e9795cb6258e264fd10c92ba82613f1c600c73be5d107c7caf930d4524",
+        "en:task:plan_modules": "f46b6d54cae46444e7f1b1688ebc3ab01bf7042a07bae7ad49f4583bb6c88b8a",
+        "en:task:verify_cross_module": "f0f4b8d0a02fea0c6d8148d48720fd40b6acf8a4d9a9a072c333958ed4062ce0",
+        "zh-CN:project.prompt.analyze_change_impact": "04e56440998e78db55ffd61abcd06ff059af02c0336f6c02f075f215c0120201",
+        "zh-CN:project.prompt.analyze_module": "e81e36e8a69573aee30265e3aeb981541f17927e0ed83ea821e85c4ae3ca0393",
+        "zh-CN:project.prompt.contribution": "f82159b64e44e61c9c69d53f80c4a6efa81a7d7e5e616cce4a259c57684e249b",
+        "zh-CN:project.prompt.explain_project_section": "f550c2ee20dda31a722450caadbe095fafe7355b572878c530cf88fa42504563",
+        "zh-CN:project.prompt.extract_memory_candidates": "a8ab87e3f88086287199774e11aa9df3df35e8eb110a98c2a1131eb2b12aa743",
+        "zh-CN:project.prompt.plan_modules": "4c1ecc5f0e2723508286bdcab0ae29cb3d85c05286283fbad8ee18b02bfea3ce",
+        "zh-CN:project.prompt.repair": "96a9e9eebc327957b9b21d9928fb34081a4a5b2181392442e6c735747cfadee2",
+        "zh-CN:project.prompt.source_registry": "303291ac7665b1f6b43e1edd2426a35b84eb43f34639826f0bfd6838f43e605d",
+        "zh-CN:project.prompt.system": "b37d198d83900c1625cfe7267629867c26d40a8562d634ddf62588f04bbc5034",
+        "zh-CN:project.prompt.truncated": "1128f010553bb0acdd7c0b58e861f73584b0f80970db5538c1e707db96a431f7",
+        "zh-CN:project.prompt.verify_cross_module": "c661abf9b303ff9b8235fb2e2587e4f1bbb3380b2b47666d58036a6b613f5816",
+        "zh-CN:task:analyze_change_impact": "f548fe00c4d96893657f0d7a261eb4d6fe3407679ae5026e03b2e4c5f71422a2",
+        "zh-CN:task:analyze_module": "0386a85413aa5bd8fcbf52389c7adf552dee6f2ea9f2f5e70218d88159417315",
+        "zh-CN:task:explain_project_section": "17be45a51b48862b30006bffc5c5553f91231e26b8df588e7b7962b3430712ce",
+        "zh-CN:task:extract_memory_candidates": "6d4805441f0ca64d070b1fbffb2d9ef0983377020a973eb145b4390c42c61722",
+        "zh-CN:task:plan_modules": "5bcc773c8bd8845c6c93644c979eb0281583db7e18ac1d5e266ea8f29bd9a182",
+        "zh-CN:task:verify_cross_module": "466f1df12f1d7baf8334a66f1cd97b30f380cb8f648c570cefb72d4cad459761"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "project.deep_analysis",
+      "bundle_version": "project-deep-prompts-v2",
+      "category": "project",
+      "description": "Project deep source analysis prompts across stages and locales.",
+      "eval_gates": [
+        "auto_quality"
+      ],
+      "bundle_sha256": "d5733292a7a57ee574bf1b99b3c28cf884606d49f94db45f81b5348688abe0f9",
+      "prompt_hashes": {
+        "en:project.deep.final_report": "0461a974cddb3769b1f02f531823b602fc85e035e1fc909f83816c59c348bb52",
+        "en:project.deep.followup_files": "ddcf4c3adb6e210958e469f825a7a6ceab630b1597fc3e348ef34b60b1b4744e",
+        "en:project.deep.review_modules": "60dc1f00bf15c1732e3f462d8aa04868ef9ee2ea913ce073914aa7664a9953fc",
+        "en:project.deep.review_note": "ad23f79348cf75df4d6c273d78eed7847933546034c31cb1779a7cba1890ae2b",
+        "en:project.deep.select_files": "220018939a9aba439852f6978a2722c42cbb4a83291359c21eda85ae09419dc4",
+        "en:project.deep.system": "2dd28e7892606d67a8919ba5e086e77006bb9023a099a46d26074e3583810234",
+        "en:stage:final_report": "1a7dd156fe425ed3c07b2ee2f5b81cc3d64462690571312c713c01286b6c9146",
+        "en:stage:followup_files": "497a1a24e9679817303e7a4a648ba7ac4c854f40b390700aac4eb481a7146465",
+        "en:stage:review_modules": "c5b9a971aecae327aefd7fc917fb844ecb7f3ae825e80b1b65543a6ee9a8340c",
+        "en:stage:select_files": "57469014aea2ba964492130cb5df90b8d8f1dabc1e3d482e478b4567aece84a0",
+        "zh-CN:project.deep.final_report": "425cf437d0a9dbcbeca88fd0216ffbda04ecc68363201dd524ed03b918ff0a13",
+        "zh-CN:project.deep.followup_files": "71059a47f65980e3c76c9f993a600847ebd60eea6b4aa964d338d58bf6b60f8a",
+        "zh-CN:project.deep.review_modules": "741fd2db202374486aff05428bd02c2ff382446d85c88d70460fe14bfc4b2079",
+        "zh-CN:project.deep.review_note": "b2dd6526644d83df93d6c6f2977605dccfbf47a1b820ef4b4f62f1104c6a99f0",
+        "zh-CN:project.deep.select_files": "c751ccc56ab96ac221ddb2bd562a1749a4c795e60cc04c36efae2a5391ed1e9e",
+        "zh-CN:project.deep.system": "9ca200a1f1c0321471a575ae3a2756a945b9659f8c6189988d2fd36a332276ce",
+        "zh-CN:stage:final_report": "3cfcdc8fd4fb308ccc6e568712dd8c472917f5d1c40296dee82a3c22a7fd04d2",
+        "zh-CN:stage:followup_files": "9e7be03809f0b53c1fa08e01fdb1e523b0efcc2908c4f2d81bf4f2da591a1be0",
+        "zh-CN:stage:review_modules": "23f2a48386a89f6721d26ddd9f1652c4fe467b8e749a60e3b20cb51a7651a640",
+        "zh-CN:stage:select_files": "9e098e5a034c80202dc973af6a87905a077e8d783ce7b3a59420a812c356a196"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "question.draft_generation",
+      "bundle_version": "question-draft-prompts-v2",
+      "category": "question",
+      "description": "Question workshop draft generation system prompt and draft.* locale templates.",
+      "eval_gates": [
+        "A4"
+      ],
+      "bundle_sha256": "f1be89a1080efc95224354516675408774fee85c9745bbd67ca90e22c5a5e025",
+      "prompt_hashes": {
+        "en:draft.context_missing": "45647ae237b2810502d7f58ec7eb30921ce62c9e86e144be4cb2a92c63b203e6",
+        "en:draft.generation_failed": "fb86bbb5b210c965678c789bf862c07cf1be4c364d301beb989ad2357718d5c3",
+        "en:draft.generation_interrupted": "e4017c2d291685decb12bf262bc5cb399483f9785b5aaca5fa482ee403deda6e",
+        "en:draft.hypothetical_answer": "084daa2c32eac752515643bda04ffff9199855623d78e445be4a1f67dd00c3ff",
+        "en:draft.original_question": "c0ce7b1de8e0f24b11ff92276d22800586ee5454802f0c4b501a462437faf88b",
+        "en:draft.project_answer": "601b42130420af3c672d86db9d8837e2aca860f70c9538133b3517ab8cf16e1c",
+        "en:draft.project_sources": "09b2809bdff0a5522160e613cf60c84ba3c43fd146ced1cc215e8f2236a2bbca",
+        "en:draft.source_label": "e0217a47f76379d257ad1501b8bf7e1d99c3ac5ed6785f421fcf69467d5ee9f7",
+        "en:draft.source_note": "738dd923b2cf33ab6b72ec98e9c8edc3f870caa3dbda80c545ad1e262b036fdb",
+        "en:draft.source_other": "b5c1cc0f21052ad9d78cd33f18fbe66108837496c23d218634dc5652738f476a",
+        "en:draft.source_repository": "163d0f8f0a64c98bd33b08a58a227dbf6bb17258494d4c7e58bbd691ae81fbe3",
+        "en:draft.source_user": "9d184f2b43ffc163c3c58783e3966b9195234425bd9553def999b02e2a850dad",
+        "system:en": "dcdae4d18002a17d600f380b4c6a9895f7aa6055e3eb8c08f70b335e1883e0ec",
+        "system:raw": "0bc2bebf4122db66d0ed6cbde08f42a27e978a19ee2c5fe8eeeffb8600f971a1",
+        "system:zh-CN": "e530b89b3cb6f21b5b00dd548d950181c30d4404c9da62be7a0dd7fbade01715",
+        "zh-CN:draft.context_missing": "e53f2e1e05dd0536662968bb83a7fdd1319a85ac22e8835cc77bcd4ee6fde714",
+        "zh-CN:draft.generation_failed": "f2b7640d37fd8d70b556935f3e650fcd6f4c91604589799b2978b09f1da2fe6d",
+        "zh-CN:draft.generation_interrupted": "0a69157537e453a66982c1b2fb69247483b7a6cc40e3e3fb654199d62610f031",
+        "zh-CN:draft.hypothetical_answer": "d37ffec94c1cbe7df29ef4ee91af14b248b95caece4d27a1555244bd5a7dc089",
+        "zh-CN:draft.original_question": "2543b9c8083c4f9698e8fadd8401c19e396c24bfa0a84e573f2c005b0d0c055d",
+        "zh-CN:draft.project_answer": "47fdacedf8f5d4d412e44ca7cdab4baa3d8e98b8e7f1def80c6fa3cf479651c5",
+        "zh-CN:draft.project_sources": "a2a08306f786dad7f5dec6b619a062af9b78ecfc7ece62d43d35c5baba94a698",
+        "zh-CN:draft.source_label": "da4f51e01ca9f5434931ca92d995bfcc37b29b194bc0b1556bbe905e776940c4",
+        "zh-CN:draft.source_note": "6b4703bc13278eac52415b8cb4d44db271972ea323c0c1bbe9a2c63dfa8fd930",
+        "zh-CN:draft.source_other": "a707c0cfe707aa638aceb07ba86b993f51acf7556940ca91797d5659a73f0e4b",
+        "zh-CN:draft.source_repository": "5973eb6069559e3e39d52872f7c2070bc42f597d36067b8edeba7236d6301f26",
+        "zh-CN:draft.source_user": "315e1b941704c27d5cf10eacda7df35687686ba39596361c32ecee828b66ce74"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "study_chat.system",
+      "bundle_version": "study-chat-prompts-v4",
+      "category": "study_chat",
+      "description": "Study chat system instructions, teaching strategies, and context contract.",
+      "eval_gates": [
+        "A4",
+        "auto_quality"
+      ],
+      "bundle_sha256": "a807e5b080c3f8b887a36c907f141995b63f5b4ffcf24190b139d7db22b3d2fa",
+      "prompt_hashes": {
+        "en:blocks.instructions": "61be4702f00e9d49a6187a0a049789215145b5d8f88503bfedd65ac23e9ef471",
+        "en:blocks.proactive": "43ca010648b6a7a6ab365a42424ba30f46b14b49a88c0d6607e32736100039cd",
+        "en:blocks.text_only": "e6a83fdaa66741b4102dfd7569a57b217cfd8fd5254f208f7a7825ee10997ef6",
+        "en:study_chat.artifact_repair": "fe846f83043f3562484391f19edbbe02765026e26b47c583f97e4d3a17ffa8e0",
+        "en:study_chat.context_contract": "ca4d2d0faa8091e6ded545cafd383fc5a9805d3725567cdac77de145349b7156",
+        "en:study_chat.current_turn": "43304fc59e8dc66651394513470f8c7600e047eb74d5a7a490b36cfbc0257c7d",
+        "en:study_chat.output_language": "941298f07f6282c381f311864629d8316c309796e188b5badbffe17015ae9693",
+        "en:teaching.critique": "eaa73fca94be60a8c5a6b423f06c0319dc76460c48945d0cf7ba687e987ee5f3",
+        "en:teaching.demo": "e135cf8b32d048604d49e2afedd1d08d57d2bc603bf72afc2747a63bf38e3e06",
+        "en:teaching.diagram": "16443bb302b41fa0527f3649ef15ac388775b52e3568b1f9bb732119e9fdeb47",
+        "en:teaching.example": "b610428496ec9a1b2165352c28efdad83ee7a9515efe7ba91c26f364533be952",
+        "en:teaching.explain": "8d7534006d39c548dd9e3213ce04312d5b14328fcd29ab64355543f02540e007",
+        "en:teaching.improve": "5d730b54cc6955488d55410a43327eb412c6484837d209edb446c7bfa447b998",
+        "en:teaching.interview": "401328c71386544a5ac02cf24acadaa3b88790bb346094437641866131791189",
+        "en:teaching.interview_question": "e78bb9c19c5e0404c15937ad3cad39f00e84b0622ca122a2a4e8be3ee251661d",
+        "en:teaching.jd": "4839be6d8bc593deca2bd78f1b8ed2bf754fecb5729d3a8a69328fe87b1bba76",
+        "en:teaching.mechanism": "f090ac085378a9a028e064ddb2c992515e2bf1eb4741c9cea3ef88185552cad2",
+        "en:teaching.project": "9ac3299382432df404d7d9a45da90a8e6104a3b6ddd7afe2f1ddad1f30d7e4a4",
+        "en:teaching.simplify": "a7a671d4c5146560027ee1dfd786c9e0a897603ed33848f35b89bb3b28e4dd1c",
+        "en:teaching.why": "c1d5fb67fee139d114f3fbcf20aaa2a55d6e709277527bbb83fe1e49cbfb6dce",
+        "zh-CN:blocks.instructions": "fd22aa017dfebd2bf848167e6e6516458be4b3bf694ea57a2b380912a9d0a5bc",
+        "zh-CN:blocks.proactive": "c1b3dcb8c12021c5b37ed0d335731ea2d3ac05050aca733cbbd163952d4eefaa",
+        "zh-CN:blocks.text_only": "03587af525c14a2f03811da0088721c971fd3fbe28473f8aab8b06742faf243e",
+        "zh-CN:study_chat.artifact_repair": "e2c766368ba1213e1747e6781973f89d708bf5f7ed352435135d606db23b4c20",
+        "zh-CN:study_chat.context_contract": "dc6a0f4508e55191fe68bac576d2870871c4ac8c9550c0270d827377e1cf770c",
+        "zh-CN:study_chat.current_turn": "87a2b7d8d98788fd0c7b0ede240b3085fd57717a9240f7884e518bf68e71a4a4",
+        "zh-CN:study_chat.output_language": "370dd5db8976ee724bedf19a09e6edf0ce64d0815288487a71ae0526bf841c39",
+        "zh-CN:teaching.critique": "ac95d1d54d7825a3ec8f112b539621d76a5db21a3534e413cb35b102bb30a1b5",
+        "zh-CN:teaching.demo": "e25006f8444f555e779b384d1957fc861fc2b3451bdfe6cdc8f02fa455c6ae36",
+        "zh-CN:teaching.diagram": "093031f0bd65aac274e851ae506d8f143c95574c0a4612e5b7f0b6d4e957a47a",
+        "zh-CN:teaching.example": "f6baed4d6def3d8543c8a96cc48ae4c9c92ed8b2897adfd20ae6b0271cef7842",
+        "zh-CN:teaching.explain": "f1cb1591972eb013d8493f47ba1f51def9f1112652e0cfdbf8e84bb0029049b8",
+        "zh-CN:teaching.improve": "baf59dd216dbf33e14dfae5fde4672b3052341c590f001488cbb9616e34202dc",
+        "zh-CN:teaching.interview": "32d4cd562ef461e2b149e716c7c1fab7e75d7e122741b44f74e79d8833ecc92b",
+        "zh-CN:teaching.interview_question": "3380149177151ddcdc1aa41bfce66581ae9425a58f6f4e25d5aed8de14ac1ca5",
+        "zh-CN:teaching.jd": "53ff18e7b9cfc23bb91b3e4787f7b24e076e229c987d201d65185c778a59f443",
+        "zh-CN:teaching.mechanism": "08c61adbc3feaa3ea9c7d0580d32acb178b8058cfc80423905389d2a99488a0a",
+        "zh-CN:teaching.project": "245d7f0507bd2cba8ffbcb60a1f1fc774542042bc339b85cdd692b0d6a0357a5",
+        "zh-CN:teaching.simplify": "1b54c2bf69d7e29dc2d591871adfbde080e1e059da4f181dd1d491d01a3dd6ce",
+        "zh-CN:teaching.why": "d349d5c4a6206cd075e3b1a9294406c5bd435869f5b4854f3cb3a8495052bed6"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "study_chat.visual_tools",
+      "bundle_version": "careerpilot-visual-tools-v4",
+      "category": "tool_schema",
+      "description": "11 declarative visual teaching tool OpenAI function schemas and guidance.",
+      "eval_gates": [
+        "auto_quality"
+      ],
+      "bundle_sha256": "31ab83e29cb6976b07a3d3d61f40a8b2ed508f9f3b41d8b920355481817805ea",
+      "prompt_hashes": {
+        "en": "64f4dc51395ac00f0b513b4e00d064513116f889419af5c2354340ab695c8f22",
+        "zh-CN": "2517acaa9b04f702ed7a423efef9362a2b6b8456977f8c4d8d1c537028e99896"
+      },
+      "tool_schema_sha256": "f0359c06b40e0ff39c4231c2c27c405d94808126794355319b06ba607a957bf1"
+    },
+    {
+      "bundle_id": "study_notes.summarize",
+      "bundle_version": "study-notes-prompts-v2",
+      "category": "study_notes",
+      "description": "Study session note summarization and review card generation prompts.",
+      "eval_gates": [],
+      "bundle_sha256": "1e58c9f601c3c63ff1d5103cd33b4cb083d5d4f1c42fddc232020faca348af43",
+      "prompt_hashes": {
+        "card_schema": "c67cdacf15e395b4c1f576c689db4e8da43168bf7534d77d3d260878bc9509d5",
+        "cards:en": "1e17fe86f64ff240af3dfadab975b4777f81725c3245308189e7c223fad3baea",
+        "cards:zh-CN": "73808a90380a1b562c5860d9867ac8bc0260db881fe9f62ba5b2f2d26d179571",
+        "note:en": "91214d00d8e859b03863ec74c339c907aff35facb9fc0f41dd02a9188f7bd251",
+        "note:zh-CN": "aa7d8d59b311e228ea262efe1542a44e71792be2c71e448f21365d7918d2efc2",
+        "note_schema": "7e5f5e5af7976b5036c5163e692f05d4b584fc8de41909eeb4024d7112a732a8"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "teaching.coach",
+      "bundle_version": "teaching-prompts-v2",
+      "category": "teaching",
+      "description": "Learning task coach teaching and step-help prompts.",
+      "eval_gates": [],
+      "bundle_sha256": "6046514ed88af59e3c3958afb95a8da9e7e1438129918711376a5627d533cafd",
+      "prompt_hashes": {
+        "help:en": "bf0b88ffed7780ae07f5f3bd1b60256babfe4712f1cb2da1ca63799a96010425",
+        "help:raw": "acc58b50d48f77aa8f8c471abb4ce5364a0688fc4fff805c43d24362b3fdeea0",
+        "help:zh-CN": "a8569b6b69c89d00a97f5393d971322dca78108796457d2bcbdeeab9ac7767f0",
+        "teach:en": "a510ca383a4cad5889e2118b9d476e8bf449ac7675e6200afa0380bd1c752ae3",
+        "teach:raw": "a45e3344e0239fda5abdc86336180c855f26b77c4a2bc8fc37c486cffdac99bd",
+        "teach:zh-CN": "883daad9539d47c51a28c6927d01c9d371350d96ab248e8c1700ffe8dbd5fae3"
+      },
+      "tool_schema_sha256": null
+    }
+  ]
+}

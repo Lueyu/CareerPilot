@@ -58,9 +58,14 @@ async def initialize_public_database():
                                   "response_language VARCHAR(8) NOT NULL DEFAULT 'zh-CN'"))
         if "agent_metrics" in tables:
             await db.execute(text("ALTER TABLE agent_metrics ADD COLUMN IF NOT EXISTS correlation_id VARCHAR(128), "
-                                  "ADD COLUMN IF NOT EXISTS trace_id VARCHAR(128)"))
+                                  "ADD COLUMN IF NOT EXISTS trace_id VARCHAR(128), "
+                                  "ADD COLUMN IF NOT EXISTS prompt_bundle_version VARCHAR(80), "
+                                  "ADD COLUMN IF NOT EXISTS prompt_sha256 VARCHAR(64), "
+                                  "ADD COLUMN IF NOT EXISTS tool_schema_sha256 VARCHAR(64)"))
             await db.execute(text("CREATE INDEX IF NOT EXISTS ix_agent_metrics_correlation_id "
                                   "ON agent_metrics (correlation_id)"))
+            await db.execute(text("CREATE INDEX IF NOT EXISTS ix_agent_metrics_prompt_bundle "
+                                  "ON agent_metrics (prompt_bundle_version, created_at)"))
 
 
 @asynccontextmanager

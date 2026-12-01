@@ -316,6 +316,12 @@ def render_item(item: dict, snapshot: dict, *, language: Locale | None = None) -
     return {"answer_html": "\n".join(parts), "rubric": build_rubric(item["answer"], item["title"])}
 
 
+QUESTION_DRAFT_SYSTEM = (
+    "你编辑待审核的面试学习材料。严格遵循用户给定的 JSON 协议和资料边界。\n"
+    + SOURCE_AUTHORITY_CONTRACT
+)
+
+
 async def generate_response(prompt: str, *, stream_timeout: float | None = None, billing_scope=None) -> dict:
     """Make the explicitly requested API call; an unavailable model is failure."""
     adapter = AgentAdapter()
@@ -331,7 +337,7 @@ async def generate_response(prompt: str, *, stream_timeout: float | None = None,
         transport = {} if stream_timeout is None else {"stream": True, "total_timeout": stream_timeout}
         result = await adapter.complete(
             prompt_messages(
-                "你编辑待审核的面试学习材料。严格遵循用户给定的 JSON 协议和资料边界。\n" + SOURCE_AUTHORITY_CONTRACT,
+                QUESTION_DRAFT_SYSTEM,
                 prompt,
             ),
             cfg=cfg,

@@ -296,6 +296,7 @@ async def run_structured_completion(
     cfg: dict[str, Any] | None = None,
     repair_shots: int = 0,
     billing_scope: BillingScope | None = None,
+    prompt_bundle: str | None = None,
     **kwargs: Any,
 ) -> StructuredCallResult[T]:
     """Execute a schema-constrained completion with automatic dialect fallback & bounded path repair."""
@@ -305,6 +306,8 @@ async def run_structured_completion(
     # Never forward unvalidated/intermediary chunks to caller stream callbacks across fallback/repair.
     caller_on_content = kwargs.pop("on_content", None)
     kwargs.pop("on_reasoning", None)
+    if prompt_bundle is not None:
+        kwargs["prompt_bundle"] = prompt_bundle
 
     effective_cfg = await adapter._effective() if cfg is None else cfg
     dialect = resolve_dialect(effective_cfg.get("provider"), effective_cfg.get("model"))
