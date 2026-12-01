@@ -1,0 +1,227 @@
+"""Canonical provider presets and built-in reference pricing for private LLM setup."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True)
+class PresetModel:
+    id: str
+    label: str
+    input_cny_per_million: str
+    output_cny_per_million: str
+    recommended: bool = False
+
+
+@dataclass(frozen=True)
+class ProviderPreset:
+    id: str
+    name: str
+    name_en: str
+    provider: str
+    base_url: str
+    default_model: str
+    key_placeholder: str
+    docs_url: str
+    models: tuple[PresetModel, ...] = ()
+    alt_base_urls: tuple[str, ...] = ()
+    custom: bool = False
+
+
+PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
+    ProviderPreset(
+        id="deepseek",
+        name="DeepSeek",
+        name_en="DeepSeek",
+        provider="deepseek",
+        base_url="https://api.deepseek.com",
+        alt_base_urls=("https://api.deepseek.com/v1",),
+        default_model="deepseek-chat",
+        key_placeholder="sk-...",
+        docs_url="https://platform.deepseek.com/api_keys",
+        models=(
+            PresetModel("deepseek-chat", "DeepSeek Chat (V3)", "2", "8", recommended=True),
+            PresetModel("deepseek-reasoner", "DeepSeek Reasoner (R1)", "4", "16"),
+        ),
+    ),
+    ProviderPreset(
+        id="openai",
+        name="OpenAI",
+        name_en="OpenAI",
+        provider="openai",
+        base_url="https://api.openai.com/v1",
+        default_model="gpt-4.1-mini",
+        key_placeholder="sk-proj-...",
+        docs_url="https://platform.openai.com/api-keys",
+        models=(
+            PresetModel("gpt-4.1-mini", "GPT-4.1 mini", "3", "12", recommended=True),
+            PresetModel("gpt-4.1", "GPT-4.1", "15", "60"),
+            PresetModel("gpt-4o-mini", "GPT-4o mini", "1.1", "4.4"),
+            PresetModel("gpt-4o", "GPT-4o", "18", "72"),
+            PresetModel("gpt-5-mini", "GPT-5 mini", "2", "15"),
+            PresetModel("gpt-5", "GPT-5", "9", "72"),
+        ),
+    ),
+    ProviderPreset(
+        id="anthropic",
+        name="Anthropic",
+        name_en="Anthropic (Claude)",
+        provider="anthropic",
+        base_url="https://api.anthropic.com/v1",
+        default_model="claude-sonnet-4-6",
+        key_placeholder="sk-ant-...",
+        docs_url="https://console.anthropic.com/settings/keys",
+        models=(
+            PresetModel("claude-sonnet-4-6", "Claude Sonnet 4.6", "22", "110", recommended=True),
+            PresetModel("claude-sonnet-4-5", "Claude Sonnet 4.5", "22", "110"),
+            PresetModel("claude-haiku-4-5", "Claude Haiku 4.5", "7.5", "37.5"),
+            PresetModel("claude-opus-4-6", "Claude Opus 4.6", "110", "550"),
+        ),
+    ),
+    ProviderPreset(
+        id="qwen",
+        name="通义千问",
+        name_en="Qwen (DashScope)",
+        provider="qwen",
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        default_model="qwen-plus",
+        key_placeholder="sk-...",
+        docs_url="https://bailian.console.aliyun.com/",
+        models=(
+            PresetModel("qwen-plus", "Qwen Plus", "0.8", "2", recommended=True),
+            PresetModel("qwen-turbo", "Qwen Turbo", "0.3", "0.6"),
+            PresetModel("qwen-max", "Qwen Max", "2.4", "9.6"),
+            PresetModel("qwq-plus", "QwQ Plus", "1.6", "4"),
+        ),
+    ),
+    ProviderPreset(
+        id="zhipu",
+        name="智谱 GLM",
+        name_en="Zhipu GLM",
+        provider="zhipu",
+        base_url="https://open.bigmodel.cn/api/paas/v4",
+        default_model="glm-4.5-air",
+        key_placeholder="id.secret",
+        docs_url="https://open.bigmodel.cn/usercenter/apikeys",
+        models=(
+            PresetModel("glm-4.5-air", "GLM-4.5 Air", "0.8", "2", recommended=True),
+            PresetModel("glm-4.5", "GLM-4.5", "3", "12"),
+            PresetModel("glm-4-plus", "GLM-4 Plus", "5", "5"),
+            PresetModel("glm-4-flash", "GLM-4 Flash", "0.1", "0.1"),
+        ),
+    ),
+    ProviderPreset(
+        id="gemini",
+        name="Google Gemini",
+        name_en="Google Gemini",
+        provider="gemini",
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        default_model="gemini-2.5-flash",
+        key_placeholder="AIza...",
+        docs_url="https://aistudio.google.com/apikey",
+        models=(
+            PresetModel("gemini-2.5-flash", "Gemini 2.5 Flash", "1.1", "4.4", recommended=True),
+            PresetModel("gemini-2.5-pro", "Gemini 2.5 Pro", "9.5", "72"),
+            PresetModel("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "0.75", "3"),
+        ),
+    ),
+    ProviderPreset(
+        id="custom",
+        name="自定义兼容",
+        name_en="Custom OpenAI-Compatible",
+        provider="custom",
+        base_url="",
+        default_model="",
+        key_placeholder="API Key",
+        docs_url="",
+        custom=True,
+    ),
+)
+
+_PROVIDER_ALIASES: dict[str, set[str]] = {
+    "deepseek": {"deepseek"},
+    "openai": {"openai"},
+    "anthropic": {"anthropic", "claude"},
+    "qwen": {"qwen", "dashscope", "aliyun", "tongyi"},
+    "zhipu": {"zhipu", "glm", "bigmodel"},
+    "gemini": {"gemini", "google"},
+}
+
+
+def normalize_base_url(value: str | None) -> str:
+    return str(value or "").strip().rstrip("/")
+
+
+def _preset_urls(preset: ProviderPreset) -> set[str]:
+    urls = {normalize_base_url(preset.base_url)}
+    urls.update(normalize_base_url(u) for u in preset.alt_base_urls)
+    return {u for u in urls if u}
+
+
+def find_preset_price(
+    provider: str | None,
+    base_url: str | None,
+    model: str | None,
+) -> dict[str, str] | None:
+    """Return built-in reference price only for an exact official preset (provider, base_url, model)."""
+    p = str(provider or "").strip().lower()
+    url = normalize_base_url(base_url)
+    m = str(model or "").strip()
+    if not p or not url or not m:
+        return None
+    for preset in PROVIDER_PRESETS:
+        if preset.custom:
+            continue
+        aliases = _PROVIDER_ALIASES.get(preset.id, {preset.provider})
+        if p not in aliases or url not in _preset_urls(preset):
+            continue
+        for item in preset.models:
+            if item.id == m:
+                return {
+                    "input_cny_per_million": item.input_cny_per_million,
+                    "output_cny_per_million": item.output_cny_per_million,
+                    "preset_id": preset.id,
+                }
+    return None
+
+
+def detect_preset_id(provider: str | None, base_url: str | None) -> str:
+    p = str(provider or "").strip().lower()
+    url = normalize_base_url(base_url)
+    if not p and not url:
+        return "deepseek"
+    for preset in PROVIDER_PRESETS:
+        if preset.custom:
+            continue
+        aliases = _PROVIDER_ALIASES.get(preset.id, {preset.provider})
+        if url and url in _preset_urls(preset) and (not p or p in aliases):
+            return preset.id
+    return "custom"
+
+
+def serialize_presets() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": p.id,
+            "name": p.name,
+            "name_en": p.name_en,
+            "provider": p.provider,
+            "base_url": p.base_url,
+            "default_model": p.default_model,
+            "key_placeholder": p.key_placeholder,
+            "docs_url": p.docs_url,
+            "custom": p.custom,
+            "models": [
+                {
+                    "id": m.id,
+                    "label": m.label,
+                    "input_cny_per_million": m.input_cny_per_million,
+                    "output_cny_per_million": m.output_cny_per_million,
+                    "recommended": m.recommended,
+                }
+                for m in p.models
+            ],
+        }
+        for p in PROVIDER_PRESETS
+    ]

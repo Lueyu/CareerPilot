@@ -79,7 +79,7 @@ test('header and settings switch chat controls immediately and preserve drafts a
     await act(async () => settings.findByType('select').props.onChange({ target: { value: 'en' } }));
     assert.equal(select().props.value, 'en');
     assert.equal(values.get('careerpilot.locale'), 'en');
-    assert.match(output(), /Save model/);
+    assert.match(output(), /Test & connect/);
     await act(async () => router.navigate('/chat/7'));
     assert.equal(select().props.value, 'en');
     assert.equal(view.root.findByProps({ 'aria-label': 'Chat input' }).props.value, '未发送的草稿');

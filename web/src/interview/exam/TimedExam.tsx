@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, ApiError, workspaceStorageKey, type StructuredExamAnswer } from "../../api/client";
+import { api, ApiError, normalizeError, workspaceStorageKey, type StructuredExamAnswer } from "../../api/client";
 import { clearSavedDraft, useExamDraft } from "../../lib/useExamDraft";
+import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { ExamChronometer } from "../kit/ExamChronometer";
 import { Icon } from "../kit/Icon";
 import { ConfirmDialog } from "../kit/MotionFeedback";
@@ -111,7 +112,7 @@ export function TimedExam({
   const [confirmation, setConfirmation] = useState<"submit" | "leave">();
   const [working, setWorking] = useState(false);
   const [checkSubmission, setCheckSubmission] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ErrorLike>(null);
   const action = useRef(false);
   const blankInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   const remaining = useRemaining(attempt, receivedAt);
@@ -291,7 +292,7 @@ export function TimedExam({
       ) {
         setCheckSubmission(true);
       }
-      setError(errorMessage(failure));
+      setError(normalizeError(failure, errorMessage(failure)));
     } finally {
       setConfirmation(undefined);
       setWorking(false);
@@ -303,12 +304,12 @@ export function TimedExam({
     if (action.current) return;
     action.current = true;
     setWorking(true);
-    setError("");
+    setError(null);
     try {
       if (!outOfTime && !checkSubmission) await draft.flush();
       navigate(origin);
     } catch (failure) {
-      setError(errorMessage(failure));
+      setError(normalizeError(failure, errorMessage(failure)));
     } finally {
       setConfirmation(undefined);
       setWorking(false);
@@ -781,9 +782,7 @@ export function TimedExam({
             )}
 
             {(error || draft.saveError) && (
-              <p className="ia-exam-error" role="alert">
-                {error || draft.saveError}
-              </p>
+              <ErrorNotice error={error || draft.saveError} compact />
             )}
           </div>
 

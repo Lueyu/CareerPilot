@@ -114,7 +114,7 @@ def message_item(row):
         "id", "request_id", "role", "content", "status", "action", "sources",
         "created_at", "attempt", "error", "model", "project_id")}
     item.update({k: v for k, v in (row.coach or {}).items() if k in (
-        "blocks", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow")})
+        "blocks", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail")})
     return item
 
 
@@ -542,7 +542,8 @@ async def retry(session_id: int, message_id: int, tasks: BackgroundTasks, sessio
         calls[-1] = {**calls[-1], "saved_output": reply.content[:16000]}
     previous_trace.pop("latency", None)
     previous_trace.pop("terminal_write_at", None)
-    reply.coach = {**reply.coach, "trace": {**previous_trace, "calls": calls, "stage": "queued", "error_kind": None}}
+    retry_coach = {k: v for k, v in (reply.coach or {}).items() if k != "error_detail"}
+    reply.coach = {**retry_coach, "trace": {**previous_trace, "calls": calls, "stage": "queued", "error_kind": None}}
     reply.attempt += 1
     corr_id = current_correlation_id()
     trace_hdr = current_trace_id()

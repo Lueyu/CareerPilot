@@ -43,8 +43,18 @@ async def admit(session: AsyncSession, subject: str, categories: tuple[Category,
                         ceil((reset - now).total_seconds()) if count >= quota.daily else 0)
             changes.append((category, row, burst, count, quota))
         if retry:
-            raise HTTPException(429, {"code": "API_RATE_LIMITED", "message": "API quota exceeded. Try again later."},
-                                headers={"Retry-After": str(max(1, retry))})
+            blocked_categories = [
+                cat for cat, _row, b, cnt, q in changes
+                if b < 1 or cnt >= q.daily
+            ]
+            exc = HTTPException(
+                429,
+                {"code": "API_RATE_LIMITED", "message": "API quota exceeded. Try again later."},
+                headers={"Retry-After": str(max(1, retry))},
+            )
+            exc.retry_after = max(1, retry)
+            exc.error_context = {"quota_category": ",".join(blocked_categories) or ",".join(categories)}
+            raise exc
         for category, row, burst, count, quota in changes:
             if row is None:
                 row = ApiRateBucket(subject=subject, category=category)

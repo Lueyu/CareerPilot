@@ -57,7 +57,16 @@ async function fetchNative(path: string, options: RequestInit = {}, access = reg
     try {
       return await access.response('/native' + path, options);
     } catch (error) {
-      if (error instanceof SeedApiError) throw new ApiError(error.status, error.message);
+      if (error instanceof SeedApiError) {
+        const structured = parseStructuredErrorPayload(
+          error.structured ? { error: error.structured, request_id: error.requestId } : null,
+          error.status,
+          error.message,
+          error.code,
+          error.requestId,
+        );
+        throw new ApiError(error.status, error.message, structured);
+      }
       throw error;
     }
   }
@@ -67,7 +76,7 @@ async function fetchNative(path: string, options: RequestInit = {}, access = reg
 export async function downloadNativeBlob(path: string, signal?: AbortSignal): Promise<Blob> {
   const access = registeredAccess;
   const res = await fetchNative(path, { signal }, access);
-  if (!res.ok) throw new ApiError(res.status, await res.text());
+  if (!res.ok) throw await parseApiErrorResponse(res);
   const blob = await res.blob();
   access?.signal.throwIfAborted();
   return blob;
@@ -77,11 +86,202 @@ export function downloadWorkspaceExport(): Promise<Blob> {
   return downloadNativeBlob('/settings/export');
 }
 
+export interface ErrorAction {
+  type: string;
+  label: string;
+}
+
+export interface ValidationFieldError {
+  field: string;
+  type: string;
+  message: string;
+}
+
+export interface StructuredError {
+  code: string;
+  category: string;
+  title: string;
+  message: string;
+  hint: string;
+  action: ErrorAction | null;
+  retryable: boolean;
+  retry_after: number | null;
+  status: number;
+  details: Record<string, unknown>;
+  request_id: string | null;
+}
+
+function parseStructuredErrorPayload(
+  payload: unknown,
+  status: number,
+  fallbackMessage: string,
+  fallbackCode?: string,
+  fallbackRequestId?: string | null,
+): StructuredError {
+  const obj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
+  const rawErr = obj && obj.error && typeof obj.error === 'object' ? (obj.error as Record<string, unknown>) : null;
+  const reqId =
+    (typeof rawErr?.request_id === 'string' && rawErr.request_id) ||
+    (typeof obj?.request_id === 'string' && obj.request_id) ||
+    fallbackRequestId ||
+    null;
+  const code =
+    (typeof rawErr?.code === 'string' && rawErr.code) ||
+    (typeof obj?.code === 'string' && obj.code) ||
+    (obj?.detail && typeof obj.detail === 'object' && typeof (obj.detail as Record<string, unknown>).code === 'string'
+      ? ((obj.detail as Record<string, unknown>).code as string)
+      : '') ||
+    fallbackCode ||
+    (status ? `HTTP_${status}` : 'CLIENT_ERROR');
+  const message =
+    (typeof rawErr?.message === 'string' && rawErr.message) ||
+    (typeof obj?.message === 'string' && obj.message) ||
+    (typeof obj?.detail === 'string' && obj.detail) ||
+    (obj?.detail && typeof obj.detail === 'object' && typeof (obj.detail as Record<string, unknown>).message === 'string'
+      ? ((obj.detail as Record<string, unknown>).message as string)
+      : '') ||
+    fallbackMessage;
+  const rawAction =
+    rawErr?.action && typeof rawErr.action === 'object'
+      ? (rawErr.action as Record<string, unknown>)
+      : null;
+  const action: ErrorAction | null =
+    rawAction && typeof rawAction.type === 'string' && typeof rawAction.label === 'string'
+      ? { type: rawAction.type, label: rawAction.label }
+      : null;
+  const details =
+    rawErr?.details && typeof rawErr.details === 'object' && !Array.isArray(rawErr.details)
+      ? (rawErr.details as Record<string, unknown>)
+      : {};
+  const retryAfter =
+    typeof rawErr?.retry_after === 'number' && Number.isFinite(rawErr.retry_after)
+      ? rawErr.retry_after
+      : null;
+  return {
+    code,
+    category: typeof rawErr?.category === 'string' ? rawErr.category : status >= 500 ? 'system' : 'client',
+    title: typeof rawErr?.title === 'string' && rawErr.title ? rawErr.title : message,
+    message,
+    hint: typeof rawErr?.hint === 'string' ? rawErr.hint : '',
+    action,
+    retryable: typeof rawErr?.retryable === 'boolean' ? rawErr.retryable : status >= 500 || status === 429,
+    retry_after: retryAfter,
+    status: typeof rawErr?.status === 'number' ? rawErr.status : status,
+    details,
+    request_id: reqId,
+  };
+}
+
+export function isStructuredError(value: unknown): value is StructuredError {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    typeof (value as StructuredError).code === 'string' &&
+    typeof (value as StructuredError).message === 'string'
+  );
+}
+
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
-    super(message);
+  code: string;
+  category: string;
+  title: string;
+  hint: string;
+  action: ErrorAction | null;
+  retryable: boolean;
+  retryAfter: number | null;
+  details: Record<string, unknown>;
+  requestId: string | null;
+  structured: StructuredError;
+
+  constructor(status: number, message: string, structured?: StructuredError | null) {
+    const normalized =
+      structured ??
+      parseStructuredErrorPayload(null, status, message);
+    super(normalized.message || message);
+    this.name = 'ApiError';
     this.status = status;
+    this.code = normalized.code;
+    this.category = normalized.category;
+    this.title = normalized.title;
+    this.hint = normalized.hint;
+    this.action = normalized.action;
+    this.retryable = normalized.retryable;
+    this.retryAfter = normalized.retry_after;
+    this.details = normalized.details;
+    this.requestId = normalized.request_id;
+    this.structured = normalized;
+  }
+}
+
+export function normalizeError(input: unknown, fallbackMessage?: string): StructuredError {
+  if (input instanceof ApiError) return input.structured;
+  if (input instanceof SeedApiError) {
+    return parseStructuredErrorPayload(
+      input.structured ? { error: input.structured, request_id: input.requestId } : null,
+      input.status,
+      input.message,
+      input.code,
+      input.requestId,
+    );
+  }
+  if (isStructuredError(input)) {
+    return parseStructuredErrorPayload({ error: input }, input.status ?? 0, input.message, input.code, input.request_id);
+  }
+  if (input instanceof TypeError && /fetch|network/i.test(input.message)) {
+    const isEn = typeof document !== 'undefined' && document.documentElement.lang.startsWith('en');
+    return {
+      code: 'NETWORK_UNREACHABLE',
+      category: 'network',
+      title: isEn ? 'Cannot reach local backend' : '无法连接到本地后端服务',
+      message: isEn
+        ? 'Could not reach the CareerPilot backend server. Please check whether the local API is running.'
+        : '无法连接到 CareerPilot 后端服务，请检查本地 API 服务是否已启动或端口是否可达。',
+      hint: isEn
+        ? 'Confirm the API process is listening and refresh the page.'
+        : '请确认后端服务进程仍在运行，排查代理或端口占用后重试。',
+      action: { type: 'retry', label: isEn ? 'Retry' : '重试' },
+      retryable: true,
+      retry_after: null,
+      status: 0,
+      details: {},
+      request_id: null,
+    };
+  }
+  const message =
+    (input instanceof Error && input.message) ||
+    (typeof input === 'string' && input.trim()) ||
+    fallbackMessage ||
+    '请求未能完成。';
+  return parseStructuredErrorPayload(null, 0, message, 'CLIENT_ERROR', null);
+}
+
+async function parseApiErrorResponse(res: Response): Promise<ApiError> {
+  const headerReqId = res.headers?.get?.('X-Request-ID') ?? null;
+  const fallback = `${res.status}`;
+  try {
+    const text = await res.text();
+    if (!text) return new ApiError(res.status, fallback, parseStructuredErrorPayload(null, res.status, fallback, undefined, headerReqId));
+    try {
+      const j = JSON.parse(text);
+      const fallbackMsg =
+        typeof j?.error?.message === 'string'
+          ? j.error.message
+          : typeof j?.message === 'string'
+            ? j.message
+            : typeof j?.detail === 'string'
+              ? j.detail
+              : typeof j?.detail?.message === 'string'
+                ? j.detail.message
+                : JSON.stringify(j?.detail ?? j).slice(0, 500);
+      const structured = parseStructuredErrorPayload(j, res.status, fallbackMsg, undefined, headerReqId);
+      return new ApiError(res.status, structured.message, structured);
+    } catch {
+      const trimmed = text.slice(0, 500);
+      return new ApiError(res.status, trimmed, parseStructuredErrorPayload(null, res.status, trimmed, undefined, headerReqId));
+    }
+  } catch {
+    return new ApiError(res.status, fallback, parseStructuredErrorPayload(null, res.status, fallback, undefined, headerReqId));
   }
 }
 
@@ -111,12 +311,7 @@ async function req<T = any>(method: string, path: string, body?: unknown, signal
     body: body !== undefined ? JSON.stringify(body) : undefined,
   }, access);
   if (!res.ok) {
-    let detail = `${res.status}`;
-    try {
-      const j = await res.json();
-      detail = typeof j.detail==='string'?j.detail:typeof j.detail?.message==='string'?j.detail.message:JSON.stringify(j.detail ?? j).slice(0,500);
-    } catch { /* ignore */ }
-    throw new ApiError(res.status, detail);
+    throw await parseApiErrorResponse(res);
   }
   const result = res.status === 204 ? undefined : await res.json();
   access?.signal.throwIfAborted();
@@ -128,12 +323,7 @@ async function reqForm<T = any>(path: string, form: FormData): Promise<T> {
   const access = registeredAccess;
   const res = await fetchNative(path, { method: 'POST', body: form }, access);
   if (!res.ok) {
-    let detail = `${res.status}`;
-    try {
-      const j = await res.json();
-      detail = typeof j.detail==='string'?j.detail:typeof j.detail?.message==='string'?j.detail.message:JSON.stringify(j.detail ?? j).slice(0,500);
-    } catch { /* ignore */ }
-    throw new ApiError(res.status, detail);
+    throw await parseApiErrorResponse(res);
   }
   const result = await res.json();
   access?.signal.throwIfAborted();
@@ -159,6 +349,7 @@ export interface MessageStreamEvent {
   model: string | null;
   attempt: number;
   error: string | null;
+  error_detail?: StructuredError | null;
   stage: string | null;
   /** 推理模型的实时思考文本; 仅流式期间存在, 不落库。 */
   reasoning?: string | null;
@@ -173,12 +364,7 @@ export async function readMessageStream(
   const access = registeredAccess;
   const res = await fetchNative(path, { signal, cache: 'no-store' }, access);
   if (!res.ok) {
-    let detail = `${res.status}`;
-    try {
-      const j = await res.json();
-      detail = typeof j.detail==='string'?j.detail:typeof j.detail?.message==='string'?j.detail.message:JSON.stringify(j.detail ?? j).slice(0,500);
-    } catch { /* ignore */ }
-    throw new ApiError(res.status, detail);
+    throw await parseApiErrorResponse(res);
   }
   if (!res.body) throw new ApiError(0, t('shell.streamUnsupported'));
   const reader = res.body.getReader();

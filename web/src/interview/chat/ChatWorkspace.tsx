@@ -7,11 +7,12 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
-import { api, getWorkspace, workspaceStorageKey } from "../../api/client";
+import { api, getWorkspace, normalizeError, workspaceStorageKey } from "../../api/client";
 import StudyMarkdown from "../../components/StudyMarkdown";
 import { TeachingLayoutComposer } from "../teaching/TeachingLayoutComposer";
 import { useLocale, useT } from "../../i18n";
 import InterviewBrief from "../InterviewBrief";
+import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon as KitIcon } from "../kit/Icon";
 import { AIThinkingOrb } from "../kit/MotionFeedback";
 import Composer, { type ComposerMode } from "./Composer";
@@ -175,6 +176,7 @@ function Conversation({
     generating,
     messages,
     error: readError,
+    errorDetail: readErrorDetail,
     refresh,
     applyWorkflow,
   } = useConversation(sessionId);
@@ -199,7 +201,7 @@ function Conversation({
   const [input, setInput] = useState(() => restore(activeDraftKey));
   const [selectedRole, setLocalRole] = useState<Role | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ErrorLike>(null);
   const [palette, setPalette] = useState(params.get("palette") === "1");
   const [inspectorOpen, setInspectorOpen] = useState(params.get("memory") === "1");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("memory");
@@ -317,7 +319,7 @@ function Conversation({
     setQuestion(undefined);
     setPalette(false);
     setMockIntroOpen(false);
-    setError("");
+    setError(null);
     createdSession.current = undefined;
     pendingSend.current = undefined;
   }, [chatDraftKey, explicitNew, locationKey, navigationType]);
@@ -343,7 +345,7 @@ function Conversation({
         if (current) setQuestion(found);
       })
       .catch((err) => {
-        if (current) setError(errorText(err));
+        if (current) setError(normalizeError(err, errorText(err)));
       });
     return () => {
       current = false;
@@ -429,12 +431,12 @@ function Conversation({
     if (inFlight.current) return false;
     inFlight.current = true;
     setBusy(true);
-    setError("");
+    setError(null);
     try {
       await operation();
       return true;
     } catch (err) {
-      if (active.current) setError(errorText(err));
+      if (active.current) setError(normalizeError(err, errorText(err)));
       return false;
     } finally {
       inFlight.current = false;
@@ -905,12 +907,10 @@ function Conversation({
                 </p>
               )}
               {readError && (
-                <div role="alert">
-                  <p>{readError}</p>
-                  <button type="button" onClick={() => void refresh().catch(() => {})}>
-                    {t("interview.conversation.reload")}
-                  </button>
-                </div>
+                <ErrorNotice
+                  error={readErrorDetail ?? readError}
+                  onRetry={() => void refresh().catch(() => {})}
+                />
               )}
               {sessionId && !session && !readError && (
                 <p role="status">{t("interview.conversation.loading")}</p>
@@ -1072,20 +1072,34 @@ function Conversation({
 
                     {(message.status === "failed" || message.status === "interrupted") && (
                       <div role="status">
-                        <p>
-                          {message.error ||
-                            (message.status === "interrupted"
-                              ? t("interview.message.stopped")
-                              : t("interview.message.failed"))}
-                        </p>
-                        {index === messages.length - 1 && (
-                          <button
-                            type="button"
-                            disabled={busy || unavailable}
-                            onClick={() => void changeReply(message, "retry")}
-                          >
-                            {t("interview.message.retry")}
-                          </button>
+                        {message.error_detail ? (
+                          <ErrorNotice
+                            error={message.error_detail}
+                            compact
+                            onRetry={
+                              index === messages.length - 1 && !busy && !unavailable
+                                ? () => void changeReply(message, "retry")
+                                : undefined
+                            }
+                          />
+                        ) : (
+                          <>
+                            <p>
+                              {message.error ||
+                                (message.status === "interrupted"
+                                  ? t("interview.message.stopped")
+                                  : t("interview.message.failed"))}
+                            </p>
+                            {index === messages.length - 1 && (
+                              <button
+                                type="button"
+                                disabled={busy || unavailable}
+                                onClick={() => void changeReply(message, "retry")}
+                              >
+                                {t("interview.message.retry")}
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     )}
@@ -1274,7 +1288,7 @@ function Conversation({
               {params.has("report") && !report && (
                 <p role="alert">{t("interview.report.invalid")}</p>
               )}
-              {error && <p role="alert">{error}</p>}
+              {error && <ErrorNotice error={error} />}
             </div>
           </div>
 

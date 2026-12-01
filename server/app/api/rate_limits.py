@@ -155,7 +155,15 @@ class ApiRateLimitMiddleware:
             if exc.status_code == 429:
                 logger.info("api_quota_rejected request_id=%s subject=%s categories=%s route=%s retry_after=%s",
                             request_id, subject, categories, route.path, exc.headers["Retry-After"])
-            return await error_response(scope, exc.status_code, exc.detail, exc.headers)(scope, receive, identified_send)
+            return await error_response(
+                scope,
+                exc.status_code,
+                exc.detail,
+                exc.headers,
+                error_code=getattr(exc, "reason_code", None),
+                context=getattr(exc, "error_context", None),
+                retry_after=getattr(exc, "retry_after", None),
+            )(scope, receive, identified_send)
         except SQLAlchemyError:
             logger.warning("api_quota_unavailable request_id=%s route=%s", request_id, route.path)
             return await error_response(scope, 503, {"code": "API_QUOTA_UNAVAILABLE"})(scope, receive, identified_send)

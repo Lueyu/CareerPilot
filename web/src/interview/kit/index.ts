@@ -1,4 +1,5 @@
 export { BrandEmblem } from "./BrandEmblem";
+export { ErrorDetailModal, ErrorNotice, type ErrorLike } from "./ErrorNotice";
 export { ExamChronometer, formatChronometerTime } from "./ExamChronometer";
 export { EvidenceGauge, type GaugeDomain } from "./EvidenceGauge";
 export { HonestRadar } from "./HonestRadar";

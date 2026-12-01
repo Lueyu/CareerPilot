@@ -1,3 +1,4 @@
+import type { StructuredError } from "../../api/client";
 import type { TeachingBlock } from "../teaching/teachingTypes";
 
 export const roles = [
@@ -108,6 +109,7 @@ export interface Message {
   status: "completed" | "failed" | "interrupted" | "generating";
   attempt: number;
   error?: string | null;
+  error_detail?: StructuredError | null;
   sources?: ChatSource[];
   action?: string;
   blocks?: TeachingBlock[];

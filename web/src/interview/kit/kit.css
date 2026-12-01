@@ -1429,6 +1429,262 @@
   word-break: break-word;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Unified ErrorNotice & ErrorDetailModal (D5)                                */
+/* -------------------------------------------------------------------------- */
+
+.interview-app .cp-error-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 11px 14px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-status-gap-border);
+  background: var(--cp-status-gap-bg);
+  color: var(--cp-status-gap-fg);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.interview-app .cp-error-notice.is-compact {
+  padding: 8px 11px;
+  font-size: 12.5px;
+}
+
+.interview-app .cp-error-notice-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--cp-status-gap-fg);
+}
+
+.interview-app .cp-error-notice-message {
+  flex: 1 1 220px;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.interview-app .cp-error-notice-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.interview-app .cp-error-notice-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--cp-radius-xs);
+  border: 1px solid var(--cp-status-gap-border);
+  background: transparent;
+  color: var(--cp-status-gap-fg);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--cp-dur-fast) var(--cp-ease-out),
+    border-color var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.interview-app .cp-error-notice-action:hover {
+  background: color-mix(in srgb, var(--cp-status-gap-fg) 12%, transparent);
+}
+
+.interview-app .cp-error-notice-action.is-primary {
+  background: var(--cp-status-gap-fg);
+  border-color: transparent;
+  color: var(--cp-bg-canvas);
+}
+
+.interview-app .cp-error-notice-action.is-primary:hover {
+  opacity: 0.92;
+}
+
+.interview-app .cp-error-modal {
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(82vh, 680px);
+  overflow-y: auto;
+}
+
+.interview-app .cp-error-modal-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.interview-app .cp-error-modal-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--cp-radius-xs);
+  background: var(--cp-status-gap-bg);
+  border: 1px solid var(--cp-status-gap-border);
+  color: var(--cp-status-gap-fg);
+  flex-shrink: 0;
+}
+
+.interview-app .cp-error-modal-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.interview-app .cp-error-code-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-xs);
+  border: 1px solid var(--cp-status-gap-border);
+  background: var(--cp-status-gap-bg);
+  color: var(--cp-status-gap-fg);
+  font-family: var(--cp-font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.interview-app .cp-error-status-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-xs);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.interview-app .cp-error-modal-message {
+  margin: 14px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--cp-text-primary);
+  word-break: break-word;
+}
+
+.interview-app .cp-error-modal-hint {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-accent-border);
+  background: var(--cp-accent-tint);
+}
+
+.interview-app .cp-error-modal-hint p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--cp-text-primary);
+}
+
+.interview-app .cp-error-modal-section {
+  margin-top: 14px;
+}
+
+.interview-app .cp-error-modal-section-label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cp-text-muted);
+}
+
+.interview-app .cp-error-field-list {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  list-style: none;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-surface);
+  display: grid;
+  gap: 6px;
+}
+
+.interview-app .cp-error-field-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--cp-text-secondary);
+}
+
+.interview-app .cp-error-field-list code {
+  font-family: var(--cp-font-mono);
+  font-size: 12px;
+  color: var(--cp-text-primary);
+}
+
+.interview-app .cp-error-kv-list {
+  margin: 6px 0 0;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-surface);
+  overflow: hidden;
+}
+
+.interview-app .cp-error-kv-row {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 8px 12px;
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--cp-border-subtle);
+  font-size: 12.5px;
+}
+
+.interview-app .cp-error-kv-row:last-child {
+  border-bottom: 0;
+}
+
+.interview-app .cp-error-kv-row dt {
+  color: var(--cp-text-muted);
+  font-weight: 500;
+}
+
+.interview-app .cp-error-kv-row dd {
+  margin: 0;
+  color: var(--cp-text-primary);
+  word-break: break-word;
+}
+
+.interview-app .cp-error-mono {
+  font-family: var(--cp-font-mono);
+  font-size: 12px;
+}
+
+.interview-app .cp-error-modal-actions {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.interview-app .cp-error-modal-actions-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 520px) {
+  .interview-app .cp-error-kv-row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .interview-app .cp-ai-orb,
   .interview-app .cp-waveform-bar,

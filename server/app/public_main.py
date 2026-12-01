@@ -78,7 +78,7 @@ async def lifespan(application):
 
 
 app = FastAPI(title="CareerPilot", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-install_error_handlers(app)
+install_error_handlers(app, public=True)
 app.add_middleware(ApiRateLimitMiddleware, registered=True)
 app.add_middleware(public_auth.PublicOriginGuard)
 app.add_middleware(RecoveryGuardMiddleware)

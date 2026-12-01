@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../../api/client";
+import { api, normalizeError, type StructuredError } from "../../api/client";
 import { sanitizeReviewAnswer } from "../../pages/BankReviewQueue";
+import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import arrow from "./assets/arrow.svg";
 import bookmark from "./assets/bookmark.svg";
 import chart from "./assets/chart.svg";
@@ -148,23 +149,20 @@ export function Search({
 export function QueryState({
   loading,
   error,
+  errorDetail,
   retry,
   empty,
 }: {
   loading?: boolean;
-  error?: string;
+  error?: ErrorLike;
+  errorDetail?: StructuredError | null;
   retry?: () => void;
   empty?: string;
 }) {
-  if (error)
+  if (errorDetail || error)
     return (
-      <div className="ial-state" role="alert">
-        <p>{error}</p>
-        {retry && (
-          <button className="ial-button" onClick={retry}>
-            重试
-          </button>
-        )}
+      <div className="ial-state">
+        <ErrorNotice error={errorDetail ?? error} compact onRetry={retry} />
       </div>
     );
   if (loading)
@@ -186,6 +184,7 @@ export function useRead<T>(path: string | null, interval = 0) {
     path: string | null;
     data?: T;
     error?: string;
+    errorDetail?: StructuredError | null;
     loading: boolean;
   }>();
   const [revision, setRevision] = useState(0);
@@ -204,6 +203,7 @@ export function useRead<T>(path: string | null, interval = 0) {
             path: url,
             data: previous?.path === url ? previous?.data : undefined,
             error: errorText(error),
+            errorDetail: normalizeError(error, errorText(error)),
             loading: false,
           }));
       } finally {
@@ -218,7 +218,9 @@ export function useRead<T>(path: string | null, interval = 0) {
   }, [path, revision, interval]);
 
   return {
-    ...(state?.path === path ? state : { data: undefined, error: undefined, loading: !!path }),
+    ...(state?.path === path
+      ? state
+      : { data: undefined, error: undefined, errorDetail: undefined, loading: !!path }),
     reload,
   };
 }
@@ -227,21 +229,24 @@ export function useAction() {
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [errorDetail, setErrorDetail] = useState<StructuredError | null>(null);
   async function run(action: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     setError("");
+    setErrorDetail(null);
     try {
       await action();
     } catch (error) {
       setError(errorText(error));
+      setErrorDetail(normalizeError(error, errorText(error)));
     } finally {
       lock.current = false;
       setBusy(false);
     }
   }
-  return { busy, error, run };
+  return { busy, error, errorDetail, run };
 }
 
 export function errorText(error: unknown) {

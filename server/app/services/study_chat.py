@@ -23,6 +23,7 @@ from app.observability import (
     current_trace_id,
     get_logger,
 )
+from app.api.error_catalog import build_error_object, classify_llm_error
 from app.services.llm import AgentAdapter, LLMCallResult, get_llm_config
 from app.services.token_counter import DEFAULT_TOKEN_COUNTER
 from app.services.model_outbound import OutboundPolicyError
@@ -988,8 +989,17 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 await save("escalating")
                 continue
         trace["error_kind"] = call["error"]
+        err_code, err_ctx, err_retry = classify_llm_error(error, cfg=cfg)
+        err_obj = build_error_object(
+            err_code,
+            lang=language,
+            context=err_ctx,
+            retry_after=err_retry,
+            request_id=current_correlation_id(),
+        )
+        turn["coach"]["error_detail"] = err_obj
         await save("failed", status="failed", content=repair_draft or ("".join(fragments) if streamed_answer else ""),
-                   error=localized_message("study.error.partial").format(error=call["error"]), expires_at=None)
+                   error=err_obj["message"], expires_at=None)
         return
 
 
@@ -1087,8 +1097,10 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
         if not await publish(message_id, attempt, coach=coach, **values):
             raise InterruptedError
 
-    async def fail(kind, message):
+    async def fail(kind, message, error_detail=None):
         trace["error_kind"] = kind
+        if error_detail is not None:
+            coach["error_detail"] = error_detail
         await save("failed", status="failed", error=message, expires_at=None)
 
     heartbeat = asyncio.create_task(_keep_generation_lease(message_id, attempt, deadline + GENERATION_LEASE_SECONDS))
@@ -1125,19 +1137,42 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
         trace.update(error_kind="outbound_policy", policy_code=exc.code)
         if trace["calls"]:
             trace["calls"][-1].update(outcome="denied", error=exc.code)
-        await fail("outbound_policy", str(exc))
+        err_lang = saved_language(coach.get("response_language"))
+        err_obj = build_error_object(
+            getattr(exc, "reason_code", exc.code),
+            lang=err_lang,
+            request_id=current_correlation_id(),
+        )
+        await fail("outbound_policy", err_obj["message"], error_detail=err_obj)
     except BudgetPolicyError as exc:
         trace.update(error_kind="budget_policy", policy_code=exc.code, policy_phase=exc.phase, retry_after=exc.retry_after)
         if trace["calls"]:
             trace["calls"][-1].update(outcome="denied" if exc.phase == "admission" else "unknown", error=exc.code)
-        await fail("budget_policy", str(exc))
+        err_lang = saved_language(coach.get("response_language"))
+        err_obj = build_error_object(
+            exc.code,
+            lang=err_lang,
+            context=getattr(exc, "error_context", {"phase": exc.phase}),
+            retry_after=exc.retry_after,
+            request_id=current_correlation_id(),
+            status=exc.status_code,
+        )
+        await fail("budget_policy", err_obj["message"], error_detail=err_obj)
     except Exception as exc:
         logging.getLogger(__name__).warning("study generation %s failed during %s (%s)", message_id, trace["stage"], type(exc).__name__)
         trace["error_kind"] = "timeout" if isinstance(exc, TimeoutError) else "tool" if trace["stage"] == "retrieving" else "generation"
         if trace["stage"] == "routing" and "routing_started_ms" in timing:
             timing.setdefault("routing_finished_ms", since_submit(time.monotonic()))
+        err_lang = saved_language(coach.get("response_language"))
+        err_code = "LLM_TIMEOUT" if isinstance(exc, TimeoutError) else "INTERNAL_ERROR"
+        err_obj = build_error_object(
+            err_code,
+            lang=err_lang,
+            request_id=current_correlation_id(),
+        )
+        coach["error_detail"] = err_obj
         try:
-            await save("failed", status="failed", error=localized_message("study.error.failed", coach.get("response_language", "zh-CN")), expires_at=None)
+            await save("failed", status="failed", error=err_obj["message"], expires_at=None)
         except InterruptedError:
             pass
     finally:
@@ -1159,8 +1194,9 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
 
 
 def stream_snapshot(row):
-    trace = (row.coach or {}).get("trace") or {}
-    return {
+    coach = row.coach or {}
+    trace = coach.get("trace") or {}
+    snap = {
         "id": row.id,
         "status": row.status,
         "content": row.content or "",
@@ -1170,6 +1206,9 @@ def stream_snapshot(row):
         "stage": trace.get("stage") if row.status == "generating" else row.status,
         "reasoning": None,
     }
+    if coach.get("error_detail"):
+        snap["error_detail"] = coach["error_detail"]
+    return snap
 
 
 def notify_stream(row):
