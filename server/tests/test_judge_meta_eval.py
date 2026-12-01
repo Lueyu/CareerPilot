@@ -440,3 +440,27 @@ def test_validate_judgement_calibration_baseline_respects_human_reviewed_only():
     assert res_with_baseline["needs_human_review"] is False
     assert res_with_baseline["calibration_baseline"] == "judge-golden-v1:5bd59ac44146"
     assert "confidence" not in res_with_baseline
+
+
+def test_committed_live_benchmark_report_integrity():
+    repo_root = Path(__file__).resolve().parents[2]
+    report_path = repo_root / "docs" / "benchmarks" / "judge-meta-eval-20261201.json"
+    assert report_path.is_file(), f"Missing committed D1 benchmark artifact: {report_path}"
+    raw = report_path.read_text(encoding="utf-8")
+    assert '"api_key"' not in raw
+    assert "sk-" not in raw
+    report = json.loads(raw)
+    assert report["mode"] == "live_compare"
+    assert report["fixture_sha256"] == jme.GOLDEN_SET_SHA256
+    assert report["prompt_registry"] and report["prompt_registry"].get("manifest_sha256")
+    assert "judge.strict" in report["prompt_registry"].get("judge_bundles", {})
+    for variant in ("v4", "v3"):
+        run = report["runs"][variant]
+        m = run["metrics"]
+        assert m["total_cases"] == 36
+        assert m["valid_count"] >= 35
+        assert m["cohen_kappa_quadratic"] > 0.85
+        assert m["overall_score_mae"] < 10.0
+        assert m["length_bias"]["total_pairs"] == 8
+        assert m["length_bias"]["max_pair_inflation"] <= 5.0
+    assert "v4_minus_v3" in report

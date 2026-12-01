@@ -70,19 +70,24 @@ def reject_network(*_args: Any, **_kwargs: Any) -> None:
     raise RuntimeError("Offline judge meta-evaluation does not allow network connections")
 
 
+async def _reject_async_network(*_args: Any, **_kwargs: Any) -> None:
+    raise RuntimeError("Offline judge meta-evaluation does not allow network connections")
+
+
 @contextmanager
 def offline_socket_guard():
-    """Block outbound socket connections in offline selftest/replay modes."""
+    """Block sync and async outbound socket connections in offline selftest/replay modes."""
     patches = [
         patch.object(socket.socket, "connect", reject_network),
         patch.object(socket.socket, "connect_ex", reject_network),
+        patch.object(socket, "create_connection", reject_network),
+        patch.object(asyncio.BaseEventLoop, "create_connection", _reject_async_network),
+        patch.object(asyncio.BaseEventLoop, "sock_connect", _reject_async_network),
     ]
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-    if loop is not None:
-        patches.append(patch.object(loop, "sock_connect", reject_network))
+    proactor_events = getattr(asyncio, "proactor_events", None)
+    base_proactor = getattr(proactor_events, "BaseProactorEventLoop", None) if proactor_events else None
+    if base_proactor is not None and hasattr(base_proactor, "sock_connect"):
+        patches.append(patch.object(base_proactor, "sock_connect", _reject_async_network))
     for p in patches:
         p.start()
     try:
@@ -148,11 +153,29 @@ def load_golden_set(
 
 
 def _prompt_registry_snapshot() -> dict[str, Any] | None:
-    """Optionally capture prompt_registry fingerprints when available (D4 integration)."""
+    """Capture D4 prompt_registry manifest & judge.strict bundle fingerprints when available."""
     try:
         from app.services import prompt_registry  # type: ignore[import-not-found]
     except ImportError:
         return None
+    registry = getattr(prompt_registry, "PROMPT_REGISTRY", None)
+    if registry is not None and callable(getattr(registry, "snapshot", None)):
+        snap = registry.snapshot()
+        judge_bundles = {
+            b["bundle_id"]: {
+                "bundle_version": b["bundle_version"],
+                "bundle_sha256": b["bundle_sha256"],
+                "prompt_hashes": b.get("prompt_hashes", {}),
+                "tool_schema_sha256": b.get("tool_schema_sha256"),
+            }
+            for b in snap.get("bundles", [])
+            if str(b.get("bundle_id", "")).startswith("judge.")
+        }
+        return {
+            "manifest_sha256": snap.get("manifest_sha256"),
+            "bundle_count": snap.get("bundle_count"),
+            "judge_bundles": judge_bundles,
+        }
     for attr in ("snapshot", "registry_snapshot", "get_registry_snapshot", "get_prompt_fingerprint"):
         fn = getattr(prompt_registry, attr, None)
         if callable(fn):
@@ -161,15 +184,7 @@ def _prompt_registry_snapshot() -> dict[str, Any] | None:
                 return value if isinstance(value, dict) else {"fingerprint": value}
             except TypeError:
                 continue
-    exported: dict[str, Any] = {}
-    for attr in ("PROMPT_REGISTRY_VERSION", "REGISTRY_SHA256", "PROMPTS"):
-        if hasattr(prompt_registry, attr):
-            val = getattr(prompt_registry, attr)
-            if isinstance(val, (str, int, float, bool)):
-                exported[attr.lower()] = val
-            elif isinstance(val, dict):
-                exported[attr.lower()] = sorted(str(k) for k in val.keys())
-    return exported or {"available": True}
+    return {"available": True}
 
 
 def _fallback_quote(text: str) -> str:
@@ -921,6 +936,7 @@ async def evaluate_live_judge(
     adapter: Any = None,
     timeout: float = 90.0,
     case_ids: set[str] | None = None,
+    workspace_id: int | None = None,
 ) -> dict[str, Any]:
     """Evaluate a live LLM judge against the frozen golden set with production 1-shot repair."""
     if prompt_version not in PROMPT_VERSION_LANGUAGE:
@@ -932,6 +948,7 @@ async def evaluate_live_judge(
 
     from app.services.llm import AgentAdapter
     from app.services.llm_judge import judge_frozen_answer
+    from app.services.private_model_billing import BillingScope
 
     language = PROMPT_VERSION_LANGUAGE[prompt_version]
     live_adapter = adapter if adapter is not None else AgentAdapter()
@@ -953,6 +970,14 @@ async def evaluate_live_judge(
             while attempts <= max_repairs:
                 attempts += 1
                 try:
+                    billing_scope = (
+                        BillingScope(
+                            workspace_id=workspace_id,
+                            operation=f"judge_meta_eval:{prompt_version}:{case['id']}:a{attempts}",
+                        )
+                        if workspace_id is not None
+                        else None
+                    )
                     result = await judge_frozen_answer(
                         live_adapter,
                         question_id=case["question_id"],
@@ -965,6 +990,7 @@ async def evaluate_live_judge(
                         timeout=timeout,
                         repair_diagnostic=repair_diag,
                         language=language,
+                        billing_scope=billing_scope,
                     )
                     agg_usage = _sum_usage(agg_usage, result.get("usage"))
                     elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -1137,6 +1163,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default="")
     parser.add_argument("--base-url", default="")
     parser.add_argument("--api-key-env", default="LLM_API_KEY")
+    parser.add_argument("--workspace-id", type=int, default=None, help="Optional workspace ID for live BillingScope")
     parser.add_argument("--case-ids", default="", help="Optional comma-separated subset of case IDs")
     args = parser.parse_args(argv)
 
@@ -1163,6 +1190,7 @@ def main(argv: list[str] | None = None) -> int:
                     max_repairs=args.max_repairs,
                     timeout=args.timeout,
                     case_ids=case_ids,
+                    workspace_id=args.workspace_id,
                 )
             )
             v3_report = asyncio.run(
@@ -1174,6 +1202,7 @@ def main(argv: list[str] | None = None) -> int:
                     max_repairs=args.max_repairs,
                     timeout=args.timeout,
                     case_ids=case_ids,
+                    workspace_id=args.workspace_id,
                 )
             )
             report = {
@@ -1197,13 +1226,14 @@ def main(argv: list[str] | None = None) -> int:
                     max_repairs=args.max_repairs,
                     timeout=args.timeout,
                     case_ids=case_ids,
+                    workspace_id=args.workspace_id,
                 )
             )
 
     if args.output:
         out = args.output.resolve()
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
     if report["mode"] == "selftest":
         summary = {
