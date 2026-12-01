@@ -196,3 +196,27 @@
 - PR：https://github.com/Lueyu/CareerPilot/pull/82
 - 验证 SHA：80b6759
 - 证据：docs/known-issues/reports/wave01/B8.html
+
+## A7 · 2026-12-01 · DONE
+- 结论：拆分显式 required_identifiers 与语境 soft_identifiers（消除未引号 CamelCase 归零并保留防编造）；checkout 有界两阶段内容预筛（24MB/Top-100）与 snapshot 校验后优先内容命中；ImportSession JSONB LATERAL+CASE 守卫与 StudyNote SQL 下推加 pg_trgm GIN 索引。108 项隔离测试通过，auto_quality_v1 Recall@5 池化 83.3%→86.1%（+2.78%），资料库检索 p50 延迟 -1.03ms。
+- PR：https://github.com/Lueyu/CareerPilot/pull/96
+- 验证 SHA：4abe2cfcff91b919eb6b1ff507e93c170502755f
+- 证据：docs/benchmarks/library-retrieval-baseline-20261201.json
+
+## A4 · 2026-12-01 · DONE
+- 结论：冻结 72 题四分层资料库检索评测集 library_quality_v1.json（SHA-256 a159bb5a...：精确术语20/口语改写20/跨源综合18/无答案拒答14）与禁外网离线评测器 library_quality.py；词法基线 exact_term Recall@12=1.000/MRR=0.975、cross_source Recall@12=0.944、colloquial_paraphrase Recall@12=0.000（精准暴露词法同义词缺口供第3波A1消融）、unanswerable 空引精确率=0.857、跨工作区泄漏=0；6 项单测与独立 CLI 全通过。
+- PR：https://github.com/Lueyu/CareerPilot/pull/97
+- 验证 SHA：389905cc73fc1b08f94826ea54ff5556452dddeb
+- 证据：docs/benchmarks/library-retrieval-baseline-20261201.json
+
+## D4 · 2026-12-01 · DONE
+- 结论：落地线程安全统一 PromptRegistry（17 个生产 Prompt/Tool Schema 套件字节级零漂移注册，manifest_sha256 0c393448...）与 snapshot/diff 门禁 CLI；AgentAdapter.complete 故障隔离自动解析并落库 prompt_bundle_version/prompt_sha256/tool_schema_sha256 至 call_meta、TraceSpan.detail 与 AgentMetric（含幂等迁移与 public_main 同步）；126+21 项隔离测试全通过。
+- PR：https://github.com/Lueyu/CareerPilot/pull/98
+- 验证 SHA：216f3a2951215ce74e332d3732cca8c8356d3e77
+- 证据：docs/benchmarks/prompt-registry-manifest-20261201.json
+
+## D1 · 2026-12-01 · DONE
+- 结论：冻结 36 题（108 项 0-4 人工标定、含 8 组 concise/verbose 长度偏见对抗对）Judge Golden Set（SHA-256 5bd59ac4...）与离线/在线双模评测器 judge_meta_eval.py；授权实测 deepseek-chat（v4 vs v3 72 轮隔离库执行）：v4 校验 36/36（100%）、二次加权 Cohen κ=0.9628、线性 κ=0.9102、逐项一致率 87.04%（±1内 100%）、总分 MAE=2.67、关键错误 F1=1.000、8 组长废话对正向膨胀率 0.0%（max_pair_inflation=0.0），较 v3 校验率 +2.78%、MAE -0.29；87 项隔离测试通过，默认 UNCALIBRATED 护栏不变。
+- PR：https://github.com/Lueyu/CareerPilot/pull/99
+- 验证 SHA：d7118086a93d4f575f3ecd4434708edfb7626103
+- 证据：docs/benchmarks/judge-meta-eval-20261201.json
