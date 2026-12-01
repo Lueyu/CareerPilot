@@ -14,16 +14,14 @@ import io
 import json
 import math
 import os
-import shutil
 import socket
 import statistics
 import subprocess
 import sys
 import tempfile
 import zipfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
-from importlib import import_module
 from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
@@ -69,10 +67,15 @@ def read_fixture(path: Path | None = None, expected_sha256: str = FIXTURE_SHA256
     return fixture
 
 
+def _is_loopback_host(host: object) -> bool:
+    if not isinstance(host, str) or not host.strip():
+        return False
+    return host.strip().lower() in {"127.0.0.1", "localhost", "::1"}
+
+
 def _is_loopback_address(address: object) -> bool:
     if isinstance(address, tuple) and address:
-        host = str(address[0]).lower()
-        return host in {"127.0.0.1", "localhost", "::1", ""}
+        return _is_loopback_host(address[0])
     return False
 
 
@@ -82,6 +85,8 @@ def block_outbound_network():
     orig_connect = socket.socket.connect
     orig_connect_ex = socket.socket.connect_ex
     orig_create = socket.create_connection
+    orig_async_create = asyncio.BaseEventLoop.create_connection
+    orig_base_sock_connect = asyncio.BaseEventLoop.sock_connect
 
     def guarded_connect(self, address):
         if not _is_loopback_address(address):
@@ -98,11 +103,33 @@ def block_outbound_network():
             raise RuntimeError(f"Outbound network blocked during offline evaluation: {address!r}")
         return orig_create(address, *args, **kwargs)
 
-    with (
-        patch.object(socket.socket, "connect", guarded_connect),
-        patch.object(socket.socket, "connect_ex", guarded_connect_ex),
-        patch.object(socket, "create_connection", guarded_create),
-    ):
+    async def guarded_async_create(self, protocol_factory, host=None, port=None, *args, **kwargs):
+        if host is not None and not _is_loopback_host(host):
+            raise RuntimeError(f"Outbound async network blocked during offline evaluation: {(host, port)!r}")
+        return await orig_async_create(self, protocol_factory, host=host, port=port, *args, **kwargs)
+
+    async def guarded_base_sock_connect(self, sock, address):
+        if not _is_loopback_address(address):
+            raise RuntimeError(f"Outbound async socket blocked during offline evaluation: {address!r}")
+        return await orig_base_sock_connect(self, sock, address)
+
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(socket.socket, "connect", guarded_connect))
+        stack.enter_context(patch.object(socket.socket, "connect_ex", guarded_connect_ex))
+        stack.enter_context(patch.object(socket, "create_connection", guarded_create))
+        stack.enter_context(patch.object(asyncio.BaseEventLoop, "create_connection", guarded_async_create))
+        stack.enter_context(patch.object(asyncio.BaseEventLoop, "sock_connect", guarded_base_sock_connect))
+        proactor_events = getattr(asyncio, "proactor_events", None)
+        base_proactor = getattr(proactor_events, "BaseProactorEventLoop", None) if proactor_events else None
+        if base_proactor is not None and hasattr(base_proactor, "sock_connect"):
+            orig_proactor_sock_connect = base_proactor.sock_connect
+
+            async def guarded_proactor_sock_connect(self, sock, address):
+                if not _is_loopback_address(address):
+                    raise RuntimeError(f"Outbound async socket blocked during offline evaluation: {address!r}")
+                return await orig_proactor_sock_connect(self, sock, address)
+
+            stack.enter_context(patch.object(base_proactor, "sock_connect", guarded_proactor_sock_connect))
         yield
 
 
@@ -484,18 +511,39 @@ def _source_manifest(repo: Path) -> dict[str, str]:
     return out
 
 
-async def _prepare_isolated_db(base_url: str, migrations_dir: Path) -> str:
+def _scrub_provider_env() -> None:
+    for key in tuple(os.environ):
+        if (
+            key.endswith("_API_KEY")
+            or key.startswith(("FEEDBACK_", "SMTP_"))
+            or key
+            in {
+                "GITHUB_TOKEN",
+                "GITCODE_TOKEN",
+                "LLM_PROVIDER",
+                "STUDY_STRONG_API_KEY",
+            }
+        ):
+            os.environ[key] = ""
+    os.environ["PORTAL_AUTO_MERGE"] = "false"
+
+
+async def _prepare_isolated_db(base_url: str, server_dir: Path) -> tuple[str, str, str]:
     source = make_url(base_url)
+    if not _is_loopback_host(source.host):
+        raise RuntimeError(f"Isolated evaluation DB host must be loopback, got {source.host!r}")
     db_name = f"careerpilot_a4_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
+    test_url = source.set(database=db_name).render_as_string(hide_password=False)
+    if not urlparse(test_url).path.endswith("_test"):
+        raise RuntimeError("Isolated evaluation DB must end with _test")
     admin_dsn = source.set(database="postgres").render_as_string(hide_password=False).replace("+asyncpg", "")
     conn = await asyncpg.connect(admin_dsn)
     try:
         await conn.execute(f'CREATE DATABASE "{db_name}"')
     finally:
         await conn.close()
-    test_url = source.set(database=db_name).render_as_string(hide_password=False)
-    if not urlparse(test_url).path.endswith("_test"):
-        raise RuntimeError("Isolated evaluation DB must end with _test")
+    if str(server_dir) not in sys.path:
+        sys.path.insert(0, str(server_dir))
     engine = create_async_engine(test_url, poolclass=NullPool)
     from app.models import Base
 
@@ -503,18 +551,31 @@ async def _prepare_isolated_db(base_url: str, migrations_dir: Path) -> str:
         await c.run_sync(Base.metadata.create_all)
     await engine.dispose()
 
+    migrations_dir = server_dir / "migrations"
     mig_conn = await asyncpg.connect(test_url.replace("+asyncpg", ""))
     try:
         for path in sorted(migrations_dir.glob("*.sql")):
             await mig_conn.execute(path.read_text(encoding="utf-8"))
     finally:
         await mig_conn.close()
-    return test_url
+    return test_url, admin_dsn, db_name
+
+
+async def _drop_isolated_db(admin_dsn: str, db_name: str) -> None:
+    if not db_name.endswith("_test"):
+        return
+    conn = await asyncpg.connect(admin_dsn)
+    try:
+        await conn.execute(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)')
+    finally:
+        await conn.close()
 
 
 async def _run_single_eval(server_dir: Path, fixture_path: Path, db_url: str) -> dict:
+    _scrub_provider_env()
     os.environ["DATABASE_URL"] = db_url
-    sys.path.insert(0, str(server_dir))
+    if str(server_dir) not in sys.path:
+        sys.path.insert(0, str(server_dir))
     fixture = read_fixture(fixture_path)
     engine = create_async_engine(db_url, poolclass=NullPool)
     factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
@@ -539,7 +600,7 @@ def _eval_auto_quality_retrieval(server_dir: Path) -> dict:
         "async def run():\n"
         "    fname, sha = aq.FIXTURE_SUITES['primary']\n"
         "    fixture = aq.read_fixture(Path(sys.argv[1]) / 'acceptance' / fname, sha)\n"
-        "    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, aq.offline_environment(), clear=False):\n"
+        "    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, aq.offline_environment(), clear=True):\n"
         "        roots = Path(tmp) / 'roots'\n"
         "        for proj, files in fixture['projects'].items():\n"
         "            for rel, content in files.items():\n"
@@ -597,73 +658,75 @@ def main() -> int:
         raise SystemExit("DATABASE_URL (pointing to an isolated PG instance) is required")
 
     candidate_sha = _git(repo, "rev-parse", "HEAD").decode().strip()
-    db_url = asyncio.run(_prepare_isolated_db(args.database_url, server_dir / "migrations"))
+    db_url, admin_dsn, db_name = asyncio.run(_prepare_isolated_db(args.database_url, server_dir))
+    try:
+        candidate_lib = _eval_library_in_subprocess(server_dir, fixture_path, db_url)
+        candidate_proj = _eval_auto_quality_retrieval(server_dir)
 
-    candidate_lib = _eval_library_in_subprocess(server_dir, fixture_path, db_url)
-    candidate_proj = _eval_auto_quality_retrieval(server_dir)
+        report: dict = {
+            "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "benchmark": "library_retrieval_lexical_baseline_v1",
+            "fixture": FIXTURE_FILENAME,
+            "fixture_sha256": FIXTURE_SHA256,
+            "candidate_sha": candidate_sha,
+            "source_manifest_sha256": _source_manifest(repo),
+            "candidate": {
+                "library": candidate_lib["metrics"],
+                "project_retrieval": candidate_proj,
+            },
+            "per_case_summary": [
+                {
+                    "id": c["id"],
+                    "stratum": c["stratum"],
+                    "recall_at_5": c["recall_at"]["5"],
+                    "recall_at_12": c["recall_at"]["12"],
+                    "reciprocal_rank": c["reciprocal_rank"],
+                    "unanswerable_empty_ok": c["unanswerable_empty_ok"],
+                    "latency_ms": c["latency_ms"],
+                }
+                for c in candidate_lib["cases"]
+            ],
+        }
 
-    report: dict = {
-        "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
-        "benchmark": "library_retrieval_lexical_baseline_v1",
-        "fixture": FIXTURE_FILENAME,
-        "fixture_sha256": FIXTURE_SHA256,
-        "candidate_sha": candidate_sha,
-        "source_manifest_sha256": _source_manifest(repo),
-        "candidate": {
-            "library": candidate_lib["metrics"],
-            "project_retrieval": candidate_proj,
-        },
-        "per_case_summary": [
-            {
-                "id": c["id"],
-                "stratum": c["stratum"],
-                "recall_at_5": c["recall_at"]["5"],
-                "recall_at_12": c["recall_at"]["12"],
-                "reciprocal_rank": c["reciprocal_rank"],
-                "unanswerable_empty_ok": c["unanswerable_empty_ok"],
-                "latency_ms": c["latency_ms"],
-            }
-            for c in candidate_lib["cases"]
-        ],
-    }
-
-    if args.baseline:
-        with tempfile.TemporaryDirectory(prefix="a4-baseline-") as tmp:
-            base_root = Path(tmp)
-            baseline_sha = _materialize_ref(repo, args.baseline, base_root)
-            base_server = base_root / "server"
-            baseline_lib = _eval_library_in_subprocess(base_server, fixture_path, db_url)
-            baseline_proj = _eval_auto_quality_retrieval(base_server)
-            report["baseline_sha"] = baseline_sha
-            report["baseline"] = {
-                "library": baseline_lib["metrics"],
-                "project_retrieval": baseline_proj,
-            }
-            c_ov = candidate_lib["metrics"]["overall"]
-            b_ov = baseline_lib["metrics"]["overall"]
-            c_pr = candidate_proj["metrics"]
-            b_pr = baseline_proj["metrics"]
-            report["delta_candidate_minus_baseline"] = {
-                "library_recall_at_5_macro": round(c_ov["recall_at"]["5"]["macro"] - b_ov["recall_at"]["5"]["macro"], 4),
-                "library_recall_at_12_macro": round(c_ov["recall_at"]["12"]["macro"] - b_ov["recall_at"]["12"]["macro"], 4),
-                "library_mrr": round(c_ov["mrr"] - b_ov["mrr"], 4),
-                "library_ndcg_at_12": round(c_ov["ndcg_at"]["12"] - b_ov["ndcg_at"]["12"], 4),
-                "library_unanswerable_empty_precision": round(
-                    c_ov["unanswerable_empty_precision"] - b_ov["unanswerable_empty_precision"], 4
-                ),
-                "library_latency_p50_ms": round(c_ov["latency_ms_p50"] - b_ov["latency_ms_p50"], 3),
-                "project_recall_at_5_pooled": round(
-                    c_pr["recall_at"]["5"]["pooled"] - b_pr["recall_at"]["5"]["pooled"], 4
-                ),
-                "project_recall_at_8_macro": round(
-                    c_pr["recall_at"]["8"]["macro"] - b_pr["recall_at"]["8"]["macro"], 4
-                ),
-            }
+        if args.baseline:
+            with tempfile.TemporaryDirectory(prefix="a4-baseline-") as tmp:
+                base_root = Path(tmp)
+                baseline_sha = _materialize_ref(repo, args.baseline, base_root)
+                base_server = base_root / "server"
+                baseline_lib = _eval_library_in_subprocess(base_server, fixture_path, db_url)
+                baseline_proj = _eval_auto_quality_retrieval(base_server)
+                report["baseline_sha"] = baseline_sha
+                report["baseline"] = {
+                    "library": baseline_lib["metrics"],
+                    "project_retrieval": baseline_proj,
+                }
+                c_ov = candidate_lib["metrics"]["overall"]
+                b_ov = baseline_lib["metrics"]["overall"]
+                c_pr = candidate_proj["metrics"]
+                b_pr = baseline_proj["metrics"]
+                report["delta_candidate_minus_baseline"] = {
+                    "library_recall_at_5_macro": round(c_ov["recall_at"]["5"]["macro"] - b_ov["recall_at"]["5"]["macro"], 4),
+                    "library_recall_at_12_macro": round(c_ov["recall_at"]["12"]["macro"] - b_ov["recall_at"]["12"]["macro"], 4),
+                    "library_mrr": round(c_ov["mrr"] - b_ov["mrr"], 4),
+                    "library_ndcg_at_12": round(c_ov["ndcg_at"]["12"] - b_ov["ndcg_at"]["12"], 4),
+                    "library_unanswerable_empty_precision": round(
+                        c_ov["unanswerable_empty_precision"] - b_ov["unanswerable_empty_precision"], 4
+                    ),
+                    "library_latency_p50_ms": round(c_ov["latency_ms_p50"] - b_ov["latency_ms_p50"], 3),
+                    "project_recall_at_5_pooled": round(
+                        c_pr["recall_at"]["5"]["pooled"] - b_pr["recall_at"]["5"]["pooled"], 4
+                    ),
+                    "project_recall_at_8_macro": round(
+                        c_pr["recall_at"]["8"]["macro"] - b_pr["recall_at"]["8"]["macro"], 4
+                    ),
+                }
+    finally:
+        asyncio.run(_drop_isolated_db(admin_dsn, db_name))
 
     encoded = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(encoded, encoding="utf-8")
+        args.out.write_text(encoded, encoding="utf-8", newline="\n")
     print(json.dumps({
         "fixture_sha256": report["fixture_sha256"],
         "candidate_library_overall": report["candidate"]["library"]["overall"],
