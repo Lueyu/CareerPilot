@@ -657,9 +657,14 @@ async def _finalize_exam(session: AsyncSession, ws: Workspace, exam: Exam, trace
 
     if exam.questions and all((eq.frozen_snapshot or {}).get('interview_set') for eq in exam.questions):
         exam.summary = {**exam.summary, "observations": [], "learning_tasks": []}
+        from app.services.task_memory import sync_exam_completion_memory
+        await sync_exam_completion_memory(session, ws.id)
         await finish_trace(session, trace, "SUCCESS", int((time.perf_counter() - t0) * 1000))
         await emit_event(session, ws.id, "exam.completed", {"exam_id": exam.id, "score": exam.score}, "exam", exam.id)
         return
+
+    from app.services.task_memory import sync_exam_completion_memory
+    await sync_exam_completion_memory(session, ws.id)
 
     # 6) 写证据(完成后才有资格作为能力证据)
     evidence_t0 = time.perf_counter()

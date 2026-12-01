@@ -29,6 +29,9 @@ class MemoryItem(Base):
     source_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)  # 来源对话/事件
     extract_confidence: Mapped[float | None] = mapped_column(nullable=True)
     status: Mapped[str] = mapped_column(String(16), default=STATUS_ACTIVE)
+    supersedes_id: Mapped[int | None] = mapped_column(
+        ForeignKey("memory_items.id", ondelete="SET NULL"), nullable=True
+    )
     superseded_by: Mapped[int | None] = mapped_column(ForeignKey("memory_items.id"), nullable=True)
     meta: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

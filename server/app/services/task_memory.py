@@ -1,11 +1,22 @@
 from datetime import datetime
 
+from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import MemoryItem
 
 TASK_COMPLETION_TYPE = "TaskCompletion"
+
+
+async def sync_exam_completion_memory(session: AsyncSession, workspace_id: int) -> None:
+    """Capture newly completed answered exams for a workspace at exam-completion time."""
+    if not isinstance(session, AsyncSession):
+        return
+    await session.flush()
+    await session.execute(
+        text("SELECT capture_exam_completion_memory(:workspace_id)").bindparams(workspace_id=workspace_id)
+    )
 
 
 async def record_task_completion(session, task):
