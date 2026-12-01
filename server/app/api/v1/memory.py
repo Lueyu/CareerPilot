@@ -99,6 +99,7 @@ async def confirm_memory(
     session: AsyncSession = Depends(get_session),
 ):
     await lock_project_memories(session, ws.id)
+    await session.execute(select(Workspace.id).where(Workspace.id == ws.id).with_for_update())
     m = (
         await session.execute(
             select(MemoryItem).where(MemoryItem.id == item_id, MemoryItem.workspace_id == ws.id).with_for_update().execution_options(populate_existing=True)
@@ -114,9 +115,10 @@ async def confirm_memory(
         return {"id": m.id, "status": m.status, "superseded": None}
 
     superseded_id: int | None = None
-    target_old_id = m.supersedes_id or (m.meta or {}).get("supersedes_id")
+    meta = m.meta or {}
+    target_old_id = m.supersedes_id if type(m.supersedes_id) is int else meta.get("supersedes_id")
     old: MemoryItem | None = None
-    if isinstance(target_old_id, int) and target_old_id != m.id:
+    if type(target_old_id) is int and target_old_id > 0 and target_old_id != m.id:
         old = (
             await session.execute(
                 select(MemoryItem)
@@ -125,6 +127,22 @@ async def confirm_memory(
                 .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
+        if old is not None:
+            if old.mtype in ('ProjectUnderstanding', 'ProjectIssue', 'LearningObservation', 'LearningPreference'):
+                raise HTTPException(
+                    409,
+                    localized_message("errors.review_project_and_learning_candidates_through_the_version_checked"),
+                )
+            expected_old_rev = meta.get("supersedes_revision")
+            if (
+                old.status != "ACTIVE"
+                or old.freshness != "CURRENT"
+                or (type(expected_old_rev) is int and old.revision != expected_old_rev)
+            ):
+                raise HTTPException(
+                    409,
+                    localized_message("errors.only_the_active_memory_can_be_corrected_reload_the"),
+                )
 
     now = dt.datetime.now(dt.timezone.utc)
     m.status = "ACTIVE"
@@ -136,9 +154,6 @@ async def confirm_memory(
         old.superseded_by = m.id
         old.revision += 1
         superseded_id = old.id
-        from app.services.learning_memory import LEARNING_TYPES, invalidate_memory_dependents
-        if old.mtype in LEARNING_TYPES:
-            await invalidate_memory_dependents(session, ws.id, old.id, "用户确认了冲突替代的新记忆")
 
     await session.commit()
     return {"id": m.id, "status": m.status, "superseded": superseded_id}

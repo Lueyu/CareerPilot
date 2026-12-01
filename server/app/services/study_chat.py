@@ -1161,7 +1161,7 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                         user_message_id=user_msg.id,
                         user_text=user_msg.content,
                     )
-                    if created_memories:
+                    if created_memories or mem_session.dirty:
                         await mem_session.commit()
             except Exception as mem_exc:
                 logging.getLogger(__name__).warning(

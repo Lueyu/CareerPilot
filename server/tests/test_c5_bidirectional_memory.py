@@ -206,11 +206,15 @@ async def test_build_memory_context_and_get_user_memory_boundaries(db_session, t
     tight = await build_memory_context(db_session, test_workspace.id, query="目标岗位", token_budget=120)
     assert 1 <= len(tight) < len(excerpts)
 
-    # Tool interface for B1 ReAct agent
+    # Tool interface for B1 ReAct agent (project-scoped includes project memory; unscoped excludes PROJECT_TYPES)
+    tool_unscoped = await get_user_memory(db_session, test_workspace.id, query="fencing token", limit=10)
+    assert tool_unscoped["total_active"] == 3
+
     tool_out = await get_user_memory(
         db_session,
         test_workspace.id,
         query="fencing token",
+        project_id=proj.id,
         skill_keys=[skill.key],
         limit=3,
     )
@@ -218,6 +222,45 @@ async def test_build_memory_context_and_get_user_memory_boundaries(db_session, t
     assert tool_out["returned"] == 3
     assert tool_out["truncated"] is True
     assert len(tool_out["review_feedback_cases"]) == 1
+
+    # Non-AsyncSession (e.g. auto_quality FixtureSession) safely returns [] without AttributeError
+    class _StubFixtureSession:
+        pass
+
+    assert await build_memory_context(_StubFixtureSession(), test_workspace.id, query="test") == []
+
+    # Guard: confirm_memory rejects supersedes_id pointing to version-checked PROJECT_TYPES or stale revision
+    from fastapi import HTTPException
+
+    tampered = MemoryItem(
+        workspace_id=test_workspace.id,
+        mtype="ProjectDecision",
+        content="试图通过通用 confirm 覆盖仓库观察记忆",
+        source="CHAT_AUTO",
+        status="CANDIDATE",
+        supersedes_id=active_proj_repo.id,
+        freshness="CURRENT",
+    )
+    stale_rev_cand = MemoryItem(
+        workspace_id=test_workspace.id,
+        mtype="Preference",
+        content="更新讲解偏好但基线版本已变",
+        source="CHAT_AUTO",
+        status="CANDIDATE",
+        supersedes_id=active_pref.id,
+        meta={"supersedes_id": active_pref.id, "supersedes_revision": active_pref.revision + 9},
+        freshness="CURRENT",
+    )
+    db_session.add_all([tampered, stale_rev_cand])
+    await db_session.commit()
+
+    with pytest.raises(HTTPException) as exc1:
+        await confirm_memory(tampered.id, ws=test_workspace, session=db_session)
+    assert exc1.value.status_code == 409
+
+    with pytest.raises(HTTPException) as exc2:
+        await confirm_memory(stale_rev_cand.id, ws=test_workspace, session=db_session)
+    assert exc2.value.status_code == 409
 
 
 def test_deterministic_extractor_ignores_questions_and_captures_durable_facts():

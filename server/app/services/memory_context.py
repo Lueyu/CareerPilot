@@ -24,7 +24,7 @@ from app.models import MemoryItem, Skill
 from app.services.bank_review_memory import BANK_REVIEW_FEEDBACK_TYPE, load_review_feedback
 from app.services.learning_memory import LEARNING_TYPES
 from app.services.project_candidates import eligible
-from app.services.project_memory import PROJECT_TYPES, memory_fact
+from app.services.project_memory import PROJECT_TYPES
 from app.services.study_chat_context import excerpt
 from app.services.token_counter import DEFAULT_TOKEN_COUNTER
 from app.services.tracing import emit_event
@@ -210,8 +210,6 @@ def infer_memory_slot(mtype: str, content: str) -> str:
 
 
 def _compatible_conflict_types(mtype: str) -> tuple[str, ...]:
-    if mtype in ("Preference", "LearningPreference"):
-        return ("Preference", "LearningPreference")
     return (mtype,)
 
 
@@ -268,8 +266,7 @@ def detect_conflicting_active_memory(
 def memory_provenance(row: MemoryItem) -> str:
     """Preserve strict CareerPilot source boundaries (`user_statement` vs `repository_observation` vs `learning_record`)."""
     if row.mtype in PROJECT_TYPES:
-        fact = memory_fact(row)
-        return "user_statement" if fact.get("user_corrected") else "repository_observation"
+        return "user_statement" if row.source == "USER" else "repository_observation"
     if row.mtype == "LearningObservation":
         return "learning_record"
     return "user_statement"
@@ -329,6 +326,8 @@ async def load_eligible_active_memories(
     mtypes: Sequence[str] | None = None,
     project_id: int | None = None,
 ) -> list[MemoryItem]:
+    if not isinstance(session, AsyncSession):
+        return []
     allowed_types = tuple(mtypes) if mtypes else CHAT_MEMORY_TYPES
     rows = (
         await session.scalars(
@@ -346,9 +345,11 @@ async def load_eligible_active_memories(
     for row in rows:
         if not eligible(row):
             continue
-        if row.mtype in PROJECT_TYPES and project_id is not None:
+        if row.mtype in PROJECT_TYPES:
+            if project_id is None:
+                continue
             row_pid = (row.meta or {}).get("project_id")
-            if row_pid is not None and int(row_pid) != int(project_id):
+            if row_pid is None or int(row_pid) != int(project_id):
                 continue
         filtered.append(row)
     return filtered
@@ -367,7 +368,7 @@ async def build_memory_context(
     model: str | None = None,
 ) -> list[dict[str, Any]]:
     """Build bounded, provenance-tagged `user_memory` excerpts for `study_chat`."""
-    if token_budget <= 0 or max_items <= 0:
+    if not isinstance(session, AsyncSession) or token_budget <= 0 or max_items <= 0:
         return []
 
     rows = await load_eligible_active_memories(
