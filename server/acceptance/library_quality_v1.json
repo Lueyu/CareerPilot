@@ -1,0 +1,2620 @@
+{
+  "format": 1,
+  "version": "library-quality-v1",
+  "description": "Frozen 72-query stratified benchmark for CareerPilot library retrieval (questions + interview sets + study notes).",
+  "corpus": {
+    "skills": [
+      {
+        "key": "agent",
+        "name": "Agent 架构与规划"
+      },
+      {
+        "key": "tools",
+        "name": "工具调用与 MCP"
+      },
+      {
+        "key": "memory",
+        "name": "状态管理与 Memory"
+      },
+      {
+        "key": "rag",
+        "name": "RAG 与上下文工程"
+      },
+      {
+        "key": "eval",
+        "name": "Agent Evaluation"
+      },
+      {
+        "key": "backend",
+        "name": "后端与系统设计"
+      },
+      {
+        "key": "reliability",
+        "name": "可靠性与安全"
+      },
+      {
+        "key": "deploy",
+        "name": "部署与可观测性"
+      }
+    ],
+    "questions": [
+      {
+        "key": "q_hnsw",
+        "title": "pgvector 中 HNSW 与 IVFFlat 索引的参数（M、efConstruction、efSearch）如何权衡？",
+        "topic": "rag",
+        "skill": "rag",
+        "difficulty": 4,
+        "tags": [
+          "pgvector",
+          "HNSW",
+          "向量检索"
+        ],
+        "keywords": [
+          "hnsw",
+          "ivfflat",
+          "efSearch",
+          "pgvector"
+        ],
+        "company": "字节跳动"
+      },
+      {
+        "key": "q_rrf",
+        "title": "混合检索中 RRF（Reciprocal Rank Fusion）公式及 k=60 的工程意义是什么？",
+        "topic": "rag",
+        "skill": "rag",
+        "difficulty": 4,
+        "tags": [
+          "RRF",
+          "混合检索",
+          "BM25"
+        ],
+        "keywords": [
+          "rrf",
+          "bm25",
+          "fusion",
+          "rank"
+        ],
+        "company": "阿里巴巴"
+      },
+      {
+        "key": "q_chunking",
+        "title": "RAG 文档切块为什么不能简单按固定 512 token 硬切？父子块上下文头注入如何设计？",
+        "topic": "rag",
+        "skill": "rag",
+        "difficulty": 4,
+        "tags": [
+          "切块",
+          "Parent-Child",
+          "RAG"
+        ],
+        "keywords": [
+          "chunk",
+          "chunking",
+          "512",
+          "父子块"
+        ],
+        "company": "美团"
+      },
+      {
+        "key": "q_rerank",
+        "title": "双塔 Bi-Encoder 召回后为什么要接 Cross-Encoder Rerank？延迟预算怎么控制？",
+        "topic": "rag",
+        "skill": "rag",
+        "difficulty": 4,
+        "tags": [
+          "Rerank",
+          "Cross-Encoder",
+          "精排"
+        ],
+        "keywords": [
+          "rerank",
+          "cross-encoder",
+          "bi-encoder"
+        ],
+        "company": "月之暗面"
+      },
+      {
+        "key": "q_bm25_cjk",
+        "title": "中文知识库做 BM25 检索时如何用 jieba 分词配合 PostgreSQL tsvector？",
+        "topic": "rag",
+        "skill": "rag",
+        "difficulty": 3,
+        "tags": [
+          "BM25",
+          "jieba",
+          "tsvector"
+        ],
+        "keywords": [
+          "jieba",
+          "tsvector",
+          "bm25",
+          "中文分词"
+        ],
+        "company": "小红书"
+      },
+      {
+        "key": "q_kv_cache",
+        "title": "LLM 推理 Prefix KV-Cache 命中率为什么会被动态前置检索破坏？如何排布多轮 messages？",
+        "topic": "ctx",
+        "skill": "rag",
+        "difficulty": 5,
+        "tags": [
+          "KV-Cache",
+          "Prefix-Cache",
+          "多轮消息"
+        ],
+        "keywords": [
+          "kv-cache",
+          "prefix",
+          "cached_tokens"
+        ],
+        "company": "MiniMax"
+      },
+      {
+        "key": "q_obs_masking",
+        "title": "长轨迹 Agent 出现 Context Rot 时，Observation Masking 与滚动摘要各有什么优缺点？",
+        "topic": "ctx",
+        "skill": "memory",
+        "difficulty": 4,
+        "tags": [
+          "Observation-Masking",
+          "Context-Rot",
+          "上下文压缩"
+        ],
+        "keywords": [
+          "observation",
+          "masking",
+          "context rot"
+        ],
+        "company": "字节跳动"
+      },
+      {
+        "key": "q_token_counter",
+        "title": "为什么不能用 UTF-8 字节长度估算大模型上下文窗口与计费上限？tiktoken 本地缓存如何防离线报错？",
+        "topic": "ctx",
+        "skill": "rag",
+        "difficulty": 3,
+        "tags": [
+          "TokenCounter",
+          "tiktoken",
+          "上下文预算"
+        ],
+        "keywords": [
+          "tiktoken",
+          "token",
+          "billing_ceiling"
+        ],
+        "company": "腾讯"
+      },
+      {
+        "key": "q_pinned_facts",
+        "title": "多轮长对话做窗口裁剪时，如何通过 Pinned Facts 槽位保证核心约束不丢失？",
+        "topic": "ctx",
+        "skill": "memory",
+        "difficulty": 4,
+        "tags": [
+          "Pinned-Facts",
+          "摘要",
+          "上下文窗口"
+        ],
+        "keywords": [
+          "pinned",
+          "summary",
+          "truncation"
+        ],
+        "company": "阿里通义"
+      },
+      {
+        "key": "q_citation_grounding",
+        "title": "RAG 生成回答出现“把局部检索结果当全集”的幻觉时，如何通过来源完整性摘要根治？",
+        "topic": "rag",
+        "skill": "rag",
+        "difficulty": 3,
+        "tags": [
+          "引用核验",
+          "幻觉治理",
+          "RAG"
+        ],
+        "keywords": [
+          "total_hits",
+          "citation",
+          "grounding"
+        ],
+        "company": "百度"
+      },
+      {
+        "key": "q_react_budget",
+        "title": "Bounded ReAct Loop 如何用轮次、Token、耗时三重硬预算防止 Agent 死循环？",
+        "topic": "harness",
+        "skill": "agent",
+        "difficulty": 4,
+        "tags": [
+          "ReAct",
+          "Bounded-Agent",
+          "预算控制"
+        ],
+        "keywords": [
+          "react",
+          "loop",
+          "budget",
+          "termination"
+        ],
+        "company": "字节跳动"
+      },
+      {
+        "key": "q_hitl",
+        "title": "Agent 执行写操作时如何设计 HITL（Human-in-the-Loop）审批状态机与幂等恢复键？",
+        "topic": "harness",
+        "skill": "tools",
+        "difficulty": 5,
+        "tags": [
+          "HITL",
+          "幂等键",
+          "审批恢复"
+        ],
+        "keywords": [
+          "hitl",
+          "idempotency_key",
+          "pending_confirmation"
+        ],
+        "company": "阿里巴巴"
+      },
+      {
+        "key": "q_tool_stream",
+        "title": "OpenAI 兼容流式 SSE 响应中 tool_calls 分片增量重组（index 聚合与 JSON 校验）有哪些坑？",
+        "topic": "biz",
+        "skill": "tools",
+        "difficulty": 4,
+        "tags": [
+          "SSE",
+          "tool_calls",
+          "流式网关"
+        ],
+        "keywords": [
+          "sse",
+          "tool_calls",
+          "streaming",
+          "delta"
+        ],
+        "company": "月之暗面"
+      },
+      {
+        "key": "q_structured_out",
+        "title": "Strict json_schema 受限解码与 json_object 降级修复（repair_shots）如何兼顾多厂商兼容？",
+        "topic": "biz",
+        "skill": "tools",
+        "difficulty": 4,
+        "tags": [
+          "Structured-Outputs",
+          "json_schema",
+          "Pydantic"
+        ],
+        "keywords": [
+          "json_schema",
+          "strict",
+          "structured",
+          "repair"
+        ],
+        "company": "智谱 AI"
+      },
+      {
+        "key": "q_mcp_protocol",
+        "title": "MCP（Model Context Protocol）相比传统 Function Calling 解决了哪些工具集成痛点？",
+        "topic": "biz",
+        "skill": "tools",
+        "difficulty": 3,
+        "tags": [
+          "MCP",
+          "Function-Calling",
+          "工具生态"
+        ],
+        "keywords": [
+          "mcp",
+          "json-rpc",
+          "tool"
+        ],
+        "company": "美团"
+      },
+      {
+        "key": "q_hybrid_routing",
+        "title": "三级混合路由（规则确定性路由 → Flash 分类 → 低置信反问）如何降低强模型成本与误判率？",
+        "topic": "harness",
+        "skill": "agent",
+        "difficulty": 4,
+        "tags": [
+          "路由",
+          "Flash",
+          "成本优化"
+        ],
+        "keywords": [
+          "routing",
+          "flash",
+          "strong",
+          "classifier"
+        ],
+        "company": "快手"
+      },
+      {
+        "key": "q_state_graph",
+        "title": "确定性工作流状态机（State Graph）与自由 ReAct Agent 的边界应该怎么划分？",
+        "topic": "harness",
+        "skill": "agent",
+        "difficulty": 4,
+        "tags": [
+          "状态机",
+          "Workflow",
+          "Agent架构"
+        ],
+        "keywords": [
+          "workflow",
+          "state_graph",
+          "deterministic"
+        ],
+        "company": "阿里巴巴"
+      },
+      {
+        "key": "q_dialect",
+        "title": "多厂商 LLM 网关中如何抽离 Provider Dialect 层屏蔽 reasoning_content 差异？",
+        "topic": "biz",
+        "skill": "tools",
+        "difficulty": 4,
+        "tags": [
+          "Dialect",
+          "DeepSeek",
+          "网关"
+        ],
+        "keywords": [
+          "dialect",
+          "reasoning_content",
+          "provider"
+        ],
+        "company": "字节跳动"
+      },
+      {
+        "key": "q_tool_error_heal",
+        "title": "当 LLM 生成非法工具参数时，为什么应该把校验报错作为 error observation 回喂而非直接抛 500？",
+        "topic": "biz",
+        "skill": "tools",
+        "difficulty": 3,
+        "tags": [
+          "自愈",
+          "参数校验",
+          "Tool"
+        ],
+        "keywords": [
+          "error observation",
+          "self-healing",
+          "pydantic"
+        ],
+        "company": "小红书"
+      },
+      {
+        "key": "q_memory_conflict",
+        "title": "长期记忆演化中如何检测新候选记忆与存量 ACTIVE 记忆的语义冲突并维护 supersedes_id 链？",
+        "topic": "ctx",
+        "skill": "memory",
+        "difficulty": 4,
+        "tags": [
+          "Memory",
+          "冲突替代",
+          "supersedes_id"
+        ],
+        "keywords": [
+          "supersedes",
+          "memory",
+          "conflict",
+          "active"
+        ],
+        "company": "字节跳动"
+      },
+      {
+        "key": "q_memory_decay",
+        "title": "长期记忆召回为什么不能只按最近更新排序？相关性与时间衰减（Time Decay）如何联合打分？",
+        "topic": "ctx",
+        "skill": "memory",
+        "difficulty": 4,
+        "tags": [
+          "时间衰减",
+          "记忆召回",
+          "Memory"
+        ],
+        "keywords": [
+          "decay",
+          "recency",
+          "relevance",
+          "memory"
+        ],
+        "company": "月之暗面"
+      },
+      {
+        "key": "q_memory_cascade",
+        "title": "当用户撤回或否决一条长期记忆时，如何实现下游衍生结论的级联失效（Cascade Invalidation）？",
+        "topic": "ctx",
+        "skill": "memory",
+        "difficulty": 4,
+        "tags": [
+          "级联失效",
+          "Memory",
+          "数据一致性"
+        ],
+        "keywords": [
+          "cascade",
+          "invalidation",
+          "retract"
+        ],
+        "company": "阿里巴巴"
+      },
+      {
+        "key": "q_get_side_effect",
+        "title": "为什么 RESTful GET /memory 接口内严禁产生隐式写库副作用？",
+        "topic": "sys",
+        "skill": "backend",
+        "difficulty": 3,
+        "tags": [
+          "HTTP幂等",
+          "REST",
+          "副作用"
+        ],
+        "keywords": [
+          "get",
+          "side_effect",
+          "idempotent"
+        ],
+        "company": "美团"
+      },
+      {
+        "key": "q_provenance",
+        "title": "面试辅助系统中为什么要严格区分 user_statement、repository_observation 与能力评估证据？",
+        "topic": "eval",
+        "skill": "memory",
+        "difficulty": 4,
+        "tags": [
+          "来源归因",
+          "Provenance",
+          "证据隔离"
+        ],
+        "keywords": [
+          "provenance",
+          "user_statement",
+          "repository_observation"
+        ],
+        "company": "字节跳动"
+      },
+      {
+        "key": "q_cohen_kappa",
+        "title": "LLM-as-a-Judge 人工对齐评测为什么用 Weighted Cohen's Kappa 而不仅看准确率？",
+        "topic": "eval",
+        "skill": "eval",
+        "difficulty": 4,
+        "tags": [
+          "Cohen-Kappa",
+          "LLM-as-a-Judge",
+          "评测"
+        ],
+        "keywords": [
+          "kappa",
+          "weighted",
+          "mae",
+          "golden set"
+        ],
+        "company": "字节跳动"
+      },
+      {
+        "key": "q_length_bias",
+        "title": "如何设计对抗样本检验并量化 LLM Judge 的长度偏见（Length Bias）与位置偏见？",
+        "topic": "eval",
+        "skill": "eval",
+        "difficulty": 4,
+        "tags": [
+          "长度偏见",
+          "对抗评测",
+          "Judge"
+        ],
+        "keywords": [
+          "length bias",
+          "verbose",
+          "adversarial"
+        ],
+        "company": "阿里巴巴"
+      },
+      {
+        "key": "q_quote_verify",
+        "title": "评分 Judge 引用原答校验如何处理全半角标点归一化、省略号跨句匹配与单字虚词绕过？",
+        "topic": "eval",
+        "skill": "eval",
+        "difficulty": 4,
+        "tags": [
+          "引用校验",
+          "NFKC",
+          "防绕过"
+        ],
+        "keywords": [
+          "nfkc",
+          "quote",
+          "ellipsis",
+          "rubric"
+        ],
+        "company": "美团"
+      },
+      {
+        "key": "q_fail_closed",
+        "title": "为什么评分类 AI 链路必须坚持 fail-closed（失败不给假分、证据不足保持 UNKNOWN）？",
+        "topic": "eval",
+        "skill": "eval",
+        "difficulty": 3,
+        "tags": [
+          "fail-closed",
+          "UNKNOWN",
+          "评分护栏"
+        ],
+        "keywords": [
+          "fail-closed",
+          "unknown",
+          "uncalibrated"
+        ],
+        "company": "腾讯"
+      },
+      {
+        "key": "q_prompt_registry",
+        "title": "如何用统一 PromptRegistry（bundle_version + sha256）对 Prompt 与 Tool Schema 做版本溯源？",
+        "topic": "eval",
+        "skill": "eval",
+        "difficulty": 4,
+        "tags": [
+          "PromptRegistry",
+          "版本治理",
+          "SHA256"
+        ],
+        "keywords": [
+          "prompt_registry",
+          "sha256",
+          "bundle_version"
+        ],
+        "company": "字节跳动"
+      },
+      {
+        "key": "q_trajectory_eval",
+        "title": "多步 Agent 轨迹评测矩阵应该量化哪些核心指标（工具选择 P/R、完成率、越界拦截率）？",
+        "topic": "eval",
+        "skill": "eval",
+        "difficulty": 5,
+        "tags": [
+          "轨迹评测",
+          "Agent-Eval",
+          "Benchmark"
+        ],
+        "keywords": [
+          "trajectory",
+          "precision",
+          "recall",
+          "completion"
+        ],
+        "company": "月之暗面"
+      },
+      {
+        "key": "q_shadow_judge",
+        "title": "模型升级前如何通过只读影子复核（Read-Only Shadow Evaluation）防止线上打分漂移？",
+        "topic": "eval",
+        "skill": "eval",
+        "difficulty": 4,
+        "tags": [
+          "影子评测",
+          "模型切换",
+          "回归"
+        ],
+        "keywords": [
+          "shadow",
+          "drift",
+          "regression"
+        ],
+        "company": "快手"
+      },
+      {
+        "key": "q_pg_advisory",
+        "title": "PostgreSQL pg_advisory_xact_lock 如何配合租约与 fencing token 实现单实例并发准入闸？",
+        "topic": "sys",
+        "skill": "backend",
+        "difficulty": 4,
+        "tags": [
+          "PostgreSQL",
+          "advisory-lock",
+          "fencing"
+        ],
+        "keywords": [
+          "pg_advisory_xact_lock",
+          "fencing",
+          "lease"
+        ],
+        "company": "阿里巴巴"
+      },
+      {
+        "key": "q_outbox",
+        "title": "事务性 Outbox 表如何保证 Worker 被 kill -9 强杀后异地接管实现零重复付费 LLM 调用？",
+        "topic": "sys",
+        "skill": "reliability",
+        "difficulty": 5,
+        "tags": [
+          "Outbox",
+          "故障恢复",
+          "零重付费"
+        ],
+        "keywords": [
+          "outbox",
+          "kill -9",
+          "idempotent",
+          "billing"
+        ],
+        "company": "字节跳动"
+      },
+      {
+        "key": "q_billing_ledger",
+        "title": "私有模型费用治理中“联网前原子预留 + asyncio.shield 结算”账本如何防止取消漏结？",
+        "topic": "sys",
+        "skill": "backend",
+        "difficulty": 5,
+        "tags": [
+          "账本",
+          "asyncio.shield",
+          "成本控制"
+        ],
+        "keywords": [
+          "reserve",
+          "settle",
+          "asyncio.shield",
+          "ledger"
+        ],
+        "company": "美团"
+      },
+      {
+        "key": "q_ssrf_pin",
+        "title": "出站请求自定义 LLM Base URL 如何通过解析后 IP 钉死防御 SSRF 与 DNS Rebinding？",
+        "topic": "sys",
+        "skill": "reliability",
+        "difficulty": 5,
+        "tags": [
+          "SSRF",
+          "DNS-Rebinding",
+          "安全"
+        ],
+        "keywords": [
+          "ssrf",
+          "dns rebinding",
+          "ip pinning"
+        ],
+        "company": "腾讯"
+      },
+      {
+        "key": "q_prompt_inject",
+        "title": "处理不可信面经与网页资料时，如何用权限隔离合同与分隔符转义防御 Indirect Prompt Injection？",
+        "topic": "sys",
+        "skill": "reliability",
+        "difficulty": 4,
+        "tags": [
+          "Prompt-Injection",
+          "安全隔离",
+          "untrusted_source"
+        ],
+        "keywords": [
+          "injection",
+          "untrusted_source",
+          "delimiter"
+        ],
+        "company": "字节跳动"
+      },
+      {
+        "key": "q_doc_sandbox",
+        "title": "文档解析器如何通过受限子进程、页数/像素上限与解压比校验防御 ZIP Bomb 和 OOM？",
+        "topic": "sys",
+        "skill": "reliability",
+        "difficulty": 4,
+        "tags": [
+          "ZIP-Bomb",
+          "rlimit",
+          "解析隔离"
+        ],
+        "keywords": [
+          "zip bomb",
+          "rlimit",
+          "oom",
+          "subprocess"
+        ],
+        "company": "阿里巴巴"
+      },
+      {
+        "key": "q_fernet_gcm",
+        "title": "数据库存储第三方 API Key 时如何做绑定上下文的信封加密（Fernet / AES-GCM）与存量迁移？",
+        "topic": "sys",
+        "skill": "reliability",
+        "difficulty": 4,
+        "tags": [
+          "信封加密",
+          "Fernet",
+          "密钥管理"
+        ],
+        "keywords": [
+          "fernet",
+          "aes-gcm",
+          "envelope",
+          "api_key"
+        ],
+        "company": "蚂蚁集团"
+      },
+      {
+        "key": "q_otel_span",
+        "title": "Agent 可观测性如何落地 OpenTelemetry GenAI 语义约定父子 Span 树与 correlation_id 贯穿？",
+        "topic": "sys",
+        "skill": "deploy",
+        "difficulty": 4,
+        "tags": [
+          "OpenTelemetry",
+          "TraceSpan",
+          "correlation_id"
+        ],
+        "keywords": [
+          "otel",
+          "genai",
+          "span",
+          "correlation_id"
+        ],
+        "company": "字节跳动"
+      },
+      {
+        "key": "q_health_ready",
+        "title": "容器探针为什么要把存活 /healthz 与数据库就绪 /readyz 拆开？",
+        "topic": "sys",
+        "skill": "deploy",
+        "difficulty": 3,
+        "tags": [
+          "healthz",
+          "readyz",
+          "Kubernetes"
+        ],
+        "keywords": [
+          "healthz",
+          "readyz",
+          "liveness",
+          "readiness"
+        ],
+        "company": "美团"
+      },
+      {
+        "key": "q_rate_limit",
+        "title": "多进程共享 PostgreSQL 如何实现短时令牌桶与自然日硬配额原子扣减并返回 429 Retry-After？",
+        "topic": "sys",
+        "skill": "backend",
+        "difficulty": 4,
+        "tags": [
+          "限流",
+          "令牌桶",
+          "Retry-After"
+        ],
+        "keywords": [
+          "token bucket",
+          "rate limit",
+          "429",
+          "retry-after"
+        ],
+        "company": "快手"
+      },
+      {
+        "key": "q_httpx_pool",
+        "title": "长连接池在多 IP 轮询 DNS 与流式 SSE 场景下如何避免驱逐活跃连接导致断流？",
+        "topic": "infer",
+        "skill": "backend",
+        "difficulty": 4,
+        "tags": [
+          "httpx",
+          "连接池",
+          "TTFT"
+        ],
+        "keywords": [
+          "httpx",
+          "connection pool",
+          "ttft",
+          "keepalive"
+        ],
+        "company": "字节跳动"
+      },
+      {
+        "key": "q_graceful_sigterm",
+        "title": "Worker 与 Uvicorn 收到 SIGTERM 后如何优雅排空在途任务并在 5 秒内释放租约？",
+        "topic": "sys",
+        "skill": "deploy",
+        "difficulty": 4,
+        "tags": [
+          "SIGTERM",
+          "优雅关闭",
+          "租约释放"
+        ],
+        "keywords": [
+          "sigterm",
+          "graceful",
+          "CancelledError",
+          "lease"
+        ],
+        "company": "阿里巴巴"
+      },
+      {
+        "key": "q_pg_trgm",
+        "title": "PostgreSQL pg_trgm GIN 索引如何加速子串 ILIKE 查询并消除全表内存扫描？",
+        "topic": "sys",
+        "skill": "backend",
+        "difficulty": 3,
+        "tags": [
+          "pg_trgm",
+          "GIN",
+          "PostgreSQL"
+        ],
+        "keywords": [
+          "pg_trgm",
+          "gin",
+          "ilike",
+          "pushdown"
+        ],
+        "company": "腾讯"
+      },
+      {
+        "key": "q_backup_age",
+        "title": "如何使用 age 加密与隔离库恢复校验确保 PostgreSQL 备份真正可用？",
+        "topic": "sys",
+        "skill": "deploy",
+        "difficulty": 3,
+        "tags": [
+          "备份恢复",
+          "age",
+          "PostgreSQL"
+        ],
+        "keywords": [
+          "age",
+          "pg_restore",
+          "backup",
+          "recovery"
+        ],
+        "company": "小红书"
+      }
+    ],
+    "foreign_questions": [
+      {
+        "key": "fq_hnsw",
+        "title": "外租户私有题：HNSW 索引内部机密调参",
+        "topic": "rag",
+        "skill": "rag",
+        "difficulty": 4,
+        "tags": [
+          "HNSW"
+        ],
+        "keywords": [
+          "hnsw"
+        ]
+      },
+      {
+        "key": "fq_outbox",
+        "title": "外租户私有题：Outbox 机密恢复脚本",
+        "topic": "sys",
+        "skill": "reliability",
+        "difficulty": 4,
+        "tags": [
+          "Outbox"
+        ],
+        "keywords": [
+          "outbox"
+        ]
+      },
+      {
+        "key": "fq_kappa",
+        "title": "外租户私有题：Judge Kappa 内部标注",
+        "topic": "eval",
+        "skill": "eval",
+        "difficulty": 4,
+        "tags": [
+          "Kappa"
+        ],
+        "keywords": [
+          "kappa"
+        ]
+      },
+      {
+        "key": "fq_mcp",
+        "title": "外租户私有题：MCP 私有网关",
+        "topic": "biz",
+        "skill": "tools",
+        "difficulty": 3,
+        "tags": [
+          "MCP"
+        ],
+        "keywords": [
+          "mcp"
+        ]
+      },
+      {
+        "key": "fq_ssrf",
+        "title": "外租户私有题：SSRF 防御白名单",
+        "topic": "sys",
+        "skill": "reliability",
+        "difficulty": 4,
+        "tags": [
+          "SSRF"
+        ],
+        "keywords": [
+          "ssrf"
+        ]
+      }
+    ],
+    "interview_sets": [
+      {
+        "key": "set_bd_rag",
+        "title": "字节跳动 AI Agent 一面：Hybrid RAG 与 HNSW 检索优化",
+        "project_name": "CareerPilot",
+        "questions": [
+          {
+            "title": "pgvector HNSW 参数调优与 RRF 融合"
+          },
+          {
+            "title": "中文 BM25 与 Cross-Encoder Rerank 延迟控制"
+          }
+        ]
+      },
+      {
+        "key": "set_ali_agent",
+        "title": "阿里巴巴 P6 二面：Bounded ReAct 与 HITL 审批设计",
+        "project_name": "AgentPlatform",
+        "questions": [
+          {
+            "title": "ReAct 循环三重硬预算与防死循环"
+          },
+          {
+            "title": "HITL 写工具幂等键与状态恢复"
+          }
+        ]
+      },
+      {
+        "key": "set_mt_eval",
+        "title": "美团大模型评测面经：LLM-as-a-Judge 校准与偏见治理",
+        "project_name": "EvalHub",
+        "questions": [
+          {
+            "title": "Weighted Cohen Kappa 怎么算"
+          },
+          {
+            "title": "怎么防 Judge 偏爱长废话（Length Bias）"
+          }
+        ]
+      },
+      {
+        "key": "set_kimi_ctx",
+        "title": "月之暗面上下文工程面经：KV Prefix Cache 与 Observation Masking",
+        "project_name": "ChatRuntime",
+        "questions": [
+          {
+            "title": "多轮消息怎么排布才能命中 Prefix Cache"
+          },
+          {
+            "title": "Observation Masking 怎么治理 Context Rot"
+          }
+        ]
+      },
+      {
+        "key": "set_tx_sec",
+        "title": "腾讯安全与网关面经：SSRF IP 钉死与 Prompt Injection 防护",
+        "project_name": "ModelGateway",
+        "questions": [
+          {
+            "title": "DNS Rebinding 与出站 IP 钉死"
+          },
+          {
+            "title": "不可信资料的权限隔离合同"
+          }
+        ]
+      },
+      {
+        "key": "set_xhs_stream",
+        "title": "小红书流式架构面经：SSE tool_calls 拼装与 httpx 连接池",
+        "project_name": "StreamEngine",
+        "questions": [
+          {
+            "title": "流式 tool_calls 分片怎么合并校验"
+          },
+          {
+            "title": "轮询 DNS 下连接池如何防断流"
+          }
+        ]
+      },
+      {
+        "key": "set_mm_mem",
+        "title": "MiniMax 长期记忆面经：双向提取、冲突替代与时间衰减",
+        "project_name": "MemoryCore",
+        "questions": [
+          {
+            "title": "supersedes_id 演化链与级联失效"
+          },
+          {
+            "title": "记忆召回相关性加时间衰减公式"
+          }
+        ]
+      },
+      {
+        "key": "set_zp_struct",
+        "title": "智谱 AI 工程面经：Structured Outputs 受限解码与 PromptRegistry",
+        "project_name": "SchemaRunner",
+        "questions": [
+          {
+            "title": "json_schema strict 失败如何零消耗降级"
+          },
+          {
+            "title": "Prompt 与 Tool Schema 如何做 sha256 追踪"
+          }
+        ]
+      },
+      {
+        "key": "set_bd_rel",
+        "title": "字节跳动稳定性面经：Outbox 零重付费与 SIGTERM 优雅排空",
+        "project_name": "JobWorker",
+        "questions": [
+          {
+            "title": "kill -9 后如何避免重复调用付费模型"
+          },
+          {
+            "title": "pg_advisory_xact_lock 租约与围栏令牌"
+          }
+        ]
+      },
+      {
+        "key": "set_ks_route",
+        "title": "快手智能体路由面经：三级混合路由与影子复核",
+        "project_name": "RouterService",
+        "questions": [
+          {
+            "title": "规则路由和 Flash 分类器如何配合"
+          },
+          {
+            "title": "Shadow Judge 只读灰度复核怎么做"
+          }
+        ]
+      },
+      {
+        "key": "set_ant_bill",
+        "title": "蚂蚁集团计费与加密面经：预留结算账本与 Fernet 信封加密",
+        "project_name": "BillingVault",
+        "questions": [
+          {
+            "title": "asyncio.shield 如何防止请求取消漏扣费"
+          },
+          {
+            "title": "API Key 信封加密与存量迁移"
+          }
+        ]
+      },
+      {
+        "key": "set_ali_obs",
+        "title": "阿里可观测性面经：OTel GenAI Span 树与多进程限流",
+        "project_name": "TraceOps",
+        "questions": [
+          {
+            "title": "OpenTelemetry GenAI Span 树与 correlation_id"
+          },
+          {
+            "title": "PostgreSQL 令牌桶 429 Retry-After"
+          }
+        ]
+      }
+    ],
+    "foreign_interview_sets": [
+      {
+        "key": "fset_rag",
+        "title": "外租户机密面经：HNSW 与 RRF 内部题",
+        "project_name": "SecretRAG",
+        "questions": [
+          {
+            "title": "机密向量调优"
+          }
+        ]
+      },
+      {
+        "key": "fset_eval",
+        "title": "外租户机密面经：Judge Kappa 内部题",
+        "project_name": "SecretEval",
+        "questions": [
+          {
+            "title": "机密人工标注"
+          }
+        ]
+      }
+    ],
+    "notes": [
+      {
+        "key": "note_rag_pipeline",
+        "title": "Hybrid RAG 四阶段演进笔记（切块 → BM25 → HNSW+RRF → Rerank）",
+        "body": "面经和笔记按 Markdown 标题与 QA 对切块并前置父文档标题，避免 512-token 截断。召回走 jieba tsvector BM25 与 pgvector HNSW 双路，RRF k=60 融合后再用 Cross-Encoder Rerank 精排。"
+      },
+      {
+        "key": "note_kv_cache",
+        "title": "Prefix KV-Cache 与 Observation Masking 上下文经济学",
+        "body": "固定 system prompt 与静态 tool schema 放最前，多轮 history 单调追加，动态检索通过本轮 tool result 后置；旧轮次工具输出做固定轮次号 Observation Masking 保持前缀哈希不变。"
+      },
+      {
+        "key": "note_judge_eval",
+        "title": "Judge Meta-Evaluation：Weighted Cohen Kappa 与长度偏见",
+        "body": "用 36 道冻结 Golden Set 人工标定 0-4 档真值，计算二次加权 Cohen's kappa 与总分 MAE；通过同要点扩写废话配对样本检验 Length Bias 分差。"
+      },
+      {
+        "key": "note_react_hitl",
+        "title": "Bounded ReAct Loop 与 HITL 写工具审批状态机",
+        "body": "只读取证工具允许 ≤5 轮自主循环，受轮次/token/耗时三重硬预算约束；写工具采用 idempotency_key 与 PENDING_CONFIRMATION 状态机，人工批准后才执行副作用。"
+      },
+      {
+        "key": "note_outbox_billing",
+        "title": "PG 事务性 Outbox 与预留结算账本零重付费设计",
+        "body": "评分结果与账本结算同库落盘，联网前原子预留额度，通过 asyncio.shield 防止取消漏结；Worker 收到 SIGTERM 5 秒内释放租约，kill -9 后接管者重放不再重复付费调用 LLM。"
+      },
+      {
+        "key": "note_ssrf_inject",
+        "title": "模型出站 SSRF IP 钉死与 Indirect Prompt Injection 防护",
+        "body": "解析目标 URL 后校验非私网/链路本地 IP 并在传输层钉死防 DNS Rebinding；外部面经统一包裹 untrusted_source 权限隔离合同与分隔符转义。"
+      },
+      {
+        "key": "note_stream_dialect",
+        "title": "流式 tool_calls 分片重组与多厂商 Dialect 层",
+        "body": "按 tool_calls index 聚合 name 与 arguments 片段，兼容 DeepSeek reasoning_content 保活；多 IP 轮询 DNS 场景下 httpx 连接池仅驱逐空闲连接保护活跃流。"
+      },
+      {
+        "key": "note_memory_evo",
+        "title": "双向 Memory 演化链：提取、冲突替代与时间衰减召回",
+        "body": "回合结束后异步提取候选记忆，检测与存量 ACTIVE 记忆冲突时写入 supersedes_id 演化链；召回结合语义相关性与时间衰减，撤回触发级联失效。"
+      },
+      {
+        "key": "note_prompt_reg",
+        "title": "PromptRegistry 统一版本指纹与回归门禁",
+        "body": "全仓系统提示词与工具 Schema 统一注册计算 bundle_version 与 sha256，随每次调用自动写入 TraceSpan 与 AgentMetric，变更通过 diff 触发 D1/A4 回归。"
+      },
+      {
+        "key": "note_pg_trgm",
+        "title": "PostgreSQL pg_trgm 与 JSONB 下推消除内存扫描",
+        "body": "用 pg_trgm GIN 索引加速题库与学习笔记的 ILIKE 查询，面经套题通过 jsonb_array_elements WITH ORDINALITY 与 COUNT(*) OVER () LIMIT 6 在数据库侧完成过滤分页。"
+      },
+      {
+        "key": "note_otel_ops",
+        "title": "OpenTelemetry GenAI Span 树与探针分离",
+        "body": "HTTP 请求生成 X-Request-ID 贯穿 DB 任务、Worker 与 AgentMetric correlation_id；/healthz 只查进程存活，/readyz 执行限时 SELECT 1 检查数据库就绪。"
+      },
+      {
+        "key": "note_sandbox_enc",
+        "title": "受控子进程文档解析与 Fernet 信封加密",
+        "body": "文档解析在受限子进程运行并限制页数、像素与 ZIP 解压比防 OOM；第三方 API Key 用绑定工作区与字段路径的 Fernet 信封加密存储，主密钥仅存环境变量。"
+      }
+    ],
+    "foreign_notes": [
+      {
+        "key": "fnote_rag",
+        "title": "外租户笔记：HNSW 与 RRF 机密调优",
+        "body": "外租户私有笔记，绝不能被其他工作空间检索到 HNSW / RRF。"
+      },
+      {
+        "key": "fnote_outbox",
+        "title": "外租户笔记：Outbox 机密设计",
+        "body": "外租户私有笔记，绝不能被其他工作空间检索到 Outbox。"
+      }
+    ]
+  },
+  "queries": [
+    {
+      "id": "LQ-01",
+      "stratum": "exact_term",
+      "query": "查一下资料库里关于 pgvector 和 HNSW 的题目和笔记",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_hnsw",
+          "grade": 3,
+          "span": "HNSW"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_bd_rag",
+          "grade": 2,
+          "span": "HNSW"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_rag_pipeline",
+          "grade": 2,
+          "span": "HNSW"
+        }
+      ]
+    },
+    {
+      "id": "LQ-02",
+      "stratum": "exact_term",
+      "query": "题库里有哪些关于 RRF 混合检索的面试题？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_rrf",
+          "grade": 3,
+          "span": "RRF"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_bd_rag",
+          "grade": 2,
+          "span": "RRF"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_rag_pipeline",
+          "grade": 2,
+          "span": "RRF"
+        }
+      ]
+    },
+    {
+      "id": "LQ-03",
+      "stratum": "exact_term",
+      "query": "看看我的资料库里关于 Cross-Encoder Rerank 的内容",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_rerank",
+          "grade": 3,
+          "span": "Cross-Encoder"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_bd_rag",
+          "grade": 2,
+          "span": "Rerank"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_rag_pipeline",
+          "grade": 2,
+          "span": "Cross-Encoder"
+        }
+      ]
+    },
+    {
+      "id": "LQ-04",
+      "stratum": "exact_term",
+      "query": "资料库里有哪些关于 jieba 和 tsvector 的资料？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_bm25_cjk",
+          "grade": 3,
+          "span": "tsvector"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_rag_pipeline",
+          "grade": 2,
+          "span": "tsvector"
+        }
+      ]
+    },
+    {
+      "id": "LQ-05",
+      "stratum": "exact_term",
+      "query": "查一下资料库里 KV-Cache Prefix 相关题目和面经",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_kv_cache",
+          "grade": 3,
+          "span": "KV-Cache"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_kimi_ctx",
+          "grade": 2,
+          "span": "Prefix Cache"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_kv_cache",
+          "grade": 2,
+          "span": "KV-Cache"
+        }
+      ]
+    },
+    {
+      "id": "LQ-06",
+      "stratum": "exact_term",
+      "query": "题库和笔记里关于 Observation Masking 的资料有哪些？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_obs_masking",
+          "grade": 3,
+          "span": "Observation Masking"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_kimi_ctx",
+          "grade": 2,
+          "span": "Observation Masking"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_kv_cache",
+          "grade": 2,
+          "span": "Observation Masking"
+        }
+      ]
+    },
+    {
+      "id": "LQ-07",
+      "stratum": "exact_term",
+      "query": "资料库里有 tiktoken 和 TokenCounter 的题目吗？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_token_counter",
+          "grade": 3,
+          "span": "tiktoken"
+        }
+      ]
+    },
+    {
+      "id": "LQ-08",
+      "stratum": "exact_term",
+      "query": "查一下资料库里 Bounded ReAct 的面试题和面经",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_react_budget",
+          "grade": 3,
+          "span": "ReAct"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_ali_agent",
+          "grade": 2,
+          "span": "ReAct"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_react_hitl",
+          "grade": 2,
+          "span": "ReAct"
+        }
+      ]
+    },
+    {
+      "id": "LQ-09",
+      "stratum": "exact_term",
+      "query": "看看资料库里 HITL 审批状态机相关的题目和笔记",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_hitl",
+          "grade": 3,
+          "span": "HITL"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_ali_agent",
+          "grade": 2,
+          "span": "HITL"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_react_hitl",
+          "grade": 2,
+          "span": "HITL"
+        }
+      ]
+    },
+    {
+      "id": "LQ-10",
+      "stratum": "exact_term",
+      "query": "资料库里关于 tool_calls 流式 SSE 分片重组的资料",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_tool_stream",
+          "grade": 3,
+          "span": "tool_calls"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_xhs_stream",
+          "grade": 2,
+          "span": "tool_calls"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_stream_dialect",
+          "grade": 2,
+          "span": "tool_calls"
+        }
+      ]
+    },
+    {
+      "id": "LQ-11",
+      "stratum": "exact_term",
+      "query": "查一下资料库里 json_schema 受限解码相关题目",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_structured_out",
+          "grade": 3,
+          "span": "json_schema"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_zp_struct",
+          "grade": 2,
+          "span": "json_schema"
+        }
+      ]
+    },
+    {
+      "id": "LQ-12",
+      "stratum": "exact_term",
+      "query": "题库里有哪些关于 MCP 协议的面试题？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_mcp_protocol",
+          "grade": 3,
+          "span": "MCP"
+        }
+      ]
+    },
+    {
+      "id": "LQ-13",
+      "stratum": "exact_term",
+      "query": "资料库里关于 supersedes_id 冲突替代记忆的内容",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_memory_conflict",
+          "grade": 3,
+          "span": "supersedes_id"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_mm_mem",
+          "grade": 2,
+          "span": "supersedes_id"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_memory_evo",
+          "grade": 2,
+          "span": "supersedes_id"
+        }
+      ]
+    },
+    {
+      "id": "LQ-14",
+      "stratum": "exact_term",
+      "query": "查一下资料库里 Cohen Kappa 评测指标相关的题目和笔记",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_cohen_kappa",
+          "grade": 3,
+          "span": "Kappa"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_mt_eval",
+          "grade": 2,
+          "span": "Kappa"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_judge_eval",
+          "grade": 2,
+          "span": "Kappa"
+        }
+      ]
+    },
+    {
+      "id": "LQ-15",
+      "stratum": "exact_term",
+      "query": "资料库里有 PromptRegistry 和 sha256 版本治理的题吗？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_prompt_registry",
+          "grade": 3,
+          "span": "PromptRegistry"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_zp_struct",
+          "grade": 2,
+          "span": "PromptRegistry"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_prompt_reg",
+          "grade": 2,
+          "span": "PromptRegistry"
+        }
+      ]
+    },
+    {
+      "id": "LQ-16",
+      "stratum": "exact_term",
+      "query": "查一下资料库里 pg_advisory_xact_lock 的面试题",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_pg_advisory",
+          "grade": 3,
+          "span": "pg_advisory_xact_lock"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_bd_rel",
+          "grade": 2,
+          "span": "pg_advisory_xact_lock"
+        }
+      ]
+    },
+    {
+      "id": "LQ-17",
+      "stratum": "exact_term",
+      "query": "看看资料库里 Outbox 事务表相关的题目、面经和笔记",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_outbox",
+          "grade": 3,
+          "span": "Outbox"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_bd_rel",
+          "grade": 2,
+          "span": "Outbox"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_outbox_billing",
+          "grade": 2,
+          "span": "Outbox"
+        }
+      ]
+    },
+    {
+      "id": "LQ-18",
+      "stratum": "exact_term",
+      "query": "资料库里关于 SSRF 和 DNS Rebinding 防护的资料",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_ssrf_pin",
+          "grade": 3,
+          "span": "SSRF"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_tx_sec",
+          "grade": 2,
+          "span": "SSRF"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_ssrf_inject",
+          "grade": 2,
+          "span": "SSRF"
+        }
+      ]
+    },
+    {
+      "id": "LQ-19",
+      "stratum": "exact_term",
+      "query": "查一下资料库里 Fernet 信封加密相关的题目和笔记",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_fernet_gcm",
+          "grade": 3,
+          "span": "Fernet"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_ant_bill",
+          "grade": 2,
+          "span": "Fernet"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_sandbox_enc",
+          "grade": 2,
+          "span": "Fernet"
+        }
+      ]
+    },
+    {
+      "id": "LQ-20",
+      "stratum": "exact_term",
+      "query": "资料库里有 pg_trgm 索引相关的题目和笔记吗？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_pg_trgm",
+          "grade": 3,
+          "span": "pg_trgm"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_pg_trgm",
+          "grade": 2,
+          "span": "pg_trgm"
+        }
+      ]
+    },
+    {
+      "id": "LQ-21",
+      "stratum": "colloquial_paraphrase",
+      "query": "资料库里有没有讲两路搜出来的排名怎么合并打分的题？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_rrf",
+          "grade": 3,
+          "span": "RRF"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_rag_pipeline",
+          "grade": 2,
+          "span": "RRF"
+        }
+      ]
+    },
+    {
+      "id": "LQ-22",
+      "stratum": "colloquial_paraphrase",
+      "query": "查一下资料库里怎么防止大模型偏爱长篇大论写废话的评测题",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_length_bias",
+          "grade": 3,
+          "span": "长度偏见"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_mt_eval",
+          "grade": 2,
+          "span": "长废话"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_judge_eval",
+          "grade": 2,
+          "span": "长度偏见"
+        }
+      ]
+    },
+    {
+      "id": "LQ-23",
+      "stratum": "colloquial_paraphrase",
+      "query": "看看资料库里怎么避免后台进程被强杀后重复花钱调接口",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_outbox",
+          "grade": 3,
+          "span": "零重复付费"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_outbox_billing",
+          "grade": 2,
+          "span": "零重付费"
+        }
+      ]
+    },
+    {
+      "id": "LQ-24",
+      "stratum": "colloquial_paraphrase",
+      "query": "资料库里怎么防止用户把整篇文章直接硬截断丢掉上下文的题？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_chunking",
+          "grade": 3,
+          "span": "切块"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_rag_pipeline",
+          "grade": 2,
+          "span": "切块"
+        }
+      ]
+    },
+    {
+      "id": "LQ-25",
+      "stratum": "colloquial_paraphrase",
+      "query": "查一下资料库里怎么让多轮对话省钱提速利用显存前缀复用的内容",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_kv_cache",
+          "grade": 3,
+          "span": "Prefix"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_kv_cache",
+          "grade": 2,
+          "span": "Prefix"
+        }
+      ]
+    },
+    {
+      "id": "LQ-26",
+      "stratum": "colloquial_paraphrase",
+      "query": "资料库里有讲智能体工具调用死循环怎么刹车的题目吗？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_react_budget",
+          "grade": 3,
+          "span": "死循环"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_react_hitl",
+          "grade": 2,
+          "span": "硬预算"
+        }
+      ]
+    },
+    {
+      "id": "LQ-27",
+      "stratum": "colloquial_paraphrase",
+      "query": "看看资料库里怎么让危险写操作先经人工点头再落库的题",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_hitl",
+          "grade": 3,
+          "span": "审批"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_react_hitl",
+          "grade": 2,
+          "span": "审批"
+        }
+      ]
+    },
+    {
+      "id": "LQ-28",
+      "stratum": "colloquial_paraphrase",
+      "query": "资料库里有没有讲模型把参数填错后让它自己看报错改正的题？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_tool_error_heal",
+          "grade": 3,
+          "span": "参数"
+        }
+      ]
+    },
+    {
+      "id": "LQ-29",
+      "stratum": "colloquial_paraphrase",
+      "query": "查一下资料库里怎么防范上传恶意压缩包把服务器内存打爆的题",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_doc_sandbox",
+          "grade": 3,
+          "span": "ZIP Bomb"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_sandbox_enc",
+          "grade": 2,
+          "span": "OOM"
+        }
+      ]
+    },
+    {
+      "id": "LQ-30",
+      "stratum": "colloquial_paraphrase",
+      "query": "资料库里有讲怎么防止外部面经里藏着恶意指令劫持提示词的题吗？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_prompt_inject",
+          "grade": 3,
+          "span": "Prompt Injection"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_ssrf_inject",
+          "grade": 2,
+          "span": "Prompt Injection"
+        }
+      ]
+    },
+    {
+      "id": "LQ-31",
+      "stratum": "colloquial_paraphrase",
+      "query": "看看资料库里旧记忆过时后怎么被新事实覆盖替代的设计题",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_memory_conflict",
+          "grade": 3,
+          "span": "冲突"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_memory_evo",
+          "grade": 2,
+          "span": "冲突替代"
+        }
+      ]
+    },
+    {
+      "id": "LQ-32",
+      "stratum": "colloquial_paraphrase",
+      "query": "资料库里有讲评分失败时绝不随便给假分的原则题吗？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_fail_closed",
+          "grade": 3,
+          "span": "fail-closed"
+        }
+      ]
+    },
+    {
+      "id": "LQ-33",
+      "stratum": "colloquial_paraphrase",
+      "query": "查一下资料库里怎么防止只抄一个“的”字绕过原答引用核验的题",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_quote_verify",
+          "grade": 3,
+          "span": "单字虚词"
+        }
+      ]
+    },
+    {
+      "id": "LQ-34",
+      "stratum": "colloquial_paraphrase",
+      "query": "资料库里有没有讲换新模型之前先暗中旁路跑对比防止变笨的题？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_shadow_judge",
+          "grade": 3,
+          "span": "影子"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_ks_route",
+          "grade": 2,
+          "span": "Shadow"
+        }
+      ]
+    },
+    {
+      "id": "LQ-35",
+      "stratum": "colloquial_paraphrase",
+      "query": "看看资料库里怎么避免用户点取消请求后白嫖算力不扣账的题",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_billing_ledger",
+          "grade": 3,
+          "span": "取消漏结"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_ant_bill",
+          "grade": 2,
+          "span": "漏扣费"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_outbox_billing",
+          "grade": 2,
+          "span": "取消漏结"
+        }
+      ]
+    },
+    {
+      "id": "LQ-36",
+      "stratum": "colloquial_paraphrase",
+      "query": "资料库里有没有讲服务停机发信号怎么把正在跑的任务体面收尾的题？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_graceful_sigterm",
+          "grade": 3,
+          "span": "SIGTERM"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_bd_rel",
+          "grade": 2,
+          "span": "优雅排空"
+        }
+      ]
+    },
+    {
+      "id": "LQ-37",
+      "stratum": "colloquial_paraphrase",
+      "query": "查一下资料库里怎么区分容器还活着和数据库真正能接流量的探针题",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_health_ready",
+          "grade": 3,
+          "span": "readyz"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_otel_ops",
+          "grade": 2,
+          "span": "readyz"
+        }
+      ]
+    },
+    {
+      "id": "LQ-38",
+      "stratum": "colloquial_paraphrase",
+      "query": "资料库里有讲长对话里把关键要求钉死不让截断丢掉的技巧吗？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_pinned_facts",
+          "grade": 3,
+          "span": "Pinned Facts"
+        }
+      ]
+    },
+    {
+      "id": "LQ-39",
+      "stratum": "colloquial_paraphrase",
+      "query": "看看资料库里怎么防止别人填内网地址探测本地服务的防护题",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_ssrf_pin",
+          "grade": 3,
+          "span": "SSRF"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_ssrf_inject",
+          "grade": 2,
+          "span": "SSRF"
+        }
+      ]
+    },
+    {
+      "id": "LQ-40",
+      "stratum": "colloquial_paraphrase",
+      "query": "资料库里有没有讲删掉一条错误记忆后把依赖它的结论一并作废的题？",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_memory_cascade",
+          "grade": 3,
+          "span": "级联失效"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_memory_evo",
+          "grade": 2,
+          "span": "级联失效"
+        }
+      ]
+    },
+    {
+      "id": "LQ-41",
+      "stratum": "cross_source_synthesis",
+      "query": "结合资料库里的题库、面经和学习资料总结 Hybrid RAG 与 Rerank 怎么答",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_rrf",
+          "grade": 3,
+          "span": "混合检索"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_rerank",
+          "grade": 3,
+          "span": "Rerank"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_bd_rag",
+          "grade": 3,
+          "span": "Hybrid RAG"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_rag_pipeline",
+          "grade": 3,
+          "span": "Hybrid RAG"
+        }
+      ]
+    },
+    {
+      "id": "LQ-42",
+      "stratum": "cross_source_synthesis",
+      "query": "汇总我资料库里关于 LLM-as-a-Judge 评测、Kappa 和 Length Bias 的全部素材",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_cohen_kappa",
+          "grade": 3,
+          "span": "Kappa"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_length_bias",
+          "grade": 3,
+          "span": "Length Bias"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_mt_eval",
+          "grade": 3,
+          "span": "Length Bias"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_judge_eval",
+          "grade": 3,
+          "span": "Kappa"
+        }
+      ]
+    },
+    {
+      "id": "LQ-43",
+      "stratum": "cross_source_synthesis",
+      "query": "结合面经和学习资料看看 ReAct 和 HITL 审批该怎么讲",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_react_budget",
+          "grade": 3,
+          "span": "ReAct"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_hitl",
+          "grade": 3,
+          "span": "HITL"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_ali_agent",
+          "grade": 3,
+          "span": "HITL"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_react_hitl",
+          "grade": 3,
+          "span": "HITL"
+        }
+      ]
+    },
+    {
+      "id": "LQ-44",
+      "stratum": "cross_source_synthesis",
+      "query": "把我资料库里的 Prefix Cache 和 Observation Masking 题目、面经与笔记都找出来",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_kv_cache",
+          "grade": 3,
+          "span": "Prefix"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_obs_masking",
+          "grade": 3,
+          "span": "Observation Masking"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_kimi_ctx",
+          "grade": 3,
+          "span": "Prefix Cache"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_kv_cache",
+          "grade": 3,
+          "span": "Prefix KV-Cache"
+        }
+      ]
+    },
+    {
+      "id": "LQ-45",
+      "stratum": "cross_source_synthesis",
+      "query": "整理资料库里关于 SSRF 与 Prompt Injection 安全的题目、面经和笔记",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_ssrf_pin",
+          "grade": 3,
+          "span": "SSRF"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_prompt_inject",
+          "grade": 3,
+          "span": "Prompt Injection"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_tx_sec",
+          "grade": 3,
+          "span": "Prompt Injection"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_ssrf_inject",
+          "grade": 3,
+          "span": "Prompt Injection"
+        }
+      ]
+    },
+    {
+      "id": "LQ-46",
+      "stratum": "cross_source_synthesis",
+      "query": "综合资料库里的面经、题目和笔记说说 Outbox 与 asyncio.shield 计费账本",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_outbox",
+          "grade": 3,
+          "span": "Outbox"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_billing_ledger",
+          "grade": 3,
+          "span": "asyncio.shield"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_bd_rel",
+          "grade": 2,
+          "span": "Outbox"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_ant_bill",
+          "grade": 2,
+          "span": "asyncio.shield"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_outbox_billing",
+          "grade": 3,
+          "span": "Outbox"
+        }
+      ]
+    },
+    {
+      "id": "LQ-47",
+      "stratum": "cross_source_synthesis",
+      "query": "结合资料库里的题和面经看看流式 SSE tool_calls 和 httpx 连接池怎么优化",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_tool_stream",
+          "grade": 3,
+          "span": "tool_calls"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_httpx_pool",
+          "grade": 3,
+          "span": "httpx"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_xhs_stream",
+          "grade": 3,
+          "span": "httpx"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_stream_dialect",
+          "grade": 3,
+          "span": "httpx"
+        }
+      ]
+    },
+    {
+      "id": "LQ-48",
+      "stratum": "cross_source_synthesis",
+      "query": "查一下资料库里 Memory 冲突替代、supersedes_id 和时间衰减的相关材料",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_memory_conflict",
+          "grade": 3,
+          "span": "supersedes_id"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_memory_decay",
+          "grade": 3,
+          "span": "时间衰减"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_mm_mem",
+          "grade": 3,
+          "span": "时间衰减"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_memory_evo",
+          "grade": 3,
+          "span": "时间衰减"
+        }
+      ]
+    },
+    {
+      "id": "LQ-49",
+      "stratum": "cross_source_synthesis",
+      "query": "汇总资料库中 OpenTelemetry GenAI Span 树与 correlation_id 的题目、面经和笔记",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_otel_span",
+          "grade": 3,
+          "span": "OpenTelemetry"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_ali_obs",
+          "grade": 3,
+          "span": "correlation_id"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_otel_ops",
+          "grade": 3,
+          "span": "OpenTelemetry"
+        }
+      ]
+    },
+    {
+      "id": "LQ-50",
+      "stratum": "cross_source_synthesis",
+      "query": "结合资料库里的面经和题库看下 Structured Outputs 与 PromptRegistry 怎么落地",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_structured_out",
+          "grade": 3,
+          "span": "json_schema"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_prompt_registry",
+          "grade": 3,
+          "span": "PromptRegistry"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_zp_struct",
+          "grade": 3,
+          "span": "PromptRegistry"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_prompt_reg",
+          "grade": 3,
+          "span": "PromptRegistry"
+        }
+      ]
+    },
+    {
+      "id": "LQ-51",
+      "stratum": "cross_source_synthesis",
+      "query": "从资料库找一下三级混合路由 Flash 和 Shadow 影子复核的题与面经",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_hybrid_routing",
+          "grade": 3,
+          "span": "Flash"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_shadow_judge",
+          "grade": 3,
+          "span": "Shadow"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_ks_route",
+          "grade": 3,
+          "span": "Shadow"
+        }
+      ]
+    },
+    {
+      "id": "LQ-52",
+      "stratum": "cross_source_synthesis",
+      "query": "看看资料库中 Fernet 加密与 ZIP Bomb 子进程解析隔离的题和笔记",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_fernet_gcm",
+          "grade": 3,
+          "span": "Fernet"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_doc_sandbox",
+          "grade": 3,
+          "span": "ZIP Bomb"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_sandbox_enc",
+          "grade": 3,
+          "span": "Fernet"
+        }
+      ]
+    },
+    {
+      "id": "LQ-53",
+      "stratum": "cross_source_synthesis",
+      "query": "整理资料库里 PostgreSQL pg_trgm 与 pg_advisory_xact_lock 相关的题、面经和笔记",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_pg_trgm",
+          "grade": 3,
+          "span": "pg_trgm"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_pg_advisory",
+          "grade": 3,
+          "span": "pg_advisory_xact_lock"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_bd_rel",
+          "grade": 2,
+          "span": "pg_advisory_xact_lock"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_pg_trgm",
+          "grade": 3,
+          "span": "pg_trgm"
+        }
+      ]
+    },
+    {
+      "id": "LQ-54",
+      "stratum": "cross_source_synthesis",
+      "query": "查一下资料库里关于 Dialect 层和 DeepSeek reasoning_content 的题和笔记",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_dialect",
+          "grade": 3,
+          "span": "Dialect"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_stream_dialect",
+          "grade": 3,
+          "span": "Dialect"
+        }
+      ]
+    },
+    {
+      "id": "LQ-55",
+      "stratum": "cross_source_synthesis",
+      "query": "从资料库汇总令牌桶 429 Retry-After 和 /readyz 探针相关的题和面经",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_rate_limit",
+          "grade": 3,
+          "span": "Retry-After"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_health_ready",
+          "grade": 3,
+          "span": "readyz"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_ali_obs",
+          "grade": 2,
+          "span": "Retry-After"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_otel_ops",
+          "grade": 2,
+          "span": "readyz"
+        }
+      ]
+    },
+    {
+      "id": "LQ-56",
+      "stratum": "cross_source_synthesis",
+      "query": "结合资料库看看字节跳动面经里问过的 RAG、Outbox 和可靠性题目",
+      "relevant": [
+        {
+          "kind": "library_interview_set",
+          "key": "set_bd_rag",
+          "grade": 3,
+          "span": "字节跳动"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_bd_rel",
+          "grade": 3,
+          "span": "字节跳动"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_outbox",
+          "grade": 2,
+          "span": "Outbox"
+        }
+      ]
+    },
+    {
+      "id": "LQ-57",
+      "stratum": "cross_source_synthesis",
+      "query": "查资料库里关于切块、BM25 与父子块上下文头注入的题和笔记",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_chunking",
+          "grade": 3,
+          "span": "切块"
+        },
+        {
+          "kind": "library_question",
+          "key": "q_bm25_cjk",
+          "grade": 2,
+          "span": "BM25"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_rag_pipeline",
+          "grade": 3,
+          "span": "切块"
+        }
+      ]
+    },
+    {
+      "id": "LQ-58",
+      "stratum": "cross_source_synthesis",
+      "query": "结合资料库里的题和笔记复习 SIGTERM 优雅排空与租约释放",
+      "relevant": [
+        {
+          "kind": "library_question",
+          "key": "q_graceful_sigterm",
+          "grade": 3,
+          "span": "SIGTERM"
+        },
+        {
+          "kind": "library_interview_set",
+          "key": "set_bd_rel",
+          "grade": 2,
+          "span": "SIGTERM"
+        },
+        {
+          "kind": "library_note",
+          "key": "note_outbox_billing",
+          "grade": 3,
+          "span": "SIGTERM"
+        }
+      ]
+    },
+    {
+      "id": "LQ-59",
+      "stratum": "unanswerable",
+      "query": "看看我的资料库里有没有 CUDA 内核算子手写 PTX 汇编的题",
+      "relevant": []
+    },
+    {
+      "id": "LQ-60",
+      "stratum": "unanswerable",
+      "query": "题库里有哪些 iOS SwiftUI 动画与 Metal 着色器面试题？",
+      "relevant": []
+    },
+    {
+      "id": "LQ-61",
+      "stratum": "unanswerable",
+      "query": "查一下资料库里关于 SAP ABAP 财务模块的笔记",
+      "relevant": []
+    },
+    {
+      "id": "LQ-62",
+      "stratum": "unanswerable",
+      "query": "资料库里有 Solidity 智能合约重入攻击的面经吗？",
+      "relevant": []
+    },
+    {
+      "id": "LQ-63",
+      "stratum": "unanswerable",
+      "query": "看看题库里有没有 Unity3D 光线追踪烘焙相关的题",
+      "relevant": []
+    },
+    {
+      "id": "LQ-64",
+      "stratum": "unanswerable",
+      "query": "查一下资料库里的 FPGA Verilog 时序收敛面试题",
+      "relevant": []
+    },
+    {
+      "id": "LQ-65",
+      "stratum": "unanswerable",
+      "query": "资料库里有哪些 Android Jetpack Compose 导航的题目？",
+      "relevant": []
+    },
+    {
+      "id": "LQ-66",
+      "stratum": "unanswerable",
+      "query": "看看资料库里有没有 Hadoop MapReduce Yarn 调度的面经",
+      "relevant": []
+    },
+    {
+      "id": "LQ-67",
+      "stratum": "unanswerable",
+      "query": "题库里有 Erlang OTP 容错监督树的面试题吗？",
+      "relevant": []
+    },
+    {
+      "id": "LQ-68",
+      "stratum": "unanswerable",
+      "query": "查一下资料库里关于 Rust Tokio 零拷贝 io_uring 的笔记",
+      "relevant": []
+    },
+    {
+      "id": "LQ-69",
+      "stratum": "unanswerable",
+      "query": "资料库里有没有 Kafka Flink Watermark 迟到数据处理的题？",
+      "relevant": []
+    },
+    {
+      "id": "LQ-70",
+      "stratum": "unanswerable",
+      "query": "看看题库里关于 ClickHouse MergeTree 分区合并的题目",
+      "relevant": []
+    },
+    {
+      "id": "LQ-71",
+      "stratum": "unanswerable",
+      "query": "资料库里有 GraphQL Federation 联邦网关的面经吗？",
+      "relevant": []
+    },
+    {
+      "id": "LQ-72",
+      "stratum": "unanswerable",
+      "query": "查一下资料库里关于 WebRTC ICE STUN TURN 穿透的笔记",
+      "relevant": []
+    }
+  ]
+}
