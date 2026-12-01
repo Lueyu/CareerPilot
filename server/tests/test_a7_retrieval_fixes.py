@@ -68,8 +68,16 @@ def test_explicit_backticked_or_call_identifier_still_prevents_fabrication():
     assert search_backtick.required_identifiers
     assert search_backtick.score("export function retryPolicy() { return 2; }") == 0
 
-    search_call = Search.from_question("`retry` 如何处理？")
+    search_backtick_short = Search.from_question("`retry` 如何处理？")
+    assert search_backtick_short.score("export function retryPolicy() { return 2; }") == 0
+
+    search_call = Search.from_question("项目里调用 missing_store() 怎么重试")
+    assert search_call.required_identifiers
     assert search_call.score("export function retryPolicy() { return 2; }") == 0
+
+    search_dotted = Search.from_question("项目里 store.missingMethod 怎么重试")
+    assert search_dotted.required_identifiers
+    assert search_dotted.score("export function retryPolicy() { return 2; }") == 0
 
     search_exact = Search.from_question("解释 `retry_policy`")
     assert search_exact.score("export function retryPolicy() { return 2; }") > 0
@@ -195,7 +203,8 @@ async def test_library_sources_pushes_interview_sets_and_notes_to_sql(db_session
     joined_sql = "\n".join(executed_sql).lower()
     assert "import_items" not in joined_sql
     assert "paste_text" not in joined_sql
-    assert "limit 6" in joined_sql or "limit $1" in joined_sql or "limit" in joined_sql
+    assert "limit 6" in joined_sql
+    assert "left(study_note_versions.body" in joined_sql
 
 
 @pytest.mark.asyncio
@@ -218,3 +227,71 @@ async def test_library_sources_escapes_ilike_wildcards_in_interview_sets(db_sess
     result = await library_sources(db, ws.id, "查一下资料库里的 exact_token 面经")
     sets = [s for s in result["sources"] if s["kind"] == "library_interview_set"]
     assert [s["id"] for s in sets] == ["lit"]
+
+
+@pytest.mark.asyncio
+async def test_library_sources_handles_empty_terms_malformed_jsonb_null_note_and_tenant_isolation(
+    db_session, test_workspace
+):
+    from app.models import Workspace
+
+    db, ws = db_session, test_workspace
+    other = Workspace(slug=f"other-a7-{uuid4().hex[:6]}", name="Other Workspace")
+    db.add(other)
+    await db.flush()
+
+    db.add_all([
+        ImportSession(short_code=f"IM-NULL-{uuid4().hex[:6]}", workspace_id=ws.id, status="APPROVED", meta=None),
+        ImportSession(
+            short_code=f"IM-JNULL-{uuid4().hex[:6]}", workspace_id=ws.id, status="APPROVED",
+            meta={"interview_sets": None},
+        ),
+        ImportSession(
+            short_code=f"IM-SCALAR-{uuid4().hex[:6]}", workspace_id=ws.id, status="APPROVED",
+            meta={"interview_sets": "not-an-array"},
+        ),
+        ImportSession(
+            short_code=f"IM-MIXED-{uuid4().hex[:6]}", workspace_id=ws.id, status="APPROVED",
+            meta={
+                "interview_sets": [
+                    "not-an-object",
+                    {"id": "null-q", "title": "RAG 混合检索面经", "questions": None},
+                    {"id": "bad-q", "title": "RAG 混合检索面经2", "questions": ["bad-item", {"title": "OK"}]},
+                ]
+            },
+        ),
+        ImportSession(
+            short_code=f"IM-OTHER-{uuid4().hex[:6]}", workspace_id=other.id, status="APPROVED",
+            meta={"interview_sets": [{"id": "foreign-set", "title": "RAG 外租户面经", "questions": []}]},
+        ),
+    ])
+
+    sess_null = StudySession(workspace_id=ws.id, title="Null note", status="active", context={})
+    sess_other = StudySession(workspace_id=other.id, title="Other note", status="active", context={})
+    db.add_all([sess_null, sess_other])
+    await db.flush()
+    db.add(StudyNote(workspace_id=ws.id, origin_session_id=sess_null.id, title="RAG 无版本笔记", current_version_id=None))
+    other_note = StudyNote(workspace_id=other.id, origin_session_id=sess_other.id, title="RAG 外租户笔记")
+    db.add(other_note)
+    await db.flush()
+    other_ver = StudyNoteVersion(
+        note_id=other_note.id, title=other_note.title, body="RAG 外租户正文",
+        author="user", sources=[], session_ids=[sess_other.id], coverage=[],
+    )
+    db.add(other_ver)
+    await db.flush()
+    other_note.current_version_id = other_ver.id
+    await db.flush()
+
+    # Empty terms (browse mode) + malformed JSONB + null current_version_id + tenant isolation.
+    browse = await library_sources(db, ws.id, "看看我的资料库里有什么")
+    browse_ids = {s["id"] for s in browse["sources"] if s["kind"] == "library_interview_set"}
+    assert {"null-q", "bad-q"} <= browse_ids
+    assert "foreign-set" not in browse_ids
+    assert not any(s["kind"] == "library_note" and s["id"] == other_note.id for s in browse["sources"])
+
+    # Term search with malformed questions: None must not crash PG jsonb_array_elements.
+    filtered = await library_sources(db, ws.id, "查一下资料库里的 RAG 面经和笔记")
+    filtered_ids = {s["id"] for s in filtered["sources"] if s["kind"] == "library_interview_set"}
+    assert {"null-q", "bad-q"} == filtered_ids
+    assert not any(s["kind"] == "library_note" and s["id"] == other_note.id for s in filtered["sources"])

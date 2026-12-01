@@ -175,14 +175,14 @@ def _question_match_filters(terms, skill_ids):
 
 
 def _set_titles(entry) -> list[str]:
-    return [str(question.get("title") or "") for question in entry.get("questions") or []]
-
-
-def _set_hit(entry, terms) -> bool:
-    if not terms:
-        return True
-    haystack = " ".join([str(entry.get("title") or ""), str(entry.get("project_name") or ""), *_set_titles(entry)]).casefold()
-    return any(term.casefold() in haystack for term in terms)
+    questions = entry.get("questions") if isinstance(entry, dict) else None
+    if not isinstance(questions, list):
+        return []
+    return [
+        str(question.get("title") or "")
+        for question in questions
+        if isinstance(question, dict)
+    ]
 
 
 def _ilike_pattern(term: str) -> str:
@@ -198,9 +198,14 @@ _INTERVIEW_SET_SQL = text(
             s.ord AS entry_ord,
             s.entry AS entry
         FROM import_sessions i
-        CROSS JOIN LATERAL jsonb_array_elements(i.meta -> 'interview_sets') WITH ORDINALITY AS s(entry, ord)
+        CROSS JOIN LATERAL jsonb_array_elements(
+            CASE
+                WHEN jsonb_typeof(i.meta -> 'interview_sets') = 'array'
+                THEN i.meta -> 'interview_sets'
+                ELSE '[]'::jsonb
+            END
+        ) WITH ORDINALITY AS s(entry, ord)
         WHERE i.workspace_id = :ws_id
-          AND jsonb_typeof(i.meta -> 'interview_sets') = 'array'
           AND jsonb_typeof(s.entry) = 'object'
     ),
     matched AS (
@@ -213,14 +218,17 @@ _INTERVIEW_SET_SQL = text(
                 FROM unnest(CAST(:patterns AS text[])) AS pat
                 WHERE COALESCE(entry ->> 'title', '') ILIKE pat ESCAPE '\\'
                    OR COALESCE(entry ->> 'project_name', '') ILIKE pat ESCAPE '\\'
-                   OR (
-                       jsonb_typeof(entry -> 'questions') = 'array'
-                       AND EXISTS (
-                           SELECT 1
-                           FROM jsonb_array_elements(entry -> 'questions') AS q
-                           WHERE jsonb_typeof(q) = 'object'
-                             AND COALESCE(q ->> 'title', '') ILIKE pat ESCAPE '\\'
-                       )
+                   OR EXISTS (
+                       SELECT 1
+                       FROM jsonb_array_elements(
+                           CASE
+                               WHEN jsonb_typeof(entry -> 'questions') = 'array'
+                               THEN entry -> 'questions'
+                               ELSE '[]'::jsonb
+                           END
+                       ) AS q
+                       WHERE jsonb_typeof(q) = 'object'
+                         AND COALESCE(q ->> 'title', '') ILIKE pat ESCAPE '\\'
                    )
             )
         )
@@ -310,7 +318,7 @@ async def library_sources(session, workspace_id, question, *, inventory: bool = 
             ])
         )
     note_page = (
-        await session.execute(note_query.order_by(StudyNote.updated_at.desc()).limit(3))
+        await session.execute(note_query.order_by(StudyNote.updated_at.desc(), StudyNote.id.desc()).limit(3))
     ).all()
     note_total = int(note_page[0][4]) if note_page else 0
     for note_id, note_title, updated_at, snippet, _ in note_page:

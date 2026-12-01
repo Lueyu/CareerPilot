@@ -500,7 +500,12 @@ def _snapshot_files(analysis, project, search):
         path = record.get("path")
         if _allowed_path(path) and (not search.paths or search.named_path(path)):
             raw_content = record.get("content")
-            content_hit = isinstance(raw_content, str) and search.might_match(raw_content)
+            content_hit = (
+                isinstance(raw_content, str)
+                and len(raw_content) <= MAX_FILE_BYTES
+                and record.get("truncated", False) is False
+                and search.might_match(raw_content)
+            )
             chosen.append((-search.path_rank(path), not content_hit, path, record))
     if len(records) > MAX_SNAPSHOT_RECORDS or len(chosen) > MAX_SNAPSHOT_FILES:
         limits.add("达到文件候选上限")

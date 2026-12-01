@@ -130,8 +130,11 @@ class Search:
         if not chinese and len(spans) == 1 and len(spans[0]) == 2:
             chinese = spans
         req_set = frozenset(list(dict.fromkeys(required_identifiers))[:16])
-        soft_set = frozenset(list(dict.fromkeys(soft_identifiers))[:16]) - req_set
-        identifiers = frozenset(list(dict.fromkeys([*required_identifiers, *soft_identifiers]))[:16])
+        soft_budget = max(0, 16 - len(req_set))
+        soft_set = frozenset(
+            [p for p in dict.fromkeys(soft_identifiers) if p not in req_set][:soft_budget]
+        )
+        identifiers = req_set | soft_set
         words = frozenset(list(dict.fromkeys(words))[:24])
         aliases = frozenset(word for term in concepts for word in _CONCEPTS[term].split())
         fragments = tuple(sorted(words | aliases | {max(parts, key=len) for parts in identifiers}))
