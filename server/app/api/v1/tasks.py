@@ -81,6 +81,8 @@ async def stream_task(
     )
     if row is None:
         raise HTTPException(404, "Background task not found")
+    # Release request-scoped DB session before entering long-lived SSE stream (prevents IDLE IN TRANSACTION pool leak)
+    await session.close()
     return StreamingResponse(
         stream_task_events(ws.id, task_id),
         media_type="text/event-stream",

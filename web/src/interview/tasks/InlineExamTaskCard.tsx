@@ -42,10 +42,12 @@ export function InlineExamTaskCard({
   task,
   compact = false,
   onToggleCompact,
+  onRetried,
 }: {
   task: BackgroundTaskItem;
   compact?: boolean;
   onToggleCompact?: (nextCompact: boolean) => void;
+  onRetried?: (spawned: BackgroundTaskItem) => void;
 }) {
   const english = useLocale() === "en";
   const label = (zh: string, en: string) => (english ? en : zh);
@@ -79,7 +81,8 @@ export function InlineExamTaskCard({
   async function handleRetry() {
     setBusyAction("retry");
     try {
-      await retryTaskById(task.id);
+      const spawned = await retryTaskById(task.id);
+      if (spawned) onRetried?.(spawned);
     } finally {
       setBusyAction(null);
     }

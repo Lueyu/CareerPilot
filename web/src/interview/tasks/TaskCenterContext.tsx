@@ -177,10 +177,20 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [errorModalError, setErrorModalError] = useState<StructuredError | null>(null);
   const [chatTaskBindings, setChatTaskBindings] = useState<Record<string, ChatTaskBinding>>({});
+  const [sseReconnectTick, setSseReconnectTick] = useState(0);
 
   const streamsRef = useRef<Map<string, AbortController>>(new Map());
+  const reconnectTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const refreshSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const recordedTaskErrorsRef = useRef<Set<string>>(new Set());
+
+  const clearReconnectTimers = useCallback(() => {
+    for (const timer of reconnectTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    reconnectTimersRef.current.clear();
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -190,8 +200,9 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
         controller.abort();
       }
       streamsRef.current.clear();
+      clearReconnectTimers();
     };
-  }, []);
+  }, [clearReconnectTimers]);
 
   // Reload error history when workspace changes
   useEffect(() => {
@@ -201,11 +212,13 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
     setSelectedTaskId(null);
     setChatTaskBindings({});
     recordedTaskErrorsRef.current.clear();
+    refreshSeqRef.current += 1;
     for (const controller of streamsRef.current.values()) {
       controller.abort();
     }
     streamsRef.current.clear();
-  }, [workspace, errorStorageKey]);
+    clearReconnectTimers();
+  }, [workspace, errorStorageKey, clearReconnectTimers]);
 
   const reportError = useCallback(
     (error: StructuredError, meta?: ApiErrorMeta & { taskId?: string }) => {
@@ -247,12 +260,30 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
   }, [reportError]);
 
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     setLoading(true);
     try {
       const data = await listTasks(40);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== refreshSeqRef.current) return;
       const incoming = Array.isArray(data?.tasks) ? data.tasks : [];
-      setTasks(incoming);
+      setTasks((prev) => {
+        const prevMap = new Map(prev.map((item) => [item.id, item]));
+        return incoming.map((item) => {
+          const cur = prevMap.get(item.id);
+          if (
+            cur &&
+            cur.source === "background_task" &&
+            isActiveStatus(item.status) &&
+            isActiveStatus(cur.status) &&
+            (cur.thinking_log.length > item.thinking_log.length ||
+              cur.progress_pct > item.progress_pct ||
+              cur.completed_count > item.completed_count)
+          ) {
+            return cur;
+          }
+          return item;
+        });
+      });
       setConcurrency(
         data?.concurrency ?? {
           active: incoming.filter((t) => t.source === "background_task" && isActiveStatus(t.status))
@@ -263,7 +294,7 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
     } catch {
       /* Initial/background poll errors stay non-blocking */
     } finally {
-      if (mountedRef.current) setLoading(false);
+      if (mountedRef.current && seq === refreshSeqRef.current) setLoading(false);
     }
   }, []);
 
@@ -271,7 +302,7 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [workspace, refresh]);
 
-  // Maintain live SSE subscriptions for all active background_task entries
+  // Maintain live SSE subscriptions for all active background_task entries (with auto-reconnect on transient drop)
   const activeStreamKey = useMemo(
     () =>
       tasks
@@ -285,21 +316,28 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const activeIds = new Set(activeStreamKey ? activeStreamKey.split(",") : []);
 
-    // Stop streams for tasks that are no longer active
+    // Stop streams & pending reconnect timers for tasks that are no longer active
     for (const [taskId, controller] of streamsRef.current.entries()) {
       if (!activeIds.has(taskId)) {
         controller.abort();
         streamsRef.current.delete(taskId);
       }
     }
+    for (const [taskId, timer] of reconnectTimersRef.current.entries()) {
+      if (!activeIds.has(taskId)) {
+        clearTimeout(timer);
+        reconnectTimersRef.current.delete(taskId);
+      }
+    }
 
-    // Start streams for newly active tasks
+    // Start streams for active tasks that don't have a live stream yet
     for (const taskId of activeIds) {
       if (streamsRef.current.has(taskId)) continue;
       const controller = new AbortController();
       streamsRef.current.set(taskId, controller);
 
       void (async () => {
+        let reachedTerminal = false;
         try {
           await readTaskStream(taskId, controller.signal, (snapshot) => {
             if (!mountedRef.current) return;
@@ -317,6 +355,7 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
               });
             }
             if (!isActiveStatus(snapshot.status)) {
+              reachedTerminal = true;
               setConcurrency((prev) => ({
                 ...prev,
                 active: Math.max(0, prev.active - 1),
@@ -325,28 +364,40 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
             }
           });
         } catch {
-          /* Stream aborted or transient drop; next refresh reconciles DB snapshot */
+          /* Transient drop handled below via reconnect + DB reconciliation */
         } finally {
           if (streamsRef.current.get(taskId) === controller) {
             streamsRef.current.delete(taskId);
           }
+          // If SSE disconnected unexpectedly before reaching a terminal status, reconcile & reconnect cleanly
+          if (!controller.signal.aborted && !reachedTerminal && mountedRef.current) {
+            const existingTimer = reconnectTimersRef.current.get(taskId);
+            if (existingTimer) clearTimeout(existingTimer);
+            const timer = setTimeout(() => {
+              reconnectTimersRef.current.delete(taskId);
+              if (!mountedRef.current) return;
+              void refresh();
+              setSseReconnectTick((n) => n + 1);
+            }, 2000);
+            reconnectTimersRef.current.set(taskId, timer);
+          }
         }
       })();
     }
-  }, [activeStreamKey, refresh, reportError]);
+  }, [activeStreamKey, sseReconnectTick, refresh, reportError]);
 
-  // Also refresh periodic lightweight poll when non-SSE aggregated tasks (scoring / podcast / analysis) are active
-  const hasAggregatedActive = useMemo(
-    () => tasks.some((t) => t.source !== "background_task" && isActiveStatus(t.status)),
+  // Periodic fallback reconcile poll while any background or aggregated task is active
+  const hasAnyActive = useMemo(
+    () => tasks.some((t) => isActiveStatus(t.status)),
     [tasks],
   );
   useEffect(() => {
-    if (!hasAggregatedActive) return;
+    if (!hasAnyActive) return;
     const timer = setInterval(() => {
       void refresh();
     }, 6000);
     return () => clearInterval(timer);
-  }, [hasAggregatedActive, refresh]);
+  }, [hasAnyActive, refresh]);
 
   const markAllRead = useCallback(() => {
     setErrors((prev) => {
@@ -410,6 +461,18 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
         const spawned = await retryTask(taskId);
         if (mountedRef.current) {
           setTasks((prev) => upsertTask(prev, spawned));
+          setChatTaskBindings((prev) => {
+            const origin = prev[taskId];
+            if (!origin) return prev;
+            return {
+              ...prev,
+              [spawned.id]: {
+                sessionKey: origin.sessionKey,
+                compact: false,
+                handoffNotice: false,
+              },
+            };
+          });
           setSelectedTaskId((current) => (current === taskId ? spawned.id : current));
           void refresh();
         }

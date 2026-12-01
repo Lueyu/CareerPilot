@@ -34,6 +34,8 @@ function categoryLabel(category: string, english: boolean): string {
   const map: Record<string, [string, string]> = {
     billing: ["计费与预算", "Billing & Budget"],
     llm: ["模型连接与调用", "Model Connection"],
+    llm_upstream: ["模型上游服务", "LLM Upstream"],
+    model_config: ["模型配置", "Model Config"],
     outbound: ["出站安全策略", "Outbound Policy"],
     security: ["密钥与安全", "Security & Credentials"],
     rate_limit: ["频率限制", "Rate Limit"],

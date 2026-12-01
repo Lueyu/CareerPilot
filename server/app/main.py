@@ -54,7 +54,10 @@ from app.i18n import LanguageMiddleware
 from app.models import Base  # noqa: F401  (注册全部模型)
 from app.observability import RequestContextMiddleware, configure_logging
 from app.readiness import readiness_response
-from app.services.live_exam_tasks import recover_interrupted as recover_live_exam_tasks
+from app.services.live_exam_tasks import (
+    recover_interrupted as recover_live_exam_tasks,
+    shutdown_active_tasks as shutdown_live_exam_tasks,
+)
 from app.services.model_outbound import close_model_clients
 from app.services.podcast_jobs import run_worker as run_podcast_worker
 from app.services.recovery_control import RecoveryBlocked, require_normal
@@ -86,6 +89,7 @@ async def lifespan(app: FastAPI):
             podcast_worker.cancel()
             with suppress(asyncio.CancelledError):
                 await podcast_worker
+        await shutdown_live_exam_tasks()
         await close_model_clients()
         await engine.dispose()
 

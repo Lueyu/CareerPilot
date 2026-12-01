@@ -54,6 +54,7 @@ from app.services.interview_exam import (
 )
 from app.services.llm import adapter as llm_adapter
 from app.services.llm import prompt_messages
+from app.services.model_outbound import OutboundPolicyError
 from app.services.private_model_billing import BillingScope, BudgetPolicyError
 from app.services.structured_output import extract_json_text
 
@@ -852,6 +853,22 @@ async def _run_live_exam_task(
                         on_reasoning_line=on_reasoning_line,
                         on_question_seen=on_question_seen,
                     )
+                except OutboundPolicyError as exc:
+                    fatal_error_obj = build_error_object(
+                        getattr(exc, "reason_code", None) or "MODEL_OUTBOUND_POLICY",
+                        lang=lang,
+                        context={
+                            "provider": cfg.get("provider"),
+                            "base_url": cfg.get("base_url"),
+                            "model": model_name,
+                            "completed_count": len(accepted_questions),
+                            "target_count": target_total,
+                        },
+                        request_id=correlation_id,
+                    )
+                    append_log("error", fatal_error_obj["message"])
+                    round_hard_fatal = True
+                    break
                 except BudgetPolicyError as exc:
                     fatal_error_obj = build_error_object(
                         exc.code,
@@ -1036,7 +1053,7 @@ async def _run_live_exam_task(
                 else f"✓ 全部 {target_total}/{target_total} 题通过严格 Schema 与 Rubric 校验，正在写入正式试卷…"
             ),
         )
-        await _checkpoint(
+        persist_snap = await _checkpoint(
             task_id,
             stage="persisting",
             completed_count=target_total,
@@ -1045,10 +1062,21 @@ async def _run_live_exam_task(
             thinking_log=thinking_log,
             event_type="stage",
         )
+        if persist_snap is None or persist_snap.get("status") == BackgroundTask.STATUS_CANCELLED:
+            return
 
         from app.api.v1.exams import CreateExamReq, issue_exam
 
         async with app_db.SessionLocal() as db:
+            # Lock the task row and re-verify cancellation status inside the persist transaction
+            # so a concurrent cancel_live_exam_task can never race and leave an orphan Exam.
+            task_row = await db.scalar(
+                select(BackgroundTask)
+                .where(BackgroundTask.id == task_id, BackgroundTask.workspace_id == workspace_id)
+                .with_for_update()
+            )
+            if task_row is None or task_row.status == BackgroundTask.STATUS_CANCELLED:
+                return
             ws_row = await db.get(Workspace, workspace_id)
             if ws_row is None:
                 raise RuntimeError("workspace_missing")
@@ -1092,7 +1120,8 @@ async def _run_live_exam_task(
 
     except asyncio.CancelledError:
         append_log("cancelled", "Task cancelled by user." if english else "用户已手动取消该组卷任务。")
-        stages = _mark_stage(stages, "generating", "cancelled")
+        running_stage = next((s["key"] for s in stages if s.get("status") == "running"), "generating")
+        stages = _mark_stage(stages, running_stage, "cancelled")
         await _checkpoint(
             task_id,
             status=BackgroundTask.STATUS_CANCELLED,
@@ -1120,9 +1149,24 @@ async def _run_live_exam_task(
         lang_ctx.__exit__(None, None, None)
 
 
+async def shutdown_active_tasks() -> None:
+    """Gracefully cancel in-flight live-exam background tasks during FastAPI lifespan shutdown."""
+    tasks_to_stop = list(_ACTIVE_TASKS.values())
+    for task in tasks_to_stop:
+        if not task.done():
+            task.cancel()
+    for task in tasks_to_stop:
+        with suppress(BaseException):
+            await asyncio.wait_for(task, timeout=2.0)
+    _ACTIVE_TASKS.clear()
+    _SUBSCRIBERS.clear()
+
+
 async def cancel_live_exam_task(session: AsyncSession, workspace_id: int, task_id: str) -> dict[str, Any]:
     row = await session.scalar(
-        select(BackgroundTask).where(BackgroundTask.id == task_id, BackgroundTask.workspace_id == workspace_id)
+        select(BackgroundTask)
+        .where(BackgroundTask.id == task_id, BackgroundTask.workspace_id == workspace_id)
+        .with_for_update()
     )
     if row is None:
         raise HTTPException(404, "Background task not found")
@@ -1134,12 +1178,12 @@ async def cancel_live_exam_task(session: AsyncSession, workspace_id: int, task_i
     row.finished_at = _utc_now()
     row.updated_at = _utc_now()
     await session.commit()
-    await session.refresh(row)
 
     active_task = _ACTIVE_TASKS.get(task_id)
     if active_task is not None and not active_task.done():
         active_task.cancel()
 
+    await session.refresh(row)
     snap = serialize_background_task(row)
     _publish(task_id, "cancelled", snap)
     return snap
@@ -1314,7 +1358,7 @@ async def list_unified_workspace_tasks(
             "result_url": f"/chat/exam/{sr.exam_id}/report",
             "stages": [],
             "thinking_log": [],
-            "error_detail": build_error_object("HTTP_ERROR", lang=request_language(), message_override=sr.error) if sr.error else None,
+            "error_detail": build_error_object("HTTP_ERROR", lang=request_language(), message_override=sanitize_upstream_text(sr.error, max_len=200)) if sr.error else None,
             "can_cancel": False,
             "can_retry": False,
             "can_fallback_bank": False,
@@ -1329,7 +1373,7 @@ async def list_unified_workspace_tasks(
     pa_rows = (
         await session.execute(
             select(ProjectAnalysis, Project.name)
-            .join(Project, Project.id == ProjectAnalysis.project_id)
+            .join(Project, (Project.id == ProjectAnalysis.project_id) & (Project.workspace_id == workspace_id))
             .where(ProjectAnalysis.workspace_id == workspace_id)
             .order_by(ProjectAnalysis.created_at.desc())
             .limit(8)
@@ -1357,7 +1401,7 @@ async def list_unified_workspace_tasks(
             "result_url": "/library",
             "stages": [],
             "thinking_log": [],
-            "error_detail": build_error_object("HTTP_ERROR", lang=request_language(), message_override=pa.error) if pa.error else None,
+            "error_detail": build_error_object("HTTP_ERROR", lang=request_language(), message_override=sanitize_upstream_text(pa.error, max_len=200)) if pa.error else None,
             "can_cancel": False,
             "can_retry": False,
             "can_fallback_bank": False,
@@ -1402,7 +1446,7 @@ async def list_unified_workspace_tasks(
             "result_url": "/library/podcasts",
             "stages": [],
             "thinking_log": [],
-            "error_detail": build_error_object("HTTP_ERROR", lang=request_language(), message_override=ep.error) if ep.error else None,
+            "error_detail": build_error_object("HTTP_ERROR", lang=request_language(), message_override=sanitize_upstream_text(ep.error, max_len=200)) if ep.error else None,
             "can_cancel": False,
             "can_retry": False,
             "can_fallback_bank": False,

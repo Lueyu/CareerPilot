@@ -156,11 +156,14 @@ export function TaskCenterDrawer() {
   const activeTasks = tasks.filter((t) => isActive(t.status));
   const inactiveTasks = tasks.filter((t) => !isActive(t.status));
   const failedTasks = tasks.filter((t) => t.status === "failed");
+  const unlinkedFailedTasks = failedTasks.filter(
+    (ft) => !errors.some((e) => e.taskId === ft.id),
+  );
 
   const tabs: { id: TaskCenterTab; text: string; count: number }[] = [
     { id: "all", text: label("全部", "All"), count: tasks.length + errors.length },
     { id: "active", text: label("进行中", "Active"), count: activeCount },
-    { id: "errors", text: label("报错", "Errors"), count: errors.length + failedTasks.length },
+    { id: "errors", text: label("报错", "Errors"), count: errors.length + unlinkedFailedTasks.length },
   ];
 
   async function runAction(taskId: string, fn: () => Promise<unknown>) {
@@ -661,10 +664,7 @@ export function TaskCenterDrawer() {
                               </div>
                             </article>
                           ))}
-                          {drawerTab === "errors" &&
-                            failedTasks
-                              .filter((ft) => !errors.some((e) => e.taskId === ft.id))
-                              .map(renderTaskRow)}
+                          {drawerTab === "errors" && unlinkedFailedTasks.map(renderTaskRow)}
                         </div>
                       )}
                     </section>

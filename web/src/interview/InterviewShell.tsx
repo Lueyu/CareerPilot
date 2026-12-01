@@ -244,7 +244,9 @@ function InterviewShellInner() {
         const hasBlockingDialog =
           typeof document !== "undefined" &&
           typeof document.querySelector === "function" &&
-          Boolean(document.querySelector("dialog[open], .cp-dialog-panel, .modal-mask"));
+          Boolean(
+            document.querySelector("dialog[open], .cp-dialog-panel, .modal-mask, .cp-tc-drawer"),
+          );
         if (wsOpen || hasBlockingDialog) return;
         event.preventDefault();
         if (!event.repeat) {

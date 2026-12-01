@@ -370,7 +370,13 @@ export function ExamConfiguration({
     <>
       {!onLiveExamStarted && activeLaunchedTask && (
         <div className="cp-exam-live-task-wrap">
-          <InlineExamTaskCard task={activeLaunchedTask} />
+          <InlineExamTaskCard
+            task={activeLaunchedTask}
+            onRetried={(spawned) => {
+              setLaunchedTaskId(spawned.id);
+              setLaunchedFallbackTask(spawned);
+            }}
+          />
         </div>
       )}
       <form
