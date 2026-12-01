@@ -1,4 +1,4 @@
-"""Wave 0 & Wave 1 Illustrated HTML Tutorial Specs — Part 3: I1 & D9."""
+"""Wave 0 & Wave 1 Conversational Tutorials — Part 3: I1 & D9."""
 from __future__ import annotations
 
 SPECS_I1_D9 = [
@@ -6,262 +6,258 @@ SPECS_I1_D9 = [
         "id": "I1",
         "wave": "第 0 波 · 收口与排雷",
         "priority": "P1",
-        "title": "I1：重写 ARCHITECTURE.md、砍除遗留判卷死代码与 5 个空壳工作流",
-        "subtitle": "宁可功能少而硬核，绝不留一处被面试官点进去发现是「空架子」或「文档代码两张皮」的穿帮陷阱！",
-        "domain": "架构诚实性治理 / 死代码清理 / 文档与实现强对齐",
+        "title": "I1：重写架构总图 + 砍掉僵尸代码与 5 个空壳按钮（迎检前拆掉假布景板）",
         "pr_info": "PR #78 → dev (7bee713)",
-        "test_summary": "前后端全量门禁通过（清理死分支与空壳工作流后 0 残留引用）",
-        "interview_weight": "★★★★★（防翻车头号工程：面试官顺着仓库和界面追问时，点哪哪都是真状态机！）",
-        "analogy": "就像迎检前打扫军营：墙上作战地图画了 6 座碉堡，其中 5 座只是纸糊的布景板，地下室还堆着早就废弃的旧式火药桶——最聪明的指挥官会果断拆掉 5 块假布景、清走废火药、重绘精准的新地图，让检查团随便抽查哪座真碉堡都固若金汤。",
-        "eli5_story": [
-            "在全面体检代码库时，我们发现了三类最容易让求职者在技术深挖面「当场社死」的隐患：",
-            "第一，旧版 `ARCHITECTURE.md` 严重滞后于第 1 波重构后的真实架构（未反映双入口应用 `main.py` / `public_main.py`、LIFO 安全中间件链、统一 `app.project_worker` + `alert_worker` 拓扑、Judge-v2 引用切片与两阶段计费账本），面试官一旦对照仓库看文档立刻出戏。",
-            "第二，`server/app/api/v1/exams.py` 里还残留着早已废弃无调用的 `_score_questions` / `_failed_summary` 死代码，留着会误导审查者以为系统还有绕过持久评分队列的旁路。",
-            "第三，`/chat` 界面上原本暴露了 `mock`、`prep`、`digest`、`project`、`review`、`boost` 六个工作流，但除了 `mock`（完整模拟面试）有 `mock_interview.py` 真实阶段门禁（`answer_ready`、`step_revision`、`completed_steps`）支撑外，其余 5 个只是缺后端状态机的空壳！I1 果断从前后端下线这 5 个空壳工作流、删除 `exams.py` 死代码、重写源码级实证 `ARCHITECTURE.md`，并统一了 73 项问题清单口径。",
-        ],
+        "one_line_soul": "把过时的说明书（ARCHITECTURE.md）按真实代码彻底重画，把没人调的废弃判卷死函数删干净，再把聊天页上 5 个「光有名字没真本事」的空壳工作流按钮全撤掉，保证面试官随便点哪儿都是实打实的真功夫！",
+        "reassurance": "很多同学觉得项目按钮越多越厉害——大错特错！高级面试官最毒辣的一招，就是盯着你界面上的一排花哨按钮随便指一个问：『来，给我讲讲这个模式背后的状态机流转！』只要有一个是空壳，前面吹的全塌房。I1 就是帮你在上考场前把所有「假把式」全清掉，只留下真金不怕火炼的王牌！",
+        "map_position": "I1 是咱们第 0 波排雷的收官之战：它把项目的门面说明书（`ARCHITECTURE.md`）、聊天工作流入口（`interview_workflow.py`）和考试接口（`exams.py`）全部理顺对齐，干干净净迈入第 1 波。",
         "svg_diagram": """
-<svg viewBox="0 0 880 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="I1 减法治理与架构文档对齐示意图">
-  <rect x="10" y="10" width="860" height="260" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+<svg viewBox="0 0 880 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="I1 拆掉假布景保留真碉堡图解">
+  <rect x="10" y="10" width="860" height="230" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
 
-  <rect x="28" y="36" width="255" height="208" rx="12" fill="#fef2f2" stroke="#fca5a5"/>
-  <text x="155" y="64" text-anchor="middle" fill="#991b1b" font-size="14" font-weight="bold">清理前：三大「面试穿帮雷区」</text>
-  <text x="44" y="96" fill="#7f1d1d" font-size="12">1. ARCHITECTURE.md 与真实代码脱节</text>
-  <text x="44" y="124" fill="#7f1d1d" font-size="12">2. exams.py 残留 _score_questions 死函数</text>
-  <text x="44" y="152" fill="#7f1d1d" font-size="12">3. /chat 摆设 5 个无状态机空壳工作流：</text>
-  <text x="56" y="174" fill="#b91c1c" font-family="monospace" font-size="11.5">prep / digest / project / review / boost</text>
-  <text x="44" y="206" fill="#7f1d1d" font-size="12">4. KNOWN_ISSUES 波次计数口径不一</text>
+  <rect x="28" y="32" width="376" height="186" rx="12" fill="#fff1f2" stroke="#fda4af"/>
+  <text x="48" y="58" fill="#be123c" font-size="14" font-weight="bold">❌ 清理前：三处最怕面试官深究的虚胖点</text>
+  <text x="48" y="90" fill="#881337" font-size="12.5">1. ARCHITECTURE.md 还是老黄历，跟代码对不上号</text>
+  <text x="48" y="120" fill="#881337" font-size="12.5">2. exams.py 留着废弃的 _score_questions 死函数</text>
+  <text x="48" y="150" fill="#881337" font-size="12.5">3. 聊天页摆了 6 个工作流，其中 5 个只是换句开场白：</text>
+  <text x="64" y="175" fill="#be123c" font-family="monospace" font-size="12">prep / digest / project / review / boost (全下线!)</text>
 
-  <text x="312" y="145" text-anchor="middle" fill="#0f5c4d" font-size="26" font-weight="bold">✂️</text>
+  <text x="438" y="130" text-anchor="middle" fill="#0f6251" font-size="28" font-weight="bold">✂️</text>
 
-  <rect x="342" y="36" width="508" height="208" rx="12" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="596" y="64" text-anchor="middle" fill="#065f46" font-size="14" font-weight="bold">I1 收口后：100% 源码实证与高密度核心链路</text>
-
-  <rect x="362" y="80" width="468" height="44" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
-  <text x="378" y="107" fill="#065f46" font-size="12.2" font-weight="bold">✓ 新版 ARCHITECTURE.md：精确映射双入口、LIFO 中间件、Worker 与安全账本</text>
-
-  <rect x="362" y="134" width="468" height="44" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
-  <text x="378" y="161" fill="#065f46" font-size="12.2" font-weight="bold">✓ 删除 _score_questions 死代码 &amp; 收敛 WorkflowId = Literal["mock"]</text>
-
-  <rect x="362" y="188" width="468" height="42" rx="8" fill="#ffffff" stroke="#a7f3d0"/>
-  <text x="378" y="214" fill="#065f46" font-size="12.2" font-weight="bold">✓ normalize_workflow 对存量历史空壳会话安全返回 None 平滑降级</text>
+  <rect x="472" y="32" width="380" height="186" rx="12" fill="#e8f6f2" stroke="#6ee7b7"/>
+  <text x="492" y="58" fill="#065f46" font-size="14" font-weight="bold">✅ I1 瘦身后：刀刀见肉，点哪儿都是真闭环</text>
+  <text x="492" y="90" fill="#047857" font-size="12.5">1. 新版 ARCHITECTURE.md 精准对应真实双入口与 Worker</text>
+  <text x="492" y="120" fill="#047857" font-size="12.5">2. 彻底删净判卷死代码，全站唯一走受控评分队列</text>
+  <text x="492" y="150" fill="#047857" font-size="12.5">3. 工作流只留真正带 6 阶段门禁与乐观锁的 mock 面试！</text>
+  <text x="492" y="180" fill="#065f46" font-size="12.2" font-weight="bold">4. 老数据库里的旧会话自动安全降级，绝不报 500！</text>
 </svg>
         """,
-        "diagram_caption": "图 1：I1 通过果断做减法（收敛 `WorkflowId`、清死码、对齐架构图），消除面试深挖时的全部虚胖破绽",
-        "thinking_process": [
-            "做减法时最关键的工程细节是「存量数据向后兼容」：如果老用户的数据库 `StudySession` 上下文里还存着历史遗留的 `{\"id\": \"prep\", ...}`，直接硬校验枚举会导致打开历史会话时抛 500 异常！",
-            "因此在 `server/app/services/interview_workflow.py` 中，我们将新建/变更契约 `WorkflowId` 严格收敛为 `Literal[\"mock\"]`，同时提供读取侧归一化函数 `normalize_workflow(raw)`：只有 `raw.get(\"id\") in STEPS`（即 `'mock'`）才保留工作流状态，已下线的旧空壳 ID 安全降级为 `None`（退回普通自由对话视图），兼顾写入口强收敛与读路径零崩溃。",
-            "重写 `ARCHITECTURE.md` 时，我们坚持「只写仓库里今天已经落地的真实代码路径」，把双应用入口、LIFO ASGI 中间件顺序、三类持久作业与 `Judge-v2` 判卷链路全部一对一锚定到具体文件。",
+        "diagram_caption": "一眼看懂 I1：拆掉 5 块纸糊布景板、清走地下室废火药、重绘精准作战地图",
+        "jargon_dict": [
+            ("空壳工作流（Shell Workflow）", "人话就是：界面上有个高大上的模式按钮，点进去其实后台根本没有独立的步骤检查和状态流转，仅仅换了一句提示词开场白。"),
+            ("阶段门禁与乐观锁（Stage Gate & expected_revision）", "人话就是：像闯关游戏，没答完第 1 关不准跳第 2 关；而且每次推进都核对版本号，防止连点两下鼠标把关卡状态搞乱。"),
+            ("读取侧安全降级（Read-Side Graceful Degradation）", "人话就是：新菜单上虽然把某道旧菜撤掉了，但老顾客翻看去年的历史账单时，系统不会报错死机，而是平平稳稳当普通记录展示出来。"),
         ],
-        "alternatives": [
-            ["保留 5 个空壳工作流按钮，靠改几句提示词硬撑场面", "界面按钮看起来多", "面试官只要追问「review 工作流和普通对话在后端状态门禁上有什么区别？」当场穿帮", "拒绝"],
-            ["只改文档不删 `exams._score_questions` 死代码", "少改一个文件", "残留未受队列与新版护栏约束的废弃判卷死分支，干扰代码审计", "拒绝"],
-            ["收敛 `WorkflowId = Literal['mock']` + 历史会话 `normalize_workflow` 读降级 + 重写架构文档", "留存功能 100% 具备真实状态门禁，文档与源码 1:1 咬合", "需同步更新前后端类型定义与关联组件单测", "采纳（I1）"],
-        ],
-        "files": [
-            {"path": "ARCHITECTURE.md", "change": "全篇重写：涵盖双入口应用、LIFO 中间件链、统一 project_worker / alert_worker 拓扑、Judge-v2 与两阶段计费底座", "why": "建立与真实源码同步的权威架构说明书"},
-            {"path": "server/app/services/interview_workflow.py", "change": "收敛 `WorkflowId = Literal['mock']`，新增 `normalize_workflow(raw)` 对旧空壳 ID 安全返回 `None`", "why": "砍掉无状态机的伪工作流，保护存量会话可读"},
-            {"path": "web/src/interview/chat/...", "change": "前端工作流选择器与状态模型同步移除 5 个空壳入口，聚焦 `mock` 六步模拟面试", "why": "前后端契约一致，消除空壳按钮"},
-            {"path": "server/app/api/v1/exams.py", "change": "删除已无调用方的 `_score_questions` 与 `_failed_summary` 遗留死代码", "why": "确保判卷唯一走受控持久评分链路"},
-            {"path": "KNOWN_ISSUES.md & .agents/skills/issue-solver/SKILL.md", "change": "统一全仓 73 项问题统计口径与波次排程", "why": "消除账本统计分叉"},
-        ],
-        "code_snippets": [
+        "core_triple": {
+            "metaphor": "咱打个比方：这就好比迎检前打扫军营——墙上旧地图画了 6 座碉堡，其中 5 座只是木头搭的假布景，地下室还堆着早就不用的旧式火药桶（死代码 `_score_questions`）。最聪明的指挥官绝不会糊弄检查团，而是果断拆掉 5 座假布景、清走废火药、把唯一那座钢筋混凝土真碉堡（`mock` 六步模拟面试）擦得锃亮，再画一张跟现场一模一样的新地图（`ARCHITECTURE.md`）！",
+            "story": [
+                "你想啊，为什么聊天页里既有 `AgentRole`（角色视角：面试官、教练、简历顾问等），以前又搞了 6 个 `Workflow`（工作流）？如果只是换个说话语气，用轻量的角色视角就够了；一旦叫『工作流』，面试官就会默认你后台有严格的状态流转图！",
+                "一查代码，只有 `mock`（完整模拟面试）在 `mock_interview.py` 里有实打实的六阶段推进、准入检查和版本号防冲突保护，另外 5 个全是空架子！留着它们百害无一利。",
+                "但直接删掉那 5 个名字有个隐藏陷阱：万一数据库里以前存的旧聊天记录里还写着 `{\"id\": \"prep\"}` 怎么办？如果硬删枚举，用户一点开老聊天记录直接弹 500 崩溃！所以我们在写入口收紧的同时，专门写了 `normalize_workflow` 在读取时把已退役的名字温柔地转回 `None`（普通聊天），稳稳当当！",
+            ],
+            "eng_summary": "记住这句话：I1 通过将 `WorkflowId` 严格收敛至具备后端阶段状态门禁的 `Literal['mock']`、提供 `normalize_workflow` 保障存量历史数据读兼容、清除 `exams.py` 废弃判卷死分支并按真实拓扑重写 `ARCHITECTURE.md`，实现了产品界面、工程文档与源码实现的 100% 诚实对齐。",
+        },
+        "slow_dives": [
             {
-                "title": "写入口严格收敛 + 历史会话读取平滑降级（interview_workflow.py:6-27）",
-                "explain": "只开放有真实后端阶段门禁验证的 `'mock'`，遇到存量旧会话中的废弃 ID 时优雅回退为 `None`：",
-                "code": """WorkflowId = Literal["mock"]
-
+                "title": "慢放深挖 1：下线旧功能时，为什么「写入口一刀切」和「读出口留活路」必须分开写？",
+                "spoken_walkthrough": [
+                    "注意啊，重点来了！不管你在哪家大厂干活，只要涉及「下线一个老枚举值」，这都是区分初级和高级工程师的标准动作。",
+                    "新手下线功能，直接去数据库模型和返回结构里把那 5 个词一删了事。上线当天晚上就会接到报警电话：老用户一打开去年的历史列表，后端反序列化数据库 JSON 发现不认识 `'prep'` 这个词，当场抛 `ValidationError` 变 500 故障！",
+                    "高手的做法永远是**「严进宽出」**：在接收前端新建和修改请求的模型 `WorkflowChange` 里，严格限制只许传 `'mock'`（严进，杜绝再产生一丁点新脏数据）；而在从数据库往外读老会话的 `normalize_workflow` 函数里，遇到不在现役名单里的旧词，安安静静返回 `None` 当普通会话展示（宽出，老数据永远不崩）！",
+                ],
+                "golden_quote": "功能下线必须遵循「写路径强收敛、读路径软降级」原则，在不跑全表破坏性数据迁移的前提下保证存量历史记录 100% 可读。",
+            },
+        ],
+        "tiny_code": {
+            "real_files": ["ARCHITECTURE.md", "server/app/services/interview_workflow.py", "server/app/api/v1/exams.py"],
+            "intro": "来看 `interview_workflow.py` 里这短短几行「严进宽出」的教科书级写法：",
+            "snippet": """WorkflowId = Literal["mock"]
 STEPS: dict[WorkflowId, tuple[str, ...]] = {
     "mock": ("面试准备", "自我介绍", "技术问答", "系统设计", "行为问题", "复盘报告"),
 }
 
 def normalize_workflow(raw: object) -> dict | None:
-    \"\"\"Only state-verified workflows ('mock') remain active; legacy shell IDs degrade safely to None.\"\"\"
     if isinstance(raw, dict) and raw.get("id") in STEPS:
         return raw
     return None""",
-            }
-        ],
-        "verifications": [
-            ["后端全量隔离回归测试", "清理死代码与空壳工作流后 2,000+ 用例零失败", "PR #78 Backend Job PASS"],
-            ["前端单测、严格类型与死代码扫描", "298 项前端单测、tsc 与 knip 检查全部通过", "PR #78 Frontend & Lint Jobs PASS"],
-        ],
-        "how_to_learn": [
+            "line_by_line": [
+                ('WorkflowId = Literal["mock"]', "写入口铁门焊死：现在新建工作流只认 `mock` 这一块真招牌！"),
+                ('STEPS = {"mock": (...)}', "明确定义模拟面试的 6 个真实闯关步骤。"),
+                ('if isinstance(raw, dict) and raw.get("id") in STEPS: return raw', "读历史数据时检查：是现役的 `mock` 就正常返回。"),
+                ("return None", "如果是以前下线的旧空壳名字，不报错、不炸锅，温柔返回 `None` 退回普通聊天模式！"),
+            ],
+        },
+        "recite_30s": "在进入底层网关重构前，我先做了 I1 架构去虚胖与文档对齐：一是主动砍掉了聊天页里 5 个只有提示词差异、没有独立后端状态机的空壳工作流，只保留有真实 6 阶段准入门禁和乐观锁保护的 `mock` 模拟面试，同时在读取侧用 `normalize_workflow` 做平滑降级保护老会话不报错；二是清理了 `exams.py` 里废弃的判卷死代码；三是对照最新源码重写了 `ARCHITECTURE.md`，保证面试和代码审计点到哪一处都跟真实实现严丝合缝。",
+        "followups": [
             {
-                "title": "第 1 步：把根目录 `ARCHITECTURE.md` 当作你的 3 分钟项目全局导览稿",
-                "body": "对照 `ARCHITECTURE.md` 里的中间件顺序图和 Worker 拓扑图，在编辑器里点开对应文件核对一遍，建立全局掌控感。",
+                "q": "什么情况下才值得单独建一个 Workflow（工作流），什么情况下只换个 Prompt 角色就够了？",
+                "why_ask": "考你对 Agent 架构抽象层级的判断力。",
+                "opening_line": "核心分水岭在于「需不需要跨轮次强制守住阶段准入与状态锁」：",
+                "points": [
+                    "如果只是说话风格和侧重点不同（比如偏重简历 STAR 法则还是偏重概念讲解），用无状态的 `AgentRole` 视角指令最轻量。",
+                    "只有像 `mock` 模拟面试这样必须按阶段推进、校验 `answer_ready`、用 `expected_revision` 防并发乱序的闭环任务，才值得上状态机。",
+                ],
             },
             {
-                "title": "第 2 步：对照 `interview_workflow.py` 与 `mock_interview.py` 理解什么叫「真工作流」",
-                "body": "注意 `AgentRole`（6 种对话视角提示词，如 `interviewer / coach / resume`）与 `WorkflowId`（受后端 `answer_ready`、`step_revision`、`expected_revision` 乐观锁门禁管控的多阶段工作流 `mock`）的清晰界限！",
-            },
-        ],
-        "self_quiz": [
-            {
-                "q": "下线数据库 JSON 列里可能已存在的旧工作流枚举时，为什么需要 `normalize_workflow` 返回 `None`？",
-                "a": "写接口用 `WorkflowId = Literal['mock']` 阻止新写入脏状态；而读取老会话时若直接用严格 Literal 解析旧数据会报 500 ValidationError，`normalize_workflow` 将废弃 ID 安全降级为 `None` 实现了零迁移停机的平滑下线。",
+                "q": "你们现在保留的 `mock` 工作流还有什么可以继续深化的地方？",
+                "why_ask": "看你知不知道下一步演进方向（对应清单 B3）。",
+                "opening_line": "目前 `mock` 的 6 个阶段还是固定线性顺序推进，第 3 波我们会把它升级成条件状态图：",
+                "points": [
+                    "根据候选人当轮回答的确定性评估信号动态分支——答得好直接追问深水区，卡壳了给阶梯提示，而不是机械走完固定 6 步，同时继续严守『大模型不直接写数据库状态列』的安全边界。",
+                ],
             },
             {
-                "q": "如果面试官问「为什么你们聊天里的多阶段 Workflow 只留了 `mock` 模拟面试？」该怎么回答？",
-                "a": "回答：如果只是切换不同角色口吻，用轻量的 `AgentRole` 视角指令就够了；只有像 `mock` 模拟面试这样具备明确的六阶段推进规则、`answer_ready` 准入校验和 `expected_revision` 并发乐观锁的闭环流程，才配建模为有状态 Workflow，我主动砍掉了早期 5 个只有名字没有独立状态机的空壳流程（参见 ADR-0012）。",
-            },
-        ],
-        "elevator_pitch": "在正式改造 Agent 网关前，我在 I1 对项目做了一次彻底的『去虚胖与架构对齐』：主动下线了 `/chat` 中 5 个缺乏后端状态门禁支撑的空壳工作流，将 `WorkflowId` 严格收敛到有真实阶段校验与乐观锁保护的 `mock` 模拟面试（同时通过 `normalize_workflow` 保证历史旧会话安全降级读取）；清理了 `exams.py` 中遗留的 `_score_questions` 死代码；并依据最新代码重写了 `ARCHITECTURE.md`，确保文档每一处描述都有源码实证。",
-        "interviewer_grill": [
-            {
-                "q": "保留下来的 `mock` 模拟面试工作流目前还有什么局限？下一步打算怎么演进？",
-                "intent": "考察你对现有实现边界（KNOWN_ISSUES B3）的诚实认知与状态图设计思路。",
-                "a": "非常坦诚地说，当前 `mock` 虽然有严格的 6 阶段门禁（`mock_interview.py` 校验 `answer_ready`、`step_revision` 防跳步和并发冲突），但阶段顺序仍是固定 6 步线性推进。我们在第 3 波（`B3`）计划将其升级为由确定性评估信号驱动的条件状态机——比如候选人技术问答连续失分时自动触发降级提示或定向追问分支，同时严守『LLM 只产出结构化信号、绝不直接改写状态列』的安全红线。",
+                "q": "删老代码的时候，你怎么确认真的没有任何隐藏角落还在调用它？",
+                "why_ask": "考察重构安全基本功。",
+                "opening_line": "四步交叉验证，绝不凭感觉删：",
+                "points": [
+                    "① 全仓符号与字符串搜索（含路由路径和前端类型）；② 前端 `knip` 与后端 `ruff` 未使用符号扫描；③ 考虑数据库存量 JSON 反序列化兼容；④ 跑一遍 F3 零豁免全量 2,000+ 集成测试。",
+                ],
             },
         ],
         "red_lines": [
-            "简历和口述中切勿再提已下线的 `prep / digest / project / review / boost` 五个旧工作流名称，聚焦讲透 `mock` 阶段门禁与主干评分/学习闭环。",
+            "面试介绍项目时，千万别再去提已经删掉的那 5 个空壳名字（`prep/digest/project/review/boost`），大大方方主讲 `mock` 模拟面试和考卷评估主闭环！",
         ],
     },
     {
         "id": "D9",
         "wave": "第 1 波 · 原生多轮网关底座与评分护栏",
         "priority": "P0",
-        "title": "D9：判卷原文引用规范化匹配、跨句省略号定位与单字/虚词防绕过",
-        "subtitle": "既不让合法摘录因为折行或全半角标点被误判失败，也绝不允许大模型靠引一个「的」字或虚词混过 Fail-Closed 评分护栏！",
-        "domain": "LLM-as-a-Judge 可信度 / 证据跨度反查（Span Grounding）/ Fail-Closed 评分护栏",
+        "title": "D9：判卷原话引用护栏（既防换行标点误伤好人，又防单字 `'的'` 蒙混过关）",
         "pr_info": "PR #76 → dev (31a7bd9)",
-        "test_summary": "111 项判卷标准与引用对抗测试（test_assessment_rubric.py）全部通过",
-        "interview_weight": "★★★★★（Agent 评估核心杀手锏：你的 LLM 判卷怎么防幻觉引用、防短词绕过？）",
-        "analogy": "就像法庭核对庭审笔录：以前死板按原始字符比对，换行符或全角括号一变就判「查无此话」；但投机取巧只引一个单字「的」居然因为笔录里真有「的」字就放行！D9 换上了带原文坐标映射的实质字符流对齐器 + 最低实质长度与虚词黑名单硬门槛。",
-        "eli5_story": [
-            "CareerPilot 评分引擎（`Judge-v2`）有一条铁律（`ADR-0002` Fail-Closed）：凡是给考生某项标准打分 `score > 0` 或报告关键错误 `critical_errors`，大模型必须交出考生作答原文的直接引用 `answer_quotes`，由 `server/app/services/assessment_rubric.py` 确定性核验；一旦引用不属实，直接抛 `AssessmentJudgeError('INVALID_QUOTE', ...)` 拒出假成绩！",
-            "但在真实评测中，早期的朴素子串匹配暴露出一正一反两个痛点：",
-            "痛点一（格式差异误伤合法引用）：考生作答跨行分段或用了全角标点 `（KV Cache）`，大模型摘录时折叠了换行、转了半角 `(kv cache)`，或者长句中用 `...` / `…` 省略了中间修饰语，朴素 `quote in text` 会直接报错废掉整次有效判卷。",
-            "痛点二（单字与虚词绕过漏洞）：如果大模型只引了一个单字 `\"的\"`、纯语气助词 `\"了呢\"`，或者用省略号拼贴单字碎片 `\"使...用\"`，因为原文里恰好有这几个字，朴素包含检查居然放行了零信息量的伪证据！D9 在 `assessment_rubric.py` 中用 `match_answer_quote` 一次性闭环了归一化跨度反查与防绕过硬拦截。",
-        ],
+        "one_line_soul": "大模型给考生打分时必须从考生原话里摘出「呈堂证供」：我们写了一把带坐标反查的精密标尺，既允许跨行、全半角标点和合理的 `...` 省略号，又死死拦住只引一个 `'的'` 字凑数的假证据，而且一旦证据造假立刻拒出假成绩！",
+        "reassurance": "欢迎来到第 1 波核心重头戏！别怕，D9 的原理特别好玩，就像当包青天审案核对证词录音。这一篇里藏着两个面试官听到会拍大腿叫绝的设计：**第一，怎么把标点空格全扒光比对之后，还能精准找回原话在第几个字到第几个字？第二，为什么我们打死也不用「编辑距离模糊匹配」？** 把这两点听懂，评估题你稳拿高分！",
+        "map_position": "在 CareerPilot 的灵魂模块「双轨考卷评分引擎（`assessment_rubric.py`）」里，大模型判卷官输出分数后，必须先过 D9 这道铁面无私的「证物核验关」，核验通过才准落库算分。",
         "svg_diagram": """
-<svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="D9 assessment_rubric.match_answer_quote 校验流水线">
-  <rect x="10" y="10" width="860" height="280" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+<svg viewBox="0 0 880 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="D9 证物核验四步闯关图">
+  <rect x="10" y="10" width="860" height="270" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
 
-  <rect x="24" y="42" width="200" height="94" rx="12" fill="#1e3a5f"/>
-  <text x="124" y="70" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">1. _substantive_stream</text>
-  <text x="124" y="94" text-anchor="middle" fill="#bfdbfe" font-size="11.5">NFKC 归一 + lower() 小写</text>
-  <text x="124" y="113" text-anchor="middle" fill="#a7f3d0" font-size="11.5">仅保留 isalnum() 与 '_'</text>
-  <text x="124" y="129" text-anchor="middle" fill="#fde68a" font-size="11">同步记录 offsets 原文下标表</text>
+  <rect x="24" y="38" width="198" height="92" rx="12" fill="#1e3a5f"/>
+  <text x="123" y="66" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">第 1 步 · 扒掉标点记门牌</text>
+  <text x="123" y="89" text-anchor="middle" fill="#bfdbfe" font-size="11.5">全半角统一 + 转小写</text>
+  <text x="123" y="108" text-anchor="middle" fill="#fde68a" font-size="11.5">只留实字，同步记原文下标！</text>
 
-  <line x1="224" y1="89" x2="256" y2="89" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="222" y1="84" x2="254" y2="84" stroke="#1d4ed8" stroke-width="2.2"/>
 
-  <rect x="256" y="42" width="208" height="94" rx="12" fill="#eff6ff" stroke="#93c5fd"/>
-  <text x="360" y="70" text-anchor="middle" fill="#1e3a8a" font-size="13" font-weight="bold">2. 省略号分段有序扫描</text>
-  <text x="360" y="94" text-anchor="middle" fill="#334155" font-size="11.5">按 ... / … 切分非空片段</text>
-  <text x="360" y="113" text-anchor="middle" fill="#334155" font-size="11.5">多段时每段须 min_len ≥ 2</text>
-  <text x="360" y="129" text-anchor="middle" fill="#1e3a8a" font-size="11">cursor 单调递增保先后顺序</text>
+  <rect x="254" y="38" width="204" height="92" rx="12" fill="#eef4ff" stroke="#93c5fd"/>
+  <text x="356" y="66" text-anchor="middle" fill="#1e3a8a" font-size="13" font-weight="bold">第 2 步 · 省略号拆段排队</text>
+  <text x="356" y="89" text-anchor="middle" fill="#334155" font-size="11.5">遇到 ... 或 … 拆成前后几段</text>
+  <text x="356" y="108" text-anchor="middle" fill="#1e3a8a" font-size="11.5">每段至少 2 个实字且按序出现</text>
 
-  <line x1="464" y1="89" x2="496" y2="89" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="458" y1="84" x2="490" y2="84" stroke="#1d4ed8" stroke-width="2.2"/>
 
-  <rect x="496" y="42" width="202" height="94" rx="12" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="597" y="70" text-anchor="middle" fill="#065f46" font-size="13" font-weight="bold">3. _is_trivial_substantive</text>
-  <text x="597" y="94" text-anchor="middle" fill="#047857" font-size="11.5">总实质字符须 min_len ≥ 3</text>
-  <text x="597" y="113" text-anchor="middle" fill="#047857" font-size="11.5">拦截全中文虚词 _CJK_PARTICLES</text>
-  <text x="597" y="129" text-anchor="middle" fill="#047857" font-size="11">拦截英文填充词 _TRIVIAL_FILLER</text>
+  <rect x="490" y="38" width="204" height="92" rx="12" fill="#e8f6f2" stroke="#6ee7b7"/>
+  <text x="592" y="66" text-anchor="middle" fill="#065f46" font-size="13" font-weight="bold">第 3 步 · 拦住单字与废话</text>
+  <text x="592" y="89" text-anchor="middle" fill="#047857" font-size="11.5">总实字数必须 ≥ 3</text>
+  <text x="592" y="108" text-anchor="middle" fill="#047857" font-size="11.5">全虚词("的了呢")直接轰走！</text>
 
-  <line x1="698" y1="89" x2="728" y2="89" stroke="#0f5c4d" stroke-width="2.2"/>
+  <line x1="694" y1="84" x2="726" y2="84" stroke="#0f6251" stroke-width="2.2"/>
 
-  <rect x="728" y="42" width="128" height="94" rx="12" fill="#0f5c4d"/>
-  <text x="792" y="70" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">4. 坐标与模式</text>
-  <text x="792" y="93" text-anchor="middle" fill="#a7f3d0" font-size="11">返回 [start, end)</text>
-  <text x="792" y="111" text-anchor="middle" fill="#a7f3d0" font-size="10.5">exact / normalized</text>
-  <text x="792" y="127" text-anchor="middle" fill="#fde68a" font-size="10.5">/ ellipsis 三态</text>
+  <rect x="726" y="38" width="130" height="92" rx="12" fill="#0f6251"/>
+  <text x="791" y="66" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">第 4 步 · 画线定位</text>
+  <text x="791" y="89" text-anchor="middle" fill="#a7f3d0" font-size="11.5">反查门牌号返回</text>
+  <text x="791" y="108" text-anchor="middle" fill="#fde68a" font-size="11.5">[start, end) 高亮区间</text>
 
-  <rect x="24" y="162" width="408" height="106" rx="10" fill="#fef2f2" stroke="#fca5a5"/>
-  <text x="42" y="188" fill="#991b1b" font-size="13" font-weight="bold">Fail-Closed 硬拒止（抛 INVALID_QUOTE，拒出假成绩）：</text>
-  <text x="42" y="212" fill="#7f1d1d" font-size="12">✗ 单字/两字碎片：quote = "的" / "重试"（实质长度 &lt; 3）</text>
-  <text x="42" y="234" fill="#7f1d1d" font-size="12">✗ 纯虚词/套话：quote = "的了呢" / "this is the"</text>
-  <text x="42" y="254" fill="#7f1d1d" font-size="12">✗ 单字省略拼贴：quote = "幂...等...性"（分段长度 &lt; 2）</text>
+  <rect x="24" y="154" width="408" height="104" rx="10" fill="#fff1f2" stroke="#fda4af"/>
+  <text x="42" y="180" fill="#be123c" font-size="13" font-weight="bold">🚫 当场拍惊堂木拒收（抛 INVALID_QUOTE 拒出成绩）：</text>
+  <text x="42" y="204" fill="#881337" font-size="12">• 偷懒引单字："的"、"是"（太短，毫无信息量）</text>
+  <text x="42" y="225" fill="#881337" font-size="12">• 废话凑字数："的了呢"、"this is the"（命中虚词黑名单）</text>
+  <text x="42" y="246" fill="#881337" font-size="12">• 碎字乱拼贴："分...布...式"（省略号每段不足 2 个实字）</text>
 
-  <rect x="448" y="162" width="408" height="106" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="466" y="188" fill="#065f46" font-size="13" font-weight="bold">精准挽救并反查原文切片 quote_spans：</text>
-  <text x="466" y="212" fill="#047857" font-size="12">✓ 全半角/换行差异："（KV-Cache）" ↔ "(kv cache)"</text>
-  <text x="466" y="234" fill="#047857" font-size="12">✓ 跨句有序省略摘录："先写预留记录…再异步结算差额"</text>
-  <text x="466" y="254" fill="#047857" font-size="12">✓ 同时覆盖 criterion_scores 与 critical_errors 引用切片</text>
+  <rect x="448" y="154" width="408" height="104" rx="10" fill="#e8f6f2" stroke="#6ee7b7"/>
+  <text x="466" y="180" fill="#065f46" font-size="13" font-weight="bold">✅ 精准放行并标出原文位置：</text>
+  <text x="466" y="204" fill="#047857" font-size="12">• 标点大小写微差：原文"（KV-Cache）" ↔ 引用"(kv cache)"</text>
+  <text x="466" y="225" fill="#047857" font-size="12">• 跨行摘录折叠：原文分两行写 ↔ 引用合成一行空格</text>
+  <text x="466" y="246" fill="#047857" font-size="12">• 合理长句缩写："先写预留账本…再异步结算差额"</text>
 </svg>
         """,
-        "diagram_caption": "图 1：D9 `match_answer_quote` 四步核验机制——带偏移映射的实质字符流对齐 + Fail-Closed 防绕过",
-        "thinking_process": [
-            "实现 `match_answer_quote` 时，最精妙的设计是 `_substantive_stream(value) -> tuple[str, list[int]]`：如果我们只是把标点空格删掉变成纯字母数字串去 `find`，虽然能判断存不存在，但前端展示判卷报告需要的「原文精确起止字符坐标 `[start, end)`」就丢了！通过在构建紧凑流 `chars` 时同步记录每个字符来自原文 `value` 的哪个下标 `offsets.append(index)`，哪怕经过 NFKC 全半角展开（1 个字符变多个字符）和跨行空白折叠，也能用 `text_offsets[pos]` 和 `text_offsets[pos + len(seg_compact) - 1] + 1` 在 O(1) 时间内反查出原文真实切片区间！",
-            "对于 `...` 或 `…` 跨句省略引用，最大的作弊面是大模型用 `\"分...布...式\"` 这种单字碎片在长文里碰巧顺序撞上。因此我们加了两道刚性锁：① 只要含省略号（`is_ellipsis = len(segments) > 1`），每一个分段独立检查 `min_len=2` 且不得全为虚词；② 所有分段按 `cursor` 严格单调向后查找且合并后总实质长度必须 `min_len=3`、不得命中 `_CJK_PARTICLES`（中文虚词集）或 `_TRIVIAL_FILLER`（英文套话集）。",
-            "更重要的一条架构原则是：我们**故意拒绝使用编辑距离（Levenshtein Fuzzy Match）**！因为面试作答里「不能保证幂等」和「能保证幂等」只差一个「不」字，编辑距离相似度高达 85%，模糊匹配会把篡改否定词的幻觉引用放行；而剥离标点空白后的实质字符精确子串匹配，100% 锁死了实词与否定词一字不差！",
+        "diagram_caption": "一眼看懂 D9：既不冤枉因标点换行产生微差的真引用，也绝不放过单字虚词凑数的假证据",
+        "jargon_dict": [
+            ("LLM-as-a-Judge（大模型当裁判）", "人话就是：让大模型扮演面试官给考生的主观题回答打分写评语。最大风险就是它容易「脑补」考生没说过的话。"),
+            ("answer_quotes / quote_spans（原话引用与原文切片坐标）", "人话就是：大模型打分时必须抄下来的「考生原话证词」，以及这段话在考生原文里从第几个字开始到第几个字结束的「荧光笔划线坐标」。"),
+            ("NFKC 归一化（Unicode 兼容等价标准形）", "人话就是：专治全角半角的「整形美容仪」——把中文全角字母数字和特殊连字符统统拉平变成标准半角格式。"),
+            ("编辑距离（Levenshtein Distance）", "人话就是：算两句话差了几个字的模糊相似度算法。**注意：我们在判卷引用里故意不用它！**下面慢放室重点讲为什么！"),
         ],
-        "alternatives": [
-            ["使用编辑距离（difflib / Levenshtein）按相似度阈值模糊匹配", "能容忍个别错别字", "会把模型漏掉或篡改『不/未/无』等关键否定词的致命幻觉放行，且长文本 O(N*M) 开销高", "拒绝（关键原则！）"],
-            ["引用不合法时静默删掉该条引用照常算分", "表面成功率高", "直接违背 ADR-0002 评分 Fail-Closed 红线，让无证据支撑的幻觉分数污染用户能力画像", "拒绝"],
-            ["`_substantive_stream` 偏移映射 + 有序省略号分段校验 + 虚词/长度门槛 + Fail-Closed `INVALID_QUOTE`", "零标点换行误杀、精确还原 `[start, end)` 原文切片、100% 阻断单字绕过与伪造引用", "需精心维护中英虚词过滤集与多模态匹配回执", "采纳（D9）"],
-        ],
-        "files": [
-            {"path": "server/app/services/assessment_rubric.py", "change": "升级 `_substantive_stream`、`_is_trivial_substantive`、`match_answer_quote` 与 `_quotes`，为得分项及 `critical_errors` 输出 `quote_spans`", "why": "堵死单字/虚词/碎片省略绕过，消除跨行标点误判"},
-            {"path": "server/tests/test_assessment_rubric.py", "change": "扩充 111 项回归与对抗测试（覆盖 exact/normalized/ellipsis 三模式、单字/虚词拒止、乱序省略拒止与 critical_errors 切片）", "why": "用对抗样本锁死评分护栏边界"},
-        ],
-        "code_snippets": [
+        "core_triple": {
+            "metaphor": "咱一直用**「法官核对庭审笔录」**来想：大模型判卷官要想给考生加分或者判重大错误，不能空口白牙瞎说，必须指着考生的答卷说『你看他这句原话是这么写的』。以前的老书记员太死板——考生写的是中文括号，判卷官抄成英文括号或者中间用了个省略号 `...`，老书记员就掀桌子说查无此话（误伤好人）；可要是判卷官耍滑头只抄了一个『的』字，老书记员一看答卷里真有『的』字，居然盖章放行了（放走坏人）！D9 就是换上了一位既通情达理（自动忽略标点换行全半角）又铁面无私（单字虚词一律轰出去）的金牌书记员。",
+            "story": [
+                "咱们设想一个特别真实的翻车场景：考生写了一大段 500 字的回答，大模型犯懒或者产生了幻觉，在 `answer_quotes`（原话证据）里只填了一个字：`\"的\"`。",
+                "在没升级 D9 之前，代码只检查 `quote in text`——500 字的中文回答里怎么可能没有 `\"的\"` 字呢？于是检查瞬间通过！前端界面上就会出现极其滑稽的一幕：系统高亮了考生文章里的一个『的』字，说这是他掌握了分布式锁的核心证据！要是被面试官看到这一幕，咱们整个评分系统的公信力就全完了。",
+                "反过来，当模型认认真真摘录了考生跨两行写的长句，并用 `...` 省略了中间二十个字的废话时，老代码因为找不到一字不差的连续子串，直接报错废掉了整份成绩单。D9 把这两头一齐治得服服帖帖！",
+            ],
+            "eng_summary": "记住这句话：D9 在 `assessment_rubric.match_answer_quote` 中通过构建保留原文字符偏移映射的 NFKC 实质字符流，实现了跨排版/标点的归一化匹配与有序省略号分段定位，同时以最小实质长度与中英虚词黑名单封堵了短词绕过漏洞，并严格执行 `INVALID_QUOTE` Fail-Closed 拒出假成绩。",
+        },
+        "slow_dives": [
             {
-                "title": "实质字符流与原文坐标反查核心实现（assessment_rubric.py:215-275）",
-                "explain": "同步维护 `chars` 与 `offsets` 平行数组，既忽略一切排版标点噪音，又能瞬间还原原文 `[first_start, last_end)` 切片并拦截短词/虚词：",
-                "code": """def _substantive_stream(value: str) -> tuple[str, list[int]]:
-    chars: list[str] = []
-    offsets: list[int] = []
+                "title": "慢放深挖 1（王炸考点！）：为什么我们宁死也不用「编辑距离（模糊匹配）」来核对原话引用？",
+                "spoken_walkthrough": [
+                    "注意啊，重点来了！十个面试官有九个会问你：『既然怕大模型抄原话时有点小出入，你直接调个现成的编辑距离算法（比如相似度超过 85% 就算匹配成功）不就完了吗？干嘛自己写一套去标点字符流？』",
+                    "听到这个问题，你心里先乐开花——因为他撞到你的枪口上了！咱打个比方你就秒懂：",
+                    "假设考生在答卷上写的是：**『只靠 Redis 过期时间，不能完全保证分布式锁的安全性』**（一共 22 个字，回答得非常正确！）。",
+                    "结果大模型抽风看走眼了，抄成了：**『只靠 Redis 过期时间，能完全保证分布式锁的安全性』**（漏了一个『不』字，扣了考生的分！）。",
+                    "你算算看：22 个字里对了 21 个字，**编辑距离相似度高达 95.4%！** 如果你用了模糊匹配，系统会高高兴兴地盖章通过，冤枉考生说出了意思完全相反的错话！",
+                    "而我们的方案呢？**只脱掉标点、空格、换行和大小写这些「外衣」，里面的每一个汉字、每一个英文字母数字（实词与否定词）必须 100% 一字不差！** 少一个『不』字，立刻当场拦截！这就是懂业务的工程师和只会调库的人的本质区别！",
+                ],
+                "golden_quote": "技术问答差一个否定词（如『能』与『不能』）结论完全相反，编辑距离高达 95% 的模糊匹配会放行致命语义篡改；我们只归一化排版与标点，对实质字符坚持 100% 精确对齐。",
+            },
+            {
+                "title": "慢放深挖 2：把标点和空格全删掉之后，怎么知道这句话原来在考卷的第几个字到第几个字？",
+                "spoken_walkthrough": [
+                    "咱再来拆解那个巧妙的小机关：前端网页需要把考生原话用荧光笔标黄，所以后端必须返回原文的起止门牌号 `[start, end)`。",
+                    "可你把原话 `\"（A B）\"` 里的括号和空格删掉变成 `\"ab\"` 之后，字数都变少了，怎么找回原来的位置呢？",
+                    "办法极其聪明，叫**「双排平行小本本」**（`_substantive_stream`）：我们从头扫一遍考生原文，每挑出一个实实在在的字放进左手边的紧凑字符串 `chars` 里，就顺手在右手边的门牌号列表 `offsets` 同一个位置记下：『这个字原本住在原文的第几号房间』！",
+                    "等在 `chars` 里找到匹配位置 `pos` 之后，低头看一眼右手边同样位置的门牌号 `offsets[pos]`，一秒钟就拿到了考生原文一字不差的真实起止坐标！",
+                ],
+                "golden_quote": "在剥离标点空白构建紧凑字符流时同步维护平行下标数组 offsets，即可在 O(1) 时间内将归一化匹配区间无损反查回原文切片坐标。",
+            },
+            {
+                "title": "慢放深挖 3：如果考生交了白卷或者某一点完全漏答得 0 分，原文里压根没提这事，逼大模型引原话岂不是逼良为娼？",
+                "spoken_walkthrough": [
+                    "这个问题特别有水平！你想啊：考生漏答了「死锁预防」，得了 0 分。他答卷里本来就没写这四个字，如果你强迫大模型必须填一条 `answer_quotes`，大模型为了交差就只能瞎编一句！",
+                    "所以你看我们在 `validate_judgement` 里是怎么设计的：**只有给了分数（`score > 0`）或者判定犯了预设致命错误（`critical_errors`）时，才强制要求交出原话引用（`required=True`）！** 如果是 0 分漏答，`answer_quotes` 允许留空，但因为没拿满分（`score < 4`），系统强制要求填写另一个字段 `missing_points`（缺失要点说明）！",
+                    "你看：**得分必须拿原话当奖状，扣分必须拿缺失点当诊断书**，既不放纵造假，也绝不逼模型瞎编！",
+                ],
+                "golden_quote": "得分（score > 0）与致命错误强制锚定原话 quote_spans，失分（score < 4）强制填写 missing_points 缺口——分清『在场证据』与『遗漏缺口』，从 Schema 机制上消除逼模型造假的诱因。",
+            },
+        ],
+        "tiny_code": {
+            "real_files": ["server/app/services/assessment_rubric.py", "server/tests/test_assessment_rubric.py"],
+            "intro": "来看 `assessment_rubric.py` 里建立「双排平行小本本」和拦截短词虚词的真实核心代码：",
+            "snippet": """def _substantive_stream(value: str) -> tuple[str, list[int]]:
+    chars, offsets = [], []
     for index, raw_ch in enumerate(value):
-        norm = unicodedata.normalize('NFKC', raw_ch).lower()
-        for ch in norm:
+        for ch in unicodedata.normalize('NFKC', raw_ch).lower():
             if ch.isalnum() or ch == '_':
                 chars.append(ch)
                 offsets.append(index)
-    return ''.join(chars), offsets
-
-def _is_trivial_substantive(compact: str, *, min_len: int) -> bool:
-    return (
-        len(compact) < min_len
-        or compact in _TRIVIAL_FILLER
-        or all(ch in _CJK_PARTICLES for ch in compact)
-    )""",
-            }
-        ],
-        "verifications": [
-            ["评分护栏与对抗样本套件", "111 项测试全部通过（单字“的”、纯虚词、单字省略拼接 100% 抛 INVALID_QUOTE）", "pytest tests/test_assessment_rubric.py -q"],
-            ["全量 CI 判卷集成门禁", "与 assessment_worker / core_scoring 全链路联调零回归", "PR #76 GitHub Actions PASS"],
-        ],
-        "how_to_learn": [
+    return ''.join(chars), offsets""",
+            "line_by_line": [
+                ("chars, offsets = [], []", "准备好两本平行小账本：一本记干净的实字，一本记它在原文的门牌号。"),
+                ("unicodedata.normalize('NFKC', raw_ch).lower()", "先把全角字符拉平成标准半角，再统一转成小写字母。"),
+                ("if ch.isalnum() or ch == '_':", "标点符号、空格、换行统统不要，只留中英文实字、数字和下划线。"),
+                ("chars.append(ch); offsets.append(index)", "每存一个实字，同步记下原文位置 `index`；后面再配合 `min_len=3` 和虚词表把 `'的'` 字彻底拦死！"),
+            ],
+        },
+        "recite_30s": "为了防止大模型判卷时脑补考生没说过的话，我们强制要求模型在给分或报致命错误时附上考生原话引用，由 `assessment_rubric.py` 确定性核验。我在 D9 升级了这套匹配引擎：通过同步维护实质字符流与原文偏移数组，兼容了跨行空白、全半角标点以及有序 `...` 省略号分段定位，能精确反查出前端高亮区间；同时用实质长度下限和中英虚词黑名单堵死了引单个『的』字绕过的漏洞，并且故意不用编辑距离模糊匹配，防止放行漏掉『不』字这类致命语义篡改，核验失败一律 Fail-Closed 拒出假成绩。",
+        "followups": [
             {
-                "title": "第 1 步：打开 `server/app/services/assessment_rubric.py` 精读第 215–335 行",
-                "body": "同时看懂 `match_answer_quote` 和下方的 `validate_judgement`：注意 `score > 0` 强制 `required=True` 校验 `answer_quotes`，而 `score < 4` 强制要求非空 `missing_points`——「得分靠原话证据，扣分靠明确缺口」，设计极其严密！",
+                "q": "发现某条引用核验不过时，你们是悄悄把那条评语删掉继续给分，还是怎么处理？",
+                "why_ask": "考你是否真的遵守 Fail-Closed 评分严肃性。",
+                "opening_line": "绝不静默拼凑假分数，而是严格执行 `ADR-0002` Fail-Closed 抛出 `INVALID_QUOTE` 拒出无效成绩：",
+                "points": [
+                    "一旦模型在某项得分上编造了不存在的原话，说明当次判卷推理已经失真，交给外层评分 Worker 按受控策略重试或诚实标记异常重评，绝不让脏分数污染用户的长期能力画像。",
+                ],
             },
             {
-                "title": "第 2 步：想透「为什么不用编辑距离模糊匹配」",
-                "body": "把「不能保证幂等 vs 能保证幂等」这个反例背熟，面试官一听就明白你深刻理解技术问答判卷的语义脆弱性。",
-            },
-        ],
-        "self_quiz": [
-            {
-                "q": "在 `validate_judgement` 中，如果考生某道题答得一塌糊涂得了 `0` 分（没有任何值得加分的原话），模型还需要硬编一条 `answer_quotes` 吗？",
-                "a": "不需要！源码第 315 行明确设计为 `required=row['score'] > 0`：`0` 分项允许 `answer_quotes` 为空，但因为 `score < 4`，第 319 行强制要求模型填写 `missing_points` 说明具体缺口；只有给了分数（`score > 0`）或判定命中 `critical_errors` 时才强制要求原文直接引用，从机制上不逼模型造假！",
-            },
-            {
-                "q": "当 `match_answer_quote` 发现模型输出的引用不在原答里、或者只是单字 `\"的\"` 时，系统会怎么处理？",
-                "a": "严格遵循 ADR-0002 Fail-Closed 原则：立即抛出 `AssessmentJudgeError('INVALID_QUOTE', ...)` 拒绝生成无效成绩（交由 Worker 重试或标定异常），绝不把编造引用的不可信评分展示给用户或写入能力画像。",
+                "q": "D9 证明了『这句话确实是考生写的』，但怎么证明大模型给的分数档位跟人类资深面试官是一致的？",
+                "why_ask": "考察护栏校验（Grounding）与裁判元评估（Judge Meta-Eval）的完整视野。",
+                "opening_line": "这正是我们划分的两道防线：D9 管『证据真不真』，第 2 波的 D1 管『给分准不准』：",
+                "points": [
+                    "D9 用确定性代码 100% 消灭无中生有的假引用。",
+                    "紧接着在 D1 我们构建人工逐项标定 0~4 分的 Golden Set（含长篇废话对抗样本），离线测算模型与人类打分的 Weighted Cohen's κ 一致率与长度偏见。",
+                ],
             },
             {
-                "q": "为什么跨句省略引用 `'先写预留记录...再异步结算'` 被允许，而 `'预...留...结...算'` 会被拦截？",
-                "a": "因为当按 `...`/`…` 拆出多个片段时，D9 强制校验每个独立片段的实质长度 `min_len >= 2` 且非虚词，单字碎片拼贴会直接触发 `INVALID_QUOTE`。",
-            },
-        ],
-        "elevator_pitch": "在 LLM-as-a-Judge 判卷链路中，为严守 ADR-0002 的 Fail-Closed 原则，我们要求模型在给分（`score > 0`）或标记关键错误时必须附上考生原话引用，由后端确定性校验。我在 D9 升级了 `assessment_rubric.py` 的 `match_answer_quote` 引擎：通过构建保留原文偏移下标的 NFKC 实质字符流，支持跨行空白/全半角标点归一化以及有序 `...`/`…` 跨句分段定位，精确输出 `[start, end)` 原文切片；同时引入分段 `min_len=2`、总长 `min_len=3` 及中英虚词黑名单拦截单字 `'的'` 绕过漏洞，且坚持不用编辑距离模糊匹配以防放行否定词篡改。",
-        "interviewer_grill": [
-            {
-                "q": "引用校验证明了『这句话确实是考生说的』，但怎么证明大模型没有曲解这句话的意思乱给高分或低分？",
-                "intent": "考察你对确定性代码护栏（D9）与统计校准评测（D1 Meta-Eval）分工边界的认知！",
-                "a": "非常精准的边界追问！D9 解决的是**第一层：字面证据真实性（Evidence Grounding）**，100% 消灭凭空捏造原话和单字敷衍；而『引用的这句话到底值 2 分还是 4 分、有没有长度偏见（偏爱长废话）』属于**第二层：评分尺度校准（Judge Calibration）**——这正是我们紧接着在第 2 波 `D1` 构建人工逐项标定 Golden Set、计算 Weighted Cohen's κ 与长度偏见回归测试要解决的问题，两层叠加才构成完整的工业级评测体系。",
-            },
-            {
-                "q": "每次对同一份长答案校验多条引用都重新跑一遍 NFKC 归一化会不会慢？",
-                "intent": "考察代码级性能意识。",
-                "a": "我们在 `_quotes(values, text)` 里已经做了预计算复用：对同一份考生作答只调用一次 `stream = _substantive_stream(text)`，然后把预计算好的 `(text_compact, text_offsets)` 通过 `_stream=stream` 传给该题的所有引用核验调用，时间复杂度严格保持线性。",
+                "q": "如果模型用省略号写 `\"分...布...式\"` 把文章里隔得很远的三个单字拼起来，能混过去吗？",
+                "why_ask": "抠省略号匹配的边界漏洞。",
+                "opening_line": "混不过去！我们对省略号切分出来的每一小段都加了独立门槛：",
+                "points": [
+                    "只要包含省略号拆成多段，代码强制要求**每一段独立实质长度至少 ≥ 2 个字且不能是虚词**，同时各段必须按 `cursor` 严格先后顺序出现，单字拼贴会直接报 `INVALID_QUOTE`。",
+                ],
             },
         ],
         "red_lines": [
-            "牢记真实模块名是 `server/app/services/assessment_rubric.py`（测试为 `server/tests/test_assessment_rubric.py`），且非法引用触发的是 Fail-Closed 抛 `AssessmentJudgeError('INVALID_QUOTE')` 拒出成绩，绝不是静默抹掉引用凑合算分。",
+            "记准真实代码文件名是 `server/app/services/assessment_rubric.py`（函数叫 `match_answer_quote`），千万别记错成别的名字！",
         ],
     },
 ]

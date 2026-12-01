@@ -1,19 +1,21 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>D9 · D9：判卷原文引用规范化匹配、跨句省略号定位与单字/虚词防绕过 — CareerPilot 实战教程</title><style>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>D9 大白话精讲 · D9：判卷原话引用护栏（既防换行标点误伤好人，又防单字 `&#x27;的&#x27;` 蒙混过关）</title><style>
 :root {
   color-scheme: light;
-  --bg: #f4f7fb;
+  --bg: #f5f7fb;
   --paper: #ffffff;
-  --ink: #132238;
-  --muted: #54657e;
-  --line: #d8e2ef;
-  --brand: #0f5c4d;
-  --brand-soft: #e6f4f0;
+  --ink: #17253a;
+  --muted: #55667d;
+  --line: #dce5f2;
+  --brand: #0f6251;
+  --brand-soft: #e8f6f2;
   --accent: #1d4ed8;
-  --accent-soft: #eff6ff;
-  --warn: #b45309;
-  --warn-soft: #fffbeb;
-  --danger: #b91c1c;
-  --danger-soft: #fef2f2;
+  --accent-soft: #eef4ff;
+  --warm: #b45309;
+  --warm-soft: #fff8eb;
+  --rose: #be123c;
+  --rose-soft: #fff1f2;
+  --purple: #6d28d9;
+  --purple-soft: #f5f3ff;
   --code-bg: #0f172a;
   --code-ink: #e2e8f0;
 }
@@ -22,258 +24,312 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 16.5px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font: 17.5px/1.9 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
 }
-main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 88px; }
+main { max-width: 980px; margin: 0 auto; padding: 26px 22px 96px; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 .topnav {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
-  margin-bottom: 22px; font-size: 14px;
+  margin-bottom: 20px; font-size: 14.5px;
 }
 .pill {
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 5px 13px; border-radius: 999px;
+  padding: 6px 14px; border-radius: 999px;
   background: var(--paper); border: 1px solid var(--line);
-  color: var(--ink); font-weight: 500;
+  color: var(--ink); font-weight: 600;
 }
-.pill:hover { border-color: var(--accent); text-decoration: none; }
+.pill:hover { border-color: var(--brand); color: var(--brand); text-decoration: none; }
 header.hero {
-  background: linear-gradient(135deg, #0d3b36 0%, #134e4a 55%, #1e3a5f 100%);
-  color: #fff; padding: 36px 38px; border-radius: 20px;
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.10);
+  background: linear-gradient(135deg, #0d443a 0%, #115e59 52%, #1e3a5f 100%);
+  color: #fff; padding: 36px 36px 32px; border-radius: 22px;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.11);
 }
 header.hero .eyebrow {
   display: inline-block; background: rgba(255,255,255,0.16);
-  padding: 3px 12px; border-radius: 999px; font-size: 13px; letter-spacing: 0.4px;
+  padding: 4px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600;
 }
 header.hero h1 {
-  font-size: clamp(26px, 3.6vw, 38px); line-height: 1.3; margin: 12px 0 12px;
+  font-size: clamp(25px, 3.5vw, 35px); line-height: 1.35; margin: 14px 0 14px;
 }
-header.hero p.lead {
-  color: #d9f2ec; font-size: 17px; max-width: 880px; margin: 0;
+.soul-box {
+  background: rgba(255,255,255,0.13); border: 1px solid rgba(255,255,255,0.26);
+  border-radius: 14px; padding: 16px 20px; margin-top: 14px; font-size: 17px; line-height: 1.75;
 }
-.meta-strip {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px; margin-top: 22px;
+.soul-box b { color: #fde68a; }
+.reassure-bar {
+  background: #ecfdf5; border: 1px solid #a7f3d0; color: #064e3b;
+  border-radius: 16px; padding: 18px 22px; margin: 20px 0; font-size: 16.5px;
 }
-.meta-box {
-  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
-  border-radius: 12px; padding: 10px 14px; font-size: 13.5px;
-}
-.meta-box b { display: block; color: #a7f3d0; font-size: 12px; text-transform: uppercase; }
 section.block {
   background: var(--paper); border: 1px solid var(--line);
-  border-radius: 16px; padding: 26px 30px; margin: 22px 0;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+  border-radius: 18px; padding: 28px 30px; margin: 22px 0;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.03);
 }
 section.block h2 {
-  font-size: 22px; margin: 0 0 14px; padding-bottom: 10px;
-  border-bottom: 2px solid var(--bg); display: flex; align-items: center; gap: 10px;
+  font-size: 22.5px; margin: 0 0 16px; padding-bottom: 12px;
+  border-bottom: 2px solid var(--bg); color: #0f2942;
 }
-section.block h3 { font-size: 18px; margin: 20px 0 8px; color: #1e3a5f; }
-.callout {
-  border-left: 4px solid var(--brand); background: var(--brand-soft);
-  padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 14px 0;
+section.block h3 { font-size: 18.5px; margin: 22px 0 10px; color: #0f6251; }
+p { margin: 12px 0; }
+.map-note {
+  background: var(--accent-soft); border-left: 4px solid var(--accent);
+  padding: 14px 18px; border-radius: 0 12px 12px 0; margin: 14px 0;
 }
-.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
-.callout.pitch { border-left-color: var(--accent); background: var(--accent-soft); }
 .diagram-box {
   background: #f8fafc; border: 1px solid var(--line); border-radius: 14px;
-  padding: 18px; margin: 16px 0; overflow-x: auto; text-align: center;
+  padding: 18px; margin: 18px 0; overflow-x: auto; text-align: center;
 }
 .diagram-box svg { max-width: 100%; height: auto; }
-.diagram-caption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
-.card {
-  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+.diagram-caption { font-size: 14px; color: var(--muted); margin-top: 8px; }
+.jargon-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 14px;
 }
-.card h4 { margin: 0 0 8px; font-size: 16px; color: var(--brand); }
-.step-list { counter-reset: learnstep; list-style: none; padding: 0; margin: 12px 0; }
-.step-list li {
-  counter-increment: learnstep; position: relative; padding: 14px 16px 14px 54px;
-  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px;
+.jargon-card {
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; font-size: 15.5px;
 }
-.step-list li::before {
-  content: counter(learnstep); position: absolute; left: 14px; top: 14px;
-  width: 28px; height: 28px; border-radius: 50%; background: var(--brand);
-  color: #fff; font-weight: 700; font-size: 14px; display: flex;
-  align-items: center; justify-content: center;
+.jargon-card b {
+  display: inline-block; color: var(--accent); font-size: 15.5px; margin-bottom: 4px;
 }
-.table-wrap { overflow-x: auto; margin: 14px 0; }
-table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 14.5px; }
-th, td { border-bottom: 1px solid var(--line); padding: 11px 14px; text-align: left; vertical-align: top; }
-th { background: #eef3f9; color: #1e3a5f; font-weight: 600; }
+.triple-card {
+  border-radius: 14px; padding: 18px 22px; margin: 16px 0; border: 1px solid var(--line);
+}
+.triple-card.metaphor { background: var(--warm-soft); border-color: #fde68a; }
+.triple-card.story { background: #f8fafc; border-color: #cbd5e1; }
+.triple-card.summary { background: var(--brand-soft); border-color: #6ee7b7; }
+.triple-label {
+  display: inline-block; font-size: 13px; font-weight: 700; padding: 3px 10px;
+  border-radius: 999px; margin-bottom: 8px;
+}
+.triple-card.metaphor .triple-label { background: #fef3c7; color: #92400e; }
+.triple-card.story .triple-label { background: #e2e8f0; color: #1e293b; }
+.triple-card.summary .triple-label { background: #0f6251; color: #fff; }
+.dive-box {
+  border: 1px solid #ddd6fe; background: #fcfbff; border-radius: 16px;
+  padding: 20px 24px; margin: 18px 0;
+}
+.dive-box h3 { color: var(--purple); margin-top: 0; }
+.golden-quote {
+  background: var(--purple-soft); border-left: 4px solid var(--purple);
+  padding: 13px 18px; border-radius: 0 10px 10px 0; margin-top: 14px;
+  font-weight: 600; color: #3b0764;
+}
 code {
-  font: 13.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
+  font: 14.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
   background: #edf2f7; padding: 2px 6px; border-radius: 5px; color: #0f172a;
 }
 pre {
   background: var(--code-bg); color: var(--code-ink); padding: 16px 18px;
-  border-radius: 12px; overflow-x: auto; font: 13.5px/1.6 Consolas, monospace;
+  border-radius: 12px; overflow-x: auto; font: 14px/1.65 Consolas, monospace;
   margin: 12px 0; white-space: pre-wrap;
 }
 pre code { background: none; color: inherit; padding: 0; }
+.line-trans {
+  list-style: none; padding: 0; margin: 12px 0 0;
+}
+.line-trans li {
+  padding: 10px 14px; border-bottom: 1px dashed var(--line); font-size: 15.5px;
+}
+.line-trans li:last-child { border-bottom: none; }
+.recite-box {
+  background: linear-gradient(135deg, #eff6ff 0%, #ecfdf5 100%);
+  border: 2px solid #34d399; border-radius: 16px; padding: 22px 24px;
+  font-size: 17.5px; line-height: 1.95; color: #064e3b;
+}
 details.qa {
-  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
-  margin: 12px 0; background: #fbfdff;
+  border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px;
+  margin: 14px 0; background: #fbfdff;
 }
 details.qa summary {
-  cursor: pointer; font-weight: 600; color: var(--ink); list-style: none;
+  cursor: pointer; font-weight: 700; font-size: 17px; color: var(--ink); list-style: none;
   display: flex; justify-content: space-between; align-items: center; gap: 12px;
 }
 details.qa summary::after {
-  content: "展开答案 ＋"; font-size: 12.5px; color: var(--accent);
-  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+  content: "展开要点 ＋"; font-size: 12.5px; color: var(--accent);
+  background: var(--accent-soft); padding: 3px 11px; border-radius: 999px; white-space: nowrap;
 }
 details.qa[open] summary::after { content: "收起 －"; }
 details.qa .ans {
-  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); color: #1e293b;
+  margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); font-size: 16px;
+}
+.ans ul { margin: 8px 0 10px; padding-left: 22px; }
+.ans li { margin-bottom: 6px; }
+.redline-box {
+  background: var(--rose-soft); border-left: 4px solid var(--rose);
+  padding: 14px 18px; border-radius: 0 12px 12px 0; margin-top: 18px; font-size: 15.5px; color: #881337;
+}
+.pager {
+  display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 28px;
 }
 .tag-badge {
-  display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 6px;
-  font-weight: 600; background: var(--brand-soft); color: var(--brand);
+  display: inline-block; font-size: 12.5px; padding: 2px 9px; border-radius: 6px;
+  font-weight: 700; background: var(--brand-soft); color: var(--brand);
 }
-.tag-badge.p0 { background: var(--danger-soft); color: var(--danger); }
-.tag-badge.p1 { background: var(--warn-soft); color: var(--warn); }
-footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 13.5px; }
+.tag-badge.p0 { background: var(--rose-soft); color: var(--rose); }
+.tag-badge.p1 { background: var(--warm-soft); color: var(--warm); }
+footer { margin-top: 44px; text-align: center; color: var(--muted); font-size: 14px; }
 @media (max-width: 640px) {
-  main { padding: 16px 12px 60px; }
+  body { font-size: 16.5px; }
+  main { padding: 14px 12px 64px; }
   header.hero, section.block { padding: 20px 18px; }
 }
-</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
+</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">🏠 返回 10 篇白话精讲总目录</a><a class="pill" href="../../index.html">📋 73 项短板看板</a><a class="pill" href="../../timeline.html">📅 波次时间线</a><a class="pill" href="../wave1/index.html">🛡️ 前序安全止血 16 篇</a></nav>
     <header class="hero">
-      <span class="eyebrow">第 1 波 · 原生多轮网关底座与评分护栏 · 条目 D9 · P0</span>
-      <h1>D9：判卷原文引用规范化匹配、跨句省略号定位与单字/虚词防绕过</h1>
-      <p class="lead">既不让合法摘录因为折行或全半角标点被误判失败，也绝不允许大模型靠引一个「的」字或虚词混过 Fail-Closed 评分护栏！</p>
-      <div class="meta-strip">
-        <div class="meta-box"><b>核心能力域</b>LLM-as-a-Judge 可信度 / 证据跨度反查（Span Grounding）/ Fail-Closed 评分护栏</div>
-        <div class="meta-box"><b>关联 PR / 提交</b>PR #76 → dev (31a7bd9)</div>
-        <div class="meta-box"><b>验证结果</b>111 项判卷标准与引用对抗测试（test_assessment_rubric.py）全部通过</div>
-        <div class="meta-box"><b>面试重要度</b>★★★★★（Agent 评估核心杀手锏：你的 LLM 判卷怎么防幻觉引用、防短词绕过？）</div>
+      <span class="eyebrow">第 1 波 · 原生多轮网关底座与评分护栏 · 编号 D9 · 优先级 P0 · PR #76 → dev (31a7bd9)</span>
+      <h1>D9：判卷原话引用护栏（既防换行标点误伤好人，又防单字 `&#x27;的&#x27;` 蒙混过关）</h1>
+      <div class="soul-box">
+        <b>🎯 一句话总纲（这一篇的魂）：</b>大模型给考生打分时必须从考生原话里摘出「呈堂证供」：我们写了一把带坐标反查的精密标尺，既允许跨行、全半角标点和合理的 <code>...</code> 省略号，又死死拦住只引一个 <code>&#x27;的&#x27;</code> 字凑数的假证据，而且一旦证据造假立刻拒出假成绩！
       </div>
     </header>
+    <div class="reassure-bar">
+      <b>☕ 专属老师定心丸：</b>欢迎来到第 1 波核心重头戏！别怕，D9 的原理特别好玩，就像当包青天审案核对证词录音。这一篇里藏着两个面试官听到会拍大腿叫绝的设计：<strong>第一，怎么把标点空格全扒光比对之后，还能精准找回原话在第几个字到第几个字？第二，为什么我们打死也不用「编辑距离模糊匹配」？</strong> 把这两点听懂，评估题你稳拿高分！
+    </div>
     
     <section class="block">
-      <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
-      <div class="callout"><b>一句话生活类比：</b>就像法庭核对庭审笔录：以前死板按原始字符比对，换行符或全角括号一变就判「查无此话」；但投机取巧只引一个单字「的」居然因为笔录里真有「的」字就放行！D9 换上了带原文坐标映射的实质字符流对齐器 + 最低实质长度与虚词黑名单硬门槛。</div>
-      <p>CareerPilot 评分引擎（`Judge-v2`）有一条铁律（`ADR-0002` Fail-Closed）：凡是给考生某项标准打分 `score &gt; 0` 或报告关键错误 `critical_errors`，大模型必须交出考生作答原文的直接引用 `answer_quotes`，由 `server/app/services/assessment_rubric.py` 确定性核验；一旦引用不属实，直接抛 `AssessmentJudgeError(&#x27;INVALID_QUOTE&#x27;, ...)` 拒出假成绩！</p><p>但在真实评测中，早期的朴素子串匹配暴露出一正一反两个痛点：</p><p>痛点一（格式差异误伤合法引用）：考生作答跨行分段或用了全角标点 `（KV Cache）`，大模型摘录时折叠了换行、转了半角 `(kv cache)`，或者长句中用 `...` / `…` 省略了中间修饰语，朴素 `quote in text` 会直接报错废掉整次有效判卷。</p><p>痛点二（单字与虚词绕过漏洞）：如果大模型只引了一个单字 `&quot;的&quot;`、纯语气助词 `&quot;了呢&quot;`，或者用省略号拼贴单字碎片 `&quot;使...用&quot;`，因为原文里恰好有这几个字，朴素包含检查居然放行了零信息量的伪证据！D9 在 `assessment_rubric.py` 中用 `match_answer_quote` 一次性闭环了归一化跨度反查与防绕过硬拦截。</p>
-    </section>
-    
-    <section class="block">
-      <h2>2. 图解架构演进与我的思考过程</h2>
+      <h2>🗺️ 第一站：先看地图，再扫除生词（你在哪？为啥要讲这个？）</h2>
+      <div class="map-note"><b>📍 你现在在全系统的哪个位置：</b>在 CareerPilot 的灵魂模块「双轨考卷评分引擎（<code>assessment_rubric.py</code>）」里，大模型判卷官输出分数后，必须先过 D9 这道铁面无私的「证物核验关」，核验通过才准落库算分。</div>
       <div class="diagram-box">
         
-<svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="D9 assessment_rubric.match_answer_quote 校验流水线">
-  <rect x="10" y="10" width="860" height="280" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+<svg viewBox="0 0 880 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="D9 证物核验四步闯关图">
+  <rect x="10" y="10" width="860" height="270" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
 
-  <rect x="24" y="42" width="200" height="94" rx="12" fill="#1e3a5f"/>
-  <text x="124" y="70" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">1. _substantive_stream</text>
-  <text x="124" y="94" text-anchor="middle" fill="#bfdbfe" font-size="11.5">NFKC 归一 + lower() 小写</text>
-  <text x="124" y="113" text-anchor="middle" fill="#a7f3d0" font-size="11.5">仅保留 isalnum() 与 '_'</text>
-  <text x="124" y="129" text-anchor="middle" fill="#fde68a" font-size="11">同步记录 offsets 原文下标表</text>
+  <rect x="24" y="38" width="198" height="92" rx="12" fill="#1e3a5f"/>
+  <text x="123" y="66" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">第 1 步 · 扒掉标点记门牌</text>
+  <text x="123" y="89" text-anchor="middle" fill="#bfdbfe" font-size="11.5">全半角统一 + 转小写</text>
+  <text x="123" y="108" text-anchor="middle" fill="#fde68a" font-size="11.5">只留实字，同步记原文下标！</text>
 
-  <line x1="224" y1="89" x2="256" y2="89" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="222" y1="84" x2="254" y2="84" stroke="#1d4ed8" stroke-width="2.2"/>
 
-  <rect x="256" y="42" width="208" height="94" rx="12" fill="#eff6ff" stroke="#93c5fd"/>
-  <text x="360" y="70" text-anchor="middle" fill="#1e3a8a" font-size="13" font-weight="bold">2. 省略号分段有序扫描</text>
-  <text x="360" y="94" text-anchor="middle" fill="#334155" font-size="11.5">按 ... / … 切分非空片段</text>
-  <text x="360" y="113" text-anchor="middle" fill="#334155" font-size="11.5">多段时每段须 min_len ≥ 2</text>
-  <text x="360" y="129" text-anchor="middle" fill="#1e3a8a" font-size="11">cursor 单调递增保先后顺序</text>
+  <rect x="254" y="38" width="204" height="92" rx="12" fill="#eef4ff" stroke="#93c5fd"/>
+  <text x="356" y="66" text-anchor="middle" fill="#1e3a8a" font-size="13" font-weight="bold">第 2 步 · 省略号拆段排队</text>
+  <text x="356" y="89" text-anchor="middle" fill="#334155" font-size="11.5">遇到 ... 或 … 拆成前后几段</text>
+  <text x="356" y="108" text-anchor="middle" fill="#1e3a8a" font-size="11.5">每段至少 2 个实字且按序出现</text>
 
-  <line x1="464" y1="89" x2="496" y2="89" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="458" y1="84" x2="490" y2="84" stroke="#1d4ed8" stroke-width="2.2"/>
 
-  <rect x="496" y="42" width="202" height="94" rx="12" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="597" y="70" text-anchor="middle" fill="#065f46" font-size="13" font-weight="bold">3. _is_trivial_substantive</text>
-  <text x="597" y="94" text-anchor="middle" fill="#047857" font-size="11.5">总实质字符须 min_len ≥ 3</text>
-  <text x="597" y="113" text-anchor="middle" fill="#047857" font-size="11.5">拦截全中文虚词 _CJK_PARTICLES</text>
-  <text x="597" y="129" text-anchor="middle" fill="#047857" font-size="11">拦截英文填充词 _TRIVIAL_FILLER</text>
+  <rect x="490" y="38" width="204" height="92" rx="12" fill="#e8f6f2" stroke="#6ee7b7"/>
+  <text x="592" y="66" text-anchor="middle" fill="#065f46" font-size="13" font-weight="bold">第 3 步 · 拦住单字与废话</text>
+  <text x="592" y="89" text-anchor="middle" fill="#047857" font-size="11.5">总实字数必须 ≥ 3</text>
+  <text x="592" y="108" text-anchor="middle" fill="#047857" font-size="11.5">全虚词("的了呢")直接轰走！</text>
 
-  <line x1="698" y1="89" x2="728" y2="89" stroke="#0f5c4d" stroke-width="2.2"/>
+  <line x1="694" y1="84" x2="726" y2="84" stroke="#0f6251" stroke-width="2.2"/>
 
-  <rect x="728" y="42" width="128" height="94" rx="12" fill="#0f5c4d"/>
-  <text x="792" y="70" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">4. 坐标与模式</text>
-  <text x="792" y="93" text-anchor="middle" fill="#a7f3d0" font-size="11">返回 [start, end)</text>
-  <text x="792" y="111" text-anchor="middle" fill="#a7f3d0" font-size="10.5">exact / normalized</text>
-  <text x="792" y="127" text-anchor="middle" fill="#fde68a" font-size="10.5">/ ellipsis 三态</text>
+  <rect x="726" y="38" width="130" height="92" rx="12" fill="#0f6251"/>
+  <text x="791" y="66" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">第 4 步 · 画线定位</text>
+  <text x="791" y="89" text-anchor="middle" fill="#a7f3d0" font-size="11.5">反查门牌号返回</text>
+  <text x="791" y="108" text-anchor="middle" fill="#fde68a" font-size="11.5">[start, end) 高亮区间</text>
 
-  <rect x="24" y="162" width="408" height="106" rx="10" fill="#fef2f2" stroke="#fca5a5"/>
-  <text x="42" y="188" fill="#991b1b" font-size="13" font-weight="bold">Fail-Closed 硬拒止（抛 INVALID_QUOTE，拒出假成绩）：</text>
-  <text x="42" y="212" fill="#7f1d1d" font-size="12">✗ 单字/两字碎片：quote = "的" / "重试"（实质长度 &lt; 3）</text>
-  <text x="42" y="234" fill="#7f1d1d" font-size="12">✗ 纯虚词/套话：quote = "的了呢" / "this is the"</text>
-  <text x="42" y="254" fill="#7f1d1d" font-size="12">✗ 单字省略拼贴：quote = "幂...等...性"（分段长度 &lt; 2）</text>
+  <rect x="24" y="154" width="408" height="104" rx="10" fill="#fff1f2" stroke="#fda4af"/>
+  <text x="42" y="180" fill="#be123c" font-size="13" font-weight="bold">🚫 当场拍惊堂木拒收（抛 INVALID_QUOTE 拒出成绩）：</text>
+  <text x="42" y="204" fill="#881337" font-size="12">• 偷懒引单字："的"、"是"（太短，毫无信息量）</text>
+  <text x="42" y="225" fill="#881337" font-size="12">• 废话凑字数："的了呢"、"this is the"（命中虚词黑名单）</text>
+  <text x="42" y="246" fill="#881337" font-size="12">• 碎字乱拼贴："分...布...式"（省略号每段不足 2 个实字）</text>
 
-  <rect x="448" y="162" width="408" height="106" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="466" y="188" fill="#065f46" font-size="13" font-weight="bold">精准挽救并反查原文切片 quote_spans：</text>
-  <text x="466" y="212" fill="#047857" font-size="12">✓ 全半角/换行差异："（KV-Cache）" ↔ "(kv cache)"</text>
-  <text x="466" y="234" fill="#047857" font-size="12">✓ 跨句有序省略摘录："先写预留记录…再异步结算差额"</text>
-  <text x="466" y="254" fill="#047857" font-size="12">✓ 同时覆盖 criterion_scores 与 critical_errors 引用切片</text>
+  <rect x="448" y="154" width="408" height="104" rx="10" fill="#e8f6f2" stroke="#6ee7b7"/>
+  <text x="466" y="180" fill="#065f46" font-size="13" font-weight="bold">✅ 精准放行并标出原文位置：</text>
+  <text x="466" y="204" fill="#047857" font-size="12">• 标点大小写微差：原文"（KV-Cache）" ↔ 引用"(kv cache)"</text>
+  <text x="466" y="225" fill="#047857" font-size="12">• 跨行摘录折叠：原文分两行写 ↔ 引用合成一行空格</text>
+  <text x="466" y="246" fill="#047857" font-size="12">• 合理长句缩写："先写预留账本…再异步结算差额"</text>
 </svg>
         
-        <div class="diagram-caption">图 1：D9 `match_answer_quote` 四步核验机制——带偏移映射的实质字符流对齐 + Fail-Closed 防绕过</div>
+        <div class="diagram-caption">一眼看懂 D9：既不冤枉因标点换行产生微差的真引用，也绝不放过单字虚词凑数的假证据</div>
       </div>
-      <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
-      <p>实现 `match_answer_quote` 时，最精妙的设计是 `_substantive_stream(value) -&gt; tuple[str, list[int]]`：如果我们只是把标点空格删掉变成纯字母数字串去 `find`，虽然能判断存不存在，但前端展示判卷报告需要的「原文精确起止字符坐标 `[start, end)`」就丢了！通过在构建紧凑流 `chars` 时同步记录每个字符来自原文 `value` 的哪个下标 `offsets.append(index)`，哪怕经过 NFKC 全半角展开（1 个字符变多个字符）和跨行空白折叠，也能用 `text_offsets[pos]` 和 `text_offsets[pos + len(seg_compact) - 1] + 1` 在 O(1) 时间内反查出原文真实切片区间！</p><p>对于 `...` 或 `…` 跨句省略引用，最大的作弊面是大模型用 `&quot;分...布...式&quot;` 这种单字碎片在长文里碰巧顺序撞上。因此我们加了两道刚性锁：① 只要含省略号（`is_ellipsis = len(segments) &gt; 1`），每一个分段独立检查 `min_len=2` 且不得全为虚词；② 所有分段按 `cursor` 严格单调向后查找且合并后总实质长度必须 `min_len=3`、不得命中 `_CJK_PARTICLES`（中文虚词集）或 `_TRIVIAL_FILLER`（英文套话集）。</p><p>更重要的一条架构原则是：我们**故意拒绝使用编辑距离（Levenshtein Fuzzy Match）**！因为面试作答里「不能保证幂等」和「能保证幂等」只差一个「不」字，编辑距离相似度高达 85%，模糊匹配会把篡改否定词的幻觉引用放行；而剥离标点空白后的实质字符精确子串匹配，100% 锁死了实词与否定词一字不差！</p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
-          <tbody><tr><td><b>使用编辑距离（difflib / Levenshtein）按相似度阈值模糊匹配</b></td><td>能容忍个别错别字</td><td>会把模型漏掉或篡改『不/未/无』等关键否定词的致命幻觉放行，且长文本 O(N*M) 开销高</td><td>拒绝（关键原则！）</td></tr><tr><td><b>引用不合法时静默删掉该条引用照常算分</b></td><td>表面成功率高</td><td>直接违背 ADR-0002 评分 Fail-Closed 红线，让无证据支撑的幻觉分数污染用户能力画像</td><td>拒绝</td></tr><tr><td><b>`_substantive_stream` 偏移映射 + 有序省略号分段校验 + 虚词/长度门槛 + Fail-Closed `INVALID_QUOTE`</b></td><td>零标点换行误杀、精确还原 `[start, end)` 原文切片、100% 阻断单字绕过与伪造引用</td><td>需精心维护中英虚词过滤集与多模态匹配回执</td><td>采纳（D9）</td></tr></tbody>
-        </table>
+      <h3>📖 术语人话翻译表（先把黑话扒光，绝不带着问号往下走）</h3>
+      <div class="jargon-grid"><div class="jargon-card"><b>🔹 LLM-as-a-Judge（大模型当裁判）</b><div>人话就是：让大模型扮演面试官给考生的主观题回答打分写评语。最大风险就是它容易「脑补」考生没说过的话。</div></div><div class="jargon-card"><b>🔹 answer_quotes / quote_spans（原话引用与原文切片坐标）</b><div>人话就是：大模型打分时必须抄下来的「考生原话证词」，以及这段话在考生原文里从第几个字开始到第几个字结束的「荧光笔划线坐标」。</div></div><div class="jargon-card"><b>🔹 NFKC 归一化（Unicode 兼容等价标准形）</b><div>人话就是：专治全角半角的「整形美容仪」——把中文全角字母数字和特殊连字符统统拉平变成标准半角格式。</div></div><div class="jargon-card"><b>🔹 编辑距离（Levenshtein Distance）</b><div>人话就是：算两句话差了几个字的模糊相似度算法。<strong>注意：我们在判卷引用里故意不用它！</strong>下面慢放室重点讲为什么！</div></div></div>
+    </section>
+    
+    <section class="block">
+      <h2>🔁 第二站：核心概念连讲三遍（比喻 + 故事 + 工程总结，刻进脑子里！）</h2>
+      <div class="triple-card metaphor">
+        <span class="triple-label">第 1 遍 · 生活大白话比喻（贯穿全文）</span>
+        <p style="margin:6px 0 0">咱一直用<strong>「法官核对庭审笔录」</strong>来想：大模型判卷官要想给考生加分或者判重大错误，不能空口白牙瞎说，必须指着考生的答卷说『你看他这句原话是这么写的』。以前的老书记员太死板——考生写的是中文括号，判卷官抄成英文括号或者中间用了个省略号 <code>...</code>，老书记员就掀桌子说查无此话（误伤好人）；可要是判卷官耍滑头只抄了一个『的』字，老书记员一看答卷里真有『的』字，居然盖章放行了（放走坏人）！D9 就是换上了一位既通情达理（自动忽略标点换行全半角）又铁面无私（单字虚词一律轰出去）的金牌书记员。</p>
+      </div>
+      <div class="triple-card story">
+        <span class="triple-label">第 2 遍 · 真实翻车小故事（如果不这么干会怎样？）</span>
+        <p>咱们设想一个特别真实的翻车场景：考生写了一大段 500 字的回答，大模型犯懒或者产生了幻觉，在 <code>answer_quotes</code>（原话证据）里只填了一个字：<code>&quot;的&quot;</code>。</p><p>在没升级 D9 之前，代码只检查 <code>quote in text</code>——500 字的中文回答里怎么可能没有 <code>&quot;的&quot;</code> 字呢？于是检查瞬间通过！前端界面上就会出现极其滑稽的一幕：系统高亮了考生文章里的一个『的』字，说这是他掌握了分布式锁的核心证据！要是被面试官看到这一幕，咱们整个评分系统的公信力就全完了。</p><p>反过来，当模型认认真真摘录了考生跨两行写的长句，并用 <code>...</code> 省略了中间二十个字的废话时，老代码因为找不到一字不差的连续子串，直接报错废掉了整份成绩单。D9 把这两头一齐治得服服帖帖！</p>
+      </div>
+      <div class="triple-card summary">
+        <span class="triple-label">第 3 遍 · 精炼工程版总结（记住这句话！）</span>
+        <p style="margin:6px 0 0;font-weight:600;color:#064e3b">记住这句话：D9 在 <code>assessment_rubric.match_answer_quote</code> 中通过构建保留原文字符偏移映射的 NFKC 实质字符流，实现了跨排版/标点的归一化匹配与有序省略号分段定位，同时以最小实质长度与中英虚词黑名单封堵了短词绕过漏洞，并严格执行 <code>INVALID_QUOTE</code> Fail-Closed 拒出假成绩。</p>
       </div>
     </section>
     
     <section class="block">
-      <h2>3. 硬核拆解：具体改了哪些代码？怎么验证它真的有效？</h2>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
-          <tbody><tr><td><code>server/app/services/assessment_rubric.py</code></td><td>升级 `_substantive_stream`、`_is_trivial_substantive`、`match_answer_quote` 与 `_quotes`，为得分项及 `critical_errors` 输出 `quote_spans`</td><td>堵死单字/虚词/碎片省略绕过，消除跨行标点误判</td></tr><tr><td><code>server/tests/test_assessment_rubric.py</code></td><td>扩充 111 项回归与对抗测试（覆盖 exact/normalized/ellipsis 三模式、单字/虚词拒止、乱序省略拒止与 critical_errors 切片）</td><td>用对抗样本锁死评分护栏边界</td></tr></tbody>
-        </table>
-      </div>
-      <h3>实质字符流与原文坐标反查核心实现（assessment_rubric.py:215-275）</h3><p>同步维护 `chars` 与 `offsets` 平行数组，既忽略一切排版标点噪音，又能瞬间还原原文 `[first_start, last_end)` 切片并拦截短词/虚词：</p><pre><code>def _substantive_stream(value: str) -&gt; tuple[str, list[int]]:
-    chars: list[str] = []
-    offsets: list[int] = []
+      <h2>🐢 第三站：难点慢放室（越反直觉、面试官越爱抠的地方，咱停下来掰碎了讲）</h2>
+      
+        <div class="dive-box">
+          <h3>🐢 慢放深挖 1：慢放深挖 1（王炸考点！）：为什么我们宁死也不用「编辑距离（模糊匹配）」来核对原话引用？</h3>
+          <p>注意啊，重点来了！十个面试官有九个会问你：『既然怕大模型抄原话时有点小出入，你直接调个现成的编辑距离算法（比如相似度超过 85% 就算匹配成功）不就完了吗？干嘛自己写一套去标点字符流？』</p><p>听到这个问题，你心里先乐开花——因为他撞到你的枪口上了！咱打个比方你就秒懂：</p><p>假设考生在答卷上写的是：<strong>『只靠 Redis 过期时间，不能完全保证分布式锁的安全性』</strong>（一共 22 个字，回答得非常正确！）。</p><p>结果大模型抽风看走眼了，抄成了：<strong>『只靠 Redis 过期时间，能完全保证分布式锁的安全性』</strong>（漏了一个『不』字，扣了考生的分！）。</p><p>你算算看：22 个字里对了 21 个字，<strong>编辑距离相似度高达 95.4%！</strong> 如果你用了模糊匹配，系统会高高兴兴地盖章通过，冤枉考生说出了意思完全相反的错话！</p><p>而我们的方案呢？<strong>只脱掉标点、空格、换行和大小写这些「外衣」，里面的每一个汉字、每一个英文字母数字（实词与否定词）必须 100% 一字不差！</strong> 少一个『不』字，立刻当场拦截！这就是懂业务的工程师和只会调库的人的本质区别！</p>
+          <div class="golden-quote">💎 面试镇场金句：技术问答差一个否定词（如『能』与『不能』）结论完全相反，编辑距离高达 95% 的模糊匹配会放行致命语义篡改；我们只归一化排版与标点，对实质字符坚持 100% 精确对齐。</div>
+        </div>
+        
+        <div class="dive-box">
+          <h3>🐢 慢放深挖 2：慢放深挖 2：把标点和空格全删掉之后，怎么知道这句话原来在考卷的第几个字到第几个字？</h3>
+          <p>咱再来拆解那个巧妙的小机关：前端网页需要把考生原话用荧光笔标黄，所以后端必须返回原文的起止门牌号 <code>[start, end)</code>。</p><p>可你把原话 <code>&quot;（A B）&quot;</code> 里的括号和空格删掉变成 <code>&quot;ab&quot;</code> 之后，字数都变少了，怎么找回原来的位置呢？</p><p>办法极其聪明，叫<strong>「双排平行小本本」</strong>（<code>_substantive_stream</code>）：我们从头扫一遍考生原文，每挑出一个实实在在的字放进左手边的紧凑字符串 <code>chars</code> 里，就顺手在右手边的门牌号列表 <code>offsets</code> 同一个位置记下：『这个字原本住在原文的第几号房间』！</p><p>等在 <code>chars</code> 里找到匹配位置 <code>pos</code> 之后，低头看一眼右手边同样位置的门牌号 <code>offsets[pos]</code>，一秒钟就拿到了考生原文一字不差的真实起止坐标！</p>
+          <div class="golden-quote">💎 面试镇场金句：在剥离标点空白构建紧凑字符流时同步维护平行下标数组 offsets，即可在 O(1) 时间内将归一化匹配区间无损反查回原文切片坐标。</div>
+        </div>
+        
+        <div class="dive-box">
+          <h3>🐢 慢放深挖 3：慢放深挖 3：如果考生交了白卷或者某一点完全漏答得 0 分，原文里压根没提这事，逼大模型引原话岂不是逼良为娼？</h3>
+          <p>这个问题特别有水平！你想啊：考生漏答了「死锁预防」，得了 0 分。他答卷里本来就没写这四个字，如果你强迫大模型必须填一条 <code>answer_quotes</code>，大模型为了交差就只能瞎编一句！</p><p>所以你看我们在 <code>validate_judgement</code> 里是怎么设计的：<strong>只有给了分数（<code>score &gt; 0</code>）或者判定犯了预设致命错误（<code>critical_errors</code>）时，才强制要求交出原话引用（<code>required=True</code>）！</strong> 如果是 0 分漏答，<code>answer_quotes</code> 允许留空，但因为没拿满分（<code>score &lt; 4</code>），系统强制要求填写另一个字段 <code>missing_points</code>（缺失要点说明）！</p><p>你看：<strong>得分必须拿原话当奖状，扣分必须拿缺失点当诊断书</strong>，既不放纵造假，也绝不逼模型瞎编！</p>
+          <div class="golden-quote">💎 面试镇场金句：得分（score &gt; 0）与致命错误强制锚定原话 quote_spans，失分（score &lt; 4）强制填写 missing_points 缺口——分清『在场证据』与『遗漏缺口』，从 Schema 机制上消除逼模型造假的诱因。</div>
+        </div>
+        
+    </section>
+    
+    <section class="block">
+      <h2>🔍 第四站：极简代码翻译官（只看最核心几行，逐句翻译成人话）</h2>
+      <p style="font-size:15px;color:var(--muted)">📂 真实源码落点：<code>server/app/services/assessment_rubric.py</code> ｜ <code>server/tests/test_assessment_rubric.py</code></p>
+      <p>来看 <code>assessment_rubric.py</code> 里建立「双排平行小本本」和拦截短词虚词的真实核心代码：</p>
+      <pre><code>def _substantive_stream(value: str) -&gt; tuple[str, list[int]]:
+    chars, offsets = [], []
     for index, raw_ch in enumerate(value):
-        norm = unicodedata.normalize(&#x27;NFKC&#x27;, raw_ch).lower()
-        for ch in norm:
+        for ch in unicodedata.normalize(&#x27;NFKC&#x27;, raw_ch).lower():
             if ch.isalnum() or ch == &#x27;_&#x27;:
                 chars.append(ch)
                 offsets.append(index)
-    return &#x27;&#x27;.join(chars), offsets
+    return &#x27;&#x27;.join(chars), offsets</code></pre>
+      <ul class="line-trans"><li><code>chars, offsets = [], []</code><br>👉 <b>人话翻译：</b>准备好两本平行小账本：一本记干净的实字，一本记它在原文的门牌号。</li><li><code>unicodedata.normalize(&#x27;NFKC&#x27;, raw_ch).lower()</code><br>👉 <b>人话翻译：</b>先把全角字符拉平成标准半角，再统一转成小写字母。</li><li><code>if ch.isalnum() or ch == &#x27;_&#x27;:</code><br>👉 <b>人话翻译：</b>标点符号、空格、换行统统不要，只留中英文实字、数字和下划线。</li><li><code>chars.append(ch); offsets.append(index)</code><br>👉 <b>人话翻译：</b>每存一个实字，同步记下原文位置 <code>index</code>；后面再配合 <code>min_len=3</code> 和虚词表把 <code>&#x27;的&#x27;</code> 字彻底拦死！</li></ul>
+    </section>
+    
+    <section class="block">
+      <h2>🎯 第五站：收尾上考场（30 秒背诵稿 + 连环追问拆解）</h2>
+      <h3>① 🎤 30 秒面试背诵版（在车上念三遍，张嘴就能直接说！）</h3>
+      <div class="recite-box">为了防止大模型判卷时脑补考生没说过的话，我们强制要求模型在给分或报致命错误时附上考生原话引用，由 <code>assessment_rubric.py</code> 确定性核验。我在 D9 升级了这套匹配引擎：通过同步维护实质字符流与原文偏移数组，兼容了跨行空白、全半角标点以及有序 <code>...</code> 省略号分段定位，能精确反查出前端高亮区间；同时用实质长度下限和中英虚词黑名单堵死了引单个『的』字绕过的漏洞，并且故意不用编辑距离模糊匹配，防止放行漏掉『不』字这类致命语义篡改，核验失败一律 Fail-Closed 拒出假成绩。</div>
 
-def _is_trivial_substantive(compact: str, *, min_len: int) -&gt; bool:
-    return (
-        len(compact) &lt; min_len
-        or compact in _TRIVIAL_FILLER
-        or all(ch in _CJK_PARTICLES for ch in compact)
-    )</code></pre>
-      <h3>真实隔离环境验证回执</h3>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
-          <tbody><tr><td>评分护栏与对抗样本套件</td><td>111 项测试全部通过（单字“的”、纯虚词、单字省略拼接 100% 抛 INVALID_QUOTE）</td><td><code>pytest tests/test_assessment_rubric.py -q</code></td></tr><tr><td>全量 CI 判卷集成门禁</td><td>与 assessment_worker / core_scoring 全链路联调零回归</td><td><code>PR #76 GitHub Actions PASS</code></td></tr></tbody>
-        </table>
+      <h3 style="margin-top:28px">② 🔥 面试官大概率追问的 3 个问题 + 答题要点</h3>
+      
+        <details class="qa" open>
+          <summary>🔥 必考追问 1：发现某条引用核验不过时，你们是悄悄把那条评语删掉继续给分，还是怎么处理？</summary>
+          <div class="ans">
+            <p style="margin-top:0;color:var(--muted);font-size:15px">🎯 <b>面试官潜台词：</b>考你是否真的遵守 Fail-Closed 评分严肃性。</p>
+            <p><b>🗣️ 开口第一句定调：</b>绝不静默拼凑假分数，而是严格执行 <code>ADR-0002</code> Fail-Closed 抛出 <code>INVALID_QUOTE</code> 拒出无效成绩：</p>
+            <ul><li>一旦模型在某项得分上编造了不存在的原话，说明当次判卷推理已经失真，交给外层评分 Worker 按受控策略重试或诚实标记异常重评，绝不让脏分数污染用户的长期能力画像。</li></ul>
+          </div>
+        </details>
+        
+        <details class="qa" open>
+          <summary>🔥 必考追问 2：D9 证明了『这句话确实是考生写的』，但怎么证明大模型给的分数档位跟人类资深面试官是一致的？</summary>
+          <div class="ans">
+            <p style="margin-top:0;color:var(--muted);font-size:15px">🎯 <b>面试官潜台词：</b>考察护栏校验（Grounding）与裁判元评估（Judge Meta-Eval）的完整视野。</p>
+            <p><b>🗣️ 开口第一句定调：</b>这正是我们划分的两道防线：D9 管『证据真不真』，第 2 波的 D1 管『给分准不准』：</p>
+            <ul><li>D9 用确定性代码 100% 消灭无中生有的假引用。</li><li>紧接着在 D1 我们构建人工逐项标定 0~4 分的 Golden Set（含长篇废话对抗样本），离线测算模型与人类打分的 Weighted Cohen&#x27;s κ 一致率与长度偏见。</li></ul>
+          </div>
+        </details>
+        
+        <details class="qa" open>
+          <summary>🔥 必考追问 3：如果模型用省略号写 `&quot;分...布...式&quot;` 把文章里隔得很远的三个单字拼起来，能混过去吗？</summary>
+          <div class="ans">
+            <p style="margin-top:0;color:var(--muted);font-size:15px">🎯 <b>面试官潜台词：</b>抠省略号匹配的边界漏洞。</p>
+            <p><b>🗣️ 开口第一句定调：</b>混不过去！我们对省略号切分出来的每一小段都加了独立门槛：</p>
+            <ul><li>只要包含省略号拆成多段，代码强制要求<strong>每一段独立实质长度至少 ≥ 2 个字且不能是虚词</strong>，同时各段必须按 <code>cursor</code> 严格先后顺序出现，单字拼贴会直接报 <code>INVALID_QUOTE</code>。</li></ul>
+          </div>
+        </details>
+        
+
+      <div class="redline-box">
+        <b>⚠️ 诚实边界提醒（守住这里绝不翻车）：</b>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>记准真实代码文件名是 <code>server/app/services/assessment_rubric.py</code>（函数叫 <code>match_answer_quote</code>），千万别记错成别的名字！</li></ul>
       </div>
     </section>
-    
-    <section class="block">
-      <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
-      <ol class="step-list"><li><b>第 1 步：打开 `server/app/services/assessment_rubric.py` 精读第 215–335 行</b><br>同时看懂 `match_answer_quote` 和下方的 `validate_judgement`：注意 `score &gt; 0` 强制 `required=True` 校验 `answer_quotes`，而 `score &lt; 4` 强制要求非空 `missing_points`——「得分靠原话证据，扣分靠明确缺口」，设计极其严密！</li><li><b>第 2 步：想透「为什么不用编辑距离模糊匹配」</b><br>把「不能保证幂等 vs 能保证幂等」这个反例背熟，面试官一听就明白你深刻理解技术问答判卷的语义脆弱性。</li></ol>
-      <h3>合上代码自测一下（点击展开答案）</h3>
-      <details class="qa"><summary>自测题 1：在 `validate_judgement` 中，如果考生某道题答得一塌糊涂得了 `0` 分（没有任何值得加分的原话），模型还需要硬编一条 `answer_quotes` 吗？</summary><div class="ans">不需要！源码第 315 行明确设计为 `required=row[&#x27;score&#x27;] &gt; 0`：`0` 分项允许 `answer_quotes` 为空，但因为 `score &lt; 4`，第 319 行强制要求模型填写 `missing_points` 说明具体缺口；只有给了分数（`score &gt; 0`）或判定命中 `critical_errors` 时才强制要求原文直接引用，从机制上不逼模型造假！</div></details><details class="qa"><summary>自测题 2：当 `match_answer_quote` 发现模型输出的引用不在原答里、或者只是单字 `&quot;的&quot;` 时，系统会怎么处理？</summary><div class="ans">严格遵循 ADR-0002 Fail-Closed 原则：立即抛出 `AssessmentJudgeError(&#x27;INVALID_QUOTE&#x27;, ...)` 拒绝生成无效成绩（交由 Worker 重试或标定异常），绝不把编造引用的不可信评分展示给用户或写入能力画像。</div></details><details class="qa"><summary>自测题 3：为什么跨句省略引用 `&#x27;先写预留记录...再异步结算&#x27;` 被允许，而 `&#x27;预...留...结...算&#x27;` 会被拦截？</summary><div class="ans">因为当按 `...`/`…` 拆出多个片段时，D9 强制校验每个独立片段的实质长度 `min_len &gt;= 2` 且非虚词，单字碎片拼贴会直接触发 `INVALID_QUOTE`。</div></details>
-    </section>
-    
-    <section class="block">
-      <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
-      <div class="callout pitch">
-        <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
-        在 LLM-as-a-Judge 判卷链路中，为严守 ADR-0002 的 Fail-Closed 原则，我们要求模型在给分（`score &gt; 0`）或标记关键错误时必须附上考生原话引用，由后端确定性校验。我在 D9 升级了 `assessment_rubric.py` 的 `match_answer_quote` 引擎：通过构建保留原文偏移下标的 NFKC 实质字符流，支持跨行空白/全半角标点归一化以及有序 `...`/`…` 跨句分段定位，精确输出 `[start, end)` 原文切片；同时引入分段 `min_len=2`、总长 `min_len=3` 及中英虚词黑名单拦截单字 `&#x27;的&#x27;` 绕过漏洞，且坚持不用编辑距离模糊匹配以防放行否定词篡改。
-      </div>
-      <h3>资深面试官大概率顺着追问的深水区问题</h3>
-      <details class="qa" open><summary>🔥 面试官追问 1：引用校验证明了『这句话确实是考生说的』，但怎么证明大模型没有曲解这句话的意思乱给高分或低分？</summary><div class="ans"><p><b>考察意图：</b>考察你对确定性代码护栏（D9）与统计校准评测（D1 Meta-Eval）分工边界的认知！</p><p><b>满分回答框架：</b>非常精准的边界追问！D9 解决的是**第一层：字面证据真实性（Evidence Grounding）**，100% 消灭凭空捏造原话和单字敷衍；而『引用的这句话到底值 2 分还是 4 分、有没有长度偏见（偏爱长废话）』属于**第二层：评分尺度校准（Judge Calibration）**——这正是我们紧接着在第 2 波 `D1` 构建人工逐项标定 Golden Set、计算 Weighted Cohen&#x27;s κ 与长度偏见回归测试要解决的问题，两层叠加才构成完整的工业级评测体系。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：每次对同一份长答案校验多条引用都重新跑一遍 NFKC 归一化会不会慢？</summary><div class="ans"><p><b>考察意图：</b>考察代码级性能意识。</p><p><b>满分回答框架：</b>我们在 `_quotes(values, text)` 里已经做了预计算复用：对同一份考生作答只调用一次 `stream = _substantive_stream(text)`，然后把预计算好的 `(text_compact, text_offsets)` 通过 `_stream=stream` 传给该题的所有引用核验调用，时间复杂度严格保持线性。</p></div></details>
-      <div class="callout warn">
-        <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
-        <ul style="margin:6px 0 0;padding-left:20px"><li>牢记真实模块名是 `server/app/services/assessment_rubric.py`（测试为 `server/tests/test_assessment_rubric.py`），且非法引用触发的是 Fail-Closed 抛 `AssessmentJudgeError(&#x27;INVALID_QUOTE&#x27;)` 拒出成绩，绝不是静默抹掉引用凑合算分。</li></ul>
-      </div>
-    </section>
-    <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>
+    <div class="pager"><a class="pill" href="I1.html">← 上一篇：I1</a><a class="pill" href="C7.html">下一篇：C7 →</a></div><footer>CareerPilot 专属技术老师精讲讲义 · 零外部依赖离线 HTML · 每一处路径、函数名与机制均严格对应仓库 dev 分支真实源码</footer></main></body></html>
