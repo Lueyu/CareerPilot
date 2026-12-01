@@ -34,8 +34,7 @@ from app.services.llm import AgentAdapter
 from test_assessment_reliability import result_for
 folder=Path(os.environ['FIXTURE_FOLDER'])
 async def forbidden(*args,**kwargs):raise AssertionError('Fixture forbids live model/source calls')
-AgentAdapter.chat=forbidden
-AgentAdapter.chat_with=forbidden
+AgentAdapter.complete=forbidden
 httpx.AsyncClient.request=forbidden
 async def config(*args,**kwargs):return {'provider':'fixture','model':'assessment-fixture','base_url':'https://fixture.invalid','api_key':'fixture-not-a-live-key'},{},{}
 jobs.runtime_config=config

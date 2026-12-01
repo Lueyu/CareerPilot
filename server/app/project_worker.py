@@ -15,6 +15,13 @@ from app import personal_startup as _personal_startup  # noqa: F401 (before data
 from app.db import SessionLocal, engine
 from app.generation_i18n import saved_language
 from app.models import AnalysisStep, AppSetting, MemoryItem, Project, ProjectAnalysis, WorkerHeartbeat
+from app.observability import (
+    bind_correlation_context,
+    configure_logging,
+    current_correlation_id,
+    current_trace_id,
+    get_logger,
+)
 from app.services import project_autopilot_engine as analysis
 from app.services import project_jobs as jobs
 from app.services.project_autopilot_config import CONSENT_VERSION, model_fingerprint, runtime_config
@@ -229,6 +236,8 @@ async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,he
         step=await session.get(AnalysisStep,claim.step_id)
         repair=_repair_diagnostic(step)
         run_meta = getattr(run, 'result_meta', None) or {}
+        corr_id = getattr(claim, 'correlation_id', '') or run_meta.get('correlation_id') or current_correlation_id()
+        http_trace = getattr(claim, 'http_trace_id', '') or run_meta.get('http_trace_id') or current_trace_id()
         runtime=analysis.RuntimeContext(workspace_id=claim.workspace_id,project_id=claim.project_id,
             llm_config=config,credentials=credentials,max_source_bytes=run.budget.get('max_source_bytes'),
             request_timeout=run.budget.get('request_timeout',180),input_chars=run.budget.get('input_chars',40000),
@@ -261,29 +270,37 @@ async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,he
         async with factory() as session:
             lease.applied=await jobs.complete_step(session,claim,result['artifact'],result.get('usage'),
                 {**result.get('request_meta',{}),'elapsed_ms':int((time.monotonic()-started)*1000)})
-    try:
-        await run_with_lease(execute_and_publish(),renew,lease,heartbeat_seconds)
-    except LostLease:
-        pass
-    except asyncio.CancelledError:
+    with bind_correlation_context(corr_id, http_trace):
         try:
-            async with asyncio.timeout(2):
-                async with factory() as session:
-                    await jobs.fail_step(session,claim,'OUTCOME_UNKNOWN',
-                        '后台任务已中断，调用结果与费用未知；请检查后显式恢复。')
-        except Exception:
-            record_failure(FailureCode.LEASE_EXPIRED)
-    except Exception as exc:
-        category=getattr(exc,'category','INTERNAL_ERROR')
-        message=str(exc) if getattr(exc,'safe_for_user',False) else '本阶段失败，已保留完成步骤；请检查高级详情。'
-        async with factory() as session:
-            await jobs.fail_step(session,claim,category,message,getattr(exc,'retry_after',None),getattr(exc,'request_id',None),
-                usage=getattr(exc,'usage',None),request_meta={**(getattr(exc,'request_meta',None) or {}),
-                    'elapsed_ms':int((time.monotonic()-started)*1000)})
-        log.warning('run=%s step=%s category=%s',claim.run_id,claim.step_id,category)
-    finally:
-        health_task.cancel()
-        await asyncio.gather(health_task,return_exceptions=True)
+            await run_with_lease(execute_and_publish(),renew,lease,heartbeat_seconds)
+            if lease.applied:
+                get_logger('careerpilot.project_worker').info(
+                    'project.step.completed',
+                    run_id=claim.run_id,
+                    step_id=claim.step_id,
+                    stage=claim.stage,
+                )
+        except LostLease:
+            pass
+        except asyncio.CancelledError:
+            try:
+                async with asyncio.timeout(2):
+                    async with factory() as session:
+                        await jobs.fail_step(session,claim,'OUTCOME_UNKNOWN',
+                            '后台任务已中断，调用结果与费用未知；请检查后显式恢复。')
+            except Exception:
+                record_failure(FailureCode.LEASE_EXPIRED)
+        except Exception as exc:
+            category=getattr(exc,'category','INTERNAL_ERROR')
+            message=str(exc) if getattr(exc,'safe_for_user',False) else '本阶段失败，已保留完成步骤；请检查高级详情。'
+            async with factory() as session:
+                await jobs.fail_step(session,claim,category,message,getattr(exc,'retry_after',None),getattr(exc,'request_id',None),
+                    usage=getattr(exc,'usage',None),request_meta={**(getattr(exc,'request_meta',None) or {}),
+                        'elapsed_ms':int((time.monotonic()-started)*1000)})
+            log.warning('run=%s step=%s category=%s',claim.run_id,claim.step_id,category)
+        finally:
+            health_task.cancel()
+            await asyncio.gather(health_task,return_exceptions=True)
 
 async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=False,factory=SessionLocal,*,ready_file=None):
     from app.config import get_settings
@@ -383,10 +400,19 @@ def main():
     parser.add_argument('--once',action='store_true')
     parser.add_argument('--ready-file', type=Path, help='create this file after the first persisted heartbeat')
     args=parser.parse_args()
-    logging.basicConfig(level=logging.INFO,format='%(asctime)s %(name)s %(levelname)s %(message)s')
+    settings = get_settings()
+    worker_log = (
+        "logs/careerpilot-worker.log"
+        if "LOG_FILE" not in os.environ and settings.log_file == "logs/careerpilot.log"
+        else None
+    )
+    configure_logging(settings, log_file=worker_log)
     async def run():
+        from app.services.model_outbound import close_model_clients
         try:await serve(**vars(args))
-        finally:await engine.dispose()
+        finally:
+            await close_model_clients()
+            await engine.dispose()
     asyncio.run(run())
 
 if __name__=='__main__':main()

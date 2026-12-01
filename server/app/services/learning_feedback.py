@@ -1,5 +1,6 @@
 """Source-bound practice, with the assessment queue as the only grading truth."""
 import importlib.util
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -62,7 +63,7 @@ async def assert_assessed_origin(session, workspace_id, refs):
     meta = evidence.meta or {}
     if any(meta.get(key) != refs.get(key) for key in ('exam_id','exam_question_id','question_id')):
         raise HTTPException(409, localized_message("errors.the_goal_and_its_current_evidence_disagree_review_the"))
-    if meta.get('judge_version') in ('judge-v2','rule-v2') and any(
+    if meta.get('judge_version') in ('judge-v2','rule-v2','rule-semantic-v2') and any(
             meta.get(key) != refs.get(key) for key in ('answer_revision_id','rubric_version')):
         raise HTTPException(409, localized_message("errors.the_source_grading_version_changed_the_previous_plan_can"))
     source = (await session.execute(select(ExamQuestion, Exam).join(Exam).where(
@@ -71,7 +72,7 @@ async def assert_assessed_origin(session, workspace_id, refs):
     if source is None or source[1].status != 'COMPLETED':
         raise HTTPException(409, localized_message("errors.the_source_submission_was_withdrawn_or_is_no_longer"))
     frozen = source[0].frozen_snapshot or {}
-    if meta.get('judge_version') in ('judge-v2','rule-v2') and (
+    if meta.get('judge_version') in ('judge-v2','rule-v2','rule-semantic-v2') and (
             frozen.get('answer_revision_id') != refs.get('answer_revision_id')
             or (frozen.get('rubric') or {}).get('rubric_version') != refs.get('rubric_version')):
         raise HTTPException(409, localized_message("errors.the_frozen_submission_version_differs_from_the_goal_review"))
@@ -130,7 +131,7 @@ async def ensure_goal(session, ws, task):
         raise HTTPException(409, localized_message("errors.review_the_links_between_the_task_submission_and_evidence"))
     snapshot = eq.frozen_snapshot or {}
     rubric = snapshot.get('rubric') or {}
-    if ev_meta.get('judge_version') in ('judge-v2', 'rule-v2') and (
+    if ev_meta.get('judge_version') in ('judge-v2', 'rule-v2', 'rule-semantic-v2') and (
             ev_meta.get('answer_revision_id') != snapshot.get('answer_revision_id')
             or not snapshot.get('answer_revision_id') or ev_meta.get('rubric_version') != rubric.get('rubric_version')):
         raise HTTPException(409, localized_message("errors.the_observed_submission_or_rubric_version_differs_from_the"))
@@ -138,7 +139,7 @@ async def ensure_goal(session, ws, task):
     criteria = rubric.get('criteria') or rubric.get('points') or []
     criterion = next((c for c in criteria if isinstance(c, dict) and
         (c.get('criterion_id') == refs['criterion_id'] if refs['criterion_id'] else c.get('title') == task.source_criterion)), None)
-    if criterion is None and snapshot.get('qtype') == 'mcq':
+    if criterion is None and snapshot.get('qtype') in ('mcq', 'single_choice', 'multi_choice', 'fill_blank', 'spot_bug'):
         criterion = {'title':task.source_criterion, 'detail':task.acceptance or '解释判断依据和可验证的例子'}
     if criterion is None: raise HTTPException(409, localized_message("errors.the_original_grading_item_could_not_be_linked_to"))
     refs.update(question_id=snapshot.get('question_id', eq.question_id),
@@ -210,6 +211,29 @@ async def create_activity(session, ws, goal, kind, title, snapshot, question=Non
     return activity
 
 
+def _format_context_notes(notes: str | Iterable[str] | None) -> str:
+    if notes is None:
+        return ''
+    if isinstance(notes, str):
+        raw_items: Iterable[object] = [notes]
+    elif isinstance(notes, (Mapping, bytes, bytearray)) or not isinstance(notes, Iterable):
+        return ''
+    else:
+        raw_items = notes
+    items: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_items:
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            items.append(cleaned)
+    if not items:
+        return ''
+    return '\n相关已确认学习背景（不作为本次评分要求）：\n' + '\n'.join(f'- {item}' for item in items)
+
+
 async def prepare_path(session, ws, task_id):
     await _lock_workspace(session, ws)
     task = await _task(session, ws, task_id)
@@ -224,8 +248,7 @@ async def prepare_path(session, ws, task_id):
         ('设计验证', '说明怎样用一个最小例子或检查验证该机制，并说明检查结果能和不能证明什么。'),
     ]):
         prompt = f'围绕「{title}」练习：{instruction}\n请覆盖本次预先确定的要求：' + '；'.join(requirements)
-        notes = (goal.meta or {}).get('context_notes')
-        if notes: prompt += '\n相关已确认学习背景（不作为本次评分要求）：' + str(notes)
+        prompt += _format_context_notes((goal.meta or {}).get('context_notes'))
         # The same disclosed source criterion remains authoritative. These are
         # practice scaffolds, never unseen transfer questions or LLM-authored facts.
         raw = {'max_points':5, 'points':[{'title':f'{title}：{label}', 'detail':'；'.join([*requirements, instruction])}]}

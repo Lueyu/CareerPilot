@@ -144,7 +144,8 @@ def main() -> None:
     policy = POLICIES[sys.argv[1]]
     if sys.platform.startswith("linux"):
         import resource
-        resource.setrlimit(resource.RLIMIT_AS, (policy.memory_bytes,) * 2)
+        as_limit = max(policy.memory_bytes * 4, 3 * 1024 * 1024 * 1024) if (policy.suffixes & IMAGE_SUFFIXES) else policy.memory_bytes * 2
+        resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
         resource.setrlimit(resource.RLIMIT_CPU, (policy.cpu_seconds, policy.cpu_seconds + 1))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     elif sys.platform != "win32":

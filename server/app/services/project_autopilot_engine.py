@@ -509,10 +509,17 @@ async def _ask(task, payload, model, runtime):
             raise StageError('CONFIG_CHANGED', '未知的结论输入契约')
         value['task_prompt_version'] = contract
         system += '\n' + generation_message('project.prompt.source_registry', language)
+    from app.services.llm import prompt_messages
+    from app.services.token_counter import DEFAULT_TOKEN_COUNTER
+
     user = _json(value)
-    estimate = len((system + user).encode('utf-8'))
-    meta = {**route_meta, 'task': task, 'input_chars': len(system) + len(user), 'input_bytes': estimate,
-            'input_tokens_estimate': estimate, 'token_estimate_method': 'conservative_utf8_bytes_not_actual_tokens',
+    input_bytes = len((system + user).encode('utf-8'))
+    token_est = DEFAULT_TOKEN_COUNTER.count_messages(
+        prompt_messages(system, user), provider=cfg.get('provider'), model=cfg.get('model')
+    )
+    estimate = token_est.tokens
+    meta = {**route_meta, 'task': task, 'input_chars': len(system) + len(user), 'input_bytes': input_bytes,
+            'input_tokens_estimate': estimate, 'token_estimate_method': token_est.method,
             'prompt_version': PROMPT_BUNDLE_VERSION, 'model': cfg['model'], 'provider': cfg['provider'],
             'repair_requested': bool(runtime.repair_diagnostic), 'request_started': False,
             'transport_mode': runtime.transport_mode, 'io_timeout_seconds': runtime.request_timeout,
@@ -522,41 +529,53 @@ async def _ask(task, payload, model, runtime):
     if len(system) + len(user) > runtime.input_chars or (runtime.context_tokens and estimate + runtime.output_reserve_tokens > runtime.context_tokens):
         raise StageError('INPUT_TOO_LARGE', '阶段请求超过输入预算，需要拆分；未重复发送或静默截断', usage={'known': False}, request_meta=meta)
     adapter = AgentAdapter()
+    call_meta: dict = {}
     meta['request_started'] = True
     try:
         # No model-name heuristics or effort override. Keep the user's model.
         transport_options = {'stream': True} if runtime.transport_mode == 'sse-v1' else {}
         if runtime.stage_timeout is not None:
             transport_options['total_timeout'] = stage_timeout
-        result = await asyncio.wait_for(adapter.chat_with({**cfg, "output_limit": runtime.output_reserve_tokens}, system, user, json_mode=True,
-            billing_scope=BillingScope(runtime.workspace_id, f"project:{runtime.project_id}:{task}"),
-            timeout=runtime.request_timeout, **transport_options), timeout=stage_timeout)
+        result = await asyncio.wait_for(
+            adapter.complete(
+                prompt_messages(system, user),
+                cfg={**cfg, "output_limit": runtime.output_reserve_tokens},
+                json_mode=True,
+                billing_scope=BillingScope(runtime.workspace_id, f"project:{runtime.project_id}:{task}"),
+                timeout=runtime.request_timeout,
+                meta_sink=call_meta,
+                **transport_options,
+            ),
+            timeout=stage_timeout,
+        )
     except OutboundPolicyError as exc:
-        meta.update(getattr(adapter, 'last_response_meta', {}) or {})
+        meta.update(getattr(exc, "request_meta", None) or call_meta)
         meta['policy_code'] = exc.code
         raise StageError(exc.code, str(exc), request_meta=meta) from None
     except BudgetPolicyError as exc:
-        meta.update(getattr(exc, "request_meta", None) or {})
+        meta.update(getattr(exc, "request_meta", None) or call_meta)
         meta.update(request_started=exc.phase == "settlement", billing_phase=exc.phase, policy_code=exc.code)
         raise StageError(exc.code, str(exc), retry_after=exc.retry_after,
                          usage=getattr(exc, "usage", None), request_meta=meta) from None
     except TimeoutError:
-        meta.update(getattr(adapter, 'last_response_meta', {}) or {})
+        meta.update(call_meta)
         raise StageError('REQUEST_TIMEOUT', '单次模型请求超时，已完成阶段仍保留',
-            request_id=meta.get('request_id'), usage=getattr(adapter, 'last_usage', None) or {'known': False},
+            request_id=meta.get('request_id'), usage={'known': False},
             request_meta=meta) from None
-    response_meta = getattr(adapter, 'last_response_meta', {}) or {}
+    response_meta = dict(result.meta or call_meta)
+    if result.finish_reason and 'finish_reason' not in response_meta:
+        response_meta['finish_reason'] = result.finish_reason
     meta.update(response_meta)
-    reported_usage = (result or {}).get('usage') or getattr(adapter, 'last_usage', None) or {}
+    reported_usage = result.usage or {}
     usage = {k: reported_usage[k] for k in ('prompt_tokens', 'completion_tokens', 'total_tokens')
              if isinstance(reported_usage, dict) and type(reported_usage.get(k)) is int and reported_usage[k] >= 0} or {'known': False}
-    raw_text = (result or {}).get('content')
+    raw_text = result.content
     if isinstance(raw_text, str):
         meta.update(output_chars=len(raw_text), output_bytes=len(raw_text.encode()), output_sha256=hashlib.sha256(raw_text.encode()).hexdigest())
     if response_meta.get('finish_reason') == 'length':
         raise StageError('OUTPUT_TRUNCATED', '模型输出被服务端截断，未用不完整结果继续分析', request_id=response_meta.get('request_id'), usage=usage, request_meta=meta)
-    if not result:
-        error = getattr(adapter, 'last_error', {}) or {}
+    if not result.ok or not isinstance(raw_text, str):
+        error = result.error or {}
         status, kind = error.get('status'), error.get('kind')
         category = ('NOT_CONFIGURED' if kind == 'configuration' else 'REQUEST_TIMEOUT' if kind == 'timeout' else
                     'AUTH_BLOCKED' if status in (401, 403) else 'RATE_LIMITED' if status == 429 else
@@ -564,7 +583,7 @@ async def _ask(task, payload, model, runtime):
                     'PROVIDER_REJECTED' if isinstance(status, int) and status >= 400 else 'NETWORK_TRANSIENT' if kind == 'network' else 'INVALID_SCHEMA')
         raise StageError(category, f'模型阶段暂未成功（{category}），已完成进度保留', error.get('retry_after'), error.get('request_id'), usage, meta)
     try:
-        text = result['content'].strip()
+        text = raw_text.strip()
         fence = re.fullmatch(r'```(?:json)?\s*\n?(.*?)\n?```', text, re.S)
         parsed = json.loads(fence.group(1) if fence else text)
     except (ValueError, KeyError, TypeError, AttributeError):

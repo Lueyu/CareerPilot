@@ -47,8 +47,7 @@ import httpx
 
 async def forbidden(*args,**kwargs):
     raise AssertionError('Process fixture must never call a real source or model')
-AgentAdapter.chat=forbidden
-AgentAdapter.chat_with=forbidden
+AgentAdapter.complete=forbidden
 httpx.AsyncClient.request=forbidden
 
 folder=Path(os.environ['FIXTURE_FOLDER'])

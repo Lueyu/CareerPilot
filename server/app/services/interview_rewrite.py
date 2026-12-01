@@ -1,11 +1,22 @@
 from __future__ import annotations
 
 import asyncio
-import json
+
+from pydantic import BaseModel
 
 from app.generation_i18n import with_output_language
-from app.services.llm import AgentAdapter, get_llm_config
+from app.services.llm import AgentAdapter, get_llm_config, prompt_messages
 from app.services.untrusted_source import SOURCE_AUTHORITY_CONTRACT, source_json
+
+
+class _RewriteRowCandidate(BaseModel):
+    item_id: int
+    question: str
+    fact_refs: list[str]
+
+
+class _RewriteBatchEnvelope(BaseModel):
+    questions: list[_RewriteRowCandidate]
 
 
 async def rewrite_interview_questions(project_name: str, items: list[dict], facts: dict[str, dict], *, billing_scope=None) -> tuple[dict[int, dict], str]:
@@ -26,8 +37,19 @@ async def rewrite_interview_questions(project_name: str, items: list[dict], fact
     try:
         adapter = AgentAdapter()
         cfg = {**cfg, 'output_limit': min(int(cfg.get('output_limit') or 4096), 4096)}
-        response = await asyncio.wait_for(adapter.chat_with(cfg, with_output_language(system), payload, json_mode=True, timeout=25, billing_scope=billing_scope), 30)
-        result = json.loads(response.get('content', '') if response else '')
+        response = await asyncio.wait_for(
+            adapter.complete_structured(
+                prompt_messages(with_output_language(system), payload),
+                _RewriteBatchEnvelope,
+                cfg=cfg,
+                timeout=25,
+                billing_scope=billing_scope,
+            ),
+            30,
+        )
+        if not response.ok or response.parsed is None:
+            return {}, 'model_unavailable'
+        result = {"questions": [row.model_dump() for row in response.parsed.questions]}
     except (ValueError, TypeError, TimeoutError):
         return {}, 'model_unavailable'
     return validate_rewrites(result, items), 'model_no_grounded_question'

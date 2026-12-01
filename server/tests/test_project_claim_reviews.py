@@ -82,15 +82,15 @@ async def test_reviewed_claim_cannot_reappear_in_report_or_memory_generation(mon
         'reason': original_reason, 'reviewer': 'independent_source_audit',
         'citations': bad['citations']}]
     captured = []
-    original_chat = engine.AgentAdapter.chat_with
-    async def inspect(self, cfg, system, user, **kw):
+    original_chat = engine.AgentAdapter.complete
+    async def inspect(self, messages, *, cfg=None, **kw):
         import json
-        request = json.loads(user)
+        request = json.loads(messages[1]['content'])
         if 'claims' in request:
             captured.append(request)
             assert bad['id'] not in {c['id'] for c in request['claims']}
-        return await original_chat(self, cfg, system, user, **kw)
-    monkeypatch.setattr(engine.AgentAdapter, 'chat_with', inspect)
+        return await original_chat(self, messages, cfg=cfg, **kw)
+    monkeypatch.setattr(engine.AgentAdapter, 'complete', inspect)
     completed, _ = await drive(engine, ctx, runtime(engine), retained)
     report = completed['report']['report']
     assert completed['report']['coverage_status'] == 'COMPLETE'

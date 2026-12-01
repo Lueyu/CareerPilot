@@ -32,7 +32,7 @@ async def main():
     os.environ['SEED_SESSION_SECRET'] = 'F6OnlySyntheticSessionSecret_8f991a0e4c62'
     from app.config import get_settings
     await refused(require_auth(authorization='Bearer ' + get_settings().api_token, x_api_token=None))
-    await refused(reserve(None, {}, '', '', 1))
+    await refused(reserve(None, {}, [], 1))
     await refused(public_model._claim(1, 'synthetic', 1, 1))
     await refused(llm.get_llm_config())
     await refused(github_publish.get_github_token())
@@ -59,7 +59,7 @@ async def main():
         # Even an access-only state change cannot enable paid or credential state.
         await session.execute(text("UPDATE recovery_control SET access_state='NORMAL'"))
         await session.commit()
-    await refused(reserve(None, {}, '', '', 1))
+    await refused(reserve(None, {}, [], 1))
     from unittest.mock import AsyncMock
 
     from app import main as private_entry

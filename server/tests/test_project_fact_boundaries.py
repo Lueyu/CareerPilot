@@ -5,6 +5,7 @@ from copy import deepcopy
 import pytest
 
 from app.services import project_autopilot_engine as engine
+from app.services.llm import LLMCallResult
 
 SHA = 'a' * 40
 
@@ -68,10 +69,10 @@ async def test_new_analysis_downgrades_model_code_claim_and_observed_issue_with_
         'citations': [citation], 'interview_questions': ['What evidence would establish an executed test result?']}],
         'dependencies': [], 'dependency_scope_complete': True, 'unknowns': [], 'read_requests': []}
     calls = []
-    async def fake_chat(self, cfg, system, user, **kwargs):
-        calls.append(json.loads(user)['task'])
-        return {'content': json.dumps(response)}
-    monkeypatch.setattr(engine.AgentAdapter, 'chat_with', fake_chat)
+    async def fake_chat(self, messages, *, cfg=None, **kwargs):
+        calls.append(json.loads(messages[1]['content'])['task'])
+        return LLMCallResult(ok=True, content=json.dumps(response))
+    monkeypatch.setattr(engine.AgentAdapter, 'complete', fake_chat)
     before = deepcopy(artifacts)
     source = artifacts[engine._read_key('docs/design.md')]['chunks'][0]
     selected = {k: source[k] for k in ('path', 'source_id', 'source_version', 'start_line', 'end_line')}
@@ -145,7 +146,7 @@ async def test_incremental_reuse_normalizes_document_fact_from_old_module_withou
 
     async def no_model_or_source_call(*args, **kwargs):
         raise AssertionError('A compatible module reuse must not call the model or source provider')
-    monkeypatch.setattr(engine.AgentAdapter, 'chat_with', no_model_or_source_call)
+    monkeypatch.setattr(engine.AgentAdapter, 'complete', no_model_or_source_call)
     monkeypatch.setattr(engine.sources, 'read_source', no_model_or_source_call)
 
     # Use the production compatibility check and execute_stage branch, not a mocked helper.

@@ -29,7 +29,11 @@ import {
 import { identityIsCurrent } from "../../podcasts/podcastOfflineIdentity";
 import { PodcastDialog, podcastTime } from "../../podcasts/PodcastPlayerDialog";
 import { usePodcastAudio } from "../../podcasts/usePodcastAudio";
-import { errorText, QueryState, useAction, useRead } from "./ui";
+import { Icon as KitIcon } from "../kit/Icon";
+import { LiveWaveform } from "../kit/MotionFeedback";
+import { RotaryKnob, type KnobDetent } from "../kit/RotaryKnob";
+import { triggerTactile } from "../kit/tactileFeedback";
+import { ButtonLink, chatLink, errorText, QueryState, useAction, useRead } from "./ui";
 import PodcastDeviceCopies from "./PodcastDeviceCopies";
 import "../../pages/podcasts.css";
 import "../../podcasts/podcastPlayer.css";
@@ -42,6 +46,29 @@ type View =
   | { kind: "playlist" | "edit"; id: number }
   | { kind: "new"; episodeId?: number }
   | { kind: "topic"; topic: string };
+
+const SPEED_MIN = 0.75;
+const SPEED_STEP = 0.05;
+const SPEED_TICKS = 26;
+const SPEED_STOPS: readonly KnobDetent<number>[] = [
+  { value: 0.75, label: "0.75×", shortLabel: "0.75×" },
+  { value: 1.0, label: "1.00×", shortLabel: "1.0×" },
+  { value: 1.25, label: "1.25×", shortLabel: "1.25×" },
+  { value: 1.5, label: "1.50×", shortLabel: "1.5×" },
+  { value: 1.75, label: "1.75×", shortLabel: "1.75×" },
+  { value: 2.0, label: "2.00×", shortLabel: "2.0×" },
+];
+const SPEED_CYCLE = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0] as const;
+
+function speedToFineStep(rate: number): number {
+  const raw = Math.round((rate - SPEED_MIN) / SPEED_STEP);
+  return Math.max(0, Math.min(SPEED_TICKS - 1, raw));
+}
+
+function fineStepToSpeed(step: number): number {
+  const clamped = Math.max(0, Math.min(SPEED_TICKS - 1, Math.round(step)));
+  return Number((SPEED_MIN + clamped * SPEED_STEP).toFixed(2));
+}
 
 export default function Podcasts() {
   const [params, setParams] = useSearchParams();
@@ -120,6 +147,18 @@ export default function Podcasts() {
     library.episodes.find((episode) => episode.id === audio.episode?.id) ?? audio.episode;
   const previous = adjacentEpisode(queueIds, eligible, current?.id, -1);
   const next = adjacentEpisode(queueIds, eligible, current?.id, 1);
+  const safeDuration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+  const safePosition =
+    Number.isFinite(audio.position) && audio.position > 0
+      ? safeDuration > 0
+        ? Math.min(audio.position, safeDuration)
+        : audio.position
+      : 0;
+  const waveProgress = safeDuration > 0 ? Math.min(1, safePosition / safeDuration) : 0;
+  const handleWaveSeek =
+    safeDuration > 0 ? (ratio: number) => audio.seek(ratio * safeDuration) : undefined;
+  const playbackError = audio.error || progressError;
+  const playerError = audio.error || action.error || progressError;
 
   function step(direction: -1 | 1, autoplay: boolean) {
     const episode = direction === 1 ? next : previous;
@@ -394,22 +433,57 @@ export default function Podcasts() {
         </PodcastDialog>
       )}
       <audio ref={audio.element} preload="auto" hidden />
-      {!device && audio.episode && !showPlayer && (
-        <aside className="ial-panel ial-player-bar" aria-label="播客迷你播放器">
-          <button className="ial-button" onClick={() => setShowPlayer(true)}>
-            {audio.episode.title} · {podcastTime(audio.position)}
+      {!device && !showPlayer && playbackError && <QueryState error={playbackError} />}
+      {!device && current && !showPlayer && (
+        <aside className="ial-panel ial-player-bar cp-pod-minibar" aria-label="播客迷你播放器">
+          <div className="cp-pod-mini-wave">
+            <LiveWaveform
+              playing={audio.playing}
+              bars={20}
+              progress={waveProgress}
+              onSeek={handleWaveSeek}
+              ariaLabel="拖动或点击波形跳转播放进度"
+            />
+          </div>
+          <button
+            type="button"
+            className="ial-button ial-primary cp-pod-play-btn"
+            disabled={audio.loading}
+            aria-label={audio.playing ? "暂停播客" : "播放播客"}
+            onClick={() => {
+              triggerTactile("press");
+              if (audio.playing) audio.pause();
+              else audio.play();
+            }}
+          >
+            <KitIcon name={audio.playing ? "pause" : "play"} size={15} />
+            <span>{audio.playing ? "暂停" : "播放"}</span>
+          </button>
+          <button type="button" className="cp-pod-mini-title" onClick={() => setShowPlayer(true)}>
+            <strong>{current.title}</strong>
+            <small className="cp-tabular">
+              {podcastTime(safePosition)} / {podcastTime(safeDuration)}
+            </small>
           </button>
           <button
-            className="ial-button"
-            disabled={audio.loading}
-            onClick={audio.playing ? audio.pause : audio.play}
+            type="button"
+            className="ial-button cp-tabular"
+            aria-label="切换倍速"
+            onClick={() => {
+              triggerTactile("detent");
+              const idx = SPEED_CYCLE.findIndex((r) => Math.abs(r - audio.playbackRate) < 0.01);
+              audio.setPlaybackRate(idx >= 0 ? SPEED_CYCLE[(idx + 1) % SPEED_CYCLE.length] : 1.0);
+            }}
           >
-            {audio.playing ? "暂停" : "播放"}
+            {audio.playbackRate.toFixed(2)}×
+          </button>
+          <button type="button" className="ial-button" onClick={() => setShowPlayer(true)}>
+            展开
           </button>
         </aside>
       )}
       <PodcastDialog name="播客播放器" open={showPlayer} onClose={() => setShowPlayer(false)}>
-        <section className="ial-player">
+        <section className="ial-player cp-pod-dialog">
           <div className="ial-toolbar">
             <h2>通勤播客</h2>
             <span className="ial-spacer" />
@@ -419,36 +493,118 @@ export default function Podcasts() {
           </div>
           {current && (
             <>
-              <h3>{current.title}</h3>
+              <div className="cp-pod-hero">
+                {current.topic ? <span className="cp-pod-topic-pill">{current.topic}</span> : null}
+                <h3>{current.title}</h3>
+              </div>
+              <div className="cp-pod-wave-stage">
+                <LiveWaveform
+                  playing={audio.playing}
+                  bars={32}
+                  progress={waveProgress}
+                  onSeek={handleWaveSeek}
+                  ariaLabel="播放进度波形条"
+                />
+                <div className="cp-pod-time-row cp-tabular">
+                  <span>{podcastTime(safePosition)}</span>
+                  <span className="cp-pod-speed-readout">
+                    {audio.playbackRate.toFixed(2)}× 倍速
+                  </span>
+                  <span>{podcastTime(safeDuration)}</span>
+                </div>
+              </div>
               <label className="ial-player-progress">
                 播放进度
                 <input
                   type="range"
                   min="0"
                   step="0.25"
-                  max={audio.duration}
-                  value={Math.min(audio.position, audio.duration)}
-                  disabled={!audio.duration}
+                  max={safeDuration}
+                  value={safePosition}
+                  disabled={!safeDuration}
                   onChange={(event) => audio.seek(Number(event.target.value))}
                 />
               </label>
-              <small>
-                {podcastTime(audio.position)} / {podcastTime(audio.duration)}
-              </small>
-              <div className="ial-actions">
-                <button className="ial-button" disabled={!previous} onClick={() => step(-1, true)}>
+              <div className="cp-pod-transport">
+                <button
+                  type="button"
+                  className="ial-button"
+                  disabled={!previous}
+                  onClick={() => step(-1, true)}
+                >
                   上一集
                 </button>
                 <button
-                  className="ial-button ial-primary"
-                  disabled={audio.loading}
-                  onClick={audio.playing ? audio.pause : audio.play}
+                  type="button"
+                  className="ial-button cp-tabular"
+                  disabled={!safeDuration}
+                  onClick={() => {
+                    triggerTactile("tick");
+                    audio.seek(Math.max(0, safePosition - 15));
+                  }}
                 >
-                  {audio.playing ? "暂停" : "播放"}
+                  ↺ 15s
                 </button>
-                <button className="ial-button" disabled={!next} onClick={() => step(1, true)}>
+                <button
+                  type="button"
+                  className="ial-button ial-primary cp-pod-play-main"
+                  disabled={audio.loading}
+                  onClick={() => {
+                    triggerTactile("press");
+                    if (audio.playing) audio.pause();
+                    else audio.play();
+                  }}
+                >
+                  <KitIcon name={audio.playing ? "pause" : "play"} size={16} />
+                  <span>{audio.playing ? "暂停" : "播放"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ial-button cp-tabular"
+                  disabled={!safeDuration}
+                  onClick={() => {
+                    triggerTactile("tick");
+                    audio.seek(Math.min(safeDuration, safePosition + 15));
+                  }}
+                >
+                  15s ↻
+                </button>
+                <button
+                  type="button"
+                  className="ial-button"
+                  disabled={!next}
+                  onClick={() => step(1, true)}
+                >
                   下一集
                 </button>
+              </div>
+              <div className="cp-pod-speed-dial">
+                <RotaryKnob<number>
+                  title="精密倍速拨盘"
+                  value={
+                    SPEED_STOPS.reduce((best, s) =>
+                      Math.abs(s.value - audio.playbackRate) <
+                      Math.abs(best.value - audio.playbackRate)
+                        ? s
+                        : best,
+                    ).value
+                  }
+                  detents={SPEED_STOPS}
+                  precisionSteps={SPEED_TICKS}
+                  fineStep={speedToFineStep(audio.playbackRate)}
+                  formatValue={(_detent, fs) => `${fineStepToSpeed(fs).toFixed(2)}×`}
+                  size={104}
+                  accentTone="indigo"
+                  onFineStepChange={(fs) => audio.setPlaybackRate(fineStepToSpeed(fs))}
+                  onChange={() => {}}
+                />
+                <div className="cp-pod-speed-meta">
+                  <strong>26 档微步调速（0.75× – 2.00×）</strong>
+                  <small>滚轮或拖拽逐 0.05× 微调，每 0.25× 档位（0.75×–2.00×）附带磁吸停顿。</small>
+                  <ButtonLink to={chatLink("boost", current.topic || current.title)} primary>
+                    听完了 · 去聊天考我一道同域新题 →
+                  </ButtonLink>
+                </div>
               </div>
               <div className="ial-actions" role="group" aria-label="熟悉程度">
                 {(["unfamiliar", "familiar"] as const).map((value) => (
@@ -562,10 +718,7 @@ export default function Podcasts() {
             </div>
           </details>
           {notice && <p role="status">{notice}</p>}
-          <QueryState
-            loading={audio.loading}
-            error={audio.error || action.error || progressError}
-          />
+          <QueryState loading={audio.loading} error={playerError} />
         </section>
       </PodcastDialog>
     </div>

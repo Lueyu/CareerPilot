@@ -144,26 +144,36 @@ def exam_fixture(qtype="mcq"):
 
 
 @pytest.mark.asyncio
-async def test_frozen_question_rubric_and_answer_control_scoring(monkeypatch):
-    monkeypatch.setattr(exams, "llm_adapter", NS(active=False, _effective=AsyncMock(return_value={})))
+async def test_frozen_question_rubric_and_answer_control_scoring():
+    from app.services.scorer import score_question
     exam = exam_fixture()
-    assert await exams._score_questions(QueueSession(), None, exam) == []
-    assert exam.questions[0].answer.points == 5
-    assert exam.questions[0].answer.max_points == 5
-    assert exam.score == 100
+    eq = exam.questions[0]
+    frozen_q = exams._assessment_question(eq)
+    submitted = exams._submitted_answer(eq)
+    assert frozen_q.title == "Original question"
+    assert frozen_q.rubric["max_points"] == 5
+    result = score_question(frozen_q, choice_index=submitted.get("choice_index"), text=submitted.get("text_answer"))
+    assert result["points"] == 5
+    assert result["verdict"] == "CORRECT"
 
 
 @pytest.mark.asyncio
-async def test_open_question_fails_closed_without_model_and_warms_configuration(monkeypatch):
-    adapter = NS(active=False, _effective=AsyncMock(return_value={}))
-    monkeypatch.setattr(exams, "llm_adapter", adapter)
-    monkeypatch.setattr(exams, "add_span", lambda *a, **k: None)
+async def test_open_question_fails_closed_without_model():
+    from app.services.llm import LLMCallResult
+    from app.services.llm_judge import judge_open_answer
+    adapter = NS(active=False, complete=AsyncMock(return_value=LLMCallResult(ok=False, error={"kind": "configuration"})))
     exam = exam_fixture("open")
-    assert await exams._score_questions(QueueSession(), None, exam) == [1]
-    adapter._effective.assert_awaited()
-    assert exam.score is None
-    assert exam.questions[0].answer.points is None
-    assert exam.questions[0].answer.verdict == "SCORING_FAILED"
+    eq = exam.questions[0]
+    frozen_q = exams._assessment_question(eq)
+    submitted = exams._submitted_answer(eq)
+    assert await judge_open_answer(
+        adapter,
+        title=frozen_q.title,
+        skill_name=frozen_q.skill.name,
+        rubric=frozen_q.rubric,
+        text=submitted.get("text_answer"),
+    ) is None
+    assert not hasattr(exams, "_score_questions") and not hasattr(exams, "_failed_summary")
 
 
 def test_retest_request_accepts_scope_and_retry_key():
@@ -309,12 +319,14 @@ def test_failed_question_breakdown_does_not_invent_zero_score():
 
 @pytest.mark.asyncio
 async def test_judge_rejects_nonfinite_score_and_unmapped_missing_criterion():
+    import json
+    from app.services.llm import LLMCallResult
     from app.services.llm_judge import judge_open_answer
     for payload in [
         {"points": float("nan"), "reasoning": "Fixture quoted answer", "hit": [], "missing": ["grounding"]},
         {"points": 0, "reasoning": "Fixture quoted answer", "hit": [], "missing": ["invented unrelated criterion"]},
     ]:
-        adapter = NS(chat=AsyncMock(return_value={"content": payload}))
+        adapter = NS(complete=AsyncMock(return_value=LLMCallResult(ok=True, content=json.dumps(payload, allow_nan=True))))
         result = await judge_open_answer(adapter, title="Fixture", skill_name="RAG",
                                         rubric={"max_points": 5, "points": [{"title": "grounding"}]}, text="my answer")
         assert result is None

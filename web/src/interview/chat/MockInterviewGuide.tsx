@@ -1,10 +1,15 @@
-import { useState } from "react";
-import { workspaceStorageKey } from "../../api/client";
-import { useLocale } from "../../i18n";
 import StudyMarkdown from "../../components/StudyMarkdown";
-import type { Message, MockPurpose, WorkflowOperation, WorkflowRun } from "./model";
+import { useLocale } from "../../i18n";
+import { Icon as KitIcon } from "../kit/Icon";
 import { mockInterviewProgress } from "./mockInterview";
-import { Card, Icon } from "./ui";
+import type {
+  InterviewerPressure,
+  Message,
+  MockPurpose,
+  WorkflowOperation,
+  WorkflowRun,
+} from "./model";
+import { Card } from "./ui";
 
 const copy = {
   "zh-CN": {
@@ -46,12 +51,21 @@ const copy = {
     failed: "回复未完成，进度没有推进。你的回答已保留，请重试原回复。",
     retry: "重试本环节回复",
     task: "请针对面试官的问题写下你自己的回答。可以说明不确定的部分，不需要先查参考答案。",
-    saved: "草稿仅保存在这台设备；提交后原答保存在对话中。",
+    composerCue:
+      "请在下方统一输入框写下你的回答，完成后点击「提交回答」。草稿仅保存在这台设备；提交后原答保存在对话中。",
+    focusComposer: "聚焦下方输入框",
+    closeIntro: "返回自由对话",
     evidence: "这是模拟练习，点评不会自动计入能力评分。跳过的环节不会算作已完成作答。",
     reportLink: "查看最终复盘报告",
     progress: "面试环节",
     finished: "已完成环节",
     viewFeedback: "查看本环节点评",
+    pressureLabels: {
+      gentle: "温和",
+      realistic: "真实",
+      stress: "压力",
+    },
+    pressurePrefix: "压力档位",
   },
   en: {
     title: "Complete a real practice interview with your interviewer",
@@ -95,21 +109,33 @@ const copy = {
       "The reply did not finish. Progress has not advanced and your answer is kept. Retry the original reply.",
     retry: "Retry stage reply",
     task: "Write your own answer to the interviewer's question. Include any uncertainty; you do not need to look up a reference answer.",
-    saved: "Drafts stay on this device. Submitted answers are saved in the conversation.",
+    composerCue:
+      'Write your answer in the unified input below and click "Submit answer". Drafts stay on this device; submitted answers are saved in the conversation.',
+    focusComposer: "Focus answer input",
+    closeIntro: "Back to chat",
     evidence:
       "This is practice. Feedback does not automatically update competency scores. Skipped stages do not count as answered.",
     reportLink: "View final interview report",
     progress: "Interview stages",
     finished: "Completed stages",
     viewFeedback: "View stage feedback",
+    pressureLabels: {
+      gentle: "Gentle",
+      realistic: "Realistic",
+      stress: "Stress",
+    },
+    pressurePrefix: "Pressure",
   },
 };
 
 export default function MockInterviewGuide({
   run,
   messages,
-  sessionId,
   busy,
+  pressure = "realistic",
+  onOpenPressure,
+  onFocusComposer,
+  onCloseIntro,
   start,
   send,
   update,
@@ -117,37 +143,24 @@ export default function MockInterviewGuide({
 }: {
   run?: WorkflowRun;
   messages: Message[];
-  sessionId?: number;
   busy: boolean;
+  pressure?: InterviewerPressure;
+  onOpenPressure?: () => void;
+  onFocusComposer?: () => void;
+  onCloseIntro?: () => void;
   start: () => void;
   send: (purpose: MockPurpose, content: string) => Promise<boolean>;
   update: (operation: WorkflowOperation) => Promise<boolean>;
   retry: (message: Message) => void;
 }) {
   const c = copy[useLocale()];
-  const draftKey = workspaceStorageKey(
-    `mock-draft:${sessionId}:${run?.run_id}:${run?.current}:${run?.step_revision}`,
-  );
-  const [draft, setDraft] = useState(() => {
-    try {
-      return localStorage.getItem(draftKey) ?? "";
-    } catch {
-      return "";
-    }
-  });
-  function putDraft(value: string) {
-    setDraft(value);
-    try {
-      if (value) localStorage.setItem(draftKey, value);
-      else localStorage.removeItem(draftKey);
-    } catch {
-      /* Browser storage may be unavailable. */
-    }
-  }
   const state = run ? mockInterviewProgress(run, messages) : undefined;
   const paused = run?.status === "paused";
   const completed = run?.status === "completed";
   const count = run?.completed_steps?.length ?? 0;
+  const currentStageIndex = run ? Math.min(run.current, 5) : 0;
+  const pressureTag = `${c.pressurePrefix} · ${c.pressureLabels[pressure]}`;
+
   const finalReport = completed
     ? [...messages]
         .reverse()
@@ -162,150 +175,199 @@ export default function MockInterviewGuide({
         )
     : undefined;
 
-  return (
-    <div className="ia-chat-output ia-mock-guide" aria-label={c.progress}>
-      <Card
-        title={run ? c.stages[Math.min(run.current, 5)] : c.title}
-        detail={run ? `${c.finished} ${count} / 6` : undefined}
-      >
-        {!run && <p>{c.description}</p>}
-        <div className="ia-mock-layout">
-          <ol className="ia-chat-steps ia-mock-rail" aria-label={c.progress}>
+  if (!run) {
+    return (
+      <div className="ia-chat-output ia-mock-guide" aria-label={c.progress}>
+        <Card title={c.title}>
+          <p>{c.description}</p>
+          <ol className="ia-mock-rail" aria-label={c.progress}>
             {c.stages.map((label, index) => (
-              <li key={label} aria-current={run?.current === index ? "step" : undefined}>
-                <span className="ia-chat-step-mark">
-                  {run?.completed_steps?.includes(index) ? <Icon name="check" /> : index + 1}
-                </span>
-                <span>{label}</span>
-                {run && (
-                  <small>
-                    {run.skipped.includes(index)
-                      ? c.skipped
-                      : run.completed_steps?.includes(index)
-                        ? c.done
-                        : index === run.current
-                          ? c.current
-                          : c.later}
-                  </small>
-                )}
+              <li key={label} data-step-state="later">
+                <span className="ia-mock-step-num cp-tabular">{index + 1}</span>
+                <span className="ia-mock-step-name">{label}</span>
               </li>
             ))}
           </ol>
-          <div className="ia-mock-task">
-            {!run ? (
-              <button className="ia-chat-primary" disabled={busy} onClick={start}>
-                {c.start}
+          <div className="ia-chat-actions">
+            <button type="button" className="ia-chat-primary" disabled={busy} onClick={start}>
+              {c.start}
+            </button>
+            {onOpenPressure && (
+              <button type="button" className="ia-mock-pressure-pill" onClick={onOpenPressure}>
+                <KitIcon name="sliders" size={13} />
+                <span>{pressureTag}</span>
               </button>
-            ) : (
-              <>
-                <p role="status" aria-live="polite">
-                  {completed
-                    ? c.completed
-                    : paused
-                      ? c.paused
-                      : run.current === 5 && state?.phase === "ready"
-                        ? c.reportReady
-                        : state
-                          ? c[state.phase]
-                          : c.prepare}
-                </p>
-                {!completed && !paused && state?.phase === "prepare" && (
-                  <button
-                    className="ia-chat-primary"
-                    disabled={busy}
-                    onClick={() =>
-                      void send(
-                        run.current === 5 ? "mock_report" : "mock_question",
-                        run.current === 5 ? c.generateReport : c.ask,
-                      )
-                    }
-                  >
-                    {run.current === 5 ? c.generateReport : c.ask}
-                  </button>
-                )}
-                {!completed && !paused && state?.phase === "answer" && (
-                  <>
-                    {state.question && (
-                      <StudyMarkdown text={state.question.content} allowLinks={false} />
-                    )}
-                    <p>{run.current === 0 ? c.prepTask : c.task}</p>
-                    <form
-                      className="ia-chat-form"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        if (draft.trim() && !busy)
-                          void send("mock_answer", draft.trim()).then((ok) => {
-                            if (ok) putDraft("");
-                          });
-                      }}
-                    >
-                      <label>
-                        {c.answer}
-                        <textarea
-                          rows={5}
-                          maxLength={8000}
-                          value={draft}
-                          disabled={busy}
-                          onChange={(event) => putDraft(event.target.value)}
-                        />
-                      </label>
-                      <small>{c.saved}</small>
-                      <button className="ia-chat-primary" disabled={busy || !draft.trim()}>
-                        {c.submit}
-                      </button>
-                    </form>
-                  </>
-                )}
-                {!completed && !paused && state?.phase === "ready" && (
-                  <div className="ia-chat-actions">
-                    <a href={`#study-message-${state.report?.id ?? state.feedback?.id}`}>
-                      {state.report ? c.reportLink : c.viewFeedback}
-                    </a>
-                    <button
-                      className="ia-chat-primary"
-                      disabled={busy}
-                      onClick={() => void update({ operation: "advance" })}
-                    >
-                      {run.current === 5 ? c.finish : c.nextLabels[run.current + 1]}
-                    </button>
-                  </div>
-                )}
-                {!completed && !paused && state?.phase === "failed" && state.reply && (
-                  <button
-                    className="ia-chat-primary"
-                    disabled={busy}
-                    onClick={() => state.reply && retry(state.reply)}
-                  >
-                    {c.retry}
-                  </button>
-                )}
-                {!completed && (
-                  <div className="ia-chat-actions">
-                    <button
-                      disabled={busy}
-                      onClick={() => void update({ operation: paused ? "resume" : "pause" })}
-                    >
-                      {paused ? c.resume : c.pause}
-                    </button>
-                    {!paused && run.current < 5 && (
-                      <button
-                        disabled={
-                          busy || state?.phase === "question" || state?.phase === "feedback"
-                        }
-                        onClick={() => void update({ operation: "skip" })}
-                      >
-                        {c.skip}
-                      </button>
-                    )}
-                  </div>
-                )}
-                {finalReport && <a href={`#study-message-${finalReport.id}`}>{c.reportLink}</a>}
-              </>
+            )}
+            {onCloseIntro && (
+              <button type="button" onClick={onCloseIntro}>
+                {c.closeIntro}
+              </button>
             )}
           </div>
-        </div>
-        <small>{c.evidence}</small>
-      </Card>
-    </div>
+          <small>{c.evidence}</small>
+        </Card>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <section
+        className={completed ? "ia-mock-bar" : "ia-mock-bar is-sticky"}
+        aria-label={c.progress}
+      >
+        <header className="ia-mock-bar-head">
+          <div className="ia-mock-bar-title">
+            <span className="ia-mock-step-badge cp-tabular">{currentStageIndex + 1} / 6</span>
+            <h3>{c.stages[currentStageIndex]}</h3>
+            <small className="cp-tabular">
+              {c.finished} {count} / 6
+            </small>
+          </div>
+
+          <div className="ia-mock-bar-controls">
+            <button
+              type="button"
+              className="ia-mock-pressure-pill"
+              onClick={() => onOpenPressure?.()}
+            >
+              <KitIcon name="sliders" size={13} />
+              <span>{c.pressureLabels[pressure]}</span>
+            </button>
+            {!completed && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void update({ operation: paused ? "resume" : "pause" })}
+              >
+                {paused ? c.resume : c.pause}
+              </button>
+            )}
+            {!completed && !paused && run.current < 5 && (
+              <button
+                type="button"
+                disabled={busy || state?.phase === "question" || state?.phase === "feedback"}
+                onClick={() => void update({ operation: "skip" })}
+              >
+                {c.skip}
+              </button>
+            )}
+          </div>
+        </header>
+
+        <ol className="ia-mock-rail" aria-label={c.progress}>
+          {c.stages.map((label, index) => {
+            const stepState = run.skipped.includes(index)
+              ? "skipped"
+              : run.completed_steps?.includes(index)
+                ? "done"
+                : index === run.current
+                  ? "current"
+                  : "later";
+            return (
+              <li
+                key={label}
+                data-step-state={stepState}
+                aria-current={run.current === index ? "step" : undefined}
+              >
+                <span className="ia-mock-step-num cp-tabular">
+                  {stepState === "done" ? <KitIcon name="check" size={12} /> : index + 1}
+                </span>
+                <span className="ia-mock-step-name">{label}</span>
+                <small className="ia-mock-step-pill">{c[stepState]}</small>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+
+      <section className="ia-mock-body" aria-label={c.stages[currentStageIndex]}>
+        <p className="ia-mock-status" role="status" aria-live="polite">
+          {completed
+            ? c.completed
+            : paused
+              ? c.paused
+              : run.current === 5 && state?.phase === "ready"
+                ? c.reportReady
+                : state
+                  ? c[state.phase]
+                  : c.prepare}
+        </p>
+
+        {!completed && !paused && state?.phase === "prepare" && (
+          <div className="ia-chat-actions">
+            <button
+              type="button"
+              className="ia-chat-primary"
+              disabled={busy}
+              onClick={() =>
+                void send(
+                  run.current === 5 ? "mock_report" : "mock_question",
+                  run.current === 5 ? c.generateReport : c.ask,
+                )
+              }
+            >
+              {run.current === 5 ? c.generateReport : c.ask}
+            </button>
+          </div>
+        )}
+
+        {!completed && !paused && state?.phase === "answer" && (
+          <div className="ia-mock-answer-guide">
+            {state.question && (
+              <div className="ia-chat-prose ia-mock-question-preview">
+                <StudyMarkdown text={state.question.content} allowLinks={false} />
+              </div>
+            )}
+            <p className="ia-mock-prompt-hint">{run.current === 0 ? c.prepTask : c.task}</p>
+            <div className="ia-mock-composer-cue">
+              <span>{c.composerCue}</span>
+              {onFocusComposer && (
+                <button type="button" onClick={onFocusComposer}>
+                  {c.focusComposer}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {!completed && !paused && state?.phase === "ready" && (
+          <div className="ia-chat-actions">
+            <a href={`#study-message-${state.report?.id ?? state.feedback?.id}`}>
+              {state.report ? c.reportLink : c.viewFeedback}
+            </a>
+            <button
+              type="button"
+              className="ia-chat-primary"
+              disabled={busy}
+              onClick={() => void update({ operation: "advance" })}
+            >
+              {run.current === 5 ? c.finish : c.nextLabels[run.current + 1]}
+            </button>
+          </div>
+        )}
+
+        {!completed && !paused && state?.phase === "failed" && state.reply && (
+          <div className="ia-chat-actions">
+            <button
+              type="button"
+              className="ia-chat-primary"
+              disabled={busy}
+              onClick={() => state.reply && retry(state.reply)}
+            >
+              {c.retry}
+            </button>
+          </div>
+        )}
+
+        {finalReport && (
+          <div className="ia-chat-actions">
+            <a href={`#study-message-${finalReport.id}`}>{c.reportLink}</a>
+          </div>
+        )}
+
+        <small className="ia-mock-evidence">{c.evidence}</small>
+      </section>
+    </>
   );
 }

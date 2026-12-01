@@ -1,24 +1,27 @@
 """Finite dependency exploration with existing checkpoint identities; fixture model only."""
 import json
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 from test_project_autopilot_engine import context, drive, fixture_pipeline, runtime
 
+from app.services.llm import LLMCallResult
+
 
 async def dependency_fixture(monkeypatch, *, cycle=False):
     api, calls = await fixture_pipeline(monkeypatch, 4)
-    previous = api.AgentAdapter.chat_with
+    previous = api.AgentAdapter.complete
 
-    async def chat(self, cfg, system, user, **kwargs):
-        prompt = json.loads(user)
+    async def chat(self, messages, *, cfg=None, **kwargs):
+        prompt = json.loads(messages[1]['content'])
         if prompt['task'] == 'plan_modules':
-            return {'content': json.dumps({'modules': [
+            return LLMCallResult(ok=True, content=json.dumps({'modules': [
                 {'name': entry['path'], 'purpose': 'Follow the implementation dependency',
-                 'paths': [entry['path']]} for entry in prompt['entries']]})}
-        result = await previous(self, cfg, system, user, **kwargs)
+                 'paths': [entry['path']]} for entry in prompt['entries']]}))
+        result = await previous(self, messages, cfg=cfg, **kwargs)
         if prompt['task'] == 'analyze_module':
-            value = json.loads(result['content'])
+            value = json.loads(result.content)
             path = prompt['sources'][0]['path']
             index = int(path.removeprefix('src/f').removesuffix('.py'))
             requested = (['src/f1.py', 'src/f1.py', 'src/f0.py'] if index == 0 else
@@ -26,10 +29,10 @@ async def dependency_fixture(monkeypatch, *, cycle=False):
                              [f'src/f{index + 1}.py'] if index < 3 else [])
             value['read_requests'] = [{'path': p, 'reason': 'Inspect the next actual dependency'}
                                       for p in requested]
-            result['content'] = json.dumps(value)
+            result = replace(result, content=json.dumps(value))
         return result
 
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     ctx = context()
     ctx['budget'].update(max_model_calls=500, max_source_bytes=8388608)
     return api, ctx, calls

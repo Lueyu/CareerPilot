@@ -101,16 +101,21 @@ def test_uncalibrated_is_a_quality_label_not_a_probability_or_automatic_zero():
 
 @pytest.mark.asyncio
 async def test_strict_judge_keeps_full_answer_and_returns_typed_schema_failure_with_private_response():
+    from app.services.llm import LLMCallResult
     from app.services.llm_judge import judge_frozen_answer
     rubric = compiled(); text = 'x' * 2100 + ' exact tail'
     class Adapter:
-        last_response_meta = {'request_id': 'fixture-request', 'finish_reason': 'stop'}
-        last_usage = None
-        async def chat(self, system, user, **kwargs):
-            payload = json.loads(user)
+        async def complete(self, messages, **kwargs):
+            payload = json.loads(messages[1]['content'])
             assert payload['answer'] == text
             assert kwargs['timeout'] == 90.0 and 'reasoning_effort' not in kwargs
-            return {'content': '{"wrong":true}', 'usage': {'prompt_tokens': 11, 'completion_tokens': 3, 'total_tokens': 14}}
+            return LLMCallResult(
+                ok=True,
+                content='{"wrong":true}',
+                finish_reason='stop',
+                usage={'prompt_tokens': 11, 'completion_tokens': 3, 'total_tokens': 14},
+                meta={'request_id': 'fixture-request', 'finish_reason': 'stop'},
+            )
     with pytest.raises(api().AssessmentJudgeError) as caught:
         await judge_frozen_answer(Adapter(), question_id=7, answer_revision_id='a1', title='Question', skill_name='RAG', rubric=rubric, text=text)
     err = caught.value
@@ -122,16 +127,17 @@ async def test_strict_judge_keeps_full_answer_and_returns_typed_schema_failure_w
 
 @pytest.mark.asyncio
 async def test_legacy_reference_is_explicitly_not_sent_but_full_scoring_standard_is_kept():
+    from app.services.llm import LLMCallResult
     from app.services.llm_judge import judge_frozen_answer
     rubric = api().compile_rubric(legacy(), question_id=7, title='Question', reference_answer='legacy-reference-marker ' * 6000)
     class Adapter:
-        last_response_meta = {}
-        async def chat(self, system, user, **kwargs):
+        async def complete(self, messages, **kwargs):
+            user = messages[1]['content']
             payload = json.loads(user)
             assert 'legacy-reference-marker' not in user
             assert payload['reference_input_policy'] == 'frozen_criteria_authoritative_legacy_reference_not_sent'
             assert payload['rubric']['criteria'] == rubric['criteria']
-            return {'content': json.dumps(response(rubric))}
+            return LLMCallResult(ok=True, content=json.dumps(response(rubric)))
     result = await judge_frozen_answer(Adapter(), question_id=7, answer_revision_id='a1', title='Question', skill_name='RAG', rubric=rubric, text='Retrieve sources. Refuse unsupported answers.')
     assert result['validation_status'] == 'VALID'
     assert result['request_meta']['prompt_sha256'] and result['request_meta']['prompt_version']
@@ -139,11 +145,14 @@ async def test_legacy_reference_is_explicitly_not_sent_but_full_scoring_standard
 
 @pytest.mark.asyncio
 async def test_rate_limit_retains_safe_adapter_error_retry_metadata():
+    from app.services.llm import LLMCallResult
     from app.services.llm_judge import judge_frozen_answer
     class Adapter:
-        last_response_meta = {}
-        last_error = {'kind': 'http', 'status': 429, 'retry_after': 17, 'request_id': 'fixture-rate-limit'}
-        async def chat(self, *args, **kwargs): return None
+        async def complete(self, messages, **kwargs):
+            return LLMCallResult(
+                ok=False,
+                error={'kind': 'http', 'status': 429, 'retry_after': 17, 'request_id': 'fixture-rate-limit'},
+            )
     with pytest.raises(api().AssessmentJudgeError) as caught:
         await judge_frozen_answer(Adapter(), question_id=7, answer_revision_id='a1', title='Question', skill_name='RAG', rubric=compiled(), text='Answer')
     assert caught.value.category == 'RATE_LIMITED'
@@ -196,13 +205,20 @@ def test_invalid_frozen_rubric_cannot_become_a_valid_standard(mutation):
 async def test_strict_failure_keeps_safe_attempt_metadata_and_no_valid_score(kind):
     import asyncio
 
+    from app.services.llm import LLMCallResult
     from app.services.llm_judge import judge_frozen_answer
     class Adapter:
-        last_response_meta = {'request_id': 'fixture-1', 'finish_reason': 'length' if kind == 'truncated' else 'stop'}
-        async def chat(self, *args, **kwargs):
+        async def complete(self, messages, **kwargs):
             if kind == 'timeout':
                 await asyncio.sleep(1)
-            return {'content': '{"question_id":7,"question_id":8}', 'usage': {'completion_tokens': 9}}
+            finish = 'length' if kind == 'truncated' else 'stop'
+            return LLMCallResult(
+                ok=True,
+                content='{"question_id":7,"question_id":8}',
+                finish_reason=finish,
+                usage={'completion_tokens': 9},
+                meta={'request_id': 'fixture-1', 'finish_reason': finish},
+            )
     expected = {'duplicate_json': 'INVALID_JSON', 'truncated': 'OUTPUT_TRUNCATED', 'timeout': 'REQUEST_TIMEOUT'}[kind]
     with pytest.raises(api().AssessmentJudgeError) as caught:
         await judge_frozen_answer(Adapter(), question_id=7, answer_revision_id='a1', title='Question', skill_name='RAG', rubric=compiled(), text='Answer', timeout=.001 if kind == 'timeout' else 90)
@@ -210,3 +226,95 @@ async def test_strict_failure_keeps_safe_attempt_metadata_and_no_valid_score(kin
     assert caught.value.request_meta['request_started']
     assert caught.value.request_meta['elapsed_ms'] >= 0
     if kind != 'timeout': assert caught.value.usage['completion_tokens'] == 9
+
+
+@pytest.mark.parametrize('quote,expected_mode', [
+    ('先用 pg_advisory_xact_lock (事务锁) 串行检查容量, 再写入消息!', 'normalized'),
+    ('先用  pg_advisory_xact_lock（事务锁）\n串行检查容量，再写入消息！', 'exact'),
+    ('先用 pg_advisory_xact_lock...再写入消息', 'ellipsis'),
+    ('pg_advisory_xact_lock…串行检查容量', 'ellipsis'),
+    ('2PC', 'normalized'),
+    ('幂等键', 'exact'),
+])
+def test_d9_normalized_and_ellipsis_quotes_match_and_recover_spans(quote, expected_mode):
+    answer = '先用  pg_advisory_xact_lock（事务锁）\n串行检查容量，再写入消息！补充方案可用 2pc 或 幂等键 兜底。'
+    rubric = compiled()
+    raw = response(rubric, text=answer)
+    raw['criterion_scores'][0]['answer_quotes'] = [quote]
+    result = api().validate_judgement(raw, rubric=rubric, text=answer, question_id=7, answer_revision_id='a1')
+    spans = result['criterion_scores'][0]['quote_spans']
+    assert len(spans) == 1
+    span = spans[0]
+    assert span['matched_mode'] == expected_mode
+    assert 0 <= span['start'] < span['end'] <= len(answer)
+    if expected_mode == 'exact':
+        assert answer[span['start']:span['end']] == quote
+
+
+def test_d9_exact_mode_preserves_duplicate_phrase_occurrence_and_nfkc_ligature_spans():
+    answer = '先写 幂等键（草稿）；再写 幂等键！第⑩步用 ﬁlter 校验。'
+    exact = api().match_answer_quote('幂等键！', answer)
+    assert exact['matched_mode'] == 'exact'
+    assert answer[exact['start']:exact['end']] == '幂等键！'
+
+    nfkc_num = api().match_answer_quote('第10步', answer)
+    assert nfkc_num['matched_mode'] == 'normalized'
+    assert answer[nfkc_num['start']:nfkc_num['end']] == '第⑩步'
+
+    nfkc_lig = api().match_answer_quote('filter校验', answer)
+    assert nfkc_lig['matched_mode'] == 'normalized'
+    assert answer[nfkc_lig['start']:nfkc_lig['end']] == 'ﬁlter 校验'
+
+
+@pytest.mark.parametrize('bad_quote', [
+    '',
+    '   ',
+    '...',
+    '…',
+    '，。！？',
+    '的',
+    '是',
+    '可以',
+    '我是在的',
+    '不知道',
+    '我觉得',
+    'the',
+    'is',
+    '幂...等...键',                        # single-char subsequence bypass must fail
+    '的...是...锁',                        # particle + 1-char segment bypass must fail
+    '不知道...事务锁',                      # trivial filler segment in ellipsis must fail
+    '再写入消息...先用 pg_advisory_xact_lock',  # reversed order must fail
+    '先用 Redis 分布式锁串行检查容量',          # altered technical term must fail
+])
+def test_d9_blocks_single_char_stopword_and_altered_quote_bypasses(bad_quote):
+    answer = '先用的 pg_advisory_xact_lock（事务锁）是可以串行检查容量，我觉得不知道会不会再写入消息！补充幂等性、等待队列与主键约束。 the result is safe.'
+    rubric = compiled()
+    raw = response(rubric, text=answer)
+    raw['criterion_scores'][0]['answer_quotes'] = [bad_quote]
+    with pytest.raises(api().AssessmentJudgeError) as caught:
+        api().validate_judgement(raw, rubric=rubric, text=answer, question_id=7, answer_revision_id='a1')
+    assert caught.value.category == 'INVALID_QUOTE'
+
+
+def test_d9_critical_errors_populate_quote_spans_and_reject_filler_quotes():
+    answer = '我不清楚具体原因，直接跳过幂等校验直接扣款。'
+    rubric = compiled()
+    rubric['critical_errors'] = [
+        {'error_id': 'CE1', 'description': '跳过幂等校验', 'criterion_id': 'c1', 'cap_score': 1, 'cap_overall': 40}
+    ]
+    rubric['rubric_version'] = api().rubric_version(rubric)
+    raw = response(rubric, text=answer)
+    raw['criterion_scores'][0]['answer_quotes'] = ['跳过幂等校验直接扣款']
+    raw['critical_errors'] = [
+        {'error_id': 'CE1', 'answer_quotes': ['不清楚'], 'reasoning_summary': '关键错误'}
+    ]
+    with pytest.raises(api().AssessmentJudgeError) as caught:
+        api().validate_judgement(raw, rubric=rubric, text=answer, question_id=7, answer_revision_id='a1')
+    assert caught.value.category == 'INVALID_QUOTE'
+
+    raw['critical_errors'][0]['answer_quotes'] = ['跳过幂等校验...直接扣款']
+    validated = api().validate_judgement(raw, rubric=rubric, text=answer, question_id=7, answer_revision_id='a1')
+    spans = validated['critical_errors'][0]['quote_spans']
+    assert len(spans) == 1 and spans[0]['matched_mode'] == 'ellipsis'
+    assert answer[spans[0]['start']:spans[0]['end']] == '跳过幂等校验直接扣款'
+

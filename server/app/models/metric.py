@@ -1,6 +1,6 @@
 """工业级 agent 观测: 每次 LLM 调用一行指标(工程/质量/成本维度)。
 
-- AgentMetric: AgentAdapter 每次 chat_with 尽力而为记录(全局聚合, workspace 可空,
+- AgentMetric: AgentAdapter 每次 complete 尽力而为记录(全局聚合, workspace 可空,
   供 /api/v1/ops/* 汇总; 不阻断主流程, 失败静默)。
 """
 from datetime import datetime
@@ -16,6 +16,7 @@ class AgentMetric(Base):
     __table_args__ = (
         Index("ix_agent_metrics_created_at", "created_at"),
         Index("ix_agent_metrics_model_created", "model", "created_at"),
+        Index("ix_agent_metrics_correlation_id", "correlation_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -35,6 +36,8 @@ class AgentMetric(Base):
     error_kind: Mapped[str | None] = mapped_column(String(48), nullable=True)
     finish_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     stream: Mapped[bool] = mapped_column(Boolean, default=False)
+    correlation_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # 全局观测: 不强制归属某工作空间(个人版=personal, 公开版跨账号聚合)
     workspace_id: Mapped[int | None] = mapped_column(
         ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True

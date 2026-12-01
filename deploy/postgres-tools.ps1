@@ -4,7 +4,9 @@ function Resolve-PgTool {
     if ($PgBin) { $candidates += Join-Path $PgBin $(if ($IsWindows) { "$ToolName.exe" } else { $ToolName }) }
     $command = Get-Command $ToolName -ErrorAction SilentlyContinue
     if ($command) { $candidates += $command.Source }
-    $candidates += Join-Path $env:USERPROFILE "scoop\apps\postgresql\current\bin\$ToolName.exe"
+    if ($IsWindows -and $env:USERPROFILE) {
+        $candidates += Join-Path $env:USERPROFILE "scoop\apps\postgresql\current\bin\$ToolName.exe"
+    }
     foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
     }

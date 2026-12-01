@@ -1,14 +1,9 @@
-"""AgentAdapter: LLM 依赖的统一出口。
+"""AgentAdapter: 原生多轮 messages 协议与不可变 LLMCallResult 统一出口（C7）。
 
 PRD: 所有 LLM 依赖必须有规则引擎降级。本文件提供:
-- 规则模式(未配置): 直接返回 None, 调用方走规则路径;
-- 已配置模式: OpenAI 兼容 /chat/completions(httpx)。
-
-配置来源(运行时动态解析, 支持设置页在线修改, 无需重启):
-1. DB AppSetting(key='llm') —— 设置页保存的运行时配置, 优先;
-2. env(app/config.py Settings) —— 兜底默认。
-
-未配置/供应商失败返回 None。货币预算或计费配置拒绝抛出策略异常，不进入供应商降级。
+- 未配置/供应商失败: 返回 LLMCallResult(ok=False, error=..., meta=...)，调用方走确定性降级或 fail-closed;
+- 已配置模式: OpenAI 兼容 /chat/completions（httpx 直连，支持 system/user/assistant/tool 多轮消息与 tool_calls）;
+- 无共享可变实例属性（零 self.last_*），并发请求诊断完全隔离。
 """
 from __future__ import annotations
 
@@ -16,21 +11,144 @@ import asyncio
 import hashlib
 import math
 import time
-from typing import Any
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 import httpx
 from sqlalchemy import select
 
+from app.api.error_catalog import classify_llm_error, parse_upstream_error_body
 from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
 from app.services.failure_signals import FailureCode, record_failure
+from app.services.llm_dialect import resolve_dialect
 from app.services.llm_endpoint_config import resolve_llm_config
 from app.services.llm_stream import ChatCompletionStream, StreamFailure
 from app.services.model_outbound import ModelOutboundPolicy, OutboundPolicyError, model_client
 from app.services.private_model_billing import BillingScope, BudgetPolicyError, reserve, settle
 from app.services.secret_storage import SecretStorageError, open_setting
 
+MessageRole = Literal["system", "user", "assistant", "tool"]
+_VALID_ROLES = frozenset({"system", "user", "assistant", "tool"})
+
 # Synchronous readiness hint only. Async calls always authenticate current storage.
 _CACHE: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class ToolCallItem:
+    id: str
+    name: str
+    arguments: str
+    type: Literal["function"] = "function"
+
+    def to_wire(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "type": "function",
+            "function": {"name": self.name, "arguments": self.arguments},
+        }
+
+
+@dataclass(frozen=True)
+class LLMCallResult:
+    ok: bool
+    content: str | None = None
+    tool_calls: tuple[ToolCallItem, ...] = ()
+    finish_reason: str | None = None
+    usage: dict[str, int] | None = None
+    error: dict[str, Any] | None = None
+    meta: dict[str, Any] = field(default_factory=dict)
+    upstream_error: dict[str, str] | None = None
+
+
+def prompt_messages(system: str, user: str) -> list[dict[str, Any]]:
+    """Build a canonical 2-turn [system, user] message list for single-shot tasks."""
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def _normalize_tool_call(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, ToolCallItem):
+        if not (raw.id.strip() and raw.name.strip() and isinstance(raw.arguments, str)):
+            raise ValueError("invalid ToolCallItem")
+        return raw.to_wire()
+    if not isinstance(raw, Mapping):
+        raise ValueError("tool_call must be a mapping")
+    tc_id = raw.get("id")
+    tc_type = raw.get("type", "function")
+    fn = raw.get("function")
+    if (
+        not isinstance(tc_id, str)
+        or not tc_id.strip()
+        or tc_type != "function"
+        or not isinstance(fn, Mapping)
+        or not isinstance(fn.get("name"), str)
+        or not fn["name"].strip()
+        or not isinstance(fn.get("arguments"), str)
+    ):
+        raise ValueError("invalid tool_call wire shape")
+    return {
+        "id": tc_id.strip(),
+        "type": "function",
+        "function": {"name": fn["name"].strip(), "arguments": fn["arguments"]},
+    }
+
+
+def _parse_response_tool_calls(raw_calls: Any) -> tuple[ToolCallItem, ...]:
+    if not isinstance(raw_calls, list) or not 1 <= len(raw_calls) <= 64:
+        raise ValueError("invalid response tool_calls list")
+    parsed: list[ToolCallItem] = []
+    for entry in raw_calls:
+        wire = _normalize_tool_call(entry)
+        parsed.append(
+            ToolCallItem(
+                id=wire["id"],
+                name=wire["function"]["name"],
+                arguments=wire["function"]["arguments"],
+            )
+        )
+    return tuple(parsed)
+
+
+def normalize_messages(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Validate and normalize a multi-turn OpenAI-compatible messages sequence."""
+    if not isinstance(messages, Sequence) or isinstance(messages, (str, bytes)) or not 1 <= len(messages) <= 256:
+        raise ValueError("messages must be a non-empty sequence of 1..256 items")
+    wire_messages: list[dict[str, Any]] = []
+    for item in messages:
+        if not isinstance(item, Mapping):
+            raise ValueError("message item must be a mapping")
+        role = item.get("role")
+        if role not in _VALID_ROLES:
+            raise ValueError(f"unsupported role: {role!r}")
+        content = item.get("content")
+        raw_tool_calls = item.get("tool_calls")
+        if role == "assistant" and raw_tool_calls:
+            if content is not None and not isinstance(content, str):
+                raise ValueError("assistant content must be str or None")
+            if not isinstance(raw_tool_calls, Sequence) or isinstance(raw_tool_calls, (str, bytes)):
+                raise ValueError("assistant tool_calls must be a sequence")
+            normalized_calls = [_normalize_tool_call(tc) for tc in raw_tool_calls]
+            if not normalized_calls:
+                raise ValueError("assistant tool_calls cannot be empty")
+            msg: dict[str, Any] = {"role": "assistant", "content": content, "tool_calls": normalized_calls}
+        else:
+            if not isinstance(content, str):
+                raise ValueError(f"{role} content must be a string")
+            msg = {"role": role, "content": content}
+        if role == "tool":
+            tool_call_id = item.get("tool_call_id")
+            if not isinstance(tool_call_id, str) or not tool_call_id.strip():
+                raise ValueError("tool message requires non-empty tool_call_id")
+            msg["tool_call_id"] = tool_call_id.strip()
+        name = item.get("name")
+        if name is not None:
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("message name must be non-empty string")
+            msg["name"] = name.strip()
+        wire_messages.append(msg)
+    return wire_messages
+
 
 async def get_llm_config() -> dict[str, Any]:
     """返回 {provider, api_key, base_url, model, source}; source ∈ db|env|none。"""
@@ -67,12 +185,7 @@ def set_llm_config_cache(value: dict[str, Any] | None) -> None:
 
 
 class AgentAdapter:
-    def __init__(self):
-        # Per-instance diagnostic only; never retain provider bodies, URLs,
-        # request headers, exception strings or credentials here.
-        self.last_error: dict[str, Any] | None = None
-        self.last_response_meta: dict[str, Any] = {}
-        self.last_usage: dict[str, Any] | None = None
+    """Stateless LLM gateway adapter. Every call owns its isolated diagnostic state."""
 
     async def _effective(self) -> dict[str, Any]:
         return await get_llm_config()
@@ -86,254 +199,433 @@ class AgentAdapter:
             return bool(s.llm_provider and s.llm_api_key)
         return bool(cfg.get("provider") and cfg.get("api_key"))
 
-    async def chat_with(self, cfg: dict[str, Any], system: str, user: str, json_mode: bool = False,
-                        timeout: float = 60.0, trace: Any = None, session: Any = None,
-                        span_name: str | None = None, reasoning_effort: str | None = None,
-                        *, stream: bool = False, total_timeout: float | None = None,
-                        first_content_timeout: float | None = None,
-                        on_content=None, on_reasoning=None, billing_scope: BillingScope | None = None) -> dict[str, Any] | None:
-        """用给定配置调用一次 chat; 失败返回 None(降级信号)。
-
-        trace+session 同时提供时, 记录 Agent Run span(provider/model/duration/tokens/cost/retry) 到观测台。
-        私有请求先独立预留，再按冻结的配置价格结算；策略拒绝抛出 BudgetPolicyError。
-        """
-        self.last_error = None
-        self.last_response_meta = {}
-        self.last_usage = None
+    async def complete(
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        *,
+        cfg: dict[str, Any] | None = None,
+        tools: Sequence[Mapping[str, Any]] | None = None,
+        tool_choice: str | Mapping[str, Any] | None = None,
+        json_mode: bool = False,
+        response_format: Mapping[str, Any] | None = None,
+        timeout: float = 60.0,
+        trace: Any = None,
+        session: Any = None,
+        span_name: str | None = None,
+        reasoning_effort: str | None = None,
+        stream: bool = False,
+        total_timeout: float | None = None,
+        first_content_timeout: float | None = None,
+        on_content=None,
+        on_reasoning=None,
+        billing_scope: BillingScope | None = None,
+        billing_override: Any = None,
+        meta_sink: dict[str, Any] | None = None,
+    ) -> LLMCallResult:
+        """Send a native multi-turn messages sequence and return an immutable LLMCallResult."""
+        call_meta: dict[str, Any] = meta_sink if meta_sink is not None else {}
+        call_meta.clear()
+        if cfg is None:
+            cfg = await self._effective()
+        try:
+            wire_messages = normalize_messages(messages)
+        except ValueError:
+            return LLMCallResult(ok=False, error={"kind": "configuration"}, meta=call_meta)
         if not (cfg.get("provider") and cfg.get("api_key") and cfg.get("base_url")):
-            self.last_error = {"kind": "configuration"}
-            return None
-        if total_timeout is not None and (not stream or type(total_timeout) not in (int, float)
-                or not 0 < total_timeout <= MAX_STUDY_TIMEOUT_SECONDS or not math.isfinite(total_timeout)):
-            self.last_error = {"kind": "configuration"}
-            return None
-        if first_content_timeout is not None and (not stream or type(first_content_timeout) not in (int, float)
-                or not 0 < first_content_timeout <= MAX_STUDY_TIMEOUT_SECONDS
-                or not math.isfinite(first_content_timeout)):
-            self.last_error = {"kind": "configuration"}
-            return None
+            return LLMCallResult(ok=False, error={"kind": "configuration"}, meta=call_meta)
+        if total_timeout is not None and (
+            not stream
+            or type(total_timeout) not in (int, float)
+            or not 0 < total_timeout <= MAX_STUDY_TIMEOUT_SECONDS
+            or not math.isfinite(total_timeout)
+        ):
+            return LLMCallResult(ok=False, error={"kind": "configuration"}, meta=call_meta)
+        if first_content_timeout is not None and (
+            not stream
+            or type(first_content_timeout) not in (int, float)
+            or not 0 < first_content_timeout <= MAX_STUDY_TIMEOUT_SECONDS
+            or not math.isfinite(first_content_timeout)
+        ):
+            return LLMCallResult(ok=False, error={"kind": "configuration"}, meta=call_meta)
+        if response_format is not None and not isinstance(response_format, Mapping):
+            return LLMCallResult(ok=False, error={"kind": "configuration"}, meta=call_meta)
+        if tools is not None and (
+            not isinstance(tools, Sequence)
+            or isinstance(tools, (str, bytes))
+            or len(tools) == 0
+            or len(tools) > 64
+            or any(not isinstance(t, Mapping) for t in tools)
+        ):
+            return LLMCallResult(ok=False, error={"kind": "configuration"}, meta=call_meta)
+
         headers = {"Authorization": f"Bearer {cfg['api_key']}"}
         payload: dict[str, Any] = {
             "model": cfg.get("model") or "",
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "messages": wire_messages,
             "temperature": 0.2,
         }
         payload["max_tokens"] = cfg.get("output_limit", get_settings().private_llm_max_output_tokens)
         if billing_scope is None and trace is not None:
             billing_scope = BillingScope(trace.workspace_id, f"trace:{trace.id}:{span_name or 'llm'}")
-        if cfg.get("thinking") in ("enabled", "disabled"):
-            payload["thinking"] = {"type": cfg["thinking"]}
-        if stream:
-            payload["stream_options"] = {"include_usage": True}
-        if json_mode:
-            payload["response_format"] = {"type": "json_object"}
-        if reasoning_effort is not None:
-            # Per-call opt-in only. Ordinary scoring/generation callers keep
-            # their existing payload and the user's configuration is unchanged.
-            payload["reasoning_effort"] = reasoning_effort
-        if stream:
-            payload['stream'] = True
+        dialect = resolve_dialect(cfg.get("provider"), cfg.get("model"))
+        dialect.apply_request_options(
+            payload,
+            cfg=cfg,
+            stream=stream,
+            json_mode=json_mode,
+            response_format=response_format,
+            tools=tools,
+            tool_choice=tool_choice,
+            reasoning_effort=reasoning_effort,
+        )
+
         t0 = time.perf_counter()
         retries = 0
-        result: dict[str, Any] | None = None
-        self.last_response_meta = {'transport_phase': 'request_not_yet_traced',
-            'response_headers_received': False, 'response_body_complete': False,
-            'transport_events': []}
-        request_kind = 'UNKNOWN'
+        call_meta.update(
+            transport_phase="request_not_yet_traced",
+            response_headers_received=False,
+            response_body_complete=False,
+            transport_events=[],
+        )
+        request_kind = "UNKNOWN"
 
         async def record_transport_event(event: str, info: dict[str, Any]) -> None:
             nonlocal request_kind
-            # The names come from HTTPcore, but still use a fixed allowlist.
-            # Never copy/repr info: it contains URLs, headers, bodies and errors.
-            parts = event.split('.')
+            parts = event.split(".")
             if len(parts) != 3:
                 return
             protocol, operation, outcome = parts
-            if protocol not in {'connection', 'proxy', 'http11', 'http2'} or outcome not in {'started', 'complete', 'failed'}:
+            if protocol not in {"connection", "proxy", "http11", "http2"} or outcome not in {"started", "complete", "failed"}:
                 return
-            if operation not in {'connect_tcp', 'connect_unix_socket', 'start_tls', 'retry',
-                'send_connection_init', 'send_request_headers', 'send_request_body',
-                'receive_response_headers', 'receive_response_body', 'receive_remote_settings',
-                'response_closed', 'close'}:
+            if operation not in {
+                "connect_tcp", "connect_unix_socket", "start_tls", "retry",
+                "send_connection_init", "send_request_headers", "send_request_body",
+                "receive_response_headers", "receive_response_body", "receive_remote_settings",
+                "response_closed", "close",
+            }:
                 return
-            is_http = protocol in {'http11', 'http2'}
-            if is_http and outcome == 'started':
-                # Inspect only the method to derive an allowlisted label; the
-                # request object and every other info field remain transient.
-                method = getattr(info.get('request'), 'method', None)
-                if method in (b'CONNECT', 'CONNECT'):
-                    request_kind = 'PROXY_CONNECT'
-                elif method in (b'POST', 'POST'):
-                    request_kind = 'TARGET_POST'
-            kind = request_kind if is_http else 'UNKNOWN'
-            events = self.last_response_meta['transport_events']
+            is_http = protocol in {"http11", "http2"}
+            if is_http and outcome == "started":
+                method = getattr(info.get("request"), "method", None)
+                if method in (b"CONNECT", "CONNECT"):
+                    request_kind = "PROXY_CONNECT"
+                elif method in (b"POST", "POST"):
+                    request_kind = "TARGET_POST"
+            kind = request_kind if is_http else "UNKNOWN"
+            events = call_meta["transport_events"]
             if len(events) < 256:
-                events.append({'event': event, 'elapsed_ms': int((time.perf_counter() - t0) * 1000),
-                    'request_kind': kind})
+                events.append({"event": event, "elapsed_ms": int((time.perf_counter() - t0) * 1000), "request_kind": kind})
             else:
-                self.last_response_meta['transport_events_truncated'] = True
-            # Cleanup traces must not hide the operation that actually failed.
-            if operation not in {'response_closed', 'close'} and not (
-                    self.last_response_meta.get('stream_done') and self.last_response_meta.get('response_body_complete')):
-                self.last_response_meta['transport_phase'] = kind.lower() + ':' + event if is_http else event
+                call_meta["transport_events_truncated"] = True
+            if operation not in {"response_closed", "close"} and not (
+                call_meta.get("stream_done") and call_meta.get("response_body_complete")
+            ):
+                call_meta["transport_phase"] = kind.lower() + ":" + event if is_http else event
 
         async def record_response_headers(response: httpx.Response) -> None:
-            # HTTPX invokes this before consuming the body. Preserve only an
-            # explicit safe projection even when the body later stalls/cancels.
             from app.services.project_autopilot_sources import retry_seconds, safe_request_id
-            self.last_response_meta.update(status=response.status_code,
-                transport_phase='reading_response_body', response_headers_received=True,
-                response_headers_ms=int((time.perf_counter() - t0) * 1000))
-            request_id = safe_request_id(response.headers.get('x-request-id') or response.headers.get('request-id'))
-            if request_id:
-                self.last_response_meta['request_id'] = request_id
-            retry_after = retry_seconds(response.headers.get('retry-after'))
-            if retry_after is not None:
-                self.last_response_meta['retry_after'] = retry_after
-            media_type = response.headers.get('content-type', '').split(';', 1)[0].strip().lower()
-            if media_type:
-                self.last_response_meta['content_type'] = media_type if media_type in {
-                    'application/json', 'application/problem+json', 'text/plain', 'text/html',
-                    'text/event-stream', 'application/octet-stream'} else 'other'
 
-        # Policy errors happen outside provider-failure handling. No request exists yet.
+            call_meta.update(
+                status=response.status_code,
+                transport_phase="reading_response_body",
+                response_headers_received=True,
+                response_headers_ms=int((time.perf_counter() - t0) * 1000),
+            )
+            request_id = safe_request_id(response.headers.get("x-request-id") or response.headers.get("request-id"))
+            if request_id:
+                call_meta["request_id"] = request_id
+            retry_after = retry_seconds(response.headers.get("retry-after"))
+            if retry_after is not None:
+                call_meta["retry_after"] = retry_after
+            media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if media_type:
+                call_meta["content_type"] = media_type if media_type in {
+                    "application/json", "application/problem+json", "text/plain", "text/html",
+                    "text/event-stream", "application/octet-stream",
+                } else "other"
+
         try:
-            ModelOutboundPolicy.deployment().endpoint(cfg['base_url'])
-        except OutboundPolicyError:
-            self.last_error = {"kind": "outbound_policy", "code": "MODEL_OUTBOUND_POLICY"}
+            ModelOutboundPolicy.deployment().endpoint(cfg["base_url"])
+        except OutboundPolicyError as exc:
+            exc.request_meta = dict(call_meta)
             raise
         try:
-            call_id = await reserve(billing_scope, cfg, system, user, payload["max_tokens"])
+            call_id = await reserve(
+                billing_scope,
+                cfg,
+                wire_messages,
+                payload["max_tokens"],
+                tools=tools,
+                billing_override=billing_override,
+            )
         except BudgetPolicyError as exc:
-            self.last_error = {"kind": "budget_policy", "code": exc.code, "retry_after": exc.retry_after}
+            exc.request_meta = dict(call_meta)
             raise
-        self.last_response_meta["billing_call_id"] = call_id
-        # Provider deadlines and transport timings start after billing admission.
+        call_meta["billing_call_id"] = call_id
+
         t0 = time.perf_counter()
         charge = None
-        billing_usage = None
+        billing_usage: dict[str, Any] | None = None
+        validated_usage: dict[str, int] | None = None
+        error_info: dict[str, Any] | None = None
+        ok = False
+        content_out: str | None = None
+        tool_calls_out: tuple[ToolCallItem, ...] = ()
+
+        raw_error_body: bytes | None = None
+        upstream_error_info: dict[str, str] | None = None
+        outbound_reason_code: str | None = None
         try:
             if stream:
-                reader = ChatCompletionStream(self.last_response_meta, t0,
-                                              first_content_timeout=first_content_timeout)
+                reader = ChatCompletionStream(
+                    call_meta,
+                    t0,
+                    first_content_timeout=first_content_timeout,
+                    allow_tools=bool(tools),
+                )
                 try:
-                    # One request, no fallback/reconnect. Bound the complete operation even
-                    # while data/heartbeats arrive; per-I/O timeouts alone are insufficient.
                     async with asyncio.timeout(timeout if total_timeout is None else total_timeout):
-                        async with model_client(cfg['base_url'], timeout=timeout, event_hooks={'response': [record_response_headers]}) as client:
-                            async with client.stream('POST', f"{cfg['base_url'].rstrip('/')}/chat/completions",
-                                headers=headers, json=payload, extensions={'trace': record_transport_event}) as resp:
+                        async with model_client(cfg["base_url"], timeout=timeout, event_hooks={"response": [record_response_headers]}) as client:
+                            async with client.stream(
+                                "POST",
+                                f"{cfg['base_url'].rstrip('/')}/chat/completions",
+                                headers=headers,
+                                json=payload,
+                                extensions={"trace": record_transport_event},
+                            ) as resp:
+                                if resp.status_code >= 400:
+                                    try:
+                                        chunks = bytearray()
+                                        async for chunk in resp.aiter_bytes():
+                                            chunks.extend(chunk)
+                                            if len(chunks) >= 8192:
+                                                break
+                                        raw_error_body = bytes(chunks[:8192])
+                                    except Exception:
+                                        raw_error_body = None
                                 resp.raise_for_status()
-                                stream_result = await reader.read(resp, on_content, on_reasoning) if (on_content or on_reasoning) else await reader.read(resp)
-                    result = stream_result
-                    return result
+                                stream_result = (
+                                    await reader.read(resp, on_content, on_reasoning)
+                                    if (on_content or on_reasoning)
+                                    else await reader.read(resp)
+                                )
+                    content_out = stream_result.get("content")
+                    raw_stream_tools = stream_result.get("tool_calls")
+                    if raw_stream_tools is not None:
+                        if not isinstance(raw_stream_tools, list):
+                            raise ValueError("invalid stream tool_calls")
+                        if raw_stream_tools:
+                            if not tools:
+                                raise ValueError("unsolicited tool_calls in non-tool request")
+                            tool_calls_out = _parse_response_tool_calls(raw_stream_tools)
+                    if call_meta.get("finish_reason") == "tool_calls" and not tool_calls_out:
+                        raise ValueError("finish_reason=tool_calls without tool_calls")
+                    ok = True
                 finally:
-                    self.last_usage = reader.usage
+                    validated_usage = reader.usage
                     billing_usage = reader.billing_usage
                     if getattr(reader, "reported_model", None):
-                        self.last_response_meta["reported_model"] = reader.reported_model
-            async with model_client(cfg['base_url'], timeout=timeout, event_hooks={'response': [record_response_headers]}) as client:
-                resp = await client.post(
-                    f"{cfg['base_url'].rstrip('/')}/chat/completions",
-                    headers=headers,
-                    json=payload,
-                    extensions={'trace': record_transport_event},
-                )
-                from app.services.project_autopilot_sources import safe_request_id
-                self.last_response_meta.update(response_body_complete=True,
-                    transport_phase='response_body_received',
-                    response_body_ms=int((time.perf_counter() - t0) * 1000))
-                resp.raise_for_status()
-                data = resp.json()
-                model_identity = safe_request_id(data.get('model'))
-                if model_identity:
-                    self.last_response_meta['reported_model'] = model_identity
-                reported_usage = data.get('usage') or {}
-                billing_usage = {k: reported_usage[k] for k in ('prompt_tokens', 'completion_tokens', 'total_tokens') if k in reported_usage} if isinstance(reported_usage, dict) else None
-                if isinstance(reported_usage, dict):
-                    self.last_usage = {k: reported_usage[k] for k in ('prompt_tokens', 'completion_tokens', 'total_tokens')
-                        if type(reported_usage.get(k)) is int and reported_usage[k] >= 0} or None
-                if not self.last_response_meta.get('request_id'):
-                    response_id = safe_request_id(data.get('id'))
-                    if response_id:
-                        self.last_response_meta['request_id'] = response_id
-                finish = data['choices'][0].get('finish_reason')
-                if finish in ('stop', 'length', 'content_filter', 'tool_calls', 'function_call'):
-                    self.last_response_meta['finish_reason'] = finish
-                content = data["choices"][0]["message"]["content"]
-                if isinstance(content, str):
-                    self.last_response_meta.update(output_chars=len(content), output_bytes=len(content.encode()),
-                        output_sha256=hashlib.sha256(content.encode()).hexdigest())
-                if not isinstance(content, str) or not content.strip():
-                    raise ValueError("invalid completion content")
-                parsed_result = {"content": content}
-                usage = data.get("usage") or {}
-                if usage:
-                    parsed_result["usage"] = {
-                        "prompt_tokens": usage.get("prompt_tokens"),
-                        "completion_tokens": usage.get("completion_tokens"),
-                        "total_tokens": usage.get("total_tokens"),
-                    }
-                result = parsed_result
-                return result
-        except OutboundPolicyError:
-            self.last_error = {"kind": "outbound_policy", "code": "MODEL_OUTBOUND_POLICY"}
+                        call_meta["reported_model"] = reader.reported_model
+            else:
+                async with model_client(cfg["base_url"], timeout=timeout, event_hooks={"response": [record_response_headers]}) as client:
+                    resp = await client.post(
+                        f"{cfg['base_url'].rstrip('/')}/chat/completions",
+                        headers=headers,
+                        json=payload,
+                        extensions={"trace": record_transport_event},
+                    )
+                    from app.services.project_autopilot_sources import safe_request_id
+
+                    call_meta.update(
+                        response_body_complete=True,
+                        transport_phase="response_body_received",
+                        response_body_ms=int((time.perf_counter() - t0) * 1000),
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    model_identity = safe_request_id(data.get("model"))
+                    if model_identity:
+                        call_meta["reported_model"] = model_identity
+                    reported_usage = data.get("usage") or {}
+                    billing_usage = (
+                        {k: reported_usage[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens") if k in reported_usage}
+                        if isinstance(reported_usage, dict)
+                        else None
+                    )
+                    if isinstance(reported_usage, dict):
+                        validated_usage = {
+                            k: reported_usage[k]
+                            for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+                            if type(reported_usage.get(k)) is int and reported_usage[k] >= 0
+                        } or None
+                    if not call_meta.get("request_id"):
+                        response_id = safe_request_id(data.get("id"))
+                        if response_id:
+                            call_meta["request_id"] = response_id
+                    choice = data["choices"][0]
+                    finish = choice.get("finish_reason")
+                    if finish in ("stop", "length", "content_filter", "tool_calls", "function_call"):
+                        call_meta["finish_reason"] = finish
+                    message_obj = choice["message"]
+                    raw_msg_tools = message_obj.get("tool_calls")
+                    if raw_msg_tools is not None:
+                        if not isinstance(raw_msg_tools, list):
+                            raise ValueError("invalid response tool_calls")
+                        if raw_msg_tools:
+                            if not tools:
+                                raise ValueError("unsolicited tool_calls in non-tool request")
+                            tool_calls_out = _parse_response_tool_calls(raw_msg_tools)
+                    if finish == "tool_calls" and not tool_calls_out:
+                        raise ValueError("finish_reason=tool_calls without tool_calls")
+                    content = message_obj.get("content")
+                    if isinstance(content, str):
+                        call_meta.update(
+                            output_chars=len(content),
+                            output_bytes=len(content.encode()),
+                            output_sha256=hashlib.sha256(content.encode()).hexdigest(),
+                        )
+                    if tool_calls_out:
+                        content_out = content if isinstance(content, str) else None
+                    else:
+                        if not isinstance(content, str) or not content.strip():
+                            raise ValueError("invalid completion content")
+                        content_out = content
+                    ok = True
+        except OutboundPolicyError as exc:
+            outbound_reason_code = getattr(exc, "reason_code", "MODEL_OUTBOUND_POLICY")
+            error_info = {"kind": "outbound_policy", "code": "MODEL_OUTBOUND_POLICY"}
+            exc.request_meta = dict(call_meta)
             raise
         except (httpx.TimeoutException, TimeoutError):
-            self.last_error = {"kind": "timeout"}
-            return None
+            error_info = {"kind": "timeout"}
         except httpx.HTTPStatusError as exc:
-            self.last_error = {"kind": "http", "status": exc.response.status_code}
-            self.last_error.update({key: self.last_response_meta[key] for key in ('request_id', 'retry_after') if key in self.last_response_meta})
-            return None
+            error_info = {"kind": "http", "status": exc.response.status_code}
+            error_info.update({key: call_meta[key] for key in ("request_id", "retry_after") if key in call_meta})
+            body_bytes = raw_error_body
+            if body_bytes is None:
+                try:
+                    body_bytes = exc.response.content[:8192]
+                except Exception:
+                    body_bytes = None
+            parsed_upstream = parse_upstream_error_body(body_bytes)
+            if parsed_upstream:
+                upstream_error_info = parsed_upstream
+            if exc.response.status_code in (400, 422) and (
+                isinstance(payload.get("response_format"), Mapping) or payload.get("tools")
+            ):
+                try:
+                    err_body = (body_bytes or b"")[:4096].decode("utf-8", errors="replace").lower()
+                except Exception:
+                    err_body = ""
+                non_feature_400 = any(
+                    tok in err_body
+                    for tok in (
+                        "context_length_exceeded",
+                        "maximum context length",
+                        "content_filter",
+                        "content management policy",
+                        "insufficient_quota",
+                        "model_not_found",
+                        "invalid_api_key",
+                    )
+                )
+                if (
+                    exc.response.status_code == 400
+                    and isinstance(payload.get("response_format"), Mapping)
+                    and payload["response_format"].get("type") == "json_schema"
+                ):
+                    schema_markers = (
+                        "response_format",
+                        "json_schema",
+                        "invalid_json_schema",
+                        "structured outputs",
+                        "strict",
+                    )
+                    if not non_feature_400 and any(tok in err_body for tok in schema_markers):
+                        error_info["schema_rejected"] = True
+                if payload.get("tools"):
+                    tool_markers = (
+                        "tools",
+                        "tool_choice",
+                        "tool_use",
+                        "function calling",
+                        "function_call",
+                        "not support tool",
+                        "does not support tools",
+                    )
+                    if not non_feature_400 and any(tok in err_body for tok in tool_markers):
+                        error_info["tools_rejected"] = True
         except httpx.RequestError:
-            self.last_error = {"kind": "network"}
-            return None
+            error_info = {"kind": "network"}
         except StreamFailure as exc:
-            self.last_error = {"kind": exc.kind}
-            return None
+            error_info = {"kind": exc.kind}
         except asyncio.CancelledError:
-            # CancelledError derives from BaseException, so the generic handler
-            # never sees it: the metric used to be recorded as a failure with no
-            # reason at all. Classify it and preserve cancellation semantics.
-            self.last_error = {"kind": "cancelled"}
+            error_info = {"kind": "cancelled"}
             raise
         except Exception:
             record_failure(FailureCode.ADAPTER_FAILED)
-            self.last_error = {"kind": "invalid_response"}
-            # Keep the existing None-return contract; callers decide whether a
-            # fallback is valid for their operation.
-            return None
+            error_info = {"kind": "invalid_response"}
         finally:
             duration_ms = int((time.perf_counter() - t0) * 1000)
-            # A stream that failed after the usage event still consumed tokens.
-            # `result` stays None on failure, so fall back to the reader's last
-            # validated usage instead of recording an invented zero.
-            usage = (result or {}).get("usage") or self.last_usage or {}
-            total_tokens = usage.get("total_tokens") or 0
-            # Shield the durable settlement from caller cancellation. A crash still
-            # leaves the committed reserve in place, never an automatic refund.
-            settlement = asyncio.create_task(settle(call_id, billing_usage, has_output=bool((result or {}).get("content")) or "first_content_ms" in self.last_response_meta or bool(self.last_response_meta.get("output_chars"))))
+            usage_for_metric = validated_usage or {}
+            total_tokens = usage_for_metric.get("total_tokens") or 0
+            has_output = (
+                bool(ok and (content_out or tool_calls_out))
+                or "first_content_ms" in call_meta
+                or "first_tool_call_ms" in call_meta
+                or bool(call_meta.get("output_chars"))
+            )
+            rejected_before_exec = bool(
+                error_info
+                and (error_info.get("schema_rejected") or error_info.get("tools_rejected"))
+                and not has_output
+                and billing_usage is None
+            )
+            settlement = asyncio.create_task(
+                settle(
+                    call_id,
+                    billing_usage,
+                    has_output=has_output,
+                    rejected_before_execution=rejected_before_exec,
+                )
+            )
             try:
                 charge = await asyncio.shield(settlement)
             except BudgetPolicyError as exc:
-                self.last_response_meta.update(billing_phase="settlement", billing_call_id=call_id, cost_basis="unknown")
-                self.last_error = {"kind": "billing_settlement", "code": exc.code}
+                call_meta.update(billing_phase="settlement", billing_call_id=call_id, cost_basis="unknown")
+                error_info = {"kind": "billing_settlement", "code": exc.code}
                 exc.usage = {k: v for k, v in (billing_usage or {}).items() if type(v) is int and v >= 0}
-                exc.request_meta = dict(self.last_response_meta)
+                exc.request_meta = dict(call_meta)
                 raise
             except asyncio.CancelledError:
                 charge = await settlement
                 raise
-            cost = charge.actual_nano_cny / 1_000_000_000 if charge.actual_nano_cny is not None else None
-            cost_basis = "configured_price" if cost is not None else "unknown"
-            self.last_response_meta.update(cost_cny=cost, cost_basis=cost_basis, billing_state=charge.state)
-            # ttft = time to the first visible token. Streamed calls expose
-            # first_content_ms; a failed stream with no content stays NULL
-            # rather than being replaced by the much earlier headers moment.
-            # Non-stream calls only have the headers moment available.
-            ttft_ms = (self.last_response_meta.get("first_content_ms") if stream
-                       else self.last_response_meta.get("response_headers_ms"))
+            cost_val = charge.actual_nano_cny / 1_000_000_000 if charge.actual_nano_cny is not None else None
+            if getattr(charge, "billing_mode", "metered") == "token_only":
+                cost_basis = "token_only"
+            else:
+                cost_basis = "configured_price" if cost_val is not None else "unknown"
+            call_meta.update(cost_cny=cost_val, cost_basis=cost_basis, billing_state=charge.state)
+            if validated_usage is not None:
+                call_meta["usage"] = validated_usage
+            if error_info is not None:
+                if error_info.get("kind") != "cancelled":
+                    if outbound_reason_code:
+                        classified_code = outbound_reason_code
+                    else:
+                        classified_code, _, _ = classify_llm_error(
+                            error_info,
+                            cfg=cfg,
+                            upstream_error=upstream_error_info,
+                            stream_error=call_meta.get("stream_error"),
+                        )
+                    call_meta["error_code"] = classified_code
+                call_meta["error"] = error_info
+            ttft_ms = (
+                call_meta.get("first_content_ms") or call_meta.get("first_tool_call_ms")
+                if stream
+                else call_meta.get("response_headers_ms")
+            )
             if trace is not None and session is not None:
                 try:
                     from app.services.tracing import add_span
@@ -343,30 +635,30 @@ class AgentAdapter:
                         "provider": cfg.get("provider"),
                         "model": cfg.get("model") or "",
                         "total_tokens": total_tokens,
-                        "prompt_tokens": usage.get("prompt_tokens"),
-                        "completion_tokens": usage.get("completion_tokens"),
+                        "prompt_tokens": usage_for_metric.get("prompt_tokens"),
+                        "completion_tokens": usage_for_metric.get("completion_tokens"),
                         "retry": retries,
-                        "ok": result is not None,
+                        "ok": ok,
                         "cost_note": cost_basis,
                         "billing_call_id": call_id,
                     }
-                    add_span(session, trace, span_name or f"llm:{cfg.get('model') or 'unknown'}",
-                             duration_ms=duration_ms, cost_cny=cost or 0.0, detail=detail,
-                             status="OK" if result is not None else "ERROR")
-                except Exception:  # span 记录失败不影响主流程
+                    add_span(
+                        session,
+                        trace,
+                        span_name or f"llm:{cfg.get('model') or 'unknown'}",
+                        duration_ms=duration_ms,
+                        cost_cny=cost_val or 0.0,
+                        detail=detail,
+                        status="OK" if ok else "ERROR",
+                    )
+                except Exception:
                     record_failure(FailureCode.SPAN_WRITE)
-            # Caller-facing last_error keeps its coarse `kind` contract: failover
-            # and user diagnostics read it. Only the persisted metric carries the
-            # finer SSE code, so every failure has an actionable reason. Codes
-            # are local identifiers authored in llm_stream.py, never provider data.
-            metric_error = (self.last_error or {}).get("kind")
-            if result is None and not metric_error:
+            metric_error = (error_info or {}).get("kind")
+            if not ok and not metric_error:
                 metric_error = "unclassified"
-            stream_code = self.last_response_meta.get("stream_error")
-            if (metric_error and isinstance(stream_code, str)
-                    and stream_code.isidentifier() and len(stream_code) <= 32):
+            stream_code = call_meta.get("stream_error")
+            if metric_error and isinstance(stream_code, str) and stream_code.isidentifier() and len(stream_code) <= 32:
                 metric_error = f"{metric_error}:{stream_code}"
-            # 工业级观测: 每次调用一行指标(尽力而为, 不阻断主流程)。
             try:
                 await self._record_metric(
                     kind=span_name or "llm",
@@ -374,24 +666,76 @@ class AgentAdapter:
                     model=cfg.get("model"),
                     duration_ms=duration_ms,
                     ttft_ms=ttft_ms,
-                    usage=usage,
-                    ok=result is not None,
+                    usage=usage_for_metric,
+                    ok=ok,
                     error_kind=metric_error,
-                    finish_reason=self.last_response_meta.get("finish_reason"),
+                    finish_reason=call_meta.get("finish_reason"),
                     stream=bool(stream),
-                    session=session, cost_cny=cost, cost_basis=cost_basis,
-                    billing_call_id=call_id, workspace_id=billing_scope.workspace_id if billing_scope else None,
+                    session=session,
+                    cost_cny=cost_val,
+                    cost_basis=cost_basis,
+                    billing_call_id=call_id,
+                    workspace_id=billing_scope.workspace_id if billing_scope else None,
                 )
             except Exception:
                 record_failure(FailureCode.METRIC_WRITE)
 
-    async def _record_metric(self, *, kind: str, provider: str | None, model: str | None,
-                             duration_ms: int, ttft_ms: int | None, usage: dict,
-                             ok: bool, error_kind: str | None, finish_reason: str | None,
-                             stream: bool, session: Any | None, cost_cny: float | None,
-                             cost_basis: str, billing_call_id: str, workspace_id: int | None) -> None:
+        return LLMCallResult(
+            ok=ok,
+            content=content_out if ok else None,
+            tool_calls=tool_calls_out if ok else (),
+            finish_reason=call_meta.get("finish_reason"),
+            usage=validated_usage,
+            error=None if ok else error_info,
+            meta=call_meta,
+            upstream_error=None if ok else upstream_error_info,
+        )
+
+    async def complete_structured(
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        schema: type[Any],
+        *,
+        cfg: dict[str, Any] | None = None,
+        repair_shots: int = 0,
+        billing_scope: BillingScope | None = None,
+        **kwargs: Any,
+    ):
+        """Schema-constrained completion (`json_schema` strict -> `json_object` + optional repair, B8)."""
+        from app.services.structured_output import run_structured_completion
+
+        return await run_structured_completion(
+            self,
+            messages,
+            schema,
+            cfg=cfg,
+            repair_shots=repair_shots,
+            billing_scope=billing_scope,
+            **kwargs,
+        )
+
+    async def _record_metric(
+        self,
+        *,
+        kind: str,
+        provider: str | None,
+        model: str | None,
+        duration_ms: int,
+        ttft_ms: int | None,
+        usage: dict,
+        ok: bool,
+        error_kind: str | None,
+        finish_reason: str | None,
+        stream: bool,
+        session: Any | None,
+        cost_cny: float | None,
+        cost_basis: str,
+        billing_call_id: str,
+        workspace_id: int | None,
+    ) -> None:
         """写入 agent_metrics 一行。优先复用调用方会话; 否则开独立会话提交。"""
         from app.models.metric import AgentMetric
+        from app.observability import current_correlation_id, current_trace_id
 
         metric = AgentMetric(
             kind=(kind or "llm")[:48],
@@ -402,11 +746,16 @@ class AgentAdapter:
             prompt_tokens=usage.get("prompt_tokens"),
             completion_tokens=usage.get("completion_tokens"),
             total_tokens=usage.get("total_tokens") or 0,
-            cost_cny=cost_cny, cost_basis=cost_basis, billing_call_id=billing_call_id, workspace_id=workspace_id,
+            cost_cny=cost_cny,
+            cost_basis=cost_basis,
+            billing_call_id=billing_call_id,
+            workspace_id=workspace_id,
             ok=bool(ok),
             error_kind=(error_kind or "")[:48] or None,
             finish_reason=(finish_reason or "")[:32] or None,
             stream=bool(stream),
+            correlation_id=(current_correlation_id() or "")[:128] or None,
+            trace_id=(current_trace_id() or "")[:128] or None,
         )
         if session is not None:
             session.add(metric)
@@ -416,17 +765,6 @@ class AgentAdapter:
         async with SessionLocal() as own:
             own.add(metric)
             await own.commit()
-
-    async def chat(self, system: str, user: str, json_mode: bool = False, timeout: float = 60.0,
-                   trace: Any = None, session: Any = None, span_name: str | None = None,
-                   billing_scope: BillingScope | None = None) -> dict[str, Any] | None:
-        """返回 {"content": str} 或 None(降级信号)。配置动态解析(设置页在线修改即时生效)。
-
-        trace+session 提供时记录 Agent Run span(provider/model/tokens/cost) 到观测台。
-        """
-        cfg = await self._effective()
-        return await self.chat_with(cfg, system, user, json_mode=json_mode, timeout=timeout,
-                                    trace=trace, session=session, span_name=span_name, billing_scope=billing_scope)
 
 
 adapter = AgentAdapter()

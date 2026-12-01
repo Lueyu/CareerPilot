@@ -6,16 +6,21 @@ from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from threading import Lock
-from uuid import uuid4
 
 from fastapi.exceptions import RequestValidationError
 from fastapi.utils import is_body_allowed_for_status_code
-from starlette.datastructures import Headers, MutableHeaders
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 
+from app.api.error_catalog import ERROR_CATALOG, build_error_object, summarize_validation_errors
 from app.i18n import negotiated_language
+from app.observability import (
+    RequestContextMiddleware,
+    current_correlation_id,
+    new_correlation_id,
+)
 
 logger = logging.getLogger(__name__)
 _CODES = {400: "BAD_REQUEST", 401: "UNAUTHORIZED", 403: "FORBIDDEN", 404: "NOT_FOUND",
@@ -27,34 +32,141 @@ _CODES = {400: "BAD_REQUEST", 401: "UNAUTHORIZED", 403: "FORBIDDEN", 404: "NOT_F
 def request_id(scope) -> str:
     state = scope.setdefault("state", {})
     if "request_id" not in state:
-        state["request_id"] = uuid4().hex
+        state["request_id"] = current_correlation_id() or new_correlation_id()
     return state["request_id"]
 
 
-def error_payload(scope, status: int, detail) -> dict:
+def _is_public_scope(scope) -> bool:
+    app = scope.get("app") if isinstance(scope, dict) else None
+    state = getattr(app, "state", None)
+    return bool(getattr(state, "error_exposure_public", False))
+
+
+def _parse_retry_after(headers, fallback=None) -> int | None:
+    if isinstance(fallback, int) and fallback > 0:
+        return fallback
+    if not headers:
+        return None
+    for key, value in headers.items():
+        if str(key).lower() == "retry-after":
+            try:
+                parsed = int(str(value).strip())
+                return parsed if parsed > 0 else None
+            except ValueError:
+                return None
+    return None
+
+
+def error_payload(
+    scope,
+    status: int,
+    detail,
+    *,
+    headers=None,
+    error_code: str | None = None,
+    context: dict | None = None,
+    retry_after: int | None = None,
+) -> dict:
     code = _CODES.get(status, "HTTP_ERROR")
-    english = negotiated_language(Headers(scope=scope).get("accept-language", "")) == "en"
-    message = "Request failed." if english else "请求未能完成。"
-    if status == 422:
-        message = "Invalid request." if english else "请求参数格式不正确。"
-    elif status == 500:
+    lang = negotiated_language(Headers(scope=scope).get("accept-language", ""))
+    english = lang == "en"
+    public = _is_public_scope(scope)
+    req_id = request_id(scope)
+    resolved_retry = _parse_retry_after(headers, retry_after)
+    ctx = dict(context or {})
+
+    message_override: str | None = None
+    structured_code: str | None = error_code
+
+    if status == 500:
+        code = "INTERNAL_ERROR"
+        structured_code = "INTERNAL_ERROR"
         message = "Internal server error. Please try again later." if english else "服务暂时出错，请稍后重试。"
-    elif isinstance(detail, str):
-        message = detail
+    elif status == 422 and isinstance(detail, list):
+        summary, fields = summarize_validation_errors(detail, english=english)
+        message = summary
+        message_override = summary
+        if fields:
+            ctx.setdefault("fields", fields)
     elif isinstance(detail, dict):
         code = detail.get("code", code)
-        message = detail.get("message", message)
-    return {"detail": detail, "code": code, "message": message, "request_id": request_id(scope)}
+        if not structured_code:
+            structured_code = code
+        if "phase" in detail and "phase" not in ctx:
+            ctx["phase"] = detail["phase"]
+        if code in ERROR_CATALOG and structured_code in ERROR_CATALOG:
+            # Catalog-managed codes render localized messages dynamically per Accept-Language.
+            message = ""
+        else:
+            raw_msg = detail.get("message")
+            message = raw_msg if isinstance(raw_msg, str) and raw_msg else ("Request failed." if english else "请求未能完成。")
+            message_override = message
+    elif isinstance(detail, str) and detail.strip():
+        message = detail
+        message_override = detail
+    else:
+        message = "Invalid request." if (status == 422 and english) else (
+            "请求参数格式不正确。" if status == 422 else ("Request failed." if english else "请求未能完成。")
+        )
+
+    error_obj = build_error_object(
+        structured_code or code,
+        lang=lang,
+        context=ctx,
+        public=public,
+        retry_after=resolved_retry,
+        request_id=None,
+        message_override=message_override,
+        status=status,
+    )
+    if not message:
+        message = error_obj["message"]
+    return {
+        "detail": detail,
+        "code": code,
+        "message": message,
+        "request_id": req_id,
+        "error": error_obj,
+    }
 
 
-def error_response(scope, status: int, detail, headers=None) -> JSONResponse:
-    return JSONResponse(error_payload(scope, status, detail), status_code=status, headers=headers)
+def error_response(
+    scope,
+    status: int,
+    detail,
+    headers=None,
+    *,
+    error_code: str | None = None,
+    context: dict | None = None,
+    retry_after: int | None = None,
+) -> JSONResponse:
+    return JSONResponse(
+        error_payload(
+            scope,
+            status,
+            detail,
+            headers=headers,
+            error_code=error_code,
+            context=context,
+            retry_after=retry_after,
+        ),
+        status_code=status,
+        headers=headers,
+    )
 
 
 async def http_error(request: Request, exc: HTTPException):
     if not is_body_allowed_for_status_code(exc.status_code):
         return Response(status_code=exc.status_code, headers=exc.headers)
-    return error_response(request.scope, exc.status_code, exc.detail, exc.headers)
+    return error_response(
+        request.scope,
+        exc.status_code,
+        exc.detail,
+        exc.headers,
+        error_code=getattr(exc, "reason_code", None),
+        context=getattr(exc, "error_context", None),
+        retry_after=getattr(exc, "retry_after", None),
+    )
 
 
 async def validation_error(request: Request, exc: RequestValidationError):
@@ -180,28 +292,20 @@ class ErrorBoundary:
             raise StreamAborted("HTTP stream aborted; request_id=" + request_id(scope))
 
 
-class RequestCorrelation:
-    def __init__(self, app, *, counts):
-        self.app = app
-        self.counts = counts
+class RequestCorrelation(RequestContextMiddleware):
+    """Unified correlation middleware delegating to observability.RequestContextMiddleware."""
 
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            return await self.app(scope, receive, send)
-        scope.setdefault("state", {})["request_id"] = uuid4().hex
-
-        async def identified_send(message):
-            if message["type"] == "http.response.start":
-                MutableHeaders(scope=message)["X-Request-ID"] = request_id(scope)
-                status = message["status"]
-                if 400 <= status <= 599:
-                    self.counts.add("http_" + str(status))
-            await send(message)
-
-        await self.app(scope, receive, identified_send)
+    def __init__(self, app, *, counts=None, log_requests: bool = True, trust_request_id_header: bool | None = None):
+        super().__init__(
+            app,
+            counts=counts,
+            log_requests=log_requests,
+            trust_request_id_header=trust_request_id_header,
+        )
 
 
-def install_error_handlers(app):
+def install_error_handlers(app, *, public: bool = False):
     app.state.http_error_counts = ErrorCounts()
+    app.state.error_exposure_public = bool(public)
     app.add_exception_handler(HTTPException, http_error)
     app.add_exception_handler(RequestValidationError, validation_error)

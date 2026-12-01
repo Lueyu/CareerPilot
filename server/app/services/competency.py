@@ -45,11 +45,15 @@ def assessed_observations(evidences: list[Evidence], *, include_assisted: bool =
             continue
         if not all(m.get(k) for k in ("question_id", "canonical_question_id", "exam_id", "exam_question_id")):
             continue
-        if m.get("judge_version") not in ("judge-v1", "rule-v1", "judge-v2", "rule-v2"):
+        if m.get("judge_version") not in ("judge-v1", "rule-v1", "judge-v2", "rule-v2", "rule-semantic-v2"):
             continue
-        if m.get("judge_version") in ("judge-v2", "rule-v2") and m.get("validation_status") != "VALID":
+        if m.get("judge_version") in ("judge-v2", "rule-v2", "rule-semantic-v2") and m.get("validation_status") != "VALID":
             continue
-        if m.get("judge_version") in ("rule-v1", "rule-v2") and m.get("qtype") != "mcq" and not m.get("blank_answer"):
+        if (
+            m.get("judge_version") in ("rule-v1", "rule-v2", "rule-semantic-v2")
+            and m.get("qtype") not in ("mcq", "single_choice", "multi_choice", "fill_blank", "spot_bug")
+            and not m.get("blank_answer")
+        ):
             continue
         try:
             score, maximum = float(m["score"]), float(m["max_points"])

@@ -12,7 +12,13 @@ export function renderMessage(message: UiMessage, translate: typeof t) {
 }
 
 export class SeedApiError extends Error {
-  constructor(public status: number, public detail: UiMessage, public code?: string) {
+  constructor(
+    public status: number,
+    public detail: UiMessage,
+    public code?: string,
+    public structured?: Record<string, unknown> | null,
+    public requestId?: string,
+  ) {
     super(renderMessage(detail, t));
   }
 }
@@ -35,9 +41,28 @@ async function fetchResponse(path: string, options: RequestInit) {
   const response = await fetch('/api/v1' + path, { ...options, headers, credentials: 'same-origin', cache: 'no-store' });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    const detail = typeof data.detail === 'string' ? data.detail : data.detail?.message;
+    const structured = data && typeof data.error === 'object' && data.error ? (data.error as Record<string, unknown>) : null;
+    const detail =
+      (typeof structured?.message === 'string' && structured.message) ||
+      (typeof data.message === 'string' && data.message) ||
+      (typeof data.detail === 'string' ? data.detail : data.detail?.message);
     const fallback = response.status === 422 ? 'registered.invalidRequest' : 'registered.requestIncomplete';
-    throw new SeedApiError(response.status, typeof detail === 'string' && detail ? detail : { key: fallback }, data.detail?.code);
+    const code =
+      (typeof structured?.code === 'string' && structured.code) ||
+      (typeof data.code === 'string' && data.code) ||
+      data.detail?.code;
+    const requestId =
+      (typeof structured?.request_id === 'string' && structured.request_id) ||
+      (typeof data.request_id === 'string' && data.request_id) ||
+      response.headers.get('X-Request-ID') ||
+      undefined;
+    throw new SeedApiError(
+      response.status,
+      typeof detail === 'string' && detail ? detail : { key: fallback },
+      code,
+      structured,
+      requestId,
+    );
   }
   return response;
 }

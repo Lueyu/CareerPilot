@@ -277,11 +277,12 @@ async def test_mcq_options_are_frozen_and_versioned_without_leaking_metadata(db_
     monkeypatch.setattr(podcast_content, "get_settings", lambda: config)
     sent = []
 
-    async def chat_with(self, config, prompt, request, **kwargs):
-        sent.append(json.loads(request))
-        return {"content": '{"episodes":[]}'}
+    async def complete(self, messages, **kwargs):
+        from app.services.llm import LLMCallResult
+        sent.append(json.loads(messages[1]["content"]))
+        return LLMCallResult(ok=True, content='{"episodes":[]}')
 
-    monkeypatch.setattr(podcast_content.AgentAdapter, "chat_with", chat_with)
+    monkeypatch.setattr(podcast_content.AgentAdapter, "complete", complete)
 
     async with client(test_workspace) as api:
         (first,) = await import_questions(api, original.id)

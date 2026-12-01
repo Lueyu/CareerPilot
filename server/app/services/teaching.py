@@ -61,18 +61,19 @@ def _strip_html(text: str, limit: int = 1200) -> str:
 
 
 def _parse_json_reply(raw) -> dict | None:
-    """chat() 返回 {"content": "<json 字符串>"}——二次解析; 失败返回 None。"""
-    if not isinstance(raw, dict):
+    """complete() 返回 LLMCallResult(ok=..., content="<json 字符串>")——二次解析; 失败返回 None。"""
+    if raw is None or getattr(raw, "ok", False) is False:
         return None
-    content = raw.get("content")
-    if isinstance(content, str):
-        try:
-            content = json.loads(content)
-        except ValueError:
-            return None
-    if not isinstance(content, dict):
+    content = getattr(raw, "content", None)
+    if not isinstance(content, str):
         return None
-    return content
+    try:
+        parsed = json.loads(content)
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return parsed
 
 
 async def _collect_material(session, skill_id: int | None, skill_key: str | None, limit: int = 3,
@@ -206,12 +207,19 @@ async def build_teaching_content(
             f"本次观察（原回答、评分项与具体理由）:\n{json.dumps(observation, ensure_ascii=False)}\n"
             f"参考资料(来自题库, 可能不完整):\n{material or '（该域暂无题库材料, 请用通用工程常识, 但不得编造具体数字）'}"
         )
+        from app.services.llm import prompt_messages
         trace = await start_trace(session, task.workspace_id, "teaching", task.title,
                                   trigger_ref=f"learning_task:{task.id}")
         started = time.perf_counter()
-        raw = await adapter.chat(with_output_language(TEACH_SYSTEM), user, json_mode=True, timeout=90.0,
-                                 trace=trace, session=session, span_name="teaching_generation")
-        await finish_trace(session, trace, "SUCCESS" if raw else "FAILED",
+        raw = await adapter.complete(
+            prompt_messages(with_output_language(TEACH_SYSTEM), user),
+            json_mode=True,
+            timeout=90.0,
+            trace=trace,
+            session=session,
+            span_name="teaching_generation",
+        )
+        await finish_trace(session, trace, "SUCCESS" if raw.ok else "FAILED",
                            int((time.perf_counter() - started) * 1000))
         parsed = _parse_json_reply(raw)
         if parsed:
@@ -296,11 +304,18 @@ async def help_answer(
         f"本次具体失分观察: {json.dumps(content.get('observation') or {}, ensure_ascii=False)}\n"
         f"参考资料:\n{material or '（无题库材料, 用通用工程常识回答, 不得编造数字）'}"
     )
+    from app.services.llm import prompt_messages
     trace = await start_trace(session, task.workspace_id, "teaching", task.title,
                               trigger_ref=f"learning_task:{task.id}:help:{mode}")
     started = time.perf_counter()
-    raw = await adapter.chat(with_output_language(HELP_SYSTEM), user, json_mode=True, timeout=60.0,
-                             trace=trace, session=session, span_name="teaching_help")
+    raw = await adapter.complete(
+        prompt_messages(with_output_language(HELP_SYSTEM), user),
+        json_mode=True,
+        timeout=60.0,
+        trace=trace,
+        session=session,
+        span_name="teaching_help",
+    )
     parsed = _parse_json_reply(raw)
     value = parsed.get("text") if parsed else None
     text = value.strip()[:800] if isinstance(value, str) else ""

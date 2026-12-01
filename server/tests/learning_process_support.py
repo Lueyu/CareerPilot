@@ -35,8 +35,7 @@ sys.path[:0]=json.loads(os.environ['FIXTURE_PYTHON_PATHS'])
 import httpx
 from app.services.llm import AgentAdapter
 async def forbidden(*args,**kwargs):raise AssertionError('Explicit fixture: external calls forbidden')
-AgentAdapter.chat=forbidden
-AgentAdapter.chat_with=forbidden
+AgentAdapter.complete=forbidden
 httpx.AsyncClient.request=forbidden
 '''
 

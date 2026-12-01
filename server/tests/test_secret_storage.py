@@ -77,10 +77,10 @@ async def test_llm_keep_delete_connection_and_raw_sql(storage, monkeypatch):
     await api.update_llm(api.LlmUpdate(model="omitted"), session)
     raw = await session.scalar(text("SELECT value::text FROM app_settings WHERE key='llm'"))
     assert CONFIG["api_key"] not in raw
-    transport = AsyncMock(return_value={"content": "OK"})
-    monkeypatch.setattr(api.adapter, "chat_with", transport)
+    transport = AsyncMock(return_value=llm.LLMCallResult(ok=True, content="OK"))
+    monkeypatch.setattr(api.adapter, "complete", transport)
     assert (await api.test_llm(api.LlmTest(), SimpleNamespace(id=42)))["ok"]
-    assert transport.call_args.args[0]["api_key"] == CONFIG["api_key"]
+    assert transport.call_args.kwargs["cfg"]["api_key"] == CONFIG["api_key"]
     # A test-only credential is not saved.
     await api.test_llm(api.LlmTest(api_key="synthetic-one-off"), SimpleNamespace(id=42))
     assert "synthetic-one-off" not in await session.scalar(text("SELECT value::text FROM app_settings WHERE key='llm'"))
@@ -113,12 +113,12 @@ async def test_workspace_credentials_and_all_nested_variants(storage, test_works
                    "synthetic-password", *credentials.values()):
         assert secret not in raw
     # Podcast consumes the same authenticated workspace tuple before its transport boundary.
-    transport = AsyncMock(return_value=None)
-    monkeypatch.setattr(podcast_content.AgentAdapter, "chat_with", transport)
+    transport = AsyncMock(return_value=llm.LLMCallResult(ok=False, error={"kind": "network"}))
+    monkeypatch.setattr(podcast_content.AgentAdapter, "complete", transport)
     with pytest.raises(podcast_content.PodcastScriptError):
         await podcast_content.make_scripts(session, ws.id, title="Synthetic", answer="An independent fixture.",
                                            topic="test", series=False, source="synthetic")
-    assert transport.call_args.args[0]["api_key"] == CONFIG["api_key"]
+    assert transport.call_args.kwargs["cfg"]["api_key"] == CONFIG["api_key"]
     await api.reset_gitcode_read_settings(ws, session)
     assert not (await api.get_gitcode_read_settings(ws, session))["active"]
 
@@ -185,13 +185,19 @@ async def test_actual_callers_fail_closed_before_network(storage, test_workspace
     network, billing, adapter = AsyncMock(), AsyncMock(), AsyncMock()
     monkeypatch.setattr(httpx.AsyncClient, "send", network)
     monkeypatch.setattr(llm, "reserve", billing)
-    monkeypatch.setattr(llm.AgentAdapter, "chat_with", adapter)
+
+    async def guarded_complete(self, messages, *, cfg=None, **kwargs):
+        if cfg is None:
+            cfg = await self._effective()
+        return await adapter(messages, cfg=cfg, **kwargs)
+
+    monkeypatch.setattr(llm.AgentAdapter, "complete", guarded_complete)
     # Stale plaintext from an earlier successful call cannot bypass current storage validation.
     llm.set_llm_config_cache(CONFIG)
     github_publish.set_github_token_cache("synthetic-stale-token")
     with pytest.raises(SecretStorageError) as caught:
         if caller == "llm":
-            await llm.AgentAdapter().chat("system", "user")
+            await llm.AgentAdapter().complete(llm.prompt_messages("system", "user"))
         elif caller == "connection":
             await api.test_llm(api.LlmTest(api_key="synthetic-replacement"), ws)
         elif caller.startswith("runtime"):

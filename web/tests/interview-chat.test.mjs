@@ -12,7 +12,8 @@ test("a role command keeps the original natural language, without the command pr
   assert.deepEqual(parsePrompt("/exam", null), { kind: "select", role: "exam", intent: "exam" });
   assert.equal(parsePrompt("/unknown 为什么", null).content, "/unknown 为什么");
   assert.equal(roles.length, 6);
-  assert.equal(workflows.length, 6);
+  assert.equal(workflows.length, 1);
+  assert.equal(workflows[0].id, "mock");
 });
 
 test("recognized intents offer cards while retaining the user request", () => {

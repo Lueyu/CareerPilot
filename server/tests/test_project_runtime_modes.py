@@ -10,6 +10,7 @@ from test_project_jobs import setup_run
 
 from app import project_worker as worker
 from app.services import project_autopilot_engine as api
+from app.services.llm import LLMCallResult
 
 
 @pytest.mark.asyncio
@@ -32,10 +33,11 @@ async def test_project_transport_is_explicit_and_preserves_model_and_deadline(mo
     rt.transport_mode = mode
     frozen = deepcopy(rt.llm_config)
     calls = []
-    async def chat(self, cfg, system, user, **kwargs):
+    async def chat(self, messages, *, cfg=None, meta_sink=None, **kwargs):
+        assert isinstance(meta_sink, dict)
         calls.append((deepcopy(cfg), kwargs))
-        return {'content': json.dumps({'observations': [], 'conflicts': [], 'unknowns': []})}
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+        return LLMCallResult(ok=True, content=json.dumps({'observations': [], 'conflicts': [], 'unknowns': []}))
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     _, _, meta = await api._ask('verify_cross_module', {'claims': []}, api.CrossResponse, rt)
     assert calls[0][0] == {**frozen, "output_limit": rt.output_reserve_tokens}
     assert frozen == rt.llm_config
@@ -55,8 +57,8 @@ async def test_unknown_transport_blocks_before_any_provider_request(monkeypatch)
     calls = []
     async def chat(*args, **kwargs):
         calls.append(True)
-        return {'content': '{}'}
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+        return LLMCallResult(ok=True, content='{}')
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     with pytest.raises(api.StageError) as caught:
         await api._ask('verify_cross_module', {'claims': []}, api.CrossResponse, rt)
     assert caught.value.category == 'CONFIG_CHANGED' and calls == []
@@ -70,12 +72,12 @@ async def test_project_total_timeout_keeps_stream_progress_without_accepting_par
     calls = []
     async def chat(self, *args, **kwargs):
         calls.append(kwargs)
-        self.last_response_meta = {'response_headers_received': True, 'sse_events': 7,
-                                   'response_body_complete': False}
-        self.last_usage = None
+        if kwargs.get('meta_sink') is not None:
+            kwargs['meta_sink'].update({'response_headers_received': True, 'sse_events': 7,
+                                        'response_body_complete': False})
         await asyncio.sleep(1)
         raise AssertionError('The overall deadline must cancel this incomplete response')
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     with pytest.raises(api.StageError) as caught:
         await api._ask('verify_cross_module', {'claims': []}, api.CrossResponse, rt)
     assert caught.value.category == 'REQUEST_TIMEOUT'

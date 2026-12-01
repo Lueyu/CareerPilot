@@ -19,11 +19,21 @@
     "knip": "knip"
   },
   "knip": {
-    "entry": ["src/main.tsx", "scripts/build-bank.mjs", "tests/register.mjs", "tests/*.test.mjs"],
-    "project": ["src/**/*.{ts,tsx}", "scripts/**/*.mjs", "tests/**/*.mjs"]
+    "entry": [
+      "src/main.tsx",
+      "scripts/build-bank.mjs",
+      "tests/register.mjs",
+      "tests/*.test.mjs"
+    ],
+    "project": [
+      "src/**/*.{ts,tsx}",
+      "scripts/**/*.mjs",
+      "tests/**/*.mjs"
+    ]
   },
   "dependencies": {
     "katex": "^0.16.47",
+    "lucide-react": "^1.84.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^10.1.0",

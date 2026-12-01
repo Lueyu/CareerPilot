@@ -38,14 +38,12 @@ from app.services.bank_practice import is_bank_practice_snapshot, is_private_lib
 from app.services.competency import recompute_skill_states
 from app.services.experienced_bank import catalog_questions, is_owned_question, load_catalog
 from app.generation_i18n import with_output_language
-from app.services.followup import suggest_followups
 from app.services.interview_exam import InterviewExamConfig, answer_format, localized, select_interview_paper
 from app.services.learning_loop import complete_retest_for_exam
 from app.services.llm import adapter as llm_adapter
-from app.services.llm_judge import judge_open_answer
+from app.services.llm import prompt_messages
 from app.services.planner import plan_tasks_for_exam
 from app.services.retest_targets import load_retest_plan
-from app.services.scorer import build_feedback, score_question
 from app.services.selection import select_questions_for_exam
 from app.services.tracing import add_span, emit_event, finish_trace, start_trace
 
@@ -70,6 +68,7 @@ class SaveAnswerReq(BaseModel):
     order_no: int
     choice_index: int | None = Field(default=None,strict=True,ge=0)
     text_answer: str | None = Field(default=None,max_length=30000)
+    structured_answer: dict | None = None
     transcript: str | None = Field(default=None,max_length=30000)
     expected_revision: int | None = Field(default=None,ge=0)
 
@@ -202,8 +201,18 @@ async def issue_exam(req, ws, session, *, study_practice=None, interview_set=Non
     ):
         raise HTTPException(422, localized("聊天组卷不能与其他选题参数混用。",
                                            "Interview Agent configuration cannot be combined with other selectors."))
+    effective_count = (
+        sum(config.question_mix.values())
+        if config and config.question_mix
+        else req.question_count
+    )
+    effective_duration = (
+        config.duration_minutes
+        if config and config.duration_minutes is not None
+        else req.duration_minutes
+    )
     config_snapshot = (
-        {**config.model_dump(), "question_count": req.question_count, "duration_minutes": req.duration_minutes}
+        {**config.model_dump(), "question_count": effective_count, "duration_minutes": effective_duration}
         if config else None
     )
     if req.experienced_bank and (
@@ -332,7 +341,7 @@ async def issue_exam(req, ws, session, *, study_practice=None, interview_set=Non
                 and (not interview_set or q.generation_meta.get('interview_set_id') != interview_set['id'])
             ):
                 raise HTTPException(409, localized_message("errors.this_practice_question_has_already_been_seen_and_cannot"))
-            if q.qtype not in ("open", "mcq") or (skill_key and (not q.skill or q.skill.key != skill_key)):
+            if q.qtype not in ("open", "mcq", "single_choice", "multi_choice", "fill_blank", "spot_bug", "code") or (skill_key and (not q.skill or q.skill.key != skill_key)):
                 raise HTTPException(422, localized_message("errors.the_selected_question_does_not_match_the_skill_or"))
             root, visited = q, set()
             while root.canonical_question_id and root.id not in visited:
@@ -347,7 +356,7 @@ async def issue_exam(req, ws, session, *, study_practice=None, interview_set=Non
                 seen.add(root.id)
     source_project = None
     if config:
-        selected, source_project = await select_interview_paper(session, ws.id, config, req.question_count)
+        selected, source_project = await select_interview_paper(session, ws.id, config, effective_count)
     bank_practice = experienced_practice or private_practice or bool(config and config.mode == "practice")
     meta = EXAM_KINDS[req.kind]
 
@@ -357,14 +366,17 @@ async def issue_exam(req, ws, session, *, study_practice=None, interview_set=Non
                else interview_set['title'] if interview_set else meta["title"]),
         kind='practice' if bank_practice else req.kind,
         status=Exam.STATUS_ACTIVE,
-        duration_minutes=req.duration_minutes or meta["default_minutes"],
+        duration_minutes=effective_duration or meta["default_minutes"],
         started_at=dt.datetime.now(dt.timezone.utc),
         retest_task_id=req.retest_task_id,
         idempotency_key=req.idempotency_key,
         interview_config=config_snapshot,
     )
     if config:
-        exam.title = localized("模拟考试", "Mock exam") if config.mode == "test" else localized("限时练习", "Timed practice")
+        topic_suffix = f" · {config.topic.strip()}" if config.topic.strip() else ""
+        live_suffix = localized(" (AI 实时出卷)", " (AI Live)") if config.source == "ai_live" else ""
+        base_title = localized("模拟考试", "Mock exam") if config.mode == "test" else localized("限时练习", "Timed practice")
+        exam.title = f"{base_title}{topic_suffix}{live_suffix}"[:200]
     session.add(exam)
     await session.flush()
 
@@ -440,11 +452,21 @@ async def issue_exam(req, ws, session, *, study_practice=None, interview_set=Non
         task.content = {**(task.content or {}), "source_criterion_covered": covered, "assessment_scope": scope}
         reason += " " + scope
     if config:
-        reason = (localized("练习评分仅用于回顾。", "Practice scores are for review.")
-                  if bank_practice else localized("按所选条件从未曝光题目中组卷。",
-                                                  "The paper uses unseen questions that match your settings."))
+        if config.source == "ai_live":
+            reason = (
+                localized("AI 实时出卷（练习模式，成绩仅用于回顾）。", "AI Live Exam (practice mode, results are for review).")
+                if bank_practice
+                else localized("AI 实时出卷并经严格 Schema 与 Rubric 校验，独立作答结果计入能力画像。",
+                               "AI Live Exam validated with strict schema and rubric checks; independent answers inform competency profile.")
+            )
+        else:
+            reason = (localized("练习评分仅用于回顾。", "Practice scores are for review.")
+                      if bank_practice else localized("按所选条件从未曝光题目中组卷。",
+                                                      "The paper uses unseen questions that match your settings."))
         for question, snapshot in zip(questions, snapshots, strict=True):
             snapshot["answer_format"] = answer_format(question)
+            if config.source == "ai_live":
+                snapshot["ai_live"] = True
             if config.interview_set_id:
                 snapshot["interview_reference"] = {
                     "set_id": config.interview_set_id,
@@ -517,19 +539,28 @@ def _maybe_expire(exam: Exam) -> bool:
 
 def _assessment_question(eq: ExamQuestion):
     """Frozen assessment material, with a legacy fallback for old records."""
-    q, snap = eq.question, eq.frozen_snapshot or getattr(eq,'creation_snapshot',None) or {}
+    q, snap = eq.question, eq.frozen_snapshot or getattr(eq, 'creation_snapshot', None) or {}
     skill = q.skill
+    rubric = deepcopy(snap.get("rubric", q.rubric) or {})
+    gen_meta = q.generation_meta or {}
     return SimpleNamespace(
         id=snap.get("question_id", q.id),
         short_code=snap.get("short_code", q.short_code),
         canonical_question_id=snap.get("canonical_question_id", q.canonical_question_id or q.id),
-        title=snap.get("title", q.title), qtype=snap.get("qtype", q.qtype),
-        options=snap.get("options", q.options), rubric=deepcopy(snap.get("rubric", q.rubric) or {}),
+        title=snap.get("title", q.title),
+        qtype=snap.get("qtype", q.qtype),
+        options=snap.get("options", q.options),
+        rubric=rubric,
         answer_format=snap.get("answer_format"),
+        code_snippet=snap.get("code_snippet") or gen_meta.get("code_snippet"),
+        blanks_count=len(rubric.get("blanks") or []) if snap.get("qtype", q.qtype) == "fill_blank" else 0,
+        ai_live=bool(snap.get("ai_live") or gen_meta.get("source") == "ai_live"),
         answer_html=snap.get("answer_html", q.answer_html),
         skill_id=snap.get("skill_id", q.skill_id),
-        skill=SimpleNamespace(key=snap.get("skill_key", skill.key if skill else "general"),
-                              name=snap.get("skill_name", skill.name if skill else "综合")),
+        skill=SimpleNamespace(
+            key=snap.get("skill_key", skill.key if skill else "general"),
+            name=snap.get("skill_name", skill.name if skill else "综合"),
+        ),
         difficulty=snap.get("difficulty", q.difficulty),
     )
 
@@ -539,95 +570,32 @@ def _submitted_answer(eq: ExamQuestion) -> dict:
     return (eq.frozen_snapshot or {}).get("submitted_answer") or {
         "choice_index": a.choice_index if a else None,
         "text_answer": a.text_answer if a else None,
+        "structured_answer": a.structured_answer if a else None,
         "transcript": a.transcript if a else None,
     }
 
 
-async def _score_questions(session: AsyncSession, trace, exam: Exam) -> list[int]:
-    """Score frozen input. Nonblank open answers require a working model."""
-    await llm_adapter._effective()  # DB settings must be loaded before active check.
-    failed: list[int] = []
-    gained = 0.0
-    total = 0.0
-    for eq in exam.questions:
-        q = _assessment_question(eq)
-        answer = eq.answer
-        submitted = _submitted_answer(eq)
-        max_p = (q.rubric or {}).get("max_points", 5.0)
-        total += max_p
-        if answer is None:
-            answer = ExamAnswer(exam_question_id=eq.id, max_points=max_p)
-            session.add(answer)
-            await session.flush()
-            eq.answer = answer
-        answer.max_points = max_p
-
-        if q.qtype == "open" and (submitted.get("text_answer") or "").strip():
-            tq = time.perf_counter()
-            jr = await judge_open_answer(
-                llm_adapter,
-                title=q.title,
-                skill_name=q.skill.name if q.skill else None,
-                rubric={**(q.rubric or {}), "answer_html": q.answer_html},
-                text=submitted.get("text_answer"),
-                trace=trace, session=session, span_name=f"llm:judge_q{eq.order_no}",
-            ) if llm_adapter.active else None
-            qms = int((time.perf_counter() - tq) * 1000)
-            if jr is not None:
-                answer.points = jr["points"]
-                answer.verdict = jr["verdict"]
-                answer.judge_version = "judge-v1"
-                answer.feedback = {
-                    "hit_points": jr["hit"],
-                    "missed_points": jr["missing"],
-                    "advice": jr["reasoning"],
-                    "judge_reasoning": jr["reasoning"],
-                    "followups": suggest_followups(q.title, jr["verdict"], jr["missing"]),
-                }
-                gained += jr["points"]
-                add_span(session, trace, f"judge_q{eq.order_no}", qms, detail={"judge": "judge-v1", "verdict": jr["verdict"], "points": jr["points"]})
-                continue
-            # judge 失败: 该题显式 SCORING_FAILED, 不给任何分数
-            failed.append(eq.order_no)
-            answer.points = None
-            answer.verdict = "SCORING_FAILED"
-            answer.judge_version = None
-            answer.feedback = {"error": "AI 评分失败，未生成分数（不会用假分顶替；可点「重新评分」重试）"}
-            add_span(session, trace, f"judge_q{eq.order_no}", qms, status="ERROR", detail={"reason": "judge_failed"})
-            continue
-
-        # Rules are valid only for MCQ or a literally empty answer.
-        result = score_question(q, choice_index=submitted.get("choice_index"), text=submitted.get("text_answer"))
-        answer.points = result["points"]
-        answer.verdict = result["verdict"]
-        answer.judge_version = "rule-v1"
-        fb = build_feedback(q, result)
-        fb["followups"] = suggest_followups(
-            q.title, result["verdict"],
-            [p.get("title", "") if isinstance(p, dict) else str(p) for p in result.get("misses", [])],
-        )
-        answer.feedback = fb
-        gained += result["points"]
-
-    exam.total_points = total
-    if failed:
-        exam.gained_points = None
-        exam.score = None
-    else:
-        exam.gained_points = round(gained, 1)
-        exam.score = round(100 * gained / total, 1) if total else 0.0
-    return failed
-
-
-async def _failed_summary(exam: Exam, failed: list[int]) -> dict:
-    return {
-        "verdicts": [
-            {"order_no": eq.order_no, "title": _assessment_question(eq).title[:40], "verdict": eq.answer.verdict if eq.answer else "SCORING_FAILED"}
-            for eq in exam.questions
-        ],
-        "score": None,
-        "scoring_failed": failed,
-    }
+def _answer_excerpt(submitted: dict) -> str:
+    sa = submitted.get("structured_answer")
+    if isinstance(sa, dict):
+        if "choice_indices" in sa:
+            picks = sa.get("choice_indices") or []
+            return f"多选选项 {picks}" if picks else "未作答"
+        if "blanks" in sa:
+            vals = [str(v).strip() for v in (sa.get("blanks") or [])]
+            return " | ".join(vals) if any(vals) else "未作答"
+        if "choice_index" in sa or "reason" in sa:
+            parts = []
+            if sa.get("choice_index") is not None:
+                parts.append(f"选项 {sa['choice_index']}")
+            if (sa.get("reason") or "").strip():
+                parts.append(str(sa["reason"]).strip())
+            return " — ".join(parts) if parts else "未作答"
+    if (submitted.get("text_answer") or "").strip():
+        return str(submitted["text_answer"])
+    if submitted.get("choice_index") is not None:
+        return f"选项 {submitted['choice_index']}"
+    return "未作答"
 
 
 async def _finalize_exam(session: AsyncSession, ws: Workspace, exam: Exam, trace, t0: float) -> None:
@@ -645,6 +613,7 @@ async def _finalize_exam(session: AsyncSession, ws: Workspace, exam: Exam, trace
             "rule_v1": sum(1 for eq in exam.questions if eq.answer and eq.answer.judge_version == "rule-v1"),
             "judge_v2": sum(1 for eq in exam.questions if eq.answer and eq.answer.judge_version == "judge-v2"),
             "rule_v2": sum(1 for eq in exam.questions if eq.answer and eq.answer.judge_version == "rule-v2"),
+            "rule_semantic_v2": sum(1 for eq in exam.questions if eq.answer and eq.answer.judge_version == "rule-semantic-v2"),
         },
     }
 
@@ -678,9 +647,12 @@ async def _finalize_exam(session: AsyncSession, ws: Workspace, exam: Exam, trace
             "question_id": q.id, "canonical_question_id": ((eq.frozen_snapshot or {}).get('independence') or {}).get(
                 'canonical_question_id', q.canonical_question_id),
             "score": answer.points, "max_points": answer.max_points, "judge_version": answer.judge_version,
-            "qtype": q.qtype, "blank_answer": not bool((submitted.get("text_answer") or "").strip()),
-            "criteria": criteria, "missed_criteria": missed,
-            "answer_excerpt": (submitted.get("text_answer") or (f"选项 {submitted['choice_index']}" if submitted.get("choice_index") is not None else "未作答"))[:1000],
+            "qtype": q.qtype,
+            "ai_live": q.ai_live,
+            "blank_answer": _answer_excerpt(submitted) == "未作答",
+            "criteria": criteria,
+            "missed_criteria": missed,
+            "answer_excerpt": _answer_excerpt(submitted)[:1000],
             "reasoning": fb.get("judge_reasoning") or fb.get("advice"),
             "answer_revision_id":(eq.frozen_snapshot or {}).get('answer_revision_id'),
             "question_version":(eq.frozen_snapshot or {}).get('question_version'),
@@ -696,7 +668,7 @@ async def _finalize_exam(session: AsyncSession, ws: Workspace, exam: Exam, trace
         verdict = answer.verdict if answer else "WRONG"
         support = {"CORRECT": 0.6, "PARTIAL": 0.15, "WRONG": -0.4}.get(verdict, 0.0)
         grade = "VERIFIED" if verdict == "CORRECT" else ("MEDIUM" if verdict == "PARTIAL" else "LOW")
-        if answer.judge_version in ('judge-v2', 'rule-v2') and fb.get('validation_status') == 'VALID' \
+        if answer.judge_version in ('judge-v2', 'rule-v2', 'rule-semantic-v2') and fb.get('validation_status') == 'VALID' \
                 and fb.get('calibration_status') not in ('CALIBRATED', 'HUMAN_CALIBRATED'):
             # Structural validation and a high answer score do not establish
             # calibrated reliability. Retain the scored observation for the
@@ -863,6 +835,7 @@ async def _exam_detail(session: AsyncSession, ws: Workspace, exam_id: int) -> di
         "server_now": dt.datetime.now(dt.timezone.utc).isoformat(),
         "origin_session_id": (exam.interview_config or {}).get("origin_session_id"),
         "interview_agent": bool(exam.interview_config),
+        "source": (exam.interview_config or {}).get("source"),
         "questions": [
             {
                 "order_no": eq.order_no,
@@ -871,6 +844,9 @@ async def _exam_detail(session: AsyncSession, ws: Workspace, exam_id: int) -> di
                 "qtype": q.qtype,
                 "answer_format": q.answer_format,
                 "options": q.options,
+                "code_snippet": q.code_snippet,
+                "blanks_count": q.blanks_count,
+                "ai_live": q.ai_live,
                 "difficulty": q.difficulty,
                 "skill": q.skill.name if q.skill else None,
                 "rubric_visible": False,  # 答题中不暴露 rubric
@@ -878,8 +854,9 @@ async def _exam_detail(session: AsyncSession, ws: Workspace, exam_id: int) -> di
                     {
                         "choice_index": eq.answer.choice_index,
                         "text_answer": eq.answer.text_answer,
+                        "structured_answer": eq.answer.structured_answer,
                         "transcript": eq.answer.transcript,
-                        "revision":eq.answer.revision,
+                        "revision": eq.answer.revision,
                     }
                     if eq.answer
                     else None
@@ -1081,7 +1058,7 @@ async def exam_report_deep(
         hits = "、".join((p.get("title", p) if isinstance(p, dict) else str(p)) for p in (fb.get("hit_points") or [])) or "无"
         misses = "、".join((p.get("title", p) if isinstance(p, dict) else str(p)) for p in (fb.get("missed_points") or [])) or "无"
         submitted = _submitted_answer(eq)
-        yours = submitted.get("text_answer") or (f"选择题，选了 {submitted['choice_index']}" if submitted.get("choice_index") is not None else "未作答")
+        yours = _answer_excerpt(submitted)
         block = "\n".join([
             f"【Q{eq.order_no}】（{q.skill.name if q.skill else '综合'} · {q.qtype} · {a.points if a else 0}/{(q.rubric or {}).get('max_points', 5)} 分 · {a.verdict if a else 'WRONG'}）",
             f"题目：{q.title}",
@@ -1094,14 +1071,21 @@ async def exam_report_deep(
         lines.append("")
     lines.append(f"确定性结论（供参考）：{deterministic['conclusion']}")
 
-    resp = await llm_adapter.chat(with_output_language(DEEP_DIAG_SYSTEM), "\n".join(lines), json_mode=True, timeout=120, trace=trace, session=session, span_name="llm:deep_diagnosis")
-    if resp is None:
+    resp = await llm_adapter.complete(
+        prompt_messages(with_output_language(DEEP_DIAG_SYSTEM), "\n".join(lines)),
+        json_mode=True,
+        timeout=120,
+        trace=trace,
+        session=session,
+        span_name="llm:deep_diagnosis",
+    )
+    if not resp.ok or not resp.content:
         await finish_trace(session, trace, "FAILED", int((time.perf_counter() - t0) * 1000), fail_reason="llm call failed")
         await session.commit()
         raise HTTPException(status_code=502, detail=localized_message("errors.the_model_request_failed_try_again_later_the_rule"))
 
     try:
-        deep_raw = _json.loads(resp["content"])
+        deep_raw = _json.loads(resp.content)
         if not isinstance(deep_raw, dict):
             raise ValueError("deep diagnosis must be a JSON object")
     except Exception:
@@ -1118,10 +1102,17 @@ async def exam_report_deep(
         missing_in_order = sorted(missing, key=int)
         fix = [f"第一次输出缺少题目 {'、'.join(missing_in_order)} 的 per_question 条目。请为这些题目补齐讲解。", ""]
         fix.extend(q_material[int(no)] for no in missing_in_order)
-        resp2 = await llm_adapter.chat(with_output_language(DEEP_DIAG_FIX), "\n".join(fix), json_mode=True, timeout=120, trace=trace, session=session, span_name="llm:deep_diagnosis_fix")
-        if resp2:
+        resp2 = await llm_adapter.complete(
+            prompt_messages(with_output_language(DEEP_DIAG_FIX), "\n".join(fix)),
+            json_mode=True,
+            timeout=120,
+            trace=trace,
+            session=session,
+            span_name="llm:deep_diagnosis_fix",
+        )
+        if resp2.ok and resp2.content:
             try:
-                per_q.update(_sanitize_pq(_json.loads(resp2["content"]).get("per_question"), missing))
+                per_q.update(_sanitize_pq(_json.loads(resp2.content).get("per_question"), missing))
                 retried = True
             except Exception:
                 pass
@@ -1203,22 +1194,41 @@ async def _exam_report(session: AsyncSession, ws: Workspace, exam_id: int) -> di
                 "title": q.title,
                 "qtype": q.qtype,
                 "options": q.options,
+                "code_snippet": q.code_snippet,
+                "blanks_count": q.blanks_count,
+                "ai_live": q.ai_live,
                 "skill": q.skill.name if q.skill else None,
-                "reference_answer": q.answer_html,
+                "skill_key": q.skill.key if q.skill else None,
+                "reference_answer": None if degraded else q.answer_html,
                 "answer_format": q.answer_format,
-                "correct_choice_index": q.rubric.get("answer_index") if q.qtype == "mcq" and not degraded else None,
+                "correct_choice_index": q.rubric.get("answer_index") if q.qtype in ("mcq", "single_choice", "spot_bug") and not degraded else None,
+                "correct_choice_indices": q.rubric.get("answer_indices") if q.qtype == "multi_choice" and not degraded else None,
+                "correct_blanks": [
+                    {"label": b.get("label"), "accepted_keywords": b.get("accepted_keywords", [])}
+                    for b in (q.rubric.get("blanks") or [])
+                ] if q.qtype == "fill_blank" and not degraded else None,
                 "provenance": {
                     "source": (exam.interview_config or {}).get("source"),
+                    "ai_live": q.ai_live,
                     "question_version": (eq.frozen_snapshot or {}).get("question_version"),
                     "answer_revision": (eq.frozen_snapshot or {}).get("answer_revision"),
                     "rubric_version": q.rubric.get("rubric_version"),
                     "interview_reference": (eq.frozen_snapshot or {}).get("interview_reference"),
                 },
-                "frozen": eq.frozen_snapshot,
+                "frozen": (
+                    {
+                        k: v
+                        for k, v in (eq.frozen_snapshot or {}).items()
+                        if k not in ("rubric", "answer_html")
+                    }
+                    if degraded and isinstance(eq.frozen_snapshot, dict)
+                    else eq.frozen_snapshot
+                ),
                 "answer": (
                     {
                         "choice_index": _submitted_answer(eq).get("choice_index"),
                         "text_answer": _submitted_answer(eq).get("text_answer"),
+                        "structured_answer": _submitted_answer(eq).get("structured_answer"),
                         "points": eq.answer.points,
                         "max_points": eq.answer.max_points,
                         "verdict": eq.answer.verdict,

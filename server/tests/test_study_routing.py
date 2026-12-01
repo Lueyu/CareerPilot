@@ -236,12 +236,18 @@ async def test_native_chat_envelope_uses_the_admitted_language_on_every_call(
     for index, payload in enumerate(requests):
         assert payload["stream"] is True
         assert payload["max_tokens"] == reply["trace"]["calls"][index]["output_limit"]
-        system, user = (message["content"] for message in payload["messages"])
+        assert [m["role"] for m in payload["messages"]] == ["system", "user", "assistant", "user"]
+        assert payload["messages"][1]["content"] == previous
+        assert payload["messages"][2]["content"] == prior_reply
+        system = payload["messages"][0]["content"]
+        user = payload["messages"][-1]["content"]
         assert system.split("\n\n")[-1].startswith("Write the reply in English" if english else "回复统一使用简体中文")
         assert "repository_observation" in system and "study-blocks" in system
         repair = "The previous draft lacked a valid teaching artifact" if english else "前一版缺少可校验的教学产物"
         assert (repair in system) == (path == "artifact_repair" and index == 1)
-        transcript, _, tail = user.partition("\n\n")
+        envelope_block, _, tail = user.partition("\n\n")
+        assert envelope_block.startswith("<context_materials>\n") and envelope_block.endswith("\n</context_materials>")
+        transcript = envelope_block.removeprefix("<context_materials>\n").removesuffix("\n</context_materials>")
         wrapper, _, question = tail.partition("\n")
         assert wrapper.startswith("Answer the latest user message below in English" if english else "请用简体中文回答下面这条最新用户消息")
         assert question == current
@@ -250,10 +256,7 @@ async def test_native_chat_envelope_uses_the_admitted_language_on_every_call(
         context = json.loads(transcript)
         assert context["target_role"] == "Synthetic QA engineer"
         assert context["materials"] == [source] and context["topic"] == previous
-        assert [(turn["speaker"], turn["text"]) for turn in context["turns"]] == [
-            ("user", previous), ("assistant", prior_reply),
-        ]
-        assert context["turns"][-1]["id"] == prior["id"]
+        assert len(context["recent_turn_ids"]) == 2 and context["recent_turn_ids"][-1] == prior["id"]
 
 
 @pytest.mark.asyncio
@@ -311,7 +314,7 @@ async def test_applied_tasks_choose_depth_across_job_roles(study, monkeypatch, d
         assert reason in reply["trace"]["reason_codes"]
         messages = requests[-1]["messages"]
         assert "会话的目标岗位" in messages[0]["content"]
-        assert f'"target_role": "{role}"' in messages[1]["content"]
+        assert f'"target_role": "{role}"' in messages[-1]["content"]
     definition = await ask("什么是架构选型？")
     assert definition["trace"]["tier"] == "flash"
     assert [r["model"] for r in requests] == ["fixture-pro"] * len(cases) + ["unchanged-model"]

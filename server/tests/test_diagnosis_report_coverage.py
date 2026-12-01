@@ -68,11 +68,13 @@ async def test_deep_coverage_preserves_official_assessment(
     evidence = (await db_session.execute(evidence_query)).all()
     assert [row.source_ref for row in evidence] == [f"exam:{exam_id}#q1", f"exam:{exam_id}#q2"]
 
-    chat = AsyncMock(side_effect=[
-        {"content": json.dumps({"per_question": output})} for output in model_outputs
+    from app.services.llm import LLMCallResult
+
+    complete = AsyncMock(side_effect=[
+        LLMCallResult(ok=True, content=json.dumps({"per_question": output})) for output in model_outputs
     ])
     monkeypatch.setattr(exams, "llm_adapter", SimpleNamespace(
-        active=True, _effective=AsyncMock(return_value={"model": "fixture"}), chat=chat,
+        active=True, _effective=AsyncMock(return_value={"model": "fixture"}), complete=complete,
     ))
     path = f"/api/v1/exams/{exam_id}/report"
     headers = {"X-Api-Token": get_settings().api_token, "X-Workspace": test_workspace.slug}
@@ -89,9 +91,9 @@ async def test_deep_coverage_preserves_official_assessment(
         assert generated["coverage"] == {"total": 2, "explained": 2 - len(missing), "missing_order_nos": missing}
         assert list(sorted(generated["per_question"])) == (["1"] if missing else ["1", "2"])
         assert generated["per_question"]["1"]["why"] == "Reason 1"
-        assert chat.await_count == len(model_outputs)
+        assert complete.await_count == len(model_outputs)
         if len(model_outputs) == 2:
-            retry_prompt = chat.await_args.args[1]
+            retry_prompt = complete.await_args.args[0][1]["content"]
             assert "【Q2】" in retry_prompt and "【Q1】" not in retry_prompt
 
         refreshed = (await client.get(path)).raise_for_status().json()

@@ -10,9 +10,10 @@ from test_project_autopilot_engine import runtime
 
 from app import project_worker as worker
 from app.services import project_autopilot_engine as api
+from app.services.llm import LLMCallResult
 from app.services.private_model_billing import BillingScope
 
-REPLY = {'content': json.dumps({'observations': [], 'conflicts': [], 'unknowns': []})}
+REPLY = LLMCallResult(ok=True, content=json.dumps({'observations': [], 'conflicts': [], 'unknowns': []}))
 
 
 def test_runtime_total_budget_defaults_to_none():
@@ -25,10 +26,11 @@ def test_runtime_total_budget_defaults_to_none():
 async def test_default_adapter_arguments_remain_without_explicit_total(monkeypatch, mode):
     rt = runtime(api);rt.transport_mode = mode
     calls = []
-    async def chat(self, cfg, system, user, **kwargs):
+    async def chat(self, messages, *, cfg=None, meta_sink=None, **kwargs):
+        assert isinstance(meta_sink, dict)
         calls.append(kwargs)
         return REPLY
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     _, _, meta = await api._ask('verify_cross_module', {'claims': []}, api.CrossResponse, rt)
     assert calls == [{'json_mode': True, 'timeout': 180, 'billing_scope': BillingScope(1, 'project:2:verify_cross_module'), **({'stream': True} if mode == 'sse-v1' else {})}]
     assert meta['io_timeout_seconds'] == meta['stage_timeout_seconds'] == 180
@@ -40,10 +42,11 @@ async def test_explicit_total_changes_execution_only_not_model_or_prompt(monkeyp
     rt = runtime(api);rt.transport_mode = 'sse-v1'
     original_config = deepcopy(rt.llm_config)
     calls = []
-    async def chat(self, cfg, system, user, **kwargs):
-        calls.append((deepcopy(cfg), system, user, kwargs))
+    async def chat(self, messages, *, cfg=None, meta_sink=None, **kwargs):
+        assert isinstance(meta_sink, dict)
+        calls.append((deepcopy(cfg), messages[0]['content'], messages[1]['content'], kwargs))
         return REPLY
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     await api._ask('verify_cross_module', {'claims': []}, api.CrossResponse, rt)
     rt.stage_timeout = total
     _, _, meta = await api._ask('verify_cross_module', {'claims': []}, api.CrossResponse, rt)
@@ -67,7 +70,7 @@ async def test_invalid_explicit_total_is_rejected_before_adapter_call(monkeypatc
     async def chat(*args, **kwargs):
         calls.append(True)
         return REPLY
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     with pytest.raises(api.StageError) as caught:
         await api._ask('verify_cross_module', {'claims': []}, api.CrossResponse, rt)
     assert caught.value.category == 'CONFIG_CHANGED' and calls == []
@@ -83,7 +86,7 @@ async def test_explicit_total_allows_completion_after_io_duration(monkeypatch):
         calls.append(kwargs)
         await asyncio.sleep(.04)
         return REPLY
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     value, _, meta = await api._ask('verify_cross_module', {'claims': []}, api.CrossResponse, rt)
     assert value['observations'] == [] and len(calls) == 1
     assert calls[0]['timeout'] == .01 and calls[0]['total_timeout'] == .2
@@ -96,12 +99,12 @@ async def test_explicit_total_still_cancels_incomplete_stream_once(monkeypatch):
     calls, cancelled = [], []
     async def chat(self, *args, **kwargs):
         calls.append(kwargs)
-        self.last_response_meta = {'stream_done': False, 'sse_events': 7, 'response_body_complete': False}
-        self.last_usage = None
+        if kwargs.get('meta_sink') is not None:
+            kwargs['meta_sink'].update({'stream_done': False, 'sse_events': 7, 'response_body_complete': False})
         try: await asyncio.sleep(1)
         finally: cancelled.append(True)
         return REPLY
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     with pytest.raises(api.StageError) as caught:
         await api._ask('verify_cross_module', {'claims': []}, api.CrossResponse, rt)
     assert caught.value.category == 'REQUEST_TIMEOUT' and len(calls) == len(cancelled) == 1
@@ -115,7 +118,7 @@ async def test_explicit_policy_reaches_stream_adapter_without_changing_wire_payl
     import httpx
     from test_llm_stream_transport import DONE, Body, frame, install
     rt = runtime(api);rt.transport_mode = 'sse-v1';rt.stage_timeout = 300
-    body = Body([frame(REPLY['content']) + frame(finish='stop') + DONE])
+    body = Body([frame(REPLY.content) + frame(finish='stop') + DONE])
     io_limits = []
     async def response(request):
         io_limits.append(dict(request.extensions['timeout']))

@@ -15,6 +15,12 @@ from sqlalchemy import select
 from app.generation_i18n import generation_message, saved_language
 from app.i18n import message as localized_message
 from app.models import CompetencySnapshot, ScoringRun, ScoringStep, SkillState, Trace, Workspace
+from app.observability import (
+    bind_correlation_context,
+    current_correlation_id,
+    current_trace_id,
+    get_logger,
+)
 from app.services import assessment_jobs as jobs
 from app.services.assessment_rubric import JUDGE_VERSION, AssessmentJudgeError, Judgement, validate_judgement
 from app.services.assessment_versions import digest
@@ -163,45 +169,147 @@ def save_outbox(path,claim,result):
     return target
 
 
-def rule_result(payload):
-    from app.services.assessment_versions import mcq_rubric
-    from app.services.scorer import score_question
-    payload=deepcopy(payload)
-    if payload['qtype']=='mcq':payload['rubric']=mcq_rubric(payload.get('rubric'),payload.get('options'))
-    q=SimpleNamespace(**payload)
-    submitted=payload.get('submitted_answer') or {}
+def _format_rule_result(
+    payload,
+    result,
+    *,
+    reasoning: str | None = None,
+    judge_version: str = 'rule-v2',
+    semantic_matches: set[int] | None = None,
+    usage: dict | None = None,
+):
     language = saved_language(payload.get('generation_language'))
-    choice=submitted.get('choice_index')
-    if q.qtype=='mcq' and choice is not None and (type(choice) is not int or not 0<=choice<len(payload['options'])):
-        raise AssessmentJudgeError('INVALID_INPUT','冻结选项不属于本题，不能生成有效成绩')
-    if q.qtype=='open' and (submitted.get('text_answer') or '').strip():
-        raise AssessmentJudgeError('INVALID_INPUT','非空开放题不得规则降级评分')
-    result=score_question(q,choice_index=submitted.get('choice_index'),text=None)
-    rubric=payload.get('rubric') or {};maximum=float(rubric.get('max_points',5))
-    criteria=[{'criterion_id':c['criterion_id'],'title':c['title'],'score':0,'max_score':4,
-        'answer_quotes':[],'satisfied_anchors':[next(a['anchor_id'] for a in c['score_anchors'] if a['score']==0)],
-        'missing_points':[c['title']],'reasoning_summary':generation_message('grade.blank_criterion', language),
-        'why_not_higher':generation_message('grade.blank_improve', language)} for c in rubric.get('criteria',[])]
+    qtype = payload.get('qtype', 'open')
+    rubric = payload.get('rubric') or {}
+    maximum = float(rubric.get('max_points', 5))
+    criteria = [{
+        'criterion_id': c['criterion_id'],
+        'title': c['title'],
+        'score': 0,
+        'max_score': 4,
+        'answer_quotes': [],
+        'satisfied_anchors': [next(a['anchor_id'] for a in c['score_anchors'] if a['score'] == 0)],
+        'missing_points': [c['title']],
+        'reasoning_summary': generation_message('grade.blank_criterion', language),
+        'why_not_higher': generation_message('grade.blank_improve', language),
+    } for c in rubric.get('criteria', [])]
+
     def names(values):
-        return [p.get('title','') if isinstance(p,dict) else str(p) for p in values]
-    return {**result,'max_points':maximum,'overall_score':100*result['points']/maximum,
-        'hit':names(result.get('hits',[])),'missing':names(result.get('misses',[])) or [c['title'] for c in criteria],
-        'reasoning':generation_message('grade.blank_answer' if q.qtype=='open' else 'grade.multiple_choice', language),
-        'criterion_scores':criteria,'question_id':payload['question_id'],
-        'answer_revision_id':payload['answer_revision_id'],'rubric_version':rubric.get('rubric_version',digest(rubric)),
-        'judge_version':'rule-v2','validation_status':'VALID','confidence_status':'DETERMINISTIC_RULE',
-        'calibration_status':rubric.get('calibration_status','UNASSESSED'),'needs_human_review':False,
-        'usage':{'model_calls':0},'request_meta':{'request_started':False}}
+        return [p.get('title', '') if isinstance(p, dict) else str(p) for p in values]
+
+    default_reason = (
+        generation_message('grade.blank_answer', language)
+        if qtype in ('open', 'code')
+        else generation_message('grade.multiple_choice', language)
+    )
+    formatted = {
+        'verdict': result['verdict'],
+        'points': float(result['points']),
+        'hits': result.get('hits', []),
+        'misses': result.get('misses', []),
+        'max_points': maximum,
+        'overall_score': round(100 * float(result['points']) / maximum, 1) if maximum else 0.0,
+        'hit': names(result.get('hits', [])),
+        'missing': names(result.get('misses', [])) or [c['title'] for c in criteria],
+        'reasoning': reasoning or default_reason,
+        'criterion_scores': criteria,
+        'question_id': payload['question_id'],
+        'answer_revision_id': payload['answer_revision_id'],
+        'rubric_version': rubric.get('rubric_version', digest(rubric)),
+        'judge_version': judge_version,
+        'validation_status': 'VALID',
+        'confidence_status': 'DETERMINISTIC_RULE' if judge_version == 'rule-v2' else 'HYBRID_SEMANTIC',
+        'calibration_status': rubric.get('calibration_status', 'UNASSESSED'),
+        'needs_human_review': False,
+        'usage': usage or {'model_calls': 0},
+        'request_meta': {'request_started': bool(usage and usage.get('model_calls'))},
+    }
+    if semantic_matches:
+        formatted['semantic_matches'] = sorted(semantic_matches)
+    return formatted
 
 
-def cached_result(path,claim):
-    if not path.exists():return None
-    saved=json.loads(path.read_text(encoding='utf-8'))
-    if any(saved.get(k)!=getattr(claim,k) for k in ('run_id','step_id','input_hash','generation')):
+def rule_result(payload, *, semantic_matches: set[int] | None = None, semantic_usage: dict | None = None):
+    from app.services.assessment_versions import (
+        fill_blank_rubric,
+        mcq_rubric,
+        multi_choice_rubric,
+        spot_bug_rubric,
+    )
+    from app.services.scorer import score_fill_blank, score_question
+
+    payload = deepcopy(payload)
+    qtype = payload['qtype']
+    if qtype in ('mcq', 'single_choice'):
+        payload['rubric'] = mcq_rubric(payload.get('rubric'), payload.get('options'))
+    elif qtype == 'multi_choice':
+        payload['rubric'] = multi_choice_rubric(payload.get('rubric'), payload.get('options'))
+    elif qtype == 'fill_blank':
+        payload['rubric'] = fill_blank_rubric(payload.get('rubric'), payload.get('title'))
+    elif qtype == 'spot_bug':
+        payload['rubric'] = spot_bug_rubric(payload.get('rubric'), payload.get('options'))
+
+    q = SimpleNamespace(**payload)
+    submitted = payload.get('submitted_answer') or {}
+    structured = submitted.get('structured_answer')
+    choice = submitted.get('choice_index')
+    options = payload.get('options') or []
+    if qtype in ('mcq', 'single_choice') and choice is not None and (type(choice) is not int or not 0 <= choice < len(options)):
+        raise AssessmentJudgeError('INVALID_INPUT', '冻结选项不属于本题，不能生成有效成绩')
+    if qtype == 'multi_choice' and structured is not None:
+        indices = structured.get('choice_indices')
+        if not isinstance(indices, list) or any(type(i) is not int or not 0 <= i < len(options) for i in indices):
+            raise AssessmentJudgeError('INVALID_INPUT', '多选冻结选项不合法，不能生成有效成绩')
+    if qtype == 'spot_bug':
+        eff_choice = choice if choice is not None else (structured.get('choice_index') if isinstance(structured, dict) else None)
+        if eff_choice is not None and (not options or type(eff_choice) is not int or not 0 <= eff_choice < len(options)):
+            raise AssessmentJudgeError('INVALID_INPUT', '排错题冻结选项不合法，不能生成有效成绩')
+    if qtype in ('open', 'code') and (submitted.get('text_answer') or '').strip():
+        raise AssessmentJudgeError('INVALID_INPUT', '非空开放题不得规则降级评分')
+
+    if qtype == 'fill_blank':
+        blanks = (structured or {}).get('blanks')
+        if blanks is None and isinstance(submitted.get('text_answer'), str) and submitted.get('text_answer').strip():
+            blanks = [part.strip() for part in submitted['text_answer'].split('|')]
+        spec_count = len((payload.get('rubric') or {}).get('blanks') or [])
+        valid_semantic = {
+            i for i in (semantic_matches or set())
+            if type(i) is int and 0 <= i < spec_count and blanks and i < len(blanks) and str(blanks[i]).strip()
+        }
+        result = score_fill_blank(q, blanks, semantic_matches=valid_semantic)
+        used_semantic = bool(valid_semantic)
+        return _format_rule_result(
+            payload,
+            result,
+            judge_version='rule-semantic-v2' if used_semantic else 'rule-v2',
+            semantic_matches=valid_semantic if used_semantic else None,
+            usage=semantic_usage if used_semantic else None,
+        )
+
+    result = score_question(
+        q,
+        choice_index=choice,
+        text=submitted.get('text_answer') if qtype == 'spot_bug' else None,
+        structured_answer=structured,
+    )
+    return _format_rule_result(payload, result)
+
+
+def cached_result(path, claim):
+    if not path.exists():
+        return None
+    saved = json.loads(path.read_text(encoding='utf-8'))
+    if any(saved.get(k) != getattr(claim, k) for k in ('run_id', 'step_id', 'input_hash', 'generation')):
         raise ValueError('outbox identity mismatch')
-    result=saved['result'];payload=claim.payload
-    if result.get('judge_version')=='rule-v2':
-        return rule_result(payload)
+    result = saved['result']
+    payload = claim.payload
+    if result.get('judge_version') in ('rule-v2', 'rule-semantic-v2'):
+        saved_sem = {i for i in (result.get('semantic_matches') or []) if type(i) is int}
+        rebuilt = rule_result(payload, semantic_matches=saved_sem or None, semantic_usage=result.get('usage'))
+        return {
+            **rebuilt,
+            'request_meta': {**(rebuilt.get('request_meta') or {}), 'recovered_from_local_outbox': True, 'request_started': False},
+        }
     if isinstance(result.get('raw_response'),str):
         fields=json.loads(result['raw_response'])
     else:
@@ -231,16 +339,92 @@ def _validate_project_result(result, payload):
         raise
 
 
-async def evaluate(claim,cfg,repair=None):
-    payload=claim.payload;submitted=payload.get('submitted_answer') or {}
-    if payload['qtype']=='mcq' or not (submitted.get('text_answer') or '').strip():return rule_result(payload)
-    if not all(cfg.get(k) for k in ('provider','model','base_url','api_key')):
-        raise AssessmentJudgeError('NOT_CONFIGURED','尚未配置可用评分模型，原答已保存')
-    result = await judge_frozen_answer(AgentAdapter(),question_id=payload['question_id'],
-        answer_revision_id=payload['answer_revision_id'],title=payload['title'],skill_name=payload.get('skill_name'),
-        rubric=payload['rubric'],text=submitted.get('text_answer'),llm_config=cfg,timeout=90,
-        repair_diagnostic=repair, billing_scope=BillingScope(claim.workspace_id, f"assessment:{claim.run_id}:step:{claim.step_id}"),
-        language=saved_language(payload['generation_language']) if 'generation_language' in payload else None)
+async def _semantic_fill_blank_matches(claim, cfg, payload, blanks, unmatched_indices) -> tuple[set[int], dict | None]:
+    """Optional semantic equivalence track for non-empty fill_blank slots when LLM is configured."""
+    if not unmatched_indices or not all(cfg.get(k) for k in ('provider', 'model', 'base_url', 'api_key')):
+        return set(), None
+    from pydantic import BaseModel, Field
+
+    class BlankCheck(BaseModel):
+        equivalent_indices: list[int] = Field(default_factory=list)
+
+    spec_blanks = (payload.get('rubric') or {}).get('blanks') or []
+    items = []
+    for idx in unmatched_indices:
+        if idx < len(spec_blanks) and idx < len(blanks) and str(blanks[idx]).strip():
+            spec = spec_blanks[idx]
+            items.append({
+                'index': idx,
+                'label': spec.get('label', f'blank_{idx}'),
+                'accepted_keywords': spec.get('accepted_keywords', []),
+                'semantic_hint': spec.get('semantic_hint', ''),
+                'candidate_answer': str(blanks[idx]).strip(),
+            })
+    if not items:
+        return set(), None
+    try:
+        from app.services.llm import prompt_messages
+
+        res = await AgentAdapter().complete_structured(
+            prompt_messages(
+                'You check strict technical equivalence for fill-in-the-blank answers. '
+                'Return {"equivalent_indices": [int, ...]} listing only indices where the candidate answer is technically equivalent to accepted_keywords.',
+                json.dumps({'question': payload.get('title', ''), 'blanks': items}, ensure_ascii=False),
+            ),
+            BlankCheck,
+            cfg=cfg,
+            timeout=30,
+            billing_scope=BillingScope(claim.workspace_id, f"assessment:{claim.run_id}:step:{claim.step_id}:blank"),
+        )
+        if res.ok and res.parsed is not None:
+            valid_set = set(unmatched_indices)
+            matched = {i for i in res.parsed.equivalent_indices if type(i) is int and i in valid_set}
+            usage = {**(res.usage or {}), 'model_calls': res.calls or 1}
+            return matched, usage
+    except Exception:
+        log.warning('fill_blank semantic check fell back to deterministic keywords', exc_info=True)
+    return set(), None
+
+
+async def evaluate(claim, cfg, repair=None):
+    payload = claim.payload
+    qtype = payload['qtype']
+    submitted = payload.get('submitted_answer') or {}
+    if qtype in ('mcq', 'single_choice', 'multi_choice', 'spot_bug'):
+        return rule_result(payload)
+    if qtype == 'fill_blank':
+        from app.services.assessment_versions import fill_blank_rubric
+        from app.services.scorer import score_fill_blank
+
+        validated_payload = deepcopy(payload)
+        validated_payload['rubric'] = fill_blank_rubric(validated_payload.get('rubric'), validated_payload.get('title'))
+        structured = submitted.get('structured_answer') or {}
+        blanks = structured.get('blanks')
+        if blanks is None and isinstance(submitted.get('text_answer'), str) and submitted.get('text_answer').strip():
+            blanks = [part.strip() for part in submitted['text_answer'].split('|')]
+        base = score_fill_blank(SimpleNamespace(**validated_payload), blanks)
+        semantic, sem_usage = await _semantic_fill_blank_matches(
+            claim, cfg, validated_payload, blanks or [], base.get('unmatched_indices') or []
+        )
+        return rule_result(validated_payload, semantic_matches=semantic, semantic_usage=sem_usage)
+    if not (submitted.get('text_answer') or '').strip():
+        return rule_result(payload)
+    if not all(cfg.get(k) for k in ('provider', 'model', 'base_url', 'api_key')):
+        raise AssessmentJudgeError('NOT_CONFIGURED', '尚未配置可用评分模型，原答已保存')
+    result = await judge_frozen_answer(
+        AgentAdapter(),
+        question_id=payload['question_id'],
+        answer_revision_id=payload['answer_revision_id'],
+        title=payload['title'],
+        skill_name=payload.get('skill_name'),
+        rubric=payload['rubric'],
+        text=submitted.get('text_answer'),
+        llm_config=cfg,
+        timeout=90,
+        repair_diagnostic=repair,
+        billing_scope=BillingScope(claim.workspace_id, f"assessment:{claim.run_id}:step:{claim.step_id}"),
+        language=saved_language(payload['generation_language']) if 'generation_language' in payload else None,
+    )
     return _validate_project_result(result, payload)
 
 
@@ -250,32 +434,36 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
         await require_normal(session)
         if not await jobs.heartbeat(session,claim,lease_seconds):return
         run=await session.get(ScoringRun,claim.run_id)
-        cfg,_,_=await runtime_config(session,claim.workspace_id,require_consent=False)
-        cfg = jobs.scoring_config(cfg, (run.meta or {}).get('scoring_route', 'default'))
-        if run.model_fingerprint!=model_fingerprint(cfg) or run.judge_version!=JUDGE_VERSION:
-            await jobs.fail_step(session,claim,AssessmentJudgeError('CONFIG_CHANGED','模型或评分器版本已改变，不能混合旧评分；请创建影子复核'))
-            return
-        if run.mode == 'PRACTICE' and not is_bank_practice_snapshot(claim.payload):
-            from fastapi import HTTPException
-
-            from app.models.learning_feedback import LearningGoal, LearningSubmission
-            from app.services.learning_feedback import assert_goal_sources
-            submission = await session.scalar(select(LearningSubmission).where(
-                LearningSubmission.scoring_run_id == run.id, LearningSubmission.workspace_id == run.workspace_id))
-            goal = await session.get(LearningGoal, submission.goal_id) if submission else None
-            try:
-                if goal is None:
-                    raise HTTPException(409, localized_message("errors.the_practice_source_link_is_missing_and_needs_review"))
-                await assert_goal_sources(session, await session.get(Workspace, run.workspace_id), goal)
-            except HTTPException as error:
-                await jobs.fail_step(session, claim, AssessmentJudgeError('SOURCE_CHANGED', str(error.detail)))
+        run_meta = run.meta or {}
+        corr_id = getattr(claim, 'correlation_id', '') or run_meta.get('correlation_id') or current_correlation_id()
+        trace_hdr = getattr(claim, 'trace_id', '') or run_meta.get('trace_id') or current_trace_id()
+        with bind_correlation_context(corr_id, trace_hdr):
+            cfg,_,_=await runtime_config(session,claim.workspace_id,require_consent=False)
+            cfg = jobs.scoring_config(cfg, run_meta.get('scoring_route', 'default'))
+            if run.model_fingerprint!=model_fingerprint(cfg) or run.judge_version!=JUDGE_VERSION:
+                await jobs.fail_step(session,claim,AssessmentJudgeError('CONFIG_CHANGED','模型或评分器版本已改变，不能混合旧评分；请创建影子复核'))
                 return
-        step=await session.get(ScoringStep,claim.step_id)
-        repair=step.error if step.repair_count else None
-        unknown=bool(step.attempts and step.attempts[-1].get('outcome')=='OUTCOME_UNKNOWN')
-        path=outbox_path(str(session.get_bind().url),claim)
-        lease=ConfirmedLease.before_rpc(lease_seconds)
-        if not await jobs.heartbeat(session,claim,lease_seconds):return
+            if run.mode == 'PRACTICE' and not is_bank_practice_snapshot(claim.payload):
+                from fastapi import HTTPException
+
+                from app.models.learning_feedback import LearningGoal, LearningSubmission
+                from app.services.learning_feedback import assert_goal_sources
+                submission = await session.scalar(select(LearningSubmission).where(
+                    LearningSubmission.scoring_run_id == run.id, LearningSubmission.workspace_id == run.workspace_id))
+                goal = await session.get(LearningGoal, submission.goal_id) if submission else None
+                try:
+                    if goal is None:
+                        raise HTTPException(409, localized_message("errors.the_practice_source_link_is_missing_and_needs_review"))
+                    await assert_goal_sources(session, await session.get(Workspace, run.workspace_id), goal)
+                except HTTPException as error:
+                    await jobs.fail_step(session, claim, AssessmentJudgeError('SOURCE_CHANGED', str(error.detail)))
+                    return
+            step=await session.get(ScoringStep,claim.step_id)
+            repair=step.error if step.repair_count else None
+            unknown=bool(step.attempts and step.attempts[-1].get('outcome')=='OUTCOME_UNKNOWN')
+            path=outbox_path(str(session.get_bind().url),claim)
+            lease=ConfirmedLease.before_rpc(lease_seconds)
+            if not await jobs.heartbeat(session,claim,lease_seconds):return
     record_path=None
     identity=None
     async def evaluate_and_publish():
@@ -297,24 +485,32 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
         return applied
     async def renew():
         async with factory() as session:return await jobs.heartbeat(session,claim,lease_seconds)
-    try:
-        applied=await run_with_lease(evaluate_and_publish(),renew,lease,heartbeat_seconds)
-        if applied:await remove_acknowledged_outbox(factory,record_path,identity)
-    except LostLease:
-        pass
-    except asyncio.CancelledError:
+    with bind_correlation_context(corr_id, trace_hdr):
         try:
-            async with asyncio.timeout(2):
-                async with factory() as session:
-                    await jobs.fail_step(session,claim,AssessmentJudgeError('OUTCOME_UNKNOWN',
-                        '后台任务已中断，调用结果与费用未知；请检查后显式重试'))
-        except Exception:
-            record_failure(FailureCode.OUTBOX_RETAINED)
-    except Exception as exc:
-        if (record_path is not None or path.exists()) and not isinstance(exc,AssessmentJudgeError):
-            record_failure(FailureCode.OUTBOX_RETAINED)
-        else:
-            async with factory() as session:await jobs.fail_step(session,claim,exc)
+            applied=await run_with_lease(evaluate_and_publish(),renew,lease,heartbeat_seconds)
+            if applied:
+                await remove_acknowledged_outbox(factory,record_path,identity)
+                get_logger('careerpilot.assessment_worker').info(
+                    'assessment.step.completed',
+                    run_id=claim.run_id,
+                    step_id=claim.step_id,
+                    exam_id=claim.exam_id,
+                )
+        except LostLease:
+            pass
+        except asyncio.CancelledError:
+            try:
+                async with asyncio.timeout(2):
+                    async with factory() as session:
+                        await jobs.fail_step(session,claim,AssessmentJudgeError('OUTCOME_UNKNOWN',
+                            '后台任务已中断，调用结果与费用未知；请检查后显式重试'))
+            except Exception:
+                record_failure(FailureCode.OUTBOX_RETAINED)
+        except Exception as exc:
+            if (record_path is not None or path.exists()) and not isinstance(exc,AssessmentJudgeError):
+                record_failure(FailureCode.OUTBOX_RETAINED)
+            else:
+                async with factory() as session:await jobs.fail_step(session,claim,exc)
 
 
 PUBLICATION_MAX_ATTEMPTS=3

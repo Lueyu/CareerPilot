@@ -15,6 +15,7 @@ import pytest_asyncio
 
 from app.config import Settings
 from app.services import podcast_content, podcast_voice
+from app.services.llm import LLMCallResult
 from app.services.podcast_content import PodcastAudioError, PodcastScriptError, make_scripts, synthesize_mp3
 
 _SOURCE_URL = "https://docs.stripe.com/api/idempotent_requests"
@@ -46,7 +47,7 @@ def episode(**changes):
 
 
 def completion(*episodes):
-    return {"content": json.dumps({"episodes": episodes}, ensure_ascii=False)}
+    return LLMCallResult(ok=True, content=json.dumps({"episodes": episodes}, ensure_ascii=False))
 
 
 @pytest.fixture
@@ -63,7 +64,7 @@ def configured(monkeypatch, normal_recovery_for_session_double):
     )
     monkeypatch.setattr(podcast_content, "get_settings", lambda: env)
     adapter = AsyncMock(return_value=completion(episode()))
-    monkeypatch.setattr(podcast_content.AgentAdapter, "chat_with", adapter)
+    monkeypatch.setattr(podcast_content.AgentAdapter, "complete", adapter)
     session = SimpleNamespace(get=AsyncMock(return_value=None))
     return session, adapter
 
@@ -77,7 +78,9 @@ async def test_draft_uses_workspace_model_and_keeps_visible_source_details(confi
         '<!-- internal-note --><p>通过 <a href="' + _SOURCE_URL + '">Stripe 公开文档</a>核对。</p>'
     )
     result = await make_scripts(session, 27, **{**_QUESTION, "answer": markup, "source": "题库"})
-    config, prompt, request = adapter.await_args.args
+    messages = adapter.await_args.args[0]
+    config = adapter.await_args.kwargs["cfg"]
+    prompt, request = messages[0]["content"], messages[1]["content"]
     sent = json.loads(request)
     assert session.get.await_args.args[1] == "llm:27"
     assert config["model"] == "workspace-model"
@@ -121,7 +124,8 @@ async def test_language_selects_prompt_validation_and_synthesis(configured, monk
         )
     adapter.return_value = completion(draft)
     result, = await make_scripts(session, 27, **_QUESTION, language=language)
-    _, prompt, request = adapter.await_args.args
+    messages = adapter.await_args.args[0]
+    prompt, request = messages[0]["content"], messages[1]["content"]
     assert json.loads(request)["language"] == language
     assert ("conversational English" if language == "en" else "四十个英文单词") in prompt
     assert draft["interview_answer"] in result["script"]
@@ -228,15 +232,15 @@ async def test_series_preserves_plain_answer_and_episode_order(configured):
     adapter.return_value = completion(*topics)
     answer = "Look up List<Compensation> for orders where count > 1.\n" + _QUESTION["answer"]
     result = await make_scripts(session, 27, **{**_QUESTION, "series": True, "answer": answer})
-    assert json.loads(adapter.await_args.args[2])["answer"] == answer
+    assert json.loads(adapter.await_args.args[0][1]["content"])["answer"] == answer
     assert [part["title"] for part in result] == [part["title"] for part in topics]
     assert [call.args[1] for call in session.get.await_args_list] == ["llm:27", "llm"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("response, series, reason", [
-    (None, False, "已配置的模型"),
-    ({"content": "private-provider-reply"}, False, "完整"),
+    (LLMCallResult(ok=False, error={"kind": "network"}), False, "已配置的模型"),
+    (LLMCallResult(ok=True, content="private-provider-reply"), False, "完整"),
     (completion(), False, "缺少关键细节"),
     (completion(episode(), episode(title="第二集")), False, "多集"),
     (completion(episode(), episode(title="第二集")), True, "重复"),

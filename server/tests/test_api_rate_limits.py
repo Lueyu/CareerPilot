@@ -102,6 +102,7 @@ async def test_failed_auth_or_scope_spoof_does_not_drain_victim(api):
 @pytest.mark.asyncio
 async def test_actual_llm_route_zero_paid_work_and_no_partial_write_debit(api, monkeypatch, caplog):
     from app.api.v1 import settings as settings_api
+    from app.services.llm import LLMCallResult
 
     client, cfg, factory, workspace = api
     cfg.api_rate_limits = policy(burst=2)
@@ -112,10 +113,10 @@ async def test_actual_llm_route_zero_paid_work_and_no_partial_write_debit(api, m
 
     async def paid(*args, **kwargs):
         calls.append(kwargs["billing_scope"].workspace_id)
-        return {"content": "OK"}
+        return LLMCallResult(ok=True, content="OK")
 
     monkeypatch.setattr(settings_api, "get_llm_config", config)
-    monkeypatch.setattr(settings_api.adapter, "chat_with", paid)
+    monkeypatch.setattr(settings_api.adapter, "complete", paid)
     body = {"api_key": "synthetic-only"}
     assert (await client.post("/settings/llm/test", json=body)).json()["ok"]
     before = await counts(factory, f"workspace:{workspace.id}")

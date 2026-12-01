@@ -3,6 +3,7 @@ import importlib
 import importlib.util
 import json
 from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -148,17 +149,17 @@ async def test_split_followup_requests_from_every_child_are_not_lost(monkeypatch
         'path': 'src/dependency.py', 'blob_oid': 'd' * 40})
     plan = split_api().create_plan(ctx, parent, groups, artifacts=artifacts)
     ctx = {**ctx, 'source_splits': [plan]}
-    old_chat = api.AgentAdapter.chat_with
-    async def chat(self, cfg, system, user, **kwargs):
-        response = await old_chat(self, cfg, system, user, **kwargs)
-        request = json.loads(user); value = json.loads(response['content'])
+    old_chat = api.AgentAdapter.complete
+    async def chat(self, messages, *, cfg=None, **kwargs):
+        response = await old_chat(self, messages, cfg=cfg, **kwargs)
+        request = json.loads(messages[1]['content']); value = json.loads(response.content)
         if request['task'] == 'analyze_module' and any(s['path'] == groups[1][0]['path'] for s in request['sources']):
             value['read_requests'] = [{'path': 'src/dependency.py', 'reason': 'Fixture caller edge requires verification'}]
             value['dependencies'] = deepcopy(value['read_requests'])
             value['unknowns'] = ['Fixture dependency initially unread']
             value['dependency_scope_complete'] = False
-        return {**response, 'content': json.dumps(value)}
-    monkeypatch.setattr(api.AgentAdapter, 'chat_with', chat)
+        return replace(response, content=json.dumps(value))
+    monkeypatch.setattr(api.AgentAdapter, 'complete', chat)
     # Keep the existing valid plan partition stable: a second planning partition
     # would itself add the dependency as a new module instead of exercising reads.
     monkeypatch.setattr(api, '_manifest_partitions', lambda manifest, budget: [[e for e in manifest['entries'] if e['path'] != 'src/dependency.py']])

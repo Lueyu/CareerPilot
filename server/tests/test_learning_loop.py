@@ -239,13 +239,15 @@ async def test_teaching_uses_source_observation_and_keeps_private_material_scope
     task.content = {"observation": {"answer_excerpt": "SOURCE_ANSWER_SENTINEL",
         "criterion": "检索评估", "criterion_detail": "SOURCE_RUBRIC_SENTINEL"}}
     await db_session.flush()
+    from app.services.llm import LLMCallResult
+
     class CapturingAdapter:
         active = True
         user = ""
-        async def chat(self, system, user, **kwargs):
-            self.user = user
-            return {"content": json.dumps({"analogy":"a", "example":"b", "principles":["c"],
-                                           "steps":["d"], "verify":"e"})}
+        async def complete(self, messages, **kwargs):
+            self.user = messages[1]["content"]
+            return LLMCallResult(ok=True, content=json.dumps({"analogy":"a", "example":"b", "principles":["c"],
+                                           "steps":["d"], "verify":"e"}))
     adapter = CapturingAdapter()
     await build_teaching_content(db_session, adapter, task=task, skill_name=skill.name, skill_key=skill.key)
     assert "SOURCE_ANSWER_SENTINEL" in adapter.user

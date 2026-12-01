@@ -67,7 +67,7 @@ async def test_manual_strong_unavailable_and_budget_do_not_fabricate_results(mon
 
 @pytest.mark.asyncio
 async def test_structured_repair_records_each_generation_and_caps_calls(monkeypatch, db_session, test_workspace):
-    from app.services.llm import AgentAdapter
+    from app.services.llm import AgentAdapter, LLMCallResult
     db, ws = db_session, test_workspace
     monkeypatch.setattr(engine, "SessionLocal", async_sessionmaker(db.bind, expire_on_commit=False))
     async def config():
@@ -75,9 +75,9 @@ async def test_structured_repair_records_each_generation_and_caps_calls(monkeypa
     monkeypatch.setattr(engine, "get_llm_config", config)
     monkeypatch.setattr(get_settings(), "study_strong_model", "fixture-strong")
     responses = ["初稿，缺少图形", '静态解释\n```study-blocks\n[{"type":"demo","preset":"retry","title":"重试","summary":"假设"}]\n```']
-    async def respond(self, cfg, system, user, **kw):
-        return {"content": responses.pop(0)}
-    monkeypatch.setattr(AgentAdapter, "chat_with", respond)
+    async def respond(self, messages, *, cfg=None, **kw):
+        return LLMCallResult(ok=True, content=responses.pop(0))
+    monkeypatch.setattr(AgentAdapter, "complete", respond)
     sid = (await api.create(api.StartSession(), db, ws))["id"]
     pending = BackgroundTasks()
     await api.send(sid, api.NewMessage(content="演示重试", action="demo", request_id="demo"), pending,db,ws)
@@ -106,12 +106,15 @@ def test_pinned_remote_snapshot_does_not_confuse_changed_or_uncited_code():
 
 
 def test_long_thread_budget_preserves_latest_question_and_older_source_ids():
-    from app.services.study_chat import fit_request
-    material = {"turns":[{"id":i,"speaker":"user","text":"重复的背景"*600} for i in range(10)]}
-    fitted = fit_request(material,"这一步为什么重复？","中文教学",16000)
-    assert fitted.endswith("这一步为什么重复？")
-    assert "earlier_excerpts" in fitted and '"id": 9' in fitted
-    assert len(fitted.encode()) <= 16000
+    from app.services.study_chat import fit_messages
+    from app.services.token_counter import DEFAULT_TOKEN_COUNTER
+    material = {"turns":[{"id":i,"speaker":"user","text":"重复的背景"*1200} for i in range(10)]}
+    fitted = fit_messages(material,"这一步为什么重复？","中文教学",16000)
+    assert fitted[0] == {"role": "system", "content": "中文教学"}
+    assert fitted[-1]["role"] == "user"
+    assert fitted[-1]["content"].endswith("这一步为什么重复？")
+    assert "earlier_excerpts" in fitted[-1]["content"] and "9" in fitted[-1]["content"]
+    assert DEFAULT_TOKEN_COUNTER.count_messages(fitted).tokens <= 16000
 
 
 def test_short_search_terms_are_identifier_words():

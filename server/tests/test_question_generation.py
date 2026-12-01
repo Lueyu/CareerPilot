@@ -195,16 +195,19 @@ async def test_api_generation_uses_effective_config_and_keeps_usage(monkeypatch)
     p = protocol()
     calls = []
 
+    from app.services.llm import LLMCallResult
+
     class Adapter:
         async def _effective(self):
             calls.append("config")
             return {"provider": "configured", "model": "chosen-model", "api_key": "secret", "base_url": "https://example.invalid"}
 
-        async def chat_with(self, cfg, system, user, **kwargs):
+        async def complete(self, messages, *, cfg=None, **kwargs):
             calls.append("call")
             assert cfg["model"] == "chosen-model"
+            assert messages[1]["content"] == "prompt"
             assert kwargs["json_mode"] is True
-            return {"content": '{"schema_version":1}', "usage": {"total_tokens": 123}}
+            return LLMCallResult(ok=True, content='{"schema_version":1}', usage={"total_tokens": 123})
 
     monkeypatch.setattr(p, "AgentAdapter", Adapter)
     result = await p.generate_response("prompt")
@@ -218,14 +221,16 @@ async def test_api_generation_uses_effective_config_and_keeps_usage(monkeypatch)
 @pytest.mark.asyncio
 @pytest.mark.parametrize("configured", [False, True])
 async def test_api_unavailable_is_failure_without_rule_fallback(monkeypatch, configured):
+    from app.services.llm import LLMCallResult
+
     p = protocol()
 
     class Adapter:
         async def _effective(self):
             return {"provider": "configured", "api_key": "secret", "base_url": "https://example.invalid"} if configured else {}
 
-        async def chat_with(self, *args, **kwargs):
-            return None
+        async def complete(self, *args, **kwargs):
+            return LLMCallResult(ok=False, error={"kind": "network"})
 
     monkeypatch.setattr(p, "AgentAdapter", Adapter)
     with pytest.raises(RuntimeError):
@@ -240,7 +245,7 @@ async def test_api_exception_does_not_persist_provider_credentials(monkeypatch):
         async def _effective(self):
             return {"provider": "configured", "api_key": "secret-key", "base_url": "https://example.invalid"}
 
-        async def chat_with(self, *args, **kwargs):
+        async def complete(self, *args, **kwargs):
             raise RuntimeError("request included Authorization: Bearer secret-key")
 
     monkeypatch.setattr(p, "AgentAdapter", Adapter)

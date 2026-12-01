@@ -162,7 +162,7 @@ def test_restore_rejects_original_database_before_any_connection(tmp_path):
     script = Path(__file__).resolve().parents[2] / "deploy" / "restore.ps1"
     receipt = tmp_path / "restore-receipt.json"
     result = subprocess.run(
-        [shell, "-NoProfile", "-NonInteractive", "-File", str(script),
+        [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-NonInteractive", "-File", str(script),
          "-BackupFile", str(tmp_path / "unused.dump"), "-TargetDatabase", "careerpilot", "-ReceiptFile", str(receipt)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
     )
@@ -178,7 +178,7 @@ def test_failed_backup_does_not_leave_a_fake_archive_or_claim_success(tmp_path):
     assert shell is not None
     script = Path(__file__).resolve().parents[2] / "deploy" / "backup.ps1"
     result = subprocess.run(
-        [shell, "-NoProfile", "-NonInteractive", "-File", str(script),
+        [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-NonInteractive", "-File", str(script),
          "-Database", "nonexistent_" + uuid4().hex + "_test", "-OutDir", str(tmp_path)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
     )
