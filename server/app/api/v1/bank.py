@@ -664,21 +664,25 @@ def _parse_llm_questions(content: str) -> list[dict]:
     return out[:20]
 
 
+BANK_IMPORT_EXTRACT_SYSTEM = (
+    "你是面经解析引擎。从用户粘贴的面试记录中提取面试题。"
+    '返回 JSON 对象 {"questions": [{"title": str, '
+    '"skill_key": one of agent/tools/memory/rag/eval/backend/reliability/deploy, '
+    '"confidence": 0-1, "draft_answer": str(原文中的答案要点, 没有就留空), '
+    '"company": str, "level": str}]}。不要解释。'
+    'title、draft_answer、company 和 level 是原文资料，保留原文措辞和语言，不翻译。'
+    "\n"
+    + SOURCE_AUTHORITY_CONTRACT
+)
+
+
 async def _extract_questions(text: str, *, billing_scope=None) -> list[dict]:
     """LLM 优先。长文本或 LLM 无结果时，用规则扫描全文。"""
     prompt_limit = 8000
     model_candidates = []
     adapter = AgentAdapter()
     if adapter.active:
-        sys_prompt = (
-            "你是面经解析引擎。从用户粘贴的面试记录中提取面试题。"
-            '返回 JSON 对象 {"questions": [{"title": str, '
-            '"skill_key": one of agent/tools/memory/rag/eval/backend/reliability/deploy, '
-            '"confidence": 0-1, "draft_answer": str(原文中的答案要点, 没有就留空), '
-            '"company": str, "level": str}]}。不要解释。'
-            'title、draft_answer、company 和 level 是原文资料，保留原文措辞和语言，不翻译。'
-        )
-        sys_prompt += "\n" + SOURCE_AUTHORITY_CONTRACT
+        sys_prompt = BANK_IMPORT_EXTRACT_SYSTEM
         try:
             out = await adapter.complete(
                 prompt_messages(with_output_language(sys_prompt), source_json({"document": text[:prompt_limit]})),

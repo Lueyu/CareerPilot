@@ -221,6 +221,7 @@ class AgentAdapter:
         billing_scope: BillingScope | None = None,
         billing_override: Any = None,
         meta_sink: dict[str, Any] | None = None,
+        prompt_bundle: str | None = None,
     ) -> LLMCallResult:
         """Send a native multi-turn messages sequence and return an immutable LLMCallResult."""
         call_meta: dict[str, Any] = meta_sink if meta_sink is not None else {}
@@ -279,6 +280,23 @@ class AgentAdapter:
             reasoning_effort=reasoning_effort,
         )
 
+        try:
+            from app.services.prompt_registry import resolve_call_fingerprint
+
+            fp = resolve_call_fingerprint(
+                wire_messages,
+                tools,
+                explicit_bundle=prompt_bundle,
+                span_name=span_name,
+            )
+            prompt_bundle_version: str = fp.bundle_version
+            prompt_sha256: str | None = fp.prompt_sha256
+            tool_schema_sha256: str | None = fp.tool_schema_sha256
+        except Exception:
+            prompt_bundle_version = "unregistered"
+            prompt_sha256 = None
+            tool_schema_sha256 = None
+
         t0 = time.perf_counter()
         retries = 0
         call_meta.update(
@@ -286,7 +304,11 @@ class AgentAdapter:
             response_headers_received=False,
             response_body_complete=False,
             transport_events=[],
+            prompt_bundle_version=prompt_bundle_version,
+            prompt_sha256=prompt_sha256,
         )
+        if tool_schema_sha256 is not None:
+            call_meta["tool_schema_sha256"] = tool_schema_sha256
         request_kind = "UNKNOWN"
 
         async def record_transport_event(event: str, info: dict[str, Any]) -> None:
@@ -641,7 +663,11 @@ class AgentAdapter:
                         "ok": ok,
                         "cost_note": cost_basis,
                         "billing_call_id": call_id,
+                        "prompt_bundle_version": prompt_bundle_version,
+                        "prompt_sha256": prompt_sha256,
                     }
+                    if tool_schema_sha256 is not None:
+                        detail["tool_schema_sha256"] = tool_schema_sha256
                     add_span(
                         session,
                         trace,
@@ -676,6 +702,9 @@ class AgentAdapter:
                     cost_basis=cost_basis,
                     billing_call_id=call_id,
                     workspace_id=billing_scope.workspace_id if billing_scope else None,
+                    prompt_bundle_version=prompt_bundle_version,
+                    prompt_sha256=prompt_sha256,
+                    tool_schema_sha256=tool_schema_sha256,
                 )
             except Exception:
                 record_failure(FailureCode.METRIC_WRITE)
@@ -699,6 +728,7 @@ class AgentAdapter:
         cfg: dict[str, Any] | None = None,
         repair_shots: int = 0,
         billing_scope: BillingScope | None = None,
+        prompt_bundle: str | None = None,
         **kwargs: Any,
     ):
         """Schema-constrained completion (`json_schema` strict -> `json_object` + optional repair, B8)."""
@@ -711,6 +741,7 @@ class AgentAdapter:
             cfg=cfg,
             repair_shots=repair_shots,
             billing_scope=billing_scope,
+            prompt_bundle=prompt_bundle,
             **kwargs,
         )
 
@@ -732,6 +763,9 @@ class AgentAdapter:
         cost_basis: str,
         billing_call_id: str,
         workspace_id: int | None,
+        prompt_bundle_version: str | None = None,
+        prompt_sha256: str | None = None,
+        tool_schema_sha256: str | None = None,
     ) -> None:
         """写入 agent_metrics 一行。优先复用调用方会话; 否则开独立会话提交。"""
         from app.models.metric import AgentMetric
@@ -756,6 +790,9 @@ class AgentAdapter:
             stream=bool(stream),
             correlation_id=(current_correlation_id() or "")[:128] or None,
             trace_id=(current_trace_id() or "")[:128] or None,
+            prompt_bundle_version=(prompt_bundle_version or "")[:80] or None,
+            prompt_sha256=(prompt_sha256 or "")[:64] or None,
+            tool_schema_sha256=(tool_schema_sha256 or "")[:64] or None,
         )
         if session is not None:
             session.add(metric)
