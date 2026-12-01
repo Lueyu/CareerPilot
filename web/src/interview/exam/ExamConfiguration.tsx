@@ -1,12 +1,20 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ApiError, api, normalizeError, workspaceStorageKey } from "../../api/client";
+import {
+  ApiError,
+  api,
+  normalizeError,
+  workspaceStorageKey,
+  type BackgroundTaskItem,
+} from "../../api/client";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon, type IconName } from "../kit/Icon";
 import { PrecisionStepper } from "../kit/PrecisionControls";
 import { RotaryKnob } from "../kit/RotaryKnob";
 import { LiquidSegmented, TactileButton } from "../kit/TactileControls";
 import { triggerTactile } from "../kit/tactileFeedback";
+import { InlineExamTaskCard } from "../tasks/InlineExamTaskCard";
+import { useTaskCenter } from "../tasks/TaskCenterContext";
 import {
   CANONICAL_FORMATS,
   chatHref,
@@ -121,14 +129,19 @@ export function ExamConfiguration({
   topic = "",
   embedded = false,
   onDismiss,
+  onLiveExamStarted,
 }: {
   sessionId?: number;
   topic?: string;
   embedded?: boolean;
   onDismiss?: () => void;
+  onLiveExamStarted?: (task: BackgroundTaskItem) => void;
 }) {
   const copy = useCopy();
   const navigate = useNavigate();
+  const { tasks, launchLiveExamTask, openDrawer } = useTaskCenter();
+  const [launchedTaskId, setLaunchedTaskId] = useState<string | null>(null);
+  const [launchedFallbackTask, setLaunchedFallbackTask] = useState<BackgroundTaskItem | null>(null);
   const [mode, setMode] = useState<ExamMode>("test");
   const [source, setSource] = useState<ExamSource>("ai_live");
   const [mix, setMix] = useState<Record<CanonicalQuestionFormat, number>>({
@@ -274,6 +287,26 @@ export function ExamConfiguration({
       } catch {
         /* Optional storage. */
       }
+      if (source === "ai_live") {
+        const createdTask = await launchLiveExamTask({
+          question_count: totalCount,
+          duration_minutes: minutes,
+          idempotency_key: key,
+          interview_agent: body.interview_agent,
+        });
+        try {
+          sessionStorage.removeItem(storageKey);
+        } catch {
+          /* Optional storage. */
+        }
+        lastRequest.current = undefined;
+        setLaunchedTaskId(createdTask.id);
+        setLaunchedFallbackTask(createdTask);
+        if (onLiveExamStarted) {
+          onLiveExamStarted(createdTask);
+        }
+        return;
+      }
       const attempt = await api.post<Attempt>("/exams", { ...body, idempotency_key: key });
       try {
         sessionStorage.removeItem(storageKey);
@@ -286,7 +319,13 @@ export function ExamConfiguration({
       setError(normalizeError(failure, errorMessage(failure)));
       if (failure instanceof ApiError) {
         if (source === "ai_live") {
-          setLlmErrorCode(failure.status === 503 ? "AI_LIVE_LLM_UNCONFIGURED" : "AI_LIVE_FAILED");
+          setLlmErrorCode(
+            failure.code === "TASK_CONCURRENCY_LIMIT"
+              ? "TASK_CONCURRENCY_LIMIT"
+              : failure.status === 503
+                ? "AI_LIVE_LLM_UNCONFIGURED"
+                : "AI_LIVE_FAILED",
+          );
         }
         if (failure.status >= 400 && failure.status < 500) {
           try {
@@ -323,11 +362,27 @@ export function ExamConfiguration({
       : []),
   ];
 
+  const activeLaunchedTask = launchedTaskId
+    ? tasks.find((item) => item.id === launchedTaskId) ?? launchedFallbackTask
+    : null;
+
   return (
-    <form
-      className={`ia-exam ia-exam-config ia-exam-card${embedded ? " is-embedded" : ""}`}
-      onSubmit={submit}
-    >
+    <>
+      {!onLiveExamStarted && activeLaunchedTask && (
+        <div className="cp-exam-live-task-wrap">
+          <InlineExamTaskCard
+            task={activeLaunchedTask}
+            onRetried={(spawned) => {
+              setLaunchedTaskId(spawned.id);
+              setLaunchedFallbackTask(spawned);
+            }}
+          />
+        </div>
+      )}
+      <form
+        className={`ia-exam ia-exam-config ia-exam-card${embedded ? " is-embedded" : ""}`}
+        onSubmit={submit}
+      >
       <header className="cp-exam-pod-head">
         <div className="cp-exam-pod-title">
           <span className="cp-exam-pod-icon" aria-hidden="true">
@@ -545,6 +600,15 @@ export function ExamConfiguration({
           <ErrorNotice error={error} />
           {llmErrorCode && (
             <div className="cp-exam-alert-actions">
+              {llmErrorCode === "TASK_CONCURRENCY_LIMIT" && (
+                <TactileButton
+                  size="sm"
+                  variant="primary"
+                  onClick={() => openDrawer("active")}
+                >
+                  {copy("打开消息中心查看进行中任务", "Open Task Center")}
+                </TactileButton>
+              )}
               <TactileButton size="sm" variant="secondary" onClick={switchToBankFallback}>
                 {copy("一键切换已审核题库", "Switch to Audited Bank")}
               </TactileButton>
@@ -587,12 +651,13 @@ export function ExamConfiguration({
           >
             {starting
               ? source === "ai_live"
-                ? copy("正在实时出卷并校验…", "Generating & validating…")
+                ? copy("正在发起后台流式出卷…", "Starting live stream…")
                 : copy("正在组卷…", "Creating paper…")
               : copy(`生成 ${totalCount} 题并开考`, `Start ${totalCount}-question exam`)}
           </TactileButton>
         </div>
       </footer>
     </form>
+    </>
   );
 }

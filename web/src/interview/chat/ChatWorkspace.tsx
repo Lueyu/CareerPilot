@@ -7,15 +7,22 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
-import { api, getWorkspace, normalizeError, workspaceStorageKey } from "../../api/client";
+import {
+  api,
+  getWorkspace,
+  normalizeError,
+  workspaceStorageKey,
+  type BackgroundTaskItem,
+} from "../../api/client";
 import StudyMarkdown from "../../components/StudyMarkdown";
 import { TeachingLayoutComposer } from "../teaching/TeachingLayoutComposer";
 import { useLocale, useT } from "../../i18n";
 import { useScrollbarGutter } from "../../lib/useScrollbarGutter";
-import InterviewBrief from "../InterviewBrief";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon as KitIcon } from "../kit/Icon";
 import { AIThinkingOrb } from "../kit/MotionFeedback";
+import { InlineExamTaskCard } from "../tasks/InlineExamTaskCard";
+import { useTaskCenter } from "../tasks/TaskCenterContext";
 import Composer, { type ComposerMode } from "./Composer";
 import ContextInspector, { type InspectorTab } from "./ContextInspector";
 import {
@@ -53,16 +60,19 @@ import {
   type WorkflowRun,
 } from "./model";
 import { Flashcards, PracticeCard } from "./PracticeCards";
-import { Card, Icon } from "./ui";
+import { Card } from "./ui";
 import { notifyHistory, sessionPath, sessionsPath, useConversation } from "./useConversation";
 import "./chat.css";
 
-type ExamConfig = (options: { sessionId?: number; topic?: string }) => ReactNode;
+type ExamConfig = (options: {
+  sessionId?: number;
+  topic?: string;
+  onDismiss?: () => void;
+  onLiveExamStarted?: (task: BackgroundTaskItem) => void;
+}) => ReactNode;
 type Props = { renderExamConfig?: ExamConfig };
 type Panel = { intent: Intent | "project"; topic?: string; focus?: number };
 type Question = { id: number; title: string };
-
-const starters: Intent[] = ["benchmark", "plan", "exam", "questions"];
 
 const roleActions: Record<Role, Panel["intent"]> = {
   interviewer: "practice",
@@ -216,12 +226,36 @@ function Conversation({
     () => restore(interruptStorageKey) === "1",
   );
   const [mockIntroOpen, setMockIntroOpen] = useState(false);
-  const [expandedTrustIds, setExpandedTrustIds] = useState<Record<number, boolean>>({});
   const [panel, setPanel] = useState<Panel>();
   const [question, setQuestion] = useState<Question>();
   const [replaceWorkflow, setReplaceWorkflow] = useState<Workflow>();
   const [benchmarkRevision, setBenchmarkRevision] = useState(0);
   const [hiddenReports, setHiddenReports] = useState<number[]>([]);
+  const [copiedMessageId, setCopiedMessageId] = useState<number | null>(null);
+  const [moreMenuMessageId, setMoreMenuMessageId] = useState<number | null>(null);
+
+  const {
+    tasks: allWorkspaceTasks,
+    chatTaskBindings,
+    bindTaskToChat,
+    setTaskCompactInChat,
+    rebindUnscopedTasks,
+    openDrawer: openTaskCenter,
+  } = useTaskCenter();
+  const currentSessionKey = sessionId != null ? String(sessionId) : "new";
+  const sessionTasks = allWorkspaceTasks.filter(
+    (task) =>
+      task.source === "background_task" &&
+      (chatTaskBindings[task.id]?.sessionKey === currentSessionKey ||
+        (sessionId != null && task.origin_session_id === sessionId)),
+  );
+  const activeSessionExamTasks = sessionTasks.filter(
+    (task) => task.status === "queued" || task.status === "running",
+  );
+  const hasActiveExamTask = activeSessionExamTasks.length > 0;
+  const activeHandoffTasks = activeSessionExamTasks.filter((task) =>
+    Boolean(chatTaskBindings[task.id]?.handoffNotice),
+  );
 
   const active = useRef(true);
   const inFlight = useRef(false);
@@ -463,8 +497,14 @@ function Conversation({
   async function moveTo(id: number) {
     notifyHistory();
     if (!active.current) return;
-    if (id === sessionId) await refresh().catch(() => {});
-    else navigate(chatUrl(id, report), { replace: true });
+    if (id === sessionId) {
+      await refresh().catch(() => {});
+    } else {
+      if (!sessionId) {
+        rebindUnscopedTasks(id);
+      }
+      navigate(chatUrl(id, report), { replace: true });
+    }
   }
 
   async function sendTo(
@@ -681,6 +721,15 @@ function Conversation({
   async function send() {
     if (!input.trim() || unavailable || generating || busy) return;
     const raw = input.trim();
+
+    // Concurrency boundary: if AI Live Exam generation is running in this chat,
+    // gracefully collapse it into a 1-line background bar, notify the user, and answer normally.
+    if (activeSessionExamTasks.length > 0) {
+      for (const task of activeSessionExamTasks) {
+        setTaskCompactInChat(task.id, true, { sessionId, handoffNotice: true });
+      }
+    }
+
     const workflow = requestedWorkflow(raw);
     if (workflow) {
       await start(workflow, externalTopic, false, true);
@@ -760,9 +809,21 @@ function Conversation({
         const subject = examTopic(topic) ?? externalTopic;
         return (
           <div className="ia-chat-output">
-            <p>{t("interview.exam.hint")}</p>
             {renderExamConfig ? (
-              renderExamConfig({ sessionId, topic: subject })
+              renderExamConfig({
+                sessionId,
+                topic: subject,
+                onDismiss: () => {
+                  setPanel(undefined);
+                  removeQuery("kind");
+                },
+                onLiveExamStarted: (task) => {
+                  bindTaskToChat(task.id, sessionId);
+                  setPanel(undefined);
+                  removeQuery("kind");
+                  stickToEnd.current = true;
+                },
+              })
             ) : (
               <Card title={t("interview.exam.config")}>
                 <Link to={examConfigUrl(sessionId, subject)}>{t("interview.exam.configure")}</Link>
@@ -874,12 +935,35 @@ function Conversation({
       : (run.steps[mockStageIndex] ?? "")
     : "";
 
+  const isMinimalEmpty =
+    !sessionId &&
+    !invalidId &&
+    messages.length === 0 &&
+    !report &&
+    !visiblePanel &&
+    !showMockIntro &&
+    sessionTasks.length === 0;
+
+  async function copyReplyText(messageId: number, content: string) {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(content);
+      }
+      setCopiedMessageId(messageId);
+      setTimeout(() => {
+        setCopiedMessageId((cur) => (cur === messageId ? null : cur));
+      }, 1800);
+    } catch {
+      /* Clipboard optional */
+    }
+  }
+
   return (
     <section className="ia-chat" aria-label={t("interview.workspace")}>
       <div className="ia-chat-workspace" data-inspector-open={inspectorOpen ? "true" : "false"}>
         <div className="ia-chat-main" ref={mainRef}>
           <div
-            className="ia-chat-scroll"
+            className={`ia-chat-scroll${isMinimalEmpty ? " is-minimal-empty" : ""}`}
             ref={scroll}
             onScroll={(event) => {
               const element = event.currentTarget;
@@ -888,20 +972,55 @@ function Conversation({
             }}
           >
             <div className="ia-chat-content">
-              <header className="ia-chat-heading">
-                <div>
+              {!isMinimalEmpty && (
+                <header className="ia-chat-heading ia-chat-heading--minimal">
                   <h1>{session?.title || t("interview.heading")}</h1>
-                  {session ? <p>{t("interview.assistant")}</p> : <p>{t("interview.intro")}</p>}
-                </div>
-                <button type="button" onClick={() => setPalette(true)}>
-                  <Icon name="slash" />
-                  {t("interview.palette.open")}
-                </button>
-              </header>
+                </header>
+              )}
 
               {mockGuideRun && mockGuideElement}
 
-              {!sessionId && !invalidId && <InterviewBrief />}
+              {isMinimalEmpty && (
+                <section
+                  className="ia-minimal-hero"
+                  data-testid="minimal-chat-hero"
+                  aria-label={label("开始对话", "Start conversation")}
+                >
+                  <h1>{label("今天想从哪场面试开始？", "What should we practice today?")}</h1>
+                  <p>
+                    {label(
+                      "直接提问，或一键发起 AI 实时出卷与模拟面试。按 / 或点击左下角 + 可随时调出工具。",
+                      "Ask anything directly, or launch an AI Live Exam or Mock Interview. Type / or click + for tools.",
+                    )}
+                  </p>
+                  <div className="ia-minimal-hero-chips">
+                    <button
+                      type="button"
+                      className="ia-minimal-hero-chip"
+                      onClick={() => open("exam")}
+                    >
+                      <KitIcon name="sparkles" size={14} />
+                      <span>{label("AI 实时出卷 · RAG / Agent", "AI Live Exam · RAG / Agent")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ia-minimal-hero-chip"
+                      onClick={() => handleModeChange("mock")}
+                    >
+                      <KitIcon name="target" size={14} />
+                      <span>{label("开始一场模拟面试", "Start a mock interview")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ia-minimal-hero-chip"
+                      onClick={() => open("jd")}
+                    >
+                      <KitIcon name="file" size={14} />
+                      <span>{label("粘贴 JD 对标能力差距", "Paste JD to benchmark gaps")}</span>
+                    </button>
+                  </div>
+                </section>
+              )}
 
               {invalidId && (
                 <p role="alert">
@@ -933,18 +1052,6 @@ function Conversation({
                   >
                     {t("interview.conversation.resume")}
                   </button>
-                </div>
-              )}
-
-              {!sessionId && !invalidId && !report && !visiblePanel && !showMockIntro && (
-                <div className="ia-chat-starters">
-                  {starters.map((intent) => (
-                    <button type="button" key={intent} onClick={() => open(intent)}>
-                      <KitIcon name="target" size={15} />
-                      <span>{t("interview.starter." + intent)}</span>
-                      <KitIcon name="chevron-right" size={14} className="ia-starter-arrow" />
-                    </button>
-                  ))}
                 </div>
               )}
 
@@ -1000,16 +1107,11 @@ function Conversation({
                 const text = message.content
                   .split(/(?:^|\n)```study-blocks\s*(?:\n|$)/, 1)[0]
                   .trim();
-                const trustOpen = Boolean(expandedTrustIds[message.id]);
                 const modelName = message.model || message.trace?.model || "";
                 const durationLabel = formatTrustDuration(
                   message.trace?.duration_ms ?? message.trace?.totalMs,
                 );
-                const trustSummaryMeta =
-                  durationLabel ??
-                  (citations?.length
-                    ? label(`${citations.length} 条引用`, `${citations.length} sources`)
-                    : label("已完成", "Completed"));
+                const moreOpen = moreMenuMessageId === message.id;
 
                 return (
                   <article
@@ -1107,89 +1209,6 @@ function Conversation({
                       </div>
                     )}
 
-                    {message.status !== "generating" && (
-                      <div className="ia-trust-wrap">
-                        <div className="ia-trust-bar">
-                          <button
-                            type="button"
-                            className="ia-trust-toggle"
-                            aria-expanded={trustOpen}
-                            onClick={() =>
-                              setExpandedTrustIds((current) => ({
-                                ...current,
-                                [message.id]: !current[message.id],
-                              }))
-                            }
-                          >
-                            <KitIcon name="model" size={13} />
-                            <span>
-                              {label("执行步骤", "Execution")} · {modelName || roleTitle} ·{" "}
-                              <span className="cp-tabular">{trustSummaryMeta}</span>
-                            </span>
-                            <KitIcon
-                              name="chevron"
-                              size={13}
-                              className={trustOpen ? "is-rotated" : undefined}
-                            />
-                          </button>
-                          <div className="ia-trust-actions">
-                            <button
-                              type="button"
-                              className="ia-trust-link"
-                              onClick={() => openInspector("reference", message.id)}
-                            >
-                              {label("完整解析", "Full reference")}
-                            </button>
-                            <button
-                              type="button"
-                              className="ia-trust-link"
-                              onClick={() => openInspector("trace", message.id)}
-                            >
-                              {label("执行轨迹", "Execution trace")}
-                            </button>
-                          </div>
-                        </div>
-
-                        {trustOpen && (
-                          <div className="ia-trust-details">
-                            <div className="ia-trust-meta-row">
-                              <span className="cp-tabular">{`#${message.id}`}</span>
-                              <span>
-                                {label("模型", "Model")}:{" "}
-                                <strong className="cp-tabular">
-                                  {modelName || label("默认模型", "Default")}
-                                </strong>
-                              </span>
-                              {durationLabel && (
-                                <span>
-                                  {label("耗时", "Elapsed")}:{" "}
-                                  <strong className="cp-tabular">{durationLabel}</strong>
-                                </span>
-                              )}
-                              <span>
-                                {label("引用", "Sources")}:{" "}
-                                <strong className="cp-tabular">{citations?.length ?? 0}</strong>
-                              </span>
-                            </div>
-                            {!!message.trace?.steps?.length && (
-                              <ol className="ia-trust-steps">
-                                {message.trace.steps.map((step, stepIdx) => (
-                                  <li key={`${step.label}:${stepIdx}`}>
-                                    <span>{step.label || step.stage}</span>
-                                    {step.durationMs != null && (
-                                      <small className="cp-tabular">
-                                        {formatTrustDuration(step.durationMs)}
-                                      </small>
-                                    )}
-                                  </li>
-                                ))}
-                              </ol>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
                     {!!citations?.length && (
                       <details className="ia-chat-sources">
                         <summary>
@@ -1218,23 +1237,149 @@ function Conversation({
                         </div>
                       )}
 
-                    {text && !message.workflow && message.status === "completed" && sessionId && (
-                      <div className="ia-chat-actions ia-chat-reply-actions">
+                    {message.status !== "generating" && (
+                      <footer className="ia-minimal-reply-footer">
+                        <div className="ia-minimal-reply-actions">
+                          {text && (
+                            <button
+                              type="button"
+                              className="ia-minimal-action-btn"
+                              onClick={() => void copyReplyText(message.id, text)}
+                            >
+                              <KitIcon name={copiedMessageId === message.id ? "check" : "clipboard"} size={13} />
+                              <span>
+                                {copiedMessageId === message.id
+                                  ? label("已复制", "Copied")
+                                  : label("复制", "Copy")}
+                              </span>
+                            </button>
+                          )}
+                          {text && !message.workflow && message.status === "completed" && sessionId && (
+                            <SaveNote sessionId={sessionId} messageId={message.id} />
+                          )}
+                          <div className="ia-minimal-more-wrap">
+                            <button
+                              type="button"
+                              className="ia-minimal-action-btn"
+                              aria-expanded={moreOpen}
+                              aria-label={label("更多操作", "More actions")}
+                              onClick={() =>
+                                setMoreMenuMessageId((cur) =>
+                                  cur === message.id ? null : message.id,
+                                )
+                              }
+                            >
+                              <span>{label("更多 ···", "More ···")}</span>
+                            </button>
+                            {moreOpen && (
+                              <div className="ia-minimal-more-menu" role="menu">
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setMoreMenuMessageId(null);
+                                    openInspector("trace", message.id);
+                                  }}
+                                >
+                                  {label("执行轨迹", "Execution trace")}
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setMoreMenuMessageId(null);
+                                    openInspector("reference", message.id);
+                                  }}
+                                >
+                                  {label("完整解析", "Full reference")}
+                                </button>
+                                {text && !message.workflow && message.status === "completed" && sessionId && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setMoreMenuMessageId(null);
+                                        open("practice", undefined, message.id);
+                                      }}
+                                    >
+                                      {t("interview.message.practice")}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setMoreMenuMessageId(null);
+                                        open("quiz", undefined, message.id);
+                                      }}
+                                    >
+                                      {t("interview.message.quiz")}
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => open("practice", undefined, message.id)}
+                          className="ia-minimal-reply-meta cp-tabular"
+                          onClick={() => openInspector("trace", message.id)}
+                          title={label("查看执行轨迹", "Inspect execution trace")}
                         >
-                          {t("interview.message.practice")}
+                          {modelName || roleTitle}
+                          {durationLabel ? ` · ${durationLabel}` : ""}
                         </button>
-                        <button type="button" onClick={() => open("quiz", undefined, message.id)}>
-                          {t("interview.message.quiz")}
-                        </button>
-                        <SaveNote sessionId={sessionId} messageId={message.id} />
-                      </div>
+                      </footer>
                     )}
                   </article>
                 );
               })}
+
+              {sessionTasks.length > 0 && (
+                <div className="ia-chat-live-tasks" data-testid="chat-live-exam-tasks">
+                  {sessionTasks.map((task) => (
+                    <InlineExamTaskCard
+                      key={task.id}
+                      task={task}
+                      compact={Boolean(chatTaskBindings[task.id]?.compact)}
+                      onToggleCompact={(next) =>
+                        setTaskCompactInChat(task.id, next, { sessionId })
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+
+              {activeHandoffTasks.length > 0 && (
+                <div className="ia-chat-handoff-notices">
+                  {activeHandoffTasks.map((task) => (
+                    <div
+                      key={`handoff:${task.id}`}
+                      className="cp-bg-handoff-notice"
+                      role="status"
+                      data-testid="exam-background-handoff-notice"
+                    >
+                      <span className="cp-bg-handoff-notice-text">
+                        <KitIcon name="sparkles" size={14} />
+                        <span>
+                          {label(
+                            `组卷任务「${task.title}」已转入后台继续，完成后将在消息中心与本对话通知你，你可以继续正常提问。`,
+                            `Exam task "${task.title}" moved to background. You'll be notified here and in Task Center when ready.`,
+                          )}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className="cp-task-link-btn is-accent"
+                        onClick={() => openTaskCenter("active", task.id)}
+                      >
+                        {label("查看思考流 ↗", "View trace ↗")}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {!mockGuideRun && showMockIntro && mockGuideElement}
 
@@ -1320,11 +1465,21 @@ function Conversation({
             inspectorOpen={inspectorOpen}
             inspectorTab={inspectorTab}
             onTogglePressure={() => toggleInspectorTab("pressure")}
+            onOpenMemory={() => toggleInspectorTab("memory")}
             examActive={visiblePanel?.intent === "exam"}
             onToggleExam={() => {
               if (visiblePanel?.intent === "exam") setPanel(undefined);
               else open("exam");
             }}
+            onStartMock={() => handleModeChange("mock")}
+            placeholderOverride={
+              hasActiveExamTask
+                ? label(
+                    "组卷正在后台流式生成，你随时可以继续发消息聊其他问题…",
+                    "Exam is streaming in the background — feel free to keep asking questions…",
+                  )
+                : undefined
+            }
             mockMode={
               isMockAnswerActive && run
                 ? {

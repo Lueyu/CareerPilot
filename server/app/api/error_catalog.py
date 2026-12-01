@@ -40,6 +40,11 @@ _LOCAL_DETAIL_KEYS = _PUBLIC_DETAIL_KEYS | frozenset({
     "env_var",
     "stream_error",
     "daily_budget_cny",
+    "active_count",
+    "max_concurrent",
+    "completed_count",
+    "target_count",
+    "timeout_seconds",
 })
 
 
@@ -778,6 +783,89 @@ ERROR_CATALOG: dict[str, ErrorSpec] = {
         title=_L("请求未能完成", "Request failed"),
         message=_L("请求未能完成。", "Request failed."),
         hint=_L("请稍后重试或查看详情中的请求 ID。", "Try again or inspect Details for the request ID."),
+    ),
+    "TASK_CONCURRENCY_LIMIT": ErrorSpec(
+        code="TASK_CONCURRENCY_LIMIT",
+        category="rate_limit",
+        default_status=429,
+        retryable=True,
+        title=_L("后台组卷并发已达上限", "Concurrent exam generation limit reached"),
+        message=_L(
+            "当前工作区已有 3 个 AI 实时出卷任务正在运行，请等待任意一个完成或取消后再发起新组卷。",
+            "3 AI Live Exam generation tasks are already running in this workspace. Wait for one to finish or cancel an active task first.",
+        ),
+        hint=_L(
+            "打开右上角「消息中心」可实时查看进行中任务的思考流与进度，或取消不需要的任务释放槽位。",
+            "Open the top-bar Task Center to monitor active progress streams or cancel an active task to free a slot.",
+        ),
+    ),
+    "TASK_INTERRUPTED_BY_RESTART": ErrorSpec(
+        code="TASK_INTERRUPTED_BY_RESTART",
+        category="system",
+        default_status=503,
+        retryable=True,
+        title=_L("后台任务因服务重启中断", "Background task interrupted by server restart"),
+        message=_L(
+            "服务重启导致该后台任务未能完成，未生成残缺试卷。",
+            "The server restarted before this background task completed; no partial exam was created.",
+        ),
+        hint=_L(
+            "你可以点击「重新生成」再次执行，或改用已审核题库立即开考。",
+            "Click Retry to run the generation again, or switch to the audited question bank.",
+        ),
+        action=_ACTION_RETRY,
+        public_action=_ACTION_RETRY,
+    ),
+    "AI_LIVE_LLM_UNCONFIGURED": ErrorSpec(
+        code="AI_LIVE_LLM_UNCONFIGURED",
+        category="model_config",
+        default_status=503,
+        retryable=False,
+        title=_L("尚未配置可用大模型", "LLM connection not configured"),
+        message=_L(
+            "AI 实时出卷需要先配置可用大模型连接；你可以前往设置完成连接，或直接改用已审核题库开考。",
+            "AI Live Exam requires a configured LLM connection. Configure a model in Settings or switch to the audited bank.",
+        ),
+        hint=_L(
+            "在设置页选择服务商并粘贴 API Key，点击「测试并连接」即可启用 AI 实时出卷。",
+            "Select a provider in Settings, paste your API key, and click Test & Connect.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+        action=_ACTION_MODEL_SETTINGS,
+    ),
+    "AI_LIVE_GENERATION_TIMEOUT": ErrorSpec(
+        code="AI_LIVE_GENERATION_TIMEOUT",
+        category="llm_upstream",
+        default_status=504,
+        retryable=True,
+        title=_L("AI 实时出卷超时", "AI Live Exam generation timed out"),
+        message=_L(
+            "AI 实时出卷超过动态时间上限（按 1 题 1 分钟计算）仍未完成全部题目校验，已自动中止以释放并发槽位。",
+            "AI Live Exam generation exceeded its adaptive time budget (1 minute per question) and was stopped.",
+        ),
+        hint=_L(
+            "可点击「重新生成」重试、适当减少单次题量，或点击「改用已审核题库立即开考」。",
+            "Click Retry, reduce the question count, or switch to the audited question bank.",
+        ),
+        action=_ACTION_RETRY,
+        public_action=_ACTION_RETRY,
+    ),
+    "AI_LIVE_GENERATION_INVALID": ErrorSpec(
+        code="AI_LIVE_GENERATION_INVALID",
+        category="llm_upstream",
+        default_status=502,
+        retryable=True,
+        title=_L("AI 实时出卷未通过严格质量校验", "AI Live Exam failed strict quality checks"),
+        message=_L(
+            "经过多轮自动补题与重试后，仍有部分题目未通过严格 Schema 或 Rubric 校验，已拦截以保证试卷质量。",
+            "Even after automatic partial-recovery rounds, some generated items failed strict schema or rubric validation.",
+        ),
+        hint=_L(
+            "可点击「重新生成」重试、切换到更强的对话模型，或一键「改用已审核题库立即开考」。",
+            "Retry generation, switch to a stronger model in Settings, or start immediately with the audited bank.",
+        ),
+        action=_ACTION_RETRY,
+        public_action=_ACTION_RETRY,
     ),
 }
 

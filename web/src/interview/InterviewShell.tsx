@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, getWorkspace, workspaceStorageKey, type SettingsOverview } from "../api/client";
 import { useAppState } from "../components/AppState";
-import LanguageSelector from "../components/LanguageSelector";
 import { useWorkspaceSession } from "../components/WorkspaceLogin";
 import { useLocale, useT } from "../i18n";
 import CommandPalette from "./CommandPalette";
@@ -10,6 +9,8 @@ import { useInterviewAppearance } from "./appearance";
 import { BrandEmblem } from "./kit/BrandEmblem";
 import { Icon } from "./kit/Icon";
 import { Keycap } from "./kit/TactileControls";
+import { TaskCenterProvider, useTaskCenter } from "./tasks/TaskCenterContext";
+import { TaskCenterDrawer } from "./tasks/TaskCenterDrawer";
 
 const destinations = [
   { to: "/chat", icon: "chat", zh: "聊天工作台", en: "Chat workspace" },
@@ -38,7 +39,58 @@ function readRailCollapsed(storageKey: string): boolean {
   }
 }
 
+function TaskCenterTopbarButton({
+  onBeforeOpen,
+}: {
+  onBeforeOpen?: () => void;
+}) {
+  const english = useLocale() === "en";
+  const label = (zh: string, en: string) => (english ? en : zh);
+  const { activeCount, unreadErrorCount, openDrawer } = useTaskCenter();
+
+  const ariaLabel =
+    activeCount > 0
+      ? label(`任务与消息中心（${activeCount} 项进行中）`, `Task & Message Center (${activeCount} active)`)
+      : unreadErrorCount > 0
+        ? label(`任务与消息中心（${unreadErrorCount} 条未读报错）`, `Task & Message Center (${unreadErrorCount} unread errors)`)
+        : label("任务与消息中心", "Task & Message Center");
+
+  return (
+    <button
+      type="button"
+      className={`ia-task-center-trigger${activeCount > 0 ? " has-active" : ""}${unreadErrorCount > 0 ? " has-errors" : ""}`}
+      data-testid="task-center-trigger"
+      aria-label={ariaLabel}
+      title={ariaLabel}
+      onClick={() => {
+        onBeforeOpen?.();
+        openDrawer(unreadErrorCount > 0 && activeCount === 0 ? "errors" : activeCount > 0 ? "active" : "all");
+      }}
+    >
+      {activeCount > 0 ? (
+        <span className="cp-pulse-dot is-running" aria-hidden="true" />
+      ) : (
+        <Icon name="layers" size={14} />
+      )}
+      <span className="ia-tc-trigger-label">{label("消息中心", "Tasks")}</span>
+      {activeCount > 0 && <span className="ia-tc-badge is-active cp-tabular">{activeCount}</span>}
+      {unreadErrorCount > 0 && (
+        <span className="ia-tc-badge is-error cp-tabular">{unreadErrorCount}</span>
+      )}
+    </button>
+  );
+}
+
 export default function InterviewShell() {
+  return (
+    <TaskCenterProvider>
+      <InterviewShellInner />
+      <TaskCenterDrawer />
+    </TaskCenterProvider>
+  );
+}
+
+function InterviewShellInner() {
   const { dark, setPreference } = useInterviewAppearance();
   const { wsOpen, setWsOpen } = useAppState();
   const { canSignOut, signOut } = useWorkspaceSession();
@@ -78,11 +130,6 @@ export default function InterviewShell() {
   const isChat = page?.to === "/chat";
   const displayName = overview?.account?.display_name || overview?.workspace?.name || "CareerPilot";
   const avatar = Array.from(displayName)[0] ?? "C";
-  const memoryCount = overview?.counts?.memory ?? 0;
-  const memoryAriaLabel =
-    memoryCount > 0
-      ? label(`会话记忆（${memoryCount}）`, `Memories (${memoryCount})`)
-      : label("记忆", "Memory");
 
   useEffect(() => {
     setRailCollapsed(readRailCollapsed(railStorageKey));
@@ -197,7 +244,9 @@ export default function InterviewShell() {
         const hasBlockingDialog =
           typeof document !== "undefined" &&
           typeof document.querySelector === "function" &&
-          Boolean(document.querySelector("dialog[open], .cp-dialog-panel, .modal-mask"));
+          Boolean(
+            document.querySelector("dialog[open], .cp-dialog-panel, .modal-mask, .cp-tc-drawer"),
+          );
         if (wsOpen || hasBlockingDialog) return;
         event.preventDefault();
         if (!event.repeat) {
@@ -430,21 +479,12 @@ export default function InterviewShell() {
               <span className="ia-cmdk-label">{label("搜索或跳转", "Search or jump")}</span>
               <Keycap aria-hidden="true">⌘K</Keycap>
             </button>
-            <LanguageSelector compact />
-            <button
-              type="button"
-              className="ia-memory-indicator"
-              onClick={openMemory}
-              aria-label={memoryAriaLabel}
-              title={memoryAriaLabel}
-            >
-              <span className="ia-dot" data-ready={memoryCount > 0} />
-              <span className="ia-memory-label">
-                {memoryCount > 0 ? label("会话记忆", "Memories") : label("记忆", "Memory")}
-              </span>
-              {memoryCount > 0 && <span className="ia-memory-count cp-tabular">{memoryCount}</span>}
-              <Icon name="chevron" size={13} />
-            </button>
+            <TaskCenterTopbarButton
+              onBeforeOpen={() => {
+                if (mobileDrawerOpen) drawerSkipFocusRestoreRef.current = true;
+                setMobileDrawerOpen(false);
+              }}
+            />
             <button
               type="button"
               className="ia-theme"
@@ -459,26 +499,6 @@ export default function InterviewShell() {
                 {dark ? label("浅色", "Light") : label("深色", "Dark")}
               </span>
             </button>
-            <button
-              type="button"
-              className="ia-avatar ia-top-avatar"
-              onClick={() => setWsOpen(true)}
-              aria-label={label("切换工作区", "Switch workspace")}
-            >
-              {avatar}
-            </button>
-            {canSignOut && (
-              <button
-                type="button"
-                className="ia-top-signout"
-                onClick={signOut}
-                title={t("shell.signOutWorkspace")}
-                aria-label={t("shell.signOutWorkspace")}
-              >
-                <Icon name="arrow-right" size={15} />
-                <span>{t("shell.signOutWorkspace")}</span>
-              </button>
-            )}
           </div>
         </header>
         <main className="ia-stage" data-page={page?.icon}>

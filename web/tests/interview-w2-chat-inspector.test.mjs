@@ -240,20 +240,18 @@ test("Blank /chat hides MockInterviewGuide by default and reveals it via Compose
       view = create(h(RouterProvider, { router }));
     });
 
-    // Blank /chat must NOT dump MockInterviewGuide intro card
+    // Blank /chat must NOT dump MockInterviewGuide intro card; renders minimal hero + 3 chips
     assert.equal(view.root.findAllByType(MockInterviewGuide).length, 0, "Blank /chat must not mount MockInterviewGuide by default");
-    assert.ok(findAllByClass(view.root, "ia-chat-starters").length === 1, "Blank /chat should render clean starters");
+    assert.equal(view.root.findAllByProps({ "data-testid": "minimal-chat-hero" }).length, 1, "Blank /chat should render minimal hero");
     assert.equal(view.root.findAllByType("textarea").length, 1, "Blank /chat should render exactly one textarea");
 
-    // Click Composer LiquidSegmented "模拟面试" mode -> reveals MockInterviewGuide
-    const modeGroup = view.root.findAllByProps({ role: "radiogroup" }).find((g) => /模式|Mode/i.test(String(g.props["aria-label"] ?? "")));
-    assert.ok(modeGroup, "Expected Composer LiquidSegmented mode switcher");
-    const mockRadio = modeGroup.findAllByProps({ role: "radio" }).find((r) => /模拟面试/.test(textContent(r)));
-    assert.ok(mockRadio, "Expected Mock interview mode radio option");
+    // Click minimal hero chip "开始一场模拟面试" -> reveals MockInterviewGuide
+    const mockChip = findButtonByText(view.root, /开始一场模拟面试/);
+    assert.ok(mockChip, "Expected Mock interview starter chip in minimal hero");
     await act(async () => {
-      mockRadio.props.onClick();
+      mockChip.props.onClick();
     });
-    assert.equal(view.root.findAllByType(MockInterviewGuide).length, 1, "Selecting Mock mode must display MockInterviewGuide");
+    assert.equal(view.root.findAllByType(MockInterviewGuide).length, 1, "Triggering Mock interview must display MockInterviewGuide");
     assert.equal(view.root.findAllByType("textarea").length, 1, "Mock intro must still keep only one textarea");
   } finally {
     if (view) await act(async () => view.unmount());
@@ -318,20 +316,25 @@ test("Composer Summon Pills toggle Pressure inspector with live RotaryKnob sync,
       view = create(h(RouterProvider, { router }));
     });
 
-    const pressurePill = () => view.root.findByProps({ "data-summon": "pressure" });
-    const examPill = () => view.root.findByProps({ "data-summon": "exam" });
-    const podcastPill = () => view.root.findByProps({ "data-summon": "podcast" });
+    const openPlus = async () => {
+      const plusBtn = view.root.findByProps({ "data-testid": "composer-plus-trigger" });
+      await act(async () => {
+        plusBtn.props.onClick();
+      });
+    };
 
-    // Default pressure is realistic
-    assert.match(textContent(pressurePill()), /压力\s*·\s*真实/);
+    // Open + popover -> Pressure chip shows default "压力 · 真实"
+    await openPlus();
+    const pressureBtn = () => findButtonByText(view.root, /压力\s*·/);
+    assert.match(textContent(pressureBtn()), /压力\s*·\s*真实/);
     assert.equal(
       view.root.findByProps({ className: "ia-chat-workspace" }).props["data-inspector-open"],
       "false",
     );
 
-    // Click Pressure pill -> opens ContextInspector on "pressure" tab with RotaryKnob & HardwareToggle
+    // Click Pressure chip -> opens ContextInspector on "pressure" tab with RotaryKnob & HardwareToggle
     await act(async () => {
-      pressurePill().props.onClick();
+      pressureBtn().props.onClick();
     });
     assert.equal(
       view.root.findByProps({ className: "ia-chat-workspace" }).props["data-inspector-open"],
@@ -340,7 +343,7 @@ test("Composer Summon Pills toggle Pressure inspector with live RotaryKnob sync,
     const inspector = view.root.findByProps({ className: "ia-inspector" });
     assert.equal(inspector.props["data-inspector-tab"], "pressure");
 
-    // Rotate knob to "stress" via detent button -> updates pill label live & persists
+    // Rotate knob to "stress" via detent button -> persists & reflects inside + popover
     const stressDetent = inspector
       .findAllByType("button")
       .find((b) => String(b.props.className ?? "").includes("cp-knob-detent-btn") && /压力/.test(textContent(b)));
@@ -348,7 +351,6 @@ test("Composer Summon Pills toggle Pressure inspector with live RotaryKnob sync,
     await act(async () => {
       stressDetent.props.onClick();
     });
-    assert.match(textContent(pressurePill()), /压力\s*·\s*压力/);
     assert.equal(env.localStorage.getItem(workspaceStorageKey("cp-interviewer-pressure")), "stress");
 
     // Toggle HardwareToggle for follow-up interruptions -> persists
@@ -360,35 +362,36 @@ test("Composer Summon Pills toggle Pressure inspector with live RotaryKnob sync,
     assert.equal(inspector.findByProps({ role: "switch" }).props["aria-checked"], true);
     assert.equal(env.localStorage.getItem(workspaceStorageKey("cp-interviewer-interrupt")), "1");
 
-    // Clicking Pressure pill again closes inspector
+    // Reopen + popover -> shows updated "压力 · 压力" and clicking closes inspector
+    await openPlus();
+    assert.match(textContent(pressureBtn()), /压力\s*·\s*压力/);
     await act(async () => {
-      pressurePill().props.onClick();
+      pressureBtn().props.onClick();
     });
     assert.equal(view.root.findAllByProps({ className: "ia-inspector" }).length, 0);
 
-    // Exam Builder pill summons & toggles off inline Exam Config
+    // Open + popover -> Exam tool summons inline Exam Config, and toggles off cleanly
     assert.equal(view.root.findAllByProps({ "data-testid": "inline-exam-capsule" }).length, 0);
+    await openPlus();
     await act(async () => {
-      examPill().props.onClick();
+      view.root.findByProps({ "data-testid": "composer-tool-exam" }).props.onClick();
     });
     assert.equal(view.root.findAllByProps({ "data-testid": "inline-exam-capsule" }).length, 1);
+    await openPlus();
     await act(async () => {
-      examPill().props.onClick();
+      view.root.findByProps({ "data-testid": "composer-tool-exam" }).props.onClick();
     });
     assert.equal(view.root.findAllByProps({ "data-testid": "inline-exam-capsule" }).length, 0);
 
-    // Podcast pill toggles lightweight commute podcast popover & dismisses on Escape
-    assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 0);
-    await act(async () => {
-      podcastPill().props.onClick();
-    });
-    const popover = view.root.findByProps({ className: "ia-podcast-popover" });
+    // Open + popover -> contains direct link to /library/podcasts and dismisses on Escape
+    await openPlus();
+    const popover = view.root.findByProps({ "data-testid": "composer-trigger-popover" });
     const podcastLink = popover.findAllByType("a").find((a) => String(a.props.href ?? "").includes("/library/podcasts"));
-    assert.ok(podcastLink, "Podcast popover must link to /library/podcasts");
+    assert.ok(podcastLink, "Minimal + popover must link to /library/podcasts");
     await act(async () => {
       env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
     });
-    assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 0, "Escape must close podcast popover");
+    assert.equal(view.root.findAllByProps({ "data-testid": "composer-trigger-popover" }).length, 0, "Escape must close + popover");
   } finally {
     if (view) await act(async () => view.unmount());
     router.dispose();
@@ -646,34 +649,26 @@ test("Assistant reply renders collapsed trust bar opening inspector tabs and AIT
     assert.equal(orbWraps.length, 1, "Generating message must render AIThinkingOrb");
     assert.match(textContent(orbWraps[0]), /检索知识库/);
 
-    // Completed message #51 renders collapsed trust bar by default
-    const trustToggle = view.root.findByProps({ className: "ia-trust-toggle" });
-    assert.equal(trustToggle.props["aria-expanded"], false, "Assistant trust bar must be collapsed by default");
-    assert.equal(findAllByClass(view.root, "ia-trust-details").length, 0);
+    // Completed message #51 renders minimal 3-action footer + model/duration meta
+    const replyMeta = view.root.findByProps({ className: "ia-minimal-reply-meta cp-tabular" });
+    assert.match(textContent(replyMeta), /gpt-4\.1-mini/);
 
-    // Expanding trust bar shows inline trace details
+    // Open "更多 ···" menu -> click "完整解析" -> opens ContextInspector on reference tab for message #51
+    const moreBtn = view.root.findByProps({ "aria-label": "更多操作" });
     await act(async () => {
-      trustToggle.props.onClick();
+      moreBtn.props.onClick();
     });
-    assert.equal(trustToggle.props["aria-expanded"], true);
-    const details = view.root.findByProps({ className: "ia-trust-details" });
-    assert.match(textContent(details), /gpt-4\.1-mini/);
-    assert.match(textContent(details), /Retrieve notes/);
-
-    // Clicking "完整解析" opens ContextInspector on reference tab for message #51
     const openRefBtn = findButtonByText(view.root, /完整解析/);
-    assert.ok(openRefBtn, "Expected Full reference button on assistant message");
+    assert.ok(openRefBtn, "Expected Full reference menu item on assistant message");
     await act(async () => {
       openRefBtn.props.onClick();
     });
     assert.equal(view.root.findByProps({ className: "ia-inspector" }).props["data-inspector-tab"], "reference");
     assert.match(textContent(view.root.findByProps({ className: "ia-inspector" })), /Hybrid search blends BM25/);
 
-    // Clicking "执行轨迹" / "轨迹" opens ContextInspector on trace tab for message #51
-    const openTraceBtn = findButtonByText(view.root, /轨迹/);
-    assert.ok(openTraceBtn, "Expected Execution trace button on assistant message");
+    // Clicking model meta opens ContextInspector on trace tab for message #51
     await act(async () => {
-      openTraceBtn.props.onClick();
+      replyMeta.props.onClick();
     });
     assert.equal(view.root.findByProps({ className: "ia-inspector" }).props["data-inspector-tab"], "trace");
     assert.match(textContent(view.root.findByProps({ className: "ia-inspector" })), /#51/);
@@ -718,20 +713,22 @@ test("Composer slash menu supports ArrowDown/ArrowUp/Enter/Escape keyboard navig
     assert.ok(entries().length >= 6, "Slash palette should render keyboard-navigable entries with aria-selected");
     assert.equal(entries()[0].props["aria-selected"], true);
 
-    // ArrowDown moves selection to second role ("exam")
+    // ArrowDown moves selection to second entry, ArrowUp returns to first
     await act(async () => {
       inputEl().props.onKeyDown({ key: "ArrowDown", nativeEvent: {}, preventDefault() {} });
     });
     assert.equal(entries()[0].props["aria-selected"], false);
     assert.equal(entries()[1].props["aria-selected"], true);
 
-    // ArrowUp moves selection back to first role ("interviewer")
     await act(async () => {
       inputEl().props.onKeyDown({ key: "ArrowUp", nativeEvent: {}, preventDefault() {} });
     });
     assert.equal(entries()[0].props["aria-selected"], true);
 
-    // Enter executes highlighted item ("interviewer") and clears slash text
+    // Filter to "/inter" -> Enter executes highlighted role ("interviewer") and clears slash text
+    await act(async () => {
+      inputEl().props.onChange({ target: { value: "/inter" } });
+    });
     await act(async () => {
       inputEl().props.onKeyDown({ key: "Enter", nativeEvent: {}, preventDefault() {} });
     });
@@ -1130,21 +1127,14 @@ test("ContextInspector and Composer respect desktop docked Escape stacking (high
       view = create(h(DesktopStackHarness));
     });
 
-    // Open podcast popover as well
-    await act(async () => {
-      view.root.findByProps({ "data-summon": "podcast" }).props.onClick();
-    });
-    assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 1);
-
     // Docked inspector must NOT expose aria-modal="true"
     const aside = view.root.findByProps({ className: "ia-inspector" });
     assert.equal(aside.props["aria-modal"], undefined);
 
-    // Higher modal (.cp-cmdk-dialog / .ia-drawer) active -> Escape yields across inspector, podcast, and palette
+    // Higher modal (.cp-cmdk-dialog / .ia-drawer) active -> Escape yields across inspector and palette
     for (const blocker of [".cp-cmdk-dialog", ".ia-drawer"]) {
       activeSelectors.clear();
       activeSelectors.add(blocker);
-      activeSelectors.add(".ia-podcast-popover");
       activeSelectors.add(".ia-chat-palette");
       const esc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
       await act(async () => {
@@ -1152,31 +1142,19 @@ test("ContextInspector and Composer respect desktop docked Escape stacking (high
       });
       assert.equal(inspectorCloses, 0, `Docked ContextInspector must yield Escape when ${blocker} is open`);
       assert.equal(lastPaletteOpen, true, `Composer slash palette must yield Escape when ${blocker} is open`);
-      assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 1, `Podcast popover must yield Escape when ${blocker} is open`);
       assert.equal(esc.defaultPrevented, false, `Lower layers must not call preventDefault when ${blocker} is open`);
     }
 
-    // 1st Escape: Podcast popover (z-index 26) closes first; slash palette & docked inspector stay open
-    activeSelectors.clear();
-    activeSelectors.add(".ia-podcast-popover");
-    activeSelectors.add(".ia-chat-palette");
-    await act(async () => {
-      env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
-    });
-    assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 0, "Podcast popover closes first on Escape");
-    assert.equal(lastPaletteOpen, true, "Slash palette stays open while podcast popover consumes Escape");
-    assert.equal(inspectorCloses, 0, "Docked ContextInspector yields Escape while podcast popover is open");
-
-    // 2nd Escape: Slash palette (z-index 25) closes next; docked inspector still yields
+    // 1st Escape: Slash palette (z-index 25) closes first; docked inspector yields
     activeSelectors.clear();
     activeSelectors.add(".ia-chat-palette");
     await act(async () => {
       env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
     });
-    assert.equal(lastPaletteOpen, false, "Slash palette closes second on Escape");
+    assert.equal(lastPaletteOpen, false, "Slash palette closes first on Escape");
     assert.equal(inspectorCloses, 0, "Docked ContextInspector yields Escape while slash palette is open");
 
-    // 3rd Escape: No blocking popovers -> docked ContextInspector closes on Escape
+    // 2nd Escape: No blocking popovers -> docked ContextInspector closes on Escape
     activeSelectors.clear();
     await act(async () => {
       env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
@@ -1290,22 +1268,16 @@ test("ContextInspector overlay (<=1120px) keeps Tab trap & Escape priority above
       });
     });
 
-    // Open podcast popover underneath overlay inspector
-    await act(async () => {
-      view.root.findByProps({ "data-summon": "podcast" }).props.onClick();
-    });
-    assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 1);
     assert.equal(view.root.findByProps({ className: "ia-inspector" }).props["aria-modal"], "true");
 
     // Reset textarea focus counter after mount
     textareaFocusCount = 0;
 
-    // 1. Higher modal (.ia-drawer / .cp-cmdk-dialog) active -> BOTH overlay inspector and occluded popovers yield
+    // 1. Higher modal (.ia-drawer / .cp-cmdk-dialog) active -> BOTH overlay inspector and occluded palette yield
     for (const blocker of [".ia-drawer", ".cp-cmdk-dialog"]) {
       activeSelectors.clear();
       activeSelectors.add(blocker);
       activeSelectors.add('.ia-inspector[aria-modal="true"]');
-      activeSelectors.add(".ia-podcast-popover");
       activeSelectors.add(".ia-chat-palette");
 
       const esc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
@@ -1317,15 +1289,13 @@ test("ContextInspector overlay (<=1120px) keeps Tab trap & Escape priority above
       assert.equal(inspectorCloses, 0, `Overlay ContextInspector must yield Escape to ${blocker}`);
       assert.equal(esc.defaultPrevented, false, `Escape must not be intercepted when ${blocker} is open`);
       assert.equal(tab.defaultPrevented, false, `Tab trap must yield when ${blocker} is open`);
-      assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 1);
       assert.equal(lastPaletteOpen, true);
       assert.equal(textareaFocusCount, 0);
     }
 
-    // 2. No higher modal; overlay inspector sits ABOVE occluded .ia-podcast-popover & .ia-chat-palette
+    // 2. No higher modal; overlay inspector sits ABOVE occluded .ia-chat-palette
     activeSelectors.clear();
     activeSelectors.add('.ia-inspector[aria-modal="true"]');
-    activeSelectors.add(".ia-podcast-popover");
     activeSelectors.add(".ia-chat-palette");
 
     // Tab focus trap inside overlay inspector MUST keep working even while occluded popovers exist
@@ -1337,7 +1307,7 @@ test("ContextInspector overlay (<=1120px) keeps Tab trap & Escape priority above
     assert.equal(shiftTab.defaultPrevented, true, "Overlay inspector Tab trap must stay active above occluded popovers");
     assert.equal(globalThis.document.activeElement, linkEl);
 
-    // 1st Escape: overlay inspector closes FIRST; Composer MUST NOT close occluded popovers or focus textarea
+    // 1st Escape: overlay inspector closes FIRST; Composer MUST NOT close occluded palette or focus textarea
     const esc1 = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
     await act(async () => {
       env.viewport.dispatchEvent(esc1);
@@ -1345,23 +1315,15 @@ test("ContextInspector overlay (<=1120px) keeps Tab trap & Escape priority above
     assert.equal(esc1.defaultPrevented, true);
     assert.equal(inspectorCloses, 1, "Overlay inspector (z-index 63) must close before occluded popovers");
     assert.equal(inspectorOpenRef, false);
-    assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 1, "Occluded podcast popover must stay open when overlay inspector consumes Escape");
     assert.equal(lastPaletteOpen, true, "Occluded slash palette must stay open when overlay inspector consumes Escape");
     assert.equal(textareaFocusCount, 0, "Composer must NOT steal focus into textarea while overlay inspector was open");
 
-    // 3. Overlay inspector is now closed -> revealed popovers dismiss on subsequent Escapes (podcast -> palette)
+    // 3. Overlay inspector is now closed -> revealed palette dismisses on next Escape
     activeSelectors.delete('.ia-inspector[aria-modal="true"]');
     await act(async () => {
       env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
     });
-    assert.equal(findAllByClass(view.root, "ia-podcast-popover").length, 0, "Revealed podcast popover closes next");
-    assert.equal(lastPaletteOpen, true);
-
-    activeSelectors.delete(".ia-podcast-popover");
-    await act(async () => {
-      env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
-    });
-    assert.equal(lastPaletteOpen, false, "Revealed slash palette closes last");
+    assert.equal(lastPaletteOpen, false, "Revealed slash palette closes next");
     assert.equal(textareaFocusCount, 1, "Closing revealed slash palette restores focus to textarea");
   } finally {
     if (view) await act(async () => view.unmount());
@@ -1618,30 +1580,26 @@ test("ChatWorkspace allows switching Composer mode back to chat after completed 
       view = create(h(RouterProvider, { router }));
     });
 
-    const getModeRadios = () =>
-      view.root
-        .findAllByProps({ role: "radiogroup" })
-        .find((g) => /模式|Mode/i.test(String(g.props["aria-label"] ?? "")))
-        .findAllByProps({ role: "radio" });
+    // Completed mock run keeps composer unlocked in standard chat mode (no mock-answer trap)
+    assert.equal(findAllByClass(view.root, "ia-composer-mock-strip").length, 0, "Completed mock run must not trap Composer in mock answer mode");
 
-    // Completed mock run defaults Composer to "chat" rather than trapping user in "mock"
-    const chatRadio = () => getModeRadios().find((r) => /自由对话/.test(textContent(r)));
-    const practiceRadio = () => getModeRadios().find((r) => /出题演练/.test(textContent(r)));
-    assert.equal(chatRadio().props["aria-checked"], true, "Completed mock run must not trap Composer in mock mode");
-
-    // Open exam builder via summon pill -> mode reflects practice
+    // Open exam builder via + popover -> renders inline exam pod
     await act(async () => {
-      view.root.findByProps({ "data-summon": "exam" }).props.onClick();
+      view.root.findByProps({ "data-testid": "composer-plus-trigger" }).props.onClick();
+    });
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "composer-tool-exam" }).props.onClick();
     });
     assert.equal(view.root.findAllByProps({ "data-testid": "exam-cap" }).length, 1);
-    assert.equal(practiceRadio().props["aria-checked"], true);
 
-    // Click "自由对话" mode -> clears exam panel and returns to chat mode cleanly
+    // Toggle exam builder again via + popover -> dismisses exam panel cleanly
     await act(async () => {
-      chatRadio().props.onClick();
+      view.root.findByProps({ "data-testid": "composer-plus-trigger" }).props.onClick();
     });
-    assert.equal(view.root.findAllByProps({ "data-testid": "exam-cap" }).length, 0, "Switching to chat mode must dismiss exam panel");
-    assert.equal(chatRadio().props["aria-checked"], true);
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "composer-tool-exam" }).props.onClick();
+    });
+    assert.equal(view.root.findAllByProps({ "data-testid": "exam-cap" }).length, 0, "Toggling exam tool again must dismiss exam panel");
   } finally {
     if (view) await act(async () => view.unmount());
     router.dispose();

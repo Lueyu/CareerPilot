@@ -192,7 +192,15 @@ async def create_exam(
     return await issue_exam(req, ws, session)
 
 
-async def issue_exam(req, ws, session, *, study_practice=None, interview_set=None):
+async def issue_exam(
+    req,
+    ws,
+    session,
+    *,
+    study_practice=None,
+    interview_set=None,
+    preselected_live_questions: list[Question] | None = None,
+):
     config = req.interview_agent
     if config and (
         req.kind != Exam.KIND_BANK or req.question_ids or req.retest_task_id or req.skill_key
@@ -226,7 +234,27 @@ async def issue_exam(req, ws, session, *, study_practice=None, interview_set=Non
         raise HTTPException(422, localized_message("errors.specific_questions_are_only_available_for_interview_practice_a"))
     if req.project_generation_id is not None and (not req.question_ids or req.kind != Exam.KIND_BANK or req.retest_task_id):
         raise HTTPException(422, localized_message("errors.select_an_approved_question_from_this_project_batch_for"))
-    # Serialize retries and concurrent creates in the workspace transaction.
+
+    # CRITICAL: Never hold `workspaces FOR UPDATE` across external LLM calls!
+    # Inside `llm_adapter.complete()`, `_record_metric()` / `private_model_billing` open separate DB sessions
+    # whose FK checks on `workspaces(id)` acquire `FOR KEY SHARE`, which self-deadlocks against `FOR UPDATE`.
+    if config and config.source == "ai_live" and preselected_live_questions is None:
+        if req.idempotency_key:
+            existing_pre = (await session.execute(select(Exam).where(
+                Exam.workspace_id == ws.id, Exam.idempotency_key == req.idempotency_key,
+            ))).scalar_one_or_none()
+            if existing_pre:
+                if (config or existing_pre.interview_config) and existing_pre.interview_config != config_snapshot:
+                    raise HTTPException(409, localized("本次重试的组卷设置已改变。", "This retry has different paper settings."))
+                return await _exam_detail(session, ws, existing_pre.id)
+        if config.origin_session_id is not None:
+            from app.services.study_practice import owned_session
+            await owned_session(session, ws.id, config.origin_session_id)
+        preselected_live_questions, _ = await select_interview_paper(
+            session, ws.id, config, effective_count, persist=False
+        )
+
+    # Serialize retries and concurrent creates in the workspace transaction (DB writes only).
     await session.execute(select(Workspace.id).where(Workspace.id == ws.id).with_for_update())
     experienced_rows = None
     if req.experienced_bank:
@@ -355,7 +383,17 @@ async def issue_exam(req, ws, session, *, study_practice=None, interview_set=Non
                 selected.append(q)
                 seen.add(root.id)
     source_project = None
-    if config:
+    if preselected_live_questions is not None:
+        # Attach pre-generated AI live questions inside the short persistence transaction.
+        for q in preselected_live_questions:
+            if q.skill_id is not None and q.skill is None:
+                q.skill = await session.get(Skill, q.skill_id)
+            elif q.skill is not None and q.skill not in session:
+                q.skill = await session.merge(q.skill, load=True)
+            session.add(q)
+        await session.flush()
+        selected = preselected_live_questions
+    elif config:
         selected, source_project = await select_interview_paper(session, ws.id, config, effective_count)
     bank_practice = experienced_practice or private_practice or bool(config and config.mode == "practice")
     meta = EXAM_KINDS[req.kind]
