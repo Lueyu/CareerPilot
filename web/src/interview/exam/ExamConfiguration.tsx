@@ -93,13 +93,6 @@ const FORMAT_CARDS: readonly FormatCardMeta[] = [
   },
 ];
 
-const DURATION_DETENTS = [
-  { value: 15, label: "15m", shortLabel: "15m" },
-  { value: 30, label: "30m", shortLabel: "30m" },
-  { value: 45, label: "45m", shortLabel: "45m" },
-  { value: 60, label: "60m", shortLabel: "60m" },
-] as const;
-
 const DURATION_MIN = 5;
 const DURATION_STEP = 5;
 const DURATION_GEAR_STEPS = 18; // 5m .. 90m by 5m
@@ -115,18 +108,12 @@ function minutesToStep(minutes: number): number {
   );
 }
 
-function nearestDurationDetent(minutes: number): number {
-  let best: number = DURATION_DETENTS[0].value;
-  let bestDist = Math.abs(minutes - best);
-  for (const d of DURATION_DETENTS) {
-    const dist = Math.abs(minutes - d.value);
-    if (dist < bestDist) {
-      best = d.value;
-      bestDist = dist;
-    }
-  }
-  return best;
-}
+const DURATION_DETENTS = [
+  { value: 15, label: "15m", shortLabel: "15m", step: minutesToStep(15) },
+  { value: 30, label: "30m", shortLabel: "30m", step: minutesToStep(30) },
+  { value: 45, label: "45m", shortLabel: "45m", step: minutesToStep(45) },
+  { value: 60, label: "60m", shortLabel: "60m", step: minutesToStep(60) },
+] as const;
 
 export function ExamConfiguration({
   sessionId,
@@ -546,7 +533,7 @@ export function ExamConfiguration({
           <div className="cp-exam-knob-block">
             <RotaryKnob<number>
               title={copy("模考限时", "EXAM DURATION")}
-              value={nearestDurationDetent(minutes)}
+              value={minutes}
               detents={DURATION_DETENTS}
               precisionSteps={DURATION_GEAR_STEPS}
               fineStep={durationStep}
@@ -555,7 +542,7 @@ export function ExamConfiguration({
               muteSoundLabel={copy("静音机械刻度声", "Mute tactile click sound")}
               enableSoundLabel={copy("开启机械刻度声", "Enable tactile click sound")}
               onFineStepChange={(step) => setDurationStep(step)}
-              onChange={(val) => setDurationStep(minutesToStep(val))}
+              onChange={() => {}}
               formatValue={(_detent, step) => `${stepToMinutes(step)} min`}
             />
           </div>
