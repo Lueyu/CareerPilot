@@ -91,6 +91,25 @@ function buildDetailRows(err: StructuredError, english: boolean): DetailRow[] {
   push("upstream_request_id", "上游请求 ID", "Upstream request ID", d.upstream_request_id);
   push("quota_category", "限流类别", "Quota category", d.quota_category);
   push("stream_error", "流式中断原因", "Stream failure", d.stream_error);
+  push("active_count", "当前运行任务数", "Active tasks", d.active_count);
+  push("max_concurrent", "并发上限", "Concurrency limit", d.max_concurrent);
+  if (d.completed_count !== undefined && d.target_count !== undefined) {
+    push(
+      "completed_ratio",
+      "已完成题数",
+      "Completed questions",
+      `${d.completed_count} / ${d.target_count}`,
+    );
+  }
+  if (typeof d.timeout_seconds === "number" && d.timeout_seconds > 0) {
+    push(
+      "timeout_seconds",
+      "动态超时上限",
+      "Adaptive timeout",
+      english ? `${d.timeout_seconds}s` : `${d.timeout_seconds} 秒`,
+      false,
+    );
+  }
   push("env_var", "相关环境变量", "Environment variable", d.env_var);
   if (typeof err.retry_after === "number" && err.retry_after > 0) {
     push(

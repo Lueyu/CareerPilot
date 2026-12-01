@@ -49,7 +49,6 @@ test('header and settings switch chat controls immediately and preserve drafts a
   ] }], { initialEntries: ['/chat/7'] });
   let view;
   const output = () => JSON.stringify(view.toJSON());
-  const select = () => view.root.findByProps({ className: 'ia-top-tools' }).findByType('select');
   try {
     setLocale('zh-CN');
     await act(async () => { view = create(h(RouterProvider, { router })); });
@@ -57,18 +56,18 @@ test('header and settings switch chat controls immediately and preserve drafts a
     assert.match(output(), /在聊天内作答/);
     await act(async () => {
       view.root.findByProps({ 'aria-label': '聊天输入' }).props.onChange({ target: { value: '未发送的草稿' } });
-      view.root.findAllByType('button').find(button => button.children.includes('打开角色与技能')).props.onClick();
-      select().props.onChange({ target: { value: 'en' } });
+      view.root.findByProps({ 'data-testid': 'composer-plus-trigger' }).props.onClick();
+      setLocale('en');
     });
     assert.equal(values.get('careerpilot.locale'), 'en');
     assert.equal(view.root.findByProps({ 'aria-label': 'Chat input' }).props.value, '未发送的草稿');
-    for (const label of ['Resume conversation', 'Roles and skills', 'Interviewer', 'Resume advisor',
-      'Full mock interview', 'Answer in chat', 'Save as study note', savedReply, savedQuestion, '保存的对话标题']) {
+    for (const label of ['Resume conversation', 'Tools & commands', 'AI Live Exam', 'Mock Interview',
+      'Import Material / JD', 'Answer in chat', 'Save as study note', savedReply, savedQuestion, '保存的对话标题']) {
       assert.ok(output().includes(label), label);
     }
     await api.get('/language-fixture');
     assert.equal(calls.at(-1).language, 'en');
-    await act(async () => select().props.onChange({ target: { value: 'zh-CN' } }));
+    await act(async () => setLocale('zh-CN'));
     assert.match(output(), /继续对话/);
     assert.match(output(), /在聊天内作答/);
     assert.equal(view.root.findByProps({ 'aria-label': '聊天输入' }).props.value, '未发送的草稿');
@@ -77,11 +76,9 @@ test('header and settings switch chat controls immediately and preserve drafts a
     await act(async () => router.navigate('/settings'));
     const settings = view.root.findByProps({ className: 'ia-settings' });
     await act(async () => settings.findByType('select').props.onChange({ target: { value: 'en' } }));
-    assert.equal(select().props.value, 'en');
     assert.equal(values.get('careerpilot.locale'), 'en');
     assert.match(output(), /Test & connect/);
     await act(async () => router.navigate('/chat/7'));
-    assert.equal(select().props.value, 'en');
     assert.equal(view.root.findByProps({ 'aria-label': 'Chat input' }).props.value, '未发送的草稿');
     assert.ok(output().includes(savedReply));
     assert.deepEqual(messages[1].content, savedReply);

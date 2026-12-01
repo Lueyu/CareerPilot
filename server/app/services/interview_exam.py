@@ -274,11 +274,44 @@ def _build_question_from_live_item(
     return q
 
 
+def validate_and_build_live_question(
+    raw_item: dict | LiveExamQuestionSchema,
+    *,
+    workspace_id: int,
+    skill: Skill | None,
+    config: InterviewExamConfig,
+    model_name: str | None,
+) -> tuple[Question | None, str | None]:
+    """Validate a single AI-generated item against LiveExamQuestionSchema, Rubric, and snapshot rules."""
+    try:
+        item = (
+            raw_item
+            if isinstance(raw_item, LiveExamQuestionSchema)
+            else LiveExamQuestionSchema.model_validate(raw_item)
+        )
+        q = _build_question_from_live_item(
+            item,
+            workspace_id=workspace_id,
+            skill=skill,
+            config=config,
+            model_name=model_name,
+        )
+        q.id = 0
+        question_snapshot(q)
+        q.id = None  # type: ignore[assignment]
+        return q, None
+    except Exception as exc:
+        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+        return None, str(detail)[:240]
+
+
 async def generate_ai_live_paper(
     session,
     workspace_id: int,
     config: InterviewExamConfig,
     count: int,
+    *,
+    persist: bool = True,
 ) -> tuple[list[Question], None]:
     """Generate a live multi-format exam via B8 structured decoding and fail closed on any schema/rubric flaw."""
     cfg = await llm_adapter._effective()
@@ -373,9 +406,10 @@ async def generate_ai_live_paper(
             },
         ) from None
 
-    for q in built:
-        session.add(q)
-    await session.flush()
+    if persist:
+        for q in built:
+            session.add(q)
+        await session.flush()
     return built, None
 
 
@@ -391,9 +425,16 @@ def _stored_qtypes_for_formats(formats: list[QuestionFormat]) -> set[str]:
     return stored
 
 
-async def select_interview_paper(session, workspace_id, config: InterviewExamConfig, count: int):
+async def select_interview_paper(
+    session,
+    workspace_id,
+    config: InterviewExamConfig,
+    count: int,
+    *,
+    persist: bool = True,
+):
     if config.source == "ai_live":
-        return await generate_ai_live_paper(session, workspace_id, config, count)
+        return await generate_ai_live_paper(session, workspace_id, config, count, persist=persist)
 
     project_name = None
     if config.source == "interview_set":

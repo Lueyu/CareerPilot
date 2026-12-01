@@ -45,6 +45,7 @@ from app.api.v1 import (
     study_chat,
     study_notes,
     study_practice,
+    tasks,
     telemetry,
 )
 from app.config import get_settings
@@ -53,6 +54,7 @@ from app.i18n import LanguageMiddleware
 from app.models import Base  # noqa: F401  (注册全部模型)
 from app.observability import RequestContextMiddleware, configure_logging
 from app.readiness import readiness_response
+from app.services.live_exam_tasks import recover_interrupted as recover_live_exam_tasks
 from app.services.model_outbound import close_model_clients
 from app.services.podcast_jobs import run_worker as run_podcast_worker
 from app.services.recovery_control import RecoveryBlocked, require_normal
@@ -75,6 +77,7 @@ async def lifespan(app: FastAPI):
         await question_generation.recover_interrupted()
         await project_analysis.recover_interrupted()
         await recover_study_chat()
+        await recover_live_exam_tasks()
         podcast_worker = asyncio.create_task(run_podcast_worker())
     try:
         yield
@@ -132,6 +135,7 @@ app.include_router(learning_projects.router, prefix="/api/v1")
 app.include_router(learning_memory.router, prefix="/api/v1")
 app.include_router(retest_mappings.router, prefix="/api/v1")
 app.include_router(feedback.router, prefix="/api/v1")
+app.include_router(tasks.router, prefix="/api/v1")
 
 
 @app.get("/healthz")

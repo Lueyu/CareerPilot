@@ -2182,6 +2182,325 @@
   }
 }
 
+/* -------------------------------------------------------------------------- */
+/* Permanent Minimal Chat Workspace & Unified + / Trigger Popover             */
+/* -------------------------------------------------------------------------- */
+
+.ia-chat-scroll.is-minimal-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ia-chat-heading--minimal {
+  padding-bottom: 4px;
+  border-bottom: 0;
+}
+
+.ia-chat-heading--minimal h1 {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--cp-text-primary);
+}
+
+.ia-minimal-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  max-width: 620px;
+  margin: 48px auto 18px;
+  padding: 12px 16px;
+}
+
+.ia-minimal-hero h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--cp-text-primary);
+}
+
+.ia-minimal-hero p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--cp-text-secondary);
+}
+
+.ia-minimal-hero-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.ia-chat button.ia-minimal-hero-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-bg-surface);
+  border: 1px solid var(--cp-border-default);
+  color: var(--cp-text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: var(--cp-shadow-sm);
+}
+
+.ia-chat button.ia-minimal-hero-chip:not(:disabled):hover {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
+}
+
+.ia-chat-composer--minimal {
+  padding-bottom: 16px;
+}
+
+.ia-chat-composer--minimal .ia-chat-composer-box {
+  padding: 12px 14px 10px;
+}
+
+.ia-composer-minimal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.ia-composer-minimal-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ia-chat button.ia-composer-plus-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  color: var(--cp-text-secondary);
+}
+
+.ia-chat button.ia-composer-plus-btn:not(:disabled):hover,
+.ia-chat button.ia-composer-plus-btn.is-active {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
+}
+
+.ia-minimal-popover {
+  max-width: 520px;
+}
+
+.ia-minimal-tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ia-chat button.ia-minimal-tool-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+}
+
+.ia-chat button.ia-minimal-tool-item.is-active,
+.ia-chat button.ia-minimal-tool-item:not(:disabled):hover {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+}
+
+.ia-minimal-tool-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-bg-well);
+  color: var(--cp-accent-text);
+  flex: none;
+}
+
+.ia-minimal-tool-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ia-minimal-tool-copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cp-text-primary);
+}
+
+.ia-minimal-tool-copy small {
+  font-size: 11.5px;
+  color: var(--cp-text-muted);
+}
+
+.ia-minimal-tool-item code {
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+  color: var(--cp-text-muted);
+}
+
+.ia-minimal-tool-empty {
+  margin: 0;
+  padding: 10px;
+  font-size: 12.5px;
+  color: var(--cp-text-muted);
+}
+
+.ia-minimal-secondary-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 10px;
+  margin-top: 8px;
+  border-top: 1px solid var(--cp-border-subtle);
+}
+
+.ia-chat button.ia-minimal-chip,
+.ia-chat a.ia-minimal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-bg-well);
+  border: 1px solid var(--cp-border-subtle);
+  color: var(--cp-text-secondary);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.ia-chat button.ia-minimal-chip.is-active,
+.ia-chat button.ia-minimal-chip:not(:disabled):hover,
+.ia-chat a.ia-minimal-chip:hover {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
+}
+
+/* Minimal 3-action assistant reply footer */
+.ia-minimal-reply-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--cp-border-subtle);
+}
+
+.ia-minimal-reply-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ia-chat button.ia-minimal-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cp-text-secondary);
+  font-size: 12px;
+}
+
+.ia-chat button.ia-minimal-action-btn:not(:disabled):hover {
+  background: var(--cp-bg-hover);
+  color: var(--cp-text-primary);
+}
+
+.ia-minimal-more-wrap {
+  position: relative;
+}
+
+.ia-minimal-more-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 25;
+  min-width: 140px;
+  padding: 5px;
+  border-radius: var(--cp-radius-md);
+  background: var(--cp-bg-elevated);
+  border: 1px solid var(--cp-border-default);
+  box-shadow: var(--cp-shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ia-chat .ia-minimal-more-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--cp-radius-sm);
+  background: transparent;
+  color: var(--cp-text-primary);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.ia-chat .ia-minimal-more-menu button:not(:disabled):hover {
+  background: var(--cp-bg-hover);
+}
+
+.ia-chat button.ia-minimal-reply-meta {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--cp-radius-sm);
+  background: transparent;
+  color: var(--cp-text-muted);
+  font-family: var(--cp-font-mono);
+  font-size: 11.5px;
+}
+
+.ia-chat button.ia-minimal-reply-meta:not(:disabled):hover {
+  background: var(--cp-bg-hover);
+  color: var(--cp-text-primary);
+}
+
+.ia-chat-live-tasks,
+.ia-chat-handoff-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.cp-exam-live-task-wrap {
+  margin-bottom: 14px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ia-chat .ia-chat-composer-box,
   .ia-chat .ia-inspector,

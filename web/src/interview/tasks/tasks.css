@@ -1,0 +1,1023 @@
+/* Task & Message Center Drawer + Inline Streaming Exam Task Cards (V4 Tokens) */
+
+@keyframes cp-task-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.48;
+    transform: scale(0.86);
+  }
+}
+
+.cp-pulse-dot,
+.cp-live-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--cp-radius-full);
+  flex: none;
+}
+
+.cp-pulse-dot.is-running,
+.cp-pulse-dot.is-queued,
+.cp-live-dot {
+  background: var(--cp-accent-solid);
+  box-shadow: 0 0 0 3px var(--cp-accent-tint);
+  animation: cp-task-pulse 1.6s ease-in-out infinite;
+}
+
+.cp-pulse-dot.is-completed {
+  background: var(--cp-status-pass-fg);
+}
+
+.cp-pulse-dot.is-failed {
+  background: var(--cp-status-gap-fg);
+}
+
+.cp-pulse-dot.is-cancelled {
+  background: var(--cp-text-muted);
+}
+
+.cp-task-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--cp-radius-full);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.cp-task-pill.is-running,
+.cp-task-pill.is-queued {
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+  border: 1px solid var(--cp-accent-border);
+}
+
+.cp-task-pill.is-repairing {
+  background: var(--cp-status-partial-bg);
+  color: var(--cp-status-partial-fg);
+  border: 1px solid var(--cp-status-partial-border);
+}
+
+.cp-task-pill.is-completed {
+  background: var(--cp-status-pass-bg);
+  color: var(--cp-status-pass-fg);
+  border: 1px solid var(--cp-status-pass-border);
+}
+
+.cp-task-pill.is-failed {
+  background: var(--cp-status-gap-bg);
+  color: var(--cp-status-gap-fg);
+  border: 1px solid var(--cp-status-gap-border);
+}
+
+.cp-task-pill.is-cancelled {
+  background: var(--cp-status-unknown-bg);
+  color: var(--cp-status-unknown-fg);
+  border: 1px solid var(--cp-status-unknown-border);
+}
+
+.cp-task-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--cp-font-mono);
+  font-size: 12px;
+  color: var(--cp-text-muted);
+  white-space: nowrap;
+}
+
+.cp-task-ghost-btn,
+.cp-task-secondary-btn,
+.cp-task-danger-btn,
+.cp-task-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: var(--cp-radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--cp-dur-fast) ease, border-color var(--cp-dur-fast) ease, color var(--cp-dur-fast) ease;
+}
+
+.cp-task-ghost-btn {
+  padding: 4px 9px;
+  background: transparent;
+  color: var(--cp-text-secondary);
+  border: 1px solid var(--cp-border-default);
+}
+
+.cp-task-ghost-btn:hover:not(:disabled) {
+  background: var(--cp-bg-hover);
+  color: var(--cp-text-primary);
+}
+
+.cp-task-secondary-btn {
+  padding: 6px 12px;
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-primary);
+  border: 1px solid var(--cp-border-default);
+}
+
+.cp-task-secondary-btn:hover:not(:disabled) {
+  background: var(--cp-bg-hover);
+  border-color: var(--cp-border-strong);
+}
+
+.cp-task-danger-btn {
+  padding: 4px 9px;
+  background: transparent;
+  color: var(--cp-status-gap-fg);
+  border: 1px solid var(--cp-status-gap-border);
+}
+
+.cp-task-danger-btn:hover:not(:disabled) {
+  background: var(--cp-status-gap-bg);
+}
+
+.cp-task-link-btn {
+  padding: 3px 6px;
+  background: transparent;
+  border: 0;
+  color: var(--cp-text-secondary);
+}
+
+.cp-task-link-btn:hover:not(:disabled) {
+  color: var(--cp-text-primary);
+  background: var(--cp-bg-hover);
+}
+
+.cp-task-link-btn.is-accent {
+  color: var(--cp-accent-text);
+  font-weight: 600;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Inline Live Exam Task Card (Inside Chat & Standalone Exam Setup)           */
+/* -------------------------------------------------------------------------- */
+
+.cp-exam-task-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--cp-radius-lg);
+  background: var(--cp-bg-surface);
+  border: 1px solid var(--cp-border-default);
+  box-shadow: var(--cp-shadow-ceramic);
+}
+
+.cp-exam-task-card.is-running {
+  border-color: var(--cp-accent-border);
+}
+
+.cp-exam-task-card.is-completed {
+  border-color: var(--cp-status-pass-border);
+  background: var(--cp-status-pass-bg);
+}
+
+.cp-exam-task-card.is-failed {
+  border-color: var(--cp-status-gap-border);
+}
+
+.cp-exam-task-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cp-exam-task-head-left,
+.cp-exam-task-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.cp-exam-task-head-left strong {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--cp-text-primary);
+}
+
+.cp-exam-stepper {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cp-exam-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--cp-text-muted);
+  min-width: 0;
+}
+
+.cp-exam-step.is-running {
+  color: var(--cp-accent-text);
+  font-weight: 600;
+}
+
+.cp-exam-step.is-done {
+  color: var(--cp-status-pass-fg);
+}
+
+.cp-exam-step.is-failed {
+  color: var(--cp-status-gap-fg);
+}
+
+.cp-exam-step-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--cp-radius-full);
+  border: 1.5px solid var(--cp-border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.cp-exam-step.is-done .cp-exam-step-dot {
+  background: var(--cp-status-pass-bg);
+  border-color: var(--cp-status-pass-fg);
+  color: var(--cp-status-pass-fg);
+}
+
+.cp-exam-step.is-running .cp-exam-step-dot {
+  border-color: var(--cp-accent-solid);
+  background: var(--cp-accent-tint);
+  animation: cp-task-pulse 1.5s ease-in-out infinite;
+}
+
+.cp-exam-step-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-exam-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cp-exam-progress-track {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-bg-subtle);
+  overflow: hidden;
+}
+
+.cp-exam-progress-fill {
+  height: 100%;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-accent-gradient);
+  transition: width 260ms var(--cp-ease-out);
+}
+
+.cp-exam-progress-pct {
+  font-family: var(--cp-font-mono);
+  font-size: 12px;
+  color: var(--cp-text-secondary);
+  min-width: 34px;
+  text-align: right;
+}
+
+.cp-exam-thinking-box {
+  border-radius: var(--cp-radius-md);
+  background: var(--cp-bg-code);
+  border: 1px solid var(--cp-border-subtle);
+  overflow: hidden;
+}
+
+.cp-exam-thinking-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--cp-border-subtle);
+  flex-wrap: wrap;
+}
+
+.cp-exam-thinking-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--cp-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cp-exam-thinking-toggle .is-rotated {
+  transform: rotate(180deg);
+}
+
+.cp-task-model-tag {
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--cp-radius-xs);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-muted);
+  border: 1px solid var(--cp-border-subtle);
+}
+
+.cp-exam-thinking-hint {
+  font-size: 11px;
+  color: var(--cp-text-muted);
+}
+
+.cp-exam-thinking-log,
+.cp-tc-thinking-log {
+  max-height: 176px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--cp-font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--cp-text-code);
+}
+
+.cp-tc-thinking-log {
+  max-height: 260px;
+  border-radius: var(--cp-radius-md);
+  background: var(--cp-bg-code);
+  border: 1px solid var(--cp-border-subtle);
+}
+
+.cp-thinking-line {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  word-break: break-word;
+}
+
+.cp-thinking-ts {
+  color: var(--cp-text-muted);
+  flex: none;
+  font-size: 11px;
+}
+
+.cp-thinking-line.is-repair .cp-thinking-text {
+  color: var(--cp-status-partial-fg);
+}
+
+.cp-thinking-line.is-error .cp-thinking-text {
+  color: var(--cp-status-gap-fg);
+}
+
+.cp-thinking-line.is-done .cp-thinking-text,
+.cp-thinking-line.is-persist .cp-thinking-text {
+  color: var(--cp-status-pass-fg);
+}
+
+.cp-exam-thinking-empty {
+  margin: 0;
+  color: var(--cp-text-muted);
+  font-family: var(--cp-font-sans);
+  font-size: 12px;
+}
+
+/* Compact 1-line backgrounded bar (Figma 5:329) */
+.cp-exam-task-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--cp-radius-md);
+  background: var(--cp-bg-surface);
+  border: 1px solid var(--cp-accent-border);
+  flex-wrap: wrap;
+}
+
+.cp-exam-task-compact-left,
+.cp-exam-task-compact-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.cp-exam-task-compact-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cp-text-primary);
+}
+
+/* Ready emerald banner */
+.cp-exam-task-ready-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.cp-exam-task-ready-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cp-exam-task-ready-copy strong {
+  display: block;
+  font-size: 14px;
+  color: var(--cp-status-pass-fg);
+}
+
+.cp-exam-task-ready-copy p {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--cp-text-secondary);
+}
+
+.cp-task-status-icon.is-completed {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-status-pass-fg);
+  color: var(--cp-text-on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.cp-exam-task-ready-actions,
+.cp-exam-task-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cp-exam-task-muted {
+  margin: 0;
+  font-size: 13px;
+  color: var(--cp-text-secondary);
+}
+
+/* Concurrent chat background notice pill */
+.cp-bg-handoff-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 13px;
+  border-radius: var(--cp-radius-md);
+  background: var(--cp-accent-tint);
+  border: 1px solid var(--cp-accent-border);
+  color: var(--cp-accent-text);
+  font-size: 12.5px;
+}
+
+.cp-bg-handoff-notice-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Topbar Task & Message Center Trigger                                       */
+/* -------------------------------------------------------------------------- */
+
+.ia-task-center-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-bg-surface);
+  border: 1px solid var(--cp-border-default);
+  color: var(--cp-text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--cp-dur-fast) ease, border-color var(--cp-dur-fast) ease;
+}
+
+.ia-task-center-trigger:hover {
+  background: var(--cp-bg-hover);
+  border-color: var(--cp-border-strong);
+}
+
+.ia-task-center-trigger.has-active {
+  border-color: var(--cp-accent-border);
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+}
+
+.ia-task-center-trigger.has-errors:not(.has-active) {
+  border-color: var(--cp-status-gap-border);
+}
+
+.ia-tc-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--cp-radius-full);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.ia-tc-badge.is-active {
+  background: var(--cp-accent-solid);
+  color: var(--cp-text-on-accent);
+}
+
+.ia-tc-badge.is-error {
+  background: var(--cp-status-gap-fg);
+  color: var(--cp-text-on-accent);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Right Slide-Over Task & Message Center Drawer (Figma 6:257 & 6:446)        */
+/* -------------------------------------------------------------------------- */
+
+.cp-tc-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(10, 10, 16, 0.48);
+  backdrop-filter: blur(4px);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.cp-tc-drawer {
+  width: min(420px, 100vw);
+  height: 100dvh;
+  background: var(--cp-bg-elevated);
+  border-left: 1px solid var(--cp-border-default);
+  box-shadow: var(--cp-shadow-popover);
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+
+.cp-tc-list-view,
+.cp-tc-detail {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.cp-tc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 18px 14px;
+  border-bottom: 1px solid var(--cp-border-subtle);
+}
+
+.cp-tc-title-block h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--cp-text-primary);
+}
+
+.cp-tc-title-block small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--cp-text-muted);
+}
+
+.cp-tc-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cp-tc-close-btn,
+.cp-tc-back-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--cp-radius-sm);
+  background: transparent;
+  border: 1px solid var(--cp-border-subtle);
+  color: var(--cp-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cp-tc-close-btn:hover,
+.cp-tc-back-btn:hover {
+  background: var(--cp-bg-hover);
+  color: var(--cp-text-primary);
+}
+
+.cp-tc-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--cp-border-subtle);
+}
+
+.cp-tc-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  border-radius: var(--cp-radius-sm);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--cp-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cp-tc-tab.is-active {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
+  font-weight: 600;
+}
+
+.cp-tc-tab-count {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.cp-tc-concurrency {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 18px;
+  background: var(--cp-bg-well);
+  border-bottom: 1px solid var(--cp-border-subtle);
+  font-size: 12px;
+  color: var(--cp-text-secondary);
+}
+
+.cp-tc-slots {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.cp-tc-slot {
+  width: 14px;
+  height: 6px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-border-default);
+}
+
+.cp-tc-slot.is-used {
+  background: var(--cp-accent-solid);
+}
+
+.cp-tc-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.cp-tc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cp-tc-section-head,
+.cp-tc-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cp-tc-section-head h4,
+.cp-tc-log-head h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--cp-text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cp-tc-empty {
+  margin: 0;
+  padding: 14px;
+  border-radius: var(--cp-radius-md);
+  background: var(--cp-bg-well);
+  color: var(--cp-text-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.cp-tc-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cp-tc-card,
+.cp-tc-error-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--cp-radius-md);
+  background: var(--cp-bg-surface);
+  border: 1px solid var(--cp-border-default);
+}
+
+.cp-tc-card.is-running {
+  border-color: var(--cp-accent-border);
+}
+
+.cp-tc-error-card {
+  border-left: 3px solid var(--cp-status-gap-fg);
+}
+
+.cp-tc-card-head,
+.cp-tc-error-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cp-tc-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cp-tc-card-title-wrap strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cp-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-tc-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--cp-text-muted);
+  flex-wrap: wrap;
+}
+
+.cp-tc-repair-tag {
+  color: var(--cp-status-partial-fg);
+  font-weight: 600;
+}
+
+.cp-tc-card-err-msg {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cp-status-gap-fg);
+  line-height: 1.45;
+}
+
+.cp-tc-card-err-msg code,
+.cp-tc-error-code {
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--cp-radius-xs);
+  background: var(--cp-status-gap-bg);
+  color: var(--cp-status-gap-fg);
+}
+
+.cp-tc-error-card strong {
+  font-size: 13px;
+  color: var(--cp-text-primary);
+}
+
+.cp-tc-error-card p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cp-text-secondary);
+  line-height: 1.45;
+}
+
+.cp-tc-error-head small {
+  font-size: 11px;
+  color: var(--cp-text-muted);
+}
+
+.cp-tc-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+/* Detail View */
+.cp-tc-detail-title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cp-tc-detail-title h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--cp-text-primary);
+}
+
+.cp-tc-detail-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cp-tc-source-tag {
+  font-size: 11.5px;
+  color: var(--cp-text-muted);
+}
+
+.cp-tc-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cp-tc-meta-cell {
+  padding: 10px 12px;
+  border-radius: var(--cp-radius-md);
+  background: var(--cp-bg-well);
+  border: 1px solid var(--cp-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cp-tc-meta-cell span {
+  font-size: 11px;
+  color: var(--cp-text-muted);
+}
+
+.cp-tc-meta-cell strong {
+  font-size: 13px;
+  color: var(--cp-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-tc-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cp-tc-timeline-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.cp-tc-timeline-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--cp-radius-full);
+  border: 1.5px solid var(--cp-border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-top: 1px;
+}
+
+.cp-tc-timeline-item.is-done .cp-tc-timeline-dot {
+  background: var(--cp-status-pass-bg);
+  border-color: var(--cp-status-pass-fg);
+  color: var(--cp-status-pass-fg);
+}
+
+.cp-tc-timeline-item.is-running .cp-tc-timeline-dot {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-solid);
+  animation: cp-task-pulse 1.5s ease-in-out infinite;
+}
+
+.cp-tc-timeline-item.is-failed .cp-tc-timeline-dot {
+  background: var(--cp-status-gap-bg);
+  border-color: var(--cp-status-gap-fg);
+}
+
+.cp-tc-timeline-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.cp-tc-timeline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cp-tc-timeline-row strong {
+  font-size: 13px;
+  color: var(--cp-text-primary);
+}
+
+.cp-tc-timeline-row small {
+  font-size: 11px;
+  color: var(--cp-text-muted);
+}
+
+.cp-tc-timeline-copy p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--cp-text-secondary);
+}
+
+.cp-tc-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  border-top: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-elevated);
+}
+
+@media (max-width: 768px) {
+  .cp-exam-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cp-tc-drawer {
+    width: 100vw;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-pulse-dot.is-running,
+  .cp-pulse-dot.is-queued,
+  .cp-live-dot,
+  .cp-exam-step.is-running .cp-exam-step-dot,
+  .cp-tc-timeline-item.is-running .cp-tc-timeline-dot {
+    animation: none;
+  }
+
+  .cp-exam-progress-fill {
+    transition: none;
+  }
+}

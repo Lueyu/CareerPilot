@@ -111,6 +111,35 @@ export interface StructuredError {
   request_id: string | null;
 }
 
+export interface ApiErrorMeta {
+  path?: string;
+  method?: string;
+  source?: string;
+}
+
+type ApiErrorListener = (error: StructuredError, meta?: ApiErrorMeta) => void;
+const apiErrorListeners = new Set<ApiErrorListener>();
+
+export function subscribeApiErrors(listener: ApiErrorListener): () => void {
+  apiErrorListeners.add(listener);
+  return () => {
+    apiErrorListeners.delete(listener);
+  };
+}
+
+export function emitApiError(error: StructuredError, meta?: ApiErrorMeta): void {
+  if (!error || !error.code) return;
+  // Skip routine unauthenticated probe 401s so login screens don't pollute error history
+  if (error.status === 401 && error.code === 'UNAUTHORIZED') return;
+  for (const listener of apiErrorListeners) {
+    try {
+      listener(error, meta);
+    } catch {
+      /* Listener isolation */
+    }
+  }
+}
+
 function parseStructuredErrorPayload(
   payload: unknown,
   status: number,
@@ -311,7 +340,11 @@ async function req<T = any>(method: string, path: string, body?: unknown, signal
     body: body !== undefined ? JSON.stringify(body) : undefined,
   }, access);
   if (!res.ok) {
-    throw await parseApiErrorResponse(res);
+    const err = await parseApiErrorResponse(res);
+    if (!signal?.aborted) {
+      emitApiError(err.structured, { path, method });
+    }
+    throw err;
   }
   const result = res.status === 204 ? undefined : await res.json();
   access?.signal.throwIfAborted();
@@ -323,7 +356,9 @@ async function reqForm<T = any>(path: string, form: FormData): Promise<T> {
   const access = registeredAccess;
   const res = await fetchNative(path, { method: 'POST', body: form }, access);
   if (!res.ok) {
-    throw await parseApiErrorResponse(res);
+    const err = await parseApiErrorResponse(res);
+    emitApiError(err.structured, { path, method: 'POST' });
+    throw err;
   }
   const result = await res.json();
   access?.signal.throwIfAborted();
@@ -364,7 +399,11 @@ export async function readMessageStream(
   const access = registeredAccess;
   const res = await fetchNative(path, { signal, cache: 'no-store' }, access);
   if (!res.ok) {
-    throw await parseApiErrorResponse(res);
+    const err = await parseApiErrorResponse(res);
+    if (!signal?.aborted) {
+      emitApiError(err.structured, { path, method: 'GET' });
+    }
+    throw err;
   }
   if (!res.body) throw new ApiError(0, t('shell.streamUnsupported'));
   const reader = res.body.getReader();
@@ -390,6 +429,154 @@ export async function readMessageStream(
           }
           onEvent(event);
           if (event.status !== 'generating') return;
+        }
+      }
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+// ---------- 后台任务与消息中心 (SSE + 统一任务聚合) ----------
+
+export type BackgroundTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface BackgroundTaskStage {
+  key: string;
+  label: string;
+  status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled';
+  detail?: string | null;
+  duration_ms?: number | null;
+}
+
+export interface BackgroundTaskThinkingEntry {
+  ts_ms: number;
+  kind: string;
+  text: string;
+}
+
+export interface BackgroundTaskItem {
+  id: string;
+  source: 'background_task' | 'exam_scoring' | 'project_analysis' | 'podcast';
+  kind: string;
+  status: BackgroundTaskStatus;
+  title: string;
+  stage: string;
+  progress_pct: number;
+  target_count: number;
+  completed_count: number;
+  retry_round: number;
+  max_retry_rounds: number;
+  timeout_seconds: number;
+  elapsed_ms: number;
+  model_name: string | null;
+  origin_session_id: number | null;
+  result_exam_id: number | null;
+  result_url: string | null;
+  stages: BackgroundTaskStage[];
+  thinking_log: BackgroundTaskThinkingEntry[];
+  error_detail: StructuredError | null;
+  can_cancel: boolean;
+  can_retry: boolean;
+  can_fallback_bank: boolean;
+  config: Record<string, unknown>;
+  created_at: string | null;
+  started_at: string | null;
+  updated_at: string | null;
+  finished_at: string | null;
+}
+
+export interface TaskCenterListResponse {
+  concurrency: {
+    active: number;
+    limit: number;
+  };
+  tasks: BackgroundTaskItem[];
+}
+
+export interface CreateLiveExamTaskPayload {
+  question_count: number;
+  duration_minutes?: number | null;
+  idempotency_key?: string;
+  interview_agent: Record<string, unknown>;
+}
+
+export function startLiveExamTask(payload: CreateLiveExamTaskPayload): Promise<BackgroundTaskItem> {
+  return api.post<BackgroundTaskItem>('/tasks/live-exam', payload);
+}
+
+export function listTasks(limit = 40, signal?: AbortSignal): Promise<TaskCenterListResponse> {
+  return api.get<TaskCenterListResponse>(`/tasks?limit=${limit}`, signal);
+}
+
+export function getTask(taskId: string, signal?: AbortSignal): Promise<BackgroundTaskItem> {
+  return api.get<BackgroundTaskItem>(`/tasks/${encodeURIComponent(taskId)}`, signal);
+}
+
+export function cancelTask(taskId: string): Promise<BackgroundTaskItem> {
+  return api.post<BackgroundTaskItem>(`/tasks/${encodeURIComponent(taskId)}/cancel`);
+}
+
+export function retryTask(taskId: string): Promise<BackgroundTaskItem> {
+  return api.post<BackgroundTaskItem>(`/tasks/${encodeURIComponent(taskId)}/retry`);
+}
+
+/** 消费后台任务实时 SSE 流（snapshot / stage / thinking / completed / failed / cancelled）。 */
+export async function readTaskStream(
+  taskId: string,
+  signal: AbortSignal,
+  onEvent: (task: BackgroundTaskItem, eventType: string) => void,
+): Promise<void> {
+  const access = registeredAccess;
+  const path = `/tasks/${encodeURIComponent(taskId)}/stream`;
+  const res = await fetchNative(path, { signal, cache: 'no-store' }, access);
+  if (!res.ok) {
+    const err = await parseApiErrorResponse(res);
+    if (!signal.aborted) {
+      emitApiError(err.structured, { path, method: 'GET' });
+    }
+    throw err;
+  }
+  if (!res.body) throw new ApiError(0, t('shell.streamUnsupported'));
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      access?.signal.throwIfAborted();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true });
+      let separator: RegExpExecArray | null;
+      while ((separator = /\r?\n\r?\n/.exec(buffer))) {
+        const block = buffer.slice(0, separator.index);
+        buffer = buffer.slice(separator.index + separator[0].length);
+        let eventType = 'message';
+        const dataLines: string[] = [];
+        for (const line of block.split(/\r?\n/)) {
+          if (line.startsWith('event:')) {
+            eventType = line.slice(6).trim() || 'message';
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+        const payload = dataLines.join('\n');
+        if (!payload) continue;
+        try {
+          const parsed = JSON.parse(payload) as BackgroundTaskItem;
+          if (parsed && typeof parsed.id === 'string' && typeof parsed.status === 'string') {
+            onEvent(parsed, eventType);
+            if (
+              parsed.status === 'completed' ||
+              parsed.status === 'failed' ||
+              parsed.status === 'cancelled'
+            ) {
+              return;
+            }
+          }
+        } catch {
+          /* Ignore malformed keepalive frames */
         }
       }
     }

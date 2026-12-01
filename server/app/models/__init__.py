@@ -4,6 +4,7 @@ from app.models.alert import AlertChannel, AlertCondition, AlertDelivery  # noqa
 from app.models.api_rate_limit import ApiRateBucket  # noqa: F401
 from app.models.app_setting import AppSetting  # noqa: F401
 from app.models.assessment import AnswerRevision, ScoringRun, ScoringStep  # noqa: F401
+from app.models.background_task import BackgroundTask  # noqa: F401
 from app.models.competency import CompetencySnapshot  # noqa: F401
 from app.models.evidence import Evidence  # noqa: F401
 from app.models.evolution import EvolutionCandidate, EvolutionRun  # noqa: F401

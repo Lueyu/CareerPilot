@@ -904,10 +904,10 @@ test("CommandPalette and mobile drawer trap Tab/Shift+Tab focus, guard Cmd+K/Esc
   try {
     const view = await env.mount();
 
-    // Accessible name on .ia-memory-indicator includes exact visible label + count (WCAG 2.5.3 Label in Name)
-    const memBtnZh = view.root.findByProps({ className: "ia-memory-indicator" });
-    assert.equal(memBtnZh.props["aria-label"], "会话记忆（3）");
-    assert.equal(memBtnZh.props.title, "会话记忆（3）");
+    // Accessible name on Task & Message Center trigger in minimal topbar
+    const tcBtnZh = view.root.findByProps({ "data-testid": "task-center-trigger" });
+    assert.equal(tcBtnZh.props["aria-label"], "任务与消息中心");
+    assert.equal(tcBtnZh.props.title, "任务与消息中心");
 
     // Mobile bottom nav chat link aria-label matches visible label ("对话")
     const mobileNavLinks = view.root.findByProps({ className: "ia-mobile-nav" }).findAllByType("a");
@@ -1149,15 +1149,17 @@ test("CommandPalette skips restoring previous focus when an executed command ope
   }
 });
 
-test("shell rail, topbar, drawer, and command palette support full zh-CN / en bilingual rendering and preserve LanguageSelector in .ia-top-tools", async () => {
+test("shell rail, topbar, drawer, and command palette support full zh-CN / en bilingual rendering with minimal 3-control topbar", async () => {
   setLocale("zh-CN");
   const env = setupShellEnv({ isDemo: true });
   try {
     const view = await env.mount();
 
-    // Preserve LanguageSelector contract in .ia-top-tools
-    const topSelect = () => view.root.findByProps({ className: "ia-top-tools" }).findByType("select");
-    assert.equal(topSelect().props.value, "zh-CN");
+    // Minimal 3-control topbar: Cmd+K, Task Center trigger, Theme toggle
+    const topTools = view.root.findByProps({ className: "ia-top-tools" });
+    assert.equal(topTools.findAllByProps({ className: "ia-cmdk-trigger" }).length, 1);
+    assert.equal(topTools.findAllByProps({ "data-testid": "task-center-trigger" }).length, 1);
+    assert.equal(topTools.findAllByProps({ className: "ia-theme" }).length, 1);
 
     let out = JSON.stringify(view.toJSON());
     assert.ok(out.includes("聊天工作台"));
@@ -1166,7 +1168,7 @@ test("shell rail, topbar, drawer, and command palette support full zh-CN / en bi
 
     // Switch to English
     await act(async () => {
-      topSelect().props.onChange({ target: { value: "en" } });
+      setLocale("en");
     });
     out = JSON.stringify(view.toJSON());
     assert.ok(out.includes("Chat workspace"));

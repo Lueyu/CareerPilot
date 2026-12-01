@@ -50,7 +50,7 @@ export default function InterviewWorkspace() {
                 path="/chat/:sessionId?"
                 element={
                   <ChatWorkspace
-                    renderExamConfig={(options) => <ExamConfiguration {...options} />}
+                    renderExamConfig={(options) => <ExamConfiguration embedded {...options} />}
                   />
                 }
               />
