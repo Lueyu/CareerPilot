@@ -28,6 +28,8 @@ from app.services.study_evidence_search import Search, term_hit as term_hit
 MAX_ENTRIES = 8000
 MAX_FILE_BYTES = 192_000
 MAX_TOTAL_BYTES = 12_000_000
+MAX_SCAN_BYTES = 24_000_000
+MAX_CANDIDATE_FILES = 100
 MAX_EXCERPTS = 8
 MAX_EXCERPT_BYTES = 2400
 MAX_SNAPSHOT_RECORDS = 1000
@@ -186,9 +188,9 @@ def _read_file(path, directory_handle, info, limit):
 
 
 def _read_checkout(root, search, hints):
-    # Enumerate paths, then open only a bounded question-specific working set.
+    # Enumerate paths, prefilter by bounded content scan, then retain top matching files.
     files, candidates, limitations = {}, [], set()
-    entries = total = 0
+    entries = 0
     pending = deque([root])
     while pending and entries < MAX_ENTRIES:
         directory = pending.popleft()
@@ -214,14 +216,18 @@ def _read_checkout(root, search, hints):
         except OSError:
             limitations.add("unreadable checkout entries")
     candidates.sort()
-    if len(candidates) > 100:
-        limitations.add("file shortlist limited to 100 paths")
     if pending:
         limitations.add("directory entry limit")
-    for _, _, relative, path in candidates[:100]:
+
+    matched_files = []
+    scanned_bytes = 0
+    for neg_path_rank, not_hint, relative, path in candidates:
+        if scanned_bytes >= MAX_SCAN_BYTES:
+            limitations.add("scan byte budget reached")
+            break
         try:
             info = path.lstat()
-            limit = min(MAX_FILE_BYTES, MAX_TOTAL_BYTES - total)
+            limit = min(MAX_FILE_BYTES, MAX_SCAN_BYTES - scanned_bytes)
             if _linked(info) or info.st_size > limit or info.st_nlink != 1:
                 limitations.add("oversized or linked files")
                 continue
@@ -230,15 +236,38 @@ def _read_checkout(root, search, hints):
             if raw is None:
                 limitations.add("unreadable or changing files")
                 continue
-            total += len(raw)
+            scanned_bytes += len(raw)
             value = raw.decode("utf-8")
-            if not search.might_match(value):
+            named = search.named_path(relative)
+            if not named and not search.might_match(value):
                 continue
             lines = _source_lines(value, limitations)
-            if lines:
-                files[relative] = (f"sha256:{hashlib.sha256(raw).hexdigest()}", lines)
+            if not lines:
+                continue
+            max_line_score = max((search.score(line) for line in lines), default=0)
+            if not max_line_score and not named:
+                continue
+            matched_files.append((
+                neg_path_rank * 10 - max_line_score,
+                not_hint,
+                relative,
+                len(raw),
+                f"sha256:{hashlib.sha256(raw).hexdigest()}",
+                lines,
+            ))
         except (OSError, UnicodeError):
             limitations.add("unreadable source files")
+
+    matched_files.sort(key=lambda item: item[:3])
+    if len(matched_files) > MAX_CANDIDATE_FILES:
+        limitations.add("file shortlist limited to 100 paths")
+    total = 0
+    for _, _, relative, raw_len, digest, lines in matched_files[:MAX_CANDIDATE_FILES]:
+        if total + raw_len > MAX_TOTAL_BYTES:
+            limitations.add("retained source byte limit")
+            continue
+        total += raw_len
+        files[relative] = (digest, lines)
     return files, limitations
 
 
@@ -470,14 +499,16 @@ def _snapshot_files(analysis, project, search):
         record = _mapping(record)
         path = record.get("path")
         if _allowed_path(path) and (not search.paths or search.named_path(path)):
-            chosen.append((-search.path_rank(path), path, record))
+            raw_content = record.get("content")
+            content_hit = isinstance(raw_content, str) and search.might_match(raw_content)
+            chosen.append((-search.path_rank(path), not content_hit, path, record))
     if len(records) > MAX_SNAPSHOT_RECORDS or len(chosen) > MAX_SNAPSHOT_FILES:
         limits.add("达到文件候选上限")
-    counts = Counter(path for _, path, _ in chosen)
+    counts = Counter(path for _, _, path, _ in chosen)
 
     files = {}
     remaining = MAX_TOTAL_BYTES
-    for _, path, record in sorted(chosen, key=lambda item: item[:2])[:MAX_SNAPSHOT_FILES]:
+    for _, _, path, record in sorted(chosen, key=lambda item: item[:3])[:MAX_SNAPSHOT_FILES]:
         expected_hash = record.get("content_sha256")
         record_revision = _revision(record.get("source_revision"))
         if legacy and "source_revision" not in record and "content_sha256" not in record:
