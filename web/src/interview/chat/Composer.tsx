@@ -9,8 +9,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { useLocale, useT } from "../../i18n";
-import { Icon as KitIcon } from "../kit/Icon";
-import { LiquidSegmented } from "../kit/TactileControls";
+import { Icon as KitIcon, type IconName } from "../kit/Icon";
 import type { InspectorTab } from "./ContextInspector";
 import {
   roles,
@@ -32,10 +31,8 @@ interface MockComposerMode {
   submitLabel: string;
 }
 
-const shortcuts: Intent[] = ["exam", "plan", "quiz", "benchmark", "questions", "jd"];
-
 const HIGHER_MODAL_SELECTOR =
-  'dialog[open], .cp-cmdk-dialog, .cp-dialog-panel, .ia-drawer, .modal-mask, .ia-inspector[aria-modal="true"]';
+  'dialog[open], .cp-cmdk-dialog, .cp-dialog-panel, .ia-drawer, .modal-mask, .ia-inspector[aria-modal="true"], .cp-tc-drawer';
 
 function hasHigherModal(): boolean {
   return (
@@ -49,6 +46,46 @@ type PaletteAction = {
   key: string;
   run: () => void;
 };
+
+type PrimaryToolSpec = {
+  id: "exam" | "mock" | "import";
+  slash: string;
+  icon: IconName;
+  zhTitle: string;
+  enTitle: string;
+  zhDesc: string;
+  enDesc: string;
+};
+
+const PRIMARY_TOOLS: readonly PrimaryToolSpec[] = [
+  {
+    id: "exam",
+    slash: "exam",
+    icon: "sparkles",
+    zhTitle: "AI 实时出卷",
+    enTitle: "AI Live Exam",
+    zhDesc: "后台流式出题并逐题校验，不阻塞对话",
+    enDesc: "Stream & validate questions in background",
+  },
+  {
+    id: "mock",
+    slash: "mock",
+    icon: "target",
+    zhTitle: "模拟面试",
+    enTitle: "Mock Interview",
+    zhDesc: "六阶段真实面试流程与逐轮追问",
+    enDesc: "6-stage realistic interview walkthrough",
+  },
+  {
+    id: "import",
+    slash: "import",
+    icon: "paperclip",
+    zhTitle: "导入资料 / JD",
+    enTitle: "Import Material / JD",
+    zhDesc: "粘贴面经、项目笔记或目标岗位 JD",
+    enDesc: "Paste notes, interview logs, or target JD",
+  },
+];
 
 export default function Composer({
   input,
@@ -64,14 +101,12 @@ export default function Composer({
   disabled,
   running,
   interrupt,
-  mode = "chat",
-  onModeChange,
   pressure = "realistic",
-  inspectorOpen = false,
-  inspectorTab,
   onTogglePressure,
-  examActive = false,
+  onOpenMemory,
   onToggleExam,
+  onStartMock,
+  placeholderOverride,
   mockMode,
   textareaRef,
 }: {
@@ -94,8 +129,11 @@ export default function Composer({
   inspectorOpen?: boolean;
   inspectorTab?: InspectorTab;
   onTogglePressure?: () => void;
+  onOpenMemory?: () => void;
   examActive?: boolean;
   onToggleExam?: () => void;
+  onStartMock?: () => void;
+  placeholderOverride?: string;
   mockMode?: MockComposerMode;
   textareaRef?: MutableRefObject<HTMLTextAreaElement | null>;
 }) {
@@ -108,17 +146,29 @@ export default function Composer({
   const prevPaletteRef = useRef(palette);
   const [activeIndex, setActiveIndex] = useState(0);
   const [navigated, setNavigated] = useState(false);
-  const [podcastOpen, setPodcastOpen] = useState(false);
 
   const slash = /^\/([a-z]*)$/i.exec(input.trim());
   const query = slash?.[1].toLowerCase() ?? "";
   const shown = palette || !!slash;
-  const matching = useMemo(() => roles.filter((item) => item.id.startsWith(query)), [query]);
-  const visibleWorkflows = useMemo(
-    () => (query ? workflows.filter((item) => item.id.startsWith(query)) : [...workflows]),
+
+  const visibleTools = useMemo(
+    () =>
+      query
+        ? PRIMARY_TOOLS.filter((item) => item.slash.startsWith(query))
+        : [...PRIMARY_TOOLS],
     [query],
   );
-  const visibleShortcuts = useMemo(() => (query ? [] : shortcuts), [query]);
+  const matchingRoles = useMemo(
+    () => (query ? roles.filter((item) => item.id.startsWith(query)) : []),
+    [query],
+  );
+  const visibleWorkflows = useMemo(
+    () =>
+      query
+        ? workflows.filter((item) => (item.id as string) !== "mock" && item.id.startsWith(query))
+        : [],
+    [query],
+  );
   const selected = roles.find((item) => item.id === role);
 
   const slashRef = useRef(slash);
@@ -162,7 +212,7 @@ export default function Composer({
 
   useEffect(() => {
     if (
-      (!shown && !podcastOpen) ||
+      !shown ||
       typeof window === "undefined" ||
       typeof window.addEventListener !== "function"
     ) {
@@ -172,59 +222,79 @@ export default function Composer({
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (hasHigherModal()) return;
       if (event.key !== "Escape") return;
-      if (podcastOpen) {
-        event.preventDefault?.();
-        setPodcastOpen(false);
-        return;
-      }
-      if (shown) {
-        event.preventDefault?.();
-        if (slashRef.current) putRef.current("");
-        togglePaletteRef.current(false);
-        localTextarea.current?.focus?.();
-      }
+      event.preventDefault?.();
+      if (slashRef.current) putRef.current("");
+      togglePaletteRef.current(false);
+      localTextarea.current?.focus?.();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener?.("keydown", onKeyDown);
-  }, [shown, podcastOpen]);
+  }, [shown]);
 
   function focusTextarea() {
     localTextarea.current?.focus?.();
   }
 
-  function pick(id: Role) {
-    selectRole(id);
+  function closePopover() {
     if (slash) put("");
     togglePalette(false);
+  }
+
+  function runTool(id: PrimaryToolSpec["id"]) {
+    closePopover();
+    if (id === "exam") {
+      if (onToggleExam) onToggleExam();
+      else open("exam");
+      return;
+    }
+    if (id === "mock") {
+      if (onStartMock) onStartMock();
+      else start("mock");
+      return;
+    }
+    open("import");
+  }
+
+  function pickRole(id: Role) {
+    selectRole(id);
+    closePopover();
     if (id === "exam") open("exam");
     focusTextarea();
   }
 
   function runWorkflow(id: Workflow) {
-    if (slash) put("");
-    togglePalette(false);
+    closePopover();
     start(id);
   }
 
-  function runShortcut(intent: Intent) {
-    if (slash) put("");
-    togglePalette(false);
-    open(intent);
-  }
+  const secondaryIntents: readonly { intent: Intent; zh: string; en: string }[] = [
+    { intent: "jd", zh: "对标 JD", en: "Match JD" },
+    { intent: "plan", zh: "学习计划", en: "Study plan" },
+    { intent: "questions", zh: "搜题练题", en: "Search questions" },
+  ];
 
   const paletteActions: PaletteAction[] = [
-    ...matching.map((item) => ({
+    ...visibleTools.map((tool) => ({
+      key: `tool:${tool.id}`,
+      run: () => runTool(tool.id),
+    })),
+    ...matchingRoles.map((item) => ({
       key: `role:${item.id}`,
-      run: () => pick(item.id),
+      run: () => pickRole(item.id),
     })),
     ...visibleWorkflows.map((item) => ({
       key: `workflow:${item.id}`,
       run: () => runWorkflow(item.id),
     })),
-    ...visibleShortcuts.map((intent) => ({
-      key: `shortcut:${intent}`,
-      run: () => runShortcut(intent),
-    })),
+    ...(!query
+      ? secondaryIntents.map((item) => ({
+          key: `intent:${item.intent}`,
+          run: () => {
+            closePopover();
+            open(item.intent);
+          },
+        }))
+      : []),
   ];
 
   const safeIndex =
@@ -243,8 +313,9 @@ export default function Composer({
       event.keyCode === 229 ||
       event.nativeEvent?.isComposing ||
       event.nativeEvent?.keyCode === 229
-    )
+    ) {
       return;
+    }
 
     if (shown && paletteActions.length > 0) {
       if (event.key === "ArrowDown") {
@@ -261,18 +332,10 @@ export default function Composer({
       }
     }
 
-    if (event.key === "Escape") {
-      if (podcastOpen) {
-        event.preventDefault();
-        setPodcastOpen(false);
-        return;
-      }
-      if (shown) {
-        event.preventDefault();
-        if (slash) put("");
-        togglePalette(false);
-        return;
-      }
+    if (event.key === "Escape" && shown) {
+      event.preventDefault();
+      closePopover();
+      return;
     }
 
     if (event.key !== "Enter" || event.shiftKey) return;
@@ -288,12 +351,6 @@ export default function Composer({
     }
   }
 
-  const modeOptions: readonly { value: ComposerMode; label: string }[] = [
-    { value: "chat", label: label("自由对话", "Ask") },
-    { value: "practice", label: label("出题演练", "Practice") },
-    { value: "mock", label: label("模拟面试", "Mock") },
-  ];
-
   const pressureLabel =
     pressure === "gentle"
       ? label("压力 · 温和", "Pressure · Gentle")
@@ -304,143 +361,186 @@ export default function Composer({
   let cursor = 0;
 
   return (
-    <footer className="ia-chat-composer">
+    <footer className="ia-chat-composer ia-chat-composer--minimal">
       {shown && (
-        <section className="ia-chat-palette" aria-label={t("interview.palette")}>
+        <section
+          className="ia-chat-palette ia-minimal-popover"
+          aria-label={label("快捷工具与斜杠命令", "Tools & slash commands")}
+          data-testid="composer-trigger-popover"
+        >
           <header className="ia-chat-card-head">
-            <h3>{t("interview.palette")}</h3>
+            <h3>{label("发起工具或命令", "Tools & commands")}</h3>
             <button
               type="button"
-              onClick={() => {
-                if (slash) put("");
-                togglePalette(false);
-              }}
+              onClick={closePopover}
               aria-label={t("interview.palette.close")}
             >
               ×
             </button>
           </header>
+
           <div
             className="ia-chat-palette-options"
             role="listbox"
-            aria-label={t("interview.palette")}
+            aria-label={label("工具列表", "Tool options")}
           >
-            <div className="ia-chat-palette-grid">
-              <div>
-                <h4>{t("interview.roles")}</h4>
-                {matching.map((item) => {
-                  const idx = cursor++;
-                  const isHighlighted = idx === safeIndex;
-                  return (
-                    <button
-                      ref={(el) => {
-                        optionRefs.current[idx] = el;
-                      }}
-                      type="button"
-                      role="option"
-                      aria-selected={isHighlighted}
-                      className={`ia-chat-palette-entry${isHighlighted ? " is-active" : ""}`}
-                      key={item.id}
-                      disabled={disabled || running}
-                      onMouseEnter={() => setActiveIndex(idx)}
-                      onClick={() => pick(item.id)}
-                    >
-                      <strong>{t("interview.role." + item.id)}</strong>
-                      <code>/{item.id}</code>
-                      <small>{t("interview.role." + item.id + ".detail")}</small>
-                    </button>
-                  );
-                })}
-                {!matching.length && <p>{t("interview.roles.empty")}</p>}
-              </div>
-              {visibleWorkflows.length > 0 && (
-                <div>
-                  <h4>{t("interview.skills")}</h4>
-                  {visibleWorkflows.map((item) => {
-                    const idx = cursor++;
-                    const isHighlighted = idx === safeIndex;
-                    return (
-                      <button
-                        ref={(el) => {
-                          optionRefs.current[idx] = el;
-                        }}
-                        type="button"
-                        role="option"
-                        aria-selected={isHighlighted}
-                        className={`ia-chat-palette-entry${isHighlighted ? " is-active" : ""}`}
-                        key={item.id}
-                        disabled={disabled || running}
-                        onMouseEnter={() => setActiveIndex(idx)}
-                        onClick={() => runWorkflow(item.id)}
-                      >
-                        <strong>{t("interview.workflow." + item.id)}</strong>
-                        <KitIcon name="chevron-right" size={14} />
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-            {visibleShortcuts.length > 0 && (
-              <div className="ia-chat-actions ia-chat-shortcuts">
-                {visibleShortcuts.map((intent) => {
-                  const idx = cursor++;
-                  const isHighlighted = idx === safeIndex;
-                  return (
-                    <button
-                      ref={(el) => {
-                        optionRefs.current[idx] = el;
-                      }}
-                      type="button"
-                      role="option"
-                      aria-selected={isHighlighted}
-                      className={isHighlighted ? "is-active" : undefined}
-                      key={intent}
-                      disabled={disabled || running}
-                      onMouseEnter={() => setActiveIndex(idx)}
-                      onClick={() => runShortcut(intent)}
-                    >
-                      {t("interview.shortcut." + intent)}
-                    </button>
-                  );
-                })}
-                <Link to="/library/questions">{t("interview.library")}</Link>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
+            <div className="ia-minimal-tool-list">
+              {visibleTools.map((tool) => {
+                const idx = cursor++;
+                const isHighlighted = idx === safeIndex;
+                return (
+                  <button
+                    ref={(el) => {
+                      optionRefs.current[idx] = el;
+                    }}
+                    key={tool.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isHighlighted}
+                    className={`ia-minimal-tool-item${isHighlighted ? " is-active" : ""}`}
+                    data-testid={`composer-tool-${tool.id}`}
+                    disabled={disabled || running}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => runTool(tool.id)}
+                  >
+                    <span className="ia-minimal-tool-icon" aria-hidden="true">
+                      <KitIcon name={tool.icon} size={15} />
+                    </span>
+                    <span className="ia-minimal-tool-copy">
+                      <strong>{label(tool.zhTitle, tool.enTitle)}</strong>
+                      <small>{label(tool.zhDesc, tool.enDesc)}</small>
+                    </span>
+                    <code>/{tool.slash}</code>
+                  </button>
+                );
+              })}
 
-      {podcastOpen && (
-        <section
-          className="ia-podcast-popover"
-          aria-label={label("通勤播客快捷入口", "Commute podcast quick access")}
-        >
-          <header className="ia-podcast-popover-head">
-            <span className="ia-podcast-popover-title">
-              <KitIcon name="headphones" size={15} />
-              <strong>{label("通勤播客", "Commute podcast")}</strong>
-            </span>
-            <button
-              type="button"
-              className="ia-podcast-popover-close"
-              aria-label={label("关闭播客弹层", "Close podcast popover")}
-              onClick={() => setPodcastOpen(false)}
-            >
-              <KitIcon name="close" size={14} />
-            </button>
-          </header>
-          <p>
-            {label(
-              "碎片时间收听结构化复盘音频，不占用当前对话画布。",
-              "Listen to structured review audio on the go without cluttering chat.",
+              {matchingRoles.map((item) => {
+                const idx = cursor++;
+                const isHighlighted = idx === safeIndex;
+                return (
+                  <button
+                    ref={(el) => {
+                      optionRefs.current[idx] = el;
+                    }}
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isHighlighted}
+                    className={`ia-minimal-tool-item${isHighlighted ? " is-active" : ""}`}
+                    disabled={disabled || running}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => pickRole(item.id)}
+                  >
+                    <span className="ia-minimal-tool-icon" aria-hidden="true">
+                      <KitIcon name="user" size={14} />
+                    </span>
+                    <span className="ia-minimal-tool-copy">
+                      <strong>{t("interview.role." + item.id)}</strong>
+                      <small>{t("interview.role." + item.id + ".detail")}</small>
+                    </span>
+                    <code>/{item.id}</code>
+                  </button>
+                );
+              })}
+
+              {visibleWorkflows.map((item) => {
+                const idx = cursor++;
+                const isHighlighted = idx === safeIndex;
+                return (
+                  <button
+                    ref={(el) => {
+                      optionRefs.current[idx] = el;
+                    }}
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isHighlighted}
+                    className={`ia-minimal-tool-item${isHighlighted ? " is-active" : ""}`}
+                    disabled={disabled || running}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => runWorkflow(item.id)}
+                  >
+                    <span className="ia-minimal-tool-icon" aria-hidden="true">
+                      <KitIcon name="play" size={14} />
+                    </span>
+                    <span className="ia-minimal-tool-copy">
+                      <strong>{t("interview.workflow." + item.id)}</strong>
+                    </span>
+                    <code>/{item.id}</code>
+                  </button>
+                );
+              })}
+
+              {visibleTools.length === 0 &&
+                matchingRoles.length === 0 &&
+                visibleWorkflows.length === 0 && (
+                  <p className="ia-minimal-tool-empty">{t("interview.roles.empty")}</p>
+                )}
+            </div>
+
+            {!query && (
+              <div className="ia-minimal-secondary-row">
+                {secondaryIntents.map((item) => {
+                  const idx = cursor++;
+                  const isHighlighted = idx === safeIndex;
+                  return (
+                    <button
+                      ref={(el) => {
+                        optionRefs.current[idx] = el;
+                      }}
+                      key={item.intent}
+                      type="button"
+                      role="option"
+                      aria-selected={isHighlighted}
+                      className={`ia-minimal-chip${isHighlighted ? " is-active" : ""}`}
+                      disabled={disabled || running}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => {
+                        closePopover();
+                        open(item.intent);
+                      }}
+                    >
+                      {label(item.zh, item.en)}
+                    </button>
+                  );
+                })}
+                {onTogglePressure && (
+                  <button
+                    type="button"
+                    className="ia-minimal-chip"
+                    onClick={() => {
+                      closePopover();
+                      onTogglePressure();
+                    }}
+                  >
+                    <KitIcon name="sliders" size={12} />
+                    <span>{pressureLabel}</span>
+                  </button>
+                )}
+                {onOpenMemory && (
+                  <button
+                    type="button"
+                    className="ia-minimal-chip"
+                    onClick={() => {
+                      closePopover();
+                      onOpenMemory();
+                    }}
+                  >
+                    <KitIcon name="memory" size={12} />
+                    <span>{label("会话记忆", "Memory")}</span>
+                  </button>
+                )}
+                <Link
+                  to="/library/podcasts"
+                  className="ia-minimal-chip"
+                  onClick={closePopover}
+                >
+                  <KitIcon name="headphones" size={12} />
+                  <span>{label("通勤播客", "Podcast")}</span>
+                </Link>
+              </div>
             )}
-          </p>
-          <div className="ia-podcast-popover-actions">
-            <Link to="/library/podcasts" onClick={() => setPodcastOpen(false)}>
-              <KitIcon name="audio" size={14} />
-              <span>{label("打开通勤播客库", "Open podcast library")}</span>
-            </Link>
           </div>
         </section>
       )}
@@ -471,31 +571,20 @@ export default function Composer({
                 : label("草稿保存在本机", "Draft saved locally")}
             </small>
           </div>
-        ) : (
+        ) : selected ? (
           <div className="ia-composer-topbar">
-            {onModeChange && (
-              <LiquidSegmented<ComposerMode>
-                value={mode}
-                options={modeOptions}
-                onChange={onModeChange}
-                ariaLabel={label("对话模式", "Conversation mode")}
-                size="sm"
-              />
-            )}
-            {selected && (
-              <div className="ia-chat-selected">
-                <span>{t("interview.role." + selected.id)}</span>
-                <button
-                  type="button"
-                  onClick={() => selectRole(null)}
-                  aria-label={t("interview.role.reset")}
-                >
-                  ×
-                </button>
-              </div>
-            )}
+            <div className="ia-chat-selected">
+              <span>{t("interview.role." + selected.id)}</span>
+              <button
+                type="button"
+                onClick={() => selectRole(null)}
+                aria-label={t("interview.role.reset")}
+              >
+                ×
+              </button>
+            </div>
           </div>
-        )}
+        ) : null}
 
         <textarea
           ref={(el) => {
@@ -510,69 +599,40 @@ export default function Composer({
           onKeyDown={inputKey}
           onChange={(event) => put(event.target.value)}
           placeholder={
-            mockMode?.active
+            placeholderOverride ||
+            (mockMode?.active
               ? label(
                   "写下你对当前面试问题的回答，完成后点击右侧提交回答…",
                   "Write your answer to the current interview question, then submit…",
                 )
-              : t("interview.composer.placeholder")
+              : label(
+                  "输入你想聊的面试问题，或输入 / 调出出卷与模拟面试…",
+                  "Ask an interview question, or type / for Live Exam & Mock Interview…",
+                ))
           }
         />
 
-        <div className="ia-chat-actions ia-chat-composer-actions">
-          <button type="button" onClick={() => open("import")}>
-            <KitIcon name="paperclip" size={14} />
-            {t("interview.attachment")}
-          </button>
-          <button
-            type="button"
-            aria-expanded={shown}
-            aria-label={t("interview.palette.open")}
-            onClick={() => {
-              const nextShown = !shown;
-              if (shown && slash) put("");
-              togglePalette(nextShown);
-              if (nextShown) focusTextarea();
-            }}
-          >
-            <KitIcon name="sliders" size={14} />
-            {t("interview.palette")}
-          </button>
-
-          <div className="ia-summon-row">
+        <div className="ia-chat-actions ia-chat-composer-actions ia-composer-minimal-bar">
+          <div className="ia-composer-minimal-left">
             <button
               type="button"
-              className={`ia-summon-pill${inspectorOpen && inspectorTab === "pressure" ? " is-active" : ""}`}
-              data-summon="pressure"
-              aria-pressed={Boolean(inspectorOpen && inspectorTab === "pressure")}
-              onClick={() => onTogglePressure?.()}
+              className={`ia-composer-plus-btn${shown ? " is-active" : ""}`}
+              data-testid="composer-plus-trigger"
+              aria-expanded={shown}
+              aria-label={label("打开工具与命令", "Open tools & commands")}
+              title={label("工具与命令（也可输入 /）", "Tools & commands (or type /)")}
+              onClick={() => {
+                const nextShown = !shown;
+                if (shown && slash) put("");
+                togglePalette(nextShown);
+                if (nextShown) focusTextarea();
+              }}
             >
-              <KitIcon name="sliders" size={13} />
-              <span>{pressureLabel}</span>
+              <KitIcon name="plus" size={16} />
             </button>
-            <button
-              type="button"
-              className={`ia-summon-pill${examActive ? " is-active" : ""}`}
-              data-summon="exam"
-              aria-pressed={Boolean(examActive)}
-              onClick={() => (onToggleExam ? onToggleExam() : open("exam"))}
-            >
-              <KitIcon name="clipboard" size={13} />
-              <span>{label("面试官出卷", "Exam builder")}</span>
-            </button>
-            <button
-              type="button"
-              className={`ia-summon-pill${podcastOpen ? " is-active" : ""}`}
-              data-summon="podcast"
-              aria-expanded={podcastOpen}
-              onClick={() => setPodcastOpen((openNow) => !openNow)}
-            >
-              <KitIcon name="headphones" size={13} />
-              <span>{label("播客", "Podcast")}</span>
-            </button>
+            {status && <span role="status">{status}</span>}
           </div>
 
-          {status && <span role="status">{status}</span>}
           {running ? (
             <button
               type="button"
@@ -603,7 +663,6 @@ export default function Composer({
           )}
         </div>
       </form>
-      <small>{t("interview.composer.help")}</small>
     </footer>
   );
 }

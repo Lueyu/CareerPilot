@@ -34,6 +34,8 @@ function categoryLabel(category: string, english: boolean): string {
   const map: Record<string, [string, string]> = {
     billing: ["计费与预算", "Billing & Budget"],
     llm: ["模型连接与调用", "Model Connection"],
+    llm_upstream: ["模型上游服务", "LLM Upstream"],
+    model_config: ["模型配置", "Model Config"],
     outbound: ["出站安全策略", "Outbound Policy"],
     security: ["密钥与安全", "Security & Credentials"],
     rate_limit: ["频率限制", "Rate Limit"],
@@ -91,6 +93,25 @@ function buildDetailRows(err: StructuredError, english: boolean): DetailRow[] {
   push("upstream_request_id", "上游请求 ID", "Upstream request ID", d.upstream_request_id);
   push("quota_category", "限流类别", "Quota category", d.quota_category);
   push("stream_error", "流式中断原因", "Stream failure", d.stream_error);
+  push("active_count", "当前运行任务数", "Active tasks", d.active_count);
+  push("max_concurrent", "并发上限", "Concurrency limit", d.max_concurrent);
+  if (d.completed_count !== undefined && d.target_count !== undefined) {
+    push(
+      "completed_ratio",
+      "已完成题数",
+      "Completed questions",
+      `${d.completed_count} / ${d.target_count}`,
+    );
+  }
+  if (typeof d.timeout_seconds === "number" && d.timeout_seconds > 0) {
+    push(
+      "timeout_seconds",
+      "动态超时上限",
+      "Adaptive timeout",
+      english ? `${d.timeout_seconds}s` : `${d.timeout_seconds} 秒`,
+      false,
+    );
+  }
   push("env_var", "相关环境变量", "Environment variable", d.env_var);
   if (typeof err.retry_after === "number" && err.retry_after > 0) {
     push(
