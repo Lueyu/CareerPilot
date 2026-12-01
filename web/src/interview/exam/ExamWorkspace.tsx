@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
-import { api } from '../../api/client';
+import { api, normalizeError } from '../../api/client';
+import { ErrorNotice, type ErrorLike } from '../kit/ErrorNotice';
 import { ExamConfiguration } from './ExamConfiguration';
 import { ExamReport } from './ExamReport';
 import { TimedExam } from './TimedExam';
@@ -16,7 +17,7 @@ type AttemptSummary = {
 function ConfigurationPage({ sessionId, topic }: { sessionId?: number; topic?: string }) {
   const copy = useCopy();
   const [attempts, setAttempts] = useState<AttemptSummary[]>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<ErrorLike>(null);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let ignore = false;
@@ -25,9 +26,9 @@ function ConfigurationPage({ sessionId, topic }: { sessionId?: number; topic?: s
         if (ignore) return;
         setAttempts(data.history.filter(attempt => attempt.interview_agent &&
           (!sessionId || attempt.origin_session_id === sessionId)).slice(0, 8));
-        setError('');
+        setError(null);
       },
-      error => { if (!ignore) setError(errorMessage(error)); },
+      err => { if (!ignore) setError(normalizeError(err, errorMessage(err))); },
     );
     return () => { ignore = true; };
   }, [sessionId, retry]);
@@ -36,8 +37,7 @@ function ConfigurationPage({ sessionId, topic }: { sessionId?: number; topic?: s
     <ExamConfiguration sessionId={sessionId} topic={topic} />
     {(attempts?.length || error) ? <details className="ia-exam-card ia-exam-recent" open>
       <summary>{copy('最近的组卷记录', 'Recent papers')}</summary>
-      {error && <p role="alert">{error} <button type="button" className="ia-exam-text-button"
-        onClick={() => setRetry(value => value + 1)}>{copy('重试', 'Retry')}</button></p>}
+      {error && <ErrorNotice error={error} compact onRetry={() => setRetry(value => value + 1)} />}
       <ul>{attempts?.map(attempt => <li key={attempt.id}>
         <span>{attempt.title} · #{attempt.id}</span>
         <Link className="ia-exam-text-button" to={examHref(attempt.id, attempt.status !== 'ACTIVE')}>
@@ -48,12 +48,12 @@ function ConfigurationPage({ sessionId, topic }: { sessionId?: number; topic?: s
   </main>;
 }
 
-type LoadState = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; attempt: Attempt; receivedAt: number };
+type LoadState = { kind: 'loading' } | { kind: 'error'; error: ErrorLike } | { kind: 'ready'; attempt: Attempt; receivedAt: number };
 
 function AttemptPage({ id, reportRoute, session }: { id: number; reportRoute: boolean; session?: number }) {
   const copy = useCopy();
   const [load, setLoad] = useState<LoadState>({ kind: 'loading' });
-  const [refreshError, setRefreshError] = useState('');
+  const [refreshError, setRefreshError] = useState<ErrorLike>(null);
   const request = useRef(0);
   const refresh = useCallback(async () => {
     const latest = ++request.current;
@@ -61,13 +61,13 @@ function AttemptPage({ id, reportRoute, session }: { id: number; reportRoute: bo
       const attempt = await api.get<Attempt>(`/exams/${id}`);
       if (latest !== request.current) return;
       setLoad({ kind: 'ready', attempt, receivedAt: performance.now() });
-      setRefreshError('');
+      setRefreshError(null);
       return attempt;
     } catch (failure) {
       if (latest !== request.current) return;
-      const message = errorMessage(failure);
-      setLoad(previous => previous.kind === 'ready' ? previous : { kind: 'error', message });
-      setRefreshError(message);
+      const err = normalizeError(failure, errorMessage(failure));
+      setLoad(previous => previous.kind === 'ready' ? previous : { kind: 'error', error: err });
+      setRefreshError(err);
     }
   }, [id]);
 
@@ -79,7 +79,7 @@ function AttemptPage({ id, reportRoute, session }: { id: number; reportRoute: bo
   if (load.kind === 'loading') return <main className="ia-exam-page"><p role="status">{copy('正在读取答卷…', 'Loading paper…')}</p></main>;
   if (load.kind === 'error') return <main className="ia-exam-page"><section className="ia-exam-card">
     <h1>{copy('无法打开答卷', 'The paper is unavailable')}</h1>
-    <p role="alert">{load.message}</p>
+    <ErrorNotice error={load.error} onRetry={() => void refresh()} />
     <div className="ia-exam-actions">
       <button type="button" className="ia-exam-button ia-exam-primary" onClick={() => void refresh()}>{copy('重试', 'Retry')}</button>
       <Link className="ia-exam-button" to={examHref(undefined, false, session)}>{copy('返回组卷', 'Back to exam setup')}</Link>
@@ -94,7 +94,7 @@ function AttemptPage({ id, reportRoute, session }: { id: number; reportRoute: bo
       return <Navigate replace to={examHref(id, false, routeSession)} />;
     }
     return <>
-      {refreshError && <p className="ia-exam-refresh-error" role="alert">{refreshError}</p>}
+      {refreshError && <ErrorNotice error={refreshError} compact onRetry={() => void refresh()} />}
       <TimedExam attempt={attempt} receivedAt={receivedAt} refresh={refresh} routeSession={routeSession} />
     </>;
   }

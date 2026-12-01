@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../../api/client";
+import { api, normalizeError } from "../../api/client";
 import { sanitizeReviewAnswer } from "../../pages/BankReviewQueue";
+import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon } from "../kit/Icon";
 import { TactileButton } from "../kit/TactileControls";
 import { triggerTactile } from "../kit/tactileFeedback";
@@ -324,7 +325,7 @@ function AnswerDetails({
 export function ExamReport({ attempt, routeSession }: { attempt: Attempt; routeSession?: number }) {
   const copy = useCopy();
   const [report, setReport] = useState<Report>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ErrorLike>(null);
   const [revision, setRevision] = useState(0);
   const [openOrder, setOpenOrder] = useState<number>();
   const [filter, setFilter] = useState<VerdictFilter>("ALL");
@@ -355,10 +356,10 @@ export function ExamReport({ attempt, routeSession }: { attempt: Attempt; routeS
           );
         }
         setReport(result);
-        setError("");
+        setError(null);
         if (pendingStatuses.has(result.status)) timer = setTimeout(load, 1800);
       } catch (failure) {
-        if (!ignore) setError(errorMessage(failure));
+        if (!ignore) setError(normalizeError(failure, errorMessage(failure)));
       }
     };
     void load();
@@ -372,12 +373,12 @@ export function ExamReport({ attempt, routeSession }: { attempt: Attempt; routeS
     if (action.current) return;
     action.current = true;
     setRescoring(true);
-    setError("");
+    setError(null);
     try {
       await api.post(`/exams/${attempt.id}/rescore`);
       setRevision((value) => value + 1);
     } catch (failure) {
-      setError(errorMessage(failure));
+      setError(normalizeError(failure, errorMessage(failure)));
     } finally {
       action.current = false;
       setRescoring(false);
@@ -478,16 +479,7 @@ export function ExamReport({ attempt, routeSession }: { attempt: Attempt; routeS
 
         {error && (
           <section className="ia-exam-card">
-            <p role="alert" className="ia-exam-error">
-              {error}{" "}
-              <button
-                type="button"
-                className="ia-exam-text-button"
-                onClick={() => setRevision((v) => v + 1)}
-              >
-                {copy("刷新报告", "Refresh report")}
-              </button>
-            </p>
+            <ErrorNotice error={error} onRetry={() => setRevision((v) => v + 1)} />
           </section>
         )}
 

@@ -36,7 +36,8 @@ class OutboundPolicyError(HTTPException):
     code = category = "MODEL_OUTBOUND_POLICY"
     safe_for_user = True
 
-    def __init__(self):
+    def __init__(self, reason_code: str = "MODEL_OUTBOUND_POLICY"):
+        self.reason_code = reason_code
         super().__init__(422, {"code": self.code, "message": SAFE_MESSAGE})
 
     def __str__(self):
@@ -96,7 +97,7 @@ def parse_endpoint(value: str) -> ModelEndpoint:
             raise ValueError
         return ModelEndpoint(value, ModelOrigin(url.scheme, host, port))
     except (ValueError, TypeError):
-        raise OutboundPolicyError() from None
+        raise OutboundPolicyError("OUTBOUND_INVALID_URL") from None
 
 
 @dataclass(frozen=True)
@@ -109,14 +110,14 @@ class ModelOutboundPolicy:
         for value in get_settings().model_local_origins:
             endpoint = parse_endpoint(value)
             if urlsplit(value).path:
-                raise OutboundPolicyError()
+                raise OutboundPolicyError("OUTBOUND_INVALID_URL")
             origins.append(endpoint.origin)
         return cls(frozenset(origins))
 
     def endpoint(self, value: str) -> ModelEndpoint:
         endpoint = parse_endpoint(value)
         if endpoint.origin.scheme == "http" and endpoint.origin not in self.local_origins:
-            raise OutboundPolicyError()
+            raise OutboundPolicyError("OUTBOUND_HTTP_NOT_ALLOWED")
         try:
             literal = ipaddress.ip_address(endpoint.origin.host)
         except ValueError:
@@ -135,7 +136,7 @@ class ModelOutboundPolicy:
             or getattr(address, "ipv4_mapped", None)
             or (not address.is_global and origin not in self.local_origins)
         ):
-            raise OutboundPolicyError()
+            raise OutboundPolicyError("OUTBOUND_PRIVATE_IP_BLOCKED")
 
 
 async def _resolve(host: str, port: int, timeout: float) -> tuple[str, ...]:
@@ -143,7 +144,7 @@ async def _resolve(host: str, port: int, timeout: float) -> tuple[str, ...]:
     # Both running work and queued work remain bounded even during cancellation.
     slots = _DNS_SLOTS
     if not slots.acquire(blocking=False):
-        raise OutboundPolicyError()
+        raise OutboundPolicyError("OUTBOUND_DNS_TIMEOUT")
     try:
         future = _DNS_POOL.submit(
             socket.getaddrinfo, host, port, socket.AF_UNSPEC, socket.SOCK_STREAM, socket.IPPROTO_TCP
@@ -159,8 +160,10 @@ async def _resolve(host: str, port: int, timeout: float) -> tuple[str, ...]:
         if not answers or len(answers) > 64 or any(a[0] not in (socket.AF_INET, socket.AF_INET6) for a in answers):
             raise ValueError
         return tuple(dict.fromkeys(a[4][0] for a in answers))
-    except (OSError, ValueError, TimeoutError):
-        raise OutboundPolicyError() from None
+    except TimeoutError:
+        raise OutboundPolicyError("OUTBOUND_DNS_TIMEOUT") from None
+    except (OSError, ValueError):
+        raise OutboundPolicyError("OUTBOUND_DNS_FAILED") from None
 
 
 @dataclass(frozen=True)
@@ -181,9 +184,9 @@ async def vetted_target(
         try:
             addresses = tuple(ipaddress.ip_address(ip) for ip in raw)
         except ValueError:
-            raise OutboundPolicyError() from None
+            raise OutboundPolicyError("OUTBOUND_DNS_FAILED") from None
     if not addresses:
-        raise OutboundPolicyError()
+        raise OutboundPolicyError("OUTBOUND_DNS_FAILED")
     for address in addresses:
         policy.check_address(origin, address)
     return VettedDialTarget(str(addresses[0]), origin.port, frozenset(str(a) for a in addresses))

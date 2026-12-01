@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, ApiError, downloadWorkspaceExport, type SettingsOverview } from "../api/client";
+import {
+  api,
+  ApiError,
+  downloadWorkspaceExport,
+  normalizeError,
+  type ErrorAction,
+  type SettingsOverview,
+  type StructuredError,
+} from "../api/client";
 import { useAppState } from "../components/AppState";
 import LanguageSelector from "../components/LanguageSelector";
 import { useWorkspaceSession } from "../components/WorkspaceLogin";
 import { useLocale } from "../i18n";
 import { useInterviewAppearance, type ThemePreference } from "./appearance";
+import { ErrorNotice, type ErrorLike } from "./kit/ErrorNotice";
 import { Icon, type IconName } from "./kit/Icon";
 import { ConfirmDialog } from "./kit/MotionFeedback";
 import { HardwareToggle, LiquidSegmented, TactileButton } from "./kit/TactileControls";
@@ -13,6 +22,38 @@ import { useTactileSoundPreference } from "./kit/tactileFeedback";
 
 type Label = (zh: string, en: string) => string;
 type LlmConfigSource = "db" | "env" | "none";
+type BillingMode = "metered" | "token_only";
+type PriceSource = "draft" | "ui" | "env" | "preset" | "missing";
+
+type PresetModelOption = {
+  id: string;
+  label: string;
+  input_cny_per_million: string;
+  output_cny_per_million: string;
+  recommended?: boolean;
+};
+
+type ProviderPresetOption = {
+  id: string;
+  name: string;
+  name_en: string;
+  provider: string;
+  base_url: string;
+  default_model: string;
+  key_placeholder: string;
+  docs_url?: string;
+  custom?: boolean;
+  models: PresetModelOption[];
+};
+
+type BillingSnapshot = {
+  daily_budget_cny: string;
+  spent_today_cny: number;
+  billing_mode: BillingMode;
+  price_source: PriceSource;
+  input_cny_per_million: string | null;
+  output_cny_per_million: string | null;
+};
 
 type ModelSettings = {
   active: boolean;
@@ -21,6 +62,17 @@ type ModelSettings = {
   base_url?: string | null;
   model?: string | null;
   source?: LlmConfigSource;
+  preset_id?: string;
+  presets?: ProviderPresetOption[];
+  billing?: BillingSnapshot;
+};
+
+type LlmBillingPayload = {
+  daily_budget_cny?: string;
+  billing_mode?: BillingMode;
+  input_cny_per_million?: string;
+  output_cny_per_million?: string;
+  clear_model_override?: boolean;
 };
 
 type LlmUpdatePayload = {
@@ -28,17 +80,141 @@ type LlmUpdatePayload = {
   base_url: string;
   model: string;
   api_key?: string;
+  billing?: LlmBillingPayload;
 };
 
 type LlmTestApiResponse = {
   ok: boolean;
+  saved?: boolean;
   latency_ms?: number;
   model?: string | null;
   error?: string;
+  error_detail?: StructuredError | null;
+  config?: ModelSettings;
 };
 
 type LlmTestReceipt =
-  { ok: true; latencyMs: number | null; model: string | null } | { ok: false; error: string };
+  | { ok: true; saved: boolean; latencyMs: number | null; model: string | null }
+  | { ok: false; error: StructuredError };
+
+const DEFAULT_PRESETS: ProviderPresetOption[] = [
+  {
+    id: "deepseek",
+    name: "DeepSeek",
+    name_en: "DeepSeek",
+    provider: "deepseek",
+    base_url: "https://api.deepseek.com",
+    default_model: "deepseek-chat",
+    key_placeholder: "sk-...",
+    models: [
+      { id: "deepseek-chat", label: "DeepSeek Chat (V3)", input_cny_per_million: "2", output_cny_per_million: "8", recommended: true },
+      { id: "deepseek-reasoner", label: "DeepSeek Reasoner (R1)", input_cny_per_million: "4", output_cny_per_million: "16" },
+    ],
+  },
+  {
+    id: "openai",
+    name: "OpenAI",
+    name_en: "OpenAI",
+    provider: "openai",
+    base_url: "https://api.openai.com/v1",
+    default_model: "gpt-4.1-mini",
+    key_placeholder: "sk-proj-...",
+    models: [
+      { id: "gpt-4.1-mini", label: "GPT-4.1 mini", input_cny_per_million: "3", output_cny_per_million: "12", recommended: true },
+      { id: "gpt-4.1", label: "GPT-4.1", input_cny_per_million: "15", output_cny_per_million: "60" },
+      { id: "gpt-4o-mini", label: "GPT-4o mini", input_cny_per_million: "1.1", output_cny_per_million: "4.4" },
+      { id: "gpt-4o", label: "GPT-4o", input_cny_per_million: "18", output_cny_per_million: "72" },
+    ],
+  },
+  {
+    id: "anthropic",
+    name: "Anthropic",
+    name_en: "Anthropic (Claude)",
+    provider: "anthropic",
+    base_url: "https://api.anthropic.com/v1",
+    default_model: "claude-sonnet-4-6",
+    key_placeholder: "sk-ant-...",
+    models: [
+      { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", input_cny_per_million: "22", output_cny_per_million: "110", recommended: true },
+      { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", input_cny_per_million: "22", output_cny_per_million: "110" },
+      { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", input_cny_per_million: "7.5", output_cny_per_million: "37.5" },
+      { id: "claude-opus-4-6", label: "Claude Opus 4.6", input_cny_per_million: "110", output_cny_per_million: "550" },
+    ],
+  },
+  {
+    id: "qwen",
+    name: "通义千问",
+    name_en: "Qwen (DashScope)",
+    provider: "qwen",
+    base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    default_model: "qwen-plus",
+    key_placeholder: "sk-...",
+    models: [
+      { id: "qwen-plus", label: "Qwen Plus", input_cny_per_million: "0.8", output_cny_per_million: "2", recommended: true },
+      { id: "qwen-turbo", label: "Qwen Turbo", input_cny_per_million: "0.3", output_cny_per_million: "0.6" },
+      { id: "qwen-max", label: "Qwen Max", input_cny_per_million: "2.4", output_cny_per_million: "9.6" },
+    ],
+  },
+  {
+    id: "zhipu",
+    name: "智谱 GLM",
+    name_en: "Zhipu GLM",
+    provider: "zhipu",
+    base_url: "https://open.bigmodel.cn/api/paas/v4",
+    default_model: "glm-4.5-air",
+    key_placeholder: "id.secret",
+    models: [
+      { id: "glm-4.5-air", label: "GLM-4.5 Air", input_cny_per_million: "0.8", output_cny_per_million: "2", recommended: true },
+      { id: "glm-4.5", label: "GLM-4.5", input_cny_per_million: "3", output_cny_per_million: "12" },
+      { id: "glm-4-plus", label: "GLM-4 Plus", input_cny_per_million: "5", output_cny_per_million: "5" },
+    ],
+  },
+  {
+    id: "gemini",
+    name: "Google Gemini",
+    name_en: "Google Gemini",
+    provider: "gemini",
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+    default_model: "gemini-2.5-flash",
+    key_placeholder: "AIza...",
+    models: [
+      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash", input_cny_per_million: "1.1", output_cny_per_million: "4.4", recommended: true },
+      { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro", input_cny_per_million: "9.5", output_cny_per_million: "72" },
+    ],
+  },
+  {
+    id: "custom",
+    name: "自定义兼容",
+    name_en: "Custom OpenAI-Compatible",
+    provider: "custom",
+    base_url: "",
+    default_model: "",
+    key_placeholder: "API Key",
+    custom: true,
+    models: [],
+  },
+];
+
+function inferPresetId(
+  presets: ProviderPresetOption[],
+  provider?: string | null,
+  baseUrl?: string | null,
+): string {
+  const p = (provider ?? "").trim().toLowerCase();
+  const url = (baseUrl ?? "").trim().replace(/\/+$/, "").toLowerCase();
+  if (!p && !url) return presets[0]?.id ?? "deepseek";
+  for (const item of presets) {
+    if (item.custom) continue;
+    const presetUrl = item.base_url.replace(/\/+$/, "").toLowerCase();
+    const urlMatch =
+      url &&
+      (url === presetUrl || (item.id === "deepseek" && url === `${presetUrl}/v1`));
+    if (urlMatch && (!p || p === item.provider || (item.id === "anthropic" && p === "claude"))) {
+      return item.id;
+    }
+  }
+  return "custom";
+}
 
 type OpsHealth = {
   ok: boolean;
@@ -124,16 +300,29 @@ function SettingsCard({
 }
 
 function ModelForm({ label, highlightTest }: { label: Label; highlightTest: boolean }) {
+  const english = useLocale() === "en";
   const [config, setConfig] = useState<ModelSettings>();
-  const [provider, setProvider] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [model, setModel] = useState("");
+  const [presets, setPresets] = useState<ProviderPresetOption[]>(DEFAULT_PRESETS);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>("deepseek");
+  const [provider, setProvider] = useState("deepseek");
+  const [baseUrl, setBaseUrl] = useState("https://api.deepseek.com");
+  const [model, setModel] = useState("deepseek-chat");
   const [key, setKey] = useState("");
+  const [showKey, setShowKey] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [billingHighlight, setBillingHighlight] = useState(false);
+
+  const [dailyBudget, setDailyBudget] = useState("10");
+  const [billingMode, setBillingMode] = useState<BillingMode>("metered");
+  const [inputPrice, setInputPrice] = useState("");
+  const [outputPrice, setOutputPrice] = useState("");
+  const [billingDirty, setBillingDirty] = useState(false);
+
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ErrorLike>(null);
   const [statusNotice, setStatusNotice] = useState("");
   const [testReceipt, setTestReceipt] = useState<LlmTestReceipt | null>(null);
 
@@ -141,25 +330,58 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
   const mountedRef = useRef(true);
   const resettingRef = useRef(false);
   const testButtonRef = useRef<HTMLButtonElement>(null);
+  const billingSectionRef = useRef<HTMLDivElement>(null);
   const focusedForQueryRef = useRef(false);
 
-  const loadConfig = useCallback(async (signal?: AbortSignal): Promise<boolean> => {
-    const seq = ++loadSeqRef.current;
-    try {
-      const value = await api.get<ModelSettings>("/settings/llm", signal);
-      if (!mountedRef.current || seq !== loadSeqRef.current || signal?.aborted) return false;
-      setConfig(value);
-      setProvider(value.provider ?? "");
-      setBaseUrl(value.base_url ?? "");
-      setModel(value.model ?? "");
-      setError("");
-      return true;
-    } catch (reason) {
-      if (!mountedRef.current || seq !== loadSeqRef.current || signal?.aborted) return false;
-      setError(errorMessage(reason));
-      return false;
+  const applyServerConfig = useCallback((value: ModelSettings) => {
+    const nextPresets = value.presets && value.presets.length > 0 ? value.presets : DEFAULT_PRESETS;
+    setConfig(value);
+    setPresets(nextPresets);
+    const hasExisting = Boolean(value.provider || value.base_url || value.model);
+    const detectedId =
+      value.preset_id && nextPresets.some((p) => p.id === value.preset_id)
+        ? value.preset_id
+        : inferPresetId(nextPresets, value.provider, value.base_url);
+    const presetObj = nextPresets.find((p) => p.id === detectedId) ?? nextPresets[0];
+    setSelectedPresetId(detectedId);
+    if (hasExisting) {
+      setProvider(value.provider ?? presetObj?.provider ?? "");
+      setBaseUrl(value.base_url ?? presetObj?.base_url ?? "");
+      setModel(value.model ?? presetObj?.default_model ?? "");
+    } else if (presetObj) {
+      setProvider(presetObj.provider);
+      setBaseUrl(presetObj.base_url);
+      setModel(presetObj.default_model);
     }
+    if (detectedId === "custom" && hasExisting) {
+      setAdvancedOpen(true);
+    }
+    if (value.billing) {
+      setDailyBudget(value.billing.daily_budget_cny || "10");
+      setBillingMode(value.billing.billing_mode === "token_only" ? "token_only" : "metered");
+      setInputPrice(value.billing.price_source === "ui" ? (value.billing.input_cny_per_million ?? "") : "");
+      setOutputPrice(value.billing.price_source === "ui" ? (value.billing.output_cny_per_million ?? "") : "");
+    }
+    setBillingDirty(false);
   }, []);
+
+  const loadConfig = useCallback(
+    async (signal?: AbortSignal): Promise<boolean> => {
+      const seq = ++loadSeqRef.current;
+      try {
+        const value = await api.get<ModelSettings>("/settings/llm", signal);
+        if (!mountedRef.current || seq !== loadSeqRef.current || signal?.aborted) return false;
+        applyServerConfig(value);
+        setError(null);
+        return true;
+      } catch (reason) {
+        if (!mountedRef.current || seq !== loadSeqRef.current || signal?.aborted) return false;
+        setError(normalizeError(reason));
+        return false;
+      }
+    },
+    [applyServerConfig],
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -193,81 +415,187 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
           ? label("未配置", "Not configured")
           : null;
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields: LlmUpdatePayload = {
-      provider: provider.trim(),
-      base_url: baseUrl.trim(),
-      model: model.trim(),
-    };
-    if (!fields.provider || !fields.base_url || !fields.model) {
+  const activePreset = presets.find((p) => p.id === selectedPresetId) ?? presets[0];
+  const matchedPresetModel = activePreset?.models.find((m) => m.id === model.trim());
+  const normalizedBaseUrl = baseUrl.trim().replace(/\/+$/, "");
+  const savedBaseUrl = (config?.base_url ?? "").trim().replace(/\/+$/, "");
+  const endpointChanged =
+    Boolean(config?.api_key_set) &&
+    ((config?.provider ?? "").trim() !== provider.trim() || savedBaseUrl !== normalizedBaseUrl);
+
+  const effectivePriceSource: PriceSource = (() => {
+    if (billingMode === "token_only") return "ui";
+    if (inputPrice.trim() && outputPrice.trim()) return "ui";
+    if (matchedPresetModel && !activePreset?.custom) return "preset";
+    if (
+      config?.billing &&
+      config.billing.price_source === "env" &&
+      (config.provider ?? "") === provider.trim() &&
+      savedBaseUrl === normalizedBaseUrl &&
+      (config.model ?? "") === model.trim()
+    ) {
+      return "env";
+    }
+    if (
+      config?.billing &&
+      config.billing.price_source === "ui" &&
+      !billingDirty &&
+      (config.provider ?? "") === provider.trim() &&
+      savedBaseUrl === normalizedBaseUrl &&
+      (config.model ?? "") === model.trim()
+    ) {
+      return "ui";
+    }
+    return "missing";
+  })();
+
+  function buildBillingPayload(): LlmBillingPayload | undefined {
+    if (!billingDirty) return undefined;
+    const payload: LlmBillingPayload = {};
+    if (dailyBudget.trim()) payload.daily_budget_cny = dailyBudget.trim();
+    if (billingMode === "token_only") {
+      payload.billing_mode = "token_only";
+      return payload;
+    }
+    payload.billing_mode = "metered";
+    if (inputPrice.trim() || outputPrice.trim()) {
+      payload.input_cny_per_million = inputPrice.trim();
+      payload.output_cny_per_million = outputPrice.trim();
+    } else if (config?.billing?.price_source === "ui") {
+      payload.clear_model_override = true;
+    }
+    return payload;
+  }
+
+  function selectPreset(preset: ProviderPresetOption) {
+    setSelectedPresetId(preset.id);
+    setError(null);
+    setTestReceipt(null);
+    setStatusNotice("");
+    setBillingHighlight(false);
+    if (preset.custom) {
+      setAdvancedOpen(true);
+      if (presets.some((p) => !p.custom && p.provider === provider)) {
+        setProvider("custom");
+        setBaseUrl("");
+        setModel("");
+      }
+      return;
+    }
+    setProvider(preset.provider);
+    setBaseUrl(preset.base_url);
+    setModel(preset.default_model);
+    setBillingMode("metered");
+    setInputPrice("");
+    setOutputPrice("");
+    setBillingDirty(false);
+  }
+
+  function handleErrorAction(action: ErrorAction) {
+    if (action.type === "open_billing_config") {
+      setAdvancedOpen(true);
+      setBillingHighlight(true);
+      billingSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+  }
+
+  function validateRequiredFields(): boolean {
+    if (!provider.trim() || !baseUrl.trim() || !model.trim()) {
+      setAdvancedOpen(true);
       setError(
         label(
           "请完整填写服务商、接口地址和模型名称。",
           "Please fill in provider, API base URL, and model name.",
         ),
       );
-      return;
+      return false;
     }
+    return true;
+  }
+
+  async function saveOnly(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    if (!validateRequiredFields()) return;
+    const fields: LlmUpdatePayload = {
+      provider: provider.trim(),
+      base_url: baseUrl.trim(),
+      model: model.trim(),
+    };
     if (key.trim()) fields.api_key = key.trim();
+    const billingPayload = buildBillingPayload();
+    if (billingPayload) fields.billing = billingPayload;
     setBusy(true);
-    setError("");
+    setError(null);
     setStatusNotice("");
     setTestReceipt(null);
     try {
       const value = await api.put<ModelSettings>("/settings/llm", fields);
       if (!mountedRef.current) return;
-      setConfig(value);
-      setProvider(value.provider ?? fields.provider);
-      setBaseUrl(value.base_url ?? fields.base_url);
-      setModel(value.model ?? fields.model);
+      applyServerConfig(value);
       setKey("");
       setStatusNotice(label("已保存", "Saved"));
       window.dispatchEvent(new Event("interview-context-changed"));
     } catch (reason) {
-      if (mountedRef.current) setError(errorMessage(reason));
+      if (mountedRef.current) setError(normalizeError(reason));
     } finally {
       if (mountedRef.current) setBusy(false);
     }
   }
 
-  async function runConnectivityTest() {
+  async function runConnectivityTest(saveOnSuccess: boolean) {
+    if (!validateRequiredFields()) return;
     setTesting(true);
-    setError("");
+    setError(null);
     setStatusNotice("");
     setTestReceipt(null);
-    const payload: Partial<LlmUpdatePayload> = {};
+    const payload: Partial<LlmUpdatePayload> & { save_on_success?: boolean } = {};
     if (provider.trim()) payload.provider = provider.trim();
     if (baseUrl.trim()) payload.base_url = baseUrl.trim();
     if (model.trim()) payload.model = model.trim();
     if (key.trim()) payload.api_key = key.trim();
+    if (saveOnSuccess) payload.save_on_success = true;
+    const billingPayload = buildBillingPayload();
+    if (billingPayload) payload.billing = billingPayload;
     try {
       const result = await api.post<LlmTestApiResponse>("/settings/llm/test", payload);
       if (!mountedRef.current) return;
       if (result && result.ok) {
+        const wasSaved = Boolean(result.saved);
+        if (result.config) {
+          applyServerConfig(result.config);
+          setKey("");
+          window.dispatchEvent(new Event("interview-context-changed"));
+        } else if (wasSaved) {
+          setKey("");
+          window.dispatchEvent(new Event("interview-context-changed"));
+          await loadConfig();
+        }
         setTestReceipt({
           ok: true,
+          saved: wasSaved,
           latencyMs: typeof result.latency_ms === "number" ? result.latency_ms : null,
           model: result.model ?? (model.trim() || config?.model || null),
         });
       } else {
-        setTestReceipt({
-          ok: false,
-          error:
-            result?.error ||
-            label(
-              "连通性测试未通过，请检查接口地址、模型名称和密钥。",
-              "Connectivity test failed. Check base URL, model name, and API key.",
-            ),
-        });
+        const structured = result?.error_detail
+          ? normalizeError(result.error_detail)
+          : normalizeError(
+              result?.error ||
+                label(
+                  "连通性测试未通过，请检查接口地址、模型名称和密钥。",
+                  "Connectivity test failed. Check base URL, model name, and API key.",
+                ),
+            );
+        setTestReceipt({ ok: false, error: structured });
       }
     } catch (reason) {
       if (!mountedRef.current) return;
       setTestReceipt({
         ok: false,
-        error:
-          errorMessage(reason) ||
+        error: normalizeError(
+          reason,
           label("连通性测试请求失败，请稍后重试。", "Connectivity test request failed."),
+        ),
       });
     } finally {
       if (mountedRef.current) setTesting(false);
@@ -278,7 +606,7 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
     if (resettingRef.current) return;
     resettingRef.current = true;
     setResetting(true);
-    setError("");
+    setError(null);
     setStatusNotice("");
     setTestReceipt(null);
     try {
@@ -295,7 +623,7 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
     } catch (reason) {
       if (mountedRef.current) {
         setResetOpen(false);
-        setError(errorMessage(reason));
+        setError(normalizeError(reason));
       }
     } finally {
       resettingRef.current = false;
@@ -303,12 +631,36 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
     }
   }
 
+  const priceSummaryText = (() => {
+    if (billingMode === "token_only") {
+      return label("仅统计 token（不设金额上限）", "Token-only mode (no cost cap)");
+    }
+    if (inputPrice.trim() && outputPrice.trim()) {
+      return label(
+        `自定义单价 ¥${inputPrice.trim()}/¥${outputPrice.trim()} 每百万 token`,
+        `Custom ¥${inputPrice.trim()}/¥${outputPrice.trim()} per 1M tokens`,
+      );
+    }
+    if (matchedPresetModel) {
+      return label(
+        `内置参考价 ¥${matchedPresetModel.input_cny_per_million}/¥${matchedPresetModel.output_cny_per_million} 每百万 token`,
+        `Built-in ref ¥${matchedPresetModel.input_cny_per_million}/¥${matchedPresetModel.output_cny_per_million} / 1M`,
+      );
+    }
+    if (effectivePriceSource === "env") {
+      return label("使用环境变量单价", "Using environment price table");
+    }
+    return label("未配置单价（需填写或开启仅统计 token）", "Price required (set price or enable token-only)");
+  })();
+
+  const modelSelectValue = matchedPresetModel ? matchedPresetModel.id : "__custom__";
+
   return (
     <SettingsCard
       title={label("模型", "Model")}
       detail={label(
-        "为教练对话和评分配置模型连接，支持在保存前测试连通性。",
-        "Configure the model used for coaching and scoring, and test connectivity before saving.",
+        "选择服务商并粘贴 API 密钥即可一键测通并连接，高级参数默认折叠。",
+        "Choose a provider, paste your API key, and connect in one step. Advanced parameters stay folded.",
       )}
       icon="model"
       sectionId="llm"
@@ -324,106 +676,339 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
       {highlightTest && (
         <p className="ia-settings-focus-cue" role="status">
           {label(
-            "已通过快捷命令定位至模型连通性测试。",
-            "Focused on LLM connectivity test from command palette.",
+            "已通过快捷命令定位至模型连接设置。",
+            "Focused on LLM connection setup from command palette.",
           )}
         </p>
       )}
-      {error && (
-        <p role="alert" className="ia-form-error">
-          {error}
-        </p>
-      )}
+      <ErrorNotice error={error} onAction={handleErrorAction} />
       {!config ? (
         !error && <p role="status">{label("正在读取模型配置…", "Loading model configuration…")}</p>
       ) : (
-        <form className="ia-settings-form" onSubmit={save}>
+        <form className="ia-settings-form" onSubmit={saveOnly}>
           <div className="ia-form-status-row">
             <span className="ia-form-status" data-configured={config.active ? "true" : "false"}>
               {config.active
                 ? label("模型已配置", "Model configured")
                 : label("模型待配置", "Model setup required")}
             </span>
+            {config.billing && (
+              <span className="ia-billing-usage-pill cp-tabular">
+                {label(
+                  `今日已用 ¥${config.billing.spent_today_cny.toFixed(2)} / 日预算 ¥${config.billing.daily_budget_cny}`,
+                  `Spent ¥${config.billing.spent_today_cny.toFixed(2)} / ¥${config.billing.daily_budget_cny} daily`,
+                )}
+              </span>
+            )}
           </div>
-          <label>
-            {label("服务商", "Provider")}
-            <input
-              value={provider}
-              disabled={anyBusy}
-              onChange={(event) => {
-                setProvider(event.target.value);
-                setTestReceipt(null);
-                setStatusNotice("");
-              }}
-              required
-            />
+
+          <div
+            className="ia-provider-grid"
+            role="group"
+            aria-label={label("选择模型服务商", "Select model provider")}
+          >
+            {presets.map((preset) => {
+              const selected = preset.id === selectedPresetId;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={selected}
+                  disabled={anyBusy}
+                  data-testid={`provider-card-${preset.id}`}
+                  className={`ia-provider-card${selected ? " is-selected" : ""}`}
+                  onClick={() => selectPreset(preset)}
+                >
+                  <span className="ia-provider-card-name">
+                    {english ? preset.name_en : preset.name}
+                  </span>
+                  <span className="ia-provider-card-sub">
+                    {preset.custom
+                      ? label("中转 / 本地服务", "Relay / Local")
+                      : preset.default_model}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="ia-llm-preset-bar">
+            <span className="ia-llm-preset-model cp-tabular">
+              {model.trim() || label("待填写模型名称", "Model name required")}
+            </span>
+            <span
+              className="ia-llm-preset-price"
+              data-missing={effectivePriceSource === "missing" ? "true" : "false"}
+            >
+              {priceSummaryText}
+            </span>
+            <button
+              type="button"
+              className="ia-advanced-toggle"
+              data-testid="llm-advanced-toggle"
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen((prev) => !prev)}
+            >
+              <span>{label("高级设置", "Advanced settings")}</span>
+              <Icon name="chevron" size={14} className={advancedOpen ? "is-rotated" : undefined} />
+            </button>
+          </div>
+
+          <label className="ia-key-field">
+            <span className="ia-key-field-head">
+              <span>{label("API 密钥", "API key")}</span>
+              {activePreset?.docs_url ? (
+                <a
+                  href={activePreset.docs_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="ia-key-docs-link"
+                >
+                  {label("获取密钥 ↗", "Get API key ↗")}
+                </a>
+              ) : null}
+            </span>
+            <div className="ia-key-input-wrap">
+              <input
+                type={showKey ? "text" : "password"}
+                autoComplete="off"
+                value={key}
+                disabled={anyBusy}
+                onChange={(event) => {
+                  setKey(event.target.value);
+                  setTestReceipt(null);
+                  setStatusNotice("");
+                }}
+                required={!config.api_key_set || endpointChanged}
+                placeholder={
+                  config.api_key_set && !endpointChanged
+                    ? label("已配置，留空保留当前密钥", "Configured. Leave blank to keep it.")
+                    : (activePreset?.key_placeholder || "sk-...")
+                }
+              />
+              <button
+                type="button"
+                className="ia-key-visibility-btn"
+                disabled={anyBusy}
+                onClick={() => setShowKey((prev) => !prev)}
+              >
+                {showKey ? label("隐藏", "Hide") : label("显示", "Show")}
+              </button>
+            </div>
+            {endpointChanged && !key.trim() && (
+              <small className="ia-key-hint">
+                {label(
+                  "切换服务商或接口地址后，需要填写新端点对应的 API 密钥。",
+                  "Switching provider or base URL requires entering the API key for the new endpoint.",
+                )}
+              </small>
+            )}
           </label>
-          <label>
-            {label("接口地址", "API base URL")}
-            <input
-              type="url"
-              value={baseUrl}
-              disabled={anyBusy}
-              onChange={(event) => {
-                setBaseUrl(event.target.value);
-                setTestReceipt(null);
-                setStatusNotice("");
-              }}
-              required
-            />
-          </label>
-          <label>
-            {label("模型名称", "Model name")}
-            <input
-              value={model}
-              disabled={anyBusy}
-              onChange={(event) => {
-                setModel(event.target.value);
-                setTestReceipt(null);
-                setStatusNotice("");
-              }}
-              required
-            />
-          </label>
-          <label>
-            {label("API 密钥", "API key")}
-            <input
-              type="password"
-              autoComplete="off"
-              value={key}
-              disabled={anyBusy}
-              onChange={(event) => {
-                setKey(event.target.value);
-                setTestReceipt(null);
-                setStatusNotice("");
-              }}
-              required={!config.api_key_set}
-              placeholder={
-                config.api_key_set
-                  ? label("已配置，留空保留当前密钥", "Configured. Leave blank to keep it.")
-                  : ""
-              }
-            />
-          </label>
+
+          {advancedOpen && (
+            <div className="ia-advanced-panel" data-testid="llm-advanced-panel">
+              {activePreset && !activePreset.custom && activePreset.models.length > 0 && (
+                <label>
+                  {label("推荐模型", "Preset model")}
+                  <select
+                    value={modelSelectValue}
+                    disabled={anyBusy}
+                    onChange={(event) => {
+                      const chosen = event.target.value;
+                      if (chosen !== "__custom__") {
+                        setModel(chosen);
+                        setInputPrice("");
+                        setOutputPrice("");
+                        setBillingMode("metered");
+                        setBillingDirty(false);
+                        setTestReceipt(null);
+                        setStatusNotice("");
+                      }
+                    }}
+                  >
+                    {activePreset.models.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {`${item.label} (¥${item.input_cny_per_million} / ¥${item.output_cny_per_million})`}
+                      </option>
+                    ))}
+                    <option value="__custom__">
+                      {label("自定义模型名称…", "Custom model name…")}
+                    </option>
+                  </select>
+                </label>
+              )}
+
+              <div className="ia-advanced-grid">
+                <label>
+                  {label("模型名称", "Model name")}
+                  <input
+                    value={model}
+                    disabled={anyBusy}
+                    onChange={(event) => {
+                      setModel(event.target.value);
+                      setTestReceipt(null);
+                      setStatusNotice("");
+                    }}
+                    placeholder={activePreset?.default_model || "e.g. deepseek-chat"}
+                    required
+                  />
+                </label>
+                <label>
+                  {label("服务商", "Provider")}
+                  <input
+                    value={provider}
+                    disabled={anyBusy}
+                    onChange={(event) => {
+                      setProvider(event.target.value);
+                      setTestReceipt(null);
+                      setStatusNotice("");
+                    }}
+                    required
+                  />
+                </label>
+              </div>
+
+              <label>
+                {label("接口地址", "API base URL")}
+                <input
+                  type="url"
+                  value={baseUrl}
+                  disabled={anyBusy}
+                  onChange={(event) => {
+                    setBaseUrl(event.target.value);
+                    setTestReceipt(null);
+                    setStatusNotice("");
+                  }}
+                  placeholder="https://api.example.com/v1"
+                  required
+                />
+              </label>
+
+              <div
+                ref={billingSectionRef}
+                className={`ia-billing-box${billingHighlight ? " is-highlighted" : ""}`}
+                data-testid="llm-billing-section"
+              >
+                <div className="ia-billing-box-head">
+                  <strong>{label("计费与每日预算", "Billing & daily budget")}</strong>
+                  <span className="ia-billing-source-chip">
+                    {effectivePriceSource === "preset"
+                      ? label("内置参考价", "Built-in ref")
+                      : effectivePriceSource === "ui"
+                        ? label("UI 已自定义", "Custom in UI")
+                        : effectivePriceSource === "env"
+                          ? label("环境变量", "Env override")
+                          : label("未配置单价", "Price missing")}
+                  </span>
+                </div>
+
+                <div className="ia-billing-toggle-row">
+                  <div className="ia-billing-toggle-copy">
+                    <label htmlFor="ia-llm-token-only">
+                      {label("仅统计 token，不设金额上限", "Track tokens only (no cost cap)")}
+                    </label>
+                    <small>
+                      {label(
+                        "适用于中转站、免费额度或未收录的新模型；费用页将诚实显示“费用未知”。",
+                        "For relays, free tiers, or unlisted models; cost views will honestly show unknown cost.",
+                      )}
+                    </small>
+                  </div>
+                  <HardwareToggle
+                    id="ia-llm-token-only"
+                    checked={billingMode === "token_only"}
+                    onChange={(next) => {
+                      setBillingMode(next ? "token_only" : "metered");
+                      setBillingDirty(true);
+                      setTestReceipt(null);
+                      setStatusNotice("");
+                    }}
+                    label={label("仅统计 token，不设金额上限", "Track tokens only (no cost cap)")}
+                  />
+                </div>
+
+                {billingMode === "metered" && (
+                  <div className="ia-billing-grid">
+                    <label>
+                      {label("每日预算上限（元）", "Daily budget (CNY)")}
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={dailyBudget}
+                        disabled={anyBusy}
+                        onChange={(event) => {
+                          setDailyBudget(event.target.value);
+                          setBillingDirty(true);
+                          setStatusNotice("");
+                        }}
+                        placeholder="10"
+                      />
+                    </label>
+                    <label>
+                      {label("输入单价（元/百万 token）", "Input price (CNY / 1M)")}
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={inputPrice}
+                        disabled={anyBusy}
+                        onChange={(event) => {
+                          setInputPrice(event.target.value);
+                          setBillingDirty(true);
+                          setStatusNotice("");
+                        }}
+                        placeholder={
+                          matchedPresetModel
+                            ? `${matchedPresetModel.input_cny_per_million} (${label("参考价", "ref")})`
+                            : "2"
+                        }
+                      />
+                    </label>
+                    <label>
+                      {label("输出单价（元/百万 token）", "Output price (CNY / 1M)")}
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={outputPrice}
+                        disabled={anyBusy}
+                        onChange={(event) => {
+                          setOutputPrice(event.target.value);
+                          setBillingDirty(true);
+                          setStatusNotice("");
+                        }}
+                        placeholder={
+                          matchedPresetModel
+                            ? `${matchedPresetModel.output_cny_per_million} (${label("参考价", "ref")})`
+                            : "8"
+                        }
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="ia-settings-actions" data-highlight={highlightTest ? "true" : undefined}>
-            <TactileButton type="submit" variant="primary" disabled={anyBusy}>
-              {label("保存模型", "Save model")}
-            </TactileButton>
             <button
               ref={testButtonRef}
               type="button"
               data-testid="llm-test-btn"
-              className="cp-btn cp-btn--secondary cp-btn--md"
+              className="cp-btn cp-btn--primary cp-btn--md"
               disabled={anyBusy}
-              onClick={() => void runConnectivityTest()}
+              onClick={() => void runConnectivityTest(true)}
             >
               <span className="cp-btn-icon" aria-hidden="true">
                 <Icon name="sparkles" size={15} />
               </span>
               <span>
-                {testing ? label("测试中…", "Testing…") : label("测试连通性", "Test connection")}
+                {testing
+                  ? label("正在测试并连接…", "Testing & connecting…")
+                  : label("测试并连接", "Test & connect")}
               </span>
             </button>
+            <TactileButton type="submit" variant="secondary" disabled={anyBusy}>
+              {label("仅保存", "Save only")}
+            </TactileButton>
             {config.source === "db" && (
               <TactileButton variant="ghost" disabled={anyBusy} onClick={() => setResetOpen(true)}>
                 {label("恢复环境变量默认", "Reset to environment defaults")}
@@ -435,6 +1020,7 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
               </span>
             )}
           </div>
+
           {testReceipt &&
             (testReceipt.ok ? (
               <div role="status" className="ia-llm-receipt is-ok">
@@ -442,7 +1028,9 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
                   <Icon name="check" size={15} />
                 </span>
                 <span className="ia-llm-receipt-label">
-                  {label("连接正常", "Connection verified")}
+                  {testReceipt.saved
+                    ? label("已连接并保存", "Connected & saved")
+                    : label("连接正常", "Connection verified")}
                 </span>
                 {testReceipt.latencyMs !== null && (
                   <span className="ia-llm-receipt-metric cp-tabular">
@@ -454,12 +1042,11 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
                 )}
               </div>
             ) : (
-              <div role="alert" className="ia-llm-receipt is-error">
-                <span className="ia-llm-receipt-icon" aria-hidden="true">
-                  <Icon name="alert" size={15} />
-                </span>
-                <span>{testReceipt.error}</span>
-              </div>
+              <ErrorNotice
+                error={testReceipt.error}
+                onAction={handleErrorAction}
+                onRetry={() => void runConnectivityTest(true)}
+              />
             ))}
         </form>
       )}
@@ -467,8 +1054,8 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
         open={resetOpen}
         title={label("恢复环境变量默认配置？", "Reset to environment defaults?")}
         description={label(
-          "将清除数据库中保存的模型覆盖配置，并立即回退到环境变量中的默认模型连接。",
-          "This clears the database model override and falls back to the environment configuration immediately.",
+          "将清除数据库中保存的模型覆盖与自定义计费配置，并立即回退到环境变量中的默认模型连接。",
+          "This clears the database model and billing overrides and falls back to the environment configuration immediately.",
         )}
         confirmLabel={label("确认恢复", "Reset defaults")}
         cancelLabel={label("取消", "Cancel")}
@@ -491,7 +1078,7 @@ function AccountForm({ label }: { label: Label }) {
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ErrorLike>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -506,7 +1093,7 @@ function AccountForm({ label }: { label: Label }) {
         setLoaded(true);
       })
       .catch((reason) => {
-        if (mountedRef.current && !controller?.signal.aborted) setError(errorMessage(reason));
+        if (mountedRef.current && !controller?.signal.aborted) setError(normalizeError(reason));
       });
     return () => {
       mountedRef.current = false;
@@ -517,7 +1104,7 @@ function AccountForm({ label }: { label: Label }) {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setError("");
+    setError(null);
     setMessage("");
     try {
       await api.patch("/settings/account", {
@@ -528,7 +1115,7 @@ function AccountForm({ label }: { label: Label }) {
       setMessage(label("账户已保存", "Account saved"));
       window.dispatchEvent(new Event("interview-context-changed"));
     } catch (reason) {
-      if (mountedRef.current) setError(errorMessage(reason));
+      if (mountedRef.current) setError(normalizeError(reason));
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -536,7 +1123,7 @@ function AccountForm({ label }: { label: Label }) {
 
   async function exportData() {
     setBusy(true);
-    setError("");
+    setError(null);
     setMessage("");
     try {
       const archive = await downloadWorkspaceExport();
@@ -548,7 +1135,7 @@ function AccountForm({ label }: { label: Label }) {
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1_000);
     } catch (reason) {
-      if (mountedRef.current) setError(errorMessage(reason));
+      if (mountedRef.current) setError(normalizeError(reason));
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -564,11 +1151,7 @@ function AccountForm({ label }: { label: Label }) {
         "Manage your profile, workspace and local export.",
       )}
     >
-      {error && (
-        <p role="alert" className="ia-form-error">
-          {error}
-        </p>
-      )}
+      <ErrorNotice error={error} />
       {loaded ? (
         <form className="ia-settings-form" onSubmit={save}>
           <label>
@@ -844,7 +1427,8 @@ export default function InterviewSettings() {
   const { preference, setPreference } = useInterviewAppearance();
   const { soundEnabled, setSoundEnabled } = useTactileSoundPreference();
   const [searchParams] = useSearchParams();
-  const highlightLlmTest = searchParams.get("testLlm") === "1";
+  const highlightLlmTest =
+    searchParams.get("testLlm") === "1" || searchParams.get("focus") === "llm";
 
   const themeOptions = [
     { value: "light" as ThemePreference, label: label("浅色", "Light") },

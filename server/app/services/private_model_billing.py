@@ -10,30 +10,57 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.error_catalog import build_error_object
 from app.config import get_settings
 from app.db import SessionLocal
+from app.models.app_setting import AppSetting
 from app.models.private_model import PrivateModelCall
+from app.services.llm_presets import find_preset_price, normalize_base_url
 from app.services.recovery_control import RecoveryBlocked, require_normal
 
 NANO_CNY = 1_000_000_000
 CHINA = timezone(timedelta(hours=8))
+BILLING_SETTING_KEY = "llm_billing"
 
 
 class BudgetPolicyError(HTTPException):
     """A local policy refusal must never trigger provider fallback or repair."""
 
-    def __init__(self, code: str, *, retry_after: int = 60, status: int = 429,
-                 phase: Literal["admission", "settlement"] = "admission", call_id: str | None = None):
+    def __init__(
+        self,
+        code: str,
+        *,
+        retry_after: int = 60,
+        status: int = 429,
+        phase: Literal["admission", "settlement"] = "admission",
+        call_id: str | None = None,
+        context: Mapping[str, Any] | None = None,
+    ):
         self.code = self.category = code
         self.phase, self.billing_call_id = phase, call_id
         self.safe_for_user = True
         self.retry_after = retry_after
-        super().__init__(status, {"code": code, "phase": phase, "message": "私有模型计费未完成，请检查预算、价格或账本状态；已有费用记录保留。"},
-                         headers={"Retry-After": str(retry_after)})
+        ctx: dict[str, Any] = dict(context or {})
+        ctx["phase"] = phase
+        if call_id:
+            ctx["billing_call_id"] = call_id
+        self.error_context = ctx
+        rendered = build_error_object(
+            code,
+            lang="zh-CN",
+            context=ctx,
+            retry_after=retry_after if status == 429 else None,
+            status=status,
+        )
+        self._user_message = rendered["message"]
+        super().__init__(
+            status,
+            {"code": code, "phase": phase, "message": self._user_message},
+            headers={"Retry-After": str(retry_after)},
+        )
 
     def __str__(self):
-        stage = "准入拒绝" if self.phase == "admission" else "结算未完成，实际请求已经准入"
-        return f"私有模型{stage}（{self.code}），请检查预算、定价与账本；已有费用记录保留。"
+        return f"{self._user_message}（{self.code}）"
 
 
 @dataclass(frozen=True)
@@ -44,11 +71,30 @@ class BillingScope:
 
 
 @dataclass(frozen=True)
+class BillingOverride:
+    """Draft billing settings supplied only by authenticated owner connectivity probes."""
+    billing_mode: Literal["metered", "token_only"] | None = None
+    input_cny_per_million: str | None = None
+    output_cny_per_million: str | None = None
+    daily_budget_cny: str | None = None
+
+
+@dataclass(frozen=True)
+class ResolvedModelBilling:
+    billing_mode: Literal["metered", "token_only"]
+    price_source: Literal["draft", "ui", "env", "preset", "missing"]
+    input_cny_per_million: str | None
+    output_cny_per_million: str | None
+    daily_budget_cny: str
+
+
+@dataclass(frozen=True)
 class Charge:
     call_id: str
     state: str
     actual_nano_cny: int | None
     charged_nano_cny: int
+    billing_mode: str = "metered"
 
 
 def now() -> datetime:
@@ -112,6 +158,119 @@ def messages_input_ceiling(
         raise BudgetPolicyError("BILLING_CONFIGURATION", status=503) from None
 
 
+def _match_price_entries(entries: Any, provider: str, endpoint: str, model: str) -> list[dict]:
+    if not isinstance(entries, list):
+        return []
+    return [
+        p
+        for p in entries
+        if isinstance(p, dict)
+        and (
+            str(p.get("provider") or "").strip(),
+            normalize_base_url(p.get("base_url")),
+            str(p.get("model") or "").strip(),
+        )
+        == (provider, endpoint, model)
+    ]
+
+
+def resolve_model_billing(
+    cfg: Mapping[str, Any],
+    settings,
+    *,
+    ui_billing: Mapping[str, Any] | None = None,
+    override: BillingOverride | None = None,
+) -> ResolvedModelBilling:
+    """Resolve effective billing mode, prices, and daily budget using 4-layer precedence:
+    1. Owner probe draft override (settings/llm/test only)
+    2. UI explicit override (AppSetting 'llm_billing')
+    3. Operator .env declaration (PRIVATE_LLM_PRICES / PRIVATE_LLM_DAILY_BUDGET_CNY)
+    4. Built-in official preset reference catalog (llm_presets.py)
+    5. Missing (caller fails closed with MODEL_PRICE_REQUIRED)
+    """
+    provider = str(cfg.get("provider") or "").strip()
+    endpoint = normalize_base_url(cfg.get("base_url"))
+    model = str(cfg.get("model") or "").strip()
+
+    ui_daily = ui_billing.get("daily_budget_cny") if isinstance(ui_billing, Mapping) else None
+    daily_budget_cny = str(getattr(settings, "private_llm_daily_budget_cny", "10"))
+    if isinstance(ui_daily, str) and ui_daily.strip():
+        daily_budget_cny = ui_daily.strip()
+    if override and isinstance(override.daily_budget_cny, str) and override.daily_budget_cny.strip():
+        daily_budget_cny = override.daily_budget_cny.strip()
+
+    # Layer 1: authenticated owner probe draft
+    if override is not None:
+        if override.billing_mode == "token_only":
+            return ResolvedModelBilling("token_only", "draft", None, None, daily_budget_cny)
+        if override.input_cny_per_million is not None or override.output_cny_per_million is not None:
+            return ResolvedModelBilling(
+                "metered",
+                "draft",
+                override.input_cny_per_million,
+                override.output_cny_per_million,
+                daily_budget_cny,
+            )
+
+    # Layer 2: UI AppSetting('llm_billing')
+    ui_models = ui_billing.get("models") if isinstance(ui_billing, Mapping) else None
+    ui_matches = _match_price_entries(ui_models, provider, endpoint, model)
+    if len(ui_matches) == 1:
+        entry = ui_matches[0]
+        if entry.get("billing_mode") == "token_only":
+            return ResolvedModelBilling("token_only", "ui", None, None, daily_budget_cny)
+        return ResolvedModelBilling(
+            "metered",
+            "ui",
+            entry.get("input_cny_per_million"),
+            entry.get("output_cny_per_million"),
+            daily_budget_cny,
+        )
+
+    # Layer 3: .env PRIVATE_LLM_PRICES
+    env_matches = _match_price_entries(getattr(settings, "private_llm_prices", []), provider, endpoint, model)
+    if len(env_matches) == 1:
+        entry = env_matches[0]
+        return ResolvedModelBilling(
+            "metered",
+            "env",
+            entry.get("input_cny_per_million"),
+            entry.get("output_cny_per_million"),
+            daily_budget_cny,
+        )
+    if len(env_matches) > 1:
+        return ResolvedModelBilling("metered", "missing", None, None, daily_budget_cny)
+
+    # Layer 4: Built-in official provider preset catalog
+    preset_price = find_preset_price(provider, endpoint, model)
+    if preset_price is not None:
+        return ResolvedModelBilling(
+            "metered",
+            "preset",
+            preset_price["input_cny_per_million"],
+            preset_price["output_cny_per_million"],
+            daily_budget_cny,
+        )
+
+    # Layer 5: Fail closed
+    return ResolvedModelBilling("metered", "missing", None, None, daily_budget_cny)
+
+
+async def _load_ui_billing(db) -> dict[str, Any] | None:
+    row = await db.get(AppSetting, BILLING_SETTING_KEY)
+    return row.value if row and isinstance(row.value, dict) else None
+
+
+async def billing_today_spent_cny(db) -> float:
+    day = now().astimezone(CHINA).date()
+    spent = await db.scalar(
+        select(func.coalesce(func.sum(PrivateModelCall.charged_nano_cny), 0)).where(PrivateModelCall.day == day)
+    )
+    if not isinstance(spent, (int, float)) or isinstance(spent, bool):
+        return 0.0
+    return round(int(spent) / NANO_CNY, 6)
+
+
 async def _lock(db):
     await db.execute(text("SELECT pg_advisory_xact_lock(2026112802)"))
 
@@ -123,32 +282,36 @@ async def reserve(
     max_tokens: int,
     *,
     tools: Sequence[Mapping[str, Any]] | None = None,
+    billing_override: BillingOverride | None = None,
 ) -> str:
     # Check before config errors too; recheck under the admission lock for workers.
     try:
         await require_normal()
     except RecoveryBlocked:
         raise BudgetPolicyError("RECOVERY_QUARANTINED", status=503) from None
-    if (not isinstance(scope, BillingScope) or type(scope.workspace_id) is not int
-            or not 0 < scope.workspace_id < 2**31 or not isinstance(scope.operation, str)
-            or not 0 < len(scope.operation) <= 160):
-        raise BudgetPolicyError("BILLING_SCOPE_REQUIRED", status=503)
-    settings = get_settings()
-    endpoint = str(cfg.get("base_url") or "").rstrip("/")
-    prices = [p for p in settings.private_llm_prices if isinstance(p, dict)
-              and (p.get("provider"), str(p.get("base_url") or "").rstrip("/"), p.get("model"))
-              == (cfg.get("provider"), endpoint, cfg.get("model"))]
-    if len(prices) != 1:
-        raise BudgetPolicyError("MODEL_PRICE_REQUIRED", status=503)
-    price = prices[0]
-    input_price, output_price = money(price.get("input_cny_per_million")), money(price.get("output_cny_per_million"))
-    daily_limit = money(settings.private_llm_daily_budget_cny)
-    if daily_limit <= 0:
-        raise BudgetPolicyError("DAILY_BUDGET_REQUIRED", status=503)
+    endpoint = normalize_base_url(cfg.get("base_url"))
+    model_ctx = {
+        "provider": str(cfg.get("provider") or "").strip() or None,
+        "base_url": endpoint or None,
+        "model": str(cfg.get("model") or "").strip() or None,
+    }
+    if (
+        not isinstance(scope, BillingScope)
+        or type(scope.workspace_id) is not int
+        or not 0 < scope.workspace_id < 2**31
+        or not isinstance(scope.operation, str)
+        or not 0 < len(scope.operation) <= 160
+    ):
+        raise BudgetPolicyError("BILLING_SCOPE_REQUIRED", status=503, context=model_ctx)
     if type(max_tokens) is not int or not 0 < max_tokens <= 32000:
-        raise BudgetPolicyError("OUTPUT_LIMIT_REQUIRED", status=503)
-    input_ceiling = messages_input_ceiling(messages, tools=tools, provider=cfg.get("provider"), model=cfg.get("model"))
-    reserved = cost(input_ceiling, max_tokens, input_price, output_price)
+        raise BudgetPolicyError("OUTPUT_LIMIT_REQUIRED", status=503, context=model_ctx)
+    input_ceiling = messages_input_ceiling(
+        messages,
+        tools=tools,
+        provider=cfg.get("provider"),
+        model=cfg.get("model"),
+    )
+    settings = get_settings()
     clock = now()
     day = clock.astimezone(CHINA).date()
     call_id = str(uuid4())
@@ -158,26 +321,88 @@ async def reserve(
             try:
                 await require_normal(db)
             except RecoveryBlocked:
-                raise BudgetPolicyError("RECOVERY_QUARANTINED", status=503) from None
+                raise BudgetPolicyError("RECOVERY_QUARANTINED", status=503, context=model_ctx) from None
+
+            ui_billing = await _load_ui_billing(db)
+            resolved = resolve_model_billing(cfg, settings, ui_billing=ui_billing, override=billing_override)
+            if resolved.price_source == "missing":
+                raise BudgetPolicyError("MODEL_PRICE_REQUIRED", status=503, context=model_ctx)
+
+            if resolved.billing_mode == "token_only":
+                db.add(
+                    PrivateModelCall(
+                        id=call_id,
+                        workspace_id=scope.workspace_id,
+                        operation=scope.operation,
+                        day=day,
+                        provider=cfg["provider"],
+                        endpoint=endpoint,
+                        model=cfg["model"],
+                        input_price_nano_per_million=0,
+                        output_price_nano_per_million=0,
+                        daily_limit_nano_cny=0,
+                        input_ceiling=input_ceiling,
+                        max_tokens=max_tokens,
+                        reserved_nano_cny=0,
+                        charged_nano_cny=0,
+                        state="RESERVED",
+                        billing_mode="token_only",
+                    )
+                )
+                return call_id
+
+            input_price = money(resolved.input_cny_per_million)
+            output_price = money(resolved.output_cny_per_million)
+            daily_limit = money(resolved.daily_budget_cny)
+            if daily_limit <= 0:
+                raise BudgetPolicyError("DAILY_BUDGET_REQUIRED", status=503, context=model_ctx)
+            reserved = cost(input_ceiling, max_tokens, input_price, output_price)
+
             reset = datetime.combine(day + timedelta(days=1), datetime.min.time(), CHINA)
             retry_after = max(1, int((reset - clock).total_seconds()) + 1)
-            overrun = await db.scalar(select(PrivateModelCall.id).where(
-                PrivateModelCall.day == day,
-                PrivateModelCall.actual_nano_cny > PrivateModelCall.reserved_nano_cny,
-            ).limit(1))
+            overrun = await db.scalar(
+                select(PrivateModelCall.id)
+                .where(
+                    PrivateModelCall.day == day,
+                    PrivateModelCall.actual_nano_cny > PrivateModelCall.reserved_nano_cny,
+                )
+                .limit(1)
+            )
             if overrun is not None:
-                raise BudgetPolicyError("RESERVATION_EXCEEDED", retry_after=retry_after)
-            spent = await db.scalar(select(func.coalesce(func.sum(PrivateModelCall.charged_nano_cny), 0)).where(
-                PrivateModelCall.day == day))
+                raise BudgetPolicyError("RESERVATION_EXCEEDED", retry_after=retry_after, context=model_ctx)
+            spent = await db.scalar(
+                select(func.coalesce(func.sum(PrivateModelCall.charged_nano_cny), 0)).where(
+                    PrivateModelCall.day == day
+                )
+            )
             if spent + reserved > daily_limit:
-                raise BudgetPolicyError("DAILY_BUDGET_EXHAUSTED", retry_after=retry_after)
-            db.add(PrivateModelCall(id=call_id, workspace_id=scope.workspace_id, operation=scope.operation,
-                day=day, provider=cfg["provider"], endpoint=endpoint, model=cfg["model"],
-                input_price_nano_per_million=input_price, output_price_nano_per_million=output_price,
-                daily_limit_nano_cny=daily_limit, input_ceiling=input_ceiling, max_tokens=max_tokens,
-                reserved_nano_cny=reserved, charged_nano_cny=reserved, state="RESERVED"))
+                raise BudgetPolicyError(
+                    "DAILY_BUDGET_EXHAUSTED",
+                    retry_after=retry_after,
+                    context={**model_ctx, "daily_budget_cny": resolved.daily_budget_cny},
+                )
+            db.add(
+                PrivateModelCall(
+                    id=call_id,
+                    workspace_id=scope.workspace_id,
+                    operation=scope.operation,
+                    day=day,
+                    provider=cfg["provider"],
+                    endpoint=endpoint,
+                    model=cfg["model"],
+                    input_price_nano_per_million=input_price,
+                    output_price_nano_per_million=output_price,
+                    daily_limit_nano_cny=daily_limit,
+                    input_ceiling=input_ceiling,
+                    max_tokens=max_tokens,
+                    reserved_nano_cny=reserved,
+                    charged_nano_cny=reserved,
+                    state="RESERVED",
+                    billing_mode="metered",
+                )
+            )
     except SQLAlchemyError:
-        raise BudgetPolicyError("BILLING_UNAVAILABLE", status=503) from None
+        raise BudgetPolicyError("BILLING_UNAVAILABLE", status=503, context=model_ctx) from None
     return call_id
 
 
@@ -198,12 +423,25 @@ async def settle(
                 call = await db.get(PrivateModelCall, call_id, with_for_update=True, populate_existing=True)
             if call is None:
                 raise BudgetPolicyError("BILLING_CALL_MISSING", status=503, phase="settlement", call_id=call_id)
+            mode = getattr(call, "billing_mode", "metered") or "metered"
             if call.state == "RESERVED":
                 tokens = usage_tokens(usage, has_output=has_output)
-                if tokens is not None:
+                if mode == "token_only":
+                    if tokens is not None:
+                        call.prompt_tokens, call.completion_tokens = tokens
+                        call.state = "SETTLED"
+                    elif rejected_before_execution and not has_output and usage is None:
+                        call.prompt_tokens, call.completion_tokens = 0, 0
+                        call.state = "SETTLED"
+                    else:
+                        call.state = "UNKNOWN"
+                    call.actual_nano_cny = None
+                    call.charged_nano_cny = 0
+                elif tokens is not None:
                     call.prompt_tokens, call.completion_tokens = tokens
-                    call.actual_nano_cny = cost(*tokens, call.input_price_nano_per_million,
-                                                call.output_price_nano_per_million)
+                    call.actual_nano_cny = cost(
+                        *tokens, call.input_price_nano_per_million, call.output_price_nano_per_million
+                    )
                     call.charged_nano_cny = call.actual_nano_cny
                     call.state = "SETTLED"
                 elif rejected_before_execution and not has_output and usage is None:
@@ -214,7 +452,7 @@ async def settle(
                 else:
                     call.state = "UNKNOWN"
                 call.settled_at = now()
-            return Charge(call.id, call.state, call.actual_nano_cny, call.charged_nano_cny)
+            return Charge(call.id, call.state, call.actual_nano_cny, call.charged_nano_cny, billing_mode=mode)
     except SQLAlchemyError:
         # The committed reservation survives even if settlement is unavailable.
         raise BudgetPolicyError("BILLING_UNAVAILABLE", status=503, phase="settlement", call_id=call_id) from None

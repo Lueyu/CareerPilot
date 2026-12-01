@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, readMessageStream, type MessageStreamEvent } from "../../api/client";
+import {
+  api,
+  normalizeError,
+  readMessageStream,
+  type MessageStreamEvent,
+  type StructuredError,
+} from "../../api/client";
 import {
   changeEvent,
   errorText,
@@ -21,6 +27,7 @@ interface StreamTelemetry {
   attempt: number;
   content: string;
   error: string | null;
+  errorDetail: StructuredError | null;
   model: string | null;
   stage: string | null;
   reasoning: string | null;
@@ -40,6 +47,7 @@ interface CachedMessageTrace {
 export function useConversation(sessionId?: number) {
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
+  const [errorDetail, setErrorDetail] = useState<StructuredError | null>(null);
   const [stream, setStream] = useState<StreamTelemetry>();
   const sequence = useRef(0);
   const trackerRef = useRef<StreamTelemetry>();
@@ -53,9 +61,13 @@ export function useConversation(sessionId?: number) {
       if (sequence.current === version) {
         setSession(data);
         setError("");
+        setErrorDetail(null);
       }
     } catch (err) {
-      if (sequence.current === version) setError(errorText(err));
+      if (sequence.current === version) {
+        setError(errorText(err));
+        setErrorDetail(normalizeError(err));
+      }
       throw err;
     }
   }, [sessionId]);
@@ -157,6 +169,7 @@ export function useConversation(sessionId?: number) {
         attempt: nextAttempt,
         content: event.content,
         error: event.error,
+        errorDetail: event.error_detail ?? null,
         model: nextModel,
         stage: nextStage ?? prev?.stage ?? null,
         reasoning: nextReasoning,
@@ -220,6 +233,7 @@ export function useConversation(sessionId?: number) {
           ...message,
           content: stream.content,
           error: stream.error,
+          error_detail: stream.errorDetail ?? message.error_detail,
           model: stream.model ?? message.model,
           trace: mergedTrace,
         };
@@ -248,5 +262,5 @@ export function useConversation(sessionId?: number) {
       return message;
     }) ?? [];
 
-  return { session, generating, messages, error, refresh, applyWorkflow };
+  return { session, generating, messages, error, errorDetail, refresh, applyWorkflow };
 }

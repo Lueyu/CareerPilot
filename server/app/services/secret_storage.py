@@ -14,8 +14,19 @@ _FAMILIES = frozenset({"llm", "github", "gitcode"})
 
 
 class SecretStorageError(HTTPException):
-    def __init__(self):
-        super().__init__(503, "Credential storage unavailable. Check deployment key and offline migration.")
+    code = category = "SECRET_STORAGE_UNAVAILABLE"
+
+    def __init__(self, *, reason: str | None = None):
+        self.error_context = {"env_var": KEY_ENV}
+        if reason:
+            self.error_context["phase"] = reason
+        super().__init__(
+            503,
+            {
+                "code": self.code,
+                "message": "无法加解密已保存的模型密钥或访问令牌，请检查部署加密密钥配置。",
+            },
+        )
 
 
 def credential_setting(key: str) -> bool:

@@ -195,7 +195,7 @@ test("InterviewSettings renders LiquidSegmented theme switcher, LanguageSelector
     assert.match(textContent(radioGroup), /浅色/);
     assert.match(textContent(radioGroup), /深色/);
     assert.match(textContent(radioGroup), /跟随系统/);
-    assert.match(textContent(settingsRoot), /保存模型/);
+    assert.match(textContent(settingsRoot), /测试并连接/);
     assert.match(textContent(settingsRoot), /环境变量/);
 
     // Switch theme via LiquidSegmented
@@ -214,7 +214,7 @@ test("InterviewSettings renders LiquidSegmented theme switcher, LanguageSelector
     });
 
     const enText = textContent(view.toJSON());
-    assert.match(enText, /Save model/);
+    assert.match(enText, /Test & connect/);
     assert.match(enText, /Light/);
     assert.match(enText, /Dark/);
     assert.match(enText, /System/);
@@ -297,14 +297,18 @@ test("InterviewSettings LLM connectivity test handles success, failure payload, 
 
     assert.match(textContent(view.toJSON()), /DB override/);
 
-    // Modify model input without saving; leave API key blank (must be omitted from payload)
+    // Expand advanced settings to edit model without saving; leave API key blank (must be omitted from payload)
+    const advToggle = view.root.findByProps({ "data-testid": "llm-advanced-toggle" });
+    await act(async () => {
+      advToggle.props.onClick();
+    });
     const modelInput = findInputByLabel(view.root, /Model name/);
     await act(async () => {
       modelInput.props.onChange({ target: { value: "gpt-4.1-mini" } });
     });
 
-    const testBtn = findButtonByText(view.root, /Test connection/);
-    assert.ok(testBtn, "Expected Test connection button");
+    const testBtn = view.root.findByProps({ "data-testid": "llm-test-btn" });
+    assert.ok(testBtn, "Expected Test & connect button");
     await act(async () => {
       testBtn.props.onClick();
     });
@@ -314,6 +318,7 @@ test("InterviewSettings LLM connectivity test handles success, failure payload, 
       provider: "openai",
       base_url: "https://api.openai.com/v1",
       model: "gpt-4.1-mini",
+      save_on_success: true,
     });
     assert.equal("api_key" in firstTestReq.body, false, "Untouched empty api_key should be omitted");
 
@@ -328,7 +333,7 @@ test("InterviewSettings LLM connectivity test handles success, failure payload, 
       keyInput.props.onChange({ target: { value: "sk-bad-key" } });
     });
     await act(async () => {
-      findButtonByText(view.root, /Test connection/).props.onClick();
+      view.root.findByProps({ "data-testid": "llm-test-btn" }).props.onClick();
     });
 
     const secondTestReq = requests.filter((r) => r.path.endsWith("/settings/llm/test"))[1];
@@ -339,7 +344,7 @@ test("InterviewSettings LLM connectivity test handles success, failure payload, 
     // Simulate HTTP 502 error rejection
     testMode = "http_error";
     await act(async () => {
-      findButtonByText(view.root, /Test connection/).props.onClick();
+      view.root.findByProps({ "data-testid": "llm-test-btn" }).props.onClick();
     });
     const alertsAfter = view.root.findAllByProps({ role: "alert" });
     assert.ok(
@@ -1474,6 +1479,10 @@ test("InterviewSettings PUT /settings/llm save flow, confirmReset double-click g
     });
 
     // Save flow: whitespace-only model rejected client-side before PUT
+    const advToggle = view.root.findByProps({ "data-testid": "llm-advanced-toggle" });
+    await act(async () => {
+      advToggle.props.onClick();
+    });
     const modelInput = findInputByLabel(view.root, /Model name/);
     const llmForm = view.root.findAllByType("form")[0];
     await act(async () => {

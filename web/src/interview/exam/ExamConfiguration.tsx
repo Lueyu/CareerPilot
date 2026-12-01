@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ApiError, api, workspaceStorageKey } from "../../api/client";
+import { ApiError, api, normalizeError, workspaceStorageKey } from "../../api/client";
+import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon, type IconName } from "../kit/Icon";
 import { PrecisionStepper } from "../kit/PrecisionControls";
 import { RotaryKnob } from "../kit/RotaryKnob";
@@ -23,7 +24,7 @@ import "./exam.css";
 type InterviewSet = { id: string; title: string; project_name?: string };
 type SetsState =
   | { kind: "loading" }
-  | { kind: "error"; message: string }
+  | { kind: "error"; error: ErrorLike }
   | { kind: "ready"; items: InterviewSet[] };
 
 type FormatCardMeta = {
@@ -145,7 +146,7 @@ export function ExamConfiguration({
   const [sets, setSets] = useState<SetsState>({ kind: "loading" });
   const [setRetry, setSetRetry] = useState(0);
   const [starting, setStarting] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ErrorLike>(null);
   const [llmErrorCode, setLlmErrorCode] = useState<string | null>(null);
   const activeRequest = useRef(false);
   const lastRequest = useRef<{ signature: string; key: string }>();
@@ -164,7 +165,7 @@ export function ExamConfiguration({
         if (!ignore) setSets({ kind: "ready", items: result.items });
       },
       (err) => {
-        if (!ignore) setSets({ kind: "error", message: errorMessage(err) });
+        if (!ignore) setSets({ kind: "error", error: normalizeError(err, errorMessage(err)) });
       },
     );
     return () => {
@@ -282,8 +283,7 @@ export function ExamConfiguration({
       lastRequest.current = undefined;
       navigate(examHref(attempt.id, attempt.status !== "ACTIVE"));
     } catch (failure) {
-      const msg = errorMessage(failure);
-      setError(msg);
+      setError(normalizeError(failure, errorMessage(failure)));
       if (failure instanceof ApiError) {
         if (source === "ai_live") {
           setLlmErrorCode(failure.status === 503 ? "AI_LIVE_LLM_UNCONFIGURED" : "AI_LIVE_FAILED");
@@ -476,16 +476,7 @@ export function ExamConfiguration({
                   </small>
                 )}
                 {sets.kind === "error" && (
-                  <p role="alert" className="ia-exam-error">
-                    {sets.message}{" "}
-                    <button
-                      type="button"
-                      className="ia-exam-text-button"
-                      onClick={() => setSetRetry((v) => v + 1)}
-                    >
-                      {copy("重试", "Retry")}
-                    </button>
-                  </p>
+                  <ErrorNotice error={sets.error} compact onRetry={() => setSetRetry((v) => v + 1)} />
                 )}
                 {sets.kind === "ready" &&
                   (sets.items.length ? (
@@ -550,21 +541,18 @@ export function ExamConfiguration({
       </div>
 
       {error && (
-        <div role="alert" className="cp-exam-alert">
-          <Icon name="alert" size={16} />
-          <div className="cp-exam-alert-body">
-            <p>{error}</p>
-            {llmErrorCode && (
-              <div className="cp-exam-alert-actions">
-                <TactileButton size="sm" variant="secondary" onClick={switchToBankFallback}>
-                  {copy("一键切换已审核题库", "Switch to Audited Bank")}
-                </TactileButton>
-                <Link className="cp-exam-alert-link" to="/settings?testLlm=1">
-                  {copy("前往设置配置 LLM →", "Configure LLM in Settings →")}
-                </Link>
-              </div>
-            )}
-          </div>
+        <div className="cp-exam-alert-stack">
+          <ErrorNotice error={error} />
+          {llmErrorCode && (
+            <div className="cp-exam-alert-actions">
+              <TactileButton size="sm" variant="secondary" onClick={switchToBankFallback}>
+                {copy("一键切换已审核题库", "Switch to Audited Bank")}
+              </TactileButton>
+              <Link className="cp-exam-alert-link" to="/settings?testLlm=1">
+                {copy("前往设置配置 LLM →", "Configure LLM in Settings →")}
+              </Link>
+            </div>
+          )}
         </div>
       )}
 
