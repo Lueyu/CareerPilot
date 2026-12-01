@@ -11,6 +11,7 @@ import { api, getWorkspace, workspaceStorageKey } from "../../api/client";
 import StudyMarkdown from "../../components/StudyMarkdown";
 import { TeachingLayoutComposer } from "../teaching/TeachingLayoutComposer";
 import { useLocale, useT } from "../../i18n";
+import { useScrollbarGutter } from "../../lib/useScrollbarGutter";
 import InterviewBrief from "../InterviewBrief";
 import { Icon as KitIcon } from "../kit/Icon";
 import { AIThinkingOrb } from "../kit/MotionFeedback";
@@ -224,7 +225,9 @@ function Conversation({
   const inFlight = useRef(false);
   const createdSession = useRef<number>();
   const pendingSend = useRef<{ signature: string; requestId: string }>();
+  const mainRef = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  useScrollbarGutter(mainRef, scroll);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const stickToEnd = useRef(true);
   const prevDraftKeyRef = useRef(activeDraftKey);
@@ -872,7 +875,7 @@ function Conversation({
   return (
     <section className="ia-chat" aria-label={t("interview.workspace")}>
       <div className="ia-chat-workspace" data-inspector-open={inspectorOpen ? "true" : "false"}>
-        <div className="ia-chat-main">
+        <div className="ia-chat-main" ref={mainRef}>
           <div
             className="ia-chat-scroll"
             ref={scroll}
