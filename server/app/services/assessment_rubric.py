@@ -299,7 +299,15 @@ def _quotes(values, text, *, required=False):
     return [match_answer_quote(quote, text, _stream=stream) for quote in values]
 
 
-def validate_judgement(raw, *, rubric, text, question_id, answer_revision_id):
+def validate_judgement(
+    raw,
+    *,
+    rubric,
+    text,
+    question_id,
+    answer_revision_id,
+    calibration_baseline: str | None = None,
+):
     rubric = validate_rubric(rubric)
     value = _validated(Judgement, raw, 'INVALID_SCHEMA')
     if (value['question_id'] != question_id or rubric['question_id'] != question_id
@@ -339,9 +347,16 @@ def validate_judgement(raw, *, rubric, text, question_id, answer_revision_id):
     # raise a score above a preset cap or change the percentage used by Evidence.
     points = float(percent * maximum / 100)
     reasoning = '\n'.join(f"{criteria[r['criterion_id']]['title']}：{r['reasoning_summary']} {r['why_not_higher']}" for r in rows)
-    return {**value, 'question_version': rubric['question_version'], 'points': points, 'max_points': float(maximum),
+    result = {**value, 'question_version': rubric['question_version'], 'points': points, 'max_points': float(maximum),
         'overall_score': float(percent), 'verdict': 'CORRECT' if percent >= 80 else 'PARTIAL' if percent >= 40 else 'WRONG',
         'hit': [criteria[r['criterion_id']]['title'] for r in rows if r['score'] >= 3],
         'missing': [criteria[r['criterion_id']]['title'] for r in rows if r['score'] < 3], 'reasoning': reasoning,
         'confidence_status': 'UNCALIBRATED', 'needs_human_review': rubric['calibration_status'] != 'HUMAN_REVIEWED',
         'validation_status': 'VALID', 'calibration_status': rubric['calibration_status']}
+    if (
+        isinstance(calibration_baseline, str)
+        and calibration_baseline.strip()
+        and rubric['calibration_status'] == 'HUMAN_REVIEWED'
+    ):
+        result['calibration_baseline'] = calibration_baseline.strip()
+    return result
