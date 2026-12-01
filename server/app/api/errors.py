@@ -115,7 +115,7 @@ def error_payload(
         context=ctx,
         public=public,
         retry_after=resolved_retry,
-        request_id=req_id,
+        request_id=None,
         message_override=message_override,
         status=status,
     )

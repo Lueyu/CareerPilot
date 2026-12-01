@@ -184,9 +184,12 @@ async def test_adapter_parses_upstream_http_error_body_for_nonstream_and_stream(
         assert not res.ok
         assert res.error is not None
         assert res.meta["error_code"] == "LLM_INSUFFICIENT_BALANCE"
-        assert res.error["upstream_code"] == "insufficient_balance"
-        assert "sk-secret12345678" not in res.error["upstream_message"]
-        assert res.error["request_id"] == "req-upstream-42"
+        assert res.error == {"kind": "http", "status": 402, "request_id": "req-upstream-42"}
+        assert res.upstream_error is not None
+        assert res.upstream_error["upstream_code"] == "insufficient_balance"
+        assert "sk-secret12345678" not in res.upstream_error["upstream_message"]
+        assert "sk-secret12345678" not in json.dumps(res.meta)
+        assert "upstream_message" not in json.dumps(res.meta)
 
 
 def test_budget_policy_error_has_specific_message_and_context():

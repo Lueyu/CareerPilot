@@ -989,7 +989,12 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 await save("escalating")
                 continue
         trace["error_kind"] = call["error"]
-        err_code, err_ctx, err_retry = classify_llm_error(error, cfg=cfg)
+        err_code, err_ctx, err_retry = classify_llm_error(
+            error,
+            cfg=cfg,
+            upstream_error=getattr(result, "upstream_error", None),
+            stream_error=meta.get("stream_error"),
+        )
         err_obj = build_error_object(
             err_code,
             lang=language,

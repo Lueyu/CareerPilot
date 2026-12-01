@@ -863,7 +863,12 @@ async def test_llm(
     )
     latency_ms = int((time.monotonic() - t0) * 1000)
     if not result.ok:
-        err_code, err_ctx, err_retry = classify_llm_error(result.error, cfg=cfgv)
+        err_code, err_ctx, err_retry = classify_llm_error(
+            result.error,
+            cfg=cfgv,
+            upstream_error=result.upstream_error,
+            stream_error=(result.meta or {}).get("stream_error"),
+        )
         err_obj = build_error_object(
             err_code,
             lang=lang,

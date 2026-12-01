@@ -889,9 +889,12 @@ def classify_llm_error(
     error_info: Mapping[str, Any] | None,
     *,
     cfg: Mapping[str, Any] | None = None,
+    upstream_error: Mapping[str, Any] | None = None,
+    stream_error: str | None = None,
 ) -> tuple[str, dict[str, Any], int | None]:
-    """Map LLMCallResult.error into a catalog code, safe context dict, and retry_after."""
+    """Map LLMCallResult.error (+ optional upstream_error/stream_error) into a catalog code, safe context dict, and retry_after."""
     info = error_info if isinstance(error_info, Mapping) else {}
+    upstream = upstream_error if isinstance(upstream_error, Mapping) else {}
     kind = str(info.get("kind") or "invalid_response")
     ctx: dict[str, Any] = {}
     if isinstance(cfg, Mapping):
@@ -905,12 +908,18 @@ def classify_llm_error(
     if info.get("status") is not None:
         ctx["upstream_status"] = info["status"]
     for key in ("upstream_code", "upstream_type", "upstream_message"):
-        if isinstance(info.get(key), str) and info[key]:
-            ctx[key] = info[key]
+        val = upstream.get(key) if isinstance(upstream.get(key), str) and upstream.get(key) else info.get(key)
+        if isinstance(val, str) and val:
+            ctx[key] = val
     if isinstance(info.get("request_id"), str) and info["request_id"]:
         ctx["upstream_request_id"] = info["request_id"][:128]
-    if isinstance(info.get("stream_error"), str) and info["stream_error"]:
-        ctx["stream_error"] = info["stream_error"][:64]
+    effective_stream_error = (
+        stream_error
+        if isinstance(stream_error, str) and stream_error
+        else (info.get("stream_error") if isinstance(info.get("stream_error"), str) else None)
+    )
+    if effective_stream_error:
+        ctx["stream_error"] = effective_stream_error[:64]
 
     if kind == "configuration":
         return "LLM_NOT_CONFIGURED", ctx, None
@@ -923,7 +932,7 @@ def classify_llm_error(
     if kind == "http":
         status = int(info.get("status") or 0)
         blob = " ".join(
-            str(info.get(k) or "").lower()
+            str(ctx.get(k) or "").lower()
             for k in ("upstream_code", "upstream_type", "upstream_message")
         )
         if status == 402 or any(
@@ -1097,7 +1106,7 @@ def build_error_object(
     action = action_spec.render(english) if action_spec is not None else None
     details = _filter_details(ctx, public=public)
 
-    return {
+    result: dict[str, Any] = {
         "code": effective_code,
         "category": spec.category,
         "title": title,
@@ -1108,5 +1117,7 @@ def build_error_object(
         "retry_after": retry_val,
         "status": status if status is not None else spec.default_status,
         "details": details,
-        "request_id": request_id,
     }
+    if request_id is not None:
+        result["request_id"] = request_id
+    return result

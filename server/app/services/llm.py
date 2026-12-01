@@ -59,6 +59,7 @@ class LLMCallResult:
     usage: dict[str, int] | None = None
     error: dict[str, Any] | None = None
     meta: dict[str, Any] = field(default_factory=dict)
+    upstream_error: dict[str, str] | None = None
 
 
 def prompt_messages(system: str, user: str) -> list[dict[str, Any]]:
@@ -372,6 +373,8 @@ class AgentAdapter:
         tool_calls_out: tuple[ToolCallItem, ...] = ()
 
         raw_error_body: bytes | None = None
+        upstream_error_info: dict[str, str] | None = None
+        outbound_reason_code: str | None = None
         try:
             if stream:
                 reader = ChatCompletionStream(
@@ -391,12 +394,15 @@ class AgentAdapter:
                                 extensions={"trace": record_transport_event},
                             ) as resp:
                                 if resp.status_code >= 400:
-                                    chunks = bytearray()
-                                    async for chunk in resp.aiter_bytes():
-                                        chunks.extend(chunk)
-                                        if len(chunks) >= 8192:
-                                            break
-                                    raw_error_body = bytes(chunks[:8192])
+                                    try:
+                                        chunks = bytearray()
+                                        async for chunk in resp.aiter_bytes():
+                                            chunks.extend(chunk)
+                                            if len(chunks) >= 8192:
+                                                break
+                                        raw_error_body = bytes(chunks[:8192])
+                                    except Exception:
+                                        raw_error_body = None
                                 resp.raise_for_status()
                                 stream_result = (
                                     await reader.read(resp, on_content, on_reasoning)
@@ -486,11 +492,8 @@ class AgentAdapter:
                         content_out = content
                     ok = True
         except OutboundPolicyError as exc:
-            error_info = {
-                "kind": "outbound_policy",
-                "code": "MODEL_OUTBOUND_POLICY",
-                "reason_code": getattr(exc, "reason_code", "MODEL_OUTBOUND_POLICY"),
-            }
+            outbound_reason_code = getattr(exc, "reason_code", "MODEL_OUTBOUND_POLICY")
+            error_info = {"kind": "outbound_policy", "code": "MODEL_OUTBOUND_POLICY"}
             exc.request_meta = dict(call_meta)
             raise
         except (httpx.TimeoutException, TimeoutError):
@@ -506,7 +509,7 @@ class AgentAdapter:
                     body_bytes = None
             parsed_upstream = parse_upstream_error_body(body_bytes)
             if parsed_upstream:
-                error_info.update(parsed_upstream)
+                upstream_error_info = parsed_upstream
             if exc.response.status_code in (400, 422) and (
                 isinstance(payload.get("response_format"), Mapping) or payload.get("tools")
             ):
@@ -556,8 +559,6 @@ class AgentAdapter:
             error_info = {"kind": "network"}
         except StreamFailure as exc:
             error_info = {"kind": exc.kind}
-            if isinstance(call_meta.get("stream_error"), str):
-                error_info["stream_error"] = call_meta["stream_error"]
         except asyncio.CancelledError:
             error_info = {"kind": "cancelled"}
             raise
@@ -609,7 +610,15 @@ class AgentAdapter:
                 call_meta["usage"] = validated_usage
             if error_info is not None:
                 if error_info.get("kind") != "cancelled":
-                    classified_code, _, _ = classify_llm_error(error_info, cfg=cfg)
+                    if outbound_reason_code:
+                        classified_code = outbound_reason_code
+                    else:
+                        classified_code, _, _ = classify_llm_error(
+                            error_info,
+                            cfg=cfg,
+                            upstream_error=upstream_error_info,
+                            stream_error=call_meta.get("stream_error"),
+                        )
                     call_meta["error_code"] = classified_code
                 call_meta["error"] = error_info
             ttft_ms = (
@@ -679,6 +688,7 @@ class AgentAdapter:
             usage=validated_usage,
             error=None if ok else error_info,
             meta=call_meta,
+            upstream_error=None if ok else upstream_error_info,
         )
 
     async def complete_structured(
