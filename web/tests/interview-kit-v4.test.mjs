@@ -2113,6 +2113,81 @@ test("RotaryKnob precisionSteps=25 provides 25 micro-gear steps mapped cleanly o
   }
 });
 
+test("RotaryKnob explicit detent.step anchors align preset clicks, exact active highlight, PageUp/PageDown, and horizontal drag", () => {
+  const detents = [
+    { value: 15, label: "15m", step: 2 },
+    { value: 30, label: "30m", step: 5 },
+    { value: 60, label: "60m", step: 11 },
+  ];
+
+  function Harness() {
+    const [step, setStep] = useState(3); // 20m: between 15m (step 2) and 30m (step 5)
+    const minutes = 5 + step * 5;
+    return h(RotaryKnob, {
+      title: "DURATION",
+      value: minutes,
+      detents,
+      precisionSteps: 18,
+      fineStep: step,
+      onFineStepChange: setStep,
+      onChange: () => {},
+      formatValue: (_detent, s) => `${5 + s * 5} min`,
+    });
+  }
+
+  const view = renderElement(h(Harness));
+  try {
+    const dial = () => view.root.findByProps({ role: "slider" });
+    const detentBtns = () => view.root.findAll((n) => hasClass(n, "cp-knob-detent-btn"));
+
+    // Off-preset step (20 min) must not falsely press any preset button
+    assert.equal(dial().props["aria-valuenow"], 3);
+    assert.equal(dial().props["aria-valuetext"], "20 min");
+    assert.deepEqual(
+      detentBtns().map((b) => b.props["aria-pressed"]),
+      [false, false, false],
+    );
+
+    // Clicking 15m jumps to explicit step 2 (not step 0) and marks only 15m pressed
+    act(() => detentBtns()[0].props.onClick());
+    assert.equal(dial().props["aria-valuenow"], 2);
+    assert.equal(dial().props["aria-valuetext"], "15 min");
+    assert.deepEqual(
+      detentBtns().map((b) => b.props["aria-pressed"]),
+      [true, false, false],
+    );
+
+    // Clicking 60m jumps to explicit step 11 (not step 17)
+    act(() => detentBtns()[2].props.onClick());
+    assert.equal(dial().props["aria-valuenow"], 11);
+    assert.equal(dial().props["aria-valuetext"], "60 min");
+
+    // PageUp beyond highest explicit anchor reaches max step 17; PageDown returns to 11
+    act(() => dial().props.onKeyDown({ key: "PageUp", preventDefault() {} }));
+    assert.equal(dial().props["aria-valuenow"], 17);
+    act(() => dial().props.onKeyDown({ key: "PageDown", preventDefault() {} }));
+    assert.equal(dial().props["aria-valuenow"], 11);
+
+    // Horizontal pointer drag (left decreases, right increases)
+    act(() =>
+      dial().props.onPointerDown({
+        pointerId: 7,
+        button: 0,
+        clientX: 100,
+        clientY: 50,
+        currentTarget: {},
+      }),
+    );
+    act(() => dial().props.onPointerMove({ pointerId: 7, clientX: 82, clientY: 50 })); // -2 steps -> 9
+    assert.equal(dial().props["aria-valuenow"], 9);
+    act(() => dial().props.onPointerMove({ pointerId: 7, clientX: 118, clientY: 50 })); // +2 steps from start -> 13
+    assert.equal(dial().props["aria-valuenow"], 13);
+    act(() => dial().props.onPointerUp({ pointerId: 7, currentTarget: {} }));
+  } finally {
+    act(() => view.unmount());
+  }
+});
+
 test("PrecisionStepper and VernierSlider support wheel, keyboard, pointer, and clamping with tactile feedback", () => {
   const stepperValues = [];
   const sliderValues = [];

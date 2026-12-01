@@ -6,6 +6,8 @@ export interface KnobDetent<T extends string | number> {
   value: T;
   label: string;
   shortLabel?: string;
+  /** Optional explicit gear step index in [0, precisionSteps - 1] when detents do not span the full range evenly. */
+  step?: number;
 }
 
 type RotaryKnobProps<T extends string | number> = {
@@ -83,6 +85,68 @@ export function detentIndexForGearStep(
   return Math.min(detentCount - 1, Math.max(0, Math.round(ratio * (detentCount - 1))));
 }
 
+function hasExplicitAnchors<T extends string | number>(detents: readonly KnobDetent<T>[]): boolean {
+  return detents.some((d) => typeof d.step === "number" && Number.isFinite(d.step));
+}
+
+function resolveAnchorStep<T extends string | number>(
+  detents: readonly KnobDetent<T>[],
+  detentIndex: number,
+  totalSteps: number,
+): number {
+  if (totalSteps <= 1 || detents.length === 0) return 0;
+  const clampedIdx = Math.min(detents.length - 1, Math.max(0, detentIndex));
+  const explicit = detents[clampedIdx]?.step;
+  if (typeof explicit === "number" && Number.isFinite(explicit)) {
+    return Math.min(totalSteps - 1, Math.max(0, Math.round(explicit)));
+  }
+  return anchorStepForDetent(clampedIdx, detents.length, totalSteps);
+}
+
+function resolveDetentIndexForStep<T extends string | number>(
+  detents: readonly KnobDetent<T>[],
+  step: number,
+  totalSteps: number,
+): number {
+  if (detents.length <= 1 || totalSteps <= 1) return 0;
+  const clamped = Math.min(totalSteps - 1, Math.max(0, Math.round(step)));
+  if (!hasExplicitAnchors(detents)) {
+    return detentIndexForGearStep(clamped, totalSteps, detents.length);
+  }
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < detents.length; i += 1) {
+    const anchor = resolveAnchorStep(detents, i, totalSteps);
+    const dist = Math.abs(clamped - anchor);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function adjacentAnchorStep<T extends string | number>(
+  detents: readonly KnobDetent<T>[],
+  activeStep: number,
+  totalSteps: number,
+  direction: 1 | -1,
+): number {
+  if (totalSteps <= 1) return 0;
+  const anchors = detents
+    .map((_, idx) => resolveAnchorStep(detents, idx, totalSteps))
+    .sort((a, b) => a - b);
+  if (direction > 0) {
+    return anchors.find((step) => step > activeStep) ?? totalSteps - 1;
+  }
+  for (let i = anchors.length - 1; i >= 0; i -= 1) {
+    if (anchors[i] < activeStep) {
+      return anchors[i];
+    }
+  }
+  return 0;
+}
+
 function polarPoint(cx: number, cy: number, radius: number, knobDeg: number) {
   const rad = ((knobDeg - 90) * Math.PI) / 180;
   return {
@@ -129,6 +193,7 @@ export function RotaryKnob<T extends string | number>({
   const dialRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{
     pointerId: number;
+    startX: number | null;
     startY: number;
     startStep: number;
     lastStep: number;
@@ -141,8 +206,7 @@ export function RotaryKnob<T extends string | number>({
   const safeSize = Number.isFinite(size) && size > 0 ? size : 136;
   const count = detents.length;
   const foundIndex = detents.findIndex((d) => d.value === value);
-  const currentDetentIndex = foundIndex >= 0 ? foundIndex : 0;
-  const currentDetent = detents[currentDetentIndex];
+  const explicitAnchors = hasExplicitAnchors(detents);
 
   const isPrecision =
     count > 0 &&
@@ -152,26 +216,26 @@ export function RotaryKnob<T extends string | number>({
   const totalSteps = isPrecision ? Math.round(precisionSteps) : count;
   const hasControlledFineStep = typeof fineStep === "number" && Number.isFinite(fineStep);
 
-  const [internalStep, setInternalStep] = useState<number>(() =>
-    isPrecision ? anchorStepForDetent(currentDetentIndex, count, totalSteps) : currentDetentIndex,
-  );
+  const [internalStep, setInternalStep] = useState<number>(() => {
+    const initialIdx = foundIndex >= 0 ? foundIndex : 0;
+    return isPrecision ? resolveAnchorStep(detents, initialIdx, totalSteps) : initialIdx;
+  });
 
   // Keep internal fine step synchronized when parent switches major detent externally.
   useEffect(() => {
+    const targetIdx = foundIndex >= 0 ? foundIndex : 0;
     if (!isPrecision) {
-      setInternalStep(currentDetentIndex);
+      setInternalStep(targetIdx);
       return;
     }
     if (hasControlledFineStep) {
       return;
     }
     setInternalStep((prev) => {
-      const mapped = detentIndexForGearStep(prev, totalSteps, count);
-      return mapped === currentDetentIndex
-        ? prev
-        : anchorStepForDetent(currentDetentIndex, count, totalSteps);
+      const mapped = resolveDetentIndexForStep(detents, prev, totalSteps);
+      return mapped === targetIdx ? prev : resolveAnchorStep(detents, targetIdx, totalSteps);
     });
-  }, [currentDetentIndex, count, totalSteps, isPrecision, hasControlledFineStep]);
+  }, [foundIndex, detents, totalSteps, isPrecision, hasControlledFineStep]);
 
   useEffect(() => {
     return () => {
@@ -183,7 +247,19 @@ export function RotaryKnob<T extends string | number>({
     ? hasControlledFineStep
       ? Math.min(totalSteps - 1, Math.max(0, Math.round(fineStep)))
       : Math.min(totalSteps - 1, Math.max(0, internalStep))
-    : currentDetentIndex;
+    : foundIndex >= 0
+      ? foundIndex
+      : 0;
+
+  const currentDetentIndex =
+    foundIndex >= 0
+      ? foundIndex
+      : isPrecision
+        ? resolveDetentIndexForStep(detents, activeStep, totalSteps)
+        : 0;
+  const activeDetentIndex =
+    foundIndex >= 0 ? foundIndex : isPrecision && hasControlledFineStep ? -1 : 0;
+  const currentDetent = detents[currentDetentIndex];
 
   const angle = detentAngleForIndex(activeStep, totalSteps);
   const accentColor = TONE_ACCENT_COLOR[accentTone];
@@ -193,6 +269,7 @@ export function RotaryKnob<T extends string | number>({
     count,
     totalSteps,
     isPrecision,
+    explicitAnchors,
     activeStep,
     currentDetentIndex,
     onChange,
@@ -204,6 +281,7 @@ export function RotaryKnob<T extends string | number>({
     count,
     totalSteps,
     isPrecision,
+    explicitAnchors,
     activeStep,
     currentDetentIndex,
     onChange,
@@ -230,12 +308,14 @@ export function RotaryKnob<T extends string | number>({
       return;
     }
 
-    const prevDetentIdx = detentIndexForGearStep(s.activeStep, s.totalSteps, s.count);
-    const nextDetentIdx = detentIndexForGearStep(clamped, s.totalSteps, s.count);
+    const prevDetentIdx = resolveDetentIndexForStep(s.detents, s.activeStep, s.totalSteps);
+    const nextDetentIdx = resolveDetentIndexForStep(s.detents, clamped, s.totalSteps);
     const isMajorAnchor = s.detents.some(
-      (_, idx) => anchorStepForDetent(idx, s.count, s.totalSteps) === clamped,
+      (_, idx) => resolveAnchorStep(s.detents, idx, s.totalSteps) === clamped,
     );
-    const crossedMajor = nextDetentIdx !== prevDetentIdx || isMajorAnchor;
+    const crossedMajor = s.explicitAnchors
+      ? isMajorAnchor
+      : nextDetentIdx !== prevDetentIdx || isMajorAnchor;
 
     if (!s.hasControlledFineStep) {
       setInternalStep(clamped);
@@ -304,10 +384,10 @@ export function RotaryKnob<T extends string | number>({
       stepTo(activeStep - 1);
     } else if (event.key === "PageUp" && isPrecision) {
       event.preventDefault?.();
-      stepTo(anchorStepForDetent(currentDetentIndex + 1, count, totalSteps));
+      stepTo(adjacentAnchorStep(detents, activeStep, totalSteps, 1));
     } else if (event.key === "PageDown" && isPrecision) {
       event.preventDefault?.();
-      stepTo(anchorStepForDetent(currentDetentIndex - 1, count, totalSteps));
+      stepTo(adjacentAnchorStep(detents, activeStep, totalSteps, -1));
     } else if (event.key === "Home") {
       event.preventDefault?.();
       stepTo(0);
@@ -330,6 +410,7 @@ export function RotaryKnob<T extends string | number>({
     }
     dragRef.current = {
       pointerId: event.pointerId,
+      startX: Number.isFinite(event.clientX) ? event.clientX : null,
       startY: event.clientY,
       startStep: activeStep,
       lastStep: activeStep,
@@ -342,7 +423,10 @@ export function RotaryKnob<T extends string | number>({
     if (!Number.isFinite(event.clientY)) return;
 
     const pxPerStep = isPrecision ? PRECISION_DRAG_STEP_PX : DRAG_STEP_PX;
-    const steps = Math.round((drag.startY - event.clientY) / pxPerStep);
+    const dy = drag.startY - event.clientY;
+    const dx =
+      drag.startX !== null && Number.isFinite(event.clientX) ? event.clientX - drag.startX : 0;
+    const steps = Math.round((dy + dx) / pxPerStep);
     const next = Math.min(totalSteps - 1, Math.max(0, drag.startStep + steps));
     if (next !== drag.lastStep) {
       drag.lastStep = next;
@@ -504,7 +588,7 @@ export function RotaryKnob<T extends string | number>({
 
       <div className="cp-knob-detents">
         {detents.map((detent, index) => {
-          const isActive = count > 0 && index === currentDetentIndex;
+          const isActive = count > 0 && index === activeDetentIndex;
           return (
             <button
               key={String(detent.value)}
@@ -516,7 +600,7 @@ export function RotaryKnob<T extends string | number>({
               }
               onClick={() => {
                 if (isPrecision) {
-                  const anchor = anchorStepForDetent(index, count, totalSteps);
+                  const anchor = resolveAnchorStep(detents, index, totalSteps);
                   if (anchor !== activeStep || detent.value !== value) {
                     if (!hasControlledFineStep) {
                       setInternalStep(anchor);
