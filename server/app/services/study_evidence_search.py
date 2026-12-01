@@ -89,6 +89,8 @@ class Search:
     latin: re.Pattern
     latin_fragments: tuple[str, ...]
     skills: frozenset[str]
+    required_identifiers: frozenset[tuple[str, ...]] = frozenset()
+    soft_identifiers: frozenset[tuple[str, ...]] = frozenset()
 
     @classmethod
     def from_question(cls, question, skills=()):
@@ -100,17 +102,22 @@ class Search:
         text = _PATH.sub(lambda match: " " if match[0].removeprefix("./") in paths else match[0], text)
         explicit = set(re.findall(r"`([a-zA-Z_][a-zA-Z0-9_]*)`|\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\(", text))
         named = {value for pair in explicit for value in pair if value} | set(dotted)
-        identifiers = []
+        required_identifiers = []
+        soft_identifiers = []
         words = []
         for match in _IDENTIFIER.finditer(text):
             token = match[0]
             word = token.casefold()
             if len(word) < 2 or len(word) > 128 or (word in _COMMON and token not in named):
                 continue
-            if token in named or "_" in token or _CAPITALS.search(token):
+            if token in named:
                 parts = _identifier_parts(token)
                 if parts:
-                    identifiers.append(parts)
+                    required_identifiers.append(parts)
+            elif "_" in token or _CAPITALS.search(token):
+                parts = _identifier_parts(token)
+                if parts:
+                    soft_identifiers.append(parts)
             elif len(word) >= 3 or word in _SHORT:
                 words.append(word)
         # Use adjacent Han trigrams and domain terms. Isolated characters and
@@ -122,7 +129,12 @@ class Search:
         chinese = list(dict.fromkeys(concepts + list(grams)))[:48]
         if not chinese and len(spans) == 1 and len(spans[0]) == 2:
             chinese = spans
-        identifiers = frozenset(list(dict.fromkeys(identifiers))[:16])
+        req_set = frozenset(list(dict.fromkeys(required_identifiers))[:16])
+        soft_budget = max(0, 16 - len(req_set))
+        soft_set = frozenset(
+            [p for p in dict.fromkeys(soft_identifiers) if p not in req_set][:soft_budget]
+        )
+        identifiers = req_set | soft_set
         words = frozenset(list(dict.fromkeys(words))[:24])
         aliases = frozenset(word for term in concepts for word in _CONCEPTS[term].split())
         fragments = tuple(sorted(words | aliases | {max(parts, key=len) for parts in identifiers}))
@@ -130,7 +142,9 @@ class Search:
                    re.compile("|".join(map(re.escape, chinese)) or r"(?!)"),
                    re.compile("|".join(map(re.escape, fragments)) or r"(?!)", re.ASCII | re.I), fragments,
                    frozenset(word for value in skills[:64] for word in _words(_IDENTIFIER.findall((value or "")[:128]))
-                             if len(word) >= 3 and word not in _COMMON))
+                             if len(word) >= 3 and word not in _COMMON),
+                   required_identifiers=req_set,
+                   soft_identifiers=soft_set)
 
     def named_path(self, path):
         return any(path == name or path.endswith("/" + name) for name in self.paths)
@@ -145,9 +159,12 @@ class Search:
 
     def score(self, text):
         names = set(_IDENTIFIER.findall(text)) if self.latin.search(text) else set()
-        exact = sum(_identifier_parts(name) in self.identifiers for name in names) if self.identifiers else 0
-        if self.identifiers and not exact:
+        name_parts = {_identifier_parts(name) for name in names}
+        exact_req = sum(parts in self.required_identifiers for parts in name_parts) if self.required_identifiers else 0
+        if self.required_identifiers and not exact_req:
             return 0
+        exact_soft = sum(parts in self.soft_identifiers for parts in name_parts) if self.soft_identifiers else 0
+        exact = exact_req + exact_soft
         tokens = _words(names)
         direct = len(tokens & self.words)
         aliases = len(tokens & self.aliases)
