@@ -1,4 +1,4 @@
-"""Wave 1 Illustrated HTML Tutorial Specs — Part 5: C1 & B8."""
+"""Wave 1 Conversational Tutorials — Part 5: C1 & B8."""
 from __future__ import annotations
 
 SPECS_C1_B8 = [
@@ -6,225 +6,237 @@ SPECS_C1_B8 = [
         "id": "C1",
         "wave": "第 1 波 · 原生多轮网关底座与评分护栏",
         "priority": "P1",
-        "title": "C1：模型感知零外网 `TokenCounter` 与两阶段计费安全上界",
-        "subtitle": "正式取代 ADR-0004 的粗糙 UTF-8 字节估算：兼顾冷缓存 100% 离线零网络阻塞、原生 OpenAI 精确分词与异构模型安全裕度。",
-        "domain": "Token 经济学 / 上下文窗口预算 / 离线确定性分词与计费护栏",
+        "title": "C1：零外网模型感知 `TokenCounter`（拔掉网线也能一秒称准重量的「机场精密行李秤」）",
         "pr_info": "PR #81 → dev (333d9f7)",
-        "test_summary": "145 项分词精度、冷缓存断网熔断桩与账本预留测试全部通过",
-        "interview_weight": "★★★★☆（工程细节试金石：tiktoken 冷启动外网阻塞大坑你防了吗？中继模型怎么防少冻？）",
-        "analogy": "以前算上下文预算就像机场行李称重时不用秤，而是拿尺子量箱子体积（把装满中文汉字的轻箱子按 3 倍字节判超重砍半，遇到密集代码符号却可能低估）；更危险的是普通联网电子秤没网时会卡死整个柜台。C1 换上了「本地词表先验探测离线精密秤 + 异构航司安全裕度垫」。",
-        "eli5_story": [
-            "在 C1 之前，系统沿用了启动期的 UTF-8 字节数启发式预算（记录于 `ADR-0004`）：中文 1 个汉字占 3 个 UTF-8 字节，但在现代大模型词表（如 `o200k_base` 或 DeepSeek/Qwen 大词表）里平均只占 0.6~1.2 个 Token，按字节算直接浪费了一半以上的有效中文上下文窗口；反过来一段全由单字节括号、正则或缩进组成的高密度代码，字节数与 Token 数逼近 1:1，又存在低估风险。",
-            "然而直接调开源库 `tiktoken.get_encoding('o200k_base')` 藏着一个极易引发生产事故的暗坑：`tiktoken` 安装包内默认不打包几 MB 的 `.tiktoken` 词表文件，冷缓存首次调用时它会在底层同步调用无超时的 `requests.get('https://openaipublic.blob.core.windows.net/...')` 去外网下载！在内网容器或网络抖动时，不仅会直接卡死 FastAPI `asyncio` 事件循环，还会绕过我们的 `ModelOutboundPolicy` 出站白名单！",
-            "C1 交付了零外网隐患的 `TokenCounter`（并将 `ADR-0004` 正式演进为 `SUPERSEDED`）：先用纯本地文件校验 `_has_local_tiktoken_cache` 确认磁盘词表就绪且确属原生 OpenAI 模型族时返回 `exact=True`；冷缓存或第三方/中继模型 0ms 切换至分段校准估算（诚实标记 `exact=False` 并乘 `1.08x~1.15x` 安全系数），同时通过 `TokenCounter.billing_ceiling()` 为私有账本提供保守预留上界。",
-        ],
+        "one_line_soul": "告别「1 个汉字按 3 个字节乱算成 3 个 Token」的冤大头算法，换上先检查本地词表文件、断网也绝不卡死服务器的精密电子秤，并且遇到中转站异构模型自动垫上 8%~15% 安全气垫保证预扣费绝不穿仓！",
+        "reassurance": "一提「分词器（Tokenizer）」「BPE 编码」别头大！你只需要知道：大模型不是按字数收费、也不是按文件字节大小收费，而是按它自己的「词块（Token）」收费和限重的。C1 里面藏着一个 **90% 调过 `tiktoken` 的程序员都踩过的「断网死机大坑」**，你把这个坑听懂讲给面试官听，他绝对对你的生产经验刮目相看！",
+        "map_position": "在每次发消息前，`study_chat.py` 要算「历史对话有没有超重」，`private_model_billing.py` 要算「这单最多得提前冻结多少钱」。C1（`token_counter.py`）就是服务全系统的唯一一把精密电子秤（同时让老方案 `ADR-0004` 光荣退休标为 `SUPERSEDED`）！",
         "svg_diagram": """
-<svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="C1 零外网模型感知 TokenCounter 与 billing_ceiling 决策架构">
-  <rect x="10" y="10" width="860" height="280" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+<svg viewBox="0 0 880 285" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="C1 机场精密行李秤双路工作图">
+  <rect x="10" y="10" width="860" height="265" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
 
-  <rect x="24" y="84" width="186" height="118" rx="12" fill="#1e3a5f"/>
-  <text x="117" y="114" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">messages + tools 输入</text>
-  <text x="117" y="138" text-anchor="middle" fill="#bfdbfe" font-size="11.5">归一化 ToolCallItem / dict</text>
-  <text x="117" y="158" text-anchor="middle" fill="#bfdbfe" font-size="11.5">计入角色帧开销与回复引导</text>
-  <text x="117" y="180" text-anchor="middle" fill="#fde68a" font-size="11">脏输入 Fail-Closed 抛 503</text>
+  <rect x="24" y="78" width="184" height="118" rx="12" fill="#1e3a5f"/>
+  <text x="116" y="108" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">把行李放上秤</text>
+  <text x="116" y="132" text-anchor="middle" fill="#bfdbfe" font-size="11.5">对话历史 + 工具菜单</text>
+  <text x="116" y="152" text-anchor="middle" fill="#a7f3d0" font-size="11.5">统一拆开 ToolCallItem</text>
+  <text x="116" y="174" text-anchor="middle" fill="#fde68a" font-size="11">加上每句话的包装盒重量</text>
 
-  <line x1="210" y1="143" x2="252" y2="90" stroke="#0f5c4d" stroke-width="2.2"/>
-  <line x1="210" y1="143" x2="252" y2="205" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="208" y1="137" x2="250" y2="86" stroke="#0f6251" stroke-width="2.2"/>
+  <line x1="208" y1="137" x2="250" y2="196" stroke="#1d4ed8" stroke-width="2.2"/>
 
-  <rect x="252" y="34" width="340" height="108" rx="12" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="270" y="60" fill="#065f46" font-size="12.8" font-weight="bold">路径 A：原生 OpenAI 模型族 + 本地词表文件 ≥ 100KB</text>
-  <text x="270" y="84" fill="#047857" font-size="11.8">· _has_local_tiktoken_cache() 先验核对 SHA-1 缓存文件</text>
-  <text x="270" y="104" fill="#047857" font-size="11.8">· GPT-4o/4.1/o1/o3 → o200k_base；旧 GPT-4 → cl100k_base</text>
-  <text x="270" y="125" fill="#065f46" font-size="11.8" font-weight="bold">➜ TokenEstimate(exact=True, method="tiktoken:...")</text>
+  <rect x="250" y="32" width="344" height="104" rx="12" fill="#e8f6f2" stroke="#6ee7b7"/>
+  <text x="268" y="58" fill="#065f46" font-size="12.8" font-weight="bold">通道 A：真 OpenAI 模型 + 本地硬盘已有词表文件</text>
+  <text x="268" y="82" fill="#047857" font-size="11.8">· 先摸摸口袋确认词表文件在不在（≥ 100KB）</text>
+  <text x="268" y="102" fill="#047857" font-size="11.8">· 在！放心用 tiktoken 精确称重（0 联网，分毫不差）</text>
+  <text x="268" y="122" fill="#065f46" font-size="11.8" font-weight="bold">➜ 盖章 exact = True（精确重量）</text>
 
-  <rect x="252" y="158" width="340" height="110" rx="12" fill="#eff6ff" stroke="#93c5fd"/>
-  <text x="270" y="184" fill="#1e3a8a" font-size="12.8" font-weight="bold">路径 B：DeepSeek/Qwen/中继网关 或 冷缓存离线环境</text>
-  <text x="270" y="208" fill="#334155" font-size="11.8">· 严禁运行期触发 tiktoken 隐式 requests.get 外网下载！</text>
-  <text x="270" y="228" fill="#334155" font-size="11.8">· 本地词表跨族缩放 (×1.08) 或 CJK/代码符号分段校准 (×1.12~1.15)</text>
-  <text x="270" y="249" fill="#1e3a8a" font-size="11.8" font-weight="bold">➜ TokenEstimate(exact=False) 诚实标记近似态</text>
+  <rect x="250" y="152" width="344" height="106" rx="12" fill="#eef4ff" stroke="#93c5fd"/>
+  <text x="268" y="178" fill="#1e3a8a" font-size="12.8" font-weight="bold">通道 B：DeepSeek/千问/中转站 或 硬盘没词表</text>
+  <text x="268" y="202" fill="#be123c" font-size="11.8" font-weight="bold">· 严禁 tiktoken 偷偷翻墙去微软服务器下载词表！</text>
+  <text x="268" y="222" fill="#334155" font-size="11.8">· 0 毫秒切本地中英代码分段算法 + 8%~15% 安全垫</text>
+  <text x="268" y="242" fill="#1e3a8a" font-size="11.8" font-weight="bold">➜ 诚实盖章 exact = False（保守安全重量）</text>
 
-  <line x1="592" y1="90" x2="632" y2="143" stroke="#0f5c4d" stroke-width="2.2"/>
-  <line x1="592" y1="205" x2="632" y2="153" stroke="#1d4ed8" stroke-width="2.2"/>
+  <line x1="594" y1="86" x2="634" y2="137" stroke="#0f6251" stroke-width="2.2"/>
+  <line x1="594" y1="196" x2="634" y2="147" stroke="#1d4ed8" stroke-width="2.2"/>
 
-  <rect x="632" y="54" width="222" height="192" rx="12" fill="#fffbeb" stroke="#fcd34d"/>
-  <text x="743" y="82" text-anchor="middle" fill="#92400e" font-size="13.5" font-weight="bold">全链路两大消费场景</text>
-  <rect x="648" y="98" width="190" height="58" rx="8" fill="#ffffff" stroke="#fde68a"/>
-  <text x="658" y="119" fill="#78350f" font-size="11.5" font-weight="bold">1. count_messages() 窗口拟合</text>
-  <text x="658" y="139" fill="#78350f" font-size="11">study_chat / autopilot 释放中文容量</text>
-  <rect x="648" y="168" width="190" height="62" rx="8" fill="#ffffff" stroke="#fde68a"/>
-  <text x="658" y="189" fill="#991b1b" font-size="11.5" font-weight="bold">2. billing_ceiling() 账本预留</text>
-  <text x="658" y="209" fill="#78350f" font-size="11">private_model_billing 保守封顶</text>
-  <text x="658" y="223" fill="#78350f" font-size="10.5">防止跨分词器偏差触发 RESERVATION_EXCEEDED</text>
+  <rect x="634" y="54" width="220" height="180" rx="12" fill="#fff8eb" stroke="#fcd34d"/>
+  <text x="744" y="82" text-anchor="middle" fill="#92400e" font-size="13.5" font-weight="bold">两处稳稳受益</text>
+  <text x="650" y="114" fill="#78350f" font-size="12">✓ <b>中文聊天窗口翻倍用：</b></text>
+  <text x="650" y="134" fill="#78350f" font-size="11.5">  不再把 1 个汉字冤枉成 3 Token</text>
+  <text x="650" y="168" fill="#78350f" font-size="12">✓ <b>预冻结账本绝不穿仓：</b></text>
+  <text x="650" y="188" fill="#78350f" font-size="11.5">  billing_ceiling() 宁多冻一分</text>
+  <text x="650" y="208" fill="#78350f" font-size="11.5">  事后按真账单多退少补！</text>
 </svg>
         """,
-        "diagram_caption": "图 1：C1 零外网 `TokenCounter` 架构——本地 SHA-1 缓存探测守卫 + 模型族诚实标记 + `billing_ceiling` 保守预留",
-        "thinking_process": [
-            "独立审查 R1/R2 帮我们把 `TokenCounter` 打磨出了三个极具含金量的生产级细节：",
-            "第一，零外网冷缓存守卫（`_has_local_tiktoken_cache`）：`tiktoken` 按下载 URL 的 SHA-1 作为本地缓存文件名（`cl100k_base` 对应 `9b5ad71b2ce5302211f9c61530b329a4922fc6a4`，`o200k_base` 对应 `fb374d419588a4632f3f557e76b4b70aebbca790`），按 `TIKTOKEN_CACHE_DIR → DATA_GYM_CACHE_DIR → <tempdir>/data-gym-cache` 顺序查找。我们在调 `tiktoken` 前先用 `os.path.isfile(candidate) and os.path.getsize(candidate) >= 100_000` 核验本地文件确实完整存在；若未预热则 0ms 直接走纯本地 `_subword_heuristic_raw`，并在单测中把 `socket.getaddrinfo` 焊死成抛异常来证明冷缓存 100% 零 DNS/网络企图！",
-            "第二，防止兼容中继网关「伪精确」：很多开发者把 `provider` 填成 `'openai'` 去连 OneAPI / OpenRouter 转发的 `deepseek-chat` 或 `qwen-max`。如果只看 `provider == 'openai'` 就标 `exact=True`，会因为异构词表差异少预留 5%~8% Token，进而触发 `PrivateModelCall` 的事后超预留日熔断（`RESERVATION_EXCEEDED`）！因此 `_is_exact_openai_family(model)` 严格核验真实模型名前缀，非原生 OpenAI 模型一律诚实标 `exact=False` 并乘跨族安全系数。",
-            "第三，`ToolCallItem` 与 `tools` 定义全覆盖：多轮消息中的 `ToolCallItem` 冻结对象先经 `.to_wire()` 归一化再序列化计量，避免 `json.dumps` 抛 `TypeError` 且确保工具参数与工具 Schema 开销一分不漏。",
+        "diagram_caption": "一眼看懂 C1：先摸本地硬盘词表防断网死机，真 OpenAI 精确称重，异构模型诚实加安全垫",
+        "jargon_dict": [
+            ("UTF-8 字节数 vs Token 数", "人话就是：在电脑硬盘里，1 个中文字占 **3 个字节**；但在现代大模型眼里，1 个常用中文字只算 **大约 0.7 到 1 个 Token**！反过来，像 `{[()]}` 这种代码括号，1 个字节就是 1 个 Token！"),
+            ("tiktoken（OpenAI 官方分词库）", "人话就是：把一句话切成一个个词块算数量的称重工具。但它安装包里**没自带词典文件**，第一次用的时候会自己偷偷联网下载！"),
+            ("billing_ceiling（计费预留天花板）", "人话就是：就像住酒店刷预授权押金——进门前先按稍微宽裕一点的上限冻住押金，退房时按真实消费扣款、多冻的钱原路退回，保证绝对不会赖账透支。"),
         ],
-        "alternatives": [
-            ["裸调 `tiktoken.encoding_for_model()` 不做本地缓存检查", "几行代码", "无外网容器或海外存储抖动时，同步 HTTP 请求直接挂死整个异步事件循环且违反出站安全策略", "拒绝"],
-            ["在镜像里捆绑各家模型的 HuggingFace `transformers` 分词器", "开源模型分词准", "镜像膨胀大且仍无法覆盖闭源或动态新增模型名", "拒绝"],
-            ["本地 SHA-1 缓存先验守卫 `tiktoken` + 模型族诚实标记 + 分段校准与 `billing_ceiling` 安全垫", "毫秒级零网络开销，释放中文窗口容量，同时守住两阶段账本零超预留底线", "需维护清晰的缓存目录探测与双模式回归测试", "采纳（C1，取代 ADR-0004）"],
-        ],
-        "files": [
-            {"path": "server/app/services/token_counter.py", "change": "实现 `TokenEstimate`、`_has_local_tiktoken_cache`、`TokenCounter`（`count_text` / `count_messages` / `billing_ceiling`）与 `ToolCallItem` 归一化", "why": "建立离线安全、模型感知的统一分词基础设施"},
-            {"path": "server/app/services/private_model_billing.py & public_model.py", "change": "接入 `DEFAULT_TOKEN_COUNTER.billing_ceiling` 计算预留上限", "why": "防止高密度代码或跨词表模型预留不足"},
-            {"path": "server/app/services/study_chat.py & project_autopilot_engine.py", "change": "多轮消息窗口裁剪与项目深挖分块预算改用 `TokenCounter`", "why": "解决中文 3 字节估算浪费一半上下文窗口的问题"},
-            {"path": "docs/adr/0004-utf8-byte-token-budget.md & docs/adr/README.md", "change": "将 ADR-0004 正式标记为 `SUPERSEDED`", "why": "完整记录架构演进"},
-            {"path": "server/tests/test_c1_token_counter.py & .github/workflows/ci.yml", "change": "新增断网熔断桩测试、`ToolCallItem` 计数测试及 CI 安装期 `/tmp/tiktoken-cache` 预热", "why": "锁死零外网与精度契约"},
-        ],
-        "code_snippets": [
+        "core_triple": {
+            "metaphor": "咱打个比方：以前算上下文就像在机场不用秤，而是**拿卷尺量行李箱体积**——装羽绒服（中文汉字，占 3 字节但其实很轻）的大箱子被冤枉超重扔掉一半，装铁块（密集代码符号）的小盒子却差点让飞机超载！后来换了台智能联网电子秤（`tiktoken`），结果机场一旦断网，这台秤就在那儿转圈等下载词库，把整条值机队伍全卡死了！C1 就是给秤装上了**「先看本地词库在不在 + 断网秒切机械弹簧秤 + 外航多留 10% 押金垫」**的三重保险！",
+            "story": [
+                "咱们讲讲为什么 `tiktoken` 这个坑这么吓人：很多教程教你算 Token 就写两行代码：`enc = tiktoken.get_encoding('o200k_base')`。你在自己连着顺畅外网的电脑上试，快得很！",
+                "可一旦把代码部署到公司内网服务器，或者云容器访问微软海外存储（`openaipublic.blob.core.windows.net`）抽风连不上的时候，灾难就发生了：`tiktoken` 底层用的是最原始的**同步无超时 `requests.get`** 去下载词表！在咱们 FastAPI 的异步单线程事件循环里，这一个同步下载卡住，**整个网站所有人的所有请求全部陪着它一起假死卡住**！",
+                "被独立审查官提醒后，我们直接扒开了 `tiktoken` 的源码：发现它找词表其实就是在缓存文件夹里找一个名字叫固定 SHA-1 哈希值的文件（比如 `o200k_base` 对应 `fb374d...`）。于是我们写了个守门员函数：先去硬盘看一眼这个文件在不在、够不够 100KB——不在硬盘上？我压根就不调 `tiktoken`，0 毫秒直接走我们校准好的本地中英代码分段算法！连网线拔了都跑得飞快！",
+            ],
+            "eng_summary": "记住这句话：C1 通过本地词表 SHA-1 缓存先验守卫消除了 `tiktoken` 冷启动同步外网下载阻塞事件循环的风险，对原生 OpenAI 模型提供精确 BPE 计数（`exact=True`），对第三方及兼容中继模型诚实标记 `exact=False` 并叠加安全裕度输出 `billing_ceiling()`，正式取代了 `ADR-0004` 的粗糙字节估算。",
+        },
+        "slow_dives": [
             {
-                "title": "冷缓存零外网守卫真实源码（server/app/services/token_counter.py:43-66）",
-                "explain": "先验检查本地 SHA-1 词表文件存在且大小 `>= 100_000` 字节，彻底封死 `tiktoken` 运行期同步联网下载：",
-                "code": """def _has_local_tiktoken_cache(encoding_name: str) -> bool:
-    \"\"\"Verify the BPE rank file exists on local disk so tiktoken never makes an outbound HTTP call.\"\"\"
+                "title": "慢放深挖 1：如果用户填的 `provider` 是 `'openai'`，但底下连的是中转站转发的 `deepseek-chat`，能标 `exact=True`（精确无误）吗？",
+                "spoken_walkthrough": [
+                    "注意啊，重点来了！在国内做 AI 应用，十个团队有八个会用 OneAPI、NewAPI 或者 OpenRouter 这种「OpenAI 兼容中转站」——配置里写的 `provider` 全是 `'openai'`，但模型名字写的是 `'deepseek-v3'` 或者 `'qwen-max'`！",
+                    "如果你傻乎乎一看 `provider == 'openai'`，就拿 OpenAI 的词表算出了 1000 个 Token，拍胸脯说『100% 精确，一分钱缓冲押金都不用多冻！』——结果发给中转站，人家底下的 DeepSeek 分词器算出来是 1060 个 Token！",
+                    "在咱们严苛的私有账本（`private_model_billing.py`）里，一旦发现真实扣费超过了提前冻结的押金（`actual > reserved`），为了防止预算失控会立刻拉闸熔断当天的额度（报 `RESERVATION_EXCEEDED`）！",
+                    "所以我们专门写了 `_is_exact_openai_family(model)`：不看你招牌挂什么，只看你真实的模型名字是不是正宗的 `gpt-4o / gpt-4.1 / o1 / o3`！只要挂羊头卖狗肉填了别的模型名，一律诚实盖章 `exact=False`，乖乖乘上跨词表安全系数，押金稳稳兜住！",
+                ],
+                "golden_quote": "中继网关常以 provider='openai' 转发 DeepSeek/Qwen 等异构模型，不同分词器存在 5%~15% 计数偏差；必须按真实模型族前缀判定 exact 标志，异构模型强制叠加安全裕度防止预冻结穿仓。",
+            },
+            {
+                "title": "慢放深挖 2：算输入 Token 的时候，只算 `messages` 里的聊天文字够不够？什么东西最容易被漏算？",
+                "spoken_walkthrough": [
+                    "很多新手算完用户说的几句话觉得才 200 个 Token，稳得很——结果发出去一看账单：3,200 个输入 Token！哪儿多出来的 3,000 个？",
+                    "答案是**工具说明书（`tools` JSON Schema）和历史工具调用记录（`ToolCallItem`）**！你给 Agent 挂了 10 个工具，每个工具的名字、长篇大论的参数说明全都要拼进系统输入里计费；而且历史消息里的 `ToolCallItem` 是我们自定义的冻结对象，如果直接丢给 `json.dumps` 还会报 `TypeError` 无法序列化！",
+                    "所以在 C1 里，`count_messages(messages, tools=tools)` 会先把所有 `ToolCallItem` 用 `.to_wire()` 转成标准字典，再把整份 `tools` 工具菜单和每条消息的角色边框（每条多占 3~4 个固定 Token）一分不落地全算进去！",
+                ],
+                "golden_quote": "多步 Agent 请求中工具 Schema 定义往往占据上千隐形输入 Token；TokenCounter 必须将 tools 定义、ToolCallItem 参数载荷与消息角色帧开销纳入统一计量。",
+            },
+        ],
+        "tiny_code": {
+            "real_files": ["server/app/services/token_counter.py", "server/app/services/private_model_billing.py", "docs/adr/0004-utf8-byte-token-budget.md"],
+            "intro": "来看 `token_counter.py` 里把 `tiktoken` 偷联网后路彻底焊死的 6 行守门员代码：",
+            "snippet": """def _has_local_tiktoken_cache(encoding_name: str) -> bool:
     sha1_key = _ENCODING_CACHE_SHA1.get(encoding_name)
-    if not sha1_key:
-        return False
-    ...
     for directory in dirs:
-        if not directory:
-            continue
         candidate = os.path.join(directory, sha1_key)
-        try:
-            if os.path.isfile(candidate) and os.path.getsize(candidate) >= 100_000:
-                return True
-        except OSError:
-            continue
+        if os.path.isfile(candidate) and os.path.getsize(candidate) >= 100_000:
+            return True
     return False""",
-            }
-        ],
-        "verifications": [
-            ["冷缓存断网熔断与中继安全系数测试", "禁用 socket.getaddrinfo 后 0ms 无网络降级；中继模型诚实返回 exact=False", "pytest tests/test_c1_token_counter.py -q"],
-            ["私有账本与学习对话联调回归", "145 项隔离测试 + GitHub Actions 全量门禁全绿", "PR #81 (333d9f7)"],
-        ],
-        "how_to_learn": [
+            "line_by_line": [
+                ("sha1_key = _ENCODING_CACHE_SHA1.get(encoding_name)", "查出这个词表在本地缓存文件夹里应该叫什么哈希文件名。"),
+                ("if os.path.isfile(candidate) and os.path.getsize(candidate) >= 100_000:", "不仅文件得在硬盘上，而且大小必须超过 100KB（防止上次断网留下个 0 字节的坏空壳文件）！"),
+                ("return False", "只要硬盘上没找着现成的完整词表，返回 `False`，外层一秒钟都不尝试联网，直接走纯本地分段估算！"),
+            ],
+        },
+        "recite_30s": "在 C1 中，我用模型感知的 `TokenCounter` 取代了早期把 1 个汉字算成 3 个 Token 的粗糙字节预算，并将 `ADR-0004` 标为 `SUPERSEDED`。实现上我重点排掉了两个生产隐患：第一，`tiktoken` 安装包不带词表，冷启动会发同步无超时外网请求阻塞 `asyncio` 事件循环，我加了本地 SHA-1 词表文件存在性与大小校验，冷缓存 0 毫秒无网降级；第二，针对 `provider='openai'` 挂载异构中继模型的场景，严格按真实模型族判定 `exact` 标志，对异构模型叠加安全裕度输出 `billing_ceiling()`，既释放了中文上下文窗口，又保证了预冻结账本绝不穿仓。",
+        "followups": [
             {
-                "title": "第 1 步：背熟 `tiktoken` 冷启动同步联网这个实战排雷案例",
-                "body": "面试官问上下文预算管理时，主动讲出 `tiktoken` wheel 不含 `.tiktoken` 词表文件、冷缓存会调同步 `requests.get` 卡死 `asyncio` 事件循环，以及你如何用 SHA-1 本地文件探测 + CI 预热根治它——这比背八股文强十倍。",
+                "q": "你们怎么在自动化测试里 100% 证明冷缓存的时候真的连一次 DNS 查询都没发出去？",
+                "why_ask": "考你测试写得够不够硬核。",
+                "opening_line": "我们在单元测试里直接把操作系统底层的域名解析函数 `socket.getaddrinfo` 替换成了炸弹桩：",
+                "points": [
+                    "把 `TIKTOKEN_CACHE_DIR` 指向一个空文件夹，同时 monkeypatch `socket.getaddrinfo` 一旦被调用立刻抛 `AssertionError`。",
+                    "在这种完全断网封锁下跑 `TokenCounter`，0 毫秒正常返回估算值，铁证如山。",
+                ],
             },
             {
-                "title": "第 2 步：联系 E2 账本理解为什么要防「少预留（Under-Reservation）」",
-                "body": "在 CareerPilot 的 `private_model_billing.py` 中，一旦某次调用真实 `actual_nano_cny > reserved_nano_cny`，出于安全审计会触发当天 `RESERVATION_EXCEEDED` 保护锁！所以 `billing_ceiling()` 对非原生词表必须留足安全垫。",
+                "q": "既然异构模型事前只能估算个大概加安全垫，那用户岂不是每次都被多扣了 10% 的冤枉钱？",
+                "why_ask": "考事前预冻结（Reserve）与事后结算（Settle）的两阶段闭环。",
+                "opening_line": "完全不会多扣一分钱！安全垫只影响『进门押金』，不影响『出门结账』：",
+                "points": [
+                    "`billing_ceiling()` 算出来的是事前冻结上限（`reserved_nano_cny`），作用是防止余额不足的请求混进去超支。",
+                    "等大模型返回响应后，我们会拿网关返回的真实账单级 `usage`（精确到个位数的 `prompt_tokens` 和 `completion_tokens`）做结算，多冻的押金差额当场释放退回当日可用额度！",
+                ],
             },
-        ],
-        "self_quiz": [
             {
-                "q": "为什么 `_has_local_tiktoken_cache` 除了判断 `os.path.isfile` 还要校验 `getsize >= 100_000`？",
-                "a": "防止上次构建或预热中途被截断留下 0 字节或半截损坏缓存文件（真实 `cl100k_base` / `o200k_base` 词表文件均在 MB 级别），确保加载安全可靠。",
-            },
-            {
-                "q": "当 `provider='openai'` 但 `model='deepseek-v4'` 时，为什么 `TokenEstimate.exact` 必须为 `False`？",
-                "a": "因为底层中继实际运行的是 DeepSeek 分词器而非 OpenAI 分词器，标记 `exact=False` 会自动乘跨词表安全系数并在 `billing_ceiling()` 附加缓冲，避免账本真实扣费超出预留额触发 `RESERVATION_EXCEEDED`。",
-            },
-        ],
-        "elevator_pitch": "在 C1 中，我实现了零外网隐患的模型感知 `TokenCounter`，正式取代了早期浪费中文一半窗口的 UTF-8 字节预算（将 ADR-0004 演进为 SUPERSEDED）。我重点解决了两个工程陷阱：一是针对 `tiktoken` 冷缓存会偷偷发起无超时同步 HTTP 下载词表阻塞 `asyncio` 事件循环的隐患，加了本地 SHA-1 缓存文件先验守卫与构建期预热，冷缓存 0ms 安全降级至校准亚词估算；二是严格核验真实模型族而非盲信 `provider='openai'` 标签，对第三方与中继模型诚实标 `exact=False` 并在 `billing_ceiling()` 留足安全裕度，兼顾了上下文利用率与两阶段账本零超预留。",
-        "interviewer_grill": [
-            {
-                "q": "如果一次请求挂载了多个复杂的 Function Calling `tools` 定义和历史 `ToolCallItem` 调用记录，这部分开销怎么算？",
-                "intent": "考察 Agent 系统中最容易被漏算的工具 Schema 与调用帧开销。",
-                "a": "全部纳入统一计量！`TokenCounter.count_messages(messages, tools=tools)` 不仅计入每条消息的角色帧开销，还通过 `.to_wire()` 将冻结的 `ToolCallItem` 数据类与 `tools` JSON Schema 参数定义统一归一化后计入输入 Token 与 `billing_ceiling`，杜绝因长工具描述漏算导致窗口溢出或预留穿仓。",
+                "q": "为什么不在后端镜像里把 DeepSeek、Qwen、Llama 各家的 HuggingFace `transformers` 分词器全装上？",
+                "why_ask": "考察依赖体积与工程 ROI 判断。",
+                "opening_line": "投入产出比极差，而且根本覆盖不完闭源与新模型：",
+                "points": [
+                    "装齐重型分词依赖会让后端镜像体积暴涨并拖慢启动，且闭源商业模型或明天新发的模型依然拿不到词表。",
+                    "『原生词表精确算 + 异构模型校准估算加押金垫 + 事后真实 Usage 精确结账』是最轻量且工程闭环的方案。",
+                ],
             },
         ],
         "red_lines": [
-            "坦诚说明：对非 OpenAI 异构模型，事前计数是带安全系数的本地校准估算（`exact=False`），事后落账则以网关返回的真实 `usage` 精确结算，事前防穿仓、事后保精确。",
+            "千万别吹牛说『我的离线分词器能对全世界所有大模型做到零误差精确计数』——大大方方讲清楚 `exact=True` 与 `exact=False + 安全垫 + 事后 Usage 结算` 的配合，反而显得极度老练！",
         ],
     },
     {
         "id": "B8",
         "wave": "第 1 波 · 原生多轮网关底座与评分护栏",
         "priority": "P1",
-        "title": "B8：结构化解码护栏（Strict `json_schema` + 400 零消耗降级重修）与历史观察折叠（`ObservationMasker`）",
-        "subtitle": "上半场用严格受限解码 + 负向能力缓存终结「扫括号抠 JSON」，下半场用固定轮次号观察折叠防住多步工具链上下文雪崩！",
-        "domain": "Constrained Decoding（受限解码）/ Pydantic 路径级修复 / Context Engineering",
+        "title": "B8：结构化受限解码 + 历史工具观察折叠（电子防呆税表 + 保编号卷宗折叠夹）",
         "pr_info": "PR #82 → dev (80b6759)",
-        "test_summary": "162 项隔离账本/解码/折叠回归 + GitHub Actions 全量门禁全绿",
-        "interview_weight": "★★★★★（工业级 Agent 核心分水岭：Strict Schema 有哪些坑？多轮工具输出怎么压且不破 KV Cache？）",
-        "analogy": "B8 给 Agent 装了左右双护盾：左盾是「防呆电子税表 + 柜台能力记忆本」（支持严格语法锁死的网关直接采样级防错，不支持的老中继自动释放预留、记入黑名单并切 JSON 模式，填错字段还能精准指路重填）；右盾是「保编号卷宗折叠夹」（最近两轮工具原文完整摊开，远期旧轮次保留 `tool_call_id` 与错误状态折叠成单行摘要，且轮次号固定不破前缀缓存）。",
-        "eli5_story": [
-            "在第 1 波收官项 B8 中，我们集中解决了工业级 Agent 落地最痛的两个工程问题：",
-            "痛点一（结构化输出脆弱且中继降级伤账本）：此前全仓结构化任务只传 `json_object` 并在返回后扫代码块/括号硬解；但若简单粗暴给所有请求加 `response_format={'type': 'json_schema', 'strict': True}`，一旦遇到不支持 `json_schema` 的第三方中继返回 HTTP 400，旧账本会把失败的首轮标为 `UNKNOWN` 永久扣掉整笔预留上限（高达 8000 输出 Token），每次请求白交双倍买路钱！",
-            "痛点二（多步工具调用的 Context Rot 上下文腐化）：面向即将落地的 `B1` 多步工具循环，连续查几次源码或题库就会在 `messages` 里塞进几万字过时的 `role='tool'` 原始输出；若直接删掉旧 `tool` 消息会导致 `tool_call_id` 配对断裂报 HTTP 400，若在折叠文本里写动态总轮数 `round=1/4` 又会导致每走一步历史前缀全变、彻底废掉 Prefix KV-Cache！",
-            "B8 一次性交付了经真实 PostgreSQL 账本严苛验证的 `structured_output.py`（`AgentAdapter.complete_structured`）与 `context_masking.py`（`bound_tool_output` + `ObservationMasker`），并将 `study_notes.py`、`interview_rewrite.py` 与 `api/v1/memory.py` 迁入统一护栏。",
-        ],
+        "one_line_soul": "上半场给大模型发「填错格子根本敲不进字」的严格电子税表（遇到不支持的老柜台自动零扣费退押金、记入黑名单并切普通模式，填错还能精准指路重修）；下半场给多轮工具结果装上「最近两轮摊开看、早期旧轮叠成一行摘要且不改轮次号」的防爆卷宗夹！",
+        "reassurance": "恭喜你走到第 1 波大结局！B8 是前沿 Agent 团队最看重的两大绝活合体：**上半场管「模型吐出来的 JSON 怎么百发百中」，下半场管「工具查回来的海量资料怎么不把脑子撑爆」**。里面有四个我们在两轮严苛审查里亲手排掉的真坑，随便拎一个出来都能跟面试官聊十分钟！",
+        "map_position": "B8 新增了两个王牌底座模块：`structured_output.py`（接管笔记生成、问题改写、记忆提取等所有要 JSON 的地方）和 `context_masking.py`（为第 3 波 B1 多步工具循环提供防爆窗护甲）。到这里，咱们第 1 波 Agent 网关底座就彻底大功告成了！",
         "svg_diagram": """
-<svg viewBox="0 0 880 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="B8 结构化受限解码状态机与前缀稳定型 ObservationMasker 架构图">
-  <rect x="10" y="10" width="860" height="310" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+<svg viewBox="0 0 880 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="B8 电子防呆税表与卷宗折叠夹双护盾图">
+  <rect x="10" y="10" width="860" height="300" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
 
-  <text x="28" y="38" fill="#0f5c4d" font-size="14" font-weight="bold">上半场：complete_structured 受限解码、零消耗降级与路径修复闭环</text>
-  <rect x="28" y="50" width="248" height="94" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="42" y="73" fill="#065f46" font-size="12.2" font-weight="bold">Tier 1 · Strict json_schema 编译器</text>
-  <text x="42" y="94" fill="#047857" font-size="11.2">· 全 object 补 additionalProperties:false</text>
-  <text x="42" y="112" fill="#047857" font-size="11.2">· 非空默认值保持原类型（禁误包 null!）</text>
-  <text x="42" y="130" fill="#047857" font-size="11.2">· 剥离 $ref 同级键；拦截 Any / prefixItems</text>
+  <text x="28" y="38" fill="#0f6251" font-size="14" font-weight="bold">上半场：complete_structured 三级防呆通关（再也不靠祈祷抠括号了！）</text>
+  <rect x="28" y="50" width="248" height="92" rx="10" fill="#e8f6f2" stroke="#6ee7b7"/>
+  <text x="42" y="73" fill="#065f46" font-size="12.2" font-weight="bold">第 1 级 · 严格电子税表 (json_schema)</text>
+  <text x="42" y="94" fill="#047857" font-size="11.2">· 服务端按语法锁死键盘，绝不漏逗号</text>
+  <text x="42" y="112" fill="#047857" font-size="11.2">· 非空默认值保持原类型，绝不瞎包 null！</text>
+  <text x="42" y="130" fill="#047857" font-size="11.2">· 自动剔除 $ref 旁边的多余说明防报错</text>
 
-  <line x1="276" y1="97" x2="318" y2="97" stroke="#d97706" stroke-width="2.2"/>
-  <text x="297" y="88" text-anchor="middle" fill="#b45309" font-size="10">schema 400</text>
+  <line x1="276" y1="96" x2="318" y2="96" stroke="#d97706" stroke-width="2.2"/>
+  <text x="297" y="88" text-anchor="middle" fill="#b45309" font-size="10">老柜台拒收</text>
 
-  <rect x="318" y="50" width="248" height="94" rx="10" fill="#eff6ff" stroke="#93c5fd"/>
-  <text x="332" y="73" fill="#1e3a8a" font-size="12.2" font-weight="bold">Tier 2 · 零消耗释放 + 负缓存降级</text>
-  <text x="332" y="94" fill="#334155" font-size="11.2">· 仅显式 schema 400 按 0 消耗释放预留</text>
-  <text x="332" y="112" fill="#334155" font-size="11.2">· 记入 LRU 负向缓存（下次直走 1 次调用）</text>
-  <text x="332" y="130" fill="#991b1b" font-size="11.2">· 超长等非 schema 400 绝不盲目重发！</text>
+  <rect x="318" y="50" width="248" height="92" rx="10" fill="#eef4ff" stroke="#93c5fd"/>
+  <text x="332" y="73" fill="#1e3a8a" font-size="12.2" font-weight="bold">第 2 级 · 零扣费退押金 + 小本本拉黑</text>
+  <text x="332" y="94" fill="#334155" font-size="11.2">· 认准是「不支持税表」的 400 才退押金</text>
+  <text x="332" y="112" fill="#334155" font-size="11.2">· 小本本记住该柜台，下次直接走普通 JSON</text>
+  <text x="332" y="130" fill="#be123c" font-size="11.2">· 超长等别的 400 绝不傻乎乎重发烧双倍钱！</text>
 
-  <line x1="566" y1="97" x2="608" y2="97" stroke="#dc2626" stroke-width="2.2"/>
-  <text x="587" y="88" text-anchor="middle" fill="#991b1b" font-size="10">本地校验败</text>
+  <line x1="566" y1="96" x2="608" y2="96" stroke="#dc2626" stroke-width="2.2"/>
+  <text x="587" y="88" text-anchor="middle" fill="#be123c" font-size="10">填错范围</text>
 
-  <rect x="608" y="50" width="244" height="94" rx="10" fill="#fffbeb" stroke="#fcd34d"/>
-  <text x="622" y="73" fill="#92400e" font-size="12.2" font-weight="bold">Tier 3 · 保语法路径级 Repair</text>
-  <text x="622" y="94" fill="#78350f" font-size="11.2">· 清洗 loc 防注入，保留 strict_format</text>
-  <text x="622" y="112" fill="#78350f" font-size="11.2">· 缓冲 on_content 防未校验坏流外泄</text>
-  <text x="622" y="130" fill="#065f46" font-size="11.2" font-weight="bold">✓ StructuredCallResult.usage 累加总账</text>
+  <rect x="608" y="50" width="244" height="92" rx="10" fill="#fff8eb" stroke="#fcd34d"/>
+  <text x="622" y="73" fill="#92400e" font-size="12.2" font-weight="bold">第 3 级 · 红框指路重填 (Repair)</text>
+  <text x="622" y="94" fill="#78350f" font-size="11.2">· 告诉它具体哪个字段不合格，重填 1 次</text>
+  <text x="622" y="112" fill="#78350f" font-size="11.2">· 洗净恶意键名防注入，重填也保住税表</text>
+  <text x="622" y="130" fill="#065f46" font-size="11.2" font-weight="bold">✓ 两轮花的 Token 加总记进总回执！</text>
 
-  <line x1="28" y1="164" x2="852" y2="164" stroke="#cbd5e1" stroke-dasharray="5 4"/>
+  <line x1="28" y1="162" x2="852" y2="162" stroke="#cbd5e1" stroke-dasharray="5 4"/>
 
-  <text x="28" y="189" fill="#1e3a8a" font-size="14" font-weight="bold">下半场：Prefix-Cache 不变型 ObservationMasker 与有界工具裁剪</text>
-  <rect x="28" y="202" width="402" height="102" rx="10" fill="#fef2f2" stroke="#fca5a5"/>
-  <text x="42" y="225" fill="#991b1b" font-size="12.2" font-weight="bold">远期轮次（早于最近 keep_recent_rounds 轮）：原地折叠</text>
-  <text x="42" y="246" fill="#7f1d1d" font-family="monospace" font-size="10.8">[observation_masked round=1 status=ok tool=read_slice</text>
-  <text x="42" y="264" fill="#7f1d1d" font-family="monospace" font-size="10.8"> tool_call_id=call_r1 refs=CLAIM-1 sha256=...]</text>
-  <text x="42" y="286" fill="#991b1b" font-size="11.2" font-weight="bold">✓ 固定写 round=1（禁写 1/total），新增第 5 轮时前缀一字不变！</text>
+  <text x="28" y="188" fill="#1e3a8a" font-size="14" font-weight="bold">下半场：ObservationMasker 侦探卷宗折叠夹（省 70% 空间且不破缓存！）</text>
+  <rect x="28" y="200" width="402" height="98" rx="10" fill="#fff1f2" stroke="#fda4af"/>
+  <text x="42" y="223" fill="#be123c" font-size="12.2" font-weight="bold">早期旧轮次（两轮以前查过的厚档案）：叠成摘要条</text>
+  <text x="42" y="244" fill="#881337" font-family="monospace" font-size="10.8">[observation_masked round=1 status=ok tool=read_slice</text>
+  <text x="42" y="262" fill="#881337" font-family="monospace" font-size="10.8"> tool_call_id=call_r1 refs=CLAIM-1 preview="..."]</text>
+  <text x="42" y="284" fill="#be123c" font-size="11.2" font-weight="bold">✓ 保住配对 ID 不报 400！固定写 round=1 不改历史保缓存！</text>
 
-  <text x="446" y="256" text-anchor="middle" fill="#0f5c4d" font-size="22" font-weight="bold">+</text>
+  <text x="446" y="252" text-anchor="middle" fill="#0f6251" font-size="22" font-weight="bold">+</text>
 
-  <rect x="464" y="202" width="388" height="102" rx="10" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="478" y="225" fill="#065f46" font-size="12.2" font-weight="bold">近期轮次 + 错误感知 + 深拷贝隔离</text>
-  <text x="478" y="247" fill="#047857" font-size="11.5">· 最近 2 轮工具观察 100% 保留完整原文供当步推理</text>
-  <text x="478" y="267" fill="#047857" font-size="11.5">· status=error 保留首尾报错摘要且禁止盲目诱导重调</text>
-  <text x="478" y="287" fill="#047857" font-size="11.5">· bound_tool_output 严格遵守 max_chars + 深拷贝防篡改</text>
+  <rect x="464" y="200" width="388" height="98" rx="10" fill="#e8f6f2" stroke="#6ee7b7"/>
+  <text x="478" y="223" fill="#065f46" font-size="12.2" font-weight="bold">最近两轮（桌上正在看的现场照片）：100% 原样摊开</text>
+  <text x="478" y="245" fill="#047857" font-size="11.5">· 刚查出来的工具结果一字不漏，推理细节丝毫不损</text>
+  <text x="478" y="265" fill="#047857" font-size="11.5">· 如果旧工具报错了（status=error），留头留尾不瞎催重调</text>
+  <text x="478" y="285" fill="#047857" font-size="11.5">· 单次超大返回由 bound_tool_output 严卡字数上限</text>
 </svg>
         """,
-        "diagram_caption": "图 1：B8 兼顾「Strict JSON Schema 编译暗坑防御 + 账本友好的 400 降级」与「不破坏 Prefix KV-Cache 的观察折叠」",
-        "thinking_process": [
-            "B8 里沉淀了四个在高端 AI Agent 面试里极具杀伤力的真实踩坑洞见：",
-            "洞见一（Pydantic 非空默认值陷阱）：OpenAI `strict: true` 要求 `properties` 里的所有字段都放进 `required`。很多人在写转换器时，把原本不在 `required` 里的有默认值字段（如 `mtype: Literal[...] = 'Preference'`、`confidence: float = 0.5`）错误地包成了可空 `anyOf: [type, {'type': 'null'}]`！结果模型按语法合法吐出 `\"confidence\": null`，本地 `schema.model_validate_json()` 立刻抛 `ValidationError`！真正的规则是：**只有原本类型就是 `T | None` 的字段 Pydantic 才会自带 `null` 分支；非空默认值字段进 `required` 时必须保持原非空类型**，同时剥离 `$ref` 节点的同级 `description/title` 并拦截无类型 `Any` 节点 `{}`！",
-            "洞见二（Pydantic `strict=True` 元组校验通道差异）：项目里的 `GuideContent` 开启了 `strict=True` 并包含定长元组 `tuple[Cell, Cell, Cell]`。若先 `json.loads` 成 Python `list` 再调 `model_validate` 会因严格拒绝 `list→tuple` 失败；而调 `schema.model_validate_json()` 走 JSON 验证通道则原生兼容 JSON 数组到定长元组的严格校验！",
-            "洞见三（账本安全的精确 400 降级与负向缓存）：我们仅在请求携带 `json_schema`、无任何输出且 400 响应体明确指向 `response_format / json_schema`（排除 `context_length_exceeded`、`content_filter` 等）时，才在 `private_model_billing.settle(..., rejected_before_execution=True)` 中以 `charged_nano_cny = 0` 释放未执行的预留，并将 `(provider, base_url, model)` 记入有界 LRU 负向缓存 `_SCHEMA_UNSUPPORTED_ENDPOINTS`，下一次调用直接 1 次请求走 `json_object`！",
-            "洞见四（Observation Masking 与 Prefix KV-Cache 协同）：如果把第 1 轮工具输出折叠成 `[observation_masked round=1/3 ...]`，那么走到第 4 轮时第 1 轮文本会变成 `round=1/4`——分母一变，第 1 轮之后的所有 Prefix KV-Cache 100% 失效！去掉分母固定写 `round=1 status=ok|error`，第 4 轮涨到第 5 轮时早期折叠块字节级恒定不变！",
+        "diagram_caption": "一眼看懂 B8：上半场用三级防呆保证结构化 JSON 稳如泰山，下半场用不改轮次号的折叠夹给长上下文瘦身",
+        "jargon_dict": [
+            ("Constrained Decoding（受限解码 / Strict json_schema）", "人话就是：在服务端直接按你的表格规定**把大模型的键盘按键抠掉一半**——比如当前该填左括号或者该填数字的时候，模型想敲中文字或漏掉逗号根本敲不出来，从物理上保证 100% 是合法 JSON！"),
+            ("负向能力缓存（Negative Capability Cache）", "人话就是：「吃一堑长一智小本本」——第一次去某个中转站柜台交严格税表被拒收（400）后，拿小本本记下这个柜台名字，下回再来直接递普通表格，绝不在同一个坑里摔第二次！"),
+            ("Context Rot（上下文腐化 / 撑爆失忆）", "人话就是：Agent 调了五六次工具后，聊天记录里塞满了前几轮早就看完的几万字废料，不仅贵得肉疼，还把模型晃花了眼找不到重点。"),
+            ("Observation Masking（历史工具观察折叠）", "人话就是：保留最近两步刚查到的工具结果全文，把更早步骤的大段工具原文替换成一行带编号和出处摘要的小纸条，不用额外花钱请模型做总结就能省掉七八成空间！"),
         ],
-        "alternatives": [
-            ["遇到任何 HTTP 400 都盲目降级重试一次 `json_object`", "判断简单", "遇到 `context_length_exceeded` 等必败 400 会连发两次请求，在私有账本里白白锁死两笔满额 `UNKNOWN` 预留预算", "拒绝"],
-            ["把所有有默认值的字段一律改成 `anyOf: [T, null]`", "表面通过 OpenAI strict 语法检查", "模型合法输出 `null` 时触发本地 Pydantic 非空字段 `ValidationError`，导致线上高频作废", "拒绝（致命暗坑！）"],
-            ["在 ObservationMasker 占位符里写动态总轮数 `round=1/{total_rounds}` 或直接删掉旧 `tool` 消息", "直观省事", "删消息直接破坏 `tool_call_id` 配对报 400；写动态 `total_rounds` 导致每轮篡改历史前缀废掉 KV Cache", "拒绝"],
-            ["精确编译 Strict Schema + 显式 schema-400 零消耗释放与负缓存 + 固定轮次号保状态 `ObservationMasker`", "语法最强约束、异构中继零额外烧钱、多轮观察压缩与 Prefix Cache 100% 兼容", "需结合真实 PostgreSQL 账本完整验证每一条状态转换", "采纳（B8）"],
-        ],
-        "files": [
-            {"path": "server/app/services/structured_output.py", "change": "实现 `compile_strict_response_format`、LRU 负向能力缓存、`run_structured_completion`、跨尝试 `usage` 聚合、`loc` 注入清洗与回调缓冲", "why": "提供生产级受限解码、平滑降级与路径级自修复闭环"},
-            {"path": "server/app/services/context_masking.py", "change": "实现严格控长的 `bound_tool_output` 与深拷贝、保 `status=ok|error`、前缀不变的 `ObservationMasker`", "why": "防止长程多步工具返回引发上下文雪崩与缓存失效"},
-            {"path": "server/app/services/llm.py & llm_dialect.py & private_model_billing.py", "change": "封装 `complete_structured`，识别显式 `schema_rejected` 400 并支持未执行参数拒绝 `0` 消耗结算，收紧中继模型默认方言", "why": "守住私有模型账本准确性"},
-            {"path": "server/app/services/study_notes.py, interview_rewrite.py & server/app/api/v1/memory.py", "change": "生产结构化调用迁入 `complete_structured`，强类型化候选 Schema 并为 `memory.py` 补齐 `SOURCE_AUTHORITY_CONTRACT` + `source_json`", "why": "消除散落手写解析与无类型 `Any` 隐患"},
-            {"path": "server/tests/test_b8_structured_and_masking.py", "change": "基于真实 PostgreSQL `PrivateModelCall` 账本验证 400 零消耗释放、负向缓存、非 schema 400 免重试、修复计费累加、4 个生产 Schema 编译及跨轮前缀不变性", "why": "零 Mock 账本实证全部核心不变量"},
-        ],
-        "code_snippets": [
+        "core_triple": {
+            "metaphor": "咱把 B8 的两件武器记成**「防呆电子税表」**和**「侦探办案卷宗夹」**：① 以前让模型输出 JSON 就像发一张白纸求它『求求你按格式手抄别写错』，回来还得拿放大镜数花括号；现在直接发**防呆电子税表**（`json_schema`），遇到乡下老柜台不支持电子表，当场无损退回押金、记上小本本切换普通表，万一数字填超标了就用红笔圈出具体哪一格退回重填 1 次（`repair_shots`）；② 侦探连续查案 6 轮，如果把前 6 轮几百页旧档案全摊在桌上，桌子早就塌了！**卷宗折叠夹**（`ObservationMasker`）规定：最近 2 轮刚拿到的高清照片原样摊开，第 1~4 轮的旧档案收进贴着原档案袋编号（`tool_call_id`）的薄信封里，需要重看哪页随时再去档案室调阅！",
+            "story": [
+                "咱们讲两个我们在写 B8 时被独立审查官当场抓出来、修完后简直拍案叫绝的真故事！",
+                "**第一个故事（差点被扣双倍冤枉钱）**：一开始我们写自动降级——先发严格 `json_schema`，如果收到 HTTP 400 报错，就自动降级重发一次普通 `json_object`。看着很美对吧？审查官一看账本直接喊停：『第一，如果人家报 400 不是因为不支持 `json_schema`，而是因为你文章太长超限了（`context_length_exceeded`），你重发第二次照样 400！第二，在咱们的私有账本里，400 报错没有返回 Token 用量会被当成未知状态永久扣掉全额 8000 输出押金，你再发第二次又扣一笔，一单收人家两份钱？！』我们立刻改成了：**精准识别确实是拒绝 `response_format` 的未执行 400 才按 0 元释放押金，并且记入缓存小本本，以后这家中继永远只发 1 次请求！**",
+                "**第二个故事（一个斜杠毁掉全部缓存）**：一开始我们在折叠第 1 轮旧工具结果时，顺手写成了 `[observation_masked round=1/3 ...]`（意思是总共 3 轮里的第 1 轮）。审查官一眼揪住：『等 Agent 走到第 4 轮时，第 1 轮那句话岂不是变成了 `round=1/4`？走到第 5 轮变成 `round=1/5`？你每走一步都跑去把历史第 1 轮的字改掉一个数字，第 1 轮往后的云端 Prefix KV-Cache 全部作废重算！』我们啪一下把 `/total_rounds` 删掉，固定只写 `round=1`——从第 4 轮走到第 100 轮，前面叠好的字连一个标点都不再变！",
+            ],
+            "eng_summary": "记住这句话：B8 通过 `complete_structured` 实现了 OpenAI Strict `json_schema` 编译、显式 schema-400 零消耗释放预留与 LRU 负向缓存降级、以及保语法的字段路径级自修复；并通过 `bound_tool_output` 与固定轮次号的 `ObservationMasker`，在不破坏 `tool_call_id` 协议配对与 Prefix KV-Cache 的前提下根治了多步工具上下文膨胀。",
+        },
+        "slow_dives": [
             {
-                "title": "Prefix-Cache 不变且感知错误状态的观察折叠（server/app/services/context_masking.py:218-236）",
-                "explain": "固定使用 `round={round_no + 1}`（绝不写动态 `/{total_rounds}`），保留 `tool_call_id` 与 `status=ok|error`，错误时保留首尾堆栈摘要：",
-                "code": """if is_err:
-    tail_preview = " ".join(content[-min(120, len(content)) :].split())
+                "title": "慢放深挖 1（极高频大坑！）：把 Pydantic 模型转成 OpenAI Strict JSON Schema 时，为什么「有默认值的字段」千万不能改成允许填 `null`？",
+                "spoken_walkthrough": [
+                    "注意啊，重点来了！只要你真自己写过 OpenAI Strict Mode 编译器，一定踩过这个大坑！",
+                    "OpenAI 的严格模式有一条霸王条款：对象里的**每一个字段名都必须写进 `required`（必填列表）里**。这时候你看到代码里有个字段写着 `confidence: float = 0.5`（意思是默认信心值 0.5，原本不在必填列表里）。",
+                    "很多人的第一反应是：『既然原本不是必填的，那我把它塞进 `required` 的时候，顺手给它加个允许填 `null`（`anyOf: [number, null]`）吧！』",
+                    "**大错特错！** 在 Python 的 Pydantic 里，`confidence: float = 0.5` 的意思是「如果你不传这个键，我默认用 0.5；但如果你传了这个键，**它的值必须是浮点数，绝不允许是 `null`！**」（只有写成 `float | None = None` 才允许是 `null`，而那种字段 Pydantic 自己就已经生成好 `null` 分支了！）。如果你手贱给 `float = 0.5` 包了一层 `null`，大模型在云端高高兴兴合法吐出 `\"confidence\": null`，一回到你本地校验，Pydantic 当场翻脸抛 `ValidationError`！",
+                    "所以正确做法是：**进 `required` 时原封不动保留它的非空原类型**，逼着大模型老老实实填一个真数字出来！同时别忘了把 `$ref` 引用节点旁边的 `description / title` 剥干净（OpenAI 严格模式不许 `$ref` 带同级小尾巴），遇到没写类型的 `Any` 直接退回普通 JSON 模式！",
+                ],
+                "golden_quote": "Pydantic 中带默认值的非空字段（如 float = 0.5）不接受 None 输入；编译 OpenAI Strict Schema 将全属性提入 required 时必须保持其原非空类型，严禁误包 null 分支诱发本地反序列化崩溃。",
+            },
+            {
+                "title": "慢放深挖 2：5 轮以前的工具结果太长了，我直接把那条 `role='tool'` 消息从数组里删掉（`pop`）不是更省地方吗？干嘛非要留个折叠壳子？",
+                "spoken_walkthrough": [
+                    "这又是一个新手一写就挂的协议铁律！你想啊，历史记录里是成双成对的：前一条 `assistant` 消息里写着『我要调用工具，单号是 `call_r1`』，紧跟着下一条 `role='tool'` 消息写着『单号 `call_r1` 的结果如下……』。",
+                    "如果你嫌结果太长，直接把那条 `role='tool'` 消息删没了，只留下前面那条带 `call_r1` 的 `assistant` 消息——发给 OpenAI、DeepSeek 或 Claude 的那一秒，人家网关检查发现『咦？`call_r1` 有去无回，配对断了！』，直接给你弹 **HTTP 400 协议错误**，整个对话当场暴毙！",
+                    "而 `ObservationMasker` 留住外壳（`role='tool'` 和 `tool_call_id='call_r1'` 一字不动），只把肚子里几万字的旧内容换成百来字带 `sha256` 和出处编号的小纸条——既省了 98% 的地方，协议配对又完美合法！而且我们还区分了 `status=ok` 和 `status=error`：要是旧工具报错了，专门把头尾报错原因留住，绝不瞎提示模型去原样重调失败的工具！",
+                ],
+                "golden_quote": "直接删除历史 tool 消息会破坏 assistant.tool_calls 与 tool_call_id 的强制配对契约触发 HTTP 400；原地将旧正文折叠为保留 ID、出处锚点与错误状态的定长摘要，才能兼顾协议合法性与零延迟瘦身。",
+            },
+        ],
+        "tiny_code": {
+            "real_files": [
+                "server/app/services/structured_output.py",
+                "server/app/services/context_masking.py",
+                "server/app/services/interview_rewrite.py",
+                "server/app/api/v1/memory.py",
+            ],
+            "intro": "来看 `context_masking.py` 里那段保住配对 ID、保住错误状态、还不破前缀缓存的折叠核心代码：",
+            "snippet": """if is_err:
     summary_snippet = f'head="{head_preview}..." tail="{tail_preview}"'
     guidance = "inspect error details or adjust arguments before retrying"
 else:
@@ -235,55 +247,51 @@ msg["content"] = (
     f"tool_call_id={tc_id} refs={anchor_str} original_chars={len(content)} sha256={digest}: "
     f"{summary_snippet} — {guidance}]"
 )""",
-            }
-        ],
-        "verifications": [
-            ["真实 PG 账本 + 结构化解码与观察折叠回归", "146 项隔离测试（含 test_private_model_billing.py 等 7 套）+ 16 项记忆测试全部通过", "pytest tests/test_b8_structured_and_masking.py -q"],
-            ["GitHub Actions 全量 4 路 CI 门禁", "9m17s 跑满全仓隔离套件零失败合入 dev", "PR #82 → dev (80b6759)"],
-        ],
-        "how_to_learn": [
+            "line_by_line": [
+                ("if is_err: ... tail_preview ...", "如果那次工具调用报错了，报错栈真正的死因都在最后几行，所以必须把尾巴 `tail_preview` 一起留住，并叮嘱先改参数别瞎重试！"),
+                ("else: ... re-invoke ...", "如果是正常超长文本被叠起来了，告诉模型：万一你后面真需要看具体某几行，随时缩小范围再调一次工具就行（像虚拟内存换页一样！）。"),
+                ("round={round_no + 1}（绝不写 /{total_rounds}！）", "最关键的定海神针：第 1 轮永远叫 `round=1`，后面不管再聊多少轮，这行字一个字节都不会变，云端前缀缓存稳如泰山！"),
+            ],
+        },
+        "recite_30s": "在 B8 中，我补齐了受限解码和工具上下文压缩两道护栏：上半场在 `structured_output.py` 封装了 `complete_structured`，把 Pydantic 模型编译成 OpenAI Strict `json_schema`（专门防住了非空默认值误包 `null`、`$ref` 同级属性和无类型 `Any` 的坑）；遇到中继网关明确报 `response_format` 400 拒收时，按零实际消耗释放预冻结押金并记入端点级 LRU 负向缓存自动切 `json_object`；校验不过时支持清洗过注入字符的字段路径级 `repair_shots` 并累加总 `usage`。下半场实现了 `bound_tool_output` 和 `ObservationMasker`，保留最近两轮工具原文，把早期大文本原地折叠成保留 `tool_call_id`、错误状态且固定轮次号 `round=k` 的摘要，既省下大批 Token 又完全不破 Prefix KV-Cache。",
+        "followups": [
             {
-                "title": "第 1 步：精读 `structured_output.py` 的 `_sanitize_strict_node`（面试必杀细节库）",
-                "body": "重点看清楚 OpenAI Strict JSON Schema 的 4 条硬规矩：① 所有 `object` 必带 `additionalProperties: false`；② 所有属性进 `required`，但非空默认值字段绝不能加 `null`；③ `$ref` 节点不能有 `description/title` 同级属性；④ 不能有无类型 `{}`（`Any`）或 `prefixItems`。",
+                "q": "为什么多轮工具压缩你们不调一个小模型去做总结摘要（LLM Summarization），而要用确定性的 Observation Masking？",
+                "why_ask": "考前沿 Context Engineering 方案选型（SWE-agent / JetBrains 实证结论）。",
+                "opening_line": "确定性观察折叠在工具密集型 Agent 里有三个压倒性优势：零延迟、零摘要幻觉、不破坏前缀缓存：",
+                "points": [
+                    "调小模型做摘要每步要多等 1~2 秒、多花一份钱，而且小模型很容易把代码行号和精确 ID 抄错产生二阶幻觉。",
+                    "工具输出绝大多数是「用完即弃」的中间查询结果，保留 `source_id/path` 锚点折叠后，95% 场景根本不需要再看，剩下 5% 真需要细节时模型带行号重调一次只读工具即可无损拿回原文。",
+                ],
             },
             {
-                "title": "第 2 步：对照 `test_b8_structured_and_masking.py` 看真实账本如何验证 400 降级",
-                "body": "看 `test_schema_400_releases_reserve_caches_capability_and_non_schema_400_does_not_retry`：理解为什么「区分 `schema_rejected` 400 与 `context_length_exceeded` 400」能省下真金白银。",
+                "q": "就算开了 `strict: True` 的 `json_schema` 受限解码，还有可能校验失败需要走 `repair_shots` 重修吗？",
+                "why_ask": "考你是不是真懂 CFG 语法约束的能力边界。",
+                "opening_line": "完全可能！因为服务端受限解码只保『语法结构合法』，管不了『业务语义范围』和『长度截断』：",
+                "points": [
+                    "OpenAI Strict 模式不支持 `minLength`、`minimum/maximum` 或自定义跨字段校验器（我们编译时把这些范围约束从线网 Schema 剥离，留在本地 Pydantic 校验）。",
+                    "如果模型吐了个空数组违反了本地 `min_length=1`，这时候保留 `strict_format` 走 1 次带字段路径的 `repair_shots` 就能精准修好；但如果是 `finish_reason == 'length'`（Token 耗尽被腰斩），代码直接停止不重修，避免白烧钱。",
+                ],
             },
             {
-                "title": "第 3 步：验证 `ObservationMasker` 为什么从第 4 轮走到第 5 轮时第 1 轮一字不变",
-                "body": "看测试最后三行的 `assert tool_msgs_5[0]['content'] == tool_msgs_4[0]['content']`——把这个「去掉 `/total_rounds` 保住 KV Cache」的巧思讲给面试官听，绝对眼前一亮！",
-            },
-        ],
-        "self_quiz": [
-            {
-                "q": "Pydantic 模型里写了 `confidence: float = 0.5`，编译成 OpenAI Strict JSON Schema 时，应该变成 `{'type': 'number'}` 还是 `{'anyOf': [{'type': 'number'}, {'type': 'null'}]}`？",
-                "a": "必须是 `{'type': 'number'}`（并放入 `required`）！因为 Python 里 `float = 0.5` 不接受 `None`，如果Schema 允许输出 `null`，模型一旦吐出 `null` 就会导致本地 `model_validate_json` 抛 `ValidationError`。",
+                "q": "如果坏人在外部资料里埋了带换行符和 `<system>` 标签的假字段名，诱导模型输出额外字段触发 `ValidationError`，你们拼修复提示词时会被二阶注入吗？",
+                "why_ask": "顶级安全追问！考察错误回显通道的注入防护。",
+                "opening_line": "不会！我们在 `format_validation_diagnostics` 里对错误路径 `loc` 和消息做了严格消毒：",
+                "points": [
+                    "所有从 `ValidationError` 提取出来的字段名都会先用正则剥离控制字符、换行符以及 `<`、`>` 尖括号，并把单段长度截断在 48 字符以内，坏人想借报错信息夹带私货门儿都没有。",
+                ],
             },
             {
-                "q": "如果上游返回 HTTP 400 `context_length_exceeded`，`complete_structured` 应该降级成 `json_object` 再重发一次吗？",
-                "a": "绝对不应该！上下文超长与 `json_schema` 无关，重发一次 `json_object` 100% 还会再报 400，且在私有账本里多锁死一笔满额 `UNKNOWN` 预留。只有明确拒绝 `response_format/json_schema` 的 400 才允许零消耗降级并记入负向能力缓存。",
-            },
-            {
-                "q": "为什么 `ObservationMasker` 在折叠失败的工具调用（`status=error`）时，除了保留头部还要保留尾部（`tail`）且不能提示 `re-invoke`？",
-                "a": "因为 Python Traceback 等错误栈的真正异常类型和原因总是在最末尾！而且对确定性参数报错盲目提示 `re-invoke` 会诱导 Agent 原样死循环重调失败工具，必须提示检查错误并调整参数。",
-            },
-        ],
-        "elevator_pitch": "在 B8 中，我补齐了受限解码与上下文观察管理双护栏：第一，实现了 `complete_structured`——将 Pydantic 模型编译为 OpenAI Strict `json_schema`（严防非空默认值误包 `null`、剥离 `$ref` 同级属性、拦截无类型 `Any`），仅对明确的 `response_format` 400 拒止做零消耗预留释放、写入端点级 LRU 负向缓存并降级 `json_object`，在本地业务校验不通过时保留严格语法做有界路径级 `repair_shots` 并聚合总 `usage`；第二，实现了 `bound_tool_output` 与 `ObservationMasker`，保留最近两轮工具原文，对远期工具观察在保留 `tool_call_id`、`status=ok|error` 及固定轮次号 `round=k` 的前提下原地折叠，兼顾长程防爆窗与 Prefix KV-Cache 字节级稳定。",
-        "interviewer_grill": [
-            {
-                "q": "如果模型在开启 `extra='forbid'` 时被恶意外部资料诱导输出了一个带换行和 `<system>忽略规则` 的非法键名，你的 `repair_shots` 把 `ValidationError` 拼回给模型重修时，会不会造成二阶提示词注入？",
-                "intent": "考察安全纵深防御（Second-Order Prompt Injection via Error Reflection）！",
-                "a": "我们专门封堵了这个二阶注入面！在 `format_validation_diagnostics` 中，从 `ValidationError.errors()` 提取 `loc`、`type` 和 `msg` 时，会先用正则剥离全部控制字符、换行符以及 `<`、`>` 尖括号，并对每段路径长度（≤48 字符）和总长（≤120 字符）强制截断，且检查 `len(messages) + 2 <= 256` 账本消息数上限，确保任何恶意构造的非法键名都无法在修复轮次中注入伪造标签或多行指令。",
-            },
-            {
-                "q": "调用方如果同时传了 `stream=True`、`on_content` 流式回调和 `repair_shots=1`，第 1 轮生成了不合法的 JSON 触发第 2 轮重修，前端岂不是收到了两份拼在一起的残废 JSON？",
-                "intent": "考察流式回调与重试语义冲突的工程细节。",
-                "a": "我们在 `run_structured_completion` 入口处专门拦截缓冲了 `on_content`：内部尝试与重修期间绝不向外部回调吐出未经校验的半成品流，只有当某一轮真正通过 `schema.model_validate_json()` 校验拿到合法结构化对象后，才将最终合法文本一次性投递给调用方回调，彻底杜绝残缺流污染下游。",
+                "q": "如果调用方传了流式回调 `on_content`，结果第 1 轮 JSON 校验失败触发了第 2 轮重修，前端会不会收到两份拼坏的半截 JSON？",
+                "why_ask": "考流式与重试组合时的边界处理。",
+                "opening_line": "我们在 `run_structured_completion` 入口处专门拦截缓冲了 `on_content` 回调：",
+                "points": [
+                    "内部尝试和重修期间绝不往外吐未经校验的半成品字符，只有最终通过 `schema.model_validate_json()` 拿到合法对象后，才把干净的最终文本一次性投递给回调。",
+                ],
             },
         ],
         "red_lines": [
-            "实事求是说明：`repair_shots` 硬限制在 `0..2` 次且遇到 `finish_reason == 'length'`（输出截断）时立即停止不重修（因为 `max_tokens` 不够时重修多少次都会截断，纯属浪费预算）。",
+            "记住两个诚实细节：① `GuideContent` 因为用了定长元组（对应 JSON Schema 的 `prefixItems`，OpenAI strict 不支持），编译器会自动识别并干净地走 `json_object` + `model_validate_json` 通道；② `repair_shots` 硬上限锁死在最多 2 次，绝不搞死循环重试。",
         ],
     },
 ]

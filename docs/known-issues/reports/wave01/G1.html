@@ -1,19 +1,21 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>G1 · G1：结构化 JSON 日志、大小轮转与跨异步边界 `correlation_id` 全链路贯通 — CareerPilot 实战教程</title><style>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>G1 大白话精讲 · G1：结构化日志与跨进程 `correlation_id`（给异步任务戴上「医院就诊手环」）</title><style>
 :root {
   color-scheme: light;
-  --bg: #f4f7fb;
+  --bg: #f5f7fb;
   --paper: #ffffff;
-  --ink: #132238;
-  --muted: #54657e;
-  --line: #d8e2ef;
-  --brand: #0f5c4d;
-  --brand-soft: #e6f4f0;
+  --ink: #17253a;
+  --muted: #55667d;
+  --line: #dce5f2;
+  --brand: #0f6251;
+  --brand-soft: #e8f6f2;
   --accent: #1d4ed8;
-  --accent-soft: #eff6ff;
-  --warn: #b45309;
-  --warn-soft: #fffbeb;
-  --danger: #b91c1c;
-  --danger-soft: #fef2f2;
+  --accent-soft: #eef4ff;
+  --warm: #b45309;
+  --warm-soft: #fff8eb;
+  --rose: #be123c;
+  --rose-soft: #fff1f2;
+  --purple: #6d28d9;
+  --purple-soft: #f5f3ff;
   --code-bg: #0f172a;
   --code-ink: #e2e8f0;
 }
@@ -22,243 +24,304 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 16.5px/1.8 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font: 17.5px/1.9 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
 }
-main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 88px; }
+main { max-width: 980px; margin: 0 auto; padding: 26px 22px 96px; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 .topnav {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
-  margin-bottom: 22px; font-size: 14px;
+  margin-bottom: 20px; font-size: 14.5px;
 }
 .pill {
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 5px 13px; border-radius: 999px;
+  padding: 6px 14px; border-radius: 999px;
   background: var(--paper); border: 1px solid var(--line);
-  color: var(--ink); font-weight: 500;
+  color: var(--ink); font-weight: 600;
 }
-.pill:hover { border-color: var(--accent); text-decoration: none; }
+.pill:hover { border-color: var(--brand); color: var(--brand); text-decoration: none; }
 header.hero {
-  background: linear-gradient(135deg, #0d3b36 0%, #134e4a 55%, #1e3a5f 100%);
-  color: #fff; padding: 36px 38px; border-radius: 20px;
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.10);
+  background: linear-gradient(135deg, #0d443a 0%, #115e59 52%, #1e3a5f 100%);
+  color: #fff; padding: 36px 36px 32px; border-radius: 22px;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.11);
 }
 header.hero .eyebrow {
   display: inline-block; background: rgba(255,255,255,0.16);
-  padding: 3px 12px; border-radius: 999px; font-size: 13px; letter-spacing: 0.4px;
+  padding: 4px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600;
 }
 header.hero h1 {
-  font-size: clamp(26px, 3.6vw, 38px); line-height: 1.3; margin: 12px 0 12px;
+  font-size: clamp(25px, 3.5vw, 35px); line-height: 1.35; margin: 14px 0 14px;
 }
-header.hero p.lead {
-  color: #d9f2ec; font-size: 17px; max-width: 880px; margin: 0;
+.soul-box {
+  background: rgba(255,255,255,0.13); border: 1px solid rgba(255,255,255,0.26);
+  border-radius: 14px; padding: 16px 20px; margin-top: 14px; font-size: 17px; line-height: 1.75;
 }
-.meta-strip {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px; margin-top: 22px;
+.soul-box b { color: #fde68a; }
+.reassure-bar {
+  background: #ecfdf5; border: 1px solid #a7f3d0; color: #064e3b;
+  border-radius: 16px; padding: 18px 22px; margin: 20px 0; font-size: 16.5px;
 }
-.meta-box {
-  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18);
-  border-radius: 12px; padding: 10px 14px; font-size: 13.5px;
-}
-.meta-box b { display: block; color: #a7f3d0; font-size: 12px; text-transform: uppercase; }
 section.block {
   background: var(--paper); border: 1px solid var(--line);
-  border-radius: 16px; padding: 26px 30px; margin: 22px 0;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+  border-radius: 18px; padding: 28px 30px; margin: 22px 0;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.03);
 }
 section.block h2 {
-  font-size: 22px; margin: 0 0 14px; padding-bottom: 10px;
-  border-bottom: 2px solid var(--bg); display: flex; align-items: center; gap: 10px;
+  font-size: 22.5px; margin: 0 0 16px; padding-bottom: 12px;
+  border-bottom: 2px solid var(--bg); color: #0f2942;
 }
-section.block h3 { font-size: 18px; margin: 20px 0 8px; color: #1e3a5f; }
-.callout {
-  border-left: 4px solid var(--brand); background: var(--brand-soft);
-  padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 14px 0;
+section.block h3 { font-size: 18.5px; margin: 22px 0 10px; color: #0f6251; }
+p { margin: 12px 0; }
+.map-note {
+  background: var(--accent-soft); border-left: 4px solid var(--accent);
+  padding: 14px 18px; border-radius: 0 12px 12px 0; margin: 14px 0;
 }
-.callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
-.callout.pitch { border-left-color: var(--accent); background: var(--accent-soft); }
 .diagram-box {
   background: #f8fafc; border: 1px solid var(--line); border-radius: 14px;
-  padding: 18px; margin: 16px 0; overflow-x: auto; text-align: center;
+  padding: 18px; margin: 18px 0; overflow-x: auto; text-align: center;
 }
 .diagram-box svg { max-width: 100%; height: auto; }
-.diagram-caption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
-.card {
-  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+.diagram-caption { font-size: 14px; color: var(--muted); margin-top: 8px; }
+.jargon-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 14px;
 }
-.card h4 { margin: 0 0 8px; font-size: 16px; color: var(--brand); }
-.step-list { counter-reset: learnstep; list-style: none; padding: 0; margin: 12px 0; }
-.step-list li {
-  counter-increment: learnstep; position: relative; padding: 14px 16px 14px 54px;
-  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px;
+.jargon-card {
+  background: #f9fbfd; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; font-size: 15.5px;
 }
-.step-list li::before {
-  content: counter(learnstep); position: absolute; left: 14px; top: 14px;
-  width: 28px; height: 28px; border-radius: 50%; background: var(--brand);
-  color: #fff; font-weight: 700; font-size: 14px; display: flex;
-  align-items: center; justify-content: center;
+.jargon-card b {
+  display: inline-block; color: var(--accent); font-size: 15.5px; margin-bottom: 4px;
 }
-.table-wrap { overflow-x: auto; margin: 14px 0; }
-table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 14.5px; }
-th, td { border-bottom: 1px solid var(--line); padding: 11px 14px; text-align: left; vertical-align: top; }
-th { background: #eef3f9; color: #1e3a5f; font-weight: 600; }
+.triple-card {
+  border-radius: 14px; padding: 18px 22px; margin: 16px 0; border: 1px solid var(--line);
+}
+.triple-card.metaphor { background: var(--warm-soft); border-color: #fde68a; }
+.triple-card.story { background: #f8fafc; border-color: #cbd5e1; }
+.triple-card.summary { background: var(--brand-soft); border-color: #6ee7b7; }
+.triple-label {
+  display: inline-block; font-size: 13px; font-weight: 700; padding: 3px 10px;
+  border-radius: 999px; margin-bottom: 8px;
+}
+.triple-card.metaphor .triple-label { background: #fef3c7; color: #92400e; }
+.triple-card.story .triple-label { background: #e2e8f0; color: #1e293b; }
+.triple-card.summary .triple-label { background: #0f6251; color: #fff; }
+.dive-box {
+  border: 1px solid #ddd6fe; background: #fcfbff; border-radius: 16px;
+  padding: 20px 24px; margin: 18px 0;
+}
+.dive-box h3 { color: var(--purple); margin-top: 0; }
+.golden-quote {
+  background: var(--purple-soft); border-left: 4px solid var(--purple);
+  padding: 13px 18px; border-radius: 0 10px 10px 0; margin-top: 14px;
+  font-weight: 600; color: #3b0764;
+}
 code {
-  font: 13.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
+  font: 14.5px/1.55 Consolas, "SFMono-Regular", Menlo, monospace;
   background: #edf2f7; padding: 2px 6px; border-radius: 5px; color: #0f172a;
 }
 pre {
   background: var(--code-bg); color: var(--code-ink); padding: 16px 18px;
-  border-radius: 12px; overflow-x: auto; font: 13.5px/1.6 Consolas, monospace;
+  border-radius: 12px; overflow-x: auto; font: 14px/1.65 Consolas, monospace;
   margin: 12px 0; white-space: pre-wrap;
 }
 pre code { background: none; color: inherit; padding: 0; }
+.line-trans {
+  list-style: none; padding: 0; margin: 12px 0 0;
+}
+.line-trans li {
+  padding: 10px 14px; border-bottom: 1px dashed var(--line); font-size: 15.5px;
+}
+.line-trans li:last-child { border-bottom: none; }
+.recite-box {
+  background: linear-gradient(135deg, #eff6ff 0%, #ecfdf5 100%);
+  border: 2px solid #34d399; border-radius: 16px; padding: 22px 24px;
+  font-size: 17.5px; line-height: 1.95; color: #064e3b;
+}
 details.qa {
-  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
-  margin: 12px 0; background: #fbfdff;
+  border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px;
+  margin: 14px 0; background: #fbfdff;
 }
 details.qa summary {
-  cursor: pointer; font-weight: 600; color: var(--ink); list-style: none;
+  cursor: pointer; font-weight: 700; font-size: 17px; color: var(--ink); list-style: none;
   display: flex; justify-content: space-between; align-items: center; gap: 12px;
 }
 details.qa summary::after {
-  content: "展开答案 ＋"; font-size: 12.5px; color: var(--accent);
-  background: var(--accent-soft); padding: 2px 10px; border-radius: 999px; white-space: nowrap;
+  content: "展开要点 ＋"; font-size: 12.5px; color: var(--accent);
+  background: var(--accent-soft); padding: 3px 11px; border-radius: 999px; white-space: nowrap;
 }
 details.qa[open] summary::after { content: "收起 －"; }
 details.qa .ans {
-  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); color: #1e293b;
+  margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); font-size: 16px;
+}
+.ans ul { margin: 8px 0 10px; padding-left: 22px; }
+.ans li { margin-bottom: 6px; }
+.redline-box {
+  background: var(--rose-soft); border-left: 4px solid var(--rose);
+  padding: 14px 18px; border-radius: 0 12px 12px 0; margin-top: 18px; font-size: 15.5px; color: #881337;
+}
+.pager {
+  display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 28px;
 }
 .tag-badge {
-  display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 6px;
-  font-weight: 600; background: var(--brand-soft); color: var(--brand);
+  display: inline-block; font-size: 12.5px; padding: 2px 9px; border-radius: 6px;
+  font-weight: 700; background: var(--brand-soft); color: var(--brand);
 }
-.tag-badge.p0 { background: var(--danger-soft); color: var(--danger); }
-.tag-badge.p1 { background: var(--warn-soft); color: var(--warn); }
-footer { margin-top: 40px; text-align: center; color: var(--muted); font-size: 13.5px; }
+.tag-badge.p0 { background: var(--rose-soft); color: var(--rose); }
+.tag-badge.p1 { background: var(--warm-soft); color: var(--warm); }
+footer { margin-top: 44px; text-align: center; color: var(--muted); font-size: 14px; }
 @media (max-width: 640px) {
-  main { padding: 16px 12px 60px; }
+  body { font-size: 16.5px; }
+  main { padding: 14px 12px 64px; }
   header.hero, section.block { padding: 20px 18px; }
 }
-</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">← 返回第 0+1 波图文教程总览</a><a class="pill" href="../wave1/index.html">查看前序 Wave 1 安全止血 16 篇报告</a><a class="pill" href="../../index.html">短板总看板</a><a class="pill" href="../../timeline.html">施工时间线</a></nav>
+</style></head><body><main><nav class="topnav"><a class="pill" href="index.html">🏠 返回 10 篇白话精讲总目录</a><a class="pill" href="../../index.html">📋 73 项短板看板</a><a class="pill" href="../../timeline.html">📅 波次时间线</a><a class="pill" href="../wave1/index.html">🛡️ 前序安全止血 16 篇</a></nav>
     <header class="hero">
-      <span class="eyebrow">第 0 波 · 收口与排雷 · 条目 G1 · P0</span>
-      <h1>G1：结构化 JSON 日志、大小轮转与跨异步边界 `correlation_id` 全链路贯通</h1>
-      <p class="lead">消除 HTTP 请求落库变成后台异步任务就「断线失联」的黑盒：统一 `X-Request-ID` 串起网关响应头、3 类后台 Worker 日志与 `AgentMetric` 计费表。</p>
-      <div class="meta-strip">
-        <div class="meta-box"><b>核心能力域</b>可观测性（Observability）/ 跨进程异步追踪 / 防日志伪造与轮转</div>
-        <div class="meta-box"><b>关联 PR / 提交</b>PR #52 (95bb961) + PR #50 (4cbb877)</div>
-        <div class="meta-box"><b>验证结果</b>test_observability.py 等可观测性与三点同号端到端套件全部通过</div>
-        <div class="meta-box"><b>面试重要度</b>★★★★★（Agent 系统必考：异步任务出问题你怎么在 1 分钟内定位全链路？）</div>
+      <span class="eyebrow">第 0 波 · 收口与排雷 · 编号 G1 · 优先级 P0 · PR #52 (95bb961) + PR #50 (4cbb877)</span>
+      <h1>G1：结构化日志与跨进程 `correlation_id`（给异步任务戴上「医院就诊手环」）</h1>
+      <div class="soul-box">
+        <b>🎯 一句话总纲（这一篇的魂）：</b>不管用户点一下按钮后任务被扔进数据库排了多久队、换了哪个后台进程去干活、调了几次大模型扣费，所有记录身上都印着同一个「就诊手环号」，一搜就能串起整条命案现场！
       </div>
     </header>
+    <div class="reassure-bar">
+      <b>☕ 专属老师定心丸：</b>别被「分布式追踪」「异步上下文传播」这种高大上的词唬住！你就想咱们去医院看病：门诊开单和半小时后化验室抽血根本不在一个房间，医院是怎么保证不把你的血样跟别人搞混的？靠手腕上那个条形码手环对不对？G1 干的就是给请求戴手环这件朴素又救命的事！
+    </div>
     
     <section class="block">
-      <h2>1. 零基础秒懂：原来到底出了什么问题？</h2>
-      <div class="callout"><b>一句话生活类比：</b>就像医院挂号时的「就诊手环条码」：不管你从门诊（HTTP `X-Request-ID`）转去待检大厅（数据库任务表），还是稍后由独立化验科进程（后台 Worker）出结果、财务科记账（`AgentMetric.correlation_id`），所有单据印的都是同一个手环号，一搜就能拼出完整病历。</div>
-      <p>在传统同步 Web 应用里，打日志很简单：一个请求进来绑一个 ID 放在协程局部变量 `ContextVar` 里就够了。但 Agent 系统大量重活（流式助教生成、考卷逐题判卷、项目多阶段代码深挖）都是「HTTP 先落库返回，后台任务或独立 Worker 进程稍后认领执行」。</p><p>一旦跨过 PostgreSQL 任务表这道墙，内存里的 `ContextVar` 就彻底丢了！以前出问题时，你看到前端报错拿到 `request_id`，去翻独立 Worker 日志和 `agent_metrics` 模型扣费表，完全不知道哪一次大模型超时对应哪一次用户操作；而且纯文本日志没有大小轮转，长跑还会撑爆磁盘。</p><p>G1 补齐了轻量硬核的可观测底座：基于 `structlog` 向 `stderr` 输出统一 JSON 日志 + `RotatingFileHandler` 自动按体积轮转 + 默认防反射伪造的统一 `X-Request-ID` 中间件 + 把 `correlation_id` 持久化进任务记录并在 Worker 认领时通过 `bind_correlation_context` 恢复，最终落进 `AgentMetric.correlation_id`。</p>
-    </section>
-    
-    <section class="block">
-      <h2>2. 图解架构演进与我的思考过程</h2>
+      <h2>🗺️ 第一站：先看地图，再扫除生词（你在哪？为啥要讲这个？）</h2>
+      <div class="map-note"><b>📍 你现在在全系统的哪个位置：</b>在咱们这个系统里，聊天回复、考卷打分、项目代码深挖全都是「前台先收单、后台慢慢算」的异步活儿。G1 就是贯穿前台网关、数据库任务表、后台打工人（Worker）和财务账单表的「全自动追踪红线」。</div>
       <div class="diagram-box">
         
-<svg viewBox="0 0 880 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="G1 跨异步边界 correlation_id 三点同号传播链路图">
-  <rect x="10" y="10" width="860" height="270" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
-  <rect x="25" y="55" width="180" height="95" rx="12" fill="#1e3a5f"/>
-  <text x="115" y="82" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">1. RequestContextMiddleware</text>
-  <text x="115" y="104" text-anchor="middle" fill="#bfdbfe" font-size="11">默认服务端自签防伪造反射</text>
-  <text x="115" y="122" text-anchor="middle" fill="#93c5fd" font-size="11">trust_request_id_header 可选开启</text>
-  <text x="115" y="140" text-anchor="middle" fill="#fde68a" font-size="11">回写 X-Request-ID == 错误信封 ID</text>
+<svg viewBox="0 0 880 275" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="G1 医院就诊手环跨进程追踪图">
+  <rect x="10" y="10" width="860" height="255" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
 
-  <line x1="205" y1="102" x2="240" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
+  <rect x="24" y="48" width="182" height="96" rx="12" fill="#1e3a5f"/>
+  <text x="115" y="76" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="bold">1. 门诊挂号（API 入口）</text>
+  <text x="115" y="99" text-anchor="middle" fill="#bfdbfe" font-size="11.5">不轻信外人自带假手环</text>
+  <text x="115" y="118" text-anchor="middle" fill="#fde68a" font-size="11.5">服务端新发 X-Request-ID</text>
 
-  <rect x="240" y="55" width="190" height="95" rx="12" fill="#eff6ff" stroke="#60a5fa"/>
-  <text x="335" y="82" text-anchor="middle" fill="#1e3a8a" font-size="13" font-weight="bold">2. PostgreSQL 跨进程接力</text>
-  <text x="335" y="104" text-anchor="middle" fill="#334155" font-size="11.5">StudyMessage / ScoringRun</text>
-  <text x="335" y="122" text-anchor="middle" fill="#334155" font-size="11.5">ProjectRun 持久化 correlation_id</text>
-  <text x="335" y="140" text-anchor="middle" fill="#0f5c4d" font-size="11" font-weight="bold">跨越进程与时间边界保存</text>
+  <line x1="206" y1="96" x2="242" y2="96" stroke="#0f6251" stroke-width="2.5"/>
 
-  <line x1="430" y1="102" x2="465" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
+  <rect x="242" y="48" width="192" height="96" rx="12" fill="#eef4ff" stroke="#60a5fa"/>
+  <text x="338" y="76" text-anchor="middle" fill="#1e3a8a" font-size="13.5" font-weight="bold">2. 写进病历本（数据库）</text>
+  <text x="338" y="99" text-anchor="middle" fill="#334155" font-size="11.5">聊天 / 判卷 / 项目任务入库时</text>
+  <text x="338" y="118" text-anchor="middle" fill="#0f6251" font-size="11.5" font-weight="bold">把手环号一起存进表里！</text>
 
-  <rect x="465" y="55" width="185" height="95" rx="12" fill="#ecfdf5" stroke="#34d399"/>
-  <text x="557" y="82" text-anchor="middle" fill="#065f46" font-size="13" font-weight="bold">3. Worker 认领恢复绑定</text>
-  <text x="557" y="104" text-anchor="middle" fill="#047857" font-size="11.5">bind_correlation_context()</text>
-  <text x="557" y="122" text-anchor="middle" fill="#047857" font-size="11.5">注入 structlog ContextVars</text>
-  <text x="557" y="140" text-anchor="middle" fill="#065f46" font-size="11">退出时 finally 干净 reset</text>
+  <line x1="434" y1="96" x2="470" y2="96" stroke="#0f6251" stroke-width="2.5"/>
 
-  <line x1="650" y1="102" x2="685" y2="102" stroke="#0f5c4d" stroke-width="2.5"/>
+  <rect x="470" y="48" width="188" height="96" rx="12" fill="#e8f6f2" stroke="#34d399"/>
+  <text x="564" y="76" text-anchor="middle" fill="#065f46" font-size="13.5" font-weight="bold">3. 化验科接单（Worker）</text>
+  <text x="564" y="99" text-anchor="middle" fill="#047857" font-size="11.5">独立进程从库里捞出任务</text>
+  <text x="564" y="118" text-anchor="middle" fill="#047857" font-size="11.5">重新戴上手环再干活</text>
 
-  <rect x="685" y="55" width="170" height="95" rx="12" fill="#0f5c4d"/>
-  <text x="770" y="82" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">4. 三点同号汇聚</text>
-  <text x="770" y="104" text-anchor="middle" fill="#a7f3d0" font-size="11.5">① HTTP X-Request-ID 头</text>
-  <text x="770" y="122" text-anchor="middle" fill="#a7f3d0" font-size="11.5">② Worker stderr JSON 日志</text>
-  <text x="770" y="140" text-anchor="middle" fill="#fde68a" font-size="11.5">③ AgentMetric.correlation_id</text>
+  <line x1="658" y1="96" x2="692" y2="96" stroke="#0f6251" stroke-width="2.5"/>
 
-  <rect x="40" y="178" width="800" height="80" rx="10" fill="#fffbeb" stroke="#fbbf24"/>
-  <text x="60" y="202" fill="#92400e" font-size="13" font-weight="bold">安全防伪与零泄密设计：</text>
-  <text x="60" y="224" fill="#78350f" font-size="12">• 防头反射注入：默认 trust_request_id_header=False 服务端强制新签 ID；开启受信反代后亦严格校验 ^[A-Za-z0-9._:-]{1,128}$</text>
-  <text x="60" y="244" fill="#78350f" font-size="12">• 源头零记录敏感面：访问日志仅打 method / path / status / duration_ms（绝不记录 Authorization/Cookie/Query/Body）+ 大小轮转</text>
+  <rect x="692" y="48" width="162" height="96" rx="12" fill="#0f6251"/>
+  <text x="773" y="76" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="bold">4. 三处同号闭环</text>
+  <text x="773" y="98" text-anchor="middle" fill="#a7f3d0" font-size="11.5">① 网页响应头 X-Request-ID</text>
+  <text x="773" y="116" text-anchor="middle" fill="#a7f3d0" font-size="11.5">② Worker JSON 日志</text>
+  <text x="773" y="134" text-anchor="middle" fill="#fde68a" font-size="11.5">③ 模型扣费表 correlation_id</text>
+
+  <rect x="28" y="168" width="824" height="76" rx="10" fill="#fff8eb" stroke="#fcd34d"/>
+  <text x="48" y="193" fill="#92400e" font-size="13" font-weight="bold">顺手解决两个运维痛点：</text>
+  <text x="48" y="214" fill="#78350f" font-size="12">• 结构化 JSON 日志（structlog）：不再是一坨乱糟糟的纯文本句子，每条日志都是带字段的 JSON，机器一秒筛选。</text>
+  <text x="48" y="233" fill="#78350f" font-size="12">• 自动大小轮转（RotatingFileHandler）：日志写满规定大小自动打包切新文件，跑一年也不会把你的硬盘撑爆！</text>
 </svg>
         
-        <div class="diagram-caption">图 2：G1 从 `X-Request-ID` 入口防伪、PostgreSQL 任务持久化接力到 Worker ContextVar 恢复与 `AgentMetric` 落库的闭环</div>
+        <div class="diagram-caption">一眼看懂 G1：靠数据库任务记录当「接力棒」，把手环号从前台 API 一路传给独立后台进程和模型账单表</div>
       </div>
-      <h3>思考推演：为什么选这个方案而不是别的捷径？</h3>
-      <p>做请求关联追踪最容易犯两个错误：一是默认无条件信任并回显客户端发来的 `X-Request-ID`（违背 E3/F7 安全契约，让不可信客户端能伪造日志追踪号或做头反射污染）；二是只靠进程内 `ContextVar` 传递，忘了独立进程 `project_worker` / `assessment_worker` 根本不在 API 进程内存里！</p><p>因此我们在 `RequestContextMiddleware` 中采用默认防反射策略（`trust_request_id_header=False`）：直连模式下服务端一律生成全新 ID 并统一写入响应头 `X-Request-ID` 与 F7 错误信封的 `request_id`；仅当部署在受控网关后显式开启 `trust_request_id_header=True` 且入站 `X-Request-ID` / `X-Trace-ID` 匹配 `^[A-Za-z0-9._:-]{1,128}$` 时才予采纳。同时访问日志坚持「源头最小化」，只记录 `method / path / status / duration_ms`，从根源杜绝请求头 Token、Cookie 或查询参数落盘。</p><p>跨越异步边界时，入队阶段把 `current_correlation_id()` 写入 `StudyMessage`、`ScoringRun`（评分任务）与 `ProjectRun`（项目分析任务）；Worker 认领步骤后通过 `with bind_correlation_context(correlation_id, trace_id):` 恢复上下文，下游 `AgentAdapter.complete` 落库 `AgentMetric` 时自动写入同一 `correlation_id`（`027_metric_correlation.sql`）。</p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>候选方案</th><th>优点</th><th>致命缺陷 / 代价</th><th>最终裁决</th></tr></thead>
-          <tbody><tr><td><b>直接引重型 OpenTelemetry SDK + 独立 Collector 容器</b></td><td>云原生标准组件齐全</td><td>增加本地单机容器编排负担，且违背 ADR-0003 不引入重厂商/遥测 SDK 的轻量可控原则</td><td>拒绝（第 4 波 K3 按需对齐轻量 Span Schema）</td></tr><tr><td><b>在几十个业务函数签名里层层显式传 `correlation_id` 参数</b></td><td>调用链显式</td><td>严重污染领域函数接口，漏传一处即断链</td><td>拒绝</td></tr><tr><td><b>入队落库持久化 + Worker 入口 `bind_correlation_context` + `structlog` stderr JSON + `RotatingFileHandler`</b></td><td>跨进程不断链、零侵入业务函数、API/Worker/DB 三点同号直接联查</td><td>需为 `agent_metrics` 补齐迁移列并覆盖 3 条异步消费入口</td><td>采纳（G1）</td></tr></tbody>
-        </table>
+      <h3>📖 术语人话翻译表（先把黑话扒光，绝不带着问号往下走）</h3>
+      <div class="jargon-grid"><div class="jargon-card"><b>🔹 correlation_id / X-Request-ID（关联追踪号）</b><div>人话就是：给每一次用户操作发的「唯一身份证号 / 就诊手环号」，用它能把分散在各处的记录拼成完整故事。</div></div><div class="jargon-card"><b>🔹 structlog（结构化日志库）</b><div>人话就是：把以前给人肉眼看的「流水账文字日志」，变成带键值对的「标准 JSON 表格行」，方便直接搜索过滤。</div></div><div class="jargon-card"><b>🔹 ContextVar（协程上下文变量）</b><div>人话就是：当前正在干活的这个小任务随身背着的「隐形小书包」，不用把身份证号写在每个函数的括号里传来传去，随用随取。</div></div><div class="jargon-card"><b>🔹 RotatingFileHandler（轮转文件处理器）</b><div>人话就是：「自动换纸的账本」——这本写满 10MB 就自动封存成 <code>.1</code> 旧本子，换一本新账本继续写，最多留几本，防撑爆硬盘。</div></div></div>
+    </section>
+    
+    <section class="block">
+      <h2>🔁 第二站：核心概念连讲三遍（比喻 + 故事 + 工程总结，刻进脑子里！）</h2>
+      <div class="triple-card metaphor">
+        <span class="triple-label">第 1 遍 · 生活大白话比喻（贯穿全文）</span>
+        <p style="margin:6px 0 0">咱一直用<strong>「医院就诊手环」</strong>来想这件事：你在门诊挂号（发 HTTP 请求），护士给你手腕戴上一个印着唯一编号的手环（服务端签发 <code>X-Request-ID</code>）；你去等候区坐着等叫号（任务写进 PostgreSQL 数据库）；二十分钟后，另一栋楼里的化验科医生（独立的 <code>project_worker</code> 后台进程）拿到你的检验单，第一件事就是扫一下单子上的手环号录入机器（恢复到 <code>ContextVar</code>），最后财务科扣化验费（写 <code>AgentMetric</code> 大模型指标表）也印上同一个号！</p>
+      </div>
+      <div class="triple-card story">
+        <span class="triple-label">第 2 遍 · 真实翻车小故事（如果不这么干会怎样？）</span>
+        <p>咱们讲个以前的翻车小故事你就全明白了：没做 G1 之前，有一天你交了一份考卷，前端转了半天圈提示判卷失败。你想查查到底是哪道题、大模型返回了啥错误。</p><p>结果你打开 API 日志一看，只有冷冰冰一句 <code>POST /submit 200 OK</code>——因为交卷接口只是把任务塞进数据库就下班了！真正干判卷重活的是另一个完全独立的 Python 进程 <code>project_worker</code>。它的内存跟 API 进程八竿子打不着，内存里的 <code>ContextVar</code>（隐形小书包）根本跨不过进程这道墙！</p><p>你再去翻数据库里的模型调用表 <code>agent_metrics</code>，里面躺着几十条超时记录，全都长得一模一样，根本分不清哪一条是你刚才点按钮触发的！现在有了 G1，入库时存手环号、出库干活时重新背回小书包，你在浏览器报错框里复制下 <code>request_id</code>，去日志和数据库一搜，前因后果一秒钟全出来了！</p>
+      </div>
+      <div class="triple-card summary">
+        <span class="triple-label">第 3 遍 · 精炼工程版总结（记住这句话！）</span>
+        <p style="margin:6px 0 0;font-weight:600;color:#064e3b">记住这句话：G1 通过「入口统一签发 X-Request-ID + 异步任务落库携带 correlation_id + Worker 认领期 ContextVar 上下文恢复 + AgentMetric 持久化关联列」，在不侵入中间业务函数签名的前提下，打通了跨协程、跨进程的端到端可观测闭环。</p>
       </div>
     </section>
     
     <section class="block">
-      <h2>3. 硬核拆解：具体改了哪些代码？怎么验证它真的有效？</h2>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>文件路径</th><th>核心改动</th><th>解决什么边界问题</th></tr></thead>
-          <tbody><tr><td><code>server/app/observability.py</code></td><td>实现 structlog stderr JSON 渲染、RotatingFileHandler 体积轮转、RequestContextMiddleware 统一 X-Request-ID 与 bind_correlation_context</td><td>统一日志结构、轮转防爆盘与跨异步上下文绑定</td></tr><tr><td><code>server/migrations/027_metric_correlation.sql</code></td><td>为 agent_metrics 表新增 correlation_id 列与查询索引</td><td>让每次付费模型调用可精准关联回触发请求</td></tr><tr><td><code>server/app/services/study_chat.py</code></td><td>聊天消息入库保存关联 ID，后台生成协程恢复绑定上下文</td><td>打通流式学习对话异步追踪</td></tr><tr><td><code>server/app/services/assessment_jobs.py &amp; assessment_worker.py</code></td><td>ScoringRun 入队保存关联 ID，Worker 认领执行期恢复绑定</td><td>打通独立进程考试判卷追踪</td></tr><tr><td><code>server/app/services/project_jobs.py &amp; project_worker.py</code></td><td>ProjectRun 入队保存关联 ID，多阶段代码分析执行期恢复绑定</td><td>打通项目深挖 Worker 追踪</td></tr><tr><td><code>server/tests/test_observability.py</code></td><td>覆盖 JSON 格式化、轮转、trust_request_id_header 开关及 study_chat / assessment_worker / project_worker 三点同号端到端实测</td><td>在真实隔离 PG 库上验证跨进程不断链</td></tr></tbody>
-        </table>
-      </div>
-      <h3>默认防伪签发 + 受信网关白名单采纳（server/app/observability.py 真实逻辑）</h3><p>默认绝不反射客户端自带的任意头；开启受信代理开关后也必须通过严格的字符集与长度正则校验：</p><pre><code>if existing:
-    correlation_id = existing
-elif trust_header:
-    headers = Headers(scope=scope)
-    correlation_id = _accepted_id(headers.get(REQUEST_ID_HEADER), generate=True)
-    trace_id = _accepted_id(headers.get(TRACE_ID_HEADER), generate=False)
-else:
-    correlation_id = new_correlation_id()
-    trace_id = &quot;&quot;
-state[&quot;request_id&quot;] = correlation_id</code></pre>
-      <h3>真实隔离环境验证回执</h3>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>测试场景</th><th>实测结果</th><th>命令 / 证据锚点</th></tr></thead>
-          <tbody><tr><td>三点同号端到端隔离实测</td><td>验证 HTTP X-Request-ID == Worker stderr JSON 日志 == AgentMetric.correlation_id 在 3 条异步链路全一致</td><td><code>pytest tests/test_observability.py -q</code></td></tr><tr><td>防反射与错误信封对齐验证</td><td>默认丢弃外部伪造 X-Request-ID，且响应头与 4xx/5xx 错误信封 request_id 严格相等</td><td><code>pytest tests/test_observability.py -q</code></td></tr></tbody>
-        </table>
-      </div>
+      <h2>🐢 第三站：难点慢放室（越反直觉、面试官越爱抠的地方，咱停下来掰碎了讲）</h2>
+      
+        <div class="dive-box">
+          <h3>🐢 慢放深挖 1：慢放深挖 1：客户端请求头里如果自己带了一个 `X-Request-ID`，咱们能直接信吗？</h3>
+          <p>注意啊，重点来了！很多初学者写中间件，第一行就写：<code>id = request.headers.get(&#x27;X-Request-ID&#x27;) or uuid4()</code>——意思是「客户端传了我就用它的，没传我自己造一个」。面试官一听这句，马上就能给你挖坑！</p><p>你想啊，如果坏人故意在请求头里塞一个叫 <code>admin-login-success</code> 的假 ID，或者干脆塞换行符和一万个乱码字符，又或者故意填一个别人正在用的 ID 呢？你的日志和错误账单瞬间就被人伪造污染了（这在安全上叫日志伪造 / 头反射风险）！</p><p>那咱们怎么做的？在 <code>observability.py</code> 里，开关 <code>trust_request_id_header</code> <strong>默认是关掉的（<code>False</code>）</strong>！只要不是部署在咱们自己完全掌控的反向代理网关后面，外人传什么 ID 我们一律无视，服务端强行重新签发干净的新 ID；就算以后开了受信网关模式，也必须过一道极其严格的正则安检（只许字母数字和有限符号，长度不超 128），半点脏东西都进不来！</p>
+          <div class="golden-quote">💎 面试镇场金句：默认不信任外部入站追踪头（trust_request_id_header=False），服务端强制自签发并对齐错误信封 request_id，从入口根除日志伪造与头反射污染。</div>
+        </div>
+        
+        <div class="dive-box">
+          <h3>🐢 慢放深挖 2：慢放深挖 2：怎么保证日志里绝对不会不小心把用户的密码或 API Key 打印出来？</h3>
+          <p>很多人的做法是：先把请求头、请求参数全打印出来，然后再写一堆正则表达式去把 <code>password</code>、<code>token</code> 替换成星号 <code>***</code>。但这种「先收脏水再过滤」的做法百密一疏，哪天新加个字段名没写进正则就泄密了！</p><p>我们的做法更干脆，叫<strong>「源头最小化白名单」</strong>：在 <code>RequestContextMiddleware</code> 记录每次 HTTP 请求完成时，我们只往日志里写死四个绝对安全的数字和路径字段：<code>method</code>（方法）、<code>path</code>（路径）、<code>status</code>（状态码）、<code>duration_ms</code>（耗时毫秒）。</p><p>至于请求头（里面有登录 <code>Authorization</code>）、Cookie、网址问号后面的查询参数、请求体正文？压根就不采集！连门都不让它们进，自然就永远不存在泄露的可能。</p>
+          <div class="golden-quote">💎 面试镇场金句：相比事后正则脱敏的百密一疏，访问日志最稳妥的安全防线是源头白名单采集——仅记录 method/path/status/duration_ms 四个安全标量，绝不触碰 Header 与 Payload。</div>
+        </div>
+        
     </section>
     
     <section class="block">
-      <h2>4. 我该如何上手把这块彻底学会？（3 步实操 + 自测闪卡）</h2>
-      <ol class="step-list"><li><b>第 1 步：顺着一条请求的「一生」走读 4 个源码锚点</b><br>依次打开 `server/app/observability.py`（`RequestContextMiddleware`）→ `server/app/services/assessment_jobs.py`（写入 `ScoringRun`）→ `assessment_worker.py`（`bind_correlation_context`）→ `llm.py`（写入 `AgentMetric.correlation_id`），5 分钟即可贯通。</li><li><b>第 2 步：在浏览器 Network 面板观察 `X-Request-ID`</b><br>打开本地验收实例点击任意接口，查看响应头 `X-Request-ID`（出错时与响应 JSON 的 `request_id` 完全一致），再用该 ID 在日志与 `agent_metrics` 表中检索整条链路。</li><li><b>第 3 步：阅读 `server/tests/test_observability.py` 的跨进程断言</b><br>看测试如何在 HTTP 请求早已结束后，手动驱动 `assessment_worker` 与 `project_worker` 跑完一步，并同时断言 `stderr` 捕获的 JSON 行与数据库 `AgentMetric` 行的 `correlation_id` 完全相等。</li></ol>
-      <h3>合上代码自测一下（点击展开答案）</h3>
-      <details class="qa"><summary>自测题 1：为什么仅靠 Python `contextvars.ContextVar` 无法解决 CareerPilot 评分与项目分析任务的追踪断链？</summary><div class="ans">`ContextVar` 只在同一进程的父子协程创建时继承；而考试评分和项目深挖是由独立的 `app.project_worker` 进程轮询 PostgreSQL 任务表异步认领执行的，必须把 `correlation_id` 持久化进数据库任务记录再在 Worker 侧恢复。</div></details><details class="qa"><summary>自测题 2：为什么 `trust_request_id_header` 默认设为 `False`？</summary><div class="ans">当服务未部署在已剥离外部头的受控反向代理之后时，若直接采纳并回显客户端发来的 `X-Request-ID`，攻击者可伪造任意已有请求 ID 混淆审计日志（Log Spoofing）。默认服务端新签 ID 最安全。</div></details><details class="qa"><summary>自测题 3：相比写复杂的正则去日志里替掉密码，G1 的 HTTP 访问日志是怎么防敏感凭据泄露的？</summary><div class="ans">采用「结构化白名单最小采集」原则：`http.request.completed` 事件只记录 `method`、`path`、`status` 和 `duration_ms` 四个安全标量字段，从源头绝不采集 `Authorization`、`Cookie`、Query 参数或请求/响应正文。</div></details>
+      <h2>🔍 第四站：极简代码翻译官（只看最核心几行，逐句翻译成人话）</h2>
+      <p style="font-size:15px;color:var(--muted)">📂 真实源码落点：<code>server/app/observability.py</code> ｜ <code>server/app/services/assessment_worker.py</code> ｜ <code>server/migrations/027_metric_correlation.sql</code></p>
+      <p>咱们看后台打工人（Worker）从数据库抢到活儿之后，怎么只用 2 行代码把「手环」重新戴回手上：</p>
+      <pre><code>with bind_correlation_context(claim.correlation_id, claim.trace_id):
+    log.info(&quot;assessment.step.started&quot;, run_id=claim.run_id, step_id=claim.step_id)
+    # 下面不管调多少层函数去请求大模型，都会自动带上这个 correlation_id！</code></pre>
+      <ul class="line-trans"><li><code>with bind_correlation_context(...):</code><br>👉 <b>人话翻译：</b>打开隐形小书包，把数据库任务单里存着的 <code>correlation_id</code> 塞进去；而且 <code>with</code> 语句保证干完活（哪怕中途报错崩了）也会在退出时自动把书包清空，绝不串给下一个任务！</li><li><code>log.info(&quot;assessment.step.started&quot;, ...)</code><br>👉 <b>人话翻译：</b>这时候打出来的 JSON 日志，自动就会附带一列 <code>&quot;correlation_id&quot;: &quot;xxx&quot;</code>，不用手动传参。</li><li><code># 下游调大模型...</code><br>👉 <b>人话翻译：</b>最妙的地方：底层 <code>llm.py</code> 记账写 <code>AgentMetric</code> 表时，自己去小书包里一摸就能拿到同一个号写进数据库！</li></ul>
     </section>
     
     <section class="block">
-      <h2>5. 上海 AI Agent 岗面试实战：怎么讲出高薪感 & 应对毒辣追问</h2>
-      <div class="callout pitch">
-        <b>🎤 60 秒主动出击讲法（直接背诵内化）：</b><br>
-        针对 Agent 系统大量采用『HTTP 入队 + 独立 Worker 进程异步执行』导致排障断链的痛点，我在 G1 落地了基于 `structlog` 的 `stderr` 结构化 JSON 日志、大小轮转与跨异步边界 `correlation_id` 全链路贯通。入口层默认服务端自签 `X-Request-ID` 防止外部伪造反射并对齐错误信封 `request_id`；跨进程边界将 `correlation_id` 持久化进 `StudyMessage`、`ScoringRun` 和 `ProjectRun`，Worker 抢单后通过 `bind_correlation_context` 恢复到 `ContextVar`，最终实现 HTTP 响应头、Worker JSON 日志与 PostgreSQL `AgentMetric.correlation_id` 三点同号。
-      </div>
-      <h3>资深面试官大概率顺着追问的深水区问题</h3>
-      <details class="qa" open><summary>🔥 面试官追问 1：如果一个项目深挖任务失败后被用户第二天点『重试』，它的 correlation_id 应该沿用昨天的还是生成新的？</summary><div class="ans"><p><b>考察意图：</b>考察对请求级因果追踪（Correlation ID）与业务作业实体（Run ID）语义边界的理解。</p><p><b>满分回答框架：</b>必须分开建模：`run_id` 标识业务作业生命周期，而第二天用户点击重试发起的新 HTTP 请求是一次全新的触发动作，应绑定当次请求的新 `correlation_id` 来追踪本次重试的模型调用与日志，通过 `run_id` 串联多次尝试，通过 `correlation_id` 隔离单次触发。</p></div></details><details class="qa" open><summary>🔥 面试官追问 2：多协程在同一进程里交错执行，A 任务的 `bind_correlation_context` 会污染 B 任务吗？</summary><div class="ans"><p><b>考察意图：</b>考察 Python `asyncio` + `contextvars` 底层机制。</p><p><b>满分回答框架：</b>不会。每个 `asyncio.Task` 拥有独立的 `Context` 快照，且 `bind_correlation_context` 是基于 `ContextVar.set/reset` Token 的 `contextmanager`，在 `finally` 块严格回退到进入前状态，即使任务抛异常或被 `CancelledError` 取消也绝不泄漏。</p></div></details><details class="qa" open><summary>🔥 面试官追问 3：Windows 下 API 进程和独立 Worker 进程如果同时写同一个日志文件做 `RotatingFileHandler` 轮转会发生什么？</summary><div class="ans"><p><b>考察意图：</b>考察跨平台生产运维实战经验。</p><p><b>满分回答框架：</b>Windows 文件系统对打开的文件句柄加共享锁，多进程写同一文件在触发 `doRollover()` 重命名时会抛 `PermissionError`！所以我们在 `deploy/start-personal.ps1` 等启动脚本中将 API 与 Worker 的日志分流到各自独立的文件句柄，再依靠 JSON 结构里的同一 `correlation_id` 做逻辑关联查询。</p></div></details>
-      <div class="callout warn">
-        <b>⚠️ 叙事诚实红线（绝对不要吹过头的地方）：</b>
-        <ul style="margin:6px 0 0;padding-left:20px"><li>这是遵循 ADR-0003 零重型遥测 SDK 原则构建的 `structlog` JSON + PG `AgentMetric` 三点关联底座；完整的父子层级 OpenTelemetry GenAI Span 树与前端轨迹回放将在第 4 波 `K3` 演进落地。</li></ul>
+      <h2>🎯 第五站：收尾上考场（30 秒背诵稿 + 连环追问拆解）</h2>
+      <h3>① 🎤 30 秒面试背诵版（在车上念三遍，张嘴就能直接说！）</h3>
+      <div class="recite-box">针对 Agent 系统里大量任务是『HTTP 先落库返回、独立 Worker 进程异步执行』导致日志断链的问题，我用 <code>structlog</code> 做了统一 <code>stderr</code> JSON 日志、大小轮转和端到端 <code>correlation_id</code> 追踪。入口处默认不信任客户端伪造头，由服务端统一签发 <code>X-Request-ID</code>；跨进程边界把这个 ID 存进聊天、判卷和项目分析的任务表里，后台 Worker 抢到任务后用 <code>ContextVar</code> 上下文管理器一键恢复，最终让 HTTP 响应头、Worker 日志和数据库 <code>AgentMetric</code> 扣费表三处同号，线上排障拿一个 ID 就能一秒串起全链路。</div>
+
+      <h3 style="margin-top:28px">② 🔥 面试官大概率追问的 4 个问题 + 答题要点</h3>
+      
+        <details class="qa" open>
+          <summary>🔥 必考追问 1：为什么光靠 Python 自带的 `ContextVar` 解决不了你们的追踪问题？</summary>
+          <div class="ans">
+            <p style="margin-top:0;color:var(--muted);font-size:15px">🎯 <b>面试官潜台词：</b>考你分不分得清「同进程异步协程」和「跨进程后台队列」。</p>
+            <p><b>🗣️ 开口第一句定调：</b>因为 <code>ContextVar</code> 只能跨协程，跨不了操作系统进程和数据库持久队列：</p>
+            <ul><li>在同一个进程里 <code>asyncio.create_task</code> 时，子任务确实会自动继承父协程的 <code>ContextVar</code>。</li><li>但我们的考试判卷（<code>ScoringRun</code>）和项目分析（<code>ProjectRun</code>）是由另一个独立启动的 <code>app.project_worker</code> 进程去轮询 PostgreSQL 认领的，两个进程内存完全隔离，必须拿数据库字段当接力棒。</li></ul>
+          </div>
+        </details>
+        
+        <details class="qa" open>
+          <summary>🔥 必考追问 2：同一个 Worker 进程里如果有多个异步任务交替执行，A 任务的追踪号会不会串到 B 任务头上？</summary>
+          <div class="ans">
+            <p style="margin-top:0;color:var(--muted);font-size:15px">🎯 <b>面试官潜台词：</b>考察对 <code>asyncio</code> 任务上下文隔离机制的底层理解。</p>
+            <p><b>🗣️ 开口第一句定调：</b>绝对不会串，这有双保险机制：</p>
+            <ul><li><strong>第一层（语言级隔离）</strong>：Python 每个 <code>asyncio.Task</code> 都有自己独立的 <code>Context</code> 副本，A 协程 <code>await</code> 让出 CPU 时，B 协程看到的是 B 自己的 <code>ContextVar</code>。</li><li><strong>第二层（生命周期回退）</strong>：我们的 <code>bind_correlation_context</code> 在 <code>finally</code> 块里严格调用 <code>token.reset()</code>，任务一结束立刻还原现场。</li></ul>
+          </div>
+        </details>
+        
+        <details class="qa" open>
+          <summary>🔥 必考追问 3：在 Windows 系统上，如果让 API 进程和 Worker 进程同时往同一个 `.log` 文件里写并开启自动轮转，会发生什么事故？</summary>
+          <div class="ans">
+            <p style="margin-top:0;color:var(--muted);font-size:15px">🎯 <b>面试官潜台词：</b>超经典的跨平台运维实战题！</p>
+            <p><b>🗣️ 开口第一句定调：</b>在触发轮转改名的一瞬间会直接报 <code>PermissionError</code> 崩溃！</p>
+            <ul><li>Linux 允许对正在打开的文件改名，但 Windows 文件系统会锁死被其他进程打开的文件句柄；A 进程想把 <code>app.log</code> 改名成 <code>app.log.1</code> 时，因为 B 进程还攥着句柄不放，直接报错失败。</li><li>所以我们把 API 进程和 Worker 进程输出到各自独立的日志文件，再靠 JSON 里的同一个 <code>correlation_id</code> 逻辑关联。</li></ul>
+          </div>
+        </details>
+        
+        <details class="qa" open>
+          <summary>🔥 必考追问 4：如果用户昨天跑失败的任务，今天点了一下「重试」，应该用昨天的旧 correlation_id 还是发一个新的？</summary>
+          <div class="ans">
+            <p style="margin-top:0;color:var(--muted);font-size:15px">🎯 <b>面试官潜台词：</b>考你对业务实体 ID（Run ID）与单次请求追踪 ID（Correlation ID）边界的理解。</p>
+            <p><b>🗣️ 开口第一句定调：</b>作业 ID（<code>run_id</code>）不变，但当次触发的 <code>correlation_id</code> 必须用今天新签发的：</p>
+            <ul><li><code>run_id</code> 代表「这件工作本身」，串联昨天和今天的所有历史尝试。</li><li><code>correlation_id</code> 代表「今天用户点击重试这一下引发的调用链」，用新号才能把今天这次模型调用与昨天的失败日志干净区分开。</li></ul>
+          </div>
+        </details>
+        
+
+      <div class="redline-box">
+        <b>⚠️ 诚实边界提醒（守住这里绝不翻车）：</b>
+        <ul style="margin:6px 0 0;padding-left:20px"><li>记住：我们入口用的是统一的 <code>X-Request-ID</code>（以及可选的 <code>X-Trace-ID</code>），默认开关叫 <code>trust_request_id_header=False</code>，不要说成配了什么 IP 网段白名单或部署了重型 Jaeger 集群。</li></ul>
       </div>
     </section>
-    <footer>CareerPilot 工业级 Agent 架构演进教程 · 零外部依赖离线单页 HTML · 所有结论与代码行号均锚定真实合入提交</footer></main></body></html>
+    <div class="pager"><a class="pill" href="F3.html">← 上一篇：F3</a><a class="pill" href="I2.html">下一篇：I2 →</a></div><footer>CareerPilot 专属技术老师精讲讲义 · 零外部依赖离线 HTML · 每一处路径、函数名与机制均严格对应仓库 dev 分支真实源码</footer></main></body></html>
