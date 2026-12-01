@@ -460,3 +460,46 @@ def test_diff_manifests_catches_prompt_and_tool_edits_and_eval_gates(tmp_path):
     assert _cli(["snapshot", "--out", str(snap_path)]) == 0
     assert json.loads(snap_path.read_text(encoding="utf-8")) == base
     assert _cli(["diff", "--base", str(snap_path)]) == 0
+
+
+@pytest.mark.asyncio
+async def test_agent_adapter_isolates_fingerprint_lookup_failure(monkeypatch, mock_private_billing):
+    from app.services import prompt_registry
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(prompt_registry, "resolve_call_fingerprint", boom)
+
+    recorded: list[dict] = []
+
+    async def fake_record(self, **kwargs):
+        recorded.append(kwargs)
+
+    monkeypatch.setattr(AgentAdapter, "_record_metric", fake_record)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "resp-d4-fail-open",
+                "model": SYNTHETIC_CFG["model"],
+                "choices": [{"finish_reason": "stop", "message": {"content": "still ok"}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+            },
+        )
+
+    install_model_transport(monkeypatch, httpx.MockTransport(handler))
+
+    res = await AgentAdapter().complete(
+        prompt_messages(STRICT_JUDGE_SYSTEM, "payload"),
+        cfg=SYNTHETIC_CFG,
+        tools=TEACHING_VISUAL_TOOLS,
+    )
+    assert res.ok and res.content == "still ok"
+    assert res.meta["prompt_bundle_version"] == "unregistered"
+    assert res.meta["prompt_sha256"] is None
+    assert "tool_schema_sha256" not in res.meta
+    assert recorded[-1]["prompt_bundle_version"] == "unregistered"
+    assert recorded[-1]["prompt_sha256"] is None
+    assert recorded[-1]["tool_schema_sha256"] is None

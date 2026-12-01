@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -131,70 +132,76 @@ class PromptRegistry:
     """Registry of production prompt & tool schema bundles with cached fingerprint index."""
 
     def __init__(self) -> None:
+        self._lock = threading.RLock()
         self._specs: dict[str, PromptBundleSpec] = {}
         self._by_version: dict[str, PromptBundleSpec] = {}
         self._index: _RuntimeIndex | None = None
 
     def register(self, spec: PromptBundleSpec) -> PromptBundleSpec:
-        if spec.bundle_id in self._specs:
-            raise ValueError(f"Duplicate bundle_id: {spec.bundle_id}")
-        if spec.bundle_version in self._by_version:
-            raise ValueError(f"Duplicate bundle_version: {spec.bundle_version}")
-        self._specs[spec.bundle_id] = spec
-        self._by_version[spec.bundle_version] = spec
-        self._index = None
-        return spec
+        with self._lock:
+            if spec.bundle_id in self._specs:
+                raise ValueError(f"Duplicate bundle_id: {spec.bundle_id}")
+            if spec.bundle_version in self._by_version:
+                raise ValueError(f"Duplicate bundle_version: {spec.bundle_version}")
+            self._specs[spec.bundle_id] = spec
+            self._by_version[spec.bundle_version] = spec
+            self._index = None
+            return spec
 
     def get(self, key: str) -> PromptBundleSpec | None:
-        return self._specs.get(key) or self._by_version.get(key)
+        with self._lock:
+            return self._specs.get(key) or self._by_version.get(key)
 
     def list_specs(self) -> list[PromptBundleSpec]:
-        return [self._specs[k] for k in sorted(self._specs)]
+        with self._lock:
+            return [self._specs[k] for k in sorted(self._specs)]
 
     def invalidate_cache(self) -> None:
-        self._index = None
+        with self._lock:
+            self._index = None
 
     def _build_index(self) -> _RuntimeIndex:
-        if self._index is not None:
+        with self._lock:
+            if self._index is not None:
+                return self._index
+
+            by_prompt_sha256: dict[str, tuple[str, str]] = {}
+            by_tool_sha256: dict[str, tuple[str, str]] = {}
+            prefixes: list[tuple[str, str, str]] = []
+            markers: list[tuple[str, str, str]] = []
+
+            for spec in self.list_specs():
+                identity = (spec.bundle_id, spec.bundle_version)
+                prompts = spec.resolve_prompts()
+                for val in prompts.values():
+                    if isinstance(val, str) and val:
+                        h = canonical_sha256([val])
+                        by_prompt_sha256.setdefault(h, identity)
+                if spec.resolve_tools is not None:
+                    tools = spec.resolve_tools()
+                    t_hash = tools_schema_sha256(tools)
+                    if t_hash is not None:
+                        by_tool_sha256.setdefault(t_hash, identity)
+                if spec.match_prefixes is not None:
+                    for pfx in spec.match_prefixes():
+                        if isinstance(pfx, str) and pfx:
+                            prefixes.append((pfx, spec.bundle_id, spec.bundle_version))
+                if spec.match_markers is not None:
+                    for mrk in spec.match_markers():
+                        if isinstance(mrk, str) and mrk:
+                            markers.append((mrk, spec.bundle_id, spec.bundle_version))
+
+            # Longest prefix / marker wins for deterministic disambiguation.
+            prefixes.sort(key=lambda item: (-len(item[0]), item[1]))
+            markers.sort(key=lambda item: (-len(item[0]), item[1]))
+
+            self._index = _RuntimeIndex(
+                by_prompt_sha256=by_prompt_sha256,
+                by_tool_sha256=by_tool_sha256,
+                prefixes=tuple(prefixes),
+                markers=tuple(markers),
+            )
             return self._index
-
-        by_prompt_sha256: dict[str, tuple[str, str]] = {}
-        by_tool_sha256: dict[str, tuple[str, str]] = {}
-        prefixes: list[tuple[str, str, str]] = []
-        markers: list[tuple[str, str, str]] = []
-
-        for spec in self.list_specs():
-            identity = (spec.bundle_id, spec.bundle_version)
-            prompts = spec.resolve_prompts()
-            for val in prompts.values():
-                if isinstance(val, str) and val:
-                    h = canonical_sha256([val])
-                    by_prompt_sha256.setdefault(h, identity)
-            if spec.resolve_tools is not None:
-                tools = spec.resolve_tools()
-                t_hash = tools_schema_sha256(tools)
-                if t_hash is not None:
-                    by_tool_sha256.setdefault(t_hash, identity)
-            if spec.match_prefixes is not None:
-                for pfx in spec.match_prefixes():
-                    if isinstance(pfx, str) and pfx:
-                        prefixes.append((pfx, spec.bundle_id, spec.bundle_version))
-            if spec.match_markers is not None:
-                for mrk in spec.match_markers():
-                    if isinstance(mrk, str) and mrk:
-                        markers.append((mrk, spec.bundle_id, spec.bundle_version))
-
-        # Longest prefix / marker wins for deterministic disambiguation.
-        prefixes.sort(key=lambda item: (-len(item[0]), item[1]))
-        markers.sort(key=lambda item: (-len(item[0]), item[1]))
-
-        self._index = _RuntimeIndex(
-            by_prompt_sha256=by_prompt_sha256,
-            by_tool_sha256=by_tool_sha256,
-            prefixes=tuple(prefixes),
-            markers=tuple(markers),
-        )
-        return self._index
 
     def resolve_bundle_snapshot(self, spec: PromptBundleSpec) -> dict[str, Any]:
         prompts = spec.resolve_prompts()

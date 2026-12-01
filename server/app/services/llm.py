@@ -280,14 +280,22 @@ class AgentAdapter:
             reasoning_effort=reasoning_effort,
         )
 
-        from app.services.prompt_registry import resolve_call_fingerprint
+        try:
+            from app.services.prompt_registry import resolve_call_fingerprint
 
-        fp = resolve_call_fingerprint(
-            wire_messages,
-            tools,
-            explicit_bundle=prompt_bundle,
-            span_name=span_name,
-        )
+            fp = resolve_call_fingerprint(
+                wire_messages,
+                tools,
+                explicit_bundle=prompt_bundle,
+                span_name=span_name,
+            )
+            prompt_bundle_version: str = fp.bundle_version
+            prompt_sha256: str | None = fp.prompt_sha256
+            tool_schema_sha256: str | None = fp.tool_schema_sha256
+        except Exception:
+            prompt_bundle_version = "unregistered"
+            prompt_sha256 = None
+            tool_schema_sha256 = None
 
         t0 = time.perf_counter()
         retries = 0
@@ -296,11 +304,11 @@ class AgentAdapter:
             response_headers_received=False,
             response_body_complete=False,
             transport_events=[],
-            prompt_bundle_version=fp.bundle_version,
-            prompt_sha256=fp.prompt_sha256,
+            prompt_bundle_version=prompt_bundle_version,
+            prompt_sha256=prompt_sha256,
         )
-        if fp.tool_schema_sha256 is not None:
-            call_meta["tool_schema_sha256"] = fp.tool_schema_sha256
+        if tool_schema_sha256 is not None:
+            call_meta["tool_schema_sha256"] = tool_schema_sha256
         request_kind = "UNKNOWN"
 
         async def record_transport_event(event: str, info: dict[str, Any]) -> None:
@@ -655,11 +663,11 @@ class AgentAdapter:
                         "ok": ok,
                         "cost_note": cost_basis,
                         "billing_call_id": call_id,
-                        "prompt_bundle_version": fp.bundle_version,
-                        "prompt_sha256": fp.prompt_sha256,
+                        "prompt_bundle_version": prompt_bundle_version,
+                        "prompt_sha256": prompt_sha256,
                     }
-                    if fp.tool_schema_sha256 is not None:
-                        detail["tool_schema_sha256"] = fp.tool_schema_sha256
+                    if tool_schema_sha256 is not None:
+                        detail["tool_schema_sha256"] = tool_schema_sha256
                     add_span(
                         session,
                         trace,
@@ -694,9 +702,9 @@ class AgentAdapter:
                     cost_basis=cost_basis,
                     billing_call_id=call_id,
                     workspace_id=billing_scope.workspace_id if billing_scope else None,
-                    prompt_bundle_version=fp.bundle_version,
-                    prompt_sha256=fp.prompt_sha256,
-                    tool_schema_sha256=fp.tool_schema_sha256,
+                    prompt_bundle_version=prompt_bundle_version,
+                    prompt_sha256=prompt_sha256,
+                    tool_schema_sha256=tool_schema_sha256,
                 )
             except Exception:
                 record_failure(FailureCode.METRIC_WRITE)
