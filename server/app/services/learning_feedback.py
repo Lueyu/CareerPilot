@@ -521,6 +521,8 @@ async def publish_practice(session, ws, exam, run, steps):
     exam.status = 'COMPLETED'
     exam.completed_at = submission.completed_at
     exam.summary = {'mode':'PRACTICE','submission_id':submission.id,'mastery_updated':False}
+    from app.services.task_memory import sync_exam_completion_memory
+    await sync_exam_completion_memory(session, ws.id)
     latest = activity.latest_submission_id == submission.id
     if latest and goal.status == 'ACTIVE' and goal.evidence_status not in BAD_SOURCE and activity.status != 'SKIPPED':
         passed = bool(steps) and all(s.result_json.get('criterion_scores') and

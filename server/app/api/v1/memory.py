@@ -7,7 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_workspace
@@ -17,12 +17,12 @@ from app.i18n import message as localized_message
 from app.models import MemoryItem, Workspace
 from app.services.bank_review_memory import BANK_REVIEW_FEEDBACK_TYPE, review_feedback_eligible
 from app.services.llm import AgentAdapter, prompt_messages
+from app.services.memory_context import persist_extracted_candidates
 from app.services.model_outbound import OutboundPolicyError
 from app.services.private_model_billing import BillingScope, BudgetPolicyError
 from app.services.project_candidates import eligible
 from app.services.project_memory import lock_project_memories
 from app.services.task_memory import TASK_COMPLETION_TYPE
-from app.services.tracing import emit_event
 from app.services.untrusted_source import SOURCE_AUTHORITY_CONTRACT, source_json
 
 router = APIRouter()
@@ -59,7 +59,6 @@ async def list_memory(
     ws: Workspace = Depends(get_workspace),
     session: AsyncSession = Depends(get_session),
 ):
-    await session.execute(text("SELECT capture_exam_completion_memory(:workspace_id)"), {"workspace_id": ws.id})
     items = (
         await session.execute(
             select(MemoryItem)
@@ -67,7 +66,6 @@ async def list_memory(
             .order_by(MemoryItem.id.desc())
         )
     ).scalars().all()
-    await session.commit()
     return {
         "items": [
             {
@@ -84,6 +82,7 @@ async def list_memory(
                 "ineligible_reason": _personalization_reason(m),
                 "eligible_for_bank_generation": review_feedback_eligible(m),
                 "meta": m.meta,
+                "supersedes_id": m.supersedes_id or (m.meta or {}).get("supersedes_id"),
                 "superseded_by": m.superseded_by,
                 "created_at": m.created_at.isoformat(),
                 "confirmed_at": m.confirmed_at.isoformat() if m.confirmed_at else None,
@@ -100,6 +99,7 @@ async def confirm_memory(
     session: AsyncSession = Depends(get_session),
 ):
     await lock_project_memories(session, ws.id)
+    await session.execute(select(Workspace.id).where(Workspace.id == ws.id).with_for_update())
     m = (
         await session.execute(
             select(MemoryItem).where(MemoryItem.id == item_id, MemoryItem.workspace_id == ws.id).with_for_update().execution_options(populate_existing=True)
@@ -112,12 +112,51 @@ async def confirm_memory(
     if m.status not in ('CANDIDATE', 'ACTIVE'):
         raise HTTPException(409, localized_message("errors.superseded_or_deleted_memories_cannot_be_reactivated"))
     if m.status == 'ACTIVE':
-        return {"id": m.id, "status": m.status}
+        return {"id": m.id, "status": m.status, "superseded": None}
+
+    superseded_id: int | None = None
+    meta = m.meta or {}
+    target_old_id = m.supersedes_id if type(m.supersedes_id) is int else meta.get("supersedes_id")
+    old: MemoryItem | None = None
+    if type(target_old_id) is int and target_old_id > 0 and target_old_id != m.id:
+        old = (
+            await session.execute(
+                select(MemoryItem)
+                .where(MemoryItem.id == target_old_id, MemoryItem.workspace_id == ws.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if old is not None:
+            if old.mtype in ('ProjectUnderstanding', 'ProjectIssue', 'LearningObservation', 'LearningPreference'):
+                raise HTTPException(
+                    409,
+                    localized_message("errors.review_project_and_learning_candidates_through_the_version_checked"),
+                )
+            expected_old_rev = meta.get("supersedes_revision")
+            if (
+                old.status != "ACTIVE"
+                or old.freshness != "CURRENT"
+                or (type(expected_old_rev) is int and old.revision != expected_old_rev)
+            ):
+                raise HTTPException(
+                    409,
+                    localized_message("errors.only_the_active_memory_can_be_corrected_reload_the"),
+                )
+
+    now = dt.datetime.now(dt.timezone.utc)
     m.status = "ACTIVE"
     m.revision += 1
-    m.confirmed_at = dt.datetime.now(dt.timezone.utc)
+    m.confirmed_at = now
+
+    if old is not None and old.status == "ACTIVE":
+        old.status = "SUPERSEDED"
+        old.superseded_by = m.id
+        old.revision += 1
+        superseded_id = old.id
+
     await session.commit()
-    return {"id": m.id, "status": m.status}
+    return {"id": m.id, "status": m.status, "superseded": superseded_id}
 
 
 @router.post("/memory/{item_id}/correct")
@@ -208,34 +247,12 @@ async def import_dialog(
         raise HTTPException(status_code=400, detail="text required")
 
     candidates = await _extract_memories(text, billing_scope=BillingScope(ws.id, "memory:extract"))
-    created = []
-    for c in candidates:
-        if c["mtype"] == BANK_REVIEW_FEEDBACK_TYPE:
-            continue
-        dup = (
-            await session.execute(
-                select(MemoryItem).where(
-                    MemoryItem.workspace_id == ws.id,
-                    MemoryItem.status == "CANDIDATE",
-                    MemoryItem.mtype == c["mtype"],
-                    MemoryItem.content == c["content"],
-                )
-            )
-        ).scalar_one_or_none()
-        if dup is not None:
-            continue  # 同内容候选已存在, 不重复创建
-        m = MemoryItem(
-            workspace_id=ws.id,
-            mtype=c["mtype"],
-            content=c["content"],
-            source="DIALOG_IMPORT",
-            extract_confidence=c["confidence"],
-            status="CANDIDATE",
-        )
-        session.add(m)
-        await session.flush()
-        created.append(m.id)
-    await emit_event(session, ws.id, "memory.candidates", {"count": len(created)}, None, None)
+    await persist_extracted_candidates(
+        session,
+        ws.id,
+        candidates,
+        source="DIALOG_IMPORT",
+    )
     await session.commit()
 
     items = (
@@ -253,6 +270,8 @@ async def import_dialog(
                 "content": m.content,
                 "extract_confidence": m.extract_confidence,
                 "status": m.status,
+                "supersedes_id": m.supersedes_id or (m.meta or {}).get("supersedes_id"),
+                "meta": m.meta,
             }
             for m in items
         ]

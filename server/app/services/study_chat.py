@@ -295,7 +295,11 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         and not re.search(r"结束|暂停|直接讲|解释|不练|stop|pause|explain", question, re.I)
     ):
         action = "interview"
-    sources = [s for s in reply.sources or [] if not (s["kind"].startswith("project_") or s["kind"] in ("scope_gap","jd"))]
+    sources = [
+        s
+        for s in reply.sources or []
+        if not (s["kind"].startswith("project_") or s["kind"] in ("scope_gap", "jd", "user_memory"))
+    ]
     report_evidence = []
     scope = coach.get("workflow")
     if scope and scope["purpose"] == "mock_report":
@@ -353,6 +357,21 @@ async def _gather_sources(session, turn, timeout, save):
         sources.extend(s for s in prior.sources or [] if (s["kind"].startswith("project_") or s["kind"]=="scope_gap") and
                        project_id and s not in sources)
     sources = turn["sources"]
+    from app.services.memory_context import build_memory_context
+
+    memory_excerpts = await build_memory_context(
+        session,
+        row.workspace_id,
+        query=question,
+        project_id=project_id,
+        skill_ids=row.context.get("skill_ids", []),
+    )
+    if memory_excerpts:
+        sources.extend(memory_excerpts)
+    turn["coach"].setdefault("trace", {})["memory_context"] = {
+        "injected_count": len(memory_excerpts),
+        "memory_ids": [m["id"] for m in memory_excerpts if m.get("id")],
+    }
     if action == "jd":
         jd = await session.scalar(select(JdSource).where(JdSource.workspace_id == row.workspace_id)
             .order_by(JdSource.created_at.desc(), JdSource.id.desc()).limit(1))
@@ -1129,6 +1148,27 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
             await save("routing", sources=turn["sources"])
         with using_language(language):
             await _generate(turn, settings, deadline, trace, save, fail, language)
+        if trace.get("stage") == "completed" and not coach.get("workflow"):
+            try:
+                from app.services.memory_context import extract_and_persist_turn_memories
+
+                user_msg = turn["history"][0]
+                async with SessionLocal() as mem_session:
+                    created_memories = await extract_and_persist_turn_memories(
+                        mem_session,
+                        workspace_id=turn["row"].workspace_id,
+                        session_id=turn["row"].id,
+                        user_message_id=user_msg.id,
+                        user_text=user_msg.content,
+                    )
+                    if created_memories or mem_session.dirty:
+                        await mem_session.commit()
+            except Exception as mem_exc:
+                logging.getLogger(__name__).warning(
+                    "post-turn memory extraction skipped for message %s (%s)",
+                    message_id,
+                    type(mem_exc).__name__,
+                )
     except InterruptedError:
         return
     except asyncio.CancelledError:

@@ -33,6 +33,7 @@ from app.services.study_chat import (
     teaching_action,
 )
 from app.services.study_chat_capacity import admit_generation, generation_event, interrupted_coach
+from app.services.memory_context import build_memory_context
 from app.services.study_chat_context import (
     current_skill_sources,
     entry_context,
@@ -40,11 +41,13 @@ from app.services.study_chat_context import (
     inventory_reply,
     is_library_inventory,
     library_sources,
-    project_sources,  # noqa: F401 -- 本路由不直接调用，但 tests/test_study_chat.py 通过 api.project_sources 取证；也是模块命名空间契约的一部分
+    project_sources,
     topic_skills,
     visible_question,
 )
 from app.services.study_interview_questions import InterviewQuestionResult, generate_question, saved_result
+
+__all__ = ["router", "project_sources", "build_memory_context"]
 
 router = APIRouter(prefix="/study/sessions", tags=["学习聊天"])
 Db = Annotated[AsyncSession, Depends(get_session)]

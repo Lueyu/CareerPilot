@@ -611,6 +611,8 @@ async def _publish(factory,run_id,token):
                 exam.status = 'COMPLETED'
                 exam.completed_at = jobs.now()
                 exam.summary = {'mode': 'PRACTICE', 'mastery_updated': False}
+                from app.services.task_memory import sync_exam_completion_memory
+                await sync_exam_completion_memory(session, ws.id)
             else:
                 from app.services.learning_feedback import publish_practice
                 await publish_practice(session, ws, exam, run, rows)
