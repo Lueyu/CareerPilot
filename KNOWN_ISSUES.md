@@ -124,13 +124,13 @@
 - **为什么是问题**：已消除中文窗口严重浪费与代码/符号预留低估问题，且根除运行期隐式联网风险。
 - **目标方案**：已完成并合入 `dev`。
 
-### C2. 长对话机械截断，关键约束静默丢失，无 Schema 化滚动摘要 `P1` `OPEN`
+### C2. 长对话机械截断，关键约束静默丢失，无 Schema 化滚动摘要 `P1` `DONE`
 - **现状**：`fit_request`（`study_chat.py:126-155`）超限时把早期对话直接硬截前 180 字符（`old["text"][:180]`），仍超限则把近轮每条硬截 1400 字符；题库 `answer_gen.py:96` 自己就收录了"预算 5 万被截成有预算"的反面教材。
 - **代码**：`server/app/services/study_chat.py:126-155,336-343`；反面教材 `server/app/services/answer_gen.py:96`。
 - **为什么是问题**：长程模拟面试或项目深挖中，用户交代过的职责边界、目标岗位约束与已排除方案一旦被硬截断，助手就会反复车轱辘话，丧失多轮连贯性。
 - **目标方案**：实现 **Pinned Facts（会话级固定约束槽，永不截断）+ 结构化滚动摘要**（保留关键数字/已确认结论/待解问题/排除项的 Schema 化压缩，异步或阈值触发，计入 token 账本），并用"多轮约束保留率"基准测试量化对比机械截断。
 
-### C3. 无 Prefix Prompt Caching 与确定性评分缓存，稳定前缀每轮重复付费与重算 `P1` `OPEN`
+### C3. 无 Prefix Prompt Caching 与确定性评分缓存，稳定前缀每轮重复付费与重算 `P1` `DONE`
 - **现状**：`llm.py:112-132` 未利用任何厂商前缀缓存机制，且因 `C7` 把每轮动态检索的 `materials` 放在历史对话前面，天然破坏前缀一致性；评分侧只有本地防崩溃重放文件，相同 `(题目版本, 原答文本, rubric_version, model_fingerprint)` 无跨任务结果缓存。
 - **代码**：`server/app/services/llm.py:112-132`；`server/app/services/study_chat.py:115-135`；`server/app/services/assessment_worker.py:79-98`。
 - **为什么是问题**：Agent 多轮循环（5 轮工具调用）中前 $k$ 轮上下文高度重合，若前缀缓存命中率为 0，输入 token 成本与 Prefill TTFT 会随轮数呈 $O(N^2)$ 爆炸——这是面试官考察"Token 经济学"的核心题。
@@ -188,13 +188,13 @@
 - **为什么是问题**：Prompt 与 Tool Schema 是 Agent 的核心逻辑资产，改动不留版本指纹就无法归因线上指标波动（究竟是模型升级变笨了还是谁改了一行提示词）。
 - **目标方案**：收拢为统一 `PromptRegistry`：所有系统提示词与工具描述计算确定性 `bundle_version + sha256`，随每次 `TraceSpan` / `AgentMetric` 落库，并与 D1 / A4 / K1 评测脚本打通版本对比。
 
-### D5. 模型/标准切换仅有硬拒绝，影子复核文案承诺了未产品化的能力 `P1` `OPEN`
+### D5. 模型/标准切换仅有硬拒绝，影子复核文案承诺了未产品化的能力 `P1` `DONE`
 - **现状**：评分期间模型或 Judge 版本变化触发 `CONFIG_CHANGED` 拒绝混跑（正确），但报错文案（`locales/zh-CN.json:272`）提示"改为影子复核"，而全仓只有 22 行手工验收脚本 `acceptance/coach_shadow_judge.py`。
 - **代码**：`server/app/services/assessment_jobs.py:272-273`；`server/app/locales/zh-CN.json:272`；`server/acceptance/coach_shadow_judge.py`。
 - **为什么是问题**：文案承诺虚假入口伤体验；同时基于 D1 Golden Set 做候选模型只读影子对比，是"多模型选型与平滑升级"极佳的工业级工程案例。
 - **目标方案**：在 D1 完成后将影子复评产品化为 CLI/后台只读评估任务（用候选模型重跑 Golden Set 与历史样本，输出 $\kappa$、分差分布、耗时与单题成本对比单），并修正前端/本地化报错提示。
 
-### D6. 上下文溢出 400 直接终态失败，缺精确重拟合自愈演练 `P2` `OPEN`
+### D6. 上下文溢出 400 直接终态失败，缺精确重拟合自愈演练 `P2` `DONE`
 - **现状**：聊天路径遇到非 408/429 的 4xx 直接置 `failed`（`study_chat.py:674-677`），未针对上游 `context_length_exceeded` 做自动缩窗重试。
 - **代码**：`server/app/services/study_chat.py:670-692`。
 - **为什么是问题**：多轮工具调用或罕见长文本仍可能触碰真实窗口边界，网关识别溢出错误码自动触发 C2 压缩重发一次能显著提升长会话韧性。
@@ -240,7 +240,7 @@
 - **为什么是问题**：已收敛突发流量攻击面。
 - **目标方案**：保持现状。
 
-### E4. 首字延迟（TTFT）优化缺连接池复用、并行取证与前缀缓存组合拳及配对 A/B 实证 `P1` `OPEN`
+### E4. 首字延迟（TTFT）优化缺连接池复用、并行取证与前缀缓存组合拳及配对 A/B 实证 `P1` `DONE`
 - **现状**：已有四口径 TTFT 埋点与 `bench_study_chat.py` 配对基准工具（很大亮点），但 `_gather_sources` 串行阻塞、`model_client` 每请求新建 TLS 连接（B7）、且无前缀缓存（C3/C7），实测项目追问首字高达 42s（`docs/auto-routing.md:74`）。
 - **代码**：`server/app/services/study_chat.py:280-315`；`server/app/services/model_outbound.py:216-220`；`server/bench_study_chat.py`。
 - **为什么是问题**：把 42s 长上下文项目问答首字压下来并给出严谨的阶段拆解（检索耗时 vs 建连耗时 vs Prefill 耗时）与 p50/p95 配对实验数据，是极强的性能优化谈资。
@@ -256,7 +256,7 @@
 
 ## F. 可靠性与任务基建
 
-### F1. 评分 Outbox 依赖单机本地文件，容器重建或多实例下防重付费失效 `P1` `OPEN`
+### F1. 评分 Outbox 依赖单机本地文件，容器重建或多实例下防重付费失效 `P1` `DONE`
 - **现状**：`assessment_worker.py:31-45,79-98` 先将付费 Judge 结果 `fsync + os.replace` 写本地 `personal/assessment-outbox/`，DB 提交失败靠同机文件重放；容器无状态重建或跨节点接管时不可达，且本地文件永不清理。
 - **代码**：`server/app/services/assessment_worker.py:31-45,79-98,157-163`。
 - **为什么是问题**：你的持久队列（租约 + fencing + 幂等重放）是全项目最硬核的分布式工程亮点，但本地文件 Outbox 留下了"单机耦合"破绽，面试官追问容器无状态扩缩容时会卡壳。
@@ -274,7 +274,7 @@
 - **为什么是问题**：零豁免全绿 CI 门禁已立住。
 - **目标方案**：已完成并合入 `dev`。
 
-### F4. 停机与重启硬杀在飞任务，缺优雅排空（Graceful Drain）与租约主动释放 `P1` `OPEN`
+### F4. 停机与重启硬杀在飞任务，缺优雅排空（Graceful Drain）与租约主动释放 `P1` `DONE`
 - **现状**：`deploy/personal-processes.ps1` 直接强杀进程；`project_worker.py` 无 `SIGTERM` 排空与主动释放租约（对比 `podcast_jobs.py:263-271` 已有 `CancelledError` 释放范式）；`study_chat` 在飞生成随 API 进程重启直接中断等 30s 租约超时；`bank.py` 面经导入仍走裸 `asyncio.create_task` 无持久化接管。
 - **代码**：`server/app/project_worker.py:327-331`；`server/app/main.py:53-78`；`deploy/personal-processes.ps1:63-72`。
 - **为什么是问题**：工业级后台服务要求滚动发布时零误杀、快速交接（停止认领新任务 → 等待短任务完成或主动回退租约 → 安全退出）。
@@ -314,7 +314,7 @@
 - **为什么是问题**：跨异步与后台 Worker 的请求级追踪已打通。
 - **目标方案**：已完成并合入 `dev`。
 
-### G2. 缺标准 `/metrics` 指标暴露（HTTP / 队列积压 / LLM 调用维度） `P1` `OPEN`
+### G2. 缺标准 `/metrics` 指标暴露（HTTP / 队列积压 / LLM 调用维度） `P1` `DONE`
 - **现状**：仅靠 PG 表查询聚合，无 Prometheus 格式 `/metrics` 端点，队列深度、最老任务等待时长与上游错误率无法被标准监控栈采集。
 - **代码**：`server/app/api/v1/ops.py`；`server/requirements.txt`。
 - **为什么是问题**：与 K3 配合构成完整的可观测性底座，避免纯手工查库。
@@ -494,7 +494,7 @@
 - **为什么是问题**：已打通提案与执行物理分离、刷新水合恢复及并发幂等入库的完整 HITL 闭环。
 - **目标方案**：已完成并合入 `dev`。
 
-### K3. 缺 AI 原生可观测性：只有扁平日志指标，无 OpenTelemetry GenAI Span 树与轨迹回放视图 `P0` `OPEN`
+### K3. 缺 AI 原生可观测性：只有扁平日志指标，无 OpenTelemetry GenAI Span 树与轨迹回放视图 `P0` `DONE`
 - **现状（四轮提级为 P0）**：`Trace`/`TraceSpan` 虽在 DB 存了记录，但未遵循 OpenTelemetry GenAI Semantic Conventions，没有把"一次用户提问 → 路由判定 → 第 1 轮 LLM 思考与 `tool_calls` → 并行工具执行与耗时/命中数 → 第 2 轮 LLM 汇总 → 产物校验 → Token/缓存/成本归集"串联成完整父子 Span 树，前端也无法直观展开一次多步 Agent 运行轨迹。
 - **代码**：`server/app/services/tracing.py`；`server/app/models/trace.py`；`server/app/api/v1/observatory.py`；`web/src/pages/Observatory.tsx`。
 - **为什么是问题**：面试官问"线上一个复杂任务跑了 25 秒还答错了，你怎么在 1 分钟内定位是检索召回空、工具超时、某轮推理绕圈还是上下文截断丢了关键证据？"——能够当场打开你自己的观测台/回放页展示一棵带每步输入输出摘要、缓存命中与成本分解的 **Agent Span Tree**，视觉冲击力和工程专业度远胜千言万语。
@@ -506,12 +506,13 @@
 
 - ✅ **"我做了结构化切块与四阶段消融 Hybrid RAG"** —— 第 3 波 `A1` 已落地 Markdown/QA 父子上下文头切块、Python AST 代码切块、`content_sha256` 版本化 `search_chunks` 与 `jieba` BM25 + `pgvector` HNSW `RRF(k=60)` + Cross-Encoder 精排门控，在 72 题冻结基准集（58 正例 + 14 超纲题）上实测 Recall@12 从 `0.6379` 升至 `0.9899`、MRR 从 `0.5939` 升至 `0.9914`、口语改写从 `0.0000` 升至 `1.0000`、超纲空引精确率经精排阈值从 `0.5000` 恢复至 `1.0000`（`p50=21.04ms / p95=57.25ms`；单机默认采用确定性双语概念混合嵌入并预留 `_CUSTOM_EMBEDDER` 云端 Embedding 扩展口）。
 - ✅ **"我的系统具备受限多步 ReAct、HITL 写审批与确定性条件状态图"** —— 第 3 波 `B1/K2/K1` 与 `B2/B4/B3` 已落地 ≤5 轮三重预算 ReAct 循环（5 个只读工具 + 3 个 `ToolInvocation` 幂等写提案工具）、20 任务黄金轨迹评测（完成率与 F1 达 `1.0000`，Schema 劣化消融 `0.6500`；离线 `selftest` 采用确定性 Schema 敏感规划器，真模型评测走 `--mode live`）、三级混合意图路由（40 例零泄漏盲测 Macro-F1 `0.3324→0.9693`）及显式 `active_mode` 与 `mock/project` 条件状态图。
-- ✅ **"我的对话与流式网关已具备 Prefix-Cache 友好排布与工具增量底座"** —— 第 1 波 `C7/B7/C1/B8` 已重构为原生无状态 `messages` 协议、流式 `tool_calls` 重组、防重绑定连接池与固定轮次号观察折叠，但第 4 波 `C3` 完成前尚未采集线上 `cached_tokens` 命中率实测报表。
+- ✅ **"我的对话与流式网关已具备 Prefix-Cache 友好排布，并在长对话/批改场景拿到真实命中与 TTFT 降幅"** —— 第 1 波 `C7/B7/C1/B8` 立住原生 `messages` 协议后，第 4 波 `C3/E4` 已落地 Anthropic `ephemeral`/OpenAI `prompt_cache_key` 方言注入、`cached_tokens` 折价计费与 `assessment_judge_cache`（热轮次缓存命中率 `85.69%`、`12,600 cached tokens`；批改外部调用 `25→5 / -80%`、`25/25` 零漂移、p50 `87.44→24.11ms`），以及 `_gather_sources` 独立只读子会话并发与 Hybrid RAG 指纹快路径（p50 `349.87→187.38ms` / `1.87x`、RAG 同步 `61.72→22.87ms` / `2.70x`，`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`）。
+- ✅ **"我的系统具备长程约束记忆、OTel GenAI Span 树、跨机防双付与只读影子复评闭环"** —— 第 4 波已落地：确定性 `Pinned Facts` 约束钉死（含否定纠正顶替）+ Epoch 稳态 `Rolling Summary` + `context_shrink` 单次自愈（24 轮三档预算约束保留率 `0%→100% (7/7)`，`docs/benchmarks/c2-long-context-retention-20261203.json`）；W3C OTel GenAI 父子 Span 树回放/OTLP 导出与低基数 Owner 鉴权 `/metrics`；共享 PostgreSQL `assessment_step_outbox`（实测 `kill -9` 跨节点接管 `8.40s` 严格 1 次付费，`docs/benchmarks/f1-f4-outbox-drain-20261203.json`）及只读 `Shadow Judge`（官方成绩/快照 `100%` 不可变，`docs/benchmarks/d5-shadow-judge-20261203.json`）。
 - ✅ **"LLM 评分已完成人工基准校准与长度偏见实测"** —— 第 2 波 `D1` 已冻结 36 题（108 项 0–4 档人工标定，含 8 组 concise/verbose 长度偏见对抗对）Golden Set（SHA-256 `5bd59ac4...`），在 `deepseek-chat` 上实测 `judge-prompt-v4` 取得二次加权 Cohen's $\kappa = 0.9628$、总分 MAE $= 2.67$、关键错误 $\text{F1} = 1.000$、正向长度膨胀率 `0.0%`（相对 `v3` 校验率 `+2.78%`、MAE `-0.29`）；但未人工复核的题库 Rubric 仍严格保持 `UNCALIBRATED`，切换新模型或改 Prompt 必须重跑 `judge_meta_eval.py`。
 - ❌ **"能力画像能预测真实面试通过率"** —— 启发式均值估计（J1），诚实讲清 `UNKNOWN ≠ 0` 与防污染边界即可，这反而是加分项。
 - ❌ **"代码题在沙箱里跑单测 / 策略自动在线进化"** —— 明确作为安全与样本量权衡下的 `ACCEPTED` 取舍（D7 / B5），主动讲为什么不做比硬凑玩具实现高级得多。
 
-## 附录：已合入第 0–3 波工业级工程基线（40 项已在 `origin/dev` @ `fd349f1` 落地，切勿重复施工）
+## 附录：已合入第 0–4 波工业级工程基线（49 项已在 `origin/dev` @ `836a908` 落地，连同 5 项 `ACCEPTED` 共 `54/73`，切勿重复施工）
 
 | 条目 | PR | 合入 SHA | 已落地的工业级证据 |
 |---|---|---|---|
@@ -555,6 +556,15 @@
 | **B2** | #110 | `8151e41` | 双端共享 `intent_routing_v1.json`（引擎无关 ASCII 环视）、三级混合意图路由、`FOR NO KEY UPDATE` 无阻塞落库 `DecisionRecord` 与 40 例零泄漏盲测（Macro-F1 `0.3324→0.9693`，`docs/benchmarks/routing-b2-hybrid-20261202.json`、`reports/wave3/B2.html`） |
 | **B4** | #111 | `fd349f1` | `StudySession.active_mode` 数据库 CHECK 显式会话模式字段（消除排除词正则粘性与僵尸面试接管，协同暂停工作流，`server/tests/test_b3_b4_conditional_workflow.py`、`reports/wave3/B4.html`） |
 | **B3** | #111 | `fd349f1` | 确定性评估信号驱动的 `mock` 自适应面试（澄清≤1/提示≤1/追问≤2/达上限推进/提前收敛 `converge`）与 `project` 代码深挖条件状态图 + Figma `ConditionalWorkflowBanner`（`72:171`，`reports/wave3/B3.html`） |
+| **C3** | #117 | `e538850` | 稳定前缀锚点、Anthropic `ephemeral` / OpenAI `prompt_cache_key` 方言按能力注入、`cached_tokens` 折价计费与 `assessment_judge_cache` 确定性评分缓存（热轮次 `85.69%` 命中、批改 `-80%` 调用/`25/25` 零漂移，`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`、`reports/wave4/C3.html`） |
+| **F1** | #118 | `903725e` | 共享 PostgreSQL `assessment_step_outbox`（`(step_id, input_hash)` 唯一键、`fencing_token`、`result_sha256` 防篡改校验及 ACK 门控 TTL），实测跨节点 `kill -9` 接管 0 次重复付费（`docs/benchmarks/f1-f4-outbox-drain-20261203.json`、`reports/wave4/F1.html`） |
+| **E4** | #119 | `d8adcbd` | `_gather_sources` 独立只读子会话 `asyncio.gather` 并发取证（p50 `349.87→187.38ms / 1.87x`）与 `hybrid_rag` 单 SQL 聚合指纹 + LRU 快速跳过（p50 `61.72→22.87ms / 2.70x`，`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`、`reports/wave4/E4.html`） |
+| **C2** | #120 | `6bbca6f` | 确定性 `Pinned Facts` 永不裁剪约束槽（含否定纠正顶替旧槽位）、Epoch 分块增量 `Rolling Summary`（同 Epoch 内 `16/16` 前缀恒定保 KV-Cache）与三级预算退让（24 轮三档预算保留率 `0%→100%`，`docs/benchmarks/c2-long-context-retention-20261203.json`、`reports/wave4/C2.html`） |
+| **D6** | #120 | `6bbca6f` | `CONTEXT_LENGTH_MARKERS` 双端识别上下文溢出错因归类 `LLM_CONTEXT_TOO_LONG`（与 `LLM_BAD_REQUEST` 脱钩）并在 ReAct 跟进流执行单次 `compact_react_messages_for_retry` (`context_shrink`) 自愈重试（`server/tests/test_c2_d6_context_memory.py`、`reports/wave4/D6.html`） |
+| **D5** | #121 | `e9c260a` | 只读影子复评端点 `POST /exams/{id}/shadow-review`、`shadow_judge.py` 与诊断报告 `ShadowJudgePanel.tsx`（放行 `CONFIG_CHANGED` 历史卷对比 MAE/Verdict 一致率且官方成绩/快照 `100%` 不可变，`docs/benchmarks/d5-shadow-judge-20261203.json`、`reports/wave4/D5.html`） |
+| **K3** | #122 | `d2224cd` | `Trace`/`TraceSpan` 升级 W3C OTel ID、`parent_span_id` 父子树、`gen_ai.*` 语义属性与 OTLP JSON 导出，并按 Figma 设计交付 `GenAISpanTree.tsx`（Observatory 瀑布回放与 Chat 抽屉复用，`reports/wave4/K3.html`） |
+| **G2** | #123 | `dc5e5ce` | 个人版/公开版双挂载 Owner 鉴权 `/metrics` Exporter（`no-store`）、HTTP/LLM 与 3 条 PG 队列深度/最老年龄指标、404/`UUID`/`short_code` 低基数折叠与 `Dockerfile.seed` 白名单（`reports/wave4/G2.html`） |
+| **F4** | #124 | `836a908` | Worker `SIGINT`/`SIGTERM` + Windows `--stop-file` 优雅排水、Pre-RPC 无损退回 `QUEUED`、超排水窗 `492.35ms` 主动释租（对比 `45s/180s` TTL）、API `lifespan` 并行收尾及 `Trace` 跨 Session 重绑定（`docs/benchmarks/f1-f4-outbox-drain-20261203.json`、`reports/wave4/F4.html`） |
 
 ## 附录：开工计划（聚焦版 5 波核心冲刺 + 冻结池，全量 73 项中已合入第 1 波底座 16 项 + 本表覆盖 57 项）
 
