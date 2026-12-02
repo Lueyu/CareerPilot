@@ -458,12 +458,12 @@ async def entry_context(session, ws, body):
     return context
 
 
-async def project_sources(session, workspace_id, skill_ids, project_id):
-    query = select(Project).options(lazyload("*")).where(
+async def project_sources(session, workspace_id, skill_ids, project_id, *, query: str = ""):
+    query_stmt = select(Project).options(lazyload("*")).where(
         Project.workspace_id == workspace_id, Project.archived_at.is_(None))
     if project_id is not None:
-        query = query.where(Project.id == project_id)
-    projects = (await session.scalars(query.order_by(Project.id.desc()).limit(2))).all()
+        query_stmt = query_stmt.where(Project.id == project_id)
+    projects = (await session.scalars(query_stmt.order_by(Project.id.desc()).limit(2))).all()
     if project_id is not None and not projects:
         raise HTTPException(404, localized_message("errors.project_not_found"))
     if len(projects) != 1:
@@ -475,7 +475,14 @@ async def project_sources(session, workspace_id, skill_ids, project_id):
         if profile[key]:
             sources.append(excerpt(f"project_{key}", project.id, f"{project.name} · {PROFILE_LABELS[key]}",
                                    profile[key], "user_statement"))
-    for memory in reversed((await active_project_memories(session, workspace_id, project.id))[-2:]):
+    proj_memories = await active_project_memories(session, workspace_id, project.id)
+    if query.strip() and len(proj_memories) > 2:
+        from app.services.memory_ranking import rank_memories_hybrid
+
+        selected_memories = [row for row, _ in rank_memories_hybrid(proj_memories, query.strip())[:2]]
+    else:
+        selected_memories = list(reversed(proj_memories[-2:]))
+    for memory in selected_memories:
         fact = memory_fact(memory)
         sources.append(excerpt("project_memory", memory.id, project.name + " · 已确认的报告摘录", {
             "记录": fact["text"][:1300], "版本": fact["source_revision"],

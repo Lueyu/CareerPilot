@@ -275,24 +275,9 @@ def memory_provenance(row: MemoryItem) -> str:
 def _default_rank_memories(rows: Sequence[MemoryItem], query: str) -> list[tuple[MemoryItem, float]]:
     if _CUSTOM_MEMORY_RANKER is not None:
         return _CUSTOM_MEMORY_RANKER(rows, query)
+    from app.services.memory_ranking import rank_memories_hybrid
 
-    q_tokens = _significant_tokens(query)
-    scored: list[tuple[MemoryItem, float]] = []
-    for idx, row in enumerate(rows):
-        importance = _IMPORTANCE_BY_TYPE.get(row.mtype, 0.75)
-        overlap = 0.0
-        if q_tokens:
-            m_tokens = _significant_tokens(row.content)
-            if m_tokens:
-                hits = len(q_tokens & m_tokens)
-                overlap = min(1.0, hits / max(1, min(len(q_tokens), 4)))
-        # CareerGoal & Preferences remain baseline-relevant across turns; specific facts boost on overlap
-        base_rel = 0.55 if row.mtype in ("CareerGoal", "Preference", "LearningPreference") else 0.35
-        recency_tiebreak = max(0.0, 0.05 - idx * 0.001)
-        score = round((base_rel + 0.45 * overlap) * importance + recency_tiebreak, 6)
-        scored.append((row, score))
-    scored.sort(key=lambda pair: (pair[1], pair[0].id), reverse=True)
-    return scored
+    return rank_memories_hybrid(rows, query)
 
 
 def _format_memory_payload(row: MemoryItem, score: float) -> tuple[str, dict[str, Any], str]:
@@ -408,7 +393,7 @@ async def build_memory_context(
             (await session.scalars(select(Skill.key).where(Skill.id.in_(list(skill_ids))))).all()
         )
         if skill_keys:
-            cases = await load_review_feedback(session, workspace_id, skill_keys)
+            cases = await load_review_feedback(session, workspace_id, skill_keys, query=query)
             if cases:
                 item = excerpt(
                     "user_memory",
@@ -453,7 +438,7 @@ async def get_user_memory(
 
     review_cases: list[dict[str, Any]] = []
     if skill_keys:
-        review_cases = (await load_review_feedback(session, workspace_id, skill_keys))[:4]
+        review_cases = (await load_review_feedback(session, workspace_id, skill_keys, query=query))[:4]
 
     return {
         "items": items,
