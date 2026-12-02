@@ -61,6 +61,7 @@ import {
   type WorkflowRun,
 } from "./model";
 import { Flashcards, PracticeCard } from "./PracticeCards";
+import { ConditionalWorkflowBanner } from "./ConditionalWorkflowBanner";
 import { ToolProposalCard } from "./ToolProposalCard";
 import { Card } from "./ui";
 import { notifyHistory, sessionPath, sessionsPath, useConversation } from "./useConversation";
@@ -196,8 +197,23 @@ function Conversation({
 
   const run = session?.context.interview_workflow;
   const mockState = run?.id === "mock" ? mockInterviewProgress(run, messages) : undefined;
+  const liveMockConditional =
+    session?.conditional_workflow &&
+    session.conditional_workflow.mode === "mock_adaptive" &&
+    "step" in session.conditional_workflow &&
+    session.conditional_workflow.step === run?.current
+      ? session.conditional_workflow
+      : undefined;
+  const mockCanReanswerSameStage = Boolean(
+    mockState?.phase === "ready" &&
+      liveMockConditional &&
+      "allow_same_stage_reanswer" in liveMockConditional &&
+      liveMockConditional.allow_same_stage_reanswer,
+  );
   const isMockAnswerActive = Boolean(
-    run?.id === "mock" && run.status === "running" && mockState?.phase === "answer",
+    run?.id === "mock" &&
+      run.status === "running" &&
+      (mockState?.phase === "answer" || mockCanReanswerSameStage),
   );
 
   const chatDraftKey = workspaceStorageKey("ia-chat-draft:" + (sessionId ?? "new"));
@@ -607,7 +623,9 @@ function Conversation({
         if (
           workflow.id === "mock" &&
           workflow.status === "running" &&
-          (operation.operation === "advance" || operation.operation === "skip")
+          (operation.operation === "advance" ||
+            operation.operation === "skip" ||
+            operation.operation === "converge")
         ) {
           const isFinalReport = workflow.current === workflow.steps.length - 1;
           const baseQuestionPrompt = english
@@ -767,12 +785,32 @@ function Conversation({
       return;
     }
     const parsed = parsePrompt(raw, selectedRole);
+    const isExplicitCoachReset = /^\/coach(?:\s|$)/i.test(raw.trim());
     if (parsed.kind === "select") {
       showRole(parsed.role);
+      if (
+        parsed.role === "coach" &&
+        sessionId &&
+        session?.active_mode &&
+        session.active_mode !== "free"
+      ) {
+        await perform(async () => {
+          await api.patch(sessionPath(sessionId), { active_mode: "free" });
+          await moveTo(sessionId);
+        });
+      }
       put("");
       setPalette(false);
       removeQuery("palette");
       return;
+    }
+    if (
+      isExplicitCoachReset &&
+      sessionId &&
+      session?.active_mode &&
+      session.active_mode !== "free"
+    ) {
+      await api.patch(sessionPath(sessionId), { active_mode: "free" }).catch(() => {});
     }
     if (await sendMessage(parsed.content, parsed.role, { fromComposer: true })) {
       setPalette(false);
@@ -904,6 +942,7 @@ function Conversation({
       run={mockGuideRun}
       messages={messages}
       busy={busy || unavailable}
+      canConverge={Boolean(liveMockConditional?.transition === "CONVERGE_TO_REPORT")}
       pressure={pressure}
       onOpenPressure={() => openInspector("pressure")}
       onFocusComposer={() => composerTextareaRef.current?.focus?.()}
@@ -978,6 +1017,22 @@ function Conversation({
                 <header className="ia-chat-heading ia-chat-heading--minimal">
                   <h1>{session?.title || t("interview.heading")}</h1>
                 </header>
+              )}
+
+              {session?.active_mode && session.active_mode !== "free" && (
+                <ConditionalWorkflowBanner
+                  activeMode={session.active_mode}
+                  workflowRun={run}
+                  projectState={session.context?.project_subagent_state}
+                  liveConditional={session.conditional_workflow}
+                  disabled={busy || !!generating || unavailable}
+                  onExitMode={() =>
+                    void perform(async () => {
+                      await api.patch(sessionPath(session.id), { active_mode: "free" });
+                      await moveTo(session.id);
+                    })
+                  }
+                />
               )}
 
               {mockGuideRun && mockGuideElement}
@@ -1508,7 +1563,9 @@ function Conversation({
                     totalStages: run.steps.length || 6,
                     stageName: mockStageName,
                     draftSaved: Boolean(input.trim()),
-                    submitLabel: label("提交回答", "Submit answer"),
+                    submitLabel: mockCanReanswerSameStage
+                      ? label("补充回答", "Submit follow-up")
+                      : label("提交回答", "Submit answer"),
                   }
                 : undefined
             }

@@ -54,8 +54,51 @@ export type Intent =
   | "history";
 export type WorkflowOperation =
   | { operation: "start"; workflow: Workflow }
-  | { operation: "pause" | "resume" | "skip" | "advance" }
+  | { operation: "pause" | "resume" | "skip" | "advance" | "converge" }
   | { operation: "change"; step?: number; label: string };
+
+export type SessionActiveMode = "free" | "interview" | "mock" | "project";
+
+export interface MockConditionalState {
+  mode?: "mock_adaptive" | string;
+  step: number;
+  transition:
+    | "STAGE_INIT"
+    | "HOLD_FOR_CLARIFICATION"
+    | "GIVE_SCAFFOLD_HINT"
+    | "PROBE_DEEP_FOLLOWUP"
+    | "CONVERGE_TO_REPORT"
+    | "READY_NEXT_STAGE"
+    | string;
+  badge_code: string;
+  title_zh: string;
+  title_en: string;
+  reason_zh: string;
+  reason_en: string;
+  followup_count: number;
+  hints_given: number;
+  allow_same_stage_reanswer?: boolean;
+  signals?: Record<string, unknown>;
+}
+
+export interface ProjectSubagentState {
+  mode?: "project_subagent" | string;
+  revision: number;
+  project_id?: number | null;
+  transition:
+    | "REQUIRE_PROJECT_BINDING"
+    | "LOCATE_ENTRY_SYMBOLS"
+    | "TRACE_CALL_CHAIN"
+    | "PROPOSE_GAP_REMEDIATION"
+    | "SYNTHESIZE_STAR_DEFENSE"
+    | string;
+  badge_code: string;
+  title_zh: string;
+  title_en: string;
+  reason_zh: string;
+  reason_en: string;
+  signals?: Record<string, unknown>;
+}
 
 export interface WorkflowRun {
   id: Workflow;
@@ -68,6 +111,7 @@ export interface WorkflowRun {
   step_revision?: number;
   boundary_message_id?: number;
   completed_steps?: number[];
+  conditional_state?: MockConditionalState;
 }
 
 export type MockPurpose = "mock_question" | "mock_answer" | "mock_report";
@@ -147,7 +191,14 @@ export interface Session {
   id: number;
   title: string;
   status: "active" | "ended";
-  context: { interview_workflow?: WorkflowRun; project_id?: number; topic?: string };
+  active_mode?: SessionActiveMode;
+  conditional_workflow?: (MockConditionalState | ProjectSubagentState) | null;
+  context: {
+    interview_workflow?: WorkflowRun;
+    project_subagent_state?: ProjectSubagentState;
+    project_id?: number;
+    topic?: string;
+  };
   messages: Message[];
   exam_reports?: number[];
 }

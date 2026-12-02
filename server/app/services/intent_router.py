@@ -326,7 +326,7 @@ _HESITATION_RE = re.compile(
 )
 
 _WORKFLOW_CONCEPT_CUES: tuple[tuple[tuple[str, str, str | None], re.Pattern[str]], ...] = (
-    (("exam", "explain", "exam"), re.compile(r"(?:组卷|考试|试卷|模考|闭卷|exam\b|assessment)", re.I)),
+    (("exam", "explain", "exam"), re.compile(r"(?:组卷|考试|试卷|模考|闭卷|(?<![A-Za-z0-9_])exam(?![A-Za-z0-9_])|assessment)", re.I)),
     (("analyst", "explain", "benchmark"), re.compile(r"(?:能力差距|岗位对标|短板|benchmark|skill\s+gap)", re.I)),
     (("resume", "jd", "jd"), re.compile(r"(?:(?<![A-Za-z0-9_])JD(?![A-Za-z0-9_])|职位描述|岗位要求|job\s+description)", re.I)),
     (("collect", "explain", "import"), re.compile(r"(?:导入.{0,8}(?:面经|资料)|归档.{0,8}面经|面经.{0,8}(?:导入|归档|录入)|import\s+notes)", re.I)),

@@ -29,14 +29,22 @@ def normalize_workflow(raw: object) -> dict | None:
 
 class WorkflowChange(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    operation: Literal["start", "pause", "resume", "skip", "advance", "change"]
+    operation: Literal["start", "pause", "resume", "skip", "advance", "change", "converge"]
     expected_revision: int = Field(ge=0)
     workflow: WorkflowId | None = None
     step: int | None = Field(default=None, ge=0)
     label: str | None = Field(default=None, min_length=1, max_length=120)
 
 
-def change_workflow(current: dict | None, command: WorkflowChange, *, answer_ready: bool = False) -> dict:
+def change_workflow(
+    current: dict | None,
+    command: WorkflowChange,
+    *,
+    answer_ready: bool = False,
+    can_converge: bool = False,
+) -> dict:
+    from app.services.conditional_workflow import default_mock_conditional_state
+
     current = normalize_workflow(current)
     if command.expected_revision != (current or {}).get("revision", 0):
         raise ValueError("技能进度已在其他窗口更新，请刷新后重试。")
@@ -65,21 +73,33 @@ def change_workflow(current: dict | None, command: WorkflowChange, *, answer_rea
         steps = list(current["steps"])
         steps[step] = command.label
         result["steps"] = steps
+        if step == current["current"] and current["id"] == "mock":
+            result["conditional_state"] = default_mock_conditional_state(result)
         return result
     if current["status"] == "paused":
         raise ValueError("请先继续技能，再推进步骤。")
     if current["id"] == "mock":
         from app.services.mock_interview import reject
-        if op == "advance" and not answer_ready:
+        if op in ("advance", "converge") and not answer_ready:
             reject("请先提交本环节回答并等待点评完成。", "Submit your answer and wait for completed feedback.")
+        if op == "converge":
+            cs = current.get("conditional_state") or {}
+            if not can_converge and cs.get("transition") != "CONVERGE_TO_REPORT" and current["current"] < len(current["steps"]) - 2:
+                reject("当前环节尚未满足提前收敛复盘条件。", "Current stage has not met convergence criteria yet.")
         if op == "skip" and current["current"] == len(current["steps"]) - 1:
             reject("请等待复盘报告完成后再结束面试。", "Wait for the final report before finishing.")
         result["step_revision"] = revision
-        if op == "advance":
+        if op in ("advance", "converge"):
             result["completed_steps"] = [*current.get("completed_steps", []), current["current"]]
     if op == "skip":
         result["skipped"] = [*current["skipped"], current["current"]]
-    result["current"] = current["current"] + 1
-    if result["current"] == len(result["steps"]):
+    if op == "converge":
+        result["current"] = len(result["steps"]) - 1
+    else:
+        result["current"] = current["current"] + 1
+    if result["current"] >= len(result["steps"]):
+        result["current"] = len(result["steps"])
         result["status"] = "completed"
+    elif result["id"] == "mock":
+        result["conditional_state"] = default_mock_conditional_state(result)
     return result
