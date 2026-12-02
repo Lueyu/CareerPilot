@@ -908,6 +908,21 @@ class AgentAdapter:
         """写入 agent_metrics 一行。优先复用调用方会话; 否则开独立会话提交。"""
         from app.models.metric import AgentMetric
         from app.observability import current_correlation_id, current_trace_id
+        from app.services.prometheus_metrics import record_llm_call
+
+        record_llm_call(
+            provider=provider,
+            model=model,
+            kind=kind,
+            ok=ok,
+            duration_ms=duration_ms,
+            ttft_ms=ttft_ms,
+            prompt_tokens=usage.get("prompt_tokens"),
+            completion_tokens=usage.get("completion_tokens"),
+            cached_tokens=cached_tokens,
+            cache_savings_cny=cache_savings_cny,
+            error_kind=error_kind,
+        )
 
         metric = AgentMetric(
             kind=(kind or "llm")[:48],

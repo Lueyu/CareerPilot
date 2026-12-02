@@ -20,6 +20,7 @@ from app.api import (
     public_memory,
     public_native,
 )
+from app.api import metrics as metrics_api
 from app.api.errors import ErrorBoundary, install_error_handlers
 from app.api.rate_limits import ApiRateLimitMiddleware
 from app.api.recovery_guard import RecoveryGuardMiddleware
@@ -141,6 +142,9 @@ async def health():
 @app.get("/readyz")
 async def ready():
     return await readiness_response("careerpilot-public")
+
+
+app.include_router(metrics_api.router)
 
 
 if static_dir := os.environ.get("SEED_STATIC_DIR"):

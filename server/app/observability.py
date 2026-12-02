@@ -297,11 +297,23 @@ class RequestContextMiddleware:
             try:
                 await self.app(scope, receive, send_with_context)
             finally:
+                duration_s = max(0.0, time.perf_counter() - started)
+                try:
+                    from app.services.prometheus_metrics import normalize_http_path, record_http_request
+
+                    record_http_request(
+                        scope.get("method", "GET"),
+                        normalize_http_path(scope),
+                        status_code or 500,
+                        duration_s,
+                    )
+                except Exception:
+                    pass
                 if self.log_requests:
                     get_logger("careerpilot.request").info(
                         "http.request.completed",
                         method=scope.get("method", ""),
                         path=scope.get("path", ""),
                         status=status_code,
-                        duration_ms=round((time.perf_counter() - started) * 1000, 2),
+                        duration_ms=round(duration_s * 1000, 2),
                     )
