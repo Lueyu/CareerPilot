@@ -96,10 +96,13 @@ async def lifespan(app: FastAPI):
             podcast_worker.cancel()
             with suppress(asyncio.CancelledError):
                 await podcast_worker
-        await shutdown_live_exam_tasks()
-        await shutdown_active_generations()
-        await bank.shutdown_import_tasks()
-        await question_generation.shutdown_generation_tasks()
+        await asyncio.gather(
+            shutdown_live_exam_tasks(),
+            shutdown_active_generations(),
+            bank.shutdown_import_tasks(),
+            question_generation.shutdown_generation_tasks(),
+            return_exceptions=True,
+        )
         await close_model_clients()
         await engine.dispose()
 

@@ -146,7 +146,7 @@ function Start-CareerPilotWorker {
         }
         $culture = [Globalization.CultureInfo]::InvariantCulture
         $arguments = @('-m', 'app.project_worker', '--poll-seconds', $PollSeconds.ToString($culture),
-            '--heartbeat-seconds', $HeartbeatSeconds.ToString($culture), '--drain-timeout', '15',
+            '--heartbeat-seconds', $HeartbeatSeconds.ToString($culture), '--drain-timeout', '8',
             '--stop-file', '..\personal\runtime\worker.stop')
         Remove-Item -LiteralPath (Join-Path $runtimeDir 'worker.stop') -ErrorAction SilentlyContinue
         if ($null -ne $LeaseSeconds) { $arguments += @('--lease-seconds', $LeaseSeconds) }
@@ -176,7 +176,7 @@ function Start-CareerPilotWorker {
 }
 
 function Stop-CareerPilotWorker {
-    param([string]$ProjectDir, $ExpectedIdentity = $null, [double]$GracefulSeconds = 10)
+    param([string]$ProjectDir, $ExpectedIdentity = $null, [double]$GracefulSeconds = 12)
     $runtimeDir = Join-Path $ProjectDir 'personal\runtime'
     $statePath = Join-Path $runtimeDir 'worker.json'
     $stopPath = Join-Path $runtimeDir 'worker.stop'

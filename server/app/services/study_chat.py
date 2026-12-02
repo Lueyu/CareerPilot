@@ -3,7 +3,7 @@ import json
 import logging
 import re
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -1571,9 +1571,19 @@ async def generate_reply(
                 trace = coach["trace"]
                 trace.update(stage="interrupted" if cancelled else "failed", error_kind="cancelled" if cancelled else "capacity")
                 generation_event(trace, "cancelled" if cancelled else "failed", attempt)
-                await publish(message_id, attempt, coach=coach, status="interrupted" if cancelled else "failed",
-                              expires_at=None, error=localized_message("study.error.interrupted" if cancelled else "study.error.failed",
-                                                                     coach.get("response_language", "zh-CN")))
+                with suppress(Exception):
+                    async with asyncio.timeout(2):
+                        await publish(
+                            message_id,
+                            attempt,
+                            coach=coach,
+                            status="interrupted" if cancelled else "failed",
+                            expires_at=None,
+                            error=localized_message(
+                                "study.error.interrupted" if cancelled else "study.error.failed",
+                                coach.get("response_language", "zh-CN"),
+                            ),
+                        )
                 if cancelled:
                     raise
                 return
@@ -2077,10 +2087,9 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
         return
     except asyncio.CancelledError:
         trace["error_kind"] = "cancelled"
-        try:
-            await save("interrupted", status="interrupted", error=localized_message("study.error.interrupted", coach.get("response_language", "zh-CN")), expires_at=None)
-        except InterruptedError:
-            pass
+        with suppress(Exception):
+            async with asyncio.timeout(2):
+                await save("interrupted", status="interrupted", error=localized_message("study.error.interrupted", coach.get("response_language", "zh-CN")), expires_at=None)
         raise
     except OutboundPolicyError as exc:
         trace.update(error_kind="outbound_policy", policy_code=exc.code)

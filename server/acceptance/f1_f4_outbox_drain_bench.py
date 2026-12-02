@@ -157,7 +157,7 @@ def _start_stub_judge_server(rubric: dict, text: str, question_id: int, answer_r
 
 
 async def _seed_scoring_step(fac, cfg: dict) -> tuple[int, int, int, dict]:
-    from app.models import Exam, ExamAnswer, ExamQuestion, Question, ScoringRun, ScoringStep, Skill, Workspace
+    from app.models import Exam, ExamAnswer, ExamQuestion, Question, ScoringStep, Skill, Workspace
     from app.services import assessment_jobs as jobs
     from app.services.assessment_versions import question_snapshot
     from app.services.project_autopilot_config import model_fingerprint
@@ -240,140 +240,142 @@ async def run_benchmark() -> dict:
     from app.config import get_settings
     get_settings.cache_clear()
 
-    await _prepare_schema(db_url)
-    eng = create_async_engine(db_url, poolclass=NullPool)
-    fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)
-
-    from app.models import AssessmentStepOutbox, ScoringStep
-    from app.services import assessment_jobs as jobs
-
-    base_cfg = {
-        "provider": "openai",
-        "model": "fixture-f1f4-model",
-        "base_url": "http://127.0.0.1:1/v1",
-        "api_key": "fixture-f1f4-key",
-    }
-
+    eng = None
     try:
+        await _prepare_schema(db_url)
+        eng = create_async_engine(db_url, poolclass=NullPool)
+        fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)
+
+        from app.models import AssessmentStepOutbox, ScoringStep
+        from app.services import assessment_jobs as jobs
+
+        base_cfg = {
+            "provider": "openai",
+            "model": "fixture-f1f4-model",
+            "base_url": "http://127.0.0.1:1/v1",
+            "api_key": "fixture-f1f4-key",
+        }
+
         # 1) Scenario A: Real kill -9 after PG outbox save, Node B takeover zero double-pay
         _, _, step1_id, input1 = await _seed_scoring_step(fac, base_cfg)
         srv1, calls1, _ = _start_stub_judge_server(
             input1["rubric"], input1["submitted_answer"]["text_answer"], input1["question_id"], input1["answer_revision_id"]
         )
-        origin1 = f"http://127.0.0.1:{srv1.server_address[1]}"
-        cfg1 = {**base_cfg, "base_url": f"{origin1}/v1"}
-        async with fac() as s:
-            from app.models import ScoringRun
-            from app.services.project_autopilot_config import model_fingerprint
-            st1 = await s.get(ScoringStep, step1_id)
-            run1 = await s.get(ScoringRun, st1.run_id)
-            run1.model_fingerprint = model_fingerprint(cfg1)
-            await s.commit()
-        env1 = {
-            **os.environ,
-            "DATABASE_URL": db_url,
-            "CAREERPILOT_TEST_DATABASE_URL": db_url,
-            "LLM_PROVIDER": "openai",
-            "LLM_MODEL": cfg1["model"],
-            "LLM_API_KEY": cfg1["api_key"],
-            "LLM_BASE_URL": cfg1["base_url"],
-            "MODEL_LOCAL_ORIGINS": json.dumps([origin1]),
-            "PYTHONUNBUFFERED": "1",
-        }
-        worker_a_code = (
-            "import asyncio, os\n"
-            "from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine\n"
-            "from sqlalchemy.pool import NullPool\n"
-            "from app.config import get_settings\n"
-            "get_settings.cache_clear()\n"
-            "from app.services import assessment_jobs as jobs, assessment_worker as worker\n"
-            f"CFG = {json.dumps(cfg1)}\n"
-            "async def _rt(*_a, **_kw): return dict(CFG), {}, {}\n"
-            "worker.runtime_config = _rt\n"
-            "async def main():\n"
-            "    eng = create_async_engine(os.environ['CAREERPILOT_TEST_DATABASE_URL'], poolclass=NullPool)\n"
-            "    fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)\n"
-            "    try:\n"
-            "        orig = jobs.complete_step\n"
-            "        async def stall(*_a, **_kw):\n"
-            "            print('PG_OUTBOX_SAVED', flush=True)\n"
-            "            await asyncio.sleep(30)\n"
-            "            return await orig(*_a, **_kw)\n"
-            "        jobs.complete_step = stall\n"
-            "        async with fac() as s:\n"
-            "            claim = await jobs.claim_step(s, 'bench-node-a-kill9', lease_seconds=45)\n"
-            f"        assert claim and claim.step_id == {step1_id}\n"
-            "        await worker.execute_claim(claim, 'bench-node-a-kill9', fac, lease_seconds=45)\n"
-            "    finally:\n"
-            "        await eng.dispose()\n"
-            "asyncio.run(main())\n"
-        )
-        proc_a = subprocess.Popen(
-            [sys.executable, "-c", worker_a_code],
-            cwd=str(SERVER_DIR),
-            env=env1,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
         try:
-            deadline = time.monotonic() + 20.0
-            saw = False
-            while time.monotonic() < deadline:
-                line = proc_a.stdout.readline()
-                if "PG_OUTBOX_SAVED" in line:
-                    saw = True
-                    break
-                if proc_a.poll() is not None:
-                    break
-            assert saw, proc_a.stderr.read()
-            t_kill = time.perf_counter()
-            proc_a.kill()
-            proc_a.wait(timeout=10)
-            kill_exit_ms = round((time.perf_counter() - t_kill) * 1000, 2)
-        finally:
-            if proc_a.poll() is None:
+            origin1 = f"http://127.0.0.1:{srv1.server_address[1]}"
+            cfg1 = {**base_cfg, "base_url": f"{origin1}/v1"}
+            async with fac() as s:
+                from app.models import ScoringRun
+                from app.services.project_autopilot_config import model_fingerprint
+                st1 = await s.get(ScoringStep, step1_id)
+                run1 = await s.get(ScoringRun, st1.run_id)
+                run1.model_fingerprint = model_fingerprint(cfg1)
+                await s.commit()
+            env1 = {
+                **os.environ,
+                "DATABASE_URL": db_url,
+                "CAREERPILOT_TEST_DATABASE_URL": db_url,
+                "LLM_PROVIDER": "openai",
+                "LLM_MODEL": cfg1["model"],
+                "LLM_API_KEY": cfg1["api_key"],
+                "LLM_BASE_URL": cfg1["base_url"],
+                "MODEL_LOCAL_ORIGINS": json.dumps([origin1]),
+                "PYTHONUNBUFFERED": "1",
+            }
+            worker_a_code = (
+                "import asyncio, os\n"
+                "from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine\n"
+                "from sqlalchemy.pool import NullPool\n"
+                "from app.config import get_settings\n"
+                "get_settings.cache_clear()\n"
+                "from app.services import assessment_jobs as jobs, assessment_worker as worker\n"
+                f"CFG = {json.dumps(cfg1)}\n"
+                "async def _rt(*_a, **_kw): return dict(CFG), {}, {}\n"
+                "worker.runtime_config = _rt\n"
+                "async def main():\n"
+                "    eng = create_async_engine(os.environ['CAREERPILOT_TEST_DATABASE_URL'], poolclass=NullPool)\n"
+                "    fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)\n"
+                "    try:\n"
+                "        orig = jobs.complete_step\n"
+                "        async def stall(*_a, **_kw):\n"
+                "            print('PG_OUTBOX_SAVED', flush=True)\n"
+                "            await asyncio.sleep(30)\n"
+                "            return await orig(*_a, **_kw)\n"
+                "        jobs.complete_step = stall\n"
+                "        async with fac() as s:\n"
+                "            claim = await jobs.claim_step(s, 'bench-node-a-kill9', lease_seconds=45)\n"
+                f"        assert claim and claim.step_id == {step1_id}\n"
+                "        await worker.execute_claim(claim, 'bench-node-a-kill9', fac, lease_seconds=45)\n"
+                "    finally:\n"
+                "        await eng.dispose()\n"
+                "asyncio.run(main())\n"
+            )
+            proc_a = subprocess.Popen(
+                [sys.executable, "-c", worker_a_code],
+                cwd=str(SERVER_DIR),
+                env=env1,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                deadline = time.monotonic() + 20.0
+                saw = False
+                while time.monotonic() < deadline:
+                    line = proc_a.stdout.readline()
+                    if "PG_OUTBOX_SAVED" in line:
+                        saw = True
+                        break
+                    if proc_a.poll() is not None:
+                        break
+                assert saw, proc_a.stderr.read()
+                t_kill = time.perf_counter()
                 proc_a.kill()
+                proc_a.wait(timeout=10)
+                kill_exit_ms = round((time.perf_counter() - t_kill) * 1000, 2)
+            finally:
+                if proc_a.poll() is None:
+                    proc_a.kill()
 
-        async with fac() as s:
-            mid = await s.get(ScoringStep, step1_id)
-            lingering_owner = mid.lease_owner
-            passive_lease_ttl_seconds = 45.0
-            mid.lease_expires_at = jobs.now() - timedelta(seconds=5)
-            await s.commit()
+            async with fac() as s:
+                mid = await s.get(ScoringStep, step1_id)
+                lingering_owner = mid.lease_owner
+                passive_lease_ttl_seconds = 45.0
+                mid.lease_expires_at = jobs.now() - timedelta(seconds=5)
+                await s.commit()
 
-        worker_b_code = (
-            "import asyncio, os\n"
-            "from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine\n"
-            "from sqlalchemy.pool import NullPool\n"
-            "from app.config import get_settings\n"
-            "get_settings.cache_clear()\n"
-            "from app.services import assessment_jobs as jobs, assessment_worker as worker\n"
-            f"CFG = {json.dumps(cfg1)}\n"
-            "async def _rt(*_a, **_kw): return dict(CFG), {}, {}\n"
-            "worker.runtime_config = _rt\n"
-            "async def main():\n"
-            "    eng = create_async_engine(os.environ['CAREERPILOT_TEST_DATABASE_URL'], poolclass=NullPool)\n"
-            "    fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)\n"
-            "    try:\n"
-            "        async with fac() as s:\n"
-            "            claim = await jobs.claim_step(s, 'bench-node-b-takeover', lease_seconds=45)\n"
-            "        assert claim is not None\n"
-            "        await worker.execute_claim(claim, 'bench-node-b-takeover', fac, lease_seconds=45)\n"
-            "    finally:\n"
-            "        await eng.dispose()\n"
-            "asyncio.run(main())\n"
-        )
-        t_take = time.perf_counter()
-        res_b = subprocess.run([sys.executable, "-c", worker_b_code], cwd=str(SERVER_DIR), env=env1, capture_output=True, text=True, timeout=25)
-        takeover_ms = round((time.perf_counter() - t_take) * 1000, 2)
-        assert res_b.returncode == 0, res_b.stderr
+            worker_b_code = (
+                "import asyncio, os\n"
+                "from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine\n"
+                "from sqlalchemy.pool import NullPool\n"
+                "from app.config import get_settings\n"
+                "get_settings.cache_clear()\n"
+                "from app.services import assessment_jobs as jobs, assessment_worker as worker\n"
+                f"CFG = {json.dumps(cfg1)}\n"
+                "async def _rt(*_a, **_kw): return dict(CFG), {}, {}\n"
+                "worker.runtime_config = _rt\n"
+                "async def main():\n"
+                "    eng = create_async_engine(os.environ['CAREERPILOT_TEST_DATABASE_URL'], poolclass=NullPool)\n"
+                "    fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)\n"
+                "    try:\n"
+                "        async with fac() as s:\n"
+                "            claim = await jobs.claim_step(s, 'bench-node-b-takeover', lease_seconds=45)\n"
+                "        assert claim is not None\n"
+                "        await worker.execute_claim(claim, 'bench-node-b-takeover', fac, lease_seconds=45)\n"
+                "    finally:\n"
+                "        await eng.dispose()\n"
+                "asyncio.run(main())\n"
+            )
+            t_take = time.perf_counter()
+            res_b = subprocess.run([sys.executable, "-c", worker_b_code], cwd=str(SERVER_DIR), env=env1, capture_output=True, text=True, timeout=25)
+            takeover_ms = round((time.perf_counter() - t_take) * 1000, 2)
+            assert res_b.returncode == 0, res_b.stderr
 
-        async with fac() as s:
-            done_step = await s.get(ScoringStep, step1_id)
-            outbox_row = await s.scalar(select(AssessmentStepOutbox).where(AssessmentStepOutbox.step_id == step1_id))
-
-        srv1.shutdown()
+            async with fac() as s:
+                done_step = await s.get(ScoringStep, step1_id)
+                outbox_row = await s.scalar(select(AssessmentStepOutbox).where(AssessmentStepOutbox.step_id == step1_id))
+        finally:
+            srv1.shutdown()
 
         # Mark step1 fingerprint update isn't needed for remaining steps if we only test step2 next; clean step1 done.
         # 2) Scenario B: Graceful drain completes fast in-flight step (zero lost work)
@@ -567,7 +569,8 @@ async def run_benchmark() -> dict:
             },
         }
     finally:
-        await eng.dispose()
+        if eng is not None:
+            await eng.dispose()
         await _drop_temp_db(raw_base, temp_name)
 
 

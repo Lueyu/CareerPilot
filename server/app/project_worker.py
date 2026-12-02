@@ -252,6 +252,11 @@ async def _run_drainable(
         stop_waiter = asyncio.create_task(stop_event.wait())
         try:
             done, _ = await asyncio.wait({task, stop_waiter}, return_when=asyncio.FIRST_COMPLETED)
+        except asyncio.CancelledError:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            raise
         finally:
             if not stop_waiter.done():
                 stop_waiter.cancel()
@@ -443,25 +448,33 @@ async def serve(
             ready_file = None
 
     stop_watcher = asyncio.create_task(watch_stop_file()) if stop_file is not None else None
-    # An upgraded worker may be launched by the ordinary personal startup
-    # during the drain. Advertise its version without touching old checkpoints.
-    while not _stopping():
-        if not await allowed():
+    try:
+        # An upgraded worker may be launched by the ordinary personal startup
+        # during the drain. Advertise its version without touching old checkpoints.
+        while not _stopping():
+            if not await allowed():
+                return
+            async with factory() as session:
+                handoff = await session.get(AppSetting, jobs.HANDOFF_KEY)
+            if not handoff or handoff.value.get('target_prompt') != analysis.PROMPT_BUNDLE_VERSION:
+                break
+            await announce_worker()
+            if once or _stopping():
+                break
+            await _sleep_or_stop(poll_seconds, stop_event)
+        if _stopping():
             return
-        async with factory() as session:
-            handoff = await session.get(AppSetting, jobs.HANDOFF_KEY)
-        if not handoff or handoff.value.get('target_prompt') != analysis.PROMPT_BUNDLE_VERSION:
-            break
-        await announce_worker()
-        if once or _stopping():
-            break
-        await _sleep_or_stop(poll_seconds, stop_event)
-    if _stopping():
+    except BaseException:
         if stop_watcher is not None:
             stop_watcher.cancel()
             with suppress(asyncio.CancelledError):
                 await stop_watcher
-        return
+        raise
+    else:
+        if _stopping() and stop_watcher is not None:
+            stop_watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await stop_watcher
     async def scheduler_loop():
         from app.services.project_scheduler import tick
         while not _stopping():
@@ -565,11 +578,14 @@ def main():
         from app.services.model_outbound import close_model_clients
         stop = asyncio.Event()
         force_cancel = asyncio.Event()
+        stop_triggered = False
         loop = asyncio.get_running_loop()
         previous = {}
 
         def _on_signal(*_):
-            if not stop.is_set():
+            nonlocal stop_triggered
+            if not stop_triggered and not stop.is_set():
+                stop_triggered = True
                 loop.call_soon_threadsafe(stop.set)
             else:
                 loop.call_soon_threadsafe(force_cancel.set)

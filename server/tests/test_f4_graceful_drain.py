@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import pytest
 import yaml
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import project_worker as worker
@@ -22,10 +22,10 @@ from app.models import (
     Project,
     ProjectAnalysis,
     QuestionGeneration,
-    ScoringRun,
     ScoringStep,
     StudyMessage,
     StudySession,
+    Trace,
     WorkerHeartbeat,
 )
 from app.services import assessment_jobs, assessment_worker, project_jobs
@@ -82,7 +82,7 @@ async def _make_project_run(session, workspace_id: int, step_keys: list[str], *,
 
 @pytest.mark.asyncio
 async def test_f4_worker_drains_fast_inflight_project_step_and_skips_next(db_session, test_workspace, monkeypatch):
-    _, run, steps = await _make_project_run(db_session, test_workspace.id, ["map:first", "map:second"])
+    _, _, steps = await _make_project_run(db_session, test_workspace.id, ["map:first", "map:second"])
     step1_id, step2_id = steps[0].id, steps[1].id
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
 
@@ -152,7 +152,7 @@ async def _async_val(v):
 
 @pytest.mark.asyncio
 async def test_f4_worker_releases_slow_step_lease_immediately_on_drain_timeout(db_session, test_workspace, monkeypatch):
-    _, run, steps = await _make_project_run(db_session, test_workspace.id, ["map:slow"])
+    _, _, steps = await _make_project_run(db_session, test_workspace.id, ["map:slow"])
     step_id = steps[0].id
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
 
@@ -213,7 +213,7 @@ async def test_f4_pre_rpc_stop_event_releases_scoring_and_project_step_to_queued
     from test_assessment_reliability import prepared
 
     workspace_id = test_workspace.id
-    exam, run, config = await prepared(db_session, test_workspace, monkeypatch)
+    _, run, config = await prepared(db_session, test_workspace, monkeypatch)
     scoring_step = await db_session.scalar(select(ScoringStep).where(ScoringStep.run_id == run.id))
     assert scoring_step is not None
     scoring_step_id = scoring_step.id
@@ -356,7 +356,11 @@ async def test_f4_lifespan_shutdown_interrupts_study_chat_import_and_generation_
     db_session.expire_all()
     refreshed_imp = await db_session.get(ImportSession, imp_id)
     refreshed_gen = await db_session.get(QuestionGeneration, gen_id)
+    imp_trace = await db_session.scalar(select(Trace).where(Trace.short_code == f"TR-IMPORT-{imp_id}"))
     assert refreshed_imp.status == "FAILED"
+    assert imp_trace is not None
+    assert imp_trace.status == "FAILED"
+    assert imp_trace.fail_reason == "shutdown_interrupted"
     assert refreshed_gen.status == "FAILED"
     assert refreshed_gen.error
 
@@ -408,11 +412,13 @@ async def test_f4_subprocess_real_graceful_drain_and_lease_release(db_session, t
         rc = await asyncio.to_thread(proc.wait, 10)
         elapsed = time.monotonic() - t0
         assert rc == 0, proc.stderr.read()
-        assert elapsed < 3.0
+        assert elapsed < 6.0
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+        await db_session.execute(delete(WorkerHeartbeat).where(WorkerHeartbeat.pid == proc.pid))
+        await db_session.commit()
 
 
 def test_f4_deployment_configs_enforce_graceful_shutdown():

@@ -5,6 +5,7 @@ import asyncio
 import math
 import re
 import time
+from contextlib import suppress
 from typing import Annotated
 from uuid import uuid4
 
@@ -561,7 +562,10 @@ async def _process_import(
         await emit_event(session, workspace_id, "import.review_ready", {"import_id": import_id}, "import", import_id)
         await session.commit()
     except asyncio.CancelledError:
-        await session.rollback()
+        trace_id = trace.id if trace is not None else None
+        with suppress(Exception):
+            async with asyncio.timeout(1):
+                await session.rollback()
         try:
             async with asyncio.timeout(2):
                 async with SessionLocal() as cancel_session:
@@ -576,15 +580,17 @@ async def _process_import(
                             "error": err_msg,
                             "progress": {"step": 0, "total": 5, "note": "已中断"},
                         }
-                        if trace is not None:
-                            await finish_trace(
-                                cancel_session,
-                                trace,
-                                "FAILED",
-                                int((time.perf_counter() - t0) * 1000),
-                                0.0,
-                                fail_reason="shutdown_interrupted",
-                            )
+                        if trace_id is not None:
+                            reloaded_trace = await cancel_session.get(Trace, trace_id)
+                            if reloaded_trace is not None:
+                                await finish_trace(
+                                    cancel_session,
+                                    reloaded_trace,
+                                    "FAILED",
+                                    int((time.perf_counter() - t0) * 1000),
+                                    0.0,
+                                    fail_reason="shutdown_interrupted",
+                                )
                         await emit_event(
                             cancel_session,
                             workspace_id,
