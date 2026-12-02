@@ -44,6 +44,7 @@ from app.models.study_chat import StudyInterviewQuestion, StudyMessage, StudySes
 from app.models.study_notes import StudyCard, StudyCardEvent, StudyNote, StudyNoteJob, StudyNoteVersion
 from app.models.study_practice import StudyPractice
 from app.models.telemetry import TelemetryEvent  # noqa: F401
+from app.models.tool_invocation import ToolInvocation  # noqa: F401
 from app.models.trace import DecisionRecord, Event, Trace, TraceSpan  # noqa: F401
 from app.models.workspace import User, Workspace, WorkspaceMember  # noqa: F401
 
@@ -58,4 +59,5 @@ __all__ = [
     "ContentPublicationRule", "ContentReleaseAudit",
     "Project", "ProjectScan", "ProjectFinding", "ProjectAnalysis", "ProjectResumeDraft", "CareerAsset", "AssetUpdateRun",
     "EvolutionCandidate", "EvolutionRun", "CompetencySnapshot", "JdSource",
+    "ToolInvocation",
 ]

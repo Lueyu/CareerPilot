@@ -1,0 +1,77 @@
+"""API endpoints for Human-in-the-Loop (HITL) Tool Invocations (Wave 3 K2)."""
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_workspace
+from app.db import get_session
+from app.models import Workspace
+from app.models.tool_invocation import ToolInvocation
+from app.services.hitl_tools import (
+    approve_tool_invocation,
+    reject_tool_invocation,
+    serialize_invocation,
+)
+
+Db = Annotated[AsyncSession, Depends(get_session)]
+Owner = Annotated[Workspace, Depends(get_workspace)]
+
+router = APIRouter(prefix="/tool-invocations", tags=["tool-invocations"])
+
+
+class ApproveInvocationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int | None = Field(default=None, gt=0)
+
+
+class RejectInvocationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    reason: str | None = Field(default=None, max_length=300)
+    expected_revision: int | None = Field(default=None, gt=0)
+
+
+@router.get("")
+async def list_invocations(
+    session: Db,
+    ws: Owner,
+    session_id: int | None = Query(default=None, gt=0),
+    status: str | None = Query(default=None, max_length=24),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    stmt = select(ToolInvocation).where(ToolInvocation.workspace_id == ws.id)
+    if session_id is not None:
+        stmt = stmt.where(ToolInvocation.session_id == session_id)
+    if status:
+        stmt = stmt.where(ToolInvocation.status == status.strip().upper())
+    rows = (await session.scalars(stmt.order_by(ToolInvocation.id.desc()).limit(limit))).all()
+    return {"items": [serialize_invocation(r) for r in rows]}
+
+
+@router.post("/{invocation_id}/approve")
+async def approve_endpoint(
+    invocation_id: int,
+    session: Db,
+    ws: Owner,
+    body: ApproveInvocationBody | None = None,
+):
+    rev = body.expected_revision if body is not None else None
+    return await approve_tool_invocation(session, ws.id, invocation_id, expected_revision=rev)
+
+
+@router.post("/{invocation_id}/reject")
+async def reject_endpoint(
+    invocation_id: int,
+    session: Db,
+    ws: Owner,
+    body: RejectInvocationBody | None = None,
+):
+    rev = body.expected_revision if body is not None else None
+    rsn = body.reason if body is not None else None
+    return await reject_tool_invocation(session, ws.id, invocation_id, reason=rsn, expected_revision=rev)

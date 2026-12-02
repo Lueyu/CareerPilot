@@ -18,7 +18,7 @@ import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -157,11 +157,12 @@ async def execute_single_agent_tool(
             None,
         )
 
-    idem_key = spec.compute_idempotency_key(ctx, parsed_args)
+    call_ctx = replace(ctx, tool_call_id=tc_id)
+    idem_key = spec.compute_idempotency_key(call_ctx, parsed_args)
     try:
         async with asyncio.timeout(budget.per_tool_timeout_seconds):
             async with session_factory() as tool_session:
-                raw_out = await spec.handler(tool_session, ctx, parsed_args)
+                raw_out = await spec.handler(tool_session, call_ctx, parsed_args)
                 if spec.side_effect_level == "PROPOSAL_WRITE":
                     await tool_session.commit()
                 else:

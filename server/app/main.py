@@ -47,6 +47,7 @@ from app.api.v1 import (
     study_practice,
     tasks,
     telemetry,
+    tool_invocations,
 )
 from app.config import get_settings
 from app.db import engine
@@ -140,6 +141,7 @@ app.include_router(learning_memory.router, prefix="/api/v1")
 app.include_router(retest_mappings.router, prefix="/api/v1")
 app.include_router(feedback.router, prefix="/api/v1")
 app.include_router(tasks.router, prefix="/api/v1")
+app.include_router(tool_invocations.router, prefix="/api/v1")
 
 
 @app.get("/healthz")
