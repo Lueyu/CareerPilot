@@ -161,13 +161,39 @@ def fit_messages(
     provider: str | None = None,
     model: str | None = None,
 ) -> list[dict]:
-    """Keep the newest bounded context and source IDs as native multi-turn messages (token-counted)."""
+    """Keep the newest bounded context and source IDs as native multi-turn messages (token-counted).
+
+    Cache-Friendly Prefix Layout (C3):
+      1. Static System (+ optional stable `session_memory` placed before trailing output-language line)
+      2. Monotonically appended multi-turn conversation history (`user` / `assistant`)
+      3. Dynamic per-turn retrieved `materials` & `turn_directives` inside the final `user` message
+    """
     tail = f"{generation_message('study_chat.current_turn', language)}\n{question}"
     material = dict(data)
     turns = [
         {"id": t.get("id"), "speaker": t.get("speaker", "user"), "text": str(t.get("text") or "")}
         for t in material.pop("turns", [])
     ]
+    stable_session_memory = material.pop("session_memory", None)
+    system_content = instruction
+    if stable_session_memory:
+        from app.services.untrusted_source import source_json
+
+        normalized_mem = (
+            sorted(
+                stable_session_memory,
+                key=lambda item: (str(item.get("id", "")) if isinstance(item, dict) else str(item)),
+            )
+            if isinstance(stable_session_memory, list)
+            else stable_session_memory
+        )
+        stable_block = f"<session_memory>\n{source_json(normalized_mem)}\n</session_memory>"
+        # Preserve trailing `\n\n{output_language}` segment expected by existing routing contracts.
+        if "\n\n" in system_content:
+            head, sep, tail_lang = system_content.rpartition("\n\n")
+            system_content = f"{head}\n{stable_block}{sep}{tail_lang}"
+        else:
+            system_content = f"{system_content}\n{stable_block}"
 
     def render() -> list[dict]:
         from app.services.untrusted_source import source_json
@@ -175,14 +201,14 @@ def fit_messages(
         envelope = {**material, "recent_turn_ids": [t["id"] for t in turns if t.get("id") is not None]}
         ctx_json = source_json(envelope)
         final_user = f"<context_materials>\n{ctx_json}\n</context_materials>\n\n{tail}"
-        msgs: list[dict] = [{"role": "system", "content": instruction}]
+        msgs: list[dict] = [{"role": "system", "content": system_content}]
         for t in turns:
             role = "assistant" if t["speaker"] == "assistant" else "user"
             msgs.append({"role": role, "content": t["text"]})
         msgs.append({"role": "user", "content": final_user})
         return msgs
 
-    inst_tokens = DEFAULT_TOKEN_COUNTER.count_text(instruction, provider=provider, model=model).tokens
+    inst_tokens = DEFAULT_TOKEN_COUNTER.count_text(system_content, provider=provider, model=model).tokens
     tools_tokens = _messages_tokens([], tools=tools, provider=provider, model=model) if tools else 0
     limit = max(inst_tokens + tools_tokens + 128, capacity - 1500)
     result = render()
@@ -550,6 +576,7 @@ def _compose_request(turn, trace, language: Locale):
         generation_message("study_chat.context_contract", language),
         block_prompt(action, question, sources, language=language, include_visual_tools=not bool(coach.get("workflow"))),
     ))
+    turn_directives: dict[str, Any] = {}
     hd = turn.get("hybrid_decision")
     if (
         hd is not None
@@ -558,8 +585,8 @@ def _compose_request(turn, trace, language: Locale):
         and action != "interview"
     ):
         opts = " / ".join(getattr(hd, "clarification_options", ())[:3])
-        instruction += (
-            f"\n[Low-Confidence Intent Clarification Gate]\n"
+        # Keep volatile per-turn confidence floats out of messages[0] system prefix so KV-Cache stays hot.
+        turn_directives["clarification_gate"] = (
             f"The user's request is ambiguous or underspecified (router confidence={hd.confidence}). "
             f"Ask ONE concise, polite clarifying question presenting these options: [{opts}], "
             f"and do NOT invoke write-proposal tools or assume an unstated target."
@@ -644,10 +671,12 @@ def _compose_request(turn, trace, language: Locale):
             "badge_code": proj_eval.badge_code,
             "signals": proj_eval.signals,
         }
-        instruction += "\n" + proj_eval.prompt_directive
+        turn_directives["project_conditional_directive"] = proj_eval.prompt_directive
     proactive_diagram = wants_teaching_diagram(action, question)
     if proactive_diagram:
-        instruction += "\n" + localized_message("blocks.proactive", language)
+        turn_directives["proactive_diagram"] = localized_message("blocks.proactive", language)
+    if turn_directives:
+        request_data["turn_directives"] = turn_directives
     artifact = action if action in ("diagram", "demo") and not TEXT_ONLY.search(question) else None
     intent = tutoring_intent(action, question, turn["prior"], sources, artifact, proactive_diagram, project_id)
     trace.update(
@@ -867,6 +896,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
 
         call["provider_start_ms"] = round((started - turn["submitted_at"]) * 1000, 2)
         trace["latency"].setdefault("provider_start_ms", call["provider_start_ms"])
+        prefix_key = f"cp:study:{turn['row'].workspace_id}:{turn['row'].id}"
         flusher_task = asyncio.create_task(_draft_flusher())
         operation = asyncio.create_task(
             adapter.complete(
@@ -882,6 +912,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 first_content_timeout=first_content_timeout,
                 billing_scope=BillingScope(turn["row"].workspace_id, f"study_message:{message_id}:attempt:{attempt}"),
                 meta_sink=attempt_meta,
+                prompt_cache_key=prefix_key,
             )
         )
         timed_out = False
@@ -947,7 +978,22 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             first_reasoning_ms=res_meta.get("first_reasoning_ms"),
             first_token_ms=res_meta.get("first_content_ms"),
             first_nonwhitespace_content_ms=res_meta.get("first_nonwhitespace_content_ms"),
+            cached_tokens=res_meta.get("cached_tokens", 0),
+            cache_creation_tokens=res_meta.get("cache_creation_tokens", 0),
+            cache_hit_rate=res_meta.get("cache_hit_rate"),
+            cache_savings_cny=res_meta.get("cache_savings_cny"),
+            cache_control_applied=bool(res_meta.get("cache_control_applied")),
         )
+        calls_list = trace.get("calls") or []
+        prompt_sum = sum(int(((c.get("usage") or {}).get("prompt_tokens")) or 0) for c in calls_list)
+        cached_sum = sum(int(c.get("cached_tokens") or 0) for c in calls_list)
+        savings_sum = round(sum(float(c.get("cache_savings_cny") or 0.0) for c in calls_list), 9)
+        trace["prefix_cache"] = {
+            "prompt_tokens": prompt_sum,
+            "cached_tokens": cached_sum,
+            "cache_hit_rate": round(cached_sum / prompt_sum, 4) if prompt_sum > 0 else None,
+            "cache_savings_cny": savings_sum,
+        }
 
     max_calls = 2 if mode == "auto" and (alternate or artifact) else 1
     trace.update(initial_tier=selected.tier, max_calls=max_calls)

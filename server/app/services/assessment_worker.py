@@ -416,6 +416,27 @@ async def evaluate(claim, cfg, repair=None):
         return rule_result(payload)
     if not all(cfg.get(k) for k in ('provider', 'model', 'base_url', 'api_key')):
         raise AssessmentJudgeError('NOT_CONFIGURED', '尚未配置可用评分模型，原答已保存')
+    lang = saved_language(payload['generation_language']) if 'generation_language' in payload else None
+    qv = payload.get('question_version')
+    from app.services.grading_cache import lookup_cached_judgement, store_cached_judgement
+
+    if not repair:
+        cached = await lookup_cached_judgement(
+            question_id=payload['question_id'],
+            answer_revision_id=payload['answer_revision_id'],
+            title=payload['title'],
+            qtype=qtype,
+            rubric=payload['rubric'],
+            text=submitted.get('text_answer') or '',
+            cfg=cfg,
+            language=lang,
+            question_version=qv,
+        )
+        if cached is not None:
+            try:
+                return _validate_project_result(cached, payload)
+            except AssessmentJudgeError:
+                pass
     result = await judge_frozen_answer(
         AgentAdapter(),
         question_id=payload['question_id'],
@@ -428,9 +449,22 @@ async def evaluate(claim, cfg, repair=None):
         timeout=90,
         repair_diagnostic=repair,
         billing_scope=BillingScope(claim.workspace_id, f"assessment:{claim.run_id}:step:{claim.step_id}"),
-        language=saved_language(payload['generation_language']) if 'generation_language' in payload else None,
+        language=lang,
     )
-    return _validate_project_result(result, payload)
+    validated = _validate_project_result(result, payload)
+    if not repair:
+        await store_cached_judgement(
+            question_id=payload['question_id'],
+            title=payload['title'],
+            qtype=qtype,
+            rubric=payload['rubric'],
+            text=submitted.get('text_answer') or '',
+            cfg=cfg,
+            result=validated,
+            language=lang,
+            question_version=qv,
+        )
+    return validated
 
 
 async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_seconds=10):

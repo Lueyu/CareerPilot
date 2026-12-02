@@ -64,3 +64,27 @@ class ScoringStep(Base):
     error: Mapped[str | None]=mapped_column(Text,nullable=True)
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
     updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
+
+
+class AssessmentJudgeCache(Base):
+    """Deterministic grading cache keyed by (question_version, answer_sha256, rubric_version, model_fingerprint)."""
+
+    __tablename__ = "assessment_judge_cache"
+    __table_args__ = (
+        UniqueConstraint("cache_key", name="uq_assessment_judge_cache_key"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cache_key: Mapped[str] = mapped_column(String(64))
+    question_version: Mapped[str] = mapped_column(String(64))
+    answer_sha256: Mapped[str] = mapped_column(String(64))
+    rubric_version: Mapped[str] = mapped_column(String(64))
+    model_fingerprint: Mapped[str] = mapped_column(String(64))
+    judge_version: Mapped[str] = mapped_column(String(32))
+    prompt_version: Mapped[str] = mapped_column(String(32))
+    language: Mapped[str] = mapped_column(String(16), default="default")
+    result_json: Mapped[dict] = mapped_column(JSONB)
+    raw_response: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hit_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_hit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

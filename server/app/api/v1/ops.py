@@ -122,6 +122,9 @@ async def _agent_block(session: AsyncSession, days: int = 14) -> dict:
         "latency_ms": {"p50": 0, "p95": 0, "p99": 0, "avg": 0},
         "ttft_ms": {"p50": None, "p95": None},
         "tokens": {"prompt": 0, "completion": 0, "total": 0},
+        "cache": {"cached_tokens": 0, "cache_creation_tokens": 0, "hit_rate": None, "savings_cny": 0.0},
+        "cache_hit_rate": None,
+        "cache_savings_cny": 0.0,
         "cost_estimate_cny": None,
         "configured_cost_cny": 0.0, "unknown_cost_calls": 0, "cost_basis": "unknown",
         "by_model": [],
@@ -160,11 +163,26 @@ async def _agent_block(session: AsyncSession, days: int = 14) -> dict:
         "p50": _percentile(ttfts, 0.50) if ttfts else None,
         "p95": _percentile(ttfts, 0.95) if ttfts else None,
     }
+    prompt_sum = sum(int(m.prompt_tokens or 0) for m in metrics)
+    cached_sum = sum(int(getattr(m, "cached_tokens", 0) or 0) for m in metrics)
+    cache_create_sum = sum(int(getattr(m, "cache_creation_tokens", 0) or 0) for m in metrics)
     out["tokens"] = {
-        "prompt": sum(int(m.prompt_tokens or 0) for m in metrics),
+        "prompt": prompt_sum,
         "completion": sum(int(m.completion_tokens or 0) for m in metrics),
         "total": sum(int(m.total_tokens or 0) for m in metrics),
     }
+    hit_rate = round(cached_sum / prompt_sum, 4) if prompt_sum > 0 else None
+    savings_cny = round(
+        sum(float(getattr(m, "cache_savings_cny", 0.0) or 0.0) for m in metrics), 9
+    )
+    out["cache"] = {
+        "cached_tokens": cached_sum,
+        "cache_creation_tokens": cache_create_sum,
+        "hit_rate": hit_rate,
+        "savings_cny": savings_cny,
+    }
+    out["cache_hit_rate"] = hit_rate
+    out["cache_savings_cny"] = savings_cny
     out["configured_cost_cny"] = round(sum(float(m.cost_cny or 0) for m in metrics if m.cost_basis == "configured_price"), 9)
     out["unknown_cost_calls"] = sum(m.cost_basis != "configured_price" for m in metrics)
     out["cost_basis"] = "unknown" if out["unknown_cost_calls"] else "configured_price"

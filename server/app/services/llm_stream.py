@@ -61,6 +61,12 @@ class ChatCompletionStream:
         self.limits = DEFAULT_LIMITS
         self.usage: dict[str, int] | None = None
         self.billing_usage: dict[str, Any] | None = None
+        self.cache_info: dict[str, Any] = {
+            "cached_tokens": 0,
+            "cache_creation_tokens": 0,
+            "cache_hit_rate": None,
+            "cache_reported": False,
+        }
         self.reported_model: str | None = None
         self.parts: list[str] = []
         self.content_bytes = 0
@@ -219,16 +225,15 @@ class ChatCompletionStream:
             self.reported_model = value["model"][:200]
         usage = value.get("usage")
         if isinstance(usage, dict):
-            self.billing_usage = {
-                k: usage[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens") if k in usage
-            }
-            safe_usage = {
-                k: usage[k]
-                for k in ("prompt_tokens", "completion_tokens", "total_tokens")
-                if type(usage.get(k)) is int and usage[k] >= 0
-            }
-            if safe_usage:
-                self.usage = safe_usage
+            from app.services.llm_dialect import extract_usage_metrics
+
+            b_usage, s_usage, cache_info = extract_usage_metrics(usage)
+            if b_usage is not None:
+                self.billing_usage = b_usage
+            if s_usage is not None:
+                self.usage = s_usage
+            if cache_info.get("cache_reported") or cache_info.get("cache_hit_rate") is not None:
+                self.cache_info = cache_info
         if not self.meta.get("request_id"):
             request_id = safe_request_id(value.get("id"))
             if request_id:
