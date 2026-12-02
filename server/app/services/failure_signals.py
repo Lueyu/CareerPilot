@@ -33,6 +33,7 @@ class FailureCode(StrEnum):
     OUTBOX_INVALID = 'outbox_invalid'
     OUTBOX_CLEANUP = 'outbox_cleanup_failed'
     NOTE_FAILED = 'note_generation_failed'
+    DIAGNOSTIC_WRITE = 'diagnostic_write_failed'
 
 
 MAX_COUNT = 2**31 - 1

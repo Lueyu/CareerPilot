@@ -638,7 +638,7 @@ def _create_default_registry() -> PromptRegistry:
         ),
         PromptBundleSpec(
             bundle_id="exam.live_generation",
-            bundle_version="live-exam-prompts-v4",
+            bundle_version="live-exam-prompts-v5",
             category="exam",
             description="Live multi-format AI interview exam paper generation prompt.",
             eval_gates=("D1",),

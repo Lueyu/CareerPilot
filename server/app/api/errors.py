@@ -140,16 +140,31 @@ def error_response(
     context: dict | None = None,
     retry_after: int | None = None,
 ) -> JSONResponse:
-    return JSONResponse(
-        error_payload(
-            scope,
-            status,
-            detail,
-            headers=headers,
-            error_code=error_code,
+    payload = error_payload(
+        scope,
+        status,
+        detail,
+        headers=headers,
+        error_code=error_code,
+        context=context,
+        retry_after=retry_after,
+    )
+    try:
+        from app.services.diagnostics import schedule_api_error_diagnostic
+
+        schedule_api_error_diagnostic(
+            path=str(scope.get("path") or ""),
+            method=str(scope.get("method") or "GET"),
+            status=status,
+            error_code=str(payload.get("code") or ""),
+            correlation_id=str(payload.get("request_id") or "") or None,
+            error_obj=payload.get("error") if isinstance(payload.get("error"), dict) else None,
             context=context,
-            retry_after=retry_after,
-        ),
+        )
+    except Exception:
+        pass
+    return JSONResponse(
+        payload,
         status_code=status,
         headers=headers,
     )

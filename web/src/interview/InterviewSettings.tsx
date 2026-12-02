@@ -24,7 +24,7 @@ import AccountSecuritySection from "./settings/AccountSecuritySection";
 type Label = (zh: string, en: string) => string;
 type LlmConfigSource = "db" | "env" | "none";
 type BillingMode = "metered" | "token_only";
-type PriceSource = "draft" | "ui" | "env" | "preset" | "missing";
+type PriceSource = "draft" | "ui" | "env" | "preset" | "auto_token_only" | "missing";
 
 type PresetModelOption = {
   id: string;
@@ -651,7 +651,10 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
     if (effectivePriceSource === "env") {
       return label("使用环境变量单价", "Using environment price table");
     }
-    return label("未配置单价（需填写或开启仅统计 token）", "Price required (set price or enable token-only)");
+    return label(
+      "未配置单价 · 自动仅统计 token（可随时补充单价开启金额预算）",
+      "Unpriced · auto token-only (add prices anytime to enable cost cap)",
+    );
   })();
 
   const modelSelectValue = matchedPresetModel ? matchedPresetModel.id : "__custom__";
@@ -899,7 +902,7 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
                         ? label("UI 已自定义", "Custom in UI")
                         : effectivePriceSource === "env"
                           ? label("环境变量", "Env override")
-                          : label("未配置单价", "Price missing")}
+                          : label("自动仅统计 Token", "Auto token-only")}
                   </span>
                 </div>
 

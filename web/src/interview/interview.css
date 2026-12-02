@@ -169,6 +169,7 @@
 .ia-top-signout:focus-visible,
 .ia-account-switch:focus-visible,
 .ia-signout:focus-visible,
+.ia-dev-entry:focus-visible,
 .ia-new:focus-visible,
 .ia-nav a:focus-visible,
 .ia-recent a:focus-visible,
@@ -358,7 +359,8 @@
   font-size: 11px;
 }
 
-.ia-signout {
+.ia-signout,
+.ia-dev-entry {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -372,11 +374,18 @@
   color: var(--cp-text-secondary);
   font-size: 12px;
   font-weight: 500;
+  text-decoration: none;
   cursor: pointer;
   transition:
     background-color var(--cp-dur-fast) var(--cp-ease-out),
     border-color var(--cp-dur-fast) var(--cp-ease-out),
     color var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.ia-dev-entry:hover {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
 }
 
 .ia-signout:hover {
@@ -385,7 +394,8 @@
   color: var(--cp-status-gap-fg);
 }
 
-.ia-shell[data-rail-collapsed="true"] .ia-rail .ia-signout {
+.ia-shell[data-rail-collapsed="true"] .ia-rail .ia-signout,
+.ia-shell[data-rail-collapsed="true"] .ia-rail .ia-dev-entry {
   width: 38px;
   height: 36px;
   padding: 0;

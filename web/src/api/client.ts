@@ -481,6 +481,7 @@ export interface BackgroundTaskItem {
   can_retry: boolean;
   can_fallback_bank: boolean;
   config: Record<string, unknown>;
+  replaced_task_id?: string | null;
   created_at: string | null;
   started_at: string | null;
   updated_at: string | null;
@@ -520,6 +521,26 @@ export function cancelTask(taskId: string): Promise<BackgroundTaskItem> {
 
 export function retryTask(taskId: string): Promise<BackgroundTaskItem> {
   return api.post<BackgroundTaskItem>(`/tasks/${encodeURIComponent(taskId)}/retry`);
+}
+
+export function deleteTask(
+  taskId: string,
+): Promise<{ deleted: boolean; mode: string; id: string }> {
+  return api.del<{ deleted: boolean; mode: string; id: string }>(
+    `/tasks/${encodeURIComponent(taskId)}`,
+  );
+}
+
+export function clearTaskErrors(
+  clientErrors: unknown[] = [],
+): Promise<{
+  ok: boolean;
+  deleted_background_tasks: number;
+  dismissed_aggregated_tasks: number;
+  archived_client_errors: number;
+  cleared_at: string;
+}> {
+  return api.post('/tasks/errors/clear', { client_errors: clientErrors });
 }
 
 /** 消费后台任务实时 SSE 流（snapshot / stage / thinking / completed / failed / cancelled）。 */

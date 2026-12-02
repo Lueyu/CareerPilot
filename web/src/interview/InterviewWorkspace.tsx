@@ -4,6 +4,7 @@ import { WorkspaceSwitcher } from "../components/Overlays";
 import { getWorkspace } from "../api/client";
 import { useLocale } from "../i18n";
 import ChatWorkspace from "./chat/ChatWorkspace";
+import { OwnerOnlyRoute } from "./dev/OwnerOnlyRoute";
 import ExamWorkspace, { ExamConfiguration } from "./exam/ExamWorkspace";
 import InterviewSettings from "./InterviewSettings";
 import InterviewShell from "./InterviewShell";
@@ -19,6 +20,7 @@ import "./kit/kit.css";
 
 const Library = lazy(() => import("./library/Library"));
 const Competency = lazy(() => import("./library/Competency"));
+const DevTelemetryPage = lazy(() => import("./dev/DevTelemetryPage"));
 
 function RedirectToInterview() {
   const location = useLocation();
@@ -81,6 +83,15 @@ export default function InterviewWorkspace() {
                   </div>
                 }
               />
+              <Route
+                path="/dev/telemetry"
+                element={
+                  <OwnerOnlyRoute>
+                    <DevTelemetryPage />
+                  </OwnerOnlyRoute>
+                }
+              />
+              <Route path="/ops" element={<Navigate replace to="/dev/telemetry" />} />
               <Route path="*" element={<RedirectToInterview />} />
             </Routes>
             <SpotlightTour />

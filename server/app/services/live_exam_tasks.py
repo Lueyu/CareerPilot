@@ -24,7 +24,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.error_catalog import (
@@ -36,6 +36,7 @@ from app.api.error_catalog import (
 from app import db as app_db
 from app.generation_i18n import with_output_language
 from app.i18n import Locale, request_language, using_language
+from app.models.app_setting import AppSetting
 from app.models.assessment import ScoringRun
 from app.models.background_task import BackgroundTask
 from app.models.exam import Exam
@@ -43,25 +44,54 @@ from app.models.podcast import PodcastEpisode
 from app.models.project import Project
 from app.models.project_analysis import ProjectAnalysis
 from app.models.question import Question
+from app.models.system_diagnostic import SystemDiagnostic
 from app.models.workspace import Workspace
 from app.observability import current_correlation_id
+from app.services.diagnostics import record_diagnostic, record_user_action, redact_sensitive_text
 from app.services.interview_exam import (
-    LIVE_EXAM_SYSTEM_PROMPT,
     InterviewExamConfig,
+    LiveExamPaperSchema,
     QuestionFormat,
     _resolve_live_skill,
-    validate_and_build_live_question,
+    build_live_exam_system_prompt,
+    fill_missing_live_questions_from_bank,
+    resolve_live_exam_llm_config,
+    validate_and_build_live_question_detailed,
 )
 from app.services.llm import adapter as llm_adapter
 from app.services.llm import prompt_messages
+from app.services.llm_dialect import resolve_dialect
 from app.services.model_outbound import OutboundPolicyError
 from app.services.private_model_billing import BillingScope, BudgetPolicyError
-from app.services.structured_output import extract_json_text
+from app.services.structured_output import (
+    _is_endpoint_schema_unsupported,
+    _mark_endpoint_schema_unsupported,
+    compile_strict_response_format,
+    extract_json_text,
+)
 
 MAX_CONCURRENT_LIVE_EXAM_TASKS = 3
 MAX_AUTO_RECOVERY_ROUNDS = 3
-BATCH_SIZE = 6
+BATCH_SIZE = 4
 MAX_THINKING_ENTRIES = 160
+
+_HARD_NO_BANK_FALLBACK_CODES = frozenset({
+    "AI_LIVE_LLM_UNCONFIGURED",
+    "LLM_NOT_CONFIGURED",
+    "LLM_AUTH_INVALID",
+    "LLM_INSUFFICIENT_BALANCE",
+    "LLM_MODEL_NOT_FOUND",
+    "DAILY_BUDGET_EXHAUSTED",
+    "DAILY_BUDGET_REQUIRED",
+    "MODEL_OUTBOUND_POLICY",
+    "OUTBOUND_HTTP_NOT_ALLOWED",
+    "OUTBOUND_PRIVATE_IP_BLOCKED",
+    "OUTBOUND_INVALID_URL",
+    "RECOVERY_QUARANTINED",
+    "BILLING_CONFIGURATION",
+    "BILLING_SCOPE_REQUIRED",
+    "OUTPUT_LIMIT_REQUIRED",
+})
 
 FORMAT_LABELS_ZH: dict[str, str] = {
     "single_choice": "单选题",
@@ -323,7 +353,7 @@ async def create_live_exam_task(
         from app.services.study_practice import owned_session
         await owned_session(session, ws.id, config.origin_session_id)
 
-    cfg = await llm_adapter._effective()
+    cfg = await resolve_live_exam_llm_config(ws.id)
     if cfg.get("source") == "none" or not all(cfg.get(k) for k in ("provider", "base_url", "model", "api_key")):
         raise StructuredHttpError("AI_LIVE_LLM_UNCONFIGURED")
 
@@ -521,8 +551,8 @@ async def _stream_single_batch(
     remaining_deadline_sec: float,
     on_reasoning_line: Callable[[str], Any],
     on_question_seen: Callable[[dict[str, Any]], Any],
-) -> tuple[list[dict[str, Any]], Any, dict[str, Any] | None]:
-    """Run one streaming LLM call for a bounded batch of questions (with non-stream fallback on stream protocol errors)."""
+) -> tuple[list[dict[str, Any]], Any, dict[str, Any] | None, dict[str, Any]]:
+    """Run one streaming LLM call for a bounded batch of questions (with schema/non-stream fallbacks)."""
     batch_total = sum(batch_mix.values())
     user_payload: dict[str, Any] = {
         "topic": config.topic.strip() or skill_name,
@@ -534,9 +564,9 @@ async def _stream_single_batch(
     if avoid_titles:
         user_payload["avoid_duplicate_titles"] = avoid_titles[-20:]
     if repair_feedback:
-        user_payload["previous_validation_issues_to_fix"] = repair_feedback[-6:]
+        user_payload["previous_validation_issues_to_fix"] = repair_feedback[-8:]
 
-    sys_prompt = LIVE_EXAM_SYSTEM_PROMPT
+    sys_prompt = build_live_exam_system_prompt(batch_mix)
     if repair_feedback:
         sys_prompt += (
             "\nIMPORTANT REPAIR INSTRUCTIONS: You are generating ONLY the missing/replacement items "
@@ -549,14 +579,34 @@ async def _stream_single_batch(
         json.dumps(user_payload, ensure_ascii=False),
     )
 
+    # Give thinking/reasoning models generous output headroom so reasoning_tokens never truncate JSON at 4096
+    batch_cfg = dict(cfg)
+    recommended_limit = min(12000, max(8192, batch_total * 2000))
+    existing_limit = batch_cfg.get("output_limit")
+    if not isinstance(existing_limit, int) or existing_limit < recommended_limit:
+        batch_cfg["output_limit"] = recommended_limit
+
+    dialect = resolve_dialect(batch_cfg.get("provider"), batch_cfg.get("model"))
+    compiled_response_format: dict[str, Any] | None = None
+    if dialect.supports_json_schema and not _is_endpoint_schema_unsupported(batch_cfg):
+        try:
+            compiled_response_format = compile_strict_response_format(LiveExamPaperSchema)
+        except Exception:
+            compiled_response_format = None
+
     scanner = _IncrementalQuestionScanner()
     reasoning_buf = ""
+    raw_reasoning_parts: list[str] = []
+    raw_reasoning_bytes = 0
     last_reasoning_emit = 0.0
 
     async def handle_reasoning(delta: str) -> None:
-        nonlocal reasoning_buf, last_reasoning_emit
+        nonlocal reasoning_buf, last_reasoning_emit, raw_reasoning_bytes
         if not delta:
             return
+        if raw_reasoning_bytes < 65_536:
+            raw_reasoning_parts.append(delta)
+            raw_reasoning_bytes += len(delta.encode("utf-8", errors="ignore"))
         reasoning_buf += delta
         now_m = time.monotonic()
         if len(reasoning_buf) >= 90 or (now_m - last_reasoning_emit >= 1.2 and len(reasoning_buf) >= 24):
@@ -573,10 +623,14 @@ async def _stream_single_batch(
 
     per_call_timeout = max(35.0, min(180.0, remaining_deadline_sec))
     scope_tag = f"ai_live_task:{task_id}:r{round_idx}b{batch_idx}"
+    t_call = time.monotonic()
+    response_format_mode = "json_schema" if compiled_response_format is not None else "json_object"
+
     res = await llm_adapter.complete(
         messages,
-        cfg=cfg,
-        json_mode=True,
+        cfg=batch_cfg,
+        json_mode=compiled_response_format is None,
+        response_format=compiled_response_format,
         stream=True,
         timeout=per_call_timeout,
         total_timeout=per_call_timeout,
@@ -585,6 +639,24 @@ async def _stream_single_batch(
         on_content=handle_content,
         billing_scope=BillingScope(workspace_id, scope_tag),
     )
+
+    # If strict json_schema was rejected by an OpenAI-compatible relay (400 zero-charge), fall back cleanly
+    if not res.ok and (res.error or {}).get("schema_rejected") and compiled_response_format is not None:
+        _mark_endpoint_schema_unsupported(batch_cfg)
+        response_format_mode = "json_object_fallback"
+        scanner = _IncrementalQuestionScanner()
+        res = await llm_adapter.complete(
+            messages,
+            cfg=batch_cfg,
+            json_mode=True,
+            stream=True,
+            timeout=per_call_timeout,
+            total_timeout=per_call_timeout,
+            first_content_timeout=min(90.0, per_call_timeout),
+            on_reasoning=handle_reasoning,
+            on_content=handle_content,
+            billing_scope=BillingScope(workspace_id, f"{scope_tag}:json_obj"),
+        )
 
     # Flush trailing reasoning text
     if reasoning_buf.strip():
@@ -603,7 +675,7 @@ async def _stream_single_batch(
         # Some OpenAI-compatible relays reject streaming + json_mode; cleanly retry once non-stream.
         res = await llm_adapter.complete(
             messages,
-            cfg=cfg,
+            cfg=batch_cfg,
             json_mode=True,
             stream=False,
             timeout=max(30.0, min(120.0, remaining_deadline_sec)),
@@ -612,7 +684,34 @@ async def _stream_single_batch(
         if res.ok and isinstance(res.content, str) and res.content.strip():
             raw_items = _extract_questions_list(res.content)
 
-    return raw_items, res, (res.error if not res.ok else None)
+    call_meta = dict(getattr(res, "meta", None) or {})
+    round_trace: dict[str, Any] = {
+        "round": round_idx,
+        "batch": batch_idx,
+        "batch_mix": dict(batch_mix),
+        "dialect": dialect.name,
+        "response_format_mode": response_format_mode,
+        "max_tokens": batch_cfg.get("output_limit"),
+        "prompt_bundle_version": call_meta.get("prompt_bundle_version"),
+        "prompt_sha256": call_meta.get("prompt_sha256"),
+        "messages": messages if round_idx == 0 and batch_idx == 1 else None,
+        "http_status": call_meta.get("status"),
+        "upstream_request_id": call_meta.get("request_id"),
+        "finish_reason": getattr(res, "finish_reason", None) or call_meta.get("finish_reason"),
+        "stream_error": call_meta.get("stream_error"),
+        "ttft_ms": call_meta.get("first_content_ms") or call_meta.get("response_headers_ms"),
+        "total_ms": int((time.monotonic() - t_call) * 1000),
+        "usage": getattr(res, "usage", None) or call_meta.get("usage"),
+        "billing_call_id": call_meta.get("billing_call_id"),
+        "cost_cny": call_meta.get("cost_cny"),
+        "cost_basis": call_meta.get("cost_basis"),
+        "raw_content": redact_sensitive_text(res.content or scanner._buf or ""),
+        "raw_reasoning": redact_sensitive_text("".join(raw_reasoning_parts)),
+        "extracted_count": len(raw_items),
+        "ok": bool(res.ok),
+        "error": res.error if not res.ok else None,
+    }
+    return raw_items, res, (res.error if not res.ok else None), round_trace
 
 
 async def _run_live_exam_task(
@@ -659,10 +758,22 @@ async def _run_live_exam_task(
             event_type="stage",
         )
 
-        cfg = await llm_adapter._effective()
+        cfg = await resolve_live_exam_llm_config(workspace_id)
         if cfg.get("source") == "none" or not all(cfg.get(k) for k in ("provider", "base_url", "model", "api_key")):
             err_obj = build_error_object("AI_LIVE_LLM_UNCONFIGURED", lang=lang, request_id=correlation_id)
             stages = _mark_stage(stages, "preparing", "failed", detail=err_obj["title"])
+            await record_diagnostic(
+                category=SystemDiagnostic.CATEGORY_EXAM_GENERATION,
+                outcome=SystemDiagnostic.OUTCOME_FAILED,
+                severity="error",
+                correlation_id=correlation_id,
+                workspace_id=workspace_id,
+                source_task_id=task_id,
+                error_code="AI_LIVE_LLM_UNCONFIGURED",
+                duration_ms=int((time.monotonic() - t_start) * 1000),
+                summary={"target_count": target_total, "ai_total_count": 0, "bank_filled_count": 0},
+                repro_payload={"input": {"config": config_payload}, "stages": stages, "thinking_log": thinking_log},
+            )
             await _checkpoint(
                 task_id,
                 status=BackgroundTask.STATUS_FAILED,
@@ -720,6 +831,18 @@ async def _run_live_exam_task(
         last_validation_issues: list[str] = []
         last_llm_result: Any = None
         fatal_error_obj: dict[str, Any] | None = None
+
+        # 4-layer developer diagnostic accumulators (never shown to end users on seamless fallback)
+        diag_llm_rounds: list[dict[str, Any]] = []
+        diag_validation_items: list[dict[str, Any]] = []
+        diag_failing_fields: list[str] = []
+        diag_repairs_applied: list[str] = []
+        diag_finish_reasons: list[str] = []
+        diag_input_messages: Any = None
+        diag_prompt_version: str | None = None
+        diag_prompt_sha256: str | None = None
+        diag_first_ttft_ms: int | None = None
+        first_round_accepted = 0
 
         # Lightweight detached Skill proxy for _build_question_from_live_item dry-run validation
         from types import SimpleNamespace
@@ -787,7 +910,14 @@ async def _run_live_exam_task(
             round_issues: list[str] = []
             round_hard_fatal = False
 
-            for b_idx, batch_mix in enumerate(round_batches, start=1):
+            for b_idx, planned_batch_mix in enumerate(round_batches, start=1):
+                batch_mix: dict[QuestionFormat, int] = {
+                    fmt: min(cnt, remaining_mix.get(fmt, 0))
+                    for fmt, cnt in planned_batch_mix.items()
+                    if remaining_mix.get(fmt, 0) > 0 and cnt > 0
+                }
+                if not batch_mix:
+                    continue
                 remaining_time = deadline - time.monotonic()
                 if remaining_time < 15.0:
                     fatal_error_obj = build_error_object(
@@ -838,7 +968,7 @@ async def _run_live_exam_task(
                     )
 
                 try:
-                    raw_items, llm_res, llm_err = await _stream_single_batch(
+                    raw_items, llm_res, llm_err, round_trace = await _stream_single_batch(
                         task_id=task_id,
                         workspace_id=workspace_id,
                         cfg=cfg,
@@ -884,6 +1014,22 @@ async def _run_live_exam_task(
                     round_hard_fatal = True
                     break
 
+                if round_trace.get("messages") and diag_input_messages is None:
+                    diag_input_messages = round_trace.pop("messages")
+                else:
+                    round_trace.pop("messages", None)
+                if round_trace.get("prompt_bundle_version") and diag_prompt_version is None:
+                    diag_prompt_version = str(round_trace["prompt_bundle_version"])
+                if round_trace.get("prompt_sha256") and diag_prompt_sha256 is None:
+                    diag_prompt_sha256 = str(round_trace["prompt_sha256"])
+                if round_trace.get("ttft_ms") is not None and diag_first_ttft_ms is None:
+                    diag_first_ttft_ms = int(round_trace["ttft_ms"])
+                if round_trace.get("finish_reason"):
+                    diag_finish_reasons.append(str(round_trace["finish_reason"]))
+                elif round_trace.get("stream_error") == "output_truncated":
+                    diag_finish_reasons.append("length")
+                diag_llm_rounds.append(round_trace)
+
                 last_llm_result = llm_res
 
                 # Check for non-retryable upstream errors (auth, insufficient balance, model not found, outbound policy)
@@ -904,16 +1050,7 @@ async def _run_live_exam_task(
                         request_id=correlation_id,
                     )
                     append_log("error", err_obj["message"])
-                    if err_code in {
-                        "LLM_AUTH_INVALID",
-                        "LLM_INSUFFICIENT_BALANCE",
-                        "LLM_MODEL_NOT_FOUND",
-                        "MODEL_OUTBOUND_POLICY",
-                        "OUTBOUND_HTTP_NOT_ALLOWED",
-                        "OUTBOUND_PRIVATE_IP_BLOCKED",
-                        "OUTBOUND_INVALID_URL",
-                        "LLM_NOT_CONFIGURED",
-                    }:
+                    if err_code in _HARD_NO_BANK_FALLBACK_CODES:
                         fatal_error_obj = err_obj
                         round_hard_fatal = True
                         break
@@ -923,24 +1060,49 @@ async def _run_live_exam_task(
                 # Validate every item individually & retain all valid ones matching remaining quotas!
                 batch_accepted = 0
                 batch_rejected = 0
+                expected_fmts = [f for f, qty in batch_mix.items() if qty > 0]
                 for raw_item in raw_items:
-                    q, q_err = validate_and_build_live_question(
+                    outcome = validate_and_build_live_question_detailed(
                         raw_item,
                         workspace_id=workspace_id,
                         skill=skill_proxy,  # type: ignore[arg-type]
                         config=interview_cfg,
                         model_name=model_name,
+                        expected_formats=expected_fmts,
                     )
-                    if q is None:
+                    if outcome.repairs_applied:
+                        diag_repairs_applied.extend(outcome.repairs_applied)
+                    if outcome.question is None:
                         batch_rejected += 1
-                        round_issues.append(f"Rejected item: {q_err}")
+                        diag_failing_fields.extend(outcome.error_fields)
+                        diag_validation_items.append({
+                            "round": round_idx,
+                            "batch": b_idx,
+                            "passed": False,
+                            "repairs_applied": outcome.repairs_applied,
+                            "error_fields": outcome.error_fields,
+                            "error_detail": outcome.error_message,
+                            "raw_item": raw_item,
+                        })
+                        round_issues.append(f"Rejected item: {outcome.error_message}")
                         continue
+                    q = outcome.question
                     q_fmt: QuestionFormat = (q.generation_meta or {}).get("format", "open")
                     if remaining_mix.get(q_fmt, 0) <= 0:
                         continue
                     norm_title = q.title.strip().casefold()
                     if norm_title in accepted_titles_norm:
                         batch_rejected += 1
+                        diag_failing_fields.append("title:duplicate")
+                        diag_validation_items.append({
+                            "round": round_idx,
+                            "batch": b_idx,
+                            "passed": False,
+                            "repairs_applied": outcome.repairs_applied,
+                            "error_fields": ["title:duplicate"],
+                            "error_detail": f"Duplicate question title skipped: {q.title[:80]}",
+                            "raw_item": raw_item,
+                        })
                         round_issues.append(f"Duplicate question title skipped: {q.title[:48]}")
                         continue
                     # Reset proxy skill before DB attach later (skill_id is preserved on q.skill_id)
@@ -950,16 +1112,31 @@ async def _run_live_exam_task(
                     accepted_titles_raw.append(q.title[:100])
                     remaining_mix[q_fmt] = remaining_mix[q_fmt] - 1
                     batch_accepted += 1
+                    if round_idx == 0:
+                        first_round_accepted += 1
+                    diag_validation_items.append({
+                        "round": round_idx,
+                        "batch": b_idx,
+                        "passed": True,
+                        "format": q_fmt,
+                        "repairs_applied": outcome.repairs_applied,
+                        "error_fields": [],
+                        "error_detail": None,
+                        "title": q.title[:140],
+                    })
 
                 if batch_accepted > 0 or batch_rejected > 0:
+                    first_err_hint = ""
+                    if batch_rejected and round_issues:
+                        first_err_hint = f"（{sanitize_upstream_text(round_issues[-1], max_len=120)}）"
                     append_log(
                         "validate",
                         (
                             f"✓ Validated batch {b_idx}/{len(round_batches)}: +{batch_accepted} accepted ({len(accepted_questions)}/{target_total})"
-                            + (f", {batch_rejected} failed rubric/schema checks (queued for auto-fill)." if batch_rejected else ".")
+                            + (f", {batch_rejected} queued for auto-fill." if batch_rejected else ".")
                             if english
                             else f"✓ 第 {b_idx}/{len(round_batches)} 批校验完成：通过 +{batch_accepted} 题（累计 {len(accepted_questions)}/{target_total}）"
-                            + (f"，{batch_rejected} 题未通过 Schema/Rubric 校验，将自动补齐。" if batch_rejected else "。")
+                            + (f"，{batch_rejected} 题未通过校验{first_err_hint}，将自动补齐。" if batch_rejected else "。")
                         ),
                     )
                 cur_stage = "repairing" if is_repair_round else "generating"
@@ -979,8 +1156,73 @@ async def _run_live_exam_task(
             last_validation_issues = round_issues
             round_idx += 1
 
+        # Seamless 3-tier audited-bank backfill for non-hard-error gaps (user-transparent; fully logged to diagnostics)
+        ai_accepted_count = len(accepted_questions)
+        bank_filled_questions: list[Question] = []
+        bank_fill_levels: dict[str, int] = {"L1": 0, "L2": 0, "L3": 0}
+        fatal_code = (fatal_error_obj or {}).get("code")
+        can_seamless_backfill = (
+            len(accepted_questions) < target_total
+            and (fatal_code is None or fatal_code not in _HARD_NO_BANK_FALLBACK_CODES)
+        )
+        if can_seamless_backfill:
+            async with app_db.SessionLocal() as fill_db:
+                bank_filled_questions, bank_fill_levels = await fill_missing_live_questions_from_bank(
+                    fill_db,
+                    workspace_id,
+                    interview_cfg,
+                    remaining_mix,
+                    exclude_titles_norm=accepted_titles_norm,
+                )
+            if len(accepted_questions) + len(bank_filled_questions) == target_total:
+                fatal_error_obj = None
+            else:
+                bank_filled_questions = []
+                bank_fill_levels = {"L1": 0, "L2": 0, "L3": 0}
+
+        final_questions = [*accepted_questions, *bank_filled_questions]
+
+        def _build_exam_diagnostic_payload() -> tuple[dict[str, Any], dict[str, Any]]:
+            summary = {
+                "target_count": target_total,
+                "ai_first_round_count": first_round_accepted,
+                "ai_total_count": ai_accepted_count,
+                "bank_filled_count": len(bank_filled_questions),
+                "bank_fill_levels": bank_fill_levels,
+                "retry_rounds": max(0, round_idx - 1),
+                "failing_fields": diag_failing_fields[:40],
+                "repairs_applied": diag_repairs_applied[:40],
+                "finish_reasons": diag_finish_reasons[:16],
+                "topic": interview_cfg.topic.strip() or skill_name,
+            }
+            repro = {
+                "input": {
+                    "config": config_payload,
+                    "model_summary": {
+                        "provider": cfg.get("provider"),
+                        "model": model_name,
+                        "thinking": cfg.get("thinking"),
+                        "source": cfg.get("source"),
+                    },
+                    "prompt_bundle_version": diag_prompt_version,
+                    "prompt_sha256": diag_prompt_sha256,
+                    "messages": diag_input_messages,
+                },
+                "llm_rounds": diag_llm_rounds,
+                "validation": diag_validation_items,
+                "bank_backfill": {
+                    "used": bool(bank_filled_questions),
+                    "count": len(bank_filled_questions),
+                    "levels": bank_fill_levels,
+                    "question_ids": [q.id for q in bank_filled_questions if q.id is not None],
+                },
+                "stages": stages,
+                "thinking_log": thinking_log,
+            }
+            return summary, repro
+
         # Check final completeness
-        if len(accepted_questions) < target_total:
+        if len(final_questions) < target_total:
             if fatal_error_obj is None:
                 if last_llm_result is not None and not last_llm_result.ok and last_llm_result.error:
                     err_code, err_ctx, err_retry = classify_llm_error(
@@ -1012,6 +1254,26 @@ async def _run_live_exam_task(
                     )
             active_stage = "repairing" if round_idx > 1 else "generating"
             stages = _mark_stage(stages, active_stage, "failed", detail=f"{len(accepted_questions)}/{target_total}")
+            diag_summary, diag_repro = _build_exam_diagnostic_payload()
+            diag_repro["error"] = fatal_error_obj
+            await record_diagnostic(
+                category=SystemDiagnostic.CATEGORY_EXAM_GENERATION,
+                outcome=SystemDiagnostic.OUTCOME_FAILED,
+                severity="error",
+                correlation_id=correlation_id,
+                workspace_id=workspace_id,
+                source_task_id=task_id,
+                error_code=str((fatal_error_obj or {}).get("code") or "AI_LIVE_GENERATION_INVALID"),
+                provider=cfg.get("provider"),
+                model=model_name,
+                base_url=cfg.get("base_url"),
+                prompt_bundle_version=diag_prompt_version,
+                prompt_sha256=diag_prompt_sha256,
+                duration_ms=int((time.monotonic() - t_start) * 1000),
+                ttft_ms=diag_first_ttft_ms,
+                summary=diag_summary,
+                repro_payload=diag_repro,
+            )
             await _checkpoint(
                 task_id,
                 status=BackgroundTask.STATUS_FAILED,
@@ -1091,7 +1353,7 @@ async def _run_live_exam_task(
                 req_obj,
                 ws_row,
                 db,
-                preselected_live_questions=accepted_questions,
+                preselected_live_questions=final_questions,
             )
             exam_id = int(exam_detail["id"])
 
@@ -1104,6 +1366,35 @@ async def _run_live_exam_task(
                 if english
                 else f"试卷已就绪（试卷 #{exam_id}），可随时点击「立即开考」。"
             ),
+        )
+        diag_outcome = (
+            SystemDiagnostic.OUTCOME_BANK_FALLBACK_PASS
+            if bank_filled_questions
+            else (
+                SystemDiagnostic.OUTCOME_AI_FIRST_PASS
+                if round_idx <= 1 and first_round_accepted == target_total
+                else SystemDiagnostic.OUTCOME_AI_REPAIRED_PASS
+            )
+        )
+        diag_summary, diag_repro = _build_exam_diagnostic_payload()
+        diag_summary["result_exam_id"] = exam_id
+        await record_diagnostic(
+            category=SystemDiagnostic.CATEGORY_EXAM_GENERATION,
+            outcome=diag_outcome,
+            severity="warning" if bank_filled_questions else "info",
+            correlation_id=correlation_id,
+            workspace_id=workspace_id,
+            source_task_id=task_id,
+            error_code=("AI_LIVE_SEAMLESS_BANK_FALLBACK" if bank_filled_questions else None),
+            provider=cfg.get("provider"),
+            model=model_name,
+            base_url=cfg.get("base_url"),
+            prompt_bundle_version=diag_prompt_version,
+            prompt_sha256=diag_prompt_sha256,
+            duration_ms=int((time.monotonic() - t_start) * 1000),
+            ttft_ms=diag_first_ttft_ms,
+            summary=diag_summary,
+            repro_payload=diag_repro,
         )
         await _checkpoint(
             task_id,
@@ -1189,6 +1480,70 @@ async def cancel_live_exam_task(session: AsyncSession, workspace_id: int, task_i
     return snap
 
 
+def _dismissed_setting_key(workspace_id: int) -> str:
+    return f"ws:{workspace_id}:task_errors_dismissed"
+
+
+async def _load_dismissed_state(session: AsyncSession, workspace_id: int) -> tuple[dt.datetime | None, set[str]]:
+    row = await session.get(AppSetting, _dismissed_setting_key(workspace_id))
+    val = row.value if row and isinstance(row.value, dict) else {}
+    cleared_raw = val.get("cleared_before")
+    cleared_dt: dt.datetime | None = None
+    if isinstance(cleared_raw, str) and cleared_raw.strip():
+        with suppress(ValueError):
+            parsed = dt.datetime.fromisoformat(cleared_raw)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=dt.timezone.utc)
+            cleared_dt = parsed
+    raw_ids = val.get("dismissed_ids")
+    dismissed_ids = {str(x) for x in raw_ids if isinstance(x, str)} if isinstance(raw_ids, list) else set()
+    return cleared_dt, dismissed_ids
+
+
+async def _save_dismissed_state(
+    session: AsyncSession,
+    workspace_id: int,
+    *,
+    cleared_before: dt.datetime | None,
+    dismissed_ids: set[str],
+) -> None:
+    key = _dismissed_setting_key(workspace_id)
+    row = await session.get(AppSetting, key)
+    payload = {
+        "cleared_before": cleared_before.isoformat() if cleared_before else None,
+        "dismissed_ids": sorted(dismissed_ids)[-500:],
+    }
+    if row is None:
+        session.add(AppSetting(key=key, value=payload))
+    else:
+        row.value = payload
+
+
+def _fallback_diag_snapshot_from_bg_task(row: BackgroundTask) -> dict[str, Any]:
+    err = row.error_detail if isinstance(row.error_detail, dict) else {}
+    return {
+        "category": SystemDiagnostic.CATEGORY_EXAM_GENERATION,
+        "outcome": SystemDiagnostic.OUTCOME_FAILED if row.status == BackgroundTask.STATUS_FAILED else "cancelled",
+        "severity": "error" if row.status == BackgroundTask.STATUS_FAILED else "info",
+        "workspace_id": row.workspace_id,
+        "error_code": err.get("code") if isinstance(err, dict) else None,
+        "model": row.model_name,
+        "duration_ms": _elapsed_ms_for(row),
+        "summary": {
+            "target_count": row.target_count,
+            "ai_total_count": row.completed_count,
+            "retry_rounds": row.retry_round,
+            "title": row.title,
+        },
+        "repro_payload": {
+            "input": {"config": dict(row.config_json or {})},
+            "stages": list(row.stages_json or []),
+            "thinking_log": list(row.thinking_log or []),
+            "error": err,
+        },
+    }
+
+
 async def retry_live_exam_task(session: AsyncSession, ws: Workspace, task_id: str) -> dict[str, Any]:
     row = await session.scalar(
         select(BackgroundTask).where(BackgroundTask.id == task_id, BackgroundTask.workspace_id == ws.id)
@@ -1199,14 +1554,248 @@ async def retry_live_exam_task(session: AsyncSession, ws: Workspace, task_id: st
         return serialize_background_task(row)
     cfg_json = dict(row.config_json or {})
     ia_cfg = InterviewExamConfig.model_validate(cfg_json["interview_agent"])
-    return await create_live_exam_task(
+    q_count = int(cfg_json.get("question_count") or row.target_count or 5)
+    duration_min = int(cfg_json.get("duration_minutes") or 20)
+    fallback_snap = _fallback_diag_snapshot_from_bg_task(row)
+
+    # Archive/annotate developer diagnostic BEFORE physically removing the failed user-facing task row
+    await record_user_action(task_id, "retried", workspace_id=ws.id, fallback_snapshot=fallback_snap)
+    await session.execute(
+        delete(BackgroundTask).where(BackgroundTask.id == task_id, BackgroundTask.workspace_id == ws.id)
+    )
+    await session.flush()
+
+    created = await create_live_exam_task(
         session,
         ws,
         config=ia_cfg,
-        question_count=int(cfg_json.get("question_count") or row.target_count or 5),
-        duration_minutes=int(cfg_json.get("duration_minutes") or 20),
+        question_count=q_count,
+        duration_minutes=duration_min,
         idempotency_key=None,
     )
+    created["replaced_task_id"] = task_id
+    return created
+
+
+async def delete_or_dismiss_task(session: AsyncSession, workspace_id: int, task_id: str) -> dict[str, Any]:
+    """Physically delete a non-running BackgroundTask or dismiss an aggregated failed task from Task Center,
+    while guaranteeing developer diagnostic retention in system_diagnostics."""
+    if ":" not in task_id:
+        row = await session.scalar(
+            select(BackgroundTask)
+            .where(BackgroundTask.id == task_id, BackgroundTask.workspace_id == workspace_id)
+            .with_for_update()
+        )
+        if row is None:
+            raise HTTPException(404, "Background task not found")
+        if row.status in (BackgroundTask.STATUS_QUEUED, BackgroundTask.STATUS_RUNNING):
+            raise HTTPException(409, "Cancel active task before deleting")
+        fallback_snap = _fallback_diag_snapshot_from_bg_task(row)
+        await record_user_action(task_id, "deleted", workspace_id=workspace_id, fallback_snapshot=fallback_snap)
+        await session.delete(row)
+        await session.commit()
+        return {"ok": True, "deleted_id": task_id, "mode": "deleted"}
+
+    prefix, _, raw_id = task_id.partition(":")
+    if prefix not in {"scoring", "project_analysis", "podcast"} or not raw_id.isdigit():
+        raise HTTPException(404, "Task not found")
+    item_id = int(raw_id)
+    cat_map = {
+        "scoring": SystemDiagnostic.CATEGORY_EXAM_SCORING,
+        "project_analysis": SystemDiagnostic.CATEGORY_PROJECT_ANALYSIS,
+        "podcast": SystemDiagnostic.CATEGORY_PODCAST,
+    }
+    err_msg: str | None = None
+    if prefix == "scoring":
+        sr = await session.scalar(select(ScoringRun).where(ScoringRun.id == item_id, ScoringRun.workspace_id == workspace_id))
+        if sr is None:
+            raise HTTPException(404, "Task not found")
+        err_msg = sr.error
+    elif prefix == "project_analysis":
+        pa = await session.scalar(select(ProjectAnalysis).where(ProjectAnalysis.id == item_id, ProjectAnalysis.workspace_id == workspace_id))
+        if pa is None:
+            raise HTTPException(404, "Task not found")
+        err_msg = pa.error
+    else:
+        ep = await session.scalar(select(PodcastEpisode).where(PodcastEpisode.id == item_id, PodcastEpisode.workspace_id == workspace_id))
+        if ep is None:
+            raise HTTPException(404, "Task not found")
+        err_msg = ep.error
+
+    await record_user_action(
+        task_id,
+        "deleted",
+        workspace_id=workspace_id,
+        fallback_snapshot={
+            "category": cat_map[prefix],
+            "outcome": SystemDiagnostic.OUTCOME_FAILED,
+            "severity": "error",
+            "workspace_id": workspace_id,
+            "error_code": f"{prefix.upper()}_FAILED",
+            "summary": {"message": err_msg or "failed"},
+            "repro_payload": {"source_task_id": task_id, "error": err_msg},
+        },
+    )
+    cleared_before, dismissed_ids = await _load_dismissed_state(session, workspace_id)
+    dismissed_ids.add(task_id)
+    await _save_dismissed_state(session, workspace_id, cleared_before=cleared_before, dismissed_ids=dismissed_ids)
+    await session.commit()
+    return {"ok": True, "deleted_id": task_id, "mode": "dismissed"}
+
+
+async def clear_workspace_task_errors(
+    session: AsyncSession,
+    workspace_id: int,
+    *,
+    client_errors: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Archive all failed tasks & client errors into system_diagnostics, physically delete failed
+    BackgroundTasks, and persist workspace error clear watermark for aggregated business tables."""
+    now_utc = _utc_now()
+
+    # 1. Archive & physically delete failed BackgroundTask rows
+    failed_bg = (
+        await session.scalars(
+            select(BackgroundTask).where(
+                BackgroundTask.workspace_id == workspace_id,
+                BackgroundTask.status == BackgroundTask.STATUS_FAILED,
+            )
+        )
+    ).all()
+    for row in failed_bg:
+        await record_user_action(
+            row.id,
+            "cleared",
+            workspace_id=workspace_id,
+            fallback_snapshot=_fallback_diag_snapshot_from_bg_task(row),
+        )
+    deleted_bg_count = len(failed_bg)
+    if failed_bg:
+        await session.execute(
+            delete(BackgroundTask).where(
+                BackgroundTask.workspace_id == workspace_id,
+                BackgroundTask.status == BackgroundTask.STATUS_FAILED,
+            )
+        )
+
+    # 2. Archive & dismiss failed aggregated tasks (ScoringRun, ProjectAnalysis, PodcastEpisode)
+    cleared_before, dismissed_ids = await _load_dismissed_state(session, workspace_id)
+    dismissed_now = 0
+
+    scoring_rows = (
+        await session.scalars(select(ScoringRun).where(ScoringRun.workspace_id == workspace_id).order_by(ScoringRun.created_at.desc()).limit(30))
+    ).all()
+    for sr in scoring_rows:
+        if _map_status(sr.status) == "failed":
+            tid = f"scoring:{sr.id}"
+            if tid not in dismissed_ids:
+                await record_user_action(
+                    tid,
+                    "cleared",
+                    workspace_id=workspace_id,
+                    fallback_snapshot={
+                        "category": SystemDiagnostic.CATEGORY_EXAM_SCORING,
+                        "outcome": SystemDiagnostic.OUTCOME_FAILED,
+                        "severity": "error",
+                        "workspace_id": workspace_id,
+                        "error_code": "EXAM_SCORING_FAILED",
+                        "summary": {"exam_id": sr.exam_id, "message": sr.error},
+                        "repro_payload": {"exam_id": sr.exam_id, "error": sr.error},
+                    },
+                )
+                dismissed_ids.add(tid)
+                dismissed_now += 1
+
+    pa_rows = (
+        await session.scalars(select(ProjectAnalysis).where(ProjectAnalysis.workspace_id == workspace_id).order_by(ProjectAnalysis.created_at.desc()).limit(30))
+    ).all()
+    for pa in pa_rows:
+        if _map_status(pa.status) == "failed":
+            tid = f"project_analysis:{pa.id}"
+            if tid not in dismissed_ids:
+                await record_user_action(
+                    tid,
+                    "cleared",
+                    workspace_id=workspace_id,
+                    fallback_snapshot={
+                        "category": SystemDiagnostic.CATEGORY_PROJECT_ANALYSIS,
+                        "outcome": SystemDiagnostic.OUTCOME_FAILED,
+                        "severity": "error",
+                        "workspace_id": workspace_id,
+                        "error_code": "PROJECT_ANALYSIS_FAILED",
+                        "summary": {"project_id": pa.project_id, "message": pa.error},
+                        "repro_payload": {"project_id": pa.project_id, "error": pa.error},
+                    },
+                )
+                dismissed_ids.add(tid)
+                dismissed_now += 1
+
+    pod_rows = (
+        await session.scalars(
+            select(PodcastEpisode).where(
+                PodcastEpisode.workspace_id == workspace_id,
+                PodcastEpisode.status.in_(("script_failed", "audio_failed")),
+            )
+        )
+    ).all()
+    for ep in pod_rows:
+        tid = f"podcast:{ep.id}"
+        if tid not in dismissed_ids:
+            await record_user_action(
+                tid,
+                "cleared",
+                workspace_id=workspace_id,
+                fallback_snapshot={
+                    "category": SystemDiagnostic.CATEGORY_PODCAST,
+                    "outcome": SystemDiagnostic.OUTCOME_FAILED,
+                    "severity": "error",
+                    "workspace_id": workspace_id,
+                    "error_code": f"PODCAST_{ep.status.upper()}",
+                    "summary": {"episode_id": ep.id, "title": ep.title, "message": ep.error},
+                    "repro_payload": {"episode_id": ep.id, "status": ep.status, "error": ep.error},
+                },
+            )
+            dismissed_ids.add(tid)
+            dismissed_now += 1
+
+    # 3. Archive any purely client-side captured error records before clearing
+    archived_client_errors = 0
+    for ce in (client_errors or [])[:30]:
+        if not isinstance(ce, dict):
+            continue
+        err_obj = ce.get("error") if isinstance(ce.get("error"), dict) else {}
+        code = str(err_obj.get("code") or ce.get("code") or "CLIENT_ERROR")[:64]
+        task_ref = str(ce.get("taskId") or ce.get("id") or "")[:64] or f"client_err:{uuid4().hex[:12]}"
+        await record_user_action(
+            task_ref,
+            "cleared",
+            workspace_id=workspace_id,
+            fallback_snapshot={
+                "category": SystemDiagnostic.CATEGORY_API_ERROR,
+                "outcome": SystemDiagnostic.OUTCOME_FAILED,
+                "severity": "warning",
+                "correlation_id": err_obj.get("request_id") or ce.get("request_id"),
+                "workspace_id": workspace_id,
+                "error_code": code,
+                "summary": {
+                    "request_path": ce.get("path"),
+                    "http_method": ce.get("method"),
+                    "message": err_obj.get("message") or ce.get("message"),
+                },
+                "repro_payload": {"client_error": ce},
+            },
+        )
+        archived_client_errors += 1
+
+    await _save_dismissed_state(session, workspace_id, cleared_before=now_utc, dismissed_ids=dismissed_ids)
+    await session.commit()
+    return {
+        "ok": True,
+        "deleted_background_tasks": deleted_bg_count,
+        "dismissed_aggregated_tasks": dismissed_now,
+        "archived_client_errors": archived_client_errors,
+        "cleared_at": now_utc.isoformat(),
+    }
 
 
 async def recover_interrupted() -> int:
@@ -1310,6 +1899,16 @@ async def list_unified_workspace_tasks(
     """Return unified Task Center payload: native BackgroundTasks + aggregated existing async jobs."""
     english = request_language() == "en"
     active_live = await count_active_live_exam_tasks(session, workspace_id)
+    cleared_before, dismissed_ids = await _load_dismissed_state(session, workspace_id)
+
+    def _is_dismissed_aggregated(tid: str, status_val: str, ts: dt.datetime | None) -> bool:
+        if tid in dismissed_ids:
+            return True
+        if status_val == "failed" and cleared_before is not None and ts is not None:
+            norm_ts = ts if ts.tzinfo is not None else ts.replace(tzinfo=dt.timezone.utc)
+            if norm_ts <= cleared_before:
+                return True
+        return False
 
     native_rows = (
         await session.scalars(
@@ -1332,6 +1931,9 @@ async def list_unified_workspace_tasks(
     ).all()
     for sr in scoring_rows:
         st = _map_status(sr.status)
+        tid = f"scoring:{sr.id}"
+        if _is_dismissed_aggregated(tid, st, sr.updated_at or sr.completed_at or sr.created_at):
+            continue
         score_val = (sr.report or {}).get("total_score") if isinstance(sr.report, dict) else None
         stage_lbl = (
             f"{score_val} pts" if score_val is not None and english
@@ -1381,6 +1983,9 @@ async def list_unified_workspace_tasks(
     ).all()
     for pa, proj_name in pa_rows:
         st = _map_status(pa.status)
+        tid = f"project_analysis:{pa.id}"
+        if _is_dismissed_aggregated(tid, st, pa.updated_at or pa.finished_at or pa.created_at):
+            continue
         items.append({
             "id": f"project_analysis:{pa.id}",
             "source": "project_analysis",
@@ -1426,6 +2031,9 @@ async def list_unified_workspace_tasks(
     ).all()
     for ep in pod_rows:
         st = _map_status(ep.status)
+        tid = f"podcast:{ep.id}"
+        if tid in dismissed_ids:
+            continue
         items.append({
             "id": f"podcast:{ep.id}",
             "source": "podcast",

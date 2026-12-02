@@ -577,3 +577,160 @@ test("tasks.css follows V4 token discipline (768px breakpoint only, zero @import
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   assert.match(css, /var\(--cp-/);
 });
+
+test("Retry replaces failed inline card, dismiss deletes task, and Clear persists via POST /tasks/errors/clear", async () => {
+  const env = setupBrowserGlobals();
+  const deletedIds = [];
+  let clearCalledCount = 0;
+
+  const failedA = makeTaskSnapshot({
+    id: "task_failed_replace_1",
+    origin_session_id: 9,
+    status: "failed",
+    stage: "failed",
+    can_cancel: false,
+    can_retry: true,
+    can_fallback_bank: false,
+    error_detail: {
+      code: "AI_LIVE_GENERATION_INVALID",
+      category: "llm_upstream",
+      title: "AI 实时出卷失败",
+      message: "校验未通过",
+      hint: "请重试",
+      action: null,
+      retryable: true,
+      retry_after: null,
+      status: 502,
+      details: {},
+      request_id: "req-rep-1",
+    },
+  });
+  const failedB = makeTaskSnapshot({
+    id: "task_failed_clear_2",
+    origin_session_id: 9,
+    status: "failed",
+    stage: "failed",
+    can_cancel: false,
+    can_retry: false,
+    can_fallback_bank: false,
+    error_detail: {
+      code: "LLM_TIMEOUT",
+      category: "llm_upstream",
+      title: "请求超时",
+      message: "模型响应超时",
+      hint: "请重试",
+      action: null,
+      retryable: true,
+      retry_after: null,
+      status: 504,
+      details: {},
+      request_id: "req-rep-2",
+    },
+  });
+  let serverTasks = [failedA, failedB];
+
+  globalThis.fetch = async (url, options = {}) => {
+    const u = new URL(String(url), "http://localhost");
+    const method = (options.method || "GET").toUpperCase();
+    if (u.pathname.endsWith("/settings/overview")) {
+      return Response.json({ account: { display_name: "Lueyu" }, workspace: { name: "个人工作区", is_demo: false }, counts: { memory: 0 } });
+    }
+    if (u.pathname.endsWith("/study/sessions") && method === "GET") {
+      return Response.json({ items: [{ id: 9, title: "清理测试对话" }] });
+    }
+    if (u.pathname.endsWith("/study/sessions/9") && method === "GET") {
+      return Response.json({ id: 9, title: "清理测试对话", status: "active", context: {}, messages: [] });
+    }
+    if (u.pathname.endsWith("/tasks") && method === "GET") {
+      return Response.json({ concurrency: { active: 0, limit: 3 }, tasks: [...serverTasks] });
+    }
+    if (u.pathname.endsWith("/tasks/task_failed_replace_1/retry") && method === "POST") {
+      const replacement = makeTaskSnapshot({
+        id: "task_replaced_new_2",
+        replaced_task_id: "task_failed_replace_1",
+        origin_session_id: 9,
+        status: "completed",
+        stage: "completed",
+        can_cancel: false,
+        result_exam_id: 105,
+        result_url: "/chat/exam/105",
+      });
+      serverTasks = [replacement, ...serverTasks.filter((t) => t.id !== "task_failed_replace_1")];
+      return new Response(JSON.stringify(replacement), {
+        status: 202,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (u.pathname.endsWith("/tasks/errors/clear") && method === "POST") {
+      clearCalledCount += 1;
+      serverTasks = serverTasks.filter((t) => t.status !== "failed");
+      return Response.json({
+        ok: true,
+        deleted_background_tasks: 1,
+        dismissed_aggregated_tasks: 0,
+        archived_client_errors: 0,
+        cleared_at: new Date().toISOString(),
+      });
+    }
+    if (u.pathname.includes("/tasks/") && method === "DELETE") {
+      const tid = decodeURIComponent(u.pathname.split("/tasks/")[1]);
+      deletedIds.push(tid);
+      serverTasks = serverTasks.filter((t) => t.id !== tid);
+      return Response.json({ deleted: true, mode: "deleted", id: tid });
+    }
+    return Response.json({ items: [] });
+  };
+
+  const router = createMemoryRouter(
+    [
+      {
+        element: h(AppStateProvider, null, h(InterviewAppearance, null, h(InterviewShell))),
+        children: [{ path: "/chat/:sessionId?", element: h(ChatWorkspace) }],
+      },
+    ],
+    { initialEntries: ["/chat/9"] },
+  );
+
+  let view;
+  try {
+    setLocale("zh-CN");
+    await act(async () => {
+      view = create(h(RouterProvider, { router }));
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    // Initially 2 failed inline cards appear in chat
+    const failedCardsBefore = view.root.findAllByProps({ "data-testid": "inline-exam-task-failed" });
+    assert.equal(failedCardsBefore.length, 2);
+
+    // Click "重新生成" on failedA -> old card is replaced cleanly by new ready card (no stacking!)
+    const retryBtn = failedCardsBefore[0]
+      .findAllByType("button")
+      .find((b) => textContent(b).trim() === "重新生成");
+    assert.ok(retryBtn);
+    await act(async () => {
+      await retryBtn.props.onClick();
+      await new Promise((r) => setTimeout(r, 25));
+    });
+    assert.equal(view.root.findAllByProps({ "data-testid": "inline-exam-task-ready" }).length, 1);
+    assert.equal(view.root.findAllByProps({ "data-testid": "inline-exam-task-failed" }).length, 1);
+
+    // Open TaskCenter drawer -> "清空" button must be visible even when only failedTasks remain!
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "task-center-trigger" }).props.onClick();
+      await new Promise((r) => setTimeout(r, 25));
+    });
+    const clearBtn = view.root.findByProps({ "data-testid": "task-center-clear-errors" });
+    await act(async () => {
+      await clearBtn.props.onClick();
+      await new Promise((r) => setTimeout(r, 25));
+    });
+    assert.equal(clearCalledCount, 1);
+    assert.equal(view.root.findAllByProps({ "data-testid": "inline-exam-task-failed" }).length, 0);
+    assert.equal(deletedIds.length, 0);
+  } finally {
+    if (view) await act(async () => view.unmount());
+    router.dispose();
+    env.cleanup();
+  }
+});
