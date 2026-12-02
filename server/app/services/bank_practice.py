@@ -1,7 +1,7 @@
 from app.models import Question
 from app.models.question import STUDY_CHAT_REVIEW_META
 
-PRIVATE_LIBRARY_ORIGINS = ('library_import', 'library_example', 'library_starter')
+PRIVATE_LIBRARY_ORIGINS = ('library_import', 'library_example', 'library_starter', 'hitl_practice')
 
 
 def private_library_question_clause(workspace_id):

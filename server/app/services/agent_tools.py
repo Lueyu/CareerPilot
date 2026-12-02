@@ -84,6 +84,7 @@ class AgentToolContext:
     message_id: int | None = None
     project_id: int | None = None
     skill_ids: tuple[int, ...] = ()
+    tool_call_id: str = ""
 
 
 class StrictToolArgs(BaseModel):
