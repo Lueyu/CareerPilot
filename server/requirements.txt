@@ -6,6 +6,7 @@ pydantic>=2.9
 pydantic-settings>=2.6
 structlog>=24.4
 tiktoken>=0.7.0,<1.0.0
+jieba>=0.42.1,<0.43
 python-multipart>=0.0.17
 httpx>=0.28.1,<0.29
 httpcore>=1.0.9,<1.1

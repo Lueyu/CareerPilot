@@ -5,6 +5,7 @@ from typing import TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import Text, cast, func, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
 from app.i18n import Locale
@@ -253,6 +254,18 @@ async def library_sources(session, workspace_id, question, *, inventory: bool = 
     sources: list[dict] = []
 
     clause = bank_list_question_clause(workspace_id)
+    if not inventory and isinstance(session, AsyncSession):
+        from app.services.hybrid_rag import current_retrieval_mode, retrieve_library_hybrid
+
+        if current_retrieval_mode() != "lexical":
+            return await retrieve_library_hybrid(
+                session,
+                workspace_id,
+                question,
+                terms=terms,
+                skill_ids=skill_ids,
+            )
+
     bank_query = select(Question).where(clause)
     match = _question_match_filters(terms, skill_ids)
     if match is not None:

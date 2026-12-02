@@ -203,8 +203,25 @@ async def test_library_sources_pushes_interview_sets_and_notes_to_sql(db_session
     joined_sql = "\n".join(executed_sql).lower()
     assert "import_items" not in joined_sql
     assert "paste_text" not in joined_sql
-    assert "limit 6" in joined_sql
-    assert "left(study_note_versions.body" in joined_sql
+    assert "search_chunks" in joined_sql
+
+    # Lexical mode fallback also preserves A7 SQL pushdown invariants
+    from app.services.hybrid_rag import using_retrieval_mode
+
+    lexical_sql: list[str] = []
+
+    def _capture_lex(conn, cursor, statement, parameters, context, executemany):
+        lexical_sql.append(statement)
+
+    event.listen(sync_engine, "before_cursor_execute", _capture_lex)
+    try:
+        with using_retrieval_mode("lexical"):
+            await library_sources(db, ws.id, "查一下资料库里关于 HNSW 的面经和学习资料")
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _capture_lex)
+    lex_joined = "\n".join(lexical_sql).lower()
+    assert "limit 6" in lex_joined
+    assert "left(study_note_versions.body" in lex_joined
 
 
 @pytest.mark.asyncio
