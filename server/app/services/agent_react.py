@@ -36,6 +36,8 @@ from app.services.context_masking import (
 )
 from app.services.llm import LLMCallResult
 from app.services.study_teaching_tools import MAX_VISUAL_BLOCKS, validate_visual_tool_call
+from app.services.token_counter import DEFAULT_TOKEN_COUNTER
+from app.services.untrusted_source import source_json
 
 PER_TOOL_OUTPUT_BUDGET = ToolOutputBudget(
     max_chars=3_600,
@@ -162,6 +164,8 @@ async def execute_single_agent_tool(
                 raw_out = await spec.handler(tool_session, ctx, parsed_args)
                 if spec.side_effect_level == "PROPOSAL_WRITE":
                     await tool_session.commit()
+                else:
+                    await tool_session.rollback()
     except TimeoutError:
         elapsed = round((time.monotonic() - t0) * 1000.0, 2)
         timeout_obs = {
@@ -218,7 +222,7 @@ async def execute_single_agent_tool(
     status = str(raw_out.get("status") or ("ok" if raw_out.get("ok", True) else "error"))
     error_code = str(raw_out["error_code"]) if isinstance(raw_out, dict) and raw_out.get("error_code") else None
 
-    serialized = json.dumps(raw_out, ensure_ascii=False)
+    serialized = source_json(raw_out)
     bounded = bound_tool_output(
         serialized,
         source_id=str(raw_out.get("source_id")) if isinstance(raw_out, dict) and raw_out.get("source_id") else None,
@@ -245,6 +249,24 @@ async def execute_single_agent_tool(
     )
 
 
+def _estimate_turn_tokens(
+    res: LLMCallResult,
+    msgs: Sequence[Mapping[str, Any]],
+    tools: Sequence[Mapping[str, Any]] | None,
+) -> int:
+    usage = res.usage or {}
+    tot = int(usage.get("total_tokens") or 0)
+    if tot > 0:
+        return tot
+    pt = int(usage.get("prompt_tokens") or 0)
+    ct = int(usage.get("completion_tokens") or 0)
+    if pt + ct > 0:
+        return pt + ct
+    est_in = DEFAULT_TOKEN_COUNTER.count_messages(list(msgs), tools=tools).tokens
+    est_out = max(1, len(res.content or "") // 4) + sum(len(tc.arguments or "") // 4 for tc in (res.tool_calls or ()))
+    return est_in + est_out
+
+
 async def run_bounded_react_loop(
     *,
     initial_result: LLMCallResult,
@@ -267,7 +289,7 @@ async def run_bounded_react_loop(
     current_result = initial_result
     rounds_used = 0
     tool_calls_executed = 0
-    total_tokens = int((initial_result.usage or {}).get("total_tokens") or 0)
+    total_tokens = _estimate_turn_tokens(initial_result, working_messages, tools)
     steps: list[ReActStepRecord] = []
     visual_blocks: list[dict[str, Any]] = []
     visual_warnings: list[str] = []
@@ -390,8 +412,8 @@ async def run_bounded_react_loop(
 
         working_messages.extend(tool_wire_msgs)
 
-        # If this round already produced substantive prose and did not finish with tool_calls, stop cleanly
-        if (current_result.content or "").strip() and current_result.finish_reason != "tool_calls":
+        # Only stop early when ALL tool calls were in-memory UI cards (`render_*`) accompanied by substantive prose
+        if only_visual_calls and (current_result.content or "").strip() and current_result.finish_reason != "tool_calls":
             break
 
         # Check triple budgets before issuing next LLM call
@@ -414,7 +436,7 @@ async def run_bounded_react_loop(
         masked_for_llm = masker.mask_messages(working_messages)
         next_tool_choice: str | None = "none" if force_final_synthesis else ("auto" if tools else None)
         next_result = await llm_caller(masked_for_llm, tools, next_tool_choice, rounds_used)
-        total_tokens += int((next_result.usage or {}).get("total_tokens") or 0)
+        total_tokens += _estimate_turn_tokens(next_result, masked_for_llm, tools)
         current_result = next_result
 
         if not current_result.ok:
@@ -424,7 +446,12 @@ async def run_bounded_react_loop(
             break
 
     final_text = (current_result.content or "").strip()
-    if not final_text and (initial_result.content or "").strip():
+    if (
+        not final_text
+        and stop_reason not in ("llm_error", "wall_time_exhausted")
+        and tool_calls_executed == 0
+        and (initial_result.content or "").strip()
+    ):
         final_text = (initial_result.content or "").strip()
 
     return BoundedReActOutcome(

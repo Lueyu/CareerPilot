@@ -856,6 +856,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             proposal_blocks: list[dict] = []
             tool_warnings: list[str] = []
             raw_text = result.content or ""
+            react_outcome = None
 
             if has_tool_calls and not text_only_request:
                 raw_skill_ids = (turn["row"].context or {}).get("skill_ids") or []
@@ -975,10 +976,22 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     f"**{b['title']}**：{b['summary']}" for b in summary_src[:3] if b.get("title") and b.get("summary")
                 )
             can_retry = index == 0 and max_calls == 2 and budget >= 256 and deadline - time.monotonic() >= 5
-            if not content.strip() and not blocks and not proposal_blocks:
-                # All tool calls were invalid and prose was empty -> record call failure cleanly
+            react_failed = (
+                react_outcome is not None
+                and react_outcome.tool_calls_executed > 0
+                and react_outcome.stop_reason in ("llm_error", "wall_time_exhausted")
+                and not raw_text.strip()
+            )
+            if react_failed or (not content.strip() and not blocks and not proposal_blocks):
+                # Propagate genuine ReAct synthesis failure (timeout/HTTP) for alternate failover
                 call["outcome"] = "failed"
-                result = LLMCallResult(ok=False, error={"kind": "invalid_response"}, meta=meta)
+                if react_outcome is not None and not react_outcome.final_result.ok:
+                    result = react_outcome.final_result
+                    meta = result.meta or meta
+                elif react_outcome is not None and react_outcome.stop_reason == "wall_time_exhausted":
+                    result = LLMCallResult(ok=False, error={"kind": "timeout"}, meta=meta)
+                else:
+                    result = LLMCallResult(ok=False, error={"kind": "invalid_response"}, meta=meta)
             else:
                 call["outcome"] = "completed"
                 if proactive_diagram and not any(block['type'] == 'diagram' for block in blocks):

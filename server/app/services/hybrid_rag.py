@@ -1100,17 +1100,27 @@ async def retrieve_library_hybrid(
     mode: RetrievalMode | None = None,
     limit: int = TOP_K_FINAL,
     apply_per_kind_cap: bool = True,
+    source_kinds: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Execute structured Hybrid RAG (`chunked_bm25` / `hybrid_rrf` / `hybrid_rrf_rerank`)."""
     active_mode = mode or current_retrieval_mode()
     await sync_workspace_library_chunks(session, workspace_id)
 
-    scope_sql = """
-        (
-            (source_kind = 'library_question' AND (workspace_id = :ws_id OR workspace_id IS NULL))
-            OR (source_kind IN ('library_interview_set', 'library_note') AND workspace_id = :ws_id)
-        )
-    """
+    allowed_kinds = {
+        k for k in (source_kinds or ("library_question", "library_interview_set", "library_note"))
+        if k in ("library_question", "library_interview_set", "library_note")
+    }
+    if not allowed_kinds:
+        return _materialize_library_response([], terms=list(terms), q_tokens=[], counts_override={})
+
+    clauses: list[str] = []
+    if "library_question" in allowed_kinds:
+        clauses.append("(source_kind = 'library_question' AND (workspace_id = :ws_id OR workspace_id IS NULL))")
+    ws_priv_kinds = sorted(allowed_kinds & {"library_interview_set", "library_note"})
+    if ws_priv_kinds:
+        kinds_sql = ", ".join(f"'{k}'" for k in ws_priv_kinds)
+        clauses.append(f"(source_kind IN ({kinds_sql}) AND workspace_id = :ws_id)")
+    scope_sql = "(" + " OR ".join(clauses) + ")"
 
     q_tokens = extract_query_tokens(question)
     for t in terms:
@@ -1479,8 +1489,9 @@ async def search_bank_paginated(
         query,
         terms=[],
         skill_ids=set(),
-        limit=bounded_offset + bounded_limit + 10,
+        limit=bounded_offset + bounded_limit + 20,
         apply_per_kind_cap=False,
+        source_kinds=source_kinds,
     )
     items = [s for s in raw["sources"] if s["kind"] != "library_summary"]
     if source_kinds:
