@@ -49,6 +49,7 @@ LLM_ROUTES = (
     ("PUT", "/project-autopilot/settings"),
     ("POST", "/exams/{exam_id}/submit"),
     ("POST", "/exams/{exam_id}/rescore"),
+    ("POST", "/exams/{exam_id}/shadow-review"),
     ("POST", "/exams/{exam_id}/report/deep"),
     ("POST", "/learning/tasks/{task_id}/help"),
     ("POST", "/learning/activities/{activity_id}/submissions"),

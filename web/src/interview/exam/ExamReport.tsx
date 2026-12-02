@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, normalizeError } from "../../api/client";
+import ShadowJudgePanel from "../../components/ShadowJudgePanel";
 import { sanitizeReviewAnswer } from "../../pages/BankReviewQueue";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon } from "../kit/Icon";
@@ -741,6 +742,10 @@ export function ExamReport({ attempt, routeSession }: { attempt: Attempt; routeS
               })}
             </ul>
           </>
+        )}
+
+        {report && !practice && ["COMPLETED", "SCORING_FAILED", "NEEDS_REVIEW", "FROZEN"].includes(status) && (
+          <ShadowJudgePanel examId={attempt.id} />
         )}
       </main>
 

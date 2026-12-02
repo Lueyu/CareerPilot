@@ -554,7 +554,7 @@ async def _semantic_fill_blank_matches(claim, cfg, payload, blanks, unmatched_in
     return set(), None
 
 
-async def evaluate(claim, cfg, repair=None):
+async def evaluate(claim, cfg, repair=None, *, use_cache: bool = True):
     payload = claim.payload
     qtype = payload['qtype']
     submitted = payload.get('submitted_answer') or {}
@@ -583,7 +583,7 @@ async def evaluate(claim, cfg, repair=None):
     qv = payload.get('question_version')
     from app.services.grading_cache import lookup_cached_judgement, store_cached_judgement
 
-    if not repair:
+    if use_cache and not repair:
         cached = await lookup_cached_judgement(
             question_id=payload['question_id'],
             answer_revision_id=payload['answer_revision_id'],
@@ -643,7 +643,7 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
             cfg,_,_=await runtime_config(session,claim.workspace_id,require_consent=False)
             cfg = jobs.scoring_config(cfg, run_meta.get('scoring_route', 'default'))
             if run.model_fingerprint!=model_fingerprint(cfg) or run.judge_version!=JUDGE_VERSION:
-                await jobs.fail_step(session,claim,AssessmentJudgeError('CONFIG_CHANGED','模型或评分器版本已改变，不能混合旧评分；请创建影子复核'))
+                await jobs.fail_step(session,claim,AssessmentJudgeError('CONFIG_CHANGED',localized_message('errors.scoring_config_changed_shadow_review')))
                 return
             if run.mode == 'PRACTICE' and not is_bank_practice_snapshot(claim.payload):
                 from fastapi import HTTPException
@@ -803,7 +803,7 @@ async def _publish(factory,run_id,token):
                 or datetime.fromisoformat(publication['lease_expires_at'])<=jobs.now()):return
         if run.mode not in ('OFFICIAL', 'PRACTICE'):
             run.status='NEEDS_REVIEW';run.error_category='NON_OFFICIAL_PUBLICATION'
-            run.error='非正式评分任务不能自动发布或更新个人能力证据';await session.commit();return
+            run.error=localized_message('errors.non_official_publication_no_auto_publish');await session.commit();return
         if exam.active_scoring_run_id!=run.id or exam.scoring_generation!=run.generation or exam.status=='ABORTED':
             run.status='CANCELLED';await session.commit();return
         rows=(await session.scalars(select(ScoringStep).where(ScoringStep.run_id==run.id)
@@ -862,7 +862,7 @@ async def reconcile(factory):
             if not run or run.status not in jobs.ACTIVE:continue
             if run.mode not in ('OFFICIAL', 'PRACTICE'):
                 run.status='NEEDS_REVIEW';run.error_category='NON_OFFICIAL_PUBLICATION'
-                run.error='非正式评分任务不能自动发布或更新个人能力证据';await session.commit();continue
+                run.error=localized_message('errors.non_official_publication_no_auto_publish');await session.commit();continue
             if exam.active_scoring_run_id!=run.id or exam.scoring_generation!=run.generation or exam.status=='ABORTED':
                 run.status='CANCELLED';await session.commit();continue
             rows=(await session.scalars(select(ScoringStep).where(ScoringStep.run_id==run.id)

@@ -959,6 +959,86 @@ export interface AuditItem {
   detail?: any; created_at: string;
 }
 
+interface ShadowReviewMetrics {
+  question_count: number;
+  compared_count: number;
+  official_total_points: number | null;
+  shadow_total_points: number | null;
+  max_total_points: number;
+  official_score_100: number | null;
+  shadow_score_100: number | null;
+  mean_abs_error: number | null;
+  max_abs_error: number | null;
+  verdict_agreement_rate: number | null;
+  within_1pt_rate: number | null;
+}
+
+interface ShadowQuestionDiff {
+  order_no: number;
+  exam_question_id: number;
+  short_code: string;
+  title: string;
+  qtype: string;
+  skill_name?: string | null;
+  max_points: number | null;
+  official_points: number | null;
+  shadow_points: number | null;
+  delta_points: number | null;
+  official_verdict?: string | null;
+  shadow_verdict?: string | null;
+  verdict_agreement?: boolean | null;
+  official_judge_version?: string | null;
+  shadow_judge_version?: string | null;
+  reasoning?: string | null;
+  hit_points?: unknown[];
+  missed_points?: unknown[];
+  request_meta?: Record<string, unknown>;
+}
+
+export interface ShadowReviewRecord {
+  review_id: string;
+  mode: string;
+  official_unchanged: boolean;
+  exam_id: number;
+  exam_title?: string;
+  exam_status?: string;
+  official_exam_score?: number | null;
+  created_at: string;
+  route: string;
+  provider?: string | null;
+  model?: string | null;
+  judge_version?: string | null;
+  prompt_version?: string | null;
+  model_fingerprint?: string | null;
+  config_changed_detected?: boolean;
+  non_official_source?: boolean;
+  trace_id?: number | null;
+  metrics: ShadowReviewMetrics;
+  questions: ShadowQuestionDiff[];
+}
+
+export interface ShadowReviewsResponse {
+  exam_id: number;
+  official_score: number | null;
+  official_status: string;
+  official_unchanged: boolean;
+  reviews: ShadowReviewRecord[];
+}
+
+export async function runShadowReview(
+  examId: number,
+  body: { route?: 'default' | 'study_strong'; use_cache?: boolean } = {},
+): Promise<ShadowReviewRecord> {
+  return api.post<ShadowReviewRecord>(`/exams/${examId}/shadow-review`, {
+    route: body.route ?? 'default',
+    use_cache: body.use_cache ?? false,
+  });
+}
+
+export async function getShadowReviews(examId: number): Promise<ShadowReviewsResponse> {
+  return api.get<ShadowReviewsResponse>(`/exams/${examId}/shadow-reviews`);
+}
+
 // ---------- hooks ----------
 
 import { useEffect, useState } from 'react';
