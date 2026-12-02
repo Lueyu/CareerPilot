@@ -864,8 +864,35 @@ export interface MemoryData {
   items: { id: number; mtype: string; content: string; source: string; source_ref?: string | null; extract_confidence?: number | null; status: string; created_at: string; confirmed_at?: string | null }[];
 }
 
+export interface OTelSpanItem {
+  id: number;
+  name: string;
+  status: string;
+  duration_ms: number;
+  cost_cny?: number | null;
+  detail?: Record<string, unknown> | null;
+  otel_trace_id?: string | null;
+  otel_span_id?: string | null;
+  parent_span_id?: string | null;
+  span_kind?: string | null;
+  offset_ms?: number;
+  depth?: number;
+  started_at?: string | null;
+  ended_at?: string | null;
+  attributes?: Record<string, unknown> | null;
+}
+
+export interface TraceCacheSummary {
+  prompt_tokens?: number | null;
+  cached_tokens?: number | null;
+  cache_hit_rate?: number | null;
+  cache_savings_cny?: number | null;
+  healed_count?: number;
+}
+
 export interface ObservatoryData {
   stats: { total_runs: number; success_rate: number; avg_latency_ms: number; cost_cny: number|null; failures: number };
+  cache_summary?: TraceCacheSummary | null;
   engines: {
     key: string; name: string; desc?: string; trace_kind?: string; health: string; health_note?: string;
     runs?: number;
@@ -876,10 +903,13 @@ export interface ObservatoryData {
 
 export interface TracesData {
   items: {
-    id: number; short_code: string; kind: string; title: string; status: string;
+    id: number; short_code: string; otel_trace_id?: string | null; kind: string; title: string; status: string;
     duration_ms: number; cost_cny?: number|null; fail_reason?: string | null;
-    started_at?: string | null; span_count?: number;
-    spans?: { id: number; name: string; status: string; duration_ms: number; cost_cny?: number | null; detail?: any }[];
+    started_at?: string | null; finished_at?: string | null; span_count?: number;
+    cached_tokens?: number | null; cache_hit_rate?: number | null; cache_savings_cny?: number | null; healed_count?: number;
+    cache_summary?: TraceCacheSummary | null;
+    linked_decisions?: { id: number; short_code: string; chosen: string; alternatives?: any[]; evidence_refs?: string[]; rationale?: string | null }[];
+    spans?: OTelSpanItem[];
   }[];
 }
 

@@ -8,6 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import DecisionRecord, Event, Trace, TraceSpan, Workspace
+from app.services.tracing import (
+    build_span_tree,
+    derive_otel_trace_id,
+    export_trace_otlp,
+    serialize_span_node,
+    summarize_trace_cache,
+)
 
 router = APIRouter()
 
@@ -39,6 +46,8 @@ async def observatory(
     avg_latency = round(sum(durations) / total, 0) if total else 0
     cost = round(sum(t.cost_cny or 0 for t in traces), 2)
 
+    all_spans = [s for t in traces for s in t.spans if t.kind != "project_autopilot"]
+    cache_overview = summarize_trace_cache(all_spans, redact_cost=any(t.kind == "project_autopilot" for t in traces))
     return {
         "stats": {
             "total_runs": total,
@@ -47,6 +56,7 @@ async def observatory(
             "cost_cny": None if any(t.kind=='project_autopilot' for t in traces) else cost,
             "failures": len(failed),
         },
+        "cache_summary": cache_overview,
         "engines": await _engines(session, ws, traces),
         "recent_failures": [
             {"short_code": t.short_code, "title": t.title, "fail_reason": t.fail_reason}
@@ -96,24 +106,31 @@ async def list_traces(
             select(Trace).where(Trace.workspace_id == ws.id).order_by(Trace.id.desc()).limit(limit)
         )
     ).scalars().all()
-    return {
-        "items": [
+    items = []
+    for t in traces:
+        redact = t.kind == "project_autopilot"
+        cache_sum = summarize_trace_cache(t.spans, redact_cost=redact)
+        items.append(
             {
                 "id": t.id,
                 "short_code": t.short_code,
+                "otel_trace_id": getattr(t, "otel_trace_id", None) or derive_otel_trace_id(t.id or t.short_code),
                 "kind": t.kind,
                 "title": t.title,
                 "status": t.status,
                 "duration_ms": t.duration_ms,
-                "cost_cny": None if t.kind=='project_autopilot' else t.cost_cny,
+                "cost_cny": None if redact else t.cost_cny,
                 "fail_reason": t.fail_reason,
                 "started_at": t.started_at.isoformat() if t.started_at else None,
                 "finished_at": t.finished_at.isoformat() if t.finished_at else None,
                 "span_count": len(t.spans),
+                "cached_tokens": cache_sum["cached_tokens"],
+                "cache_hit_rate": cache_sum["cache_hit_rate"],
+                "cache_savings_cny": cache_sum["cache_savings_cny"],
+                "healed_count": cache_sum["healed_count"],
             }
-            for t in traces
-        ]
-    }
+        )
+    return {"items": items}
 
 
 @router.get("/observatory/traces/{trace_id}")
@@ -127,29 +144,66 @@ async def trace_detail(
     ).scalar_one_or_none()
     if t is None:
         raise HTTPException(status_code=404, detail="trace not found")
+    redact = t.kind == "project_autopilot"
+    trace_hex = getattr(t, "otel_trace_id", None) or derive_otel_trace_id(t.id or t.short_code)
+    nodes = build_span_tree(
+        [
+            serialize_span_node(
+                s,
+                trace_started_at=t.started_at,
+                fallback_trace_id=trace_hex,
+                redact_cost=redact,
+            )
+            for s in sorted(t.spans, key=lambda x: x.id)
+        ]
+    )
+    decisions = (
+        await session.execute(
+            select(DecisionRecord)
+            .where(DecisionRecord.workspace_id == ws.id, DecisionRecord.trace_id == t.id)
+            .order_by(DecisionRecord.id)
+        )
+    ).scalars().all()
     return {
         "id": t.id,
         "short_code": t.short_code,
+        "otel_trace_id": trace_hex,
         "kind": t.kind,
         "title": t.title,
         "status": t.status,
         "duration_ms": t.duration_ms,
-        "cost_cny": None if t.kind=='project_autopilot' else t.cost_cny,
+        "cost_cny": None if redact else t.cost_cny,
         "fail_reason": t.fail_reason,
         "started_at": t.started_at.isoformat() if t.started_at else None,
         "finished_at": t.finished_at.isoformat() if t.finished_at else None,
-        "spans": [
+        "cache_summary": summarize_trace_cache(t.spans, redact_cost=redact),
+        "linked_decisions": [
             {
-                "id": s.id,
-                "name": s.name,
-                "status": s.status,
-                "duration_ms": s.duration_ms,
-                "cost_cny": None if t.kind=='project_autopilot' else s.cost_cny,
-                "detail": s.detail,
+                "id": d.id,
+                "short_code": d.short_code,
+                "chosen": d.chosen,
+                "alternatives": d.alternatives or [],
+                "evidence_refs": d.evidence_refs or [],
+                "rationale": d.rationale,
             }
-            for s in sorted(t.spans, key=lambda x: x.id)
+            for d in decisions
         ],
+        "spans": nodes,
     }
+
+
+@router.get("/observatory/traces/{trace_id}/otlp")
+async def trace_otlp(
+    trace_id: int,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    t = (
+        await session.execute(select(Trace).where(Trace.id == trace_id, Trace.workspace_id == ws.id))
+    ).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(status_code=404, detail="trace not found")
+    return export_trace_otlp(t, t.spans)
 
 
 @router.get("/observatory/decisions")

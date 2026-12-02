@@ -2,7 +2,8 @@ import { getLocale, t, useT } from '../i18n';
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHead, StatCard } from '../components/ui';
-import { api, ObservatoryData, TracesData } from '../api/client';
+import GenAISpanTree, { type OTelSpanNode, triggerOtlpDownload } from '../components/observability/GenAISpanTree';
+import { api, ObservatoryData, type TraceCacheSummary, TracesData } from '../api/client';
 
 const HEALTH_CLS: Record<string, string> = { HEALTHY: 'chip-green', IDLE: 'chip-slate', DEGRADED: 'chip-amber' };
 const HEALTH_NAME: Record<string, string> = {
@@ -15,10 +16,12 @@ const ENGINE_IC: Record<string, string> = {
 };
 
 interface TraceApi {
-  id: number; short_code: string; kind: string; title: string; status: string;
+  id: number; short_code: string; otel_trace_id?: string | null; kind: string; title: string; status: string;
   duration_ms: number; cost_cny?: number | null; fail_reason?: string | null;
   started_at?: string | null; span_count?: number;
-  spans?: { id: number; name: string; status: string; duration_ms: number; cost_cny?: number | null }[];
+  cached_tokens?: number | null; cache_hit_rate?: number | null; cache_savings_cny?: number | null; healed_count?: number;
+  cache_summary?: TraceCacheSummary | null;
+  spans?: OTelSpanNode[];
 }
 
 interface DecisionApi {
@@ -47,6 +50,8 @@ export default function Observatory() {
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [openTrace, setOpenTrace] = useState<number | null>(null);
+  const [exportingTraceId, setExportingTraceId] = useState<number | null>(null);
+  const [exportNote, setExportNote] = useState<string | null>(null);
   const [openDecision, setOpenDecision] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
   const [advanced, setAdvanced] = useState(false);
@@ -78,12 +83,27 @@ export default function Observatory() {
   const toggleTrace = (t: TraceApi) => {
     if (openTrace === t.id) { setOpenTrace(null); return; }
     setOpenTrace(t.id);
+    setExportNote(null);
     if (!t.spans) {
       api.get<TraceApi>(`/observatory/traces/${t.id}`)
         .then((full) => {
-          setTraces((prev) => prev.map((x) => (x.id === full.id ? { ...x, spans: full.spans } : x)));
+          setTraces((prev) => prev.map((x) => (x.id === full.id ? { ...x, ...full } : x)));
         })
         .catch(() => undefined);
+    }
+  };
+
+  const handleExportTraceOtlp = async (trace: TraceApi) => {
+    setExportingTraceId(trace.id);
+    setExportNote(null);
+    try {
+      const otlp = await api.get(`/observatory/traces/${trace.id}/otlp`);
+      triggerOtlpDownload(`${trace.short_code}-otlp.json`, otlp);
+      setExportNote(getLocale().startsWith('en') ? `Exported ${trace.short_code}-otlp.json` : `已导出 ${trace.short_code}-otlp.json`);
+    } catch {
+      setExportNote(getLocale().startsWith('en') ? 'Failed to export OTLP JSON' : 'OTLP JSON 导出失败');
+    } finally {
+      setExportingTraceId(null);
     }
   };
 
@@ -275,6 +295,7 @@ export default function Observatory() {
                         {advanced && (trace.span_count
                           ? t('progress.observatoryTraceStatsWithSpans', { duration: fmtDur(trace.duration_ms), cost: fmtCost(trace.cost_cny), count: trace.span_count })
                           : t('progress.observatoryTraceStats', { duration: fmtDur(trace.duration_ms), cost: fmtCost(trace.cost_cny) }))}
+                        {advanced && trace.cache_hit_rate != null && ` · cache ${Math.round(trace.cache_hit_rate * 100)}%`}
                       </div>
                     </div>
                     <span className={`chip ${trace.status === 'SUCCESS' ? 'chip-green' : trace.status === 'RUNNING' ? 'chip-purple' : 'chip-red'}`}>
@@ -284,18 +305,24 @@ export default function Observatory() {
                   </div>
                   {openTrace === trace.id && (
                     <div className="trace-spans">
-                      {(trace.spans || []).map((s) => (
-                        <div className="span-row" key={s.id}>
-                          <span className={`status-dot ${s.status === 'OK' ? 'dot-green' : 'dot-red'}`} />
-                          <span className="span-name">{s.name}</span>
-                          <span className="span-bar">
-                            <span className="span-bar-fill" style={{ width: `${Math.min(100, (s.duration_ms / Math.max(1, trace.duration_ms)) * 100)}%`, background: s.status === 'OK' ? 'var(--primary)' : 'var(--red)' }} />
-                          </span>
-                          <span className="span-dur">{fmtDur(s.duration_ms)}</span>
-                          {advanced && <span className="span-cost">{fmtCost(s.cost_cny)}</span>}
-                        </div>
-                      ))}
-                      {trace.fail_reason && <div className="trace-fail">{t('progress.observatoryFailureReason')}{trace.fail_reason}</div>}
+                      {trace.spans && trace.spans.length > 0 ? (
+                        <GenAISpanTree
+                          shortCode={trace.short_code}
+                          otelTraceId={trace.otel_trace_id}
+                          spans={trace.spans}
+                          totalDurationMs={trace.duration_ms}
+                          totalCostCny={advanced ? (trace.cost_cny ?? null) : null}
+                          cacheHitRate={trace.cache_summary?.cache_hit_rate ?? trace.cache_hit_rate ?? null}
+                          cacheSavingsCny={advanced ? (trace.cache_summary?.cache_savings_cny ?? trace.cache_savings_cny ?? null) : null}
+                          locale={getLocale()}
+                          onExportOtlp={() => handleExportTraceOtlp(trace)}
+                          exportingOtlp={exportingTraceId === trace.id}
+                          exportNotice={exportNote}
+                        />
+                      ) : (
+                        <p className="hint" style={{ padding: 10 }}>{trace.spans ? t('progress.observatoryNoRuns') : t('progress.loading')}</p>
+                      )}
+                      {trace.fail_reason && <div className="trace-fail" style={{ marginLeft: 0, marginTop: 8 }}>{t('progress.observatoryFailureReason')}{trace.fail_reason}</div>}
                     </div>
                   )}
                 </div>
