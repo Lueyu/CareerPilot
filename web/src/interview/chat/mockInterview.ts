@@ -13,16 +13,21 @@ export function mockInterviewProgress(run: WorkflowRun, messages: Message[]) {
       scope.step_revision === run.step_revision
     );
   });
-  const question = turns.find(
+  const reversed = [...turns].reverse();
+  const question = reversed.find(
     (message) => message.role === "assistant" && message.workflow?.purpose === "mock_question",
   );
-  const answer = turns.find(
+  const answer = reversed.find(
     (message) => message.role === "user" && message.workflow?.purpose === "mock_answer",
   );
-  const feedback = turns.find(
-    (message) => message.role === "assistant" && answer && message.request_id === answer.request_id,
+  const feedback = reversed.find(
+    (message) =>
+      message.role === "assistant" &&
+      answer &&
+      message.request_id === answer.request_id &&
+      message.id > answer.id,
   );
-  const report = turns.find(
+  const report = reversed.find(
     (message) => message.role === "assistant" && message.workflow?.purpose === "mock_report",
   );
   const reply = report ?? feedback ?? question;
