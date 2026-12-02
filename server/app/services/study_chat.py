@@ -3,12 +3,14 @@ import json
 import logging
 import re
 import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import case, func, literal, select, update
 from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
 from app.db import SessionLocal
@@ -470,9 +472,29 @@ async def _resolve_turn_hybrid_routing(turn, trace, settings):
     }
 
 
+@asynccontextmanager
+async def _readonly_gather_session(primary_session, *, force_independent: bool):
+    """Allocate a separate short-lived read-only AsyncSession per concurrent task."""
+    if not force_independent:
+        yield primary_session
+        return
+    bind = getattr(primary_session, "bind", None)
+    engine_bind = bind if isinstance(bind, AsyncEngine) else getattr(bind, "engine", None)
+    if isinstance(primary_session, AsyncSession) and isinstance(engine_bind, AsyncEngine):
+        sub_factory = async_sessionmaker(engine_bind, expire_on_commit=False, autoflush=False)
+        async with sub_factory() as sub:
+            yield sub
+        return
+    async with SessionLocal() as sub:
+        yield sub
+
+
 async def _gather_sources(session, turn, timeout, save):
-    """Collect project code evidence and the latest JD excerpt into turn['sources']."""
+    """Collect project code evidence, active memories, and optional JD concurrently using isolated sessions."""
+    from app.services.memory_context import build_memory_context
     from app.services.study_project_evidence import collect_project_evidence
+
+    gather_started = time.perf_counter()
     question = turn["question"]
     action = turn["action"]
     project_id = turn["project_id"]
@@ -491,20 +513,66 @@ async def _gather_sources(session, turn, timeout, save):
             )
         )
     )
+    need_project_fetch = bool(project_task and project_id)
+    need_jd_fetch = action == "jd"
+    concurrent_branches = 1 + int(need_project_fetch) + int(need_jd_fetch)
+    use_parallel = concurrent_branches > 1
+
     if project_task:
         await save("retrieving")
         subject = question
         if len(question) < 24:
             previous_questions = [m.content[:200] for m in history[1:5] if m.role == "user"]
             subject = " ".join([question, *previous_questions[:2]])
-        if project_id:
-            found = await asyncio.wait_for(collect_project_evidence(session, row.workspace_id,
-                row.context.get("skill_ids", []), project_id, subject),
-                timeout=min(PROJECT_EVIDENCE_TIMEOUT_SECONDS, timeout))
+
+    skill_ids = row.context.get("skill_ids", [])
+
+    async def _fetch_project():
+        async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
+            return await asyncio.wait_for(
+                collect_project_evidence(sub, row.workspace_id, skill_ids, project_id, subject),
+                timeout=min(PROJECT_EVIDENCE_TIMEOUT_SECONDS, timeout),
+            )
+
+    async def _fetch_memory():
+        async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
+            return await build_memory_context(
+                sub,
+                row.workspace_id,
+                query=question,
+                project_id=project_id,
+                skill_ids=skill_ids,
+            )
+
+    async def _fetch_jd():
+        async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
+            return await sub.scalar(
+                select(JdSource)
+                .where(JdSource.workspace_id == row.workspace_id)
+                .order_by(JdSource.created_at.desc(), JdSource.id.desc())
+                .limit(1)
+            )
+
+    tasks: dict[str, Any] = {"memory": _fetch_memory()}
+    if need_project_fetch:
+        tasks["project"] = _fetch_project()
+    if need_jd_fetch:
+        tasks["jd"] = _fetch_jd()
+
+    keys = list(tasks)
+    if len(keys) == 1:
+        results = {keys[0]: await tasks[keys[0]]}
+    else:
+        raw_results = await asyncio.gather(*(tasks[k] for k in keys))
+        results = dict(zip(keys, raw_results))
+
+    if project_task:
+        if need_project_fetch:
+            found = results["project"]
             turn["sources"] = [s for s in sources if not s["kind"].startswith("project_")] + found[:16]
         else:
-            sources.append({"kind":"project_gap", "id":0, "label":localized_message("project.missing_label"),
-                "text":localized_message("project.select"),"provenance":"scope"})
+            sources.append({"kind": "project_gap", "id": 0, "label": localized_message("project.missing_label"),
+                            "text": localized_message("project.select"), "provenance": "scope"})
         from app.services.conditional_workflow import evaluate_project_subagent_signals
 
         prior_proj_state = (row.context or {}).get("project_subagent_state") or {}
@@ -519,30 +587,26 @@ async def _gather_sources(session, turn, timeout, save):
         turn["project_conditional_state"] = persisted_proj_state
     elif prior:
         # Carry the exact previous citations when continuing in the same project.
-        sources.extend(s for s in prior.sources or [] if (s["kind"].startswith("project_") or s["kind"]=="scope_gap") and
+        sources.extend(s for s in prior.sources or [] if (s["kind"].startswith("project_") or s["kind"] == "scope_gap") and
                        project_id and s not in sources)
-    sources = turn["sources"]
-    from app.services.memory_context import build_memory_context
 
-    memory_excerpts = await build_memory_context(
-        session,
-        row.workspace_id,
-        query=question,
-        project_id=project_id,
-        skill_ids=row.context.get("skill_ids", []),
-    )
+    sources = turn["sources"]
+    memory_excerpts = results["memory"]
     if memory_excerpts:
         sources.extend(memory_excerpts)
-    turn["coach"].setdefault("trace", {})["memory_context"] = {
+    trace_obj = turn["coach"].setdefault("trace", {})
+    trace_obj["memory_context"] = {
         "injected_count": len(memory_excerpts),
         "memory_ids": [m["id"] for m in memory_excerpts if m.get("id")],
     }
-    if action == "jd":
-        jd = await session.scalar(select(JdSource).where(JdSource.workspace_id == row.workspace_id)
-            .order_by(JdSource.created_at.desc(), JdSource.id.desc()).limit(1))
+    if need_jd_fetch:
+        jd = results["jd"]
         if jd:
-            sources.append({"kind":"jd", "id":jd.id,"label":jd.title,"text":jd.raw_text[:3500],
-                            "date":jd.created_at.isoformat(),"provenance":"imported_jd"})
+            sources.append({"kind": "jd", "id": jd.id, "label": jd.title, "text": jd.raw_text[:3500],
+                            "date": jd.created_at.isoformat(), "provenance": "imported_jd"})
+    gather_ms = round((time.perf_counter() - gather_started) * 1000, 2)
+    trace_obj.setdefault("latency", {})["gather_sources_ms"] = gather_ms
+    trace_obj["gather_mode"] = "parallel" if use_parallel else "single"
 
 
 def _compose_request(turn, trace, language: Locale):

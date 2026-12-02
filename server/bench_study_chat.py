@@ -200,6 +200,13 @@ async def enrich_samples(client, path, samples):
             sample["tiers"] = [call.get("tier") for call in calls]
             sample["thinking_modes"] = [call.get("thinking_mode") for call in calls]
             sample["total_tokens"] = sum(tokens) if tokens else None
+            trace_obj = reply.get("trace") or {}
+            pc = trace_obj.get("prefix_cache") or {}
+            cached_vals = [int(c.get("cached_tokens") or 0) for c in calls if isinstance(c.get("cached_tokens"), int)]
+            sample["cached_tokens"] = pc.get("cached_tokens") if isinstance(pc.get("cached_tokens"), int) else (sum(cached_vals) if cached_vals else None)
+            sample["cache_hit_rate"] = pc.get("cache_hit_rate")
+            sample["cache_savings_cny"] = pc.get("cache_savings_cny")
+            sample["gather_sources_ms"] = (trace_obj.get("latency") or {}).get("gather_sources_ms")
             body = reply.get("content") or ""
             sample["body_chars"] = len(body.strip())
             sample["body_sha256"] = body_fingerprint(body)
