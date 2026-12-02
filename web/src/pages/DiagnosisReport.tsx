@@ -9,6 +9,7 @@ import { api, ExamReportData, ScoringTaskAck } from '../api/client';
 import { clearExamCreation } from '../lib/coreLoop';
 import AssessmentEvidence,{referenceText} from '../components/AssessmentEvidence';
 import QuestionAmbiguityFeedback from '../components/QuestionAmbiguityFeedback';
+import ShadowJudgePanel from '../components/ShadowJudgePanel';
 
 
 const VERDICT_CHIP: Record<string, string> = {
@@ -274,6 +275,11 @@ export default function DiagnosisReport({ studyMode = false }: { studyMode?: boo
               })}
             </div>
           </div>
+        )}
+
+        {/* 影子复评对照 (D5 只读) */}
+        {!experiencedPractice && ['COMPLETED', 'SCORING_FAILED', 'NEEDS_REVIEW', 'FROZEN'].includes(r.status) && (
+          <ShadowJudgePanel examId={r.id} />
         )}
 
         {/* 深度诊断(LLM) */}

@@ -305,7 +305,7 @@ async def resume(session,ws,exam):
     cfg,_,_=await runtime_config(session,ws.id,require_consent=False)
     cfg=scoring_config(cfg,(run.meta or {}).get('scoring_route','default'))
     if model_fingerprint(cfg)!=run.model_fingerprint or run.judge_version!=JUDGE_VERSION:
-        raise ValueError('模型或评分器版本变化，不能混合旧成功题；请保留原成绩并创建影子复核')
+        raise ValueError(localized_message('errors.scoring_config_changed_shadow_review'))
     rows=(await session.scalars(select(ScoringStep).where(ScoringStep.run_id==run.id).with_for_update())).all()
     for step in rows:
         if step.status=='SUCCEEDED':continue
