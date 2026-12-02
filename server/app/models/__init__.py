@@ -3,7 +3,7 @@ from app.db import Base  # noqa: F401
 from app.models.alert import AlertChannel, AlertCondition, AlertDelivery  # noqa: F401
 from app.models.api_rate_limit import ApiRateBucket  # noqa: F401
 from app.models.app_setting import AppSetting  # noqa: F401
-from app.models.assessment import AnswerRevision, ScoringRun, ScoringStep  # noqa: F401
+from app.models.assessment import AnswerRevision, AssessmentJudgeCache, ScoringRun, ScoringStep  # noqa: F401
 from app.models.auth import AuthAccount, AuthSession, AuthThrottle, OAuthState, UserIdentity  # noqa: F401
 from app.models.background_task import BackgroundTask  # noqa: F401
 from app.models.competency import CompetencySnapshot  # noqa: F401

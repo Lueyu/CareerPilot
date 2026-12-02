@@ -61,7 +61,11 @@ async def initialize_public_database():
                                   "ADD COLUMN IF NOT EXISTS trace_id VARCHAR(128), "
                                   "ADD COLUMN IF NOT EXISTS prompt_bundle_version VARCHAR(80), "
                                   "ADD COLUMN IF NOT EXISTS prompt_sha256 VARCHAR(64), "
-                                  "ADD COLUMN IF NOT EXISTS tool_schema_sha256 VARCHAR(64)"))
+                                  "ADD COLUMN IF NOT EXISTS tool_schema_sha256 VARCHAR(64), "
+                                  "ADD COLUMN IF NOT EXISTS cached_tokens INTEGER NOT NULL DEFAULT 0, "
+                                  "ADD COLUMN IF NOT EXISTS cache_creation_tokens INTEGER NOT NULL DEFAULT 0, "
+                                  "ADD COLUMN IF NOT EXISTS cache_hit_rate DOUBLE PRECISION, "
+                                  "ADD COLUMN IF NOT EXISTS cache_savings_cny DOUBLE PRECISION"))
             await db.execute(text("CREATE INDEX IF NOT EXISTS ix_agent_metrics_correlation_id "
                                   "ON agent_metrics (correlation_id)"))
             await db.execute(text("CREATE INDEX IF NOT EXISTS ix_agent_metrics_prompt_bundle "

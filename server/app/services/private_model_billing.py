@@ -95,6 +95,7 @@ class Charge:
     actual_nano_cny: int | None
     charged_nano_cny: int
     billing_mode: str = "metered"
+    cache_savings_nano_cny: int = 0
 
 
 def now() -> datetime:
@@ -116,6 +117,40 @@ def money(value) -> int:
 
 def cost(prompt: int, completion: int, input_price: int, output_price: int) -> int:
     return (prompt * input_price + completion * output_price + 999_999) // 1_000_000
+
+
+def cost_with_cache(
+    prompt: int,
+    completion: int,
+    input_price: int,
+    output_price: int,
+    *,
+    cached_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+    provider: str | None = None,
+    model: str | None = None,
+) -> tuple[int, int]:
+    """Compute `(actual_nano_cny, cache_savings_nano_cny)` factoring provider prefix cache discounts."""
+    baseline = cost(prompt, completion, input_price, output_price)
+    if cached_tokens <= 0 and cache_creation_tokens <= 0:
+        return baseline, 0
+    from app.services.llm_dialect import resolve_dialect
+
+    dialect = resolve_dialect(provider, model)
+    cached_tokens = max(0, min(cached_tokens, prompt))
+    cache_creation_tokens = max(0, min(cache_creation_tokens, max(0, prompt - cached_tokens)))
+    uncached_input = max(0, prompt - cached_tokens - cache_creation_tokens)
+    cached_price = round(input_price * dialect.cached_input_price_ratio)
+    creation_price = round(input_price * dialect.cache_creation_price_ratio)
+    actual = (
+        uncached_input * input_price
+        + cached_tokens * cached_price
+        + cache_creation_tokens * creation_price
+        + completion * output_price
+        + 999_999
+    ) // 1_000_000
+    savings = max(0, baseline - actual)
+    return actual, savings
 
 
 def usage_tokens(usage, *, has_output: bool = True) -> tuple[int, int] | None:
@@ -431,6 +466,7 @@ async def settle(
             if call is None:
                 raise BudgetPolicyError("BILLING_CALL_MISSING", status=503, phase="settlement", call_id=call_id)
             mode = getattr(call, "billing_mode", "metered") or "metered"
+            savings_nano = 0
             if call.state == "RESERVED":
                 tokens = usage_tokens(usage, has_output=has_output)
                 if mode == "token_only":
@@ -446,10 +482,23 @@ async def settle(
                     call.charged_nano_cny = 0
                 elif tokens is not None:
                     call.prompt_tokens, call.completion_tokens = tokens
-                    call.actual_nano_cny = cost(
-                        *tokens, call.input_price_nano_per_million, call.output_price_nano_per_million
+                    cached_tok = usage.get("cached_tokens", 0) if isinstance(usage, dict) else 0
+                    created_tok = usage.get("cache_creation_tokens", 0) if isinstance(usage, dict) else 0
+                    if type(cached_tok) is not int or cached_tok < 0:
+                        cached_tok = 0
+                    if type(created_tok) is not int or created_tok < 0:
+                        created_tok = 0
+                    actual_cost, savings_nano = cost_with_cache(
+                        *tokens,
+                        call.input_price_nano_per_million,
+                        call.output_price_nano_per_million,
+                        cached_tokens=cached_tok,
+                        cache_creation_tokens=created_tok,
+                        provider=call.provider,
+                        model=call.model,
                     )
-                    call.charged_nano_cny = call.actual_nano_cny
+                    call.actual_nano_cny = actual_cost
+                    call.charged_nano_cny = actual_cost
                     call.state = "SETTLED"
                     if call.actual_nano_cny > call.reserved_nano_cny:
                         ratio = (
@@ -480,7 +529,14 @@ async def settle(
                 else:
                     call.state = "UNKNOWN"
                 call.settled_at = now()
-            result_charge = Charge(call.id, call.state, call.actual_nano_cny, call.charged_nano_cny, billing_mode=mode)
+            result_charge = Charge(
+                call.id,
+                call.state,
+                call.actual_nano_cny,
+                call.charged_nano_cny,
+                billing_mode=mode,
+                cache_savings_nano_cny=savings_nano,
+            )
     except SQLAlchemyError:
         # The committed reservation survives even if settlement is unavailable.
         raise BudgetPolicyError("BILLING_UNAVAILABLE", status=503, phase="settlement", call_id=call_id) from None
