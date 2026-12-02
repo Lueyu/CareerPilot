@@ -909,6 +909,25 @@ class AgentAdapter:
         from app.models.metric import AgentMetric
         from app.observability import current_correlation_id, current_trace_id
 
+        try:
+            from app.services.prometheus_metrics import record_llm_call
+
+            record_llm_call(
+                provider=provider,
+                model=model,
+                kind=kind,
+                ok=ok,
+                duration_ms=duration_ms,
+                ttft_ms=ttft_ms,
+                prompt_tokens=usage.get("prompt_tokens"),
+                completion_tokens=usage.get("completion_tokens"),
+                cached_tokens=cached_tokens,
+                cache_savings_cny=cache_savings_cny,
+                error_kind=error_kind,
+            )
+        except Exception:
+            pass
+
         metric = AgentMetric(
             kind=(kind or "llm")[:48],
             provider=(provider or "")[:48] or None,

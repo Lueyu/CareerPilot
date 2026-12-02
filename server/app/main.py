@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 from app import personal_startup as _personal_startup  # noqa: F401 (preflight before runtime imports)
 from app.api.errors import ErrorBoundary, install_error_handlers
 from app.api.input_boundary import JsonInputBoundary
+from app.api import metrics as metrics_api
 from app.api.rate_limits import ApiRateLimitMiddleware
 from app.api.recovery_guard import RecoveryGuardMiddleware
 from app.api.v1 import (
@@ -153,6 +154,7 @@ app.include_router(retest_mappings.router, prefix="/api/v1")
 app.include_router(feedback.router, prefix="/api/v1")
 app.include_router(tasks.router, prefix="/api/v1")
 app.include_router(tool_invocations.router, prefix="/api/v1")
+app.include_router(metrics_api.router)
 
 
 @app.get("/healthz")
