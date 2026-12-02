@@ -144,7 +144,7 @@
 
 ### C5. 记忆治理与聊天主链路割裂，且缺自动冲突演化与只读接口纯洁性 `P0` `DONE`
 - **现状（已闭环）**：PR #101（`a5242e3`）已合入 `dev`。彻底移除 `GET /memory` 只读查询接口内的写库副作用（归位至考试完成钩子），建立带 Token 预算的 `build_memory_context` 将全类型已确认 `ACTIVE` 记忆带来源标签接入 `study_chat` 与 `get_user_memory`（严格隔离 `CANDIDATE`），新增回合后异步候选提取与 `SINGLETON_SLOTS` 同槽位冲突检测（自动关联 `supersedes_id`，确认后原子切换 `SUPERSEDED` 并级联失效下游依赖）。图文实战教程见 `docs/known-issues/reports/wave3/C5.html`。
-- **代码**：`server/app/services/memory_context.py`；`server/app/api/v1/memory.py`；`docs/benchmarks/memory-c5-lifecycle-20261202.json`；`server/tests/test_c5_memory_lifecycle.py`。
+- **代码**：`server/app/services/memory_context.py`；`server/app/api/v1/memory.py`；`docs/benchmarks/memory-c5-lifecycle-20261202.json`；`server/tests/test_c5_bidirectional_memory.py`。
 - **为什么是问题**：已实现"只读零副作用、候选隔离防污染、冲突原子更替与撤回即刻清零"的双向记忆闭环。
 - **目标方案**：已完成并合入 `dev`。
 
