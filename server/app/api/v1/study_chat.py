@@ -112,12 +112,14 @@ def session_item(row):
                 created_at=row.created_at, updated_at=row.updated_at)
 
 
-def message_item(row):
+def message_item(row, live_invocations: dict[int, list[dict]] | None = None):
     item = {name: getattr(row, name) for name in (
         "id", "request_id", "role", "content", "status", "action", "sources",
         "created_at", "attempt", "error", "model", "project_id")}
     item.update({k: v for k, v in (row.coach or {}).items() if k in (
-        "blocks", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail")})
+        "blocks", "tool_proposals", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail")})
+    if live_invocations is not None and row.id in live_invocations:
+        item["tool_proposals"] = live_invocations[row.id]
     return item
 
 
@@ -198,7 +200,27 @@ async def detail(session_id: int, session: Db, ws: Owner):
         .order_by(Exam.id.desc())
         .limit(3)
     )
-    return {**session_item(row), "messages": [message_item(m) for m in messages], "exam_reports": list(reports)}
+    from app.models.tool_invocation import ToolInvocation
+    from app.services.hitl_tools import serialize_invocation
+
+    inv_rows = (
+        await session.scalars(
+            select(ToolInvocation)
+            .where(ToolInvocation.workspace_id == ws.id, ToolInvocation.session_id == row.id)
+            .order_by(ToolInvocation.id.asc())
+        )
+    ).all()
+    live_by_msg: dict[int, list[dict]] = {}
+    for inv in inv_rows:
+        if inv.message_id is not None:
+            card = serialize_invocation(inv)
+            card["type"] = "tool_proposal"
+            live_by_msg.setdefault(inv.message_id, []).append(card)
+    return {
+        **session_item(row),
+        "messages": [message_item(m, live_by_msg) for m in messages],
+        "exam_reports": list(reports),
+    }
 
 
 @router.patch("/{session_id}")

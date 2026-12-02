@@ -2501,6 +2501,176 @@
   margin-bottom: 14px;
 }
 
+/* Wave 3 K2 · Figma 72:134 Chat / ToolProposalCard */
+.cp-hitl-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.cp-hitl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  box-shadow: var(--cp-shadow-sm);
+}
+
+.cp-hitl-card--pending {
+  border-color: var(--cp-status-warn-border, var(--cp-border-strong));
+}
+
+.cp-hitl-card--executed {
+  border-color: var(--cp-status-pass-border, var(--cp-border-default));
+}
+
+.cp-hitl-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cp-hitl-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cp-hitl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 3px 8px;
+  border-radius: var(--cp-radius-sm);
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.cp-hitl-pill--pending {
+  background: var(--cp-status-warn-bg, var(--cp-accent-tint));
+  color: var(--cp-status-warn-fg, var(--cp-accent-text));
+}
+
+.cp-hitl-pill--executed {
+  background: var(--cp-status-pass-bg, var(--cp-accent-tint));
+  color: var(--cp-status-pass-fg, var(--cp-accent-text));
+}
+
+.cp-hitl-pill--rejected {
+  background: var(--cp-bg-hover);
+  color: var(--cp-text-muted);
+}
+
+.cp-hitl-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--cp-text-primary);
+}
+
+.cp-hitl-idem {
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+  color: var(--cp-text-muted);
+  padding: 2px 6px;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-bg-surface, var(--cp-bg-hover));
+}
+
+.cp-hitl-summary {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--cp-text-secondary);
+}
+
+.cp-hitl-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-bg-surface, var(--cp-bg-hover));
+  border: 1px solid var(--cp-border-subtle, var(--cp-border-default));
+}
+
+.cp-hitl-field-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cp-hitl-field-row dt {
+  font-size: 11px;
+  color: var(--cp-text-muted);
+}
+
+.cp-hitl-field-row dd {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--cp-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.cp-hitl-error {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-status-gap-bg);
+  color: var(--cp-status-gap-fg);
+  font-size: 12.5px;
+}
+
+.cp-hitl-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.cp-hitl-governance-hint {
+  font-size: 12px;
+  color: var(--cp-text-muted);
+}
+
+.cp-hitl-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.cp-hitl-receipt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.cp-hitl-receipt--executed {
+  color: var(--cp-status-pass-fg, var(--cp-accent-text));
+}
+
+.cp-hitl-receipt--rejected {
+  color: var(--cp-text-muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ia-chat .ia-chat-composer-box,
   .ia-chat .ia-inspector,
