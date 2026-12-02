@@ -51,9 +51,9 @@ async def run_four_stage_ablation_in_session(session, fixture: dict | None = Non
     loaded = fixture or read_fixture()
     ws_id, key_by_item, foreign_items = await seed_fixture_corpus(session, loaded)
 
-    # Pre-warm versioned search_chunks index once so steady-state query latency is measured cleanly
+    # Pre-warm versioned search_chunks index once in current transaction (flush only so pytest rollback stays clean!)
     sync_stats = await sync_workspace_library_chunks(session, ws_id)
-    await session.commit()
+    await session.flush()
 
     from time import perf_counter
     from acceptance.library_quality import aggregate_metrics, score_query_result
