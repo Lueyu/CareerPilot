@@ -96,7 +96,7 @@ _FACT_EXTRACTORS: tuple[tuple[FactCategory, str, re.Pattern[str]], ...] = (
         "rejection",
         "rejection_scope",
         re.compile(
-            r"(?:(?:不要|别|禁止|排除|不用|不使用|不考虑|别用|停止使用|skip|exclude|no\s+longer\s+use|don't\s+use|avoid\s+using)"
+            r"(?:(?:不再(?:考虑|采用|使用|用)?|不要|别|禁止|排除|不用|不使用|不考虑|别用|停止使用|skip|exclude|no\s+longer\s+use|don't\s+use|avoid\s+using)"
             r"\s*[A-Za-z0-9\u4e00-\u9fff_.+#-]{2,32})",
             re.I,
         ),
@@ -132,7 +132,7 @@ def _clean_statement(text: str) -> str:
 
 
 _REJECT_TARGET_RE = re.compile(
-    r"(?:不再(?:使用|用|采用)?|不用|不使用|不考虑|不要再?用?|别用|禁止(?:使用)?|排除|停止使用|"
+    r"(?:不再(?:考虑|采用|使用|用)?|不用|不使用|不考虑|不要再?用?|别用|禁止(?:使用)?|排除|停止使用|"
     r"exclude|avoid(?:\s+using)?|skip|don't\s+use|no\s+longer\s+use)\s*"
     r"([A-Za-z][A-Za-z0-9_.+#-]{1,24}|[\u4e00-\u9fff]{2,10})",
     re.I,
@@ -191,6 +191,28 @@ def load_pinned_facts(context: Mapping[str, Any] | None) -> list[dict[str, Any]]
     return out[:MAX_PINNED_FACTS]
 
 
+def _supersede_rejected_slots(
+    by_slot: dict[str, dict[str, Any]],
+    order: list[str],
+    slot: str,
+    stmt: str,
+) -> None:
+    target = _rejection_target(stmt)
+    if not target:
+        return
+    superseded_slots = [
+        old_slot
+        for old_slot, old_val in by_slot.items()
+        if old_slot != slot
+        and old_val.get("category") != "rejection"
+        and target in str(old_val.get("statement") or "").lower()
+    ]
+    for old_slot in superseded_slots:
+        by_slot.pop(old_slot, None)
+        if old_slot in order:
+            order.remove(old_slot)
+
+
 def extract_pinned_facts_from_turns(
     turns: Sequence[Mapping[str, Any]],
     existing: Sequence[Mapping[str, Any]] | None = None,
@@ -226,19 +248,7 @@ def extract_pinned_facts_from_turns(
                 stmt = _clean_statement(clause)
                 slot = _slot_key(category, prefix, stmt)
                 if category == "rejection" or is_correction:
-                    target = _rejection_target(stmt)
-                    if target:
-                        superseded_slots = [
-                            old_slot
-                            for old_slot, old_val in by_slot.items()
-                            if old_slot != slot
-                            and old_val.get("category") != "rejection"
-                            and target in str(old_val.get("statement") or "").lower()
-                        ]
-                        for old_slot in superseded_slots:
-                            by_slot.pop(old_slot, None)
-                            if old_slot in order:
-                                order.remove(old_slot)
+                    _supersede_rejected_slots(by_slot, order, slot, stmt)
                 prev = by_slot.get(slot)
                 if prev is not None and not is_correction and category not in ("format_constraint", "target_role", "numeric_sla"):
                     # Keep distinct specific clauses if non-singleton and different statement.
@@ -259,6 +269,7 @@ def extract_pinned_facts_from_turns(
             if not matched and is_correction and len(clause) <= 140:
                 stmt = _clean_statement(clause)
                 slot = _slot_key("rejection", "correction", stmt)
+                _supersede_rejected_slots(by_slot, order, slot, stmt)
                 if slot not in by_slot:
                     order.append(slot)
                 by_slot[slot] = PinnedFact(
@@ -447,7 +458,8 @@ async def compact_session_memory_epoch(
                     (int(t["id"]) for t in chunk if isinstance(t.get("id"), int) and not isinstance(t.get("id"), bool)),
                     default=covered_until,
                 )
-                parsed["covered_until_message_id"] = max(int(parsed.get("covered_until_message_id") or 0), last_chunk_id)
+                # Always advance cursor deterministically from chunk IDs so hallucinated LLM integers cannot freeze future epochs.
+                parsed["covered_until_message_id"] = last_chunk_id
                 parsed["covered_turn_count"] = int((prior_summary or {}).get("covered_turn_count") or 0) + len(chunk)
                 new_summary = RollingSummary.model_validate(parsed).model_dump()
                 telemetry["compaction_mode"] = f"llm_{res.mode}"
@@ -501,6 +513,8 @@ def fit_c2_messages(
         material["materials"] = raw_materials
 
     all_for_facts = [*turns]
+    if question.strip():
+        all_for_facts.append({"id": None, "speaker": "user", "text": question})
     pinned = extract_pinned_facts_from_turns(all_for_facts, load_pinned_facts(material))[0]
     if pinned:
         material["pinned_facts"] = [{"category": f["category"], "statement": f["statement"]} for f in pinned]

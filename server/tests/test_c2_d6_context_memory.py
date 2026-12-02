@@ -384,3 +384,65 @@ async def test_d6_react_followup_context_overflow_shrinks_tool_outputs(monkeypat
     assert msg.status == "completed"
     assert "ReAct recovered after compacting tool output" in msg.content
     assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_current_question_supersedes_old_fact_and_llm_cursor_cannot_stall_epoch(monkeypatch, db_session, test_workspace):
+    from app.services.context_memory import compact_session_memory_epoch, fit_c2_messages
+
+    _wire_study_chat(monkeypatch, db_session)
+    turns = [
+        {"id": 1, "speaker": "user", "text": "必须使用 Redis 做状态缓存。"},
+        {"id": 2, "speaker": "assistant", "text": "明白。"},
+    ]
+    question = "从现在起不再考虑 Redis，改用 PostgreSQL 状态表。"
+    pinned, _ = extract_pinned_facts_from_turns(turns)
+    msgs = fit_c2_messages(
+        {"turns": turns, "pinned_facts": pinned, "materials": []},
+        question,
+        "system\n\n<session_memory>mem</session_memory>",
+        4096,
+        token_counter=lambda m, **_: sum(len(json.dumps(x, ensure_ascii=False)) for x in m) // 2,
+        inst_tokens=20,
+        tools_tokens=0,
+        tail="Question:",
+    )
+    user_payload = msgs[-1]["content"]
+    assert "必须使用 redis" not in user_payload.lower()
+    assert "postgresql" in user_payload.lower() or "pg" in user_payload.lower()
+
+    hallucinated = RollingSummary(
+        covered_until_message_id=999999,
+        covered_turn_count=10,
+        topics_covered=["epochs"],
+        user_mastery_and_gaps=["tested"],
+        open_questions=[],
+        commitments_and_constraints=[],
+        summary_prose="decided pg",
+    )
+    install_model_transport(
+        monkeypatch,
+        httpx.MockTransport(
+            lambda req: httpx.Response(
+                200,
+                json={
+                    "choices": [{"finish_reason": "stop", "message": {"content": hallucinated.model_dump_json()}}],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 15, "total_tokens": 35},
+                },
+            )
+        ),
+    )
+
+    chunk = [{"id": 11 + i, "speaker": "user" if i % 2 == 0 else "assistant", "text": f"turn {i}"} for i in range(12)]
+    cfg = {"provider": "deepseek", "base_url": "https://api.deepseek.com", "model": "deepseek-chat", "api_key": "sk-c2"}
+    _facts, summary, tel = await compact_session_memory_epoch(
+        chunk,
+        context={},
+        adapter=AgentAdapter(),
+        llm_config=cfg,
+        billing_scope=BillingScope(test_workspace.id, "c2:cursor-clamp"),
+    )
+    assert summary is not None
+    assert summary["covered_until_message_id"] == 16
+    assert tel["covered_until_message_id"] == 16
+

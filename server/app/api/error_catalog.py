@@ -973,7 +973,6 @@ def parse_upstream_error_body(raw_bytes: bytes | None) -> dict[str, str]:
     return out
 
 
-_CONTENT_FILTER_MARKERS = ()
 CONTEXT_LENGTH_MARKERS: tuple[str, ...] = (
     "context_length_exceeded",
     "maximum context length",
