@@ -241,13 +241,28 @@ def attempt_record(step,result,outcome):
 
 
 async def complete_step(session,claim,result,*,outbox_identity=None):
+    from sqlalchemy import update
+
+    from app.models.assessment import AssessmentStepOutbox
+
     step,run=await owned(session,claim)
     if not step:await session.commit();return False
+    completed_at=now()
     step.result_json=public_result(result);step.status='SUCCEEDED';step.error=None;step.error_category=None
     record=attempt_record(step,result,'SUCCEEDED')
     if outbox_identity is not None:record['outbox_identity']=outbox_identity
     step.attempts=[*step.attempts,record]
-    step.lease_owner=None;step.lease_expires_at=None;step.updated_at=now();run.updated_at=now()
+    step.lease_owner=None;step.lease_expires_at=None;step.updated_at=completed_at;run.updated_at=completed_at
+    await session.execute(
+        update(AssessmentStepOutbox)
+        .where(
+            AssessmentStepOutbox.step_id == step.id,
+            AssessmentStepOutbox.input_hash == claim.input_hash,
+            AssessmentStepOutbox.generation == run.generation,
+            AssessmentStepOutbox.acknowledged_at.is_(None),
+        )
+        .values(acknowledged_at=completed_at)
+    )
     if run.mode in ('OFFICIAL', 'PRACTICE'):
         answer=await session.scalar(select(ExamAnswer).where(ExamAnswer.exam_question_id==step.exam_question_id))
         apply_result(answer,result)
