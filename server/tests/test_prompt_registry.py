@@ -204,7 +204,7 @@ def test_auto_recognition_across_production_bundles():
         with_output_language(LIVE_EXAM_SYSTEM_PROMPT + "\nIMPORTANT REPAIR INSTRUCTIONS: fix slots", "en"),
     ):
         fp_exam = resolve_call_fingerprint(prompt_messages(sys_prompt, "{}"))
-        assert (fp_exam.bundle_id, fp_exam.bundle_version) == ("exam.live_generation", "live-exam-prompts-v4")
+        assert (fp_exam.bundle_id, fp_exam.bundle_version) == ("exam.live_generation", "live-exam-prompts-v5")
 
     # 6. DEEP_DIAG_SYSTEM & DEEP_DIAG_FIX
     for sys_prompt in (with_output_language(DEEP_DIAG_SYSTEM, "zh-CN"), with_output_language(DEEP_DIAG_FIX, "en")):

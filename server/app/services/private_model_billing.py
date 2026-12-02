@@ -82,7 +82,7 @@ class BillingOverride:
 @dataclass(frozen=True)
 class ResolvedModelBilling:
     billing_mode: Literal["metered", "token_only"]
-    price_source: Literal["draft", "ui", "env", "preset", "missing"]
+    price_source: Literal["draft", "ui", "env", "preset", "auto_token_only", "missing"]
     input_cny_per_million: str | None
     output_cny_per_million: str | None
     daily_budget_cny: str
@@ -181,12 +181,12 @@ def resolve_model_billing(
     ui_billing: Mapping[str, Any] | None = None,
     override: BillingOverride | None = None,
 ) -> ResolvedModelBilling:
-    """Resolve effective billing mode, prices, and daily budget using 4-layer precedence:
+    """Resolve effective billing mode, prices, and daily budget using 5-layer precedence:
     1. Owner probe draft override (settings/llm/test only)
     2. UI explicit override (AppSetting 'llm_billing')
     3. Operator .env declaration (PRIVATE_LLM_PRICES / PRIVATE_LLM_DAILY_BUDGET_CNY)
     4. Built-in official preset reference catalog (llm_presets.py)
-    5. Missing (caller fails closed with MODEL_PRICE_REQUIRED)
+    5. Smooth fallback to token_only (tracks real token usage without blocking unpriced/relay models)
     """
     provider = str(cfg.get("provider") or "").strip()
     endpoint = normalize_base_url(cfg.get("base_url"))
@@ -252,8 +252,8 @@ def resolve_model_billing(
             daily_budget_cny,
         )
 
-    # Layer 5: Fail closed
-    return ResolvedModelBilling("metered", "missing", None, None, daily_budget_cny)
+    # Layer 5: Smooth token-only fallback so new models / custom relays are never blocked by missing pricing
+    return ResolvedModelBilling("token_only", "auto_token_only", None, None, daily_budget_cny)
 
 
 async def _load_ui_billing(db) -> dict[str, Any] | None:
@@ -360,16 +360,6 @@ async def reserve(
 
             reset = datetime.combine(day + timedelta(days=1), datetime.min.time(), CHINA)
             retry_after = max(1, int((reset - clock).total_seconds()) + 1)
-            overrun = await db.scalar(
-                select(PrivateModelCall.id)
-                .where(
-                    PrivateModelCall.day == day,
-                    PrivateModelCall.actual_nano_cny > PrivateModelCall.reserved_nano_cny,
-                )
-                .limit(1)
-            )
-            if overrun is not None:
-                raise BudgetPolicyError("RESERVATION_EXCEEDED", retry_after=retry_after, context=model_ctx)
             spent = await db.scalar(
                 select(func.coalesce(func.sum(PrivateModelCall.charged_nano_cny), 0)).where(
                     PrivateModelCall.day == day
@@ -381,6 +371,22 @@ async def reserve(
                     retry_after=retry_after,
                     context={**model_ctx, "daily_budget_cny": resolved.daily_budget_cny},
                 )
+            if cfg.get("source") == "shared" and cfg.get("daily_limit_cny"):
+                ws_daily_limit = money(str(cfg["daily_limit_cny"]))
+                if ws_daily_limit <= 0:
+                    raise BudgetPolicyError("DAILY_BUDGET_REQUIRED", status=503, context=model_ctx)
+                ws_spent = await db.scalar(
+                    select(func.coalesce(func.sum(PrivateModelCall.charged_nano_cny), 0)).where(
+                        PrivateModelCall.day == day,
+                        PrivateModelCall.workspace_id == scope.workspace_id,
+                    )
+                )
+                if ws_spent + reserved > ws_daily_limit:
+                    raise BudgetPolicyError(
+                        "DAILY_BUDGET_EXHAUSTED",
+                        retry_after=retry_after,
+                        context={**model_ctx, "daily_budget_cny": str(cfg["daily_limit_cny"])},
+                    )
             db.add(
                 PrivateModelCall(
                     id=call_id,
@@ -415,6 +421,7 @@ async def settle(
 ) -> Charge:
     """The first settlement wins. Ambiguous missing/invalid usage retains the reserve;
     explicit pre-execution schema parameter rejection settles at zero actual tokens."""
+    overrun_event: dict[str, Any] | None = None
     try:
         async with SessionLocal.begin() as db:
             call = await db.get(PrivateModelCall, call_id)
@@ -444,6 +451,27 @@ async def settle(
                     )
                     call.charged_nano_cny = call.actual_nano_cny
                     call.state = "SETTLED"
+                    if call.actual_nano_cny > call.reserved_nano_cny:
+                        ratio = (
+                            round(call.actual_nano_cny / call.reserved_nano_cny, 3)
+                            if call.reserved_nano_cny > 0
+                            else None
+                        )
+                        overrun_event = {
+                            "workspace_id": call.workspace_id,
+                            "call_id": call.id,
+                            "operation": call.operation,
+                            "provider": call.provider,
+                            "base_url": call.endpoint,
+                            "model": call.model,
+                            "input_ceiling": call.input_ceiling,
+                            "max_tokens": call.max_tokens,
+                            "prompt_tokens": tokens[0],
+                            "completion_tokens": tokens[1],
+                            "reserved_nano_cny": call.reserved_nano_cny,
+                            "actual_nano_cny": call.actual_nano_cny,
+                            "overrun_ratio": ratio,
+                        }
                 elif rejected_before_execution and not has_output and usage is None:
                     call.prompt_tokens, call.completion_tokens = 0, 0
                     call.actual_nano_cny = 0
@@ -452,7 +480,39 @@ async def settle(
                 else:
                     call.state = "UNKNOWN"
                 call.settled_at = now()
-            return Charge(call.id, call.state, call.actual_nano_cny, call.charged_nano_cny, billing_mode=mode)
+            result_charge = Charge(call.id, call.state, call.actual_nano_cny, call.charged_nano_cny, billing_mode=mode)
     except SQLAlchemyError:
         # The committed reservation survives even if settlement is unavailable.
         raise BudgetPolicyError("BILLING_UNAVAILABLE", status=503, phase="settlement", call_id=call_id) from None
+
+    if overrun_event is not None:
+        try:
+            from app.observability import current_correlation_id
+            from app.services.diagnostics import record_diagnostic
+
+            await record_diagnostic(
+                category="billing_overrun",
+                outcome="overrun",
+                severity="warning",
+                correlation_id=current_correlation_id(),
+                workspace_id=overrun_event["workspace_id"],
+                source_task_id=overrun_event["call_id"],
+                error_code="BILLING_OVERRUN",
+                provider=overrun_event["provider"],
+                model=overrun_event["model"],
+                base_url=overrun_event["base_url"],
+                summary={
+                    "operation": overrun_event["operation"],
+                    "reserved_nano_cny": overrun_event["reserved_nano_cny"],
+                    "actual_nano_cny": overrun_event["actual_nano_cny"],
+                    "overrun_ratio": overrun_event["overrun_ratio"],
+                    "prompt_tokens": overrun_event["prompt_tokens"],
+                    "completion_tokens": overrun_event["completion_tokens"],
+                    "input_ceiling": overrun_event["input_ceiling"],
+                    "max_tokens": overrun_event["max_tokens"],
+                },
+                repro_payload={"billing_overrun": overrun_event},
+            )
+        except Exception:
+            pass
+    return result_charge

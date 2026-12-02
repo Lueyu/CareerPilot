@@ -44,6 +44,7 @@ from app.models.skill import JobStandard, JobStandardTarget, Skill, SkillState  
 from app.models.study_chat import StudyInterviewQuestion, StudyMessage, StudySession
 from app.models.study_notes import StudyCard, StudyCardEvent, StudyNote, StudyNoteJob, StudyNoteVersion
 from app.models.study_practice import StudyPractice
+from app.models.system_diagnostic import SystemDiagnostic  # noqa: F401
 from app.models.telemetry import TelemetryEvent  # noqa: F401
 from app.models.tool_invocation import ToolInvocation  # noqa: F401
 from app.models.trace import DecisionRecord, Event, Trace, TraceSpan  # noqa: F401
@@ -55,7 +56,7 @@ __all__ = [
     "Question", "ImportSession", "ImportItem", "RetestCriterionMapping",
     "Evidence", "Exam", "ExamQuestion", "ExamAnswer",
     "LearningTask", "MemoryItem",
-    "Trace", "TraceSpan", "DecisionRecord", "Event", "TelemetryEvent", "AgentMetric",
+    "Trace", "TraceSpan", "DecisionRecord", "Event", "TelemetryEvent", "AgentMetric", "SystemDiagnostic",
     "PublicContentSource", "PublicContentDraft", "ContentPublication",
     "ContentPublicationRule", "ContentReleaseAudit",
     "Project", "ProjectScan", "ProjectFinding", "ProjectAnalysis", "ProjectResumeDraft", "CareerAsset", "AssetUpdateRun",

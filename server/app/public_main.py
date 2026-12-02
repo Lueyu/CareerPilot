@@ -154,7 +154,7 @@ if static_dir := os.environ.get("SEED_STATIC_DIR"):
                 raise HTTPException(404)
             return FileResponse(path, headers={"Cache-Control": "no-cache"})
         pages = {"", "bank", "podcasts", "study", "exam", "memory", "learning", "settings", "onboarding",
-                 "profile", "benchmark", "assets", "observatory", "evolution", "beta", "account"}
+                 "profile", "benchmark", "assets", "observatory", "evolution", "beta", "account", "dev", "ops"}
         if page.split("/", 1)[0] not in pages or page.startswith("assets/") and Path(page).suffix:
             raise HTTPException(404)
         return FileResponse(directory / "index.html", headers={"Cache-Control": "no-cache"})

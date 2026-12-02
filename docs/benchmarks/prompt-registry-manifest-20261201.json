@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "bundle_count": 19,
-  "manifest_sha256": "f3debd14cea94716d44f0bd145dd938e381011c1401fe175c4becda4bb016400",
+  "manifest_sha256": "f0b1c28727367ef51db4b898ca7535f8492979e0937237f092670eedebed1b5d",
   "bundles": [
     {
       "bundle_id": "answer.reference_gen",
@@ -55,17 +55,17 @@
     },
     {
       "bundle_id": "exam.live_generation",
-      "bundle_version": "live-exam-prompts-v4",
+      "bundle_version": "live-exam-prompts-v5",
       "category": "exam",
       "description": "Live multi-format AI interview exam paper generation prompt.",
       "eval_gates": [
         "D1"
       ],
-      "bundle_sha256": "c0a973d1a16754a5905688ccfc65c4e8bfd59d24b1dd72f7b6d09b5c87a54fe4",
+      "bundle_sha256": "87eaf58ace7cecd936e33d7048bac97aaf8ca4b83136adfdf9dc879fcc7a8a8e",
       "prompt_hashes": {
-        "en": "906067d017c9dbfe7ac60dbfe0669c96f5c3123578cb8cb53721db94a0dc2761",
-        "raw": "b255818edddca7a401171328af0c9ec1547a1498b80fa8e8a94af96286690415",
-        "zh-CN": "8635a88341de2286d4e542e5c58299bc1ae2d547820d24acde062538d4c07be3"
+        "en": "a5938b1845c7bf741fcac2c639cb36be5909b074a9678fff48dbfd2acfe752e1",
+        "raw": "52dcafd8cd60f08444f4c8074cb8fb2fe397eba131c92497187e1d52dbdb7aa5",
+        "zh-CN": "45f046e11d20771dd715c7bd32e4eb67a949cc25eab035d6e984da559d7a1cd8"
       },
       "tool_schema_sha256": null
     },

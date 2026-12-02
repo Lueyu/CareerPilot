@@ -95,7 +95,7 @@ export default function InterviewShell() {
 function InterviewShellInner() {
   const { dark, setPreference } = useInterviewAppearance();
   const { wsOpen, setWsOpen } = useAppState();
-  const { canSignOut, signOut, account } = useWorkspaceSession();
+  const { canSignOut, signOut, account, isOwner } = useWorkspaceSession();
   const { replayWizard, replayTour, markCompetencyVisited } = useOnboarding();
   const t = useT();
   const workspace = getWorkspace();
@@ -427,6 +427,18 @@ function InterviewShellInner() {
         {!railCollapsed && <GettingStartedChecklist />}
 
         <div className="ia-account">
+          {isOwner && (
+            <Link
+              to="/dev/telemetry"
+              className="ia-dev-entry"
+              data-testid="owner-dev-telemetry-link"
+              title={label("开发者遥测控制台", "Developer Telemetry Console")}
+              aria-label={label("开发者遥测控制台", "Developer Telemetry Console")}
+            >
+              <Icon name="layers" size={15} />
+              {!railCollapsed && <span>{label("开发者控制台", "Dev Telemetry")}</span>}
+            </Link>
+          )}
           <button
             type="button"
             onClick={() => setWsOpen(true)}
@@ -616,6 +628,17 @@ function InterviewShellInner() {
             </section>
 
             <footer className="ia-drawer-footer">
+              {isOwner && (
+                <Link
+                  to="/dev/telemetry"
+                  className="ia-dev-entry"
+                  data-testid="owner-dev-telemetry-mobile-link"
+                  onClick={() => setMobileDrawerOpen(false)}
+                >
+                  <Icon name="layers" size={15} />
+                  <span>{label("开发者控制台", "Dev Telemetry")}</span>
+                </Link>
+              )}
               <button
                 type="button"
                 className="ia-account-switch"

@@ -87,9 +87,9 @@ def test_four_layer_billing_precedence():
     r1 = resolve_model_billing(cfg, env_with_price, ui_billing=ui, override=BillingOverride(billing_mode="token_only"))
     assert r1.price_source == "draft" and r1.billing_mode == "token_only"
 
-    # Layer 5: Unknown model fails closed
+    # Layer 5: Unknown model smoothly falls back to auto_token_only (never blocks)
     unknown = resolve_model_billing({**cfg, "model": "deepseek-v4.1-flash"}, env)
-    assert unknown.price_source == "missing"
+    assert unknown.price_source == "auto_token_only" and unknown.billing_mode == "token_only"
 
 
 @pytest.mark.asyncio
@@ -131,16 +131,16 @@ async def test_official_preset_and_token_only_end_to_end(db_session, test_worksp
     assert res.ok and res.meta["cost_basis"] == "configured_price"
     assert res.meta["cost_cny"] is not None and res.meta["cost_cny"] > 0
 
-    # 2. Unknown model fails closed with MODEL_PRICE_REQUIRED + model context
+    # 2. Unknown model (e.g. deepseek-v4.1-flash) smoothly falls back to auto_token_only without 503
     unknown_cfg = {**deepseek_cfg, "model": "deepseek-v4.1-flash"}
-    with pytest.raises(BudgetPolicyError) as exc:
-        await llm.AgentAdapter().complete(
-            llm.prompt_messages("s", "u"),
-            cfg=unknown_cfg,
-            billing_scope=BillingScope(test_workspace.id, "test:unknown"),
-        )
-    assert exc.value.code == "MODEL_PRICE_REQUIRED"
-    assert exc.value.error_context["model"] == "deepseek-v4.1-flash"
+    auto_res = await llm.AgentAdapter().complete(
+        llm.prompt_messages("s", "u"),
+        cfg=unknown_cfg,
+        billing_scope=BillingScope(test_workspace.id, "test:unknown"),
+    )
+    assert auto_res.ok
+    assert auto_res.meta["cost_basis"] == "token_only"
+    assert auto_res.meta["cost_cny"] is None
 
     # 3. Same unknown model with explicit token_only succeeds honestly without faking ¥0 cost
     token_res = await llm.AgentAdapter().complete(
