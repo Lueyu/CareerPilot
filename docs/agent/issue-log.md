@@ -220,3 +220,57 @@
 - PR：https://github.com/Lueyu/CareerPilot/pull/99
 - 验证 SHA：d7118086a93d4f575f3ecd4434708edfb7626103
 - 证据：docs/benchmarks/judge-meta-eval-20261201.json
+
+## C5 · 2026-12-02 · DONE
+- 结论：移除 GET /memory 写副作用，打通全类型已确认记忆带预算注入 study_chat，落地回合后候选提取与 SINGLETON_SLOTS supersedes_id 原子冲突替代及撤回级联失效
+- PR：https://github.com/Lueyu/CareerPilot/pull/101
+- 验证 SHA：a5242e3
+- 证据：docs/benchmarks/memory-c5-lifecycle-20261202.json
+
+## A1 · 2026-12-02 · DONE
+- 结论：落地 Markdown/QA 父子上下文头切块与 Python AST 代码切块、content_sha256 版本化 search_chunks、jieba BM25 + pgvector HNSW RRF(k=60) + Cross-Encoder 精排拒答门控，Recall@12 0.6379->0.9899，MRR 0.5939->0.9914
+- PR：https://github.com/Lueyu/CareerPilot/pull/102
+- 验证 SHA：187691a
+- 证据：docs/benchmarks/rag-a1-ablation-20261202.json
+
+## A6 · 2026-12-02 · DONE
+- 结论：落地 Relevance × Importance × TimeDecay(分类型半衰期与渐近保底地板) 三维联合记忆排序，接管全仓四处记忆召回入口
+- PR：https://github.com/Lueyu/CareerPilot/pull/103
+- 验证 SHA：ab5e479
+- 证据：server/tests/test_a6_memory_ranking.py
+
+## B1 · 2026-12-02 · DONE
+- 结论：落地 ≤5 轮三重硬预算受限 ReAct 循环、5 个工作区隔离只读工具、参数校验异常转 error observation 自愈、逐段 lstat 软链接防逃逸与保 KV-Cache 的 ObservationMasker
+- PR：https://github.com/Lueyu/CareerPilot/pull/104
+- 验证 SHA：0b7654b
+- 证据：server/tests/test_b1_bounded_react.py
+
+## K2 · 2026-12-02 · DONE
+- 结论：落地读写副作用分层与 3 个 PROPOSAL_WRITE 业务写提案工具、ToolInvocation 幂等审批账本及 Figma 72:134 ToolProposalCard 三态前端组件
+- PR：https://github.com/Lueyu/CareerPilot/pull/105
+- 验证 SHA：d187cec
+- 证据：server/tests/test_k2_hitl_tools.py
+
+## K1 · 2026-12-02 · DONE
+- 结论：构建 SHA-256 锁定的 20 任务多步 Agent 轨迹评测集与黄金契约评分器，完成率与工具 Micro/Macro F1 均达 1.0000（朴素基线 0.1000，Schema 劣化消融 0.6500）
+- PR：https://github.com/Lueyu/CareerPilot/pull/106
+- 验证 SHA：b046e26
+- 证据：docs/benchmarks/agent-trajectory-k1-20261202.json
+
+## B2 · 2026-12-02 · DONE
+- 结论：落地双端字节一致共享意图夹具（ASCII 环视消除 JS/Python 词边界分叉）、三级混合路由器、DecisionRecord 审计与 FOR NO KEY UPDATE 行锁优化，40 例零泄漏盲测 Macro-F1 0.3324->0.9693
+- PR：https://github.com/Lueyu/CareerPilot/pull/110
+- 验证 SHA：8151e41
+- 证据：docs/benchmarks/routing-b2-hybrid-20261202.json
+
+## B4 · 2026-12-02 · DONE
+- 结论：引入 StudySession.active_mode 显式会话状态字段与幂等迁移，消除脆弱正则粘性误退与退出后僵尸劫持
+- PR：https://github.com/Lueyu/CareerPilot/pull/111
+- 验证 SHA：fd349f1
+- 证据：server/tests/test_b3_b4_conditional_workflow.py
+
+## B3 · 2026-12-02 · DONE
+- 结论：将 mock 与 project 升级为确定性信号驱动的有界条件状态图（澄清保持/脚手架提示/定向追问/诚实封顶/跨步提前收敛），落地 Figma 72:171 ConditionalWorkflowBanner
+- PR：https://github.com/Lueyu/CareerPilot/pull/111
+- 验证 SHA：fd349f1
+- 证据：server/tests/test_b3_b4_conditional_workflow.py

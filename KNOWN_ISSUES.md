@@ -20,7 +20,7 @@
 
 ## A. 检索与知识管理
 
-### A1. 资料库检索无结构化切块、无语义召回与相关性重排 `P0` `OPEN`
+### A1. 资料库检索无结构化切块、无语义召回与相关性重排 `P0` `DONE`
 - **现状**：正则门控（提到"题库/资料库"才触发）+ 手工停用词 + 多字段 `ILIKE '%term%'` OR + 固定排序（按 id/时间）。无分块索引（`ImportSession` 整篇最长达 60,000 字、`project_autopilot_engine.py:725` 的 `_split_source` 按 8,000 字符硬切劈裂函数体）、无 embedding、无 FTS/BM25、无 rerank。
 - **代码**：`server/app/services/study_chat_context.py:121-132,164`；`server/app/services/project_autopilot_engine.py:725`；`server/requirements.txt`（无检索/向量依赖）。
 - **为什么是问题**：上海 AI Agent 岗必深挖 RAG 全链路（切块粒度→父子上下文→混合召回→重排→消融评测）。若按原方案不切块直接把几万字面经/笔记塞进 `bge-small-zh`（最大序列仅 512 token），**90% 以上正文会被静默截断丢弃**，面试一问切块与上下文丢失立刻穿帮。
@@ -50,7 +50,7 @@
 - **为什么是问题**：字面匹配对跨文件调用与别名追踪能力弱；但项目已有 `auto_quality` 检索 Recall@8=78.0% 基线，冲刺期应先修 A7 硬伤与 A1 切块，全量符号图放冻结池。
 - **目标方案**：若时间充裕用 tree-sitter 建轻量定义/引用符号表做一跳扩展，保留字面分兜底；冲刺期不抢主线时间。
 
-### A6. 记忆召回无相关性排序 `P1` `OPEN`
+### A6. 记忆召回无相关性排序 `P1` `DONE`
 - **现状**：记忆召回仅靠 SQL 条件过滤 + 时间倒序取前 N（学习记忆前 5、审核反馈前 8、项目记忆前 2）；记忆积累后"最近≠当前问题最相关"。
 - **代码**：`server/app/services/learning_memory.py:29-40`、`bank_review_memory.py:80-110`、`project_memory.py:17-22`。
 - **为什么是问题**：用户半年前确认的核心目标岗位或薄弱域会被近期琐碎记录挤出上下文窗口，削弱长期个性化效果。
@@ -66,25 +66,25 @@
 
 ## B. Agent 编排与自主性
 
-### B1. 无自主 Tool-Calling 循环，模型无法按推理动态取证 `P0` `OPEN`
+### B1. 无自主 Tool-Calling 循环，模型无法按推理动态取证 `P0` `DONE`
 - **现状**：`llm.py:113-127` 从不传 `tools`/`tool_choice`；`llm_stream.py:132-133` 遇 `tool_calls` 直接 `fail('unsupported_delta')`；每轮最多 2 次固定重试（产物修复/档位切换，`study_chat.py:589`）；资料由外层代码一次性预取（`_gather_sources`），模型发现证据不足时无法主动补查题库、追读源码上下文或核对用户记忆。与此同时，离线管线 `project_autopilot_engine.py:92` 虽有静态多轮 `read_requests`，但与在线交互完全割裂。
 - **代码**：`server/app/services/llm.py:112-132`；`server/app/services/llm_stream.py:132-133,171-180`；`server/app/services/study_chat.py:280-315,589`。
 - **为什么是问题**：**这是上海 AI Agent 岗第一生杀线。** 没有亲手实现过带预算护栏、工具自愈、循环终止与上下文观察管理的 ReAct Loop，在 MiniMax / 阶跃 / 字节 / 阿里 Agent 团队面试中会被直接定性为"传统后端调 API"。
 - **目标方案**：在 C7+B7 打通多轮消息与流式工具协议后，在资料库深挖、项目代码追问与模拟面试中落地 **Bounded ReAct Loop**：① 只读工具白名单（`search_bank` / `read_note` / `search_code` / `read_file_lines` / `get_user_memory`）；② 最多 5 轮 + token/wall-time/调用次数三重硬预算；③ 工具参数 Pydantic 校验，校验失败或超时转为结构化 `error observation` 喂回模型自愈而非直接 500；④ 超长工具返回截断并配合 B8 做旧轮次 Observation Masking；⑤ 强审计评分主链继续保持确定性 Workflow，形成 **"Deterministic Workflow 保评价公正，Bounded Agent 保探索灵活"** 的高说服力架构边界。
 
-### B2. 意图路由纯正则且前后端分叉，长尾表达静默漏判 `P1` `OPEN`
+### B2. 意图路由纯正则且前后端分叉，长尾表达静默漏判 `P1` `DONE`
 - **现状**：前端 `intentMatchers`/`roleMatchers` 硬编码 13+4 条正则（`web/src/interview/chat/model.ts:158-196`），后端 `teaching_action`（`study_chat.py:158-165`）与 `tutoring_intent`（`study_routing.py:88-155`）维护另一套正则；两侧无契约测试，自然语言换个说法即静默滑落默认分支。
 - **代码**：`web/src/interview/chat/model.ts:158-196`；`server/app/services/study_chat.py:158-165`；`server/app/services/study_routing.py:88-155`。
 - **为什么是问题**：多套规则漂移会导致 UI 提示角色与后端实际执行策略不一致；纯正则无法应对口语指代与复合意图。
 - **目标方案**：① 建立前后端共享意图测试夹具消除分叉；② 升级三级混合路由：高频明确句式走确定性规则（0 延迟）→ 模糊长尾走 Flash 轻量结构化分类（带置信度与成本上限）→ 低置信度显式反问澄清；③ 路由决策落 `DecisionRecord` 并扩充 `auto_quality` 盲测集量化 F1 增益。
 
-### B3. 模拟面试工作流仍为固定 6 步线性推进，缺基于作答表现的条件状态跳转 `P1` `OPEN`
+### B3. 模拟面试工作流仍为固定 6 步线性推进，缺基于作答表现的条件状态跳转 `P1` `DONE`
 - **现状（第 0 波已下线空壳流程）**：第 0 波 `I1` 已从前后端移除 5 个无后端状态机支撑的空壳工作流（`prep/digest/project/review/boost`）与 `exams.py` 死代码 `_score_questions`，仅保留受 `mock_interview.py` 真实阶段门禁（`answer_ready`、`step_revision`、`completed_steps`）保护的 `mock`（完整模拟面试）；但当前 `mock` 仍为固定 6 步线性推进，尚未支持根据候选人作答质量动态追问、降级给提示或提前收敛。
 - **代码**：`server/app/services/interview_workflow.py`；`server/app/services/mock_interview.py:1-118`。
 - **为什么是问题**：将线性步骤升级为由确定性评估信号驱动的条件状态图，是展示工作流状态机设计深度的核心载体。
 - **目标方案**：**第 3 波升级条件状态图**：将 `mock` 升级为基于确定性评估信号触发追问/提示/过关推进的条件状态机，保留 `expected_revision` 乐观锁与"LLM 不直接写状态"红线。
 
-### B4. 模拟面试多轮靠"对话粘性"正则维持，无显式会话模式 `P2` `OPEN`
+### B4. 模拟面试多轮靠"对话粘性"正则维持，无显式会话模式 `P2` `DONE`
 - **现状**：`study_chat.py:248-252` 靠检查上一条 assistant 是否为 `interview` 且本轮不含`结束|暂停|直接讲|解释`正则来维持面试态。
 - **代码**：`server/app/services/study_chat.py:246-253`。
 - **为什么是问题**：候选人在面试追问中反问"这个场景下如果并发翻倍该怎么理解题意？"或说"我解释一下刚才的思路"会被正则误伤退出面试态。
@@ -142,7 +142,7 @@
 - **为什么是问题**：长期高频使用后碎片记忆堆积，需配合 A6 时间衰减权重治理；求职冲刺期优先级低于 C5 闭环打通。
 - **目标方案**：放第 5 波冻结池；面试时重点展示现有级联失效（`invalidate_memory_dependents`）并说明离线合并演进设计。
 
-### C5. 记忆治理与聊天主链路割裂，且缺自动冲突演化与只读接口纯洁性 `P0` `OPEN`
+### C5. 记忆治理与聊天主链路割裂，且缺自动冲突演化与只读接口纯洁性 `P0` `DONE`
 - **现状（四轮深挖补充）**：① 写了漂亮的 `learning_memory` 与 `bank_review_memory` 审核状态机，但核心入口 `services/study_chat.py` 对二者**零引用**，`study_chat_context.py:352` 仅注入了 `project_memory`；`api/v1/study_chat.py:42` 还留着 `noqa` 死导入；② 聊天主过程中用户主动表达的岗位目标、技术偏好、职责更正**没有自动提取为候选记忆并与存量 `ACTIVE` 记忆做冲突/替代（`supersede`）关联**；③ `api/v1/memory.py:59` 竟在 `GET /memory` 只读查询接口里执行写操作 `SELECT capture_exam_completion_memory(:workspace_id)` 并 `commit()`，违背 HTTP 幂等只读语义。
 - **代码**：`server/app/services/study_chat.py`；`server/app/services/study_chat_context.py:335-359`；`server/app/api/v1/study_chat.py:42`；`server/app/api/v1/memory.py:55-65`。
 - **为什么是问题**：Memory 是 Agent 岗位三大支柱之一。面试讲了半天记忆状态机，被追问"聊天怎么读写记忆、新旧记忆冲突怎么处理"，一翻代码主聊天没接、`GET` 接口还在偷偷写库，会非常被动。
@@ -482,13 +482,13 @@
 
 ## K. Agent 原生能力（冲刺 P6+ / P7 决胜分水岭）
 
-### K1. 无多步 Agent 轨迹评测（Trajectory Eval）：只测单步结果，无法量化规划与工具选择质量 `P0` `OPEN`
+### K1. 无多步 Agent 轨迹评测（Trajectory Eval）：只测单步结果，无法量化规划与工具选择质量 `P0` `DONE`
 - **现状（四轮提级为 P0）**：现有 `auto_quality.py` 只测单步路由与静态检索；全仓没有任何针对多轮工具调用序列的回放评测（如：该查源码却瞎编、不该调工具的简单概念题乱调 5 次工具浪费预算、工具报错后能否修正参数重调）。
 - **代码**：`server/acceptance/auto_quality.py`；`server/app/models/trace.py`。
 - **为什么是问题**：**这是上海 65–75w 高薪 Agent 岗区分"调包侠"与"资深 Agent 工程师"的头号试金石。** 任何人都能花半天写出 `while tool_calls:` 循环，但只有极少数候选人能拿出离线确定性环境（Mock 工具桩 + 真实多轮推理）量化 **Tool Selection Precision/Recall、冗余步数比、参数自愈率、越界拦截率与端到端任务完成率**。
 - **目标方案**：① 设计 20 个高代表性多步任务夹具（覆盖：单工具直查、跨题库+项目源码联合推理、首轮检索为空需改写查询再查、简单定义题零工具直答、恶意诱导越权拦截）；② 给每个任务标注 Golden Trajectory 契约（必需工具集、禁止工具集、最大允许步数、必含证据引用）；③ 随 B1 上线构建轨迹评测运行器，每次工具描述/系统提示词/模型变更输出完整轨迹评测矩阵落 `docs/benchmarks/`。
 
-### K2. 缺少真实业务工具的读写权限分层、幂等键与持久化人工确认（HITL）恢复 `P1` `OPEN`
+### K2. 缺少真实业务工具的读写权限分层、幂等键与持久化人工确认（HITL）恢复 `P1` `DONE`
 - **现状（四轮纠偏：锚定真实产品动作，拒绝假造邮件/支付玩具工具）**：一旦 B1 引入工具调用，除了只读检索工具外，CareerPilot 在学习对话中有天然的高价值**有副作用业务动作**——例如"把刚才讨论的结论存为学习笔记"、"将暴露的薄弱点加入复习计划/出草稿题"、"更新我的目标岗位记忆"。当前聊天助手完全不能帮用户发起这些受控动作，而若直接放开写库又会破坏你的数据治理红线。
 - **代码**：`server/app/services/study_notes.py`；`server/app/services/learning_memory.py`；`server/app/services/interview_workflow.py`。
 - **为什么是问题**：面试必考 **Agent 副作用管控与 Human-in-the-Loop（HITL）中断恢复**。千万不要在面经教练项目里硬编 `send_email` 或 `payment` 假工具（一眼假），而是直接在你自己的真实业务上实现 **Tier-0 只读工具自动放行 + Tier-1 副作用工具持久化待批（Proposal → User Approve/Reject → Idempotent Commit）**，说服力拉满。
