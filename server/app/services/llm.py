@@ -262,9 +262,10 @@ async def get_workspace_llm_config(workspace_id: int | None, *, is_owner: bool =
 class AgentAdapter:
     """Stateless LLM gateway adapter. Every call owns its isolated diagnostic state."""
 
-    async def _effective(self, workspace_id: int | None = None) -> dict[str, Any]:
-        if workspace_id is None:
-            return await get_llm_config()
+    async def _effective(self) -> dict[str, Any]:
+        return await get_llm_config()
+
+    async def _effective_for_workspace(self, workspace_id: int) -> dict[str, Any]:
         is_owner = True
         try:
             from app.db import SessionLocal
@@ -318,7 +319,11 @@ class AgentAdapter:
         call_meta.clear()
         if cfg is None:
             ws_id = billing_scope.workspace_id if billing_scope is not None else None
-            cfg = await self._effective(ws_id)
+            effective_fn = getattr(self._effective, "__func__", self._effective)
+            if ws_id is not None and effective_fn is _DEFAULT_ADAPTER_EFFECTIVE:
+                cfg = await self._effective_for_workspace(ws_id)
+            else:
+                cfg = await self._effective()
         try:
             wire_messages = normalize_messages(messages)
         except ValueError:
@@ -895,4 +900,5 @@ class AgentAdapter:
             await own.commit()
 
 
+_DEFAULT_ADAPTER_EFFECTIVE = AgentAdapter._effective
 adapter = AgentAdapter()

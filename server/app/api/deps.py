@@ -7,9 +7,16 @@ from app.config import get_settings
 from app.db import get_session
 from app.models import Workspace
 from app.models.auth import AuthAccount
-from app.services.auth_accounts import authenticate_cookie_session
-from app.services.auth_security import UNSAFE_METHODS, read_session_cookie, verify_csrf_origin
 from app.services.local_credentials import AuthenticatedPrincipal, authenticate, tenant_workspace_ids
+
+try:
+    from app.services.auth_accounts import authenticate_cookie_session
+    from app.services.auth_security import UNSAFE_METHODS, read_session_cookie, verify_csrf_origin
+except ModuleNotFoundError:  # minimal public-only image omits personal cookie auth
+    authenticate_cookie_session = None  # type: ignore[assignment]
+    UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+    read_session_cookie = None  # type: ignore[assignment]
+    verify_csrf_origin = None  # type: ignore[assignment]
 
 
 async def require_auth(
@@ -26,7 +33,13 @@ async def require_auth(
     if token:
         return await authenticate(token)
 
-    if isinstance(request, Request) and read_session_cookie(request):
+    if (
+        read_session_cookie is not None
+        and verify_csrf_origin is not None
+        and authenticate_cookie_session is not None
+        and isinstance(request, Request)
+        and read_session_cookie(request)
+    ):
         verify_csrf_origin(request)
         principal = await authenticate_cookie_session(request)
         if principal is not None:
