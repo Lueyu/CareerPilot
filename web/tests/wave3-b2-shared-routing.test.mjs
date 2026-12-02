@@ -5,10 +5,10 @@ import { parsePrompt } from "../src/interview/chat/model.ts";
 
 const SPEC_URL = new URL("../src/interview/chat/intent_routing_v1.json", import.meta.url);
 
-test("Frontend parsePrompt matches shared intent_routing_v1.json contract cases 100% (Wave 3 B2)", async () => {
+test("Frontend parsePrompt matches shared intent_routing_v1.json contract cases 100% including CJK+ASCII lookarounds and technical negative cases (Wave 3 B2)", async () => {
   const raw = await readFile(SPEC_URL, "utf8");
   const spec = JSON.parse(raw);
-  assert.ok(Array.isArray(spec.contract_cases) && spec.contract_cases.length >= 14);
+  assert.ok(Array.isArray(spec.contract_cases) && spec.contract_cases.length >= 21);
 
   for (const c of spec.contract_cases) {
     const res = parsePrompt(c.input, null);

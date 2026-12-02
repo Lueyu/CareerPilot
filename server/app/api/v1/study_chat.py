@@ -141,7 +141,9 @@ async def owned(session, workspace_id, session_id, *, lock=False):
 
 
 async def workspace_lock(session, ws):
-    await session.execute(select(Workspace.id).where(Workspace.id == ws.id).with_for_update())
+    from sqlalchemy import text
+
+    await session.execute(text("SELECT id FROM workspaces WHERE id = :ws_id FOR NO KEY UPDATE"), {"ws_id": ws.id})
 
 
 async def check_project(session, workspace_id, project_id):

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "bundle_count": 19,
-  "manifest_sha256": "48c324848e127199c4fbdfb677ae91607a0c630f7d4684070a682d8e7a3d7bdf",
+  "manifest_sha256": "f3debd14cea94716d44f0bd145dd938e381011c1401fe175c4becda4bb016400",
   "bundles": [
     {
       "bundle_id": "answer.reference_gen",
@@ -301,17 +301,18 @@
     },
     {
       "bundle_id": "study_chat.intent_router",
-      "bundle_version": "careerpilot-intent-router-v1",
+      "bundle_version": "careerpilot-intent-router-v1.1",
       "category": "router",
       "description": "Three-tier hybrid intent router prompt, output schema, and shared frontend/backend rules.",
       "eval_gates": [
+        "routing_b2_eval",
         "auto_quality"
       ],
-      "bundle_sha256": "37cfbdc83d5264b69190570c4394601df17275a4212218ab46ac95375fb99129",
+      "bundle_sha256": "89f47a7d907cc5bc1066a6f24b671a8117067f7f2319c2c39a94348617e78de0",
       "prompt_hashes": {
-        "flash_system": "ebfa1d23d769b7db23b91626919fe42d570ffa8a204929cb53e125b0e378d52c",
-        "output_schema": "ca22c4d3f13f8053ca6ec3ff2e278d7f2cf0a7db3a8bf7a0efac06a03e816417",
-        "shared_rules": "9482e9c72a203d9b38359b1d42f213c16e87f9b64a1187c56850bd39e11fdaf9"
+        "flash_system": "9c1436035e7e6fec64d4aaa63aa21e99b5b40964164b0b29ac6c59baa45f05da",
+        "output_schema": "5d857524ffe0116f0ad04fd3db003d55f429a54fdd35bc2fc7a8678557331e00",
+        "shared_rules": "173c317e584f5f302134c6d600fd40b041ffb2379d8d9520510dd780b6c2648b"
       },
       "tool_schema_sha256": null
     },

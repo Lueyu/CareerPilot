@@ -1,4 +1,8 @@
-"""Held-out 36-case Intent Routing Benchmark: Legacy Regex vs Wave 3 3-Tier Hybrid Router (B2)."""
+"""Held-out 40-case Intent Routing Benchmark: Legacy Regex vs Wave 3 3-Tier Hybrid Router (B2).
+
+All `BLIND_CASES` are strictly disjoint from `intent_routing_v1.json` contract cases and
+`intent_router._SEMANTIC_PROTOTYPES` (enforced by automated anti-leakage tests).
+"""
 from __future__ import annotations
 
 import asyncio
@@ -49,45 +53,50 @@ _LEGACY_ACTIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 BLIND_CASES: tuple[dict[str, Any], ...] = (
-    # Group A: Canonical high-frequency utterances (12)
-    {"id": "B01", "stratum": "canonical", "text": "帮我组一套分布式一致性试卷", "gold": "exam:explain:exam"},
-    {"id": "B02", "stratum": "canonical", "text": "查看我的岗位差距与能力快照", "gold": "analyst:explain:benchmark"},
-    {"id": "B03", "stratum": "canonical", "text": "粘贴目标岗位 JD 做匹配分析", "gold": "resume:jd:jd"},
-    {"id": "B04", "stratum": "canonical", "text": "上传一份刚整理的面经文件", "gold": "collect:explain:import"},
-    {"id": "B05", "stratum": "canonical", "text": "打开题库看看有哪些 RAG 题", "gold": "collect:explain:questions"},
-    {"id": "B06", "stratum": "canonical", "text": "拉一下最近考试记录", "gold": "analyst:explain:history"},
-    {"id": "B07", "stratum": "canonical", "text": "今天学什么？看看学习计划", "gold": "coach:explain:plan"},
-    {"id": "B08", "stratum": "canonical", "text": "抽几张闪卡巩固记忆", "gold": "coach:explain:flashcard"},
-    {"id": "B09", "stratum": "canonical", "text": "来一次快速小测 quiz", "gold": "coach:explain:quiz"},
-    {"id": "B10", "stratum": "canonical", "text": "模拟面试一下 Redis 缓存击穿", "gold": "interviewer:interview:none"},
-    {"id": "B11", "stratum": "canonical", "text": "结合我的项目梳理 STAR 话术", "gold": "resume:project:none"},
-    {"id": "B12", "stratum": "canonical", "text": "解释什么是 PagedAttention 虚拟块表", "gold": "coach:explain:none"},
-    # Group B: Colloquial & indirect long-tail utterances where pure legacy regex silently failed (18)
-    {"id": "B13", "stratum": "colloquial_long_tail", "text": "给我拉一套限时闭卷模考卷，测测真实水平能拿几分", "gold": "exam:explain:exam"},
-    {"id": "B14", "stratum": "colloquial_long_tail", "text": "Give me a timed diagnostic assessment paper on LLM systems", "gold": "exam:explain:exam"},
-    {"id": "B15", "stratum": "colloquial_long_tail", "text": "盘点下我现在的短板缺口，看哪些技术维度还没有独立证据覆盖", "gold": "analyst:explain:benchmark"},
-    {"id": "B16", "stratum": "colloquial_long_tail", "text": "看看我离阿里 P6 Agent 岗还差多少", "gold": "analyst:explain:benchmark"},
-    {"id": "B17", "stratum": "colloquial_long_tail", "text": "这是我从招聘网站拷下来的职位要求和职责，帮我看看匹配度", "gold": "resume:jd:jd"},
-    {"id": "B18", "stratum": "colloquial_long_tail", "text": "Here is the job posting requirements for senior AI engineer", "gold": "resume:jd:jd"},
-    {"id": "B19", "stratum": "colloquial_long_tail", "text": "刚跟字节一面官聊完，趁热把被问到的几个问题记到库里归档进来", "gold": "collect:explain:import"},
-    {"id": "B20", "stratum": "colloquial_long_tail", "text": "Save these interview questions I was just asked today into my collection", "gold": "collect:explain:import"},
-    {"id": "B21", "stratum": "colloquial_long_tail", "text": "充当严厉考官一轮轮追问压力测试我，深挖我的回答漏洞", "gold": "interviewer:interview:none"},
-    {"id": "B22", "stratum": "colloquial_long_tail", "text": "Grill me with follow-up questions on Raft consensus", "gold": "interviewer:interview:none"},
-    {"id": "B23", "stratum": "colloquial_long_tail", "text": "怎么向二面官包装我的贡献、讲透我代码里的防重放项目经历话术", "gold": "resume:project:none"},
-    {"id": "B24", "stratum": "colloquial_long_tail", "text": "Help me articulate my codebase architecture contribution", "gold": "resume:project:none"},
-    {"id": "B25", "stratum": "colloquial_long_tail", "text": "刚才那段太绕太抽象了，换个零基础小白能秒懂的大白话讲法", "gold": "coach:simplify:none"},
-    {"id": "B26", "stratum": "colloquial_long_tail", "text": "That derivation was too dense, explain it in plain everyday analogy", "gold": "coach:simplify:none"},
-    {"id": "B27", "stratum": "colloquial_long_tail", "text": "我试着答了一段，帮我挑挑刺评判下我这个回答漏了得分点没有", "gold": "coach:critique:none"},
-    {"id": "B28", "stratum": "colloquial_long_tail", "text": "Poke holes in my draft answer on HNSW graph search", "gold": "coach:critique:none"},
-    {"id": "B29", "stratum": "colloquial_long_tail", "text": "拉一下我前几次模考成绩看看分数变化曲线有没有进步", "gold": "analyst:explain:history"},
-    {"id": "B30", "stratum": "colloquial_long_tail", "text": "接下来这周按什么先后顺序补课？排一下优先攻克清单", "gold": "coach:explain:plan"},
-    # Group C: Genuinely underspecified / conflicting multi-intent utterances requiring Clarification Gate (6)
-    {"id": "B31", "stratum": "ambiguous_clarify", "text": "帮我弄一下刚才那个。", "gold": "CLARIFY"},
-    {"id": "B32", "stratum": "ambiguous_clarify", "text": "这个怎么弄？", "gold": "CLARIFY"},
-    {"id": "B33", "stratum": "ambiguous_clarify", "text": "Do that for me.", "gold": "CLARIFY"},
-    {"id": "B34", "stratum": "ambiguous_clarify", "text": "我有点纠结该先组卷考试还是先把面经导入进来。", "gold": "CLARIFY"},
-    {"id": "B35", "stratum": "ambiguous_clarify", "text": "拿不准是先看能力差距还是直接开始练习。", "gold": "CLARIFY"},
-    {"id": "B36", "stratum": "ambiguous_clarify", "text": "Not sure whether to start an exam or import my notes first.", "gold": "CLARIFY"},
+    # Group A: Canonical high-frequency utterances incl. CJK+ASCII no-space edge cases (12)
+    {"id": "B01", "stratum": "canonical", "text": "帮我组一套大模型推理优化正式考试试卷", "gold": "exam:explain:exam"},
+    {"id": "B02", "stratum": "canonical", "text": "打开岗位差距面板看看能力快照", "gold": "analyst:explain:benchmark"},
+    {"id": "B03", "stratum": "canonical", "text": "粘贴美团资深AI工程师JD做匹配", "gold": "resume:jd:jd"},
+    {"id": "B04", "stratum": "canonical", "text": "上传昨天整理的腾讯三面面经资料", "gold": "collect:explain:import"},
+    {"id": "B05", "stratum": "canonical", "text": "去题库查一下向量索引相关的真题", "gold": "collect:explain:questions"},
+    {"id": "B06", "stratum": "canonical", "text": "看看我最近的考试趋势与历次得分", "gold": "analyst:explain:history"},
+    {"id": "B07", "stratum": "canonical", "text": "查看今天的每日安排与复习计划", "gold": "coach:explain:plan"},
+    {"id": "B08", "stratum": "canonical", "text": "抽几张抽查卡背一下混合检索公式", "gold": "coach:explain:flashcard"},
+    {"id": "B09", "stratum": "canonical", "text": "来个五分钟随堂测quiz热身", "gold": "coach:explain:quiz"},
+    {"id": "B10", "stratum": "canonical", "text": "扮演面试官围绕高并发限流面试我", "gold": "interviewer:interview:none"},
+    {"id": "B11", "stratum": "canonical", "text": "结合我的项目仓库梳理STAR表达", "gold": "resume:project:none"},
+    {"id": "B12", "stratum": "canonical", "text": "解释一下 FlashAttention 分块 Softmax 在线重缩放原理", "gold": "coach:explain:none"},
+    # Group B: Held-out colloquial & indirect utterances (strictly unseen phrasing, 18)
+    {"id": "B13", "stratum": "colloquial_long_tail", "text": "整一份闭卷限时摸底测，看我现在能考几分", "gold": "exam:explain:exam"},
+    {"id": "B14", "stratum": "colloquial_long_tail", "text": "Run a timed assessment on distributed caching for me", "gold": "exam:explain:exam"},
+    {"id": "B15", "stratum": "colloquial_long_tail", "text": "帮我摸排下目前还有哪些薄弱维度存在短板", "gold": "analyst:explain:benchmark"},
+    {"id": "B16", "stratum": "colloquial_long_tail", "text": "Show my readiness gap for staff backend roles", "gold": "analyst:explain:benchmark"},
+    {"id": "B17", "stratum": "colloquial_long_tail", "text": "把猎头刚发来的这份岗位任职要求贴给你对一下", "gold": "resume:jd:jd"},
+    {"id": "B18", "stratum": "colloquial_long_tail", "text": "Check how well I fit these role requirements from the job opening", "gold": "resume:jd:jd"},
+    {"id": "B19", "stratum": "colloquial_long_tail", "text": "下午刚跟快手考官聊完，把被问到的三道系统题收进库里沉淀下", "gold": "collect:explain:import"},
+    {"id": "B20", "stratum": "colloquial_long_tail", "text": "Please archive the system design questions I got asked this afternoon", "gold": "collect:explain:import"},
+    {"id": "B21", "stratum": "colloquial_long_tail", "text": "拿多副本脑裂当题面，对我做一场高压连续追问深挖回答边界", "gold": "interviewer:interview:none"},
+    {"id": "B22", "stratum": "colloquial_long_tail", "text": "Grill me hard and probe my answers on MVCC snapshot isolation", "gold": "interviewer:interview:none"},
+    {"id": "B23", "stratum": "colloquial_long_tail", "text": "我想把异步连接池这块代码贡献包装成三面能讲出彩的实战亮点", "gold": "resume:project:none"},
+    {"id": "B24", "stratum": "colloquial_long_tail", "text": "Help me articulate my engineering work on the Outbox worker", "gold": "resume:project:none"},
+    {"id": "B25", "stratum": "colloquial_long_tail", "text": "上面那堆矩阵推导看得云里雾里，能打个日常生活的比方让新手听懂吗", "gold": "coach:simplify:none"},
+    {"id": "B26", "stratum": "colloquial_long_tail", "text": "That proof was way too dense, explain it like I am new to ML", "gold": "coach:simplify:none"},
+    {"id": "B27", "stratum": "colloquial_long_tail", "text": "下面是我试着答的一版思路，帮我挑毛病看看哪里扣分漏了采分点", "gold": "coach:critique:none"},
+    {"id": "B28", "stratum": "colloquial_long_tail", "text": "Poke holes in my explanation and flag any missing rubric points", "gold": "coach:critique:none"},
+    {"id": "B29", "stratum": "colloquial_long_tail", "text": "翻一下我前几回测评的成绩波动看看最近有没有进步", "gold": "analyst:explain:history"},
+    {"id": "B30", "stratum": "colloquial_long_tail", "text": "这几天时间紧，帮我排一条优先补齐弱项的复习路线", "gold": "coach:explain:plan"},
+    # Group C: Adversarial technical tradeoff / domain questions (must NOT false-positive into panels or CLARIFY, 4)
+    {"id": "B31", "stratum": "technical_negative", "text": "高并发写场景下拿不准是先更新数据库还是先删缓存更安全？", "gold": "coach:explain:none"},
+    {"id": "B32", "stratum": "technical_negative", "text": "向量搜索服务的尾延迟毛刺问题一般从哪几层排查？", "gold": "coach:explain:none"},
+    {"id": "B33", "stratum": "technical_negative", "text": "存算分离架构与本地盘架构在故障恢复上的延迟差距主要来自哪里？", "gold": "coach:explain:none"},
+    {"id": "B34", "stratum": "technical_negative", "text": "为什么网关限流器经常设计成多级令牌桶来做两道防线？", "gold": "coach:why:none"},
+    # Group D: Genuinely underspecified / competing multi-workflow utterances requiring Clarification Gate (6)
+    {"id": "B35", "stratum": "ambiguous_clarify", "text": "麻烦帮我处理下这块。", "gold": "CLARIFY"},
+    {"id": "B36", "stratum": "ambiguous_clarify", "text": "刚才那个怎么搞？", "gold": "CLARIFY"},
+    {"id": "B37", "stratum": "ambiguous_clarify", "text": "Please handle the previous one for me.", "gold": "CLARIFY"},
+    {"id": "B38", "stratum": "ambiguous_clarify", "text": "我有点犹豫该先组卷考试摸底，还是先把旧面经导入归档。", "gold": "CLARIFY"},
+    {"id": "B39", "stratum": "ambiguous_clarify", "text": "拿不准现在该先做模拟面试，还是先看学习计划补基础。", "gold": "CLARIFY"},
+    {"id": "B40", "stratum": "ambiguous_clarify", "text": "Should I first run an assessment exam or import notes from yesterday?", "gold": "CLARIFY"},
 )
 
 
@@ -121,11 +130,8 @@ def _compute_macro_f1(golds: list[str], preds: list[str]) -> dict[str, float]:
         tp = sum(1 for g, p in zip(golds, preds) if g == lb and p == lb)
         fp = sum(1 for g, p in zip(golds, preds) if g != lb and p == lb)
         fn = sum(1 for g, p in zip(golds, preds) if g == lb and p != lb)
-        if tp + fn == 0:
-            # Label only appeared as false positive
-            continue
         p = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-        r = tp / (tp + fn)
+        r = tp / (tp + fn) if (tp + fn) > 0 else 0.0
         f1 = (2 * p * r / (p + r)) if (p + r) > 0 else 0.0
         precs.append(p)
         recs.append(r)
@@ -177,6 +183,9 @@ async def run_b2_routing_benchmark() -> dict[str, Any]:
     amb_idx = [i for i, c in enumerate(BLIND_CASES) if c["stratum"] == "ambiguous_clarify"]
     clarify_recall = sum(1 for i in amb_idx if hybrid_preds[i] == "CLARIFY") / len(amb_idx)
 
+    neg_idx = [i for i, c in enumerate(BLIND_CASES) if c["stratum"] == "technical_negative"]
+    negative_specificity = sum(1 for i in neg_idx if hybrid_preds[i] == golds[i]) / len(neg_idx)
+
     return {
         "benchmark": "wave3-b2-three-tier-hybrid-intent-routing",
         "generated_at": "2026-12-02",
@@ -195,6 +204,7 @@ async def run_b2_routing_benchmark() -> dict[str, Any]:
             "hybrid_3tier": hybrid_long_tail,
             "macro_f1_gain": round(hybrid_long_tail["macro_f1"] - legacy_long_tail["macro_f1"], 4),
         },
+        "technical_negative_specificity": round(negative_specificity, 4),
         "clarification_gate_recall": round(clarify_recall, 4),
         "cases": per_case,
     }

@@ -612,10 +612,10 @@ def _create_default_registry() -> PromptRegistry:
         ),
         PromptBundleSpec(
             bundle_id="study_chat.intent_router",
-            bundle_version="careerpilot-intent-router-v1",
+            bundle_version="careerpilot-intent-router-v1.1",
             category="router",
             description="Three-tier hybrid intent router prompt, output schema, and shared frontend/backend rules.",
-            eval_gates=("auto_quality",),
+            eval_gates=("routing_b2_eval", "auto_quality"),
             resolve_prompts=_resolve_intent_router_prompts,
         ),
         PromptBundleSpec(

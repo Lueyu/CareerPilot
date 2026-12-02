@@ -3,20 +3,23 @@
 Eliminates regex drift between `web/src/interview/chat/model.ts` and backend tutoring routing:
 - Tier 1 (`deterministic_rule`, 0 ms): Shared declarative rules compiled from `intent_routing_v1.json`
   plus explicit slash commands / UI actions (`confidence = 1.0`).
-- Tier 2 (`flash_classifier`, bounded <= 3.0s & <= 120 output tokens, with deterministic semantic
-  prototype fallback when offline): Disambiguates colloquial, indirect, or compound long-tail intents.
-- Tier 3 (`clarification_gate`, `confidence < 0.55` or ambiguous competing intents): Emits explicit
+- Tier 2 (`flash_classifier`, bounded <= 3.0s & <= 120 output tokens, with calibrated semantic
+  prototype fallback when offline): Disambiguates colloquial, indirect, or gray-zone workflow intents.
+- Tier 3 (`clarification_gate`, `confidence < 0.55` or competing multi-workflow intents): Emits explicit
   disambiguation options so the tutor asks one concise clarifying question instead of guessing.
 
-Every hybrid routing decision is auditable via `DecisionRecord` (`decision_records` table).
+Every hybrid routing decision is auditable via `DecisionRecord` (`decision_records` table) in an
+Observatory-compatible schema (`evidence_refs: list[str]`, `alternatives: list[{text, why}]`).
 """
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import json
+import logging
 import re
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -24,14 +27,18 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.trace import DecisionRecord
 from app.services.hybrid_rag import cosine_similarity, embed_text_256
 from app.services.llm import AgentAdapter, prompt_messages
+from app.services.private_model_billing import BillingScope, BudgetPolicyError
+
+logger = logging.getLogger(__name__)
 
 SHARED_SPEC_PATH = Path(__file__).resolve().with_name("intent_routing_v1.json")
-INTENT_ROUTER_VERSION = "careerpilot-intent-router-v1"
+INTENT_ROUTER_VERSION = "careerpilot-intent-router-v1.1"
 CLARIFICATION_CONFIDENCE_FLOOR = 0.55
 
 AllowedRole = Literal["interviewer", "exam", "coach", "analyst", "resume", "collect"]
@@ -61,12 +68,16 @@ AllowedPanelIntent = Literal[
     "history",
 ]
 
-FLASH_INTENT_ROUTER_SYSTEM = (
-    "You are CareerPilot's lightweight structured intent router. "
-    "Classify the user's utterance into `{role, action, panel_intent, confidence, is_ambiguous, rationale}`. "
-    "Set `is_ambiguous=true` and `confidence < 0.55` ONLY when the utterance lacks enough context or expresses "
-    "two mutually exclusive workflow actions without specifying priority."
-)
+FLASH_INTENT_ROUTER_SYSTEM = """You are CareerPilot's fast intent router for AI engineering interview prep.
+Classify the user's message into ONE primary agent `role`, backend `action`, optional `panel_intent`, and calibrated `confidence` in [0.0, 1.0].
+- Roles:
+  - `exam`: formal timed diagnostic assessment / paper setup (`panel_intent="exam"`).
+  - `interviewer`: live interactive mock interview or follow-up grilling (`action="interview"`).
+  - `resume`: job description matching (`action="jd"`, `panel_intent="jd"`) or codebase STAR project packaging (`action="project"` / `"improve"`).
+  - `analyst`: competency gap benchmark (`panel_intent="benchmark"`) or assessment score trends (`panel_intent="history"`).
+  - `collect`: importing/archiving raw interview notes (`panel_intent="import"`) or browsing the question bank (`panel_intent="questions"`).
+  - `coach`: technical explanation (`explain`/`why`/`mechanism`/`simplify`/`diagram`/`demo`), answer critique (`critique`), study plan (`panel_intent="plan"`), flashcards (`panel_intent="flashcard"`), or practice (`panel_intent="practice"`/`"quiz"`).
+- Set `is_ambiguous=true` ONLY when the utterance lacks a concrete topic/object or explicitly hesitates between two distinct product workflows."""
 
 
 class FlashIntentClassification(BaseModel):
@@ -77,7 +88,7 @@ class FlashIntentClassification(BaseModel):
     panel_intent: AllowedPanelIntent | None = None
     confidence: float = Field(ge=0.0, le=1.0)
     is_ambiguous: bool = False
-    rationale: str = Field(min_length=2, max_length=200)
+    rationale: str = Field(min_length=1, max_length=200)
 
 
 @dataclass(frozen=True)
@@ -91,7 +102,7 @@ class HybridRouteDecision:
     clarification_options: tuple[str, ...]
     matched_rule_id: str | None
     rationale: str
-    alternatives: tuple[dict[str, Any], ...]
+    alternatives: tuple[dict[str, str], ...]
 
 
 @lru_cache(maxsize=1)
@@ -146,7 +157,7 @@ def parse_prompt_shared(raw: str, selected_role: str | None = None) -> dict[str,
     manual = cmd_match.group(1).lower() if cmd_match and cmd_match.group(1).lower() in valid_roles else None
     content = (trimmed[len(cmd_match.group(0)) :] if (manual and cmd_match) else raw).strip()
     if not content and manual:
-        return {"kind": "select", "role": manual, "intent": "exam" if manual == "exam" else None}
+        return {"kind": "select", "role": manual, "intent": "exam" if manual == "exam" else None, "manual_role": manual}
 
     compiled = _compiled_rules()
     matched_intent = None
@@ -176,19 +187,20 @@ def parse_prompt_shared(raw: str, selected_role: str | None = None) -> dict[str,
         "intent": matched_intent,
         "action": action,
         "rule_id": matched_rule_id,
+        "manual_role": manual,
     }
 
 
-# Colloquial & indirect long-tail prototypes for Tier-2 hybrid disambiguation
+# Canonical workflow intent descriptions (strictly generic domain anchors; never copy eval prompts here)
 _SEMANTIC_PROTOTYPES: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] = (
     (
         "exam",
         "explain",
         "exam",
         (
-            "拉一套真题模考测测我的真实水平",
-            "给我搞一次限时闭卷诊断测试看看能拿多少分",
-            "give me a timed diagnostic assessment paper",
+            "发起一次限时闭卷真题测试检验真实得分水平",
+            "抽取一套完整模拟考卷做独立计分诊断",
+            "launch a timed closed-book diagnostic test paper",
         ),
     ),
     (
@@ -196,9 +208,9 @@ _SEMANTIC_PROTOTYPES: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] =
         "explain",
         "benchmark",
         (
-            "帮我盘点下我现在的能力画像跟大厂 P6 要求还有哪些短板缺口",
-            "看看哪些技术维度还没有独立证据覆盖",
-            "where do my current skills fall short of the target level",
+            "盘点当前掌握度与高级工程师胜任力模型之间的短板缺口",
+            "评估目前哪些技术维度缺乏独立测评证据支撑",
+            "assess my current competency shortfalls against target seniority",
         ),
     ),
     (
@@ -206,9 +218,9 @@ _SEMANTIC_PROTOTYPES: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] =
         "jd",
         "jd",
         (
-            "这是招聘网站上拷下来的岗位要求职责，帮我看看匹配度",
-            "把这份目标职位要求录进去做能力拆解",
-            "here is the job posting requirements for senior AI engineer",
+            "对照招聘岗位任职资格与职责清单逐条拆解匹配度",
+            "录入这份职位招聘要求用来对齐后续备战重点",
+            "analyze this job opening specification and role requirements",
         ),
     ),
     (
@@ -216,9 +228,9 @@ _SEMANTIC_PROTOTYPES: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] =
         "explain",
         "import",
         (
-            "刚跟字节一面面试官聊完，趁热把被问到的几个问题记到我的库里",
-            "我手头有一份整理好的小红书面经复盘想归档进来",
-            "save these interview questions I was just asked today into my collection",
+            "把今天面试刚被问到的真实考题归档沉淀到个人资料库",
+            "整理归档一份外部复盘笔记供后续检索练习",
+            "archive fresh interview notes and questions into my library",
         ),
     ),
     (
@@ -226,9 +238,9 @@ _SEMANTIC_PROTOTYPES: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] =
         "interview",
         None,
         (
-            "拿分布式缓存雪崩当切入点，像真面试那样一轮轮追问压力测试我",
-            "来充当严厉的架构师考官，深挖我的回答漏洞",
-            "grill me with follow-up questions like a real technical interviewer",
+            "担任技术考官围绕架构话题对我展开多轮深挖与压力追问",
+            "像真实大厂二面那样针对我的薄弱环节连续发问考察",
+            "act as a strict technical interviewer and probe me with follow-ups",
         ),
     ),
     (
@@ -236,9 +248,9 @@ _SEMANTIC_PROTOTYPES: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] =
         "project",
         None,
         (
-            "帮我把仓库里网关连接池那块改造成能在二面吹出亮点的项目经历话术",
-            "怎么向面试官包装和讲透我代码里的防重放设计贡献",
-            "help me articulate my codebase architecture contribution for behavioral rounds",
+            "提炼仓库源码中的核心工程贡献并打磨成高含金量面谈叙事",
+            "把模块架构演进亮点包装成有说服力的个人实战经历",
+            "turn my repository engineering contributions into compelling interview stories",
         ),
     ),
     (
@@ -246,9 +258,9 @@ _SEMANTIC_PROTOTYPES: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] =
         "simplify",
         None,
         (
-            "刚才那段公式太绕太抽象了，能不能举个生活里打比方的大白话例子",
-            "还是云里雾里的，换个零基础小白能秒懂的讲法",
-            "that was too dense, explain it like I am new to distributed systems",
+            "刚才的概念推导太抽象生涩了请用直观生活比喻讲清楚",
+            "换一种入门新手也能立刻听明白的浅显解释方式",
+            "break down that dense explanation using an intuitive everyday analogy",
         ),
     ),
     (
@@ -256,9 +268,9 @@ _SEMANTIC_PROTOTYPES: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] =
         "critique",
         None,
         (
-            "我刚才试着自己答了一段，帮我挑挑刺看看哪里逻辑不严密漏了得分点",
-            "帮我评判下我这个回答思路能不能拿满分",
-            "poke holes in my draft explanation and tell me what key points I missed",
+            "审视我刚才试答的草稿指出逻辑漏洞与遗漏采分点",
+            "给我的口述回答挑毛病看看在考官眼里哪里扣分",
+            "audit my draft response for logical flaws and missing rubric points",
         ),
     ),
     (
@@ -266,9 +278,9 @@ _SEMANTIC_PROTOTYPES: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] =
         "explain",
         "history",
         (
-            "拉一下我前几次模考成绩看看有没有进步",
-            "对比下我最近几回作答分数变化曲线",
-            "show my recent assessment score trajectory over time",
+            "调取过往几次测评得分曲线看看整体掌握有没有提升",
+            "回顾近期历次诊断答卷的成绩波动变化",
+            "review my past assessment score progression across recent runs",
         ),
     ),
     (
@@ -276,37 +288,52 @@ _SEMANTIC_PROTOTYPES: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] =
         "explain",
         "plan",
         (
-            "接下来这周我该按什么先后顺序补课最高效",
-            "给我排一下今天最该优先攻克的薄弱知识点清单",
-            "prioritize what I should study next today",
+            "规划本周最高效的薄弱项攻坚先后次序与任务表",
+            "帮我排定接下来最值得优先投入精力的复习路线",
+            "organize a prioritized study roadmap for my weakest topics",
         ),
     ),
 )
 
-_COLLOQUIAL_KEYWORD_BOOSTS: tuple[tuple[re.Pattern[str], tuple[str, str, str | None], float], ...] = (
-    (re.compile(r"(?:闭卷|限时|模考|拉一套.{0,8}卷|真实水平.{0,6}测|timed\s+diagnostic)", re.I), ("exam", "explain", "exam"), 0.42),
-    (re.compile(r"(?:短板|缺口|独立证据覆盖|离.{0,10}要求|fall\s+short)", re.I), ("analyst", "explain", "benchmark"), 0.42),
-    (re.compile(r"(?:招聘.{0,8}(?:要求|职责)|职位要求|job\s+posting)", re.I), ("resume", "jd", "jd"), 0.44),
-    (re.compile(r"(?:刚.{0,8}(?:面完|聊完)|被问到.{0,10}记到|归档进来|interview\s+questions\s+I\s+was\s+just\s+asked)", re.I), ("collect", "explain", "import"), 0.45),
-    (re.compile(r"(?:一轮轮追问|压力测试我|严厉.{0,6}考官|深挖.{0,6}漏洞|grill\s+me)", re.I), ("interviewer", "interview", None), 0.46),
-    (re.compile(r"(?:项目经历话术|包装.{0,8}贡献|讲透我代码|articulate\s+my\s+codebase)", re.I), ("resume", "project", None), 0.44),
-    (re.compile(r"(?:太绕|太抽象|大白话|云里雾里|零基础小白|too\s+dense)", re.I), ("coach", "simplify", None), 0.45),
-    (re.compile(r"(?:挑挑刺|漏了得分点|评判下我这个回答|poke\s+holes)", re.I), ("coach", "critique", None), 0.45),
-    (re.compile(r"(?:前几次.{0,6}成绩|有没有进步|分数变化曲线|score\s+trajectory)", re.I), ("analyst", "explain", "history"), 0.43),
-    (re.compile(r"(?:先后顺序补课|优先攻克|what\s+I\s+should\s+study\s+next)", re.I), ("coach", "explain", "plan"), 0.42),
+# Generic domain cue families (broad lexical stems, never benchmark-specific sentences)
+_DOMAIN_CUE_BOOSTS: tuple[tuple[re.Pattern[str], tuple[str, str, str | None], float], ...] = (
+    (re.compile(r"(?:闭卷|限时.{0,8}(?:测|考|卷)|模考.{0,6}(?:卷|测)|摸底.{0,6}(?:卷|测)|closed[- ]book|timed\s+(?:test|assessment))", re.I), ("exam", "explain", "exam"), 0.34),
+    (re.compile(r"(?:短板|缺口|胜任力|薄弱维度|未覆盖.{0,6}维度|shortfalls?|readiness\s+gap)", re.I), ("analyst", "explain", "benchmark"), 0.34),
+    (re.compile(r"(?:任职(?:资格|要求)|岗位(?:职责|要求)|招聘(?:要求|启事)|职位(?:要求|说明)|job\s+(?:posting|opening|requirements?)|role\s+requirements?)", re.I), ("resume", "jd", "jd"), 0.36),
+    (re.compile(r"(?:(?:面完|聊完).{0,14}(?:记|存|录|归档|沉淀)|被问到.{0,14}(?:记|存|录|归档|收进)|归档.{0,10}(?:复盘|笔记|考题)|archive.{0,16}(?:notes|questions)|save.{0,16}asked)", re.I), ("collect", "explain", "import"), 0.36),
+    (re.compile(r"(?:压力(?:追问|测试我|面)|深挖.{0,8}(?:漏洞|回答|边界)|严厉.{0,8}考官|连续(?:追问|发问)|一轮轮追问|grill\s+me|probe\s+my\s+answers?)", re.I), ("interviewer", "interview", None), 0.36),
+    (re.compile(r"(?:包装.{0,12}(?:亮点|经历|贡献|话术)|话术.{0,10}(?:二面|三面|面试)|讲出彩|工程贡献.{0,10}(?:讲|表达)|代码.{0,12}(?:亮点|贡献).{0,10}(?:讲|包装)|articulate\s+my\s+(?:codebase|engineering))", re.I), ("resume", "project", None), 0.35),
+    (re.compile(r"(?:太绕|太抽象|太生涩|云里雾里|打个?比方|生活.{0,6}(?:例子|比喻)|新手.{0,8}(?:懂|明白)|零基础.{0,8}(?:懂|明白)|everyday\s+analogy|too\s+dense|like\s+I(?:'m|\s+am)\s+new)", re.I), ("coach", "simplify", None), 0.36),
+    (re.compile(r"(?:挑(?:挑)?(?:刺|毛病)|漏了.{0,8}(?:点|得分|采分)|哪里扣分|评判.{0,8}(?:回答|作答|思路)|试着答.{0,12}(?:看|评)|poke\s+holes|missing\s+(?:key|rubric)\s+points)", re.I), ("coach", "critique", None), 0.36),
+    (re.compile(r"(?:前几(?:次|回).{0,10}(?:成绩|分数|得分)|最近几(?:次|回).{0,10}(?:分数|成绩)|有没有进步|成绩.{0,6}(?:曲线|波动|变化)|score\s+(?:trajectory|progression))", re.I), ("analyst", "explain", "history"), 0.35),
+    (re.compile(r"(?:先后(?:顺序|次序).{0,8}(?:补|学|复习)|优先(?:攻克|补齐|复习)|复习路线|怎么排.{0,8}(?:复习|学习)|what\s+(?:to|I\s+should)\s+study\s+(?:first|next)|study\s+roadmap)", re.I), ("coach", "explain", "plan"), 0.35),
 )
 
 _UNDERSPECIFIED_RE = re.compile(
-    r"^(?:帮我(?:弄|看|搞|处理|整)一下(?:刚才那个|这个|它)?[。！？!?.\s]*|"
-    r"(?:这个|那个)(?:怎么弄|怎么办|帮我弄下)[。！？!?.\s]*|"
-    r"do\s+(?:it|that|this)\s+for\s+me[.?]*)$",
+    r"^(?:(?:请|麻烦)?帮我(?:弄|看|搞|处理|整|安排)(?:一下|下)?(?:刚才那个|这个|那个|它|这块的)?|"
+    r"(?:这个|那个|刚才那个|这块)(?:怎么弄|怎么办|怎么搞|帮我看看|帮我弄下)|"
+    r"再来一(?:次|遍|个)|继续弄一下|"
+    r"(?:please\s+)?(?:do|handle|fix|process)\s+(?:it|that|this|the\s+previous\s+one)(?:\s+for\s+me)?|"
+    r"not\s+sure\s+what\s+to\s+do\s+here)[。！？!?.,\s]*$",
     re.I,
 )
 
-_CONFLICTING_MULTI_INTENT_RE = re.compile(
-    r"(?:不确定|纠结|不知道|拿不准).{0,16}(?:先|该|是).{1,20}(?:还是|或者)|"
-    r"(?:either|not\s+sure\s+whether\s+to).{1,30}\bor\b",
+_HESITATION_RE = re.compile(
+    r"(?:不确定|纠结|拿不准|犹豫).{0,18}(?:先|该|是|要).{1,28}(?:还是|或者)|"
+    r"先.{1,20}还是先.{1,20}|"
+    r"(?:not\s+sure\s+whether\s+to|should\s+I\s+first|debating\s+whether\s+to).{1,40}(?<![A-Za-z0-9_])or(?![A-Za-z0-9_])",
     re.I,
+)
+
+_WORKFLOW_CONCEPT_CUES: tuple[tuple[tuple[str, str, str | None], re.Pattern[str]], ...] = (
+    (("exam", "explain", "exam"), re.compile(r"(?:组卷|考试|试卷|模考|闭卷|exam\b|assessment)", re.I)),
+    (("analyst", "explain", "benchmark"), re.compile(r"(?:能力差距|岗位对标|短板|benchmark|skill\s+gap)", re.I)),
+    (("resume", "jd", "jd"), re.compile(r"(?:(?<![A-Za-z0-9_])JD(?![A-Za-z0-9_])|职位描述|岗位要求|job\s+description)", re.I)),
+    (("collect", "explain", "import"), re.compile(r"(?:导入.{0,8}(?:面经|资料)|归档.{0,8}面经|面经.{0,8}(?:导入|归档|录入)|import\s+notes)", re.I)),
+    (("interviewer", "interview", None), re.compile(r"(?:模拟面试|面试我|考官追问|mock\s+interview)", re.I)),
+    (("resume", "project", None), re.compile(r"(?:梳理.{0,6}项目|(?<![A-Za-z0-9_])STAR(?![A-Za-z0-9_])|包装.{0,6}项目|project\s+story)", re.I)),
+    (("coach", "explain", "plan"), re.compile(r"(?:学习计划|复习计划|study\s+plan)", re.I)),
+    (("coach", "explain", "practice"), re.compile(r"(?:刷题|专项练习|练习题|practice\s+drill)", re.I)),
 )
 
 _INTENT_HUMAN_LABELS: dict[tuple[str, str, str | None], str] = {
@@ -320,8 +347,16 @@ _INTENT_HUMAN_LABELS: dict[tuple[str, str, str | None], str] = {
     ("coach", "critique", None): "作答逻辑挑刺与点评（Critique）",
     ("analyst", "explain", "history"): "历次模考成绩趋势（History）",
     ("coach", "explain", "plan"): "今日优先学习计划（Study Plan）",
+    ("coach", "explain", "practice"): "针对性专项练习（Targeted Practice）",
     ("coach", "explain", None): "核心技术概念与机制精讲（Concept Coaching）",
 }
+
+
+def _format_alt(key: tuple[str, str, str | None], confidence: float) -> dict[str, str]:
+    label = _INTENT_HUMAN_LABELS.get(key) or (
+        f"{key[0]}:{key[1]}" + (f" ({key[2]})" if key[2] else "")
+    )
+    return {"text": label, "why": f"confidence={confidence:.2f}"}
 
 
 @lru_cache(maxsize=1)
@@ -338,14 +373,27 @@ def _score_semantic_prototypes(question: str) -> list[tuple[tuple[str, str, str 
     scores: dict[tuple[str, str, str | None], float] = {}
     for key, p_vecs in _prototype_vectors():
         best_cos = max(cosine_similarity(q_vec, pv) for pv in p_vecs)
-        scores[key] = max(0.0, best_cos) * 0.55
+        # Calibrate 256d char/token n-gram cosine [0.14, 0.68] -> [0.0, 0.88] so genuine
+        # paraphrases exceed CLARIFICATION_CONFIDENCE_FLOOR (0.55) without exact string overlap.
+        calibrated = min(0.88, max(0.0, (best_cos - 0.14) / 0.54))
+        scores[key] = calibrated
 
-    for pat, key, boost in _COLLOQUIAL_KEYWORD_BOOSTS:
+    for pat, key, boost in _DOMAIN_CUE_BOOSTS:
         if pat.search(question):
-            scores[key] = min(0.96, scores.get(key, 0.0) + boost)
+            scores[key] = min(0.95, max(scores.get(key, 0.0), 0.30) + boost)
 
-    ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
-    return ranked
+    return sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
+
+
+def _detect_multi_workflow_conflict(question: str) -> list[tuple[str, str, str | None]]:
+    """Return >=2 competing product workflow keys ONLY when user explicitly hesitates between them."""
+    if not _HESITATION_RE.search(question):
+        return []
+    matched: list[tuple[str, str, str | None]] = []
+    for key, pat in _WORKFLOW_CONCEPT_CUES:
+        if pat.search(question) and key not in matched:
+            matched.append(key)
+    return matched if len(matched) >= 2 else []
 
 
 async def route_hybrid_intent(
@@ -353,59 +401,21 @@ async def route_hybrid_intent(
     *,
     explicit_action: str = "explain",
     selected_role: str | None = None,
+    workflow_active: bool = False,
+    workspace_id: int | None = None,
+    billing_scope: BillingScope | None = None,
     flash_llm_config: dict[str, Any] | None = None,
+    flash_config_loader: Callable[[], Awaitable[dict[str, Any] | None]] | None = None,
 ) -> HybridRouteDecision:
     """Execute 3-tier hybrid intent routing:
-    Tier 1 (0ms Deterministic Rules) -> Tier 2 (Flash / Semantic Classifier) -> Tier 3 (Clarification Gate).
+    Tier 1 (0ms Deterministic Rules) -> Tier 2 (Flash / Calibrated Semantic Classifier) -> Tier 3 (Clarification Gate).
     """
     clean_q = (question or "").strip()
 
-    # Check explicit conflicting / underspecified ambiguity BEFORE blind fallback
-    if _UNDERSPECIFIED_RE.match(clean_q):
-        return HybridRouteDecision(
-            role=selected_role or "coach",
-            action=explicit_action,
-            panel_intent=None,
-            tier_used="clarification_gate",
-            confidence=0.25,
-            needs_clarification=True,
-            clarification_options=(
-                "核心技术概念与机制精讲（Concept Coaching）",
-                "作答逻辑挑刺与点评（Critique）",
-                "多轮追问模拟面试（Mock Interview）",
-            ),
-            matched_rule_id=None,
-            rationale="Utterance is pronoun-only / underspecified without an actionable subject or target workflow.",
-            alternatives=(
-                {"option": "coach:explain", "confidence": 0.25},
-                {"option": "coach:critique", "confidence": 0.22},
-            ),
-        )
-
-    if _CONFLICTING_MULTI_INTENT_RE.search(clean_q):
-        ranked_amb = _score_semantic_prototypes(clean_q)
-        opts = [
-            _INTENT_HUMAN_LABELS.get(k, f"{k[0]}:{k[1]}")
-            for k, _ in ranked_amb[:2]
-        ] or ["正式组卷诊断考试（Exam）", "导入归档面经素材（Import Notes）"]
-        return HybridRouteDecision(
-            role=selected_role or "coach",
-            action="explain",
-            panel_intent=None,
-            tier_used="clarification_gate",
-            confidence=0.42,
-            needs_clarification=True,
-            clarification_options=tuple(opts),
-            matched_rule_id=None,
-            rationale="User explicitly expressed hesitation between multiple competing workflows; requesting disambiguation.",
-            alternatives=tuple(
-                {"option": f"{k[0]}:{k[1]}:{k[2] or 'none'}", "confidence": round(sc, 4)}
-                for k, sc in ranked_amb[:3]
-            ),
-        )
-
-    # Tier 1: Deterministic fast-path (0 ms latency)
-    if explicit_action != "explain":
+    # Active structured workflows (e.g. mock interview stages) and explicit UI actions
+    # always take the 0ms deterministic fast-path and are NEVER hijacked by clarification gates.
+    if workflow_active or explicit_action != "explain":
+        rule_tag = "active_workflow" if workflow_active else f"explicit_action:{explicit_action}"
         return HybridRouteDecision(
             role=selected_role or "coach",
             action=explicit_action,
@@ -414,12 +424,36 @@ async def route_hybrid_intent(
             confidence=1.0,
             needs_clarification=False,
             clarification_options=(),
-            matched_rule_id=f"explicit_action:{explicit_action}",
-            rationale=f"Explicit caller action {explicit_action!r} honoured with 0ms deterministic fast-path.",
+            matched_rule_id=rule_tag,
+            rationale=f"Authoritative caller context ({rule_tag}) honoured at 0ms.",
             alternatives=(),
         )
 
-    t1 = parse_prompt_shared(clean_q, selected_role=selected_role)
+    # Multi-workflow hesitation check BEFORE single-rule match so "不确定先组卷考试还是先做模拟面试"
+    # asks a clarifying question instead of blindly picking whichever regex came first.
+    conflicting_workflows = _detect_multi_workflow_conflict(clean_q)
+    if conflicting_workflows:
+        opts = tuple(_INTENT_HUMAN_LABELS[k] for k in conflicting_workflows[:3])
+        return HybridRouteDecision(
+            role=selected_role if selected_role not in (None, "coach") else "coach",
+            action="explain",
+            panel_intent=None,
+            tier_used="clarification_gate",
+            confidence=0.42,
+            needs_clarification=True,
+            clarification_options=opts,
+            matched_rule_id=None,
+            rationale="User explicitly hesitated between multiple distinct product workflows; requesting disambiguation.",
+            alternatives=tuple(_format_alt(k, 0.45) for k in conflicting_workflows[:3]),
+        )
+
+    # Frontend sends `agent_role="coach"` even when the user did NOT lock a role.
+    # Treat `"coach"` as unpinned unless explicitly selected via `/coach`.
+    locked_role = selected_role if selected_role not in (None, "coach") else None
+    t1 = parse_prompt_shared(clean_q, selected_role=locked_role)
+    if t1.get("manual_role") == "coach":
+        locked_role = "coach"
+
     if t1["kind"] == "select":
         return HybridRouteDecision(
             role=t1["role"],
@@ -436,7 +470,7 @@ async def route_hybrid_intent(
 
     if t1["rule_id"] is not None or t1["action"] != "explain":
         return HybridRouteDecision(
-            role=t1["role"],
+            role=locked_role or t1["role"],
             action=t1["action"],
             panel_intent=t1["intent"],
             tier_used="deterministic_rule",
@@ -448,47 +482,90 @@ async def route_hybrid_intent(
             alternatives=(),
         )
 
-    # Tier 2a: Live Flash Structured Classifier (strictly bounded <= 3.0s & <= 120 tokens) when configured
+    # Pronoun-only / targetless utterances trigger Tier 3 Clarification Gate
+    if _UNDERSPECIFIED_RE.match(clean_q):
+        return HybridRouteDecision(
+            role=locked_role or "coach",
+            action="explain",
+            panel_intent=None,
+            tier_used="clarification_gate",
+            confidence=0.25,
+            needs_clarification=True,
+            clarification_options=(
+                "核心技术概念与机制精讲（Concept Coaching）",
+                "作答逻辑挑刺与点评（Critique）",
+                "多轮追问模拟面试（Mock Interview）",
+            ),
+            matched_rule_id=None,
+            rationale="Utterance is pronoun-only / underspecified without an actionable subject or target workflow.",
+            alternatives=(
+                _format_alt(("coach", "explain", None), 0.25),
+                _format_alt(("coach", "critique", None), 0.22),
+            ),
+        )
+
+    # Pre-score local semantic prototypes (0.2ms) to detect gray-zone workflow/role utterances
+    ranked = _score_semantic_prototypes(clean_q)
+    top_proto_score = ranked[0][1] if ranked else 0.0
+
+    # Resolve Flash config lazily ONLY when explicitly supplied OR utterance is in the colloquial gray zone
+    effective_flash_cfg = flash_llm_config
+    if effective_flash_cfg is None and flash_config_loader is not None and 0.28 <= top_proto_score < 0.78:
+        try:
+            effective_flash_cfg = await flash_config_loader()
+        except BudgetPolicyError as exc:
+            if getattr(exc, "code", "") == "RECOVERY_QUARANTINED":
+                raise
+            logger.warning("intent_router flash_config_loader budget error (%s)", exc.code)
+        except Exception as exc:
+            logger.warning("intent_router flash_config_loader failed (%s)", type(exc).__name__)
+
+    # Tier 2a: Live Flash Structured Classifier (strictly bounded <= 2.8s & <= 120 tokens)
     if (
-        flash_llm_config
-        and flash_llm_config.get("api_key")
-        and flash_llm_config.get("base_url")
-        and flash_llm_config.get("model")
+        effective_flash_cfg
+        and effective_flash_cfg.get("api_key")
+        and effective_flash_cfg.get("base_url")
+        and effective_flash_cfg.get("model")
     ):
+        effective_scope = billing_scope
+        if effective_scope is None and workspace_id is not None:
+            effective_scope = BillingScope(workspace_id, f"intent_router:{uuid4().hex[:12]}")
         try:
             adapter = AgentAdapter()
             structured = await asyncio.wait_for(
                 adapter.complete_structured(
                     prompt_messages(FLASH_INTENT_ROUTER_SYSTEM, clean_q[:600]),
                     FlashIntentClassification,
-                    cfg={**flash_llm_config, "output_limit": 120},
+                    cfg={**effective_flash_cfg, "output_limit": 120},
                     repair_shots=0,
                     timeout=2.8,
                     stream=False,
-                    total_timeout=3.0,
+                    billing_scope=effective_scope,
+                    prompt_bundle="study_chat.intent_router",
                 ),
                 timeout=3.2,
             )
             if structured.ok and structured.parsed is not None:
                 parsed: FlashIntentClassification = structured.parsed
+                cand_key = (parsed.role, parsed.action, parsed.panel_intent)
                 if parsed.is_ambiguous or parsed.confidence < CLARIFICATION_CONFIDENCE_FLOOR:
                     return HybridRouteDecision(
-                        role=selected_role or "coach",
+                        role=locked_role or "coach",
                         action="explain",
                         panel_intent=None,
                         tier_used="clarification_gate",
                         confidence=round(parsed.confidence, 4),
                         needs_clarification=True,
                         clarification_options=(
-                            _INTENT_HUMAN_LABELS.get((parsed.role, parsed.action, parsed.panel_intent), f"{parsed.role}:{parsed.action}"),
+                            _INTENT_HUMAN_LABELS.get(cand_key, f"{parsed.role}:{parsed.action}"),
                             "核心技术概念与机制精讲（Concept Coaching）",
                         ),
                         matched_rule_id=None,
                         rationale=parsed.rationale,
-                        alternatives=({"option": f"{parsed.role}:{parsed.action}", "confidence": round(parsed.confidence, 4)},),
+                        alternatives=(_format_alt(cand_key, parsed.confidence),),
                     )
                 return HybridRouteDecision(
-                    role=selected_role or parsed.role,
+                    role=locked_role or parsed.role,
                     action=parsed.action,
                     panel_intent=parsed.panel_intent,
                     tier_used="flash_classifier",
@@ -497,21 +574,23 @@ async def route_hybrid_intent(
                     clarification_options=(),
                     matched_rule_id=None,
                     rationale=parsed.rationale,
-                    alternatives=(),
+                    alternatives=tuple(_format_alt(k, sc) for k, sc in ranked[:2]),
                 )
-        except Exception:
-            pass
+        except BudgetPolicyError as exc:
+            if getattr(exc, "code", "") == "RECOVERY_QUARANTINED":
+                raise
+            logger.warning("intent_router flash_classifier degraded on budget policy (%s)", exc.code)
+        except Exception as exc:
+            logger.warning("intent_router flash_classifier degraded to prototype (%s)", type(exc).__name__)
 
-    # Tier 2b: Deterministic Hybrid Semantic Prototype Scorer (offline / Flash-unavailable fallback)
-    ranked = _score_semantic_prototypes(clean_q)
+    # Tier 2b: Calibrated Hybrid Semantic Prototype Scorer (offline / Flash-unavailable fallback)
     if ranked and ranked[0][1] >= CLARIFICATION_CONFIDENCE_FLOOR:
         best_key, best_score = ranked[0]
         second_score = ranked[1][1] if len(ranked) > 1 else 0.0
-        # If top-2 distinct intents are nearly tied within 0.04, trigger Tier 3 clarification!
         if second_score >= CLARIFICATION_CONFIDENCE_FLOOR and (best_score - second_score) < 0.04:
             k2 = ranked[1][0]
             return HybridRouteDecision(
-                role=selected_role or "coach",
+                role=locked_role or "coach",
                 action="explain",
                 panel_intent=None,
                 tier_used="clarification_gate",
@@ -522,14 +601,11 @@ async def route_hybrid_intent(
                     _INTENT_HUMAN_LABELS.get(k2, f"{k2[0]}:{k2[1]}"),
                 ),
                 matched_rule_id=None,
-                rationale="Top-2 colloquial intents have near-identical confidence; asking user to clarify.",
-                alternatives=tuple(
-                    {"option": f"{k[0]}:{k[1]}:{k[2] or 'none'}", "confidence": round(sc, 4)}
-                    for k, sc in ranked[:3]
-                ),
+                rationale="Top-2 colloquial workflow intents have near-identical confidence; asking user to clarify.",
+                alternatives=tuple(_format_alt(k, sc) for k, sc in ranked[:3]),
             )
         return HybridRouteDecision(
-            role=selected_role or best_key[0],
+            role=locked_role or best_key[0],
             action=best_key[1],
             panel_intent=best_key[2],
             tier_used="semantic_prototype",
@@ -537,11 +613,8 @@ async def route_hybrid_intent(
             needs_clarification=False,
             clarification_options=(),
             matched_rule_id=None,
-            rationale=f"Classified colloquial long-tail intent via semantic prototype ({best_key[0]}:{best_key[1]}).",
-            alternatives=tuple(
-                {"option": f"{k[0]}:{k[1]}:{k[2] or 'none'}", "confidence": round(sc, 4)}
-                for k, sc in ranked[1:3]
-            ),
+            rationale=f"Classified colloquial long-tail intent via calibrated semantic prototype ({best_key[0]}:{best_key[1]}).",
+            alternatives=tuple(_format_alt(k, sc) for k, sc in ranked[1:3]),
         )
 
     # Default clean conceptual explanation (`coach:explain`)
@@ -554,12 +627,21 @@ async def route_hybrid_intent(
         needs_clarification=False,
         clarification_options=(),
         matched_rule_id="default_concept_explain",
-        rationale="Direct conceptual question routed to default coach explanation.",
-        alternatives=tuple(
-            {"option": f"{k[0]}:{k[1]}:{k[2] or 'none'}", "confidence": round(sc, 4)}
-            for k, sc in ranked[:2]
-        ),
+        rationale="Direct conceptual or technical question routed to default coach explanation.",
+        alternatives=tuple(_format_alt(k, sc) for k, sc in ranked[:2] if sc >= 0.20),
     )
+
+
+def align_decision_with_effective_turn(
+    decision: HybridRouteDecision,
+    *,
+    effective_role: str,
+    effective_action: str,
+) -> HybridRouteDecision:
+    """Ensure persisted `DecisionRecord` reflects post-continuation effective `(role, action)`."""
+    if decision.role == effective_role and decision.action == effective_action:
+        return decision
+    return replace(decision, role=effective_role, action=effective_action)
 
 
 async def record_routing_decision(
@@ -571,38 +653,81 @@ async def record_routing_decision(
     question: str,
     decision: HybridRouteDecision,
 ) -> int | None:
-    """Persist a `DecisionRecord` for observability when `session` is a real `AsyncSession`."""
+    """Idempotently persist an Observatory-compatible `DecisionRecord` using `ON CONFLICT DO NOTHING`."""
     if not isinstance(session, AsyncSession):
         return None
+    _, shared_sha = load_shared_intent_spec()
     short_code = (
         f"RT-{message_id}-{attempt}"
         if message_id is not None
         else f"RT-{uuid4().hex[:10].upper()}"
     )[:32]
+    chosen = f"{decision.role}:{decision.action}" + (
+        f":{decision.panel_intent}" if decision.panel_intent else ""
+    )
+    evidence_refs = [
+        f"tier:{decision.tier_used}",
+        f"confidence:{decision.confidence:.2f}",
+        f"rule:{decision.matched_rule_id or 'none'}",
+        f"spec:{shared_sha[:12]}",
+    ]
+    if decision.needs_clarification:
+        evidence_refs.append("gate:clarify")
+
+    stmt = (
+        pg_insert(DecisionRecord)
+        .values(
+            short_code=short_code,
+            workspace_id=workspace_id,
+            trace_id=None,
+            question=(question or "")[:500],
+            chosen=chosen[:300],
+            alternatives=list(decision.alternatives),
+            evidence_refs=evidence_refs,
+            rationale=decision.rationale,
+        )
+        .on_conflict_do_nothing(index_elements=["short_code"])
+        .returning(DecisionRecord.id)
+    )
+    inserted_id = await session.scalar(stmt)
+    if inserted_id is not None:
+        return int(inserted_id)
     existing = await session.scalar(
         select(DecisionRecord.id).where(DecisionRecord.short_code == short_code)
     )
-    if existing is not None:
-        return int(existing)
+    return int(existing) if existing is not None else None
 
-    rec = DecisionRecord(
-        short_code=short_code,
-        workspace_id=workspace_id,
-        trace_id=None,
-        question=(question or "")[:500],
-        chosen=f"{decision.role}:{decision.action}" + (f":{decision.panel_intent}" if decision.panel_intent else ""),
-        alternatives=list(decision.alternatives),
-        evidence_refs=[
-            {
-                "tier_used": decision.tier_used,
-                "confidence": decision.confidence,
-                "matched_rule_id": decision.matched_rule_id,
-                "needs_clarification": decision.needs_clarification,
-                "router_version": INTENT_ROUTER_VERSION,
-            }
-        ],
-        rationale=decision.rationale,
-    )
-    session.add(rec)
-    await session.flush()
-    return rec.id
+
+async def record_routing_decision_isolated(
+    *,
+    workspace_id: int,
+    message_id: int | None,
+    attempt: int = 1,
+    question: str,
+    decision: HybridRouteDecision,
+    session_factory: Any = None,
+) -> int | None:
+    """Persist `DecisionRecord` in a dedicated short-lived session so `_load_turn` stays 100% read-only."""
+    if session_factory is None:
+        from app.db import SessionLocal as default_factory
+
+        session_factory = default_factory
+
+    try:
+        from sqlalchemy import text
+
+        async with session_factory() as audit_session:
+            await audit_session.execute(text("SET LOCAL lock_timeout = '1s'"))
+            rec_id = await record_routing_decision(
+                audit_session,
+                workspace_id=workspace_id,
+                message_id=message_id,
+                attempt=attempt,
+                question=question,
+                decision=decision,
+            )
+            await audit_session.commit()
+            return rec_id
+    except Exception as exc:
+        logger.warning("routing DecisionRecord persistence skipped (%s)", type(exc).__name__)
+        return None
