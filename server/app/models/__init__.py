@@ -38,6 +38,7 @@ from app.models.public_content import (  # noqa: F401
 from app.models.question import ImportItem, ImportSession, Question  # noqa: F401
 from app.models.question_generation import QuestionGeneration  # noqa: F401
 from app.models.retest_mapping import RetestCriterionMapping  # noqa: F401
+from app.models.search_chunk import SearchChunk  # noqa: F401
 from app.models.skill import JobStandard, JobStandardTarget, Skill, SkillState  # noqa: F401
 from app.models.study_chat import StudyInterviewQuestion, StudyMessage, StudySession
 from app.models.study_notes import StudyCard, StudyCardEvent, StudyNote, StudyNoteJob, StudyNoteVersion
