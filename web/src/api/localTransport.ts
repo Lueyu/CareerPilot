@@ -5,6 +5,10 @@ const initialWorkspace = import.meta.env?.VITE_WORKSPACE || 'personal';
 export const workspaceLogin = import.meta.env?.VITE_AUTH_MODE === 'workspace';
 export const requiresLocalLogin = true;
 
+export function apiBaseUrl(): string {
+  return base;
+}
+
 function storedWorkspace(): string {
   return globalThis.sessionStorage?.getItem('cp-login-workspace') || globalThis.localStorage?.getItem('cp-workspace') || initialWorkspace;
 }
@@ -19,7 +23,19 @@ export function localWorkspace(): string {
 
 export function beginLocalSession(slug: string, token: string) {
   sessionStorage.setItem('cp-login-workspace', slug);
-  sessionStorage.setItem('cp-login-token', token);
+  if (token) {
+    sessionStorage.setItem('cp-login-token', token);
+  } else {
+    sessionStorage.removeItem('cp-login-token');
+  }
+  localStorage.setItem('cp-workspace', slug);
+  browserWorkspace = slug;
+}
+
+export function beginCookieWorkspace(slug: string) {
+  sessionStorage.setItem('cp-login-workspace', slug);
+  sessionStorage.removeItem('cp-login-token');
+  localStorage.setItem('cp-workspace', slug);
   browserWorkspace = slug;
 }
 
@@ -34,8 +50,9 @@ export function selectLocalWorkspace(slug: string) {
   globalThis.sessionStorage?.setItem('cp-login-workspace', slug);
 }
 
-export function localFetch(path: string, options: RequestInit) {
+export function localFetch(path: string, options: RequestInit = {}) {
   return fetch(base + path, {
+    credentials: 'include',
     ...options,
     headers: {
       'X-Api-Token': globalThis.sessionStorage?.getItem('cp-login-token') || '',

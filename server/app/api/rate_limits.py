@@ -102,12 +102,20 @@ async def _subject(request: Request, route: APIRoute, session, registered: bool)
     if not registered or calls & {get_workspace, require_auth, require_local_owner}:
         if not calls & {get_workspace, require_auth, require_local_owner}:
             return None
-        scope = await require_auth(authorization=request.headers.get("authorization"),
-                                   x_api_token=request.headers.get("x-api-token"))
+        scope = await require_auth(
+            request=request,
+            authorization=request.headers.get("authorization"),
+            x_api_token=request.headers.get("x-api-token"),
+        )
         if require_local_owner in calls and not scope.is_owner:
             raise HTTPException(403, "local owner required")
         if get_workspace in calls:
-            ws = await get_workspace(session=session, _auth=scope, x_workspace=request.headers.get("x-workspace"))
+            ws = await get_workspace(
+                request=request,
+                session=session,
+                _auth=scope,
+                x_workspace=request.headers.get("x-workspace"),
+            )
             return f"workspace:{ws.id}"
         if not scope.is_owner:
             workspace_id = await session.scalar(select(Workspace.id).where(Workspace.id == scope.workspace_id))

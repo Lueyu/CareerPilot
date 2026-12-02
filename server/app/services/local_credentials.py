@@ -22,6 +22,9 @@ class AuthenticatedPrincipal:
     generation: str
     kind: Literal["OWNER", "WORKSPACE"]
     workspace_id: int | None
+    account_id: int | None = None
+    username: str | None = None
+    auth_method: Literal["pat", "password", "oauth"] = "pat"
 
     def __post_init__(self):
         if self.kind not in {"OWNER", "WORKSPACE"} or (self.kind == "OWNER") != (self.workspace_id is None):
@@ -33,6 +36,8 @@ class AuthenticatedPrincipal:
 
     @property
     def subject(self) -> str:
+        if self.account_id is not None:
+            return f"account:{self.account_id}"
         return "local-owner" if self.is_owner else f"workspace:{self.workspace_id}"
 
 

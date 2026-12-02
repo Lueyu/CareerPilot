@@ -1,0 +1,367 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
+import {
+  authApi,
+  type AuthAccountInfo,
+  type AuthMethod,
+  type AuthProvidersResponse,
+  type AuthSessionResponse,
+  type LinkedIdentity,
+} from '../../api/auth';
+import { requiresLocalLogin } from '../../api/client';
+import { beginCookieWorkspace, beginLocalSession, clearLocalSession } from '../../api/localTransport';
+import { useLocale, useT } from '../../i18n';
+import {
+  invalidatePodcastDeviceSession,
+  podcastDeviceLoginState,
+  recordAuthenticatedDeviceSession,
+  recordPodcastDeviceLogin,
+} from '../../podcasts/podcastOfflineIdentity';
+import { InterviewAppearance } from '../appearance';
+import { BrandEmblem } from '../kit/BrandEmblem';
+import '../styles/tokens-v4.css';
+import '../kit/kit.css';
+import './auth.css';
+import AccountForm from './AccountForm';
+import AuthStage from './AuthStage';
+import DeveloperPatView from './DeveloperPatView';
+import PasswordResetView from './PasswordResetView';
+import RecoveryCeremony from './RecoveryCeremony';
+import WeChatQrModal from './WeChatQrModal';
+
+export interface WorkspaceSessionValue {
+  canSignOut: boolean;
+  signOut: () => void;
+  account: AuthAccountInfo | null;
+  isOwner: boolean;
+  authMethod: AuthMethod;
+  identities: LinkedIdentity[];
+  refreshSession: () => Promise<void>;
+}
+
+const WorkspaceSessionContext = createContext<WorkspaceSessionValue>({
+  canSignOut: false,
+  signOut: () => {},
+  account: null,
+  isOwner: true,
+  authMethod: 'password',
+  identities: [],
+  refreshSession: async () => {},
+});
+
+export function useWorkspaceSession(): WorkspaceSessionValue {
+  return useContext(WorkspaceSessionContext);
+}
+
+type AuthScreenMode = 'account' | 'reset' | 'pat' | 'recovery';
+
+function hasStoredPatSession(): boolean {
+  try {
+    const token = globalThis.sessionStorage?.getItem('cp-login-token');
+    if (!token) return false;
+    const secure = typeof globalThis.isSecureContext === 'boolean' ? globalThis.isSecureContext : false;
+    return !secure || podcastDeviceLoginState() === 'active';
+  } catch {
+    return false;
+  }
+}
+
+function RouterBindings({
+  children,
+}: {
+  children: (nav: { pathname: string; search: string; go: (to: string, replace?: boolean) => void }) => ReactNode;
+}) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const go = useCallback(
+    (to: string, replace = false) => {
+      navigate(to, { replace });
+    },
+    [navigate],
+  );
+  return <>{children({ pathname: location.pathname, search: location.search, go })}</>;
+}
+
+function SafeRouterBridge({
+  children,
+}: {
+  children: (nav: { pathname: string; search: string; go: (to: string, replace?: boolean) => void }) => ReactNode;
+}) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <RouterBindings>{children}</RouterBindings>;
+  }
+  const pathname = typeof window !== 'undefined' ? window.location?.pathname || '/' : '/';
+  const search = typeof window !== 'undefined' ? window.location?.search || '' : '';
+  const go = (to: string) => {
+    if (typeof window !== 'undefined' && typeof window.location?.assign === 'function') {
+      window.location.assign(to);
+    }
+  };
+  return <>{children({ pathname, search, go })}</>;
+}
+
+export default function AuthGate({
+  children,
+  hideTopSignOut = false,
+}: {
+  children: ReactNode;
+  hideTopSignOut?: boolean;
+}) {
+  return (
+    <SafeRouterBridge>
+      {(nav) => (
+        <AuthGateCore hideTopSignOut={hideTopSignOut} nav={nav}>
+          {children}
+        </AuthGateCore>
+      )}
+    </SafeRouterBridge>
+  );
+}
+
+function AuthGateCore({
+  children,
+  hideTopSignOut,
+  nav,
+}: {
+  children: ReactNode;
+  hideTopSignOut: boolean;
+  nav: { pathname: string; search: string; go: (to: string, replace?: boolean) => void };
+}) {
+  const t = useT();
+  const english = useLocale() === 'en';
+  const text = (zh: string, en: string) => (english ? en : zh);
+
+  const initialReady = !requiresLocalLogin || hasStoredPatSession();
+  const [ready, setReady] = useState(initialReady);
+  const [checking, setChecking] = useState(() => requiresLocalLogin && !initialReady);
+  const [session, setSession] = useState<AuthSessionResponse | null>(null);
+  const [providers, setProviders] = useState<AuthProvidersResponse | null>(null);
+  const [screen, setScreen] = useState<AuthScreenMode>('account');
+  const [pendingRecovery, setPendingRecovery] = useState<{
+    session: AuthSessionResponse;
+    code: string;
+    isReset: boolean;
+  } | null>(null);
+  const [wechatOpen, setWechatOpen] = useState(false);
+
+  const oauthError = useMemo(() => {
+    const params = new URLSearchParams(nav.search);
+    return params.get('oauth_error');
+  }, [nav.search]);
+
+  const syncWorkspaceAndPodcast = useCallback((resp: AuthSessionResponse, rawPat?: string) => {
+    const slug = resp.workspace?.slug || 'personal';
+    try {
+      const existingPat =
+        rawPat ||
+        (resp.auth_method === 'pat' ? globalThis.sessionStorage?.getItem('cp-login-token') || '' : '');
+      if (existingPat) {
+        beginLocalSession(slug, existingPat);
+        if (rawPat) void recordPodcastDeviceLogin(rawPat).catch(() => undefined);
+      } else {
+        beginCookieWorkspace(slug);
+        const key = resp.account
+          ? `account:${resp.account.id}:${resp.workspace.id}`
+          : `pat:${resp.workspace.id}`;
+        recordAuthenticatedDeviceSession(key);
+      }
+    } catch {
+      /* storage optional */
+    }
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const me = await authApi.me();
+      syncWorkspaceAndPodcast(me);
+      setSession(me);
+      setReady(true);
+    } catch {
+      setSession(null);
+      setReady(false);
+    }
+  }, [syncWorkspaceAndPodcast]);
+
+  useEffect(() => {
+    if (!requiresLocalLogin) {
+      setChecking(false);
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        const me = await authApi.me();
+        if (!active) return;
+        syncWorkspaceAndPodcast(me);
+        setSession(me);
+        setReady(true);
+      } catch {
+        if (!active) return;
+        if (!initialReady) {
+          try {
+            clearLocalSession();
+          } catch {
+            /* ignore storage errors */
+          }
+          setSession(null);
+          setReady(false);
+          try {
+            const prov = await authApi.providers();
+            if (active) setProviders(prov);
+          } catch {
+            /* fallback to default providers */
+          }
+        }
+      } finally {
+        if (active) setChecking(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [initialReady, syncWorkspaceAndPodcast]);
+
+  const signOut = useCallback(() => {
+    if (!requiresLocalLogin) return;
+    void authApi.logout().catch(() => undefined);
+    try {
+      try {
+        clearLocalSession();
+      } finally {
+        invalidatePodcastDeviceSession();
+      }
+    } finally {
+      setSession(null);
+      setPendingRecovery(null);
+      setScreen('account');
+      setReady(false);
+      void authApi.providers().then(setProviders).catch(() => undefined);
+    }
+  }, []);
+
+  const contextValue = useMemo<WorkspaceSessionValue>(
+    () => ({
+      canSignOut: requiresLocalLogin,
+      signOut,
+      account: session?.account ?? null,
+      isOwner: session ? Boolean(session.is_owner) : true,
+      authMethod: session?.auth_method ?? 'pat',
+      identities: session?.identities ?? [],
+      refreshSession,
+    }),
+    [session, signOut, refreshSession],
+  );
+
+  if (checking) {
+    return (
+      <InterviewAppearance>
+        <div className="cp-auth-splash" role="status" aria-live="polite">
+          <BrandEmblem size={42} />
+          <span>{text('正在恢复安全工作区会话…', 'Restoring secure workspace session…')}</span>
+        </div>
+      </InterviewAppearance>
+    );
+  }
+
+  if (ready && !pendingRecovery) {
+    return (
+      <WorkspaceSessionContext.Provider value={contextValue}>
+        {requiresLocalLogin && !hideTopSignOut && (
+          <button type="button" className="btn btn-outline" onClick={signOut}>
+            {t('shell.signOutWorkspace')}
+          </button>
+        )}
+        {children}
+      </WorkspaceSessionContext.Provider>
+    );
+  }
+
+  return (
+    <InterviewAppearance>
+      <AuthStage>
+        {screen === 'recovery' && pendingRecovery ? (
+          <RecoveryCeremony
+            username={pendingRecovery.session.account?.username || 'account'}
+            recoveryCode={pendingRecovery.code}
+            isPasswordReset={pendingRecovery.isReset}
+            onContinue={() => {
+              const nextSession = pendingRecovery.session;
+              const shouldOnboard = !pendingRecovery.isReset && Boolean(nextSession.requires_onboarding);
+              syncWorkspaceAndPodcast(nextSession);
+              setPendingRecovery(null);
+              setScreen('account');
+              setSession(nextSession);
+              setReady(true);
+              nav.go(shouldOnboard ? '/onboarding' : '/chat', true);
+            }}
+          />
+        ) : screen === 'reset' ? (
+          <PasswordResetView
+            onRecovered={(resp) => {
+              if (resp.recovery_code) {
+                setPendingRecovery({ session: resp, code: resp.recovery_code, isReset: true });
+                setScreen('recovery');
+              } else {
+                syncWorkspaceAndPodcast(resp);
+                setSession(resp);
+                setReady(true);
+                nav.go('/chat', true);
+              }
+            }}
+            onBack={() => setScreen('account')}
+          />
+        ) : screen === 'pat' ? (
+          <DeveloperPatView
+            onAuthenticated={(resp, rawPat) => {
+              syncWorkspaceAndPodcast(resp, rawPat);
+              setSession(resp);
+              setReady(true);
+              nav.go('/chat', true);
+            }}
+            onBack={() => setScreen('account')}
+          />
+        ) : (
+          <AccountForm
+            providers={providers}
+            initialMode={nav.pathname === '/register' ? 'register' : 'login'}
+            initialError={oauthError}
+            onAuthenticated={(resp, isNewRegistration) => {
+              if (isNewRegistration && resp.recovery_code) {
+                setPendingRecovery({ session: resp, code: resp.recovery_code, isReset: false });
+                setScreen('recovery');
+                return;
+              }
+              syncWorkspaceAndPodcast(resp);
+              setSession(resp);
+              setReady(true);
+              if (resp.requires_onboarding) {
+                nav.go('/onboarding', true);
+              } else if (nav.pathname === '/login' || nav.pathname === '/register') {
+                nav.go('/chat', true);
+              }
+            }}
+            onOpenReset={() => setScreen('reset')}
+            onOpenPat={() => setScreen('pat')}
+            onOpenWeChatQr={() => setWechatOpen(true)}
+          />
+        )}
+
+        <WeChatQrModal
+          open={wechatOpen}
+          intent="login"
+          redirectTo="/chat"
+          onClose={() => setWechatOpen(false)}
+        />
+      </AuthStage>
+    </InterviewAppearance>
+  );
+}

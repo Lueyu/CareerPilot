@@ -14,13 +14,22 @@ const darkQuery = "(prefers-color-scheme: dark)";
 export function InterviewAppearance({ children }: { children: ReactNode }) {
   const key = workspaceStorageKey("cp-theme");
   const [preference, update] = useState<ThemePreference>(() => {
-    const stored = localStorage.getItem(key);
-    return stored === "light" || stored === "dark" ? stored : "system";
+    try {
+      const stored = globalThis.localStorage?.getItem(key);
+      return stored === "light" || stored === "dark" ? stored : "system";
+    } catch {
+      return "system";
+    }
   });
-  const [systemDark, setSystemDark] = useState(() => window.matchMedia(darkQuery).matches);
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(darkQuery).matches
+      : false,
+  );
   const dark = preference === "system" ? systemDark : preference === "dark";
 
   useLayoutEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const query = window.matchMedia(darkQuery);
     const changed = () => setSystemDark(query.matches);
     query.addEventListener("change", changed);
@@ -29,6 +38,7 @@ export function InterviewAppearance({ children }: { children: ReactNode }) {
   }, []);
 
   useLayoutEffect(() => {
+    if (typeof document === "undefined" || !document.documentElement) return;
     const root = document.documentElement;
     const previous = root.dataset.theme;
     root.dataset.theme = dark ? "dark" : "light";
@@ -39,7 +49,11 @@ export function InterviewAppearance({ children }: { children: ReactNode }) {
   }, [dark]);
 
   function setPreference(value: ThemePreference) {
-    localStorage.setItem(key, value);
+    try {
+      globalThis.localStorage?.setItem(key, value);
+    } catch {
+      /* ignore storage errors */
+    }
     update(value);
   }
 

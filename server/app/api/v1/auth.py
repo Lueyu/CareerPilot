@@ -1,0 +1,420 @@
+"""Unified authentication & OAuth 2.0 PKCE API for CareerPilot main app (/api/v1/auth/*)."""
+from __future__ import annotations
+
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import require_auth
+from app.config import get_settings
+from app.db import get_session
+from app.models import Workspace
+from app.models.auth import AuthAccount, AuthSession
+from app.services.auth_accounts import (
+    change_account_password,
+    has_any_registered_account,
+    issue_browser_session,
+    list_account_identities,
+    login_with_password,
+    login_with_pat,
+    recover_account_password,
+    register_account,
+)
+from app.services.auth_security import (
+    auth_digest,
+    clear_session_cookie,
+    read_session_cookie,
+    resolve_public_origin,
+)
+from app.services.local_credentials import AuthenticatedPrincipal
+from app.services.oauth_providers import (
+    begin_oauth_flow,
+    complete_oauth_callback,
+    list_oauth_providers,
+    unlink_provider,
+)
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+class RegisterBody(BaseModel):
+    username: str = Field(min_length=3, max_length=32)
+    password: str = Field(min_length=1, max_length=128)
+    display_name: str | None = Field(default=None, max_length=120)
+    remember_me: bool = False
+
+
+class LoginBody(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+    remember_me: bool = False
+
+
+class PatLoginBody(BaseModel):
+    workspace: str = Field(default="personal", max_length=64)
+    token: str = Field(min_length=1, max_length=512)
+
+
+class RecoverBody(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    recovery_code: str = Field(min_length=16, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
+
+
+class ChangePasswordBody(BaseModel):
+    current_password: str | None = Field(default=None, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
+
+
+@router.get("/providers")
+async def get_auth_providers(
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    return {
+        "registration_enabled": bool(get_settings().auth_allow_registration),
+        "has_any_account": await has_any_registered_account(session),
+        "oauth": list_oauth_providers(include_disabled=False),
+        "password_rules": {
+            "min_length": 8,
+            "max_length": 128,
+            "require_mixed_classes": False,
+        },
+    }
+
+
+@router.post("/register", status_code=201)
+async def register(
+    body: RegisterBody,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    payload, recovery_code = await register_account(
+        session,
+        request,
+        response,
+        username_raw=body.username,
+        password=body.password,
+        display_name=body.display_name,
+        remember_me=body.remember_me,
+    )
+    return {
+        "authenticated": True,
+        "auth_method": "password",
+        "is_owner": payload.is_owner,
+        "account": payload.to_dict(),
+        "workspace": {
+            "id": payload.workspace_id,
+            "slug": payload.workspace_slug,
+            "name": payload.workspace_name,
+            "is_demo": False,
+        },
+        "recovery_code": recovery_code,
+        "requires_onboarding": True,
+    }
+
+
+@router.post("/login")
+async def login(
+    body: LoginBody,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    payload = await login_with_password(
+        session,
+        request,
+        response,
+        username_raw=body.username,
+        password=body.password,
+        remember_me=body.remember_me,
+    )
+    identities = await list_account_identities(session, payload.id)
+    return {
+        "authenticated": True,
+        "auth_method": "password",
+        "is_owner": payload.is_owner,
+        "account": payload.to_dict(),
+        "workspace": {
+            "id": payload.workspace_id,
+            "slug": payload.workspace_slug,
+            "name": payload.workspace_name,
+            "is_demo": False,
+        },
+        "identities": identities,
+    }
+
+
+@router.post("/pat-login")
+async def pat_login(
+    body: PatLoginBody,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    return await login_with_pat(
+        session,
+        request,
+        response,
+        workspace_slug=body.workspace,
+        token=body.token,
+    )
+
+
+@router.post("/recover")
+async def recover_password(
+    body: RecoverBody,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    payload, new_recovery = await recover_account_password(
+        session,
+        request,
+        response,
+        username_raw=body.username,
+        recovery_code=body.recovery_code,
+        new_password=body.new_password,
+    )
+    return {
+        "authenticated": True,
+        "auth_method": "password",
+        "is_owner": payload.is_owner,
+        "account": payload.to_dict(),
+        "workspace": {
+            "id": payload.workspace_id,
+            "slug": payload.workspace_slug,
+            "name": payload.workspace_name,
+            "is_demo": False,
+        },
+        "recovery_code": new_recovery,
+    }
+
+
+@router.get("/me")
+async def get_me(
+    request: Request,
+    response: Response,
+    principal: AuthenticatedPrincipal = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    if principal.account_id is not None:
+        account = await session.get(AuthAccount, principal.account_id)
+        if account is None:
+            raise HTTPException(status_code=401, detail="账号不存在或已失效。")
+        workspace = await session.get(Workspace, account.workspace_id)
+        if workspace is None:
+            raise HTTPException(status_code=404, detail="关联工作区不存在。")
+        identities = await list_account_identities(session, account.id)
+        return {
+            "authenticated": True,
+            "auth_method": principal.auth_method,
+            "is_owner": account.is_owner,
+            "account": {
+                "id": account.id,
+                "username": account.username,
+                "display_name": account.display_name,
+                "is_owner": account.is_owner,
+                "has_password": bool(account.password_hash),
+                "workspace_id": workspace.id,
+                "workspace_slug": workspace.slug,
+                "workspace_name": workspace.name,
+            },
+            "workspace": {
+                "id": workspace.id,
+                "slug": workspace.slug,
+                "name": workspace.name,
+                "is_demo": workspace.is_demo,
+            },
+            "identities": identities,
+        }
+
+    # PAT-authenticated principal (header or PAT browser session)
+    requested_slug = request.headers.get("x-workspace") or get_settings().default_workspace_slug
+    if principal.is_owner:
+        ws = (await session.execute(select(Workspace).where(Workspace.slug == requested_slug))).scalar_one_or_none()
+        if ws is None:
+            ws = (
+                await session.execute(select(Workspace).where(Workspace.slug == get_settings().default_workspace_slug))
+            ).scalar_one_or_none()
+    else:
+        ws = await session.get(Workspace, principal.workspace_id) if principal.workspace_id else None
+    if ws is None:
+        raise HTTPException(status_code=404, detail="workspace not found")
+    return {
+        "authenticated": True,
+        "auth_method": "pat",
+        "is_owner": principal.is_owner,
+        "account": None,
+        "workspace": {
+            "id": ws.id,
+            "slug": ws.slug,
+            "name": ws.name,
+            "is_demo": ws.is_demo,
+        },
+        "identities": [],
+    }
+
+
+@router.post("/logout")
+async def logout(
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    raw = read_session_cookie(request)
+    if raw:
+        await session.execute(delete(AuthSession).where(AuthSession.token_hash == auth_digest("session", raw)))
+        await session.commit()
+    clear_session_cookie(request, response)
+    return {"signed_out": True}
+
+
+@router.post("/password")
+async def update_password(
+    body: ChangePasswordBody,
+    request: Request,
+    response: Response,
+    principal: AuthenticatedPrincipal = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    if principal.account_id is None:
+        raise HTTPException(status_code=400, detail="当前为开发者令牌会话，请先使用账号登录后修改密码。")
+    new_recovery = await change_account_password(
+        session,
+        request,
+        account_id=principal.account_id,
+        current_password=body.current_password,
+        new_password=body.new_password,
+    )
+    return {"updated": True, "recovery_code": new_recovery}
+
+
+@router.get("/identities")
+async def get_identities(
+    response: Response,
+    principal: AuthenticatedPrincipal = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    linked = (
+        await list_account_identities(session, principal.account_id)
+        if principal.account_id is not None
+        else []
+    )
+    return {
+        "linked": linked,
+        "providers": list_oauth_providers(include_disabled=True),
+    }
+
+
+@router.delete("/identities/{provider}")
+async def delete_identity(
+    provider: str,
+    response: Response,
+    principal: AuthenticatedPrincipal = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    if principal.account_id is None:
+        raise HTTPException(status_code=400, detail="仅账号会话支持解绑第三方平台。")
+    await unlink_provider(session, principal.account_id, provider)
+    return {"unlinked": True, "provider": provider.lower()}
+
+
+@router.get("/oauth/{provider}/start")
+async def oauth_start(
+    provider: str,
+    request: Request,
+    intent: str = Query(default="login"),
+    redirect_to: str = Query(default="/chat"),
+    format: str = Query(default="redirect"),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    account_id: int | None = None
+    if intent == "link":
+        principal = await require_auth(
+            request=request,
+            authorization=request.headers.get("authorization"),
+            x_api_token=request.headers.get("x-api-token"),
+        )
+        if principal.account_id is None:
+            raise HTTPException(status_code=400, detail="仅账号会话支持绑定第三方平台。")
+        account_id = principal.account_id
+
+    public_origin = resolve_public_origin(request)
+    payload = await begin_oauth_flow(
+        session,
+        provider,
+        public_origin=public_origin,
+        intent=intent,
+        account_id=account_id,
+        redirect_to=redirect_to,
+    )
+    if format == "json":
+        return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+    return RedirectResponse(payload["authorize_url"], status_code=302, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/oauth/{provider}/callback")
+async def oauth_callback(
+    provider: str,
+    request: Request,
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    if error or not code or not state:
+        reason = error or "missing_code"
+        return RedirectResponse(f"/login?{urlencode({'oauth_error': reason, 'provider': provider})}", status_code=302)
+
+    public_origin = resolve_public_origin(request)
+    try:
+        account, workspace, is_new, intent, redirect_to = await complete_oauth_callback(
+            session,
+            provider,
+            code=code,
+            state=state,
+            public_origin=public_origin,
+        )
+    except HTTPException as exc:
+        msg = exc.detail if isinstance(exc.detail, str) else "oauth_failed"
+        target = "/settings" if intent_hint(request) == "link" else "/login"
+        return RedirectResponse(f"{target}?{urlencode({'oauth_error': msg, 'provider': provider})}", status_code=302)
+
+    dest = "/settings?linked=" + provider if intent == "link" else ("/onboarding" if is_new else redirect_to)
+    redirect_resp = RedirectResponse(dest, status_code=302, headers={"Cache-Control": "no-store"})
+    await issue_browser_session(
+        session,
+        request,
+        redirect_resp,
+        account=account,
+        workspace=workspace,
+        is_owner=account.is_owner,
+        auth_method="oauth",
+        remember_me=True,
+    )
+    await session.commit()
+    return redirect_resp
+
+
+def intent_hint(request: Request) -> str:
+    return request.query_params.get("intent", "login")
