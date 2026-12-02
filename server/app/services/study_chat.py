@@ -201,22 +201,9 @@ def fit_messages(
 
 
 def teaching_action(action, question):
-    if action != "explain":
-        return action
-    for pattern, selected in (
-        (r"交互(网页|演示)|可调参数|interactive (?:demo|simulation)", "demo"), (r"补强|项目改进|improve my project", "improve"),
-        (r"结合.{0,60}项目|我的项目|my project|careerpilot.{0,40}(项目|代码|实现|架构|讲解)", "project"),
-        (r"画(一张|个|一下)?图|时序图|架构图|状态图|(?:draw|show|create) (?:me )?(?:a |an )?(?:(?:sequence|architecture|state) )?diagram", "diagram"),
-        (r"模拟面试|面试官追问|mock interview|interview me", "interview"), (r"点评.{0,6}回答|(?:review|critique) my answer", "critique"),
-        (r"岗位描述|根据.{0,10}JD|job description", "jd"), (r"没(听|看)懂|simplify|simpler terms", "simplify"),
-    ):
-        if re.search(pattern, question, re.I):
-            return selected
-    if re.search(r"为什么|为何|设计理由|取舍|\bwhy\b", question, re.I):
-        return "why"
-    if re.search(r"怎么(工作|实现|运行)|如何(工作|实现|运行)|机制|调用链|执行流程|\bhow does\b", question, re.I):
-        return "mechanism"
-    return action
+    from app.services.intent_router import teaching_action_shared
+
+    return teaching_action_shared(action, question)
 
 
 async def publish(message_id, attempt, **values):
@@ -288,13 +275,48 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     row = await session.get(StudySession, reply.session_id)
     history = await branch_history(session, reply)
     question = history[0].content
+    from app.services.intent_router import align_decision_with_effective_turn, route_hybrid_intent
+
+    hybrid_decision = await route_hybrid_intent(
+        question,
+        explicit_action=reply.action,
+        selected_role=coach.get("agent_role"),
+        workflow_active=bool(coach.get("workflow")),
+    )
     action = teaching_action(reply.action, question)
+    if action == "explain" and hybrid_decision.action != "explain" and not coach.get("workflow"):
+        action = hybrid_decision.action
     prior = next((m for m in history[1:] if m.role == "assistant"), None)
     if prior and reply.action == "explain" and action == "explain" and (
         (prior.coach or {}).get("trace", {}).get("action") == "interview"
         and not re.search(r"结束|暂停|直接讲|解释|不练|stop|pause|explain", question, re.I)
     ):
         action = "interview"
+    pinned_role = coach.get("agent_role")
+    if pinned_role not in (None, "coach"):
+        effective_role = pinned_role
+    elif action == "interview":
+        effective_role = "interviewer"
+    elif not hybrid_decision.needs_clarification and hybrid_decision.confidence >= 0.60:
+        effective_role = hybrid_decision.role
+    else:
+        effective_role = pinned_role or "coach"
+    hybrid_decision = align_decision_with_effective_turn(
+        hybrid_decision,
+        effective_role=effective_role,
+        effective_action=action,
+    )
+    trace["hybrid_router"] = {
+        "tier_used": hybrid_decision.tier_used,
+        "confidence": hybrid_decision.confidence,
+        "role": hybrid_decision.role,
+        "action": hybrid_decision.action,
+        "panel_intent": hybrid_decision.panel_intent,
+        "needs_clarification": hybrid_decision.needs_clarification,
+        "clarification_options": list(hybrid_decision.clarification_options),
+        "matched_rule_id": hybrid_decision.matched_rule_id,
+        "decision_record_id": None,
+    }
     sources = [
         s
         for s in reply.sources or []
@@ -324,7 +346,91 @@ async def _load_turn(session, message_id, attempt, coach, trace):
                 "feedback_message_id": feedback.id, "answer": answer.content, "feedback": feedback.content})
     return {"message_id": message_id, "attempt": attempt, "reply": reply, "row": row,
             "history": history, "question": question, "action": action, "prior": prior,
-            "project_id": reply.project_id, "sources": sources, "coach": coach, "report_evidence": report_evidence}
+            "project_id": reply.project_id, "sources": sources, "coach": coach,
+            "report_evidence": report_evidence, "hybrid_decision": hybrid_decision,
+            "effective_agent_role": effective_role}
+
+
+async def _resolve_turn_hybrid_routing(turn, trace, settings):
+    """Run live Tier-2a Flash intent classification (when gray-zone) and persist DecisionRecord in an isolated session."""
+    from app.services.intent_router import (
+        align_decision_with_effective_turn,
+        record_routing_decision_isolated,
+        route_hybrid_intent,
+    )
+
+    reply = turn["reply"]
+    row = turn["row"]
+    coach = turn["coach"]
+    question = turn["question"]
+    prior = turn["prior"]
+    message_id = turn["message_id"]
+    attempt = turn["attempt"]
+    initial = turn["hybrid_decision"]
+
+    if not coach.get("workflow") and reply.action == "explain" and initial.tier_used != "deterministic_rule":
+        async def _load_flash_cfg():
+            cfg = dict(await get_llm_config() or {})
+            if not (cfg.get("provider") and cfg.get("api_key") and cfg.get("base_url")):
+                cfg = dict(await AgentAdapter()._effective_for_workspace(row.workspace_id) or {})
+            if settings.study_flash_model:
+                cfg["model"] = settings.study_flash_model
+            return cfg
+
+        upgraded = await route_hybrid_intent(
+            question,
+            explicit_action=reply.action,
+            selected_role=coach.get("agent_role"),
+            workflow_active=False,
+            workspace_id=row.workspace_id,
+            billing_scope=BillingScope(row.workspace_id, f"intent_router:{message_id}:attempt:{attempt}"),
+            flash_config_loader=_load_flash_cfg,
+        )
+        action = teaching_action(reply.action, question)
+        if action == "explain" and upgraded.action != "explain":
+            action = upgraded.action
+        if prior and reply.action == "explain" and action == "explain" and (
+            (prior.coach or {}).get("trace", {}).get("action") == "interview"
+            and not re.search(r"结束|暂停|直接讲|解释|不练|stop|pause|explain", question, re.I)
+        ):
+            action = "interview"
+        pinned_role = coach.get("agent_role")
+        if pinned_role not in (None, "coach"):
+            effective_role = pinned_role
+        elif action == "interview":
+            effective_role = "interviewer"
+        elif not upgraded.needs_clarification and upgraded.confidence >= 0.60:
+            effective_role = upgraded.role
+        else:
+            effective_role = pinned_role or "coach"
+        initial = align_decision_with_effective_turn(
+            upgraded,
+            effective_role=effective_role,
+            effective_action=action,
+        )
+        turn["action"] = action
+        turn["hybrid_decision"] = initial
+        turn["effective_agent_role"] = effective_role
+
+    decision_id = await record_routing_decision_isolated(
+        workspace_id=row.workspace_id,
+        message_id=message_id,
+        attempt=attempt,
+        question=question,
+        decision=initial,
+        session_factory=SessionLocal,
+    )
+    trace["hybrid_router"] = {
+        "tier_used": initial.tier_used,
+        "confidence": initial.confidence,
+        "role": initial.role,
+        "action": initial.action,
+        "panel_intent": initial.panel_intent,
+        "needs_clarification": initial.needs_clarification,
+        "clarification_options": list(initial.clarification_options),
+        "matched_rule_id": initial.matched_rule_id,
+        "decision_record_id": decision_id,
+    }
 
 
 async def _gather_sources(session, turn, timeout, save):
@@ -411,7 +517,21 @@ def _compose_request(turn, trace, language: Locale):
         generation_message("study_chat.context_contract", language),
         block_prompt(action, question, sources, language=language, include_visual_tools=not bool(coach.get("workflow"))),
     ))
-    agent_role = coach.get("agent_role")
+    hd = turn.get("hybrid_decision")
+    if (
+        hd is not None
+        and getattr(hd, "needs_clarification", False)
+        and not coach.get("workflow")
+        and action != "interview"
+    ):
+        opts = " / ".join(getattr(hd, "clarification_options", ())[:3])
+        instruction += (
+            f"\n[Low-Confidence Intent Clarification Gate]\n"
+            f"The user's request is ambiguous or underspecified (router confidence={hd.confidence}). "
+            f"Ask ONE concise, polite clarifying question presenting these options: [{opts}], "
+            f"and do NOT invoke write-proposal tools or assume an unstated target."
+        )
+    agent_role = turn.get("effective_agent_role") or coach.get("agent_role")
     if agent_role in ROLE_INSTRUCTIONS:
         instruction += "\n" + ROLE_INSTRUCTIONS[agent_role]
         instruction += (
@@ -1193,6 +1313,7 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
             turn["submitted_at"] = submitted_at
             language = saved_language(coach.get("response_language"))
             with using_language(language):
+                await _resolve_turn_hybrid_routing(turn, trace, settings)
                 await _gather_sources(session, turn, timeout, save)
                 _compose_request(turn, trace, language)
             timing["context_ready_ms"] = since_submit(time.monotonic())

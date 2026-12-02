@@ -1,0 +1,168 @@
+{
+  "schema_version": 1,
+  "version": "1.1.0",
+  "description": "Shared Frontend/Backend Deterministic Intent & Role Routing Rules + Contract Cases (Wave 3 B2)",
+  "intent_rules": [
+    {
+      "id": "exam_setup",
+      "panel_intent": "exam",
+      "role": "exam",
+      "backend_action": "explain",
+      "pattern": "(?:组卷|组.{0,16}试卷|组.{0,16}考试|开始.{0,8}考试|出.{0,12}试卷|考考我.{0,8}正式|(?:create|start|configure).{0,12}(?<![A-Za-z0-9_])exam(?![A-Za-z0-9_]))"
+    },
+    {
+      "id": "jd_import_match",
+      "panel_intent": "jd",
+      "role": "resume",
+      "backend_action": "jd",
+      "pattern": "(?:(?:粘贴|导入|保存|设置|根据|对照).{0,24}(?:(?<![A-Za-z0-9_])JD(?![A-Za-z0-9_])|职位描述|岗位描述|目标岗位)|(?:import|paste|save|match).{0,24}(?:(?<![A-Za-z0-9_])JD(?![A-Za-z0-9_])|job description))"
+    },
+    {
+      "id": "competency_benchmark",
+      "panel_intent": "benchmark",
+      "role": "analyst",
+      "backend_action": "explain",
+      "pattern": "(?:能力差距|岗位差距|岗位对标|能力对标|能力快照|(?:我|目前|现在)离.{1,14}(?:目标岗位|岗位|Offer|P[5-8]|高级|资深).{0,8}(?:还差多少|差距)|离目标岗位.{0,8}(?:还差多少|差距)|competency benchmark|skill gap)"
+    },
+    {
+      "id": "material_import",
+      "panel_intent": "import",
+      "role": "collect",
+      "backend_action": "explain",
+      "pattern": "(?:(?:导入|上传|录入|塞进库).{0,12}(?:面经|资料|材料|文件)|刚面完.{0,12}(?:复盘录入|存进)|import.{0,8}(?:notes|materials))"
+    },
+    {
+      "id": "question_bank_search",
+      "panel_intent": "questions",
+      "role": "collect",
+      "backend_action": "explain",
+      "pattern": "(?:题库|(?:搜|查找|检索).{0,6}(?:面试题|真题|练习题|原题)|找几道.{0,12}(?:面试题|真题|练习题|题)|(?<![A-Za-z0-9_])question bank(?![A-Za-z0-9_]))"
+    },
+    {
+      "id": "exam_history_trend",
+      "panel_intent": "history",
+      "role": "analyst",
+      "backend_action": "explain",
+      "pattern": "(?:考试记录|考试趋势|最近.{0,8}考试|考试历史|历次得分|exam history)"
+    },
+    {
+      "id": "daily_study_plan",
+      "panel_intent": "plan",
+      "role": "coach",
+      "backend_action": "explain",
+      "pattern": "(?:学习计划|每日安排|今天学什么|复习计划|study plan)"
+    },
+    {
+      "id": "flashcard_drill",
+      "panel_intent": "flashcard",
+      "role": "coach",
+      "backend_action": "explain",
+      "pattern": "(?:闪卡|复习卡|抽查卡|flashcards?)"
+    },
+    {
+      "id": "quick_quiz",
+      "panel_intent": "quiz",
+      "role": "coach",
+      "backend_action": "explain",
+      "pattern": "(?:小测|测验|随堂测|(?<![A-Za-z0-9_])quiz(?![A-Za-z0-9_]))"
+    },
+    {
+      "id": "targeted_practice",
+      "panel_intent": "practice",
+      "role": "coach",
+      "backend_action": "explain",
+      "pattern": "(?:(?:开始|安排|给我来|做|练|刷).{0,6}(?:专项练习|针对性练习|[一二两三四五1-5]道(?:练习题|面试题|真题|题))|开始练习|安排练习|(?:start|give me).{0,8}practice)"
+    }
+  ],
+  "role_rules": [
+    {
+      "id": "role_interviewer",
+      "role": "interviewer",
+      "backend_action": "interview",
+      "pattern": "(?:模拟面试|扮演面试官|面试我|面试官追问|mock interview|interview me)"
+    },
+    {
+      "id": "role_resume",
+      "role": "resume",
+      "backend_action": "project",
+      "pattern": "(?:简历|(?<![A-Za-z0-9_])STAR(?![A-Za-z0-9_])|梳理.{0,8}项目|结合.{0,60}项目|我的项目|补强|项目改进|my project|improve my project|(?<![A-Za-z0-9_])JD(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])resume(?![A-Za-z0-9_]))"
+    },
+    {
+      "id": "role_analyst",
+      "role": "analyst",
+      "backend_action": "explain",
+      "pattern": "(?:分析.{0,10}(?:成绩|趋势|表现)|薄弱项|趋势分析)"
+    },
+    {
+      "id": "role_collect",
+      "role": "collect",
+      "backend_action": "explain",
+      "pattern": "(?:面经|素材)"
+    }
+  ],
+  "teaching_action_rules": [
+    {
+      "action": "demo",
+      "pattern": "交互(?:网页|演示)|可调参数|interactive (?:demo|simulation)"
+    },
+    {
+      "action": "improve",
+      "pattern": "补强|项目改进|improve my project"
+    },
+    {
+      "action": "project",
+      "pattern": "结合.{0,60}项目|我的项目|my project|careerpilot.{0,40}(?:项目|代码|实现|架构|讲解)"
+    },
+    {
+      "action": "diagram",
+      "pattern": "画(?:一张|个|一下)?图|时序图|架构图|状态图|(?:draw|show|create) (?:me )?(?:a |an )?(?:(?:sequence|architecture|state) )?diagram"
+    },
+    {
+      "action": "interview",
+      "pattern": "模拟面试|面试官追问|扮演面试官|面试我|mock interview|interview me"
+    },
+    {
+      "action": "critique",
+      "pattern": "点评.{0,6}回答|(?:review|critique) my answer"
+    },
+    {
+      "action": "jd",
+      "pattern": "岗位描述|职位描述|(?:粘贴|导入|保存|设置|根据|对照).{0,24}(?:(?<![A-Za-z0-9_])JD(?![A-Za-z0-9_])|职位描述|目标岗位)|(?:import|paste|save|match).{0,24}(?<![A-Za-z0-9_])JD(?![A-Za-z0-9_])|job description"
+    },
+    {
+      "action": "simplify",
+      "pattern": "没(?:听|看)懂|通俗点|白话讲|(?<![A-Za-z0-9_])simplify(?![A-Za-z0-9_])|simpler terms"
+    },
+    {
+      "action": "why",
+      "pattern": "为什么|为何|设计理由|取舍|(?<![A-Za-z0-9_])why(?![A-Za-z0-9_])"
+    },
+    {
+      "action": "mechanism",
+      "pattern": "怎么(?:工作|实现|运行)|如何(?:工作|实现|运行)|机制|调用链|执行流程|(?<![A-Za-z0-9_])how does(?![A-Za-z0-9_])"
+    }
+  ],
+  "contract_cases": [
+    {"id": "C01", "input": "帮我组一套 RAG 正式考试试卷", "expected_role": "exam", "expected_intent": "exam", "expected_action": "explain"},
+    {"id": "C02", "input": "看看我离目标岗位还差多少能力差距", "expected_role": "analyst", "expected_intent": "benchmark", "expected_action": "explain"},
+    {"id": "C03", "input": "粘贴一份阿里 P6 Agent 岗位 JD 帮我对标", "expected_role": "resume", "expected_intent": "jd", "expected_action": "jd"},
+    {"id": "C04", "input": "上传刚整理好的字节二面面经资料", "expected_role": "collect", "expected_intent": "import", "expected_action": "explain"},
+    {"id": "C05", "input": "去题库里找几道 HNSW 的题", "expected_role": "collect", "expected_intent": "questions", "expected_action": "explain"},
+    {"id": "C06", "input": "查看最近的考试记录与趋势", "expected_role": "analyst", "expected_intent": "history", "expected_action": "explain"},
+    {"id": "C07", "input": "今天学什么？看看每日学习计划", "expected_role": "coach", "expected_intent": "plan", "expected_action": "explain"},
+    {"id": "C08", "input": "来一组闪卡复习 KV Cache", "expected_role": "coach", "expected_intent": "flashcard", "expected_action": "explain"},
+    {"id": "C09", "input": "给我来个 3 分钟小测 quiz", "expected_role": "coach", "expected_intent": "quiz", "expected_action": "explain"},
+    {"id": "C10", "input": "安排两道练习题练练手", "expected_role": "coach", "expected_intent": "practice", "expected_action": "explain"},
+    {"id": "C11", "input": "扮演面试官面试我分布式事务", "expected_role": "interviewer", "expected_intent": null, "expected_action": "interview"},
+    {"id": "C12", "input": "结合我的项目代码梳理 STAR 亮点", "expected_role": "resume", "expected_intent": null, "expected_action": "project"},
+    {"id": "C13", "input": "为什么 RRF 倒数排名融合常用 k=60？", "expected_role": "coach", "expected_intent": null, "expected_action": "why"},
+    {"id": "C14", "input": "画一张 Outbox 异步投递时序图", "expected_role": "coach", "expected_intent": null, "expected_action": "diagram"},
+    {"id": "C15", "input": "粘贴一份阿里P6岗位JD帮我对标", "expected_role": "resume", "expected_intent": "jd", "expected_action": "jd"},
+    {"id": "C16", "input": "根据这份JD帮我准备面试", "expected_role": "resume", "expected_intent": "jd", "expected_action": "jd"},
+    {"id": "C17", "input": "给我来个3分钟quiz", "expected_role": "coach", "expected_intent": "quiz", "expected_action": "explain"},
+    {"id": "C18", "input": "向量搜索的延迟问题怎么排查", "expected_role": "coach", "expected_intent": null, "expected_action": "explain"},
+    {"id": "C19", "input": "离线批处理和流计算的延迟差距是什么", "expected_role": "coach", "expected_intent": null, "expected_action": "explain"},
+    {"id": "C20", "input": "为什么布隆过滤器常用来做两道缓存防线", "expected_role": "coach", "expected_intent": null, "expected_action": "why"},
+    {"id": "C21", "input": "写操作时不知道是先更新数据库还是先删缓存？", "expected_role": "coach", "expected_intent": null, "expected_action": "explain"}
+  ]
+}

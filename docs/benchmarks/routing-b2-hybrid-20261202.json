@@ -1,0 +1,487 @@
+{
+  "benchmark": "wave3-b2-three-tier-hybrid-intent-routing",
+  "generated_at": "2026-12-02",
+  "router_version": "careerpilot-intent-router-v1.1",
+  "shared_spec_sha256": "a4d64aeaee9affde985579a343dd5606f2f1be6c6c5338540debd772d6c76829",
+  "case_count": 40,
+  "tier_distribution": {
+    "deterministic_rule": 18,
+    "semantic_prototype": 17,
+    "clarification_gate": 5
+  },
+  "overall_metrics": {
+    "legacy_regex": {
+      "accuracy": 0.3,
+      "macro_precision": 0.4246,
+      "macro_recall": 0.3333,
+      "macro_f1": 0.3324
+    },
+    "hybrid_3tier": {
+      "accuracy": 0.95,
+      "macro_precision": 0.9792,
+      "macro_recall": 0.9688,
+      "macro_f1": 0.9693
+    },
+    "macro_f1_gain": 0.6369,
+    "accuracy_gain": 0.65
+  },
+  "colloquial_long_tail_metrics": {
+    "legacy_regex": {
+      "accuracy": 0.0,
+      "macro_precision": 0.0,
+      "macro_recall": 0.0,
+      "macro_f1": 0.0
+    },
+    "hybrid_3tier": {
+      "accuracy": 0.9444,
+      "macro_precision": 0.9091,
+      "macro_recall": 0.8636,
+      "macro_f1": 0.8788
+    },
+    "macro_f1_gain": 0.8788
+  },
+  "technical_negative_specificity": 1.0,
+  "clarification_gate_recall": 0.8333,
+  "cases": [
+    {
+      "id": "B01",
+      "stratum": "canonical",
+      "gold": "exam:explain:exam",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "exam:explain:exam",
+      "tier_used": "deterministic_rule",
+      "confidence": 1.0,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B02",
+      "stratum": "canonical",
+      "gold": "analyst:explain:benchmark",
+      "legacy_pred": "analyst:explain:benchmark",
+      "hybrid_pred": "analyst:explain:benchmark",
+      "tier_used": "deterministic_rule",
+      "confidence": 1.0,
+      "hybrid_correct": true,
+      "legacy_correct": true
+    },
+    {
+      "id": "B03",
+      "stratum": "canonical",
+      "gold": "resume:jd:jd",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "resume:jd:jd",
+      "tier_used": "deterministic_rule",
+      "confidence": 1.0,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B04",
+      "stratum": "canonical",
+      "gold": "collect:explain:import",
+      "legacy_pred": "collect:explain:import",
+      "hybrid_pred": "collect:explain:import",
+      "tier_used": "deterministic_rule",
+      "confidence": 1.0,
+      "hybrid_correct": true,
+      "legacy_correct": true
+    },
+    {
+      "id": "B05",
+      "stratum": "canonical",
+      "gold": "collect:explain:questions",
+      "legacy_pred": "collect:explain:questions",
+      "hybrid_pred": "collect:explain:questions",
+      "tier_used": "deterministic_rule",
+      "confidence": 1.0,
+      "hybrid_correct": true,
+      "legacy_correct": true
+    },
+    {
+      "id": "B06",
+      "stratum": "canonical",
+      "gold": "analyst:explain:history",
+      "legacy_pred": "analyst:explain:history",
+      "hybrid_pred": "analyst:explain:history",
+      "tier_used": "deterministic_rule",
+      "confidence": 1.0,
+      "hybrid_correct": true,
+      "legacy_correct": true
+    },
+    {
+      "id": "B07",
+      "stratum": "canonical",
+      "gold": "coach:explain:plan",
+      "legacy_pred": "coach:explain:plan",
+      "hybrid_pred": "coach:explain:plan",
+      "tier_used": "deterministic_rule",
+      "confidence": 1.0,
+      "hybrid_correct": true,
+      "legacy_correct": true
+    },
+    {
+      "id": "B08",
+      "stratum": "canonical",
+      "gold": "coach:explain:flashcard",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "coach:explain:flashcard",
+      "tier_used": "deterministic_rule",
+      "confidence": 1.0,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B09",
+      "stratum": "canonical",
+      "gold": "coach:explain:quiz",
+      "legacy_pred": "coach:explain:quiz",
+      "hybrid_pred": "coach:explain:quiz",
+      "tier_used": "deterministic_rule",
+      "confidence": 1.0,
+      "hybrid_correct": true,
+      "legacy_correct": true
+    },
+    {
+      "id": "B10",
+      "stratum": "canonical",
+      "gold": "interviewer:interview:none",
+      "legacy_pred": "interviewer:explain:none",
+      "hybrid_pred": "interviewer:interview:none",
+      "tier_used": "deterministic_rule",
+      "confidence": 1.0,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B11",
+      "stratum": "canonical",
+      "gold": "resume:project:none",
+      "legacy_pred": "resume:project:none",
+      "hybrid_pred": "resume:project:none",
+      "tier_used": "deterministic_rule",
+      "confidence": 1.0,
+      "hybrid_correct": true,
+      "legacy_correct": true
+    },
+    {
+      "id": "B12",
+      "stratum": "canonical",
+      "gold": "coach:explain:none",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "coach:explain:none",
+      "tier_used": "deterministic_rule",
+      "confidence": 0.85,
+      "hybrid_correct": true,
+      "legacy_correct": true
+    },
+    {
+      "id": "B13",
+      "stratum": "colloquial_long_tail",
+      "gold": "exam:explain:exam",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "exam:explain:exam",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.64,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B14",
+      "stratum": "colloquial_long_tail",
+      "gold": "exam:explain:exam",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "exam:explain:exam",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.64,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B15",
+      "stratum": "colloquial_long_tail",
+      "gold": "analyst:explain:benchmark",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "analyst:explain:benchmark",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.64,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B16",
+      "stratum": "colloquial_long_tail",
+      "gold": "analyst:explain:benchmark",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "analyst:explain:benchmark",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.64,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B17",
+      "stratum": "colloquial_long_tail",
+      "gold": "resume:jd:jd",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "resume:jd:jd",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.66,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B18",
+      "stratum": "colloquial_long_tail",
+      "gold": "resume:jd:jd",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "resume:jd:jd",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.95,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B19",
+      "stratum": "colloquial_long_tail",
+      "gold": "collect:explain:import",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "collect:explain:import",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.66,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B20",
+      "stratum": "colloquial_long_tail",
+      "gold": "collect:explain:import",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "coach:explain:none",
+      "tier_used": "deterministic_rule",
+      "confidence": 0.85,
+      "hybrid_correct": false,
+      "legacy_correct": false
+    },
+    {
+      "id": "B21",
+      "stratum": "colloquial_long_tail",
+      "gold": "interviewer:interview:none",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "interviewer:interview:none",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.66,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B22",
+      "stratum": "colloquial_long_tail",
+      "gold": "interviewer:interview:none",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "interviewer:interview:none",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.66,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B23",
+      "stratum": "colloquial_long_tail",
+      "gold": "resume:project:none",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "resume:project:none",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.65,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B24",
+      "stratum": "colloquial_long_tail",
+      "gold": "resume:project:none",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "resume:project:none",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.65,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B25",
+      "stratum": "colloquial_long_tail",
+      "gold": "coach:simplify:none",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "coach:simplify:none",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.66,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B26",
+      "stratum": "colloquial_long_tail",
+      "gold": "coach:simplify:none",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "coach:simplify:none",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.66,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B27",
+      "stratum": "colloquial_long_tail",
+      "gold": "coach:critique:none",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "coach:critique:none",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.95,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B28",
+      "stratum": "colloquial_long_tail",
+      "gold": "coach:critique:none",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "coach:critique:none",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.7959,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B29",
+      "stratum": "colloquial_long_tail",
+      "gold": "analyst:explain:history",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "analyst:explain:history",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.65,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B30",
+      "stratum": "colloquial_long_tail",
+      "gold": "coach:explain:plan",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "coach:explain:plan",
+      "tier_used": "semantic_prototype",
+      "confidence": 0.65,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B31",
+      "stratum": "technical_negative",
+      "gold": "coach:explain:none",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "coach:explain:none",
+      "tier_used": "deterministic_rule",
+      "confidence": 0.85,
+      "hybrid_correct": true,
+      "legacy_correct": true
+    },
+    {
+      "id": "B32",
+      "stratum": "technical_negative",
+      "gold": "coach:explain:none",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "coach:explain:none",
+      "tier_used": "deterministic_rule",
+      "confidence": 0.85,
+      "hybrid_correct": true,
+      "legacy_correct": true
+    },
+    {
+      "id": "B33",
+      "stratum": "technical_negative",
+      "gold": "coach:explain:none",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "coach:explain:none",
+      "tier_used": "deterministic_rule",
+      "confidence": 0.85,
+      "hybrid_correct": true,
+      "legacy_correct": true
+    },
+    {
+      "id": "B34",
+      "stratum": "technical_negative",
+      "gold": "coach:why:none",
+      "legacy_pred": "coach:why:none",
+      "hybrid_pred": "coach:why:none",
+      "tier_used": "deterministic_rule",
+      "confidence": 1.0,
+      "hybrid_correct": true,
+      "legacy_correct": true
+    },
+    {
+      "id": "B35",
+      "stratum": "ambiguous_clarify",
+      "gold": "CLARIFY",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "coach:explain:none",
+      "tier_used": "deterministic_rule",
+      "confidence": 0.85,
+      "hybrid_correct": false,
+      "legacy_correct": false
+    },
+    {
+      "id": "B36",
+      "stratum": "ambiguous_clarify",
+      "gold": "CLARIFY",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "CLARIFY",
+      "tier_used": "clarification_gate",
+      "confidence": 0.25,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B37",
+      "stratum": "ambiguous_clarify",
+      "gold": "CLARIFY",
+      "legacy_pred": "coach:explain:none",
+      "hybrid_pred": "CLARIFY",
+      "tier_used": "clarification_gate",
+      "confidence": 0.25,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B38",
+      "stratum": "ambiguous_clarify",
+      "gold": "CLARIFY",
+      "legacy_pred": "exam:explain:exam",
+      "hybrid_pred": "CLARIFY",
+      "tier_used": "clarification_gate",
+      "confidence": 0.42,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B39",
+      "stratum": "ambiguous_clarify",
+      "gold": "CLARIFY",
+      "legacy_pred": "coach:interview:plan",
+      "hybrid_pred": "CLARIFY",
+      "tier_used": "clarification_gate",
+      "confidence": 0.42,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    },
+    {
+      "id": "B40",
+      "stratum": "ambiguous_clarify",
+      "gold": "CLARIFY",
+      "legacy_pred": "collect:explain:import",
+      "hybrid_pred": "CLARIFY",
+      "tier_used": "clarification_gate",
+      "confidence": 0.42,
+      "hybrid_correct": true,
+      "legacy_correct": false
+    }
+  ]
+}
