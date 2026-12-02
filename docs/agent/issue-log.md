@@ -274,3 +274,57 @@
 - PR：https://github.com/Lueyu/CareerPilot/pull/111
 - 验证 SHA：fd349f1
 - 证据：server/tests/test_b3_b4_conditional_workflow.py
+
+## C3 · 2026-12-03 · DONE
+- 结论：落地稳定前缀锚点、Anthropic ephemeral/OpenAI prompt_cache_key 方言按能力注入、cached_tokens 折价计费及 PG assessment_judge_cache 确定性评分缓存（热轮次命中率 85.69%，批改外部调用 -80% 且 25/25 零漂移）
+- PR：https://github.com/Lueyu/CareerPilot/pull/117
+- 验证 SHA：e538850
+- 证据：docs/benchmarks/e4-ttft-prefix-cache-20261203.json
+
+## F1 · 2026-12-03 · DONE
+- 结论：以共享 PostgreSQL assessment_step_outbox（(step_id, input_hash) 唯一键、fencing_token、result_sha256 防篡改校验及 ACK 门控 TTL）取代单机本地文件 Outbox，实现跨节点 kill -9 接管 0 次重复付费
+- PR：https://github.com/Lueyu/CareerPilot/pull/118
+- 验证 SHA：903725e
+- 证据：server/tests/test_f1_pg_outbox.py
+
+## E4 · 2026-12-03 · DONE
+- 结论：将 study_chat._gather_sources 改为独立只读子会话 asyncio.gather 并发取证，并在 hybrid_rag 落地单 SQL 聚合指纹与 LRU 快速跳过；配对 A/B 实测并发取证 p50 349.87ms→187.38ms（1.87x）、RAG 同步 61.72ms→22.87ms（2.70x）
+- PR：https://github.com/Lueyu/CareerPilot/pull/119
+- 验证 SHA：d8adcbd
+- 证据：docs/benchmarks/e4-ttft-prefix-cache-20261203.json
+
+## C2 · 2026-12-03 · DONE
+- 结论：落地确定性 Pinned Facts 永不裁剪约束槽（含否定纠正顶替旧槽位）、Epoch 分块增量 Rolling Summary（同 Epoch 内前缀恒定保 KV-Cache）与三级预算退让；24 轮三档预算实测约束保留率 0.0%→100.0% (7/7)
+- PR：https://github.com/Lueyu/CareerPilot/pull/120
+- 验证 SHA：6bbca6f
+- 证据：docs/benchmarks/c2-long-context-retention-20261203.json
+
+## D6 · 2026-12-03 · DONE
+- 结论：以 CONTEXT_LENGTH_MARKERS 精确隔离 HTTP/SSE 上下文超限为不可盲重试 LLM_CONTEXT_TOO_LONG，并在 study_chat ReAct 跟进流对超大 tool 观察体执行单次 compact_react_messages_for_retry 自愈重算
+- PR：https://github.com/Lueyu/CareerPilot/pull/120
+- 验证 SHA：6bbca6f
+- 证据：server/tests/test_c2_d6_context_memory.py
+
+## D5 · 2026-12-03 · DONE
+- 结论：产品化只读影子复评端点 POST /exams/{id}/shadow-review、shadow_judge.py 与诊断页 ShadowJudgePanel.tsx，36 题 Golden Set 与隔离 PG 验证证实对历史 CONFIG_CHANGED 考卷对比偏差同时 100% 保持官方分/快照不可变
+- PR：https://github.com/Lueyu/CareerPilot/pull/121
+- 验证 SHA：e9c260a
+- 证据：docs/benchmarks/d5-shadow-judge-20261203.json
+
+## K3 · 2026-12-03 · DONE
+- 结论：升级 Trace/TraceSpan 支持 W3C OTel ID、parent_span_id 树拓扑、gen_ai.* 语义属性与 OTLP JSON 导出，并按 Figma 设计交付 GenAISpanTree.tsx（Observatory 瀑布回放与聊天抽屉复用）
+- PR：https://github.com/Lueyu/CareerPilot/pull/122
+- 验证 SHA：d2224cd
+- 证据：server/tests/test_k3_otel_span_tree.py
+
+## G2 · 2026-12-03 · DONE
+- 结论：在个人版与公开版双挂载 Owner 鉴权 /metrics Exporter（no-store），采集 HTTP/LLM 与 3 条 PG 队列深度及滞留年龄，404/UUID/short_code 低基数坍缩并同步公开版镜像允许清单
+- PR：https://github.com/Lueyu/CareerPilot/pull/123
+- 验证 SHA：dc5e5ce
+- 证据：server/tests/test_g2_prometheus_metrics.py
+
+## F4 · 2026-12-03 · DONE
+- 结论：落地 Worker 信号/Win stop-file 优雅排水、Pre-RPC 无损退回 QUEUED、超排水窗 492.35ms 主动释租（vs 45s/180s TTL 提速 91x-365x）、API lifespan 四路并行收尾与 Trace 跨 Session 重绑定
+- PR：https://github.com/Lueyu/CareerPilot/pull/124
+- 验证 SHA：836a908
+- 证据：docs/benchmarks/f1-f4-outbox-drain-20261203.json
