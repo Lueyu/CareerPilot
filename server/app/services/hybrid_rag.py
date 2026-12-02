@@ -1137,10 +1137,13 @@ async def retrieve_library_hybrid(
     # Stage A: BM25 via PostgreSQL GIN `tsv` + `ts_rank_cd`
     bm25_rows: list[dict[str, Any]] = []
     if q_tokens:
-        safe_ts_parts = [re.sub(r"[^0-9a-zA-Z\u4e00-\u9fff_./+-]", "", tok) for tok in q_tokens[:32]]
-        safe_ts_parts = [p for p in safe_ts_parts if p]
+        safe_ts_parts: list[str] = []
+        for tok in q_tokens[:32]:
+            for sub in re.split(r"[^0-9a-zA-Z\u4e00-\u9fff_]+", tok):
+                if len(sub) >= 2 and sub not in safe_ts_parts:
+                    safe_ts_parts.append(sub)
         if safe_ts_parts:
-            or_tsquery = " | ".join(f"'{p}'" for p in safe_ts_parts)
+            or_tsquery = " | ".join(f"'{p}'" for p in safe_ts_parts[:32])
             rows = (
                 await session.execute(
                     text(
