@@ -115,6 +115,16 @@ async def test_g2_metrics_requires_local_owner_and_exposes_http_llm_and_queue_me
         status="RETRY_WAIT",
         updated_at=old_ts,
     )
+    a_done = AnalysisStep(
+        run_id=proj_run.id,
+        workspace_id=test_workspace.id,
+        project_id=proj.id,
+        step_key="map:done",
+        stage="map",
+        input_hash="ah-done",
+        status="SUCCEEDED",
+        updated_at=old_ts,
+    )
     ep = PodcastEpisode(
         source_id=psrc.id,
         workspace_id=test_workspace.id,
@@ -124,7 +134,7 @@ async def test_g2_metrics_requires_local_owner_and_exposes_http_llm_and_queue_me
         lease_token=uuid4(),
         lease_until=old_ts,
     )
-    db_session.add_all([s_step, a_step, ep])
+    db_session.add_all([s_step, a_step, a_done, ep])
     await db_session.commit()
 
     record_llm_call(
@@ -172,6 +182,7 @@ async def test_g2_metrics_requires_local_owner_and_exposes_http_llm_and_queue_me
         resp = await client.get("/metrics", headers={"X-Api-Token": owner_token})
         assert resp.status_code == 200, resp.text
         assert resp.headers.get("content-type", "").startswith("text/plain")
+        assert resp.headers.get("cache-control") == "no-store"
         body = resp.text
         assert "careerpilot_http_requests_total" in body
         assert "careerpilot_http_request_duration_seconds_bucket" in body
@@ -184,11 +195,18 @@ async def test_g2_metrics_requires_local_owner_and_exposes_http_llm_and_queue_me
         assert 'careerpilot_worker_queue_depth{queue="project_analysis",status="RETRY_WAIT"} 1.0' in body
         assert 'careerpilot_worker_queue_depth{queue="podcast_episodes",status="generating"} 1.0' in body
         assert "careerpilot_worker_queue_oldest_age_seconds" in body
+        assert 'status="SUCCEEDED"' not in body
 
 
 def test_g2_normalize_http_path_prevents_cardinality_explosion():
     assert normalize_http_path({"path": "/api/v1/exams/12345/report"}) == "/api/v1/exams/{id}/report"
     assert normalize_http_path({"path": "/api/v1/projects/99/analyses/42"}) == "/api/v1/projects/{id}/analyses/{id}"
+    assert (
+        normalize_http_path({"path": "/api/v1/tasks/550e8400-e29b-41d4-a716-446655440000"})
+        == "/api/v1/tasks/{id}"
+    )
+    assert normalize_http_path({"path": "/api/v1/bank/questions/Q-ABC123/answer"}) == "/api/v1/bank/questions/{id}/answer"
+    assert normalize_http_path({"path": "/nonexistent/random-probe-abc123"}, status_code=404) == "/__unmatched__"
 
 
 def _collect_route_paths(router_or_app) -> set[str]:

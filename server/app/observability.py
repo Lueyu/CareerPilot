@@ -303,7 +303,7 @@ class RequestContextMiddleware:
 
                     record_http_request(
                         scope.get("method", "GET"),
-                        normalize_http_path(scope),
+                        normalize_http_path(scope, status_code=status_code),
                         status_code or 500,
                         duration_s,
                     )

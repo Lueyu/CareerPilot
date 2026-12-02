@@ -14,7 +14,9 @@ logger = logging.getLogger("careerpilot.prometheus")
 
 PROMETHEUS_REGISTRY = CollectorRegistry(auto_describe=True)
 
-_NUMERIC_SEGMENT_RE = re.compile(r"/\d+(?=/|$)")
+_PATH_ID_RE = re.compile(
+    r"/(?:\d+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{12,}|[A-Z]{1,8}-[A-Za-z0-9]{4,})(?=/|$)"
+)
 
 HTTP_REQUESTS_TOTAL = Counter(
     "careerpilot_http_requests_total",
@@ -90,12 +92,14 @@ WORKER_QUEUE_OLDEST_AGE_SECONDS = Gauge(
 )
 
 
-def normalize_http_path(scope: Mapping[str, Any]) -> str:
+def normalize_http_path(scope: Mapping[str, Any], status_code: int | None = None) -> str:
     """Return a bounded, templated route path to prevent Prometheus label cardinality explosions."""
     route = scope.get("route")
     route_path = getattr(route, "path", None) if route is not None else None
+    if route_path is None and status_code == 404:
+        return "/__unmatched__"
     raw = str(route_path or scope.get("path") or "/")
-    templated = _NUMERIC_SEGMENT_RE.sub("/{id}", raw)
+    templated = _PATH_ID_RE.sub("/{id}", raw)
     return templated[:120]
 
 
@@ -155,83 +159,94 @@ _QUEUE_STATUSES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
+_QUEUE_STATUS_MAP: dict[str, tuple[str, ...]] = dict(_QUEUE_STATUSES)
+
+
 async def refresh_queue_metrics(session: AsyncSession) -> None:
     """Query bounded queue depth and oldest pending age directly from PostgreSQL."""
-    # Reset known status combinations first so resolved backlogs drop cleanly to 0.
-    for q_name, statuses in _QUEUE_STATUSES:
-        WORKER_QUEUE_OLDEST_AGE_SECONDS.labels(queue=q_name).set(0.0)
-        for st in statuses:
-            WORKER_QUEUE_DEPTH.labels(queue=q_name, status=st).set(0.0)
+    # Stage results locally before publishing synchronously so concurrent scrapes never see torn resets.
+    depths: dict[str, dict[str, float]] = {
+        q_name: {st: 0.0 for st in statuses} for q_name, statuses in _QUEUE_STATUSES
+    }
+    ages: dict[str, float] = {q_name: 0.0 for q_name, _ in _QUEUE_STATUSES}
 
     try:
         from app.models.assessment import ScoringStep
 
+        allowed = _QUEUE_STATUS_MAP["assessment_scoring"]
         async with session.begin_nested():
             await session.execute(text("SET LOCAL lock_timeout = '1s'"))
             rows = (
                 await session.execute(
-                    select(ScoringStep.status, func.count()).group_by(ScoringStep.status)
+                    select(ScoringStep.status, func.count())
+                    .where(ScoringStep.status.in_(allowed))
+                    .group_by(ScoringStep.status)
                 )
             ).all()
             for st, cnt in rows:
-                WORKER_QUEUE_DEPTH.labels(queue="assessment_scoring", status=str(st)).set(float(cnt))
+                depths["assessment_scoring"][str(st)] = float(cnt)
             oldest_age = await session.scalar(
                 select(func.extract("epoch", func.now() - func.min(ScoringStep.created_at))).where(
                     ScoringStep.status.in_(("QUEUED", "RUNNING", "RETRY_WAIT"))
                 )
             )
-            WORKER_QUEUE_OLDEST_AGE_SECONDS.labels(queue="assessment_scoring").set(
-                max(0.0, float(oldest_age)) if oldest_age is not None else 0.0
-            )
+            ages["assessment_scoring"] = max(0.0, float(oldest_age)) if oldest_age is not None else 0.0
     except Exception as exc:
         logger.debug("assessment_scoring queue scrape skipped (%s)", type(exc).__name__)
 
     try:
         from app.models.project_analysis import AnalysisStep
 
+        allowed = _QUEUE_STATUS_MAP["project_analysis"]
         async with session.begin_nested():
             await session.execute(text("SET LOCAL lock_timeout = '1s'"))
             rows = (
                 await session.execute(
-                    select(AnalysisStep.status, func.count()).group_by(AnalysisStep.status)
+                    select(AnalysisStep.status, func.count())
+                    .where(AnalysisStep.status.in_(allowed))
+                    .group_by(AnalysisStep.status)
                 )
             ).all()
             for st, cnt in rows:
-                WORKER_QUEUE_DEPTH.labels(queue="project_analysis", status=str(st)).set(float(cnt))
+                depths["project_analysis"][str(st)] = float(cnt)
             oldest_age = await session.scalar(
                 select(func.extract("epoch", func.now() - func.min(AnalysisStep.updated_at))).where(
                     AnalysisStep.status.in_(("QUEUED", "RUNNING", "RETRY_WAIT"))
                 )
             )
-            WORKER_QUEUE_OLDEST_AGE_SECONDS.labels(queue="project_analysis").set(
-                max(0.0, float(oldest_age)) if oldest_age is not None else 0.0
-            )
+            ages["project_analysis"] = max(0.0, float(oldest_age)) if oldest_age is not None else 0.0
     except Exception as exc:
         logger.debug("project_analysis queue scrape skipped (%s)", type(exc).__name__)
 
     try:
         from app.models.podcast import PodcastEpisode
 
+        allowed = _QUEUE_STATUS_MAP["podcast_episodes"]
         async with session.begin_nested():
             await session.execute(text("SET LOCAL lock_timeout = '1s'"))
             rows = (
                 await session.execute(
-                    select(PodcastEpisode.status, func.count()).group_by(PodcastEpisode.status)
+                    select(PodcastEpisode.status, func.count())
+                    .where(PodcastEpisode.status.in_(allowed))
+                    .group_by(PodcastEpisode.status)
                 )
             ).all()
             for st, cnt in rows:
-                WORKER_QUEUE_DEPTH.labels(queue="podcast_episodes", status=str(st)).set(float(cnt))
+                depths["podcast_episodes"][str(st)] = float(cnt)
             oldest_lease = await session.scalar(
                 select(func.extract("epoch", func.now() - func.min(PodcastEpisode.lease_until))).where(
                     PodcastEpisode.status.in_(("generating", "synthesizing")),
                     PodcastEpisode.lease_until.is_not(None),
                 )
             )
-            WORKER_QUEUE_OLDEST_AGE_SECONDS.labels(queue="podcast_episodes").set(
-                max(0.0, float(oldest_lease)) if oldest_lease is not None else 0.0
-            )
+            ages["podcast_episodes"] = max(0.0, float(oldest_lease)) if oldest_lease is not None else 0.0
     except Exception as exc:
         logger.debug("podcast_episodes queue scrape skipped (%s)", type(exc).__name__)
+
+    for q_name, statuses in _QUEUE_STATUSES:
+        WORKER_QUEUE_OLDEST_AGE_SECONDS.labels(queue=q_name).set(ages[q_name])
+        for st in statuses:
+            WORKER_QUEUE_DEPTH.labels(queue=q_name, status=st).set(depths[q_name][st])
 
 
 async def render_prometheus_metrics(session: AsyncSession | None = None) -> tuple[bytes, str]:
