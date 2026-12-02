@@ -748,23 +748,32 @@ def _change_context(diff, claims, language):
 
 
 def _split_source(source, limit=8000, *, language: Locale = 'zh-CN'):
-    chunks, current, size, start = [], [], 0, 1
-    lines = source['content'].splitlines()
-    for n, line in enumerate(lines, 1):
-        if len(line) + 20 > limit:
-            raise StageError('INPUT_TOO_LARGE', '源码包含超过阶段预算的单行，请调整读取预算；未截断行号证据')
-        amount = len(line) + len(str(n)) + 3
-        if current and size + amount > limit:
-            chunks.append({'start_line': start, 'end_line': n - 1, 'content': '\n'.join(current)})
-            current, size, start = [], 0, n
-        current.append(f'{n}: {line}')
-        size += amount
-    if current:
-        chunks.append({'start_line': start, 'end_line': len(lines), 'content': '\n'.join(current)})
-    return [{**chunk, 'source_id': source['source_id'], 'source_version': source['source_revision'], 'path': source['path'],
-             'encoding': source.get('encoding', 'utf-8'),
-             'normalizations': [n for n in source.get('normalizations', []) if chunk['start_line'] <= n['line'] <= chunk['end_line']],
-             'normalization_note': report_message('paths.normalization_note', language)} for chunk in chunks]
+    from app.services.hybrid_rag import chunk_source_line_ranges
+
+    def _raise_too_large(_line_no: int, _line: str) -> None:
+        raise StageError('INPUT_TOO_LARGE', '源码包含超过阶段预算的单行，请调整读取预算；未截断行号证据')
+
+    chunks = chunk_source_line_ranges(
+        source['path'],
+        source['content'],
+        limit=limit,
+        on_line_too_large=_raise_too_large,
+    )
+    return [{
+        'start_line': chunk['start_line'],
+        'end_line': chunk['end_line'],
+        'content': chunk['content'],
+        'symbols': chunk.get('symbols', []),
+        'source_id': source['source_id'],
+        'source_version': source['source_revision'],
+        'path': source['path'],
+        'encoding': source.get('encoding', 'utf-8'),
+        'normalizations': [
+            n for n in source.get('normalizations', [])
+            if chunk['start_line'] <= n['line'] <= chunk['end_line']
+        ],
+        'normalization_note': report_message('paths.normalization_note', language),
+    } for chunk in chunks]
 
 
 def _baseline_artifacts(context):
