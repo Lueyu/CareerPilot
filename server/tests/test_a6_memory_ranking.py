@@ -106,7 +106,7 @@ def test_equal_relevance_prefers_fresher_observation_via_time_decay():
 @pytest.mark.asyncio
 async def test_a6_joint_ranking_across_chat_learning_bank_and_project(db_session, test_workspace):
     now = datetime.now(timezone.utc)
-    skill = Skill(key=f"a6-rag-{uuid4().hex[:8]}", name="RAG")
+    skill = Skill(key=f"a6-rag-{uuid4().hex[:8]}", name=f"A6 Memory Fixture {uuid4().hex[:8]}")
     proj = Project(
         workspace_id=test_workspace.id,
         name="AgentCore",
@@ -217,7 +217,7 @@ async def test_a6_joint_ranking_across_chat_learning_bank_and_project(db_session
                 meta={"project_id": proj.id, "source_revision": "sha1", "excerpts": []},
             )
         )
-    await db_session.commit()
+    await db_session.flush()
 
     psrc = await project_sources(
         db_session, test_workspace.id, [], proj.id, query="怎么防止内网地址探测与 DNS Rebinding"

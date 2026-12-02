@@ -13,6 +13,7 @@ from app.models.study_chat import StudyMessage
 from app.services import study_chat as worker
 from app.services.llm import LLMCallResult, ToolCallItem
 from app.services.study_blocks import extract_blocks
+from app.services.agent_tools import get_study_chat_native_tools
 from app.services.study_teaching_tools import (
     TEACHING_VISUAL_TOOLS,
     validate_visual_tool_call,
@@ -312,7 +313,7 @@ async def test_study_chat_native_tool_calls_silent_degradation_and_followup(monk
     row = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == rid))
     assert row is not None and row.status == "completed"
     assert "KV Cache" in row.content
-    assert len(received_tools) == 1 and len(received_tools[0]) == 11
+    assert len(received_tools) == 1 and len(received_tools[0]) == len(get_study_chat_native_tools())
     blocks = (row.coach or {}).get("blocks") or []
     assert len(blocks) == 1
     assert blocks[0]["type"] == "analogy_card"
@@ -434,7 +435,8 @@ async def test_study_chat_tool_followup_prefix_cache_http400_fallback_and_text_o
     await worker.generate_reply(sent["assistant_message_id"], 1)
     row = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == sent["assistant_message_id"]))
     assert row is not None and row.status == "completed"
-    assert followup_seen == [(True, 11, "auto"), (True, 11, "none")]
+    expected_tool_count = len(get_study_chat_native_tools())
+    assert followup_seen == [(True, expected_tool_count, "auto"), (True, expected_tool_count, "none")]
     calls = (row.coach or {}).get("trace", {}).get("calls", [])
     assert len(calls) == 2
     assert calls[0]["billing_call_id"] == "bill-1" and calls[0]["outcome"] == "completed"

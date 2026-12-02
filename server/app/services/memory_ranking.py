@@ -68,7 +68,8 @@ _IDENTITY_ANCHOR_TYPES: frozenset[str] = frozenset(
 def memory_importance(row: MemoryItem) -> float:
     base = _TYPE_IMPORTANCE.get(row.mtype, 0.85)
     user_boost = 1.05 if row.source == "USER" else 1.0
-    conf = float(row.extract_confidence) if row.extract_confidence is not None else 0.9
+    raw_conf = float(row.extract_confidence) if row.extract_confidence is not None else 0.9
+    conf = raw_conf if math.isfinite(raw_conf) else 0.9
     conf_factor = 0.92 + 0.08 * max(0.0, min(1.0, conf))
     return round(base * user_boost * conf_factor, 6)
 
@@ -117,8 +118,9 @@ def memory_relevance(
     axes_m = active_concept_axes(content_low)
     shared_axes = set(axes_q) & set(axes_m)
     concept_cov = 0.0
-    if axes_q and shared_axes:
-        concept_cov = sum(min(axes_q[a], axes_m[a]) for a in shared_axes) / sum(axes_q.values())
+    denom = sum(axes_q.values()) if axes_q else 0.0
+    if shared_axes and denom > 1e-12:
+        concept_cov = sum(min(axes_q[a], axes_m[a]) for a in shared_axes) / denom
 
     raw_rel = 0.45 * dense_sim + 0.35 * tok_cov + 0.40 * concept_cov
     # Preserve a mild baseline floor for core identity memories (`CareerGoal` / `Preference`)

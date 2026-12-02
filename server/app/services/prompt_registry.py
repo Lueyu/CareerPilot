@@ -355,6 +355,19 @@ def _resolve_visual_tools() -> Sequence[Mapping[str, Any]]:
     return TEACHING_VISUAL_TOOLS
 
 
+# 2b. study_chat.agent_tools
+def _resolve_agent_tools_prompts() -> dict[str, Any]:
+    from app.services.agent_tools import agent_tools_prompt
+
+    return {lang: agent_tools_prompt(lang) for lang in LOCALES}  # type: ignore[arg-type]
+
+
+def _resolve_agent_tools() -> Sequence[Mapping[str, Any]]:
+    from app.services.agent_tools import get_study_chat_native_tools
+
+    return get_study_chat_native_tools()
+
+
 # 3. judge.strict
 def _resolve_judge_strict_prompts() -> dict[str, Any]:
     from app.services.assessment_rubric import Judgement
@@ -571,6 +584,15 @@ def _create_default_registry() -> PromptRegistry:
             eval_gates=("auto_quality",),
             resolve_prompts=_resolve_visual_tools_prompts,
             resolve_tools=_resolve_visual_tools,
+        ),
+        PromptBundleSpec(
+            bundle_id="study_chat.agent_tools",
+            bundle_version="careerpilot-agent-tools-v1",
+            category="tool_schema",
+            description="Study chat native tool suite combining visual cards and bounded ReAct workspace evidence tools.",
+            eval_gates=("auto_quality",),
+            resolve_prompts=_resolve_agent_tools_prompts,
+            resolve_tools=_resolve_agent_tools,
         ),
         PromptBundleSpec(
             bundle_id="judge.strict",

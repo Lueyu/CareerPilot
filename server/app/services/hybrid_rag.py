@@ -457,7 +457,7 @@ def _ast_python_spans(content: str, total_lines: int) -> list[tuple[int, int, st
     """Return ordered `(start_line, end_line, symbol_label)` blocks for Python AST."""
     try:
         tree = ast.parse(content)
-    except SyntaxError:
+    except (SyntaxError, ValueError, RecursionError):
         return []
 
     raw_units: list[tuple[int, int, str]] = []
@@ -888,7 +888,8 @@ async def sync_workspace_library_chunks(
         )
     ).all()
     for imp_id, imp_meta in imp_rows:
-        raw_sets = (imp_meta or {}).get("interview_sets")
+        safe_meta = imp_meta if isinstance(imp_meta, dict) else {}
+        raw_sets = safe_meta.get("interview_sets")
         if not isinstance(raw_sets, list):
             continue
         for ord_idx, entry in enumerate(raw_sets):
@@ -1098,6 +1099,7 @@ async def retrieve_library_hybrid(
     skill_ids: set[int],
     mode: RetrievalMode | None = None,
     limit: int = TOP_K_FINAL,
+    apply_per_kind_cap: bool = True,
 ) -> dict[str, Any]:
     """Execute structured Hybrid RAG (`chunked_bm25` / `hybrid_rrf` / `hybrid_rrf_rerank`)."""
     active_mode = mode or current_retrieval_mode()
@@ -1317,8 +1319,9 @@ async def retrieve_library_hybrid(
         reranked_chunks,
         score_fn=lambda item: float(item["rerank_score"]),
     )
+    chosen = _cap_docs_per_kind(doc_candidates, limit) if apply_per_kind_cap else doc_candidates[:limit]
     return _materialize_library_response(
-        _cap_docs_per_kind(doc_candidates, limit),
+        chosen,
         terms=list(terms) or q_tokens[:6],
         q_tokens=q_tokens,
         all_matched_docs=doc_candidates,
@@ -1476,7 +1479,8 @@ async def search_bank_paginated(
         query,
         terms=[],
         skill_ids=set(),
-        limit=bounded_offset + bounded_limit + 5,
+        limit=bounded_offset + bounded_limit + 10,
+        apply_per_kind_cap=False,
     )
     items = [s for s in raw["sources"] if s["kind"] != "library_summary"]
     if source_kinds:
