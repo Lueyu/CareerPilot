@@ -4,7 +4,8 @@ import re
 from typing import TypedDict
 
 from fastapi import HTTPException
-from sqlalchemy import Text, cast, func, or_, select
+from sqlalchemy import Text, cast, func, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
 from app.i18n import Locale
@@ -175,14 +176,70 @@ def _question_match_filters(terms, skill_ids):
 
 
 def _set_titles(entry) -> list[str]:
-    return [str(question.get("title") or "") for question in entry.get("questions") or []]
+    questions = entry.get("questions") if isinstance(entry, dict) else None
+    if not isinstance(questions, list):
+        return []
+    return [
+        str(question.get("title") or "")
+        for question in questions
+        if isinstance(question, dict)
+    ]
 
 
-def _set_hit(entry, terms) -> bool:
-    if not terms:
-        return True
-    haystack = " ".join([str(entry.get("title") or ""), str(entry.get("project_name") or ""), *_set_titles(entry)]).casefold()
-    return any(term.casefold() in haystack for term in terms)
+def _ilike_pattern(term: str) -> str:
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+_INTERVIEW_SET_SQL = text(
+    """
+    WITH entries AS (
+        SELECT
+            i.id AS session_id,
+            s.ord AS entry_ord,
+            s.entry AS entry
+        FROM import_sessions i
+        CROSS JOIN LATERAL jsonb_array_elements(
+            CASE
+                WHEN jsonb_typeof(i.meta -> 'interview_sets') = 'array'
+                THEN i.meta -> 'interview_sets'
+                ELSE '[]'::jsonb
+            END
+        ) WITH ORDINALITY AS s(entry, ord)
+        WHERE i.workspace_id = :ws_id
+          AND jsonb_typeof(s.entry) = 'object'
+    ),
+    matched AS (
+        SELECT session_id, entry_ord, entry
+        FROM entries
+        WHERE (
+            cardinality(CAST(:patterns AS text[])) = 0
+            OR EXISTS (
+                SELECT 1
+                FROM unnest(CAST(:patterns AS text[])) AS pat
+                WHERE COALESCE(entry ->> 'title', '') ILIKE pat ESCAPE '\\'
+                   OR COALESCE(entry ->> 'project_name', '') ILIKE pat ESCAPE '\\'
+                   OR EXISTS (
+                       SELECT 1
+                       FROM jsonb_array_elements(
+                           CASE
+                               WHEN jsonb_typeof(entry -> 'questions') = 'array'
+                               THEN entry -> 'questions'
+                               ELSE '[]'::jsonb
+                           END
+                       ) AS q
+                       WHERE jsonb_typeof(q) = 'object'
+                         AND COALESCE(q ->> 'title', '') ILIKE pat ESCAPE '\\'
+                   )
+            )
+        )
+    )
+    SELECT entry, COUNT(*) OVER () AS total_hits
+    FROM matched
+    ORDER BY session_id DESC, entry_ord DESC
+    LIMIT 6
+    """
+)
 
 
 async def library_sources(session, workspace_id, question, *, inventory: bool = False,
@@ -197,6 +254,18 @@ async def library_sources(session, workspace_id, question, *, inventory: bool = 
     sources: list[dict] = []
 
     clause = bank_list_question_clause(workspace_id)
+    if not inventory and isinstance(session, AsyncSession):
+        from app.services.hybrid_rag import current_retrieval_mode, retrieve_library_hybrid
+
+        if current_retrieval_mode() != "lexical":
+            return await retrieve_library_hybrid(
+                session,
+                workspace_id,
+                question,
+                terms=terms,
+                skill_ids=skill_ids,
+            )
+
     bank_query = select(Question).where(clause)
     match = _question_match_filters(terms, skill_ids)
     if match is not None:
@@ -225,14 +294,12 @@ async def library_sources(session, workspace_id, question, *, inventory: bool = 
             "主题": row.topic, "标签": (row.tags or [])[:6], "来源": row.source_type,
         }, "question_material"))
 
-    set_imports = (await session.scalars(select(ImportSession).where(
-        ImportSession.workspace_id == workspace_id,
-        ImportSession.meta["interview_sets"].as_string().is_not(None),
-    ).order_by(ImportSession.id.desc()))).all()
-    entries = [entry for imported in set_imports
-               for entry in reversed((imported.meta or {}).get("interview_sets", []))]
-    set_hits = [entry for entry in entries if _set_hit(entry, terms)]
-    for entry in set_hits[:6]:
+    patterns = [_ilike_pattern(term) for term in terms]
+    set_page = (await session.execute(
+        _INTERVIEW_SET_SQL, {"ws_id": workspace_id, "patterns": patterns},
+    )).all()
+    set_total = int(set_page[0][1]) if set_page else 0
+    for entry, _ in set_page:
         titles = _set_titles(entry)
         matched = [title for title in titles
                    if not terms or any(term.casefold() in title.casefold() for term in terms)]
@@ -242,22 +309,39 @@ async def library_sources(session, workspace_id, question, *, inventory: bool = 
                                    "题目数": len(titles), "命中题目": (matched or titles)[:8],
                                }, "imported_interview_notes"))
 
-    note_rows = (await session.execute(
-        select(StudyNote, StudyNoteVersion).join(
-            StudyNoteVersion, StudyNoteVersion.id == StudyNote.current_version_id
-        ).where(StudyNote.workspace_id == workspace_id).order_by(StudyNote.updated_at.desc())
-    )).all()
-    note_hits = [(note, version) for note, version in note_rows
-                 if not terms or any(term.casefold() in f"{note.title}\n{version.body}".casefold()
-                                     for term in terms)]
-    for note, version in note_hits[:3]:
-        sources.append(excerpt("library_note", note.id, f"学习资料 · {note.title}", {
-            "笔记": note.title, "摘录": version.body[:240], "更新于": note.updated_at.isoformat(),
+    note_query = (
+        select(
+            StudyNote.id,
+            StudyNote.title,
+            StudyNote.updated_at,
+            func.left(StudyNoteVersion.body, 240),
+            func.count().over(),
+        )
+        .join(StudyNoteVersion, StudyNoteVersion.id == StudyNote.current_version_id)
+        .where(StudyNote.workspace_id == workspace_id)
+    )
+    if terms:
+        note_query = note_query.where(
+            or_(*[
+                or_(
+                    StudyNote.title.icontains(term, autoescape=True),
+                    StudyNoteVersion.body.icontains(term, autoescape=True),
+                )
+                for term in terms
+            ])
+        )
+    note_page = (
+        await session.execute(note_query.order_by(StudyNote.updated_at.desc(), StudyNote.id.desc()).limit(3))
+    ).all()
+    note_total = int(note_page[0][4]) if note_page else 0
+    for note_id, note_title, updated_at, snippet, _ in note_page:
+        sources.append(excerpt("library_note", note_id, f"学习资料 · {note_title}", {
+            "笔记": note_title, "摘录": snippet, "更新于": updated_at.isoformat(),
         }, "learning_record"))
 
-    summary = {"检索词": terms, "题库命中": bank_total, "面经套题命中": len(set_hits),
-               "学习资料命中": len(note_hits)}
-    if not rows and not set_hits and not note_hits:
+    summary = {"检索词": terms, "题库命中": bank_total, "面经套题命中": set_total,
+               "学习资料命中": note_total}
+    if not rows and not set_total and not note_total:
         summary["提示"] = "资料库中未找到与检索词匹配的条目。可以导入面经，或在题库添加相关题目后再问。"
     sources.insert(0, excerpt("library_summary", 0, "资料库检索结果", summary, "scope"))
     return {"sources": sources, "inventory": None}
@@ -374,12 +458,12 @@ async def entry_context(session, ws, body):
     return context
 
 
-async def project_sources(session, workspace_id, skill_ids, project_id):
-    query = select(Project).options(lazyload("*")).where(
+async def project_sources(session, workspace_id, skill_ids, project_id, *, query: str = ""):
+    query_stmt = select(Project).options(lazyload("*")).where(
         Project.workspace_id == workspace_id, Project.archived_at.is_(None))
     if project_id is not None:
-        query = query.where(Project.id == project_id)
-    projects = (await session.scalars(query.order_by(Project.id.desc()).limit(2))).all()
+        query_stmt = query_stmt.where(Project.id == project_id)
+    projects = (await session.scalars(query_stmt.order_by(Project.id.desc()).limit(2))).all()
     if project_id is not None and not projects:
         raise HTTPException(404, localized_message("errors.project_not_found"))
     if len(projects) != 1:
@@ -391,7 +475,14 @@ async def project_sources(session, workspace_id, skill_ids, project_id):
         if profile[key]:
             sources.append(excerpt(f"project_{key}", project.id, f"{project.name} · {PROFILE_LABELS[key]}",
                                    profile[key], "user_statement"))
-    for memory in reversed((await active_project_memories(session, workspace_id, project.id))[-2:]):
+    proj_memories = await active_project_memories(session, workspace_id, project.id)
+    if query.strip() and len(proj_memories) > 2:
+        from app.services.memory_ranking import rank_memories_hybrid
+
+        selected_memories = [row for row, _ in rank_memories_hybrid(proj_memories, query.strip())[:2]]
+    else:
+        selected_memories = list(reversed(proj_memories[-2:]))
+    for memory in selected_memories:
         fact = memory_fact(memory)
         sources.append(excerpt("project_memory", memory.id, project.name + " · 已确认的报告摘录", {
             "记录": fact["text"][:1300], "版本": fact["source_revision"],

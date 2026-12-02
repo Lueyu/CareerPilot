@@ -99,6 +99,29 @@ export interface LibraryInventory {
   }[];
 }
 
+interface ToolProposalPreviewField {
+  label: string;
+  value: string;
+}
+
+export interface ToolProposalBlock {
+  type?: "tool_proposal";
+  invocation_id: number;
+  session_id?: number | null;
+  message_id?: number | null;
+  tool_name: string;
+  side_effect_level: "PROPOSAL_WRITE" | string;
+  idempotency_key: string;
+  status: "PENDING_APPROVAL" | "APPROVED" | "EXECUTED" | "REJECTED";
+  title: string;
+  summary: string;
+  preview_fields?: ToolProposalPreviewField[];
+  arguments?: Record<string, unknown>;
+  result?: Record<string, unknown> | null;
+  reject_reason?: string | null;
+  revision: number;
+}
+
 export interface Message {
   workflow?: WorkflowMessageScope;
   id: number;
@@ -113,6 +136,7 @@ export interface Message {
   sources?: ChatSource[];
   action?: string;
   blocks?: TeachingBlock[];
+  tool_proposals?: ToolProposalBlock[];
   library_inventory?: LibraryInventory;
   model?: string | null;
   trace?: MessageTrace | null;

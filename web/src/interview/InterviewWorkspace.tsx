@@ -10,6 +10,9 @@ import InterviewShell from "./InterviewShell";
 import { InterviewAppearance } from "./appearance";
 import { ErrorBoundary, SkeletonCard } from "./kit";
 import { interviewLocation } from "./legacyLocation";
+import { OnboardingProvider } from "./onboarding/OnboardingContext";
+import OnboardingWizard from "./onboarding/OnboardingWizard";
+import SpotlightTour from "./onboarding/SpotlightTour";
 import "./interview.css";
 import "./styles/tokens-v4.css";
 import "./kit/kit.css";
@@ -44,40 +47,44 @@ export default function InterviewWorkspace() {
             </div>
           }
         >
-          <Routes>
-            <Route element={<InterviewShell />}>
+          <OnboardingProvider>
+            <Routes>
+              <Route path="/onboarding" element={<OnboardingWizard />} />
+              <Route element={<InterviewShell />}>
+                <Route
+                  path="/chat/:sessionId?"
+                  element={
+                    <ChatWorkspace
+                      renderExamConfig={(options) => <ExamConfiguration embedded {...options} />}
+                    />
+                  }
+                />
+                <Route path="/chat/exam" element={<ExamWorkspace />} />
+                <Route path="/library/:section?" element={<Library />} />
+                <Route path="/competency" element={<Competency />} />
+                <Route path="/settings" element={<InterviewSettings />} />
+                <Route path="/settings/account" element={<InterviewSettings />} />
+              </Route>
               <Route
-                path="/chat/:sessionId?"
+                path="/chat/exam/:attemptId"
                 element={
-                  <ChatWorkspace
-                    renderExamConfig={(options) => <ExamConfiguration embedded {...options} />}
-                  />
+                  <div className="ia-focus">
+                    <ExamWorkspace />
+                  </div>
                 }
               />
-              <Route path="/chat/exam" element={<ExamWorkspace />} />
-              <Route path="/library/:section?" element={<Library />} />
-              <Route path="/competency" element={<Competency />} />
-              <Route path="/settings" element={<InterviewSettings />} />
-              <Route path="/settings/account" element={<InterviewSettings />} />
-            </Route>
-            <Route
-              path="/chat/exam/:attemptId"
-              element={
-                <div className="ia-focus">
-                  <ExamWorkspace />
-                </div>
-              }
-            />
-            <Route
-              path="/chat/exam/:attemptId/report"
-              element={
-                <div className="ia-focus">
-                  <ExamWorkspace />
-                </div>
-              }
-            />
-            <Route path="*" element={<RedirectToInterview />} />
-          </Routes>
+              <Route
+                path="/chat/exam/:attemptId/report"
+                element={
+                  <div className="ia-focus">
+                    <ExamWorkspace />
+                  </div>
+                }
+              />
+              <Route path="*" element={<RedirectToInterview />} />
+            </Routes>
+            <SpotlightTour />
+          </OnboardingProvider>
         </Suspense>
       </ErrorBoundary>
       <WorkspaceSwitcher />

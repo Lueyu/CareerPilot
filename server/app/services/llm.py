@@ -184,11 +184,102 @@ def set_llm_config_cache(value: dict[str, Any] | None) -> None:
     _CACHE = None if value is None else {"provider": bool(value.get("provider")), "api_key": bool(value.get("api_key"))}
 
 
+LLM_SHARING_SETTING_KEY = "llm_sharing"
+
+
+def workspace_llm_setting_key(workspace_id: int) -> str:
+    return f"ws:{workspace_id}:llm"
+
+
+async def get_llm_sharing_config() -> dict[str, Any]:
+    """Return owner-controlled sharing policy for non-owner registered workspaces."""
+    cfg = get_settings()
+    default = {
+        "enabled": False,
+        "per_workspace_daily_limit_cny": str(cfg.private_llm_daily_budget_cny or "10"),
+    }
+    try:
+        from app.db import SessionLocal
+        from app.models import AppSetting
+
+        async with SessionLocal() as session:
+            row = (
+                await session.execute(select(AppSetting).where(AppSetting.key == LLM_SHARING_SETTING_KEY))
+            ).scalar_one_or_none()
+        if row and isinstance(row.value, dict):
+            return {
+                "enabled": bool(row.value.get("enabled", False)),
+                "per_workspace_daily_limit_cny": str(
+                    row.value.get("per_workspace_daily_limit_cny") or default["per_workspace_daily_limit_cny"]
+                ),
+            }
+    except Exception:
+        return default
+    return default
+
+
+async def get_workspace_llm_config(workspace_id: int | None, *, is_owner: bool = True) -> dict[str, Any]:
+    """Resolve effective LLM config for a workspace: BYOK -> Owner/Shared default -> none."""
+    if workspace_id is not None:
+        key = workspace_llm_setting_key(workspace_id)
+        try:
+            from app.db import SessionLocal
+            from app.models import AppSetting
+
+            async with SessionLocal() as session:
+                row = (await session.execute(select(AppSetting).where(AppSetting.key == key))).scalar_one_or_none()
+            if row and isinstance(row.value, dict):
+                opened = open_setting(key, row.value)
+                if opened.get("provider") and opened.get("api_key"):
+                    return {
+                        "provider": opened.get("provider", ""),
+                        "base_url": opened.get("base_url", ""),
+                        "model": opened.get("model", ""),
+                        "api_key": opened.get("api_key", ""),
+                        "source": "byok",
+                    }
+        except SecretStorageError:
+            raise
+        except Exception:
+            pass
+
+    global_cfg = await get_llm_config()
+    has_global = bool(global_cfg.get("provider") and global_cfg.get("api_key"))
+    if has_global:
+        if is_owner:
+            return {**global_cfg, "source": "owner_default"}
+        sharing = await get_llm_sharing_config()
+        if sharing["enabled"]:
+            return {
+                **global_cfg,
+                "source": "shared",
+                "daily_limit_cny": sharing["per_workspace_daily_limit_cny"],
+            }
+
+    return {"provider": "", "base_url": "", "model": "", "api_key": "", "source": "none"}
+
+
 class AgentAdapter:
     """Stateless LLM gateway adapter. Every call owns its isolated diagnostic state."""
 
     async def _effective(self) -> dict[str, Any]:
         return await get_llm_config()
+
+    async def _effective_for_workspace(self, workspace_id: int) -> dict[str, Any]:
+        is_owner = True
+        try:
+            from app.db import SessionLocal
+            from app.models.auth import AuthAccount
+
+            async with SessionLocal() as session:
+                acct = (
+                    await session.execute(select(AuthAccount).where(AuthAccount.workspace_id == workspace_id))
+                ).scalar_one_or_none()
+                if acct is not None:
+                    is_owner = bool(acct.is_owner)
+        except Exception:
+            is_owner = True
+        return await get_workspace_llm_config(workspace_id, is_owner=is_owner)
 
     @property
     def active(self) -> bool:
@@ -221,12 +312,18 @@ class AgentAdapter:
         billing_scope: BillingScope | None = None,
         billing_override: Any = None,
         meta_sink: dict[str, Any] | None = None,
+        prompt_bundle: str | None = None,
     ) -> LLMCallResult:
         """Send a native multi-turn messages sequence and return an immutable LLMCallResult."""
         call_meta: dict[str, Any] = meta_sink if meta_sink is not None else {}
         call_meta.clear()
         if cfg is None:
-            cfg = await self._effective()
+            ws_id = billing_scope.workspace_id if billing_scope is not None else None
+            effective_fn = getattr(self._effective, "__func__", self._effective)
+            if ws_id is not None and effective_fn is _DEFAULT_ADAPTER_EFFECTIVE:
+                cfg = await self._effective_for_workspace(ws_id)
+            else:
+                cfg = await self._effective()
         try:
             wire_messages = normalize_messages(messages)
         except ValueError:
@@ -279,6 +376,23 @@ class AgentAdapter:
             reasoning_effort=reasoning_effort,
         )
 
+        try:
+            from app.services.prompt_registry import resolve_call_fingerprint
+
+            fp = resolve_call_fingerprint(
+                wire_messages,
+                tools,
+                explicit_bundle=prompt_bundle,
+                span_name=span_name,
+            )
+            prompt_bundle_version: str = fp.bundle_version
+            prompt_sha256: str | None = fp.prompt_sha256
+            tool_schema_sha256: str | None = fp.tool_schema_sha256
+        except Exception:
+            prompt_bundle_version = "unregistered"
+            prompt_sha256 = None
+            tool_schema_sha256 = None
+
         t0 = time.perf_counter()
         retries = 0
         call_meta.update(
@@ -286,7 +400,11 @@ class AgentAdapter:
             response_headers_received=False,
             response_body_complete=False,
             transport_events=[],
+            prompt_bundle_version=prompt_bundle_version,
+            prompt_sha256=prompt_sha256,
         )
+        if tool_schema_sha256 is not None:
+            call_meta["tool_schema_sha256"] = tool_schema_sha256
         request_kind = "UNKNOWN"
 
         async def record_transport_event(event: str, info: dict[str, Any]) -> None:
@@ -641,7 +759,11 @@ class AgentAdapter:
                         "ok": ok,
                         "cost_note": cost_basis,
                         "billing_call_id": call_id,
+                        "prompt_bundle_version": prompt_bundle_version,
+                        "prompt_sha256": prompt_sha256,
                     }
+                    if tool_schema_sha256 is not None:
+                        detail["tool_schema_sha256"] = tool_schema_sha256
                     add_span(
                         session,
                         trace,
@@ -676,6 +798,9 @@ class AgentAdapter:
                     cost_basis=cost_basis,
                     billing_call_id=call_id,
                     workspace_id=billing_scope.workspace_id if billing_scope else None,
+                    prompt_bundle_version=prompt_bundle_version,
+                    prompt_sha256=prompt_sha256,
+                    tool_schema_sha256=tool_schema_sha256,
                 )
             except Exception:
                 record_failure(FailureCode.METRIC_WRITE)
@@ -699,6 +824,7 @@ class AgentAdapter:
         cfg: dict[str, Any] | None = None,
         repair_shots: int = 0,
         billing_scope: BillingScope | None = None,
+        prompt_bundle: str | None = None,
         **kwargs: Any,
     ):
         """Schema-constrained completion (`json_schema` strict -> `json_object` + optional repair, B8)."""
@@ -711,6 +837,7 @@ class AgentAdapter:
             cfg=cfg,
             repair_shots=repair_shots,
             billing_scope=billing_scope,
+            prompt_bundle=prompt_bundle,
             **kwargs,
         )
 
@@ -732,6 +859,9 @@ class AgentAdapter:
         cost_basis: str,
         billing_call_id: str,
         workspace_id: int | None,
+        prompt_bundle_version: str | None = None,
+        prompt_sha256: str | None = None,
+        tool_schema_sha256: str | None = None,
     ) -> None:
         """写入 agent_metrics 一行。优先复用调用方会话; 否则开独立会话提交。"""
         from app.models.metric import AgentMetric
@@ -756,6 +886,9 @@ class AgentAdapter:
             stream=bool(stream),
             correlation_id=(current_correlation_id() or "")[:128] or None,
             trace_id=(current_trace_id() or "")[:128] or None,
+            prompt_bundle_version=(prompt_bundle_version or "")[:80] or None,
+            prompt_sha256=(prompt_sha256 or "")[:64] or None,
+            tool_schema_sha256=(tool_schema_sha256 or "")[:64] or None,
         )
         if session is not None:
             session.add(metric)
@@ -767,4 +900,5 @@ class AgentAdapter:
             await own.commit()
 
 
+_DEFAULT_ADAPTER_EFFECTIVE = AgentAdapter._effective
 adapter = AgentAdapter()

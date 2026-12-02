@@ -47,6 +47,17 @@ class Settings(BaseSettings):
     # Offline enrollment source only. Runtime authentication never trusts this value.
     api_token: str = ""
 
+    # 统一账号认证与 OAuth 2.0 (v4.7): 未配第三方密钥时对应平台自动静默关闭
+    auth_allow_registration: bool = True
+    auth_public_origin: str = ""
+    auth_session_secret: str = ""
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    wechat_app_id: str = ""
+    wechat_app_secret: str = ""
+    github_client_id: str = ""
+    github_client_secret: str = ""
+
     # 可选静态托管: 指向前端构建产物目录(如 web/dist), 非空时 app 挂载 /assets 与 SPA 回退。
     static_dir: str = ""
     workspace_token_hashes: dict[str, str] = {}  # legacy migration reference only, never runtime authority

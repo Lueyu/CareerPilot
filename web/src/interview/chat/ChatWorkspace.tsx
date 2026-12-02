@@ -23,6 +23,7 @@ import { Icon as KitIcon } from "../kit/Icon";
 import { AIThinkingOrb } from "../kit/MotionFeedback";
 import { InlineExamTaskCard } from "../tasks/InlineExamTaskCard";
 import { useTaskCenter } from "../tasks/TaskCenterContext";
+import FirstActionStarters from "../onboarding/FirstActionStarters";
 import Composer, { type ComposerMode } from "./Composer";
 import ContextInspector, { type InspectorTab } from "./ContextInspector";
 import {
@@ -60,6 +61,7 @@ import {
   type WorkflowRun,
 } from "./model";
 import { Flashcards, PracticeCard } from "./PracticeCards";
+import { ToolProposalCard } from "./ToolProposalCard";
 import { Card } from "./ui";
 import { notifyHistory, sessionPath, sessionsPath, useConversation } from "./useConversation";
 import "./chat.css";
@@ -1019,6 +1021,10 @@ function Conversation({
                       <span>{label("粘贴 JD 对标能力差距", "Paste JD to benchmark gaps")}</span>
                     </button>
                   </div>
+                  <FirstActionStarters
+                    onStartLiveExam={() => open("exam")}
+                    onStartMock={() => handleModeChange("mock")}
+                  />
                 </section>
               )}
 
@@ -1162,9 +1168,11 @@ function Conversation({
                       />
                     )}
 
-                    {message.status === "completed" && !text && (
-                      <p>{message.blocks?.[0]?.summary || t("interview.message.empty")}</p>
-                    )}
+                    {message.status === "completed" &&
+                      !text &&
+                      !message.tool_proposals?.length && (
+                        <p>{message.blocks?.[0]?.summary || t("interview.message.empty")}</p>
+                      )}
 
                     {message.status === "completed" && message.blocks?.length ? (
                       <TeachingLayoutComposer
@@ -1173,6 +1181,18 @@ function Conversation({
                         sources={message.sources ?? []}
                         onRetest={(topic) => open("exam", topic)}
                       />
+                    ) : null}
+
+                    {message.status === "completed" && message.tool_proposals?.length ? (
+                      <div className="cp-hitl-stack">
+                        {message.tool_proposals.map((prop) => (
+                          <ToolProposalCard
+                            key={prop.invocation_id}
+                            proposal={prop}
+                            disabled={unavailable}
+                          />
+                        ))}
+                      </div>
                     ) : null}
 
                     {(message.status === "failed" || message.status === "interrupted") && (

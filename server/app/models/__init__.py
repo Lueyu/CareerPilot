@@ -4,6 +4,7 @@ from app.models.alert import AlertChannel, AlertCondition, AlertDelivery  # noqa
 from app.models.api_rate_limit import ApiRateBucket  # noqa: F401
 from app.models.app_setting import AppSetting  # noqa: F401
 from app.models.assessment import AnswerRevision, ScoringRun, ScoringStep  # noqa: F401
+from app.models.auth import AuthAccount, AuthSession, AuthThrottle, OAuthState, UserIdentity  # noqa: F401
 from app.models.background_task import BackgroundTask  # noqa: F401
 from app.models.competency import CompetencySnapshot  # noqa: F401
 from app.models.evidence import Evidence  # noqa: F401
@@ -38,11 +39,13 @@ from app.models.public_content import (  # noqa: F401
 from app.models.question import ImportItem, ImportSession, Question  # noqa: F401
 from app.models.question_generation import QuestionGeneration  # noqa: F401
 from app.models.retest_mapping import RetestCriterionMapping  # noqa: F401
+from app.models.search_chunk import SearchChunk  # noqa: F401
 from app.models.skill import JobStandard, JobStandardTarget, Skill, SkillState  # noqa: F401
 from app.models.study_chat import StudyInterviewQuestion, StudyMessage, StudySession
 from app.models.study_notes import StudyCard, StudyCardEvent, StudyNote, StudyNoteJob, StudyNoteVersion
 from app.models.study_practice import StudyPractice
 from app.models.telemetry import TelemetryEvent  # noqa: F401
+from app.models.tool_invocation import ToolInvocation  # noqa: F401
 from app.models.trace import DecisionRecord, Event, Trace, TraceSpan  # noqa: F401
 from app.models.workspace import User, Workspace, WorkspaceMember  # noqa: F401
 
@@ -57,4 +60,5 @@ __all__ = [
     "ContentPublicationRule", "ContentReleaseAudit",
     "Project", "ProjectScan", "ProjectFinding", "ProjectAnalysis", "ProjectResumeDraft", "CareerAsset", "AssetUpdateRun",
     "EvolutionCandidate", "EvolutionRun", "CompetencySnapshot", "JdSource",
+    "ToolInvocation",
 ]

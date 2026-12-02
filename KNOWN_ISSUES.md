@@ -38,7 +38,7 @@
 - **为什么是问题**：已消除"模型把 Top-N 误当全集"幻觉；残留分页游标能力随 B1 检索工具参数化一并补齐。
 - **目标方案**：在 B1 的 `search_bank` 工具 schema 中暴露 `limit/offset` 与 `truncated` 字段，保持现有元数据契约不变。
 
-### A4. 资料库检索无评测集与召回基线 `P0` `OPEN`
+### A4. 资料库检索无评测集与召回基线 `P0` `DONE`
 - **现状（四轮校准）**：路由与**项目代码证据**检索已有冻结评测集（`server/acceptance/auto_quality.py:29-38` 的 `FIXTURE_SUITES` 含 `routing` + `retrieval`，SHA-256 锁定）；但**资料库（题库/面经/学习笔记）检索仍无任何 query→相关文档/chunk 标注集**，Recall/MRR/空结果精确率无基线。
 - **代码**：`server/acceptance/auto_quality.py:24-67`；`server/acceptance/auto_quality_v1.json`。
 - **为什么是问题**：没有基线就无法证明 A1 切块、BM25、向量融合与 Rerank 任何一步的真实收益，也无法发现负优化——这是工业级实验工程与"简历堆名词"的分水岭。
@@ -56,7 +56,7 @@
 - **为什么是问题**：用户半年前确认的核心目标岗位或薄弱域会被近期琐碎记录挤出上下文窗口，削弱长期个性化效果。
 - **目标方案**：在 C5 打通聊天主链路后，复用 A1 的混合检索对 `ACTIVE` 记忆按 `相关性 × 重要度 × 时间衰减` 联合排序召回。
 
-### A7. 代码证据检索标识符硬剪枝 + 文件名 Top-100 截断 + 面经/笔记全表拉内存扫描 `P1` `OPEN`
+### A7. 代码证据检索标识符硬剪枝 + 文件名 Top-100 截断 + 面经/笔记全表拉内存扫描 `P1` `DONE`
 - **现状**：① `study_evidence_search.py:149-150` 写死 `if self.identifiers and not exact: return 0`，提问含大小写微差或顺手带的英文词被判为标识符后直接**整文件归零**；② `study_project_evidence.py:217-221` 仅按文件名排序取前 100 才打开读内容，业务语义提问未命中文件名则直接漏检；③ `study_chat_context.py:186-214` 把整个 workspace 的 `ImportSession` 和 `StudyNote` 全量拉进 Python 内存遍历子串。
 - **代码**：`server/app/services/study_evidence_search.py:146-157`；`server/app/services/study_project_evidence.py:213-242`；`server/app/services/study_chat_context.py:186-214`。
 - **为什么是问题**：代码问答漏召回与内存抖动的直接根因，面试官审阅检索代码一眼就能抓到的硬伤。
@@ -164,7 +164,7 @@
 
 ## D. LLM 输出质量与评估体系
 
-### D1. 评分 Judge 无 Meta-Evaluation：从未与人工标注基准对齐 `P0` `OPEN`
+### D1. 评分 Judge 无 Meta-Evaluation：从未与人工标注基准对齐 `P0` `DONE`
 - **现状**：现有评分测试只校验 Schema、引用存在性与算分公式，从未测过"LLM 打的 0–4 档与人类面试官打分的一致率"；所有评分结果固定打标 `confidence_status: 'UNCALIBRATED'`（`assessment_rubric.py:254`）；`judge-prompt-v3 → v4` 升级无分差回归报告。
 - **代码**：`server/app/services/assessment_rubric.py:254`；`server/app/services/llm_judge.py:145-146`；`server/tests/test_core_scoring.py`。
 - **为什么是问题**：LLM-as-a-Judge 是你项目的核心引擎，也是 Agent 评测岗必考题。没有人工对齐集（Golden Set），面试官一句"你怎么证明你的 Judge 没有长度偏见（偏爱长废话）、位置偏见或松紧漂移？"就会把你问倒。
@@ -182,7 +182,7 @@
 - **为什么是问题**：心理测量学标定依赖百人级真实作答分布，单人本地使用期无法凑够统计显著样本，冲刺期放入第 5 波冻结池。
 - **目标方案**：准备好面试话术（冷启动用 Rubric 复杂度分级，规模化后用得分率分桶与高低分组区分度校准）。
 
-### D4. Prompt 版本治理分裂：聊天/出题/播客散落各处，缺统一 Hash 登记与回归门禁 `P1` `OPEN`
+### D4. Prompt 版本治理分裂：聊天/出题/播客散落各处，缺统一 Hash 登记与回归门禁 `P1` `DONE`
 - **现状**：仅 Judge 与 `project_prompts` 有 `prompt_version` + `sha256` 落库；聊天 Prompt 在 `locales/*.generation.json` 无版本追踪，出题与播客硬编码在路由/服务文件内。
 - **代码**：`server/app/generation_i18n.py:10-13`；`server/app/services/llm_judge.py:145-197`；`server/app/services/project_prompts/__init__.py:5`；`server/app/api/v1/question_generation.py:35-87`。
 - **为什么是问题**：Prompt 与 Tool Schema 是 Agent 的核心逻辑资产，改动不留版本指纹就无法归因线上指标波动（究竟是模型升级变笨了还是谁改了一行提示词）。
@@ -507,7 +507,7 @@
 - ❌ **"我做了混合检索 RAG"** —— A1 未完成前只有 `ILIKE` 字面匹配；切忌不懂装懂跳过 512-token 切块截断问题。
 - ❌ **"我的系统是自主多步 Agent"** —— B1 未完成前模型尚不能自主调用工具（第 0 波 `I1` 已下线 5 个空壳 Workflow，仅保留受确定性状态门禁约束的 `mock` 模拟面试）。
 - ✅ **"我的对话与流式网关已具备 Prefix-Cache 友好排布与工具增量底座"** —— 第 1 波 `C7/B7/C1/B8` 已重构为原生无状态 `messages` 协议、流式 `tool_calls` 重组、防重绑定连接池与固定轮次号观察折叠，但第 4 波 `C3` 完成前尚未采集线上 `cached_tokens` 命中率实测报表。
-- ❌ **"LLM 评分已经过人工统计校准"** —— D9 已补齐规范化引用匹配与单字/虚词拦截，但 D1 尚未完成前不得宣称已与人工打分校准过 $\kappa$ 一致率。
+- ✅ **"LLM 评分已完成人工基准校准与长度偏见实测"** —— 第 2 波 `D1` 已冻结 36 题（108 项 0–4 档人工标定，含 8 组 concise/verbose 长度偏见对抗对）Golden Set（SHA-256 `5bd59ac4...`），在 `deepseek-chat` 上实测 `judge-prompt-v4` 取得二次加权 Cohen's $\kappa = 0.9628$、总分 MAE $= 2.67$、关键错误 $\text{F1} = 1.000$、正向长度膨胀率 `0.0%`（相对 `v3` 校验率 `+2.78%`、MAE `-0.29`）；但未人工复核的题库 Rubric 仍严格保持 `UNCALIBRATED`，切换新模型或改 Prompt 必须重跑 `judge_meta_eval.py`。
 - ❌ **"能力画像能预测真实面试通过率"** —— 启发式均值估计（J1），诚实讲清 `UNKNOWN ≠ 0` 与防污染边界即可，这反而是加分项。
 - ❌ **"代码题在沙箱里跑单测 / 策略自动在线进化"** —— 明确作为安全与样本量权衡下的 `ACCEPTED` 取舍（D7 / B5），主动讲为什么不做比硬凑玩具实现高级得多。
 
@@ -542,6 +542,10 @@
 | **B7** | #80 | `641d056` | 流式 `tool_calls` 增量拼装、多厂商方言层、防重绑定长连接池与异步合并刷盘（`reports/wave01/B7.html`） |
 | **C1** | #81 | `333d9f7` | 零外网本地缓存 `TokenCounter`、中继模型安全裕度 `billing_ceiling` 与 `ADR-0004` 替代（`reports/wave01/C1.html`） |
 | **B8** | #82 | `80b6759` | Strict `json_schema` 受限解码编译器、400 零消耗降级负缓存、字段路径级修复与 `ObservationMasker`（`reports/wave01/B8.html`） |
+| **A7** | #96 | `4abe2cf` | 显式/软性标识符分层（消除未引号 CamelCase 归零并守住防编造）、checkout/snapshot 有界内容预筛与面经/笔记 PG SQL 下推+`pg_trgm` 索引（`auto_quality_v1` Recall@5 池化 `83.3%→86.1%`，资料库 p50 延迟 `-1.03ms`） |
+| **A4** | #97 | `389905c` | 72 题四分层冻结资料库检索评测集（SHA-256 `a159bb5a...`）与禁外网离线评测器，锁定词法基线（`exact_term` Recall@12 `1.000`、`cross_source` `0.944`、`colloquial_paraphrase` `0.000`、`unanswerable` 空引精确率 `0.857`、零租户泄漏，`docs/benchmarks/library-retrieval-baseline-20261201.json`） |
+| **D4** | #98 | `216f3a2` | 线程安全统一 `PromptRegistry`（17 套件字节级零漂移、`manifest_sha256: 0c393448...`）与故障隔离 `AgentAdapter` 自动落库 `prompt_bundle_version`/`prompt_sha256`/`tool_schema_sha256` 至 `TraceSpan`/`AgentMetric`（`docs/benchmarks/prompt-registry-manifest-20261201.json`） |
+| **D1** | #99 | `d711808` | 36 题（108 项 0–4 档 + 8 组长度偏见对）Judge Golden Set（SHA-256 `5bd59ac4...`）与离线/在线评测器，授权实测 `deepseek-chat` `judge-prompt-v4`（$\kappa_q=0.9628$、$\text{MAE}=2.67$、F1=`1.000`、长度膨胀 `0.0%`）及 `v4` vs `v3` 回归（`docs/benchmarks/judge-meta-eval-20261201.json`） |
 
 ## 附录：开工计划（聚焦版 5 波核心冲刺 + 冻结池，全量 73 项中已合入第 1 波底座 16 项 + 本表覆盖 57 项）
 

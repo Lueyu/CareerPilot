@@ -17,6 +17,7 @@ class AgentMetric(Base):
         Index("ix_agent_metrics_created_at", "created_at"),
         Index("ix_agent_metrics_model_created", "model", "created_at"),
         Index("ix_agent_metrics_correlation_id", "correlation_id"),
+        Index("ix_agent_metrics_prompt_bundle", "prompt_bundle_version", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -38,6 +39,9 @@ class AgentMetric(Base):
     stream: Mapped[bool] = mapped_column(Boolean, default=False)
     correlation_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    prompt_bundle_version: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    prompt_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    tool_schema_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # 全局观测: 不强制归属某工作空间(个人版=personal, 公开版跨账号聚合)
     workspace_id: Mapped[int | None] = mapped_column(
         ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True

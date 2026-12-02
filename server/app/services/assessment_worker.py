@@ -339,6 +339,12 @@ def _validate_project_result(result, payload):
         raise
 
 
+FILL_BLANK_SEMANTIC_SYSTEM = (
+    'You check strict technical equivalence for fill-in-the-blank answers. '
+    'Return {"equivalent_indices": [int, ...]} listing only indices where the candidate answer is technically equivalent to accepted_keywords.'
+)
+
+
 async def _semantic_fill_blank_matches(claim, cfg, payload, blanks, unmatched_indices) -> tuple[set[int], dict | None]:
     """Optional semantic equivalence track for non-empty fill_blank slots when LLM is configured."""
     if not unmatched_indices or not all(cfg.get(k) for k in ('provider', 'model', 'base_url', 'api_key')):
@@ -367,8 +373,7 @@ async def _semantic_fill_blank_matches(claim, cfg, payload, blanks, unmatched_in
 
         res = await AgentAdapter().complete_structured(
             prompt_messages(
-                'You check strict technical equivalence for fill-in-the-blank answers. '
-                'Return {"equivalent_indices": [int, ...]} listing only indices where the candidate answer is technically equivalent to accepted_keywords.',
+                FILL_BLANK_SEMANTIC_SYSTEM,
                 json.dumps({'question': payload.get('title', ''), 'blanks': items}, ensure_ascii=False),
             ),
             BlankCheck,
@@ -606,6 +611,8 @@ async def _publish(factory,run_id,token):
                 exam.status = 'COMPLETED'
                 exam.completed_at = jobs.now()
                 exam.summary = {'mode': 'PRACTICE', 'mastery_updated': False}
+                from app.services.task_memory import sync_exam_completion_memory
+                await sync_exam_completion_memory(session, ws.id)
             else:
                 from app.services.learning_feedback import publish_practice
                 await publish_practice(session, ws, exam, run, rows)
