@@ -93,6 +93,70 @@ def live_conditional_state(run: dict, messages) -> dict:
     return default_mock_conditional_state(run)
 
 
+def stage_prior_substantive_answers(run: dict, messages) -> list[str]:
+    """Return prior non-clarifying `mock_answer` texts in the current stage for cumulative signal scoring."""
+    if not run.get("run_id"):
+        return []
+    scope = binding(run, "mock_answer")
+    out: list[str] = []
+    for m in messages:
+        if m.id <= run.get("boundary_message_id", 0) or m.role != "user":
+            continue
+        wf = (m.coach or {}).get("workflow") or {}
+        if not all(wf.get(k) == scope[k] for k in ("run_id", "step", "step_revision")):
+            continue
+        if wf.get("purpose") != "mock_answer":
+            continue
+        cs = wf.get("conditional_state") or {}
+        if cs.get("transition") == "HOLD_FOR_CLARIFICATION":
+            continue
+        out.append(m.content)
+    return out
+
+
+def stage_accepted_pairs(run: dict, messages) -> list[dict]:
+    """Collect all completed `(mock_answer, feedback)` pairs in the current stage for `mock_report`."""
+    scope = binding(run, "mock_answer")
+    turns = [
+        m
+        for m in messages
+        if m.id > run.get("boundary_message_id", 0)
+        and all((m.coach or {}).get("workflow", {}).get(k) == scope[k] for k in ("run_id", "step", "step_revision"))
+    ]
+    answers = [m for m in turns if m.role == "user" and m.coach["workflow"]["purpose"] == "mock_answer"]
+    pairs: list[tuple[bool, dict]] = []
+    for ans in answers:
+        fb = next(
+            (
+                m
+                for m in reversed(turns)
+                if m.role == "assistant"
+                and m.request_id == ans.request_id
+                and m.id > ans.id
+                and m.status == "completed"
+                and m.content.strip()
+            ),
+            None,
+        )
+        if fb is None:
+            continue
+        is_clarify = (((ans.coach or {}).get("workflow") or {}).get("conditional_state") or {}).get(
+            "transition"
+        ) == "HOLD_FOR_CLARIFICATION"
+        pairs.append(
+            (
+                is_clarify,
+                {
+                    **scope,
+                    "answer_message_id": ans.id,
+                    "feedback_message_id": fb.id,
+                },
+            )
+        )
+    substantive = [entry for is_clarify, entry in pairs if not is_clarify]
+    return substantive if substantive else [entry for _, entry in pairs]
+
+
 COMMAND = re.compile(
     r"(?:/?(?:下一步|下一题|下一个|完成本步|完成|开始面试(?:准备)?|开始模拟面试|这步完成|"
     r"(?:暂停|先暂停)(?:技能|流程|训练|模拟面试|面试|一下)?|"
@@ -137,7 +201,13 @@ def validate_turn(run: dict | None, body, messages) -> dict | None:
         )
         if state["phase"] != "answer" and not can_reanswer_same_stage:
             reject("请先等待本环节提问完成，再提交回答。", "Wait for the stage question before answering.")
-        if COMMAND.fullmatch(body.content.strip()) or body.content.startswith(("继续「", "先给我完整模拟面试", "请开始当前环节")):
+        from app.services.conditional_workflow import is_explicit_mode_exit
+
+        if (
+            COMMAND.fullmatch(body.content.strip())
+            or is_explicit_mode_exit(body.content)
+            or body.content.startswith(("继续「", "先给我完整模拟面试", "请开始当前环节"))
+        ):
             reject("请输入你自己的回答；操作指令不能作为作答。", "Write your own answer. A navigation command is not an answer.")
     if body.agent_role != "interviewer" or body.revision_of is not None:
         reject("面试作答须由当前面试官处理。", "Interview turns must use the current interviewer.")

@@ -229,10 +229,13 @@ async def detail(session_id: int, session: Db, ws: Owner):
         card["type"] = "tool_proposal"
         live_by_inv_id[inv.id] = card
     cond_wf = None
-    if run and run.get("status") != "completed":
+    eff_mode = getattr(row, "active_mode", None) or "free"
+    if eff_mode == "mock" and run and run.get("status") == "running":
         cond_wf = mock_interview.live_conditional_state(run, messages)
-    elif (row.context or {}).get("project_subagent_state"):
+    elif eff_mode == "project" and (row.context or {}).get("project_subagent_state"):
         cond_wf = row.context.get("project_subagent_state")
+    elif run and run.get("status") == "running":
+        cond_wf = mock_interview.live_conditional_state(run, messages)
     return {
         **session_item(row),
         "conditional_workflow": cond_wf,
@@ -250,9 +253,11 @@ async def edit(session_id: int, body: EditSession, session: Db, ws: Owner):
     if body.mode:
         row.context = {**row.context, "mode": body.mode}
     if body.active_mode is not None:
+        wf = normalize_workflow((row.context or {}).get("interview_workflow"))
+        if body.active_mode == "mock" and not (wf and wf.get("status") == "running"):
+            raise HTTPException(409, "请先通过模拟面试工作流启动或恢复面试。")
         row.active_mode = body.active_mode
         if body.active_mode == "free":
-            wf = normalize_workflow((row.context or {}).get("interview_workflow"))
             if wf and wf.get("status") == "running":
                 row.context = {
                     **row.context,
@@ -296,11 +301,8 @@ async def edit_interview_workflow(session_id: int, body: WorkflowChange, session
             can_conv = mock_interview.live_conditional_state(current, messages).get("transition") == "CONVERGE_TO_REPORT"
         run = change_workflow(current, body, answer_ready=ready, can_converge=can_conv)
         if accepted and accepted["answer_message_id"] is not None:
-            run["accepted_answers"] = [*current.get("accepted_answers", []), {
-                **mock_interview.binding(current, "mock_answer"),
-                "answer_message_id": accepted["answer_message_id"],
-                "feedback_message_id": accepted["feedback_message_id"],
-            }]
+            stage_entries = mock_interview.stage_accepted_pairs(current, messages)
+            run["accepted_answers"] = [*current.get("accepted_answers", []), *stage_entries]
         if run["id"] == "mock" and (body.operation in ("start", "skip", "advance", "converge") or
                 (body.operation == "change" and (body.step is None or body.step == run["current"]))):
             from app.services.conditional_workflow import default_mock_conditional_state
@@ -445,6 +447,7 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
     inferred_action = teaching_action(body.action, body.content)
     if workflow_binding and body.purpose == "mock_answer" and active_wf:
         prior_cs = mock_interview.live_conditional_state(active_wf, all_messages)
+        prior_texts = mock_interview.stage_prior_substantive_answers(active_wf, all_messages)
         step_idx = int(active_wf["current"])
         step_label = active_wf["steps"][step_idx]
         ev = evaluate_mock_turn_signals(
@@ -454,6 +457,8 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
             completed_steps_count=len(active_wf.get("completed_steps", [])),
             followup_count=int(prior_cs.get("followup_count", 0)) if prior_cs.get("step") == step_idx else 0,
             hints_given=int(prior_cs.get("hints_given", 0)) if prior_cs.get("step") == step_idx else 0,
+            clarify_count=int(prior_cs.get("clarify_count", 0)) if prior_cs.get("step") == step_idx else 0,
+            prior_stage_answers=prior_texts,
         )
         next_cs = {
             "mode": "mock_adaptive",
@@ -466,6 +471,7 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
             "reason_en": ev.reason_en,
             "followup_count": ev.followup_count,
             "hints_given": ev.hints_given,
+            "clarify_count": ev.clarify_count,
             "allow_same_stage_reanswer": ev.allow_same_stage_reanswer,
             "signals": ev.signals,
             "prompt_directive": ev.prompt_directive,

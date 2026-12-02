@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { createElement as h } from "react";
 import { act, create } from "react-test-renderer";
 import { ConditionalWorkflowBanner } from "../src/interview/chat/ConditionalWorkflowBanner.tsx";
+import { mockInterviewProgress } from "../src/interview/chat/mockInterview.ts";
 
 function renderEl(el) {
   let view;
@@ -12,12 +13,10 @@ function renderEl(el) {
   return view;
 }
 
-test("ConditionalWorkflowBanner renders MockAdaptive, ProjectSubagent, and exits mode cleanly (Figma 72:171)", () => {
-  // 1. Free mode renders nothing
+test("ConditionalWorkflowBanner renders MockAdaptive, ProjectSubagent, guards stale step, and exits cleanly (Figma 72:171)", () => {
   const freeTree = renderEl(h(ConditionalWorkflowBanner, { activeMode: "free" }));
   assert.equal(freeTree.toJSON(), null);
 
-  // 2. MockAdaptive mode renders deterministic branch title, rev badge, and triggers onExitMode
   let exited = 0;
   const mockRun = {
     id: "mock",
@@ -60,7 +59,16 @@ test("ConditionalWorkflowBanner renders MockAdaptive, ProjectSubagent, and exits
   });
   assert.equal(exited, 1);
 
-  // 3. ProjectSubagent mode renders call-chain trace & revision badge
+  // Stale liveConditional from step 1 is ignored when workflowRun advanced to step 2
+  const staleTree = renderEl(
+    h(ConditionalWorkflowBanner, {
+      activeMode: "mock",
+      workflowRun: { ...mockRun, current: 3, conditional_state: undefined },
+      liveConditional: mockRun.conditional_state,
+    }),
+  );
+  assert.match(JSON.stringify(staleTree.toJSON()), /STAGE_4 -> INIT/);
+
   const projTree = renderEl(
     h(ConditionalWorkflowBanner, {
       activeMode: "project",
@@ -81,4 +89,36 @@ test("ConditionalWorkflowBanner renders MockAdaptive, ProjectSubagent, and exits
   assert.match(projJson, /PROJECT SUBAGENT/);
   assert.match(projJson, /只读子代理调用链追踪/);
   assert.match(projJson, /SPAN -> TRACE_CHAIN \(rev=3\)/);
+});
+
+test("mockInterviewProgress tracks latest follow-up answer and feedback within the same stage", () => {
+  const run = {
+    id: "mock",
+    revision: 3,
+    current: 2,
+    step_revision: 3,
+    run_id: "r1",
+    boundary_message_id: 0,
+    status: "running",
+    steps: ["准备", "自我介绍", "技术问答", "系统设计", "行为", "复盘"],
+    skipped: [],
+  };
+  const scope = (purpose) => ({ run_id: "r1", step: 2, step_revision: 3, purpose });
+  const msgs = [
+    { id: 1, role: "assistant", request_id: "q1", content: "请设计分布式锁。", status: "completed", attempt: 1, workflow: scope("mock_question") },
+    { id: 2, role: "user", request_id: "a1", content: "用 Redis SETNX。", status: "completed", attempt: 1, workflow: scope("mock_answer") },
+    { id: 3, role: "assistant", request_id: "a1", content: "请补充主从切换与 fencing token。", status: "completed", attempt: 1, workflow: scope("mock_answer") },
+    { id: 4, role: "user", request_id: "a2", content: "补充单调递增 fencing token。", status: "completed", attempt: 1, workflow: scope("mock_answer") },
+    { id: 5, role: "assistant", request_id: "a2", content: "", status: "generating", attempt: 1, workflow: scope("mock_answer") },
+  ];
+
+  // While round-2 feedback is still generating, phase MUST be "feedback" (not stale round-1 "ready"!)
+  const inFlight = mockInterviewProgress(run, msgs);
+  assert.equal(inFlight.phase, "feedback");
+  assert.equal(inFlight.answer?.id, 4);
+
+  msgs[4] = { ...msgs[4], content: "机制与权衡完整，可推进。", status: "completed" };
+  const done = mockInterviewProgress(run, msgs);
+  assert.equal(done.phase, "ready");
+  assert.equal(done.feedback?.id, 5);
 });

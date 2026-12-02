@@ -296,12 +296,10 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         and not coach.get("workflow")
         and not is_explicit_mode_exit(question)
     ):
-        if session_mode == "interview":
+        if session_mode == "interview" and hybrid_decision.panel_intent is None:
             action = "interview"
         elif session_mode == "project" and hybrid_decision.panel_intent is None:
             action = "project"
-        elif prior and (prior.coach or {}).get("trace", {}).get("action") == "interview":
-            action = "interview"
     pinned_role = coach.get("agent_role")
     if pinned_role not in (None, "coach"):
         effective_role = pinned_role
@@ -403,12 +401,10 @@ async def _resolve_turn_hybrid_routing(turn, trace, settings):
 
         session_mode = getattr(row, "active_mode", None) or "free"
         if reply.action == "explain" and action == "explain" and not is_explicit_mode_exit(question):
-            if session_mode == "interview":
+            if session_mode == "interview" and upgraded.panel_intent is None:
                 action = "interview"
             elif session_mode == "project" and upgraded.panel_intent is None:
                 action = "project"
-            elif prior and (prior.coach or {}).get("trace", {}).get("action") == "interview":
-                action = "interview"
         pinned_role = coach.get("agent_role")
         if pinned_role not in (None, "coach"):
             effective_role = pinned_role
@@ -1383,13 +1379,19 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
 
                     async with SessionLocal() as proj_session:
                         await proj_session.execute(sql_text("SET LOCAL lock_timeout = '1s'"))
-                        s_row = await proj_session.get(StudySession, turn["row"].id)
-                        if s_row is not None:
-                            s_row.context = {
-                                **(s_row.context or {}),
-                                "project_subagent_state": turn["project_conditional_state"],
-                            }
-                            await proj_session.commit()
+                        await proj_session.execute(
+                            update(StudySession)
+                            .where(StudySession.id == turn["row"].id)
+                            .values(
+                                context=func.jsonb_set(
+                                    func.coalesce(StudySession.context, literal({}, type_=JSONB)),
+                                    array(["project_subagent_state"]),
+                                    literal(turn["project_conditional_state"], type_=JSONB),
+                                    True,
+                                )
+                            )
+                        )
+                        await proj_session.commit()
                 except Exception as proj_exc:
                     logging.getLogger(__name__).warning(
                         "project_subagent_state persistence skipped (%s)", type(proj_exc).__name__

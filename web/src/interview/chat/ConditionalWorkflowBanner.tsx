@@ -39,9 +39,14 @@ export function ConditionalWorkflowBanner({
 
   if (activeMode === "mock") {
     const cs: MockConditionalState | undefined =
-      (liveConditional && liveConditional.mode === "mock_adaptive"
+      (liveConditional &&
+      liveConditional.mode === "mock_adaptive" &&
+      (workflowRun === undefined || (liveConditional as MockConditionalState).step === workflowRun.current)
         ? (liveConditional as MockConditionalState)
-        : undefined) ?? workflowRun?.conditional_state;
+        : undefined) ??
+      (workflowRun?.conditional_state?.step === workflowRun?.current
+        ? workflowRun?.conditional_state
+        : undefined);
     const rev = workflowRun?.revision ?? 1;
     const stageIdx = Math.min((workflowRun?.current ?? 0) + 1, workflowRun?.steps?.length ?? 6);
     const stageTotal = workflowRun?.steps?.length ?? 6;

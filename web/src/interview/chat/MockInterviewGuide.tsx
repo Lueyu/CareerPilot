@@ -60,6 +60,7 @@ const copy = {
     progress: "面试环节",
     finished: "已完成环节",
     viewFeedback: "查看本环节点评",
+    convergeReport: "提前收敛，进入复盘",
     pressureLabels: {
       gentle: "温和",
       realistic: "真实",
@@ -119,6 +120,7 @@ const copy = {
     progress: "Interview stages",
     finished: "Completed stages",
     viewFeedback: "View stage feedback",
+    convergeReport: "Converge to final review",
     pressureLabels: {
       gentle: "Gentle",
       realistic: "Realistic",
@@ -132,6 +134,7 @@ export default function MockInterviewGuide({
   run,
   messages,
   busy,
+  canConverge = false,
   pressure = "realistic",
   onOpenPressure,
   onFocusComposer,
@@ -144,6 +147,7 @@ export default function MockInterviewGuide({
   run?: WorkflowRun;
   messages: Message[];
   busy: boolean;
+  canConverge?: boolean;
   pressure?: InterviewerPressure;
   onOpenPressure?: () => void;
   onFocusComposer?: () => void;
@@ -336,6 +340,15 @@ export default function MockInterviewGuide({
             <a href={`#study-message-${state.report?.id ?? state.feedback?.id}`}>
               {state.report ? c.reportLink : c.viewFeedback}
             </a>
+            {canConverge && run.current < run.steps.length - 2 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void update({ operation: "converge" })}
+              >
+                {c.convergeReport}
+              </button>
+            )}
             <button
               type="button"
               className="ia-chat-primary"

@@ -22,7 +22,7 @@ class StudySession(Base):
     workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     title: Mapped[str] = mapped_column(String(160))
     status: Mapped[str] = mapped_column(String(16), default="active")
-    active_mode: Mapped[str] = mapped_column(String(24), default="free")
+    active_mode: Mapped[str] = mapped_column(String(24), default="free", server_default="free")
     hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     context: Mapped[dict] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

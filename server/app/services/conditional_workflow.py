@@ -3,16 +3,18 @@
 Invariants enforced:
 1. LLM NEVER mutates session mode or workflow state directly. All state transitions are computed
    by deterministic Python evaluators and persisted with optimistic revision counters.
-2. `StudySession.active_mode` (`free` | `interview` | `mock` | `project`) replaces brittle regex
-   stickiness (`not re.search(r"结束|暂停|直接讲|解释...")`) so candidate utterances like
-   "我解释一下刚才的思路" or "如果并发翻倍怎么理解题意？" never accidentally drop interview mode.
-3. Both `mock` (adaptive follow-up / scaffold hint / convergence) and `project` (read-only subagent
-   symbol locate -> call-chain trace -> STAR defense / gap remediation) execute as deterministic
-   signal-driven state graphs.
+2. `StudySession.active_mode` (`free` | `interview` | `mock` | `project`) is the single authoritative
+   conversational mode state, replacing brittle regex stickiness so candidate utterances like
+   "我解释一下刚才的思路" or "如果并发翻倍怎么理解题意？" never accidentally drop interview mode,
+   while `PATCH { active_mode: "free" }` cleanly exits without zombie history hijacking.
+3. Both `mock` (adaptive follow-up / scaffold hint / early convergence / honest cap) and `project`
+   (read-only subagent symbol locate -> call-chain trace -> STAR defense / gap remediation) execute
+   as bounded deterministic signal-driven state graphs.
 """
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -25,6 +27,7 @@ MockTransition = Literal[
     "PROBE_DEEP_FOLLOWUP",
     "CONVERGE_TO_REPORT",
     "READY_NEXT_STAGE",
+    "STAGE_CAP_REACHED",
 ]
 
 ProjectTransition = Literal[
@@ -37,20 +40,27 @@ ProjectTransition = Literal[
 
 MAX_STAGE_FOLLOWUPS = 2
 MAX_STAGE_HINTS = 1
+MAX_STAGE_CLARIFICATIONS = 1
 
-# High-precision explicit mode-exit command ONLY (anchored to whole utterance so phrases like
-# "我解释一下刚才的思路" or "这里如果并发翻倍怎么理解？" NEVER trigger mode exit).
+_EN_STAGE_MAP: dict[str, str] = {
+    "面试准备": "Preparation",
+    "自我介绍": "Introduction",
+    "技术问答": "Technical",
+    "系统设计": "System Design",
+    "行为问题": "Behavioral",
+    "复盘报告": "Review",
+}
+
+# Explicit mode-exit command (`/coach` prefix OR whole-utterance exit intent)
 EXPLICIT_MODE_EXIT_RE = re.compile(
-    r"^(?:/coach(?:\s+|$)|"
-    r"(?:请|先|帮我)?(?:结束|退出|停止|关闭)(?:当前|本次|这场)?(?:模拟面试|面试模式|面试训练|面试态|项目深挖|项目模式|当前模式)|"
-    r"(?:切回|回到|返回|切换(?:到|回))(?:自由(?:对话|教练|提问)|普通(?:对话|模式)|教练模式)|"
-    r"不练面试了[，,。\s]*(?:直接讲|回到自由对话)?|"
-    r"(?:exit|quit|end|leave)\s+(?:the\s+)?(?:mock\s+)?(?:interview|project)\s*(?:mode)?)"
-    r"[。！？!?.\s]*$",
+    r"^(?:/coach(?:\s|$).*|"
+    r"(?:请|先|帮我)?(?:结束|退出|停止|关闭)(?:当前|本次|这场)?(?:模拟面试|面试模式|面试训练|面试态|项目深挖|项目模式|当前模式)[。！？!?.\s]*|"
+    r"(?:切回|回到|返回|切换(?:到|回))(?:自由(?:对话|教练|提问)|普通(?:对话|模式)|教练模式)[。！？!?.\s]*|"
+    r"不练面试了[，,。\s]*(?:直接讲|回到自由对话)?[。！？!?.\s]*|"
+    r"(?:exit|quit|end|leave)\s+(?:the\s+)?(?:mock\s+)?(?:interview|project)\s*(?:mode)?[。！？!?.\s]*)$",
     re.I,
 )
 
-# Candidate asking interviewer to clarify problem scope/constraints (question mark + constraint cue, short/medium)
 _CLARIFYING_QUESTION_RE = re.compile(
     r"(?:怎么理解题意|题意.{0,10}(?:是指|理解)|假设.{0,12}(?:规模|量级|并发|QPS|读写比)|"
     r"(?:并发|QPS|TPS|数据量|延迟要求|一致性要求|单机还是分布式).{0,14}(?:大概|是多少|怎么设|有约束吗|有限制吗)|"
@@ -90,6 +100,15 @@ _CALL_CHAIN_QUERY_RE = re.compile(
 )
 
 
+def english_stage_name(step_name: str, step_index: int) -> str:
+    if step_name in _EN_STAGE_MAP:
+        return _EN_STAGE_MAP[step_name]
+    defaults = ("Preparation", "Introduction", "Technical", "System Design", "Behavioral", "Review")
+    if re.search(r"[\u4e00-\u9fff]", step_name or ""):
+        return defaults[min(max(step_index, 0), len(defaults) - 1)]
+    return step_name
+
+
 def is_explicit_mode_exit(text: str) -> bool:
     return bool(EXPLICIT_MODE_EXIT_RE.match((text or "").strip()))
 
@@ -124,11 +143,9 @@ def resolve_session_mode_on_send(
     if project_id is not None and agent_role == "resume":
         return "project"
 
-    # Explicit non-interview/non-project panel roles switch cleanly to free coaching/analysis
     if agent_role in ("exam", "analyst", "collect"):
         return "free"
 
-    # Otherwise preserve sticky explicit session mode (`interview` or `project`) across follow-ups!
     if norm_cur in ("interview", "project"):
         return norm_cur
 
@@ -146,6 +163,7 @@ class MockConditionalEval:
     signals: dict[str, Any]
     followup_count: int
     hints_given: int
+    clarify_count: int
     allow_same_stage_reanswer: bool
     prompt_directive: str
 
@@ -158,10 +176,13 @@ def evaluate_mock_turn_signals(
     completed_steps_count: int = 0,
     followup_count: int = 0,
     hints_given: int = 0,
+    clarify_count: int = 0,
+    prior_stage_answers: Sequence[str] = (),
     max_followups: int = MAX_STAGE_FOLLOWUPS,
 ) -> MockConditionalEval:
     """Pure deterministic signal evaluator for `mock` workflow answers (Wave 3 B3)."""
     clean = (answer_text or "").strip()
+    en_name = english_stage_name(step_name, step_index)
     non_ws_len = len(re.sub(r"\s+", "", clean))
     ends_with_q = clean.endswith(("?", "？"))
     is_clarifying = bool(
@@ -172,12 +193,17 @@ def evaluate_mock_turn_signals(
         _STUCK_SIGNAL_RE.match(clean)
         or (step_index in (2, 3, 4) and non_ws_len < 18 and not is_clarifying)
     )
-    mech_matches = list({m.group(0).lower() for m in _MECHANISM_PRIMITIVES_RE.finditer(clean)})
+
+    # Accumulate mechanisms & trade-offs across all non-clarifying answers in the SAME stage
+    combined_corpus = "\n".join([*prior_stage_answers, clean]) if not is_clarifying else clean
+    combined_len = len(re.sub(r"\s+", "", combined_corpus))
+    mech_matches = list({m.group(0).lower() for m in _MECHANISM_PRIMITIVES_RE.finditer(combined_corpus)})
     mech_count = len(mech_matches)
-    has_tradeoff = bool(_TRADEOFF_BOUNDARY_RE.search(clean))
+    has_tradeoff = bool(_TRADEOFF_BOUNDARY_RE.search(combined_corpus))
 
     signals = {
         "non_ws_chars": non_ws_len,
+        "cumulative_stage_chars": combined_len,
         "is_clarifying_question": is_clarifying,
         "is_stuck_or_unsure": is_stuck,
         "mechanism_hits": mech_count,
@@ -185,23 +211,26 @@ def evaluate_mock_turn_signals(
         "tradeoff_present": has_tradeoff,
         "prior_followups": followup_count,
         "prior_hints": hints_given,
+        "prior_clarifications": clarify_count,
     }
 
     total_stages = 6
     stage_num = min(step_index + 1, total_stages)
 
-    # Branch 1: Candidate asked a clarifying constraint question -> Hold stage, clarify concisely
-    if is_clarifying:
+    # Branch 1: Clarifying constraint question (bounded <= MAX_STAGE_CLARIFICATIONS)
+    if is_clarifying and clarify_count < MAX_STAGE_CLARIFICATIONS:
+        next_clarify = clarify_count + 1
         return MockConditionalEval(
             transition="HOLD_FOR_CLARIFICATION",
             badge_code="CLARIFY -> HOLD",
             title_zh=f"第 {stage_num}/{total_stages} 阶段 · {step_name} (条件分支: 题意澄清保持)",
-            title_en=f"Stage {stage_num}/{total_stages} · {step_name} (Branch: Scope Clarification)",
+            title_en=f"Stage {stage_num}/{total_stages} · {en_name} (Branch: Scope Clarification)",
             reason_zh="确定性信号识别到候选人反问边界约束，解答前提后保持当前环节继续作答",
             reason_en="Deterministic signal detected a scope-clarifying question; holding current stage open.",
             signals=signals,
             followup_count=followup_count,
             hints_given=hints_given,
+            clarify_count=next_clarify,
             allow_same_stage_reanswer=True,
             prompt_directive=(
                 "[Conditional Workflow Decision: HOLD_FOR_CLARIFICATION]\n"
@@ -212,19 +241,20 @@ def evaluate_mock_turn_signals(
             ),
         )
 
-    # Branch 2: Candidate is stuck or gave ultra-brief answer -> Degrade gracefully with 1 scaffold hint
+    # Branch 2: Stuck or ultra-brief answer -> Degrade gracefully with 1 scaffold hint
     if is_stuck and hints_given < MAX_STAGE_HINTS:
         next_hints = hints_given + 1
         return MockConditionalEval(
             transition="GIVE_SCAFFOLD_HINT",
             badge_code="STUCK -> HINT",
             title_zh=f"第 {stage_num}/{total_stages} 阶段 · {step_name} (条件分支: 降级脚手架提示 {next_hints}/{MAX_STAGE_HINTS})",
-            title_en=f"Stage {stage_num}/{total_stages} · {step_name} (Branch: Scaffold Hint {next_hints}/{MAX_STAGE_HINTS})",
+            title_en=f"Stage {stage_num}/{total_stages} · {en_name} (Branch: Scaffold Hint {next_hints}/{MAX_STAGE_HINTS})",
             reason_zh="确定性信号检测到作答受阻或篇幅过短，提供方向性脚手架提示并允许本环节补答",
             reason_en="Candidate signaled uncertainty or ultra-brief answer; providing one directional scaffold hint.",
             signals=signals,
             followup_count=followup_count,
             hints_given=next_hints,
+            clarify_count=clarify_count,
             allow_same_stage_reanswer=True,
             prompt_directive=(
                 "[Conditional Workflow Decision: GIVE_SCAFFOLD_HINT]\n"
@@ -237,7 +267,9 @@ def evaluate_mock_turn_signals(
 
     # Branch 3: Technical / System Design / Behavioral stages (2, 3, 4) missing mechanism depth or tradeoffs
     needs_depth = step_index in (2, 3) and (mech_count < 2 or not has_tradeoff)
-    needs_star_depth = step_index == 4 and (non_ws_len < 40 or not has_tradeoff)
+    needs_star_depth = step_index == 4 and (combined_len < 40 or not has_tradeoff)
+    has_unmet_gap = is_stuck or is_clarifying or needs_depth or needs_star_depth
+
     if (needs_depth or needs_star_depth) and followup_count < max_followups:
         next_fu = followup_count + 1
         missing_desc_zh = (
@@ -254,12 +286,13 @@ def evaluate_mock_turn_signals(
             transition="PROBE_DEEP_FOLLOWUP",
             badge_code="GAP -> PROBE",
             title_zh=f"第 {stage_num}/{total_stages} 阶段 · {step_name} (条件分支: 定向追问 {next_fu}/{max_followups})",
-            title_en=f"Stage {stage_num}/{total_stages} · {step_name} (Branch: Targeted Probe {next_fu}/{max_followups})",
+            title_en=f"Stage {stage_num}/{total_stages} · {en_name} (Branch: Targeted Probe {next_fu}/{max_followups})",
             reason_zh=f"确定性信号检测到缺少{missing_desc_zh}，保持当前阶段定向追问",
             reason_en=f"Deterministic signal detected missing {missing_desc_en}; probing in current stage.",
             signals=signals,
             followup_count=next_fu,
             hints_given=hints_given,
+            clarify_count=clarify_count,
             allow_same_stage_reanswer=True,
             prompt_directive=(
                 f"[Conditional Workflow Decision: PROBE_DEEP_FOLLOWUP ({next_fu}/{max_followups})]\n"
@@ -269,37 +302,62 @@ def evaluate_mock_turn_signals(
             ),
         )
 
-    # Branch 4: Behavioral stage (step 4) with strong cumulative evidence -> Converge directly to final report
-    if step_index == 4 and completed_steps_count >= 3 and mech_count >= 2 and has_tradeoff:
+    # Branch 4 (Honest Cap): Follow-up / hint budget exhausted while gaps remain -> NEVER fabricate mastery!
+    if has_unmet_gap:
         return MockConditionalEval(
-            transition="CONVERGE_TO_REPORT",
-            badge_code="STRONG -> REPORT",
-            title_zh=f"第 {stage_num}/{total_stages} 阶段 · {step_name} (条件分支: 证据充分收敛复盘)",
-            title_en=f"Stage {stage_num}/{total_stages} · {step_name} (Branch: Ready to Converge to Report)",
-            reason_zh="多阶段作答已覆盖核心机制与权衡边界，点评后可直接收敛生成最终复盘报告",
-            reason_en="Strong multi-stage evidence collected; ready to converge to the final review report.",
+            transition="STAGE_CAP_REACHED",
+            badge_code="CAP -> ADVANCE",
+            title_zh=f"第 {stage_num}/{total_stages} 阶段 · {step_name} (条件分支: 本关追问封顶可推进)",
+            title_en=f"Stage {stage_num}/{total_stages} · {en_name} (Branch: Probe Cap Reached)",
+            reason_zh="本环节提示与追问轮次已达上限，如实保留待补强记录，可进入下一环节",
+            reason_en="Stage probe budget reached with remaining gaps recorded honestly; ready to move on.",
             signals=signals,
             followup_count=followup_count,
             hints_given=hints_given,
+            clarify_count=clarify_count,
+            allow_same_stage_reanswer=False,
+            prompt_directive=(
+                "[Conditional Workflow Decision: STAGE_CAP_REACHED]\n"
+                "The follow-up budget for this stage is exhausted, and key mechanisms or trade-offs are still "
+                "incomplete. Give honest, constructive feedback summarizing what is still missing WITHOUT claiming "
+                "the candidate mastered this stage. Tell them they can click the next-stage button to continue."
+            ),
+        )
+
+    # Branch 5: System Design (step 3) or Behavioral (step 4) with strong cumulative evidence -> Early converge!
+    if step_index in (3, 4) and completed_steps_count >= 2 and mech_count >= 2 and has_tradeoff:
+        return MockConditionalEval(
+            transition="CONVERGE_TO_REPORT",
+            badge_code="STRONG -> REPORT",
+            title_zh=f"第 {stage_num}/{total_stages} 阶段 · {step_name} (条件分支: 证据充分可提前收敛复盘)",
+            title_en=f"Stage {stage_num}/{total_stages} · {en_name} (Branch: Ready for Early Review Convergence)",
+            reason_zh="多阶段作答已覆盖核心机制与权衡边界，可继续下一关或一键提前收敛生成复盘报告",
+            reason_en="Strong multi-stage evidence verified; candidate may advance or converge directly to final review.",
+            signals=signals,
+            followup_count=followup_count,
+            hints_given=hints_given,
+            clarify_count=clarify_count,
             allow_same_stage_reanswer=False,
             prompt_directive=(
                 "[Conditional Workflow Decision: CONVERGE_TO_REPORT]\n"
                 "The candidate demonstrated solid mechanism and trade-off depth across stages. Give concise "
-                "grounded feedback citing their words and invite them to enter the final Review Report stage."
+                "grounded feedback citing their words and let them know they can either continue to the next stage "
+                "or use the Converge button to jump directly to the final Review Report."
             ),
         )
 
-    # Branch 5: Stage criteria satisfied -> Ready to advance to next stage
+    # Branch 6: Stage criteria genuinely satisfied -> Ready to advance
     return MockConditionalEval(
         transition="READY_NEXT_STAGE",
         badge_code="PASS -> ADVANCE",
         title_zh=f"第 {stage_num}/{total_stages} 阶段 · {step_name} (条件分支: 达标可推进)",
-        title_en=f"Stage {stage_num}/{total_stages} · {step_name} (Branch: Criteria Met)",
+        title_en=f"Stage {stage_num}/{total_stages} · {en_name} (Branch: Criteria Met)",
         reason_zh="确定性信号校验通过（具体机制与权衡边界完整），可推进至下一环节",
         reason_en="Deterministic signal check passed with concrete mechanisms and trade-offs; ready to advance.",
         signals=signals,
         followup_count=followup_count,
         hints_given=hints_given,
+        clarify_count=clarify_count,
         allow_same_stage_reanswer=False,
         prompt_directive=(
             "[Conditional Workflow Decision: READY_NEXT_STAGE]\n"
@@ -313,17 +371,19 @@ def default_mock_conditional_state(run: dict) -> dict[str, Any]:
     steps = run.get("steps") or ("面试准备", "自我介绍", "技术问答", "系统设计", "行为问题", "复盘报告")
     idx = min(int(run.get("current", 0)), len(steps) - 1)
     step_name = steps[idx]
+    en_name = english_stage_name(step_name, idx)
     return {
         "mode": "mock_adaptive",
         "step": idx,
         "transition": "STAGE_INIT",
         "badge_code": f"STAGE_{idx + 1} -> INIT",
         "title_zh": f"第 {idx + 1}/{len(steps)} 阶段 · {step_name} (条件状态机就绪)",
-        "title_en": f"Stage {idx + 1}/{len(steps)} · {step_name} (Conditional Graph Active)",
+        "title_en": f"Stage {idx + 1}/{len(steps)} · {en_name} (Conditional Graph Active)",
         "reason_zh": "基于确定性作答信号自动判定：澄清保持 / 降级提示 / 定向追问(≤2轮) / 达标推进",
         "reason_en": "Driven by deterministic answer signals: clarify / scaffold hint / targeted probe (<=2) / advance.",
         "followup_count": 0,
         "hints_given": 0,
+        "clarify_count": 0,
         "allow_same_stage_reanswer": False,
         "signals": {},
     }
