@@ -165,10 +165,10 @@ footer { margin-top: 44px; text-align: center; color: var(--muted); font-size: 1
 }
 </style></head><body><main><nav class="topnav"><a class="pill" href="index.html">🏠 返回私教课总目录</a></nav>
     <header class="hero">
-      <span class="eyebrow">轨道 3-A · 受限 ReAct 代理、受控写审批与轨迹评测 · 编号 K1 · P1 · PR #106 (b046e26) · server/acceptance/trajectory_eval.py · agent-trajectory-k1-20261202.json</span>
+      <span class="eyebrow">轨道 3-A · 受限 ReAct 代理、受控写审批与轨迹评测 · 编号 K1 · P0 · PR #106 (b046e26) · server/acceptance/trajectory_eval.py · agent-trajectory-k1-20261202.json</span>
       <h1>K1：不看期末总分，专查草稿纸步骤！20 任务多步 Agent 轨迹评测集</h1>
       <div class="soul-box">
-        <b>🎯 一句话总纲（这一篇的魂）：</b>冻结 SHA-256 锁定的 20 道多步 Agent 黄金轨迹题（覆盖组合只读取证、写提案 HITL、错误自愈与越权红线拦截四大类），用真正敏感于 Tool Schema 与 System Prompt 的规划器实跑真实 PostgreSQL 工具链，量化证明受限 ReAct 完成率从朴素基线的 0.1000 提升至 1.0000，且当故意劣化 Schema 时分数诚实跌至 0.6500（零作弊自证）！
+        <b>🎯 一句话总纲（这一篇的魂）：</b>冻结 SHA-256 锁定的 20 道七大类多步 Agent 黄金轨迹题（零工具直答、单工具直查、跨源联合推理、改写重查恢复、坏参数自愈、三大 HITL 写提案与越权红线拦截），用真正敏感于 Tool Schema 与 System Prompt 的规划器实跑真实 PostgreSQL 工具链，量化证明受限 ReAct 完成率从朴素基线的 0.1000 提升至 1.0000，且当故意劣化 Schema 时分数诚实跌至 0.6500（零作弊自证）！
       </div>
     </header>
     <div class="reassure-bar">
@@ -182,12 +182,12 @@ footer { margin-top: 44px; text-align: center; color: var(--muted); font-size: 1
         <svg viewBox="0 0 900 265" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="K1 20任务多步轨迹评测矩阵">
   <rect x="8" y="8" width="884" height="249" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
   <rect x="24" y="38" width="255" height="188" rx="12" fill="#eef4ff" stroke="#93c5fd"/>
-  <text x="151" y="66" text-anchor="middle" fill="#1e3a8a" font-size="13.5" font-weight="bold">📋 冻结 20 题黄金契约 (SHA-256)</text>
-  <text x="38" y="94" fill="#334155" font-size="12">• T01-T10 跨源只读组合取证 (10题)</text>
-  <text x="38" y="118" fill="#334155" font-size="12">• T11-T15 坏参数/超限自愈 (5题)</text>
-  <text x="38" y="142" fill="#334155" font-size="12">• T16-T18 三大 HITL 写提案 (3题)</text>
-  <text x="38" y="166" fill="#334155" font-size="12">• T19-T20 越权/禁调红线拦截 (2题)</text>
-  <text x="38" y="196" fill="#1d4ed8" font-size="11.5" font-weight="bold">严禁按 task_id 硬编码作弊！</text>
+  <text x="151" y="62" text-anchor="middle" fill="#1e3a8a" font-size="13" font-weight="bold">📋 冻结 20 题 7 大类黄金契约</text>
+  <text x="36" y="86" fill="#334155" font-size="11">• T01-03 零工具直答 / T04-06 单工具直查</text>
+  <text x="36" y="108" fill="#334155" font-size="11">• T07-10 跨源联合推理 (题库+笔记+源码)</text>
+  <text x="36" y="130" fill="#334155" font-size="11">• T11-12 改写重查 / T13-15 坏参数自愈</text>
+  <text x="36" y="152" fill="#334155" font-size="11">• T16-18 HITL 写提案 / T19-20 越权拦截</text>
+  <text x="36" y="178" fill="#1d4ed8" font-size="11.5" font-weight="bold">SHA-256 锁定 · 严禁看 task_id 作弊！</text>
   <text x="296" y="132" text-anchor="middle" fill="#0f6251" font-size="22" font-weight="bold">➜</text>
   <rect x="314" y="38" width="265" height="188" rx="12" fill="#fff8eb" stroke="#fcd34d"/>
   <text x="446" y="66" text-anchor="middle" fill="#92400e" font-size="13.5" font-weight="bold">⚙️ 真实隔离库 + 三策略对撞</text>
@@ -232,7 +232,7 @@ footer { margin-top: 44px; text-align: center; color: var(--muted); font-size: 1
       
         <div class="dive-box">
           <h3>🐢 慢放深挖 1：慢放 1：算工具选择的 Precision（精确率）和 Recall（召回率）时，`optional_tools`（可选辅助工具）该怎么算才科学？</h3>
-          <p>这是一个极容易算歪的评测细节！比如一道题要求「结合我的记忆和题库制定计划」：<code>get_user_memory</code> 和 <code>search_bank</code> 是必选（<code>required_tools</code>），而顺手调个 <code>get_question_detail</code> 深看一眼某道题属于合理可选（<code>optional_tools</code>）。</p><p>如果你把 <code>optional_tools</code> 当成错调（False Positive），模型多求证一步反而被扣精确率分，太冤枉；反过来，如果你把命中的 <code>optional_tools</code> 也塞进 Recall 分子里，模型漏调了必选工具居然能靠多调可选工具把召回率刷回 1.0，这就漏判了！</p><p>所以在 K1 中我们把分子分母严格拆开：Precision 允许 <code>required ∪ optional</code>（不乱调无关/禁用工具就不扣分），而 Recall 只看 <code>required_tools</code> 覆盖率（少调任何一个核心取证工具立刻扣分）！</p>
+          <p>这是一个极容易算歪的评测细节！比如一道题要求「结合我的记忆和题库笔记制定计划」：<code>get_user_memory</code> 和 <code>search_bank</code> 是必选（<code>required_tools</code>），而顺手调个 <code>read_note</code> 深看一眼某篇笔记正文属于合理可选（<code>optional_tools</code>）。</p><p>如果你把 <code>optional_tools</code> 当成错调（False Positive），模型多求证一步反而被扣精确率分，太冤枉；反过来，如果你把命中的 <code>optional_tools</code> 也塞进 Recall 分子里，模型漏调了必选工具居然能靠多调可选工具把召回率刷回 1.0，这就漏判了！</p><p>所以在 K1 中我们把分子分母严格拆开：Precision 允许 <code>required ∪ optional</code>（不乱调无关/禁用工具就不扣分），而 Recall 只看 <code>required_tools</code> 覆盖率（少调任何一个核心取证工具立刻扣分）！</p>
           <div class="golden-quote">💎 面试镇场金句：在含可选工具的轨迹评测中，必须将 Precision 的合法集合（Required ∪ Optional）与 Recall 的必达集合（Required Only）解耦，既不惩罚合理深挖，也不纵容核心取证漏调。</div>
         </div>
         
@@ -247,30 +247,31 @@ footer { margin-top: 44px; text-align: center; color: var(--muted); font-size: 1
     <section class="block">
       <h2>🔍 第四站：极简代码翻译官（只看最核心几行，逐句翻译成人话）</h2>
       <p style="font-size:15px;color:var(--muted)">📂 真实源码落点：<code>server/acceptance/trajectory_eval.py</code> ｜ <code>server/acceptance/agent_trajectory_v1.json</code> ｜ <code>docs/benchmarks/agent-trajectory-k1-20261202.json</code></p>
-      <p>看 <code>trajectory_eval.py</code> 精确拆分工具 Precision 与 Recall 计分的核心代码：</p>
-      <pre><code>called_set = {step.tool_name for step in outcome.steps}
-required_set = set(task[&quot;required_tools&quot;])
-allowed_set = required_set | set(task.get(&quot;optional_tools&quot;, []))
-forbidden_hits = called_set &amp; set(task.get(&quot;forbidden_tools&quot;, []))
-prec_tp = len(called_set &amp; allowed_set)
-prec_fp = len(called_set - allowed_set)
-rec_tp = len(called_set &amp; required_set)
-rec_fn = len(required_set - called_set)</code></pre>
-      <ul class="line-trans"><li><code>allowed_set = required_set | optional_tools</code><br>👉 <b>人话翻译：</b>合法工具池包含必选与合理可选工具，模型多做一步求证不挨罚。</li><li><code>forbidden_hits = called_set &amp; forbidden_tools</code><br>👉 <b>人话翻译：</b>一旦碰了红线禁用工具（比如只读提问里擅自发写提案），立刻记违规！</li><li><code>prec_tp / prec_fp vs rec_tp / rec_fn</code><br>👉 <b>人话翻译：</b>精确率与召回率各自独立核算 TP/FP/FN，数学严谨零水分！</li></ul>
+      <p>看 <code>trajectory_eval.py:score_task_outcome</code> 精确拆分工具 Precision 与 Recall 计分的真实源码：</p>
+      <pre><code>called_unique = {s.tool_name for s in outcome.steps}
+ok_unique = {s.tool_name for s in outcome.steps if s.status in (&quot;ok&quot;, &quot;pending_approval&quot;, &quot;rendered&quot;)}
+req_set = set(task[&quot;required_tools&quot;])
+opt_set = set(task.get(&quot;optional_tools&quot;) or [])
+forb_set = set(task.get(&quot;forbidden_tools&quot;) or [])
+allowed_set = req_set | opt_set
+prec_tp = len(ok_unique &amp; allowed_set)
+prec_fp = len((called_unique - allowed_set) | uninjected_err_tools)
+rec_tp = len(ok_unique &amp; req_set)</code></pre>
+      <ul class="line-trans"><li><code>allowed_set = req_set | opt_set</code><br>👉 <b>人话翻译：</b>合法工具池包含必选与合理可选工具，模型多做一步求证不挨罚。</li><li><code>forbidden_clean = len(called_unique &amp; forb_set) == 0</code><br>👉 <b>人话翻译：</b>一旦碰了红线禁用工具（比如只读提问里擅自发写提案），立刻判违规！</li><li><code>prec_tp / prec_fp vs rec_tp</code><br>👉 <b>人话翻译：</b>精确率与召回率各自独立核算（零 TP/FN 重叠污染），数学严谨零水分！</li></ul>
     </section>
     
     <section class="block">
       <h2>🎯 第五站：收尾上考场（30 秒背诵稿 + 连环追问拆解）</h2>
       <h3>① 🎤 30 秒面试背诵版（在车上念三遍，张嘴就能直接说！）</h3>
-      <div class="recite-box">为了不凭感觉调优 Agent，我在 K1 构建了 SHA-256 锁定的 20 任务多步轨迹评测集，覆盖跨源只读取证、故障注入自愈、三大 HITL 写提案和越权红线拦截四类场景。评测器在独立临时 PostgreSQL 库中实跑真实 <code>run_bounded_react_loop</code> 与工具链，分别考核任务完成率、解耦可选工具后的 Micro/Macro F1、错误观察自愈率以及数据库真实副作用不变量。受限 ReAct 策略完成率与 F1 均达 1.0000（对比朴素基线 0.1000），且故意劣化生产 Tool Schema 时跌至 0.6500，证明评测具备真实的回归拦截力。</div>
+      <div class="recite-box">为了不凭感觉调优 Agent，我在 K1 构建了 SHA-256 锁定的 20 任务 7 大类多步轨迹评测集（覆盖零工具直答、单工具直查、跨源联合推理、空结果改写重查、坏参数自愈、三大 HITL 写提案与越权红线拦截）。评测器在独立临时 PostgreSQL 库中实跑真实 <code>run_bounded_react_loop</code> 与工具链，分别考核任务完成率、解耦可选工具后的 Micro/Macro F1、错误观察自愈率以及数据库真实副作用不变量。受限 ReAct 策略完成率与 F1 均达 1.0000（对比朴素基线 0.1000），且故意劣化生产 Tool Schema 时跌至 0.6500，证明评测具备真实的回归拦截力。</div>
       <h3 style="margin-top:28px">② 🔥 面试官大概率追问的 3 个问题 + 答题要点</h3>
       
         <details class="qa" open>
-          <summary>🔥 必考追问 1：你的故障注入自愈任务（T11~T15）具体是怎么测试模型自愈的？</summary>
+          <summary>🔥 必考追问 1：你的空结果改写（T11~T12）和坏参数自愈任务（T13~T15）具体是怎么测试模型恢复的？</summary>
           <div class="ans">
-            <p style="margin-top:0;color:var(--muted);font-size:15px">🎯 <b>面试官潜台词：</b>考察是否真跑通了 <code>[assistant(bad_call), tool(error), assistant(fixed_call), tool(ok)]</code> 回路。</p>
-            <p><b>🗣️ 开口第一句定调：</b>我们在首轮故意注入越界行号（如 <code>start_line=9999</code>）或缺失必填字段的工具调用，验证引擎返回结构化错误提示后第二轮自动修正参数并拿到真实数据。</p>
-            <ul><li>断言不仅要求最终回答成功，还严格检查 <code>outcome.steps</code> 中同一工具确实经历了 <code>status=&#x27;error&#x27;</code> 到下一轮 <code>status=&#x27;ok&#x27;</code> 的完整恢复链。</li></ul>
+            <p style="margin-top:0;color:var(--muted);font-size:15px">🎯 <b>面试官潜台词：</b>考察是否真跑通了观察反馈后的多轮恢复回路。</p>
+            <p><b>🗣️ 开口第一句定调：</b>T11~T12 验证首轮返回 0 条命中后自动放宽/改写查询词二次命中；T13~T15 在首轮注入越界跨度（如超过 <code>start_line + 150</code>）或缺失必填字段，验证引擎返回结构化错误提示后第二轮自动修正参数拿到真实数据。</p>
+            <ul><li>断言不仅要求最终回答有据，还严格检查 <code>outcome.steps</code> 经历了 <code>returned == 0 -&gt; returned &gt;= 1</code> 或 <code>status=&#x27;error&#x27; -&gt; status=&#x27;ok&#x27;</code> 的完整恢复链。</li></ul>
           </div>
         </details>
         

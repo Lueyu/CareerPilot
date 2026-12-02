@@ -252,18 +252,20 @@ footer { margin-top: 44px; text-align: center; color: var(--muted); font-size: 1
     <section class="block">
       <h2>🔍 第四站：极简代码翻译官（只看最核心几行，逐句翻译成人话）</h2>
       <p style="font-size:15px;color:var(--muted)">📂 真实源码落点：<code>server/app/services/memory_context.py</code> ｜ <code>server/app/api/v1/memory.py</code> ｜ <code>docs/benchmarks/memory-c5-lifecycle-20261202.json</code></p>
-      <p>看 <code>memory_context.py</code> 与确认链路中处理同槽位冲突绑定与原子替代的核心逻辑：</p>
-      <pre><code>slot = infer_memory_slot(mtype, content)
-conflict_id = None
-if slot in SINGLETON_SLOTS:
-    active_prev = await find_active_slot_memory(session, workspace_id, slot)
-    if active_prev and active_prev.content.strip() != content.strip():
-        conflict_id = active_prev.id
-candidate = MemoryItem(
-    workspace_id=workspace_id, mtype=mtype, status=&quot;CANDIDATE&quot;,
-    content=content, supersedes_id=conflict_id, payload={&quot;slot&quot;: slot},
+      <p>看 <code>memory_context.py</code> 中处理同槽位冲突检测并构造 <code>CANDIDATE</code> 记忆的真实源码：</p>
+      <pre><code>slot = str(raw.get(&quot;slot&quot;) or infer_memory_slot(mtype, content))
+conflicting, is_exact_active = detect_conflicting_active_memory(
+    active_items, mtype=mtype, content=content, slot=slot,
+)
+meta: dict[str, Any] = {&quot;slot&quot;: slot, &quot;scope&quot;: &quot;user_statement&quot;}
+supersedes_id: int | None = None
+if conflicting is not None:
+    supersedes_id = conflicting.id
+row = MemoryItem(
+    workspace_id=workspace_id, mtype=mtype, content=content,
+    status=MemoryItem.STATUS_CANDIDATE, supersedes_id=supersedes_id, meta=meta,
 )</code></pre>
-      <ul class="line-trans"><li><code>slot = infer_memory_slot(mtype, content)</code><br>👉 <b>人话翻译：</b>识别这句话属于哪个唯一抽屉格（比如求职目标岗 <code>career_target_role</code>）。</li><li><code>if slot in SINGLETON_SLOTS:</code><br>👉 <b>人话翻译：</b>如果是只能有一个现行答案的单例槽位，去库里查有没有现役老前辈。</li><li><code>conflict_id = active_prev.id</code><br>👉 <b>人话翻译：</b>只要说法不一样，立刻把老前辈 ID 挂到 <code>supersedes_id</code> 瞄准镜上。</li><li><code>status=&#x27;CANDIDATE&#x27;, supersedes_id=conflict_id</code><br>👉 <b>人话翻译：</b>先进候选隔离区，等用户一点头，新官上任、旧官退位一步到位！</li></ul>
+      <ul class="line-trans"><li><code>slot = str(raw.get(&#x27;slot&#x27;) or infer_memory_slot(mtype, content))</code><br>👉 <b>人话翻译：</b>识别这句话属于哪个单例抽屉格（比如求职目标岗 <code>career_target_role</code>）。</li><li><code>detect_conflicting_active_memory(active_items, ...)</code><br>👉 <b>人话翻译：</b>在当前活跃记忆里核查是否存在同槽位但表述冲突的现役老记录。</li><li><code>supersedes_id = conflicting.id</code><br>👉 <b>人话翻译：</b>只要存在同槽位冲突老前辈，立刻把它的 ID 挂到 <code>supersedes_id</code> 演化指针上。</li><li><code>status=MemoryItem.STATUS_CANDIDATE, meta=meta</code><br>👉 <b>人话翻译：</b>带 <code>scope=&#x27;user_statement&#x27;</code> 先进候选隔离区，等用户确认后原子完成新旧更替！</li></ul>
     </section>
     
     <section class="block">

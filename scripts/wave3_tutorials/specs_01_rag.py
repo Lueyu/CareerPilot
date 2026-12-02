@@ -55,7 +55,7 @@ SPECS_RAG = [
   <text x="700" y="172" fill="#be123c" font-size="12" font-weight="bold">MRR: 0.9914</text>
   <text x="700" y="196" fill="#0f6251" font-size="11.5" font-weight="bold">超纲空引拒答率: 100%</text>
 </svg>""",
-        "diagram_caption": "图注：每加一级组件都在冻结的 A4 82 题基准集（rag-a1-ablation-20261202.json）上跑出真实消融增益。",
+        "diagram_caption": "图注：每加一级组件都在冻结的 A4 72 题基准集（58 正例 + 14 超纲题，rag-a1-ablation-20261202.json）上跑出真实消融数据。",
         "jargon_dict": [
             ("Parent-Child Contextual Header（父子上下文页眉）", "切出来的每张小卡片开头强行印上「来自哪篇面经、哪个章节标题」，防止小卡片里写一句「它会导致死锁」却没人知道「它」是谁。"),
             ("AST（抽象语法树）切块", "切 Python 代码时不按固定字数硬剁，而是顺着 class 和 def 函数边界整块拆下，绝不把一个函数劈成上下两半。"),
@@ -71,9 +71,9 @@ SPECS_RAG = [
                 "「[面经 | 字节二面 | Redis | 缓存击穿]」，再去双路查找。"
             ),
             "story": [
-                "改造前（A7 词法阶段），笔记正文被硬截前 1800 字，代码文件硬截前 8000 字，长面经后半截的「追问 4：那如果 Redis 主从切换丢锁怎么办？」直接人间蒸发。",
-                "更糟的是，候选人用大白话搜「怎么防止后台任务崩溃后重复扣用户的钱」，库里明明有篇讲「Assessment Outbox 幂等重放」的笔记，因为字面没出现「扣钱」俩字，词法检索直接交白卷（同义改写子集 Recall@12 只有 0.25）！",
-                "换成结构化切块 + 页眉注入 + 双路 RRF + 精排后，82 道冻结评测题总 Recall@12 从 0.6379 飙到 0.9899，口语同义改写子集直接从 0.25 拉到 1.0000！",
+                "改造前（词法基线阶段），长面经无结构化切块、源码按 8000 字硬切，长文档后半截的追问细节极易丢失或失配。",
+                "更糟的是，候选人用大白话搜「怎么防止后台任务崩溃后重复扣用户的钱」，库里明明有篇讲「Assessment Outbox 幂等重放」的笔记，因为字面没出现原词，词法检索在口语同义改写子集上直接交了白卷（`colloquial_paraphrase` Recall@12 为 `0.0000`）！",
+                "换成结构化切块 + 页眉注入 + 双路 RRF + 精排门控后，72 道冻结评测题（58 正例 + 14 超纲题）总 Recall@12 从 `0.6379` 升至 `0.9899`，MRR 从 `0.5939` 升至 `0.9914`，口语同义改写子集直接从 `0.0000` 拉满到 `1.0000`！",
             ],
             "eng_summary": (
                 "记住这句话：工业级 RAG 的上限由「切块语义完整性（Contextual Chunking）」决定，"
@@ -91,13 +91,13 @@ SPECS_RAG = [
                 "golden_quote": "BM25 无界对阵 Cosine 有界属于量纲失配；RRF(k=60) 用次序统计量替代原始分值归一化，是零调参且对离群分值最鲁棒的异构融合方案。",
             },
             {
-                "title": "慢放 2：为什么加了向量检索后，「超纲乱问」反而更容易引发大模型胡说八道？怎么破？",
+                "title": "慢放 2：为什么加了切块 BM25 和向量检索后，「超纲乱问」空引精确率一度跌到 50%？怎么靠精排救回 100%？",
                 "spoken_walkthrough": [
-                    "注意啊，重点来了！传统的词法搜索搜不到词会老老实实返回 0 条；但向量检索是个「老好人」——哪怕你问「怎么做红烧肉」，它也会在题库里硬挑出距离最近的 Top-12 条代码笔记塞给大模型！",
-                    "大模型一看上下文里有 12 条资料，就会强行附会瞎编，导致「空引污染率（Empty-Query Contamination）」飙升。",
-                    "所以我们在第四阶段 Cross-Encoder 精排后设了一道硬门槛 `MIN_RERANK_SCORE = 0.235`（在向量路也设了 `MIN_DENSE_COSINE = 0.16`）：凡是精排最高分过不了 0.235 的候选全部清退，宁可干净返回空列表让教练诚实说「资料库暂无记录」，也绝不喂脏数据！实测 10 道超纲题无答案拒答率保持 100%（零污染）。",
+                    "注意啊，重点来了！实测消融数据里藏着一个极真实的工程教训：词法基线在 14 道超纲无答案题上的空引精确率原本是 `0.8571`，但上了 `chunked_bm25` 和 `hybrid_rrf` 后，高召回副作用直接把超纲空引精确率砸到了 `0.5000`！",
+                    "为什么？因为细粒度切块和稠密向量是个「老好人」——哪怕你问超纲题，它也会在题库里硬挑出局部擦边词或距离最近的切片塞给大模型，引发强行附会幻觉。",
+                    "所以我们在第四阶段 Cross-Encoder 逐对精排后设了一道校准硬门槛 `MIN_RERANK_SCORE = 0.235`：凡是精排分过不了 `0.235` 的候选一律清退，一举把 14 道超纲题的空引精确率从 `0.5000` 拉回到 `1.0000`（零污染），同时把 MRR 推高到 `0.9914`！",
                 ],
-                "golden_quote": "稠密向量天然是 Top-K 近邻召回而非相关性判定器；必须在精排层配校准过的相关性下界门控（Score Thresholding），才能守住 0% 空引污染率。",
+                "golden_quote": "切块与向量双路天然偏向高召回而牺牲超纲拒答率（0.8571→0.5000）；必须在精排层配校准过的相关性下界门控（MIN_RERANK_SCORE=0.235），才能夺回 100% 空引精确率。",
             },
         ],
         "tiny_code": {
@@ -106,27 +106,31 @@ SPECS_RAG = [
                 "server/app/models/search_chunk.py",
                 "docs/benchmarks/rag-a1-ablation-20261202.json",
             ],
-            "intro": "看 `hybrid_rag.py` 里把双路 Top-50 候选合成为 RRF 分数并送入精排门控的最核心 9 行：",
-            "snippet": """rrf_scores: dict[int, float] = {}
-for rank, cid in enumerate(bm25_ids[:TOP_K_CANDIDATES], start=1):
-    rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (RRF_K + rank)
-for rank, cid in enumerate(dense_ids[:TOP_K_CANDIDATES], start=1):
-    rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (RRF_K + rank)
-fused = sorted(rrf_scores.items(), key=lambda kv: kv[1], reverse=True)[:TOP_K_CANDIDATES]
-reranked = rerank_candidates(query, [chunks_by_id[cid] for cid, _ in fused])
-accepted = [item for item in reranked if item.rerank_score >= MIN_RERANK_SCORE][:TOP_K_FINAL]""",
+            "intro": "看 `hybrid_rag.py` 里把双路候选合成为 RRF 分数并经 `rerank_chunk_pair` 门控过滤的真实源码片段：",
+            "snippet": """by_chunk_id: dict[int, dict[str, Any]] = {}
+for rank, r in enumerate(bm25_rows, start=1):
+    entry = by_chunk_id.setdefault(int(r["id"]), {**r, "bm25_score": 0.0, "dense_sim": 0.0, "rrf_score": 0.0})
+    entry["rrf_score"] += 1.0 / (RRF_K + rank)
+for rank, r in enumerate(dense_rows, start=1):
+    entry = by_chunk_id.setdefault(int(r["id"]), {**r, "bm25_score": 0.0, "dense_sim": 0.0, "rrf_score": 0.0})
+    entry["rrf_score"] += 1.0 / (RRF_K + rank)
+fused_chunks = sorted(by_chunk_id.values(), key=lambda x: (x["rrf_score"], x["dense_sim"], x["bm25_score"]), reverse=True)[:TOP_K_CANDIDATES]
+for c in fused_chunks:
+    ce_score = rerank_chunk_pair(question, q_tokens=q_tokens, q_strict_ids=q_strict_ids, q_axes=q_axes, title=str(c.get("title") or ""), contextual_header=str(c.get("contextual_header") or ""), chunk_text=str(c.get("chunk_text") or ""), bm25_score=float(c.get("bm25_score") or 0.0), dense_sim=float(c.get("dense_sim") or 0.0), rrf_score=float(c.get("rrf_score") or 0.0), skill_match=sk_match)
+    if ce_score >= MIN_RERANK_SCORE:
+        reranked_chunks.append({**c, "rerank_score": ce_score})""",
             "line_by_line": [
-                ("for rank, cid in enumerate(bm25_ids[:50], 1)", "字面管理员交出前 50 名，按 1/(60+名次) 投出第一张选票。"),
-                ("for rank, cid in enumerate(dense_ids[:50], 1)", "向量老护士交出前 50 名，同样按 1/(60+名次) 累加选票，两路都命中的切片自然冲顶。"),
-                ("rerank_candidates(query, ...)", "主任医师把问题和合并后的前 50 份切片逐对精读重排。"),
-                ("if item.rerank_score >= MIN_RERANK_SCORE", "低于 0.235 分的一律拦在门外，堵死超纲强行凑数的幻觉源头！"),
+                ("for rank, r in enumerate(bm25_rows, start=1)", "字面管理员交出 BM25 候选，按 1/(60+名次) 投出第一张选票。"),
+                ("for rank, r in enumerate(dense_rows, start=1)", "向量老护士交出 HNSW 候选，同样按 1/(60+名次) 累加选票，双路共现切片冲顶。"),
+                ("ce_score = rerank_chunk_pair(question, ...)", "主任医师结合标题、父子页眉、正文与概念轴逐对精排打分。"),
+                ("if ce_score >= MIN_RERANK_SCORE", "低于 0.235 分的一律拦在门外，把超纲空引精确率从 0.5000 救回 1.0000！"),
             ],
         },
         "recite_30s": (
-            "在 CareerPilot 的资料库检索升级中，我没有直接套固定长度切块，而是先建了 82 题冻结基准集（A4），然后分四步做消融验证："
+            "在 CareerPilot 的资料库检索升级中，我没有直接套固定长度切块，而是基于 A4 冻结的 72 题基准集（58 正例 + 14 超纲题）分四阶段做消融验证："
             "第一步按 Markdown 标题 QA 对和 Python AST 函数边界切块，并前置注入「来源-文档-领域-章节」父子上下文头，配合 content_sha256 做增量落库；"
-            "第二步用 jieba 分词建 PostgreSQL tsvector BM25 索引抓精确术语；第三步引入 pgvector HNSW 向量召回并用 RRF(k=60) 无参融合解决同义改写；"
-            "第四步加 Cross-Encoder 精排与 0.235 相关性阈值拒答门控。最终 Recall@12 从 0.6379 提升到 0.9899，MRR 从 0.5939 升至 0.9914，超纲拒答率保持 100%。"
+            "第二步用 jieba 分词建 PostgreSQL tsvector BM25 索引；第三步引入 pgvector HNSW 向量召回并用 RRF(k=60) 无参融合；"
+            "第四步加 Cross-Encoder 精排与 0.235 相关性阈值门控。最终 Recall@12 走完 0.6379→0.9167→0.9914→0.9899，MRR 从 0.5939 升至 0.9914，口语改写从 0.0000 升至 1.0000，超纲空引精确率从 0.5000 恢复至 1.0000（p50=21.04ms / p95=57.25ms）。"
         ),
         "followups": [
             {
@@ -139,11 +143,11 @@ accepted = [item for item in reranked if item.rerank_score >= MIN_RERANK_SCORE][
                 ],
             },
             {
-                "q": "为什么四阶段消融必须每一步都单独跑指标，不能直接上终局方案？",
-                "why_ask": "考察工程科学性与 ROI 权衡（防止过度设计）。",
-                "opening_line": "因为多加一层向量和 Rerank 都会增加存储与延迟预算，必须靠消融数据证明每一层真的没白加。",
+                "q": "为什么四阶段消融里 `hybrid_rrf_rerank` 的 Recall@12（0.9899）比 `hybrid_rrf`（0.9914）微降了 0.0015，你们却坚持上线第 4 阶段？",
+                "why_ask": "考察真实实验权衡（Recall vs Precision/MRR）而非背假完美数据。",
+                "opening_line": "这正是四阶段真实消融的价值：用 0.0015 的极微小召回代价，换取了 MRR 从 0.9741 升至 0.9914 以及超纲空引精确率从 0.5000 跃升至 1.0000！",
                 "points": [
-                    "实测数据很清楚：词法基线 Recall@12 是 0.6379 → 结构化切块+BM25 升到 0.7782（解决长文截断）→ 加 HNSW+RRF 跃升到 0.9818（口语改写从 0.25 变 1.0）→ 加 Rerank 推到 0.9899 且 MRR 从 0.9277 提到 0.9914（把最准那条顶到第 1 位），单次延迟仅约 5.1ms。",
+                    "实测四步演进非常清晰：词法基线（Recall@12 `0.6379` / MRR `0.5939` / p50 `7.15ms`）→ `chunked_bm25`（`0.9167` / `0.8546`）→ `hybrid_rrf`（`0.9914` / `0.9741`，口语改写 `0.0000→0.9750`，但超纲空引精确率跌至 `0.5000`）→ `hybrid_rrf_rerank`（`0.9899` / `0.9914`，口语改写 `1.0000`，超纲空引精确率 `1.0000`，p50 `21.04ms` / p95 `57.25ms`）。",
                 ],
             },
             {
@@ -163,7 +167,7 @@ accepted = [item for item in reranked if item.rerank_score >= MIN_RERANK_SCORE][
     {
         "id": "A6",
         "group": "轨道 3-B · 结构化切块与四阶段 Hybrid RAG",
-        "priority": "P2",
+        "priority": "P1",
         "title": "A6：别让昨天的闲聊挤走半年前立下的求职大志！三维联合记忆排序公式",
         "meta_note": "PR #103 (ab5e479) · server/app/services/memory_ranking.py · Relevance × Importance × TimeDecay",
         "one_line_soul": (
@@ -219,7 +223,7 @@ accepted = [item for item in reranked if item.rerank_score >= MIN_RERANK_SCORE][
             "story": [
                 "审计旧代码时发现，`learning_memory.py` 和 `bank_review_memory.py` 全是硬编码 `order_by(MemoryItem.id.desc()).limit(6)`。",
                 "模拟一个真实用户用了一个月、攒了 40 条记忆后：他明明两个月前在「分布式锁 fencing token」上丢过大分，今天来练「消息队列幂等与锁」时，前 6 条全被昨天刷 Python 语法题的小反馈霸占，教练压根想不起他的历史软肋！",
-                "接入 `memory_ranking.rank_memories` 后，与当前提问同概念轴的历史薄弱项相关性瞬间拉满，连同长期 `CareerGoal` 一起稳稳进入预算窗口。",
+                "接入 `memory_ranking.rank_memories_hybrid` 后，与当前提问同概念轴的历史薄弱项相关性瞬间拉满，连同长期 `CareerGoal` 一起稳稳进入预算窗口。",
             ],
             "eng_summary": (
                 "记住这句话：记忆召回不是日志分页查询；必须用 `Relevance × Importance × TimeDecay(τ, floor)` 联合打分，"
@@ -232,7 +236,7 @@ accepted = [item for item in reranked if item.rerank_score >= MIN_RERANK_SCORE][
                 "spoken_walkthrough": [
                     "先说为什么连乘配合保底这么妙：如果一条 3 天前刚产生的反馈跟当前问题完全八竿子打不着（`Relevance ≈ 0.05`），如果用加法，光靠 `TimeDecay ≈ 1.0` 它还能混进高分榜；用乘法，相关性低一票否决，直接出局！",
                     "但纯连乘有个致命坑：如果 `TimeDecay = 0.5^(天数/τ)` 不加保底地板，一年后 `0.5^(365/45) ≈ 0.003`，哪怕相关性满分也会被乘成渣！",
-                    "所以我们设计了带保底的衰减曲线 `floor + (1 - floor) * 0.5^(age_days / τ)`，并对非法/无穷大浮点数做 `math.isfinite` 护栏，数学上严格单调有界在 `[floor, 1.0]`。",
+                    "所以我们设计了带保底的衰减曲线 `floor + (1 - floor) * 2^(-age_days / half_life)`，并对置信度浮点数做 `math.isfinite` 护栏，数学上严格单调有界在 `[floor, 1.0]`。",
                 ],
                 "golden_quote": "连乘保证不相关近因无法靠新鲜度霸榜，非零渐近下界（Asymptotic Floor）保证高价值远期事实不会因指数衰减发生下溢饥饿。",
             },
@@ -251,21 +255,22 @@ accepted = [item for item in reranked if item.rerank_score >= MIN_RERANK_SCORE][
                 "server/app/services/memory_ranking.py",
                 "server/tests/test_a6_memory_ranking.py",
             ],
-            "intro": "看 `memory_ranking.py` 计算分类型半衰期时间衰减与三维总分的核心 9 行：",
-            "snippet": """half_life, floor = _DECAY_PROFILE.get(item.mtype, (60.0, 0.50))
-age_days = max(0.0, (now - created).total_seconds() / 86400.0)
-if not math.isfinite(age_days):
-    age_days = 0.0
-time_decay = floor + (1.0 - floor) * math.pow(0.5, age_days / half_life)
-importance = _TYPE_IMPORTANCE.get(item.mtype, 0.90)
-if getattr(item, "source_kind", "") == "user_confirmed":
-    importance *= 1.05
-final_score = relevance * importance * time_decay""",
+            "intro": "看 `memory_ranking.py` 计算重要度、分类型半衰期时间衰减与三维连乘总分的真实源码：",
+            "snippet": """base = _TYPE_IMPORTANCE.get(row.mtype, 0.85)
+user_boost = 1.05 if row.source == "USER" else 1.0
+raw_conf = float(row.extract_confidence) if row.extract_confidence is not None else 0.9
+conf = raw_conf if math.isfinite(raw_conf) else 0.9
+imp = round(base * user_boost * (0.92 + 0.08 * max(0.0, min(1.0, conf))), 6)
+anchor_ts = row.confirmed_at or row.created_at
+age_days = max(0.0, (ref_now - anchor_ts).total_seconds() / 86400.0)
+half_life, floor = _DECAY_PROFILE.get(row.mtype, (60.0, 0.50))
+dec = round(floor + (1.0 - floor) * math.pow(2.0, -age_days / half_life), 6)
+score = round(rel * imp * dec, 6)""",
             "line_by_line": [
-                ("half_life, floor = _DECAY_PROFILE.get(...)", "按记忆类型查表：求职目标 180 天半衰期+0.72 保底，做题观察 45 天半衰期+0.45 保底。"),
-                ("floor + (1.0 - floor) * math.pow(0.5, ...)", "指数平滑衰减但永远不跌破保底地板，兼顾新近优先与长期留存。"),
-                ("if source_kind == 'user_confirmed': importance *= 1.05", "用户亲手拍板确认过的记忆再加 5% 权威加成。"),
-                ("final_score = relevance * importance * time_decay", "三维连乘得出最终排序分，替代一刀切的 id 倒序！"),
+                ("user_boost = 1.05 if row.source == 'USER' else 1.0", "用户主动录入（USER）的记忆获得 5% 权威加成，且对 extract_confidence 做 math.isfinite 护栏。"),
+                ("anchor_ts = row.confirmed_at or row.created_at", "优先以用户确认生效时间作为新鲜度起算锚点。"),
+                ("floor + (1.0 - floor) * math.pow(2.0, -age_days / half_life)", "分类型半衰期（180天/0.72保底 vs 45天/0.45保底）指数平滑衰减且绝不下溢归零。"),
+                ("score = round(rel * imp * dec, 6)", "三维连乘得出最终排序分，由 rank_memories_hybrid 替代一刀切的 id 倒序！"),
             ],
         },
         "recite_30s": (

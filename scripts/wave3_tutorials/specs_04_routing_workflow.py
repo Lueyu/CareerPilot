@@ -37,7 +37,7 @@ SPECS_ROUTING_WORKFLOW = [
   <text x="276" y="118" fill="#064e3b" font-size="11.5">≤2.8s · ≤120 tokens · Strict Schema</text>
   <text x="276" y="140" fill="#064e3b" font-size="11.5">带 BillingScope + 隔离态熔断透传</text>
   <text x="276" y="166" fill="#0f6251" font-size="11.5" font-weight="bold">离线自动降级 Tier 2b 校准原型</text>
-  <text x="276" y="190" fill="#065f46" font-size="11.5" font-weight="bold">长尾口语 F1 增益 +0.6369！</text>
+  <text x="276" y="190" fill="#065f46" font-size="11.5" font-weight="bold">总 F1 +0.6369 / 口语长尾 +0.8788！</text>
   <text x="513" y="135" text-anchor="middle" fill="#0f6251" font-size="22" font-weight="bold">➜</text>
   <rect x="530" y="40" width="180" height="190" rx="12" fill="#fff8eb" stroke="#fcd34d"/>
   <text x="620" y="68" text-anchor="middle" fill="#92400e" font-size="13.5" font-weight="bold">Tier 3 · 低置信礼貌反问</text>

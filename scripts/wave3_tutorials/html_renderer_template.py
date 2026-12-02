@@ -2,9 +2,7 @@
 """Reusable offline HTML tutorial + Markdown study-guide renderer & validator for `tech-tutor`.
 
 Usage in any project:
-    import sys
-    sys.path.insert(0, r"C:\\Users\\97956\\.agents\\skills\\tech-tutor\\resources")
-    from html_renderer_template import build_tutorial_pack, verify_html_pack
+    from scripts.wave3_tutorials.html_renderer_template import build_tutorial_pack, verify_html_pack
 
     build_tutorial_pack(
         specs=MY_SPECS,

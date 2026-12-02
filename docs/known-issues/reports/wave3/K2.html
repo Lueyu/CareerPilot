@@ -247,17 +247,18 @@ footer { margin-top: 44px; text-align: center; color: var(--muted); font-size: 1
     <section class="block">
       <h2>🔍 第四站：极简代码翻译官（只看最核心几行，逐句翻译成人话）</h2>
       <p style="font-size:15px;color:var(--muted)">📂 真实源码落点：<code>server/app/services/hitl_tools.py</code> ｜ <code>server/app/models/tool_invocation.py</code> ｜ <code>web/src/interview/chat/ToolProposalCard.tsx</code></p>
-      <p>看 <code>hitl_tools.py</code> 中处理审批端点行锁重入与终态幂等短路的核心 9 行：</p>
+      <p>看 <code>hitl_tools.py:approve_tool_invocation</code> 中处理行锁重入与终态幂等短路的真实源码：</p>
       <pre><code>await session.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
 inv = await session.scalar(
     select(ToolInvocation).where(ToolInvocation.id == invocation_id, ToolInvocation.workspace_id == workspace_id).with_for_update()
 )
-if inv.status == &quot;EXECUTED&quot;:
-    return serialize_invocation(inv)
-if inv.status == &quot;REJECTED&quot;:
-    raise HTTPException(409, &quot;Proposal was already rejected and cannot be executed.&quot;)
-result_payload = await _execute_approved_domain_write(session, inv)</code></pre>
-      <ul class="line-trans"><li><code>select(Workspace.id)...with_for_update()</code><br>👉 <b>人话翻译：</b>第一步按统一锁序锁住工作区，防止跨表交叉死锁。</li><li><code>select(ToolInvocation)...with_for_update()</code><br>👉 <b>人话翻译：</b>第二步锁住这张具体的提案单，并发双击的第二个请求在此乖乖排队。</li><li><code>if inv.status == &#x27;EXECUTED&#x27;: return serialize_invocation(inv)</code><br>👉 <b>人话翻译：</b>排队进来发现前脚已经办完了？0 副作用原样退回上次的成功回执！</li><li><code>if inv.status == &#x27;REJECTED&#x27;: raise HTTPException(409, ...)</code><br>👉 <b>人话翻译：</b>已经驳回作废的单子绝不允许诈尸重批，状态转移严格单向！</li></ul>
+if inv.status == ToolInvocation.STATUS_EXECUTED:
+    return {**serialize_invocation(inv), &quot;already_executed&quot;: True}
+if inv.status == ToolInvocation.STATUS_REJECTED:
+    raise HTTPException(409, &quot;Rejected tool proposal cannot be approved&quot;)
+if inv.tool_name == &quot;propose_study_note&quot;:
+    result = await _commit_study_note_proposal(session, inv, now)</code></pre>
+      <ul class="line-trans"><li><code>select(Workspace.id)...with_for_update()</code><br>👉 <b>人话翻译：</b>第一步按统一锁序锁住工作区，防止 AB-BA 跨表交叉死锁。</li><li><code>select(ToolInvocation)...with_for_update()</code><br>👉 <b>人话翻译：</b>第二步锁住这张具体的提案单，并发双击的第二个请求在此乖乖排队。</li><li><code>if inv.status == ToolInvocation.STATUS_EXECUTED:</code><br>👉 <b>人话翻译：</b>排队进来发现前脚已经办完了？0 副作用原样退回上次的成功回执！</li><li><code>if inv.status == ToolInvocation.STATUS_REJECTED: raise HTTPException(409, ...)</code><br>👉 <b>人话翻译：</b>已经驳回作废的单子绝不允许诈尸重批，状态转移严格单向！</li></ul>
     </section>
     
     <section class="block">

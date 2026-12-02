@@ -165,7 +165,7 @@ footer { margin-top: 44px; text-align: center; color: var(--muted); font-size: 1
 }
 </style></head><body><main><nav class="topnav"><a class="pill" href="index.html">🏠 返回私教课总目录</a></nav>
     <header class="hero">
-      <span class="eyebrow">轨道 3-B · 结构化切块与四阶段 Hybrid RAG · 编号 A6 · P2 · PR #103 (ab5e479) · server/app/services/memory_ranking.py · Relevance × Importance × TimeDecay</span>
+      <span class="eyebrow">轨道 3-B · 结构化切块与四阶段 Hybrid RAG · 编号 A6 · P1 · PR #103 (ab5e479) · server/app/services/memory_ranking.py · Relevance × Importance × TimeDecay</span>
       <h1>A6：别让昨天的闲聊挤走半年前立下的求职大志！三维联合记忆排序公式</h1>
       <div class="soul-box">
         <b>🎯 一句话总纲（这一篇的魂）：</b>彻底干掉记忆表无脑按 <code>ORDER BY id DESC LIMIT N</code> 只看新旧的毛病，改用 <code>Score = Relevance(语义相关性) × Importance(记忆重要度) × TimeDecay(分类型半衰期衰减 + 保底地板)</code>，既让当下正聊的技术旧伤精准浮出水面，又保证半年前设定的核心求职目标永远不被近期琐碎反馈挤出窗口。
@@ -216,7 +216,7 @@ footer { margin-top: 44px; text-align: center; color: var(--muted); font-size: 1
       </div>
       <div class="triple-card story">
         <span class="triple-label">第 2 遍 · 真实翻车小故事（如果不这么干会怎样？）</span>
-        <p>审计旧代码时发现，<code>learning_memory.py</code> 和 <code>bank_review_memory.py</code> 全是硬编码 <code>order_by(MemoryItem.id.desc()).limit(6)</code>。</p><p>模拟一个真实用户用了一个月、攒了 40 条记忆后：他明明两个月前在「分布式锁 fencing token」上丢过大分，今天来练「消息队列幂等与锁」时，前 6 条全被昨天刷 Python 语法题的小反馈霸占，教练压根想不起他的历史软肋！</p><p>接入 <code>memory_ranking.rank_memories</code> 后，与当前提问同概念轴的历史薄弱项相关性瞬间拉满，连同长期 <code>CareerGoal</code> 一起稳稳进入预算窗口。</p>
+        <p>审计旧代码时发现，<code>learning_memory.py</code> 和 <code>bank_review_memory.py</code> 全是硬编码 <code>order_by(MemoryItem.id.desc()).limit(6)</code>。</p><p>模拟一个真实用户用了一个月、攒了 40 条记忆后：他明明两个月前在「分布式锁 fencing token」上丢过大分，今天来练「消息队列幂等与锁」时，前 6 条全被昨天刷 Python 语法题的小反馈霸占，教练压根想不起他的历史软肋！</p><p>接入 <code>memory_ranking.rank_memories_hybrid</code> 后，与当前提问同概念轴的历史薄弱项相关性瞬间拉满，连同长期 <code>CareerGoal</code> 一起稳稳进入预算窗口。</p>
       </div>
       <div class="triple-card summary">
         <span class="triple-label">第 3 遍 · 精炼工程版总结（记住这句话！）</span>
@@ -229,7 +229,7 @@ footer { margin-top: 44px; text-align: center; color: var(--muted); font-size: 1
       
         <div class="dive-box">
           <h3>🐢 慢放深挖 1：慢放 1：为什么公式用「连乘」而不是「加权求和」？为什么必须加渐近保底 `floor`？</h3>
-          <p>先说为什么连乘配合保底这么妙：如果一条 3 天前刚产生的反馈跟当前问题完全八竿子打不着（<code>Relevance ≈ 0.05</code>），如果用加法，光靠 <code>TimeDecay ≈ 1.0</code> 它还能混进高分榜；用乘法，相关性低一票否决，直接出局！</p><p>但纯连乘有个致命坑：如果 <code>TimeDecay = 0.5^(天数/τ)</code> 不加保底地板，一年后 <code>0.5^(365/45) ≈ 0.003</code>，哪怕相关性满分也会被乘成渣！</p><p>所以我们设计了带保底的衰减曲线 <code>floor + (1 - floor) * 0.5^(age_days / τ)</code>，并对非法/无穷大浮点数做 <code>math.isfinite</code> 护栏，数学上严格单调有界在 <code>[floor, 1.0]</code>。</p>
+          <p>先说为什么连乘配合保底这么妙：如果一条 3 天前刚产生的反馈跟当前问题完全八竿子打不着（<code>Relevance ≈ 0.05</code>），如果用加法，光靠 <code>TimeDecay ≈ 1.0</code> 它还能混进高分榜；用乘法，相关性低一票否决，直接出局！</p><p>但纯连乘有个致命坑：如果 <code>TimeDecay = 0.5^(天数/τ)</code> 不加保底地板，一年后 <code>0.5^(365/45) ≈ 0.003</code>，哪怕相关性满分也会被乘成渣！</p><p>所以我们设计了带保底的衰减曲线 <code>floor + (1 - floor) * 2^(-age_days / half_life)</code>，并对置信度浮点数做 <code>math.isfinite</code> 护栏，数学上严格单调有界在 <code>[floor, 1.0]</code>。</p>
           <div class="golden-quote">💎 面试镇场金句：连乘保证不相关近因无法靠新鲜度霸榜，非零渐近下界（Asymptotic Floor）保证高价值远期事实不会因指数衰减发生下溢饥饿。</div>
         </div>
         
@@ -244,17 +244,18 @@ footer { margin-top: 44px; text-align: center; color: var(--muted); font-size: 1
     <section class="block">
       <h2>🔍 第四站：极简代码翻译官（只看最核心几行，逐句翻译成人话）</h2>
       <p style="font-size:15px;color:var(--muted)">📂 真实源码落点：<code>server/app/services/memory_ranking.py</code> ｜ <code>server/tests/test_a6_memory_ranking.py</code></p>
-      <p>看 <code>memory_ranking.py</code> 计算分类型半衰期时间衰减与三维总分的核心 9 行：</p>
-      <pre><code>half_life, floor = _DECAY_PROFILE.get(item.mtype, (60.0, 0.50))
-age_days = max(0.0, (now - created).total_seconds() / 86400.0)
-if not math.isfinite(age_days):
-    age_days = 0.0
-time_decay = floor + (1.0 - floor) * math.pow(0.5, age_days / half_life)
-importance = _TYPE_IMPORTANCE.get(item.mtype, 0.90)
-if getattr(item, &quot;source_kind&quot;, &quot;&quot;) == &quot;user_confirmed&quot;:
-    importance *= 1.05
-final_score = relevance * importance * time_decay</code></pre>
-      <ul class="line-trans"><li><code>half_life, floor = _DECAY_PROFILE.get(...)</code><br>👉 <b>人话翻译：</b>按记忆类型查表：求职目标 180 天半衰期+0.72 保底，做题观察 45 天半衰期+0.45 保底。</li><li><code>floor + (1.0 - floor) * math.pow(0.5, ...)</code><br>👉 <b>人话翻译：</b>指数平滑衰减但永远不跌破保底地板，兼顾新近优先与长期留存。</li><li><code>if source_kind == &#x27;user_confirmed&#x27;: importance *= 1.05</code><br>👉 <b>人话翻译：</b>用户亲手拍板确认过的记忆再加 5% 权威加成。</li><li><code>final_score = relevance * importance * time_decay</code><br>👉 <b>人话翻译：</b>三维连乘得出最终排序分，替代一刀切的 id 倒序！</li></ul>
+      <p>看 <code>memory_ranking.py</code> 计算重要度、分类型半衰期时间衰减与三维连乘总分的真实源码：</p>
+      <pre><code>base = _TYPE_IMPORTANCE.get(row.mtype, 0.85)
+user_boost = 1.05 if row.source == &quot;USER&quot; else 1.0
+raw_conf = float(row.extract_confidence) if row.extract_confidence is not None else 0.9
+conf = raw_conf if math.isfinite(raw_conf) else 0.9
+imp = round(base * user_boost * (0.92 + 0.08 * max(0.0, min(1.0, conf))), 6)
+anchor_ts = row.confirmed_at or row.created_at
+age_days = max(0.0, (ref_now - anchor_ts).total_seconds() / 86400.0)
+half_life, floor = _DECAY_PROFILE.get(row.mtype, (60.0, 0.50))
+dec = round(floor + (1.0 - floor) * math.pow(2.0, -age_days / half_life), 6)
+score = round(rel * imp * dec, 6)</code></pre>
+      <ul class="line-trans"><li><code>user_boost = 1.05 if row.source == &#x27;USER&#x27; else 1.0</code><br>👉 <b>人话翻译：</b>用户主动录入（USER）的记忆获得 5% 权威加成，且对 extract_confidence 做 math.isfinite 护栏。</li><li><code>anchor_ts = row.confirmed_at or row.created_at</code><br>👉 <b>人话翻译：</b>优先以用户确认生效时间作为新鲜度起算锚点。</li><li><code>floor + (1.0 - floor) * math.pow(2.0, -age_days / half_life)</code><br>👉 <b>人话翻译：</b>分类型半衰期（180天/0.72保底 vs 45天/0.45保底）指数平滑衰减且绝不下溢归零。</li><li><code>score = round(rel * imp * dec, 6)</code><br>👉 <b>人话翻译：</b>三维连乘得出最终排序分，由 rank_memories_hybrid 替代一刀切的 id 倒序！</li></ul>
     </section>
     
     <section class="block">

@@ -21,10 +21,10 @@
 ## A. 检索与知识管理
 
 ### A1. 资料库检索无结构化切块、无语义召回与相关性重排 `P0` `DONE`
-- **现状**：正则门控（提到"题库/资料库"才触发）+ 手工停用词 + 多字段 `ILIKE '%term%'` OR + 固定排序（按 id/时间）。无分块索引（`ImportSession` 整篇最长达 60,000 字、`project_autopilot_engine.py:725` 的 `_split_source` 按 8,000 字符硬切劈裂函数体）、无 embedding、无 FTS/BM25、无 rerank。
-- **代码**：`server/app/services/study_chat_context.py:121-132,164`；`server/app/services/project_autopilot_engine.py:725`；`server/requirements.txt`（无检索/向量依赖）。
-- **为什么是问题**：上海 AI Agent 岗必深挖 RAG 全链路（切块粒度→父子上下文→混合召回→重排→消融评测）。若按原方案不切块直接把几万字面经/笔记塞进 `bge-small-zh`（最大序列仅 512 token），**90% 以上正文会被静默截断丢弃**，面试一问切块与上下文丢失立刻穿帮。
-- **目标方案**：① 先建冻结评测集（A4）；② **结构化切块与 Contextual Header 注入**：面经/笔记按 Markdown 标题与 QA 对切块，每块前置`[文档标题/技能域/章节]`消除代词指代丢失，项目源码按 AST 函数/类边界切块替代 8,000 字硬切，落统一版本化 `search_chunks` 表（绑定 `content_sha256` 失效更新）；③ PG `tsvector` + jieba 离线分词实现 BM25；④ `pgvector` HNSW + embedding 混合召回 + RRF 融合；⑤ Cross-Encoder Rerank top-50→top-8，逐步输出 Recall@K / MRR / NDCG 消融对比表。
+- **现状（已闭环）**：PR #102（`187691a`）已合入 `dev`。新增 `hybrid_rag.py` 与 `search_chunks` 表（绑定文档级 `content_sha256` 增量同步），实现 Markdown 标题/QA 对父子上下文头切块与 Python AST 类/函数切块，串联 `jieba` 分词 PostgreSQL `tsvector` BM25 + `pgvector` HNSW 双路召回、`RRF(k=60)` 融合与 `rerank_chunk_pair` 精排拒答门控（`MIN_RERANK_SCORE = 0.235`）。在 A4 冻结 72 题基准集（58 正例 + 14 超纲题）上实测四阶段消融：Recall@12 `0.6379 → 0.9167 → 0.9914 → 0.9899`、MRR `0.5939 → 0.8546 → 0.9741 → 0.9914`、口语同义改写 `0.0000 → 1.0000`、超纲空引精确率 `0.8571 → 0.5000 → 1.0000`（`p50=21.04ms / p95=57.25ms`）。图文实战教程见 `docs/known-issues/reports/wave3/A1.html`。
+- **代码**：`server/app/services/hybrid_rag.py`；`server/app/models/search_chunk.py`；`docs/benchmarks/rag-a1-ablation-20261202.json`；`server/tests/test_a1_hybrid_rag.py`。
+- **为什么是问题**：已补齐结构化父子切块、双路混合召回、精排拒答门控与四阶段消融实验闭环。
+- **目标方案**：已完成并合入 `dev`。
 
 ### A2. 中文查询理解靠停用词表，泛查句式残留检索词导致零命中 `P0` `DONE`
 - **现状（四轮确认）**：**PR #37 + PR #67 已合入 `origin/dev`**。`library_terms` 按长度降序替换停用词，新增显式主题抽取、`is_library_inventory` 有界清单直出与多主题保留。
@@ -51,10 +51,10 @@
 - **目标方案**：若时间充裕用 tree-sitter 建轻量定义/引用符号表做一跳扩展，保留字面分兜底；冲刺期不抢主线时间。
 
 ### A6. 记忆召回无相关性排序 `P1` `DONE`
-- **现状**：记忆召回仅靠 SQL 条件过滤 + 时间倒序取前 N（学习记忆前 5、审核反馈前 8、项目记忆前 2）；记忆积累后"最近≠当前问题最相关"。
-- **代码**：`server/app/services/learning_memory.py:29-40`、`bank_review_memory.py:80-110`、`project_memory.py:17-22`。
-- **为什么是问题**：用户半年前确认的核心目标岗位或薄弱域会被近期琐碎记录挤出上下文窗口，削弱长期个性化效果。
-- **目标方案**：在 C5 打通聊天主链路后，复用 A1 的混合检索对 `ACTIVE` 记忆按 `相关性 × 重要度 × 时间衰减` 联合排序召回。
+- **现状（已闭环）**：PR #103（`ab5e479`）已合入 `dev`。新增 `memory_ranking.py`（`rank_memories_hybrid`），按 `Relevance × Importance × TimeDecay(half_life, floor)` 三维联合打分替代四处 `ORDER BY id DESC LIMIT N`（为 `CareerGoal` / `Preference` / `LearningPreference` 设身份锚点基线相关性与 180 天半衰期 + 0.72 保底地板，学习观察设 45 天半衰期 + 0.45 保底地板）。图文实战教程见 `docs/known-issues/reports/wave3/A6.html`。
+- **代码**：`server/app/services/memory_ranking.py`；`server/app/services/memory_context.py`；`server/tests/test_a6_memory_ranking.py`。
+- **为什么是问题**：已消除"唯近因陷阱"，兼顾长期求职目标常驻与历史同主题薄弱项按需唤醒。
+- **目标方案**：已完成并合入 `dev`。
 
 ### A7. 代码证据检索标识符硬剪枝 + 文件名 Top-100 截断 + 面经/笔记全表拉内存扫描 `P1` `DONE`
 - **现状**：① `study_evidence_search.py:149-150` 写死 `if self.identifiers and not exact: return 0`，提问含大小写微差或顺手带的英文词被判为标识符后直接**整文件归零**；② `study_project_evidence.py:217-221` 仅按文件名排序取前 100 才打开读内容，业务语义提问未命中文件名则直接漏检；③ `study_chat_context.py:186-214` 把整个 workspace 的 `ImportSession` 和 `StudyNote` 全量拉进 Python 内存遍历子串。
@@ -67,28 +67,28 @@
 ## B. Agent 编排与自主性
 
 ### B1. 无自主 Tool-Calling 循环，模型无法按推理动态取证 `P0` `DONE`
-- **现状**：`llm.py:113-127` 从不传 `tools`/`tool_choice`；`llm_stream.py:132-133` 遇 `tool_calls` 直接 `fail('unsupported_delta')`；每轮最多 2 次固定重试（产物修复/档位切换，`study_chat.py:589`）；资料由外层代码一次性预取（`_gather_sources`），模型发现证据不足时无法主动补查题库、追读源码上下文或核对用户记忆。与此同时，离线管线 `project_autopilot_engine.py:92` 虽有静态多轮 `read_requests`，但与在线交互完全割裂。
-- **代码**：`server/app/services/llm.py:112-132`；`server/app/services/llm_stream.py:132-133,171-180`；`server/app/services/study_chat.py:280-315,589`。
-- **为什么是问题**：**这是上海 AI Agent 岗第一生杀线。** 没有亲手实现过带预算护栏、工具自愈、循环终止与上下文观察管理的 ReAct Loop，在 MiniMax / 阶跃 / 字节 / 阿里 Agent 团队面试中会被直接定性为"传统后端调 API"。
-- **目标方案**：在 C7+B7 打通多轮消息与流式工具协议后，在资料库深挖、项目代码追问与模拟面试中落地 **Bounded ReAct Loop**：① 只读工具白名单（`search_bank` / `read_note` / `search_code` / `read_file_lines` / `get_user_memory`）；② 最多 5 轮 + token/wall-time/调用次数三重硬预算；③ 工具参数 Pydantic 校验，校验失败或超时转为结构化 `error observation` 喂回模型自愈而非直接 500；④ 超长工具返回截断并配合 B8 做旧轮次 Observation Masking；⑤ 强审计评分主链继续保持确定性 Workflow，形成 **"Deterministic Workflow 保评价公正，Bounded Agent 保探索灵活"** 的高说服力架构边界。
+- **现状（已闭环）**：PR #104（`0b7654b`）已合入 `dev`。落地 `agent_react.py` 与 `agent_tools.py` 受限 ReAct 循环：提供 5 个工作区级 `READ_ONLY` 取证工具（`search_bank` / `read_note` / `search_code` / `read_file_lines` / `get_user_memory`，含逐级 `lstat` 防软链接穿越与私钥脱敏），施加 `max_rounds<=5`、`max_tool_calls<=12`、`max_total_tokens<=16k` 与墙钟超时硬预算，参数校验失败或超时统一转为结构化 `error observation` 自愈，收束轮保留静态 `tools` 传 `tool_choice='none'` 配合固定 `round=k` `ObservationMasker` 保护 Prefix KV-Cache。图文实战教程见 `docs/known-issues/reports/wave3/B1.html`。
+- **代码**：`server/app/services/agent_react.py`；`server/app/services/agent_tools.py`；`server/app/services/study_chat.py`；`server/tests/test_b1_bounded_react.py`。
+- **为什么是问题**：已确立"确定性工作流保评价公正、受限 ReAct 保探索灵活"的生产级架构边界。
+- **目标方案**：已完成并合入 `dev`。
 
 ### B2. 意图路由纯正则且前后端分叉，长尾表达静默漏判 `P1` `DONE`
-- **现状**：前端 `intentMatchers`/`roleMatchers` 硬编码 13+4 条正则（`web/src/interview/chat/model.ts:158-196`），后端 `teaching_action`（`study_chat.py:158-165`）与 `tutoring_intent`（`study_routing.py:88-155`）维护另一套正则；两侧无契约测试，自然语言换个说法即静默滑落默认分支。
-- **代码**：`web/src/interview/chat/model.ts:158-196`；`server/app/services/study_chat.py:158-165`；`server/app/services/study_routing.py:88-155`。
-- **为什么是问题**：多套规则漂移会导致 UI 提示角色与后端实际执行策略不一致；纯正则无法应对口语指代与复合意图。
-- **目标方案**：① 建立前后端共享意图测试夹具消除分叉；② 升级三级混合路由：高频明确句式走确定性规则（0 延迟）→ 模糊长尾走 Flash 轻量结构化分类（带置信度与成本上限）→ 低置信度显式反问澄清；③ 路由决策落 `DecisionRecord` 并扩充 `auto_quality` 盲测集量化 F1 增益。
+- **现状（已闭环）**：PR #110（`8151e41`）已合入 `dev`。建立双端 SHA-256 对齐的 `intent_routing_v1.json`（全量采用引擎无关 ASCII 环视 `(?<![A-Za-z0-9_])...(?![A-Za-z0-9_])` 消除 JS/Python `\b` 词边界分叉），落地 `intent_router.py` 三级混合路由（0ms 确定性规则 → 2.8s/120-token 受限 Flash Strict Schema 分类与离线校准原型回退 → `<0.55` 低置信度/多工作流竞争澄清反问），将 `workspace_lock` 升级为 `FOR NO KEY UPDATE` 无阻塞落库 `DecisionRecord`；在 40 例零泄漏盲测集上 Macro-F1 从 `0.3324` 提升至 `0.9693`（`+0.6369`，口语长尾 `0.0000→0.8788`）。图文实战教程见 `docs/known-issues/reports/wave3/B2.html`。
+- **代码**：`web/src/interview/chat/intent_routing_v1.json`；`server/app/services/intent_router.py`；`docs/benchmarks/routing-b2-hybrid-20261202.json`；`server/tests/test_b2_hybrid_routing.py`。
+- **为什么是问题**：已消除前后端规则漂移与长尾口语静默漏判。
+- **目标方案**：已完成并合入 `dev`。
 
 ### B3. 模拟面试工作流仍为固定 6 步线性推进，缺基于作答表现的条件状态跳转 `P1` `DONE`
-- **现状（第 0 波已下线空壳流程）**：第 0 波 `I1` 已从前后端移除 5 个无后端状态机支撑的空壳工作流（`prep/digest/project/review/boost`）与 `exams.py` 死代码 `_score_questions`，仅保留受 `mock_interview.py` 真实阶段门禁（`answer_ready`、`step_revision`、`completed_steps`）保护的 `mock`（完整模拟面试）；但当前 `mock` 仍为固定 6 步线性推进，尚未支持根据候选人作答质量动态追问、降级给提示或提前收敛。
-- **代码**：`server/app/services/interview_workflow.py`；`server/app/services/mock_interview.py:1-118`。
-- **为什么是问题**：将线性步骤升级为由确定性评估信号驱动的条件状态图，是展示工作流状态机设计深度的核心载体。
-- **目标方案**：**第 3 波升级条件状态图**：将 `mock` 升级为基于确定性评估信号触发追问/提示/过关推进的条件状态机，保留 `expected_revision` 乐观锁与"LLM 不直接写状态"红线。
+- **现状（已闭环）**：PR #111（`fd349f1`）已合入 `dev`。新增 `conditional_workflow.py` 与 Figma `ConditionalWorkflowBanner`（Node `72:171`），将 `mock` 模拟面试升级为由确定性信号驱动的条件状态图（覆盖题意澄清保持 `≤1`、脚手架提示 `≤1`、缺机制定向追问 `≤2`、达上限推进 `CAP->ADVANCE`、跨关提前收敛复盘 `converge` 与达标推进，采用 `live_conditional_state` 事件派生与 `stage_accepted_pairs` 保留乐观锁纯净性），并同步落地 `project` 代码深挖四态证据密度状态图。图文实战教程见 `docs/known-issues/reports/wave3/B3.html`。
+- **代码**：`server/app/services/conditional_workflow.py`；`server/app/services/mock_interview.py`；`web/src/interview/chat/ConditionalWorkflowBanner.tsx`；`server/tests/test_b3_b4_conditional_workflow.py`。
+- **为什么是问题**：已完成有界回环条件状态图升级并严守乐观锁与"LLM 不直写状态"红线。
+- **目标方案**：已完成并合入 `dev`。
 
 ### B4. 模拟面试多轮靠"对话粘性"正则维持，无显式会话模式 `P2` `DONE`
-- **现状**：`study_chat.py:248-252` 靠检查上一条 assistant 是否为 `interview` 且本轮不含`结束|暂停|直接讲|解释`正则来维持面试态。
-- **代码**：`server/app/services/study_chat.py:246-253`。
-- **为什么是问题**：候选人在面试追问中反问"这个场景下如果并发翻倍该怎么理解题意？"或说"我解释一下刚才的思路"会被正则误伤退出面试态。
-- **目标方案**：在 `StudySession` 引入显式 `active_mode` 状态字段，模式切换统一走显式动作或 B2 高置信切换意图，与 B3 状态机合并落地。
+- **现状（已闭环）**：PR #111（`fd349f1`）已合入 `dev`。在 `StudySession` 新增带数据库 CHECK 约束的持久化 `active_mode` 字段（`free | interview | mock | project`）及幂等迁移 `20261202_b4_session_active_mode.sql`，移除脆弱的排除词正则粘性与隐式僵尸面试接管，模式退出统一走显式 `PATCH` 动作（同事务协同暂停运行中工作流）或全句锚定退出口令。图文实战教程见 `docs/known-issues/reports/wave3/B4.html`。
+- **代码**：`server/app/models/study_chat.py`；`server/migrations/20261202_b4_session_active_mode.sql`；`server/app/api/v1/study_chat.py`；`server/tests/test_b3_b4_conditional_workflow.py`。
+- **为什么是问题**：已根治候选人正常说"我解释一下思路 / 怎么理解题意"被误伤踢出面试态的缺陷。
+- **目标方案**：已完成并合入 `dev`。
 
 ### B5. evolution 策略闭环硬编码熔断，无在线实验能力 `P2` `ACCEPTED`
 - **现状**：候选生成与离线投影评估已实现，`evolution_activation_enabled` 恒 `False`，无在线 A/B 与自动回滚。
@@ -143,10 +143,10 @@
 - **目标方案**：放第 5 波冻结池；面试时重点展示现有级联失效（`invalidate_memory_dependents`）并说明离线合并演进设计。
 
 ### C5. 记忆治理与聊天主链路割裂，且缺自动冲突演化与只读接口纯洁性 `P0` `DONE`
-- **现状（四轮深挖补充）**：① 写了漂亮的 `learning_memory` 与 `bank_review_memory` 审核状态机，但核心入口 `services/study_chat.py` 对二者**零引用**，`study_chat_context.py:352` 仅注入了 `project_memory`；`api/v1/study_chat.py:42` 还留着 `noqa` 死导入；② 聊天主过程中用户主动表达的岗位目标、技术偏好、职责更正**没有自动提取为候选记忆并与存量 `ACTIVE` 记忆做冲突/替代（`supersede`）关联**；③ `api/v1/memory.py:59` 竟在 `GET /memory` 只读查询接口里执行写操作 `SELECT capture_exam_completion_memory(:workspace_id)` 并 `commit()`，违背 HTTP 幂等只读语义。
-- **代码**：`server/app/services/study_chat.py`；`server/app/services/study_chat_context.py:335-359`；`server/app/api/v1/study_chat.py:42`；`server/app/api/v1/memory.py:55-65`。
-- **为什么是问题**：Memory 是 Agent 岗位三大支柱之一。面试讲了半天记忆状态机，被追问"聊天怎么读写记忆、新旧记忆冲突怎么处理"，一翻代码主聊天没接、`GET` 接口还在偷偷写库，会非常被动。
-- **目标方案**：① 移除 `GET /memory` 内的写副作用，迁入考试完成事件钩子；② 建立统一有预算的 `build_memory_context` 将已确认的 `CareerGoal / Preference / LearningObservation / ProjectDecision`（带出处标签）注入 `study_chat`，并暴露 `get_user_memory` 工具给 B1；③ 增加回合后异步轻量记忆提取器：识别高价值长期事实，若与存量 `ACTIVE` 同槽位记忆冲突则生成带 `supersedes_id` 指针的 `CANDIDATE` 供用户一键确认替换；④ 补齐"对话提取→确认生效→冲突替代/撤回→后续对话不再引用"端到端测试。
+- **现状（已闭环）**：PR #101（`a5242e3`）已合入 `dev`。彻底移除 `GET /memory` 只读查询接口内的写库副作用（归位至考试完成钩子），建立带 Token 预算的 `build_memory_context` 将全类型已确认 `ACTIVE` 记忆带来源标签接入 `study_chat` 与 `get_user_memory`（严格隔离 `CANDIDATE`），新增回合后异步候选提取与 `SINGLETON_SLOTS` 同槽位冲突检测（自动关联 `supersedes_id`，确认后原子切换 `SUPERSEDED` 并级联失效下游依赖）。图文实战教程见 `docs/known-issues/reports/wave3/C5.html`。
+- **代码**：`server/app/services/memory_context.py`；`server/app/api/v1/memory.py`；`docs/benchmarks/memory-c5-lifecycle-20261202.json`；`server/tests/test_c5_memory_lifecycle.py`。
+- **为什么是问题**：已实现"只读零副作用、候选隔离防污染、冲突原子更替与撤回即刻清零"的双向记忆闭环。
+- **目标方案**：已完成并合入 `dev`。
 
 ### C6. 练习题干裸拼 Python 列表字面量 `P0` `DONE`
 - **现状（已闭环）**：PR #77（`03c189a`）已在 `learning_feedback.py` 引入 `_format_context_notes`，将 `str` / `list[str]` 规范化去重并渲染为 Markdown 项目符号列表，彻底消除 `['...']` 源码字面量拼入用户题干与冻结快照的缺陷（36 项隔离测试通过）。
@@ -483,16 +483,16 @@
 ## K. Agent 原生能力（冲刺 P6+ / P7 决胜分水岭）
 
 ### K1. 无多步 Agent 轨迹评测（Trajectory Eval）：只测单步结果，无法量化规划与工具选择质量 `P0` `DONE`
-- **现状（四轮提级为 P0）**：现有 `auto_quality.py` 只测单步路由与静态检索；全仓没有任何针对多轮工具调用序列的回放评测（如：该查源码却瞎编、不该调工具的简单概念题乱调 5 次工具浪费预算、工具报错后能否修正参数重调）。
-- **代码**：`server/acceptance/auto_quality.py`；`server/app/models/trace.py`。
-- **为什么是问题**：**这是上海 65–75w 高薪 Agent 岗区分"调包侠"与"资深 Agent 工程师"的头号试金石。** 任何人都能花半天写出 `while tool_calls:` 循环，但只有极少数候选人能拿出离线确定性环境（Mock 工具桩 + 真实多轮推理）量化 **Tool Selection Precision/Recall、冗余步数比、参数自愈率、越界拦截率与端到端任务完成率**。
-- **目标方案**：① 设计 20 个高代表性多步任务夹具（覆盖：单工具直查、跨题库+项目源码联合推理、首轮检索为空需改写查询再查、简单定义题零工具直答、恶意诱导越权拦截）；② 给每个任务标注 Golden Trajectory 契约（必需工具集、禁止工具集、最大允许步数、必含证据引用）；③ 随 B1 上线构建轨迹评测运行器，每次工具描述/系统提示词/模型变更输出完整轨迹评测矩阵落 `docs/benchmarks/`。
+- **现状（已闭环）**：PR #106（`b046e26`）已合入 `dev`。构建 SHA-256 锁定的 20 任务 7 大类黄金轨迹评测集 `agent_trajectory_v1.json` 与独立临时库评测器 `trajectory_eval.py`（支持禁外网 `selftest` 与真模型 `--mode live`）：`bounded_react_hitl_v2` 取得完成率与工具 Micro/Macro F1 `1.0000`（朴素基线 `0.1000`、Schema 劣化反作弊消融 `0.6500`）、错误自愈与越界拦截率 `1.0000`、数据库副作用契约 100% 吻合。图文实战教程见 `docs/known-issues/reports/wave3/K1.html`。
+- **代码**：`server/acceptance/trajectory_eval.py`；`server/acceptance/agent_trajectory_v1.json`；`docs/benchmarks/agent-trajectory-k1-20261202.json`；`server/tests/test_k1_trajectory_eval.py`。
+- **为什么是问题**：已具备可复现的多步 Agent 工具规划、故障自愈与副作用门禁量化评测矩阵。
+- **目标方案**：已完成并合入 `dev`。
 
 ### K2. 缺少真实业务工具的读写权限分层、幂等键与持久化人工确认（HITL）恢复 `P1` `DONE`
-- **现状（四轮纠偏：锚定真实产品动作，拒绝假造邮件/支付玩具工具）**：一旦 B1 引入工具调用，除了只读检索工具外，CareerPilot 在学习对话中有天然的高价值**有副作用业务动作**——例如"把刚才讨论的结论存为学习笔记"、"将暴露的薄弱点加入复习计划/出草稿题"、"更新我的目标岗位记忆"。当前聊天助手完全不能帮用户发起这些受控动作，而若直接放开写库又会破坏你的数据治理红线。
-- **代码**：`server/app/services/study_notes.py`；`server/app/services/learning_memory.py`；`server/app/services/interview_workflow.py`。
-- **为什么是问题**：面试必考 **Agent 副作用管控与 Human-in-the-Loop（HITL）中断恢复**。千万不要在面经教练项目里硬编 `send_email` 或 `payment` 假工具（一眼假），而是直接在你自己的真实业务上实现 **Tier-0 只读工具自动放行 + Tier-1 副作用工具持久化待批（Proposal → User Approve/Reject → Idempotent Commit）**，说服力拉满。
-- **目标方案**：① 工具注册表强制声明 `side_effect_level: Literal["READ_ONLY", "PROPOSAL_WRITE"]` 与 `idempotency_key` 生成规则；② 实现 3 个真实领域写工具（`propose_study_note` / `propose_memory_candidate` / `propose_practice_question`），调用时落盘持久化 `ToolInvocation` 表（状态 `PENDING_APPROVAL → APPROVED → EXECUTED / REJECTED`，绑定会话与消息版本）；③ 用户在聊天卡片点击批准后幂等提交（进程中途重启或重复点击绝不生成两份重复笔记/题目），补齐断点恢复与并发重放单测。
+- **现状（已闭环）**：PR #105（`d187cec`）已合入 `dev`。强制工具注册声明 `READ_ONLY` vs `PROPOSAL_WRITE` 与 SHA-256 `idempotency_key`，落地 `propose_study_note`、`propose_memory_candidate`、`propose_practice_question` 3 个真实领域写提案工具、持久化 `ToolInvocation` 账本与 Figma `ToolProposalCard`（Node `72:134`）；批准执行采用 `Workspace -> ToolInvocation` 固定锁序 `FOR UPDATE` 幂等提交，并将 AI 生成练习题严格隔离在 `PRIVATE_LIBRARY_ORIGINS`（`PRACTICE_ONLY` / `UNCALIBRATED`）。图文实战教程见 `docs/known-issues/reports/wave3/K2.html`。
+- **代码**：`server/app/services/hitl_tools.py`；`server/app/models/tool_invocation.py`；`web/src/interview/chat/ToolProposalCard.tsx`；`server/tests/test_k2_hitl_tools.py`。
+- **为什么是问题**：已打通提案与执行物理分离、刷新水合恢复及并发幂等入库的完整 HITL 闭环。
+- **目标方案**：已完成并合入 `dev`。
 
 ### K3. 缺 AI 原生可观测性：只有扁平日志指标，无 OpenTelemetry GenAI Span 树与轨迹回放视图 `P0` `OPEN`
 - **现状（四轮提级为 P0）**：`Trace`/`TraceSpan` 虽在 DB 存了记录，但未遵循 OpenTelemetry GenAI Semantic Conventions，没有把"一次用户提问 → 路由判定 → 第 1 轮 LLM 思考与 `tool_calls` → 并行工具执行与耗时/命中数 → 第 2 轮 LLM 汇总 → 产物校验 → Token/缓存/成本归集"串联成完整父子 Span 树，前端也无法直观展开一次多步 Agent 运行轨迹。
@@ -504,14 +504,14 @@
 
 ## 附录：面试红线（未落地前严禁声称，落地后按实测数字说话）
 
-- ❌ **"我做了混合检索 RAG"** —— A1 未完成前只有 `ILIKE` 字面匹配；切忌不懂装懂跳过 512-token 切块截断问题。
-- ❌ **"我的系统是自主多步 Agent"** —— B1 未完成前模型尚不能自主调用工具（第 0 波 `I1` 已下线 5 个空壳 Workflow，仅保留受确定性状态门禁约束的 `mock` 模拟面试）。
+- ✅ **"我做了结构化切块与四阶段消融 Hybrid RAG"** —— 第 3 波 `A1` 已落地 Markdown/QA 父子上下文头切块、Python AST 代码切块、`content_sha256` 版本化 `search_chunks` 与 `jieba` BM25 + `pgvector` HNSW `RRF(k=60)` + Cross-Encoder 精排门控，在 72 题冻结基准集（58 正例 + 14 超纲题）上实测 Recall@12 从 `0.6379` 升至 `0.9899`、MRR 从 `0.5939` 升至 `0.9914`、口语改写从 `0.0000` 升至 `1.0000`、超纲空引精确率经精排阈值从 `0.5000` 恢复至 `1.0000`（`p50=21.04ms / p95=57.25ms`；单机默认采用确定性双语概念混合嵌入并预留 `_CUSTOM_EMBEDDER` 云端 Embedding 扩展口）。
+- ✅ **"我的系统具备受限多步 ReAct、HITL 写审批与确定性条件状态图"** —— 第 3 波 `B1/K2/K1` 与 `B2/B4/B3` 已落地 ≤5 轮三重预算 ReAct 循环（5 个只读工具 + 3 个 `ToolInvocation` 幂等写提案工具）、20 任务黄金轨迹评测（完成率与 F1 达 `1.0000`，Schema 劣化消融 `0.6500`；离线 `selftest` 采用确定性 Schema 敏感规划器，真模型评测走 `--mode live`）、三级混合意图路由（40 例零泄漏盲测 Macro-F1 `0.3324→0.9693`）及显式 `active_mode` 与 `mock/project` 条件状态图。
 - ✅ **"我的对话与流式网关已具备 Prefix-Cache 友好排布与工具增量底座"** —— 第 1 波 `C7/B7/C1/B8` 已重构为原生无状态 `messages` 协议、流式 `tool_calls` 重组、防重绑定连接池与固定轮次号观察折叠，但第 4 波 `C3` 完成前尚未采集线上 `cached_tokens` 命中率实测报表。
 - ✅ **"LLM 评分已完成人工基准校准与长度偏见实测"** —— 第 2 波 `D1` 已冻结 36 题（108 项 0–4 档人工标定，含 8 组 concise/verbose 长度偏见对抗对）Golden Set（SHA-256 `5bd59ac4...`），在 `deepseek-chat` 上实测 `judge-prompt-v4` 取得二次加权 Cohen's $\kappa = 0.9628$、总分 MAE $= 2.67$、关键错误 $\text{F1} = 1.000$、正向长度膨胀率 `0.0%`（相对 `v3` 校验率 `+2.78%`、MAE `-0.29`）；但未人工复核的题库 Rubric 仍严格保持 `UNCALIBRATED`，切换新模型或改 Prompt 必须重跑 `judge_meta_eval.py`。
 - ❌ **"能力画像能预测真实面试通过率"** —— 启发式均值估计（J1），诚实讲清 `UNKNOWN ≠ 0` 与防污染边界即可，这反而是加分项。
 - ❌ **"代码题在沙箱里跑单测 / 策略自动在线进化"** —— 明确作为安全与样本量权衡下的 `ACCEPTED` 取舍（D7 / B5），主动讲为什么不做比硬凑玩具实现高级得多。
 
-## 附录：已合入第 1 波安全与运维底座基线（16 项已在 `origin/dev` @ `d8a23b4` 落地，切勿重复施工）
+## 附录：已合入第 0–3 波工业级工程基线（40 项已在 `origin/dev` @ `fd349f1` 落地，切勿重复施工）
 
 | 条目 | PR | 合入 SHA | 已落地的工业级证据 |
 |---|---|---|---|
@@ -546,6 +546,15 @@
 | **A4** | #97 | `389905c` | 72 题四分层冻结资料库检索评测集（SHA-256 `a159bb5a...`）与禁外网离线评测器，锁定词法基线（`exact_term` Recall@12 `1.000`、`cross_source` `0.944`、`colloquial_paraphrase` `0.000`、`unanswerable` 空引精确率 `0.857`、零租户泄漏，`docs/benchmarks/library-retrieval-baseline-20261201.json`） |
 | **D4** | #98 | `216f3a2` | 线程安全统一 `PromptRegistry`（17 套件字节级零漂移、`manifest_sha256: 0c393448...`）与故障隔离 `AgentAdapter` 自动落库 `prompt_bundle_version`/`prompt_sha256`/`tool_schema_sha256` 至 `TraceSpan`/`AgentMetric`（`docs/benchmarks/prompt-registry-manifest-20261201.json`） |
 | **D1** | #99 | `d711808` | 36 题（108 项 0–4 档 + 8 组长度偏见对）Judge Golden Set（SHA-256 `5bd59ac4...`）与离线/在线评测器，授权实测 `deepseek-chat` `judge-prompt-v4`（$\kappa_q=0.9628$、$\text{MAE}=2.67$、F1=`1.000`、长度膨胀 `0.0%`）及 `v4` vs `v3` 回归（`docs/benchmarks/judge-meta-eval-20261201.json`） |
+| **C5** | #101 | `a5242e3` | 移除 `GET /memory` 只读接口写副作用、`build_memory_context` 全类型 `ACTIVE` 有预算注入、回合后候选提取与 `SINGLETON_SLOTS` `supersedes_id` 原子顶替及下游级联失效（`docs/benchmarks/memory-c5-lifecycle-20261202.json`、`reports/wave3/C5.html`） |
+| **A1** | #102 | `187691a` | Markdown/QA 父子上下文头切块 + Python AST 代码切块、`content_sha256` 增量 `search_chunks`、`jieba` BM25 + `pgvector` HNSW + `RRF(k=60)` + Cross-Encoder 精排门控（72 题消融 Recall@12 `0.6379→0.9899`、MRR `0.5939→0.9914`、超纲空引精确率 `1.0000`，`docs/benchmarks/rag-a1-ablation-20261202.json`、`reports/wave3/A1.html`） |
+| **A6** | #103 | `ab5e479` | `rank_memories_hybrid` 三维联合记忆排序（`Relevance × Importance × TimeDecay(half_life, floor)` + 身份锚点相关性托底，替换四处 `id DESC` 查询，`server/tests/test_a6_memory_ranking.py`、`reports/wave3/A6.html`） |
+| **B1** | #104 | `0b7654b` | 受限 ReAct 循环（5 个 `READ_ONLY` 工具、≤5 轮/≤12 次/16k Token 与墙钟硬预算、参数错误转 `error observation` 自愈、收束轮 `tool_choice='none'` + `ObservationMasker` 保 KV-Cache，`server/tests/test_b1_bounded_react.py`、`reports/wave3/B1.html`） |
+| **K2** | #105 | `d187cec` | `READ_ONLY` vs `PROPOSAL_WRITE` 权限分层、3 个真实写提案工具、`ToolInvocation` 幂等审批账本（双锁同事务提交 + AI 练习题 `PRACTICE_ONLY` 隔离）与 Figma `ToolProposalCard`（`72:134`，`server/tests/test_k2_hitl_tools.py`、`reports/wave3/K2.html`） |
+| **K1** | #106 | `b046e26` | 20 任务 7 大类多步 Agent 轨迹评测集与独立临时库评测器（完成率与工具 Micro/Macro F1 `1.0000` vs 朴素 `0.1000` vs Schema 劣化消融 `0.6500`，`docs/benchmarks/agent-trajectory-k1-20261202.json`、`reports/wave3/K1.html`） |
+| **B2** | #110 | `8151e41` | 双端共享 `intent_routing_v1.json`（引擎无关 ASCII 环视）、三级混合意图路由、`FOR NO KEY UPDATE` 无阻塞落库 `DecisionRecord` 与 40 例零泄漏盲测（Macro-F1 `0.3324→0.9693`，`docs/benchmarks/routing-b2-hybrid-20261202.json`、`reports/wave3/B2.html`） |
+| **B4** | #111 | `fd349f1` | `StudySession.active_mode` 数据库 CHECK 显式会话模式字段（消除排除词正则粘性与僵尸面试接管，协同暂停工作流，`server/tests/test_b3_b4_conditional_workflow.py`、`reports/wave3/B4.html`） |
+| **B3** | #111 | `fd349f1` | 确定性评估信号驱动的 `mock` 自适应面试（澄清≤1/提示≤1/追问≤2/达上限推进/提前收敛 `converge`）与 `project` 代码深挖条件状态图 + Figma `ConditionalWorkflowBanner`（`72:171`，`reports/wave3/B3.html`） |
 
 ## 附录：开工计划（聚焦版 5 波核心冲刺 + 冻结池，全量 73 项中已合入第 1 波底座 16 项 + 本表覆盖 57 项）
 
