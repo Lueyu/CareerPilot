@@ -18,7 +18,7 @@ from typing import Any, Literal
 import httpx
 from sqlalchemy import select
 
-from app.api.error_catalog import classify_llm_error, parse_upstream_error_body
+from app.api.error_catalog import CONTEXT_LENGTH_MARKERS, classify_llm_error, parse_upstream_error_body
 from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
 from app.services.failure_signals import FailureCode, record_failure
 from app.services.llm_dialect import extract_usage_metrics, resolve_dialect
@@ -639,18 +639,20 @@ class AgentAdapter:
             parsed_upstream = parse_upstream_error_body(body_bytes)
             if parsed_upstream:
                 upstream_error_info = parsed_upstream
-            if exc.response.status_code in (400, 422) and (
-                isinstance(payload.get("response_format"), Mapping) or payload.get("tools")
-            ):
+            err_body = ""
+            if exc.response.status_code in (400, 413, 422):
                 try:
                     err_body = (body_bytes or b"")[:4096].decode("utf-8", errors="replace").lower()
                 except Exception:
                     err_body = ""
-                non_feature_400 = any(
+                if exc.response.status_code == 413 or any(tok in err_body for tok in CONTEXT_LENGTH_MARKERS):
+                    error_info["context_too_long"] = True
+            if exc.response.status_code in (400, 422) and (
+                isinstance(payload.get("response_format"), Mapping) or payload.get("tools")
+            ):
+                non_feature_400 = bool(error_info.get("context_too_long")) or any(
                     tok in err_body
                     for tok in (
-                        "context_length_exceeded",
-                        "maximum context length",
                         "content_filter",
                         "content management policy",
                         "insufficient_quota",
@@ -942,6 +944,24 @@ class AgentAdapter:
         async with SessionLocal() as own:
             own.add(metric)
             await own.commit()
+
+
+def is_context_length_result(result: Any) -> bool:
+    """Return True when an LLMCallResult failed due to context window / prompt length limit."""
+    if result is None or getattr(result, "ok", False):
+        return False
+    meta = getattr(result, "meta", None) or {}
+    if meta.get("error_code") == "LLM_CONTEXT_TOO_LONG":
+        return True
+    err = getattr(result, "error", None) or {}
+    if err.get("context_too_long") is True:
+        return True
+    code, _, _ = classify_llm_error(
+        err,
+        upstream_error=getattr(result, "upstream_error", None),
+        stream_error=meta.get("stream_error"),
+    )
+    return code == "LLM_CONTEXT_TOO_LONG"
 
 
 _DEFAULT_ADAPTER_EFFECTIVE = AgentAdapter._effective

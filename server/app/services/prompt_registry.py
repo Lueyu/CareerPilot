@@ -579,6 +579,16 @@ def _resolve_bank_import_extract_prompts() -> dict[str, Any]:
     return _with_lang_variants(BANK_IMPORT_EXTRACT_SYSTEM)
 
 
+# 18. study_chat.rolling_summary
+def _resolve_rolling_summary_prompts() -> dict[str, Any]:
+    from app.services.context_memory import ROLLING_SUMMARY_SYSTEM, RollingSummary
+
+    return {
+        "system": ROLLING_SUMMARY_SYSTEM,
+        "schema": RollingSummary.model_json_schema(),
+    }
+
+
 def _create_default_registry() -> PromptRegistry:
     registry = PromptRegistry()
     specs = (
@@ -742,6 +752,14 @@ def _create_default_registry() -> PromptRegistry:
             description="Interview bank import question extraction prompt.",
             eval_gates=(),
             resolve_prompts=_resolve_bank_import_extract_prompts,
+        ),
+        PromptBundleSpec(
+            bundle_id="study_chat.rolling_summary",
+            bundle_version="study-chat-rolling-summary-v1",
+            category="study_chat",
+            description="C2 structured epoch-chunked Rolling Summary prompt and RollingSummary schema.",
+            eval_gates=("auto_quality",),
+            resolve_prompts=_resolve_rolling_summary_prompts,
         ),
     )
     for spec in specs:
