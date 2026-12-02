@@ -183,6 +183,8 @@
   /* 表格横向滚动兜底 */
   .table-wrap,
   .tbl-wrap { overflow-x: auto; }
+
+  .trace-spans { padding-left: 8px; }
 }
 
 /* 弹层升入动画 */

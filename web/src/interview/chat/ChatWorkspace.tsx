@@ -1172,6 +1172,11 @@ function Conversation({
                 const durationLabel = formatTrustDuration(
                   message.trace?.duration_ms ?? message.trace?.totalMs,
                 );
+                const cacheHitRate = message.trace?.prefix_cache?.cache_hit_rate;
+                const cacheHitBadge =
+                  typeof cacheHitRate === "number" && cacheHitRate > 0
+                    ? ` · ${Math.round(cacheHitRate * 100)}% cached`
+                    : "";
                 const moreOpen = moreMenuMessageId === message.id;
 
                 return (
@@ -1404,6 +1409,7 @@ function Conversation({
                         >
                           {modelName || roleTitle}
                           {durationLabel ? ` · ${durationLabel}` : ""}
+                          {cacheHitBadge}
                         </button>
                       </footer>
                     )}

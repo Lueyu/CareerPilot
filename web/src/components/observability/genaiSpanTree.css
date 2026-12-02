@@ -1,0 +1,374 @@
+/* Wave 4 K3: OTel GenAI Span Tree & Inspector Card
+ * Maps cleanly to ceramic light / smoked dark tokens in both .interview-app (--cp-*)
+ * and legacy pages (:root tokens).
+ */
+.cp-otel-tree {
+  --otel-surface: var(--cp-bg-surface, var(--card, #ffffff));
+  --otel-elevated: var(--cp-bg-elevated, var(--surface-2, #f8f9fb));
+  --otel-subtle: var(--cp-bg-subtle, var(--surface-3, #f1f2f4));
+  --otel-ink: var(--cp-text-primary, var(--text, #111827));
+  --otel-ink-2: var(--cp-text-secondary, var(--text-2, #4b5563));
+  --otel-muted: var(--cp-text-muted, var(--text-3, #6b7280));
+  --otel-border: var(--cp-border-default, var(--border, #e5e7eb));
+  --otel-border-sub: var(--cp-border-subtle, var(--border-2, #eef0f3));
+  --otel-accent: var(--cp-accent-text, var(--primary, #4b46c8));
+  --otel-accent-solid: var(--cp-accent-solid, var(--primary, #4b46c8));
+  --otel-accent-bg: var(--cp-accent-tint, var(--primary-50, #eef0fd));
+  --otel-accent-bd: var(--cp-accent-border, var(--primary-200, rgba(75, 70, 200, 0.25)));
+  --otel-pass: var(--cp-status-pass-fg, var(--green, #15803d));
+  --otel-pass-bg: var(--cp-status-pass-bg, var(--green-bg, #eaf7ee));
+  --otel-pass-bd: var(--cp-status-pass-border, var(--green-border, #b8e3c6));
+  --otel-warn: var(--cp-status-partial-fg, var(--amber, #b45309));
+  --otel-warn-bg: var(--cp-status-partial-bg, var(--amber-bg, #fef5e6));
+  --otel-warn-bd: var(--cp-status-partial-border, rgba(180, 83, 9, 0.28));
+  --otel-err: var(--cp-status-gap-fg, var(--red, #c83232));
+  --otel-err-bg: var(--cp-status-gap-bg, var(--red-bg, #fdecec));
+  --otel-err-bd: var(--cp-status-gap-border, var(--red-border, #f5bdbd));
+  --otel-teal: var(--cp-source-repo-fg, #0f766e);
+  --otel-teal-bg: var(--cp-source-repo-bg, #e8f6f4);
+  --otel-teal-bd: var(--cp-source-repo-border, #b2dfdb);
+
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--otel-border);
+  border-radius: 14px;
+  background: var(--otel-surface);
+  color: var(--otel-ink);
+}
+
+.cp-otel-tree.is-compact {
+  padding: 10px;
+  gap: 8px;
+}
+
+.cp-otel-tree-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cp-otel-tree-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--otel-ink);
+}
+
+.cp-otel-tree-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cp-otel-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 15px;
+  border: 1px solid var(--otel-border);
+  background: var(--otel-subtle);
+  color: var(--otel-ink-2);
+  white-space: nowrap;
+}
+
+.cp-otel-pill.is-accent,
+.cp-otel-pill.is-ok {
+  background: var(--otel-accent-bg);
+  border-color: var(--otel-accent-bd);
+  color: var(--otel-accent);
+}
+
+.cp-otel-pill.is-pass,
+.cp-otel-pill.is-cache-hit {
+  background: var(--otel-pass-bg);
+  border-color: var(--otel-pass-bd);
+  color: var(--otel-pass);
+}
+
+.cp-otel-pill.is-teal {
+  background: var(--otel-teal-bg);
+  border-color: var(--otel-teal-bd);
+  color: var(--otel-teal);
+}
+
+.cp-otel-pill.is-healed {
+  background: var(--otel-warn-bg);
+  border-color: var(--otel-warn-bd);
+  color: var(--otel-warn);
+}
+
+.cp-otel-pill.is-error {
+  background: var(--otel-err-bg);
+  border-color: var(--otel-err-bd);
+  color: var(--otel-err);
+}
+
+.cp-otel-span-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cp-otel-span-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--otel-border-sub);
+  background: var(--otel-elevated);
+  color: var(--otel-ink);
+  cursor: pointer;
+  text-align: left;
+  font-size: 12.5px;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.cp-otel-span-row:hover {
+  border-color: var(--otel-accent-bd);
+}
+
+.cp-otel-span-row.is-cache-hit {
+  border-color: var(--otel-pass-bd);
+}
+
+.cp-otel-span-row.is-healed {
+  background: var(--otel-warn-bg);
+  border-color: var(--otel-warn-bd);
+}
+
+.cp-otel-span-row.is-error {
+  background: var(--otel-err-bg);
+  border-color: var(--otel-err-bd);
+}
+
+.cp-otel-span-row.is-selected {
+  box-shadow: 0 0 0 1px var(--otel-accent);
+  border-color: var(--otel-accent);
+}
+
+.cp-otel-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--otel-accent-solid);
+}
+
+.cp-otel-dot.is-cache-hit {
+  background: var(--otel-pass);
+}
+
+.cp-otel-dot.is-healed {
+  background: var(--otel-warn);
+}
+
+.cp-otel-dot.is-error {
+  background: var(--otel-err);
+}
+
+.cp-otel-depth {
+  font-size: 11px;
+  color: var(--otel-muted);
+  min-width: 10px;
+}
+
+.cp-otel-span-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.cp-otel-wf-track {
+  position: relative;
+  width: 110px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--otel-subtle);
+  overflow: hidden;
+  flex: none;
+}
+
+.cp-otel-wf-fill {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--otel-accent-solid);
+}
+
+.cp-otel-wf-fill.is-cache-hit {
+  background: var(--otel-pass);
+}
+
+.cp-otel-wf-fill.is-healed {
+  background: var(--otel-warn);
+}
+
+.cp-otel-wf-fill.is-error {
+  background: var(--otel-err);
+}
+
+.cp-otel-span-dur {
+  min-width: 50px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--otel-ink-2);
+}
+
+.cp-otel-span-cost {
+  min-width: 56px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--otel-muted);
+}
+
+.cp-otel-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--otel-border);
+  background: var(--otel-surface);
+}
+
+.cp-otel-inspector-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cp-otel-inspector-id {
+  font-size: 12px;
+  color: var(--otel-ink);
+  word-break: break-all;
+}
+
+.cp-otel-inspector-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cp-otel-export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--otel-border);
+  background: var(--otel-elevated);
+  color: var(--otel-ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cp-otel-export-btn:hover:not(:disabled) {
+  border-color: var(--otel-accent);
+  color: var(--otel-accent);
+}
+
+.cp-otel-export-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--otel-pass);
+}
+
+.cp-otel-attr-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cp-otel-attr-grid.is-two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.cp-otel-attr-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--otel-border-sub);
+  background: var(--otel-subtle);
+  min-width: 0;
+}
+
+.cp-otel-attr-k {
+  font-size: 11px;
+  color: var(--otel-muted);
+}
+
+.cp-otel-attr-v {
+  font-size: 12px;
+  color: var(--otel-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-otel-io-well {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--otel-border-sub);
+  background: var(--otel-subtle);
+}
+
+.cp-otel-io-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--otel-muted);
+}
+
+.cp-otel-io-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--otel-ink-2);
+  word-break: break-word;
+}
+
+.cp-otel-io-err {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--otel-err);
+}
+
+.cp-otel-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--otel-muted);
+}
+
+@media (max-width: 768px) {
+  .cp-otel-attr-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cp-otel-wf-track {
+    display: none;
+  }
+}
