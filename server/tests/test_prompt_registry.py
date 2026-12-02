@@ -89,8 +89,8 @@ def test_canonical_hashing_and_extractors():
 def test_all_17_bundles_resolve_and_match_frozen_manifest():
     live = PROMPT_REGISTRY.snapshot()
     assert live["schema_version"] == 1
-    assert live["bundle_count"] == 19
-    assert len(live["bundles"]) == 19
+    assert live["bundle_count"] == 20
+    assert len(live["bundles"]) == 20
     assert HEX64_RE.match(live["manifest_sha256"])
 
     expected_ids = {
@@ -98,6 +98,7 @@ def test_all_17_bundles_resolve_and_match_frozen_manifest():
         "study_chat.visual_tools",
         "study_chat.agent_tools",
         "study_chat.intent_router",
+        "study_chat.rolling_summary",
         "judge.strict",
         "judge.open_legacy",
         "judge.fill_blank_semantic",

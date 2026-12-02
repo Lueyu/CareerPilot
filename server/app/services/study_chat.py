@@ -26,7 +26,15 @@ from app.observability import (
     get_logger,
 )
 from app.api.error_catalog import build_error_object, classify_llm_error
-from app.services.llm import AgentAdapter, LLMCallResult, get_llm_config
+from app.services.context_memory import (
+    compact_react_messages_for_retry,
+    compact_session_memory_epoch,
+    extract_pinned_facts_from_turns,
+    fit_c2_messages,
+    load_pinned_facts,
+    load_rolling_summary,
+)
+from app.services.llm import AgentAdapter, LLMCallResult, get_llm_config, is_context_length_result
 from app.services.token_counter import DEFAULT_TOKEN_COUNTER
 from app.services.model_outbound import OutboundPolicyError
 from app.services.private_model_billing import BillingScope, BudgetPolicyError
@@ -162,20 +170,12 @@ def fit_messages(
     language: Locale = "zh-CN",
     provider: str | None = None,
     model: str | None = None,
+    shrink_ratio: float | None = None,
+    target_prompt_limit: int | None = None,
 ) -> list[dict]:
-    """Keep the newest bounded context and source IDs as native multi-turn messages (token-counted).
-
-    Cache-Friendly Prefix Layout (C3):
-      1. Static System (+ optional stable `session_memory` placed before trailing output-language line)
-      2. Monotonically appended multi-turn conversation history (`user` / `assistant`)
-      3. Dynamic per-turn retrieved `materials` & `turn_directives` inside the final `user` message
-    """
+    """Keep Pinned Facts intact, compact older history via Rolling Summary, and fit C3 prefix cache layout."""
     tail = f"{generation_message('study_chat.current_turn', language)}\n{question}"
     material = dict(data)
-    turns = [
-        {"id": t.get("id"), "speaker": t.get("speaker", "user"), "text": str(t.get("text") or "")}
-        for t in material.pop("turns", [])
-    ]
     stable_session_memory = material.pop("session_memory", None)
     system_content = instruction
     if stable_session_memory:
@@ -190,42 +190,29 @@ def fit_messages(
             else stable_session_memory
         )
         stable_block = f"<session_memory>\n{source_json(normalized_mem)}\n</session_memory>"
-        # Preserve trailing `\n\n{output_language}` segment expected by existing routing contracts.
         if "\n\n" in system_content:
             head, sep, tail_lang = system_content.rpartition("\n\n")
             system_content = f"{head}\n{stable_block}{sep}{tail_lang}"
         else:
             system_content = f"{system_content}\n{stable_block}"
-
-    def render() -> list[dict]:
-        from app.services.untrusted_source import source_json
-
-        envelope = {**material, "recent_turn_ids": [t["id"] for t in turns if t.get("id") is not None]}
-        ctx_json = source_json(envelope)
-        final_user = f"<context_materials>\n{ctx_json}\n</context_materials>\n\n{tail}"
-        msgs: list[dict] = [{"role": "system", "content": system_content}]
-        for t in turns:
-            role = "assistant" if t["speaker"] == "assistant" else "user"
-            msgs.append({"role": role, "content": t["text"]})
-        msgs.append({"role": "user", "content": final_user})
-        return msgs
-
     inst_tokens = DEFAULT_TOKEN_COUNTER.count_text(system_content, provider=provider, model=model).tokens
     tools_tokens = _messages_tokens([], tools=tools, provider=provider, model=model) if tools else 0
-    limit = max(inst_tokens + tools_tokens + 128, capacity - 1500)
-    result = render()
-    while _messages_tokens(result, tools=tools, provider=provider, model=model) > limit and len(turns) > 2:
-        old = turns.pop(0)
-        summaries = list(material.get("earlier_excerpts") or [])
-        summaries.append({"id": old["id"], "speaker": old["speaker"], "excerpt": old["text"][:180]})
-        material["earlier_excerpts"] = summaries[-12:]
-        result = render()
-    if _messages_tokens(result, tools=tools, provider=provider, model=model) > limit:
-        turns = [{**t, "text": t["text"][:1400]} for t in turns]
-        if "earlier_excerpts" in material:
-            material["earlier_excerpts"] = (material.get("earlier_excerpts") or [])[-4:]
-        result = render()
-    return result
+    return fit_c2_messages(
+        material,
+        question,
+        system_content,
+        capacity,
+        tools=tools,
+        language=language,
+        provider=provider,
+        model=model,
+        token_counter=_messages_tokens,
+        inst_tokens=inst_tokens,
+        tools_tokens=tools_tokens,
+        tail=tail,
+        shrink_ratio=shrink_ratio,
+        target_prompt_limit=target_prompt_limit,
+    )
 
 
 def teaching_action(action, question):
@@ -635,6 +622,16 @@ def _compose_request(turn, trace, language: Locale):
     # Put the current turn at the very end. The session title and copied
     # conversation are context, never the request to answer again.
     request_data["turns"] = request_data["turns"][:-1]
+    existing_pinned = load_pinned_facts(context)
+    updated_pinned, _ = extract_pinned_facts_from_turns(
+        [*request_data["turns"], {"id": getattr(reply, "id", None), "speaker": "user", "text": question}],
+        existing_pinned,
+    )
+    if updated_pinned:
+        request_data["pinned_facts"] = updated_pinned
+    persisted_summary = load_rolling_summary(context)
+    if persisted_summary is not None:
+        request_data["rolling_summary"] = persisted_summary
     instruction = "\n".join((
         teaching_prompt(action, language),
         generation_message("study_chat.context_contract", language),
@@ -810,7 +807,15 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         and not coach.get("workflow")
     )
 
-    def fit(candidate, system, remaining_budget, *, use_tools: bool = allow_native_tools):
+    def fit(
+        candidate,
+        system,
+        remaining_budget,
+        *,
+        use_tools: bool = allow_native_tools,
+        shrink_ratio: float | None = None,
+        target_prompt_limit: int | None = None,
+    ):
         # Each candidate starts with the same branch context. Fitting a profile
         # may append an excerpt when it moves an older turn out of the prompt.
         provider = candidate.config.get("provider")
@@ -829,6 +834,8 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 language=language,
                 provider=provider,
                 model=model,
+                shrink_ratio=shrink_ratio,
+                target_prompt_limit=target_prompt_limit,
             )
             prompt_tokens = _messages_tokens(msgs, tools=active_tools, provider=provider, model=model)
             available = candidate.context - prompt_tokens - 64
@@ -1065,6 +1072,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
     repair_draft = None
     retry_kind = None
     tools_fallback_used = False
+    context_shrink_used = False
     for index in range(max_calls):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -1133,6 +1141,84 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     min(float(settings.study_first_content_timeout_seconds), remaining_fb),
                 )
                 _record_call_telemetry(call, result)
+        # D6: If provider rejects prompt due to context length before streaming visible text,
+        # refit once with aggressive material/turn trimming while preserving Pinned Facts.
+        if (
+            not result.ok
+            and not context_shrink_used
+            and "first_visible_body_ms" not in call
+            and is_context_length_result(result)
+        ):
+            before_tokens = _messages_tokens(
+                messages,
+                tools=call_tools,
+                provider=cfg.get("provider"),
+                model=cfg.get("model"),
+            )
+            shrunk_target = max(192, int(before_tokens * 0.55))
+            shrunk_msgs, shrunk_allow, shrunk_tools = fit(
+                selected,
+                instruction,
+                budget,
+                use_tools=tools_enabled_for_call,
+                shrink_ratio=0.55,
+                target_prompt_limit=shrunk_target,
+            )
+            remaining_shrink = attempt_deadline(deadline - time.monotonic(), max_calls, settings)
+            if shrunk_allow >= 128 and remaining_shrink > 2.0:
+                call["error"] = (result.error or {}).get("kind", "http")
+                if "status" in (result.error or {}):
+                    call["http_status"] = result.error["status"]
+                call["outcome"] = "failed"
+                context_shrink_used = True
+                after_tokens = _messages_tokens(
+                    shrunk_msgs,
+                    tools=shrunk_tools,
+                    provider=cfg.get("provider"),
+                    model=cfg.get("model"),
+                )
+                trace["context_shrink_retry"] = {
+                    "triggered": True,
+                    "before_tokens": before_tokens,
+                    "after_tokens": after_tokens,
+                }
+                messages, allowance, selected_tools = shrunk_msgs, shrunk_allow, shrunk_tools
+                tools_enabled_for_call = selected_tools is not None
+                call_tools = selected_tools if tools_enabled_for_call else None
+                sh_call = dict(
+                    provider=cfg["provider"],
+                    requested_model=model,
+                    reported_model=None,
+                    usage=None,
+                    cost=None,
+                    outcome="unknown",
+                    attempt=attempt,
+                    generation=index + 1,
+                    escalation=0,
+                    elapsed_ms=None,
+                    error=None,
+                    tier=selected.tier,
+                    retry_kind="context_shrink",
+                    output_limit=allowance,
+                    capability_gaps=missing,
+                )
+                if "thinking" in cfg:
+                    sh_call["thinking_mode"] = cfg["thinking"]
+                trace["calls"].append(sh_call)
+                call = sh_call
+                result, fragments = await stream_attempt(
+                    adapter,
+                    cfg,
+                    model,
+                    messages,
+                    allowance,
+                    call,
+                    remaining_shrink,
+                    min(float(settings.study_first_content_timeout_seconds), remaining_shrink),
+                    tools=call_tools,
+                    tool_choice="auto" if call_tools else None,
+                )
+                _record_call_telemetry(call, result)
         meta = result.meta or {}
         used = (result.usage or {}).get("completion_tokens")
         budget -= used if type(used) is int and used >= 0 else allowance
@@ -1188,6 +1274,40 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                         tool_choice=react_tool_choice if react_tools else None,
                     )
                     _record_call_telemetry(fu_call, fu_result)
+                    if not fu_result.ok and is_context_length_result(fu_result) and (deadline - time.monotonic()) > 2.0:
+                        fu_call["error"] = (fu_result.error or {}).get("kind", "http")
+                        if "status" in (fu_result.error or {}):
+                            fu_call["http_status"] = fu_result.error["status"]
+                        fu_call["outcome"] = "failed"
+                        shrunk_react = compact_react_messages_for_retry(react_messages)
+                        sh_fu_tokens = _messages_tokens(
+                            shrunk_react,
+                            tools=react_tools,
+                            provider=cfg.get("provider"),
+                            model=cfg.get("model"),
+                        )
+                        sh_fu_output = min(allowance, budget, selected.context - sh_fu_tokens - 64, selected.output_tokens)
+                        if sh_fu_output >= 128:
+                            fu_call = dict(
+                                provider=cfg["provider"], requested_model=model, reported_model=None,
+                                usage=None, cost=None, outcome="unknown", attempt=attempt, generation=index + 1,
+                                escalation=0, elapsed_ms=None, error=None, tier=selected.tier,
+                                retry_kind="context_shrink",
+                                output_limit=sh_fu_output, capability_gaps=missing,
+                            )
+                            if "thinking" in cfg:
+                                fu_call["thinking_mode"] = cfg["thinking"]
+                            trace["calls"].append(fu_call)
+                            trace.setdefault("context_shrink_retry", {})["react_round"] = round_no
+                            fu_result, _fu_frags = await stream_attempt(
+                                adapter, cfg, model, shrunk_react, sh_fu_output, fu_call,
+                                min(deadline - time.monotonic(), float(settings.study_attempt_timeout_seconds)),
+                                min(float(settings.study_first_content_timeout_seconds), deadline - time.monotonic()),
+                                tools=react_tools,
+                                tool_choice=react_tool_choice if react_tools else None,
+                            )
+                            _record_call_telemetry(fu_call, fu_result)
+                            fu_output = sh_fu_output
                     fu_used = (fu_result.usage or {}).get("completion_tokens")
                     budget -= fu_used if type(fu_used) is int and fu_used >= 0 else fu_output
                     if fu_result.ok and (bool((fu_result.content or "").strip()) or bool(fu_result.tool_calls)):
@@ -1482,29 +1602,80 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
             with using_language(language):
                 await _resolve_turn_hybrid_routing(turn, trace, settings)
                 await _gather_sources(session, turn, timeout, save)
+                if not coach.get("workflow") and len(turn["history"]) > 1:
+                    raw_turns = [
+                        {"id": m.id, "speaker": m.role, "text": m.content}
+                        for m in reversed(turn["history"])
+                    ]
+                    if len(raw_turns) >= 12:
+                        try:
+                            summary_cfg = await get_llm_config()
+                        except Exception:
+                            summary_cfg = None
+                        scope_billing = BillingScope(
+                            turn["row"].workspace_id,
+                            f"study_chat:summary:{turn['row'].id}:{message_id}",
+                        )
+                    else:
+                        summary_cfg = None
+                        scope_billing = None
+                    c2_facts, c2_summary, c2_meta = await compact_session_memory_epoch(
+                        raw_turns,
+                        context=turn["row"].context or {},
+                        adapter=AgentAdapter() if summary_cfg else None,
+                        llm_config=summary_cfg,
+                        billing_scope=scope_billing,
+                    )
+                    ctx_mut = dict(turn["row"].context or {})
+                    if c2_facts:
+                        ctx_mut["pinned_facts"] = c2_facts
+                    if c2_summary is not None:
+                        ctx_mut["rolling_summary"] = c2_summary
+                    turn["row"].context = ctx_mut
+                    trace["context_memory"] = c2_meta
+                    if c2_meta.get("facts_updated") or c2_meta.get("epoch_compacted"):
+                        turn["c2_context_updates"] = (c2_facts, c2_summary)
                 _compose_request(turn, trace, language)
-            if turn.get("project_conditional_state") is not None:
+            if turn.get("project_conditional_state") is not None or turn.get("c2_context_updates") is not None:
                 try:
                     from sqlalchemy import text as sql_text
 
                     async with SessionLocal() as proj_session:
                         await proj_session.execute(sql_text("SET LOCAL lock_timeout = '1s'"))
+                        ctx_expr = func.coalesce(StudySession.context, literal({}, type_=JSONB))
+                        if turn.get("project_conditional_state") is not None:
+                            ctx_expr = func.jsonb_set(
+                                ctx_expr,
+                                array(["project_subagent_state"]),
+                                literal(turn["project_conditional_state"], type_=JSONB),
+                                True,
+                            )
+                        c2_upd = turn.get("c2_context_updates")
+                        if c2_upd is not None:
+                            c2_facts, c2_summary = c2_upd
+                            if c2_facts:
+                                ctx_expr = func.jsonb_set(
+                                    ctx_expr,
+                                    array(["pinned_facts"]),
+                                    literal(c2_facts, type_=JSONB),
+                                    True,
+                                )
+                            if c2_summary is not None:
+                                ctx_expr = func.jsonb_set(
+                                    ctx_expr,
+                                    array(["rolling_summary"]),
+                                    literal(c2_summary, type_=JSONB),
+                                    True,
+                                )
                         await proj_session.execute(
                             update(StudySession)
                             .where(StudySession.id == turn["row"].id)
-                            .values(
-                                context=func.jsonb_set(
-                                    func.coalesce(StudySession.context, literal({}, type_=JSONB)),
-                                    array(["project_subagent_state"]),
-                                    literal(turn["project_conditional_state"], type_=JSONB),
-                                    True,
-                                )
-                            )
+                            .values(context=ctx_expr)
                         )
                         await proj_session.commit()
                 except Exception as proj_exc:
                     logging.getLogger(__name__).warning(
-                        "project_subagent_state persistence skipped (%s)", type(proj_exc).__name__
+                        "session context metadata persistence skipped (%s)", type(proj_exc).__name__
                     )
             timing["context_ready_ms"] = since_submit(time.monotonic())
             timing["routing_started_ms"] = timing["context_ready_ms"]

@@ -1,0 +1,77 @@
+{
+  "benchmark": "wave4_c2_long_context_retention",
+  "generated_at": "2026-12-02T19:09:27.009122+00:00",
+  "dialogue_turns": 24,
+  "dialogue_messages": 48,
+  "epoch_chunk_size": 6,
+  "compactions_triggered": 7,
+  "intra_epoch_summary_invariant_transitions": 16,
+  "total_turn_transitions": 23,
+  "pinned_facts_extracted": 7,
+  "rolling_summary_covered_turns": 42,
+  "budgets": [
+    {
+      "capacity_tokens": 3000,
+      "total_active_constraints": 7,
+      "legacy_retained_count": 0,
+      "legacy_retention_rate": 0.0,
+      "legacy_retained_ids": [],
+      "c2_retained_count": 7,
+      "c2_retention_rate": 1.0,
+      "c2_retained_ids": [
+        "C1_ROLE",
+        "C2_NO_PSEUDO",
+        "C3_NO_DIAGRAM",
+        "C4_SLA_P99",
+        "C5_VRAM",
+        "C7_STACK",
+        "C8_REJECT_LANGCHAIN"
+      ],
+      "c2_final_tokens": 2993,
+      "legacy_final_tokens": 3448,
+      "superseded_fact_pruned_from_pinned": true
+    },
+    {
+      "capacity_tokens": 4200,
+      "total_active_constraints": 7,
+      "legacy_retained_count": 0,
+      "legacy_retention_rate": 0.0,
+      "legacy_retained_ids": [],
+      "c2_retained_count": 7,
+      "c2_retention_rate": 1.0,
+      "c2_retained_ids": [
+        "C1_ROLE",
+        "C2_NO_PSEUDO",
+        "C3_NO_DIAGRAM",
+        "C4_SLA_P99",
+        "C5_VRAM",
+        "C7_STACK",
+        "C8_REJECT_LANGCHAIN"
+      ],
+      "c2_final_tokens": 2993,
+      "legacy_final_tokens": 3448,
+      "superseded_fact_pruned_from_pinned": true
+    },
+    {
+      "capacity_tokens": 6000,
+      "total_active_constraints": 7,
+      "legacy_retained_count": 0,
+      "legacy_retention_rate": 0.0,
+      "legacy_retained_ids": [],
+      "c2_retained_count": 7,
+      "c2_retention_rate": 1.0,
+      "c2_retained_ids": [
+        "C1_ROLE",
+        "C2_NO_PSEUDO",
+        "C3_NO_DIAGRAM",
+        "C4_SLA_P99",
+        "C5_VRAM",
+        "C7_STACK",
+        "C8_REJECT_LANGCHAIN"
+      ],
+      "c2_final_tokens": 4338,
+      "legacy_final_tokens": 3448,
+      "superseded_fact_pruned_from_pinned": true
+    }
+  ]
+}

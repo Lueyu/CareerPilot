@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "bundle_count": 19,
-  "manifest_sha256": "f0b1c28727367ef51db4b898ca7535f8492979e0937237f092670eedebed1b5d",
+  "bundle_count": 20,
+  "manifest_sha256": "73f8638feeae928847ab1e16a96b2a51def3fead0b314296729461c5f930be92",
   "bundles": [
     {
       "bundle_id": "answer.reference_gen",
@@ -313,6 +313,21 @@
         "flash_system": "9c1436035e7e6fec64d4aaa63aa21e99b5b40964164b0b29ac6c59baa45f05da",
         "output_schema": "5d857524ffe0116f0ad04fd3db003d55f429a54fdd35bc2fc7a8678557331e00",
         "shared_rules": "173c317e584f5f302134c6d600fd40b041ffb2379d8d9520510dd780b6c2648b"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "study_chat.rolling_summary",
+      "bundle_version": "study-chat-rolling-summary-v1",
+      "category": "study_chat",
+      "description": "C2 structured epoch-chunked Rolling Summary prompt and RollingSummary schema.",
+      "eval_gates": [
+        "auto_quality"
+      ],
+      "bundle_sha256": "cafcb26b45715018d50e3658019b544f6b3f926050bf0ce9a5346f2072c47c01",
+      "prompt_hashes": {
+        "schema": "1e5447c2e69c805df251290609377377e06c16bdafef36b828b2362fc8dbd226",
+        "system": "8d1f88da2ae59b12e1213dcff9f36e4838538baccb7c3d9bd2ab32b615af63db"
       },
       "tool_schema_sha256": null
     },
