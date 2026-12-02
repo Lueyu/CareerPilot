@@ -220,6 +220,22 @@ async def heartbeat(session,claim,lease_seconds=45):
     await session.commit();return True
 
 
+async def release_step(session,claim):
+    """Voluntarily release a claimed scoring step before external RPC dispatch on shutdown."""
+    step,run=await owned(session,claim)
+    if not step:
+        await session.commit()
+        return False
+    step.status='QUEUED'
+    step.lease_owner=None
+    step.lease_expires_at=None
+    step.next_retry_at=None
+    step.attempt_count=max(0,step.attempt_count-1)
+    step.updated_at=now()
+    await session.commit()
+    return True
+
+
 def public_result(result):
     return {k:v for k,v in result.items() if k not in ('raw_response','usage','request_meta')}
 

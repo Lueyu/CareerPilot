@@ -59,6 +59,7 @@ services:
       FEEDBACK_REVIEW_API_KEY: ${FEEDBACK_REVIEW_API_KEY:-}
     ports:
       - "${API_HOST_PORT:-127.0.0.1:8000}:8000"
+    stop_grace_period: 35s
     depends_on:
       postgres:
         condition: service_healthy
@@ -74,6 +75,7 @@ services:
     container_name: careerpilot-worker
     environment: *backend-environment
     command: ["python", "-m", "app.project_worker"]
+    stop_grace_period: 35s
     # Readiness checks database access and recovery admission after API bootstrap.
     depends_on:
       server:

@@ -85,7 +85,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'Personal web build failed' }
         } finally { Pop-Location }
     }
-    $apiProcess = Start-Process -FilePath $pythonPath -ArgumentList @('-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', $Port) -WorkingDirectory $serverDir -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runtimeDir 'api.out.log') -RedirectStandardError (Join-Path $runtimeDir 'api.err.log')
+    $apiProcess = Start-Process -FilePath $pythonPath -ArgumentList @('-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', $Port, '--timeout-graceful-shutdown', '30') -WorkingDirectory $serverDir -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runtimeDir 'api.out.log') -RedirectStandardError (Join-Path $runtimeDir 'api.err.log')
     $createdProcesses += New-CareerPilotProcessIdentity $apiProcess $projectDir 'uvicorn'
     $state = @{ api_pid = $apiProcess.Id; api_url = "http://127.0.0.1:$Port"; started_at = (Get-Date).ToString('o') }
     if (-not $NoWorker) {

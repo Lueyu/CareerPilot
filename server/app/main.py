@@ -68,6 +68,7 @@ from app.services.model_outbound import close_model_clients
 from app.services.podcast_jobs import run_worker as run_podcast_worker
 from app.services.recovery_control import RecoveryBlocked, require_normal
 from app.services.study_chat import recover_interrupted as recover_study_chat
+from app.services.study_chat import shutdown_active_generations
 
 
 @asynccontextmanager
@@ -96,6 +97,9 @@ async def lifespan(app: FastAPI):
             with suppress(asyncio.CancelledError):
                 await podcast_worker
         await shutdown_live_exam_tasks()
+        await shutdown_active_generations()
+        await bank.shutdown_import_tasks()
+        await question_generation.shutdown_generation_tasks()
         await close_model_clients()
         await engine.dispose()
 

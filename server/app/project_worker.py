@@ -1,8 +1,10 @@
 """Independent durable project worker. Run: python -m app.project_worker."""
 import argparse
 import asyncio
+from contextvars import ContextVar
 import logging
 import os
+import signal
 import time
 from contextlib import suppress
 from pathlib import Path
@@ -204,18 +206,89 @@ async def worker_heartbeat(factory,worker_id,step_id=None,*,presence_only=False)
         await session.commit()
 
 
-async def worker_presence(factory, worker_id, heartbeat_seconds):
+async def worker_presence(factory, worker_id, heartbeat_seconds, stop_event: asyncio.Event | None = None):
     """Combined-worker metadata only, independent of scoring/project leases."""
     from app.services.failure_signals import FailureCode, record_failure
-    while True:
-        await asyncio.sleep(heartbeat_seconds)
+    while not (stop_event is not None and stop_event.is_set()):
+        await _sleep_or_stop(heartbeat_seconds, stop_event)
+        if stop_event is not None and stop_event.is_set():
+            return
         try:
             async with asyncio.timeout(max(1, heartbeat_seconds)):
                 await worker_heartbeat(factory, worker_id, presence_only=True)
         except Exception:
             record_failure(FailureCode.WORKER_BEAT)
 
-async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,heartbeat_seconds=10):
+
+_CURRENT_STOP_EVENT: ContextVar[asyncio.Event | None] = ContextVar("_project_stop_event", default=None)
+
+
+async def _sleep_or_stop(seconds: float, stop_event: asyncio.Event | None) -> None:
+    if seconds <= 0:
+        return
+    if stop_event is None:
+        await asyncio.sleep(seconds)
+        return
+    if stop_event.is_set():
+        return
+    with suppress(TimeoutError):
+        await asyncio.wait_for(stop_event.wait(), timeout=seconds)
+
+
+async def _run_drainable(
+    coro,
+    stop_event: asyncio.Event | None,
+    drain_timeout_seconds: float,
+    force_cancel_event: asyncio.Event | None = None,
+):
+    from app.services import assessment_worker
+
+    proj_token = _CURRENT_STOP_EVENT.set(stop_event)
+    assess_token = assessment_worker._CURRENT_STOP_EVENT.set(stop_event)
+    try:
+        if stop_event is None:
+            return await coro
+        task = asyncio.create_task(coro)
+        stop_waiter = asyncio.create_task(stop_event.wait())
+        try:
+            done, _ = await asyncio.wait({task, stop_waiter}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            if not stop_waiter.done():
+                stop_waiter.cancel()
+                with suppress(asyncio.CancelledError):
+                    await stop_waiter
+        if task in done:
+            return await task
+
+        # Shutdown requested while step is in flight: drain cleanly up to drain_timeout_seconds,
+        # unless a second signal triggers immediate cancellation.
+        get_logger('careerpilot.project_worker').info(
+            'worker.drain.waiting',
+            drain_timeout_seconds=drain_timeout_seconds,
+        )
+        wait_targets: set[asyncio.Task] = {task}
+        force_waiter = asyncio.create_task(force_cancel_event.wait()) if force_cancel_event is not None else None
+        if force_waiter is not None:
+            wait_targets.add(force_waiter)
+        try:
+            if drain_timeout_seconds > 0:
+                await asyncio.wait(wait_targets, timeout=drain_timeout_seconds, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            if force_waiter is not None and not force_waiter.done():
+                force_waiter.cancel()
+                with suppress(asyncio.CancelledError):
+                    await force_waiter
+        if task.done():
+            return await task
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return None
+    finally:
+        _CURRENT_STOP_EVENT.reset(proj_token)
+        assessment_worker._CURRENT_STOP_EVENT.reset(assess_token)
+
+
+async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,heartbeat_seconds=10,*,stop_event:asyncio.Event|None=None):
     from app.services.failure_signals import FailureCode, record_failure
     from app.services.lease_execution import ConfirmedLease, LostLease, run_with_lease, transient_io
     async with factory() as session:
@@ -248,6 +321,17 @@ async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,he
         # launch a new external request merely because a lease was once valid.
         lease = ConfirmedLease.before_rpc(lease_seconds)
         if not await jobs.heartbeat(session,claim,lease_seconds):return
+    active_stop = stop_event or _CURRENT_STOP_EVENT.get()
+    if active_stop is not None and active_stop.is_set():
+        async with factory() as rel_session:
+            await jobs.release_step(rel_session, claim)
+        get_logger('careerpilot.project_worker').info(
+            'project.step.released_on_shutdown',
+            run_id=claim.run_id,
+            step_id=claim.step_id,
+            stage=claim.stage,
+        )
+        return
     async def renew():
         async with factory() as session:
             return await jobs.heartbeat(session,claim,lease_seconds)
@@ -302,7 +386,19 @@ async def execute_claim(claim,worker_id,factory=SessionLocal,lease_seconds=45,he
             health_task.cancel()
             await asyncio.gather(health_task,return_exceptions=True)
 
-async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=False,factory=SessionLocal,*,ready_file=None):
+async def serve(
+    poll_seconds=2,
+    lease_seconds=None,
+    heartbeat_seconds=10,
+    once=False,
+    factory=SessionLocal,
+    *,
+    ready_file=None,
+    stop_event: asyncio.Event | None = None,
+    force_cancel_event: asyncio.Event | None = None,
+    drain_timeout_seconds: float = 15.0,
+    stop_file: Path | None = None,
+):
     from app.config import get_settings
     get_settings().require_secure_personal_startup()
     async def allowed():
@@ -323,6 +419,22 @@ async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=Fals
         raise ValueError('heartbeat must be shorter than lease')
     worker_id=f'{os.getpid()}-{analysis.PROMPT_BUNDLE_VERSION}-{uuid4().hex}'
 
+    if stop_file is not None:
+        stop_event = stop_event or asyncio.Event()
+        with suppress(OSError):
+            stop_file.unlink(missing_ok=True)
+
+    async def watch_stop_file():
+        while stop_file is not None and not stop_event.is_set():
+            if stop_file.exists():
+                get_logger('careerpilot.project_worker').info('worker.stop_file.detected', stop_file=str(stop_file))
+                stop_event.set()
+                return
+            await asyncio.sleep(0.15)
+
+    def _stopping() -> bool:
+        return stop_event is not None and stop_event.is_set()
+
     async def announce_worker():
         nonlocal ready_file
         await worker_heartbeat(factory, worker_id)
@@ -330,9 +442,10 @@ async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=Fals
             ready_file.touch(exist_ok=False)
             ready_file = None
 
+    stop_watcher = asyncio.create_task(watch_stop_file()) if stop_file is not None else None
     # An upgraded worker may be launched by the ordinary personal startup
     # during the drain. Advertise its version without touching old checkpoints.
-    while True:
+    while not _stopping():
         if not await allowed():
             return
         async with factory() as session:
@@ -340,22 +453,28 @@ async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=Fals
         if not handoff or handoff.value.get('target_prompt') != analysis.PROMPT_BUNDLE_VERSION:
             break
         await announce_worker()
-        if once:
-            return
-        await asyncio.sleep(poll_seconds)
+        if once or _stopping():
+            break
+        await _sleep_or_stop(poll_seconds, stop_event)
+    if _stopping():
+        if stop_watcher is not None:
+            stop_watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await stop_watcher
+        return
     async def scheduler_loop():
         from app.services.project_scheduler import tick
-        while True:
+        while not _stopping():
             if not await allowed():
                 return
             try:await tick(factory)
             except Exception:log.warning('scheduler check failed; persisted due time retained')
-            await asyncio.sleep(30)
+            await _sleep_or_stop(30, stop_event)
     scheduler=asyncio.create_task(scheduler_loop()) if not once else None
-    presence=asyncio.create_task(worker_presence(factory,worker_id,heartbeat_seconds))
+    presence=asyncio.create_task(worker_presence(factory,worker_id,heartbeat_seconds,stop_event))
     next_outbox_sweep=0.0
     try:
-        while True:
+        while not _stopping():
             if not await allowed():
                 return
             await announce_worker()
@@ -366,29 +485,61 @@ async def serve(poll_seconds=2,lease_seconds=None,heartbeat_seconds=10,once=Fals
                 await assessment_worker.sweep_outbox(factory,database_identity)
                 next_outbox_sweep=time.monotonic()+60
             await assessment_worker.reconcile(factory)
+            if _stopping():
+                break
             async with factory() as session:
                 grading=await assessment_jobs.claim_step(session,worker_id,scoring_lease)
             if grading:
-                await assessment_worker.execute_claim(grading,worker_id,factory,scoring_lease,heartbeat_seconds)
+                await _run_drainable(
+                    assessment_worker.execute_claim(grading,worker_id,factory,scoring_lease,heartbeat_seconds),
+                    stop_event,
+                    drain_timeout_seconds,
+                    force_cancel_event,
+                )
                 await assessment_worker.reconcile(factory)
-                if once:return
+                if once or _stopping():return
+            if _stopping():
+                break
             from app.services.study_notes import process_next_note_job
-            note = await process_next_note_job(factory)
+            note = await _run_drainable(
+                process_next_note_job(factory),
+                stop_event,
+                drain_timeout_seconds,
+                force_cancel_event,
+            )
+            if _stopping():
+                return
             if note and once: return
             await reconcile(factory)
+            if _stopping():
+                break
             async with factory() as session:claim=await jobs.claim_step(session,worker_id,project_lease)
             if claim:
-                await execute_claim(claim,worker_id,factory,project_lease,heartbeat_seconds)
+                await _run_drainable(
+                    execute_claim(claim,worker_id,factory,project_lease,heartbeat_seconds),
+                    stop_event,
+                    drain_timeout_seconds,
+                    force_cancel_event,
+                )
                 await reconcile(factory)
+                if _stopping():
+                    return
             if once:return
-            if not (grading or note or claim):await asyncio.sleep(poll_seconds)
+            if not (grading or note or claim):await _sleep_or_stop(poll_seconds, stop_event)
     finally:
+        if stop_watcher is not None:
+            stop_watcher.cancel()
+            with suppress(asyncio.CancelledError):await stop_watcher
         if presence:
             presence.cancel()
             with suppress(asyncio.CancelledError):await presence
         if scheduler:
             scheduler.cancel()
             with suppress(asyncio.CancelledError):await scheduler
+        if _stopping():
+            with suppress(Exception):
+                async with asyncio.timeout(2):
+                    await worker_heartbeat(factory, worker_id, step_id=None)
 
 def main():
     from app.config import get_settings
@@ -399,6 +550,9 @@ def main():
     parser.add_argument('--heartbeat-seconds',type=float,default=10)
     parser.add_argument('--once',action='store_true')
     parser.add_argument('--ready-file', type=Path, help='create this file after the first persisted heartbeat')
+    parser.add_argument('--drain-timeout', dest='drain_timeout_seconds', type=float, default=15.0,
+                        help='seconds to wait for in-flight work before cancelling and releasing leases')
+    parser.add_argument('--stop-file', type=Path, help='cooperative shutdown flag file (used on Windows)')
     args=parser.parse_args()
     settings = get_settings()
     worker_log = (
@@ -409,8 +563,28 @@ def main():
     configure_logging(settings, log_file=worker_log)
     async def run():
         from app.services.model_outbound import close_model_clients
-        try:await serve(**vars(args))
+        stop = asyncio.Event()
+        force_cancel = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        previous = {}
+
+        def _on_signal(*_):
+            if not stop.is_set():
+                loop.call_soon_threadsafe(stop.set)
+            else:
+                loop.call_soon_threadsafe(force_cancel.set)
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous[sig] = signal.signal(sig, _on_signal)
+        try:
+            await serve(
+                **vars(args),
+                stop_event=stop,
+                force_cancel_event=force_cancel,
+            )
         finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
             await close_model_clients()
             await engine.dispose()
     asyncio.run(run())

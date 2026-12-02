@@ -146,7 +146,9 @@ function Start-CareerPilotWorker {
         }
         $culture = [Globalization.CultureInfo]::InvariantCulture
         $arguments = @('-m', 'app.project_worker', '--poll-seconds', $PollSeconds.ToString($culture),
-            '--heartbeat-seconds', $HeartbeatSeconds.ToString($culture))
+            '--heartbeat-seconds', $HeartbeatSeconds.ToString($culture), '--drain-timeout', '15',
+            '--stop-file', '..\personal\runtime\worker.stop')
+        Remove-Item -LiteralPath (Join-Path $runtimeDir 'worker.stop') -ErrorAction SilentlyContinue
         if ($null -ne $LeaseSeconds) { $arguments += @('--lease-seconds', $LeaseSeconds) }
         $readyName = 'worker-' + [guid]::NewGuid().ToString('N') + '.ready'
         $readyPath = Join-Path $runtimeDir $readyName
@@ -174,9 +176,10 @@ function Start-CareerPilotWorker {
 }
 
 function Stop-CareerPilotWorker {
-    param([string]$ProjectDir, $ExpectedIdentity = $null)
+    param([string]$ProjectDir, $ExpectedIdentity = $null, [double]$GracefulSeconds = 10)
     $runtimeDir = Join-Path $ProjectDir 'personal\runtime'
     $statePath = Join-Path $runtimeDir 'worker.json'
+    $stopPath = Join-Path $runtimeDir 'worker.stop'
     $mutex = Enter-CareerPilotWorkerLock $ProjectDir
     try {
         if (-not (Test-Path -LiteralPath $statePath)) { return }
@@ -185,8 +188,20 @@ function Stop-CareerPilotWorker {
         if ($ExpectedIdentity -and ($identity.pid -ne $ExpectedIdentity.pid -or $identity.started_utc_ticks -ne $ExpectedIdentity.started_utc_ticks)) {
             throw 'Worker identity changed during startup; refusing to stop its replacement'
         }
+        $owned = Get-CareerPilotOwnedProcess $identity $ProjectDir
+        if ($owned -and -not $owned.HasExited -and $GracefulSeconds -gt 0) {
+            New-Item -ItemType File -Force -Path $stopPath | Out-Null
+            $deadline = [Diagnostics.Stopwatch]::StartNew()
+            while ($deadline.Elapsed.TotalSeconds -lt $GracefulSeconds) {
+                if (-not (Get-CareerPilotOwnedProcess $identity $ProjectDir)) { break }
+                Start-Sleep -Milliseconds 150
+            }
+        }
         Stop-CareerPilotOwnedProcess $identity $ProjectDir
-        Remove-Item -LiteralPath $statePath
+        Remove-Item -LiteralPath $statePath -ErrorAction SilentlyContinue
         Sync-CareerPilotWorkerState $runtimeDir $null
-    } finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
+    } finally {
+        Remove-Item -LiteralPath $stopPath -ErrorAction SilentlyContinue
+        $mutex.ReleaseMutex(); $mutex.Dispose()
+    }
 }

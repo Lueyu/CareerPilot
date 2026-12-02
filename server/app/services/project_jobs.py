@@ -256,6 +256,27 @@ async def heartbeat(session,claim,lease_seconds=45,now=None):
     # Heartbeat is liveness, not meaningful progress; don't update progress time.
     await session.commit();return True
 
+
+async def release_step(session,claim,now=None):
+    """Voluntarily release a claimed analysis step before external RPC dispatch on shutdown."""
+    step,run=await _owned(session,claim,now)
+    if not step:
+        await session.commit()
+        return False
+    ts=now or utcnow()
+    step.status='QUEUED'
+    step.lease_owner=None
+    step.lease_expires_at=None
+    step.next_retry_at=None
+    step.attempt_count=max(0,step.attempt_count-1)
+    step.updated_at=ts
+    if step.uses_model and isinstance(run.usage,dict) and int(run.usage.get('model_calls') or 0)>0:
+        used=dict(run.usage)
+        used['model_calls']=int(used['model_calls'])-1
+        run.usage=used
+    await session.commit()
+    return True
+
 async def complete_step(session,claim,artifact,usage=None,request_meta=None,now=None):
     step,run=await _owned(session,claim,now)
     if not step:

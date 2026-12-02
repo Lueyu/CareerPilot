@@ -1,5 +1,6 @@
 """Per-question execution and atomic publication, used by the existing local Worker."""
 import asyncio
+from contextvars import ContextVar
 import json
 import logging
 import os
@@ -630,7 +631,10 @@ async def evaluate(claim, cfg, repair=None, *, use_cache: bool = True):
     return validated
 
 
-async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_seconds=10):
+_CURRENT_STOP_EVENT: ContextVar[asyncio.Event | None] = ContextVar("_assessment_stop_event", default=None)
+
+
+async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_seconds=10,*,stop_event:asyncio.Event|None=None):
     async with factory() as session:
         from app.services.recovery_control import require_normal
         await require_normal(session)
@@ -668,6 +672,17 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
             prefetched_pg=await recoverable_pg_outbox_in_session(session,claim)
             lease=ConfirmedLease.before_rpc(lease_seconds)
             if not await jobs.heartbeat(session,claim,lease_seconds):return
+    active_stop = stop_event or _CURRENT_STOP_EVENT.get()
+    if active_stop is not None and active_stop.is_set():
+        async with factory() as rel_session:
+            await jobs.release_step(rel_session, claim)
+        get_logger('careerpilot.assessment_worker').info(
+            'assessment.step.released_on_shutdown',
+            run_id=claim.run_id,
+            step_id=claim.step_id,
+            exam_id=claim.exam_id,
+        )
+        return
     record_path=None
     identity=None
     async def evaluate_and_publish():

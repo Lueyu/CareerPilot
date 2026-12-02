@@ -72,6 +72,20 @@ class _StreamChannel:
 _STREAMS: dict[int, _StreamChannel] = {}
 _EXECUTION_SLOTS: asyncio.Semaphore | None = None
 _WAITING_GENERATIONS = 0
+_ACTIVE_GENERATIONS: set[asyncio.Task] = set()
+
+
+async def shutdown_active_generations(grace_seconds: float = 5.0) -> None:
+    """Drain short in-flight study_chat generations cleanly on shutdown, then interrupt stragglers."""
+    pending = [t for t in list(_ACTIVE_GENERATIONS) if not t.done()]
+    if not pending:
+        return
+    if grace_seconds > 0:
+        await asyncio.wait(pending, timeout=grace_seconds)
+    for t in pending:
+        if not t.done():
+            t.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
 
 
 def execution_slots():
@@ -1525,44 +1539,51 @@ async def generate_reply(
     trace_id: str | None = None,
 ):
     global _WAITING_GENERATIONS
-    async with SessionLocal() as session:
-        reply = await session.scalar(select(StudyMessage).where(
-            StudyMessage.id == message_id, StudyMessage.attempt == attempt,
-            StudyMessage.status == "generating", StudyMessage.expires_at > func.clock_timestamp(),
-        ))
-    if reply is None:
-        return
-    saved_trace = (reply.coach or {}).get("trace") or {}
-    resolved_corr = correlation_id or saved_trace.get("correlation_id") or current_correlation_id()
-    resolved_trace = trace_id if trace_id is not None else (saved_trace.get("trace_id") or current_trace_id())
-    with bind_correlation_context(resolved_corr, resolved_trace):
-        slots = execution_slots()
-        remaining = (reply.expires_at - datetime.now(timezone.utc)).total_seconds()
-        try:
-            settings = get_settings()
-            if _WAITING_GENERATIONS >= settings.study_generation_global_limit:
-                raise TimeoutError
-            _WAITING_GENERATIONS += 1
-            try:
-                await asyncio.wait_for(slots.acquire(), min(settings.study_generation_wait_seconds, max(0, remaining)))
-            finally:
-                _WAITING_GENERATIONS -= 1
-        except (TimeoutError, asyncio.CancelledError) as exc:
-            coach = {**reply.coach, "trace": dict((reply.coach or {}).get("trace") or {})}
-            cancelled = isinstance(exc, asyncio.CancelledError)
-            trace = coach["trace"]
-            trace.update(stage="interrupted" if cancelled else "failed", error_kind="cancelled" if cancelled else "capacity")
-            generation_event(trace, "cancelled" if cancelled else "failed", attempt)
-            await publish(message_id, attempt, coach=coach, status="interrupted" if cancelled else "failed",
-                          expires_at=None, error=localized_message("study.error.interrupted" if cancelled else "study.error.failed",
-                                                                 coach.get("response_language", "zh-CN")))
-            if cancelled:
-                raise
+    current_task = asyncio.current_task()
+    if current_task is not None:
+        _ACTIVE_GENERATIONS.add(current_task)
+    try:
+        async with SessionLocal() as session:
+            reply = await session.scalar(select(StudyMessage).where(
+                StudyMessage.id == message_id, StudyMessage.attempt == attempt,
+                StudyMessage.status == "generating", StudyMessage.expires_at > func.clock_timestamp(),
+            ))
+        if reply is None:
             return
-        try:
-            await _execute_reply(message_id, attempt, submitted_at=submitted_at, accepted_at=accepted_at)
-        finally:
-            slots.release()
+        saved_trace = (reply.coach or {}).get("trace") or {}
+        resolved_corr = correlation_id or saved_trace.get("correlation_id") or current_correlation_id()
+        resolved_trace = trace_id if trace_id is not None else (saved_trace.get("trace_id") or current_trace_id())
+        with bind_correlation_context(resolved_corr, resolved_trace):
+            slots = execution_slots()
+            remaining = (reply.expires_at - datetime.now(timezone.utc)).total_seconds()
+            try:
+                settings = get_settings()
+                if _WAITING_GENERATIONS >= settings.study_generation_global_limit:
+                    raise TimeoutError
+                _WAITING_GENERATIONS += 1
+                try:
+                    await asyncio.wait_for(slots.acquire(), min(settings.study_generation_wait_seconds, max(0, remaining)))
+                finally:
+                    _WAITING_GENERATIONS -= 1
+            except (TimeoutError, asyncio.CancelledError) as exc:
+                coach = {**reply.coach, "trace": dict((reply.coach or {}).get("trace") or {})}
+                cancelled = isinstance(exc, asyncio.CancelledError)
+                trace = coach["trace"]
+                trace.update(stage="interrupted" if cancelled else "failed", error_kind="cancelled" if cancelled else "capacity")
+                generation_event(trace, "cancelled" if cancelled else "failed", attempt)
+                await publish(message_id, attempt, coach=coach, status="interrupted" if cancelled else "failed",
+                              expires_at=None, error=localized_message("study.error.interrupted" if cancelled else "study.error.failed",
+                                                                     coach.get("response_language", "zh-CN")))
+                if cancelled:
+                    raise
+                return
+            try:
+                await _execute_reply(message_id, attempt, submitted_at=submitted_at, accepted_at=accepted_at)
+            finally:
+                slots.release()
+    finally:
+        if current_task is not None:
+            _ACTIVE_GENERATIONS.discard(current_task)
 
 
 async def _persist_study_chat_otel_trace(
