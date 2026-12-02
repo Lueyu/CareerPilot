@@ -42,3 +42,11 @@
 
 - 引入缓存命中计费折扣（C3）或多模态分段计价（D8）导致 `(input, output)` 二元单价模型不足时；
 - 建设运营侧人工核销 `UNKNOWN` / 供应商账单自动对账工具时，新建或扩展 ADR 说明冲正审计边界。
+
+## 2026-12-02 修订：取消单笔超预留全天熔断 & 未定价模型平滑退化 `token_only`
+
+线上实践表明，思考模型（如 `deepseek-v4-flash`）与部分兼容中转会将推理链 `reasoning_tokens` 合计进 `usage.completion_tokens`，导致正常调用极易触发 `actual_nano_cny > reserved_nano_cny`；而原策略在当日任一笔超预留后立即以 `RESERVATION_EXCEEDED` 锁死全站至次日 00:00，同时对未命中官方预设表的新模型或自定义中转直接 503 `MODEL_PRICE_REQUIRED`，严重损害可用性。
+
+本次修订调整如下（不破坏独立预留/防取消结算/日预算硬上限底线）：
+1. **移除 `RESERVATION_EXCEEDED` 全天熔断**：当 `actual_nano_cny > reserved_nano_cny` 时，仍按供应商实报金额如实结算入账，并异步写入独立开发者诊断表 `system_diagnostics`（`category="billing_overrun"`）记录偏差倍率，供开发者在 `/dev/telemetry` 持续校准估算系数；后续调用仅受 `daily_budget_cny`（及共享模式下 `per_workspace_daily_limit_cny`）日总额硬上限约束。
+2. **Layer 5 平滑退化 `token_only`**：当 `(provider, base_url, model)` 未匹配到 UI / `.env` / 官方预设表且无重复冲突配置时，自动按 `billing_mode="token_only"`（`price_source="auto_token_only"`）准入并如实落库真实 `prompt_tokens` / `completion_tokens`，不再 503 阻断新模型或中转连接，也不编造假单价。

@@ -89,14 +89,15 @@ def test_canonical_hashing_and_extractors():
 def test_all_17_bundles_resolve_and_match_frozen_manifest():
     live = PROMPT_REGISTRY.snapshot()
     assert live["schema_version"] == 1
-    assert live["bundle_count"] == 18
-    assert len(live["bundles"]) == 18
+    assert live["bundle_count"] == 19
+    assert len(live["bundles"]) == 19
     assert HEX64_RE.match(live["manifest_sha256"])
 
     expected_ids = {
         "study_chat.system",
         "study_chat.visual_tools",
         "study_chat.agent_tools",
+        "study_chat.intent_router",
         "judge.strict",
         "judge.open_legacy",
         "judge.fill_blank_semantic",
@@ -203,7 +204,7 @@ def test_auto_recognition_across_production_bundles():
         with_output_language(LIVE_EXAM_SYSTEM_PROMPT + "\nIMPORTANT REPAIR INSTRUCTIONS: fix slots", "en"),
     ):
         fp_exam = resolve_call_fingerprint(prompt_messages(sys_prompt, "{}"))
-        assert (fp_exam.bundle_id, fp_exam.bundle_version) == ("exam.live_generation", "live-exam-prompts-v4")
+        assert (fp_exam.bundle_id, fp_exam.bundle_version) == ("exam.live_generation", "live-exam-prompts-v5")
 
     # 6. DEEP_DIAG_SYSTEM & DEEP_DIAG_FIX
     for sys_prompt in (with_output_language(DEEP_DIAG_SYSTEM, "zh-CN"), with_output_language(DEEP_DIAG_FIX, "en")):

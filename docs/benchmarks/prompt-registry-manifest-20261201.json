@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "bundle_count": 18,
-  "manifest_sha256": "8b8f8e9e8e5c4c8a61ea992e5291549f14a7f997b271c32b84b91d81cdf3e5ac",
+  "bundle_count": 19,
+  "manifest_sha256": "f0b1c28727367ef51db4b898ca7535f8492979e0937237f092670eedebed1b5d",
   "bundles": [
     {
       "bundle_id": "answer.reference_gen",
@@ -55,17 +55,17 @@
     },
     {
       "bundle_id": "exam.live_generation",
-      "bundle_version": "live-exam-prompts-v4",
+      "bundle_version": "live-exam-prompts-v5",
       "category": "exam",
       "description": "Live multi-format AI interview exam paper generation prompt.",
       "eval_gates": [
         "D1"
       ],
-      "bundle_sha256": "c0a973d1a16754a5905688ccfc65c4e8bfd59d24b1dd72f7b6d09b5c87a54fe4",
+      "bundle_sha256": "87eaf58ace7cecd936e33d7048bac97aaf8ca4b83136adfdf9dc879fcc7a8a8e",
       "prompt_hashes": {
-        "en": "906067d017c9dbfe7ac60dbfe0669c96f5c3123578cb8cb53721db94a0dc2761",
-        "raw": "b255818edddca7a401171328af0c9ec1547a1498b80fa8e8a94af96286690415",
-        "zh-CN": "8635a88341de2286d4e542e5c58299bc1ae2d547820d24acde062538d4c07be3"
+        "en": "a5938b1845c7bf741fcac2c639cb36be5909b074a9678fff48dbfd2acfe752e1",
+        "raw": "52dcafd8cd60f08444f4c8074cb8fb2fe397eba131c92497187e1d52dbdb7aa5",
+        "zh-CN": "45f046e11d20771dd715c7bd32e4eb67a949cc25eab035d6e984da559d7a1cd8"
       },
       "tool_schema_sha256": null
     },
@@ -298,6 +298,23 @@
         "zh-CN": "922a21f8d9e438672b433f5284b0d486d30951ca8609926cc4eec6bb20701674"
       },
       "tool_schema_sha256": "295d022ecf697ae073c2dc95acfb0f741e6f40170cc892cd5f66176fe91a1c70"
+    },
+    {
+      "bundle_id": "study_chat.intent_router",
+      "bundle_version": "careerpilot-intent-router-v1.1",
+      "category": "router",
+      "description": "Three-tier hybrid intent router prompt, output schema, and shared frontend/backend rules.",
+      "eval_gates": [
+        "routing_b2_eval",
+        "auto_quality"
+      ],
+      "bundle_sha256": "89f47a7d907cc5bc1066a6f24b671a8117067f7f2319c2c39a94348617e78de0",
+      "prompt_hashes": {
+        "flash_system": "9c1436035e7e6fec64d4aaa63aa21e99b5b40964164b0b29ac6c59baa45f05da",
+        "output_schema": "5d857524ffe0116f0ad04fd3db003d55f429a54fdd35bc2fc7a8678557331e00",
+        "shared_rules": "173c317e584f5f302134c6d600fd40b041ffb2379d8d9520510dd780b6c2648b"
+      },
+      "tool_schema_sha256": null
     },
     {
       "bundle_id": "study_chat.system",

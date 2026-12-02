@@ -1,5 +1,6 @@
 import type { StructuredError } from "../../api/client";
 import type { TeachingBlock } from "../teaching/teachingTypes";
+import sharedIntentSpec from "./intent_routing_v1.json";
 
 export const roles = [
   { id: "interviewer", name: "面试官", detail: "模拟面试和作答评估" },
@@ -53,8 +54,51 @@ export type Intent =
   | "history";
 export type WorkflowOperation =
   | { operation: "start"; workflow: Workflow }
-  | { operation: "pause" | "resume" | "skip" | "advance" }
+  | { operation: "pause" | "resume" | "skip" | "advance" | "converge" }
   | { operation: "change"; step?: number; label: string };
+
+export type SessionActiveMode = "free" | "interview" | "mock" | "project";
+
+export interface MockConditionalState {
+  mode?: "mock_adaptive" | string;
+  step: number;
+  transition:
+    | "STAGE_INIT"
+    | "HOLD_FOR_CLARIFICATION"
+    | "GIVE_SCAFFOLD_HINT"
+    | "PROBE_DEEP_FOLLOWUP"
+    | "CONVERGE_TO_REPORT"
+    | "READY_NEXT_STAGE"
+    | string;
+  badge_code: string;
+  title_zh: string;
+  title_en: string;
+  reason_zh: string;
+  reason_en: string;
+  followup_count: number;
+  hints_given: number;
+  allow_same_stage_reanswer?: boolean;
+  signals?: Record<string, unknown>;
+}
+
+export interface ProjectSubagentState {
+  mode?: "project_subagent" | string;
+  revision: number;
+  project_id?: number | null;
+  transition:
+    | "REQUIRE_PROJECT_BINDING"
+    | "LOCATE_ENTRY_SYMBOLS"
+    | "TRACE_CALL_CHAIN"
+    | "PROPOSE_GAP_REMEDIATION"
+    | "SYNTHESIZE_STAR_DEFENSE"
+    | string;
+  badge_code: string;
+  title_zh: string;
+  title_en: string;
+  reason_zh: string;
+  reason_en: string;
+  signals?: Record<string, unknown>;
+}
 
 export interface WorkflowRun {
   id: Workflow;
@@ -67,6 +111,7 @@ export interface WorkflowRun {
   step_revision?: number;
   boundary_message_id?: number;
   completed_steps?: number[];
+  conditional_state?: MockConditionalState;
 }
 
 export type MockPurpose = "mock_question" | "mock_answer" | "mock_report";
@@ -146,7 +191,14 @@ export interface Session {
   id: number;
   title: string;
   status: "active" | "ended";
-  context: { interview_workflow?: WorkflowRun; project_id?: number; topic?: string };
+  active_mode?: SessionActiveMode;
+  conditional_workflow?: (MockConditionalState | ProjectSubagentState) | null;
+  context: {
+    interview_workflow?: WorkflowRun;
+    project_subagent_state?: ProjectSubagentState;
+    project_id?: number;
+    topic?: string;
+  };
   messages: Message[];
   exam_reports?: number[];
 }
@@ -170,45 +222,14 @@ export function examConfigUrl(sessionId?: number, topic?: string) {
   return "/chat/exam" + (query.size ? "?" + query : "");
 }
 
-const intentMatchers: readonly [Intent, RegExp, Role][] = [
-  [
-    "exam",
-    /(?:组卷|组.{0,8}试卷|组.{0,8}考试|开始.{0,6}考试|出.{0,6}试卷|(?:create|start|configure).{0,12}\bexam\b)/i,
-    "exam",
-  ],
-  [
-    "benchmark",
-    /(?:能力差距|岗位差距|岗位对标|能力对标|能力快照|competency benchmark|skill gap)/i,
-    "analyst",
-  ],
-  [
-    "jd",
-    /(?:粘贴|导入|保存|设置).{0,12}(?:\bJD\b|职位描述|目标岗位)|(?:import|paste|save).{0,12}\bJD\b/i,
-    "resume",
-  ],
-  [
-    "import",
-    /(?:导入|上传).{0,12}(?:面经|资料|材料|文件)|import.{0,8}(?:notes|materials)/i,
-    "collect",
-  ],
-  ["questions", /题库|\bquestion bank\b/i, "collect"],
-  ["history", /(?:考试记录|考试趋势|最近.{0,8}考试|考试历史|exam history)/i, "analyst"],
-  ["plan", /学习计划|每日安排|今天学什么|study plan/i, "coach"],
-  ["flashcard", /闪卡|复习卡|flashcards?/i, "coach"],
-  ["quiz", /小测|测验|quiz/i, "coach"],
-  [
-    "practice",
-    /(?:开始|安排|来|做|练).{0,8}(?:练习|道题)|(?:start|give me).{0,8}practice/i,
-    "coach",
-  ],
-];
+const intentMatchers: readonly [Intent, RegExp, Role][] = sharedIntentSpec.intent_rules.map(
+  (rule) => [rule.panel_intent as Intent, new RegExp(rule.pattern, "i"), rule.role as Role],
+);
 
-const roleMatchers: readonly [Role, RegExp][] = [
-  ["interviewer", /模拟面试|扮演面试官|面试我|mock interview/i],
-  ["resume", /简历|STAR|梳理.{0,8}项目|\bJD\b|resume/i],
-  ["analyst", /分析.{0,10}(?:成绩|趋势|表现)|薄弱项|趋势分析/i],
-  ["collect", /面经|素材/i],
-];
+const roleMatchers: readonly [Role, RegExp][] = sharedIntentSpec.role_rules.map((rule) => [
+  rule.role as Role,
+  new RegExp(rule.pattern, "i"),
+]);
 
 export type ParsedPrompt =
   | { kind: "select"; role: Role; intent: Intent | null }

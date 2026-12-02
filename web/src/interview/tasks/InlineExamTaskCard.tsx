@@ -51,10 +51,10 @@ export function InlineExamTaskCard({
 }) {
   const english = useLocale() === "en";
   const label = (zh: string, en: string) => (english ? en : zh);
-  const { openDrawer, cancelTaskById, retryTaskById, fallbackToAuditedBank } = useTaskCenter();
+  const { openDrawer, cancelTaskById, retryTaskById, dismissTaskById, fallbackToAuditedBank } = useTaskCenter();
 
   const [thinkingExpanded, setThinkingExpanded] = useState(true);
-  const [busyAction, setBusyAction] = useState<"cancel" | "retry" | "bank" | null>(null);
+  const [busyAction, setBusyAction] = useState<"cancel" | "retry" | "bank" | "dismiss" | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
 
   const elapsedMs = useLiveElapsedMs(task);
@@ -92,6 +92,15 @@ export function InlineExamTaskCard({
     setBusyAction("bank");
     try {
       await fallbackToAuditedBank(task);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleDismiss() {
+    setBusyAction("dismiss");
+    try {
+      await dismissTaskById(task.id);
     } finally {
       setBusyAction(null);
     }
@@ -199,13 +208,26 @@ export function InlineExamTaskCard({
               {isCancelled ? label("已取消", "Cancelled") : label("生成未完成", "Failed")}
             </span>
           </div>
-          <button
-            type="button"
-            className="cp-task-link-btn"
-            onClick={() => openDrawer(isFailed ? "errors" : "all", task.id)}
-          >
-            {label("查看思考流详情", "Inspect details")} ↗
-          </button>
+          <div className="cp-exam-task-head-right">
+            <button
+              type="button"
+              className="cp-task-link-btn"
+              onClick={() => openDrawer(isFailed ? "errors" : "all", task.id)}
+            >
+              {label("查看思考流详情", "Inspect details")} ↗
+            </button>
+            <button
+              type="button"
+              className="cp-task-link-btn"
+              data-testid="inline-exam-task-dismiss"
+              disabled={busyAction !== null}
+              aria-label={label("移除此卡片", "Dismiss card")}
+              title={label("移除此卡片", "Dismiss card")}
+              onClick={() => void handleDismiss()}
+            >
+              <Icon name="close" size={14} />
+            </button>
+          </div>
         </header>
 
         {task.error_detail ? (

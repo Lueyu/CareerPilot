@@ -384,15 +384,25 @@ async def issue_exam(
                 seen.add(root.id)
     source_project = None
     if preselected_live_questions is not None:
-        # Attach pre-generated AI live questions inside the short persistence transaction.
+        # Attach pre-generated AI live questions (and any seamless bank-backfill questions)
+        # inside the short persistence transaction.
+        attached: list[Question] = []
         for q in preselected_live_questions:
+            if q.id is not None:
+                existing_q = await session.get(Question, q.id)
+                if existing_q is not None:
+                    if existing_q.skill_id is not None and existing_q.skill is None:
+                        existing_q.skill = await session.get(Skill, existing_q.skill_id)
+                    attached.append(existing_q)
+                    continue
             if q.skill_id is not None and q.skill is None:
                 q.skill = await session.get(Skill, q.skill_id)
             elif q.skill is not None and q.skill not in session:
                 q.skill = await session.merge(q.skill, load=True)
             session.add(q)
+            attached.append(q)
         await session.flush()
-        selected = preselected_live_questions
+        selected = attached
     elif config:
         selected, source_project = await select_interview_paper(session, ws.id, config, effective_count)
     bank_practice = experienced_practice or private_practice or bool(config and config.mode == "practice")

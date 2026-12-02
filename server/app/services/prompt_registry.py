@@ -368,6 +368,22 @@ def _resolve_agent_tools() -> Sequence[Mapping[str, Any]]:
     return get_study_chat_native_tools()
 
 
+# 2c. study_chat.intent_router
+def _resolve_intent_router_prompts() -> dict[str, Any]:
+    from app.services.intent_router import (
+        FLASH_INTENT_ROUTER_SYSTEM,
+        FlashIntentClassification,
+        load_shared_intent_spec,
+    )
+
+    spec, _ = load_shared_intent_spec()
+    return {
+        "flash_system": FLASH_INTENT_ROUTER_SYSTEM,
+        "output_schema": FlashIntentClassification.model_json_schema(),
+        "shared_rules": spec,
+    }
+
+
 # 3. judge.strict
 def _resolve_judge_strict_prompts() -> dict[str, Any]:
     from app.services.assessment_rubric import Judgement
@@ -595,6 +611,14 @@ def _create_default_registry() -> PromptRegistry:
             resolve_tools=_resolve_agent_tools,
         ),
         PromptBundleSpec(
+            bundle_id="study_chat.intent_router",
+            bundle_version="careerpilot-intent-router-v1.1",
+            category="router",
+            description="Three-tier hybrid intent router prompt, output schema, and shared frontend/backend rules.",
+            eval_gates=("routing_b2_eval", "auto_quality"),
+            resolve_prompts=_resolve_intent_router_prompts,
+        ),
+        PromptBundleSpec(
             bundle_id="judge.strict",
             bundle_version="judge-prompt-v4",
             category="judge",
@@ -638,7 +662,7 @@ def _create_default_registry() -> PromptRegistry:
         ),
         PromptBundleSpec(
             bundle_id="exam.live_generation",
-            bundle_version="live-exam-prompts-v4",
+            bundle_version="live-exam-prompts-v5",
             category="exam",
             description="Live multi-format AI interview exam paper generation prompt.",
             eval_gates=("D1",),

@@ -149,21 +149,31 @@ async def test_real_reserve_network_settle_separate_prices_and_metric(metered):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fault,code", [("price", "MODEL_PRICE_REQUIRED"), ("budget", "DAILY_BUDGET_REQUIRED"),
-    ("scope", "BILLING_SCOPE_REQUIRED"), ("limit", "OUTPUT_LIMIT_REQUIRED"), ("endpoint", "MODEL_PRICE_REQUIRED"),
-    ("fixture", "MODEL_PRICE_REQUIRED")])
+@pytest.mark.parametrize("fault,code", [("budget", "DAILY_BUDGET_REQUIRED"),
+    ("scope", "BILLING_SCOPE_REQUIRED"), ("limit", "OUTPUT_LIMIT_REQUIRED")])
 async def test_missing_policy_denies_zero_network(metered, fault, code):
     metered.transport(lambda r: response())
     cfg, scope = dict(CONFIG), metered.scope
-    if fault == "price": metered.settings.private_llm_prices = []
     if fault == "budget": metered.settings.private_llm_daily_budget_cny = "0"
     if fault == "scope": scope = None
     if fault == "limit": cfg["output_limit"] = 0
-    if fault == "endpoint": cfg["base_url"] = "https://another.invalid/v1"
-    if fault == "fixture": cfg["provider"] = "fixture"
     with pytest.raises(BudgetPolicyError) as exc:
         await AgentAdapter().complete(prompt_messages("s", "u"), cfg=cfg, billing_scope=scope)
     assert exc.value.code == code and not metered.calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["price", "endpoint", "fixture"])
+async def test_unpriced_model_smoothly_falls_back_to_token_only(metered, fault):
+    metered.transport(lambda r: response({"prompt_tokens": 120, "completion_tokens": 30}))
+    cfg = dict(CONFIG)
+    if fault == "price": metered.settings.private_llm_prices = []
+    if fault == "endpoint": cfg["base_url"] = "https://another.invalid/v1"
+    if fault == "fixture": cfg["provider"] = "fixture"
+    res = await AgentAdapter().complete(prompt_messages("s", "u"), cfg=cfg, billing_scope=metered.scope)
+    assert res.ok and res.meta["cost_basis"] == "token_only" and res.meta["cost_cny"] is None
+    row = (await metered.rows())[-1]
+    assert row.billing_mode == "token_only" and row.state == "SETTLED" and row.prompt_tokens == 120 and row.completion_tokens == 30
 
 
 @pytest.mark.asyncio
@@ -295,23 +305,35 @@ async def test_actual_usage_over_reservation_is_truth_and_blocks_next_call(meter
 
 
 @pytest.mark.asyncio
-async def test_small_overrun_blocks_day_even_with_large_budget_and_new_workspace(metered, monkeypatch):
+async def test_small_overrun_settles_truthfully_records_diagnostic_and_allows_next_call(metered, monkeypatch):
+    from app.models.system_diagnostic import SystemDiagnostic
+
     metered.settings.private_llm_daily_budget_cny = "10"
     monkeypatch.setattr(billing, "now", lambda: datetime(2026, 11, 28, 12, tzinfo=billing.CHINA))
-    # Input ceiling is 386; actual prompt is 400. Actual cost is only 0.000808 CNY.
+    # Input ceiling is 386; actual prompt is 400. Actual cost is only 0.000808 CNY (well below 10 CNY cap).
     metered.transport(lambda r: response({"prompt_tokens": 400, "completion_tokens": 1}))
     cfg = {**CONFIG, "output_limit": 1}
     await AgentAdapter().complete(prompt_messages("s", "u"), cfg=cfg, billing_scope=metered.scope)
     record = (await metered.rows())[-1]
     assert record.reserved_nano_cny < record.actual_nano_cny < billing.money("10")
-    with pytest.raises(BudgetPolicyError) as exc:
-        await AgentAdapter().complete(prompt_messages("s", "u"), cfg=cfg, billing_scope=BillingScope(999_991, "another:workspace"))
-    assert exc.value.code == "RESERVATION_EXCEEDED" and len(metered.calls) == 1
-    assert int(exc.value.headers["Retry-After"]) > 0
-    monkeypatch.setattr(billing, "now", lambda: datetime(2026, 11, 29, 0, 1, tzinfo=billing.CHINA))
-    # Original-day anomaly remains in its own billing day; the next day can admit.
-    next_call = await billing.reserve(metered.scope, cfg, prompt_messages("s", "u"), 1)
-    assert next_call != record.id
+    assert record.charged_nano_cny == record.actual_nano_cny
+
+    # ADR 0008 (2026-12-02 revision): small overrun does NOT circuit-break subsequent calls within daily cap
+    next_res = await AgentAdapter().complete(
+        prompt_messages("s", "u"), cfg=cfg, billing_scope=BillingScope(999_991, "another:workspace")
+    )
+    assert next_res.ok and len(metered.calls) == 2
+
+    # Diagnostic row is recorded in system_diagnostics for /dev/telemetry calibration
+    async with metered.factory() as db:
+        diag = await db.scalar(
+            select(SystemDiagnostic).where(
+                SystemDiagnostic.category == "billing_overrun",
+                SystemDiagnostic.source_task_id == record.id,
+            )
+        )
+        assert diag is not None and diag.outcome == "overrun"
+        assert diag.summary["actual_nano_cny"] == record.actual_nano_cny
 
 
 @pytest.mark.asyncio

@@ -105,6 +105,8 @@ export function TaskCenterDrawer() {
     refresh,
     cancelTaskById,
     retryTaskById,
+    dismissTaskById,
+    dismissErrorRecord,
     fallbackToAuditedBank,
     clearErrors,
     openErrorDetail,
@@ -371,6 +373,17 @@ export function TaskCenterDrawer() {
             </button>
           ) : null}
 
+          {(task.status === "failed" || task.status === "cancelled") && (
+            <button
+              type="button"
+              className="cp-task-ghost-btn"
+              disabled={busyTaskId === task.id}
+              onClick={() => void runAction(task.id, () => dismissTaskById(task.id))}
+            >
+              {label("删除记录", "Remove")}
+            </button>
+          )}
+
           {task.origin_session_id ? (
             <button
               type="button"
@@ -497,6 +510,18 @@ export function TaskCenterDrawer() {
               {label("改用题库", "Use bank")}
             </button>
           )}
+
+          {(task.status === "failed" || task.status === "cancelled") && (
+            <button
+              type="button"
+              className="cp-task-link-btn"
+              data-testid={`task-center-dismiss-${task.id}`}
+              disabled={busyTaskId === task.id}
+              onClick={() => void runAction(task.id, () => dismissTaskById(task.id))}
+            >
+              {label("移除", "Remove")}
+            </button>
+          )}
         </div>
       </article>
     );
@@ -616,19 +641,25 @@ export function TaskCenterDrawer() {
                     <section className="cp-tc-section">
                       <div className="cp-tc-section-head">
                         <h4>{label("近期报错与排查记录", "Recent errors & diagnostics")}</h4>
-                        {errors.length > 0 && (
+                        {(errors.length > 0 || failedTasks.length > 0) && (
                           <button
                             type="button"
                             className="cp-task-link-btn"
-                            onClick={clearErrors}
+                            data-testid="task-center-clear-errors"
+                            onClick={() => void clearErrors()}
                           >
                             {label("清空", "Clear")}
                           </button>
                         )}
                       </div>
-                      {errors.length === 0 && failedTasks.length === 0 ? (
+                      {errors.length === 0 && (drawerTab === "all" || unlinkedFailedTasks.length === 0) ? (
                         <p className="cp-tc-empty">
-                          {label("暂无错误记录，系统运行正常。", "No errors recorded.")}
+                          {failedTasks.length > 0 && drawerTab === "all"
+                            ? label(
+                                `另有 ${failedTasks.length} 条历史失败任务，可点击“清空”一键清理或切换到“报错”查看。`,
+                                `${failedTasks.length} failed task(s) in history. Click Clear to remove them.`,
+                              )
+                            : label("暂无错误记录，系统运行正常。", "No errors recorded.")}
                         </p>
                       ) : (
                         <div className="cp-tc-cards">
@@ -661,6 +692,14 @@ export function TaskCenterDrawer() {
                                     {label("关联任务 →", "Open task →")}
                                   </button>
                                 )}
+                                <button
+                                  type="button"
+                                  className="cp-task-link-btn"
+                                  data-testid={`task-center-dismiss-error-${rec.id}`}
+                                  onClick={() => dismissErrorRecord(rec.id)}
+                                >
+                                  {label("移除", "Remove")}
+                                </button>
                               </div>
                             </article>
                           ))}

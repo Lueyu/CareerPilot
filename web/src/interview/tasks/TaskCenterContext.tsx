@@ -12,6 +12,8 @@ import { useNavigate } from "react-router-dom";
 import {
   api,
   cancelTask,
+  clearTaskErrors,
+  deleteTask,
   getWorkspace,
   listTasks,
   normalizeError,
@@ -73,9 +75,11 @@ export interface TaskCenterContextValue {
   launchLiveExamTask: (payload: CreateLiveExamTaskPayload) => Promise<BackgroundTaskItem>;
   cancelTaskById: (taskId: string) => Promise<BackgroundTaskItem | null>;
   retryTaskById: (taskId: string) => Promise<BackgroundTaskItem | null>;
+  dismissTaskById: (taskId: string) => Promise<boolean>;
+  dismissErrorRecord: (errorId: string) => void;
   fallbackToAuditedBank: (task: BackgroundTaskItem) => Promise<number | null>;
   reportError: (error: StructuredError, meta?: ApiErrorMeta & { taskId?: string }) => void;
-  clearErrors: () => void;
+  clearErrors: () => Promise<void>;
   markAllRead: () => void;
   openErrorDetail: (error: StructuredError) => void;
   closeErrorDetail: () => void;
@@ -148,9 +152,11 @@ const FALLBACK_CONTEXT: TaskCenterContextValue = {
   launchLiveExamTask: (payload) => startLiveExamTask(payload),
   cancelTaskById: async (taskId) => cancelTask(taskId),
   retryTaskById: async (taskId) => retryTask(taskId),
+  dismissTaskById: async () => false,
+  dismissErrorRecord: () => {},
   fallbackToAuditedBank: async () => null,
   reportError: () => {},
-  clearErrors: () => {},
+  clearErrors: async () => {},
   markAllRead: () => {},
   openErrorDetail: () => {},
   closeErrorDetail: () => {},
@@ -460,20 +466,39 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
       try {
         const spawned = await retryTask(taskId);
         if (mountedRef.current) {
-          setTasks((prev) => upsertTask(prev, spawned));
+          const oldIds = new Set<string>([taskId]);
+          if (spawned.replaced_task_id) oldIds.add(spawned.replaced_task_id);
+          setTasks((prev) =>
+            upsertTask(
+              prev.filter((item) => !oldIds.has(item.id)),
+              spawned,
+            ),
+          );
           setChatTaskBindings((prev) => {
             const origin = prev[taskId];
             if (!origin) return prev;
-            return {
-              ...prev,
-              [spawned.id]: {
-                sessionKey: origin.sessionKey,
-                compact: false,
-                handoffNotice: false,
-              },
+            const next = { ...prev };
+            for (const oid of oldIds) {
+              delete next[oid];
+            }
+            next[spawned.id] = {
+              sessionKey: origin.sessionKey,
+              compact: false,
+              handoffNotice: false,
             };
+            return next;
           });
-          setSelectedTaskId((current) => (current === taskId ? spawned.id : current));
+          for (const oid of oldIds) {
+            recordedTaskErrorsRef.current.delete(oid);
+          }
+          setErrors((prev) => {
+            const next = prev.filter((item) => !item.taskId || !oldIds.has(item.taskId));
+            if (next.length !== prev.length) {
+              writeStoredErrors(errorStorageKey, next);
+            }
+            return next;
+          });
+          setSelectedTaskId((current) => (current && oldIds.has(current) ? spawned.id : current));
           void refresh();
         }
         return spawned;
@@ -481,7 +506,59 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
         return null;
       }
     },
-    [refresh],
+    [errorStorageKey, refresh],
+  );
+
+  const dismissTaskById = useCallback(
+    async (taskId: string): Promise<boolean> => {
+      try {
+        await deleteTask(taskId);
+      } catch {
+        return false;
+      }
+      if (!mountedRef.current) return true;
+      setTasks((prev) => prev.filter((item) => item.id !== taskId));
+      setChatTaskBindings((prev) => {
+        if (!(taskId in prev)) return prev;
+        const next = { ...prev };
+        delete next[taskId];
+        return next;
+      });
+      recordedTaskErrorsRef.current.delete(taskId);
+      setErrors((prev) => {
+        const next = prev.filter((item) => item.taskId !== taskId);
+        if (next.length !== prev.length) {
+          writeStoredErrors(errorStorageKey, next);
+        }
+        return next;
+      });
+      setSelectedTaskId((current) => (current === taskId ? null : current));
+      void refresh();
+      return true;
+    },
+    [errorStorageKey, refresh],
+  );
+
+  const dismissErrorRecord = useCallback(
+    (errorId: string) => {
+      let linkedTaskId: string | undefined;
+      setErrors((prev) => {
+        const target = prev.find((item) => item.id === errorId);
+        linkedTaskId = target?.taskId;
+        const next = prev.filter((item) => item.id !== errorId);
+        writeStoredErrors(errorStorageKey, next);
+        return next;
+      });
+      if (linkedTaskId) {
+        const tid = linkedTaskId;
+        recordedTaskErrorsRef.current.delete(tid);
+        setTasks((prev) =>
+          prev.filter((t) => !(t.id === tid && (t.status === "failed" || t.status === "cancelled"))),
+        );
+        void deleteTask(tid).catch(() => undefined);
+      }
+    },
+    [errorStorageKey],
   );
 
   const fallbackToAuditedBank = useCallback(
@@ -588,10 +665,31 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const clearErrors = useCallback(() => {
-    setErrors([]);
+  const clearErrors = useCallback(async () => {
+    let clientPayload: unknown[] = [];
+    setErrors((prev) => {
+      clientPayload = prev.map((rec) => ({
+        id: rec.id,
+        taskId: rec.taskId,
+        path: rec.path,
+        method: rec.method,
+        timestamp: rec.timestamp,
+        error: rec.error,
+      }));
+      return [];
+    });
     writeStoredErrors(errorStorageKey, []);
-  }, [errorStorageKey]);
+    recordedTaskErrorsRef.current.clear();
+    setTasks((prev) => prev.filter((t) => t.status !== "failed"));
+    try {
+      await clearTaskErrors(clientPayload);
+    } catch {
+      /* Local clear already applied; backend reconciliation runs on next refresh */
+    }
+    if (mountedRef.current) {
+      await refresh();
+    }
+  }, [errorStorageKey, refresh]);
 
   const activeCount = useMemo(
     () => tasks.filter((t) => isActiveStatus(t.status)).length,
@@ -631,6 +729,8 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
       launchLiveExamTask,
       cancelTaskById,
       retryTaskById,
+      dismissTaskById,
+      dismissErrorRecord,
       fallbackToAuditedBank,
       reportError,
       clearErrors,
@@ -660,6 +760,8 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
       launchLiveExamTask,
       cancelTaskById,
       retryTaskById,
+      dismissTaskById,
+      dismissErrorRecord,
       fallbackToAuditedBank,
       reportError,
       clearErrors,

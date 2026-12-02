@@ -11,6 +11,10 @@ class StudySession(Base):
     __tablename__ = "study_sessions"
     __table_args__ = (
         CheckConstraint("status IN ('active','ended')", name="ck_study_session_status"),
+        CheckConstraint(
+            "active_mode IN ('free','interview','mock','project')",
+            name="ck_study_session_active_mode",
+        ),
         Index("ix_study_session_workspace", "workspace_id", "updated_at"),
     )
 
@@ -18,6 +22,7 @@ class StudySession(Base):
     workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     title: Mapped[str] = mapped_column(String(160))
     status: Mapped[str] = mapped_column(String(16), default="active")
+    active_mode: Mapped[str] = mapped_column(String(24), default="free", server_default="free")
     hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     context: Mapped[dict] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
