@@ -132,7 +132,7 @@
 
 ### C3. 无 Prefix Prompt Caching 与确定性评分缓存，稳定前缀每轮重复付费与重算 `P1` `DONE`
 - **现状（已闭环）**：PR #117（`e538850`）已合入 `dev`。保持静态系统前缀 + 工具定义不变并用动态片段后置装配，按供应商精确适配 Anthropic `cache_control: ephemeral` 与 OpenAI `prompt_cache_key`，在 `AgentMetric` / `TraceSpan` 落库 `cached_tokens` / `cache_savings_cny`；新增 PostgreSQL `assessment_judge_cache` 按五元组哈希零调用复用评分结果。实测热轮次缓存命中率均值 `85.69%`，批改外部调用 `25→5`（`-80%`）且 `25/25` 零漂移。图文实战教程见 `docs/known-issues/reports/wave4/C3.html`。
-- **代码**：`server/app/services/llm.py`；`server/app/services/assessment_cache.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`；`server/tests/test_c3_prefix_and_grading_cache.py`。
+- **代码**：`server/app/services/llm.py`；`server/app/services/llm_dialect.py`；`server/app/services/grading_cache.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`；`server/tests/test_c3_prefix_and_grading_cache.py`。
 - **为什么是问题**：Agent 多轮循环（5 轮工具调用）中前 $k$ 轮上下文高度重合，若前缀缓存命中率为 0，输入 token 成本与 Prefill TTFT 会随轮数呈 $O(N^2)$ 爆炸——这是面试官考察"Token 经济学"的核心题。
 - **目标方案**：已完成并合入 `dev`。
 
@@ -196,7 +196,7 @@
 
 ### D6. 上下文溢出 400 直接终态失败，缺精确重拟合自愈演练 `P2` `DONE`
 - **现状（已闭环）**：PR #120（`6bbca6f`）已合入 `dev`。在错误目录层（`error_catalog.py`）通过 `CONTEXT_LENGTH_MARKERS` 精确归因为 `LLM_CONTEXT_TOO_LONG`（禁止无意义原样盲试），并在聊天流与 ReAct 工具循环路径执行单次预算缩紧重拟合（压缩 history / excerpts 后重试），避免误判为通用 400 Bad Request。图文实战教程见 `docs/known-issues/reports/wave4/D6.html`。
-- **代码**：`server/app/services/error_catalog.py`；`server/app/services/study_chat.py`；`server/tests/test_c2_d6_context_memory.py`。
+- **代码**：`server/app/api/error_catalog.py`；`server/app/services/context_memory.py`；`server/app/services/study_chat.py`；`server/tests/test_c2_d6_context_memory.py`。
 - **为什么是问题**：多轮工具调用或罕见长文本仍可能触碰真实窗口边界，网关识别溢出错误码自动触发 C2 压缩重发一次能显著提升长会话韧性。
 - **目标方案**：已完成并合入 `dev`。
 
@@ -242,7 +242,7 @@
 
 ### E4. 首字延迟（TTFT）优化缺连接池复用、并行取证与前缀缓存组合拳及配对 A/B 实证 `P1` `DONE`
 - **现状（已闭环）**：PR #119（`d8adcbd`）已合入 `dev`（配合 B7 连接池与 C3 前缀缓存形成 TTFT 组合闭环）。`study_chat._gather_sources` 通过 `_readonly_gather_session` 派生独立只读 `AsyncSession` 并行执行 `memory` / `project` / `jd` 三路取证，`hybrid_rag.sync_workspace_library_chunks` 采用单条 PG `hashtext` 聚合指纹 + `_SYNC_FINGERPRINT_CACHE` 跳过未变更全表扫描。配对 A/B 实测：并发取证 p50 从 `349.87ms` 降至 `187.38ms`（`1.87x`），Hybrid RAG 同步从 `61.72ms` 降至 `22.87ms`（`2.70x`）。图文实战教程见 `docs/known-issues/reports/wave4/E4.html`。
-- **代码**：`server/app/services/study_chat.py`；`server/app/services/hybrid_rag.py`；`server/acceptance/e4_ttft_prefix_cache_bench.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`。
+- **代码**：`server/app/services/study_chat.py`；`server/app/services/hybrid_rag.py`；`server/acceptance/e4_prefix_ttft_bench.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`。
 - **为什么是问题**：把 42s 长上下文项目问答首字压下来并给出严谨的阶段拆解（检索耗时 vs 建连耗时 vs Prefill 耗时）与 p50/p95 配对实验数据，是极强的性能优化谈资。
 - **目标方案**：已完成并合入 `dev`。
 
@@ -258,7 +258,7 @@
 
 ### F1. 评分 Outbox 依赖单机本地文件，容器重建或多实例下防重付费失效 `P1` `DONE`
 - **现状（已闭环）**：PR #118（`903725e`）已合入 `dev`。新增共享 PostgreSQL `assessment_step_outbox` 表，以 `(step_id, input_hash)` 唯一约束、`fencing_token`、`result_sha256` 完整性校验及 ACK 门控 TTL 清理替代单机文件缓存。跨进程 `kill -9` 故障注入实测：节点 A 落盘后强杀，节点 B `8397.02ms` 完成接管，全程 `total_paid_llm_calls=1`（`zero_double_pay_verified=true`）。图文实战教程见 `docs/known-issues/reports/wave4/F1.html`。
-- **代码**：`server/app/services/assessment_outbox.py`；`server/app/services/assessment_worker.py`；`docs/benchmarks/f1-f4-outbox-drain-20261203.json`；`server/tests/test_f1_pg_outbox.py`。
+- **代码**：`server/migrations/20261203_f1_assessment_step_outbox.sql`；`server/app/models/assessment.py`；`server/app/services/assessment_worker.py`；`docs/benchmarks/f1-f4-outbox-drain-20261203.json`；`server/tests/test_f1_pg_outbox.py`。
 - **为什么是问题**：你的持久队列（租约 + fencing + 幂等重放）是全项目最硬核的分布式工程亮点，但本地文件 Outbox 留下了"单机耦合"破绽，面试官追问容器无状态扩缩容时会卡壳。
 - **目标方案**：已完成并合入 `dev`。
 
