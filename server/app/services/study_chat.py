@@ -287,11 +287,21 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     if action == "explain" and hybrid_decision.action != "explain" and not coach.get("workflow"):
         action = hybrid_decision.action
     prior = next((m for m in history[1:] if m.role == "assistant"), None)
-    if prior and reply.action == "explain" and action == "explain" and (
-        (prior.coach or {}).get("trace", {}).get("action") == "interview"
-        and not re.search(r"结束|暂停|直接讲|解释|不练|stop|pause|explain", question, re.I)
+    from app.services.conditional_workflow import is_explicit_mode_exit
+
+    session_mode = getattr(row, "active_mode", None) or "free"
+    if (
+        reply.action == "explain"
+        and action == "explain"
+        and not coach.get("workflow")
+        and not is_explicit_mode_exit(question)
     ):
-        action = "interview"
+        if session_mode == "interview":
+            action = "interview"
+        elif session_mode == "project" and hybrid_decision.panel_intent is None:
+            action = "project"
+        elif prior and (prior.coach or {}).get("trace", {}).get("action") == "interview":
+            action = "interview"
     pinned_role = coach.get("agent_role")
     if pinned_role not in (None, "coach"):
         effective_role = pinned_role
@@ -389,11 +399,16 @@ async def _resolve_turn_hybrid_routing(turn, trace, settings):
         action = teaching_action(reply.action, question)
         if action == "explain" and upgraded.action != "explain":
             action = upgraded.action
-        if prior and reply.action == "explain" and action == "explain" and (
-            (prior.coach or {}).get("trace", {}).get("action") == "interview"
-            and not re.search(r"结束|暂停|直接讲|解释|不练|stop|pause|explain", question, re.I)
-        ):
-            action = "interview"
+        from app.services.conditional_workflow import is_explicit_mode_exit
+
+        session_mode = getattr(row, "active_mode", None) or "free"
+        if reply.action == "explain" and action == "explain" and not is_explicit_mode_exit(question):
+            if session_mode == "interview":
+                action = "interview"
+            elif session_mode == "project" and upgraded.panel_intent is None:
+                action = "project"
+            elif prior and (prior.coach or {}).get("trace", {}).get("action") == "interview":
+                action = "interview"
         pinned_role = coach.get("agent_role")
         if pinned_role not in (None, "coach"):
             effective_role = pinned_role
@@ -443,7 +458,17 @@ async def _gather_sources(session, turn, timeout, save):
     history = turn["history"]
     prior = turn["prior"]
     sources = turn["sources"]
-    project_task = action in ("project", "improve") or (project_id and (action in ("mechanism","diagram","why") or re.search(r"项目|代码|文件|调用链|project|source code|file|call chain", question, re.I)))
+    project_task = (
+        action in ("project", "improve")
+        or getattr(row, "active_mode", None) == "project"
+        or (
+            project_id
+            and (
+                action in ("mechanism", "diagram", "why")
+                or re.search(r"项目|代码|文件|调用链|project|source code|file|call chain", question, re.I)
+            )
+        )
+    )
     if project_task:
         await save("retrieving")
         subject = question
@@ -458,6 +483,18 @@ async def _gather_sources(session, turn, timeout, save):
         else:
             sources.append({"kind":"project_gap", "id":0, "label":localized_message("project.missing_label"),
                 "text":localized_message("project.select"),"provenance":"scope"})
+        from app.services.conditional_workflow import evaluate_project_subagent_signals
+
+        prior_proj_state = (row.context or {}).get("project_subagent_state") or {}
+        proj_eval, persisted_proj_state = evaluate_project_subagent_signals(
+            project_id=project_id,
+            sources=turn["sources"],
+            question=question,
+            action=action,
+            prior_revision=int(prior_proj_state.get("revision", 0)),
+        )
+        turn["project_conditional_eval"] = proj_eval
+        turn["project_conditional_state"] = persisted_proj_state
     elif prior:
         # Carry the exact previous citations when continuing in the same project.
         sources.extend(s for s in prior.sources or [] if (s["kind"].startswith("project_") or s["kind"]=="scope_gap") and
@@ -583,11 +620,35 @@ def _compose_request(turn, trace, language: Locale):
         elif scope["purpose"] == "mock_question":
             instruction += "\nAsk exactly ONE question, with brief task instructions. Do not answer it. " + stage_goals[scope["step"]]
         else:
-            instruction += (
-                "\nThe latest user message is the candidate's genuine answer. Give clear feedback citing "
-                "their words: what is supported, what is missing, and one concrete improvement. "
-                "Do not ask the next question. Tell them to use the next-stage button when ready."
-            )
+            cs = scope.get("conditional_state") or workflow.get("conditional_state") or {}
+            trace["conditional_workflow"] = {
+                "mode": "mock_adaptive",
+                "step": scope["step"],
+                "transition": cs.get("transition", "READY_NEXT_STAGE"),
+                "badge_code": cs.get("badge_code", "PASS -> ADVANCE"),
+                "followup_count": cs.get("followup_count", 0),
+                "hints_given": cs.get("hints_given", 0),
+                "signals": cs.get("signals", {}),
+            }
+            if cs.get("prompt_directive"):
+                instruction += "\n" + str(cs["prompt_directive"])
+            else:
+                instruction += (
+                    "\nThe latest user message is the candidate's genuine answer. Give clear feedback citing "
+                    "their words: what is supported, what is missing, and one concrete improvement. "
+                    "Do not ask the next question. Tell them to use the next-stage button when ready."
+                )
+    elif turn.get("project_conditional_eval") is not None:
+        proj_eval = turn["project_conditional_eval"]
+        proj_state = turn["project_conditional_state"]
+        trace["conditional_workflow"] = {
+            "mode": "project_subagent",
+            "revision": proj_state["revision"],
+            "transition": proj_eval.transition,
+            "badge_code": proj_eval.badge_code,
+            "signals": proj_eval.signals,
+        }
+        instruction += "\n" + proj_eval.prompt_directive
     proactive_diagram = wants_teaching_diagram(action, question)
     if proactive_diagram:
         instruction += "\n" + localized_message("blocks.proactive", language)
@@ -1316,6 +1377,23 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                 await _resolve_turn_hybrid_routing(turn, trace, settings)
                 await _gather_sources(session, turn, timeout, save)
                 _compose_request(turn, trace, language)
+            if turn.get("project_conditional_state") is not None:
+                try:
+                    from sqlalchemy import text as sql_text
+
+                    async with SessionLocal() as proj_session:
+                        await proj_session.execute(sql_text("SET LOCAL lock_timeout = '1s'"))
+                        s_row = await proj_session.get(StudySession, turn["row"].id)
+                        if s_row is not None:
+                            s_row.context = {
+                                **(s_row.context or {}),
+                                "project_subagent_state": turn["project_conditional_state"],
+                            }
+                            await proj_session.commit()
+                except Exception as proj_exc:
+                    logging.getLogger(__name__).warning(
+                        "project_subagent_state persistence skipped (%s)", type(proj_exc).__name__
+                    )
             timing["context_ready_ms"] = since_submit(time.monotonic())
             timing["routing_started_ms"] = timing["context_ready_ms"]
             await save("routing", sources=turn["sources"])

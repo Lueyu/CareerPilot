@@ -61,6 +61,7 @@ import {
   type WorkflowRun,
 } from "./model";
 import { Flashcards, PracticeCard } from "./PracticeCards";
+import { ConditionalWorkflowBanner } from "./ConditionalWorkflowBanner";
 import { ToolProposalCard } from "./ToolProposalCard";
 import { Card } from "./ui";
 import { notifyHistory, sessionPath, sessionsPath, useConversation } from "./useConversation";
@@ -978,6 +979,22 @@ function Conversation({
                 <header className="ia-chat-heading ia-chat-heading--minimal">
                   <h1>{session?.title || t("interview.heading")}</h1>
                 </header>
+              )}
+
+              {session?.active_mode && session.active_mode !== "free" && (
+                <ConditionalWorkflowBanner
+                  activeMode={session.active_mode}
+                  workflowRun={run}
+                  projectState={session.context?.project_subagent_state}
+                  liveConditional={session.conditional_workflow}
+                  disabled={busy || unavailable}
+                  onExitMode={() =>
+                    void perform(async () => {
+                      await api.patch(sessionPath(session.id), { active_mode: "free" });
+                      await moveTo(session.id);
+                    })
+                  }
+                />
               )}
 
               {mockGuideRun && mockGuideElement}

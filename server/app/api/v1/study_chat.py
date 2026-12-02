@@ -75,6 +75,7 @@ class StartSession(Input):
 class EditSession(Input):
     project_id: PositiveId | None = None
     mode: Mode | None = None
+    active_mode: Literal["free", "interview", "mock", "project"] | None = None
     title: str | None = Field(default=None, min_length=1, max_length=160)
     status: Literal["active", "ended"] | None = None
 
@@ -107,7 +108,9 @@ def session_item(row):
             ctx.pop("interview_workflow", None)
         else:
             ctx["interview_workflow"] = wf
-    return dict(id=row.id, title=row.title, status=row.status, context=ctx, mode=ctx.get("mode", "auto"),
+    return dict(id=row.id, title=row.title, status=row.status,
+                active_mode=getattr(row, "active_mode", None) or "free",
+                context=ctx, mode=ctx.get("mode", "auto"),
                 project_id=ctx.get("project_id"),
                 created_at=row.created_at, updated_at=row.updated_at)
 
@@ -196,7 +199,8 @@ async def detail(session_id: int, session: Db, ws: Owner):
                             .order_by(StudyMessage.id).execution_options(populate_existing=True))).all()
     run = normalize_workflow(row.context.get("interview_workflow"))
     if run and run["id"] == "mock" and not run.get("run_id"):
-        row.context = {**row.context, "interview_workflow": mock_interview.initialize(run, messages[-1].id if messages else 0)}
+        run = mock_interview.initialize(run, messages[-1].id if messages else 0)
+        row.context = {**row.context, "interview_workflow": run}
         row.updated_at = datetime.now(timezone.utc)
         await session.commit()
     reports = await session.scalars(
@@ -224,8 +228,14 @@ async def detail(session_id: int, session: Db, ws: Owner):
         card = serialize_invocation(inv)
         card["type"] = "tool_proposal"
         live_by_inv_id[inv.id] = card
+    cond_wf = None
+    if run and run.get("status") != "completed":
+        cond_wf = mock_interview.live_conditional_state(run, messages)
+    elif (row.context or {}).get("project_subagent_state"):
+        cond_wf = row.context.get("project_subagent_state")
     return {
         **session_item(row),
+        "conditional_workflow": cond_wf,
         "messages": [message_item(m, live_by_inv_id) for m in messages],
         "exam_reports": list(reports),
     }
@@ -239,6 +249,19 @@ async def edit(session_id: int, body: EditSession, session: Db, ws: Owner):
         row.context = {**row.context, "project_id": body.project_id}
     if body.mode:
         row.context = {**row.context, "mode": body.mode}
+    if body.active_mode is not None:
+        row.active_mode = body.active_mode
+        if body.active_mode == "free":
+            wf = normalize_workflow((row.context or {}).get("interview_workflow"))
+            if wf and wf.get("status") == "running":
+                row.context = {
+                    **row.context,
+                    "interview_workflow": {
+                        **wf,
+                        "status": "paused",
+                        "revision": int(wf.get("revision", 0)) + 1,
+                    },
+                }
     if body.title is not None:
         row.title = body.title
     if body.status is not None:
@@ -265,23 +288,34 @@ async def edit_interview_workflow(session_id: int, body: WorkflowChange, session
             if any(m.status == "generating" for m in messages):
                 mock_interview.reject("请等待当前回复结束，或先停止生成。", "Wait for the current reply or stop generation first.")
         ready = False
+        can_conv = False
         accepted = None
-        if is_mock and body.operation == "advance":
+        if is_mock and body.operation in ("advance", "converge"):
             accepted = mock_interview.validate_advance(current, messages)
             ready = True
-        run = change_workflow(current, body, answer_ready=ready)
+            can_conv = mock_interview.live_conditional_state(current, messages).get("transition") == "CONVERGE_TO_REPORT"
+        run = change_workflow(current, body, answer_ready=ready, can_converge=can_conv)
         if accepted and accepted["answer_message_id"] is not None:
             run["accepted_answers"] = [*current.get("accepted_answers", []), {
                 **mock_interview.binding(current, "mock_answer"),
                 "answer_message_id": accepted["answer_message_id"],
                 "feedback_message_id": accepted["feedback_message_id"],
             }]
-        if run["id"] == "mock" and (body.operation in ("start", "skip", "advance") or
+        if run["id"] == "mock" and (body.operation in ("start", "skip", "advance", "converge") or
                 (body.operation == "change" and (body.step is None or body.step == run["current"]))):
-            run = {**run, "step_revision": run["revision"], "boundary_message_id": messages[-1].id if messages else 0}
+            from app.services.conditional_workflow import default_mock_conditional_state
+
+            run = {
+                **run,
+                "step_revision": run["revision"],
+                "boundary_message_id": messages[-1].id if messages else 0,
+            }
+            if run["status"] != "completed":
+                run["conditional_state"] = default_mock_conditional_state(run)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     row.context = {**row.context, "interview_workflow": run}
+    row.active_mode = "mock" if run.get("status") == "running" else "free"
     row.updated_at = datetime.now(timezone.utc)
     await session.commit()
     return run
@@ -394,10 +428,49 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
         raise HTTPException(409, localized_message("errors.a_reply_is_still_being_generated_wait_for_it"))
 
     try:
-        workflow_binding = mock_interview.validate_turn(normalize_workflow(row.context.get("interview_workflow")), body,
-            (await session.scalars(messages.order_by(StudyMessage.id).execution_options(populate_existing=True))).all())
+        active_wf = normalize_workflow(row.context.get("interview_workflow"))
+        all_messages = (
+            await session.scalars(messages.order_by(StudyMessage.id).execution_options(populate_existing=True))
+        ).all()
+        workflow_binding = mock_interview.validate_turn(
+            active_wf,
+            body,
+            all_messages,
+        )
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+    from app.services.conditional_workflow import evaluate_mock_turn_signals, resolve_session_mode_on_send
+
+    inferred_action = teaching_action(body.action, body.content)
+    if workflow_binding and body.purpose == "mock_answer" and active_wf:
+        prior_cs = mock_interview.live_conditional_state(active_wf, all_messages)
+        step_idx = int(active_wf["current"])
+        step_label = active_wf["steps"][step_idx]
+        ev = evaluate_mock_turn_signals(
+            body.content,
+            step_index=step_idx,
+            step_name=step_label,
+            completed_steps_count=len(active_wf.get("completed_steps", [])),
+            followup_count=int(prior_cs.get("followup_count", 0)) if prior_cs.get("step") == step_idx else 0,
+            hints_given=int(prior_cs.get("hints_given", 0)) if prior_cs.get("step") == step_idx else 0,
+        )
+        next_cs = {
+            "mode": "mock_adaptive",
+            "step": step_idx,
+            "transition": ev.transition,
+            "badge_code": ev.badge_code,
+            "title_zh": ev.title_zh,
+            "title_en": ev.title_en,
+            "reason_zh": ev.reason_zh,
+            "reason_en": ev.reason_en,
+            "followup_count": ev.followup_count,
+            "hints_given": ev.hints_given,
+            "allow_same_stage_reanswer": ev.allow_same_stage_reanswer,
+            "signals": ev.signals,
+            "prompt_directive": ev.prompt_directive,
+        }
+        workflow_binding = {**workflow_binding, "conditional_state": next_cs}
 
     skills = row.context["skill_ids"]
     if not row.context["topic"] and not skills:
@@ -461,6 +534,16 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
         row.context = {**row.context, "topic": body.content, "skill_ids": skills}
         if row.title in {localized_message("session.new", "zh-CN"), localized_message("session.new", "en")}:
             row.title = body.content[:80]
+    has_running_mock = bool(active_wf and active_wf.get("status") == "running")
+    row.active_mode = resolve_session_mode_on_send(
+        getattr(row, "active_mode", "free"),
+        explicit_action=body.action,
+        agent_role=body.agent_role,
+        project_id=project_id,
+        has_running_mock_workflow=has_running_mock,
+        content=body.content,
+        inferred_teaching_action=inferred_action,
+    )
     row.updated_at = datetime.now(timezone.utc)
     user = StudyMessage(session_id=row.id, role="user", action=body.action, content=body.content,
                         project_id=project_id, request_id=body.request_id, status="completed",
