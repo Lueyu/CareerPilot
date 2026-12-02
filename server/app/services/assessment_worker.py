@@ -10,11 +10,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.generation_i18n import generation_message, saved_language
 from app.i18n import message as localized_message
-from app.models import CompetencySnapshot, ScoringRun, ScoringStep, SkillState, Trace, Workspace
+from app.models import AssessmentStepOutbox, CompetencySnapshot, ScoringRun, ScoringStep, SkillState, Trace, Workspace
 from app.observability import (
     bind_correlation_context,
     current_correlation_id,
@@ -33,11 +34,168 @@ from app.services.private_model_billing import BillingScope
 from app.services.project_autopilot_config import model_fingerprint, runtime_config
 
 log=logging.getLogger('careerpilot.assessment_worker')
-OUTBOX_ROOT=Path(__file__).resolve().parents[3]/'personal'/'assessment-outbox'
+_DEFAULT_OUTBOX_ROOT=Path(__file__).resolve().parents[3]/'personal'/'assessment-outbox'
+OUTBOX_ROOT=_DEFAULT_OUTBOX_ROOT
 OUTBOX_TTL_SECONDS=7*24*3600
 OUTBOX_SWEEP_LIMIT=50
 _outbox_scan=None
 _outbox_scan_folder=None
+
+
+def pg_outbox_identity(row: AssessmentStepOutbox) -> dict:
+    return {
+        'storage': 'postgresql',
+        'run_id': int(row.run_id),
+        'step_id': int(row.step_id),
+        'input_hash': str(row.input_hash),
+        'generation': int(row.generation),
+        'fencing_token': int(row.fencing_token),
+        'sha256': str(row.result_sha256),
+    }
+
+
+async def save_pg_outbox(factory, claim, result: dict) -> dict:
+    """Persist validated paid grading result into PostgreSQL `assessment_step_outbox` idempotently."""
+    result_sha = digest(result)
+    workspace_id = getattr(claim, 'workspace_id', None)
+    async with factory() as session:
+        # Match global Exam -> ScoringRun -> ScoringStep -> AssessmentStepOutbox lock order
+        # and verify DB fencing/ownership before writing so stale workers never overwrite newer steps.
+        step, run = await jobs.owned(session, claim)
+        if not step or not run:
+            await session.commit()
+            raise LostLease
+        if workspace_id is None:
+            workspace_id = run.workspace_id
+        if workspace_id is None:
+            raise ValueError('missing workspace_id for outbox')
+        stmt = (
+            pg_insert(AssessmentStepOutbox)
+            .values(
+                step_id=claim.step_id,
+                run_id=claim.run_id,
+                workspace_id=workspace_id,
+                input_hash=claim.input_hash,
+                generation=claim.generation,
+                fencing_token=claim.fencing_token,
+                result_sha256=result_sha,
+                result_json=result,
+            )
+            .on_conflict_do_update(
+                index_elements=['step_id', 'input_hash'],
+                set_={
+                    'run_id': claim.run_id,
+                    'workspace_id': workspace_id,
+                    'generation': claim.generation,
+                    'fencing_token': claim.fencing_token,
+                    'result_sha256': result_sha,
+                    'result_json': result,
+                    'acknowledged_at': None,
+                },
+                where=(
+                    (AssessmentStepOutbox.generation < claim.generation)
+                    | (
+                        (AssessmentStepOutbox.generation == claim.generation)
+                        & (AssessmentStepOutbox.fencing_token < claim.fencing_token)
+                    )
+                ),
+            )
+            .returning(AssessmentStepOutbox)
+        )
+        row = (await session.execute(stmt)).scalar_one_or_none()
+        if row is not None:
+            identity = pg_outbox_identity(row)
+            await session.commit()
+            return identity
+        await session.commit()
+        row = await session.scalar(
+            select(AssessmentStepOutbox).where(
+                AssessmentStepOutbox.step_id == claim.step_id,
+                AssessmentStepOutbox.input_hash == claim.input_hash,
+            )
+        )
+        if (
+            row is None
+            or row.generation != claim.generation
+            or row.fencing_token != claim.fencing_token
+            or row.result_sha256 != result_sha
+            or row.result_sha256 != digest(row.result_json)
+        ):
+            raise ValueError('pg outbox collision or corrupt digest')
+        return pg_outbox_identity(row)
+
+
+async def recoverable_pg_outbox_in_session(session, claim) -> tuple[dict | None, dict | None]:
+    """Load and strictly revalidate a cross-node PG outbox result using an existing session."""
+    try:
+        row = await session.scalar(
+            select(AssessmentStepOutbox).where(
+                AssessmentStepOutbox.step_id == claim.step_id,
+                AssessmentStepOutbox.input_hash == claim.input_hash,
+                AssessmentStepOutbox.generation == claim.generation,
+            )
+        )
+        if row is None:
+            return None, None
+        claim_ws = getattr(claim, 'workspace_id', None)
+        if (
+            not isinstance(row.result_json, dict)
+            or row.run_id != claim.run_id
+            or (claim_ws is not None and row.workspace_id != claim_ws)
+            or not (1 <= int(row.fencing_token) <= int(claim.fencing_token))
+            or row.result_sha256 != digest(row.result_json)
+        ):
+            record_failure(FailureCode.OUTBOX_INVALID)
+            return None, None
+        identity = pg_outbox_identity(row)
+        saved_result = row.result_json
+        validated = _validate_outbox_result(saved_result, claim, source_flag='recovered_from_pg_outbox')
+        return identity, validated
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, AssessmentJudgeError):
+        record_failure(FailureCode.OUTBOX_INVALID)
+        return None, None
+
+
+async def recoverable_pg_outbox(factory, claim) -> tuple[dict | None, dict | None]:
+    """Load and strictly revalidate a cross-node PG outbox result for `(step_id, input_hash)`."""
+    try:
+        async with factory() as session:
+            return await recoverable_pg_outbox_in_session(session, claim)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, AssessmentJudgeError):
+        record_failure(FailureCode.OUTBOX_INVALID)
+        return None, None
+
+
+async def sweep_pg_outbox(factory, *, ttl_seconds=OUTBOX_TTL_SECONDS, limit=OUTBOX_SWEEP_LIMIT) -> int:
+    """Delete only acknowledged PG outbox rows past TTL whose step is durably SUCCEEDED."""
+    try:
+        async with factory() as session:
+            from app.services.recovery_control import require_normal
+
+            await require_normal(session)
+            q = (
+                select(AssessmentStepOutbox.id)
+                .join(ScoringStep, ScoringStep.id == AssessmentStepOutbox.step_id)
+                .join(ScoringRun, ScoringRun.id == AssessmentStepOutbox.run_id)
+                .where(
+                    AssessmentStepOutbox.acknowledged_at.is_not(None),
+                    ScoringStep.status == 'SUCCEEDED',
+                    ScoringStep.input_hash == AssessmentStepOutbox.input_hash,
+                    ScoringRun.generation == AssessmentStepOutbox.generation,
+                )
+            )
+            if ttl_seconds > 0:
+                cutoff = jobs.now() - timedelta(seconds=ttl_seconds)
+                q = q.where(AssessmentStepOutbox.acknowledged_at <= cutoff)
+            ids = list((await session.scalars(q.order_by(AssessmentStepOutbox.id).limit(max(0, min(limit, OUTBOX_SWEEP_LIMIT))))).all())
+            if not ids:
+                return 0
+            res = await session.execute(delete(AssessmentStepOutbox).where(AssessmentStepOutbox.id.in_(ids)))
+            await session.commit()
+            return int(res.rowcount or 0)
+    except Exception:
+        record_failure(FailureCode.OUTBOX_CLEANUP)
+        return 0
 
 
 def outbox_identity(path):
@@ -91,8 +249,10 @@ async def remove_acknowledged_outbox(factory,path,identity):
 
 
 async def sweep_outbox(factory,database_identity,*,ttl_seconds=OUTBOX_TTL_SECONDS,limit=OUTBOX_SWEEP_LIMIT):
-    """Scan only this database folder; age never substitutes for application ACK."""
+    """Scan PG outbox (default) or legacy database folder; age never substitutes for application ACK."""
     global _outbox_scan,_outbox_scan_folder
+    if OUTBOX_ROOT==_DEFAULT_OUTBOX_ROOT:
+        return await sweep_pg_outbox(factory,ttl_seconds=ttl_seconds,limit=limit)
     folder=OUTBOX_ROOT/digest(database_identity)[:24]
     if folder.is_symlink() or not folder.is_dir():return 0
     removed=0
@@ -295,20 +455,14 @@ def rule_result(payload, *, semantic_matches: set[int] | None = None, semantic_u
     return _format_rule_result(payload, result)
 
 
-def cached_result(path, claim):
-    if not path.exists():
-        return None
-    saved = json.loads(path.read_text(encoding='utf-8'))
-    if any(saved.get(k) != getattr(claim, k) for k in ('run_id', 'step_id', 'input_hash', 'generation')):
-        raise ValueError('outbox identity mismatch')
-    result = saved['result']
+def _validate_outbox_result(result: dict, claim, *, source_flag: str = 'recovered_from_local_outbox') -> dict:
     payload = claim.payload
     if result.get('judge_version') in ('rule-v2', 'rule-semantic-v2'):
         saved_sem = {i for i in (result.get('semantic_matches') or []) if type(i) is int}
         rebuilt = rule_result(payload, semantic_matches=saved_sem or None, semantic_usage=result.get('usage'))
         return {
             **rebuilt,
-            'request_meta': {**(rebuilt.get('request_meta') or {}), 'recovered_from_local_outbox': True, 'request_started': False},
+            'request_meta': {**(rebuilt.get('request_meta') or {}), source_flag: True, 'request_started': False},
         }
     if isinstance(result.get('raw_response'),str):
         fields=json.loads(result['raw_response'])
@@ -321,8 +475,17 @@ def cached_result(path, claim):
     valid=validate_judgement(fields,rubric=payload['rubric'],text=payload['submitted_answer'].get('text_answer') or '',
         question_id=payload['question_id'],answer_revision_id=payload['answer_revision_id'])
     recovered = {**valid,**{k:result.get(k) for k in ('usage','raw_response')},
-        'request_meta':{**(result.get('request_meta') or {}),'recovered_from_local_outbox':True,'request_started':False}}
+        'request_meta':{**(result.get('request_meta') or {}),source_flag:True,'request_started':False}}
     return _validate_project_result(recovered, payload)
+
+
+def cached_result(path, claim):
+    if not path.exists():
+        return None
+    saved = json.loads(path.read_text(encoding='utf-8'))
+    if any(saved.get(k) != getattr(claim, k) for k in ('run_id', 'step_id', 'input_hash', 'generation')):
+        raise ValueError('outbox identity mismatch')
+    return _validate_outbox_result(saved['result'], claim, source_flag='recovered_from_local_outbox')
 
 
 def _validate_project_result(result, payload):
@@ -500,14 +663,25 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
             step=await session.get(ScoringStep,claim.step_id)
             repair=step.error if step.repair_count else None
             unknown=bool(step.attempts and step.attempts[-1].get('outcome')=='OUTCOME_UNKNOWN')
-            path=outbox_path(str(session.get_bind().url),claim)
+            local_mirror=OUTBOX_ROOT!=_DEFAULT_OUTBOX_ROOT
+            path=outbox_path(str(session.get_bind().url),claim) if local_mirror else None
+            prefetched_pg=await recoverable_pg_outbox_in_session(session,claim)
             lease=ConfirmedLease.before_rpc(lease_seconds)
             if not await jobs.heartbeat(session,claim,lease_seconds):return
     record_path=None
     identity=None
     async def evaluate_and_publish():
         nonlocal record_path,identity
-        record_path,recovered=recoverable_outbox(path,claim)
+        recovered=None
+        if local_mirror and path is not None:
+            record_path,recovered=recoverable_outbox(path,claim)
+            if recovered is not None:
+                identity=outbox_identity(record_path)
+        if recovered is None:
+            pg_identity,pg_recovered=prefetched_pg
+            if pg_recovered is not None:
+                recovered=pg_recovered
+                identity=pg_identity
         if recovered is not None:
             result=recovered
         else:
@@ -515,8 +689,10 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
                 raise AssessmentJudgeError('OUTCOME_UNKNOWN','调用结果与费用未知，未自动重复调用；请检查后显式重试')
             result=await evaluate(claim,cfg,repair)
             if lease.remaining()<=0:raise LostLease
-            record_path=save_outbox(path,claim,result)
-        identity=outbox_identity(record_path)
+            identity=await save_pg_outbox(factory,claim,result)
+            if local_mirror and path is not None:
+                record_path=save_outbox(path,claim,result)
+                identity=outbox_identity(record_path)
         lease.publishing=True
         async with factory() as session:
             applied=await jobs.complete_step(session,claim,result,outbox_identity=identity)
@@ -528,7 +704,8 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
         try:
             applied=await run_with_lease(evaluate_and_publish(),renew,lease,heartbeat_seconds)
             if applied:
-                await remove_acknowledged_outbox(factory,record_path,identity)
+                if record_path is not None:
+                    await remove_acknowledged_outbox(factory,record_path,identity)
                 get_logger('careerpilot.assessment_worker').info(
                     'assessment.step.completed',
                     run_id=claim.run_id,
@@ -546,7 +723,9 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
             except Exception:
                 record_failure(FailureCode.OUTBOX_RETAINED)
         except Exception as exc:
-            if (record_path is not None or path.exists()) and not isinstance(exc,AssessmentJudgeError):
+            has_pg_outbox=isinstance(identity,dict) and identity.get('storage')=='postgresql'
+            has_local_outbox=record_path is not None or (path is not None and path.exists())
+            if (has_local_outbox or has_pg_outbox) and not isinstance(exc,AssessmentJudgeError):
                 record_failure(FailureCode.OUTBOX_RETAINED)
             else:
                 async with factory() as session:await jobs.fail_step(session,claim,exc)
