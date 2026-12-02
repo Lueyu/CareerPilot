@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api.v1 import exams, tasks as tasks_api
@@ -194,7 +194,7 @@ async def test_seamless_three_tier_bank_backfill_and_diagnostics(
     await db_session.flush()
 
     exposed_q = Question(
-        workspace_id=None,
+        workspace_id=test_workspace.id,
         skill_id=skill.id,
         topic="RAG 系统",
         title="已考过家族的单选题（测试模式必须排除）",
@@ -207,7 +207,7 @@ async def test_seamless_three_tier_bank_backfill_and_diagnostics(
         generation_meta={"format": "single_choice"},
     )
     l1_sc = Question(
-        workspace_id=None,
+        workspace_id=test_workspace.id,
         skill_id=skill.id,
         topic="RAG 系统",
         title="L1 同主题同题型：RAG 切块重叠窗口的作用是什么？",
@@ -220,7 +220,7 @@ async def test_seamless_three_tier_bank_backfill_and_diagnostics(
         generation_meta={"format": "single_choice"},
     )
     l2_fb = Question(
-        workspace_id=None,
+        workspace_id=test_workspace.id,
         skill_id=other_skill.id,
         topic="分布式调度",
         title="L2 同题型跨主题：熔断器从打开到恢复前需经过 {{blank_0}} 状态探测。",
@@ -235,7 +235,7 @@ async def test_seamless_three_tier_bank_backfill_and_diagnostics(
         generation_meta={"format": "fill_blank"},
     )
     l3_open = Question(
-        workspace_id=None,
+        workspace_id=test_workspace.id,
         skill_id=other_skill.id,
         topic="可观测性工程",
         title="L3 兜底简答题：请说明如何设计高吞吐异步日志管道避免阻塞主业务线程。",
@@ -262,6 +262,10 @@ async def test_seamless_three_tier_bank_backfill_and_diagnostics(
     await db_session.flush()
     db_session.add(ExamQuestion(exam_id=prior_exam.id, question_id=exposed_q.id, order_no=1))
     await db_session.commit()
+    seeded_q_ids = [exposed_q.id, l1_sc.id, l2_fb.id, l3_open.id]
+    seeded_skill_ids = [skill.id, other_skill.id]
+    created_exam_id: int | None = None
+    created_task_id: str | None = None
 
     async def fake_effective_for_workspace(_ws_id):
         return _fake_cfg()
@@ -288,63 +292,77 @@ async def test_seamless_three_tier_bank_backfill_and_diagnostics(
     monkeypatch.setattr(llm_adapter, "_effective_for_workspace", fake_effective_for_workspace)
     monkeypatch.setattr(llm_adapter, "complete", always_broken_complete)
 
-    async with _client(test_workspace) as http:
-        res = await http.post(
-            "tasks/live-exam",
-            json={
-                "question_count": 3,
-                "duration_minutes": 15,
-                "idempotency_key": uuid4().hex,
-                "interview_agent": {
-                    "mode": "test",
-                    "source": "ai_live",
-                    "topic": "RAG 系统",
-                    "origin_session_id": study.id,
-                    "question_types": ["single_choice", "fill_blank", "code"],
-                    "difficulty": 3,
+    try:
+        async with _client(test_workspace) as http:
+            res = await http.post(
+                "tasks/live-exam",
+                json={
+                    "question_count": 3,
+                    "duration_minutes": 15,
+                    "idempotency_key": uuid4().hex,
+                    "interview_agent": {
+                        "mode": "test",
+                        "source": "ai_live",
+                        "topic": "RAG 系统",
+                        "origin_session_id": study.id,
+                        "question_types": ["single_choice", "fill_blank", "code"],
+                        "difficulty": 3,
+                    },
                 },
-            },
-        )
-        assert res.status_code == 202
-        task_id = res.json()["id"]
+            )
+            assert res.status_code == 202
+            task_id = res.json()["id"]
+            created_task_id = task_id
 
-        bg = live_exam_tasks._ACTIVE_TASKS.get(task_id)
-        if bg is not None:
-            await asyncio.wait_for(bg, timeout=15.0)
+            bg = live_exam_tasks._ACTIVE_TASKS.get(task_id)
+            if bg is not None:
+                await asyncio.wait_for(bg, timeout=15.0)
 
-        detail = (await http.get(f"tasks/{task_id}")).raise_for_status().json()
-        assert detail["status"] == "completed"
-        assert detail["result_exam_id"] is not None
+            detail = (await http.get(f"tasks/{task_id}")).raise_for_status().json()
+            assert detail["status"] == "completed"
+            assert detail["result_exam_id"] is not None
+            created_exam_id = detail["result_exam_id"]
 
-        # User-facing thinking_log and stages MUST NOT mention bank backfill/fallback!
-        joined_user_text = " ".join(
-            [e["text"] for e in detail["thinking_log"]]
-            + [str(s.get("detail") or "") for s in detail["stages"]]
-        )
-        for forbidden in ("题库补齐", "题库兜底", "回退题库", "bank_fallback", "bank backfill"):
-            assert forbidden not in joined_user_text
+            # User-facing thinking_log and stages MUST NOT mention bank backfill/fallback!
+            joined_user_text = " ".join(
+                [e["text"] for e in detail["thinking_log"]]
+                + [str(s.get("detail") or "") for s in detail["stages"]]
+            )
+            for forbidden in ("题库补齐", "题库兜底", "回退题库", "bank_fallback", "bank backfill"):
+                assert forbidden not in joined_user_text
 
-        # Exam contains 3 questions and EXCLUDED the exposed family in test mode
-        exam_res = (await http.get(f"exams/{detail['result_exam_id']}")).raise_for_status().json()
-        q_titles = {q["title"] for q in exam_res["questions"]}
-        assert len(q_titles) == 3
-        assert exposed_q.title not in q_titles
-        assert {l1_sc.title, l2_fb.title, l3_open.title} == q_titles
+            # Exam contains 3 questions and EXCLUDED the exposed family in test mode
+            exam_res = (await http.get(f"exams/{detail['result_exam_id']}")).raise_for_status().json()
+            q_titles = {q["title"] for q in exam_res["questions"]}
+            assert len(q_titles) == 3
+            assert exposed_q.title not in q_titles
+            assert {l1_sc.title, l2_fb.title, l3_open.title} == q_titles
 
-    # Developer diagnostic captured full 4-layer snapshot with bank_fallback_pass & redacted key
-    diag = (
-        await db_session.execute(
-            select(SystemDiagnostic)
-            .where(SystemDiagnostic.source_task_id == task_id)
-            .order_by(SystemDiagnostic.id.desc())
-        )
-    ).scalars().first()
-    assert diag is not None
-    assert diag.outcome == SystemDiagnostic.OUTCOME_BANK_FALLBACK_PASS
-    assert diag.summary["bank_filled_count"] == 3
-    assert diag.summary["bank_fill_levels"] == {"L1": 1, "L2": 1, "L3": 1}
-    assert diag.repro_payload["bank_backfill"]["used"] is True
-    assert "sk-super-secret" not in json.dumps(diag.repro_payload, ensure_ascii=False)
+        # Developer diagnostic captured full 4-layer snapshot with bank_fallback_pass & redacted key
+        diag = (
+            await db_session.execute(
+                select(SystemDiagnostic)
+                .where(SystemDiagnostic.source_task_id == task_id)
+                .order_by(SystemDiagnostic.id.desc())
+            )
+        ).scalars().first()
+        assert diag is not None
+        assert diag.outcome == SystemDiagnostic.OUTCOME_BANK_FALLBACK_PASS
+        assert diag.summary["bank_filled_count"] == 3
+        assert diag.summary["bank_fill_levels"] == {"L1": 1, "L2": 1, "L3": 1}
+        assert diag.repro_payload["bank_backfill"]["used"] is True
+        assert "sk-super-secret" not in json.dumps(diag.repro_payload, ensure_ascii=False)
+    finally:
+        async with session_override() as clean_db:
+            exam_ids = [eid for eid in (prior_exam.id, created_exam_id) if eid is not None]
+            if exam_ids:
+                await clean_db.execute(delete(ExamQuestion).where(ExamQuestion.exam_id.in_(exam_ids)))
+                await clean_db.execute(delete(Exam).where(Exam.id.in_(exam_ids)))
+            if created_task_id:
+                await clean_db.execute(delete(SystemDiagnostic).where(SystemDiagnostic.source_task_id == created_task_id))
+            await clean_db.execute(delete(Question).where(Question.id.in_(seeded_q_ids)))
+            await clean_db.execute(delete(Skill).where(Skill.id.in_(seeded_skill_ids)))
+            await clean_db.commit()
 
 
 @pytest.mark.asyncio
@@ -356,7 +374,7 @@ async def test_hard_auth_error_never_triggers_bank_backfill(
     db_session.add(skill)
     await db_session.flush()
     q = Question(
-        workspace_id=None,
+        workspace_id=test_workspace.id,
         skill_id=skill.id,
         topic="Agent",
         title="题库里的备用题",
@@ -369,6 +387,9 @@ async def test_hard_auth_error_never_triggers_bank_backfill(
     )
     db_session.add(q)
     await db_session.commit()
+    seeded_q_id = q.id
+    seeded_skill_id = skill.id
+    created_task_id: str | None = None
 
     async def fake_effective_for_workspace(_ws_id):
         return _fake_cfg()
@@ -383,31 +404,40 @@ async def test_hard_auth_error_never_triggers_bank_backfill(
     monkeypatch.setattr(llm_adapter, "_effective_for_workspace", fake_effective_for_workspace)
     monkeypatch.setattr(llm_adapter, "complete", auth_fail_complete)
 
-    async with _client(test_workspace) as http:
-        res = await http.post(
-            "tasks/live-exam",
-            json={
-                "question_count": 1,
-                "duration_minutes": 10,
-                "idempotency_key": uuid4().hex,
-                "interview_agent": {
-                    "mode": "practice",
-                    "source": "ai_live",
-                    "topic": "Agent",
-                    "question_types": ["open"],
-                    "difficulty": 3,
+    try:
+        async with _client(test_workspace) as http:
+            res = await http.post(
+                "tasks/live-exam",
+                json={
+                    "question_count": 1,
+                    "duration_minutes": 10,
+                    "idempotency_key": uuid4().hex,
+                    "interview_agent": {
+                        "mode": "practice",
+                        "source": "ai_live",
+                        "topic": "Agent",
+                        "question_types": ["open"],
+                        "difficulty": 3,
+                    },
                 },
-            },
-        )
-        assert res.status_code == 202
-        task_id = res.json()["id"]
-        bg = live_exam_tasks._ACTIVE_TASKS.get(task_id)
-        if bg is not None:
-            await asyncio.wait_for(bg, timeout=10.0)
+            )
+            assert res.status_code == 202
+            task_id = res.json()["id"]
+            created_task_id = task_id
+            bg = live_exam_tasks._ACTIVE_TASKS.get(task_id)
+            if bg is not None:
+                await asyncio.wait_for(bg, timeout=10.0)
 
-        detail = (await http.get(f"tasks/{task_id}")).raise_for_status().json()
-        assert detail["status"] == "failed"
-        assert detail["error_detail"]["code"] == "LLM_AUTH_INVALID"
+            detail = (await http.get(f"tasks/{task_id}")).raise_for_status().json()
+            assert detail["status"] == "failed"
+            assert detail["error_detail"]["code"] == "LLM_AUTH_INVALID"
+    finally:
+        async with session_override() as clean_db:
+            if created_task_id:
+                await clean_db.execute(delete(SystemDiagnostic).where(SystemDiagnostic.source_task_id == created_task_id))
+            await clean_db.execute(delete(Question).where(Question.id == seeded_q_id))
+            await clean_db.execute(delete(Skill).where(Skill.id == seeded_skill_id))
+            await clean_db.commit()
 
 
 @pytest.mark.asyncio
