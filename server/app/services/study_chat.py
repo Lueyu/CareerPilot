@@ -503,12 +503,16 @@ def attempt_deadline(remaining: float, max_calls: int, settings) -> float:
 
 async def _generate(turn, settings, deadline, trace, save, fail, language: Locale):
     """Run the selected profile and at most one pre-publication retry."""
+    from app.services.agent_react import BoundedReActBudget, run_bounded_react_loop
+    from app.services.agent_tools import (
+        AGENT_TOOLS_VERSION,
+        AgentToolContext,
+        get_study_chat_native_tools,
+    )
     from app.services.study_blocks import TEXT_ONLY, extract_blocks, teaching_diagram_fallback
     from app.services.study_teaching_tools import (
         MAX_VISUAL_BLOCKS,
-        TEACHING_VISUAL_TOOLS,
         TOOL_SCHEMAS_VERSION,
-        validate_visual_tool_call,
     )
     timing = trace["latency"]
     base = await asyncio.wait_for(get_llm_config(), max(0, deadline - time.monotonic()))
@@ -561,7 +565,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             return msgs, min(remaining_budget, available, candidate.output_tokens), active_tools
 
         if use_tools:
-            msgs, allow, active_tools = _try(TEACHING_VISUAL_TOOLS)
+            msgs, allow, active_tools = _try(get_study_chat_native_tools())
             if allow >= 256:
                 return msgs, allow, active_tools
         return _try(None)
@@ -752,6 +756,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
 
     if selected_tools is not None:
         trace["visual_tools_schema_version"] = TOOL_SCHEMAS_VERSION
+        trace["agent_tools_schema_version"] = AGENT_TOOLS_VERSION
     tools_enabled_for_call = selected_tools is not None
 
     def _record_call_telemetry(target_call: dict, res: LLMCallResult) -> None:
@@ -848,82 +853,112 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         has_content = bool((result.content or "").strip())
         if result.ok and (has_content or has_tool_calls):
             tool_blocks: list[dict] = []
+            proposal_blocks: list[dict] = []
             tool_warnings: list[str] = []
-            tool_results_wire: list[dict] = []
+            raw_text = result.content or ""
+            react_outcome = None
+
             if has_tool_calls and not text_only_request:
-                for tc in result.tool_calls[:MAX_VISUAL_BLOCKS]:
-                    block, warn = validate_visual_tool_call(tc.name, tc.arguments, sources, len(tool_blocks))
-                    if block is not None:
-                        tool_blocks.append(block)
-                        tool_results_wire.append({
-                            "role": "tool",
-                            "tool_call_id": tc.id,
-                            "content": json.dumps({"status": "rendered", "card_id": block["id"], "type": block["type"]}),
-                        })
-                    else:
-                        tool_warnings.append(warn or f"validation_failed:{tc.name}")
-                        tool_results_wire.append({
-                            "role": "tool",
-                            "tool_call_id": tc.id,
-                            "content": json.dumps({"status": "rejected", "reason": warn or "invalid_schema"}),
-                        })
-            if tool_warnings:
-                trace["visual_tool_warnings"] = tool_warnings
-                logging.getLogger(__name__).warning(
-                    "visual teaching tool validation warnings for message %s: %s", message_id, tool_warnings
+                raw_skill_ids = (turn["row"].context or {}).get("skill_ids") or []
+                tool_ctx = AgentToolContext(
+                    workspace_id=turn["row"].workspace_id,
+                    session_id=turn["row"].id,
+                    message_id=message_id,
+                    project_id=turn.get("project_id"),
+                    skill_ids=tuple(int(x) for x in raw_skill_ids if isinstance(x, int) and not isinstance(x, bool)),
                 )
 
-            raw_text = result.content or ""
-            # Standard agentic tool loop: keep static `tools` pinned + `tool_choice="none"` for KV Prefix Cache & strict gateways.
-            if not raw_text.strip() and has_tool_calls and result.finish_reason == "tool_calls":
-                rem_follow = deadline - time.monotonic()
-                if budget >= 128 and rem_follow >= 5.0 and tool_results_wire:
-                    followup_messages = [
-                        *messages,
-                        {
-                            "role": "assistant",
-                            "content": "",
-                            "tool_calls": [tc.to_wire() for tc in result.tool_calls[:MAX_VISUAL_BLOCKS]],
-                        },
-                        *tool_results_wire,
-                    ]
+                async def _react_llm_caller(react_messages, react_tools, react_tool_choice, round_no):
+                    nonlocal budget
+                    rem_follow = deadline - time.monotonic()
+                    if budget < 128 or rem_follow < 3.0:
+                        return LLMCallResult(ok=False, error={"kind": "budget_or_deadline_exhausted"})
                     fu_prompt_tokens = _messages_tokens(
-                        followup_messages,
-                        tools=call_tools,
+                        react_messages,
+                        tools=react_tools,
                         provider=cfg.get("provider"),
                         model=cfg.get("model"),
                     )
                     fu_available = selected.context - fu_prompt_tokens - 64
                     fu_output = min(allowance, budget, fu_available, selected.output_tokens)
-                    if fu_output >= 128:
-                        fu_call = dict(
-                            provider=cfg["provider"], requested_model=model, reported_model=None,
-                            usage=None, cost=None, outcome="unknown", attempt=attempt, generation=index + 1,
-                            escalation=0, elapsed_ms=None, error=None, tier=selected.tier,
-                            retry_kind="tool_followup", output_limit=fu_output, capability_gaps=missing,
-                        )
-                        if "thinking" in cfg:
-                            fu_call["thinking_mode"] = cfg["thinking"]
-                        trace["calls"].append(fu_call)
-                        fu_result, _fu_frags = await stream_attempt(
-                            adapter, cfg, model, followup_messages, fu_output, fu_call,
-                            min(rem_follow, float(settings.study_attempt_timeout_seconds)),
-                            min(float(settings.study_first_content_timeout_seconds), rem_follow),
-                            tools=call_tools,
-                            tool_choice="none" if call_tools else None,
-                        )
-                        _record_call_telemetry(fu_call, fu_result)
-                        fu_used = (fu_result.usage or {}).get("completion_tokens")
-                        budget -= fu_used if type(fu_used) is int and fu_used >= 0 else fu_output
-                        if fu_result.ok and (fu_result.content or "").strip():
-                            fu_call["outcome"] = "completed"
-                            raw_text = fu_result.content or ""
-                        else:
-                            fu_err = fu_result.error or {"kind": "followup_empty"}
-                            fu_call["error"] = fu_err.get("kind", "followup_empty")
-                            if "status" in fu_err:
-                                fu_call["http_status"] = fu_err["status"]
-                            fu_call["outcome"] = "failed"
+                    if fu_output < 128:
+                        return LLMCallResult(ok=False, error={"kind": "context_budget_exhausted"})
+                    fu_call = dict(
+                        provider=cfg["provider"], requested_model=model, reported_model=None,
+                        usage=None, cost=None, outcome="unknown", attempt=attempt, generation=index + 1,
+                        escalation=0, elapsed_ms=None, error=None, tier=selected.tier,
+                        retry_kind="tool_followup" if round_no == 1 else f"react_round_{round_no + 1}",
+                        output_limit=fu_output, capability_gaps=missing,
+                    )
+                    if "thinking" in cfg:
+                        fu_call["thinking_mode"] = cfg["thinking"]
+                    trace["calls"].append(fu_call)
+                    fu_result, _fu_frags = await stream_attempt(
+                        adapter, cfg, model, react_messages, fu_output, fu_call,
+                        min(rem_follow, float(settings.study_attempt_timeout_seconds)),
+                        min(float(settings.study_first_content_timeout_seconds), rem_follow),
+                        tools=react_tools,
+                        tool_choice=react_tool_choice if react_tools else None,
+                    )
+                    _record_call_telemetry(fu_call, fu_result)
+                    fu_used = (fu_result.usage or {}).get("completion_tokens")
+                    budget -= fu_used if type(fu_used) is int and fu_used >= 0 else fu_output
+                    if fu_result.ok and (bool((fu_result.content or "").strip()) or bool(fu_result.tool_calls)):
+                        fu_call["outcome"] = "completed"
+                    else:
+                        fu_err = fu_result.error or {"kind": "followup_empty"}
+                        fu_call["error"] = fu_err.get("kind", "followup_empty")
+                        if "status" in fu_err:
+                            fu_call["http_status"] = fu_err["status"]
+                        fu_call["outcome"] = "failed"
+                    return fu_result
+
+                react_outcome = await run_bounded_react_loop(
+                    initial_result=result,
+                    base_messages=messages,
+                    tools=call_tools,
+                    llm_caller=_react_llm_caller,
+                    session_factory=SessionLocal,
+                    ctx=tool_ctx,
+                    sources=sources,
+                    allow_visual_tools=not text_only_request,
+                    budget=BoundedReActBudget(
+                        max_rounds=5,
+                        max_tool_calls=12,
+                        max_total_tokens=max(8_000, min(32_000, selected.context)),
+                        per_tool_timeout_seconds=8.0,
+                        min_remaining_wall_seconds=3.0,
+                    ),
+                    wall_deadline=deadline,
+                )
+                tool_blocks = react_outcome.visual_blocks
+                proposal_blocks = react_outcome.proposal_blocks
+                tool_warnings = react_outcome.visual_warnings
+                raw_text = react_outcome.final_text
+                trace["agent_react"] = {
+                    "rounds_used": react_outcome.rounds_used,
+                    "tool_calls_executed": react_outcome.tool_calls_executed,
+                    "total_tokens_used": react_outcome.total_tokens_used,
+                    "stop_reason": react_outcome.stop_reason,
+                    "steps": [
+                        {
+                            "round": s.round_no,
+                            "tool": s.tool_name,
+                            "side_effect_level": s.side_effect_level,
+                            "status": s.status,
+                            "elapsed_ms": s.elapsed_ms,
+                            "truncated": s.truncated,
+                            "error_code": s.error_code,
+                        }
+                        for s in react_outcome.steps
+                    ],
+                }
+
+            if tool_warnings:
+                trace["visual_tool_warnings"] = tool_warnings
+                logging.getLogger(__name__).warning(
+                    "visual teaching tool validation warnings for message %s: %s", message_id, tool_warnings
+                )
 
             content, fence_blocks = extract_blocks(raw_text, sources)
             blocks = [*tool_blocks, *fence_blocks][:MAX_VISUAL_BLOCKS]
@@ -933,15 +968,30 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 blocks = []
             if blocks:
                 trace["visual_tools"] = [b.get("tool") or b.get("type") for b in blocks]
-            if not content.strip() and blocks:
+            if proposal_blocks:
+                trace["proposal_tools"] = [b.get("tool_name") or b.get("type") for b in proposal_blocks]
+            if not content.strip() and (blocks or proposal_blocks):
+                summary_src = [*blocks, *proposal_blocks]
                 content = "\n\n".join(
-                    f"**{b['title']}**：{b['summary']}" for b in blocks[:3] if b.get("title") and b.get("summary")
+                    f"**{b['title']}**：{b['summary']}" for b in summary_src[:3] if b.get("title") and b.get("summary")
                 )
             can_retry = index == 0 and max_calls == 2 and budget >= 256 and deadline - time.monotonic() >= 5
-            if not content.strip() and not blocks:
-                # All tool calls were invalid and prose was empty -> record call failure cleanly
+            react_failed = (
+                react_outcome is not None
+                and react_outcome.tool_calls_executed > 0
+                and react_outcome.stop_reason in ("llm_error", "wall_time_exhausted")
+                and not raw_text.strip()
+            )
+            if react_failed or (not content.strip() and not blocks and not proposal_blocks):
+                # Propagate genuine ReAct synthesis failure (timeout/HTTP) for alternate failover
                 call["outcome"] = "failed"
-                result = LLMCallResult(ok=False, error={"kind": "invalid_response"}, meta=meta)
+                if react_outcome is not None and not react_outcome.final_result.ok:
+                    result = react_outcome.final_result
+                    meta = result.meta or meta
+                elif react_outcome is not None and react_outcome.stop_reason == "wall_time_exhausted":
+                    result = LLMCallResult(ok=False, error={"kind": "timeout"}, meta=meta)
+                else:
+                    result = LLMCallResult(ok=False, error={"kind": "invalid_response"}, meta=meta)
             else:
                 call["outcome"] = "completed"
                 if proactive_diagram and not any(block['type'] == 'diagram' for block in blocks):
@@ -981,6 +1031,8 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     block["version_message_id"] = message_id
                     block["parent_message_id"] = coach.get("revision_of") or (prior.id if prior else None)
                 coach["blocks"] = blocks
+                if proposal_blocks:
+                    coach["tool_proposals"] = proposal_blocks
                 await save("completed", status="completed", content=content or raw_text,
                            error=None, expires_at=None)
                 return

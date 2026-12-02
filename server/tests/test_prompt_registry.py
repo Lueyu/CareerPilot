@@ -43,6 +43,7 @@ from app.services.prompt_registry import (
     tools_schema_sha256,
 )
 from app.services.question_generation import QUESTION_DRAFT_SYSTEM
+from app.services.agent_tools import get_study_chat_native_tools
 from app.services.study_blocks import block_prompt
 from app.services.study_teaching import teaching_prompt
 from app.services.study_teaching_tools import TEACHING_VISUAL_TOOLS
@@ -88,13 +89,14 @@ def test_canonical_hashing_and_extractors():
 def test_all_17_bundles_resolve_and_match_frozen_manifest():
     live = PROMPT_REGISTRY.snapshot()
     assert live["schema_version"] == 1
-    assert live["bundle_count"] == 17
-    assert len(live["bundles"]) == 17
+    assert live["bundle_count"] == 18
+    assert len(live["bundles"]) == 18
     assert HEX64_RE.match(live["manifest_sha256"])
 
     expected_ids = {
         "study_chat.system",
         "study_chat.visual_tools",
+        "study_chat.agent_tools",
         "judge.strict",
         "judge.open_legacy",
         "judge.fill_blank_semantic",
@@ -121,6 +123,9 @@ def test_all_17_bundles_resolve_and_match_frozen_manifest():
             assert HEX64_RE.match(digest), f"invalid sha256 for {bundle['bundle_id']}:{key}"
         if bundle["bundle_id"] == "study_chat.visual_tools":
             assert bundle["tool_schema_sha256"] == tools_schema_sha256(TEACHING_VISUAL_TOOLS)
+            assert HEX64_RE.match(bundle["tool_schema_sha256"])
+        elif bundle["bundle_id"] == "study_chat.agent_tools":
+            assert bundle["tool_schema_sha256"] == tools_schema_sha256(get_study_chat_native_tools())
             assert HEX64_RE.match(bundle["tool_schema_sha256"])
         else:
             assert bundle["tool_schema_sha256"] is None

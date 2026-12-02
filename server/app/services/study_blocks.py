@@ -46,7 +46,9 @@ def block_prompt(action, question, sources, *, language: Locale | None = None, i
         return message("blocks.text_only", language)
     base = message("blocks.instructions", language)
     if include_visual_tools and action not in ("interview", "interview_question", "notes"):
-        return base + "\n" + visual_tools_prompt(language)
+        from app.services.agent_tools import agent_tools_prompt
+
+        return base + "\n" + visual_tools_prompt(language) + "\n" + agent_tools_prompt(language)
     return base
 
 
