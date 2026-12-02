@@ -154,7 +154,7 @@ async def trace_detail(
                 fallback_trace_id=trace_hex,
                 redact_cost=redact,
             )
-            for s in sorted(t.spans, key=lambda x: x.id)
+            for s in sorted(t.spans, key=lambda x: x.id or 0)
         ]
     )
     decisions = (

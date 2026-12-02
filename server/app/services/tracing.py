@@ -409,7 +409,7 @@ def export_trace_otlp(trace: Trace, spans: Sequence[TraceSpan]) -> dict[str, Any
                 fallback_trace_id=trace_hex,
                 redact_cost=redact_cost,
             )
-            for s in sorted(spans, key=lambda x: x.id)
+            for s in sorted(spans, key=lambda x: x.id or 0)
         ]
     )
     otlp_spans = []

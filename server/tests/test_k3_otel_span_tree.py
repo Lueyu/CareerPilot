@@ -358,3 +358,77 @@ async def test_k3_runtime_study_chat_emits_live_span_tree_with_react_and_healed_
         assert otlp.status_code == 200
         assert len(otlp.json()["resourceSpans"][0]["scopeSpans"][0]["spans"]) == len(inline_spans)
 
+
+@pytest.mark.asyncio
+async def test_k3_persist_trace_links_round_3_and_context_shrink_to_llm_parents(
+    db_session,
+    test_workspace,
+    monkeypatch,
+):
+    from datetime import datetime, timezone
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.models import StudyMessage, StudySession
+    from app.services import study_chat as chat_worker
+
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(chat_worker, "SessionLocal", factory)
+
+    sess = StudySession(
+        workspace_id=test_workspace.id,
+        title="K3 Round 3 Parent Mapping",
+        mode="flash",
+        active_mode="free",
+    )
+    db_session.add(sess)
+    await db_session.flush()
+    msg = StudyMessage(
+        session_id=sess.id,
+        role="assistant",
+        status="generating",
+        content="done",
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    trace_payload = {
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "latency": {"total_ms": 500},
+        "hybrid_router": {"route": "free", "source": "rules", "elapsed_ms": 4},
+        "calls": [
+            {"retry_kind": None, "outcome": "completed", "elapsed_ms": 60, "provider": "deepseek", "requested_model": "deepseek-chat"},
+            {"retry_kind": "tool_followup", "outcome": "completed", "elapsed_ms": 70, "provider": "deepseek", "requested_model": "deepseek-chat"},
+            {"retry_kind": "react_round_3", "outcome": "failed", "error": "context_length_exceeded", "elapsed_ms": 20, "provider": "deepseek", "requested_model": "deepseek-chat"},
+            {"retry_kind": "context_shrink", "outcome": "completed", "elapsed_ms": 80, "provider": "deepseek", "requested_model": "deepseek-chat"},
+        ],
+        "agent_react": {
+            "steps": [
+                {"round": 1, "tool": "search_bank", "status": "ok", "elapsed_ms": 15},
+                {"round": 2, "tool": "read_note", "status": "ok", "elapsed_ms": 15},
+                {"round": 3, "tool": "search_code", "status": "ok", "elapsed_ms": 20},
+            ]
+        },
+    }
+    coach: dict = {"trace": dict(trace_payload)}
+    await chat_worker._persist_study_chat_otel_trace(
+        workspace_id=test_workspace.id,
+        session_obj=sess,
+        message_id=msg.id,
+        content_text="done",
+        coach=coach,
+        trace=trace_payload,
+        failed=False,
+    )
+
+    spans = coach["trace"]["spans"]
+    by_name = {s["name"]: s for s in spans}
+    round1_llm = [s for s in spans if s["name"] == "gen_ai.chat · Round 1"][0]
+    round2_llm = by_name["gen_ai.chat · tool_followup"]
+    round3_healed = by_name["gen_ai.chat · context_shrink"]
+    assert round3_healed["status"] == TraceSpan.STATUS_HEALED
+    assert by_name["tool.search_bank"]["parent_span_id"] == round1_llm["otel_span_id"]
+    assert by_name["tool.read_note"]["parent_span_id"] == round2_llm["otel_span_id"]
+    assert by_name["tool.search_code"]["parent_span_id"] == round3_healed["otel_span_id"]
+
+

@@ -238,6 +238,7 @@ export function ContextInspector({
 
   const [hydratedTrace, setHydratedTrace] = useState<{
     messageId: number;
+    traceDbId?: number | null;
     spans: OTelSpanNode[];
     otelTraceId?: string | null;
     shortCode?: string;
@@ -259,6 +260,7 @@ export function ContextInspector({
         if (!active || !detail?.spans?.length) return;
         setHydratedTrace({
           messageId: inspectedMessageId,
+          traceDbId,
           spans: detail.spans,
           otelTraceId: detail.otel_trace_id,
           shortCode: detail.short_code,
@@ -345,14 +347,17 @@ export function ContextInspector({
       : "";
   const traceSteps = inspectedMessage?.trace?.steps ?? [];
   const activeHydrated =
-    hydratedTrace && inspectedMessage && hydratedTrace.messageId === inspectedMessage.id
+    hydratedTrace &&
+    inspectedMessage &&
+    hydratedTrace.messageId === inspectedMessage.id &&
+    (!hydratedTrace.traceDbId || hydratedTrace.traceDbId === traceDbId)
       ? hydratedTrace
       : null;
   const inlineSpans = (inspectedMessage?.trace?.spans as OTelSpanNode[] | undefined) ?? [];
-  const spanTreeNodes: OTelSpanNode[] = activeHydrated?.spans?.length
-    ? activeHydrated.spans
-    : inlineSpans.length
-      ? inlineSpans
+  const spanTreeNodes: OTelSpanNode[] = inlineSpans.length
+    ? inlineSpans
+    : activeHydrated?.spans?.length
+      ? activeHydrated.spans
       : traceSteps.map((step, idx) => ({
           id: `step-${idx}`,
           name: step.label || step.stage || `step-${idx + 1}`,

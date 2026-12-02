@@ -1753,6 +1753,7 @@ async def _persist_study_chat_otel_trace(
                     steps_by_round.setdefault(int(st.get("round") or 1), []).append(st)
 
             primary_round = 1
+            active_round = primary_round
             for call_idx, c in enumerate(calls):
                 c_dur = max(1, int(round(float(c.get("elapsed_ms") or 1))))
                 c_start = base_dt + timedelta(milliseconds=cursor_ms)
@@ -1768,14 +1769,16 @@ async def _persist_study_chat_otel_trace(
                     if is_healed_retry
                     else (TraceSpan.STATUS_ERROR if is_err else TraceSpan.STATUS_OK)
                 )
-                round_num = primary_round
                 if rk == "tool_followup":
-                    round_num = 2
+                    active_round = 2
                 elif isinstance(rk, str) and rk.startswith("react_round_"):
                     try:
-                        round_num = int(rk.rsplit("_", 1)[-1]) + 1
+                        active_round = int(rk.rsplit("_", 1)[-1])
                     except ValueError:
-                        round_num = len(round_parent_spans) + 1
+                        active_round = len(round_parent_spans) + 1
+                elif rk in (None, "tools_fallback", "transport_failover"):
+                    active_round = primary_round
+                round_num = active_round
                 label = f"gen_ai.chat · {rk}" if rk else (f"gen_ai.chat · Round {call_idx + 1}" if len(calls) > 1 else "gen_ai.chat")
                 usage = c.get("usage") if isinstance(c.get("usage"), dict) else {}
                 c_span = add_span(
@@ -1804,18 +1807,14 @@ async def _persist_study_chat_otel_trace(
                     },
                 )
                 emitted.append(c_span)
-                if not is_err or rk in ("tool_followup", None) or (isinstance(rk, str) and rk.startswith("react_round_")):
+                if not is_err or rk in ("tool_followup", None, "context_shrink") or (isinstance(rk, str) and rk.startswith("react_round_")):
                     # Map ReAct steps from round `r` under the LLM call that produced those tool calls.
-                    if rk in (None, "tools_fallback", "context_shrink", "transport_failover") and (1 not in round_parent_spans or outcome == "completed"):
-                        round_parent_spans[1] = c_span.otel_span_id
-                    elif rk == "tool_followup":
-                        round_parent_spans[2] = c_span.otel_span_id
-                    elif isinstance(rk, str) and rk.startswith("react_round_"):
+                    if round_num not in round_parent_spans or outcome == "completed" or rk == "tool_followup" or (isinstance(rk, str) and rk.startswith("react_round_")):
                         round_parent_spans[round_num] = c_span.otel_span_id
                 cursor_ms += c_dur
 
-                # Emit tool calls executed right after round `tool_round_idx`
-                tool_round_idx = 1 if rk in (None, "tools_fallback", "context_shrink", "transport_failover") else (2 if rk == "tool_followup" else round_num)
+                # Emit tool calls executed right after round `round_num`
+                tool_round_idx = round_num
                 if not is_err and tool_round_idx in steps_by_round:
                     for st in steps_by_round.pop(tool_round_idx):
                         t_dur = max(0, int(round(float(st.get("elapsed_ms") or 0))))
