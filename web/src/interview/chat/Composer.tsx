@@ -546,6 +546,7 @@ export default function Composer({
       )}
 
       <form
+        data-tour-id="composer"
         className={
           mockMode?.active ? "ia-chat-composer-box is-mock-answer" : "ia-chat-composer-box"
         }
@@ -613,7 +614,7 @@ export default function Composer({
         />
 
         <div className="ia-chat-actions ia-chat-composer-actions ia-composer-minimal-bar">
-          <div className="ia-composer-minimal-left">
+          <div className="ia-composer-minimal-left" data-tour-id="composer-pills">
             <button
               type="button"
               className={`ia-composer-plus-btn${shown ? " is-active" : ""}`}

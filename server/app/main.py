@@ -17,6 +17,7 @@ from app.api.rate_limits import ApiRateLimitMiddleware
 from app.api.recovery_guard import RecoveryGuardMiddleware
 from app.api.v1 import (
     assessment_feedback,
+    auth,
     bank,
     benchmark,
     career_assets,
@@ -30,6 +31,7 @@ from app.api.v1 import (
     learning_projects,
     memory,
     observatory,
+    onboarding,
     ops,
     podcasts,
     profile,
@@ -57,6 +59,8 @@ from app.observability import RequestContextMiddleware, configure_logging
 from app.readiness import readiness_response
 from app.services.live_exam_tasks import (
     recover_interrupted as recover_live_exam_tasks,
+)
+from app.services.live_exam_tasks import (
     shutdown_active_tasks as shutdown_live_exam_tasks,
 )
 from app.services.model_outbound import close_model_clients
@@ -107,13 +111,18 @@ app.add_middleware(JsonInputBoundary)
 app.add_middleware(ApiRateLimitMiddleware)
 app.add_middleware(RecoveryGuardMiddleware)
 app.add_middleware(LanguageMiddleware)
+_configured_origin = (get_settings().auth_public_origin or "").strip().rstrip("/")
+_allow_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+if _configured_origin and _configured_origin not in _allow_origins:
+    _allow_origins.append(_configured_origin)
+
 _CORS_OPTIONS = dict(
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=_allow_origins,
     allow_origin_regex=r"http://(?:localhost|127\.0\.0\.1)(?::\d+)?",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Request-ID"],
+    expose_headers=["X-Request-ID", "Retry-After"],
 )
 
 
@@ -125,6 +134,8 @@ app.add_middleware(CORSMiddleware, **_CORS_OPTIONS)
 app.add_middleware(ErrorBoundary, counts=app.state.http_error_counts, response_policy=error_response_policy)
 app.add_middleware(RequestContextMiddleware, counts=app.state.http_error_counts)
 
+app.include_router(auth.router, prefix="/api/v1")
+app.include_router(onboarding.router, prefix="/api/v1")
 # 认证在 get_workspace 依赖链内(require_auth), /healthz 开放
 for router in (study_chat.router, study_notes.router, study_practice.router, dashboard.router, benchmark.router, profile.router, exams.router, bank.router, learning.router, memory.router, observatory.router, ops.router, public_content.router, settings.router, projects.router, career_assets.router, evolution.router, telemetry.router):
     app.include_router(router, prefix="/api/v1")

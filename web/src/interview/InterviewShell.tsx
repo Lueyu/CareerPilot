@@ -9,6 +9,8 @@ import { useInterviewAppearance } from "./appearance";
 import { BrandEmblem } from "./kit/BrandEmblem";
 import { Icon } from "./kit/Icon";
 import { Keycap } from "./kit/TactileControls";
+import GettingStartedChecklist from "./onboarding/GettingStartedChecklist";
+import { useOnboarding } from "./onboarding/OnboardingContext";
 import { TaskCenterProvider, useTaskCenter } from "./tasks/TaskCenterContext";
 import { TaskCenterDrawer } from "./tasks/TaskCenterDrawer";
 
@@ -93,7 +95,8 @@ export default function InterviewShell() {
 function InterviewShellInner() {
   const { dark, setPreference } = useInterviewAppearance();
   const { wsOpen, setWsOpen } = useAppState();
-  const { canSignOut, signOut } = useWorkspaceSession();
+  const { canSignOut, signOut, account } = useWorkspaceSession();
+  const { replayWizard, replayTour, markCompetencyVisited } = useOnboarding();
   const t = useT();
   const workspace = getWorkspace();
   const railStorageKey = workspaceStorageKey("cp-rail-collapsed");
@@ -128,8 +131,19 @@ function InterviewShellInner() {
   );
   const currentTitle = page ? label(page.zh, page.en) : label("聊天工作台", "Chat workspace");
   const isChat = page?.to === "/chat";
-  const displayName = overview?.account?.display_name || overview?.workspace?.name || "CareerPilot";
+  const displayName =
+    account?.display_name ||
+    account?.username ||
+    overview?.account?.display_name ||
+    overview?.workspace?.name ||
+    "CareerPilot";
   const avatar = Array.from(displayName)[0] ?? "C";
+
+  useEffect(() => {
+    if (location.pathname === "/competency") {
+      void markCompetencyVisited();
+    }
+  }, [location.pathname, markCompetencyVisited]);
 
   useEffect(() => {
     setRailCollapsed(readRailCollapsed(railStorageKey));
@@ -327,12 +341,16 @@ function InterviewShellInner() {
 
   function renderNav(
     className: string,
-    options?: { mobile?: boolean; collapsed?: boolean; onNavigate?: () => void },
+    options?: { mobile?: boolean; collapsed?: boolean; onNavigate?: () => void; tourId?: string },
   ): ReactNode {
     const mobile = options?.mobile ?? false;
     const collapsed = options?.collapsed ?? false;
     return (
-      <nav className={className} aria-label={label("工作区导航", "Workspace navigation")}>
+      <nav
+        className={className}
+        data-tour-id={options?.tourId}
+        aria-label={label("工作区导航", "Workspace navigation")}
+      >
         {destinations.map((item) => {
           const fullLabel = label(item.zh, item.en);
           const text = mobile && item.to === "/chat" ? label("对话", "Chat") : fullLabel;
@@ -389,7 +407,7 @@ function InterviewShellInner() {
           {!railCollapsed && <span>{label("新对话", "New conversation")}</span>}
         </Link>
 
-        {renderNav("ia-nav", { collapsed: railCollapsed })}
+        {renderNav("ia-nav", { collapsed: railCollapsed, tourId: "sidebar-nav" })}
 
         {!railCollapsed && (
           <section className="ia-recent" aria-label={label("最近对话", "Recent conversations")}>
@@ -405,6 +423,8 @@ function InterviewShellInner() {
             ))}
           </section>
         )}
+
+        {!railCollapsed && <GettingStartedChecklist />}
 
         <div className="ia-account">
           <button
@@ -449,6 +469,7 @@ function InterviewShellInner() {
               ref={mobileMenuBtnRef}
               type="button"
               className="ia-mobile-menu-btn"
+              data-tour-id="mobile-drawer-trigger"
               onClick={() => setMobileDrawerOpen((open) => !open)}
               aria-expanded={mobileDrawerOpen}
               aria-controls="ia-mobile-drawer"
@@ -467,6 +488,7 @@ function InterviewShellInner() {
             <button
               type="button"
               className="ia-cmdk-trigger"
+              data-tour-id="cmdk-trigger"
               onClick={() => {
                 if (mobileDrawerOpen) drawerSkipFocusRestoreRef.current = true;
                 setMobileDrawerOpen(false);
@@ -479,32 +501,34 @@ function InterviewShellInner() {
               <span className="ia-cmdk-label">{label("搜索或跳转", "Search or jump")}</span>
               <Keycap aria-hidden="true">⌘K</Keycap>
             </button>
-            <TaskCenterTopbarButton
-              onBeforeOpen={() => {
-                if (mobileDrawerOpen) drawerSkipFocusRestoreRef.current = true;
-                setMobileDrawerOpen(false);
-              }}
-            />
-            <button
-              type="button"
-              className="ia-theme"
-              onClick={toggleTheme}
-              aria-label={label(
-                dark ? "切换到浅色" : "切换到深色",
-                dark ? "Switch to light" : "Switch to dark",
-              )}
-            >
-              <Icon name={dark ? "sun" : "moon"} size={16} />
-              <span className="ia-theme-label">
-                {dark ? label("浅色", "Light") : label("深色", "Dark")}
-              </span>
-            </button>
+            <div data-tour-id="topbar-tasks-account" className="cp-topbar-tour-group">
+              <TaskCenterTopbarButton
+                onBeforeOpen={() => {
+                  if (mobileDrawerOpen) drawerSkipFocusRestoreRef.current = true;
+                  setMobileDrawerOpen(false);
+                }}
+              />
+              <button
+                type="button"
+                className="ia-theme"
+                onClick={toggleTheme}
+                aria-label={label(
+                  dark ? "切换到浅色" : "切换到深色",
+                  dark ? "Switch to light" : "Switch to dark",
+                )}
+              >
+                <Icon name={dark ? "sun" : "moon"} size={16} />
+                <span className="ia-theme-label">
+                  {dark ? label("浅色", "Light") : label("深色", "Dark")}
+                </span>
+              </button>
+            </div>
           </div>
         </header>
         <main className="ia-stage" data-page={page?.icon}>
           <Outlet />
         </main>
-        {renderNav("ia-mobile-nav", { mobile: true })}
+        {renderNav("ia-mobile-nav", { mobile: true, tourId: "mobile-nav" })}
       </div>
 
       {mobileDrawerOpen && (
@@ -635,6 +659,8 @@ function InterviewShellInner() {
         onClose={closeCmd}
         onOpenMemory={openMemory}
         onToggleTheme={toggleTheme}
+        onReplayWizard={() => void replayWizard()}
+        onReplayTour={() => void replayTour()}
         dark={dark}
       />
     </div>

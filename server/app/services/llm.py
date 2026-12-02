@@ -184,11 +184,101 @@ def set_llm_config_cache(value: dict[str, Any] | None) -> None:
     _CACHE = None if value is None else {"provider": bool(value.get("provider")), "api_key": bool(value.get("api_key"))}
 
 
+LLM_SHARING_SETTING_KEY = "llm_sharing"
+
+
+def workspace_llm_setting_key(workspace_id: int) -> str:
+    return f"ws:{workspace_id}:llm"
+
+
+async def get_llm_sharing_config() -> dict[str, Any]:
+    """Return owner-controlled sharing policy for non-owner registered workspaces."""
+    cfg = get_settings()
+    default = {
+        "enabled": False,
+        "per_workspace_daily_limit_cny": str(cfg.private_llm_daily_budget_cny or "10"),
+    }
+    try:
+        from app.db import SessionLocal
+        from app.models import AppSetting
+
+        async with SessionLocal() as session:
+            row = (
+                await session.execute(select(AppSetting).where(AppSetting.key == LLM_SHARING_SETTING_KEY))
+            ).scalar_one_or_none()
+        if row and isinstance(row.value, dict):
+            return {
+                "enabled": bool(row.value.get("enabled", False)),
+                "per_workspace_daily_limit_cny": str(
+                    row.value.get("per_workspace_daily_limit_cny") or default["per_workspace_daily_limit_cny"]
+                ),
+            }
+    except Exception:
+        return default
+    return default
+
+
+async def get_workspace_llm_config(workspace_id: int | None, *, is_owner: bool = True) -> dict[str, Any]:
+    """Resolve effective LLM config for a workspace: BYOK -> Owner/Shared default -> none."""
+    if workspace_id is not None:
+        key = workspace_llm_setting_key(workspace_id)
+        try:
+            from app.db import SessionLocal
+            from app.models import AppSetting
+
+            async with SessionLocal() as session:
+                row = (await session.execute(select(AppSetting).where(AppSetting.key == key))).scalar_one_or_none()
+            if row and isinstance(row.value, dict):
+                opened = open_setting(key, row.value)
+                if opened.get("provider") and opened.get("api_key"):
+                    return {
+                        "provider": opened.get("provider", ""),
+                        "base_url": opened.get("base_url", ""),
+                        "model": opened.get("model", ""),
+                        "api_key": opened.get("api_key", ""),
+                        "source": "byok",
+                    }
+        except SecretStorageError:
+            raise
+        except Exception:
+            pass
+
+    global_cfg = await get_llm_config()
+    has_global = bool(global_cfg.get("provider") and global_cfg.get("api_key"))
+    if has_global:
+        if is_owner:
+            return {**global_cfg, "source": "owner_default"}
+        sharing = await get_llm_sharing_config()
+        if sharing["enabled"]:
+            return {
+                **global_cfg,
+                "source": "shared",
+                "daily_limit_cny": sharing["per_workspace_daily_limit_cny"],
+            }
+
+    return {"provider": "", "base_url": "", "model": "", "api_key": "", "source": "none"}
+
+
 class AgentAdapter:
     """Stateless LLM gateway adapter. Every call owns its isolated diagnostic state."""
 
-    async def _effective(self) -> dict[str, Any]:
-        return await get_llm_config()
+    async def _effective(self, workspace_id: int | None = None) -> dict[str, Any]:
+        if workspace_id is None:
+            return await get_llm_config()
+        is_owner = True
+        try:
+            from app.db import SessionLocal
+            from app.models.auth import AuthAccount
+
+            async with SessionLocal() as session:
+                acct = (
+                    await session.execute(select(AuthAccount).where(AuthAccount.workspace_id == workspace_id))
+                ).scalar_one_or_none()
+                if acct is not None:
+                    is_owner = bool(acct.is_owner)
+        except Exception:
+            is_owner = True
+        return await get_workspace_llm_config(workspace_id, is_owner=is_owner)
 
     @property
     def active(self) -> bool:
@@ -227,7 +317,8 @@ class AgentAdapter:
         call_meta: dict[str, Any] = meta_sink if meta_sink is not None else {}
         call_meta.clear()
         if cfg is None:
-            cfg = await self._effective()
+            ws_id = billing_scope.workspace_id if billing_scope is not None else None
+            cfg = await self._effective(ws_id)
         try:
             wire_messages = normalize_messages(messages)
         except ValueError:

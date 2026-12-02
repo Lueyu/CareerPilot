@@ -1,0 +1,408 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  authApi,
+  AuthRequestError,
+  type AuthProvidersResponse,
+  type AuthSessionResponse,
+  type OAuthProviderOption,
+} from '../../api/auth';
+import { useLocale } from '../../i18n';
+import { Icon } from '../kit/Icon';
+import {
+  EyeToggleIcon,
+  GitHubBrandIcon,
+  GoogleBrandIcon,
+  ShieldCheckIcon,
+  TerminalPromptIcon,
+  WeChatBrandIcon,
+} from './OAuthIcons';
+
+const USERNAME_RE = /^[a-zA-Z0-9_-]{3,32}$/;
+
+export function evaluatePasswordStrength(pw: string): { tier: 0 | 1 | 2 | 3; zh: string; en: string } {
+  if (!pw) return { tier: 0, zh: '至少 8 位即可，无需强凑大小写或特殊符号', en: 'At least 8 characters — no symbol gymnastics required' };
+  if (pw.length < 8) return { tier: 1, zh: `还差 ${8 - pw.length} 位（最低 8 位）`, en: `${8 - pw.length} more characters needed (min 8)` };
+  const uniqueChars = new Set(pw).size;
+  if (pw.length >= 12 && uniqueChars >= 6) {
+    return { tier: 3, zh: `强度：优秀（${pw.length} 位短语密码）· 仅拦截常见弱口令`, en: `Strong (${pw.length}-char passphrase) · weak passwords blocked` };
+  }
+  return { tier: 2, zh: `强度：良好（${pw.length} 位）· 符合 NIST 简化安全标准`, en: `Good (${pw.length} chars) · meets NIST simplified security rules` };
+}
+
+function formatCountdown(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+interface AccountFormProps {
+  providers: AuthProvidersResponse | null;
+  initialMode?: 'login' | 'register';
+  initialError?: string | null;
+  onAuthenticated: (resp: AuthSessionResponse, isNewRegistration: boolean) => void;
+  onOpenReset: () => void;
+  onOpenPat: () => void;
+  onOpenWeChatQr: () => void;
+}
+
+export default function AccountForm({
+  providers,
+  initialMode = 'login',
+  initialError = null,
+  onAuthenticated,
+  onOpenReset,
+  onOpenPat,
+  onOpenWeChatQr,
+}: AccountFormProps) {
+  const english = useLocale() === 'en';
+  const text = (zh: string, en: string) => (english ? en : zh);
+
+  const registrationEnabled = providers ? providers.registration_enabled : true;
+  const hasAnyAccount = providers ? providers.has_any_account : true;
+  const oauthProviders = providers?.oauth ?? [];
+
+  const [mode, setMode] = useState<'login' | 'register'>(() =>
+    initialMode === 'register' && registrationEnabled ? 'register' : 'login',
+  );
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ message: string; requestId?: string; isRateLimited?: boolean } | null>(
+    initialError ? { message: initialError } : null,
+  );
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (!registrationEnabled && mode === 'register') setMode('login');
+  }, [registrationEnabled, mode]);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const id = window.setInterval(() => {
+      setCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [cooldown]);
+
+  const trimmedUsername = username.trim();
+  const usernameValid = trimmedUsername.length > 0 && USERNAME_RE.test(trimmedUsername);
+  const strength = evaluatePasswordStrength(password);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || cooldown > 0) return;
+    setError(null);
+
+    if (mode === 'register') {
+      if (!USERNAME_RE.test(trimmedUsername)) {
+        setError({
+          message: text('用户名需为 3–32 位字母、数字、下划线或连字符。', 'Username must be 3–32 letters, numbers, _ or -.'),
+        });
+        return;
+      }
+      if (password.length < 8) {
+        setError({
+          message: text('密码至少需要 8 位字符（无需特殊符号）。', 'Password must be at least 8 characters.'),
+        });
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError({ message: text('两次输入的密码不一致。', 'Passwords do not match.') });
+        return;
+      }
+    }
+
+    setBusy(true);
+    try {
+      if (mode === 'login') {
+        const resp = await authApi.login({ username: trimmedUsername, password, remember_me: rememberMe });
+        setPassword('');
+        onAuthenticated(resp, false);
+      } else {
+        const resp = await authApi.register({ username: trimmedUsername, password, remember_me: rememberMe });
+        setPassword('');
+        setConfirmPassword('');
+        onAuthenticated(resp, true);
+      }
+    } catch (err) {
+      if (err instanceof AuthRequestError) {
+        if (err.status === 429 && err.retryAfterSeconds) {
+          setCooldown(err.retryAfterSeconds);
+        }
+        setError({
+          message: err.message,
+          requestId: err.requestId,
+          isRateLimited: err.status === 429,
+        });
+      } else {
+        setError({
+          message: err instanceof Error ? err.message : text('网络异常，请稍后重试。', 'Network error, please try again.'),
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleOAuthClick(item: OAuthProviderOption) {
+    if (item.id === 'wechat' || item.flow === 'qr') {
+      onOpenWeChatQr();
+      return;
+    }
+    window.location.assign(authApi.oauthRedirectUrl(item.id, 'login', '/chat'));
+  }
+
+  function renderOAuthIcon(id: OAuthProviderOption['id']) {
+    if (id === 'google') return <GoogleBrandIcon />;
+    if (id === 'wechat') return <WeChatBrandIcon />;
+    return <GitHubBrandIcon />;
+  }
+
+  function oauthLabel(item: OAuthProviderOption) {
+    if (item.id === 'wechat') return text('微信扫码', 'WeChat QR');
+    return item.name;
+  }
+
+  return (
+    <section className="cp-auth-card" aria-label={mode === 'login' ? text('账号登录', 'Sign in') : text('创建账号', 'Create account')}>
+      <div className="cp-auth-card-head">
+        <h2>{mode === 'login' ? text('欢迎回到 CareerPilot', 'Welcome back to CareerPilot') : text('创建 CareerPilot 账号', 'Create your CareerPilot account')}</h2>
+        <p>
+          {mode === 'login'
+            ? text('登录你的专属工作区，同步面试档案与能力坐标', 'Sign in to sync your interview dossier & evidence radar')
+            : text('30 秒开启独立隔离工作区，无需邮箱验证', 'Start an isolated workspace in 30s — no email verification needed')}
+        </p>
+      </div>
+
+      {registrationEnabled && (
+        <div className="cp-auth-seg" role="tablist" aria-label={text('登录或注册模式', 'Auth mode')}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'login'}
+            className={mode === 'login' ? 'is-active' : ''}
+            onClick={() => {
+              setMode('login');
+              setError(null);
+            }}
+          >
+            {text('账号登录', 'Sign in')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'register'}
+            className={mode === 'register' ? 'is-active' : ''}
+            onClick={() => {
+              setMode('register');
+              setError(null);
+            }}
+          >
+            {text('创建新账号', 'Create account')}
+          </button>
+        </div>
+      )}
+
+      {mode === 'register' && !hasAnyAccount && (
+        <div className="cp-auth-owner-banner" role="note">
+          <span className="cp-auth-owner-dot" aria-hidden="true" />
+          <span>
+            {text(
+              '当前实例尚无账号 · 首个注册将自动成为管理员并接管 personal 工作区',
+              'First account on this instance · You will automatically claim Owner rights and the personal workspace.',
+            )}
+          </span>
+        </div>
+      )}
+
+      <form className="cp-auth-form" onSubmit={handleSubmit} noValidate>
+        <div className="cp-auth-field">
+          <div className="cp-auth-label-row">
+            <label htmlFor="cp-auth-username">{text('用户名', 'Username')}</label>
+            {mode === 'register' && trimmedUsername.length > 0 && (
+              <span className={`cp-auth-inline-hint${usernameValid ? ' is-ok' : ''}`}>
+                {usernameValid
+                  ? text('✓ 格式合法', '✓ Valid format')
+                  : text('3–32 位字母/数字/下划线/连字符', '3–32 letters, numbers, _ or -')}
+              </span>
+            )}
+          </div>
+          <div className="cp-auth-input-wrap">
+            <input
+              id="cp-auth-username"
+              name="username"
+              type="text"
+              autoComplete="username"
+              required
+              className="cp-auth-input"
+              placeholder={text('例如 lueyu', 'e.g. lueyu')}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="cp-auth-field">
+          <div className="cp-auth-label-row">
+            <label htmlFor="cp-auth-password">
+              {mode === 'register' ? text('密码（至少 8 位即可）', 'Password (8+ chars)') : text('密码', 'Password')}
+            </label>
+            {mode === 'login' ? (
+              <button type="button" className="cp-auth-link-btn" onClick={onOpenReset}>
+                {text('忘记密码？', 'Forgot password?')}
+              </button>
+            ) : (
+              <span className="cp-auth-inline-hint">
+                {text('不强制大小写/特殊符号', 'No symbol rules')}
+              </span>
+            )}
+          </div>
+          <div className="cp-auth-input-wrap">
+            <input
+              id="cp-auth-password"
+              name="password"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              required
+              className="cp-auth-input has-trailing"
+              placeholder={mode === 'register' ? text('好记的 8 位以上短语即可', 'Any memorable 8+ char passphrase') : '••••••••'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <button
+              type="button"
+              className="cp-auth-eye-btn"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? text('隐藏密码', 'Hide password') : text('显示密码', 'Show password')}
+            >
+              <EyeToggleIcon hidden={!showPassword} />
+            </button>
+          </div>
+
+          {mode === 'register' && (
+            <div className="cp-auth-strength" aria-live="polite">
+              <div className="cp-auth-strength-bars" aria-hidden="true">
+                {[1, 2, 3].map((idx) => (
+                  <span
+                    key={idx}
+                    className={`cp-auth-strength-seg${
+                      strength.tier >= idx
+                        ? strength.tier === 1
+                          ? ' is-weak'
+                          : strength.tier === 2
+                            ? ' is-good'
+                            : ' is-strong'
+                        : ''
+                    }`}
+                  />
+                ))}
+              </div>
+              <span className={`cp-auth-strength-note${strength.tier === 3 ? ' is-strong' : ''}`}>
+                {text(strength.zh, strength.en)}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {mode === 'register' && (
+          <div className="cp-auth-field">
+            <div className="cp-auth-label-row">
+              <label htmlFor="cp-auth-confirm">{text('确认密码', 'Confirm password')}</label>
+            </div>
+            <div className="cp-auth-input-wrap">
+              <input
+                id="cp-auth-confirm"
+                name="confirm_password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                required
+                className="cp-auth-input"
+                placeholder="••••••••"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="cp-auth-options-row">
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={rememberMe}
+            className={`cp-auth-checkbox-label${rememberMe ? ' is-checked' : ''}`}
+            onClick={() => setRememberMe((v) => !v)}
+          >
+            <span className="cp-auth-check-box" aria-hidden="true">
+              {rememberMe && <Icon name="check" size={11} />}
+            </span>
+            <span>{text('记住此设备（30 天免登）', 'Keep me signed in (30 days)')}</span>
+          </button>
+          <span className="cp-auth-session-pill">
+            <ShieldCheckIcon />
+            <span>{text('HttpOnly 会话', 'HttpOnly cookie')}</span>
+          </span>
+        </div>
+
+        {error && (
+          <div className="cp-auth-alert" role="alert">
+            <div className="cp-auth-alert-title">
+              <Icon name="alert" size={15} />
+              <span>
+                {error.isRateLimited
+                  ? text('尝试次数过多 · 已触发安全节流 (429)', 'Too many attempts · Rate limited (429)')
+                  : error.message}
+              </span>
+            </div>
+            {(cooldown > 0 || error.requestId) && (
+              <div className="cp-auth-alert-meta">
+                {cooldown > 0
+                  ? text(`请等待 ${formatCountdown(cooldown)} 后重试`, `Retry in ${formatCountdown(cooldown)}`)
+                  : null}
+                {cooldown > 0 && error.requestId ? ' · ' : ''}
+                {error.requestId ? `req_${error.requestId.slice(0, 10)}` : ''}
+              </div>
+            )}
+          </div>
+        )}
+
+        <button type="submit" className="cp-auth-primary-btn" disabled={busy || cooldown > 0}>
+          {busy
+            ? text('正在安全验证…', 'Verifying…')
+            : cooldown > 0
+              ? text(`安全冷却中 (${formatCountdown(cooldown)})`, `Cooldown (${formatCountdown(cooldown)})`)
+              : mode === 'login'
+                ? text('登录工作区 →', 'Sign in to workspace →')
+                : text('创建账号并生成恢复码 →', 'Create account & recovery code →')}
+        </button>
+      </form>
+
+      {oauthProviders.length > 0 && (
+        <>
+          <div className="cp-auth-divider">{text('或使用第三方平台继续', 'Or continue with')}</div>
+          <div className="cp-auth-oauth-grid">
+            {oauthProviders.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="cp-auth-oauth-btn"
+                onClick={() => handleOAuthClick(item)}
+              >
+                {renderOAuthIcon(item.id)}
+                <span>{oauthLabel(item)}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      <button type="button" className="cp-auth-pat-trigger" onClick={onOpenPat}>
+        <TerminalPromptIcon />
+        <span>{text('开发者令牌登录（Workspace + PAT）', 'Developer access token (Workspace + PAT)')}</span>
+      </button>
+    </section>
+  );
+}

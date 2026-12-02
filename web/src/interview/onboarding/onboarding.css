@@ -1,0 +1,903 @@
+/* CareerPilot v4.7 Onboarding Wizard, 5-Step Spotlight Tour, Starters & Checklist */
+
+.cp-topbar-tour-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ==================== 3-STEP 60s ONBOARDING WIZARD ==================== */
+.cp-ob-page {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background-color: var(--cp-bg-canvas);
+  background-image: var(--cp-bg-canvas-glow);
+  color: var(--cp-text-primary);
+  padding: 20px 32px 36px;
+  gap: 24px;
+}
+
+.cp-ob-topbar {
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.cp-ob-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--cp-text-primary);
+}
+
+.cp-ob-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-bg-glass);
+  backdrop-filter: var(--cp-glass-blur);
+  border: 1px solid var(--cp-border-default);
+}
+
+.cp-ob-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: var(--cp-radius-full);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cp-text-muted);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.cp-ob-step-pill.is-active {
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+  font-weight: 700;
+}
+
+.cp-ob-step-pill.is-done {
+  background: var(--cp-status-pass-bg);
+  color: var(--cp-status-pass-fg);
+}
+
+.cp-ob-step-num {
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cp-ob-skip-btn {
+  padding: 7px 14px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-glass);
+  color: var(--cp-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cp-ob-skip-btn:hover {
+  border-color: var(--cp-border-strong);
+  color: var(--cp-text-primary);
+}
+
+.cp-ob-main {
+  width: 100%;
+  max-width: 980px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+
+.cp-ob-step-tag {
+  padding: 5px 12px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-accent-tint);
+  border: 1px solid var(--cp-accent-border);
+  color: var(--cp-accent-text);
+  font-family: var(--cp-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.cp-ob-hero {
+  text-align: center;
+  max-width: 720px;
+}
+
+.cp-ob-hero h1 {
+  margin: 0 0 8px;
+  font-size: clamp(22px, 2.4vw, 30px);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--cp-text-primary);
+}
+
+.cp-ob-hero p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--cp-text-secondary);
+}
+
+.cp-ob-pillars {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  align-items: stretch;
+}
+
+.cp-ob-pillar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px 22px;
+  border-radius: 18px;
+  background: var(--cp-bg-glass);
+  backdrop-filter: var(--cp-glass-blur);
+  border: 1px solid var(--cp-border-default);
+  box-shadow: var(--cp-shadow-ceramic);
+}
+
+.cp-ob-pillar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cp-ob-pillar-num {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--cp-bg-well);
+  color: var(--cp-accent-text);
+  font-family: var(--cp-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.cp-ob-pillar-card h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--cp-text-primary);
+}
+
+.cp-ob-pillar-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--cp-text-secondary);
+}
+
+.cp-ob-honest-strip {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 16px 22px;
+  border-radius: 16px;
+  background: var(--cp-bg-glass);
+  border: 1px solid var(--cp-border-default);
+}
+
+.cp-ob-honest-strip .cp-gauge {
+  flex-shrink: 0;
+}
+
+.cp-ob-honest-strip .cp-gauge-ratio {
+  font-size: 16px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.cp-ob-honest-strip .cp-gauge-sub {
+  display: none;
+}
+
+.cp-ob-honest-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.cp-ob-honest-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--cp-text-primary);
+  margin-bottom: 4px;
+}
+
+.cp-ob-honest-copy p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cp-text-muted);
+  line-height: 1.55;
+}
+
+/* Step 2 & Step 3 Frosted Config Card */
+.cp-ob-card {
+  width: 100%;
+  max-width: 780px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 30px 32px;
+  border-radius: 22px;
+  background: var(--cp-bg-glass);
+  backdrop-filter: var(--cp-glass-blur);
+  border: 1px solid var(--cp-border-default);
+  box-shadow: var(--cp-shadow-ceramic);
+}
+
+.cp-ob-card-head h2 {
+  margin: 0 0 5px;
+  font-size: 21px;
+  font-weight: 800;
+  color: var(--cp-text-primary);
+}
+
+.cp-ob-card-head p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--cp-text-secondary);
+}
+
+.cp-ob-prefill-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  border-radius: 11px;
+  background: var(--cp-status-pass-bg);
+  border: 1px solid var(--cp-status-pass-border);
+  color: var(--cp-status-pass-fg);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.cp-ob-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cp-ob-section-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cp-text-primary);
+}
+
+.cp-ob-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cp-ob-chip {
+  padding: 7px 13px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.cp-ob-chip.is-active {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
+  font-weight: 700;
+}
+
+.cp-ob-level-seg {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--cp-bg-well);
+  border: 1px solid var(--cp-border-subtle);
+}
+
+.cp-ob-level-seg button {
+  padding: 9px 8px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cp-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cp-ob-level-seg button.is-active {
+  background: var(--cp-bg-elevated);
+  border-color: var(--cp-border-subtle);
+  color: var(--cp-text-primary);
+  font-weight: 700;
+  box-shadow: var(--cp-shadow-sm);
+}
+
+.cp-ob-domain-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cp-ob-domain-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: all var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.cp-ob-domain-card.is-selected {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-solid);
+  color: var(--cp-accent-text);
+  font-weight: 700;
+}
+
+.cp-ob-domain-check {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  border: 1px solid var(--cp-border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cp-ob-domain-card.is-selected .cp-ob-domain-check {
+  background: var(--cp-accent-solid);
+  border-color: var(--cp-accent-solid);
+  color: #ffffff;
+}
+
+/* Step 3 Green-Light Banner & BYOK Inline Form */
+.cp-ob-ready-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--cp-status-pass-bg);
+  border: 1px solid var(--cp-status-pass-border);
+}
+
+.cp-ob-ready-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: rgba(16, 185, 129, 0.2);
+  color: var(--cp-status-pass-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cp-ob-ready-copy strong {
+  display: block;
+  font-size: 15px;
+  color: var(--cp-text-primary);
+  margin-bottom: 3px;
+}
+
+.cp-ob-ready-copy span {
+  display: block;
+  font-size: 12px;
+  font-family: var(--cp-font-mono);
+  color: var(--cp-status-pass-fg);
+}
+
+.cp-ob-key-row {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.cp-ob-footer {
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cp-ob-footer.is-narrow {
+  max-width: 780px;
+}
+
+.cp-ob-footer-hint {
+  font-size: 12px;
+  color: var(--cp-text-muted);
+}
+
+.cp-ob-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cp-ob-cta-btn {
+  min-height: 42px;
+  padding: 10px 20px;
+  border-radius: 11px;
+  border: 0;
+  background: var(--cp-accent-gradient);
+  color: var(--cp-text-on-accent);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--cp-shadow-primary-btn);
+}
+
+.cp-ob-cta-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ==================== 5-STEP SPOTLIGHT PRODUCT TOUR ==================== */
+.cp-tour-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  pointer-events: auto;
+}
+
+.cp-tour-backdrop-only {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 10, 18, 0.48);
+}
+
+.cp-tour-spotlight-ring {
+  position: fixed;
+  border-radius: 16px;
+  border: 2.5px solid var(--cp-accent-solid);
+  box-shadow:
+    0 0 0 9999px rgba(10, 10, 18, 0.46),
+    0 0 24px 4px rgba(98, 93, 232, 0.42);
+  pointer-events: none;
+  transition: all var(--cp-dur-base) var(--cp-ease-out);
+}
+
+.cp-tour-popover {
+  position: fixed;
+  width: min(432px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 20px 22px 18px;
+  border-radius: 20px;
+  background: var(--cp-bg-elevated);
+  border: 1.5px solid var(--cp-accent-border);
+  box-shadow: var(--cp-shadow-popover);
+  color: var(--cp-text-primary);
+  z-index: 960;
+  transition: top var(--cp-dur-base) var(--cp-ease-out), left var(--cp-dur-base) var(--cp-ease-out);
+}
+
+.cp-tour-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cp-tour-step-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cp-tour-badge {
+  padding: 3px 9px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cp-tour-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cp-tour-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--cp-border-strong);
+  transition: width var(--cp-dur-fast) var(--cp-spring), background var(--cp-dur-fast);
+}
+
+.cp-tour-dot.is-active {
+  width: 18px;
+  background: var(--cp-accent-solid);
+}
+
+.cp-tour-dot.is-done {
+  background: var(--cp-accent-text);
+}
+
+.cp-tour-popover h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--cp-text-primary);
+}
+
+.cp-tour-popover p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--cp-text-secondary);
+}
+
+.cp-tour-pop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.cp-tour-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cp-tour-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cp-tour-btn-ghost {
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-subtle);
+  color: var(--cp-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cp-tour-btn-primary {
+  padding: 7px 14px;
+  border-radius: 9px;
+  border: 0;
+  background: var(--cp-accent-gradient);
+  color: var(--cp-text-on-accent);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--cp-shadow-primary-btn);
+}
+
+/* ==================== GETTING STARTED CHECKLIST (LEFT RAIL) ==================== */
+.cp-checklist-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 13px;
+  border-radius: 14px;
+  background: var(--cp-bg-surface);
+  border: 1px solid var(--cp-accent-border);
+  box-shadow: var(--cp-shadow-sm);
+}
+
+.cp-checklist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cp-text-primary);
+}
+
+.cp-checklist-dismiss {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  color: var(--cp-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.cp-checklist-dismiss:hover {
+  color: var(--cp-text-primary);
+}
+
+.cp-checklist-bar {
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--cp-bg-well);
+  overflow: hidden;
+}
+
+.cp-checklist-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--cp-accent-solid);
+  transition: width var(--cp-dur-base) var(--cp-spring);
+}
+
+.cp-checklist-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cp-checklist-item-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--cp-text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cp-checklist-item-btn.is-done {
+  color: var(--cp-text-muted);
+  text-decoration: line-through;
+}
+
+.cp-checklist-circle {
+  width: 15px;
+  height: 15px;
+  border-radius: 99px;
+  border: 1.2px solid var(--cp-border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cp-checklist-item-btn.is-done .cp-checklist-circle {
+  background: var(--cp-status-pass-bg);
+  border-color: var(--cp-status-pass-fg);
+  color: var(--cp-status-pass-fg);
+}
+
+/* ==================== 3 FIRST-ACTION STARTER CARDS (CHAT EMPTY HERO) ==================== */
+.cp-starters-grid {
+  width: 100%;
+  max-width: 860px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.cp-starter-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 18px;
+  border-radius: 18px;
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-glass);
+  backdrop-filter: var(--cp-glass-blur);
+  box-shadow: var(--cp-shadow-ceramic);
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--cp-dur-fast) var(--cp-spring), border-color var(--cp-dur-fast);
+}
+
+.cp-starter-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--cp-accent-border);
+}
+
+.cp-starter-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cp-starter-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cp-starter-badge {
+  padding: 3px 8px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-bg-well);
+  color: var(--cp-text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.cp-starter-card strong {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--cp-text-primary);
+}
+
+.cp-starter-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--cp-text-muted);
+  flex: 1;
+}
+
+.cp-starter-cta {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cp-accent-text);
+}
+
+/* ==================== SETTINGS ACCOUNT SECURITY SECTION ==================== */
+.cp-sec-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cp-sec-oauth-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cp-sec-oauth-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.cp-sec-oauth-pill.is-linked {
+  background: var(--cp-status-pass-bg);
+  border-color: var(--cp-status-pass-border);
+  color: var(--cp-status-pass-fg);
+}
+
+/* ==================== MOBILE <= 768px ==================== */
+@media (max-width: 768px) {
+  .cp-ob-page {
+    padding: 16px 16px 24px;
+  }
+  .cp-ob-stepper {
+    display: none;
+  }
+  .cp-ob-pillars,
+  .cp-ob-domain-grid,
+  .cp-starters-grid {
+    grid-template-columns: 1fr;
+  }
+  .cp-ob-level-seg {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .cp-ob-honest-strip {
+    flex-direction: column;
+    text-align: center;
+  }
+  .cp-ob-card {
+    padding: 20px 18px;
+  }
+  .cp-ob-key-row {
+    flex-direction: column;
+  }
+  .cp-ob-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .cp-ob-footer-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  /* Mobile Bottom-Sheet Spotlight Tour */
+  .cp-tour-popover {
+    left: 0 !important;
+    right: 0 !important;
+    top: auto !important;
+    bottom: 0 !important;
+    width: 100%;
+    max-width: none;
+    border-radius: 24px 24px 0 0;
+    padding: 14px 20px 26px;
+  }
+  .cp-tour-popover::before {
+    content: "";
+    display: block;
+    width: 40px;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--cp-border-strong);
+    margin: 0 auto 4px;
+  }
+  .cp-tour-keys {
+    display: none;
+  }
+  .cp-tour-actions {
+    width: 100%;
+  }
+  .cp-tour-btn-ghost,
+  .cp-tour-btn-primary {
+    flex: 1;
+    min-height: 44px;
+    font-size: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-tour-spotlight-ring,
+  .cp-tour-popover,
+  .cp-starter-card,
+  .cp-checklist-bar-fill {
+    transition: none;
+  }
+}
