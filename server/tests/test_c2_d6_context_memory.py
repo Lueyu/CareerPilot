@@ -1,6 +1,7 @@
 """Wave 4 C2 + D6 tests: Pinned Facts, Epoch Rolling Summary, B8 Isolation & One-Shot Context Shrink Retry."""
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from uuid import uuid4
 
@@ -182,8 +183,12 @@ async def test_c2_epoch_compaction_threshold_structured_llm_and_fallback(monkeyp
 
 @pytest.mark.asyncio
 async def test_d6_context_length_400_never_poisons_b8_schema_or_tools_cache(monkeypatch, mock_private_billing):
-    structured_output.clear_schema_unsupported_cache()
-    llm_service._TOOLS_UNSUPPORTED_ENDPOINTS.clear()
+    from pydantic import BaseModel
+
+    class _MiniSchema(BaseModel):
+        answer: str
+
+    structured_output.clear_schema_capability_cache()
 
     cfg = {
         "provider": "openai",
@@ -201,7 +206,7 @@ async def test_d6_context_length_400_never_poisons_b8_schema_or_tools_cache(monk
                 "error": {
                     "code": "context_length_exceeded",
                     "type": "invalid_request_error",
-                    "message": "This model's maximum context length is 8192 tokens. However, your messages and tools resulted in 9100 tokens.",
+                    "message": "This model's maximum context length is 8192 tokens. However, your messages, json_schema and tools resulted in 9100 tokens.",
                 }
             },
         )
@@ -219,8 +224,17 @@ async def test_d6_context_length_400_never_poisons_b8_schema_or_tools_cache(monk
     assert res.error.get("schema_rejected") is None
     assert res.meta["error_code"] == "LLM_CONTEXT_TOO_LONG"
     assert is_context_length_result(res) is True
-    assert structured_output.is_schema_unsupported(cfg) is False
-    assert llm_service._tools_unsupported(cfg) is False
+    assert structured_output._is_endpoint_schema_unsupported(cfg) is False
+
+    # Even when invoked via run_structured_completion, context overflow must NOT mark endpoint schema-unsupported.
+    s_res = await structured_output.run_structured_completion(
+        AgentAdapter(),
+        prompt_messages("sys", "overflow"),
+        _MiniSchema,
+        cfg=cfg,
+    )
+    assert not s_res.ok
+    assert structured_output._is_endpoint_schema_unsupported(cfg) is False
 
 
 @pytest.mark.asyncio
@@ -251,12 +265,16 @@ async def test_d6_study_chat_auto_shrink_retry_and_double_overflow(monkeypatch, 
     for i in range(4):
         db_session.add(StudyMessage(
             session_id=sess["id"],
+            request_id=f"d6-hist-u-{i}-{uuid4().hex[:6]}",
+            action="explain",
             role="user",
             content=("严格约束：禁止用伪代码回答，控制 TTFT P99 < 250ms。 " if i == 0 else "") + f"Turn {i} " + ("细节讨论 " * 220),
             status="completed",
         ))
         db_session.add(StudyMessage(
             session_id=sess["id"],
+            request_id=f"d6-hist-a-{i}-{uuid4().hex[:6]}",
+            action="explain",
             role="assistant",
             content=f"Reply {i} " + ("完整源码解释 " * 260),
             status="completed",
@@ -314,15 +332,18 @@ async def test_d6_react_followup_context_overflow_shrinks_tool_outputs(monkeypat
     _wire_study_chat(monkeypatch, db_session, max_context=12000)
     sess = await chat_api.create(chat_api.StartSession(mode="flash"), db_session, test_workspace)
 
-    async def fake_execute_tool(session, tool_ctx, name, raw_args, sources=None):
+    async def fake_search_bank(session, ctx, args):
         return {
-            "status": "ok",
-            "tool": name,
-            "side_effect_level": "read_only",
-            "data": {"note": "VERY_LONG_OBSERVATION " * 140},
+            "ok": True,
+            "query": args.query,
+            "matches": [{"short_code": f"Q-{i}", "excerpt": "VERY_LONG_OBSERVATION " * 35} for i in range(5)],
         }
 
-    monkeypatch.setattr(agent_tools, "execute_agent_tool", fake_execute_tool)
+    monkeypatch.setattr(
+        agent_tools,
+        "READ_ONLY_TOOL_SPECS",
+        tuple(replace(s, handler=fake_search_bank) if s.name == "search_bank" else s for s in agent_tools.READ_ONLY_TOOL_SPECS),
+    )
     calls: list[dict] = []
 
     def react_handler(req: httpx.Request) -> httpx.Response:
@@ -331,7 +352,7 @@ async def test_d6_react_followup_context_overflow_shrinks_tool_outputs(monkeypat
         idx = len(calls)
         if idx == 1:
             sse = (
-                'data: {"id":"d6-r1","model":"deepseek-chat","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"tc1","type":"function","function":{"name":"search_library","arguments":"{\\"query\\":\\"pgvector\\"}"}}]}}]}\n\n'
+                'data: {"id":"d6-r1","model":"deepseek-chat","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"tc1","type":"function","function":{"name":"search_bank","arguments":"{\\"query\\":\\"pgvector\\"}"}}]}}]}\n\n'
                 'data: {"id":"d6-r1","model":"deepseek-chat","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":120,"completion_tokens":20,"total_tokens":140}}\n\n'
                 "data: [DONE]\n\n"
             ).encode("utf-8")

@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 import hashlib
 import json
+import logging
 import re
 from typing import Any, Literal
 
@@ -424,22 +425,21 @@ async def compact_session_memory_epoch(
                 for t in chunk
             ],
         }
+        summary_cfg = {**dict(llm_config), "output_limit": int(llm_config.get("output_limit") or 800)}
         try:
             res = await run_structured_completion(
                 adapter,
-                cfg=dict(llm_config),
-                messages=[
+                [
                     {"role": "system", "content": ROLLING_SUMMARY_SYSTEM},
                     {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                 ],
-                schema=RollingSummary,
-                schema_name="rolling_summary",
+                RollingSummary,
+                cfg=summary_cfg,
+                repair_shots=1,
                 billing_scope=billing_scope,
-                explicit_bundle="study_chat.rolling_summary",
+                prompt_bundle="study_chat.rolling_summary",
                 span_name="context.rolling_summary",
                 timeout=15.0,
-                output_limit=800,
-                temperature=0.0,
             )
             if res.ok and res.parsed is not None:
                 parsed = res.parsed.model_dump()
@@ -452,7 +452,8 @@ async def compact_session_memory_epoch(
                 new_summary = RollingSummary.model_validate(parsed).model_dump()
                 telemetry["compaction_mode"] = f"llm_{res.mode}"
                 telemetry["compaction_usage"] = res.usage
-        except Exception:
+        except (OSError, ValueError, RuntimeError) as exc:
+            logging.getLogger(__name__).warning("rolling summary LLM compaction skipped (%s)", type(exc).__name__)
             new_summary = None
 
     if new_summary is None:
@@ -515,11 +516,12 @@ def fit_c2_messages(
                 prior_summary=existing_summary,
                 pinned_facts=pinned,
             )
+            envelope["earlier_excerpts"] = [
+                {"id": old["id"], "speaker": old["speaker"], "compacted": True}
+                for old in evicted_buffer[-12:]
+            ]
         elif existing_summary is not None:
             envelope["rolling_summary"] = existing_summary
-        # Avoid shipping redundant unformatted excerpts when structured summary is present.
-        if "rolling_summary" in envelope:
-            envelope.pop("earlier_excerpts", None)
         envelope["recent_turn_ids"] = [t["id"] for t in turns if t.get("id") is not None]
         ctx_json = source_json(envelope)
         final_user = f"<context_materials>\n{ctx_json}\n</context_materials>\n\n{tail}"
