@@ -302,7 +302,7 @@ footer { margin-top: 38px; text-align: center; color: var(--muted); font-size: 1
 }
 </style></head><body><main><nav class="topnav"><a class="pill" href="index.html">🏠 返回学习总控台</a><a class="pill" href="../../index.html">📋 短板总看板</a><a class="pill" href="../../timeline.html">📅 波次时间线</a><a class="pill" href="../wave3/index.html">🚀 第 3 波 9 讲</a><span class="spacer"></span><button type="button" class="pill" id="quizToggle" aria-pressed="false">🎯 面试自测模式</button><button type="button" class="pill" id="themeToggle" aria-pressed="true">☀️ 日间模式</button></nav>
     <header class="hero">
-      <span class="eyebrow">4-D · 跨机零重付费、优雅排水与影子复评（F1 + F4 + D5） ｜ D5 · P2 ｜ 精悍速通 ｜ PR #121 (e9c260a) · Read-Only Shadow Judge · 0 污染官方成绩 · UI 同页对照</span>
+      <span class="eyebrow">4-D · 跨机零重付费、优雅排水与影子复评（F1 + F4 + D5） ｜ D5 · P1 ｜ 精悍速通 ｜ PR #121 (e9c260a) · Read-Only Shadow Judge · 0 污染官方成绩 · UI 同页对照</span>
       <h1>D5：只读影子复评系统（Shadow Judge）：改 Prompt/换模型先做增量对照组，一比特不碰正式分</h1>
       <div class="summary-box"><b>核心摘要：</b>产品化上线 <code>POST /exams/{id}/shadow-review</code>（受模型限流器护航）、只读服务 <code>shadow_judge.py</code> 与诊断报告页 <code>ShadowJudgePanel.tsx</code>；即便遇到被 <code>CONFIG_CHANGED</code> 或 <code>NON_OFFICIAL_PUBLICATION</code> 锁死的历史试卷，也能用新配置只读重评对照逐题分差与 Verdict 一致率；36 题 Golden Set（SHA-256 <code>5bd59ac4...</code>）基线 MAE <code>0.0</code>/一致率 <code>100%</code> 对照 <code>+1</code> 偏移 MAE <code>21.84</code>/一致率 <code>55.56%</code>，正式数据库成绩/能力快照 100% 不可变。</div>
     </header>

@@ -302,7 +302,7 @@ footer { margin-top: 38px; text-align: center; color: var(--muted); font-size: 1
 }
 </style></head><body><main><nav class="topnav"><a class="pill" href="index.html">🏠 返回学习总控台</a><a class="pill" href="../../index.html">📋 短板总看板</a><a class="pill" href="../../timeline.html">📅 波次时间线</a><a class="pill" href="../wave3/index.html">🚀 第 3 波 9 讲</a><span class="spacer"></span><button type="button" class="pill" id="quizToggle" aria-pressed="false">🎯 面试自测模式</button><button type="button" class="pill" id="themeToggle" aria-pressed="true">☀️ 日间模式</button></nav>
     <header class="hero">
-      <span class="eyebrow">4-B · 长程记忆不失真与上下文溢出隔离（C2 + D6） ｜ D6 · P0 ｜ 精悍速通 ｜ PR #120 (6bbca6f) · LLM_CONTEXT_TOO_LONG 精确归因 · 单次紧凑重算自适应愈合</span>
+      <span class="eyebrow">4-B · 长程记忆不失真与上下文溢出隔离（C2 + D6） ｜ D6 · P2 ｜ 精悍速通 ｜ PR #120 (6bbca6f) · LLM_CONTEXT_TOO_LONG 精确归因 · 单次紧凑重算自适应愈合</span>
       <h1>D6：上下文长度溢出错因隔离与单次收敛重试：告别混淆进 400 Bad Request 冤案</h1>
       <div class="summary-box"><b>核心摘要：</b>修正将上游超长上下文异常一律误归类成笼统 <code>LLM_BAD_REQUEST</code>、甚至触发无限重试的隐患；在错误目录层用 <code>CONTEXT_LENGTH_MARKERS</code>（HTTP/SSE 流双路径覆盖）精准识别并映射为不可 Blind Retry 的友好 <code>LLM_CONTEXT_TOO_LONG</code>，并在聊天及 ReAct 工具跟进路径中执行单次上下文压缩收敛重试，成功挽救超窗请求。</div>
     </header>

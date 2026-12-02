@@ -198,7 +198,7 @@ C2_SPEC = {
 D6_SPEC = {
     "id": "D6",
     "chapter": "4-B · 长程记忆不失真与上下文溢出隔离（C2 + D6）",
-    "priority": "P0",
+    "priority": "P2",
     "tier": "fast",
     "meta_note": "PR #120 (6bbca6f) · LLM_CONTEXT_TOO_LONG 精确归因 · 单次紧凑重算自适应愈合",
     "title": "上下文长度溢出错因隔离与单次收敛重试：告别混淆进 400 Bad Request 冤案",

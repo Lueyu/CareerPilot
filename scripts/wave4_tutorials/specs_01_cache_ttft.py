@@ -233,7 +233,7 @@ E4_SPEC = {
         "用独立只读数据库子会话把原先串行在单会话上的项目证据、用户记忆与 JD 取证改为 `asyncio.gather` 并发执行，"
         "同时用单次紧凑 SQL 聚合指纹 + LRU 缓存让未变更工作区的 `hybrid_rag` 同步跳过全量表扫描；"
         "配对 A/B 实测：并发取证 p50 耗时 `349.87ms → 187.38ms`（`1.87x`），Hybrid RAG 同步路径 `61.72ms → 22.87ms`（`2.70x`），"
-        "单轮检索同步查询次数降 `83.3%`。"
+        "命中工作区指纹缓存后跳过全量表扫描。"
     ),
     "pain_scene": {
         "scenario": (
@@ -335,7 +335,7 @@ E4_SPEC = {
         {
             "step_title": "步 1：_gather_sources 独立子会话并发扇出与逐枝计时",
             "file_path": "server/app/services/study_chat.py",
-            "line_range": "L519-L566",
+            "line_range": "L533-L579",
             "context_note": "只有单分支需要拉取时直接 await 省去 gather 调度开销；2+ 分支才派发并行任务。",
             "code": (
                 "async def _fetch_project():\n"
@@ -356,10 +356,10 @@ E4_SPEC = {
                 "    results = dict(zip(keys, raw_results))"
             ),
             "annotations": [
-                ("L520, L527, L537", "三条 `_fetch_*` 均通过 `_readonly_gather_session` 取独立只读子连接。"),
-                ("L521-L524", "高延迟倾向的项目取证额外套了超时护栏，防止拖死整条首字响应链路。"),
-                ("L547-L552", "`_timed_branch` 自动写入 `branch_timings`，让慢在哪一路直接上 Trace 面板。"),
-                ("L561-L565", "单枝直等、多枝 `asyncio.gather` 并行，零多余任务创建成本。"),
+                ("L534, L541, L551", "三条 `_fetch_*` 均通过 `_readonly_gather_session` 取独立只读子连接。"),
+                ("L535-L538", "高延迟倾向的项目取证额外套了 `asyncio.wait_for` 超时护栏，防止拖死整条首字响应链路。"),
+                ("L561-L566", "`_timed_branch` 自动写入 `branch_timings`，让慢在哪一路直接上 Trace 面板。"),
+                ("L575-L579", "单枝直等、多枝 `asyncio.gather` 并行，零多余任务创建成本。"),
             ],
         },
         {

@@ -304,7 +304,7 @@ footer { margin-top: 38px; text-align: center; color: var(--muted); font-size: 1
     <header class="hero">
       <span class="eyebrow">4-A · 成本治理与首字延迟优化（C3 → E4） ｜ E4 · P1 ｜ 深度主讲 ｜ PR #119 (d8adcbd) · gather_sources p50 -46.4% · hybrid_rag p50 -62.9%</span>
       <h1>E4：TTFT 首字延迟拆解攻坚：独立只读子会话并发取证 + Hybrid RAG 热路径指纹跳过</h1>
-      <div class="summary-box"><b>核心摘要：</b>用独立只读数据库子会话把原先串行在单会话上的项目证据、用户记忆与 JD 取证改为 <code>asyncio.gather</code> 并发执行，同时用单次紧凑 SQL 聚合指纹 + LRU 缓存让未变更工作区的 <code>hybrid_rag</code> 同步跳过全量表扫描；配对 A/B 实测：并发取证 p50 耗时 <code>349.87ms → 187.38ms</code>（<code>1.87x</code>），Hybrid RAG 同步路径 <code>61.72ms → 22.87ms</code>（<code>2.70x</code>），单轮检索同步查询次数降 <code>83.3%</code>。</div>
+      <div class="summary-box"><b>核心摘要：</b>用独立只读数据库子会话把原先串行在单会话上的项目证据、用户记忆与 JD 取证改为 <code>asyncio.gather</code> 并发执行，同时用单次紧凑 SQL 聚合指纹 + LRU 缓存让未变更工作区的 <code>hybrid_rag</code> 同步跳过全量表扫描；配对 A/B 实测：并发取证 p50 耗时 <code>349.87ms → 187.38ms</code>（<code>1.87x</code>），Hybrid RAG 同步路径 <code>61.72ms → 22.87ms</code>（<code>2.70x</code>），命中工作区指纹缓存后跳过全量表扫描。</div>
     </header>
     
     <section class="block">
@@ -396,7 +396,7 @@ raw_results = await asyncio.gather(*(tasks[k] for k in keys))</code></pre>
         <div class="walk-step">
           <div class="walk-head">
             <h3>步 1：_gather_sources 独立子会话并发扇出与逐枝计时</h3>
-            <span class="file-loc">📂 server/app/services/study_chat.py (L519-L566)</span>
+            <span class="file-loc">📂 server/app/services/study_chat.py (L533-L579)</span>
           </div>
           <p style="margin:0 0 8px;font-size:14.5px">只有单分支需要拉取时直接 await 省去 gather 调度开销；2+ 分支才派发并行任务。</p>
           <div class="walk-grid">
@@ -416,7 +416,7 @@ if len(keys) == 1:
 else:
     raw_results = await asyncio.gather(*(tasks[k] for k in keys))
     results = dict(zip(keys, raw_results))</code></pre>
-            <ul class="annot-list"><li><span class="line-ref">L520, L527, L537</span>三条 <code>_fetch_*</code> 均通过 <code>_readonly_gather_session</code> 取独立只读子连接。</li><li><span class="line-ref">L521-L524</span>高延迟倾向的项目取证额外套了超时护栏，防止拖死整条首字响应链路。</li><li><span class="line-ref">L547-L552</span><code>_timed_branch</code> 自动写入 <code>branch_timings</code>，让慢在哪一路直接上 Trace 面板。</li><li><span class="line-ref">L561-L565</span>单枝直等、多枝 <code>asyncio.gather</code> 并行，零多余任务创建成本。</li></ul>
+            <ul class="annot-list"><li><span class="line-ref">L534, L541, L551</span>三条 <code>_fetch_*</code> 均通过 <code>_readonly_gather_session</code> 取独立只读子连接。</li><li><span class="line-ref">L535-L538</span>高延迟倾向的项目取证额外套了 <code>asyncio.wait_for</code> 超时护栏，防止拖死整条首字响应链路。</li><li><span class="line-ref">L561-L566</span><code>_timed_branch</code> 自动写入 <code>branch_timings</code>，让慢在哪一路直接上 Trace 面板。</li><li><span class="line-ref">L575-L579</span>单枝直等、多枝 <code>asyncio.gather</code> 并行，零多余任务创建成本。</li></ul>
           </div>
         </div>
         

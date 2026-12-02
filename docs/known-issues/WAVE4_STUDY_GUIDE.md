@@ -93,7 +93,7 @@ return {
 
 ### 第 2 讲 · `E4` TTFT 首字延迟拆解攻坚：独立只读子会话并发取证 + Hybrid RAG 热路径指纹跳过（P1）
 
-**核心摘要**：用独立只读数据库子会话把原先串行在单会话上的项目证据、用户记忆与 JD 取证改为 `asyncio.gather` 并发执行，同时用单次紧凑 SQL 聚合指纹 + LRU 缓存让未变更工作区的 `hybrid_rag` 同步跳过全量表扫描；配对 A/B 实测：并发取证 p50 耗时 `349.87ms → 187.38ms`（`1.87x`），Hybrid RAG 同步路径 `61.72ms → 22.87ms`（`2.70x`），单轮检索同步查询次数降 `83.3%`。
+**核心摘要**：用独立只读数据库子会话把原先串行在单会话上的项目证据、用户记忆与 JD 取证改为 `asyncio.gather` 并发执行，同时用单次紧凑 SQL 聚合指纹 + LRU 缓存让未变更工作区的 `hybrid_rag` 同步跳过全量表扫描；配对 A/B 实测：并发取证 p50 耗时 `349.87ms → 187.38ms`（`1.87x`），Hybrid RAG 同步路径 `61.72ms → 22.87ms`（`2.70x`），命中工作区指纹缓存后跳过全量表扫描。
 
 #### 1. 痛点现场
 - **故障场景**：用户在聊天窗口按下回车后，后端还没开始流式输出一个字，光前置准备上下文阶段就在慢吞吞耗时：① 项目代码证据检索、个人记忆召回、最新 JD 读取明明互不依赖，却被迫排队串行执行；② 每次进 `retrieve_library_hybrid`，都要全表扫描 `SearchChunk` 和题库计算一轮同步，明明用户题库一字没改！
@@ -112,7 +112,7 @@ return {
   1. 一旦指纹命中 LRU 缓存，立即返回 `fast_path: True`，省去全量拉取文档、计算 `content_sha256` 与对比行列表的多次 DB 往返。
 
 #### 3. 源码对照走读
-**步 1：_gather_sources 独立子会话并发扇出与逐枝计时**（`server/app/services/study_chat.py` `L519-L566`）
+**步 1：_gather_sources 独立子会话并发扇出与逐枝计时**（`server/app/services/study_chat.py` `L533-L579`）
 ```python
 async def _fetch_project():
     async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
@@ -131,10 +131,10 @@ else:
     raw_results = await asyncio.gather(*(tasks[k] for k in keys))
     results = dict(zip(keys, raw_results))
 ```
-- `L520, L527, L537`：三条 `_fetch_*` 均通过 `_readonly_gather_session` 取独立只读子连接。
-- `L521-L524`：高延迟倾向的项目取证额外套了超时护栏，防止拖死整条首字响应链路。
-- `L547-L552`：`_timed_branch` 自动写入 `branch_timings`，让慢在哪一路直接上 Trace 面板。
-- `L561-L565`：单枝直等、多枝 `asyncio.gather` 并行，零多余任务创建成本。
+- `L534, L541, L551`：三条 `_fetch_*` 均通过 `_readonly_gather_session` 取独立只读子连接。
+- `L535-L538`：高延迟倾向的项目取证额外套了 `asyncio.wait_for` 超时护栏，防止拖死整条首字响应链路。
+- `L561-L566`：`_timed_branch` 自动写入 `branch_timings`，让慢在哪一路直接上 Trace 面板。
+- `L575-L579`：单枝直等、多枝 `asyncio.gather` 并行，零多余任务创建成本。
 
 **步 2：Hybrid RAG 工作区级单 SQL 聚合指纹快速跳过**（`server/app/services/hybrid_rag.py` `L771-L892`）
 ```python
@@ -248,7 +248,7 @@ if _tokens(result) > limit:
 
 ---
 
-### 第 4 讲 · `D6` 上下文长度溢出错因隔离与单次收敛重试：告别混淆进 400 Bad Request 冤案（P0）
+### 第 4 讲 · `D6` 上下文长度溢出错因隔离与单次收敛重试：告别混淆进 400 Bad Request 冤案（P2）
 
 **核心摘要**：修正将上游超长上下文异常一律误归类成笼统 `LLM_BAD_REQUEST`、甚至触发无限重试的隐患；在错误目录层用 `CONTEXT_LENGTH_MARKERS`（HTTP/SSE 流双路径覆盖）精准识别并映射为不可 Blind Retry 的友好 `LLM_CONTEXT_TOO_LONG`，并在聊天及 ReAct 工具跟进路径中执行单次上下文压缩收敛重试，成功挽救超窗请求。
 
@@ -318,7 +318,7 @@ def compact_react_messages_for_retry(react_messages, *, keep_recent_tail=2, max_
 
 ## 4-C · 标准化全链路追踪与可观测大盘（K3 → G2）
 
-### 第 5 讲 · `K3` OpenTelemetry GenAI 语义栈与交互式 Span 树回放：把黑盒多轮 ReAct 变透明（P1）
+### 第 5 讲 · `K3` OpenTelemetry GenAI 语义栈与交互式 Span 树回放：把黑盒多轮 ReAct 变透明（P0）
 
 **核心摘要**：先在 Figma 完成设计确认后落码前后端：为 `Trace` / `TraceSpan` 补充 W3C 标准 32-hex `otel_trace_id`、16-hex `otel_span_id`、`parent_span_id`、`span_kind` 及标准 `gen_ai.*` 属性包，把多轮 ReAct `react_round_N` / `context_shrink` 与工具调用串成严谨父子树，落地聊天运行记录抽屉与 Observatory 瀑布流回放及 OTLP/HTTP JSON 一键导出。
 
@@ -389,7 +389,7 @@ const widthPct = Math.max(4, Math.min(100 - leftPct, ((span.duration_ms || 0) / 
 
 ---
 
-### 第 6 讲 · `G2` Prometheus /metrics 规范化暴露：守住标签基数红线、不拖垮主路径（P2）
+### 第 6 讲 · `G2` Prometheus /metrics 规范化暴露：守住标签基数红线、不拖垮主路径（P1）
 
 **核心摘要**：基于 `prometheus-client` 独立注册表在个人版与公开版双应用暴露需 Owner Token 鉴权的 `/metrics`（`Cache-Control: no-store`），打通 HTTP QPS/耗时、LLM 请求/Token/Cache 节省额与 3 条 PostgreSQL 队列积压深度及最老等待年龄指标；把 404 与 UUID/短码动态路径强制折叠防基数爆炸，并同步补齐精简公共镜像允许清单。
 
@@ -409,35 +409,37 @@ const widthPct = Math.max(4, Math.min(100 - leftPct, ((span.duration_ms || 0) / 
   1. 同步更新 `server/Dockerfile.seed.dockerignore`（放行 `!app/api/metrics.py`、`!app/services/prometheus_metrics.py`）和 `Dockerfile.seed` `test -f` 校验。
 
 #### 3. 源码对照走读
-**步 1：低基数 HTTP 路径归一与 404 折叠**（`server/app/services/prometheus_metrics.py` `L1-L35, L95-L115`）
+**步 1：低基数 HTTP 路径归一与 404 折叠**（`server/app/services/prometheus_metrics.py` `L17-L19, L95-L103`）
 ```python
 _PATH_ID_RE = re.compile(
-    r'(?<=/)(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-    r'|[0-9a-fA-F]{12,}|\d+|[A-Z]{1,8}-[A-Za-z0-9]{4,})(?=/|$)'
+    r'/(?:\d+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+    r'|[0-9a-fA-F]{12,}|[A-Z]{1,8}-[A-Za-z0-9]{4,})(?=/|$)'
 )
 def normalize_http_path(scope: Mapping[str, Any], status_code: int | None = None) -> str:
     route = scope.get('route')
     route_path = getattr(route, 'path', None) if route is not None else None
     if route_path is None and status_code == 404:
         return '/__unmatched__'
-    return _PATH_ID_RE.sub('/{id}', str(route_path or scope.get('path') or '/'))[:120]
+    raw = str(route_path or scope.get('path') or '/')
+    templated = _PATH_ID_RE.sub('/{id}', raw)
+    return templated[:120]
 ```
-- `L24-L27`：严格利用零宽断言 `(?<=/)` 与 `(?=/|$)` 只替换整段路径参数，绝不误伤普通英文单词或前缀版本号（如 `/api/v1`）。
+- `L17-L19`：锚定前缀斜杠 `/` 与尾界零宽断言 `(?=/|$)` 只替换整段路径参数，绝不误伤普通英文单词或前缀版本号（如 `/api/v1`）。
 - `L99-L100`：任何未命中 FastAPI 路由的 404 请求一律坍缩成一个固定标签 `/__unmatched__`，免疫漏洞扫描器爆内存。
 
-**步 2：受限状态快照汇总与 FastAPI/Public 双挂载**（`server/app/services/prometheus_metrics.py & server/app/api/metrics.py` `L165-L215 (service), L1-L21 (api)`）
+**步 2：受限状态快照汇总与 FastAPI/Public 双挂载**（`server/app/services/prometheus_metrics.py & server/app/api/metrics.py` `L165-L255 (service), L14-L21 (api)`）
 ```python
-@router.get('/metrics', include_in_schema=False)
-async def prometheus_metrics(
-    _owner: None = Depends(require_local_owner),
-    session: AsyncSession = Depends(get_session),
-):
-    await refresh_queue_metrics(session)
-    payload, media_type = render_metrics_response()
-    return Response(content=payload, media_type=media_type, headers={'Cache-Control': 'no-store'})
+@router.get('/metrics', include_in_schema=False, dependencies=[Depends(require_local_owner)])
+async def prometheus_metrics(session: AsyncSession = Depends(get_session)) -> Response:
+    payload, content_type = await render_prometheus_metrics(session)
+    return Response(
+        content=payload,
+        media_type=content_type,
+        headers={'Cache-Control': 'no-store'},
+    )
 ```
-- `api/metrics.py:13`：`Depends(require_local_owner)` 复用平台最高级别 Owner Token 校验，未授权直接 401/403 拒绝。
-- `api/metrics.py:16`：刷新数据库队列积压深度与最老等待年龄后即时渲染返回，带 `no-store` 防中间层缓存旧读数。
+- `api/metrics.py:14`：路由装饰器通过 `dependencies=[Depends(require_local_owner)]` 复用平台最高级别 Owner Token 校验，未授权直接拒绝。
+- `api/metrics.py:16-20`：`render_prometheus_metrics(session)`（`prometheus_metrics.py:252-255`）调用 `refresh_queue_metrics` 刷新队列深度与最老等待年龄后即时渲染返回，附 `Cache-Control: no-store` 防缓存。
 
 #### 4. 面试攻防演练
 - **项目自然切入**：除了单请求的 Trace 树，线上运维还需要宏观水位看板，所以我也用标准 prometheus-client 接入了 `/metrics` 端点，暴露 HTTP 请求分布、大模型各厂商延迟和缓存节省金额，以及三条后台任务队列的积压深度与最老滞留时长，同时特意上了标签基数防爆、短锁保护和公开镜像白名单校验。
@@ -538,7 +540,7 @@ else:
   1. Windows 启动脚本遵循外长内短：`--drain-timeout 8` 配合 `[double]$GracefulSeconds = 12`（4s 安全余量），不让外层先强杀。
 
 #### 3. 源码对照走读
-**步 1：_run_drainable 双阶段信号等待与 ContextVar 透传**（`server/app/project_worker.py` `L223-L289, L539-L543`）
+**步 1：_run_drainable 双阶段信号等待与 ContextVar 透传**（`server/app/project_worker.py` `L223-L289, L552-L555`）
 ```python
 proj_token = _CURRENT_STOP_EVENT.set(stop_event)
 assess_token = assessment_worker._CURRENT_STOP_EVENT.set(stop_event)
@@ -555,7 +557,7 @@ await asyncio.gather(task, return_exceptions=True)
 - `L246-L247`：同时设置项目与评测两份 `ContextVar`，无论正在跑批改还是项目分析都能感知 `stop_event`。
 - `L254-L259`：若在外层被提前取消也会同步 cancel 内部 `task`，不漏野任务。
 - `L275-L284`：`wait_targets` 同时监听完成与 `force_cancel_event`（二次信号即时取消）；超时即刻触发内层 `CancelledError` 2s 速释租约。
-- `L539-L542`：退出 `serve()` 前把 `WorkerHeartbeat.current_step_id` 设为 `None`，避免运维面板看到僵尸运行中指标。
+- `L552-L555`：退出 `serve()` 前把 `WorkerHeartbeat.current_step_id` 设为 `None`，避免运维面板看到僵尸运行中指标。
 
 **步 2：Pre-RPC 无损放单 release_step 与 API 并发寿命池关停**（`server/app/services/assessment_jobs.py & server/app/main.py` `L223-L236 (assessment_jobs), L98-L106 (main.py)`）
 ```python
@@ -585,7 +587,7 @@ async def release_step(session, claim):
 
 ---
 
-### 第 9 讲 · `D5` 只读影子复评系统（Shadow Judge）：改 Prompt/换模型先做增量对照组，一比特不碰正式分（P2）
+### 第 9 讲 · `D5` 只读影子复评系统（Shadow Judge）：改 Prompt/换模型先做增量对照组，一比特不碰正式分（P1）
 
 **核心摘要**：产品化上线 `POST /exams/{id}/shadow-review`（受模型限流器护航）、只读服务 `shadow_judge.py` 与诊断报告页 `ShadowJudgePanel.tsx`；即便遇到被 `CONFIG_CHANGED` 或 `NON_OFFICIAL_PUBLICATION` 锁死的历史试卷，也能用新配置只读重评对照逐题分差与 Verdict 一致率；36 题 Golden Set（SHA-256 `5bd59ac4...`）基线 MAE `0.0`/一致率 `100%` 对照 `+1` 偏移 MAE `21.84`/一致率 `55.56%`，正式数据库成绩/能力快照 100% 不可变。
 

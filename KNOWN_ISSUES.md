@@ -125,16 +125,16 @@
 - **目标方案**：已完成并合入 `dev`。
 
 ### C2. 长对话机械截断，关键约束静默丢失，无 Schema 化滚动摘要 `P1` `DONE`
-- **现状**：`fit_request`（`study_chat.py:126-155`）超限时把早期对话直接硬截前 180 字符（`old["text"][:180]`），仍超限则把近轮每条硬截 1400 字符；题库 `answer_gen.py:96` 自己就收录了"预算 5 万被截成有预算"的反面教材。
-- **代码**：`server/app/services/study_chat.py:126-155,336-343`；反面教材 `server/app/services/answer_gen.py:96`。
+- **现状（已闭环）**：PR #120（`6bbca6f`）已合入 `dev`。新增 `server/app/services/context_memory.py` 实现确定性 `Pinned Facts`（支持否定词/更正表达自动驱逐旧矛盾槽位）与固定 Epoch 块结构化 `RollingSummary`（同 Epoch 内 `16/16` 次前缀零漂移以保护 `C3` KV-Cache），并在 `fit_c2_messages` 按优先级分级退让；24 轮三档预算（3000/4200/6000）约束保留率由 `0/7 (0.0%)` 提升至 `7/7 (100.0%)`。图文实战教程见 `docs/known-issues/reports/wave4/C2.html`。
+- **代码**：`server/app/services/context_memory.py`；`server/app/services/study_chat.py`；`docs/benchmarks/c2-long-context-retention-20261203.json`；`server/tests/test_c2_d6_context_memory.py`。
 - **为什么是问题**：长程模拟面试或项目深挖中，用户交代过的职责边界、目标岗位约束与已排除方案一旦被硬截断，助手就会反复车轱辘话，丧失多轮连贯性。
-- **目标方案**：实现 **Pinned Facts（会话级固定约束槽，永不截断）+ 结构化滚动摘要**（保留关键数字/已确认结论/待解问题/排除项的 Schema 化压缩，异步或阈值触发，计入 token 账本），并用"多轮约束保留率"基准测试量化对比机械截断。
+- **目标方案**：已完成并合入 `dev`。
 
 ### C3. 无 Prefix Prompt Caching 与确定性评分缓存，稳定前缀每轮重复付费与重算 `P1` `DONE`
-- **现状**：`llm.py:112-132` 未利用任何厂商前缀缓存机制，且因 `C7` 把每轮动态检索的 `materials` 放在历史对话前面，天然破坏前缀一致性；评分侧只有本地防崩溃重放文件，相同 `(题目版本, 原答文本, rubric_version, model_fingerprint)` 无跨任务结果缓存。
-- **代码**：`server/app/services/llm.py:112-132`；`server/app/services/study_chat.py:115-135`；`server/app/services/assessment_worker.py:79-98`。
+- **现状（已闭环）**：PR #117（`e538850`）已合入 `dev`。保持静态系统前缀 + 工具定义不变并用动态片段后置装配，按供应商精确适配 Anthropic `cache_control: ephemeral` 与 OpenAI `prompt_cache_key`，在 `AgentMetric` / `TraceSpan` 落库 `cached_tokens` / `cache_savings_cny`；新增 PostgreSQL `assessment_judge_cache` 按五元组哈希零调用复用评分结果。实测热轮次缓存命中率均值 `85.69%`，批改外部调用 `25→5`（`-80%`）且 `25/25` 零漂移。图文实战教程见 `docs/known-issues/reports/wave4/C3.html`。
+- **代码**：`server/app/services/llm.py`；`server/app/services/assessment_cache.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`；`server/tests/test_c3_prefix_and_grading_cache.py`。
 - **为什么是问题**：Agent 多轮循环（5 轮工具调用）中前 $k$ 轮上下文高度重合，若前缀缓存命中率为 0，输入 token 成本与 Prefill TTFT 会随轮数呈 $O(N^2)$ 爆炸——这是面试官考察"Token 经济学"的核心题。
-- **目标方案**：① 在 C7 切回原生多轮 `messages` 基础上，严格遵循 **Cache-Friendly Prefix 排布**（静态 System + 工具定义 → 稳定会话记忆 → 追加式多轮历史 `user/assistant/tool` → 本轮新增检索材料放最末）；② 适配 Anthropic `cache_control` / DeepSeek & OpenAI `cached_tokens` 指标采集，在 `AgentMetric` 记录缓存命中率与节省金额；③ 评分增加基于四元组哈希的幂等结果缓存并用 D1 验证零精度损失。
+- **目标方案**：已完成并合入 `dev`。
 
 ### C4. 记忆无定期整理（Consolidation）与时间衰减治理 `P2` `OPEN`
 - **现状**：`MemoryItem` 有完善的 `CANDIDATE → ACTIVE → SUPERSEDED / DISMISSED` 状态机与级联失效，但无离线同类合并与陈旧度自动降级。
@@ -189,16 +189,16 @@
 - **目标方案**：收拢为统一 `PromptRegistry`：所有系统提示词与工具描述计算确定性 `bundle_version + sha256`，随每次 `TraceSpan` / `AgentMetric` 落库，并与 D1 / A4 / K1 评测脚本打通版本对比。
 
 ### D5. 模型/标准切换仅有硬拒绝，影子复核文案承诺了未产品化的能力 `P1` `DONE`
-- **现状**：评分期间模型或 Judge 版本变化触发 `CONFIG_CHANGED` 拒绝混跑（正确），但报错文案（`locales/zh-CN.json:272`）提示"改为影子复核"，而全仓只有 22 行手工验收脚本 `acceptance/coach_shadow_judge.py`。
-- **代码**：`server/app/services/assessment_jobs.py:272-273`；`server/app/locales/zh-CN.json:272`；`server/acceptance/coach_shadow_judge.py`。
+- **现状（已闭环）**：PR #121（`e9c260a`）已合入 `dev`。产品化上线只读影子复评服务 `shadow_judge.py`、`POST /exams/{id}/shadow-review`（含限流保护）、`GET /exams/{id}/shadow-reviews` 及诊断页 `ShadowJudgePanel.tsx`；遇到 `CONFIG_CHANGED` 或 `NON_OFFICIAL_PUBLICATION` 时可在不改写官方分数与能力快照的前提下对比分差与 Verdict 一致率。36 题 Golden Set（SHA-256 `5bd59ac4...`）基线 MAE `0.0`/一致率 `100%` 对照 `+1` 偏移 MAE `21.84`/一致率 `55.56%`，隔离库实测 `65.0 → 87.5` 且官方库不可变。图文实战教程见 `docs/known-issues/reports/wave4/D5.html`。
+- **代码**：`server/app/services/shadow_judge.py`；`server/app/api/v1/exams.py`；`web/src/components/ShadowJudgePanel.tsx`；`docs/benchmarks/d5-shadow-judge-20261203.json`；`server/tests/test_d5_shadow_judge.py`。
 - **为什么是问题**：文案承诺虚假入口伤体验；同时基于 D1 Golden Set 做候选模型只读影子对比，是"多模型选型与平滑升级"极佳的工业级工程案例。
-- **目标方案**：在 D1 完成后将影子复评产品化为 CLI/后台只读评估任务（用候选模型重跑 Golden Set 与历史样本，输出 $\kappa$、分差分布、耗时与单题成本对比单），并修正前端/本地化报错提示。
+- **目标方案**：已完成并合入 `dev`。
 
 ### D6. 上下文溢出 400 直接终态失败，缺精确重拟合自愈演练 `P2` `DONE`
-- **现状**：聊天路径遇到非 408/429 的 4xx 直接置 `failed`（`study_chat.py:674-677`），未针对上游 `context_length_exceeded` 做自动缩窗重试。
-- **代码**：`server/app/services/study_chat.py:670-692`。
+- **现状（已闭环）**：PR #120（`6bbca6f`）已合入 `dev`。在错误目录层（`error_catalog.py`）通过 `CONTEXT_LENGTH_MARKERS` 精确归因为 `LLM_CONTEXT_TOO_LONG`（禁止无意义原样盲试），并在聊天流与 ReAct 工具循环路径执行单次预算缩紧重拟合（压缩 history / excerpts 后重试），避免误判为通用 400 Bad Request。图文实战教程见 `docs/known-issues/reports/wave4/D6.html`。
+- **代码**：`server/app/services/error_catalog.py`；`server/app/services/study_chat.py`；`server/tests/test_c2_d6_context_memory.py`。
 - **为什么是问题**：多轮工具调用或罕见长文本仍可能触碰真实窗口边界，网关识别溢出错误码自动触发 C2 压缩重发一次能显著提升长会话韧性。
-- **目标方案**：在 C1/C2 基础上识别主流厂商上下文超限错误，收紧预算重拟合重试一次，并补 `MockTransport` 故障演练单测。
+- **目标方案**：已完成并合入 `dev`。
 
 ### D7. 代码题无容器沙箱执行，采用诚实静态评审 `P2` `ACCEPTED`
 - **现状**：`project_practice.py` 只做 diff/代码静态评审与行号引用核查，显式声明未执行代码并拦截"测试已跑通"类伪造结论。
@@ -241,10 +241,10 @@
 - **目标方案**：保持现状。
 
 ### E4. 首字延迟（TTFT）优化缺连接池复用、并行取证与前缀缓存组合拳及配对 A/B 实证 `P1` `DONE`
-- **现状**：已有四口径 TTFT 埋点与 `bench_study_chat.py` 配对基准工具（很大亮点），但 `_gather_sources` 串行阻塞、`model_client` 每请求新建 TLS 连接（B7）、且无前缀缓存（C3/C7），实测项目追问首字高达 42s（`docs/auto-routing.md:74`）。
-- **代码**：`server/app/services/study_chat.py:280-315`；`server/app/services/model_outbound.py:216-220`；`server/bench_study_chat.py`。
+- **现状（已闭环）**：PR #119（`d8adcbd`）已合入 `dev`（配合 B7 连接池与 C3 前缀缓存形成 TTFT 组合闭环）。`study_chat._gather_sources` 通过 `_readonly_gather_session` 派生独立只读 `AsyncSession` 并行执行 `memory` / `project` / `jd` 三路取证，`hybrid_rag.sync_workspace_library_chunks` 采用单条 PG `hashtext` 聚合指纹 + `_SYNC_FINGERPRINT_CACHE` 跳过未变更全表扫描。配对 A/B 实测：并发取证 p50 从 `349.87ms` 降至 `187.38ms`（`1.87x`），Hybrid RAG 同步从 `61.72ms` 降至 `22.87ms`（`2.70x`）。图文实战教程见 `docs/known-issues/reports/wave4/E4.html`。
+- **代码**：`server/app/services/study_chat.py`；`server/app/services/hybrid_rag.py`；`server/acceptance/e4_ttft_prefix_cache_bench.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`。
 - **为什么是问题**：把 42s 长上下文项目问答首字压下来并给出严谨的阶段拆解（检索耗时 vs 建连耗时 vs Prefill 耗时）与 p50/p95 配对实验数据，是极强的性能优化谈资。
-- **目标方案**：串联 B7 连接池复用 + A1 索引下推加速检索（多源 `asyncio.gather` 并行取证）+ C7/C3 原生多轮前缀缓存，用 `bench_study_chat.py` 跑配对 A/B 输出各手段对 TTFT p50/p95 的独立贡献度报告。
+- **目标方案**：已完成并合入 `dev`。
 
 ### E5. 运维看板拉最近 5000 条明细进内存算分位数 `P2` `OPEN`
 - **现状**：`ops.py:30-35` 拉 5000 行 `AgentMetric` 在 Python 内存算 p50/p95/p99。
@@ -257,10 +257,10 @@
 ## F. 可靠性与任务基建
 
 ### F1. 评分 Outbox 依赖单机本地文件，容器重建或多实例下防重付费失效 `P1` `DONE`
-- **现状**：`assessment_worker.py:31-45,79-98` 先将付费 Judge 结果 `fsync + os.replace` 写本地 `personal/assessment-outbox/`，DB 提交失败靠同机文件重放；容器无状态重建或跨节点接管时不可达，且本地文件永不清理。
-- **代码**：`server/app/services/assessment_worker.py:31-45,79-98,157-163`。
+- **现状（已闭环）**：PR #118（`903725e`）已合入 `dev`。新增共享 PostgreSQL `assessment_step_outbox` 表，以 `(step_id, input_hash)` 唯一约束、`fencing_token`、`result_sha256` 完整性校验及 ACK 门控 TTL 清理替代单机文件缓存。跨进程 `kill -9` 故障注入实测：节点 A 落盘后强杀，节点 B `8397.02ms` 完成接管，全程 `total_paid_llm_calls=1`（`zero_double_pay_verified=true`）。图文实战教程见 `docs/known-issues/reports/wave4/F1.html`。
+- **代码**：`server/app/services/assessment_outbox.py`；`server/app/services/assessment_worker.py`；`docs/benchmarks/f1-f4-outbox-drain-20261203.json`；`server/tests/test_f1_pg_outbox.py`。
 - **为什么是问题**：你的持久队列（租约 + fencing + 幂等重放）是全项目最硬核的分布式工程亮点，但本地文件 Outbox 留下了"单机耦合"破绽，面试官追问容器无状态扩缩容时会卡壳。
-- **目标方案**：升级为 PG `assessment_step_outbox` 表（结果缓存与步骤状态解耦/同库持久化，按 `(step_id, input_hash)` 跨任意 Worker 节点幂等接管重放，省去二次调 LLM 付费）+ 定期 TTL 清理，补跨进程杀掉接管零二次调用的故障注入测试。
+- **目标方案**：已完成并合入 `dev`。
 
 ### F2. 三套后台任务队列各自实现，缺统一抽象与多 Worker 竞争消费验证 `P2` `OPEN`
 - **现状**：评分（`assessment_jobs`）、项目分析（`project_jobs`）、播客（`podcast_jobs`）维护三套相似租约代码，且全局 advisory lock 限制单并发。
@@ -275,10 +275,10 @@
 - **目标方案**：已完成并合入 `dev`。
 
 ### F4. 停机与重启硬杀在飞任务，缺优雅排空（Graceful Drain）与租约主动释放 `P1` `DONE`
-- **现状**：`deploy/personal-processes.ps1` 直接强杀进程；`project_worker.py` 无 `SIGTERM` 排空与主动释放租约（对比 `podcast_jobs.py:263-271` 已有 `CancelledError` 释放范式）；`study_chat` 在飞生成随 API 进程重启直接中断等 30s 租约超时；`bank.py` 面经导入仍走裸 `asyncio.create_task` 无持久化接管。
-- **代码**：`server/app/project_worker.py:327-331`；`server/app/main.py:53-78`；`deploy/personal-processes.ps1:63-72`。
+- **现状（已闭环）**：PR #124（`836a908`）已合入 `dev`。在 `project_worker.py`、`assessment_jobs.py`、`project_jobs.py`、`main.py` lifespan、`bank.py`、`study_chat.py` 与 `deploy/personal-processes.ps1` 实现 Worker `SIGINT`/`SIGTERM`/Windows `--stop-file` 优雅排水、Pre-RPC 无损退回 `QUEUED`、`OUTCOME_UNKNOWN` 快速主动释租（实测 `492.35ms` 释租 vs `45s/180s` TTL，短任务 `934.82ms` 零丢失完结）及 `asyncio.gather` 并发 lifespan 收口（`30s + 5s <= 35s` Docker 宽限）。图文实战教程见 `docs/known-issues/reports/wave4/F4.html`。
+- **代码**：`server/app/project_worker.py`；`server/app/main.py`；`server/app/api/v1/bank.py`；`deploy/personal-processes.ps1`；`docs/benchmarks/f1-f4-outbox-drain-20261203.json`；`server/tests/test_f4_graceful_drain.py`。
 - **为什么是问题**：工业级后台服务要求滚动发布时零误杀、快速交接（停止认领新任务 → 等待短任务完成或主动回退租约 → 安全退出）。
-- **目标方案**：推广 `podcast_jobs` 的信号排空范式到 `project_worker` 与 API Lifespan（捕获取消信号后限期等待并在退出前主动释放未完成步骤租约），配置 `uvicorn --timeout-graceful-shutdown` 与 Compose `stop_grace_period`，做一次 `SIGTERM` 与 `kill -9` 双场景恢复延迟实测。
+- **目标方案**：已完成并合入 `dev`。
 
 ### F5. 数据库迁移为 `create_all` + 自研幂等 SQL 双轨制，无版本表 `P2` `OPEN`
 - **现状**：`main.py` 启动跑 `Base.metadata.create_all` 建表，`migrate.py` 顺序跑 `migrations/*.sql` 补列（PR #64 刚踩过 `create_all` 漏建纯 SQL 表的坑）。
@@ -315,10 +315,10 @@
 - **目标方案**：已完成并合入 `dev`。
 
 ### G2. 缺标准 `/metrics` 指标暴露（HTTP / 队列积压 / LLM 调用维度） `P1` `DONE`
-- **现状**：仅靠 PG 表查询聚合，无 Prometheus 格式 `/metrics` 端点，队列深度、最老任务等待时长与上游错误率无法被标准监控栈采集。
-- **代码**：`server/app/api/v1/ops.py`；`server/requirements.txt`。
+- **现状（已闭环）**：PR #123（`dc5e5ce`）已合入 `dev`。通过 `prometheus-client` 独立注册表、个人/公开双端 `GET /metrics`（`Depends(require_local_owner)`、`Cache-Control: no-store`）与 `prometheus_metrics.py` 暴露 HTTP QPS/延迟直方图、LLM 调用/Token/缓存节省额及三条 PG 队列积压深度/最老等待年龄，配合 `404 -> /__unmatched__`、`/{id}` 归一化、`SET LOCAL lock_timeout = '1s'` 与 `Dockerfile.seed.dockerignore` 允许清单。图文实战教程见 `docs/known-issues/reports/wave4/G2.html`。
+- **代码**：`server/app/api/metrics.py`；`server/app/services/prometheus_metrics.py`；`server/Dockerfile.seed.dockerignore`；`server/tests/test_g2_prometheus_metrics.py`。
 - **为什么是问题**：与 K3 配合构成完整的可观测性底座，避免纯手工查库。
-- **目标方案**：第 4 波随 K3 同步用轻量 `prometheus_client` 暴露核心指标（队列积压年龄、LLM 请求延迟/TTFT/缓存命中/错误码计数），不搞重型运维基建。
+- **目标方案**：已完成并合入 `dev`。
 
 ### G3. 五路阈值周期巡检与 SMTP 持久化监控告警 `P1` `DONE`
 - **现状（已闭环）**：PR #71（`1bf82a0`）已合入 `dev`。`alert_worker.py` 与 `services/alerts.py` 实现 Worker 心跳、队列积压、日成本、错误率与加密备份新鲜度五路证据周期巡检与持久化通知（`UNKNOWN` 不误判恢复，SMTP 不确定状态不盲目重发）。
@@ -495,10 +495,10 @@
 - **目标方案**：已完成并合入 `dev`。
 
 ### K3. 缺 AI 原生可观测性：只有扁平日志指标，无 OpenTelemetry GenAI Span 树与轨迹回放视图 `P0` `DONE`
-- **现状（四轮提级为 P0）**：`Trace`/`TraceSpan` 虽在 DB 存了记录，但未遵循 OpenTelemetry GenAI Semantic Conventions，没有把"一次用户提问 → 路由判定 → 第 1 轮 LLM 思考与 `tool_calls` → 并行工具执行与耗时/命中数 → 第 2 轮 LLM 汇总 → 产物校验 → Token/缓存/成本归集"串联成完整父子 Span 树，前端也无法直观展开一次多步 Agent 运行轨迹。
-- **代码**：`server/app/services/tracing.py`；`server/app/models/trace.py`；`server/app/api/v1/observatory.py`；`web/src/pages/Observatory.tsx`。
+- **现状（已闭环）**：PR #122（`d2224cd`）已合入 `dev`。在 Figma 文件 `Hs6iSCHD6qytkFfjo9aKDJ` 先行完成设计后落地前后端全栈升级：为 `Trace` / `TraceSpan` 补充 W3C 32-hex `otel_trace_id` / 16-hex `otel_span_id` / `parent_span_id` / `span_kind` 及 OpenTelemetry `gen_ai.*` 属性，贯通多轮 `react_round_N` / `context_shrink` 与并行工具父子树构建及 `GET /observatory/traces/{id}/otlp` 导出，并在 Observatory 页面（`GenAISpanTree.tsx`）与聊天运行记录抽屉（`ContextInspector.tsx`）上线交互式瀑布流 Span 树回放与 OTLP 一键导出。图文实战教程见 `docs/known-issues/reports/wave4/K3.html`。
+- **代码**：`server/app/services/tracing.py`；`server/app/models/trace.py`；`server/app/api/v1/observatory.py`；`web/src/components/observability/GenAISpanTree.tsx`；`web/src/interview/chat/ContextInspector.tsx`；`server/tests/test_k3_otel_span_tree.py`。
 - **为什么是问题**：面试官问"线上一个复杂任务跑了 25 秒还答错了，你怎么在 1 分钟内定位是检索召回空、工具超时、某轮推理绕圈还是上下文截断丢了关键证据？"——能够当场打开你自己的观测台/回放页展示一棵带每步输入输出摘要、缓存命中与成本分解的 **Agent Span Tree**，视觉冲击力和工程专业度远胜千言万语。
-- **目标方案**：① 升级 `tracing.py` 与 `TraceSpan` 对齐 OTel GenAI 语义约定（标准记录 `gen_ai.request.model`、`gen_ai.usage.input_tokens`、`cached_tokens`、`cost_cny`、`tool.name`、`tool.status`、`retrieval.chunk_ids` 及严格 `parent_span_id` 层级），支持导出标准 OTLP JSON；② 在聊天回复底部「运行记录」与观测台升级**交互式 Span 树时间轴视图**（清晰展示每轮 ReAct 耗时条、工具入参/摘录、Token 构成与失败节点高亮）；③ 与 K1 轨迹评测共用同一套 Span 数据结构。
+- **目标方案**：已完成并合入 `dev`。
 
 ---
 

@@ -397,7 +397,7 @@ if reloaded is not None: await finish_trace(cancel_session, reloaded, &#x27;FAIL
         <div class="walk-step">
           <div class="walk-head">
             <h3>步 1：_run_drainable 双阶段信号等待与 ContextVar 透传</h3>
-            <span class="file-loc">📂 server/app/project_worker.py (L223-L289, L539-L543)</span>
+            <span class="file-loc">📂 server/app/project_worker.py (L223-L289, L552-L555)</span>
           </div>
           <p style="margin:0 0 8px;font-size:14.5px">收到停机事件时先按预算等在途协程结束；遇二次信号或超时立刻 cancel 并清理当前心跳行 <code>step_id=None</code>。</p>
           <div class="walk-grid">
@@ -412,7 +412,7 @@ if task.done():
     return await task
 task.cancel()
 await asyncio.gather(task, return_exceptions=True)</code></pre>
-            <ul class="annot-list"><li><span class="line-ref">L246-L247</span>同时设置项目与评测两份 <code>ContextVar</code>，无论正在跑批改还是项目分析都能感知 <code>stop_event</code>。</li><li><span class="line-ref">L254-L259</span>若在外层被提前取消也会同步 cancel 内部 <code>task</code>，不漏野任务。</li><li><span class="line-ref">L275-L284</span><code>wait_targets</code> 同时监听完成与 <code>force_cancel_event</code>（二次信号即时取消）；超时即刻触发内层 <code>CancelledError</code> 2s 速释租约。</li><li><span class="line-ref">L539-L542</span>退出 <code>serve()</code> 前把 <code>WorkerHeartbeat.current_step_id</code> 设为 <code>None</code>，避免运维面板看到僵尸运行中指标。</li></ul>
+            <ul class="annot-list"><li><span class="line-ref">L246-L247</span>同时设置项目与评测两份 <code>ContextVar</code>，无论正在跑批改还是项目分析都能感知 <code>stop_event</code>。</li><li><span class="line-ref">L254-L259</span>若在外层被提前取消也会同步 cancel 内部 <code>task</code>，不漏野任务。</li><li><span class="line-ref">L275-L284</span><code>wait_targets</code> 同时监听完成与 <code>force_cancel_event</code>（二次信号即时取消）；超时即刻触发内层 <code>CancelledError</code> 2s 速释租约。</li><li><span class="line-ref">L552-L555</span>退出 <code>serve()</code> 前把 <code>WorkerHeartbeat.current_step_id</code> 设为 <code>None</code>，避免运维面板看到僵尸运行中指标。</li></ul>
           </div>
         </div>
         

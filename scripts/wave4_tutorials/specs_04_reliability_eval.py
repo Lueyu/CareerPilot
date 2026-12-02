@@ -293,7 +293,7 @@ F4_SPEC = {
         {
             "step_title": "步 1：_run_drainable 双阶段信号等待与 ContextVar 透传",
             "file_path": "server/app/project_worker.py",
-            "line_range": "L223-L289, L539-L543",
+            "line_range": "L223-L289, L552-L555",
             "context_note": "收到停机事件时先按预算等在途协程结束；遇二次信号或超时立刻 cancel 并清理当前心跳行 `step_id=None`。",
             "code": (
                 "proj_token = _CURRENT_STOP_EVENT.set(stop_event)\n"
@@ -312,7 +312,7 @@ F4_SPEC = {
                 ("L246-L247", "同时设置项目与评测两份 `ContextVar`，无论正在跑批改还是项目分析都能感知 `stop_event`。"),
                 ("L254-L259", "若在外层被提前取消也会同步 cancel 内部 `task`，不漏野任务。"),
                 ("L275-L284", "`wait_targets` 同时监听完成与 `force_cancel_event`（二次信号即时取消）；超时即刻触发内层 `CancelledError` 2s 速释租约。"),
-                ("L539-L542", "退出 `serve()` 前把 `WorkerHeartbeat.current_step_id` 设为 `None`，避免运维面板看到僵尸运行中指标。"),
+                ("L552-L555", "退出 `serve()` 前把 `WorkerHeartbeat.current_step_id` 设为 `None`，避免运维面板看到僵尸运行中指标。"),
             ],
         },
         {
@@ -371,7 +371,7 @@ F4_SPEC = {
 D5_SPEC = {
     "id": "D5",
     "chapter": "4-D · 跨机零重付费、优雅排水与影子复评（F1 + F4 + D5）",
-    "priority": "P2",
+    "priority": "P1",
     "tier": "fast",
     "meta_note": "PR #121 (e9c260a) · Read-Only Shadow Judge · 0 污染官方成绩 · UI 同页对照",
     "title": "只读影子复评系统（Shadow Judge）：改 Prompt/换模型先做增量对照组，一比特不碰正式分",

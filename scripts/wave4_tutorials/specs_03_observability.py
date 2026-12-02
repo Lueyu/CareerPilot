@@ -5,7 +5,7 @@ from __future__ import annotations
 K3_SPEC = {
     "id": "K3",
     "chapter": "4-C · 标准化全链路追踪与可观测大盘（K3 → G2）",
-    "priority": "P1",
+    "priority": "P0",
     "tier": "deep",
     "meta_note": "PR #122 (d2224cd) · Figma 组件设计先行 · OTel GenAI Span Tree + OTLP Export",
     "title": "OpenTelemetry GenAI 语义栈与交互式 Span 树回放：把黑盒多轮 ReAct 变透明",
@@ -189,7 +189,7 @@ K3_SPEC = {
 G2_SPEC = {
     "id": "G2",
     "chapter": "4-C · 标准化全链路追踪与可观测大盘（K3 → G2）",
-    "priority": "P2",
+    "priority": "P1",
     "tier": "fast",
     "meta_note": "PR #123 (dc5e5ce) · Owner-Guarded /metrics · 404 & UUID 低基数保护",
     "title": "Prometheus /metrics 规范化暴露：守住标签基数红线、不拖垮主路径",
@@ -289,43 +289,45 @@ G2_SPEC = {
         {
             "step_title": "步 1：低基数 HTTP 路径归一与 404 折叠",
             "file_path": "server/app/services/prometheus_metrics.py",
-            "line_range": "L1-L35, L95-L115",
+            "line_range": "L17-L19, L95-L103",
             "context_note": "正则覆盖自增整数 ID、标准 UUID、12+ hex、以及 `EX-xxxx`/`IM-xxxx` 短码路由段。",
             "code": (
                 "_PATH_ID_RE = re.compile(\n"
-                "    r'(?<=/)(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'\n"
-                "    r'|[0-9a-fA-F]{12,}|\\d+|[A-Z]{1,8}-[A-Za-z0-9]{4,})(?=/|$)'\n"
+                "    r'/(?:\\d+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'\n"
+                "    r'|[0-9a-fA-F]{12,}|[A-Z]{1,8}-[A-Za-z0-9]{4,})(?=/|$)'\n"
                 ")\n"
                 "def normalize_http_path(scope: Mapping[str, Any], status_code: int | None = None) -> str:\n"
                 "    route = scope.get('route')\n"
                 "    route_path = getattr(route, 'path', None) if route is not None else None\n"
                 "    if route_path is None and status_code == 404:\n"
                 "        return '/__unmatched__'\n"
-                "    return _PATH_ID_RE.sub('/{id}', str(route_path or scope.get('path') or '/'))[:120]"
+                "    raw = str(route_path or scope.get('path') or '/')\n"
+                "    templated = _PATH_ID_RE.sub('/{id}', raw)\n"
+                "    return templated[:120]"
             ),
             "annotations": [
-                ("L24-L27", "严格利用零宽断言 `(?<=/)` 与 `(?=/|$)` 只替换整段路径参数，绝不误伤普通英文单词或前缀版本号（如 `/api/v1`）。"),
+                ("L17-L19", "锚定前缀斜杠 `/` 与尾界零宽断言 `(?=/|$)` 只替换整段路径参数，绝不误伤普通英文单词或前缀版本号（如 `/api/v1`）。"),
                 ("L99-L100", "任何未命中 FastAPI 路由的 404 请求一律坍缩成一个固定标签 `/__unmatched__`，免疫漏洞扫描器爆内存。"),
             ],
         },
         {
             "step_title": "步 2：受限状态快照汇总与 FastAPI/Public 双挂载",
             "file_path": "server/app/services/prometheus_metrics.py & server/app/api/metrics.py",
-            "line_range": "L165-L215 (service), L1-L21 (api)",
+            "line_range": "L165-L255 (service), L14-L21 (api)",
             "context_note": "每次 scrape 最多受限等待 1 秒锁超时；若 PG 正忙安全跳过并保主应用健康探针不受连坐。",
             "code": (
-                "@router.get('/metrics', include_in_schema=False)\n"
-                "async def prometheus_metrics(\n"
-                "    _owner: None = Depends(require_local_owner),\n"
-                "    session: AsyncSession = Depends(get_session),\n"
-                "):\n"
-                "    await refresh_queue_metrics(session)\n"
-                "    payload, media_type = render_metrics_response()\n"
-                "    return Response(content=payload, media_type=media_type, headers={'Cache-Control': 'no-store'})"
+                "@router.get('/metrics', include_in_schema=False, dependencies=[Depends(require_local_owner)])\n"
+                "async def prometheus_metrics(session: AsyncSession = Depends(get_session)) -> Response:\n"
+                "    payload, content_type = await render_prometheus_metrics(session)\n"
+                "    return Response(\n"
+                "        content=payload,\n"
+                "        media_type=content_type,\n"
+                "        headers={'Cache-Control': 'no-store'},\n"
+                "    )"
             ),
             "annotations": [
-                ("api/metrics.py:13", "`Depends(require_local_owner)` 复用平台最高级别 Owner Token 校验，未授权直接 401/403 拒绝。"),
-                ("api/metrics.py:16", "刷新数据库队列积压深度与最老等待年龄后即时渲染返回，带 `no-store` 防中间层缓存旧读数。"),
+                ("api/metrics.py:14", "路由装饰器通过 `dependencies=[Depends(require_local_owner)]` 复用平台最高级别 Owner Token 校验，未授权直接拒绝。"),
+                ("api/metrics.py:16-20", "`render_prometheus_metrics(session)`（`prometheus_metrics.py:252-255`）调用 `refresh_queue_metrics` 刷新队列深度与最老等待年龄后即时渲染返回，附 `Cache-Control: no-store` 防缓存。"),
             ],
         },
     ],
