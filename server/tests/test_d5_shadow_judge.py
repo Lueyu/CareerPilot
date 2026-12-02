@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import secrets
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -13,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import get_settings
 from app.db import get_session
-from app.i18n import localized_message
+from app.i18n import message as localized_message
 from app.main import app
 from app.models import (
     Evidence,
@@ -25,18 +24,17 @@ from app.models import (
     Skill,
     SkillState,
 )
-from app.services import api_rate_limits as rate_service
-from app.services import assessment_jobs, assessment_worker
-from app.services.assessment_rubric import JUDGE_VERSION
-from app.services.project_autopilot_config import model_fingerprint, runtime_config
+from app.services.assessment_rubric import JUDGE_VERSION, compile_rubric
+from app.services.assessment_versions import mcq_rubric
 from app.services.shadow_judge import main as shadow_cli_main
 from app.services.shadow_judge import run_shadow_exam_review
 from credential_fixtures import enroll_token
 from model_transport_fixtures import install_model_transport
 
 
-def _mock_judge_response(answer_text: str, rubric: dict, *, score_value: int = 3) -> dict:
-    quote = (answer_text or "default quote").strip()
+def _mock_judge_response(prompt_payload: dict, *, score_value: int = 3) -> dict:
+    quote = (prompt_payload.get("answer") or "default quote").strip()
+    rubric = prompt_payload["rubric"]
     criteria = rubric.get("criteria") or [{"criterion_id": "c1", "title": "Core accuracy"}]
     rows = []
     for c in criteria:
@@ -54,9 +52,10 @@ def _mock_judge_response(answer_text: str, rubric: dict, *, score_value: int = 3
             }
         )
     return {
-        "question_id": rubric.get("question_version") or 1,
-        "rubric_version": rubric.get("rubric_version", "rubric-v1"),
-        "judge_version": JUDGE_VERSION,
+        "question_id": prompt_payload["question_id"],
+        "answer_revision_id": prompt_payload["answer_revision_id"],
+        "rubric_version": prompt_payload["rubric_version"],
+        "judge_version": prompt_payload["judge_version"],
         "criterion_scores": rows,
         "critical_errors": [],
         "strengths": ["Clear core workflow"],
@@ -66,7 +65,6 @@ def _mock_judge_response(answer_text: str, rubric: dict, *, score_value: int = 3
 
 async def _seed_exam(db_session, test_workspace, *, status: str = Exam.STATUS_COMPLETED, run_mode: str = "OFFICIAL", old_fingerprint: str | None = None, include_frozen: bool = True):
     skill = Skill(
-        workspace_id=test_workspace.id,
         key=f"d5_skill_{secrets.token_hex(4)}",
         name="Durable Distributed Recovery",
     )
@@ -82,25 +80,15 @@ async def _seed_exam(db_session, test_workspace, *, status: str = Exam.STATUS_CO
         skill_id=skill.id,
         difficulty=3,
         rubric={
-            "question_version": 1,
-            "rubric_version": "rubric-d5-v1",
-            "calibration_status": "HUMAN_REVIEWED",
             "max_points": 10.0,
-            "criteria": [
+            "points": [
                 {
-                    "criterion_id": "c1",
                     "title": "Transactional outbox durability",
-                    "anchors": [
-                        {"score": 0, "description": "None"},
-                        {"score": 1, "description": "Mentions retry"},
-                        {"score": 2, "description": "Mentions durable table"},
-                        {"score": 3, "description": "Outbox written inside local TX"},
-                        {"score": 4, "description": "Outbox prefetched before lease renewal"},
-                    ],
+                    "detail": "Outbox written atomically inside TX and prefetched before lease renewal.",
                 }
             ],
         },
-        reference_answer="Write step_outbox before commit and prefetch uncommitted outbox before lease renewal.",
+        answer_html="Write step_outbox before commit and prefetch uncommitted outbox before lease renewal.",
     )
     q2 = Question(
         workspace_id=test_workspace.id,
@@ -111,11 +99,14 @@ async def _seed_exam(db_session, test_workspace, *, status: str = Exam.STATUS_CO
         skill_id=skill.id,
         difficulty=2,
         options=["Ignore duplicates", "Unique constraint + replay prior result", "Retry blindly"],
-        rubric={"correct_index": 1, "max_points": 5.0},
-        reference_answer="Unique constraint + replay prior result",
+        rubric={"answer_index": 1, "max_points": 5.0},
+        answer_html="Unique constraint + replay prior result",
     )
     db_session.add_all([q1, q2])
     await db_session.flush()
+
+    compiled_q1_rubric = compile_rubric(q1.rubric, question_id=q1.id, title=q1.title, skill_ids=[skill.id], reference_answer=q1.answer_html)
+    compiled_q2_rubric = mcq_rubric(q2.rubric, q2.options)
 
     skill_state = SkillState(
         workspace_id=test_workspace.id,
@@ -172,7 +163,7 @@ async def _seed_exam(db_session, test_workspace, *, status: str = Exam.STATUS_CO
             "short_code": q1.short_code,
             "title": q1.title,
             "qtype": q1.qtype,
-            "rubric": q1.rubric,
+            "rubric": compiled_q1_rubric,
             "skill_name": skill.name,
             "skill_key": skill.key,
             "submitted_answer": {"text_answer": ans1_text},
@@ -189,7 +180,8 @@ async def _seed_exam(db_session, test_workspace, *, status: str = Exam.STATUS_CO
             "short_code": q2.short_code,
             "title": q2.title,
             "qtype": q2.qtype,
-            "rubric": q2.rubric,
+            "options": q2.options,
+            "rubric": compiled_q2_rubric,
             "skill_name": skill.name,
             "skill_key": skill.key,
             "submitted_answer": {"choice_index": 1},
@@ -229,6 +221,7 @@ async def test_shadow_review_api_read_only_on_config_changed_exam(
     test_workspace,
     secrets_key,
     synthetic_model_dns,
+    mock_private_billing,
     monkeypatch,
 ):
     from app.api import rate_limits as gate
@@ -246,7 +239,6 @@ async def test_shadow_review_api_read_only_on_config_changed_exam(
         old_fingerprint="legacy-old-model-fp",
     )
 
-    cfg, _, _ = await runtime_config(db_session, test_workspace.id, require_consent=False)
     monkeypatch.setattr(cfg_settings, "default_workspace_slug", test_workspace.slug)
 
     async def _fake_runtime(session, ws_id, *, require_consent=False):
@@ -270,7 +262,9 @@ async def test_shadow_review_api_read_only_on_config_changed_exam(
     def transport_handler(request: httpx.Request) -> httpx.Response:
         nonlocal judge_calls
         judge_calls += 1
-        body = _mock_judge_response(a1.text_answer or "", q1.rubric, score_value=4)
+        req_json = json.loads(request.content)
+        prompt_payload = json.loads(req_json["messages"][-1]["content"])
+        body = _mock_judge_response(prompt_payload, score_value=4)
         payload = {
             "id": "shadow-cmp-1",
             "model": "deepseek-chat",
@@ -283,7 +277,6 @@ async def test_shadow_review_api_read_only_on_config_changed_exam(
 
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
     monkeypatch.setattr(gate, "SessionLocal", factory)
-    monkeypatch.setattr(rate_service, "SessionLocal", factory)
 
     async def override_db():
         async with factory() as s:
@@ -349,6 +342,7 @@ async def test_shadow_review_legacy_missing_frozen_and_non_official_source(
     test_workspace,
     secrets_key,
     synthetic_model_dns,
+    mock_private_billing,
     monkeypatch,
 ):
     exam, q1, _eq1, a1, _ss, _ev = await _seed_exam(
@@ -382,7 +376,21 @@ async def test_shadow_review_legacy_missing_frozen_and_non_official_source(
                 json={
                     "id": "shadow-cmp-2",
                     "model": "deepseek-reasoner",
-                    "choices": [{"index": 0, "message": {"role": "assistant", "content": json.dumps(_mock_judge_response(a1.text_answer or "", q1.rubric, score_value=3), ensure_ascii=False)}}],
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": json.dumps(
+                                    _mock_judge_response(
+                                        json.loads(json.loads(req.content)["messages"][-1]["content"]),
+                                        score_value=3,
+                                    ),
+                                    ensure_ascii=False,
+                                ),
+                            },
+                        }
+                    ],
                     "usage": {"prompt_tokens": 90, "completion_tokens": 50, "total_tokens": 140},
                 },
             )

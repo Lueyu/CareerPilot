@@ -959,7 +959,7 @@ export interface AuditItem {
   detail?: any; created_at: string;
 }
 
-export interface ShadowReviewMetrics {
+interface ShadowReviewMetrics {
   question_count: number;
   compared_count: number;
   official_total_points: number | null;
@@ -973,7 +973,7 @@ export interface ShadowReviewMetrics {
   within_1pt_rate: number | null;
 }
 
-export interface ShadowQuestionDiff {
+interface ShadowQuestionDiff {
   order_no: number;
   exam_question_id: number;
   short_code: string;

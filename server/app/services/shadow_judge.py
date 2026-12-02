@@ -98,6 +98,8 @@ def build_shadow_claim_payload(
     payload.setdefault("title", q_meta.title)
     payload.setdefault("qtype", q_meta.qtype)
     payload.setdefault("rubric", q_meta.rubric)
+    if eq.question is not None and eq.question.options is not None:
+        payload.setdefault("options", deepcopy(eq.question.options))
     payload.setdefault("skill_name", q_meta.skill_name)
     payload.setdefault("skill_key", q_meta.skill_key)
     payload["submitted_answer"] = _submitted_answer_payload(eq)
@@ -184,6 +186,7 @@ async def run_shadow_exam_review(
     ):
         raise ValueError("exam_not_ready_for_shadow_review")
 
+    route_effective = route
     if cfg_override is not None:
         cfg = dict(cfg_override)
     else:
@@ -191,6 +194,9 @@ async def run_shadow_exam_review(
 
         base_cfg, _, _ = await runtime_config(session, workspace.id, require_consent=False)
         cfg = scoring_config(base_cfg, route)
+        if route == "study_strong" and not all(cfg.get(k) for k in ("provider", "model", "base_url", "api_key")):
+            cfg = dict(base_cfg)
+            route_effective = "default_fallback"
 
     run = (
         await session.get(ScoringRun, exam.active_scoring_run_id)
@@ -249,10 +255,10 @@ async def run_shadow_exam_review(
             trace,
             f"shadow.q{eq.order_no}",
             duration_ms=elapsed_ms,
-            span_kind="LLM" if q_meta.qtype in ("open", "code") else "INTERNAL",
             detail={
                 "order_no": eq.order_no,
                 "qtype": q_meta.qtype,
+                "span_kind": "LLM" if q_meta.qtype in ("open", "code") else "INTERNAL",
                 "shadow_points": res.get("points"),
                 "max_points": res.get("max_points"),
                 "verdict": res.get("verdict"),
@@ -304,6 +310,7 @@ async def run_shadow_exam_review(
         "official_exam_score": exam.score,
         "created_at": _utcnow_iso(),
         "route": route,
+        "route_effective": route_effective,
         "provider": cfg.get("provider"),
         "model": cfg.get("model"),
         "judge_version": JUDGE_VERSION,
