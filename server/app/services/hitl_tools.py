@@ -23,7 +23,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import MemoryItem, Question, Skill, ToolInvocation, Workspace
-from app.models.question import SOURCE_PRIVATE, STUDY_CHAT_REVIEW_META
+from app.models.question import SOURCE_PRIVATE
 from app.models.study_chat import StudySession
 from app.models.study_notes import StudyNote, StudyNoteVersion
 from app.services.agent_tools import (
@@ -31,6 +31,7 @@ from app.services.agent_tools import (
     AgentToolSpec,
     StrictToolArgs,
 )
+from app.services.learning_memory import LEARNING_TYPES, invalidate_memory_dependents
 
 ALLOWED_HITL_MEMORY_TYPES = frozenset(
     {"CareerGoal", "Preference", "LearningPreference", "ProjectDecision"}
@@ -73,7 +74,7 @@ class ProposeMemoryCandidateArgs(StrictToolArgs):
 class ProposePracticeQuestionArgs(StrictToolArgs):
     title: str = Field(min_length=6, max_length=500, description="Practice interview question prompt.")
     topic: str = Field(min_length=1, max_length=64, description="Topic slug such as 'rag', 'agent', 'system_design', or 'llm'.")
-    qtype: Literal["open", "mcq", "coding", "behavioral"] = Field(default="open", description="Question format.")
+    qtype: Literal["open", "code"] = Field(default="open", description="Practice question format ('open' or 'code').")
     difficulty: int = Field(default=3, ge=1, le=5, description="Difficulty level from 1 to 5.")
     key_points: list[str] = Field(
         min_length=1,
@@ -131,7 +132,7 @@ async def _persist_proposal_idempotent(
             workspace_id=ctx.workspace_id,
             session_id=ctx.session_id,
             message_id=ctx.message_id,
-            tool_call_id="",
+            tool_call_id=ctx.tool_call_id or "",
             tool_name=tool_name,
             side_effect_level="PROPOSAL_WRITE",
             idempotency_key=idem_key,
@@ -218,6 +219,13 @@ async def _exec_propose_memory_candidate(
                 "error_code": "protected_memory_type",
                 "recovery_hint": f"Memory #{args.supersedes_id} ({old.mtype}) is system-evidenced and cannot be superseded by chat.",
             }
+        if old.status != "ACTIVE":
+            return {
+                "ok": False,
+                "status": "error",
+                "error_code": "supersedes_target_not_active",
+                "recovery_hint": f"Memory #{args.supersedes_id} has status={old.status!r}; only ACTIVE memories can be superseded.",
+            }
 
     idem_key = PROPOSE_MEMORY_CANDIDATE_SPEC.compute_idempotency_key(ctx, args)
     preview_fields = [
@@ -299,6 +307,7 @@ async def _commit_study_note_proposal(
     session: AsyncSession, inv: ToolInvocation, now: datetime
 ) -> dict[str, Any]:
     args = ProposeStudyNoteArgs.model_validate(inv.arguments_json or {})
+    lineage_sessions: list[int] = []
     origin_sid = inv.session_id
     if origin_sid is not None:
         exists_sid = await session.scalar(
@@ -307,36 +316,48 @@ async def _commit_study_note_proposal(
                 StudySession.workspace_id == inv.workspace_id,
             )
         )
-        if exists_sid is None:
+        if exists_sid is not None:
+            lineage_sessions.append(origin_sid)
+        else:
+            origin_sid = None
+
+    # Never overwrite an existing StudyNote bound to `origin_sid` (preserves formal session summary notes
+    # and allows approving multiple distinct HITL topic notes inside one conversation).
+    if origin_sid is not None:
+        occupied = await session.scalar(
+            select(StudyNote.id).where(
+                StudyNote.workspace_id == inv.workspace_id,
+                StudyNote.origin_session_id == origin_sid,
+            )
+        )
+        if occupied is not None:
             origin_sid = None
 
     if origin_sid is None:
         anchor_sess = StudySession(
             workspace_id=inv.workspace_id,
             title=args.title[:80],
-            context={"origin": "hitl_tool_proposal", "invocation_id": inv.id},
+            hidden_at=now,
+            context={
+                "origin": "hitl_tool_proposal",
+                "parent_session_id": inv.session_id,
+                "invocation_id": inv.id,
+            },
         )
         session.add(anchor_sess)
         await session.flush()
         origin_sid = anchor_sess.id
+        if not lineage_sessions:
+            lineage_sessions.append(origin_sid)
 
-    note = await session.scalar(
-        select(StudyNote)
-        .where(
-            StudyNote.workspace_id == inv.workspace_id,
-            StudyNote.origin_session_id == origin_sid,
-        )
-        .with_for_update()
+    note = StudyNote(
+        workspace_id=inv.workspace_id,
+        origin_session_id=origin_sid,
+        title=args.title,
+        updated_at=now,
     )
-    if note is None:
-        note = StudyNote(
-            workspace_id=inv.workspace_id,
-            origin_session_id=origin_sid,
-            title=args.title,
-            updated_at=now,
-        )
-        session.add(note)
-        await session.flush()
+    session.add(note)
+    await session.flush()
 
     body = args.body_markdown
     if args.tags:
@@ -345,20 +366,19 @@ async def _commit_study_note_proposal(
 
     version = StudyNoteVersion(
         note_id=note.id,
-        base_version_id=note.current_version_id,
-        source_version_id=note.current_version_id,
+        base_version_id=None,
+        source_version_id=None,
         title=args.title,
         body=body,
         author="HITL_APPROVED",
         model="hitl",
         sources=[],
-        session_ids=[origin_sid],
+        session_ids=lineage_sessions,
         coverage=[inv.message_id] if inv.message_id else [],
     )
     session.add(version)
     await session.flush()
 
-    note.title = args.title
     note.current_version_id = version.id
     note.updated_at = now
     return {
@@ -376,6 +396,7 @@ async def _commit_memory_proposal(
     if args.mtype not in ALLOWED_HITL_MEMORY_TYPES:
         raise HTTPException(422, f"Disallowed HITL memory type: {args.mtype}")
 
+    old_mem: MemoryItem | None = None
     superseded_id: int | None = None
     if args.supersedes_id is not None:
         old_mem = await session.scalar(
@@ -390,10 +411,8 @@ async def _commit_memory_proposal(
             raise HTTPException(409, f"Target memory #{args.supersedes_id} no longer exists")
         if old_mem.mtype not in ALLOWED_HITL_MEMORY_TYPES:
             raise HTTPException(409, f"Memory #{args.supersedes_id} is system-protected and cannot be superseded")
-        if old_mem.status != "SUPERSEDED":
-            old_mem.status = "SUPERSEDED"
-            old_mem.freshness = "OUTDATED"
-            old_mem.revision = int(old_mem.revision or 1) + 1
+        if old_mem.status != "ACTIVE":
+            raise HTTPException(409, f"Memory #{args.supersedes_id} is already {old_mem.status} and cannot be superseded again")
         superseded_id = old_mem.id
 
     mem = MemoryItem(
@@ -401,6 +420,7 @@ async def _commit_memory_proposal(
         mtype=args.mtype,
         content=args.content,
         source="USER",
+        source_ref=f"memory:{superseded_id}" if superseded_id else f"hitl:{inv.id}",
         status="ACTIVE",
         freshness="CURRENT",
         supersedes_id=superseded_id,
@@ -415,6 +435,17 @@ async def _commit_memory_proposal(
     )
     session.add(mem)
     await session.flush()
+
+    if old_mem is not None:
+        old_mem.status = "SUPERSEDED"
+        old_mem.freshness = "OUTDATED"
+        old_mem.superseded_by = mem.id
+        old_mem.revision = int(old_mem.revision or 1) + 1
+        if old_mem.mtype in LEARNING_TYPES:
+            await invalidate_memory_dependents(
+                session, inv.workspace_id, old_mem.id, "用户在对话审批中更新了所引用的学习记忆"
+            )
+
     return {
         "entity": "memory_item",
         "memory_id": mem.id,
@@ -445,7 +476,6 @@ async def _commit_practice_question_proposal(
     matched_skill_id = await session.scalar(
         select(Skill.id).where(func.lower(Skill.key) == args.topic.lower()).limit(1)
     )
-    weight = round(1.0 / len(args.key_points), 4)
     q_row = Question(
         short_code=short_code,
         workspace_id=inv.workspace_id,
@@ -455,10 +485,16 @@ async def _commit_practice_question_proposal(
         skill_id=matched_skill_id,
         difficulty=args.difficulty,
         source_type=SOURCE_PRIVATE,
-        rubric=[{"criterion": pt, "weight": weight} for pt in args.key_points],
+        rubric={
+            "points": [{"title": pt, "detail": ""} for pt in args.key_points],
+            "key_points": list(args.key_points),
+            "max_points": 5.0,
+            "calibration_status": "UNCALIBRATED",
+        },
         tags=["hitl-practice", args.topic.lower()[:32]],
         generation_meta={
-            **STUDY_CHAT_REVIEW_META,
+            "assessment_use": "PRACTICE_ONLY",
+            "origin": "hitl_practice",
             "hitl_invocation_id": inv.id,
             "session_id": inv.session_id,
             "rubric_calibration_status": "UNCALIBRATED",

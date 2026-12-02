@@ -11,6 +11,33 @@ interface ToolProposalCardProps {
   onUpdated?: (next: ToolProposalBlock) => void;
 }
 
+const EN_LABEL_MAP: Record<string, string> = {
+  标题: "Title",
+  标签: "Tags",
+  篇幅: "Length",
+  记忆类型: "Category",
+  候选内容: "Candidate",
+  替代旧记忆: "Supersedes",
+  "题型 / 难度": "Format / Level",
+  主题域: "Topic",
+  评测隔离: "Isolation",
+};
+
+function localizeTitle(p: ToolProposalBlock, en: boolean): string {
+  if (!en) return p.title;
+  const args = p.arguments ?? {};
+  if (p.tool_name === "propose_study_note" && typeof args.title === "string") {
+    return `Save Study Note: "${args.title}"`;
+  }
+  if (p.tool_name === "propose_memory_candidate" && typeof args.mtype === "string") {
+    return `Confirm Memory (${args.mtype})`;
+  }
+  if (p.tool_name === "propose_practice_question" && typeof args.topic === "string") {
+    return `Add Practice Draft (${args.topic} · L${String(args.difficulty ?? 3)})`;
+  }
+  return p.title;
+}
+
 function toolIcon(toolName: string): IconName {
   if (toolName === "propose_study_note") return "file";
   if (toolName === "propose_memory_candidate") return "memory";
@@ -31,16 +58,12 @@ export function ToolProposalCard({
   const [submitting, setSubmitting] = useState<"approve" | "reject" | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Sync when parent re-fetches fresher revision from DB
-  if (proposal.revision > liveProposal.revision || proposal.status !== liveProposal.status) {
-    if (submitting === null && proposal.revision >= liveProposal.revision) {
-      if (
-        proposal.status !== liveProposal.status ||
-        proposal.revision !== liveProposal.revision
-      ) {
-        setLiveProposal(proposal);
-      }
-    }
+  // Sync when parent passes a different invocation or fresher revision from DB
+  if (proposal.invocation_id !== liveProposal.invocation_id) {
+    setLiveProposal(proposal);
+    setErrorMsg(null);
+  } else if (submitting === null && proposal.revision > liveProposal.revision) {
+    setLiveProposal(proposal);
   }
 
   const status = liveProposal.status;
@@ -102,7 +125,7 @@ export function ToolProposalCard({
       className={`cp-hitl-card cp-hitl-card--${stateTone}`}
       data-hitl-status={status}
       data-tool-name={liveProposal.tool_name}
-      aria-label={liveProposal.title}
+      aria-label={localizeTitle(liveProposal, en)}
     >
       <header className="cp-hitl-head">
         <div className="cp-hitl-title-group">
@@ -113,7 +136,7 @@ export function ToolProposalCard({
             />
             <span className="cp-tabular">{badgeText}</span>
           </span>
-          <h4 className="cp-hitl-title">{liveProposal.title}</h4>
+          <h4 className="cp-hitl-title">{localizeTitle(liveProposal, en)}</h4>
         </div>
         {shortIdem ? (
           <span
@@ -136,8 +159,8 @@ export function ToolProposalCard({
         <dl className="cp-hitl-fields">
           {liveProposal.preview_fields.map((field, idx) => (
             <div key={`${field.label}-${idx}`} className="cp-hitl-field-row">
-              <dt>{field.label}</dt>
-              <dd>{field.value}</dd>
+              <dt>{en ? (EN_LABEL_MAP[field.label] ?? field.label) : field.label}</dt>
+              <dd>{en && field.value === "无" ? "None" : field.value}</dd>
             </div>
           ))}
         </dl>

@@ -19,6 +19,7 @@ from app.models.study_notes import StudyNote, StudyNoteVersion
 from app.services import study_chat as worker
 from app.services.agent_react import BoundedReActBudget, execute_single_agent_tool
 from app.services.agent_tools import AgentToolContext, get_agent_tool_registry
+from app.services.bank_practice import is_private_library_question
 from app.services.hitl_tools import approve_tool_invocation, reject_tool_invocation
 from app.services.llm import LLMCallResult, ToolCallItem
 
@@ -162,26 +163,65 @@ async def test_k2_three_proposal_tools_never_write_until_approved_and_replay_ide
     ).all()
     assert len(versions_after) == 1
 
-    # 3. Approve Memory proposal -> supersedes old_goal atomically
+    # 3. Approve a SECOND distinct note proposal in the same session -> creates a separate StudyNote without overwriting #1!
+    _, s_n_second, blk_n_second = await execute_single_agent_tool(
+        factory,
+        ctx,
+        tc_id="p-n-second",
+        tc_name="propose_study_note",
+        tc_arguments={
+            "title": "第二篇独立子主题笔记：RRF 归一化",
+            "body_markdown": "## RRF 归一化\nk=60 平滑排名差异。",
+            "tags": ["rrf"],
+        },
+        round_no=2,
+        registry=reg,
+        budget=budget,
+    )
+    assert s_n_second.status == "pending_approval" and blk_n_second is not None
+    await approve_tool_invocation(db_session, test_workspace.id, blk_n_second["invocation_id"])
+    notes_two = (
+        await db_session.scalars(select(StudyNote).where(StudyNote.workspace_id == test_workspace.id))
+    ).all()
+    assert len(notes_two) == 2
+
+    # 4. Approve Memory proposal -> supersedes old_goal atomically and populates superseded_by
     mem_approved = await approve_tool_invocation(db_session, test_workspace.id, blk_m1["invocation_id"])
     assert mem_approved["status"] == "EXECUTED"
     await db_session.refresh(old_goal)
     assert old_goal.status == "SUPERSEDED" and old_goal.freshness == "OUTDATED"
+    assert old_goal.superseded_by == mem_approved["result"]["memory_id"]
+
+    # Attempting to supersede an already-SUPERSEDED memory is blocked
+    _, s_stale_sup, _ = await execute_single_agent_tool(
+        factory,
+        ctx,
+        tc_id="p-m-stale",
+        tc_name="propose_memory_candidate",
+        tc_arguments={"mtype": "CareerGoal", "content": "重复替代已失效旧记忆", "supersedes_id": old_goal.id},
+        round_no=3,
+        registry=reg,
+        budget=budget,
+    )
+    assert s_stale_sup.status == "error"
 
     # Rejecting an already-executed proposal raises 409
     with pytest.raises(HTTPException) as exc_info:
         await reject_tool_invocation(db_session, test_workspace.id, blk_m1["invocation_id"])
     assert exc_info.value.status_code == 409
 
-    # 4. Approve Practice Question proposal -> creates workspace-private PRACTICE_ONLY UNCALIBRATED question
+    # 5. Approve Practice Question proposal -> dict rubric + editable/practiceable private library question + PRACTICE_ONLY
     q_approved = await approve_tool_invocation(db_session, test_workspace.id, blk_q1["invocation_id"])
     assert q_approved["status"] == "EXECUTED"
     created_q = await db_session.scalar(
         select(Question).where(Question.id == q_approved["result"]["question_id"])
     )
     assert created_q is not None
-    assert created_q.is_study_chat_review is True
-    assert (created_q.generation_meta or {}).get("rubric_calibration_status") == "UNCALIBRATED"
+    assert isinstance(created_q.rubric, dict)
+    assert created_q.rubric.get("calibration_status") == "UNCALIBRATED"
+    assert len(created_q.rubric.get("points") or []) == 3
+    assert is_private_library_question(created_q, test_workspace.id) is True
+    assert (created_q.generation_meta or {}).get("assessment_use") == "PRACTICE_ONLY"
     await db_session.execute(delete(Question).where(Question.id == created_q.id))
     await db_session.commit()
 
