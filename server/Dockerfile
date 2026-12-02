@@ -35,4 +35,4 @@ COPY token_lifecycle.py ./token_lifecycle.py
 EXPOSE 8000
 
 # 启动顺序: create_all(新库建全/老库补缺表) → 幂等 SQL 迁移(老库补列) → 种子(幂等) → uvicorn
-CMD ["sh", "-c", "python personal_credentials.py check && python bootstrap.py && python migrate.py && python -m app.seed && exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+CMD ["sh", "-c", "python personal_credentials.py check && python bootstrap.py && python migrate.py && python -m app.seed && exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 30"]

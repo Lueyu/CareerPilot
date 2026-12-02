@@ -1,0 +1,37 @@
+{
+  "benchmark": "f1_f4_pg_outbox_and_graceful_drain",
+  "measured_at": "2026-12-02T21:24:10.603676+00:00",
+  "platform": "win32",
+  "scenario_a_kill9_pg_outbox": {
+    "lingering_lease_after_kill": true,
+    "passive_wait_without_f4_lease_seconds": 45.0,
+    "kill_process_ms": 25.2,
+    "node_b_takeover_replay_ms": 8397.02,
+    "total_paid_llm_calls": 1,
+    "zero_double_pay_verified": true,
+    "final_step_status": "SUCCEEDED",
+    "pg_outbox_acknowledged": true
+  },
+  "scenario_b_graceful_drain_fast_completion": {
+    "drain_elapsed_ms": 934.82,
+    "paid_llm_calls": 1,
+    "final_step_status": "SUCCEEDED",
+    "lease_cleared": true,
+    "zero_lost_work": true
+  },
+  "scenario_c_graceful_drain_timeout_immediate_lease_release": {
+    "configured_drain_timeout_ms": 250.0,
+    "actual_lease_release_ms": 492.35,
+    "passive_scoring_lease_ttl_ms": 45000.0,
+    "passive_project_lease_ttl_ms": 180000.0,
+    "final_step_status": "FAILED",
+    "error_category": "OUTCOME_UNKNOWN",
+    "lease_released_immediately": true,
+    "paid_llm_calls": 1
+  },
+  "scenario_d_real_subprocess_shutdown": {
+    "mechanism": "stop_file_windows_cooperative",
+    "exit_code": 0,
+    "shutdown_ms": 848.07
+  }
+}
