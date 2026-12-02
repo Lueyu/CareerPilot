@@ -378,15 +378,16 @@ async def test_k3_persist_trace_links_round_3_and_context_shrink_to_llm_parents(
     sess = StudySession(
         workspace_id=test_workspace.id,
         title="K3 Round 3 Parent Mapping",
-        mode="flash",
         active_mode="free",
     )
     db_session.add(sess)
     await db_session.flush()
     msg = StudyMessage(
         session_id=sess.id,
+        request_id="k3-r3-parent-map",
         role="assistant",
         status="generating",
+        action="ask",
         content="done",
     )
     db_session.add(msg)
@@ -410,20 +411,20 @@ async def test_k3_persist_trace_links_round_3_and_context_shrink_to_llm_parents(
             ]
         },
     }
-    coach: dict = {"trace": dict(trace_payload)}
-    await chat_worker._persist_study_chat_otel_trace(
-        workspace_id=test_workspace.id,
-        session_obj=sess,
-        message_id=msg.id,
-        content_text="done",
-        coach=coach,
-        trace=trace_payload,
-        failed=False,
-    )
+    coach: dict = {"mode": "flash"}
+    turn = {
+        "row": sess,
+        "message_id": msg.id,
+        "attempt": 1,
+        "action": "ask",
+        "question": "q",
+        "coach": coach,
+    }
+    await chat_worker._persist_study_chat_otel_trace(turn, trace_payload, status="completed")
 
-    spans = coach["trace"]["spans"]
+    spans = trace_payload["spans"]
     by_name = {s["name"]: s for s in spans}
-    round1_llm = [s for s in spans if s["name"] == "gen_ai.chat · Round 1"][0]
+    round1_llm = by_name["gen_ai.chat · Round 1"]
     round2_llm = by_name["gen_ai.chat · tool_followup"]
     round3_healed = by_name["gen_ai.chat · context_shrink"]
     assert round3_healed["status"] == TraceSpan.STATUS_HEALED
