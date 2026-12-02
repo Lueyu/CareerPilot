@@ -78,9 +78,13 @@ async def record_review_feedback(
 
 
 async def load_review_feedback(
-    session: AsyncSession, workspace_id: int, skill_keys: Sequence[str]
+    session: AsyncSession,
+    workspace_id: int,
+    skill_keys: Sequence[str],
+    *,
+    query: str = "",
 ) -> list[dict]:
-    """Return brief, recent cases scoped to the requested skills and workspace."""
+    """Return brief, relevance-and-decay-ranked cases scoped to the requested skills and workspace."""
     keys = {key for key in skill_keys if key}
     if not keys:
         return []
@@ -96,9 +100,15 @@ async def load_review_feedback(
                 MemoryItem.meta["skill_key"].as_string().in_(keys),
             )
             .order_by(MemoryItem.id.desc())
-            .limit(MAX_REVIEW_CASES)
+            .limit(40 if query.strip() else MAX_REVIEW_CASES)
         )
     ).all()
+    if query.strip() and len(rows) > 1:
+        from app.services.memory_ranking import rank_memories_hybrid
+
+        rows = [row for row, _ in rank_memories_hybrid(rows, query.strip())[:MAX_REVIEW_CASES]]
+    else:
+        rows = rows[:MAX_REVIEW_CASES]
     return [
         {
             "memory_id": row.id,

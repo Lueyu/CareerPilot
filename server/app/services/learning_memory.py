@@ -31,8 +31,15 @@ async def attach_learning_context(session, goal):
     rows = (await session.scalars(select(MemoryItem).where(MemoryItem.workspace_id == goal.workspace_id,
         MemoryItem.mtype.in_(LEARNING_TYPES), MemoryItem.status == 'ACTIVE', MemoryItem.freshness == 'CURRENT',
         MemoryItem.confirmed_at.is_not(None)).order_by(MemoryItem.id.desc()).limit(100))).all()
-    relevant = [row for row in rows if eligible_learning(row)
-                and set((row.meta or {}).get('skill_ids', [])).intersection(goal.skill_ids)][:5]
+    candidates = [row for row in rows if eligible_learning(row)
+                  and set((row.meta or {}).get('skill_ids', [])).intersection(goal.skill_ids)]
+    if len(candidates) > 1:
+        from app.services.memory_ranking import rank_memories_hybrid
+
+        goal_query = f"{goal.target_behavior or ''} {(goal.origin_refs or {}).get('criterion_id', '')}".strip()
+        relevant = [row for row, _ in rank_memories_hybrid(candidates, goal_query)[:5]]
+    else:
+        relevant = candidates[:5]
     refs = [{'id': row.id, 'revision': row.revision, 'content': row.content,
              'origin_refs': (row.meta or {}).get('origin_refs')} for row in relevant]
     goal.meta = {**(goal.meta or {}), 'source_memories': refs,
