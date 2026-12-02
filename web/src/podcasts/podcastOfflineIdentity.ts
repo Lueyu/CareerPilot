@@ -80,6 +80,18 @@ export async function recordPodcastDeviceLogin(token: string) {
   window.dispatchEvent(new Event(identityEvent));
 }
 
+export function recordAuthenticatedDeviceSession(accountKey: string) {
+  const account = accountKey.trim();
+  if (!account) return;
+  const epoch = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  sessionStorage.setItem(legacyAccountKey, account);
+  localStorage.setItem(legacyAccountKey, account);
+  localStorage.setItem(legacySessionKey, epoch);
+  window.dispatchEvent(new Event(identityEvent));
+}
+
 export function watchPodcastIdentity(onChange: () => void) {
   const keys = [legacySessionKey, legacyAccountKey, registeredSessionKey, 'cp-workspace', 'cp-login-workspace', ticketKey];
   const storage = (event: StorageEvent) => {

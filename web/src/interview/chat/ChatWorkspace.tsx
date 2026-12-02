@@ -23,6 +23,7 @@ import { Icon as KitIcon } from "../kit/Icon";
 import { AIThinkingOrb } from "../kit/MotionFeedback";
 import { InlineExamTaskCard } from "../tasks/InlineExamTaskCard";
 import { useTaskCenter } from "../tasks/TaskCenterContext";
+import FirstActionStarters from "../onboarding/FirstActionStarters";
 import Composer, { type ComposerMode } from "./Composer";
 import ContextInspector, { type InspectorTab } from "./ContextInspector";
 import {
@@ -1020,6 +1021,10 @@ function Conversation({
                       <span>{label("粘贴 JD 对标能力差距", "Paste JD to benchmark gaps")}</span>
                     </button>
                   </div>
+                  <FirstActionStarters
+                    onStartLiveExam={() => open("exam")}
+                    onStartMock={() => handleModeChange("mock")}
+                  />
                 </section>
               )}
 

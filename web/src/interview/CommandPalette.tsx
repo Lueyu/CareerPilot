@@ -18,6 +18,8 @@ interface CommandPaletteProps {
   onClose: () => void;
   onOpenMemory: () => void;
   onToggleTheme: () => void;
+  onReplayWizard?: () => void;
+  onReplayTour?: () => void;
   dark: boolean;
 }
 
@@ -83,6 +85,8 @@ export default function CommandPalette({
   onClose,
   onOpenMemory,
   onToggleTheme,
+  onReplayWizard,
+  onReplayTour,
   dark,
 }: CommandPaletteProps) {
   const locale = useLocale();
@@ -291,6 +295,30 @@ export default function CommandPalette({
         keywords: "切换中/英文 switch language locale zh en 语言 中英文",
         run: () => setLocale(locale === "en" ? "zh-CN" : "en"),
       },
+      ...(onReplayTour
+        ? [
+            {
+              id: "cmd-replay-tour",
+              icon: "target" as IconName,
+              title: english ? "Replay interactive product tour" : "重播 5 步界面导览",
+              meta: english ? "Spotlight guide" : "交互导览",
+              keywords: "重播导览 界面导览 tour spotlight guide 新手 引导",
+              run: () => onReplayTour(),
+            },
+          ]
+        : []),
+      ...(onReplayWizard
+        ? [
+            {
+              id: "cmd-replay-wizard",
+              icon: "sparkles" as IconName,
+              title: english ? "Replay 60s onboarding wizard" : "重新体验 60 秒就绪向导",
+              meta: english ? "Setup wizard" : "新手向导",
+              keywords: "新手向导 onboarding wizard 岗位校准 模型配置 重播",
+              run: () => onReplayWizard(),
+            },
+          ]
+        : []),
     ];
 
     const filteredCommands = kw
@@ -382,6 +410,8 @@ export default function CommandPalette({
     navigate,
     onOpenMemory,
     onToggleTheme,
+    onReplayWizard,
+    onReplayTour,
   ]);
 
   const flatItems = useMemo(() => groups.flatMap((group) => group.items), [groups]);

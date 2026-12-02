@@ -29,7 +29,6 @@ from app.config import get_settings
 from app.db import get_session
 from app.i18n import message as localized_message
 from app.i18n import negotiated_language
-from app.observability import current_correlation_id
 from app.models import (
     AppSetting,
     ContentPublication,
@@ -56,6 +55,7 @@ from app.models import (
     Workspace,
     WorkspaceMember,
 )
+from app.observability import current_correlation_id
 from app.services.github_publish import get_github_token, set_github_token_cache
 from app.services.llm import adapter, get_llm_config, set_llm_config_cache
 from app.services.llm_endpoint_config import endpoint, resolve_llm_config
@@ -90,14 +90,29 @@ def _workspace_view(ws: Workspace) -> dict:
 
 @router.get("/settings/workspaces")
 async def list_workspaces(session: AsyncSession = Depends(get_session), scope: AuthenticatedPrincipal = Depends(require_auth)):
+    from sqlalchemy import or_
+
+    from app.models.auth import AuthAccount
+
     cfg = get_settings()
     statement = select(Workspace).order_by(Workspace.is_demo, Workspace.id)
     if not scope.is_owner:
-        statement = statement.where(Workspace.id == scope.workspace_id)
+        if scope.account_id is not None:
+            statement = statement.where(
+                or_(Workspace.id == scope.workspace_id, (Workspace.slug == "demo") & Workspace.is_demo.is_(True))
+            )
+        else:
+            statement = statement.where(Workspace.id == scope.workspace_id)
     else:
-        statement = statement.where(Workspace.id.not_in(tenant_workspace_ids()))
+        non_owner_ws = select(AuthAccount.workspace_id).where(AuthAccount.is_owner.is_(False))
+        statement = statement.where(Workspace.id.not_in(tenant_workspace_ids()), Workspace.id.not_in(non_owner_ws))
     rows = (await session.scalars(statement)).all()
-    return {"workspaces": [_workspace_view(ws) for ws in rows], "default_slug": rows[0].slug if not scope.is_owner and rows else cfg.default_workspace_slug}
+    default_slug = cfg.default_workspace_slug
+    if not scope.is_owner:
+        own = next((ws for ws in rows if ws.id == scope.workspace_id), None)
+        if own is not None:
+            default_slug = own.slug
+    return {"workspaces": [_workspace_view(ws) for ws in rows], "default_slug": default_slug}
 
 
 @router.post("/settings/workspaces/personal", dependencies=[Depends(require_local_owner)])
@@ -668,13 +683,20 @@ def _merge_billing_setting(
 
 class LlmReadiness(BaseModel):
     configured: bool
+    source: str = "none"
 
 
-@router.get("/settings/llm/readiness", dependencies=[Depends(require_local_owner)])
-async def get_llm_readiness(ws: Workspace = Depends(get_workspace)) -> LlmReadiness | None:
+@router.get("/settings/llm/readiness")
+async def get_llm_readiness(
+    ws: Workspace = Depends(get_workspace),
+    scope: AuthenticatedPrincipal = Depends(require_auth),
+) -> LlmReadiness | None:
     if ws.is_demo:
         return None
-    return LlmReadiness(configured=_llm_configured(await get_llm_config()))
+    from app.services.llm import get_workspace_llm_config
+
+    cfgv = await get_workspace_llm_config(ws.id, is_owner=scope.is_owner)
+    return LlmReadiness(configured=_llm_configured(cfgv), source=str(cfgv.get("source", "none")))
 
 
 async def _load_billing_snapshot(cfgv: dict) -> dict:
@@ -907,6 +929,240 @@ async def test_llm(
     if config_payload is not None:
         response_data["config"] = config_payload
     return response_data
+
+
+# --------------------------------------------------------------------------
+# 多用户双轨模型配置: 工作区专属 BYOK + Owner 共享默认模型开关 (v4.7)
+# --------------------------------------------------------------------------
+class LlmSharingUpdate(BaseModel):
+    enabled: bool
+    per_workspace_daily_limit_cny: str | None = None
+
+
+class WorkspaceLlmUpdate(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+
+
+class WorkspaceLlmTest(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    save_on_success: bool = False
+
+
+async def _workspace_llm_payload(ws: Workspace, *, is_owner: bool) -> dict:
+    from app.services.llm import get_llm_sharing_config, get_workspace_llm_config, workspace_llm_setting_key
+
+    effective = await get_workspace_llm_config(ws.id, is_owner=is_owner)
+    sharing = await get_llm_sharing_config()
+    key = workspace_llm_setting_key(ws.id)
+    has_byok = False
+    try:
+        from app.db import SessionLocal
+
+        async with SessionLocal() as s:
+            row = (await s.execute(select(AppSetting).where(AppSetting.key == key))).scalar_one_or_none()
+        has_byok = bool(row and isinstance(row.value, dict) and open_setting(key, row.value).get("api_key"))
+    except Exception:
+        has_byok = False
+
+    return {
+        "active": _llm_configured(effective),
+        "source": effective.get("source", "none"),
+        "has_byok": has_byok,
+        "provider": effective.get("provider") or None,
+        "base_url": effective.get("base_url") or None,
+        "model": effective.get("model") or None,
+        "api_key_set": bool(effective.get("api_key")),
+        "preset_id": detect_preset_id(effective.get("provider"), effective.get("base_url")),
+        "presets": serialize_presets(),
+        "sharing_enabled": bool(sharing["enabled"]),
+        "daily_limit_cny": sharing["per_workspace_daily_limit_cny"],
+    }
+
+
+@router.get("/settings/llm-sharing", dependencies=[Depends(require_local_owner)])
+async def get_llm_sharing():
+    from app.services.llm import get_llm_sharing_config
+
+    return await get_llm_sharing_config()
+
+
+@router.put("/settings/llm-sharing", dependencies=[Depends(require_local_owner)])
+async def update_llm_sharing(
+    body: LlmSharingUpdate,
+    session: AsyncSession = Depends(get_session),
+):
+    from app.services.llm import LLM_SHARING_SETTING_KEY, get_llm_sharing_config
+
+    current = await get_llm_sharing_config()
+    limit_raw = (body.per_workspace_daily_limit_cny or current["per_workspace_daily_limit_cny"]).strip()
+    try:
+        limit_val = float(limit_raw)
+        if limit_val <= 0 or limit_val > 10000:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(status_code=422, detail="单工作区日预算上限需为 0 到 10000 之间的正数。") from None
+
+    payload = {"enabled": bool(body.enabled), "per_workspace_daily_limit_cny": f"{limit_val:.2f}"}
+    row = (
+        await session.execute(select(AppSetting).where(AppSetting.key == LLM_SHARING_SETTING_KEY).with_for_update())
+    ).scalar_one_or_none()
+    if row:
+        row.value = payload
+    else:
+        session.add(AppSetting(key=LLM_SHARING_SETTING_KEY, value=payload))
+    await session.commit()
+    return payload
+
+
+@router.get("/settings/workspace-llm")
+async def get_workspace_llm(
+    ws: Workspace = Depends(get_workspace),
+    scope: AuthenticatedPrincipal = Depends(require_auth),
+):
+    return await _workspace_llm_payload(ws, is_owner=scope.is_owner)
+
+
+@router.put("/settings/workspace-llm")
+async def update_workspace_llm(
+    body: WorkspaceLlmUpdate,
+    ws: Workspace = Depends(get_workspace),
+    scope: AuthenticatedPrincipal = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    from app.services.llm import workspace_llm_setting_key
+
+    if ws.is_demo:
+        raise HTTPException(status_code=403, detail="演示工作区不支持写入模型密钥。")
+    key = workspace_llm_setting_key(ws.id)
+    row = (await session.execute(select(AppSetting).where(AppSetting.key == key).with_for_update())).scalar_one_or_none()
+    existing = open_setting(key, row.value) if row and isinstance(row.value, dict) else {}
+
+    raw = {k: v.strip() for k, v in body.model_dump(exclude_none=True).items() if isinstance(v, str) and v.strip()}
+    if not raw:
+        raise HTTPException(status_code=422, detail=localized_message("errors.there_are_no_fields_to_update"))
+
+    merged = {**existing, **raw}
+    if not (merged.get("provider") and merged.get("base_url") and merged.get("model") and merged.get("api_key")):
+        raise HTTPException(status_code=422, detail="请完整填写服务商、接口地址、模型名称与 API Key。")
+
+    await validate_model_url(merged["base_url"])
+    sealed = seal_setting(key, merged)
+    if row:
+        row.value = sealed
+    else:
+        session.add(AppSetting(key=key, value=sealed))
+    await session.commit()
+    return await _workspace_llm_payload(ws, is_owner=scope.is_owner)
+
+
+@router.delete("/settings/workspace-llm")
+async def delete_workspace_llm(
+    ws: Workspace = Depends(get_workspace),
+    scope: AuthenticatedPrincipal = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
+):
+    from app.services.llm import workspace_llm_setting_key
+
+    key = workspace_llm_setting_key(ws.id)
+    await session.execute(delete(AppSetting).where(AppSetting.key == key))
+    await session.commit()
+    return await _workspace_llm_payload(ws, is_owner=scope.is_owner)
+
+
+@router.post("/settings/workspace-llm/test")
+async def test_workspace_llm(
+    body: WorkspaceLlmTest,
+    ws: Workspace = Depends(get_workspace),
+    scope: AuthenticatedPrincipal = Depends(require_auth),
+    request: Request = None,
+    session: AsyncSession = Depends(get_session),
+):
+    from app.services.llm import get_workspace_llm_config, prompt_messages, workspace_llm_setting_key
+
+    lang = negotiated_language(request.headers.get("accept-language", "")) if isinstance(request, Request) else "zh-CN"
+    req_id = getattr(getattr(request, "state", None), "request_id", None) or current_correlation_id()
+
+    current = await get_workspace_llm_config(ws.id, is_owner=scope.is_owner)
+    raw = {
+        k: v.strip()
+        for k, v in body.model_dump(exclude_none=True, exclude={"save_on_success"}).items()
+        if isinstance(v, str) and v.strip()
+    }
+    cfgv = {**current, **raw}
+    if not (cfgv.get("provider") and cfgv.get("base_url") and cfgv.get("model") and cfgv.get("api_key")):
+        err_obj = build_error_object(
+            "LLM_NOT_CONFIGURED",
+            lang=lang,
+            context={"provider": cfgv.get("provider"), "base_url": cfgv.get("base_url"), "model": cfgv.get("model")},
+            request_id=req_id,
+            status=422,
+        )
+        return {
+            "ok": False,
+            "saved": False,
+            "latency_ms": 0,
+            "model": cfgv.get("model"),
+            "error": err_obj["message"],
+            "error_detail": err_obj,
+        }
+
+    await validate_model_url(cfgv["base_url"])
+    t0 = time.monotonic()
+    result = await adapter.complete(
+        prompt_messages("你是连接测试助手。", "请只回复两个字符: OK"),
+        cfg=cfgv,
+        timeout=30.0,
+        billing_scope=BillingScope(ws.id, "settings:workspace_llm_test"),
+    )
+    latency_ms = int((time.monotonic() - t0) * 1000)
+    if not result.ok:
+        err_code, err_ctx, err_retry = classify_llm_error(
+            result.error,
+            cfg=cfgv,
+            upstream_error=result.upstream_error,
+            stream_error=(result.meta or {}).get("stream_error"),
+        )
+        err_obj = build_error_object(err_code, lang=lang, context=err_ctx, retry_after=err_retry, request_id=req_id)
+        return {
+            "ok": False,
+            "saved": False,
+            "latency_ms": latency_ms,
+            "model": cfgv.get("model"),
+            "error": err_obj["message"],
+            "error_detail": err_obj,
+        }
+
+    saved = False
+    if body.save_on_success and not ws.is_demo:
+        key = workspace_llm_setting_key(ws.id)
+        to_save = {
+            "provider": cfgv["provider"],
+            "base_url": cfgv["base_url"],
+            "model": cfgv["model"],
+            "api_key": cfgv["api_key"],
+        }
+        row = (await session.execute(select(AppSetting).where(AppSetting.key == key).with_for_update())).scalar_one_or_none()
+        sealed = seal_setting(key, to_save)
+        if row:
+            row.value = sealed
+        else:
+            session.add(AppSetting(key=key, value=sealed))
+        await session.commit()
+        saved = True
+
+    return {
+        "ok": True,
+        "saved": saved,
+        "latency_ms": latency_ms,
+        "model": cfgv.get("model"),
+        "config": await _workspace_llm_payload(ws, is_owner=scope.is_owner),
+    }
 
 
 # --------------------------------------------------------------------------

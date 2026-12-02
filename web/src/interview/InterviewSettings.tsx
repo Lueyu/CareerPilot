@@ -19,6 +19,7 @@ import { Icon, type IconName } from "./kit/Icon";
 import { ConfirmDialog } from "./kit/MotionFeedback";
 import { HardwareToggle, LiquidSegmented, TactileButton } from "./kit/TactileControls";
 import { useTactileSoundPreference } from "./kit/tactileFeedback";
+import AccountSecuritySection from "./settings/AccountSecuritySection";
 
 type Label = (zh: string, en: string) => string;
 type LlmConfigSource = "db" | "env" | "none";
@@ -1426,6 +1427,7 @@ export default function InterviewSettings() {
   const label: Label = (zh, en) => (english ? en : zh);
   const { preference, setPreference } = useInterviewAppearance();
   const { soundEnabled, setSoundEnabled } = useTactileSoundPreference();
+  const { isOwner } = useWorkspaceSession();
   const [searchParams] = useSearchParams();
   const highlightLlmTest =
     searchParams.get("testLlm") === "1" || searchParams.get("focus") === "llm";
@@ -1483,7 +1485,8 @@ export default function InterviewSettings() {
           />
         </div>
       </SettingsCard>
-      <ModelForm label={label} highlightTest={highlightLlmTest} />
+      {isOwner && <ModelForm label={label} highlightTest={highlightLlmTest} />}
+      <AccountSecuritySection />
       <AccountForm label={label} />
       <DiagnosticsCard label={label} />
       <SettingsCard
