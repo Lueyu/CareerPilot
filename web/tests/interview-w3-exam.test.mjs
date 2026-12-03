@@ -92,16 +92,16 @@ test("examState handles all 6 question formats, structured answers, and inline b
   );
 });
 
-test("ExamConfiguration renders all 6 format cards with PrecisionSteppers, AI Live source, and duration RotaryKnob", () => {
+test("ExamConfiguration renders all 7 format cards with PrecisionSteppers, AI Live source, and duration RotaryKnob", () => {
   const view = renderElement(h(MemoryRouter, null, h(ExamConfiguration, { topic: "Agent 幂等" })));
   try {
     const cards = view.root.findAll((n) => typeof n.props?.["data-format"] === "string");
     assert.deepEqual(
       cards.map((c) => c.props["data-format"]),
-      ["single_choice", "multi_choice", "fill_blank", "spot_bug", "open", "code"],
+      ["single_choice", "multi_choice", "fill_blank", "spot_bug", "open", "case_proposal", "code"],
     );
     const steppers = view.root.findAllByProps({ role: "spinbutton" });
-    assert.equal(steppers.length, 6);
+    assert.equal(steppers.length, 7);
     const knob = view.root.findByProps({ role: "slider" });
     assert.equal(knob.props["aria-valuetext"], "30 min");
     const mixFieldset = view.root.findByProps({ "aria-labelledby": "cp-exam-mix-heading" });

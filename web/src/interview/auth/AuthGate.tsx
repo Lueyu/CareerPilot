@@ -18,7 +18,14 @@ import {
   type LinkedIdentity,
 } from '../../api/auth';
 import { requiresLocalLogin } from '../../api/client';
-import { beginCookieWorkspace, beginLocalSession, clearLocalSession } from '../../api/localTransport';
+import {
+  beginCookieWorkspace,
+  beginLocalSession,
+  clearLocalSession,
+  localAccountScope,
+  localWorkspace,
+  switchLocalWorkspace,
+} from '../../api/localTransport';
 import { useLocale, useT } from '../../i18n';
 import {
   invalidatePodcastDeviceSession,
@@ -47,6 +54,9 @@ export interface WorkspaceSessionValue {
   isDeveloper: boolean;
   authMethod: AuthMethod;
   identities: LinkedIdentity[];
+  activeWorkspace: string;
+  sessionNamespaceKey: string;
+  switchWorkspace: (slug: string) => void;
   refreshSession: () => Promise<void>;
 }
 
@@ -59,6 +69,9 @@ const WorkspaceSessionContext = createContext<WorkspaceSessionValue>({
   isDeveloper: false,
   authMethod: 'password',
   identities: [],
+  activeWorkspace: 'personal',
+  sessionNamespaceKey: 'anon:personal',
+  switchWorkspace: () => {},
   refreshSession: async () => {},
 });
 
@@ -67,11 +80,13 @@ export function WorkspaceSessionProviderForTest({
   isOwner = false,
   isDeveloper = false,
   accountTier = 'standard',
+  activeWorkspace = 'personal',
 }: {
   children: ReactNode;
   isOwner?: boolean;
   isDeveloper?: boolean;
   accountTier?: AccountTier;
+  activeWorkspace?: string;
 }) {
   const val = useMemo<WorkspaceSessionValue>(
     () => ({
@@ -83,9 +98,12 @@ export function WorkspaceSessionProviderForTest({
       isDeveloper,
       authMethod: 'password',
       identities: [],
+      activeWorkspace,
+      sessionNamespaceKey: `test:${activeWorkspace}`,
+      switchWorkspace: () => {},
       refreshSession: async () => {},
     }),
-    [isOwner, isDeveloper, accountTier],
+    [isOwner, isDeveloper, accountTier, activeWorkspace],
   );
   return <WorkspaceSessionContext.Provider value={val}>{children}</WorkspaceSessionContext.Provider>;
 }
@@ -98,7 +116,9 @@ type AuthScreenMode = 'account' | 'reset' | 'pat' | 'recovery';
 
 function hasStoredPatSession(): boolean {
   try {
-    const token = globalThis.sessionStorage?.getItem('cp-login-token');
+    const acct = globalThis.sessionStorage?.getItem?.('cp-login-account');
+    if (acct && acct !== 'pat') return false;
+    const token = globalThis.sessionStorage?.getItem?.('cp-login-token');
     if (!token) return false;
     const secure = typeof globalThis.isSecureContext === 'boolean' ? globalThis.isSecureContext : false;
     return !secure || podcastDeviceLoginState() === 'active';
@@ -185,6 +205,18 @@ function AuthGateCore({
     isReset: boolean;
   } | null>(null);
   const [wechatOpen, setWechatOpen] = useState(false);
+  const [activeWorkspace, setActiveWorkspace] = useState<string>(() => localWorkspace());
+  const [accountScope, setAccountScope] = useState<string>(() => localAccountScope());
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const onSessionChanged = () => {
+      setActiveWorkspace(localWorkspace());
+      setAccountScope(localAccountScope());
+    };
+    window.addEventListener('cp-session-changed', onSessionChanged);
+    return () => window.removeEventListener('cp-session-changed', onSessionChanged);
+  }, []);
 
   const oauthError = useMemo(() => {
     const params = new URLSearchParams(nav.search);
@@ -196,20 +228,30 @@ function AuthGateCore({
     try {
       const existingPat =
         rawPat ||
-        (resp.auth_method === 'pat' ? globalThis.sessionStorage?.getItem('cp-login-token') || '' : '');
+        (resp.auth_method === 'pat' ? globalThis.sessionStorage?.getItem?.('cp-login-token') || '' : '');
       if (existingPat) {
         beginLocalSession(slug, existingPat);
         if (rawPat) void recordPodcastDeviceLogin(rawPat).catch(() => undefined);
       } else {
-        beginCookieWorkspace(slug);
+        beginCookieWorkspace(slug, resp.account?.id ?? null);
         const key = resp.account
           ? `account:${resp.account.id}:${resp.workspace.id}`
           : `pat:${resp.workspace.id}`;
         recordAuthenticatedDeviceSession(key);
       }
+      setActiveWorkspace(localWorkspace());
+      setAccountScope(localAccountScope());
     } catch {
       /* storage optional */
     }
+  }, []);
+
+  const switchWorkspace = useCallback((slug: string) => {
+    const nextSlug = slug.trim();
+    if (!nextSlug) return;
+    switchLocalWorkspace(nextSlug);
+    setActiveWorkspace(nextSlug);
+    setAccountScope(localAccountScope());
   }, []);
 
   const refreshSession = useCallback(async () => {
@@ -282,22 +324,44 @@ function AuthGateCore({
     }
   }, []);
 
-  const contextValue = useMemo<WorkspaceSessionValue>(() => {
-    const acct = session?.account ?? null;
-    const tier: AccountTier = acct?.account_tier === 'developer' ? 'developer' : 'standard';
-    const isDev = acct ? tier === 'developer' : Boolean(session?.is_owner);
-    return {
+  const acct = session?.account ?? null;
+  const accountTier: AccountTier = acct?.account_tier === 'developer' ? 'developer' : 'standard';
+  const isDeveloper = acct ? accountTier === 'developer' : Boolean(session?.is_owner);
+
+  const sessionNamespaceKey = useMemo(() => {
+    const who =
+      accountScope ||
+      (session?.account?.id != null ? String(session.account.id) : session?.auth_method || 'init');
+    return `${who}:${activeWorkspace}`;
+  }, [accountScope, session?.account?.id, session?.auth_method, activeWorkspace]);
+
+  const contextValue = useMemo<WorkspaceSessionValue>(
+    () => ({
       canSignOut: requiresLocalLogin,
       signOut,
       account: acct,
       isOwner: session ? Boolean(session.is_owner) : true,
-      accountTier: tier,
-      isDeveloper: isDev,
+      accountTier,
+      isDeveloper,
       authMethod: session?.auth_method ?? 'pat',
       identities: session?.identities ?? [],
+      activeWorkspace,
+      sessionNamespaceKey,
+      switchWorkspace,
       refreshSession,
-    };
-  }, [session, signOut, refreshSession]);
+    }),
+    [
+      session,
+      acct,
+      signOut,
+      accountTier,
+      isDeveloper,
+      activeWorkspace,
+      sessionNamespaceKey,
+      switchWorkspace,
+      refreshSession,
+    ],
+  );
 
   if (checking) {
     return (

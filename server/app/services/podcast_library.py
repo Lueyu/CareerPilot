@@ -19,16 +19,20 @@ from app.models.podcast import (
     PodcastSource,
 )
 from app.services.answer_guides import current_reference
-from app.services.bank_practice import bank_list_question_clause
+from app.services.bank_practice import bank_list_question_clause, is_shared_public_bank_allowed
 from app.services.experienced_bank import list_installed_pack
 from app.services.learning_exposure import EVENT_KIND
 
 
 async def source_filters(session, workspace_id):
-    pack = await list_installed_pack(session)
-    experienced = [question["id"] for domain in pack["domains"] for question in domain["questions"]]
+    base_clause = bank_list_question_clause(workspace_id)
+    if await is_shared_public_bank_allowed(session, workspace_id):
+        pack = await list_installed_pack(session)
+        experienced = [question["id"] for domain in pack["domains"] for question in domain["questions"]]
+        if experienced:
+            base_clause = or_(base_clause, Question.id.in_(experienced))
     return (
-        or_(bank_list_question_clause(workspace_id), Question.id.in_(experienced)),
+        base_clause,
         Question.answer_html.op("~")(r"[^[:space:]]"),
     )
 

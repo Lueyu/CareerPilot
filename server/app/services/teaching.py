@@ -90,10 +90,17 @@ async def _collect_material(session, skill_id: int | None, skill_key: str | None
         cond.append(Question.skill_id == skill_id)
     if skill_key:
         cond.append(Question.topic == skill_key)
+    from app.services.bank_practice import visible_question_workspace_clause
+
+    ws_clause = (
+        visible_question_workspace_clause(workspace_id)
+        if workspace_id is not None
+        else Question.workspace_id.is_(None)
+    )
     rows = (
         await session.execute(
             select(Question)
-            .where(or_(*cond), or_(Question.workspace_id.is_(None), Question.workspace_id == workspace_id))
+            .where(or_(*cond), ws_clause)
             .order_by(Question.difficulty.asc())
             .limit(limit)
         )

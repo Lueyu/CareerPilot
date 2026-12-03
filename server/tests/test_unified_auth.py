@@ -33,6 +33,8 @@ async def clean_auth(db_session):
 
 @pytest.mark.asyncio
 async def test_first_registration_claims_personal_as_owner_and_second_is_isolated(db_session, clean_auth):
+    from app.config import get_settings
+
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as client:
         # Providers report no accounts yet
@@ -41,24 +43,42 @@ async def test_first_registration_claims_personal_as_owner_and_second_is_isolate
         assert prov.json()["has_any_account"] is False
         assert prov.json()["registration_enabled"] is True
 
-        # NIST simplified password: 8+ lowercase phrase without symbols succeeds
+        # NIST simplified password: 8+ lowercase phrase without symbols succeeds.
+        # Public registration NEVER auto-claims personal or becomes owner!
         reg1 = await client.post(
             "/api/v1/auth/register",
             json={"username": "alice_owner", "password": "simplephrase", "remember_me": True},
         )
         assert reg1.status_code == 201, reg1.text
         body1 = reg1.json()
-        assert body1["is_owner"] is True
-        assert body1["workspace"]["slug"] == "personal"
+        assert body1["is_owner"] is False
+        assert body1["account"]["is_owner"] is False
+        assert body1["account"]["account_tier"] == "standard"
+        assert body1["workspace"]["slug"].startswith("u-alice-owner")
         assert body1["requires_onboarding"] is True
         assert len(body1["recovery_code"].replace("-", "")) == 32
         assert "cp_session" in reg1.cookies
 
-        # Cookie session authenticates /auth/me & /settings/overview
+        # Before claiming owner, cannot access personal or owner-only endpoints
+        assert (await client.get("/api/v1/settings/llm-sharing")).status_code == 403
+        assert (await client.get("/api/v1/settings/overview", headers={"X-Workspace": "personal"})).status_code == 404
+
+        # Explicit claim-owner with valid server API_TOKEN promotes alice_owner & attaches personal
+        claim = await client.post("/api/v1/auth/claim-owner", json={"api_token": get_settings().api_token})
+        assert claim.status_code == 200, claim.text
+        claim_body = claim.json()
+        assert claim_body["is_owner"] is True
+        assert claim_body["account"]["is_owner"] is True
+        assert claim_body["account"]["account_tier"] == "standard"
+        assert claim_body["workspace"]["slug"] == "personal"
+
+        # Cookie session authenticates /auth/me & /settings/overview as owner on personal
         me1 = await client.get("/api/v1/auth/me")
         assert me1.status_code == 200
         assert me1.json()["account"]["username"] == "alice_owner"
+        assert me1.json()["account"]["account_tier"] == "standard"
         assert me1.json()["is_owner"] is True
+        assert me1.json()["workspace"]["slug"] == "personal"
 
         ov1 = await client.get("/api/v1/settings/overview")
         assert ov1.status_code == 200
@@ -73,6 +93,7 @@ async def test_first_registration_claims_personal_as_owner_and_second_is_isolate
         assert reg2.status_code == 201, reg2.text
         body2 = reg2.json()
         assert body2["is_owner"] is False
+        assert body2["account"]["account_tier"] == "standard"
         assert body2["workspace"]["slug"].startswith("u-bob-member")
 
         # Cannot touch owner-only LLM sharing setting

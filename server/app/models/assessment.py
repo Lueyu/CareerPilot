@@ -76,6 +76,7 @@ class AssessmentJudgeCache(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     cache_key: Mapped[str] = mapped_column(String(64))
+    workspace_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
     question_version: Mapped[str] = mapped_column(String(64))
     answer_sha256: Mapped[str] = mapped_column(String(64))
     rubric_version: Mapped[str] = mapped_column(String(64))

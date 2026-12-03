@@ -12,7 +12,7 @@ import { WorkspaceRoutes } from './WorkspaceRoutes';
 import StudyShell from './components/StudyShell';
 import StudyNotebook from './pages/StudyNotebook';
 import StudyChat from './pages/StudyChat';
-import WorkspaceLogin from './components/WorkspaceLogin';
+import WorkspaceLogin, { useWorkspaceSession } from './components/WorkspaceLogin';
 import Onboarding from './pages/Onboarding';
 import Dashboard from './pages/Dashboard';
 import CompetencyTabs from './pages/CompetencyTabs';
@@ -118,15 +118,26 @@ export function NativeWorkspace({ registered }: { registered?: RegisteredPages }
   );
 }
 
+function SessionScopedWorkspace() {
+  const { sessionNamespaceKey, activeWorkspace } = useWorkspaceSession();
+  return (
+    <React.Fragment key={sessionNamespaceKey}>
+      <AppStateProvider>
+        <WorkspacePodcastPlayer key={`${sessionNamespaceKey}:${activeWorkspace}`}>
+          <Suspense fallback={<p role="status">正在打开工作区…</p>}>
+            <InterviewWorkspace />
+          </Suspense>
+          <ImportMonitor reviewPath="/library/notes?review=1" />
+        </WorkspacePodcastPlayer>
+      </AppStateProvider>
+    </React.Fragment>
+  );
+}
+
 export default function App() {
-  return <WorkspaceLogin hideTopSignOut>
-    <AppStateProvider>
-      <WorkspacePodcastPlayer key={getWorkspace()}>
-        <Suspense fallback={<p role="status">正在打开工作区…</p>}>
-          <InterviewWorkspace />
-        </Suspense>
-        <ImportMonitor reviewPath="/library/notes?review=1" />
-      </WorkspacePodcastPlayer>
-    </AppStateProvider>
-  </WorkspaceLogin>;
+  return (
+    <WorkspaceLogin hideTopSignOut>
+      <SessionScopedWorkspace />
+    </WorkspaceLogin>
+  );
 }

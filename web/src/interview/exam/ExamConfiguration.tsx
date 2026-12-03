@@ -13,6 +13,7 @@ import { PrecisionStepper } from "../kit/PrecisionControls";
 import { RotaryKnob } from "../kit/RotaryKnob";
 import { LiquidSegmented, TactileButton } from "../kit/TactileControls";
 import { triggerTactile } from "../kit/tactileFeedback";
+import { useOnboarding } from "../onboarding/OnboardingContext";
 import { InlineExamTaskCard } from "../tasks/InlineExamTaskCard";
 import { useTaskCenter } from "../tasks/TaskCenterContext";
 import {
@@ -76,10 +77,10 @@ const FORMAT_CARDS: readonly FormatCardMeta[] = [
   {
     key: "spot_bug",
     icon: "bug",
-    zhName: "判断 / 排错",
-    enName: "Spot Bug",
-    zhDesc: "定位真实生产事故陷阱与根因",
-    enDesc: "Pinpoint production failure traps",
+    zhName: "情境排错 / 辨析",
+    enName: "Trap & Diagnosis",
+    zhDesc: "定位真实业务、方案或生产环境中的隐蔽陷阱",
+    enDesc: "Pinpoint real-world workflow, case, or code traps",
     defaultCount: 1,
   },
   {
@@ -90,6 +91,15 @@ const FORMAT_CARDS: readonly FormatCardMeta[] = [
     zhDesc: "Rubric 逐项证据深度评分",
     enDesc: "Deep rubric-based evidence evaluation",
     defaultCount: 1,
+  },
+  {
+    key: "case_proposal",
+    icon: "sparkles",
+    zhName: "案例推演 / 方案",
+    enName: "Case & Proposal",
+    zhDesc: "结构化商业拆解、公文对策或业务落地方案写作",
+    enDesc: "Structured MECE case analysis & proposal writing",
+    defaultCount: 0,
   },
   {
     key: "code",
@@ -139,6 +149,8 @@ export function ExamConfiguration({
 }) {
   const copy = useCopy();
   const navigate = useNavigate();
+  const { state: onboardingState } = useOnboarding();
+  const defaultPracticalFmt = onboardingState?.workspace.default_practical_format ?? "code";
   const { tasks, launchLiveExamTask, openDrawer } = useTaskCenter();
   const [launchedTaskId, setLaunchedTaskId] = useState<string | null>(null);
   const [launchedFallbackTask, setLaunchedFallbackTask] = useState<BackgroundTaskItem | null>(null);
@@ -146,12 +158,24 @@ export function ExamConfiguration({
   const [source, setSource] = useState<ExamSource>("ai_live");
   const [mix, setMix] = useState<Record<CanonicalQuestionFormat, number>>({
     single_choice: 2,
-    multi_choice: 2,
+    multi_choice: 1,
     fill_blank: 1,
     spot_bug: 1,
     open: 1,
-    code: 0,
+    case_proposal: defaultPracticalFmt === "case_proposal" ? 1 : 0,
+    code: defaultPracticalFmt === "code" ? 1 : 0,
   });
+  const syncedIndustryRef = useRef(false);
+  useEffect(() => {
+    if (syncedIndustryRef.current || !onboardingState?.workspace.default_practical_format) return;
+    syncedIndustryRef.current = true;
+    const prac = onboardingState.workspace.default_practical_format;
+    setMix((prev) => ({
+      ...prev,
+      case_proposal: prac === "case_proposal" ? 1 : 0,
+      code: prac === "code" ? 1 : 0,
+    }));
+  }, [onboardingState?.workspace.default_practical_format]);
   const [difficulty, setDifficulty] = useState(0);
   const [durationStep, setDurationStep] = useState(() => minutesToStep(30));
   const [query, setQuery] = useState(topic.slice(0, 120));
@@ -230,6 +254,7 @@ export function ExamConfiguration({
       fill_blank: 0,
       spot_bug: 0,
       open: 2,
+      case_proposal: 0,
       code: 0,
     });
     setError("");

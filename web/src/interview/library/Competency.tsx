@@ -169,6 +169,9 @@ function WorkspaceCompetency() {
   const jobs = useRead<Items<Job>>("/benchmark/jds");
   const history = useRead<ExamHistoryPage>("/exams/history");
   const [editing, setEditing] = useState(false);
+  const [editingSkills, setEditingSkills] = useState(false);
+  const [skillDraftText, setSkillDraftText] = useState("");
+  const skillAction = useAction();
   const [saved, setSaved] = useState<SavedJob>();
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const standard = benchmark.data?.standard;
@@ -263,10 +266,64 @@ function WorkspaceCompetency() {
               {latest ? "编辑或粘贴 JD" : "设置目标 JD"}
             </button>
           )}
+          {!editingSkills && (
+            <button
+              type="button"
+              className="ial-button"
+              onClick={() => {
+                setSkillDraftText(domains.map((d) => d.name).join("，"));
+                setEditingSkills(true);
+              }}
+            >
+              编辑考察维度
+            </button>
+          )}
           <ButtonLink to={chatLink("prep", standard?.role || latest?.title)}>
             在聊天中制定备战计划
           </ButtonLink>
         </div>
+        {editingSkills && (
+          <form
+            className="ial-form ial-inset"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const items = skillDraftText
+                .split(/[,，\n;；]+/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+                .slice(0, 8);
+              if (!items.length) return;
+              void skillAction.run(async () => {
+                await api.put("/benchmark/skills", { domains: items });
+                setEditingSkills(false);
+                benchmark.reload();
+              });
+            }}
+          >
+            <h3>自定义本工作区考察能力维度（1–8 项，逗号或换行分隔）</h3>
+            <textarea
+              rows={3}
+              aria-label="自定义考察能力维度"
+              value={skillDraftText}
+              onChange={(e) => setSkillDraftText(e.target.value)}
+              placeholder="例如：MECE 商业案例拆解，财务三表与估值建模，市场规模测算，高管汇报表达"
+            />
+            <QueryState error={skillAction.error} />
+            <div className="ial-actions">
+              <button className="ial-button ial-primary" disabled={skillAction.busy}>
+                保存考察维度
+              </button>
+              <button
+                type="button"
+                className="ial-button"
+                disabled={skillAction.busy}
+                onClick={() => setEditingSkills(false)}
+              >
+                取消
+              </button>
+            </div>
+          </form>
+        )}
         {editing && (
           <JobForm
             standard={standard}

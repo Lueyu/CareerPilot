@@ -7,6 +7,8 @@ import {
   type OAuthProviderOption,
   type WorkspaceLlmConfigPayload,
 } from '../../api/auth';
+import { getWorkspace } from '../../api/client';
+import { beginCookieWorkspace } from '../../api/localTransport';
 import { useWorkspaceSession } from '../../components/WorkspaceLogin';
 import { useLocale } from '../../i18n';
 import { Icon } from '../kit/Icon';
@@ -17,12 +19,28 @@ import { useOnboarding } from '../onboarding/OnboardingContext';
 export default function AccountSecuritySection() {
   const english = useLocale() === 'en';
   const text = (zh: string, en: string) => (english ? en : zh);
-  const { account, isOwner, authMethod, canSignOut, signOut, refreshSession } = useWorkspaceSession();
+  const {
+    account,
+    isOwner,
+    accountTier,
+    activeWorkspace,
+    authMethod,
+    canSignOut,
+    signOut,
+    refreshSession,
+  } = useWorkspaceSession();
   const { replayWizard, replayTour } = useOnboarding();
+  const effectiveTier = accountTier ?? account?.account_tier ?? 'standard';
+  const currentWorkspace = activeWorkspace || getWorkspace();
 
   const [linked, setLinked] = useState<LinkedIdentity[]>([]);
   const [providers, setProviders] = useState<OAuthProviderOption[]>([]);
   const [wechatLinkOpen, setWechatLinkOpen] = useState(false);
+
+  // Explicit Owner claim state
+  const [claimToken, setClaimToken] = useState('');
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimMessage, setClaimMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Password change state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -63,7 +81,7 @@ export default function AccountSecuritySection() {
       void authApi.llmSharing().then(setSharing).catch(() => undefined);
       void authApi
         .listDeveloperTokens()
-        .then((res) => setDevTokens(res.items))
+        .then((res) => setDevTokens(Array.isArray(res?.items) ? res.items : []))
         .catch(() => undefined);
     } else {
       void authApi
@@ -168,6 +186,44 @@ export default function AccountSecuritySection() {
     }
   }
 
+  async function handleClaimOwner(e?: { preventDefault?: () => void }) {
+    e?.preventDefault?.();
+    if (claimBusy) return;
+    const trimmed = claimToken.trim();
+    if (!trimmed) {
+      setClaimMessage({
+        ok: false,
+        text: text('请输入服务端配置的 API_TOKEN。', 'Please enter the server API_TOKEN.'),
+      });
+      return;
+    }
+    setClaimBusy(true);
+    setClaimMessage(null);
+    try {
+      const resp = await authApi.claimOwner(trimmed);
+      setClaimToken('');
+      beginCookieWorkspace(resp.workspace.slug, resp.account?.id ?? account?.id ?? null);
+      await refreshSession();
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('interview-context-changed'));
+      }
+      setClaimMessage({
+        ok: true,
+        text: text(
+          `已成功认领实例管理员（Owner），并已切换至 ${resp.workspace.slug} 工作区。`,
+          `Successfully claimed Owner privileges and switched to ${resp.workspace.slug}.`,
+        ),
+      });
+    } catch (err) {
+      setClaimMessage({
+        ok: false,
+        text: err instanceof Error ? err.message : text('认领失败，请核对 API_TOKEN。', 'Owner claim failed.'),
+      });
+    } finally {
+      setClaimBusy(false);
+    }
+  }
+
   function renderIcon(id: string) {
     if (id === 'google') return <GoogleBrandIcon />;
     if (id === 'wechat') return <WeChatBrandIcon />;
@@ -202,7 +258,20 @@ export default function AccountSecuritySection() {
       {/* 2. Account Identity, Password & Linked OAuth Providers */}
       <section className="ia-settings-card">
         <div className="ia-settings-card-head">
-          <h2>{text('账号安全与第三方绑定', 'Account Security & Connected Platforms')}</h2>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+            <h2 style={{ margin: 0 }}>{text('账号安全与第三方绑定', 'Account Security & Connected Platforms')}</h2>
+            <span
+              className="cp-sec-oauth-pill is-linked"
+              data-testid="cp-account-tier-badge"
+              style={{ fontSize: 12, padding: '2px 8px' }}
+            >
+              {isOwner
+                ? text('实例管理员 Owner', 'Instance Owner')
+                : effectiveTier === 'developer'
+                  ? text('开发者 Developer', 'Developer')
+                  : text('普通用户 Standard', 'Standard')}
+            </span>
+          </div>
           <p>
             {account
               ? text(
@@ -211,7 +280,22 @@ export default function AccountSecuritySection() {
                 )
               : text('当前为开发者 PAT 令牌会话。', 'Signed in via Developer Personal Access Token.')}
           </p>
+          <p
+            data-testid="cp-tenant-isolation-summary"
+            style={{ fontSize: 12, color: 'var(--cp-text-muted)', marginTop: 4 }}
+          >
+            {text(
+              `租户物理隔离已启用 · 当前激活空间：${currentWorkspace}（单账号最多 3 个自有空间，跨账号 100% 物理隔离）`,
+              `Physical tenant isolation active · Workspace: ${currentWorkspace} (up to 3 private workspaces per account)`,
+            )}
+          </p>
         </div>
+
+        {isOwner && claimMessage?.ok && (
+          <div role="status" className="cp-ob-prefill-banner" style={{ marginBottom: 12 }}>
+            <span>{claimMessage.text}</span>
+          </div>
+        )}
 
         {account && (
           <>
@@ -311,6 +395,57 @@ export default function AccountSecuritySection() {
           </>
         )}
       </section>
+
+      {/* 2.5 Explicit Owner Claim Gate (non-owner Cookie accounts only) */}
+      {!isOwner && account !== null && (
+        <section className="ia-settings-card" data-testid="cp-claim-owner-card">
+          <div className="ia-settings-card-head">
+            <h2>{text('实例管理员（Owner）显式认领门禁', 'Explicit Instance Owner Claim Gate')}</h2>
+            <p>
+              {text(
+                '公网注册默认不自动授予管理员权限。若你是本实例部署者，请输入服务端环境变量配置的 API_TOKEN 显式认领 Owner 身份并接管 personal 工作区。',
+                'Public sign-ups never auto-claim Owner rights. Enter the server API_TOKEN to explicitly claim Owner privileges and take over the personal workspace.',
+              )}
+            </p>
+          </div>
+          <form className="cp-auth-form" onSubmit={(e) => void handleClaimOwner(e)} style={{ maxWidth: 460 }}>
+            <div className="cp-auth-field">
+              <div className="cp-auth-label-row">
+                <label htmlFor="cp-claim-owner-token">{text('服务端 API_TOKEN', 'Server API_TOKEN')}</label>
+              </div>
+              <input
+                id="cp-claim-owner-token"
+                data-testid="cp-claim-owner-input"
+                type="password"
+                autoComplete="off"
+                className="cp-auth-input is-mono"
+                placeholder={text('粘贴服务端配置的 API_TOKEN', 'Paste server API_TOKEN')}
+                value={claimToken}
+                onChange={(e) => setClaimToken(e.target.value)}
+              />
+            </div>
+            {claimMessage && (
+              <div
+                role={claimMessage.ok ? 'status' : 'alert'}
+                className={claimMessage.ok ? 'cp-ob-prefill-banner' : 'cp-auth-alert'}
+              >
+                <span>{claimMessage.text}</span>
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                data-testid="cp-claim-owner-btn"
+                className="cp-auth-secondary-btn"
+                disabled={claimBusy}
+                onClick={(e) => void handleClaimOwner(e)}
+              >
+                {claimBusy ? text('验证认领中…', 'Verifying…') : text('验证并认领 Owner', 'Verify & Claim Owner')}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {/* 3. Owner Shared Default Model Policy OR Member BYOK Section */}
       {isOwner && sharing && (

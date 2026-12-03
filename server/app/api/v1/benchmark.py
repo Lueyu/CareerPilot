@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.i18n import message as localized_message
@@ -11,6 +11,11 @@ from app.db import get_session
 from app.models import JdSource, JobStandard, Skill, Workspace
 from app.services.benchmark_jd import build_targets, parse_jd
 from app.services.competency import recompute_skill_states
+from app.services.industry_taxonomy import (
+    ensure_workspace_skills,
+    seniority_label,
+    sync_workspace_skills_from_profile,
+)
 from app.services.tenant_standard import tenant_standard, uses_tenant_standard
 from app.services.tracing import add_span, emit_event, finish_trace, start_trace
 
@@ -39,25 +44,57 @@ async def benchmark(
     session: AsyncSession = Depends(get_session),
 ):
     tenant = uses_tenant_standard(ws)
-    standard = await tenant_standard(session, ws, persist_seed=True) if tenant else (
-        await session.execute(
-            select(JobStandard).order_by(JobStandard.is_seed.asc(), JobStandard.id.desc()).limit(1)
-        )
-    ).scalar_one_or_none()
+    if tenant:
+        standard = await tenant_standard(session, ws, persist_seed=True)
+        if standard is None:
+            return {"standard": None, "rows": []}
+        states = await recompute_skill_states(session, ws.id, standard=standard)
+        rows = []
+        for t in sorted(standard.targets, key=lambda x: -x.weight_pct):
+            state = next((s for s in states if s.skill_id == t.skill_id), None)
+            level = state.estimated_level if state else None
+            rows.append(
+                {
+                    "skill": {"key": t.skill.key, "name": t.skill.name},
+                    "weight_pct": t.weight_pct,
+                    "target_level": t.target_level,
+                    "current_level": level,
+                    "status": state.status if state else "UNKNOWN",
+                    "evidence_coverage": state.evidence_coverage if state else 0,
+                    "confidence": state.confidence if state else 0.0,
+                    "next_step": NEXT_STEP.get(state.status if state else "UNKNOWN", ""),
+                }
+            )
+        return {
+            "standard": {
+                "role": standard.role,
+                "level": standard.level,
+                "version": standard.version,
+                "jd_sample_count": standard.jd_sample_count,
+                "is_seed": standard.is_seed,
+                "note": _standard_note(standard, tenant),
+            },
+            "rows": rows,
+        }
 
-    if standard is None:
+    ws_skills = await ensure_workspace_skills(session, ws)
+    if not ws_skills:
         return {"standard": None, "rows": []}
-
-    states = await recompute_skill_states(session, ws.id, standard=standard if tenant else None)
+    states = await recompute_skill_states(session, ws.id)
+    jd_count = int(
+        await session.scalar(select(func.count(JdSource.id)).where(JdSource.workspace_id == ws.id)) or 0
+    )
+    ob = (ws.preferences or {}).get("onboarding") if isinstance(ws.preferences, dict) else {}
+    custom_lvl = (ob or {}).get("custom_level_label")
     rows = []
-    for t in sorted(standard.targets, key=lambda x: -x.weight_pct):
-        state = next((s for s in states if s.skill_id == t.skill_id), None)
+    for ws_sk in sorted(ws_skills, key=lambda x: (-x.weight_pct, x.sort_order)):
+        state = next((s for s in states if s.skill_id == ws_sk.skill_id), None)
         level = state.estimated_level if state else None
         rows.append(
             {
-                "skill": {"key": t.skill.key, "name": t.skill.name},
-                "weight_pct": t.weight_pct,
-                "target_level": t.target_level,
+                "skill": {"key": ws_sk.key, "name": ws_sk.name},
+                "weight_pct": ws_sk.weight_pct,
+                "target_level": ws_sk.target_level,
                 "current_level": level,
                 "status": state.status if state else "UNKNOWN",
                 "evidence_coverage": state.evidence_coverage if state else 0,
@@ -67,15 +104,36 @@ async def benchmark(
         )
     return {
         "standard": {
-            "role": standard.role,
-            "level": standard.level,
-            "version": standard.version,
-            "jd_sample_count": standard.jd_sample_count,
-            "is_seed": standard.is_seed,
-            "note": _standard_note(standard, tenant),
+            "role": (ws.target_role or "").strip() or "目标岗位",
+            "level": seniority_label(ws.target_level, custom_label=custom_lvl),
+            "version": f"jd-{jd_count}" if jd_count > 0 else "ws-v1.0",
+            "jd_sample_count": jd_count,
+            "is_seed": jd_count == 0,
+            "note": f"基于 {jd_count} 份 JD 校准 · 本工作区独立标准" if jd_count > 0 else "岗位能力假设 · 随真实证据校准",
         },
         "rows": rows,
     }
+
+
+class WorkspaceSkillsUpdateIn(BaseModel):
+    domains: list[str] = Field(min_length=1, max_length=8)
+
+
+@router.put("/benchmark/skills")
+async def update_workspace_skills_endpoint(
+    body: WorkspaceSkillsUpdateIn,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    ws_skills = await sync_workspace_skills_from_profile(session, ws, focus_domains=body.domains)
+    ob = dict((ws.preferences or {}).get("onboarding") or {}) if isinstance(ws.preferences, dict) else {}
+    ob["focus_domains"] = [r.name for r in ws_skills]
+    prefs = dict(ws.preferences or {}) if isinstance(ws.preferences, dict) else {}
+    prefs["onboarding"] = ob
+    ws.preferences = prefs
+    session.add(ws)
+    await session.commit()
+    return await benchmark(ws=ws, session=session)
 
 
 # ---------------- JD 导入与对标版本 ----------------
@@ -103,17 +161,20 @@ async def import_jd(
     try:
         tenant = uses_tenant_standard(ws)
         base = await tenant_standard(session, ws) if tenant else None
-        skills = [target.skill for target in base.targets] if base else (
-            (await session.execute(select(Skill).order_by(Skill.id))).scalars().all()
+        ws_skills = [] if tenant else await ensure_workspace_skills(session, ws)
+        skills_for_parse = (
+            [{"key": target.skill.key, "name": target.skill.name} for target in base.targets]
+            if base
+            else [{"key": s.key, "name": s.name} for s in ws_skills]
         )
-        parsed = parse_jd(text, [{"key": s.key, "name": s.name} for s in skills])
+        parsed = parse_jd(text, skills_for_parse)
 
         jd = JdSource(
             workspace_id=ws.id,
             title=body.title or (body.company or "未命名 JD"),
             company=body.company,
-            role=base.role if tenant else body.role,
-            level=base.level if tenant else body.level,
+            role=base.role if tenant else (body.role or ws.target_role),
+            level=base.level if tenant else (body.level or ws.target_level),
             source_type="paste",
             raw_text=text,
             parsed=parsed,
@@ -125,50 +186,75 @@ async def import_jd(
 
         applied = {"changes": [], "version": None}
         if body.apply:
-            base = base or (
-                await session.execute(
-                    select(JobStandard).order_by(JobStandard.is_seed.asc(), JobStandard.id.desc()).limit(1)
-                )
-            ).scalar_one_or_none()
-            if base is None:
-                raise HTTPException(status_code=409, detail=localized_message("errors.no_baseline_standard_is_available_the_initial_standard_is"))
-            base_targets = [
-                {
-                    "skill_id": t.skill_id,
-                    "skill_key": t.skill.key,
-                    "skill_name": t.skill.name,
-                    "weight_pct": t.weight_pct,
-                    "target_level": t.target_level,
-                }
-                for t in base.targets
-            ]
-            new_targets, changes = build_targets(base_targets, parsed)
-            version = f"jd-{jd.id}"
-            exists = (
-                await session.execute(
-                    select(JobStandard).where(JobStandard.role == base.role, JobStandard.level == base.level, JobStandard.version == version)
-                )
-            ).scalar_one_or_none()
-            if exists is None:
-                std = JobStandard(
-                    role=base.role if tenant else (body.role or base.role),
-                    level=base.level if tenant else (body.level or base.level),
-                    version=version,
-                    jd_sample_count=base.jd_sample_count + 1,
-                    is_seed=False,
-                )
-                session.add(std)
+            if not tenant and ws_skills:
+                base_targets = [
+                    {
+                        "skill_id": s.skill_id,
+                        "skill_key": s.key,
+                        "skill_name": s.name,
+                        "weight_pct": s.weight_pct,
+                        "target_level": s.target_level,
+                    }
+                    for s in ws_skills
+                ]
+                new_targets, changes = build_targets(base_targets, parsed)
+                by_sk_id = {t["skill_id"]: t for t in new_targets}
+                for s in ws_skills:
+                    if s.skill_id in by_sk_id:
+                        s.weight_pct = by_sk_id[s.skill_id]["weight_pct"]
+                        s.target_level = by_sk_id[s.skill_id]["target_level"]
+                if body.role and body.role.strip():
+                    ws.target_role = body.role.strip()[:160]
+                if body.level and body.level.strip():
+                    ws.target_level = body.level.strip()[:32]
                 await session.flush()
-                from app.models import JobStandardTarget
-
-                for t in new_targets:
-                    session.add(JobStandardTarget(standard_id=std.id, skill_id=t["skill_id"], weight_pct=t["weight_pct"], target_level=t["target_level"]))
-                await session.flush()
-                applied = {"changes": changes, "version": version, "standard_id": std.id}
+                applied = {"changes": changes, "version": f"jd-{jd.id}"}
+                jd.status = "APPLIED"
             else:
-                applied = {"changes": changes, "version": version, "standard_id": exists.id, "note": "该 JD 已生成过对标版本"}
+                base = base or (
+                    await session.execute(
+                        select(JobStandard).order_by(JobStandard.is_seed.asc(), JobStandard.id.desc()).limit(1)
+                    )
+                ).scalar_one_or_none()
+                if base is None:
+                    raise HTTPException(status_code=409, detail=localized_message("errors.no_baseline_standard_is_available_the_initial_standard_is"))
+                base_targets = [
+                    {
+                        "skill_id": t.skill_id,
+                        "skill_key": t.skill.key,
+                        "skill_name": t.skill.name,
+                        "weight_pct": t.weight_pct,
+                        "target_level": t.target_level,
+                    }
+                    for t in base.targets
+                ]
+                new_targets, changes = build_targets(base_targets, parsed)
+                version = f"jd-{jd.id}"
+                exists = (
+                    await session.execute(
+                        select(JobStandard).where(JobStandard.role == base.role, JobStandard.level == base.level, JobStandard.version == version)
+                    )
+                ).scalar_one_or_none()
+                if exists is None:
+                    std = JobStandard(
+                        role=base.role if tenant else (body.role or base.role),
+                        level=base.level if tenant else (body.level or base.level),
+                        version=version,
+                        jd_sample_count=base.jd_sample_count + 1,
+                        is_seed=False,
+                    )
+                    session.add(std)
+                    await session.flush()
+                    from app.models import JobStandardTarget
 
-            jd.status = "APPLIED"
+                    for t in new_targets:
+                        session.add(JobStandardTarget(standard_id=std.id, skill_id=t["skill_id"], weight_pct=t["weight_pct"], target_level=t["target_level"]))
+                    await session.flush()
+                    applied = {"changes": changes, "version": version, "standard_id": std.id}
+                else:
+                    applied = {"changes": changes, "version": version, "standard_id": exists.id, "note": "该 JD 已生成过对标版本"}
+
+                jd.status = "APPLIED"
 
         await session.commit()
         add_span(session, trace, "生成对标版本", duration_ms=0, detail=applied)

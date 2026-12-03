@@ -5,9 +5,22 @@ import type { ExamDraftValue } from "../../lib/coreLoop";
 export type ExamMode = "test" | "practice";
 export type ExamSource = "ai_live" | "bank" | "catalog" | "library" | "interview_set";
 export type QuestionType =
-  "single_choice" | "mcq" | "multi_choice" | "fill_blank" | "spot_bug" | "open" | "code";
+  | "single_choice"
+  | "mcq"
+  | "multi_choice"
+  | "fill_blank"
+  | "spot_bug"
+  | "open"
+  | "code"
+  | "case_proposal";
 export type CanonicalQuestionFormat =
-  "single_choice" | "multi_choice" | "fill_blank" | "spot_bug" | "open" | "code";
+  | "single_choice"
+  | "multi_choice"
+  | "fill_blank"
+  | "spot_bug"
+  | "open"
+  | "code"
+  | "case_proposal";
 
 export const CANONICAL_FORMATS: readonly CanonicalQuestionFormat[] = [
   "single_choice",
@@ -16,6 +29,7 @@ export const CANONICAL_FORMATS: readonly CanonicalQuestionFormat[] = [
   "spot_bug",
   "open",
   "code",
+  "case_proposal",
 ];
 
 export function canonicalFormat(raw?: string | null): CanonicalQuestionFormat {
@@ -24,6 +38,7 @@ export function canonicalFormat(raw?: string | null): CanonicalQuestionFormat {
   if (raw === "fill_blank") return "fill_blank";
   if (raw === "spot_bug") return "spot_bug";
   if (raw === "code") return "code";
+  if (raw === "case_proposal") return "case_proposal";
   return "open";
 }
 
@@ -39,9 +54,11 @@ export function formatLabel(
     case "fill_blank":
       return copy("行内填空", "Fill blank");
     case "spot_bug":
-      return copy("判断 / 排错", "Spot bug");
+      return copy("情境排错 / 辨析", "Trap & Diagnosis");
     case "code":
       return copy("代码设计", "Code");
+    case "case_proposal":
+      return copy("案例推演 / 方案", "Case & Proposal");
     default:
       return copy("自由问答", "Open response");
   }
@@ -137,6 +154,7 @@ export function answered(value: ExamDraftValue | undefined | null): boolean {
   const sa = value as StructuredExamAnswer;
   if (Array.isArray(sa.choice_indices)) return sa.choice_indices.length > 0;
   if (Array.isArray(sa.blanks)) return sa.blanks.some((slot) => Boolean(String(slot ?? "").trim()));
+  if (Array.isArray(sa.sections)) return sa.sections.some((sec) => Boolean(String(sec?.body ?? "").trim()));
   if (typeof sa.choice_index === "number" && sa.choice_index >= 0) return true;
   if (typeof sa.reason === "string" && sa.reason.trim()) return true;
   return false;

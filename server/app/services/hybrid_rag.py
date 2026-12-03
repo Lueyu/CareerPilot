@@ -1067,6 +1067,9 @@ async def sync_workspace_library_chunks(
     include_public: bool = False,
 ) -> dict[str, int]:
     """Out-of-band incremental sync of `StudyNote`, `Question`, and `ImportSession` sets into v2 Small-to-Big index."""
+    from app.services.bank_practice import is_shared_public_bank_allowed
+
+    effective_public = bool(include_public and await is_shared_public_bank_allowed(session, workspace_id))
     synced = 0
     skipped = 0
     removed = 0
@@ -1076,7 +1079,7 @@ async def sync_workspace_library_chunks(
         await session.scalars(
             select(KnowledgeDocument).where(
                 or_(KnowledgeDocument.workspace_id == workspace_id, KnowledgeDocument.workspace_id.is_(None))
-                if include_public
+                if effective_public
                 else (KnowledgeDocument.workspace_id == workspace_id),
                 KnowledgeDocument.source_kind.in_(
                     ["library_note", "library_question", "library_interview_set"]
@@ -1127,7 +1130,7 @@ async def sync_workspace_library_chunks(
     # 2. Questions (`library_question`)
     from app.services.bank_practice import bank_list_question_clause
 
-    q_clause = bank_list_question_clause(workspace_id, mine=not include_public)
+    q_clause = bank_list_question_clause(workspace_id, mine=not effective_public)
     q_rows = (await session.scalars(select(Question).where(q_clause))).all()
     for q in q_rows:
         key = (q.workspace_id, "library_question", str(q.id))
@@ -1228,8 +1231,9 @@ async def _ensure_unindexed_fixtures_mirrored_if_needed(
     session: AsyncSession, workspace_id: int, *, include_public: bool = False
 ) -> None:
     """Fast O(1) count check so raw unit-test `db_session.add(Question/StudyNote)` fixtures mirror seamlessly."""
-    from app.services.bank_practice import bank_list_question_clause
+    from app.services.bank_practice import bank_list_question_clause, is_shared_public_bank_allowed
 
+    effective_public = bool(include_public and await is_shared_public_bank_allowed(session, workspace_id))
     live_notes = int(
         (
             await session.scalar(
@@ -1245,7 +1249,7 @@ async def _ensure_unindexed_fixtures_mirrored_if_needed(
         (
             await session.scalar(
                 select(func.count(Question.id)).where(
-                    bank_list_question_clause(workspace_id, mine=not include_public)
+                    bank_list_question_clause(workspace_id, mine=not effective_public)
                 )
             )
         )
@@ -1261,7 +1265,7 @@ async def _ensure_unindexed_fixtures_mirrored_if_needed(
     )
     ws_doc_pred = (
         or_(KnowledgeDocument.workspace_id == workspace_id, KnowledgeDocument.workspace_id.is_(None))
-        if include_public
+        if effective_public
         else (KnowledgeDocument.workspace_id == workspace_id)
     )
     mirrored = int(
@@ -1287,7 +1291,7 @@ async def _ensure_unindexed_fixtures_mirrored_if_needed(
         or 0
     )
     if mirrored != (live_notes + live_qs) or (live_imps > 0 and mirrored_sets == 0):
-        await sync_workspace_library_chunks(session, workspace_id, include_public=include_public)
+        await sync_workspace_library_chunks(session, workspace_id, include_public=effective_public)
 
 
 async def retrieve_library_hybrid(
@@ -1305,10 +1309,12 @@ async def retrieve_library_hybrid(
     prior_turns: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Unified chat & ReAct tool adapter over `retrieve_knowledge_v2`."""
+    from app.services.bank_practice import is_shared_public_bank_allowed
     from app.services.study_chat_context import excerpt
 
+    effective_public = bool(include_public and await is_shared_public_bank_allowed(session, workspace_id))
     await _ensure_unindexed_fixtures_mirrored_if_needed(
-        session, workspace_id, include_public=include_public
+        session, workspace_id, include_public=effective_public
     )
     focused_q = _clean_library_query_focus(question, terms)
 
@@ -1317,7 +1323,7 @@ async def retrieve_library_hybrid(
         workspace_id=workspace_id,
         query=focused_q,
         prior_turns=prior_turns,
-        include_public=include_public,
+        include_public=effective_public,
         include_debug=include_debug,
         source_kinds=source_kinds,
         top_k_docs=max(limit, 24),

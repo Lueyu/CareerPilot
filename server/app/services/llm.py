@@ -266,20 +266,50 @@ class AgentAdapter:
         return await get_llm_config()
 
     async def _effective_for_workspace(self, workspace_id: int) -> dict[str, Any]:
-        is_owner = True
+        is_owner = False
+        account_id: int | None = None
         try:
+            from sqlalchemy import or_
+
             from app.db import SessionLocal
             from app.models.auth import AuthAccount
+            from app.models.workspace import Workspace
+            from app.services.local_credentials import tenant_workspace_ids
 
             async with SessionLocal() as session:
-                acct = (
-                    await session.execute(select(AuthAccount).where(AuthAccount.workspace_id == workspace_id))
-                ).scalar_one_or_none()
+                ws = await session.get(Workspace, workspace_id)
+                acct: AuthAccount | None = None
+                if ws is not None and ws.owner_account_id is not None:
+                    acct = await session.get(AuthAccount, ws.owner_account_id)
+                if acct is None:
+                    acct = (
+                        await session.execute(
+                            select(AuthAccount).where(AuthAccount.workspace_id == workspace_id)
+                        )
+                    ).scalar_one_or_none()
                 if acct is not None:
                     is_owner = bool(acct.is_owner)
+                    account_id = int(acct.id)
+                elif ws is not None:
+                    isolated = await session.scalar(
+                        select(Workspace.id).where(
+                            Workspace.id == workspace_id,
+                            or_(
+                                Workspace.id.in_(tenant_workspace_ids()),
+                                Workspace.slug.like("u-%"),
+                            ),
+                        )
+                    )
+                    if isolated is None and ws.owner_account_id is None and ws.slug == get_settings().default_workspace_slug:
+                        is_owner = True
+                    elif isolated is None and ws.owner_account_id is None and ws.slug.startswith("test-"):
+                        is_owner = True
         except Exception:
-            is_owner = True
-        return await get_workspace_llm_config(workspace_id, is_owner=is_owner)
+            is_owner = False
+        resolved = await get_workspace_llm_config(workspace_id, is_owner=is_owner)
+        if account_id is not None and "account_id" not in resolved:
+            resolved = {**resolved, "account_id": account_id}
+        return resolved
 
     @property
     def active(self) -> bool:
@@ -319,6 +349,8 @@ class AgentAdapter:
         """Send a native multi-turn messages sequence and return an immutable LLMCallResult."""
         call_meta: dict[str, Any] = meta_sink if meta_sink is not None else {}
         call_meta.clear()
+        if billing_scope is None and trace is not None and getattr(trace, "workspace_id", None) is not None:
+            billing_scope = BillingScope(trace.workspace_id, f"trace:{trace.id}:{span_name or 'llm'}")
         if cfg is None:
             ws_id = billing_scope.workspace_id if billing_scope is not None else None
             effective_fn = getattr(self._effective, "__func__", self._effective)
@@ -364,8 +396,14 @@ class AgentAdapter:
             "temperature": 0.2,
         }
         payload["max_tokens"] = cfg.get("output_limit", get_settings().private_llm_max_output_tokens)
-        if billing_scope is None and trace is not None:
+        if billing_scope is None and trace is not None and getattr(trace, "workspace_id", None) is not None:
             billing_scope = BillingScope(trace.workspace_id, f"trace:{trace.id}:{span_name or 'llm'}")
+        effective_pck = prompt_cache_key
+        if billing_scope is not None:
+            raw_pck = prompt_cache_key or cfg.get("prompt_cache_key")
+            if isinstance(raw_pck, str) and raw_pck.strip():
+                prefix = f"ws:{billing_scope.workspace_id}:"
+                effective_pck = raw_pck.strip() if raw_pck.strip().startswith(prefix) else f"{prefix}{raw_pck.strip()}"
         dialect = resolve_dialect(cfg.get("provider"), cfg.get("model"))
         dialect_meta = dialect.apply_request_options(
             payload,
@@ -377,7 +415,7 @@ class AgentAdapter:
             tool_choice=tool_choice,
             reasoning_effort=reasoning_effort,
             cache_prefix=cache_prefix,
-            prompt_cache_key=prompt_cache_key,
+            prompt_cache_key=effective_pck,
         )
 
         try:

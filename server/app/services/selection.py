@@ -55,10 +55,12 @@ async def select_questions_for_exam(
             prio = INFO_GAIN_ORDER.get(s.status, 3)
         priority[s.skill_id] = (prio, s.confidence)
 
+    from app.services.bank_practice import visible_question_workspace_clause
+
     pool = (
         await session.execute(
             select(Question)
-            .where(Question.workspace_id.is_(None) | (Question.workspace_id == workspace_id))
+            .where(visible_question_workspace_clause(workspace_id))
             .where(Question.qtype.in_(("mcq", "open")))
             .order_by(Question.id)
         )

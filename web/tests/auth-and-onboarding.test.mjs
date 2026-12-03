@@ -120,7 +120,7 @@ async function withMockBrowser(fetchImpl, fn) {
   }
 }
 
-test("AccountForm switches to register mode, renders first-owner banner, NIST soft meter, and dynamic OAuth visibility", async () => {
+test("AccountForm switches to register mode, renders isolated-workspace privacy banner, NIST soft meter, and dynamic OAuth visibility", async () => {
   await withMockBrowser(async () => Response.json({}), async () => {
     const providersWithOAuth = {
       registration_enabled: true,
@@ -157,7 +157,8 @@ test("AccountForm switches to register mode, renders first-owner banner, NIST so
     act(() => registerTab.props.onClick());
 
     const regText = collectText(tree.toJSON());
-    assert.match(regText, /首个注册将自动成为管理员|automatically claim Owner/);
+    assert.match(regText, /每个新注册账号均分配独立加密求职工作区|Every new account gets an isolated private workspace/);
+    assert.doesNotMatch(regText, /首个注册将自动成为管理员|automatically claim Owner/);
 
     // Type 12+ char passphrase and confirm strong NIST tier without symbol torture
     const pwInput = tree.root.findByProps({ id: "cp-auth-password" });
@@ -379,6 +380,17 @@ test("OnboardingWizard steps through 1->2->3 with shared-LLM green-light and per
         }
         return Response.json(statePayload);
       }
+      if (path.endsWith("/onboarding/starter-pack/generate") && init.method === "POST") {
+        actions.push("generate_starter_pack");
+        return Response.json({
+          status: "ready",
+          generated_count: 2,
+          items: [
+            { id: 1, short_code: "SP-001", title: "Sample starter question 1", qtype: "mcq", format: "single_choice", difficulty: 3, skill_name: "RAG" },
+            { id: 2, short_code: "SP-002", title: "Sample starter question 2", qtype: "case_proposal", format: "case_proposal", difficulty: 4, skill_name: "Case" },
+          ],
+        });
+      }
       if (path.endsWith("/settings/llm/presets")) {
         return Response.json({
           presets: [
@@ -419,12 +431,22 @@ test("OnboardingWizard steps through 1->2->3 with shared-LLM green-light and per
       });
       assert.ok(actions.includes("save_profile"), "Step 2 must persist profile via PATCH /onboarding/state");
 
-      // Step 3 shows green-light shared model status
+      // Step 3 shows green-light shared model status -> advance to Step 4 Starter Pack
       const step3Text = collectText(tree.toJSON());
       assert.match(step3Text, /deepseek-chat/);
       assert.match(step3Text, /实例共享默认模型|Shared default/);
 
-      // Complete wizard
+      const next3 = tree.root
+        .findAllByType("button")
+        .find((b) => String(b.props.className || "").includes("cp-ob-cta-btn"));
+      await act(async () => {
+        next3.props.onClick();
+      });
+      await flush();
+      assert.ok(actions.includes("generate_starter_pack"), "Step 4 must trigger live starter pack generation");
+      assert.match(collectText(tree.toJSON()), /Sample starter question 1/);
+
+      // Complete wizard on Step 4
       const finishBtn = tree.root
         .findAllByType("button")
         .find((b) => String(b.props.className || "").includes("cp-ob-cta-btn"));

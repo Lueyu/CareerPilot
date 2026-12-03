@@ -7,12 +7,12 @@ import { Icon } from '../kit/Icon';
 import { useSpotlightHover } from '../kit/tactileFeedback';
 
 const PREVIEW_DOMAINS: ReadonlyArray<GaugeDomain> = [
-  { key: 'rag', name: 'RAG 架构', current: 4.1, target: 4.0, status: 'PASS' },
-  { key: 'agent', name: 'Agent 编排', current: 4.0, target: 4.0, status: 'PASS' },
-  { key: 'ctx', name: '上下文记忆', current: 3.1, target: 4.0, status: 'PARTIAL' },
-  { key: 'sys', name: '高可用设计', current: 2.3, target: 4.0, status: 'GAP' },
-  { key: 'eval', name: '评估可观测', current: null, target: 4.0, status: 'UNKNOWN' },
-  { key: 'infer', name: '模型推理', current: null, target: 4.0, status: 'UNKNOWN' },
+  { key: 'core', name: '岗位专业力', current: 4.1, target: 4.0, status: 'PASS' },
+  { key: 'case', name: '案例拆解', current: 4.0, target: 4.0, status: 'PASS' },
+  { key: 'data', name: '数据推演', current: 3.1, target: 4.0, status: 'PARTIAL' },
+  { key: 'exec', name: '方案落地', current: 2.3, target: 4.0, status: 'GAP' },
+  { key: 'risk', name: '风险权衡', current: null, target: 4.0, status: 'UNKNOWN' },
+  { key: 'comm', name: '结构化表达', current: null, target: 4.0, status: 'UNKNOWN' },
 ];
 
 export default function AuthStage({ children }: { children: ReactNode }) {
@@ -39,14 +39,14 @@ export default function AuthStage({ children }: { children: ReactNode }) {
           <div className="cp-auth-hero-stack">
             <div className="cp-auth-hero-copy">
               <h1>
-                {text('用真实作答，校准你的', 'Calibrate your AI engineering')}
+                {text('用真实作答，校准你的', 'Calibrate your target role')}
                 <br />
-                {text('AI 工程面试实力', 'with real, verifiable evidence')}
+                {text('全行业岗位面试实力', 'with real, verifiable evidence')}
               </h1>
               <p>
                 {text(
-                  '告别盲目刷题。每一项能力坐标均由真实作答、仓库观察与独立新题复测交叉实证，证据不足诚实标记 UNKNOWN。',
-                  'Stop guessing from rote drills. Every competency score is grounded in independent rubric grading, repository observations, and fresh retests — never faking 0 for UNKNOWN.',
+                  '覆盖技术研发、产品运营、金融咨询、公考教招、医药生科与综合职能。每一项能力坐标均由真实作答、经历证据与独立新题复测交叉实证，证据不足诚实标记 UNKNOWN。',
+                  'Built for Tech, Product, Consulting, Civil Service, Healthcare, and Corporate roles. Every competency score is grounded in independent rubric grading and fresh retests — never faking 0 for UNKNOWN.',
                 )}
               </p>
             </div>
@@ -55,7 +55,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
               <div className="cp-auth-instrument-head">
                 <span className="cp-auth-live-title">
                   <span className="cp-auth-live-dot" aria-hidden="true" />
-                  {text('诚实证据校准闭环 · AI Agent P6 基准', 'Honest Evidence Loop · AI Agent P6')}
+                  {text('诚实证据校准闭环 · 岗位独立基准', 'Honest Evidence Loop · Role-Scoped Baseline')}
                 </span>
                 <span className="cp-auth-unknown-pill">UNKNOWN ≠ 0</span>
               </div>

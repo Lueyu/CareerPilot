@@ -26,9 +26,29 @@ from app.services.llm import prompt_messages
 from app.services.private_model_billing import BillingScope
 
 CODE_TAGS = frozenset({"code", "coding", "code-writing", "代码", "代码题", "编程", "编程题"})
+CASE_PROPOSAL_TAGS = frozenset(
+    {"case_proposal", "case-proposal", "case_study", "案例推演", "方案写作", "案例分析"}
+)
 
-QuestionFormat = Literal["single_choice", "multi_choice", "fill_blank", "spot_bug", "open", "code"]
-QuestionFormatInput = Literal["mcq", "single_choice", "multi_choice", "fill_blank", "spot_bug", "open", "code"]
+QuestionFormat = Literal[
+    "single_choice",
+    "multi_choice",
+    "fill_blank",
+    "spot_bug",
+    "open",
+    "code",
+    "case_proposal",
+]
+QuestionFormatInput = Literal[
+    "mcq",
+    "single_choice",
+    "multi_choice",
+    "fill_blank",
+    "spot_bug",
+    "open",
+    "code",
+    "case_proposal",
+]
 CANONICAL_FORMATS: tuple[QuestionFormat, ...] = (
     "single_choice",
     "multi_choice",
@@ -36,6 +56,7 @@ CANONICAL_FORMATS: tuple[QuestionFormat, ...] = (
     "spot_bug",
     "open",
     "code",
+    "case_proposal",
 )
 
 
@@ -47,10 +68,16 @@ def answer_format(question: Question) -> str:
     qtype = question.qtype
     if qtype == "mcq":
         return "single_choice"
-    if qtype == "open" and any(
-        isinstance(tag, str) and tag.strip().casefold() in CODE_TAGS for tag in (question.tags or [])
-    ):
-        return "code"
+    if qtype == "case_proposal":
+        return "case_proposal"
+    if qtype == "open":
+        norm_tags = {
+            tag.strip().casefold() for tag in (question.tags or []) if isinstance(tag, str)
+        }
+        if norm_tags & CASE_PROPOSAL_TAGS:
+            return "case_proposal"
+        if norm_tags & CODE_TAGS:
+            return "code"
     return qtype
 
 
@@ -301,23 +328,67 @@ LIVE_EXAM_FORMAT_EXAMPLES: dict[QuestionFormat, dict[str, Any]] = {
         "reference_answer": "使用 time.monotonic() + defaultdict(deque) + asyncio.Lock 维护窗口内时间戳队列，淘汰过期项后判断长度 < limit 即放行。",
         "advice": "注意避免使用会受系统校时影响的 time.time()。",
     },
+    "case_proposal": {
+        "format": "case_proposal",
+        "title": "某企业服务 SaaS 华东区季度净收入留存率（NRR）从 112% 下滑至 94%，请结合给定经营数据完成根因拆解与 90 天止跌增长方案。",
+        "difficulty": 4,
+        "options": None,
+        "answer_index": None,
+        "answer_indices": None,
+        "blanks": None,
+        "code_snippet": "背景数据：存量客户续约率下降 9pct，其中 50-200 人腰部客户流失占 72%；核心协作模块周活跃率由 64% 跌至 41%。",
+        "rubric_points": [
+            {
+                "title": "MECE 指标拆解与流失归因",
+                "detail": "从客群分层、功能激活与续约漏斗定位腰部客户使用率塌陷根因。",
+                "keywords": ["腰部客户", "周活跃率", "续约漏斗"],
+            },
+            {
+                "title": "90 天可执行干预方案与量化指标",
+                "detail": "提出客户成功健康度预警、关键场景激活引导与季度北极星验收指标。",
+                "keywords": ["健康度预警", "激活引导", "NRR"],
+            },
+        ],
+        "reference_answer": "1) 诊断界定：腰部客群首月关键协作模块未激活导致到期流失；2) 方案落地：建立使用率低于 50% 自动预警 + CSM 30 天驻场剧本 + 续约分层激励；3) 验收：腰部周活恢复 >=60%、NRR 重回 >=105%。",
+        "advice": "建议按「核心诊断 → 结构化拆解 → 落地方案与衡量指标」三段式作答。",
+    },
 }
 
 
-def build_live_exam_system_prompt(batch_mix: Mapping[QuestionFormat, int]) -> str:
-    """Append concise valid JSON examples for ONLY the formats requested in this batch.
+def build_live_exam_system_prompt(
+    batch_mix: Mapping[QuestionFormat, int],
+    *,
+    industry_label: str | None = None,
+    target_role: str | None = None,
+    target_level: str | None = None,
+    focus_domains: list[str] | None = None,
+) -> str:
+    """Append role/industry grounding and concise valid JSON examples for requested formats.
 
     Preserves LIVE_EXAM_SYSTEM_PROMPT as exact prefix for prompt_registry fingerprinting.
     """
+    extra_sections: list[str] = []
+    if industry_label or target_role or "case_proposal" in batch_mix:
+        role_desc = f"{industry_label or 'All-Industry'} · {target_role or 'Target Role'} ({target_level or 'Senior'})"
+        focus_desc = ", ".join(focus_domains) if focus_domains else "domain core competencies"
+        extra_sections.append(
+            "ROLE & FORMAT EXTENSION (AUTHORITATIVE OVERRIDE FOR DOMAIN GROUNDING):\n"
+            f"- Author every question strictly as a senior interviewer for: {role_desc}.\n"
+            f"- Focus strictly on these domains: {focus_desc}. Do NOT ask AI/coding questions unless relevant to `{role_desc}`.\n"
+            "- Additional supported format `case_proposal` (structured business/policy/clinical/domain case analysis & proposal writing): "
+            "`format`=\"case_proposal\", realistic case prompt in `title`, optional case exhibit/data in `code_snippet` (or null), "
+            "`options`: null, `answer_index`: null, `answer_indices`: null, `blanks`: null, 2-4 concrete `rubric_points`, and thorough `reference_answer`."
+        )
     formats = [fmt for fmt, qty in batch_mix.items() if qty > 0 and fmt in LIVE_EXAM_FORMAT_EXAMPLES]
-    if not formats:
+    if formats:
+        examples = {"questions": [LIVE_EXAM_FORMAT_EXAMPLES[fmt] for fmt in formats]}
+        extra_sections.append(
+            "VALID JSON EXAMPLE FOR REQUESTED FORMAT(S) (match keys and types strictly):\n"
+            + json.dumps(examples, ensure_ascii=False)
+        )
+    if not extra_sections:
         return LIVE_EXAM_SYSTEM_PROMPT
-    examples = {"questions": [LIVE_EXAM_FORMAT_EXAMPLES[fmt] for fmt in formats]}
-    return (
-        LIVE_EXAM_SYSTEM_PROMPT
-        + "\n\nVALID JSON EXAMPLE FOR REQUESTED FORMAT(S) (match keys and types strictly):\n"
-        + json.dumps(examples, ensure_ascii=False)
-    )
+    return LIVE_EXAM_SYSTEM_PROMPT + "\n\n" + "\n\n".join(extra_sections)
 
 
 _KNOWN_LIVE_QUESTION_KEYS = frozenset({
@@ -357,6 +428,10 @@ _FORMAT_ALIASES: dict[str, QuestionFormat] = {
     "code": "code",
     "coding": "code",
     "programming": "code",
+    "case_proposal": "case_proposal",
+    "case": "case_proposal",
+    "case_study": "case_proposal",
+    "proposal": "case_proposal",
 }
 
 
@@ -424,7 +499,7 @@ def normalize_live_question_item(
 
     # 3. Alias `code_snippet`
     if data.get("code_snippet") is None:
-        for alias in ("code", "snippet", "code_block"):
+        for alias in ("code", "snippet", "code_block", "case_context", "case_exhibit", "background_data"):
             if isinstance(data.get(alias), str) and data[alias].strip():
                 data["code_snippet"] = data[alias]
                 repairs.append(f"alias:{alias}->code_snippet")
@@ -639,7 +714,7 @@ def normalize_live_question_item(
     elif fmt == "spot_bug":
         data["answer_indices"] = None
         data["blanks"] = None
-    elif fmt in ("open", "code"):
+    elif fmt in ("open", "code", "case_proposal"):
         data["options"] = None
         data["answer_index"] = None
         data["answer_indices"] = None
@@ -794,6 +869,10 @@ def _build_question_from_live_item(
     elif fmt == "code":
         qtype = "code"
         tags.append("code")
+        options = None
+    elif fmt == "case_proposal":
+        qtype = "case_proposal"
+        tags.append("case_proposal")
         options = None
     else:
         qtype = "open"
@@ -1077,18 +1156,46 @@ async def generate_ai_live_paper(
             },
         )
 
+    from app.models import Workspace
+    from app.services.industry_taxonomy import ensure_workspace_skills, get_industry_meta, seniority_label
+
     mix = config.target_mix(count)
     total = sum(mix.values())
+    ws = await session.get(Workspace, workspace_id)
+    ws_skills = await ensure_workspace_skills(session, ws) if ws is not None else []
     skill = await _resolve_live_skill(session, config.topic)
+    if ws_skills and (skill is None or all(r.skill_id != skill.id for r in ws_skills)):
+        clean_t = config.topic.strip().lower()
+        matched_ws = next(
+            (r for r in ws_skills if clean_t and (clean_t in r.name.lower() or clean_t == r.key.lower())),
+            ws_skills[0],
+        )
+        skill = matched_ws.skill or skill
+
+    ind_meta = get_industry_meta(ws.industry_key if ws else None)
+    role_name = ((ws.target_role or "").strip() if ws else "") or ind_meta["role_suggestions"][0]["zh"]
+    lvl_name = seniority_label(ws.target_level if ws else None)
+    focus_list = [r.name for r in ws_skills] if ws_skills else None
     user_payload = {
-        "topic": config.topic.strip() or (skill.name if skill else "AI Agent & LLM Engineering"),
+        "industry": ind_meta["zh_name"],
+        "target_role": role_name,
+        "seniority": lvl_name,
+        "topic": config.topic.strip() or (skill.name if skill else role_name),
         "mode": config.mode,
         "difficulty": config.difficulty or 3,
         "total_questions": total,
         "question_mix": mix,
     }
     messages = prompt_messages(
-        with_output_language(build_live_exam_system_prompt(mix)),
+        with_output_language(
+            build_live_exam_system_prompt(
+                mix,
+                industry_label=ind_meta["zh_name"],
+                target_role=role_name,
+                target_level=lvl_name,
+                focus_domains=focus_list,
+            )
+        ),
         json.dumps(user_payload, ensure_ascii=False),
     )
     result = await llm_adapter.complete_structured(
@@ -1170,6 +1277,8 @@ def _stored_qtypes_for_formats(formats: list[QuestionFormat]) -> set[str]:
             stored.update({"mcq", "single_choice"})
         elif fmt == "code":
             stored.update({"open", "code"})
+        elif fmt == "case_proposal":
+            stored.update({"open", "case_proposal"})
         else:
             stored.add(fmt)
     return stored
@@ -1212,7 +1321,9 @@ async def select_interview_paper(
             & Question.id.in_([row["id"] for row in entry["questions"]])
         )
     elif config.source == "catalog":
-        source = owned_question_clause()
+        from app.services.bank_practice import allow_shared_public_bank_clause
+
+        source = owned_question_clause() & allow_shared_public_bank_clause(workspace_id)
     elif config.source == "library":
         source = bank_list_question_clause(workspace_id, mine=True)
     else:
@@ -1266,7 +1377,7 @@ async def select_interview_paper(
 
     for question in await session.scalars(query.order_by(Question.id)):
         fmt = canonical_format(answer_format(question))
-        if fmt not in allowed_formats or (fmt == "code" and not question.rubric):
+        if fmt not in allowed_formats or (fmt in ("code", "case_proposal") and not question.rubric):
             continue
         if mix_budget is not None and by_format_count.get(fmt, 0) >= mix_budget.get(fmt, 0):
             continue

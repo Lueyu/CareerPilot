@@ -29,10 +29,12 @@ class AuthAccount(Base):
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
     workspace_id: Mapped[int] = mapped_column(
-        ForeignKey("workspaces.id", ondelete="CASCADE"), unique=True, nullable=False
+        ForeignKey("workspaces.id", ondelete="RESTRICT"), index=True, nullable=False
     )
     is_owner: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    account_tier: Mapped[str] = mapped_column(String(24), default="standard", server_default="standard", nullable=False)
+    account_tier: Mapped[str] = mapped_column(
+        String(24), default="standard", server_default="standard", nullable=False
+    )
     password_hash: Mapped[str | None] = mapped_column(String(160), nullable=True)
     recovery_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
