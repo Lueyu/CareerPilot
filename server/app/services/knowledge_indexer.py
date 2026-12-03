@@ -921,6 +921,7 @@ async def ingest_knowledge_document_bytes(
         doc.error_code = parse_res.kind or "parse_failed"
         doc.error_message = parse_res.error or "文档解析失败。"
         await session.commit()
+        await session.refresh(doc)
         return doc
 
     meta = dict(parse_res.meta or {})
@@ -931,6 +932,7 @@ async def ingest_knowledge_document_bytes(
     doc.page_count = max(1, int(meta.get("page_count") or 1))
     await reindex_knowledge_document(session, doc)
     await session.commit()
+    await session.refresh(doc)
     return doc
 
 
@@ -1103,7 +1105,7 @@ async def index_study_note_by_id(session: AsyncSession, workspace_id: int, note_
     return await upsert_mirrored_markdown_source(
         session,
         workspace_id=workspace_id,
-        source_kind="study_note",
+        source_kind="library_note",
         external_ref_id=str(note.id),
         title=note.title or f"学习笔记 #{note.id}",
         markdown_body=version.body or "",
@@ -1156,31 +1158,20 @@ async def sync_workspace_notes_and_questions(
         )
         updated += 1
 
-    q_pred = (
-        (Question.workspace_id == workspace_id) | Question.workspace_id.is_(None)
-        if include_public
-        else (Question.workspace_id == workspace_id)
-    )
-    questions = (
-        await session.scalars(select(Question).where(Question.active.is_(True), q_pred))
-    ).all()
+    from app.services.bank_practice import bank_list_question_clause
+
+    q_clause = bank_list_question_clause(workspace_id, mine=not include_public)
+    questions = (await session.scalars(select(Question).where(q_clause))).all()
     for q in questions:
-        rubric = q.rubric_json if isinstance(q.rubric_json, dict) else {}
-        criteria_lines = [
-            f"- {c.get('label', c.get('id', ''))}: {c.get('desc', '')}"
-            for c in (rubric.get("criteria") or [])
-            if isinstance(c, dict)
-        ]
-        md_parts = [f"# {q.title}", q.prompt or ""]
-        if criteria_lines:
-            md_parts.append("## 评分要点\n" + "\n".join(criteria_lines))
-        if q.reference_answer:
-            md_parts.append("## 参考解析\n" + q.reference_answer)
+        skill_name = q.skill.name if getattr(q, "skill", None) is not None else ""
+        kw_list = q.keywords if isinstance(q.keywords, list) else ([q.keywords] if isinstance(q.keywords, str) else [])
+        kw_txt = " ".join([*(q.tags or []), *kw_list, q.topic or "", q.company or "", skill_name])
+        md_parts = [f"# {q.title}", kw_txt]
         await upsert_mirrored_markdown_source(
             session,
             workspace_id=q.workspace_id,
-            source_kind="question",
-            external_ref_id=q.short_code or str(q.id),
+            source_kind="library_question",
+            external_ref_id=str(q.id),
             title=q.title or q.short_code,
             markdown_body="\n\n".join(p for p in md_parts if p),
         )

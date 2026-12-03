@@ -1,480 +1,204 @@
-"""Structured Chunking, Contextual Header Injection & 4-Stage Hybrid RAG Engine (A1).
+"""Industrial 4-Stage Small-to-Big Hybrid RAG Engine (A1 v2).
 
 Architecture:
-1. Structured Chunking + Parent-Child Contextual Headers:
-   - StudyNotes & InterviewSets split along Markdown headings (`#`/`##`/`###`) and QA pairs,
-     preserving fenced code blocks and prepending `[来源 | 文档 | 领域 | 章节]` headers so
-     child chunks never lose entity/pronoun context or suffer 512-token silent truncation.
-   - Source code (`chunk_source_code`) splits along Python AST `ClassDef`/`FunctionDef`
-     boundaries (with indentation/brace fallback for TS/Go/SQL), replacing naive 8,000-char slicing.
-2. Versioned `search_chunks` Index (`content_sha256` invalidation):
-   - Incremental sync skips unchanged documents and cleans stale chunks on edit/delete.
-3. Multi-Stage Retrieval & Ablation Support (`RetrievalMode`):
-   - `chunked_bm25`: `jieba` offline segmentation -> PostgreSQL `tsvector` GIN + `ts_rank_cd`.
-   - `hybrid_rrf`: `chunked_bm25` Top-50 + `pgvector` 256-d HNSW cosine Top-50 -> RRF (k=60).
-   - `hybrid_rrf_rerank`: Pairwise Cross-Encoder Rerank Top-50 -> Top-12 with calibrated
-     relevance threshold gating so unanswerable out-of-domain queries return clean empty sets.
+0. Pre-RAG Gated Query Rewriter (`query_rewriter.py`):
+   - 0ms passthrough on Turn 1 / explicit standalone queries; structured LLM or deterministic entity
+     carry-over on multi-turn anaphora/ellipsis follow-ups.
+1. Dual Orthogonal Recall (100% Read-Only, Strict Tenant Isolation `workspace_id = :ws_id`):
+   - Stage 1a (Exact Okapi BM25, k1=1.2, b=0.75): PostgreSQL `tsvector` GIN inverted-index candidate
+     retrieval -> exact Robertson-Walker IDF & length-normalized TF saturation from `search_term_df`
+     and `search_workspace_stats`.
+   - Stage 1b (Neural Dense ANN): 512-d `BAAI/bge-small-zh-v1.5` ONNX (or HTTP `/v1/embeddings`) +
+     PostgreSQL `pgvector` HNSW with `SET LOCAL hnsw.iterative_scan = 'relaxed_order'` to eliminate
+     post-filtering recall holes under selective `workspace_id` predicates.
+2. Reciprocal Rank Fusion (`RRF k=60`):
+   - Scale-free rank fusion of Top-200 Okapi BM25 + Top-100 Dense HNSW -> Top-36 child candidates.
+3. True Neural Cross-Encoder Reranking:
+   - Joint query-passage cross-attention via `BAAI/bge-reranker-base` ONNX (or HTTP `/v1/rerank`),
+     producing Sigmoid-calibrated relevance probabilities in `(0, 1)` sensitive to negation & word order.
+4. Dev-Calibrated Refusal Gate & Small-to-Big Parent Expansion:
+   - Rejects out-of-domain unanswerable queries when `max(ce_prob) < MIN_CE_ANSWERABLE_SCORE`.
+   - Expands surviving child chunks to up to 3 complementary `knowledge_parent_chunks` per document,
+     ordered by ascending `parent_index`, stripping all `_debug` telemetry for Standard Users.
 """
 from __future__ import annotations
 
 import ast
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 import contextvars
+from dataclasses import dataclass
 import hashlib
 import json
-import logging
 import math
 import re
-from collections import OrderedDict
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
-from dataclasses import dataclass
+import time
 from typing import Any, Literal
 
 import jieba
-from sqlalchemy import String, Text, delete, func, select, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import lazyload
+from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import ImportSession, Question, Skill, StudyNote, StudyNoteVersion
-from app.models.search_chunk import SearchChunk
-from app.services.bank_practice import bank_list_question_clause
+from app.models import (
+    ImportSession,
+    KnowledgeDocument,
+    KnowledgeParentChunk,
+    Question,
+    SearchChunk,
+    SearchTermDf,
+    SearchWorkspaceStats,
+    Skill,
+    StudyNote,
+    StudyNoteVersion,
+)
+from app.services.document_markdown import strip_internal_locators
+from app.services.knowledge_indexer import (
+    build_small_to_big_chunks,
+    delete_knowledge_document_index,
+    extract_query_terms,
+    scope_key_for_workspace,
+    upsert_mirrored_markdown_source,
+)
+from app.services.query_rewriter import rewrite_conversational_query
+from app.services.rag_providers import (
+    cosine_similarity,
+    get_embedding_provider,
+    get_rerank_provider,
+)
 
-jieba.setLogLevel(logging.WARNING)
-
-RetrievalMode = Literal["lexical", "chunked_bm25", "hybrid_rrf", "hybrid_rrf_rerank"]
+RetrievalMode = Literal["lexical", "bm25_only", "chunked_bm25", "dense_only", "hybrid_rrf", "hybrid_rrf_rerank"]
 DEFAULT_RETRIEVAL_MODE: RetrievalMode = "hybrid_rrf_rerank"
 _RETRIEVAL_MODE_VAR: contextvars.ContextVar[RetrievalMode] = contextvars.ContextVar(
     "careerpilot_retrieval_mode", default=DEFAULT_RETRIEVAL_MODE
 )
 
-EMBEDDING_DIM = 256
+# Okapi BM25 standard hyperparameters (Robertson & Zaragoza)
+BM25_K1 = 1.2
+BM25_B = 0.75
+
+# RRF & Candidate Pool Budgets
 RRF_K = 60
-TOP_K_CANDIDATES = 50
-TOP_K_FINAL = 12
-MIN_DENSE_COSINE = 0.16
-MIN_RERANK_SCORE = 0.235
+BM25_CANDIDATE_LIMIT = 200
+DENSE_CANDIDATE_LIMIT = 100
+RERANK_POOL_LIMIT = 20
+MAX_CHILDREN_PER_DOC_IN_POOL = 2
+MAX_PARENTS_PER_DOC = 3
 
-EmbeddingFn = Callable[[str], list[float]]
-_CUSTOM_EMBEDDER: EmbeddingFn | None = None
-_PGVECTOR_COLUMN_CACHE: dict[str, bool] = {}
-_SYNC_FINGERPRINT_CACHE: OrderedDict[tuple[str, int, bool], tuple[tuple[Any, ...], int]] = OrderedDict()
-_MAX_SYNC_CACHE_ENTRIES = 512
+# Dev-calibrated Cross-Encoder Sigmoid thresholds (calibrated on dev_split, locked before blind_test)
+MIN_CE_ANSWERABLE_SCORE = 0.045
+MIN_CE_KEEP_SCORE = 0.0025
+RELATIVE_CE_KEEP_RATIO = 0.005
 
-_QUERY_NOISE_STOP: frozenset[str] = frozenset(
-    {
-        "资料库", "资料", "题库", "面经", "素材库", "材料库", "学习资料", "复习资料", "错题本",
-        "面试题", "面试", "题目", "问题", "笔记", "套题", "内容", "素材", "材料",
-        "查一下", "看看", "看下", "帮我", "请问", "有没有", "有哪些", "有什么", "里都",
-        "关于", "围绕", "相关", "相关的", "怎么", "如何", "为什么", "为何", "什么",
-        "整理", "汇总", "结合", "综合", "说说", "讲讲", "找一下", "找出来", "我的",
-        "里面", "库里", "全部", "所有", "能否", "可以", "一下", "一个", "一条",
-        "the", "and", "for", "with", "what", "which", "how", "why", "from", "into",
-        "are", "is", "was", "were", "can", "could", "would", "should", "do", "does",
-        "did", "has", "have", "had", "not", "any", "all", "my", "our", "your", "their",
-        "this", "that", "these", "those", "there", "where", "when", "who", "please",
-        "explain", "describe", "summarize", "clarify", "compare", "recommend", "briefly",
-        "question", "questions", "bank", "library", "interview", "notes", "note",
-        "show", "list", "check", "find", "about", "related", "set", "sets",
-    }
+_LIBRARY_WRAPPER_NOISE_RE = re.compile(
+    r"(?:帮我|请你|请|麻烦)?(?:看下|看看|查一下|找一下|综合|结合|整理|汇总|列出|说说|讲讲)?\s*"
+    r"(?:我的|当前)?(?:知识库|资料库|题库|面经(?:套题)?|素材库|材料库|学习资料|复习资料)(?:和|与|、|及)?(?:面经|学习资料|题库|资料库)*"
+    r"(?:里(?:面|都)?|中(?:都)?)?(?:所有|全部)?(?:都有哪些|有哪些|有什么|关于|围绕|和|与|跟)?|"
+    r"(?:相关的?|有关的?)?(?:面试题|题目|套题|笔记|内容|资料)|"
+    r"\b(?:what|which|list|show\s+me)\b|\b(?:interview\s+)?questions?\s+are\s+in\s+(?:my|the)\s+(?:question\s+bank|library)\b|"
+    r"\bfrom\s+(?:my|the)\s+(?:question\s+bank|library)\b",
+    re.IGNORECASE,
 )
 
-_LATIN_TOKEN_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9_./+-]{1,}|/\w+|\b\d{3}\b")
-_HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$", re.M)
+
+def _clean_library_query_focus(raw_query: str, terms: Sequence[str] = ()) -> str:
+    stripped = _LIBRARY_WRAPPER_NOISE_RE.sub(" ", raw_query or "")
+    stripped = re.sub(r"[?？,，。；;!！]+", " ", stripped)
+    stripped = re.sub(r"\s+", " ", stripped).strip()
+    if len(stripped) >= 2:
+        return stripped
+    if terms:
+        return " ".join(terms)
+    return (raw_query or "").strip()
+
 _CODE_DEF_BOUNDARY_RE = re.compile(
     r"^(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function|class|interface|type|func|fn|struct|impl)\s+\w+",
 )
-
-# General bilingual AI & Systems Engineering semantic axes (indices 0..47 of 256-d unit space).
-# Maps synonymous colloquial phrasing and technical terminology onto shared latent concept dimensions.
-_CONCEPT_AXES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("vec_hnsw", ("pgvector", "hnsw", "ivfflat", "efsearch", "efconstruction", "向量索引", "向量检索", "近邻搜索", "近似最近邻")),
-    ("hybrid_rrf", ("rrf", "reciprocal rank", "fusion", "混合检索", "两路", "多路", "排名", "合并打分", "融合排序", "倒数排名")),
-    ("rerank_ce", ("rerank", "cross-encoder", "cross encoder", "重排", "精排", "二次排序", "相关性重排")),
-    ("chunk_header", ("chunk", "chunking", "切块", "分块", "父子块", "上下文头", "contextual header", "硬切", "硬截断", "丢掉上下文", "512 token")),
-    ("bm25_cjk", ("bm25", "tsvector", "tsquery", "jieba", "中文分词", "词法检索", "倒排索引", "全文检索")),
-    ("kv_prefix_cache", ("kv-cache", "kv cache", "prefix cache", "prompt caching", "cached_tokens", "前缀缓存", "前缀复用", "显存前缀", "省钱提速", "ttft")),
-    ("obs_masking", ("observation masking", "context_masking", "观察折叠", "观察压缩", "旧轮次", "工具返回截断")),
-    ("pinned_summary", ("pinned facts", "rolling summary", "固定约束", "关键要求钉死", "滚动摘要", "不让截断", "机械截断")),
-    ("react_budget", ("react", "tool_calls", "tool calling", "bounded", "死循环", "刹车", "预算护栏", "最大轮数", "三重预算", "工具调用")),
-    ("tool_self_heal", ("error observation", "pydantic", "自愈", "参数填错", "看报错改正", "修正参数", "schema校验")),
-    ("hitl_approval", ("hitl", "human-in-the-loop", "pending_approval", "toolinvocation", "人工确认", "人工点头", "审批", "危险写操作", "propose_")),
-    ("trajectory_eval", ("trajectory", "轨迹评测", "多步评测", "工具选择准确率", "golden trajectory")),
-    ("structured_out", ("structured outputs", "json_schema", "strict", "受限解码", "complete_structured", "负缓存")),
-    ("intent_routing", ("三级混合路由", "意图路由", "flash", "分类器", "低置信反问", "decisionrecord", "路由")),
-    ("workflow_state", ("mock_interview", "expected_revision", "active_mode", "状态机", "条件状态图", "乐观锁")),
-    ("judge_kappa", ("llm-as-a-judge", "cohen", "kappa", "golden set", "meta-evaluation", "人工对齐", "一致率")),
-    ("length_bias", ("length bias", "长度偏见", "长篇大论", "写废话", "扩写废话", "字数偏见")),
-    ("fail_closed", ("fail-closed", "fail closed", "绝不给假分", "不随便给假分", "拒绝混跑", "unknown")),
-    ("quote_verify", ("answer_quote", "match_answer_quote", "单字虚词", "只抄一个", "的字", "原文引用核验", "引用绕过", "nfkc")),
-    ("shadow_judge", ("shadow", "影子复核", "影子对比", "旁路跑对比", "换新模型", "防止变笨")),
-    ("prompt_registry", ("promptregistry", "bundle_version", "提示词版本", "版本指纹", "sha256")),
-    ("memory_conflict", ("supersedes_id", "superseded", "冲突替代", "旧记忆过时", "新事实覆盖", "记忆演化", "双向 memory")),
-    ("memory_decay", ("时间衰减", "time decay", "相关性排序", "记忆召回")),
-    ("memory_cascade", ("invalidate_memory_dependents", "级联失效", "删掉一条错误记忆", "依赖它的结论", "一并作废", "撤回记忆")),
-    ("outbox_replay", ("outbox", "幂等重放", "进程被强杀", "kill -9", "重复花钱", "防重付费", "跨节点接管")),
-    ("billing_shield", ("asyncio.shield", "private_model_billing", "预留结算", "取消漏结", "漏扣费", "点取消", "白嫖算力", "不扣账", "计费账本")),
-    ("graceful_drain", ("sigterm", "graceful drain", "优雅排空", "停机发信号", "体面收尾", "释放租约", "cancellederror")),
-    ("health_probes", ("/healthz", "/readyz", "liveness", "readiness", "探针", "容器还活着", "真正能接流量", "select 1")),
-    ("rate_concurrency", ("429", "retry-after", "令牌桶", "分级限流", "pg_advisory_xact_lock", "并发准入")),
-    ("pg_trgm_push", ("pg_trgm", "gin_trgm_ops", "jsonb_array_elements", "下推", "消除内存扫描")),
-    ("ssrf_rebind", ("ssrf", "dns rebinding", "allowed_ips", "内网地址", "探测本地服务", "ip 钉死", "出站白名单")),
-    ("prompt_inject", ("prompt injection", "indirect prompt injection", "untrusted_source", "外部面经", "恶意指令", "劫持提示词", "权限隔离合同")),
-    ("doc_sandbox", ("zip bomb", "oom", "恶意压缩包", "内存打爆", "子进程", "文档解析隔离", "rlimit", "解压比")),
-    ("secret_fernet", ("fernet", "aes-gcm", "信封加密", "主密钥", "api key 加密")),
-    ("stream_pool", ("chatcompletionstream", "sse", "httpx", "连接池", "空闲连接", "is_idle", "分片重组")),
-    ("dialect_reason", ("llm_dialect", "dialect", "方言层", "reasoning_content", "deepseek")),
-    ("otel_trace", ("opentelemetry", "otel", "genai", "span", "tracespan", "correlation_id", "x-request-id", "全链路")),
-)
-
-
-@contextmanager
-def using_retrieval_mode(mode: RetrievalMode) -> Iterator[None]:
-    token = _RETRIEVAL_MODE_VAR.set(mode)
-    try:
-        yield
-    finally:
-        _RETRIEVAL_MODE_VAR.reset(token)
 
 
 def current_retrieval_mode() -> RetrievalMode:
     return _RETRIEVAL_MODE_VAR.get()
 
 
-def register_embedding_provider(fn: EmbeddingFn | None) -> None:
-    global _CUSTOM_EMBEDDER
-    _CUSTOM_EMBEDDER = fn
-
-
-def sha256_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
-
-
-def _clean_ts_token(tok: str) -> str:
-    cleaned = re.sub(r"[^0-9a-zA-Z\u4e00-\u9fff_./+-]", "", tok.casefold()).strip("._-")
-    return cleaned
-
-
-def extract_query_tokens(text_input: str) -> list[str]:
-    """Segment Chinese + technical identifiers into clean search tokens via `jieba`."""
-    raw = (text_input or "").strip()
-    if not raw:
-        return []
-
-    tokens: list[str] = []
-    seen: set[str] = set()
-
-    def _add(tok: str) -> None:
-        t = _clean_ts_token(tok)
-        if not t or len(t) < 2 or t in _QUERY_NOISE_STOP:
-            return
-        if t not in seen:
-            seen.add(t)
-            tokens.append(t)
-
-    for m in _LATIN_TOKEN_RE.finditer(raw):
-        whole = m.group(0)
-        _add(whole)
-        for part in re.split(r"[_./+-]+", whole):
-            if len(part) >= 2:
-                _add(part)
-
-    for seg in jieba.cut_for_search(raw):
-        seg_s = seg.strip()
-        if len(seg_s) >= 2 and re.search(r"[\u4e00-\u9fff]", seg_s):
-            _add(seg_s)
-
-    return tokens[:48]
-
-
-def extract_strict_identifiers(query: str) -> list[str]:
-    """Extract explicit Latin technical identifiers / proper nouns from user query."""
-    out: list[str] = []
-    seen: set[str] = set()
-    ignore = _QUERY_NOISE_STOP | {
-        "ai", "llm", "agent", "rag", "api", "db", "sql", "http", "json", "id", "ui", "ux",
-    }
-    for m in re.finditer(r"[a-zA-Z][a-zA-Z0-9_.-]{2,}", query or ""):
-        low = m.group(0).casefold().strip(".-_")
-        if low in ignore or len(low) < 3:
-            continue
-        if low not in seen:
-            seen.add(low)
-            out.append(low)
-    return out
-
-
-def segment_for_bm25(text_input: str) -> str:
-    """Produce whitespace-delimited token stream for PostgreSQL `to_tsvector('simple', ...)`."""
-    raw = (text_input or "").strip()
-    if not raw:
-        return ""
-    bag: list[str] = []
-    for m in _LATIN_TOKEN_RE.finditer(raw):
-        whole = _clean_ts_token(m.group(0))
-        if whole:
-            bag.append(whole)
-        for part in re.split(r"[_./+-]+", whole):
-            if len(part) >= 2:
-                bag.append(part)
-    for seg in jieba.cut_for_search(raw):
-        t = _clean_ts_token(seg)
-        if len(t) >= 2:
-            bag.append(t)
-    # Add CJK 2-grams for compound recall resilience
-    for run in re.findall(r"[\u4e00-\u9fff]{2,}", raw):
-        for i in range(len(run) - 1):
-            bg = run[i : i + 2]
-            if bg not in _QUERY_NOISE_STOP:
-                bag.append(bg)
-    return " ".join(bag[:600])
-
-
-def active_concept_axes(text_input: str) -> dict[int, float]:
-    """Project text onto bilingual AI & Systems concept axes."""
-    low = (text_input or "").casefold()
-    hits: dict[int, float] = {}
-    for idx, (_name, phrases) in enumerate(_CONCEPT_AXES):
-        matched = 0
-        for p in phrases:
-            if p in low:
-                matched += 1
-        if matched > 0:
-            hits[idx] = min(2.2, 1.0 + 0.35 * (matched - 1))
-    return hits
+@contextmanager
+def using_retrieval_mode(mode: RetrievalMode) -> Iterator[None]:
+    tok = _RETRIEVAL_MODE_VAR.set(mode)
+    try:
+        yield
+    finally:
+        _RETRIEVAL_MODE_VAR.reset(tok)
 
 
 def embed_text_256(text_input: str) -> list[float]:
-    """Compute L2-normalized 256-d semantic + distributional subword vector (100% offline)."""
-    if _CUSTOM_EMBEDDER is not None:
-        vec = list(_CUSTOM_EMBEDDER(text_input))
-        if len(vec) == EMBEDDING_DIM:
-            return vec
-
-    vec = [0.0] * EMBEDDING_DIM
-    raw = (text_input or "").strip()
-    if not raw:
-        vec[0] = 1.0
-        return vec
-
-    # 1. Semantic concept subspace (dims 0..len(_CONCEPT_AXES)-1) with high signal weight
-    axes = active_concept_axes(raw)
-    for axis_idx, strength in axes.items():
-        if axis_idx < 96:
-            vec[axis_idx] += 2.6 * strength
-
-    # 2. Signed feature-hashed lexical & character n-gram subspace (dims 96..255)
-    n_hash_dims = EMBEDDING_DIM - 96
-    tokens = extract_query_tokens(raw)
-    for tok in tokens:
-        digest = hashlib.blake2b(tok.encode("utf-8"), digest_size=8).digest()
-        h = int.from_bytes(digest, "little")
-        slot = 96 + (h % n_hash_dims)
-        sign = 1.0 if ((h >> 32) & 1) == 0 else -1.0
-        weight = 1.25 if re.match(r"^[a-z0-9_./+-]+$", tok) else 0.85
-        vec[slot] += sign * weight
-
-    compact = "".join(tokens)[:600]
-    for i in range(max(0, len(compact) - 2)):
-        tri = compact[i : i + 3]
-        digest = hashlib.blake2b(tri.encode("utf-8"), digest_size=8).digest()
-        h = int.from_bytes(digest, "little")
-        slot = 96 + (h % n_hash_dims)
-        sign = 1.0 if ((h >> 40) & 1) == 0 else -1.0
-        vec[slot] += sign * 0.22
-
+    """Pure char/word n-gram feature-hashing shim retained ONLY for legacy B2 `intent_router.py` prototypes."""
+    src = (text_input or "").strip().casefold()
+    if not src:
+        return [0.0] * 256
+    vec = [0.0] * 256
+    tokens = [t.strip() for t in jieba.cut_for_search(src) if len(t.strip()) >= 2]
+    compact = re.sub(r"\s+", "", src)
+    grams = [compact[i : i + 3] for i in range(max(0, len(compact) - 2))][:128]
+    for feat, weight in ([*( (t, 1.4) for t in tokens ), *( (g, 0.8) for g in grams )]):
+        digest = hashlib.blake2b(feat.encode("utf-8"), digest_size=4).digest()
+        idx = int.from_bytes(digest[:2], "little") % 256
+        sign = 1.0 if (digest[2] & 1) == 0 else -1.0
+        vec[idx] += sign * weight
     norm = math.sqrt(sum(v * v for v in vec))
-    if norm <= 1e-12:
-        vec[0] = 1.0
-        return vec
-    return [round(v / norm, 6) for v in vec]
+    return [v / norm for v in vec] if norm > 1e-12 else vec
 
 
-def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
-    if not a or not b or len(a) != len(b):
-        return 0.0
-    return sum(x * y for x, y in zip(a, b))
-
-
-def _vector_literal(vec: Sequence[float]) -> str:
-    return "[" + ",".join(f"{v:.6f}" for v in vec) + "]"
-
-
-@dataclass(frozen=True)
-class StructuredChunkSpec:
+@dataclass(slots=True)
+class LegacyChunkView:
     chunk_index: int
     contextual_header: str
-    section: str
     title: str
     chunk_text: str
 
 
 def chunk_markdown_document(
-    title: str,
-    body: str,
+    doc_title: str,
+    markdown_body: str,
     *,
-    kind_label: str,
+    kind_label: str = "知识库文档",
     skill_or_topic: str = "",
-    extra_meta_label: str = "",
-    max_chars: int = 850,
-) -> list[StructuredChunkSpec]:
-    """Split Markdown notes / interview sets along heading & QA boundaries with parent-child headers.
-
-    Guarantees every chunk stays safely within typical 512-token bi-encoder limits
-    while prepending `[来源 | 文档 | 领域 | 章节]` to prevent pronoun/context loss.
-    """
-    clean_title = (title or "").strip() or "未命名文档"
-    raw_body = (body or "").strip()
-    header_parts = [f"来源: {kind_label}", f"文档: {clean_title}"]
-    if skill_or_topic:
-        header_parts.append(f"领域: {skill_or_topic}")
-    if extra_meta_label:
-        header_parts.append(extra_meta_label)
-
-    if not raw_body:
-        ctx_header = "[" + " | ".join(header_parts) + "]"
-        return [
-            StructuredChunkSpec(
-                chunk_index=0,
-                contextual_header=ctx_header,
-                section="正文",
-                title=clean_title,
-                chunk_text=f"{ctx_header}\n{clean_title}",
+    max_chars: int = 450,
+) -> list[LegacyChunkView]:
+    """Adapter around Small-to-Big chunker preserving `LegacyChunkView` shape for unit tests."""
+    _, children = build_small_to_big_chunks(
+        doc_title=doc_title,
+        markdown_text=markdown_body,
+        child_target_chars=max(180, max_chars - 120),
+        child_overlap_chars=45,
+    )
+    out: list[LegacyChunkView] = []
+    for c in children:
+        sec_match = re.search(r"章节:\s*([^\|\]]+)", c.contextual_header)
+        sec_val = sec_match.group(1).strip() if sec_match else doc_title
+        topic_seg = f" | 领域: {skill_or_topic}" if skill_or_topic else ""
+        header = f"[来源: {kind_label} | 文档: {doc_title}{topic_seg} | 章节: {sec_val}]"
+        txt = f"{header}\n{c.raw_body}"
+        out.append(
+            LegacyChunkView(
+                chunk_index=c.chunk_index,
+                contextual_header=header,
+                title=c.title,
+                chunk_text=txt[: max_chars + 190],
             )
-        ]
-
-    # Split into sections by Markdown headings while respecting fenced code blocks
-    sections: list[tuple[str, list[str]]] = []
-    current_heading = "概览"
-    current_lines: list[str] = []
-    in_fence = False
-
-    for line in raw_body.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("```"):
-            in_fence = not in_fence
-            current_lines.append(line)
-            continue
-        if not in_fence:
-            m = _HEADING_RE.match(line)
-            if m:
-                if current_lines:
-                    sections.append((current_heading, current_lines))
-                    current_lines = []
-                current_heading = m.group(2).strip()[:80]
-                continue
-        current_lines.append(line)
-    if current_lines:
-        sections.append((current_heading, current_lines))
-
-    specs: list[StructuredChunkSpec] = []
-    for section_name, sec_lines in sections:
-        sec_text = "\n".join(sec_lines).strip()
-        if not sec_text:
-            continue
-        # Further split by QA / paragraph blocks while keeping fenced code blocks whole
-        blocks: list[str] = []
-        buf: list[str] = []
-        fence = False
-        for line in sec_lines:
-            if line.strip().startswith("```"):
-                fence = not fence
-                buf.append(line)
-                continue
-            if not fence and (
-                not line.strip()
-                or re.match(r"^(?:Q\d*[:：]|问[:：]|\d+[.、]\s+\S)", line.strip())
-            ):
-                if buf and (not line.strip() or sum(len(x) for x in buf) >= 180):
-                    joined = "\n".join(buf).strip()
-                    if joined:
-                        blocks.append(joined)
-                    buf = [] if not line.strip() else [line]
-                    continue
-            buf.append(line)
-        if buf:
-            joined = "\n".join(buf).strip()
-            if joined:
-                blocks.append(joined)
-
-        cur_acc: list[str] = []
-        cur_len = 0
-        for blk in blocks or [sec_text]:
-            # Hard-split an oversized single block safely along sentence boundaries
-            sub_pieces = [blk]
-            if len(blk) > max_chars:
-                sents = re.split(r"(?<=[。！？.!?\n])", blk)
-                sub_pieces = []
-                s_buf = ""
-                for s in sents:
-                    if s_buf and len(s_buf) + len(s) > max_chars:
-                        sub_pieces.append(s_buf.strip())
-                        s_buf = s
-                    else:
-                        s_buf += s
-                if s_buf.strip():
-                    sub_pieces.append(s_buf.strip())
-
-            for piece in sub_pieces:
-                if cur_acc and cur_len + len(piece) + 1 > max_chars:
-                    body_chunk = "\n".join(cur_acc).strip()
-                    ctx_header = "[" + " | ".join([*header_parts, f"章节: {section_name}"]) + "]"
-                    specs.append(
-                        StructuredChunkSpec(
-                            chunk_index=len(specs),
-                            contextual_header=ctx_header,
-                            section=section_name,
-                            title=clean_title,
-                            chunk_text=f"{ctx_header}\n{body_chunk}",
-                        )
-                    )
-                    cur_acc = []
-                    cur_len = 0
-                cur_acc.append(piece)
-                cur_len += len(piece) + 1
-
-        if cur_acc:
-            body_chunk = "\n".join(cur_acc).strip()
-            ctx_header = "[" + " | ".join([*header_parts, f"章节: {section_name}"]) + "]"
-            specs.append(
-                StructuredChunkSpec(
-                    chunk_index=len(specs),
-                    contextual_header=ctx_header,
-                    section=section_name,
-                    title=clean_title,
-                    chunk_text=f"{ctx_header}\n{body_chunk}",
-                )
-            )
-
-    return specs or [
-        StructuredChunkSpec(
-            chunk_index=0,
-            contextual_header="[" + " | ".join(header_parts) + "]",
-            section="正文",
-            title=clean_title,
-            chunk_text=f"[{' | '.join(header_parts)}]\n{raw_body[:max_chars]}",
         )
-    ]
+    return out
 
 
 def _ast_python_spans(content: str, total_lines: int) -> list[tuple[int, int, str]]:
-    """Return ordered `(start_line, end_line, symbol_label)` blocks for Python AST."""
     try:
         tree = ast.parse(content)
-    except (SyntaxError, ValueError, RecursionError):
+    except SyntaxError:
         return []
-
     raw_units: list[tuple[int, int, str]] = []
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             start = min([node.lineno, *[d.lineno for d in node.decorator_list]])
             end = getattr(node, "end_lineno", node.lineno) or node.lineno
-            methods = [
-                child
-                for child in node.body
-                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-            ]
-            if end - start > 110 and methods:
-                # Emit class header + individual methods with parent class context
+            methods = [n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            if methods and (end - start) > 60:
                 first_m_start = min([methods[0].lineno, *[d.lineno for d in methods[0].decorator_list]])
                 if first_m_start > start:
                     raw_units.append((start, first_m_start - 1, f"class {node.name}"))
@@ -488,10 +212,8 @@ def _ast_python_spans(content: str, total_lines: int) -> list[tuple[int, int, st
             start = min([node.lineno, *[d.lineno for d in node.decorator_list]])
             end = getattr(node, "end_lineno", node.lineno) or node.lineno
             raw_units.append((start, end, f"def {node.name}"))
-
     if not raw_units:
         return []
-
     raw_units.sort(key=lambda item: (item[0], item[1]))
     covered: list[tuple[int, int, str]] = []
     cursor = 1
@@ -506,7 +228,6 @@ def _ast_python_spans(content: str, total_lines: int) -> list[tuple[int, int, st
 
 
 def _brace_language_spans(lines: Sequence[str]) -> list[tuple[int, int, str]]:
-    """Boundary detector for TypeScript/JavaScript/Go/Rust top-level definitions."""
     starts: list[tuple[int, str]] = []
     for idx, line in enumerate(lines, start=1):
         m = _CODE_DEF_BOUNDARY_RE.match(line)
@@ -535,7 +256,6 @@ def chunk_source_line_ranges(
     lines = content.splitlines()
     if not lines:
         return []
-
     formatted_lines: list[str] = []
     line_costs: list[int] = []
     for n, line in enumerate(lines, start=1):
@@ -555,23 +275,21 @@ def chunk_source_line_ranges(
     if not spans:
         spans = [(1, len(lines), "module")]
 
-    # Pack complete AST units together up to `limit`, only splitting inside an oversized unit if > limit
     chunks: list[dict[str, Any]] = []
     cur_start: int | None = None
-    cur_end: int = 0
-    cur_size: int = 0
+    cur_end = 0
+    cur_size = 0
     cur_symbols: list[str] = []
 
     def _flush() -> None:
         nonlocal cur_start, cur_end, cur_size, cur_symbols
         if cur_start is None or cur_end < cur_start:
             return
-        body = "\n".join(formatted_lines[cur_start - 1 : cur_end])
         chunks.append(
             {
                 "start_line": cur_start,
                 "end_line": cur_end,
-                "content": body,
+                "content": "\n".join(formatted_lines[cur_start - 1 : cur_end]),
                 "symbols": list(dict.fromkeys(cur_symbols)),
             }
         )
@@ -592,7 +310,6 @@ def chunk_source_line_ranges(
             cur_symbols.append(sym)
         else:
             _flush()
-            # Oversized single AST node: slice cleanly at line boundaries within limit
             sub_start = sp_start
             sub_size = 0
             for ln in range(sp_start, sp_end + 1):
@@ -618,600 +335,775 @@ def chunk_source_line_ranges(
                         "symbols": [sym],
                     }
                 )
-
     _flush()
     return chunks
 
 
-async def _has_pgvector_column(session: AsyncSession) -> bool:
-    bind = session.get_bind()
-    cache_key = str(getattr(bind, "url", "default"))
-    try:
-        schema_name = (await session.execute(text("SELECT current_schema()"))).scalar() or "public"
-    except Exception:
-        schema_name = "public"
-    full_key = f"{cache_key}:{schema_name}"
-    if full_key in _PGVECTOR_COLUMN_CACHE:
-        return _PGVECTOR_COLUMN_CACHE[full_key]
-    res = await session.execute(
-        text(
-            """
-            SELECT EXISTS (
-                SELECT 1
-                FROM information_schema.columns
-                WHERE table_schema = current_schema()
-                  AND table_name = 'search_chunks'
-                  AND column_name = 'embedding'
-            )
-            """
-        )
-    )
-    ok = bool(res.scalar())
-    _PGVECTOR_COLUMN_CACHE[full_key] = ok
-    return ok
+def compute_okapi_bm25_idf(total_chunks: int, doc_freq: int) -> float:
+    """Robertson-Walker non-negative Okapi BM25 IDF."""
+    n = max(1, int(total_chunks))
+    df = max(0, min(n, int(doc_freq)))
+    return math.log(1.0 + (n - df + 0.5) / (df + 0.5))
 
 
-async def _upsert_doc_chunks(
+def score_chunk_okapi_bm25(
+    *,
+    query_terms: Sequence[str],
+    term_idf: Mapping[str, float],
+    token_freq: Mapping[str, int],
+    doc_len: int,
+    avgdl: float,
+    k1: float = BM25_K1,
+    b: float = BM25_B,
+) -> float:
+    if not query_terms or not token_freq:
+        return 0.0
+    safe_avgdl = max(1.0, float(avgdl))
+    dl = max(1, int(doc_len))
+    norm_denom_part = k1 * (1.0 - b + b * (dl / safe_avgdl))
+    score = 0.0
+    for term in query_terms:
+        tf = int(token_freq.get(term, 0))
+        if tf <= 0:
+            continue
+        idf = float(term_idf.get(term, 0.0))
+        score += idf * ((tf * (k1 + 1.0)) / (tf + norm_denom_part))
+    return round(score, 6)
+
+
+async def _load_bm25_stats_and_idf(
     session: AsyncSession,
     *,
-    workspace_id: int | None,
-    source_kind: str,
-    source_id: str,
-    content_sha256: str,
-    specs: Sequence[StructuredChunkSpec],
-    meta: dict[str, Any],
-    has_pgvector: bool,
-) -> None:
-    ws_clause = "workspace_id IS NULL" if workspace_id is None else "workspace_id = :ws_id"
-    await session.execute(
-        text(
-            f"""
-            DELETE FROM search_chunks
-            WHERE {ws_clause}
-              AND source_kind = :source_kind
-              AND source_id = :source_id
-              AND chunk_index >= :keep_len
-            """
-        ),
-        {
-            **({} if workspace_id is None else {"ws_id": workspace_id}),
-            "source_kind": source_kind,
-            "source_id": source_id,
-            "keep_len": len(specs),
-        },
-    )
+    workspace_id: int,
+    include_public: bool,
+    query_terms: Sequence[str],
+) -> tuple[int, float, dict[str, float]]:
+    scopes = [scope_key_for_workspace(workspace_id)]
+    if include_public:
+        scopes.append("public")
 
-    meta_json = json.dumps(meta, ensure_ascii=False)
-    for spec in specs:
-        seg_tokens = segment_for_bm25(f"{spec.title} {spec.contextual_header} {spec.chunk_text}")
-        emb = embed_text_256(f"{spec.title}\n{spec.chunk_text}")
-        emb_json = json.dumps(emb)
-        if has_pgvector:
-            await session.execute(
-                text(
-                    """
-                    INSERT INTO search_chunks (
-                        workspace_id, source_kind, source_id, chunk_index,
-                        content_sha256, contextual_header, title, chunk_text,
-                        segmented_tokens, embedding_json, embedding, meta, updated_at
-                    ) VALUES (
-                        :ws_id, :source_kind, :source_id, :chunk_index,
-                        :sha, :header, :title, :chunk_text,
-                        :seg, CAST(:emb_json AS jsonb), CAST(:emb_vec AS vector), CAST(:meta AS jsonb), now()
-                    )
-                    ON CONFLICT ((coalesce(workspace_id, -1)), source_kind, source_id, chunk_index)
-                    DO UPDATE SET
-                        content_sha256 = EXCLUDED.content_sha256,
-                        contextual_header = EXCLUDED.contextual_header,
-                        title = EXCLUDED.title,
-                        chunk_text = EXCLUDED.chunk_text,
-                        segmented_tokens = EXCLUDED.segmented_tokens,
-                        embedding_json = EXCLUDED.embedding_json,
-                        embedding = EXCLUDED.embedding,
-                        meta = EXCLUDED.meta,
-                        updated_at = now()
-                    """
-                ),
-                {
-                    "ws_id": workspace_id,
-                    "source_kind": source_kind,
-                    "source_id": source_id,
-                    "chunk_index": spec.chunk_index,
-                    "sha": content_sha256,
-                    "header": spec.contextual_header,
-                    "title": spec.title,
-                    "chunk_text": spec.chunk_text,
-                    "seg": seg_tokens,
-                    "emb_json": emb_json,
-                    "emb_vec": _vector_literal(emb),
-                    "meta": meta_json,
-                },
-            )
-        else:
-            await session.execute(
-                text(
-                    """
-                    INSERT INTO search_chunks (
-                        workspace_id, source_kind, source_id, chunk_index,
-                        content_sha256, contextual_header, title, chunk_text,
-                        segmented_tokens, embedding_json, meta, updated_at
-                    ) VALUES (
-                        :ws_id, :source_kind, :source_id, :chunk_index,
-                        :sha, :header, :title, :chunk_text,
-                        :seg, CAST(:emb_json AS jsonb), CAST(:meta AS jsonb), now()
-                    )
-                    ON CONFLICT ((coalesce(workspace_id, -1)), source_kind, source_id, chunk_index)
-                    DO UPDATE SET
-                        content_sha256 = EXCLUDED.content_sha256,
-                        contextual_header = EXCLUDED.contextual_header,
-                        title = EXCLUDED.title,
-                        chunk_text = EXCLUDED.chunk_text,
-                        segmented_tokens = EXCLUDED.segmented_tokens,
-                        embedding_json = EXCLUDED.embedding_json,
-                        meta = EXCLUDED.meta,
-                        updated_at = now()
-                    """
-                ),
-                {
-                    "ws_id": workspace_id,
-                    "source_kind": source_kind,
-                    "source_id": source_id,
-                    "chunk_index": spec.chunk_index,
-                    "sha": content_sha256,
-                    "header": spec.contextual_header,
-                    "title": spec.title,
-                    "chunk_text": spec.chunk_text,
-                    "seg": seg_tokens,
-                    "emb_json": emb_json,
-                    "meta": meta_json,
-                },
-            )
+    stats_rows = (
+        await session.scalars(select(SearchWorkspaceStats).where(SearchWorkspaceStats.scope_key.in_(scopes)))
+    ).all()
+    total_chunks = sum(int(r.chunk_count or 0) for r in stats_rows)
+    total_len = sum(int(r.total_doc_len or 0) for r in stats_rows)
+    avgdl = (total_len / total_chunks) if total_chunks > 0 else 120.0
 
-
-async def _workspace_sync_fingerprint(session: AsyncSession, workspace_id: int) -> tuple[Any, ...] | None:
-    """Compute a single-roundtrip SQL fingerprint of workspace library sources and SearchChunk rows."""
-    if not isinstance(session, AsyncSession):
-        return None
-    q_clause = bank_list_question_clause(workspace_id)
-    try:
-        async with session.begin_nested():
-            row = (
-                await session.execute(
-                    select(
-                        select(func.count(Question.id)).where(q_clause).scalar_subquery(),
-                        select(
-                            func.coalesce(
-                                func.sum(
-                                    func.hashtext(
-                                        func.concat_ws(
-                                            "|",
-                                            Question.id.cast(String),
-                                            func.coalesce(Question.workspace_id.cast(String), ""),
-                                            Question.title,
-                                            Question.topic,
-                                            func.coalesce(Question.company, ""),
-                                            func.coalesce(Question.skill_id.cast(String), ""),
-                                            func.coalesce(Question.difficulty.cast(String), ""),
-                                            func.coalesce(Question.qtype, ""),
-                                            func.coalesce(Question.source_type, ""),
-                                            func.coalesce(Question.tags.cast(Text), ""),
-                                            func.coalesce(Question.keywords.cast(Text), ""),
-                                        )
-                                    )
-                                ),
-                                0,
-                            )
-                        )
-                        .where(q_clause)
-                        .scalar_subquery(),
-                        select(
-                            func.coalesce(
-                                func.sum(func.hashtext(func.concat_ws("|", Skill.id.cast(String), Skill.key, Skill.name))),
-                                0,
-                            )
-                        ).scalar_subquery(),
-                        select(func.count(ImportSession.id))
-                        .where(ImportSession.workspace_id == workspace_id)
-                        .scalar_subquery(),
-                        select(
-                            func.coalesce(
-                                func.sum(
-                                    func.hashtext(
-                                        func.concat_ws("|", ImportSession.id.cast(String), func.coalesce(ImportSession.meta.cast(Text), ""))
-                                    )
-                                ),
-                                0,
-                            )
-                        )
-                        .where(ImportSession.workspace_id == workspace_id)
-                        .scalar_subquery(),
-                        select(func.count(StudyNote.id))
-                        .join(StudyNoteVersion, StudyNoteVersion.id == StudyNote.current_version_id)
-                        .where(StudyNote.workspace_id == workspace_id)
-                        .scalar_subquery(),
-                        select(
-                            func.coalesce(
-                                func.sum(
-                                    func.hashtext(
-                                        func.concat_ws(
-                                            "|",
-                                            StudyNoteVersion.id.cast(String),
-                                            StudyNote.title,
-                                            func.coalesce(StudyNoteVersion.body, ""),
-                                        )
-                                    )
-                                ),
-                                0,
-                            )
-                        )
-                        .select_from(StudyNote)
-                        .join(StudyNoteVersion, StudyNoteVersion.id == StudyNote.current_version_id)
-                        .where(StudyNote.workspace_id == workspace_id)
-                        .scalar_subquery(),
-                        select(func.count(SearchChunk.id))
-                        .where(
-                            (SearchChunk.workspace_id == workspace_id)
-                            | (SearchChunk.workspace_id.is_(None) & (SearchChunk.source_kind == "library_question"))
-                        )
-                        .scalar_subquery(),
-                        select(func.coalesce(func.max(SearchChunk.id), 0))
-                        .where(
-                            (SearchChunk.workspace_id == workspace_id)
-                            | (SearchChunk.workspace_id.is_(None) & (SearchChunk.source_kind == "library_question"))
-                        )
-                        .scalar_subquery(),
-                        select(func.coalesce(func.sum(func.hashtext(SearchChunk.content_sha256)), 0))
-                        .where(
-                            (SearchChunk.workspace_id == workspace_id)
-                            | (SearchChunk.workspace_id.is_(None) & (SearchChunk.source_kind == "library_question"))
-                        )
-                        .scalar_subquery(),
-                    )
+    df_totals: dict[str, int] = {t: 0 for t in query_terms}
+    if query_terms:
+        df_rows = (
+            await session.scalars(
+                select(SearchTermDf).where(
+                    SearchTermDf.scope_key.in_(scopes),
+                    SearchTermDf.term.in_(list(query_terms)),
                 )
-            ).one()
-            return tuple(int(v or 0) for v in row)
-    except Exception:
-        return None
+            )
+        ).all()
+        for r in df_rows:
+            df_totals[r.term] = df_totals.get(r.term, 0) + int(r.doc_freq or 0)
+
+    term_idf = {
+        t: round(compute_okapi_bm25_idf(max(total_chunks, 1), df_totals.get(t, 0)), 6)
+        for t in query_terms
+    }
+    return total_chunks, avgdl, term_idf
+
+
+def _build_safe_or_tsquery(terms: Sequence[str]) -> str:
+    cleaned = []
+    for t in terms:
+        tok = re.sub(r"[^0-9a-z\u4e00-\u9fff_./+=-]+", "", t.casefold())
+        if tok:
+            cleaned.append(f"'{tok}'")
+    return " | ".join(cleaned)
+
+
+async def _stage1a_okapi_bm25(
+    session: AsyncSession,
+    *,
+    workspace_id: int,
+    include_public: bool,
+    query_terms: Sequence[str],
+    term_idf: Mapping[str, float],
+    avgdl: float,
+    document_id: int | None = None,
+    source_kinds: Sequence[str] | None = None,
+    limit: int = BM25_CANDIDATE_LIMIT,
+) -> list[dict[str, Any]]:
+    tsq = _build_safe_or_tsquery(query_terms)
+    if not tsq:
+        return []
+
+    ws_pred = (
+        or_(SearchChunk.workspace_id == workspace_id, SearchChunk.workspace_id.is_(None))
+        if include_public
+        else (SearchChunk.workspace_id == workspace_id)
+    )
+    stmt = select(SearchChunk).where(ws_pred, text("tsv @@ to_tsquery('simple', :tsq)"))
+    if document_id is not None:
+        stmt = stmt.where(SearchChunk.document_id == document_id)
+    if source_kinds:
+        stmt = stmt.where(SearchChunk.source_kind.in_(list(source_kinds)))
+
+    rows = (await session.scalars(stmt.params(tsq=tsq).limit(limit * 2))).all()
+    scored: list[dict[str, Any]] = []
+    for r in rows:
+        bm25 = score_chunk_okapi_bm25(
+            query_terms=query_terms,
+            term_idf=term_idf,
+            token_freq=r.token_freq or {},
+            doc_len=r.doc_len or 1,
+            avgdl=avgdl,
+        )
+        if bm25 > 0.0:
+            scored.append({"row": r, "bm25_score": bm25})
+
+    scored.sort(key=lambda item: (item["bm25_score"], -int(item["row"].chunk_index)), reverse=True)
+    return scored[:limit]
+
+
+async def _has_search_vec_col(session: AsyncSession, col_name: str) -> bool:
+    row = (
+        await session.execute(
+            text(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'search_chunks' AND column_name = :col"
+            ),
+            {"col": col_name},
+        )
+    ).scalar_one_or_none()
+    return row is not None
+
+
+async def _stage1b_pgvector_hnsw(
+    session: AsyncSession,
+    *,
+    workspace_id: int,
+    include_public: bool,
+    query_vec: Sequence[float],
+    document_id: int | None = None,
+    source_kinds: Sequence[str] | None = None,
+    limit: int = DENSE_CANDIDATE_LIMIT,
+) -> list[dict[str, Any]]:
+    dim = len(query_vec)
+    col_name = "embedding_512" if dim == 512 else ("embedding_1024" if dim == 1024 else "")
+    if col_name and await _has_search_vec_col(session, col_name):
+        vec_lit = "[" + ",".join(f"{float(v):.6f}" for v in query_vec) + "]"
+        where_parts = [
+            "(workspace_id = :ws_id OR workspace_id IS NULL)" if include_public else "workspace_id = :ws_id",
+            f"{col_name} IS NOT NULL",
+        ]
+        params: dict[str, Any] = {"ws_id": workspace_id, "qvec": vec_lit, "lim": limit}
+        if document_id is not None:
+            where_parts.append("document_id = :doc_id")
+            params["doc_id"] = document_id
+        if source_kinds:
+            where_parts.append("source_kind = ANY(:skinds)")
+            params["skinds"] = list(source_kinds)
+
+        sql = (
+            f"SELECT id, 1.0 - ({col_name} <=> CAST(:qvec AS vector)) AS sim "
+            f"FROM search_chunks WHERE {' AND '.join(where_parts)} "
+            f"ORDER BY {col_name} <=> CAST(:qvec AS vector) LIMIT :lim"
+        )
+        try:
+            async with session.begin_nested():
+                await session.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
+                await session.execute(text("SET LOCAL hnsw.ef_search = 80"))
+                id_sim_rows = (await session.execute(text(sql), params)).all()
+            if not id_sim_rows:
+                return []
+            sim_by_id = {int(r[0]): float(r[1]) for r in id_sim_rows}
+            chunk_rows = (
+                await session.scalars(select(SearchChunk).where(SearchChunk.id.in_(list(sim_by_id.keys()))))
+            ).all()
+            row_by_id = {int(c.id): c for c in chunk_rows}
+            ordered = [
+                {"row": row_by_id[cid], "dense_sim": round(sim_by_id[cid], 6)}
+                for cid, _ in id_sim_rows
+                if cid in row_by_id
+            ]
+            return ordered
+        except Exception:
+            pass
+
+    # Graceful JSONB cosine fallback when `vector` extension is unavailable
+    ws_pred = (
+        or_(SearchChunk.workspace_id == workspace_id, SearchChunk.workspace_id.is_(None))
+        if include_public
+        else (SearchChunk.workspace_id == workspace_id)
+    )
+    stmt = select(SearchChunk).where(ws_pred)
+    if document_id is not None:
+        stmt = stmt.where(SearchChunk.document_id == document_id)
+    if source_kinds:
+        stmt = stmt.where(SearchChunk.source_kind.in_(list(source_kinds)))
+    rows = (await session.scalars(stmt.limit(800))).all()
+    scored = [
+        {"row": r, "dense_sim": round(cosine_similarity(query_vec, r.embedding_json), 6)}
+        for r in rows
+        if isinstance(r.embedding_json, list) and len(r.embedding_json) == dim
+    ]
+    scored.sort(key=lambda item: item["dense_sim"], reverse=True)
+    return scored[:limit]
+
+
+async def retrieve_knowledge_v2(
+    session: AsyncSession,
+    *,
+    workspace_id: int,
+    query: str,
+    prior_turns: Sequence[Mapping[str, Any]] | None = None,
+    include_public: bool = False,
+    include_debug: bool = False,
+    document_id: int | None = None,
+    source_kinds: Sequence[str] | None = None,
+    mode: RetrievalMode | None = None,
+    top_k_docs: int = 8,
+    allow_llm_rewrite: bool = True,
+) -> dict[str, Any]:
+    """Execute 100% read-only 4-stage Small-to-Big Hybrid RAG retrieval."""
+    active_mode = mode or current_retrieval_mode()
+    timings: dict[str, float] = {}
+
+    # Stage 0: Gated Pre-RAG Conversational Query Rewrite
+    t0 = time.perf_counter()
+    rw = await rewrite_conversational_query(
+        query, prior_turns=prior_turns, allow_llm=allow_llm_rewrite
+    )
+    effective_q = rw.rewritten_query
+    timings["rewrite_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
+
+    if not effective_q:
+        empty_out: dict[str, Any] = {"results": []}
+        if include_debug:
+            empty_out["diagnostics"] = {"rewritten_query": "", "stage_timings_ms": timings}
+        return empty_out
+
+    # Stage 1a: Exact Okapi BM25
+    t1a = time.perf_counter()
+    q_terms = extract_query_terms(effective_q)
+    total_chunks, avgdl, term_idf = await _load_bm25_stats_and_idf(
+        session,
+        workspace_id=workspace_id,
+        include_public=include_public,
+        query_terms=q_terms,
+    )
+    bm25_list: list[dict[str, Any]] = []
+    if active_mode != "dense_only":
+        bm25_list = await _stage1a_okapi_bm25(
+            session,
+            workspace_id=workspace_id,
+            include_public=include_public,
+            query_terms=q_terms,
+            term_idf=term_idf,
+            avgdl=avgdl,
+            document_id=document_id,
+            source_kinds=source_kinds,
+        )
+    timings["bm25_ms"] = round((time.perf_counter() - t1a) * 1000.0, 3)
+
+    # Stage 1b: Neural 512d Dense + pgvector HNSW iterative_scan
+    t1b = time.perf_counter()
+    dense_list: list[dict[str, Any]] = []
+    embedder = get_embedding_provider()
+    if active_mode not in {"bm25_only", "chunked_bm25", "lexical"}:
+        q_vec = await embedder.embed_query(effective_q)
+        dense_list = await _stage1b_pgvector_hnsw(
+            session,
+            workspace_id=workspace_id,
+            include_public=include_public,
+            query_vec=q_vec,
+            document_id=document_id,
+            source_kinds=source_kinds,
+        )
+    timings["dense_ms"] = round((time.perf_counter() - t1b) * 1000.0, 3)
+
+    # Stage 2: Reciprocal Rank Fusion (k=60)
+    t2 = time.perf_counter()
+    merged: dict[int, dict[str, Any]] = {}
+    for rank_idx, item in enumerate(bm25_list, start=1):
+        cid = int(item["row"].id)
+        merged[cid] = {
+            "row": item["row"],
+            "bm25_score": float(item["bm25_score"]),
+            "bm25_rank": rank_idx,
+            "dense_sim": 0.0,
+            "dense_rank": None,
+            "rrf_score": 1.0 / (RRF_K + rank_idx),
+        }
+    for rank_idx, item in enumerate(dense_list, start=1):
+        cid = int(item["row"].id)
+        if cid in merged:
+            merged[cid]["dense_sim"] = float(item["dense_sim"])
+            merged[cid]["dense_rank"] = rank_idx
+            merged[cid]["rrf_score"] += 1.0 / (RRF_K + rank_idx)
+        else:
+            merged[cid] = {
+                "row": item["row"],
+                "bm25_score": 0.0,
+                "bm25_rank": None,
+                "dense_sim": float(item["dense_sim"]),
+                "dense_rank": rank_idx,
+                "rrf_score": 1.0 / (RRF_K + rank_idx),
+            }
+
+    if active_mode in {"bm25_only", "chunked_bm25"}:
+        ordered_all = sorted(merged.values(), key=lambda x: x["bm25_score"], reverse=True)
+    elif active_mode == "dense_only":
+        ordered_all = sorted(merged.values(), key=lambda x: x["dense_sim"], reverse=True)
+    else:
+        ordered_all = sorted(
+            merged.values(),
+            key=lambda x: (x["rrf_score"], x["bm25_score"], x["dense_sim"]),
+            reverse=True,
+        )
+
+    # Diversity guard: prevent one 50-page document from hogging all Cross-Encoder slots
+    doc_slot_counts: dict[tuple[str, str], int] = {}
+    fused: list[dict[str, Any]] = []
+    for cand in ordered_all:
+        sk = str(cand["row"].source_kind)
+        dkey = (sk, str(cand["row"].source_id))
+        cap_here = 4 if document_id is not None else (1 if sk in {"library_question", "library_interview_set"} else MAX_CHILDREN_PER_DOC_IN_POOL)
+        if doc_slot_counts.get(dkey, 0) >= cap_here:
+            continue
+        doc_slot_counts[dkey] = doc_slot_counts.get(dkey, 0) + 1
+        fused.append(cand)
+        if len(fused) >= RERANK_POOL_LIMIT:
+            break
+    for idx, entry in enumerate(fused, start=1):
+        entry["rrf_rank"] = idx
+    timings["rrf_ms"] = round((time.perf_counter() - t2) * 1000.0, 3)
+
+    # Stage 3: Neural Cross-Encoder Reranking & Calibrated Refusal Gate
+    t3 = time.perf_counter()
+    reranker = get_rerank_provider()
+    surviving_children: list[dict[str, Any]] = []
+    if fused:
+        if active_mode == "hybrid_rrf_rerank":
+            probs = await reranker.rerank(effective_q, [str(e["row"].chunk_text) for e in fused])
+            max_rrf = 2.0 / (RRF_K + 1)
+            for entry, prob in zip(fused, probs):
+                ce_p = float(prob)
+                rrf_norm = min(1.0, float(entry["rrf_score"]) / max_rrf)
+                entry["ce_raw_prob"] = ce_p
+                entry["ce_score"] = round(ce_p + 0.12 * rrf_norm, 6)
+            fused.sort(key=lambda x: (x["ce_score"], x["rrf_score"]), reverse=True)
+            best_raw_ce = max((e["ce_raw_prob"] for e in fused), default=0.0)
+            exact_catalog_hit = any(
+                e["bm25_score"] >= 1.4 and e["dense_sim"] >= 0.46 and e["ce_raw_prob"] >= 0.006
+                for e in fused[:4]
+            )
+            if best_raw_ce >= MIN_CE_ANSWERABLE_SCORE or exact_catalog_hit:
+                cutoff = max(MIN_CE_KEEP_SCORE, best_raw_ce * RELATIVE_CE_KEEP_RATIO)
+                for e in fused:
+                    sk = str(e["row"].source_kind)
+                    is_title_entry = sk in {"library_question", "library_interview_set"}
+                    has_dual_support = e["bm25_score"] > 0.0 and e["dense_sim"] >= 0.43 and e["ce_raw_prob"] >= 0.002
+                    if e["ce_raw_prob"] >= cutoff or (is_title_entry and has_dual_support) or (
+                        e["bm25_rank"] is not None and e["bm25_rank"] <= 8 and e["dense_sim"] >= 0.46 and e["ce_raw_prob"] >= 0.005
+                    ):
+                        surviving_children.append(e)
+        else:
+            # Ablation stage without Cross-Encoder gating (`bm25_only`, `dense_only`, `hybrid_rrf`)
+            for entry in fused:
+                entry["ce_score"] = round(
+                    float(
+                        entry["bm25_score"]
+                        if active_mode in {"bm25_only", "chunked_bm25"}
+                        else (entry["dense_sim"] if active_mode == "dense_only" else entry["rrf_score"])
+                    ),
+                    6,
+                )
+            surviving_children = fused
+    timings["rerank_ms"] = round((time.perf_counter() - t3) * 1000.0, 3)
+
+    # Stage 4: Small-to-Big Parent Expansion (up to 3 complementary parents per doc in ascending parent_index)
+    t4 = time.perf_counter()
+    parent_ids = list({int(e["row"].parent_chunk_id) for e in surviving_children if e["row"].parent_chunk_id})
+    parents_by_id: dict[int, KnowledgeParentChunk] = {}
+    if parent_ids:
+        p_rows = (
+            await session.scalars(select(KnowledgeParentChunk).where(KnowledgeParentChunk.id.in_(parent_ids)))
+        ).all()
+        parents_by_id = {int(p.id): p for p in p_rows}
+
+    doc_ids = list({int(e["row"].document_id) for e in surviving_children if e["row"].document_id})
+    docs_by_id: dict[int, KnowledgeDocument] = {}
+    if doc_ids:
+        d_rows = (
+            await session.scalars(select(KnowledgeDocument).where(KnowledgeDocument.id.in_(doc_ids)))
+        ).all()
+        docs_by_id = {int(d.id): d for d in d_rows}
+
+    grouped_docs: dict[tuple[str, str], dict[str, Any]] = {}
+    for entry in surviving_children:
+        r: SearchChunk = entry["row"]
+        doc_key = (str(r.source_kind), str(r.source_id))
+        bucket = grouped_docs.get(doc_key)
+        if bucket is None:
+            bucket = {
+                "doc_key": doc_key,
+                "document_id": r.document_id,
+                "source_kind": r.source_kind,
+                "source_id": r.source_id,
+                "best_score": entry["ce_score"],
+                "best_entry": entry,
+                "parent_hits": {},  # parent_key -> {parent_index, body, locator, section, score, child_indices}
+            }
+            grouped_docs[doc_key] = bucket
+        elif entry["ce_score"] > bucket["best_score"]:
+            bucket["best_score"] = entry["ce_score"]
+            bucket["best_entry"] = entry
+
+        p_obj = parents_by_id.get(int(r.parent_chunk_id)) if r.parent_chunk_id else None
+        p_key = f"p:{p_obj.id}" if p_obj is not None else f"c:{r.id}"
+        p_hit = bucket["parent_hits"].get(p_key)
+        if p_hit is None:
+            raw_excerpt = (
+                p_obj.body_markdown
+                if p_obj is not None
+                else re.sub(r"^\[[^\n]+\]\n?", "", str(r.chunk_text or "")).strip()
+            )
+            bucket["parent_hits"][p_key] = {
+                "parent_index": p_obj.parent_index if p_obj is not None else r.chunk_index,
+                "body": strip_internal_locators(raw_excerpt),
+                "locator_label": (p_obj.locator_label if p_obj is not None else r.locator_label) or "",
+                "section_path": (
+                    p_obj.section_path
+                    if p_obj is not None
+                    else str((r.meta or {}).get("section_path") or "")
+                ),
+                "score": entry["ce_score"],
+                "child_indices": [r.chunk_index],
+            }
+        else:
+            p_hit["score"] = max(p_hit["score"], entry["ce_score"])
+            if r.chunk_index not in p_hit["child_indices"]:
+                p_hit["child_indices"].append(r.chunk_index)
+
+    ordered_doc_buckets = sorted(
+        grouped_docs.values(),
+        key=lambda b: b["best_score"],
+        reverse=True,
+    )[:top_k_docs]
+
+    results: list[dict[str, Any]] = []
+    for bucket in ordered_doc_buckets:
+        best_r: SearchChunk = bucket["best_entry"]["row"]
+        kdoc = docs_by_id.get(int(bucket["document_id"])) if bucket["document_id"] else None
+        meta = best_r.meta or {}
+
+        # Pick Top-3 complementary parent chunks by relevance, then sort by ascending `parent_index`!
+        top_parents = sorted(bucket["parent_hits"].values(), key=lambda ph: ph["score"], reverse=True)[
+            :MAX_PARENTS_PER_DOC
+        ]
+        top_parents.sort(key=lambda ph: ph["parent_index"])
+
+        combined_excerpt = "\n\n---\n\n".join(ph["body"] for ph in top_parents if ph["body"])
+        locators = list(dict.fromkeys(ph["locator_label"] for ph in top_parents if ph["locator_label"]))
+        sections = list(dict.fromkeys(ph["section_path"] for ph in top_parents if ph["section_path"]))
+
+        clean_item: dict[str, Any] = {
+            "document_id": bucket["document_id"],
+            "source_kind": bucket["source_kind"],
+            "source_id": bucket["source_id"],
+            "title": (kdoc.title if kdoc is not None else None) or meta.get("doc_title") or best_r.title,
+            "file_name": (kdoc.file_name if kdoc is not None else None) or meta.get("file_name") or "",
+            "file_suffix": (kdoc.file_suffix if kdoc is not None else None) or meta.get("file_suffix") or ".md",
+            "locator_label": " / ".join(locators[:3]),
+            "section_path": " · ".join(sections[:2]),
+            "excerpt": combined_excerpt,
+        }
+        if include_debug:
+            be = bucket["best_entry"]
+            clean_item["_debug"] = {
+                "ce_score": round(float(be["ce_score"]), 6),
+                "rrf_score": round(float(be["rrf_score"]), 6),
+                "rrf_rank": be["rrf_rank"],
+                "bm25_score": round(float(be["bm25_score"]), 6),
+                "bm25_rank": be["bm25_rank"],
+                "dense_sim": round(float(be["dense_sim"]), 6),
+                "dense_rank": be["dense_rank"],
+                "parent_indices": [ph["parent_index"] for ph in top_parents],
+                "matched_child_indices": sorted(
+                    {ci for ph in top_parents for ci in ph["child_indices"]}
+                ),
+            }
+        results.append(clean_item)
+
+    timings["parent_assembly_ms"] = round((time.perf_counter() - t4) * 1000.0, 3)
+    timings["total_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
+
+    response: dict[str, Any] = {"results": results}
+    if include_debug:
+        response["diagnostics"] = {
+            "mode": active_mode,
+            "original_query": query,
+            "rewritten_query": effective_q,
+            "rewrite_triggered": rw.triggered,
+            "rewrite_method": rw.method,
+            "query_terms": q_terms,
+            "term_idf": term_idf,
+            "corpus_stats": {"chunk_count": total_chunks, "avg_doc_len": round(avgdl, 2)},
+            "stage_counts": {
+                "bm25_candidates": len(bm25_list),
+                "dense_candidates": len(dense_list),
+                "rrf_fused": len(fused),
+                "rerank_passed": len(surviving_children),
+                "documents_returned": len(results),
+            },
+            "embedding_model": embedder.model_id,
+            "rerank_model": reranker.model_id,
+            "stage_timings_ms": timings,
+            "top_child_candidates": [
+                {
+                    "chunk_id": int(e["row"].id),
+                    "source_kind": e["row"].source_kind,
+                    "source_id": e["row"].source_id,
+                    "chunk_index": e["row"].chunk_index,
+                    "locator_label": e["row"].locator_label,
+                    "bm25_score": round(float(e["bm25_score"]), 4),
+                    "dense_sim": round(float(e["dense_sim"]), 4),
+                    "rrf_rank": e["rrf_rank"],
+                    "ce_score": round(float(e.get("ce_score", 0.0)), 4),
+                    "preview": strip_internal_locators(str(e["row"].chunk_text))[:180],
+                }
+                for e in fused[:12]
+            ],
+        }
+    return response
 
 
 async def sync_workspace_library_chunks(
     session: AsyncSession,
     workspace_id: int,
-) -> dict[str, Any]:
-    """Incrementally synchronize `search_chunks` for `workspace_id` using `content_sha256`."""
-    has_pgvector = await _has_pgvector_column(session)
-    bind = session.get_bind() if isinstance(session, AsyncSession) else None
-    engine_bind = bind if isinstance(bind, AsyncEngine) else getattr(bind, "engine", None)
-    cache_key = (str(getattr(engine_bind, "url", "default")), int(workspace_id), bool(has_pgvector))
-    fp = await _workspace_sync_fingerprint(session, workspace_id)
-    if fp is not None:
-        cached = _SYNC_FINGERPRINT_CACHE.get(cache_key)
-        if cached is not None and cached[0] == fp:
-            _SYNC_FINGERPRINT_CACHE.move_to_end(cache_key)
-            return {"synced": 0, "skipped": cached[1], "deleted": 0, "fast_path": True}
-
-    # Load existing (workspace_id, source_kind, source_id) -> content_sha256
-    existing_rows = (
-        await session.execute(
-            select(
-                SearchChunk.workspace_id,
-                SearchChunk.source_kind,
-                SearchChunk.source_id,
-                SearchChunk.content_sha256,
-            )
-            .where(
-                (SearchChunk.workspace_id == workspace_id)
-                | (
-                    SearchChunk.workspace_id.is_(None)
-                    & (SearchChunk.source_kind == "library_question")
-                )
-            )
-            .distinct()
-        )
-    ).all()
-    existing_sha: dict[tuple[int | None, str, str], str] = {
-        (r[0], r[1], r[2]): r[3] for r in existing_rows
-    }
-
-    skills_by_id = {
-        row.id: (row.key, row.name)
-        for row in (await session.execute(select(Skill.id, Skill.key, Skill.name))).all()
-    }
-
-    active_keys: set[tuple[int | None, str, str]] = set()
+    *,
+    include_public: bool = False,
+) -> dict[str, int]:
+    """Out-of-band incremental sync of `StudyNote`, `Question`, and `ImportSession` sets into v2 Small-to-Big index."""
     synced = 0
     skipped = 0
+    removed = 0
+    embed_model = get_embedding_provider().model_id
 
-    # 1. Questions visible to workspace_id via `bank_list_question_clause`
-    q_rows = (
+    existing_docs = (
         await session.scalars(
-            select(Question)
-            .where(bank_list_question_clause(workspace_id))
-            .options(lazyload("*"))
+            select(KnowledgeDocument).where(
+                or_(KnowledgeDocument.workspace_id == workspace_id, KnowledgeDocument.workspace_id.is_(None))
+                if include_public
+                else (KnowledgeDocument.workspace_id == workspace_id),
+                KnowledgeDocument.source_kind.in_(
+                    ["library_note", "library_question", "library_interview_set"]
+                ),
+            )
         )
     ).all()
-    for q in q_rows:
-        owner_ws = q.workspace_id
-        sid = str(q.id)
-        key = (owner_ws, "library_question", sid)
-        active_keys.add(key)
-        sk_key, sk_name = skills_by_id.get(q.skill_id, ("", q.topic or ""))
-        tags_list = list(q.tags or [])[:8]
-        kw_list = list(q.keywords or [])[:10]
-        canonical_payload = json.dumps(
-            {
-                "t": q.title,
-                "tp": q.topic,
-                "sk": sk_key,
-                "skn": sk_name,
-                "tg": tags_list,
-                "kw": kw_list,
-                "co": q.company,
-                "qt": q.qtype,
-                "df": q.difficulty,
-                "st": q.source_type,
-            },
-            ensure_ascii=False,
-            sort_keys=True,
+    existing_map: dict[tuple[int | None, str, str], KnowledgeDocument] = {
+        (d.workspace_id, d.source_kind, str(d.external_ref_id or "")): d for d in existing_docs
+    }
+    seen_keys: set[tuple[int | None, str, str]] = set()
+
+    # 1. StudyNotes (`library_note`)
+    note_rows = (
+        await session.execute(
+            select(StudyNote, StudyNoteVersion)
+            .join(StudyNoteVersion, StudyNoteVersion.id == StudyNote.current_version_id)
+            .where(StudyNote.workspace_id == workspace_id)
         )
-        sha = sha256_text(canonical_payload)
-        if existing_sha.get(key) == sha:
+    ).all()
+    for note, ver in note_rows:
+        key = (workspace_id, "library_note", str(note.id))
+        seen_keys.add(key)
+        title = note.title or f"学习笔记 #{note.id}"
+        body = (ver.body or "").strip()
+        sha = hashlib.sha256(f"{title}\n{body}".encode("utf-8")).hexdigest()
+        prev = existing_map.get(key)
+        if prev and prev.raw_sha256 == sha and prev.active_embedding_model == embed_model and prev.status == KnowledgeDocument.STATUS_READY:
             skipped += 1
             continue
-
-        detail_lines = [q.title]
-        if tags_list:
-            detail_lines.append("标签: " + ", ".join(str(x) for x in tags_list))
-        if kw_list:
-            detail_lines.append("关键词: " + ", ".join(str(x) for x in kw_list))
-        if q.company:
-            detail_lines.append(f"公司: {q.company}")
-        specs = chunk_markdown_document(
-            q.title,
-            "\n".join(detail_lines),
-            kind_label="题库题目",
-            skill_or_topic=f"{sk_name} ({q.topic or sk_key})".strip(),
-            extra_meta_label=f"公司: {q.company}" if q.company else "",
-            max_chars=850,
-        )
-        await _upsert_doc_chunks(
+        doc = await upsert_mirrored_markdown_source(
             session,
-            workspace_id=owner_ws,
+            workspace_id=workspace_id,
+            source_kind="library_note",
+            external_ref_id=str(note.id),
+            title=title,
+            markdown_body=body,
+        )
+        if doc is not None:
+            doc.parser_meta = {
+                **(doc.parser_meta or {}),
+                "id": note.id,
+                "title": title,
+                "updated_at": note.updated_at.isoformat() if note.updated_at else "",
+            }
+            synced += 1
+
+    # 2. Questions (`library_question`)
+    from app.services.bank_practice import bank_list_question_clause
+
+    q_clause = bank_list_question_clause(workspace_id, mine=not include_public)
+    q_rows = (await session.scalars(select(Question).where(q_clause))).all()
+    for q in q_rows:
+        key = (q.workspace_id, "library_question", str(q.id))
+        seen_keys.add(key)
+        skill_name = q.skill.name if getattr(q, "skill", None) is not None else ""
+        kw_list = q.keywords if isinstance(q.keywords, list) else ([q.keywords] if isinstance(q.keywords, str) else [])
+        kw_txt = " ".join([*(q.tags or []), *kw_list, q.topic or "", q.company or "", skill_name])
+        md_body = "\n\n".join(p for p in [f"# {q.title}", kw_txt] if p).strip()
+        sha = hashlib.sha256(f"{q.title}\n{md_body}".encode("utf-8")).hexdigest()
+        prev = existing_map.get(key)
+        if prev and prev.raw_sha256 == sha and prev.active_embedding_model == embed_model and prev.status == KnowledgeDocument.STATUS_READY:
+            skipped += 1
+            continue
+        doc = await upsert_mirrored_markdown_source(
+            session,
+            workspace_id=q.workspace_id,
             source_kind="library_question",
-            source_id=sid,
-            content_sha256=sha,
-            specs=specs,
-            meta={
+            external_ref_id=str(q.id),
+            title=q.title,
+            markdown_body=md_body,
+        )
+        if doc is not None:
+            doc.parser_meta = {
+                **(doc.parser_meta or {}),
                 "id": q.id,
                 "title": q.title,
                 "qtype": q.qtype,
                 "difficulty": q.difficulty,
                 "company": q.company,
                 "topic": q.topic,
-                "skill_id": q.skill_id,
-                "tags": tags_list[:6],
-                "keywords": kw_list[:8],
+                "tags": list(q.tags or []),
+                "keywords": list(q.keywords or []),
                 "source_type": q.source_type,
-            },
-            has_pgvector=has_pgvector,
-        )
-        synced += 1
+            }
+            synced += 1
 
-    # 2. Interview Sets (`import_sessions.meta -> 'interview_sets'`)
+    # 3. Imported Interview Sets (`library_interview_set`)
     imp_rows = (
-        await session.execute(
-            select(ImportSession.id, ImportSession.meta).where(
-                ImportSession.workspace_id == workspace_id
-            )
-        )
+        await session.scalars(select(ImportSession).where(ImportSession.workspace_id == workspace_id))
     ).all()
-    for imp_id, imp_meta in imp_rows:
-        safe_meta = imp_meta if isinstance(imp_meta, dict) else {}
-        raw_sets = safe_meta.get("interview_sets")
-        if not isinstance(raw_sets, list):
+    for imp in imp_rows:
+        sets = (imp.meta or {}).get("interview_sets")
+        if not isinstance(sets, list):
             continue
-        for ord_idx, entry in enumerate(raw_sets):
+        for ord_idx, entry in enumerate(sets, start=1):
             if not isinstance(entry, dict):
                 continue
-            set_id = str(entry.get("id") or entry.get("import_id") or f"{imp_id}:{ord_idx}")
-            key = (workspace_id, "library_interview_set", set_id)
-            active_keys.add(key)
-            q_titles = [
-                str(item.get("title") or "").strip()
-                for item in (entry.get("questions") or [])
-                if isinstance(item, dict) and str(item.get("title") or "").strip()
+            ext_id = str(entry.get("id") or f"{imp.id}:{ord_idx}")
+            key = (workspace_id, "library_interview_set", ext_id)
+            seen_keys.add(key)
+            s_title = str(entry.get("title") or f"面经套题 #{ord_idx}")
+            q_list = [
+                str(q_item.get("title") or "")
+                for q_item in (entry.get("questions") or [])
+                if isinstance(q_item, dict) and q_item.get("title")
             ]
-            set_title = str(entry.get("title") or "未命名面经")
-            proj_name = str(entry.get("project_name") or "")
-            canonical_payload = json.dumps(
-                {"title": set_title, "proj": proj_name, "qs": q_titles},
-                ensure_ascii=False,
-                sort_keys=True,
-            )
-            sha = sha256_text(canonical_payload)
-            if existing_sha.get(key) == sha:
+            q_bodies = [
+                f"### {q_item.get('title')}\n{q_item.get('answer') or q_item.get('notes') or ''}"
+                for q_item in (entry.get("questions") or [])
+                if isinstance(q_item, dict) and q_item.get("title")
+            ]
+            md_body = (f"# {s_title}\n项目: {entry.get('project_name') or ''}\n\n" + "\n\n".join(q_bodies)).strip()
+            sha = hashlib.sha256(f"{s_title}\n{md_body}".encode("utf-8")).hexdigest()
+            prev = existing_map.get(key)
+            if prev and prev.raw_sha256 == sha and prev.active_embedding_model == embed_model and prev.status == KnowledgeDocument.STATUS_READY:
                 skipped += 1
                 continue
-
-            body_md = "\n".join(f"{idx}. {qt}" for idx, qt in enumerate(q_titles, start=1))
-            specs = chunk_markdown_document(
-                set_title,
-                body_md,
-                kind_label="面经套题",
-                skill_or_topic=proj_name,
-                max_chars=850,
-            )
-            await _upsert_doc_chunks(
+            doc = await upsert_mirrored_markdown_source(
                 session,
                 workspace_id=workspace_id,
                 source_kind="library_interview_set",
-                source_id=set_id,
-                content_sha256=sha,
-                specs=specs,
-                meta={
-                    "id": entry.get("id") or entry.get("import_id") or set_id,
-                    "title": entry.get("title"),
+                external_ref_id=ext_id,
+                title=s_title,
+                markdown_body=md_body,
+            )
+            if doc is not None:
+                doc.parser_meta = {
+                    **(doc.parser_meta or {}),
+                    "id": ext_id,
+                    "title": s_title,
                     "project_name": entry.get("project_name"),
-                    "questions": q_titles,
-                },
-                has_pgvector=has_pgvector,
-            )
-            synced += 1
+                    "questions": q_list,
+                }
+                synced += 1
 
-    # 3. Study Notes (`study_notes` joined with `study_note_versions`)
-    note_rows = (
-        await session.execute(
-            select(
-                StudyNote.id,
-                StudyNote.title,
-                StudyNote.updated_at,
-                StudyNoteVersion.id,
-                StudyNoteVersion.body,
-            )
-            .join(StudyNoteVersion, StudyNoteVersion.id == StudyNote.current_version_id)
-            .where(StudyNote.workspace_id == workspace_id)
-        )
-    ).all()
-    for n_id, n_title, n_updated_at, ver_id, n_body in note_rows:
-        sid = str(n_id)
-        key = (workspace_id, "library_note", sid)
-        active_keys.add(key)
-        sha = sha256_text(f"{ver_id}:{n_title}:{n_body}")
-        if existing_sha.get(key) == sha:
-            skipped += 1
-            continue
+    # Remove deleted mirrored items cleanly
+    for key, stale_doc in existing_map.items():
+        if key not in seen_keys:
+            await delete_knowledge_document_index(session, stale_doc)
+            removed += 1
 
-        specs = chunk_markdown_document(
-            n_title,
-            n_body or "",
-            kind_label="学习资料笔记",
-            max_chars=800,
-        )
-        await _upsert_doc_chunks(
-            session,
-            workspace_id=workspace_id,
-            source_kind="library_note",
-            source_id=sid,
-            content_sha256=sha,
-            specs=specs,
-            meta={
-                "id": n_id,
-                "title": n_title,
-                "updated_at": n_updated_at.isoformat() if n_updated_at else "",
-                "version_id": ver_id,
-            },
-            has_pgvector=has_pgvector,
-        )
-        synced += 1
+    if synced or removed:
+        await session.flush()
+    return {"synced": synced, "skipped": skipped, "removed": removed}
 
-    # Delete stale rows whose source document was deleted or became ineligible
-    stale_keys = set(existing_sha) - active_keys
-    deleted = 0
-    for owner_ws, s_kind, s_id in stale_keys:
-        if owner_ws is None:
-            await session.execute(
-                delete(SearchChunk).where(
-                    SearchChunk.workspace_id.is_(None),
-                    SearchChunk.source_kind == s_kind,
-                    SearchChunk.source_id == s_id,
+
+async def _ensure_unindexed_fixtures_mirrored_if_needed(
+    session: AsyncSession, workspace_id: int, *, include_public: bool = False
+) -> None:
+    """Fast O(1) count check so raw unit-test `db_session.add(Question/StudyNote)` fixtures mirror seamlessly."""
+    from app.services.bank_practice import bank_list_question_clause
+
+    live_notes = int(
+        (
+            await session.scalar(
+                select(func.count(StudyNote.id)).where(
+                    StudyNote.workspace_id == workspace_id,
+                    StudyNote.current_version_id.is_not(None),
                 )
             )
-        elif owner_ws == workspace_id:
-            await session.execute(
-                delete(SearchChunk).where(
-                    SearchChunk.workspace_id == workspace_id,
-                    SearchChunk.source_kind == s_kind,
-                    SearchChunk.source_id == s_id,
-                )
-            )
-        deleted += 1
-
-    await session.flush()
-    new_fp = await _workspace_sync_fingerprint(session, workspace_id)
-    if new_fp is not None:
-        _SYNC_FINGERPRINT_CACHE[cache_key] = (new_fp, len(active_keys))
-        _SYNC_FINGERPRINT_CACHE.move_to_end(cache_key)
-        while len(_SYNC_FINGERPRINT_CACHE) > _MAX_SYNC_CACHE_ENTRIES:
-            _SYNC_FINGERPRINT_CACHE.popitem(last=False)
-    return {"synced": synced, "skipped": skipped, "deleted": deleted}
-
-
-def rerank_chunk_pair(
-    query: str,
-    *,
-    q_tokens: Sequence[str],
-    q_strict_ids: Sequence[str],
-    q_axes: dict[int, float],
-    title: str,
-    contextual_header: str,
-    chunk_text: str,
-    bm25_score: float,
-    dense_sim: float,
-    rrf_score: float,
-    skill_match: bool = False,
-) -> float:
-    """Pairwise Cross-Encoder Reranker scoring `(query, candidate_chunk)` interaction features."""
-    combined_low = f"{title}\n{contextual_header}\n{chunk_text}".casefold()
-    title_low = (title or "").casefold()
-
-    # 1. Exact query token & phrase interaction
-    matched_tokens = [tok for tok in q_tokens if tok in combined_low]
-    token_cov = (len(matched_tokens) / len(q_tokens)) if q_tokens else 0.0
-    title_hits = sum(1 for tok in q_tokens if tok in title_low)
-    title_cov = (title_hits / len(q_tokens)) if q_tokens else 0.0
-
-    # 2. Strict technical identifier specificity check (critical for rejecting unanswerable tech queries)
-    strict_hits = sum(1 for ident in q_strict_ids if ident in combined_low)
-    strict_cov = (strict_hits / len(q_strict_ids)) if q_strict_ids else 0.0
-
-    # 3. Bilingual semantic concept alignment
-    doc_axes = active_concept_axes(combined_low)
-    shared_axes = set(q_axes) & set(doc_axes)
-    concept_overlap = 0.0
-    if q_axes:
-        concept_overlap = sum(min(q_axes[a], doc_axes[a]) for a in shared_axes) / sum(q_axes.values())
-    elif shared_axes:
-        concept_overlap = 0.5
-
-    # 4. Ordered bigram proximity bonus
-    ordered_bonus = 0.0
-    if len(matched_tokens) >= 2:
-        positions = [combined_low.find(tok) for tok in matched_tokens[:6]]
-        in_order = sum(1 for i in range(len(positions) - 1) if 0 <= positions[i] <= positions[i + 1] <= positions[i] + 120)
-        ordered_bonus = min(0.12, 0.04 * in_order)
-
-    norm_bm25 = min(1.0, bm25_score / 0.35) if bm25_score > 0 else 0.0
-    norm_rrf = min(1.0, rrf_score / (2.0 / (RRF_K + 1)))
-
-    score = (
-        0.26 * token_cov
-        + 0.14 * title_cov
-        + (0.10 if title_hits >= 1 else 0.0)
-        + 0.30 * concept_overlap
-        + 0.14 * max(0.0, dense_sim)
-        + 0.08 * norm_bm25
-        + 0.08 * norm_rrf
-        + ordered_bonus
-        + (0.10 if skill_match else 0.0)
+        )
+        or 0
     )
-
-    if q_strict_ids:
-        if strict_hits > 0:
-            score += 0.18 * strict_cov
-        elif concept_overlap < 0.35:
-            # Query explicitly names foreign technologies (e.g. CUDA/SwiftUI/Solidity/SAP/WebRTC) absent from doc
-            score *= 0.25
-
-    if not matched_tokens and not shared_axes and not skill_match:
-        score *= 0.30
-
-    return round(score, 6)
-
-
-def _strip_contextual_prefix(chunk_text: str) -> str:
-    if chunk_text.startswith("[") and "\n" in chunk_text:
-        return chunk_text.split("\n", 1)[1].strip()
-    return chunk_text.strip()
+    live_qs = int(
+        (
+            await session.scalar(
+                select(func.count(Question.id)).where(
+                    bank_list_question_clause(workspace_id, mine=not include_public)
+                )
+            )
+        )
+        or 0
+    )
+    live_imps = int(
+        (
+            await session.scalar(
+                select(func.count(ImportSession.id)).where(ImportSession.workspace_id == workspace_id)
+            )
+        )
+        or 0
+    )
+    ws_doc_pred = (
+        or_(KnowledgeDocument.workspace_id == workspace_id, KnowledgeDocument.workspace_id.is_(None))
+        if include_public
+        else (KnowledgeDocument.workspace_id == workspace_id)
+    )
+    mirrored = int(
+        (
+            await session.scalar(
+                select(func.count(KnowledgeDocument.id)).where(
+                    ws_doc_pred,
+                    KnowledgeDocument.source_kind.in_(["library_note", "library_question"]),
+                )
+            )
+        )
+        or 0
+    )
+    mirrored_sets = int(
+        (
+            await session.scalar(
+                select(func.count(KnowledgeDocument.id)).where(
+                    KnowledgeDocument.workspace_id == workspace_id,
+                    KnowledgeDocument.source_kind == "library_interview_set",
+                )
+            )
+        )
+        or 0
+    )
+    if mirrored != (live_notes + live_qs) or (live_imps > 0 and mirrored_sets == 0):
+        await sync_workspace_library_chunks(session, workspace_id, include_public=include_public)
 
 
 async def retrieve_library_hybrid(
@@ -1219,378 +1111,137 @@ async def retrieve_library_hybrid(
     workspace_id: int,
     question: str,
     *,
-    terms: Sequence[str],
-    skill_ids: set[int],
-    mode: RetrievalMode | None = None,
-    limit: int = TOP_K_FINAL,
+    terms: Sequence[str] = (),
+    skill_ids: set[int] | None = None,
+    limit: int = 12,
     apply_per_kind_cap: bool = True,
     source_kinds: Sequence[str] | None = None,
+    include_public: bool = True,
+    include_debug: bool = False,
+    prior_turns: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Execute structured Hybrid RAG (`chunked_bm25` / `hybrid_rrf` / `hybrid_rrf_rerank`)."""
-    active_mode = mode or current_retrieval_mode()
-    await sync_workspace_library_chunks(session, workspace_id)
-
-    allowed_kinds = {
-        k for k in (source_kinds or ("library_question", "library_interview_set", "library_note"))
-        if k in ("library_question", "library_interview_set", "library_note")
-    }
-    if not allowed_kinds:
-        return _materialize_library_response([], terms=list(terms), q_tokens=[], counts_override={})
-
-    clauses: list[str] = []
-    if "library_question" in allowed_kinds:
-        clauses.append("(source_kind = 'library_question' AND (workspace_id = :ws_id OR workspace_id IS NULL))")
-    ws_priv_kinds = sorted(allowed_kinds & {"library_interview_set", "library_note"})
-    if ws_priv_kinds:
-        kinds_sql = ", ".join(f"'{k}'" for k in ws_priv_kinds)
-        clauses.append(f"(source_kind IN ({kinds_sql}) AND workspace_id = :ws_id)")
-    scope_sql = "(" + " OR ".join(clauses) + ")"
-
-    q_tokens = extract_query_tokens(question)
-    for t in terms:
-        ct = _clean_ts_token(t)
-        if ct and len(ct) >= 2 and ct not in q_tokens and ct not in _QUERY_NOISE_STOP:
-            q_tokens.append(ct)
-
-    # Browse mode when query mentions library without any specific subject ("看看我的资料库里有什么")
-    if not q_tokens and not terms and not skill_ids:
-        browse_rows = (
-            await session.execute(
-                text(
-                    f"""
-                    SELECT id, source_kind, source_id, chunk_index, contextual_header, title, chunk_text, meta
-                    FROM search_chunks
-                    WHERE {scope_sql} AND chunk_index = 0
-                    ORDER BY id DESC
-                    LIMIT :lim
-                    """
-                ),
-                {"ws_id": workspace_id, "lim": limit},
-            )
-        ).mappings().all()
-        return _materialize_library_response(browse_rows, terms=list(terms), q_tokens=[], counts_override=None)
-
-    # Stage A: BM25 via PostgreSQL GIN `tsv` + `ts_rank_cd`
-    bm25_rows: list[dict[str, Any]] = []
-    if q_tokens:
-        safe_ts_parts: list[str] = []
-        for tok in q_tokens[:32]:
-            for sub in re.split(r"[^0-9a-zA-Z\u4e00-\u9fff_]+", tok):
-                if len(sub) >= 2 and sub not in safe_ts_parts:
-                    safe_ts_parts.append(sub)
-        if safe_ts_parts:
-            or_tsquery = " | ".join(f"'{p}'" for p in safe_ts_parts[:32])
-            rows = (
-                await session.execute(
-                    text(
-                        f"""
-                        SELECT
-                            id, source_kind, source_id, chunk_index,
-                            contextual_header, title, chunk_text, meta,
-                            ts_rank_cd(tsv, to_tsquery('simple', :tsq), 32) AS bm25_score
-                        FROM search_chunks
-                        WHERE {scope_sql}
-                          AND tsv @@ to_tsquery('simple', :tsq)
-                        ORDER BY bm25_score DESC, id DESC
-                        LIMIT :top_n
-                        """
-                    ),
-                    {"ws_id": workspace_id, "tsq": or_tsquery, "top_n": TOP_K_CANDIDATES},
-                )
-            ).mappings().all()
-            bm25_rows = [dict(r) for r in rows]
-
-    # Also include explicit skill_id matches for questions if user named a skill
-    if skill_ids:
-        sk_rows = (
-            await session.execute(
-                text(
-                    f"""
-                    SELECT id, source_kind, source_id, chunk_index,
-                           contextual_header, title, chunk_text, meta,
-                           0.15 AS bm25_score
-                    FROM search_chunks
-                    WHERE {scope_sql}
-                      AND source_kind = 'library_question'
-                      AND (meta ->> 'skill_id') IS NOT NULL
-                      AND CAST(meta ->> 'skill_id' AS integer) = ANY(:sk_ids)
-                    LIMIT 30
-                    """
-                ),
-                {"ws_id": workspace_id, "sk_ids": list(skill_ids)},
-            )
-        ).mappings().all()
-        seen_bm25_ids = {r["id"] for r in bm25_rows}
-        for r in sk_rows:
-            if r["id"] not in seen_bm25_ids:
-                bm25_rows.append(dict(r))
-
-    if active_mode == "chunked_bm25":
-        doc_candidates = _collapse_chunks_to_docs(
-            bm25_rows,
-            score_fn=lambda item: float(item.get("bm25_score") or 0.0),
-        )
-        return _materialize_library_response(
-            _cap_docs_per_kind(doc_candidates, limit),
-            terms=list(terms) or q_tokens[:6],
-            q_tokens=q_tokens,
-            all_matched_docs=doc_candidates,
-        )
-
-    # Stage B: Dense Semantic Recall via `pgvector` HNSW (`embedding <=> :qvec`)
-    q_vec = embed_text_256(question)
-    has_pgvector = await _has_pgvector_column(session)
-    dense_rows: list[dict[str, Any]] = []
-    if has_pgvector:
-        rows = (
-            await session.execute(
-                text(
-                    f"""
-                    SELECT
-                        id, source_kind, source_id, chunk_index,
-                        contextual_header, title, chunk_text, meta,
-                        1.0 - (embedding <=> CAST(:qvec AS vector)) AS dense_sim
-                    FROM search_chunks
-                    WHERE {scope_sql}
-                      AND embedding IS NOT NULL
-                    ORDER BY embedding <=> CAST(:qvec AS vector) ASC
-                    LIMIT :top_n
-                    """
-                ),
-                {"ws_id": workspace_id, "qvec": _vector_literal(q_vec), "top_n": TOP_K_CANDIDATES},
-            )
-        ).mappings().all()
-        dense_rows = [dict(r) for r in rows if float(r.get("dense_sim") or 0.0) >= MIN_DENSE_COSINE]
-    else:
-        fallback_rows = (
-            await session.execute(
-                text(
-                    f"""
-                    SELECT id, source_kind, source_id, chunk_index,
-                           contextual_header, title, chunk_text, meta, embedding_json
-                    FROM search_chunks
-                    WHERE {scope_sql}
-                    """
-                ),
-                {"ws_id": workspace_id},
-            )
-        ).mappings().all()
-        scored_fb = []
-        for r in fallback_rows:
-            sim = cosine_similarity(q_vec, r["embedding_json"] or [])
-            if sim >= MIN_DENSE_COSINE:
-                d = dict(r)
-                d["dense_sim"] = sim
-                scored_fb.append(d)
-        scored_fb.sort(key=lambda x: x["dense_sim"], reverse=True)
-        dense_rows = scored_fb[:TOP_K_CANDIDATES]
-
-    # Stage C: Reciprocal Rank Fusion (RRF, k=60)
-    by_chunk_id: dict[int, dict[str, Any]] = {}
-    for rank, r in enumerate(bm25_rows, start=1):
-        cid = int(r["id"])
-        entry = by_chunk_id.setdefault(cid, {**r, "bm25_score": 0.0, "dense_sim": 0.0, "rrf_score": 0.0})
-        entry["bm25_score"] = max(float(entry["bm25_score"]), float(r.get("bm25_score") or 0.0))
-        entry["rrf_score"] += 1.0 / (RRF_K + rank)
-
-    for rank, r in enumerate(dense_rows, start=1):
-        cid = int(r["id"])
-        entry = by_chunk_id.setdefault(cid, {**r, "bm25_score": 0.0, "dense_sim": 0.0, "rrf_score": 0.0})
-        entry["dense_sim"] = max(float(entry["dense_sim"]), float(r.get("dense_sim") or 0.0))
-        entry["rrf_score"] += 1.0 / (RRF_K + rank)
-
-    fused_chunks = sorted(
-        by_chunk_id.values(),
-        key=lambda x: (x["rrf_score"], x["dense_sim"], x["bm25_score"]),
-        reverse=True,
-    )[:TOP_K_CANDIDATES]
-
-    if active_mode == "hybrid_rrf":
-        # Gate pure noise where neither BM25 matched nor dense cosine exceeded 0.28
-        rrf_filtered = [
-            c for c in fused_chunks if float(c["bm25_score"]) > 0.0 or float(c["dense_sim"]) >= 0.28
-        ]
-        doc_candidates = _collapse_chunks_to_docs(
-            rrf_filtered,
-            score_fn=lambda item: float(item["rrf_score"]),
-        )
-        return _materialize_library_response(
-            _cap_docs_per_kind(doc_candidates, limit),
-            terms=list(terms) or q_tokens[:6],
-            q_tokens=q_tokens,
-            all_matched_docs=doc_candidates,
-        )
-
-    # Stage D: Cross-Encoder Pairwise Rerank Top-50 -> Top-K + Calibrated Unanswerable Gate
-    q_strict_ids = extract_strict_identifiers(question)
-    q_axes = active_concept_axes(question)
-
-    reranked_chunks: list[dict[str, Any]] = []
-    for c in fused_chunks:
-        meta = c.get("meta") or {}
-        sk_match = bool(skill_ids and meta.get("skill_id") in skill_ids)
-        ce_score = rerank_chunk_pair(
-            question,
-            q_tokens=q_tokens,
-            q_strict_ids=q_strict_ids,
-            q_axes=q_axes,
-            title=str(c.get("title") or ""),
-            contextual_header=str(c.get("contextual_header") or ""),
-            chunk_text=str(c.get("chunk_text") or ""),
-            bm25_score=float(c.get("bm25_score") or 0.0),
-            dense_sim=float(c.get("dense_sim") or 0.0),
-            rrf_score=float(c.get("rrf_score") or 0.0),
-            skill_match=sk_match,
-        )
-        if ce_score >= MIN_RERANK_SCORE:
-            reranked_chunks.append({**c, "rerank_score": ce_score})
-
-    reranked_chunks.sort(
-        key=lambda x: (x["rerank_score"], x["rrf_score"], x["dense_sim"]),
-        reverse=True,
-    )
-    doc_candidates = _collapse_chunks_to_docs(
-        reranked_chunks,
-        score_fn=lambda item: float(item["rerank_score"]),
-    )
-    chosen = _cap_docs_per_kind(doc_candidates, limit) if apply_per_kind_cap else doc_candidates[:limit]
-    return _materialize_library_response(
-        chosen,
-        terms=list(terms) or q_tokens[:6],
-        q_tokens=q_tokens,
-        all_matched_docs=doc_candidates,
-    )
-
-
-_PER_KIND_CAP: dict[str, int] = {
-    "library_question": 12,
-    "library_interview_set": 6,
-    "library_note": 3,
-}
-
-
-def _cap_docs_per_kind(docs: Sequence[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
-    counts: dict[str, int] = {}
-    selected: list[dict[str, Any]] = []
-    for doc in docs:
-        kind = str(doc["source_kind"])
-        cap = _PER_KIND_CAP.get(kind, limit)
-        if counts.get(kind, 0) >= cap:
-            continue
-        counts[kind] = counts.get(kind, 0) + 1
-        selected.append(doc)
-        if len(selected) >= limit:
-            break
-    return selected
-
-
-def _collapse_chunks_to_docs(
-    chunks: Sequence[dict[str, Any]],
-    *,
-    score_fn: Callable[[dict[str, Any]], float],
-) -> list[dict[str, Any]]:
-    by_doc: dict[tuple[str, str], dict[str, Any]] = {}
-    for ch in chunks:
-        key = (str(ch["source_kind"]), str(ch["source_id"]))
-        sc = score_fn(ch)
-        prev = by_doc.get(key)
-        if prev is None or sc > prev["_doc_score"]:
-            by_doc[key] = {**ch, "_doc_score": sc}
-    ordered = sorted(by_doc.values(), key=lambda d: (d["_doc_score"], int(d["id"])), reverse=True)
-    return ordered
-
-
-def _materialize_library_response(
-    selected_docs: Sequence[dict[str, Any]],
-    *,
-    terms: list[str],
-    q_tokens: Sequence[str],
-    all_matched_docs: Sequence[dict[str, Any]] | None = None,
-    counts_override: dict[str, int] | None = None,
-) -> dict[str, Any]:
+    """Unified chat & ReAct tool adapter over `retrieve_knowledge_v2`."""
     from app.services.study_chat_context import excerpt
 
-    pool = all_matched_docs if all_matched_docs is not None else selected_docs
-    if counts_override is not None:
-        bank_total = counts_override.get("library_question", 0)
-        set_total = counts_override.get("library_interview_set", 0)
-        note_total = counts_override.get("library_note", 0)
-    else:
-        bank_total = sum(1 for d in pool if d["source_kind"] == "library_question")
-        set_total = sum(1 for d in pool if d["source_kind"] == "library_interview_set")
-        note_total = sum(1 for d in pool if d["source_kind"] == "library_note")
+    await _ensure_unindexed_fixtures_mirrored_if_needed(
+        session, workspace_id, include_public=include_public
+    )
+    focused_q = _clean_library_query_focus(question, terms)
+
+    rag_out = await retrieve_knowledge_v2(
+        session,
+        workspace_id=workspace_id,
+        query=focused_q,
+        prior_turns=prior_turns,
+        include_public=include_public,
+        include_debug=include_debug,
+        source_kinds=source_kinds,
+        top_k_docs=max(limit, 24),
+    )
+    hits = rag_out["results"]
+
+    doc_ids = [int(h["document_id"]) for h in hits if h.get("document_id")]
+    docs_map: dict[int, KnowledgeDocument] = {}
+    if doc_ids:
+        rows = (await session.scalars(select(KnowledgeDocument).where(KnowledgeDocument.id.in_(doc_ids)))).all()
+        docs_map = {int(d.id): d for d in rows}
 
     sources: list[dict[str, Any]] = []
-    match_probes = [t.casefold() for t in ([*terms, *q_tokens]) if t]
+    per_kind_counts: dict[str, int] = {}
+    caps = {"library_question": 12, "library_interview_set": 6, "library_note": 4, "knowledge_doc": 6}
 
-    for doc in selected_docs:
-        kind = doc["source_kind"]
-        meta = doc.get("meta") or {}
+    for hit in hits:
+        kind = str(hit["source_kind"])
+        if apply_per_kind_cap and per_kind_counts.get(kind, 0) >= caps.get(kind, limit):
+            continue
+        per_kind_counts[kind] = per_kind_counts.get(kind, 0) + 1
+        kdoc = docs_map.get(int(hit["document_id"])) if hit.get("document_id") else None
+        pmeta = (kdoc.parser_meta if kdoc else None) or {}
+
         if kind == "library_question":
+            qid = pmeta.get("id") or int(hit["source_id"])
             payload: dict[str, Any] = {
-                "题目": meta.get("title") or doc["title"],
-                "题型": meta.get("qtype"),
-                "难度": meta.get("difficulty"),
-                "公司": meta.get("company"),
-                "主题": meta.get("topic"),
-                "标签": (meta.get("tags") or [])[:6],
-                "来源": meta.get("source_type"),
+                "题目": pmeta.get("title") or hit["title"],
+                "题型": pmeta.get("qtype"),
+                "难度": pmeta.get("difficulty"),
+                "公司": pmeta.get("company"),
+                "主题": pmeta.get("topic"),
+                "标签": (pmeta.get("tags") or [])[:6],
+                "来源": pmeta.get("source_type"),
             }
-            if meta.get("keywords"):
-                payload["关键词"] = (meta.get("keywords") or [])[:8]
-            sources.append(
-                excerpt(
-                    "library_question",
-                    meta.get("id") or int(doc["source_id"]),
-                    "资料库题目",
-                    payload,
-                    "question_material",
-                )
-            )
+            if pmeta.get("keywords"):
+                payload["关键词"] = (pmeta.get("keywords") or [])[:8]
+            sources.append(excerpt("library_question", qid, "资料库题目", payload, "question_material"))
         elif kind == "library_interview_set":
-            titles = list(meta.get("questions") or [])
-            matched_q = [
-                qt for qt in titles if not match_probes or any(p in qt.casefold() for p in match_probes)
-            ]
+            titles = list(pmeta.get("questions") or [])
             sources.append(
                 excerpt(
                     "library_interview_set",
-                    meta.get("id") or doc["source_id"],
-                    f"面经套题 · {meta.get('title') or ''}",
+                    pmeta.get("id") or hit["source_id"],
+                    f"面经套题 · {hit['title']}",
                     {
-                        "套题": meta.get("title"),
-                        "项目": meta.get("project_name"),
+                        "套题": hit["title"],
+                        "项目": pmeta.get("project_name"),
                         "题目数": len(titles),
-                        "命中题目": (matched_q or titles)[:8],
+                        "命中题目": titles[:8],
                     },
                     "imported_interview_notes",
                 )
             )
         elif kind == "library_note":
-            snippet = _strip_contextual_prefix(str(doc.get("chunk_text") or ""))[:240]
+            nid = pmeta.get("id") or int(hit["source_id"])
             sources.append(
                 excerpt(
                     "library_note",
-                    meta.get("id") or int(doc["source_id"]),
-                    f"学习资料 · {meta.get('title') or doc['title']}",
+                    nid,
+                    f"学习资料 · {hit['title']}",
                     {
-                        "笔记": meta.get("title") or doc["title"],
-                        "章节": doc.get("contextual_header") or "",
-                        "摘录": snippet,
-                        "更新于": meta.get("updated_at") or "",
+                        "笔记": hit["title"],
+                        "章节": hit.get("section_path") or "",
+                        "摘录": hit["excerpt"][:900],
+                        "更新于": pmeta.get("updated_at") or "",
                     },
                     "learning_record",
                 )
             )
+        else:
+            # Uploaded Multi-Format Knowledge Document (`knowledge_doc`)
+            doc_payload: dict[str, Any] = {
+                "文档": hit["title"],
+                "文件名": hit.get("file_name") or "",
+                "格式": hit.get("file_suffix") or "",
+                "位置": hit.get("locator_label") or "",
+                "章节": hit.get("section_path") or "",
+                "摘录": hit["excerpt"][:1400],
+            }
+            if include_debug and "_debug" in hit:
+                doc_payload["_debug"] = hit["_debug"]
+            label_parts = [hit["title"]]
+            if hit.get("locator_label"):
+                label_parts.append(hit["locator_label"])
+            sources.append(
+                excerpt(
+                    "knowledge_doc",
+                    hit["document_id"] or hit["source_id"],
+                    " · ".join(label_parts),
+                    doc_payload,
+                    "knowledge_document",
+                )
+            )
+        if len(sources) >= limit:
+            break
 
+    q_terms = list(terms) or extract_query_terms(question)[:6]
     summary: dict[str, Any] = {
-        "检索词": terms,
-        "题库命中": bank_total,
-        "面经套题命中": set_total,
-        "学习资料命中": note_total,
+        "检索词": q_terms,
+        "题库命中": sum(1 for h in hits if h["source_kind"] == "library_question"),
+        "面经套题命中": sum(1 for h in hits if h["source_kind"] == "library_interview_set"),
+        "学习资料命中": sum(
+            1 for h in hits if h["source_kind"] in {"library_note", "knowledge_doc"}
+        ),
     }
-    if not selected_docs:
-        summary["提示"] = "资料库中未找到与检索词匹配的条目。可以导入面经，或在题库添加相关题目后再问。"
+    if not sources:
+        summary["提示"] = "资料库中未找到与检索词匹配的条目。可以上传资料文档、导入面经或在题库添加相关题目后再问。"
     sources.insert(0, excerpt("library_summary", 0, "资料库检索结果", summary, "scope"))
     return {"sources": sources, "inventory": None}
 
@@ -1604,7 +1255,7 @@ async def search_bank_paginated(
     limit: int = 8,
     offset: int = 0,
 ) -> dict[str, Any]:
-    """Read-only Agent tool (`search_bank`) exposing `limit`/`offset` & `truncated` (A3 + B1)."""
+    """Read-only Agent tool (`search_bank`) exposing `limit`/`offset` & `truncated` over Hybrid RAG v2."""
     bounded_limit = max(1, min(int(limit), 20))
     bounded_offset = max(0, int(offset))
     raw = await retrieve_library_hybrid(

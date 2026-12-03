@@ -117,10 +117,18 @@ class RerankProvider(Protocol):
     async def rerank(self, query: str, documents: Sequence[str]) -> list[float]: ...
 
 
+_DEFAULT_ONNX_THREADS = max(2, min(8, os.cpu_count() or 4))
+
+
 class FastEmbedOnnxProvider:
     """Thread-safe local ONNX Bi-Encoder (`BAAI/bge-small-zh-v1.5`, 512-d)."""
 
-    def __init__(self, model_name: str = DEFAULT_LOCAL_EMBED_MODEL, dim: int = DEFAULT_LOCAL_EMBED_DIM, threads: int = 2):
+    def __init__(
+        self,
+        model_name: str = DEFAULT_LOCAL_EMBED_MODEL,
+        dim: int = DEFAULT_LOCAL_EMBED_DIM,
+        threads: int = _DEFAULT_ONNX_THREADS,
+    ):
         self.model_id = model_name
         self.dim = dim
         self._threads = threads
@@ -133,11 +141,20 @@ class FastEmbedOnnxProvider:
                 if self._model is None:
                     from fastembed import TextEmbedding
 
-                    self._model = TextEmbedding(
-                        model_name=self.model_id,
-                        cache_dir=resolve_fastembed_cache_dir(),
-                        threads=self._threads,
-                    )
+                    cdir = resolve_fastembed_cache_dir()
+                    try:
+                        self._model = TextEmbedding(
+                            model_name=self.model_id,
+                            cache_dir=cdir,
+                            threads=self._threads,
+                            local_files_only=True,
+                        )
+                    except Exception:
+                        self._model = TextEmbedding(
+                            model_name=self.model_id,
+                            cache_dir=cdir,
+                            threads=self._threads,
+                        )
         return self._model
 
     def embed_documents_sync(self, texts: Sequence[str]) -> list[list[float]]:
@@ -175,7 +192,7 @@ class FastEmbedOnnxProvider:
 class FastEmbedOnnxReranker:
     """Thread-safe local ONNX Cross-Encoder (`BAAI/bge-reranker-base`, Sigmoid-calibrated)."""
 
-    def __init__(self, model_name: str = DEFAULT_LOCAL_RERANK_MODEL, threads: int = 2):
+    def __init__(self, model_name: str = DEFAULT_LOCAL_RERANK_MODEL, threads: int = _DEFAULT_ONNX_THREADS):
         self.model_id = model_name
         self._threads = threads
         self._lock = threading.Lock()
@@ -187,21 +204,37 @@ class FastEmbedOnnxReranker:
                 if self._model is None:
                     from fastembed.rerank.cross_encoder import TextCrossEncoder
 
-                    self._model = TextCrossEncoder(
-                        model_name=self.model_id,
-                        cache_dir=resolve_fastembed_cache_dir(),
-                        threads=self._threads,
-                    )
+                    cdir = resolve_fastembed_cache_dir()
+                    try:
+                        self._model = TextCrossEncoder(
+                            model_name=self.model_id,
+                            cache_dir=cdir,
+                            threads=self._threads,
+                            local_files_only=True,
+                        )
+                    except Exception:
+                        self._model = TextCrossEncoder(
+                            model_name=self.model_id,
+                            cache_dir=cdir,
+                            threads=self._threads,
+                        )
         return self._model
 
     def rerank_sync(self, query: str, documents: Sequence[str]) -> list[float]:
-        q = (query or "").strip()[:800]
+        q = (query or "").strip()[:320]
         if not q or not documents:
             return [0.0 for _ in documents]
-        docs = [(d or "").strip()[:2400] or " " for d in documents]
+        # Child chunks target ~310 chars (+ ~70-char header); bounding at 420 chars avoids quadratic padding spikes
+        indexed_docs = sorted(
+            enumerate((d or "").strip()[:420] or " " for d in documents),
+            key=lambda pair: len(pair[1]),
+        )
         model = self._ensure_model()
-        logits = list(model.rerank(q, docs, batch_size=16))
-        return [round(sigmoid_prob(float(z)), 6) for z in logits]
+        logits = list(model.rerank(q, [d for _, d in indexed_docs], batch_size=8))
+        out = [0.0] * len(documents)
+        for (orig_idx, _), z in zip(indexed_docs, logits):
+            out[orig_idx] = round(sigmoid_prob(float(z)), 6)
+        return out
 
     async def rerank(self, query: str, documents: Sequence[str]) -> list[float]:
         if not documents:

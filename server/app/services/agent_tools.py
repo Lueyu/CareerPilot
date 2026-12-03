@@ -93,9 +93,9 @@ class StrictToolArgs(BaseModel):
 
 class SearchBankArgs(StrictToolArgs):
     query: str = Field(min_length=1, max_length=400, description="Keywords or natural language topic to search in library.")
-    source_kinds: list[Literal["library_question", "library_interview_set", "library_note"]] | None = Field(
+    source_kinds: list[Literal["library_question", "library_interview_set", "library_note", "knowledge_doc"]] | None = Field(
         default=None,
-        description="Optional filter over library item kinds.",
+        description="Optional filter over library and knowledge base item kinds.",
     )
     limit: int = Field(default=6, ge=1, le=15, description="Maximum items to return (1-15).")
     offset: int = Field(default=0, ge=0, le=200, description="Pagination offset.")
