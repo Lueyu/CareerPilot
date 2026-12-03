@@ -272,7 +272,7 @@ export default function AccountForm({
         </div>
       )}
 
-      <form className="cp-auth-form cp-auth-form--account" onSubmit={handleSubmit} noValidate>
+      <form className="cp-auth-form" onSubmit={handleSubmit} noValidate>
         <div className="cp-auth-fields-stack">
           <div className="cp-auth-field">
             <div className="cp-auth-label-row">
@@ -304,109 +304,125 @@ export default function AccountForm({
             </div>
           </div>
 
-          <div className="cp-auth-field">
-            <div className="cp-auth-label-row">
-              <label htmlFor="cp-auth-password">
-                {mode === 'register' ? text('密码（至少 8 位即可）', 'Password (8+ chars)') : text('密码', 'Password')}
-              </label>
-              {mode === 'login' ? (
-                <button type="button" className="cp-auth-link-btn" disabled={busy} onClick={onOpenReset}>
-                  {text('忘记密码？', 'Forgot password?')}
-                </button>
-              ) : (
-                <span className="cp-auth-inline-hint">{text('不强制大小写/特殊符号', 'No symbol rules')}</span>
-              )}
-            </div>
-            <div className="cp-auth-input-wrap">
-              <input
-                ref={passwordRef}
-                id="cp-auth-password"
-                name="password"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                required
-                aria-invalid={showPasswordWeakError || undefined}
-                className="cp-auth-input has-trailing"
-                placeholder={
-                  mode === 'register' ? text('好记的 8 位以上短语即可', 'Any memorable 8+ char passphrase') : '••••••••'
-                }
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                onBlur={() => setTouched((prev) => ({ ...prev, password: true }))}
-              />
-              <button
-                type="button"
-                className="cp-auth-eye-btn"
-                aria-pressed={showPassword}
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? text('隐藏密码', 'Hide password') : text('显示密码', 'Show password')}
-              >
-                <Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
-              </button>
-            </div>
-
-            {mode === 'register' && (
-              <div className="cp-auth-strength" aria-live="polite">
-                <div className="cp-auth-strength-bars" aria-hidden="true">
-                  {[1, 2, 3].map((idx) => (
-                    <span
-                      key={idx}
-                      className={`cp-auth-strength-seg${
-                        strength.tier >= idx
-                          ? strength.tier === 1
-                            ? showPasswordWeakError
-                              ? ' is-weak'
-                              : ' is-pending'
-                            : strength.tier === 2
-                              ? ' is-good'
-                              : ' is-strong'
-                          : ''
-                      }`}
-                    />
-                  ))}
-                </div>
-                <span
-                  className={`cp-auth-strength-note${
-                    strength.tier === 3 ? ' is-strong' : showPasswordWeakError ? ' is-weak' : ''
-                  }`}
-                >
-                  {text(strength.zh, strength.en)}
-                </span>
-              </div>
-            )}
-          </div>
-
-          {mode === 'register' && (
+          <div className="cp-auth-password-group">
             <div className="cp-auth-field">
               <div className="cp-auth-label-row">
-                <label htmlFor="cp-auth-confirm">{text('确认密码', 'Confirm password')}</label>
-                {confirmMismatch && (
-                  <span className="cp-auth-inline-hint is-error">
-                    {text('两次输入的密码不一致', 'Passwords do not match')}
-                  </span>
-                )}
-                {confirmMatched && (
-                  <span className="cp-auth-inline-hint is-ok">{text('✓ 密码一致', '✓ Matched')}</span>
+                <label htmlFor="cp-auth-password">
+                  {mode === 'register' ? text('密码（至少 8 位即可）', 'Password (8+ chars)') : text('密码', 'Password')}
+                </label>
+                {mode === 'login' ? (
+                  <button type="button" className="cp-auth-link-btn" disabled={busy} onClick={onOpenReset}>
+                    {text('忘记密码？', 'Forgot password?')}
+                  </button>
+                ) : (
+                  <span className="cp-auth-inline-hint">{text('不强制大小写/特殊符号', 'No symbol rules')}</span>
                 )}
               </div>
-              <div className="cp-auth-input-wrap">
-                <input
-                  ref={confirmRef}
-                  id="cp-auth-confirm"
-                  name="confirm_password"
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  required
-                  aria-invalid={confirmMismatch || undefined}
-                  className="cp-auth-input"
-                  placeholder="••••••••"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  onBlur={() => setTouched((prev) => ({ ...prev, confirm: true }))}
-                />
+              <div className="cp-auth-field-control">
+                <div className="cp-auth-input-wrap">
+                  <input
+                    ref={passwordRef}
+                    id="cp-auth-password"
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    required
+                    aria-invalid={showPasswordWeakError || undefined}
+                    className="cp-auth-input has-trailing"
+                    placeholder={
+                      mode === 'register' ? text('好记的 8 位以上短语即可', 'Any memorable 8+ char passphrase') : '••••••••'
+                    }
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    onBlur={() => setTouched((prev) => ({ ...prev, password: true }))}
+                  />
+                  <button
+                    type="button"
+                    className="cp-auth-eye-btn"
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? text('隐藏密码', 'Hide password') : text('显示密码', 'Show password')}
+                  >
+                    <Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
+                  </button>
+                </div>
+
+                <div
+                  className={`cp-auth-collapse${mode === 'register' ? ' is-open' : ''}`}
+                  aria-hidden={mode !== 'register'}
+                >
+                  <div className="cp-auth-collapse-inner cp-auth-collapse-inner--strength">
+                    <div className="cp-auth-strength" aria-live={mode === 'register' ? 'polite' : 'off'}>
+                      <div className="cp-auth-strength-bars" aria-hidden="true">
+                        {[1, 2, 3].map((idx) => (
+                          <span
+                            key={idx}
+                            className={`cp-auth-strength-seg${
+                              strength.tier >= idx
+                                ? strength.tier === 1
+                                  ? showPasswordWeakError
+                                    ? ' is-weak'
+                                    : ' is-pending'
+                                  : strength.tier === 2
+                                    ? ' is-good'
+                                    : ' is-strong'
+                                : ''
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <span
+                        className={`cp-auth-strength-note${
+                          strength.tier === 3 ? ' is-strong' : showPasswordWeakError ? ' is-weak' : ''
+                        }`}
+                      >
+                        {text(strength.zh, strength.en)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
-          )}
+
+            <div
+              className={`cp-auth-collapse${mode === 'register' ? ' is-open' : ''}`}
+              aria-hidden={mode !== 'register'}
+            >
+              <div className="cp-auth-collapse-inner cp-auth-collapse-inner--field">
+                <div className="cp-auth-field">
+                  <div className="cp-auth-label-row">
+                    <label htmlFor="cp-auth-confirm">{text('确认密码', 'Confirm password')}</label>
+                    {confirmMismatch && (
+                      <span className="cp-auth-inline-hint is-error">
+                        {text('两次输入的密码不一致', 'Passwords do not match')}
+                      </span>
+                    )}
+                    {confirmMatched && (
+                      <span className="cp-auth-inline-hint is-ok">{text('✓ 密码一致', '✓ Matched')}</span>
+                    )}
+                  </div>
+                  <div className="cp-auth-input-wrap">
+                    <input
+                      ref={confirmRef}
+                      id="cp-auth-confirm"
+                      name="confirm_password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required={mode === 'register'}
+                      disabled={mode !== 'register'}
+                      tabIndex={mode === 'register' ? undefined : -1}
+                      aria-invalid={confirmMismatch || undefined}
+                      className="cp-auth-input"
+                      placeholder="••••••••"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      onBlur={() => setTouched((prev) => ({ ...prev, confirm: true }))}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
 
           <div className="cp-auth-options-row">
             <button
@@ -429,28 +445,30 @@ export default function AccountForm({
         </div>
 
         <div className="cp-auth-submit-zone">
-          <div className="cp-auth-alert-slot" aria-live="polite">
-            {error && (
-              <div className="cp-auth-alert" role="alert">
-                <div className="cp-auth-alert-title">
-                  <Icon name="alert" size={15} />
-                  <span>
-                    {error.isRateLimited
-                      ? text('尝试次数过多 · 已触发安全节流 (429)', 'Too many attempts · Rate limited (429)')
-                      : error.message}
-                  </span>
-                </div>
-                {(cooldown > 0 || error.requestId) && (
-                  <div className="cp-auth-alert-meta">
-                    {cooldown > 0
-                      ? text(`请等待 ${formatCountdown(cooldown)} 后重试`, `Retry in ${formatCountdown(cooldown)}`)
-                      : null}
-                    {cooldown > 0 && error.requestId ? ' · ' : ''}
-                    {error.requestId ? `req_${error.requestId.slice(0, 10)}` : ''}
+          <div className={`cp-auth-alert-slot cp-auth-collapse${error ? ' is-open' : ''}`} aria-live="polite">
+            <div className="cp-auth-collapse-inner cp-auth-collapse-inner--alert">
+              {error && (
+                <div className="cp-auth-alert" role="alert">
+                  <div className="cp-auth-alert-title">
+                    <Icon name="alert" size={15} />
+                    <span>
+                      {error.isRateLimited
+                        ? text('尝试次数过多 · 已触发安全节流 (429)', 'Too many attempts · Rate limited (429)')
+                        : error.message}
+                    </span>
                   </div>
-                )}
-              </div>
-            )}
+                  {(cooldown > 0 || error.requestId) && (
+                    <div className="cp-auth-alert-meta">
+                      {cooldown > 0
+                        ? text(`请等待 ${formatCountdown(cooldown)} 后重试`, `Retry in ${formatCountdown(cooldown)}`)
+                        : null}
+                      {cooldown > 0 && error.requestId ? ' · ' : ''}
+                      {error.requestId ? `req_${error.requestId.slice(0, 10)}` : ''}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           <button

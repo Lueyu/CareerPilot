@@ -400,11 +400,11 @@
   color: var(--cp-accent-text);
 }
 
-/* Floating Liquid Glass Auth Card — top-anchored for zero CLS */
+/* Floating Liquid Glass Auth Card — top-anchored, compact & smoothly expandable */
 .cp-auth-card {
   width: 100%;
   max-width: 28.25rem;
-  margin-top: clamp(0.5rem, 2vh, 1.5rem);
+  margin-top: clamp(1.5rem, 6vh, 3.75rem);
   margin-bottom: auto;
   display: flex;
   flex-direction: column;
@@ -428,7 +428,7 @@
 
 .cp-auth-card-head p {
   margin: 0;
-  min-height: 2.5rem;
+  min-height: 1.375rem;
   font-size: var(--cp-font-size-sm);
   line-height: 1.5;
   color: var(--cp-text-muted);
@@ -515,21 +515,95 @@
   gap: 0.875rem;
 }
 
-.cp-auth-form--account {
-  min-height: 27.5rem;
-}
-
 .cp-auth-fields-stack {
   display: flex;
   flex-direction: column;
   gap: 0.875rem;
 }
 
-.cp-auth-submit-zone {
-  margin-top: auto;
+.cp-auth-password-group,
+.cp-auth-field-control {
   display: flex;
   flex-direction: column;
-  gap: 0.625rem;
+}
+
+/* Smooth grid-row collapse primitive (0px idle whitespace, smooth 220ms expand) */
+.cp-auth-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--cp-dur-base) var(--cp-spring),
+    opacity var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.cp-auth-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.cp-auth-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+  visibility: hidden;
+  transition: visibility 0s linear var(--cp-dur-base);
+}
+
+.cp-auth-collapse.is-open > .cp-auth-collapse-inner {
+  visibility: visible;
+  transition: visibility 0s linear 0s;
+}
+
+.cp-auth-collapse-inner--strength {
+  padding-top: 0;
+  transition:
+    padding-top var(--cp-dur-base) var(--cp-spring),
+    visibility 0s linear var(--cp-dur-base);
+}
+
+.cp-auth-collapse.is-open > .cp-auth-collapse-inner--strength {
+  padding-top: 0.4375rem;
+  transition:
+    padding-top var(--cp-dur-base) var(--cp-spring),
+    visibility 0s linear 0s;
+}
+
+.cp-auth-collapse-inner--field {
+  padding: 0 3px;
+  margin: 0 -3px;
+  transition:
+    padding-top var(--cp-dur-base) var(--cp-spring),
+    padding-bottom var(--cp-dur-base) var(--cp-spring),
+    visibility 0s linear var(--cp-dur-base);
+}
+
+.cp-auth-collapse.is-open > .cp-auth-collapse-inner--field {
+  padding: 0.875rem 3px 3px;
+  margin: 0 -3px -3px;
+  transition:
+    padding-top var(--cp-dur-base) var(--cp-spring),
+    padding-bottom var(--cp-dur-base) var(--cp-spring),
+    visibility 0s linear 0s;
+}
+
+.cp-auth-collapse-inner--alert {
+  padding-bottom: 0;
+  transition:
+    padding-bottom var(--cp-dur-base) var(--cp-spring),
+    visibility 0s linear var(--cp-dur-base);
+}
+
+.cp-auth-collapse.is-open > .cp-auth-collapse-inner--alert {
+  padding-bottom: 0.625rem;
+  transition:
+    padding-bottom var(--cp-dur-base) var(--cp-spring),
+    visibility 0s linear 0s;
+}
+
+.cp-auth-submit-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
 }
 
 .cp-auth-field {
@@ -543,6 +617,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  min-height: 1.5rem;
   min-width: 0;
   flex-wrap: wrap;
 }
@@ -1003,12 +1078,9 @@
   cursor: not-allowed;
 }
 
-/* Fixed-Height Alert Slot & 429 Throttle Countdown — 0px vertical shift */
+/* Smooth Collapsible Alert Slot & 429 Throttle Countdown */
 .cp-auth-alert-slot {
-  min-height: 3.375rem;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
+  width: 100%;
 }
 
 .cp-auth-alert {
@@ -1275,9 +1347,6 @@
   .cp-auth-card {
     margin-top: 0.25rem;
   }
-  .cp-auth-form--account {
-    min-height: 0;
-  }
 }
 
 @media (max-width: 768px) {
@@ -1338,7 +1407,9 @@
   .cp-auth-util-btn,
   .cp-auth-ws-pill,
   .cp-auth-eye-btn,
-  .cp-auth-link-btn {
+  .cp-auth-link-btn,
+  .cp-auth-collapse,
+  .cp-auth-collapse-inner {
     transition: none;
   }
   .cp-auth-spinner {
