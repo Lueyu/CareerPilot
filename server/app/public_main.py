@@ -20,6 +20,7 @@ from app.api import (
     public_memory,
     public_native,
 )
+from app.api import metrics as metrics_api
 from app.api.errors import ErrorBoundary, install_error_handlers
 from app.api.rate_limits import ApiRateLimitMiddleware
 from app.api.recovery_guard import RecoveryGuardMiddleware
@@ -61,7 +62,11 @@ async def initialize_public_database():
                                   "ADD COLUMN IF NOT EXISTS trace_id VARCHAR(128), "
                                   "ADD COLUMN IF NOT EXISTS prompt_bundle_version VARCHAR(80), "
                                   "ADD COLUMN IF NOT EXISTS prompt_sha256 VARCHAR(64), "
-                                  "ADD COLUMN IF NOT EXISTS tool_schema_sha256 VARCHAR(64)"))
+                                  "ADD COLUMN IF NOT EXISTS tool_schema_sha256 VARCHAR(64), "
+                                  "ADD COLUMN IF NOT EXISTS cached_tokens INTEGER NOT NULL DEFAULT 0, "
+                                  "ADD COLUMN IF NOT EXISTS cache_creation_tokens INTEGER NOT NULL DEFAULT 0, "
+                                  "ADD COLUMN IF NOT EXISTS cache_hit_rate DOUBLE PRECISION, "
+                                  "ADD COLUMN IF NOT EXISTS cache_savings_cny DOUBLE PRECISION"))
             await db.execute(text("CREATE INDEX IF NOT EXISTS ix_agent_metrics_correlation_id "
                                   "ON agent_metrics (correlation_id)"))
             await db.execute(text("CREATE INDEX IF NOT EXISTS ix_agent_metrics_prompt_bundle "
@@ -137,6 +142,9 @@ async def health():
 @app.get("/readyz")
 async def ready():
     return await readiness_response("careerpilot-public")
+
+
+app.include_router(metrics_api.router)
 
 
 if static_dir := os.environ.get("SEED_STATIC_DIR"):

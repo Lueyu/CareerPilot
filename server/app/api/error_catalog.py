@@ -973,6 +973,19 @@ def parse_upstream_error_body(raw_bytes: bytes | None) -> dict[str, str]:
     return out
 
 
+CONTEXT_LENGTH_MARKERS: tuple[str, ...] = (
+    "context_length_exceeded",
+    "maximum context length",
+    "context window",
+    "too many tokens",
+    "prompt is too long",
+    "input is too long",
+    "exceeds the maximum number of tokens",
+    "token limit exceeded",
+    "reduce the length of the messages",
+)
+
+
 def classify_llm_error(
     error_info: Mapping[str, Any] | None,
     *,
@@ -1009,6 +1022,10 @@ def classify_llm_error(
     if effective_stream_error:
         ctx["stream_error"] = effective_stream_error[:64]
 
+    if info.get("context_too_long") is True or (
+        effective_stream_error and any(tok in effective_stream_error.lower() for tok in CONTEXT_LENGTH_MARKERS)
+    ):
+        return "LLM_CONTEXT_TOO_LONG", ctx, None
     if kind == "configuration":
         return "LLM_NOT_CONFIGURED", ctx, None
     if kind == "outbound_policy":
@@ -1066,16 +1083,7 @@ def classify_llm_error(
             return "LLM_MODEL_NOT_FOUND", ctx, None
         if status == 429 or "rate_limit" in blob or "too many requests" in blob:
             return "LLM_RATE_LIMITED", ctx, retry_after
-        if any(
-            tok in blob
-            for tok in (
-                "context_length_exceeded",
-                "maximum context length",
-                "context window",
-                "too many tokens",
-                "prompt is too long",
-            )
-        ):
+        if status == 413 or any(tok in blob for tok in CONTEXT_LENGTH_MARKERS):
             return "LLM_CONTEXT_TOO_LONG", ctx, None
         if status >= 500:
             return "LLM_UPSTREAM_ERROR", ctx, retry_after

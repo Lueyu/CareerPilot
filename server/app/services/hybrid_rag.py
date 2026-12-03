@@ -24,14 +24,15 @@ import json
 import logging
 import math
 import re
+from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal
 
 import jieba
-from sqlalchemy import delete, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import String, Text, delete, func, select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import lazyload
 
 from app.models import ImportSession, Question, Skill, StudyNote, StudyNoteVersion
@@ -56,6 +57,8 @@ MIN_RERANK_SCORE = 0.235
 EmbeddingFn = Callable[[str], list[float]]
 _CUSTOM_EMBEDDER: EmbeddingFn | None = None
 _PGVECTOR_COLUMN_CACHE: dict[str, bool] = {}
+_SYNC_FINGERPRINT_CACHE: OrderedDict[tuple[str, int, bool], tuple[tuple[Any, ...], int]] = OrderedDict()
+_MAX_SYNC_CACHE_ENTRIES = 512
 
 _QUERY_NOISE_STOP: frozenset[str] = frozenset(
     {
@@ -765,12 +768,127 @@ async def _upsert_doc_chunks(
             )
 
 
+async def _workspace_sync_fingerprint(session: AsyncSession, workspace_id: int) -> tuple[Any, ...] | None:
+    """Compute a single-roundtrip SQL fingerprint of workspace library sources and SearchChunk rows."""
+    if not isinstance(session, AsyncSession):
+        return None
+    q_clause = bank_list_question_clause(workspace_id)
+    try:
+        async with session.begin_nested():
+            row = (
+                await session.execute(
+                    select(
+                        select(func.count(Question.id)).where(q_clause).scalar_subquery(),
+                        select(
+                            func.coalesce(
+                                func.sum(
+                                    func.hashtext(
+                                        func.concat_ws(
+                                            "|",
+                                            Question.id.cast(String),
+                                            func.coalesce(Question.workspace_id.cast(String), ""),
+                                            Question.title,
+                                            Question.topic,
+                                            func.coalesce(Question.company, ""),
+                                            func.coalesce(Question.skill_id.cast(String), ""),
+                                            func.coalesce(Question.difficulty.cast(String), ""),
+                                            func.coalesce(Question.qtype, ""),
+                                            func.coalesce(Question.source_type, ""),
+                                            func.coalesce(Question.tags.cast(Text), ""),
+                                            func.coalesce(Question.keywords.cast(Text), ""),
+                                        )
+                                    )
+                                ),
+                                0,
+                            )
+                        )
+                        .where(q_clause)
+                        .scalar_subquery(),
+                        select(
+                            func.coalesce(
+                                func.sum(func.hashtext(func.concat_ws("|", Skill.id.cast(String), Skill.key, Skill.name))),
+                                0,
+                            )
+                        ).scalar_subquery(),
+                        select(func.count(ImportSession.id))
+                        .where(ImportSession.workspace_id == workspace_id)
+                        .scalar_subquery(),
+                        select(
+                            func.coalesce(
+                                func.sum(
+                                    func.hashtext(
+                                        func.concat_ws("|", ImportSession.id.cast(String), func.coalesce(ImportSession.meta.cast(Text), ""))
+                                    )
+                                ),
+                                0,
+                            )
+                        )
+                        .where(ImportSession.workspace_id == workspace_id)
+                        .scalar_subquery(),
+                        select(func.count(StudyNote.id))
+                        .join(StudyNoteVersion, StudyNoteVersion.id == StudyNote.current_version_id)
+                        .where(StudyNote.workspace_id == workspace_id)
+                        .scalar_subquery(),
+                        select(
+                            func.coalesce(
+                                func.sum(
+                                    func.hashtext(
+                                        func.concat_ws(
+                                            "|",
+                                            StudyNoteVersion.id.cast(String),
+                                            StudyNote.title,
+                                            func.coalesce(StudyNoteVersion.body, ""),
+                                        )
+                                    )
+                                ),
+                                0,
+                            )
+                        )
+                        .select_from(StudyNote)
+                        .join(StudyNoteVersion, StudyNoteVersion.id == StudyNote.current_version_id)
+                        .where(StudyNote.workspace_id == workspace_id)
+                        .scalar_subquery(),
+                        select(func.count(SearchChunk.id))
+                        .where(
+                            (SearchChunk.workspace_id == workspace_id)
+                            | (SearchChunk.workspace_id.is_(None) & (SearchChunk.source_kind == "library_question"))
+                        )
+                        .scalar_subquery(),
+                        select(func.coalesce(func.max(SearchChunk.id), 0))
+                        .where(
+                            (SearchChunk.workspace_id == workspace_id)
+                            | (SearchChunk.workspace_id.is_(None) & (SearchChunk.source_kind == "library_question"))
+                        )
+                        .scalar_subquery(),
+                        select(func.coalesce(func.sum(func.hashtext(SearchChunk.content_sha256)), 0))
+                        .where(
+                            (SearchChunk.workspace_id == workspace_id)
+                            | (SearchChunk.workspace_id.is_(None) & (SearchChunk.source_kind == "library_question"))
+                        )
+                        .scalar_subquery(),
+                    )
+                )
+            ).one()
+            return tuple(int(v or 0) for v in row)
+    except Exception:
+        return None
+
+
 async def sync_workspace_library_chunks(
     session: AsyncSession,
     workspace_id: int,
-) -> dict[str, int]:
+) -> dict[str, Any]:
     """Incrementally synchronize `search_chunks` for `workspace_id` using `content_sha256`."""
     has_pgvector = await _has_pgvector_column(session)
+    bind = session.get_bind() if isinstance(session, AsyncSession) else None
+    engine_bind = bind if isinstance(bind, AsyncEngine) else getattr(bind, "engine", None)
+    cache_key = (str(getattr(engine_bind, "url", "default")), int(workspace_id), bool(has_pgvector))
+    fp = await _workspace_sync_fingerprint(session, workspace_id)
+    if fp is not None:
+        cached = _SYNC_FINGERPRINT_CACHE.get(cache_key)
+        if cached is not None and cached[0] == fp:
+            _SYNC_FINGERPRINT_CACHE.move_to_end(cache_key)
+            return {"synced": 0, "skipped": cached[1], "deleted": 0, "fast_path": True}
 
     # Load existing (workspace_id, source_kind, source_id) -> content_sha256
     existing_rows = (
@@ -1009,6 +1127,12 @@ async def sync_workspace_library_chunks(
         deleted += 1
 
     await session.flush()
+    new_fp = await _workspace_sync_fingerprint(session, workspace_id)
+    if new_fp is not None:
+        _SYNC_FINGERPRINT_CACHE[cache_key] = (new_fp, len(active_keys))
+        _SYNC_FINGERPRINT_CACHE.move_to_end(cache_key)
+        while len(_SYNC_FINGERPRINT_CACHE) > _MAX_SYNC_CACHE_ENTRIES:
+            _SYNC_FINGERPRINT_CACHE.popitem(last=False)
     return {"synced": synced, "skipped": skipped, "deleted": deleted}
 
 

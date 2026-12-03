@@ -157,7 +157,9 @@ reasoning_summary说明引用如何符合档位，missing_points列具体缺口�
 
 async def judge_frozen_answer(adapter, *, question_id, answer_revision_id, title, skill_name,
                               rubric, text, llm_config=None, timeout=90.0, repair_diagnostic=None,
-                              trace=None, session=None, span_name=None, language: Locale | None = None, billing_scope=None):
+                              trace=None, session=None, span_name=None, language: Locale | None = None,
+                              billing_scope=None, use_cache: bool = False, cache_factory=None,
+                              question_version: str | None = None):
     """Strict queue entry point. No retries, fallback, silent truncation or DB writes."""
     import asyncio
     import hashlib
@@ -173,6 +175,22 @@ async def judge_frozen_answer(adapter, *, question_id, answer_revision_id, title
     rubric = validate_rubric(rubric)
     if rubric['question_id'] != question_id or not isinstance(text, str):
         raise AssessmentJudgeError('INVALID_SCHEMA', '题目身份或原始答案类型无效')
+    if use_cache and not repair_diagnostic and isinstance(llm_config, dict):
+        from app.services.grading_cache import lookup_cached_judgement
+
+        cached = await lookup_cached_judgement(
+            question_id=question_id,
+            answer_revision_id=answer_revision_id,
+            title=title,
+            rubric=rubric,
+            text=text,
+            cfg=llm_config,
+            language=language,
+            question_version=question_version,
+            factory=cache_factory,
+        )
+        if cached is not None:
+            return cached
     # The original legacy reference stays in the frozen rubric for inspection.
     # Its unreviewed prose is not an additional source of scoring requirements.
     scoring_rubric = {**rubric, 'reference_standard': {k: v for k, v in rubric['reference_standard'].items()
@@ -251,7 +269,22 @@ async def judge_frozen_answer(adapter, *, question_id, answer_revision_id, title
             raise AssessmentJudgeError('INVALID_JSON', '模型返回的JSON无效，未生成有效成绩') from None
         value = validate_judgement(parsed, rubric=rubric, text=text, question_id=question_id, answer_revision_id=answer_revision_id)
         meta['elapsed_ms'] = int((time.perf_counter() - started) * 1000)
-        return {**value, 'usage': usage, 'request_meta': meta, 'raw_response': raw_response}
+        out_payload = {**value, 'usage': usage, 'request_meta': meta, 'raw_response': raw_response}
+        if use_cache and not repair_diagnostic and isinstance(llm_config, dict):
+            from app.services.grading_cache import store_cached_judgement
+
+            await store_cached_judgement(
+                question_id=question_id,
+                title=title,
+                rubric=rubric,
+                text=text,
+                cfg=llm_config,
+                result=out_payload,
+                language=language,
+                question_version=question_version,
+                factory=cache_factory,
+            )
+        return out_payload
     except asyncio.TimeoutError:
         meta['elapsed_ms'] = int((time.perf_counter() - started) * 1000)
         raise AssessmentJudgeError('REQUEST_TIMEOUT', '本题模型请求超时，原答及已成功题目保留',

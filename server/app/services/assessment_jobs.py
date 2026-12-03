@@ -220,6 +220,22 @@ async def heartbeat(session,claim,lease_seconds=45):
     await session.commit();return True
 
 
+async def release_step(session,claim):
+    """Voluntarily release a claimed scoring step before external RPC dispatch on shutdown."""
+    step,run=await owned(session,claim)
+    if not step:
+        await session.commit()
+        return False
+    step.status='QUEUED'
+    step.lease_owner=None
+    step.lease_expires_at=None
+    step.next_retry_at=None
+    step.attempt_count=max(0,step.attempt_count-1)
+    step.updated_at=now()
+    await session.commit()
+    return True
+
+
 def public_result(result):
     return {k:v for k,v in result.items() if k not in ('raw_response','usage','request_meta')}
 
@@ -241,13 +257,28 @@ def attempt_record(step,result,outcome):
 
 
 async def complete_step(session,claim,result,*,outbox_identity=None):
+    from sqlalchemy import update
+
+    from app.models.assessment import AssessmentStepOutbox
+
     step,run=await owned(session,claim)
     if not step:await session.commit();return False
+    completed_at=now()
     step.result_json=public_result(result);step.status='SUCCEEDED';step.error=None;step.error_category=None
     record=attempt_record(step,result,'SUCCEEDED')
     if outbox_identity is not None:record['outbox_identity']=outbox_identity
     step.attempts=[*step.attempts,record]
-    step.lease_owner=None;step.lease_expires_at=None;step.updated_at=now();run.updated_at=now()
+    step.lease_owner=None;step.lease_expires_at=None;step.updated_at=completed_at;run.updated_at=completed_at
+    await session.execute(
+        update(AssessmentStepOutbox)
+        .where(
+            AssessmentStepOutbox.step_id == step.id,
+            AssessmentStepOutbox.input_hash == claim.input_hash,
+            AssessmentStepOutbox.generation == run.generation,
+            AssessmentStepOutbox.acknowledged_at.is_(None),
+        )
+        .values(acknowledged_at=completed_at)
+    )
     if run.mode in ('OFFICIAL', 'PRACTICE'):
         answer=await session.scalar(select(ExamAnswer).where(ExamAnswer.exam_question_id==step.exam_question_id))
         apply_result(answer,result)
@@ -290,7 +321,7 @@ async def resume(session,ws,exam):
     cfg,_,_=await runtime_config(session,ws.id,require_consent=False)
     cfg=scoring_config(cfg,(run.meta or {}).get('scoring_route','default'))
     if model_fingerprint(cfg)!=run.model_fingerprint or run.judge_version!=JUDGE_VERSION:
-        raise ValueError('模型或评分器版本变化，不能混合旧成功题；请保留原成绩并创建影子复核')
+        raise ValueError(localized_message('errors.scoring_config_changed_shadow_review'))
     rows=(await session.scalars(select(ScoringStep).where(ScoringStep.run_id==run.id).with_for_update())).all()
     for step in rows:
         if step.status=='SUCCEEDED':continue

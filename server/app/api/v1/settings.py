@@ -418,8 +418,8 @@ async def export_workspace(
             "rules": await rows(ContentPublicationRule, ["key", "value", "is_enabled"], W(ContentPublicationRule)),
             "audit": await rows(ContentReleaseAudit, ["action", "draft_id", "publication_id", "detail", "created_at"], W(ContentReleaseAudit)),
         },
-        "traces": await rows(Trace, ["short_code", "kind", "title", "status", "duration_ms", "cost_cny", "fail_reason", "started_at", "finished_at"], W(Trace)),
-        "decisions": await rows(DecisionRecord, ["short_code", "question", "chosen", "alternatives", "evidence_refs", "rationale", "created_at"], W(DecisionRecord)),
+        "traces": await rows(Trace, ["short_code", "otel_trace_id", "kind", "title", "status", "duration_ms", "cost_cny", "fail_reason", "started_at", "finished_at"], W(Trace)),
+        "decisions": await rows(DecisionRecord, ["short_code", "trace_id", "question", "chosen", "alternatives", "evidence_refs", "rationale", "created_at"], W(DecisionRecord)),
     })
 
     # span: 经 Trace 关联到工作空间(TraceSpan 无 workspace_id)
@@ -431,7 +431,10 @@ async def export_workspace(
         (await session.execute(select(TraceSpan).where(TraceSpan.trace_id.in_(tr_ids)))).scalars().all()
         if tr_ids else []
     )
-    payload["trace_spans"] = [_row(s, ["id", "trace_id", "name", "status", "duration_ms", "cost_cny", "detail"]) for s in ts_rows]
+    payload["trace_spans"] = [
+        _row(s, ["id", "trace_id", "otel_trace_id", "otel_span_id", "parent_span_id", "span_kind", "name", "status", "duration_ms", "cost_cny", "started_at", "ended_at", "attributes", "detail"])
+        for s in ts_rows
+    ]
 
     # 事件(append-only, 最近 1000 条)
     ev_rows = (

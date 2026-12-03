@@ -13,7 +13,7 @@ from collections import Counter
 from collections.abc import Sequence
 from copy import deepcopy
 from types import SimpleNamespace
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -21,6 +21,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.i18n import message as localized_message
+from app.i18n import request_language
+from app.input_contracts import InputModel
 from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import (
@@ -75,6 +77,11 @@ class SaveAnswerReq(BaseModel):
 
 class SubmitExamReq(BaseModel):
     answers: list[SaveAnswerReq] = Field(default_factory=list,max_length=20)
+
+
+class ShadowReviewReq(InputModel):
+    route: Literal["default", "study_strong"] = "default"
+    use_cache: bool = False
 
 
 EXAM_KINDS = {
@@ -850,6 +857,53 @@ async def exam_report(
     session: AsyncSession = Depends(get_session),
 ):
     return await _exam_report(session, ws, exam_id)
+
+
+@router.post("/exams/{exam_id}/shadow-review")
+async def create_shadow_review(
+    exam_id: int,
+    body: ShadowReviewReq | None = None,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    """Run a read-only shadow evaluation without altering official exam scores or competency evidence."""
+    from app.services.assessment_rubric import AssessmentJudgeError
+    from app.services.shadow_judge import run_shadow_exam_review
+
+    req = body or ShadowReviewReq()
+    lang = request_language()
+    try:
+        result = await run_shadow_exam_review(
+            session,
+            ws,
+            exam_id,
+            route=req.route,
+            language=lang,
+            use_cache=req.use_cache,
+        )
+        await session.commit()
+        return result
+    except LookupError:
+        raise HTTPException(status_code=404, detail="exam not found") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except AssessmentJudgeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.get("/exams/{exam_id}/shadow-reviews")
+async def get_shadow_reviews(
+    exam_id: int,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    """Return read-only shadow review history persisted for an exam."""
+    from app.services.shadow_judge import list_shadow_reviews
+
+    try:
+        return await list_shadow_reviews(session, ws, exam_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="exam not found") from None
 
 
 async def _get_own_exam(session: AsyncSession, ws: Workspace, exam_id: int, *, lock: bool = False) -> Exam:

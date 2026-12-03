@@ -254,6 +254,7 @@ export function useConversation(sessionId?: number) {
                 ...cached.trace,
                 ...message.trace,
                 steps: message.trace.steps?.length ? message.trace.steps : cached.trace.steps,
+                spans: message.trace.spans?.length ? message.trace.spans : cached.trace.spans,
               }
             : cached.trace,
         };

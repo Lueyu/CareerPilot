@@ -1,0 +1,99 @@
+{
+  "benchmark": "wave4_c3_e4_prefix_cache_ttft",
+  "generated_at": "2026-12-02T19:02:19.974084+00:00",
+  "python_version": "3.12.10",
+  "synthetic_transport": true,
+  "isolated_database": "careerpilot_e4bench_20261203_030205_36747c_test",
+  "experiments": {
+    "e4_hybrid_rag_hot_path": {
+      "corpus_size": {
+        "questions": 24,
+        "import_sessions": 3,
+        "study_notes": 4
+      },
+      "repeats": 6,
+      "baseline_uncached_ms": {
+        "n": 6,
+        "min": 48.77,
+        "p50": 61.72,
+        "mean": 62.8,
+        "p95": 81.15,
+        "max": 81.15
+      },
+      "candidate_fast_path_ms": {
+        "n": 6,
+        "min": 16.06,
+        "p50": 22.87,
+        "mean": 25.24,
+        "p95": 44.49,
+        "max": 44.49
+      },
+      "p50_speedup": 2.7,
+      "mutation_invalidated": true
+    },
+    "e4_parallel_gather_sources": {
+      "repeats": 5,
+      "simulated_branch_io_ms": {
+        "project_evidence": 180.0,
+        "memory_context": 150.0,
+        "jd_query": "live_pg"
+      },
+      "baseline_sequential_ms": {
+        "n": 5,
+        "min": 347.75,
+        "p50": 349.87,
+        "mean": 350.5,
+        "p95": 353.68,
+        "max": 353.68
+      },
+      "candidate_parallel_ms": {
+        "n": 5,
+        "min": 175.92,
+        "p50": 187.38,
+        "mean": 187.23,
+        "p95": 193.22,
+        "max": 193.22
+      },
+      "p50_speedup": 1.87
+    },
+    "c3_prefix_prompt_caching": {
+      "turns": 6,
+      "unique_system_prompt_sha256_count": 1,
+      "system_prefix_byte_identical": true,
+      "warm_turn_cache_hit_rate_mean": 0.8569,
+      "total_cached_tokens": 12600,
+      "total_cache_savings_cny": 0.02268,
+      "baseline_without_prefix_cache": {
+        "cached_tokens": 0,
+        "cache_hit_rate": 0.0,
+        "cache_savings_cny": 0.0
+      }
+    },
+    "c3_deterministic_grading_cache": {
+      "d1_sample_cases": 5,
+      "repeats_per_case": 5,
+      "total_evaluations": 25,
+      "baseline_provider_calls": 25,
+      "candidate_provider_calls": 5,
+      "cache_hits": 20,
+      "cache_hit_rate": 0.8,
+      "zero_accuracy_drift_matches": "25/25",
+      "baseline_latency_ms": {
+        "n": 25,
+        "min": 39.01,
+        "p50": 87.44,
+        "mean": 94.83,
+        "p95": 218.67,
+        "max": 258.82
+      },
+      "candidate_latency_ms": {
+        "n": 25,
+        "min": 12.67,
+        "p50": 24.11,
+        "mean": 48.21,
+        "p95": 138.1,
+        "max": 187.91
+      }
+    }
+  }
+}

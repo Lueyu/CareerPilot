@@ -41,6 +41,19 @@ router = APIRouter(prefix="/question-generation", tags=["question-generation"])
 _running: set[asyncio.Task] = set()
 
 
+async def shutdown_generation_tasks(grace_seconds: float = 5.0) -> None:
+    """Drain short in-flight question generation tasks on shutdown, then cancel remaining."""
+    pending = [t for t in list(_running) if not t.done()]
+    if not pending:
+        return
+    if grace_seconds > 0:
+        await asyncio.wait(pending, timeout=grace_seconds)
+    for t in pending:
+        if not t.done():
+            t.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
+
+
 class GenerationIn(BaseModel):
     kind: Literal["import", "supplement"] = "supplement"
     mode: Literal["api", "external"] = "external"
@@ -274,6 +287,18 @@ async def _run(task_id: int, workspace_id: int):
             task = await owned_task(session, workspace_id, task_id, lock=True)
             if task.status == "RUNNING" and not task.import_session_id:
                 await store_response(session, task, result["text"], {key: value for key, value in result.items() if key != "text"})
+    except asyncio.CancelledError:
+        try:
+            async with asyncio.timeout(2):
+                async with SessionLocal() as session:
+                    task = await owned_task(session, workspace_id, task_id, lock=True)
+                    if task.status == "RUNNING":
+                        task.status = "FAILED"
+                        task.error = "后台出题任务因服务停机中断，请重试"
+                        await session.commit()
+        except Exception:
+            pass
+        raise
     except Exception as exc:
         # Provider exceptions may contain credentials or headers: retain safe actionable text only.
         async with SessionLocal() as session:

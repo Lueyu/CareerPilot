@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 from app import personal_startup as _personal_startup  # noqa: F401 (preflight before runtime imports)
 from app.api.errors import ErrorBoundary, install_error_handlers
 from app.api.input_boundary import JsonInputBoundary
+from app.api import metrics as metrics_api
 from app.api.rate_limits import ApiRateLimitMiddleware
 from app.api.recovery_guard import RecoveryGuardMiddleware
 from app.api.v1 import (
@@ -67,6 +68,7 @@ from app.services.model_outbound import close_model_clients
 from app.services.podcast_jobs import run_worker as run_podcast_worker
 from app.services.recovery_control import RecoveryBlocked, require_normal
 from app.services.study_chat import recover_interrupted as recover_study_chat
+from app.services.study_chat import shutdown_active_generations
 
 
 @asynccontextmanager
@@ -94,7 +96,13 @@ async def lifespan(app: FastAPI):
             podcast_worker.cancel()
             with suppress(asyncio.CancelledError):
                 await podcast_worker
-        await shutdown_live_exam_tasks()
+        await asyncio.gather(
+            shutdown_live_exam_tasks(),
+            shutdown_active_generations(),
+            bank.shutdown_import_tasks(),
+            question_generation.shutdown_generation_tasks(),
+            return_exceptions=True,
+        )
         await close_model_clients()
         await engine.dispose()
 
@@ -153,6 +161,7 @@ app.include_router(retest_mappings.router, prefix="/api/v1")
 app.include_router(feedback.router, prefix="/api/v1")
 app.include_router(tasks.router, prefix="/api/v1")
 app.include_router(tool_invocations.router, prefix="/api/v1")
+app.include_router(metrics_api.router)
 
 
 @app.get("/healthz")

@@ -33,6 +33,7 @@ class Trace(Base):
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
     cost_cny: Mapped[float] = mapped_column(Float, default=0.0)
     fail_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    otel_trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -46,13 +47,21 @@ class TraceSpan(Base):
 
     STATUS_OK = "OK"
     STATUS_ERROR = "ERROR"
+    STATUS_HEALED = "HEALED"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     trace_id: Mapped[int] = mapped_column(ForeignKey("traces.id", ondelete="CASCADE"))
+    otel_trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    otel_span_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    parent_span_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    span_kind: Mapped[str] = mapped_column(String(24), default="INTERNAL", server_default="INTERNAL")
     name: Mapped[str] = mapped_column(String(120))
     status: Mapped[str] = mapped_column(String(16), default=STATUS_OK)
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
     cost_cny: Mapped[float] = mapped_column(Float, default=0.0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attributes: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     detail: Mapped[str | None] = mapped_column(JSONB, nullable=True)
 
     trace: Mapped[Trace] = relationship(back_populates="spans")

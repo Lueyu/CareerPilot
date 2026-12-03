@@ -3,12 +3,14 @@ import json
 import logging
 import re
 import time
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import case, func, literal, select, update
 from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
 from app.db import SessionLocal
@@ -24,7 +26,15 @@ from app.observability import (
     get_logger,
 )
 from app.api.error_catalog import build_error_object, classify_llm_error
-from app.services.llm import AgentAdapter, LLMCallResult, get_llm_config
+from app.services.context_memory import (
+    compact_react_messages_for_retry,
+    compact_session_memory_epoch,
+    extract_pinned_facts_from_turns,
+    fit_c2_messages,
+    load_pinned_facts,
+    load_rolling_summary,
+)
+from app.services.llm import AgentAdapter, LLMCallResult, get_llm_config, is_context_length_result
 from app.services.token_counter import DEFAULT_TOKEN_COUNTER
 from app.services.model_outbound import OutboundPolicyError
 from app.services.private_model_billing import BillingScope, BudgetPolicyError
@@ -62,6 +72,20 @@ class _StreamChannel:
 _STREAMS: dict[int, _StreamChannel] = {}
 _EXECUTION_SLOTS: asyncio.Semaphore | None = None
 _WAITING_GENERATIONS = 0
+_ACTIVE_GENERATIONS: set[asyncio.Task] = set()
+
+
+async def shutdown_active_generations(grace_seconds: float = 5.0) -> None:
+    """Drain short in-flight study_chat generations cleanly on shutdown, then interrupt stragglers."""
+    pending = [t for t in list(_ACTIVE_GENERATIONS) if not t.done()]
+    if not pending:
+        return
+    if grace_seconds > 0:
+        await asyncio.wait(pending, timeout=grace_seconds)
+    for t in pending:
+        if not t.done():
+            t.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
 
 
 def execution_slots():
@@ -160,44 +184,49 @@ def fit_messages(
     language: Locale = "zh-CN",
     provider: str | None = None,
     model: str | None = None,
+    shrink_ratio: float | None = None,
+    target_prompt_limit: int | None = None,
 ) -> list[dict]:
-    """Keep the newest bounded context and source IDs as native multi-turn messages (token-counted)."""
+    """Keep Pinned Facts intact, compact older history via Rolling Summary, and fit C3 prefix cache layout."""
     tail = f"{generation_message('study_chat.current_turn', language)}\n{question}"
     material = dict(data)
-    turns = [
-        {"id": t.get("id"), "speaker": t.get("speaker", "user"), "text": str(t.get("text") or "")}
-        for t in material.pop("turns", [])
-    ]
-
-    def render() -> list[dict]:
+    stable_session_memory = material.pop("session_memory", None)
+    system_content = instruction
+    if stable_session_memory:
         from app.services.untrusted_source import source_json
 
-        envelope = {**material, "recent_turn_ids": [t["id"] for t in turns if t.get("id") is not None]}
-        ctx_json = source_json(envelope)
-        final_user = f"<context_materials>\n{ctx_json}\n</context_materials>\n\n{tail}"
-        msgs: list[dict] = [{"role": "system", "content": instruction}]
-        for t in turns:
-            role = "assistant" if t["speaker"] == "assistant" else "user"
-            msgs.append({"role": role, "content": t["text"]})
-        msgs.append({"role": "user", "content": final_user})
-        return msgs
-
-    inst_tokens = DEFAULT_TOKEN_COUNTER.count_text(instruction, provider=provider, model=model).tokens
+        normalized_mem = (
+            sorted(
+                stable_session_memory,
+                key=lambda item: (str(item.get("id", "")) if isinstance(item, dict) else str(item)),
+            )
+            if isinstance(stable_session_memory, list)
+            else stable_session_memory
+        )
+        stable_block = f"<session_memory>\n{source_json(normalized_mem)}\n</session_memory>"
+        if "\n\n" in system_content:
+            head, sep, tail_lang = system_content.rpartition("\n\n")
+            system_content = f"{head}\n{stable_block}{sep}{tail_lang}"
+        else:
+            system_content = f"{system_content}\n{stable_block}"
+    inst_tokens = DEFAULT_TOKEN_COUNTER.count_text(system_content, provider=provider, model=model).tokens
     tools_tokens = _messages_tokens([], tools=tools, provider=provider, model=model) if tools else 0
-    limit = max(inst_tokens + tools_tokens + 128, capacity - 1500)
-    result = render()
-    while _messages_tokens(result, tools=tools, provider=provider, model=model) > limit and len(turns) > 2:
-        old = turns.pop(0)
-        summaries = list(material.get("earlier_excerpts") or [])
-        summaries.append({"id": old["id"], "speaker": old["speaker"], "excerpt": old["text"][:180]})
-        material["earlier_excerpts"] = summaries[-12:]
-        result = render()
-    if _messages_tokens(result, tools=tools, provider=provider, model=model) > limit:
-        turns = [{**t, "text": t["text"][:1400]} for t in turns]
-        if "earlier_excerpts" in material:
-            material["earlier_excerpts"] = (material.get("earlier_excerpts") or [])[-4:]
-        result = render()
-    return result
+    return fit_c2_messages(
+        material,
+        question,
+        system_content,
+        capacity,
+        tools=tools,
+        language=language,
+        provider=provider,
+        model=model,
+        token_counter=_messages_tokens,
+        inst_tokens=inst_tokens,
+        tools_tokens=tools_tokens,
+        tail=tail,
+        shrink_ratio=shrink_ratio,
+        target_prompt_limit=target_prompt_limit,
+    )
 
 
 def teaching_action(action, question):
@@ -367,6 +396,7 @@ async def _resolve_turn_hybrid_routing(turn, trace, settings):
         route_hybrid_intent,
     )
 
+    router_started = time.perf_counter()
     reply = turn["reply"]
     row = turn["row"]
     coach = turn["coach"]
@@ -442,11 +472,32 @@ async def _resolve_turn_hybrid_routing(turn, trace, settings):
         "matched_rule_id": initial.matched_rule_id,
         "decision_record_id": decision_id,
     }
+    trace.setdefault("latency", {})["hybrid_router_ms"] = round((time.perf_counter() - router_started) * 1000, 2)
+
+
+@asynccontextmanager
+async def _readonly_gather_session(primary_session, *, force_independent: bool):
+    """Allocate a separate short-lived read-only AsyncSession per concurrent task."""
+    if not force_independent:
+        yield primary_session
+        return
+    bind = getattr(primary_session, "bind", None)
+    engine_bind = bind if isinstance(bind, AsyncEngine) else getattr(bind, "engine", None)
+    if isinstance(primary_session, AsyncSession) and isinstance(engine_bind, AsyncEngine):
+        sub_factory = async_sessionmaker(engine_bind, expire_on_commit=False, autoflush=False)
+        async with sub_factory() as sub:
+            yield sub
+        return
+    async with SessionLocal() as sub:
+        yield sub
 
 
 async def _gather_sources(session, turn, timeout, save):
-    """Collect project code evidence and the latest JD excerpt into turn['sources']."""
+    """Collect project code evidence, active memories, and optional JD concurrently using isolated sessions."""
+    from app.services.memory_context import build_memory_context
     from app.services.study_project_evidence import collect_project_evidence
+
+    gather_started = time.perf_counter()
     question = turn["question"]
     action = turn["action"]
     project_id = turn["project_id"]
@@ -465,20 +516,75 @@ async def _gather_sources(session, turn, timeout, save):
             )
         )
     )
+    need_project_fetch = bool(project_task and project_id)
+    need_jd_fetch = action == "jd"
+    concurrent_branches = 1 + int(need_project_fetch) + int(need_jd_fetch)
+    use_parallel = concurrent_branches > 1
+
     if project_task:
         await save("retrieving")
         subject = question
         if len(question) < 24:
             previous_questions = [m.content[:200] for m in history[1:5] if m.role == "user"]
             subject = " ".join([question, *previous_questions[:2]])
-        if project_id:
-            found = await asyncio.wait_for(collect_project_evidence(session, row.workspace_id,
-                row.context.get("skill_ids", []), project_id, subject),
-                timeout=min(PROJECT_EVIDENCE_TIMEOUT_SECONDS, timeout))
+
+    skill_ids = row.context.get("skill_ids", [])
+
+    async def _fetch_project():
+        async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
+            return await asyncio.wait_for(
+                collect_project_evidence(sub, row.workspace_id, skill_ids, project_id, subject),
+                timeout=min(PROJECT_EVIDENCE_TIMEOUT_SECONDS, timeout),
+            )
+
+    async def _fetch_memory():
+        async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
+            return await build_memory_context(
+                sub,
+                row.workspace_id,
+                query=question,
+                project_id=project_id,
+                skill_ids=skill_ids,
+            )
+
+    async def _fetch_jd():
+        async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
+            return await sub.scalar(
+                select(JdSource)
+                .where(JdSource.workspace_id == row.workspace_id)
+                .order_by(JdSource.created_at.desc(), JdSource.id.desc())
+                .limit(1)
+            )
+
+    branch_timings: dict[str, float] = {}
+
+    async def _timed_branch(branch_key: str, coro):
+        t0 = time.perf_counter()
+        try:
+            return await coro
+        finally:
+            branch_timings[branch_key] = round((time.perf_counter() - t0) * 1000, 2)
+
+    tasks: dict[str, Any] = {"memory": _timed_branch("memory", _fetch_memory())}
+    if need_project_fetch:
+        tasks["project"] = _timed_branch("project", _fetch_project())
+    if need_jd_fetch:
+        tasks["jd"] = _timed_branch("jd", _fetch_jd())
+
+    keys = list(tasks)
+    if len(keys) == 1:
+        results = {keys[0]: await tasks[keys[0]]}
+    else:
+        raw_results = await asyncio.gather(*(tasks[k] for k in keys))
+        results = dict(zip(keys, raw_results))
+
+    if project_task:
+        if need_project_fetch:
+            found = results["project"]
             turn["sources"] = [s for s in sources if not s["kind"].startswith("project_")] + found[:16]
         else:
-            sources.append({"kind":"project_gap", "id":0, "label":localized_message("project.missing_label"),
-                "text":localized_message("project.select"),"provenance":"scope"})
+            sources.append({"kind": "project_gap", "id": 0, "label": localized_message("project.missing_label"),
+                            "text": localized_message("project.select"), "provenance": "scope"})
         from app.services.conditional_workflow import evaluate_project_subagent_signals
 
         prior_proj_state = (row.context or {}).get("project_subagent_state") or {}
@@ -493,30 +599,27 @@ async def _gather_sources(session, turn, timeout, save):
         turn["project_conditional_state"] = persisted_proj_state
     elif prior:
         # Carry the exact previous citations when continuing in the same project.
-        sources.extend(s for s in prior.sources or [] if (s["kind"].startswith("project_") or s["kind"]=="scope_gap") and
+        sources.extend(s for s in prior.sources or [] if (s["kind"].startswith("project_") or s["kind"] == "scope_gap") and
                        project_id and s not in sources)
-    sources = turn["sources"]
-    from app.services.memory_context import build_memory_context
 
-    memory_excerpts = await build_memory_context(
-        session,
-        row.workspace_id,
-        query=question,
-        project_id=project_id,
-        skill_ids=row.context.get("skill_ids", []),
-    )
+    sources = turn["sources"]
+    memory_excerpts = results["memory"]
     if memory_excerpts:
         sources.extend(memory_excerpts)
-    turn["coach"].setdefault("trace", {})["memory_context"] = {
+    trace_obj = turn["coach"].setdefault("trace", {})
+    trace_obj["memory_context"] = {
         "injected_count": len(memory_excerpts),
         "memory_ids": [m["id"] for m in memory_excerpts if m.get("id")],
     }
-    if action == "jd":
-        jd = await session.scalar(select(JdSource).where(JdSource.workspace_id == row.workspace_id)
-            .order_by(JdSource.created_at.desc(), JdSource.id.desc()).limit(1))
+    if need_jd_fetch:
+        jd = results["jd"]
         if jd:
-            sources.append({"kind":"jd", "id":jd.id,"label":jd.title,"text":jd.raw_text[:3500],
-                            "date":jd.created_at.isoformat(),"provenance":"imported_jd"})
+            sources.append({"kind": "jd", "id": jd.id, "label": jd.title, "text": jd.raw_text[:3500],
+                            "date": jd.created_at.isoformat(), "provenance": "imported_jd"})
+    gather_ms = round((time.perf_counter() - gather_started) * 1000, 2)
+    trace_obj.setdefault("latency", {})["gather_sources_ms"] = gather_ms
+    trace_obj["gather_mode"] = "parallel" if use_parallel else "single"
+    trace_obj["gather_branches"] = branch_timings
 
 
 def _compose_request(turn, trace, language: Locale):
@@ -545,11 +648,22 @@ def _compose_request(turn, trace, language: Locale):
     # Put the current turn at the very end. The session title and copied
     # conversation are context, never the request to answer again.
     request_data["turns"] = request_data["turns"][:-1]
+    existing_pinned = load_pinned_facts(context)
+    updated_pinned, _ = extract_pinned_facts_from_turns(
+        [*request_data["turns"], {"id": getattr(reply, "id", None), "speaker": "user", "text": question}],
+        existing_pinned,
+    )
+    if updated_pinned:
+        request_data["pinned_facts"] = updated_pinned
+    persisted_summary = load_rolling_summary(context)
+    if persisted_summary is not None:
+        request_data["rolling_summary"] = persisted_summary
     instruction = "\n".join((
         teaching_prompt(action, language),
         generation_message("study_chat.context_contract", language),
         block_prompt(action, question, sources, language=language, include_visual_tools=not bool(coach.get("workflow"))),
     ))
+    turn_directives: dict[str, Any] = {}
     hd = turn.get("hybrid_decision")
     if (
         hd is not None
@@ -558,8 +672,8 @@ def _compose_request(turn, trace, language: Locale):
         and action != "interview"
     ):
         opts = " / ".join(getattr(hd, "clarification_options", ())[:3])
-        instruction += (
-            f"\n[Low-Confidence Intent Clarification Gate]\n"
+        # Keep volatile per-turn confidence floats out of messages[0] system prefix so KV-Cache stays hot.
+        turn_directives["clarification_gate"] = (
             f"The user's request is ambiguous or underspecified (router confidence={hd.confidence}). "
             f"Ask ONE concise, polite clarifying question presenting these options: [{opts}], "
             f"and do NOT invoke write-proposal tools or assume an unstated target."
@@ -644,10 +758,12 @@ def _compose_request(turn, trace, language: Locale):
             "badge_code": proj_eval.badge_code,
             "signals": proj_eval.signals,
         }
-        instruction += "\n" + proj_eval.prompt_directive
+        turn_directives["project_conditional_directive"] = proj_eval.prompt_directive
     proactive_diagram = wants_teaching_diagram(action, question)
     if proactive_diagram:
-        instruction += "\n" + localized_message("blocks.proactive", language)
+        turn_directives["proactive_diagram"] = localized_message("blocks.proactive", language)
+    if turn_directives:
+        request_data["turn_directives"] = turn_directives
     artifact = action if action in ("diagram", "demo") and not TEXT_ONLY.search(question) else None
     intent = tutoring_intent(action, question, turn["prior"], sources, artifact, proactive_diagram, project_id)
     trace.update(
@@ -717,7 +833,15 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         and not coach.get("workflow")
     )
 
-    def fit(candidate, system, remaining_budget, *, use_tools: bool = allow_native_tools):
+    def fit(
+        candidate,
+        system,
+        remaining_budget,
+        *,
+        use_tools: bool = allow_native_tools,
+        shrink_ratio: float | None = None,
+        target_prompt_limit: int | None = None,
+    ):
         # Each candidate starts with the same branch context. Fitting a profile
         # may append an excerpt when it moves an older turn out of the prompt.
         provider = candidate.config.get("provider")
@@ -736,6 +860,8 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 language=language,
                 provider=provider,
                 model=model,
+                shrink_ratio=shrink_ratio,
+                target_prompt_limit=target_prompt_limit,
             )
             prompt_tokens = _messages_tokens(msgs, tools=active_tools, provider=provider, model=model)
             available = candidate.context - prompt_tokens - 64
@@ -867,6 +993,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
 
         call["provider_start_ms"] = round((started - turn["submitted_at"]) * 1000, 2)
         trace["latency"].setdefault("provider_start_ms", call["provider_start_ms"])
+        prefix_key = f"cp:study:{turn['row'].workspace_id}:{turn['row'].id}"
         flusher_task = asyncio.create_task(_draft_flusher())
         operation = asyncio.create_task(
             adapter.complete(
@@ -882,6 +1009,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 first_content_timeout=first_content_timeout,
                 billing_scope=BillingScope(turn["row"].workspace_id, f"study_message:{message_id}:attempt:{attempt}"),
                 meta_sink=attempt_meta,
+                prompt_cache_key=prefix_key,
             )
         )
         timed_out = False
@@ -947,7 +1075,24 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             first_reasoning_ms=res_meta.get("first_reasoning_ms"),
             first_token_ms=res_meta.get("first_content_ms"),
             first_nonwhitespace_content_ms=res_meta.get("first_nonwhitespace_content_ms"),
+            cached_tokens=res_meta.get("cached_tokens", 0),
+            cache_creation_tokens=res_meta.get("cache_creation_tokens", 0),
+            cache_hit_rate=res_meta.get("cache_hit_rate"),
+            cache_savings_cny=res_meta.get("cache_savings_cny"),
+            cache_control_applied=bool(res_meta.get("cache_control_applied")),
+            finish_reason=res.finish_reason,
+            error_kind=(res.error or {}).get("kind") if isinstance(res.error, dict) else None,
         )
+        calls_list = trace.get("calls") or []
+        prompt_sum = sum(int(((c.get("usage") or {}).get("prompt_tokens")) or 0) for c in calls_list)
+        cached_sum = sum(int(c.get("cached_tokens") or 0) for c in calls_list)
+        savings_sum = round(sum(float(c.get("cache_savings_cny") or 0.0) for c in calls_list), 9)
+        trace["prefix_cache"] = {
+            "prompt_tokens": prompt_sum,
+            "cached_tokens": cached_sum,
+            "cache_hit_rate": round(cached_sum / prompt_sum, 4) if prompt_sum > 0 else None,
+            "cache_savings_cny": savings_sum,
+        }
 
     max_calls = 2 if mode == "auto" and (alternate or artifact) else 1
     trace.update(initial_tier=selected.tier, max_calls=max_calls)
@@ -955,6 +1100,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
     repair_draft = None
     retry_kind = None
     tools_fallback_used = False
+    context_shrink_used = False
     for index in range(max_calls):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -1023,6 +1169,84 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     min(float(settings.study_first_content_timeout_seconds), remaining_fb),
                 )
                 _record_call_telemetry(call, result)
+        # D6: If provider rejects prompt due to context length before streaming visible text,
+        # refit once with aggressive material/turn trimming while preserving Pinned Facts.
+        if (
+            not result.ok
+            and not context_shrink_used
+            and "first_visible_body_ms" not in call
+            and is_context_length_result(result)
+        ):
+            before_tokens = _messages_tokens(
+                messages,
+                tools=call_tools,
+                provider=cfg.get("provider"),
+                model=cfg.get("model"),
+            )
+            shrunk_target = max(192, int(before_tokens * 0.55))
+            shrunk_msgs, shrunk_allow, shrunk_tools = fit(
+                selected,
+                instruction,
+                budget,
+                use_tools=tools_enabled_for_call,
+                shrink_ratio=0.55,
+                target_prompt_limit=shrunk_target,
+            )
+            remaining_shrink = attempt_deadline(deadline - time.monotonic(), max_calls, settings)
+            if shrunk_allow >= 128 and remaining_shrink > 2.0:
+                call["error"] = (result.error or {}).get("kind", "http")
+                if "status" in (result.error or {}):
+                    call["http_status"] = result.error["status"]
+                call["outcome"] = "failed"
+                context_shrink_used = True
+                after_tokens = _messages_tokens(
+                    shrunk_msgs,
+                    tools=shrunk_tools,
+                    provider=cfg.get("provider"),
+                    model=cfg.get("model"),
+                )
+                trace["context_shrink_retry"] = {
+                    "triggered": True,
+                    "before_tokens": before_tokens,
+                    "after_tokens": after_tokens,
+                }
+                messages, allowance, selected_tools = shrunk_msgs, shrunk_allow, shrunk_tools
+                tools_enabled_for_call = selected_tools is not None
+                call_tools = selected_tools if tools_enabled_for_call else None
+                sh_call = dict(
+                    provider=cfg["provider"],
+                    requested_model=model,
+                    reported_model=None,
+                    usage=None,
+                    cost=None,
+                    outcome="unknown",
+                    attempt=attempt,
+                    generation=index + 1,
+                    escalation=0,
+                    elapsed_ms=None,
+                    error=None,
+                    tier=selected.tier,
+                    retry_kind="context_shrink",
+                    output_limit=allowance,
+                    capability_gaps=missing,
+                )
+                if "thinking" in cfg:
+                    sh_call["thinking_mode"] = cfg["thinking"]
+                trace["calls"].append(sh_call)
+                call = sh_call
+                result, fragments = await stream_attempt(
+                    adapter,
+                    cfg,
+                    model,
+                    messages,
+                    allowance,
+                    call,
+                    remaining_shrink,
+                    min(float(settings.study_first_content_timeout_seconds), remaining_shrink),
+                    tools=call_tools,
+                    tool_choice="auto" if call_tools else None,
+                )
+                _record_call_telemetry(call, result)
         meta = result.meta or {}
         used = (result.usage or {}).get("completion_tokens")
         budget -= used if type(used) is int and used >= 0 else allowance
@@ -1078,6 +1302,40 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                         tool_choice=react_tool_choice if react_tools else None,
                     )
                     _record_call_telemetry(fu_call, fu_result)
+                    if not fu_result.ok and is_context_length_result(fu_result) and (deadline - time.monotonic()) > 2.0:
+                        fu_call["error"] = (fu_result.error or {}).get("kind", "http")
+                        if "status" in (fu_result.error or {}):
+                            fu_call["http_status"] = fu_result.error["status"]
+                        fu_call["outcome"] = "failed"
+                        shrunk_react = compact_react_messages_for_retry(react_messages)
+                        sh_fu_tokens = _messages_tokens(
+                            shrunk_react,
+                            tools=react_tools,
+                            provider=cfg.get("provider"),
+                            model=cfg.get("model"),
+                        )
+                        sh_fu_output = min(allowance, budget, selected.context - sh_fu_tokens - 64, selected.output_tokens)
+                        if sh_fu_output >= 128:
+                            fu_call = dict(
+                                provider=cfg["provider"], requested_model=model, reported_model=None,
+                                usage=None, cost=None, outcome="unknown", attempt=attempt, generation=index + 1,
+                                escalation=0, elapsed_ms=None, error=None, tier=selected.tier,
+                                retry_kind="context_shrink",
+                                output_limit=sh_fu_output, capability_gaps=missing,
+                            )
+                            if "thinking" in cfg:
+                                fu_call["thinking_mode"] = cfg["thinking"]
+                            trace["calls"].append(fu_call)
+                            trace.setdefault("context_shrink_retry", {})["react_round"] = round_no
+                            fu_result, _fu_frags = await stream_attempt(
+                                adapter, cfg, model, shrunk_react, sh_fu_output, fu_call,
+                                min(deadline - time.monotonic(), float(settings.study_attempt_timeout_seconds)),
+                                min(float(settings.study_first_content_timeout_seconds), deadline - time.monotonic()),
+                                tools=react_tools,
+                                tool_choice=react_tool_choice if react_tools else None,
+                            )
+                            _record_call_telemetry(fu_call, fu_result)
+                            fu_output = sh_fu_output
                     fu_used = (fu_result.usage or {}).get("completion_tokens")
                     budget -= fu_used if type(fu_used) is int and fu_used >= 0 else fu_output
                     if fu_result.ok and (bool((fu_result.content or "").strip()) or bool(fu_result.tool_calls)):
@@ -1281,44 +1539,392 @@ async def generate_reply(
     trace_id: str | None = None,
 ):
     global _WAITING_GENERATIONS
-    async with SessionLocal() as session:
-        reply = await session.scalar(select(StudyMessage).where(
-            StudyMessage.id == message_id, StudyMessage.attempt == attempt,
-            StudyMessage.status == "generating", StudyMessage.expires_at > func.clock_timestamp(),
-        ))
-    if reply is None:
-        return
-    saved_trace = (reply.coach or {}).get("trace") or {}
-    resolved_corr = correlation_id or saved_trace.get("correlation_id") or current_correlation_id()
-    resolved_trace = trace_id if trace_id is not None else (saved_trace.get("trace_id") or current_trace_id())
-    with bind_correlation_context(resolved_corr, resolved_trace):
-        slots = execution_slots()
-        remaining = (reply.expires_at - datetime.now(timezone.utc)).total_seconds()
-        try:
-            settings = get_settings()
-            if _WAITING_GENERATIONS >= settings.study_generation_global_limit:
-                raise TimeoutError
-            _WAITING_GENERATIONS += 1
-            try:
-                await asyncio.wait_for(slots.acquire(), min(settings.study_generation_wait_seconds, max(0, remaining)))
-            finally:
-                _WAITING_GENERATIONS -= 1
-        except (TimeoutError, asyncio.CancelledError) as exc:
-            coach = {**reply.coach, "trace": dict((reply.coach or {}).get("trace") or {})}
-            cancelled = isinstance(exc, asyncio.CancelledError)
-            trace = coach["trace"]
-            trace.update(stage="interrupted" if cancelled else "failed", error_kind="cancelled" if cancelled else "capacity")
-            generation_event(trace, "cancelled" if cancelled else "failed", attempt)
-            await publish(message_id, attempt, coach=coach, status="interrupted" if cancelled else "failed",
-                          expires_at=None, error=localized_message("study.error.interrupted" if cancelled else "study.error.failed",
-                                                                 coach.get("response_language", "zh-CN")))
-            if cancelled:
-                raise
+    current_task = asyncio.current_task()
+    if current_task is not None:
+        _ACTIVE_GENERATIONS.add(current_task)
+    try:
+        async with SessionLocal() as session:
+            reply = await session.scalar(select(StudyMessage).where(
+                StudyMessage.id == message_id, StudyMessage.attempt == attempt,
+                StudyMessage.status == "generating", StudyMessage.expires_at > func.clock_timestamp(),
+            ))
+        if reply is None:
             return
-        try:
-            await _execute_reply(message_id, attempt, submitted_at=submitted_at, accepted_at=accepted_at)
-        finally:
-            slots.release()
+        saved_trace = (reply.coach or {}).get("trace") or {}
+        resolved_corr = correlation_id or saved_trace.get("correlation_id") or current_correlation_id()
+        resolved_trace = trace_id if trace_id is not None else (saved_trace.get("trace_id") or current_trace_id())
+        with bind_correlation_context(resolved_corr, resolved_trace):
+            slots = execution_slots()
+            remaining = (reply.expires_at - datetime.now(timezone.utc)).total_seconds()
+            try:
+                settings = get_settings()
+                if _WAITING_GENERATIONS >= settings.study_generation_global_limit:
+                    raise TimeoutError
+                _WAITING_GENERATIONS += 1
+                try:
+                    await asyncio.wait_for(slots.acquire(), min(settings.study_generation_wait_seconds, max(0, remaining)))
+                finally:
+                    _WAITING_GENERATIONS -= 1
+            except (TimeoutError, asyncio.CancelledError) as exc:
+                coach = {**reply.coach, "trace": dict((reply.coach or {}).get("trace") or {})}
+                cancelled = isinstance(exc, asyncio.CancelledError)
+                trace = coach["trace"]
+                trace.update(stage="interrupted" if cancelled else "failed", error_kind="cancelled" if cancelled else "capacity")
+                generation_event(trace, "cancelled" if cancelled else "failed", attempt)
+                with suppress(Exception):
+                    async with asyncio.timeout(2):
+                        await publish(
+                            message_id,
+                            attempt,
+                            coach=coach,
+                            status="interrupted" if cancelled else "failed",
+                            expires_at=None,
+                            error=localized_message(
+                                "study.error.interrupted" if cancelled else "study.error.failed",
+                                coach.get("response_language", "zh-CN"),
+                            ),
+                        )
+                if cancelled:
+                    raise
+                return
+            try:
+                await _execute_reply(message_id, attempt, submitted_at=submitted_at, accepted_at=accepted_at)
+            finally:
+                slots.release()
+    finally:
+        if current_task is not None:
+            _ACTIVE_GENERATIONS.discard(current_task)
+
+
+async def _persist_study_chat_otel_trace(
+    turn: dict | None,
+    trace: dict,
+    *,
+    status: str,
+) -> None:
+    """Persist an OpenTelemetry GenAI hierarchical Span Tree for a finished study_chat turn."""
+    if turn is None or trace.get("trace_db_id"):
+        return
+    row = turn.get("row")
+    message_id = turn.get("message_id")
+    if row is None or message_id is None:
+        return
+
+    from sqlalchemy import text as sql_text
+
+    from app.models import DecisionRecord, TraceSpan
+    from app.services.tracing import (
+        add_span,
+        build_span_tree,
+        finish_trace,
+        serialize_span_node,
+        start_trace,
+    )
+
+    try:
+        async with SessionLocal() as otel_session:
+            await otel_session.execute(sql_text("SET LOCAL lock_timeout = '1s'"))
+            latency = trace.get("latency") or {}
+            calls = [c for c in (trace.get("calls") or []) if isinstance(c, dict)]
+            total_ms = max(
+                1,
+                int(
+                    round(
+                        float(
+                            latency.get("finalizing_ms")
+                            or sum(float(c.get("elapsed_ms") or 0) for c in calls)
+                            or 1
+                        )
+                    )
+                ),
+            )
+            total_cost = round(sum(float(c.get("cost") or 0.0) for c in calls), 9)
+            trace_status = "SUCCESS" if status == "completed" else "FAILED"
+            title_q = str(turn.get("question") or "").strip().replace("\n", " ")[:48]
+            otel_trace = await start_trace(
+                otel_session,
+                row.workspace_id,
+                "study_chat",
+                f"AI 教练：{title_q or f'#{message_id}'}",
+                trigger="study_chat",
+                trigger_ref=f"session:{row.id}:msg:{message_id}",
+            )
+            base_dt = otel_trace.started_at or datetime.now(timezone.utc)
+            emitted: list[TraceSpan] = []
+
+            root_span = add_span(
+                otel_session,
+                otel_trace,
+                "turn.study_chat",
+                duration_ms=total_ms,
+                cost_cny=total_cost,
+                span_kind="SERVER",
+                status=TraceSpan.STATUS_OK if status == "completed" else TraceSpan.STATUS_ERROR,
+                started_at=base_dt,
+                ended_at=base_dt + timedelta(milliseconds=total_ms),
+                detail={
+                    "session_id": row.id,
+                    "message_id": message_id,
+                    "attempt": turn.get("attempt"),
+                    "action": turn.get("action"),
+                    "mode": (turn.get("coach") or {}).get("mode"),
+                    "error_kind": trace.get("error_kind"),
+                },
+            )
+            emitted.append(root_span)
+
+            cursor_ms = 0
+            hr = trace.get("hybrid_router")
+            if isinstance(hr, dict):
+                router_ms = max(0, int(round(float(latency.get("hybrid_router_ms") or 0))))
+                r_start = base_dt + timedelta(milliseconds=cursor_ms)
+                r_span = add_span(
+                    otel_session,
+                    otel_trace,
+                    "router.hybrid",
+                    duration_ms=router_ms,
+                    span_kind="ROUTER",
+                    parent_span_id=root_span.otel_span_id,
+                    status=TraceSpan.STATUS_OK,
+                    started_at=r_start,
+                    ended_at=r_start + timedelta(milliseconds=router_ms),
+                    detail={
+                        "tier": hr.get("tier_used"),
+                        "role": hr.get("role"),
+                        "action": hr.get("action"),
+                        "confidence": hr.get("confidence"),
+                        "matched_rule_id": hr.get("matched_rule_id"),
+                        "decision_record_id": hr.get("decision_record_id"),
+                    },
+                )
+                emitted.append(r_span)
+                cursor_ms += router_ms
+                dec_id = hr.get("decision_record_id")
+                if isinstance(dec_id, int):
+                    await otel_session.execute(
+                        update(DecisionRecord)
+                        .where(DecisionRecord.id == dec_id, DecisionRecord.workspace_id == row.workspace_id)
+                        .values(trace_id=otel_trace.id)
+                    )
+
+            gather_ms = int(round(float(latency.get("gather_sources_ms") or 0)))
+            branches = trace.get("gather_branches") if isinstance(trace.get("gather_branches"), dict) else {}
+            if gather_ms > 0 or branches:
+                sources = turn.get("sources") or []
+                rag_start = base_dt + timedelta(milliseconds=cursor_ms)
+                rag_span = add_span(
+                    otel_session,
+                    otel_trace,
+                    "rag.parallel_gather",
+                    duration_ms=max(1, gather_ms),
+                    span_kind="RETRIEVAL",
+                    parent_span_id=root_span.otel_span_id,
+                    status=TraceSpan.STATUS_OK,
+                    started_at=rag_start,
+                    ended_at=rag_start + timedelta(milliseconds=max(1, gather_ms)),
+                    detail={
+                        "gather_mode": trace.get("gather_mode", "single"),
+                        "source_count": len(sources),
+                        "chunk_ids": [f"src:{s.get('kind')}:{s.get('id')}" for s in sources if s.get("id") is not None][:32],
+                    },
+                )
+                emitted.append(rag_span)
+                branch_names = {
+                    "memory": "rag.memory_context",
+                    "project": "rag.project_evidence",
+                    "jd": "rag.jd_query",
+                }
+                for b_key, b_ms in branches.items():
+                    b_dur = max(0, int(round(float(b_ms or 0))))
+                    emitted.append(
+                        add_span(
+                            otel_session,
+                            otel_trace,
+                            branch_names.get(b_key, f"rag.{b_key}"),
+                            duration_ms=b_dur,
+                            span_kind="RETRIEVAL",
+                            parent_span_id=rag_span.otel_span_id,
+                            status=TraceSpan.STATUS_OK,
+                            started_at=rag_start,
+                            ended_at=rag_start + timedelta(milliseconds=b_dur),
+                            detail={"branch": b_key},
+                        )
+                    )
+                cursor_ms += max(1, gather_ms)
+
+            ctx_tel = trace.get("context_memory") or {}
+            if isinstance(ctx_tel, dict) and ctx_tel.get("epoch_compacted"):
+                c_usage = ctx_tel.get("compaction_usage") or {}
+                emitted.append(
+                    add_span(
+                        otel_session,
+                        otel_trace,
+                        "context.rolling_summary",
+                        duration_ms=0,
+                        span_kind="INTERNAL",
+                        parent_span_id=root_span.otel_span_id,
+                        status=TraceSpan.STATUS_OK,
+                        started_at=base_dt + timedelta(milliseconds=cursor_ms),
+                        ended_at=base_dt + timedelta(milliseconds=cursor_ms),
+                        detail={
+                            "compaction_mode": ctx_tel.get("compaction_mode"),
+                            "newly_compacted_turns": ctx_tel.get("newly_compacted_turns"),
+                            "covered_until_message_id": ctx_tel.get("covered_until_message_id"),
+                            "prompt_tokens": c_usage.get("prompt_tokens"),
+                            "completion_tokens": c_usage.get("completion_tokens"),
+                        },
+                    )
+                )
+
+            round_parent_spans: dict[int, str] = {}
+            react_steps = ((trace.get("agent_react") or {}).get("steps")) or []
+            steps_by_round: dict[int, list[dict]] = {}
+            for st in react_steps:
+                if isinstance(st, dict):
+                    steps_by_round.setdefault(int(st.get("round") or 1), []).append(st)
+
+            primary_round = 1
+            active_round = primary_round
+            for call_idx, c in enumerate(calls):
+                c_dur = max(1, int(round(float(c.get("elapsed_ms") or 1))))
+                c_start = base_dt + timedelta(milliseconds=cursor_ms)
+                rk = c.get("retry_kind")
+                outcome = c.get("outcome")
+                is_healed_retry = (
+                    rk in ("tools_fallback", "context_shrink", "artifact_repair", "transport_failover")
+                    and outcome == "completed"
+                )
+                is_err = outcome in ("failed", "denied") or bool(c.get("error"))
+                span_status = (
+                    TraceSpan.STATUS_HEALED
+                    if is_healed_retry
+                    else (TraceSpan.STATUS_ERROR if is_err else TraceSpan.STATUS_OK)
+                )
+                if rk == "tool_followup":
+                    active_round = 2
+                elif isinstance(rk, str) and rk.startswith("react_round_"):
+                    try:
+                        active_round = int(rk.rsplit("_", 1)[-1])
+                    except ValueError:
+                        active_round = len(round_parent_spans) + 1
+                elif rk in (None, "tools_fallback", "transport_failover"):
+                    active_round = primary_round
+                round_num = active_round
+                label = f"gen_ai.chat · {rk}" if rk else (f"gen_ai.chat · Round {call_idx + 1}" if len(calls) > 1 else "gen_ai.chat")
+                usage = c.get("usage") if isinstance(c.get("usage"), dict) else {}
+                c_span = add_span(
+                    otel_session,
+                    otel_trace,
+                    label,
+                    duration_ms=c_dur,
+                    cost_cny=float(c.get("cost") or 0.0),
+                    span_kind="LLM",
+                    parent_span_id=root_span.otel_span_id,
+                    status=span_status,
+                    started_at=c_start,
+                    ended_at=c_start + timedelta(milliseconds=c_dur),
+                    detail={
+                        "provider": c.get("provider"),
+                        "model": c.get("reported_model") or c.get("requested_model"),
+                        "prompt_tokens": usage.get("prompt_tokens"),
+                        "completion_tokens": usage.get("completion_tokens"),
+                        "total_tokens": usage.get("total_tokens"),
+                        "cached_tokens": c.get("cached_tokens"),
+                        "cache_savings_cny": c.get("cache_savings_cny"),
+                        "finish_reason": c.get("finish_reason"),
+                        "retry_kind": rk,
+                        "self_healed": is_healed_retry,
+                        "error_kind": c.get("error_kind") or c.get("error"),
+                    },
+                )
+                emitted.append(c_span)
+                if not is_err or rk in ("tool_followup", None, "context_shrink") or (isinstance(rk, str) and rk.startswith("react_round_")):
+                    # Map ReAct steps from round `r` under the LLM call that produced those tool calls.
+                    if round_num not in round_parent_spans or outcome == "completed" or rk == "tool_followup" or (isinstance(rk, str) and rk.startswith("react_round_")):
+                        round_parent_spans[round_num] = c_span.otel_span_id
+                cursor_ms += c_dur
+
+                # Emit tool calls executed right after round `round_num`
+                tool_round_idx = round_num
+                if not is_err and tool_round_idx in steps_by_round:
+                    for st in steps_by_round.pop(tool_round_idx):
+                        t_dur = max(0, int(round(float(st.get("elapsed_ms") or 0))))
+                        t_start = base_dt + timedelta(milliseconds=cursor_ms)
+                        t_name = str(st.get("tool") or "unknown")
+                        t_ok = st.get("status") != "error"
+                        emitted.append(
+                            add_span(
+                                otel_session,
+                                otel_trace,
+                                f"tool.{t_name}",
+                                duration_ms=t_dur,
+                                span_kind="TOOL",
+                                parent_span_id=c_span.otel_span_id,
+                                status=TraceSpan.STATUS_OK if t_ok else TraceSpan.STATUS_ERROR,
+                                started_at=t_start,
+                                ended_at=t_start + timedelta(milliseconds=t_dur),
+                                detail={
+                                    "tool_name": t_name,
+                                    "tool_status": st.get("status"),
+                                    "side_effect_level": st.get("side_effect_level"),
+                                    "round": st.get("round"),
+                                    "truncated": st.get("truncated"),
+                                    "error_code": st.get("error_code"),
+                                },
+                            )
+                        )
+                        cursor_ms += t_dur
+
+            for leftover_steps in steps_by_round.values():
+                for st in leftover_steps:
+                    t_dur = max(0, int(round(float(st.get("elapsed_ms") or 0))))
+                    t_name = str(st.get("tool") or "unknown")
+                    t_parent = round_parent_spans.get(int(st.get("round") or 1), root_span.otel_span_id)
+                    emitted.append(
+                        add_span(
+                            otel_session,
+                            otel_trace,
+                            f"tool.{t_name}",
+                            duration_ms=t_dur,
+                            span_kind="TOOL",
+                            parent_span_id=t_parent,
+                            status=TraceSpan.STATUS_ERROR if st.get("status") == "error" else TraceSpan.STATUS_OK,
+                            started_at=base_dt + timedelta(milliseconds=cursor_ms),
+                            ended_at=base_dt + timedelta(milliseconds=cursor_ms + t_dur),
+                            detail={
+                                "tool_name": t_name,
+                                "tool_status": st.get("status"),
+                                "round": st.get("round"),
+                                "error_code": st.get("error_code"),
+                            },
+                        )
+                    )
+
+            await finish_trace(
+                otel_session,
+                otel_trace,
+                status=trace_status,
+                duration_ms=total_ms,
+                cost_cny=total_cost,
+                fail_reason=trace.get("error_kind"),
+            )
+            await otel_session.commit()
+
+            trace["trace_db_id"] = otel_trace.id
+            trace["trace_short_code"] = otel_trace.short_code
+            trace["otel_trace_id"] = otel_trace.otel_trace_id
+            trace["spans"] = build_span_tree(
+                [
+                    serialize_span_node(
+                        sp,
+                        trace_started_at=otel_trace.started_at,
+                        fallback_trace_id=otel_trace.otel_trace_id,
+                    )
+                    for sp in emitted
+                ]
+            )
+    except Exception as exc:
+        logging.getLogger(__name__).warning("study_chat otel trace persistence skipped (%s)", type(exc).__name__)
 
 
 async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, accepted_at=None):
@@ -1338,6 +1944,7 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
     trace = {"stage": "starting", "calls": [], "error_kind": None, "latency": timing}
     coach = {"trace": trace}
     channel = None
+    turn_holder: dict[str, dict | None] = {"turn": None}
 
     async def save(stage, **values):
         trace["stage"] = stage
@@ -1347,6 +1954,8 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
             if (values.get("content") or "").strip() and "first_visible_body_ms" not in timing:
                 timing["first_visible_body_ms"] = timing["finalizing_ms"]
                 timing["body_release_stage"] = "terminal"
+            if values.get("status") in {"completed", "failed"}:
+                await _persist_study_chat_otel_trace(turn_holder["turn"], trace, status=values["status"])
         if not await publish(message_id, attempt, coach=coach, **values):
             raise InterruptedError
 
@@ -1362,6 +1971,7 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
             turn = await _load_turn(session, message_id, attempt, coach, trace)
             if turn is None:
                 return
+            turn_holder["turn"] = turn
             generation_event(trace, "running", attempt)
             await save("starting")
             channel = _STREAMS.setdefault(message_id, _StreamChannel())
@@ -1372,29 +1982,80 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
             with using_language(language):
                 await _resolve_turn_hybrid_routing(turn, trace, settings)
                 await _gather_sources(session, turn, timeout, save)
+                if not coach.get("workflow") and len(turn["history"]) > 1:
+                    raw_turns = [
+                        {"id": m.id, "speaker": m.role, "text": m.content}
+                        for m in reversed(turn["history"])
+                    ]
+                    if len(raw_turns) >= 12:
+                        try:
+                            summary_cfg = await get_llm_config()
+                        except Exception:
+                            summary_cfg = None
+                        scope_billing = BillingScope(
+                            turn["row"].workspace_id,
+                            f"study_chat:summary:{turn['row'].id}:{message_id}",
+                        )
+                    else:
+                        summary_cfg = None
+                        scope_billing = None
+                    c2_facts, c2_summary, c2_meta = await compact_session_memory_epoch(
+                        raw_turns,
+                        context=turn["row"].context or {},
+                        adapter=AgentAdapter() if summary_cfg else None,
+                        llm_config=summary_cfg,
+                        billing_scope=scope_billing,
+                    )
+                    ctx_mut = dict(turn["row"].context or {})
+                    if c2_facts:
+                        ctx_mut["pinned_facts"] = c2_facts
+                    if c2_summary is not None:
+                        ctx_mut["rolling_summary"] = c2_summary
+                    turn["row"].context = ctx_mut
+                    trace["context_memory"] = c2_meta
+                    if c2_meta.get("facts_updated") or c2_meta.get("epoch_compacted"):
+                        turn["c2_context_updates"] = (c2_facts, c2_summary)
                 _compose_request(turn, trace, language)
-            if turn.get("project_conditional_state") is not None:
+            if turn.get("project_conditional_state") is not None or turn.get("c2_context_updates") is not None:
                 try:
                     from sqlalchemy import text as sql_text
 
                     async with SessionLocal() as proj_session:
                         await proj_session.execute(sql_text("SET LOCAL lock_timeout = '1s'"))
+                        ctx_expr = func.coalesce(StudySession.context, literal({}, type_=JSONB))
+                        if turn.get("project_conditional_state") is not None:
+                            ctx_expr = func.jsonb_set(
+                                ctx_expr,
+                                array(["project_subagent_state"]),
+                                literal(turn["project_conditional_state"], type_=JSONB),
+                                True,
+                            )
+                        c2_upd = turn.get("c2_context_updates")
+                        if c2_upd is not None:
+                            c2_facts, c2_summary = c2_upd
+                            if c2_facts:
+                                ctx_expr = func.jsonb_set(
+                                    ctx_expr,
+                                    array(["pinned_facts"]),
+                                    literal(c2_facts, type_=JSONB),
+                                    True,
+                                )
+                            if c2_summary is not None:
+                                ctx_expr = func.jsonb_set(
+                                    ctx_expr,
+                                    array(["rolling_summary"]),
+                                    literal(c2_summary, type_=JSONB),
+                                    True,
+                                )
                         await proj_session.execute(
                             update(StudySession)
                             .where(StudySession.id == turn["row"].id)
-                            .values(
-                                context=func.jsonb_set(
-                                    func.coalesce(StudySession.context, literal({}, type_=JSONB)),
-                                    array(["project_subagent_state"]),
-                                    literal(turn["project_conditional_state"], type_=JSONB),
-                                    True,
-                                )
-                            )
+                            .values(context=ctx_expr)
                         )
                         await proj_session.commit()
                 except Exception as proj_exc:
                     logging.getLogger(__name__).warning(
-                        "project_subagent_state persistence skipped (%s)", type(proj_exc).__name__
+                        "session context metadata persistence skipped (%s)", type(proj_exc).__name__
                     )
             timing["context_ready_ms"] = since_submit(time.monotonic())
             timing["routing_started_ms"] = timing["context_ready_ms"]
@@ -1426,10 +2087,9 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
         return
     except asyncio.CancelledError:
         trace["error_kind"] = "cancelled"
-        try:
-            await save("interrupted", status="interrupted", error=localized_message("study.error.interrupted", coach.get("response_language", "zh-CN")), expires_at=None)
-        except InterruptedError:
-            pass
+        with suppress(Exception):
+            async with asyncio.timeout(2):
+                await save("interrupted", status="interrupted", error=localized_message("study.error.interrupted", coach.get("response_language", "zh-CN")), expires_at=None)
         raise
     except OutboundPolicyError as exc:
         trace.update(error_kind="outbound_policy", policy_code=exc.code)

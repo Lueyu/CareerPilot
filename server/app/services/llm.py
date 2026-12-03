@@ -18,10 +18,10 @@ from typing import Any, Literal
 import httpx
 from sqlalchemy import select
 
-from app.api.error_catalog import classify_llm_error, parse_upstream_error_body
+from app.api.error_catalog import CONTEXT_LENGTH_MARKERS, classify_llm_error, parse_upstream_error_body
 from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
 from app.services.failure_signals import FailureCode, record_failure
-from app.services.llm_dialect import resolve_dialect
+from app.services.llm_dialect import extract_usage_metrics, resolve_dialect
 from app.services.llm_endpoint_config import resolve_llm_config
 from app.services.llm_stream import ChatCompletionStream, StreamFailure
 from app.services.model_outbound import ModelOutboundPolicy, OutboundPolicyError, model_client
@@ -313,6 +313,8 @@ class AgentAdapter:
         billing_override: Any = None,
         meta_sink: dict[str, Any] | None = None,
         prompt_bundle: str | None = None,
+        cache_prefix: bool = True,
+        prompt_cache_key: str | None = None,
     ) -> LLMCallResult:
         """Send a native multi-turn messages sequence and return an immutable LLMCallResult."""
         call_meta: dict[str, Any] = meta_sink if meta_sink is not None else {}
@@ -365,7 +367,7 @@ class AgentAdapter:
         if billing_scope is None and trace is not None:
             billing_scope = BillingScope(trace.workspace_id, f"trace:{trace.id}:{span_name or 'llm'}")
         dialect = resolve_dialect(cfg.get("provider"), cfg.get("model"))
-        dialect.apply_request_options(
+        dialect_meta = dialect.apply_request_options(
             payload,
             cfg=cfg,
             stream=stream,
@@ -374,6 +376,8 @@ class AgentAdapter:
             tools=tools,
             tool_choice=tool_choice,
             reasoning_effort=reasoning_effort,
+            cache_prefix=cache_prefix,
+            prompt_cache_key=prompt_cache_key,
         )
 
         try:
@@ -402,7 +406,12 @@ class AgentAdapter:
             transport_events=[],
             prompt_bundle_version=prompt_bundle_version,
             prompt_sha256=prompt_sha256,
+            cache_control_applied=bool(dialect_meta.get("cache_control_applied")),
         )
+        if dialect_meta.get("cache_breakpoints"):
+            call_meta["cache_breakpoints"] = dialect_meta["cache_breakpoints"]
+        if dialect_meta.get("prompt_cache_key"):
+            call_meta["prompt_cache_key"] = dialect_meta["prompt_cache_key"]
         if tool_schema_sha256 is not None:
             call_meta["tool_schema_sha256"] = tool_schema_sha256
         request_kind = "UNKNOWN"
@@ -485,6 +494,12 @@ class AgentAdapter:
         charge = None
         billing_usage: dict[str, Any] | None = None
         validated_usage: dict[str, int] | None = None
+        cache_info: dict[str, Any] = {
+            "cached_tokens": 0,
+            "cache_creation_tokens": 0,
+            "cache_hit_rate": None,
+            "cache_reported": False,
+        }
         error_info: dict[str, Any] | None = None
         ok = False
         content_out: str | None = None
@@ -542,6 +557,7 @@ class AgentAdapter:
                 finally:
                     validated_usage = reader.usage
                     billing_usage = reader.billing_usage
+                    cache_info = dict(getattr(reader, "cache_info", cache_info))
                     if getattr(reader, "reported_model", None):
                         call_meta["reported_model"] = reader.reported_model
             else:
@@ -564,18 +580,13 @@ class AgentAdapter:
                     model_identity = safe_request_id(data.get("model"))
                     if model_identity:
                         call_meta["reported_model"] = model_identity
-                    reported_usage = data.get("usage") or {}
-                    billing_usage = (
-                        {k: reported_usage[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens") if k in reported_usage}
-                        if isinstance(reported_usage, dict)
-                        else None
+                    reported_usage = data.get("usage")
+                    b_usage, s_usage, parsed_cache = extract_usage_metrics(
+                        reported_usage if isinstance(reported_usage, Mapping) else None
                     )
-                    if isinstance(reported_usage, dict):
-                        validated_usage = {
-                            k: reported_usage[k]
-                            for k in ("prompt_tokens", "completion_tokens", "total_tokens")
-                            if type(reported_usage.get(k)) is int and reported_usage[k] >= 0
-                        } or None
+                    billing_usage = b_usage
+                    validated_usage = s_usage
+                    cache_info = parsed_cache
                     if not call_meta.get("request_id"):
                         response_id = safe_request_id(data.get("id"))
                         if response_id:
@@ -628,18 +639,20 @@ class AgentAdapter:
             parsed_upstream = parse_upstream_error_body(body_bytes)
             if parsed_upstream:
                 upstream_error_info = parsed_upstream
-            if exc.response.status_code in (400, 422) and (
-                isinstance(payload.get("response_format"), Mapping) or payload.get("tools")
-            ):
+            err_body = ""
+            if exc.response.status_code in (400, 413, 422):
                 try:
                     err_body = (body_bytes or b"")[:4096].decode("utf-8", errors="replace").lower()
                 except Exception:
                     err_body = ""
-                non_feature_400 = any(
+                if exc.response.status_code == 413 or any(tok in err_body for tok in CONTEXT_LENGTH_MARKERS):
+                    error_info["context_too_long"] = True
+            if exc.response.status_code in (400, 422) and (
+                isinstance(payload.get("response_format"), Mapping) or payload.get("tools")
+            ):
+                non_feature_400 = bool(error_info.get("context_too_long")) or any(
                     tok in err_body
                     for tok in (
-                        "context_length_exceeded",
-                        "maximum context length",
                         "content_filter",
                         "content management policy",
                         "insufficient_quota",
@@ -719,11 +732,28 @@ class AgentAdapter:
                 charge = await settlement
                 raise
             cost_val = charge.actual_nano_cny / 1_000_000_000 if charge.actual_nano_cny is not None else None
+            savings_nano = getattr(charge, "cache_savings_nano_cny", 0) or 0
+            cache_savings_cny = (
+                round(savings_nano / 1_000_000_000, 9)
+                if getattr(charge, "billing_mode", "metered") == "metered" and cost_val is not None
+                else None
+            )
             if getattr(charge, "billing_mode", "metered") == "token_only":
                 cost_basis = "token_only"
             else:
                 cost_basis = "configured_price" if cost_val is not None else "unknown"
-            call_meta.update(cost_cny=cost_val, cost_basis=cost_basis, billing_state=charge.state)
+            cached_tokens_val = int(cache_info.get("cached_tokens") or 0)
+            cache_creation_val = int(cache_info.get("cache_creation_tokens") or 0)
+            cache_hit_rate_val = cache_info.get("cache_hit_rate")
+            call_meta.update(
+                cost_cny=cost_val,
+                cost_basis=cost_basis,
+                billing_state=charge.state,
+                cached_tokens=cached_tokens_val,
+                cache_creation_tokens=cache_creation_val,
+                cache_hit_rate=cache_hit_rate_val,
+                cache_savings_cny=cache_savings_cny,
+            )
             if validated_usage is not None:
                 call_meta["usage"] = validated_usage
             if error_info is not None:
@@ -755,6 +785,10 @@ class AgentAdapter:
                         "total_tokens": total_tokens,
                         "prompt_tokens": usage_for_metric.get("prompt_tokens"),
                         "completion_tokens": usage_for_metric.get("completion_tokens"),
+                        "cached_tokens": cached_tokens_val,
+                        "cache_creation_tokens": cache_creation_val,
+                        "cache_hit_rate": cache_hit_rate_val,
+                        "cache_savings_cny": cache_savings_cny,
                         "retry": retries,
                         "ok": ok,
                         "cost_note": cost_basis,
@@ -801,6 +835,10 @@ class AgentAdapter:
                     prompt_bundle_version=prompt_bundle_version,
                     prompt_sha256=prompt_sha256,
                     tool_schema_sha256=tool_schema_sha256,
+                    cached_tokens=cached_tokens_val,
+                    cache_creation_tokens=cache_creation_val,
+                    cache_hit_rate=cache_hit_rate_val,
+                    cache_savings_cny=cache_savings_cny,
                 )
             except Exception:
                 record_failure(FailureCode.METRIC_WRITE)
@@ -862,10 +900,33 @@ class AgentAdapter:
         prompt_bundle_version: str | None = None,
         prompt_sha256: str | None = None,
         tool_schema_sha256: str | None = None,
+        cached_tokens: int = 0,
+        cache_creation_tokens: int = 0,
+        cache_hit_rate: float | None = None,
+        cache_savings_cny: float | None = None,
     ) -> None:
         """写入 agent_metrics 一行。优先复用调用方会话; 否则开独立会话提交。"""
         from app.models.metric import AgentMetric
         from app.observability import current_correlation_id, current_trace_id
+
+        try:
+            from app.services.prometheus_metrics import record_llm_call
+
+            record_llm_call(
+                provider=provider,
+                model=model,
+                kind=kind,
+                ok=ok,
+                duration_ms=duration_ms,
+                ttft_ms=ttft_ms,
+                prompt_tokens=usage.get("prompt_tokens"),
+                completion_tokens=usage.get("completion_tokens"),
+                cached_tokens=cached_tokens,
+                cache_savings_cny=cache_savings_cny,
+                error_kind=error_kind,
+            )
+        except Exception:
+            pass
 
         metric = AgentMetric(
             kind=(kind or "llm")[:48],
@@ -876,6 +937,10 @@ class AgentAdapter:
             prompt_tokens=usage.get("prompt_tokens"),
             completion_tokens=usage.get("completion_tokens"),
             total_tokens=usage.get("total_tokens") or 0,
+            cached_tokens=max(0, int(cached_tokens or 0)),
+            cache_creation_tokens=max(0, int(cache_creation_tokens or 0)),
+            cache_hit_rate=cache_hit_rate,
+            cache_savings_cny=cache_savings_cny,
             cost_cny=cost_cny,
             cost_basis=cost_basis,
             billing_call_id=billing_call_id,
@@ -898,6 +963,24 @@ class AgentAdapter:
         async with SessionLocal() as own:
             own.add(metric)
             await own.commit()
+
+
+def is_context_length_result(result: Any) -> bool:
+    """Return True when an LLMCallResult failed due to context window / prompt length limit."""
+    if result is None or getattr(result, "ok", False):
+        return False
+    meta = getattr(result, "meta", None) or {}
+    if meta.get("error_code") == "LLM_CONTEXT_TOO_LONG":
+        return True
+    err = getattr(result, "error", None) or {}
+    if err.get("context_too_long") is True:
+        return True
+    code, _, _ = classify_llm_error(
+        err,
+        upstream_error=getattr(result, "upstream_error", None),
+        stream_error=meta.get("stream_error"),
+    )
+    return code == "LLM_CONTEXT_TOO_LONG"
 
 
 _DEFAULT_ADAPTER_EFFECTIVE = AgentAdapter._effective

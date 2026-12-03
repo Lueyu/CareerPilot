@@ -1,0 +1,70 @@
+{
+  "benchmark": "wave4_d5_shadow_judge",
+  "generated_at": "2026-12-02T20:08:44.370836+00:00",
+  "golden_dataset_id": "judge-golden-v1",
+  "golden_sha256": "5bd59ac441468edd0c06b7d3d1707903821f97294c3b624e3adce889112da52d",
+  "golden_case_count": 36,
+  "canonical_baseline": {
+    "question_count": 36,
+    "compared_count": 36,
+    "official_total_points": 1298.75,
+    "shadow_total_points": 1298.75,
+    "max_total_points": 3600.0,
+    "official_score_100": 36.1,
+    "shadow_score_100": 36.1,
+    "mean_abs_error": 0.0,
+    "max_abs_error": 0.0,
+    "verdict_agreement_rate": 1.0,
+    "within_1pt_rate": 1.0
+  },
+  "lenient_plus1_drift_simulation": {
+    "question_count": 36,
+    "compared_count": 36,
+    "official_total_points": 1298.75,
+    "shadow_total_points": 2085.0,
+    "max_total_points": 3600.0,
+    "official_score_100": 36.1,
+    "shadow_score_100": 57.9,
+    "mean_abs_error": 21.8403,
+    "max_abs_error": 25.0,
+    "verdict_agreement_rate": 0.5556,
+    "within_1pt_rate": 0.0278
+  },
+  "workspace_config_changed_shadow_run": {
+    "exam_id": 1,
+    "mode": "READ_ONLY_SHADOW",
+    "config_changed_detected": true,
+    "official_immutable_verified": true,
+    "metrics": {
+      "question_count": 2,
+      "compared_count": 2,
+      "official_total_points": 13.0,
+      "shadow_total_points": 17.5,
+      "max_total_points": 20.0,
+      "official_score_100": 65.0,
+      "shadow_score_100": 87.5,
+      "mean_abs_error": 2.25,
+      "max_abs_error": 2.5,
+      "verdict_agreement_rate": 0.5,
+      "within_1pt_rate": 0.0
+    },
+    "questions": [
+      {
+        "order_no": 1,
+        "official_points": 7.5,
+        "shadow_points": 10.0,
+        "delta_points": 2.5,
+        "official_verdict": "PARTIAL",
+        "shadow_verdict": "CORRECT"
+      },
+      {
+        "order_no": 2,
+        "official_points": 5.5,
+        "shadow_points": 7.5,
+        "delta_points": 2.0,
+        "official_verdict": "PARTIAL",
+        "shadow_verdict": "PARTIAL"
+      }
+    ]
+  }
+}

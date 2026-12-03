@@ -25,6 +25,22 @@ export type Role = (typeof roles)[number]["id"];
 export type Workflow = (typeof workflows)[number]["id"];
 export type InterviewerPressure = "gentle" | "realistic" | "stress";
 
+interface MessageTraceSpan {
+  id?: number | string;
+  otel_trace_id?: string | null;
+  otel_span_id?: string | null;
+  parent_span_id?: string | null;
+  span_kind?: string | null;
+  name: string;
+  status: string;
+  duration_ms: number;
+  offset_ms?: number;
+  cost_cny?: number | null;
+  depth?: number;
+  attributes?: Record<string, unknown> | null;
+  detail?: Record<string, unknown> | null;
+}
+
 export interface MessageTraceStep {
   label: string;
   stage?: string;
@@ -38,6 +54,21 @@ export interface MessageTrace {
   error_kind?: string;
   duration_ms?: number;
   totalMs?: number;
+  trace_db_id?: number;
+  trace_short_code?: string;
+  otel_trace_id?: string;
+  prefix_cache?: {
+    prompt_tokens?: number | null;
+    cached_tokens?: number | null;
+    cache_hit_rate?: number | null;
+    cache_savings_cny?: number | null;
+  };
+  latency?: {
+    first_visible_body_ms?: number;
+    gather_sources_ms?: number;
+    [key: string]: unknown;
+  };
+  spans?: MessageTraceSpan[];
   steps?: MessageTraceStep[];
   [key: string]: unknown;
 }

@@ -864,8 +864,35 @@ export interface MemoryData {
   items: { id: number; mtype: string; content: string; source: string; source_ref?: string | null; extract_confidence?: number | null; status: string; created_at: string; confirmed_at?: string | null }[];
 }
 
+export interface OTelSpanItem {
+  id: number;
+  name: string;
+  status: string;
+  duration_ms: number;
+  cost_cny?: number | null;
+  detail?: Record<string, unknown> | null;
+  otel_trace_id?: string | null;
+  otel_span_id?: string | null;
+  parent_span_id?: string | null;
+  span_kind?: string | null;
+  offset_ms?: number;
+  depth?: number;
+  started_at?: string | null;
+  ended_at?: string | null;
+  attributes?: Record<string, unknown> | null;
+}
+
+export interface TraceCacheSummary {
+  prompt_tokens?: number | null;
+  cached_tokens?: number | null;
+  cache_hit_rate?: number | null;
+  cache_savings_cny?: number | null;
+  healed_count?: number;
+}
+
 export interface ObservatoryData {
   stats: { total_runs: number; success_rate: number; avg_latency_ms: number; cost_cny: number|null; failures: number };
+  cache_summary?: TraceCacheSummary | null;
   engines: {
     key: string; name: string; desc?: string; trace_kind?: string; health: string; health_note?: string;
     runs?: number;
@@ -876,10 +903,13 @@ export interface ObservatoryData {
 
 export interface TracesData {
   items: {
-    id: number; short_code: string; kind: string; title: string; status: string;
+    id: number; short_code: string; otel_trace_id?: string | null; kind: string; title: string; status: string;
     duration_ms: number; cost_cny?: number|null; fail_reason?: string | null;
-    started_at?: string | null; span_count?: number;
-    spans?: { id: number; name: string; status: string; duration_ms: number; cost_cny?: number | null; detail?: any }[];
+    started_at?: string | null; finished_at?: string | null; span_count?: number;
+    cached_tokens?: number | null; cache_hit_rate?: number | null; cache_savings_cny?: number | null; healed_count?: number;
+    cache_summary?: TraceCacheSummary | null;
+    linked_decisions?: { id: number; short_code: string; chosen: string; alternatives?: any[]; evidence_refs?: string[]; rationale?: string | null }[];
+    spans?: OTelSpanItem[];
   }[];
 }
 
@@ -957,6 +987,86 @@ export interface PublicationRule {
 export interface AuditItem {
   id: number; action: string; draft_id?: number | null; publication_id?: number | null;
   detail?: any; created_at: string;
+}
+
+interface ShadowReviewMetrics {
+  question_count: number;
+  compared_count: number;
+  official_total_points: number | null;
+  shadow_total_points: number | null;
+  max_total_points: number;
+  official_score_100: number | null;
+  shadow_score_100: number | null;
+  mean_abs_error: number | null;
+  max_abs_error: number | null;
+  verdict_agreement_rate: number | null;
+  within_1pt_rate: number | null;
+}
+
+interface ShadowQuestionDiff {
+  order_no: number;
+  exam_question_id: number;
+  short_code: string;
+  title: string;
+  qtype: string;
+  skill_name?: string | null;
+  max_points: number | null;
+  official_points: number | null;
+  shadow_points: number | null;
+  delta_points: number | null;
+  official_verdict?: string | null;
+  shadow_verdict?: string | null;
+  verdict_agreement?: boolean | null;
+  official_judge_version?: string | null;
+  shadow_judge_version?: string | null;
+  reasoning?: string | null;
+  hit_points?: unknown[];
+  missed_points?: unknown[];
+  request_meta?: Record<string, unknown>;
+}
+
+export interface ShadowReviewRecord {
+  review_id: string;
+  mode: string;
+  official_unchanged: boolean;
+  exam_id: number;
+  exam_title?: string;
+  exam_status?: string;
+  official_exam_score?: number | null;
+  created_at: string;
+  route: string;
+  provider?: string | null;
+  model?: string | null;
+  judge_version?: string | null;
+  prompt_version?: string | null;
+  model_fingerprint?: string | null;
+  config_changed_detected?: boolean;
+  non_official_source?: boolean;
+  trace_id?: number | null;
+  metrics: ShadowReviewMetrics;
+  questions: ShadowQuestionDiff[];
+}
+
+export interface ShadowReviewsResponse {
+  exam_id: number;
+  official_score: number | null;
+  official_status: string;
+  official_unchanged: boolean;
+  reviews: ShadowReviewRecord[];
+}
+
+export async function runShadowReview(
+  examId: number,
+  body: { route?: 'default' | 'study_strong'; use_cache?: boolean } = {},
+): Promise<ShadowReviewRecord> {
+  return api.post<ShadowReviewRecord>(`/exams/${examId}/shadow-review`, {
+    route: body.route ?? 'default',
+    use_cache: body.use_cache ?? false,
+  });
+}
+
+export async function getShadowReviews(examId: number): Promise<ShadowReviewsResponse> {
+  return api.get<ShadowReviewsResponse>(`/exams/${examId}/shadow-reviews`);
 }
 
 // ---------- hooks ----------

@@ -5,6 +5,7 @@ import asyncio
 import math
 import re
 import time
+from contextlib import suppress
 from typing import Annotated
 from uuid import uuid4
 
@@ -340,6 +341,19 @@ async def start_import_upload(
 # 后台导入任务注册表: 防止 asyncio.Task 被 GC, 结束后移除
 _BG_IMPORT_TASKS: set[asyncio.Task] = set()
 
+
+async def shutdown_import_tasks(grace_seconds: float = 5.0) -> None:
+    """Drain short in-flight interview import tasks cleanly, then cancel and wait."""
+    pending = [t for t in list(_BG_IMPORT_TASKS) if not t.done()]
+    if not pending:
+        return
+    if grace_seconds > 0:
+        await asyncio.wait(pending, timeout=grace_seconds)
+    for t in pending:
+        if not t.done():
+            t.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
+
 IMPORT_STEPS = ["解析文档", "提取实体", "技能映射", "去重", "生成草稿"]
 
 
@@ -547,6 +561,48 @@ async def _process_import(
         await finish_trace(session, trace, "SUCCESS", int((time.perf_counter() - t0) * 1000), 0.08)
         await emit_event(session, workspace_id, "import.review_ready", {"import_id": import_id}, "import", import_id)
         await session.commit()
+    except asyncio.CancelledError:
+        trace_id = trace.id if trace is not None else None
+        with suppress(Exception):
+            async with asyncio.timeout(1):
+                await session.rollback()
+        try:
+            async with asyncio.timeout(2):
+                async with SessionLocal() as cancel_session:
+                    imp = await cancel_session.scalar(
+                        select(ImportSession).where(ImportSession.id == import_id)
+                    )
+                    if imp is not None and imp.status not in ("REVIEW", "COMPLETED", "FAILED"):
+                        imp.status = "FAILED"
+                        err_msg = "后台导入任务因服务停机中断，请重新发起导入"
+                        imp.meta = {
+                            **(imp.meta or {}),
+                            "error": err_msg,
+                            "progress": {"step": 0, "total": 5, "note": "已中断"},
+                        }
+                        if trace_id is not None:
+                            reloaded_trace = await cancel_session.get(Trace, trace_id)
+                            if reloaded_trace is not None:
+                                await finish_trace(
+                                    cancel_session,
+                                    reloaded_trace,
+                                    "FAILED",
+                                    int((time.perf_counter() - t0) * 1000),
+                                    0.0,
+                                    fail_reason="shutdown_interrupted",
+                                )
+                        await emit_event(
+                            cancel_session,
+                            workspace_id,
+                            "import.failed",
+                            {"import_id": import_id, "error": err_msg},
+                            "import",
+                            import_id,
+                        )
+                        await cancel_session.commit()
+        except Exception:  # noqa: BLE001
+            pass
+        raise
     except Exception as e:  # noqa: BLE001 — 后台任务必须自己兜底, 状态可见
         await session.rollback()
         try:
