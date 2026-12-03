@@ -2,7 +2,6 @@ import { useState, type FormEvent } from 'react';
 import { authApi, AuthRequestError, type AuthSessionResponse } from '../../api/auth';
 import { useLocale } from '../../i18n';
 import { Icon } from '../kit/Icon';
-import { EyeToggleIcon } from './OAuthIcons';
 
 const PRESET_SLUGS = ['personal', 'demo'] as const;
 
@@ -43,7 +42,10 @@ export default function DeveloperPatView({ onAuthenticated, onBack }: DeveloperP
         setError({ message: err.message, requestId: err.requestId });
       } else {
         setError({
-          message: err instanceof Error ? err.message : text('令牌校验失败，请检查是否已过期或拼写有误。', 'Token verification failed.'),
+          message:
+            err instanceof Error
+              ? err.message
+              : text('令牌校验失败，请检查是否已过期或拼写有误。', 'Token verification failed.'),
         });
       }
     } finally {
@@ -52,7 +54,11 @@ export default function DeveloperPatView({ onAuthenticated, onBack }: DeveloperP
   }
 
   return (
-    <section className="cp-auth-card" aria-label={text('开发者令牌登录', 'Developer PAT sign in')} data-testid="cp-pat-view">
+    <section
+      className="cp-auth-card"
+      aria-label={text('开发者令牌登录', 'Developer PAT sign in')}
+      data-testid="cp-pat-view"
+    >
       <div className="cp-auth-card-head">
         <h2>{text('开发者令牌登录（PAT）', 'Developer access token')}</h2>
         <p>
@@ -66,13 +72,25 @@ export default function DeveloperPatView({ onAuthenticated, onBack }: DeveloperP
       <form className="cp-auth-form" onSubmit={handleSubmit} noValidate>
         <div className="cp-auth-field">
           <div className="cp-auth-label-row">
-            <label htmlFor="cp-pat-ws">{text('目标工作区', 'Target workspace')}</label>
+            {preset === 'custom' ? (
+              <label htmlFor="cp-pat-ws">{text('目标工作区', 'Target workspace')}</label>
+            ) : (
+              <span id="cp-pat-ws-label" className="cp-auth-field-label">
+                {text('目标工作区', 'Target workspace')}
+              </span>
+            )}
           </div>
-          <div className="cp-auth-ws-pills" role="group" aria-label={text('快捷工作区', 'Workspace presets')}>
+          <div
+            className="cp-auth-ws-pills"
+            role="group"
+            aria-labelledby={preset === 'custom' ? undefined : 'cp-pat-ws-label'}
+            aria-label={preset === 'custom' ? text('快捷工作区', 'Workspace presets') : undefined}
+          >
             {PRESET_SLUGS.map((slug) => (
               <button
                 key={slug}
                 type="button"
+                aria-pressed={preset === slug}
                 className={`cp-auth-ws-pill${preset === slug ? ' is-active' : ''}`}
                 onClick={() => setPreset(slug)}
               >
@@ -81,6 +99,7 @@ export default function DeveloperPatView({ onAuthenticated, onBack }: DeveloperP
             ))}
             <button
               type="button"
+              aria-pressed={preset === 'custom'}
               className={`cp-auth-ws-pill${preset === 'custom' ? ' is-active' : ''}`}
               onClick={() => setPreset('custom')}
             >
@@ -120,10 +139,11 @@ export default function DeveloperPatView({ onAuthenticated, onBack }: DeveloperP
             <button
               type="button"
               className="cp-auth-eye-btn"
+              aria-pressed={showToken}
               onClick={() => setShowToken((v) => !v)}
               aria-label={showToken ? text('隐藏令牌', 'Hide token') : text('显示令牌', 'Show token')}
             >
-              <EyeToggleIcon hidden={!showToken} />
+              <Icon name={showToken ? 'eye-off' : 'eye'} size={16} />
             </button>
           </div>
         </div>
@@ -133,22 +153,29 @@ export default function DeveloperPatView({ onAuthenticated, onBack }: DeveloperP
           <code>python personal_credentials.py issue --owner</code>
         </details>
 
-        {error && (
-          <div className="cp-auth-alert" role="alert">
-            <div className="cp-auth-alert-title">
-              <Icon name="alert" size={15} />
-              <span>{error.message}</span>
-            </div>
-            {error.requestId && <div className="cp-auth-alert-meta">req_{error.requestId.slice(0, 10)}</div>}
+        <div className="cp-auth-submit-zone">
+          <div className="cp-auth-alert-slot" aria-live="polite">
+            {error && (
+              <div className="cp-auth-alert" role="alert">
+                <div className="cp-auth-alert-title">
+                  <Icon name="alert" size={15} />
+                  <span>{error.message}</span>
+                </div>
+                {error.requestId && <div className="cp-auth-alert-meta">req_{error.requestId.slice(0, 10)}</div>}
+              </div>
+            )}
           </div>
-        )}
 
-        <button type="submit" className="cp-auth-primary-btn" disabled={busy}>
-          {busy ? text('正在校验令牌…', 'Verifying token…') : text('验证令牌并进入工作区 →', 'Verify token & continue →')}
-        </button>
+          <button type="submit" className="cp-auth-primary-btn" disabled={busy} aria-busy={busy || undefined}>
+            {busy && <span className="cp-auth-spinner" aria-hidden="true" />}
+            <span>
+              {busy ? text('正在校验令牌…', 'Verifying token…') : text('验证令牌并进入工作区 →', 'Verify token & continue →')}
+            </span>
+          </button>
+        </div>
       </form>
 
-      <button type="button" className="cp-auth-secondary-btn" onClick={onBack}>
+      <button type="button" className="cp-auth-secondary-btn" disabled={busy} onClick={onBack}>
         {text('← 返回账号密码登录', '← Back to account sign in')}
       </button>
     </section>

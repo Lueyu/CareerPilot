@@ -4,7 +4,6 @@ import { useLocale } from '../../i18n';
 import { BrandEmblem } from '../kit/BrandEmblem';
 import { EvidenceGauge, type GaugeDomain } from '../kit/EvidenceGauge';
 import { Icon } from '../kit/Icon';
-import { ShieldCheckIcon } from '../auth/OAuthIcons';
 import { useOnboarding } from './OnboardingContext';
 
 const HONEST_PREVIEW: ReadonlyArray<GaugeDomain> = [
@@ -406,7 +405,7 @@ export default function OnboardingWizard() {
             {llmConfigured && (
               <div className="cp-ob-ready-banner" role="status">
                 <span className="cp-ob-ready-icon">
-                  <ShieldCheckIcon />
+                  <Icon name="shield-check" size={14} />
                 </span>
                 <div className="cp-ob-ready-copy">
                   <strong>{text('AI 模型已接通 · 支持聊天精讲、6 题型实时组卷与模拟面试', 'Model connected · Chat, Live Exams & Mock Interviews ready')}</strong>

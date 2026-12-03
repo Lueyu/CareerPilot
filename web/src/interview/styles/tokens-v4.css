@@ -15,6 +15,12 @@
     BlinkMacSystemFont, system-ui, sans-serif;
   --cp-font-mono:
     "JetBrains Mono", "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --cp-font-size-xs: 0.75rem;
+  --cp-font-size-sm: 0.8125rem;
+  --cp-font-size-base: 0.875rem;
+  --cp-font-size-md: 0.9375rem;
+  --cp-font-size-lg: 1.375rem;
+  --cp-font-size-hero: clamp(1.75rem, 2.7vw, 2.375rem);
 
   /* Ceramic Light Surfaces */
   --cp-bg-canvas: #f6f5f0;
@@ -29,11 +35,15 @@
   --cp-bg-well: #f3f1eb;
   --cp-bg-hover: rgba(24, 24, 27, 0.04);
   --cp-bg-code: #f3f1eb;
+  --cp-surface-card: rgba(255, 255, 255, 0.84);
+  --cp-surface-recessed: #e8e5dc;
+  --cp-surface-active: #ffffff;
 
   /* Ink & Text */
   --cp-text-primary: #18181b;
   --cp-text-secondary: #52525b;
   --cp-text-muted: #63636d;
+  --cp-text-placeholder: #63636d;
   --cp-text-on-accent: #ffffff;
   --cp-text-code: #27272a;
 
@@ -41,7 +51,12 @@
   --cp-border-subtle: rgba(24, 24, 27, 0.06);
   --cp-border-default: rgba(24, 24, 27, 0.1);
   --cp-border-strong: rgba(24, 24, 27, 0.18);
+  --cp-border-control: rgba(24, 24, 27, 0.22);
+  --cp-border-control-hover: rgba(24, 24, 27, 0.38);
+  --cp-border-active: rgba(75, 70, 200, 0.4);
+  --cp-focus-ring: #4b46c8;
   --cp-rim-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --cp-rim-elevated: inset 0 1px 0 rgba(255, 255, 255, 0.95);
   --cp-spotlight: radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.75), transparent 70%);
 
   /* Primary Indigo Accent */
@@ -124,11 +139,15 @@
   --cp-bg-well: rgba(10, 10, 15, 0.62);
   --cp-bg-hover: rgba(255, 255, 255, 0.06);
   --cp-bg-code: #0d0d12;
+  --cp-surface-card: rgba(26, 26, 38, 0.84);
+  --cp-surface-recessed: rgba(8, 8, 13, 0.78);
+  --cp-surface-active: #2b2b3e;
 
   /* Dark Ink & Text */
   --cp-text-primary: #f4f4f6;
   --cp-text-secondary: #b4b4c0;
-  --cp-text-muted: #848494;
+  --cp-text-muted: #9898aa;
+  --cp-text-placeholder: #8e8ea0;
   --cp-text-on-accent: #ffffff;
   --cp-text-code: #e4e4ee;
 
@@ -136,7 +155,12 @@
   --cp-border-subtle: rgba(255, 255, 255, 0.05);
   --cp-border-default: rgba(255, 255, 255, 0.1);
   --cp-border-strong: rgba(255, 255, 255, 0.18);
+  --cp-border-control: rgba(255, 255, 255, 0.24);
+  --cp-border-control-hover: rgba(255, 255, 255, 0.4);
+  --cp-border-active: rgba(158, 154, 249, 0.56);
+  --cp-focus-ring: #a5a2ff;
   --cp-rim-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --cp-rim-elevated: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   --cp-spotlight: radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.08), transparent 70%);
 
   /* Dark Indigo Accent */
