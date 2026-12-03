@@ -85,3 +85,18 @@ async def get_workspace(
     if ws is None:
         raise HTTPException(status_code=404, detail="workspace not found")
     return ws
+
+
+async def require_developer_workspace(
+    ws: Workspace = Depends(get_workspace),
+    _auth: AuthenticatedPrincipal = Depends(require_auth),
+) -> Workspace:
+    if not _auth.can_view_developer_diagnostics(ws.id):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "DEVELOPER_TIER_REQUIRED",
+                "message": "该工程诊断能力仅对已通过签发令牌认证的开发者账号开放。",
+            },
+        )
+    return ws

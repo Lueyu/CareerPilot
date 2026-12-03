@@ -38,3 +38,5 @@ class MemoryItem(Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revision: Mapped[int] = mapped_column(Integer, default=1)
     freshness: Mapped[str] = mapped_column(String(24), default='CURRENT')
+    embedding_model: Mapped[str] = mapped_column(String(96), default='', server_default='', nullable=False)
+    embedding_json: Mapped[list[float] | None] = mapped_column(JSONB, nullable=True)
