@@ -310,10 +310,22 @@ async def load_eligible_active_memories(
     *,
     mtypes: Sequence[str] | None = None,
     project_id: int | None = None,
+    query: str = "",
 ) -> list[MemoryItem]:
     if not isinstance(session, AsyncSession):
         return []
     allowed_types = tuple(mtypes) if mtypes else CHAT_MEMORY_TYPES
+    if (query or "").strip() and _CUSTOM_MEMORY_RANKER is None:
+        from app.services.memory_ranking import query_workspace_memories_pgvector
+
+        return await query_workspace_memories_pgvector(
+            session,
+            workspace_id=workspace_id,
+            query=query,
+            mtypes=allowed_types,
+            project_id=project_id,
+            limit=32,
+        )
     rows = (
         await session.scalars(
             select(MemoryItem)
@@ -360,6 +372,7 @@ async def build_memory_context(
         session,
         workspace_id,
         project_id=project_id,
+        query=query,
     )
     ranked = _default_rank_memories(rows, query)
 
@@ -428,6 +441,7 @@ async def get_user_memory(
         workspace_id,
         mtypes=mtypes,
         project_id=project_id,
+        query=query,
     )
     ranked = _default_rank_memories(rows, query)
     selected = ranked[:bounded_limit]
