@@ -6,6 +6,7 @@ from app.api.deps import get_workspace
 from app.api.v1.project_autopilot import latest_run, owned_project, report_summary, run_view, valid_report, worker_view
 from app.db import get_session
 from app.models import ImportItem, ImportSession, Question, QuestionGeneration, Workspace
+from app.services.bank_practice import visible_question_workspace_clause
 from app.services.project_memory import source_excerpts
 
 router = APIRouter()
@@ -26,7 +27,7 @@ async def _bank_questions(session: AsyncSession, workspace_id: int, project_id: 
         .where(
             ImportSession.workspace_id == workspace_id,
             QuestionGeneration.workspace_id == workspace_id,
-            (Question.workspace_id.is_(None)) | (Question.workspace_id == workspace_id),
+            visible_question_workspace_clause(workspace_id),
             Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY'),
             ImportItem.status.in_(('APPROVED', 'MERGED')),
             item['project_id'].as_integer() == project_id,

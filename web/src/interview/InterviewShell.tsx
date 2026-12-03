@@ -210,10 +210,10 @@ export default function InterviewShell() {
 function InterviewShellInner() {
   const { dark, setPreference } = useInterviewAppearance();
   const { wsOpen, setWsOpen } = useAppState();
-  const { canSignOut, signOut, account, isOwner } = useWorkspaceSession();
+  const { canSignOut, signOut, account, isOwner, activeWorkspace } = useWorkspaceSession();
   const { replayWizard, replayTour, markCompetencyVisited } = useOnboarding();
   const t = useT();
-  const workspace = getWorkspace();
+  const workspace = activeWorkspace || getWorkspace();
   const railStorageKey = workspaceStorageKey("cp-rail-collapsed");
 
   const [overview, setOverview] = useState<SettingsOverview>();
@@ -571,6 +571,7 @@ function InterviewShellInner() {
             type="button"
             onClick={() => setWsOpen(true)}
             className="ia-account-switch"
+            data-testid="cp-workspace-switcher-trigger"
             title={label("切换工作区", "Switch workspace")}
             aria-label={label("切换工作区", "Switch workspace")}
           >
@@ -581,7 +582,7 @@ function InterviewShellInner() {
                 <small>
                   {overview?.workspace?.is_demo
                     ? label("演示工作区", "Demo workspace")
-                    : label("个人工作区", "Personal workspace")}
+                    : overview?.workspace?.name || label("个人工作区", "Personal workspace")}
                 </small>
               </span>
             )}
@@ -782,7 +783,7 @@ function InterviewShellInner() {
                   <small>
                     {overview?.workspace?.is_demo
                       ? label("演示工作区", "Demo workspace")
-                      : label("个人工作区", "Personal workspace")}
+                      : overview?.workspace?.name || label("个人工作区", "Personal workspace")}
                   </small>
                 </span>
                 <Icon name="chevron" size={14} />

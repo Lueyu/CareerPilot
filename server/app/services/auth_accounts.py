@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, Request, Response
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -50,6 +50,7 @@ class AccountPayload:
     workspace_id: int
     workspace_slug: str
     workspace_name: str
+    account_tier: str = "standard"
 
     def to_dict(self) -> dict:
         return {
@@ -57,6 +58,7 @@ class AccountPayload:
             "username": self.username,
             "display_name": self.display_name,
             "is_owner": self.is_owner,
+            "account_tier": self.account_tier,
             "has_password": self.has_password,
             "workspace_id": self.workspace_id,
             "workspace_slug": self.workspace_slug,
@@ -110,63 +112,47 @@ async def _create_account_record(
     recovery_hash: str | None,
     email: str | None = None,
 ) -> tuple[AuthAccount, Workspace]:
-    """Atomically claim `personal` as Owner on first registration, or isolate a new workspace."""
+    """Always isolate new public/OAuth registrations into a fresh `u-<username>` workspace."""
     await session.execute(text(f"SELECT pg_advisory_xact_lock({_OWNER_CLAIM_LOCK_KEY})"))
 
     taken = await session.scalar(select(AuthAccount.id).where(AuthAccount.username == username))
     if taken is not None:
         raise HTTPException(status_code=409, detail="该用户名已被使用，请换一个用户名。")
 
-    has_any_account = await session.scalar(select(AuthAccount.id).limit(1)) is not None
+    slug = await _allocate_unique_slug(session, username)
+    workspace = Workspace(
+        slug=slug,
+        name=f"{display_name} 的工作区",
+        target_role="AI Agent 应用开发工程师",
+        target_level="P6",
+        industry_key="general",
+        is_demo=False,
+        preferences={"onboarding": _default_onboarding_prefs(force_wizard=True)},
+    )
+    session.add(workspace)
+    await session.flush()
 
-    if not has_any_account:
-        is_owner = True
-        workspace = await ensure_personal_workspace(session)
-        _ensure_onboarding_marked_pending(workspace)
-        user_email = (email or "").strip().lower() or "personal@local.invalid"
-        user = await session.scalar(select(User).where(User.email == user_email))
-        if user is None:
-            user = await session.scalar(select(User).where(User.email == "personal@local.invalid"))
-        if user is None:
-            user = User(email=user_email, display_name=display_name)
-            session.add(user)
-            await session.flush()
-        else:
-            user.display_name = display_name
-        member = await session.get(WorkspaceMember, (workspace.id, user.id))
-        if member is None:
-            session.add(WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role="owner"))
-    else:
-        is_owner = False
-        slug = await _allocate_unique_slug(session, username)
-        workspace = Workspace(
-            slug=slug,
-            name=f"{display_name} 的工作区",
-            target_role="AI Agent 应用开发工程师",
-            target_level="P6",
-            is_demo=False,
-            preferences={"onboarding": _default_onboarding_prefs(force_wizard=True)},
-        )
-        session.add(workspace)
-        await session.flush()
-        user_email = (email or "").strip().lower()
-        if not user_email or await session.scalar(select(User.id).where(User.email == user_email)) is not None:
-            user_email = f"acct-{secrets.token_hex(8)}@accounts.local.invalid"
-        user = User(email=user_email, display_name=display_name)
-        session.add(user)
-        await session.flush()
-        session.add(WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role="owner"))
+    user_email = (email or "").strip().lower()
+    if not user_email or await session.scalar(select(User.id).where(User.email == user_email)) is not None:
+        user_email = f"acct-{secrets.token_hex(8)}@accounts.local.invalid"
+    user = User(email=user_email, display_name=display_name)
+    session.add(user)
+    await session.flush()
+    session.add(WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role="owner"))
 
     account = AuthAccount(
         username=username,
         display_name=display_name,
         user_id=user.id,
         workspace_id=workspace.id,
-        is_owner=is_owner,
+        is_owner=False,
+        account_tier="standard",
         password_hash=password_hash,
         recovery_hash=recovery_hash,
     )
     session.add(account)
+    await session.flush()
+    workspace.owner_account_id = account.id
     await session.flush()
     return account, workspace
 
@@ -258,6 +244,7 @@ async def register_account(
             username=account.username,
             display_name=account.display_name,
             is_owner=account.is_owner,
+            account_tier=account.account_tier,
             has_password=True,
             workspace_id=workspace.id,
             workspace_slug=workspace.slug,
@@ -311,6 +298,7 @@ async def login_with_password(
         username=account.username,
         display_name=account.display_name,
         is_owner=account.is_owner,
+        account_tier=account.account_tier,
         has_password=True,
         workspace_id=workspace.id,
         workspace_slug=workspace.slug,
@@ -331,7 +319,17 @@ async def login_with_pat(
 
     stmt = select(Workspace)
     if principal.is_owner:
-        stmt = stmt.where(Workspace.slug == slug, Workspace.id.not_in(tenant_workspace_ids()))
+        non_owner_ws = select(AuthAccount.workspace_id).where(AuthAccount.is_owner.is_(False))
+        non_owner_owned = select(Workspace.id).where(
+            Workspace.owner_account_id.is_not(None),
+            Workspace.owner_account_id.not_in(select(AuthAccount.id).where(AuthAccount.is_owner.is_(True))),
+        )
+        stmt = stmt.where(
+            Workspace.slug == slug,
+            Workspace.id.not_in(tenant_workspace_ids()),
+            Workspace.id.not_in(non_owner_ws),
+            Workspace.id.not_in(non_owner_owned),
+        )
     else:
         stmt = stmt.where(Workspace.id == principal.workspace_id)
         if slug:
@@ -416,6 +414,7 @@ async def recover_account_password(
             username=account.username,
             display_name=account.display_name,
             is_owner=account.is_owner,
+            account_tier=account.account_tier,
             has_password=True,
             workspace_id=workspace.id,
             workspace_slug=workspace.slug,
@@ -461,6 +460,100 @@ async def change_account_password(
     await session.execute(stmt)
     await session.commit()
     return new_recovery
+
+
+async def claim_owner_with_api_token(
+    session: AsyncSession,
+    request: Request,
+    *,
+    account_id: int,
+    api_token_raw: str,
+    auth_method: str = "password",
+) -> dict:
+    await record_auth_attempt(
+        session,
+        AuthRateLimit("claim-owner-ip", client_ip(request), 10, _ATTEMPT_WINDOW),
+        AuthRateLimit("claim-owner-acct", str(account_id), 6, _ATTEMPT_WINDOW),
+    )
+
+    candidate = (api_token_raw or "").strip()
+    if not candidate:
+        raise HTTPException(status_code=403, detail="服务端 API_TOKEN 校验未通过。")
+
+    expected_env_token = (get_settings().api_token or "").strip()
+    token_ok = bool(expected_env_token and secrets.compare_digest(candidate, expected_env_token))
+    if not token_ok:
+        try:
+            pat_principal = await authenticate_pat(candidate)
+            token_ok = bool(pat_principal.is_owner)
+        except HTTPException:
+            token_ok = False
+    if not token_ok:
+        raise HTTPException(status_code=403, detail="服务端 API_TOKEN 校验未通过。")
+
+    await session.execute(text(f"SELECT pg_advisory_xact_lock({_OWNER_CLAIM_LOCK_KEY})"))
+    account = await session.get(AuthAccount, account_id, with_for_update=True)
+    if account is None:
+        raise HTTPException(status_code=404, detail="账号不存在。")
+
+    other_owner_id = await session.scalar(
+        select(AuthAccount.id).where(AuthAccount.is_owner.is_(True), AuthAccount.id != account.id).limit(1)
+    )
+    if other_owner_id is not None:
+        raise HTTPException(status_code=409, detail="当前实例已存在管理员账号，无法重复认领。")
+
+    try:
+        personal = await ensure_personal_workspace(session)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    prev_ws_id = account.workspace_id
+    if prev_ws_id and prev_ws_id != personal.id:
+        prev_ws = await session.get(Workspace, prev_ws_id)
+        if prev_ws is not None and not prev_ws.is_demo:
+            prev_ws.owner_account_id = account.id
+
+    personal.owner_account_id = account.id
+    member = await session.get(WorkspaceMember, (personal.id, account.user_id))
+    if member is None:
+        session.add(WorkspaceMember(workspace_id=personal.id, user_id=account.user_id, role="owner"))
+    else:
+        member.role = "owner"
+
+    account.is_owner = True
+    account.workspace_id = personal.id
+
+    await session.execute(
+        update(AuthSession)
+        .where(AuthSession.account_id == account.id)
+        .values(is_owner=True, workspace_id=personal.id, workspace_slug=personal.slug)
+    )
+    await session.commit()
+
+    identities = await list_account_identities(session, account.id)
+    return {
+        "authenticated": True,
+        "auth_method": auth_method,
+        "is_owner": True,
+        "account": {
+            "id": account.id,
+            "username": account.username,
+            "display_name": account.display_name,
+            "is_owner": True,
+            "account_tier": account.account_tier,
+            "has_password": bool(account.password_hash),
+            "workspace_id": personal.id,
+            "workspace_slug": personal.slug,
+            "workspace_name": personal.name,
+        },
+        "workspace": {
+            "id": personal.id,
+            "slug": personal.slug,
+            "name": personal.name,
+            "is_demo": personal.is_demo,
+        },
+        "identities": identities,
+    }
 
 
 async def authenticate_cookie_session(request: Request) -> AuthenticatedPrincipal | None:
@@ -512,6 +605,7 @@ async def authenticate_cookie_session(request: Request) -> AuthenticatedPrincipa
             account_id=account.id,
             username=account.username,
             auth_method=row.auth_method if row.auth_method in {"password", "oauth"} else "password",
+            account_tier=account.account_tier or "standard",
         )
 
 

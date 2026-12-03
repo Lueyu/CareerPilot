@@ -115,8 +115,10 @@ async def list_tasks(ws: Workspace = Depends(get_workspace), session: AsyncSessi
 
 @router.get("/suggestions")
 async def suggestions(ws: Workspace = Depends(get_workspace), session: AsyncSession = Depends(get_session)):
+    from app.services.bank_practice import visible_question_workspace_clause
+
     skills = (await session.scalars(select(Skill).order_by(Skill.id))).all()
-    counts = dict((await session.execute(select(Question.skill_id, func.count(Question.id)).where((Question.workspace_id.is_(None)) | (Question.workspace_id == ws.id), Question.canonical_question_id.is_(None), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')).group_by(Question.skill_id))).all())
+    counts = dict((await session.execute(select(Question.skill_id, func.count(Question.id)).where(visible_question_workspace_clause(ws.id), Question.canonical_question_id.is_(None), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')).group_by(Question.skill_id))).all())
     language = request_language()
     items = []
     for skill in sorted(skills, key=lambda s: counts.get(s.id, 0))[:3]:
@@ -196,11 +198,17 @@ async def create_task(req: GenerationIn, ws: Workspace = Depends(get_workspace),
             source_text = metadata.get("extracted_source_text") or metadata.get("pasted_text") or imp.paste_text or ""
             if not source_text or (metadata.get("source") == "files" and not metadata.get("extracted_source_text")):
                 raise HTTPException(422, localized_message("errors.this_older_import_has_no_full_source_text_paste"))
+        from app.services.bank_practice import is_shared_public_bank_allowed
+        allow_shared = await is_shared_public_bank_allowed(session, ws.id)
         for it in imp.items:
             source_id = it.question_id or it.merged_into or it.is_duplicate_of
             if source_id:
                 q = await session.get(Question, source_id)
-                if q and q.workspace_id in (None, ws.id) and (q.generation_meta or {}).get('assessment_use') != 'PRACTICE_ONLY':
+                q_ok = q is not None and (
+                    q.workspace_id == ws.id
+                    or (q.workspace_id is None and allow_shared and q.source_type != "USER_PRIVATE")
+                )
+                if q_ok and (q.generation_meta or {}).get('assessment_use') != 'PRACTICE_ONLY':
                     source_questions.append({"id": q.id, "title": q.title, "canonical_question_id": q.canonical_question_id})
     if req.kind == "import" and not source_text:
         raise HTTPException(422, localized_message("errors.paste_an_interview_account_or_select_an_existing_import"))
@@ -209,8 +217,9 @@ async def create_task(req: GenerationIn, ws: Workspace = Depends(get_workspace),
     keys = req.skill_keys or [s.key for s in skills]
     # Supply existing titles so the generator can avoid duplicates or explicitly
     # identify an adaptation. Bound context size; semantic dedup still needs review.
+    from app.services.bank_practice import visible_question_workspace_clause
     relevant_ids = [s.id for s in skills if s.key in keys]
-    known = (await session.execute(select(Question.id, Question.title, Question.canonical_question_id).where((Question.workspace_id.is_(None)) | (Question.workspace_id == ws.id), Question.skill_id.in_(relevant_ids), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')).order_by(Question.id).limit(200))).all()
+    known = (await session.execute(select(Question.id, Question.title, Question.canonical_question_id).where(visible_question_workspace_clause(ws.id), Question.skill_id.in_(relevant_ids), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')).order_by(Question.id).limit(200))).all()
     source_ids = {q["id"] for q in source_questions}
     source_questions.extend({"id": qid, "title": title, "canonical_question_id": canonical} for qid, title, canonical in known if qid not in source_ids)
     snapshot = {"kind": req.kind, "count": req.count, "skill_keys": keys, "skills": [{"key": s.key, "name": s.name} for s in skills if s.key in keys], "project_context": projects, "source_text": source_text, "source_questions": source_questions, "purpose": req.purpose}
@@ -251,7 +260,9 @@ async def store_response(session, task, raw, result_meta=None):
     )
     session.add(imp)
     await session.flush()
-    existing = (await session.scalars(select(Question).options(lazyload("*")).where((Question.workspace_id.is_(None)) | (Question.workspace_id == task.workspace_id), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')))).all()
+    from app.services.bank_practice import visible_question_workspace_clause
+
+    existing = (await session.scalars(select(Question).options(lazyload("*")).where(visible_question_workspace_clause(task.workspace_id), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')))).all()
     titles = {normalized_title(q.title): q.id for q in existing}
     draft_snapshot = task.input_snapshot.copy()
     draft_snapshot.pop("bank_review_feedback", None)
@@ -352,8 +363,10 @@ async def edit_item(task_id: int, item_id: int, req: ItemEdit, ws: Workspace = D
     item.draft_answer, item.draft_rubric = content["answer_html"], content["rubric"]
     item.generation_meta = {**item.generation_meta, "item": validated, "user_edited": True}
     bump_review_revision(item)
+    from app.services.bank_practice import visible_question_workspace_clause
+
     # Editing title cannot retain a stale duplicate marker.
-    rows = (await session.execute(select(Question.id, Question.title).where((Question.workspace_id.is_(None)) | (Question.workspace_id == ws.id), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')))).all()
+    rows = (await session.execute(select(Question.id, Question.title).where(visible_question_workspace_clause(ws.id), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')))).all()
     item.is_duplicate_of = next((qid for qid, title in rows if normalized_title(title) == normalized_title(item.title)), None)
     await session.commit()
     from app.api.v1.bank import _item_view

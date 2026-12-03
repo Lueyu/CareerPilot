@@ -236,9 +236,10 @@ async def mark_chat_help(session, workspace_id, session_id, *, question_text='')
                 short_code.casefold() in question_text.casefold() or title.casefold() in question_text.casefold()):
             await mark_active_retest_help(session, ws, exam_id)
     if question_text.strip():
+        from app.services.bank_practice import visible_question_workspace_clause
         from app.services.learning_exposure import record_reference_exposure
         matches = (await session.scalars(select(Question).where(
-            Question.workspace_id.is_(None) | (Question.workspace_id == workspace_id),
+            visible_question_workspace_clause(workspace_id),
             (Question.title == question_text.strip()) | (Question.short_code == question_text.strip())
         ))).all()
         for question in matches:
@@ -329,8 +330,10 @@ async def taught_question_ids(session, row):
     title = func.lower(Question.title)
     discussed = select(StudyMessage.id).where(StudyMessage.session_id == row.session_id,
         StudyMessage.content != '', func.strpos(func.lower(StudyMessage.content), title) > 0).exists()
+    from app.services.bank_practice import visible_question_workspace_clause
+
     return list(await session.scalars(select(Question.id).where(
-        Question.workspace_id.is_(None) | (Question.workspace_id == row.workspace_id),
+        visible_question_workspace_clause(row.workspace_id),
         Question.skill_id == row.skill_id, func.length(Question.title) >= 4,
         discussed | (func.strpos(lesson, title) > 0))))
 

@@ -10,52 +10,102 @@ export function apiBaseUrl(): string {
 }
 
 function storedWorkspace(): string {
-  return globalThis.sessionStorage?.getItem('cp-login-workspace') || globalThis.localStorage?.getItem('cp-workspace') || initialWorkspace;
+  return (
+    globalThis.sessionStorage?.getItem?.('cp-login-workspace') ||
+    globalThis.localStorage?.getItem?.('cp-workspace') ||
+    initialWorkspace
+  );
 }
 
-// Workspace selection takes effect on navigation. Until then this document
-// must keep sending requests for the workspace it rendered.
+function storedAccount(): string {
+  return globalThis.sessionStorage?.getItem?.('cp-login-account') || '';
+}
+
+function notifySessionChanged() {
+  try {
+    if (typeof globalThis.window?.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      globalThis.window.dispatchEvent(new CustomEvent('cp-session-changed'));
+    }
+  } catch {
+    /* ignore non-DOM environments */
+  }
+}
+
+// Workspace selection via selectLocalWorkspace takes effect on MPA navigation.
+// Explicit login (beginLocalSession / beginCookieWorkspace) or SPA switchLocalWorkspace
+// updates the active document binding immediately.
 let browserWorkspace = typeof window !== 'undefined' ? storedWorkspace() : undefined;
+let browserAccount = typeof window !== 'undefined' ? storedAccount() || undefined : undefined;
 
 export function localWorkspace(): string {
   return browserWorkspace ?? storedWorkspace();
 }
 
-export function beginLocalSession(slug: string, token: string) {
-  sessionStorage.setItem('cp-login-workspace', slug);
-  if (token) {
-    sessionStorage.setItem('cp-login-token', token);
-  } else {
-    sessionStorage.removeItem('cp-login-token');
-  }
-  localStorage.setItem('cp-workspace', slug);
-  browserWorkspace = slug;
+export function localAccountScope(): string {
+  return browserAccount ?? storedAccount();
 }
 
-export function beginCookieWorkspace(slug: string) {
-  sessionStorage.setItem('cp-login-workspace', slug);
-  sessionStorage.removeItem('cp-login-token');
-  localStorage.setItem('cp-workspace', slug);
+export function beginLocalSession(slug: string, token: string) {
+  globalThis.sessionStorage?.setItem?.('cp-login-workspace', slug);
+  if (token) {
+    globalThis.sessionStorage?.setItem?.('cp-login-token', token);
+    globalThis.sessionStorage?.setItem?.('cp-login-account', 'pat');
+    browserAccount = 'pat';
+  } else {
+    globalThis.sessionStorage?.removeItem?.('cp-login-token');
+    globalThis.sessionStorage?.removeItem?.('cp-login-account');
+    browserAccount = undefined;
+  }
+  globalThis.localStorage?.setItem?.('cp-workspace', slug);
   browserWorkspace = slug;
+  notifySessionChanged();
+}
+
+export function beginCookieWorkspace(slug: string, accountId?: number | string | null) {
+  const acct = accountId != null && String(accountId) !== '' ? String(accountId) : 'cookie';
+  globalThis.sessionStorage?.setItem?.('cp-login-workspace', slug);
+  globalThis.sessionStorage?.removeItem?.('cp-login-token');
+  globalThis.sessionStorage?.setItem?.('cp-login-account', acct);
+  globalThis.localStorage?.setItem?.('cp-workspace', slug);
+  browserWorkspace = slug;
+  browserAccount = acct;
+  notifySessionChanged();
 }
 
 export function clearLocalSession() {
-  sessionStorage.removeItem('cp-login-workspace');
-  sessionStorage.removeItem('cp-login-token');
+  globalThis.sessionStorage?.removeItem?.('cp-login-workspace');
+  globalThis.sessionStorage?.removeItem?.('cp-login-token');
+  globalThis.sessionStorage?.removeItem?.('cp-login-account');
+  globalThis.localStorage?.removeItem?.('cp-workspace');
   browserWorkspace = undefined;
+  browserAccount = undefined;
+  notifySessionChanged();
 }
 
 export function selectLocalWorkspace(slug: string) {
-  localStorage.setItem('cp-workspace', slug);
-  globalThis.sessionStorage?.setItem('cp-login-workspace', slug);
+  globalThis.localStorage?.setItem?.('cp-workspace', slug);
+  globalThis.sessionStorage?.setItem?.('cp-login-workspace', slug);
+}
+
+export function switchLocalWorkspace(slug: string) {
+  globalThis.localStorage?.setItem?.('cp-workspace', slug);
+  globalThis.sessionStorage?.setItem?.('cp-login-workspace', slug);
+  browserWorkspace = slug;
+  notifySessionChanged();
 }
 
 export function localFetch(path: string, options: RequestInit = {}) {
+  const acct = localAccountScope();
+  const isCookieSession = Boolean(acct && acct !== 'pat');
+  const tokenHeader: Record<string, string> = isCookieSession
+    ? {}
+    : { 'X-Api-Token': globalThis.sessionStorage?.getItem?.('cp-login-token') || '' };
+
   return fetch(base + path, {
     credentials: 'include',
     ...options,
     headers: {
-      'X-Api-Token': globalThis.sessionStorage?.getItem('cp-login-token') || '',
+      ...tokenHeader,
       'X-Workspace': localWorkspace(),
       'Accept-Language': getLocale(),
       ...options.headers,

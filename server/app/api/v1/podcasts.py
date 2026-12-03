@@ -20,6 +20,7 @@ from app.models.podcast import (
     PodcastSource,
 )
 from app.services import podcast_library as library
+from app.services.bank_practice import visible_question_workspace_clause
 from app.services.learning_exposure import record_reference_exposure
 
 router = APIRouter(prefix="/podcasts")
@@ -108,7 +109,7 @@ async def _deliver_material(session, ws, episode_id, field, source):
             .where(
                 PodcastEpisode.id == episode_id,
                 PodcastEpisode.workspace_id == ws.id,
-                or_(Question.workspace_id.is_(None), Question.workspace_id == ws.id),
+                visible_question_workspace_clause(ws.id),
             )
         )
     ).one_or_none()

@@ -284,24 +284,72 @@ async def make_scripts(
         "allowed_source_urls": links,
     }
 
+    ws_override: dict | None = None
+    global_override: dict | None = None
+    allow_owner_llm = True
+    shared_limit_cny: str | None = None
     try:
-        key = f"llm:{workspace_id}"
-        row = await session.get(AppSetting, key)
-        if row is None:
-            key = "llm"
-            row = await session.get(AppSetting, key)
+        if isinstance(session, AsyncSession):
+            ws_byok_key = f"ws:{workspace_id}:llm"
+            ws_byok_row = await session.get(AppSetting, ws_byok_key)
+            if ws_byok_row is not None and isinstance(ws_byok_row.value, dict):
+                ws_override = open_setting(ws_byok_key, ws_byok_row.value)
+        if ws_override is None:
+            legacy_ws_key = f"llm:{workspace_id}"
+            legacy_ws_row = await session.get(AppSetting, legacy_ws_key)
+            if legacy_ws_row is not None and isinstance(legacy_ws_row.value, dict):
+                ws_override = open_setting(legacy_ws_key, legacy_ws_row.value)
+
+        if isinstance(session, AsyncSession):
+            from sqlalchemy import or_, select
+
+            from app.models import Workspace
+            from app.models.auth import AuthAccount
+
+            ws_row = await session.get(Workspace, workspace_id)
+            acct_row = None
+            if ws_row is not None and ws_row.owner_account_id is not None:
+                acct_row = await session.get(AuthAccount, ws_row.owner_account_id)
+            if acct_row is None:
+                acct_row = await session.scalar(
+                    select(AuthAccount).where(AuthAccount.workspace_id == workspace_id)
+                )
+            if acct_row is not None and not acct_row.is_owner:
+                allow_owner_llm = False
+                sharing_row = await session.get(AppSetting, "llm_sharing")
+                if sharing_row is not None and isinstance(sharing_row.value, dict) and bool(sharing_row.value.get("enabled")):
+                    allow_owner_llm = True
+                    shared_limit_cny = str(sharing_row.value.get("per_workspace_daily_limit_cny") or "5")
+            elif ws_row is not None and ws_row.slug.startswith("u-"):
+                allow_owner_llm = False
+
+        if ws_override is None and allow_owner_llm:
+            global_row = await session.get(AppSetting, "llm")
+            if global_row is not None and isinstance(global_row.value, dict):
+                global_override = open_setting("llm", global_row.value)
     except SQLAlchemyError:
         raise PodcastScriptError("无法读取模型配置，请重试。") from None
     from app.services.recovery_control import require_normal
+
     await require_normal(session)
     settings = get_settings()
-    config = resolve_llm_config(settings, open_setting(key, row.value) if row else None)
-    if not all(config[field].strip() for field in ("provider", "api_key", "base_url", "model")):
+    if ws_override and ws_override.get("provider") and ws_override.get("api_key"):
+        config = resolve_llm_config(settings, ws_override)
+        config["source"] = "byok"
+    elif allow_owner_llm:
+        merged_override = ws_override if ws_override is not None else global_override
+        config = resolve_llm_config(settings, merged_override)
+        if shared_limit_cny is not None:
+            config = {**config, "source": "shared", "daily_limit_cny": shared_limit_cny}
+    else:
+        config = {"provider": "", "api_key": "", "base_url": "", "model": "", "source": "none"}
+    if not all(str(config.get(field) or "").strip() for field in ("provider", "api_key", "base_url", "model")):
         raise PodcastScriptError("请先在 CareerPilot 设置里配置可用的语言模型。")
 
     total_timeout = settings.podcast_script_timeout_seconds
     first_content_timeout = min(settings.podcast_first_content_timeout_seconds, total_timeout)
     from app.services.llm import prompt_messages
+
     adapter = AgentAdapter()
     result = await adapter.complete(
         prompt_messages(_PROMPT + "\n\n" + _LANGUAGE_INSTRUCTIONS[language], json.dumps(payload, ensure_ascii=False)),

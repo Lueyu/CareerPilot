@@ -35,8 +35,10 @@ def excerpt(kind, identifier, label, value, provenance):
 
 
 async def visible_question(session, workspace_id, question_id):
+    from app.services.bank_practice import visible_question_workspace_clause
+
     return await session.scalar(select(Question).options(lazyload("*")).where(
-        Question.id == question_id, or_(Question.workspace_id == workspace_id, Question.workspace_id.is_(None))))
+        Question.id == question_id, visible_question_workspace_clause(workspace_id)))
 
 
 async def topic_skills(session, topic):

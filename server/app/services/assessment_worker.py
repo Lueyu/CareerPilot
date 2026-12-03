@@ -586,6 +586,7 @@ async def evaluate(claim, cfg, repair=None, *, use_cache: bool = True):
 
     if use_cache and not repair:
         cached = await lookup_cached_judgement(
+            workspace_id=claim.workspace_id,
             question_id=payload['question_id'],
             answer_revision_id=payload['answer_revision_id'],
             title=payload['title'],
@@ -618,6 +619,7 @@ async def evaluate(claim, cfg, repair=None, *, use_cache: bool = True):
     validated = _validate_project_result(result, payload)
     if not repair:
         await store_cached_judgement(
+            workspace_id=claim.workspace_id,
             question_id=payload['question_id'],
             title=payload['title'],
             qtype=qtype,
