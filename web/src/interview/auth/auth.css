@@ -43,7 +43,7 @@
 .cp-auth-stage {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   padding: 1.75rem 3.25rem 1.75rem 4rem;
   gap: 1.5rem;
 }
@@ -51,6 +51,7 @@
 .cp-auth-brand-row {
   display: flex;
   align-items: center;
+  min-height: 2.375rem;
   gap: 0.75rem;
 }
 
@@ -78,6 +79,8 @@
   flex-direction: column;
   gap: 1.75rem;
   max-width: 41.25rem;
+  margin-top: clamp(2rem, 8.5vh, 5.5rem);
+  margin-bottom: auto;
 }
 
 .cp-auth-hero-copy h1 {
@@ -273,12 +276,13 @@
   flex-direction: column;
   justify-content: flex-start;
   align-items: center;
-  padding: 1.5rem 3.5rem 1.5rem 2.25rem;
-  gap: 1rem;
+  padding: 1.75rem 3.5rem 1.75rem 2.25rem;
+  gap: 1.5rem;
 }
 
 .cp-auth-topbar {
   width: 100%;
+  min-height: 2.375rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -400,16 +404,16 @@
   color: var(--cp-accent-text);
 }
 
-/* Floating Liquid Glass Auth Card — top-anchored, compact & smoothly expandable */
+/* Floating Liquid Glass Auth Card — aligned with left hero stack & smoothly expandable */
 .cp-auth-card {
   width: 100%;
   max-width: 28.25rem;
-  margin-top: clamp(1.5rem, 6vh, 3.75rem);
+  margin-top: clamp(2rem, 8.5vh, 5.5rem);
   margin-bottom: auto;
   display: flex;
   flex-direction: column;
-  gap: 0.9375rem;
-  padding: 1.5rem 1.875rem 1.375rem;
+  gap: 1.125rem;
+  padding: 1.875rem 2rem 1.625rem;
   border-radius: var(--cp-radius-xl);
   background: var(--cp-surface-card);
   backdrop-filter: var(--cp-glass-blur);
