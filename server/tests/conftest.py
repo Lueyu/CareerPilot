@@ -13,7 +13,14 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+def pytest_make_parametrize_id(config, val, argname):
+    if isinstance(val, (bytes, bytearray)) and len(val) > 128:
+        return f"bytes[{len(val)}]"
+    return None
 TEST_DATABASE_URL = os.environ.get(
     "CAREERPILOT_TEST_DATABASE_URL",
     "postgresql+asyncpg://careerpilot:careerpilot_dev@127.0.0.1:5432/careerpilot_core_test",

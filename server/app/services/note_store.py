@@ -96,4 +96,10 @@ async def edit_note(db, workspace_id, note_id: int, body: EditIn):
     await db.flush()
     note.current_version_id, note.title, note.updated_at = version.id, version.title, utcnow()
     await db.commit()
+    try:
+        from app.services.knowledge_indexer import schedule_study_note_index
+
+        schedule_study_note_index(workspace_id, note.id)
+    except ModuleNotFoundError:
+        pass
     return await get_note(db, workspace_id, note.id)

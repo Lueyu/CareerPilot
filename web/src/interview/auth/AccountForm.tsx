@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   authApi,
   AuthRequestError,
+  type AccountTier,
   type AuthProvidersResponse,
   type AuthSessionResponse,
   type OAuthProviderOption,
@@ -84,6 +85,9 @@ export default function AccountForm({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [accountTier, setAccountTier] = useState<AccountTier>('standard');
+  const [developerToken, setDeveloperToken] = useState('');
+  const [showLoginDevToken, setShowLoginDevToken] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [touched, setTouched] = useState({ username: false, password: false, confirm: false });
@@ -164,22 +168,47 @@ export default function AccountForm({
         confirmRef.current?.focus();
         return;
       }
+      if (accountTier === 'developer' && !developerToken.trim()) {
+        setError({
+          message: text(
+            '创建开发者账号必须填写由实例管理员签发的开发者授权令牌 (cp_dev_live_...)。',
+            'Developer accounts require an Owner-issued developer token (cp_dev_live_...).',
+          ),
+        });
+        return;
+      }
     }
 
     setBusy(true);
     try {
       if (mode === 'login') {
-        const resp = await authApi.login({ username: trimmedUsername, password, remember_me: rememberMe });
+        const resp = await authApi.login({
+          username: trimmedUsername,
+          password,
+          remember_me: rememberMe,
+          ...(developerToken.trim() ? { developer_token: developerToken.trim() } : {}),
+        });
         setPassword('');
+        setDeveloperToken('');
         onAuthenticated(resp, false);
       } else {
-        const resp = await authApi.register({ username: trimmedUsername, password, remember_me: rememberMe });
+        const resp = await authApi.register({
+          username: trimmedUsername,
+          password,
+          remember_me: rememberMe,
+          account_tier: accountTier,
+          ...(accountTier === 'developer' ? { developer_token: developerToken.trim() } : {}),
+        });
         setPassword('');
         setConfirmPassword('');
+        setDeveloperToken('');
         onAuthenticated(resp, true);
       }
     } catch (err) {
       if (err instanceof AuthRequestError) {
+        if (err.code?.startsWith('DEV_TOKEN') || err.message.includes('开发者')) {
+          setShowLoginDevToken(true);
+        }
         if (err.status === 429 && err.retryAfterSeconds) {
           setCooldown(err.retryAfterSeconds);
         }
@@ -282,6 +311,61 @@ export default function AccountForm({
 
       <form className="cp-auth-form" onSubmit={handleSubmit} noValidate>
         <div className="cp-auth-fields-stack">
+          {mode === 'register' && (
+            <div className="cp-auth-field">
+              <div className="cp-auth-label-row">
+                <label>{text('选择账号身份类型', 'Choose account role')}</label>
+              </div>
+              <div className="cp-auth-role-grid" role="radiogroup" aria-label={text('账号身份类型', 'Account role')}>
+                <button
+                  type="button"
+                  role="radio"
+                  data-testid="role-card-standard"
+                  aria-checked={accountTier === 'standard'}
+                  className={`cp-auth-role-card${accountTier === 'standard' ? ' is-selected' : ''}`}
+                  onClick={() => {
+                    setAccountTier('standard');
+                    setError(null);
+                  }}
+                >
+                  <div className="cp-auth-role-title">
+                    <span>{text('普通用户（求职备考）', 'Standard Learner')}</span>
+                    <span className="cp-auth-role-badge">{text('推荐', 'Default')}</span>
+                  </div>
+                  <p className="cp-auth-role-desc">
+                    {text(
+                      '清爽专注的学习与模拟面试界面，支持 PDF / PPT / Word / 表格多格式导入，屏蔽底层算法噪声。',
+                      'Clean learning & interview workspace with PDF/Office multi-format import and zero algorithm jargon.',
+                    )}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  data-testid="role-card-developer"
+                  aria-checked={accountTier === 'developer'}
+                  className={`cp-auth-role-card is-dev${accountTier === 'developer' ? ' is-selected' : ''}`}
+                  onClick={() => {
+                    setAccountTier('developer');
+                    setError(null);
+                  }}
+                >
+                  <div className="cp-auth-role-title">
+                    <span>{text('开发者（工程诊断与调优）', 'Developer (Diagnostics)')}</span>
+                    <span className="cp-auth-role-badge is-dev">{text('需签发令牌', 'Token gated')}</span>
+                  </div>
+                  <p className="cp-auth-role-desc">
+                    {text(
+                      '解锁知识库父子切块透视、四阶混合检索实时沙盒与相关性调优面板，需管理员签发令牌。',
+                      'Unlocks Small-to-Big chunk inspector and live 4-stage Hybrid RAG sandbox (requires Owner token).',
+                    )}
+                  </p>
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="cp-auth-field">
             <div className="cp-auth-label-row">
               <label htmlFor="cp-auth-username">{text('用户名', 'Username')}</label>
@@ -433,6 +517,42 @@ export default function AccountForm({
               </div>
             </div>
           </div>
+
+          {((mode === 'register' && accountTier === 'developer') || (mode === 'login' && showLoginDevToken)) && (
+            <div className="cp-auth-field cp-auth-dev-token-box">
+              <div className="cp-auth-label-row">
+                <label htmlFor="cp-auth-dev-token">
+                  {text('管理员签发的开发者授权令牌', 'Owner-issued developer access token')}
+                </label>
+                <span className="cp-auth-inline-hint">HMAC-SHA256</span>
+              </div>
+              <div className="cp-auth-input-wrap">
+                <input
+                  id="cp-auth-dev-token"
+                  name="developer_token"
+                  type="password"
+                  autoComplete="off"
+                  required={mode === 'register' && accountTier === 'developer'}
+                  className="cp-auth-input is-mono"
+                  placeholder="cp_dev_live_XXXX-XXXX-XXXX-XXXX-XXXX"
+                  value={developerToken}
+                  onChange={(e) => setDeveloperToken(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          {mode === 'login' && !showLoginDevToken && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -4 }}>
+              <button
+                type="button"
+                className="cp-auth-link-btn"
+                onClick={() => setShowLoginDevToken(true)}
+              >
+                {text('开发者账号？输入签发令牌登录', 'Developer account? Enter issued token')}
+              </button>
+            </div>
+          )}
 
           <div className="cp-auth-options-row">
             <button

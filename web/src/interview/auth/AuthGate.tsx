@@ -10,6 +10,7 @@ import {
 import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import {
   authApi,
+  type AccountTier,
   type AuthAccountInfo,
   type AuthMethod,
   type AuthProvidersResponse,
@@ -49,7 +50,8 @@ export interface WorkspaceSessionValue {
   signOut: () => void;
   account: AuthAccountInfo | null;
   isOwner: boolean;
-  accountTier: 'standard' | 'developer';
+  accountTier: AccountTier;
+  isDeveloper: boolean;
   authMethod: AuthMethod;
   identities: LinkedIdentity[];
   activeWorkspace: string;
@@ -64,6 +66,7 @@ const WorkspaceSessionContext = createContext<WorkspaceSessionValue>({
   account: null,
   isOwner: true,
   accountTier: 'standard',
+  isDeveloper: false,
   authMethod: 'password',
   identities: [],
   activeWorkspace: 'personal',
@@ -71,6 +74,39 @@ const WorkspaceSessionContext = createContext<WorkspaceSessionValue>({
   switchWorkspace: () => {},
   refreshSession: async () => {},
 });
+
+export function WorkspaceSessionProviderForTest({
+  children,
+  isOwner = false,
+  isDeveloper = false,
+  accountTier = 'standard',
+  activeWorkspace = 'personal',
+}: {
+  children: ReactNode;
+  isOwner?: boolean;
+  isDeveloper?: boolean;
+  accountTier?: AccountTier;
+  activeWorkspace?: string;
+}) {
+  const val = useMemo<WorkspaceSessionValue>(
+    () => ({
+      canSignOut: false,
+      signOut: () => {},
+      account: null,
+      isOwner,
+      accountTier,
+      isDeveloper,
+      authMethod: 'password',
+      identities: [],
+      activeWorkspace,
+      sessionNamespaceKey: `test:${activeWorkspace}`,
+      switchWorkspace: () => {},
+      refreshSession: async () => {},
+    }),
+    [isOwner, isDeveloper, accountTier, activeWorkspace],
+  );
+  return <WorkspaceSessionContext.Provider value={val}>{children}</WorkspaceSessionContext.Provider>;
+}
 
 export function useWorkspaceSession(): WorkspaceSessionValue {
   return useContext(WorkspaceSessionContext);
@@ -288,8 +324,9 @@ function AuthGateCore({
     }
   }, []);
 
-  const accountTier: 'standard' | 'developer' =
-    session?.account?.account_tier === 'developer' ? 'developer' : 'standard';
+  const acct = session?.account ?? null;
+  const accountTier: AccountTier = acct?.account_tier === 'developer' ? 'developer' : 'standard';
+  const isDeveloper = acct ? accountTier === 'developer' : Boolean(session?.is_owner);
 
   const sessionNamespaceKey = useMemo(() => {
     const who =
@@ -302,9 +339,10 @@ function AuthGateCore({
     () => ({
       canSignOut: requiresLocalLogin,
       signOut,
-      account: session?.account ?? null,
+      account: acct,
       isOwner: session ? Boolean(session.is_owner) : true,
       accountTier,
+      isDeveloper,
       authMethod: session?.auth_method ?? 'pat',
       identities: session?.identities ?? [],
       activeWorkspace,
@@ -314,8 +352,10 @@ function AuthGateCore({
     }),
     [
       session,
+      acct,
       signOut,
       accountTier,
+      isDeveloper,
       activeWorkspace,
       sessionNamespaceKey,
       switchWorkspace,

@@ -1,15 +1,16 @@
 """Unified authentication & OAuth 2.0 PKCE API for CareerPilot main app (/api/v1/auth/*)."""
 from __future__ import annotations
 
+from typing import Literal
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_auth, resolve_principal_workspace_stmt
+from app.api.deps import require_auth, require_local_owner, resolve_principal_workspace_stmt
 from app.config import get_settings
 from app.db import get_session
 from app.models import Workspace
@@ -24,6 +25,11 @@ from app.services.auth_accounts import (
     login_with_pat,
     recover_account_password,
     register_account,
+)
+from app.services.developer_tokens import (
+    issue_developer_token,
+    list_developer_tokens,
+    revoke_developer_token,
 )
 from app.services.auth_security import (
     auth_digest,
@@ -47,35 +53,59 @@ def _no_store(response: Response) -> None:
 
 
 class RegisterBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     username: str = Field(min_length=3, max_length=32)
     password: str = Field(min_length=1, max_length=128)
     display_name: str | None = Field(default=None, max_length=120)
     remember_me: bool = False
+    account_tier: Literal["standard", "developer"] = "standard"
+    developer_token: str | None = Field(default=None, max_length=256)
 
 
 class LoginBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=128)
     remember_me: bool = False
+    developer_token: str | None = Field(default=None, max_length=256)
 
 
 class PatLoginBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     workspace: str = Field(default="personal", max_length=64)
     token: str = Field(min_length=1, max_length=512)
 
 
 class RecoverBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     username: str = Field(min_length=1, max_length=64)
     recovery_code: str = Field(min_length=16, max_length=128)
     new_password: str = Field(min_length=1, max_length=128)
+    developer_token: str | None = Field(default=None, max_length=256)
 
 
 class ChangePasswordBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     current_password: str | None = Field(default=None, max_length=128)
     new_password: str = Field(min_length=1, max_length=128)
 
 
+class IssueDeveloperTokenBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str = Field(default="", max_length=200)
+    days: int = Field(default=90, ge=1, le=365)
+    for_username: str | None = Field(default=None, max_length=64)
+
+
 class ClaimOwnerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     api_token: str = Field(min_length=1, max_length=512)
 
 
@@ -113,6 +143,8 @@ async def register(
         password=body.password,
         display_name=body.display_name,
         remember_me=body.remember_me,
+        account_tier=body.account_tier,
+        developer_token=body.developer_token,
     )
     return {
         "authenticated": True,
@@ -145,6 +177,7 @@ async def login(
         username_raw=body.username,
         password=body.password,
         remember_me=body.remember_me,
+        developer_token=body.developer_token,
     )
     identities = await list_account_identities(session, payload.id)
     return {
@@ -194,6 +227,7 @@ async def recover_password(
         username_raw=body.username,
         recovery_code=body.recovery_code,
         new_password=body.new_password,
+        developer_token=body.developer_token,
     )
     return {
         "authenticated": True,
@@ -427,6 +461,14 @@ async def oauth_callback(
         target = "/settings" if intent_hint(request) == "link" else "/login"
         return RedirectResponse(f"{target}?{urlencode({'oauth_error': msg, 'provider': provider})}", status_code=302)
 
+    existing_dev_token_id: int | None = None
+    if intent == "link":
+        raw_sess = read_session_cookie(request)
+        if raw_sess:
+            cur_sess = await session.get(AuthSession, auth_digest("session", raw_sess))
+            if cur_sess is not None:
+                existing_dev_token_id = cur_sess.developer_token_id
+
     dest = "/settings?linked=" + provider if intent == "link" else ("/onboarding" if is_new else redirect_to)
     redirect_resp = RedirectResponse(dest, status_code=302, headers={"Cache-Control": "no-store"})
     await issue_browser_session(
@@ -438,6 +480,7 @@ async def oauth_callback(
         is_owner=account.is_owner,
         auth_method="oauth",
         remember_me=True,
+        developer_token_id=existing_dev_token_id,
     )
     await session.commit()
     return redirect_resp
@@ -445,3 +488,55 @@ async def oauth_callback(
 
 def intent_hint(request: Request) -> str:
     return request.query_params.get("intent", "login")
+
+
+@router.post("/developer-tokens", status_code=201)
+async def create_developer_token(
+    body: IssueDeveloperTokenBody,
+    response: Response,
+    principal: AuthenticatedPrincipal = Depends(require_auth),
+    _owner: None = Depends(require_local_owner),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    row, raw_token = await issue_developer_token(
+        session,
+        note=body.note,
+        days=body.days,
+        issued_by_account_id=principal.account_id,
+        for_username=body.for_username,
+    )
+    await session.commit()
+    return {
+        "id": row.id,
+        "token": raw_token,
+        "token_prefix": row.token_prefix,
+        "bound_account_id": row.bound_account_id,
+        "note": row.note,
+        "status": "ACTIVE",
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+    }
+
+
+@router.get("/developer-tokens")
+async def get_developer_tokens(
+    response: Response,
+    _owner: None = Depends(require_local_owner),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    return {"items": await list_developer_tokens(session)}
+
+
+@router.post("/developer-tokens/{token_id}/revoke")
+async def post_revoke_developer_token(
+    token_id: int,
+    response: Response,
+    _owner: None = Depends(require_local_owner),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    result = await revoke_developer_token(session, token_id)
+    await session.commit()
+    return result

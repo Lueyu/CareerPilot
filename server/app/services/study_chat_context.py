@@ -49,7 +49,7 @@ async def topic_skills(session, topic):
 
 # 用户明确指向资料库（题库/面经/学习资料）时，聊天才能读取库内材料；避免普通讲解回合被无关条目污染。
 LIBRARY_REFERENCE = re.compile(
-    r"资料库|题库|面经|素材库|材料库|学习资料|复习资料|错题本|interview sets?|question bank|my library|the library",
+    r"知识库|资料库|题库|面经|素材库|材料库|学习资料|复习资料|错题本|上传的?(?:文档|资料|文件|PDF|PPT)|interview sets?|question bank|knowledge base|my library|the library",
     re.I)
 _LATIN_STOP = frozenset({
     "the", "an", "and", "or", "of", "for", "in", "on", "with", "what", "which", "who", "how", "why",
@@ -58,7 +58,7 @@ _LATIN_STOP = frozenset({
     "see", "look", "check", "please", "want", "need", "find", "there", "from", "do", "does", "can", "could",
 })
 _CJK_STOP = (
-    "面试题", "面经", "题库", "资料库", "素材库", "材料库", "学习资料", "复习资料", "错题本", "题目",
+    "面试题", "面经", "题库", "知识库", "资料库", "素材库", "材料库", "学习资料", "复习资料", "错题本", "题目",
     "面试", "相关", "哪些", "什么", "有没有", "所有", "看看", "看下", "我的", "里面", "库里",
     "知识点", "问题", "帮我", "请教", "一下", "都有", "里的", "相关的",
     "里有什么", "里有哪些", "中有什么", "中有哪些", "都是什么", "有哪些",

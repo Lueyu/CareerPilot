@@ -223,6 +223,10 @@ async def finish_job(db, job_id, generation, result=None, error=None):
         if not conflict:
             note.title, note.current_version_id, note.updated_at = version.title, version.id, utcnow()
     await db.commit()
+    if not error and not job.conflict:
+        from app.services.knowledge_indexer import schedule_study_note_index
+
+        schedule_study_note_index(note.workspace_id, note.id)
     return True
 
 

@@ -16,6 +16,8 @@ export default function PasswordResetView({ onRecovered, onBack }: PasswordReset
   const [username, setUsername] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [devToken, setDevToken] = useState('');
+  const [needDevToken, setNeedDevToken] = useState(false);
   const [showPw, setShowPw] = useState(false);
   const [pwTouched, setPwTouched] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -50,10 +52,15 @@ export default function PasswordResetView({ onRecovered, onBack }: PasswordReset
         username: username.trim(),
         recovery_code: recoveryCode.trim(),
         new_password: newPassword,
+        ...(devToken.trim() ? { developer_token: devToken.trim() } : {}),
       });
       setNewPassword('');
+      setDevToken('');
       onRecovered(resp);
     } catch (err) {
+      if (err instanceof AuthRequestError && (err.code?.startsWith('DEV_TOKEN') || err.message.includes('开发者'))) {
+        setNeedDevToken(true);
+      }
       setError(
         err instanceof AuthRequestError
           ? err.message
@@ -165,6 +172,23 @@ export default function PasswordResetView({ onRecovered, onBack }: PasswordReset
             </span>
           </div>
         </div>
+
+        {needDevToken && (
+          <div className="cp-auth-field cp-auth-dev-token-box">
+            <div className="cp-auth-label-row">
+              <label htmlFor="cp-reset-dev-tok">{text('开发者授权令牌', 'Developer access token')}</label>
+            </div>
+            <input
+              id="cp-reset-dev-tok"
+              type="password"
+              required
+              className="cp-auth-input is-mono"
+              value={devToken}
+              onChange={(e) => setDevToken(e.target.value)}
+              placeholder="cp_dev_live_XXXX-XXXX-XXXX-XXXX-XXXX"
+            />
+          </div>
+        )}
 
         <div className="cp-auth-submit-zone">
           <div className={`cp-auth-alert-slot cp-auth-collapse${error ? ' is-open' : ''}`} aria-live="polite">

@@ -12,8 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import User, Workspace, WorkspaceMember
-from app.models.auth import AuthAccount, AuthSession, UserIdentity
+from app.models.auth import AuthAccount, AuthSession, DeveloperAccessToken, UserIdentity
 from app.models.local_credential import LocalCredential
+from app.services.developer_tokens import verify_and_bind_developer_token
 from app.services.auth_security import (
     PAT_SESSION_HOURS,
     SESSION_DAYS_DEFAULT,
@@ -46,11 +47,11 @@ class AccountPayload:
     username: str
     display_name: str
     is_owner: bool
+    account_tier: str
     has_password: bool
     workspace_id: int
     workspace_slug: str
     workspace_name: str
-    account_tier: str = "standard"
 
     def to_dict(self) -> dict:
         return {
@@ -168,6 +169,7 @@ async def issue_browser_session(
     auth_method: str,
     remember_me: bool = False,
     credential_id: str | None = None,
+    developer_token_id: int | None = None,
 ) -> AuthSession:
     raw_token = secrets.token_urlsafe(32)
     now = datetime.now(timezone.utc)
@@ -182,6 +184,7 @@ async def issue_browser_session(
         token_hash=auth_digest("session", raw_token),
         account_id=account.id if account else None,
         credential_id=credential_id,
+        developer_token_id=developer_token_id,
         workspace_slug=workspace.slug,
         workspace_id=workspace.id,
         is_owner=is_owner,
@@ -207,9 +210,15 @@ async def register_account(
     password: str,
     display_name: str | None = None,
     remember_me: bool = False,
+    account_tier: str = "standard",
+    developer_token: str | None = None,
 ) -> tuple[AccountPayload, str]:
     if not get_settings().auth_allow_registration:
         raise HTTPException(status_code=403, detail="当前实例已关闭公开注册，请联系管理员。")
+
+    tier = (account_tier or "standard").strip().lower()
+    if tier not in {"standard", "developer"}:
+        raise HTTPException(status_code=422, detail="账号类型必须为 standard 或 developer。")
 
     await record_auth_attempt(session, AuthRateLimit("register-ip", client_ip(request), 8, timedelta(hours=1)))
     username = normalize_username(username_raw)
@@ -227,6 +236,14 @@ async def register_account(
         password_hash=pw_hash,
         recovery_hash=rec_hash,
     )
+    dev_token_id: int | None = None
+    if tier == "developer":
+        tok_row = await verify_and_bind_developer_token(
+            session, developer_token, account_id=account.id
+        )
+        account.account_tier = "developer"
+        dev_token_id = tok_row.id
+
     await issue_browser_session(
         session,
         request,
@@ -236,6 +253,7 @@ async def register_account(
         is_owner=account.is_owner,
         auth_method="password",
         remember_me=remember_me,
+        developer_token_id=dev_token_id,
     )
     await session.commit()
     return (
@@ -262,6 +280,7 @@ async def login_with_password(
     username_raw: str,
     password: str,
     remember_me: bool = False,
+    developer_token: str | None = None,
 ) -> AccountPayload:
     username = (username_raw or "").strip().lower()
     await record_auth_attempt(
@@ -278,6 +297,13 @@ async def login_with_password(
     if not await verify_password(password, account.password_hash):
         raise HTTPException(status_code=401, detail="用户名或密码不正确。")
 
+    dev_token_id: int | None = None
+    if account.account_tier == "developer":
+        tok_row = await verify_and_bind_developer_token(
+            session, developer_token, account_id=account.id
+        )
+        dev_token_id = tok_row.id
+
     workspace = await session.get(Workspace, account.workspace_id)
     if workspace is None:
         raise HTTPException(status_code=404, detail="关联工作区不存在。")
@@ -291,6 +317,7 @@ async def login_with_password(
         is_owner=account.is_owner,
         auth_method="password",
         remember_me=remember_me,
+        developer_token_id=dev_token_id,
     )
     await session.commit()
     return AccountPayload(
@@ -372,6 +399,7 @@ async def recover_account_password(
     username_raw: str,
     recovery_code: str,
     new_password: str,
+    developer_token: str | None = None,
 ) -> tuple[AccountPayload, str]:
     username = (username_raw or "").strip().lower()
     await record_auth_attempt(
@@ -386,6 +414,13 @@ async def recover_account_password(
     account = await session.scalar(select(AuthAccount).where(AuthAccount.username == username).with_for_update())
     if account is None or not account.recovery_hash or not secrets.compare_digest(account.recovery_hash, supplied_hash):
         raise HTTPException(status_code=401, detail="用户名或 32 位安全恢复码不正确。")
+
+    dev_token_id: int | None = None
+    if account.account_tier == "developer":
+        tok_row = await verify_and_bind_developer_token(
+            session, developer_token, account_id=account.id
+        )
+        dev_token_id = tok_row.id
 
     new_recovery = generate_recovery_code()
     account.password_hash = await hash_password(new_password)
@@ -406,6 +441,7 @@ async def recover_account_password(
         is_owner=account.is_owner,
         auth_method="password",
         remember_me=False,
+        developer_token_id=dev_token_id,
     )
     await session.commit()
     return (
@@ -596,6 +632,22 @@ async def authenticate_cookie_session(request: Request) -> AuthenticatedPrincipa
             await session.delete(row)
             return None
 
+        acct_tier = "developer" if account.account_tier == "developer" else "standard"
+        if acct_tier == "developer":
+            dev_tok = (
+                await session.get(DeveloperAccessToken, row.developer_token_id)
+                if row.developer_token_id
+                else None
+            )
+            if (
+                dev_tok is None
+                or dev_tok.revoked_at is not None
+                or dev_tok.expires_at <= now
+                or dev_tok.bound_account_id != account.id
+            ):
+                await session.delete(row)
+                return None
+
         row.last_seen_at = now
         return AuthenticatedPrincipal(
             credential_id=f"acct:{account.id}",
@@ -605,7 +657,7 @@ async def authenticate_cookie_session(request: Request) -> AuthenticatedPrincipa
             account_id=account.id,
             username=account.username,
             auth_method=row.auth_method if row.auth_method in {"password", "oauth"} else "password",
-            account_tier=account.account_tier or "standard",
+            account_tier=acct_tier,
         )
 
 

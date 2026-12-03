@@ -10,7 +10,20 @@ from app.models.assessment import (  # noqa: F401
     ScoringRun,
     ScoringStep,
 )
-from app.models.auth import AuthAccount, AuthSession, AuthThrottle, OAuthState, UserIdentity  # noqa: F401
+from app.models.auth import (  # noqa: F401
+    AuthAccount,
+    AuthSession,
+    AuthThrottle,
+    DeveloperAccessToken,
+    OAuthState,
+    UserIdentity,
+)
+from app.models.knowledge import (  # noqa: F401
+    KnowledgeDocument,
+    KnowledgeParentChunk,
+    SearchTermDf,
+    SearchWorkspaceStats,
+)
 from app.models.background_task import BackgroundTask  # noqa: F401
 from app.models.competency import CompetencySnapshot  # noqa: F401
 from app.models.evidence import Evidence  # noqa: F401

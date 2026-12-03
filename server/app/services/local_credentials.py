@@ -25,15 +25,36 @@ class AuthenticatedPrincipal:
     account_id: int | None = None
     username: str | None = None
     auth_method: Literal["pat", "password", "oauth"] = "pat"
-    account_tier: str = "standard"
+    account_tier: Literal["standard", "developer"] = "standard"
 
     def __post_init__(self):
         if self.kind not in {"OWNER", "WORKSPACE"} or (self.kind == "OWNER") != (self.workspace_id is None):
             raise ValueError("Invalid authenticated principal")
+        if self.account_tier not in {"standard", "developer"}:
+            raise ValueError("Invalid account_tier")
 
     @property
     def is_owner(self) -> bool:
         return self.kind == "OWNER"
+
+    @property
+    def is_developer(self) -> bool:
+        if self.account_id is not None:
+            return self.account_tier == "developer"
+        return self.is_owner
+
+    def can_view_developer_diagnostics(self, target_workspace_id: int | None) -> bool:
+        """True only for Owner PAT or a token-verified Developer inspecting their own workspace."""
+        if self.account_id is None and self.is_owner:
+            return True
+        if self.account_tier != "developer":
+            return False
+        if self.is_owner:
+            return True
+        return (
+            target_workspace_id is not None
+            and self.workspace_id == target_workspace_id
+        )
 
     @property
     def subject(self) -> str:

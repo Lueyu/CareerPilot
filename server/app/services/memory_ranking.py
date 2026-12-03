@@ -1,36 +1,27 @@
-"""Hybrid Relevance × Importance × Exponential Time-Decay Memory Ranking (KNOWN_ISSUES A6).
+"""Neural Relevance × Importance × Exponential Time-Decay Memory Ranking (KNOWN_ISSUES A6 v2).
 
-Replaces naive SQL recency-only `ORDER BY id DESC LIMIT N` memory retrieval across:
-- `memory_context.build_memory_context` & `get_user_memory` (C5 chat & ReAct tool)
-- `learning_memory.attach_learning_context` (learning goal memory notes)
-- `bank_review_memory.load_review_feedback` (question workshop review cases)
-- `study_chat_context.project_sources` (confirmed project report excerpts)
-
-Joint Score Formula:
-    Score(m, q, now) = Relevance(m, q) * Importance(m) * TimeDecay(m, now)
-
-Where:
-- `Relevance(m, q)` combines A1's 256-d semantic cosine similarity (`embed_text_256`),
-  bilingual concept axis alignment (`active_concept_axes`), and `jieba` token overlap.
-- `Importance(m)` weights memory durability (`CareerGoal` > `ProjectDecision` >
-  `LearningObservation` / `Preference` > `Feedback`) with user-authored confirmation boost.
-- `TimeDecay(m, now)` uses type-specific half-lives (`tau = 180d` with floor `0.72` for
-  long-term identity such as `CareerGoal`/`Preference`/`ProjectDecision`; `tau = 45d`
-  with floor `0.45` for tactical observations), ensuring a 6-month-old core goal or
-  directly relevant past observation is never crowded out by recent trivial chatter.
+Upgrades A6 from in-Python 256-d hashed vectors + manual `_CONCEPT_AXES` to:
+1. Persistent 512-d neural embeddings (`BAAI/bge-small-zh-v1.5` or configured HTTP provider) stored on `memory_items` (`embedding_512` HNSW + `embedding_json`),
+2. PostgreSQL `pgvector` HNSW candidate recall (`query_workspace_memories_pgvector`) with `iterative_scan = 'relaxed_order'`,
+3. True Cross-Encoder semantic scoring (`BAAI/bge-reranker-base`) combined with calibrated dense cosine, lexical overlap, durability `Importance`, and half-life `TimeDecay`.
 """
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from datetime import datetime, timezone
+import math
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import MemoryItem
-from app.services.hybrid_rag import (
-    active_concept_axes,
+from app.services.knowledge_indexer import extract_query_terms
+from app.services.project_candidates import eligible
+from app.services.project_memory import PROJECT_TYPES
+from app.services.rag_providers import (
     cosine_similarity,
-    embed_text_256,
-    extract_query_tokens,
+    get_embedding_provider,
+    get_rerank_provider,
 )
 
 _TYPE_IMPORTANCE: dict[str, float] = {
@@ -64,6 +55,8 @@ _IDENTITY_ANCHOR_TYPES: frozenset[str] = frozenset(
     {"CareerGoal", "Preference", "LearningPreference"}
 )
 
+_BGE_ISOTROPIC_FLOOR = 0.36
+
 
 def memory_importance(row: MemoryItem) -> float:
     base = _TYPE_IMPORTANCE.get(row.mtype, 0.85)
@@ -95,38 +88,46 @@ def memory_relevance(
     *,
     q_vec: Sequence[float] | None = None,
     q_tokens: Sequence[str] | None = None,
-    q_axes: dict[int, float] | None = None,
+    row_vec: Sequence[float] | None = None,
+    ce_prob: float | None = None,
 ) -> float:
     clean_q = (query or "").strip()
     if not clean_q:
         return 0.70 if row.mtype in _IDENTITY_ANCHOR_TYPES else 0.55
 
-    vec_q = list(q_vec) if q_vec is not None else embed_text_256(clean_q)
-    toks_q = list(q_tokens) if q_tokens is not None else extract_query_tokens(clean_q)
-    axes_q = q_axes if q_axes is not None else active_concept_axes(clean_q)
+    embedder = get_embedding_provider()
+    vec_q = list(q_vec) if q_vec is not None else embedder.embed_query_sync(clean_q)
+    toks_q = list(q_tokens) if q_tokens is not None else extract_query_terms(clean_q)
 
     content = str(row.content or "")
     content_low = content.casefold()
-    vec_m = embed_text_256(content)
-    dense_sim = max(0.0, cosine_similarity(vec_q, vec_m))
+    if row_vec is not None:
+        vec_m = row_vec
+    elif (
+        row.embedding_model == embedder.model_id
+        and isinstance(row.embedding_json, list)
+        and len(row.embedding_json) == embedder.dim
+    ):
+        vec_m = row.embedding_json
+    else:
+        vec_m = embedder.embed_documents_sync([content])[0]
+        row.embedding_json = vec_m
+        row.embedding_model = embedder.model_id
+
+    raw_cos = cosine_similarity(vec_q, vec_m)
+    cal_dense = max(0.0, (raw_cos - _BGE_ISOTROPIC_FLOOR) / (1.0 - _BGE_ISOTROPIC_FLOOR))
 
     tok_cov = 0.0
     if toks_q:
         hits = sum(1 for tok in toks_q if tok in content_low)
         tok_cov = min(1.0, hits / max(1, min(len(toks_q), 4)))
 
-    axes_m = active_concept_axes(content_low)
-    shared_axes = set(axes_q) & set(axes_m)
-    concept_cov = 0.0
-    denom = sum(axes_q.values()) if axes_q else 0.0
-    if shared_axes and denom > 1e-12:
-        concept_cov = sum(min(axes_q[a], axes_m[a]) for a in shared_axes) / denom
+    ce_signal = math.sqrt(max(0.0, float(ce_prob))) if ce_prob is not None else 0.0
+    raw_rel = 0.80 * ce_signal + 0.35 * cal_dense + 0.30 * tok_cov
 
-    raw_rel = 0.45 * dense_sim + 0.35 * tok_cov + 0.40 * concept_cov
-    # Preserve a mild baseline floor for core identity memories (`CareerGoal` / `Preference`)
     floor = 0.26 if row.mtype in _IDENTITY_ANCHOR_TYPES else 0.12
-    if raw_rel > 0.05:
-        return round(min(1.0, 0.22 + raw_rel), 6)
+    if raw_rel > 0.08:
+        return round(min(1.0, max(floor, 0.26 + raw_rel)), 6)
     return round(floor, 6)
 
 
@@ -137,9 +138,17 @@ def score_memory_item(
     now: datetime | None = None,
     q_vec: Sequence[float] | None = None,
     q_tokens: Sequence[str] | None = None,
-    q_axes: dict[int, float] | None = None,
+    row_vec: Sequence[float] | None = None,
+    ce_prob: float | None = None,
 ) -> float:
-    rel = memory_relevance(row, query, q_vec=q_vec, q_tokens=q_tokens, q_axes=q_axes)
+    rel = memory_relevance(
+        row,
+        query,
+        q_vec=q_vec,
+        q_tokens=q_tokens,
+        row_vec=row_vec,
+        ce_prob=ce_prob,
+    )
     imp = memory_importance(row)
     dec = memory_time_decay(row, now=now)
     return round(rel * imp * dec, 6)
@@ -155,10 +164,52 @@ def rank_memories_hybrid(
     if not rows:
         return []
     clean_q = (query or "").strip()
-    q_vec = embed_text_256(clean_q) if clean_q else None
-    q_tokens = extract_query_tokens(clean_q) if clean_q else None
-    q_axes = active_concept_axes(clean_q) if clean_q else None
     ref_now = now or datetime.now(timezone.utc)
+    if not clean_q:
+        scored_empty = [(row, score_memory_item(row, "", now=ref_now)) for row in rows]
+        scored_empty.sort(key=lambda pair: (pair[1], pair[0].id or 0), reverse=True)
+        return scored_empty
+
+    embedder = get_embedding_provider()
+    reranker = get_rerank_provider()
+    q_vec = embedder.embed_query_sync(clean_q)
+    q_tokens = extract_query_terms(clean_q)
+
+    row_vecs: list[list[float]] = [[] for _ in rows]
+    missing_indices: list[int] = []
+    missing_texts: list[str] = []
+    for idx, row in enumerate(rows):
+        if (
+            row.embedding_model == embedder.model_id
+            and isinstance(row.embedding_json, list)
+            and len(row.embedding_json) == embedder.dim
+        ):
+            row_vecs[idx] = row.embedding_json
+        else:
+            missing_indices.append(idx)
+            missing_texts.append(str(row.content or ""))
+
+    if missing_texts:
+        computed = embedder.embed_documents_sync(missing_texts)
+        for idx, vec in zip(missing_indices, computed):
+            row_vecs[idx] = vec
+            rows[idx].embedding_json = vec
+            rows[idx].embedding_model = embedder.model_id
+
+    # Pre-select up to Top-24 by dense+lexical to feed Cross-Encoder in one fast batch
+    prelim = []
+    for idx, row in enumerate(rows):
+        cos = cosine_similarity(q_vec, row_vecs[idx])
+        content_low = str(row.content or "").casefold()
+        hits = sum(1 for tok in q_tokens if tok in content_low) if q_tokens else 0
+        prelim.append((cos + 0.15 * hits, idx))
+    prelim.sort(reverse=True)
+    ce_indices = [idx for _, idx in prelim[:24]]
+    ce_probs_map: dict[int, float] = {}
+    if ce_indices:
+        ce_scores = reranker.rerank_sync(clean_q, [str(rows[i].content or "") for i in ce_indices])
+        for idx, prob in zip(ce_indices, ce_scores):
+            ce_probs_map[idx] = prob
 
     scored = [
         (
@@ -169,10 +220,136 @@ def rank_memories_hybrid(
                 now=ref_now,
                 q_vec=q_vec,
                 q_tokens=q_tokens,
-                q_axes=q_axes,
+                row_vec=row_vecs[idx],
+                ce_prob=ce_probs_map.get(idx),
             ),
         )
-        for row in rows
+        for idx, row in enumerate(rows)
     ]
     scored.sort(key=lambda pair: (pair[1], pair[0].id or 0), reverse=True)
     return scored
+
+
+async def _has_memory_vec512(session: AsyncSession) -> bool:
+    row = (
+        await session.execute(
+            text(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'memory_items' AND column_name = 'embedding_512'"
+            )
+        )
+    ).scalar_one_or_none()
+    return row is not None
+
+
+async def ensure_memory_embeddings(session: AsyncSession, items: Sequence[MemoryItem]) -> None:
+    """Persist 512-d embeddings (`embedding_json` + `embedding_512` HNSW) for unindexed `MemoryItem` rows."""
+    if not items:
+        return
+    embedder = get_embedding_provider()
+    stale = [
+        it
+        for it in items
+        if it.id is not None
+        and (
+            it.embedding_model != embedder.model_id
+            or not isinstance(it.embedding_json, list)
+            or len(it.embedding_json) != embedder.dim
+        )
+    ]
+    if not stale:
+        return
+
+    vectors = await embedder.embed_documents([str(it.content or "") for it in stale])
+    has_v512 = embedder.dim == 512 and await _has_memory_vec512(session)
+    for it, vec in zip(stale, vectors):
+        it.embedding_model = embedder.model_id
+        it.embedding_json = vec
+    await session.flush()
+
+    if has_v512:
+        for it, vec in zip(stale, vectors):
+            vec_lit = "[" + ",".join(f"{float(v):.6f}" for v in vec) + "]"
+            await session.execute(
+                text("UPDATE memory_items SET embedding_512 = CAST(:v AS vector) WHERE id = :mid"),
+                {"v": vec_lit, "mid": it.id},
+            )
+
+
+async def query_workspace_memories_pgvector(
+    session: AsyncSession,
+    *,
+    workspace_id: int,
+    query: str,
+    mtypes: Sequence[str],
+    project_id: int | None = None,
+    limit: int = 32,
+) -> list[MemoryItem]:
+    """Fetch eligible workspace memories using PostgreSQL `pgvector` HNSW + permanent identity anchors."""
+    allowed = tuple(mtypes)
+    if not allowed:
+        return []
+
+    base_rows = (
+        await session.scalars(
+            select(MemoryItem).where(
+                MemoryItem.workspace_id == workspace_id,
+                MemoryItem.status == MemoryItem.STATUS_ACTIVE,
+                MemoryItem.freshness == "CURRENT",
+                MemoryItem.mtype.in_(allowed),
+            )
+        )
+    ).all()
+
+    eligible_rows: list[MemoryItem] = []
+    for row in base_rows:
+        if not eligible(row):
+            continue
+        if row.mtype in PROJECT_TYPES:
+            if project_id is None:
+                continue
+            row_pid = (row.meta or {}).get("project_id")
+            if row_pid is None or int(row_pid) != int(project_id):
+                continue
+        eligible_rows.append(row)
+
+    if not eligible_rows:
+        return []
+
+    await ensure_memory_embeddings(session, eligible_rows)
+
+    clean_q = (query or "").strip()
+    if not clean_q or len(eligible_rows) <= limit:
+        return eligible_rows
+
+    embedder = get_embedding_provider()
+    if embedder.dim == 512 and await _has_memory_vec512(session):
+        q_vec = await embedder.embed_query(clean_q)
+        vec_lit = "[" + ",".join(f"{float(v):.6f}" for v in q_vec) + "]"
+        eligible_ids = [r.id for r in eligible_rows if r.id is not None]
+        try:
+            async with session.begin_nested():
+                await session.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
+                top_ids = list(
+                    (
+                        await session.execute(
+                            text(
+                                "SELECT id FROM memory_items "
+                                "WHERE workspace_id = :ws AND id = ANY(:ids) AND embedding_512 IS NOT NULL "
+                                "ORDER BY embedding_512 <=> CAST(:qvec AS vector) "
+                                "LIMIT :lim"
+                            ),
+                            {"ws": workspace_id, "ids": eligible_ids, "qvec": vec_lit, "lim": limit},
+                        )
+                    ).scalars().all()
+                )
+            keep_ids = set(top_ids)
+            return [
+                r
+                for r in eligible_rows
+                if r.id in keep_ids or r.mtype in _IDENTITY_ANCHOR_TYPES
+            ]
+        except Exception:
+            return eligible_rows
+
+    return eligible_rows

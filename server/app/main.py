@@ -26,6 +26,7 @@ from app.api.v1 import (
     evolution,
     exams,
     feedback,
+    knowledge,
     learning,
     learning_feedback,
     learning_memory,
@@ -58,10 +59,12 @@ from app.i18n import LanguageMiddleware
 from app.models import Base  # noqa: F401  (注册全部模型)
 from app.observability import RequestContextMiddleware, configure_logging
 from app.readiness import readiness_response
-from app.services.live_exam_tasks import (
-    recover_interrupted as recover_live_exam_tasks,
+from app.services.knowledge_indexer import (
+    recover_interrupted_knowledge_jobs,
+    shutdown_knowledge_tasks,
 )
 from app.services.live_exam_tasks import (
+    recover_interrupted as recover_live_exam_tasks,
     shutdown_active_tasks as shutdown_live_exam_tasks,
 )
 from app.services.model_outbound import close_model_clients
@@ -88,6 +91,7 @@ async def lifespan(app: FastAPI):
         await project_analysis.recover_interrupted()
         await recover_study_chat()
         await recover_live_exam_tasks()
+        await recover_interrupted_knowledge_jobs()
         podcast_worker = asyncio.create_task(run_podcast_worker())
     try:
         yield
@@ -99,6 +103,7 @@ async def lifespan(app: FastAPI):
         await asyncio.gather(
             shutdown_live_exam_tasks(),
             shutdown_active_generations(),
+            shutdown_knowledge_tasks(),
             bank.shutdown_import_tasks(),
             question_generation.shutdown_generation_tasks(),
             return_exceptions=True,
@@ -148,6 +153,7 @@ app.include_router(onboarding.router, prefix="/api/v1")
 for router in (study_chat.router, study_notes.router, study_practice.router, dashboard.router, benchmark.router, profile.router, exams.router, bank.router, learning.router, memory.router, observatory.router, ops.router, public_content.router, settings.router, projects.router, career_assets.router, evolution.router, telemetry.router):
     app.include_router(router, prefix="/api/v1")
 app.include_router(podcasts.router, prefix="/api/v1")
+app.include_router(knowledge.router, prefix="/api/v1")
 app.include_router(question_generation.router, prefix="/api/v1")
 app.include_router(project_analysis.router, prefix="/api/v1")
 app.include_router(project_autopilot.router, prefix="/api/v1")

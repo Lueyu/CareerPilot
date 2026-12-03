@@ -127,3 +127,29 @@ async def get_workspace(
     if (ws.is_demo or ws.slug == "demo") and isinstance(request, Request) and request.method.upper() in UNSAFE_METHODS:
         raise HTTPException(status_code=403, detail="演示工作区仅支持只读浏览。")
     return ws
+
+
+async def require_developer_workspace(
+    ws: Workspace = Depends(get_workspace),
+    _auth: AuthenticatedPrincipal = Depends(require_auth),
+) -> Workspace:
+    allowed = (not ws.is_demo) and (
+        (_auth.account_id is None and _auth.is_owner)
+        or (
+            _auth.account_tier == "developer"
+            and (
+                _auth.is_owner
+                or ws.id == _auth.workspace_id
+                or getattr(ws, "owner_account_id", None) == _auth.account_id
+            )
+        )
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "DEVELOPER_TIER_REQUIRED",
+                "message": "该工程诊断能力仅对已通过签发令牌认证的开发者账号开放。",
+            },
+        )
+    return ws
