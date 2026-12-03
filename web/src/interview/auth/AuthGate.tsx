@@ -10,6 +10,7 @@ import {
 import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import {
   authApi,
+  type AccountTier,
   type AuthAccountInfo,
   type AuthMethod,
   type AuthProvidersResponse,
@@ -42,6 +43,8 @@ export interface WorkspaceSessionValue {
   signOut: () => void;
   account: AuthAccountInfo | null;
   isOwner: boolean;
+  accountTier: AccountTier;
+  isDeveloper: boolean;
   authMethod: AuthMethod;
   identities: LinkedIdentity[];
   refreshSession: () => Promise<void>;
@@ -52,10 +55,40 @@ const WorkspaceSessionContext = createContext<WorkspaceSessionValue>({
   signOut: () => {},
   account: null,
   isOwner: true,
+  accountTier: 'standard',
+  isDeveloper: false,
   authMethod: 'password',
   identities: [],
   refreshSession: async () => {},
 });
+
+export function WorkspaceSessionProviderForTest({
+  children,
+  isOwner = false,
+  isDeveloper = false,
+  accountTier = 'standard',
+}: {
+  children: ReactNode;
+  isOwner?: boolean;
+  isDeveloper?: boolean;
+  accountTier?: AccountTier;
+}) {
+  const val = useMemo<WorkspaceSessionValue>(
+    () => ({
+      canSignOut: false,
+      signOut: () => {},
+      account: null,
+      isOwner,
+      accountTier,
+      isDeveloper,
+      authMethod: 'password',
+      identities: [],
+      refreshSession: async () => {},
+    }),
+    [isOwner, isDeveloper, accountTier],
+  );
+  return <WorkspaceSessionContext.Provider value={val}>{children}</WorkspaceSessionContext.Provider>;
+}
 
 export function useWorkspaceSession(): WorkspaceSessionValue {
   return useContext(WorkspaceSessionContext);
@@ -248,18 +281,22 @@ function AuthGateCore({
     }
   }, []);
 
-  const contextValue = useMemo<WorkspaceSessionValue>(
-    () => ({
+  const contextValue = useMemo<WorkspaceSessionValue>(() => {
+    const acct = session?.account ?? null;
+    const tier: AccountTier = acct?.account_tier === 'developer' ? 'developer' : 'standard';
+    const isDev = acct ? tier === 'developer' : Boolean(session?.is_owner);
+    return {
       canSignOut: requiresLocalLogin,
       signOut,
-      account: session?.account ?? null,
+      account: acct,
       isOwner: session ? Boolean(session.is_owner) : true,
+      accountTier: tier,
+      isDeveloper: isDev,
       authMethod: session?.auth_method ?? 'pat',
       identities: session?.identities ?? [],
       refreshSession,
-    }),
-    [session, signOut, refreshSession],
-  );
+    };
+  }, [session, signOut, refreshSession]);
 
   if (checking) {
     return (

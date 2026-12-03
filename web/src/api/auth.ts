@@ -1,16 +1,32 @@
 import { apiBaseUrl, localFetch } from './localTransport';
 
 export type AuthMethod = 'password' | 'oauth' | 'pat';
+export type AccountTier = 'standard' | 'developer';
 
 export interface AuthAccountInfo {
   id: number;
   username: string;
   display_name: string;
   is_owner: boolean;
+  account_tier?: AccountTier;
   has_password: boolean;
   workspace_id: number;
   workspace_slug: string;
   workspace_name: string;
+}
+
+export interface DeveloperTokenItem {
+  id: number;
+  token?: string;
+  token_prefix: string;
+  bound_account_id: number | null;
+  bound_username?: string | null;
+  note: string;
+  status: 'ACTIVE' | 'REVOKED' | 'EXPIRED' | string;
+  created_at: string | null;
+  expires_at: string | null;
+  last_used_at?: string | null;
+  revoked_at?: string | null;
 }
 
 export interface AuthWorkspaceInfo {
@@ -221,14 +237,28 @@ async function authJson<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const authApi = {
   providers: () => authJson<AuthProvidersResponse>('/auth/providers'),
   me: () => authJson<AuthSessionResponse>('/auth/me'),
-  register: (body: { username: string; password: string; display_name?: string; remember_me?: boolean }) =>
-    authJson<AuthSessionResponse>('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
-  login: (body: { username: string; password: string; remember_me?: boolean }) =>
+  register: (body: {
+    username: string;
+    password: string;
+    display_name?: string;
+    remember_me?: boolean;
+    account_tier?: AccountTier;
+    developer_token?: string;
+  }) => authJson<AuthSessionResponse>('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+  login: (body: { username: string; password: string; remember_me?: boolean; developer_token?: string }) =>
     authJson<AuthSessionResponse>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   patLogin: (body: { workspace: string; token: string }) =>
     authJson<AuthSessionResponse>('/auth/pat-login', { method: 'POST', body: JSON.stringify(body) }),
-  recover: (body: { username: string; recovery_code: string; new_password: string }) =>
+  recover: (body: { username: string; recovery_code: string; new_password: string; developer_token?: string }) =>
     authJson<AuthSessionResponse>('/auth/recover', { method: 'POST', body: JSON.stringify(body) }),
+  issueDeveloperToken: (body: { note?: string; days?: number; for_username?: string }) =>
+    authJson<DeveloperTokenItem>('/auth/developer-tokens', { method: 'POST', body: JSON.stringify(body) }),
+  listDeveloperTokens: () => authJson<{ items: DeveloperTokenItem[] }>('/auth/developer-tokens'),
+  revokeDeveloperToken: (tokenId: number) =>
+    authJson<{ id: number; token_prefix: string; status: string; revoked_at: string }>(
+      `/auth/developer-tokens/${encodeURIComponent(String(tokenId))}/revoke`,
+      { method: 'POST' },
+    ),
   logout: () => authJson<{ signed_out: boolean }>('/auth/logout', { method: 'POST' }),
   changePassword: (body: { current_password?: string; new_password: string }) =>
     authJson<{ updated: boolean; recovery_code?: string | null }>('/auth/password', {

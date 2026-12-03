@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   authApi,
+  type DeveloperTokenItem,
   type LinkedIdentity,
   type LlmSharingPayload,
   type OAuthProviderOption,
@@ -33,6 +34,13 @@ export default function AccountSecuritySection() {
   const [sharing, setSharing] = useState<LlmSharingPayload | null>(null);
   const [sharingBusy, setSharingBusy] = useState(false);
 
+  // Owner Developer Access Tokens state
+  const [devTokens, setDevTokens] = useState<DeveloperTokenItem[]>([]);
+  const [devNote, setDevNote] = useState('');
+  const [devDays, setDevDays] = useState(90);
+  const [newlyMintedToken, setNewlyMintedToken] = useState<string | null>(null);
+  const [devBusy, setDevBusy] = useState(false);
+
   // Non-owner workspace BYOK state
   const [wsLlm, setWsLlm] = useState<WorkspaceLlmConfigPayload | null>(null);
   const [byokProvider, setByokProvider] = useState('deepseek');
@@ -53,6 +61,10 @@ export default function AccountSecuritySection() {
 
     if (isOwner) {
       void authApi.llmSharing().then(setSharing).catch(() => undefined);
+      void authApi
+        .listDeveloperTokens()
+        .then((res) => setDevTokens(res.items))
+        .catch(() => undefined);
     } else {
       void authApi
         .workspaceLlm()
@@ -392,6 +404,109 @@ export default function AccountSecuritySection() {
               )}
             </div>
           </form>
+        </section>
+      )}
+
+      {isOwner && (
+        <section className="ia-settings-card">
+          <div className="ia-settings-card-head">
+            <h2>{text('开发者授权令牌签发与吊销（Owner 专属）', 'Developer Access Tokens (Owner Only)')}</h2>
+            <p>
+              {text(
+                '签发高熵令牌 (cp_dev_live_...) 供开发者账号注册与登录以解锁知识库工程透视台。吊销后对应开发者会话立即失效。',
+                'Issue high-entropy tokens (cp_dev_live_...) for Developer accounts. Revoking immediately invalidates bound sessions.',
+              )}
+            </p>
+          </div>
+          <form
+            className="cp-auth-form"
+            style={{ maxWidth: 620 }}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (devBusy) return;
+              setDevBusy(true);
+              try {
+                const created = await authApi.issueDeveloperToken({ note: devNote.trim(), days: devDays });
+                setNewlyMintedToken(created.token || null);
+                setDevNote('');
+                const refreshed = await authApi.listDeveloperTokens();
+                setDevTokens(refreshed.items);
+              } finally {
+                setDevBusy(false);
+              }
+            }}
+          >
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px auto', gap: 10 }}>
+              <input
+                type="text"
+                className="cp-auth-input"
+                value={devNote}
+                onChange={(e) => setDevNote(e.target.value)}
+                placeholder={text('备注用途（例如：本地 RAG 调优账号）', 'Note (e.g. Local RAG tuning)')}
+              />
+              <input
+                type="number"
+                min={1}
+                max={365}
+                className="cp-auth-input is-mono"
+                value={devDays}
+                onChange={(e) => setDevDays(Number(e.target.value) || 90)}
+                aria-label={text('有效天数', 'Valid days')}
+              />
+              <button type="submit" className="cp-auth-secondary-btn" disabled={devBusy}>
+                {devBusy ? text('签发中…', 'Issuing…') : text('+ 签发令牌', '+ Issue token')}
+              </button>
+            </div>
+          </form>
+
+          {newlyMintedToken && (
+            <div className="cp-ob-prefill-banner" role="status" style={{ marginTop: 12 }}>
+              <div>
+                <strong>{text('新令牌已生成（仅明文展示一次，请妥善复制）：', 'New token issued (shown once): ')}</strong>
+                <code style={{ marginLeft: 8, userSelect: 'all' }}>{newlyMintedToken}</code>
+              </div>
+            </div>
+          )}
+
+          {devTokens.length > 0 && (
+            <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {devTokens.map((tok) => (
+                <div
+                  key={tok.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    border: '1px solid var(--cp-border-default)',
+                    fontSize: 12.5,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <code style={{ fontWeight: 700 }}>{tok.token_prefix}…</code>
+                    <span>{tok.bound_username ? `@${tok.bound_username}` : text('未绑定', 'Unbound')}</span>
+                    {tok.note && <span style={{ opacity: 0.75 }}>· {tok.note}</span>}
+                    <span className="ia-inspector-chip">{tok.status}</span>
+                  </div>
+                  {tok.status === 'ACTIVE' && (
+                    <button
+                      type="button"
+                      className="cp-auth-secondary-btn"
+                      onClick={async () => {
+                        await authApi.revokeDeveloperToken(tok.id);
+                        const refreshed = await authApi.listDeveloperTokens();
+                        setDevTokens(refreshed.items);
+                      }}
+                    >
+                      {text('吊销', 'Revoke')}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
