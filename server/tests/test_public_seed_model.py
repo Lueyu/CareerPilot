@@ -19,8 +19,9 @@ from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.config import get_settings
+from app.models.auth import AuthAccount
 from app.models.public_model import PublicModelCall, PublicModelMonth
-from app.models.workspace import Workspace
+from app.models.workspace import User, Workspace, WorkspaceMember
 from app.services import public_model as model
 
 MESSAGES = [{"role": "user", "content": "问题"}]
@@ -41,7 +42,14 @@ async def ledger(monkeypatch):
     )
     async with engine.begin() as connection:
         await connection.execute(CreateSchema(schema))
-        tables = [Workspace.__table__, PublicModelCall.__table__, PublicModelMonth.__table__]
+        tables = [
+            User.__table__,
+            AuthAccount.__table__,
+            Workspace.__table__,
+            WorkspaceMember.__table__,
+            PublicModelCall.__table__,
+            PublicModelMonth.__table__,
+        ]
         await connection.run_sync(lambda db: Workspace.metadata.create_all(db, tables=tables))
 
     sessions = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)

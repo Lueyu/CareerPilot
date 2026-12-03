@@ -12,7 +12,7 @@ from sqlalchemy import delete, select
 
 from app.config import get_settings
 from app.main import app
-from app.models import AppSetting, Evidence, Workspace, WorkspaceMember
+from app.models import AppSetting, Evidence, User, Workspace, WorkspaceMember
 from app.models.assessment import AssessmentJudgeCache
 from app.models.auth import AuthAccount, AuthSession, AuthThrottle, OAuthState, UserIdentity
 from app.models.private_model import PrivateModelCall
@@ -26,40 +26,38 @@ from tests.credential_fixtures import enroll_token
 @pytest_asyncio.fixture
 async def clean_tenant_env(db_session):
     async def _purge():
+        await db_session.rollback()
         await db_session.execute(delete(OAuthState))
         await db_session.execute(delete(UserIdentity))
         await db_session.execute(delete(AuthSession))
-        await db_session.execute(
-            delete(Workspace).where(Workspace.slug.like("u-%"))
-        )
         await db_session.execute(delete(AuthAccount))
+        await db_session.execute(delete(Workspace).where(Workspace.slug.like("u-%")))
         await db_session.execute(delete(AuthThrottle))
         await db_session.execute(delete(PrivateModelCall))
         await db_session.execute(delete(AssessmentJudgeCache))
         await db_session.execute(delete(AppSetting).where(AppSetting.key.in_(["llm", LLM_SHARING_SETTING_KEY])))
         personal = (await db_session.execute(select(Workspace).where(Workspace.slug == "personal"))).scalar_one_or_none()
-        if personal is not None and hasattr(personal, "owner_account_id"):
-            personal.owner_account_id = None
+        if personal is not None:
+            if hasattr(personal, "owner_account_id"):
+                personal.owner_account_id = None
+            await db_session.execute(delete(Evidence).where(Evidence.workspace_id == personal.id))
+            personal_user_id = await db_session.scalar(
+                select(User.id).where(User.email == "personal@local.invalid")
+            )
+            if personal_user_id is not None:
+                await db_session.execute(
+                    delete(WorkspaceMember).where(
+                        WorkspaceMember.workspace_id == personal.id,
+                        WorkspaceMember.user_id != personal_user_id,
+                    )
+                )
+        await db_session.execute(delete(User).where(User.email.like("acct-%@accounts.local.invalid")))
         await db_session.commit()
 
     await _purge()
     set_llm_config_cache(None)
     yield
-    await db_session.rollback()
-    # Reassign/delete AuthAccount before deleting u-% workspaces when RESTRICT FK is active
-    await db_session.execute(delete(OAuthState))
-    await db_session.execute(delete(UserIdentity))
-    await db_session.execute(delete(AuthSession))
-    await db_session.execute(delete(AuthAccount))
-    await db_session.execute(delete(Workspace).where(Workspace.slug.like("u-%")))
-    await db_session.execute(delete(AuthThrottle))
-    await db_session.execute(delete(PrivateModelCall))
-    await db_session.execute(delete(AssessmentJudgeCache))
-    await db_session.execute(delete(AppSetting).where(AppSetting.key.in_(["llm", LLM_SHARING_SETTING_KEY])))
-    personal = (await db_session.execute(select(Workspace).where(Workspace.slug == "personal"))).scalar_one_or_none()
-    if personal is not None and hasattr(personal, "owner_account_id"):
-        personal.owner_account_id = None
-    await db_session.commit()
+    await _purge()
     set_llm_config_cache(None)
 
 
