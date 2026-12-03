@@ -1454,16 +1454,21 @@ async def retrieve_library_hybrid(
             top_k_docs=max(limit, 24),
         )
         hits = rag_out["results"]
-        # Guard explicit underscore identifiers (`exact_token` vs `100XXexactXtoken` subword noise)
+        # Guard SQL ILIKE `_` wildcard spoofing (`exact_token` vs glued `100XXexactXtoken`) without dropping valid paraphrases
         snake_ids = [m.casefold() for m in re.findall(r"[A-Za-z0-9]+_[A-Za-z0-9_]+", focused_q)]
         if snake_ids:
-            exact_snake_hits = [
-                h
-                for h in hits
-                if all(sid in f"{h.get('title') or ''}\n{h.get('excerpt') or ''}".casefold() for sid in snake_ids)
-            ]
-            if exact_snake_hits:
-                hits = exact_snake_hits
+            def _not_glued_wildcard_spoof(h: Mapping[str, Any]) -> bool:
+                hay = f"{h.get('title') or ''}\n{h.get('excerpt') or ''}".casefold()
+                for sid in snake_ids:
+                    if sid in hay:
+                        return True
+                    parts = [p for p in sid.split("_") if len(p) >= 2]
+                    if parts and all(re.search(rf"(?<![a-z0-9]){re.escape(p)}(?![a-z0-9])", hay) for p in parts):
+                        return True
+                return bool(re.search(r"[\u4e00-\u9fff]{2,}", focused_q))
+
+            if any(any(sid in f"{h.get('title') or ''}\n{h.get('excerpt') or ''}".casefold() for sid in snake_ids) for h in hits):
+                hits = [h for h in hits if _not_glued_wildcard_spoof(h)]
 
     doc_ids = [int(h["document_id"]) for h in hits if h.get("document_id")]
     docs_map: dict[int, KnowledgeDocument] = {}
