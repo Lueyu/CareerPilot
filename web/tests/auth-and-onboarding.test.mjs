@@ -652,6 +652,11 @@ test("AccountForm defaults rememberMe to false, blocks empty login client-side, 
       const rememberCheckbox = tree.root.findByProps({ role: "checkbox" });
       assert.equal(rememberCheckbox.props["aria-checked"], false);
 
+      // Collapsed confirm-password input must be disabled and non-tabbable in login mode
+      const hiddenConfirm = tree.root.findByProps({ id: "cp-auth-confirm" });
+      assert.equal(hiddenConfirm.props.disabled, true);
+      assert.equal(hiddenConfirm.props.tabIndex, -1);
+
       // Eye toggle exposes aria-pressed (#18)
       const eyeBtn = tree.root.findByProps({ className: "cp-auth-eye-btn" });
       assert.equal(eyeBtn.props["aria-pressed"], false);
@@ -887,6 +892,8 @@ test("AuthStage enables EvidenceGauge legend, renders mobile tagline, and auth.c
   assert.match(authCss, /scrollbar-gutter:\s*stable;/);
   assert.match(authCss, /\.cp-auth-primary-btn:focus-visible/);
   assert.match(authCss, /\.cp-auth-alert-slot\s*\{/);
+  assert.match(authCss, /\.cp-auth-collapse\s*\{[\s\S]*grid-template-rows:\s*0fr;/);
+  assert.equal(/\.cp-auth-form--account\s*\{[\s\S]*min-height:/m.test(authCss), false, "Login form must not force dead whitespace min-height");
 
   const indexHtml = await readFile(new URL("../index.html", import.meta.url), "utf8");
   assert.match(indexHtml, /cp-theme/);

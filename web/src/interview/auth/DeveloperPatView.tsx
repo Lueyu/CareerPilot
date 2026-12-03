@@ -154,16 +154,18 @@ export default function DeveloperPatView({ onAuthenticated, onBack }: DeveloperP
         </details>
 
         <div className="cp-auth-submit-zone">
-          <div className="cp-auth-alert-slot" aria-live="polite">
-            {error && (
-              <div className="cp-auth-alert" role="alert">
-                <div className="cp-auth-alert-title">
-                  <Icon name="alert" size={15} />
-                  <span>{error.message}</span>
+          <div className={`cp-auth-alert-slot cp-auth-collapse${error ? ' is-open' : ''}`} aria-live="polite">
+            <div className="cp-auth-collapse-inner cp-auth-collapse-inner--alert">
+              {error && (
+                <div className="cp-auth-alert" role="alert">
+                  <div className="cp-auth-alert-title">
+                    <Icon name="alert" size={15} />
+                    <span>{error.message}</span>
+                  </div>
+                  {error.requestId && <div className="cp-auth-alert-meta">req_{error.requestId.slice(0, 10)}</div>}
                 </div>
-                {error.requestId && <div className="cp-auth-alert-meta">req_{error.requestId.slice(0, 10)}</div>}
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           <button type="submit" className="cp-auth-primary-btn" disabled={busy} aria-busy={busy || undefined}>
