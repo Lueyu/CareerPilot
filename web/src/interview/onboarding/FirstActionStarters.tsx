@@ -60,11 +60,11 @@ export default function FirstActionStarters({
           </span>
           <span className="cp-starter-badge">{text('个人资料库', 'Personal Library')}</span>
         </div>
-        <strong>{text('导入简历或面经建库', 'Import Notes or Projects')}</strong>
+        <strong>{text('导入经历、JD 或面经建库', 'Import Resume, JD or Notes')}</strong>
         <p>
           {text(
-            '上传简历、面经或关联 GitHub 仓库，生成专属你的项目深挖与审核题库。',
-            'Import interview transcripts or connect a repo to generate grounded project questions.',
+            '上传简历、目标岗位 JD、面经真题或业务案例（研发岗亦可选配仓库扫描），生成专属深挖题库。',
+            'Upload resumes, target JDs, interview transcripts, or STAR cases to build a grounded private bank.',
           )}
         </p>
         <span className="cp-starter-cta">{text('前往资料库 →', 'Open Library →')}</span>

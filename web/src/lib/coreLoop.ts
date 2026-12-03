@@ -92,6 +92,26 @@ export function answerPayload(question: ExamQuestionView, value: ExamDraftValue 
       structured_answer: { choice_index: choiceIndex, reason },
     };
   }
+  if (question.qtype === "case_proposal" || question.answer_format === "case_proposal") {
+    if (value && typeof value === "object" && Array.isArray(value.sections)) {
+      const framework = String(value.framework ?? "mece_case");
+      const sections = value.sections.map((sec, idx) => ({
+        key: String(sec.key ?? `s${idx + 1}`),
+        title: String(sec.title ?? `第 ${idx + 1} 部分`),
+        body: String(sec.body ?? ""),
+      }));
+      const composed = sections
+        .filter((sec) => sec.body.trim())
+        .map((sec) => `【${sec.title}】\n${sec.body.trim()}`)
+        .join("\n\n");
+      return {
+        order_no: question.order_no,
+        text_answer: composed,
+        structured_answer: { framework, sections },
+      };
+    }
+    return { order_no: question.order_no, text_answer: String(value ?? "") };
+  }
   return { order_no: question.order_no, text_answer: String(value ?? "") };
 }
 

@@ -716,7 +716,7 @@ def _parse_llm_questions(content: str) -> list[dict]:
         out.append(
             {
                 "title": title,
-                "skill_key": skill if skill in SKILL_KEYS else _guess_skill(title),
+                "skill_key": skill if (skill in SKILL_KEYS or skill.startswith("ws-")) else _guess_skill(title),
                 "confidence": float(confidence),
                 "draft_answer": (x.get("draft_answer") or "").strip(),
                 "company": (x.get("company") or "").strip() or None,

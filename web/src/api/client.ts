@@ -685,11 +685,19 @@ export interface EvidenceItem {
   };
 }
 
+export interface CaseProposalSection {
+  key: string;
+  title: string;
+  body: string;
+}
+
 export interface StructuredExamAnswer {
   choice_indices?: number[];
   blanks?: string[];
   choice_index?: number | null;
   reason?: string;
+  framework?: string;
+  sections?: CaseProposalSection[];
 }
 
 export interface ExamQuestionView {

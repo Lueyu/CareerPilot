@@ -55,9 +55,10 @@ from app.models.telemetry import TelemetryEvent  # noqa: F401
 from app.models.tool_invocation import ToolInvocation  # noqa: F401
 from app.models.trace import DecisionRecord, Event, Trace, TraceSpan  # noqa: F401
 from app.models.workspace import User, Workspace, WorkspaceMember  # noqa: F401
+from app.models.workspace_skill import WorkspaceSkill  # noqa: F401
 
 __all__ = [
-    "Base", "User", "Workspace", "WorkspaceMember", "AppSetting",
+    "Base", "User", "Workspace", "WorkspaceMember", "WorkspaceSkill", "AppSetting",
     "Skill", "JobStandard", "JobStandardTarget", "SkillState",
     "Question", "ImportSession", "ImportItem", "RetestCriterionMapping",
     "Evidence", "Exam", "ExamQuestion", "ExamAnswer",
