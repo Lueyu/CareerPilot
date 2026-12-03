@@ -68,6 +68,7 @@ class BillingScope:
     """Construct only from authenticated workspace or a persisted owned job/trace."""
     workspace_id: int
     operation: str
+    account_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -363,11 +364,29 @@ async def reserve(
             if resolved.price_source == "missing":
                 raise BudgetPolicyError("MODEL_PRICE_REQUIRED", status=503, context=model_ctx)
 
+            eff_account_id: int | None = (
+                scope.account_id
+                if type(scope.account_id) is int
+                else (cfg.get("account_id") if type(cfg.get("account_id")) is int else None)
+            )
+            if eff_account_id is None:
+                from app.models.auth import AuthAccount
+                from app.models.workspace import Workspace
+
+                eff_account_id = await db.scalar(
+                    select(Workspace.owner_account_id).where(Workspace.id == scope.workspace_id)
+                )
+                if eff_account_id is None:
+                    eff_account_id = await db.scalar(
+                        select(AuthAccount.id).where(AuthAccount.workspace_id == scope.workspace_id)
+                    )
+
             if resolved.billing_mode == "token_only":
                 db.add(
                     PrivateModelCall(
                         id=call_id,
                         workspace_id=scope.workspace_id,
+                        account_id=eff_account_id,
                         operation=scope.operation,
                         day=day,
                         provider=cfg["provider"],
@@ -410,10 +429,15 @@ async def reserve(
                 ws_daily_limit = money(str(cfg["daily_limit_cny"]))
                 if ws_daily_limit <= 0:
                     raise BudgetPolicyError("DAILY_BUDGET_REQUIRED", status=503, context=model_ctx)
+                tenant_scope_clause = (
+                    PrivateModelCall.account_id == eff_account_id
+                    if eff_account_id is not None
+                    else PrivateModelCall.workspace_id == scope.workspace_id
+                )
                 ws_spent = await db.scalar(
                     select(func.coalesce(func.sum(PrivateModelCall.charged_nano_cny), 0)).where(
                         PrivateModelCall.day == day,
-                        PrivateModelCall.workspace_id == scope.workspace_id,
+                        tenant_scope_clause,
                     )
                 )
                 if ws_spent + reserved > ws_daily_limit:
@@ -426,6 +450,7 @@ async def reserve(
                 PrivateModelCall(
                     id=call_id,
                     workspace_id=scope.workspace_id,
+                    account_id=eff_account_id,
                     operation=scope.operation,
                     day=day,
                     provider=cfg["provider"],

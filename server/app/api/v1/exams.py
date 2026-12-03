@@ -36,7 +36,12 @@ from app.models import (
     SkillState,
     Workspace,
 )
-from app.services.bank_practice import is_bank_practice_snapshot, is_private_library_question
+from app.services.bank_practice import (
+    is_bank_practice_snapshot,
+    is_private_library_question,
+    is_shared_public_bank_allowed,
+    visible_question_workspace_clause,
+)
 from app.services.competency import recompute_skill_states
 from app.services.experienced_bank import catalog_questions, is_owned_question, load_catalog
 from app.generation_i18n import with_output_language
@@ -265,6 +270,8 @@ async def issue_exam(
     await session.execute(select(Workspace.id).where(Workspace.id == ws.id).with_for_update())
     experienced_rows = None
     if req.experienced_bank:
+        if not await is_shared_public_bank_allowed(session, ws.id):
+            raise HTTPException(404, localized_message("errors.the_selected_question_does_not_exist_in_this_workspace"))
         experienced_rows = (await session.scalars(
             select(Question).where(Question.id.in_(req.question_ids))
         )).all()
@@ -352,7 +359,7 @@ async def issue_exam(
         if rows is None:
             rows = (await session.scalars(select(Question).where(
                 Question.id.in_(req.question_ids),
-                (Question.workspace_id.is_(None)) | (Question.workspace_id == ws.id),
+                visible_question_workspace_clause(ws.id),
             ))).all()
         by_id = {q.id: q for q in rows}
         if set(by_id) != set(req.question_ids):

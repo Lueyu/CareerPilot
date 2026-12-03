@@ -25,6 +25,7 @@ class AuthenticatedPrincipal:
     account_id: int | None = None
     username: str | None = None
     auth_method: Literal["pat", "password", "oauth"] = "pat"
+    account_tier: str = "standard"
 
     def __post_init__(self):
         if self.kind not in {"OWNER", "WORKSPACE"} or (self.kind == "OWNER") != (self.workspace_id is None):

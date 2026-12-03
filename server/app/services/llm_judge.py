@@ -175,10 +175,12 @@ async def judge_frozen_answer(adapter, *, question_id, answer_revision_id, title
     rubric = validate_rubric(rubric)
     if rubric['question_id'] != question_id or not isinstance(text, str):
         raise AssessmentJudgeError('INVALID_SCHEMA', '题目身份或原始答案类型无效')
+    ws_cache_id = getattr(billing_scope, 'workspace_id', None) if billing_scope is not None else None
     if use_cache and not repair_diagnostic and isinstance(llm_config, dict):
         from app.services.grading_cache import lookup_cached_judgement
 
         cached = await lookup_cached_judgement(
+            workspace_id=ws_cache_id,
             question_id=question_id,
             answer_revision_id=answer_revision_id,
             title=title,
@@ -274,6 +276,7 @@ async def judge_frozen_answer(adapter, *, question_id, answer_revision_id, title
             from app.services.grading_cache import store_cached_judgement
 
             await store_cached_judgement(
+                workspace_id=ws_cache_id,
                 question_id=question_id,
                 title=title,
                 rubric=rubric,

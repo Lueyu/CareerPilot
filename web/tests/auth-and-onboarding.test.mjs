@@ -120,7 +120,7 @@ async function withMockBrowser(fetchImpl, fn) {
   }
 }
 
-test("AccountForm switches to register mode, renders first-owner banner, NIST soft meter, and dynamic OAuth visibility", async () => {
+test("AccountForm switches to register mode, renders isolated-workspace privacy banner, NIST soft meter, and dynamic OAuth visibility", async () => {
   await withMockBrowser(async () => Response.json({}), async () => {
     const providersWithOAuth = {
       registration_enabled: true,
@@ -157,7 +157,8 @@ test("AccountForm switches to register mode, renders first-owner banner, NIST so
     act(() => registerTab.props.onClick());
 
     const regText = collectText(tree.toJSON());
-    assert.match(regText, /首个注册将自动成为管理员|automatically claim Owner/);
+    assert.match(regText, /每个新注册账号均分配独立加密求职工作区|Every new account gets an isolated private workspace/);
+    assert.doesNotMatch(regText, /首个注册将自动成为管理员|automatically claim Owner/);
 
     // Type 12+ char passphrase and confirm strong NIST tier without symbol torture
     const pwInput = tree.root.findByProps({ id: "cp-auth-password" });

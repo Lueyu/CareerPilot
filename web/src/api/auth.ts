@@ -7,6 +7,7 @@ export interface AuthAccountInfo {
   username: string;
   display_name: string;
   is_owner: boolean;
+  account_tier?: 'standard' | 'developer';
   has_password: boolean;
   workspace_id: number;
   workspace_slug: string;
@@ -227,6 +228,11 @@ export const authApi = {
     authJson<AuthSessionResponse>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   patLogin: (body: { workspace: string; token: string }) =>
     authJson<AuthSessionResponse>('/auth/pat-login', { method: 'POST', body: JSON.stringify(body) }),
+  claimOwner: (apiToken: string) =>
+    authJson<AuthSessionResponse>('/auth/claim-owner', {
+      method: 'POST',
+      body: JSON.stringify({ api_token: apiToken }),
+    }),
   recover: (body: { username: string; recovery_code: string; new_password: string }) =>
     authJson<AuthSessionResponse>('/auth/recover', { method: 'POST', body: JSON.stringify(body) }),
   logout: () => authJson<{ signed_out: boolean }>('/auth/logout', { method: 'POST' }),

@@ -772,7 +772,14 @@ async def _workspace_sync_fingerprint(session: AsyncSession, workspace_id: int) 
     """Compute a single-roundtrip SQL fingerprint of workspace library sources and SearchChunk rows."""
     if not isinstance(session, AsyncSession):
         return None
+    from app.services.bank_practice import allow_shared_public_bank_clause
+
     q_clause = bank_list_question_clause(workspace_id)
+    chunk_scope = (SearchChunk.workspace_id == workspace_id) | (
+        SearchChunk.workspace_id.is_(None)
+        & (SearchChunk.source_kind == "library_question")
+        & allow_shared_public_bank_clause(workspace_id)
+    )
     try:
         async with session.begin_nested():
             row = (
@@ -849,22 +856,13 @@ async def _workspace_sync_fingerprint(session: AsyncSession, workspace_id: int) 
                         .where(StudyNote.workspace_id == workspace_id)
                         .scalar_subquery(),
                         select(func.count(SearchChunk.id))
-                        .where(
-                            (SearchChunk.workspace_id == workspace_id)
-                            | (SearchChunk.workspace_id.is_(None) & (SearchChunk.source_kind == "library_question"))
-                        )
+                        .where(chunk_scope)
                         .scalar_subquery(),
                         select(func.coalesce(func.max(SearchChunk.id), 0))
-                        .where(
-                            (SearchChunk.workspace_id == workspace_id)
-                            | (SearchChunk.workspace_id.is_(None) & (SearchChunk.source_kind == "library_question"))
-                        )
+                        .where(chunk_scope)
                         .scalar_subquery(),
                         select(func.coalesce(func.sum(func.hashtext(SearchChunk.content_sha256)), 0))
-                        .where(
-                            (SearchChunk.workspace_id == workspace_id)
-                            | (SearchChunk.workspace_id.is_(None) & (SearchChunk.source_kind == "library_question"))
-                        )
+                        .where(chunk_scope)
                         .scalar_subquery(),
                     )
                 )
@@ -890,6 +888,15 @@ async def sync_workspace_library_chunks(
             _SYNC_FINGERPRINT_CACHE.move_to_end(cache_key)
             return {"synced": 0, "skipped": cached[1], "deleted": 0, "fast_path": True}
 
+    from app.services.bank_practice import is_shared_public_bank_allowed
+
+    allow_shared = await is_shared_public_bank_allowed(session, workspace_id)
+    chunk_where = (
+        (SearchChunk.workspace_id == workspace_id)
+        | (SearchChunk.workspace_id.is_(None) & (SearchChunk.source_kind == "library_question"))
+        if allow_shared
+        else (SearchChunk.workspace_id == workspace_id)
+    )
     # Load existing (workspace_id, source_kind, source_id) -> content_sha256
     existing_rows = (
         await session.execute(
@@ -899,13 +906,7 @@ async def sync_workspace_library_chunks(
                 SearchChunk.source_id,
                 SearchChunk.content_sha256,
             )
-            .where(
-                (SearchChunk.workspace_id == workspace_id)
-                | (
-                    SearchChunk.workspace_id.is_(None)
-                    & (SearchChunk.source_kind == "library_question")
-                )
-            )
+            .where(chunk_where)
             .distinct()
         )
     ).all()
@@ -1108,7 +1109,7 @@ async def sync_workspace_library_chunks(
     stale_keys = set(existing_sha) - active_keys
     deleted = 0
     for owner_ws, s_kind, s_id in stale_keys:
-        if owner_ws is None:
+        if owner_ws is None and allow_shared:
             await session.execute(
                 delete(SearchChunk).where(
                     SearchChunk.workspace_id.is_(None),
@@ -1116,6 +1117,7 @@ async def sync_workspace_library_chunks(
                     SearchChunk.source_id == s_id,
                 )
             )
+            deleted += 1
         elif owner_ws == workspace_id:
             await session.execute(
                 delete(SearchChunk).where(
@@ -1124,7 +1126,7 @@ async def sync_workspace_library_chunks(
                     SearchChunk.source_id == s_id,
                 )
             )
-        deleted += 1
+            deleted += 1
 
     await session.flush()
     new_fp = await _workspace_sync_fingerprint(session, workspace_id)
@@ -1237,9 +1239,15 @@ async def retrieve_library_hybrid(
     if not allowed_kinds:
         return _materialize_library_response([], terms=list(terms), q_tokens=[], counts_override={})
 
+    from app.services.bank_practice import is_shared_public_bank_allowed
+
+    allow_shared = await is_shared_public_bank_allowed(session, workspace_id)
     clauses: list[str] = []
     if "library_question" in allowed_kinds:
-        clauses.append("(source_kind = 'library_question' AND (workspace_id = :ws_id OR workspace_id IS NULL))")
+        if allow_shared:
+            clauses.append("(source_kind = 'library_question' AND (workspace_id = :ws_id OR workspace_id IS NULL))")
+        else:
+            clauses.append("(source_kind = 'library_question' AND workspace_id = :ws_id)")
     ws_priv_kinds = sorted(allowed_kinds & {"library_interview_set", "library_note"})
     if ws_priv_kinds:
         kinds_sql = ", ".join(f"'{k}'" for k in ws_priv_kinds)

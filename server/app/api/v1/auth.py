@@ -9,13 +9,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_auth
+from app.api.deps import require_auth, resolve_principal_workspace_stmt
 from app.config import get_settings
 from app.db import get_session
 from app.models import Workspace
 from app.models.auth import AuthAccount, AuthSession
 from app.services.auth_accounts import (
     change_account_password,
+    claim_owner_with_api_token,
     has_any_registered_account,
     issue_browser_session,
     list_account_identities,
@@ -72,6 +73,10 @@ class RecoverBody(BaseModel):
 class ChangePasswordBody(BaseModel):
     current_password: str | None = Field(default=None, max_length=128)
     new_password: str = Field(min_length=1, max_length=128)
+
+
+class ClaimOwnerBody(BaseModel):
+    api_token: str = Field(min_length=1, max_length=512)
 
 
 @router.get("/providers")
@@ -205,6 +210,26 @@ async def recover_password(
     }
 
 
+@router.post("/claim-owner")
+async def claim_owner(
+    body: ClaimOwnerBody,
+    request: Request,
+    response: Response,
+    principal: AuthenticatedPrincipal = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    _no_store(response)
+    if principal.account_id is None:
+        raise HTTPException(status_code=400, detail="请先使用注册账号登录后再认领管理员身份。")
+    return await claim_owner_with_api_token(
+        session,
+        request,
+        account_id=principal.account_id,
+        api_token_raw=body.api_token,
+        auth_method=principal.auth_method,
+    )
+
+
 @router.get("/me")
 async def get_me(
     request: Request,
@@ -213,13 +238,22 @@ async def get_me(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     _no_store(response)
+    explicit_x_ws = (request.headers.get("x-workspace") or "").strip() or None
+
     if principal.account_id is not None:
         account = await session.get(AuthAccount, principal.account_id)
         if account is None:
             raise HTTPException(status_code=401, detail="账号不存在或已失效。")
-        workspace = await session.get(Workspace, account.workspace_id)
-        if workspace is None:
+        default_ws = await session.get(Workspace, account.workspace_id)
+        if default_ws is None:
             raise HTTPException(status_code=404, detail="关联工作区不存在。")
+        if explicit_x_ws is not None:
+            matched_ws = (
+                await session.execute(resolve_principal_workspace_stmt(principal, explicit_x_ws))
+            ).scalar_one_or_none()
+            active_ws = matched_ws if matched_ws is not None else default_ws
+        else:
+            active_ws = default_ws
         identities = await list_account_identities(session, account.id)
         return {
             "authenticated": True,
@@ -230,30 +264,23 @@ async def get_me(
                 "username": account.username,
                 "display_name": account.display_name,
                 "is_owner": account.is_owner,
+                "account_tier": account.account_tier,
                 "has_password": bool(account.password_hash),
-                "workspace_id": workspace.id,
-                "workspace_slug": workspace.slug,
-                "workspace_name": workspace.name,
+                "workspace_id": default_ws.id,
+                "workspace_slug": default_ws.slug,
+                "workspace_name": default_ws.name,
             },
             "workspace": {
-                "id": workspace.id,
-                "slug": workspace.slug,
-                "name": workspace.name,
-                "is_demo": workspace.is_demo,
+                "id": active_ws.id,
+                "slug": active_ws.slug,
+                "name": active_ws.name,
+                "is_demo": active_ws.is_demo,
             },
             "identities": identities,
         }
 
     # PAT-authenticated principal (header or PAT browser session)
-    requested_slug = request.headers.get("x-workspace") or get_settings().default_workspace_slug
-    if principal.is_owner:
-        ws = (await session.execute(select(Workspace).where(Workspace.slug == requested_slug))).scalar_one_or_none()
-        if ws is None:
-            ws = (
-                await session.execute(select(Workspace).where(Workspace.slug == get_settings().default_workspace_slug))
-            ).scalar_one_or_none()
-    else:
-        ws = await session.get(Workspace, principal.workspace_id) if principal.workspace_id else None
+    ws = (await session.execute(resolve_principal_workspace_stmt(principal, explicit_x_ws))).scalar_one_or_none()
     if ws is None:
         raise HTTPException(status_code=404, detail="workspace not found")
     return {

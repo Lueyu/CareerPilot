@@ -39,6 +39,7 @@ async def clean_state(db_session):
 async def test_dual_track_workspace_byok_and_owner_sharing_toggle(db_session, clean_state, secrets_key, monkeypatch):
     # Skip outbound DNS check for synthetic HTTPS URLs in test
     from app.api.v1 import settings as settings_mod
+    from app.config import get_settings
 
     async def _noop_validate(url: str) -> None:
         return None
@@ -49,9 +50,11 @@ async def test_dual_track_workspace_byok_and_owner_sharing_toggle(db_session, cl
     async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as owner_c, AsyncClient(
         transport=transport, base_url="http://127.0.0.1:8000"
     ) as user_c:
-        # 1. Owner registers and sets global LLM
+        # 1. Owner registers, explicitly claims Owner via API_TOKEN, and sets global LLM
         r1 = await owner_c.post("/api/v1/auth/register", json={"username": "owner_llm", "password": "ownerpassword"})
         assert r1.status_code == 201
+        claim = await owner_c.post("/api/v1/auth/claim-owner", json={"api_token": get_settings().api_token})
+        assert claim.status_code == 200
         put_global = await owner_c.put(
             "/api/v1/settings/llm",
             json={

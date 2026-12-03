@@ -71,7 +71,6 @@ export default function AccountForm({
   const english = useLocale() === 'en';
   const text = (zh: string, en: string) => (english ? en : zh);
   const registrationEnabled = providers ? providers.registration_enabled : true;
-  const hasAnyAccount = providers ? providers.has_any_account : true;
   const oauthProviders = providers?.oauth ?? [];
 
   const usernameRef = useRef<HTMLInputElement>(null);
@@ -269,13 +268,13 @@ export default function AccountForm({
         </div>
       )}
 
-      {mode === 'register' && !hasAnyAccount && (
-        <div className="cp-auth-owner-banner" role="note">
+      {mode === 'register' && (
+        <div className="cp-auth-owner-banner" role="note" data-testid="cp-register-isolation-note">
           <span className="cp-auth-owner-dot" aria-hidden="true" />
           <span>
             {text(
-              '当前实例尚无账号 · 首个注册将自动成为管理员并接管 personal 工作区',
-              'First account on this instance · You will automatically claim Owner rights and the personal workspace.',
+              '每个新注册账号均分配独立加密求职工作区，数据 100% 物理隔离',
+              'Every new account gets an isolated private workspace',
             )}
           </span>
         </div>

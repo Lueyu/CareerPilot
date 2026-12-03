@@ -35,6 +35,17 @@ class Workspace(Base):
     # 目标岗位: AI Agent 应用开发工程师 · P6(阿里 P6 对标)
     target_role: Mapped[str] = mapped_column(String(160), default="AI Agent 应用开发工程师")
     target_level: Mapped[str] = mapped_column(String(16), default="P6")
+    industry_key: Mapped[str] = mapped_column(String(48), default="general", server_default="general")
+    owner_account_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "auth_accounts.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_workspaces_owner_account_id",
+        ),
+        index=True,
+        nullable=True,
+    )
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
     # 工作空间级偏好(JSONB): 自动化规则默认值/界面偏好等, 结构由设置页演进
     preferences: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

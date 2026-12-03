@@ -1212,7 +1212,9 @@ async def select_interview_paper(
             & Question.id.in_([row["id"] for row in entry["questions"]])
         )
     elif config.source == "catalog":
-        source = owned_question_clause()
+        from app.services.bank_practice import allow_shared_public_bank_clause
+
+        source = owned_question_clause() & allow_shared_public_bank_clause(workspace_id)
     elif config.source == "library":
         source = bank_list_question_clause(workspace_id, mine=True)
     else:

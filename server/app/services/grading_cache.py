@@ -32,6 +32,7 @@ log = logging.getLogger("careerpilot.grading_cache")
 
 def build_grading_cache_key(
     *,
+    workspace_id: int | None = None,
     question_id: int,
     title: str,
     qtype: str = "open",
@@ -41,7 +42,7 @@ def build_grading_cache_key(
     language: str | None = None,
     question_version: str | None = None,
 ) -> dict[str, str]:
-    """Compute canonical 4-tuple + prompt metadata identifiers for deterministic grading caching."""
+    """Compute canonical 4-tuple + workspace + prompt metadata identifiers for deterministic grading caching."""
     validated_rubric = validate_rubric(rubric)
     qv = str(
         question_version
@@ -53,7 +54,7 @@ def build_grading_cache_key(
     model_fp = str(model_fingerprint(cfg))[:64]
     prompt_version = LEGACY_JUDGE_PROMPT_VERSION if language is None else JUDGE_PROMPT_VERSION
     lang_tag = str(language or "default")[:16]
-    material = {
+    material: dict[str, Any] = {
         "question_version": qv,
         "answer_sha256": answer_sha256,
         "rubric_version": rubric_version,
@@ -62,6 +63,8 @@ def build_grading_cache_key(
         "prompt_version": prompt_version,
         "language": lang_tag,
     }
+    if workspace_id is not None:
+        material["workspace_id"] = int(workspace_id)
     cache_key = hashlib.sha256(
         json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -118,6 +121,7 @@ def _rehydrate_judgement(
 
 async def lookup_cached_judgement(
     *,
+    workspace_id: int | None = None,
     question_id: int,
     answer_revision_id: int,
     title: str,
@@ -129,13 +133,14 @@ async def lookup_cached_judgement(
     question_version: str | None = None,
     factory=None,
 ) -> dict[str, Any] | None:
-    """Return validated cached judgement with 0 model calls if an exact 4-tuple match exists."""
+    """Return validated cached judgement with 0 model calls if an exact workspace + 4-tuple match exists."""
     if not isinstance(text, str) or not text.strip():
         return None
     if not all(cfg.get(k) for k in ("provider", "model", "base_url", "api_key")):
         return None
     try:
         key_info = build_grading_cache_key(
+            workspace_id=workspace_id,
             question_id=question_id,
             title=title,
             qtype=qtype,
@@ -149,11 +154,19 @@ async def lookup_cached_judgement(
         return None
 
     session_factory = factory or app_db.SessionLocal
+    ws_clause = (
+        AssessmentJudgeCache.workspace_id == int(workspace_id)
+        if workspace_id is not None
+        else AssessmentJudgeCache.workspace_id.is_(None)
+    )
     try:
         async with session_factory() as db:
             row = (
                 await db.execute(
-                    select(AssessmentJudgeCache).where(AssessmentJudgeCache.cache_key == key_info["cache_key"])
+                    select(AssessmentJudgeCache).where(
+                        AssessmentJudgeCache.cache_key == key_info["cache_key"],
+                        ws_clause,
+                    )
                 )
             ).scalar_one_or_none()
             if row is None:
@@ -215,6 +228,7 @@ async def lookup_cached_judgement(
 
 async def store_cached_judgement(
     *,
+    workspace_id: int | None = None,
     question_id: int,
     title: str,
     qtype: str = "open",
@@ -235,6 +249,7 @@ async def store_cached_judgement(
         return False
     try:
         key_info = build_grading_cache_key(
+            workspace_id=workspace_id,
             question_id=question_id,
             title=title,
             qtype=qtype,
@@ -260,6 +275,7 @@ async def store_cached_judgement(
                 pg_insert(AssessmentJudgeCache)
                 .values(
                     cache_key=key_info["cache_key"],
+                    workspace_id=int(workspace_id) if workspace_id is not None else None,
                     question_version=key_info["question_version"],
                     answer_sha256=key_info["answer_sha256"],
                     rubric_version=key_info["rubric_version"],

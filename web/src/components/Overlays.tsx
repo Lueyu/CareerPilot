@@ -1,9 +1,10 @@
-import { useT } from '../i18n';
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLocale, useT } from '../i18n';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppState } from './AppState';
 import { Modal } from './ui';
-import { api, useApi, getWorkspace, selectWorkspace, ProfileData, LearningData } from '../api/client';
+import { useWorkspaceSession } from './WorkspaceLogin';
+import { api, useApi, getWorkspace, selectWorkspace, switchWorkspace, ProfileData, LearningData } from '../api/client';
 const QUICK_ACTIONS = [
   { ic: '📥', label: 'shell.importInterviewNotes', desc: 'shell.importInterviewNotesHint', to: '/bank?import=1' },
   { ic: '🎯', label: 'shell.startDiagnosis', desc: 'shell.startDiagnosisHint', to: '/exam/diagnosis' },
@@ -257,12 +258,41 @@ export function QuickActionsPanel() {
   );
 }
 
-// —— 工作空间切换与管理(创建/编辑/删除) ——
-type Workspace = { id: number; name: string; slug: string; is_demo: boolean; target_role?: string | null; target_level?: string | null };
+// —— 工作空间切换与管理(创建/编辑/删除 · 单账号三空间租户管理) ——
+type Workspace = {
+  id: number;
+  name: string;
+  slug: string;
+  is_demo: boolean;
+  read_only?: boolean;
+  target_role?: string | null;
+  target_level?: string | null;
+};
+
+type WorkspaceQuota = {
+  max_workspaces: number | null;
+  used_workspaces: number;
+  shared_llm?: {
+    enabled: boolean;
+    daily_limit_cny: string;
+    used_today_cny: string;
+  };
+};
+
+type WorkspacesResponse = {
+  workspaces: Workspace[];
+  default_slug?: string;
+  quota?: WorkspaceQuota;
+};
+
 export function WorkspaceSwitcher() {
   const t = useT();
+  const english = useLocale() === 'en';
+  const label = (zh: string, en: string) => (english ? en : zh);
   const { wsOpen, setWsOpen } = useAppState();
+  const { isOwner, activeWorkspace, switchWorkspace: switchSessionWorkspace } = useWorkspaceSession();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [quota, setQuota] = useState<WorkspaceQuota | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -274,54 +304,83 @@ export function WorkspaceSwitcher() {
   const [editRole, setEditRole] = useState('');
   const [editLevel, setEditLevel] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [confirmSlug, setConfirmSlug] = useState('');
-  const [deleting, setDeleting] = useState(false);
+  const [deletingBusyId, setDeletingBusyId] = useState<number | null>(null);
   const [personalBusy, setPersonalBusy] = useState(false);
 
-  const load = async () => {
-    setLoading(true); setError(null);
+  const currentSlug = activeWorkspace || getWorkspace();
+  const ownedWorkspaces = useMemo(() => workspaces.filter((w) => !w.is_demo), [workspaces]);
+  const demoWorkspaces = useMemo(() => workspaces.filter((w) => w.is_demo), [workspaces]);
+  const usedCount = quota?.used_workspaces ?? ownedWorkspaces.length;
+  const maxCount = quota?.max_workspaces ?? null;
+  const limitReached = maxCount !== null && usedCount >= maxCount;
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      const result = await api.get<{ workspaces: Workspace[] }>('/settings/workspaces');
+      const result = await api.get<WorkspacesResponse>('/settings/workspaces');
       setWorkspaces(result.workspaces ?? []);
+      setQuota(result.quota ?? null);
     } catch (e: any) {
       setError(String(e.message || e));
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  useEffect(() => { if (wsOpen) void load(); }, [wsOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (wsOpen) void load();
+  }, [wsOpen, load]);
 
   const select = (workspace: Workspace) => {
     selectWorkspace(workspace.slug);
-    window.location.assign('/');
+    switchWorkspace(workspace.slug);
+    switchSessionWorkspace(workspace.slug);
+    setWsOpen(false);
   };
-  const create = async () => {
+
+  const create = async (e?: React.FormEvent | React.MouseEvent) => {
+    e?.preventDefault?.();
+    if (limitReached) return;
     const name = newName.trim();
-    if (!name) { setError(t('shell.workspaceNameRequired')); return; }
-    setCreating(true); setError(null);
+    if (!name) {
+      setError(t('shell.workspaceNameRequired'));
+      return;
+    }
+    setCreating(true);
+    setError(null);
     try {
       const result = await api.post<{ workspace: Workspace }>('/settings/workspaces', {
         name,
         ...(newRole.trim() ? { target_role: newRole.trim() } : {}),
         ...(newLevel.trim() ? { target_level: newLevel.trim() } : {}),
       });
-      setNewName(''); setNewRole(''); setNewLevel('');
+      setNewName('');
+      setNewRole('');
+      setNewLevel('');
       select(result.workspace);
-    } catch (e: any) {
-      setError(t('shell.workspaceCreateFailed', { error: String(e.message || e) }));
+    } catch (err: any) {
+      setError(t('shell.workspaceCreateFailed', { error: String(err.message || err) }));
+    } finally {
       setCreating(false);
     }
   };
+
   const startEdit = (workspace: Workspace) => {
-    setEditingId(workspace.id); setDeletingId(null);
-    setEditName(workspace.name); setEditRole(workspace.target_role ?? ''); setEditLevel(workspace.target_level ?? '');
+    setEditingId(workspace.id);
+    setEditName(workspace.name);
+    setEditRole(workspace.target_role ?? '');
+    setEditLevel(workspace.target_level ?? '');
   };
+
   const saveEdit = async (workspace: Workspace) => {
     const name = editName.trim();
-    if (!name) { setError(t('shell.workspaceNameRequired')); return; }
-    setSavingEdit(true); setError(null);
+    if (!name) {
+      setError(t('shell.workspaceNameRequired'));
+      return;
+    }
+    setSavingEdit(true);
+    setError(null);
     try {
       await api.patch(`/settings/workspaces/${workspace.id}`, {
         name,
@@ -336,113 +395,329 @@ export function WorkspaceSwitcher() {
       setSavingEdit(false);
     }
   };
-  const startDelete = (workspace: Workspace) => {
-    setDeletingId(workspace.id); setEditingId(null); setConfirmSlug('');
-  };
-  const remove = async (workspace: Workspace) => {
-    if (confirmSlug !== workspace.slug) { setError(t('shell.confirmSlugError', { slug: workspace.slug })); return; }
-    setDeleting(true); setError(null);
+
+  const removeWorkspace = async (workspace: Workspace) => {
+    if (deletingBusyId !== null) return;
+    setDeletingBusyId(workspace.id);
+    setError(null);
     try {
+      const remainingOwned = ownedWorkspaces.filter((w) => w.id !== workspace.id);
+      const wasCurrent = workspace.slug === currentSlug;
       await api.del(`/settings/workspaces/${workspace.id}`, { confirm_slug: workspace.slug });
-      setDeletingId(null); setConfirmSlug('');
-      const wasCurrent = workspace.slug === getWorkspace();
       await load();
-      if (wasCurrent) {
-        const next = workspaces.find(w => w.id !== workspace.id) ?? workspaces[0];
-        selectWorkspace(next?.slug ?? 'personal');
-        window.location.assign('/');
+      if (wasCurrent && remainingOwned.length > 0) {
+        select(remainingOwned[0]);
       }
     } catch (e: any) {
       setError(t('shell.deleteFailed', { error: String(e.message || e) }));
-      setDeleting(false);
+    } finally {
+      setDeletingBusyId(null);
     }
   };
+
   const personal = async () => {
-    setPersonalBusy(true); setError(null);
-    try { const result = await api.post<{ workspace: Workspace }>('/settings/workspaces/personal'); select(result.workspace); }
-    catch (e: any) { setError(String(e.message || e)); setPersonalBusy(false); }
+    setPersonalBusy(true);
+    setError(null);
+    try {
+      const result = await api.post<{ workspace: Workspace }>('/settings/workspaces/personal');
+      select(result.workspace);
+    } catch (e: any) {
+      setError(String(e.message || e));
+      setPersonalBusy(false);
+    }
   };
+
   if (!wsOpen) return null;
-  return <Modal title={t('shell.switchWorkspace')} onClose={() => setWsOpen(false)} size="lg">
-    {loading && <p>{t('shell.loadingWorkspaces')}</p>}
-    {error && <p role="alert">{error}</p>}
-    {/* 新建 */}
-    <div className="card" style={{ padding: 12, marginBottom: 12 }}>
-      <p style={{ fontWeight: 600, margin: '0 0 8px' }}>{t('shell.createWorkspace')}</p>
-      <label style={{ display: 'grid', gap: 4, marginBottom: 8 }}>
-        <span>{t('shell.workspaceName')}</span>
-        <input className="field" value={newName} onChange={e => setNewName(e.target.value)} maxLength={120} placeholder={t('shell.workspaceName')} />
-      </label>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
-        <label style={{ display: 'grid', gap: 4 }}>
-          <span>{t('shell.targetRole')}</span>
-          <input className="field" value={newRole} onChange={e => setNewRole(e.target.value)} maxLength={160} />
-        </label>
-        <label style={{ display: 'grid', gap: 4 }}>
-          <span>{t('shell.targetLevel')}</span>
-          <input className="field" value={newLevel} onChange={e => setNewLevel(e.target.value)} maxLength={16} placeholder={t('shell.levelExample')} />
-        </label>
+
+  const sharedLlm = quota?.shared_llm;
+  const poolLimitNum = sharedLlm ? Math.max(0.01, Number.parseFloat(sharedLlm.daily_limit_cny) || 1) : 1;
+  const poolUsedNum = sharedLlm ? Math.max(0, Number.parseFloat(sharedLlm.used_today_cny) || 0) : 0;
+  const poolPct = Math.min(100, Math.round((poolUsedNum / poolLimitNum) * 100));
+
+  return (
+    <Modal title={t('shell.switchWorkspace')} onClose={() => setWsOpen(false)} size="lg">
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          marginBottom: 12,
+        }}
+      >
+        <span style={{ fontSize: 13, color: 'var(--cp-text-muted, #64748b)' }}>
+          {label('按目标公司/岗位隔离面试档案与能力评估', 'Isolate interview dossiers & competency evidence per role')}
+        </span>
+        {maxCount !== null && (
+          <span className="chip chip-purple" data-testid="cp-workspace-quota-badge">
+            {label(`已创建 ${usedCount} / ${maxCount} 个空间`, `${usedCount} / ${maxCount} workspaces`)}
+          </span>
+        )}
       </div>
-      <button className="btn btn-primary" disabled={creating || !newName.trim()} onClick={create}>
-        {creating ? t('shell.creating') : t('shell.create')}
-      </button>
-    </div>
-    {/* 列表 */}
-    {workspaces.map(w => {
-      const isEditing = editingId === w.id;
-      const isDeleting = deletingId === w.id;
-      const active = w.slug === getWorkspace();
-      return <div key={w.id} className="card" style={{ padding: 10, marginBottom: 8 }}>
-        {!isEditing && !isDeleting && <>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="ws-avatar">🧭</span>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 600 }}>{w.name}</div>
-              <div className="pop-item-sub">{t('shell.workspaceWithSlug', { label: t(w.is_demo ? 'shell.demoSpace' : 'shell.personalSpace'), slug: w.slug })}</div>
+
+      {sharedLlm?.enabled && (
+        <div
+          className="card"
+          data-testid="cp-shared-llm-pool"
+          style={{ padding: 12, marginBottom: 12 }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <strong style={{ fontSize: 13 }}>
+              {label('账号级共享模型日预算池', 'Account Shared LLM Daily Pool')}
+            </strong>
+            <span style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+              {`¥${sharedLlm.used_today_cny} / ¥${sharedLlm.daily_limit_cny}`}
+            </span>
+          </div>
+          <div
+            role="progressbar"
+            aria-valuenow={poolPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            style={{
+              height: 6,
+              borderRadius: 999,
+              background: 'rgba(148, 163, 184, 0.25)',
+              overflow: 'hidden',
+              marginBottom: 6,
+            }}
+          >
+            <div
+              style={{
+                width: `${poolPct}%`,
+                height: '100%',
+                background: poolPct >= 90 ? '#ef4444' : '#6366f1',
+                transition: 'width 160ms ease',
+              }}
+            />
+          </div>
+          <div className="pop-item-sub">
+            {label(
+              '跨子空间汇总计算，绑定私有 BYOK 不占共享池',
+              'Aggregated across all owned workspaces; private BYOK keys bypass shared pool',
+            )}
+          </div>
+        </div>
+      )}
+
+      {loading && <p>{t('shell.loadingWorkspaces')}</p>}
+      {error && <p role="alert">{error}</p>}
+
+      {/* 自有求职空间列表 */}
+      {ownedWorkspaces.map((w) => {
+        const isEditing = editingId === w.id;
+        const active = w.slug === currentSlug;
+        const canDelete = ownedWorkspaces.length > 1 && !w.is_demo && w.slug !== 'personal';
+        return (
+          <div key={w.id} className="card" style={{ padding: 10, marginBottom: 8 }}>
+            {!isEditing && (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="ws-avatar">🧭</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600 }}>{w.name}</div>
+                    <div className="pop-item-sub">
+                      {t('shell.workspaceWithSlug', {
+                        label: t('shell.personalSpace'),
+                        slug: w.slug,
+                      })}
+                    </div>
+                  </div>
+                  {active && <span className="chip chip-purple">{t('shell.activeWorkspace')}</span>}
+                  {!active && (
+                    <button type="button" className="btn btn-sm" onClick={() => select(w)}>
+                      {t('shell.enterWorkspace')}
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-sm" onClick={() => startEdit(w)}>
+                    {t('shell.edit')}
+                  </button>
+                  {canDelete && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      data-testid={`cp-delete-workspace-${w.slug}`}
+                      aria-label={label(`删除 ${w.name}`, `Delete ${w.name}`)}
+                      disabled={deletingBusyId === w.id}
+                      onClick={() => void removeWorkspace(w)}
+                    >
+                      {deletingBusyId === w.id ? t('shell.deleting') : '🗑️'}
+                    </button>
+                  )}
+                </div>
+                {(w.target_role || w.target_level) && (
+                  <div className="pop-item-sub" style={{ marginTop: 4 }}>
+                    {t('shell.roleAndLevel', {
+                      role: w.target_role ?? '—',
+                      level: w.target_level ?? '—',
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+            {isEditing && (
+              <>
+                <label style={{ display: 'grid', gap: 4, marginBottom: 6 }}>
+                  <span>{t('shell.workspaceName')}</span>
+                  <input
+                    className="field"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    maxLength={120}
+                  />
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+                  <label style={{ display: 'grid', gap: 4 }}>
+                    <span>{t('shell.targetRole')}</span>
+                    <input
+                      className="field"
+                      value={editRole}
+                      onChange={(e) => setEditRole(e.target.value)}
+                      maxLength={160}
+                    />
+                  </label>
+                  <label style={{ display: 'grid', gap: 4 }}>
+                    <span>{t('shell.targetLevel')}</span>
+                    <input
+                      className="field"
+                      value={editLevel}
+                      onChange={(e) => setEditLevel(e.target.value)}
+                      maxLength={16}
+                      placeholder={t('shell.levelExample')}
+                    />
+                  </label>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={savingEdit || !editName.trim()}
+                    onClick={() => void saveEdit(w)}
+                  >
+                    {savingEdit ? t('shell.creating') : t('shell.save')}
+                  </button>
+                  <button type="button" className="btn" onClick={() => setEditingId(null)}>
+                    {t('shell.cancel')}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })}
+
+      {/* 新建求职工作区 */}
+      <form
+        className="card"
+        data-testid="cp-create-workspace-form"
+        onSubmit={(e) => void create(e)}
+        style={{ padding: 12, marginTop: 12, marginBottom: 12 }}
+      >
+        <p style={{ fontWeight: 600, margin: '0 0 8px' }}>
+          {label('+ 新建求职工作区', '+ Create Job-Search Workspace')}
+        </p>
+        {limitReached && (
+          <p className="pop-item-sub" style={{ marginBottom: 8 }} role="status">
+            {label(
+              `已达单账号最多 ${maxCount} 个求职工作区上限，删除闲置空间后可继续新建。`,
+              `Workspace limit (${maxCount}) reached. Delete an unused workspace to create another.`,
+            )}
+          </p>
+        )}
+        <label style={{ display: 'grid', gap: 4, marginBottom: 8 }}>
+          <span>{t('shell.workspaceName')}</span>
+          <input
+            className="field"
+            data-testid="cp-new-ws-name"
+            disabled={limitReached || creating}
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            maxLength={120}
+            placeholder={label('例如：字节跳动 · 商业化产品经理', 'e.g. ByteDance · Product Manager')}
+          />
+        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+          <label style={{ display: 'grid', gap: 4 }}>
+            <span>{t('shell.targetRole')}</span>
+            <input
+              className="field"
+              data-testid="cp-new-ws-role"
+              disabled={limitReached || creating}
+              value={newRole}
+              onChange={(e) => setNewRole(e.target.value)}
+              maxLength={160}
+              placeholder={label('例如：商业化产品经理', 'e.g. Growth PM')}
+            />
+          </label>
+          <label style={{ display: 'grid', gap: 4 }}>
+            <span>{t('shell.targetLevel')}</span>
+            <input
+              className="field"
+              disabled={limitReached || creating}
+              value={newLevel}
+              onChange={(e) => setNewLevel(e.target.value)}
+              maxLength={16}
+              placeholder={t('shell.levelExample')}
+            />
+          </label>
+        </div>
+        <button
+          type="button"
+          className="btn btn-primary"
+          data-testid="cp-create-workspace-submit"
+          disabled={creating || limitReached || !newName.trim()}
+          onClick={(e) => void create(e)}
+        >
+          {creating ? t('shell.creating') : t('shell.create')}
+        </button>
+      </form>
+
+      {/* 底部官方只读演示空间 */}
+      {demoWorkspaces.map((w) => {
+        const active = w.slug === currentSlug;
+        return (
+          <div key={w.id} className="card" style={{ padding: 10, marginBottom: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="ws-avatar">🧪</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 600 }}>{w.name}</span>
+                  <span className="chip" data-testid="cp-demo-readonly-pill">
+                    {label('READ-ONLY / 只读演示', 'READ-ONLY')}
+                  </span>
+                </div>
+                <div className="pop-item-sub">
+                  {t('shell.workspaceWithSlug', {
+                    label: t('shell.demoSpace'),
+                    slug: w.slug,
+                  })}
+                </div>
+              </div>
+              {active ? (
+                <span className="chip chip-purple">{t('shell.activeWorkspace')}</span>
+              ) : (
+                <button type="button" className="btn btn-sm" onClick={() => select(w)}>
+                  {t('shell.enterWorkspace')}
+                </button>
+              )}
             </div>
-            {active && <span className="chip chip-purple">{t('shell.activeWorkspace')}</span>}
-            <button className="btn btn-sm" onClick={() => select(w)}>{t('shell.enterWorkspace')}</button>
-            <button className="btn btn-sm" onClick={() => startEdit(w)}>{t('shell.edit')}</button>
-            <button className="btn btn-sm" onClick={() => startDelete(w)}>{t('shell.deleteWorkspace')}</button>
+            {(w.target_role || w.target_level) && (
+              <div className="pop-item-sub" style={{ marginTop: 4 }}>
+                {t('shell.roleAndLevel', {
+                  role: w.target_role ?? '—',
+                  level: w.target_level ?? '—',
+                })}
+              </div>
+            )}
           </div>
-          {(w.target_role || w.target_level) && <div className="pop-item-sub" style={{ marginTop: 4 }}>
-            {t('shell.roleAndLevel', { role: w.target_role ?? '—', level: w.target_level ?? '—' })}
-          </div>}
-        </>}
-        {isEditing && <>
-          <label style={{ display: 'grid', gap: 4, marginBottom: 6 }}>
-            <span>{t('shell.workspaceName')}</span>
-            <input className="field" value={editName} onChange={e => setEditName(e.target.value)} maxLength={120} />
-          </label>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
-            <label style={{ display: 'grid', gap: 4 }}>
-              <span>{t('shell.targetRole')}</span>
-              <input className="field" value={editRole} onChange={e => setEditRole(e.target.value)} maxLength={160} />
-            </label>
-            <label style={{ display: 'grid', gap: 4 }}>
-              <span>{t('shell.targetLevel')}</span>
-              <input className="field" value={editLevel} onChange={e => setEditLevel(e.target.value)} maxLength={16} placeholder={t('shell.levelExample')} />
-            </label>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn btn-primary" disabled={savingEdit || !editName.trim()} onClick={() => saveEdit(w)}>{savingEdit ? t('shell.creating') : t('shell.save')}</button>
-            <button className="btn" onClick={() => setEditingId(null)}>{t('shell.cancel')}</button>
-          </div>
-        </>}
-        {isDeleting && <>
-          <p style={{ fontWeight: 600, margin: '0 0 4px' }}>{t('shell.deleteWorkspaceTitle')}</p>
-          <p className="pop-item-sub" style={{ marginBottom: 8 }}>{t('shell.deleteWorkspaceHint')}</p>
-          <label style={{ display: 'grid', gap: 4, marginBottom: 8 }}>
-            <span>{t('shell.confirmSlug', { slug: w.slug })}</span>
-            <input className="field" value={confirmSlug} onChange={e => setConfirmSlug(e.target.value)} placeholder={w.slug} />
-          </label>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn btn-danger" disabled={deleting} onClick={() => remove(w)}>{deleting ? t('shell.deleting') : t('shell.deleteWorkspace')}</button>
-            <button className="btn" onClick={() => setDeletingId(null)}>{t('shell.cancel')}</button>
-          </div>
-        </>}
-      </div>;
-    })}
-    <button className="btn btn-outline" disabled={personalBusy} onClick={personal}>{personalBusy ? t('shell.openingPersonalWorkspace') : t('shell.enterPersonalWorkspace')}</button>
-  </Modal>;
+        );
+      })}
+
+      {isOwner && !workspaces.some((w) => w.slug === 'personal') && (
+        <button type="button" className="btn btn-outline" disabled={personalBusy} onClick={() => void personal()}>
+          {personalBusy ? t('shell.openingPersonalWorkspace') : t('shell.enterPersonalWorkspace')}
+        </button>
+      )}
+    </Modal>
+  );
 }
