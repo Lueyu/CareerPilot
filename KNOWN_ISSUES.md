@@ -21,10 +21,10 @@
 ## A. 检索与知识管理
 
 ### A1. 资料库检索无结构化切块、无语义召回与相关性重排 `P0` `DONE`
-- **现状（已闭环）**：PR #102（`187691a`）已合入 `dev`。新增 `hybrid_rag.py` 与 `search_chunks` 表（绑定文档级 `content_sha256` 增量同步），实现 Markdown 标题/QA 对父子上下文头切块与 Python AST 类/函数切块，串联 `jieba` 分词 PostgreSQL `tsvector` BM25 + `pgvector` HNSW 双路召回、`RRF(k=60)` 融合与 `rerank_chunk_pair` 精排拒答门控（`MIN_RERANK_SCORE = 0.235`）。在 A4 冻结 72 题基准集（58 正例 + 14 超纲题）上实测四阶段消融：Recall@12 `0.6379 → 0.9167 → 0.9914 → 0.9899`、MRR `0.5939 → 0.8546 → 0.9741 → 0.9914`、口语同义改写 `0.0000 → 1.0000`、超纲空引精确率 `0.8571 → 0.5000 → 1.0000`（`p50=21.04ms / p95=57.25ms`）。图文实战教程见 `docs/known-issues/reports/wave3/A1.html`。
-- **代码**：`server/app/services/hybrid_rag.py`；`server/app/models/search_chunk.py`；`docs/benchmarks/rag-a1-ablation-20261202.json`；`server/tests/test_a1_hybrid_rag.py`。
-- **为什么是问题**：已补齐结构化父子切块、双路混合召回、精排拒答门控与四阶段消融实验闭环。
-- **目标方案**：已完成并合入 `dev`。
+- **现状（已升级至工业级 v2）**：在 PR #102 初版闭环基础上完成生产级 v2 重构：彻底移除全部手写 `_CONCEPT_AXES`、词面哈希伪向量、`ts_rank_cd` 与读路径惰性写同步，落地读写彻底解耦的 `knowledge_documents` / `knowledge_parent_chunks`（~1,500 字）/ `search_chunks`（~310 字 + 15% 句重叠 + 跨块自动重复 Markdown 表头）父子分离索引，串联前置多轮指代改写（`query_rewriter.py`）、PostgreSQL `tsvector` GIN + 精确 Robertson-Walker Okapi BM25（`k1=1.2, b=0.75`，原子维护 `search_term_df` / `search_workspace_stats`）、`BAAI/bge-small-zh-v1.5` 512d `pgvector` HNSW（开启 `hnsw.iterative_scan = 'relaxed_order'` 根治多租户后过滤空洞）、文档级 MaxP `RRF(k=20)` 融合与 `BAAI/bge-reranker-base` ONNX Cross-Encoder 交叉注意力精排，并交付普通用户零术语阅读页 + 开发者令牌门禁（`cp_dev_live_...`）Smoked Obsidian 检索透视抽屉。在 160 篇多格式文档（2,028 子块 / 1,030 父块）与 SHA-256 锁定的 100 题零泄漏盲测集上：Recall@5 `0.7805 → 0.8293 → 0.8780`（超越单路 BM25 `0.8659` 与稠密向量 `0.6585`）、多轮指代追问 Recall@12 `0.5833 → 0.9167`、否定对立 MRR `0.8817 → 0.9022`、超纲拒答空引精确率 `0.1111 → 1.0000`（18/18 零误引，跨租户泄漏 `0`）。
+- **代码**：`server/app/services/hybrid_rag.py`；`server/app/services/knowledge_indexer.py`；`server/app/services/rag_providers.py`；`server/app/services/query_rewriter.py`；`server/app/api/v1/knowledge.py`；`web/src/interview/library/KnowledgeBaseWorkspace.tsx`；`web/src/interview/library/DeveloperRagDrawer.tsx`；`docs/benchmarks/rag-a1-industrial-v2-20261203.json`。
+- **为什么是问题**：已完成父子分离切块、真 Okapi BM25、神经稠密向量与 Cross-Encoder 精排、读写解耦与普通用户/开发者双视角隔离闭环。
+- **目标方案**：已完成工业级 v2 升级并合入 `dev`。
 
 ### A2. 中文查询理解靠停用词表，泛查句式残留检索词导致零命中 `P0` `DONE`
 - **现状（四轮确认）**：**PR #37 + PR #67 已合入 `origin/dev`**。`library_terms` 按长度降序替换停用词，新增显式主题抽取、`is_library_inventory` 有界清单直出与多主题保留。
@@ -39,10 +39,10 @@
 - **目标方案**：在 B1 的 `search_bank` 工具 schema 中暴露 `limit/offset` 与 `truncated` 字段，保持现有元数据契约不变。
 
 ### A4. 资料库检索无评测集与召回基线 `P0` `DONE`
-- **现状（四轮校准）**：路由与**项目代码证据**检索已有冻结评测集（`server/acceptance/auto_quality.py:29-38` 的 `FIXTURE_SUITES` 含 `routing` + `retrieval`，SHA-256 锁定）；但**资料库（题库/面经/学习笔记）检索仍无任何 query→相关文档/chunk 标注集**，Recall/MRR/空结果精确率无基线。
-- **代码**：`server/acceptance/auto_quality.py:24-67`；`server/acceptance/auto_quality_v1.json`。
-- **为什么是问题**：没有基线就无法证明 A1 切块、BM25、向量融合与 Rerank 任何一步的真实收益，也无法发现负优化——这是工业级实验工程与"简历堆名词"的分水岭。
-- **目标方案**：构造 60–100 条分层评测样本（精确术语/口语同义改写/跨面经归纳/无答案拒答），标注目标题目与段落 span；复用 `auto_quality.py` 冻结夹具模式（SHA-256 校验），离线脚本一键输出 Recall@5/@12、MRR、NDCG 与无答案空引率，落盘 `docs/benchmarks/`。
+- **现状（已升级至多格式千块级 v2）**：除保留 72 题 `library_quality_v1.json` 回归夹具外，新增零项目自指泄漏的工业级多格式检索评测器 `server/acceptance/rag_benchmark_v2.py`：涵盖 160 篇真实 `.pdf` / `.pptx`（含演讲者备注）/ `.docx` / `.xlsx` / `.csv` / `.html` / `.ipynb` / `.py` / `.md` 文档（1,030 父块 / 2,028 子块 + 3 篇跨租户诱饵文档），严格隔离 40 题 `dev_split`（网格校准拒答门控阈值）与 SHA-256 锁定的 100 题六分层 `blind_test_split`（精确标识符 / 中英口语改写 / 否定与条件对立 / 多格式表格与备注 / 多轮指代追问 / 跨学科超纲拒答），在禁外网条件下输出五阶消融报告 `docs/benchmarks/rag-a1-industrial-v2-20261203.json`。
+- **代码**：`server/acceptance/rag_benchmark_v2.py`；`server/acceptance/library_quality.py`；`docs/benchmarks/rag-a1-industrial-v2-20261203.json`。
+- **为什么是问题**：已建立严格区分 Dev 调参与 Blind-Test 单次盲测、覆盖多格式表格/备注与否定对立的千块级检索基准。
+- **目标方案**：已完成工业级 v2 升级并合入 `dev`。
 
 ### A5. 项目代码证据检索是手写字面打分器，无符号级理解 `P2` `OPEN`
 - **现状**：CamelCase/snake_case 拆词 + 汉字 trigram + 中英别名词典 + 手工线性加权（`20×exact + 7×direct + 4×alias + 8×han + 2×skill`）；无 AST 符号调用图。
@@ -51,10 +51,10 @@
 - **目标方案**：若时间充裕用 tree-sitter 建轻量定义/引用符号表做一跳扩展，保留字面分兜底；冲刺期不抢主线时间。
 
 ### A6. 记忆召回无相关性排序 `P1` `DONE`
-- **现状（已闭环）**：PR #103（`ab5e479`）已合入 `dev`。新增 `memory_ranking.py`（`rank_memories_hybrid`），按 `Relevance × Importance × TimeDecay(half_life, floor)` 三维联合打分替代四处 `ORDER BY id DESC LIMIT N`（为 `CareerGoal` / `Preference` / `LearningPreference` 设身份锚点基线相关性与 180 天半衰期 + 0.72 保底地板，学习观察设 45 天半衰期 + 0.45 保底地板）。图文实战教程见 `docs/known-issues/reports/wave3/A6.html`。
-- **代码**：`server/app/services/memory_ranking.py`；`server/app/services/memory_context.py`；`server/tests/test_a6_memory_ranking.py`。
-- **为什么是问题**：已消除"唯近因陷阱"，兼顾长期求职目标常驻与历史同主题薄弱项按需唤醒。
-- **目标方案**：已完成并合入 `dev`。
+- **现状（已升级至 pgvector 神经重排 v2）**：在 PR #103 三维联合排序基础上，为 `memory_items` 新增持久化 512 维 `embedding_512` `pgvector` HNSW 索引（写入/更新时自动计算 `BAAI/bge-small-zh-v1.5` 向量），将 `memory_ranking.py` 升级为真实 Bi-Encoder 余弦相似度 + `BAAI/bge-reranker-base` Cross-Encoder 相关性打分 × 重要度 × 分类型半衰期时间衰减（彻底移除手写概念同义词轴依赖）。
+- **代码**：`server/app/services/memory_ranking.py`；`server/app/models/memory.py`；`server/migrations/20261203_battle1_kb_rag_v2.sql`；`server/tests/test_battle1_indexer_and_memory_vectors.py`。
+- **为什么是问题**：已消除"唯近因陷阱"与手工同义词表局限，实现真实神经语义唤醒与长期目标锚定。
+- **目标方案**：已完成神经向量化升级并合入 `dev`。
 
 ### A7. 代码证据检索标识符硬剪枝 + 文件名 Top-100 截断 + 面经/笔记全表拉内存扫描 `P1` `DONE`
 - **现状**：① `study_evidence_search.py:149-150` 写死 `if self.identifiers and not exact: return 0`，提问含大小写微差或顺手带的英文词被判为标识符后直接**整文件归零**；② `study_project_evidence.py:217-221` 仅按文件名排序取前 100 才打开读内容，业务语义提问未命中文件名则直接漏检；③ `study_chat_context.py:186-214` 把整个 workspace 的 `ImportSession` 和 `StudyNote` 全量拉进 Python 内存遍历子串。
@@ -393,10 +393,10 @@
 - **目标方案**：保持并在 B1 工具返回包装中复用该合同。
 
 ### H4. 文档解析子进程资源隔离与防压缩炸弹共享防线 `P2` `DONE`
-- **现状（四轮改判）**：**PR #66（`c7d42ee`）已合入 `origin/dev`**。新增 `document_policy.py` / `document_runner.py` / `document_worker.py`，个人版与公开版共用受控子进程解析池（统一限制内存、CPU 时间、页数、图像像素、ZIP 条目数与膨胀比）。
-- **代码**：`server/app/services/document_policy.py`；`document_runner.py`；`document_worker.py`；`text_extract.py`。
-- **为什么是问题**：个人版与公开版解析双标及主进程 OOM 隐患已彻底消除。
-- **目标方案**：保持现状。
+- **现状（已扩展至多格式知识库入库管线）**：在 PR #66 受控子进程防线基础上新增 `KNOWLEDGE_POLICY`（50MB / 300 页 / 500k 字符 / 防 ZIP 炸弹）与 100% 宽松协议（MIT / Apache-2.0 / BSD，零 AGPL）结构化 Markdown 解析器 `document_markdown.py`：支持 `.pdf`（`pdfplumber` 字号层级标题还原、双栏重排、GFM 表格提取 + 扫描页 `pypdfium2` 150 DPI 栅格化与 `RapidOCR` 兜底）、`.pptx`（幻灯片正文+表格+演讲者备注）、`.docx`、`.xlsx/.xls/.csv/.tsv`、`.html/.epub/.ipynb`（`MarkItDown`）及多语言源码 AST/符号切分，统一注入页码/幻灯片/工作表/行号定位锚点。
+- **代码**：`server/app/services/document_policy.py`；`server/app/services/document_markdown.py`；`server/app/services/document_runner.py`；`server/app/services/document_worker.py`；`server/tests/test_battle1_multiformat_parser.py`。
+- **为什么是问题**：个人版与公开版解析隔离及多格式版面感知结构化入库已全面闭环。
+- **目标方案**：已完成多格式扩展并合入 `dev`。
 
 ### H5. 前端缺 CSP 响应头且部分富文本依赖手写白名单清洗 `P2` `OPEN`
 - **现状**：Nginx 未配严格 CSP，题库 HTML 清洗未统一换 DOMPurify。

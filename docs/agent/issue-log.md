@@ -328,3 +328,7 @@
 - PR：https://github.com/Lueyu/CareerPilot/pull/124
 - 验证 SHA：836a908
 - 证据：docs/benchmarks/f1-f4-outbox-drain-20261203.json
+
+## A1/A4/A6/H4 (v2) · 2026-12-03 · DONE
+- 结论：完成战役 1 工业级多格式知识库与四阶段混合检索 v2 升级——落地 100% 宽松协议多格式版面感知解析（PDF 字号标题还原/双栏重排/表格提取/扫描件 RapidOCR + Office/PPTX 备注/HTML/IPYNB/AST）、读写解耦父子分离切块（~1500 字父块 + ~310 字句重叠子块 + 跨块表头自动重复）、前置多轮指代改写、精确 Robertson-Walker Okapi BM25（k1=1.2, b=0.75）+ bge-small-zh-v1.5 512d HNSW（iterative_scan=relaxed_order）+ 文档级 MaxP RRF(k=20) + bge-reranker-base Cross-Encoder 精排及 A6 记忆持久化 512d 向量重排；交付普通用户零术语阅读界面与 Owner 签发开发者令牌门禁（cp_dev_live_...）Smoked Obsidian 调试透视抽屉。在 160 篇多格式文档（2,028 子块）与 100 题零泄漏盲测集上 Recall@5 达 0.8780（超越单路 BM25 0.8659）、多轮追问 Recall@12 由 0.5833 升至 0.9167、超纲空引精确率由 0.1111 升至 1.0000（跨租户泄漏 0）。
+- 证据：docs/benchmarks/rag-a1-industrial-v2-20261203.json

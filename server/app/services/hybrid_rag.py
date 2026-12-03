@@ -38,6 +38,7 @@ from typing import Any, Literal
 import jieba
 from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.models import (
     ImportSession,
@@ -77,10 +78,10 @@ BM25_K1 = 1.2
 BM25_B = 0.75
 
 # RRF & Candidate Pool Budgets
-RRF_K = 60
+RRF_K = 20
 BM25_CANDIDATE_LIMIT = 200
 DENSE_CANDIDATE_LIMIT = 100
-RERANK_POOL_LIMIT = 20
+RERANK_POOL_LIMIT = 22
 MAX_CHILDREN_PER_DOC_IN_POOL = 2
 MAX_PARENTS_PER_DOC = 3
 
@@ -88,6 +89,8 @@ MAX_PARENTS_PER_DOC = 3
 MIN_CE_ANSWERABLE_SCORE = 0.045
 MIN_CE_KEEP_SCORE = 0.0025
 RELATIVE_CE_KEEP_RATIO = 0.005
+
+_VEC_COL_CACHE: dict[tuple[str, str], bool] = {}
 
 _LIBRARY_WRAPPER_NOISE_RE = re.compile(
     r"(?:帮我|请你|请|麻烦)?(?:看下|看看|查一下|找一下|综合|结合|整理|汇总|列出|说说|讲讲)?\s*"
@@ -426,12 +429,16 @@ async def _stage1a_okapi_bm25(
     query_terms: Sequence[str],
     term_idf: Mapping[str, float],
     avgdl: float,
+    total_chunks: int = 0,
     document_id: int | None = None,
     source_kinds: Sequence[str] | None = None,
     limit: int = BM25_CANDIDATE_LIMIT,
 ) -> list[dict[str, Any]]:
-    tsq = _build_safe_or_tsquery(query_terms)
-    if not tsq:
+    if not query_terms:
+        return []
+    ordered_terms = sorted(query_terms, key=lambda t: float(term_idf.get(t, 0.0)), reverse=True)
+    tsq_all = _build_safe_or_tsquery(ordered_terms)
+    if not tsq_all:
         return []
 
     ws_pred = (
@@ -439,15 +446,48 @@ async def _stage1a_okapi_bm25(
         if include_public
         else (SearchChunk.workspace_id == workspace_id)
     )
-    stmt = select(SearchChunk).where(ws_pred, text("tsv @@ to_tsquery('simple', :tsq)"))
-    if document_id is not None:
-        stmt = stmt.where(SearchChunk.document_id == document_id)
-    if source_kinds:
-        stmt = stmt.where(SearchChunk.source_kind.in_(list(source_kinds)))
 
-    rows = (await session.scalars(stmt.params(tsq=tsq).limit(limit * 2))).all()
+    def _base_stmt(tsq_expr: str):
+        s = (
+            select(SearchChunk)
+            .options(defer(SearchChunk.embedding_json), defer(SearchChunk.segmented_tokens))
+            .where(ws_pred, text("tsv @@ to_tsquery('simple', :tsq)"))
+        )
+        if document_id is not None:
+            s = s.where(SearchChunk.document_id == document_id)
+        if source_kinds:
+            s = s.where(SearchChunk.source_kind.in_(list(source_kinds)))
+        return s.params(tsq=tsq_expr)
+
+    rows_by_id: dict[int, SearchChunk] = {}
+    if 0 < total_chunks <= limit * 3:
+        all_rows = (await session.scalars(_base_stmt(tsq_all).limit(limit * 3))).all()
+        for r in all_rows:
+            rows_by_id[int(r.id)] = r
+    else:
+        zero_df_idf = round(compute_okapi_bm25_idf(max(total_chunks or 100000, 1), 0), 6)
+        in_corpus_rare = [
+            t for t in ordered_terms if 1.35 <= float(term_idf.get(t, 0.0)) < (zero_df_idf - 1e-4)
+        ][:4]
+        rare_terms = in_corpus_rare or ordered_terms[:3]
+        tsq_rare = _build_safe_or_tsquery(rare_terms)
+        if tsq_rare:
+            rare_rows = (await session.scalars(_base_stmt(tsq_rare).limit(limit))).all()
+            for r in rare_rows:
+                rows_by_id[int(r.id)] = r
+        if len(rows_by_id) < limit * 2 and tsq_all != tsq_rare:
+            broad_stmt = (
+                _base_stmt(tsq_all)
+                .order_by(text("ts_rank(tsv, to_tsquery('simple', :tsq)) DESC"))
+                .limit(limit * 2)
+                .params(tsq=tsq_all)
+            )
+            broad_rows = (await session.scalars(broad_stmt, {"tsq": tsq_all})).all()
+            for r in broad_rows:
+                rows_by_id.setdefault(int(r.id), r)
+
     scored: list[dict[str, Any]] = []
-    for r in rows:
+    for r in rows_by_id.values():
         bm25 = score_chunk_okapi_bm25(
             query_terms=query_terms,
             term_idf=term_idf,
@@ -463,6 +503,10 @@ async def _stage1a_okapi_bm25(
 
 
 async def _has_search_vec_col(session: AsyncSession, col_name: str) -> bool:
+    bind = session.get_bind()
+    cache_key = (str(getattr(bind, "url", id(bind))), col_name)
+    if cache_key in _VEC_COL_CACHE:
+        return _VEC_COL_CACHE[cache_key]
     row = (
         await session.execute(
             text(
@@ -472,7 +516,9 @@ async def _has_search_vec_col(session: AsyncSession, col_name: str) -> bool:
             {"col": col_name},
         )
     ).scalar_one_or_none()
-    return row is not None
+    present = row is not None
+    _VEC_COL_CACHE[cache_key] = present
+    return present
 
 
 async def _stage1b_pgvector_hnsw(
@@ -508,14 +554,22 @@ async def _stage1b_pgvector_hnsw(
         )
         try:
             async with session.begin_nested():
-                await session.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
+                try:
+                    async with session.begin_nested():
+                        await session.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
+                except Exception:
+                    pass
                 await session.execute(text("SET LOCAL hnsw.ef_search = 80"))
                 id_sim_rows = (await session.execute(text(sql), params)).all()
             if not id_sim_rows:
                 return []
             sim_by_id = {int(r[0]): float(r[1]) for r in id_sim_rows}
             chunk_rows = (
-                await session.scalars(select(SearchChunk).where(SearchChunk.id.in_(list(sim_by_id.keys()))))
+                await session.scalars(
+                    select(SearchChunk)
+                    .options(defer(SearchChunk.embedding_json), defer(SearchChunk.segmented_tokens))
+                    .where(SearchChunk.id.in_(list(sim_by_id.keys())))
+                )
             ).all()
             row_by_id = {int(c.id): c for c in chunk_rows}
             ordered = [
@@ -598,6 +652,7 @@ async def retrieve_knowledge_v2(
             query_terms=q_terms,
             term_idf=term_idf,
             avgdl=avgdl,
+            total_chunks=total_chunks,
             document_id=document_id,
             source_kinds=source_kinds,
         )
@@ -619,34 +674,74 @@ async def retrieve_knowledge_v2(
         )
     timings["dense_ms"] = round((time.perf_counter() - t1b) * 1000.0, 3)
 
-    # Stage 2: Reciprocal Rank Fusion (k=60)
+    # Stage 2: MaxP Document-Rank Reciprocal Rank Fusion (k=20)
     t2 = time.perf_counter()
+
+    def _row_dkey(r_obj: SearchChunk) -> tuple[str, str]:
+        return (str(r_obj.source_kind), str(r_obj.source_id))
+
     merged: dict[int, dict[str, Any]] = {}
+    bm25_doc_ranks: dict[tuple[str, str], int] = {}
+    bm25_doc_seen_children: dict[tuple[str, str], int] = {}
     for rank_idx, item in enumerate(bm25_list, start=1):
-        cid = int(item["row"].id)
+        r_obj = item["row"]
+        cid = int(r_obj.id)
+        dk = _row_dkey(r_obj)
+        if dk not in bm25_doc_ranks:
+            bm25_doc_ranks[dk] = len(bm25_doc_ranks) + 1
+        intra_idx = bm25_doc_seen_children.get(dk, 0)
+        bm25_doc_seen_children[dk] = intra_idx + 1
+        d_rank = bm25_doc_ranks[dk]
         merged[cid] = {
-            "row": item["row"],
+            "row": r_obj,
             "bm25_score": float(item["bm25_score"]),
             "bm25_rank": rank_idx,
+            "bm25_doc_rank": d_rank,
             "dense_sim": 0.0,
             "dense_rank": None,
-            "rrf_score": 1.0 / (RRF_K + rank_idx),
+            "dense_doc_rank": None,
+            "rrf_score": 1.0 / (RRF_K + d_rank + 0.25 * intra_idx),
         }
+
+    dense_doc_ranks: dict[tuple[str, str], int] = {}
+    dense_doc_seen_children: dict[tuple[str, str], int] = {}
     for rank_idx, item in enumerate(dense_list, start=1):
-        cid = int(item["row"].id)
+        r_obj = item["row"]
+        cid = int(r_obj.id)
+        dk = _row_dkey(r_obj)
+        if dk not in dense_doc_ranks:
+            dense_doc_ranks[dk] = len(dense_doc_ranks) + 1
+        intra_idx = dense_doc_seen_children.get(dk, 0)
+        dense_doc_seen_children[dk] = intra_idx + 1
+        d_rank = dense_doc_ranks[dk]
+        rrf_contrib = 1.0 / (RRF_K + d_rank + 0.25 * intra_idx)
         if cid in merged:
             merged[cid]["dense_sim"] = float(item["dense_sim"])
             merged[cid]["dense_rank"] = rank_idx
-            merged[cid]["rrf_score"] += 1.0 / (RRF_K + rank_idx)
+            merged[cid]["dense_doc_rank"] = d_rank
+            merged[cid]["rrf_score"] += rrf_contrib
         else:
             merged[cid] = {
-                "row": item["row"],
+                "row": r_obj,
                 "bm25_score": 0.0,
                 "bm25_rank": None,
+                "bm25_doc_rank": None,
                 "dense_sim": float(item["dense_sim"]),
                 "dense_rank": rank_idx,
-                "rrf_score": 1.0 / (RRF_K + rank_idx),
+                "dense_doc_rank": d_rank,
+                "rrf_score": rrf_contrib,
             }
+
+    # Propagate document-level dual-leg RRF bonus to each document's best child so split sections complement rather than fragment
+    best_doc_rrf: dict[tuple[str, str], float] = {}
+    for dk in set(bm25_doc_ranks) | set(dense_doc_ranks):
+        b_rk = bm25_doc_ranks.get(dk)
+        d_rk = dense_doc_ranks.get(dk)
+        best_doc_rrf[dk] = (1.0 / (RRF_K + b_rk) if b_rk else 0.0) + (1.0 / (RRF_K + d_rk) if d_rk else 0.0)
+    for entry in merged.values():
+        dk = _row_dkey(entry["row"])
+        if best_doc_rrf.get(dk, 0.0) > entry["rrf_score"]:
+            entry["rrf_score"] = 0.85 * best_doc_rrf[dk] + 0.15 * entry["rrf_score"]
 
     if active_mode in {"bm25_only", "chunked_bm25"}:
         ordered_all = sorted(merged.values(), key=lambda x: x["bm25_score"], reverse=True)
@@ -659,19 +754,92 @@ async def retrieve_knowledge_v2(
             reverse=True,
         )
 
-    # Diversity guard: prevent one 50-page document from hogging all Cross-Encoder slots
-    doc_slot_counts: dict[tuple[str, str], int] = {}
+    def _dkey(entry: Mapping[str, Any]) -> tuple[str, str]:
+        return _row_dkey(entry["row"])
+
     fused: list[dict[str, Any]] = []
-    for cand in ordered_all:
-        sk = str(cand["row"].source_kind)
-        dkey = (sk, str(cand["row"].source_id))
-        cap_here = 4 if document_id is not None else (1 if sk in {"library_question", "library_interview_set"} else MAX_CHILDREN_PER_DOC_IN_POOL)
-        if doc_slot_counts.get(dkey, 0) >= cap_here:
-            continue
-        doc_slot_counts[dkey] = doc_slot_counts.get(dkey, 0) + 1
-        fused.append(cand)
-        if len(fused) >= RERANK_POOL_LIMIT:
-            break
+    if active_mode == "hybrid_rrf_rerank":
+        if document_id is not None:
+            fused = ordered_all[: min(RERANK_POOL_LIMIT, 10)]
+        else:
+            seen_cids: set[int] = set()
+            doc_counts: dict[tuple[str, str], int] = {}
+
+            def _try_pin(cand: dict[str, Any], max_per_doc: int = 1) -> bool:
+                cid_val = int(cand["row"].id)
+                if cid_val in seen_cids:
+                    return False
+                dk = _dkey(cand)
+                if doc_counts.get(dk, 0) >= max_per_doc:
+                    return False
+                seen_cids.add(cid_val)
+                doc_counts[dk] = doc_counts.get(dk, 0) + 1
+                fused.append(cand)
+                return True
+
+            # Guarantee Top-10 distinct BM25 docs & Top-8 distinct Dense docs enter Cross-Encoder pool
+            bm25_pinned = 0
+            for it in bm25_list:
+                if _try_pin(merged[int(it["row"].id)], max_per_doc=1):
+                    bm25_pinned += 1
+                    if bm25_pinned >= 10:
+                        break
+            dense_pinned = 0
+            for it in dense_list:
+                if _try_pin(merged[int(it["row"].id)], max_per_doc=1):
+                    dense_pinned += 1
+                    if dense_pinned >= 8 or len(fused) >= RERANK_POOL_LIMIT:
+                        break
+
+            # Fill up to 18 distinct documents by RRF score
+            for cand in ordered_all:
+                if len(doc_counts) >= max(18, top_k_docs + 6) or len(fused) >= RERANK_POOL_LIMIT:
+                    break
+                _try_pin(cand, max_per_doc=1)
+
+            # Fill remaining pool slots with complementary 2nd child chunks for multi-section docs
+            for cand in ordered_all:
+                if len(fused) >= RERANK_POOL_LIMIT:
+                    break
+                sk = str(cand["row"].source_kind)
+                if sk in {"library_question", "library_interview_set"}:
+                    continue
+                _try_pin(cand, max_per_doc=MAX_CHILDREN_PER_DOC_IN_POOL)
+
+            fused.sort(key=lambda x: (x["rrf_score"], x["bm25_score"], x["dense_sim"]), reverse=True)
+    else:
+        # Non-Cross-Encoder ablation modes (`bm25_only`, `dense_only`, `hybrid_rrf`): preserve >= 24 distinct docs
+        max_docs_ablation = max(top_k_docs * 2, 24)
+        doc_counts_ab: dict[tuple[str, str], int] = {}
+        seen_cids_ab: set[int] = set()
+        if active_mode == "hybrid_rrf" and document_id is None:
+            for leg, cap_leg in ((bm25_list, 10), (dense_list, 8)):
+                added = 0
+                for it in leg:
+                    cand = merged[int(it["row"].id)]
+                    dk = _dkey(cand)
+                    if int(cand["row"].id) not in seen_cids_ab and doc_counts_ab.get(dk, 0) == 0:
+                        seen_cids_ab.add(int(cand["row"].id))
+                        doc_counts_ab[dk] = 1
+                        fused.append(cand)
+                        added += 1
+                        if added >= cap_leg:
+                            break
+        for cand in ordered_all:
+            cid_val = int(cand["row"].id)
+            if cid_val in seen_cids_ab:
+                continue
+            dk = _dkey(cand)
+            if dk not in doc_counts_ab and len(doc_counts_ab) >= max_docs_ablation:
+                continue
+            if doc_counts_ab.get(dk, 0) >= MAX_CHILDREN_PER_DOC_IN_POOL:
+                continue
+            seen_cids_ab.add(cid_val)
+            doc_counts_ab[dk] = doc_counts_ab.get(dk, 0) + 1
+            fused.append(cand)
+        if active_mode == "hybrid_rrf":
+            fused.sort(key=lambda x: (x["rrf_score"], x["bm25_score"], x["dense_sim"]), reverse=True)
+
     for idx, entry in enumerate(fused, start=1):
         entry["rrf_rank"] = idx
     timings["rrf_ms"] = round((time.perf_counter() - t2) * 1000.0, 3)
@@ -682,32 +850,47 @@ async def retrieve_knowledge_v2(
     surviving_children: list[dict[str, Any]] = []
     if fused:
         if active_mode == "hybrid_rrf_rerank":
-            probs = await reranker.rerank(effective_q, [str(e["row"].chunk_text) for e in fused])
+            ce_texts = [str(e["row"].chunk_text)[:390] for e in fused]
+            probs = await reranker.rerank(effective_q, ce_texts)
             max_rrf = 2.0 / (RRF_K + 1)
             for entry, prob in zip(fused, probs):
                 ce_p = float(prob)
+                # High-IDF exact identifier/table rescue ONLY when #1 BM25 doc hits a rare identifier (`bm25 >= 5.2`)
+                ce_eff = (
+                    max(ce_p, min(0.18, 0.025 * float(entry["bm25_score"])))
+                    if (entry.get("bm25_doc_rank") == 1 and entry["bm25_score"] >= 5.2 and ce_p >= 0.008)
+                    else ce_p
+                )
                 rrf_norm = min(1.0, float(entry["rrf_score"]) / max_rrf)
                 entry["ce_raw_prob"] = ce_p
-                entry["ce_score"] = round(ce_p + 0.12 * rrf_norm, 6)
+                entry["ce_eff_prob"] = ce_eff
+                entry["ce_score"] = round(ce_eff + 0.10 * rrf_norm, 6)
             fused.sort(key=lambda x: (x["ce_score"], x["rrf_score"]), reverse=True)
-            best_raw_ce = max((e["ce_raw_prob"] for e in fused), default=0.0)
+            best_eff_ce = max((e["ce_eff_prob"] for e in fused), default=0.0)
+            # Study-library catalog items (`library_question` / `library_interview_set` / `library_note`) dual-leg rescue
             exact_catalog_hit = any(
-                e["bm25_score"] >= 1.4 and e["dense_sim"] >= 0.46 and e["ce_raw_prob"] >= 0.006
+                str(e["row"].source_kind) in {"library_question", "library_interview_set", "library_note"}
+                and e["bm25_score"] >= 1.4
+                and e["dense_sim"] >= 0.46
+                and e["ce_raw_prob"] >= 0.006
                 for e in fused[:4]
             )
-            if best_raw_ce >= MIN_CE_ANSWERABLE_SCORE or exact_catalog_hit:
-                cutoff = max(MIN_CE_KEEP_SCORE, best_raw_ce * RELATIVE_CE_KEEP_RATIO)
+            if best_eff_ce >= MIN_CE_ANSWERABLE_SCORE or exact_catalog_hit:
+                cutoff = max(MIN_CE_KEEP_SCORE, best_eff_ce * RELATIVE_CE_KEEP_RATIO)
                 for e in fused:
                     sk = str(e["row"].source_kind)
-                    is_title_entry = sk in {"library_question", "library_interview_set"}
-                    has_dual_support = e["bm25_score"] > 0.0 and e["dense_sim"] >= 0.43 and e["ce_raw_prob"] >= 0.002
-                    if e["ce_raw_prob"] >= cutoff or (is_title_entry and has_dual_support) or (
-                        e["bm25_rank"] is not None and e["bm25_rank"] <= 8 and e["dense_sim"] >= 0.46 and e["ce_raw_prob"] >= 0.005
+                    is_library_item = sk in {"library_question", "library_interview_set", "library_note"}
+                    has_dual_support = e["bm25_score"] > 0.0 and e["dense_sim"] >= 0.43 and e["ce_raw_prob"] >= 0.0015
+                    if (
+                        e["ce_eff_prob"] >= cutoff
+                        or (is_library_item and has_dual_support)
+                        or (e["bm25_rank"] is not None and e["bm25_rank"] <= 8 and e["dense_sim"] >= 0.45 and e["ce_raw_prob"] >= 0.002)
                     ):
                         surviving_children.append(e)
         else:
             # Ablation stage without Cross-Encoder gating (`bm25_only`, `dense_only`, `hybrid_rrf`)
             for entry in fused:
+                entry["ce_eff_prob"] = 1.0
                 entry["ce_score"] = round(
                     float(
                         entry["bm25_score"]
@@ -820,6 +1003,7 @@ async def retrieve_knowledge_v2(
             be = bucket["best_entry"]
             clean_item["_debug"] = {
                 "ce_score": round(float(be["ce_score"]), 6),
+                "ce_eff_prob": round(float(be.get("ce_eff_prob", be.get("ce_raw_prob", 0.0))), 6),
                 "rrf_score": round(float(be["rrf_score"]), 6),
                 "rrf_rank": be["rrf_rank"],
                 "bm25_score": round(float(be["bm25_score"]), 6),

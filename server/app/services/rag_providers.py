@@ -117,7 +117,7 @@ class RerankProvider(Protocol):
     async def rerank(self, query: str, documents: Sequence[str]) -> list[float]: ...
 
 
-_DEFAULT_ONNX_THREADS = max(2, min(8, os.cpu_count() or 4))
+_DEFAULT_ONNX_THREADS = max(2, min(4, (os.cpu_count() or 4) // 2))
 
 
 class FastEmbedOnnxProvider:
@@ -221,16 +221,16 @@ class FastEmbedOnnxReranker:
         return self._model
 
     def rerank_sync(self, query: str, documents: Sequence[str]) -> list[float]:
-        q = (query or "").strip()[:320]
+        q = (query or "").strip()[:280]
         if not q or not documents:
             return [0.0 for _ in documents]
-        # Child chunks target ~310 chars (+ ~70-char header); bounding at 420 chars avoids quadratic padding spikes
+        # Child chunks target ~310 chars; bounding at 340 chars + batch_size=4 avoids quadratic padding spikes
         indexed_docs = sorted(
-            enumerate((d or "").strip()[:420] or " " for d in documents),
+            enumerate((d or "").strip()[:390] or " " for d in documents),
             key=lambda pair: len(pair[1]),
         )
         model = self._ensure_model()
-        logits = list(model.rerank(q, [d for _, d in indexed_docs], batch_size=8))
+        logits = list(model.rerank(q, [d for _, d in indexed_docs], batch_size=4))
         out = [0.0] * len(documents)
         for (orig_idx, _), z in zip(indexed_docs, logits):
             out[orig_idx] = round(sigmoid_prob(float(z)), 6)
