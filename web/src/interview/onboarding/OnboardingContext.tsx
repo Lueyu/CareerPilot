@@ -12,12 +12,21 @@ import { authApi, type OnboardingStatePayload } from '../../api/auth';
 import { getWorkspace } from '../../api/client';
 import './onboarding.css';
 
+export interface SaveProfilePayload {
+  industry_key?: string;
+  target_role: string;
+  target_level: string;
+  custom_level_label?: string | null;
+  jd_excerpt?: string | null;
+  focus_domains: string[];
+}
+
 interface OnboardingContextValue {
   state: OnboardingStatePayload | null;
   loading: boolean;
   tourOpen: boolean;
   refresh: () => Promise<void>;
-  saveProfile: (payload: { target_role: string; target_level: string; focus_domains: string[] }) => Promise<void>;
+  saveProfile: (payload: SaveProfilePayload) => Promise<void>;
   completeWizard: () => Promise<void>;
   skipWizard: () => Promise<void>;
   completeTour: () => Promise<void>;
@@ -102,7 +111,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   }, [loading, state, location.pathname, navigate]);
 
   const saveProfile = useCallback(
-    async (payload: { target_role: string; target_level: string; focus_domains: string[] }) => {
+    async (payload: SaveProfilePayload) => {
       const next = await authApi.patchOnboarding({ action: 'save_profile', ...payload });
       setState(next);
       window.dispatchEvent(new Event('interview-context-changed'));

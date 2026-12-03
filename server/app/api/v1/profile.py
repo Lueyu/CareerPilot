@@ -7,6 +7,7 @@ from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import Evidence, Workspace
 from app.services.competency import recompute_skill_states
+from app.services.industry_taxonomy import ensure_workspace_skills
 from app.services.tenant_standard import tenant_standard, uses_tenant_standard
 
 router = APIRouter()
@@ -17,11 +18,18 @@ async def profile(
     ws: Workspace = Depends(get_workspace),
     session: AsyncSession = Depends(get_session),
 ):
-    standard = await tenant_standard(session, ws, persist_seed=True) if uses_tenant_standard(ws) else None
+    tenant = uses_tenant_standard(ws)
+    standard = await tenant_standard(session, ws, persist_seed=True) if tenant else None
+    ws_skills = [] if tenant else await ensure_workspace_skills(session, ws)
+    ws_name_by_sk = {r.skill_id: (r.key, r.name) for r in ws_skills}
     states = await recompute_skill_states(session, ws.id, standard=standard)
     if standard is not None:
         active_ids = {target.skill_id for target in standard.targets}
         states = [state for state in states if state.skill_id in active_ids]
+    elif ws_skills:
+        order_idx = {r.skill_id: idx for idx, r in enumerate(ws_skills)}
+        states = [s for s in states if s.skill_id in order_idx]
+        states.sort(key=lambda s: order_idx.get(s.skill_id, 999))
     evidence = (
         await session.execute(
             select(Evidence).where(Evidence.workspace_id == ws.id).order_by(Evidence.id.desc()).limit(20)
@@ -37,13 +45,18 @@ async def profile(
                if estimated_coverage else None)
     overall_conf = round(sum(s.confidence for s in states) / max(1, len(states)), 2)
 
+    focus_key, focus_name = (
+        ws_name_by_sk.get(focus.skill_id, (focus.skill.key, focus.skill.name))
+        if focus
+        else (None, None)
+    )
     return {
         "overall": {"level": overall, "confidence": overall_conf, "evidence_total": total_ev},
-        "focus": {"key": focus.skill.key, "name": focus.skill.name, "level": focus.estimated_level} if focus else None,
+        "focus": {"key": focus_key, "name": focus_name, "level": focus.estimated_level} if focus else None,
         "domains": [
             {
-                "key": s.skill.key,
-                "name": s.skill.name,
+                "key": ws_name_by_sk.get(s.skill_id, (s.skill.key, s.skill.name))[0],
+                "name": ws_name_by_sk.get(s.skill_id, (s.skill.key, s.skill.name))[1],
                 "level": s.estimated_level,
                 "status": s.status,
                 "confidence": s.confidence,
@@ -62,7 +75,7 @@ async def profile(
                 "detail": e.detail,
                 "source_ref": e.source_ref,
                 "observation": e.meta if isinstance(e.meta, dict) else None,
-                "skill": e.skill.name if e.skill else None,
+                "skill": ws_name_by_sk.get(e.skill_id, (None, e.skill.name if e.skill else None))[1],
                 "created_at": e.created_at.isoformat(),
             }
             for e in evidence

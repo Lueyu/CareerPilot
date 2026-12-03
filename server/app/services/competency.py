@@ -78,24 +78,40 @@ def assessed_observations(evidences: list[Evidence], *, include_assisted: bool =
 
 
 async def recompute_skill_states(session: AsyncSession, workspace_id: int, *, standard: JobStandard | None = None) -> list[SkillState]:
-    """重算工作空间全部技能状态; 返回最新状态列表。"""
-    skills = (await session.execute(select(Skill).order_by(Skill.id))).scalars().all()
-    if standard is None:
-        standard = (
-            await session.execute(
-                select(JobStandard)
-                .where(JobStandard.role == "AI Agent 应用开发工程师", JobStandard.is_seed.is_(True))
-                .order_by(JobStandard.id.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+    """重算工作空间全部技能状态; 优先按本空间 `workspace_skills` 对标计算，返回最新状态列表。"""
+    from app.models import Workspace
+    from app.services.industry_taxonomy import ensure_workspace_skills
 
     targets: dict[int, float] = {}
-    if standard:
+    skills: list[Skill] = []
+    if standard is not None:
+        skills = list((await session.execute(select(Skill).order_by(Skill.id))).scalars().all())
         rows = (
             await session.execute(select(JobStandardTarget).where(JobStandardTarget.standard_id == standard.id))
         ).scalars().all()
         targets = {t.skill_id: t.target_level for t in rows}
+    else:
+        ws = await session.get(Workspace, workspace_id)
+        if ws is not None:
+            ws_skills = await ensure_workspace_skills(session, ws)
+            if ws_skills:
+                skills = [ws_sk.skill for ws_sk in ws_skills if ws_sk.skill is not None]
+                targets = {ws_sk.skill_id: ws_sk.target_level for ws_sk in ws_skills}
+        if not skills:
+            skills = list((await session.execute(select(Skill).order_by(Skill.id))).scalars().all())
+            std = (
+                await session.execute(
+                    select(JobStandard)
+                    .where(JobStandard.role == "AI Agent 应用开发工程师", JobStandard.is_seed.is_(True))
+                    .order_by(JobStandard.id.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if std:
+                rows = (
+                    await session.execute(select(JobStandardTarget).where(JobStandardTarget.standard_id == std.id))
+                ).scalars().all()
+                targets = {t.skill_id: t.target_level for t in rows}
 
     evidences = (
         await session.execute(

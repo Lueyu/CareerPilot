@@ -1316,3 +1316,105 @@
     padding-block: 14px;
   }
 }
+
+/* ==================== CASE PROPOSAL STUDIO (09.4 & 09.6) ==================== */
+.interview-app .cp-case-exhibit {
+  margin: 12px 0 16px;
+  padding: 13px 16px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-accent-border);
+  background: var(--cp-bg-well);
+}
+
+.interview-app .cp-case-exhibit-tag {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.interview-app .cp-case-exhibit-body {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--cp-text-primary);
+  white-space: pre-wrap;
+}
+
+.interview-app .cp-case-studio {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.interview-app .cp-case-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.interview-app .cp-case-toolbar-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cp-text-secondary);
+}
+
+.interview-app .cp-case-fw-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.interview-app .cp-case-fw-pill {
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.interview-app .cp-case-fw-pill.is-active {
+  border-color: var(--cp-accent-border);
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+}
+
+.interview-app .cp-case-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.interview-app .cp-case-section-card {
+  padding: 12px 14px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.interview-app .cp-case-section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cp-text-primary);
+}
+
+.interview-app .cp-case-section-label small {
+  font-weight: 500;
+  color: var(--cp-text-muted);
+}
