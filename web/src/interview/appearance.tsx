@@ -41,7 +41,12 @@ export function InterviewAppearance({ children }: { children: ReactNode }) {
     if (typeof document === "undefined" || !document.documentElement) return;
     const root = document.documentElement;
     const previous = root.dataset.theme;
-    root.dataset.theme = dark ? "dark" : "light";
+    const theme = dark ? "dark" : "light";
+    root.dataset.theme = theme;
+    if (root.style) {
+      root.style.colorScheme = theme;
+      root.style.backgroundColor = "";
+    }
     return () => {
       if (previous) root.dataset.theme = previous;
       else delete root.dataset.theme;

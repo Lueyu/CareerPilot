@@ -4,7 +4,6 @@ import { useInterviewAppearance } from '../appearance';
 import { BrandEmblem } from '../kit/BrandEmblem';
 import { EvidenceGauge, type GaugeDomain } from '../kit/EvidenceGauge';
 import { Icon } from '../kit/Icon';
-import { GlobeSmallIcon } from './OAuthIcons';
 
 const PREVIEW_DOMAINS: ReadonlyArray<GaugeDomain> = [
   { key: 'rag', name: 'RAG 架构', current: 4.1, target: 4.0, status: 'PASS' },
@@ -66,6 +65,13 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                     size={136}
                     subtitle={text('有独立证据', 'evidenced')}
                     unknownLabel={text('2 域 UNKNOWN', '2 UNKNOWN')}
+                    showLegend
+                    legendLabels={{
+                      pass: text('达标', 'Pass'),
+                      partial: text('部分', 'Partial'),
+                      gap: text('待补', 'Gap'),
+                      unknown: text('未知', 'Unknown'),
+                    }}
                   />
                   <span className="cp-auth-gauge-caption">
                     {text('6 能力域实证进度', '6-domain evidence progress')}
@@ -131,7 +137,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                 onClick={() => setLocale(english ? 'zh-CN' : 'en')}
                 aria-label={text('切换界面语言', 'Switch display language')}
               >
-                <GlobeSmallIcon />
+                <Icon name="globe" size={14} />
                 <span>{english ? 'English' : '简体中文'}</span>
               </button>
 
@@ -140,6 +146,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                   type="button"
                   className={!dark ? 'is-active' : ''}
                   aria-pressed={!dark}
+                  aria-label={text('陶瓷浅色主题', 'Ceramic Light theme')}
                   onClick={() => setPreference('light')}
                 >
                   <Icon name="sun" size={13} />
@@ -149,6 +156,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                   type="button"
                   className={dark ? 'is-active' : ''}
                   aria-pressed={dark}
+                  aria-label={text('曜石深色主题', 'Smoked Obsidian Dark theme')}
                   onClick={() => setPreference('dark')}
                 >
                   <Icon name="moon" size={13} />
@@ -157,6 +165,10 @@ export default function AuthStage({ children }: { children: ReactNode }) {
               </div>
             </div>
           </div>
+
+          <p className="cp-auth-mobile-tagline">
+            {text('真实作答 · 诚实证据校准闭环', 'Real answers · Honest evidence calibration loop')}
+          </p>
 
           {children}
 

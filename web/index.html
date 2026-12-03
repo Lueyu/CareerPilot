@@ -10,6 +10,30 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>CareerPilot · 职业进阶平台</title>
+    <script>
+      (function () {
+        try {
+          var ws =
+            sessionStorage.getItem('cp-login-workspace') ||
+            localStorage.getItem('cp-workspace') ||
+            'personal';
+          var key = ws === 'personal' ? 'cp-theme' : 'cp-theme:' + ws;
+          var pref = localStorage.getItem(key) || localStorage.getItem('cp-theme');
+          var dark =
+            pref === 'dark' ||
+            (pref !== 'light' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var theme = dark ? 'dark' : 'light';
+          var root = document.documentElement;
+          root.dataset.theme = theme;
+          root.style.colorScheme = theme;
+          root.style.backgroundColor = dark ? '#101016' : '#f6f5f0';
+        } catch (e) {
+          /* ignore storage access errors */
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

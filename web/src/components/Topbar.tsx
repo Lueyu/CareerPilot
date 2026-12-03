@@ -37,9 +37,16 @@ type Theme = 'light' | 'dark';
 
 export function currentTheme(): Theme {
   try {
-    const saved = localStorage.getItem(workspaceStorageKey('cp-theme'));
+    const key = workspaceStorageKey('cp-theme');
+    const saved = localStorage.getItem(key) ?? (key !== 'cp-theme' ? localStorage.getItem('cp-theme') : null);
     if (saved === 'light' || saved === 'dark') return saved;
-    if (workspaceStorageKey('cp-theme') !== 'cp-theme') return 'dark';
+    if (saved === 'system' && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    if (document.documentElement.dataset.theme === 'light' || document.documentElement.dataset.theme === 'dark') {
+      return document.documentElement.dataset.theme;
+    }
+    if (key !== 'cp-theme') return 'dark';
   } catch {
     // Theme remains usable when storage is unavailable.
   }

@@ -770,16 +770,79 @@
 
 .interview-app .cp-gauge-arc--PARTIAL {
   stroke: var(--cp-status-partial-fg);
+  stroke-linecap: butt;
+  stroke-dasharray: 22 6;
 }
 
 .interview-app .cp-gauge-arc--GAP {
   stroke: var(--cp-status-gap-fg);
+  stroke-linecap: butt;
+  stroke-dasharray: 9 5;
 }
 
 .interview-app .cp-gauge-arc--UNKNOWN {
   stroke: var(--cp-status-unknown-fg);
+  stroke-linecap: butt;
   stroke-dasharray: 4 5;
-  opacity: 0.7;
+  opacity: 0.78;
+}
+
+.interview-app .cp-evidence-gauge-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.interview-app .cp-gauge-legend {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 4px 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.interview-app .cp-gauge-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--cp-text-secondary);
+  white-space: nowrap;
+}
+
+.interview-app .cp-gauge-legend-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--cp-radius-full);
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.interview-app .cp-gauge-legend-mark--PASS {
+  background: var(--cp-status-pass-bg);
+  color: var(--cp-status-pass-fg);
+}
+
+.interview-app .cp-gauge-legend-mark--PARTIAL {
+  background: var(--cp-status-partial-bg);
+  color: var(--cp-status-partial-fg);
+}
+
+.interview-app .cp-gauge-legend-mark--GAP {
+  background: var(--cp-status-gap-bg);
+  color: var(--cp-status-gap-fg);
+}
+
+.interview-app .cp-gauge-legend-mark--UNKNOWN {
+  background: var(--cp-status-unknown-bg);
+  color: var(--cp-status-unknown-fg);
 }
 
 .interview-app .cp-gauge-center {
