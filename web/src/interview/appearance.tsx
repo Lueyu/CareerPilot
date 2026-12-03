@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { workspaceStorageKey } from "../api/client";
 
 export type ThemePreference = "light" | "dark" | "system";
@@ -27,6 +27,14 @@ export function InterviewAppearance({ children }: { children: ReactNode }) {
       : false,
   );
   const dark = preference === "system" ? systemDark : preference === "dark";
+  const [transitioning, setTransitioning] = useState(false);
+  const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -59,12 +67,21 @@ export function InterviewAppearance({ children }: { children: ReactNode }) {
     } catch {
       /* ignore storage errors */
     }
+    if (value !== preference) {
+      setTransitioning(true);
+      if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+      transitionTimerRef.current = setTimeout(() => setTransitioning(false), 240);
+    }
     update(value);
   }
 
   return (
     <AppearanceContext.Provider value={{ preference, dark, setPreference }}>
-      <div className="interview-app" data-interview-theme={dark ? "dark" : "light"}>
+      <div
+        className="interview-app"
+        data-interview-theme={dark ? "dark" : "light"}
+        data-theme-transition={transitioning ? "true" : undefined}
+      >
         {children}
       </div>
     </AppearanceContext.Provider>

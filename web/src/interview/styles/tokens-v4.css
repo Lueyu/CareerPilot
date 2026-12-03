@@ -237,6 +237,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Scoped 220ms theme crossfade active only during explicit theme switch */
+.interview-app[data-theme-transition="true"],
+.interview-app[data-theme-transition="true"] .cp-auth-root,
+.interview-app[data-theme-transition="true"] .cp-auth-card,
+.interview-app[data-theme-transition="true"] .cp-auth-instrument-card,
+.interview-app[data-theme-transition="true"] .cp-auth-input,
+.interview-app[data-theme-transition="true"] .ia-rail,
+.interview-app[data-theme-transition="true"] .ia-topbar {
+  transition:
+    background-color var(--cp-dur-base) var(--cp-ease-out),
+    border-color var(--cp-dur-base) var(--cp-ease-out),
+    color var(--cp-dur-base) var(--cp-ease-out);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .interview-app,
   .interview-app *,

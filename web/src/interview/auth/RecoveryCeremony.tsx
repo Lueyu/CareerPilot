@@ -134,7 +134,11 @@ export default function RecoveryCeremony({
           onChange={(e) => setConfirmed(e.target.checked)}
         />
         <span className="cp-auth-check-box" aria-hidden="true">
-          {confirmed && <Icon name="check" size={11} />}
+          {confirmed && (
+            <span className="cp-auth-icon-swap">
+              <Icon name="check" size={11} />
+            </span>
+          )}
         </span>
         <span>
           {text(

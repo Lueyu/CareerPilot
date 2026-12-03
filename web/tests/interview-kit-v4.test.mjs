@@ -2417,11 +2417,14 @@ test("v4.7 polish foundation: semantic contrast/elevation tokens, rem type scale
     act(() => iconsView.unmount());
   }
 
-  // EvidenceGauge non-color dash patterns in kit.css
+  // EvidenceGauge non-color dash patterns, mount draw animation & dark spotlight in kit.css
   const rawKitCss = stripCssComments(await readFile(KIT_CSS_PATH, "utf8"));
   assert.match(rawKitCss, /\.cp-gauge-arc--PARTIAL\s*\{[^}]*stroke-dasharray:/);
   assert.match(rawKitCss, /\.cp-gauge-arc--GAP\s*\{[^}]*stroke-dasharray:/);
   assert.match(rawKitCss, /\.cp-gauge-arc--UNKNOWN\s*\{[^}]*stroke-dasharray:/);
+  assert.match(rawKitCss, /@keyframes\s+cp-gauge-draw-solid/);
+  assert.match(rawKitCss, /\.cp-spotlight-card::before/);
+  assert.match(rawTokens, /data-theme-transition="true"/);
 
   // EvidenceGauge optional color-blind legend emits zero Chinese when English labels are passed
   const gaugeWithLegend = renderElement(

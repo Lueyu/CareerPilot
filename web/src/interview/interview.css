@@ -215,7 +215,65 @@
   width: 100%;
 }
 
+.ia-nav {
+  position: relative;
+}
+
+.ia-nav-hover-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-bg-hover);
+  border: 1px solid var(--cp-border-subtle);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition:
+    transform 180ms var(--cp-spring),
+    width 180ms var(--cp-spring),
+    height 180ms var(--cp-spring),
+    opacity var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.ia-nav-hover-pill[data-visible="true"] {
+  opacity: 1;
+}
+
+.ia-nav-active-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 3px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-accent-solid);
+  box-shadow: 0 0 8px var(--cp-accent-border);
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition:
+    transform var(--cp-dur-base) var(--cp-spring),
+    height var(--cp-dur-base) var(--cp-spring),
+    opacity var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.interview-app[data-interview-theme="dark"] .ia-nav-active-bar {
+  background: var(--cp-accent-text);
+}
+
+.ia-nav-active-bar[data-visible="true"] {
+  opacity: 1;
+}
+
+.ia-shell[data-rail-collapsed="true"] .ia-rail .ia-nav-active-bar {
+  left: -4px;
+}
+
 .ia-nav a {
+  position: relative;
+  z-index: 1;
   min-height: 40px;
   border-radius: var(--cp-radius-sm);
   padding: 8px 11px;
@@ -225,7 +283,12 @@
   transition:
     background-color var(--cp-dur-fast) var(--cp-ease-out),
     border-color var(--cp-dur-fast) var(--cp-ease-out),
-    color var(--cp-dur-fast) var(--cp-ease-out);
+    color var(--cp-dur-fast) var(--cp-ease-out),
+    transform var(--cp-dur-fast) var(--cp-spring);
+}
+
+.ia-nav a:active {
+  transform: scale(0.985);
 }
 
 .ia-shell[data-rail-collapsed="true"] .ia-rail .ia-nav a {
@@ -245,7 +308,10 @@
   font-weight: 650;
 }
 
-.ia-nav a:hover,
+.ia-nav a:hover {
+  color: var(--cp-text-primary);
+}
+
 .ia-recent a:hover,
 .ia-recent a.active {
   background: var(--cp-bg-hover);
@@ -1970,6 +2036,8 @@
 @media (prefers-reduced-motion: reduce) {
   .interview-app .ia-shell,
   .interview-app .ia-rail,
+  .interview-app .ia-nav-hover-pill,
+  .interview-app .ia-nav-active-bar,
   .interview-app .ia-drawer,
   .interview-app .ia-drawer-backdrop,
   .interview-app .cp-cmdk-backdrop,

@@ -41,6 +41,121 @@ function readRailCollapsed(storageKey: string): boolean {
   }
 }
 
+function matchDestinationIndex(pathname: string): number {
+  return destinations.findIndex((item) => pathname === item.to || pathname.startsWith(`${item.to}/`));
+}
+
+interface SlidingSidebarNavProps {
+  className: string;
+  pathname: string;
+  collapsed: boolean;
+  tourId?: string;
+  ariaLabel: string;
+  label: (zh: string, en: string) => string;
+  onNavigate?: () => void;
+}
+
+function SlidingSidebarNav({
+  className,
+  pathname,
+  collapsed,
+  tourId,
+  ariaLabel,
+  label,
+  onNavigate,
+}: SlidingSidebarNavProps) {
+  const linkRefs = useRef<Array<HTMLAnchorElement | null>>([]);
+  const activeIndex = matchDestinationIndex(pathname);
+  const [activeBar, setActiveBar] = useState<{ top: number; height: number }>(() => ({
+    top: Math.max(0, activeIndex) * 44 + 10,
+    height: 20,
+  }));
+  const [hoverPill, setHoverPill] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    visible: boolean;
+  }>({ left: 0, top: 0, width: 0, height: 40, visible: false });
+
+  useLayoutEffect(() => {
+    if (activeIndex < 0) return;
+    const el = linkRefs.current[activeIndex];
+    if (el && typeof el.offsetHeight === "number" && el.offsetHeight > 0) {
+      const barH = Math.max(16, Math.round(el.offsetHeight * 0.5));
+      setActiveBar({
+        top: el.offsetTop + Math.round((el.offsetHeight - barH) / 2),
+        height: barH,
+      });
+    } else {
+      setActiveBar({ top: activeIndex * 44 + 10, height: 20 });
+    }
+  }, [activeIndex, collapsed]);
+
+  function handleItemHover(index: number, target: Pick<HTMLElement, "offsetLeft" | "offsetTop" | "offsetWidth" | "offsetHeight"> | null) {
+    if (index === activeIndex) {
+      setHoverPill((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+      return;
+    }
+    const left = target && typeof target.offsetLeft === "number" ? target.offsetLeft : 0;
+    const top = target && typeof target.offsetTop === "number" && target.offsetHeight > 0 ? target.offsetTop : index * 44;
+    const width = target && typeof target.offsetWidth === "number" && target.offsetWidth > 0 ? target.offsetWidth : collapsed ? 40 : 212;
+    const height = target && typeof target.offsetHeight === "number" && target.offsetHeight > 0 ? target.offsetHeight : 40;
+    setHoverPill({ left, top, width, height, visible: true });
+  }
+
+  return (
+    <nav
+      className={className}
+      data-tour-id={tourId}
+      aria-label={ariaLabel}
+      onMouseLeave={() => setHoverPill((prev) => (prev.visible ? { ...prev, visible: false } : prev))}
+    >
+      <span
+        className="ia-nav-hover-pill"
+        aria-hidden="true"
+        data-visible={hoverPill.visible ? "true" : "false"}
+        style={{
+          transform: `translate3d(${hoverPill.left}px, ${hoverPill.top}px, 0)`,
+          width: hoverPill.width > 0 ? `${hoverPill.width}px` : undefined,
+          height: `${hoverPill.height}px`,
+        }}
+      />
+      <span
+        className="ia-nav-active-bar"
+        aria-hidden="true"
+        data-visible={activeIndex >= 0 ? "true" : "false"}
+        data-active-index={activeIndex}
+        style={{
+          transform: `translate3d(0, ${activeBar.top}px, 0)`,
+          height: `${activeBar.height}px`,
+        }}
+      />
+      {destinations.map((item, idx) => {
+        const fullLabel = label(item.zh, item.en);
+        return (
+          <NavLink
+            key={item.to}
+            ref={(node) => {
+              linkRefs.current[idx] = node;
+            }}
+            to={item.to}
+            title={fullLabel}
+            aria-label={fullLabel}
+            onMouseEnter={(e) => handleItemHover(idx, e.currentTarget)}
+            onFocus={(e) => handleItemHover(idx, e.currentTarget)}
+            onBlur={() => setHoverPill((prev) => (prev.visible ? { ...prev, visible: false } : prev))}
+            onClick={onNavigate}
+          >
+            <Icon name={item.icon} size={18} />
+            {!collapsed && <span>{fullLabel}</span>}
+          </NavLink>
+        );
+      })}
+    </nav>
+  );
+}
+
 function TaskCenterTopbarButton({
   onBeforeOpen,
 }: {
@@ -345,6 +460,19 @@ function InterviewShellInner() {
   ): ReactNode {
     const mobile = options?.mobile ?? false;
     const collapsed = options?.collapsed ?? false;
+    if (!mobile) {
+      return (
+        <SlidingSidebarNav
+          className={className}
+          pathname={location.pathname}
+          collapsed={collapsed}
+          tourId={options?.tourId}
+          ariaLabel={label("工作区导航", "Workspace navigation")}
+          label={label}
+          onNavigate={options?.onNavigate}
+        />
+      );
+    }
     return (
       <nav
         className={className}
@@ -353,13 +481,13 @@ function InterviewShellInner() {
       >
         {destinations.map((item) => {
           const fullLabel = label(item.zh, item.en);
-          const text = mobile && item.to === "/chat" ? label("对话", "Chat") : fullLabel;
+          const text = item.to === "/chat" ? label("对话", "Chat") : fullLabel;
           return (
             <NavLink
               key={item.to}
               to={item.to}
               title={fullLabel}
-              aria-label={mobile ? text : fullLabel}
+              aria-label={text}
               onClick={options?.onNavigate}
             >
               <Icon name={item.icon} size={18} />

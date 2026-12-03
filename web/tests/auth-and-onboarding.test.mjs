@@ -652,10 +652,8 @@ test("AccountForm defaults rememberMe to false, blocks empty login client-side, 
       const rememberCheckbox = tree.root.findByProps({ role: "checkbox" });
       assert.equal(rememberCheckbox.props["aria-checked"], false);
 
-      // Collapsed confirm-password input must be disabled and non-tabbable in login mode
-      const hiddenConfirm = tree.root.findByProps({ id: "cp-auth-confirm" });
-      assert.equal(hiddenConfirm.props.disabled, true);
-      assert.equal(hiddenConfirm.props.tabIndex, -1);
+      // Confirm-password input must not mount in login mode (keeps login form strictly 2 inputs)
+      assert.equal(tree.root.findAllByProps({ id: "cp-auth-confirm" }).length, 0);
 
       // Eye toggle exposes aria-pressed (#18)
       const eyeBtn = tree.root.findByProps({ className: "cp-auth-eye-btn" });
@@ -878,6 +876,7 @@ test("AuthStage enables EvidenceGauge legend, renders mobile tagline, and auth.c
     assert.ok(tree.root.findByProps({ className: "cp-gauge-legend" }), "AuthStage must enable EvidenceGauge legend");
     assert.ok(tree.root.findByProps({ className: "cp-auth-mobile-tagline" }), "AuthStage must render mobile tagline");
     const themeGroup = tree.root.findByProps({ className: "cp-auth-theme-pill" });
+    assert.ok(themeGroup.findByProps({ className: "cp-auth-theme-thumb" }), "Theme pill must render sliding thumb");
     const themeBtns = themeGroup.findAllByType("button");
     assert.equal(themeBtns.length, 2);
     assert.ok(
@@ -893,6 +892,9 @@ test("AuthStage enables EvidenceGauge legend, renders mobile tagline, and auth.c
   assert.match(authCss, /\.cp-auth-primary-btn:focus-visible/);
   assert.match(authCss, /\.cp-auth-alert-slot\s*\{/);
   assert.match(authCss, /\.cp-auth-collapse\s*\{[\s\S]*grid-template-rows:\s*0fr;/);
+  assert.match(authCss, /\.cp-auth-seg-thumb\s*\{/);
+  assert.match(authCss, /\.cp-auth-theme-thumb\s*\{/);
+  assert.match(authCss, /@keyframes\s+cp-auth-icon-pop/);
   assert.equal(/\.cp-auth-form--account\s*\{[\s\S]*min-height:/m.test(authCss), false, "Login form must not force dead whitespace min-height");
 
   const indexHtml = await readFile(new URL("../index.html", import.meta.url), "utf8");

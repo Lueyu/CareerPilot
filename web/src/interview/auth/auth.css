@@ -191,6 +191,26 @@
   border-radius: var(--cp-radius-md);
   background: var(--cp-bg-surface);
   border: 1px solid var(--cp-border-default);
+  animation: cp-auth-rise 280ms var(--cp-ease-out) both;
+}
+
+.cp-auth-loop-row:nth-child(2) {
+  animation-delay: 45ms;
+}
+
+.cp-auth-loop-row:nth-child(3) {
+  animation-delay: 90ms;
+}
+
+@keyframes cp-auth-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .cp-auth-loop-num {
@@ -349,7 +369,9 @@
 }
 
 .cp-auth-theme-pill {
-  display: inline-flex;
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
   align-items: center;
   padding: 0.1875rem;
   gap: 0.1875rem;
@@ -360,7 +382,29 @@
   flex-shrink: 0;
 }
 
+.cp-auth-theme-thumb {
+  position: absolute;
+  top: 0.1875rem;
+  bottom: 0.1875rem;
+  left: 0.1875rem;
+  width: calc((100% - 0.5625rem) / 2);
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-surface-active);
+  border: 1px solid var(--cp-border-active);
+  box-shadow: var(--cp-shadow-sm), var(--cp-rim-elevated);
+  pointer-events: none;
+  z-index: 0;
+  transform: translateX(0);
+  transition: transform var(--cp-dur-base) var(--cp-spring);
+}
+
+.cp-auth-theme-pill[data-active-index="1"] .cp-auth-theme-thumb {
+  transform: translateX(calc(100% + 0.1875rem));
+}
+
 .cp-auth-theme-pill button {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -377,9 +421,7 @@
   cursor: pointer;
   transition:
     background-color var(--cp-dur-fast) var(--cp-ease-out),
-    border-color var(--cp-dur-fast) var(--cp-ease-out),
     color var(--cp-dur-fast) var(--cp-ease-out),
-    box-shadow var(--cp-dur-fast) var(--cp-ease-out),
     transform var(--cp-dur-fast) var(--cp-spring);
 }
 
@@ -393,11 +435,8 @@
 }
 
 .cp-auth-theme-pill button.is-active {
-  background: var(--cp-surface-active);
-  border-color: var(--cp-border-active);
   color: var(--cp-text-primary);
   font-weight: 700;
-  box-shadow: var(--cp-shadow-sm), var(--cp-rim-elevated);
 }
 
 .cp-auth-theme-pill button.is-active svg {
@@ -438,8 +477,9 @@
   color: var(--cp-text-muted);
 }
 
-/* Segmented tabs */
+/* Segmented tabs with spring sliding thumb */
 .cp-auth-seg {
+  position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.25rem;
@@ -450,7 +490,29 @@
   box-shadow: var(--cp-shadow-well);
 }
 
+.cp-auth-seg-thumb {
+  position: absolute;
+  top: 0.25rem;
+  bottom: 0.25rem;
+  left: 0.25rem;
+  width: calc((100% - 0.75rem) / 2);
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-surface-active);
+  border: 1px solid var(--cp-border-active);
+  box-shadow: var(--cp-shadow-sm), var(--cp-rim-elevated);
+  pointer-events: none;
+  z-index: 0;
+  transform: translateX(0);
+  transition: transform var(--cp-dur-base) var(--cp-spring);
+}
+
+.cp-auth-seg[data-active-index="1"] .cp-auth-seg-thumb {
+  transform: translateX(calc(100% + 0.25rem));
+}
+
 .cp-auth-seg button {
+  position: relative;
+  z-index: 1;
   min-height: 2.25rem;
   padding: 0.5rem 0.75rem;
   border-radius: var(--cp-radius-sm);
@@ -462,9 +524,7 @@
   cursor: pointer;
   transition:
     background-color var(--cp-dur-fast) var(--cp-ease-out),
-    border-color var(--cp-dur-fast) var(--cp-ease-out),
     color var(--cp-dur-fast) var(--cp-ease-out),
-    box-shadow var(--cp-dur-fast) var(--cp-ease-out),
     transform var(--cp-dur-fast) var(--cp-spring);
 }
 
@@ -478,16 +538,32 @@
 }
 
 .cp-auth-seg button.is-active {
-  background: var(--cp-surface-active);
-  border-color: var(--cp-border-active);
   color: var(--cp-text-primary);
   font-weight: 700;
-  box-shadow: var(--cp-shadow-sm), var(--cp-rim-elevated);
 }
 
 .cp-auth-seg button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+/* Crisp icon state micro-swap (no blur on small strokes) */
+.cp-auth-icon-swap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: cp-auth-icon-pop var(--cp-dur-fast) var(--cp-spring) both;
+}
+
+@keyframes cp-auth-icon-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.78);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .cp-auth-owner-banner {
@@ -1407,7 +1483,9 @@
   .cp-auth-oauth-btn,
   .cp-auth-pat-trigger,
   .cp-auth-seg button,
+  .cp-auth-seg-thumb,
   .cp-auth-theme-pill button,
+  .cp-auth-theme-thumb,
   .cp-auth-util-btn,
   .cp-auth-ws-pill,
   .cp-auth-eye-btn,
@@ -1416,7 +1494,9 @@
   .cp-auth-collapse-inner {
     transition: none;
   }
-  .cp-auth-spinner {
+  .cp-auth-spinner,
+  .cp-auth-loop-row,
+  .cp-auth-icon-swap {
     animation: none;
   }
 }

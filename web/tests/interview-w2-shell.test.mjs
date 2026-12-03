@@ -1285,4 +1285,42 @@ test("interview.css uses strictly 3-tier breakpoints (1120px & 768px only), cons
 
   // Respects prefers-reduced-motion
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.ok(css.includes(".ia-nav-hover-pill"), "interview.css must define .ia-nav-hover-pill");
+  assert.ok(css.includes(".ia-nav-active-bar"), "interview.css must define .ia-nav-active-bar");
+});
+
+test("Sidebar nav renders sliding hover pill and vertical active indicator across routes and hover states", async () => {
+  const env = setupShellEnv({ initialRoute: "/chat" });
+  try {
+    const view = await env.mount();
+    const nav = view.root.find((n) => n.type === "nav" && n.props.className === "ia-nav");
+    const hoverPill = () => nav.findByProps({ className: "ia-nav-hover-pill" });
+    const activeBar = () => nav.findByProps({ className: "ia-nav-active-bar" });
+    const links = nav.findAllByType("a");
+
+    assert.equal(activeBar().props["data-visible"], "true");
+    assert.equal(activeBar().props["data-active-index"], 0);
+    assert.equal(hoverPill().props["data-visible"], "false");
+
+    // Hovering an inactive nav item reveals sliding hover pill
+    act(() => {
+      links[1].props.onMouseEnter({ currentTarget: { offsetLeft: 0, offsetTop: 44, offsetWidth: 212, offsetHeight: 40 } });
+    });
+    assert.equal(hoverPill().props["data-visible"], "true");
+    assert.match(String(hoverPill().props.style.transform), /translate3d\(0px, 44px, 0\)/);
+
+    // Leaving nav hides hover pill cleanly
+    act(() => {
+      nav.props.onMouseLeave();
+    });
+    assert.equal(hoverPill().props["data-visible"], "false");
+
+    // Hovering already-active item keeps hover pill hidden
+    act(() => {
+      links[0].props.onMouseEnter({ currentTarget: { offsetLeft: 0, offsetTop: 0, offsetWidth: 212, offsetHeight: 40 } });
+    });
+    assert.equal(hoverPill().props["data-visible"], "false");
+  } finally {
+    await env.cleanup();
+  }
 });

@@ -143,7 +143,9 @@ export default function DeveloperPatView({ onAuthenticated, onBack }: DeveloperP
               onClick={() => setShowToken((v) => !v)}
               aria-label={showToken ? text('隐藏令牌', 'Hide token') : text('显示令牌', 'Show token')}
             >
-              <Icon name={showToken ? 'eye-off' : 'eye'} size={16} />
+              <span key={showToken ? 'eye-off' : 'eye'} className="cp-auth-icon-swap">
+                <Icon name={showToken ? 'eye-off' : 'eye'} size={16} />
+              </span>
             </button>
           </div>
         </div>
