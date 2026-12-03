@@ -726,6 +726,8 @@
 }
 
 .cp-starter-card {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 10px;

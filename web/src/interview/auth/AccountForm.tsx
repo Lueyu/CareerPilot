@@ -8,6 +8,7 @@ import {
 } from '../../api/auth';
 import { useLocale } from '../../i18n';
 import { Icon } from '../kit/Icon';
+import { useSpotlightHover } from '../kit/tactileFeedback';
 import { GitHubBrandIcon, GoogleBrandIcon, WeChatBrandIcon } from './OAuthIcons';
 
 const USERNAME_RE = /^[a-zA-Z0-9_-]{3,32}$/;
@@ -76,6 +77,7 @@ export default function AccountForm({
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLInputElement>(null);
+  const spotlight = useSpotlightHover();
 
   const [mode, setMode] = useState<'login' | 'register'>(() =>
     initialMode === 'register' && registrationEnabled ? 'register' : 'login',
@@ -219,8 +221,9 @@ export default function AccountForm({
 
   return (
     <section
-      className="cp-auth-card"
+      className="cp-auth-card cp-spotlight-card"
       aria-label={mode === 'login' ? text('账号登录', 'Sign in') : text('创建账号', 'Create account')}
+      {...spotlight}
     >
       <div className="cp-auth-card-head">
         <h2>
@@ -236,7 +239,13 @@ export default function AccountForm({
       </div>
 
       {registrationEnabled && (
-        <div className="cp-auth-seg" role="tablist" aria-label={text('登录或注册模式', 'Auth mode')}>
+        <div
+          className="cp-auth-seg"
+          role="tablist"
+          aria-label={text('登录或注册模式', 'Auth mode')}
+          data-active-index={mode === 'register' ? '1' : '0'}
+        >
+          <span className="cp-auth-seg-thumb" aria-hidden="true" />
           <button
             type="button"
             role="tab"
@@ -343,7 +352,9 @@ export default function AccountForm({
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label={showPassword ? text('隐藏密码', 'Hide password') : text('显示密码', 'Show password')}
                   >
-                    <Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
+                    <span key={showPassword ? 'eye-off' : 'eye'} className="cp-auth-icon-swap">
+                      <Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
+                    </span>
                   </button>
                 </div>
 
@@ -389,37 +400,37 @@ export default function AccountForm({
               aria-hidden={mode !== 'register'}
             >
               <div className="cp-auth-collapse-inner cp-auth-collapse-inner--field">
-                <div className="cp-auth-field">
-                  <div className="cp-auth-label-row">
-                    <label htmlFor="cp-auth-confirm">{text('确认密码', 'Confirm password')}</label>
-                    {confirmMismatch && (
-                      <span className="cp-auth-inline-hint is-error">
-                        {text('两次输入的密码不一致', 'Passwords do not match')}
-                      </span>
-                    )}
-                    {confirmMatched && (
-                      <span className="cp-auth-inline-hint is-ok">{text('✓ 密码一致', '✓ Matched')}</span>
-                    )}
+                {mode === 'register' && (
+                  <div className="cp-auth-field">
+                    <div className="cp-auth-label-row">
+                      <label htmlFor="cp-auth-confirm">{text('确认密码', 'Confirm password')}</label>
+                      {confirmMismatch && (
+                        <span className="cp-auth-inline-hint is-error">
+                          {text('两次输入的密码不一致', 'Passwords do not match')}
+                        </span>
+                      )}
+                      {confirmMatched && (
+                        <span className="cp-auth-inline-hint is-ok">{text('✓ 密码一致', '✓ Matched')}</span>
+                      )}
+                    </div>
+                    <div className="cp-auth-input-wrap">
+                      <input
+                        ref={confirmRef}
+                        id="cp-auth-confirm"
+                        name="confirm_password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        aria-invalid={confirmMismatch || undefined}
+                        className="cp-auth-input"
+                        placeholder="••••••••"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        onBlur={() => setTouched((prev) => ({ ...prev, confirm: true }))}
+                      />
+                    </div>
                   </div>
-                  <div className="cp-auth-input-wrap">
-                    <input
-                      ref={confirmRef}
-                      id="cp-auth-confirm"
-                      name="confirm_password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      required={mode === 'register'}
-                      disabled={mode !== 'register'}
-                      tabIndex={mode === 'register' ? undefined : -1}
-                      aria-invalid={confirmMismatch || undefined}
-                      className="cp-auth-input"
-                      placeholder="••••••••"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      onBlur={() => setTouched((prev) => ({ ...prev, confirm: true }))}
-                    />
-                  </div>
-                </div>
+                )}
               </div>
             </div>
           </div>
@@ -433,7 +444,11 @@ export default function AccountForm({
               onClick={() => setRememberMe((v) => !v)}
             >
               <span className="cp-auth-check-box" aria-hidden="true">
-                {rememberMe && <Icon name="check" size={11} />}
+                {rememberMe && (
+                  <span className="cp-auth-icon-swap">
+                    <Icon name="check" size={11} />
+                  </span>
+                )}
               </span>
               <span>{text('记住此设备（30 天免登）', 'Keep me signed in (30 days)')}</span>
             </button>

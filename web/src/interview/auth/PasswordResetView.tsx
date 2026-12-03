@@ -132,7 +132,9 @@ export default function PasswordResetView({ onRecovered, onBack }: PasswordReset
               onClick={() => setShowPw((v) => !v)}
               aria-label={showPw ? text('隐藏密码', 'Hide password') : text('显示密码', 'Show password')}
             >
-              <Icon name={showPw ? 'eye-off' : 'eye'} size={16} />
+              <span key={showPw ? 'eye-off' : 'eye'} className="cp-auth-icon-swap">
+                <Icon name={showPw ? 'eye-off' : 'eye'} size={16} />
+              </span>
             </button>
           </div>
           <div className="cp-auth-strength" aria-live="polite">

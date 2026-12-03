@@ -766,18 +766,25 @@
 
 .interview-app .cp-gauge-arc--PASS {
   stroke: var(--cp-status-pass-fg);
+  stroke-dasharray: var(--gauge-arc-len, 80);
+  animation: cp-gauge-draw-solid 460ms var(--cp-ease-out) both;
+  animation-delay: calc(var(--gauge-arc-index, 0) * 45ms);
 }
 
 .interview-app .cp-gauge-arc--PARTIAL {
   stroke: var(--cp-status-partial-fg);
   stroke-linecap: butt;
   stroke-dasharray: 22 6;
+  animation: cp-gauge-arc-reveal 360ms var(--cp-ease-out) both;
+  animation-delay: calc(var(--gauge-arc-index, 0) * 45ms);
 }
 
 .interview-app .cp-gauge-arc--GAP {
   stroke: var(--cp-status-gap-fg);
   stroke-linecap: butt;
   stroke-dasharray: 9 5;
+  animation: cp-gauge-arc-reveal 360ms var(--cp-ease-out) both;
+  animation-delay: calc(var(--gauge-arc-index, 0) * 45ms);
 }
 
 .interview-app .cp-gauge-arc--UNKNOWN {
@@ -785,6 +792,37 @@
   stroke-linecap: butt;
   stroke-dasharray: 4 5;
   opacity: 0.78;
+  animation: cp-gauge-arc-reveal-muted 360ms var(--cp-ease-out) both;
+  animation-delay: calc(var(--gauge-arc-index, 0) * 45ms);
+}
+
+@keyframes cp-gauge-draw-solid {
+  from {
+    stroke-dashoffset: var(--gauge-arc-len, 80);
+    opacity: 0.25;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes cp-gauge-arc-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cp-gauge-arc-reveal-muted {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.78;
+  }
 }
 
 .interview-app .cp-evidence-gauge-wrap {
@@ -1748,8 +1786,35 @@
   }
 }
 
+/* Restrained Dark-Only Desktop Glass Cursor Spotlight */
+.interview-app .cp-spotlight-card {
+  position: relative;
+}
+
+@media (hover: hover) {
+  .interview-app[data-interview-theme="dark"] .cp-spotlight-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      260px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+      rgba(158, 154, 249, 0.07),
+      transparent 70%
+    );
+    transition: opacity var(--cp-dur-base) var(--cp-ease-out);
+  }
+
+  .interview-app[data-interview-theme="dark"] .cp-spotlight-card:hover::before {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .interview-app .cp-ai-orb,
+  .interview-app .cp-gauge-arc,
   .interview-app .cp-waveform-bar,
   .interview-app .cp-waveform.is-playing .cp-waveform-bar,
   .interview-app .cp-knob.is-ticking .cp-knob-dial,

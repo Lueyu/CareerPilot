@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, useState } from "react";
 import { triggerTactile } from "./tactileFeedback";
 
 type EvidenceStatus = "PASS" | "PARTIAL" | "GAP" | "UNKNOWN";
@@ -125,6 +125,8 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
 
   const gapDeg = count >= 2 ? Math.min(10, 120 / count) : 0;
   const spanDeg = count >= 2 ? 360 / count - gapDeg : 0;
+  const circumference = 2 * Math.PI * GAUGE_OUTER_RADIUS;
+  const arcLength = Number((count >= 2 ? (circumference * spanDeg) / 360 : circumference).toFixed(2));
   const interactive = Boolean(onSelectDomain) && count > 0;
 
   const buildInteractiveProps = (domain: T, titleText: string, isSelected: boolean) => {
@@ -203,6 +205,7 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
                   data-status={status}
                   data-domain-key={domain.key}
                   className={`cp-gauge-arc cp-gauge-arc--${status}${interactive ? " is-interactive" : ""}${isSelected || isHovered ? " is-active" : ""}`}
+                  style={{ "--gauge-arc-len": `${arcLength}`, "--gauge-arc-index": "0" } as CSSProperties}
                   {...buildInteractiveProps(domain, titleText, isSelected)}
                 >
                   <title>{titleText}</title>
@@ -226,6 +229,7 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
                   d={arcPath(GAUGE_CENTER, GAUGE_CENTER, GAUGE_OUTER_RADIUS, start, end)}
                   fill="none"
                   className={`cp-gauge-arc cp-gauge-arc--${status}${interactive ? " is-interactive" : ""}${isSelected || isHovered ? " is-active" : ""}`}
+                  style={{ "--gauge-arc-len": `${arcLength}`, "--gauge-arc-index": String(index) } as CSSProperties}
                   {...buildInteractiveProps(domain, titleText, isSelected)}
                 >
                   <title>{titleText}</title>

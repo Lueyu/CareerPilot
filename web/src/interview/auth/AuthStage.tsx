@@ -4,6 +4,7 @@ import { useInterviewAppearance } from '../appearance';
 import { BrandEmblem } from '../kit/BrandEmblem';
 import { EvidenceGauge, type GaugeDomain } from '../kit/EvidenceGauge';
 import { Icon } from '../kit/Icon';
+import { useSpotlightHover } from '../kit/tactileFeedback';
 
 const PREVIEW_DOMAINS: ReadonlyArray<GaugeDomain> = [
   { key: 'rag', name: 'RAG 架构', current: 4.1, target: 4.0, status: 'PASS' },
@@ -18,6 +19,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
   const locale = useLocale();
   const english = locale === 'en';
   const { dark, setPreference } = useInterviewAppearance();
+  const spotlight = useSpotlightHover();
   const text = (zh: string, en: string) => (english ? en : zh);
 
   return (
@@ -49,7 +51,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
               </p>
             </div>
 
-            <div className="cp-auth-instrument-card">
+            <div className="cp-auth-instrument-card cp-spotlight-card" {...spotlight}>
               <div className="cp-auth-instrument-head">
                 <span className="cp-auth-live-title">
                   <span className="cp-auth-live-dot" aria-hidden="true" />
@@ -141,7 +143,13 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                 <span>{english ? 'English' : '简体中文'}</span>
               </button>
 
-              <div className="cp-auth-theme-pill" role="group" aria-label={text('主题模式', 'Theme mode')}>
+              <div
+                className="cp-auth-theme-pill"
+                role="group"
+                aria-label={text('主题模式', 'Theme mode')}
+                data-active-index={dark ? '1' : '0'}
+              >
+                <span className="cp-auth-theme-thumb" aria-hidden="true" />
                 <button
                   type="button"
                   className={!dark ? 'is-active' : ''}
