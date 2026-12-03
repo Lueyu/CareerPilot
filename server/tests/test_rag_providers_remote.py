@@ -78,7 +78,7 @@ async def test_openai_compatible_embedding_batches_and_formats_qwen3_query(
         seen_batches.append(json)
         n = len(json["input"])
         data = [{"index": i, "embedding": [1.0] + [0.0] * 511} for i in range(n)]
-        return httpx.Response(200, json={"data": data})
+        return httpx.Response(200, json={"data": data}, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
 
@@ -108,10 +108,11 @@ def test_openai_compatible_embedding_falls_back_when_dimensions_rejected(
 
     def fake_post(self: httpx.Client, url: str, *, headers: dict, json: dict) -> httpx.Response:
         calls.append(json)
+        req = httpx.Request("POST", url)
         if "dimensions" in json:
-            return httpx.Response(400, json={"error": "dimensions not supported"})
+            return httpx.Response(400, json={"error": "dimensions not supported"}, request=req)
         data = [{"index": 0, "embedding": [0.5] * 1024}]
-        return httpx.Response(200, json={"data": data})
+        return httpx.Response(200, json={"data": data}, request=req)
 
     monkeypatch.setattr(httpx.Client, "post", fake_post)
     provider = OpenAICompatibleEmbeddingProvider(
@@ -138,12 +139,13 @@ async def test_http_rerank_batches_and_retries_429(monkeypatch: pytest.MonkeyPat
     async def fake_post(self: httpx.AsyncClient, url: str, *, headers: dict, json: dict) -> httpx.Response:
         nonlocal attempts
         attempts += 1
+        req = httpx.Request("POST", url)
         if attempts == 1:
-            return httpx.Response(429, json={"error": "rate limit"})
+            return httpx.Response(429, json={"error": "rate limit"}, request=req)
         n = len(json["documents"])
         batch_sizes.append(n)
         results = [{"index": i, "relevance_score": round(0.9 - i * 0.001, 4)} for i in range(n)]
-        return httpx.Response(200, json={"results": results})
+        return httpx.Response(200, json={"results": results}, request=req)
 
     monkeypatch.setattr("asyncio.sleep", fake_sleep)
     monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
