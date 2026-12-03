@@ -114,6 +114,10 @@ def from_image(raw: bytes, policy: ParserPolicy) -> str:
 
 def extract(suffix: str, raw: bytes, policy: ParserPolicy) -> ParseResult:
     try:
+        if policy.structured_markdown:
+            from app.services.document_markdown import parse_knowledge_bytes_in_process
+
+            return parse_knowledge_bytes_in_process(suffix, raw, policy)
         if suffix == ".docx":
             text = from_docx(raw, policy)
         elif suffix == ".pdf":

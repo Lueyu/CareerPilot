@@ -102,14 +102,18 @@ def _worker_env() -> dict[str, str]:
 def _read_result(payload: bytes, policy: ParserPolicy) -> ParseResult:
     try:
         frame = json.loads(payload)
-        if not isinstance(frame, dict) or set(frame) != {"text", "chars", "warning", "error", "kind"}:
+        core_keys = {"text", "chars", "warning", "error", "kind"}
+        if not isinstance(frame, dict) or not (core_keys <= set(frame) <= (core_keys | {"meta"})):
+            raise ValueError
+        meta_val = frame.get("meta")
+        if meta_val is not None and not isinstance(meta_val, dict):
             raise ValueError
         if (any(not isinstance(frame[k], str) for k in ("text", "warning", "error", "kind"))
                 or type(frame["chars"]) is not int or not 0 <= frame["chars"] <= policy.input_bytes * 100
                 or len(frame["text"]) > policy.text_chars or len(frame["error"]) > 2048
                 or len(frame["warning"]) > 512 or frame["kind"] not in {"", *ErrorKind}
                 or bool(frame["error"]) != bool(frame["kind"])
-                or (frame["error"] and (frame["text"] or frame["chars"]))
+                or (frame["error"] and (frame["text"] or frame["chars"] or meta_val))
                 or (not frame["error"] and (not frame["text"] or frame["chars"] < len(frame["text"])))
                 or (policy.reject_long_text and frame["chars"] > policy.text_chars)):
             raise ValueError
@@ -156,12 +160,14 @@ def parse_document(suffix: str, raw: bytes, policy: ParserPolicy,
             except (BrokenPipeError, OSError):
                 pass
 
+        max_proto = policy.protocol_bytes
+
         def read_output():
             try:
                 while chunk := process.stdout.read(4096):
-                    remaining = MAX_PROTOCOL_BYTES + 1 - len(output)
+                    remaining = max_proto + 1 - len(output)
                     output.extend(chunk[:remaining])
-                    if len(output) > MAX_PROTOCOL_BYTES:
+                    if len(output) > max_proto:
                         overflow.set()
                         break
             except OSError:
