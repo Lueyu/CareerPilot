@@ -2363,3 +2363,94 @@ test("LiveWaveform interactive scrubbing, EvidenceGauge domain selection, and ta
     act(() => view.unmount());
   }
 });
+
+test("v4.7 polish foundation: semantic contrast/elevation tokens, rem type scale, unified auth icons, and color-blind EvidenceGauge legend & dash patterns", async () => {
+  const rawTokens = stripCssComments(await readFile(TOKENS_CSS_PATH, "utf8"));
+  const lightProps = parseCustomProperties(extractCssBlock(rawTokens, ".interview-app"));
+  const darkProps = parseCustomProperties(extractCssBlock(rawTokens, '.interview-app[data-interview-theme="dark"]'));
+
+  assert.equal((darkProps.get("--cp-text-muted") ?? "").toLowerCase(), "#9898aa");
+  for (const token of [
+    "--cp-text-placeholder",
+    "--cp-border-control",
+    "--cp-border-control-hover",
+    "--cp-surface-card",
+    "--cp-surface-recessed",
+    "--cp-surface-active",
+    "--cp-border-active",
+    "--cp-focus-ring",
+    "--cp-rim-elevated",
+  ]) {
+    assert.ok(lightProps.has(token), `Light theme missing ${token}`);
+    assert.ok(darkProps.has(token), `Dark theme missing ${token}`);
+  }
+  for (const fontToken of [
+    "--cp-font-size-xs",
+    "--cp-font-size-sm",
+    "--cp-font-size-base",
+    "--cp-font-size-md",
+    "--cp-font-size-lg",
+    "--cp-font-size-hero",
+  ]) {
+    assert.match(lightProps.get(fontToken) ?? "", /rem/, `${fontToken} must use rem units`);
+  }
+
+  // Unified lucide icons for Auth UI
+  const iconsView = renderElement(
+    h(
+      "div",
+      null,
+      h(Icon, { name: "eye", size: 16 }),
+      h(Icon, { name: "eye-off", size: 16 }),
+      h(Icon, { name: "shield-check", size: 14 }),
+      h(Icon, { name: "terminal", size: 14 }),
+      h(Icon, { name: "globe", size: 14 }),
+    ),
+  );
+  try {
+    const svgs = iconsView.root.findAllByType("svg");
+    assert.equal(svgs.length, 5);
+    for (const svg of svgs) {
+      assert.equal(svg.props.strokeWidth, 1.5);
+    }
+  } finally {
+    act(() => iconsView.unmount());
+  }
+
+  // EvidenceGauge non-color dash patterns, mount draw animation & dark spotlight in kit.css
+  const rawKitCss = stripCssComments(await readFile(KIT_CSS_PATH, "utf8"));
+  assert.match(rawKitCss, /\.cp-gauge-arc--PARTIAL\s*\{[^}]*stroke-dasharray:/);
+  assert.match(rawKitCss, /\.cp-gauge-arc--GAP\s*\{[^}]*stroke-dasharray:/);
+  assert.match(rawKitCss, /\.cp-gauge-arc--UNKNOWN\s*\{[^}]*stroke-dasharray:/);
+  assert.match(rawKitCss, /@keyframes\s+cp-gauge-draw-solid/);
+  assert.match(rawKitCss, /\.cp-spotlight-card::before/);
+  assert.match(rawTokens, /data-theme-transition="true"/);
+
+  // EvidenceGauge optional color-blind legend emits zero Chinese when English labels are passed
+  const gaugeWithLegend = renderElement(
+    h(EvidenceGauge, {
+      domains: [
+        { key: "rag", name: "RAG", current: 4.1, target: 4.0, status: "PASS" },
+        { key: "ctx", name: "Context", current: 3.1, target: 4.0, status: "PARTIAL" },
+        { key: "sys", name: "Systems", current: 2.0, target: 4.0, status: "GAP" },
+        { key: "eval", name: "Eval", current: null, target: 4.0, status: "UNKNOWN" },
+      ],
+      subtitle: "evidenced",
+      unknownLabel: "UNKNOWN",
+      showLegend: true,
+      legendLabels: { pass: "Pass", partial: "Partial", gap: "Gap", unknown: "Unknown" },
+    }),
+  );
+  try {
+    const legend = gaugeWithLegend.root.findByProps({ className: "cp-gauge-legend" });
+    const serialized = JSON.stringify(gaugeWithLegend.toJSON());
+    assert.ok(legend, "Expected cp-gauge-legend when showLegend is true");
+    assert.match(serialized, /Pass/);
+    assert.match(serialized, /Partial/);
+    assert.match(serialized, /Gap/);
+    assert.match(serialized, /Unknown/);
+    assert.equal(/[\u4e00-\u9fff]/.test(serialized), false, "English legend must emit zero Chinese");
+  } finally {
+    act(() => gaugeWithLegend.unmount());
+  }
+});

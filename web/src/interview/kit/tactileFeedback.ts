@@ -327,6 +327,7 @@ export function useTactileFeedback() {
 /** Tracks pointer coordinates relative to an element for subtle 240px specular spotlight hover. */
 export function useSpotlightHover() {
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    if (event.pointerType === "touch") return;
     const el = event.currentTarget;
     if (!el || typeof el.getBoundingClientRect !== "function" || !el.style) return;
     const rect = el.getBoundingClientRect();

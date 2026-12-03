@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, useState } from "react";
 import { triggerTactile } from "./tactileFeedback";
 
 type EvidenceStatus = "PASS" | "PARTIAL" | "GAP" | "UNKNOWN";
@@ -11,6 +11,13 @@ export type GaugeDomain = {
   status?: string;
 };
 
+export type EvidenceGaugeLegendLabels = {
+  pass: string;
+  partial: string;
+  gap: string;
+  unknown: string;
+};
+
 type EvidenceGaugeProps<T extends GaugeDomain = GaugeDomain> = {
   domains: ReadonlyArray<T>;
   size?: number;
@@ -18,6 +25,8 @@ type EvidenceGaugeProps<T extends GaugeDomain = GaugeDomain> = {
   unknownLabel?: string;
   selectedKey?: string | null;
   onSelectDomain?: (domain: T) => void;
+  showLegend?: boolean;
+  legendLabels?: EvidenceGaugeLegendLabels;
 };
 
 const GAUGE_CENTER = 84;
@@ -87,6 +96,13 @@ function formatArcTitle(domain: GaugeDomain, status: EvidenceStatus, unknownLabe
   return `${domain.name} · ${safeCurrent} / ${safeTarget}`;
 }
 
+const DEFAULT_LEGEND_LABELS: EvidenceGaugeLegendLabels = {
+  pass: "达标",
+  partial: "部分",
+  gap: "待补",
+  unknown: "未知",
+};
+
 /** Segmented capability evidence ring strictly separating UNKNOWN from zero. */
 export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
   domains,
@@ -95,6 +111,8 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
   unknownLabel = "未知",
   selectedKey,
   onSelectDomain,
+  showLegend = false,
+  legendLabels,
 }: EvidenceGaugeProps<T>) {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const safeSize = Number.isFinite(size) && size > 0 ? size : 156;
@@ -107,6 +125,8 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
 
   const gapDeg = count >= 2 ? Math.min(10, 120 / count) : 0;
   const spanDeg = count >= 2 ? 360 / count - gapDeg : 0;
+  const circumference = 2 * Math.PI * GAUGE_OUTER_RADIUS;
+  const arcLength = Number((count >= 2 ? (circumference * spanDeg) / 360 : circumference).toFixed(2));
   const interactive = Boolean(onSelectDomain) && count > 0;
 
   const buildInteractiveProps = (domain: T, titleText: string, isSelected: boolean) => {
@@ -136,7 +156,8 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
     };
   };
 
-  return (
+  const legend = legendLabels ?? DEFAULT_LEGEND_LABELS;
+  const ring = (
     <div
       className="cp-evidence-gauge"
       role={interactive ? "group" : "img"}
@@ -184,6 +205,7 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
                   data-status={status}
                   data-domain-key={domain.key}
                   className={`cp-gauge-arc cp-gauge-arc--${status}${interactive ? " is-interactive" : ""}${isSelected || isHovered ? " is-active" : ""}`}
+                  style={{ "--gauge-arc-len": `${arcLength}`, "--gauge-arc-index": "0" } as CSSProperties}
                   {...buildInteractiveProps(domain, titleText, isSelected)}
                 >
                   <title>{titleText}</title>
@@ -207,6 +229,7 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
                   d={arcPath(GAUGE_CENTER, GAUGE_CENTER, GAUGE_OUTER_RADIUS, start, end)}
                   fill="none"
                   className={`cp-gauge-arc cp-gauge-arc--${status}${interactive ? " is-interactive" : ""}${isSelected || isHovered ? " is-active" : ""}`}
+                  style={{ "--gauge-arc-len": `${arcLength}`, "--gauge-arc-index": String(index) } as CSSProperties}
                   {...buildInteractiveProps(domain, titleText, isSelected)}
                 >
                   <title>{titleText}</title>
@@ -222,6 +245,42 @@ export function EvidenceGauge<T extends GaugeDomain = GaugeDomain>({
         </span>
         <span className="cp-gauge-sub">{subtitle}</span>
       </div>
+    </div>
+  );
+
+  if (!showLegend) {
+    return ring;
+  }
+
+  return (
+    <div className="cp-evidence-gauge-wrap">
+      {ring}
+      <ul className="cp-gauge-legend">
+        <li className="cp-gauge-legend-item">
+          <span className="cp-gauge-legend-mark cp-gauge-legend-mark--PASS" aria-hidden="true">
+            ✓
+          </span>
+          <span>{legend.pass}</span>
+        </li>
+        <li className="cp-gauge-legend-item">
+          <span className="cp-gauge-legend-mark cp-gauge-legend-mark--PARTIAL" aria-hidden="true">
+            ◐
+          </span>
+          <span>{legend.partial}</span>
+        </li>
+        <li className="cp-gauge-legend-item">
+          <span className="cp-gauge-legend-mark cp-gauge-legend-mark--GAP" aria-hidden="true">
+            !
+          </span>
+          <span>{legend.gap}</span>
+        </li>
+        <li className="cp-gauge-legend-item">
+          <span className="cp-gauge-legend-mark cp-gauge-legend-mark--UNKNOWN" aria-hidden="true">
+            ◌
+          </span>
+          <span>{legend.unknown}</span>
+        </li>
+      </ul>
     </div>
   );
 }

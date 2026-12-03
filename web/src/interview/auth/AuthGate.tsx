@@ -277,7 +277,8 @@ function AuthGateCore({
       setPendingRecovery(null);
       setScreen('account');
       setReady(false);
-      void authApi.providers().then(setProviders).catch(() => undefined);
+      // Keep cached providers visible to prevent async OAuth layout pop-in, then refresh quietly
+      void authApi.providers().then((next) => setProviders((prev) => next ?? prev)).catch(() => undefined);
     }
   }, []);
 
