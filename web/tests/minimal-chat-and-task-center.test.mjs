@@ -9,9 +9,11 @@ import { getLocale, setLocale } from "../src/i18n.ts";
 import { InterviewAppearance } from "../src/interview/appearance.tsx";
 import InterviewShell from "../src/interview/InterviewShell.tsx";
 import ChatWorkspace from "../src/interview/chat/ChatWorkspace.tsx";
+import Composer from "../src/interview/chat/Composer.tsx";
 import { ExamConfiguration } from "../src/interview/exam/ExamConfiguration.tsx";
 
 const TASKS_CSS_PATH = new URL("../src/interview/tasks/tasks.css", import.meta.url);
+const CHAT_CSS_PATH = new URL("../src/interview/chat/chat.css", import.meta.url);
 
 function textContent(node) {
   if (node == null || typeof node === "boolean") return "";
@@ -731,6 +733,84 @@ test("Retry replaces failed inline card, dismiss deletes task, and Clear persist
   } finally {
     if (view) await act(async () => view.unmount());
     router.dispose();
+    env.cleanup();
+  }
+});
+
+test("Composer inner textarea is borderless/transparent, auto-grows cleanly, and enables vertical scrolling only past max height", async () => {
+  const env = setupBrowserGlobals();
+  const prevGetComputedStyle = globalThis.window.getComputedStyle;
+  globalThis.window.getComputedStyle = () => ({
+    lineHeight: "22px",
+    paddingTop: "4px",
+    paddingBottom: "4px",
+  });
+
+  const mockNode = {
+    scrollHeight: 32,
+    style: { height: "", overflowY: "" },
+    focus() {},
+  };
+
+  let view;
+  try {
+    const renderComposer = (input) =>
+      h(Composer, {
+        input,
+        put() {},
+        role: null,
+        selectRole() {},
+        palette: false,
+        togglePalette() {},
+        start() {},
+        open() {},
+        send() {},
+        disabled: false,
+        running: false,
+        interrupt() {},
+      });
+
+    act(() => {
+      view = create(renderComposer(""), {
+        createNodeMock: (el) => (el.type === "textarea" ? mockNode : null),
+      });
+    });
+
+    const textarea = view.root.findByType("textarea");
+    assert.equal(textarea.props.className, "ia-composer-input");
+    assert.equal(textarea.props.rows, 1);
+    assert.equal(mockNode.style.height, "32px");
+    assert.equal(mockNode.style.overflowY, "hidden");
+
+    // Multi-line under cap: grows height without showing scrollbar
+    mockNode.scrollHeight = 110;
+    act(() => {
+      view.update(renderComposer("line1\nline2\nline3\nline4"));
+    });
+    assert.equal(mockNode.style.height, "110px");
+    assert.equal(mockNode.style.overflowY, "hidden");
+
+    // Exceeds cap (8 lines * 22 + 8 = 184px): clamps height and enables scroll
+    mockNode.scrollHeight = 420;
+    act(() => {
+      view.update(renderComposer("line\n".repeat(20)));
+    });
+    assert.equal(mockNode.style.height, "184px");
+    assert.equal(mockNode.style.overflowY, "auto");
+
+    // CSS specificity beats .ia-chat :is(input..., textarea) and removes border/background/arrow buttons
+    const chatCss = await readFile(CHAT_CSS_PATH, "utf8");
+    const rule = chatCss.match(
+      /\.ia-chat\s+\.ia-chat-composer\s+\.ia-chat-composer-box\s+textarea\.ia-composer-input\s*\{([^}]+)\}/,
+    );
+    assert.ok(rule, "chat.css must define high-specificity seamless rule for textarea.ia-composer-input");
+    assert.match(rule[1], /border:\s*0;/);
+    assert.match(rule[1], /background:\s*transparent;/);
+    assert.match(rule[1], /outline:\s*none;/);
+    assert.match(chatCss, /textarea\.ia-composer-input::-webkit-scrollbar-button\s*\{[^}]*display:\s*none;/);
+  } finally {
+    globalThis.window.getComputedStyle = prevGetComputedStyle;
+    if (view) act(() => view.unmount());
     env.cleanup();
   }
 });

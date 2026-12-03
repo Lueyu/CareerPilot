@@ -1051,7 +1051,10 @@
 }
 
 .ia-chat-composer-box:focus-within {
-  border-color: var(--cp-accent-border);
+  border-color: var(--cp-accent-solid);
+  box-shadow:
+    0 0 0 3px var(--cp-accent-tint),
+    var(--cp-shadow-ceramic);
 }
 
 .ia-chat-composer-box.is-mock-answer {
@@ -1094,19 +1097,56 @@
   font-size: 11.5px;
 }
 
-.ia-chat .ia-chat-composer-box textarea {
+/* Higher specificity than .ia-chat :is(input:not(...), select, textarea) so inner input stays seamless */
+.ia-chat .ia-chat-composer .ia-chat-composer-box textarea.ia-composer-input {
+  width: 100%;
+  min-width: 0;
   border: 0;
-  border-radius: var(--cp-radius-xs);
-  padding: 4px 6px;
-  min-height: 36px;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  padding: 4px 2px;
+  min-height: 28px;
   max-height: 200px;
   background: transparent;
+  color: var(--cp-text-primary);
+  font-size: 14.5px;
   line-height: 1.55;
   resize: none;
-  overflow-y: auto;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cp-border-control) transparent;
 }
 
-.ia-chat .ia-chat-composer-box textarea::placeholder {
+.ia-chat .ia-chat-composer .ia-chat-composer-box textarea.ia-composer-input:focus,
+.ia-chat .ia-chat-composer .ia-chat-composer-box textarea.ia-composer-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.ia-chat .ia-chat-composer .ia-chat-composer-box textarea.ia-composer-input::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ia-chat .ia-chat-composer .ia-chat-composer-box textarea.ia-composer-input::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ia-chat .ia-chat-composer .ia-chat-composer-box textarea.ia-composer-input::-webkit-scrollbar-thumb {
+  background: var(--cp-border-control);
+  border-radius: var(--cp-radius-full);
+}
+
+.ia-chat .ia-chat-composer .ia-chat-composer-box textarea.ia-composer-input::-webkit-scrollbar-thumb:hover {
+  background: var(--cp-border-control-hover);
+}
+
+.ia-chat .ia-chat-composer .ia-chat-composer-box textarea.ia-composer-input::-webkit-scrollbar-button {
+  display: none;
+}
+
+.ia-chat .ia-chat-composer .ia-chat-composer-box textarea.ia-composer-input::placeholder {
   color: var(--cp-text-muted);
 }
 
@@ -2263,6 +2303,11 @@
 
 .ia-chat-composer--minimal .ia-chat-composer-box {
   padding: 12px 14px 10px;
+}
+
+.ia-chat-composer--minimal .ia-composer-minimal-bar {
+  border-top: 0;
+  padding-top: 2px;
 }
 
 .ia-composer-minimal-bar {
