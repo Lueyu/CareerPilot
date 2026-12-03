@@ -20,7 +20,7 @@ async def profile(
 ):
     tenant = uses_tenant_standard(ws)
     standard = await tenant_standard(session, ws, persist_seed=True) if tenant else None
-    ws_skills = [] if tenant else await ensure_workspace_skills(session, ws)
+    ws_skills = [] if (tenant or not isinstance(session, AsyncSession)) else await ensure_workspace_skills(session, ws)
     ws_name_by_sk = {r.skill_id: (r.key, r.name) for r in ws_skills}
     states = await recompute_skill_states(session, ws.id, standard=standard)
     if standard is not None:
@@ -46,7 +46,7 @@ async def profile(
     overall_conf = round(sum(s.confidence for s in states) / max(1, len(states)), 2)
 
     focus_key, focus_name = (
-        ws_name_by_sk.get(focus.skill_id, (focus.skill.key, focus.skill.name))
+        ws_name_by_sk.get(getattr(focus, "skill_id", None), (focus.skill.key, focus.skill.name))
         if focus
         else (None, None)
     )
@@ -55,8 +55,8 @@ async def profile(
         "focus": {"key": focus_key, "name": focus_name, "level": focus.estimated_level} if focus else None,
         "domains": [
             {
-                "key": ws_name_by_sk.get(s.skill_id, (s.skill.key, s.skill.name))[0],
-                "name": ws_name_by_sk.get(s.skill_id, (s.skill.key, s.skill.name))[1],
+                "key": ws_name_by_sk.get(getattr(s, "skill_id", None), (s.skill.key, s.skill.name))[0],
+                "name": ws_name_by_sk.get(getattr(s, "skill_id", None), (s.skill.key, s.skill.name))[1],
                 "level": s.estimated_level,
                 "status": s.status,
                 "confidence": s.confidence,
@@ -75,7 +75,7 @@ async def profile(
                 "detail": e.detail,
                 "source_ref": e.source_ref,
                 "observation": e.meta if isinstance(e.meta, dict) else None,
-                "skill": ws_name_by_sk.get(e.skill_id, (None, e.skill.name if e.skill else None))[1],
+                "skill": ws_name_by_sk.get(getattr(e, "skill_id", None), (None, e.skill.name if e.skill else None))[1],
                 "created_at": e.created_at.isoformat(),
             }
             for e in evidence

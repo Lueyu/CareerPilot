@@ -91,7 +91,7 @@ async def recompute_skill_states(session: AsyncSession, workspace_id: int, *, st
         ).scalars().all()
         targets = {t.skill_id: t.target_level for t in rows}
     else:
-        ws = await session.get(Workspace, workspace_id)
+        ws = await session.get(Workspace, workspace_id) if isinstance(session, AsyncSession) else None
         if ws is not None:
             ws_skills = await ensure_workspace_skills(session, ws)
             if ws_skills:

@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.main import app
-from app.models import Evidence, JobStandard, JobStandardTarget, Skill, SkillState, Workspace
+from app.models import Evidence, JobStandard, JobStandardTarget, Skill, SkillState, User, Workspace
 from app.models.auth import AuthAccount, AuthSession, AuthThrottle
 
 
@@ -68,12 +68,14 @@ async def test_legacy_workspace_clones_eight_skills_losslessly_and_preserves_evi
         db_session.add(agent)
     await db_session.flush()
 
+    created_std = False
     std = (
         await db_session.execute(
             select(JobStandard).where(JobStandard.role == "AI Agent 应用开发工程师", JobStandard.is_seed.is_(True))
         )
     ).scalar_one_or_none()
     if std is None:
+        created_std = True
         std = JobStandard(role="AI Agent 应用开发工程师", level="P6", version="seed-test", is_seed=True)
         db_session.add(std)
         await db_session.flush()
@@ -141,6 +143,9 @@ async def test_legacy_workspace_clones_eight_skills_losslessly_and_preserves_evi
     await db_session.execute(delete(Evidence).where(Evidence.workspace_id == legacy_ws.id))
     await db_session.execute(delete(SkillState).where(SkillState.workspace_id == legacy_ws.id))
     await db_session.execute(delete(Workspace).where(Workspace.id == legacy_ws.id))
+    if created_std:
+        await db_session.execute(delete(JobStandardTarget).where(JobStandardTarget.standard_id == std.id))
+        await db_session.execute(delete(JobStandard).where(JobStandard.id == std.id))
     await db_session.commit()
 
 
@@ -213,4 +218,5 @@ async def test_non_ai_workspace_gets_isolated_custom_competency_tree_without_pol
     await db_session.execute(delete(AuthSession))
     await db_session.execute(delete(AuthAccount))
     await db_session.execute(delete(Workspace).where(Workspace.slug.like("u-%")))
+    await db_session.execute(delete(User).where(User.email.like("acct-%@accounts.local.invalid")))
     await db_session.commit()

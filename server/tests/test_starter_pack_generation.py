@@ -13,7 +13,7 @@ from sqlalchemy import delete, select
 from types import SimpleNamespace
 
 from app.main import app
-from app.models import AppSetting, Question, Workspace
+from app.models import AppSetting, Question, User, Workspace
 from app.models.auth import AuthAccount, AuthSession, AuthThrottle
 from app.services.interview_exam import LiveExamPaperSchema, LiveExamQuestionSchema, LiveRubricPoint
 from app.services.secret_storage import seal_setting
@@ -190,7 +190,12 @@ async def test_starter_pack_gracefully_degrades_when_llm_unconfigured_and_genera
         assert len(captured_prompts) == 1
 
     await db_session.execute(delete(Question).where(Question.workspace_id == ws_id))
+    await db_session.execute(
+        delete(AppSetting).where(AppSetting.key.like("ws:%:llm") | (AppSetting.key == "llm_sharing"))
+    )
     await db_session.execute(delete(AuthSession))
+    await db_session.execute(delete(AuthThrottle))
     await db_session.execute(delete(AuthAccount))
     await db_session.execute(delete(Workspace).where(Workspace.slug.like("u-%")))
+    await db_session.execute(delete(User).where(User.email.like("acct-%@accounts.local.invalid")))
     await db_session.commit()
