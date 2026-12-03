@@ -1,11 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   authApi,
+  type DeveloperTokenItem,
   type LinkedIdentity,
   type LlmSharingPayload,
   type OAuthProviderOption,
   type WorkspaceLlmConfigPayload,
 } from '../../api/auth';
+import { getWorkspace } from '../../api/client';
+import { beginCookieWorkspace } from '../../api/localTransport';
 import { useWorkspaceSession } from '../../components/WorkspaceLogin';
 import { useLocale } from '../../i18n';
 import { Icon } from '../kit/Icon';
@@ -16,12 +19,28 @@ import { useOnboarding } from '../onboarding/OnboardingContext';
 export default function AccountSecuritySection() {
   const english = useLocale() === 'en';
   const text = (zh: string, en: string) => (english ? en : zh);
-  const { account, isOwner, authMethod, canSignOut, signOut, refreshSession } = useWorkspaceSession();
+  const {
+    account,
+    isOwner,
+    accountTier,
+    activeWorkspace,
+    authMethod,
+    canSignOut,
+    signOut,
+    refreshSession,
+  } = useWorkspaceSession();
   const { replayWizard, replayTour } = useOnboarding();
+  const effectiveTier = accountTier ?? account?.account_tier ?? 'standard';
+  const currentWorkspace = activeWorkspace || getWorkspace();
 
   const [linked, setLinked] = useState<LinkedIdentity[]>([]);
   const [providers, setProviders] = useState<OAuthProviderOption[]>([]);
   const [wechatLinkOpen, setWechatLinkOpen] = useState(false);
+
+  // Explicit Owner claim state
+  const [claimToken, setClaimToken] = useState('');
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimMessage, setClaimMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Password change state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -32,6 +51,13 @@ export default function AccountSecuritySection() {
   // Owner shared-LLM toggle state
   const [sharing, setSharing] = useState<LlmSharingPayload | null>(null);
   const [sharingBusy, setSharingBusy] = useState(false);
+
+  // Owner Developer Access Tokens state
+  const [devTokens, setDevTokens] = useState<DeveloperTokenItem[]>([]);
+  const [devNote, setDevNote] = useState('');
+  const [devDays, setDevDays] = useState(90);
+  const [newlyMintedToken, setNewlyMintedToken] = useState<string | null>(null);
+  const [devBusy, setDevBusy] = useState(false);
 
   // Non-owner workspace BYOK state
   const [wsLlm, setWsLlm] = useState<WorkspaceLlmConfigPayload | null>(null);
@@ -53,6 +79,10 @@ export default function AccountSecuritySection() {
 
     if (isOwner) {
       void authApi.llmSharing().then(setSharing).catch(() => undefined);
+      void authApi
+        .listDeveloperTokens()
+        .then((res) => setDevTokens(Array.isArray(res?.items) ? res.items : []))
+        .catch(() => undefined);
     } else {
       void authApi
         .workspaceLlm()
@@ -156,6 +186,44 @@ export default function AccountSecuritySection() {
     }
   }
 
+  async function handleClaimOwner(e?: { preventDefault?: () => void }) {
+    e?.preventDefault?.();
+    if (claimBusy) return;
+    const trimmed = claimToken.trim();
+    if (!trimmed) {
+      setClaimMessage({
+        ok: false,
+        text: text('请输入服务端配置的 API_TOKEN。', 'Please enter the server API_TOKEN.'),
+      });
+      return;
+    }
+    setClaimBusy(true);
+    setClaimMessage(null);
+    try {
+      const resp = await authApi.claimOwner(trimmed);
+      setClaimToken('');
+      beginCookieWorkspace(resp.workspace.slug, resp.account?.id ?? account?.id ?? null);
+      await refreshSession();
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('interview-context-changed'));
+      }
+      setClaimMessage({
+        ok: true,
+        text: text(
+          `已成功认领实例管理员（Owner），并已切换至 ${resp.workspace.slug} 工作区。`,
+          `Successfully claimed Owner privileges and switched to ${resp.workspace.slug}.`,
+        ),
+      });
+    } catch (err) {
+      setClaimMessage({
+        ok: false,
+        text: err instanceof Error ? err.message : text('认领失败，请核对 API_TOKEN。', 'Owner claim failed.'),
+      });
+    } finally {
+      setClaimBusy(false);
+    }
+  }
+
   function renderIcon(id: string) {
     if (id === 'google') return <GoogleBrandIcon />;
     if (id === 'wechat') return <WeChatBrandIcon />;
@@ -190,7 +258,20 @@ export default function AccountSecuritySection() {
       {/* 2. Account Identity, Password & Linked OAuth Providers */}
       <section className="ia-settings-card">
         <div className="ia-settings-card-head">
-          <h2>{text('账号安全与第三方绑定', 'Account Security & Connected Platforms')}</h2>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+            <h2 style={{ margin: 0 }}>{text('账号安全与第三方绑定', 'Account Security & Connected Platforms')}</h2>
+            <span
+              className="cp-sec-oauth-pill is-linked"
+              data-testid="cp-account-tier-badge"
+              style={{ fontSize: 12, padding: '2px 8px' }}
+            >
+              {isOwner
+                ? text('实例管理员 Owner', 'Instance Owner')
+                : effectiveTier === 'developer'
+                  ? text('开发者 Developer', 'Developer')
+                  : text('普通用户 Standard', 'Standard')}
+            </span>
+          </div>
           <p>
             {account
               ? text(
@@ -199,7 +280,22 @@ export default function AccountSecuritySection() {
                 )
               : text('当前为开发者 PAT 令牌会话。', 'Signed in via Developer Personal Access Token.')}
           </p>
+          <p
+            data-testid="cp-tenant-isolation-summary"
+            style={{ fontSize: 12, color: 'var(--cp-text-muted)', marginTop: 4 }}
+          >
+            {text(
+              `租户物理隔离已启用 · 当前激活空间：${currentWorkspace}（单账号最多 3 个自有空间，跨账号 100% 物理隔离）`,
+              `Physical tenant isolation active · Workspace: ${currentWorkspace} (up to 3 private workspaces per account)`,
+            )}
+          </p>
         </div>
+
+        {isOwner && claimMessage?.ok && (
+          <div role="status" className="cp-ob-prefill-banner" style={{ marginBottom: 12 }}>
+            <span>{claimMessage.text}</span>
+          </div>
+        )}
 
         {account && (
           <>
@@ -300,6 +396,57 @@ export default function AccountSecuritySection() {
         )}
       </section>
 
+      {/* 2.5 Explicit Owner Claim Gate (non-owner Cookie accounts only) */}
+      {!isOwner && account !== null && (
+        <section className="ia-settings-card" data-testid="cp-claim-owner-card">
+          <div className="ia-settings-card-head">
+            <h2>{text('实例管理员（Owner）显式认领门禁', 'Explicit Instance Owner Claim Gate')}</h2>
+            <p>
+              {text(
+                '公网注册默认不自动授予管理员权限。若你是本实例部署者，请输入服务端环境变量配置的 API_TOKEN 显式认领 Owner 身份并接管 personal 工作区。',
+                'Public sign-ups never auto-claim Owner rights. Enter the server API_TOKEN to explicitly claim Owner privileges and take over the personal workspace.',
+              )}
+            </p>
+          </div>
+          <form className="cp-auth-form" onSubmit={(e) => void handleClaimOwner(e)} style={{ maxWidth: 460 }}>
+            <div className="cp-auth-field">
+              <div className="cp-auth-label-row">
+                <label htmlFor="cp-claim-owner-token">{text('服务端 API_TOKEN', 'Server API_TOKEN')}</label>
+              </div>
+              <input
+                id="cp-claim-owner-token"
+                data-testid="cp-claim-owner-input"
+                type="password"
+                autoComplete="off"
+                className="cp-auth-input is-mono"
+                placeholder={text('粘贴服务端配置的 API_TOKEN', 'Paste server API_TOKEN')}
+                value={claimToken}
+                onChange={(e) => setClaimToken(e.target.value)}
+              />
+            </div>
+            {claimMessage && (
+              <div
+                role={claimMessage.ok ? 'status' : 'alert'}
+                className={claimMessage.ok ? 'cp-ob-prefill-banner' : 'cp-auth-alert'}
+              >
+                <span>{claimMessage.text}</span>
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                data-testid="cp-claim-owner-btn"
+                className="cp-auth-secondary-btn"
+                disabled={claimBusy}
+                onClick={(e) => void handleClaimOwner(e)}
+              >
+                {claimBusy ? text('验证认领中…', 'Verifying…') : text('验证并认领 Owner', 'Verify & Claim Owner')}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
       {/* 3. Owner Shared Default Model Policy OR Member BYOK Section */}
       {isOwner && sharing && (
         <section className="ia-settings-card">
@@ -392,6 +539,109 @@ export default function AccountSecuritySection() {
               )}
             </div>
           </form>
+        </section>
+      )}
+
+      {isOwner && (
+        <section className="ia-settings-card">
+          <div className="ia-settings-card-head">
+            <h2>{text('开发者授权令牌签发与吊销（Owner 专属）', 'Developer Access Tokens (Owner Only)')}</h2>
+            <p>
+              {text(
+                '签发高熵令牌 (cp_dev_live_...) 供开发者账号注册与登录以解锁知识库工程透视台。吊销后对应开发者会话立即失效。',
+                'Issue high-entropy tokens (cp_dev_live_...) for Developer accounts. Revoking immediately invalidates bound sessions.',
+              )}
+            </p>
+          </div>
+          <form
+            className="cp-auth-form"
+            style={{ maxWidth: 620 }}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (devBusy) return;
+              setDevBusy(true);
+              try {
+                const created = await authApi.issueDeveloperToken({ note: devNote.trim(), days: devDays });
+                setNewlyMintedToken(created.token || null);
+                setDevNote('');
+                const refreshed = await authApi.listDeveloperTokens();
+                setDevTokens(refreshed.items);
+              } finally {
+                setDevBusy(false);
+              }
+            }}
+          >
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px auto', gap: 10 }}>
+              <input
+                type="text"
+                className="cp-auth-input"
+                value={devNote}
+                onChange={(e) => setDevNote(e.target.value)}
+                placeholder={text('备注用途（例如：本地 RAG 调优账号）', 'Note (e.g. Local RAG tuning)')}
+              />
+              <input
+                type="number"
+                min={1}
+                max={365}
+                className="cp-auth-input is-mono"
+                value={devDays}
+                onChange={(e) => setDevDays(Number(e.target.value) || 90)}
+                aria-label={text('有效天数', 'Valid days')}
+              />
+              <button type="submit" className="cp-auth-secondary-btn" disabled={devBusy}>
+                {devBusy ? text('签发中…', 'Issuing…') : text('+ 签发令牌', '+ Issue token')}
+              </button>
+            </div>
+          </form>
+
+          {newlyMintedToken && (
+            <div className="cp-ob-prefill-banner" role="status" style={{ marginTop: 12 }}>
+              <div>
+                <strong>{text('新令牌已生成（仅明文展示一次，请妥善复制）：', 'New token issued (shown once): ')}</strong>
+                <code style={{ marginLeft: 8, userSelect: 'all' }}>{newlyMintedToken}</code>
+              </div>
+            </div>
+          )}
+
+          {devTokens.length > 0 && (
+            <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {devTokens.map((tok) => (
+                <div
+                  key={tok.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    border: '1px solid var(--cp-border-default)',
+                    fontSize: 12.5,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <code style={{ fontWeight: 700 }}>{tok.token_prefix}…</code>
+                    <span>{tok.bound_username ? `@${tok.bound_username}` : text('未绑定', 'Unbound')}</span>
+                    {tok.note && <span style={{ opacity: 0.75 }}>· {tok.note}</span>}
+                    <span className="ia-inspector-chip">{tok.status}</span>
+                  </div>
+                  {tok.status === 'ACTIVE' && (
+                    <button
+                      type="button"
+                      className="cp-auth-secondary-btn"
+                      onClick={async () => {
+                        await authApi.revokeDeveloperToken(tok.id);
+                        const refreshed = await authApi.listDeveloperTokens();
+                        setDevTokens(refreshed.items);
+                      }}
+                    >
+                      {text('吊销', 'Revoke')}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
 

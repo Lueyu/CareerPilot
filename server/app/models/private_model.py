@@ -12,12 +12,14 @@ class PrivateModelCall(Base):
     __table_args__ = (
         Index("ix_private_model_day", "day"),
         Index("ix_private_model_workspace_day", "workspace_id", "day"),
+        Index("ix_private_model_account_day", "account_id", "day"),
         CheckConstraint("state IN ('RESERVED', 'SETTLED', 'UNKNOWN')"),
         CheckConstraint("reserved_nano_cny >= 0 AND charged_nano_cny >= 0"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     workspace_id: Mapped[int] = mapped_column(BigInteger)
+    account_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     operation: Mapped[str] = mapped_column(String(160))
     day: Mapped[date] = mapped_column(Date)
     provider: Mapped[str] = mapped_column(String(120))

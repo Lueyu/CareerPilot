@@ -37,9 +37,12 @@ from app.services.answer_gen import generate_answer
 from app.services.answer_guides import current_reference, example_for
 from app.services.answer_guides import for_question as teaching_guide_for
 from app.services.bank_practice import (
+    allow_shared_public_bank_clause,
     bank_list_question_clause,
+    is_shared_public_bank_allowed,
     private_library_question_clause,
     study_review_question_clause,
+    visible_question_workspace_clause,
 )
 from app.services.experienced_bank import is_owned_question, list_installed_pack, owned_question_clause
 from app.services.interview_import_text import extract_structured_questions as _extract_structured_questions
@@ -201,8 +204,10 @@ async def list_interview_sets(
 
 @router.get("/bank/experienced")
 async def list_experienced_bank(
-    _ws: Workspace = Depends(get_workspace), session: AsyncSession = Depends(get_session),
+    ws: Workspace = Depends(get_workspace), session: AsyncSession = Depends(get_session),
 ):
+    if not await is_shared_public_bank_allowed(session, ws.id):
+        return {"domains": []}
     return await list_installed_pack(session)
 
 
@@ -218,9 +223,11 @@ async def bank_detail(
             .options(joinedload(Question.skill), selectinload(Question.variants))
             .where(
                 Question.short_code == short_code,
-                (Question.workspace_id.is_(None)) | (Question.workspace_id == ws.id),
+                visible_question_workspace_clause(ws.id),
                 (Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')
-                 | owned_question_clause() | study_review_question_clause(ws.id) | private_library_question_clause(ws.id)),
+                 | (owned_question_clause() & allow_shared_public_bank_clause(ws.id))
+                 | study_review_question_clause(ws.id)
+                 | private_library_question_clause(ws.id)),
             )
         )
     ).one_or_none()
@@ -497,7 +504,7 @@ async def _process_import(
         all_questions = (
             await session.execute(
                 select(Question.id, Question.title).where(
-                    (Question.workspace_id.is_(None)) | (Question.workspace_id == workspace_id),
+                    visible_question_workspace_clause(workspace_id),
                     Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')
                 )
             )
@@ -709,7 +716,7 @@ def _parse_llm_questions(content: str) -> list[dict]:
         out.append(
             {
                 "title": title,
-                "skill_key": skill if skill in SKILL_KEYS else _guess_skill(title),
+                "skill_key": skill if (skill in SKILL_KEYS or skill.startswith("ws-")) else _guess_skill(title),
                 "confidence": float(confidence),
                 "draft_answer": (x.get("draft_answer") or "").strip(),
                 "company": (x.get("company") or "").strip() or None,
@@ -1065,7 +1072,7 @@ async def generate_question_answer(
             .options(joinedload(Question.skill))
             .where(
                 Question.short_code == short_code,
-                (Question.workspace_id.is_(None)) | (Question.workspace_id == ws.id),
+                visible_question_workspace_clause(ws.id),
             )
         )
     ).scalar_one_or_none()
@@ -1248,7 +1255,7 @@ async def _find_import_duplicate(session, workspace_id, title, suggested_id):
     from app.api.v1.question_generation import normalized_title
 
     rows = (await session.execute(select(Question.id, Question.title).where(
-        (Question.workspace_id.is_(None) | (Question.workspace_id == workspace_id)),
+        visible_question_workspace_clause(workspace_id),
         Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY'),
     ).order_by(Question.id))).all()
     matches = [question_id for question_id, existing_title in rows if normalized_title(existing_title) == normalized_title(title)]

@@ -613,7 +613,7 @@ def _create_default_registry() -> PromptRegistry:
         ),
         PromptBundleSpec(
             bundle_id="study_chat.agent_tools",
-            bundle_version="careerpilot-agent-tools-v2",
+            bundle_version="careerpilot-agent-tools-v3",
             category="tool_schema",
             description="Study chat native tool suite combining visual cards and bounded ReAct workspace evidence tools.",
             eval_gates=("auto_quality",),

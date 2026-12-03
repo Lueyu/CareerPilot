@@ -12,8 +12,10 @@ EVENT_KIND = 'learning.reference_exposed'
 
 
 async def _families(session, workspace_id, *, study_variants=False):
+    from app.services.bank_practice import visible_question_workspace_clause
+
     rows = (await session.execute(select(Question.id, Question.canonical_question_id, Question.title).where(
-        Question.workspace_id.is_(None) | (Question.workspace_id == workspace_id)))).all()
+        visible_question_workspace_clause(workspace_id)))).all()
     parents = {row.id:row.canonical_question_id for row in rows}
     def root(qid):
         seen = set()

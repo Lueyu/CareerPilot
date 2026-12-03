@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type ExamHistoryPage, type ExamsData } from "../../api/client";
 import StudyMarkdown from "../../components/StudyMarkdown";
+import KnowledgeBaseWorkspace from "./KnowledgeBaseWorkspace";
 import { useT } from "../../i18n";
 import {
   PROFILE_FIELDS,
@@ -556,6 +557,7 @@ export function Materials() {
   return (
     <>
       <PageTitle title="学习资料" intro={resource.data ? `${notes.length} 份笔记` : undefined} />
+      <KnowledgeBaseWorkspace />
       <section className="ial-panel">
         <div className="ial-toolbar">
           <Search value={query} onChange={setQuery} placeholder="搜索笔记" />

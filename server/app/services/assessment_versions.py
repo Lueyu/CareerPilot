@@ -197,12 +197,12 @@ def question_snapshot(q, standard=None, *, private_library_practice=False):
         material["ai_live_model"] = gen_meta.get("model")
 
     raw = deepcopy(q.rubric or {})
-    if private_library_practice and q.qtype in ("open", "code") and not raw:
+    if private_library_practice and q.qtype in ("open", "code", "case_proposal") and not raw:
         raw = {"points": [{"title": "作答与论证", "detail": "直接回答本题，并解释关键理由或可验证的做法。"}]}
     if raw.get("review_required"):
         raise HTTPException(409, localized_message("errors.the_question_or_skill_mapping_has_changed_review_the"))
     try:
-        if q.qtype in ("open", "code"):
+        if q.qtype in ("open", "code", "case_proposal"):
             material["rubric"] = compile_rubric(
                 raw,
                 question_id=q.id,
@@ -262,7 +262,7 @@ async def ensure_revision(session, eq):
     return row
 
 
-def _normalize_structured_answer(qtype: str, options: list, raw_structured):
+def _normalize_structured_answer(qtype: str, options: list, raw_structured, *, answer_format: str | None = None):
     if raw_structured is None:
         return None
     if not isinstance(raw_structured, dict):
@@ -291,6 +291,20 @@ def _normalize_structured_answer(qtype: str, options: list, raw_structured):
             "choice_index": choice_idx,
             "reason": (reason or "")[:10000],
         }
+    if qtype == "case_proposal" or answer_format == "case_proposal":
+        framework = str(raw_structured.get("framework") or "mece_case").strip()[:64]
+        raw_sections = raw_structured.get("sections")
+        if not isinstance(raw_sections, list) or len(raw_sections) > 8:
+            raise HTTPException(422, "case_proposal sections must be a list of up to 8 items")
+        norm_sections: list[dict] = []
+        for idx, sec in enumerate(raw_sections):
+            if not isinstance(sec, dict):
+                raise HTTPException(422, "case_proposal section must be an object")
+            key = str(sec.get("key") or f"s{idx + 1}").strip()[:48]
+            title = str(sec.get("title") or f"第 {idx + 1} 部分").strip()[:120]
+            body = str(sec.get("body") or "")[:10000]
+            norm_sections.append({"key": key, "title": title, "body": body})
+        return {"framework": framework, "sections": norm_sections}
     raise HTTPException(422, f"structured_answer is not supported for qtype '{qtype}'")
 
 
@@ -299,17 +313,32 @@ async def save_revision(session, eq, req):
     number = current.revision if current else 0
     snapshot = eq.creation_snapshot or eq.frozen_snapshot or {}
     qtype = snapshot.get("qtype", eq.question.qtype)
+    ans_fmt = snapshot.get("answer_format")
     options = snapshot.get("options", eq.question.options) or []
 
     payload = {key: getattr(req, key, None) for key in ("choice_index", "text_answer", "transcript")}
     raw_structured = getattr(req, "structured_answer", None)
     if raw_structured is not None:
-        normalized_structured = _normalize_structured_answer(qtype, options, raw_structured)
+        normalized_structured = _normalize_structured_answer(
+            qtype, options, raw_structured, answer_format=ans_fmt
+        )
         payload["structured_answer"] = normalized_structured
         if qtype == "spot_bug" and payload["choice_index"] is None and normalized_structured.get("choice_index") is not None:
             payload["choice_index"] = normalized_structured["choice_index"]
         if qtype == "spot_bug" and not payload["text_answer"] and normalized_structured.get("reason"):
             payload["text_answer"] = normalized_structured["reason"]
+        if (
+            (qtype == "case_proposal" or ans_fmt == "case_proposal")
+            and not (payload["text_answer"] or "").strip()
+            and normalized_structured.get("sections")
+        ):
+            composed = "\n\n".join(
+                f"【{sec['title']}】\n{sec['body'].strip()}"
+                for sec in normalized_structured["sections"]
+                if sec.get("body") and sec["body"].strip()
+            )
+            if composed:
+                payload["text_answer"] = composed[:30000]
 
     if payload["choice_index"] is not None:
         allowed_choice_qtypes = ("mcq", "single_choice", "spot_bug")

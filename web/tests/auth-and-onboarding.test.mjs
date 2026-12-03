@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { createElement as h } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { act, create } from "react-test-renderer";
+import { InterviewAppearance } from "../src/interview/appearance.tsx";
 import AccountForm from "../src/interview/auth/AccountForm.tsx";
+import AuthStage from "../src/interview/auth/AuthStage.tsx";
 import DeveloperPatView from "../src/interview/auth/DeveloperPatView.tsx";
+import PasswordResetView from "../src/interview/auth/PasswordResetView.tsx";
 import RecoveryCeremony from "../src/interview/auth/RecoveryCeremony.tsx";
 import FirstActionStarters from "../src/interview/onboarding/FirstActionStarters.tsx";
 import GettingStartedChecklist from "../src/interview/onboarding/GettingStartedChecklist.tsx";
@@ -116,7 +120,7 @@ async function withMockBrowser(fetchImpl, fn) {
   }
 }
 
-test("AccountForm switches to register mode, renders first-owner banner, NIST soft meter, and dynamic OAuth visibility", async () => {
+test("AccountForm switches to register mode, renders isolated-workspace privacy banner, NIST soft meter, and dynamic OAuth visibility", async () => {
   await withMockBrowser(async () => Response.json({}), async () => {
     const providersWithOAuth = {
       registration_enabled: true,
@@ -153,7 +157,8 @@ test("AccountForm switches to register mode, renders first-owner banner, NIST so
     act(() => registerTab.props.onClick());
 
     const regText = collectText(tree.toJSON());
-    assert.match(regText, /首个注册将自动成为管理员|automatically claim Owner/);
+    assert.match(regText, /每个新注册账号均分配独立加密求职工作区|Every new account gets an isolated private workspace/);
+    assert.doesNotMatch(regText, /首个注册将自动成为管理员|automatically claim Owner/);
 
     // Type 12+ char passphrase and confirm strong NIST tier without symbol torture
     const pwInput = tree.root.findByProps({ id: "cp-auth-password" });
@@ -375,6 +380,17 @@ test("OnboardingWizard steps through 1->2->3 with shared-LLM green-light and per
         }
         return Response.json(statePayload);
       }
+      if (path.endsWith("/onboarding/starter-pack/generate") && init.method === "POST") {
+        actions.push("generate_starter_pack");
+        return Response.json({
+          status: "ready",
+          generated_count: 2,
+          items: [
+            { id: 1, short_code: "SP-001", title: "Sample starter question 1", qtype: "mcq", format: "single_choice", difficulty: 3, skill_name: "RAG" },
+            { id: 2, short_code: "SP-002", title: "Sample starter question 2", qtype: "case_proposal", format: "case_proposal", difficulty: 4, skill_name: "Case" },
+          ],
+        });
+      }
       if (path.endsWith("/settings/llm/presets")) {
         return Response.json({
           presets: [
@@ -415,12 +431,22 @@ test("OnboardingWizard steps through 1->2->3 with shared-LLM green-light and per
       });
       assert.ok(actions.includes("save_profile"), "Step 2 must persist profile via PATCH /onboarding/state");
 
-      // Step 3 shows green-light shared model status
+      // Step 3 shows green-light shared model status -> advance to Step 4 Starter Pack
       const step3Text = collectText(tree.toJSON());
       assert.match(step3Text, /deepseek-chat/);
       assert.match(step3Text, /实例共享默认模型|Shared default/);
 
-      // Complete wizard
+      const next3 = tree.root
+        .findAllByType("button")
+        .find((b) => String(b.props.className || "").includes("cp-ob-cta-btn"));
+      await act(async () => {
+        next3.props.onClick();
+      });
+      await flush();
+      assert.ok(actions.includes("generate_starter_pack"), "Step 4 must trigger live starter pack generation");
+      assert.match(collectText(tree.toJSON()), /Sample starter question 1/);
+
+      // Complete wizard on Step 4
       const finishBtn = tree.root
         .findAllByType("button")
         .find((b) => String(b.props.className || "").includes("cp-ob-cta-btn"));
@@ -616,4 +642,284 @@ test("GettingStartedChecklist renders progress and dismisses; FirstActionStarter
       act(() => tree.unmount());
     },
   );
+});
+
+test("AccountForm defaults rememberMe to false, blocks empty login client-side, and delays error styling until blur/submit", async () => {
+  let fetchCalls = 0;
+  await withMockBrowser(
+    async () => {
+      fetchCalls += 1;
+      return Response.json({});
+    },
+    async () => {
+      let tree;
+      act(() => {
+        tree = create(
+          h(AccountForm, {
+            providers: {
+              registration_enabled: true,
+              has_any_account: true,
+              oauth: [],
+              password_rules: { min_length: 8, max_length: 128, require_mixed_classes: false },
+            },
+            onAuthenticated() {},
+            onOpenReset() {},
+            onOpenPat() {},
+            onOpenWeChatQr() {},
+          }),
+        );
+      });
+
+      // Default remember-me must be unchecked for privacy on shared machines (#22)
+      const rememberCheckbox = tree.root.findByProps({ role: "checkbox" });
+      assert.equal(rememberCheckbox.props["aria-checked"], false);
+
+      // Confirm-password input must not mount in login mode (keeps login form strictly 2 inputs)
+      assert.equal(tree.root.findAllByProps({ id: "cp-auth-confirm" }).length, 0);
+
+      // Eye toggle exposes aria-pressed (#18)
+      const eyeBtn = tree.root.findByProps({ className: "cp-auth-eye-btn" });
+      assert.equal(eyeBtn.props["aria-pressed"], false);
+      act(() => eyeBtn.props.onClick());
+      assert.equal(tree.root.findByProps({ className: "cp-auth-eye-btn" }).props["aria-pressed"], true);
+
+      // Empty login submission is intercepted client-side without firing fetch (#17)
+      await act(async () => {
+        await tree.root.findByType("form").props.onSubmit({ preventDefault() {} });
+      });
+      assert.equal(fetchCalls, 0);
+      assert.ok(tree.root.findByProps({ role: "alert" }), "Empty submit should show inline alert");
+
+      // Switch to register mode
+      const registerTab = tree.root
+        .findAllByType("button")
+        .find((b) => b.props.role === "tab" && b.props["aria-selected"] === false);
+      act(() => registerTab.props.onClick());
+
+      // Typing short username before blur must not show error hint yet
+      const userInput = tree.root.findByProps({ id: "cp-auth-username" });
+      act(() => userInput.props.onChange({ target: { value: "ab" } }));
+      assert.equal(
+        tree.root.findAll((n) => String(n.props?.className || "").includes("is-error")).length,
+        0,
+        "Short username should not show red error while typing before blur",
+      );
+      act(() => userInput.props.onBlur());
+      assert.equal(
+        tree.root.findAll((n) => String(n.props?.className || "").includes("is-error")).length,
+        1,
+        "Short username should show error after blur",
+      );
+
+      // Typing short password before blur uses neutral .is-pending instead of red .is-weak
+      const pwInput = tree.root.findByProps({ id: "cp-auth-password" });
+      act(() => pwInput.props.onChange({ target: { value: "abc" } }));
+      assert.equal(
+        tree.root.findAll((n) => String(n.props?.className || "").includes("cp-auth-strength-seg is-weak")).length,
+        0,
+        "Short password should stay neutral before blur",
+      );
+      assert.ok(
+        tree.root.findAll((n) => String(n.props?.className || "").includes("is-pending")).length > 0,
+        "Short password before blur should render .is-pending",
+      );
+      act(() => pwInput.props.onBlur());
+      assert.ok(
+        tree.root.findAll((n) => String(n.props?.className || "").includes("is-weak")).length > 0,
+        "Short password after blur should switch to .is-weak",
+      );
+
+      // Confirm password mismatch shows on blur and clears once matched
+      act(() => pwInput.props.onChange({ target: { value: "long-passphrase" } }));
+      const confirmInput = tree.root.findByProps({ id: "cp-auth-confirm" });
+      act(() => confirmInput.props.onChange({ target: { value: "mismatch" } }));
+      act(() => confirmInput.props.onBlur());
+      assert.match(collectText(tree.toJSON()), /不一致|do not match/);
+      act(() => confirmInput.props.onChange({ target: { value: "long-passphrase" } }));
+      assert.doesNotMatch(collectText(tree.toJSON()), /两次输入的密码不一致|Passwords do not match/);
+
+      act(() => tree.unmount());
+    },
+  );
+});
+
+test("AccountForm locks tab switches and shows aria-busy spinner while request is in-flight", async () => {
+  let resolveFetch;
+  await withMockBrowser(
+    () =>
+      new Promise((resolve) => {
+        resolveFetch = resolve;
+      }),
+    async () => {
+      let tree;
+      act(() => {
+        tree = create(
+          h(AccountForm, {
+            providers: {
+              registration_enabled: true,
+              has_any_account: true,
+              oauth: [],
+              password_rules: { min_length: 8, max_length: 128, require_mixed_classes: false },
+            },
+            onAuthenticated() {},
+            onOpenReset() {},
+            onOpenPat() {},
+            onOpenWeChatQr() {},
+          }),
+        );
+      });
+
+      act(() => {
+        tree.root.findByProps({ id: "cp-auth-username" }).props.onChange({ target: { value: "lueyu" } });
+        tree.root.findByProps({ id: "cp-auth-password" }).props.onChange({ target: { value: "valid-pass-123" } });
+      });
+
+      let submitPromise;
+      act(() => {
+        submitPromise = tree.root.findByType("form").props.onSubmit({ preventDefault() {} });
+      });
+
+      const primaryBtn = tree.root.findByProps({ type: "submit" });
+      assert.equal(primaryBtn.props.disabled, true);
+      assert.equal(primaryBtn.props["aria-busy"], true);
+      assert.ok(tree.root.findByProps({ className: "cp-auth-spinner" }), "Spinner must show while submitting");
+
+      const tabs = tree.root.findAll((n) => n.type === "button" && n.props.role === "tab");
+      assert.ok(tabs.every((tab) => tab.props.disabled === true), "Tabs must lock while submitting");
+
+      await act(async () => {
+        resolveFetch(
+          new Response(JSON.stringify({ detail: "invalid credentials" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+        await submitPromise;
+      });
+      act(() => tree.unmount());
+    },
+  );
+});
+
+test("DeveloperPatView avoids dangling htmlFor when preset is not custom and PasswordResetView guards empty submit", async () => {
+  let fetchCalls = 0;
+  await withMockBrowser(
+    async () => {
+      fetchCalls += 1;
+      return Response.json({});
+    },
+    async () => {
+      let patTree;
+      act(() => {
+        patTree = create(h(DeveloperPatView, { onAuthenticated() {}, onBack() {} }));
+      });
+      const danglingLabels = patTree.root
+        .findAllByType("label")
+        .filter((l) => l.props.htmlFor === "cp-pat-ws");
+      assert.equal(danglingLabels.length, 0, "htmlFor=cp-pat-ws must not render when custom input is unmounted");
+
+      // Switch to custom preset -> label and input both appear
+      const customBtn = patTree.root
+        .findAllByType("button")
+        .find((b) => collectText(b.props.children).includes("自定义"));
+      act(() => customBtn.props.onClick());
+      assert.equal(
+        patTree.root.findAllByType("label").filter((l) => l.props.htmlFor === "cp-pat-ws").length,
+        1,
+      );
+      assert.ok(patTree.root.findByProps({ id: "cp-pat-ws" }));
+      act(() => patTree.unmount());
+
+      // PasswordResetView guards empty fields client-side
+      let resetTree;
+      act(() => {
+        resetTree = create(h(PasswordResetView, { onRecovered() {}, onBack() {} }));
+      });
+      await act(async () => {
+        await resetTree.root.findByType("form").props.onSubmit({ preventDefault() {} });
+      });
+      assert.equal(fetchCalls, 0);
+      assert.ok(resetTree.root.findByProps({ role: "alert" }));
+      act(() => resetTree.unmount());
+    },
+  );
+});
+
+test("RecoveryCeremony shows fallback message when clipboard fails and renders warning badge", async () => {
+  await withMockBrowser(async () => Response.json({}), async () => {
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      value: {
+        clipboard: {
+          writeText: async () => {
+            throw new Error("clipboard denied");
+          },
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      let tree;
+      act(() => {
+        tree = create(
+          h(RecoveryCeremony, {
+            username: "lueyu",
+            recoveryCode: "ABCD1234EFGH5678IJKL9012MNOP3456",
+            onContinue() {},
+          }),
+        );
+      });
+      assert.ok(tree.root.findByProps({ className: "cp-auth-warning-badge" }));
+      const copyBtn = tree.root
+        .findAllByType("button")
+        .find((b) => String(b.props.className || "").includes("cp-auth-secondary-btn"));
+      assert.ok(copyBtn, "Copy button must exist");
+      await act(async () => {
+        await copyBtn.props.onClick();
+      });
+      assert.match(collectText(tree.toJSON()), /手动|下载|clipboard/i);
+      act(() => tree.unmount());
+    } finally {
+      if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+      else delete globalThis.navigator;
+    }
+  });
+});
+
+test("AuthStage enables EvidenceGauge legend, renders mobile tagline, and auth.css + index.html satisfy static a11y/FOUC/CLS invariants", async () => {
+  await withMockBrowser(async () => Response.json({}), async () => {
+    let tree;
+    act(() => {
+      tree = create(
+        h(InterviewAppearance, null, h(AuthStage, null, h("div", { className: "cp-auth-card" }, "body"))),
+      );
+    });
+    assert.ok(tree.root.findByProps({ className: "cp-gauge-legend" }), "AuthStage must enable EvidenceGauge legend");
+    assert.ok(tree.root.findByProps({ className: "cp-auth-mobile-tagline" }), "AuthStage must render mobile tagline");
+    const themeGroup = tree.root.findByProps({ className: "cp-auth-theme-pill" });
+    assert.ok(themeGroup.findByProps({ className: "cp-auth-theme-thumb" }), "Theme pill must render sliding thumb");
+    const themeBtns = themeGroup.findAllByType("button");
+    assert.equal(themeBtns.length, 2);
+    assert.ok(
+      themeBtns.every((b) => typeof b.props["aria-label"] === "string" && b.props["aria-label"].length > 0),
+      "Theme pill buttons must keep explicit aria-label when text hides on narrow mobile",
+    );
+    act(() => tree.unmount());
+  });
+
+  const authCss = await readFile(new URL("../src/interview/auth/auth.css", import.meta.url), "utf8");
+  assert.equal(/transition:\s*all\b/i.test(authCss), false, "auth.css must not use transition: all");
+  assert.match(authCss, /scrollbar-gutter:\s*stable;/);
+  assert.match(authCss, /\.cp-auth-primary-btn:focus-visible/);
+  assert.match(authCss, /\.cp-auth-alert-slot\s*\{/);
+  assert.match(authCss, /\.cp-auth-collapse\s*\{[\s\S]*grid-template-rows:\s*0fr;/);
+  assert.match(authCss, /\.cp-auth-seg-thumb\s*\{/);
+  assert.match(authCss, /\.cp-auth-theme-thumb\s*\{/);
+  assert.match(authCss, /@keyframes\s+cp-auth-icon-pop/);
+  assert.equal(/\.cp-auth-form--account\s*\{[\s\S]*min-height:/m.test(authCss), false, "Login form must not force dead whitespace min-height");
+
+  const indexHtml = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(indexHtml, /cp-theme/);
+  assert.match(indexHtml, /prefers-color-scheme:\s*dark/);
 });

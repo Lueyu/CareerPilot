@@ -178,24 +178,39 @@ export default function Composer({
   const togglePaletteRef = useRef(togglePalette);
   togglePaletteRef.current = togglePalette;
 
-  const lineCount = Math.min(8, Math.max(1, input.split("\n").length));
+  const MAX_COMPOSER_HEIGHT = 200;
 
   useLayoutEffect(() => {
-    const el = localTextarea.current;
-    if (!el || !el.style) return;
-    el.style.height = "auto";
-    const scrollHeight = el.scrollHeight;
-    if (typeof scrollHeight === "number" && scrollHeight > 0) {
-      const computed =
-        typeof window !== "undefined" && typeof window.getComputedStyle === "function"
-          ? parseFloat(window.getComputedStyle(el).lineHeight)
-          : NaN;
-      const lineHeight = Number.isFinite(computed) && computed > 0 ? computed : 22;
-      const maxHeight = Math.round(lineHeight * 8 + 12);
-      el.style.height = `${Math.min(scrollHeight, maxHeight)}px`;
-    } else {
-      el.style.height = "";
-    }
+    const syncHeight = () => {
+      const el = localTextarea.current;
+      if (!el || !el.style) return;
+      el.style.height = "auto";
+      const scrollHeight = el.scrollHeight;
+      if (typeof scrollHeight === "number" && scrollHeight > 0) {
+        const computedStyle =
+          typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+            ? window.getComputedStyle(el)
+            : null;
+        const parsedLine = computedStyle ? parseFloat(computedStyle.lineHeight) : NaN;
+        const parsedPadTop = computedStyle ? parseFloat(computedStyle.paddingTop) : NaN;
+        const parsedPadBottom = computedStyle ? parseFloat(computedStyle.paddingBottom) : NaN;
+        const lineHeight = Number.isFinite(parsedLine) && parsedLine > 0 ? parsedLine : 22;
+        const padY =
+          (Number.isFinite(parsedPadTop) ? parsedPadTop : 4) +
+          (Number.isFinite(parsedPadBottom) ? parsedPadBottom : 4);
+        const maxHeight = Math.min(MAX_COMPOSER_HEIGHT, Math.round(lineHeight * 8 + padY));
+        const clamped = Math.min(scrollHeight, maxHeight);
+        el.style.height = `${clamped}px`;
+        el.style.overflowY = scrollHeight > maxHeight ? "auto" : "hidden";
+      } else {
+        el.style.height = "";
+        el.style.overflowY = "hidden";
+      }
+    };
+    syncHeight();
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    window.addEventListener("resize", syncHeight);
+    return () => window.removeEventListener?.("resize", syncHeight);
   }, [input]);
 
   useEffect(() => {
@@ -592,7 +607,8 @@ export default function Composer({
             localTextarea.current = el;
             if (textareaRef) textareaRef.current = el;
           }}
-          rows={lineCount}
+          className="ia-composer-input"
+          rows={1}
           aria-label={t("interview.composer.input")}
           disabled={disabled}
           value={input}

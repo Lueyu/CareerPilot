@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useLocale } from '../../i18n';
 import { Icon } from '../kit/Icon';
+import { useSpotlightHover } from '../kit/tactileFeedback';
 
 interface FirstActionStartersProps {
   onStartLiveExam: () => void;
@@ -14,10 +15,11 @@ export default function FirstActionStarters({
   const english = useLocale() === 'en';
   const text = (zh: string, en: string) => (english ? en : zh);
   const navigate = useNavigate();
+  const spotlight = useSpotlightHover();
 
   return (
     <div className="cp-starters-grid" data-testid="cp-first-action-starters">
-      <button type="button" className="cp-starter-card" onClick={onStartLiveExam}>
+      <button type="button" className="cp-starter-card cp-spotlight-card" onClick={onStartLiveExam} {...spotlight}>
         <div className="cp-starter-top">
           <span className="cp-starter-icon">
             <Icon name="target" size={16} />
@@ -34,7 +36,7 @@ export default function FirstActionStarters({
         <span className="cp-starter-cta">{text('立即开始 →', 'Start now →')}</span>
       </button>
 
-      <button type="button" className="cp-starter-card" onClick={onStartMock}>
+      <button type="button" className="cp-starter-card cp-spotlight-card" onClick={onStartMock} {...spotlight}>
         <div className="cp-starter-top">
           <span className="cp-starter-icon">
             <Icon name="sparkles" size={16} />
@@ -51,18 +53,18 @@ export default function FirstActionStarters({
         <span className="cp-starter-cta">{text('开启模拟 →', 'Start mock →')}</span>
       </button>
 
-      <button type="button" className="cp-starter-card" onClick={() => navigate('/library/notes?review=1')}>
+      <button type="button" className="cp-starter-card cp-spotlight-card" onClick={() => navigate('/library/notes?review=1')} {...spotlight}>
         <div className="cp-starter-top">
           <span className="cp-starter-icon">
             <Icon name="folder" size={16} />
           </span>
           <span className="cp-starter-badge">{text('个人资料库', 'Personal Library')}</span>
         </div>
-        <strong>{text('导入简历或面经建库', 'Import Notes or Projects')}</strong>
+        <strong>{text('导入经历、JD 或面经建库', 'Import Resume, JD or Notes')}</strong>
         <p>
           {text(
-            '上传简历、面经或关联 GitHub 仓库，生成专属你的项目深挖与审核题库。',
-            'Import interview transcripts or connect a repo to generate grounded project questions.',
+            '上传简历、目标岗位 JD、面经真题或业务案例（研发岗亦可选配仓库扫描），生成专属深挖题库。',
+            'Upload resumes, target JDs, interview transcripts, or STAR cases to build a grounded private bank.',
           )}
         </p>
         <span className="cp-starter-cta">{text('前往资料库 →', 'Open Library →')}</span>

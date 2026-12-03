@@ -1,7 +1,10 @@
+import { useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
+import { authApi } from "../../api/auth";
 import { getWorkspace, type ExamHistoryPage } from "../../api/client";
 import type { PodcastLibrary } from "../../api/podcasts";
 import { LiveWaveform } from "../kit/MotionFeedback";
+import { useOnboarding } from "../onboarding/OnboardingContext";
 import Questions from "./Questions";
 import { History, Materials, Projects, type StudyNoteSummary } from "./Collections";
 import InterviewNotes, { type PendingImports, type InterviewSet } from "./InterviewNotes";
@@ -19,9 +22,9 @@ const sections = [
   },
   {
     id: "projects",
-    title: "项目背景库",
-    description: "结构化项目事实与本人贡献",
-    unit: "个项目",
+    title: "经历与项目库",
+    description: "简历经历、STAR 业务案例、作品集与可选代码仓",
+    unit: "项经历",
     Component: Projects,
   },
   {
@@ -55,6 +58,9 @@ const sections = [
 ] as const;
 
 function LibraryHome() {
+  const { state: obState } = useOnboarding();
+  const [generatingPack, setGeneratingPack] = useState(false);
+  const [packMsg, setPackMsg] = useState<string | null>(null);
   const bank = useRead<{ total: number }>("/bank?limit=1");
   const projects = useRead<Items<{ id: number }>>("/projects");
   const pending = useRead<PendingImports>("/bank/imports/pending");
@@ -104,17 +110,48 @@ function LibraryHome() {
     return null;
   };
 
+  async function handleExpandStarterPack() {
+    setGeneratingPack(true);
+    setPackMsg(null);
+    try {
+      const res = await authApi.generateStarterPack({ count: 6, force: true });
+      if (res.status === "llm_unconfigured") {
+        setPackMsg(res.message || "请先在设置中配置当前工作区可用的大模型连接。");
+      } else {
+        setPackMsg(`已按「${obState?.workspace.target_role || "当前岗位"}」生成并入库 ${res.generated_count} 道专属母题。`);
+        bank.reload();
+      }
+    } catch (err) {
+      setPackMsg(err instanceof Error ? err.message : "生成母题包失败，请稍后重试。");
+    } finally {
+      setGeneratingPack(false);
+    }
+  }
+
   return (
     <>
       <PageTitle
         title="资料库"
-        intro="管理题目、项目背景、面经、考试记录与学习资料；任一条目均可一键带入聊天开练。"
+        intro="管理岗位专属题库、简历经历/STAR 案例、面经真题、考试记录与学习资料；任一条目均可一键带入聊天开练。"
       >
+        <button
+          type="button"
+          className="ial-button"
+          disabled={generatingPack}
+          onClick={() => void handleExpandStarterPack()}
+        >
+          {generatingPack ? "正在生成专属母题…" : "AI 生成岗位母题包"}
+        </button>
         <ButtonLink to="/library/notes?import=1" primary>
           <Icon name="paperclip" />
-          导入面经
+          导入面经 / 简历
         </ButtonLink>
       </PageTitle>
+      {packMsg && (
+        <p className="ial-inset" role="status">
+          {packMsg}
+        </p>
+      )}
       <div className="ial-library-grid cp-lib-grid-6">
         {sections.map(({ id, title, description, unit }) => {
           const badge = badgeFor(id);

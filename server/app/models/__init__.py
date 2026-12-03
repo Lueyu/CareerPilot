@@ -10,7 +10,20 @@ from app.models.assessment import (  # noqa: F401
     ScoringRun,
     ScoringStep,
 )
-from app.models.auth import AuthAccount, AuthSession, AuthThrottle, OAuthState, UserIdentity  # noqa: F401
+from app.models.auth import (  # noqa: F401
+    AuthAccount,
+    AuthSession,
+    AuthThrottle,
+    DeveloperAccessToken,
+    OAuthState,
+    UserIdentity,
+)
+from app.models.knowledge import (  # noqa: F401
+    KnowledgeDocument,
+    KnowledgeParentChunk,
+    SearchTermDf,
+    SearchWorkspaceStats,
+)
 from app.models.background_task import BackgroundTask  # noqa: F401
 from app.models.competency import CompetencySnapshot  # noqa: F401
 from app.models.evidence import Evidence  # noqa: F401
@@ -55,9 +68,10 @@ from app.models.telemetry import TelemetryEvent  # noqa: F401
 from app.models.tool_invocation import ToolInvocation  # noqa: F401
 from app.models.trace import DecisionRecord, Event, Trace, TraceSpan  # noqa: F401
 from app.models.workspace import User, Workspace, WorkspaceMember  # noqa: F401
+from app.models.workspace_skill import WorkspaceSkill  # noqa: F401
 
 __all__ = [
-    "Base", "User", "Workspace", "WorkspaceMember", "AppSetting",
+    "Base", "User", "Workspace", "WorkspaceMember", "WorkspaceSkill", "AppSetting",
     "Skill", "JobStandard", "JobStandardTarget", "SkillState",
     "Question", "ImportSession", "ImportItem", "RetestCriterionMapping",
     "Evidence", "Exam", "ExamQuestion", "ExamAnswer",

@@ -36,6 +36,27 @@ function defaultStructured(q: ExamQuestionView): ExamDraftValue {
       reason: sa?.reason ?? q.answer?.text_answer ?? "",
     };
   }
+  if (q.qtype === "case_proposal" || q.answer_format === "case_proposal") {
+    const sa = q.answer?.structured_answer;
+    if (Array.isArray(sa?.sections) && sa.sections.length > 0) {
+      return {
+        framework: sa.framework ?? "mece_case",
+        sections: sa.sections.map((s) => ({
+          key: String(s.key ?? "sec"),
+          title: String(s.title ?? ""),
+          body: String(s.body ?? ""),
+        })),
+      };
+    }
+    return {
+      framework: "mece_case",
+      sections: [
+        { key: "diagnosis", title: "核心问题与约束界定", body: q.answer?.text_answer ?? "" },
+        { key: "analysis", title: "多维拆解与逻辑推演", body: "" },
+        { key: "proposal", title: "落地方案与衡量指标", body: "" },
+      ],
+    };
+  }
   return q.answer?.text_answer ?? "";
 }
 
@@ -74,6 +95,15 @@ function isValidDraftValueForQuestion(
   }
   if (q.qtype === "spot_bug") {
     return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  if (q.qtype === "case_proposal" || q.answer_format === "case_proposal") {
+    return (
+      typeof value === "string" ||
+      (typeof value === "object" &&
+        value !== null &&
+        !Array.isArray(value) &&
+        Array.isArray((value as { sections?: unknown }).sections))
+    );
   }
   return typeof value === "string";
 }

@@ -4,7 +4,15 @@ import { SeedApiError, type createWorkspaceApi } from '../seed/api';
 // CareerPilot API client — 后端 FastAPI (127.0.0.1:8000)
 // 认证: X-Api-Token; 工作空间: X-Workspace (默认 personal)
 
-import { localFetch, localWorkspace, selectLocalWorkspace, requiresLocalLogin, workspaceLogin } from './localTransport';
+import {
+  localAccountScope,
+  localFetch,
+  localWorkspace,
+  requiresLocalLogin,
+  selectLocalWorkspace,
+  switchLocalWorkspace,
+  workspaceLogin,
+} from './localTransport';
 import type { SendFeedback } from './feedback';
 
 export { requiresLocalLogin, workspaceLogin };
@@ -38,6 +46,13 @@ export function hasOriginalBank() {
 
 export function workspaceStorageKey(key: string): string {
   const workspace = getWorkspace();
+  if (hasRegisteredSession || registeredBuild) {
+    return workspace === 'personal' ? key : `${key}:${workspace}`;
+  }
+  const acct = localAccountScope();
+  if (acct && acct !== 'pat') {
+    return `cp:u:${acct}:ws:${workspace}:${key}`;
+  }
   return workspace === 'personal' ? key : `${key}:${workspace}`;
 }
 
@@ -46,9 +61,18 @@ export function getWorkspace(): string {
   return localWorkspace();
 }
 
+export function getSessionNamespaceKey(): string {
+  return `${localAccountScope() || 'anon'}:${getWorkspace()}`;
+}
+
 export function selectWorkspace(slug: string) {
   if (hasRegisteredSession || registeredBuild) return;
   selectLocalWorkspace(slug);
+}
+
+export function switchWorkspace(slug: string) {
+  if (hasRegisteredSession || registeredBuild) return;
+  switchLocalWorkspace(slug);
 }
 
 async function fetchNative(path: string, options: RequestInit = {}, access = registeredAccess) {
@@ -661,11 +685,19 @@ export interface EvidenceItem {
   };
 }
 
+export interface CaseProposalSection {
+  key: string;
+  title: string;
+  body: string;
+}
+
 export interface StructuredExamAnswer {
   choice_indices?: number[];
   blanks?: string[];
   choice_index?: number | null;
   reason?: string;
+  framework?: string;
+  sections?: CaseProposalSection[];
 }
 
 export interface ExamQuestionView {

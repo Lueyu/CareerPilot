@@ -1,9 +1,4 @@
-"""Versioned structured search chunks for Hybrid RAG (KNOWN_ISSUES A1).
-
-Stores parent-child contextualized chunks across question bank, imported interview
-sets, study notes, and project source files, bound by `content_sha256` for
-deterministic cache invalidation alongside PostgreSQL `tsvector` + `pgvector` HNSW.
-"""
+"""Versioned structured child search chunks for Small-to-Big Hybrid RAG v2."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -34,26 +29,36 @@ class SearchChunk(Base):
             "source_id",
             "content_sha256",
         ),
+        Index("ix_search_chunks_document_id", "document_id", "chunk_index"),
         Index("ix_search_chunks_tsv", "tsv", postgresql_using="gin"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    # NULL workspace_id represents public bank questions visible across workspaces.
     workspace_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True
+    )
+    document_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("knowledge_documents.id", ondelete="CASCADE"), nullable=True
+    )
+    parent_chunk_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("knowledge_parent_chunks.id", ondelete="CASCADE"), nullable=True
     )
     source_kind: Mapped[str] = mapped_column(String(32))
     source_id: Mapped[str] = mapped_column(String(128))
     chunk_index: Mapped[int] = mapped_column(Integer, default=0)
+    locator_label: Mapped[str] = mapped_column(String(120), default="")
     content_sha256: Mapped[str] = mapped_column(String(64))
     contextual_header: Mapped[str] = mapped_column(Text, default="")
     title: Mapped[str] = mapped_column(Text, default="")
     chunk_text: Mapped[str] = mapped_column(Text)
     segmented_tokens: Mapped[str] = mapped_column(Text, default="")
+    doc_len: Mapped[int] = mapped_column(Integer, default=0)
+    token_freq: Mapped[dict] = mapped_column(JSONB, default=dict)
     tsv: Mapped[Any] = mapped_column(
         TSVECTOR,
         Computed("to_tsvector('simple', coalesce(segmented_tokens, ''))", persisted=True),
     )
+    embedding_model: Mapped[str] = mapped_column(String(96), default="")
     embedding_json: Mapped[list[float] | None] = mapped_column(JSONB, nullable=True)
     meta: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(

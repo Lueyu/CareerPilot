@@ -103,7 +103,7 @@ async def test_google_and_wechat_oauth_pkce_auto_register_login_link_and_anti_lo
             assert "code_challenge=" in start_data["authorize_url"]
             state = start_data["state"]
 
-            # 2. Callback creates first account -> claims personal as owner -> redirects to /onboarding
+            # 2. Callback creates first account -> isolated u-* workspace (is_owner=False) -> redirects to /onboarding
             cb = await client.get(f"/api/v1/auth/oauth/google/callback?code=fake_code&state={state}")
             assert cb.status_code == 302
             assert cb.headers["location"] == "/onboarding"
@@ -114,10 +114,11 @@ async def test_google_and_wechat_oauth_pkce_auto_register_login_link_and_anti_lo
             assert replay.status_code == 302
             assert "oauth_error" in replay.headers["location"]
 
-            # Check /auth/me shows Google identity + owner + has_password=False
+            # Check /auth/me shows Google identity + non-owner u-* workspace + has_password=False
             me = await client.get("/api/v1/auth/me")
             assert me.status_code == 200
-            assert me.json()["is_owner"] is True
+            assert me.json()["is_owner"] is False
+            assert me.json()["workspace"]["slug"].startswith("u-")
             assert me.json()["account"]["has_password"] is False
             assert me.json()["identities"][0]["provider"] == "google"
 

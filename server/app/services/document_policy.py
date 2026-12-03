@@ -4,6 +4,47 @@ from enum import StrEnum
 
 TEXT_SUFFIXES = frozenset({".txt", ".md", ".markdown", ".text", ".csv", ".json", ".log", ".html", ".htm", ""})
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic"})
+CODE_SUFFIXES = frozenset(
+    {
+        ".py",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".go",
+        ".java",
+        ".rs",
+        ".sql",
+        ".c",
+        ".cpp",
+        ".h",
+        ".hpp",
+        ".sh",
+        ".ps1",
+    }
+)
+OFFICE_AND_DATA_SUFFIXES = frozenset(
+    {
+        ".pdf",
+        ".docx",
+        ".pptx",
+        ".xlsx",
+        ".xls",
+        ".epub",
+        ".ipynb",
+        ".tsv",
+        ".jsonl",
+        ".xml",
+        ".yaml",
+        ".yml",
+        ".rst",
+        ".zip",
+        ".ppt",
+        ".doc",
+    }
+)
+KNOWLEDGE_SUFFIXES = TEXT_SUFFIXES | IMAGE_SUFFIXES | CODE_SUFFIXES | OFFICE_AND_DATA_SUFFIXES
+MAX_PROTOCOL_BYTES = 400_000
 
 
 class ErrorKind(StrEnum):
@@ -40,6 +81,8 @@ class ParserPolicy:
     image_edge: int = 12_000
     linear_docx: bool = False
     reject_long_text: bool = False
+    protocol_bytes: int = MAX_PROTOCOL_BYTES
+    structured_markdown: bool = False
 
 
 PERSONAL_POLICY = ParserPolicy("personal", TEXT_SUFFIXES | IMAGE_SUFFIXES | {".pdf", ".docx"},
@@ -47,8 +90,21 @@ PERSONAL_POLICY = ParserPolicy("personal", TEXT_SUFFIXES | IMAGE_SUFFIXES | {".p
 PUBLIC_POLICY = ParserPolicy("public", frozenset({".pdf", ".docx", ".md", ".markdown"}),
                              6 * 1024 * 1024, 24_000, 256 * 1024 * 1024,
                              linear_docx=True, reject_long_text=True)
-POLICIES = {policy.name: policy for policy in (PERSONAL_POLICY, PUBLIC_POLICY)}
-MAX_PROTOCOL_BYTES = 400_000
+KNOWLEDGE_POLICY = ParserPolicy(
+    "knowledge",
+    KNOWLEDGE_SUFFIXES,
+    50 * 1024 * 1024,
+    500_000,
+    1536 * 1024 * 1024,
+    wall_seconds=45,
+    cpu_seconds=30,
+    pdf_pages=300,
+    zip_entries=1024,
+    expanded_bytes=128 * 1024 * 1024,
+    protocol_bytes=4 * 1024 * 1024,
+    structured_markdown=True,
+)
+POLICIES = {policy.name: policy for policy in (PERSONAL_POLICY, PUBLIC_POLICY, KNOWLEDGE_POLICY)}
 
 
 @dataclass(frozen=True)
@@ -58,6 +114,7 @@ class ParseResult:
     warning: str = ""
     error: str = ""
     kind: str = ""
+    meta: dict | None = None
 
     @property
     def ok(self) -> bool:

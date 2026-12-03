@@ -48,8 +48,10 @@ async def approve_generated(session, workspace, import_id, item_ids=None, edits=
         raise HTTPException(409, localized_message("errors.the_generation_record_is_missing_the_material_s_source"))
     drafts = (await session.scalars(select(ImportItem).where(ImportItem.session_id == imp.id, ImportItem.status == "DRAFT").order_by(ImportItem.id).with_for_update().execution_options(populate_existing=True))).all()
     selected = [i for i in drafts if item_ids is None or i.id in item_ids]
+    from app.services.bank_practice import visible_question_workspace_clause
+
     skills = {s.key: s for s in (await session.scalars(select(Skill))).all()}
-    questions = list((await session.scalars(select(Question).options(lazyload("*")).where((Question.workspace_id.is_(None)) | (Question.workspace_id == workspace.id), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')))).all())
+    questions = list((await session.scalars(select(Question).options(lazyload("*")).where(visible_question_workspace_clause(workspace.id), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')))).all())
     by_id = {q.id: q for q in questions}
     by_title = {normalized_title(q.title): q for q in questions}
     by_group = {(q.generation_meta or {}).get("group_key"): q for q in reversed(questions) if q.generation_meta}

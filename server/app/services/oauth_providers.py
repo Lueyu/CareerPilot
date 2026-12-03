@@ -398,6 +398,11 @@ async def complete_oauth_callback(
         account = await session.get(AuthAccount, existing_identity.account_id)
         if account is None:
             raise HTTPException(status_code=404, detail="关联账号不存在。")
+        if account.account_tier == "developer":
+            raise HTTPException(
+                status_code=403,
+                detail="开发者账号必须使用密码配合有效开发者授权令牌登录。",
+            )
         existing_identity.provider_name = profile.name
         existing_identity.provider_email = profile.email
         existing_identity.avatar_url = profile.avatar_url

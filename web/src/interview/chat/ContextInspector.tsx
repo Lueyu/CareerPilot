@@ -11,6 +11,8 @@ import { useLocale, useT } from "../../i18n";
 import { Icon } from "../kit/Icon";
 import { anchorStepForDetent, detentIndexForGearStep, RotaryKnob } from "../kit/RotaryKnob";
 import { HardwareToggle, LiquidSegmented } from "../kit/TactileControls";
+import { useWorkspaceSession } from "../../components/WorkspaceLogin";
+import { KnowledgeCitationCard } from "../library/KnowledgeCitationCard";
 import { MemoryPanel } from "./MemoryPanel";
 import { roles, type ChatSource, type InterviewerPressure, type Message } from "./model";
 
@@ -122,6 +124,7 @@ export function ContextInspector({
   const english = useLocale() === "en";
   const t = useT();
   const label = (zh: string, en: string) => (english ? en : zh);
+  const { isDeveloper } = useWorkspaceSession();
 
   const [isOverlay, setIsOverlay] = useState<boolean>(() => isOverlayViewport());
   const [pressureStep, setPressureStep] = useState<number>(() => readInitialPressureStep(pressure));
@@ -470,11 +473,17 @@ export function ContextInspector({
                       <ul className="ia-inspector-sources">
                         {inspectedMessage.sources.map((source, idx) => (
                           <li key={source.kind + ":" + source.id + ":" + idx}>
-                            <strong>{source.label}</strong>
-                            {source.provenance && (
-                              <small className="ia-inspector-chip">{source.provenance}</small>
+                            {source.kind === "knowledge_doc" || source.kind === "library_note" ? (
+                              <KnowledgeCitationCard source={source} isDeveloper={isDeveloper} />
+                            ) : (
+                              <>
+                                <strong>{source.label}</strong>
+                                {isDeveloper && source.provenance && (
+                                  <small className="ia-inspector-chip">{source.provenance}</small>
+                                )}
+                                {source.text && <p>{source.text}</p>}
+                              </>
                             )}
-                            {source.text && <p>{source.text}</p>}
                           </li>
                         ))}
                       </ul>

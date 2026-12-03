@@ -26,9 +26,11 @@ class MappingReview(BaseModel):
 
 
 async def _question(session, workspace_id, question_id, *, for_update=False):
+    from app.services.bank_practice import visible_question_workspace_clause
+
     query = select(Question).where(
         Question.id == question_id,
-        Question.workspace_id.is_(None) | (Question.workspace_id == workspace_id),
+        visible_question_workspace_clause(workspace_id),
         Question.generation_meta["assessment_use"].as_string().is_distinct_from("PRACTICE_ONLY"),
     ).execution_options(populate_existing=True)
     if for_update:

@@ -21,20 +21,38 @@ from app.models import (
     StudySession,
     Workspace,
 )
+from app.services.industry_taxonomy import (
+    INDUSTRIES,
+    SENIORITY_LEVELS,
+    ensure_workspace_skills,
+    get_industry_meta,
+    normalize_industry_key,
+    serialize_workspace_skills,
+    sync_workspace_skills_from_profile,
+)
 from app.services.llm import get_workspace_llm_config
 from app.services.llm_presets import detect_preset_id, serialize_presets
 from app.services.local_credentials import AuthenticatedPrincipal
+from app.services.starter_pack_generator import (
+    _serialize_starter_question,
+    generate_tailored_starter_pack,
+    list_starter_pack_items,
+)
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
 
 _DEFAULT_PREFS = {
-    "version": 1,
+    "version": 2,
     "wizard_completed_at": None,
     "wizard_skipped_at": None,
     "tour_completed_at": None,
     "tour_skipped_at": None,
     "checklist_dismissed": False,
     "focus_domains": [],
+    "custom_level_label": None,
+    "jd_excerpt": None,
+    "starter_pack_status": "idle",
+    "starter_pack_count": 0,
     "force_wizard": False,
 }
 
@@ -119,15 +137,26 @@ async def _build_state_payload(
     completed_items = sum(1 for v in checklist.values() if v)
     all_checklist_done = completed_items == len(checklist)
 
+    ws_skills = await ensure_workspace_skills(session, ws)
+    starter_items = await list_starter_pack_items(session, ws.id)
+    industry_meta = get_industry_meta(ws.industry_key)
+    starter_status = str(ob.get("starter_pack_status") or ("ready" if starter_items else "idle"))
+    if starter_items:
+        starter_status = "ready"
+
     return {
         "onboarding": {
-            "version": int(ob.get("version") or 1),
+            "version": int(ob.get("version") or 2),
             "wizard_completed_at": ob.get("wizard_completed_at"),
             "wizard_skipped_at": ob.get("wizard_skipped_at"),
             "tour_completed_at": ob.get("tour_completed_at"),
             "tour_skipped_at": ob.get("tour_skipped_at"),
             "checklist_dismissed": bool(ob.get("checklist_dismissed", False)),
-            "focus_domains": list(ob.get("focus_domains") or []),
+            "focus_domains": list(ob.get("focus_domains") or [r.name for r in ws_skills]),
+            "custom_level_label": ob.get("custom_level_label"),
+            "jd_excerpt": ob.get("jd_excerpt"),
+            "starter_pack_status": starter_status,
+            "starter_pack_count": len(starter_items),
             "should_show_wizard": should_show_wizard,
             "should_show_tour": should_show_tour,
             "show_checklist": (not ws.is_demo) and (not bool(ob.get("checklist_dismissed", False))) and (not all_checklist_done),
@@ -136,11 +165,18 @@ async def _build_state_payload(
             "id": ws.id,
             "slug": ws.slug,
             "name": ws.name,
+            "industry_key": industry_meta["key"],
+            "default_practical_format": industry_meta["default_practical_format"],
+            "show_repo_connector": industry_meta["show_repo_connector"],
             "target_role": ws.target_role,
             "target_level": ws.target_level,
+            "custom_level_label": ob.get("custom_level_label"),
             "is_demo": ws.is_demo,
             "has_existing_profile": bool(session_count > 0 or exam_count > 0 or (ws.target_role or "").strip()),
         },
+        "workspace_skills": serialize_workspace_skills(ws_skills),
+        "industries": list(INDUSTRIES),
+        "seniority_levels": list(SENIORITY_LEVELS),
         "llm": {
             "configured": llm_ready,
             "source": str(llm_cfg.get("source", "none")),
@@ -172,9 +208,17 @@ class OnboardingPatchBody(BaseModel):
         "replay_tour",
         "reset_all",
     ]
+    industry_key: str | None = Field(default=None, max_length=48)
     target_role: str | None = Field(default=None, max_length=160)
     target_level: str | None = Field(default=None, max_length=32)
+    custom_level_label: str | None = Field(default=None, max_length=48)
+    jd_excerpt: str | None = Field(default=None, max_length=4000)
     focus_domains: list[str] | None = None
+
+
+class StarterPackGenerateBody(BaseModel):
+    count: int = Field(default=6, ge=4, le=10)
+    force: bool = False
 
 
 @router.get("/state")
@@ -197,12 +241,24 @@ async def patch_onboarding_state(
     now = _iso_now()
 
     if body.action == "save_profile":
+        if body.industry_key is not None and body.industry_key.strip():
+            ws.industry_key = normalize_industry_key(body.industry_key)
         if body.target_role is not None and body.target_role.strip():
             ws.target_role = body.target_role.strip()[:160]
         if body.target_level is not None and body.target_level.strip():
             ws.target_level = body.target_level.strip()[:16]
+        if body.custom_level_label is not None:
+            ob["custom_level_label"] = body.custom_level_label.strip()[:48] or None
+        if body.jd_excerpt is not None:
+            ob["jd_excerpt"] = body.jd_excerpt.strip()[:4000] or None
         if body.focus_domains is not None:
-            ob["focus_domains"] = [str(d).strip()[:40] for d in body.focus_domains if str(d).strip()][:8]
+            cleaned_fd = [str(d).strip()[:80] for d in body.focus_domains if str(d).strip()][:8]
+            ob["focus_domains"] = cleaned_fd
+        await sync_workspace_skills_from_profile(
+            session,
+            ws,
+            focus_domains=ob.get("focus_domains") or None,
+        )
     elif body.action == "complete_wizard":
         ob["wizard_completed_at"] = now
         ob["force_wizard"] = False
@@ -236,3 +292,34 @@ async def patch_onboarding_state(
     await session.commit()
     await session.refresh(ws)
     return await _build_state_payload(session, ws, scope)
+
+
+@router.get("/starter-pack")
+async def get_starter_pack(
+    ws: Workspace = Depends(get_workspace),
+    _scope: AuthenticatedPrincipal = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    items = await list_starter_pack_items(session, ws.id)
+    return {
+        "status": "ready" if items else "idle",
+        "generated_count": len(items),
+        "items": [_serialize_starter_question(q) for q in items],
+    }
+
+
+@router.post("/starter-pack/generate")
+async def post_generate_starter_pack(
+    body: StarterPackGenerateBody | None = None,
+    ws: Workspace = Depends(get_workspace),
+    scope: AuthenticatedPrincipal = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    req = body or StarterPackGenerateBody()
+    return await generate_tailored_starter_pack(
+        session,
+        ws,
+        account_id=scope.account_id,
+        count=req.count,
+        force=req.force,
+    )

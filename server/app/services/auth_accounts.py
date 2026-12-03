@@ -7,13 +7,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, Request, Response
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import User, Workspace, WorkspaceMember
-from app.models.auth import AuthAccount, AuthSession, UserIdentity
+from app.models.auth import AuthAccount, AuthSession, DeveloperAccessToken, UserIdentity
 from app.models.local_credential import LocalCredential
+from app.services.developer_tokens import verify_and_bind_developer_token
 from app.services.auth_security import (
     PAT_SESSION_HOURS,
     SESSION_DAYS_DEFAULT,
@@ -46,6 +47,7 @@ class AccountPayload:
     username: str
     display_name: str
     is_owner: bool
+    account_tier: str
     has_password: bool
     workspace_id: int
     workspace_slug: str
@@ -57,6 +59,7 @@ class AccountPayload:
             "username": self.username,
             "display_name": self.display_name,
             "is_owner": self.is_owner,
+            "account_tier": self.account_tier,
             "has_password": self.has_password,
             "workspace_id": self.workspace_id,
             "workspace_slug": self.workspace_slug,
@@ -110,63 +113,47 @@ async def _create_account_record(
     recovery_hash: str | None,
     email: str | None = None,
 ) -> tuple[AuthAccount, Workspace]:
-    """Atomically claim `personal` as Owner on first registration, or isolate a new workspace."""
+    """Always isolate new public/OAuth registrations into a fresh `u-<username>` workspace."""
     await session.execute(text(f"SELECT pg_advisory_xact_lock({_OWNER_CLAIM_LOCK_KEY})"))
 
     taken = await session.scalar(select(AuthAccount.id).where(AuthAccount.username == username))
     if taken is not None:
         raise HTTPException(status_code=409, detail="该用户名已被使用，请换一个用户名。")
 
-    has_any_account = await session.scalar(select(AuthAccount.id).limit(1)) is not None
+    slug = await _allocate_unique_slug(session, username)
+    workspace = Workspace(
+        slug=slug,
+        name=f"{display_name} 的工作区",
+        target_role="AI Agent 应用开发工程师",
+        target_level="P6",
+        industry_key="general",
+        is_demo=False,
+        preferences={"onboarding": _default_onboarding_prefs(force_wizard=True)},
+    )
+    session.add(workspace)
+    await session.flush()
 
-    if not has_any_account:
-        is_owner = True
-        workspace = await ensure_personal_workspace(session)
-        _ensure_onboarding_marked_pending(workspace)
-        user_email = (email or "").strip().lower() or "personal@local.invalid"
-        user = await session.scalar(select(User).where(User.email == user_email))
-        if user is None:
-            user = await session.scalar(select(User).where(User.email == "personal@local.invalid"))
-        if user is None:
-            user = User(email=user_email, display_name=display_name)
-            session.add(user)
-            await session.flush()
-        else:
-            user.display_name = display_name
-        member = await session.get(WorkspaceMember, (workspace.id, user.id))
-        if member is None:
-            session.add(WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role="owner"))
-    else:
-        is_owner = False
-        slug = await _allocate_unique_slug(session, username)
-        workspace = Workspace(
-            slug=slug,
-            name=f"{display_name} 的工作区",
-            target_role="AI Agent 应用开发工程师",
-            target_level="P6",
-            is_demo=False,
-            preferences={"onboarding": _default_onboarding_prefs(force_wizard=True)},
-        )
-        session.add(workspace)
-        await session.flush()
-        user_email = (email or "").strip().lower()
-        if not user_email or await session.scalar(select(User.id).where(User.email == user_email)) is not None:
-            user_email = f"acct-{secrets.token_hex(8)}@accounts.local.invalid"
-        user = User(email=user_email, display_name=display_name)
-        session.add(user)
-        await session.flush()
-        session.add(WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role="owner"))
+    user_email = (email or "").strip().lower()
+    if not user_email or await session.scalar(select(User.id).where(User.email == user_email)) is not None:
+        user_email = f"acct-{secrets.token_hex(8)}@accounts.local.invalid"
+    user = User(email=user_email, display_name=display_name)
+    session.add(user)
+    await session.flush()
+    session.add(WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role="owner"))
 
     account = AuthAccount(
         username=username,
         display_name=display_name,
         user_id=user.id,
         workspace_id=workspace.id,
-        is_owner=is_owner,
+        is_owner=False,
+        account_tier="standard",
         password_hash=password_hash,
         recovery_hash=recovery_hash,
     )
     session.add(account)
+    await session.flush()
+    workspace.owner_account_id = account.id
     await session.flush()
     return account, workspace
 
@@ -182,6 +169,7 @@ async def issue_browser_session(
     auth_method: str,
     remember_me: bool = False,
     credential_id: str | None = None,
+    developer_token_id: int | None = None,
 ) -> AuthSession:
     raw_token = secrets.token_urlsafe(32)
     now = datetime.now(timezone.utc)
@@ -196,6 +184,7 @@ async def issue_browser_session(
         token_hash=auth_digest("session", raw_token),
         account_id=account.id if account else None,
         credential_id=credential_id,
+        developer_token_id=developer_token_id,
         workspace_slug=workspace.slug,
         workspace_id=workspace.id,
         is_owner=is_owner,
@@ -221,9 +210,15 @@ async def register_account(
     password: str,
     display_name: str | None = None,
     remember_me: bool = False,
+    account_tier: str = "standard",
+    developer_token: str | None = None,
 ) -> tuple[AccountPayload, str]:
     if not get_settings().auth_allow_registration:
         raise HTTPException(status_code=403, detail="当前实例已关闭公开注册，请联系管理员。")
+
+    tier = (account_tier or "standard").strip().lower()
+    if tier not in {"standard", "developer"}:
+        raise HTTPException(status_code=422, detail="账号类型必须为 standard 或 developer。")
 
     await record_auth_attempt(session, AuthRateLimit("register-ip", client_ip(request), 8, timedelta(hours=1)))
     username = normalize_username(username_raw)
@@ -241,6 +236,14 @@ async def register_account(
         password_hash=pw_hash,
         recovery_hash=rec_hash,
     )
+    dev_token_id: int | None = None
+    if tier == "developer":
+        tok_row = await verify_and_bind_developer_token(
+            session, developer_token, account_id=account.id
+        )
+        account.account_tier = "developer"
+        dev_token_id = tok_row.id
+
     await issue_browser_session(
         session,
         request,
@@ -250,6 +253,7 @@ async def register_account(
         is_owner=account.is_owner,
         auth_method="password",
         remember_me=remember_me,
+        developer_token_id=dev_token_id,
     )
     await session.commit()
     return (
@@ -258,6 +262,7 @@ async def register_account(
             username=account.username,
             display_name=account.display_name,
             is_owner=account.is_owner,
+            account_tier=account.account_tier,
             has_password=True,
             workspace_id=workspace.id,
             workspace_slug=workspace.slug,
@@ -275,6 +280,7 @@ async def login_with_password(
     username_raw: str,
     password: str,
     remember_me: bool = False,
+    developer_token: str | None = None,
 ) -> AccountPayload:
     username = (username_raw or "").strip().lower()
     await record_auth_attempt(
@@ -291,6 +297,13 @@ async def login_with_password(
     if not await verify_password(password, account.password_hash):
         raise HTTPException(status_code=401, detail="用户名或密码不正确。")
 
+    dev_token_id: int | None = None
+    if account.account_tier == "developer":
+        tok_row = await verify_and_bind_developer_token(
+            session, developer_token, account_id=account.id
+        )
+        dev_token_id = tok_row.id
+
     workspace = await session.get(Workspace, account.workspace_id)
     if workspace is None:
         raise HTTPException(status_code=404, detail="关联工作区不存在。")
@@ -304,6 +317,7 @@ async def login_with_password(
         is_owner=account.is_owner,
         auth_method="password",
         remember_me=remember_me,
+        developer_token_id=dev_token_id,
     )
     await session.commit()
     return AccountPayload(
@@ -311,6 +325,7 @@ async def login_with_password(
         username=account.username,
         display_name=account.display_name,
         is_owner=account.is_owner,
+        account_tier=account.account_tier,
         has_password=True,
         workspace_id=workspace.id,
         workspace_slug=workspace.slug,
@@ -331,7 +346,17 @@ async def login_with_pat(
 
     stmt = select(Workspace)
     if principal.is_owner:
-        stmt = stmt.where(Workspace.slug == slug, Workspace.id.not_in(tenant_workspace_ids()))
+        non_owner_ws = select(AuthAccount.workspace_id).where(AuthAccount.is_owner.is_(False))
+        non_owner_owned = select(Workspace.id).where(
+            Workspace.owner_account_id.is_not(None),
+            Workspace.owner_account_id.not_in(select(AuthAccount.id).where(AuthAccount.is_owner.is_(True))),
+        )
+        stmt = stmt.where(
+            Workspace.slug == slug,
+            Workspace.id.not_in(tenant_workspace_ids()),
+            Workspace.id.not_in(non_owner_ws),
+            Workspace.id.not_in(non_owner_owned),
+        )
     else:
         stmt = stmt.where(Workspace.id == principal.workspace_id)
         if slug:
@@ -374,6 +399,7 @@ async def recover_account_password(
     username_raw: str,
     recovery_code: str,
     new_password: str,
+    developer_token: str | None = None,
 ) -> tuple[AccountPayload, str]:
     username = (username_raw or "").strip().lower()
     await record_auth_attempt(
@@ -388,6 +414,13 @@ async def recover_account_password(
     account = await session.scalar(select(AuthAccount).where(AuthAccount.username == username).with_for_update())
     if account is None or not account.recovery_hash or not secrets.compare_digest(account.recovery_hash, supplied_hash):
         raise HTTPException(status_code=401, detail="用户名或 32 位安全恢复码不正确。")
+
+    dev_token_id: int | None = None
+    if account.account_tier == "developer":
+        tok_row = await verify_and_bind_developer_token(
+            session, developer_token, account_id=account.id
+        )
+        dev_token_id = tok_row.id
 
     new_recovery = generate_recovery_code()
     account.password_hash = await hash_password(new_password)
@@ -408,6 +441,7 @@ async def recover_account_password(
         is_owner=account.is_owner,
         auth_method="password",
         remember_me=False,
+        developer_token_id=dev_token_id,
     )
     await session.commit()
     return (
@@ -416,6 +450,7 @@ async def recover_account_password(
             username=account.username,
             display_name=account.display_name,
             is_owner=account.is_owner,
+            account_tier=account.account_tier,
             has_password=True,
             workspace_id=workspace.id,
             workspace_slug=workspace.slug,
@@ -463,6 +498,100 @@ async def change_account_password(
     return new_recovery
 
 
+async def claim_owner_with_api_token(
+    session: AsyncSession,
+    request: Request,
+    *,
+    account_id: int,
+    api_token_raw: str,
+    auth_method: str = "password",
+) -> dict:
+    await record_auth_attempt(
+        session,
+        AuthRateLimit("claim-owner-ip", client_ip(request), 10, _ATTEMPT_WINDOW),
+        AuthRateLimit("claim-owner-acct", str(account_id), 6, _ATTEMPT_WINDOW),
+    )
+
+    candidate = (api_token_raw or "").strip()
+    if not candidate:
+        raise HTTPException(status_code=403, detail="服务端 API_TOKEN 校验未通过。")
+
+    expected_env_token = (get_settings().api_token or "").strip()
+    token_ok = bool(expected_env_token and secrets.compare_digest(candidate, expected_env_token))
+    if not token_ok:
+        try:
+            pat_principal = await authenticate_pat(candidate)
+            token_ok = bool(pat_principal.is_owner)
+        except HTTPException:
+            token_ok = False
+    if not token_ok:
+        raise HTTPException(status_code=403, detail="服务端 API_TOKEN 校验未通过。")
+
+    await session.execute(text(f"SELECT pg_advisory_xact_lock({_OWNER_CLAIM_LOCK_KEY})"))
+    account = await session.get(AuthAccount, account_id, with_for_update=True)
+    if account is None:
+        raise HTTPException(status_code=404, detail="账号不存在。")
+
+    other_owner_id = await session.scalar(
+        select(AuthAccount.id).where(AuthAccount.is_owner.is_(True), AuthAccount.id != account.id).limit(1)
+    )
+    if other_owner_id is not None:
+        raise HTTPException(status_code=409, detail="当前实例已存在管理员账号，无法重复认领。")
+
+    try:
+        personal = await ensure_personal_workspace(session)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    prev_ws_id = account.workspace_id
+    if prev_ws_id and prev_ws_id != personal.id:
+        prev_ws = await session.get(Workspace, prev_ws_id)
+        if prev_ws is not None and not prev_ws.is_demo:
+            prev_ws.owner_account_id = account.id
+
+    personal.owner_account_id = account.id
+    member = await session.get(WorkspaceMember, (personal.id, account.user_id))
+    if member is None:
+        session.add(WorkspaceMember(workspace_id=personal.id, user_id=account.user_id, role="owner"))
+    else:
+        member.role = "owner"
+
+    account.is_owner = True
+    account.workspace_id = personal.id
+
+    await session.execute(
+        update(AuthSession)
+        .where(AuthSession.account_id == account.id)
+        .values(is_owner=True, workspace_id=personal.id, workspace_slug=personal.slug)
+    )
+    await session.commit()
+
+    identities = await list_account_identities(session, account.id)
+    return {
+        "authenticated": True,
+        "auth_method": auth_method,
+        "is_owner": True,
+        "account": {
+            "id": account.id,
+            "username": account.username,
+            "display_name": account.display_name,
+            "is_owner": True,
+            "account_tier": account.account_tier,
+            "has_password": bool(account.password_hash),
+            "workspace_id": personal.id,
+            "workspace_slug": personal.slug,
+            "workspace_name": personal.name,
+        },
+        "workspace": {
+            "id": personal.id,
+            "slug": personal.slug,
+            "name": personal.name,
+            "is_demo": personal.is_demo,
+        },
+        "identities": identities,
+    }
+
+
 async def authenticate_cookie_session(request: Request) -> AuthenticatedPrincipal | None:
     raw = read_session_cookie(request)
     if not raw or len(raw) > 512:
@@ -503,6 +632,22 @@ async def authenticate_cookie_session(request: Request) -> AuthenticatedPrincipa
             await session.delete(row)
             return None
 
+        acct_tier = "developer" if account.account_tier == "developer" else "standard"
+        if acct_tier == "developer":
+            dev_tok = (
+                await session.get(DeveloperAccessToken, row.developer_token_id)
+                if row.developer_token_id
+                else None
+            )
+            if (
+                dev_tok is None
+                or dev_tok.revoked_at is not None
+                or dev_tok.expires_at <= now
+                or dev_tok.bound_account_id != account.id
+            ):
+                await session.delete(row)
+                return None
+
         row.last_seen_at = now
         return AuthenticatedPrincipal(
             credential_id=f"acct:{account.id}",
@@ -512,6 +657,7 @@ async def authenticate_cookie_session(request: Request) -> AuthenticatedPrincipa
             account_id=account.id,
             username=account.username,
             auth_method=row.auth_method if row.auth_method in {"password", "oauth"} else "password",
+            account_tier=acct_tier,
         )
 
 

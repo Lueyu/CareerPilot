@@ -1,16 +1,32 @@
 import { apiBaseUrl, localFetch } from './localTransport';
 
 export type AuthMethod = 'password' | 'oauth' | 'pat';
+export type AccountTier = 'standard' | 'developer';
 
 export interface AuthAccountInfo {
   id: number;
   username: string;
   display_name: string;
   is_owner: boolean;
+  account_tier?: AccountTier;
   has_password: boolean;
   workspace_id: number;
   workspace_slug: string;
   workspace_name: string;
+}
+
+export interface DeveloperTokenItem {
+  id: number;
+  token?: string;
+  token_prefix: string;
+  bound_account_id: number | null;
+  bound_username?: string | null;
+  note: string;
+  status: 'ACTIVE' | 'REVOKED' | 'EXPIRED' | string;
+  created_at: string | null;
+  expires_at: string | null;
+  last_used_at?: string | null;
+  revoked_at?: string | null;
 }
 
 export interface AuthWorkspaceInfo {
@@ -86,6 +102,61 @@ export interface LlmPresetItem {
   custom?: boolean;
 }
 
+export interface IndustryRoleSuggestion {
+  zh: string;
+  en: string;
+}
+
+export interface IndustryCategoryItem {
+  key: string;
+  zh_name: string;
+  en_name: string;
+  zh_desc: string;
+  en_desc: string;
+  default_practical_format: 'code' | 'case_proposal';
+  show_repo_connector: boolean;
+  role_suggestions: IndustryRoleSuggestion[];
+  focus_directions: IndustryRoleSuggestion[];
+}
+
+export interface SeniorityLevelItem {
+  id: string;
+  zh: string;
+  en: string;
+  target_level: number;
+}
+
+export interface WorkspaceSkillItem {
+  id: number;
+  skill_id: number;
+  key: string;
+  name: string;
+  description?: string | null;
+  weight_pct: number;
+  target_level: number;
+  sort_order: number;
+  is_custom: boolean;
+}
+
+export interface StarterPackQuestionItem {
+  id: number;
+  short_code: string;
+  title: string;
+  qtype: string;
+  format: string;
+  difficulty: number;
+  skill_key?: string | null;
+  skill_name?: string | null;
+}
+
+export interface StarterPackPayload {
+  status: 'idle' | 'ready' | 'llm_unconfigured' | string;
+  cached?: boolean;
+  generated_count: number;
+  items: StarterPackQuestionItem[];
+  message?: string;
+}
+
 export interface OnboardingStatePayload {
   onboarding: {
     version: number;
@@ -95,6 +166,10 @@ export interface OnboardingStatePayload {
     tour_skipped_at: string | null;
     checklist_dismissed: boolean;
     focus_domains: string[];
+    custom_level_label?: string | null;
+    jd_excerpt?: string | null;
+    starter_pack_status?: string;
+    starter_pack_count?: number;
     should_show_wizard: boolean;
     should_show_tour: boolean;
     show_checklist: boolean;
@@ -103,11 +178,18 @@ export interface OnboardingStatePayload {
     id: number;
     slug: string;
     name: string;
+    industry_key?: string;
+    default_practical_format?: 'code' | 'case_proposal';
+    show_repo_connector?: boolean;
     target_role: string;
     target_level: string;
+    custom_level_label?: string | null;
     is_demo: boolean;
     has_existing_profile: boolean;
   };
+  workspace_skills?: WorkspaceSkillItem[];
+  industries?: IndustryCategoryItem[];
+  seniority_levels?: SeniorityLevelItem[];
   llm: {
     configured: boolean;
     source: 'byok' | 'owner_default' | 'shared' | 'none' | string;
@@ -221,14 +303,33 @@ async function authJson<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const authApi = {
   providers: () => authJson<AuthProvidersResponse>('/auth/providers'),
   me: () => authJson<AuthSessionResponse>('/auth/me'),
-  register: (body: { username: string; password: string; display_name?: string; remember_me?: boolean }) =>
-    authJson<AuthSessionResponse>('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
-  login: (body: { username: string; password: string; remember_me?: boolean }) =>
+  register: (body: {
+    username: string;
+    password: string;
+    display_name?: string;
+    remember_me?: boolean;
+    account_tier?: AccountTier;
+    developer_token?: string;
+  }) => authJson<AuthSessionResponse>('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+  login: (body: { username: string; password: string; remember_me?: boolean; developer_token?: string }) =>
     authJson<AuthSessionResponse>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   patLogin: (body: { workspace: string; token: string }) =>
     authJson<AuthSessionResponse>('/auth/pat-login', { method: 'POST', body: JSON.stringify(body) }),
-  recover: (body: { username: string; recovery_code: string; new_password: string }) =>
+  claimOwner: (apiToken: string) =>
+    authJson<AuthSessionResponse>('/auth/claim-owner', {
+      method: 'POST',
+      body: JSON.stringify({ api_token: apiToken }),
+    }),
+  recover: (body: { username: string; recovery_code: string; new_password: string; developer_token?: string }) =>
     authJson<AuthSessionResponse>('/auth/recover', { method: 'POST', body: JSON.stringify(body) }),
+  issueDeveloperToken: (body: { note?: string; days?: number; for_username?: string }) =>
+    authJson<DeveloperTokenItem>('/auth/developer-tokens', { method: 'POST', body: JSON.stringify(body) }),
+  listDeveloperTokens: () => authJson<{ items: DeveloperTokenItem[] }>('/auth/developer-tokens'),
+  revokeDeveloperToken: (tokenId: number) =>
+    authJson<{ id: number; token_prefix: string; status: string; revoked_at: string }>(
+      `/auth/developer-tokens/${encodeURIComponent(String(tokenId))}/revoke`,
+      { method: 'POST' },
+    ),
   logout: () => authJson<{ signed_out: boolean }>('/auth/logout', { method: 'POST' }),
   changePassword: (body: { current_password?: string; new_password: string }) =>
     authJson<{ updated: boolean; recovery_code?: string | null }>('/auth/password', {
@@ -262,10 +363,19 @@ export const authApi = {
       | 'replay_wizard'
       | 'replay_tour'
       | 'reset_all';
+    industry_key?: string;
     target_role?: string;
     target_level?: string;
+    custom_level_label?: string | null;
+    jd_excerpt?: string | null;
     focus_domains?: string[];
   }) => authJson<OnboardingStatePayload>('/onboarding/state', { method: 'PATCH', body: JSON.stringify(body) }),
+  starterPack: () => authJson<StarterPackPayload>('/onboarding/starter-pack'),
+  generateStarterPack: (body: { count?: number; force?: boolean } = {}) =>
+    authJson<StarterPackPayload>('/onboarding/starter-pack/generate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   // Dual-track Workspace LLM
   workspaceLlm: () => authJson<WorkspaceLlmConfigPayload>('/settings/workspace-llm'),

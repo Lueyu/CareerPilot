@@ -766,20 +766,121 @@
 
 .interview-app .cp-gauge-arc--PASS {
   stroke: var(--cp-status-pass-fg);
+  stroke-dasharray: var(--gauge-arc-len, 80);
+  animation: cp-gauge-draw-solid 460ms var(--cp-ease-out) both;
+  animation-delay: calc(var(--gauge-arc-index, 0) * 45ms);
 }
 
 .interview-app .cp-gauge-arc--PARTIAL {
   stroke: var(--cp-status-partial-fg);
+  stroke-linecap: butt;
+  stroke-dasharray: 22 6;
+  animation: cp-gauge-arc-reveal 360ms var(--cp-ease-out) both;
+  animation-delay: calc(var(--gauge-arc-index, 0) * 45ms);
 }
 
 .interview-app .cp-gauge-arc--GAP {
   stroke: var(--cp-status-gap-fg);
+  stroke-linecap: butt;
+  stroke-dasharray: 9 5;
+  animation: cp-gauge-arc-reveal 360ms var(--cp-ease-out) both;
+  animation-delay: calc(var(--gauge-arc-index, 0) * 45ms);
 }
 
 .interview-app .cp-gauge-arc--UNKNOWN {
   stroke: var(--cp-status-unknown-fg);
+  stroke-linecap: butt;
   stroke-dasharray: 4 5;
-  opacity: 0.7;
+  opacity: 0.78;
+  animation: cp-gauge-arc-reveal-muted 360ms var(--cp-ease-out) both;
+  animation-delay: calc(var(--gauge-arc-index, 0) * 45ms);
+}
+
+@keyframes cp-gauge-draw-solid {
+  from {
+    stroke-dashoffset: var(--gauge-arc-len, 80);
+    opacity: 0.25;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes cp-gauge-arc-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cp-gauge-arc-reveal-muted {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.78;
+  }
+}
+
+.interview-app .cp-evidence-gauge-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.interview-app .cp-gauge-legend {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 4px 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.interview-app .cp-gauge-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--cp-text-secondary);
+  white-space: nowrap;
+}
+
+.interview-app .cp-gauge-legend-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--cp-radius-full);
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.interview-app .cp-gauge-legend-mark--PASS {
+  background: var(--cp-status-pass-bg);
+  color: var(--cp-status-pass-fg);
+}
+
+.interview-app .cp-gauge-legend-mark--PARTIAL {
+  background: var(--cp-status-partial-bg);
+  color: var(--cp-status-partial-fg);
+}
+
+.interview-app .cp-gauge-legend-mark--GAP {
+  background: var(--cp-status-gap-bg);
+  color: var(--cp-status-gap-fg);
+}
+
+.interview-app .cp-gauge-legend-mark--UNKNOWN {
+  background: var(--cp-status-unknown-bg);
+  color: var(--cp-status-unknown-fg);
 }
 
 .interview-app .cp-gauge-center {
@@ -1685,8 +1786,35 @@
   }
 }
 
+/* Restrained Dark-Only Desktop Glass Cursor Spotlight */
+.interview-app .cp-spotlight-card {
+  position: relative;
+}
+
+@media (hover: hover) {
+  .interview-app[data-interview-theme="dark"] .cp-spotlight-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      260px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+      rgba(158, 154, 249, 0.07),
+      transparent 70%
+    );
+    transition: opacity var(--cp-dur-base) var(--cp-ease-out);
+  }
+
+  .interview-app[data-interview-theme="dark"] .cp-spotlight-card:hover::before {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .interview-app .cp-ai-orb,
+  .interview-app .cp-gauge-arc,
   .interview-app .cp-waveform-bar,
   .interview-app .cp-waveform.is-playing .cp-waveform-bar,
   .interview-app .cp-knob.is-ticking .cp-knob-dial,
