@@ -24,6 +24,7 @@ Architecture:
 from __future__ import annotations
 
 import ast
+from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 import contextvars
@@ -91,6 +92,8 @@ MIN_CE_KEEP_SCORE = 0.0025
 RELATIVE_CE_KEEP_RATIO = 0.005
 
 _VEC_COL_CACHE: dict[tuple[str, str], bool] = {}
+_SYNC_FINGERPRINT_CACHE: OrderedDict[tuple[str, int, bool], tuple[tuple[Any, ...], int]] = OrderedDict()
+_MAX_SYNC_CACHE_ENTRIES = 128
 
 _LIBRARY_WRAPPER_NOISE_RE = re.compile(
     r"(?:帮我|请你|请|麻烦)?(?:看下|看看|查一下|找一下|综合|结合|整理|汇总|列出|说说|讲讲)?\s*"
@@ -1060,16 +1063,70 @@ async def retrieve_knowledge_v2(
     return response
 
 
+async def _workspace_sync_fingerprint(
+    session: AsyncSession, workspace_id: int, *, effective_public: bool
+) -> tuple[Any, ...]:
+    from app.services.bank_practice import bank_list_question_clause
+
+    q_clause = bank_list_question_clause(workspace_id, mine=not effective_public)
+    q_row = (
+        await session.execute(
+            select(
+                func.count(Question.id),
+                func.coalesce(func.sum(func.hashtext(func.coalesce(Question.title, "") + "|" + func.coalesce(Question.topic, ""))), 0),
+            ).where(q_clause)
+        )
+    ).one()
+    n_row = (
+        await session.execute(
+            select(
+                func.count(StudyNote.id),
+                func.coalesce(func.max(StudyNote.current_version_id), 0),
+            ).where(StudyNote.workspace_id == workspace_id, StudyNote.current_version_id.is_not(None))
+        )
+    ).one()
+    imp_row = (
+        await session.execute(
+            select(func.count(ImportSession.id), func.coalesce(func.max(ImportSession.id), 0)).where(
+                ImportSession.workspace_id == workspace_id
+            )
+        )
+    ).one()
+    ws_chunk_pred = (
+        or_(SearchChunk.workspace_id == workspace_id, SearchChunk.workspace_id.is_(None))
+        if effective_public
+        else (SearchChunk.workspace_id == workspace_id)
+    )
+    chunk_cnt = int((await session.scalar(select(func.count(SearchChunk.id)).where(ws_chunk_pred))) or 0)
+    return (
+        int(q_row[0] or 0),
+        int(q_row[1] or 0),
+        int(n_row[0] or 0),
+        int(n_row[1] or 0),
+        int(imp_row[0] or 0),
+        int(imp_row[1] or 0),
+        chunk_cnt,
+    )
+
+
 async def sync_workspace_library_chunks(
     session: AsyncSession,
     workspace_id: int,
     *,
     include_public: bool = False,
-) -> dict[str, int]:
+) -> dict[str, Any]:
     """Out-of-band incremental sync of `StudyNote`, `Question`, and `ImportSession` sets into v2 Small-to-Big index."""
     from app.services.bank_practice import is_shared_public_bank_allowed
 
     effective_public = bool(include_public and await is_shared_public_bank_allowed(session, workspace_id))
+    bind = session.get_bind()
+    cache_key = (str(getattr(bind, "url", id(bind))), int(workspace_id), effective_public)
+    fp_before = await _workspace_sync_fingerprint(session, workspace_id, effective_public=effective_public)
+    cached = _SYNC_FINGERPRINT_CACHE.get(cache_key)
+    if cached is not None and cached[0] == fp_before:
+        _SYNC_FINGERPRINT_CACHE.move_to_end(cache_key)
+        return {"synced": 0, "skipped": cached[1], "deleted": 0, "removed": 0, "fast_path": True}
+
     synced = 0
     skipped = 0
     removed = 0
@@ -1090,6 +1147,20 @@ async def sync_workspace_library_chunks(
     existing_map: dict[tuple[int | None, str, str], KnowledgeDocument] = {
         (d.workspace_id, d.source_kind, str(d.external_ref_id or "")): d for d in existing_docs
     }
+    doc_ids_present = [int(d.id) for d in existing_docs if d.id is not None]
+    docs_with_chunks: set[int] = set()
+    if doc_ids_present:
+        docs_with_chunks = {
+            int(did)
+            for did in (
+                await session.scalars(
+                    select(SearchChunk.document_id)
+                    .where(SearchChunk.document_id.in_(doc_ids_present))
+                    .distinct()
+                )
+            ).all()
+            if did is not None
+        }
     seen_keys: set[tuple[int | None, str, str]] = set()
 
     # 1. StudyNotes (`library_note`)
@@ -1107,7 +1178,13 @@ async def sync_workspace_library_chunks(
         body = (ver.body or "").strip()
         sha = hashlib.sha256(f"{title}\n{body}".encode("utf-8")).hexdigest()
         prev = existing_map.get(key)
-        if prev and prev.raw_sha256 == sha and prev.active_embedding_model == embed_model and prev.status == KnowledgeDocument.STATUS_READY:
+        if (
+            prev
+            and prev.id in docs_with_chunks
+            and prev.raw_sha256 == sha
+            and prev.active_embedding_model == embed_model
+            and prev.status == KnowledgeDocument.STATUS_READY
+        ):
             skipped += 1
             continue
         doc = await upsert_mirrored_markdown_source(
@@ -1141,7 +1218,13 @@ async def sync_workspace_library_chunks(
         md_body = "\n\n".join(p for p in [f"# {q.title}", kw_txt] if p).strip()
         sha = hashlib.sha256(f"{q.title}\n{md_body}".encode("utf-8")).hexdigest()
         prev = existing_map.get(key)
-        if prev and prev.raw_sha256 == sha and prev.active_embedding_model == embed_model and prev.status == KnowledgeDocument.STATUS_READY:
+        if (
+            prev
+            and prev.id in docs_with_chunks
+            and prev.raw_sha256 == sha
+            and prev.active_embedding_model == embed_model
+            and prev.status == KnowledgeDocument.STATUS_READY
+        ):
             skipped += 1
             continue
         doc = await upsert_mirrored_markdown_source(
@@ -1167,35 +1250,44 @@ async def sync_workspace_library_chunks(
             }
             synced += 1
 
-    # 3. Imported Interview Sets (`library_interview_set`)
+    # 3. Imported Interview Sets (`library_interview_set`) — project `(id, meta)` only to avoid `paste_text` & `import_items`
     imp_rows = (
-        await session.scalars(select(ImportSession).where(ImportSession.workspace_id == workspace_id))
+        await session.execute(
+            select(ImportSession.id, ImportSession.meta).where(ImportSession.workspace_id == workspace_id)
+        )
     ).all()
-    for imp in imp_rows:
-        sets = (imp.meta or {}).get("interview_sets")
+    for imp_id, imp_meta in imp_rows:
+        sets = imp_meta.get("interview_sets") if isinstance(imp_meta, dict) else None
         if not isinstance(sets, list):
             continue
         for ord_idx, entry in enumerate(sets, start=1):
             if not isinstance(entry, dict):
                 continue
-            ext_id = str(entry.get("id") or f"{imp.id}:{ord_idx}")
+            ext_id = str(entry.get("id") or f"{imp_id}:{ord_idx}")
             key = (workspace_id, "library_interview_set", ext_id)
             seen_keys.add(key)
             s_title = str(entry.get("title") or f"面经套题 #{ord_idx}")
+            raw_qs = entry.get("questions") if isinstance(entry.get("questions"), list) else []
             q_list = [
                 str(q_item.get("title") or "")
-                for q_item in (entry.get("questions") or [])
+                for q_item in raw_qs
                 if isinstance(q_item, dict) and q_item.get("title")
             ]
             q_bodies = [
                 f"### {q_item.get('title')}\n{q_item.get('answer') or q_item.get('notes') or ''}"
-                for q_item in (entry.get("questions") or [])
+                for q_item in raw_qs
                 if isinstance(q_item, dict) and q_item.get("title")
             ]
             md_body = (f"# {s_title}\n项目: {entry.get('project_name') or ''}\n\n" + "\n\n".join(q_bodies)).strip()
             sha = hashlib.sha256(f"{s_title}\n{md_body}".encode("utf-8")).hexdigest()
             prev = existing_map.get(key)
-            if prev and prev.raw_sha256 == sha and prev.active_embedding_model == embed_model and prev.status == KnowledgeDocument.STATUS_READY:
+            if (
+                prev
+                and prev.id in docs_with_chunks
+                and prev.raw_sha256 == sha
+                and prev.active_embedding_model == embed_model
+                and prev.status == KnowledgeDocument.STATUS_READY
+            ):
                 skipped += 1
                 continue
             doc = await upsert_mirrored_markdown_source(
@@ -1222,9 +1314,13 @@ async def sync_workspace_library_chunks(
             await delete_knowledge_document_index(session, stale_doc)
             removed += 1
 
-    if synced or removed:
-        await session.flush()
-    return {"synced": synced, "skipped": skipped, "removed": removed}
+    await session.flush()
+    fp_after = await _workspace_sync_fingerprint(session, workspace_id, effective_public=effective_public)
+    _SYNC_FINGERPRINT_CACHE[cache_key] = (fp_after, len(seen_keys))
+    _SYNC_FINGERPRINT_CACHE.move_to_end(cache_key)
+    while len(_SYNC_FINGERPRINT_CACHE) > _MAX_SYNC_CACHE_ENTRIES:
+        _SYNC_FINGERPRINT_CACHE.popitem(last=False)
+    return {"synced": synced, "skipped": skipped, "deleted": removed, "removed": removed}
 
 
 async def _ensure_unindexed_fixtures_mirrored_if_needed(
@@ -1316,19 +1412,58 @@ async def retrieve_library_hybrid(
     await _ensure_unindexed_fixtures_mirrored_if_needed(
         session, workspace_id, include_public=effective_public
     )
-    focused_q = _clean_library_query_focus(question, terms)
 
-    rag_out = await retrieve_knowledge_v2(
-        session,
-        workspace_id=workspace_id,
-        query=focused_q,
-        prior_turns=prior_turns,
-        include_public=effective_public,
-        include_debug=include_debug,
-        source_kinds=source_kinds,
-        top_k_docs=max(limit, 24),
-    )
-    hits = rag_out["results"]
+    bare_subject = re.sub(r"[?？,，。；;!！\s]+", "", _LIBRARY_WRAPPER_NOISE_RE.sub(" ", question or ""))
+    is_browse_only = not terms and not skill_ids and len(bare_subject) < 2
+    if is_browse_only:
+        ws_browse_pred = (
+            or_(KnowledgeDocument.workspace_id == workspace_id, KnowledgeDocument.workspace_id.is_(None))
+            if effective_public
+            else (KnowledgeDocument.workspace_id == workspace_id)
+        )
+        b_stmt = select(KnowledgeDocument).where(
+            ws_browse_pred, KnowledgeDocument.status == KnowledgeDocument.STATUS_READY
+        )
+        if source_kinds:
+            b_stmt = b_stmt.where(KnowledgeDocument.source_kind.in_(list(source_kinds)))
+        b_docs = (await session.scalars(b_stmt.order_by(KnowledgeDocument.id.desc()).limit(max(limit * 2, 24)))).all()
+        hits = [
+            {
+                "document_id": int(d.id),
+                "source_kind": d.source_kind if d.source_kind != "uploaded_file" else "knowledge_doc",
+                "source_id": str(d.external_ref_id or d.id),
+                "title": d.title,
+                "file_name": d.file_name,
+                "file_suffix": d.file_suffix,
+                "locator_label": "",
+                "section_path": d.title,
+                "excerpt": strip_internal_locators(d.parsed_markdown or "")[:600],
+            }
+            for d in b_docs
+        ]
+    else:
+        focused_q = _clean_library_query_focus(question, terms)
+        rag_out = await retrieve_knowledge_v2(
+            session,
+            workspace_id=workspace_id,
+            query=focused_q,
+            prior_turns=prior_turns,
+            include_public=effective_public,
+            include_debug=include_debug,
+            source_kinds=source_kinds,
+            top_k_docs=max(limit, 24),
+        )
+        hits = rag_out["results"]
+        # Guard explicit underscore identifiers (`exact_token` vs `100XXexactXtoken` subword noise)
+        snake_ids = [m.casefold() for m in re.findall(r"[A-Za-z0-9]+_[A-Za-z0-9_]+", focused_q)]
+        if snake_ids:
+            exact_snake_hits = [
+                h
+                for h in hits
+                if all(sid in f"{h.get('title') or ''}\n{h.get('excerpt') or ''}".casefold() for sid in snake_ids)
+            ]
+            if exact_snake_hits:
+                hits = exact_snake_hits
 
     doc_ids = [int(h["document_id"]) for h in hits if h.get("document_id")]
     docs_map: dict[int, KnowledgeDocument] = {}
@@ -1338,7 +1473,7 @@ async def retrieve_library_hybrid(
 
     sources: list[dict[str, Any]] = []
     per_kind_counts: dict[str, int] = {}
-    caps = {"library_question": 12, "library_interview_set": 6, "library_note": 4, "knowledge_doc": 6}
+    caps = {"library_question": 12, "library_interview_set": 6, "library_note": 3, "knowledge_doc": 6}
 
     for hit in hits:
         kind = str(hit["source_kind"])
@@ -1388,7 +1523,7 @@ async def retrieve_library_hybrid(
                     {
                         "笔记": hit["title"],
                         "章节": hit.get("section_path") or "",
-                        "摘录": hit["excerpt"][:900],
+                        "摘录": hit["excerpt"][:240],
                         "更新于": pmeta.get("updated_at") or "",
                     },
                     "learning_record",
