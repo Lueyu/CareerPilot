@@ -11,17 +11,22 @@ import {
   type OpsHttpErrorsData,
   type OpsRecentCall,
   type OpsSummaryData,
+  type RsiExperimentStatus,
+  type RsiOverviewData,
 } from "../../api/devTelemetry";
 import { BrandEmblem } from "../kit/BrandEmblem";
+import { RsiLabTab } from "./RsiLabTab";
 import "./devTelemetry.css";
 
-type DevTab = "overview" | "repro" | "health";
+type DevTab = "overview" | "repro" | "rsi" | "health";
 type ReproLayerTab = "all" | "input" | "raw_output" | "validation" | "context";
 
 const WINDOW_OPTIONS = [7, 14, 30, 90] as const;
 
 const BATCH_SLICE_OPTIONS = [
-  { key: "kpi", label: "性能 KPI (TTFT/P95)" },
+  { key: "kpi", label: "性能 KPI (TTFT/P95/KV-Cache)" },
+  { key: "trajectory", label: "Agent 轨迹 (ReAct/RAG/HITL)" },
+  { key: "feedback", label: "用户显式与隐式反馈" },
   { key: "funnel", label: "出卷质量漏斗" },
   { key: "errors", label: "高频报错与失败字段" },
   { key: "repairs", label: "规范化自动修复" },
@@ -131,6 +136,7 @@ export default function DevTelemetryPage() {
   const [httpErrors, setHttpErrors] = useState<OpsHttpErrorsData | null>(null);
   const [alerts, setAlerts] = useState<OpsAlertsData | null>(null);
   const [recentCalls, setRecentCalls] = useState<OpsRecentCall[]>([]);
+  const [rsiOverview, setRsiOverview] = useState<RsiOverviewData | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -174,13 +180,14 @@ export default function DevTelemetryPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [sumRes, anaRes, healthRes, httpErrRes, alertsRes, recentRes] = await Promise.all([
+      const [sumRes, anaRes, healthRes, httpErrRes, alertsRes, recentRes, rsiRes] = await Promise.all([
         devTelemetryApi.summary(days),
         devTelemetryApi.analytics({ days, model: modelFilter }),
         devTelemetryApi.health(),
         devTelemetryApi.httpErrors().catch(() => null),
         devTelemetryApi.alerts().catch(() => null),
         devTelemetryApi.recentCalls(60).catch(() => ({ items: [] })),
+        devTelemetryApi.rsiOverview(days).catch(() => null),
       ]);
       setSummary(sumRes);
       setAnalytics(anaRes);
@@ -188,12 +195,34 @@ export default function DevTelemetryPage() {
       setHttpErrors(httpErrRes);
       setAlerts(alertsRes);
       setRecentCalls(recentRes.items ?? []);
+      setRsiOverview(rsiRes);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "加载遥测数据失败");
     } finally {
       setLoading(false);
     }
   }, [days, modelFilter]);
+
+  const handleRsiTransition = useCallback(
+    async (expId: number, targetStatus: RsiExperimentStatus, reason?: string) => {
+      try {
+        await devTelemetryApi.transitionRsiExperiment(expId, {
+          target_status: targetStatus,
+          reason,
+        });
+        showToast(
+          targetStatus === "ROLLED_BACK"
+            ? `实验 #${expId} 已回滚`
+            : `实验 #${expId} 状态已更新为 ${targetStatus}`,
+        );
+        const refreshed = await devTelemetryApi.rsiOverview(days).catch(() => null);
+        if (refreshed) setRsiOverview(refreshed);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "实验状态切换失败");
+      }
+    },
+    [days, showToast],
+  );
 
   const loadDiagnosticsList = useCallback(async () => {
     try {
@@ -417,6 +446,14 @@ export default function DevTelemetryPage() {
             </button>
             <button
               type="button"
+              className={`cp-dev-nav-tab${tab === "rsi" ? " is-active" : ""}`}
+              data-testid="dev-tab-rsi"
+              onClick={() => setTab("rsi")}
+            >
+              RSI 实验台 ({rsiOverview?.experiments?.length ?? 0})
+            </button>
+            <button
+              type="button"
               className={`cp-dev-nav-tab${tab === "health" ? " is-active" : ""}`}
               data-testid="dev-tab-health"
               onClick={() => setTab("health")}
@@ -593,18 +630,83 @@ export default function DevTelemetryPage() {
 
                 <article className="cp-dev-kpi-card" data-testid="kpi-tokens-cost">
                   <span className="cp-dev-kpi-label">
-                    <span>Token 与估算费用</span>
+                    <span>Token · KV-Cache · 费用</span>
                     <span className="cp-dev-tag-chip">近 {days}D</span>
                   </span>
                   <strong className="cp-dev-kpi-value cp-dev-tabular">
                     {fmtNum(agent?.tokens?.total)}
                   </strong>
                   <span className="cp-dev-kpi-sub cp-dev-tabular">
-                    已定价 {fmtCny(agent?.configured_cost_cny)} · Token-Only 调用{" "}
-                    {fmtNum(agent?.unknown_cost_calls)}
+                    Cache 命中{" "}
+                    {agent?.cache_hit_rate != null ? `${(agent.cache_hit_rate * 100).toFixed(1)}%` : "--"} · 省{" "}
+                    {fmtCny(agent?.cache_savings_cny ?? 0)} · 已定价 {fmtCny(agent?.configured_cost_cny)}
                   </span>
                 </article>
               </section>
+
+              {/* Agent Trajectory & User Reward Signals (M1) */}
+              {(summary?.trajectory || summary?.feedback) && (
+                <section className="cp-dev-card" data-testid="agent-trajectory-feedback-card">
+                  <div className="cp-dev-card-head">
+                    <div>
+                      <h3>主 Agent 轨迹效率与用户反馈信号</h3>
+                      <span className="cp-dev-card-sub">
+                        ReAct 轮数/撞墙率 · Hybrid RAG 拒答/改写 · HITL 采纳率 · 显式赞踩与隐式负反馈
+                      </span>
+                    </div>
+                    <span className="cp-dev-tag-chip cp-dev-tabular">
+                      自愈 {summary?.trajectory?.self_heal_count ?? 0} · 压缩 {summary?.trajectory?.compactions ?? 0}
+                    </span>
+                  </div>
+                  <div className="cp-dev-kpi-grid">
+                    <article className="cp-dev-kpi-card">
+                      <span className="cp-dev-kpi-label">
+                        <span>ReAct 预算撞墙率</span>
+                        <span className="cp-dev-tag-chip">{summary?.trajectory?.react?.turns ?? 0} 轮次</span>
+                      </span>
+                      <strong className="cp-dev-kpi-value cp-dev-tabular">
+                        {fmtPct(summary?.trajectory?.react?.budget_hit_rate)}
+                      </strong>
+                      <span className="cp-dev-kpi-sub cp-dev-tabular">
+                        平均轮数 {summary?.trajectory?.react?.avg_rounds ?? "--"} · 工具调用{" "}
+                        {summary?.trajectory?.react?.avg_tool_calls ?? "--"}
+                      </span>
+                    </article>
+
+                    <article className="cp-dev-kpi-card">
+                      <span className="cp-dev-kpi-label">
+                        <span>Hybrid RAG 拒答 / 改写</span>
+                        <span className="cp-dev-tag-chip">{summary?.trajectory?.rag?.calls ?? 0} 次</span>
+                      </span>
+                      <strong className="cp-dev-kpi-value cp-dev-tabular">
+                        {fmtPct(summary?.trajectory?.rag?.abstention_rate)}
+                      </strong>
+                      <span className="cp-dev-kpi-sub cp-dev-tabular">
+                        空召回 {fmtPct(summary?.trajectory?.rag?.empty_rate)} · 改写{" "}
+                        {fmtPct(summary?.trajectory?.rag?.rewrite_rate)} · P95{" "}
+                        {fmtMs(summary?.trajectory?.rag?.p95_ms)}
+                      </span>
+                    </article>
+
+                    <article className="cp-dev-kpi-card">
+                      <span className="cp-dev-kpi-label">
+                        <span>用户显式好评率 & HITL</span>
+                        <span className="cp-dev-tag-chip">
+                          赞 {summary?.feedback?.up ?? 0} / 踩 {summary?.feedback?.down ?? 0}
+                        </span>
+                      </span>
+                      <strong className="cp-dev-kpi-value cp-dev-tabular">
+                        {fmtPct(summary?.feedback?.positive_rate)}
+                      </strong>
+                      <span className="cp-dev-kpi-sub cp-dev-tabular">
+                        HITL 采纳 {fmtPct(summary?.trajectory?.hitl?.approval_rate)} · 重生成{" "}
+                        {summary?.feedback?.implicit_negative?.["chat.regenerate"] ?? 0} · 中断{" "}
+                        {summary?.feedback?.implicit_negative?.["chat.stop_stream"] ?? 0}
+                      </span>
+                    </article>
+                  </div>
+                </section>
+              )}
 
               {/* AI Exam Quality Funnel & Daily Trend */}
               <section className="cp-dev-card">
@@ -1376,7 +1478,22 @@ export default function DevTelemetryPage() {
           </div>
         )}
 
-        {/* ==================== VIEW 3: SYSTEM HEALTH & RECENT CALLS ==================== */}
+        {/* ==================== VIEW 3: RSI EXPERIMENT LAB & ONLINE JUDGE ==================== */}
+        {tab === "rsi" && (
+          <RsiLabTab
+            overview={rsiOverview}
+            loading={loading}
+            onTransition={handleRsiTransition}
+            onRefresh={() => void loadOverviewData()}
+            onCopyPullCommand={() => {
+              void copyText("python scripts/rsi/rsi_cli.py pull").then(() =>
+                showToast("已复制 RSI 拉取命令"),
+              );
+            }}
+          />
+        )}
+
+        {/* ==================== VIEW 4: SYSTEM HEALTH & RECENT CALLS ==================== */}
         {tab === "health" && (
           <div className="cp-dev-main-col" data-testid="dev-view-health">
             <div className="cp-dev-kpi-grid">

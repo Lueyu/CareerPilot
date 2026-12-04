@@ -92,6 +92,7 @@ async def _persist_study_chat_otel_trace(
             base_dt = otel_trace.started_at or datetime.now(timezone.utc)
             emitted: list[TraceSpan] = []
 
+            react_info = trace.get("agent_react") if isinstance(trace.get("agent_react"), dict) else {}
             root_span = add_span(
                 otel_session,
                 otel_trace,
@@ -109,6 +110,10 @@ async def _persist_study_chat_otel_trace(
                     "action": turn.get("action"),
                     "mode": (turn.get("coach") or {}).get("mode"),
                     "error_kind": trace.get("error_kind"),
+                    "react_stop_reason": react_info.get("stop_reason"),
+                    "react_rounds_used": react_info.get("rounds_used"),
+                    "react_tool_calls": react_info.get("tool_calls_executed"),
+                    "react_total_tokens": react_info.get("total_tokens_used"),
                 },
             )
             emitted.append(root_span)
@@ -152,6 +157,14 @@ async def _persist_study_chat_otel_trace(
             if gather_ms > 0 or branches:
                 sources = turn.get("sources") or []
                 rag_start = base_dt + timedelta(milliseconds=cursor_ms)
+                rag_diag = trace.get("rag_diagnostics") if isinstance(trace.get("rag_diagnostics"), dict) else None
+                rag_detail: dict[str, Any] = {
+                    "gather_mode": trace.get("gather_mode", "single"),
+                    "source_count": len(sources),
+                    "chunk_ids": [f"src:{s.get('kind')}:{s.get('id')}" for s in sources if s.get("id") is not None][:32],
+                }
+                if rag_diag:
+                    rag_detail["rag_diagnostics"] = rag_diag
                 rag_span = add_span(
                     otel_session,
                     otel_trace,
@@ -162,11 +175,7 @@ async def _persist_study_chat_otel_trace(
                     status=TraceSpan.STATUS_OK,
                     started_at=rag_start,
                     ended_at=rag_start + timedelta(milliseconds=max(1, gather_ms)),
-                    detail={
-                        "gather_mode": trace.get("gather_mode", "single"),
-                        "source_count": len(sources),
-                        "chunk_ids": [f"src:{s.get('kind')}:{s.get('id')}" for s in sources if s.get("id") is not None][:32],
-                    },
+                    detail=rag_detail,
                 )
                 emitted.append(rag_span)
                 branch_names = {

@@ -189,6 +189,31 @@ async def route_hybrid_intent(
                 parsed: FlashIntentClassification = structured.parsed
                 cand_key = (parsed.role, parsed.action, parsed.panel_intent)
                 if parsed.is_ambiguous or parsed.confidence < CLARIFICATION_CONFIDENCE_FLOOR:
+                    try:
+                        from app.ai.telemetry.diagnostics import record_diagnostic
+                        from app.models.system_diagnostic import SystemDiagnostic
+
+                        await record_diagnostic(
+                            category=SystemDiagnostic.CATEGORY_ROUTING_LOW_CONF,
+                            outcome=SystemDiagnostic.OUTCOME_FAILED,
+                            severity="info",
+                            workspace_id=workspace_id,
+                            error_code="ROUTING_CLARIFICATION_GATE",
+                            model=effective_flash_cfg.get("model"),
+                            summary={
+                                "tier_used": "clarification_gate",
+                                "source": "flash_classifier",
+                                "confidence": round(parsed.confidence, 4),
+                                "is_ambiguous": bool(parsed.is_ambiguous),
+                                "candidate": f"{parsed.role}:{parsed.action}",
+                            },
+                            repro_payload={
+                                "input": {"query": clean_q[:400], "locked_role": locked_role},
+                                "context": {"rationale": parsed.rationale},
+                            },
+                        )
+                    except Exception:
+                        pass
                     return HybridRouteDecision(
                         role=locked_role or "coach",
                         action="explain",
@@ -229,6 +254,29 @@ async def route_hybrid_intent(
         second_score = ranked[1][1] if len(ranked) > 1 else 0.0
         if second_score >= CLARIFICATION_CONFIDENCE_FLOOR and (best_score - second_score) < 0.04:
             k2 = ranked[1][0]
+            try:
+                from app.ai.telemetry.diagnostics import record_diagnostic
+                from app.models.system_diagnostic import SystemDiagnostic
+
+                await record_diagnostic(
+                    category=SystemDiagnostic.CATEGORY_ROUTING_LOW_CONF,
+                    outcome=SystemDiagnostic.OUTCOME_FAILED,
+                    severity="info",
+                    workspace_id=workspace_id,
+                    error_code="ROUTING_PROTOTYPE_TIE",
+                    summary={
+                        "tier_used": "clarification_gate",
+                        "source": "semantic_prototype",
+                        "confidence": round(best_score, 4),
+                        "top2_gap": round(best_score - second_score, 4),
+                    },
+                    repro_payload={
+                        "input": {"query": clean_q[:400], "locked_role": locked_role},
+                        "context": {"candidates": [f"{best_key[0]}:{best_key[1]}", f"{k2[0]}:{k2[1]}"]},
+                    },
+                )
+            except Exception:
+                pass
             return HybridRouteDecision(
                 role=locked_role or "coach",
                 action="explain",

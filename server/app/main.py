@@ -54,7 +54,8 @@ from app.api.v1 import (
     tool_invocations,
 )
 from app.config import get_settings
-from app.db import engine
+from app.db import SessionLocal, engine
+from app.ai.rsi.overrides import refresh_active_tier1_experiments, run_tier1_override_refresher
 from app.platform.i18n.core import LanguageMiddleware
 from app.models import Base  # noqa: F401  (注册全部模型)
 from app.ai.rag.knowledge_indexer import (
@@ -80,6 +81,12 @@ async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     podcast_worker = None
+    rsi_override_refresher = None
+    try:
+        async with SessionLocal() as rsi_session:
+            await refresh_active_tier1_experiments(rsi_session)
+    except Exception:
+        pass
     try:
         await require_normal()
     except RecoveryBlocked:
@@ -91,13 +98,15 @@ async def lifespan(app: FastAPI):
         await recover_live_exam_tasks()
         await recover_interrupted_knowledge_jobs()
         podcast_worker = asyncio.create_task(run_podcast_worker())
+        rsi_override_refresher = asyncio.create_task(run_tier1_override_refresher(SessionLocal))
     try:
         yield
     finally:
-        if podcast_worker is not None:
-            podcast_worker.cancel()
-            with suppress(asyncio.CancelledError):
-                await podcast_worker
+        for bg_task in (podcast_worker, rsi_override_refresher):
+            if bg_task is not None:
+                bg_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await bg_task
         await asyncio.gather(
             shutdown_live_exam_tasks(),
             shutdown_active_generations(),

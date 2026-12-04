@@ -74,11 +74,59 @@ async def retrieve_library_hybrid(
             query=focused_q,
             prior_turns=prior_turns,
             include_public=effective_public,
-            include_debug=include_debug,
+            include_debug=True,
             source_kinds=source_kinds,
             top_k_docs=max(limit, 24),
         )
         hits = rag_out["results"]
+        raw_diag = rag_out.get("diagnostics") if isinstance(rag_out, dict) else None
+        if isinstance(raw_diag, dict):
+            stage_counts = raw_diag.get("stage_counts") or {}
+            timings = raw_diag.get("stage_timings_ms") or {}
+            top_children = raw_diag.get("top_child_candidates") or []
+            top_ce = None
+            for ch in top_children:
+                if isinstance(ch, dict) and ch.get("rerank_score") is not None:
+                    top_ce = round(float(ch["rerank_score"]), 5)
+                    break
+            corpus_chunks = int((raw_diag.get("corpus_stats") or {}).get("chunk_count") or 0)
+            docs_returned = int(stage_counts.get("documents_returned") or len(hits))
+            abstained = bool(focused_q.strip() and corpus_chunks > 0 and docs_returned == 0)
+            rag_diag_summary: dict[str, Any] | None = {
+                "mode": raw_diag.get("mode"),
+                "rewrite_triggered": bool(raw_diag.get("rewrite_triggered")),
+                "bm25_candidates": int(stage_counts.get("bm25_candidates") or 0),
+                "dense_candidates": int(stage_counts.get("dense_candidates") or 0),
+                "rrf_fused": int(stage_counts.get("rrf_fused") or 0),
+                "rerank_passed": int(stage_counts.get("rerank_passed") or 0),
+                "documents_returned": docs_returned,
+                "top_ce_score": top_ce,
+                "abstained": abstained,
+                "total_ms": timings.get("total_ms"),
+            }
+            if abstained:
+                try:
+                    from app.ai.telemetry.diagnostics import record_diagnostic
+                    from app.models.system_diagnostic import SystemDiagnostic
+
+                    await record_diagnostic(
+                        category=SystemDiagnostic.CATEGORY_RAG_MISS,
+                        outcome=SystemDiagnostic.OUTCOME_FAILED,
+                        severity="warning",
+                        workspace_id=workspace_id,
+                        error_code="RAG_ABSTAINED_OR_EMPTY",
+                        duration_ms=int(timings.get("total_ms") or 0) or None,
+                        summary=rag_diag_summary,
+                        repro_payload={
+                            "input": {"query": focused_q[:400], "source_kinds": list(source_kinds or [])},
+                            "validation": [{"passed": False, "reason": "zero_documents_returned", "top_ce_score": top_ce}],
+                            "context": {"corpus_chunks": corpus_chunks, "stage_counts": stage_counts},
+                        },
+                    )
+                except Exception:
+                    pass
+        else:
+            rag_diag_summary = None
         # Guard SQL ILIKE `_` wildcard spoofing (`exact_token` vs glued `100XXexactXtoken`) without dropping valid paraphrases
         snake_ids = [m.casefold() for m in re.findall(r"[A-Za-z0-9]+_[A-Za-z0-9_]+", focused_q)]
         if snake_ids:
@@ -198,7 +246,10 @@ async def retrieve_library_hybrid(
     if not sources:
         summary["提示"] = "资料库中未找到与检索词匹配的条目。可以上传资料文档、导入面经或在题库添加相关题目后再问。"
     sources.insert(0, excerpt("library_summary", 0, "资料库检索结果", summary, "scope"))
-    return {"sources": sources, "inventory": None}
+    out: dict[str, Any] = {"sources": sources, "inventory": None}
+    if "rag_diag_summary" in locals() and rag_diag_summary is not None:
+        out["rag_diagnostics"] = rag_diag_summary
+    return out
 
 
 async def search_bank_paginated(

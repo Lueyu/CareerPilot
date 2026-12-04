@@ -82,6 +82,12 @@ class NewMessage(Input):
     project_id: PositiveId | None = None
 
 
+class MessageFeedbackInput(Input):
+    rating: Literal["up", "down"]
+    reason_tag: Literal["inaccurate", "off_topic", "too_slow", "bad_format"] | None = None
+    note: str | None = Field(default=None, max_length=280)
+
+
 def session_item(row):
     ctx = dict(row.context or {})
     if "interview_workflow" in ctx:
@@ -97,7 +103,11 @@ def session_item(row):
                 created_at=row.created_at, updated_at=row.updated_at)
 
 
-def message_item(row, live_invocations: dict[int, dict] | None = None):
+def message_item(
+    row,
+    live_invocations: dict[int, dict] | None = None,
+    feedback_by_msg_id: dict[int, dict] | None = None,
+):
     item = {name: getattr(row, name) for name in (
         "id", "request_id", "role", "content", "status", "action", "sources",
         "created_at", "attempt", "error", "model", "project_id")}
@@ -112,6 +122,8 @@ def message_item(row, live_invocations: dict[int, dict] | None = None):
             elif isinstance(p, dict):
                 hydrated.append(p)
         item["tool_proposals"] = hydrated
+    if feedback_by_msg_id is not None and row.id in feedback_by_msg_id:
+        item["feedback"] = feedback_by_msg_id[row.id]
     return item
 
 
@@ -218,10 +230,27 @@ async def detail(session_id: int, session: Db, ws: Owner):
         cond_wf = row.context.get("project_subagent_state")
     elif run and run.get("status") == "running":
         cond_wf = mock_interview.live_conditional_state(run, messages)
+    from app.models.rsi import MessageFeedback
+
+    fb_rows = (
+        await session.scalars(
+            select(MessageFeedback)
+            .where(MessageFeedback.workspace_id == ws.id, MessageFeedback.session_id == row.id)
+        )
+    ).all()
+    feedback_by_msg_id = {
+        int(fb.message_id): {
+            "rating": fb.rating,
+            "reason_tag": fb.reason_tag,
+            "note": fb.note,
+            "updated_at": fb.updated_at.isoformat() if fb.updated_at else None,
+        }
+        for fb in fb_rows
+    }
     return {
         **session_item(row),
         "conditional_workflow": cond_wf,
-        "messages": [message_item(m, live_by_inv_id) for m in messages],
+        "messages": [message_item(m, live_by_inv_id, feedback_by_msg_id) for m in messages],
         "exam_reports": list(reports),
     }
 
@@ -554,6 +583,8 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
         coach["trace"]["correlation_id"] = corr_id
     if trace_hdr:
         coach["trace"]["trace_id"] = trace_hdr
+    if isinstance(library.get("rag_diagnostics"), dict):
+        coach["trace"]["rag_diagnostics"] = library["rag_diagnostics"]
     if admission is not None:
         coach["trace"]["admission"] = admission
         generation_event(coach["trace"], "accepted", 1)
@@ -693,3 +724,140 @@ async def stream(session_id: int, message_id: int, session: Db, ws: Owner):
     return StreamingResponse(message_stream(message_id), media_type="text/event-stream", headers={
         "Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive",
     })
+
+
+@router.post("/{session_id}/messages/{message_id}/feedback")
+async def submit_message_feedback(
+    session_id: int,
+    message_id: int,
+    body: MessageFeedbackInput,
+    session: Db,
+    ws: Owner,
+):
+    """Record or update explicit user thumbs-up/down feedback for an assistant message."""
+    row = await owned(session, ws.id, session_id)
+    reply = await session.scalar(
+        select(StudyMessage).where(
+            StudyMessage.id == message_id,
+            StudyMessage.session_id == row.id,
+            StudyMessage.role == "assistant",
+        )
+    )
+    if reply is None:
+        raise HTTPException(404, localized_message("errors.reply_not_found"))
+
+    from app.ai.rsi.context import current_rsi_attribution
+    from app.models.rsi import MessageFeedback
+
+    reason_tag = body.reason_tag if body.rating == "down" else None
+    note = (body.note or "").strip()[:280] or None
+    now_utc = datetime.now(timezone.utc)
+    rsi_attr = current_rsi_attribution()
+    coach_meta = reply.coach if isinstance(reply.coach, dict) else {}
+    trace_meta = coach_meta.get("trace") if isinstance(coach_meta.get("trace"), dict) else {}
+    rsi_trace = trace_meta.get("rsi") if isinstance(trace_meta.get("rsi"), dict) else {}
+    fb_release_sha = rsi_trace.get("release_sha") or rsi_attr.release_sha
+    fb_experiment_id = (
+        rsi_trace.get("experiment_id")
+        if rsi_trace.get("experiment_id") is not None
+        else rsi_attr.experiment_id
+    )
+    fb_variant = rsi_trace.get("variant") or rsi_attr.variant
+    if fb_experiment_id is None:
+        from app.models.rsi import RsiEvalJob
+
+        eval_job = await session.scalar(
+            select(RsiEvalJob).where(
+                RsiEvalJob.target_kind == "study_chat",
+                RsiEvalJob.target_id == f"msg:{reply.id}",
+            )
+        )
+        if eval_job is not None:
+            fb_release_sha = fb_release_sha or eval_job.release_sha
+            fb_experiment_id = eval_job.experiment_id
+            fb_variant = eval_job.variant
+
+    existing = await session.scalar(
+        select(MessageFeedback).where(MessageFeedback.message_id == reply.id)
+    )
+    if existing is None:
+        fb = MessageFeedback(
+            workspace_id=ws.id,
+            session_id=row.id,
+            message_id=reply.id,
+            rating=body.rating,
+            reason_tag=reason_tag,
+            note=note,
+            release_sha=fb_release_sha,
+            experiment_id=fb_experiment_id,
+            variant=fb_variant,
+            created_at=now_utc,
+            updated_at=now_utc,
+        )
+        session.add(fb)
+    else:
+        existing.rating = body.rating
+        existing.reason_tag = reason_tag
+        existing.note = note
+        existing.updated_at = now_utc
+        fb = existing
+    await session.commit()
+
+    if body.rating == "down":
+        try:
+            from app.ai.telemetry.diagnostics import record_diagnostic
+            from app.models.system_diagnostic import SystemDiagnostic
+
+            coach_data = reply.coach if isinstance(reply.coach, dict) else {}
+            trace_data = coach_data.get("trace") if isinstance(coach_data.get("trace"), dict) else {}
+            user_prompt = await session.scalar(
+                select(StudyMessage.content)
+                .where(
+                    StudyMessage.session_id == row.id,
+                    StudyMessage.role == "user",
+                    StudyMessage.id < reply.id,
+                )
+                .order_by(StudyMessage.id.desc())
+                .limit(1)
+            )
+            await record_diagnostic(
+                category=SystemDiagnostic.CATEGORY_STUDY_CHAT,
+                outcome=SystemDiagnostic.OUTCOME_FAILED,
+                severity="warning",
+                correlation_id=trace_data.get("correlation_id"),
+                workspace_id=ws.id,
+                source_task_id=f"study_msg:{reply.id}",
+                error_code=f"USER_FEEDBACK_{(reason_tag or 'DOWN').upper()}"[:64],
+                model=reply.model,
+                summary={
+                    "session_id": row.id,
+                    "message_id": reply.id,
+                    "rating": body.rating,
+                    "reason_tag": reason_tag,
+                    "note": note,
+                    "action": reply.action,
+                    "mode": coach_data.get("mode"),
+                },
+                repro_payload={
+                    "input": {
+                        "question": str(user_prompt or "")[:600],
+                        "action": reply.action,
+                    },
+                    "raw_output": {"assistant_reply": str(reply.content or "")[:4000]},
+                    "context": {
+                        "sources_count": len(reply.sources or []),
+                        "hybrid_router": trace_data.get("hybrid_router"),
+                        "agent_react": trace_data.get("agent_react"),
+                    },
+                },
+            )
+        except Exception:
+            pass
+
+    return {
+        "message_id": reply.id,
+        "rating": fb.rating,
+        "reason_tag": fb.reason_tag,
+        "note": fb.note,
+        "updated_at": fb.updated_at.isoformat() if fb.updated_at else now_utc.isoformat(),
+    }

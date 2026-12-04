@@ -131,6 +131,19 @@ class Settings(BaseSettings):
     # 评分引擎
     scorer_model_version: str = "rule-v1"
 
+    # RSI 100% 异步在线评判引擎 (M2/M5): 独立异构裁判配置与异常防刷三闸保险丝
+    rsi_online_judge_enabled: bool = True
+    rsi_judge_provider: str = ""
+    rsi_judge_model: str = ""
+    rsi_judge_base_url: str = ""
+    rsi_judge_api_key: str = ""
+    rsi_judge_hourly_max_calls: int = Field(default=200, ge=1, le=50000)
+    rsi_judge_daily_max_cny: float = Field(default=30.0, ge=0.1, le=5000.0)
+    rsi_judge_daily_max_tokens: int = Field(default=2_000_000, ge=10_000, le=500_000_000)
+    rsi_judge_output_limit: int = Field(default=2048, ge=256, le=8192)
+    rsi_judge_input_price_cny_per_million: float = Field(default=0.0, ge=0.0, le=1000.0)
+    rsi_judge_output_price_cny_per_million: float = Field(default=0.0, ge=0.0, le=1000.0)
+
     # 公开内容发布(GitHub 内容仓库, 独立于本地私人数据系统)
     github_api_url: str = "https://api.github.com"
     github_token: str = ""                          # 环境变量 GITHUB_TOKEN(gh auth token)

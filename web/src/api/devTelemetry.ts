@@ -20,6 +20,14 @@ export interface OpsSummaryData {
     latency_ms: { p50: number | null; p95: number | null; p99: number | null; avg: number | null };
     ttft_ms: { p50: number | null; p95: number | null };
     tokens: { prompt: number; completion: number; total: number };
+    cache?: {
+      cached_tokens: number;
+      cache_creation_tokens: number;
+      hit_rate: number | null;
+      savings_cny: number;
+    };
+    cache_hit_rate?: number | null;
+    cache_savings_cny?: number;
     configured_cost_cny: number;
     unknown_cost_calls: number;
     cost_basis: string;
@@ -36,6 +44,26 @@ export interface OpsSummaryData {
       configured_cost_cny: number;
       unknown_cost_calls: number;
     }[];
+    by_prompt_version?: {
+      prompt_bundle_version: string;
+      calls: number;
+      ok_rate: number | null;
+      avg_ms: number;
+      p95_ms: number | null;
+      ttft_p95_ms: number | null;
+      cache_hit_rate: number | null;
+      configured_cost_cny: number;
+    }[];
+    by_release_sha?: {
+      release_sha: string;
+      calls: number;
+      ok_rate: number | null;
+      avg_ms: number;
+      p95_ms: number | null;
+      ttft_p95_ms: number | null;
+      cache_hit_rate: number | null;
+      configured_cost_cny: number;
+    }[];
   };
   quality: {
     sessions: number;
@@ -49,6 +77,49 @@ export interface OpsSummaryData {
     success_rate: number | null;
     spans: number;
     span_error_rate: number | null;
+  };
+  trajectory?: {
+    router_tiers: Record<string, number>;
+    clarification_rate: number | null;
+    rag: {
+      calls: number;
+      empty_rate: number | null;
+      abstention_rate: number | null;
+      rewrite_rate: number | null;
+      avg_ms: number | null;
+      p95_ms: number | null;
+    };
+    react: {
+      turns: number;
+      avg_rounds: number | null;
+      avg_tool_calls: number | null;
+      budget_hit_rate: number | null;
+      stop_reasons: Record<string, number>;
+    };
+    tools: {
+      tool: string;
+      calls: number;
+      errors: number;
+      error_rate: number;
+      truncated_rate: number;
+      avg_ms: number;
+    }[];
+    self_heal_count: number;
+    self_heal_by_kind: Record<string, number>;
+    compactions: number;
+    hitl: {
+      total: number;
+      approval_rate: number | null;
+      by_status: Record<string, number>;
+    };
+  };
+  feedback?: {
+    total: number;
+    up: number;
+    down: number;
+    positive_rate: number | null;
+    top_reason_tags: { tag: string; count: number }[];
+    implicit_negative: Record<string, number>;
   };
   trend: {
     date: string;
@@ -327,4 +398,125 @@ export const devTelemetryApi = {
       include_prompt?: boolean;
     },
   ): string => `/api/v1/ops/diagnostics/${id}/export${buildQuery(params)}`,
+  rsiOverview: (days = 14, signal?: AbortSignal) =>
+    api.get<RsiOverviewData>(`/ops/rsi/overview?days=${days}`, signal),
+  rsiExperiments: (signal?: AbortSignal) =>
+    api.get<{ items: RsiExperimentItem[] }>('/ops/rsi/experiments', signal),
+  createRsiExperiment: (body: {
+    slug: string;
+    tier: 'tier1_config' | 'tier2_release';
+    target_domain: 'prompt' | 'react' | 'rag' | 'routing' | 'workflow' | 'scoring';
+    hypothesis: string;
+    ledger_run_id?: string | null;
+    override_payload?: Record<string, unknown>;
+    release_sha?: string | null;
+    baseline_release_sha?: string | null;
+    prev_backup_dir?: string | null;
+    guardrails?: Record<string, unknown>;
+  }) => api.post<RsiExperimentItem>('/ops/rsi/experiments', body),
+  transitionRsiExperiment: (
+    id: number,
+    body: {
+      target_status: RsiExperimentStatus;
+      reason?: string;
+    },
+  ) => api.post<RsiExperimentItem>(`/ops/rsi/experiments/${id}/transition`, body),
 };
+
+export type RsiExperimentStatus =
+  | 'DRAFT'
+  | 'DEV_ONLY'
+  | 'CANARY_10'
+  | 'CANARY_30'
+  | 'FULL_100'
+  | 'SOAK'
+  | 'COMPLETED'
+  | 'ROLLED_BACK';
+
+export interface RsiCohortMetrics {
+  calls: number;
+  errors: number;
+  error_rate_pct: number | null;
+  p95_latency_ms: number | null;
+  p95_ttft_ms: number | null;
+  avg_cost_cny: number | null;
+  judge_count: number;
+  judge_avg_score: number | null;
+  feedback_total: number;
+  feedback_down: number;
+  feedback_down_rate_pct: number | null;
+}
+
+export interface RsiExperimentComparison {
+  control: RsiCohortMetrics;
+  canary: RsiCohortMetrics;
+  deltas: {
+    error_rate_pp: number | null;
+    judge_score_delta: number | null;
+    p95_ttft_ratio: number | null;
+    avg_cost_ratio: number | null;
+  };
+}
+
+export interface RsiExperimentItem {
+  id: number;
+  slug: string;
+  tier: 'tier1_config' | 'tier2_release';
+  target_domain: string;
+  hypothesis: string;
+  ledger_run_id: string | null;
+  status: RsiExperimentStatus;
+  traffic_pct: number;
+  override_payload: Record<string, unknown>;
+  release_sha: string | null;
+  baseline_release_sha: string | null;
+  prev_backup_dir: string | null;
+  guardrails: Record<string, unknown>;
+  soak_until: string | null;
+  rollback_reason: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  comparison: RsiExperimentComparison | null;
+}
+
+export interface RsiSafetyFuse {
+  tripped: boolean;
+  reason: string | null;
+  hourly_calls: number;
+  hourly_max_calls: number;
+  daily_cost_cny: number;
+  daily_max_cny: number;
+}
+
+export interface RsiLowScoreEval {
+  id: number;
+  target_kind: string;
+  target_id: string;
+  overall_score: number;
+  dimension_scores: Record<string, number>;
+  failure_tags: string[];
+  rationale: string;
+  judge_model: string;
+  release_sha: string | null;
+  experiment_id: number | null;
+  variant: string | null;
+  created_at: string | null;
+}
+
+export interface RsiOverviewData {
+  generated_at: string;
+  window_days: number;
+  online_judge: {
+    total_evaluated: number;
+    avg_overall_score: number | null;
+    dimension_averages: Record<string, number>;
+    by_kind: Record<string, { count: number; avg_score: number }>;
+    same_family_ratio: number | null;
+    top_failure_tags: { tag: string; count: number }[];
+    daily_trend: { date: string; count: number; avg_score: number }[];
+    queue_by_status: Record<string, number>;
+    safety_fuse: RsiSafetyFuse;
+  };
+  experiments: RsiExperimentItem[];
+  low_score_evals: RsiLowScoreEval[];
+}

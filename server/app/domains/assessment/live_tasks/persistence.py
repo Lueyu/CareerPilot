@@ -337,3 +337,22 @@ async def finalize_or_fail_live_exam_run(
         finished_at=_utc_now(),
         event_type="completed",
     )
+    try:
+        from app.ai.rsi.online_judge import enqueue_rsi_eval_job
+
+        await enqueue_rsi_eval_job(
+            target_kind="exam_generation",
+            target_id=f"exam:{exam_id}",
+            workspace_id=workspace_id,
+            payload_snapshot={
+                "exam_id": exam_id,
+                "task_id": task_id,
+                "model": model_name,
+                "outcome": diag_outcome,
+                "target_total": target_total,
+                "bank_filled_count": len(bank_filled_questions),
+                "summary": diag_summary,
+            },
+        )
+    except Exception:
+        pass

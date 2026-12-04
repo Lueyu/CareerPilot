@@ -245,6 +245,28 @@ def resolve_call_fingerprint(
     )
 
 
+def resolve_effective_prompt(
+    bundle_id: str,
+    default_text: str,
+    *,
+    workspace_id: int | None = None,
+    is_developer_or_owner: bool = False,
+) -> str:
+    """Tier 1 centralized prompt hook: apply active RSI override when bucketed into canary."""
+    try:
+        from app.ai.rsi.overrides import resolve_prompt_override
+
+        text, _ = resolve_prompt_override(
+            bundle_id,
+            default_text,
+            workspace_id=workspace_id,
+            is_developer_or_owner=is_developer_or_owner,
+        )
+        return text
+    except Exception:
+        return default_text
+
+
 def diff_manifests(base: Mapping[str, Any], head: Mapping[str, Any]) -> dict[str, Any]:
     """Compare two prompt registry manifests and return changed bundles & required eval gates."""
     base_map = {b["bundle_id"]: b for b in base.get("bundles") or []}

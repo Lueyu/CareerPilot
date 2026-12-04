@@ -55,6 +55,129 @@ from app.domains.study.chat.turn_loader import _load_turn, _resolve_turn_hybrid_
 def _pkg():
     return sys.modules[__package__]
 
+
+async def _maybe_record_study_chat_diagnostic(turn: dict | None, trace: dict, *, status: str, message_id: int) -> None:
+    """Record 4-layer redacted SystemDiagnostic when a study_chat turn fails, hits ReAct budget, or has tool errors."""
+    if not isinstance(turn, dict):
+        return
+    try:
+        react = trace.get("agent_react") if isinstance(trace.get("agent_react"), dict) else {}
+        stop_reason = react.get("stop_reason")
+        steps = [s for s in (react.get("steps") or []) if isinstance(s, dict)]
+        tool_errors = [s for s in steps if s.get("status") == "error"]
+        is_budget_stop = bool(stop_reason and stop_reason != "completed")
+        if status != "failed" and not is_budget_stop and not tool_errors:
+            return
+        from app.ai.telemetry.diagnostics import record_diagnostic
+        from app.models.system_diagnostic import SystemDiagnostic
+
+        calls = [c for c in (trace.get("calls") or []) if isinstance(c, dict)]
+        last_call = calls[-1] if calls else {}
+        latency = trace.get("latency") if isinstance(trace.get("latency"), dict) else {}
+        err_code = (
+            trace.get("error_kind")
+            or (f"REACT_{str(stop_reason).upper()}" if is_budget_stop else None)
+            or (f"TOOL_{str(tool_errors[0].get('error_code') or 'ERROR').upper()}" if tool_errors else "STUDY_CHAT_FAILED")
+        )
+        row = turn.get("row")
+        await record_diagnostic(
+            category=SystemDiagnostic.CATEGORY_STUDY_CHAT,
+            outcome=SystemDiagnostic.OUTCOME_FAILED if status == "failed" else SystemDiagnostic.OUTCOME_AI_REPAIRED_PASS,
+            severity="critical" if status == "failed" else "warning",
+            correlation_id=trace.get("correlation_id"),
+            workspace_id=getattr(row, "workspace_id", None),
+            source_task_id=f"study_msg:{message_id}",
+            error_code=str(err_code)[:64],
+            provider=last_call.get("provider"),
+            model=last_call.get("reported_model") or last_call.get("requested_model"),
+            duration_ms=int(round(float(latency.get("finalizing_ms") or 0))) or None,
+            ttft_ms=int(round(float(latency.get("first_visible_body_ms") or 0))) or None,
+            summary={
+                "session_id": getattr(row, "id", None),
+                "message_id": message_id,
+                "action": turn.get("action"),
+                "mode": (turn.get("coach") or {}).get("mode"),
+                "stop_reason": stop_reason,
+                "rounds_used": react.get("rounds_used"),
+                "tool_calls_executed": react.get("tool_calls_executed"),
+                "tool_error_count": len(tool_errors),
+                "finish_reasons": [c.get("finish_reason") for c in calls if c.get("finish_reason")],
+            },
+            repro_payload={
+                "input": {
+                    "question": str(turn.get("question") or "")[:600],
+                    "action": turn.get("action"),
+                    "active_mode": getattr(row, "active_mode", None),
+                },
+                "llm_rounds": [
+                    {
+                        "model": c.get("reported_model") or c.get("requested_model"),
+                        "elapsed_ms": c.get("elapsed_ms"),
+                        "finish_reason": c.get("finish_reason"),
+                        "retry_kind": c.get("retry_kind"),
+                        "outcome": c.get("outcome"),
+                        "error_kind": c.get("error_kind"),
+                    }
+                    for c in calls[:8]
+                ],
+                "validation": [
+                    {
+                        "passed": s.get("status") != "error",
+                        "tool": s.get("tool"),
+                        "error_code": s.get("error_code"),
+                        "truncated": s.get("truncated"),
+                        "elapsed_ms": s.get("elapsed_ms"),
+                    }
+                    for s in steps[:12]
+                ],
+                "context": {
+                    "hybrid_router": trace.get("hybrid_router"),
+                    "rag_diagnostics": trace.get("rag_diagnostics"),
+                    "error_kind": trace.get("error_kind"),
+                },
+            },
+        )
+    except Exception:
+        pass
+
+
+async def _enqueue_study_chat_online_eval(turn: dict | None, trace: dict, *, content: str, message_id: int) -> None:
+    """Enqueue 100% async Online Judge evaluation for completed study_chat turns (fail-open)."""
+    if not isinstance(turn, dict):
+        return
+    try:
+        from app.ai.rsi.online_judge import enqueue_rsi_eval_job
+
+        row = turn.get("row")
+        calls = [c for c in (trace.get("calls") or []) if isinstance(c, dict)]
+        last_call = calls[-1] if calls else {}
+        react = trace.get("agent_react") if isinstance(trace.get("agent_react"), dict) else {}
+        sources = turn.get("sources") or []
+        await enqueue_rsi_eval_job(
+            target_kind="study_chat",
+            target_id=f"msg:{message_id}",
+            workspace_id=getattr(row, "workspace_id", None),
+            payload_snapshot={
+                "session_id": getattr(row, "id", None),
+                "message_id": message_id,
+                "action": turn.get("action"),
+                "active_mode": getattr(row, "active_mode", None),
+                "model": last_call.get("reported_model") or last_call.get("requested_model"),
+                "question": str(turn.get("question") or "")[:1000],
+                "reply": content[:3000],
+                "source_count": len(sources),
+                "source_labels": [str(s.get("label") or s.get("kind") or "")[:80] for s in sources[:8] if isinstance(s, dict)],
+                "react": {
+                    "stop_reason": react.get("stop_reason"),
+                    "rounds_used": react.get("rounds_used"),
+                    "tool_calls_executed": react.get("tool_calls_executed"),
+                },
+                "rag_diagnostics": trace.get("rag_diagnostics"),
+            },
+        )
+    except Exception:
+        pass
+
 async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, accepted_at=None):
     worker_started_at = time.monotonic()
     submitted_at = worker_started_at if submitted_at is None else submitted_at
@@ -83,7 +206,21 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                 timing["first_visible_body_ms"] = timing["finalizing_ms"]
                 timing["body_release_stage"] = "terminal"
             if values.get("status") in {"completed", "failed"}:
+                try:
+                    from app.ai.rsi.context import current_rsi_attribution
+
+                    cur_rsi = current_rsi_attribution()
+                    trace["rsi"] = {
+                        "release_sha": cur_rsi.release_sha,
+                        "experiment_id": cur_rsi.experiment_id,
+                        "variant": cur_rsi.variant,
+                    }
+                except Exception:
+                    pass
                 await _persist_study_chat_otel_trace(turn_holder["turn"], trace, status=values["status"])
+                await _maybe_record_study_chat_diagnostic(turn_holder["turn"], trace, status=values["status"], message_id=message_id)
+                if values.get("status") == "completed":
+                    await _enqueue_study_chat_online_eval(turn_holder["turn"], trace, content=str(values.get("content") or ""), message_id=message_id)
         if not await _pkg().publish(message_id, attempt, coach=coach, **values):
             raise InterruptedError
 
@@ -95,11 +232,24 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
 
     heartbeat = asyncio.create_task(_keep_generation_lease(message_id, attempt, deadline + _pkg().GENERATION_LEASE_SECONDS))
     try:
+        from app.ai.rsi.context import bind_rsi_attribution
+        from app.ai.rsi.overrides import ensure_tier1_overrides_fresh
+        from app.models.workspace import Workspace
+
         async with _pkg().SessionLocal() as session:
             turn = await _load_turn(session, message_id, attempt, coach, trace)
             if turn is None:
                 return
             turn_holder["turn"] = turn
+            is_owner_ws = False
+            try:
+                await ensure_tier1_overrides_fresh(session)
+                ws_id = getattr(turn["row"], "workspace_id", None)
+                if ws_id is not None:
+                    ws_slug = await session.scalar(select(Workspace.slug).where(Workspace.id == ws_id))
+                    is_owner_ws = bool(ws_slug and ws_slug == settings.default_workspace_slug)
+            except Exception:
+                pass
             generation_event(trace, "running", attempt)
             await save("starting")
             channel = _pkg()._STREAMS.setdefault(message_id, _StreamChannel())
@@ -107,89 +257,101 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                 channel.worker_attempt = attempt
             turn["submitted_at"] = submitted_at
             language = saved_language(coach.get("response_language"))
-            with using_language(language):
-                await _resolve_turn_hybrid_routing(turn, trace, settings)
-                await _pkg()._gather_sources(session, turn, timeout, save)
-                if not coach.get("workflow") and len(turn["history"]) > 1:
-                    raw_turns = [
-                        {"id": m.id, "speaker": m.role, "text": m.content}
-                        for m in reversed(turn["history"])
-                    ]
-                    if len(raw_turns) >= 12:
-                        try:
-                            summary_cfg = await _pkg().get_llm_config()
-                        except Exception:
-                            summary_cfg = None
-                        scope_billing = BillingScope(
-                            turn["row"].workspace_id,
-                            f"study_chat:summary:{turn['row'].id}:{message_id}",
-                        )
-                    else:
-                        summary_cfg = None
-                        scope_billing = None
-                    c2_facts, c2_summary, c2_meta = await compact_session_memory_epoch(
-                        raw_turns,
-                        context=turn["row"].context or {},
-                        adapter=_pkg().AgentAdapter() if summary_cfg else None,
-                        llm_config=summary_cfg,
-                        billing_scope=scope_billing,
-                    )
-                    ctx_mut = dict(turn["row"].context or {})
-                    if c2_facts:
-                        ctx_mut["pinned_facts"] = c2_facts
-                    if c2_summary is not None:
-                        ctx_mut["rolling_summary"] = c2_summary
-                    turn["row"].context = ctx_mut
-                    trace["context_memory"] = c2_meta
-                    if c2_meta.get("facts_updated") or c2_meta.get("epoch_compacted"):
-                        turn["c2_context_updates"] = (c2_facts, c2_summary)
-                _compose_request(turn, trace, language)
-            if turn.get("project_conditional_state") is not None or turn.get("c2_context_updates") is not None:
-                try:
-                    from sqlalchemy import text as sql_text
-
-                    async with _pkg().SessionLocal() as proj_session:
-                        await proj_session.execute(sql_text("SET LOCAL lock_timeout = '1s'"))
-                        ctx_expr = func.coalesce(StudySession.context, literal({}, type_=JSONB))
-                        if turn.get("project_conditional_state") is not None:
-                            ctx_expr = func.jsonb_set(
-                                ctx_expr,
-                                array(["project_subagent_state"]),
-                                literal(turn["project_conditional_state"], type_=JSONB),
-                                True,
+            with bind_rsi_attribution(is_developer_or_owner=is_owner_ws):
+                with using_language(language):
+                    await _resolve_turn_hybrid_routing(turn, trace, settings)
+                    await _pkg()._gather_sources(session, turn, timeout, save)
+                    if not coach.get("workflow") and len(turn["history"]) > 1:
+                        raw_turns = [
+                            {"id": m.id, "speaker": m.role, "text": m.content}
+                            for m in reversed(turn["history"])
+                        ]
+                        if len(raw_turns) >= 12:
+                            try:
+                                summary_cfg = await _pkg().get_llm_config()
+                            except Exception:
+                                summary_cfg = None
+                            scope_billing = BillingScope(
+                                turn["row"].workspace_id,
+                                f"study_chat:summary:{turn['row'].id}:{message_id}",
                             )
-                        c2_upd = turn.get("c2_context_updates")
-                        if c2_upd is not None:
-                            c2_facts, c2_summary = c2_upd
-                            if c2_facts:
-                                ctx_expr = func.jsonb_set(
-                                    ctx_expr,
-                                    array(["pinned_facts"]),
-                                    literal(c2_facts, type_=JSONB),
-                                    True,
-                                )
-                            if c2_summary is not None:
-                                ctx_expr = func.jsonb_set(
-                                    ctx_expr,
-                                    array(["rolling_summary"]),
-                                    literal(c2_summary, type_=JSONB),
-                                    True,
-                                )
-                        await proj_session.execute(
-                            update(StudySession)
-                            .where(StudySession.id == turn["row"].id)
-                            .values(context=ctx_expr)
+                        else:
+                            summary_cfg = None
+                            scope_billing = None
+                        c2_facts, c2_summary, c2_meta = await compact_session_memory_epoch(
+                            raw_turns,
+                            context=turn["row"].context or {},
+                            adapter=_pkg().AgentAdapter() if summary_cfg else None,
+                            llm_config=summary_cfg,
+                            billing_scope=scope_billing,
                         )
-                        await proj_session.commit()
-                except Exception as proj_exc:
-                    logging.getLogger(__name__).warning(
-                        "session context metadata persistence skipped (%s)", type(proj_exc).__name__
-                    )
-            timing["context_ready_ms"] = since_submit(time.monotonic())
-            timing["routing_started_ms"] = timing["context_ready_ms"]
-            await save("routing", sources=turn["sources"])
-        with using_language(language):
-            await _pkg()._generate(turn, settings, deadline, trace, save, fail, language)
+                        ctx_mut = dict(turn["row"].context or {})
+                        if c2_facts:
+                            ctx_mut["pinned_facts"] = c2_facts
+                        if c2_summary is not None:
+                            ctx_mut["rolling_summary"] = c2_summary
+                        turn["row"].context = ctx_mut
+                        trace["context_memory"] = c2_meta
+                        if c2_meta.get("facts_updated") or c2_meta.get("epoch_compacted"):
+                            turn["c2_context_updates"] = (c2_facts, c2_summary)
+                    _compose_request(turn, trace, language)
+                if turn.get("project_conditional_state") is not None or turn.get("c2_context_updates") is not None:
+                    try:
+                        from sqlalchemy import text as sql_text
+
+                        async with _pkg().SessionLocal() as proj_session:
+                            await proj_session.execute(sql_text("SET LOCAL lock_timeout = '1s'"))
+                            ctx_expr = func.coalesce(StudySession.context, literal({}, type_=JSONB))
+                            if turn.get("project_conditional_state") is not None:
+                                ctx_expr = func.jsonb_set(
+                                    ctx_expr,
+                                    array(["project_subagent_state"]),
+                                    literal(turn["project_conditional_state"], type_=JSONB),
+                                    True,
+                                )
+                            c2_upd = turn.get("c2_context_updates")
+                            if c2_upd is not None:
+                                c2_facts, c2_summary = c2_upd
+                                if c2_facts:
+                                    ctx_expr = func.jsonb_set(
+                                        ctx_expr,
+                                        array(["pinned_facts"]),
+                                        literal(c2_facts, type_=JSONB),
+                                        True,
+                                    )
+                                if c2_summary is not None:
+                                    ctx_expr = func.jsonb_set(
+                                        ctx_expr,
+                                        array(["rolling_summary"]),
+                                        literal(c2_summary, type_=JSONB),
+                                        True,
+                                    )
+                            await proj_session.execute(
+                                update(StudySession)
+                                .where(StudySession.id == turn["row"].id)
+                                .values(context=ctx_expr)
+                            )
+                            await proj_session.commit()
+                    except Exception as proj_exc:
+                        logging.getLogger(__name__).warning(
+                            "session context metadata persistence skipped (%s)", type(proj_exc).__name__
+                        )
+                timing["context_ready_ms"] = since_submit(time.monotonic())
+                timing["routing_started_ms"] = timing["context_ready_ms"]
+                await save("routing", sources=turn["sources"])
+                # Keep attribution bound across _generate & terminal save
+                turn["_rsi_bound_attr"] = True
+                from app.ai.rsi.context import current_rsi_attribution as _cur_rsi
+
+                _snap_attr = _cur_rsi()
+        with bind_rsi_attribution(
+            release_sha=_snap_attr.release_sha,
+            experiment_id=_snap_attr.experiment_id,
+            variant=_snap_attr.variant,
+            is_developer_or_owner=is_owner_ws,
+        ):
+            with using_language(language):
+                await _pkg()._generate(turn, settings, deadline, trace, save, fail, language)
         if trace.get("stage") == "completed" and not coach.get("workflow"):
             try:
                 from app.ai.memory.long_term import extract_and_persist_turn_memories

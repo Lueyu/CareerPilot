@@ -34,6 +34,13 @@ class FailureCode(StrEnum):
     OUTBOX_CLEANUP = 'outbox_cleanup_failed'
     NOTE_FAILED = 'note_generation_failed'
     DIAGNOSTIC_WRITE = 'diagnostic_write_failed'
+    RSI_FEEDBACK = 'rsi_feedback_failed'
+    RSI_EVAL_ENQUEUE = 'rsi_eval_enqueue_failed'
+    RSI_EVAL_RUN = 'rsi_eval_run_failed'
+    RSI_JUDGE_FUSE = 'rsi_judge_fuse_tripped'
+    RSI_OVERRIDE = 'rsi_override_failed'
+    RSI_WATCHDOG = 'rsi_watchdog_failed'
+    WORKER_METRICS_FLUSH = 'worker_metrics_flush_failed'
 
 
 MAX_COUNT = 2**31 - 1

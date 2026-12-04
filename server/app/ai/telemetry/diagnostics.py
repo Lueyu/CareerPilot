@@ -191,13 +191,24 @@ async def record_diagnostic(
     user_action: str | None = None,
     summary: Mapping[str, Any] | None = None,
     repro_payload: Mapping[str, Any] | None = None,
+    release_sha: str | None = None,
+    experiment_id: int | None = None,
+    variant: str | None = None,
+    session_factory: Any | None = None,
 ) -> int | None:
     """Persist one redacted 4-layer diagnostic row inside an isolated transaction."""
     try:
+        from app.ai.rsi.context import current_rsi_attribution
+
+        rsi_attr = current_rsi_attribution()
+        resolved_release = (release_sha or rsi_attr.release_sha or "")[:40] or None
+        resolved_exp_id = experiment_id if experiment_id is not None else rsi_attr.experiment_id
+        resolved_variant = (variant or rsi_attr.variant or "")[:16] or None
         safe_summary = redact_sensitive_payload(dict(summary or {}), max_str_bytes=4096)
         safe_repro = redact_sensitive_payload(dict(repro_payload or {}), max_str_bytes=MAX_RAW_OUTPUT_BYTES)
         now_utc = dt.datetime.now(dt.timezone.utc)
-        async with app_db.SessionLocal.begin() as db:
+        factory = session_factory or app_db.SessionLocal
+        async with factory.begin() as db:
             row = SystemDiagnostic(
                 created_at=now_utc,
                 category=str(category)[:32],
@@ -212,6 +223,9 @@ async def record_diagnostic(
                 base_url_host=extract_base_url_host(base_url),
                 prompt_bundle_version=(str(prompt_bundle_version)[:80] if prompt_bundle_version else None),
                 prompt_sha256=(str(prompt_sha256)[:64] if prompt_sha256 else None),
+                release_sha=resolved_release,
+                experiment_id=resolved_exp_id,
+                variant=resolved_variant,
                 duration_ms=int(duration_ms) if isinstance(duration_ms, (int, float)) else None,
                 ttft_ms=int(ttft_ms) if isinstance(ttft_ms, (int, float)) else None,
                 user_action=(str(user_action)[:32] if user_action else None),
