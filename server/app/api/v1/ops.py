@@ -839,3 +839,207 @@ async def ops_diagnostic_single_export(
     if download:
         headers["Content-Disposition"] = f'attachment; filename="{filename}"'
     return Response(content=content, media_type=media_type, headers=headers)
+
+
+# --- M3: Owner-only RSI Control Plane, Online Judge Overview & Antigravity Incremental Pull ---
+
+from pydantic import BaseModel, ConfigDict, Field as PydanticField
+from typing import Literal as TypingLiteral
+
+
+class RsiExperimentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    slug: str = PydanticField(min_length=3, max_length=96, pattern=r"^[a-z0-9][a-z0-9._-]{2,95}$")
+    tier: TypingLiteral["tier1_config", "tier2_release"] = "tier1_config"
+    target_domain: TypingLiteral["prompt", "react", "rag", "routing", "workflow", "scoring"]
+    hypothesis: str = PydanticField(min_length=5, max_length=2000)
+    ledger_run_id: str | None = PydanticField(default=None, max_length=64)
+    override_payload: dict = PydanticField(default_factory=dict)
+    release_sha: str | None = PydanticField(default=None, max_length=40)
+    baseline_release_sha: str | None = PydanticField(default=None, max_length=40)
+    prev_backup_dir: str | None = PydanticField(default=None, max_length=320)
+    guardrails: dict = PydanticField(default_factory=dict)
+
+
+class RsiExperimentTransition(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    target_status: TypingLiteral[
+        "DEV_ONLY", "CANARY_10", "CANARY_30", "FULL_100", "SOAK", "COMPLETED", "ROLLED_BACK"
+    ]
+    reason: str | None = PydanticField(default=None, max_length=500)
+
+
+_ALLOWED_TRANSITIONS: dict[str, set[str]] = {
+    "DRAFT": {"DEV_ONLY", "CANARY_10", "SOAK", "ROLLED_BACK"},
+    "DEV_ONLY": {"CANARY_10", "CANARY_30", "FULL_100", "COMPLETED", "ROLLED_BACK"},
+    "CANARY_10": {"CANARY_30", "FULL_100", "COMPLETED", "ROLLED_BACK"},
+    "CANARY_30": {"FULL_100", "COMPLETED", "ROLLED_BACK"},
+    "FULL_100": {"COMPLETED", "ROLLED_BACK"},
+    "SOAK": {"COMPLETED", "ROLLED_BACK"},
+    "COMPLETED": set(),
+    "ROLLED_BACK": set(),
+}
+
+_STATUS_TRAFFIC_PCT: dict[str, int] = {
+    "DRAFT": 0,
+    "DEV_ONLY": 0,
+    "CANARY_10": 10,
+    "CANARY_30": 30,
+    "FULL_100": 100,
+    "SOAK": 100,
+    "COMPLETED": 100,
+    "ROLLED_BACK": 0,
+}
+
+
+@router.get("/ops/rsi/overview")
+async def ops_rsi_overview(
+    days: int = Query(14, ge=1, le=90),
+    session: AsyncSession = Depends(get_session),
+    _owner=Depends(require_local_owner),
+):
+    """Owner-only RSI Experiment Lab overview: Online Judge 4D trends, fuse, experiments & low-score queue."""
+    from app.ai.rsi.attribution import build_rsi_overview
+
+    return await build_rsi_overview(session, days=days)
+
+
+@router.get("/ops/rsi/experiments")
+async def ops_rsi_experiments_list(
+    session: AsyncSession = Depends(get_session),
+    _owner=Depends(require_local_owner),
+):
+    from app.ai.rsi.attribution import compute_experiment_comparison, serialize_experiment
+    from app.models.rsi import RsiExperiment
+
+    rows = (
+        await session.scalars(
+            select(RsiExperiment).order_by(RsiExperiment.updated_at.desc(), RsiExperiment.id.desc()).limit(50)
+        )
+    ).all()
+    items = [serialize_experiment(r, await compute_experiment_comparison(session, r)) for r in rows]
+    return {"items": items}
+
+
+@router.post("/ops/rsi/experiments", status_code=201)
+async def ops_rsi_experiment_create(
+    body: RsiExperimentCreate,
+    session: AsyncSession = Depends(get_session),
+    _owner=Depends(require_local_owner),
+):
+    from app.ai.rsi.attribution import serialize_experiment
+    from app.ai.rsi.context import get_release_sha
+    from app.models.rsi import RsiExperiment, RsiExperimentEvent
+
+    existing = await session.scalar(select(RsiExperiment.id).where(RsiExperiment.slug == body.slug))
+    if existing is not None:
+        raise HTTPException(409, detail={"code": "RSI_EXPERIMENT_SLUG_EXISTS", "slug": body.slug})
+
+    exp = RsiExperiment(
+        slug=body.slug,
+        tier=body.tier,
+        target_domain=body.target_domain,
+        hypothesis=body.hypothesis,
+        ledger_run_id=body.ledger_run_id,
+        status=RsiExperiment.STATUS_DRAFT,
+        traffic_pct=0,
+        override_payload=body.override_payload,
+        release_sha=body.release_sha or get_release_sha(),
+        baseline_release_sha=body.baseline_release_sha,
+        prev_backup_dir=body.prev_backup_dir,
+        guardrails=body.guardrails,
+    )
+    session.add(exp)
+    await session.flush()
+    session.add(
+        RsiExperimentEvent(
+            experiment_id=exp.id,
+            actor="owner",
+            action="create",
+            from_status=None,
+            to_status=exp.status,
+            detail={"tier": exp.tier, "target_domain": exp.target_domain},
+        )
+    )
+    await session.commit()
+    return serialize_experiment(exp)
+
+
+@router.post("/ops/rsi/experiments/{exp_id}/transition")
+async def ops_rsi_experiment_transition(
+    exp_id: int,
+    body: RsiExperimentTransition,
+    session: AsyncSession = Depends(get_session),
+    _owner=Depends(require_local_owner),
+):
+    from app.ai.rsi.attribution import compute_experiment_comparison, serialize_experiment
+    from app.ai.rsi.overrides import invalidate_override_cache
+    from app.models.rsi import RsiExperiment, RsiExperimentEvent
+
+    exp = await session.get(RsiExperiment, exp_id)
+    if exp is None:
+        raise HTTPException(404, detail={"code": "RSI_EXPERIMENT_NOT_FOUND", "id": exp_id})
+
+    allowed = _ALLOWED_TRANSITIONS.get(exp.status, set())
+    if body.target_status not in allowed:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "RSI_INVALID_TRANSITION",
+                "from": exp.status,
+                "to": body.target_status,
+                "allowed": sorted(allowed),
+            },
+        )
+    prev = exp.status
+    now = datetime.now(timezone.utc)
+    exp.status = body.target_status
+    exp.traffic_pct = _STATUS_TRAFFIC_PCT.get(body.target_status, exp.traffic_pct)
+    if body.target_status == RsiExperiment.STATUS_SOAK and exp.soak_until is None:
+        exp.soak_until = now + timedelta(hours=24)
+    if body.target_status == RsiExperiment.STATUS_ROLLED_BACK:
+        exp.rollback_reason = (body.reason or "manual_owner_rollback")[:500]
+    exp.updated_at = now
+    session.add(
+        RsiExperimentEvent(
+            experiment_id=exp.id,
+            actor="owner",
+            action="rollback" if body.target_status == RsiExperiment.STATUS_ROLLED_BACK else "transition",
+            from_status=prev,
+            to_status=body.target_status,
+            detail={"reason": body.reason, "traffic_pct": exp.traffic_pct},
+        )
+    )
+    await session.commit()
+    invalidate_override_cache()
+    comp = await compute_experiment_comparison(session, exp)
+    return serialize_experiment(exp, comp)
+
+
+@router.get("/ops/rsi/pull")
+async def ops_rsi_pull(
+    since: str | None = Query(None, max_length=64),
+    days: int = Query(14, ge=1, le=90),
+    limit: int = Query(50, ge=1, le=100),
+    session: AsyncSession = Depends(get_session),
+    _owner=Depends(require_local_owner),
+):
+    """Owner-only incremental redacted pull bundle for local Antigravity RSI CLI."""
+    from app.ai.rsi.bad_cases import build_rsi_pull_bundle
+
+    summary_snapshot = {
+        "agent": await _agent_block(session, days),
+        "quality": await _quality_block(session),
+        "engine": await _engine_block(session),
+        "trajectory": await _trajectory_block(session, days),
+        "feedback": await _feedback_block(session, days),
+    }
+    return await build_rsi_pull_bundle(
+        session,
+        ops_summary_data=summary_snapshot,
+        since=since,
+        days=days,
+        limit=limit,
+    )

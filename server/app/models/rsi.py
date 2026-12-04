@@ -166,3 +166,76 @@ class RsiOnlineEval(Base):
     cost_cny: Mapped[float] = mapped_column(Float, default=0.0)
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RsiExperiment(Base):
+    """Low-intrusion RSI experiment control plane for Tier 1 config canary & Tier 2 release soak (M3)."""
+
+    __tablename__ = "rsi_experiments"
+    __table_args__ = (
+        CheckConstraint("tier IN ('tier1_config', 'tier2_release')", name="ck_rsi_exp_tier"),
+        CheckConstraint(
+            "target_domain IN ('prompt', 'react', 'rag', 'routing', 'workflow', 'scoring')",
+            name="ck_rsi_exp_domain",
+        ),
+        CheckConstraint(
+            "status IN ('DRAFT', 'DEV_ONLY', 'CANARY_10', 'CANARY_30', 'FULL_100', 'SOAK', 'COMPLETED', 'ROLLED_BACK')",
+            name="ck_rsi_exp_status",
+        ),
+        CheckConstraint("traffic_pct >= 0 AND traffic_pct <= 100", name="ck_rsi_exp_traffic"),
+        Index("ix_rsi_experiments_status_tier", "status", "tier"),
+        Index("ix_rsi_experiments_domain_status", "target_domain", "status"),
+    )
+
+    TIER_1 = "tier1_config"
+    TIER_2 = "tier2_release"
+
+    STATUS_DRAFT = "DRAFT"
+    STATUS_DEV_ONLY = "DEV_ONLY"
+    STATUS_CANARY_10 = "CANARY_10"
+    STATUS_CANARY_30 = "CANARY_30"
+    STATUS_FULL_100 = "FULL_100"
+    STATUS_SOAK = "SOAK"
+    STATUS_COMPLETED = "COMPLETED"
+    STATUS_ROLLED_BACK = "ROLLED_BACK"
+
+    ACTIVE_TIER1_STATUSES = (STATUS_DEV_ONLY, STATUS_CANARY_10, STATUS_CANARY_30, STATUS_FULL_100)
+    ACTIVE_WATCHDOG_STATUSES = (STATUS_DEV_ONLY, STATUS_CANARY_10, STATUS_CANARY_30, STATUS_SOAK)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    slug: Mapped[str] = mapped_column(String(96), unique=True)
+    tier: Mapped[str] = mapped_column(String(24))
+    target_domain: Mapped[str] = mapped_column(String(48))
+    hypothesis: Mapped[str] = mapped_column(Text)
+    ledger_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default=STATUS_DRAFT)
+    traffic_pct: Mapped[int] = mapped_column(Integer, default=0)
+    override_payload: Mapped[dict] = mapped_column(JSONB, default=dict)
+    release_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    baseline_release_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    prev_backup_dir: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    guardrails: Mapped[dict] = mapped_column(JSONB, default=dict)
+    soak_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rollback_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class RsiExperimentEvent(Base):
+    """Append-only audit trail for every experiment promotion, completion, or Watchdog rollback."""
+
+    __tablename__ = "rsi_experiment_events"
+    __table_args__ = (
+        Index("ix_rsi_experiment_events_exp_created", "experiment_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    experiment_id: Mapped[int] = mapped_column(ForeignKey("rsi_experiments.id", ondelete="CASCADE"))
+    actor: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(32))
+    from_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(24))
+    detail: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -11,11 +11,14 @@ import {
   type OpsHttpErrorsData,
   type OpsRecentCall,
   type OpsSummaryData,
+  type RsiExperimentStatus,
+  type RsiOverviewData,
 } from "../../api/devTelemetry";
 import { BrandEmblem } from "../kit/BrandEmblem";
+import { RsiLabTab } from "./RsiLabTab";
 import "./devTelemetry.css";
 
-type DevTab = "overview" | "repro" | "health";
+type DevTab = "overview" | "repro" | "rsi" | "health";
 type ReproLayerTab = "all" | "input" | "raw_output" | "validation" | "context";
 
 const WINDOW_OPTIONS = [7, 14, 30, 90] as const;
@@ -133,6 +136,7 @@ export default function DevTelemetryPage() {
   const [httpErrors, setHttpErrors] = useState<OpsHttpErrorsData | null>(null);
   const [alerts, setAlerts] = useState<OpsAlertsData | null>(null);
   const [recentCalls, setRecentCalls] = useState<OpsRecentCall[]>([]);
+  const [rsiOverview, setRsiOverview] = useState<RsiOverviewData | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -176,13 +180,14 @@ export default function DevTelemetryPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [sumRes, anaRes, healthRes, httpErrRes, alertsRes, recentRes] = await Promise.all([
+      const [sumRes, anaRes, healthRes, httpErrRes, alertsRes, recentRes, rsiRes] = await Promise.all([
         devTelemetryApi.summary(days),
         devTelemetryApi.analytics({ days, model: modelFilter }),
         devTelemetryApi.health(),
         devTelemetryApi.httpErrors().catch(() => null),
         devTelemetryApi.alerts().catch(() => null),
         devTelemetryApi.recentCalls(60).catch(() => ({ items: [] })),
+        devTelemetryApi.rsiOverview(days).catch(() => null),
       ]);
       setSummary(sumRes);
       setAnalytics(anaRes);
@@ -190,12 +195,34 @@ export default function DevTelemetryPage() {
       setHttpErrors(httpErrRes);
       setAlerts(alertsRes);
       setRecentCalls(recentRes.items ?? []);
+      setRsiOverview(rsiRes);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "加载遥测数据失败");
     } finally {
       setLoading(false);
     }
   }, [days, modelFilter]);
+
+  const handleRsiTransition = useCallback(
+    async (expId: number, targetStatus: RsiExperimentStatus, reason?: string) => {
+      try {
+        await devTelemetryApi.transitionRsiExperiment(expId, {
+          target_status: targetStatus,
+          reason,
+        });
+        showToast(
+          targetStatus === "ROLLED_BACK"
+            ? `实验 #${expId} 已回滚`
+            : `实验 #${expId} 状态已更新为 ${targetStatus}`,
+        );
+        const refreshed = await devTelemetryApi.rsiOverview(days).catch(() => null);
+        if (refreshed) setRsiOverview(refreshed);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "实验状态切换失败");
+      }
+    },
+    [days, showToast],
+  );
 
   const loadDiagnosticsList = useCallback(async () => {
     try {
@@ -416,6 +443,14 @@ export default function DevTelemetryPage() {
               onClick={() => setTab("repro")}
             >
               报错复现与诊断 ({diagTotal})
+            </button>
+            <button
+              type="button"
+              className={`cp-dev-nav-tab${tab === "rsi" ? " is-active" : ""}`}
+              data-testid="dev-tab-rsi"
+              onClick={() => setTab("rsi")}
+            >
+              RSI 实验台 ({rsiOverview?.experiments?.length ?? 0})
             </button>
             <button
               type="button"
@@ -1443,7 +1478,22 @@ export default function DevTelemetryPage() {
           </div>
         )}
 
-        {/* ==================== VIEW 3: SYSTEM HEALTH & RECENT CALLS ==================== */}
+        {/* ==================== VIEW 3: RSI EXPERIMENT LAB & ONLINE JUDGE ==================== */}
+        {tab === "rsi" && (
+          <RsiLabTab
+            overview={rsiOverview}
+            loading={loading}
+            onTransition={handleRsiTransition}
+            onRefresh={() => void loadOverviewData()}
+            onCopyPullCommand={() => {
+              void copyText("python scripts/rsi/rsi_cli.py pull").then(() =>
+                showToast("已复制 RSI 拉取命令"),
+              );
+            }}
+          />
+        )}
+
+        {/* ==================== VIEW 4: SYSTEM HEALTH & RECENT CALLS ==================== */}
         {tab === "health" && (
           <div className="cp-dev-main-col" data-testid="dev-view-health">
             <div className="cp-dev-kpi-grid">

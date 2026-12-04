@@ -58,7 +58,14 @@ from app.models.public_content import (  # noqa: F401
 from app.models.question import ImportItem, ImportSession, Question  # noqa: F401
 from app.models.question_generation import QuestionGeneration  # noqa: F401
 from app.models.retest_mapping import RetestCriterionMapping  # noqa: F401
-from app.models.rsi import MessageFeedback, RsiEvalJob, RsiOnlineEval, WorkerMetricRollup  # noqa: F401
+from app.models.rsi import (  # noqa: F401
+    MessageFeedback,
+    RsiEvalJob,
+    RsiExperiment,
+    RsiExperimentEvent,
+    RsiOnlineEval,
+    WorkerMetricRollup,
+)
 from app.models.search_chunk import SearchChunk  # noqa: F401
 from app.models.skill import JobStandard, JobStandardTarget, Skill, SkillState  # noqa: F401
 from app.models.study_chat import StudyInterviewQuestion, StudyMessage, StudySession
@@ -83,4 +90,5 @@ __all__ = [
     "Project", "ProjectScan", "ProjectFinding", "ProjectAnalysis", "ProjectResumeDraft", "CareerAsset", "AssetUpdateRun",
     "EvolutionCandidate", "EvolutionRun", "CompetencySnapshot", "JdSource",
     "ToolInvocation", "MessageFeedback", "WorkerMetricRollup", "RsiEvalJob", "RsiOnlineEval",
+    "RsiExperiment", "RsiExperimentEvent",
 ]

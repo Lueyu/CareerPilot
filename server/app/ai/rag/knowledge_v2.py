@@ -311,8 +311,23 @@ async def retrieve_knowledge_v2(
                 and e["ce_raw_prob"] >= 0.006
                 for e in fused[:4]
             )
-            if best_eff_ce >= _rag_cfg().MIN_CE_ANSWERABLE_SCORE or exact_catalog_hit:
-                cutoff = max(_rag_cfg().MIN_CE_KEEP_SCORE, best_eff_ce * _rag_cfg().RELATIVE_CE_KEEP_RATIO)
+            rag_cfg_mod = _rag_cfg()
+            rag_thresholds = {
+                "MIN_CE_ANSWERABLE_SCORE": float(rag_cfg_mod.MIN_CE_ANSWERABLE_SCORE),
+                "MIN_CE_KEEP_SCORE": float(rag_cfg_mod.MIN_CE_KEEP_SCORE),
+                "RELATIVE_CE_KEEP_RATIO": float(rag_cfg_mod.RELATIVE_CE_KEEP_RATIO),
+            }
+            try:
+                from app.ai.rsi.overrides import resolve_rag_overrides
+
+                rag_thresholds, _ = resolve_rag_overrides(rag_thresholds, workspace_id=workspace_id)
+            except Exception:
+                pass
+            if best_eff_ce >= rag_thresholds["MIN_CE_ANSWERABLE_SCORE"] or exact_catalog_hit:
+                cutoff = max(
+                    rag_thresholds["MIN_CE_KEEP_SCORE"],
+                    best_eff_ce * rag_thresholds["RELATIVE_CE_KEEP_RATIO"],
+                )
                 for e in fused:
                     sk = str(e["row"].source_kind)
                     is_library_item = sk in {"library_question", "library_interview_set", "library_note"}
