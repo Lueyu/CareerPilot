@@ -140,6 +140,44 @@ async def _maybe_record_study_chat_diagnostic(turn: dict | None, trace: dict, *,
     except Exception:
         pass
 
+
+async def _enqueue_study_chat_online_eval(turn: dict | None, trace: dict, *, content: str, message_id: int) -> None:
+    """Enqueue 100% async Online Judge evaluation for completed study_chat turns (fail-open)."""
+    if not isinstance(turn, dict):
+        return
+    try:
+        from app.ai.rsi.online_judge import enqueue_rsi_eval_job
+
+        row = turn.get("row")
+        calls = [c for c in (trace.get("calls") or []) if isinstance(c, dict)]
+        last_call = calls[-1] if calls else {}
+        react = trace.get("agent_react") if isinstance(trace.get("agent_react"), dict) else {}
+        sources = turn.get("sources") or []
+        await enqueue_rsi_eval_job(
+            target_kind="study_chat",
+            target_id=f"msg:{message_id}",
+            workspace_id=getattr(row, "workspace_id", None),
+            payload_snapshot={
+                "session_id": getattr(row, "id", None),
+                "message_id": message_id,
+                "action": turn.get("action"),
+                "active_mode": getattr(row, "active_mode", None),
+                "model": last_call.get("reported_model") or last_call.get("requested_model"),
+                "question": str(turn.get("question") or "")[:1000],
+                "reply": content[:3000],
+                "source_count": len(sources),
+                "source_labels": [str(s.get("label") or s.get("kind") or "")[:80] for s in sources[:8] if isinstance(s, dict)],
+                "react": {
+                    "stop_reason": react.get("stop_reason"),
+                    "rounds_used": react.get("rounds_used"),
+                    "tool_calls_executed": react.get("tool_calls_executed"),
+                },
+                "rag_diagnostics": trace.get("rag_diagnostics"),
+            },
+        )
+    except Exception:
+        pass
+
 async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, accepted_at=None):
     worker_started_at = time.monotonic()
     submitted_at = worker_started_at if submitted_at is None else submitted_at
@@ -170,6 +208,8 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
             if values.get("status") in {"completed", "failed"}:
                 await _persist_study_chat_otel_trace(turn_holder["turn"], trace, status=values["status"])
                 await _maybe_record_study_chat_diagnostic(turn_holder["turn"], trace, status=values["status"], message_id=message_id)
+                if values.get("status") == "completed":
+                    await _enqueue_study_chat_online_eval(turn_holder["turn"], trace, content=str(values.get("content") or ""), message_id=message_id)
         if not await _pkg().publish(message_id, attempt, coach=coach, **values):
             raise InterruptedError
 

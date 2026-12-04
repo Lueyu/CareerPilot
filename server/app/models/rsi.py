@@ -5,6 +5,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     Float,
@@ -12,8 +13,11 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
+    UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -76,3 +80,89 @@ class WorkerMetricRollup(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class RsiEvalJob(Base):
+    """Transactional async Outbox queue for 100% Online Sampling Judge evaluation (M2)."""
+
+    __tablename__ = "rsi_eval_jobs"
+    __table_args__ = (
+        UniqueConstraint("target_kind", "target_id", name="uq_rsi_eval_job_target"),
+        CheckConstraint(
+            "target_kind IN ('study_chat', 'exam_generation', 'exam_scoring')",
+            name="ck_rsi_eval_job_target_kind",
+        ),
+        CheckConstraint(
+            "status IN ('QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'SKIPPED_FUSE')",
+            name="ck_rsi_eval_job_status",
+        ),
+        Index("ix_rsi_eval_jobs_status_created", "status", "created_at"),
+        Index("ix_rsi_eval_jobs_lease", "status", "lease_until"),
+    )
+
+    STATUS_QUEUED = "QUEUED"
+    STATUS_RUNNING = "RUNNING"
+    STATUS_COMPLETED = "COMPLETED"
+    STATUS_FAILED = "FAILED"
+    STATUS_SKIPPED_FUSE = "SKIPPED_FUSE"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    target_kind: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[str] = mapped_column(String(64))
+    workspace_id: Mapped[int | None] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True
+    )
+    release_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    experiment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    variant: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    payload_snapshot: Mapped[dict] = mapped_column(JSONB, default=dict)
+    status: Mapped[str] = mapped_column(String(24), default=STATUS_QUEUED)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    lease_owner: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class RsiOnlineEval(Base):
+    """Structured Online Judge evaluation result for one Agent interaction/exam/scoring run (M2)."""
+
+    __tablename__ = "rsi_online_evals"
+    __table_args__ = (
+        CheckConstraint(
+            "target_kind IN ('study_chat', 'exam_generation', 'exam_scoring')",
+            name="ck_rsi_online_eval_target_kind",
+        ),
+        Index("ix_rsi_online_evals_kind_created", "target_kind", "created_at"),
+        Index("ix_rsi_online_evals_release_created", "release_sha", "created_at"),
+        Index("ix_rsi_online_evals_exp_variant", "experiment_id", "variant", "created_at"),
+        Index("ix_rsi_online_evals_score", "overall_score", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("rsi_eval_jobs.id", ondelete="CASCADE"), unique=True
+    )
+    target_kind: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[str] = mapped_column(String(64))
+    workspace_id: Mapped[int | None] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True
+    )
+    release_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    experiment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    variant: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    judge_provider: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    judge_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    same_family_judge: Mapped[bool] = mapped_column(Boolean, default=False)
+    rubric_version: Mapped[str] = mapped_column(String(32))
+    overall_score: Mapped[float] = mapped_column(Float)
+    dimension_scores: Mapped[dict] = mapped_column(JSONB, default=dict)
+    failure_tags: Mapped[list] = mapped_column(JSONB, default=list)
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    cost_cny: Mapped[float] = mapped_column(Float, default=0.0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -221,5 +221,22 @@ async def backup(db, cfg, at):
     return backup_receipt(cfg, at)
 
 
+async def rsi_judge_fuse(db, cfg, at):
+    """Alert observer for Online Judge runaway safety fuse (M2)."""
+    try:
+        from app.ai.rsi.online_judge import check_judge_safety_fuse
+
+        status = await check_judge_safety_fuse(db, now=at)
+        return measured(
+            'rsi_judge_fuse',
+            at,
+            bool(status['tripped']),
+            status['reason'] or 'online_judge_within_budget',
+            status,
+        )
+    except Exception:
+        return unknown('rsi_judge_fuse', at, 'rsi_judge_fuse_query_failed')
+
+
 MONITORS = {'heartbeat': heartbeat, 'queue': queue, 'daily_cost': daily_cost,
-            'model_errors': model_errors, 'backup': backup}
+            'model_errors': model_errors, 'backup': backup, 'rsi_judge_fuse': rsi_judge_fuse}

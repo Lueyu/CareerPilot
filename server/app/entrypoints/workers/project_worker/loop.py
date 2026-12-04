@@ -184,7 +184,16 @@ async def serve(
                 if _stopping():
                     return
             if once:return
-            if not (grading or note or claim):await _sleep_or_stop(poll_seconds, stop_event)
+            if not (grading or note or claim):
+                from app.ai.rsi.online_judge import process_next_rsi_eval_job
+                rsi_ran = await _run_drainable(
+                    process_next_rsi_eval_job(factory, worker_id),
+                    stop_event,
+                    drain_timeout_seconds,
+                    force_cancel_event,
+                )
+                if not rsi_ran:
+                    await _sleep_or_stop(poll_seconds, stop_event)
     finally:
         if stop_watcher is not None:
             stop_watcher.cancel()

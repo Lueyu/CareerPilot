@@ -30,7 +30,14 @@ from app.models.trace import TraceSpan
 
 
 @pytest.mark.asyncio
-async def test_m1_attribution_context_flows_into_metrics_traces_and_diagnostics(db_session, test_workspace):
+async def test_m1_attribution_context_flows_into_metrics_traces_and_diagnostics(db_session, test_workspace, monkeypatch):
+    from uuid import uuid4
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    import app.db as app_db
+
+    bill_id = f"bill-m1-attr-{uuid4().hex[:8]}"
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(app_db, "SessionLocal", factory)
     with bind_rsi_attribution(release_sha="abc123def456", experiment_id=42, variant="canary"):
         attr = current_rsi_attribution()
         assert attr.release_sha == "abc123def456"
@@ -53,7 +60,7 @@ async def test_m1_attribution_context_flows_into_metrics_traces_and_diagnostics(
             session=db_session,
             cost_cny=0.002,
             cost_basis="configured_price",
-            billing_call_id="bill-m1-attr-1",
+            billing_call_id=bill_id,
             workspace_id=test_workspace.id,
             prompt_bundle_version="study_chat:v3",
             cached_tokens=600,
@@ -76,7 +83,7 @@ async def test_m1_attribution_context_flows_into_metrics_traces_and_diagnostics(
         assert diag_id is not None
 
     metric = await db_session.scalar(
-        select(AgentMetric).where(AgentMetric.billing_call_id == "bill-m1-attr-1")
+        select(AgentMetric).where(AgentMetric.billing_call_id == bill_id)
     )
     assert metric is not None
     assert metric.release_sha == "abc123def456"
@@ -210,7 +217,7 @@ async def test_m1_feedback_endpoint_and_ops_summary_trajectory_and_feedback(db_s
             session_id=sess.id,
             tool_name="propose_study_note",
             side_effect_level="PROPOSAL_WRITE",
-            idempotency_key="m1-hitl-key-1",
+            idempotency_key=f"m1-hitl-key-{uuid4().hex[:8]}",
             arguments_json={"title": "Test Note"},
             status="EXECUTED",
         )
@@ -225,7 +232,10 @@ async def test_m1_feedback_endpoint_and_ops_summary_trajectory_and_feedback(db_s
     )
     await db_session.commit()
 
+    import app.db as app_db
+
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(app_db, "SessionLocal", factory)
 
     async def request_db():
         async with factory() as conn:
@@ -281,7 +291,7 @@ async def test_m1_feedback_endpoint_and_ops_summary_trajectory_and_feedback(db_s
         assert "Agent 轨迹与工具效率" in exp_res.text
         assert "用户显式与隐式反馈" in exp_res.text
 
-    async with SessionLocal() as check_db:
+    async with factory() as check_db:
         fb_diag = await check_db.scalar(
             select(SystemDiagnostic).where(
                 SystemDiagnostic.category == SystemDiagnostic.CATEGORY_STUDY_CHAT,
