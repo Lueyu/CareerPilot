@@ -169,6 +169,21 @@ def rank_memories_hybrid(
         scored_empty.sort(key=lambda pair: (pair[1], pair[0].id or 0), reverse=True)
         return scored_empty
 
+    # Single-item fast-path: 1 active memory has only 1 permutation; avoid ~0.3–1.1s ONNX pre-LLM latency.
+    if len(rows) == 1:
+        only = rows[0]
+        q_tokens = extract_query_terms(clean_q)
+        content_low = str(only.content or "").casefold()
+        tok_cov = (
+            min(1.0, sum(1 for tok in q_tokens if tok in content_low) / max(1, min(len(q_tokens), 4)))
+            if q_tokens
+            else 0.0
+        )
+        floor = 0.26 if only.mtype in _IDENTITY_ANCHOR_TYPES else 0.12
+        rel = round(min(1.0, max(floor, 0.26 + 0.30 * tok_cov)) if tok_cov > 0.0 else max(floor, 0.55 if only.mtype in _IDENTITY_ANCHOR_TYPES else 0.40), 6)
+        score = round(rel * memory_importance(only) * memory_time_decay(only, now=ref_now), 6)
+        return [(only, score)]
+
     embedder = get_embedding_provider()
     reranker = get_rerank_provider()
     q_vec = embedder.embed_query_sync(clean_q)
@@ -195,20 +210,22 @@ def rank_memories_hybrid(
             rows[idx].embedding_json = vec
             rows[idx].embedding_model = embedder.model_id
 
-    # Pre-select up to Top-24 by dense+lexical to feed Cross-Encoder in one fast batch
-    prelim = []
-    for idx, row in enumerate(rows):
-        cos = cosine_similarity(q_vec, row_vecs[idx])
-        content_low = str(row.content or "").casefold()
-        hits = sum(1 for tok in q_tokens if tok in content_low) if q_tokens else 0
-        prelim.append((cos + 0.15 * hits, idx))
-    prelim.sort(reverse=True)
-    ce_indices = [idx for _, idx in prelim[:24]]
+    # Pre-select up to Top-24 by dense+lexical to feed Cross-Encoder in one fast batch.
+    # Single-item fast-path: Cross-Encoder cannot reorder 1 item, so skip the ~1s ONNX rerank pass.
     ce_probs_map: dict[int, float] = {}
-    if ce_indices:
-        ce_scores = reranker.rerank_sync(clean_q, [str(rows[i].content or "") for i in ce_indices])
-        for idx, prob in zip(ce_indices, ce_scores):
-            ce_probs_map[idx] = prob
+    if len(rows) > 1:
+        prelim = []
+        for idx, row in enumerate(rows):
+            cos = cosine_similarity(q_vec, row_vecs[idx])
+            content_low = str(row.content or "").casefold()
+            hits = sum(1 for tok in q_tokens if tok in content_low) if q_tokens else 0
+            prelim.append((cos + 0.15 * hits, idx))
+        prelim.sort(reverse=True)
+        ce_indices = [idx for _, idx in prelim[:24]]
+        if ce_indices:
+            ce_scores = reranker.rerank_sync(clean_q, [str(rows[i].content or "") for i in ce_indices])
+            for idx, prob in zip(ce_indices, ce_scores):
+                ce_probs_map[idx] = prob
 
     scored = [
         (
@@ -314,6 +331,9 @@ async def query_workspace_memories_pgvector(
 
     if not eligible_rows:
         return []
+    # Single-item fast-path: 1 memory needs neither pgvector HNSW candidate pruning nor ONNX re-embedding on read-only turns.
+    if len(eligible_rows) == 1:
+        return eligible_rows
 
     await ensure_memory_embeddings(session, eligible_rows)
 

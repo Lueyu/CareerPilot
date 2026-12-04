@@ -16,6 +16,7 @@ from app.ai.rag.knowledge_indexer import (
     scope_key_for_workspace,
     tokenize_for_bm25,
     upsert_mirrored_markdown_source,
+    upsert_mirrored_markdown_sources_batch,
 )
 from app.ai.rag.providers import get_embedding_provider
 from app.models import (
@@ -127,6 +128,7 @@ async def sync_workspace_library_chunks(
             if did is not None
         }
     seen_keys: set[tuple[int | None, str, str]] = set()
+    pending_batch: list[dict[str, Any]] = []
 
     # 1. StudyNotes (`library_note`)
     note_rows = (
@@ -152,22 +154,20 @@ async def sync_workspace_library_chunks(
         ):
             skipped += 1
             continue
-        doc = await upsert_mirrored_markdown_source(
-            session,
-            workspace_id=workspace_id,
-            source_kind="library_note",
-            external_ref_id=str(note.id),
-            title=title,
-            markdown_body=body,
-        )
-        if doc is not None:
-            doc.parser_meta = {
-                **(doc.parser_meta or {}),
-                "id": note.id,
+        pending_batch.append(
+            {
+                "workspace_id": workspace_id,
+                "source_kind": "library_note",
+                "external_ref_id": str(note.id),
                 "title": title,
-                "updated_at": note.updated_at.isoformat() if note.updated_at else "",
+                "markdown_body": body,
+                "parser_meta": {
+                    "id": note.id,
+                    "title": title,
+                    "updated_at": note.updated_at.isoformat() if note.updated_at else "",
+                },
             }
-            synced += 1
+        )
 
     # 2. Questions (`library_question`)
     from app.platform.workspace.visibility import bank_list_question_clause
@@ -192,28 +192,26 @@ async def sync_workspace_library_chunks(
         ):
             skipped += 1
             continue
-        doc = await upsert_mirrored_markdown_source(
-            session,
-            workspace_id=q.workspace_id,
-            source_kind="library_question",
-            external_ref_id=str(q.id),
-            title=q.title,
-            markdown_body=md_body,
-        )
-        if doc is not None:
-            doc.parser_meta = {
-                **(doc.parser_meta or {}),
-                "id": q.id,
+        pending_batch.append(
+            {
+                "workspace_id": q.workspace_id,
+                "source_kind": "library_question",
+                "external_ref_id": str(q.id),
                 "title": q.title,
-                "qtype": q.qtype,
-                "difficulty": q.difficulty,
-                "company": q.company,
-                "topic": q.topic,
-                "tags": list(q.tags or []),
-                "keywords": list(q.keywords or []),
-                "source_type": q.source_type,
+                "markdown_body": md_body,
+                "parser_meta": {
+                    "id": q.id,
+                    "title": q.title,
+                    "qtype": q.qtype,
+                    "difficulty": q.difficulty,
+                    "company": q.company,
+                    "topic": q.topic,
+                    "tags": list(q.tags or []),
+                    "keywords": list(q.keywords or []),
+                    "source_type": q.source_type,
+                },
             }
-            synced += 1
+        )
 
     # 3. Imported Interview Sets (`library_interview_set`) — project `(id, meta)` only to avoid `paste_text` & `import_items`
     imp_rows = (
@@ -255,23 +253,29 @@ async def sync_workspace_library_chunks(
             ):
                 skipped += 1
                 continue
-            doc = await upsert_mirrored_markdown_source(
-                session,
-                workspace_id=workspace_id,
-                source_kind="library_interview_set",
-                external_ref_id=ext_id,
-                title=s_title,
-                markdown_body=md_body,
-            )
-            if doc is not None:
-                doc.parser_meta = {
-                    **(doc.parser_meta or {}),
-                    "id": ext_id,
+            pending_batch.append(
+                {
+                    "workspace_id": workspace_id,
+                    "source_kind": "library_interview_set",
+                    "external_ref_id": ext_id,
                     "title": s_title,
-                    "project_name": entry.get("project_name"),
-                    "questions": q_list,
+                    "markdown_body": md_body,
+                    "parser_meta": {
+                        "id": ext_id,
+                        "title": s_title,
+                        "project_name": entry.get("project_name"),
+                        "questions": q_list,
+                    },
                 }
-                synced += 1
+            )
+
+    if pending_batch:
+        synced_docs = await upsert_mirrored_markdown_sources_batch(
+            session,
+            pending_batch,
+            existing_map=existing_map,
+        )
+        synced += len(synced_docs)
 
     # Remove deleted mirrored items cleanly
     for key, stale_doc in existing_map.items():

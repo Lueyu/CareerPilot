@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from datetime import datetime, timezone
 import hashlib
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.rag.knowledge_indexer.store import reindex_knowledge_document
+from app.ai.rag.knowledge_indexer.chunk_builder import build_small_to_big_chunks
+from app.ai.rag.knowledge_indexer.store import _apply_bm25_corpus_deltas, reindex_knowledge_document
 from app.ai.rag.knowledge_indexer.tokenizer import (
     _ACTIVE_BG_TASKS,
     _LEASE_DURATION,
@@ -176,6 +179,119 @@ async def upsert_mirrored_markdown_source(
 
     await reindex_knowledge_document(session, existing)
     return existing
+
+
+async def upsert_mirrored_markdown_sources_batch(
+    session: AsyncSession,
+    items: Sequence[dict[str, Any]],
+    *,
+    existing_map: dict[tuple[int | None, str, str], KnowledgeDocument] | None = None,
+) -> list[KnowledgeDocument]:
+    """Batch-index mirrored notes/questions/sets with a SINGLE vectorized embedding pass and consolidated BM25 deltas."""
+    if not items:
+        return []
+    prepared: list[dict[str, Any]] = []
+    all_chunk_texts: list[str] = []
+    for raw in items:
+        body = (raw.get("markdown_body") or "").strip()
+        if not body:
+            continue
+        title = str(raw.get("title") or "")[:240]
+        ws_id = raw.get("workspace_id")
+        src_kind = str(raw["source_kind"])
+        ext_id = str(raw["external_ref_id"])
+        sha = hashlib.sha256(f"{title}\n{body}".encode("utf-8")).hexdigest()
+        parents, children = build_small_to_big_chunks(doc_title=title, markdown_text=body)
+        start = len(all_chunk_texts)
+        all_chunk_texts.extend(c.chunk_text for c in children)
+        end = len(all_chunk_texts)
+        prepared.append(
+            {
+                "workspace_id": ws_id,
+                "source_kind": src_kind,
+                "external_ref_id": ext_id,
+                "title": title,
+                "body": body,
+                "sha": sha,
+                "parser_meta": dict(raw.get("parser_meta") or {}),
+                "parents": parents,
+                "children": children,
+                "vec_slice": (start, end),
+            }
+        )
+    if not prepared:
+        return []
+
+    embedder = get_embedding_provider()
+    embed_model = embedder.model_id
+    all_vecs = await embedder.embed_documents(all_chunk_texts) if all_chunk_texts else []
+
+    lookup = existing_map if existing_map is not None else {}
+    bm25_bucket: dict[str, tuple[list[tuple[int, dict[str, int]]], list[tuple[int, dict[str, int]]]]] = {}
+    synced_docs: list[KnowledgeDocument] = []
+
+    for item in prepared:
+        key = (item["workspace_id"], item["source_kind"], item["external_ref_id"])
+        doc = lookup.get(key)
+        if doc is None and existing_map is None:
+            ws_pred = (
+                KnowledgeDocument.workspace_id.is_(None)
+                if item["workspace_id"] is None
+                else (KnowledgeDocument.workspace_id == item["workspace_id"])
+            )
+            doc = await session.scalar(
+                select(KnowledgeDocument).where(
+                    ws_pred,
+                    KnowledgeDocument.source_kind == item["source_kind"],
+                    KnowledgeDocument.external_ref_id == item["external_ref_id"],
+                )
+            )
+        if doc is None:
+            doc = KnowledgeDocument(
+                workspace_id=item["workspace_id"],
+                source_kind=item["source_kind"],
+                external_ref_id=item["external_ref_id"],
+                title=item["title"],
+                file_name=f"{item['source_kind']}-{item['external_ref_id']}.md",
+                file_suffix=".md",
+                file_size_bytes=len(item["body"].encode("utf-8")),
+                raw_sha256=item["sha"],
+                parsed_markdown=item["body"],
+                parser_meta={"parser": f"mirror-{item['source_kind']}", **item["parser_meta"]},
+                page_count=1,
+                status=KnowledgeDocument.STATUS_INDEXING,
+                progress_pct=50,
+            )
+            session.add(doc)
+            await session.flush()
+        else:
+            doc.title = item["title"]
+            doc.raw_sha256 = item["sha"]
+            doc.parsed_markdown = item["body"]
+            doc.file_size_bytes = len(item["body"].encode("utf-8"))
+            if item["parser_meta"]:
+                doc.parser_meta = {**(doc.parser_meta or {}), **item["parser_meta"]}
+
+        v_start, v_end = item["vec_slice"]
+        await reindex_knowledge_document(
+            session,
+            doc,
+            precomputed_chunks=(item["parents"], item["children"]),
+            precomputed_vectors=all_vecs[v_start:v_end],
+            precomputed_model_id=embed_model,
+            defer_bm25_bucket=bm25_bucket,
+        )
+        synced_docs.append(doc)
+
+    for scope_key, (old_stats, new_stats) in bm25_bucket.items():
+        if old_stats or new_stats:
+            await _apply_bm25_corpus_deltas(
+                session,
+                scope_key=scope_key,
+                old_stats=old_stats,
+                new_stats=new_stats,
+            )
+    return synced_docs
 
 
 async def index_study_note_by_id(session: AsyncSession, workspace_id: int, note_id: int) -> KnowledgeDocument | None:

@@ -94,11 +94,11 @@ async def retrieve_knowledge_v2(
         )
     timings["bm25_ms"] = round((time.perf_counter() - t1a) * 1000.0, 3)
 
-    # Stage 1b: Neural 512d Dense + pgvector HNSW iterative_scan
+    # Stage 1b: Neural 512d Dense + pgvector HNSW iterative_scan (skip embedding if corpus is empty)
     t1b = time.perf_counter()
     dense_list: list[dict[str, Any]] = []
     embedder = get_embedding_provider()
-    if active_mode not in {"bm25_only", "chunked_bm25", "lexical"}:
+    if total_chunks > 0 and active_mode not in {"bm25_only", "chunked_bm25", "lexical"}:
         q_vec = await embedder.embed_query(effective_q)
         dense_list = await _stage1b_pgvector_hnsw(
             session,
