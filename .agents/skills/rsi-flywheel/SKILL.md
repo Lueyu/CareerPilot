@@ -11,8 +11,8 @@ description: Run one disciplined CareerPilot Agent Recursive Self-Improvement (R
 3. **Cooldown lock**: NEVER pick a domain whose last run in `docs/rsi/ledger.jsonl` was `ROLLED_BACK` or whose last 2 consecutive runs were `DISCARDED`, unless the user explicitly overrides with a written root-cause analysis.
 4. **Anti-fake offline gate**: NEVER mark a cycle `KEEP` using `selftest`, `synthetic_transport=True`, or `llm_calls=0`. Only real LLM evaluations passing `server/acceptance/rsi_gate.py` within the two-tier spend cap (`--tier fast` ≤ ¥15 / `--tier full` ≤ ¥50) and UTC+8 daily cap (`≤ ¥200/day`) are eligible.
 5. **Blind holdout firewall & anti-leakage**: NEVER open, read, or quote `server/acceptance/rsi_regression/blind/cases.jsonl` when diagnosing or editing code. Only consume aggregate `blind_summary` numbers from `rsi_gate.py`, and pass `--prompt-diff-file` on prompt edits so one-way n-gram anti-leakage runs automatically.
-6. **Human merge & deploy gate**: Work strictly on an isolated `rsi/<run-id>-<domain>` branch. NEVER merge to `dev`, push unapproved releases, or deploy to ECS without explicit human confirmation. Even in batch mode, **online merge & canary rollout MUST happen one PR at a time**.
-7. **Zero secrets in files/logs**: Pass Owner Token only through `$env:CAREERPILOT_OWNER_TOKEN`. Never paste tokens or raw user PII into reports, fixtures, or commits.
+6. **Merge & deploy gate**: Work strictly on an isolated `rsi/<run-id>-<domain>` branch. By default, NEVER merge to `dev`, push unapproved releases, or deploy to ECS without explicit human confirmation. **Exception — Owner-Authorized Pre-Launch Autonomous Mode**: while CareerPilot is not publicly launched AND the owner explicitly authorizes unattended continuous runs in the current session, the agent may auto-merge `KEEP` PRs one by one into `dev` (only after CI green + real-LLM gate `KEEP` + mandatory 3-part Chinese report committed), then at batch end promote `dev → master` (with release acceptance registration) and deploy to ECS guarded by the 2-minute Watchdog auto-rollback.
+7. **Zero secrets in files/logs**: Pass Owner Token through `$env:CAREERPILOT_OWNER_TOKEN` or gitignored `personal/rsi-secrets.local.env` (auto-loaded by `rsi_cli.py`, never printed). Never paste tokens or raw user PII into reports, fixtures, or commits.
 
 ---
 
@@ -92,7 +92,10 @@ Use this mode whenever the user asks to **optimize multiple / all failing metric
         ```
      4. If `verdict == "KEEP"`, prepare/open an independent PR for this domain; if `DISCARDED`, drop the branch (keep report & ledger entry) and proceed to the next item.
    - Exit code `2` (`QUEUE_COMPLETED` or `BUDGET_EXHAUSTED`): stop the loop cleanly.
-3. **Write Batch Summary Report** to `docs/rsi/runs/<batch-id>/batch-summary.md` (and present the concise Chinese summary directly in chat), listing every queued domain in order, verdict, PR/branch, total spend vs ¥200/day cap, and recommended **one-by-one** merge/rollout order.
+3. **Write Batch Summary Report** to `docs/rsi/runs/<batch-id>/batch-summary.md` (and present the concise Chinese summary directly in chat), listing every queued domain in order, verdict, PR/branch, total spend vs ¥200/day cap, and merge/deploy/rollback status.
+4. **Pre-Launch Autonomous Closeout (only when owner-authorized in current session)**:
+   - For each `KEEP` domain PR whose CI checks pass 100%, merge into `dev` serially (each domain keeps its own clean PR & commit history).
+   - After all queued domains complete (or budget stops), register `release/owner-tested-dev` for the final `dev` SHA, open & merge `dev → master`, deploy to ECS via the `ecs-cloud-deploy` 6-step pipeline, verify public endpoint & Watchdog scheduled task, and include exact before/after metrics + rollback path in `batch-summary.md`.
 
 ---
 

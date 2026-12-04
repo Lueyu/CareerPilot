@@ -4,6 +4,7 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
 import json
+import os
 from pathlib import Path
 import threading
 from urllib.parse import parse_qs, urlparse
@@ -522,3 +523,36 @@ def test_m5_serial_batch_queue_distinct_domains_budget_and_report_template(tmp_p
     assert "## 一、改了哪些东西" in skill_text
     assert "## 二、具体优化思路是什么" in skill_text
     assert "## 三、为什么觉得有效" in skill_text
+
+
+def test_m5_unfiled_icp_direct_ip_discovery_and_local_secrets_autoload(tmp_path: Path, monkeypatch):
+    """Unfiled ICP ECS configs resolve to https://publicIp:port and local gitignored secrets fill unset env only."""
+    monkeypatch.delenv("CAREERPILOT_RSI_BASE_URL", raising=False)
+    ecs_cfg = tmp_path / "ecs-cloud.local.json"
+    ecs_cfg.write_text(
+        json.dumps({"domain": "example.com", "publicIp": "47.118.27.93", "port": 8443, "icpFiled": False}),
+        encoding="utf-8",
+    )
+    assert rsi_cli.discover_base_url(ecs_config_path=ecs_cfg) == "https://47.118.27.93:8443"
+    assert rsi_cli._should_use_insecure_ip_tls("https://47.118.27.93:8443/api/v1/ops/rsi/pull", ecs_config_path=ecs_cfg)
+
+    # Filed ICP still prefers domain
+    ecs_cfg_filed = tmp_path / "ecs-filed.json"
+    ecs_cfg_filed.write_text(
+        json.dumps({"domain": "example.com", "publicIp": "47.118.27.93", "port": 8443, "icpFiled": True}),
+        encoding="utf-8",
+    )
+    assert rsi_cli.discover_base_url(ecs_config_path=ecs_cfg_filed) == "https://example.com"
+
+    # Local secrets autoload only populates unset env vars
+    monkeypatch.setenv("RSI_TEST_EXISTING", "from-shell")
+    monkeypatch.delenv("RSI_TEST_LOADED", raising=False)
+    secrets_file = tmp_path / "rsi-secrets.local.env"
+    secrets_file.write_text(
+        "# comment\nRSI_TEST_EXISTING=from-file\nRSI_TEST_LOADED=loaded-secret-val\n",
+        encoding="utf-8",
+    )
+    count = rsi_cli.load_local_secrets_env(secrets_file)
+    assert count == 1
+    assert os.environ["RSI_TEST_EXISTING"] == "from-shell"
+    assert os.environ["RSI_TEST_LOADED"] == "loaded-secret-val"

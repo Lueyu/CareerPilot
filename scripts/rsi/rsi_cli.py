@@ -14,22 +14,75 @@ import argparse
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import ssl
 import subprocess
 import sys
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.parse import urlencode, urlparse
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener, urlopen
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_LEDGER_PATH = REPO_ROOT / "docs" / "rsi" / "ledger.jsonl"
 DEFAULT_DEV_CASES_PATH = REPO_ROOT / "server" / "acceptance" / "rsi_regression" / "dev" / "cases.jsonl"
 DEFAULT_RUNS_DIR = REPO_ROOT / ".agent-runs" / "rsi"
-DEFAULT_ECS_CONFIG_PATH = REPO_ROOT / "personal" / "ecs-cloud.local.json"
+
+
+def _resolve_main_repo_root(repo_root: Path = REPO_ROOT) -> Path:
+    """Resolve main checkout root even when invoked from inside a git worktree."""
+    dot_git = repo_root / ".git"
+    if dot_git.is_file():
+        try:
+            text = dot_git.read_text(encoding="utf-8").strip()
+            if text.startswith("gitdir:"):
+                gitdir = Path(text.split(":", 1)[1].strip())
+                if not gitdir.is_absolute():
+                    gitdir = (repo_root / gitdir).resolve()
+                # <main>/.git/worktrees/<name> -> parents[2] is <main>
+                if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
+                    return gitdir.parent.parent.parent
+        except Exception:
+            pass
+    return repo_root
+
+
+def _default_personal_path(filename: str) -> Path:
+    local = REPO_ROOT / "personal" / filename
+    if local.is_file():
+        return local
+    main_root = _resolve_main_repo_root(REPO_ROOT)
+    candidate = main_root / "personal" / filename
+    if candidate.is_file():
+        return candidate
+    return local
+
+
+DEFAULT_ECS_CONFIG_PATH = _default_personal_path("ecs-cloud.local.json")
+DEFAULT_SECRETS_ENV_PATH = _default_personal_path("rsi-secrets.local.env")
+
+
+def load_local_secrets_env(secrets_path: Path | None = None) -> int:
+    """Load gitignored local RSI secrets into os.environ (never overwrites existing vars, never prints values)."""
+    target = secrets_path or _default_personal_path("rsi-secrets.local.env")
+    if not target.is_file():
+        return 0
+    loaded = 0
+    for raw_line in target.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        k = key.strip()
+        v = val.strip().strip('"').strip("'")
+        if k and v and k not in os.environ:
+            os.environ[k] = v
+            loaded += 1
+    return loaded
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?i)(bearer\s+)[a-z0-9._\-]{12,}"), r"\1[REDACTED]"),
@@ -81,6 +134,13 @@ def discover_base_url(
     if ecs_config_path.is_file():
         try:
             cfg = json.loads(ecs_config_path.read_text(encoding="utf-8"))
+            # Unfiled ICP domains in Mainland China are blocked at SNI; prefer direct HTTPS publicIp:port.
+            icp_filed = cfg.get("icpFiled")
+            public_ip = str(cfg.get("publicIp") or "").strip()
+            port = cfg.get("port")
+            if icp_filed is False and public_ip:
+                port_suffix = f":{int(port)}" if port else ""
+                return f"https://{public_ip}{port_suffix}".rstrip("/")
             for key in ("base_url", "api_base_url", "url", "domain", "host"):
                 val = str(cfg.get(key) or "").strip()
                 if val:
@@ -90,6 +150,32 @@ def discover_base_url(
         except Exception:
             pass
     return "http://127.0.0.1:8000"
+
+
+def _is_raw_ip_host(host: str | None) -> bool:
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def _should_use_insecure_ip_tls(url: str, *, ecs_config_path: Path = DEFAULT_ECS_CONFIG_PATH) -> bool:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not _is_raw_ip_host(parsed.hostname):
+        return False
+    if os.environ.get("CAREERPILOT_RSI_INSECURE_IP", "").strip().lower() in {"1", "true", "yes"}:
+        return True
+    if ecs_config_path.is_file():
+        try:
+            cfg = json.loads(ecs_config_path.read_text(encoding="utf-8"))
+            if cfg.get("icpFiled") is False and str(cfg.get("publicIp") or "").strip() == parsed.hostname:
+                return True
+        except Exception:
+            pass
+    return False
 
 
 def _http_json(
@@ -104,6 +190,7 @@ def _http_json(
     headers = {"Accept": "application/json"}
     if token:
         headers["X-Api-Token"] = token
+        headers["Authorization"] = f"Bearer {token}"
     if workspace:
         headers["X-Workspace"] = workspace
     data: bytes | None = None
@@ -111,8 +198,21 @@ def _http_json(
         headers["Content-Type"] = "application/json"
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = Request(url, data=data, headers=headers, method=method.upper())
+    parsed = urlparse(url)
+    bypass_proxy = parsed.hostname in {"127.0.0.1", "localhost", "::1"} or _is_raw_ip_host(parsed.hostname)
+    insecure_ip = _should_use_insecure_ip_tls(url)
     try:
-        with urlopen(req, timeout=timeout) as resp:
+        if bypass_proxy or insecure_ip:
+            handlers: list[Any] = []
+            if bypass_proxy:
+                handlers.append(ProxyHandler({}))
+            if insecure_ip:
+                handlers.append(HTTPSHandler(context=ssl._create_unverified_context()))
+            opener = build_opener(*handlers)
+            resp_ctx = opener.open(req, timeout=timeout)
+        else:
+            resp_ctx = urlopen(req, timeout=timeout)
+        with resp_ctx as resp:
             raw = resp.read().decode("utf-8")
             return json.loads(raw) if raw.strip() else {}
     except HTTPError as exc:
@@ -900,6 +1000,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    load_local_secrets_env()
     parser = build_parser()
     args = parser.parse_args(argv)
     return int(args.func(args))
