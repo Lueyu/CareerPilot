@@ -315,3 +315,68 @@ async def test_m5_token_fuse_and_structured_cost_accumulation(db_session, test_w
     fuse = await check_judge_safety_fuse(db_session)
     assert fuse["tripped"] is True
     assert "daily_tokens_cap_reached" in (fuse["reason"] or "")
+
+
+@pytest.mark.asyncio
+async def test_m2_default_adapter_and_fallback_config_imports_succeed(db_session, test_workspace, monkeypatch):
+    """Ensure production default path (adapter=None & fallback get_llm_config) never raises ImportError."""
+    from app.ai.llm import adapter as llm_adapter_mod
+
+    cfg = get_settings()
+    monkeypatch.setattr(cfg, "rsi_judge_model", "")
+    monkeypatch.setattr(cfg, "rsi_judge_api_key", "")
+    monkeypatch.setattr(cfg, "rsi_judge_base_url", "")
+
+    async def _fake_get_llm_config():
+        return {
+            "provider": "gateway",
+            "model": "deepseek-v4-flash",
+            "base_url": "https://example.invalid/v1",
+            "api_key": "k",
+        }
+
+    monkeypatch.setattr(llm_adapter_mod, "get_llm_config", _fake_get_llm_config)
+    fallback_cfg, same_family = await resolve_judge_llm_config(target_model="deepseek-v4-flash")
+    assert fallback_cfg is not None and fallback_cfg["model"] == "deepseek-v4-flash"
+    assert same_family is True
+
+    async def _fake_complete_structured(self, messages, schema_cls, **kwargs):
+        return SimpleNamespace(
+            ok=True,
+            parsed=StudyChatJudgeResult(
+                groundedness=4,
+                tool_efficiency=4,
+                instruction_following=5,
+                helpfulness=4,
+                failure_tags=[],
+                rationale="Verified default adapter import path.",
+            ),
+            cost_cny=0.001,
+            usage={"prompt_tokens": 100, "completion_tokens": 40, "total_tokens": 140},
+            error_kind=None,
+        )
+
+    monkeypatch.setattr(llm_adapter_mod.AgentAdapter, "complete_structured", _fake_complete_structured)
+
+    uid = uuid4().hex[:8]
+    job = RsiEvalJob(
+        target_kind="study_chat",
+        target_id=f"msg:default-import-{uid}",
+        workspace_id=test_workspace.id,
+        status=RsiEvalJob.STATUS_RUNNING,
+        attempts=1,
+        payload_snapshot={"question": "q", "reply": "a", "model": "deepseek-v4-flash"},
+    )
+    db_session.add(job)
+    await db_session.commit()
+
+    ev = await evaluate_rsi_job(
+        db_session,
+        job,
+        cfg_override={"provider": "gateway", "model": "qwen4-max", "base_url": "https://example.invalid/v1", "api_key": "k"},
+        same_family_override=False,
+    )
+    assert ev is not None
+    assert ev.overall_score == 4.2
+    await db_session.refresh(job)
+    assert job.status == RsiEvalJob.STATUS_COMPLETED

@@ -192,7 +192,7 @@ async def resolve_judge_llm_config(
 
     # Fallback to active strong / default configured model (explicitly flagged as same_family_judge)
     try:
-        from app.ai.llm import get_llm_config
+        from app.ai.llm.adapter import get_llm_config
 
         base_cfg = await get_llm_config()
     except Exception:
@@ -324,7 +324,7 @@ async def evaluate_rsi_job(
     t0 = time.perf_counter()
     try:
         if adapter is None:
-            from app.ai.llm import AgentAdapter
+            from app.ai.llm.adapter import AgentAdapter
 
             adapter = AgentAdapter()
 

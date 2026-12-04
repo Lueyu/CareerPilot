@@ -14,22 +14,75 @@ import argparse
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import ssl
 import subprocess
 import sys
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.parse import urlencode, urlparse
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener, urlopen
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_LEDGER_PATH = REPO_ROOT / "docs" / "rsi" / "ledger.jsonl"
 DEFAULT_DEV_CASES_PATH = REPO_ROOT / "server" / "acceptance" / "rsi_regression" / "dev" / "cases.jsonl"
 DEFAULT_RUNS_DIR = REPO_ROOT / ".agent-runs" / "rsi"
-DEFAULT_ECS_CONFIG_PATH = REPO_ROOT / "personal" / "ecs-cloud.local.json"
+
+
+def _resolve_main_repo_root(repo_root: Path = REPO_ROOT) -> Path:
+    """Resolve main checkout root even when invoked from inside a git worktree."""
+    dot_git = repo_root / ".git"
+    if dot_git.is_file():
+        try:
+            text = dot_git.read_text(encoding="utf-8").strip()
+            if text.startswith("gitdir:"):
+                gitdir = Path(text.split(":", 1)[1].strip())
+                if not gitdir.is_absolute():
+                    gitdir = (repo_root / gitdir).resolve()
+                # <main>/.git/worktrees/<name> -> parents[2] is <main>
+                if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
+                    return gitdir.parent.parent.parent
+        except Exception:
+            pass
+    return repo_root
+
+
+def _default_personal_path(filename: str) -> Path:
+    local = REPO_ROOT / "personal" / filename
+    if local.is_file():
+        return local
+    main_root = _resolve_main_repo_root(REPO_ROOT)
+    candidate = main_root / "personal" / filename
+    if candidate.is_file():
+        return candidate
+    return local
+
+
+DEFAULT_ECS_CONFIG_PATH = _default_personal_path("ecs-cloud.local.json")
+DEFAULT_SECRETS_ENV_PATH = _default_personal_path("rsi-secrets.local.env")
+
+
+def load_local_secrets_env(secrets_path: Path | None = None) -> int:
+    """Load gitignored local RSI secrets into os.environ (never overwrites existing vars, never prints values)."""
+    target = secrets_path or _default_personal_path("rsi-secrets.local.env")
+    if not target.is_file():
+        return 0
+    loaded = 0
+    for raw_line in target.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        k = key.strip()
+        v = val.strip().strip('"').strip("'")
+        if k and v and k not in os.environ:
+            os.environ[k] = v
+            loaded += 1
+    return loaded
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?i)(bearer\s+)[a-z0-9._\-]{12,}"), r"\1[REDACTED]"),
@@ -81,6 +134,13 @@ def discover_base_url(
     if ecs_config_path.is_file():
         try:
             cfg = json.loads(ecs_config_path.read_text(encoding="utf-8"))
+            # Unfiled ICP domains in Mainland China are blocked at SNI; prefer direct HTTPS publicIp:port.
+            icp_filed = cfg.get("icpFiled")
+            public_ip = str(cfg.get("publicIp") or "").strip()
+            port = cfg.get("port")
+            if icp_filed is False and public_ip:
+                port_suffix = f":{int(port)}" if port else ""
+                return f"https://{public_ip}{port_suffix}".rstrip("/")
             for key in ("base_url", "api_base_url", "url", "domain", "host"):
                 val = str(cfg.get(key) or "").strip()
                 if val:
@@ -90,6 +150,32 @@ def discover_base_url(
         except Exception:
             pass
     return "http://127.0.0.1:8000"
+
+
+def _is_raw_ip_host(host: str | None) -> bool:
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def _should_use_insecure_ip_tls(url: str, *, ecs_config_path: Path = DEFAULT_ECS_CONFIG_PATH) -> bool:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not _is_raw_ip_host(parsed.hostname):
+        return False
+    if os.environ.get("CAREERPILOT_RSI_INSECURE_IP", "").strip().lower() in {"1", "true", "yes"}:
+        return True
+    if ecs_config_path.is_file():
+        try:
+            cfg = json.loads(ecs_config_path.read_text(encoding="utf-8"))
+            if cfg.get("icpFiled") is False and str(cfg.get("publicIp") or "").strip() == parsed.hostname:
+                return True
+        except Exception:
+            pass
+    return False
 
 
 def _http_json(
@@ -104,6 +190,7 @@ def _http_json(
     headers = {"Accept": "application/json"}
     if token:
         headers["X-Api-Token"] = token
+        headers["Authorization"] = f"Bearer {token}"
     if workspace:
         headers["X-Workspace"] = workspace
     data: bytes | None = None
@@ -111,8 +198,21 @@ def _http_json(
         headers["Content-Type"] = "application/json"
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = Request(url, data=data, headers=headers, method=method.upper())
+    parsed = urlparse(url)
+    bypass_proxy = parsed.hostname in {"127.0.0.1", "localhost", "::1"} or _is_raw_ip_host(parsed.hostname)
+    insecure_ip = _should_use_insecure_ip_tls(url)
     try:
-        with urlopen(req, timeout=timeout) as resp:
+        if bypass_proxy or insecure_ip:
+            handlers: list[Any] = []
+            if bypass_proxy:
+                handlers.append(ProxyHandler({}))
+            if insecure_ip:
+                handlers.append(HTTPSHandler(context=ssl._create_unverified_context()))
+            opener = build_opener(*handlers)
+            resp_ctx = opener.open(req, timeout=timeout)
+        else:
+            resp_ctx = urlopen(req, timeout=timeout)
+        with resp_ctx as resp:
             raw = resp.read().decode("utf-8")
             return json.loads(raw) if raw.strip() else {}
     except HTTPError as exc:
@@ -201,6 +301,7 @@ def triage_pull_bundle(
     *,
     ledger_entries: Sequence[Mapping[str, Any]] = (),
     top_k: int = 3,
+    distinct_domains: bool = False,
 ) -> dict[str, Any]:
     """Deterministic failure clustering -> Top-K single-variable candidate hypotheses (cooldown-aware)."""
     cooldowns = compute_cooldown_domains(ledger_entries)
@@ -264,13 +365,17 @@ def triage_pull_bundle(
         scored.sort(key=lambda x: (-x[0], -x[1]))
         return [item[2] for item in scored[:limit]]
 
+    seen_domains: set[str] = set()
     for item in ranked:
         dom = item["target_domain"]
         history = _retrieve_history(dom, item["failure_signature"])
         if dom in cooldowns:
             skipped_cooldown.append({**item, "cooldown_reason": cooldowns[dom], "historical_attempts": history})
             continue
+        if distinct_domains and dom in seen_domains:
+            continue
         if len(candidates) < top_k:
+            seen_domains.add(dom)
             candidates.append(
                 {
                     **item,
@@ -482,7 +587,12 @@ def cmd_triage(args: argparse.Namespace) -> int:
 
     bundle = json.loads(input_path.read_text(encoding="utf-8"))
     ledger = load_ledger(args.ledger)
-    result = triage_pull_bundle(bundle, ledger_entries=ledger, top_k=args.top_k)
+    result = triage_pull_bundle(
+        bundle,
+        ledger_entries=ledger,
+        top_k=args.top_k,
+        distinct_domains=bool(getattr(args, "distinct_domains", False)),
+    )
     result["source_bundle"] = str(input_path)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
@@ -537,6 +647,219 @@ def cmd_experiment(args: argparse.Namespace) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     return 1
+
+
+def _load_today_gate_spend_cny(spend_log_path: Path) -> float:
+    if not spend_log_path.is_file():
+        return 0.0
+    from datetime import timedelta
+
+    today = (datetime.now(timezone.utc) + timedelta(hours=8)).strftime("%Y-%m-%d")
+    total = 0.0
+    for line in spend_log_path.read_text(encoding="utf-8").splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        try:
+            row = json.loads(text)
+            if str(row.get("day_utc8") or "") == today:
+                total += max(0.0, float(row.get("cost_cny") or 0.0))
+        except Exception:
+            continue
+    return round(total, 6)
+
+
+def build_optimization_queue(
+    bundle: Mapping[str, Any],
+    *,
+    ledger_entries: Sequence[Mapping[str, Any]] = (),
+    max_items: int = 5,
+    daily_budget_cny: float = 200.0,
+    source_bundle: str = "",
+) -> dict[str, Any]:
+    """Create a deterministic serial optimization queue (at most 1 item per distinct domain)."""
+    tri = triage_pull_bundle(
+        bundle,
+        ledger_entries=ledger_entries,
+        top_k=max(1, int(max_items)),
+        distinct_domains=True,
+    )
+    batch_id = datetime.now(timezone.utc).strftime("batch-%Y%m%d-%H%M%S")
+    items: list[dict[str, Any]] = []
+    for idx, cand in enumerate(tri["top_candidates"], start=1):
+        items.append(
+            {
+                "index": idx,
+                "status": "PENDING",
+                "target_domain": cand["target_domain"],
+                "failure_signature": cand["failure_signature"],
+                "recommended_tier": cand["recommended_tier"],
+                "count": cand["count"],
+                "weighted_score": cand["weighted_score"],
+                "sample_case_keys": cand["sample_case_keys"],
+                "single_variable_hypothesis": cand["single_variable_hypothesis"],
+                "historical_attempts": cand.get("historical_attempts") or [],
+                "verdict": None,
+                "branch": None,
+                "report_path": None,
+                "cost_cny": 0.0,
+                "notes": "",
+            }
+        )
+    return {
+        "schema": "careerpilot.rsi_batch_queue.v1",
+        "batch_id": batch_id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "source_bundle": source_bundle,
+        "daily_budget_cny": float(daily_budget_cny),
+        "cooldown_domains": tri["cooldown_domains"],
+        "skipped_by_cooldown": tri["skipped_by_cooldown"],
+        "items": items,
+    }
+
+
+def pop_next_queue_item(
+    queue_state: dict[str, Any],
+    *,
+    ledger_entries: Sequence[Mapping[str, Any]] = (),
+    spent_today_cny: float = 0.0,
+) -> dict[str, Any]:
+    """Return the next eligible PENDING item in order, auto-skipping newly cooled domains & pausing on budget."""
+    budget_cap = float(queue_state.get("daily_budget_cny") or 200.0)
+    remaining = round(max(0.0, budget_cap - float(spent_today_cny)), 4)
+    if remaining <= 0.0:
+        return {
+            "status": "BUDGET_EXHAUSTED",
+            "spent_today_cny": round(float(spent_today_cny), 4),
+            "daily_budget_cny": budget_cap,
+            "remaining_budget_cny": 0.0,
+            "item": None,
+        }
+
+    cooldowns = compute_cooldown_domains(ledger_entries)
+    for item in queue_state.get("items") or []:
+        if item.get("status") != "PENDING":
+            continue
+        dom = str(item.get("target_domain") or "").strip().lower()
+        if dom in cooldowns:
+            item["status"] = "SKIPPED_COOLDOWN"
+            item["notes"] = f"auto_skipped:{cooldowns[dom]}"
+            continue
+        item["status"] = "IN_PROGRESS"
+        item["started_at"] = datetime.now(timezone.utc).isoformat()
+        return {
+            "status": "READY",
+            "spent_today_cny": round(float(spent_today_cny), 4),
+            "daily_budget_cny": budget_cap,
+            "remaining_budget_cny": remaining,
+            "item": item,
+        }
+
+    return {
+        "status": "QUEUE_COMPLETED",
+        "spent_today_cny": round(float(spent_today_cny), 4),
+        "daily_budget_cny": budget_cap,
+        "remaining_budget_cny": remaining,
+        "item": None,
+    }
+
+
+def mark_queue_item_completed(
+    queue_state: dict[str, Any],
+    *,
+    item_index: int,
+    verdict: str,
+    branch: str = "",
+    report_path: str = "",
+    cost_cny: float = 0.0,
+    notes: str = "",
+) -> dict[str, Any]:
+    """Record completion verdict, branch, and report path for a queue item."""
+    for item in queue_state.get("items") or []:
+        if int(item.get("index") or 0) == int(item_index):
+            v = verdict.strip().upper()
+            item["status"] = v
+            item["verdict"] = v
+            item["branch"] = branch
+            item["report_path"] = report_path
+            item["cost_cny"] = round(max(0.0, float(cost_cny)), 6)
+            item["notes"] = notes
+            item["completed_at"] = datetime.now(timezone.utc).isoformat()
+            return item
+    raise ValueError(f"Queue item index {item_index} not found")
+
+
+def cmd_queue(args: argparse.Namespace) -> int:
+    queue_path = args.queue_file or (args.runs_dir / "queue.json")
+    spend_log = args.spend_log or (args.runs_dir / "gate_spend.jsonl")
+    ledger = load_ledger(args.ledger)
+
+    if args.queue_action == "init":
+        input_path: Path | None = args.input
+        if input_path is None:
+            pulls_dir = args.runs_dir / "pulls"
+            files = sorted(pulls_dir.glob("pull-*.json")) if pulls_dir.is_dir() else []
+            if not files:
+                raise SystemExit("No pull bundle found. Run `rsi_cli.py pull` first or pass --input.")
+            input_path = files[-1]
+        bundle = json.loads(input_path.read_text(encoding="utf-8"))
+        q = build_optimization_queue(
+            bundle,
+            ledger_entries=ledger,
+            max_items=args.max_items,
+            daily_budget_cny=args.daily_budget_cny,
+            source_bundle=str(input_path),
+        )
+        queue_path.parent.mkdir(parents=True, exist_ok=True)
+        queue_path.write_text(json.dumps(q, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(q, ensure_ascii=False, indent=2))
+        return 0
+
+    if not queue_path.is_file():
+        raise SystemExit(f"Queue file not found: {queue_path}. Run `rsi_cli.py queue init` first.")
+    q = json.loads(queue_path.read_text(encoding="utf-8"))
+
+    if args.queue_action == "next":
+        spent = _load_today_gate_spend_cny(spend_log)
+        res = pop_next_queue_item(q, ledger_entries=ledger, spent_today_cny=spent)
+        queue_path.write_text(json.dumps(q, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["status"] == "READY" else 2
+
+    if args.queue_action == "complete":
+        updated = mark_queue_item_completed(
+            q,
+            item_index=args.item_index,
+            verdict=args.verdict,
+            branch=args.branch or "",
+            report_path=args.report or "",
+            cost_cny=args.cost_cny or 0.0,
+            notes=args.notes or "",
+        )
+        queue_path.write_text(json.dumps(q, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(updated, ensure_ascii=False, indent=2))
+        return 0
+
+    # status
+    spent = _load_today_gate_spend_cny(spend_log)
+    cap = float(q.get("daily_budget_cny") or 200.0)
+    by_status = Counter(str(i.get("status") or "") for i in (q.get("items") or []))
+    print(
+        json.dumps(
+            {
+                "batch_id": q.get("batch_id"),
+                "queue_file": str(queue_path),
+                "total_items": len(q.get("items") or []),
+                "by_status": dict(by_status),
+                "spent_today_cny": spent,
+                "remaining_budget_cny": round(max(0.0, cap - spent), 4),
+                "items": q.get("items") or [],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
 
 
 def cmd_ledger(args: argparse.Namespace) -> int:
@@ -608,10 +931,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_pull.add_argument("--output", type=Path, default=None)
     p_pull.set_defaults(func=cmd_pull)
 
-    p_tri = sub.add_parser("triage", help="Cluster bad cases and propose Top-3 hypotheses (cooldown-aware)")
+    p_tri = sub.add_parser("triage", help="Cluster bad cases and propose Top-K hypotheses (cooldown-aware)")
     p_tri.add_argument("--input", type=Path, default=None)
     p_tri.add_argument("--top-k", type=int, default=3)
+    p_tri.add_argument("--distinct-domains", action="store_true", help="Keep at most one top bottleneck per domain")
     p_tri.set_defaults(func=cmd_triage)
+
+    p_q = sub.add_parser("queue", help="Manage serial multi-domain RSI batch optimization queue")
+    p_q.add_argument("--queue-file", type=Path, default=None)
+    p_q.add_argument("--spend-log", type=Path, default=None)
+    q_sub = p_q.add_subparsers(dest="queue_action", required=True)
+    p_qi = q_sub.add_parser("init", help="Build ordered distinct-domain queue from latest pull bundle")
+    p_qi.add_argument("--input", type=Path, default=None)
+    p_qi.add_argument("--max-items", type=int, default=5)
+    p_qi.add_argument("--daily-budget-cny", type=float, default=200.0)
+    q_sub.add_parser("next", help="Claim next eligible PENDING domain (respects cooldown & ¥200/day budget)")
+    q_sub.add_parser("status", help="Show batch queue progress and remaining daily budget")
+    p_qc = q_sub.add_parser("complete", help="Mark a queue item finished with verdict, branch & report path")
+    p_qc.add_argument("--item-index", type=int, required=True)
+    p_qc.add_argument("--verdict", required=True, choices=["KEEP", "DISCARDED", "NOT_ELIGIBLE", "BUDGET_EXCEEDED", "ROLLED_BACK"])
+    p_qc.add_argument("--branch", default="")
+    p_qc.add_argument("--report", default="")
+    p_qc.add_argument("--cost-cny", type=float, default=0.0)
+    p_qc.add_argument("--notes", default="")
+    p_q.set_defaults(func=cmd_queue)
 
     p_prom = sub.add_parser("promote-badcase", help="Promote redacted bad cases into dev regression cases.jsonl")
     p_prom.add_argument("--input", type=Path, required=True)
@@ -657,6 +1000,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    load_local_secrets_env()
     parser = build_parser()
     args = parser.parse_args(argv)
     return int(args.func(args))
