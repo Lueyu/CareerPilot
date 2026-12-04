@@ -49,17 +49,17 @@ from acceptance.library_quality import (  # noqa: E402
     _scrub_provider_env,
     block_outbound_network,
 )
-from app.models import KnowledgeDocument, KnowledgeParentChunk, SearchChunk, Workspace  # noqa: E402
-from app.services.document_markdown import parse_knowledge_bytes_in_process  # noqa: E402
-from app.services.document_policy import KNOWLEDGE_POLICY  # noqa: E402
-import app.services.hybrid_rag as rag_mod  # noqa: E402
-from app.services.hybrid_rag import retrieve_knowledge_v2  # noqa: E402
-from app.services.knowledge_indexer import (  # noqa: E402
+from app.ai import rag as rag_mod  # noqa: E402
+from app.ai.rag import retrieve_knowledge_v2  # noqa: E402
+from app.ai.rag.knowledge_indexer import (  # noqa: E402
     build_small_to_big_chunks,
     ingest_knowledge_document_bytes,
     reindex_knowledge_document,
 )
-from app.services.rag_providers import get_embedding_provider, get_rerank_provider  # noqa: E402
+from app.ai.rag.providers import get_embedding_provider, get_rerank_provider  # noqa: E402
+from app.models import KnowledgeDocument, KnowledgeParentChunk, SearchChunk, Workspace  # noqa: E402
+from app.platform.documents.markdown import parse_knowledge_bytes_in_process  # noqa: E402
+from app.platform.documents.policy import KNOWLEDGE_POLICY  # noqa: E402
 
 
 def _make_pdf_bytes(title: str, sections: list[tuple[str, list[str]]]) -> bytes:

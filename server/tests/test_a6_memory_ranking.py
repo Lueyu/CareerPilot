@@ -8,15 +8,11 @@ import pytest
 
 from app.models import ImportItem, ImportSession, MemoryItem, Project, Skill
 from app.models.learning_feedback import LearningGoal
-from app.services.bank_review_memory import load_review_feedback, record_review_feedback
-from app.services.learning_memory import attach_learning_context
-from app.services.memory_context import build_memory_context, get_user_memory
-from app.services.memory_ranking import (
-    memory_importance,
-    memory_time_decay,
-    rank_memories_hybrid,
-)
-from app.services.study_chat_context import project_sources
+from app.domains.bank.review_memory import load_review_feedback, record_review_feedback
+from app.domains.learning.memory import attach_learning_context
+from app.ai.memory.long_term import build_memory_context, get_user_memory
+from app.ai.memory.long_term.ranking import memory_importance, memory_time_decay, rank_memories_hybrid
+from app.domains.study.context_snapshot import project_sources
 
 
 def test_six_month_old_core_goal_and_relevant_memory_beat_recent_trivial_noise():

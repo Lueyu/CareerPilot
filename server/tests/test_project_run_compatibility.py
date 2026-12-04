@@ -4,12 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import project_autopilot_engine as engine
+from app.domains.project import autopilot as engine
 
 
 def check():
-    assert importlib.util.find_spec('app.services.project_run_compatibility'), 'checkpoint compatibility guard is missing'
-    from app.services.project_run_compatibility import assert_compatible
+    assert importlib.util.find_spec('app.domains.project.run_compatibility'), 'checkpoint compatibility guard is missing'
+    from app.domains.project.run_compatibility import assert_compatible
     return assert_compatible
 
 

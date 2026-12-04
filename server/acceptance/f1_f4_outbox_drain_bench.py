@@ -63,7 +63,7 @@ async def _drop_temp_db(base_db_url: str, temp_name: str) -> None:
 
 async def _prepare_schema(db_url: str) -> None:
     from app.models import Base
-    from app.services.recovery_control import provision_known_installation
+    from app.platform.runtime.recovery_control import provision_known_installation
 
     conn = await asyncpg.connect(db_url.replace("+asyncpg", ""))
     eng = create_async_engine(db_url, poolclass=NullPool)
@@ -80,7 +80,7 @@ async def _prepare_schema(db_url: str) -> None:
 
 
 def _make_judge_payload(rubric: dict, text: str, question_id: int, answer_revision_id: int) -> dict:
-    from app.services.assessment_rubric import JUDGE_VERSION
+    from app.ai.eval.rubric_contract import JUDGE_VERSION
 
     criteria = rubric["criteria"]
     return {
@@ -158,9 +158,9 @@ def _start_stub_judge_server(rubric: dict, text: str, question_id: int, answer_r
 
 async def _seed_scoring_step(fac, cfg: dict) -> tuple[int, int, int, dict]:
     from app.models import Exam, ExamAnswer, ExamQuestion, Question, ScoringStep, Skill, Workspace
-    from app.services import assessment_jobs as jobs
-    from app.services.assessment_versions import question_snapshot
-    from app.services.project_autopilot_config import model_fingerprint
+    from app.domains.assessment import jobs
+    from app.domains.assessment.versions import question_snapshot
+    from app.domains.project.autopilot.config import model_fingerprint
 
     async with fac() as session:
         ws = Workspace(slug=f"f1f4-{uuid4().hex[:8]}", name="F1F4 Bench Workspace", is_demo=False)
@@ -247,7 +247,7 @@ async def run_benchmark() -> dict:
         fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)
 
         from app.models import AssessmentStepOutbox, ScoringStep
-        from app.services import assessment_jobs as jobs
+        from app.domains.assessment import jobs
 
         base_cfg = {
             "provider": "openai",
@@ -266,7 +266,7 @@ async def run_benchmark() -> dict:
             cfg1 = {**base_cfg, "base_url": f"{origin1}/v1"}
             async with fac() as s:
                 from app.models import ScoringRun
-                from app.services.project_autopilot_config import model_fingerprint
+                from app.domains.project.autopilot.config import model_fingerprint
                 st1 = await s.get(ScoringStep, step1_id)
                 run1 = await s.get(ScoringRun, st1.run_id)
                 run1.model_fingerprint = model_fingerprint(cfg1)
@@ -288,7 +288,7 @@ async def run_benchmark() -> dict:
                 "from sqlalchemy.pool import NullPool\n"
                 "from app.config import get_settings\n"
                 "get_settings.cache_clear()\n"
-                "from app.services import assessment_jobs as jobs, assessment_worker as worker\n"
+                "from app.domains.assessment import jobs, worker\n"
                 f"CFG = {json.dumps(cfg1)}\n"
                 "async def _rt(*_a, **_kw): return dict(CFG), {}, {}\n"
                 "worker.runtime_config = _rt\n"
@@ -350,7 +350,7 @@ async def run_benchmark() -> dict:
                 "from sqlalchemy.pool import NullPool\n"
                 "from app.config import get_settings\n"
                 "get_settings.cache_clear()\n"
-                "from app.services import assessment_jobs as jobs, assessment_worker as worker\n"
+                "from app.domains.assessment import jobs, worker\n"
                 f"CFG = {json.dumps(cfg1)}\n"
                 "async def _rt(*_a, **_kw): return dict(CFG), {}, {}\n"
                 "worker.runtime_config = _rt\n"
@@ -387,14 +387,14 @@ async def run_benchmark() -> dict:
         cfg2 = {**base_cfg, "base_url": f"{origin2}/v1"}
         async with fac() as s:
             from app.models import ScoringRun
-            from app.services.project_autopilot_config import model_fingerprint
+            from app.domains.project.autopilot.config import model_fingerprint
             st2 = await s.get(ScoringStep, step2_id)
             run2 = await s.get(ScoringRun, st2.run_id)
             run2.model_fingerprint = model_fingerprint(cfg2)
             await s.commit()
 
-        from app import project_worker as pworker
-        from app.services import assessment_worker as aworker
+        from app.entrypoints.workers import project_worker as pworker
+        from app.domains.assessment import worker as aworker
 
         os.environ["MODEL_LOCAL_ORIGINS"] = json.dumps([origin2])
         get_settings.cache_clear()
@@ -442,7 +442,7 @@ async def run_benchmark() -> dict:
         cfg3 = {**base_cfg, "base_url": f"{origin3}/v1"}
         async with fac() as s:
             from app.models import ScoringRun
-            from app.services.project_autopilot_config import model_fingerprint
+            from app.domains.project.autopilot.config import model_fingerprint
             st3 = await s.get(ScoringStep, step3_id)
             run3 = await s.get(ScoringRun, st3.run_id)
             run3.model_fingerprint = model_fingerprint(cfg3)
@@ -492,7 +492,7 @@ async def run_benchmark() -> dict:
             [
                 sys.executable,
                 "-m",
-                "app.project_worker",
+                "app.entrypoints.workers.project_worker",
                 "--poll-seconds",
                 "0.2",
                 "--heartbeat-seconds",

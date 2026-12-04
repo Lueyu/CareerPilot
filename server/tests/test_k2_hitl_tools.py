@@ -16,12 +16,12 @@ from app.api.v1 import tool_invocations as hitl_api
 from app.models import MemoryItem, Question, ToolInvocation, Workspace
 from app.models.study_chat import StudyMessage
 from app.models.study_notes import StudyNote, StudyNoteVersion
-from app.services import study_chat as worker
-from app.services.agent_react import BoundedReActBudget, execute_single_agent_tool
-from app.services.agent_tools import AgentToolContext, get_agent_tool_registry
-from app.services.bank_practice import is_private_library_question
-from app.services.hitl_tools import approve_tool_invocation, reject_tool_invocation
-from app.services.llm import LLMCallResult, ToolCallItem
+from app.domains.study import chat as worker
+from app.ai.harness.loop import BoundedReActBudget, execute_single_agent_tool
+from app.ai.harness.tools import AgentToolContext, get_agent_tool_registry
+from app.domains.bank.practice import is_private_library_question
+from app.ai.harness.tools import approve_tool_invocation, reject_tool_invocation
+from app.ai.llm.adapter import LLMCallResult, ToolCallItem
 
 
 @pytest.mark.asyncio

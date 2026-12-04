@@ -12,7 +12,7 @@ import asyncio
 import json
 
 from app.db import SessionLocal
-from app.services.developer_tokens import (
+from app.platform.auth.developer_tokens import (
     issue_developer_token,
     list_developer_tokens,
     revoke_developer_token,

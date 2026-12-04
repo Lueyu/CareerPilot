@@ -8,14 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.deps import get_workspace
 from app.db import get_session
 from app.models.project import Project, ProjectFinding, ProjectScan
 from app.models.project_resume import ProjectResumeDraft
 from app.models.workspace import Workspace
-from app.services.project_analyzer import coverage_for_scan
-from app.services.project_context import project_kind, project_profile
+from app.domains.project.static_analyzer import coverage_for_scan
+from app.domains.project.context import project_kind, project_profile
 
 router = APIRouter()
 
@@ -200,9 +200,9 @@ async def create_project(
     await session.flush()
     run = None
     if provider != 'manual':
-        from app.services.project_autopilot_config import CONSENT_VERSION, model_fingerprint, runtime_config
-        from app.services.project_jobs import enqueue
-        from app.services.project_scheduler import versions
+        from app.domains.project.autopilot.config import CONSENT_VERSION, model_fingerprint, runtime_config
+        from app.domains.project.jobs import enqueue
+        from app.domains.project.scheduler import versions
         config, _, settings = await runtime_config(session, ws.id, require_consent=False)
         if settings['enabled'] and settings['consent_version'] == CONSENT_VERSION:
             pipeline, prompt = versions()
@@ -250,8 +250,8 @@ async def delete_project(
     session: AsyncSession = Depends(get_session),
 ):
     from app.models import AnalysisStep, MemoryItem, ProjectAnalysis
-    from app.services.project_jobs import OPEN
-    from app.services.project_memory import lock_project_memories
+    from app.domains.project.jobs import OPEN
+    from app.domains.project.memory import lock_project_memories
     await session.execute(text('SELECT pg_advisory_xact_lock(20261117, 0)'))
     await lock_project_memories(session, ws.id)
     p = await _get_project(session, ws, project_id)

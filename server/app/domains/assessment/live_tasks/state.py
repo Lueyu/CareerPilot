@@ -1,0 +1,521 @@
+"""AI Live 组卷后台任务并发控制、分批规划、增量 JSON 扫描器与检查点广播状态机。"""
+from __future__ import annotations
+import asyncio
+import datetime as dt
+import json
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
+from typing import Any
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.platform.errors import (
+    StructuredHttpError,
+    build_error_object,
+    classify_llm_error,
+    sanitize_upstream_text,
+)
+from app import db as app_db
+from app.platform.i18n.generation import with_output_language
+from app.platform.i18n.core import Locale, request_language, using_language
+from app.models.app_setting import AppSetting
+from app.models.assessment import ScoringRun
+from app.models.background_task import BackgroundTask
+from app.models.exam import Exam
+from app.models.podcast import PodcastEpisode
+from app.models.project import Project
+from app.models.project_analysis import ProjectAnalysis
+from app.models.question import Question
+from app.models.system_diagnostic import SystemDiagnostic
+from app.models.workspace import Workspace
+from app.ai.telemetry.http_middleware import current_correlation_id
+from app.ai.telemetry.diagnostics import record_diagnostic, record_user_action, redact_sensitive_text
+from app.domains.assessment.exams import (
+    InterviewExamConfig,
+    LiveExamPaperSchema,
+    QuestionFormat,
+    _resolve_live_skill,
+    build_live_exam_system_prompt,
+    fill_missing_live_questions_from_bank,
+    resolve_live_exam_llm_config,
+    validate_and_build_live_question_detailed,
+)
+from app.ai.llm.adapter import adapter as llm_adapter
+from app.ai.llm.adapter import prompt_messages
+from app.ai.llm.dialect import resolve_dialect
+from app.platform.security.outbound import OutboundPolicyError
+from app.ai.llm.billing import BillingScope, BudgetPolicyError
+from app.ai.llm.structured_output import _is_endpoint_schema_unsupported, _mark_endpoint_schema_unsupported, compile_strict_response_format, extract_json_text
+
+
+async def _lazy_run_live_exam_task(*args: Any, **kwargs: Any) -> None:
+    from app.domains.assessment.live_tasks.runner import _run_live_exam_task
+    await _run_live_exam_task(*args, **kwargs)
+
+MAX_CONCURRENT_LIVE_EXAM_TASKS = 3
+MAX_AUTO_RECOVERY_ROUNDS = 3
+BATCH_SIZE = 4
+MAX_THINKING_ENTRIES = 160
+
+_HARD_NO_BANK_FALLBACK_CODES = frozenset({
+    "AI_LIVE_LLM_UNCONFIGURED",
+    "LLM_NOT_CONFIGURED",
+    "LLM_AUTH_INVALID",
+    "LLM_INSUFFICIENT_BALANCE",
+    "LLM_MODEL_NOT_FOUND",
+    "DAILY_BUDGET_EXHAUSTED",
+    "DAILY_BUDGET_REQUIRED",
+    "MODEL_OUTBOUND_POLICY",
+    "OUTBOUND_HTTP_NOT_ALLOWED",
+    "OUTBOUND_PRIVATE_IP_BLOCKED",
+    "OUTBOUND_INVALID_URL",
+    "RECOVERY_QUARANTINED",
+    "BILLING_CONFIGURATION",
+    "BILLING_SCOPE_REQUIRED",
+    "OUTPUT_LIMIT_REQUIRED",
+})
+
+FORMAT_LABELS_ZH: dict[str, str] = {
+    "single_choice": "单选题",
+    "multi_choice": "多选题",
+    "fill_blank": "填空题",
+    "spot_bug": "代码排错",
+    "open": "简答题",
+    "code": "编码题",
+}
+FORMAT_LABELS_EN: dict[str, str] = {
+    "single_choice": "Single choice",
+    "multi_choice": "Multi choice",
+    "fill_blank": "Fill blank",
+    "spot_bug": "Spot bug",
+    "open": "Open",
+    "code": "Code",
+}
+
+_ACTIVE_TASKS: dict[str, asyncio.Task[Any]] = {}
+_SUBSCRIBERS: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
+
+
+def dynamic_timeout_seconds(target_count: int) -> int:
+    """1 minute per question, minimum 120s."""
+    return max(120, int(target_count) * 60)
+
+
+def _utc_now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def _format_label(fmt: str, english: bool) -> str:
+    table = FORMAT_LABELS_EN if english else FORMAT_LABELS_ZH
+    return table.get(fmt, fmt)
+
+
+def _mix_summary(mix: dict[str, int], english: bool) -> str:
+    sep = ", " if english else " · "
+    parts = [f"{_format_label(fmt, english)} {qty}" for fmt, qty in mix.items() if qty > 0]
+    return sep.join(parts)
+
+
+def plan_batches(mix: dict[QuestionFormat, int], batch_size: int = BATCH_SIZE) -> list[dict[QuestionFormat, int]]:
+    """Split a target format mix into bounded batches (<= batch_size questions each)."""
+    remaining: dict[QuestionFormat, int] = {k: v for k, v in mix.items() if v > 0}
+    batches: list[dict[QuestionFormat, int]] = []
+    while any(v > 0 for v in remaining.values()):
+        batch: dict[QuestionFormat, int] = {}
+        budget = max(1, batch_size)
+        for fmt in list(remaining.keys()):
+            qty = remaining[fmt]
+            if qty <= 0 or budget <= 0:
+                continue
+            take = min(qty, budget)
+            batch[fmt] = take
+            remaining[fmt] = qty - take
+            budget -= take
+        if batch:
+            batches.append(batch)
+    return batches
+
+
+class _IncrementalQuestionScanner:
+    """Incremental JSON scanner extracting completed objects inside the `"questions": [...]` array."""
+
+    def __init__(self) -> None:
+        self._buf = ""
+        self._in_array = False
+        self._array_pos = 0
+        self._in_str = False
+        self._escape = False
+        self._obj_depth = 0
+        self._obj_start = -1
+        self._scan_pos = 0
+        self.found_count = 0
+
+    def feed(self, chunk: str) -> list[dict[str, Any]]:
+        if not chunk:
+            return []
+        self._buf += chunk
+        found: list[dict[str, Any]] = []
+
+        if not self._in_array:
+            key_idx = self._buf.find('"questions"')
+            if key_idx < 0:
+                return []
+            bracket_idx = self._buf.find("[", key_idx + len('"questions"'))
+            if bracket_idx < 0:
+                return []
+            self._in_array = True
+            self._scan_pos = bracket_idx + 1
+
+        n = len(self._buf)
+        i = self._scan_pos
+        while i < n:
+            ch = self._buf[i]
+            if self._in_str:
+                if self._escape:
+                    self._escape = False
+                elif ch == "\\":
+                    self._escape = True
+                elif ch == '"':
+                    self._in_str = False
+            else:
+                if ch == '"':
+                    self._in_str = True
+                elif ch == "{":
+                    if self._obj_depth == 0:
+                        self._obj_start = i
+                    self._obj_depth += 1
+                elif ch == "}":
+                    if self._obj_depth > 0:
+                        self._obj_depth -= 1
+                        if self._obj_depth == 0 and self._obj_start >= 0:
+                            raw_obj = self._buf[self._obj_start : i + 1]
+                            self._obj_start = -1
+                            try:
+                                parsed = json.loads(raw_obj)
+                                if isinstance(parsed, dict):
+                                    self.found_count += 1
+                                    found.append(parsed)
+                            except Exception:
+                                pass
+                elif ch == "]" and self._obj_depth == 0:
+                    self._scan_pos = i + 1
+                    break
+            i += 1
+        self._scan_pos = i
+        return found
+
+
+def _default_stages(english: bool, total: int) -> list[dict[str, Any]]:
+    return [
+        {
+            "key": "preparing",
+            "label": "Load context & model" if english else "读取岗位与模型配置",
+            "status": "running",
+            "detail": "",
+            "duration_ms": None,
+        },
+        {
+            "key": "planning",
+            "label": f"Plan mix ({total} Q)" if english else f"规划题型配比（{total} 题）",
+            "status": "pending",
+            "detail": "",
+            "duration_ms": None,
+        },
+        {
+            "key": "generating",
+            "label": "Stream & validate items" if english else "流式生成与严格校验",
+            "status": "pending",
+            "detail": "",
+            "duration_ms": None,
+        },
+        {
+            "key": "repairing",
+            "label": "Auto-fill / replace invalid" if english else "自动补齐失败题",
+            "status": "pending",
+            "detail": "",
+            "duration_ms": None,
+        },
+        {
+            "key": "persisting",
+            "label": "Save paper & notify" if english else "写入试卷并推送通知",
+            "status": "pending",
+            "detail": "",
+            "duration_ms": None,
+        },
+    ]
+
+
+def _publish(task_id: str, event_type: str, payload: dict[str, Any]) -> None:
+    queues = list(_SUBSCRIBERS.get(task_id) or ())
+    if not queues:
+        return
+    msg = {"event": event_type, "data": payload}
+    for q in queues:
+        try:
+            q.put_nowait(msg)
+        except asyncio.QueueFull:
+            with suppress(asyncio.QueueEmpty):
+                q.get_nowait()
+            with suppress(asyncio.QueueFull):
+                q.put_nowait(msg)
+
+
+def _elapsed_ms_for(row: BackgroundTask) -> int:
+    start = row.started_at or row.created_at
+    if not start:
+        return 0
+    end = row.finished_at or _utc_now()
+    return max(0, int((end - start).total_seconds() * 1000))
+
+
+def serialize_background_task(row: BackgroundTask) -> dict[str, Any]:
+    active = row.status in (BackgroundTask.STATUS_QUEUED, BackgroundTask.STATUS_RUNNING)
+    can_retry = row.status in (BackgroundTask.STATUS_FAILED, BackgroundTask.STATUS_CANCELLED)
+    result_url = f"/chat/exam/{row.result_exam_id}" if row.result_exam_id else None
+    return {
+        "id": row.id,
+        "source": "background_task",
+        "kind": row.kind,
+        "status": row.status,
+        "title": row.title,
+        "stage": row.stage,
+        "progress_pct": int(row.progress_pct or 0),
+        "target_count": int(row.target_count or 0),
+        "completed_count": int(row.completed_count or 0),
+        "retry_round": int(row.retry_round or 0),
+        "max_retry_rounds": int(row.max_retry_rounds or MAX_AUTO_RECOVERY_ROUNDS),
+        "timeout_seconds": int(row.timeout_seconds or 300),
+        "elapsed_ms": _elapsed_ms_for(row),
+        "model_name": row.model_name,
+        "origin_session_id": row.origin_session_id,
+        "result_exam_id": row.result_exam_id,
+        "result_url": result_url,
+        "stages": list(row.stages_json or []),
+        "thinking_log": list(row.thinking_log or []),
+        "error_detail": row.error_detail,
+        "can_cancel": active,
+        "can_retry": can_retry,
+        "can_fallback_bank": row.kind == BackgroundTask.KIND_AI_LIVE_EXAM and row.status == BackgroundTask.STATUS_FAILED,
+        "config": dict(row.config_json or {}),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "started_at": row.started_at.isoformat() if row.started_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "finished_at": row.finished_at.isoformat() if row.finished_at else None,
+    }
+
+
+async def count_active_live_exam_tasks(session: AsyncSession, workspace_id: int) -> int:
+    count = await session.scalar(
+        select(func.count(BackgroundTask.id)).where(
+            BackgroundTask.workspace_id == workspace_id,
+            BackgroundTask.kind == BackgroundTask.KIND_AI_LIVE_EXAM,
+            BackgroundTask.status.in_((BackgroundTask.STATUS_QUEUED, BackgroundTask.STATUS_RUNNING)),
+        )
+    )
+    return int(count or 0)
+
+
+async def create_live_exam_task(
+    session: AsyncSession,
+    ws: Workspace,
+    *,
+    config: InterviewExamConfig,
+    question_count: int,
+    duration_minutes: int | None,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    """Validate prerequisites & concurrency limit (<=3), persist task row, and spawn background runner."""
+    lang = request_language()
+    english = lang == "en"
+
+    if config.source != "ai_live":
+        raise HTTPException(422, "Async task endpoint requires interview_agent.source='ai_live'.")
+
+    if config.origin_session_id is not None:
+        from app.domains.study.practice import owned_session
+        await owned_session(session, ws.id, config.origin_session_id)
+
+    cfg = await resolve_live_exam_llm_config(ws.id)
+    if cfg.get("source") == "none" or not all(cfg.get(k) for k in ("provider", "base_url", "model", "api_key")):
+        raise StructuredHttpError("AI_LIVE_LLM_UNCONFIGURED")
+
+    # Serialize only the quick concurrency check + task row insert on workspace lock (milliseconds, zero LLM!).
+    await session.execute(select(Workspace.id).where(Workspace.id == ws.id).with_for_update())
+    active_count = await count_active_live_exam_tasks(session, ws.id)
+    if active_count >= MAX_CONCURRENT_LIVE_EXAM_TASKS:
+        raise StructuredHttpError(
+            "TASK_CONCURRENCY_LIMIT",
+            context={"active_count": active_count, "max_concurrent": MAX_CONCURRENT_LIVE_EXAM_TASKS},
+        )
+
+    mix = config.target_mix(question_count)
+    total = sum(mix.values())
+    timeout_sec = dynamic_timeout_seconds(total)
+    topic_label = config.topic.strip() or ("AI Engineering" if english else "综合能力")
+    title = (
+        f"AI Live Exam · {topic_label} ({total} Q)"
+        if english
+        else f"AI 实时出卷 · {topic_label}（{total} 题）"
+    )[:200]
+
+    task_id = f"task_{uuid4().hex[:16]}"
+    config_payload = {
+        "kind": Exam.KIND_BANK,
+        "question_count": total,
+        "duration_minutes": duration_minutes or config.duration_minutes or 20,
+        "idempotency_key": idempotency_key,
+        "interview_agent": {
+            **config.model_dump(),
+            "source": "ai_live",
+            "question_mix": dict(mix),
+            "duration_minutes": duration_minutes or config.duration_minutes or 20,
+        },
+        "lang": lang,
+    }
+    now = _utc_now()
+    row = BackgroundTask(
+        id=task_id,
+        workspace_id=ws.id,
+        kind=BackgroundTask.KIND_AI_LIVE_EXAM,
+        status=BackgroundTask.STATUS_QUEUED,
+        title=title,
+        origin_session_id=config.origin_session_id,
+        target_count=total,
+        completed_count=0,
+        retry_round=0,
+        max_retry_rounds=MAX_AUTO_RECOVERY_ROUNDS,
+        timeout_seconds=timeout_sec,
+        stage="preparing",
+        progress_pct=4,
+        model_name=str(cfg.get("model") or "")[:120] or None,
+        config_json=config_payload,
+        stages_json=_default_stages(english, total),
+        thinking_log=[],
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(row)
+    await session.commit()
+    await session.refresh(row)
+
+    serialized = serialize_background_task(row)
+    _spawn_task_runner(task_id, ws.id, config_payload, lang, current_correlation_id())
+    return serialized
+
+
+def _spawn_task_runner(
+    task_id: str,
+    workspace_id: int,
+    config_payload: dict[str, Any],
+    lang: str,
+    correlation_id: str | None,
+) -> asyncio.Task[Any]:
+    runner = asyncio.create_task(
+        _lazy_run_live_exam_task(task_id, workspace_id, config_payload, lang, correlation_id),
+        name=f"live-exam-{task_id}",
+    )
+    _ACTIVE_TASKS[task_id] = runner
+
+    def _cleanup(_fut: asyncio.Task[Any]) -> None:
+        if _ACTIVE_TASKS.get(task_id) is runner:
+            _ACTIVE_TASKS.pop(task_id, None)
+
+    runner.add_done_callback(_cleanup)
+    return runner
+
+
+async def _checkpoint(
+    task_id: str,
+    *,
+    status: str | None = None,
+    stage: str | None = None,
+    progress_pct: int | None = None,
+    completed_count: int | None = None,
+    retry_round: int | None = None,
+    model_name: str | None = None,
+    stages: list[dict[str, Any]] | None = None,
+    thinking_log: list[dict[str, Any]] | None = None,
+    result_exam_id: int | None = None,
+    error_detail: dict[str, Any] | None = None,
+    started_at: dt.datetime | None = None,
+    finished_at: dt.datetime | None = None,
+    event_type: str = "progress",
+) -> dict[str, Any] | None:
+    """Persist task state in a short-lived transaction and broadcast to live SSE subscribers."""
+    async with app_db.SessionLocal() as db:
+        row = await db.get(BackgroundTask, task_id)
+        if row is None:
+            return None
+        # Do not overwrite a user cancellation with progress updates.
+        if row.status == BackgroundTask.STATUS_CANCELLED and status != BackgroundTask.STATUS_CANCELLED:
+            return serialize_background_task(row)
+        if status is not None:
+            row.status = status
+        if stage is not None:
+            row.stage = stage
+        if progress_pct is not None:
+            row.progress_pct = max(0, min(100, int(progress_pct)))
+        if completed_count is not None:
+            row.completed_count = int(completed_count)
+        if retry_round is not None:
+            row.retry_round = int(retry_round)
+        if model_name is not None:
+            row.model_name = model_name[:120]
+        if stages is not None:
+            row.stages_json = stages
+        if thinking_log is not None:
+            row.thinking_log = thinking_log[-MAX_THINKING_ENTRIES:]
+        if result_exam_id is not None:
+            row.result_exam_id = result_exam_id
+        if error_detail is not None:
+            row.error_detail = error_detail
+        if started_at is not None and row.started_at is None:
+            row.started_at = started_at
+        if finished_at is not None:
+            row.finished_at = finished_at
+        row.updated_at = _utc_now()
+        await db.commit()
+        await db.refresh(row)
+        snap = serialize_background_task(row)
+    _publish(task_id, event_type, snap)
+    return snap
+
+
+def _mark_stage(
+    stages: list[dict[str, Any]],
+    key: str,
+    status: str,
+    *,
+    detail: str | None = None,
+    duration_ms: int | None = None,
+) -> list[dict[str, Any]]:
+    updated: list[dict[str, Any]] = []
+    for item in stages:
+        copy_item = dict(item)
+        if copy_item["key"] == key:
+            copy_item["status"] = status
+            if detail is not None:
+                copy_item["detail"] = detail
+            if duration_ms is not None:
+                copy_item["duration_ms"] = duration_ms
+        updated.append(copy_item)
+    return updated
+
+
+def _map_status(raw: str) -> str:
+    low = (raw or "").strip().lower()
+    if low in {"queued", "pending"}:
+        return "queued"
+    if low in {"running", "scoring", "generating", "synthesizing", "analyzing", "in_progress"}:
+        return "running"
+    if low in {"completed", "complete", "done", "ready", "scored"}:
+        return "completed"
+    if low in {"cancelled", "canceled", "aborted"}:
+        return "cancelled"
+    return "failed"
+
+

@@ -8,13 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import DecisionRecord, Event, Trace, TraceSpan, Workspace
-from app.services.tracing import (
-    build_span_tree,
-    derive_otel_trace_id,
-    export_trace_otlp,
-    serialize_span_node,
-    summarize_trace_cache,
-)
+from app.ai.telemetry.tracing import build_span_tree, derive_otel_trace_id, export_trace_otlp, serialize_span_node, summarize_trace_cache
 
 router = APIRouter()
 

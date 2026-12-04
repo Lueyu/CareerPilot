@@ -10,9 +10,9 @@ from app.api.v1 import exams
 from app.config import get_settings
 from app.main import app
 from app.models import Evidence, Exam, ImportSession, Question, Skill, StudySession, Workspace
-from app.services import assessment_jobs as jobs
-from app.services import assessment_worker as worker
-from app.services.assessment_rubric import AssessmentJudgeError
+from app.domains.assessment import jobs
+from app.domains.assessment import worker
+from app.ai.eval.rubric_contract import AssessmentJudgeError
 
 
 @pytest.fixture

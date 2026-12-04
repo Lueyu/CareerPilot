@@ -19,7 +19,7 @@ async def test_restored_token_cannot_authenticate(db_session):
         assert exc.value.status_code == 503
     finally:
         await db_session.execute(text("DELETE FROM recovery_control"))
-        from app.services.recovery_control import provision_known_installation
+        from app.platform.runtime.recovery_control import provision_known_installation
         await provision_known_installation(db_session)
         await db_session.commit()
 
@@ -27,7 +27,7 @@ async def test_restored_token_cannot_authenticate(db_session):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('fault', ['missing', 'version', 'identity', 'partial-approval'])
 async def test_unknown_control_is_not_a_normal_installation(db_session, fault):
-    from app.services.recovery_control import RecoveryBlocked, provision_known_installation, require_normal
+    from app.platform.runtime.recovery_control import RecoveryBlocked, provision_known_installation, require_normal
     try:
         if fault == 'missing':
             await db_session.execute(text('DELETE FROM recovery_control'))

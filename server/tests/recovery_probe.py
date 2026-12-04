@@ -12,9 +12,11 @@ from sqlalchemy.engine import make_url
 
 from app.api.deps import require_auth
 from app.db import SessionLocal, engine
-from app.services import github_publish, llm, public_model
-from app.services.private_model_billing import reserve
-from app.services.repository_credentials import repository_credentials
+from app.domains.public import model_gateway as public_model
+from app.ai.llm import adapter as llm
+from app.platform.repos import github_write as github_publish
+from app.ai.llm.billing import reserve
+from app.platform.repos.credentials import repository_credentials
 
 
 async def refused(call):
@@ -36,8 +38,11 @@ async def main():
     await refused(public_model._claim(1, 'synthetic', 1, 1))
     await refused(llm.get_llm_config())
     await refused(github_publish.get_github_token())
-    from app import project_worker
-    from app.services import assessment_worker, podcast_jobs, project_scheduler, study_notes
+    from app.entrypoints.workers import project_worker
+    from app.domains.assessment import worker as assessment_worker
+    from app.domains.study import notes as study_notes
+    from app.domains.podcast import jobs as podcast_jobs
+    from app.domains.project import scheduler as project_scheduler
     await refused(project_worker.reconcile(SessionLocal))
     await refused(assessment_worker.reconcile(SessionLocal))
     await refused(project_scheduler.tick(SessionLocal))
@@ -91,7 +96,7 @@ async def main():
     try:
         await refused(llm.get_llm_config())
         await refused(github_publish.get_github_token())
-        from app.services.gitcode_repo import get_gitcode_token
+        from app.platform.repos.gitcode_read import get_gitcode_token
         await refused(get_gitcode_token())
     finally:
         async with SessionLocal.begin() as session:

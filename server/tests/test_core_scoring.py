@@ -13,8 +13,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api.v1 import exams
 from app.models import Evidence, Exam, ExamAnswer, ExamQuestion, LearningTask, Question, Skill, SkillState, Workspace
-from app.services import assessment_jobs, assessment_worker
-from app.services.competency import recompute_skill_states
+from app.domains.assessment import jobs as assessment_jobs
+from app.domains.assessment import worker as assessment_worker
+from app.domains.assessment.competency import recompute_skill_states
 
 
 class Result:
@@ -145,7 +146,7 @@ def exam_fixture(qtype="mcq"):
 
 @pytest.mark.asyncio
 async def test_frozen_question_rubric_and_answer_control_scoring():
-    from app.services.scorer import score_question
+    from app.domains.assessment.grading.scorer import score_question
     exam = exam_fixture()
     eq = exam.questions[0]
     frozen_q = exams._assessment_question(eq)
@@ -159,8 +160,8 @@ async def test_frozen_question_rubric_and_answer_control_scoring():
 
 @pytest.mark.asyncio
 async def test_open_question_fails_closed_without_model():
-    from app.services.llm import LLMCallResult
-    from app.services.llm_judge import judge_open_answer
+    from app.ai.llm.adapter import LLMCallResult
+    from app.ai.eval.rubric_judge import judge_open_answer
     adapter = NS(active=False, complete=AsyncMock(return_value=LLMCallResult(ok=False, error={"kind": "configuration"})))
     exam = exam_fixture("open")
     eq = exam.questions[0]
@@ -320,8 +321,8 @@ def test_failed_question_breakdown_does_not_invent_zero_score():
 @pytest.mark.asyncio
 async def test_judge_rejects_nonfinite_score_and_unmapped_missing_criterion():
     import json
-    from app.services.llm import LLMCallResult
-    from app.services.llm_judge import judge_open_answer
+    from app.ai.llm.adapter import LLMCallResult
+    from app.ai.eval.rubric_judge import judge_open_answer
     for payload in [
         {"points": float("nan"), "reasoning": "Fixture quoted answer", "hit": [], "missing": ["grounding"]},
         {"points": 0, "reasoning": "Fixture quoted answer", "hit": [], "missing": ["invented unrelated criterion"]},

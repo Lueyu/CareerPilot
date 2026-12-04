@@ -6,9 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import Evidence, Workspace
-from app.services.competency import recompute_skill_states
-from app.services.industry_taxonomy import ensure_workspace_skills
-from app.services.tenant_standard import tenant_standard, uses_tenant_standard
+from app.domains.assessment.competency import recompute_skill_states
+from app.domains.bank.taxonomy import ensure_workspace_skills
+from app.domains.bank.tenant_standard import tenant_standard, uses_tenant_standard
 
 router = APIRouter()
 

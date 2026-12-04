@@ -4,8 +4,8 @@ import asyncio
 import pytest
 
 from app.config import get_settings
-from app.services import model_outbound
-from app.services.llm import AgentAdapter, prompt_messages
+from app.platform.security import outbound as model_outbound
+from app.ai.llm.adapter import AgentAdapter, prompt_messages
 
 
 @pytest.mark.asyncio
@@ -42,7 +42,7 @@ async def test_real_loopback_stream_terminal_phase_distinguishes_cleanup_from_fa
     def client(**kwargs):
         prepared.event_hooks=kwargs.get('event_hooks',{})
         return prepared
-    monkeypatch.setattr('app.services.llm.model_client',lambda value, **kw: client(**kw))
+    monkeypatch.setattr('app.ai.llm.adapter.model_client',lambda value, **kw: client(**kw))
     try:
         adapter=AgentAdapter()
         result=await adapter.complete(

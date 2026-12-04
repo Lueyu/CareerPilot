@@ -9,8 +9,8 @@ from test_assessment_reliability import prepared, result_for
 
 from app.api.v1.exams import CreateExamReq, create_exam
 from app.models import Evidence, Exam, ExamQuestion, JobStandard, JobStandardTarget, Question, Skill, SkillState
-from app.services import assessment_jobs as jobs
-from app.services import assessment_worker as worker
+from app.domains.assessment import jobs
+from app.domains.assessment import worker
 
 
 async def fixture_question(session, workspace):

@@ -11,8 +11,8 @@ from dataclasses import asdict, replace
 
 import pytest
 
-from app.services import document_runner as runner
-from app.services.document_policy import PERSONAL_POLICY, ErrorKind, ParseResult
+from app.platform.documents import runner
+from app.platform.documents.policy import PERSONAL_POLICY, ErrorKind, ParseResult
 
 
 def dead(pid):
@@ -135,7 +135,7 @@ def test_bounded_output_and_blocked_input(monkeypatch, source, kind):
 @pytest.mark.asyncio
 async def test_both_real_callers_cancel_through_shared_owner(monkeypatch, tmp_path):
     from app.api.public_library import _parse_document
-    from app.services.text_extract import extract_many_async
+    from app.platform.documents.text_extract import extract_many_async
     marker = tmp_path / "callers.json"
     probe(monkeypatch, tree_source(marker))
     for invoke in (lambda: _parse_document(".md", b"x"),
@@ -156,7 +156,7 @@ async def test_both_real_callers_cancel_through_shared_owner(monkeypatch, tmp_pa
 @pytest.mark.asyncio
 async def test_shared_admission_and_cancelled_waiter(monkeypatch, tmp_path):
     from app.api.public_library import _parse_document
-    from app.services.text_extract import extract_many_async
+    from app.platform.documents.text_extract import extract_many_async
     created = []
     original = runner.subprocess.Popen
     probe(monkeypatch, "import sys,time;sys.stdin.buffer.read(1);time.sleep(60)")

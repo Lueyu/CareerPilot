@@ -18,12 +18,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import get_settings
 from app.models import AssessmentStepOutbox, Exam, ExamAnswer, ExamQuestion, Question, ScoringRun, ScoringStep, Skill
-from app.services import assessment_jobs as jobs
-from app.services import assessment_worker as worker
-from app.services.assessment_rubric import JUDGE_VERSION, AssessmentJudgeError
-from app.services.assessment_versions import question_snapshot
-from app.services.failure_signals import failure_snapshot
-from app.services.project_autopilot_config import model_fingerprint, runtime_config
+from app.domains.assessment import jobs
+from app.domains.assessment import worker
+from app.ai.eval.rubric_contract import JUDGE_VERSION, AssessmentJudgeError
+from app.domains.assessment.versions import question_snapshot
+from app.platform.runtime.failure_signals import failure_snapshot
+from app.domains.project.autopilot.config import model_fingerprint, runtime_config
 
 
 async def _prepare_fixture(session, workspace, cfg: dict):
@@ -327,7 +327,7 @@ async def test_f1_real_subprocess_kill9_zero_double_pay(db_session, test_workspa
             "from sqlalchemy.pool import NullPool\n"
             "from app.config import get_settings\n"
             "get_settings.cache_clear()\n"
-            "from app.services import assessment_jobs as jobs, assessment_worker as worker\n"
+            "from app.domains.assessment import jobs, worker\n"
             "async def main():\n"
             "    eng = create_async_engine(os.environ['CAREERPILOT_TEST_DATABASE_URL'], poolclass=NullPool)\n"
             "    fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)\n"
@@ -390,7 +390,7 @@ async def test_f1_real_subprocess_kill9_zero_double_pay(db_session, test_workspa
             "from sqlalchemy.pool import NullPool\n"
             "from app.config import get_settings\n"
             "get_settings.cache_clear()\n"
-            "from app.services import assessment_jobs as jobs, assessment_worker as worker\n"
+            "from app.domains.assessment import jobs, worker\n"
             "async def main():\n"
             "    eng = create_async_engine(os.environ['CAREERPILOT_TEST_DATABASE_URL'], poolclass=NullPool)\n"
             "    fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)\n"
@@ -520,7 +520,7 @@ async def test_f1_stale_fencing_token_rejected_on_save_and_recover(db_session, t
 @pytest.mark.asyncio
 async def test_f1_non_dict_jsonb_and_quarantined_sweep_guards(db_session, test_workspace, monkeypatch):
     from test_assessment_reliability import prepared, result_for
-    from app.services.recovery_control import RecoveryBlocked
+    from app.platform.runtime.recovery_control import RecoveryBlocked
 
     monkeypatch.setattr(worker, "OUTBOX_ROOT", worker._DEFAULT_OUTBOX_ROOT)
     _, _, config = await prepared(db_session, test_workspace, monkeypatch)
@@ -549,6 +549,6 @@ async def test_f1_non_dict_jsonb_and_quarantined_sweep_guards(db_session, test_w
     async def quarantined(_session):
         raise RecoveryBlocked()
 
-    monkeypatch.setattr("app.services.recovery_control.require_normal", quarantined)
+    monkeypatch.setattr("app.platform.runtime.recovery_control.require_normal", quarantined)
     assert await worker.sweep_pg_outbox(factory, ttl_seconds=0) == 0
 

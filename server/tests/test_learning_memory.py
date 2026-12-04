@@ -24,7 +24,7 @@ async def goal_fixture(session, ws):
 
 @pytest.mark.asyncio
 async def test_feedback_creates_candidate_once_without_personal_evidence(db_session, test_workspace):
-    from app.services.learning_memory import on_submission_completed
+    from app.domains.learning.memory import on_submission_completed
     goal, activity = await goal_fixture(db_session, test_workspace)
     submission = SimpleNamespace(id=10, revision=1, assistance={}, answer_revision_id=11, payload={}, scoring_run_id=12)
     run = SimpleNamespace(id=12, judge_version='judge-v2')
@@ -43,7 +43,7 @@ async def test_feedback_creates_candidate_once_without_personal_evidence(db_sess
 
 @pytest.mark.asyncio
 async def test_system_failure_creates_no_weakness_memory(db_session, test_workspace):
-    from app.services.learning_memory import on_submission_completed
+    from app.domains.learning.memory import on_submission_completed
     goal, activity = await goal_fixture(db_session, test_workspace)
     submission = SimpleNamespace(id=10, revision=1, assistance={}, answer_revision_id=11, payload={})
     await on_submission_completed(db_session, goal, activity, submission, SimpleNamespace(id=12),
@@ -55,7 +55,7 @@ async def test_system_failure_creates_no_weakness_memory(db_session, test_worksp
 async def test_confirmed_context_excludes_candidate_stale_and_deleted(db_session, test_workspace):
     from datetime import datetime, timezone
 
-    from app.services.learning_memory import attach_learning_context, invalidate_memory_dependents
+    from app.domains.learning.memory import attach_learning_context, invalidate_memory_dependents
     goal, _ = await goal_fixture(db_session, test_workspace)
     records = []
     for status, freshness in [('CANDIDATE','CURRENT'),('ACTIVE','CURRENT'),('ACTIVE','NEEDS_REVIEW'),('DISMISSED','CURRENT')]:
@@ -143,7 +143,7 @@ async def test_memory_delete_invalidates_actual_dependent_plan(db_session, test_
 
 
 def test_general_eligibility_requires_learning_confirmation():
-    from app.services.project_candidates import eligible
+    from app.domains.project.candidates import eligible
     row = SimpleNamespace(status='ACTIVE', freshness='CURRENT', mtype='LearningObservation', confirmed_at=None)
     assert eligible(row) is False
 
@@ -153,7 +153,7 @@ async def test_legacy_aggregate_retest_does_not_promote_learning_goal(db_session
     from datetime import datetime, timezone
 
     from app.models import LearningTask
-    from app.services.learning_memory import on_verification_completed
+    from app.domains.learning.memory import on_verification_completed
     goal, _ = await goal_fixture(db_session, test_workspace)
     parent = LearningTask(workspace_id=test_workspace.id, title='source fixture', kind='UNDERSTAND', status='DONE')
     db_session.add(parent); await db_session.flush()
@@ -175,7 +175,7 @@ async def test_legacy_aggregate_retest_does_not_promote_learning_goal(db_session
 
 @pytest.mark.asyncio
 async def test_source_dispute_marks_dependent_goal_and_summary_for_review(db_session, test_workspace):
-    from app.services.learning_memory import invalidate_assessment_dependents
+    from app.domains.learning.memory import invalidate_assessment_dependents
     goal, _ = await goal_fixture(db_session, test_workspace)
     goal.origin_refs = {'exam_id':5,'exam_question_id':6}
     row = MemoryItem(workspace_id=test_workspace.id, mtype='LearningObservation', content='观察',status='CANDIDATE',
@@ -193,9 +193,9 @@ async def test_repeated_difficulty_proposes_but_never_activates_strategy(db_sess
     from test_assessment_reliability import result_for
     from test_learning_feedback import task_with_valid_origin
 
-    from app.services import assessment_jobs as jobs
-    from app.services import assessment_worker as worker
-    from app.services.learning_feedback import prepare_path, submit_activity
+    from app.domains.assessment import jobs
+    from app.domains.assessment import worker
+    from app.domains.learning.feedback import prepare_path, submit_activity
     task = await task_with_valid_origin(db_session, test_workspace, monkeypatch)
     path = await prepare_path(db_session, test_workspace, task.id)
     activity = await db_session.get(LearningActivity, path['activities'][0]['id'])
@@ -213,7 +213,7 @@ async def test_repeated_difficulty_proposes_but_never_activates_strategy(db_sess
     assert rows[0].source_data['learning_effect'] == 'UNKNOWN'
     goal = await db_session.get(LearningGoal,path['goal']['id']); await db_session.refresh(goal)
     assert goal.meta['next_action']['kind'] == 'CHANGE_EXPLANATION'
-    from app.services.evolution import _exam_history_metrics, collect_signals, evaluate_candidate
+    from app.domains.learning.evolution import _exam_history_metrics, collect_signals, evaluate_candidate
     assert (await collect_signals(db_session,test_workspace.id))['completed_exams'] == 1
     assert (await _exam_history_metrics(db_session,test_workspace.id))['sample_size'] == 1
     evaluation = await evaluate_candidate(db_session,test_workspace.id,rows[0])
@@ -231,8 +231,8 @@ async def test_withdrawal_cancels_already_queued_feedback_and_fences_running_wor
 
     from app.api.v1.memory import delete_memory
     from app.models import ScoringRun
-    from app.services import assessment_jobs as jobs
-    from app.services.learning_feedback import prepare_path, submit_activity
+    from app.domains.assessment import jobs
+    from app.domains.learning.feedback import prepare_path, submit_activity
     task = await task_with_valid_origin(db_session,test_workspace,monkeypatch)
     path = await prepare_path(db_session,test_workspace,task.id)
     goal = await db_session.get(LearningGoal,path['goal']['id'])

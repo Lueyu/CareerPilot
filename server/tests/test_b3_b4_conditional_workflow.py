@@ -8,13 +8,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api.v1 import study_chat as api
 from app.models.study_chat import StudyMessage, StudySession
-from app.services import study_chat as worker
-from app.services.conditional_workflow import (
-    evaluate_mock_turn_signals,
-    evaluate_project_subagent_signals,
-)
-from app.services.interview_workflow import WorkflowChange
-from app.services.llm import LLMCallResult
+from app.domains.study import chat as worker
+from app.ai.harness.workflow import evaluate_mock_turn_signals, evaluate_project_subagent_signals
+from app.domains.study.interview_workflow import WorkflowChange
+from app.ai.llm.adapter import LLMCallResult
 
 
 @pytest.mark.asyncio

@@ -26,8 +26,9 @@ from test_alerts import observation
 
 from app.models import WorkerHeartbeat
 from app.models.alert import AlertChannel, AlertCondition, AlertDelivery
-from app.services import alert_transport, alerts
-from app.services.alert_config import AlertConfig
+from app.ai.telemetry.alerts import transport as alert_transport
+from app.ai.telemetry.alerts import incidents as alerts
+from app.ai.telemetry.alerts.config import AlertConfig
 
 
 @pytest.fixture
@@ -103,7 +104,7 @@ def smtp_capture(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_smtp_only_settings_actual_transport_without_model(smtp_capture):
-    from app.services.feedback_delivery import _send, smtp_settings
+    from app.platform.security.feedback_delivery import _send, smtp_settings
     async with smtp_capture() as sink:
         await asyncio.wait_for(asyncio.to_thread(_send, smtp_settings(), 'synthetic transport'), 15)
         assert len(sink.messages) == 1 and sink.auth == 1
@@ -284,7 +285,7 @@ async def test_actual_periodic_cli_ticks_restart_and_signal_shutdown(cli_db, smt
     root = Path(__file__).resolve().parents[1]
     async with smtp_capture() as sink:
         async def launch(*args):
-            process = await asyncio.create_subprocess_exec(sys.executable, '-m', 'app.alert_worker', '--config', str(path),
+            process = await asyncio.create_subprocess_exec(sys.executable, '-m', 'app.entrypoints.workers.alert_worker', '--config', str(path),
                 *args, cwd=root, env=os.environ.copy(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             return process
         for ticks in ('3', '2'):
@@ -296,7 +297,7 @@ async def test_actual_periodic_cli_ticks_restart_and_signal_shutdown(cli_db, smt
         assert len(sink.messages) == 1
         # Exercise the loop stop event. Linux SIGTERM is the parent's image probe;
         # Windows TerminateProcess is not a graceful signal.
-        from app.alert_worker import serve
+        from app.entrypoints.workers.alert_worker import serve
         stop = asyncio.Event()
         task = asyncio.create_task(serve(cfg, alerts_factory(db_session), stop=stop))
         await asyncio.sleep(0.2)

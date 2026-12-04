@@ -1,0 +1,72 @@
+"""工业级多格式混合检索门面（A1/A4 v2）：Small-to-Big 父子切块、真 Okapi BM25 + pgvector HNSW、MaxP RRF 与 Cross-Encoder 精排。
+
+依赖边界：仅依赖 `app.platform` 与 `app.models`；不反向导入具体业务域服务。
+"""
+from app.ai.rag.bm25_and_hnsw import (
+    compute_okapi_bm25_idf,
+    score_chunk_okapi_bm25,
+)
+from app.ai.rag.chunking import (
+    BM25_B,
+    BM25_CANDIDATE_LIMIT,
+    BM25_K1,
+    DEFAULT_RETRIEVAL_MODE,
+    DENSE_CANDIDATE_LIMIT,
+    MAX_CHILDREN_PER_DOC_IN_POOL,
+    MAX_PARENTS_PER_DOC,
+    MIN_CE_ANSWERABLE_SCORE,
+    MIN_CE_KEEP_SCORE,
+    RELATIVE_CE_KEEP_RATIO,
+    RERANK_POOL_LIMIT,
+    RRF_K,
+    LegacyChunkView,
+    RetrievalMode,
+    _SYNC_FINGERPRINT_CACHE,
+    chunk_markdown_document,
+    chunk_source_line_ranges,
+    current_retrieval_mode,
+    embed_text_256,
+    using_retrieval_mode,
+)
+from app.ai.rag.indexer import sync_workspace_library_chunks
+from app.ai.rag.knowledge_v2 import retrieve_knowledge_v2
+from app.ai.rag.pipeline import retrieve_library_hybrid, search_bank_paginated
+from app.ai.rag.providers import cosine_similarity
+
+__all__ = [
+    "BM25_B",
+    "BM25_CANDIDATE_LIMIT",
+    "BM25_K1",
+    "DEFAULT_RETRIEVAL_MODE",
+    "DENSE_CANDIDATE_LIMIT",
+    "LegacyChunkView",
+    "MAX_CHILDREN_PER_DOC_IN_POOL",
+    "MAX_PARENTS_PER_DOC",
+    "MIN_CE_ANSWERABLE_SCORE",
+    "MIN_CE_KEEP_SCORE",
+    "RELATIVE_CE_KEEP_RATIO",
+    "RERANK_POOL_LIMIT",
+    "RRF_K",
+    "RetrievalMode",
+    "_SYNC_FINGERPRINT_CACHE",
+    "bm25_and_hnsw",
+    "chunk_markdown_document",
+    "chunk_source_line_ranges",
+    "chunking",
+    "compute_okapi_bm25_idf",
+    "cosine_similarity",
+    "current_retrieval_mode",
+    "embed_text_256",
+    "indexer",
+    "knowledge_indexer",
+    "knowledge_v2",
+    "pipeline",
+    "providers",
+    "query_rewriter",
+    "retrieve_knowledge_v2",
+    "retrieve_library_hybrid",
+    "score_chunk_okapi_bm25",
+    "search_bank_paginated",
+    "sync_workspace_library_chunks",
+    "using_retrieval_mode",
+]

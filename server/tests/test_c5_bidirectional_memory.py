@@ -28,15 +28,9 @@ from app.models import (
     Workspace,
 )
 from app.models.study_chat import StudyMessage
-from app.services import study_chat as chat_worker
-from app.services.bank_review_memory import record_review_feedback
-from app.services.memory_context import (
-    build_memory_context,
-    detect_conflicting_active_memory,
-    extract_turn_candidates_deterministic,
-    get_user_memory,
-    infer_memory_slot,
-)
+from app.domains.study import chat as chat_worker
+from app.domains.bank.review_memory import record_review_feedback
+from app.ai.memory.long_term import build_memory_context, detect_conflicting_active_memory, extract_turn_candidates_deterministic, get_user_memory, infer_memory_slot
 
 def _sse_body(reply_text: str) -> Body:
     return Body([frame(reply_text), frame(finish="stop"), DONE])

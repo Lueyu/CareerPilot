@@ -160,7 +160,14 @@ test("AccountForm switches to register mode, renders isolated-workspace privacy 
     assert.match(regText, /每个新注册账号均分配独立加密求职工作区|Every new account gets an isolated private workspace/);
     assert.doesNotMatch(regText, /首个注册将自动成为管理员|automatically claim Owner/);
 
-    // Type 12+ char passphrase and confirm strong NIST tier without symbol torture
+    // Complete Step 1 (Role + Username) -> Step 2 (Password + NIST meter)
+    const regUserInput = tree.root.findByProps({ id: "cp-auth-username" });
+    act(() => regUserInput.props.onChange({ target: { value: "lueyu" } }));
+    await act(async () => {
+      await tree.root.findByType("form").props.onSubmit({ preventDefault() {} });
+    });
+
+    // Type 12+ char passphrase on Step 2 and confirm strong NIST tier without symbol torture
     const pwInput = tree.root.findByProps({ id: "cp-auth-password" });
     act(() => pwInput.props.onChange({ target: { value: "my-career-2026" } }));
     const meterText = collectText(tree.toJSON());
@@ -711,6 +718,13 @@ test("AccountForm defaults rememberMe to false, blocks empty login client-side, 
         "Short username should show error after blur",
       );
 
+      // Advance Step 1 -> Step 2 once username is valid
+      act(() => userInput.props.onChange({ target: { value: "lueyu" } }));
+      await act(async () => {
+        await tree.root.findByType("form").props.onSubmit({ preventDefault() {} });
+      });
+      assert.ok(tree.root.findByProps({ "data-testid": "cp-register-step-2" }), "Valid step 1 should advance to step 2");
+
       // Typing short password before blur uses neutral .is-pending instead of red .is-weak
       const pwInput = tree.root.findByProps({ id: "cp-auth-password" });
       act(() => pwInput.props.onChange({ target: { value: "abc" } }));
@@ -738,6 +752,121 @@ test("AccountForm defaults rememberMe to false, blocks empty login client-side, 
       act(() => confirmInput.props.onChange({ target: { value: "long-passphrase" } }));
       assert.doesNotMatch(collectText(tree.toJSON()), /两次输入的密码不一致|Passwords do not match/);
 
+      act(() => tree.unmount());
+    },
+  );
+});
+
+test("AccountForm 2-step registration validates step 1, preserves state across back/next, submits full payload, and bounces 409 username errors to step 1", async () => {
+  const calls = [];
+  let failConflict = true;
+  await withMockBrowser(
+    async (url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push({ url, body });
+      if (failConflict) {
+        return new Response(JSON.stringify({ detail: "用户名已被占用", code: "USERNAME_EXISTS" }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return Response.json({
+        authenticated: true,
+        auth_method: "password",
+        is_owner: false,
+        account_tier: body.account_tier,
+        is_developer: body.account_tier === "developer",
+        account: { id: 9, username: body.username, is_owner: false, account_tier: body.account_tier },
+        workspace: { id: 9, slug: `u-${body.username}`, name: body.username, is_demo: false },
+        identities: [],
+        requires_onboarding: true,
+        recovery_code: "ABCD1234EFGH5678IJKL9012MNOP3456",
+      });
+    },
+    async () => {
+      let authedResp = null;
+      let tree;
+      act(() => {
+        tree = create(
+          h(AccountForm, {
+            initialMode: "register",
+            providers: {
+              registration_enabled: true,
+              has_any_account: true,
+              oauth: [],
+              password_rules: { min_length: 8, max_length: 128, require_mixed_classes: false },
+            },
+            onAuthenticated(resp) {
+              authedResp = resp;
+            },
+            onOpenReset() {},
+            onOpenPat() {},
+            onOpenWeChatQr() {},
+          }),
+        );
+      });
+
+      // Step 1 renders role + username without password/confirm inputs
+      assert.ok(tree.root.findByProps({ "data-testid": "cp-register-step-1" }));
+      assert.equal(tree.root.findAllByProps({ id: "cp-auth-password" }).length, 0);
+      assert.equal(tree.root.findAllByProps({ id: "cp-auth-confirm" }).length, 0);
+
+      // Select developer role without token -> blocks advancing to Step 2
+      act(() => tree.root.findByProps({ "data-testid": "role-card-developer" }).props.onClick());
+      act(() => tree.root.findByProps({ id: "cp-auth-username" }).props.onChange({ target: { value: "dev_alice" } }));
+      await act(async () => {
+        await tree.root.findByType("form").props.onSubmit({ preventDefault() {} });
+      });
+      assert.equal(tree.root.findAllByProps({ "data-testid": "cp-register-step-1" }).length, 1);
+      assert.equal(calls.length, 0);
+
+      // Fill developer token -> advances cleanly to Step 2
+      act(() =>
+        tree.root
+          .findByProps({ id: "cp-auth-dev-token" })
+          .props.onChange({ target: { value: "cp_dev_live_test_token_1234" } }),
+      );
+      await act(async () => {
+        await tree.root.findByType("form").props.onSubmit({ preventDefault() {} });
+      });
+      assert.ok(tree.root.findByProps({ "data-testid": "cp-register-step-2" }));
+      assert.match(collectText(tree.toJSON()), /dev_alice/);
+
+      // Clicking Back preserves role, username, and developer token
+      act(() => tree.root.findByProps({ "data-testid": "cp-register-prev-btn" }).props.onClick());
+      assert.ok(tree.root.findByProps({ "data-testid": "cp-register-step-1" }));
+      assert.equal(tree.root.findByProps({ id: "cp-auth-username" }).props.value, "dev_alice");
+      assert.equal(tree.root.findByProps({ id: "cp-auth-dev-token" }).props.value, "cp_dev_live_test_token_1234");
+
+      // Advance again to Step 2 and submit -> 409 USERNAME_EXISTS bounces back to Step 1 with alert
+      await act(async () => {
+        await tree.root.findByType("form").props.onSubmit({ preventDefault() {} });
+      });
+      act(() => {
+        tree.root.findByProps({ id: "cp-auth-password" }).props.onChange({ target: { value: "safe-pass-2026" } });
+        tree.root.findByProps({ id: "cp-auth-confirm" }).props.onChange({ target: { value: "safe-pass-2026" } });
+      });
+      await act(async () => {
+        await tree.root.findByType("form").props.onSubmit({ preventDefault() {} });
+      });
+      assert.equal(calls.length, 1);
+      assert.ok(tree.root.findByProps({ "data-testid": "cp-register-step-1" }), "409 username error should bounce to step 1");
+      assert.match(collectText(tree.toJSON()), /用户名已被占用/);
+
+      // Rename user, advance, and succeed
+      failConflict = false;
+      act(() => tree.root.findByProps({ id: "cp-auth-username" }).props.onChange({ target: { value: "dev_alice_2" } }));
+      await act(async () => {
+        await tree.root.findByType("form").props.onSubmit({ preventDefault() {} });
+      });
+      await act(async () => {
+        await tree.root.findByType("form").props.onSubmit({ preventDefault() {} });
+      });
+      assert.equal(calls.length, 2);
+      assert.equal(calls[1].body.username, "dev_alice_2");
+      assert.equal(calls[1].body.account_tier, "developer");
+      assert.equal(calls[1].body.developer_token, "cp_dev_live_test_token_1234");
+      assert.ok(authedResp?.authenticated);
       act(() => tree.unmount());
     },
   );
@@ -917,6 +1046,8 @@ test("AuthStage enables EvidenceGauge legend, renders mobile tagline, and auth.c
   assert.match(authCss, /\.cp-auth-seg-thumb\s*\{/);
   assert.match(authCss, /\.cp-auth-theme-thumb\s*\{/);
   assert.match(authCss, /@keyframes\s+cp-auth-icon-pop/);
+  assert.match(authCss, /\.cp-auth-step-stage\s*\{[\s\S]*height:\s*16\.75rem;/);
+  assert.match(authCss, /html:has\(\.cp-auth-root\)[\s\S]*overflow:\s*hidden;/);
   assert.equal(/\.cp-auth-form--account\s*\{[\s\S]*min-height:/m.test(authCss), false, "Login form must not force dead whitespace min-height");
 
   const indexHtml = await readFile(new URL("../index.html", import.meta.url), "utf8");

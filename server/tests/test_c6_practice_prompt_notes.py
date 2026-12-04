@@ -6,8 +6,8 @@ from test_learning_feedback import task_with_valid_origin
 
 from app.models import MemoryItem, Question
 from app.models.learning_feedback import LearningActivity
-from app.services.learning_feedback import _format_context_notes, ensure_goal, prepare_path
-from app.services.learning_memory import attach_learning_context
+from app.domains.learning.feedback import _format_context_notes, ensure_goal, prepare_path
+from app.domains.learning.memory import attach_learning_context
 
 
 def test_format_context_notes_deduplicates_strips_and_handles_str_or_iterable():

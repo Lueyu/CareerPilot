@@ -26,11 +26,11 @@ from app.api.rate_limits import ApiRateLimitMiddleware
 from app.api.recovery_guard import RecoveryGuardMiddleware
 from app.api.v1 import ops, telemetry
 from app.db import Base, engine
-from app.i18n import LanguageMiddleware
-from app.observability import RequestContextMiddleware, configure_logging
-from app.readiness import readiness_response
-from app.services.model_outbound import close_model_clients
-from app.services.public_native_runtime import close_native_runtime, invalidate_transfer, validate_native_config
+from app.platform.i18n.core import LanguageMiddleware
+from app.ai.telemetry.http_middleware import RequestContextMiddleware, configure_logging
+from app.platform.runtime.readiness import readiness_response
+from app.platform.security.outbound import close_model_clients
+from app.domains.public.native_runtime import close_native_runtime, invalidate_transfer, validate_native_config
 
 
 async def initialize_public_database():

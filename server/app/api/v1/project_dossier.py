@@ -6,8 +6,8 @@ from app.api.deps import get_workspace
 from app.api.v1.project_autopilot import latest_run, owned_project, report_summary, run_view, valid_report, worker_view
 from app.db import get_session
 from app.models import ImportItem, ImportSession, Question, QuestionGeneration, Workspace
-from app.services.bank_practice import visible_question_workspace_clause
-from app.services.project_memory import source_excerpts
+from app.domains.bank.practice import visible_question_workspace_clause
+from app.domains.project.memory import source_excerpts
 
 router = APIRouter()
 

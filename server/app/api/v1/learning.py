@@ -8,16 +8,16 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.deps import get_workspace
 from app.api.v1.daily_learning_plan import router as daily_plan_router
 from app.db import get_session
-from app.generation_i18n import generation_message
+from app.platform.i18n.generation import generation_message
 from app.models import LearningTask, Workspace
-from app.services.llm import AgentAdapter
-from app.services.planner import plan_tasks_for_workspace
-from app.services.teaching import HELP_MODES, build_teaching_content, help_answer
-from app.services.tracing import emit_event
+from app.ai.llm.adapter import AgentAdapter
+from app.domains.learning.planner import plan_tasks_for_workspace
+from app.domains.study.seven_step_teaching import HELP_MODES, build_teaching_content, help_answer
+from app.ai.telemetry.tracing import emit_event
 
 router = APIRouter()
 router.include_router(daily_plan_router)
@@ -205,8 +205,8 @@ async def complete_task(
         task.completed_at = dt.datetime.now(dt.timezone.utc)
         if body and body.artifact_text is not None:
             task.content = {**(task.content or {}), "artifact_text": body.artifact_text[:20000], "artifact_verified": False}
-        from app.services.learning_loop import schedule_retests
-        from app.services.task_memory import record_task_completion
+        from app.domains.learning.loop import schedule_retests
+        from app.domains.learning.task_memory import record_task_completion
         await schedule_retests(session, task)
         await record_task_completion(session, task)
         await emit_event(session, ws.id, "learning.task_done", {"task_id": task.id, "kind": task.kind, "mastery_updated": False}, "learning_task", task.id)
@@ -221,7 +221,7 @@ async def start_retest(task_id: int, ws: Workspace = Depends(get_workspace),
                        session: AsyncSession = Depends(get_session)):
     """Open a new-question exam; completion never supplies its result."""
     from app.api.v1.exams import CreateExamReq, create_exam
-    from app.services.learning_loop import retest_fields
+    from app.domains.learning.loop import retest_fields
 
     await session.execute(select(Workspace.id).where(Workspace.id == ws.id).with_for_update())
     await session.execute(select(LearningTask.id).where(

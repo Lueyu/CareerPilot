@@ -8,7 +8,7 @@ from pathlib import Path
 
 import asyncpg
 
-from app.services.secret_storage import credential_setting, open_setting
+from app.platform.auth.secret_storage import credential_setting, open_setting
 
 
 async def validate(connection):

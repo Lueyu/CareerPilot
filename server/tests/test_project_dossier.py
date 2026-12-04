@@ -5,7 +5,7 @@ from fastapi import HTTPException
 
 from app.api.v1.project_dossier import get_project_dossier
 from app.models import ImportItem, ImportSession, Project, ProjectAnalysis, Question, QuestionGeneration, Workspace
-from app.services.project_autopilot_engine import Claim
+from app.domains.project.autopilot import Claim
 
 
 def test_technology_is_an_optional_typed_claim():

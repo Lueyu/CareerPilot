@@ -166,7 +166,7 @@ async def test_approval_string_ids_partial_nulls_and_missing_all_semantics(clien
 async def test_submission_legacy_fingerprint_aliases_server_help_and_ownership(client, db_session, test_workspace, monkeypatch):
     from test_learning_feedback import task_with_valid_origin
 
-    from app.services.learning_feedback import prepare_path, record_assistance, submit_activity
+    from app.domains.learning.feedback import prepare_path, record_assistance, submit_activity
 
     task = await task_with_valid_origin(db_session, test_workspace, monkeypatch)
     prepared = await prepare_path(db_session, test_workspace, task.id)

@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from app.api.v1.memory import confirm_memory, delete_memory, list_memory
 from app.models import Exam, ExamAnswer, ExamQuestion, Question, Workspace
-from app.services.task_memory import sync_exam_completion_memory
+from app.domains.learning.task_memory import sync_exam_completion_memory
 
 
 @pytest.mark.asyncio

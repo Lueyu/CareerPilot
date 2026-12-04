@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.product_feedback import Database, FeedbackRoute, submit
 from app.api.public_auth import current_workspace
 from app.models.workspace import Workspace

@@ -12,11 +12,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from app.services.intent_router import (
-    INTENT_ROUTER_VERSION,
-    load_shared_intent_spec,
-    route_hybrid_intent,
-)
+from app.ai.harness.routing import INTENT_ROUTER_VERSION, load_shared_intent_spec, route_hybrid_intent
 
 # Exact legacy regex rules from pre-Wave-3 `model.ts` & `study_chat.py` (for honest head-to-head comparison)
 _LEGACY_INTENTS: tuple[tuple[str, str, re.Pattern[str]], ...] = (

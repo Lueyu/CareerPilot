@@ -24,7 +24,7 @@ from app.models import (
 )
 from app.models.auth import AuthAccount, AuthSession
 from app.scripts.remediate_cloud_isolation import audit_and_remediate, build_arg_parser
-from app.services.workspaces import ensure_personal_workspace
+from app.platform.workspace.setup import ensure_personal_workspace
 
 
 @pytest_asyncio.fixture

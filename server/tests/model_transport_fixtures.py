@@ -1,5 +1,5 @@
 """Response-only fixtures. These do not establish outbound network safety."""
-from app.services import model_outbound
+from app.platform.security import outbound as model_outbound
 
 
 def install_model_transport(monkeypatch, transport):

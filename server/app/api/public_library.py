@@ -23,16 +23,16 @@ from starlette.formparsers import MultiPartException
 
 from app.api.public_auth import current_workspace
 from app.db import get_session
-from app.i18n import message as localized_message
-from app.i18n import request_language
+from app.platform.i18n.core import message as localized_message
+from app.platform.i18n.core import request_language
 from app.models import ImportItem, ImportSession, Question, Workspace
 from app.models.public_library import PublicLibraryRole, PublicLibraryStarter
 from app.models.question import SOURCE_GENERATED, SOURCE_PRIVATE
-from app.services.interview_import_text import extract_structured_questions, read_json
-from app.services.public_library_extract import MAX_UPLOAD_BYTES, SUFFIXES, extract_async
-from app.services.public_library_presets import example_titles, preset_directions
-from app.services.public_model import complete_text
-from app.services.untrusted_source import SOURCE_AUTHORITY_CONTRACT, source_json, source_review
+from app.domains.bank.import_text import extract_structured_questions, read_json
+from app.domains.public.library_extract import MAX_UPLOAD_BYTES, SUFFIXES, extract_async
+from app.domains.public.library_presets import example_titles, preset_directions
+from app.domains.public.model_gateway import complete_text
+from app.ai.harness.context.untrusted_envelope import SOURCE_AUTHORITY_CONTRACT, source_json, source_review
 
 router = APIRouter(prefix="/library", tags=["public-library"])
 

@@ -27,9 +27,9 @@ from app.models import (
     Skill,
     StudySession,
 )
-from app.services import live_exam_tasks
-from app.services.llm import LLMCallResult
-from app.services.llm import adapter as llm_adapter
+from app.domains.assessment import live_tasks as live_exam_tasks
+from app.ai.llm.adapter import LLMCallResult
+from app.ai.llm.adapter import adapter as llm_adapter
 
 
 def _client(workspace, token: str | None = None, lang: str = "zh") -> AsyncClient:

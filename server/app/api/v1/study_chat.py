@@ -12,40 +12,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_workspace
 from app.db import get_session
-from app.i18n import message as localized_message
-from app.i18n import negotiated_language, request_language
+from app.platform.i18n.core import message as localized_message
+from app.platform.i18n.core import negotiated_language, request_language
 from app.models import Exam, Workspace
 from app.models.project import Project
 from app.models.study_chat import StudyMessage, StudySession
-from app.observability import current_correlation_id, current_trace_id
-from app.services import mock_interview
-from app.services.answer_guides import example_for
-from app.services.answer_guides import for_question as teaching_guide_for
-from app.services.interview_workflow import AgentRole, WorkflowChange, change_workflow, normalize_workflow
-from app.services.learning_exposure import record_reference_exposure
-from app.services.study_chat import (
-    expire_generations,
-    generate_reply,
-    interrupt_content,
-    lease_deadline,
-    message_stream,
-    notify_stream,
-    teaching_action,
-)
-from app.services.study_chat_capacity import admit_generation, generation_event, interrupted_coach
-from app.services.memory_context import build_memory_context
-from app.services.study_chat_context import (
-    current_skill_sources,
-    entry_context,
-    excerpt,
-    inventory_reply,
-    is_library_inventory,
-    library_sources,
-    project_sources,
-    topic_skills,
-    visible_question,
-)
-from app.services.study_interview_questions import InterviewQuestionResult, generate_question, saved_result
+from app.ai.telemetry.http_middleware import current_correlation_id, current_trace_id
+from app.domains.study import mock_interview
+from app.domains.study.answer_guides import example_for
+from app.domains.study.answer_guides import for_question as teaching_guide_for
+from app.domains.study.interview_workflow import AgentRole, WorkflowChange, change_workflow, normalize_workflow
+from app.domains.learning.exposure import record_reference_exposure
+from app.domains.study.chat import expire_generations, generate_reply, interrupt_content, lease_deadline, message_stream, notify_stream, teaching_action
+from app.domains.study.chat.capacity import admit_generation, generation_event, interrupted_coach
+from app.ai.memory.long_term import build_memory_context
+from app.domains.study.context_snapshot import current_skill_sources, entry_context, excerpt, inventory_reply, is_library_inventory, library_sources, project_sources, topic_skills, visible_question
+from app.domains.study.conversation_questions import InterviewQuestionResult, generate_question, saved_result
 
 __all__ = ["router", "project_sources", "build_memory_context"]
 
@@ -214,7 +196,7 @@ async def detail(session_id: int, session: Db, ws: Owner):
         .limit(3)
     )
     from app.models.tool_invocation import ToolInvocation
-    from app.services.hitl_tools import serialize_invocation
+    from app.ai.harness.tools import serialize_invocation
 
     inv_rows = (
         await session.scalars(
@@ -305,7 +287,7 @@ async def edit_interview_workflow(session_id: int, body: WorkflowChange, session
             run["accepted_answers"] = [*current.get("accepted_answers", []), *stage_entries]
         if run["id"] == "mock" and (body.operation in ("start", "skip", "advance", "converge") or
                 (body.operation == "change" and (body.step is None or body.step == run["current"]))):
-            from app.services.conditional_workflow import default_mock_conditional_state
+            from app.ai.harness.workflow import default_mock_conditional_state
 
             run = {
                 **run,
@@ -355,7 +337,7 @@ def ticket(user_id, reply):
 
 
 async def mark_help(session, ws, row, question_text):
-    from app.services.study_practice import mark_chat_help
+    from app.domains.study.practice import mark_chat_help
     await mark_chat_help(session, ws.id, row.id, question_text=question_text)
     if row.context.get("question_id"):
         question = await visible_question(session, ws.id, row.context["question_id"])
@@ -442,7 +424,7 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
-    from app.services.conditional_workflow import evaluate_mock_turn_signals, resolve_session_mode_on_send
+    from app.ai.harness.workflow import evaluate_mock_turn_signals, resolve_session_mode_on_send
 
     inferred_action = teaching_action(body.action, body.content)
     if workflow_binding and body.purpose == "mock_answer" and active_wf:

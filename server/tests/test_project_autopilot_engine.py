@@ -9,14 +9,14 @@ from dataclasses import replace
 import httpx
 import pytest
 
-from app.i18n import message
-from app.services.llm import LLMCallResult
+from app.platform.i18n.core import message
+from app.ai.llm.adapter import LLMCallResult
 
 SHA = 'a' * 40
 
 
 def engine():
-    name = 'app.services.project_autopilot_engine'
+    name = 'app.domains.project.autopilot'
     assert importlib.util.find_spec(name), 'Autopilot requires a resumable stage graph'
     return importlib.import_module(name)
 
@@ -230,7 +230,7 @@ async def test_invalid_source_version_or_outside_chunk_line_is_rejected(monkeypa
 
 @pytest.mark.asyncio
 async def test_adapter_adds_safe_metadata_without_changing_legacy_return(monkeypatch):
-    from app.services.llm import AgentAdapter, prompt_messages
+    from app.ai.llm.adapter import AgentAdapter, prompt_messages
     original = httpx.AsyncClient
     responses = [httpx.Response(200, json={'choices': [{'message': {'content': '{"x":1}'}, 'finish_reason': 'length'}]}, headers={'x-request-id': 'request-1'}),
                  httpx.Response(429, text='private response body', headers={'retry-after': '9', 'x-request-id': 'request-2'})]

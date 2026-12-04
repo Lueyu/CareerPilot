@@ -24,7 +24,7 @@ from sqlalchemy.pool import NullPool
 from test_learning_feedback import task_with_valid_origin
 
 from app.models import AppSetting, CompetencySnapshot, Evidence, ScoringRun, ScoringStep, SkillState, Workspace
-from app.services.secret_storage import seal_setting
+from app.platform.auth.secret_storage import seal_setting
 
 pytestmark = pytest.mark.usefixtures("secrets_key")
 
@@ -32,7 +32,7 @@ pytestmark = pytest.mark.usefixtures("secrets_key")
 def seed_factory(monkeypatch, *, second_queued=True):
     async def seed(session):
         from app.models.learning_feedback import LearningActivity
-        from app.services.learning_feedback import prepare_path, submit_activity
+        from app.domains.learning.feedback import prepare_path, submit_activity
         workspace=Workspace(slug='learning-process-fixture',name='Explicit learning process fixture')
         session.add(workspace);await session.flush()
         # Real API submission resolves its configuration from this DB, unlike
@@ -43,7 +43,8 @@ def seed_factory(monkeypatch, *, second_queued=True):
         task=await task_with_valid_origin(session,workspace,monkeypatch)
         # The seed helper stubs the origin exam. Queue practice submissions with
         # the same stored configuration the separate API and worker will read.
-        from app.services import assessment_jobs, project_autopilot_config
+        from app.domains.assessment import jobs as assessment_jobs
+        from app.domains.project.autopilot import config as project_autopilot_config
         monkeypatch.setattr(assessment_jobs, 'runtime_config', project_autopilot_config.runtime_config)
         path=await prepare_path(session,workspace,task.id)
         activities=[await session.get(LearningActivity,row['id']) for row in path['activities'][:2]]
@@ -261,7 +262,7 @@ async def learning_relations(factory):
 async def test_practice_chain_dump_restore_and_real_worker_resume(tmp_path,monkeypatch,with_project):
     from credential_fixtures import enroll_token
 
-    from app.services.recovery_control import RecoveryBlocked, require_normal
+    from app.platform.runtime.recovery_control import RecoveryBlocked, require_normal
     seed=project_seed_factory(monkeypatch) if with_project else seed_factory(monkeypatch)
     async with isolated_learning_processes(tmp_path,seed) as (fixture,ids):
         baseline=await competence_snapshot(fixture)

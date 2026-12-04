@@ -47,8 +47,8 @@ async def execute(args):
         # Import runtime modules only after G6 preflight has validated the URL.
         from app.db import SessionLocal, engine
         from app.models import LocalCredential
-        from app.services.local_credentials import enroll, metadata, migrate_legacy_boundaries, revoke, rotate
-        from app.services.recovery_control import require_normal
+        from app.platform.auth.local_credentials import enroll, metadata, migrate_legacy_boundaries, revoke, rotate
+        from app.platform.runtime.recovery_control import require_normal
         if args.command in {"enroll", "enroll-env", "migrate-scopes"}:
             expected = f"ENROLL {make_url(cfg.database_url).database}"
             if args.confirm != expected:

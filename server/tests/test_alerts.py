@@ -16,11 +16,11 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.models import AgentMetric, AnalysisStep, Base, Project, ProjectAnalysis, WorkerHeartbeat, Workspace
 from app.models.private_model import PrivateModelCall
-from app.services import alert_observers as observers
-from app.services import alerts
-from app.services.alert_config import AlertConfig
-from app.services.alert_observers import MONITORS, Observation, ObservationState
-from app.services.recovery_control import provision_known_installation
+from app.ai.telemetry.alerts import observers
+from app.ai.telemetry.alerts import incidents as alerts
+from app.ai.telemetry.alerts.config import AlertConfig
+from app.ai.telemetry.alerts.observers import MONITORS, Observation, ObservationState
+from app.platform.runtime.recovery_control import provision_known_installation
 
 
 @pytest_asyncio.fixture
@@ -76,7 +76,7 @@ def test_five_explicit_monitors_and_unknown_contract():
     {'daily_cap_cny': '0'}, {'daily_cap_cny': 'NaN'}, {'max_attempts': 4}, {'scope': '../x'},
     {'backup_receipt': 'relative.json'}, {'expected_role': 'invented'}, {'smtp_timeout_seconds': 99}])
 def test_invalid_operator_configuration_fails_closed(kwargs):
-    from app.services.private_model_billing import BudgetPolicyError
+    from app.ai.llm.billing import BudgetPolicyError
     with pytest.raises((ValidationError, BudgetPolicyError)):
         AlertConfig(**kwargs)
 
@@ -303,8 +303,10 @@ async def test_collector_failure_is_unknown_and_stale_status_never_ok(alert_db, 
 
 @pytest.mark.asyncio
 async def test_presence_ticker_covers_long_scoring_and_notes(alert_db, monkeypatch):
-    from app import project_worker
-    from app.services import assessment_jobs, assessment_worker, study_notes
+    from app.entrypoints.workers import project_worker
+    from app.domains.assessment import jobs as assessment_jobs
+    from app.domains.assessment import worker as assessment_worker
+    from app.domains.study import notes as study_notes
     monkeypatch.setenv('CAREERPILOT_DEPLOYMENT', 'test')
     monkeypatch.setattr(project_worker, 'SessionLocal', alert_db)
     async def noop(*args, **kwargs):

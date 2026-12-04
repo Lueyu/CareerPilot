@@ -7,11 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import Question, RetestCriterionMapping, Workspace
-from app.services.assessment_versions import question_snapshot
+from app.domains.assessment.versions import question_snapshot
 
 router = APIRouter(prefix="/retest-mappings", tags=["retest-mappings"])
 
@@ -26,7 +26,7 @@ class MappingReview(BaseModel):
 
 
 async def _question(session, workspace_id, question_id, *, for_update=False):
-    from app.services.bank_practice import visible_question_workspace_clause
+    from app.domains.bank.practice import visible_question_workspace_clause
 
     query = select(Question).where(
         Question.id == question_id,

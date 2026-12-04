@@ -14,9 +14,10 @@ import pytest
 import pytest_asyncio
 
 from app.config import Settings
-from app.services import podcast_content, podcast_voice
-from app.services.llm import LLMCallResult
-from app.services.podcast_content import PodcastAudioError, PodcastScriptError, make_scripts, synthesize_mp3
+from app.domains.podcast import content as podcast_content
+from app.domains.podcast import voice as podcast_voice
+from app.ai.llm.adapter import LLMCallResult
+from app.domains.podcast.content import PodcastAudioError, PodcastScriptError, make_scripts, synthesize_mp3
 
 _SOURCE_URL = "https://docs.stripe.com/api/idempotent_requests"
 _QUESTION = {
@@ -52,7 +53,7 @@ def completion(*episodes):
 
 @pytest.fixture
 def configured(monkeypatch, normal_recovery_for_session_double):
-    from app.services import recovery_control
+    from app.platform.runtime import recovery_control
 
     normal_recovery_for_session_double(recovery_control)
     env = Settings(

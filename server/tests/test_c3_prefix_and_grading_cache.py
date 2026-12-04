@@ -14,13 +14,13 @@ from app.api.v1 import study_chat as chat_api
 from app.config import get_settings
 from app.models import AgentMetric, PrivateModelCall
 from app.models.assessment import AssessmentJudgeCache
-from app.services import llm as llm_service
-from app.services import private_model_billing as billing
-from app.services import study_chat as chat_worker
-from app.services.llm import AgentAdapter, prompt_messages
-from app.services.llm_dialect import extract_usage_metrics, resolve_dialect
-from app.services.llm_judge import judge_frozen_answer
-from app.services.private_model_billing import BillingScope
+from app.ai.llm import adapter as llm_service
+from app.ai.llm import billing
+from app.domains.study import chat as chat_worker
+from app.ai.llm.adapter import AgentAdapter, prompt_messages
+from app.ai.llm.dialect import extract_usage_metrics, resolve_dialect
+from app.ai.eval.rubric_judge import judge_frozen_answer
+from app.ai.llm.billing import BillingScope
 from model_transport_fixtures import install_model_transport
 
 

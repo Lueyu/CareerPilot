@@ -12,17 +12,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_workspace, require_auth, require_developer_workspace
 from app.db import get_session
 from app.models import KnowledgeDocument, KnowledgeParentChunk, SearchChunk, Workspace
-from app.services.document_markdown import extract_outline_from_markdown, strip_internal_locators
-from app.services.document_policy import KNOWLEDGE_POLICY, KNOWLEDGE_SUFFIXES
-from app.services.hybrid_rag import RetrievalMode, retrieve_knowledge_v2
-from app.services.knowledge_indexer import (
+from app.ai.rag import RetrievalMode, retrieve_knowledge_v2
+from app.ai.rag.knowledge_indexer import (
     create_pending_knowledge_document,
     delete_knowledge_document_index,
     ingest_knowledge_document_bytes,
     reindex_knowledge_document,
     spawn_knowledge_ingest_task,
 )
-from app.services.local_credentials import AuthenticatedPrincipal
+from app.platform.auth.local_credentials import AuthenticatedPrincipal
+from app.platform.documents.markdown import extract_outline_from_markdown, strip_internal_locators
+from app.platform.documents.policy import KNOWLEDGE_POLICY, KNOWLEDGE_SUFFIXES
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 

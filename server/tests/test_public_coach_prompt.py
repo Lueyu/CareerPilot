@@ -5,8 +5,8 @@ import json
 import pytest
 
 from app.models.public_coach import CoachCandidate, CoachThread, CoachTurn
-from app.services.public_coach import OUTPUT_BUDGET, TurnContext
-from app.services.public_model import _prepare
+from app.domains.public.coach import OUTPUT_BUDGET, TurnContext
+from app.domains.public.model_gateway import _prepare
 
 
 @pytest.fixture(params=["中文", '用户🚀é"\\\n'], ids=["chinese", "multilingual"])

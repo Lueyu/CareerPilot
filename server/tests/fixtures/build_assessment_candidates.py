@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from app.services.assessment_rubric import _hash, rubric_version, validate_rubric
+from app.ai.eval.rubric_contract import _hash, rubric_version, validate_rubric
 
 
 def criterion(n, title, dimension, weight, levels, evidence, alternatives, misconceptions):

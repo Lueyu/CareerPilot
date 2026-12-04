@@ -8,13 +8,13 @@ from dataclasses import replace
 import pytest
 from test_project_autopilot_engine import context, drive, fixture_pipeline, runtime
 
-from app.services.llm import LLMCallResult
+from app.ai.llm.adapter import LLMCallResult
 
 CONTRACT = 'source-registry-v1'
 
 
 def codec():
-    name = 'app.services.project_claim_registry'
+    name = 'app.domains.project.claim_registry'
     assert importlib.util.find_spec(name), 'The opt-in lossless claim codec is missing'
     return importlib.import_module(name)
 

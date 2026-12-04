@@ -17,8 +17,9 @@ from app.models import Evidence, Question, Workspace
 from app.models.private_model import PrivateModelCall
 from app.models.question import STUDY_CHAT_REVIEW_META
 from app.models.study_chat import StudyInterviewQuestion, StudyMessage
-from app.services import study_interview_questions, study_notes
-from app.services.llm import LLMCallResult
+from app.domains.study import conversation_questions as study_interview_questions
+from app.domains.study import notes as study_notes
+from app.ai.llm.adapter import LLMCallResult
 
 GUIDE = {
     "title": "如何让队列任务的重复投递安全？",

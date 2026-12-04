@@ -19,9 +19,9 @@ from app.models.podcast import (
     PodcastPlaylist,
     PodcastSource,
 )
-from app.services import podcast_library as library
-from app.services.bank_practice import visible_question_workspace_clause
-from app.services.learning_exposure import record_reference_exposure
+from app.domains.podcast import library
+from app.domains.bank.practice import visible_question_workspace_clause
+from app.domains.learning.exposure import record_reference_exposure
 
 router = APIRouter(prefix="/podcasts")
 WorkspaceDep = Annotated[Workspace, Depends(get_workspace)]

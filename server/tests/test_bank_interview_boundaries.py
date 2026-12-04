@@ -44,7 +44,7 @@ async def test_changed_import_title_regenerates_both_scoring_artifacts(db_sessio
 
 @pytest.mark.asyncio
 async def test_set_save_waits_for_and_observes_concurrent_rejection(db_session, test_workspace, monkeypatch):
-    from app.services import study_project_evidence
+    from app.domains.study import project_evidence as study_project_evidence
 
     imp_id, item_id = await make_import(db_session, test_workspace)
     project = Project(workspace_id=test_workspace.id, name='Concurrency fixture', repo_url='fixture', owner='test', repo='fixture')

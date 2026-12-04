@@ -6,12 +6,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_workspace
 from app.db import get_session
-from app.i18n import message as localized_message
-from app.input_contracts import ActivityPayload, InputModel, PositiveId
+from app.platform.i18n.core import message as localized_message
+from app.platform.runtime.input_contracts import ActivityPayload, InputModel, PositiveId
 from app.models import Exam, Workspace
 from app.models.learning_feedback import LearningActivity, LearningGoal, LearningSubmission
-from app.services import assessment_jobs
-from app.services import learning_feedback as service
+from app.domains.assessment import jobs as assessment_jobs
+from app.domains.learning import feedback as service
 
 router = APIRouter(tags=['learning-feedback'])
 

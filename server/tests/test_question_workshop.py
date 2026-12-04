@@ -55,7 +55,7 @@ async def test_create_is_idempotent_and_freezes_only_owned_context(db_session, t
 async def test_external_repair_edit_approve_preserves_answers_without_model_or_evidence(db_session, test_workspace, monkeypatch):
     from app.api.v1 import bank
     from app.api.v1 import question_generation as api
-    from app.services import question_generation as protocol
+    from app.domains.bank import question_generation as protocol
 
     async def forbidden(*a, **k):
         pytest.fail("external channel must not call a model")
@@ -145,7 +145,7 @@ async def test_api_mode_failure_retains_real_status_and_can_retry(db_session, te
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from app.api.v1 import question_generation as api
-    from app.services import question_generation as protocol
+    from app.domains.bank import question_generation as protocol
     task = await create(db_session, test_workspace, mode="api")
     monkeypatch.setattr(api, "SessionLocal", async_sessionmaker(db_session.bind, expire_on_commit=False))
     calls = []

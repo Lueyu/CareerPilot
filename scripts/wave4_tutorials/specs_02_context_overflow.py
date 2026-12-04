@@ -25,8 +25,8 @@ C2_SPEC = {
             "③ 用户中途纠正需求（如「以后不再使用 Redis Streams」）时，旧偏好如果不被识别并驱逐就会造成自相矛盾。"
         ),
         "map_position": (
-            "`server/app/services/context_memory.py`（`extract_pinned_facts_from_turns`, `compact_session_memory_epoch`, `fit_c2_messages`）"
-            "↔ `server/app/services/study_chat.py`（每轮落库更新 `StudySession.context['pinned_facts']` 与 `rolling_summary`）。"
+            "`server/app/ai/memory/short_term/rolling_summary.py`（`extract_pinned_facts_from_turns`, `compact_session_memory_epoch`, `fit_c2_messages`）"
+            "↔ `server/app/domains/study/chat/orchestrator.py`（每轮落库更新 `StudySession.context['pinned_facts']` 与 `rolling_summary`）。"
         ),
         "svg_diagram": """<svg viewBox="0 0 880 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="C2 三层预算装配与 Epoch 不变性结构">
   <rect x="8" y="8" width="864" height="234" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
@@ -115,8 +115,8 @@ C2_SPEC = {
     "code_walkthroughs": [
         {
             "step_title": "步 1：确定性提取 Pinned Facts 与旧槽位纠正驱逐",
-            "file_path": "server/app/services/context_memory.py",
-            "line_range": "L194-L291",
+            "file_path": "server/app/ai/memory/short_term/pinned_facts.py",
+            "line_range": "L179-L192",
             "context_note": "用纯确定性正则+槽位键提取，零额外 LLM 花费且只要新轮不含新约束就不改变原有字节顺序。",
             "code": (
                 "def _supersede_rejected_slots(by_slot: dict[str, dict[str, Any]], order: list[str], slot: str, stmt: str) -> None:\n"
@@ -134,15 +134,15 @@ C2_SPEC = {
                 "            order.remove(old_slot)"
             ),
             "annotations": [
-                ("L200-L209", "`_rejection_target` 抽出用户明确否定的技术/组件关键词（如 `redis streams`），扫描并找出与之冲突的旧正面事实。"),
-                ("L253-L257", "单值类目（岗位/格式/数字 SLA）原地更新覆盖，非单值具体细节按正文短哈希保留多条并存。"),
-                ("L289-L290", "通过 `result != baseline` 精准返回 `changed` 布尔值，无变更时不重写入库、不抖动前缀。"),
+                ("L185-L194", "`_rejection_target` 抽出用户明确否定的技术/组件关键词（如 `redis streams`），扫描并找出与之冲突的旧正面事实。"),
+                ("L238-L242", "单值类目（岗位/格式/数字 SLA）原地更新覆盖，非单值具体细节按正文短哈希保留多条并存。"),
+                ("L274-L275", "通过 `result != baseline` 精准返回 `changed` 布尔值，无变更时不重写入库、不抖动前缀。"),
             ],
         },
         {
             "step_title": "步 2：fit_c2_messages 三级预算渐进退让装配器",
-            "file_path": "server/app/services/context_memory.py",
-            "line_range": "L536-L590",
+            "file_path": "server/app/ai/memory/short_term/shrink_refit.py",
+            "line_range": "L91-L115",
             "context_note": "从第 549 行计算目标上限起，逐级让步顺序严格保护系统提示、Pinned Facts 与最近对话。",
             "code": (
                 "min_verbatim_turns = 2 if not is_shrinking else 1\n"
@@ -158,10 +158,10 @@ C2_SPEC = {
                 "    turns = [{**t, 'text': t['text'][:cap_turn_chars]} for t in turns[-min_verbatim_turns:]]"
             ),
             "annotations": [
-                ("L549-L553", "兼容正常预算与 D6 重试时的主动收紧模式（`shrink_ratio` / `target_prompt_limit`）。"),
-                ("L560-L563", "第一级退让：先移出超过保留窗口的早期逐字轮次，它们已在 `RollingSummary` 或 `earlier_excerpts` 里留存摘要。"),
-                ("L566-L580", "第二级退让：裁剪冗长的外部参考代码/资料片段，保护核心约束原文。"),
-                ("L582-L588", "最后底线：即使走到极致截短 `turns`，`envelope['pinned_facts']` 依然分毫未少。"),
+                ("L104-L108", "兼容正常预算与 D6 重试时的主动收紧模式（`shrink_ratio` / `target_prompt_limit`）。"),
+                ("L115-L118", "第一级退让：先移出超过保留窗口的早期逐字轮次，它们已在 `RollingSummary` 或 `earlier_excerpts` 里留存摘要。"),
+                ("L121-L135", "第二级退让：裁剪冗长的外部参考代码/资料片段，保护核心约束原文。"),
+                ("L137-L143", "最后底线：即使走到极致截短 `turns`，`envelope['pinned_facts']` 依然分毫未少。"),
             ],
         },
     ],
@@ -218,8 +218,8 @@ D6_SPEC = {
         ),
         "map_position": (
             "`server/app/api/error_catalog.py`（`CONTEXT_LENGTH_MARKERS` + `classify_llm_error` → `LLM_CONTEXT_TOO_LONG`）↔ "
-            "`server/app/services/llm.py`（`is_context_length_result`）↔ "
-            "`server/app/services/context_memory.py`（`compact_react_messages_for_retry`）& `study_chat.py`（单次 `retry_kind='context_shrink'` 闭环）。"
+            "`server/app/ai/llm/adapter/client.py`（`is_context_length_result`）↔ "
+            "`server/app/ai/memory/short_term/rolling_summary.py`（`compact_react_messages_for_retry`）& `domains/study/chat/`（单次 `retry_kind='context_shrink'` 闭环）。"
         ),
         "svg_diagram": """<svg viewBox="0 0 880 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="D6 上下文溢出精确分类与单次自愈路径">
   <rect x="8" y="8" width="864" height="204" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
@@ -293,8 +293,8 @@ D6_SPEC = {
     "code_walkthroughs": [
         {
             "step_title": "步 1：双端 Context Overflow 错因识别与专属目录条目",
-            "file_path": "server/app/api/error_catalog.py",
-            "line_range": "L382-L400, L976-L1028",
+            "file_path": "server/app/platform/errors/renderer.py",
+            "line_range": "L132-L139",
             "context_note": "覆盖主流模型的 HTTP JSON error body 和流式 SSE 报错文案，严格走脱敏目录输出。",
             "code": (
                 "CONTEXT_LENGTH_MARKERS: tuple[str, ...] = (\n"
@@ -314,8 +314,8 @@ D6_SPEC = {
         },
         {
             "step_title": "步 2：保留核心边界的 ReAct 工具观察紧凑压缩函数",
-            "file_path": "server/app/services/context_memory.py",
-            "line_range": "L592-L619",
+            "file_path": "server/app/ai/memory/short_term/shrink_refit.py",
+            "line_range": "L136-L150",
             "context_note": "故意不动 System（idx=0）和用户原始请求，仅对超长 `role=='tool'` 消息按远近分档截短。",
             "code": (
                 "def compact_react_messages_for_retry(react_messages, *, keep_recent_tail=2, max_tool_chars=240, max_recent_tool_chars=600):\n"
@@ -332,9 +332,9 @@ D6_SPEC = {
                 "    return out"
             ),
             "annotations": [
-                ("L607", "确保消息列表前两位（System + 用户首问与 Pinned Facts）绝对不进入压缩区。"),
-                ("L612", "越早期的 `role == 'tool'` 压缩越狠（240 字），刚拿到的最新一两轮工具返回多留 600 字保连贯推理。"),
-                ("L616", "保留显式 `[compacted tool observation ...]` 标记，避免模型误以为代码/原文天然就只到那一行结束。"),
+                ("L151", "确保消息列表前两位（System + 用户首问与 Pinned Facts）绝对不进入压缩区。"),
+                ("L156", "越早期的 `role == 'tool'` 压缩越狠（240 字），刚拿到的最新一两轮工具返回多留 600 字保连贯推理。"),
+                ("L160", "保留显式 `[compacted tool observation ...]` 标记，避免模型误以为代码/原文天然就只到那一行结束。"),
             ],
         },
     ],

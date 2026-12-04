@@ -6,7 +6,7 @@ import pytest
 
 
 def api():
-    return importlib.import_module('app.services.assessment_rubric')
+    return importlib.import_module('app.ai.eval.rubric_contract')
 
 
 def legacy():
@@ -101,8 +101,8 @@ def test_uncalibrated_is_a_quality_label_not_a_probability_or_automatic_zero():
 
 @pytest.mark.asyncio
 async def test_strict_judge_keeps_full_answer_and_returns_typed_schema_failure_with_private_response():
-    from app.services.llm import LLMCallResult
-    from app.services.llm_judge import judge_frozen_answer
+    from app.ai.llm.adapter import LLMCallResult
+    from app.ai.eval.rubric_judge import judge_frozen_answer
     rubric = compiled(); text = 'x' * 2100 + ' exact tail'
     class Adapter:
         async def complete(self, messages, **kwargs):
@@ -127,8 +127,8 @@ async def test_strict_judge_keeps_full_answer_and_returns_typed_schema_failure_w
 
 @pytest.mark.asyncio
 async def test_legacy_reference_is_explicitly_not_sent_but_full_scoring_standard_is_kept():
-    from app.services.llm import LLMCallResult
-    from app.services.llm_judge import judge_frozen_answer
+    from app.ai.llm.adapter import LLMCallResult
+    from app.ai.eval.rubric_judge import judge_frozen_answer
     rubric = api().compile_rubric(legacy(), question_id=7, title='Question', reference_answer='legacy-reference-marker ' * 6000)
     class Adapter:
         async def complete(self, messages, **kwargs):
@@ -145,8 +145,8 @@ async def test_legacy_reference_is_explicitly_not_sent_but_full_scoring_standard
 
 @pytest.mark.asyncio
 async def test_rate_limit_retains_safe_adapter_error_retry_metadata():
-    from app.services.llm import LLMCallResult
-    from app.services.llm_judge import judge_frozen_answer
+    from app.ai.llm.adapter import LLMCallResult
+    from app.ai.eval.rubric_judge import judge_frozen_answer
     class Adapter:
         async def complete(self, messages, **kwargs):
             return LLMCallResult(
@@ -205,8 +205,8 @@ def test_invalid_frozen_rubric_cannot_become_a_valid_standard(mutation):
 async def test_strict_failure_keeps_safe_attempt_metadata_and_no_valid_score(kind):
     import asyncio
 
-    from app.services.llm import LLMCallResult
-    from app.services.llm_judge import judge_frozen_answer
+    from app.ai.llm.adapter import LLMCallResult
+    from app.ai.eval.rubric_judge import judge_frozen_answer
     class Adapter:
         async def complete(self, messages, **kwargs):
             if kind == 'timeout':

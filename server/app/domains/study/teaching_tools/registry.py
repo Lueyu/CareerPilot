@@ -1,0 +1,413 @@
+"""11 个视觉教学工具 OpenAI Schema 构建、源码证据校验、块转换与提示词（W4）。"""
+from __future__ import annotations
+
+import json
+import math
+import re
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from app.platform.i18n.core import Locale
+
+from app.domains.study.teaching_tools.schemas_a import (
+    MAX_VISUAL_BLOCKS,
+    TOOL_SCHEMAS_VERSION,
+    AnalogyCardArgs,
+    DiagramArgs,
+    InteractiveLabArgs,
+    StepStepperArgs,
+    TableArgs,
+    _reject_json_constant,
+)
+from app.domains.study.teaching_tools.schemas_b import (
+    CodeBlockArgs,
+    FormulaBreakdownArgs,
+    InterviewPlaybookArgs,
+    MetricChartArgs,
+    MicroCheckArgs,
+    MindmapArgs,
+)
+
+_TOOL_REGISTRY: tuple[tuple[str, str, str, type[BaseModel]], ...] = (
+    (
+        "render_analogy_card",
+        "analogy_card",
+        "Render a compact intuition & real-world analogy card for clarifying a core concept.",
+        AnalogyCardArgs,
+    ),
+    (
+        "render_diagram",
+        "diagram",
+        "Render an interactive SVG architecture, flow, state machine, sequence, or decision tree diagram.",
+        DiagramArgs,
+    ),
+    (
+        "render_table",
+        "table",
+        "Render a structured comparison or trade-off matrix with optional recommended row and status badges.",
+        TableArgs,
+    ),
+    (
+        "render_step_stepper",
+        "step_stepper",
+        "Render a step-by-step interactive execution walkthrough with state snapshots and metrics.",
+        StepStepperArgs,
+    ),
+    (
+        "render_interactive_lab",
+        "interactive_lab",
+        "Render a declarative parameter sandbox (preset or controls + lookup scenarios, zero executable JS).",
+        InteractiveLabArgs,
+    ),
+    (
+        "render_code_block",
+        "code_block",
+        "Render an annotated code walkthrough or side-by-side anti-pattern vs fix diff card.",
+        CodeBlockArgs,
+    ),
+    (
+        "render_metric_chart",
+        "chart",
+        "Render an honest bar or line metric chart with mandatory data_origin ('observed' or 'teaching').",
+        MetricChartArgs,
+    ),
+    (
+        "render_micro_check",
+        "micro_check",
+        "Render a 30-second in-chat self-check (single_choice or fill_blank) linked to independent retest.",
+        MicroCheckArgs,
+    ),
+    (
+        "render_interview_playbook",
+        "interview_playbook",
+        "Render a structured interview answer skeleton (30s pitch, layered points, follow-ups, red flags).",
+        InterviewPlaybookArgs,
+    ),
+    (
+        "render_formula_breakdown",
+        "formula_breakdown",
+        "Render a KaTeX math formula with linked symbol breakdown cards.",
+        FormulaBreakdownArgs,
+    ),
+    (
+        "render_mindmap",
+        "mindmap",
+        "Render a deterministic collapsible horizontal concept mindmap.",
+        MindmapArgs,
+    ),
+)
+
+TOOL_BY_NAME: dict[str, tuple[str, type[BaseModel]]] = {
+    name: (block_type, schema) for name, block_type, _desc, schema in _TOOL_REGISTRY
+}
+TOOL_NAME_BY_TYPE: dict[str, str] = {block_type: name for name, block_type, _desc, _schema in _TOOL_REGISTRY}
+V4_BLOCK_TYPES = frozenset(TOOL_NAME_BY_TYPE.keys())
+
+
+def _build_openai_tools() -> tuple[dict[str, Any], ...]:
+    defs: list[dict[str, Any]] = []
+    for name, _block_type, description, schema in _TOOL_REGISTRY:
+        json_schema = schema.model_json_schema()
+        json_schema.pop("title", None)
+        defs.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": description,
+                    "parameters": json_schema,
+                },
+            }
+        )
+    return tuple(defs)
+
+
+# Statically pinned once at import time -> identical prefix bytes across turns.
+TEACHING_VISUAL_TOOLS: tuple[dict[str, Any], ...] = _build_openai_tools()
+
+
+def _verify_project_sources(refs: list[int], sources: list[dict[str, Any]]) -> None:
+    if any(not 0 <= i < len(sources) for i in refs):
+        raise ValueError("source index out of range")
+    has_code = any(
+        sources[i].get("kind") in ("project_code", "project_test", "project_caller", "code")
+        and not str(sources[i].get("path") or "").lower().endswith((".md", ".rst"))
+        for i in refs
+    )
+    if not has_code:
+        raise ValueError("project diagram requires verified code source")
+
+
+def _verify_observed_metric(point: MetricPoint, sources: list[dict[str, Any]]) -> None:
+    if point.source_ref is None or not 0 <= point.source_ref < len(sources) or not point.path:
+        raise ValueError("observed metric requires valid source_ref and JSON path")
+    raw_text = sources[point.source_ref].get("text")
+    if not isinstance(raw_text, str):
+        raise ValueError("observed source missing text")
+    data: Any = json.loads(raw_text)
+    for key in point.path:
+        if isinstance(data, dict) and isinstance(key, str):
+            data = data[key]
+        elif isinstance(data, list) and type(key) is int and 0 <= key < len(data):
+            data = data[key]
+        else:
+            raise ValueError("observed metric path mismatch")
+    if type(data) not in (int, float) or float(data) != float(point.value):
+        raise ValueError("observed metric value does not match source evidence")
+
+
+def _to_block(tool_name: str, parsed: BaseModel, sources: list[dict[str, Any]], position: int) -> dict[str, Any]:
+    bid = f"b{position + 1}"
+    if isinstance(parsed, AnalogyCardArgs):
+        return {
+            "id": bid,
+            "type": "analogy_card",
+            "tool": tool_name,
+            "layout": "compact",
+            "title": parsed.title,
+            "summary": parsed.summary,
+            "core_intuition": parsed.core_intuition,
+            "analogy": parsed.analogy,
+            "takeaway": parsed.takeaway,
+            "tags": parsed.tags,
+        }
+    if isinstance(parsed, DiagramArgs):
+        if any(not 0 <= i < len(sources) for i in parsed.sources):
+            raise ValueError("diagram source index out of range")
+        if parsed.basis == "project":
+            _verify_project_sources(parsed.sources, sources)
+        is_wide = parsed.kind == "layered_architecture" or bool(parsed.layers) or len(parsed.nodes) > 5
+        return {
+            "id": bid,
+            "type": "diagram",
+            "tool": tool_name,
+            "layout": "wide" if is_wide else "compact",
+            "kind": parsed.kind,
+            "basis": parsed.basis,
+            "title": parsed.title,
+            "summary": parsed.summary,
+            "nodes": parsed.nodes,
+            "node_details": [n.model_dump() for n in parsed.node_details],
+            "layers": [layer.model_dump() for layer in parsed.layers],
+            "edges": parsed.edges,
+            "sources": parsed.sources,
+        }
+    if isinstance(parsed, TableArgs):
+        return {
+            "id": bid,
+            "type": "table",
+            "tool": tool_name,
+            "layout": "compact" if len(parsed.columns) <= 3 else "wide",
+            "title": parsed.title,
+            "summary": parsed.summary,
+            "columns": parsed.columns,
+            "rows": parsed.rows,
+            "highlight_row": parsed.highlight_row,
+            "verdict": parsed.verdict,
+            "badges": [b.model_dump() for b in parsed.badges],
+        }
+    if isinstance(parsed, StepStepperArgs):
+        return {
+            "id": bid,
+            "type": "step_stepper",
+            "tool": tool_name,
+            "layout": "wide",
+            "title": parsed.title,
+            "summary": parsed.summary,
+            "steps": [s.model_dump() for s in parsed.steps],
+        }
+    if isinstance(parsed, InteractiveLabArgs):
+        if parsed.preset is not None and not parsed.controls:
+            return {
+                "id": bid,
+                "type": "demo",
+                "tool": tool_name,
+                "layout": "wide",
+                "title": parsed.title,
+                "summary": parsed.summary,
+                "preset": parsed.preset,
+            }
+        return {
+            "id": bid,
+            "type": "interactive_lab",
+            "tool": tool_name,
+            "layout": "wide",
+            "title": parsed.title,
+            "summary": parsed.summary,
+            "preset": parsed.preset,
+            "controls": [c.model_dump() for c in parsed.controls],
+            "scenarios": [s.model_dump() for s in parsed.scenarios],
+            "default_outcome": parsed.default_outcome,
+            "default_metrics": [m.model_dump() for m in parsed.default_metrics],
+        }
+    if isinstance(parsed, CodeBlockArgs):
+        max_len = max((len(line.code) for line in parsed.lines), default=0)
+        is_wide = len(parsed.lines) > 12 or max_len > 72
+        return {
+            "id": bid,
+            "type": "code_block",
+            "tool": tool_name,
+            "layout": "wide" if is_wide else "compact",
+            "title": parsed.title,
+            "summary": parsed.summary,
+            "language": parsed.language,
+            "mode": parsed.mode,
+            "lines": [line.model_dump() for line in parsed.lines],
+            "footnote": parsed.footnote,
+        }
+    if isinstance(parsed, MetricChartArgs):
+        if parsed.data_origin == "observed":
+            for pt in parsed.points:
+                _verify_observed_metric(pt, sources)
+        else:
+            for pt in parsed.points:
+                if pt.source_ref is not None or pt.path:
+                    raise ValueError("teaching metric chart cannot cite observed source_ref/path")
+        legacy_points = [
+            ([pt.label, pt.value, pt.source_ref, pt.path] if parsed.data_origin == "observed" else [pt.label, pt.value])
+            for pt in parsed.points
+        ]
+        return {
+            "id": bid,
+            "type": "chart",
+            "tool": tool_name,
+            "layout": "wide" if len(parsed.points) > 5 else "compact",
+            "title": parsed.title,
+            "summary": parsed.summary,
+            "basis": parsed.data_origin,
+            "data_origin": parsed.data_origin,
+            "chart_kind": parsed.chart_kind,
+            "unit": parsed.unit,
+            "points": legacy_points,
+            "series_points": [pt.model_dump() for pt in parsed.points],
+            "footnote": parsed.footnote,
+        }
+    if isinstance(parsed, MicroCheckArgs):
+        is_compact = parsed.kind == "single_choice" and len(parsed.options) <= 3 and len(parsed.prompt) <= 140
+        return {
+            "id": bid,
+            "type": "micro_check",
+            "tool": tool_name,
+            "layout": "compact" if is_compact else "wide",
+            "title": parsed.title,
+            "summary": parsed.summary,
+            "kind": parsed.kind,
+            "prompt": parsed.prompt,
+            "options": parsed.options,
+            "answer_index": parsed.answer_index,
+            "blanks": [b.model_dump() for b in parsed.blanks],
+            "explanation": parsed.explanation,
+            "retest_topic": parsed.retest_topic,
+        }
+    if isinstance(parsed, InterviewPlaybookArgs):
+        is_compact = len(parsed.follow_ups) == 0 and len(parsed.answer_layers) <= 3
+        return {
+            "id": bid,
+            "type": "interview_playbook",
+            "tool": tool_name,
+            "layout": "compact" if is_compact else "wide",
+            "title": parsed.title,
+            "summary": parsed.summary,
+            "opening_pitch": parsed.opening_pitch,
+            "answer_layers": [layer.model_dump() for layer in parsed.answer_layers],
+            "follow_ups": [fu.model_dump() for fu in parsed.follow_ups],
+            "red_flags": parsed.red_flags,
+        }
+    if isinstance(parsed, FormulaBreakdownArgs):
+        return {
+            "id": bid,
+            "type": "formula_breakdown",
+            "tool": tool_name,
+            "layout": "compact" if len(parsed.terms) <= 3 else "wide",
+            "title": parsed.title,
+            "summary": parsed.summary,
+            "latex": parsed.latex,
+            "terms": [t.model_dump() for t in parsed.terms],
+            "footnote": parsed.footnote,
+        }
+    if isinstance(parsed, MindmapArgs):
+        return {
+            "id": bid,
+            "type": "mindmap",
+            "tool": tool_name,
+            "layout": "wide",
+            "title": parsed.title,
+            "summary": parsed.summary,
+            "root": parsed.root.model_dump(),
+            "branches": [b.model_dump() for b in parsed.branches],
+        }
+    raise ValueError(f"unsupported tool {tool_name}")
+
+
+def validate_visual_tool_call(
+    name: str,
+    raw_arguments: str | dict[str, Any],
+    sources: list[dict[str, Any]] | None,
+    position: int,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Strictly validate one LLM visual tool call. Invalid calls return (None, warning_code)."""
+    entry = TOOL_BY_NAME.get(name)
+    if entry is None:
+        return None, f"unknown_tool:{name[:40]}"
+    _block_type, schema = entry
+    try:
+        if isinstance(raw_arguments, str):
+            if len(raw_arguments) > 32768:
+                return None, f"payload_too_large:{name}"
+            args_dict = json.loads(raw_arguments, parse_constant=_reject_json_constant)
+        elif isinstance(raw_arguments, dict):
+            args_dict = raw_arguments
+        else:
+            return None, f"invalid_arguments_type:{name}"
+        if not isinstance(args_dict, dict):
+            return None, f"arguments_not_object:{name}"
+        parsed = schema.model_validate(args_dict)
+        block = _to_block(name, parsed, sources or [], position)
+        return block, None
+    except (ValueError, KeyError, TypeError, ValidationError, json.JSONDecodeError):
+        return None, f"validation_failed:{name}"
+
+
+def normalize_v4_block(raw: dict[str, Any], sources: list[dict[str, Any]], position: int) -> dict[str, Any]:
+    """Validate a v4 block object from a `study-blocks` fence (fallback path)."""
+    if not isinstance(raw, dict):
+        raise ValueError("block must be object")
+    tool_name = raw.get("tool")
+    if isinstance(tool_name, str) and tool_name in TOOL_BY_NAME:
+        payload = {k: v for k, v in raw.items() if k not in ("tool", "type", "id", "layout")}
+    else:
+        kind = raw.get("type")
+        if not isinstance(kind, str) or kind not in TOOL_NAME_BY_TYPE:
+            raise ValueError("unsupported v4 block type")
+        tool_name = TOOL_NAME_BY_TYPE[kind]
+        payload = {k: v for k, v in raw.items() if k not in ("type", "tool", "id", "layout")}
+        # Allow `basis` alias for `data_origin` in v4 chart fallback
+        if tool_name == "render_metric_chart" and "data_origin" not in payload and "basis" in payload:
+            payload["data_origin"] = payload.pop("basis")
+    block, err = validate_visual_tool_call(tool_name, payload, sources, position)
+    if err or block is None:
+        raise ValueError(err or "invalid v4 block")
+    return block
+
+
+def visual_tools_prompt(language: Locale | None = None) -> str:
+    """Static cache-friendly prompt instructing LLM when to invoke 0..N visual tools."""
+    if language == "en":
+        return (
+            "Visual Teaching Tools (0..N on demand): You have 11 declarative visual tools "
+            "(render_analogy_card, render_diagram, render_table, render_step_stepper, render_interactive_lab, "
+            "render_code_block, render_metric_chart, render_micro_check, render_interview_playbook, "
+            "render_formula_breakdown, render_mindmap). Call 0 tools for simple factual replies, 1-2 tools "
+            "for targeted explanations, and 3-6 tools for deep conceptual lessons. Never emit Mermaid fences "
+            "or raw executable JS. In render_metric_chart, set data_origin='teaching' for illustrative figures "
+            "and use data_origin='observed' only when values exactly match cited message sources."
+        )
+    return (
+        "视觉教学工具（按需自主调用 0..N 项）：你拥有 11 项声明式视觉教学工具"
+        "（render_analogy_card / render_diagram / render_table / render_step_stepper / render_interactive_lab / "
+        "render_code_block / render_metric_chart / render_micro_check / render_interview_playbook / "
+        "render_formula_breakdown / render_mindmap）。简单问答可不调用工具（0 项），单点答疑可按需调用 1–2 项，"
+        "深度系统概念精讲可组合 3–6 项。禁止输出 Mermaid 代码块或可执行 JS；调用 render_metric_chart 时，"
+        "教学示意数字必须声明 data_origin='teaching'，仅当数值严格来自本轮消息引用来源时才允许使用 'observed'。"
+    )

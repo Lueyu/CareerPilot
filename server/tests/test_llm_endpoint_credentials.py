@@ -7,8 +7,9 @@ from fastapi import HTTPException
 
 from app import db
 from app.api.v1 import settings
-from app.services import llm, project_autopilot_config
-from app.services.secret_storage import open_setting
+from app.domains.project.autopilot import config as project_autopilot_config
+from app.ai.llm import adapter as llm
+from app.platform.auth.secret_storage import open_setting
 
 
 @pytest.fixture
@@ -32,7 +33,7 @@ def isolated(monkeypatch, secrets_key):
     monkeypatch.setattr(db, "SessionLocal", local_session)
     # This response-only fixture has no recovery table. Recovery guards have
     # their own real-database tests; this fixture models a normal installation.
-    monkeypatch.setattr("app.services.recovery_control.require_normal", AsyncMock())
+    monkeypatch.setattr("app.platform.runtime.recovery_control.require_normal", AsyncMock())
     for module in (llm, settings, project_autopilot_config, project_autopilot_config.study_routing):
         monkeypatch.setattr(module, "get_settings", lambda: env)
     monkeypatch.setattr(llm, "_CACHE", None)

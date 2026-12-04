@@ -6,7 +6,7 @@ from sqlalchemy import delete, select
 from test_question_workshop import response
 
 from app.models import ImportItem, ImportSession, MemoryItem, Skill, Workspace
-from app.services.question_generation import build_prompt
+from app.domains.bank.question_generation import build_prompt
 
 
 def test_generation_prompt_quotes_bank_review_feedback_as_past_cases():
@@ -31,7 +31,7 @@ def test_generation_prompt_quotes_bank_review_feedback_as_past_cases():
 @pytest.mark.asyncio
 async def test_feedback_scope_and_memory_center_lifecycle(db_session, test_workspace):
     from app.api.v1 import memory
-    from app.services.bank_review_memory import load_review_feedback, record_review_feedback
+    from app.domains.bank.review_memory import load_review_feedback, record_review_feedback
 
     foreign = Workspace(slug=f"test-{uuid4().hex}", name="Other workspace", is_demo=False)
     source = ImportSession(short_code=f"T-{uuid4().hex[:20]}", workspace_id=test_workspace.id, status="REVIEW")
@@ -87,7 +87,7 @@ async def test_feedback_scope_and_memory_center_lifecycle(db_session, test_works
 @pytest.mark.asyncio
 async def test_new_generation_tasks_freeze_current_same_skill_review_feedback(db_session, test_workspace):
     from app.api.v1 import question_generation
-    from app.services.bank_review_memory import record_review_feedback
+    from app.domains.bank.review_memory import record_review_feedback
 
     if not await db_session.scalar(select(Skill.id).where(Skill.key == "rag")):
         db_session.add(Skill(key="rag", name="RAG"))

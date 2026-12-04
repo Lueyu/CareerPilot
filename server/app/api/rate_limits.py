@@ -15,7 +15,7 @@ from app.api.errors import request_id as transport_request_id
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import Workspace
-from app.services.api_rate_limits import admit
+from app.platform.runtime.rate_limits import admit
 
 logger = logging.getLogger(__name__)
 

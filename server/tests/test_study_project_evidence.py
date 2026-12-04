@@ -15,9 +15,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.api.v1 import study_chat as api
 from app.db import get_session
 from app.models import Project, ProjectAnalysis, Workspace
-from app.services import study_chat as worker
-from app.services import study_project_evidence as evidence
-from app.services.study_project_evidence import collect_project_evidence, snapshot_excerpts
+from app.domains.study import chat as worker
+from app.domains.study import project_evidence as evidence
+from app.domains.study.project_evidence import collect_project_evidence, snapshot_excerpts
 
 
 def project(**overrides):

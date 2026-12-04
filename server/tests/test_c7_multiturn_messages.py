@@ -11,15 +11,9 @@ from contextlib import asynccontextmanager
 import httpx
 import pytest
 
-from app.services import llm
-from app.services.llm import (
-    AgentAdapter,
-    LLMCallResult,
-    ToolCallItem,
-    normalize_messages,
-    prompt_messages,
-)
-from app.services.study_chat import fit_messages
+from app.ai.llm import adapter as llm
+from app.ai.llm.adapter import AgentAdapter, LLMCallResult, ToolCallItem, normalize_messages, prompt_messages
+from app.domains.study.chat import fit_messages
 
 CONFIG = {
     "provider": "openai",

@@ -22,19 +22,19 @@
 
 ### A1. 资料库检索无结构化切块、无语义召回与相关性重排 `P0` `DONE`
 - **现状（已升级至工业级 v2）**：在 PR #102 初版闭环基础上完成生产级 v2 重构：彻底移除全部手写 `_CONCEPT_AXES`、词面哈希伪向量、`ts_rank_cd` 与读路径惰性写同步，落地读写彻底解耦的 `knowledge_documents` / `knowledge_parent_chunks`（~1,500 字）/ `search_chunks`（~310 字 + 15% 句重叠 + 跨块自动重复 Markdown 表头）父子分离索引，串联前置多轮指代改写（`query_rewriter.py`）、PostgreSQL `tsvector` GIN + 精确 Robertson-Walker Okapi BM25（`k1=1.2, b=0.75`，原子维护 `search_term_df` / `search_workspace_stats`）、`BAAI/bge-small-zh-v1.5` 512d `pgvector` HNSW（开启 `hnsw.iterative_scan = 'relaxed_order'` 根治多租户后过滤空洞）、文档级 MaxP `RRF(k=20)` 融合与 `BAAI/bge-reranker-base` ONNX Cross-Encoder 交叉注意力精排，并交付普通用户零术语阅读页 + 开发者令牌门禁（`cp_dev_live_...`）Smoked Obsidian 检索透视抽屉。在 160 篇多格式文档（2,028 子块 / 1,030 父块）与 SHA-256 锁定的 100 题零泄漏盲测集上：Recall@5 `0.7805 → 0.8293 → 0.8780`（超越单路 BM25 `0.8659` 与稠密向量 `0.6585`）、多轮指代追问 Recall@12 `0.5833 → 0.9167`、否定对立 MRR `0.8817 → 0.9022`、超纲拒答空引精确率 `0.1111 → 1.0000`（18/18 零误引，跨租户泄漏 `0`）。
-- **代码**：`server/app/services/hybrid_rag.py`；`server/app/services/knowledge_indexer.py`；`server/app/services/rag_providers.py`；`server/app/services/query_rewriter.py`；`server/app/api/v1/knowledge.py`；`web/src/interview/library/KnowledgeBaseWorkspace.tsx`；`web/src/interview/library/DeveloperRagDrawer.tsx`；`docs/benchmarks/rag-a1-industrial-v2-20261203.json`。
+- **代码**：`server/app/ai/rag/knowledge_v2.py`；`server/app/ai/rag/knowledge_indexer/`；`server/app/ai/rag/providers/`；`server/app/ai/rag/query_rewriter.py`；`server/app/api/v1/knowledge.py`；`web/src/interview/library/KnowledgeBaseWorkspace.tsx`；`web/src/interview/library/DeveloperRagDrawer.tsx`；`docs/benchmarks/rag-a1-industrial-v2-20261203.json`。
 - **为什么是问题**：已完成父子分离切块、真 Okapi BM25、神经稠密向量与 Cross-Encoder 精排、读写解耦与普通用户/开发者双视角隔离闭环。
 - **目标方案**：已完成工业级 v2 升级并合入 `dev`。
 
 ### A2. 中文查询理解靠停用词表，泛查句式残留检索词导致零命中 `P0` `DONE`
 - **现状（四轮确认）**：**PR #37 + PR #67 已合入 `origin/dev`**。`library_terms` 按长度降序替换停用词，新增显式主题抽取、`is_library_inventory` 有界清单直出与多主题保留。
-- **代码**：`server/app/services/study_chat_context.py`；回归测试 `server/tests/test_study_chat_library.py`。
+- **代码**：`server/app/domains/study/context_snapshot.py`；回归测试 `server/tests/test_study_chat_library.py`。
 - **为什么是问题**：曾是真实用户事故；主路径已修，长期随 A1 升级为 jieba 分词与词性过滤并固化进 A4 回归集。
 - **目标方案**：随 A1 切换 jieba 分词器；已知泛查与口语改写句式并入 A4 评测夹具防退化。
 
 ### A3. 命中总数与注入条数落差，无"检索结果完整性"契约 `P1` `DONE`
 - **现状（四轮确认）**：PR #37 已给 sources 摘要补齐 `检索词 / 题库命中 / 题库展示 / 面经套题命中 / 学习资料命中` 五字段，清单类请求走确定性直出。
-- **代码**：`server/app/services/study_chat_context.py:163-179,216-221`。
+- **代码**：`server/app/domains/study/context_snapshot.py:163-179,216-221`。
 - **为什么是问题**：已消除"模型把 Top-N 误当全集"幻觉；残留分页游标能力随 B1 检索工具参数化一并补齐。
 - **目标方案**：在 B1 的 `search_bank` 工具 schema 中暴露 `limit/offset` 与 `truncated` 字段，保持现有元数据契约不变。
 
@@ -46,19 +46,19 @@
 
 ### A5. 项目代码证据检索是手写字面打分器，无符号级理解 `P2` `OPEN`
 - **现状**：CamelCase/snake_case 拆词 + 汉字 trigram + 中英别名词典 + 手工线性加权（`20×exact + 7×direct + 4×alias + 8×han + 2×skill`）；无 AST 符号调用图。
-- **代码**：`server/app/services/study_evidence_search.py:68-167`；`study_project_evidence.py:253-340`。
+- **代码**：`server/app/domains/study/evidence_search.py:68-167`；`study_project_evidence.py:253-340`。
 - **为什么是问题**：字面匹配对跨文件调用与别名追踪能力弱；但项目已有 `auto_quality` 检索 Recall@8=78.0% 基线，冲刺期应先修 A7 硬伤与 A1 切块，全量符号图放冻结池。
 - **目标方案**：若时间充裕用 tree-sitter 建轻量定义/引用符号表做一跳扩展，保留字面分兜底；冲刺期不抢主线时间。
 
 ### A6. 记忆召回无相关性排序 `P1` `DONE`
 - **现状（已升级至 pgvector 神经重排 v2）**：在 PR #103 三维联合排序基础上，为 `memory_items` 新增持久化 512 维 `embedding_512` `pgvector` HNSW 索引（写入/更新时自动计算 `BAAI/bge-small-zh-v1.5` 向量），将 `memory_ranking.py` 升级为真实 Bi-Encoder 余弦相似度 + `BAAI/bge-reranker-base` Cross-Encoder 相关性打分 × 重要度 × 分类型半衰期时间衰减（彻底移除手写概念同义词轴依赖）。
-- **代码**：`server/app/services/memory_ranking.py`；`server/app/models/memory.py`；`server/migrations/20261203_battle1_kb_rag_v2.sql`；`server/tests/test_battle1_indexer_and_memory_vectors.py`。
+- **代码**：`server/app/ai/memory/long_term/ranking.py`；`server/app/models/memory.py`；`server/migrations/20261203_battle1_kb_rag_v2.sql`；`server/tests/test_battle1_indexer_and_memory_vectors.py`。
 - **为什么是问题**：已消除"唯近因陷阱"与手工同义词表局限，实现真实神经语义唤醒与长期目标锚定。
 - **目标方案**：已完成神经向量化升级并合入 `dev`。
 
 ### A7. 代码证据检索标识符硬剪枝 + 文件名 Top-100 截断 + 面经/笔记全表拉内存扫描 `P1` `DONE`
 - **现状**：① `study_evidence_search.py:149-150` 写死 `if self.identifiers and not exact: return 0`，提问含大小写微差或顺手带的英文词被判为标识符后直接**整文件归零**；② `study_project_evidence.py:217-221` 仅按文件名排序取前 100 才打开读内容，业务语义提问未命中文件名则直接漏检；③ `study_chat_context.py:186-214` 把整个 workspace 的 `ImportSession` 和 `StudyNote` 全量拉进 Python 内存遍历子串。
-- **代码**：`server/app/services/study_evidence_search.py:146-157`；`server/app/services/study_project_evidence.py:213-242`；`server/app/services/study_chat_context.py:186-214`。
+- **代码**：`server/app/domains/study/evidence_search.py:146-157`；`server/app/domains/study/project_evidence/matcher.py:213-242`；`server/app/domains/study/context_snapshot.py:186-214`。
 - **为什么是问题**：代码问答漏召回与内存抖动的直接根因，面试官审阅检索代码一眼就能抓到的硬伤。
 - **目标方案**：① 第 0 波顺手把 `return 0` 改为高权重加分项并补回归测试；② 第 2 波将代码候选筛选改为内容倒排/块索引替代"仅文件名 Top-100"；③ 面经与笔记检索下推 PG 索引（与 A1 `search_chunks` 合一）。
 
@@ -68,19 +68,19 @@
 
 ### B1. 无自主 Tool-Calling 循环，模型无法按推理动态取证 `P0` `DONE`
 - **现状（已闭环）**：PR #104（`0b7654b`）已合入 `dev`。落地 `agent_react.py` 与 `agent_tools.py` 受限 ReAct 循环：提供 5 个工作区级 `READ_ONLY` 取证工具（`search_bank` / `read_note` / `search_code` / `read_file_lines` / `get_user_memory`，含逐级 `lstat` 防软链接穿越与私钥脱敏），施加 `max_rounds<=5`、`max_tool_calls<=12`、`max_total_tokens<=16k` 与墙钟超时硬预算，参数校验失败或超时统一转为结构化 `error observation` 自愈，收束轮保留静态 `tools` 传 `tool_choice='none'` 配合固定 `round=k` `ObservationMasker` 保护 Prefix KV-Cache。图文实战教程见 `docs/known-issues/reports/wave3/B1.html`。
-- **代码**：`server/app/services/agent_react.py`；`server/app/services/agent_tools.py`；`server/app/services/study_chat.py`；`server/tests/test_b1_bounded_react.py`。
+- **代码**：`server/app/ai/harness/loop/react.py`；`server/app/ai/harness/tools/registry.py`；`server/app/domains/study/chat/orchestrator.py`；`server/tests/test_b1_bounded_react.py`。
 - **为什么是问题**：已确立"确定性工作流保评价公正、受限 ReAct 保探索灵活"的生产级架构边界。
 - **目标方案**：已完成并合入 `dev`。
 
 ### B2. 意图路由纯正则且前后端分叉，长尾表达静默漏判 `P1` `DONE`
 - **现状（已闭环）**：PR #110（`8151e41`）已合入 `dev`。建立双端 SHA-256 对齐的 `intent_routing_v1.json`（全量采用引擎无关 ASCII 环视 `(?<![A-Za-z0-9_])...(?![A-Za-z0-9_])` 消除 JS/Python `\b` 词边界分叉），落地 `intent_router.py` 三级混合路由（0ms 确定性规则 → 2.8s/120-token 受限 Flash Strict Schema 分类与离线校准原型回退 → `<0.55` 低置信度/多工作流竞争澄清反问），将 `workspace_lock` 升级为 `FOR NO KEY UPDATE` 无阻塞落库 `DecisionRecord`；在 40 例零泄漏盲测集上 Macro-F1 从 `0.3324` 提升至 `0.9693`（`+0.6369`，口语长尾 `0.0000→0.8788`）。图文实战教程见 `docs/known-issues/reports/wave3/B2.html`。
-- **代码**：`web/src/interview/chat/intent_routing_v1.json`；`server/app/services/intent_router.py`；`docs/benchmarks/routing-b2-hybrid-20261202.json`；`server/tests/test_b2_hybrid_routing.py`。
+- **代码**：`web/src/interview/chat/intent_routing_v1.json`；`server/app/ai/harness/routing/router.py`；`docs/benchmarks/routing-b2-hybrid-20261202.json`；`server/tests/test_b2_hybrid_routing.py`。
 - **为什么是问题**：已消除前后端规则漂移与长尾口语静默漏判。
 - **目标方案**：已完成并合入 `dev`。
 
 ### B3. 模拟面试工作流仍为固定 6 步线性推进，缺基于作答表现的条件状态跳转 `P1` `DONE`
 - **现状（已闭环）**：PR #111（`fd349f1`）已合入 `dev`。新增 `conditional_workflow.py` 与 Figma `ConditionalWorkflowBanner`（Node `72:171`），将 `mock` 模拟面试升级为由确定性信号驱动的条件状态图（覆盖题意澄清保持 `≤1`、脚手架提示 `≤1`、缺机制定向追问 `≤2`、达上限推进 `CAP->ADVANCE`、跨关提前收敛复盘 `converge` 与达标推进，采用 `live_conditional_state` 事件派生与 `stage_accepted_pairs` 保留乐观锁纯净性），并同步落地 `project` 代码深挖四态证据密度状态图。图文实战教程见 `docs/known-issues/reports/wave3/B3.html`。
-- **代码**：`server/app/services/conditional_workflow.py`；`server/app/services/mock_interview.py`；`web/src/interview/chat/ConditionalWorkflowBanner.tsx`；`server/tests/test_b3_b4_conditional_workflow.py`。
+- **代码**：`server/app/ai/harness/workflow/session_mode.py`；`server/app/domains/study/mock_interview.py`；`web/src/interview/chat/ConditionalWorkflowBanner.tsx`；`server/tests/test_b3_b4_conditional_workflow.py`。
 - **为什么是问题**：已完成有界回环条件状态图升级并严守乐观锁与"LLM 不直写状态"红线。
 - **目标方案**：已完成并合入 `dev`。
 
@@ -92,25 +92,25 @@
 
 ### B5. evolution 策略闭环硬编码熔断，无在线实验能力 `P2` `ACCEPTED`
 - **现状**：候选生成与离线投影评估已实现，`evolution_activation_enabled` 恒 `False`，无在线 A/B 与自动回滚。
-- **代码**：`server/app/services/evolution.py:337-363`；`server/app/config.py:98-100`。ADR 见 `docs/adr/0005`。
+- **代码**：`server/app/domains/learning/evolution.py:337-363`；`server/app/config.py:98-100`。ADR 见 `docs/adr/0005`。
 - **为什么是问题**：单用户/小样本场景下离线投影不具备因果推断效力，强行自动激活污染学习路径风险极高，当前 fail-closed 熔断是完全正确的工程决策。
 - **目标方案**：维持 `ACCEPTED`；面试时主动阐述"为何在缺少在线随机对照样本与守护指标自动回滚前必须熔断策略自演化"。
 
 ### B6. 追问建议/学习计划纯规则，无模型重排个性化 `P2` `ACCEPTED`
 - **现状**：`followup.py` 7 类 Gap 规则表与 `planner.py` 缺失评分项映射均为纯确定性代码。
-- **代码**：`server/app/services/followup.py:1-55`；`planner.py:17-113`。ADR 见 `docs/adr/0006`。
+- **代码**：`server/app/domains/assessment/followup.py:1-55`；`planner.py:17-113`。ADR 见 `docs/adr/0006`。
 - **为什么是问题**：牺牲了部分长尾灵活性，但换来了学习计划与失分证据 100% 可追溯、零幻觉派单。
 - **目标方案**：维持 `ACCEPTED`；待题池难度标定（D3）成熟后再评估"确定性候选召回 + 轻量重排"。
 
 ### B7. LLM 网关拒绝流式 `tool_calls`、直塞厂商私有字段、每次请求新建连接且无并发安全返回契约 `P0` `DONE`
 - **现状（已闭环）**：PR #80（`641d056`）已合入 `dev`。① `ChatCompletionStream` 支持受控 `allow_tools` 按 `index` 增量拼装 `tool_calls`（含槽位数与参数字节上限保护）及双字段 `reasoning_content` / `reasoning` 进展保活；② `llm_dialect.py` 声明式隔离 OpenAI / DeepSeek / Qwen / Gemini / Anthropic 兼容网关方言参数；③ `model_outbound.py` 实现绑定 `VettedDialTarget.allowed_ips` 的进程级 Keep-Alive 连接池，DNS IP 轮转或切换时仅驱逐 `is_idle()` 空闲连接而不误杀在途 SSE 流；④ `study_chat.py` 引入基于 `asyncio.Event` 的后台合并刷盘协程 `_draft_flusher`（68 项专项测试 + 全量 CI 通过）。图文实战教程见 `docs/known-issues/reports/wave01/B7.html`。
-- **代码**：`server/app/services/llm_stream.py`；`server/app/services/llm_dialect.py`；`server/app/services/model_outbound.py`；`server/app/services/study_chat.py`；`server/tests/test_b7_streaming_tools_dialect_pool.py`。
+- **代码**：`server/app/ai/llm/stream.py`；`server/app/ai/llm/dialect.py`；`server/app/platform/security/outbound.py`；`server/app/domains/study/chat/orchestrator.py`；`server/tests/test_b7_streaming_tools_dialect_pool.py`。
 - **为什么是问题**：已全面打通流式工具调用、多厂商方言、防重绑定长连接复用与异步草稿落库底座。
 - **目标方案**：已完成并合入 `dev`（供第 3 波 `B1` Bounded ReAct Loop 直接调用）。
 
 ### B8. 结构化输出停留在 `json_object` + 扫括号，缺受限解码（Structured Outputs）与多轮工具观察压缩 `P1` `DONE`
 - **现状（已闭环）**：PR #82（`80b6759`）已合入 `dev`。① 新增 `structured_output.py` 与 `AgentAdapter.complete_structured()`：将 Pydantic 模型递归编译为 OpenAI Strict `json_schema`（`additionalProperties: false`、全字段 `required`、保持非空默认值类型不误包 `null`、剥离 `$ref` 同级关键字并拒绝无类型 `Any`），遇显式 `response_format` 400 拒止自动按 0 消耗释放预留、写入 `(provider, base_url, model)` 负向能力缓存并降级 `json_object`，支持有界字段路径级 `repair_shots` 并聚合跨尝试真实 `usage`；`study_notes.py`、`interview_rewrite.py`、`server/app/api/v1/memory.py` 已迁入统一护栏；② 新增 `context_masking.py`（`bound_tool_output` 头尾限流 + `ObservationMasker` 保留 `tool_call_id`、`status=ok|error` 且固定 `round=k` 不破坏 Prefix KV-Cache 的历史工具观察折叠）。图文实战教程见 `docs/known-issues/reports/wave01/B8.html`。
-- **代码**：`server/app/services/structured_output.py`；`server/app/services/context_masking.py`；`server/app/services/llm.py`；`server/tests/test_b8_structured_and_masking.py`。
+- **代码**：`server/app/ai/llm/structured_output.py`；`server/app/ai/harness/context/masking.py`；`server/app/ai/llm/adapter/client.py`；`server/tests/test_b8_structured_and_masking.py`。
 - **为什么是问题**：受限解码护栏与多步工具观察压缩组件已就绪。
 - **目标方案**：已完成并合入 `dev`。
 
@@ -120,43 +120,43 @@
 
 ### C1. token 计数用 UTF-8 字节估算，"保守上界"对英文与代码不成立 `P1` `DONE`
 - **现状（已闭环）**：PR #81（`333d9f7`）已合入 `dev`。新增模型感知零外网 `TokenCounter`（`token_counter.py`）：通过 `_has_local_tiktoken_cache` 先验核对本地 SHA-1 词表缓存文件，命中原生 OpenAI 模型族时启用精确 `o200k_base` / `cl100k_base` 分词（`exact=True`），冷缓存或第三方/中继模型 0ms 零网络降级至校准亚词估算（`exact=False`）并在 `billing_ceiling` 自动叠加安全裕度，同时统一归一化 `ToolCallItem` 与 `tools` 结构开销；`ADR-0004` 已正式演进为 `SUPERSEDED`（145 项测试通过）。图文实战教程见 `docs/known-issues/reports/wave01/C1.html`。
-- **代码**：`server/app/services/token_counter.py`；`server/app/services/private_model_billing.py`；`server/app/services/study_chat.py`；`docs/adr/0004-utf8-byte-token-budget.md`；`server/tests/test_c1_token_counter.py`。
+- **代码**：`server/app/ai/harness/context/token_counter.py`；`server/app/ai/llm/billing/ledger.py`；`server/app/domains/study/chat/orchestrator.py`；`docs/adr/0004-utf8-byte-token-budget.md`；`server/tests/test_c1_token_counter.py`。
 - **为什么是问题**：已消除中文窗口严重浪费与代码/符号预留低估问题，且根除运行期隐式联网风险。
 - **目标方案**：已完成并合入 `dev`。
 
 ### C2. 长对话机械截断，关键约束静默丢失，无 Schema 化滚动摘要 `P1` `DONE`
-- **现状（已闭环）**：PR #120（`6bbca6f`）已合入 `dev`。新增 `server/app/services/context_memory.py` 实现确定性 `Pinned Facts`（支持否定词/更正表达自动驱逐旧矛盾槽位）与固定 Epoch 块结构化 `RollingSummary`（同 Epoch 内 `16/16` 次前缀零漂移以保护 `C3` KV-Cache），并在 `fit_c2_messages` 按优先级分级退让；24 轮三档预算（3000/4200/6000）约束保留率由 `0/7 (0.0%)` 提升至 `7/7 (100.0%)`。图文实战教程见 `docs/known-issues/reports/wave4/C2.html`。
-- **代码**：`server/app/services/context_memory.py`；`server/app/services/study_chat.py`；`docs/benchmarks/c2-long-context-retention-20261203.json`；`server/tests/test_c2_d6_context_memory.py`。
+- **现状（已闭环）**：PR #120（`6bbca6f`）已合入 `dev`。新增 `server/app/ai/memory/short_term/rolling_summary.py` 实现确定性 `Pinned Facts`（支持否定词/更正表达自动驱逐旧矛盾槽位）与固定 Epoch 块结构化 `RollingSummary`（同 Epoch 内 `16/16` 次前缀零漂移以保护 `C3` KV-Cache），并在 `fit_c2_messages` 按优先级分级退让；24 轮三档预算（3000/4200/6000）约束保留率由 `0/7 (0.0%)` 提升至 `7/7 (100.0%)`。图文实战教程见 `docs/known-issues/reports/wave4/C2.html`。
+- **代码**：`server/app/ai/memory/short_term/rolling_summary.py`；`server/app/domains/study/chat/orchestrator.py`；`docs/benchmarks/c2-long-context-retention-20261203.json`；`server/tests/test_c2_d6_context_memory.py`。
 - **为什么是问题**：长程模拟面试或项目深挖中，用户交代过的职责边界、目标岗位约束与已排除方案一旦被硬截断，助手就会反复车轱辘话，丧失多轮连贯性。
 - **目标方案**：已完成并合入 `dev`。
 
 ### C3. 无 Prefix Prompt Caching 与确定性评分缓存，稳定前缀每轮重复付费与重算 `P1` `DONE`
 - **现状（已闭环）**：PR #117（`e538850`）已合入 `dev`。保持静态系统前缀 + 工具定义不变并用动态片段后置装配，按供应商精确适配 Anthropic `cache_control: ephemeral` 与 OpenAI `prompt_cache_key`，在 `AgentMetric` / `TraceSpan` 落库 `cached_tokens` / `cache_savings_cny`；新增 PostgreSQL `assessment_judge_cache` 按五元组哈希零调用复用评分结果。实测热轮次缓存命中率均值 `85.69%`，批改外部调用 `25→5`（`-80%`）且 `25/25` 零漂移。图文实战教程见 `docs/known-issues/reports/wave4/C3.html`。
-- **代码**：`server/app/services/llm.py`；`server/app/services/llm_dialect.py`；`server/app/services/grading_cache.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`；`server/tests/test_c3_prefix_and_grading_cache.py`。
+- **代码**：`server/app/ai/llm/adapter/client.py`；`server/app/ai/llm/dialect.py`；`server/app/domains/assessment/grading/cache.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`；`server/tests/test_c3_prefix_and_grading_cache.py`。
 - **为什么是问题**：Agent 多轮循环（5 轮工具调用）中前 $k$ 轮上下文高度重合，若前缀缓存命中率为 0，输入 token 成本与 Prefill TTFT 会随轮数呈 $O(N^2)$ 爆炸——这是面试官考察"Token 经济学"的核心题。
 - **目标方案**：已完成并合入 `dev`。
 
 ### C4. 记忆无定期整理（Consolidation）与时间衰减治理 `P2` `OPEN`
 - **现状**：`MemoryItem` 有完善的 `CANDIDATE → ACTIVE → SUPERSEDED / DISMISSED` 状态机与级联失效，但无离线同类合并与陈旧度自动降级。
-- **代码**：`server/app/models/memory.py:16-37`；`server/app/services/learning_memory.py:43-88`。
+- **代码**：`server/app/models/memory.py:16-37`；`server/app/domains/learning/memory.py:43-88`。
 - **为什么是问题**：长期高频使用后碎片记忆堆积，需配合 A6 时间衰减权重治理；求职冲刺期优先级低于 C5 闭环打通。
 - **目标方案**：放第 5 波冻结池；面试时重点展示现有级联失效（`invalidate_memory_dependents`）并说明离线合并演进设计。
 
 ### C5. 记忆治理与聊天主链路割裂，且缺自动冲突演化与只读接口纯洁性 `P0` `DONE`
 - **现状（已闭环）**：PR #101（`a5242e3`）已合入 `dev`。彻底移除 `GET /memory` 只读查询接口内的写库副作用（归位至考试完成钩子），建立带 Token 预算的 `build_memory_context` 将全类型已确认 `ACTIVE` 记忆带来源标签接入 `study_chat` 与 `get_user_memory`（严格隔离 `CANDIDATE`），新增回合后异步候选提取与 `SINGLETON_SLOTS` 同槽位冲突检测（自动关联 `supersedes_id`，确认后原子切换 `SUPERSEDED` 并级联失效下游依赖）。图文实战教程见 `docs/known-issues/reports/wave3/C5.html`。
-- **代码**：`server/app/services/memory_context.py`；`server/app/api/v1/memory.py`；`docs/benchmarks/memory-c5-lifecycle-20261202.json`；`server/tests/test_c5_bidirectional_memory.py`。
+- **代码**：`server/app/ai/memory/long_term/budget_assembler.py`；`server/app/api/v1/memory.py`；`docs/benchmarks/memory-c5-lifecycle-20261202.json`；`server/tests/test_c5_bidirectional_memory.py`。
 - **为什么是问题**：已实现"只读零副作用、候选隔离防污染、冲突原子更替与撤回即刻清零"的双向记忆闭环。
 - **目标方案**：已完成并合入 `dev`。
 
 ### C6. 练习题干裸拼 Python 列表字面量 `P0` `DONE`
 - **现状（已闭环）**：PR #77（`03c189a`）已在 `learning_feedback.py` 引入 `_format_context_notes`，将 `str` / `list[str]` 规范化去重并渲染为 Markdown 项目符号列表，彻底消除 `['...']` 源码字面量拼入用户题干与冻结快照的缺陷（36 项隔离测试通过）。
-- **代码**：`server/app/services/learning_feedback.py`；`server/tests/test_c6_practice_prompt_notes.py`。
+- **代码**：`server/app/domains/learning/feedback/submission.py`；`server/tests/test_c6_practice_prompt_notes.py`。
 - **为什么是问题**：已消除展示与快照污染缺陷。
 - **目标方案**：已完成并合入 `dev`。
 
 ### C7. 多轮对话与动态检索被 `json.dumps` 塞进单条 `user` 消息，破坏角色边界、工具协议与前缀缓存 `P0` `DONE`
 - **现状（已闭环）**：PR #79（`e4dbe51`）已合入 `dev`。全仓 61 个模块完成净切（Clean-Cut）升级：`AgentAdapter.complete(messages, tools=...) -> LLMCallResult` 彻底取代 `(system, user)` 双字符串 `chat_with` / `chat` 与可变实例属性 `self.last_*`；`study_chat.fit_messages` 还原原生 `system / user / assistant / tool` 角色序列、预留输出天花板 `reserve`、把动态 `materials` 经 `source_json` 标签防逃逸挂载于末轮并保持静态前缀稳定，`ADR-0012` 已置为 `ACCEPTED`（全量 2,000+ 隔离测试通过）。图文实战教程见 `docs/known-issues/reports/wave01/C7.html`。
-- **代码**：`server/app/services/llm.py`；`server/app/services/study_chat.py`；`docs/adr/0012-native-multiturn-gateway-and-focused-workflow-scope.md`。
+- **代码**：`server/app/ai/llm/adapter/client.py`；`server/app/domains/study/chat/orchestrator.py`；`docs/adr/0012-native-multiturn-gateway-and-focused-workflow-scope.md`。
 - **为什么是问题**：已终结单条 `user` JSON 硬塞历史与实例可变状态并发竞态两大反模式。
 - **目标方案**：已完成并合入 `dev`。
 
@@ -166,55 +166,55 @@
 
 ### D1. 评分 Judge 无 Meta-Evaluation：从未与人工标注基准对齐 `P0` `DONE`
 - **现状**：现有评分测试只校验 Schema、引用存在性与算分公式，从未测过"LLM 打的 0–4 档与人类面试官打分的一致率"；所有评分结果固定打标 `confidence_status: 'UNCALIBRATED'`（`assessment_rubric.py:254`）；`judge-prompt-v3 → v4` 升级无分差回归报告。
-- **代码**：`server/app/services/assessment_rubric.py:254`；`server/app/services/llm_judge.py:145-146`；`server/tests/test_core_scoring.py`。
+- **代码**：`server/app/ai/eval/rubric_contract.py:254`；`server/app/ai/eval/rubric_judge.py:145-146`；`server/tests/test_core_scoring.py`。
 - **为什么是问题**：LLM-as-a-Judge 是你项目的核心引擎，也是 Agent 评测岗必考题。没有人工对齐集（Golden Set），面试官一句"你怎么证明你的 Judge 没有长度偏见（偏爱长废话）、位置偏见或松紧漂移？"就会把你问倒。
 - **目标方案**：构建 30–50 道覆盖高/中/低分、含"长篇套话零机制"对抗样本的冻结 Golden Set，人工逐 criterion 标定 0–4 档真值；编写离线对齐评测器输出逐项一致率、Weighted Cohen's $\kappa$、总分 MAE 以及长度偏见检验（同等要点下扩写废话前后分差）；每次 Judge Prompt 或模型变更强制跑对齐回归，报告落 `docs/benchmarks/`。
 
 ### D2. 聊天自由文本讲解无事后事实性抽检 `P2` `OPEN`
 - **现状**：`study_blocks.py:74-95` 对图表数值与项目卡片做了强代码校验，自由文本正文仅靠事前 Prompt 合同约束。
-- **代码**：`server/app/services/study_blocks.py:74-95`；`server/app/services/study_chat.py:663-668`。
+- **代码**：`server/app/domains/study/blocks.py:74-95`；`server/app/domains/study/chat/orchestrator.py:663-668`。
 - **为什么是问题**：二次在线 LLM Judge 会增加延迟与双倍成本；优先靠 B1 真实源码取证 + K1 离线评测控质量，线上事后抽检降为 P2 放冻结池。
 - **目标方案**：离线采样项目问答日志做 Groundedness 审计，不在热路径串联阻塞式二次评审。
 
 ### D3. 生成题目难度写死 `difficulty=3`、无实测区分度标定 `P2` `OPEN`
 - **现状**：AI 生成题审核入库固定 `difficulty=3`（`question_review.py:92`），缺少基于大样本作答的难度/区分度反推。
-- **代码**：`server/app/services/question_review.py:92`。
+- **代码**：`server/app/domains/bank/question_review.py:92`。
 - **为什么是问题**：心理测量学标定依赖百人级真实作答分布，单人本地使用期无法凑够统计显著样本，冲刺期放入第 5 波冻结池。
 - **目标方案**：准备好面试话术（冷启动用 Rubric 复杂度分级，规模化后用得分率分桶与高低分组区分度校准）。
 
 ### D4. Prompt 版本治理分裂：聊天/出题/播客散落各处，缺统一 Hash 登记与回归门禁 `P1` `DONE`
 - **现状**：仅 Judge 与 `project_prompts` 有 `prompt_version` + `sha256` 落库；聊天 Prompt 在 `locales/*.generation.json` 无版本追踪，出题与播客硬编码在路由/服务文件内。
-- **代码**：`server/app/generation_i18n.py:10-13`；`server/app/services/llm_judge.py:145-197`；`server/app/services/project_prompts/__init__.py:5`；`server/app/api/v1/question_generation.py:35-87`。
+- **代码**：`server/app/platform/i18n/generation.py:10-13`；`server/app/ai/eval/rubric_judge.py:145-197`；`server/app/domains/project/prompts/__init__.py:5`；`server/app/api/v1/question_generation.py:35-87`。
 - **为什么是问题**：Prompt 与 Tool Schema 是 Agent 的核心逻辑资产，改动不留版本指纹就无法归因线上指标波动（究竟是模型升级变笨了还是谁改了一行提示词）。
 - **目标方案**：收拢为统一 `PromptRegistry`：所有系统提示词与工具描述计算确定性 `bundle_version + sha256`，随每次 `TraceSpan` / `AgentMetric` 落库，并与 D1 / A4 / K1 评测脚本打通版本对比。
 
 ### D5. 模型/标准切换仅有硬拒绝，影子复核文案承诺了未产品化的能力 `P1` `DONE`
 - **现状（已闭环）**：PR #121（`e9c260a`）已合入 `dev`。产品化上线只读影子复评服务 `shadow_judge.py`、`POST /exams/{id}/shadow-review`（含限流保护）、`GET /exams/{id}/shadow-reviews` 及诊断页 `ShadowJudgePanel.tsx`；遇到 `CONFIG_CHANGED` 或 `NON_OFFICIAL_PUBLICATION` 时可在不改写官方分数与能力快照的前提下对比分差与 Verdict 一致率。36 题 Golden Set（SHA-256 `5bd59ac4...`）基线 MAE `0.0`/一致率 `100%` 对照 `+1` 偏移 MAE `21.84`/一致率 `55.56%`，隔离库实测 `65.0 → 87.5` 且官方库不可变。图文实战教程见 `docs/known-issues/reports/wave4/D5.html`。
-- **代码**：`server/app/services/shadow_judge.py`；`server/app/api/v1/exams.py`；`web/src/components/ShadowJudgePanel.tsx`；`docs/benchmarks/d5-shadow-judge-20261203.json`；`server/tests/test_d5_shadow_judge.py`。
+- **代码**：`server/app/domains/assessment/grading/shadow_service.py`；`server/app/api/v1/exams.py`；`web/src/components/ShadowJudgePanel.tsx`；`docs/benchmarks/d5-shadow-judge-20261203.json`；`server/tests/test_d5_shadow_judge.py`。
 - **为什么是问题**：文案承诺虚假入口伤体验；同时基于 D1 Golden Set 做候选模型只读影子对比，是"多模型选型与平滑升级"极佳的工业级工程案例。
 - **目标方案**：已完成并合入 `dev`。
 
 ### D6. 上下文溢出 400 直接终态失败，缺精确重拟合自愈演练 `P2` `DONE`
 - **现状（已闭环）**：PR #120（`6bbca6f`）已合入 `dev`。在错误目录层（`error_catalog.py`）通过 `CONTEXT_LENGTH_MARKERS` 精确归因为 `LLM_CONTEXT_TOO_LONG`（禁止无意义原样盲试），并在聊天流与 ReAct 工具循环路径执行单次预算缩紧重拟合（压缩 history / excerpts 后重试），避免误判为通用 400 Bad Request。图文实战教程见 `docs/known-issues/reports/wave4/D6.html`。
-- **代码**：`server/app/api/error_catalog.py`；`server/app/services/context_memory.py`；`server/app/services/study_chat.py`；`server/tests/test_c2_d6_context_memory.py`。
+- **代码**：`server/app/api/error_catalog.py`；`server/app/ai/memory/short_term/rolling_summary.py`；`server/app/domains/study/chat/orchestrator.py`；`server/tests/test_c2_d6_context_memory.py`。
 - **为什么是问题**：多轮工具调用或罕见长文本仍可能触碰真实窗口边界，网关识别溢出错误码自动触发 C2 压缩重发一次能显著提升长会话韧性。
 - **目标方案**：已完成并合入 `dev`。
 
 ### D7. 代码题无容器沙箱执行，采用诚实静态评审 `P2` `ACCEPTED`
 - **现状**：`project_practice.py` 只做 diff/代码静态评审与行号引用核查，显式声明未执行代码并拦截"测试已跑通"类伪造结论。
-- **代码**：`server/app/services/project_practice.py:77,89,236,256-259`。ADR 见 `docs/adr/0007`。
+- **代码**：`server/app/domains/project/practice.py:77,89,236,256-259`。ADR 见 `docs/adr/0007`。
 - **为什么是问题**：本地桌面优先形态下强塞 Docker/gVisor 不可信代码沙箱运维极重且偏离核心面试题型，当前诚实披露边界完全站得住脚。
 - **目标方案**：维持 `ACCEPTED`；面试被问到代码执行沙箱时，清晰回答隔离方案（一次性无网容器 + seccomp/rlimit + rootfs 只读 + PID/输出截断）及本项目不做本地执行的安全边界考量。
 
 ### D8. 多模态输入仅支持静态 OCR，未接入原生 Vision 与实时语音对练 `P2` `ACCEPTED`
 - **现状**：图片走本地 RapidOCR 转文本，LLM 请求无 `image_url` 多模态块，无端到端语音流模拟面试。
-- **代码**：`server/app/services/text_extract.py`；`server/app/services/llm.py:112-119`。
+- **代码**：`server/app/platform/documents/text_extract.py`；`server/app/ai/llm/adapter/client.py:112-119`。
 - **为什么是问题**：上海绝大多数 AI Agent 核心研发岗考察重点在推理编排、工具生态、RAG、记忆与评测，盲目铺摊子做 ASR/TTS/Vision 会严重稀释主线深度。
 - **目标方案**：标 `ACCEPTED` 冻结（除非特定目标公司明确为多模态语音 Agent 团队再定向开启）。
 
 ### D9. 评分原文引用规范化匹配、跨句省略号定位与单字虚词防绕过 `P0` `DONE`
 - **现状（已闭环）**：PR #76（`31a7bd9`）已升级 `assessment_rubric.py` 的 `match_answer_quote` 与 `_quotes`：支持 NFKC/空白/全半角标点归一化匹配、`...`/`…` 跨句顺序分段校验、精确与归一化 `[start, end)` 原文切片反查，并强制执行实质字符长度下限与单字/虚词黑名单拦截（含 `critical_errors` 引用切片，111 项测试通过）。
-- **代码**：`server/app/services/assessment_rubric.py`；`server/tests/test_assessment_rubric.py`。
+- **代码**：`server/app/ai/eval/rubric_contract.py`；`server/tests/test_assessment_rubric.py`。
 - **为什么是问题**：已堵死单字 `"的"` 与跨句单字拼接绕过漏洞，同时消除合法折行摘录误判。
 - **目标方案**：已完成并合入 `dev`。
 
@@ -224,25 +224,25 @@
 
 ### E1. 聊天生成准入无全局与工作区并发闸 `P0` `DONE`
 - **现状（四轮确认）**：PR #51（`6c6e080`）已合入。`study_chat_capacity.admit_generation` 使用 `pg_advisory_xact_lock` 实现工作区与全局并发准入控制，超限返回 `429 + Retry-After`，配合进程内 `Semaphore` 双重兜底（注：将聊天后台任务彻底迁入跨进程持久队列归入 `F1/F4` 统一收口，不重复记账）。
-- **代码**：`server/app/services/study_chat_capacity.py`；`server/app/services/study_chat.py`。
+- **代码**：`server/app/domains/study/chat_capacity.py`；`server/app/domains/study/chat/orchestrator.py`。
 - **为什么是问题**：已堵住并发刷爆模型账单漏洞。
 - **目标方案**：保持准入闸契约；进程重启不丢在飞流式任务由第 4 波 `F1/F4` 收口。
 
 ### E2. 私有模型路径无预留-结算货币账本与默认预算上限 `P0` `DONE`
 - **现状（四轮确认）**：PR #54（`80ff293`）+ PR #60（`50870a0`）已合入。`private_model_billing.py` 落地预留-结算账本（`asyncio.shield` 防取消漏结），`AgentMetric` 记录真实分模型单价与 `workspace_id`，项目分析默认预算已收紧。
-- **代码**：`server/app/services/private_model_billing.py`；`server/app/services/llm.py:196-232,303-326`。
+- **代码**：`server/app/ai/llm/billing/ledger.py`；`server/app/ai/llm/adapter/client.py:196-232,303-326`。
 - **为什么是问题**：已建立完整 Token 财务账本底座，为 C3 缓存省钱核算与 G3 成本异常告警提供精确数据源。
 - **目标方案**：在 G3 接入日预算阈值告警即可。
 
 ### E3. API 层缺按工作空间分级限流 `P1` `DONE`
 - **现状（四轮确认）**：PR #55（`9cfb2cd`）已合入。`ApiRateLimitMiddleware` 按读/写/付费模型触发分级限流并返回标准 `429 + Retry-After`。
-- **代码**：`server/app/api/rate_limits.py`；`server/app/services/api_rate_limits.py`。
+- **代码**：`server/app/api/rate_limits.py`；`server/app/platform/runtime/rate_limits.py`。
 - **为什么是问题**：已收敛突发流量攻击面。
 - **目标方案**：保持现状。
 
 ### E4. 首字延迟（TTFT）优化缺连接池复用、并行取证与前缀缓存组合拳及配对 A/B 实证 `P1` `DONE`
 - **现状（已闭环）**：PR #119（`d8adcbd`）已合入 `dev`（配合 B7 连接池与 C3 前缀缓存形成 TTFT 组合闭环）。`study_chat._gather_sources` 通过 `_readonly_gather_session` 派生独立只读 `AsyncSession` 并行执行 `memory` / `project` / `jd` 三路取证，`hybrid_rag.sync_workspace_library_chunks` 采用单条 PG `hashtext` 聚合指纹 + `_SYNC_FINGERPRINT_CACHE` 跳过未变更全表扫描。配对 A/B 实测：并发取证 p50 从 `349.87ms` 降至 `187.38ms`（`1.87x`），Hybrid RAG 同步从 `61.72ms` 降至 `22.87ms`（`2.70x`）。图文实战教程见 `docs/known-issues/reports/wave4/E4.html`。
-- **代码**：`server/app/services/study_chat.py`；`server/app/services/hybrid_rag.py`；`server/acceptance/e4_prefix_ttft_bench.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`。
+- **代码**：`server/app/domains/study/chat/orchestrator.py`；`server/app/ai/rag/knowledge_v2.py`；`server/acceptance/e4_prefix_ttft_bench.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`。
 - **为什么是问题**：把 42s 长上下文项目问答首字压下来并给出严谨的阶段拆解（检索耗时 vs 建连耗时 vs Prefill 耗时）与 p50/p95 配对实验数据，是极强的性能优化谈资。
 - **目标方案**：已完成并合入 `dev`。
 
@@ -258,13 +258,13 @@
 
 ### F1. 评分 Outbox 依赖单机本地文件，容器重建或多实例下防重付费失效 `P1` `DONE`
 - **现状（已闭环）**：PR #118（`903725e`）已合入 `dev`。新增共享 PostgreSQL `assessment_step_outbox` 表，以 `(step_id, input_hash)` 唯一约束、`fencing_token`、`result_sha256` 完整性校验及 ACK 门控 TTL 清理替代单机文件缓存。跨进程 `kill -9` 故障注入实测：节点 A 落盘后强杀，节点 B `8397.02ms` 完成接管，全程 `total_paid_llm_calls=1`（`zero_double_pay_verified=true`）。图文实战教程见 `docs/known-issues/reports/wave4/F1.html`。
-- **代码**：`server/migrations/20261203_f1_assessment_step_outbox.sql`；`server/app/models/assessment.py`；`server/app/services/assessment_worker.py`；`docs/benchmarks/f1-f4-outbox-drain-20261203.json`；`server/tests/test_f1_pg_outbox.py`。
+- **代码**：`server/migrations/20261203_f1_assessment_step_outbox.sql`；`server/app/models/assessment.py`；`server/app/domains/assessment/worker/pipeline.py`；`docs/benchmarks/f1-f4-outbox-drain-20261203.json`；`server/tests/test_f1_pg_outbox.py`。
 - **为什么是问题**：你的持久队列（租约 + fencing + 幂等重放）是全项目最硬核的分布式工程亮点，但本地文件 Outbox 留下了"单机耦合"破绽，面试官追问容器无状态扩缩容时会卡壳。
 - **目标方案**：已完成并合入 `dev`。
 
 ### F2. 三套后台任务队列各自实现，缺统一抽象与多 Worker 竞争消费验证 `P2` `OPEN`
 - **现状**：评分（`assessment_jobs`）、项目分析（`project_jobs`）、播客（`podcast_jobs`）维护三套相似租约代码，且全局 advisory lock 限制单并发。
-- **代码**：`server/app/services/assessment_jobs.py`；`project_jobs.py`；`podcast_jobs.py`。ADR 见 `docs/adr/0001`。
+- **代码**：`server/app/domains/assessment/jobs.py`；`project_jobs.py`；`podcast_jobs.py`。ADR 见 `docs/adr/0001`。
 - **为什么是问题**：架构理由清晰（单租户控成本防打爆上游），不急于大重构合并三套代码，放冻结池准备扩展话术（按 `workspace_id % N` 分片锁或 `FOR UPDATE SKIP LOCKED`）即可。
 - **目标方案**：冲刺期不重构存量三队列；面试讲清 `SKIP LOCKED + fencing token` 水平扩展路径。
 
@@ -276,7 +276,7 @@
 
 ### F4. 停机与重启硬杀在飞任务，缺优雅排空（Graceful Drain）与租约主动释放 `P1` `DONE`
 - **现状（已闭环）**：PR #124（`836a908`）已合入 `dev`。在 `project_worker.py`、`assessment_jobs.py`、`project_jobs.py`、`main.py` lifespan、`bank.py`、`study_chat.py` 与 `deploy/personal-processes.ps1` 实现 Worker `SIGINT`/`SIGTERM`/Windows `--stop-file` 优雅排水、Pre-RPC 无损退回 `QUEUED`、`OUTCOME_UNKNOWN` 快速主动释租（实测 `492.35ms` 释租 vs `45s/180s` TTL，短任务 `934.82ms` 零丢失完结）及 `asyncio.gather` 并发 lifespan 收口（`30s + 5s <= 35s` Docker 宽限）。图文实战教程见 `docs/known-issues/reports/wave4/F4.html`。
-- **代码**：`server/app/project_worker.py`；`server/app/main.py`；`server/app/api/v1/bank.py`；`deploy/personal-processes.ps1`；`docs/benchmarks/f1-f4-outbox-drain-20261203.json`；`server/tests/test_f4_graceful_drain.py`。
+- **代码**：`server/app/entrypoints/workers/project_worker/loop.py`；`server/app/main.py`；`server/app/api/v1/bank.py`；`deploy/personal-processes.ps1`；`docs/benchmarks/f1-f4-outbox-drain-20261203.json`；`server/tests/test_f4_graceful_drain.py`。
 - **为什么是问题**：工业级后台服务要求滚动发布时零误杀、快速交接（停止认领新任务 → 等待短任务完成或主动回退租约 → 安全退出）。
 - **目标方案**：已完成并合入 `dev`。
 
@@ -288,7 +288,7 @@
 
 ### F6. 备份加密与隔离恢复守卫 `P2` `DONE`
 - **现状（四轮确认）**：PR #57（`083ace7`）+ PR #64（`a5c7601`）已合入。实现加密备份、隔离恢复验证以及 `recovery_control` 恢复态守卫。
-- **代码**：`deploy/backup.ps1`、`deploy/restore.ps1`；`server/app/services/recovery_control.py`。
+- **代码**：`deploy/backup.ps1`、`deploy/restore.ps1`；`server/app/platform/runtime/recovery_control.py`。
 - **为什么是问题**：已闭环。
 - **目标方案**：保持现状。
 
@@ -300,7 +300,7 @@
 
 ### F8. 观测路径静默吞错告警、确认租约续期与评分结果回执 `P1` `DONE`
 - **现状（已闭环）**：PR #70（`702f9ec`）已合入 `dev`。补齐进程级有界失败信号 `failure_signals.py`、`project_worker` / `assessment_worker` / `study_notes` 确认租约围栏与评分原件精确 ACK 回执清理。
-- **代码**：`server/app/services/failure_signals.py`；`server/app/project_worker.py`；`server/app/services/assessment_worker.py`；`server/app/services/study_notes.py`。
+- **代码**：`server/app/platform/runtime/failure_signals.py`；`server/app/entrypoints/workers/project_worker/loop.py`；`server/app/domains/assessment/worker/pipeline.py`；`server/app/domains/study/notes.py`。
 - **为什么是问题**：已加固分布式租约围栏与失败可观测性。
 - **目标方案**：已完成并合入 `dev`（持久表级 Outbox 演进归入 `F1`）。
 
@@ -310,31 +310,31 @@
 
 ### G1. 结构化 JSON 日志、按大小轮转与跨进程 `correlation_id` 全链路贯穿 `P0` `DONE`
 - **现状（已闭环）**：PR #52（`95bb961`）与 PR #50 已合入 `dev`。`observability.py` 统一 `RequestContextMiddleware`（默认遵循 E3/F7 服务端自生成反反射契约，支持受信网关开关）、`structlog` `stderr` JSON 渲染与 `RotatingFileHandler` 轮转，并打通 HTTP `X-Request-ID` → `study_chat` / `assessment_worker` / `project_worker` JSON 日志 → PostgreSQL `AgentMetric.correlation_id` 三端贯通。
-- **代码**：`server/app/observability.py`；`server/migrations/027_metric_correlation.sql`；`server/tests/test_observability.py`。
+- **代码**：`server/app/ai/telemetry/http_middleware.py`；`server/migrations/027_metric_correlation.sql`；`server/tests/test_observability.py`。
 - **为什么是问题**：跨异步与后台 Worker 的请求级追踪已打通。
 - **目标方案**：已完成并合入 `dev`。
 
 ### G2. 缺标准 `/metrics` 指标暴露（HTTP / 队列积压 / LLM 调用维度） `P1` `DONE`
 - **现状（已闭环）**：PR #123（`dc5e5ce`）已合入 `dev`。通过 `prometheus-client` 独立注册表、个人/公开双端 `GET /metrics`（`Depends(require_local_owner)`、`Cache-Control: no-store`）与 `prometheus_metrics.py` 暴露 HTTP QPS/延迟直方图、LLM 调用/Token/缓存节省额及三条 PG 队列积压深度/最老等待年龄，配合 `404 -> /__unmatched__`、`/{id}` 归一化、`SET LOCAL lock_timeout = '1s'` 与 `Dockerfile.seed.dockerignore` 允许清单。图文实战教程见 `docs/known-issues/reports/wave4/G2.html`。
-- **代码**：`server/app/api/metrics.py`；`server/app/services/prometheus_metrics.py`；`server/Dockerfile.seed.dockerignore`；`server/tests/test_g2_prometheus_metrics.py`。
+- **代码**：`server/app/api/metrics.py`；`server/app/ai/telemetry/metrics.py`；`server/Dockerfile.seed.dockerignore`；`server/tests/test_g2_prometheus_metrics.py`。
 - **为什么是问题**：与 K3 配合构成完整的可观测性底座，避免纯手工查库。
 - **目标方案**：已完成并合入 `dev`。
 
 ### G3. 五路阈值周期巡检与 SMTP 持久化监控告警 `P1` `DONE`
 - **现状（已闭环）**：PR #71（`1bf82a0`）已合入 `dev`。`alert_worker.py` 与 `services/alerts.py` 实现 Worker 心跳、队列积压、日成本、错误率与加密备份新鲜度五路证据周期巡检与持久化通知（`UNKNOWN` 不误判恢复，SMTP 不确定状态不盲目重发）。
-- **代码**：`server/app/alert_worker.py`；`server/app/services/alerts.py`；`server/app/services/alert_observers.py`。
+- **代码**：`server/app/entrypoints/workers/alert_worker.py`；`server/app/ai/telemetry/alerts/incidents.py`；`server/app/ai/telemetry/alerts/observers.py`。
 - **为什么是问题**：已具备主动阈值巡检与告警闭环。
 - **目标方案**：已完成并合入 `dev`。
 
 ### G4. 进程存活（Liveness）与数据库就绪（Readiness）探针拆分 `P2` `DONE`
-- **现状（四轮改判）**：**PR #68（`4bd8d41`）已合入 `origin/dev`**。新增 `server/app/readiness.py` 拆分存活检查与真实数据库就绪探针，故障时正确返回非 200 供编排层摘流。
-- **代码**：`server/app/readiness.py`；`server/app/main.py`。
+- **现状（四轮改判）**：**PR #68（`4bd8d41`）已合入 `origin/dev`**。新增 `server/app/platform/runtime/readiness.py` 拆分存活检查与真实数据库就绪探针，故障时正确返回非 200 供编排层摘流。
+- **代码**：`server/app/platform/runtime/readiness.py`；`server/app/main.py`。
 - **为什么是问题**：已解决静态假健康探针问题。
 - **目标方案**：保持现状。
 
 ### G5. 后台模型密钥与仓库凭据信封加密存储 `P1` `DONE`
 - **现状（四轮确认）**：PR #56（`a2d3eb3`）已合入。`secret_storage.py` 实现绑定上下文的 AES-GCM 加密与存量平滑迁移。
-- **代码**：`server/app/services/secret_storage.py`。
+- **代码**：`server/app/platform/auth/secret_storage.py`。
 - **为什么是问题**：已消除明文凭据落库风险。
 - **目标方案**：保持现状。
 
@@ -352,7 +352,7 @@
 
 ### G8. 运维页将非空配置对象误作模型已配置 `P2` `OPEN`
 - **现状**：受控只读验收中，`/api/v1/ops/health` 返回 `llm.configured=true`，但模型名为空。对比本轮起点a59a33f已有同样逻辑，属于原有问题，未加入本轮第1波16项施工范围。
-- **代码**：`server/app/api/v1/ops.py` 的health处理器使用`bool(cfg)`；`server/app/services/llm.py:get_llm_config`返回带固定键的配置字典。证据在`.agent-runs/20261128-wave1/final-integration/legacy-ops-configured-finding.md`。
+- **代码**：`server/app/api/v1/ops.py` 的health处理器使用`bool(cfg)`；`server/app/ai/llm/adapter/client.py:get_llm_config`返回带固定键的配置字典。证据在`.agent-runs/20261128-wave1/final-integration/legacy-ops-configured-finding.md`。
 - **为什么是问题**：字典存在不等于有效字段齐全，更不等于连通过模型。操作者可能把配置提示当作可用性保证；G4数据库就绪和G3SMTP就绪不能代替它。
 - **目标方案**：后续为配置声明采用明确字段/现有传输契约验证；分别表示未配置、配置可校验和连接未验证。以空字典、字段为空、有效配置和受控失败作验收，不在健康查询中偷偷发送付费模型请求。当前保持OPEN待排程。
 
@@ -376,25 +376,25 @@
 
 ### H1. 本地访问凭据过期、轮换与撤销生命周期 `P2` `DONE`
 - **现状（四轮确认）**：PR #59（`7f31de5`）+ PR #62（`d931c7b`）已合入。提供带过期、轮换、撤销的本地凭据管理及容器内 CLI。
-- **代码**：`server/app/services/local_credentials.py`。
+- **代码**：`server/app/platform/auth/local_credentials.py`。
 - **为什么是问题**：已闭环。
 - **目标方案**：保持现状。
 
 ### H2. 模型出站 URL 白名单与 DNS Rebinding 防护 `P1` `DONE`
 - **现状（四轮确认）**：PR #61（`c4d9ad3`）已合入。`model_outbound.py` 实现地址校验与 IP 钉死传输层，阻断内网与云元数据 SSRF。
-- **代码**：`server/app/services/model_outbound.py`。
+- **代码**：`server/app/platform/security/outbound.py`。
 - **为什么是问题**：已闭环（第 1 波 B7 在此安全传输层之上补进程级连接池复用即可）。
 - **目标方案**：保持安全边界，在 B7 复用其 Client 实例。
 
 ### H3. 不可信面经导入防提示词注入契约与可疑指令审计标记 `P1` `DONE`
-- **现状（四轮改判）**：**PR #65（`7d1de95`）已合入 `origin/dev`**。新增共享模块 `server/app/services/untrusted_source.py`（`SOURCE_AUTHORITY_CONTRACT` 权限隔离合同、`source_json` 容器分隔符转义、`source_review` 五类注入模式扫描定位标记），已接入 `bank.py` 与 `public_library_extract.py`，既防提取越权又完整保留安全题原文供人工审核。
-- **代码**：`server/app/services/untrusted_source.py`；`server/app/api/v1/bank.py`；`server/app/services/public_library_extract.py`。
+- **现状（四轮改判）**：**PR #65（`7d1de95`）已合入 `origin/dev`**。新增共享模块 `server/app/ai/harness/context/untrusted_envelope.py`（`SOURCE_AUTHORITY_CONTRACT` 权限隔离合同、`source_json` 容器分隔符转义、`source_review` 五类注入模式扫描定位标记），已接入 `bank.py` 与 `public_library_extract.py`，既防提取越权又完整保留安全题原文供人工审核。
+- **代码**：`server/app/ai/harness/context/untrusted_envelope.py`；`server/app/api/v1/bank.py`；`server/app/domains/public/library_extract.py`。
 - **为什么是问题**：外部文档间接注入（Indirect Prompt Injection）防护已形成统一工程范式（后续 B1 新增工具读取外部材料时直接复用 `untrusted_source` 即可）。
 - **目标方案**：保持并在 B1 工具返回包装中复用该合同。
 
 ### H4. 文档解析子进程资源隔离与防压缩炸弹共享防线 `P2` `DONE`
 - **现状（已扩展至多格式知识库入库管线）**：在 PR #66 受控子进程防线基础上新增 `KNOWLEDGE_POLICY`（50MB / 300 页 / 500k 字符 / 防 ZIP 炸弹）与 100% 宽松协议（MIT / Apache-2.0 / BSD，零 AGPL）结构化 Markdown 解析器 `document_markdown.py`：支持 `.pdf`（`pdfplumber` 字号层级标题还原、双栏重排、GFM 表格提取 + 扫描页 `pypdfium2` 150 DPI 栅格化与 `RapidOCR` 兜底）、`.pptx`（幻灯片正文+表格+演讲者备注）、`.docx`、`.xlsx/.xls/.csv/.tsv`、`.html/.epub/.ipynb`（`MarkItDown`）及多语言源码 AST/符号切分，统一注入页码/幻灯片/工作表/行号定位锚点。
-- **代码**：`server/app/services/document_policy.py`；`server/app/services/document_markdown.py`；`server/app/services/document_runner.py`；`server/app/services/document_worker.py`；`server/tests/test_battle1_multiformat_parser.py`。
+- **代码**：`server/app/platform/documents/policy.py`；`server/app/platform/documents/markdown/`；`server/app/platform/documents/runner.py`；`server/app/platform/documents/worker.py`；`server/tests/test_battle1_multiformat_parser.py`。
 - **为什么是问题**：个人版与公开版解析隔离及多格式版面感知结构化入库已全面闭环。
 - **目标方案**：已完成多格式扩展并合入 `dev`。
 

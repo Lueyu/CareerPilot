@@ -11,10 +11,11 @@ from app.api.v1.exams import CreateExamReq, SaveAnswerReq, SubmitExamReq, create
 from app.api.v1.learning import start_retest
 from app.models import Evidence, Exam, ExamAnswer, ExamQuestion, LearningTask, Question, Skill
 from app.models.learning_feedback import LearningGoal
-from app.services import assessment_jobs, assessment_worker
-from app.services.assessment_versions import ensure_revision, question_snapshot
-from app.services.learning_exposure import independence_snapshot
-from app.services.learning_loop import complete_retest_for_exam
+from app.domains.assessment import jobs as assessment_jobs
+from app.domains.assessment import worker as assessment_worker
+from app.domains.assessment.versions import ensure_revision, question_snapshot
+from app.domains.learning.exposure import independence_snapshot
+from app.domains.learning.loop import complete_retest_for_exam
 
 
 async def question(session, workspace, skill, title, *criteria):

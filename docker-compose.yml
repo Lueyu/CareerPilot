@@ -74,7 +74,7 @@ services:
     build: *backend-build
     container_name: careerpilot-worker
     environment: *backend-environment
-    command: ["python", "-m", "app.project_worker"]
+    command: ["python", "-m", "app.entrypoints.workers.project_worker"]
     stop_grace_period: 35s
     # Readiness checks database access and recovery admission after API bootstrap.
     depends_on:

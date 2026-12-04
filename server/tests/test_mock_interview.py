@@ -9,11 +9,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_llm_stream_transport import CONFIG, DONE, Body, frame, install
 
 from app.api.v1 import study_chat as api
-from app.i18n import using_language
+from app.platform.i18n.core import using_language
 from app.models.study_chat import StudyMessage, StudySession
-from app.services import study_chat as worker
-from app.services.interview_workflow import WorkflowChange
-from app.services.mock_interview import COMMAND
+from app.domains.study import chat as worker
+from app.domains.study.interview_workflow import WorkflowChange
+from app.domains.study.mock_interview import COMMAND
 
 
 def test_all_displayed_mock_actions_are_navigation_not_answers():

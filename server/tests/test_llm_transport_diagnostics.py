@@ -7,8 +7,8 @@ import httpx
 import pytest
 from model_transport_fixtures import install_model_transport
 
-from app.services import project_autopilot_engine as engine
-from app.services.llm import AgentAdapter, prompt_messages
+from app.domains.project import autopilot as engine
+from app.ai.llm.adapter import AgentAdapter, prompt_messages
 
 CONFIG = {'provider':'fixture','model':'unchanged-model','base_url':'https://fixture.invalid/v1','api_key':'SECRET_KEY'}
 

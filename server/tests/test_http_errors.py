@@ -155,7 +155,7 @@ async def test_business_and_both_validation_shapes(actual_app):
 async def test_early_recovery_failure_and_quarantine_have_ids(actual_app, monkeypatch, caplog):
     _, client, _ = actual_app
     from app.api import recovery_guard
-    from app.services.recovery_control import RecoveryBlocked
+    from app.platform.runtime.recovery_control import RecoveryBlocked
     monkeypatch.setattr(recovery_guard, "require_normal", AsyncMock(side_effect=RecoveryBlocked()))
     body = assert_envelope(await client.get("/api/v1/__f7/ticket", headers={"X-Request-ID": UNTRUSTED}),
                            503, "RECOVERY_QUARANTINED")

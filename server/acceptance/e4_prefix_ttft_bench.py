@@ -93,7 +93,7 @@ async def _drop_temp_db(base_db_url: str, temp_name: str) -> None:
 
 async def _prepare_schema(db_url: str) -> None:
     from app.models import Base
-    from app.services.recovery_control import provision_known_installation
+    from app.platform.runtime.recovery_control import provision_known_installation
 
     if not urlparse(db_url).path.endswith("_test"):
         raise RuntimeError("Benchmark database URL must end with _test")
@@ -113,7 +113,7 @@ async def _prepare_schema(db_url: str) -> None:
 
 async def _bench_hybrid_rag_hot_path(factory: async_sessionmaker, workspace_id: int, repeats: int) -> dict[str, Any]:
     from app.models import ImportSession, Question, StudyNote, StudyNoteVersion, StudySession
-    from app.services import hybrid_rag
+    from app.ai import rag as hybrid_rag
 
     async with factory() as db:
         questions = [
@@ -210,7 +210,9 @@ async def _bench_hybrid_rag_hot_path(factory: async_sessionmaker, workspace_id: 
 
 async def _bench_parallel_gather(factory: async_sessionmaker, workspace_id: int, repeats: int) -> dict[str, Any]:
     from app.models import JdSource, Project, StudySession
-    from app.services import memory_context, study_chat as chat_worker, study_project_evidence
+    from app.domains.study import chat as chat_worker
+    from app.domains.study import project_evidence as study_project_evidence
+    from app.ai.memory import long_term as memory_context
 
     async with factory() as db:
         proj = Project(
@@ -294,7 +296,10 @@ async def _bench_prefix_caching(factory: async_sessionmaker, workspace_id: int, 
     from app import db as app_db
     from app.api.v1 import study_chat as chat_api
     from app.models import StudyMessage, Workspace
-    from app.services import llm as llm_service, model_outbound, private_model_billing as billing, study_chat as chat_worker
+    from app.domains.study import chat as chat_worker
+    from app.ai.llm import adapter as llm_service
+    from app.ai.llm import billing
+    from app.platform.security import outbound as model_outbound
 
     orig_chat_factory = chat_worker.SessionLocal
     orig_billing_factory = billing.SessionLocal
@@ -409,10 +414,12 @@ async def _bench_grading_cache(factory: async_sessionmaker, workspace_id: int, r
     from acceptance import judge_meta_eval as d1
     from app import db as app_db
     from app.models import AssessmentJudgeCache
-    from app.services import llm as llm_service, model_outbound, private_model_billing as billing
-    from app.services.llm import AgentAdapter
-    from app.services.llm_judge import judge_frozen_answer
-    from app.services.private_model_billing import BillingScope
+    from app.ai.llm import adapter as llm_service
+    from app.ai.llm import billing
+    from app.platform.security import outbound as model_outbound
+    from app.ai.llm.adapter import AgentAdapter
+    from app.ai.eval.rubric_judge import judge_frozen_answer
+    from app.ai.llm.billing import BillingScope
 
     golden = d1.load_golden_set()
     cases = golden["cases"][:5]

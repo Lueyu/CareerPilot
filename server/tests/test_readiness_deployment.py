@@ -65,10 +65,10 @@ def test_local_web_and_public_caddy_expose_exact_probe_routes():
 
 def test_public_image_ships_shared_readiness_module():
     allowlist = (ROOT / "server/Dockerfile.seed.dockerignore").read_text(encoding="utf-8").splitlines()
-    assert "!app/readiness.py" in allowlist
+    assert "!app/platform/runtime/readiness.py" in allowlist
     dockerfile = (ROOT / "server/Dockerfile.seed").read_text(encoding="utf-8")
     assert "COPY app/ app/" in dockerfile
-    assert "test -f app/readiness.py" in dockerfile
+    assert "test -f app/platform/runtime/readiness.py" in dockerfile
 
 
 def test_minimal_public_allowlist_imports_the_actual_application(tmp_path):

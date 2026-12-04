@@ -15,35 +15,17 @@ from app.config import get_settings
 from app.db import get_session
 from app.models import Workspace
 from app.models.auth import AuthAccount, AuthSession
-from app.services.auth_accounts import (
-    change_account_password,
-    claim_owner_with_api_token,
-    has_any_registered_account,
-    issue_browser_session,
-    list_account_identities,
-    login_with_password,
-    login_with_pat,
-    recover_account_password,
-    register_account,
-)
-from app.services.developer_tokens import (
+from app.platform.auth.developer_tokens import (
     issue_developer_token,
     list_developer_tokens,
     revoke_developer_token,
 )
-from app.services.auth_security import (
-    auth_digest,
-    clear_session_cookie,
-    read_session_cookie,
-    resolve_public_origin,
-)
-from app.services.local_credentials import AuthenticatedPrincipal
-from app.services.oauth_providers import (
-    begin_oauth_flow,
-    complete_oauth_callback,
-    list_oauth_providers,
-    unlink_provider,
-)
+from app.platform.auth.local_credentials import AuthenticatedPrincipal
+from app.platform.auth.oauth import begin_oauth_flow, complete_oauth_callback, list_oauth_providers, unlink_provider
+from app.platform.auth.recovery import change_account_password, recover_account_password
+from app.platform.auth.registration import claim_owner_with_api_token, has_any_registered_account, register_account
+from app.platform.auth.security import auth_digest, clear_session_cookie, read_session_cookie, resolve_public_origin
+from app.platform.auth.sessions import issue_browser_session, list_account_identities, login_with_password, login_with_pat
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 

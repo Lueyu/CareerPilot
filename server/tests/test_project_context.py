@@ -13,8 +13,8 @@ from app.models import Project, ProjectFinding, ProjectScan, Workspace
 
 
 def context_builder():
-    assert importlib.util.find_spec("app.services.project_context"), "project context builder is required"
-    return importlib.import_module("app.services.project_context").build_project_context
+    assert importlib.util.find_spec("app.domains.project.context"), "project context builder is required"
+    return importlib.import_module("app.domains.project.context").build_project_context
 
 
 @pytest.mark.asyncio

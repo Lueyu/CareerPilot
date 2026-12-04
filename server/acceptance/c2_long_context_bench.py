@@ -21,14 +21,10 @@ SERVER_ROOT = Path(__file__).resolve().parents[1]
 if str(SERVER_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVER_ROOT))
 
-from app.generation_i18n import generation_message  # noqa: E402
-from app.services.context_memory import (  # noqa: E402
-    EPOCH_CHUNK_SIZE,
-    compact_session_memory_epoch,
-    fit_c2_messages,
-)
-from app.services.token_counter import DEFAULT_TOKEN_COUNTER  # noqa: E402
-from app.services.untrusted_source import source_json  # noqa: E402
+from app.platform.i18n.generation import generation_message  # noqa: E402
+from app.ai.memory.short_term import EPOCH_CHUNK_SIZE, compact_session_memory_epoch, fit_c2_messages
+from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER  # noqa: E402
+from app.ai.harness.context.untrusted_envelope import source_json  # noqa: E402
 
 
 PLANTED_CONSTRAINTS: list[dict[str, Any]] = [

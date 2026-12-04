@@ -22,7 +22,7 @@ from app.config import get_settings
 from app.models.auth import AuthAccount
 from app.models.public_model import PublicModelCall, PublicModelMonth
 from app.models.workspace import User, Workspace, WorkspaceMember
-from app.services import public_model as model
+from app.domains.public import model_gateway as model
 
 MESSAGES = [{"role": "user", "content": "问题"}]
 ANSWER = "测试答复"
@@ -452,7 +452,8 @@ async def test_zero_completion_tokens_with_answer_retains_reservation(ledger, mo
 async def test_registered_real_policy_denial_is_terminal_safe_and_keeps_reserve(ledger, monkeypatch, stream):
     from unittest.mock import AsyncMock
 
-    from app.services import model_outbound, public_coach
+    from app.domains.public import coach as public_coach
+    from app.platform.security import outbound as model_outbound
     resolver = AsyncMock(return_value=("93.184.216.34", "127.0.0.1"))
     monkeypatch.setattr(model_outbound, "_resolve", resolver)
     dial = AsyncMock()

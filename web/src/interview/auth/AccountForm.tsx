@@ -77,11 +77,13 @@ export default function AccountForm({
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLInputElement>(null);
+  const devTokenRef = useRef<HTMLInputElement>(null);
   const spotlight = useSpotlightHover();
 
   const [mode, setMode] = useState<'login' | 'register'>(() =>
     initialMode === 'register' && registrationEnabled ? 'register' : 'login',
   );
+  const [registerStep, setRegisterStep] = useState<1 | 2>(1);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -99,7 +101,10 @@ export default function AccountForm({
   const [cooldown, setCooldown] = useState(0);
 
   useEffect(() => {
-    if (!registrationEnabled && mode === 'register') setMode('login');
+    if (!registrationEnabled && mode === 'register') {
+      setMode('login');
+      setRegisterStep(1);
+    }
   }, [registrationEnabled, mode]);
 
   useEffect(() => {
@@ -118,17 +123,54 @@ export default function AccountForm({
   const showPasswordWeakError = (touched.password || submitted) && strength.tier === 1;
   const shouldCheckConfirm =
     mode === 'register' &&
+    registerStep === 2 &&
     (touched.confirm || submitted || (confirmPassword.length >= password.length && confirmPassword.length > 0));
   const confirmMismatch = shouldCheckConfirm && confirmPassword.length > 0 && password !== confirmPassword;
   const confirmMatched =
-    mode === 'register' && password.length >= 8 && confirmPassword.length > 0 && password === confirmPassword;
+    mode === 'register' &&
+    registerStep === 2 &&
+    password.length >= 8 &&
+    confirmPassword.length > 0 &&
+    password === confirmPassword;
 
   function switchMode(nextMode: 'login' | 'register') {
     if (busy || mode === nextMode) return;
     setMode(nextMode);
+    setRegisterStep(1);
     setError(null);
     setSubmitted(false);
     setTouched({ username: false, password: false, confirm: false });
+  }
+
+  function goToRegisterStep1() {
+    if (busy) return;
+    setRegisterStep(1);
+    setError(null);
+    setSubmitted(false);
+  }
+
+  function validateRegisterStep1(): boolean {
+    if (!USERNAME_RE.test(trimmedUsername)) {
+      setError({
+        message: text(
+          '用户名需为 3–32 位字母、数字、下划线或连字符。',
+          'Username must be 3–32 letters, numbers, _ or -.',
+        ),
+      });
+      usernameRef.current?.focus();
+      return false;
+    }
+    if (accountTier === 'developer' && !developerToken.trim()) {
+      setError({
+        message: text(
+          '创建开发者账号必须填写由实例管理员签发的开发者授权令牌 (cp_dev_live_...)。',
+          'Developer accounts require an Owner-issued developer token (cp_dev_live_...).',
+        ),
+      });
+      devTokenRef.current?.focus();
+      return false;
+    }
+    return true;
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -148,12 +190,18 @@ export default function AccountForm({
         passwordRef.current?.focus();
         return;
       }
+    } else if (registerStep === 1) {
+      if (!validateRegisterStep1()) return;
+      setRegisterStep(2);
+      setSubmitted(false);
+      setTouched((prev) => ({ ...prev, password: false, confirm: false }));
+      if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+        window.setTimeout(() => passwordRef.current?.focus(), 0);
+      }
+      return;
     } else {
-      if (!USERNAME_RE.test(trimmedUsername)) {
-        setError({
-          message: text('用户名需为 3–32 位字母、数字、下划线或连字符。', 'Username must be 3–32 letters, numbers, _ or -.'),
-        });
-        usernameRef.current?.focus();
+      if (!validateRegisterStep1()) {
+        setRegisterStep(1);
         return;
       }
       if (password.length < 8) {
@@ -166,15 +214,6 @@ export default function AccountForm({
       if (password !== confirmPassword) {
         setError({ message: text('两次输入的密码不一致。', 'Passwords do not match.') });
         confirmRef.current?.focus();
-        return;
-      }
-      if (accountTier === 'developer' && !developerToken.trim()) {
-        setError({
-          message: text(
-            '创建开发者账号必须填写由实例管理员签发的开发者授权令牌 (cp_dev_live_...)。',
-            'Developer accounts require an Owner-issued developer token (cp_dev_live_...).',
-          ),
-        });
         return;
       }
     }
@@ -207,7 +246,16 @@ export default function AccountForm({
     } catch (err) {
       if (err instanceof AuthRequestError) {
         if (err.code?.startsWith('DEV_TOKEN') || err.message.includes('开发者')) {
-          setShowLoginDevToken(true);
+          if (mode === 'login') {
+            setShowLoginDevToken(true);
+          } else {
+            setRegisterStep(1);
+          }
+        } else if (
+          mode === 'register' &&
+          (err.status === 409 || err.code?.includes('USERNAME') || err.message.includes('用户名'))
+        ) {
+          setRegisterStep(1);
         }
         if (err.status === 429 && err.retryAfterSeconds) {
           setCooldown(err.retryAfterSeconds);
@@ -246,6 +294,31 @@ export default function AccountForm({
     if (item.id === 'wechat') return text('微信扫码', 'WeChat QR');
     return item.name;
   }
+
+  const renderOptionsRow = () => (
+    <div className="cp-auth-options-row">
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={rememberMe}
+        className={`cp-auth-checkbox-label${rememberMe ? ' is-checked' : ''}`}
+        onClick={() => setRememberMe((v) => !v)}
+      >
+        <span className="cp-auth-check-box" aria-hidden="true">
+          {rememberMe && (
+            <span className="cp-auth-icon-swap">
+              <Icon name="check" size={11} />
+            </span>
+          )}
+        </span>
+        <span>{text('记住此设备（30 天免登）', 'Keep me signed in (30 days)')}</span>
+      </button>
+      <span className="cp-auth-session-pill">
+        <Icon name="shield-check" size={14} />
+        <span>{text('HttpOnly 会话', 'HttpOnly cookie')}</span>
+      </span>
+    </div>
+  );
 
   return (
     <section
@@ -297,133 +370,48 @@ export default function AccountForm({
         </div>
       )}
 
-      {mode === 'register' && (
-        <div className="cp-auth-owner-banner" role="note" data-testid="cp-register-isolation-note">
-          <span className="cp-auth-owner-dot" aria-hidden="true" />
-          <span>
-            {text(
-              '每个新注册账号均分配独立加密求职工作区，数据 100% 物理隔离',
-              'Every new account gets an isolated private workspace',
-            )}
-          </span>
-        </div>
-      )}
-
       <form className="cp-auth-form" onSubmit={handleSubmit} noValidate>
-        <div className="cp-auth-fields-stack">
-          {mode === 'register' && (
-            <div className="cp-auth-field">
-              <div className="cp-auth-label-row">
-                <label>{text('选择账号身份类型', 'Choose account role')}</label>
+        <div className="cp-auth-step-stage">
+          {mode === 'login' && (
+            <div className="cp-auth-step-pane" data-testid="cp-auth-login-pane">
+              <div className="cp-auth-field">
+                <div className="cp-auth-label-row">
+                  <label htmlFor="cp-auth-username">{text('用户名', 'Username')}</label>
+                </div>
+                <div className="cp-auth-input-wrap">
+                  <input
+                    ref={usernameRef}
+                    id="cp-auth-username"
+                    name="username"
+                    type="text"
+                    autoComplete="username"
+                    required
+                    className="cp-auth-input"
+                    placeholder={text('例如 lueyu', 'e.g. lueyu')}
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    onBlur={() => setTouched((prev) => ({ ...prev, username: true }))}
+                  />
+                </div>
               </div>
-              <div className="cp-auth-role-grid" role="radiogroup" aria-label={text('账号身份类型', 'Account role')}>
-                <button
-                  type="button"
-                  role="radio"
-                  data-testid="role-card-standard"
-                  aria-checked={accountTier === 'standard'}
-                  className={`cp-auth-role-card${accountTier === 'standard' ? ' is-selected' : ''}`}
-                  onClick={() => {
-                    setAccountTier('standard');
-                    setError(null);
-                  }}
-                >
-                  <div className="cp-auth-role-title">
-                    <span>{text('普通用户（求职备考）', 'Standard Learner')}</span>
-                    <span className="cp-auth-role-badge">{text('推荐', 'Default')}</span>
-                  </div>
-                  <p className="cp-auth-role-desc">
-                    {text(
-                      '清爽专注的学习与模拟面试界面，支持 PDF / PPT / Word / 表格多格式导入，屏蔽底层算法噪声。',
-                      'Clean learning & interview workspace with PDF/Office multi-format import and zero algorithm jargon.',
-                    )}
-                  </p>
-                </button>
 
-                <button
-                  type="button"
-                  role="radio"
-                  data-testid="role-card-developer"
-                  aria-checked={accountTier === 'developer'}
-                  className={`cp-auth-role-card is-dev${accountTier === 'developer' ? ' is-selected' : ''}`}
-                  onClick={() => {
-                    setAccountTier('developer');
-                    setError(null);
-                  }}
-                >
-                  <div className="cp-auth-role-title">
-                    <span>{text('开发者（工程诊断与调优）', 'Developer (Diagnostics)')}</span>
-                    <span className="cp-auth-role-badge is-dev">{text('需签发令牌', 'Token gated')}</span>
-                  </div>
-                  <p className="cp-auth-role-desc">
-                    {text(
-                      '解锁知识库父子切块透视、四阶混合检索实时沙盒与相关性调优面板，需管理员签发令牌。',
-                      'Unlocks Small-to-Big chunk inspector and live 4-stage Hybrid RAG sandbox (requires Owner token).',
-                    )}
-                  </p>
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="cp-auth-field">
-            <div className="cp-auth-label-row">
-              <label htmlFor="cp-auth-username">{text('用户名', 'Username')}</label>
-              {mode === 'register' && usernameValid && (
-                <span className="cp-auth-inline-hint is-ok">{text('✓ 格式合法', '✓ Valid format')}</span>
-              )}
-              {showUsernameError && (
-                <span className="cp-auth-inline-hint is-error">
-                  {text('3–32 位字母/数字/下划线/连字符', '3–32 letters, numbers, _ or -')}
-                </span>
-              )}
-            </div>
-            <div className="cp-auth-input-wrap">
-              <input
-                ref={usernameRef}
-                id="cp-auth-username"
-                name="username"
-                type="text"
-                autoComplete="username"
-                required
-                aria-invalid={showUsernameError || undefined}
-                className="cp-auth-input"
-                placeholder={text('例如 lueyu', 'e.g. lueyu')}
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                onBlur={() => setTouched((prev) => ({ ...prev, username: true }))}
-              />
-            </div>
-          </div>
-
-          <div className="cp-auth-password-group">
-            <div className="cp-auth-field">
-              <div className="cp-auth-label-row">
-                <label htmlFor="cp-auth-password">
-                  {mode === 'register' ? text('密码（至少 8 位即可）', 'Password (8+ chars)') : text('密码', 'Password')}
-                </label>
-                {mode === 'login' ? (
+              <div className="cp-auth-field">
+                <div className="cp-auth-label-row">
+                  <label htmlFor="cp-auth-password">{text('密码', 'Password')}</label>
                   <button type="button" className="cp-auth-link-btn" disabled={busy} onClick={onOpenReset}>
                     {text('忘记密码？', 'Forgot password?')}
                   </button>
-                ) : (
-                  <span className="cp-auth-inline-hint">{text('不强制大小写/特殊符号', 'No symbol rules')}</span>
-                )}
-              </div>
-              <div className="cp-auth-field-control">
+                </div>
                 <div className="cp-auth-input-wrap">
                   <input
                     ref={passwordRef}
                     id="cp-auth-password"
                     name="password"
                     type={showPassword ? 'text' : 'password'}
-                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    autoComplete="current-password"
                     required
-                    aria-invalid={showPasswordWeakError || undefined}
                     className="cp-auth-input has-trailing"
-                    placeholder={
-                      mode === 'register' ? text('好记的 8 位以上短语即可', 'Any memorable 8+ char passphrase') : '••••••••'
-                    }
+                    placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     onBlur={() => setTouched((prev) => ({ ...prev, password: true }))}
@@ -440,142 +428,317 @@ export default function AccountForm({
                     </span>
                   </button>
                 </div>
+              </div>
 
-                <div
-                  className={`cp-auth-collapse${mode === 'register' ? ' is-open' : ''}`}
-                  aria-hidden={mode !== 'register'}
-                >
-                  <div className="cp-auth-collapse-inner cp-auth-collapse-inner--strength">
-                    <div className="cp-auth-strength" aria-live={mode === 'register' ? 'polite' : 'off'}>
-                      <div className="cp-auth-strength-bars" aria-hidden="true">
-                        {[1, 2, 3].map((idx) => (
-                          <span
-                            key={idx}
-                            className={`cp-auth-strength-seg${
-                              strength.tier >= idx
-                                ? strength.tier === 1
-                                  ? showPasswordWeakError
-                                    ? ' is-weak'
-                                    : ' is-pending'
-                                  : strength.tier === 2
-                                    ? ' is-good'
-                                    : ' is-strong'
-                                : ''
-                            }`}
-                          />
-                        ))}
-                      </div>
-                      <span
-                        className={`cp-auth-strength-note${
-                          strength.tier === 3 ? ' is-strong' : showPasswordWeakError ? ' is-weak' : ''
-                        }`}
-                      >
-                        {text(strength.zh, strength.en)}
-                      </span>
-                    </div>
+              {showLoginDevToken ? (
+                <div className="cp-auth-field">
+                  <div className="cp-auth-label-row">
+                    <label htmlFor="cp-auth-dev-token">
+                      {text('管理员签发的开发者授权令牌', 'Owner-issued developer token')}
+                    </label>
+                    <button
+                      type="button"
+                      className="cp-auth-link-btn"
+                      disabled={busy}
+                      onClick={() => {
+                        setShowLoginDevToken(false);
+                        setDeveloperToken('');
+                      }}
+                    >
+                      {text('收起', 'Hide')}
+                    </button>
+                  </div>
+                  <div className="cp-auth-input-wrap">
+                    <input
+                      ref={devTokenRef}
+                      id="cp-auth-dev-token"
+                      name="developer_token"
+                      type="password"
+                      autoComplete="off"
+                      className="cp-auth-input is-mono"
+                      placeholder="cp_dev_live_XXXX-XXXX-XXXX-XXXX-XXXX"
+                      value={developerToken}
+                      onChange={(e) => setDeveloperToken(e.target.value)}
+                    />
                   </div>
                 </div>
-              </div>
-            </div>
+              ) : (
+                <div className="cp-auth-dev-toggle-row">
+                  <button
+                    type="button"
+                    className="cp-auth-link-btn"
+                    onClick={() => setShowLoginDevToken(true)}
+                  >
+                    {text('开发者账号？输入签发令牌登录', 'Developer account? Enter issued token')}
+                  </button>
+                </div>
+              )}
 
-            <div
-              className={`cp-auth-collapse${mode === 'register' ? ' is-open' : ''}`}
-              aria-hidden={mode !== 'register'}
-            >
-              <div className="cp-auth-collapse-inner cp-auth-collapse-inner--field">
-                {mode === 'register' && (
+              <div className="cp-auth-stage-footer">{renderOptionsRow()}</div>
+            </div>
+          )}
+
+          {mode === 'register' && registerStep === 1 && (
+            <div className="cp-auth-step-pane" data-testid="cp-register-step-1">
+              <div className="cp-auth-stepper-row">
+                <ol className="cp-auth-stepper" aria-label={text('注册步骤', 'Registration steps')}>
+                  <li className="cp-auth-step-item is-active" aria-current="step">
+                    <span className="cp-auth-step-num">1</span>
+                    <span>{text('身份与账号', 'Role & username')}</span>
+                  </li>
+                  <li className="cp-auth-step-line" aria-hidden="true" />
+                  <li className="cp-auth-step-item">
+                    <span className="cp-auth-step-num">2</span>
+                    <span>{text('设置密码', 'Set password')}</span>
+                  </li>
+                </ol>
+                <span className="cp-auth-step-counter">1 / 2</span>
+              </div>
+
+              <div className="cp-auth-field">
+                <div className="cp-auth-role-grid" role="radiogroup" aria-label={text('账号身份类型', 'Account role')}>
+                  <button
+                    type="button"
+                    role="radio"
+                    data-testid="role-card-standard"
+                    aria-checked={accountTier === 'standard'}
+                    className={`cp-auth-role-card${accountTier === 'standard' ? ' is-selected' : ''}`}
+                    onClick={() => {
+                      setAccountTier('standard');
+                      setError(null);
+                    }}
+                  >
+                    <div className="cp-auth-role-title">
+                      <span>{text('普通用户', 'Standard')}</span>
+                      <span className="cp-auth-role-badge">{text('推荐', 'Default')}</span>
+                    </div>
+                    <p className="cp-auth-role-desc">
+                      {text(
+                        '专注备考与多格式知识库，清爽无噪声。',
+                        'Clean learning & multi-format KB workspace.',
+                      )}
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    data-testid="role-card-developer"
+                    aria-checked={accountTier === 'developer'}
+                    className={`cp-auth-role-card is-dev${accountTier === 'developer' ? ' is-selected' : ''}`}
+                    onClick={() => {
+                      setAccountTier('developer');
+                      setError(null);
+                    }}
+                  >
+                    <div className="cp-auth-role-title">
+                      <span>{text('开发者', 'Developer')}</span>
+                      <span className="cp-auth-role-badge is-dev">{text('需签发令牌', 'Token gated')}</span>
+                    </div>
+                    <p className="cp-auth-role-desc">
+                      {text(
+                        '解锁切块透视与检索沙盒，需管理员令牌。',
+                        'Unlocks chunk inspector & RAG sandbox.',
+                      )}
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              <div className="cp-auth-field">
+                <div className="cp-auth-label-row">
+                  <label htmlFor="cp-auth-username">{text('用户名', 'Username')}</label>
+                  {usernameValid && (
+                    <span className="cp-auth-inline-hint is-ok">{text('✓ 格式合法', '✓ Valid format')}</span>
+                  )}
+                  {showUsernameError && (
+                    <span className="cp-auth-inline-hint is-error">
+                      {text('3–32 位字母/数字/下划线/连字符', '3–32 letters, numbers, _ or -')}
+                    </span>
+                  )}
+                </div>
+                <div className="cp-auth-input-wrap">
+                  <input
+                    ref={usernameRef}
+                    id="cp-auth-username"
+                    name="username"
+                    type="text"
+                    autoComplete="username"
+                    required
+                    aria-invalid={showUsernameError || undefined}
+                    className="cp-auth-input"
+                    placeholder={text('例如 lueyu', 'e.g. lueyu')}
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    onBlur={() => setTouched((prev) => ({ ...prev, username: true }))}
+                  />
+                </div>
+              </div>
+
+              <div className="cp-auth-stage-footer">
+                {accountTier === 'developer' ? (
                   <div className="cp-auth-field">
                     <div className="cp-auth-label-row">
-                      <label htmlFor="cp-auth-confirm">{text('确认密码', 'Confirm password')}</label>
-                      {confirmMismatch && (
-                        <span className="cp-auth-inline-hint is-error">
-                          {text('两次输入的密码不一致', 'Passwords do not match')}
-                        </span>
-                      )}
-                      {confirmMatched && (
-                        <span className="cp-auth-inline-hint is-ok">{text('✓ 密码一致', '✓ Matched')}</span>
-                      )}
+                      <label htmlFor="cp-auth-dev-token">
+                        {text('管理员签发的开发者授权令牌', 'Owner-issued developer access token')}
+                      </label>
+                      <span className="cp-auth-inline-hint">HMAC-SHA256</span>
                     </div>
                     <div className="cp-auth-input-wrap">
                       <input
-                        ref={confirmRef}
-                        id="cp-auth-confirm"
-                        name="confirm_password"
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete="new-password"
+                        ref={devTokenRef}
+                        id="cp-auth-dev-token"
+                        name="developer_token"
+                        type="password"
+                        autoComplete="off"
                         required
-                        aria-invalid={confirmMismatch || undefined}
-                        className="cp-auth-input"
-                        placeholder="••••••••"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        onBlur={() => setTouched((prev) => ({ ...prev, confirm: true }))}
+                        className="cp-auth-input is-mono"
+                        placeholder="cp_dev_live_XXXX-XXXX-XXXX-XXXX-XXXX"
+                        value={developerToken}
+                        onChange={(e) => setDeveloperToken(e.target.value)}
                       />
                     </div>
+                  </div>
+                ) : (
+                  <div className="cp-auth-owner-banner" role="note" data-testid="cp-register-isolation-note">
+                    <span className="cp-auth-owner-dot" aria-hidden="true" />
+                    <span>
+                      {text(
+                        '每个新注册账号均分配独立加密求职工作区，数据 100% 物理隔离',
+                        'Every new account gets an isolated private workspace',
+                      )}
+                    </span>
                   </div>
                 )}
               </div>
             </div>
-          </div>
-
-          {((mode === 'register' && accountTier === 'developer') || (mode === 'login' && showLoginDevToken)) && (
-            <div className="cp-auth-field cp-auth-dev-token-box">
-              <div className="cp-auth-label-row">
-                <label htmlFor="cp-auth-dev-token">
-                  {text('管理员签发的开发者授权令牌', 'Owner-issued developer access token')}
-                </label>
-                <span className="cp-auth-inline-hint">HMAC-SHA256</span>
-              </div>
-              <div className="cp-auth-input-wrap">
-                <input
-                  id="cp-auth-dev-token"
-                  name="developer_token"
-                  type="password"
-                  autoComplete="off"
-                  required={mode === 'register' && accountTier === 'developer'}
-                  className="cp-auth-input is-mono"
-                  placeholder="cp_dev_live_XXXX-XXXX-XXXX-XXXX-XXXX"
-                  value={developerToken}
-                  onChange={(e) => setDeveloperToken(e.target.value)}
-                />
-              </div>
-            </div>
           )}
 
-          {mode === 'login' && !showLoginDevToken && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -4 }}>
-              <button
-                type="button"
-                className="cp-auth-link-btn"
-                onClick={() => setShowLoginDevToken(true)}
-              >
-                {text('开发者账号？输入签发令牌登录', 'Developer account? Enter issued token')}
-              </button>
+          {mode === 'register' && registerStep === 2 && (
+            <div className="cp-auth-step-pane" data-testid="cp-register-step-2">
+              <div className="cp-auth-stepper-row">
+                <ol className="cp-auth-stepper" aria-label={text('注册步骤', 'Registration steps')}>
+                  <li className="cp-auth-step-item is-done">
+                    <button
+                      type="button"
+                      className="cp-auth-step-jump"
+                      disabled={busy}
+                      onClick={goToRegisterStep1}
+                    >
+                      <span className="cp-auth-step-num" aria-hidden="true">
+                        <Icon name="check" size={10} />
+                      </span>
+                      <span>{text('身份与账号', 'Role & username')}</span>
+                    </button>
+                  </li>
+                  <li className="cp-auth-step-line is-done" aria-hidden="true" />
+                  <li className="cp-auth-step-item is-active" aria-current="step">
+                    <span className="cp-auth-step-num">2</span>
+                    <span>{text('设置密码', 'Set password')}</span>
+                  </li>
+                </ol>
+                <span className="cp-auth-step-summary" title={trimmedUsername}>
+                  {accountTier === 'developer' ? text('开发者', 'Dev') : text('普通', 'Std')} · {trimmedUsername}
+                </span>
+              </div>
+
+              <div className="cp-auth-field">
+                <div className="cp-auth-label-row">
+                  <label htmlFor="cp-auth-password">{text('密码（至少 8 位即可）', 'Password (8+ chars)')}</label>
+                  <span className="cp-auth-inline-hint">{text('不强制大小写/特殊符号', 'No symbol rules')}</span>
+                </div>
+                <div className="cp-auth-field-control">
+                  <div className="cp-auth-input-wrap">
+                    <input
+                      ref={passwordRef}
+                      id="cp-auth-password"
+                      name="password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      aria-invalid={showPasswordWeakError || undefined}
+                      className="cp-auth-input has-trailing"
+                      placeholder={text('好记的 8 位以上短语即可', 'Any memorable 8+ char passphrase')}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      onBlur={() => setTouched((prev) => ({ ...prev, password: true }))}
+                    />
+                    <button
+                      type="button"
+                      className="cp-auth-eye-btn"
+                      aria-pressed={showPassword}
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? text('隐藏密码', 'Hide password') : text('显示密码', 'Show password')}
+                    >
+                      <span key={showPassword ? 'eye-off' : 'eye'} className="cp-auth-icon-swap">
+                        <Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="cp-auth-strength cp-auth-strength--compact" aria-live="polite">
+                    <div className="cp-auth-strength-bars" aria-hidden="true">
+                      {[1, 2, 3].map((idx) => (
+                        <span
+                          key={idx}
+                          className={`cp-auth-strength-seg${
+                            strength.tier >= idx
+                              ? strength.tier === 1
+                                ? showPasswordWeakError
+                                  ? ' is-weak'
+                                  : ' is-pending'
+                                : strength.tier === 2
+                                  ? ' is-good'
+                                  : ' is-strong'
+                              : ''
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <span
+                      className={`cp-auth-strength-note${
+                        strength.tier === 3 ? ' is-strong' : showPasswordWeakError ? ' is-weak' : ''
+                      }`}
+                    >
+                      {text(strength.zh, strength.en)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="cp-auth-field">
+                <div className="cp-auth-label-row">
+                  <label htmlFor="cp-auth-confirm">{text('确认密码', 'Confirm password')}</label>
+                  {confirmMismatch && (
+                    <span className="cp-auth-inline-hint is-error">
+                      {text('两次输入的密码不一致', 'Passwords do not match')}
+                    </span>
+                  )}
+                  {confirmMatched && (
+                    <span className="cp-auth-inline-hint is-ok">{text('✓ 密码一致', '✓ Matched')}</span>
+                  )}
+                </div>
+                <div className="cp-auth-input-wrap">
+                  <input
+                    ref={confirmRef}
+                    id="cp-auth-confirm"
+                    name="confirm_password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    aria-invalid={confirmMismatch || undefined}
+                    className="cp-auth-input"
+                    placeholder="••••••••"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    onBlur={() => setTouched((prev) => ({ ...prev, confirm: true }))}
+                  />
+                </div>
+              </div>
+
+              <div className="cp-auth-stage-footer">{renderOptionsRow()}</div>
             </div>
           )}
-
-          <div className="cp-auth-options-row">
-            <button
-              type="button"
-              role="checkbox"
-              aria-checked={rememberMe}
-              className={`cp-auth-checkbox-label${rememberMe ? ' is-checked' : ''}`}
-              onClick={() => setRememberMe((v) => !v)}
-            >
-              <span className="cp-auth-check-box" aria-hidden="true">
-                {rememberMe && (
-                  <span className="cp-auth-icon-swap">
-                    <Icon name="check" size={11} />
-                  </span>
-                )}
-              </span>
-              <span>{text('记住此设备（30 天免登）', 'Keep me signed in (30 days)')}</span>
-            </button>
-            <span className="cp-auth-session-pill">
-              <Icon name="shield-check" size={14} />
-              <span>{text('HttpOnly 会话', 'HttpOnly cookie')}</span>
-            </span>
-          </div>
         </div>
 
         <div className="cp-auth-submit-zone">
@@ -605,23 +768,54 @@ export default function AccountForm({
             </div>
           </div>
 
-          <button
-            type="submit"
-            className="cp-auth-primary-btn"
-            disabled={busy || cooldown > 0}
-            aria-busy={busy || undefined}
-          >
-            {busy && <span className="cp-auth-spinner" aria-hidden="true" />}
-            <span>
-              {busy
-                ? text('正在安全验证…', 'Verifying…')
-                : cooldown > 0
-                  ? text(`安全冷却中 (${formatCountdown(cooldown)})`, `Cooldown (${formatCountdown(cooldown)})`)
-                  : mode === 'login'
-                    ? text('登录工作区 →', 'Sign in to workspace →')
-                    : text('创建账号并生成恢复码 →', 'Create account & recovery code →')}
-            </span>
-          </button>
+          {mode === 'register' && registerStep === 2 ? (
+            <div className="cp-auth-step-actions">
+              <button
+                type="button"
+                className="cp-auth-secondary-btn cp-auth-step-back-btn"
+                data-testid="cp-register-prev-btn"
+                disabled={busy}
+                onClick={goToRegisterStep1}
+              >
+                {text('← 上一步', '← Back')}
+              </button>
+              <button
+                type="submit"
+                className="cp-auth-primary-btn"
+                data-testid="cp-register-submit-btn"
+                disabled={busy || cooldown > 0}
+                aria-busy={busy || undefined}
+              >
+                {busy && <span className="cp-auth-spinner" aria-hidden="true" />}
+                <span>
+                  {busy
+                    ? text('正在安全验证…', 'Verifying…')
+                    : cooldown > 0
+                      ? text(`安全冷却中 (${formatCountdown(cooldown)})`, `Cooldown (${formatCountdown(cooldown)})`)
+                      : text('创建账号并生成恢复码 →', 'Create account & recovery code →')}
+                </span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="submit"
+              className="cp-auth-primary-btn"
+              data-testid={mode === 'register' ? 'cp-register-next-btn' : undefined}
+              disabled={busy || cooldown > 0}
+              aria-busy={busy || undefined}
+            >
+              {busy && <span className="cp-auth-spinner" aria-hidden="true" />}
+              <span>
+                {busy
+                  ? text('正在安全验证…', 'Verifying…')
+                  : cooldown > 0
+                    ? text(`安全冷却中 (${formatCountdown(cooldown)})`, `Cooldown (${formatCountdown(cooldown)})`)
+                    : mode === 'login'
+                      ? text('登录工作区 →', 'Sign in to workspace →')
+                      : text('下一步：设置密码 →', 'Next: Set password →')}
+              </span>
+            </button>
+          )}
         </div>
       </form>
 

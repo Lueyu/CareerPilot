@@ -8,15 +8,7 @@ import pytest
 
 from app.main import app
 from app.models import DecisionRecord, TraceSpan, Workspace
-from app.services.tracing import (
-    add_span,
-    build_span_tree,
-    export_trace_otlp,
-    finish_trace,
-    serialize_span_node,
-    start_trace,
-    summarize_trace_cache,
-)
+from app.ai.telemetry.tracing import add_span, build_span_tree, export_trace_otlp, finish_trace, serialize_span_node, start_trace, summarize_trace_cache
 
 pytestmark = pytest.mark.usefixtures("enrolled_default_owner")
 
@@ -209,12 +201,10 @@ async def test_k3_runtime_study_chat_emits_live_span_tree_with_react_and_healed_
     from app.config import get_settings
     from app.db import get_session
     from app.models import StudyMessage
-    from app.services import (
-        agent_tools,
-        llm as llm_service,
-        private_model_billing as billing,
-        study_chat as chat_worker,
-    )
+    from app.domains.study import chat as chat_worker
+    from app.ai.harness import tools as agent_tools
+    from app.ai.llm import adapter as llm_service
+    from app.ai.llm import billing
     from model_transport_fixtures import install_model_transport
 
     class _SettingsProxy:
@@ -370,7 +360,7 @@ async def test_k3_persist_trace_links_round_3_and_context_shrink_to_llm_parents(
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from app.models import StudyMessage, StudySession
-    from app.services import study_chat as chat_worker
+    from app.domains.study import chat as chat_worker
 
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
     monkeypatch.setattr(chat_worker, "SessionLocal", factory)

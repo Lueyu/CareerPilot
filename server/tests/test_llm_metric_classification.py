@@ -5,7 +5,7 @@ import httpx
 import pytest
 from model_transport_fixtures import install_model_transport
 
-from app.services.llm import AgentAdapter, prompt_messages
+from app.ai.llm.adapter import AgentAdapter, prompt_messages
 
 CONFIG = {'provider': 'fixture', 'model': 'fixture-model',
           'base_url': 'https://fixture.invalid/v1', 'api_key': 'SECRET_KEY'}
@@ -116,7 +116,7 @@ async def test_explicit_transport_fixture_writes_no_metric(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_stream_metric_records_first_content_not_headers(monkeypatch):
-    from app.services.llm_stream import ChatCompletionStream
+    from app.ai.llm.stream import ChatCompletionStream
 
     body = (b'data: {"choices":[{"index":0,"delta":{"content":"ok"}}]}\n\n'
             b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'

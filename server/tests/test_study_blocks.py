@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from app.services.study_blocks import extract_blocks, teaching_diagram_fallback, wants_teaching_diagram
+from app.domains.study.blocks import extract_blocks, teaching_diagram_fallback, wants_teaching_diagram
 
 
 def reply(block):

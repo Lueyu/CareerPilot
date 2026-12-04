@@ -25,7 +25,7 @@ from app.db import get_session
 from app.main import app
 from app.models import ApiRateBucket, User
 from app.models.public_auth import PublicAccount, PublicSession
-from app.services import api_rate_limits as service
+from app.platform.runtime import rate_limits as service
 
 
 def policy(*, burst=10, daily=100, llm_burst=1, llm_daily=100):
@@ -102,7 +102,7 @@ async def test_failed_auth_or_scope_spoof_does_not_drain_victim(api):
 @pytest.mark.asyncio
 async def test_actual_llm_route_zero_paid_work_and_no_partial_write_debit(api, monkeypatch, caplog):
     from app.api.v1 import settings as settings_api
-    from app.services.llm import LLMCallResult
+    from app.ai.llm.adapter import LLMCallResult
 
     client, cfg, factory, workspace = api
     cfg.api_rate_limits = policy(burst=2)
@@ -246,7 +246,7 @@ import asyncio,json,os
 from fastapi import HTTPException
 from app.config import ApiRatePolicy
 from app.db import SessionLocal,engine
-from app.services.api_rate_limits import admit
+from app.platform.runtime.rate_limits import admit
 async def main():
     async with SessionLocal() as db:
         try:
@@ -298,7 +298,7 @@ async def test_expired_state_cleanup_keeps_current_day_rows(api, monkeypatch):
 @pytest.mark.asyncio
 async def test_registered_cookie_subject_origin_guard_and_native_reject_before_forward(api, monkeypatch):
     from app.api import public_native
-    from app.services.public_identity import credential_digest
+    from app.domains.public.identity import credential_digest
 
     _, cfg, factory, workspace = api
     origin = "http://127.0.0.1:18903"

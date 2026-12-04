@@ -14,9 +14,9 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from app.models import Exam, ExamAnswer, ExamQuestion, Question, ScoringRun, ScoringStep, Skill
-from app.services import assessment_jobs as jobs
-from app.services.assessment_rubric import JUDGE_VERSION, AssessmentJudgeError, validate_judgement
-from app.services.assessment_versions import question_snapshot
+from app.domains.assessment import jobs
+from app.ai.eval.rubric_contract import JUDGE_VERSION, AssessmentJudgeError, validate_judgement
+from app.domains.assessment.versions import question_snapshot
 
 
 async def prepared(session, workspace, monkeypatch, count=1):
@@ -229,7 +229,7 @@ async def test_project_and_assessment_share_the_global_model_slot(db_session, te
 async def test_model_result_survives_database_publication_failure_without_second_model_call(db_session, test_workspace, monkeypatch, tmp_path):
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    from app.services import assessment_worker as worker
+    from app.domains.assessment import worker
 
     exam, run, _ = await prepared(db_session, test_workspace, monkeypatch)
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
@@ -274,7 +274,7 @@ async def test_failed_finalize_rolls_back_all_side_effects_and_retries_once(db_s
 
     from app.api.v1 import exams
     from app.models import CompetencySnapshot, Evidence, LearningTask, SkillState
-    from app.services import assessment_worker as worker
+    from app.domains.assessment import worker
 
     exam, run, _ = await prepared(db_session, test_workspace, monkeypatch, count=2)
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)

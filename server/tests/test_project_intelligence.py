@@ -50,7 +50,7 @@ async def finish(session, ws, row, revision='a' * 40):
     run.report={**run.report,'claims':[{'id':'c1','citations':[citation]}]}
     row.latest_valid_analysis_id=run.id
     await session.flush()
-    from app.services.project_candidates import invalidate_changed_sources, publish_candidates, review_candidates
+    from app.domains.project.candidates import invalidate_changed_sources, publish_candidates, review_candidates
     await invalidate_changed_sources(session,row,None,revision)
     candidates=await publish_candidates(session,run,[{'fact_key':'issue-I1','mtype':'ProjectIssue','kind':'issue',
         'issue_id':'I1','content':run.report['issues'][0]['title'],'claim_ids':['c1'],'fact_type':'CODE_OBSERVED'}])
@@ -80,7 +80,7 @@ async def test_analysis_create_idempotency_ownership_and_no_evidence(db_session,
 async def test_analysis_versions_publish_scoped_memory_not_mastery(db_session, test_workspace):
     row = await project(db_session, test_workspace)
     first = await finish(db_session, test_workspace, row)
-    from app.services.project_context import build_project_context
+    from app.domains.project.context import build_project_context
     frozen = (await build_project_context(db_session, test_workspace.id, [row.id]))[0]
     assert any(f.get('analysis_id') == first.id for f in frozen['facts'])
     assert all(f['source'] == 'repository_observation' for f in frozen['facts'] if f.get('analysis_id'))
@@ -97,7 +97,7 @@ async def test_memory_correction_keeps_provenance_and_dismissal_removes_prompt_c
     row = await project(db_session, test_workspace)
     run = await finish(db_session, test_workspace, row)
     from app.api.v1 import memory
-    from app.services.project_context import build_project_context
+    from app.domains.project.context import build_project_context
     issue = await db_session.scalar(select(MemoryItem).where(MemoryItem.workspace_id == test_workspace.id, MemoryItem.mtype == 'ProjectIssue'))
     corrected = await memory.correct_memory(issue.id, memory.CorrectReq(content='用户纠正：这是刻意保留的扩展点，需要追问设计取舍。'), ws=test_workspace, session=db_session)
     new = await db_session.get(MemoryItem, corrected['id'])
@@ -169,7 +169,7 @@ async def test_deleting_project_archives_active_project_memories(db_session, tes
 async def test_legacy_failure_and_restart_keep_last_confirmed_memory(db_session, test_workspace, monkeypatch):
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    from app.services import project_deep_analysis
+    from app.domains.project import deep_analysis as project_deep_analysis
     api = api_module()
     monkeypatch.setattr(api, 'SessionLocal', async_sessionmaker(db_session.bind, expire_on_commit=False))
     row = await project(db_session, test_workspace)
@@ -206,7 +206,8 @@ async def test_issue_question_review_and_actual_answer_are_the_only_personal_evi
     from app.api.v1 import bank, exams
     from app.api.v1 import question_generation as generation
     from app.models import ExamQuestion, LearningTask, Question
-    from app.services import assessment_jobs, assessment_worker
+    from app.domains.assessment import jobs as assessment_jobs
+    from app.domains.assessment import worker as assessment_worker
     row = await project(db_session, test_workspace)
     run = await finish(db_session, test_workspace, row)
     if not await db_session.scalar(select(Skill).where(Skill.key == 'backend')):

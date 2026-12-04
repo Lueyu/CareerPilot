@@ -138,7 +138,7 @@ async def test_old_completed_tasks_backfill_without_reviving_ignored_records(db_
 @pytest.mark.asyncio
 @pytest.mark.parametrize("verdict", ["WRONG", "CORRECT"])
 async def test_task_links_actual_rubric_answer_and_evidence_once(db_session, test_workspace, verdict):
-    from app.services import planner
+    from app.domains.learning import planner
     skill = Skill(key="test-source-" + uuid4().hex[:12], name="Fixture RAG")
     q = Question(short_code="fixture-" + uuid4().hex[:12], workspace_id=test_workspace.id,
                  title="How do you measure retrieval recall?", topic="rag", skill=skill,
@@ -228,7 +228,7 @@ async def test_teaching_uses_source_observation_and_keeps_private_material_scope
     import json
 
     from app.models import Workspace
-    from app.services.teaching import build_teaching_content
+    from app.domains.study.seven_step_teaching import build_teaching_content
     task, skill = await task_fixture(db_session, test_workspace)
     other = Workspace(slug="other-" + uuid4().hex[:10], name="Other private workspace")
     db_session.add(other)
@@ -239,7 +239,7 @@ async def test_teaching_uses_source_observation_and_keeps_private_material_scope
     task.content = {"observation": {"answer_excerpt": "SOURCE_ANSWER_SENTINEL",
         "criterion": "检索评估", "criterion_detail": "SOURCE_RUBRIC_SENTINEL"}}
     await db_session.flush()
-    from app.services.llm import LLMCallResult
+    from app.ai.llm.adapter import LLMCallResult
 
     class CapturingAdapter:
         active = True
@@ -260,7 +260,7 @@ async def test_teaching_uses_source_observation_and_keeps_private_material_scope
 async def test_retest_pass_does_not_verify_legacy_title_only_gap(db_session, test_workspace, matching_title):
     import datetime as dt
 
-    from app.services.learning_loop import complete_retest_for_exam
+    from app.domains.learning.loop import complete_retest_for_exam
     task, skill = await task_fixture(db_session, test_workspace, "RETEST")
     task.source_criterion = "检索评估"
     task.content = {"source_criterion_covered": matching_title, "assessment_scope": "Fixture scope"}

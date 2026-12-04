@@ -6,22 +6,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import LearningTask, Workspace
 from app.models.learning_feedback import LearningGoal
-from app.services.daily_learning_plan import (
-    AGENT_INTERVIEW_SPRINT,
-    DEFAULT_CAPACITY,
-    MAX_DAYS,
-    PREFERENCE_KEY,
-    PlanItem,
-    next_workday,
-    pace_baseline,
-)
-from app.services.personal_daily_learning_plan import DEFAULT_DEADLINE, build_plan
-from app.services.task_memory import record_daily_plan_evidence
+from app.domains.learning.daily_plan import AGENT_INTERVIEW_SPRINT, DEFAULT_CAPACITY, MAX_DAYS, PREFERENCE_KEY, PlanItem, next_workday, pace_baseline
+from app.domains.learning.personal_daily_plan import DEFAULT_DEADLINE, build_plan
+from app.domains.learning.task_memory import record_daily_plan_evidence
 
 router = APIRouter(prefix='/learning/daily-plan', tags=['daily-learning-plan'])
 LOCAL_TIME = timezone(timedelta(hours=8))

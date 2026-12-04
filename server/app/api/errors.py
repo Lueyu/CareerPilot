@@ -15,12 +15,8 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 
 from app.api.error_catalog import ERROR_CATALOG, build_error_object, summarize_validation_errors
-from app.i18n import negotiated_language
-from app.observability import (
-    RequestContextMiddleware,
-    current_correlation_id,
-    new_correlation_id,
-)
+from app.platform.i18n.core import negotiated_language
+from app.ai.telemetry.http_middleware import RequestContextMiddleware, current_correlation_id, new_correlation_id
 
 logger = logging.getLogger(__name__)
 _CODES = {400: "BAD_REQUEST", 401: "UNAUTHORIZED", 403: "FORBIDDEN", 404: "NOT_FOUND",
@@ -150,7 +146,7 @@ def error_response(
         retry_after=retry_after,
     )
     try:
-        from app.services.diagnostics import schedule_api_error_diagnostic
+        from app.ai.telemetry.diagnostics import schedule_api_error_diagnostic
 
         schedule_api_error_diagnostic(
             path=str(scope.get("path") or ""),

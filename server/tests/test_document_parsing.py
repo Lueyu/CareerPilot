@@ -10,11 +10,11 @@ from PIL import Image, ImageDraw, ImageFont
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from app.services import document_worker as worker
-from app.services.document_policy import PERSONAL_POLICY, PUBLIC_POLICY, ErrorKind, ParseRejected
-from app.services.document_runner import parse_document
-from app.services.public_library_extract import extract as public_extract
-from app.services.text_extract import extract_many, extract_one
+from app.platform.documents import worker
+from app.platform.documents.policy import PERSONAL_POLICY, PUBLIC_POLICY, ErrorKind, ParseRejected
+from app.platform.documents.runner import parse_document
+from app.domains.public.library_extract import extract as public_extract
+from app.platform.documents.text_extract import extract_many, extract_one
 
 
 def docx_bytes(extra=0):

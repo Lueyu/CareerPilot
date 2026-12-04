@@ -14,7 +14,7 @@ from test_study_chat_attempts import generation as generation
 from app import db
 from app.api.v1 import study_chat
 from app.models import Question, StudyMessage, StudySession
-from app.services import study_chat as worker
+from app.domains.study import chat as worker
 
 ROUTE = "/api/v1/ops/study-chat/messages"
 TOKEN = 'owner"</script><script>window.injected=true</script>'

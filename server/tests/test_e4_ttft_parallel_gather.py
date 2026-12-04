@@ -9,12 +9,14 @@ import pytest
 from sqlalchemy import delete, func, select
 
 from app.models import ImportSession, JdSource, Project, Question, SearchChunk, StudyNote, StudyNoteVersion, StudySession
-from app.services import hybrid_rag, study_chat as worker
+from app.domains.study import chat as worker
+from app.ai import rag as hybrid_rag
 
 
 @pytest.mark.asyncio
 async def test_e4_gather_sources_runs_concurrently_with_separate_sessions(db_session, test_workspace, monkeypatch):
-    from app.services import memory_context, study_project_evidence
+    from app.domains.study import project_evidence as study_project_evidence
+    from app.ai.memory import long_term as memory_context
 
     proj = Project(
         workspace_id=test_workspace.id,

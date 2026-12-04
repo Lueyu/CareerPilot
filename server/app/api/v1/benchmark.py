@@ -5,19 +5,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import JdSource, JobStandard, Skill, Workspace
-from app.services.benchmark_jd import build_targets, parse_jd
-from app.services.competency import recompute_skill_states
-from app.services.industry_taxonomy import (
-    ensure_workspace_skills,
-    seniority_label,
-    sync_workspace_skills_from_profile,
-)
-from app.services.tenant_standard import tenant_standard, uses_tenant_standard
-from app.services.tracing import add_span, emit_event, finish_trace, start_trace
+from app.domains.bank.benchmark_jd import build_targets, parse_jd
+from app.domains.assessment.competency import recompute_skill_states
+from app.domains.bank.taxonomy import ensure_workspace_skills, seniority_label, sync_workspace_skills_from_profile
+from app.domains.bank.tenant_standard import tenant_standard, uses_tenant_standard
+from app.ai.telemetry.tracing import add_span, emit_event, finish_trace, start_trace
 
 router = APIRouter()
 

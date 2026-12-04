@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import podcast_voice as voice
+from app.domains.podcast import voice
 
 
 def test_bilingual_phrases_preserve_technical_terms_and_select_narrators():

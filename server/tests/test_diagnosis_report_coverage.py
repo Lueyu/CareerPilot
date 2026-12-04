@@ -14,7 +14,8 @@ from app.api.v1 import exams
 from app.config import get_settings
 from app.main import app
 from app.models import Evidence, Exam, ScoringRun
-from app.services import assessment_jobs, assessment_worker
+from app.domains.assessment import jobs as assessment_jobs
+from app.domains.assessment import worker as assessment_worker
 
 
 async def completed_exam(session, workspace, outbox):
@@ -68,7 +69,7 @@ async def test_deep_coverage_preserves_official_assessment(
     evidence = (await db_session.execute(evidence_query)).all()
     assert [row.source_ref for row in evidence] == [f"exam:{exam_id}#q1", f"exam:{exam_id}#q2"]
 
-    from app.services.llm import LLMCallResult
+    from app.ai.llm.adapter import LLMCallResult
 
     complete = AsyncMock(side_effect=[
         LLMCallResult(ok=True, content=json.dumps({"per_question": output})) for output in model_outputs
