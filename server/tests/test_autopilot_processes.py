@@ -26,9 +26,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from app.models import AnalysisStep, AppSetting, Base, Project, ProjectAnalysis, WorkerHeartbeat, Workspace
-from app.services import project_autopilot_engine as analysis_engine
-from app.services import project_jobs as jobs
-from app.services.project_autopilot_config import CONSENT_VERSION
+from app.domains.project import autopilot as analysis_engine
+from app.domains.project import jobs
+from app.domains.project.autopilot.config import CONSENT_VERSION
 
 SERVER = Path(__file__).resolve().parents[1]
 ROOT = SERVER.parent
@@ -41,8 +41,8 @@ HARNESS = r'''
 import asyncio,json,os,sys,time
 from pathlib import Path
 sys.path[:0]=json.loads(os.environ['FIXTURE_PYTHON_PATHS'])
-from app.services import project_autopilot_engine as analysis
-from app.services.llm import AgentAdapter
+from app.domains.project import autopilot as analysis
+from app.ai.llm.adapter import AgentAdapter
 import httpx
 
 async def forbidden(*args,**kwargs):
@@ -82,7 +82,7 @@ async def execute(stage,inputs,runtime):
 
 analysis.plan_steps=plan
 analysis.execute_stage=execute
-from app import project_worker
+from app.entrypoints.workers import project_worker
 lease_seconds = 10 if os.name == 'nt' else 1.2
 heartbeat_seconds = .5 if os.name == 'nt' else .2
 asyncio.run(project_worker.serve(poll_seconds=.05, lease_seconds=lease_seconds, heartbeat_seconds=heartbeat_seconds))
@@ -179,7 +179,7 @@ async def process_fixture(tmp_path, request):
     async with factory() as session:
         from credential_fixtures import enroll_token
 
-        from app.services.recovery_control import provision_known_installation
+        from app.platform.runtime.recovery_control import provision_known_installation
 
         await provision_known_installation(session)
         await enroll_token(session, token)

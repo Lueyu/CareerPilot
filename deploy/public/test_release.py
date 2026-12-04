@@ -144,12 +144,26 @@ def fixture_sources(work, ops):
     shutil.copyfile(ROOT / "server" / "migrations" / "20261128_recovery_control.sql",
                     work / "server" / "migrations" / "20261128_recovery_control.sql")
     write(work / "server" / "app" / "public_main.py",
-          "from app.services import interview_import_text, text_extract\n" + PUBLIC_MAIN)
-    for name in ("interview_import_text", "text_extract", "feedback_delivery"):
-        write(work / "server" / "app" / "services" / f"{name}.py", "# fixture helper\n")
-    write(work / "server" / "app" / "seed.py", "raise AssertionError('legacy seed')\n")
+          "from app.platform.documents import import_text, text_extract\n" + PUBLIC_MAIN)
+    write(work / "server" / "app" / "platform" / "__init__.py", "")
+    write(work / "server" / "app" / "platform" / "documents" / "__init__.py", "")
+    for name in ("import_text", "text_extract"):
+        write(work / "server" / "app" / "platform" / "documents" / f"{name}.py", "# fixture helper\n")
+    write(work / "server" / "app" / "platform" / "security" / "__init__.py", "")
+    write(work / "server" / "app" / "platform" / "security" / "feedback_delivery.py", "# fixture helper\n")
+    write(work / "server" / "app" / "platform" / "runtime" / "__init__.py", "")
+    write(work / "server" / "app" / "platform" / "runtime" / "readiness.py", "# fixture helper\n")
+    write(work / "server" / "app" / "platform" / "runtime" / "failure_signals.py", "# fixture helper\n")
+    write(work / "server" / "app" / "ai" / "__init__.py", "")
+    write(work / "server" / "app" / "ai" / "telemetry" / "__init__.py", "")
+    write(work / "server" / "app" / "ai" / "telemetry" / "http_middleware.py", "# fixture helper\n")
+    write(work / "server" / "app" / "ai" / "telemetry" / "metrics.py", "# fixture helper\n")
+    write(work / "server" / "app" / "entrypoints" / "__init__.py", "")
+    write(work / "server" / "app" / "entrypoints" / "workers" / "__init__.py", "")
+    write(work / "server" / "app" / "entrypoints" / "workers" / "alert_worker.py", "# fixture helper\n")
+    write(work / "server" / "app" / "entrypoints" / "seed.py", "raise AssertionError('legacy seed')\n")
     write(work / "server" / "app" / "data" / "bank.json", '{"fixture": "private"}\n')
-    write(work / "server" / "app" / "services" / "unlisted_fixture.py", "# excluded\n")
+    write(work / "server" / "app" / "domains" / "unlisted_fixture.py", "# excluded\n")
     write(work / "web" / "package.json",
           '{"name":"seed-fixture","scripts":{"build:seed":"node src/seed/build.ts"}}\n')
     write(work / "web" / "package-lock.json",
@@ -214,7 +228,7 @@ from pathlib import Path
 os.environ["DATABASE_URL"] = "postgresql+asyncpg://seed_fixture:synthetic-only@127.0.0.1:1/seed_fixture"
 os.environ["API_TOKEN"] = "synthetic-seed-packaging-owner-token"
 from app.public_main import app
-from app.services import untrusted_source
+from app.ai.harness.context import untrusted_envelope as untrusted_source
 
 paths = app.openapi()["paths"]
 assert "get" in paths["/api/v1/coach/notes/{note_id}/versions/{version_id}"]

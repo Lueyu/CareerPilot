@@ -12,7 +12,7 @@ from app.api.v1 import study_chat as api
 from app.config import get_settings
 from app.models.project import Project
 from app.models.study_chat import StudyMessage
-from app.services import study_chat as engine
+from app.domains.study import chat as engine
 
 
 @pytest.mark.asyncio
@@ -67,7 +67,7 @@ async def test_manual_strong_unavailable_and_budget_do_not_fabricate_results(mon
 
 @pytest.mark.asyncio
 async def test_structured_repair_records_each_generation_and_caps_calls(monkeypatch, db_session, test_workspace):
-    from app.services.llm import AgentAdapter, LLMCallResult
+    from app.ai.llm.adapter import AgentAdapter, LLMCallResult
     db, ws = db_session, test_workspace
     monkeypatch.setattr(engine, "SessionLocal", async_sessionmaker(db.bind, expire_on_commit=False))
     async def config():
@@ -92,7 +92,7 @@ async def test_structured_repair_records_each_generation_and_caps_calls(monkeypa
 def test_pinned_remote_snapshot_does_not_confuse_changed_or_uncited_code():
     import hashlib
 
-    from app.services.study_project_evidence import snapshot_excerpts
+    from app.domains.study.project_evidence import snapshot_excerpts
     value = "def release_job():\n    return True"
     source = {"content":value,"path":"worker.py","content_sha256":hashlib.sha256(value.encode()).hexdigest(),"source_revision":"a"*40}
     run = SimpleNamespace(id=3, generation=1,source_revision="a"*40,snapshot={"files":[source]})
@@ -106,8 +106,8 @@ def test_pinned_remote_snapshot_does_not_confuse_changed_or_uncited_code():
 
 
 def test_long_thread_budget_preserves_latest_question_and_older_source_ids():
-    from app.services.study_chat import fit_messages
-    from app.services.token_counter import DEFAULT_TOKEN_COUNTER
+    from app.domains.study.chat import fit_messages
+    from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
     material = {"turns":[{"id":i,"speaker":"user","text":"重复的背景"*1200} for i in range(10)]}
     fitted = fit_messages(material,"这一步为什么重复？","中文教学",16000)
     assert fitted[0] == {"role": "system", "content": "中文教学"}
@@ -118,7 +118,7 @@ def test_long_thread_budget_preserves_latest_question_and_older_source_ids():
 
 
 def test_short_search_terms_are_identifier_words():
-    from app.services.study_project_evidence import term_hit
+    from app.domains.study.project_evidence import term_hit
     assert term_hit("rag", "get_rag_context")
     assert not term_hit("rag", "coverage_for_scan")
 

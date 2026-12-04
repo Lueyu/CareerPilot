@@ -14,16 +14,9 @@ from sqlalchemy import delete
 
 from app.main import app
 from app.models import Exam, Question, Skill, Workspace
-from app.services.assessment_versions import question_snapshot
-from app.services.interview_exam import (
-    CANONICAL_FORMATS,
-    InterviewExamConfig,
-    LiveExamQuestionSchema,
-    LiveRubricPoint,
-    answer_format,
-    validate_and_build_live_question,
-)
-from app.services.prompt_registry import PROMPT_REGISTRY, diff_manifests
+from app.domains.assessment.versions import question_snapshot
+from app.domains.assessment.exams import CANONICAL_FORMATS, InterviewExamConfig, LiveExamQuestionSchema, LiveRubricPoint, answer_format, validate_and_build_live_question
+from app.ai.llm.prompts import PROMPT_REGISTRY, diff_manifests
 
 
 def _client() -> httpx.AsyncClient:

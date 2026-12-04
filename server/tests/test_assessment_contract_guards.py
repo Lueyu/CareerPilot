@@ -5,9 +5,9 @@ from fastapi import HTTPException
 from test_assessment_queue import make_exam
 
 from app.models import Question
-from app.services import assessment_jobs as jobs
-from app.services.assessment_versions import question_snapshot
-from app.services.assessment_worker import rule_result
+from app.domains.assessment import jobs
+from app.domains.assessment.versions import question_snapshot
+from app.domains.assessment.worker import rule_result
 
 
 @pytest.mark.parametrize('rubric',[{'answer_index':True,'max_points':5},{'answer_index':2,'max_points':5},

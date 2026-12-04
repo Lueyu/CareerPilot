@@ -27,10 +27,10 @@ C3_SPEC = {
             "`cache_savings_cny` 字段导致缓存省钱无账可查；评分链路也缺少按题目/作答/Rubric/模型五元组索引的确定性缓存表。"
         ),
         "map_position": (
-            "`server/app/services/study_chat.py`（消息组装顺序与 prefix key）→ "
-            "`server/app/services/llm_dialect.py`（Anthropic/OpenAI 缓存字段方言适配）→ "
-            "`server/app/services/llm.py` & `private_model_billing.py`（`cached_tokens` 折价计费）→ "
-            "`server/app/services/grading_cache.py` & `assessment_worker.py`（确定性评分缓存）。"
+            "`server/app/domains/study/chat/orchestrator.py`（消息组装顺序与 prefix key）→ "
+            "`server/app/ai/llm/dialect.py`（Anthropic/OpenAI 缓存字段方言适配）→ "
+            "`server/app/ai/llm/adapter/client.py` & `ai/llm/billing/`（`cached_tokens` 折价计费）→ "
+            "`server/app/domains/assessment/grading/cache.py` & `domains/assessment/worker/`（确定性评分缓存）。"
         ),
         "svg_diagram": """<svg viewBox="0 0 880 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="C3 前缀缓存与评分缓存双层节流架构">
   <rect x="8" y="8" width="864" height="234" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
@@ -74,14 +74,14 @@ C3_SPEC = {
         "core_mechanism": [
             "将静态 System Prompt 与 Tool 定义固定在消息数组最前部（实测多轮对话中 System SHA-256 唯一值数量严格为 `1`），动态日期/记忆/当前证据拼在后面。",
             "在 `ProviderDialect` 层按供应商能力注入缓存控制：`AnthropicDialect` 最多贴 4 个 `ephemeral` 断点（最后一条 Tool + 首段 System + 倒数第 2 条历史消息）；`OpenAIDialect` 仅当 URL 命中官方域或显式 `supports_prompt_cache_key=True` 时下发 `prompt_cache_key`。",
-            "账务与可观测闭环：`llm.py` 与 `private_model_billing.py` 拆出 `cached_tokens` 单独计价并落入 `agent_metrics` 新增 4 列（`cached_tokens`, `cache_creation_tokens`, `cache_hit_rate`, `cache_savings_cny`）。",
+            "账务与可观测闭环：`llm.py` 与 `ai/llm/billing/` 拆出 `cached_tokens` 单独计价并落入 `agent_metrics` 新增 4 列（`cached_tokens`, `cache_creation_tokens`, `cache_hit_rate`, `cache_savings_cny`）。",
             "评分缓存安全边界：`assessment_judge_cache` 以 SHA-256 键锁定题目版本、作答哈希、Rubric 版本、模型指纹、`judge_version`、`prompt_version` 和语言；一旦处于 `repair` 修复重评或影子校准显式禁用缓存，立刻 bypass；命中后重跑 `validate_judgement` 再返回且计 `model_calls = 0`。",
         ],
         "alternatives": [
             (
                 "全局统一往 OpenAI payload 里塞 `cache_control` / `prompt_cache_key`",
                 "严格 OpenAI 兼容网关配了 `extra=\"forbid\"`，遇到未知字段直接返回 HTTP 400 导致整条链路中断。",
-                "在 `llm_dialect.py` 按方言 + hostname 白名单/显式开关按需注入，零 400 兼容性风险。",
+                "在 `ai/llm/dialect.py` 按方言 + hostname 白名单/显式开关按需注入，零 400 兼容性风险。",
             ),
             (
                 "用 Redis 内存缓存在线评分结果",
@@ -121,8 +121,8 @@ C3_SPEC = {
     "code_walkthroughs": [
         {
             "step_title": "步 1：Anthropic 与 OpenAI 方言安全注入前缀缓存控制",
-            "file_path": "server/app/services/llm_dialect.py",
-            "line_range": "L183-L202, L318-L356",
+            "file_path": "server/app/ai/llm/dialect.py",
+            "line_range": "L148-L154",
             "context_note": "只在确定兼容的端点上启用对应语法，确保不因扩展字段把请求打挂。",
             "code": (
                 "def _apply_prefix_cache_options(\n"
@@ -148,8 +148,8 @@ C3_SPEC = {
         },
         {
             "step_title": "步 2：PostgreSQL 确定性评分缓存查表与 Rehydrate 重验",
-            "file_path": "server/app/services/grading_cache.py",
-            "line_range": "L119-L214, L216-L281",
+            "file_path": "server/app/domains/assessment/grading/cache.py",
+            "line_range": "L164-L199",
             "context_note": "缓存表命中后会重绑本次答卷的 `answer_revision_id` 并重跑 `validate_judgement` 校验。",
             "code": (
                 "row = (await db.execute(\n"
@@ -246,9 +246,9 @@ E4_SPEC = {
             "同时旧 `sync_workspace_library_chunks` 缺乏轻量级库状态指纹校验，热路径每次都要做多表加载和全行对比。"
         ),
         "map_position": (
-            "`POST /study/sessions/{id}/messages` → `study_chat._gather_sources`（`server/app/services/study_chat.py`）→ "
+            "`POST /study/sessions/{id}/messages` → `study_chat._gather_sources`（`server/app/domains/study/chat/orchestrator.py`）→ "
             "并行拉取 `collect_project_evidence` + `build_memory_context` + `JdSource`；其中 `hybrid_rag.sync_workspace_library_chunks` "
-            "（`server/app/services/hybrid_rag.py`）先查 `_workspace_sync_fingerprint`。"
+            "（`server/app/ai/rag/pipeline.py`）先查 `_workspace_sync_fingerprint`。"
         ),
         "svg_diagram": """<svg viewBox="0 0 880 245" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="E4 串行改并发取证与指纹快路径对比">
   <rect x="8" y="8" width="864" height="229" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
@@ -334,8 +334,8 @@ E4_SPEC = {
     "code_walkthroughs": [
         {
             "step_title": "步 1：_gather_sources 独立子会话并发扇出与逐枝计时",
-            "file_path": "server/app/services/study_chat.py",
-            "line_range": "L533-L579",
+            "file_path": "server/app/domains/study/chat/turn_loader.py",
+            "line_range": "L288-L334",
             "context_note": "只有单分支需要拉取时直接 await 省去 gather 调度开销；2+ 分支才派发并行任务。",
             "code": (
                 "async def _fetch_project():\n"
@@ -356,16 +356,16 @@ E4_SPEC = {
                 "    results = dict(zip(keys, raw_results))"
             ),
             "annotations": [
-                ("L534, L541, L551", "三条 `_fetch_*` 均通过 `_readonly_gather_session` 取独立只读子连接。"),
-                ("L535-L538", "高延迟倾向的项目取证额外套了 `asyncio.wait_for` 超时护栏，防止拖死整条首字响应链路。"),
-                ("L561-L566", "`_timed_branch` 自动写入 `branch_timings`，让慢在哪一路直接上 Trace 面板。"),
-                ("L575-L579", "单枝直等、多枝 `asyncio.gather` 并行，零多余任务创建成本。"),
+                ("L289, L296, L306", "三条 `_fetch_*` 均通过 `_readonly_gather_session` 取独立只读子连接。"),
+                ("L290-L293", "高延迟倾向的项目取证额外套了 `asyncio.wait_for` 超时护栏，防止拖死整条首字响应链路。"),
+                ("L316-L321", "`_timed_branch` 自动写入 `branch_timings`，让慢在哪一路直接上 Trace 面板。"),
+                ("L330-L334", "单枝直等、多枝 `asyncio.gather` 并行，零多余任务创建成本。"),
             ],
         },
         {
             "step_title": "步 2：Hybrid RAG 工作区级单 SQL 聚合指纹快速跳过",
-            "file_path": "server/app/services/hybrid_rag.py",
-            "line_range": "L771-L892",
+            "file_path": "server/app/ai/rag/indexer.py",
+            "line_range": "L285-L289",
             "context_note": "先用 1 条含标量子查询的轻SQL算出全库源表+切片表状态指纹，命中即跳过增量扫描。",
             "code": (
                 "cache_key = (str(getattr(engine_bind, 'url', 'default')), int(workspace_id), bool(has_pgvector))\n"
@@ -377,9 +377,9 @@ E4_SPEC = {
                 "        return {'synced': 0, 'skipped': cached[1], 'deleted': 0, 'fast_path': True}"
             ),
             "annotations": [
-                ("L777-L872", "`_workspace_sync_fingerprint` 在 `begin_nested()` 内计算 `Question`/`Skill`/`ImportSession`/`StudyNote`/`SearchChunk` 的行数与 `hashtext` 聚合元组，异常则回退安全全量比对。"),
-                ("L885", "缓存键带引擎 URL、工作区 ID 与 `pgvector` 状态，彻底隔离测试库/多实例/多工作区。"),
-                ("L888-L891", "指纹完全吻合直接 LRU `move_to_end` 并返回 `fast_path: True`，p50 从 61.72ms 降至 22.87ms（2.7x）。"),
+                ("L291-L386", "`_workspace_sync_fingerprint` 在 `begin_nested()` 内计算 `Question`/`Skill`/`ImportSession`/`StudyNote`/`SearchChunk` 的行数与 `hashtext` 聚合元组，异常则回退安全全量比对。"),
+                ("L399", "缓存键带引擎 URL、工作区 ID 与 `pgvector` 状态，彻底隔离测试库/多实例/多工作区。"),
+                ("L402-L405", "指纹完全吻合直接 LRU `move_to_end` 并返回 `fast_path: True`，p50 从 61.72ms 降至 22.87ms（2.7x）。"),
             ],
         },
     ],

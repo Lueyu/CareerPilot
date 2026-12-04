@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import pytest
 from test_project_autopilot_engine import runtime
 
-from app import project_worker as worker
-from app.services import project_autopilot_engine as api
-from app.services.llm import LLMCallResult
-from app.services.private_model_billing import BillingScope
+from app.entrypoints.workers import project_worker as worker
+from app.domains.project import autopilot as api
+from app.ai.llm.adapter import LLMCallResult
+from app.ai.llm.billing import BillingScope
 
 REPLY = LLMCallResult(ok=True, content=json.dumps({'observations': [], 'conflicts': [], 'unknowns': []}))
 

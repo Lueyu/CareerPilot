@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sys
 
-from app.services.rag_providers import get_embedding_provider, get_rerank_provider, resolve_fastembed_cache_dir
+from app.ai.rag.providers import get_embedding_provider, get_rerank_provider, resolve_fastembed_cache_dir
 
 
 def main() -> int:

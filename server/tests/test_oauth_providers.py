@@ -12,7 +12,7 @@ from sqlalchemy import delete
 from app.config import get_settings
 from app.main import app
 from app.models.auth import AuthAccount, AuthSession, AuthThrottle, OAuthState, UserIdentity
-from app.services import oauth_providers
+from app.platform.auth import oauth as oauth_providers
 
 
 @pytest_asyncio.fixture

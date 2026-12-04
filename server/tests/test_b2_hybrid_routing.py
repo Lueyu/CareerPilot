@@ -15,18 +15,11 @@ from acceptance.routing_b2_eval import BLIND_CASES, run_b2_routing_benchmark
 from app.api.v1 import study_chat as api
 from app.models.study_chat import StudyMessage
 from app.models.trace import DecisionRecord
-from app.services import intent_router as router_mod
-from app.services import study_chat as worker
-from app.services.intent_router import (
-    SHARED_SPEC_PATH,
-    _SEMANTIC_PROTOTYPES,
-    FlashIntentClassification,
-    load_shared_intent_spec,
-    parse_prompt_shared,
-    route_hybrid_intent,
-)
-from app.services.llm import LLMCallResult
-from app.services.private_model_billing import BillingScope, BudgetPolicyError
+from app.ai.harness import routing as router_mod
+from app.domains.study import chat as worker
+from app.ai.harness.routing import SHARED_SPEC_PATH, _SEMANTIC_PROTOTYPES, FlashIntentClassification, load_shared_intent_spec, parse_prompt_shared, route_hybrid_intent
+from app.ai.llm.adapter import LLMCallResult
+from app.ai.llm.billing import BillingScope, BudgetPolicyError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WEB_SHARED_SPEC_PATH = REPO_ROOT / "web" / "src" / "interview" / "chat" / "intent_routing_v1.json"

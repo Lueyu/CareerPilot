@@ -9,9 +9,10 @@ from test_private_model_billing import metered as metered
 
 from app.api.v1 import ops
 from app.main import app
-from app.services import failure_signals as signals
-from app.services import llm, tracing
-from app.services.secret_storage import SecretStorageError
+from app.platform.runtime import failure_signals as signals
+from app.ai.telemetry import tracing
+from app.ai.llm import adapter as llm
+from app.platform.auth.secret_storage import SecretStorageError
 
 
 @pytest.mark.asyncio
@@ -150,7 +151,7 @@ async def test_lease_exhaustion_keeps_one_unknown_budget_reservation(metered):
 
     from test_private_model_billing import Body
 
-    from app.services.lease_execution import ConfirmedLease, LostLease, run_with_lease
+    from app.platform.runtime.lease_execution import ConfirmedLease, LostLease, run_with_lease
     body=Body(stall=True)
     metered.transport(lambda request:httpx.Response(200,headers={'content-type':'text/event-stream'},stream=body))
     lease=ConfirmedLease.before_rpc(10)

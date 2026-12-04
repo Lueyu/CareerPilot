@@ -8,7 +8,7 @@ from test_question_generation import item  # noqa: F401 -- pytest 从模块命�
 
 from app.api.v1 import bank, question_generation
 from app.models import ImportItem, QuestionGeneration
-from app.services.question_review import approve_generated
+from app.domains.bank.question_review import approve_generated
 
 
 @pytest.mark.asyncio

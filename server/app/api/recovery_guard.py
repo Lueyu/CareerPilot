@@ -1,6 +1,6 @@
 """Protect private and registered API routes, including login and recovery."""
 from app.api.errors import error_response
-from app.services.recovery_control import RecoveryBlocked, require_normal
+from app.platform.runtime.recovery_control import RecoveryBlocked, require_normal
 
 
 class RecoveryGuardMiddleware:

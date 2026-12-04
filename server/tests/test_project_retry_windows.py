@@ -8,7 +8,7 @@ from sqlalchemy import select
 from test_project_jobs import setup_run
 
 from app.models import AnalysisStep
-from app.services import project_jobs as jobs
+from app.domains.project import jobs
 
 
 async def model_step(session, workspace):

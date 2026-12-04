@@ -7,8 +7,8 @@ from app.api.deps import get_workspace
 from app.db import get_session
 from app.main import app
 from app.models import Question, Workspace
-from app.services.assessment_versions import question_snapshot
-from app.services.learning_exposure import exposed_families
+from app.domains.assessment.versions import question_snapshot
+from app.domains.learning.exposure import exposed_families
 
 
 @pytest.mark.asyncio

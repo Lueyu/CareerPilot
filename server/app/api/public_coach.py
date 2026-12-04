@@ -12,32 +12,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.public_auth import current_workspace
 from app.db import get_session
-from app.i18n import message
+from app.platform.i18n.core import message
 from app.models.public_coach import CoachCandidate, CoachThread, CoachTurn
 from app.models.question import SOURCE_GENERATED, Question
 from app.models.study_chat import StudySession
 from app.models.study_notes import StudyNote, StudyNoteVersion
 from app.models.workspace import Workspace
-from app.services import note_store as notebook
-from app.services.public_coach import (
-    STUDY_ACTIONS,
-    TURN_LEASE,
-    Mode,
-    ThreadInput,
-    TurnInput,
-    admit_turn,
-    effective_status,
-    interview_actions,
-    now,
-    run_turn,
-    thread_candidates,
-    thread_turns,
-    turn_events,
-    turn_view,
-)
+from app.domains.study import note_store as notebook
+from app.domains.public.coach import STUDY_ACTIONS, TURN_LEASE, Mode, ThreadInput, TurnInput, admit_turn, effective_status, interview_actions, now, run_turn, thread_candidates, thread_turns, turn_events, turn_view
 
 router = APIRouter(prefix="/coach", tags=["public-coach"])
 Database = Annotated[AsyncSession, Depends(get_session)]

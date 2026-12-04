@@ -10,22 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_workspace
 from app.db import get_session
-from app.generation_i18n import saved_language
-from app.i18n import message as localized_message
-from app.i18n import request_language
+from app.platform.i18n.generation import saved_language
+from app.platform.i18n.core import message as localized_message
+from app.platform.i18n.core import request_language
 from app.models import AnalysisStep, AppSetting, MemoryItem, Project, ProjectAnalysis, WorkerHeartbeat, Workspace
-from app.services import project_candidates, project_jobs
-from app.services.project_autopilot_config import (
-    CONSENT_VERSION,
-    SOURCE_NOTICE,
-    model_fingerprint,
-    runtime_config,
-    settings_for,
-)
-from app.services.project_context import project_kind
-from app.services.project_memory import PROJECT_TYPES, source_excerpts
-from app.services.project_report_i18n import report_message
-from app.services.project_scheduler import versions
+from app.domains.project import candidates as project_candidates
+from app.domains.project import jobs as project_jobs
+from app.domains.project.autopilot.config import CONSENT_VERSION, SOURCE_NOTICE, model_fingerprint, runtime_config, settings_for
+from app.domains.project.context import project_kind
+from app.domains.project.memory import PROJECT_TYPES, source_excerpts
+from app.domains.project.report_i18n import report_message
+from app.domains.project.scheduler import versions
 
 router = APIRouter(tags=['project-autopilot'])
 utcnow = project_jobs.utcnow

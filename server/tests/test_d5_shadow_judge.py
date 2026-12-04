@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import get_settings
 from app.db import get_session
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.main import app
 from app.models import (
     Evidence,
@@ -24,10 +24,10 @@ from app.models import (
     Skill,
     SkillState,
 )
-from app.services.assessment_rubric import JUDGE_VERSION, compile_rubric
-from app.services.assessment_versions import mcq_rubric
-from app.services.shadow_judge import main as shadow_cli_main
-from app.services.shadow_judge import run_shadow_exam_review
+from app.ai.eval.rubric_contract import JUDGE_VERSION, compile_rubric
+from app.domains.assessment.versions import mcq_rubric
+from app.domains.assessment.grading.shadow_service import main as shadow_cli_main
+from app.domains.assessment.grading.shadow_service import run_shadow_exam_review
 from credential_fixtures import enroll_token
 from model_transport_fixtures import install_model_transport
 
@@ -255,7 +255,7 @@ async def test_shadow_review_api_read_only_on_config_changed_exam(
             "deepseek",
         )
 
-    monkeypatch.setattr("app.services.project_autopilot_config.runtime_config", _fake_runtime)
+    monkeypatch.setattr("app.domains.project.autopilot.config.runtime_config", _fake_runtime)
 
     judge_calls = 0
 
@@ -367,7 +367,7 @@ async def test_shadow_review_legacy_missing_frozen_and_non_official_source(
             "deepseek",
         )
 
-    monkeypatch.setattr("app.services.project_autopilot_config.runtime_config", _fake_runtime)
+    monkeypatch.setattr("app.domains.project.autopilot.config.runtime_config", _fake_runtime)
     install_model_transport(
         monkeypatch,
         httpx.MockTransport(

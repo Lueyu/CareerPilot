@@ -18,38 +18,31 @@ from app.api.v1.bank import BANK_IMPORT_EXTRACT_SYSTEM
 from app.api.v1.exams import DEEP_DIAG_FIX, DEEP_DIAG_SYSTEM
 from app.api.v1.memory import MEMORY_EXTRACT_SYSTEM
 from app.config import get_settings
-from app.generation_i18n import generation_message, with_output_language
-from app.i18n import message as localized_message
+from app.platform.i18n.generation import generation_message, with_output_language
+from app.platform.i18n.core import message as localized_message
 from app.models import PrivateModelCall
 from app.models.metric import AgentMetric
 from app.models.trace import Trace, TraceSpan
-from app.services import llm, private_model_billing
-from app.services.answer_gen import LLM_SYSTEM
-from app.services.assessment_worker import FILL_BLANK_SEMANTIC_SYSTEM
-from app.services.interview_exam import LIVE_EXAM_SYSTEM_PROMPT
-from app.services.interview_rewrite import INTERVIEW_REWRITE_SYSTEM
-from app.services.llm import AgentAdapter, prompt_messages
-from app.services.llm_judge import JUDGE_SYSTEM, STRICT_JUDGE_SYSTEM
-from app.services.podcast_content import _LANGUAGE_INSTRUCTIONS, _PROMPT as PODCAST_PROMPT
-from app.services.private_model_billing import BillingScope
-from app.services.project_prompts import system_prompt as autopilot_system_prompt
-from app.services.prompt_registry import (
-    PROMPT_REGISTRY,
-    _cli,
-    canonical_sha256,
-    diff_manifests,
-    messages_system_sha256,
-    resolve_call_fingerprint,
-    tools_schema_sha256,
-)
-from app.services.question_generation import QUESTION_DRAFT_SYSTEM
-from app.services.agent_tools import get_study_chat_native_tools
-from app.services.study_blocks import block_prompt
-from app.services.study_teaching import teaching_prompt
-from app.services.study_teaching_tools import TEACHING_VISUAL_TOOLS
-from app.services.teaching import HELP_SYSTEM, TEACH_SYSTEM
-from app.services.tracing import start_trace
-from app.services.untrusted_source import SOURCE_AUTHORITY_CONTRACT
+from app.ai.llm import adapter as llm
+from app.ai.llm import billing as private_model_billing
+from app.domains.bank.answer_gen import LLM_SYSTEM
+from app.domains.assessment.worker import FILL_BLANK_SEMANTIC_SYSTEM
+from app.domains.assessment.exams import LIVE_EXAM_SYSTEM_PROMPT
+from app.domains.bank.rewrite import INTERVIEW_REWRITE_SYSTEM
+from app.ai.llm.adapter import AgentAdapter, prompt_messages
+from app.ai.eval.rubric_judge import JUDGE_SYSTEM, STRICT_JUDGE_SYSTEM
+from app.domains.podcast.content import _LANGUAGE_INSTRUCTIONS, _PROMPT as PODCAST_PROMPT
+from app.ai.llm.billing import BillingScope
+from app.domains.project.prompts import system_prompt as autopilot_system_prompt
+from app.ai.llm.prompts import PROMPT_REGISTRY, _cli, canonical_sha256, diff_manifests, messages_system_sha256, resolve_call_fingerprint, tools_schema_sha256
+from app.domains.bank.question_generation import QUESTION_DRAFT_SYSTEM
+from app.ai.harness.tools import get_study_chat_native_tools
+from app.domains.study.blocks import block_prompt
+from app.domains.study.teaching_strategy import teaching_prompt
+from app.domains.study.teaching_tools import TEACHING_VISUAL_TOOLS
+from app.domains.study.seven_step_teaching import HELP_SYSTEM, TEACH_SYSTEM
+from app.ai.telemetry.tracing import start_trace
+from app.ai.harness.context.untrusted_envelope import SOURCE_AUTHORITY_CONTRACT
 
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -471,7 +464,7 @@ def test_diff_manifests_catches_prompt_and_tool_edits_and_eval_gates(tmp_path):
 
 @pytest.mark.asyncio
 async def test_agent_adapter_isolates_fingerprint_lookup_failure(monkeypatch, mock_private_billing):
-    from app.services import prompt_registry
+    from app.ai.llm import prompts as prompt_registry
 
     def boom(*args, **kwargs):
         raise RuntimeError("boom")

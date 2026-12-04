@@ -341,8 +341,8 @@ def _compose(
                 **native,
                 "command": [
                     "sh", "-ec",
-                    "python bootstrap.py && python migrate.py && python -m app.tenant_init"
-                    " && exec python -m uvicorn app.tenant_init:create_app --factory --host 127.0.0.1 --port 8000",
+                    "python bootstrap.py && python migrate.py && python -m app.entrypoints.tenant_init"
+                    " && exec python -m uvicorn app.entrypoints.tenant_init:create_app --factory --host 127.0.0.1 --port 8000",
                 ],
                 "depends_on": {"postgres": {"condition": "service_healthy"}},
                 "healthcheck": {
@@ -353,7 +353,7 @@ def _compose(
             "worker": {
                 **native,
                 "command": [
-                    "sh", "-ec", "rm -f /tmp/worker-ready && exec python -m app.project_worker"
+                    "sh", "-ec", "rm -f /tmp/worker-ready && exec python -m app.entrypoints.workers.project_worker"
                     " --ready-file /tmp/worker-ready",
                 ],
                 "healthcheck": {

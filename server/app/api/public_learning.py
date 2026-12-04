@@ -7,13 +7,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.public_auth import current_workspace
 from app.db import get_session
 from app.models import Question, Workspace
 from app.models.question import SOURCE_GENERATED, SOURCE_PRIVATE
-from app.services.daily_learning_plan import DEFAULT_CAPACITY, MAX_DAYS, PREFERENCE_KEY, PlanItem, build_plan
-from app.services.task_memory import record_daily_plan_evidence
+from app.domains.learning.daily_plan import DEFAULT_CAPACITY, MAX_DAYS, PREFERENCE_KEY, PlanItem, build_plan
+from app.domains.learning.task_memory import record_daily_plan_evidence
 
 router = APIRouter(prefix="/learning/daily-plan", tags=["public-learning"])
 LOCAL_TIME = timezone(timedelta(hours=8))

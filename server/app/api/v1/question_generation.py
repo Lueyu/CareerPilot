@@ -16,9 +16,9 @@ from sqlalchemy.orm import lazyload
 
 from app.api.deps import get_workspace
 from app.db import SessionLocal, get_session
-from app.generation_i18n import generation_message, generation_skill_name, saved_language
-from app.i18n import message as localized_message
-from app.i18n import request_language
+from app.platform.i18n.generation import generation_message, generation_skill_name, saved_language
+from app.platform.i18n.core import message as localized_message
+from app.platform.i18n.core import request_language
 from app.models import (
     ImportItem,
     ImportSession,
@@ -30,12 +30,12 @@ from app.models import (
     Skill,
     Workspace,
 )
-from app.services import question_generation as protocol
-from app.services.bank_review_memory import load_review_feedback
-from app.services.private_model_billing import BillingScope, BudgetPolicyError
-from app.services.project_context import build_project_context
-from app.services.project_memory import issue_targets
-from app.services.untrusted_source import source_review
+from app.domains.bank import question_generation as protocol
+from app.domains.bank.review_memory import load_review_feedback
+from app.ai.llm.billing import BillingScope, BudgetPolicyError
+from app.domains.project.context import build_project_context
+from app.domains.project.memory import issue_targets
+from app.ai.harness.context.untrusted_envelope import source_review
 
 router = APIRouter(prefix="/question-generation", tags=["question-generation"])
 _running: set[asyncio.Task] = set()
@@ -77,13 +77,7 @@ class ItemEdit(BaseModel):
     revision: int | None = Field(default=None, ge=0)
 
 
-def normalized_title(value: str) -> str:
-    return re.sub(r"[\W_]+", "", value.casefold())
-
-
-async def workspace_lock(session: AsyncSession, workspace_id: int):
-    # Serialize create/approve across processes, not only within one event loop.
-    await session.execute(text("SELECT pg_advisory_xact_lock(20261116, :ws)"), {"ws": workspace_id})
+from app.domains.bank.import_helpers import normalized_title, workspace_lock
 
 
 async def owned_task(session, ws_id, task_id, lock=False):
@@ -115,7 +109,7 @@ async def list_tasks(ws: Workspace = Depends(get_workspace), session: AsyncSessi
 
 @router.get("/suggestions")
 async def suggestions(ws: Workspace = Depends(get_workspace), session: AsyncSession = Depends(get_session)):
-    from app.services.bank_practice import visible_question_workspace_clause
+    from app.domains.bank.practice import visible_question_workspace_clause
 
     skills = (await session.scalars(select(Skill).order_by(Skill.id))).all()
     counts = dict((await session.execute(select(Question.skill_id, func.count(Question.id)).where(visible_question_workspace_clause(ws.id), Question.canonical_question_id.is_(None), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')).group_by(Question.skill_id))).all())
@@ -135,7 +129,7 @@ async def suggestions(ws: Workspace = Depends(get_workspace), session: AsyncSess
         latest_analysis = p.latest_valid_analysis_id or await session.scalar(select(ProjectAnalysis.id).where(ProjectAnalysis.project_id == p.id,
             ProjectAnalysis.workspace_id == ws.id, ProjectAnalysis.status == 'SUCCESS').order_by(ProjectAnalysis.id.desc()).limit(1))
         if latest_analysis:
-            from app.services.project_memory import active_project_memories, report_binding
+            from app.domains.project.memory import active_project_memories, report_binding
             gaps=[m for m in await active_project_memories(session,ws.id,p.id)
                   if m.mtype=='ProjectIssue' and report_binding(m,latest_analysis)][:3]
             for gap in gaps:
@@ -198,7 +192,7 @@ async def create_task(req: GenerationIn, ws: Workspace = Depends(get_workspace),
             source_text = metadata.get("extracted_source_text") or metadata.get("pasted_text") or imp.paste_text or ""
             if not source_text or (metadata.get("source") == "files" and not metadata.get("extracted_source_text")):
                 raise HTTPException(422, localized_message("errors.this_older_import_has_no_full_source_text_paste"))
-        from app.services.bank_practice import is_shared_public_bank_allowed
+        from app.domains.bank.practice import is_shared_public_bank_allowed
         allow_shared = await is_shared_public_bank_allowed(session, ws.id)
         for it in imp.items:
             source_id = it.question_id or it.merged_into or it.is_duplicate_of
@@ -217,7 +211,7 @@ async def create_task(req: GenerationIn, ws: Workspace = Depends(get_workspace),
     keys = req.skill_keys or [s.key for s in skills]
     # Supply existing titles so the generator can avoid duplicates or explicitly
     # identify an adaptation. Bound context size; semantic dedup still needs review.
-    from app.services.bank_practice import visible_question_workspace_clause
+    from app.domains.bank.practice import visible_question_workspace_clause
     relevant_ids = [s.id for s in skills if s.key in keys]
     known = (await session.execute(select(Question.id, Question.title, Question.canonical_question_id).where(visible_question_workspace_clause(ws.id), Question.skill_id.in_(relevant_ids), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')).order_by(Question.id).limit(200))).all()
     source_ids = {q["id"] for q in source_questions}
@@ -260,7 +254,7 @@ async def store_response(session, task, raw, result_meta=None):
     )
     session.add(imp)
     await session.flush()
-    from app.services.bank_practice import visible_question_workspace_clause
+    from app.domains.bank.practice import visible_question_workspace_clause
 
     existing = (await session.scalars(select(Question).options(lazyload("*")).where(visible_question_workspace_clause(task.workspace_id), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')))).all()
     titles = {normalized_title(q.title): q.id for q in existing}
@@ -336,7 +330,7 @@ async def run_task(task_id: int, ws: Workspace = Depends(get_workspace), session
 
 @router.patch("/{task_id}/items/{item_id}")
 async def edit_item(task_id: int, item_id: int, req: ItemEdit, ws: Workspace = Depends(get_workspace), session: AsyncSession = Depends(get_session)):
-    from app.services.bank_review_actions import bump_review_revision, ensure_not_revising, review_view
+    from app.domains.bank.review_actions import bump_review_revision, ensure_not_revising, review_view
 
     task = await owned_task(session, ws.id, task_id, lock=True)
     await workspace_lock(session, ws.id)
@@ -363,7 +357,7 @@ async def edit_item(task_id: int, item_id: int, req: ItemEdit, ws: Workspace = D
     item.draft_answer, item.draft_rubric = content["answer_html"], content["rubric"]
     item.generation_meta = {**item.generation_meta, "item": validated, "user_edited": True}
     bump_review_revision(item)
-    from app.services.bank_practice import visible_question_workspace_clause
+    from app.domains.bank.practice import visible_question_workspace_clause
 
     # Editing title cannot retain a stale duplicate marker.
     rows = (await session.execute(select(Question.id, Question.title).where(visible_question_workspace_clause(ws.id), Question.generation_meta['assessment_use'].as_string().is_distinct_from('PRACTICE_ONLY')))).all()

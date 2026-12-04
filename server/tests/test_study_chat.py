@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_llm_stream_transport import CONFIG, DONE, Body, frame, install
 
 from app.api.v1 import study_chat as api
-from app.i18n import message, using_language
+from app.platform.i18n.core import message, using_language
 from app.models import (
     Exam,
     ExamAnswer,
@@ -24,7 +24,7 @@ from app.models import (
 )
 from app.models.project import Project
 from app.models.study_chat import StudyMessage
-from app.services import study_chat as worker
+from app.domains.study import chat as worker
 
 
 @pytest.mark.asyncio

@@ -6,8 +6,8 @@ import time
 import pytest
 from sqlalchemy.exc import ProgrammingError
 
-from app.services.failure_signals import FailureCode, failure_snapshot
-from app.services.lease_execution import ConfirmedLease, LostLease, run_with_lease, transient_io
+from app.platform.runtime.failure_signals import FailureCode, failure_snapshot
+from app.platform.runtime.lease_execution import ConfirmedLease, LostLease, run_with_lease, transient_io
 
 
 @pytest.mark.asyncio

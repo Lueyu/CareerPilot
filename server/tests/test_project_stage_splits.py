@@ -11,7 +11,7 @@ from test_project_autopilot_engine import SHA, context, drive, fixture_pipeline,
 
 
 def split_api():
-    name = 'app.services.project_stage_splits'
+    name = 'app.domains.project.stage_splits'
     assert importlib.util.find_spec(name), 'Persistent source split contract is missing'
     return importlib.import_module(name)
 
@@ -29,7 +29,7 @@ async def prepared(monkeypatch):
         artifacts[spec['key']] = (await api.execute_stage(spec['stage'],
             {'context': ctx, 'payload': spec['payload'], 'artifacts': artifacts}, runtime(api)))['artifact']
     assert len(spec['payload']['sources']) == 4
-    from app.services.project_jobs import fingerprint
+    from app.domains.project.jobs import fingerprint
     parent = {'id': 22, 'run_id': 7, 'workspace_id': 1, 'project_id': 2,
         'step_key': spec['key'], 'stage': spec['stage'], 'module_key': spec['module_key'],
         'status': 'BLOCKED', 'input_json': deepcopy(spec['payload']), 'requires': deepcopy(spec['requires']),
@@ -102,7 +102,7 @@ async def test_split_executes_children_merges_all_fields_and_resumes_without_par
     assert all(c['id'].startswith(tuple(child_keys)) for c in merge['claims'])
     again, resumed = await drive(api, ctx, runtime(api), deepcopy(result))
     assert not resumed and again == result
-    from app.services.project_run_compatibility import assert_compatible
+    from app.domains.project.run_compatibility import assert_compatible
     assert_compatible(SimpleNamespace(**ctx, result_meta={'source_splits': [plan]}), result)
 
 
@@ -206,7 +206,7 @@ async def test_missing_merge_prevents_module_or_final_report_publication(monkeyp
     ctx = {**ctx, 'source_splits': [plan]}
     output, _ = await drive(api, ctx, runtime(api), artifacts)
     del output[split_api().plan_specs(plan)[-1]['key']]
-    from app.services.project_run_compatibility import assert_compatible
+    from app.domains.project.run_compatibility import assert_compatible
     with pytest.raises(api.StageError) as caught:
         assert_compatible(SimpleNamespace(**ctx, result_meta={'source_splits': [plan]}), output)
     assert caught.value.category == 'CONFIG_CHANGED'

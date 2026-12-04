@@ -19,8 +19,8 @@ from app.config import get_settings
 from app.db import get_session
 from app.main import app
 from app.models import ApiRateBucket, LocalCredential, LocalWorkspaceBoundary, Workspace, WorkspaceMember
-from app.services.local_credentials import authenticate, enroll, revoke, rotate
-from app.services.repository_credentials import repository_credentials
+from app.platform.auth.local_credentials import authenticate, enroll, revoke, rotate
+from app.platform.repos.credentials import repository_credentials
 
 
 @pytest_asyncio.fixture
@@ -58,7 +58,7 @@ import asyncio,json,os
 from contextlib import AsyncExitStack
 from fastapi import HTTPException
 from app.db import engine
-from app.services.local_credentials import authenticate
+from app.platform.auth.local_credentials import authenticate
 async def main():
     if os.environ['H1_HTTP']=='1':
         import httpx

@@ -9,14 +9,14 @@ from sqlalchemy import select
 
 from app.api.deps import get_workspace
 from app.db import get_session
-from app.i18n import message as localized_message
-from app.i18n import request_language, using_language
+from app.platform.i18n.core import message as localized_message
+from app.platform.i18n.core import request_language, using_language
 from app.models import Workspace
 from app.models.study_notes import StudyCard, StudyCardEvent, StudyNoteJob
-from app.services import note_store as notebook
-from app.services import study_notes as service
-from app.services.note_store import EditIn
-from app.services.private_model_billing import BillingScope
+from app.domains.study import note_store as notebook
+from app.domains.study import notes as service
+from app.domains.study.note_store import EditIn
+from app.ai.llm.billing import BillingScope
 
 router = APIRouter(prefix="/study", tags=["study-notes"])
 

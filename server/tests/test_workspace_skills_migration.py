@@ -27,7 +27,7 @@ def _client() -> httpx.AsyncClient:
 
 @pytest.mark.asyncio
 async def test_industry_taxonomy_has_eight_industries_and_five_seniority_tiers():
-    from app.services.industry_taxonomy import INDUSTRIES, SENIORITY_LEVELS, get_industry_meta
+    from app.domains.bank.taxonomy import INDUSTRIES, SENIORITY_LEVELS, get_industry_meta
 
     assert len(INDUSTRIES) == 8
     expected_keys = {
@@ -54,8 +54,8 @@ async def test_industry_taxonomy_has_eight_industries_and_five_seniority_tiers()
 @pytest.mark.asyncio
 async def test_legacy_workspace_clones_eight_skills_losslessly_and_preserves_evidence(db_session):
     from app.models.workspace_skill import WorkspaceSkill
-    from app.services.competency import recompute_skill_states
-    from app.services.industry_taxonomy import ensure_workspace_skills
+    from app.domains.assessment.competency import recompute_skill_states
+    from app.domains.bank.taxonomy import ensure_workspace_skills
 
     # Ensure at least 2 legacy AI skills + seed standard exist
     rag = (await db_session.execute(select(Skill).where(Skill.key == "rag"))).scalar_one_or_none()

@@ -7,12 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import EvolutionCandidate, EvolutionRun, Workspace
-from app.services import evolution as evo
-from app.services.tracing import add_span, finish_trace, start_trace
+from app.domains.learning import evolution as evo
+from app.ai.telemetry.tracing import add_span, finish_trace, start_trace
 
 router = APIRouter(prefix="/evolution", tags=["evolution"])
 

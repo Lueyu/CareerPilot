@@ -8,9 +8,9 @@ import pytest
 from test_project_autopilot_engine import runtime
 from test_project_jobs import setup_run
 
-from app import project_worker as worker
-from app.services import project_autopilot_engine as api
-from app.services.llm import LLMCallResult
+from app.entrypoints.workers import project_worker as worker
+from app.domains.project import autopilot as api
+from app.ai.llm.adapter import LLMCallResult
 
 
 @pytest.mark.asyncio

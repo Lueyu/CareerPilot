@@ -1,0 +1,45 @@
+"""可插拔本地 ONNX（FastEmbed）与远程 HTTP（SiliconFlow / OpenAI 兼容）向量及 Cross-Encoder 重排底座。"""
+from app.ai.rag.providers.local_onnx import (
+    DEFAULT_LOCAL_EMBED_DIM,
+    DEFAULT_LOCAL_EMBED_MODEL,
+    DEFAULT_LOCAL_RERANK_MODEL,
+    EmbeddingProvider,
+    FastEmbedOnnxProvider,
+    FastEmbedOnnxReranker,
+    RerankProvider,
+    cosine_similarity,
+    resolve_fastembed_cache_dir,
+    sigmoid_prob,
+)
+from app.ai.rag.providers.registry import (
+    get_embedding_provider,
+    get_rerank_provider,
+    reset_default_rag_providers,
+    using_rag_providers,
+)
+from app.ai.rag.providers.remote_http import (
+    HttpRerankProvider,
+    OpenAICompatibleEmbeddingProvider,
+)
+
+__all__ = [
+    "DEFAULT_LOCAL_EMBED_DIM",
+    "DEFAULT_LOCAL_EMBED_MODEL",
+    "DEFAULT_LOCAL_RERANK_MODEL",
+    "EmbeddingProvider",
+    "FastEmbedOnnxProvider",
+    "FastEmbedOnnxReranker",
+    "HttpRerankProvider",
+    "OpenAICompatibleEmbeddingProvider",
+    "RerankProvider",
+    "cosine_similarity",
+    "get_embedding_provider",
+    "get_rerank_provider",
+    "local_onnx",
+    "registry",
+    "remote_http",
+    "reset_default_rag_providers",
+    "resolve_fastembed_cache_dir",
+    "sigmoid_prob",
+    "using_rag_providers",
+]

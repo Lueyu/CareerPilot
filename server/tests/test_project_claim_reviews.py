@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from app.services import project_autopilot_engine as api
+from app.domains.project import autopilot as api
 
 SHA = 'a' * 40
 

@@ -58,7 +58,7 @@ async def prepare_schema():
         for path in sorted((Path(__file__).resolve().parents[1] / "migrations").glob("*.sql")):
             await connection.execute(path.read_text(encoding="utf-8"))
         # Explicitly owned fresh *_test installation; never a runtime auto-NORMAL.
-        from app.services.recovery_control import provision_known_installation
+        from app.platform.runtime.recovery_control import provision_known_installation
         async with async_sessionmaker(engine).begin() as session:
             await provision_known_installation(session)
         _schema_ready = True
@@ -76,7 +76,7 @@ async def db_session(monkeypatch):
     # Middleware admission owns independent transactions on this test's engine/loop.
     from app import db
     from app.api import rate_limits
-    from app.services import private_model_billing
+    from app.ai.llm import billing as private_model_billing
 
     monkeypatch.setattr(rate_limits, "SessionLocal", factory)
     # Middleware/credential guards own independent transactions on this same loop.
@@ -160,8 +160,8 @@ def synthetic_generation_quota(monkeypatch):
 @pytest.fixture
 def mock_private_billing(monkeypatch):
     """Explicit transport-test boundary. Ledger tests must not use this fixture."""
-    from app.services import llm
-    from app.services.private_model_billing import Charge
+    from app.ai.llm import adapter as llm
+    from app.ai.llm.billing import Charge
 
     async def reserve(*args, **kwargs):
         return "transport-test-call"
@@ -180,7 +180,7 @@ def mock_private_billing(monkeypatch):
 @pytest.fixture
 def synthetic_model_dns(monkeypatch):
     """Opt-in settings tests resolve only synthetic names, without external DNS."""
-    from app.services import model_outbound
+    from app.platform.security import outbound as model_outbound
 
     async def resolve(host, port, timeout):
         assert host.endswith((".invalid", ".example", ".test"))

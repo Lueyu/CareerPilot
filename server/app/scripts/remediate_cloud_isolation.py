@@ -30,7 +30,7 @@ from app.models import (
     WorkspaceMember,
 )
 from app.models.auth import AuthAccount, AuthSession
-from app.services.workspaces import ensure_personal_workspace
+from app.platform.workspace.setup import ensure_personal_workspace
 
 
 async def _allocate_remediation_slug(session: AsyncSession, username: str) -> str:

@@ -25,15 +25,11 @@ from app.models import (
     StudySession,
     SystemDiagnostic,
 )
-from app.services import live_exam_tasks
-from app.services.diagnostics import redact_sensitive_payload, redact_sensitive_text
-from app.services.interview_exam import (
-    InterviewExamConfig,
-    normalize_live_question_item,
-    validate_and_build_live_question_detailed,
-)
-from app.services.llm import LLMCallResult
-from app.services.llm import adapter as llm_adapter
+from app.domains.assessment import live_tasks as live_exam_tasks
+from app.ai.telemetry.diagnostics import redact_sensitive_payload, redact_sensitive_text
+from app.domains.assessment.exams import InterviewExamConfig, normalize_live_question_item, validate_and_build_live_question_detailed
+from app.ai.llm.adapter import LLMCallResult
+from app.ai.llm.adapter import adapter as llm_adapter
 
 
 def _client(workspace, lang: str = "zh") -> AsyncClient:

@@ -9,9 +9,9 @@ from sqlalchemy import delete
 from test_assessment_snapshot_review import fixture_question
 
 from app.models import Evidence, JobStandard, JobStandardTarget, LearningTask, Question
-from app.services.competency import recompute_skill_states
-from app.services.learning_loop import complete_retest_for_exam
-from app.services.selection import select_questions_for_exam
+from app.domains.assessment.competency import recompute_skill_states
+from app.domains.learning.loop import complete_retest_for_exam
+from app.domains.bank.selection import select_questions_for_exam
 
 
 @pytest.mark.asyncio

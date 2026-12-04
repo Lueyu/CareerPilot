@@ -8,8 +8,9 @@
 !server/app/
 !server/app/**/
 !server/app/**/*.py
+!server/app/**/*.json
 server/app/data/
-server/app/seed.py
+server/app/entrypoints/seed.py
 !deploy/
 !deploy/tenant/
 !deploy/tenant/model_relay.py

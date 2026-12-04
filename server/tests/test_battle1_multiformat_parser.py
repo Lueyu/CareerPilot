@@ -13,13 +13,13 @@ from pptx.util import Inches
 import pypdfium2 as pdfium
 import xlsxwriter
 
-from app.services.document_markdown import (
+from app.platform.documents.markdown import (
     extract_outline_from_markdown,
     parse_knowledge_bytes_in_process,
     strip_internal_locators,
 )
-from app.services.document_policy import KNOWLEDGE_POLICY, PERSONAL_POLICY, PUBLIC_POLICY, ErrorKind
-from app.services.document_runner import parse_document
+from app.platform.documents.policy import KNOWLEDGE_POLICY, PERSONAL_POLICY, PUBLIC_POLICY, ErrorKind
+from app.platform.documents.runner import parse_document
 
 
 def _make_structured_pdf_bytes() -> bytes:

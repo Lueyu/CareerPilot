@@ -8,8 +8,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_project_autopilot_engine import context, drive, fixture_pipeline, runtime
 from test_project_jobs import setup_run
 
-from app.services.llm import LLMCallResult
-from app.services.project_run_compatibility import assert_compatible
+from app.ai.llm.adapter import LLMCallResult
+from app.domains.project.run_compatibility import assert_compatible
 
 CONTRACT = 'source-registry-v1'
 
@@ -82,7 +82,7 @@ async def test_legacy_aggregate_contract_remains_absent_and_cannot_be_relabelled
 
 @pytest.mark.asyncio
 async def test_incompatible_completed_artifacts_cannot_publish_before_planning(monkeypatch, db_session, test_workspace):
-    from app import project_worker as worker
+    from app.entrypoints.workers import project_worker as worker
     api, _ = await fixture_pipeline(monkeypatch, 1)
     legacy, _ = await drive(api, context(), runtime(api))
     _, project, run = await setup_run(db_session, test_workspace)

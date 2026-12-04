@@ -4,7 +4,8 @@ import pytest
 from fastapi import HTTPException
 
 from app.models.study_chat import StudyMessage, StudySession
-from app.services import study_notes, study_practice
+from app.domains.study import notes as study_notes
+from app.domains.study import practice as study_practice
 
 
 @pytest.mark.asyncio

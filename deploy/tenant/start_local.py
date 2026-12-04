@@ -32,8 +32,8 @@ async def environment(args):
 
     from app.config import get_settings
     from app.db import engine
-    from app.services.llm import get_llm_config
-    from app.services.study_routing import profile
+    from app.ai.llm.adapter import get_llm_config
+    from app.domains.study.routing_policy import profile
 
     settings = dict(line.split("=", 1) for line in args.account_env.read_text(encoding="utf-8-sig").splitlines()
                     if line and not line.startswith("#"))

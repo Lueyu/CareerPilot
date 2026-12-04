@@ -6,7 +6,7 @@ Supports three modes:
   against three synthetic judges (oracle, lenient_plus1, length_biased).
 - replay: 100% offline re-scoring of recorded raw judge responses through validate_judgement
   and the exact statistical metric engine.
-- live: bounded-concurrency async evaluation via app.services.llm_judge.judge_frozen_answer
+- live: bounded-concurrency async evaluation via app.ai.eval.rubric_judge.judge_frozen_answer
   with production 1-shot repair_diagnostic retry and optional --compare-v3 diffing.
 """
 from __future__ import annotations
@@ -33,13 +33,7 @@ SERVER_DIR = Path(__file__).resolve().parents[1]
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
-from app.services.assessment_rubric import (  # noqa: E402
-    JUDGE_VERSION,
-    AssessmentJudgeError,
-    match_answer_quote,
-    validate_judgement,
-    validate_rubric,
-)
+from app.ai.eval.rubric_contract import JUDGE_VERSION, AssessmentJudgeError, match_answer_quote, validate_judgement, validate_rubric
 
 GOLDEN_SET_FILENAME = "judge_golden_v1.json"
 GOLDEN_SET_SHA256 = "5bd59ac441468edd0c06b7d3d1707903821f97294c3b624e3adce889112da52d"
@@ -155,7 +149,7 @@ def load_golden_set(
 def _prompt_registry_snapshot() -> dict[str, Any] | None:
     """Capture D4 prompt_registry manifest & judge.strict bundle fingerprints when available."""
     try:
-        from app.services import prompt_registry  # type: ignore[import-not-found]
+        from app.ai.llm import prompts as prompt_registry  # type: ignore[import-not-found]
     except ImportError:
         return None
     registry = getattr(prompt_registry, "PROMPT_REGISTRY", None)
@@ -946,9 +940,9 @@ async def evaluate_live_judge(
     if max_repairs < 0:
         raise ValueError("max_repairs must be >= 0")
 
-    from app.services.llm import AgentAdapter
-    from app.services.llm_judge import judge_frozen_answer
-    from app.services.private_model_billing import BillingScope
+    from app.ai.llm.adapter import AgentAdapter
+    from app.ai.eval.rubric_judge import judge_frozen_answer
+    from app.ai.llm.billing import BillingScope
 
     language = PROMPT_VERSION_LANGUAGE[prompt_version]
     live_adapter = adapter if adapter is not None else AgentAdapter()

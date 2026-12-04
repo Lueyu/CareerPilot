@@ -12,11 +12,7 @@ from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import Workspace
 from app.models.tool_invocation import ToolInvocation
-from app.services.hitl_tools import (
-    approve_tool_invocation,
-    reject_tool_invocation,
-    serialize_invocation,
-)
+from app.ai.harness.tools import approve_tool_invocation, reject_tool_invocation, serialize_invocation
 
 Db = Annotated[AsyncSession, Depends(get_session)]
 Owner = Annotated[Workspace, Depends(get_workspace)]

@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import error_response
 from app.api.public_auth import current_workspace
 from app.db import get_session
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.models import Workspace
-from app.services.public_native_runtime import NativeTarget, is_bound_owner, native_target, target_client
+from app.domains.public.native_runtime import NativeTarget, is_bound_owner, native_target, target_client
 
 router = APIRouter(prefix="/native")
 Member = Annotated[Workspace, Depends(current_workspace)]

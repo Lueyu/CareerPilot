@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.api.deps import get_workspace
 from app.api.v1 import bank, question_generation
 from app.db import get_session
-from app.i18n import LanguageMiddleware
+from app.platform.i18n.core import LanguageMiddleware
 from app.models import Project, Question, Skill
 from app.models.question import SOURCE_PRIVATE
 

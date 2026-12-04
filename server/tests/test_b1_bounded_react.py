@@ -22,21 +22,10 @@ from app.models import (
 )
 from app.models.study_chat import StudyMessage, StudySession
 from app.models.study_notes import StudyNote, StudyNoteVersion
-from app.services import study_chat as worker
-from app.services.agent_react import (
-    BoundedReActBudget,
-    execute_single_agent_tool,
-    run_bounded_react_loop,
-)
-from app.services.agent_tools import (
-    READ_ONLY_TOOL_SPECS,
-    AgentToolContext,
-    AgentToolSpec,
-    StrictToolArgs,
-    get_agent_tool_registry,
-    validate_tool_arguments,
-)
-from app.services.llm import LLMCallResult, ToolCallItem
+from app.domains.study import chat as worker
+from app.ai.harness.loop import BoundedReActBudget, execute_single_agent_tool, run_bounded_react_loop
+from app.ai.harness.tools import READ_ONLY_TOOL_SPECS, AgentToolContext, AgentToolSpec, StrictToolArgs, get_agent_tool_registry, validate_tool_arguments
+from app.ai.llm.adapter import LLMCallResult, ToolCallItem
 
 
 def test_b1_five_read_only_tools_whitelist_and_idempotency():

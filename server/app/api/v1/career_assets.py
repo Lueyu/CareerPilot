@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.deps import get_workspace
 from app.api.v1.project_autopilot import freshness
 from app.api.v1.public_content import publish_draft
@@ -15,10 +15,10 @@ from app.models.project import AssetUpdateRun, CareerAsset, Project
 from app.models.project_analysis import ProjectAnalysis
 from app.models.public_content import ContentPublication, PublicContentDraft
 from app.models.workspace import Workspace
-from app.services.asset_pipeline import create_asset_update, repository_observations
-from app.services.github_repo import GitHubRepoError, fetch_file_text, fetch_tree
-from app.services.repository_credentials import repository_credentials
-from app.services.tracing import add_span, emit_event, finish_trace, start_trace
+from app.domains.public.asset_pipeline import create_asset_update, repository_observations
+from app.platform.repos.github_read import GitHubRepoError, fetch_file_text, fetch_tree
+from app.platform.repos.credentials import repository_credentials
+from app.ai.telemetry.tracing import add_span, emit_event, finish_trace, start_trace
 
 router = APIRouter()
 

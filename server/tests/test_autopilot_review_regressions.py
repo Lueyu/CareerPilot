@@ -9,7 +9,7 @@ from test_project_candidates import prepared, proposal
 from test_project_jobs import setup_run
 
 from app.models import MemoryItem, ProjectAnalysis
-from app.services.project_memory import active_project_memories, issue_targets
+from app.domains.project.memory import active_project_memories, issue_targets
 
 
 @pytest.mark.asyncio
@@ -117,9 +117,9 @@ async def test_repeated_expired_source_leases_eventually_require_user_recovery(d
 
 @pytest.mark.asyncio
 async def test_new_manual_full_after_cancel_does_not_leave_an_extra_pending_full(db_session, test_workspace, monkeypatch):
-    from app.services import project_autopilot_engine as engine
-    from app.services import project_scheduler as scheduler
-    from app.services.project_autopilot_config import model_fingerprint
+    from app.domains.project import autopilot as engine
+    from app.domains.project import scheduler
+    from app.domains.project.autopilot.config import model_fingerprint
 
     jobs, project, old = await setup_run(db_session, test_workspace)
     await jobs.enqueue(db_session, project, 'old-pending-manual-full', mode='full')
@@ -184,7 +184,7 @@ async def test_unchanged_confirmed_issue_remains_usable_in_new_report_without_re
 async def test_claim_cancelled_before_execution_cannot_start_a_new_external_stage(db_session, test_workspace, monkeypatch):
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    from app import project_worker as worker
+    from app.entrypoints.workers import project_worker as worker
 
     jobs, project, run = await setup_run(db_session, test_workspace,
         pipeline_version=worker.analysis.PIPELINE_VERSION, prompt_bundle_version=worker.analysis.PROMPT_BUNDLE_VERSION)

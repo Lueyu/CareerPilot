@@ -136,7 +136,7 @@ ConvertTo-Json -InputObject $result -Depth 5
 
 
 @pytest.mark.parametrize("entry", [["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "0"],
-    ["-m", "app.project_worker", "--once"], ["bootstrap.py"], ["migrate.py"], ["-m", "app.seed"]])
+    ["-m", "app.entrypoints.workers.project_worker", "--once"], ["bootstrap.py"], ["migrate.py"], ["-m", "app.entrypoints.seed"]])
 @pytest.mark.parametrize("fault", ["missing", "weak-token", "weak-password", "periodic-password", "malformed-port"])
 def test_real_startup_refuses_before_database_connection(tmp_path, entry, fault):
     import os

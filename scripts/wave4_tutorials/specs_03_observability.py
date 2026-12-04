@@ -25,8 +25,8 @@ K3_SPEC = {
             "③ Chat 检查抽屉从 Trace 详情二次补水时缺 `traceDbId` 校验且易被过期静态缓存误盖。"
         ),
         "map_position": (
-            "`server/app/services/tracing.py`（W3C ID 生成、`build_span_tree` DFS 拓扑排序、`export_trace_otlp`）← "
-            "`study_chat.py`（多轮 ReAct/工具父子挂接与 `STATUS_HEALED`）→ "
+            "`server/app/ai/telemetry/tracing.py`（W3C ID 生成、`build_span_tree` DFS 拓扑排序、`export_trace_otlp`）← "
+            "`domains/study/chat/`（多轮 ReAct/工具父子挂接与 `STATUS_HEALED`）→ "
             "`observatory.py` (`/traces/{id}`, `/otlp`) → "
             "`web/src/components/observability/GenAISpanTree.tsx` & `ContextInspector.tsx`。"
         ),
@@ -70,7 +70,7 @@ K3_SPEC = {
         "core_mechanism": [
             "`20261203_k3_otel_span_tree.sql` 为 `traces` / `trace_spans` 追加 OTel hex ID、起止时间戳、`span_kind` 与 `attributes JSONB` 及复合索引 `(trace_id, parent_span_id, id)`。",
             "`tracing.py` 的 `build_span_tree` 基于父子索引做带防环检测（`visited` set）的 DFS 预序排列并算出 `depth`；`export_trace_otlp` 按标准 `resourceSpans` 打包，`redact_cost` 时抹除费用金额保留结构与 Token。",
-            "`study_chat.py` 精确追踪 `react_round_<N>` 对应 LLM Span ID（修掉轮次序号 off-by-one 偏移），当触发 `context_shrink` 时将该次自愈 LLM Span 设为 `STATUS_HEALED` 并更新 `active_round` 父指针让后续 tool Span 正确挂在其下。",
+            "`domains/study/chat/` 精确追踪 `react_round_<N>` 对应 LLM Span ID（修掉轮次序号 off-by-one 偏移），当触发 `context_shrink` 时将该次自愈 LLM Span 设为 `STATUS_HEALED` 并更新 `active_round` 父指针让后续 tool Span 正确挂在其下。",
             "先在 Figma 完成设计审阅，再实现共享组件 `GenAISpanTree.tsx`（Observatory 完整瀑布流视图 + Chat 紧凑 `compact` 抽屉模式），且 `ContextInspector` 通过 `traceDbId` 校验与内联 Span 优先顺序防止切消息时闪现串台数据。",
         ],
         "alternatives": [
@@ -108,8 +108,8 @@ K3_SPEC = {
     "code_walkthroughs": [
         {
             "step_title": "步 1：带环路防护的 DFS Span 树组装与 OTLP 导出投影",
-            "file_path": "server/app/services/tracing.py",
-            "line_range": "L323-L355, L400-L468",
+            "file_path": "server/app/ai/telemetry/tracing.py",
+            "line_range": "L323-L347",
             "context_note": "孤立或异常成环的子节点也能被兜底扫进输出列表，绝不无声吞丢任意一次调用记录。",
             "code": (
                 "def build_span_tree(spans: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:\n"
@@ -137,7 +137,7 @@ K3_SPEC = {
         {
             "step_title": "步 2：Observatory 瀑布流组件与聊天抽屉复用",
             "file_path": "web/src/components/observability/GenAISpanTree.tsx",
-            "line_range": "L178-L347, L349-L424",
+            "line_range": "L205-L210",
             "context_note": "自动默认聚焦最值得排查的节点（优先自愈/出错/缓存命中节点），省去用户人工逐行点开。",
             "code": (
                 "const interesting = normalizedSpans.find((s) => {\n"
@@ -210,7 +210,7 @@ G2_SPEC = {
         ),
         "map_position": (
             "`server/app/api/metrics.py`（`GET /metrics`, `Depends(require_local_owner)`）→ "
-            "`server/app/services/prometheus_metrics.py`（低基数归一、Gauge 原子快照、PG `lock_timeout='1s'` 安全采集）← "
+            "`server/app/ai/telemetry/metrics.py`（低基数归一、Gauge 原子快照、PG `lock_timeout='1s'` 安全采集）← "
             "`observability.py`（HTTP 中间件打点）& `llm.py`（`record_llm_call` 容错埋点）。"
         ),
         "svg_diagram": """<svg viewBox="0 0 880 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="G2 Prometheus 指标收集与低基数护栏">
@@ -252,7 +252,7 @@ G2_SPEC = {
             "`normalize_http_path` 在 `route_path is None and status_code == 404` 时直接归并为 `\"/__unmatched__\"`；其他路径按正则将数字 ID、UUID、12+ hex 与 `AM-xxxx` 短码统一坍缩为 `/{id}`。",
             "`refresh_queue_metrics` 对评估队列、项目分析队列和播客队列均在 `session.begin_nested()` 内下达 `SET LOCAL lock_timeout = '1s'` 且只查允许状态子集，全部先暂存进本地 dict 再同步 `.set(...)`，消灭并发 scrape 撕裂归零。",
             "`llm.py` 调用 `record_llm_call` 包在完整 `try ... except Exception: pass` 内部，观测异常 100% 与主推理业务物理隔离。",
-            "同步更新 `server/Dockerfile.seed.dockerignore`（放行 `!app/api/metrics.py`、`!app/services/prometheus_metrics.py`）和 `Dockerfile.seed` `test -f` 校验。",
+            "同步更新 `server/Dockerfile.seed.dockerignore`（放行 `!app/api/metrics.py`、`!app/ai/telemetry/metrics.py`）和 `Dockerfile.seed` `test -f` 校验。",
         ],
         "alternatives": [
             (
@@ -288,8 +288,8 @@ G2_SPEC = {
     "code_walkthroughs": [
         {
             "step_title": "步 1：低基数 HTTP 路径归一与 404 折叠",
-            "file_path": "server/app/services/prometheus_metrics.py",
-            "line_range": "L17-L19, L95-L103",
+            "file_path": "server/app/ai/telemetry/metrics.py",
+            "line_range": "L17-L28",
             "context_note": "正则覆盖自增整数 ID、标准 UUID、12+ hex、以及 `EX-xxxx`/`IM-xxxx` 短码路由段。",
             "code": (
                 "_PATH_ID_RE = re.compile(\n"
@@ -312,8 +312,8 @@ G2_SPEC = {
         },
         {
             "step_title": "步 2：受限状态快照汇总与 FastAPI/Public 双挂载",
-            "file_path": "server/app/services/prometheus_metrics.py & server/app/api/metrics.py",
-            "line_range": "L165-L255 (service), L14-L21 (api)",
+            "file_path": "server/app/ai/telemetry/metrics.py",
+            "line_range": "L1-L30",
             "context_note": "每次 scrape 最多受限等待 1 秒锁超时；若 PG 正忙安全跳过并保主应用健康探针不受连坐。",
             "code": (
                 "@router.get('/metrics', include_in_schema=False, dependencies=[Depends(require_local_owner)])\n"
@@ -327,7 +327,7 @@ G2_SPEC = {
             ),
             "annotations": [
                 ("api/metrics.py:14", "路由装饰器通过 `dependencies=[Depends(require_local_owner)]` 复用平台最高级别 Owner Token 校验，未授权直接拒绝。"),
-                ("api/metrics.py:16-20", "`render_prometheus_metrics(session)`（`prometheus_metrics.py:252-255`）调用 `refresh_queue_metrics` 刷新队列深度与最老等待年龄后即时渲染返回，附 `Cache-Control: no-store` 防缓存。"),
+                ("api/metrics.py:16-20", "`render_prometheus_metrics(session)`（`ai/telemetry/metrics.py:252-255`）调用 `refresh_queue_metrics` 刷新队列深度与最老等待年龄后即时渲染返回，附 `Cache-Control: no-store` 防缓存。"),
             ],
         },
     ],

@@ -15,21 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import error_response
 from app.db import get_session
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.models.exam import Exam
 from app.models.learning_feedback import LearningActivity
 from app.models.public_auth import PublicAccount, PublicSession
 from app.models.question import ImportSession
 from app.models.workspace import User, Workspace, WorkspaceMember
-from app.services.public_identity import (
-    AttemptLimit,
-    auth_config,
-    client_ip,
-    credential_digest,
-    hash_password,
-    password_matches,
-    record_attempt,
-)
+from app.domains.public.identity import AttemptLimit, auth_config, client_ip, credential_digest, hash_password, password_matches, record_attempt
 
 _SESSION_AGE = timedelta(days=7)
 _ATTEMPT_WINDOW = timedelta(minutes=15)
@@ -144,7 +136,7 @@ def _workspace_expectation(request: Request) -> list[str]:
 
 
 async def _session_account(request: Request, session: Database) -> PublicAccount:
-    from app.services.recovery_control import require_normal
+    from app.platform.runtime.recovery_control import require_normal
     await require_normal(session)
     digest = _cookie_digest(request)
     if digest is not None:
@@ -368,7 +360,7 @@ async def delete_account(
     )
     if workspace is None:
         raise HTTPException(status_code=409, detail=localized_message("errors.this_workspace_cannot_be_deleted_through_a_registered_account"))
-    from app.services.public_native_runtime import remove_native_workspace
+    from app.domains.public.native_runtime import remove_native_workspace
     await remove_native_workspace(workspace)
     workspace_id = workspace.id
     await session.execute(delete(LearningActivity).where(LearningActivity.workspace_id == workspace_id))

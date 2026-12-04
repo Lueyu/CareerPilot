@@ -15,17 +15,17 @@ from test_llm_stream_transport import CONFIG, DONE, Body, frame, install
 from app import db
 from app.api.v1 import study_chat as api
 from app.config import get_settings
-from app.i18n import using_language
+from app.platform.i18n.core import using_language
 from app.models import AppSetting, Project
-from app.services import llm
-from app.services import study_chat as worker
-from app.services.secret_storage import seal_setting
+from app.ai.llm import adapter as llm
+from app.domains.study import chat as worker
+from app.platform.auth.secret_storage import seal_setting
 
 
 def use_relay_transport(monkeypatch, relay):
     # Replace the native caller's transport only. The relay's own explicit
     # upstream MockTransport must keep its separate credential/routing boundary.
-    monkeypatch.setattr("app.services.model_outbound.PinnedModelTransport",
+    monkeypatch.setattr("app.platform.security.outbound.PinnedModelTransport",
                         lambda endpoint, policy: httpx.ASGITransport(app=relay))
 
 

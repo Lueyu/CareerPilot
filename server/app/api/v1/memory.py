@@ -12,18 +12,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_workspace
 from app.db import get_session
-from app.generation_i18n import with_output_language
-from app.i18n import message as localized_message
+from app.platform.i18n.generation import with_output_language
+from app.platform.i18n.core import message as localized_message
 from app.models import MemoryItem, Workspace
-from app.services.bank_review_memory import BANK_REVIEW_FEEDBACK_TYPE, review_feedback_eligible
-from app.services.llm import AgentAdapter, prompt_messages
-from app.services.memory_context import persist_extracted_candidates
-from app.services.model_outbound import OutboundPolicyError
-from app.services.private_model_billing import BillingScope, BudgetPolicyError
-from app.services.project_candidates import eligible
-from app.services.project_memory import lock_project_memories
-from app.services.task_memory import TASK_COMPLETION_TYPE
-from app.services.untrusted_source import SOURCE_AUTHORITY_CONTRACT, source_json
+from app.domains.bank.review_memory import BANK_REVIEW_FEEDBACK_TYPE, review_feedback_eligible
+from app.ai.llm.adapter import AgentAdapter, prompt_messages
+from app.ai.memory.long_term import persist_extracted_candidates
+from app.platform.security.outbound import OutboundPolicyError
+from app.ai.llm.billing import BillingScope, BudgetPolicyError
+from app.domains.project.candidates import eligible
+from app.domains.project.memory import lock_project_memories
+from app.domains.learning.task_memory import TASK_COMPLETION_TYPE
+from app.ai.harness.context.untrusted_envelope import SOURCE_AUTHORITY_CONTRACT, source_json
 
 router = APIRouter()
 
@@ -168,7 +168,7 @@ async def correct_memory(
 ):
     """纠正: 旧条目 SUPERSEDED, 新条目 ACTIVE。"""
     await lock_project_memories(session, ws.id)
-    from app.services.learning_memory import LEARNING_TYPES, invalidate_memory_dependents
+    from app.domains.learning.memory import LEARNING_TYPES, invalidate_memory_dependents
     memory_type = await session.scalar(select(MemoryItem.mtype).where(MemoryItem.id == item_id, MemoryItem.workspace_id == ws.id))
     if memory_type in LEARNING_TYPES:
         await session.execute(select(Workspace.id).where(Workspace.id == ws.id).with_for_update())
@@ -214,7 +214,7 @@ async def delete_memory(
     session: AsyncSession = Depends(get_session),
 ):
     await lock_project_memories(session, ws.id)
-    from app.services.learning_memory import LEARNING_TYPES, invalidate_memory_dependents
+    from app.domains.learning.memory import LEARNING_TYPES, invalidate_memory_dependents
     memory_type = await session.scalar(select(MemoryItem.mtype).where(MemoryItem.id == item_id, MemoryItem.workspace_id == ws.id))
     if memory_type in LEARNING_TYPES:
         await session.execute(select(Workspace.id).where(Workspace.id == ws.id).with_for_update())

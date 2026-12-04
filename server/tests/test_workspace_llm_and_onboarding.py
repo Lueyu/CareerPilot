@@ -9,7 +9,7 @@ from sqlalchemy import delete
 from app.main import app
 from app.models import AppSetting
 from app.models.auth import AuthAccount, AuthSession, AuthThrottle, OAuthState, UserIdentity
-from app.services.llm import LLM_SHARING_SETTING_KEY, get_workspace_llm_config, set_llm_config_cache
+from app.ai.llm.adapter import LLM_SHARING_SETTING_KEY, get_workspace_llm_config, set_llm_config_cache
 
 
 @pytest_asyncio.fixture

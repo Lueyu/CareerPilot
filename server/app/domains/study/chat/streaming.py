@@ -1,0 +1,372 @@
+"""伴学单次流式生成尝试（SSE 实时推送 + 脏草稿异步落库）与有界 ReAct 多轮续写执行器。"""
+from __future__ import annotations
+import sys
+import asyncio
+import json
+import logging
+import re
+import time
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import case, func, literal, select, update
+from sqlalchemy.dialects.postgresql import JSONB, array
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
+from app.db import SessionLocal
+from app.platform.i18n.generation import generation_message, saved_language
+from app.platform.i18n.core import Locale, using_language
+from app.platform.i18n.core import message as localized_message
+from app.models.jd import JdSource
+from app.models.study_chat import StudyMessage, StudySession
+from app.ai.telemetry.http_middleware import bind_correlation_context, current_correlation_id, current_trace_id, get_logger
+from app.platform.errors import build_error_object, classify_llm_error
+from app.ai.memory.short_term import compact_react_messages_for_retry, compact_session_memory_epoch, extract_pinned_facts_from_turns, fit_c2_messages, load_pinned_facts, load_rolling_summary
+from app.ai.llm.adapter import AgentAdapter, LLMCallResult, get_llm_config, is_context_length_result
+from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
+from app.platform.security.outbound import OutboundPolicyError
+from app.ai.llm.billing import BillingScope, BudgetPolicyError
+from app.domains.study.chat.capacity import generation_event, interrupted_coach
+from app.domains.study.routing_policy import (
+    POLICY_VERSION,
+    STREAM_CAPABILITIES,
+    transient_failure,
+    tutoring_intent,
+    tutoring_profiles,
+)
+
+from app.ai.harness.loop import BoundedReActBudget, run_bounded_react_loop
+from app.ai.harness.tools import AgentToolContext
+from app.domains.study.chat.channels import (
+    STREAM_LIVE_PUSH_SECONDS,
+    _STREAM_BLOCK_FENCE,
+    _messages_tokens,
+)
+
+def _pkg():
+    return sys.modules[__package__]
+
+async def run_stream_attempt(
+    adapter, cfg, model, messages, allowance, call, remaining,
+    first_content_timeout, *, turn, artifact, message_id, attempt, trace, save,
+    tools=None, tool_choice=None,
+):
+        fragments = []
+        reasoning_parts = []
+        attempt_meta: dict = {}
+        started = time.monotonic()
+        last_publish = last_push = float("-inf")
+        dirty_draft: list[str | None] = [None]
+        flush_signal = asyncio.Event()
+        flush_stopped = False
+        flusher_interrupted = False
+        operation: asyncio.Task | None = None
+
+        def live_snapshot():
+            return {"id": message_id, "status": "generating", "content": "" if artifact else "".join(fragments),
+                    "model": model, "attempt": attempt, "error": None, "stage": "generating",
+                    "reasoning": "".join(reasoning_parts) or None}
+
+        def push_live(now):
+            nonlocal last_push
+            if now - last_push >= STREAM_LIVE_PUSH_SECONDS:
+                _pkg()._publish_live(message_id, live_snapshot())
+                last_push = now
+
+        async def _draft_flusher():
+            nonlocal last_publish, flusher_interrupted
+            while not flush_stopped:
+                await flush_signal.wait()
+                flush_signal.clear()
+                if flush_stopped:
+                    break
+                wait_for = _pkg().STREAM_POLL_SECONDS - (time.monotonic() - last_publish)
+                if wait_for > 0:
+                    try:
+                        await asyncio.sleep(wait_for)
+                    except asyncio.CancelledError:
+                        break
+                    if flush_stopped:
+                        break
+                snapshot = dirty_draft[0]
+                if snapshot is None:
+                    continue
+                dirty_draft[0] = None
+                try:
+                    await save("generating", content=snapshot)
+                    last_publish = time.monotonic()
+                except InterruptedError:
+                    flusher_interrupted = True
+                    if operation is not None and not operation.done():
+                        operation.cancel()
+                    return
+                except Exception:
+                    logging.getLogger(__name__).warning("study draft flush skipped for message %s", message_id)
+
+        async def partial(text):
+            nonlocal last_publish, last_push
+            fragments.append(text)
+            if artifact:
+                return
+            now = time.monotonic()
+            first_body = False
+            if "first_visible_body_ms" not in call and text.strip():
+                body = "".join(fragments)
+                fence = _STREAM_BLOCK_FENCE.search(body)
+                first_body = bool((body[:fence.start()] if fence else body).strip())
+            if first_body:
+                call["first_visible_body_ms"] = round((now - started) * 1000, 2)
+                timing = trace["latency"]
+                timing.setdefault("first_visible_body_ms", round((now - turn["submitted_at"]) * 1000, 2))
+                timing.setdefault("body_release_stage", "stream")
+                _pkg()._publish_live(message_id, live_snapshot())
+                last_push = now
+                await save("generating", content="".join(fragments))
+                last_publish = time.monotonic()
+            else:
+                push_live(now)
+                if "first_visible_body_ms" in call:
+                    dirty_draft[0] = "".join(fragments)
+                    flush_signal.set()
+
+        async def thinking(text):
+            # Reasoning 只用于实时展示, 不落库、不进 trace, 进程重启后由数据库最终状态收敛。
+            reasoning_parts.append(text)
+            push_live(time.monotonic())
+
+        call["provider_start_ms"] = round((started - turn["submitted_at"]) * 1000, 2)
+        trace["latency"].setdefault("provider_start_ms", call["provider_start_ms"])
+        prefix_key = f"cp:study:{turn['row'].workspace_id}:{turn['row'].id}"
+        flusher_task = asyncio.create_task(_draft_flusher())
+        operation = asyncio.create_task(
+            adapter.complete(
+                messages,
+                cfg={**cfg, "output_limit": allowance, "report_usage": True},
+                tools=tools,
+                tool_choice=tool_choice,
+                stream=True,
+                on_content=partial,
+                on_reasoning=thinking,
+                timeout=remaining,
+                total_timeout=remaining,
+                first_content_timeout=first_content_timeout,
+                billing_scope=BillingScope(turn["row"].workspace_id, f"study_message:{message_id}:attempt:{attempt}"),
+                meta_sink=attempt_meta,
+                prompt_cache_key=prefix_key,
+            )
+        )
+        timed_out = False
+        try:
+            async with asyncio.timeout(remaining):
+                while not operation.done():
+                    done, _ = await asyncio.wait({operation}, timeout=1.0)
+                    if not done:
+                        async with _pkg().SessionLocal() as checking:
+                            active = await checking.scalar(select(StudyMessage.id).where(StudyMessage.id == message_id,
+                                StudyMessage.status == "generating", StudyMessage.attempt == attempt,
+                                StudyMessage.expires_at > func.now()))
+                        if not active:
+                            raise InterruptedError
+                if flusher_interrupted:
+                    raise InterruptedError
+                result = operation.result()
+        except asyncio.CancelledError:
+            if flusher_interrupted:
+                raise InterruptedError from None
+            raise
+        except BudgetPolicyError as exc:
+            exc_meta = getattr(exc, "request_meta", None) or attempt_meta
+            call.update(error=exc.code, billing_phase=exc.phase,
+                        billing_call_id=exc.billing_call_id or exc_meta.get("billing_call_id"),
+                        usage=getattr(exc, "usage", None), cost=None, cost_basis="unknown",
+                        outcome="denied" if exc.phase == "admission" else "unknown")
+            raise
+        except TimeoutError:
+            result = None
+            timed_out = True
+        finally:
+            ended = time.monotonic()
+            call["elapsed_ms"] = int((ended - started) * 1000)
+            call["provider_end_ms"] = round((ended - turn["submitted_at"]) * 1000, 2)
+            if not operation.done():
+                operation.cancel()
+                await asyncio.gather(operation, return_exceptions=True)
+            flush_stopped = True
+            flush_signal.set()
+            flusher_task.cancel()
+            await asyncio.gather(flusher_task, return_exceptions=True)
+        if flusher_interrupted:
+            raise InterruptedError
+        if timed_out or result is None:
+            # Adapter cancellation cleanup records cancellation; the outer deadline owns the reason.
+            result = LLMCallResult(ok=False, error={"kind": "timeout"}, meta=attempt_meta)
+        return result, fragments
+
+def record_call_telemetry(trace_dict: dict, target_call: dict, res: LLMCallResult) -> None:
+        res_meta = res.meta or {}
+        target_call.update(
+            cost=res_meta.get("cost_cny"),
+            cost_basis=res_meta.get("cost_basis", "unknown"),
+            billing_call_id=res_meta.get("billing_call_id"),
+            usage=res.usage,
+            reported_model=res_meta.get("reported_model"),
+            first_reasoning_ms=res_meta.get("first_reasoning_ms"),
+            first_token_ms=res_meta.get("first_content_ms"),
+            first_nonwhitespace_content_ms=res_meta.get("first_nonwhitespace_content_ms"),
+            cached_tokens=res_meta.get("cached_tokens", 0),
+            cache_creation_tokens=res_meta.get("cache_creation_tokens", 0),
+            cache_hit_rate=res_meta.get("cache_hit_rate"),
+            cache_savings_cny=res_meta.get("cache_savings_cny"),
+            cache_control_applied=bool(res_meta.get("cache_control_applied")),
+            finish_reason=res.finish_reason,
+            error_kind=(res.error or {}).get("kind") if isinstance(res.error, dict) else None,
+        )
+        calls_list = trace_dict.get("calls") or []
+        prompt_sum = sum(int(((c.get("usage") or {}).get("prompt_tokens")) or 0) for c in calls_list)
+        cached_sum = sum(int(c.get("cached_tokens") or 0) for c in calls_list)
+        savings_sum = round(sum(float(c.get("cache_savings_cny") or 0.0) for c in calls_list), 9)
+        trace_dict["prefix_cache"] = {
+            "prompt_tokens": prompt_sum,
+            "cached_tokens": cached_sum,
+            "cache_hit_rate": round(cached_sum / prompt_sum, 4) if prompt_sum > 0 else None,
+            "cache_savings_cny": savings_sum,
+        }
+
+async def execute_study_react_turn(
+    *, turn, result, messages, call_tools, sources, text_only_request, message_id, attempt,
+    index, selected, cfg, model, allowance, missing, deadline, settings, adapter, trace, save, budget_ref: list[int],
+):
+    artifact = turn["artifact"]
+    raw_skill_ids = (turn.get("request_data") or {}).get("skill_ids") or []
+    tool_ctx = AgentToolContext(
+        workspace_id=turn["row"].workspace_id,
+        session_id=turn["row"].id,
+        message_id=message_id,
+        project_id=turn.get("project_id"),
+        skill_ids=tuple(int(x) for x in raw_skill_ids if isinstance(x, int) and not isinstance(x, bool)),
+    )
+
+    async def _react_llm_caller(react_messages, react_tools, react_tool_choice, round_no):
+        rem_follow = deadline - time.monotonic()
+        if budget_ref[0] < 128 or rem_follow < 3.0:
+            return LLMCallResult(ok=False, error={"kind": "budget_or_deadline_exhausted"})
+        fu_prompt_tokens = _messages_tokens(
+            react_messages,
+            tools=react_tools,
+            provider=cfg.get("provider"),
+            model=cfg.get("model"),
+        )
+        fu_available = selected.context - fu_prompt_tokens - 64
+        fu_output = min(allowance, budget_ref[0], fu_available, selected.output_tokens)
+        if fu_output < 128:
+            return LLMCallResult(ok=False, error={"kind": "context_budget_exhausted"})
+        fu_call = dict(
+            provider=cfg["provider"], requested_model=model, reported_model=None,
+            usage=None, cost=None, outcome="unknown", attempt=attempt, generation=index + 1,
+            escalation=0, elapsed_ms=None, error=None, tier=selected.tier,
+            retry_kind="tool_followup" if round_no == 1 else f"react_round_{round_no + 1}",
+            output_limit=fu_output, capability_gaps=missing,
+        )
+        if "thinking" in cfg:
+            fu_call["thinking_mode"] = cfg["thinking"]
+        trace["calls"].append(fu_call)
+        fu_result, _fu_frags = await run_stream_attempt(
+            adapter, cfg, model, react_messages, fu_output, fu_call,
+            min(rem_follow, float(settings.study_attempt_timeout_seconds)),
+            min(float(settings.study_first_content_timeout_seconds), rem_follow),
+            turn=turn, artifact=artifact, message_id=message_id, attempt=attempt, trace=trace, save=save,
+            tools=react_tools,
+            tool_choice=react_tool_choice if react_tools else None,
+        )
+        record_call_telemetry(trace, fu_call, fu_result)
+        if not fu_result.ok and is_context_length_result(fu_result) and (deadline - time.monotonic()) > 2.0:
+            fu_call["error"] = (fu_result.error or {}).get("kind", "http")
+            if "status" in (fu_result.error or {}):
+                fu_call["http_status"] = fu_result.error["status"]
+            fu_call["outcome"] = "failed"
+            shrunk_react = compact_react_messages_for_retry(react_messages)
+            sh_fu_tokens = _messages_tokens(
+                shrunk_react,
+                tools=react_tools,
+                provider=cfg.get("provider"),
+                model=cfg.get("model"),
+            )
+            sh_fu_output = min(allowance, budget_ref[0], selected.context - sh_fu_tokens - 64, selected.output_tokens)
+            if sh_fu_output >= 128:
+                fu_call = dict(
+                    provider=cfg["provider"], requested_model=model, reported_model=None,
+                    usage=None, cost=None, outcome="unknown", attempt=attempt, generation=index + 1,
+                    escalation=0, elapsed_ms=None, error=None, tier=selected.tier,
+                    retry_kind="context_shrink",
+                    output_limit=sh_fu_output, capability_gaps=missing,
+                )
+                if "thinking" in cfg:
+                    fu_call["thinking_mode"] = cfg["thinking"]
+                trace["calls"].append(fu_call)
+                trace.setdefault("context_shrink_retry", {})["react_round"] = round_no
+                fu_result, _fu_frags = await run_stream_attempt(
+                    adapter, cfg, model, shrunk_react, sh_fu_output, fu_call,
+                    min(deadline - time.monotonic(), float(settings.study_attempt_timeout_seconds)),
+                    min(float(settings.study_first_content_timeout_seconds), deadline - time.monotonic()),
+                    turn=turn, artifact=artifact, message_id=message_id, attempt=attempt, trace=trace, save=save,
+                    tools=react_tools,
+                    tool_choice=react_tool_choice if react_tools else None,
+                )
+                record_call_telemetry(trace, fu_call, fu_result)
+                fu_output = sh_fu_output
+        fu_used = (fu_result.usage or {}).get("completion_tokens")
+        budget_ref[0] -= fu_used if type(fu_used) is int and fu_used >= 0 else fu_output
+        if fu_result.ok and (bool((fu_result.content or "").strip()) or bool(fu_result.tool_calls)):
+            fu_call["outcome"] = "completed"
+        else:
+            fu_err = fu_result.error or {"kind": "followup_empty"}
+            fu_call["error"] = fu_err.get("kind", "followup_empty")
+            if "status" in fu_err:
+                fu_call["http_status"] = fu_err["status"]
+            fu_call["outcome"] = "failed"
+        return fu_result
+
+    react_outcome = await run_bounded_react_loop(
+        initial_result=result,
+        base_messages=messages,
+        tools=call_tools,
+        llm_caller=_react_llm_caller,
+        session_factory=_pkg().SessionLocal,
+        ctx=tool_ctx,
+        sources=sources,
+        allow_visual_tools=not text_only_request,
+        budget=BoundedReActBudget(
+            max_rounds=5,
+            max_tool_calls=12,
+            max_total_tokens=max(8_000, min(32_000, selected.context)),
+            per_tool_timeout_seconds=8.0,
+            min_remaining_wall_seconds=3.0,
+        ),
+        wall_deadline=deadline,
+    )
+    tool_blocks = react_outcome.visual_blocks
+    proposal_blocks = react_outcome.proposal_blocks
+    tool_warnings = react_outcome.visual_warnings
+    raw_text = react_outcome.final_text
+    trace["agent_react"] = {
+        "rounds_used": react_outcome.rounds_used,
+        "tool_calls_executed": react_outcome.tool_calls_executed,
+        "total_tokens_used": react_outcome.total_tokens_used,
+        "stop_reason": react_outcome.stop_reason,
+        "steps": [
+            {
+                "round": s.round_no,
+                "tool": s.tool_name,
+                "side_effect_level": s.side_effect_level,
+                "status": s.status,
+                "elapsed_ms": s.elapsed_ms,
+                "truncated": s.truncated,
+                "error_code": s.error_code,
+            }
+            for s in react_outcome.steps
+        ],
+    }
+    return react_outcome, tool_blocks, proposal_blocks, tool_warnings, raw_text

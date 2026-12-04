@@ -14,7 +14,7 @@ from app.api.v1 import study_chat as api
 from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
 from app.models import Workspace
 from app.models.study_chat import StudyMessage
-from app.services import study_chat as worker
+from app.domains.study import chat as worker
 
 
 @pytest.fixture
@@ -292,7 +292,7 @@ def test_relaxed_timeout_defaults():
 
 
 def test_attempt_deadline_reserves_second_chance():
-    from app.services import study_chat as worker
+    from app.domains.study import chat as worker
 
     settings = get_settings().model_copy(update={"study_attempt_timeout_seconds": 10})
     assert worker.attempt_deadline(1800, 2, settings) == 10

@@ -1,0 +1,239 @@
+"""Study Chat 混合资料库检索适配与题库分页检索接口。"""
+from __future__ import annotations
+
+from collections.abc import Sequence
+import re
+from typing import Any
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.rag.chunking import _LIBRARY_WRAPPER_NOISE_RE, _clean_library_query_focus
+from app.ai.rag.indexer import _ensure_unindexed_fixtures_mirrored_if_needed
+from app.ai.rag.knowledge_indexer import extract_query_terms
+from app.ai.rag.knowledge_v2 import retrieve_knowledge_v2
+from app.models import ImportSession, KnowledgeDocument, Question, SearchChunk, Skill, StudyNote
+from app.platform.documents.markdown import strip_internal_locators
+
+async def retrieve_library_hybrid(
+    session: AsyncSession,
+    workspace_id: int,
+    question: str,
+    *,
+    terms: Sequence[str] = (),
+    skill_ids: set[int] | None = None,
+    limit: int = 12,
+    apply_per_kind_cap: bool = True,
+    source_kinds: Sequence[str] | None = None,
+    include_public: bool = True,
+    include_debug: bool = False,
+    prior_turns: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Unified chat & ReAct tool adapter over `retrieve_knowledge_v2`."""
+    from app.platform.workspace.visibility import is_shared_public_bank_allowed
+    from app.platform.runtime.excerpts import excerpt
+
+    effective_public = bool(include_public and await is_shared_public_bank_allowed(session, workspace_id))
+    await _ensure_unindexed_fixtures_mirrored_if_needed(
+        session, workspace_id, include_public=effective_public
+    )
+
+    bare_subject = re.sub(r"[?？,，。；;!！\s]+", "", _LIBRARY_WRAPPER_NOISE_RE.sub(" ", question or ""))
+    is_browse_only = not terms and not skill_ids and len(bare_subject) < 2
+    if is_browse_only:
+        ws_browse_pred = (
+            or_(KnowledgeDocument.workspace_id == workspace_id, KnowledgeDocument.workspace_id.is_(None))
+            if effective_public
+            else (KnowledgeDocument.workspace_id == workspace_id)
+        )
+        b_stmt = select(KnowledgeDocument).where(
+            ws_browse_pred, KnowledgeDocument.status == KnowledgeDocument.STATUS_READY
+        )
+        if source_kinds:
+            b_stmt = b_stmt.where(KnowledgeDocument.source_kind.in_(list(source_kinds)))
+        b_docs = (await session.scalars(b_stmt.order_by(KnowledgeDocument.id.desc()).limit(max(limit * 2, 24)))).all()
+        hits = [
+            {
+                "document_id": int(d.id),
+                "source_kind": d.source_kind if d.source_kind != "uploaded_file" else "knowledge_doc",
+                "source_id": str(d.external_ref_id or d.id),
+                "title": d.title,
+                "file_name": d.file_name,
+                "file_suffix": d.file_suffix,
+                "locator_label": "",
+                "section_path": d.title,
+                "excerpt": strip_internal_locators(d.parsed_markdown or "")[:600],
+            }
+            for d in b_docs
+        ]
+    else:
+        focused_q = _clean_library_query_focus(question, terms)
+        rag_out = await retrieve_knowledge_v2(
+            session,
+            workspace_id=workspace_id,
+            query=focused_q,
+            prior_turns=prior_turns,
+            include_public=effective_public,
+            include_debug=include_debug,
+            source_kinds=source_kinds,
+            top_k_docs=max(limit, 24),
+        )
+        hits = rag_out["results"]
+        # Guard SQL ILIKE `_` wildcard spoofing (`exact_token` vs glued `100XXexactXtoken`) without dropping valid paraphrases
+        snake_ids = [m.casefold() for m in re.findall(r"[A-Za-z0-9]+_[A-Za-z0-9_]+", focused_q)]
+        if snake_ids:
+            def _not_glued_wildcard_spoof(h: Mapping[str, Any]) -> bool:
+                hay = f"{h.get('title') or ''}\n{h.get('excerpt') or ''}".casefold()
+                for sid in snake_ids:
+                    if sid in hay:
+                        return True
+                    parts = [p for p in sid.split("_") if len(p) >= 2]
+                    if parts and all(re.search(rf"(?<![a-z0-9]){re.escape(p)}(?![a-z0-9])", hay) for p in parts):
+                        return True
+                return bool(re.search(r"[\u4e00-\u9fff]{2,}", focused_q))
+
+            if any(any(sid in f"{h.get('title') or ''}\n{h.get('excerpt') or ''}".casefold() for sid in snake_ids) for h in hits):
+                hits = [h for h in hits if _not_glued_wildcard_spoof(h)]
+
+    doc_ids = [int(h["document_id"]) for h in hits if h.get("document_id")]
+    docs_map: dict[int, KnowledgeDocument] = {}
+    if doc_ids:
+        rows = (await session.scalars(select(KnowledgeDocument).where(KnowledgeDocument.id.in_(doc_ids)))).all()
+        docs_map = {int(d.id): d for d in rows}
+
+    sources: list[dict[str, Any]] = []
+    per_kind_counts: dict[str, int] = {}
+    caps = {"library_question": 12, "library_interview_set": 6, "library_note": 3, "knowledge_doc": 6}
+
+    for hit in hits:
+        kind = str(hit["source_kind"])
+        if apply_per_kind_cap and per_kind_counts.get(kind, 0) >= caps.get(kind, limit):
+            continue
+        per_kind_counts[kind] = per_kind_counts.get(kind, 0) + 1
+        kdoc = docs_map.get(int(hit["document_id"])) if hit.get("document_id") else None
+        pmeta = (kdoc.parser_meta if kdoc else None) or {}
+
+        if kind == "library_question":
+            qid = pmeta.get("id") or int(hit["source_id"])
+            payload: dict[str, Any] = {
+                "题目": pmeta.get("title") or hit["title"],
+                "题型": pmeta.get("qtype"),
+                "难度": pmeta.get("difficulty"),
+                "公司": pmeta.get("company"),
+                "主题": pmeta.get("topic"),
+                "标签": (pmeta.get("tags") or [])[:6],
+                "来源": pmeta.get("source_type"),
+            }
+            if pmeta.get("keywords"):
+                payload["关键词"] = (pmeta.get("keywords") or [])[:8]
+            sources.append(excerpt("library_question", qid, "资料库题目", payload, "question_material"))
+        elif kind == "library_interview_set":
+            titles = list(pmeta.get("questions") or [])
+            sources.append(
+                excerpt(
+                    "library_interview_set",
+                    pmeta.get("id") or hit["source_id"],
+                    f"面经套题 · {hit['title']}",
+                    {
+                        "套题": hit["title"],
+                        "项目": pmeta.get("project_name"),
+                        "题目数": len(titles),
+                        "命中题目": titles[:8],
+                    },
+                    "imported_interview_notes",
+                )
+            )
+        elif kind == "library_note":
+            nid = pmeta.get("id") or int(hit["source_id"])
+            sources.append(
+                excerpt(
+                    "library_note",
+                    nid,
+                    f"学习资料 · {hit['title']}",
+                    {
+                        "笔记": hit["title"],
+                        "章节": hit.get("section_path") or "",
+                        "摘录": hit["excerpt"][:240],
+                        "更新于": pmeta.get("updated_at") or "",
+                    },
+                    "learning_record",
+                )
+            )
+        else:
+            # Uploaded Multi-Format Knowledge Document (`knowledge_doc`)
+            doc_payload: dict[str, Any] = {
+                "文档": hit["title"],
+                "文件名": hit.get("file_name") or "",
+                "格式": hit.get("file_suffix") or "",
+                "位置": hit.get("locator_label") or "",
+                "章节": hit.get("section_path") or "",
+                "摘录": hit["excerpt"][:1400],
+            }
+            if include_debug and "_debug" in hit:
+                doc_payload["_debug"] = hit["_debug"]
+            label_parts = [hit["title"]]
+            if hit.get("locator_label"):
+                label_parts.append(hit["locator_label"])
+            sources.append(
+                excerpt(
+                    "knowledge_doc",
+                    hit["document_id"] or hit["source_id"],
+                    " · ".join(label_parts),
+                    doc_payload,
+                    "knowledge_document",
+                )
+            )
+        if len(sources) >= limit:
+            break
+
+    q_terms = list(terms) or extract_query_terms(question)[:6]
+    summary: dict[str, Any] = {
+        "检索词": q_terms,
+        "题库命中": sum(1 for h in hits if h["source_kind"] == "library_question"),
+        "面经套题命中": sum(1 for h in hits if h["source_kind"] == "library_interview_set"),
+        "学习资料命中": sum(
+            1 for h in hits if h["source_kind"] in {"library_note", "knowledge_doc"}
+        ),
+    }
+    if not sources:
+        summary["提示"] = "资料库中未找到与检索词匹配的条目。可以上传资料文档、导入面经或在题库添加相关题目后再问。"
+    sources.insert(0, excerpt("library_summary", 0, "资料库检索结果", summary, "scope"))
+    return {"sources": sources, "inventory": None}
+
+
+async def search_bank_paginated(
+    session: AsyncSession,
+    workspace_id: int,
+    *,
+    query: str,
+    source_kinds: Sequence[str] | None = None,
+    limit: int = 8,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Read-only Agent tool (`search_bank`) exposing `limit`/`offset` & `truncated` over Hybrid RAG v2."""
+    bounded_limit = max(1, min(int(limit), 20))
+    bounded_offset = max(0, int(offset))
+    raw = await retrieve_library_hybrid(
+        session,
+        workspace_id,
+        query,
+        terms=[],
+        skill_ids=set(),
+        limit=bounded_offset + bounded_limit + 20,
+        apply_per_kind_cap=False,
+        source_kinds=source_kinds,
+    )
+    items = [s for s in raw["sources"] if s["kind"] != "library_summary"]
+    if source_kinds:
+        allowed = set(source_kinds)
+        items = [s for s in items if s["kind"] in allowed]
+    sliced = items[bounded_offset : bounded_offset + bounded_limit]
+    return {
+        "query": query,
+        "offset": bounded_offset,
+        "limit": bounded_limit,
+        "total_matched": len(items),
+        "returned": len(sliced),
+        "truncated": (bounded_offset + len(sliced)) < len(items),
+        "items": sliced,
+    }

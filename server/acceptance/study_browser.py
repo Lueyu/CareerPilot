@@ -239,7 +239,7 @@ def main():
                         if args.windows_no_wmi and sys.platform == "win32" else [sys.executable, "-m"])
         commands = (
             ([*child_python, "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "18861", "--no-access-log"], SERVER, {}),
-            ([*child_python, "app.project_worker"], SERVER, {}),
+            ([*child_python, "app.entrypoints.workers.project_worker"], SERVER, {}),
             (["node", "node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "18860", "--strictPort"], ROOT / "web",
              {"VITE_API_BASE": "http://127.0.0.1:18861/api/v1", "VITE_WORKSPACE": WORKSPACE}),
         )

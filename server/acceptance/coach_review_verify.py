@@ -5,7 +5,7 @@ from sqlalchemy import select
 from app.db import SessionLocal,engine
 from app.models import Workspace, ScoringRun, ScoringStep, Evidence, MemoryItem
 from app.models.learning_feedback import LearningSubmission
-from app.services.study_practice import owned_practice,retest_result
+from app.domains.study.practice import owned_practice, retest_result
 
 async def main(out):
     out=Path(out); j=json.loads((out/'evidence.json').read_text(encoding='utf8'));assert j['workspace'].startswith('accept-coach-')

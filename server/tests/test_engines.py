@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pytest
 
 # ---------------------------------------------------------------- benchmark_jd
-from app.services.benchmark_jd import build_targets, parse_jd
+from app.domains.bank.benchmark_jd import build_targets, parse_jd
 
 SKILLS = [
     {"key": "agent", "name": "Agent 架构与规划"},
@@ -81,7 +81,7 @@ def test_build_targets_no_hits_no_change():
 
 # ---------------------------------------------------------------- scorer(规则评分)
 from app.models import Question
-from app.services.scorer import build_feedback, score_mcq, score_open, score_question
+from app.domains.assessment.grading.scorer import build_feedback, score_mcq, score_open, score_question
 
 
 def _open_q():
@@ -136,7 +136,7 @@ def test_build_feedback_structure():
 
 
 # ---------------------------------------------------------------- followup
-from app.services.followup import suggest_followups
+from app.domains.assessment.followup import suggest_followups
 
 
 def test_followups_at_most_two_and_schema():
@@ -154,8 +154,8 @@ def test_followups_wrong_without_missed_is_blank():
 
 
 # ---------------------------------------------------------------- llm_judge
-from app.services.llm import LLMCallResult
-from app.services.llm_judge import judge_open_answer
+from app.ai.llm.adapter import LLMCallResult
+from app.ai.eval.rubric_judge import judge_open_answer
 
 
 class FakeAdapter:
@@ -219,7 +219,7 @@ async def test_judge_bad_json_and_no_reasoning_fail_closed():
 
 # ---------------------------------------------------------------- teaching
 from app.models import LearningTask
-from app.services.teaching import HELP_MODES, _parse_json_reply, _rule_content
+from app.domains.study.seven_step_teaching import HELP_MODES, _parse_json_reply, _rule_content
 
 
 def test_parse_json_reply_handles_chat_shape():
@@ -243,7 +243,7 @@ def test_help_modes_defined():
 
 
 # ---------------------------------------------------------------- content_validation
-from app.services.content_validation import is_low_risk, privacy_scan, run_all
+from app.domains.public.content_validation import is_low_risk, privacy_scan, run_all
 
 
 def test_privacy_scan_flags_phone_and_email():
@@ -260,7 +260,7 @@ def test_run_all_low_risk_gate():
 
 
 # ---------------------------------------------------------------- evolution 规则(DB 集成, monkeypatch 信号)
-from app.services import evolution as evo
+from app.domains.learning import evolution as evo
 
 
 def _sig(avg, rt=0.0, rtt=5, exams=5):

@@ -16,9 +16,10 @@ import pytest
 from test_llm_stream_transport import CONFIG, DONE, Body, event, install
 
 from app.config import get_settings
-from app.services import llm_stream, model_outbound
-from app.services.llm import AgentAdapter, ToolCallItem, prompt_messages
-from app.services.llm_dialect import resolve_dialect
+from app.ai.llm import stream as llm_stream
+from app.platform.security import outbound as model_outbound
+from app.ai.llm.adapter import AgentAdapter, ToolCallItem, prompt_messages
+from app.ai.llm.dialect import resolve_dialect
 
 SAMPLE_TOOLS = [
     {
@@ -356,7 +357,7 @@ async def test_study_chat_async_draft_flusher_decouples_slow_db_writes_from_sse_
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from app.api.v1 import study_chat as api
-    from app.services import study_chat as worker
+    from app.domains.study import chat as worker
 
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False)
     monkeypatch.setattr(worker, "SessionLocal", factory)

@@ -1,0 +1,324 @@
+"""AgentAdapter 底层 HTTP/SSE 传输钩子、流式/非流式请求执行与上游 HTTP 错误分类。"""
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Mapping, Sequence
+import hashlib
+import sys
+import time
+from typing import Any
+
+import httpx
+
+from app.ai.llm.adapter.types import ToolCallItem, _parse_response_tool_calls
+from app.ai.llm.dialect import extract_usage_metrics
+from app.ai.llm.stream import ChatCompletionStream, StreamFailure
+from app.platform.errors import CONTEXT_LENGTH_MARKERS, parse_upstream_error_body
+from app.platform.runtime.failure_signals import FailureCode, record_failure
+from app.platform.security.outbound import OutboundPolicyError
+from app.platform.security.redaction import retry_seconds, safe_request_id
+
+def _pkg():
+    return sys.modules[__package__]
+
+def build_transport_hooks(call_meta: dict[str, Any], t0_ref: list[float]):
+    request_kind = 'UNKNOWN'
+
+    async def record_transport_event(event: str, info: dict[str, Any]) -> None:
+        nonlocal request_kind
+        t0 = t0_ref[0]
+        parts = event.split(".")
+        if len(parts) != 3:
+            return
+        protocol, operation, outcome = parts
+        if protocol not in {"connection", "proxy", "http11", "http2"} or outcome not in {"started", "complete", "failed"}:
+            return
+        if operation not in {
+            "connect_tcp", "connect_unix_socket", "start_tls", "retry",
+            "send_connection_init", "send_request_headers", "send_request_body",
+            "receive_response_headers", "receive_response_body", "receive_remote_settings",
+            "response_closed", "close",
+        }:
+            return
+        is_http = protocol in {"http11", "http2"}
+        if is_http and outcome == "started":
+            method = getattr(info.get("request"), "method", None)
+            if method in (b"CONNECT", "CONNECT"):
+                request_kind = "PROXY_CONNECT"
+            elif method in (b"POST", "POST"):
+                request_kind = "TARGET_POST"
+        kind = request_kind if is_http else "UNKNOWN"
+        events = call_meta["transport_events"]
+        if len(events) < 256:
+            events.append({"event": event, "elapsed_ms": int((time.perf_counter() - t0) * 1000), "request_kind": kind})
+        else:
+            call_meta["transport_events_truncated"] = True
+        if operation not in {"response_closed", "close"} and not (
+            call_meta.get("stream_done") and call_meta.get("response_body_complete")
+        ):
+            call_meta["transport_phase"] = kind.lower() + ":" + event if is_http else event
+
+
+    async def record_response_headers(response: httpx.Response) -> None:
+        t0 = t0_ref[0]
+        call_meta.update(
+            status=response.status_code,
+            transport_phase="reading_response_body",
+            response_headers_received=True,
+            response_headers_ms=int((time.perf_counter() - t0) * 1000),
+        )
+        request_id = safe_request_id(response.headers.get("x-request-id") or response.headers.get("request-id"))
+        if request_id:
+            call_meta["request_id"] = request_id
+        retry_after = retry_seconds(response.headers.get("retry-after"))
+        if retry_after is not None:
+            call_meta["retry_after"] = retry_after
+        media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if media_type:
+            call_meta["content_type"] = media_type if media_type in {
+                "application/json", "application/problem+json", "text/plain", "text/html",
+                "text/event-stream", "application/octet-stream",
+            } else "other"
+
+
+    return record_transport_event, record_response_headers
+
+async def execute_transport_call(
+    *,
+    cfg: Mapping[str, Any],
+    headers: Mapping[str, str],
+    payload: dict[str, Any],
+    tools: Sequence[Mapping[str, Any]] | None,
+    stream: bool,
+    timeout: float,
+    total_timeout: float | None,
+    first_content_timeout: float | None,
+    on_content: Any,
+    on_reasoning: Any,
+    call_meta: dict[str, Any],
+    t0: float,
+    record_transport_event: Any,
+    record_response_headers: Any,
+    outcome_sink: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    model_client = _pkg().model_client
+    billing_usage: dict[str, Any] | None = None
+    validated_usage: dict[str, int] | None = None
+    cache_info: dict[str, Any] = {
+        'cached_tokens': 0,
+        'cache_creation_tokens': 0,
+        'cache_hit_rate': None,
+        'cache_reported': False,
+    }
+    error_info: dict[str, Any] | None = None
+    ok = False
+    content_out: str | None = None
+    tool_calls_out: tuple[ToolCallItem, ...] = ()
+    raw_error_body: bytes | None = None
+    upstream_error_info: dict[str, str] | None = None
+    outbound_reason_code: str | None = None
+    try:
+        if stream:
+            reader = ChatCompletionStream(
+                call_meta,
+                t0,
+                first_content_timeout=first_content_timeout,
+                allow_tools=bool(tools),
+            )
+            try:
+                async with asyncio.timeout(timeout if total_timeout is None else total_timeout):
+                    async with model_client(cfg["base_url"], timeout=timeout, event_hooks={"response": [record_response_headers]}) as client:
+                        async with client.stream(
+                            "POST",
+                            f"{cfg['base_url'].rstrip('/')}/chat/completions",
+                            headers=headers,
+                            json=payload,
+                            extensions={"trace": record_transport_event},
+                        ) as resp:
+                            if resp.status_code >= 400:
+                                try:
+                                    chunks = bytearray()
+                                    async for chunk in resp.aiter_bytes():
+                                        chunks.extend(chunk)
+                                        if len(chunks) >= 8192:
+                                            break
+                                    raw_error_body = bytes(chunks[:8192])
+                                except Exception:
+                                    raw_error_body = None
+                            resp.raise_for_status()
+                            stream_result = (
+                                await reader.read(resp, on_content, on_reasoning)
+                                if (on_content or on_reasoning)
+                                else await reader.read(resp)
+                            )
+                content_out = stream_result.get("content")
+                raw_stream_tools = stream_result.get("tool_calls")
+                if raw_stream_tools is not None:
+                    if not isinstance(raw_stream_tools, list):
+                        raise ValueError("invalid stream tool_calls")
+                    if raw_stream_tools:
+                        if not tools:
+                            raise ValueError("unsolicited tool_calls in non-tool request")
+                        tool_calls_out = _parse_response_tool_calls(raw_stream_tools)
+                if call_meta.get("finish_reason") == "tool_calls" and not tool_calls_out:
+                    raise ValueError("finish_reason=tool_calls without tool_calls")
+                ok = True
+            finally:
+                validated_usage = reader.usage
+                billing_usage = reader.billing_usage
+                cache_info = dict(getattr(reader, "cache_info", cache_info))
+                if getattr(reader, "reported_model", None):
+                    call_meta["reported_model"] = reader.reported_model
+        else:
+            async with model_client(cfg["base_url"], timeout=timeout, event_hooks={"response": [record_response_headers]}) as client:
+                resp = await client.post(
+                    f"{cfg['base_url'].rstrip('/')}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                    extensions={"trace": record_transport_event},
+                )
+                
+                call_meta.update(
+                    response_body_complete=True,
+                    transport_phase="response_body_received",
+                    response_body_ms=int((time.perf_counter() - t0) * 1000),
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                model_identity = safe_request_id(data.get("model"))
+                if model_identity:
+                    call_meta["reported_model"] = model_identity
+                reported_usage = data.get("usage")
+                b_usage, s_usage, parsed_cache = extract_usage_metrics(
+                    reported_usage if isinstance(reported_usage, Mapping) else None
+                )
+                billing_usage = b_usage
+                validated_usage = s_usage
+                cache_info = parsed_cache
+                if not call_meta.get("request_id"):
+                    response_id = safe_request_id(data.get("id"))
+                    if response_id:
+                        call_meta["request_id"] = response_id
+                choice = data["choices"][0]
+                finish = choice.get("finish_reason")
+                if finish in ("stop", "length", "content_filter", "tool_calls", "function_call"):
+                    call_meta["finish_reason"] = finish
+                message_obj = choice["message"]
+                raw_msg_tools = message_obj.get("tool_calls")
+                if raw_msg_tools is not None:
+                    if not isinstance(raw_msg_tools, list):
+                        raise ValueError("invalid response tool_calls")
+                    if raw_msg_tools:
+                        if not tools:
+                            raise ValueError("unsolicited tool_calls in non-tool request")
+                        tool_calls_out = _parse_response_tool_calls(raw_msg_tools)
+                if finish == "tool_calls" and not tool_calls_out:
+                    raise ValueError("finish_reason=tool_calls without tool_calls")
+                content = message_obj.get("content")
+                if isinstance(content, str):
+                    call_meta.update(
+                        output_chars=len(content),
+                        output_bytes=len(content.encode()),
+                        output_sha256=hashlib.sha256(content.encode()).hexdigest(),
+                    )
+                if tool_calls_out:
+                    content_out = content if isinstance(content, str) else None
+                else:
+                    if not isinstance(content, str) or not content.strip():
+                        raise ValueError("invalid completion content")
+                    content_out = content
+                ok = True
+    except OutboundPolicyError as exc:
+        outbound_reason_code = getattr(exc, "reason_code", "MODEL_OUTBOUND_POLICY")
+        error_info = {"kind": "outbound_policy", "code": "MODEL_OUTBOUND_POLICY"}
+        exc.request_meta = dict(call_meta)
+        raise
+    except (httpx.TimeoutException, TimeoutError):
+        error_info = {"kind": "timeout"}
+    except httpx.HTTPStatusError as exc:
+        error_info = {"kind": "http", "status": exc.response.status_code}
+        error_info.update({key: call_meta[key] for key in ("request_id", "retry_after") if key in call_meta})
+        body_bytes = raw_error_body
+        if body_bytes is None:
+            try:
+                body_bytes = exc.response.content[:8192]
+            except Exception:
+                body_bytes = None
+        parsed_upstream = parse_upstream_error_body(body_bytes)
+        if parsed_upstream:
+            upstream_error_info = parsed_upstream
+        err_body = ""
+        if exc.response.status_code in (400, 413, 422):
+            try:
+                err_body = (body_bytes or b"")[:4096].decode("utf-8", errors="replace").lower()
+            except Exception:
+                err_body = ""
+            if exc.response.status_code == 413 or any(tok in err_body for tok in CONTEXT_LENGTH_MARKERS):
+                error_info["context_too_long"] = True
+        if exc.response.status_code in (400, 422) and (
+            isinstance(payload.get("response_format"), Mapping) or payload.get("tools")
+        ):
+            non_feature_400 = bool(error_info.get("context_too_long")) or any(
+                tok in err_body
+                for tok in (
+                    "content_filter",
+                    "content management policy",
+                    "insufficient_quota",
+                    "model_not_found",
+                    "invalid_api_key",
+                )
+            )
+            if (
+                exc.response.status_code == 400
+                and isinstance(payload.get("response_format"), Mapping)
+                and payload["response_format"].get("type") == "json_schema"
+            ):
+                schema_markers = (
+                    "response_format",
+                    "json_schema",
+                    "invalid_json_schema",
+                    "structured outputs",
+                    "strict",
+                )
+                if not non_feature_400 and any(tok in err_body for tok in schema_markers):
+                    error_info["schema_rejected"] = True
+            if payload.get("tools"):
+                tool_markers = (
+                    "tools",
+                    "tool_choice",
+                    "tool_use",
+                    "function calling",
+                    "function_call",
+                    "not support tool",
+                    "does not support tools",
+                )
+                if not non_feature_400 and any(tok in err_body for tok in tool_markers):
+                    error_info["tools_rejected"] = True
+    except httpx.RequestError:
+        error_info = {"kind": "network"}
+    except StreamFailure as exc:
+        error_info = {"kind": exc.kind}
+    except asyncio.CancelledError:
+        error_info = {"kind": "cancelled"}
+        raise
+    except Exception:
+        record_failure(FailureCode.ADAPTER_FAILED)
+        error_info = {"kind": "invalid_response"}
+    finally:
+        if outcome_sink is not None:
+            outcome_sink.update(
+                validated_usage=validated_usage,
+                billing_usage=billing_usage,
+                cache_info=cache_info,
+            )
+    return {
+        'ok': ok,
+        'content_out': content_out,
+        'tool_calls_out': tool_calls_out,
+        'validated_usage': validated_usage,
+        'billing_usage': billing_usage,
+        'cache_info': cache_info,
+        'error_info': error_info,
+        'upstream_error_info': upstream_error_info,
+        'outbound_reason_code': outbound_reason_code,
+    }

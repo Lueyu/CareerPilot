@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import sys
 
-from app import personal_startup as _personal_startup  # noqa: F401 (before database/model imports)
+from app.entrypoints import personal_startup as _personal_startup  # noqa: F401 (before database/model imports)
 
 # isort: split
 import app.models  # noqa: F401  确保全部模型注册进 Base.metadata

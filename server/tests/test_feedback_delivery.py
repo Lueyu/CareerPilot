@@ -12,7 +12,7 @@ import httpx
 import pytest
 from model_transport_fixtures import install_model_transport
 
-from app.services import feedback_delivery as delivery
+from app.platform.security import feedback_delivery as delivery
 
 
 @pytest.fixture

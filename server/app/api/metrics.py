@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_local_owner
 from app.db import get_session
-from app.services.prometheus_metrics import render_prometheus_metrics
+from app.ai.telemetry.metrics import render_prometheus_metrics
 
 router = APIRouter()
 

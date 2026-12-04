@@ -11,11 +11,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.api import deps
 from app.api.v1 import learning
 from app.db import get_session
-from app.i18n import message
+from app.platform.i18n.core import message
 from app.main import app
 from app.models import Exam, ExamQuestion, LearningTask, Question, Skill, Workspace
-from app.services import teaching
-from app.services.llm import LLMCallResult
+from app.domains.study import seven_step_teaching as teaching
+from app.ai.llm.adapter import LLMCallResult
 
 
 class CapturingAdapter:

@@ -14,12 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.responses import Response, StreamingResponse
 
-from app.services.model_outbound import (
-    SAFE_MESSAGE,
-    ModelOutboundPolicy,
-    OutboundPolicyError,
-    model_client,
-)
+from app.platform.security.outbound import SAFE_MESSAGE, ModelOutboundPolicy, OutboundPolicyError, model_client
 
 ROUTE = "/v1/chat/completions"
 STRONG_ROUTE = "/strong" + ROUTE

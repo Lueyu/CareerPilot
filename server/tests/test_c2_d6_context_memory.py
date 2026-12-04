@@ -15,21 +15,14 @@ from app import db as app_db
 from app.api.v1 import study_chat as chat_api
 from app.config import get_settings
 from app.models import StudyMessage, StudySession
-from app.services import (
-    agent_tools,
-    llm as llm_service,
-    private_model_billing as billing,
-    structured_output,
-    study_chat as chat_worker,
-)
-from app.services.context_memory import (
-    EPOCH_CHUNK_SIZE,
-    RollingSummary,
-    compact_session_memory_epoch,
-    extract_pinned_facts_from_turns,
-)
-from app.services.llm import AgentAdapter, is_context_length_result, prompt_messages
-from app.services.private_model_billing import BillingScope
+from app.domains.study import chat as chat_worker
+from app.ai.harness import tools as agent_tools
+from app.ai.llm import adapter as llm_service
+from app.ai.llm import billing
+from app.ai.llm import structured_output
+from app.ai.memory.short_term import EPOCH_CHUNK_SIZE, RollingSummary, compact_session_memory_epoch, extract_pinned_facts_from_turns
+from app.ai.llm.adapter import AgentAdapter, is_context_length_result, prompt_messages
+from app.ai.llm.billing import BillingScope
 from model_transport_fixtures import install_model_transport
 
 
@@ -388,7 +381,7 @@ async def test_d6_react_followup_context_overflow_shrinks_tool_outputs(monkeypat
 
 @pytest.mark.asyncio
 async def test_current_question_supersedes_old_fact_and_llm_cursor_cannot_stall_epoch(monkeypatch, db_session, test_workspace):
-    from app.services.context_memory import compact_session_memory_epoch, fit_c2_messages
+    from app.ai.memory.short_term import compact_session_memory_epoch, fit_c2_messages
 
     _wire_study_chat(monkeypatch, db_session)
     turns = [

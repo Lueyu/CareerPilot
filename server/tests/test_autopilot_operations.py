@@ -193,7 +193,7 @@ def test_worker_stop_refuses_unknown_pid(sandbox):
     runtime = root / 'personal/runtime'
     runtime.mkdir(parents=True)
     (runtime / 'worker.json').write_text(json.dumps({'pid': os.getpid(), 'started_at': '2000-01-01T00:00:00Z',
-        'python_path': sys.executable, 'project_dir': str(root), 'module': 'app.project_worker'}))
+        'python_path': sys.executable, 'project_dir': str(root), 'module': 'app.entrypoints.workers.project_worker'}))
     result = invoke(stop, env=env)
     assert result.returncode != 0
     assert alive(os.getpid())
@@ -209,7 +209,7 @@ def test_worker_stop_rejects_matching_pid_with_wrong_module_command(sandbox):
         setup = root / 'make-unrelated-record.ps1'
         quoted = str(root).replace("'", "''")
         setup.write_text(f". '{quoted}/deploy/personal-processes.ps1'\n"
-            f"$identity = New-CareerPilotProcessIdentity (Get-Process -Id {unrelated.pid}) '{quoted}' 'app.project_worker'\n"
+            f"$identity = New-CareerPilotProcessIdentity (Get-Process -Id {unrelated.pid}) '{quoted}' 'app.entrypoints.workers.project_worker'\n"
             f"Write-CareerPilotState '{quoted}/personal/runtime/worker.json' $identity\n", encoding='utf-8')
         created = invoke(setup, env=env)
         assert created.returncode == 0, created.stderr

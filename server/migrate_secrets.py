@@ -9,7 +9,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models import AppSetting
-from app.services.secret_storage import _cipher, credential_setting, seal_setting
+from app.platform.auth.secret_storage import _cipher, credential_setting, seal_setting
 
 
 async def migrate_legacy(session) -> dict[str, int]:

@@ -9,14 +9,8 @@ from pathlib import Path
 import pytest
 
 from acceptance import judge_meta_eval as jme
-from app.services.assessment_rubric import (
-    compile_rubric,
-    match_answer_quote,
-    rubric_version,
-    validate_judgement,
-    validate_rubric,
-)
-from app.services.llm import LLMCallResult
+from app.ai.eval.rubric_contract import compile_rubric, match_answer_quote, rubric_version, validate_judgement, validate_rubric
+from app.ai.llm.adapter import LLMCallResult
 
 
 def test_golden_set_sha256_lock_structure_pairs_and_d9_quotes(tmp_path: Path):

@@ -6,15 +6,15 @@ import pytest
 
 from app.config import get_settings
 from app.models import AppSetting, Workspace
-from app.services.project_autopilot_config import CONSENT_VERSION, runtime_config
-from app.services.secret_storage import seal_setting
+from app.domains.project.autopilot.config import CONSENT_VERSION, runtime_config
+from app.platform.auth.secret_storage import seal_setting
 
 REVISION = 'd' * 40
 
 
 @pytest.fixture
 def repository_settings(monkeypatch, secrets_key):
-    from app.services import recovery_control
+    from app.platform.runtime import recovery_control
     monkeypatch.setattr(recovery_control, 'require_normal', AsyncMock(return_value='a' * 32))
     settings = get_settings()
     monkeypatch.setattr(settings, 'default_workspace_slug', 'personal')
@@ -97,7 +97,7 @@ async def test_runtime_requires_an_unscoped_personal_workspace_for_fallback(repo
 async def test_worker_repository_requests_use_workspace_credentials(
     repository_settings, monkeypatch, provider, configured, normal_recovery_for_session_double,
 ):
-    from app import project_worker as worker
+    from app.entrypoints.workers import project_worker as worker
 
     normal_recovery_for_session_double(worker)
 

@@ -31,12 +31,8 @@ from acceptance.library_quality import (  # noqa: E402
     read_fixture,
     seed_fixture_corpus,
 )
-from app.services.hybrid_rag import (  # noqa: E402
-    RetrievalMode,
-    sync_workspace_library_chunks,
-    using_retrieval_mode,
-)
-from app.services.study_chat_context import library_sources  # noqa: E402
+from app.ai.rag import RetrievalMode, sync_workspace_library_chunks, using_retrieval_mode
+from app.domains.study.context_snapshot import library_sources  # noqa: E402
 
 STAGES: tuple[RetrievalMode, ...] = (
     "lexical",

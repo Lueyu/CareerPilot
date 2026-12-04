@@ -13,11 +13,11 @@ from app.api.v1 import exams
 from app.config import get_settings
 from app.main import app
 from app.models import Evidence, Question, Skill, SkillState, StudySession
-from app.services import assessment_jobs as jobs
-from app.services import assessment_worker as worker
-from app.services import interview_exam
-from app.services.scorer import score_fill_blank, score_multi_choice, score_spot_bug
-from app.services.structured_output import StructuredCallResult
+from app.domains.assessment import jobs
+from app.domains.assessment import worker
+from app.domains.assessment import exams as interview_exam
+from app.domains.assessment.grading.scorer import score_fill_blank, score_multi_choice, score_spot_bug
+from app.ai.llm.structured_output import StructuredCallResult
 
 
 @pytest.fixture
@@ -313,8 +313,8 @@ async def test_ai_live_formal_exam_full_lifecycle_scores_and_updates_competency(
 @pytest.mark.asyncio
 async def test_w3_security_and_scoring_review_regressions(db_session, test_workspace, factory, monkeypatch, tmp_path):
     import json
-    from app.services.assessment_rubric import AssessmentJudgeError
-    from app.services.assessment_versions import fill_blank_rubric, spot_bug_rubric
+    from app.ai.eval.rubric_contract import AssessmentJudgeError
+    from app.domains.assessment.versions import fill_blank_rubric, spot_bug_rubric
 
     # 1. Non-contiguous blank placeholder indices rejected
     with pytest.raises(AssessmentJudgeError):
@@ -465,7 +465,7 @@ async def test_w3_security_and_scoring_review_regressions(db_session, test_works
         assert sem_res["judge_version"] == "rule-semantic-v2"
         await jobs.complete_step(db_session, sem_claim, sem_res)
         await worker.reconcile(factory)
-        from app.services.competency import assessed_observations
+        from app.domains.assessment.competency import assessed_observations
         sem_ev = await db_session.scalar(
             select(Evidence).where(
                 Evidence.workspace_id == test_workspace.id,

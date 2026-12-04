@@ -15,10 +15,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.config import Settings
 from app.models import AppSetting, Trace
 from app.models.private_model import PrivateModelCall
-from app.services import llm, model_outbound
-from app.services import private_model_billing as billing
-from app.services.llm import AgentAdapter, prompt_messages
-from app.services.private_model_billing import BillingScope, BudgetPolicyError
+from app.ai.llm import adapter as llm
+from app.platform.security import outbound as model_outbound
+from app.ai.llm import billing
+from app.ai.llm.adapter import AgentAdapter, prompt_messages
+from app.ai.llm.billing import BillingScope, BudgetPolicyError
 
 CONFIG = {"provider": "synthetic", "base_url": "https://billing.invalid/v1", "model": "model-a", "api_key": "synthetic"}
 SCOPE = BillingScope(1128, "synthetic:operation")
@@ -338,7 +339,7 @@ async def test_small_overrun_settles_truthfully_records_diagnostic_and_allows_ne
 
 @pytest.mark.asyncio
 async def test_each_fallback_and_repair_has_distinct_real_reservation(metered):
-    from app.services.question_generation import generate_response
+    from app.domains.bank.question_generation import generate_response
     async def config(self): return CONFIG
     from unittest.mock import patch
     metered.transport(lambda r: response({"prompt_tokens": 3, "completion_tokens": 4}, '{"ok":true}'))
@@ -352,7 +353,7 @@ async def test_each_fallback_and_repair_has_distinct_real_reservation(metered):
 
 @pytest.mark.asyncio
 async def test_legacy_empty_project_budget_merges_enforced_fields(metered):
-    from app.services.project_autopilot_config import DEFAULT_BUDGET, SOURCE_NOTICE, settings_for
+    from app.domains.project.autopilot.config import DEFAULT_BUDGET, SOURCE_NOTICE, settings_for
     async with metered.factory() as db:
         db.add(AppSetting(key=f"project-autopilot:{metered.scope.workspace_id}", value={"budget": {}}))
         await db.commit()
@@ -430,19 +431,17 @@ async def test_paid_service_paths_reach_real_gate_with_trusted_scope(metered, mo
 
     from app.api.v1 import bank, memory
     from app.models import LearningTask
-    from app.services import (
-        answer_gen,
-        assessment_worker,
-        interview_rewrite,
-        llm_judge,
-        podcast_content,
-        project_autopilot_engine,
-        project_deep_analysis,
-        question_generation,
-        study_notes,
-        teaching,
-    )
-    from app.services.assessment_rubric import compile_rubric
+    from app.domains.assessment import worker as assessment_worker
+    from app.domains.study import notes as study_notes
+    from app.domains.study import seven_step_teaching as teaching
+    from app.domains.bank import answer_gen
+    from app.domains.bank import rewrite as interview_rewrite
+    from app.domains.podcast import content as podcast_content
+    from app.domains.project import autopilot as project_autopilot_engine
+    from app.domains.project import deep_analysis as project_deep_analysis
+    from app.domains.bank import question_generation
+    from app.ai.eval import rubric_judge as llm_judge
+    from app.ai.eval.rubric_contract import compile_rubric
     # Configuration resolution is live now; supply this synthetic caller fixture explicitly.
     monkeypatch.setattr(llm, "get_llm_config", AsyncMock(return_value=dict(CONFIG)))
     monkeypatch.setattr(llm, "_CACHE", None)
@@ -514,7 +513,7 @@ async def test_chat_actual_repair_fallback_and_policy_terminal(metered, monkeypa
 
     from app.api.v1 import study_chat as api
     from app.models.study_chat import StudyMessage
-    from app.services import study_chat as worker
+    from app.domains.study import chat as worker
     settings = metered.settings
     settings.private_llm_daily_budget_cny = "5"
     settings.study_strong_model = "model-b" if flow == "provider_fallback" else ""
@@ -623,7 +622,7 @@ async def test_slow_real_billing_admission_does_not_consume_provider_first_conte
 async def test_autopilot_settlement_failure_retains_started_request_usage_and_billing_id(metered, monkeypatch):
     from sqlalchemy.exc import OperationalError
 
-    from app.services import project_autopilot_engine as engine
+    from app.domains.project import autopilot as engine
     class Unavailable:
         def begin(self): raise OperationalError("synthetic", {}, Exception("synthetic"))
     def handler(request):

@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_local_owner
 from app.db import get_session
 from app.models import AgentMetric, StudyMessage, StudySession, TelemetryEvent, Trace, TraceSpan
-from app.services.failure_signals import FailureCode, failure_snapshot, record_failure
+from app.platform.runtime.failure_signals import FailureCode, failure_snapshot, record_failure
 
 router = APIRouter()
 
@@ -426,7 +426,7 @@ async def ops_health(
         record_failure(FailureCode.OPS_WORKER)
     llm = {"configured": False, "model": None}
     try:
-        from app.services.llm import get_llm_config
+        from app.ai.llm.adapter import get_llm_config
 
         cfg = await get_llm_config()
         llm = {"configured": bool(cfg), "model": (cfg or {}).get("model")}
@@ -446,7 +446,7 @@ async def http_errors(request: Request, _owner=Depends(require_local_owner)):
 async def alert_status(scope: str = Query('default', pattern=r'^[a-zA-Z0-9_-]{1,48}$'),
                        session: AsyncSession = Depends(get_session), _owner=Depends(require_local_owner)):
     """Read durable safe status only. Never sends mail or accepts filesystem input."""
-    from app.services.alerts import snapshot
+    from app.ai.telemetry.alerts.incidents import snapshot
     try:
         return await snapshot(session, scope)
     except Exception:
@@ -463,7 +463,7 @@ async def ops_diagnostics_analytics(
     _owner=Depends(require_local_owner),
 ):
     """Owner-only diagnostic analytics: exam funnel, failing fields, repairs, model matrix & Zero-LLM auto-insights."""
-    from app.services.dev_telemetry import build_diagnostics_analytics
+    from app.ai.telemetry.analytics import build_diagnostics_analytics
 
     return await build_diagnostics_analytics(session, days=days, model=model, category=category)
 
@@ -482,7 +482,7 @@ async def ops_diagnostics_list(
     _owner=Depends(require_local_owner),
 ):
     """Owner-only paginated diagnostic stream (lightweight list omitting 64KB repro_payload)."""
-    from app.services.dev_telemetry import list_diagnostics
+    from app.ai.telemetry.analytics import list_diagnostics
 
     return await list_diagnostics(
         session,
@@ -510,7 +510,7 @@ async def ops_diagnostics_export(
     _owner=Depends(require_local_owner),
 ):
     """Owner-only batch export of redacted telemetry & diagnostics for an external Coding Agent."""
-    from app.services.dev_telemetry import export_diagnostics_bundle
+    from app.ai.telemetry.analytics import export_diagnostics_bundle
 
     summary_snapshot = {
         "agent": await _agent_block(session, days),
@@ -540,7 +540,7 @@ async def ops_diagnostic_detail(
     _owner=Depends(require_local_owner),
 ):
     """Owner-only full 4-layer redacted diagnostic snapshot with deterministic attribution."""
-    from app.services.dev_telemetry import get_diagnostic_detail
+    from app.ai.telemetry.analytics import get_diagnostic_detail
 
     detail = await get_diagnostic_detail(session, diag_id)
     if detail is None:
@@ -560,7 +560,7 @@ async def ops_diagnostic_single_export(
     _owner=Depends(require_local_owner),
 ):
     """Owner-only single-incident export as Agent-Ready Markdown, JSON, or pytest regression scaffold."""
-    from app.services.dev_telemetry import export_single_diagnostic
+    from app.ai.telemetry.analytics import export_single_diagnostic
 
     exported = await export_single_diagnostic(
         session,

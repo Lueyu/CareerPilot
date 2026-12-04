@@ -10,19 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_workspace
 from app.db import SessionLocal, get_session
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.models import Exam, ExamQuestion, ImportItem, Project, ProjectAnalysis, QuestionGeneration, Workspace
-from app.services.private_model_billing import BillingScope
-from app.services.project_context import project_kind, project_profile
-from app.services.project_memory import (
-    active_project_memories,
-    lock_project_memories,
-    publish_project_memories,
-    report_binding,
-    source_excerpts,
-)
-from app.services.project_sources import open_repository
-from app.services.repository_credentials import repository_credentials
+from app.ai.llm.billing import BillingScope
+from app.domains.project.context import project_kind, project_profile
+from app.domains.project.memory import active_project_memories, lock_project_memories, publish_project_memories, report_binding, source_excerpts
+from app.domains.project.sources import open_repository
+from app.platform.repos.credentials import repository_credentials
 
 router = APIRouter(tags=['project-analysis'])
 
@@ -71,9 +65,9 @@ async def create_analysis(project_id: int, req: AnalysisIn, ws: Workspace = Depe
     project = await owned_project(session, ws.id, project_id)
     if project_kind(project) not in ('github', 'gitcode') or project.archived_at:
         raise HTTPException(409, localized_message("errors.select_a_repository_project_that_has_not_been_removed"))
-    from app.services.project_autopilot_config import model_fingerprint, runtime_config
-    from app.services.project_jobs import enqueue
-    from app.services.project_scheduler import versions
+    from app.domains.project.autopilot.config import model_fingerprint, runtime_config
+    from app.domains.project.jobs import enqueue
+    from app.domains.project.scheduler import versions
     config,_,settings=await runtime_config(session,ws.id,require_consent=False)
     pipeline,prompt=versions()
     row=await enqueue(session,project,req.request_key or uuid4().hex,budget=settings['budget'],
@@ -129,7 +123,7 @@ async def publish_success(session, run, result):
 
 async def execute_analysis(analysis_id, workspace_id, project_id):
     try:
-        from app.services.project_deep_analysis import analyze_project
+        from app.domains.project.deep_analysis import analyze_project
         async def progress(stage):
             async with SessionLocal() as progress_session:
                 current = await owned_run(progress_session, workspace_id, project_id, analysis_id, lock=True)
@@ -177,7 +171,7 @@ async def run_analysis(project_id: int, analysis_id: int, ws: Workspace = Depend
     if run.pipeline_version == 'legacy':
         raise HTTPException(409, localized_message("errors.start_a_full_analysis_to_replace_this_historical_run"))
     if run.status in ('PAUSED_USER','PAUSED_BUDGET','BLOCKED'):
-        from app.services.project_jobs import control_run
+        from app.domains.project.jobs import control_run
         run = await control_run(session, run.id, ws.id, 'resume')
     return run_view(run)
 

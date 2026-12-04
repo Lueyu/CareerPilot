@@ -7,10 +7,10 @@ import pytest
 from sqlalchemy import func, select
 
 from app.models import Project, ProjectAnalysis
-from app.services import project_autopilot_engine as engine
-from app.services import project_autopilot_sources as sources
-from app.services import project_scheduler as scheduler
-from app.services.project_autopilot_config import model_fingerprint
+from app.domains.project import autopilot as engine
+from app.domains.project.autopilot import sources
+from app.domains.project import scheduler
+from app.domains.project.autopilot.config import model_fingerprint
 
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='Local Git executable required')
 

@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
-from app.services import assessment_jobs as jobs
-from app.services import study_routing
+from app.domains.assessment import jobs
+from app.domains.study import routing_policy as study_routing
 
 
 def test_independent_open_coach_retest_uses_configured_judge(monkeypatch):

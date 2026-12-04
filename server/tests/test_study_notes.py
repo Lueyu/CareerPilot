@@ -8,12 +8,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api.v1 import study_notes as api
-from app.i18n import message as localized_message
-from app.i18n import using_language
+from app.platform.i18n.core import message as localized_message
+from app.platform.i18n.core import using_language
 from app.models import Evidence, Workspace
 from app.models.study_chat import StudyMessage, StudySession
 from app.models.study_notes import StudyCardEvent, StudyNoteVersion
-from app.services import study_notes as service
+from app.domains.study import notes as service
 
 
 def message(sid, role, text, status="completed"):

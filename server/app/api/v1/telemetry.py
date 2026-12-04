@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_local_owner
 from app.db import get_session
-from app.input_contracts import BoundedObject, InputModel
+from app.platform.runtime.input_contracts import BoundedObject, InputModel
 from app.models import TelemetryEvent
 
 router = APIRouter()

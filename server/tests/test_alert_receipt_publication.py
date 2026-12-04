@@ -5,7 +5,7 @@ import threading
 import time
 from pathlib import Path
 
-from app.services import alert_observers as observers
+from app.ai.telemetry.alerts import observers
 
 HELPER = Path(__file__).resolve().parents[2] / 'deploy/backup-common.ps1'
 

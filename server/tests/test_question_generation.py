@@ -8,8 +8,8 @@ import pytest
 
 
 def protocol():
-    assert importlib.util.find_spec("app.services.question_generation") is not None, "generation protocol must exist"
-    return importlib.import_module("app.services.question_generation")
+    assert importlib.util.find_spec("app.domains.bank.question_generation") is not None, "generation protocol must exist"
+    return importlib.import_module("app.domains.bank.question_generation")
 
 
 @pytest.fixture
@@ -195,7 +195,7 @@ async def test_api_generation_uses_effective_config_and_keeps_usage(monkeypatch)
     p = protocol()
     calls = []
 
-    from app.services.llm import LLMCallResult
+    from app.ai.llm.adapter import LLMCallResult
 
     class Adapter:
         async def _effective(self):
@@ -221,7 +221,7 @@ async def test_api_generation_uses_effective_config_and_keeps_usage(monkeypatch)
 @pytest.mark.asyncio
 @pytest.mark.parametrize("configured", [False, True])
 async def test_api_unavailable_is_failure_without_rule_fallback(monkeypatch, configured):
-    from app.services.llm import LLMCallResult
+    from app.ai.llm.adapter import LLMCallResult
 
     p = protocol()
 

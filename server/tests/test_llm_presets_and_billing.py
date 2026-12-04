@@ -13,17 +13,11 @@ from app.config import Settings
 from app.models.app_setting import AppSetting
 from app.models.metric import AgentMetric
 from app.models.private_model import PrivateModelCall
-from app.services import llm
-from app.services import private_model_billing as billing
-from app.services.llm_presets import detect_preset_id, find_preset_price, serialize_presets
-from app.services.private_model_billing import (
-    BILLING_SETTING_KEY,
-    BillingOverride,
-    BillingScope,
-    BudgetPolicyError,
-    resolve_model_billing,
-)
-from app.services.secret_storage import open_setting
+from app.ai.llm import adapter as llm
+from app.ai.llm import billing
+from app.ai.llm.presets import detect_preset_id, find_preset_price, serialize_presets
+from app.ai.llm.billing import BILLING_SETTING_KEY, BillingOverride, BillingScope, BudgetPolicyError, resolve_model_billing
+from app.platform.auth.secret_storage import open_setting
 
 
 def test_provider_presets_include_all_seven_with_anthropic():
@@ -169,7 +163,7 @@ async def test_settings_test_and_connect_atomic_save_and_reset(
     db_session, test_workspace, monkeypatch, secrets_key
 ):
     from app.db import SessionLocal
-    from app.services import model_outbound
+    from app.platform.security import outbound as model_outbound
 
     monkeypatch.setattr(model_outbound, "_resolve", AsyncMock(return_value=("93.184.216.34",)))
 

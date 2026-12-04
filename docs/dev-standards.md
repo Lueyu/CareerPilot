@@ -3,16 +3,18 @@
 > 2026-11-23 与 lint 门禁一起落地（阶段 1+2）。目标：防止坏味道、统一风格、**不改变业务语义**。
 > 引用基于 master `79b91c2`；业务语义红线见 `docs/design-patterns-map.md` 与 careerpilot-maintainer skill。
 
-## 1. 分层
+## 1. 分层（四层单向无环架构）
 
-- 路由层 `server/app/api/v1/*`：只做 HTTP 事务——解析请求、鉴权、调用服务、异常→HTTPException、返回 schema。不写业务规则。
-- 服务层 `server/app/services/*`：业务规则与编排；跨服务用函数级组合，不互相 import 路由。
-- 数据层 `server/app/models` + SQLAlchemy async session（每请求一 session）；迁移走 `server/migrate.py`。
-- 现状自省（2026-11-23 lint 门禁提交后）：`bank.py`(1331 行)/`exams.py`(1146 行) 路由层过厚 → 阶段 3 重构候选；**新代码不许再加厚路由层**。
+- 依赖红线（由 `server/tests/test_architecture_boundaries.py` 强制守卫，零反向导入）：`{api, entrypoints} -> domains -> ai -> platform -> {models, config, db}`。
+- 入口层 `server/app/api/*` 与 `server/app/entrypoints/*`：HTTP 路由（解析请求、鉴权、翻译 `HTTPException`、返回 schema）与后台 Worker / 种子脚本 / 插件目录注册表（`*_catalog.py`）。`server/app/` 根目录仅保留 `main.py`、`public_main.py`、`config.py`、`db.py`。
+- 业务域层 `server/app/domains/{study,assessment,bank,learning,project,podcast,public}/*`：7 大高内聚业务域规则与状态机，不反向 import `api` 或 `entrypoints`。
+- 智能体引擎层 `server/app/ai/{harness,rag,memory,llm,eval,telemetry}/*`：6 大通用 AI 模块（如 `harness/{loop,tools,routing,workflow,context}`、`memory/{short_term,long_term}`、`llm/{adapter,billing,prompts}`），保持业务无关，不反向 import `domains`。
+- 平台底座层 `server/app/platform/{auth,security,documents,runtime,workspace,errors,i18n}/*`：基础设施原语，不依赖上层 AI 或业务域。
+- 数据层 `server/app/models` + SQLAlchemy async session（每请求一 session）；迁移走 `server/migrate.py`。受管模块（`platform/ai/domains/entrypoints`）单文件行数硬上限 `<= 550` 行，每个非空子包 `__init__.py` 须含模块文档字符串与显式 `__all__`。
 
 ## 2. 命名
 
-- 服务模块按域前缀：`study_` / `learning_` / `assessment_` / `project_`；路由按资源名。
+- 模块按四层命名空间归位（`domains/<domain>/`、`ai/<subsystem>/`、`platform/<capability>/`），已彻底废除旧 `app/services/` 扁平前缀目录；路由按资源名。
 - 测试：`server/tests/test_<module>.py`；`web/tests/*.test.mjs`。
 - 模块级常量全大写；私有函数 `_` 前缀；禁止单字符名（`l`/`O`/`I`）。
 

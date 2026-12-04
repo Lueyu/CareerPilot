@@ -8,7 +8,7 @@ from fastapi import BackgroundTasks
 from sqlalchemy import func, select, update
 
 from app.api.v1 import study_chat as api
-from app.i18n import using_language
+from app.platform.i18n.core import using_language
 from app.models import (
     ImportSession,
     Question,
@@ -19,8 +19,8 @@ from app.models import (
     StudySession,
     Workspace,
 )
-from app.services import study_chat as worker
-from app.services.study_chat_context import LIBRARY_REFERENCE, is_library_inventory, library_sources, library_terms
+from app.domains.study import chat as worker
+from app.domains.study.context_snapshot import LIBRARY_REFERENCE, is_library_inventory, library_sources, library_terms
 
 PHRASES = json.loads((Path(__file__).parent / "fixtures/a2_inventory_phrases.json").read_text(encoding="utf-8"))
 
@@ -341,7 +341,7 @@ async def test_inventory_returns_the_matching_questions_in_the_users_language(db
 
 @pytest.mark.parametrize("prompt", ["看看我的资料库里有什么", "show me question bank."])
 def test_library_browser_has_no_spurious_topic(prompt):
-    from app.services.study_chat_context import library_terms
+    from app.domains.study.context_snapshot import library_terms
 
     assert library_terms(prompt, [], set()) == []
 
@@ -372,7 +372,7 @@ async def test_inventory_http_language_switch_overrides_prompt_and_preserves_his
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
 
-    from app.i18n import LanguageMiddleware
+    from app.platform.i18n.core import LanguageMiddleware
 
     db, ws = db_session, test_workspace
     app = FastAPI()
