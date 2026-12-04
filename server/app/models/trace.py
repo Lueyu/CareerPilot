@@ -34,6 +34,9 @@ class Trace(Base):
     cost_cny: Mapped[float] = mapped_column(Float, default=0.0)
     fail_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     otel_trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    release_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    experiment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    variant: Mapped[str | None] = mapped_column(String(16), nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

@@ -55,6 +55,129 @@ from app.domains.study.chat.turn_loader import _load_turn, _resolve_turn_hybrid_
 def _pkg():
     return sys.modules[__package__]
 
+
+async def _maybe_record_study_chat_diagnostic(turn: dict | None, trace: dict, *, status: str, message_id: int) -> None:
+    """Record 4-layer redacted SystemDiagnostic when a study_chat turn fails, hits ReAct budget, or has tool errors."""
+    if not isinstance(turn, dict):
+        return
+    try:
+        react = trace.get("agent_react") if isinstance(trace.get("agent_react"), dict) else {}
+        stop_reason = react.get("stop_reason")
+        steps = [s for s in (react.get("steps") or []) if isinstance(s, dict)]
+        tool_errors = [s for s in steps if s.get("status") == "error"]
+        is_budget_stop = bool(stop_reason and stop_reason != "completed")
+        if status != "failed" and not is_budget_stop and not tool_errors:
+            return
+        from app.ai.telemetry.diagnostics import record_diagnostic
+        from app.models.system_diagnostic import SystemDiagnostic
+
+        calls = [c for c in (trace.get("calls") or []) if isinstance(c, dict)]
+        last_call = calls[-1] if calls else {}
+        latency = trace.get("latency") if isinstance(trace.get("latency"), dict) else {}
+        err_code = (
+            trace.get("error_kind")
+            or (f"REACT_{str(stop_reason).upper()}" if is_budget_stop else None)
+            or (f"TOOL_{str(tool_errors[0].get('error_code') or 'ERROR').upper()}" if tool_errors else "STUDY_CHAT_FAILED")
+        )
+        row = turn.get("row")
+        await record_diagnostic(
+            category=SystemDiagnostic.CATEGORY_STUDY_CHAT,
+            outcome=SystemDiagnostic.OUTCOME_FAILED if status == "failed" else SystemDiagnostic.OUTCOME_AI_REPAIRED_PASS,
+            severity="critical" if status == "failed" else "warning",
+            correlation_id=trace.get("correlation_id"),
+            workspace_id=getattr(row, "workspace_id", None),
+            source_task_id=f"study_msg:{message_id}",
+            error_code=str(err_code)[:64],
+            provider=last_call.get("provider"),
+            model=last_call.get("reported_model") or last_call.get("requested_model"),
+            duration_ms=int(round(float(latency.get("finalizing_ms") or 0))) or None,
+            ttft_ms=int(round(float(latency.get("first_visible_body_ms") or 0))) or None,
+            summary={
+                "session_id": getattr(row, "id", None),
+                "message_id": message_id,
+                "action": turn.get("action"),
+                "mode": (turn.get("coach") or {}).get("mode"),
+                "stop_reason": stop_reason,
+                "rounds_used": react.get("rounds_used"),
+                "tool_calls_executed": react.get("tool_calls_executed"),
+                "tool_error_count": len(tool_errors),
+                "finish_reasons": [c.get("finish_reason") for c in calls if c.get("finish_reason")],
+            },
+            repro_payload={
+                "input": {
+                    "question": str(turn.get("question") or "")[:600],
+                    "action": turn.get("action"),
+                    "active_mode": getattr(row, "active_mode", None),
+                },
+                "llm_rounds": [
+                    {
+                        "model": c.get("reported_model") or c.get("requested_model"),
+                        "elapsed_ms": c.get("elapsed_ms"),
+                        "finish_reason": c.get("finish_reason"),
+                        "retry_kind": c.get("retry_kind"),
+                        "outcome": c.get("outcome"),
+                        "error_kind": c.get("error_kind"),
+                    }
+                    for c in calls[:8]
+                ],
+                "validation": [
+                    {
+                        "passed": s.get("status") != "error",
+                        "tool": s.get("tool"),
+                        "error_code": s.get("error_code"),
+                        "truncated": s.get("truncated"),
+                        "elapsed_ms": s.get("elapsed_ms"),
+                    }
+                    for s in steps[:12]
+                ],
+                "context": {
+                    "hybrid_router": trace.get("hybrid_router"),
+                    "rag_diagnostics": trace.get("rag_diagnostics"),
+                    "error_kind": trace.get("error_kind"),
+                },
+            },
+        )
+    except Exception:
+        pass
+
+
+async def _enqueue_study_chat_online_eval(turn: dict | None, trace: dict, *, content: str, message_id: int) -> None:
+    """Enqueue 100% async Online Judge evaluation for completed study_chat turns (fail-open)."""
+    if not isinstance(turn, dict):
+        return
+    try:
+        from app.ai.rsi.online_judge import enqueue_rsi_eval_job
+
+        row = turn.get("row")
+        calls = [c for c in (trace.get("calls") or []) if isinstance(c, dict)]
+        last_call = calls[-1] if calls else {}
+        react = trace.get("agent_react") if isinstance(trace.get("agent_react"), dict) else {}
+        sources = turn.get("sources") or []
+        await enqueue_rsi_eval_job(
+            target_kind="study_chat",
+            target_id=f"msg:{message_id}",
+            workspace_id=getattr(row, "workspace_id", None),
+            payload_snapshot={
+                "session_id": getattr(row, "id", None),
+                "message_id": message_id,
+                "action": turn.get("action"),
+                "active_mode": getattr(row, "active_mode", None),
+                "model": last_call.get("reported_model") or last_call.get("requested_model"),
+                "question": str(turn.get("question") or "")[:1000],
+                "reply": content[:3000],
+                "source_count": len(sources),
+                "source_labels": [str(s.get("label") or s.get("kind") or "")[:80] for s in sources[:8] if isinstance(s, dict)],
+                "react": {
+                    "stop_reason": react.get("stop_reason"),
+                    "rounds_used": react.get("rounds_used"),
+                    "tool_calls_executed": react.get("tool_calls_executed"),
+                },
+                "rag_diagnostics": trace.get("rag_diagnostics"),
+            },
+        )
+    except Exception:
+        pass
+
 async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, accepted_at=None):
     worker_started_at = time.monotonic()
     submitted_at = worker_started_at if submitted_at is None else submitted_at
@@ -84,6 +207,9 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                 timing["body_release_stage"] = "terminal"
             if values.get("status") in {"completed", "failed"}:
                 await _persist_study_chat_otel_trace(turn_holder["turn"], trace, status=values["status"])
+                await _maybe_record_study_chat_diagnostic(turn_holder["turn"], trace, status=values["status"], message_id=message_id)
+                if values.get("status") == "completed":
+                    await _enqueue_study_chat_online_eval(turn_holder["turn"], trace, content=str(values.get("content") or ""), message_id=message_id)
         if not await _pkg().publish(message_id, attempt, coach=coach, **values):
             raise InterruptedError
 

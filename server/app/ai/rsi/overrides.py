@@ -1,0 +1,218 @@
+"""Tier 1 Zero-Business-Intrusion Parameter Override Resolver & Deterministic Bucketing (M3).
+
+Hooks ONLY into 3 centralized entry points:
+1. Prompt Registry (`resolve_prompt_override`)
+2. ReAct Budget (`resolve_react_budget`)
+3. Hybrid RAG Thresholds (`resolve_rag_overrides`)
+
+Fails open to `control` on any parse/DB error so user traffic is never interrupted.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+import hashlib
+import threading
+import time
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.rsi.context import RsiAttribution, get_release_sha
+from app.models.rsi import RsiExperiment
+from app.platform.runtime.failure_signals import FailureCode, record_failure
+
+CACHE_TTL_SECONDS = 15.0
+
+
+@dataclass(frozen=True)
+class ActiveTier1Experiment:
+    id: int
+    slug: str
+    target_domain: str
+    status: str
+    traffic_pct: int
+    override_payload: dict[str, Any]
+
+
+_LOCK = threading.Lock()
+_CACHED_AT: float = 0.0
+_CACHED_EXPERIMENTS: tuple[ActiveTier1Experiment, ...] = ()
+
+
+def invalidate_override_cache() -> None:
+    """Immediately drop cached Tier 1 overrides (called on experiment promotion or rollback)."""
+    global _CACHED_AT, _CACHED_EXPERIMENTS
+    with _LOCK:
+        _CACHED_AT = 0.0
+        _CACHED_EXPERIMENTS = ()
+
+
+def set_cached_experiments(items: Sequence[ActiveTier1Experiment]) -> None:
+    """Populate in-process cache directly (used after DB refresh or in deterministic unit tests)."""
+    global _CACHED_AT, _CACHED_EXPERIMENTS
+    with _LOCK:
+        _CACHED_EXPERIMENTS = tuple(items)
+        _CACHED_AT = time.monotonic()
+
+
+def get_cached_experiments() -> tuple[ActiveTier1Experiment, ...]:
+    with _LOCK:
+        if _CACHED_AT <= 0.0 or (time.monotonic() - _CACHED_AT) > CACHE_TTL_SECONDS:
+            return ()
+        return _CACHED_EXPERIMENTS
+
+
+async def refresh_active_tier1_experiments(session: AsyncSession) -> tuple[ActiveTier1Experiment, ...]:
+    """Load active Tier 1 experiments from PostgreSQL into the 15s process cache."""
+    try:
+        rows = (
+            await session.scalars(
+                select(RsiExperiment)
+                .where(
+                    RsiExperiment.tier == RsiExperiment.TIER_1,
+                    RsiExperiment.status.in_(RsiExperiment.ACTIVE_TIER1_STATUSES),
+                )
+                .order_by(RsiExperiment.id.desc())
+            )
+        ).all()
+        items = tuple(
+            ActiveTier1Experiment(
+                id=int(r.id),
+                slug=str(r.slug),
+                target_domain=str(r.target_domain),
+                status=str(r.status),
+                traffic_pct=max(0, min(100, int(r.traffic_pct or 0))),
+                override_payload=dict(r.override_payload or {}),
+            )
+            for r in rows
+        )
+        set_cached_experiments(items)
+        return items
+    except Exception:
+        record_failure(FailureCode.RSI_OVERRIDE)
+        return get_cached_experiments()
+
+
+def workspace_bucket(experiment_id: int, workspace_id: int | str) -> int:
+    """Deterministic 0..99 hash bucket for stable workspace-level traffic splitting."""
+    digest = hashlib.sha256(f"{experiment_id}:{workspace_id}".encode("utf-8")).hexdigest()
+    return int(digest[:8], 16) % 100
+
+
+def select_variant_for_domain(
+    target_domain: str,
+    *,
+    workspace_id: int | None,
+    is_developer_or_owner: bool = False,
+) -> tuple[ActiveTier1Experiment | None, str]:
+    """Resolve whether this workspace lands in `canary` or `control` for `target_domain`."""
+    try:
+        exps = [e for e in get_cached_experiments() if e.target_domain == target_domain]
+        if not exps:
+            return None, "control"
+        exp = exps[0]
+        if exp.status == RsiExperiment.STATUS_DEV_ONLY:
+            return (exp, "canary") if is_developer_or_owner else (exp, "control")
+        if exp.status == RsiExperiment.STATUS_FULL_100 or exp.traffic_pct >= 100:
+            return exp, "canary"
+        if workspace_id is None or exp.traffic_pct <= 0:
+            return exp, "control"
+        b = workspace_bucket(exp.id, workspace_id)
+        return (exp, "canary") if b < exp.traffic_pct else (exp, "control")
+    except Exception:
+        record_failure(FailureCode.RSI_OVERRIDE)
+        return None, "control"
+
+
+def resolve_prompt_override(
+    bundle_id: str,
+    default_text: str,
+    *,
+    workspace_id: int | None = None,
+    is_developer_or_owner: bool = False,
+) -> tuple[str, RsiAttribution | None]:
+    """Central Hook 1: Resolve optional Tier 1 prompt override for `bundle_id`."""
+    exp, variant = select_variant_for_domain(
+        "prompt", workspace_id=workspace_id, is_developer_or_owner=is_developer_or_owner
+    )
+    if exp is None:
+        return default_text, None
+    attr = RsiAttribution(release_sha=get_release_sha(), experiment_id=exp.id, variant=variant)
+    if variant != "canary":
+        return default_text, attr
+    try:
+        overrides = exp.override_payload.get("prompts")
+        if isinstance(overrides, Mapping) and isinstance(overrides.get(bundle_id), str):
+            candidate = overrides[bundle_id].strip()
+            if candidate:
+                return candidate, attr
+    except Exception:
+        record_failure(FailureCode.RSI_OVERRIDE)
+    return default_text, attr
+
+
+def resolve_react_budget(
+    base_budget: Any,
+    *,
+    workspace_id: int | None = None,
+    is_developer_or_owner: bool = False,
+) -> tuple[Any, RsiAttribution | None]:
+    """Central Hook 2: Resolve optional Tier 1 BoundedReActBudget overrides with hard safety bounds."""
+    exp, variant = select_variant_for_domain(
+        "react", workspace_id=workspace_id, is_developer_or_owner=is_developer_or_owner
+    )
+    if exp is None:
+        return base_budget, None
+    attr = RsiAttribution(release_sha=get_release_sha(), experiment_id=exp.id, variant=variant)
+    if variant != "canary":
+        return base_budget, attr
+    try:
+        p = exp.override_payload
+        updates: dict[str, Any] = {}
+        if isinstance(p.get("max_rounds"), int):
+            updates["max_rounds"] = max(1, min(8, p["max_rounds"]))
+        if isinstance(p.get("max_tool_calls"), int):
+            updates["max_tool_calls"] = max(1, min(20, p["max_tool_calls"]))
+        if isinstance(p.get("max_total_tokens"), int):
+            updates["max_total_tokens"] = max(4000, min(32000, p["max_total_tokens"]))
+        if isinstance(p.get("per_tool_timeout_seconds"), (int, float)):
+            updates["per_tool_timeout_seconds"] = max(2.0, min(20.0, float(p["per_tool_timeout_seconds"])))
+        if updates:
+            return replace(base_budget, **updates), attr
+    except Exception:
+        record_failure(FailureCode.RSI_OVERRIDE)
+    return base_budget, attr
+
+
+def resolve_rag_overrides(
+    base_values: Mapping[str, float | int],
+    *,
+    workspace_id: int | None = None,
+    is_developer_or_owner: bool = False,
+) -> tuple[dict[str, float | int], RsiAttribution | None]:
+    """Central Hook 3: Resolve optional Tier 1 Hybrid RAG thresholds with hard safety bounds."""
+    resolved = dict(base_values)
+    exp, variant = select_variant_for_domain(
+        "rag", workspace_id=workspace_id, is_developer_or_owner=is_developer_or_owner
+    )
+    if exp is None:
+        return resolved, None
+    attr = RsiAttribution(release_sha=get_release_sha(), experiment_id=exp.id, variant=variant)
+    if variant != "canary":
+        return resolved, attr
+    try:
+        p = exp.override_payload
+        bounds: dict[str, tuple[float, float]] = {
+            "MIN_CE_ANSWERABLE_SCORE": (0.005, 0.40),
+            "MIN_CE_KEEP_SCORE": (0.0005, 0.10),
+            "RELATIVE_CE_KEEP_RATIO": (0.001, 0.25),
+        }
+        for key, (lo, hi) in bounds.items():
+            val = p.get(key)
+            if isinstance(val, (int, float)):
+                resolved[key] = max(lo, min(hi, float(val)))
+    except Exception:
+        record_failure(FailureCode.RSI_OVERRIDE)
+    return resolved, attr

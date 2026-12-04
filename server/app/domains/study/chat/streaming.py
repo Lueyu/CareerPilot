@@ -329,6 +329,23 @@ async def execute_study_react_turn(
             fu_call["outcome"] = "failed"
         return fu_result
 
+    base_react_budget = BoundedReActBudget(
+        max_rounds=5,
+        max_tool_calls=12,
+        max_total_tokens=max(8_000, min(32_000, selected.context)),
+        per_tool_timeout_seconds=8.0,
+        min_remaining_wall_seconds=3.0,
+    )
+    try:
+        from app.ai.rsi.overrides import resolve_react_budget
+
+        effective_react_budget, _ = resolve_react_budget(
+            base_react_budget,
+            workspace_id=tool_ctx.workspace_id,
+        )
+    except Exception:
+        effective_react_budget = base_react_budget
+
     react_outcome = await run_bounded_react_loop(
         initial_result=result,
         base_messages=messages,
@@ -338,13 +355,7 @@ async def execute_study_react_turn(
         ctx=tool_ctx,
         sources=sources,
         allow_visual_tools=not text_only_request,
-        budget=BoundedReActBudget(
-            max_rounds=5,
-            max_tool_calls=12,
-            max_total_tokens=max(8_000, min(32_000, selected.context)),
-            per_tool_timeout_seconds=8.0,
-            min_remaining_wall_seconds=3.0,
-        ),
+        budget=effective_react_budget,
         wall_deadline=deadline,
     )
     tool_blocks = react_outcome.visual_blocks

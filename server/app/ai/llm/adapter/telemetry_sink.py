@@ -30,8 +30,11 @@ async def write_agent_metric(
     cache_savings_cny: float | None = None,
 ) -> None:
     """写入 agent_metrics 一行。优先复用调用方会话; 否则开独立会话提交。"""
+    from app.ai.rsi.context import current_rsi_attribution
     from app.ai.telemetry.http_middleware import current_correlation_id, current_trace_id
     from app.models.metric import AgentMetric
+
+    rsi_attr = current_rsi_attribution()
 
     try:
         from app.ai.telemetry.metrics import record_llm_call
@@ -78,6 +81,9 @@ async def write_agent_metric(
         prompt_bundle_version=(prompt_bundle_version or "")[:80] or None,
         prompt_sha256=(prompt_sha256 or "")[:64] or None,
         tool_schema_sha256=(tool_schema_sha256 or "")[:64] or None,
+        release_sha=rsi_attr.release_sha,
+        experiment_id=rsi_attr.experiment_id,
+        variant=rsi_attr.variant,
     )
     if session is not None:
         session.add(metric)

@@ -221,5 +221,42 @@ async def backup(db, cfg, at):
     return backup_receipt(cfg, at)
 
 
+async def rsi_judge_fuse(db, cfg, at):
+    """Alert observer for Online Judge runaway safety fuse (M2)."""
+    try:
+        from app.ai.rsi.online_judge import check_judge_safety_fuse
+
+        status = await check_judge_safety_fuse(db, now=at)
+        return measured(
+            'rsi_judge_fuse',
+            at,
+            bool(status['tripped']),
+            status['reason'] or 'online_judge_within_budget',
+            status,
+        )
+    except Exception:
+        return unknown('rsi_judge_fuse', at, 'rsi_judge_fuse_query_failed')
+
+
+async def rsi_guardrail(db, cfg, at):
+    """Alert observer evaluating active RSI canary/soak experiments (M3)."""
+    try:
+        from app.ai.rsi.watchdog import run_watchdog_once
+
+        results = await run_watchdog_once(db, dry_run=False)
+        rolled = [r for r in results if r.get('action') == 'auto_rollback']
+        return measured(
+            'rsi_guardrail',
+            at,
+            bool(rolled),
+            f'rsi_auto_rollback:{len(rolled)}' if rolled else 'rsi_experiments_healthy',
+            {'checked': len(results), 'rolled_back': [r['slug'] for r in rolled]},
+        )
+    except Exception:
+        return unknown('rsi_guardrail', at, 'rsi_guardrail_eval_failed')
+
+
 MONITORS = {'heartbeat': heartbeat, 'queue': queue, 'daily_cost': daily_cost,
             'model_errors': model_errors, 'backup': backup}
+RSI_MONITORS = {'rsi_judge_fuse': rsi_judge_fuse, 'rsi_guardrail': rsi_guardrail}
+ALL_MONITORS = {**MONITORS, **RSI_MONITORS}
