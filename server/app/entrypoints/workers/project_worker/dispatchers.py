@@ -116,7 +116,7 @@ async def execute_claim(claim, worker_id, factory=None, lease_seconds=45, heartb
     jobs = pw.jobs
     analysis = pw.analysis
     async with factory() as session:
-        await require_normal(session)
+        await pw.require_normal(session)
         if not await jobs.heartbeat(session, claim, lease_seconds): return
         run = await session.get(ProjectAnalysis, claim.run_id); project = await session.get(Project, claim.project_id)
         one_run_consent = (getattr(run, 'result_meta', None) or {}).get('source_transfer_consent') == CONSENT_VERSION

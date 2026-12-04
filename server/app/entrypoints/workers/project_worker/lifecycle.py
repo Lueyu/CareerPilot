@@ -31,7 +31,7 @@ async def reconcile(factory=None):
     jobs = pw.jobs
     analysis = pw.analysis
     async with factory() as session:
-        await require_normal(session)
+        await pw.require_normal(session)
         ids = (await session.scalars(select(ProjectAnalysis.id).where(ProjectAnalysis.status.in_(jobs.ACTIVE),
             ProjectAnalysis.pipeline_version != 'legacy').order_by(ProjectAnalysis.id))).all()
     for run_id in ids:
