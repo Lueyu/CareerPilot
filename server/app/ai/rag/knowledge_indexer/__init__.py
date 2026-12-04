@@ -13,6 +13,7 @@ from app.ai.rag.knowledge_indexer.jobs import (
     spawn_knowledge_ingest_task,
     sync_workspace_notes_and_questions,
     upsert_mirrored_markdown_source,
+    upsert_mirrored_markdown_sources_batch,
 )
 from app.ai.rag.knowledge_indexer.store import (
     delete_knowledge_document_index,
@@ -47,4 +48,5 @@ __all__ = [
     "tokenize_for_bm25",
     "tokenizer",
     "upsert_mirrored_markdown_source",
+    "upsert_mirrored_markdown_sources_batch",
 ]

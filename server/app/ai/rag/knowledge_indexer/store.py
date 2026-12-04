@@ -25,7 +25,14 @@ from app.platform.documents.markdown import extract_outline_from_markdown
 from app.platform.documents.policy import KNOWLEDGE_POLICY
 from app.platform.documents.runner import parse_document_async
 
+_PGVECTOR_COL_CACHE: dict[tuple[str, str, str], bool] = {}
+
+
 async def _has_pgvector_column(session: AsyncSession, table_name: str, column_name: str) -> bool:
+    bind = session.get_bind()
+    cache_key = (str(getattr(bind, "url", id(bind))), table_name, column_name)
+    if _PGVECTOR_COL_CACHE.get(cache_key) is True:
+        return True
     row = (
         await session.execute(
             text(
@@ -35,7 +42,10 @@ async def _has_pgvector_column(session: AsyncSession, table_name: str, column_na
             {"tbl": table_name, "col": column_name},
         )
     ).scalar_one_or_none()
-    return row is not None
+    present = row is not None
+    if present:
+        _PGVECTOR_COL_CACHE[cache_key] = True
+    return present
 
 
 def _format_pgvector_literal(vec: Sequence[float]) -> str:
@@ -102,14 +112,26 @@ async def _replace_document_chunks(
     *,
     source_kind_override: str | None = None,
     source_id_override: str | None = None,
+    precomputed_chunks: tuple[list[Any], list[Any]] | None = None,
+    precomputed_vectors: Sequence[list[float]] | None = None,
+    precomputed_model_id: str | None = None,
+    defer_bm25_bucket: dict[str, tuple[list[tuple[int, dict[str, int]]], list[tuple[int, dict[str, int]]]]] | None = None,
 ) -> tuple[int, int, str]:
     """Compute Small-to-Big chunks + embeddings and atomically replace DB rows + BM25 stats."""
-    parents, children = build_small_to_big_chunks(
-        doc_title=doc.title,
-        markdown_text=doc.parsed_markdown,
-    )
-    embedder = get_embedding_provider()
-    vectors = await embedder.embed_documents([c.chunk_text for c in children]) if children else []
+    if precomputed_chunks is not None:
+        parents, children = precomputed_chunks
+    else:
+        parents, children = build_small_to_big_chunks(
+            doc_title=doc.title,
+            markdown_text=doc.parsed_markdown,
+        )
+    if precomputed_vectors is not None and precomputed_model_id is not None:
+        vectors = list(precomputed_vectors)
+        embed_model_id = precomputed_model_id
+    else:
+        embedder = get_embedding_provider()
+        vectors = await embedder.embed_documents([c.chunk_text for c in children]) if children else []
+        embed_model_id = embedder.model_id
 
     src_kind = source_kind_override or (
         "knowledge_doc" if doc.source_kind == "uploaded_file" else doc.source_kind
@@ -196,7 +218,7 @@ async def _replace_document_chunks(
             segmented_tokens=c_spec.segmented_tokens,
             doc_len=c_spec.doc_len,
             token_freq=c_spec.token_freq,
-            embedding_model=embedder.model_id,
+            embedding_model=embed_model_id,
             embedding_json=vec,
             meta={
                 "doc_title": doc.title,
@@ -226,21 +248,41 @@ async def _replace_document_chunks(
                     {"v": _format_pgvector_literal(vec), "cid": cid},
                 )
 
-    await _apply_bm25_corpus_deltas(
-        session,
-        scope_key=scope_key,
-        old_stats=old_stats,
-        new_stats=new_stats,
-    )
-    return len(parents), len(children), embedder.model_id
+    if defer_bm25_bucket is not None:
+        bucket = defer_bm25_bucket.setdefault(scope_key, ([], []))
+        bucket[0].extend(old_stats)
+        bucket[1].extend(new_stats)
+    else:
+        await _apply_bm25_corpus_deltas(
+            session,
+            scope_key=scope_key,
+            old_stats=old_stats,
+            new_stats=new_stats,
+        )
+    return len(parents), len(children), embed_model_id
 
 
-async def reindex_knowledge_document(session: AsyncSession, doc: KnowledgeDocument) -> KnowledgeDocument:
+async def reindex_knowledge_document(
+    session: AsyncSession,
+    doc: KnowledgeDocument,
+    *,
+    precomputed_chunks: tuple[list[Any], list[Any]] | None = None,
+    precomputed_vectors: Sequence[list[float]] | None = None,
+    precomputed_model_id: str | None = None,
+    defer_bm25_bucket: dict[str, tuple[list[tuple[int, dict[str, int]]], list[tuple[int, dict[str, int]]]]] | None = None,
+) -> KnowledgeDocument:
     """Re-chunk and re-embed an already-parsed `KnowledgeDocument` in-place."""
     doc.status = KnowledgeDocument.STATUS_INDEXING
     doc.progress_pct = 65
     doc.outline_json = extract_outline_from_markdown(doc.parsed_markdown)
-    p_cnt, c_cnt, model_id = await _replace_document_chunks(session, doc)
+    p_cnt, c_cnt, model_id = await _replace_document_chunks(
+        session,
+        doc,
+        precomputed_chunks=precomputed_chunks,
+        precomputed_vectors=precomputed_vectors,
+        precomputed_model_id=precomputed_model_id,
+        defer_bm25_bucket=defer_bm25_bucket,
+    )
     doc.parent_chunk_count = p_cnt
     doc.child_chunk_count = c_cnt
     doc.active_embedding_model = model_id

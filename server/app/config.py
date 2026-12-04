@@ -90,9 +90,10 @@ class Settings(BaseSettings):
     private_llm_max_output_tokens: int = Field(default=4096, ge=1, le=32000)
 
     # Flash inherits the active connection and model unless explicitly overridden.
-    # An empty strong model disables that seat.
+    # Default thinking="disabled" avoids multi-second hidden CoT latency on hybrid-reasoning
+    # flash models (e.g. deepseek-v4-flash) while keeping strong tier full reasoning intact.
     study_flash_model: str = ""
-    study_flash_thinking: Literal["", "enabled", "disabled"] = ""
+    study_flash_thinking: Literal["", "enabled", "disabled"] = "disabled"
     study_strong_model: str = ""
     study_strong_base_url: str = ""
     study_strong_api_key: str = ""
