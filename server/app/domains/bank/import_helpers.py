@@ -97,7 +97,17 @@ def single_item_approve_req(item_id: int) -> Any:
     return SimpleNamespace(item_ids=[item_id], edits=None)
 
 
-async def _approve_locked_import(session, ws, imp, req, *, commit=True, require_review_content=False, generated=False):
+async def _approve_locked_import(
+    session,
+    ws,
+    imp,
+    req,
+    *,
+    commit=True,
+    require_review_content=False,
+    generated=False,
+    generate_answer_fn=None,
+):
     from app.domains.bank import review_actions
 
     if generated or review_actions.generated_import(imp):
@@ -146,7 +156,8 @@ async def _approve_locked_import(session, ws, imp, req, *, commit=True, require_
         rubric = edits.get("rubric", it.draft_rubric)
         replace_draft = title_changed and not (str(edits.get("answer_html") or "").strip() and edits.get("rubric"))
         if not require_review_content and (replace_draft or not str(answer_html or "").strip()):
-            answer_html, auto_rubric, source = await generate_answer(
+            answer_fn = generate_answer_fn or generate_answer
+            answer_html, auto_rubric, source = await answer_fn(
                 title, skill.key if skill else "agent", skill.name if skill else "agent", edits.get("qtype", "open"),
                 billing_scope=BillingScope(ws.id, f"import:{imp.id}:merge"),
             )

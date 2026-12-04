@@ -1,7 +1,6 @@
 """项目分析模型阶段请求器、引用行号边界校验、事实降级与增量复用判定。"""
 from __future__ import annotations
 
-from app.domains.project import sources
 from app.domains.project.autopilot.schemas import Candidate, CandidateResponse, Claim, CrossResponse, Explanation, ImpactResponse, Issue, ModulePlan, ModuleResponse, PathReason, PlanResponse, Ref, SectionResponse, claim_registry
 import asyncio
 from copy import deepcopy
@@ -300,7 +299,7 @@ def _check_module_paths(value, manifest, language):
         accepted = []
         for item in value[key]:
             path = item['path']
-            if sources.classify_path(path)[1] == 'unsafe_path' or any(ord(c) < 32 or ord(c) == 127 for c in path):
+            if _pkg().sources.classify_path(path)[1] == 'unsafe_path' or any(ord(c) < 32 or ord(c) == 127 for c in path):
                 raise StageError('INVALID_CITATION', '模块依赖或补读请求包含无效的仓库相对路径')
             if path in eligible:
                 accepted.append(item)

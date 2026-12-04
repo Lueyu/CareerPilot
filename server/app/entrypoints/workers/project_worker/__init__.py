@@ -23,6 +23,7 @@ from app.domains.project import jobs
 from app.domains.project.autopilot.config import runtime_config
 from app.domains.project.candidates import publish_candidates
 from app.domains.project.run_compatibility import assert_compatible
+from app.platform.runtime.recovery_control import require_normal
 
 __all__ = [
     "AnalysisStep",
@@ -40,6 +41,7 @@ __all__ = [
     "main",
     "publish_candidates",
     "reconcile",
+    "require_normal",
     "runtime_config",
     "serve",
     "worker_heartbeat",

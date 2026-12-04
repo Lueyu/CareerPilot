@@ -46,7 +46,7 @@ async def serve(
     async def allowed():
         try:
             async with factory() as session:
-                await require_normal(session)
+                await pw.require_normal(session)
         except RecoveryBlocked:
             log.warning('Worker stopped: RECOVERY_QUARANTINED; jobs and leases unchanged')
             return False

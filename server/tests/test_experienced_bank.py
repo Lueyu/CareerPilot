@@ -500,7 +500,7 @@ def test_legacy_catalog_ignores_collisions(monkeypatch, tmp_path, replacement):
 @pytest.mark.asyncio
 async def test_shipped_default_bank_and_workspace_scope(isolated_seed, monkeypatch):
     factory, _ = isolated_seed
-    server = Path(seed.__file__).resolve().parents[1]
+    server = Path(seed.__file__).resolve().parents[2]
     data = server / "app" / "data"
     monkeypatch.setattr(seed, "BANK_PATH", server.parent / "web" / "src" / "data" / "bank.json")
     monkeypatch.setattr(experienced_bank, "CATALOG_PATH", data / "experienced_bank")

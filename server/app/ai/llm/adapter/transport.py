@@ -99,6 +99,7 @@ async def execute_transport_call(
     t0: float,
     record_transport_event: Any,
     record_response_headers: Any,
+    outcome_sink: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     model_client = _pkg().model_client
     billing_usage: dict[str, Any] | None = None
@@ -303,6 +304,13 @@ async def execute_transport_call(
     except Exception:
         record_failure(FailureCode.ADAPTER_FAILED)
         error_info = {"kind": "invalid_response"}
+    finally:
+        if outcome_sink is not None:
+            outcome_sink.update(
+                validated_usage=validated_usage,
+                billing_usage=billing_usage,
+                cache_info=cache_info,
+            )
     return {
         'ok': ok,
         'content_out': content_out,

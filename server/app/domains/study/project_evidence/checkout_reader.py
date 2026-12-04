@@ -76,7 +76,8 @@ def _source_lines(text, limits):
         return []
     # Keep physical line positions even when a minified or oversized line is omitted.
     lines = text.splitlines()
-    kept = [line if len(line.encode("utf-8")) < MAX_EXCERPT_BYTES else "" for line in lines]
+    max_excerpt_bytes = _pkg().MAX_EXCERPT_BYTES
+    kept = [line if len(line.encode("utf-8")) < max_excerpt_bytes else "" for line in lines]
     oversized = kept != lines
     if oversized:
         limits.add("省略超长源码行")
@@ -197,14 +198,15 @@ def _read_checkout(root, search, hints):
     # Enumerate paths, prefilter by bounded content scan, then retain top matching files.
     files, candidates, limitations = {}, [], set()
     entries = 0
+    max_entries = _pkg().MAX_ENTRIES
     pending = deque([root])
-    while pending and entries < MAX_ENTRIES:
+    while pending and entries < max_entries:
         directory = pending.popleft()
         try:
             with _open_directory(directory) as handle, os.scandir(handle) as children:
                 for child in children:
                     entries += 1
-                    if entries >= MAX_ENTRIES:
+                    if entries >= max_entries:
                         limitations.add("directory entry limit")
                         break
                     path = directory / child.name
@@ -227,13 +229,15 @@ def _read_checkout(root, search, hints):
 
     matched_files = []
     scanned_bytes = 0
+    max_scan_bytes = _pkg().MAX_SCAN_BYTES
+    max_candidate_files = _pkg().MAX_CANDIDATE_FILES
     for neg_path_rank, not_hint, relative, path in candidates:
-        if scanned_bytes >= MAX_SCAN_BYTES:
+        if scanned_bytes >= max_scan_bytes:
             limitations.add("scan byte budget reached")
             break
         try:
             info = path.lstat()
-            limit = min(_pkg().MAX_FILE_BYTES, MAX_SCAN_BYTES - scanned_bytes)
+            limit = min(_pkg().MAX_FILE_BYTES, max_scan_bytes - scanned_bytes)
             if _linked(info) or info.st_size > limit or info.st_nlink != 1:
                 limitations.add("oversized or linked files")
                 continue
@@ -265,10 +269,10 @@ def _read_checkout(root, search, hints):
             limitations.add("unreadable source files")
 
     matched_files.sort(key=lambda item: item[:3])
-    if len(matched_files) > MAX_CANDIDATE_FILES:
+    if len(matched_files) > max_candidate_files:
         limitations.add("file shortlist limited to 100 paths")
     total = 0
-    for _, _, relative, raw_len, digest, lines in matched_files[:MAX_CANDIDATE_FILES]:
+    for _, _, relative, raw_len, digest, lines in matched_files[:max_candidate_files]:
         if total + raw_len > _pkg().MAX_TOTAL_BYTES:
             limitations.add("retained source byte limit")
             continue

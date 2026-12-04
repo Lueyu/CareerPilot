@@ -1,7 +1,7 @@
 """仓库检出与分析快照源码检索匹配、片段窗口截取与项目证据汇总。"""
 from __future__ import annotations
 
-from app.domains.study.project_evidence.checkout_reader import MAX_FILE_BYTES, MAX_TOTAL_BYTES, _redact
+from app.domains.study.project_evidence.checkout_reader import _redact
 import sys
 
 import asyncio
@@ -29,11 +29,6 @@ from app.domains.project.sources import is_safe_source_path, redact_source
 from app.domains.study.evidence_search import Search, term_hit
 
 from app.domains.study.project_evidence.checkout_reader import (
-    MAX_CANDIDATE_FILES,
-    MAX_EXCERPTS,
-    MAX_EXCERPT_BYTES,
-    MAX_SNAPSHOT_FILES,
-    MAX_SNAPSHOT_RECORDS,
     _CALL,
     _DEFINITION,
     _REVISION,
@@ -58,6 +53,7 @@ class Match:
 
 
 def _file_matches(path, lines, search):
+    max_excerpt_bytes = _pkg().MAX_EXCERPT_BYTES
     folded = path.casefold()
     name = folded.rsplit("/", 1)[-1]
     documentation = name.endswith((".md", ".rst")) or name == "readme" or folded.startswith(("docs/", "portal/content/"))
@@ -81,11 +77,11 @@ def _file_matches(path, lines, search):
             score += 4 * (role == "caller")
         current = best.get(role)
         if current is None or score > current.score:
-            if len(line.encode("utf-8")) < MAX_EXCERPT_BYTES:
+            if len(line.encode("utf-8")) < max_excerpt_bytes:
                 best[role] = Match(score, index, role, symbol)
     if not best and search.named_path(path) and not search.has_terms():
         first = next((index for index, line in enumerate(lines)
-                      if line.strip() and len(line.encode("utf-8")) < MAX_EXCERPT_BYTES), None)
+                      if line.strip() and len(line.encode("utf-8")) < max_excerpt_bytes), None)
         if first is not None:
             role = "documentation" if documentation else "test" if test else "reference"
             return [Match(1, first, role, None)]
@@ -93,19 +89,20 @@ def _file_matches(path, lines, search):
 
 
 def _window(lines, match):
+    max_excerpt_bytes = _pkg().MAX_EXCERPT_BYTES
     index = match.index
     start = index if match.role == "definition" else max(0, index - 3)
     size = len(lines[index].encode("utf-8"))
     while start < index:
         before = sum(len(line.encode("utf-8")) + 1 for line in lines[start:index])
-        if size + before <= MAX_EXCERPT_BYTES:
+        if size + before <= max_excerpt_bytes:
             size += before
             break
         start += 1
     end = index + 1
     for line in lines[end:index + (24 if match.role == "definition" else 9)]:
         size += len(line.encode("utf-8")) + 1
-        if size > MAX_EXCERPT_BYTES:
+        if size > max_excerpt_bytes:
             break
         end += 1
     return start, end
@@ -133,9 +130,10 @@ def _select_sources(project_id, files, search, analysis_id=None):
         support = next((row for row in distinct if row[4].role == role and row[0] <= distinct[0][0] + 14), None)
         if support is not None and support not in selected:
             selected.append(support)
-    selected.extend(row for row in distinct[:MAX_EXCERPTS] if row not in selected)
+    max_excerpts = _pkg().MAX_EXCERPTS
+    selected.extend(row for row in distinct[:max_excerpts] if row not in selected)
     sources = []
-    for _, path, start, end, match, revision, lines in selected[:MAX_EXCERPTS]:
+    for _, path, start, end, match, revision, lines in selected[:max_excerpts]:
         namespace = f"A{analysis_id}" if analysis_id is not None else revision.removeprefix("sha256:")
         kind = {"test": "project_test", "caller": "project_caller",
                 "documentation": "project_documentation"}.get(match.role, "project_code")
@@ -144,7 +142,7 @@ def _select_sources(project_id, files, search, analysis_id=None):
                                f"{path}:{start + 1}-{end}", "\n".join(lines[start:end]), provenance,
                                revision=revision, path=path, line_start=start + 1, line_end=end,
                                symbol=match.symbol))
-    return sources, len(distinct) > MAX_EXCERPTS
+    return sources, len(distinct) > max_excerpts
 
 
 def _search_gaps(project_id, sources, limits, scope, revision=None):
@@ -272,26 +270,30 @@ def _snapshot_files(analysis, project, search):
         and getattr(analysis, "pipeline_version", "legacy") == "legacy" and registry is None
     )
 
+    max_file_bytes = _pkg().MAX_FILE_BYTES
+    max_total_bytes = _pkg().MAX_TOTAL_BYTES
+    max_snapshot_records = _pkg().MAX_SNAPSHOT_RECORDS
+    max_snapshot_files = _pkg().MAX_SNAPSHOT_FILES
     chosen = []
-    for record in records[:MAX_SNAPSHOT_RECORDS]:
+    for record in records[:max_snapshot_records]:
         record = _mapping(record)
         path = record.get("path")
         if _allowed_path(path) and (not search.paths or search.named_path(path)):
             raw_content = record.get("content")
             content_hit = (
                 isinstance(raw_content, str)
-                and len(raw_content) <= MAX_FILE_BYTES
+                and len(raw_content) <= max_file_bytes
                 and record.get("truncated", False) is False
                 and search.might_match(raw_content)
             )
             chosen.append((-search.path_rank(path), not content_hit, path, record))
-    if len(records) > MAX_SNAPSHOT_RECORDS or len(chosen) > MAX_SNAPSHOT_FILES:
+    if len(records) > max_snapshot_records or len(chosen) > max_snapshot_files:
         limits.add("达到文件候选上限")
     counts = Counter(path for _, _, path, _ in chosen)
 
     files = {}
-    remaining = MAX_TOTAL_BYTES
-    for _, _, path, record in sorted(chosen, key=lambda item: item[:3])[:MAX_SNAPSHOT_FILES]:
+    remaining = max_total_bytes
+    for _, _, path, record in sorted(chosen, key=lambda item: item[:3])[:max_snapshot_files]:
         expected_hash = record.get("content_sha256")
         record_revision = _revision(record.get("source_revision"))
         if legacy and "source_revision" not in record and "content_sha256" not in record:
@@ -299,7 +301,7 @@ def _snapshot_files(analysis, project, search):
         value = record.get("content")
         if (counts[path] != 1 or record.get("truncated", False) is not False or record_revision != revision
                 or not isinstance(expected_hash, str) or len(expected_hash) != 64
-                or not isinstance(value, str) or len(value) > MAX_FILE_BYTES
+                or not isinstance(value, str) or len(value) > max_file_bytes
                 or not _same_project(record, project)):
             limits.add("存在未完整保存或不可验证的记录")
             continue
@@ -308,7 +310,7 @@ def _snapshot_files(analysis, project, search):
         except UnicodeError:
             limits.add("存在无效文本记录")
             continue
-        if len(raw) > min(MAX_FILE_BYTES, remaining):
+        if len(raw) > min(max_file_bytes, remaining):
             limits.add("达到源码字节上限")
             continue
         remaining -= len(raw)

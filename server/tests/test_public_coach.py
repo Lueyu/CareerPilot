@@ -18,6 +18,7 @@ from app.platform.i18n.core import LanguageMiddleware, message
 from app.models import Question, Workspace
 from app.models.public_library import PublicLibraryRole
 from app.domains.public import coach as service
+from app.domains.public import memory_context as public_memory_context
 
 pytestmark = pytest.mark.asyncio
 
@@ -45,6 +46,7 @@ async def coach(monkeypatch, db_session):
     monkeypatch.setattr(service, "complete_text", unavailable)
     monkeypatch.setattr(service, "stream_text", unavailable)
     monkeypatch.setattr(public_memory, "confirmed_context", confirmed)
+    monkeypatch.setattr(public_memory_context, "confirmed_context", confirmed)
 
     async def session():
         async with factory() as db:

@@ -1147,7 +1147,14 @@ async def _approve_locked_import(session, ws, imp, req, *, commit=True, require_
     from app.domains.bank.import_helpers import _approve_locked_import as _domain_approve
 
     return await _domain_approve(
-        session, ws, imp, req, commit=commit, require_review_content=require_review_content, generated=generated,
+        session,
+        ws,
+        imp,
+        req,
+        commit=commit,
+        require_review_content=require_review_content,
+        generated=generated,
+        generate_answer_fn=generate_answer,
     )
 
 

@@ -1,9 +1,8 @@
 """确定性项目分析阶段依赖图规划器（`plan_steps`）。"""
 from __future__ import annotations
 
-from app.domains.project.autopilot.config import fingerprint
 from app.domains.project.autopilot.model_client import _impact_input, _reuse_allowed
-from app.domains.project.autopilot.schemas import MODEL_STAGES, _chunk_sources, _claim_contract, _claims, claim_registry
+from app.domains.project.autopilot.schemas import MODEL_STAGES, _chunk_sources, _claim_contract, _claims, claim_registry, fingerprint
 from app.domains.project.report_i18n import report_message
 import sys
 
@@ -72,7 +71,7 @@ def plan_steps(context: dict, artifacts: dict[str, dict]) -> list[dict]:
             return specs
         semantic_requires.append('impact')
     manifest = _effective_manifest(artifacts, language)
-    partitions = _manifest_partitions(manifest, budget)
+    partitions = _pkg()._manifest_partitions(manifest, budget)
     plan_keys = []
     for part in partitions:
         key = 'plan:' + fingerprint([e['path'] for e in part])[:24]

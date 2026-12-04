@@ -16,10 +16,13 @@ from app.ai.llm.adapter.transport import build_transport_hooks, execute_transpor
 from app.ai.llm.adapter.types import LLMCallResult, normalize_messages
 from app.ai.llm.billing import BillingScope, BudgetPolicyError
 from app.ai.llm.dialect import resolve_dialect
+from app.ai.llm import prompts as _prompts_pkg
 from app.config import MAX_STUDY_TIMEOUT_SECONDS
 from app.platform.errors import classify_llm_error
 from app.platform.runtime.failure_signals import FailureCode, record_failure
 from app.platform.security.outbound import OutboundPolicyError
+
+_ORIG_RESOLVE_CALL_FINGERPRINT = _prompts_pkg.resolve_call_fingerprint
 
 def _pkg():
     return sys.modules[__package__]
@@ -186,7 +189,10 @@ class AgentAdapter:
 
 
         try:
-            fp = _pkg().resolve_call_fingerprint(
+            _fp_fn = _pkg().resolve_call_fingerprint
+            if _fp_fn is _ORIG_RESOLVE_CALL_FINGERPRINT:
+                _fp_fn = _prompts_pkg.resolve_call_fingerprint
+            fp = _fp_fn(
                 wire_messages,
                 tools,
                 explicit_bundle=prompt_bundle,
@@ -250,6 +256,7 @@ class AgentAdapter:
         error_info = None
         upstream_error_info = None
         outbound_reason_code = None
+        outcome_sink: dict[str, Any] = {}
         try:
             outcome = await execute_transport_call(
                 cfg=cfg,
@@ -266,6 +273,7 @@ class AgentAdapter:
                 t0=t0,
                 record_transport_event=record_transport_event,
                 record_response_headers=record_response_headers,
+                outcome_sink=outcome_sink,
             )
             ok = outcome['ok']
             content_out = outcome['content_out']
@@ -284,6 +292,12 @@ class AgentAdapter:
             error_info = {'kind': 'cancelled'}
             raise
         finally:
+            if validated_usage is None and outcome_sink.get('validated_usage') is not None:
+                validated_usage = outcome_sink['validated_usage']
+            if billing_usage is None and outcome_sink.get('billing_usage') is not None:
+                billing_usage = outcome_sink['billing_usage']
+            if not cache_info.get('cache_reported') and isinstance(outcome_sink.get('cache_info'), dict):
+                cache_info = outcome_sink['cache_info']
             duration_ms = int((time.perf_counter() - t0) * 1000)
             usage_for_metric = validated_usage or {}
             total_tokens = usage_for_metric.get("total_tokens") or 0

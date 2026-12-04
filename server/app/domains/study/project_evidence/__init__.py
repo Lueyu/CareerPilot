@@ -19,8 +19,6 @@ from app.domains.study.project_evidence.checkout_reader import (
     _source_lines,
 )
 from app.domains.study.evidence_search import term_hit
-from app.domains.study.evidence_search import term_hit
-from app.domains.study.evidence_search import term_hit
 from app.domains.study.project_evidence.matcher import (
     Match,
     _snapshot_files,

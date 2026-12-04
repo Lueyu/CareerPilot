@@ -82,7 +82,7 @@ async def execute(stage,inputs,runtime):
 
 analysis.plan_steps=plan
 analysis.execute_stage=execute
-from app import project_worker
+from app.entrypoints.workers import project_worker
 lease_seconds = 10 if os.name == 'nt' else 1.2
 heartbeat_seconds = .5 if os.name == 'nt' else .2
 asyncio.run(project_worker.serve(poll_seconds=.05, lease_seconds=lease_seconds, heartbeat_seconds=heartbeat_seconds))

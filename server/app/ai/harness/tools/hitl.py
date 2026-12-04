@@ -119,7 +119,7 @@ async def approve_tool_invocation(
     if inv is None:
         raise HTTPException(status_code=404, detail='Tool invocation not found.')
     if inv.status == ToolInvocation.STATUS_EXECUTED:
-        return serialize_invocation(inv)
+        return {**serialize_invocation(inv), "already_executed": True}
     if inv.status == ToolInvocation.STATUS_REJECTED:
         raise HTTPException(status_code=409, detail='Proposal has already been rejected.')
     if expected_revision is not None and inv.revision != expected_revision:
@@ -136,7 +136,7 @@ async def approve_tool_invocation(
     inv.revision = (inv.revision or 1) + 1
     await session.commit()
     await session.refresh(inv)
-    return serialize_invocation(inv)
+    return {**serialize_invocation(inv), "already_executed": False}
 
 async def reject_tool_invocation(
     session: AsyncSession,
