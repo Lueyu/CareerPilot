@@ -432,3 +432,93 @@ def test_m5_two_tier_daily_budget_ci_tolerance_blind_runner_and_anti_leakage(tmp
     assert tri["top_candidates"][0]["target_domain"] == "react"
     assert len(tri["top_candidates"][0]["historical_attempts"]) == 1
     assert tri["top_candidates"][0]["historical_attempts"][0]["run_id"] == "r-prev-1"
+
+
+def test_m5_serial_batch_queue_distinct_domains_budget_and_report_template(tmp_path: Path, capsys):
+    """Verify serial batch queue selects at most 1 item per domain, respects cooldown & ¥200 budget, and SKILL.md enforces 3-part report."""
+    bundle = {
+        "bad_cases": [
+            {"case_key": "rag:1", "source": "online_judge", "category": "rag_miss", "failure_tags": ["hallucination"], "overall_score": 1.5},
+            {"case_key": "rag:2", "source": "online_judge", "category": "rag_miss", "failure_tags": ["citation_missing"], "overall_score": 1.8},
+            {"case_key": "react:1", "source": "online_judge", "failure_tags": ["redundant_tools"], "overall_score": 2.0},
+            {"case_key": "prompt:1", "source": "user_feedback_down", "reason_tag": "off_topic"},
+        ]
+    }
+    pull_file = tmp_path / "pull.json"
+    pull_file.write_text(json.dumps(bundle), encoding="utf-8")
+    ledger_path = tmp_path / "ledger.jsonl"
+    ledger_path.write_text("", encoding="utf-8")
+    runs_dir = tmp_path / "runs"
+    queue_file = runs_dir / "queue.json"
+    spend_log = runs_dir / "gate_spend.jsonl"
+
+    # 1. distinct_domains deduplicates two rag clusters into 1 top rag item
+    tri_dist = rsi_cli.triage_pull_bundle(bundle, top_k=5, distinct_domains=True)
+    doms = [c["target_domain"] for c in tri_dist["top_candidates"]]
+    assert len(doms) == len(set(doms)) == 3
+
+    # 2. queue init -> next -> complete -> next -> budget pause
+    rc_init = rsi_cli.main(
+        [
+            "--runs-dir", str(runs_dir),
+            "--ledger", str(ledger_path),
+            "queue", "--queue-file", str(queue_file), "--spend-log", str(spend_log),
+            "init", "--input", str(pull_file), "--max-items", "5", "--daily-budget-cny", "200",
+        ]
+    )
+    assert rc_init == 0
+    q_init = json.loads(capsys.readouterr().out)
+    assert len(q_init["items"]) == 3
+
+    rc_n1 = rsi_cli.main(
+        [
+            "--runs-dir", str(runs_dir),
+            "--ledger", str(ledger_path),
+            "queue", "--queue-file", str(queue_file), "--spend-log", str(spend_log),
+            "next",
+        ]
+    )
+    assert rc_n1 == 0
+    n1 = json.loads(capsys.readouterr().out)
+    assert n1["status"] == "READY"
+    first_idx = n1["item"]["index"]
+
+    rc_c1 = rsi_cli.main(
+        [
+            "--runs-dir", str(runs_dir),
+            "--ledger", str(ledger_path),
+            "queue", "--queue-file", str(queue_file), "--spend-log", str(spend_log),
+            "complete",
+            "--item-index", str(first_idx),
+            "--verdict", "KEEP",
+            "--branch", "rsi/20261205-rag",
+            "--report", "docs/rsi/runs/20261205-rag/report.md",
+            "--cost-cny", "12.5",
+        ]
+    )
+    assert rc_c1 == 0
+    _ = capsys.readouterr()
+
+    # Simulate hitting ¥200 daily cap -> queue next pauses with exit 2 BUDGET_EXHAUSTED
+    from datetime import datetime, timedelta, timezone
+
+    today_utc8 = (datetime.now(timezone.utc) + timedelta(hours=8)).strftime("%Y-%m-%d")
+    spend_log.write_text(json.dumps({"day_utc8": today_utc8, "cost_cny": 200.5}) + "\n", encoding="utf-8")
+    rc_n2 = rsi_cli.main(
+        [
+            "--runs-dir", str(runs_dir),
+            "--ledger", str(ledger_path),
+            "queue", "--queue-file", str(queue_file), "--spend-log", str(spend_log),
+            "next",
+        ]
+    )
+    assert rc_n2 == 2
+    n2 = json.loads(capsys.readouterr().out)
+    assert n2["status"] == "BUDGET_EXHAUSTED"
+
+    # 3. SKILL.md contains serial batch queue SOP and mandatory 3-part Chinese report template
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    assert "Mode B: Serial Batch-Queue Mode" in skill_text
+    assert "## 一、改了哪些东西" in skill_text
+    assert "## 二、具体优化思路是什么" in skill_text
+    assert "## 三、为什么觉得有效" in skill_text
