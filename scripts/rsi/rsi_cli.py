@@ -238,15 +238,43 @@ def triage_pull_bundle(
     ranked = sorted(clusters.values(), key=lambda x: (-x["weighted_score"], -x["count"], x["target_domain"]))
     candidates: list[dict[str, Any]] = []
     skipped_cooldown: list[dict[str, Any]] = []
+
+    def _retrieve_history(domain: str, signature: str, limit: int = 5) -> list[dict[str, Any]]:
+        sig_low = signature.lower()
+        scored: list[tuple[int, int, dict[str, Any]]] = []
+        for idx, row in enumerate(ledger_entries):
+            if str(row.get("target_domain") or "").strip().lower() != domain:
+                continue
+            hyp = str(row.get("hypothesis") or "")
+            notes = str(row.get("notes") or "")
+            sig_hit = 1 if (sig_low and (sig_low in hyp.lower() or sig_low in notes.lower())) else 0
+            scored.append(
+                (
+                    sig_hit,
+                    idx,
+                    {
+                        "run_id": row.get("run_id"),
+                        "verdict": row.get("verdict"),
+                        "hypothesis": hyp[:200],
+                        "metrics": row.get("metrics") or {},
+                        "notes": notes[:200],
+                    },
+                )
+            )
+        scored.sort(key=lambda x: (-x[0], -x[1]))
+        return [item[2] for item in scored[:limit]]
+
     for item in ranked:
         dom = item["target_domain"]
+        history = _retrieve_history(dom, item["failure_signature"])
         if dom in cooldowns:
-            skipped_cooldown.append({**item, "cooldown_reason": cooldowns[dom]})
+            skipped_cooldown.append({**item, "cooldown_reason": cooldowns[dom], "historical_attempts": history})
             continue
         if len(candidates) < top_k:
             candidates.append(
                 {
                     **item,
+                    "historical_attempts": history,
                     "single_variable_hypothesis": (
                         f"Address `{item['failure_signature']}` in `{dom}` domain "
                         f"({item['count']} observed bad cases) via one focused {item['recommended_tier']} change."
@@ -267,9 +295,44 @@ def promote_bad_cases(
     *,
     dev_cases_path: Path = DEFAULT_DEV_CASES_PATH,
     only_case_keys: set[str] | None = None,
+    blind_dir: Path | None = None,
+    max_blind_overlap: float = 0.35,
 ) -> dict[str, Any]:
-    """Defensively redact and deduplicate pulled Bad Cases into `rsi_regression/dev/cases.jsonl`."""
+    """Defensively redact, blind-leakage-filter, and deduplicate Bad Cases into `dev/cases.jsonl`."""
     dev_cases_path.parent.mkdir(parents=True, exist_ok=True)
+    resolved_blind_dir = blind_dir if blind_dir is not None else (dev_cases_path.parent.parent / "blind")
+    blind_gram_sets: list[set[str]] = []
+    blind_cases_file = resolved_blind_dir / "cases.jsonl"
+    if blind_cases_file.is_file():
+        for bl in blind_cases_file.read_text(encoding="utf-8").splitlines():
+            bt = bl.strip()
+            if not bt:
+                continue
+            try:
+                bc_obj = json.loads(bt)
+                b_txt = re.sub(r"\s+", " ", json.dumps(bc_obj.get("input") or bc_obj.get("prompt") or bc_obj.get("question") or bc_obj, ensure_ascii=False).lower()).strip()
+                if len(b_txt) >= 5:
+                    blind_gram_sets.append({b_txt[i : i + 5] for i in range(len(b_txt) - 4)})
+            except Exception:
+                continue
+
+    def _overlaps_blind(record_obj: Mapping[str, Any]) -> bool:
+        if not blind_gram_sets:
+            return False
+        cand_txt = re.sub(
+            r"\s+",
+            " ",
+            f"{record_obj.get('summary') or ''} {json.dumps(record_obj.get('input') or {}, ensure_ascii=False)}".lower(),
+        ).strip()
+        if len(cand_txt) < 10:
+            return False
+        c_grams = {cand_txt[i : i + 5] for i in range(len(cand_txt) - 4)}
+        for bg in blind_gram_sets:
+            inter = len(c_grams & bg)
+            if inter > 0 and (inter / min(len(c_grams), len(bg))) > max_blind_overlap:
+                return True
+        return False
+
     existing_keys: set[str] = set()
     if dev_cases_path.is_file():
         for line in dev_cases_path.read_text(encoding="utf-8").splitlines():
@@ -283,6 +346,7 @@ def promote_bad_cases(
 
     added: list[str] = []
     skipped_dup: list[str] = []
+    skipped_blind: list[str] = []
     lines_to_append: list[str] = []
 
     for bc in bad_cases:
@@ -310,6 +374,9 @@ def promote_bad_cases(
                 "promoted_at": datetime.now(timezone.utc).isoformat(),
             }
         )
+        if _overlaps_blind(record):
+            skipped_blind.append(case_key)
+            continue
         lines_to_append.append(json.dumps(record, ensure_ascii=False))
         existing_keys.add(case_key)
         added.append(case_key)
@@ -319,7 +386,12 @@ def promote_bad_cases(
             for ln in lines_to_append:
                 fh.write(ln + "\n")
 
-    return {"added": added, "skipped_duplicates": skipped_dup, "path": str(dev_cases_path)}
+    return {
+        "added": added,
+        "skipped_duplicates": skipped_dup,
+        "skipped_blind_overlap": skipped_blind,
+        "path": str(dev_cases_path),
+    }
 
 
 def append_ledger_entry(

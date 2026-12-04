@@ -133,7 +133,7 @@ def test_tier1_overrides_bucketing_dev_only_and_safety_clamping():
 
 
 def test_evaluate_guardrails_fatal_and_quality_thresholds():
-    """Verify guardrail breach verdicts respect fatal vs quality sample thresholds."""
+    """Verify guardrail breach verdicts enforce TTFT triple-gate, Simpson's Paradox stratification, hetero-only judge & causality."""
     # Below quality_min_samples -> no breach
     small_comp = {
         "control": {"calls": 20, "error_rate_pct": 1.0, "p95_ttft_ms": 1000, "judge_count": 20, "judge_avg_score": 4.2},
@@ -142,17 +142,69 @@ def test_evaluate_guardrails_fatal_and_quality_thresholds():
     }
     assert evaluate_guardrails(small_comp)["breached"] is False
 
-    # Above quality_min_samples -> multiple breaches triggered
-    big_comp = {
-        "control": {"calls": 30, "error_rate_pct": 1.0, "p95_ttft_ms": 1000, "judge_count": 15, "judge_avg_score": 4.2},
-        "canary": {"calls": 15, "error_rate_pct": 15.0, "p95_ttft_ms": 1800, "judge_count": 12, "judge_avg_score": 2.4},
-        "deltas": {"error_rate_pp": 14.0, "p95_ttft_ratio": 1.8, "judge_score_delta": -1.8, "avg_cost_ratio": 1.5},
+    # TTFT ratio > 1.40x but below 1500ms absolute floor (e.g. 300ms -> 480ms) -> MUST NOT breach
+    low_abs_ttft = {
+        "control": {"calls": 40, "ttft_count": 40, "error_rate_pct": 1.0, "p95_ttft_ms": 300, "distinct_workspaces": 10},
+        "canary": {"calls": 40, "ttft_count": 40, "error_rate_pct": 1.0, "p95_ttft_ms": 480, "distinct_workspaces": 10},
+        "deltas": {"error_rate_pp": 0.0, "p95_ttft_ratio": 1.6, "avg_cost_ratio": 1.0},
     }
-    res = evaluate_guardrails(big_comp)
+    assert evaluate_guardrails(low_abs_ttft, tier=RsiExperiment.TIER_1)["breached"] is False
+
+    # TTFT > 1500ms & > 1.40x, but N=15 < ttft_min_samples (30) -> MUST NOT breach on TTFT
+    low_n_ttft = {
+        "control": {"calls": 30, "ttft_count": 30, "error_rate_pct": 1.0, "p95_ttft_ms": 1000, "distinct_workspaces": 10},
+        "canary": {"calls": 15, "ttft_count": 15, "error_rate_pct": 1.0, "p95_ttft_ms": 1800, "distinct_workspaces": 10},
+        "deltas": {"error_rate_pp": 0.0, "p95_ttft_ratio": 1.8, "avg_cost_ratio": 1.0},
+    }
+    assert evaluate_guardrails(low_n_ttft, tier=RsiExperiment.TIER_1)["breached"] is False
+
+    # Simpson's Paradox guard: overall P95 breaches, but only 1/3 context buckets breached -> advisory warning, NO rollback
+    simpson_comp = {
+        "control": {"calls": 50, "ttft_count": 50, "error_rate_pct": 1.0, "p95_ttft_ms": 1000, "distinct_workspaces": 10},
+        "canary": {"calls": 50, "ttft_count": 50, "error_rate_pct": 1.0, "p95_ttft_ms": 1900, "distinct_workspaces": 10},
+        "stratified_ttft": {
+            "short_lt_2k": {"control_ttft_count": 20, "canary_ttft_count": 15, "control_p95_ttft_ms": 600, "canary_p95_ttft_ms": 650, "p95_ttft_ratio": 1.08},
+            "medium_2k_8k": {"control_ttft_count": 20, "canary_ttft_count": 15, "control_p95_ttft_ms": 1100, "canary_p95_ttft_ms": 1150, "p95_ttft_ratio": 1.05},
+            "long_ge_8k": {"control_ttft_count": 10, "canary_ttft_count": 20, "control_p95_ttft_ms": 1500, "canary_p95_ttft_ms": 2300, "p95_ttft_ratio": 1.53},
+        },
+        "deltas": {"error_rate_pp": 0.0, "p95_ttft_ratio": 1.9, "avg_cost_ratio": 1.0},
+    }
+    simp_res = evaluate_guardrails(simpson_comp, tier=RsiExperiment.TIER_1)
+    assert simp_res["breached"] is False
+    assert any("stratified_ttft_disagreement" in w for w in simp_res["warnings"])
+
+    # Same-family judge low score -> advisory warning ONLY, NEVER triggers rollback
+    same_fam_comp = {
+        "control": {"calls": 30, "error_rate_pct": 1.0, "judge_count": 20, "judge_avg_score": 4.3, "judge_hetero_count": 0, "judge_same_family_count": 20},
+        "canary": {"calls": 30, "error_rate_pct": 1.0, "judge_count": 20, "judge_avg_score": 2.1, "judge_hetero_count": 0, "judge_same_family_count": 20, "distinct_workspaces": 8},
+        "deltas": {"error_rate_pp": 0.0, "judge_score_delta": -2.2, "hetero_judge_score_delta": None},
+    }
+    sf_res = evaluate_guardrails(same_fam_comp, tier=RsiExperiment.TIER_1)
+    assert sf_res["breached"] is False
+    assert any("same_family_judge_advisory_only" in w for w in sf_res["warnings"])
+
+    # Incomparable rubric versions -> advisory warning, NO delta rollback
+    incomp_rubric = {
+        "control": {"calls": 30, "error_rate_pct": 1.0, "judge_hetero_count": 15, "judge_hetero_avg_score": 4.4},
+        "canary": {"calls": 30, "error_rate_pct": 1.0, "judge_hetero_count": 15, "judge_hetero_avg_score": 3.2, "distinct_workspaces": 8},
+        "deltas": {"error_rate_pp": 0.0, "hetero_judge_score_delta": -1.2, "rubric_incomparable": True},
+    }
+    ir_res = evaluate_guardrails(incomp_rubric, tier=RsiExperiment.TIER_1)
+    assert ir_res["breached"] is False
+    assert any("rubric_version_incomparable" in w for w in ir_res["warnings"])
+
+    # Above all thresholds (hetero judge + TTFT triple-gate + error rate + workspace diversity) -> breaches
+    big_comp = {
+        "control": {"calls": 40, "ttft_count": 40, "error_rate_pct": 1.0, "p95_ttft_ms": 1000, "judge_hetero_count": 15, "judge_hetero_avg_score": 4.2, "distinct_workspaces": 8},
+        "canary": {"calls": 35, "ttft_count": 35, "error_rate_pct": 15.0, "p95_ttft_ms": 1800, "judge_hetero_count": 12, "judge_hetero_avg_score": 2.4, "distinct_workspaces": 6},
+        "deltas": {"error_rate_pp": 14.0, "p95_ttft_ratio": 1.8, "hetero_judge_score_delta": -1.8, "aligned_canary_hetero_avg": 2.4, "avg_cost_ratio": 1.5},
+    }
+    res = evaluate_guardrails(big_comp, tier=RsiExperiment.TIER_1)
     assert res["breached"] is True
     assert any("error_rate_delta" in r for r in res["reasons"])
-    assert any("p95_ttft_ratio" in r for r in res["reasons"])
+    assert any("p95_ttft_triple_gate" in r for r in res["reasons"])
     assert any("online_judge_abs" in r for r in res["reasons"])
+    assert any("online_judge_drop" in r for r in res["reasons"])
 
     # Fatal healthz failure breaches immediately even with 0 calls
     fatal_res = evaluate_guardrails(
@@ -493,4 +545,61 @@ async def test_ops_rsi_endpoints_owner_auth_lifecycle_and_redacted_pull(
             assert any(bc["case_key"] == f"judge:study_chat:{job.target_id}" for bc in pull_body["bad_cases"])
     finally:
         app.dependency_overrides.pop(get_session, None)
+        invalidate_override_cache()
+
+
+@pytest.mark.asyncio
+async def test_m5_tier1_attribution_propagation_and_watchdog_health_probe(
+    db_session: AsyncSession,
+    test_workspace: Workspace,
+    tmp_path: Path,
+):
+    """Verify Tier 1 hooks propagate attribution into bound ContextVar and collect_health_status tracks /healthz."""
+    from app.ai.rsi.context import bind_rsi_attribution, current_rsi_attribution
+    from app.ai.rsi.overrides import ensure_tier1_overrides_fresh
+    from app.ai.rsi.watchdog import collect_health_status
+
+    invalidate_override_cache()
+    tag = uuid4().hex[:8]
+    exp = RsiExperiment(
+        slug=f"t1-ctx-{tag}",
+        tier=RsiExperiment.TIER_1,
+        target_domain="prompt",
+        hypothesis="Test DEV_ONLY ContextVar propagation",
+        status=RsiExperiment.STATUS_DEV_ONLY,
+        traffic_pct=0,
+        override_payload={"prompts": {"study_chat_system": "DEV CANARY SYSTEM PROMPT"}},
+    )
+    db_session.add(exp)
+    await db_session.commit()
+    try:
+        await ensure_tier1_overrides_fresh(db_session)
+        with bind_rsi_attribution(is_developer_or_owner=True):
+            prompt_text, attr = resolve_prompt_override(
+                "study_chat_system", "DEFAULT", workspace_id=test_workspace.id
+            )
+            assert prompt_text == "DEV CANARY SYSTEM PROMPT"
+            assert attr is not None and attr.experiment_id == exp.id and attr.variant == "canary"
+            bound_now = current_rsi_attribution()
+            assert bound_now.experiment_id == exp.id and bound_now.variant == "canary"
+        # Outside bound scope -> cleanly reset
+        assert current_rsi_attribution().experiment_id is None
+
+        # Consecutive /healthz failure persistence across two Watchdog ticks
+        state_file = tmp_path / "wd_state.json"
+        h1 = await collect_health_status(
+            db_session,
+            healthz_url="http://127.0.0.1:1/healthz",
+            state_file=state_file,
+        )
+        assert h1["healthz_consecutive_failures"] == 1
+        h2 = await collect_health_status(
+            db_session,
+            healthz_url="http://127.0.0.1:1/healthz",
+            state_file=state_file,
+        )
+        assert h2["healthz_consecutive_failures"] == 2
+    finally:
+        exp.status = RsiExperiment.STATUS_ROLLED_BACK
+        await db_session.commit()
         invalidate_override_cache()

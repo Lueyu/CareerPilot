@@ -1,35 +1,46 @@
-"""RSI Guardrail Circuit-Breaker & Auto-Rollback Watchdog (M3).
+"""RSI Guardrail Circuit-Breaker & Auto-Rollback Watchdog (M3/M5).
 
-Supports both:
-- Tier 1 (`tier1_config`): millisecond atomic DB flip to `ROLLED_BACK` (traffic=0%, zero downtime).
-- Tier 2 (`tier2_release`): invokes `deploy/ops/rollback-release.ps1` to restore previous backup
-  (`server/` + `web-dist/`, DB untouched under Expand-Contract rule, ~20-45s restart).
-
-Callable from `alert_worker` (`RSI_MONITORS['rsi_guardrail']`) OR standalone via:
-`python -m app.ai.rsi.watchdog --once [--dry-run] [--rollback-script ...]`
+Hardened statistical & operational guarantees (M5):
+- TTFT triple-gate: requires `p95_ttft_ms > min_p95_ttft_abs_ms` (1500ms) AND
+  `p95_ttft_ratio > 1.40` AND `ttft_count >= 30`, plus stratified agreement across
+  `prompt_tokens` context-length buckets when eligible strata exist (Simpson's Paradox guard).
+- Heterogeneous-only Judge rollback: `same_family_judge=True` evals are downgraded to advisory
+  warnings and NEVER trigger automatic rollback; cross-`rubric_version` comparisons are marked
+  incomparable and never trigger rollback.
+- Causality workspace diversity guard for Tier 1 rollbacks (`min_distinct_workspaces`, default 3).
+- Real standalone health probe (`collect_health_status`) for `/healthz`, `WorkerHeartbeat`, and
+  recent 5xx burst, wired into both CLI (`python -m app.ai.rsi.watchdog --once`) and `alert_worker`.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+import ssl
 import subprocess
 import sys
 from typing import Any
+from urllib.request import Request, urlopen
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.rsi.attribution import compute_experiment_comparison
 from app.ai.rsi.overrides import invalidate_override_cache
+from app.models import WorkerHeartbeat
+from app.models.metric import AgentMetric
 from app.models.rsi import RsiExperiment, RsiExperimentEvent
 from app.platform.runtime.failure_signals import FailureCode, record_failure
 
 DEFAULT_GUARDRAILS: dict[str, Any] = {
     "fatal_min_samples": 3,
     "quality_min_samples": 10,
+    "ttft_min_samples": 30,
+    "min_p95_ttft_abs_ms": 1500,
+    "stratified_bucket_min_samples": 10,
+    "min_distinct_workspaces": 3,
     "max_5xx_rate_pct": 10.0,
     "max_worker_stale_sec": 180,
     "max_error_rate_delta_pp": 8.0,
@@ -37,7 +48,98 @@ DEFAULT_GUARDRAILS: dict[str, Any] = {
     "max_judge_drop": 0.60,
     "min_judge_abs": 2.80,
     "max_cost_ratio": 1.35,
+    "allow_same_family_judge_rollback": False,
 }
+
+
+def _load_watchdog_state(state_file: Path | None) -> dict[str, Any]:
+    if state_file is None or not state_file.is_file():
+        return {}
+    try:
+        data = json.loads(state_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_watchdog_state(state_file: Path | None, state: dict[str, Any]) -> None:
+    if state_file is None:
+        return
+    try:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        state_file.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _probe_healthz_sync(url: str, *, timeout_sec: float = 5.0) -> bool:
+    try:
+        ctx = ssl._create_unverified_context() if url.lower().startswith("https://127.0.0.1") or url.lower().startswith("https://localhost") else None
+        req = Request(url, method="GET")
+        with urlopen(req, timeout=timeout_sec, context=ctx) as resp:
+            return 200 <= int(getattr(resp, "status", 0) or resp.getcode()) < 300
+    except Exception:
+        return False
+
+
+async def collect_health_status(
+    session: AsyncSession,
+    *,
+    healthz_url: str | None = None,
+    state_file: Path | None = None,
+    http_window_minutes: int = 5,
+) -> dict[str, Any]:
+    """Collect real infrastructure health signals for Watchdog fatal redlines."""
+    status: dict[str, Any] = {}
+    now = datetime.now(timezone.utc)
+
+    # 1. Optional loopback /healthz probe with persistent consecutive failure counter
+    if healthz_url:
+        state = _load_watchdog_state(state_file)
+        ok = await asyncio.to_thread(_probe_healthz_sync, healthz_url)
+        fails = 0 if ok else int(state.get("healthz_consecutive_failures") or 0) + 1
+        state["healthz_consecutive_failures"] = fails
+        state["last_checked_at"] = now.isoformat()
+        state["last_healthz_ok"] = ok
+        _save_watchdog_state(state_file, state)
+        status["healthz_consecutive_failures"] = fails
+
+    # 2. Worker heartbeat freshness from worker_heartbeats
+    try:
+        last_seen = await session.scalar(select(func.max(WorkerHeartbeat.last_seen_at)))
+        if last_seen is not None:
+            if last_seen.tzinfo is None:
+                last_seen = last_seen.replace(tzinfo=timezone.utc)
+            status["worker_age_seconds"] = max(0.0, round((now - last_seen).total_seconds(), 1))
+    except Exception:
+        pass
+
+    # 3. Recent rolling 5xx / server-failure rate from AgentMetric (non-fixture)
+    try:
+        cutoff = now - timedelta(minutes=max(1, int(http_window_minutes)))
+        recent_rows = (
+            await session.execute(
+                select(AgentMetric.ok, AgentMetric.error_kind)
+                .where(
+                    AgentMetric.created_at >= cutoff,
+                    AgentMetric.provider.is_distinct_from("fixture"),
+                )
+                .limit(500)
+            )
+        ).all()
+        total = len(recent_rows)
+        if total > 0:
+            five_xx = sum(
+                1
+                for ok, err_kind in recent_rows
+                if (not ok) and str(err_kind or "").lower() in {"http_5xx", "server_error", "internal_error", "upstream_5xx"}
+            )
+            status["http_total"] = total
+            status["http_5xx_rate_pct"] = round(100.0 * five_xx / total, 2)
+    except Exception:
+        pass
+
+    return status
 
 
 def evaluate_guardrails(
@@ -45,12 +147,15 @@ def evaluate_guardrails(
     *,
     guardrails: dict[str, Any] | None = None,
     health_status: dict[str, Any] | None = None,
+    tier: str | None = None,
 ) -> dict[str, Any]:
-    """Deterministic sliding-window guardrail evaluator returning breach verdict and exact reasons."""
+    """Deterministic sliding-window guardrail evaluator with statistical & causality protections."""
     cfg = {**DEFAULT_GUARDRAILS, **(guardrails or {})}
     canary = comparison.get("canary") or {}
     deltas = comparison.get("deltas") or {}
+    stratified_ttft = comparison.get("stratified_ttft") or {}
     reasons: list[str] = []
+    warnings: list[str] = []
     severity = "ok"
 
     # 1. Fatal infrastructure checks (low sample threshold N >= 3 or direct health probe)
@@ -72,35 +177,131 @@ def evaluate_guardrails(
             reasons.append(f"http_5xx_rate:{http_5xx_rate}%>{cfg['max_5xx_rate_pct']}%")
             severity = "fatal"
 
-    # 2. Quality & latency/cost degradation checks (guarded by quality_min_samples)
+    # 2. Causality workspace-diversity guard for Tier 1 non-fatal cohort rollbacks
+    min_ws = int(cfg["min_distinct_workspaces"])
+    can_ws = canary.get("distinct_workspaces")
+    ws_diversity_blocked = bool(
+        tier == RsiExperiment.TIER_1
+        and min_ws > 1
+        and can_ws is not None
+        and 0 < int(can_ws) < min_ws
+    )
+    if ws_diversity_blocked:
+        warnings.append(f"low_workspace_diversity:{can_ws}<{min_ws}")
+
+    # 3. Error rate & cost checks (guarded by quality_min_samples)
     min_n = int(cfg["quality_min_samples"])
     can_calls = int(canary.get("calls") or 0)
     if can_calls >= min_n:
         err_delta = deltas.get("error_rate_pp")
         if err_delta is not None and float(err_delta) > float(cfg["max_error_rate_delta_pp"]):
-            reasons.append(f"error_rate_delta:+{err_delta}pp>+{cfg['max_error_rate_delta_pp']}pp")
-            severity = "fatal" if severity == "fatal" else "degraded"
-        ttft_ratio = deltas.get("p95_ttft_ratio")
-        if ttft_ratio is not None and float(ttft_ratio) > float(cfg["max_p95_ttft_ratio"]):
-            reasons.append(f"p95_ttft_ratio:{ttft_ratio}x>{cfg['max_p95_ttft_ratio']}x")
-            severity = "fatal" if severity == "fatal" else "degraded"
+            # Allow catastrophic error-rate surge (>= +25pp) to bypass low workspace diversity;
+            # moderate shifts still require workspace diversity on Tier 1.
+            if (not ws_diversity_blocked) or float(err_delta) >= 25.0:
+                reasons.append(f"error_rate_delta:+{err_delta}pp>+{cfg['max_error_rate_delta_pp']}pp")
+                severity = "fatal" if severity == "fatal" else "degraded"
+            else:
+                warnings.append(f"error_rate_delta_held_by_low_ws:+{err_delta}pp")
+
         cost_ratio = deltas.get("avg_cost_ratio")
         if cost_ratio is not None and float(cost_ratio) > float(cfg["max_cost_ratio"]):
-            reasons.append(f"avg_cost_ratio:{cost_ratio}x>{cfg['max_cost_ratio']}x")
-            severity = "fatal" if severity == "fatal" else "degraded"
+            if not ws_diversity_blocked:
+                reasons.append(f"avg_cost_ratio:{cost_ratio}x>{cfg['max_cost_ratio']}x")
+                severity = "fatal" if severity == "fatal" else "degraded"
+            else:
+                warnings.append(f"avg_cost_ratio_held_by_low_ws:{cost_ratio}x")
 
-    can_judge_n = int(canary.get("judge_count") or 0)
-    can_judge_avg = canary.get("judge_avg_score")
-    if can_judge_n >= min_n and can_judge_avg is not None:
-        if float(can_judge_avg) < float(cfg["min_judge_abs"]):
-            reasons.append(f"online_judge_abs:{can_judge_avg}<{cfg['min_judge_abs']}")
-            severity = "fatal" if severity == "fatal" else "degraded"
-        j_delta = deltas.get("judge_score_delta")
-        if j_delta is not None and float(j_delta) < -float(cfg["max_judge_drop"]):
-            reasons.append(f"online_judge_drop:{j_delta}<-{cfg['max_judge_drop']}")
-            severity = "fatal" if severity == "fatal" else "degraded"
+    # 4. TTFT Triple-Gate + Stratified Simpson's Paradox Guard
+    ttft_min_n = int(cfg["ttft_min_samples"])
+    ttft_abs_floor = float(cfg["min_p95_ttft_abs_ms"])
+    max_ttft_ratio = float(cfg["max_p95_ttft_ratio"])
+    can_ttft_n = int(canary["ttft_count"]) if canary.get("ttft_count") is not None else can_calls
+    can_p95_ttft = canary.get("p95_ttft_ms")
+    ttft_ratio = deltas.get("p95_ttft_ratio")
 
-    return {"breached": bool(reasons), "severity": severity, "reasons": reasons}
+    if (
+        can_ttft_n >= ttft_min_n
+        and can_p95_ttft is not None
+        and float(can_p95_ttft) > ttft_abs_floor
+        and ttft_ratio is not None
+        and float(ttft_ratio) > max_ttft_ratio
+    ):
+        bucket_min = int(cfg["stratified_bucket_min_samples"])
+        eligible_strata = [
+            (b_name, b_info)
+            for b_name, b_info in stratified_ttft.items()
+            if isinstance(b_info, dict)
+            and int(b_info.get("canary_ttft_count") or 0) >= bucket_min
+            and int(b_info.get("control_ttft_count") or 0) >= bucket_min
+            and b_info.get("p95_ttft_ratio") is not None
+            and b_info.get("canary_p95_ttft_ms") is not None
+        ]
+        if eligible_strata:
+            breached_strata = [
+                b_name
+                for b_name, b_info in eligible_strata
+                if float(b_info["canary_p95_ttft_ms"]) > ttft_abs_floor
+                and float(b_info["p95_ttft_ratio"]) > max_ttft_ratio
+            ]
+            majority_breached = len(breached_strata) * 2 > len(eligible_strata)
+            if not majority_breached:
+                warnings.append(
+                    f"stratified_ttft_disagreement:{len(breached_strata)}/{len(eligible_strata)}_strata_breached"
+                )
+            elif not ws_diversity_blocked:
+                reasons.append(
+                    f"p95_ttft_triple_gate:{can_p95_ttft}ms>{int(ttft_abs_floor)}ms&{ttft_ratio}x>{max_ttft_ratio}x"
+                    f"(strata={len(breached_strata)}/{len(eligible_strata)})"
+                )
+                severity = "fatal" if severity == "fatal" else "degraded"
+            else:
+                warnings.append(f"p95_ttft_held_by_low_ws:{can_p95_ttft}ms")
+        elif not ws_diversity_blocked:
+            reasons.append(
+                f"p95_ttft_triple_gate:{can_p95_ttft}ms>{int(ttft_abs_floor)}ms&{ttft_ratio}x>{max_ttft_ratio}x"
+            )
+            severity = "fatal" if severity == "fatal" else "degraded"
+        else:
+            warnings.append(f"p95_ttft_held_by_low_ws:{can_p95_ttft}ms")
+
+    # 5. Online Judge rollback check: heterogeneous-only & rubric_version-aligned
+    allow_same_family = bool(cfg.get("allow_same_family_judge_rollback", False))
+    has_hetero_fields = "judge_hetero_count" in canary
+    if has_hetero_fields and not allow_same_family:
+        eff_judge_n = int(canary.get("judge_hetero_count") or 0)
+        eff_judge_avg = (
+            deltas.get("aligned_canary_hetero_avg")
+            if deltas.get("aligned_canary_hetero_avg") is not None
+            else canary.get("judge_hetero_avg_score")
+        )
+        eff_judge_delta = deltas.get("hetero_judge_score_delta")
+        same_fam_n = int(canary.get("judge_same_family_count") or 0)
+        if eff_judge_n < min_n and same_fam_n >= min_n:
+            warnings.append(f"same_family_judge_advisory_only:same_family_n={same_fam_n},hetero_n={eff_judge_n}")
+    else:
+        eff_judge_n = int(canary.get("judge_count") or 0)
+        eff_judge_avg = canary.get("judge_avg_score")
+        eff_judge_delta = deltas.get("judge_score_delta")
+
+    if deltas.get("rubric_incomparable"):
+        warnings.append("rubric_version_incomparable:judge_delta_skipped")
+        eff_judge_delta = None
+
+    if eff_judge_n >= min_n and eff_judge_avg is not None:
+        if float(eff_judge_avg) < float(cfg["min_judge_abs"]):
+            if not ws_diversity_blocked:
+                reasons.append(f"online_judge_abs:{eff_judge_avg}<{cfg['min_judge_abs']}")
+                severity = "fatal" if severity == "fatal" else "degraded"
+            else:
+                warnings.append(f"online_judge_abs_held_by_low_ws:{eff_judge_avg}")
+        if eff_judge_delta is not None and float(eff_judge_delta) < -float(cfg["max_judge_drop"]):
+            if not ws_diversity_blocked:
+                reasons.append(f"online_judge_drop:{eff_judge_delta}<-{cfg['max_judge_drop']}")
+                severity = "fatal" if severity == "fatal" else "degraded"
+            else:
+                warnings.append(f"online_judge_drop_held_by_low_ws:{eff_judge_delta}")
+
+    return {"breached": bool(reasons), "severity": severity, "reasons": reasons, "warnings": warnings}
 
 
 def invoke_tier2_rollback_script(
@@ -138,6 +339,8 @@ async def run_watchdog_once(
     session: AsyncSession,
     *,
     health_status: dict[str, Any] | None = None,
+    healthz_url: str | None = None,
+    state_file: Path | None = None,
     rollback_script: Path | None = None,
     install_dir: Path | None = None,
     dry_run: bool = False,
@@ -151,6 +354,14 @@ async def run_watchdog_once(
         )
     ).all()
 
+    resolved_health = health_status
+    if resolved_health is None and any(e.tier == RsiExperiment.TIER_2 for e in exps):
+        resolved_health = await collect_health_status(
+            session,
+            healthz_url=healthz_url,
+            state_file=state_file,
+        )
+
     results: list[dict[str, Any]] = []
     now = datetime.now(timezone.utc)
     for exp in exps:
@@ -158,7 +369,8 @@ async def run_watchdog_once(
         verdict = evaluate_guardrails(
             comparison,
             guardrails=exp.guardrails if isinstance(exp.guardrails, dict) else None,
-            health_status=health_status if exp.tier == RsiExperiment.TIER_2 else None,
+            health_status=resolved_health if exp.tier == RsiExperiment.TIER_2 else None,
+            tier=exp.tier,
         )
         entry: dict[str, Any] = {
             "experiment_id": exp.id,
@@ -171,7 +383,11 @@ async def run_watchdog_once(
         if verdict["breached"]:
             prev_status = exp.status
             reason = "; ".join(verdict["reasons"])
-            detail: dict[str, Any] = {"reasons": verdict["reasons"], "comparison": comparison}
+            detail: dict[str, Any] = {
+                "reasons": verdict["reasons"],
+                "warnings": verdict.get("warnings") or [],
+                "comparison": comparison,
+            }
             if exp.tier == RsiExperiment.TIER_2 and rollback_script and exp.prev_backup_dir and install_dir:
                 try:
                     script_res = invoke_tier2_rollback_script(
@@ -214,7 +430,7 @@ async def run_watchdog_once(
                     action="soak_completed",
                     from_status=prev_status,
                     to_status=RsiExperiment.STATUS_COMPLETED,
-                    detail={"comparison": comparison},
+                    detail={"comparison": comparison, "warnings": verdict.get("warnings") or []},
                 )
             )
             await session.commit()
@@ -230,7 +446,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Pass -DryRun to Tier 2 rollback script")
     parser.add_argument("--rollback-script", type=Path, default=None)
     parser.add_argument("--install-dir", type=Path, default=None)
+    parser.add_argument("--healthz-url", type=str, default=None, help="Loopback /healthz URL to probe")
+    parser.add_argument("--state-file", type=Path, default=None, help="Persistent consecutive-failure counter JSON")
     args = parser.parse_args(argv)
+
+    state_file = args.state_file
+    if state_file is None and args.install_dir is not None:
+        state_file = args.install_dir / "logs" / "rsi_watchdog_state.json"
 
     async def _run() -> list[dict[str, Any]]:
         from app.db import SessionLocal
@@ -238,6 +460,8 @@ def main(argv: list[str] | None = None) -> int:
         async with SessionLocal() as session:
             return await run_watchdog_once(
                 session,
+                healthz_url=args.healthz_url,
+                state_file=state_file,
                 rollback_script=args.rollback_script,
                 install_dir=args.install_dir,
                 dry_run=args.dry_run,

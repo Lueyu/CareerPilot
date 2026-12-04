@@ -226,7 +226,92 @@ async def test_m2_heterogeneous_judge_config_resolution(monkeypatch):
     resolved, same_family = await resolve_judge_llm_config(target_model="deepseek-chat")
     assert resolved is not None
     assert resolved["model"] == "gemini-2.5-flash"
+    assert resolved["output_limit"] >= 2048
     assert same_family is False
 
     _, same_family_2 = await resolve_judge_llm_config(target_model="gemini-2.5-flash")
     assert same_family_2 is True
+
+    # Cross-variant same-family detection (strip vendor prefixes)
+    from app.ai.rsi.online_judge import infer_model_family, is_same_model_family
+
+    assert infer_model_family("volcengine/deepseek-v4.1-flash") == "deepseek"
+    assert infer_model_family("qwen4-max") == "qwen"
+    assert infer_model_family("moonshot/kimi-k3.1-pro") == "kimi"
+    assert is_same_model_family("deepseek-v4-pro", "deepseek-v4-flash") is True
+    assert is_same_model_family("qwen4-max", "deepseek-v4-flash") is False
+
+
+@pytest.mark.asyncio
+async def test_m5_token_fuse_and_structured_cost_accumulation(db_session, test_workspace, monkeypatch):
+    """Verify StructuredCallResult accumulates cost_cny across repairs and token fuse trips cleanly."""
+    from app.ai.llm.adapter.types import LLMCallResult
+    from app.ai.llm.structured_output import run_structured_completion
+
+    class _RepairAdapter:
+        def __init__(self):
+            self.n = 0
+
+        async def _effective(self):
+            return {"provider": "gateway", "model": "qwen4-max", "base_url": "https://example.invalid/v1", "api_key": "k"}
+
+        async def complete(self, messages, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return LLMCallResult(
+                    ok=True,
+                    content='{"groundedness": 99}',  # fails Pydantic le=5 -> triggers repair
+                    usage={"prompt_tokens": 200, "completion_tokens": 50, "total_tokens": 250},
+                    meta={"cost_cny": 0.0015},
+                )
+            return LLMCallResult(
+                ok=True,
+                content='{"groundedness": 5, "tool_efficiency": 5, "instruction_following": 5, "helpfulness": 4, "failure_tags": [], "rationale": "Solid reply."}',
+                usage={"prompt_tokens": 300, "completion_tokens": 80, "total_tokens": 380},
+                meta={"cost_cny": 0.0025},
+            )
+
+    res = await run_structured_completion(
+        _RepairAdapter(),
+        [{"role": "user", "content": "hi"}],
+        StudyChatJudgeResult,
+        repair_shots=1,
+    )
+    assert res.ok is True
+    assert res.repair_used is True
+    assert res.cost_cny == pytest.approx(0.004)
+    assert res.usage is not None and res.usage["total_tokens"] == 630
+
+    # Token-budget safety fuse trips even when cost_cny is 0 (unpriced relay)
+    cfg = get_settings()
+    monkeypatch.setattr(cfg, "rsi_judge_hourly_max_calls", 9999)
+    monkeypatch.setattr(cfg, "rsi_judge_daily_max_cny", 9999.0)
+    monkeypatch.setattr(cfg, "rsi_judge_daily_max_tokens", 10_000)
+
+    uid = uuid4().hex[:8]
+    tok_job = RsiEvalJob(
+        target_kind="study_chat",
+        target_id=f"msg:tok-fuse-{uid}",
+        workspace_id=test_workspace.id,
+        status=RsiEvalJob.STATUS_COMPLETED,
+    )
+    db_session.add(tok_job)
+    await db_session.flush()
+    db_session.add(
+        RsiOnlineEval(
+            job_id=tok_job.id,
+            target_kind="study_chat",
+            target_id=f"msg:tok-fuse-{uid}",
+            workspace_id=test_workspace.id,
+            rubric_version=RUBRIC_VERSION_CHAT,
+            overall_score=4.2,
+            cost_cny=0.0,
+            total_tokens=12_000,
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    await db_session.commit()
+
+    fuse = await check_judge_safety_fuse(db_session)
+    assert fuse["tripped"] is True
+    assert "daily_tokens_cap_reached" in (fuse["reason"] or "")

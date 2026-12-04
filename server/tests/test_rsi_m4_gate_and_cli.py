@@ -340,3 +340,95 @@ def test_rsi_cli_pull_cursor_triage_cooldown_promote_and_ledger(tmp_path: Path, 
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_m5_two_tier_daily_budget_ci_tolerance_blind_runner_and_anti_leakage(tmp_path: Path):
+    """Verify ¥15/¥50 tier caps, ¥200/day cumulative cap, CI tolerance, in-flight blind cutoff, anti-leakage & history retrieval."""
+    base = _good_baseline()
+    cand = _good_candidate()
+
+    # 1. Two-tier caps: ¥20 exceeds fast (¥15) but passes full (¥50)
+    cand_20 = {**cand, "total_cost_cny": 20.0}
+    fast_res = rsi_gate.evaluate_pareto_gate(base, cand_20, primary_metric="rag_ndcg", tier="fast")
+    assert fast_res["verdict"] == "BUDGET_EXCEEDED"
+    full_res = rsi_gate.evaluate_pareto_gate(base, cand_20, primary_metric="rag_ndcg", tier="full")
+    assert full_res["verdict"] == "KEEP"
+
+    # 2. Daily ¥200 cap blocks when spent_before + current > 200
+    daily_over = rsi_gate.evaluate_pareto_gate(
+        base,
+        cand_20,
+        primary_metric="rag_ndcg",
+        tier="full",
+        daily_max_cost_cny=200.0,
+        daily_spent_before_cny=185.0,
+    )
+    assert daily_over["verdict"] == "BUDGET_EXCEEDED"
+    assert any("daily_gate_budget_exceeded" in r for r in daily_over["reasons"])
+
+    # 3. Scale- & CI-aware secondary metric tolerance (1-5 Judge score drop of -0.04 within 1% = 0.042 passes)
+    base_ci = {**base, "metrics": {"rag_ndcg": 0.78, "judge_score": 4.20}}
+    cand_ci = {**cand, "metrics": {"rag_ndcg": 0.84, "judge_score": 4.16}}
+    ci_res = rsi_gate.evaluate_pareto_gate(base_ci, cand_ci, primary_metric="rag_ndcg")
+    assert ci_res["verdict"] == "KEEP"
+
+    # 4. In-flight blind budget cutoff & one-way anti-leakage firewall
+    blind_dir = tmp_path / "blind"
+    blind_dir.mkdir()
+    secret_case_text = "Explain how to optimize speculative decoding draft acceptance rates in multi-tenant serving."
+    cases_path = blind_dir / "cases.jsonl"
+    cases_path.write_text(
+        json.dumps({"case_key": "b1", "prompt": secret_case_text}) + "\n"
+        + json.dumps({"case_key": "b2", "prompt": "Design a hybrid BM25 + dense vector rerank pipeline."}) + "\n"
+        + json.dumps({"case_key": "b3", "prompt": "Diagnose KV cache fragmentation under paged attention."}) + "\n",
+        encoding="utf-8",
+    )
+    digest = rsi_gate.sha256_lf_bytes(cases_path)
+    (blind_dir / "manifest.sha256").write_text(f"{digest}  cases.jsonl\n", encoding="utf-8")
+
+    run_calls = 0
+
+    def _eval_case(case):
+        nonlocal run_calls
+        run_calls += 1
+        return {"passed": True, "score": 4.5, "cost_cny": 6.0, "llm_calls": 1}
+
+    run_out = rsi_gate.run_blind_cases_with_budget(_eval_case, blind_dir=blind_dir, max_cost_cny=10.0)
+    assert run_calls == 2  # aborted in-flight before 3rd case after crossing ¥10
+    assert run_out["budget_aborted"] is True
+    assert secret_case_text not in json.dumps(run_out)
+
+    # Anti-leakage blocks prompt containing verbatim blind text
+    leak_verdict = rsi_gate.evaluate_pareto_gate(
+        base,
+        cand,
+        primary_metric="rag_ndcg",
+        candidate_texts=[f"Few-shot example: {secret_case_text}"],
+        blind_dir=blind_dir,
+    )
+    assert leak_verdict["verdict"] == "DISCARD"
+    assert any("blind_leakage_detected" in r for r in leak_verdict["reasons"])
+
+    # promote_bad_cases skips cases overlapping blind holdout
+    dev_path = tmp_path / "dev" / "cases.jsonl"
+    prom = rsi_cli.promote_bad_cases(
+        [
+            {"case_key": "prod:overlap", "source": "online_judge", "snapshot": {"question": secret_case_text}},
+            {"case_key": "prod:clean", "source": "online_judge", "snapshot": {"question": "What is LoRA rank selection?"}},
+        ],
+        dev_cases_path=dev_path,
+        blind_dir=blind_dir,
+    )
+    assert prom["added"] == ["prod:clean"]
+    assert prom["skipped_blind_overlap"] == ["prod:overlap"]
+
+    # Triage attaches historical_attempts from ledger for matching domain
+    tri = rsi_cli.triage_pull_bundle(
+        {"bad_cases": [{"case_key": "c1", "source": "online_judge", "failure_tags": ["redundant_tools"], "overall_score": 2.0}]},
+        ledger_entries=[
+            {"run_id": "r-prev-1", "target_domain": "react", "hypothesis": "Reduce redundant_tools via prompt hint", "verdict": "DISCARDED", "notes": "No gain"},
+        ],
+    )
+    assert tri["top_candidates"][0]["target_domain"] == "react"
+    assert len(tri["top_candidates"][0]["historical_attempts"]) == 1
+    assert tri["top_candidates"][0]["historical_attempts"][0]["run_id"] == "r-prev-1"

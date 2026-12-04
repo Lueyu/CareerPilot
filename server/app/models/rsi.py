@@ -164,6 +164,7 @@ class RsiOnlineEval(Base):
     failure_tags: Mapped[list] = mapped_column(JSONB, default=list)
     rationale: Mapped[str] = mapped_column(Text, default="")
     cost_cny: Mapped[float] = mapped_column(Float, default=0.0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

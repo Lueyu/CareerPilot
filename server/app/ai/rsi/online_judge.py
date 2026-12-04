@@ -68,7 +68,7 @@ class StudyChatJudgeResult(BaseModel):
     instruction_following: int = Field(ge=1, le=5)
     helpfulness: int = Field(ge=1, le=5)
     failure_tags: list[ChatFailureTag] = Field(default_factory=list, max_length=6)
-    rationale: str = Field(min_length=1, max_length=320)
+    rationale: str = Field(min_length=1, max_length=600)
 
 
 class ExamGenJudgeResult(BaseModel):
@@ -78,7 +78,7 @@ class ExamGenJudgeResult(BaseModel):
     depth: int = Field(ge=1, le=5)
     rubric_rigor: int = Field(ge=1, le=5)
     failure_tags: list[ExamGenFailureTag] = Field(default_factory=list, max_length=5)
-    rationale: str = Field(min_length=1, max_length=320)
+    rationale: str = Field(min_length=1, max_length=600)
 
 
 class ExamScoringJudgeResult(BaseModel):
@@ -87,7 +87,55 @@ class ExamScoringJudgeResult(BaseModel):
     evidence_alignment: int = Field(ge=1, le=5)
     calibration_consistency: int = Field(ge=1, le=5)
     failure_tags: list[ExamScoringFailureTag] = Field(default_factory=list, max_length=5)
-    rationale: str = Field(min_length=1, max_length=320)
+    rationale: str = Field(min_length=1, max_length=600)
+
+
+_FAMILY_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("deepseek", "deepseek"),
+    ("qwen", "qwen"),
+    ("qwq", "qwen"),
+    ("glm", "glm"),
+    ("chatglm", "glm"),
+    ("kimi", "kimi"),
+    ("moonshot", "kimi"),
+    ("claude", "claude"),
+    ("gpt", "gpt"),
+    ("chatgpt", "gpt"),
+    ("o1", "gpt"),
+    ("o3", "gpt"),
+    ("o4", "gpt"),
+    ("gemini", "gemini"),
+    ("doubao", "doubao"),
+    ("seed", "doubao"),
+    ("minimax", "minimax"),
+    ("abab", "minimax"),
+    ("hunyuan", "hunyuan"),
+    ("hy3", "hunyuan"),
+    ("hy4", "hunyuan"),
+)
+
+
+def infer_model_family(model_name: str | None) -> str | None:
+    """Normalize vendor-prefixed model names into canonical model families for cross-family checks."""
+    raw = str(model_name or "").strip().lower()
+    if not raw:
+        return None
+    leaf = raw.rsplit("/", 1)[-1].strip()
+    if not leaf:
+        return None
+    for prefix, family in _FAMILY_PREFIXES:
+        if leaf.startswith(prefix):
+            return family
+    return leaf.split("-", 1)[0].split("_", 1)[0] or leaf
+
+
+def is_same_model_family(judge_model: str | None, target_model: str | None) -> bool:
+    """Return True when judge and target belong to the same underlying model family."""
+    jf = infer_model_family(judge_model)
+    tf = infer_model_family(target_model)
+    if not jf or not tf:
+        return False
+    return jf == tf
 
 
 _CHAT_JUDGE_SYSTEM = (
@@ -183,7 +231,7 @@ async def enqueue_rsi_eval_job(
 
 
 async def check_judge_safety_fuse(session: AsyncSession, *, now: datetime | None = None) -> dict[str, Any]:
-    """Check hourly call volume & UTC+8 daily CNY cap against runaway traffic/loops."""
+    """Check hourly call volume, UTC+8 daily CNY cap, and daily token cap against runaway loops."""
     settings = get_settings()
     cur = now or _utc_now()
     hour_ago = cur - timedelta(hours=1)
@@ -207,14 +255,27 @@ async def check_judge_safety_fuse(session: AsyncSession, *, now: datetime | None
         )
         or 0.0
     )
+    daily_tokens = int(
+        (
+            await session.scalar(
+                select(func.coalesce(func.sum(RsiOnlineEval.total_tokens), 0)).where(
+                    RsiOnlineEval.created_at >= day_start
+                )
+            )
+        )
+        or 0
+    )
     max_calls = int(settings.rsi_judge_hourly_max_calls)
     max_cny = float(settings.rsi_judge_daily_max_cny)
-    tripped = hourly_calls >= max_calls or daily_cost >= max_cny
+    max_tokens = int(getattr(settings, "rsi_judge_daily_max_tokens", 2_000_000))
+    tripped = hourly_calls >= max_calls or daily_cost >= max_cny or daily_tokens >= max_tokens
     reason = None
     if hourly_calls >= max_calls:
         reason = f"hourly_calls_cap_reached:{hourly_calls}/{max_calls}"
     elif daily_cost >= max_cny:
         reason = f"daily_cost_cap_reached:{daily_cost:.4f}/{max_cny:.2f}"
+    elif daily_tokens >= max_tokens:
+        reason = f"daily_tokens_cap_reached:{daily_tokens}/{max_tokens}"
     return {
         "tripped": tripped,
         "reason": reason,
@@ -222,6 +283,8 @@ async def check_judge_safety_fuse(session: AsyncSession, *, now: datetime | None
         "hourly_max_calls": max_calls,
         "daily_cost_cny": round(daily_cost, 6),
         "daily_max_cny": max_cny,
+        "daily_tokens": daily_tokens,
+        "daily_max_tokens": max_tokens,
     }
 
 
@@ -231,17 +294,16 @@ async def resolve_judge_llm_config(
 ) -> tuple[dict[str, Any] | None, bool]:
     """Return `(cfg, same_family_judge)` preferring dedicated heterogeneous `RSI_JUDGE_*` config."""
     settings = get_settings()
+    output_limit = int(getattr(settings, "rsi_judge_output_limit", 2048))
     if settings.rsi_judge_model and settings.rsi_judge_api_key and settings.rsi_judge_base_url:
         cfg = {
             "provider": settings.rsi_judge_provider or "openai_compat",
             "model": settings.rsi_judge_model,
             "base_url": settings.rsi_judge_base_url,
             "api_key": settings.rsi_judge_api_key,
-            "output_limit": 480,
+            "output_limit": output_limit,
         }
-        same_family = bool(
-            target_model and settings.rsi_judge_model.strip().lower() == target_model.strip().lower()
-        )
+        same_family = is_same_model_family(settings.rsi_judge_model, target_model)
         return cfg, same_family
 
     # Fallback to active strong / default configured model (explicitly flagged as same_family_judge)
@@ -252,7 +314,7 @@ async def resolve_judge_llm_config(
     except Exception:
         base_cfg = None
     if base_cfg and base_cfg.get("api_key") and base_cfg.get("base_url") and base_cfg.get("model"):
-        return {**base_cfg, "output_limit": 480}, True
+        return {**base_cfg, "output_limit": output_limit}, True
     return None, True
 
 
@@ -382,22 +444,35 @@ async def evaluate_rsi_job(
 
             adapter = AgentAdapter()
 
-        with bind_rsi_attribution(
-            release_sha=job.release_sha,
-            experiment_id=job.experiment_id,
-            variant=job.variant,
-        ):
+        from app.ai.llm.billing import BillingOverride, BillingScope
+        from app.models.workspace import Workspace
+
+        effective_ws_id = job.workspace_id
+        if effective_ws_id is None:
+            effective_ws_id = await session.scalar(select(Workspace.id).order_by(Workspace.id.asc()).limit(1))
+        call_kwargs: dict[str, Any] = {
+            "cfg": cfg,
+            "repair_shots": 1,
+            "timeout": 45.0,
+            "stream": False,
+            "prompt_bundle": f"rsi.online_judge.{job.target_kind}",
+        }
+        if effective_ws_id is not None:
+            call_kwargs["billing_scope"] = BillingScope(
+                int(effective_ws_id),
+                f"rsi.online_judge:{job.target_kind}:{job.id}",
+            )
+            call_kwargs["billing_override"] = BillingOverride(billing_mode="token_only")
+
+        # Keep Judge's own LLM call untagged by experiment_id/variant so it never pollutes Canary TTFT/cost.
+        with bind_rsi_attribution(release_sha=job.release_sha, clear_experiment=True):
             structured = await adapter.complete_structured(
                 [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_payload},
                 ],
                 schema_cls,
-                cfg=cfg,
-                repair_shots=1,
-                timeout=45.0,
-                stream=False,
-                prompt_bundle=f"rsi.online_judge.{job.target_kind}",
+                **call_kwargs,
             )
     except Exception as exc:
         job.status = RsiEvalJob.STATUS_FAILED if job.attempts >= job.max_attempts else RsiEvalJob.STATUS_QUEUED
@@ -421,8 +496,31 @@ async def evaluate_rsi_job(
     parsed = structured.parsed
     overall_score, dim_scores = _compute_scores(job.target_kind, parsed)
     tags = [str(t) for t in getattr(parsed, "failure_tags", [])]
-    rationale = str(getattr(parsed, "rationale", "") or "")[:320]
+    rationale = str(getattr(parsed, "rationale", "") or "")[:500]
+    usage = getattr(structured, "usage", None)
+    if not isinstance(usage, Mapping):
+        last_res = getattr(structured, "last_result", None)
+        usage = getattr(last_res, "usage", None) if last_res is not None else None
+    prompt_tokens = int(usage.get("prompt_tokens") or 0) if isinstance(usage, Mapping) else 0
+    completion_tokens = int(usage.get("completion_tokens") or 0) if isinstance(usage, Mapping) else 0
+    total_tokens = (
+        int(usage.get("total_tokens") or (prompt_tokens + completion_tokens))
+        if isinstance(usage, Mapping)
+        else 0
+    )
     cost_cny = float(getattr(structured, "cost_cny", None) or 0.0)
+    if cost_cny <= 0.0:
+        last_res = getattr(structured, "last_result", None)
+        last_meta = getattr(last_res, "meta", None) if last_res is not None else None
+        if isinstance(last_meta, Mapping) and isinstance(last_meta.get("cost_cny"), (int, float)):
+            cost_cny = float(last_meta["cost_cny"])
+    if cost_cny <= 0.0 and (prompt_tokens > 0 or completion_tokens > 0):
+        settings = get_settings()
+        in_p = float(getattr(settings, "rsi_judge_input_price_cny_per_million", 0.0) or 0.0)
+        out_p = float(getattr(settings, "rsi_judge_output_price_cny_per_million", 0.0) or 0.0)
+        if in_p > 0.0 or out_p > 0.0:
+            cost_cny = (prompt_tokens * in_p + completion_tokens * out_p) / 1_000_000.0
+    cost_cny = round(max(0.0, cost_cny), 9)
 
     ev = RsiOnlineEval(
         job_id=job.id,
@@ -441,6 +539,7 @@ async def evaluate_rsi_job(
         failure_tags=tags,
         rationale=rationale,
         cost_cny=cost_cny,
+        total_tokens=total_tokens,
         duration_ms=elapsed_ms,
     )
     session.add(ev)

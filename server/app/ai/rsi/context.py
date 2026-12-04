@@ -20,6 +20,7 @@ class RsiAttribution:
 
 
 _RSI_ATTRIBUTION: ContextVar[RsiAttribution | None] = ContextVar("careerpilot_rsi_attribution", default=None)
+_RSI_DEV_OR_OWNER: ContextVar[bool] = ContextVar("careerpilot_rsi_dev_or_owner", default=False)
 
 
 def _read_release_meta_sha() -> str | None:
@@ -81,22 +82,51 @@ def current_rsi_attribution() -> RsiAttribution:
     return RsiAttribution(release_sha=get_release_sha())
 
 
+def is_rsi_attribution_bound() -> bool:
+    """Return True when executing inside an explicit `bind_rsi_attribution` scope."""
+    return _RSI_ATTRIBUTION.get() is not None
+
+
+def is_turn_developer_or_owner() -> bool:
+    """Return whether the current bound turn belongs to an owner/developer workspace."""
+    return bool(_RSI_DEV_OR_OWNER.get())
+
+
+def update_rsi_attribution(attr: RsiAttribution) -> RsiAttribution:
+    """Update the currently bound turn attribution in place (no-op outside a bound scope)."""
+    current = _RSI_ATTRIBUTION.get()
+    if current is None:
+        return attr
+    merged = RsiAttribution(
+        release_sha=(attr.release_sha or current.release_sha or get_release_sha())[:40],
+        experiment_id=attr.experiment_id if attr.experiment_id is not None else current.experiment_id,
+        variant=(attr.variant[:16] if attr.variant else current.variant),
+    )
+    _RSI_ATTRIBUTION.set(merged)
+    return merged
+
+
 @contextmanager
 def bind_rsi_attribution(
     *,
     release_sha: str | None = None,
     experiment_id: int | None = None,
     variant: str | None = None,
+    clear_experiment: bool = False,
+    is_developer_or_owner: bool | None = None,
 ) -> Iterator[RsiAttribution]:
     """Bind RSI attribution to the current async execution context."""
     current = current_rsi_attribution()
     resolved = RsiAttribution(
         release_sha=(release_sha or current.release_sha or get_release_sha())[:40],
-        experiment_id=experiment_id if experiment_id is not None else current.experiment_id,
-        variant=(variant[:16] if variant else current.variant),
+        experiment_id=None if clear_experiment else (experiment_id if experiment_id is not None else current.experiment_id),
+        variant=None if clear_experiment else (variant[:16] if variant else current.variant),
     )
     token = _RSI_ATTRIBUTION.set(resolved)
+    dev_token = _RSI_DEV_OR_OWNER.set(bool(is_developer_or_owner)) if is_developer_or_owner is not None else None
     try:
         yield resolved
     finally:
         _RSI_ATTRIBUTION.reset(token)
+        if dev_token is not None:
+            _RSI_DEV_OR_OWNER.reset(dev_token)

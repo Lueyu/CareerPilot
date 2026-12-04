@@ -111,7 +111,20 @@ class StructuredCallResult(Generic[T]):
     calls: int = 0
     validation_errors: tuple[str, ...] = ()
     usage: dict[str, int] | None = None
+    cost_cny: float = 0.0
     last_result: Any = None
+
+
+def _extract_result_cost_cny(res: Any) -> float:
+    meta = getattr(res, "meta", None)
+    if isinstance(meta, Mapping):
+        raw = meta.get("cost_cny")
+        if isinstance(raw, (int, float)) and raw > 0:
+            return float(raw)
+    direct = getattr(res, "cost_cny", None)
+    if isinstance(direct, (int, float)) and direct > 0:
+        return float(direct)
+    return 0.0
 
 
 def _accumulate_usage(acc: dict[str, int] | None, attempt_usage: Any) -> dict[str, int] | None:
@@ -316,6 +329,7 @@ async def run_structured_completion(
 
     calls = 0
     total_usage: dict[str, int] | None = None
+    total_cost_cny = 0.0
     if strict_format is not None:
         mode = "json_schema"
         res = await adapter.complete(
@@ -327,6 +341,7 @@ async def run_structured_completion(
         )
         calls += 1
         total_usage = _accumulate_usage(total_usage, getattr(res, "usage", None))
+        total_cost_cny += _extract_result_cost_cny(res)
         err_dict = res.error or {}
         if not res.ok and err_dict.get("kind") == "http" and err_dict.get("status") == 400 and err_dict.get("schema_rejected"):
             _mark_endpoint_schema_unsupported(effective_cfg)
@@ -340,6 +355,7 @@ async def run_structured_completion(
             )
             calls += 1
             total_usage = _accumulate_usage(total_usage, getattr(res, "usage", None))
+            total_cost_cny += _extract_result_cost_cny(res)
     else:
         mode = "json_object"
         res = await adapter.complete(
@@ -351,9 +367,17 @@ async def run_structured_completion(
         )
         calls += 1
         total_usage = _accumulate_usage(total_usage, getattr(res, "usage", None))
+        total_cost_cny += _extract_result_cost_cny(res)
 
     if not res.ok or not isinstance(res.content, str) or not res.content.strip():
-        return StructuredCallResult(ok=False, mode=mode, calls=calls, usage=total_usage, last_result=res)
+        return StructuredCallResult(
+            ok=False,
+            mode=mode,
+            calls=calls,
+            usage=total_usage,
+            cost_cny=round(total_cost_cny, 9),
+            last_result=res,
+        )
 
     def _validate_text(text: str) -> tuple[T | None, list[str]]:
         try:
@@ -376,6 +400,7 @@ async def run_structured_completion(
             repair_used=False,
             calls=calls,
             usage=total_usage,
+            cost_cny=round(total_cost_cny, 9),
             last_result=res,
         )
 
@@ -415,6 +440,7 @@ async def run_structured_completion(
             )
         calls += 1
         total_usage = _accumulate_usage(total_usage, getattr(repair_res, "usage", None))
+        total_cost_cny += _extract_result_cost_cny(repair_res)
         last_res = repair_res
         if not repair_res.ok or not isinstance(repair_res.content, str) or not repair_res.content.strip():
             break
@@ -430,6 +456,7 @@ async def run_structured_completion(
                 repair_used=True,
                 calls=calls,
                 usage=total_usage,
+                cost_cny=round(total_cost_cny, 9),
                 last_result=repair_res,
             )
 
@@ -441,5 +468,6 @@ async def run_structured_completion(
         calls=calls,
         validation_errors=tuple(diag),
         usage=total_usage,
+        cost_cny=round(total_cost_cny, 9),
         last_result=last_res,
     )

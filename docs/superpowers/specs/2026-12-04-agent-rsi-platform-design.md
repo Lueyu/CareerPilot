@@ -232,5 +232,26 @@ flowchart LR
 | Online Judge 遭异常流量刷爆费用 | 滑动 1h `>200` 次或日费 `>¥30` 自动置 `SKIPPED_FUSE` 并告警 | 单测构造超限计数验证立即熔断与恢复 |
 | Tier 1 灰度配置损坏 | 校验失败回退 `control`，15s 缓存可即时失效 | 单测覆盖非法 payload、确定性分桶与毫秒级回滚 |
 | Tier 2 新版崩溃或指标断崖 | 独立 Watchdog 触发 `rollback-release.ps1` 还原备份（不动 DB） | PowerShell `-DryRun` + 隔离临时目录真实文件还原测试 + Watchdog 红线矩阵单测 |
-| 假跑分或过拟合混入 RSI | `rsi_gate.py` 拒绝 `selftest`/`synthetic_transport`；校验 Blind SHA-256 且隐去明细 | 单测覆盖假分拒止、SHA-256 篡改检测、盲测输出脱敏与 ¥5 熔断 |
+| 假跑分或过拟合混入 RSI | `rsi_gate.py` 拒绝 `selftest`/`synthetic_transport`；校验 Blind SHA-256 且隐去明细 | 单测覆盖假分拒止、SHA-256 篡改检测、盲测输出脱敏与预算熔断 |
 | 独立 Worker 漏计 Prometheus 指标 | `worker_metric_rollups` 定期刷盘 + `/metrics` 合并输出 | 隔离 DB 测试验证跨进程写入后 `/metrics` 输出准确 |
+
+---
+
+## 5. M5 工业级加固修订（统计严谨性、接线闭环与防自欺）
+
+1. **Tier 1 灰度闭环与归因接线**：`main.py` 进程启动与每 15s 后台刷新 `refresh_active_tier1_experiments`，`study_chat` 回合启动懒刷新并在 `bind_rsi_attribution(is_developer_or_owner=...)` 作用域内执行，三大集中入口（`prompt_composer.py` / `streaming.py` / `knowledge_v2.py`）自动将 `experiment_id` 与 `variant` 透传至 `AgentMetric`、`TraceSpan`、`SystemDiagnostic`、`RsiEvalJob` 与 `MessageFeedback`。
+2. **Online Judge 异构族检测与三闸保险丝**：
+   - 按模型家族前缀识别同族（剥离 `volcengine/`、`dashscope/` 等路由前缀），确保 `deepseek-v4-flash` vs `deepseek-v4-pro` 判定为同族，跨厂商（如 `qwen4-max`）为异构；
+   - `StructuredCallResult` 跨 repair 累计 `cost_cny`，`RsiOnlineEval` 增补 Expand-Contract 可回滚列 `total_tokens`，并启用 `200 calls/h` + `¥30/day` + `2,000,000 tokens/day` 三闸保险丝；
+   - Online Judge 调用采用独立 `BillingOverride(billing_mode="token_only")` 且清除自身 `experiment_id/variant` 标记，既不挤占用户预算、也不污染 Canary 延迟/成本指标。
+3. **Watchdog 统计与因果保护**：
+   - **TTFT 三重门 + 上下文分桶**：需同时满足 `canary.p95_ttft_ms > 1500ms`、`p95_ttft_ratio > 1.40` 与 `ttft_count >= 30`，并按 `prompt_tokens`（`<2k / 2k-8k / >=8k`）分层多数同向才熔断（防止 Simpson's Paradox）；
+   - **异构裁判硬边界**：`same_family_judge=True` 降级为仅告警（`warnings`），永不触发自动回滚；严格按 `(target_kind, rubric_version)` 对齐，跨版本标记 `rubric_incomparable` 禁止回滚；
+   - **独立工作空间因果保护**：Tier 1 非致命回滚默认要求 `distinct_workspaces >= 3`；
+   - **真实健康探针与双通道调度**：`collect_health_status()` 实采 loopback `/healthz` 连续失败计数、`WorkerHeartbeat` 滞后与近 5 分钟 5xx 率，同时接入 `alert_worker`（不破坏 G3 5-Monitor 契约）与 ECS 2 分钟独立计划任务 `CareerPilot-RSI-Watchdog`。
+4. **两级离线门禁、防泄漏与历史假设闭环**：
+   - 门禁支持 `--tier fast`（≤ ¥15/轮）与 `--tier full`（≤ ¥50/轮）并配 UTC+8 当日累计 **¥200/天** 封顶及内置盲测运行中实时熔断；
+   - 次级指标允许相对容忍度（`1%`）与置信区间 `metric_ci` 半宽；
+   - `rsi_gate.py` 与 `promote-badcase` 内置单向 5-gram 盲测防泄漏检测（零盲测题面暴露）；
+   - `rsi_cli.py triage` 自动附带同域历史实验记录（`historical_attempts`），避免重复踩坑。
+5. **Expand-Contract 之 Contract 阶段规范**：Tier 2 发布进入 `COMPLETED` 且稳定运行 ≥ 7 天确认无需回滚后，由人工开独立迁移 PR 清理历史废弃列/旧表，**禁止自动执行破坏性 DDL**。
