@@ -12,154 +12,38 @@ import json
 import time
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.rsi.context import bind_rsi_attribution, current_rsi_attribution
+from app.ai.rsi.judge_rubrics import (
+    ChatFailureTag,
+    ExamGenFailureTag,
+    ExamGenJudgeResult,
+    ExamScoringFailureTag,
+    ExamScoringJudgeResult,
+    RUBRIC_VERSION_CHAT,
+    RUBRIC_VERSION_EXAM_GEN,
+    RUBRIC_VERSION_EXAM_SCORING,
+    StudyChatJudgeResult,
+    _CHAT_JUDGE_SYSTEM,
+    _EXAM_GEN_JUDGE_SYSTEM,
+    _EXAM_SCORING_JUDGE_SYSTEM,
+    infer_model_family,
+    is_same_model_family,
+)
 from app.ai.telemetry.diagnostics import record_diagnostic, redact_sensitive_payload
 from app.config import get_settings
 from app.models.rsi import RsiEvalJob, RsiOnlineEval
 from app.models.system_diagnostic import SystemDiagnostic
 from app.platform.runtime.failure_signals import FailureCode, record_failure
 
-RUBRIC_VERSION_CHAT = "rsi-chat-judge-v1"
-RUBRIC_VERSION_EXAM_GEN = "rsi-examgen-judge-v1"
-RUBRIC_VERSION_EXAM_SCORING = "rsi-scoring-judge-v1"
-
 LOW_SCORE_DIAGNOSTIC_THRESHOLD = 2.5
 DEFAULT_JOB_LEASE_SECONDS = 60
 
 _UTC8 = timezone(timedelta(hours=8))
-
-ChatFailureTag = Literal[
-    "hallucination",
-    "ignored_sources",
-    "redundant_tools",
-    "missed_tool",
-    "mode_violation",
-    "shallow_answer",
-    "format_broken",
-]
-
-ExamGenFailureTag = Literal[
-    "ambiguous_stem",
-    "weak_rubric",
-    "difficulty_mismatch",
-    "duplicate_concept",
-    "format_broken",
-]
-
-ExamScoringFailureTag = Literal[
-    "score_drift",
-    "missing_evidence_quote",
-    "over_strict",
-    "over_lenient",
-    "verdict_mismatch",
-]
-
-
-class StudyChatJudgeResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    groundedness: int = Field(ge=1, le=5)
-    tool_efficiency: int = Field(ge=1, le=5)
-    instruction_following: int = Field(ge=1, le=5)
-    helpfulness: int = Field(ge=1, le=5)
-    failure_tags: list[ChatFailureTag] = Field(default_factory=list, max_length=6)
-    rationale: str = Field(min_length=1, max_length=600)
-
-
-class ExamGenJudgeResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    clarity: int = Field(ge=1, le=5)
-    depth: int = Field(ge=1, le=5)
-    rubric_rigor: int = Field(ge=1, le=5)
-    failure_tags: list[ExamGenFailureTag] = Field(default_factory=list, max_length=5)
-    rationale: str = Field(min_length=1, max_length=600)
-
-
-class ExamScoringJudgeResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    evidence_alignment: int = Field(ge=1, le=5)
-    calibration_consistency: int = Field(ge=1, le=5)
-    failure_tags: list[ExamScoringFailureTag] = Field(default_factory=list, max_length=5)
-    rationale: str = Field(min_length=1, max_length=600)
-
-
-_FAMILY_PREFIXES: tuple[tuple[str, str], ...] = (
-    ("deepseek", "deepseek"),
-    ("qwen", "qwen"),
-    ("qwq", "qwen"),
-    ("glm", "glm"),
-    ("chatglm", "glm"),
-    ("kimi", "kimi"),
-    ("moonshot", "kimi"),
-    ("claude", "claude"),
-    ("gpt", "gpt"),
-    ("chatgpt", "gpt"),
-    ("o1", "gpt"),
-    ("o3", "gpt"),
-    ("o4", "gpt"),
-    ("gemini", "gemini"),
-    ("doubao", "doubao"),
-    ("seed", "doubao"),
-    ("minimax", "minimax"),
-    ("abab", "minimax"),
-    ("hunyuan", "hunyuan"),
-    ("hy3", "hunyuan"),
-    ("hy4", "hunyuan"),
-)
-
-
-def infer_model_family(model_name: str | None) -> str | None:
-    """Normalize vendor-prefixed model names into canonical model families for cross-family checks."""
-    raw = str(model_name or "").strip().lower()
-    if not raw:
-        return None
-    leaf = raw.rsplit("/", 1)[-1].strip()
-    if not leaf:
-        return None
-    for prefix, family in _FAMILY_PREFIXES:
-        if leaf.startswith(prefix):
-            return family
-    return leaf.split("-", 1)[0].split("_", 1)[0] or leaf
-
-
-def is_same_model_family(judge_model: str | None, target_model: str | None) -> bool:
-    """Return True when judge and target belong to the same underlying model family."""
-    jf = infer_model_family(judge_model)
-    tf = infer_model_family(target_model)
-    if not jf or not tf:
-        return False
-    return jf == tf
-
-
-_CHAT_JUDGE_SYSTEM = (
-    "You are an independent strict AI engineering quality auditor for CareerPilot. "
-    "Evaluate the assistant reply across 4 dimensions on a 1-5 integer scale: "
-    "groundedness (faithfulness to supplied sources / zero fabricated claims), "
-    "tool_efficiency (no redundant tool loops, called tools when needed), "
-    "instruction_following (followed mode/role/protocol constraints), "
-    "helpfulness (clear, actionable, technically sound). "
-    "Return ONLY valid JSON matching the schema."
-)
-
-_EXAM_GEN_JUDGE_SYSTEM = (
-    "You are an independent strict exam quality auditor. Evaluate the generated exam snapshot "
-    "across 3 dimensions (1-5 integer scale): clarity (unambiguous stems & options), "
-    "depth (authentic engineering signal), rubric_rigor (objective, gradable scoring criteria). "
-    "Return ONLY valid JSON matching the schema."
-)
-
-_EXAM_SCORING_JUDGE_SYSTEM = (
-    "You are an independent strict grading calibration auditor. Review the official grading summary "
-    "against question rubrics and evaluate evidence_alignment (scores justified by answer quotes) "
-    "and calibration_consistency (1-5 integer scale). Return ONLY valid JSON matching the schema."
-)
 
 
 def _utc_now() -> datetime:
