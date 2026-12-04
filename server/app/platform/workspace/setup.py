@@ -4,11 +4,11 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import User, Workspace, WorkspaceMember
-from app.platform.auth.local_credentials import tenant_workspace_ids
 
 
 async def ensure_personal_workspace(session: AsyncSession) -> Workspace:
     from app.models import LocalWorkspaceBoundary
+    from app.platform.auth.local_credentials import tenant_workspace_ids
     if await session.get(LocalWorkspaceBoundary, "personal") is not None:
         raise ValueError("personal workspace is tenant-bound; explicit offline review required")
     await session.execute(
