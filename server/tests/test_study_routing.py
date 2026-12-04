@@ -553,4 +553,19 @@ async def test_silent_first_attempt_leaves_time_for_the_alternate_tier(study, mo
     assert reply["trace"]["calls"][1]["retry_kind"] == "transport_failover"
     assert reply["trace"]["calls"][0]["error"] == "timeout"
 
+
+def test_default_study_flash_thinking_disabled_preserves_strong_reasoning():
+    """Default Settings disables hidden CoT on flash tier for low TTFT while keeping strong tier untouched."""
+    from app.config import Settings
+    from app.domains.study.routing_policy import profile
+
+    fresh = Settings(_env_file=None, study_strong_model="deepseek-v4-pro")
+    assert fresh.study_flash_thinking == "disabled"
+    base = {"provider": "gateway", "base_url": "https://gateway.invalid/v1", "api_key": "k", "model": "deepseek-v4-flash"}
+    flash_cfg = profile(base, "flash", fresh)
+    strong_cfg = profile(base, "strong", fresh)
+    assert flash_cfg is not None and flash_cfg.get("thinking") == "disabled"
+    assert strong_cfg is not None and "thinking" not in strong_cfg
+
+
 pytestmark = pytest.mark.usefixtures("mock_private_billing")

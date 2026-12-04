@@ -83,7 +83,14 @@ def _compose_request(turn, trace, language: Locale):
     instruction = "\n".join((
         teaching_prompt(action, language),
         generation_message("study_chat.context_contract", language),
-        block_prompt(action, question, sources, language=language, include_visual_tools=not bool(coach.get("workflow"))),
+        block_prompt(
+            action,
+            question,
+            sources,
+            language=language,
+            include_visual_tools=not bool(coach.get("workflow")),
+            include_project_tools=bool(turn.get("has_bound_project", True)),
+        ),
     ))
     turn_directives: dict[str, Any] = {}
     hd = turn.get("hybrid_decision")

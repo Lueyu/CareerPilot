@@ -230,3 +230,26 @@ async def test_a6_joint_ranking_across_chat_learning_bank_and_project(db_session
         db_session, test_workspace.id, query="内网地址探测 SSRF", project_id=proj.id, limit=2
     )
     assert tool_mem["items"][0]["memory_id"] == pm_target.id
+
+
+def test_single_memory_item_skips_cross_encoder_rerank(monkeypatch):
+    """Single-item memory ranking cannot change order and must skip expensive Cross-Encoder ONNX pass."""
+    from app.ai.memory.long_term import ranking as ranking_mod
+
+    class _FailReranker:
+        def rerank_sync(self, query, docs):
+            raise AssertionError("Cross-Encoder reranker must not be called for a single memory item")
+
+    monkeypatch.setattr(ranking_mod, "get_rerank_provider", lambda: _FailReranker())
+    only = MemoryItem(
+        id=99,
+        workspace_id=1,
+        mtype="ProjectDecision",
+        content="用户正在维护 CareerPilot AI 工程面试系统。",
+        source="USER",
+        status="ACTIVE",
+        freshness="CURRENT",
+        confirmed_at=datetime.now(timezone.utc),
+    )
+    ranked = rank_memories_hybrid([only], "CareerPilot TTFT 优化")
+    assert len(ranked) == 1 and ranked[0][0].id == 99 and ranked[0][1] > 0.0

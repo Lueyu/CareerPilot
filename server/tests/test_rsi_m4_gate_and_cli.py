@@ -4,6 +4,7 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
 import json
+import os
 from pathlib import Path
 import threading
 from urllib.parse import parse_qs, urlparse
@@ -432,3 +433,126 @@ def test_m5_two_tier_daily_budget_ci_tolerance_blind_runner_and_anti_leakage(tmp
     assert tri["top_candidates"][0]["target_domain"] == "react"
     assert len(tri["top_candidates"][0]["historical_attempts"]) == 1
     assert tri["top_candidates"][0]["historical_attempts"][0]["run_id"] == "r-prev-1"
+
+
+def test_m5_serial_batch_queue_distinct_domains_budget_and_report_template(tmp_path: Path, capsys):
+    """Verify serial batch queue selects at most 1 item per domain, respects cooldown & ¥200 budget, and SKILL.md enforces 3-part report."""
+    bundle = {
+        "bad_cases": [
+            {"case_key": "rag:1", "source": "online_judge", "category": "rag_miss", "failure_tags": ["hallucination"], "overall_score": 1.5},
+            {"case_key": "rag:2", "source": "online_judge", "category": "rag_miss", "failure_tags": ["citation_missing"], "overall_score": 1.8},
+            {"case_key": "react:1", "source": "online_judge", "failure_tags": ["redundant_tools"], "overall_score": 2.0},
+            {"case_key": "prompt:1", "source": "user_feedback_down", "reason_tag": "off_topic"},
+        ]
+    }
+    pull_file = tmp_path / "pull.json"
+    pull_file.write_text(json.dumps(bundle), encoding="utf-8")
+    ledger_path = tmp_path / "ledger.jsonl"
+    ledger_path.write_text("", encoding="utf-8")
+    runs_dir = tmp_path / "runs"
+    queue_file = runs_dir / "queue.json"
+    spend_log = runs_dir / "gate_spend.jsonl"
+
+    # 1. distinct_domains deduplicates two rag clusters into 1 top rag item
+    tri_dist = rsi_cli.triage_pull_bundle(bundle, top_k=5, distinct_domains=True)
+    doms = [c["target_domain"] for c in tri_dist["top_candidates"]]
+    assert len(doms) == len(set(doms)) == 3
+
+    # 2. queue init -> next -> complete -> next -> budget pause
+    rc_init = rsi_cli.main(
+        [
+            "--runs-dir", str(runs_dir),
+            "--ledger", str(ledger_path),
+            "queue", "--queue-file", str(queue_file), "--spend-log", str(spend_log),
+            "init", "--input", str(pull_file), "--max-items", "5", "--daily-budget-cny", "200",
+        ]
+    )
+    assert rc_init == 0
+    q_init = json.loads(capsys.readouterr().out)
+    assert len(q_init["items"]) == 3
+
+    rc_n1 = rsi_cli.main(
+        [
+            "--runs-dir", str(runs_dir),
+            "--ledger", str(ledger_path),
+            "queue", "--queue-file", str(queue_file), "--spend-log", str(spend_log),
+            "next",
+        ]
+    )
+    assert rc_n1 == 0
+    n1 = json.loads(capsys.readouterr().out)
+    assert n1["status"] == "READY"
+    first_idx = n1["item"]["index"]
+
+    rc_c1 = rsi_cli.main(
+        [
+            "--runs-dir", str(runs_dir),
+            "--ledger", str(ledger_path),
+            "queue", "--queue-file", str(queue_file), "--spend-log", str(spend_log),
+            "complete",
+            "--item-index", str(first_idx),
+            "--verdict", "KEEP",
+            "--branch", "rsi/20261205-rag",
+            "--report", "docs/rsi/runs/20261205-rag/report.md",
+            "--cost-cny", "12.5",
+        ]
+    )
+    assert rc_c1 == 0
+    _ = capsys.readouterr()
+
+    # Simulate hitting ¥200 daily cap -> queue next pauses with exit 2 BUDGET_EXHAUSTED
+    from datetime import datetime, timedelta, timezone
+
+    today_utc8 = (datetime.now(timezone.utc) + timedelta(hours=8)).strftime("%Y-%m-%d")
+    spend_log.write_text(json.dumps({"day_utc8": today_utc8, "cost_cny": 200.5}) + "\n", encoding="utf-8")
+    rc_n2 = rsi_cli.main(
+        [
+            "--runs-dir", str(runs_dir),
+            "--ledger", str(ledger_path),
+            "queue", "--queue-file", str(queue_file), "--spend-log", str(spend_log),
+            "next",
+        ]
+    )
+    assert rc_n2 == 2
+    n2 = json.loads(capsys.readouterr().out)
+    assert n2["status"] == "BUDGET_EXHAUSTED"
+
+    # 3. SKILL.md contains serial batch queue SOP and mandatory 3-part Chinese report template
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    assert "Mode B: Serial Batch-Queue Mode" in skill_text
+    assert "## 一、改了哪些东西" in skill_text
+    assert "## 二、具体优化思路是什么" in skill_text
+    assert "## 三、为什么觉得有效" in skill_text
+
+
+def test_m5_unfiled_icp_direct_ip_discovery_and_local_secrets_autoload(tmp_path: Path, monkeypatch):
+    """Unfiled ICP ECS configs resolve to https://publicIp:port and local gitignored secrets fill unset env only."""
+    monkeypatch.delenv("CAREERPILOT_RSI_BASE_URL", raising=False)
+    ecs_cfg = tmp_path / "ecs-cloud.local.json"
+    ecs_cfg.write_text(
+        json.dumps({"domain": "example.com", "publicIp": "47.118.27.93", "port": 8443, "icpFiled": False}),
+        encoding="utf-8",
+    )
+    assert rsi_cli.discover_base_url(ecs_config_path=ecs_cfg) == "https://47.118.27.93:8443"
+    assert rsi_cli._should_use_insecure_ip_tls("https://47.118.27.93:8443/api/v1/ops/rsi/pull", ecs_config_path=ecs_cfg)
+
+    # Filed ICP still prefers domain
+    ecs_cfg_filed = tmp_path / "ecs-filed.json"
+    ecs_cfg_filed.write_text(
+        json.dumps({"domain": "example.com", "publicIp": "47.118.27.93", "port": 8443, "icpFiled": True}),
+        encoding="utf-8",
+    )
+    assert rsi_cli.discover_base_url(ecs_config_path=ecs_cfg_filed) == "https://example.com"
+
+    # Local secrets autoload only populates unset env vars
+    monkeypatch.setenv("RSI_TEST_EXISTING", "from-shell")
+    monkeypatch.delenv("RSI_TEST_LOADED", raising=False)
+    secrets_file = tmp_path / "rsi-secrets.local.env"
+    secrets_file.write_text(
+        "# comment\nRSI_TEST_EXISTING=from-file\nRSI_TEST_LOADED=loaded-secret-val\n",
+        encoding="utf-8",
+    )
+    count = rsi_cli.load_local_secrets_env(secrets_file)
+    assert count == 1
+    assert os.environ["RSI_TEST_EXISTING"] == "from-shell"
+    assert os.environ["RSI_TEST_LOADED"] == "loaded-secret-val"

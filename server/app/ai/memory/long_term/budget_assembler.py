@@ -1,6 +1,7 @@
 """已确认记忆加载、Token 预算裁剪装配与只读 `get_user_memory` 工具处理（C5）。"""
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 import json
 import re
@@ -117,7 +118,7 @@ async def build_memory_context(
         project_id=project_id,
         query=query,
     )
-    ranked = _default_rank_memories(rows, query)
+    ranked = await asyncio.to_thread(_default_rank_memories, rows, query) if rows else []
 
     excerpts: list[dict[str, Any]] = []
     used_tokens = 0
@@ -186,7 +187,7 @@ async def get_user_memory(
         project_id=project_id,
         query=query,
     )
-    ranked = _default_rank_memories(rows, query)
+    ranked = await asyncio.to_thread(_default_rank_memories, rows, query) if rows else []
     selected = ranked[:bounded_limit]
     items = []
     for row, score in selected:

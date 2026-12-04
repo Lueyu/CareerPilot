@@ -310,7 +310,9 @@ async def test_study_chat_native_tool_calls_silent_degradation_and_followup(monk
     row = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == rid))
     assert row is not None and row.status == "completed"
     assert "KV Cache" in row.content
-    assert len(received_tools) == 1 and len(received_tools[0]) == len(get_study_chat_native_tools())
+    assert len(received_tools) == 1 and len(received_tools[0]) == len(get_study_chat_native_tools(include_project_tools=False))
+    tool_names = {(t.get("function") or {}).get("name") for t in received_tools[0]}
+    assert "search_code" not in tool_names and "read_file_lines" not in tool_names
     blocks = (row.coach or {}).get("blocks") or []
     assert len(blocks) == 1
     assert blocks[0]["type"] == "analogy_card"
@@ -432,7 +434,7 @@ async def test_study_chat_tool_followup_prefix_cache_http400_fallback_and_text_o
     await worker.generate_reply(sent["assistant_message_id"], 1)
     row = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == sent["assistant_message_id"]))
     assert row is not None and row.status == "completed"
-    expected_tool_count = len(get_study_chat_native_tools())
+    expected_tool_count = len(get_study_chat_native_tools(include_project_tools=False))
     assert followup_seen == [(True, expected_tool_count, "auto"), (True, expected_tool_count, "none")]
     calls = (row.coach or {}).get("trace", {}).get("calls", [])
     assert len(calls) == 2
@@ -534,4 +536,23 @@ async def test_llm_adapter_tools_rejected_settles_before_execution_zero_cost(mon
     assert res.ok is False
     assert (res.error or {}).get("tools_rejected") is True
     assert settled == [("call-tools-400", None, False, True)]
+
+
+def test_project_code_tools_and_guidance_gated_when_no_project_bound():
+    """Unbound sessions omit search_code/read_file_lines from both tool schemas and ReAct prompt guidance."""
+    from app.ai.harness.tools import agent_tools_prompt
+
+    full_tools = get_study_chat_native_tools(include_project_tools=True)
+    gated_tools = get_study_chat_native_tools(include_project_tools=False)
+    full_names = {(t.get("function") or {}).get("name") for t in full_tools}
+    gated_names = {(t.get("function") or {}).get("name") for t in gated_tools}
+    assert {"search_code", "read_file_lines"} <= full_names
+    assert "search_code" not in gated_names and "read_file_lines" not in gated_names
+    assert len(full_tools) - len(gated_tools) == 2
+
+    prompt_full = agent_tools_prompt("zh-CN", include_project_tools=True)
+    prompt_gated = agent_tools_prompt("zh-CN", include_project_tools=False)
+    assert "search_code" in prompt_full and "read_file_lines" in prompt_full
+    assert "search_code" not in prompt_gated and "read_file_lines" not in prompt_gated
+    assert "未绑定代码项目仓库" in prompt_gated
 

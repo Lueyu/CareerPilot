@@ -165,11 +165,17 @@ async def rewrite_conversational_query(
                     "将含指代或省略的多轮追问改写为单条独立完整的检索查询（保留全部专有技术标识符与否定词，不回答问题）。"
                 )
                 user_prompt = f"近期对话：\n{history_txt}\n\n当前追问：{clean_q}"
+                from app.config import get_settings
+
+                rewrite_cfg = {**cfg, "output_limit": 96}
+                flash_thinking = getattr(get_settings(), "study_flash_thinking", None)
+                if flash_thinking in ("disabled", "enabled"):
+                    rewrite_cfg.setdefault("thinking", flash_thinking)
                 out = await asyncio.wait_for(
                     AgentAdapter().complete_structured(
                         prompt_messages(sys_prompt, user_prompt),
                         _StructuredRewriteOut,
-                        cfg={**cfg, "output_limit": 96},
+                        cfg=rewrite_cfg,
                         repair_shots=0,
                         timeout=1.8,
                         total_timeout=2.0,

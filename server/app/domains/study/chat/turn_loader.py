@@ -140,9 +140,22 @@ async def _load_turn(session, message_id, attempt, coach, trace):
                 continue
             report_evidence.append({"step": accepted["step"], "answer_message_id": answer.id,
                 "feedback_message_id": feedback.id, "answer": answer.content, "feedback": feedback.content})
+    has_bound_project = reply.project_id is not None
+    if not has_bound_project:
+        from app.models.project import Project
+
+        proj_rows = (
+            await session.scalars(
+                select(Project.id)
+                .where(Project.workspace_id == row.workspace_id, Project.archived_at.is_(None))
+                .limit(2)
+            )
+        ).all()
+        has_bound_project = len(proj_rows) == 1
     return {"message_id": message_id, "attempt": attempt, "reply": reply, "row": row,
             "history": history, "question": question, "action": action, "prior": prior,
-            "project_id": reply.project_id, "sources": sources, "coach": coach,
+            "project_id": reply.project_id, "has_bound_project": has_bound_project,
+            "sources": sources, "coach": coach,
             "report_evidence": report_evidence, "hybrid_decision": hybrid_decision,
             "effective_agent_role": effective_role}
 
@@ -168,6 +181,8 @@ async def _resolve_turn_hybrid_routing(turn, trace, settings):
                 cfg = dict(await _pkg().AgentAdapter()._effective_for_workspace(row.workspace_id) or {})
             if settings.study_flash_model:
                 cfg["model"] = settings.study_flash_model
+            if settings.study_flash_thinking in ("disabled", "enabled"):
+                cfg["thinking"] = settings.study_flash_thinking
             return cfg
 
         upgraded = await route_hybrid_intent(
