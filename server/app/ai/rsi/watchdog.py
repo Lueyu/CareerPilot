@@ -343,6 +343,7 @@ async def run_watchdog_once(
     session: AsyncSession,
     *,
     health_status: dict[str, Any] | None = None,
+    probe_health: bool = False,
     healthz_url: str | None = None,
     state_file: Path | None = None,
     rollback_script: Path | None = None,
@@ -359,7 +360,7 @@ async def run_watchdog_once(
     ).all()
 
     resolved_health = health_status
-    if resolved_health is None and any(e.tier == RsiExperiment.TIER_2 for e in exps):
+    if resolved_health is None and (probe_health or healthz_url) and any(e.tier == RsiExperiment.TIER_2 for e in exps):
         resolved_health = await collect_health_status(
             session,
             healthz_url=healthz_url,
@@ -464,6 +465,7 @@ def main(argv: list[str] | None = None) -> int:
         async with SessionLocal() as session:
             return await run_watchdog_once(
                 session,
+                probe_health=True,
                 healthz_url=args.healthz_url,
                 state_file=state_file,
                 rollback_script=args.rollback_script,

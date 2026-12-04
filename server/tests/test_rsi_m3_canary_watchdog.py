@@ -309,7 +309,7 @@ async def test_watchdog_tier1_atomic_rollback_and_tier2_soak_lifecycle(
     assert any(e.id == exp_t1.id for e in cached_before)
 
     # First pass without health fault: T1 rolls back, T2 healthy completes, T2 bad stays SOAK
-    out1 = await run_watchdog_once(db_session)
+    out1 = await run_watchdog_once(db_session, health_status={})
     by_slug1 = {r["slug"]: r for r in out1}
     assert by_slug1[exp_t1.slug]["action"] == "auto_rollback"
     assert by_slug1[exp_t2_ok.slug]["action"] == "soak_completed"
