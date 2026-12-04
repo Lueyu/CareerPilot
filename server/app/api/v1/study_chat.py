@@ -753,6 +753,29 @@ async def submit_message_feedback(
     note = (body.note or "").strip()[:280] or None
     now_utc = datetime.now(timezone.utc)
     rsi_attr = current_rsi_attribution()
+    coach_meta = reply.coach if isinstance(reply.coach, dict) else {}
+    trace_meta = coach_meta.get("trace") if isinstance(coach_meta.get("trace"), dict) else {}
+    rsi_trace = trace_meta.get("rsi") if isinstance(trace_meta.get("rsi"), dict) else {}
+    fb_release_sha = rsi_trace.get("release_sha") or rsi_attr.release_sha
+    fb_experiment_id = (
+        rsi_trace.get("experiment_id")
+        if rsi_trace.get("experiment_id") is not None
+        else rsi_attr.experiment_id
+    )
+    fb_variant = rsi_trace.get("variant") or rsi_attr.variant
+    if fb_experiment_id is None:
+        from app.models.rsi import RsiEvalJob
+
+        eval_job = await session.scalar(
+            select(RsiEvalJob).where(
+                RsiEvalJob.target_kind == "study_chat",
+                RsiEvalJob.target_id == f"msg:{reply.id}",
+            )
+        )
+        if eval_job is not None:
+            fb_release_sha = fb_release_sha or eval_job.release_sha
+            fb_experiment_id = eval_job.experiment_id
+            fb_variant = eval_job.variant
 
     existing = await session.scalar(
         select(MessageFeedback).where(MessageFeedback.message_id == reply.id)
@@ -765,9 +788,9 @@ async def submit_message_feedback(
             rating=body.rating,
             reason_tag=reason_tag,
             note=note,
-            release_sha=rsi_attr.release_sha,
-            experiment_id=rsi_attr.experiment_id,
-            variant=rsi_attr.variant,
+            release_sha=fb_release_sha,
+            experiment_id=fb_experiment_id,
+            variant=fb_variant,
             created_at=now_utc,
             updated_at=now_utc,
         )

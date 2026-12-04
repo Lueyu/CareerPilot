@@ -239,18 +239,20 @@ async def rsi_judge_fuse(db, cfg, at):
 
 
 async def rsi_guardrail(db, cfg, at):
-    """Alert observer evaluating active RSI canary/soak experiments (M3)."""
+    """Alert observer evaluating active RSI canary/soak experiments (M3/M5)."""
     try:
-        from app.ai.rsi.watchdog import run_watchdog_once
+        from app.ai.rsi.watchdog import collect_health_status, run_watchdog_once
 
-        results = await run_watchdog_once(db, dry_run=False)
+        health_status = await collect_health_status(db)
+        results = await run_watchdog_once(db, health_status=health_status, dry_run=False)
         rolled = [r for r in results if r.get('action') == 'auto_rollback']
+        warnings = [w for r in results for w in ((r.get('verdict') or {}).get('warnings') or [])]
         return measured(
             'rsi_guardrail',
             at,
             bool(rolled),
             f'rsi_auto_rollback:{len(rolled)}' if rolled else 'rsi_experiments_healthy',
-            {'checked': len(results), 'rolled_back': [r['slug'] for r in rolled]},
+            {'checked': len(results), 'rolled_back': [r['slug'] for r in rolled], 'warnings': warnings[:10]},
         )
     except Exception:
         return unknown('rsi_guardrail', at, 'rsi_guardrail_eval_failed')

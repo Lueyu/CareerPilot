@@ -9,8 +9,8 @@ description: Run one disciplined CareerPilot Agent Recursive Self-Improvement (R
 1. **Single-variable hypothesis per cycle**: Only mutate ONE domain (`prompt`, `react`, `rag`, `routing`, `workflow`, or `scoring`) per run so attribution stays clean.
 2. **Tier 3 remains fused off**: NEVER enable `evolution_activation_enabled` or mutate `evolution.py` user study strategy (see `docs/adr/0005-accepted-evolution-activation-fuse.md`).
 3. **Cooldown lock**: NEVER pick a domain whose last run in `docs/rsi/ledger.jsonl` was `ROLLED_BACK` or whose last 2 consecutive runs were `DISCARDED`, unless the user explicitly overrides with a written root-cause analysis.
-4. **Anti-fake offline gate**: NEVER mark a cycle `KEEP` using `selftest`, `synthetic_transport=True`, or `llm_calls=0`. Only real LLM evaluations passing `server/acceptance/rsi_gate.py` within the ¥5.0 per-run spend cap are eligible.
-5. **Blind holdout firewall**: NEVER open, read, or quote `server/acceptance/rsi_regression/blind/cases.jsonl` when diagnosing or editing code. Only consume aggregate `blind_summary` numbers from `rsi_gate.py`.
+4. **Anti-fake offline gate**: NEVER mark a cycle `KEEP` using `selftest`, `synthetic_transport=True`, or `llm_calls=0`. Only real LLM evaluations passing `server/acceptance/rsi_gate.py` within the two-tier spend cap (`--tier fast` ≤ ¥15 / `--tier full` ≤ ¥50) and UTC+8 daily cap (`≤ ¥200/day`) are eligible.
+5. **Blind holdout firewall & anti-leakage**: NEVER open, read, or quote `server/acceptance/rsi_regression/blind/cases.jsonl` when diagnosing or editing code. Only consume aggregate `blind_summary` numbers from `rsi_gate.py`, and pass `--prompt-diff-file` on prompt edits so one-way n-gram anti-leakage runs automatically.
 6. **Human merge & deploy gate**: Work strictly on an isolated `rsi/<run-id>-<domain>` branch. NEVER merge to `dev`, push unapproved releases, or deploy to ECS without explicit human confirmation.
 7. **Zero secrets in files/logs**: Pass Owner Token only through `$env:CAREERPILOT_OWNER_TOKEN`. Never paste tokens or raw user PII into reports, fixtures, or commits.
 
@@ -47,10 +47,10 @@ python scripts/rsi/rsi_cli.py ledger check-cooldown --domain <domain>
 
 ### Step 4: Run Anti-Fake Offline Eval Gate (Real LLM Only)
 1. Run targeted backend `pytest` and (if UI changed) `web` typecheck + tests.
-2. Run live baseline vs candidate benchmark(s) (`--mode live`, never `--mode selftest`) capped at ¥5.0 total spend.
-3. Evaluate Pareto & blind holdout gate:
+2. Run live baseline vs candidate benchmark(s) (`--mode live`, never `--mode selftest`): use `--tier fast` (≤ ¥15) for rapid iteration and `--tier full` (≤ ¥50, including Blind holdout) before opening a PR or promoting past `CANARY_10`; total daily gate spend is hard-capped at ¥200/day (UTC+8).
+3. Evaluate Pareto, anti-leakage & blind holdout gate:
    ```powershell
-   python scripts/rsi/rsi_cli.py gate --baseline <base.json> --candidate <cand.json> --primary-metric <metric> --max-cost-cny 5.0 --output .agent-runs/rsi/gate-<run-id>.json
+   python scripts/rsi/rsi_cli.py gate --baseline <base.json> --candidate <cand.json> --primary-metric <metric> --tier fast --daily-max-cost-cny 200 --output .agent-runs/rsi/gate-<run-id>.json
    ```
    - `verdict == "KEEP"` -> proceed to Step 5 (PR candidate).
    - `verdict in {"DISCARD", "NOT_ELIGIBLE", "BUDGET_EXCEEDED"}` -> record in ledger, discard/do not open merge PR.

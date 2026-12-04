@@ -9,6 +9,7 @@ Fails open to `control` on any parse/DB error so user traffic is never interrupt
 """
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 import hashlib
@@ -19,7 +20,13 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.rsi.context import RsiAttribution, get_release_sha
+from app.ai.rsi.context import (
+    RsiAttribution,
+    get_release_sha,
+    is_rsi_attribution_bound,
+    is_turn_developer_or_owner,
+    update_rsi_attribution,
+)
 from app.models.rsi import RsiExperiment
 from app.platform.runtime.failure_signals import FailureCode, record_failure
 
@@ -62,6 +69,32 @@ def get_cached_experiments() -> tuple[ActiveTier1Experiment, ...]:
         if _CACHED_AT <= 0.0 or (time.monotonic() - _CACHED_AT) > CACHE_TTL_SECONDS:
             return ()
         return _CACHED_EXPERIMENTS
+
+
+def is_override_cache_stale() -> bool:
+    with _LOCK:
+        return _CACHED_AT <= 0.0 or (time.monotonic() - _CACHED_AT) > CACHE_TTL_SECONDS
+
+
+async def ensure_tier1_overrides_fresh(session: AsyncSession) -> tuple[ActiveTier1Experiment, ...]:
+    """Refresh Tier 1 experiment cache lazily when stale (fail-open, zero request blocking on error)."""
+    if not is_override_cache_stale():
+        return get_cached_experiments()
+    return await refresh_active_tier1_experiments(session)
+
+
+async def run_tier1_override_refresher(session_factory: Any, *, interval_seconds: float = CACHE_TTL_SECONDS) -> None:
+    """Periodic background loop keeping API process Tier 1 override cache warm."""
+    sleep_sec = max(5.0, float(interval_seconds))
+    while True:
+        try:
+            async with session_factory() as session:
+                await refresh_active_tier1_experiments(session)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            record_failure(FailureCode.RSI_OVERRIDE)
+        await asyncio.sleep(sleep_sec)
 
 
 async def refresh_active_tier1_experiments(session: AsyncSession) -> tuple[ActiveTier1Experiment, ...]:
@@ -113,8 +146,9 @@ def select_variant_for_domain(
         if not exps:
             return None, "control"
         exp = exps[0]
+        eff_dev = bool(is_developer_or_owner or is_turn_developer_or_owner())
         if exp.status == RsiExperiment.STATUS_DEV_ONLY:
-            return (exp, "canary") if is_developer_or_owner else (exp, "control")
+            return (exp, "canary") if eff_dev else (exp, "control")
         if exp.status == RsiExperiment.STATUS_FULL_100 or exp.traffic_pct >= 100:
             return exp, "canary"
         if workspace_id is None or exp.traffic_pct <= 0:
@@ -124,6 +158,12 @@ def select_variant_for_domain(
     except Exception:
         record_failure(FailureCode.RSI_OVERRIDE)
         return None, "control"
+
+
+def _propagate_attribution(attr: RsiAttribution) -> RsiAttribution:
+    if is_rsi_attribution_bound():
+        update_rsi_attribution(attr)
+    return attr
 
 
 def resolve_prompt_override(
@@ -139,7 +179,7 @@ def resolve_prompt_override(
     )
     if exp is None:
         return default_text, None
-    attr = RsiAttribution(release_sha=get_release_sha(), experiment_id=exp.id, variant=variant)
+    attr = _propagate_attribution(RsiAttribution(release_sha=get_release_sha(), experiment_id=exp.id, variant=variant))
     if variant != "canary":
         return default_text, attr
     try:
@@ -165,7 +205,7 @@ def resolve_react_budget(
     )
     if exp is None:
         return base_budget, None
-    attr = RsiAttribution(release_sha=get_release_sha(), experiment_id=exp.id, variant=variant)
+    attr = _propagate_attribution(RsiAttribution(release_sha=get_release_sha(), experiment_id=exp.id, variant=variant))
     if variant != "canary":
         return base_budget, attr
     try:
@@ -199,7 +239,7 @@ def resolve_rag_overrides(
     )
     if exp is None:
         return resolved, None
-    attr = RsiAttribution(release_sha=get_release_sha(), experiment_id=exp.id, variant=variant)
+    attr = _propagate_attribution(RsiAttribution(release_sha=get_release_sha(), experiment_id=exp.id, variant=variant))
     if variant != "canary":
         return resolved, attr
     try:

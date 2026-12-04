@@ -12,106 +12,38 @@ import json
 import time
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.rsi.context import bind_rsi_attribution, current_rsi_attribution
+from app.ai.rsi.judge_rubrics import (
+    ChatFailureTag,
+    ExamGenFailureTag,
+    ExamGenJudgeResult,
+    ExamScoringFailureTag,
+    ExamScoringJudgeResult,
+    RUBRIC_VERSION_CHAT,
+    RUBRIC_VERSION_EXAM_GEN,
+    RUBRIC_VERSION_EXAM_SCORING,
+    StudyChatJudgeResult,
+    _CHAT_JUDGE_SYSTEM,
+    _EXAM_GEN_JUDGE_SYSTEM,
+    _EXAM_SCORING_JUDGE_SYSTEM,
+    infer_model_family,
+    is_same_model_family,
+)
 from app.ai.telemetry.diagnostics import record_diagnostic, redact_sensitive_payload
 from app.config import get_settings
 from app.models.rsi import RsiEvalJob, RsiOnlineEval
 from app.models.system_diagnostic import SystemDiagnostic
 from app.platform.runtime.failure_signals import FailureCode, record_failure
 
-RUBRIC_VERSION_CHAT = "rsi-chat-judge-v1"
-RUBRIC_VERSION_EXAM_GEN = "rsi-examgen-judge-v1"
-RUBRIC_VERSION_EXAM_SCORING = "rsi-scoring-judge-v1"
-
 LOW_SCORE_DIAGNOSTIC_THRESHOLD = 2.5
 DEFAULT_JOB_LEASE_SECONDS = 60
 
 _UTC8 = timezone(timedelta(hours=8))
-
-ChatFailureTag = Literal[
-    "hallucination",
-    "ignored_sources",
-    "redundant_tools",
-    "missed_tool",
-    "mode_violation",
-    "shallow_answer",
-    "format_broken",
-]
-
-ExamGenFailureTag = Literal[
-    "ambiguous_stem",
-    "weak_rubric",
-    "difficulty_mismatch",
-    "duplicate_concept",
-    "format_broken",
-]
-
-ExamScoringFailureTag = Literal[
-    "score_drift",
-    "missing_evidence_quote",
-    "over_strict",
-    "over_lenient",
-    "verdict_mismatch",
-]
-
-
-class StudyChatJudgeResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    groundedness: int = Field(ge=1, le=5)
-    tool_efficiency: int = Field(ge=1, le=5)
-    instruction_following: int = Field(ge=1, le=5)
-    helpfulness: int = Field(ge=1, le=5)
-    failure_tags: list[ChatFailureTag] = Field(default_factory=list, max_length=6)
-    rationale: str = Field(min_length=1, max_length=320)
-
-
-class ExamGenJudgeResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    clarity: int = Field(ge=1, le=5)
-    depth: int = Field(ge=1, le=5)
-    rubric_rigor: int = Field(ge=1, le=5)
-    failure_tags: list[ExamGenFailureTag] = Field(default_factory=list, max_length=5)
-    rationale: str = Field(min_length=1, max_length=320)
-
-
-class ExamScoringJudgeResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    evidence_alignment: int = Field(ge=1, le=5)
-    calibration_consistency: int = Field(ge=1, le=5)
-    failure_tags: list[ExamScoringFailureTag] = Field(default_factory=list, max_length=5)
-    rationale: str = Field(min_length=1, max_length=320)
-
-
-_CHAT_JUDGE_SYSTEM = (
-    "You are an independent strict AI engineering quality auditor for CareerPilot. "
-    "Evaluate the assistant reply across 4 dimensions on a 1-5 integer scale: "
-    "groundedness (faithfulness to supplied sources / zero fabricated claims), "
-    "tool_efficiency (no redundant tool loops, called tools when needed), "
-    "instruction_following (followed mode/role/protocol constraints), "
-    "helpfulness (clear, actionable, technically sound). "
-    "Return ONLY valid JSON matching the schema."
-)
-
-_EXAM_GEN_JUDGE_SYSTEM = (
-    "You are an independent strict exam quality auditor. Evaluate the generated exam snapshot "
-    "across 3 dimensions (1-5 integer scale): clarity (unambiguous stems & options), "
-    "depth (authentic engineering signal), rubric_rigor (objective, gradable scoring criteria). "
-    "Return ONLY valid JSON matching the schema."
-)
-
-_EXAM_SCORING_JUDGE_SYSTEM = (
-    "You are an independent strict grading calibration auditor. Review the official grading summary "
-    "against question rubrics and evaluate evidence_alignment (scores justified by answer quotes) "
-    "and calibration_consistency (1-5 integer scale). Return ONLY valid JSON matching the schema."
-)
 
 
 def _utc_now() -> datetime:
@@ -183,7 +115,7 @@ async def enqueue_rsi_eval_job(
 
 
 async def check_judge_safety_fuse(session: AsyncSession, *, now: datetime | None = None) -> dict[str, Any]:
-    """Check hourly call volume & UTC+8 daily CNY cap against runaway traffic/loops."""
+    """Check hourly call volume, UTC+8 daily CNY cap, and daily token cap against runaway loops."""
     settings = get_settings()
     cur = now or _utc_now()
     hour_ago = cur - timedelta(hours=1)
@@ -207,14 +139,27 @@ async def check_judge_safety_fuse(session: AsyncSession, *, now: datetime | None
         )
         or 0.0
     )
+    daily_tokens = int(
+        (
+            await session.scalar(
+                select(func.coalesce(func.sum(RsiOnlineEval.total_tokens), 0)).where(
+                    RsiOnlineEval.created_at >= day_start
+                )
+            )
+        )
+        or 0
+    )
     max_calls = int(settings.rsi_judge_hourly_max_calls)
     max_cny = float(settings.rsi_judge_daily_max_cny)
-    tripped = hourly_calls >= max_calls or daily_cost >= max_cny
+    max_tokens = int(getattr(settings, "rsi_judge_daily_max_tokens", 2_000_000))
+    tripped = hourly_calls >= max_calls or daily_cost >= max_cny or daily_tokens >= max_tokens
     reason = None
     if hourly_calls >= max_calls:
         reason = f"hourly_calls_cap_reached:{hourly_calls}/{max_calls}"
     elif daily_cost >= max_cny:
         reason = f"daily_cost_cap_reached:{daily_cost:.4f}/{max_cny:.2f}"
+    elif daily_tokens >= max_tokens:
+        reason = f"daily_tokens_cap_reached:{daily_tokens}/{max_tokens}"
     return {
         "tripped": tripped,
         "reason": reason,
@@ -222,6 +167,8 @@ async def check_judge_safety_fuse(session: AsyncSession, *, now: datetime | None
         "hourly_max_calls": max_calls,
         "daily_cost_cny": round(daily_cost, 6),
         "daily_max_cny": max_cny,
+        "daily_tokens": daily_tokens,
+        "daily_max_tokens": max_tokens,
     }
 
 
@@ -231,17 +178,16 @@ async def resolve_judge_llm_config(
 ) -> tuple[dict[str, Any] | None, bool]:
     """Return `(cfg, same_family_judge)` preferring dedicated heterogeneous `RSI_JUDGE_*` config."""
     settings = get_settings()
+    output_limit = int(getattr(settings, "rsi_judge_output_limit", 2048))
     if settings.rsi_judge_model and settings.rsi_judge_api_key and settings.rsi_judge_base_url:
         cfg = {
             "provider": settings.rsi_judge_provider or "openai_compat",
             "model": settings.rsi_judge_model,
             "base_url": settings.rsi_judge_base_url,
             "api_key": settings.rsi_judge_api_key,
-            "output_limit": 480,
+            "output_limit": output_limit,
         }
-        same_family = bool(
-            target_model and settings.rsi_judge_model.strip().lower() == target_model.strip().lower()
-        )
+        same_family = is_same_model_family(settings.rsi_judge_model, target_model)
         return cfg, same_family
 
     # Fallback to active strong / default configured model (explicitly flagged as same_family_judge)
@@ -252,7 +198,7 @@ async def resolve_judge_llm_config(
     except Exception:
         base_cfg = None
     if base_cfg and base_cfg.get("api_key") and base_cfg.get("base_url") and base_cfg.get("model"):
-        return {**base_cfg, "output_limit": 480}, True
+        return {**base_cfg, "output_limit": output_limit}, True
     return None, True
 
 
@@ -382,22 +328,35 @@ async def evaluate_rsi_job(
 
             adapter = AgentAdapter()
 
-        with bind_rsi_attribution(
-            release_sha=job.release_sha,
-            experiment_id=job.experiment_id,
-            variant=job.variant,
-        ):
+        from app.ai.llm.billing import BillingOverride, BillingScope
+        from app.models.workspace import Workspace
+
+        effective_ws_id = job.workspace_id
+        if effective_ws_id is None:
+            effective_ws_id = await session.scalar(select(Workspace.id).order_by(Workspace.id.asc()).limit(1))
+        call_kwargs: dict[str, Any] = {
+            "cfg": cfg,
+            "repair_shots": 1,
+            "timeout": 45.0,
+            "stream": False,
+            "prompt_bundle": f"rsi.online_judge.{job.target_kind}",
+        }
+        if effective_ws_id is not None:
+            call_kwargs["billing_scope"] = BillingScope(
+                int(effective_ws_id),
+                f"rsi.online_judge:{job.target_kind}:{job.id}",
+            )
+            call_kwargs["billing_override"] = BillingOverride(billing_mode="token_only")
+
+        # Keep Judge's own LLM call untagged by experiment_id/variant so it never pollutes Canary TTFT/cost.
+        with bind_rsi_attribution(release_sha=job.release_sha, clear_experiment=True):
             structured = await adapter.complete_structured(
                 [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_payload},
                 ],
                 schema_cls,
-                cfg=cfg,
-                repair_shots=1,
-                timeout=45.0,
-                stream=False,
-                prompt_bundle=f"rsi.online_judge.{job.target_kind}",
+                **call_kwargs,
             )
     except Exception as exc:
         job.status = RsiEvalJob.STATUS_FAILED if job.attempts >= job.max_attempts else RsiEvalJob.STATUS_QUEUED
@@ -421,8 +380,31 @@ async def evaluate_rsi_job(
     parsed = structured.parsed
     overall_score, dim_scores = _compute_scores(job.target_kind, parsed)
     tags = [str(t) for t in getattr(parsed, "failure_tags", [])]
-    rationale = str(getattr(parsed, "rationale", "") or "")[:320]
+    rationale = str(getattr(parsed, "rationale", "") or "")[:500]
+    usage = getattr(structured, "usage", None)
+    if not isinstance(usage, Mapping):
+        last_res = getattr(structured, "last_result", None)
+        usage = getattr(last_res, "usage", None) if last_res is not None else None
+    prompt_tokens = int(usage.get("prompt_tokens") or 0) if isinstance(usage, Mapping) else 0
+    completion_tokens = int(usage.get("completion_tokens") or 0) if isinstance(usage, Mapping) else 0
+    total_tokens = (
+        int(usage.get("total_tokens") or (prompt_tokens + completion_tokens))
+        if isinstance(usage, Mapping)
+        else 0
+    )
     cost_cny = float(getattr(structured, "cost_cny", None) or 0.0)
+    if cost_cny <= 0.0:
+        last_res = getattr(structured, "last_result", None)
+        last_meta = getattr(last_res, "meta", None) if last_res is not None else None
+        if isinstance(last_meta, Mapping) and isinstance(last_meta.get("cost_cny"), (int, float)):
+            cost_cny = float(last_meta["cost_cny"])
+    if cost_cny <= 0.0 and (prompt_tokens > 0 or completion_tokens > 0):
+        settings = get_settings()
+        in_p = float(getattr(settings, "rsi_judge_input_price_cny_per_million", 0.0) or 0.0)
+        out_p = float(getattr(settings, "rsi_judge_output_price_cny_per_million", 0.0) or 0.0)
+        if in_p > 0.0 or out_p > 0.0:
+            cost_cny = (prompt_tokens * in_p + completion_tokens * out_p) / 1_000_000.0
+    cost_cny = round(max(0.0, cost_cny), 9)
 
     ev = RsiOnlineEval(
         job_id=job.id,
@@ -441,6 +423,7 @@ async def evaluate_rsi_job(
         failure_tags=tags,
         rationale=rationale,
         cost_cny=cost_cny,
+        total_tokens=total_tokens,
         duration_ms=elapsed_ms,
     )
     session.add(ev)

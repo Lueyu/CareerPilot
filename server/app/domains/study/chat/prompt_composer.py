@@ -199,6 +199,16 @@ def _compose_request(turn, trace, language: Locale):
         max_calls=0,
     )
     trace["diagram_intent"] = "proactive" if proactive_diagram else "explicit" if artifact == "diagram" else None
+    try:
+        from app.ai.llm.prompts.registry import resolve_effective_prompt
+
+        instruction = resolve_effective_prompt(
+            "study_chat_system",
+            instruction,
+            workspace_id=getattr(row, "workspace_id", None),
+        )
+    except Exception:
+        pass
     turn.update(mode=mode, intent=intent, artifact=artifact, request_data=request_data,
                 instruction=instruction, proactive_diagram=proactive_diagram)
 

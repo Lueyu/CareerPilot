@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.alert import AlertChannel, AlertCondition, AlertDelivery
-from app.ai.telemetry.alerts.observers import MONITORS, ObservationState, unknown
+from app.ai.telemetry.alerts.observers import MONITORS, RSI_MONITORS, ObservationState, unknown
 from app.ai.telemetry.alerts.transport import send_mail
 from app.platform.runtime.failure_signals import FailureCode, record_failure
 from app.platform.security.feedback_delivery import FeedbackUnavailable, smtp_settings
@@ -216,6 +216,21 @@ async def tick(factory, cfg, *, stop=None):
             except Exception:
                 failed = True
                 record_failure(FailureCode.ALERT_STATE)
+        # Fail-open secondary pass for RSI observers (preserves G3 5-monitor core contract in snapshot())
+        for key, collect in RSI_MONITORS.items():
+            if stop is not None and stop.is_set():
+                break
+            try:
+                async with asyncio.timeout(cfg.collection_timeout_seconds):
+                    async with factory() as db:
+                        rsi_obs = await collect(db, cfg, at)
+                async with asyncio.timeout(cfg.collection_timeout_seconds):
+                    await persist(factory, cfg, rsi_obs)
+                if channel_ready:
+                    async with asyncio.timeout(cfg.collection_timeout_seconds + cfg.smtp_timeout_seconds + 5):
+                        await deliver(factory, cfg, key)
+            except Exception:
+                record_failure(FailureCode.RSI_WATCHDOG)
         if failed:
             async with factory.begin() as db:
                 channel = await db.get(AlertChannel, cfg.scope, with_for_update=True)
