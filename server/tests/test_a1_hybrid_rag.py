@@ -240,3 +240,39 @@ async def test_four_stage_ablation_beats_lexical_baseline_on_frozen_a4(db_sessio
     assert rerank["mrr"] > lex["mrr"] + 0.20
     assert rerank["ndcg_at_12"] > lex["ndcg_at_12"] + 0.20
     assert rerank["unanswerable_empty_precision"] >= lex["unanswerable_empty_precision"]
+
+
+@pytest.mark.asyncio
+async def test_sync_workspace_library_chunks_batches_embeddings_in_single_pass(db_session, test_workspace, monkeypatch):
+    """Syncing N questions must batch embeddings into 1 vectorized provider call instead of N serial calls."""
+    from uuid import uuid4
+    from app.ai.rag.knowledge_indexer import jobs as ki_jobs
+    from app.ai.rag.providers import get_embedding_provider
+    from app.models import Question
+
+    real_embedder = get_embedding_provider()
+    embed_calls: list[int] = []
+    orig_embed = real_embedder.embed_documents
+
+    async def _counting_embed(texts):
+        embed_calls.append(len(texts))
+        return await orig_embed(texts)
+
+    monkeypatch.setattr(real_embedder, "embed_documents", _counting_embed)
+    monkeypatch.setattr(ki_jobs, "get_embedding_provider", lambda: real_embedder)
+
+    for i in range(12):
+        db_session.add(
+            Question(
+                short_code=f"BATCH-{i:02d}-{uuid4().hex[:6]}",
+                workspace_id=test_workspace.id,
+                title=f"Vectorized Batch RAG Sync Question #{i}: HNSW vs BM25 RRF",
+                qtype="open",
+                topic="rag",
+            )
+        )
+    await db_session.flush()
+
+    stats = await sync_workspace_library_chunks(db_session, test_workspace.id, include_public=False)
+    assert stats["synced"] >= 12
+    assert len(embed_calls) == 1 and embed_calls[0] >= 12

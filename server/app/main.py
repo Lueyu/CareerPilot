@@ -82,6 +82,7 @@ async def lifespan(app: FastAPI):
         await conn.run_sync(Base.metadata.create_all)
     podcast_worker = None
     rsi_override_refresher = None
+    rag_warmup_task = None
     try:
         async with SessionLocal() as rsi_session:
             await refresh_active_tier1_experiments(rsi_session)
@@ -99,10 +100,34 @@ async def lifespan(app: FastAPI):
         await recover_interrupted_knowledge_jobs()
         podcast_worker = asyncio.create_task(run_podcast_worker())
         rsi_override_refresher = asyncio.create_task(run_tier1_override_refresher(SessionLocal))
+
+        async def _warm_library_indexes() -> None:
+            import os as _os
+
+            if _os.environ.get("PYTEST_CURRENT_TEST") or get_settings().database_url.rstrip("/").endswith("_test"):
+                return
+            try:
+                await asyncio.sleep(3.0)
+                from sqlalchemy import select as _sa_select
+                from app.ai.rag import sync_workspace_library_chunks
+                from app.models import Workspace
+
+                async with SessionLocal() as warm_session:
+                    ws_ids = list((await warm_session.scalars(_sa_select(Workspace.id).order_by(Workspace.id.asc()).limit(20))).all())
+                for ws_id in ws_ids:
+                    async with SessionLocal() as warm_session:
+                        await sync_workspace_library_chunks(warm_session, int(ws_id), include_public=True)
+                        await warm_session.commit()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+
+        rag_warmup_task = asyncio.create_task(_warm_library_indexes())
     try:
         yield
     finally:
-        for bg_task in (podcast_worker, rsi_override_refresher):
+        for bg_task in (podcast_worker, rsi_override_refresher, rag_warmup_task):
             if bg_task is not None:
                 bg_task.cancel()
                 with suppress(asyncio.CancelledError):
