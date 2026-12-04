@@ -5,7 +5,7 @@ Supports both:
 - Tier 2 (`tier2_release`): invokes `deploy/ops/rollback-release.ps1` to restore previous backup
   (`server/` + `web-dist/`, DB untouched under Expand-Contract rule, ~20-45s restart).
 
-Callable from `alert_worker` (`MONITORS['rsi_guardrail']`) OR standalone via:
+Callable from `alert_worker` (`RSI_MONITORS['rsi_guardrail']`) OR standalone via:
 `python -m app.ai.rsi.watchdog --once [--dry-run] [--rollback-script ...]`
 """
 from __future__ import annotations

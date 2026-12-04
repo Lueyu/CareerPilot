@@ -222,6 +222,8 @@ async def test_m1_feedback_endpoint_and_ops_summary_trajectory_and_feedback(db_s
             status="EXECUTED",
         )
     )
+    from sqlalchemy import delete
+
     db_session.add(
         TelemetryEvent(
             client_id="m1_client_0001",
@@ -243,64 +245,68 @@ async def test_m1_feedback_endpoint_and_ops_summary_trajectory_and_feedback(db_s
 
     monkeypatch.setitem(app.dependency_overrides, get_session, request_db)
     headers = {"X-Api-Token": cfg.api_token, "X-Workspace": test_workspace.slug}
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        fb_res = await client.post(
-            f"/api/v1/study/sessions/{sess.id}/messages/{asst_msg.id}/feedback",
-            headers=headers,
-            json={"rating": "down", "reason_tag": "inaccurate", "note": "缺少过滤空洞说明"},
-        )
-        assert fb_res.status_code == 200, fb_res.text
-        body = fb_res.json()
-        assert body["rating"] == "down"
-        assert body["reason_tag"] == "inaccurate"
-
-        sess_res = await client.get(f"/api/v1/study/sessions/{sess.id}", headers=headers)
-        assert sess_res.status_code == 200
-        msgs = sess_res.json()["messages"]
-        hydrated_asst = next(m for m in msgs if m["id"] == asst_msg.id)
-        assert hydrated_asst["feedback"]["rating"] == "down"
-        assert hydrated_asst["feedback"]["reason_tag"] == "inaccurate"
-
-        ops_res = await client.get("/api/v1/ops/metrics/summary?days=14", headers=headers)
-        assert ops_res.status_code == 200, ops_res.text
-        summary = ops_res.json()
-        assert "by_prompt_version" in summary["agent"]
-        assert "by_release_sha" in summary["agent"]
-        traj = summary["trajectory"]
-        assert traj["router_tiers"].get("clarification_gate", 0) >= 1
-        assert traj["rag"]["calls"] >= 1
-        assert traj["rag"]["abstention_rate"] is not None
-        assert traj["react"]["turns"] >= 1
-        assert traj["react"]["stop_reasons"].get("max_rounds_reached", 0) >= 1
-        assert any(t["tool"] == "search_bank" and t["errors"] >= 1 for t in traj["tools"])
-        assert traj["self_heal_count"] >= 1
-        assert traj["compactions"] >= 1
-        assert traj["hitl"]["total"] >= 1
-
-        fb_block = summary["feedback"]
-        assert fb_block["down"] >= 1
-        assert any(t["tag"] == "inaccurate" for t in fb_block["top_reason_tags"])
-        assert fb_block["implicit_negative"]["chat.regenerate"] >= 1
-
-        exp_res = await client.get(
-            "/api/v1/ops/diagnostics/export?format=markdown&days=14&include=kpi,trajectory,feedback",
-            headers=headers,
-        )
-        assert exp_res.status_code == 200
-        assert "Prefix KV-Cache" in exp_res.text
-        assert "Agent 轨迹与工具效率" in exp_res.text
-        assert "用户显式与隐式反馈" in exp_res.text
-
-    async with factory() as check_db:
-        fb_diag = await check_db.scalar(
-            select(SystemDiagnostic).where(
-                SystemDiagnostic.category == SystemDiagnostic.CATEGORY_STUDY_CHAT,
-                SystemDiagnostic.error_code == "USER_FEEDBACK_INACCURATE",
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            fb_res = await client.post(
+                f"/api/v1/study/sessions/{sess.id}/messages/{asst_msg.id}/feedback",
+                headers=headers,
+                json={"rating": "down", "reason_tag": "inaccurate", "note": "缺少过滤空洞说明"},
             )
-        )
-        assert fb_diag is not None
-        fb_row = await check_db.scalar(
-            select(MessageFeedback).where(MessageFeedback.message_id == asst_msg.id)
-        )
-        assert fb_row is not None
-        assert fb_row.rating == "down"
+            assert fb_res.status_code == 200, fb_res.text
+            body = fb_res.json()
+            assert body["rating"] == "down"
+            assert body["reason_tag"] == "inaccurate"
+
+            sess_res = await client.get(f"/api/v1/study/sessions/{sess.id}", headers=headers)
+            assert sess_res.status_code == 200
+            msgs = sess_res.json()["messages"]
+            hydrated_asst = next(m for m in msgs if m["id"] == asst_msg.id)
+            assert hydrated_asst["feedback"]["rating"] == "down"
+            assert hydrated_asst["feedback"]["reason_tag"] == "inaccurate"
+
+            ops_res = await client.get("/api/v1/ops/metrics/summary?days=14", headers=headers)
+            assert ops_res.status_code == 200, ops_res.text
+            summary = ops_res.json()
+            assert "by_prompt_version" in summary["agent"]
+            assert "by_release_sha" in summary["agent"]
+            traj = summary["trajectory"]
+            assert traj["router_tiers"].get("clarification_gate", 0) >= 1
+            assert traj["rag"]["calls"] >= 1
+            assert traj["rag"]["abstention_rate"] is not None
+            assert traj["react"]["turns"] >= 1
+            assert traj["react"]["stop_reasons"].get("max_rounds_reached", 0) >= 1
+            assert any(t["tool"] == "search_bank" and t["errors"] >= 1 for t in traj["tools"])
+            assert traj["self_heal_count"] >= 1
+            assert traj["compactions"] >= 1
+            assert traj["hitl"]["total"] >= 1
+
+            fb_block = summary["feedback"]
+            assert fb_block["down"] >= 1
+            assert any(t["tag"] == "inaccurate" for t in fb_block["top_reason_tags"])
+            assert fb_block["implicit_negative"]["chat.regenerate"] >= 1
+
+            exp_res = await client.get(
+                "/api/v1/ops/diagnostics/export?format=markdown&days=14&include=kpi,trajectory,feedback",
+                headers=headers,
+            )
+            assert exp_res.status_code == 200
+            assert "Prefix KV-Cache" in exp_res.text
+            assert "Agent 轨迹与工具效率" in exp_res.text
+            assert "用户显式与隐式反馈" in exp_res.text
+
+        async with factory() as check_db:
+            fb_diag = await check_db.scalar(
+                select(SystemDiagnostic).where(
+                    SystemDiagnostic.category == SystemDiagnostic.CATEGORY_STUDY_CHAT,
+                    SystemDiagnostic.error_code == "USER_FEEDBACK_INACCURATE",
+                )
+            )
+            assert fb_diag is not None
+            fb_row = await check_db.scalar(
+                select(MessageFeedback).where(MessageFeedback.message_id == asst_msg.id)
+            )
+            assert fb_row is not None
+            assert fb_row.rating == "down"
+    finally:
+        await db_session.execute(delete(TelemetryEvent).where(TelemetryEvent.client_id == "m1_client_0001"))
+        await db_session.commit()

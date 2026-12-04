@@ -41,11 +41,14 @@ class _FakeJudgeAdapter:
 
 @pytest.mark.asyncio
 async def test_m2_enqueue_is_idempotent_redacted_and_evaluates_all_three_surfaces(db_session, test_workspace, monkeypatch):
+    from sqlalchemy import delete
     from sqlalchemy.ext.asyncio import async_sessionmaker
     import app.db as app_db
 
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
     monkeypatch.setattr(app_db, "SessionLocal", factory)
+    await db_session.execute(delete(RsiEvalJob).where(RsiEvalJob.status == RsiEvalJob.STATUS_QUEUED))
+    await db_session.commit()
     uid = uuid4().hex[:8]
     with bind_rsi_attribution(release_sha="m2sha111", experiment_id=7, variant="canary"):
         job_id = await enqueue_rsi_eval_job(

@@ -257,5 +257,6 @@ async def rsi_guardrail(db, cfg, at):
 
 
 MONITORS = {'heartbeat': heartbeat, 'queue': queue, 'daily_cost': daily_cost,
-            'model_errors': model_errors, 'backup': backup,
-            'rsi_judge_fuse': rsi_judge_fuse, 'rsi_guardrail': rsi_guardrail}
+            'model_errors': model_errors, 'backup': backup}
+RSI_MONITORS = {'rsi_judge_fuse': rsi_judge_fuse, 'rsi_guardrail': rsi_guardrail}
+ALL_MONITORS = {**MONITORS, **RSI_MONITORS}
