@@ -41,14 +41,28 @@ def teaching_diagram_fallback(question, language=None):
     }, [], 0)
 
 
-def block_prompt(action, question, sources, *, language: Locale | None = None, include_visual_tools: bool = True):
+def block_prompt(
+    action,
+    question,
+    sources,
+    *,
+    language: Locale | None = None,
+    include_visual_tools: bool = True,
+    include_project_tools: bool = True,
+):
     if TEXT_ONLY.search(question):
         return message("blocks.text_only", language)
     base = message("blocks.instructions", language)
     if include_visual_tools and action not in ("interview", "interview_question", "notes"):
         from app.ai.harness.tools import agent_tools_prompt
 
-        return base + "\n" + visual_tools_prompt(language) + "\n" + agent_tools_prompt(language)
+        return (
+            base
+            + "\n"
+            + visual_tools_prompt(language)
+            + "\n"
+            + agent_tools_prompt(language, include_project_tools=include_project_tools)
+        )
     return base
 
 
