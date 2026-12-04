@@ -118,6 +118,10 @@ async def export_diagnostics_bundle(
         bundle_obj["by_prompt_version"] = analytics["by_prompt_version"]
     if "billing" in slices:
         bundle_obj["billing_overruns"] = analytics["billing_overruns"]
+    if "trajectory" in slices and isinstance(ops_summary_data, dict) and ops_summary_data.get("trajectory") is not None:
+        bundle_obj["trajectory"] = ops_summary_data.get("trajectory")
+    if "feedback" in slices and isinstance(ops_summary_data, dict) and ops_summary_data.get("feedback") is not None:
+        bundle_obj["feedback"] = ops_summary_data.get("feedback")
     if "samples" in slices:
         bundle_obj["samples"] = sample_details
     bundle_obj["auto_insights"] = analytics["auto_insights"]
@@ -138,10 +142,10 @@ async def export_diagnostics_bundle(
         tpl["goal"],
         "",
         "### 关键源码定位",
-        "- `server/app/services/interview_exam.py`（Live Exam Prompt 契约、前置规范化、严格校验、3 级无感题库补齐）",
-        "- `server/app/services/live_exam_tasks.py`（流式分批生成、自动补题轮次、4 层诊断采集）",
-        "- `server/app/services/private_model_billing.py`（模型定价解析、`auto_token_only`、结算与超额诊断）",
-        "- `server/app/services/prompt_registry.py`（Prompt 版本清单与 Hash）",
+        "- `server/app/domains/assessment/exams/` & `live_tasks/`（Live Exam Prompt 契约、前置规范化、严格校验、3 级无感题库补齐）",
+        "- `server/app/domains/study/chat/` & `server/app/ai/harness/`（受限 ReAct 循环、混合意图路由、条件状态图与 OTel 轨迹）",
+        "- `server/app/ai/rag/`（Hybrid RAG v2 父子切块、BM25 + HNSW + Rerank 与拒答门控）",
+        "- `server/app/ai/llm/billing/ledger.py` & `prompts/registry.py`（模型计费、Prompt 版本指纹与 Hash）",
         "",
         "## 规则引擎自动诊断结论（Zero-LLM）",
     ]
@@ -153,14 +157,41 @@ async def export_diagnostics_bundle(
         lat = ag.get("latency_ms") or {}
         ttft = ag.get("ttft_ms") or {}
         tok = ag.get("tokens") or {}
+        cache = ag.get("cache") or {}
+        cache_pct = round(float(cache.get("hit_rate")) * 100.0, 1) if cache.get("hit_rate") is not None else None
         lines.extend([
             "",
             "## 核心性能指标（AgentMetric）",
             f"- 总调用数：{ag.get('calls', 0)} · 成功率：{ag.get('ok_rate')}%",
             f"- TTFT：P50={ttft.get('p50')}ms / P95={ttft.get('p95')}ms",
             f"- 总耗时：P50={lat.get('p50')}ms / P95={lat.get('p95')}ms / P99={lat.get('p99')}ms / Avg={lat.get('avg')}ms",
-            f"- Token：total={tok.get('total', 0)}（prompt={tok.get('prompt', 0)}, completion={tok.get('completion', 0)}）",
+            f"- Token：total={tok.get('total', 0)}（prompt={tok.get('prompt', 0)}, completion={tok.get('completion', 0)}, cached={cache.get('cached_tokens', 0)}）",
+            f"- Prefix KV-Cache：命中率={cache_pct}% · 节省=¥{cache.get('savings_cny', 0)}",
             f"- 费用（配置单价）：¥{ag.get('configured_cost_cny', 0)}（未定价调用：{ag.get('unknown_cost_calls', 0)}）",
+        ])
+
+    if "trajectory" in slices and isinstance(ops_summary_data, dict) and isinstance(ops_summary_data.get("trajectory"), dict):
+        tr = ops_summary_data["trajectory"]
+        react_tr = tr.get("react") or {}
+        rag_tr = tr.get("rag") or {}
+        hitl_tr = tr.get("hitl") or {}
+        lines.extend([
+            "",
+            "## Agent 轨迹与工具效率（TraceSpan + HITL）",
+            f"- ReAct：回合={react_tr.get('turns', 0)} · 平均轮数={react_tr.get('avg_rounds')} · 预算撞墙率={react_tr.get('budget_hit_rate')}% · 终止分布={react_tr.get('stop_reasons')}",
+            f"- RAG：查询={rag_tr.get('calls', 0)} · 空召回率={rag_tr.get('empty_rate')}% · 拒答率={rag_tr.get('abstention_rate')}% · 改写率={rag_tr.get('rewrite_rate')}%",
+            f"- 路由分布：{tr.get('router_tiers')} · 澄清率={tr.get('clarification_rate')}%",
+            f"- 自愈重试（STATUS_HEALED）：{tr.get('self_heal_count', 0)} · 滚动压缩次数：{tr.get('compactions', 0)}",
+            f"- HITL 提案：总={hitl_tr.get('total', 0)} · 批准率={hitl_tr.get('approval_rate')}% · 状态={hitl_tr.get('by_status')}",
+        ])
+
+    if "feedback" in slices and isinstance(ops_summary_data, dict) and isinstance(ops_summary_data.get("feedback"), dict):
+        fb = ops_summary_data["feedback"]
+        lines.extend([
+            "",
+            "## 用户显式与隐式反馈（Reward Signal）",
+            f"- 显式反馈：赞={fb.get('up', 0)} · 踩={fb.get('down', 0)} · 好评率={fb.get('positive_rate')}% · 高频点踩原因={fb.get('top_reason_tags')}",
+            f"- 隐式负反馈：{fb.get('implicit_negative')}",
         ])
 
     if "funnel" in slices:

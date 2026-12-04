@@ -20,6 +20,14 @@ export interface OpsSummaryData {
     latency_ms: { p50: number | null; p95: number | null; p99: number | null; avg: number | null };
     ttft_ms: { p50: number | null; p95: number | null };
     tokens: { prompt: number; completion: number; total: number };
+    cache?: {
+      cached_tokens: number;
+      cache_creation_tokens: number;
+      hit_rate: number | null;
+      savings_cny: number;
+    };
+    cache_hit_rate?: number | null;
+    cache_savings_cny?: number;
     configured_cost_cny: number;
     unknown_cost_calls: number;
     cost_basis: string;
@@ -36,6 +44,26 @@ export interface OpsSummaryData {
       configured_cost_cny: number;
       unknown_cost_calls: number;
     }[];
+    by_prompt_version?: {
+      prompt_bundle_version: string;
+      calls: number;
+      ok_rate: number | null;
+      avg_ms: number;
+      p95_ms: number | null;
+      ttft_p95_ms: number | null;
+      cache_hit_rate: number | null;
+      configured_cost_cny: number;
+    }[];
+    by_release_sha?: {
+      release_sha: string;
+      calls: number;
+      ok_rate: number | null;
+      avg_ms: number;
+      p95_ms: number | null;
+      ttft_p95_ms: number | null;
+      cache_hit_rate: number | null;
+      configured_cost_cny: number;
+    }[];
   };
   quality: {
     sessions: number;
@@ -49,6 +77,49 @@ export interface OpsSummaryData {
     success_rate: number | null;
     spans: number;
     span_error_rate: number | null;
+  };
+  trajectory?: {
+    router_tiers: Record<string, number>;
+    clarification_rate: number | null;
+    rag: {
+      calls: number;
+      empty_rate: number | null;
+      abstention_rate: number | null;
+      rewrite_rate: number | null;
+      avg_ms: number | null;
+      p95_ms: number | null;
+    };
+    react: {
+      turns: number;
+      avg_rounds: number | null;
+      avg_tool_calls: number | null;
+      budget_hit_rate: number | null;
+      stop_reasons: Record<string, number>;
+    };
+    tools: {
+      tool: string;
+      calls: number;
+      errors: number;
+      error_rate: number;
+      truncated_rate: number;
+      avg_ms: number;
+    }[];
+    self_heal_count: number;
+    self_heal_by_kind: Record<string, number>;
+    compactions: number;
+    hitl: {
+      total: number;
+      approval_rate: number | null;
+      by_status: Record<string, number>;
+    };
+  };
+  feedback?: {
+    total: number;
+    up: number;
+    down: number;
+    positive_rate: number | null;
+    top_reason_tags: { tag: string; count: number }[];
+    implicit_negative: Record<string, number>;
   };
   trend: {
     date: string;

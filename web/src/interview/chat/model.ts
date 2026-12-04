@@ -198,8 +198,19 @@ export interface ToolProposalBlock {
   revision: number;
 }
 
+export type MessageFeedbackReason = "inaccurate" | "off_topic" | "too_slow" | "bad_format";
+
+export interface MessageFeedbackData {
+  rating: "up" | "down";
+  reason_tag?: MessageFeedbackReason | null;
+  note?: string | null;
+  updated_at?: string | null;
+}
+
 export interface Message {
   workflow?: WorkflowMessageScope;
+  feedback?: MessageFeedbackData | null;
+  created_at?: string;
   id: number;
   role: "user" | "assistant";
   agent_role?: Role | null;

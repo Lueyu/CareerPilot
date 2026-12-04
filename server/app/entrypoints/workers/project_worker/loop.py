@@ -122,12 +122,20 @@ async def serve(
             await _sleep_or_stop(30, stop_event)
     scheduler=asyncio.create_task(scheduler_loop()) if not once else None
     presence=asyncio.create_task(worker_presence(factory,worker_id,heartbeat_seconds,stop_event))
+    from app.ai.telemetry.metrics import disable_worker_metric_rollup, enable_worker_metric_rollup, flush_worker_metric_rollups
+    enable_worker_metric_rollup(worker_id)
     next_outbox_sweep=0.0
+    next_metrics_flush=0.0
     try:
         while not _stopping():
             if not await allowed():
                 return
             await announce_worker()
+            if time.monotonic()>=next_metrics_flush:
+                with suppress(Exception):
+                    async with factory() as metrics_session:
+                        await flush_worker_metric_rollups(metrics_session)
+                next_metrics_flush=time.monotonic()+15.0
             from app.domains.assessment import jobs as assessment_jobs
             from app.domains.assessment import worker as assessment_worker
             if time.monotonic()>=next_outbox_sweep:
@@ -191,6 +199,11 @@ async def serve(
             with suppress(Exception):
                 async with asyncio.timeout(2):
                     await pw.worker_heartbeat(factory, worker_id, step_id=None)
+        with suppress(Exception):
+            async with asyncio.timeout(2):
+                async with factory() as final_metrics_session:
+                    await flush_worker_metric_rollups(final_metrics_session)
+        disable_worker_metric_rollup()
 
 def main():
     from app.config import get_settings

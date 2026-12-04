@@ -21,7 +21,9 @@ type ReproLayerTab = "all" | "input" | "raw_output" | "validation" | "context";
 const WINDOW_OPTIONS = [7, 14, 30, 90] as const;
 
 const BATCH_SLICE_OPTIONS = [
-  { key: "kpi", label: "性能 KPI (TTFT/P95)" },
+  { key: "kpi", label: "性能 KPI (TTFT/P95/KV-Cache)" },
+  { key: "trajectory", label: "Agent 轨迹 (ReAct/RAG/HITL)" },
+  { key: "feedback", label: "用户显式与隐式反馈" },
   { key: "funnel", label: "出卷质量漏斗" },
   { key: "errors", label: "高频报错与失败字段" },
   { key: "repairs", label: "规范化自动修复" },
@@ -593,18 +595,83 @@ export default function DevTelemetryPage() {
 
                 <article className="cp-dev-kpi-card" data-testid="kpi-tokens-cost">
                   <span className="cp-dev-kpi-label">
-                    <span>Token 与估算费用</span>
+                    <span>Token · KV-Cache · 费用</span>
                     <span className="cp-dev-tag-chip">近 {days}D</span>
                   </span>
                   <strong className="cp-dev-kpi-value cp-dev-tabular">
                     {fmtNum(agent?.tokens?.total)}
                   </strong>
                   <span className="cp-dev-kpi-sub cp-dev-tabular">
-                    已定价 {fmtCny(agent?.configured_cost_cny)} · Token-Only 调用{" "}
-                    {fmtNum(agent?.unknown_cost_calls)}
+                    Cache 命中{" "}
+                    {agent?.cache_hit_rate != null ? `${(agent.cache_hit_rate * 100).toFixed(1)}%` : "--"} · 省{" "}
+                    {fmtCny(agent?.cache_savings_cny ?? 0)} · 已定价 {fmtCny(agent?.configured_cost_cny)}
                   </span>
                 </article>
               </section>
+
+              {/* Agent Trajectory & User Reward Signals (M1) */}
+              {(summary?.trajectory || summary?.feedback) && (
+                <section className="cp-dev-card" data-testid="agent-trajectory-feedback-card">
+                  <div className="cp-dev-card-head">
+                    <div>
+                      <h3>主 Agent 轨迹效率与用户反馈信号</h3>
+                      <span className="cp-dev-card-sub">
+                        ReAct 轮数/撞墙率 · Hybrid RAG 拒答/改写 · HITL 采纳率 · 显式赞踩与隐式负反馈
+                      </span>
+                    </div>
+                    <span className="cp-dev-tag-chip cp-dev-tabular">
+                      自愈 {summary?.trajectory?.self_heal_count ?? 0} · 压缩 {summary?.trajectory?.compactions ?? 0}
+                    </span>
+                  </div>
+                  <div className="cp-dev-kpi-grid">
+                    <article className="cp-dev-kpi-card">
+                      <span className="cp-dev-kpi-label">
+                        <span>ReAct 预算撞墙率</span>
+                        <span className="cp-dev-tag-chip">{summary?.trajectory?.react?.turns ?? 0} 轮次</span>
+                      </span>
+                      <strong className="cp-dev-kpi-value cp-dev-tabular">
+                        {fmtPct(summary?.trajectory?.react?.budget_hit_rate)}
+                      </strong>
+                      <span className="cp-dev-kpi-sub cp-dev-tabular">
+                        平均轮数 {summary?.trajectory?.react?.avg_rounds ?? "--"} · 工具调用{" "}
+                        {summary?.trajectory?.react?.avg_tool_calls ?? "--"}
+                      </span>
+                    </article>
+
+                    <article className="cp-dev-kpi-card">
+                      <span className="cp-dev-kpi-label">
+                        <span>Hybrid RAG 拒答 / 改写</span>
+                        <span className="cp-dev-tag-chip">{summary?.trajectory?.rag?.calls ?? 0} 次</span>
+                      </span>
+                      <strong className="cp-dev-kpi-value cp-dev-tabular">
+                        {fmtPct(summary?.trajectory?.rag?.abstention_rate)}
+                      </strong>
+                      <span className="cp-dev-kpi-sub cp-dev-tabular">
+                        空召回 {fmtPct(summary?.trajectory?.rag?.empty_rate)} · 改写{" "}
+                        {fmtPct(summary?.trajectory?.rag?.rewrite_rate)} · P95{" "}
+                        {fmtMs(summary?.trajectory?.rag?.p95_ms)}
+                      </span>
+                    </article>
+
+                    <article className="cp-dev-kpi-card">
+                      <span className="cp-dev-kpi-label">
+                        <span>用户显式好评率 & HITL</span>
+                        <span className="cp-dev-tag-chip">
+                          赞 {summary?.feedback?.up ?? 0} / 踩 {summary?.feedback?.down ?? 0}
+                        </span>
+                      </span>
+                      <strong className="cp-dev-kpi-value cp-dev-tabular">
+                        {fmtPct(summary?.feedback?.positive_rate)}
+                      </strong>
+                      <span className="cp-dev-kpi-sub cp-dev-tabular">
+                        HITL 采纳 {fmtPct(summary?.trajectory?.hitl?.approval_rate)} · 重生成{" "}
+                        {summary?.feedback?.implicit_negative?.["chat.regenerate"] ?? 0} · 中断{" "}
+                        {summary?.feedback?.implicit_negative?.["chat.stop_stream"] ?? 0}
+                      </span>
+                    </article>
+                  </div>
+                </section>
+              )}
 
               {/* AI Exam Quality Funnel & Daily Trend */}
               <section className="cp-dev-card">

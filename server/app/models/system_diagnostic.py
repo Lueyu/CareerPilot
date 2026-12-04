@@ -23,6 +23,8 @@ class SystemDiagnostic(Base):
         Index("ix_sys_diag_outcome_created", "outcome", "created_at"),
         Index("ix_sys_diag_model_created", "model", "created_at"),
         Index("ix_sys_diag_source_task", "source_task_id"),
+        Index("ix_sys_diag_release_created", "release_sha", "created_at"),
+        Index("ix_sys_diag_exp_variant", "experiment_id", "variant", "created_at"),
     )
 
     CATEGORY_EXAM_GENERATION = "exam_generation"
@@ -31,6 +33,10 @@ class SystemDiagnostic(Base):
     CATEGORY_PODCAST = "podcast"
     CATEGORY_API_ERROR = "api_error"
     CATEGORY_BILLING_OVERRUN = "billing_overrun"
+    CATEGORY_STUDY_CHAT = "study_chat"
+    CATEGORY_RAG_MISS = "rag_miss"
+    CATEGORY_ROUTING_LOW_CONF = "routing_low_conf"
+    CATEGORY_ONLINE_EVAL = "online_eval"
 
     OUTCOME_AI_FIRST_PASS = "ai_first_pass"
     OUTCOME_AI_REPAIRED_PASS = "ai_repaired_pass"
@@ -52,6 +58,9 @@ class SystemDiagnostic(Base):
     base_url_host: Mapped[str | None] = mapped_column(String(160), nullable=True)
     prompt_bundle_version: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     prompt_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    release_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    experiment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    variant: Mapped[str | None] = mapped_column(String(16), nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     ttft_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     user_action: Mapped[str | None] = mapped_column(String(32), nullable=True)

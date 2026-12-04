@@ -310,7 +310,40 @@ async def reconcile(factory):
                 run.error_category=failed[0].error_category;run.error=failed[0].error
                 exam.score=None;exam.gained_points=None
                 exam.summary={'score':None,'scoring_failed':[s.order_no for s in failed],'scoring_task_id':run.id}
-                await session.commit();continue
+                failed_snapshot=[(s.order_no, s.error_category, s.error) for s in failed[:8]]
+                ws_id=run.workspace_id
+                run_code=str(run.id)
+                err_cat=str(failed[0].error_category or 'SCORING_FAILED')
+                await session.commit()
+                try:
+                    from app.ai.telemetry.diagnostics import record_diagnostic
+                    from app.models.system_diagnostic import SystemDiagnostic
+
+                    await record_diagnostic(
+                        category=SystemDiagnostic.CATEGORY_EXAM_SCORING,
+                        outcome=SystemDiagnostic.OUTCOME_FAILED,
+                        severity='warning' if review else 'critical',
+                        workspace_id=ws_id,
+                        source_task_id=f'scoring_run:{run_code}',
+                        error_code=err_cat[:64],
+                        summary={
+                            'run_id': run_code,
+                            'exam_id': exam.id,
+                            'run_status': run.status,
+                            'failed_step_count': len(failed),
+                            'failed_orders': [o for o, _, _ in failed_snapshot],
+                        },
+                        repro_payload={
+                            'input': {'exam_id': exam.id, 'run_id': run_code, 'mode': run.mode},
+                            'validation': [
+                                {'passed': False, 'order_no': o, 'error_category': ec, 'error': str(e or '')[:300]}
+                                for o, ec, e in failed_snapshot
+                            ],
+                        },
+                    )
+                except Exception:
+                    pass
+                continue
             publication_token=_begin_publication(run,exam)
             await session.commit()
         if publication_token:

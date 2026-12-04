@@ -62,7 +62,9 @@ import {
 } from "./model";
 import { Flashcards, PracticeCard } from "./PracticeCards";
 import { ConditionalWorkflowBanner } from "./ConditionalWorkflowBanner";
+import { MessageFeedbackBar } from "./MessageFeedbackBar";
 import { ToolProposalCard } from "./ToolProposalCard";
+import { track } from "../../telemetry";
 import { Card } from "./ui";
 import { notifyHistory, sessionPath, sessionsPath, useConversation } from "./useConversation";
 import "./chat.css";
@@ -794,6 +796,9 @@ function Conversation({
         session?.active_mode &&
         session.active_mode !== "free"
       ) {
+        if (session.active_mode === "mock") {
+          try { track("mock.abandon", undefined, { reason: "role_switch" }); } catch { /* best-effort */ }
+        }
         await perform(async () => {
           await api.patch(sessionPath(sessionId), { active_mode: "free" });
           await moveTo(sessionId);
@@ -810,7 +815,17 @@ function Conversation({
       session?.active_mode &&
       session.active_mode !== "free"
     ) {
+      if (session.active_mode === "mock") {
+        try { track("mock.abandon", undefined, { reason: "coach_reset" }); } catch { /* best-effort */ }
+      }
       await api.patch(sessionPath(sessionId), { active_mode: "free" }).catch(() => {});
+    }
+    const lastCompleted = [...messages].reverse().find((m) => m.role === "assistant" && m.status === "completed");
+    if (lastCompleted?.created_at) {
+      const ageMs = Date.now() - Date.parse(lastCompleted.created_at);
+      if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 30_000) {
+        try { track("chat.quick_reask", undefined, { age_ms: Math.round(ageMs) }); } catch { /* best-effort */ }
+      }
     }
     if (await sendMessage(parsed.content, parsed.role, { fromComposer: true })) {
       setPalette(false);
@@ -820,6 +835,11 @@ function Conversation({
 
   async function changeReply(message: Message, operation: "interrupt" | "retry") {
     if (!sessionId) return;
+    try {
+      track(operation === "interrupt" ? "chat.stop_stream" : "chat.regenerate", undefined, {
+        message_id: message.id,
+      });
+    } catch { /* best-effort */ }
     await perform(async () => {
       await api.post(
         sessionPath(sessionId) +
@@ -1336,6 +1356,14 @@ function Conversation({
                           )}
                           {text && !message.workflow && message.status === "completed" && sessionId && (
                             <SaveNote sessionId={sessionId} messageId={message.id} />
+                          )}
+                          {message.status === "completed" && sessionId && (
+                            <MessageFeedbackBar
+                              sessionId={sessionId}
+                              messageId={message.id}
+                              initial={message.feedback ?? null}
+                              english={english}
+                            />
                           )}
                           <div className="ia-minimal-more-wrap">
                             <button

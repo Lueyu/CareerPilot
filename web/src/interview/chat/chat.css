@@ -2487,6 +2487,69 @@
   position: relative;
 }
 
+/* M1 Explicit Message Feedback Bar (Figma 306:680) */
+.ia-msg-feedback {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ia-msg-feedback-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ia-chat button.ia-msg-fb-btn.is-up {
+  color: var(--cp-success, #16a34a);
+  background: color-mix(in srgb, var(--cp-success, #16a34a) 12%, transparent);
+  border-color: color-mix(in srgb, var(--cp-success, #16a34a) 45%, transparent);
+}
+
+.ia-chat button.ia-msg-fb-btn.is-down {
+  color: var(--cp-danger, #dc2626);
+  background: color-mix(in srgb, var(--cp-danger, #dc2626) 12%, transparent);
+  border-color: color-mix(in srgb, var(--cp-danger, #dc2626) 45%, transparent);
+}
+
+.ia-msg-feedback-reasons {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--cp-radius-md, 10px);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-subtle, rgba(148, 163, 184, 0.08));
+}
+
+.ia-msg-feedback-prompt {
+  font-size: 12px;
+  color: var(--cp-text-secondary);
+}
+
+.ia-chat button.ia-msg-reason-chip {
+  padding: 3px 9px;
+  font-size: 12px;
+  border-radius: 999px;
+  border: 1px solid var(--cp-border-subtle);
+  background: transparent;
+  color: var(--cp-text-secondary);
+  cursor: pointer;
+}
+
+.ia-chat button.ia-msg-reason-chip.is-selected {
+  color: var(--cp-danger, #dc2626);
+  border-color: color-mix(in srgb, var(--cp-danger, #dc2626) 55%, transparent);
+  background: color-mix(in srgb, var(--cp-danger, #dc2626) 14%, transparent);
+}
+
+.ia-msg-feedback-error {
+  font-size: 12px;
+  color: var(--cp-danger, #dc2626);
+}
+
 .ia-minimal-more-menu {
   position: absolute;
   left: 0;

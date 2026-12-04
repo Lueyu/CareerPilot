@@ -6,7 +6,9 @@ from typing import Any
 
 from app.models.system_diagnostic import SystemDiagnostic
 
-_VALID_INCLUDE_SLICES = frozenset({"kpi", "funnel", "errors", "repairs", "models", "billing", "samples"})
+_VALID_INCLUDE_SLICES = frozenset({
+    "kpi", "funnel", "errors", "repairs", "models", "billing", "samples", "trajectory", "feedback",
+})
 _VALID_LAYERS = frozenset({"input", "raw_output", "validation", "context"})
 
 _TEMPLATE_META: dict[str, dict[str, str]] = {
@@ -75,23 +77,52 @@ def _related_files_for_diagnostic(diag: SystemDiagnostic) -> list[str]:
     files: list[str] = []
     if cat == SystemDiagnostic.CATEGORY_EXAM_GENERATION or "LIVE" in code:
         files.extend([
-            "server/app/services/interview_exam.py",
-            "server/app/services/live_exam_tasks.py",
+            "server/app/domains/assessment/exams/normalizer.py",
+            "server/app/domains/assessment/exams/validator.py",
+            "server/app/domains/assessment/live_tasks/runner.py",
         ])
         if any("blank" in f or "rubric" in f or "options" in f for f in fields):
-            files.append("server/app/services/prompt_registry.py")
+            files.append("server/app/ai/llm/prompts/registry.py")
+    elif cat == SystemDiagnostic.CATEGORY_STUDY_CHAT:
+        files.extend([
+            "server/app/domains/study/chat/orchestrator.py",
+            "server/app/ai/harness/loop/react.py",
+            "server/app/domains/study/chat/streaming.py",
+        ])
+    elif cat == SystemDiagnostic.CATEGORY_RAG_MISS:
+        files.extend([
+            "server/app/ai/rag/knowledge_v2.py",
+            "server/app/ai/rag/pipeline.py",
+            "server/app/ai/rag/query_rewriter.py",
+        ])
+    elif cat == SystemDiagnostic.CATEGORY_ROUTING_LOW_CONF:
+        files.extend([
+            "server/app/ai/harness/routing/router.py",
+            "server/app/ai/harness/routing/intent_routing_v1.json",
+        ])
+    elif cat == SystemDiagnostic.CATEGORY_EXAM_SCORING:
+        files.extend([
+            "server/app/domains/assessment/worker/executor.py",
+            "server/app/domains/assessment/grading/scorer.py",
+            "server/app/ai/eval/rubric_judge.py",
+        ])
+    elif cat == SystemDiagnostic.CATEGORY_ONLINE_EVAL:
+        files.extend([
+            "server/app/ai/rsi/online_judge.py",
+            "server/app/domains/study/chat/prompt_composer.py",
+        ])
     elif cat == SystemDiagnostic.CATEGORY_BILLING_OVERRUN or "BILLING" in code or "BUDGET" in code:
-        files.append("server/app/services/private_model_billing.py")
+        files.append("server/app/ai/llm/billing/ledger.py")
     elif "LLM" in code:
         files.extend([
-            "server/app/services/llm.py",
-            "server/app/services/llm_dialect.py",
-            "server/app/services/structured_output.py",
+            "server/app/ai/llm/adapter/client.py",
+            "server/app/ai/llm/dialect.py",
+            "server/app/ai/llm/structured_output.py",
         ])
     else:
         files.extend([
-            "server/app/api/errors.py",
-            "server/app/services/live_exam_tasks.py",
+            "server/app/platform/errors/http.py",
+            "server/app/domains/assessment/live_tasks/runner.py",
         ])
     # Deduplicate preserving order
     return list(dict.fromkeys(files))
@@ -113,6 +144,57 @@ def _attribute_diagnostic(diag: SystemDiagnostic) -> dict[str, Any]:
         any(r in ("length", "max_tokens", "output_truncated") for r in finish_reasons)
         or any(str(r.get("finish_reason") or "").lower() == "length" for r in llm_rounds if isinstance(r, dict))
     )
+
+    if diag.category == SystemDiagnostic.CATEGORY_STUDY_CHAT:
+        stop_reason = summary.get("stop_reason")
+        if code.startswith("USER_FEEDBACK_"):
+            return {
+                "rule_id": "study_chat_user_negative_feedback",
+                "severity": "warning",
+                "headline": f"用户对 AI 教练回复点踩（{code}）",
+                "cause": f"用户主动标记回复存在质量问题（reason_tag={summary.get('reason_tag') or 'unspecified'}）。",
+                "suggestion": "结合 4 层上下文与检索来源提取为离线 RSI 回归用例，检查 Prompt 约束或 RAG 召回质量。",
+                "related_files": _related_files_for_diagnostic(diag),
+            }
+        if stop_reason and stop_reason != "completed":
+            return {
+                "rule_id": "study_chat_react_budget_hit",
+                "severity": "warning",
+                "headline": f"ReAct 工具循环触发硬预算上限（stop_reason={stop_reason}）",
+                "cause": f"本轮消耗 {summary.get('rounds_used', '?')} 轮 / {summary.get('tool_calls_executed', '?')} 次工具调用，未能自然收束。",
+                "suggestion": "检查工具描述是否存在歧义导致重复调用，或通过 Tier 1 灰度微调 ReAct 轮数与输出截断预算。",
+                "related_files": _related_files_for_diagnostic(diag),
+            }
+
+    if diag.category == SystemDiagnostic.CATEGORY_RAG_MISS:
+        return {
+            "rule_id": "rag_abstention_or_empty_recall",
+            "severity": "warning",
+            "headline": f"混合检索零命中或触发拒答门控（top_ce={summary.get('top_ce_score')}）",
+            "cause": f"BM25={summary.get('bm25_candidates', 0)} / Dense={summary.get('dense_candidates', 0)} / Rerank通过={summary.get('rerank_passed', 0)}。",
+            "suggestion": "检查查询改写、切块覆盖与 MIN_CE_ANSWERABLE_SCORE 阈值，并将该查询沉淀进 RAG 回归集。",
+            "related_files": _related_files_for_diagnostic(diag),
+        }
+
+    if diag.category == SystemDiagnostic.CATEGORY_ROUTING_LOW_CONF:
+        return {
+            "rule_id": "routing_low_confidence_clarification",
+            "severity": "warning",
+            "headline": f"意图路由落入低置信澄清门控（confidence={summary.get('confidence')}）",
+            "cause": f"来源={summary.get('source', 'unknown')}，候选意图存在竞争或置信度不足。",
+            "suggestion": "将该口语表达加入路由评测集并补充确定性规则或优化 Flash 路由 Prompt 边界说明。",
+            "related_files": _related_files_for_diagnostic(diag),
+        }
+
+    if diag.category == SystemDiagnostic.CATEGORY_EXAM_SCORING:
+        return {
+            "rule_id": "exam_scoring_pipeline_failure",
+            "severity": "critical",
+            "headline": f"评分流水线异常终止（{diag.error_code or diag.outcome}）",
+            "cause": f"共 {summary.get('failed_step_count', '?')} 道题评分步骤失败或需人工复核。",
+            "suggestion": "展开 validation 明细检查 JSON/引用校验失败原因，必要时收紧 Rubric Judge Prompt。",
+            "related_files": _related_files_for_diagnostic(diag),
+        }
 
     if diag.category == SystemDiagnostic.CATEGORY_BILLING_OVERRUN:
         overrun = summary.get("overrun_cny")
