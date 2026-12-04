@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
+import shutil
 import subprocess
 from uuid import uuid4
 
@@ -344,6 +346,17 @@ async def test_watchdog_tier1_atomic_rollback_and_tier2_soak_lifecycle(
     assert "ROLLBACK_DRY_RUN=OK" in ev.detail["rollback_script"]["stdout"]
 
 
+def _ps_cmd(script: Path, *args: str) -> list[str]:
+    shell = shutil.which("powershell") or shutil.which("pwsh")
+    if not shell:
+        pytest.skip("Neither powershell nor pwsh available in PATH")
+    cmd = [shell, "-NoProfile"]
+    if os.name == "nt":
+        cmd.extend(["-ExecutionPolicy", "Bypass"])
+    cmd.extend(["-File", str(script), *args])
+    return cmd
+
+
 def test_powershell_write_meta_and_rollback_preserves_env_and_venv(tmp_path: Path):
     """Real PowerShell test against isolated temp directories: restores server+web while preserving .env/.venv/logs."""
     install_dir = tmp_path / "app"
@@ -368,13 +381,8 @@ def test_powershell_write_meta_and_rollback_preserves_env_and_venv(tmp_path: Pat
 
     # 1. Write RELEASE_META.json via write-release-meta.ps1
     meta_proc = subprocess.run(
-        [
-            "powershell",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(WRITE_META_SCRIPT),
+        _ps_cmd(
+            WRITE_META_SCRIPT,
             "-InstallDir",
             str(install_dir),
             "-ReleaseSha",
@@ -383,7 +391,7 @@ def test_powershell_write_meta_and_rollback_preserves_env_and_venv(tmp_path: Pat
             "0001112223",
             "-PreviousBackupDir",
             str(backup_dir),
-        ],
+        ),
         capture_output=True,
         text=True,
         timeout=30,
@@ -393,17 +401,12 @@ def test_powershell_write_meta_and_rollback_preserves_env_and_venv(tmp_path: Pat
 
     # 2. Run rollback-release.ps1 reading BackupDir from RELEASE_META.json with -SkipServiceRestart
     rb_proc = subprocess.run(
-        [
-            "powershell",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(ROLLBACK_SCRIPT),
+        _ps_cmd(
+            ROLLBACK_SCRIPT,
             "-InstallDir",
             str(install_dir),
             "-SkipServiceRestart",
-        ],
+        ),
         capture_output=True,
         text=True,
         timeout=30,

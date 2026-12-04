@@ -194,6 +194,7 @@ async def record_diagnostic(
     release_sha: str | None = None,
     experiment_id: int | None = None,
     variant: str | None = None,
+    session_factory: Any | None = None,
 ) -> int | None:
     """Persist one redacted 4-layer diagnostic row inside an isolated transaction."""
     try:
@@ -206,7 +207,8 @@ async def record_diagnostic(
         safe_summary = redact_sensitive_payload(dict(summary or {}), max_str_bytes=4096)
         safe_repro = redact_sensitive_payload(dict(repro_payload or {}), max_str_bytes=MAX_RAW_OUTPUT_BYTES)
         now_utc = dt.datetime.now(dt.timezone.utc)
-        async with app_db.SessionLocal.begin() as db:
+        factory = session_factory or app_db.SessionLocal
+        async with factory.begin() as db:
             row = SystemDiagnostic(
                 created_at=now_utc,
                 category=str(category)[:32],

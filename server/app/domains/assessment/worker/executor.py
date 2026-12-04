@@ -280,28 +280,30 @@ async def _publish(factory,run_id,token):
         try:
             from app.ai.rsi.online_judge import enqueue_rsi_eval_job
 
-            await enqueue_rsi_eval_job(
-                target_kind="exam_scoring",
-                target_id=f"scoring_run:{run.id}",
-                workspace_id=ws.id,
-                payload_snapshot={
-                    "run_id": str(run.id),
-                    "exam_id": exam.id,
-                    "mode": run.mode,
-                    "score": exam.score,
-                    "gained_points": exam.gained_points,
-                    "total_points": exam.total_points,
-                    "step_results": [
-                        {
-                            "order_no": s.order_no,
-                            "points": (s.result_json or {}).get("points"),
-                            "max_points": (s.result_json or {}).get("max_points"),
-                            "verdict": (s.result_json or {}).get("verdict"),
-                        }
-                        for s in rows[:12]
-                    ],
-                },
-            )
+            async with factory.begin() as eval_session:
+                await enqueue_rsi_eval_job(
+                    target_kind="exam_scoring",
+                    target_id=f"scoring_run:{run.id}",
+                    workspace_id=ws.id,
+                    session=eval_session,
+                    payload_snapshot={
+                        "run_id": str(run.id),
+                        "exam_id": exam.id,
+                        "mode": run.mode,
+                        "score": exam.score,
+                        "gained_points": exam.gained_points,
+                        "total_points": exam.total_points,
+                        "step_results": [
+                            {
+                                "order_no": s.order_no,
+                                "points": (s.result_json or {}).get("points"),
+                                "max_points": (s.result_json or {}).get("max_points"),
+                                "verdict": (s.result_json or {}).get("verdict"),
+                            }
+                            for s in rows[:12]
+                        ],
+                    },
+                )
         except Exception:
             pass
 
@@ -353,6 +355,7 @@ async def reconcile(factory):
                         workspace_id=ws_id,
                         source_task_id=f'scoring_run:{run_code}',
                         error_code=err_cat[:64],
+                        session_factory=factory,
                         summary={
                             'run_id': run_code,
                             'exam_id': exam.id,

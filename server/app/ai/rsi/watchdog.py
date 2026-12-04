@@ -17,7 +17,9 @@ import argparse
 import asyncio
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
+import shutil
 import ssl
 import subprocess
 import sys
@@ -312,18 +314,20 @@ def invoke_tier2_rollback_script(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Run PowerShell rollback-release.ps1 for Tier 2 release soak breaches."""
-    cmd = [
-        "powershell",
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
+    shell = shutil.which("powershell") or shutil.which("pwsh")
+    if not shell:
+        raise FileNotFoundError("Neither 'powershell' nor 'pwsh' found in PATH")
+    cmd = [shell, "-NoProfile"]
+    if os.name == "nt":
+        cmd.extend(["-ExecutionPolicy", "Bypass"])
+    cmd.extend([
         "-File",
         str(script_path),
         "-InstallDir",
         str(install_dir),
         "-BackupDir",
         str(backup_dir),
-    ]
+    ])
     if dry_run:
         cmd.append("-DryRun")
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
