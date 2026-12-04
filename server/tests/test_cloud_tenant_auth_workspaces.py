@@ -16,10 +16,10 @@ from app.models import AppSetting, Evidence, User, Workspace, WorkspaceMember
 from app.models.assessment import AssessmentJudgeCache
 from app.models.auth import AuthAccount, AuthSession, AuthThrottle, OAuthState, UserIdentity
 from app.models.private_model import PrivateModelCall
-from app.services.auth_accounts import _create_account_record
-from app.services.llm import LLM_SHARING_SETTING_KEY, set_llm_config_cache
-from app.services.private_model_billing import CHINA
-from app.services.workspaces import ensure_personal_workspace
+from app.platform.auth.registration import _create_account_record
+from app.ai.llm.adapter import LLM_SHARING_SETTING_KEY, set_llm_config_cache
+from app.ai.llm.billing import CHINA
+from app.platform.workspace.setup import ensure_personal_workspace
 from tests.credential_fixtures import enroll_token
 
 

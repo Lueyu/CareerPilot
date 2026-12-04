@@ -21,23 +21,11 @@ from app.models import (
     StudySession,
     Workspace,
 )
-from app.services.industry_taxonomy import (
-    INDUSTRIES,
-    SENIORITY_LEVELS,
-    ensure_workspace_skills,
-    get_industry_meta,
-    normalize_industry_key,
-    serialize_workspace_skills,
-    sync_workspace_skills_from_profile,
-)
-from app.services.llm import get_workspace_llm_config
-from app.services.llm_presets import detect_preset_id, serialize_presets
-from app.services.local_credentials import AuthenticatedPrincipal
-from app.services.starter_pack_generator import (
-    _serialize_starter_question,
-    generate_tailored_starter_pack,
-    list_starter_pack_items,
-)
+from app.domains.bank.taxonomy import INDUSTRIES, SENIORITY_LEVELS, ensure_workspace_skills, get_industry_meta, normalize_industry_key, serialize_workspace_skills, sync_workspace_skills_from_profile
+from app.ai.llm.adapter import get_workspace_llm_config
+from app.ai.llm.presets import detect_preset_id, serialize_presets
+from app.platform.auth.local_credentials import AuthenticatedPrincipal
+from app.domains.bank.starter_pack import _serialize_starter_question, generate_tailored_starter_pack, list_starter_pack_items
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
 

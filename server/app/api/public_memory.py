@@ -8,17 +8,17 @@ from pydantic import BaseModel, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.public_auth import current_workspace
 from app.db import get_session
 from app.models import Event, MemoryItem, Question, Workspace
 
+from app.domains.public.memory_context import MEMORY_TYPE, confirmed_context, memory_query, memory_view
 router = APIRouter()
 Db = Annotated[AsyncSession, Depends(get_session)]
 Owner = Annotated[Workspace, Depends(current_workspace)]
 EntryText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2400)]
 MEMORY_TYPE = "InterviewExperience"
-
 
 class Experience(BaseModel):
     text: EntryText
@@ -29,25 +29,6 @@ class Experience(BaseModel):
 class Feedback(BaseModel):
     question_id: int
     text: EntryText
-
-
-def memory_query(workspace_id):
-    return select(MemoryItem).where(
-        MemoryItem.workspace_id == workspace_id,
-        MemoryItem.mtype == MEMORY_TYPE,
-        MemoryItem.status == MemoryItem.STATUS_ACTIVE,
-        MemoryItem.confirmed_at.is_not(None),
-    )
-
-
-def memory_view(row):
-    return {"id": row.id, "text": row.content, "confirmed_at": row.confirmed_at,
-            "source": "user_statement", "revision": row.revision}
-
-
-async def confirmed_context(db: AsyncSession, workspace_id: int) -> list[str]:
-    query = memory_query(workspace_id).order_by(MemoryItem.confirmed_at.desc(), MemoryItem.id.desc()).limit(16)
-    return [row.content for row in (await db.scalars(query)).all()]
 
 
 @router.get("/privacy")
@@ -113,7 +94,7 @@ async def submit_feedback(body: Feedback, db: Db, ws: Owner):
 async def download_export(db: Db, ws: Owner):
     from app.api.public_coach import export_coach
     from app.api.public_library import export_library
-    from app.services.daily_learning_plan import PREFERENCE_KEY
+    from app.domains.learning.daily_plan import PREFERENCE_KEY
 
     feedback = await db.scalars(select(Event).where(
         Event.workspace_id == ws.id, Event.kind == "seed.question_feedback").order_by(Event.id))

@@ -4,8 +4,8 @@ from copy import deepcopy
 
 import pytest
 
-from app.services import project_autopilot_engine as engine
-from app.services.llm import LLMCallResult
+from app.domains.project import autopilot as engine
+from app.ai.llm.adapter import LLMCallResult
 
 SHA = 'a' * 40
 

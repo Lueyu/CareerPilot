@@ -9,8 +9,8 @@ import pytest
 from test_llm_stream_transport import CONFIG, DONE, Body, frame, install
 
 from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
-from app.services import model_outbound
-from app.services.llm import AgentAdapter
+from app.platform.security import outbound as model_outbound
+from app.ai.llm.adapter import AgentAdapter
 
 
 @asynccontextmanager
@@ -59,7 +59,7 @@ async def loopback(monkeypatch,mode):
         prepared.timeout=kwargs['timeout']
         prepared.event_hooks=kwargs.get('event_hooks',{})
         return prepared
-    monkeypatch.setattr('app.services.llm.model_client',lambda value, **kw: client(**kw))
+    monkeypatch.setattr('app.ai.llm.adapter.model_client',lambda value, **kw: client(**kw))
     try:
         yield {**CONFIG,'base_url':f'http://127.0.0.1:{port}/v1'},requests,io_timeouts
     finally:
@@ -72,7 +72,7 @@ async def loopback(monkeypatch,mode):
 @pytest.mark.asyncio
 async def test_stream_activity_can_outlast_io_timeout_within_explicit_total(monkeypatch):
     async with loopback(monkeypatch,'complete') as (config,requests,timeouts):
-        from app.services.llm import prompt_messages
+        from app.ai.llm.adapter import prompt_messages
         adapter=AgentAdapter();started=time.monotonic()
         result=await adapter.complete(prompt_messages('exact system','exact user'),cfg=config,json_mode=True,timeout=.08,stream=True,total_timeout=.75)
         elapsed=time.monotonic()-started
@@ -84,7 +84,7 @@ async def test_stream_activity_can_outlast_io_timeout_within_explicit_total(monk
 
 @pytest.mark.asyncio
 async def test_stream_idle_still_hits_io_timeout_before_larger_total(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     async with loopback(monkeypatch,'idle') as (config,requests,timeouts):
         adapter=AgentAdapter();started=time.monotonic()
         res = await adapter.complete(prompt_messages('s','u'),cfg=config,timeout=.05,stream=True,total_timeout=.5)
@@ -97,7 +97,7 @@ async def test_stream_idle_still_hits_io_timeout_before_larger_total(monkeypatch
 @pytest.mark.asyncio
 @pytest.mark.parametrize('override',[None,.18])
 async def test_continuous_stream_activity_cannot_extend_default_or_explicit_total(monkeypatch,override):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     async with loopback(monkeypatch,'endless') as (config,requests,timeouts):
         adapter=AgentAdapter();started=time.monotonic()
         options={} if override is None else {'total_timeout':override}
@@ -114,7 +114,7 @@ async def test_continuous_stream_activity_cannot_extend_default_or_explicit_tota
     (True,MAX_STUDY_TIMEOUT_SECONDS + 0.01),(True,True),(True,'300'),(True,10**1000),(False,300),(False,.5)],
     ids=['zero','negative','infinity','negative-infinity','nan','over-cap','boolean','string','huge-int','nonstream-long','nonstream-short'])
 async def test_invalid_explicit_total_is_rejected_before_any_post(monkeypatch,stream,total):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     requests=install(monkeypatch,Body([frame('ok')+frame(finish='stop')+DONE]));adapter=AgentAdapter()
     res = await adapter.complete(prompt_messages('s','u'),cfg=CONFIG,timeout=180,stream=stream,total_timeout=total)
     assert not res.ok and res.content is None
@@ -125,7 +125,7 @@ async def test_invalid_explicit_total_is_rejected_before_any_post(monkeypatch,st
 @pytest.mark.asyncio
 @pytest.mark.parametrize('total',[None,300,600])
 async def test_valid_total_override_never_becomes_a_model_payload_parameter(monkeypatch,total):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     requests=install(monkeypatch,Body([frame('ok')+frame(finish='stop')+DONE]));adapter=AgentAdapter()
     res = await adapter.complete(prompt_messages('s','u'),cfg=CONFIG,json_mode=True,timeout=180,stream=True,total_timeout=total,reasoning_effort='low')
     assert res.ok and res.content=='ok'
@@ -135,7 +135,7 @@ async def test_valid_total_override_never_becomes_a_model_payload_parameter(monk
 
 @pytest.mark.asyncio
 async def test_explicit_none_preserves_nonstream_default_request(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     async def handler(request):
         return httpx.Response(200,json={'choices':[{'finish_reason':'stop','message':{'content':'ok'}}]})
     requests=install(monkeypatch,Body([]),handler=handler);adapter=AgentAdapter()
@@ -146,7 +146,7 @@ async def test_explicit_none_preserves_nonstream_default_request(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_first_content_guard_aborts_stream_that_never_emits_body(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     calls = []
 
     async def fake_record(self, **kwargs):
@@ -165,7 +165,7 @@ async def test_first_content_guard_aborts_stream_that_never_emits_body(monkeypat
 
 @pytest.mark.asyncio
 async def test_first_content_guard_allows_stream_with_visible_body(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     install(monkeypatch, Body([frame('ok') + frame(finish='stop') + DONE]))
     adapter = AgentAdapter()
     res = await adapter.complete(prompt_messages('s', 'u'), cfg=CONFIG, timeout=2, stream=True,
@@ -175,7 +175,7 @@ async def test_first_content_guard_allows_stream_with_visible_body(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_first_content_guard_requires_stream(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     adapter = AgentAdapter()
     res = await adapter.complete(prompt_messages('s', 'u'), cfg=CONFIG, first_content_timeout=1)
     assert not res.ok and res.content is None

@@ -164,7 +164,7 @@ async def test_unexpected_programming_error_is_not_readiness_false(probe_client,
     assert "http_unexpected_error" in caplog.text and "exception_type=ValueError" in caplog.text
     assert response.headers["x-request-id"] in caplog.text
     assert "programming defect" not in caplog.text
-    from app.readiness import readiness_response
+    from app.platform.runtime.readiness import readiness_response
 
     with pytest.raises(ValueError, match="programming defect"):
         await readiness_response("direct-fixture")

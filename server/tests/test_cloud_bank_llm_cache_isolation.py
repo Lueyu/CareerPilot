@@ -21,13 +21,13 @@ from app.models import AppSetting, Question, Skill, Trace, Workspace
 from app.models.assessment import AssessmentJudgeCache
 from app.models.auth import AuthAccount, AuthSession, AuthThrottle
 from app.models.private_model import PrivateModelCall
-from app.services.grading_cache import lookup_cached_judgement, store_cached_judgement
-from app.services.hybrid_rag import search_bank_paginated
-from app.services.llm import AgentAdapter, prompt_messages
-from app.services.podcast_content import PodcastScriptError, make_scripts
-from app.services.private_model_billing import BillingScope, BudgetPolicyError, reserve
-from app.services.repository_credentials import repository_credentials
-from app.services.secret_storage import seal_setting
+from app.domains.assessment.grading.cache import lookup_cached_judgement, store_cached_judgement
+from app.ai.rag import search_bank_paginated
+from app.ai.llm.adapter import AgentAdapter, prompt_messages
+from app.domains.podcast.content import PodcastScriptError, make_scripts
+from app.ai.llm.billing import BillingScope, BudgetPolicyError, reserve
+from app.platform.repos.credentials import repository_credentials
+from app.platform.auth.secret_storage import seal_setting
 
 
 @pytest_asyncio.fixture
@@ -316,7 +316,7 @@ async def test_shared_llm_daily_quota_aggregates_by_account_id_preventing_worksp
 
 @pytest.mark.asyncio
 async def test_grading_cache_is_strictly_scoped_by_workspace_id(db_session, clean_task2_state):
-    from app.services.assessment_rubric import JUDGE_VERSION, compile_rubric, validate_judgement
+    from app.ai.eval.rubric_contract import JUDGE_VERSION, compile_rubric, validate_judgement
 
     answer_text = "Clear explanation provided in detail with concrete NRR cohort metrics."
     rubric = compile_rubric(

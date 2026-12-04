@@ -14,7 +14,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.main import app
 from app.models import Exam, PodcastEpisode, PodcastSource, Project, ProjectAnalysis, ScoringRun, ScoringStep, AnalysisStep, Question
-from app.services.prometheus_metrics import normalize_http_path, record_llm_call
+from app.ai.telemetry.metrics import normalize_http_path, record_llm_call
 from credential_fixtures import enroll_token
 
 

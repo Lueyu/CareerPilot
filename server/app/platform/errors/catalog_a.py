@@ -1,0 +1,448 @@
+"""统一错误目录前半部分（计费、模型网关与上游错误规格）。"""
+from __future__ import annotations
+
+from app.platform.errors.types import (
+    _ACTION_BILLING,
+    _ACTION_MODEL_SETTINGS,
+    _ACTION_RETRY,
+    _L,
+    _PUBLIC_CONTACT_HINT,
+    ErrorActionSpec,
+    ErrorSpec,
+    LocalizedText,
+)
+
+ERROR_CATALOG_A: dict[str, ErrorSpec] = {
+    "MODEL_PRICE_REQUIRED": ErrorSpec(
+        code="MODEL_PRICE_REQUIRED",
+        category="billing",
+        default_status=503,
+        retryable=False,
+        title=_L("缺少模型单价配置", "Model pricing required"),
+        message=_L(
+            "模型{model_label}尚未配置单价，无法启动计费调用。",
+            "Model{model_label_en} has no configured price and cannot run metered calls.",
+        ),
+        hint=_L(
+            "请在模型高级设置中填写输入/输出单价（元/百万 token），或勾选“仅统计 token，不设金额上限”后再试。",
+            "Set input/output prices (CNY per 1M tokens) in Advanced model settings, or enable token-only mode.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+        action=_ACTION_BILLING,
+    ),
+    "DAILY_BUDGET_EXHAUSTED": ErrorSpec(
+        code="DAILY_BUDGET_EXHAUSTED",
+        category="billing",
+        default_status=429,
+        retryable=True,
+        title=_L("今日模型预算已用尽", "Daily model budget exhausted"),
+        message=_L(
+            "当前部署今日模型费用已达到预算上限，已暂停新的模型调用。",
+            "Today's model budget limit has been reached; new model calls are paused.",
+        ),
+        hint=_L(
+            "可在模型高级设置中调高每日预算上限，或等待北京时间次日 00:00 自动重置。",
+            "Increase the daily budget in Advanced model settings, or wait for the UTC+8 midnight reset.",
+        ),
+        public_hint=_L(
+            "今日额度已达上限，请等待北京时间次日 00:00 自动重置后再试。",
+            "Daily usage cap reached. Please try again after the UTC+8 midnight reset.",
+        ),
+        action=_ACTION_BILLING,
+    ),
+    "DAILY_BUDGET_REQUIRED": ErrorSpec(
+        code="DAILY_BUDGET_REQUIRED",
+        category="billing",
+        default_status=503,
+        retryable=False,
+        title=_L("每日预算配置无效", "Invalid daily budget"),
+        message=_L(
+            "每日模型预算上限未配置或小于等于 0，计费准入已拒绝。",
+            "Daily model budget is unset or not positive, so metered admission is blocked.",
+        ),
+        hint=_L(
+            "请在模型高级设置中设置大于 0 的每日预算上限（元），或检查环境变量 PRIVATE_LLM_DAILY_BUDGET_CNY。",
+            "Set a positive daily budget (CNY) in Advanced model settings, or check PRIVATE_LLM_DAILY_BUDGET_CNY.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+        action=_ACTION_BILLING,
+    ),
+    "RESERVATION_EXCEEDED": ErrorSpec(
+        code="RESERVATION_EXCEEDED",
+        category="billing",
+        default_status=429,
+        retryable=False,
+        title=_L("触发账本超预留保护熔断", "Billing overrun circuit breaker active"),
+        message=_L(
+            "今日存在实际费用高于预留额度的调用记录，系统已自动熔断后续模型调用。",
+            "An earlier call exceeded its reserved cost today, so further model calls are paused for safety.",
+        ),
+        hint=_L(
+            "已有费用记录已完整保留。请核对今日模型单价与账本记录；熔断将于北京时间次日 00:00 自动解除。",
+            "Existing billing records are preserved. Review pricing and ledger records; the circuit breaker resets at UTC+8 midnight.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+    ),
+    "OUTPUT_LIMIT_REQUIRED": ErrorSpec(
+        code="OUTPUT_LIMIT_REQUIRED",
+        category="billing",
+        default_status=503,
+        retryable=False,
+        title=_L("输出上限配置非法", "Invalid output token limit"),
+        message=_L(
+            "当前请求的最大输出 token 上限超出允许范围（1–32000）。",
+            "The requested max_tokens output limit is outside the allowed range (1–32000).",
+        ),
+        hint=_L(
+            "请检查 PRIVATE_LLM_MAX_OUTPUT_TOKENS 或对话输出预算配置，确保在 1 到 32000 之间。",
+            "Verify PRIVATE_LLM_MAX_OUTPUT_TOKENS and study output limits are within 1–32000.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+    ),
+    "BILLING_UNAVAILABLE": ErrorSpec(
+        code="BILLING_UNAVAILABLE",
+        category="billing",
+        default_status=503,
+        retryable=True,
+        title=_L("计费账本暂不可用", "Billing ledger unavailable"),
+        message=_L(
+            "计费账本数据库访问失败{phase_label}，为避免漏账已中断操作；已有费用记录保留。",
+            "Billing ledger database access failed{phase_label_en}; existing records are preserved.",
+        ),
+        hint=_L(
+            "请检查 PostgreSQL 服务与连接状态后重试。",
+            "Check PostgreSQL availability and connection status, then retry.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+        action=_ACTION_RETRY,
+        public_action=_ACTION_RETRY,
+    ),
+    "BILLING_CALL_MISSING": ErrorSpec(
+        code="BILLING_CALL_MISSING",
+        category="billing",
+        default_status=503,
+        retryable=False,
+        title=_L("结算账单记录缺失", "Billing reservation missing"),
+        message=_L(
+            "模型调用已发出，但结算时未找到对应的预留账单记录。",
+            "The model call was admitted, but its reservation ledger row could not be found during settlement.",
+        ),
+        hint=_L(
+            "请核对数据库 private_model_calls 表与请求 ID，避免重复重试造成二次扣费。",
+            "Inspect the private_model_calls ledger table with this request ID before retrying.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+    ),
+    "BILLING_SCOPE_REQUIRED": ErrorSpec(
+        code="BILLING_SCOPE_REQUIRED",
+        category="billing",
+        default_status=503,
+        retryable=False,
+        title=_L("缺少有效计费归属", "Missing billing scope"),
+        message=_L(
+            "当前模型请求未绑定有效的工作空间计费归属，已被拒绝。",
+            "This model request lacks a verified workspace billing scope and was refused.",
+        ),
+        hint=_L(
+            "请刷新页面确认当前工作空间会话有效；如为后端内部调用，请检查 BillingScope 传参。",
+            "Refresh the workspace session and try again.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+    ),
+    "BILLING_CONFIGURATION": ErrorSpec(
+        code="BILLING_CONFIGURATION",
+        category="billing",
+        default_status=503,
+        retryable=False,
+        title=_L("计费参数格式无效", "Invalid billing configuration"),
+        message=_L(
+            "模型价格格式或请求消息结构无效，无法完成计费预留。",
+            "Model pricing format or message payload is invalid for billing reservation.",
+        ),
+        hint=_L(
+            "请确认输入/输出单价为非负十进制数字字符串，并检查高级设置中的单价配置。",
+            "Ensure input/output prices are valid non-negative decimal numbers in Advanced model settings.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+        action=_ACTION_BILLING,
+    ),
+    "RECOVERY_QUARANTINED": ErrorSpec(
+        code="RECOVERY_QUARANTINED",
+        category="system",
+        default_status=503,
+        retryable=False,
+        title=_L("实例处于恢复隔离状态", "Instance in recovery quarantine"),
+        message=_L(
+            "当前数据库实例处于恢复隔离状态，需完成离线校验后方可恢复访问。",
+            "This installation is in recovery quarantine and requires offline validation before resuming.",
+        ),
+        hint=_L(
+            "请按恢复手册完成数据库、密钥与预算账本的离线核验后再解除隔离。",
+            "Complete offline database, credential, and billing reconciliation according to the recovery runbook.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+    ),
+    # ---------------- LLM Configuration & Upstream Errors ----------------
+    "LLM_NOT_CONFIGURED": ErrorSpec(
+        code="LLM_NOT_CONFIGURED",
+        category="llm",
+        default_status=422,
+        retryable=False,
+        title=_L("模型尚未配置", "Model not configured"),
+        message=_L(
+            "尚未完成模型连接配置或缺少 API 密钥，无法发起模型调用。",
+            "Model connection or API key is not configured yet.",
+        ),
+        hint=_L(
+            "请在设置页选择模型服务商并粘贴 API 密钥，点击“测试并连接”完成配置。",
+            "Select a provider in Settings, paste your API key, and click Test & Connect.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+        action=_ACTION_MODEL_SETTINGS,
+    ),
+    "LLM_ENDPOINT_KEY_REQUIRED": ErrorSpec(
+        code="LLM_ENDPOINT_KEY_REQUIRED",
+        category="llm",
+        default_status=422,
+        retryable=False,
+        title=_L("切换端点需重新填写 API 密钥", "API key required for new endpoint"),
+        message=_L(
+            "更改模型服务商或接口地址时，请重新填写新端点对应的 API 密钥。",
+            "Provide the API key belonging to the new provider or base URL.",
+        ),
+        hint=_L(
+            "为防止把旧服务商的密钥误发送到新接口地址，系统要求切换端点时显式提供新密钥。",
+            "To prevent leaking credentials across endpoints, switching provider or base URL requires entering the new API key.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+    ),
+    "LLM_AUTH_INVALID": ErrorSpec(
+        code="LLM_AUTH_INVALID",
+        category="llm",
+        default_status=401,
+        retryable=False,
+        title=_L("API 密钥无效或无权限", "Invalid or unauthorized API key"),
+        message=_L(
+            "模型服务商拒绝了当前 API 密钥（认证失败或无访问权限）。",
+            "The model provider rejected this API key (invalid, expired, or unauthorized).",
+        ),
+        hint=_L(
+            "请核对 API 密钥是否完整复制、未过期且未多出空格，并确认所选服务商卡片与密钥归属一致。",
+            "Verify the API key is copied completely, active, and matches the selected provider.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+        action=_ACTION_MODEL_SETTINGS,
+    ),
+    "LLM_INSUFFICIENT_BALANCE": ErrorSpec(
+        code="LLM_INSUFFICIENT_BALANCE",
+        category="llm",
+        default_status=402,
+        retryable=False,
+        title=_L("模型账号余额不足", "Insufficient provider balance or quota"),
+        message=_L(
+            "模型服务商返回账号余额不足或额度已用尽。",
+            "The model provider reported insufficient balance or exhausted quota.",
+        ),
+        hint=_L(
+            "请前往对应模型服务商控制台充值、检查账单配额，或切换至其他可用服务商。",
+            "Top up your provider account, check API quota limits, or switch to another provider.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+        action=_ACTION_MODEL_SETTINGS,
+    ),
+    "LLM_MODEL_NOT_FOUND": ErrorSpec(
+        code="LLM_MODEL_NOT_FOUND",
+        category="llm",
+        default_status=404,
+        retryable=False,
+        title=_L("模型名称不可用", "Model not found"),
+        message=_L(
+            "服务商找不到模型{model_label}，或当前密钥无权访问该模型。",
+            "Provider could not find model{model_label_en}, or this key lacks access to it.",
+        ),
+        hint=_L(
+            "请在高级设置中核对模型名称拼写，或先切换为该服务商的默认推荐模型。",
+            "Verify the model name in Advanced settings, or select one of the provider's preset models.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+        action=_ACTION_MODEL_SETTINGS,
+    ),
+    "LLM_RATE_LIMITED": ErrorSpec(
+        code="LLM_RATE_LIMITED",
+        category="llm",
+        default_status=429,
+        retryable=True,
+        title=_L("触发模型服务商限流", "Provider rate limit reached"),
+        message=_L(
+            "模型服务商当前请求过于频繁（HTTP 429），暂时拒绝了请求。",
+            "The model provider rate-limited this request (HTTP 429).",
+        ),
+        hint=_L(
+            "请稍等片刻后重试，或在服务商控制台查看 RPM/TPM 配额。",
+            "Wait briefly and retry, or check your provider RPM/TPM limits.",
+        ),
+        public_hint=_L(
+            "当前访问较集中，请稍后重试。",
+            "Service is busy right now. Please try again in a moment.",
+        ),
+        action=_ACTION_RETRY,
+        public_action=_ACTION_RETRY,
+    ),
+    "LLM_CONTEXT_TOO_LONG": ErrorSpec(
+        code="LLM_CONTEXT_TOO_LONG",
+        category="llm",
+        default_status=400,
+        retryable=False,
+        title=_L("输入超出模型上下文上限", "Context length exceeded"),
+        message=_L(
+            "本次发送的内容长度超过了所选模型的上下文窗口限制。",
+            "The request exceeds the selected model's maximum context window.",
+        ),
+        hint=_L(
+            "请精简单次输入、开启新对话，或在高级设置中切换上下文更大的模型。",
+            "Shorten the prompt, start a new conversation, or switch to a model with a larger context window.",
+        ),
+        public_hint=_L(
+            "本次内容过长，请精简输入或开启新对话后重试。",
+            "Input is too long for this turn. Shorten the message or start a new chat.",
+        ),
+    ),
+    "LLM_BAD_REQUEST": ErrorSpec(
+        code="LLM_BAD_REQUEST",
+        category="llm",
+        default_status=400,
+        retryable=False,
+        title=_L("模型接口拒绝了请求参数", "Provider rejected request parameters"),
+        message=_L(
+            "模型服务商返回参数错误（HTTP 400），请检查服务商与模型配置是否匹配。",
+            "The model provider returned HTTP 400 (bad request).",
+        ),
+        hint=_L(
+            "请点开“查看详情”确认上游报错摘要，并核对接口地址、服务商类型与模型名称是否一致。",
+            "Open Details to inspect the sanitized upstream error summary and check provider/model settings.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+        action=_ACTION_MODEL_SETTINGS,
+    ),
+    "LLM_TIMEOUT": ErrorSpec(
+        code="LLM_TIMEOUT",
+        category="llm",
+        default_status=504,
+        retryable=True,
+        title=_L("模型响应超时", "Model request timed out"),
+        message=_L(
+            "等待模型服务商响应超时，未在限定时间内收到完整结果。",
+            "The request timed out waiting for a response from the model provider.",
+        ),
+        hint=_L(
+            "可能是上游服务拥堵或本地网络代理较慢，请稍后重试；如使用国际接口请检查网络连通性。",
+            "Upstream latency or network connectivity may be slow. Retry shortly or check your network/proxy.",
+        ),
+        public_hint=_L("响应超时，请稍后重试。", "The request timed out. Please retry."),
+        action=_ACTION_RETRY,
+        public_action=_ACTION_RETRY,
+    ),
+    "LLM_NETWORK_ERROR": ErrorSpec(
+        code="LLM_NETWORK_ERROR",
+        category="llm",
+        default_status=502,
+        retryable=True,
+        title=_L("无法连接到模型接口", "Cannot reach model endpoint"),
+        message=_L(
+            "网络请求未能抵达模型服务商接口（连接中断、TLS 失败或网络不可达）。",
+            "Could not establish a network connection to the model provider endpoint.",
+        ),
+        hint=_L(
+            "请检查本机网络/代理配置，并核对高级设置中的接口地址是否可正常访问。",
+            "Check your network/proxy settings and verify the API base URL is reachable.",
+        ),
+        public_hint=_L("网络连接中断，请稍后重试。", "Network connection interrupted. Please retry."),
+        action=_ACTION_RETRY,
+        public_action=_ACTION_RETRY,
+    ),
+    "LLM_UPSTREAM_ERROR": ErrorSpec(
+        code="LLM_UPSTREAM_ERROR",
+        category="llm",
+        default_status=502,
+        retryable=True,
+        title=_L("模型服务商暂时故障", "Model provider server error"),
+        message=_L(
+            "模型服务商返回服务端异常，暂时无法处理本次请求。",
+            "The model provider returned an upstream server error.",
+        ),
+        hint=_L(
+            "通常为上游服务临时抖动，请稍后重试；持续失败时可临时切换其他服务商。",
+            "This is usually a temporary upstream outage. Retry shortly or switch providers.",
+        ),
+        public_hint=_L("上游服务暂时不可用，请稍后重试。", "Upstream service temporarily unavailable. Please retry."),
+        action=_ACTION_RETRY,
+        public_action=_ACTION_RETRY,
+    ),
+    "LLM_INVALID_RESPONSE": ErrorSpec(
+        code="LLM_INVALID_RESPONSE",
+        category="llm",
+        default_status=502,
+        retryable=True,
+        title=_L("模型返回了无效响应", "Invalid response from model provider"),
+        message=_L(
+            "接口已连通，但返回的内容为空或不符合 OpenAI 兼容聊天响应格式。",
+            "The endpoint responded, but the body was empty or not a valid OpenAI-compatible chat response.",
+        ),
+        hint=_L(
+            "请核对接口地址末尾是否需要 /v1（如 https://host/v1），并确认该端点支持 /chat/completions。",
+            "Check whether the base URL needs a /v1 path and supports the OpenAI /chat/completions format.",
+        ),
+        public_hint=_L("响应格式异常，请稍后重试。", "Unexpected response format. Please retry."),
+        action=_ACTION_RETRY,
+        public_action=_ACTION_RETRY,
+    ),
+    # ---------------- Outbound Security Policy (H2) ----------------
+    "MODEL_OUTBOUND_POLICY": ErrorSpec(
+        code="MODEL_OUTBOUND_POLICY",
+        category="outbound",
+        default_status=422,
+        retryable=False,
+        title=_L("模型接口被出站安全策略拦截", "Blocked by outbound URL policy"),
+        message=_L(
+            "模型连接被出站安全策略拒绝，请检查接口地址及部署配置。",
+            "Model connection was blocked by outbound security policy.",
+        ),
+        hint=_L(
+            "请确认接口地址使用公开 HTTPS；若连接本地/内网推理服务，请在环境变量 MODEL_LOCAL_ORIGINS 中显式配置精确协议与端口。",
+            "Use a public HTTPS endpoint, or explicitly allowlist local/private origins via MODEL_LOCAL_ORIGINS.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+    ),
+    "OUTBOUND_INVALID_URL": ErrorSpec(
+        code="OUTBOUND_INVALID_URL",
+        category="outbound",
+        default_status=422,
+        retryable=False,
+        title=_L("接口地址格式无效", "Invalid API base URL"),
+        message=_L(
+            "填写的模型接口地址格式不合法（包含非法字符、查询参数、凭据或非 http/https 协议）。",
+            "The API base URL format is invalid (unsupported scheme, query string, credentials, or illegal characters).",
+        ),
+        hint=_L(
+            "请填写标准地址，例如 https://api.deepseek.com 或 https://api.openai.com/v1，不要附带 ?query 或 #fragment。",
+            "Enter a clean URL like https://api.deepseek.com or https://api.openai.com/v1 without query parameters.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+    ),
+    "OUTBOUND_HTTP_NOT_ALLOWED": ErrorSpec(
+        code="OUTBOUND_HTTP_NOT_ALLOWED",
+        category="outbound",
+        default_status=422,
+        retryable=False,
+        title=_L("禁止使用未放行的明文 HTTP 接口", "Plaintext HTTP endpoint blocked"),
+        message=_L(
+            "出于密钥安全策略，外部模型接口必须使用 HTTPS，明文 HTTP 已被拦截。",
+            "Plaintext HTTP is blocked by outbound security policy unless explicitly allowlisted.",
+        ),
+        hint=_L(
+            "请将接口地址改为 https://；若连接本机 Ollama/vLLM，请在 .env 中配置 MODEL_LOCAL_ORIGINS 允许该精确来源后重启服务。",
+            "Switch the URL to https://, or allowlist this exact local origin in MODEL_LOCAL_ORIGINS and restart.",
+        ),
+        public_hint=_PUBLIC_CONTACT_HINT,
+    ),
+}

@@ -59,7 +59,7 @@ def test_old_shapes_preserve_absence_null_aliases_and_json_keys():
 @pytest.mark.parametrize('value', [False, True, 0, 1, 'true', 'false', None])
 @pytest.mark.parametrize('alias', ['hint_used', 'used_hint', 'reference_viewed', 'viewed_answer', 'ai_declared', 'ai_assisted'])
 def test_every_assistance_alias_is_a_strict_boolean(alias, value):
-    from app.input_contracts import AssistanceDeclarations
+    from app.platform.runtime.input_contracts import AssistanceDeclarations
     if type(value) is bool:
         assert AssistanceDeclarations.model_validate({alias: value}).model_dump(exclude_unset=True) == {alias: value}
     else:

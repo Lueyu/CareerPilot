@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.api import public_native
 from app.db import get_session
 from app.models import Base, Question, Workspace
-from app.services import public_native_runtime as runtime
+from app.domains.public import native_runtime as runtime
 
 ORIGIN = "https://gateway.test"
 AUTH = "/api/v1/auth"

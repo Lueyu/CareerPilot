@@ -6,7 +6,7 @@ from sqlalchemy.engine import make_url
 
 from app.config import get_settings
 from app.db import SessionLocal, engine
-from app.services.recovery_control import provision_known_installation
+from app.platform.runtime.recovery_control import provision_known_installation
 
 
 async def main():

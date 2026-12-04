@@ -13,7 +13,7 @@ PROJECT = {'kind': 'github', 'owner': 'fixture', 'repo': 'sample', 'branch': 'ma
 
 
 def sources():
-    name = 'app.services.project_autopilot_sources'
+    name = 'app.domains.project.autopilot.sources'
     assert importlib.util.find_spec(name), 'Autopilot needs complete pinned source stages'
     return importlib.import_module(name)
 

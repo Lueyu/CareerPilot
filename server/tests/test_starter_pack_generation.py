@@ -15,8 +15,8 @@ from types import SimpleNamespace
 from app.main import app
 from app.models import AppSetting, Question, User, Workspace
 from app.models.auth import AuthAccount, AuthSession, AuthThrottle
-from app.services.interview_exam import LiveExamPaperSchema, LiveExamQuestionSchema, LiveRubricPoint
-from app.services.secret_storage import seal_setting
+from app.domains.assessment.exams import LiveExamPaperSchema, LiveExamQuestionSchema, LiveRubricPoint
+from app.platform.auth.secret_storage import seal_setting
 
 
 def _client() -> httpx.AsyncClient:
@@ -157,7 +157,7 @@ async def test_starter_pack_gracefully_degrades_when_llm_unconfigured_and_genera
             )
             return SimpleNamespace(ok=True, parsed=paper, raw_text="{}", attempts=1, repairs_applied=())
 
-        from app.services.llm import AgentAdapter
+        from app.ai.llm.adapter import AgentAdapter
 
         monkeypatch.setattr(AgentAdapter, "complete_structured", fake_complete_structured)
 

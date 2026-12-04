@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api import public_library as library
 from app.db import get_session
-from app.i18n import LanguageMiddleware
+from app.platform.i18n.core import LanguageMiddleware
 from app.models import Question, Workspace
 
 
@@ -61,7 +61,7 @@ async def browser(db_session, test_workspace, monkeypatch):
         return await db.get(Workspace, x_test_space)
 
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
-    monkeypatch.setattr("app.services.public_model.SessionLocal", factory)
+    monkeypatch.setattr("app.domains.public.model_gateway.SessionLocal", factory)
 
     async def database():
         async with factory() as db:
@@ -224,7 +224,7 @@ async def test_question_detail_and_search_respect_workspace(browser, db_session)
 @pytest.fixture
 def starter_provider(browser, monkeypatch):
     from app.config import get_settings
-    from app.services import public_model
+    from app.domains.public import model_gateway as public_model
 
     for name, value in {
         "SEED_MODEL_BASE_URL": "http://127.0.0.1:1/v1",

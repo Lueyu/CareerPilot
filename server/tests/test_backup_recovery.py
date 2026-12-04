@@ -74,7 +74,7 @@ async def test_actual_encrypted_drill_and_controlled_standby(db_session, test_wo
     from app.models import AppSetting, Evidence, Exam, ExamAnswer, ExamQuestion, Question
     from app.models.assessment import AnswerRevision
     from app.models.private_model import PrivateModelCall
-    from app.services.secret_storage import SecretStorageError, open_setting, seal_setting
+    from app.platform.auth.secret_storage import SecretStorageError, open_setting, seal_setting
     from validate_recovery import validate
 
     if not os.environ.get('AGE_BIN') or not os.environ.get('AGE_KEYGEN_BIN'):
@@ -137,7 +137,7 @@ async def test_actual_encrypted_drill_and_controlled_standby(db_session, test_wo
         db_session.add(AppSetting(key=setting, value=seal_setting(setting, {'api_key': secret} if setting.startswith('llm') else {'token': secret})))
     await db_session.commit()
     # H1: archive an active credential, then revoke the source before restoring.
-    from app.services.local_credentials import enroll, revoke
+    from app.platform.auth.local_credentials import enroll, revoke
     archived_token = secrets.token_urlsafe(32)
     archived_credential = await enroll(db_session, archived_token)
     await db_session.commit()
@@ -163,8 +163,8 @@ async def test_actual_encrypted_drill_and_controlled_standby(db_session, test_wo
     stable_path = storage / 'latest-success-receipt.json'
     assert success == json.loads(stable_path.read_text(encoding='utf-8-sig'))
     assert success['manifest_sha256'].lower() == hashlib.sha256((bundle / 'manifest.json').read_bytes()).hexdigest()
-    from app.services.alert_config import AlertConfig
-    from app.services.alert_observers import backup_receipt
+    from app.ai.telemetry.alerts.config import AlertConfig
+    from app.ai.telemetry.alerts.observers import backup_receipt
     alert_config = AlertConfig(backup_receipt=str(stable_path), backup_database=url.database,
                                backup_owner_id=manifest['owner_id'])
     assert backup_receipt(alert_config, datetime.now(timezone.utc)).state == 'OK'
@@ -201,7 +201,7 @@ async def test_actual_encrypted_drill_and_controlled_standby(db_session, test_wo
     assert await archived_row.fetchval('SELECT revoked_at IS NULL FROM local_credentials WHERE id=$1', archived_credential.id)
     await archived_row.close()
     child_env = {**env, 'DATABASE_URL': url.set(database=target).render_as_string(hide_password=False), 'API_TOKEN': archived_token}
-    worker = command([sys.executable, '-m', 'app.project_worker', '--once'], child_env)
+    worker = command([sys.executable, '-m', 'app.entrypoints.workers.project_worker', '--once'], child_env)
     assert 'RECOVERY_QUARANTINED' in worker.stderr
     child = command([sys.executable, ROOT / 'server/tests/recovery_probe.py', str(test_workspace.id)], child_env)
     assert 'all boundaries refused' in child.stdout

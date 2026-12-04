@@ -16,8 +16,9 @@ from app.api.error_catalog import (
     sanitize_upstream_text,
 )
 from app.api.errors import error_payload
-from app.services import llm, model_outbound
-from app.services.private_model_billing import BillingScope, BudgetPolicyError
+from app.ai.llm import adapter as llm
+from app.platform.security import outbound as model_outbound
+from app.ai.llm.billing import BillingScope, BudgetPolicyError
 
 
 def test_all_billing_codes_have_distinct_bilingual_messages_and_redaction():

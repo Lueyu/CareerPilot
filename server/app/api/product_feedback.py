@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.models.product_feedback import FeedbackAttempt, FeedbackSubmission
-from app.services import feedback_delivery
+from app.platform.security import feedback_delivery
 
 _MAX_BODY_BYTES = 32 * 1024
 _WORKSPACE_LIMIT = 5

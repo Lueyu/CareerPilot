@@ -9,8 +9,8 @@ import pytest
 from model_transport_fixtures import install_model_transport
 
 from app.config import get_settings
-from app.services import model_outbound
-from app.services.llm import AgentAdapter
+from app.platform.security import outbound as model_outbound
+from app.ai.llm.adapter import AgentAdapter
 
 CONFIG={'provider':'fixture','model':'unchanged-model','base_url':'https://fixture.invalid/v1','api_key':'SECRET_KEY'}
 
@@ -50,7 +50,7 @@ async def test_stream_opt_in_reassembles_split_utf8_and_retains_only_content_usa
          frame('{"answer":"你')+frame('好"}')+frame(finish='stop')+
          event({'choices':[],'usage':{'prompt_tokens':7,'completion_tokens':12,'total_tokens':19,'private':'SECRET_USAGE'}})+DONE)
     body=Body([raw[i:i+1] for i in range(len(raw))]);requests=install(monkeypatch,body)
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     adapter=AgentAdapter()
     result=await adapter.complete(prompt_messages('exact system','exact user'),cfg=CONFIG,json_mode=True,timeout=1,stream=True)
     assert result.ok and result.content=='{"answer":"你好"}' and result.usage=={'prompt_tokens':7,'completion_tokens':12,'total_tokens':19}
@@ -83,7 +83,7 @@ async def test_stream_opt_in_reassembles_split_utf8_and_retains_only_content_usa
     (frame('x')+frame(finish='stop')+frame('more')+DONE,'content_after_finish'),
 ])
 async def test_incomplete_or_ambiguous_stream_never_returns_partial_success(monkeypatch,raw,code):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     body=Body([raw]);requests=install(monkeypatch,body);adapter=AgentAdapter()
     res = await adapter.complete(prompt_messages('system','user'),cfg=CONFIG,timeout=1,stream=True)
     assert not res.ok and res.content is None
@@ -94,7 +94,7 @@ async def test_incomplete_or_ambiguous_stream_never_returns_partial_success(monk
 
 @pytest.mark.asyncio
 async def test_length_finish_is_not_success_and_remains_available_for_compact_repair(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     requests=install(monkeypatch,Body([frame('{"partial":')+frame(finish='length')+DONE]));adapter=AgentAdapter()
     res = await adapter.complete(prompt_messages('system','user'),cfg=CONFIG,stream=True)
     assert not res.ok and res.content is None
@@ -104,7 +104,7 @@ async def test_length_finish_is_not_success_and_remains_available_for_compact_re
 
 @pytest.mark.asyncio
 async def test_stream_allows_realistic_long_reasoning_without_retaining_it(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     body=Body([frame(reasoning_content='SECRET_REASONING')]*10000+[frame('{"ok":true}'),frame(finish='stop'),DONE])
     requests=install(monkeypatch,body);adapter=AgentAdapter()
     result=await adapter.complete(prompt_messages('system','user'),cfg=CONFIG,stream=True,timeout=3)
@@ -114,7 +114,7 @@ async def test_stream_allows_realistic_long_reasoning_without_retaining_it(monke
 
 @pytest.mark.asyncio
 async def test_stream_reasoning_deltas_surface_via_callback_but_are_never_retained(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     raw=(frame(role='assistant')+frame(reasoning_content='SECRET')+frame(reasoning_content='_REASONING')+
          frame('ok')+frame(finish='stop')+DONE)
     body=Body([raw[i:i+1] for i in range(len(raw))]);install(monkeypatch,body);adapter=AgentAdapter()
@@ -132,7 +132,7 @@ async def test_stream_reasoning_deltas_surface_via_callback_but_are_never_retain
 
 @pytest.mark.asyncio
 async def test_first_nonwhitespace_content_excludes_reasoning_and_blank_frames(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     class LaterBody(Body):
         async def __aiter__(self):
             yield frame(reasoning_content="fixture reasoning") + frame(" \n")
@@ -148,8 +148,8 @@ async def test_first_nonwhitespace_content_excludes_reasoning_and_blank_frames(m
 
 @pytest.mark.asyncio
 async def test_stream_reasoning_callback_still_bounded_and_absent_without_opt_in(monkeypatch):
-    from app.services import llm_stream
-    from app.services.llm import prompt_messages
+    from app.ai.llm import stream as llm_stream
+    from app.ai.llm.adapter import prompt_messages
     monkeypatch.setattr(llm_stream,'DEFAULT_LIMITS',replace(llm_stream.DEFAULT_LIMITS,content_bytes=32))
     raw=(frame(reasoning_content='x'*40)+frame('ok')+frame(finish='stop')+DONE)
     body=Body([raw]);install(monkeypatch,body);adapter=AgentAdapter()
@@ -161,7 +161,7 @@ async def test_stream_reasoning_callback_still_bounded_and_absent_without_opt_in
 @pytest.mark.asyncio
 @pytest.mark.parametrize('before_headers',[False,True])
 async def test_adapter_total_deadline_bounds_stream_without_external_wait_for(monkeypatch,before_headers):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     body=Body([frame(reasoning_content='SECRET_REASONING')],stall=True)
     async def no_headers(request):await asyncio.Event().wait()
     requests=install(monkeypatch,body,handler=no_headers if before_headers else None);adapter=AgentAdapter();started=time.monotonic()
@@ -173,7 +173,7 @@ async def test_adapter_total_deadline_bounds_stream_without_external_wait_for(mo
 
 @pytest.mark.asyncio
 async def test_ongoing_heartbeat_does_not_extend_stream_total_deadline(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     class Heartbeats(Body):
         async def __aiter__(self):
             while True:
@@ -186,7 +186,7 @@ async def test_ongoing_heartbeat_does_not_extend_stream_total_deadline(monkeypat
 
 @pytest.mark.asyncio
 async def test_cancelled_stream_propagates_cancellation_and_closes_without_retry(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     body=Body([frame('part')],stall=True);requests=install(monkeypatch,body);adapter=AgentAdapter()
     meta: dict = {}
     task=asyncio.create_task(adapter.complete(prompt_messages('system','user'),cfg=CONFIG,timeout=1,stream=True,meta_sink=meta))
@@ -199,7 +199,7 @@ async def test_cancelled_stream_propagates_cancellation_and_closes_without_retry
 
 @pytest.mark.asyncio
 async def test_network_failure_preserves_usage_if_reported_but_never_partial_text(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     body=Body([frame('SECRET_PARTIAL')+event({'choices':[],'usage':{'prompt_tokens':3,'completion_tokens':2,'total_tokens':5}})],broken=True)
     requests=install(monkeypatch,body);adapter=AgentAdapter()
     res = await adapter.complete(prompt_messages('system','user'),cfg=CONFIG,stream=True)
@@ -216,8 +216,8 @@ async def test_network_failure_preserves_usage_if_reported_but_never_partial_tex
     ('events',2,[b': h\n\n'*3],'event_count_limit'),
 ])
 async def test_stream_limits_apply_before_accumulating_unbounded_lines(monkeypatch,limit,value,chunks,code):
-    from app.services import llm_stream
-    from app.services.llm import prompt_messages
+    from app.ai.llm import stream as llm_stream
+    from app.ai.llm.adapter import prompt_messages
     monkeypatch.setattr(llm_stream,'DEFAULT_LIMITS',replace(llm_stream.DEFAULT_LIMITS,**{limit:value}))
     body=Body(chunks);requests=install(monkeypatch,body);adapter=AgentAdapter()
     res = await adapter.complete(prompt_messages('system','user'),cfg=CONFIG,stream=True)
@@ -228,8 +228,8 @@ async def test_stream_limits_apply_before_accumulating_unbounded_lines(monkeypat
 @pytest.mark.asyncio
 @pytest.mark.parametrize('extra,code',[(0,'missing_done'),(1,'event_limit')])
 async def test_event_budget_counts_crlf_and_blank_line_bytes(monkeypatch,extra,code):
-    from app.services import llm_stream
-    from app.services.llm import prompt_messages
+    from app.ai.llm import stream as llm_stream
+    from app.ai.llm.adapter import prompt_messages
     monkeypatch.setattr(llm_stream,'DEFAULT_LIMITS',replace(llm_stream.DEFAULT_LIMITS,event_bytes=12))
     # The exact 12-byte event is accepted; a 13-byte event must be rejected.
     raw=b':'+b'x'*(7+extra)+b'\r\n\r\n'
@@ -241,7 +241,7 @@ async def test_event_budget_counts_crlf_and_blank_line_bytes(monkeypatch,extra,c
 @pytest.mark.asyncio
 @pytest.mark.parametrize('complete',[False,True])
 async def test_stream_progress_records_safe_last_event_and_pre_content_count(monkeypatch,complete):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     chunks=[frame(role='assistant'),frame(reasoning_content='SECRET_REASONING')]
     if complete:chunks.extend([frame('ok'),frame(finish='stop'),DONE])
     body=Body(chunks,stall=not complete);install(monkeypatch,body);adapter=AgentAdapter()
@@ -257,7 +257,7 @@ async def test_stream_progress_records_safe_last_event_and_pre_content_count(mon
 
 @pytest.mark.asyncio
 async def test_usage_missing_or_untrusted_is_unknown_not_invented_zero(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     body=Body([frame('ok')+frame(finish='stop')+event({'choices':[],'usage':{'prompt_tokens':True,'completion_tokens':-1,'total_tokens':'SECRET'}})+DONE])
     install(monkeypatch,body);adapter=AgentAdapter()
     res = await adapter.complete(prompt_messages('s','u'),cfg=CONFIG,stream=True)
@@ -266,7 +266,7 @@ async def test_usage_missing_or_untrusted_is_unknown_not_invented_zero(monkeypat
 
 @pytest.mark.asyncio
 async def test_invalid_unicode_content_has_safe_protocol_diagnostic(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     body=Body([b'data: {"choices":[{"index":0,"delta":{"content":"\\ud800"},"finish_reason":null}]}\n\n'])
     install(monkeypatch,body);adapter=AgentAdapter()
     res = await adapter.complete(prompt_messages('s','u'),cfg=CONFIG,stream=True)
@@ -276,7 +276,7 @@ async def test_invalid_unicode_content_has_safe_protocol_diagnostic(monkeypatch)
 @pytest.mark.asyncio
 @pytest.mark.parametrize('status,content_type,kind',[(503,'text/event-stream','http'),(200,'application/json','invalid_response')])
 async def test_stream_rejection_does_not_silently_send_nonstream_fallback(monkeypatch,status,content_type,kind):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     requests=install(monkeypatch,Body([b'SECRET_BODY']),status=status,content_type=content_type);adapter=AgentAdapter()
     res = await adapter.complete(prompt_messages('system','user'),cfg=CONFIG,stream=True)
     assert not res.ok and res.content is None
@@ -285,7 +285,7 @@ async def test_stream_rejection_does_not_silently_send_nonstream_fallback(monkey
 
 @pytest.mark.asyncio
 async def test_explicit_reasoning_effort_is_preserved_with_billing_output_limit(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     requests=install(monkeypatch,Body([frame('ok')+frame(finish='stop')+DONE]));adapter=AgentAdapter()
     res = await adapter.complete(prompt_messages('s','u'),cfg=CONFIG,reasoning_effort='low',stream=True)
     assert res.ok and res.content=='ok'
@@ -294,7 +294,7 @@ async def test_explicit_reasoning_effort_is_preserved_with_billing_output_limit(
 
 @pytest.mark.asyncio
 async def test_loopback_http_stream_enforces_idle_timeout_and_one_post(monkeypatch):
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
     requests=[];finished=asyncio.Event()
     async def stalled(reader,writer):
         try:
@@ -310,7 +310,7 @@ async def test_loopback_http_stream_enforces_idle_timeout_and_one_post(monkeypat
     def client(**kw):
         prepared.event_hooks=kw.get('event_hooks',{})
         return prepared
-    monkeypatch.setattr('app.services.llm.model_client',lambda value, **kw: client(**kw))
+    monkeypatch.setattr('app.ai.llm.adapter.model_client',lambda value, **kw: client(**kw))
     try:
         adapter=AgentAdapter()
         res = await adapter.complete(prompt_messages('s','u'),cfg={**CONFIG,'base_url':f'http://127.0.0.1:{port}/v1'},timeout=2,stream=True)

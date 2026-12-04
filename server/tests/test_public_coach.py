@@ -14,10 +14,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.api import public_coach as api
 from app.api import public_memory
 from app.db import get_session
-from app.i18n import LanguageMiddleware, message
+from app.platform.i18n.core import LanguageMiddleware, message
 from app.models import Question, Workspace
 from app.models.public_library import PublicLibraryRole
-from app.services import public_coach as service
+from app.domains.public import coach as service
 
 pytestmark = pytest.mark.asyncio
 
@@ -409,7 +409,8 @@ async def test_public_note_snapshot_edit_history_and_isolation(coach, monkeypatc
 async def test_real_model_outbound_refusal_reaches_registered_terminal_error(coach, db_session, monkeypatch, action):
     from unittest.mock import AsyncMock
 
-    from app.services import model_outbound, public_model
+    from app.domains.public import model_gateway as public_model
+    from app.platform.security import outbound as model_outbound
     owner, _, service, _, _, _ = coach
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
     monkeypatch.setattr(public_model, "SessionLocal", factory)

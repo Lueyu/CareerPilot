@@ -10,21 +10,15 @@ from sqlalchemy import select
 
 from app.api.deps import get_workspace
 from app.db import get_session
-from app.i18n import message as localized_message
-from app.input_contracts import AssistanceDeclarations, InputModel, PositiveId
+from app.platform.i18n.core import message as localized_message
+from app.platform.runtime.input_contracts import AssistanceDeclarations, InputModel, PositiveId
 from app.models import Project, ProjectAnalysis, Workspace
 from app.models.learning_feedback import LearningActivity, LearningGoal
 from app.models.learning_project import LearningProjectSnapshot
-from app.services.assessment_versions import digest
-from app.services.project_practice import (
-    MAX_FILES,
-    assessment_for_contract,
-    build_contract,
-    normalize_submission,
-    report_options,
-)
-from app.services.project_sources import open_repository
-from app.services.repository_credentials import repository_credentials
+from app.domains.assessment.versions import digest
+from app.domains.project.practice import MAX_FILES, assessment_for_contract, build_contract, normalize_submission, report_options
+from app.domains.project.sources import open_repository
+from app.platform.repos.credentials import repository_credentials
 
 router = APIRouter()
 
@@ -89,7 +83,7 @@ async def create_project_activity(goal_id: int, body: ProjectActivityIn, ws=Depe
         contract = build_contract(project, run, goal, body.option_id, body.additional_paths, body.reason)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
-    from app.services.learning_feedback import create_activity
+    from app.domains.learning.feedback import create_activity
     activity = await create_activity(session, ws, goal, 'PROJECT', contract['objective'],
         {'project_contract': contract, 'assessment_question': assessment_for_contract(contract, goal.skill_ids),
          'prompt': '提交所选源码变更、验证材料和一段说明。先预览范围，再开始只读检查。',
@@ -198,7 +192,7 @@ async def submit_project(activity_id: int, body: ProjectSubmitIn, ws=Depends(get
         raise HTTPException(404, localized_message("errors.no_submission_preview_was_found_for_this_activity"))
     if row.activity_version != activity.version or body.expected_activity_revision != activity.version:
         raise HTTPException(409, localized_message("errors.the_preview_belongs_to_another_activity_version_reopen_the"))
-    from app.services.learning_feedback import submit_activity
+    from app.domains.learning.feedback import submit_activity
     result = await submit_activity(session, ws, activity,
         {'answer_text': row.snapshot['answer_text'], 'project_snapshot_id': row.id,
          'project_snapshot_hash': row.content_hash, 'project_contract': activity.snapshot['project_contract'],

@@ -28,5 +28,5 @@ COPY server/migrate.py server/bootstrap.py ./
 COPY deploy/tenant/model_relay.py deploy/tenant/repo_relay.py ./deploy/tenant/
 
 # Native guide helpers resolve this path when looking for legacy bank assets.
-RUN printf '%s\n' 'from pathlib import Path' 'BANK_PATH = Path("/web/src/data/bank.json")' > app/seed.py \
+RUN printf '%s\n' 'from pathlib import Path' 'BANK_PATH = Path("/web/src/data/bank.json")' > app/entrypoints/seed.py \
     && install -d -m 0700 -o 65532 -g 65532 /personal /personal/assessment-outbox

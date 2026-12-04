@@ -4,12 +4,12 @@ import pytest
 from sqlalchemy import func, select
 
 from app.models import Evidence, Project, ProjectAnalysis
-from app.services.project_memory import active_project_memories
+from app.domains.project.memory import active_project_memories
 
 
 async def prepared(session,ws):
-    assert importlib.util.find_spec('app.services.project_candidates'), 'candidate confirmation service missing'
-    from app.services import project_candidates as service
+    assert importlib.util.find_spec('app.domains.project.candidates'), 'candidate confirmation service missing'
+    from app.domains.project import candidates as service
     p=Project(workspace_id=ws.id,name='Candidate fixture',owner='fixture',repo='repo',repo_url='https://github.com/fixture/repo')
     session.add(p);await session.flush()
     run=ProjectAnalysis(project_id=p.id,workspace_id=ws.id,request_key='candidate',pipeline_version='autopilot-v1',

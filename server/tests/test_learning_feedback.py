@@ -9,8 +9,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_assessment_reliability import prepared, result_for
 
 from app.models import CompetencySnapshot, Evidence, LearningTask, ScoringRun, SkillState
-from app.services import assessment_jobs as jobs
-from app.services import assessment_worker as worker
+from app.domains.assessment import jobs
+from app.domains.assessment import worker
 
 
 async def task_with_valid_origin(session, workspace, monkeypatch):
@@ -26,7 +26,7 @@ async def task_with_valid_origin(session, workspace, monkeypatch):
 @pytest.mark.asyncio
 async def test_prepare_reuses_goal_and_frozen_source_without_creating_scores(db_session, test_workspace, monkeypatch):
     from app.models.learning_feedback import LearningActivity, LearningGoal
-    from app.services.learning_feedback import prepare_path
+    from app.domains.learning.feedback import prepare_path
     task = await task_with_valid_origin(db_session, test_workspace, monkeypatch)
     first = await prepare_path(db_session, test_workspace, task.id)
     second = await prepare_path(db_session, test_workspace, task.id)
@@ -43,7 +43,7 @@ async def test_prepare_reuses_goal_and_frozen_source_without_creating_scores(db_
 @pytest.mark.asyncio
 async def test_nonempty_practice_submission_is_idempotent_and_never_publishes_mastery(db_session, test_workspace, monkeypatch):
     from app.models.learning_feedback import LearningActivity, LearningSubmission
-    from app.services.learning_feedback import prepare_path, submission_view, submit_activity
+    from app.domains.learning.feedback import prepare_path, submission_view, submit_activity
     task = await task_with_valid_origin(db_session, test_workspace, monkeypatch)
     path = await prepare_path(db_session, test_workspace, task.id)
     activity = await db_session.get(LearningActivity, path['activities'][0]['id'])
@@ -73,8 +73,8 @@ async def test_nonempty_practice_submission_is_idempotent_and_never_publishes_ma
 
 @pytest.mark.asyncio
 async def test_project_validation_failure_retains_known_provider_attempt_metadata(monkeypatch):
-    from app.services import project_practice
-    from app.services.assessment_rubric import AssessmentJudgeError
+    from app.domains.project import practice as project_practice
+    from app.ai.eval.rubric_contract import AssessmentJudgeError
     result = {'raw_response':'PRIVATE_FIXTURE_RESPONSE', 'usage':{'known':True,'total_tokens':17},
         'request_meta':{'request_id':'fixture-request','request_started':True,'input_chars':29},
         'criterion_scores':[]}
@@ -95,7 +95,7 @@ async def test_project_validation_failure_retains_known_provider_attempt_metadat
 @pytest.mark.asyncio
 async def test_assistance_is_monotonic_and_frozen_into_submission(db_session, test_workspace, monkeypatch):
     from app.models.learning_feedback import LearningActivity
-    from app.services.learning_feedback import prepare_path, record_assistance, submit_activity
+    from app.domains.learning.feedback import prepare_path, record_assistance, submit_activity
     task = await task_with_valid_origin(db_session, test_workspace, monkeypatch)
     path = await prepare_path(db_session, test_workspace, task.id)
     activity = await db_session.get(LearningActivity, path['activities'][0]['id'])
@@ -114,7 +114,7 @@ async def test_invalid_or_mismatched_source_cannot_create_a_goal(db_session, tes
     from sqlalchemy import delete
 
     from app.models.learning_feedback import LearningGoal
-    from app.services.learning_feedback import ensure_goal
+    from app.domains.learning.feedback import ensure_goal
     task = await task_with_valid_origin(db_session, test_workspace, monkeypatch)
     await db_session.execute(delete(LearningGoal).where(LearningGoal.workspace_id == test_workspace.id))
     evidence = await db_session.get(Evidence, task.source_evidence_id)
@@ -133,8 +133,8 @@ async def test_valid_assisted_observation_can_support_learning_but_not_independe
     from sqlalchemy import delete
 
     from app.models.learning_feedback import LearningGoal
-    from app.services.competency import assessed_observations
-    from app.services.learning_feedback import assert_goal_sources, ensure_goal
+    from app.domains.assessment.competency import assessed_observations
+    from app.domains.learning.feedback import assert_goal_sources, ensure_goal
     task = await task_with_valid_origin(db_session, test_workspace, monkeypatch)
     await db_session.execute(delete(LearningGoal).where(LearningGoal.workspace_id == test_workspace.id))
     evidence = await db_session.get(Evidence, task.source_evidence_id)
@@ -151,7 +151,7 @@ async def test_valid_assisted_observation_can_support_learning_but_not_independe
 @pytest.mark.asyncio
 async def test_old_feedback_is_retained_but_cannot_replace_newer_submission_state(db_session, test_workspace, monkeypatch):
     from app.models.learning_feedback import LearningActivity, LearningGoal
-    from app.services.learning_feedback import path_view, prepare_path, submission_view, submit_activity
+    from app.domains.learning.feedback import path_view, prepare_path, submission_view, submit_activity
     task = await task_with_valid_origin(db_session, test_workspace, monkeypatch)
     path = await prepare_path(db_session, test_workspace, task.id)
     activity = await db_session.get(LearningActivity, path['activities'][0]['id'])
@@ -181,8 +181,8 @@ async def test_old_feedback_is_retained_but_cannot_replace_newer_submission_stat
 async def test_practice_questions_cannot_be_used_for_official_exam(db_session, test_workspace, monkeypatch):
     from app.api.v1 import exams
     from app.models.learning_feedback import LearningActivity
-    from app.services.learning_feedback import prepare_path
-    from app.services.selection import select_questions_for_exam
+    from app.domains.learning.feedback import prepare_path
+    from app.domains.bank.selection import select_questions_for_exam
     task = await task_with_valid_origin(db_session, test_workspace, monkeypatch)
     path = await prepare_path(db_session, test_workspace, task.id)
     activity = await db_session.get(LearningActivity, path['activities'][0]['id'])
@@ -196,7 +196,7 @@ async def test_practice_questions_cannot_be_used_for_official_exam(db_session, t
 @pytest.mark.asyncio
 async def test_paused_activity_and_withdrawn_source_block_new_dispatch(db_session, test_workspace, monkeypatch):
     from app.models.learning_feedback import LearningActivity
-    from app.services.learning_feedback import prepare_path, submit_activity
+    from app.domains.learning.feedback import prepare_path, submit_activity
     task = await task_with_valid_origin(db_session, test_workspace, monkeypatch)
     path = await prepare_path(db_session, test_workspace, task.id)
     activity = await db_session.get(LearningActivity, path['activities'][0]['id'])
@@ -210,7 +210,7 @@ async def test_paused_activity_and_withdrawn_source_block_new_dispatch(db_sessio
 async def test_worker_rechecks_source_before_any_external_call(db_session, test_workspace, monkeypatch):
     from app.models import ScoringStep
     from app.models.learning_feedback import LearningActivity
-    from app.services.learning_feedback import prepare_path, submit_activity
+    from app.domains.learning.feedback import prepare_path, submit_activity
     task = await task_with_valid_origin(db_session, test_workspace, monkeypatch)
     path = await prepare_path(db_session, test_workspace, task.id)
     activity = await db_session.get(LearningActivity, path['activities'][0]['id'])

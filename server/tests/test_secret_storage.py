@@ -21,9 +21,13 @@ from app import db
 from app.api.v1 import settings as api
 from app.config import get_settings
 from app.models import AppSetting
-from app.services import gitcode_repo, github_publish, llm, podcast_content, project_autopilot_config
-from app.services.repository_credentials import repository_credentials
-from app.services.secret_storage import SecretStorageError, open_setting, seal_setting
+from app.domains.podcast import content as podcast_content
+from app.domains.project.autopilot import config as project_autopilot_config
+from app.ai.llm import adapter as llm
+from app.platform.repos import gitcode_read as gitcode_repo
+from app.platform.repos import github_write as github_publish
+from app.platform.repos.credentials import repository_credentials
+from app.platform.auth.secret_storage import SecretStorageError, open_setting, seal_setting
 
 CONFIG = {"provider": "synthetic", "base_url": "https://g5.invalid/v1", "model": "fixture",
           "api_key": "synthetic-llm-credential-6789"}

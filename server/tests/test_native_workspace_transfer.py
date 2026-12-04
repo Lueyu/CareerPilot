@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from app.api.public_memory import confirmed_context
 from app.models import Base, MemoryItem, Question, StudySession, Workspace
 from app.models.study_notes import StudyNote, StudyNoteVersion
-from app.services.native_workspace_transfer import TRANSFER_KEY, transfer_native_workspace
+from app.platform.workspace.transfer import TRANSFER_KEY, transfer_native_workspace
 
 
 @pytest.mark.asyncio

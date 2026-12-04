@@ -12,7 +12,7 @@ from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app import public_main
-from app.services.recovery_control import RecoveryBlocked, provision_known_installation, require_normal
+from app.platform.runtime.recovery_control import RecoveryBlocked, provision_known_installation, require_normal
 
 
 @pytest_asyncio.fixture

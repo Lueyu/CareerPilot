@@ -17,8 +17,8 @@ sys.path.insert(0, str(Path.cwd()))
 
 from app.db import SessionLocal
 from app.models import AppSetting, Project, ProjectAnalysis, WorkerHeartbeat
-from app.services.project_jobs import ACTIVE, HANDOFF_KEY
-from app.services.project_prompts import PROMPT_BUNDLE_VERSION
+from app.domains.project.jobs import ACTIVE, HANDOFF_KEY
+from app.domains.project.prompts import PROMPT_BUNDLE_VERSION
 
 STATE = ROOT / "personal/runtime/worker.json"
 TARGET = PROMPT_BUNDLE_VERSION
@@ -93,7 +93,7 @@ async def main(args):
         flag = await db.get(AppSetting, HANDOFF_KEY)
         if args.arm and not flag:
             record = worker_record()
-            if record.get("module") != "app.project_worker":
+            if record.get("module") != "app.entrypoints.workers.project_worker":
                 raise RuntimeError("Cannot identify current worker")
             db.add(AppSetting(key=HANDOFF_KEY, value={
                 "target_prompt": TARGET, "old_worker": record, "phase": "draining"}))

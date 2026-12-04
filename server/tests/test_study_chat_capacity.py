@@ -12,8 +12,8 @@ from app.api.v1 import study_chat as api
 from app.config import Settings
 from app.models import Workspace
 from app.models.study_chat import StudyMessage, StudySession
-from app.services import study_chat as worker
-from app.services import study_chat_capacity as capacity
+from app.domains.study import chat as worker
+from app.domains.study.chat import capacity
 
 
 @pytest.fixture

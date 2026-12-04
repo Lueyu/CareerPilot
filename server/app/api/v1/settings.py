@@ -34,8 +34,8 @@ from app.api.deps import (
 from app.api.error_catalog import StructuredHttpError, build_error_object, classify_llm_error
 from app.config import get_settings
 from app.db import get_session
-from app.i18n import message as localized_message
-from app.i18n import negotiated_language
+from app.platform.i18n.core import message as localized_message
+from app.platform.i18n.core import negotiated_language
 from app.models import (
     AppSetting,
     ContentPublication,
@@ -62,25 +62,16 @@ from app.models import (
     Workspace,
     WorkspaceMember,
 )
-from app.observability import current_correlation_id
-from app.services.github_publish import get_github_token, set_github_token_cache
-from app.services.llm import adapter, get_llm_config, set_llm_config_cache
-from app.services.llm_endpoint_config import endpoint, resolve_llm_config
-from app.services.llm_presets import detect_preset_id, normalize_base_url, serialize_presets
-from app.services.local_credentials import AuthenticatedPrincipal, tenant_workspace_ids
-from app.services.model_outbound import validate_model_url
-from app.services.private_model_billing import (
-    BILLING_SETTING_KEY,
-    CHINA,
-    NANO_CNY,
-    BillingOverride,
-    BillingScope,
-    billing_today_spent_cny,
-    money,
-    resolve_model_billing,
-)
-from app.services.secret_storage import open_setting, seal_setting
-from app.services.workspaces import ensure_personal_workspace
+from app.ai.telemetry.http_middleware import current_correlation_id
+from app.platform.repos.github_write import get_github_token, set_github_token_cache
+from app.ai.llm.adapter import adapter, get_llm_config, set_llm_config_cache
+from app.ai.llm.endpoint_config import endpoint, resolve_llm_config
+from app.ai.llm.presets import detect_preset_id, normalize_base_url, serialize_presets
+from app.platform.auth.local_credentials import AuthenticatedPrincipal, tenant_workspace_ids
+from app.platform.security.outbound import validate_model_url
+from app.ai.llm.billing import BILLING_SETTING_KEY, CHINA, NANO_CNY, BillingOverride, BillingScope, billing_today_spent_cny, money, resolve_model_billing
+from app.platform.auth.secret_storage import open_setting, seal_setting
+from app.platform.workspace.setup import ensure_personal_workspace
 
 router = APIRouter()
 
@@ -110,7 +101,7 @@ async def list_workspaces(
 ):
     from app.models.auth import AuthAccount
     from app.models.private_model import PrivateModelCall
-    from app.services.llm import get_llm_sharing_config
+    from app.ai.llm.adapter import get_llm_sharing_config
 
     cfg = get_settings()
     statement = select(Workspace).order_by(Workspace.is_demo, Workspace.id)
@@ -363,7 +354,7 @@ async def create_workspace(
     scope: AuthenticatedPrincipal = Depends(require_auth),
 ):
     from app.models.auth import AuthAccount
-    from app.services.auth_accounts import _default_onboarding_prefs
+    from app.platform.auth.registration import _default_onboarding_prefs
 
     if scope.account_id is None and not scope.is_owner:
         raise HTTPException(status_code=403, detail="local owner required")
@@ -479,7 +470,7 @@ async def settings_overview(
     scope: AuthenticatedPrincipal = Depends(require_auth),
     session: AsyncSession = Depends(get_session),
 ):
-    from app.services.llm import get_workspace_llm_config
+    from app.ai.llm.adapter import get_workspace_llm_config
 
     cfg = get_settings()
 
@@ -955,7 +946,7 @@ async def get_llm_readiness(
 ) -> LlmReadiness | None:
     if ws.is_demo:
         return None
-    from app.services.llm import get_workspace_llm_config
+    from app.ai.llm.adapter import get_workspace_llm_config
 
     cfgv = await get_workspace_llm_config(ws.id, is_owner=scope.is_owner)
     return LlmReadiness(configured=_llm_configured(cfgv), source=str(cfgv.get("source", "none")))
@@ -1131,7 +1122,7 @@ async def test_llm(
         }
 
     billing_override = _build_billing_override(body.billing)
-    from app.services.llm import prompt_messages
+    from app.ai.llm.adapter import prompt_messages
 
     t0 = time.monotonic()
     complete_kwargs: dict = {
@@ -1217,7 +1208,7 @@ class WorkspaceLlmTest(BaseModel):
 
 
 async def _workspace_llm_payload(ws: Workspace, *, is_owner: bool) -> dict:
-    from app.services.llm import get_llm_sharing_config, get_workspace_llm_config, workspace_llm_setting_key
+    from app.ai.llm.adapter import get_llm_sharing_config, get_workspace_llm_config, workspace_llm_setting_key
 
     effective = await get_workspace_llm_config(ws.id, is_owner=is_owner)
     sharing = await get_llm_sharing_config()
@@ -1249,7 +1240,7 @@ async def _workspace_llm_payload(ws: Workspace, *, is_owner: bool) -> dict:
 
 @router.get("/settings/llm-sharing", dependencies=[Depends(require_local_owner)])
 async def get_llm_sharing():
-    from app.services.llm import get_llm_sharing_config
+    from app.ai.llm.adapter import get_llm_sharing_config
 
     return await get_llm_sharing_config()
 
@@ -1259,7 +1250,7 @@ async def update_llm_sharing(
     body: LlmSharingUpdate,
     session: AsyncSession = Depends(get_session),
 ):
-    from app.services.llm import LLM_SHARING_SETTING_KEY, get_llm_sharing_config
+    from app.ai.llm.adapter import LLM_SHARING_SETTING_KEY, get_llm_sharing_config
 
     current = await get_llm_sharing_config()
     limit_raw = (body.per_workspace_daily_limit_cny or current["per_workspace_daily_limit_cny"]).strip()
@@ -1297,7 +1288,7 @@ async def update_workspace_llm(
     scope: AuthenticatedPrincipal = Depends(require_auth),
     session: AsyncSession = Depends(get_session),
 ):
-    from app.services.llm import workspace_llm_setting_key
+    from app.ai.llm.adapter import workspace_llm_setting_key
 
     if ws.is_demo:
         raise HTTPException(status_code=403, detail="演示工作区不支持写入模型密钥。")
@@ -1329,7 +1320,7 @@ async def delete_workspace_llm(
     scope: AuthenticatedPrincipal = Depends(require_auth),
     session: AsyncSession = Depends(get_session),
 ):
-    from app.services.llm import workspace_llm_setting_key
+    from app.ai.llm.adapter import workspace_llm_setting_key
 
     key = workspace_llm_setting_key(ws.id)
     await session.execute(delete(AppSetting).where(AppSetting.key == key))
@@ -1345,7 +1336,7 @@ async def test_workspace_llm(
     request: Request = None,
     session: AsyncSession = Depends(get_session),
 ):
-    from app.services.llm import get_workspace_llm_config, prompt_messages, workspace_llm_setting_key
+    from app.ai.llm.adapter import get_workspace_llm_config, prompt_messages, workspace_llm_setting_key
 
     lang = negotiated_language(request.headers.get("accept-language", "")) if isinstance(request, Request) else "zh-CN"
     req_id = getattr(getattr(request, "state", None), "request_id", None) or current_correlation_id()

@@ -1,0 +1,89 @@
+"""模型调用指标持久化与 Prometheus 计数器上报接收器。"""
+from __future__ import annotations
+
+from typing import Any
+
+
+async def write_agent_metric(
+    *,
+    kind: str,
+    provider: str | None,
+    model: str | None,
+    duration_ms: int,
+    ttft_ms: int | None,
+    usage: dict[str, int],
+    ok: bool,
+    error_kind: str | None,
+    finish_reason: str | None,
+    stream: bool,
+    session: Any | None,
+    cost_cny: float | None,
+    cost_basis: str,
+    billing_call_id: str,
+    workspace_id: int | None,
+    prompt_bundle_version: str | None = None,
+    prompt_sha256: str | None = None,
+    tool_schema_sha256: str | None = None,
+    cached_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+    cache_hit_rate: float | None = None,
+    cache_savings_cny: float | None = None,
+) -> None:
+    """写入 agent_metrics 一行。优先复用调用方会话; 否则开独立会话提交。"""
+    from app.ai.telemetry.http_middleware import current_correlation_id, current_trace_id
+    from app.models.metric import AgentMetric
+
+    try:
+        from app.ai.telemetry.metrics import record_llm_call
+
+        record_llm_call(
+            provider=provider,
+            model=model,
+            kind=kind,
+            ok=ok,
+            duration_ms=duration_ms,
+            ttft_ms=ttft_ms,
+            prompt_tokens=usage.get("prompt_tokens"),
+            completion_tokens=usage.get("completion_tokens"),
+            cached_tokens=cached_tokens,
+            cache_savings_cny=cache_savings_cny,
+            error_kind=error_kind,
+        )
+    except Exception:
+        pass
+
+    metric = AgentMetric(
+        kind=(kind or "llm")[:48],
+        provider=(provider or "")[:48] or None,
+        model=(model or "")[:120] or None,
+        duration_ms=int(duration_ms),
+        ttft_ms=int(ttft_ms) if ttft_ms is not None else None,
+        prompt_tokens=usage.get("prompt_tokens"),
+        completion_tokens=usage.get("completion_tokens"),
+        total_tokens=usage.get("total_tokens") or 0,
+        cached_tokens=max(0, int(cached_tokens or 0)),
+        cache_creation_tokens=max(0, int(cache_creation_tokens or 0)),
+        cache_hit_rate=cache_hit_rate,
+        cache_savings_cny=cache_savings_cny,
+        cost_cny=cost_cny,
+        cost_basis=cost_basis,
+        billing_call_id=billing_call_id,
+        workspace_id=workspace_id,
+        ok=bool(ok),
+        error_kind=(error_kind or "")[:48] or None,
+        finish_reason=(finish_reason or "")[:32] or None,
+        stream=bool(stream),
+        correlation_id=(current_correlation_id() or "")[:128] or None,
+        trace_id=(current_trace_id() or "")[:128] or None,
+        prompt_bundle_version=(prompt_bundle_version or "")[:80] or None,
+        prompt_sha256=(prompt_sha256 or "")[:64] or None,
+        tool_schema_sha256=(tool_schema_sha256 or "")[:64] or None,
+    )
+    if session is not None:
+        session.add(metric)
+        return
+    from app.db import SessionLocal
+
+    async with SessionLocal() as own:
+        own.add(metric)
+        await own.commit()

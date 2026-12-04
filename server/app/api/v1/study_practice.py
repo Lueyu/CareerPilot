@@ -6,15 +6,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.deps import get_workspace
 from app.api.v1.exams import CreateExamReq, issue_exam
 from app.db import get_session
 from app.models import Exam, Workspace
 from app.models.learning_feedback import LearningActivity
 from app.models.study_practice import StudyPractice
-from app.services import learning_feedback as learning
-from app.services import study_practice as service
+from app.domains.learning import feedback as learning
+from app.domains.study import practice as service
 
 router = APIRouter(prefix='/study', tags=['study-practice'])
 

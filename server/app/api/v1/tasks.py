@@ -13,17 +13,8 @@ from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import Workspace
 from app.models.background_task import BackgroundTask
-from app.services.interview_exam import InterviewExamConfig
-from app.services.live_exam_tasks import (
-    cancel_live_exam_task,
-    clear_workspace_task_errors,
-    create_live_exam_task,
-    delete_or_dismiss_task,
-    list_unified_workspace_tasks,
-    retry_live_exam_task,
-    serialize_background_task,
-    stream_task_events,
-)
+from app.domains.assessment.exams import InterviewExamConfig
+from app.domains.assessment.live_tasks import cancel_live_exam_task, clear_workspace_task_errors, create_live_exam_task, delete_or_dismiss_task, list_unified_workspace_tasks, retry_live_exam_task, serialize_background_task, stream_task_events
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 

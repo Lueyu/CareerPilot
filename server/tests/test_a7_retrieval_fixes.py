@@ -16,9 +16,9 @@ from app.models import (
     StudyNoteVersion,
     StudySession,
 )
-from app.services import study_project_evidence as evidence
-from app.services.study_chat_context import library_sources
-from app.services.study_evidence_search import Search
+from app.domains.study import project_evidence as evidence
+from app.domains.study.context_snapshot import library_sources
+from app.domains.study.evidence_search import Search
 
 REVISION = "d" * 40
 
@@ -206,7 +206,7 @@ async def test_library_sources_pushes_interview_sets_and_notes_to_sql(db_session
     assert "search_chunks" in joined_sql
 
     # Lexical mode fallback also preserves A7 SQL pushdown invariants
-    from app.services.hybrid_rag import using_retrieval_mode
+    from app.ai.rag import using_retrieval_mode
 
     lexical_sql: list[str] = []
 

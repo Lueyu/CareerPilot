@@ -8,8 +8,8 @@ import re
 import httpx
 import pytest
 
-from app.i18n import message, using_language
-from app.services.llm import LLMCallResult
+from app.platform.i18n.core import message, using_language
+from app.ai.llm.adapter import LLMCallResult
 
 
 def module(name):
@@ -56,7 +56,7 @@ class RepositoryFixture:
 
 
 async def install_engine_fixture(monkeypatch, responses):
-    engine = module("app.services.project_deep_analysis")
+    engine = module("app.domains.project.deep_analysis")
     repo = RepositoryFixture()
     prompts = []
 
@@ -141,7 +141,7 @@ async def test_model_cannot_request_unlisted_or_sensitive_files(monkeypatch):
 
 
 def test_safe_paths_and_line_preserving_redaction():
-    sources = module("app.services.project_sources")
+    sources = module("app.domains.project.sources")
     for path in (".env", ".env.production", "config/secrets.json", "id_rsa", "keys/prod.pem", "../api.py", "node_modules/lib/a.js", "data/answers.json", "snapshot.dump"):
         assert not sources.is_safe_source_path(path), path
     assert sources.is_safe_source_path("server/app/config.py")
@@ -156,7 +156,7 @@ def test_safe_paths_and_line_preserving_redaction():
 
 @pytest.mark.asyncio
 async def test_repository_resolves_commit_before_tree_and_reads_at_same_revision(monkeypatch):
-    sources = module("app.services.project_sources")
+    sources = module("app.domains.project.sources")
     calls = []
 
     async def token(): return "never-in-snapshot"
@@ -211,7 +211,7 @@ async def test_context_and_model_redaction_preserves_json_and_cannot_leak_keys(m
 
 
 def test_citations_must_reference_read_files_and_issue_ids_are_unique():
-    engine = module("app.services.project_deep_analysis")
+    engine = module("app.domains.project.deep_analysis")
     files = [{"path": k, "content": v} for k, v in RepositoryFixture.files.items()]
     value = report()
     value["architecture"][0]["citations"][0]["path"] = "unread.py"
@@ -225,7 +225,7 @@ def test_citations_must_reference_read_files_and_issue_ids_are_unique():
 
 @pytest.mark.asyncio
 async def test_download_is_bounded_and_uses_pinned_ref(monkeypatch):
-    sources = module("app.services.project_sources")
+    sources = module("app.domains.project.sources")
     captured = []
     original_client = httpx.AsyncClient
     async def handler(request):
@@ -242,7 +242,7 @@ async def test_download_is_bounded_and_uses_pinned_ref(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_gitcode_page_failure_is_explicit_partial_coverage(monkeypatch):
-    sources = module("app.services.project_sources")
+    sources = module("app.domains.project.sources")
     async def page(owner, repo, revision, token, number):
         assert revision == REVISION
         if number == 1:
@@ -258,7 +258,7 @@ async def test_gitcode_page_failure_is_explicit_partial_coverage(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_no_config_fails_before_repository_access(monkeypatch):
-    engine = module("app.services.project_deep_analysis")
+    engine = module("app.domains.project.deep_analysis")
     async def empty_config(): return {}
     async def forbidden(info): pytest.fail("No repository reads when model configuration is unavailable")
     monkeypatch.setattr(engine, "get_llm_config", empty_config)
@@ -269,7 +269,7 @@ async def test_no_config_fails_before_repository_access(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_raw_json_source_is_not_mistaken_for_a_contents_api_envelope(monkeypatch):
-    sources = module("app.services.project_sources")
+    sources = module("app.domains.project.sources")
     original_client = httpx.AsyncClient
     source = '{"encoding":"base64","content":"aGVsbG8="}'
     async def handler(request): return httpx.Response(200, text=source, headers={"content-type": "application/json"})
@@ -324,7 +324,7 @@ async def test_source_errors_are_safely_wrapped(monkeypatch):
 @pytest.mark.parametrize('kind,status,expected', [('timeout', None, '超时'), ('http', 429, 'HTTP 429'),
     ('network', None, '网络'), ('invalid_response', None, '响应格式')])
 async def test_adapter_failure_diagnostics_are_safe_and_reset(monkeypatch, kind, status, expected):
-    from app.services.llm import AgentAdapter, prompt_messages
+    from app.ai.llm.adapter import AgentAdapter, prompt_messages
     original_client = httpx.AsyncClient
     calls = []
     async def handler(request):
@@ -390,7 +390,7 @@ def report_for_paths(paths):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('language', ['zh-CN', 'en'])
 async def test_large_source_uses_bounded_parallel_reviews_and_small_synthesis(monkeypatch, language):
-    engine = module('app.services.project_deep_analysis')
+    engine = module('app.domains.project.deep_analysis')
     review = getattr(engine, 'review_inspected_sources', None)
     assert callable(review), 'Large source must be reviewed in bounded groups before synthesis'
     prompts, adapters, active, peak = [], [], 0, 0
@@ -438,7 +438,7 @@ async def test_large_source_uses_bounded_parallel_reviews_and_small_synthesis(mo
 
 @pytest.mark.asyncio
 async def test_small_source_with_large_manifest_uses_bounded_synthesis(monkeypatch):
-    engine = module('app.services.project_deep_analysis')
+    engine = module('app.domains.project.deep_analysis')
     files = [{'path': path, 'content': content, 'truncated': False}
              for path, content in RepositoryFixture.files.items() if path.endswith('.py')]
     context = {'project_name': 'fixture', 'source_revision': REVISION,
@@ -475,7 +475,7 @@ async def test_small_source_with_large_manifest_uses_bounded_synthesis(monkeypat
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failure', ['model', 'citation'])
 async def test_module_review_failure_aborts_instead_of_synthesizing_success(monkeypatch, failure):
-    engine = module('app.services.project_deep_analysis')
+    engine = module('app.domains.project.deep_analysis')
     review = getattr(engine, 'review_inspected_sources', None)
     assert callable(review)
     final_called = False
@@ -513,7 +513,7 @@ async def test_each_model_call_has_an_outer_total_deadline(monkeypatch):
 @pytest.mark.asyncio
 async def test_valid_verbose_modules_are_preserved_and_synthesis_stays_bounded(monkeypatch):
     from copy import deepcopy
-    engine = module('app.services.project_deep_analysis')
+    engine = module('app.domains.project.deep_analysis')
     final_payload = None
     async def chat(self, messages, *, cfg=None, **kwargs):
         nonlocal final_payload
@@ -554,7 +554,7 @@ async def test_valid_verbose_modules_are_preserved_and_synthesis_stays_bounded(m
 
 def test_extreme_synthesis_budget_fails_explicitly_without_discarding_citations():
     from copy import deepcopy
-    engine = module('app.services.project_deep_analysis')
+    engine = module('app.domains.project.deep_analysis')
     files = large_files()
     value = report()
     value['architecture'] = [deepcopy(value['architecture'][0]) for _ in range(12)]
@@ -572,7 +572,7 @@ def test_extreme_synthesis_budget_fails_explicitly_without_discarding_citations(
 
 @pytest.mark.asyncio
 async def test_adapter_effort_is_explicit_and_does_not_change_default_payload(monkeypatch):
-    from app.services.llm import AgentAdapter, prompt_messages
+    from app.ai.llm.adapter import AgentAdapter, prompt_messages
     original_client = httpx.AsyncClient
     payloads = []
     async def handler(request):

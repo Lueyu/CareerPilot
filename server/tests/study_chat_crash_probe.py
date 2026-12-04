@@ -21,7 +21,7 @@ from sqlalchemy.engine import make_url
 from test_llm_stream_transport import DONE, frame
 
 from app.models.study_chat import StudyMessage
-from app.services.local_credentials import enroll
+from app.platform.auth.local_credentials import enroll
 
 SERVER = Path(__file__).resolve().parents[1]
 LOOPBACK = "127.0.0.1"

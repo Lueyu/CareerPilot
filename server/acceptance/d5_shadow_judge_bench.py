@@ -26,8 +26,8 @@ if str(SERVER_DIR) not in sys.path:
 
 from acceptance import judge_meta_eval as d1  # noqa: E402
 from app.config import get_settings  # noqa: E402
-from app.services.assessment_rubric import JUDGE_VERSION, compile_rubric  # noqa: E402
-from app.services.shadow_judge import summarize_shadow_deltas  # noqa: E402
+from app.ai.eval.rubric_contract import JUDGE_VERSION, compile_rubric  # noqa: E402
+from app.ai.eval.shadow_metrics import summarize_shadow_deltas  # noqa: E402
 
 async def _provision_temp_db(base_db_url: str) -> tuple[str, str]:
     source = make_url(base_db_url)
@@ -62,7 +62,7 @@ async def _prepare_schema(db_url: str) -> None:
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
     from app.models import Base
-    from app.services.recovery_control import provision_known_installation
+    from app.platform.runtime.recovery_control import provision_known_installation
 
     if not os.path.basename(db_url.split("?")[0]).endswith("_test"):
         raise RuntimeError("Benchmark database URL must end with _test")
@@ -97,8 +97,8 @@ async def _run_workspace_shadow_benchmark() -> dict:
     await _prepare_schema(db_url)
 
     from app.models import Evidence, Exam, ExamAnswer, ExamQuestion, Question, ScoringRun, Skill, SkillState, Workspace
-    from app.services import model_outbound
-    from app.services.shadow_judge import run_shadow_exam_review
+    from app.platform.security import outbound as model_outbound
+    from app.domains.assessment.grading.shadow_service import run_shadow_exam_review
 
     engine = create_async_engine(db_url, echo=False, poolclass=NullPool)
     try:
@@ -248,7 +248,7 @@ async def _run_workspace_shadow_benchmark() -> dict:
 
             with (
                 patch.object(model_outbound, "PinnedModelTransport", lambda endpoint, policy: httpx.MockTransport(mock_judge)),
-                patch("app.services.project_autopilot_config.runtime_config", fake_cfg),
+                patch("app.domains.project.autopilot.config.runtime_config", fake_cfg),
                 patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]),
             ):
                 review = await run_shadow_exam_review(

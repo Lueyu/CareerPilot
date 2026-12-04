@@ -33,14 +33,14 @@ import asyncio,json,os,sys,time
 from pathlib import Path
 sys.path[:0]=json.loads(os.environ['FIXTURE_PYTHON_PATHS'])
 import httpx
-from app.services.llm import AgentAdapter
+from app.ai.llm.adapter import AgentAdapter
 async def forbidden(*args,**kwargs):raise AssertionError('Explicit fixture: external calls forbidden')
 AgentAdapter.complete=forbidden
 httpx.AsyncClient.request=forbidden
 '''
 
 WORKER_HARNESS = COMMON_HARNESS + r'''
-from app.services import assessment_worker as worker
+from app.domains.assessment import worker
 from test_assessment_reliability import result_for
 folder=Path(os.environ['FIXTURE_FOLDER'])
 worker.OUTBOX_ROOT=folder/'private-outbox'
@@ -52,8 +52,8 @@ async def evaluate(claim,cfg,repair=None):
         while not (folder/'release-slow').exists():await asyncio.sleep(.05)
     result=result_for(claim,criterion_score=2)
     if claim.payload.get('learning_activity_kind')=='PROJECT':
-        from app.services.assessment_rubric import validate_judgement
-        from app.services.project_practice import validate_review_result
+        from app.ai.eval.rubric_contract import validate_judgement
+        from app.domains.project.practice import validate_review_result
         fields=json.loads(result['raw_response'])
         answer=claim.payload['submitted_answer']['text_answer']
         source_text=claim.payload['project_source_text']
@@ -70,7 +70,7 @@ async def evaluate(claim,cfg,repair=None):
         result=validate_review_result(result,claim.payload)
     return result
 worker.evaluate=evaluate
-from app import project_worker
+from app.entrypoints.workers import project_worker
 asyncio.run(project_worker.serve(poll_seconds=.05,lease_seconds=1.2,heartbeat_seconds=.2))
 '''
 
@@ -164,7 +164,7 @@ async def isolated_learning_processes(folder, seed):
         async with factory() as session:
             from credential_fixtures import enroll_token
 
-            from app.services.recovery_control import provision_known_installation
+            from app.platform.runtime.recovery_control import provision_known_installation
             await provision_known_installation(session)
             await enroll_token(session,token)
             ids=await seed(session)

@@ -1,7 +1,7 @@
 """Static repository scans describe inspection coverage, never competence."""
 import pytest
 
-from app.services import project_analyzer as analyzer
+from app.domains.project import static_analyzer as analyzer
 
 
 def snapshot(paths):
@@ -82,7 +82,7 @@ def test_asset_draft_does_not_republish_legacy_ability_scores():
 
     from app.models.project import Project
     from app.models.project_analysis import ProjectAnalysis
-    from app.services.asset_pipeline import _render_markdown, repository_observations
+    from app.domains.public.asset_pipeline import _render_markdown, repository_observations
     project = Project(name="Repository", owner="example", repo="repo", repo_url="https://github.com/example/repo")
     report = ProjectAnalysis(report_published_at=datetime.now(timezone.utc), report={
         "matrix": [{"key": "backend", "level": 4.9, "findings": 9}],

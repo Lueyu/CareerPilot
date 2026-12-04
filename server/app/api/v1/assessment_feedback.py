@@ -7,12 +7,12 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import Event, Exam, ExamQuestion, Workspace
-from app.services.assessment_versions import digest
-from app.services.tracing import emit_event
+from app.domains.assessment.versions import digest
+from app.ai.telemetry.tracing import emit_event
 
 router = APIRouter(tags=['assessment-feedback'])
 EVENT_KIND = 'assessment.question_feedback'
@@ -75,7 +75,7 @@ async def create_feedback(exam_id: int, exam_question_id: int, req: FeedbackIn,
         'frozen_question': frozen, 'category': req.category, 'reason': req.reason,
         'request_key': req.request_key}
     event = await emit_event(session, ws.id, EVENT_KIND, payload, 'exam_question', question.id)
-    from app.services.learning_memory import invalidate_assessment_dependents
+    from app.domains.learning.memory import invalidate_assessment_dependents
     await invalidate_assessment_dependents(session, ws.id, exam.id, question.id, '来源题目或评分标准反馈待复核')
     await session.commit()
     return feedback_view(event)

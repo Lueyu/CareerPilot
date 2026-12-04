@@ -41,7 +41,7 @@ function Get-CareerPilotOwnedProcess {
         -not $Identity.command_line -or $Identity.project_dir -ne $ProjectDir) {
         throw 'Runtime process record lacks a verifiable identity; refusing to stop or reuse any PID'
     }
-    if ($Identity.module -in @('app.project_worker', 'uvicorn')) {
+    if ($Identity.module -in @('app.entrypoints.workers.project_worker', 'app.project_worker', 'uvicorn')) {
         $expectedCommand = '(?:^|\s)-m\s+' + [regex]::Escape($Identity.module) + '(?:\s|$)'
     } elseif ($Identity.module -eq 'vite') {
         $expectedCommand = [regex]::Escape((Join-Path $ProjectDir 'web\node_modules\vite\bin\vite.js'))
@@ -78,7 +78,7 @@ function Stop-CareerPilotOwnedProcess {
     # Windows venv python.exe is a redirector with a real Python child. Stop
     # only children with the same module command and a verified creation time.
     $children = @()
-    if ($Identity.module -in @('app.project_worker', 'uvicorn')) {
+    if ($Identity.module -in @('app.entrypoints.workers.project_worker', 'app.project_worker', 'uvicorn')) {
         $pattern = '(?:^|\s)-m\s+' + [regex]::Escape($Identity.module) + '(?:\s|$)'
         foreach ($child in @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($process.Id)")) {
             if ($child.CommandLine -notmatch $pattern) { continue }
@@ -138,14 +138,14 @@ function Start-CareerPilotWorker {
     try {
         if (Test-Path -LiteralPath $statePath) {
             $existing = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-            if ($existing.module -ne 'app.project_worker') { throw 'Worker record identifies another module; refusing to reuse it' }
+            if ($existing.module -notin @('app.entrypoints.workers.project_worker', 'app.project_worker')) { throw 'Worker record identifies another module; refusing to reuse it' }
             if (Get-CareerPilotOwnedProcess $existing $ProjectDir) {
                 Sync-CareerPilotWorkerState $runtimeDir $existing
                 return @{ Identity = $existing; StartedNew = $false }
             }
         }
         $culture = [Globalization.CultureInfo]::InvariantCulture
-        $arguments = @('-m', 'app.project_worker', '--poll-seconds', $PollSeconds.ToString($culture),
+        $arguments = @('-m', 'app.entrypoints.workers.project_worker', '--poll-seconds', $PollSeconds.ToString($culture),
             '--heartbeat-seconds', $HeartbeatSeconds.ToString($culture), '--drain-timeout', '8',
             '--stop-file', '..\personal\runtime\worker.stop')
         Remove-Item -LiteralPath (Join-Path $runtimeDir 'worker.stop') -ErrorAction SilentlyContinue
@@ -154,7 +154,7 @@ function Start-CareerPilotWorker {
         $readyPath = Join-Path $runtimeDir $readyName
         $arguments += @('--ready-file', "..\personal\runtime\$readyName")
         $process = Start-Process -FilePath $PythonPath -ArgumentList $arguments -WorkingDirectory (Join-Path $ProjectDir 'server') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runtimeDir 'worker.out.log') -RedirectStandardError (Join-Path $runtimeDir 'worker.err.log')
-        $identity = New-CareerPilotProcessIdentity $process $ProjectDir 'app.project_worker'
+        $identity = New-CareerPilotProcessIdentity $process $ProjectDir 'app.entrypoints.workers.project_worker'
         $startup = [Diagnostics.Stopwatch]::StartNew()
         while (-not [IO.File]::Exists($readyPath)) {
             if ($process.WaitForExit(100)) { throw 'Worker exited before its first heartbeat; inspect personal/runtime/worker.err.log' }
@@ -184,7 +184,7 @@ function Stop-CareerPilotWorker {
     try {
         if (-not (Test-Path -LiteralPath $statePath)) { return }
         $identity = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-        if ($identity.module -ne 'app.project_worker') { throw 'Worker record identifies another module; refusing to stop it' }
+        if ($identity.module -notin @('app.entrypoints.workers.project_worker', 'app.project_worker')) { throw 'Worker record identifies another module; refusing to stop it' }
         if ($ExpectedIdentity -and ($identity.pid -ne $ExpectedIdentity.pid -or $identity.started_utc_ticks -ne $ExpectedIdentity.started_utc_ticks)) {
             throw 'Worker identity changed during startup; refusing to stop its replacement'
         }

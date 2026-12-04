@@ -1,0 +1,378 @@
+"""伴学回合上下文加载、三级混合意图路由协同与四路并行证据收集（E4）。"""
+from __future__ import annotations
+from app.domains.study.chat.channels import teaching_action
+import sys
+import asyncio
+import json
+import logging
+import re
+import time
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import case, func, literal, select, update
+from sqlalchemy.dialects.postgresql import JSONB, array
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
+from app.db import SessionLocal
+from app.platform.i18n.generation import generation_message, saved_language
+from app.platform.i18n.core import Locale, using_language
+from app.platform.i18n.core import message as localized_message
+from app.models.jd import JdSource
+from app.models.study_chat import StudyMessage, StudySession
+from app.ai.telemetry.http_middleware import bind_correlation_context, current_correlation_id, current_trace_id, get_logger
+from app.platform.errors import build_error_object, classify_llm_error
+from app.ai.memory.short_term import compact_react_messages_for_retry, compact_session_memory_epoch, extract_pinned_facts_from_turns, fit_c2_messages, load_pinned_facts, load_rolling_summary
+from app.ai.llm.adapter import AgentAdapter, LLMCallResult, get_llm_config, is_context_length_result
+from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
+from app.platform.security.outbound import OutboundPolicyError
+from app.ai.llm.billing import BillingScope, BudgetPolicyError
+from app.domains.study.chat.capacity import generation_event, interrupted_coach
+from app.domains.study.routing_policy import (
+    POLICY_VERSION,
+    STREAM_CAPABILITIES,
+    transient_failure,
+    tutoring_intent,
+    tutoring_profiles,
+)
+
+from app.domains.study.chat.channels import PROJECT_EVIDENCE_TIMEOUT_SECONDS, branch_history
+
+def _pkg():
+    return sys.modules[__package__]
+
+async def _load_turn(session, message_id, attempt, coach, trace):
+    """Load the live reply and its conversation branch. None means no live turn."""
+    reply = await session.scalar(select(StudyMessage).where(StudyMessage.id == message_id,
+        StudyMessage.status == "generating", StudyMessage.attempt == attempt,
+        StudyMessage.expires_at > func.clock_timestamp()))
+    if reply is None:
+        return None
+    coach.update(reply.coach or {})
+    previous_trace = coach.get("trace") or {}
+    trace["calls"] = previous_trace.get("calls", [])[-20:]
+    for key in ("admission", "lifecycle", "request_id", "workspace_id", "correlation_id", "trace_id"):
+        if key in previous_trace:
+            trace[key] = previous_trace[key]
+    if "library_retrieval" in previous_trace:
+        trace["library_retrieval"] = previous_trace["library_retrieval"]
+    coach["trace"] = trace
+    row = await session.get(StudySession, reply.session_id)
+    history = await branch_history(session, reply)
+    question = history[0].content
+    from app.ai.harness.routing import align_decision_with_effective_turn, route_hybrid_intent
+
+    hybrid_decision = await route_hybrid_intent(
+        question,
+        explicit_action=reply.action,
+        selected_role=coach.get("agent_role"),
+        workflow_active=bool(coach.get("workflow")),
+    )
+    action = teaching_action(reply.action, question)
+    if action == "explain" and hybrid_decision.action != "explain" and not coach.get("workflow"):
+        action = hybrid_decision.action
+    prior = next((m for m in history[1:] if m.role == "assistant"), None)
+    from app.ai.harness.workflow import is_explicit_mode_exit
+
+    session_mode = getattr(row, "active_mode", None) or "free"
+    if (
+        reply.action == "explain"
+        and action == "explain"
+        and not coach.get("workflow")
+        and not is_explicit_mode_exit(question)
+    ):
+        if session_mode == "interview" and hybrid_decision.panel_intent is None:
+            action = "interview"
+        elif session_mode == "project" and hybrid_decision.panel_intent is None:
+            action = "project"
+    pinned_role = coach.get("agent_role")
+    if pinned_role not in (None, "coach"):
+        effective_role = pinned_role
+    elif action == "interview":
+        effective_role = "interviewer"
+    elif not hybrid_decision.needs_clarification and hybrid_decision.confidence >= 0.60:
+        effective_role = hybrid_decision.role
+    else:
+        effective_role = pinned_role or "coach"
+    hybrid_decision = align_decision_with_effective_turn(
+        hybrid_decision,
+        effective_role=effective_role,
+        effective_action=action,
+    )
+    trace["hybrid_router"] = {
+        "tier_used": hybrid_decision.tier_used,
+        "confidence": hybrid_decision.confidence,
+        "role": hybrid_decision.role,
+        "action": hybrid_decision.action,
+        "panel_intent": hybrid_decision.panel_intent,
+        "needs_clarification": hybrid_decision.needs_clarification,
+        "clarification_options": list(hybrid_decision.clarification_options),
+        "matched_rule_id": hybrid_decision.matched_rule_id,
+        "decision_record_id": None,
+    }
+    sources = [
+        s
+        for s in reply.sources or []
+        if not (s["kind"].startswith("project_") or s["kind"] in ("scope_gap", "jd", "user_memory"))
+    ]
+    report_evidence = []
+    scope = coach.get("workflow")
+    if scope and scope["purpose"] == "mock_report":
+        saved = (await session.scalars(select(StudyMessage).where(
+            StudyMessage.session_id == row.id, StudyMessage.status == "completed",
+            StudyMessage.coach["workflow"]["run_id"].as_string() == scope["run_id"]
+        ).order_by(StudyMessage.id))).all()
+        by_id = {message.id: message for message in saved}
+        from app.domains.study.interview_workflow import normalize_workflow
+        run = normalize_workflow(row.context.get("interview_workflow")) or {}
+        for accepted in run.get("accepted_answers", []) if run.get("run_id") == scope["run_id"] else []:
+            answer = by_id.get(accepted["answer_message_id"])
+            feedback = by_id.get(accepted["feedback_message_id"])
+            if not answer or not feedback or answer.role != "user" or feedback.role != "assistant":
+                continue
+            if answer.request_id != feedback.request_id or any(
+                (message.coach or {}).get("workflow", {}).get(key) != accepted[key]
+                for message in (answer, feedback) for key in ("run_id", "step", "step_revision", "purpose")
+            ):
+                continue
+            report_evidence.append({"step": accepted["step"], "answer_message_id": answer.id,
+                "feedback_message_id": feedback.id, "answer": answer.content, "feedback": feedback.content})
+    return {"message_id": message_id, "attempt": attempt, "reply": reply, "row": row,
+            "history": history, "question": question, "action": action, "prior": prior,
+            "project_id": reply.project_id, "sources": sources, "coach": coach,
+            "report_evidence": report_evidence, "hybrid_decision": hybrid_decision,
+            "effective_agent_role": effective_role}
+
+
+async def _resolve_turn_hybrid_routing(turn, trace, settings):
+    """Run live Tier-2a Flash intent classification (when gray-zone) and persist DecisionRecord in an isolated session."""
+    from app.ai.harness.routing import align_decision_with_effective_turn, record_routing_decision_isolated, route_hybrid_intent
+
+    router_started = time.perf_counter()
+    reply = turn["reply"]
+    row = turn["row"]
+    coach = turn["coach"]
+    question = turn["question"]
+    prior = turn["prior"]
+    message_id = turn["message_id"]
+    attempt = turn["attempt"]
+    initial = turn["hybrid_decision"]
+
+    if not coach.get("workflow") and reply.action == "explain" and initial.tier_used != "deterministic_rule":
+        async def _load_flash_cfg():
+            cfg = dict(await _pkg().get_llm_config() or {})
+            if not (cfg.get("provider") and cfg.get("api_key") and cfg.get("base_url")):
+                cfg = dict(await _pkg().AgentAdapter()._effective_for_workspace(row.workspace_id) or {})
+            if settings.study_flash_model:
+                cfg["model"] = settings.study_flash_model
+            return cfg
+
+        upgraded = await route_hybrid_intent(
+            question,
+            explicit_action=reply.action,
+            selected_role=coach.get("agent_role"),
+            workflow_active=False,
+            workspace_id=row.workspace_id,
+            billing_scope=BillingScope(row.workspace_id, f"intent_router:{message_id}:attempt:{attempt}"),
+            flash_config_loader=_load_flash_cfg,
+        )
+        action = teaching_action(reply.action, question)
+        if action == "explain" and upgraded.action != "explain":
+            action = upgraded.action
+        from app.ai.harness.workflow import is_explicit_mode_exit
+
+        session_mode = getattr(row, "active_mode", None) or "free"
+        if reply.action == "explain" and action == "explain" and not is_explicit_mode_exit(question):
+            if session_mode == "interview" and upgraded.panel_intent is None:
+                action = "interview"
+            elif session_mode == "project" and upgraded.panel_intent is None:
+                action = "project"
+        pinned_role = coach.get("agent_role")
+        if pinned_role not in (None, "coach"):
+            effective_role = pinned_role
+        elif action == "interview":
+            effective_role = "interviewer"
+        elif not upgraded.needs_clarification and upgraded.confidence >= 0.60:
+            effective_role = upgraded.role
+        else:
+            effective_role = pinned_role or "coach"
+        initial = align_decision_with_effective_turn(
+            upgraded,
+            effective_role=effective_role,
+            effective_action=action,
+        )
+        turn["action"] = action
+        turn["hybrid_decision"] = initial
+        turn["effective_agent_role"] = effective_role
+
+    decision_id = await record_routing_decision_isolated(
+        workspace_id=row.workspace_id,
+        message_id=message_id,
+        attempt=attempt,
+        question=question,
+        decision=initial,
+        session_factory=_pkg().SessionLocal,
+    )
+    trace["hybrid_router"] = {
+        "tier_used": initial.tier_used,
+        "confidence": initial.confidence,
+        "role": initial.role,
+        "action": initial.action,
+        "panel_intent": initial.panel_intent,
+        "needs_clarification": initial.needs_clarification,
+        "clarification_options": list(initial.clarification_options),
+        "matched_rule_id": initial.matched_rule_id,
+        "decision_record_id": decision_id,
+    }
+    trace.setdefault("latency", {})["hybrid_router_ms"] = round((time.perf_counter() - router_started) * 1000, 2)
+
+
+@asynccontextmanager
+async def _readonly_gather_session(primary_session, *, force_independent: bool):
+    """Allocate a separate short-lived read-only AsyncSession per concurrent task."""
+    if not force_independent:
+        yield primary_session
+        return
+    bind = getattr(primary_session, "bind", None)
+    engine_bind = bind if isinstance(bind, AsyncEngine) else getattr(bind, "engine", None)
+    if isinstance(primary_session, AsyncSession) and isinstance(engine_bind, AsyncEngine):
+        sub_factory = async_sessionmaker(engine_bind, expire_on_commit=False, autoflush=False)
+        async with sub_factory() as sub:
+            yield sub
+        return
+    async with _pkg().SessionLocal() as sub:
+        yield sub
+
+
+async def _gather_sources(session, turn, timeout, save):
+    """Collect project code evidence, active memories, and optional JD concurrently using isolated sessions."""
+    from app.ai.memory.long_term import build_memory_context
+    from app.domains.study.project_evidence import collect_project_evidence
+
+    gather_started = time.perf_counter()
+    question = turn["question"]
+    action = turn["action"]
+    project_id = turn["project_id"]
+    row = turn["row"]
+    history = turn["history"]
+    prior = turn["prior"]
+    sources = turn["sources"]
+    project_task = (
+        action in ("project", "improve")
+        or getattr(row, "active_mode", None) == "project"
+        or (
+            project_id
+            and (
+                action in ("mechanism", "diagram", "why")
+                or re.search(r"项目|代码|文件|调用链|project|source code|file|call chain", question, re.I)
+            )
+        )
+    )
+    need_project_fetch = bool(project_task and project_id)
+    need_jd_fetch = action == "jd"
+    concurrent_branches = 1 + int(need_project_fetch) + int(need_jd_fetch)
+    use_parallel = concurrent_branches > 1
+
+    if project_task:
+        await save("retrieving")
+        subject = question
+        if len(question) < 24:
+            previous_questions = [m.content[:200] for m in history[1:5] if m.role == "user"]
+            subject = " ".join([question, *previous_questions[:2]])
+
+    skill_ids = row.context.get("skill_ids", [])
+
+    async def _fetch_project():
+        async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
+            return await asyncio.wait_for(
+                collect_project_evidence(sub, row.workspace_id, skill_ids, project_id, subject),
+                timeout=min(PROJECT_EVIDENCE_TIMEOUT_SECONDS, timeout),
+            )
+
+    async def _fetch_memory():
+        async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
+            return await build_memory_context(
+                sub,
+                row.workspace_id,
+                query=question,
+                project_id=project_id,
+                skill_ids=skill_ids,
+            )
+
+    async def _fetch_jd():
+        async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
+            return await sub.scalar(
+                select(JdSource)
+                .where(JdSource.workspace_id == row.workspace_id)
+                .order_by(JdSource.created_at.desc(), JdSource.id.desc())
+                .limit(1)
+            )
+
+    branch_timings: dict[str, float] = {}
+
+    async def _timed_branch(branch_key: str, coro):
+        t0 = time.perf_counter()
+        try:
+            return await coro
+        finally:
+            branch_timings[branch_key] = round((time.perf_counter() - t0) * 1000, 2)
+
+    tasks: dict[str, Any] = {"memory": _timed_branch("memory", _fetch_memory())}
+    if need_project_fetch:
+        tasks["project"] = _timed_branch("project", _fetch_project())
+    if need_jd_fetch:
+        tasks["jd"] = _timed_branch("jd", _fetch_jd())
+
+    keys = list(tasks)
+    if len(keys) == 1:
+        results = {keys[0]: await tasks[keys[0]]}
+    else:
+        raw_results = await asyncio.gather(*(tasks[k] for k in keys))
+        results = dict(zip(keys, raw_results))
+
+    if project_task:
+        if need_project_fetch:
+            found = results["project"]
+            turn["sources"] = [s for s in sources if not s["kind"].startswith("project_")] + found[:16]
+        else:
+            sources.append({"kind": "project_gap", "id": 0, "label": localized_message("project.missing_label"),
+                            "text": localized_message("project.select"), "provenance": "scope"})
+        from app.ai.harness.workflow import evaluate_project_subagent_signals
+
+        prior_proj_state = (row.context or {}).get("project_subagent_state") or {}
+        proj_eval, persisted_proj_state = evaluate_project_subagent_signals(
+            project_id=project_id,
+            sources=turn["sources"],
+            question=question,
+            action=action,
+            prior_revision=int(prior_proj_state.get("revision", 0)),
+        )
+        turn["project_conditional_eval"] = proj_eval
+        turn["project_conditional_state"] = persisted_proj_state
+    elif prior:
+        # Carry the exact previous citations when continuing in the same project.
+        sources.extend(s for s in prior.sources or [] if (s["kind"].startswith("project_") or s["kind"] == "scope_gap") and
+                       project_id and s not in sources)
+
+    sources = turn["sources"]
+    memory_excerpts = results["memory"]
+    if memory_excerpts:
+        sources.extend(memory_excerpts)
+    trace_obj = turn["coach"].setdefault("trace", {})
+    trace_obj["memory_context"] = {
+        "injected_count": len(memory_excerpts),
+        "memory_ids": [m["id"] for m in memory_excerpts if m.get("id")],
+    }
+    if need_jd_fetch:
+        jd = results["jd"]
+        if jd:
+            sources.append({"kind": "jd", "id": jd.id, "label": jd.title, "text": jd.raw_text[:3500],
+                            "date": jd.created_at.isoformat(), "provenance": "imported_jd"})
+    gather_ms = round((time.perf_counter() - gather_started) * 1000, 2)
+    trace_obj.setdefault("latency", {})["gather_sources_ms"] = gather_ms
+    trace_obj["gather_mode"] = "parallel" if use_parallel else "single"
+    trace_obj["gather_branches"] = branch_timings
+

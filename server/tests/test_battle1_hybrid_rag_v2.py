@@ -8,12 +8,12 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event
 
+from app.ai.rag import retrieve_knowledge_v2
+from app.ai.rag.knowledge_indexer import ingest_knowledge_document_bytes
+from app.ai.rag.query_rewriter import rewrite_conversational_query
 from app.main import app
 from app.models import Workspace
-from app.services.developer_tokens import issue_developer_token
-from app.services.hybrid_rag import retrieve_knowledge_v2
-from app.services.knowledge_indexer import ingest_knowledge_document_bytes
-from app.services.query_rewriter import rewrite_conversational_query
+from app.platform.auth.developer_tokens import issue_developer_token
 from credential_fixtures import enroll_token
 
 

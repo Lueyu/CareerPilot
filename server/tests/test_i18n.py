@@ -8,12 +8,12 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.i18n import message, negotiated_language, request_language, using_language
+from app.platform.i18n.core import message, negotiated_language, request_language, using_language
 from app.models.public_coach import CoachThread
 from app.public_main import app as public_app
-from app.services.public_coach import TurnContext, TurnInput, admit_turn
-from app.services.study_chat import teaching_action
-from app.services.study_notes import Citation, NoteOutput, NotePoint, render_note
+from app.domains.public.coach import TurnContext, TurnInput, admit_turn
+from app.domains.study.chat import teaching_action
+from app.domains.study.notes import Citation, NoteOutput, NotePoint, render_note
 
 
 @pytest.mark.parametrize(("header", "expected"), [

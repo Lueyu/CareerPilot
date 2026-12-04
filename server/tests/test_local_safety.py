@@ -13,15 +13,15 @@ from fastapi import HTTPException
 from app.api.v1 import career_assets, public_content
 from app.api.v1 import evolution as evolution_api
 from app.config import Settings
-from app.services import evolution
-from app.services.github_publish import GitHubError, GitHubPublisher
+from app.domains.learning import evolution
+from app.platform.repos.github_write import GitHubError, GitHubPublisher
 
 
 @pytest.mark.asyncio
 async def test_personal_workspace_is_idempotent_and_contains_no_demo_data(db_session):
     from sqlalchemy import func, select
 
-    from app import seed
+    from app.entrypoints import seed
     from app.models import Evidence, LearningTask, Workspace, WorkspaceMember
 
     ensure = getattr(seed, "ensure_personal_workspace", None)
@@ -40,7 +40,7 @@ async def test_personal_workspace_is_idempotent_and_contains_no_demo_data(db_ses
 async def test_workspace_list_reflects_database_and_missing_slug_does_not_fall_back(db_session, test_workspace, enrolled_default_owner):
     from app.api.deps import get_workspace
     from app.api.v1 import settings
-    from app.services.local_credentials import authenticate
+    from app.platform.auth.local_credentials import authenticate
     principal = await authenticate(enrolled_default_owner)
 
     listing = getattr(settings, "list_workspaces", None)

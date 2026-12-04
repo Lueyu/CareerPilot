@@ -478,7 +478,7 @@ async def seed_fixture_corpus(session, fixture: dict) -> tuple[int, dict[tuple[s
 async def evaluate_library_suite(session, fixture: dict, *, library_sources_fn=None) -> dict:
     """Evaluate all 72 queries in `fixture` against `session` (isolated *_test DB)."""
     if library_sources_fn is None:
-        from app.services.study_chat_context import library_sources as library_sources_fn
+        from app.domains.study.context_snapshot import library_sources as library_sources_fn
 
     ws_id, key_by_item, foreign_items = await seed_fixture_corpus(session, fixture)
     rows: list[dict] = []
@@ -596,7 +596,7 @@ def _eval_auto_quality_retrieval(server_dir: Path) -> dict:
         "from unittest.mock import patch\n"
         "sys.path.insert(0, sys.argv[1])\n"
         "from acceptance import auto_quality as aq\n"
-        "from app.services import study_chat, study_project_evidence\n"
+        "from app.domains.study import chat as study_chat, project_evidence as study_project_evidence\n"
         "async def run():\n"
         "    fname, sha = aq.FIXTURE_SUITES['primary']\n"
         "    fixture = aq.read_fixture(Path(sys.argv[1]) / 'acceptance' / fname, sha)\n"

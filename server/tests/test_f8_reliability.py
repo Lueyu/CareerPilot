@@ -9,9 +9,9 @@ from test_study_notes import conversation, generate
 
 from app.api.v1 import study_notes as notes_api
 from app.models import ScoringStep
-from app.services import assessment_jobs as jobs
-from app.services import assessment_worker as worker
-from app.services import study_notes as notes
+from app.domains.assessment import jobs
+from app.domains.assessment import worker
+from app.domains.study import notes
 
 
 @pytest.mark.asyncio
@@ -177,7 +177,7 @@ async def test_outbox_replay_survives_writer_process_exit_without_provider(db_se
     fixture = tmp_path/'writer-fixture.json'
     fixture.write_text(json.dumps(payload), encoding='utf-8')
     script = ("import json,os,sys; from pathlib import Path; from types import SimpleNamespace; "
-        "from app.services.assessment_worker import save_outbox; "
+        "from app.domains.assessment.worker import save_outbox; "
         "data=json.loads(Path(sys.argv[1]).read_text(encoding='utf-8')); "
         "save_outbox(Path(data['path']),SimpleNamespace(**data['claim']),data['result']); os._exit(23)")
     env = {key:value for key,value in os.environ.items() if not key.endswith('_API_KEY')}
@@ -271,7 +271,7 @@ async def test_outbox_immutable_origin_and_quarantine_retention(db_session,test_
 
     from sqlalchemy import text
 
-    from app.services.recovery_control import provision_known_installation
+    from app.platform.runtime.recovery_control import provision_known_installation
     await prepared(db_session,test_workspace,monkeypatch)
     claim=await jobs.claim_step(db_session,'origin')
     factory=async_sessionmaker(db_session.bind,expire_on_commit=False)
@@ -302,7 +302,7 @@ async def test_outbox_immutable_origin_and_quarantine_retention(db_session,test_
 async def test_actual_project_execution_survives_lease_outage_and_health_metadata_error(db_session,test_workspace,monkeypatch):
     from test_project_jobs import setup_run
 
-    from app import project_worker
+    from app.entrypoints.workers import project_worker
     from app.models.project_analysis import AnalysisStep
     queue,_,run=await setup_run(db_session,test_workspace)
     run.model_config_fingerprint=''

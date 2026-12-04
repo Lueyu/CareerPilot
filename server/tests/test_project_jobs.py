@@ -9,8 +9,8 @@ from app.models import Project
 
 
 def queue():
-    assert importlib.util.find_spec('app.services.project_jobs'), 'persistent stage queue is missing'
-    from app.services import project_jobs
+    assert importlib.util.find_spec('app.domains.project.jobs'), 'persistent stage queue is missing'
+    from app.domains.project import jobs as project_jobs
     return project_jobs
 
 

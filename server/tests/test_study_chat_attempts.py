@@ -10,7 +10,7 @@ from test_llm_stream_transport import CONFIG, DONE, Body, event, frame, install
 
 from app.api.v1 import study_chat as api
 from app.models.study_chat import StudyMessage
-from app.services import study_chat as worker
+from app.domains.study import chat as worker
 
 
 @pytest.fixture

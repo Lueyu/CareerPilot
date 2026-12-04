@@ -1,7 +1,7 @@
 """Citations may span contiguous supplied chunks, never unread gaps or versions."""
 import pytest
 
-from app.services.project_autopilot_engine import StageError, _validate_refs
+from app.domains.project.autopilot import StageError, _validate_refs
 
 REF = {'source_id': 'same-source', 'start_line': 183, 'end_line': 187}
 

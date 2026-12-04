@@ -15,7 +15,7 @@ from sqlalchemy.pool import NullPool
 from app.config import get_settings
 from app.models import Event, Question, Workspace
 from app.models.podcast import PodcastEpisode, PodcastSource
-from app.services.learning_exposure import EVENT_KIND, exposed_families
+from app.domains.learning.exposure import EVENT_KIND, exposed_families
 
 ROOT = "/api/v1/podcasts"
 MP3 = b"ID3\x04fixture"
@@ -25,7 +25,8 @@ MP3 = b"ID3\x04fixture"
 async def isolated_api_engine(monkeypatch):
     from app import db, main
     from app.api.v1 import project_analysis, question_generation
-    from app.services import podcast_jobs, study_chat
+    from app.domains.study import chat as study_chat
+    from app.domains.podcast import jobs as podcast_jobs
 
     engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
     factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
@@ -38,7 +39,7 @@ async def isolated_api_engine(monkeypatch):
 
 @pytest.fixture
 def content(monkeypatch):
-    module = ModuleType("app.services.podcast_content")
+    module = ModuleType("app.domains.podcast.content")
 
     async def make_scripts(session, workspace_id, *, title, answer, topic, series, source):
         assert answer and topic and source and workspace_id
@@ -175,7 +176,7 @@ async def test_sources_are_safe_visible_and_partial_import_is_idempotent(db_sess
 async def test_saved_series_titles_require_exposure_to_the_original_question(
     db_session, test_workspace, track_public_question, exposure_source
 ):
-    from app.services.learning_exposure import record_reference_exposure
+    from app.domains.learning.exposure import record_reference_exposure
 
     original = track_public_question(await question(db_session, None, title="How do retries affect delivery?"))
     variant = track_public_question(await question(db_session, None, canonical_question_id=original.id))
@@ -257,7 +258,8 @@ async def test_saved_series_titles_require_exposure_to_the_original_question(
 @pytest.mark.asyncio
 async def test_mcq_options_are_frozen_and_versioned_without_leaking_metadata(db_session, test_workspace, monkeypatch):
     from app.config import Settings
-    from app.services import podcast_content, podcast_jobs
+    from app.domains.podcast import content as podcast_content
+    from app.domains.podcast import jobs as podcast_jobs
 
     original = await question(
         db_session,
@@ -278,7 +280,7 @@ async def test_mcq_options_are_frozen_and_versioned_without_leaking_metadata(db_
     sent = []
 
     async def complete(self, messages, **kwargs):
-        from app.services.llm import LLMCallResult
+        from app.ai.llm.adapter import LLMCallResult
         sent.append(json.loads(messages[1]["content"]))
         return LLMCallResult(ok=True, content='{"episodes":[]}')
 
@@ -327,7 +329,7 @@ async def test_mcq_options_are_frozen_and_versioned_without_leaking_metadata(db_
 
 @pytest.mark.asyncio
 async def test_series_partial_retry_playlist_audio_and_exposure(db_session, test_workspace, content, monkeypatch, synthetic_generation_quota):
-    from app.services import podcast_jobs
+    from app.domains.podcast import jobs as podcast_jobs
 
     original = await question(db_session, test_workspace)
     async with client(test_workspace) as api:
@@ -419,7 +421,7 @@ async def test_expired_claim_cannot_overwrite_successor_or_restore_deleted_audio
     content,
     monkeypatch,
 ):
-    from app.services import podcast_jobs
+    from app.domains.podcast import jobs as podcast_jobs
 
     source = await question(db_session, test_workspace)
     entered = asyncio.Event()
@@ -488,7 +490,7 @@ async def test_experienced_catalog_visibility_for_workspace_token(
     monkeypatch,
 ):
 
-    from app.services import experienced_bank
+    from app.domains.bank import experienced_pack as experienced_bank
 
     domain = experienced_bank.load_catalog()[0]
     item = domain.questions[0]
@@ -540,7 +542,7 @@ async def test_real_lifespan_retries_frozen_script_and_delivers_audio_first(
     monkeypatch,
 ):
     from app import main
-    from app.services import podcast_jobs
+    from app.domains.podcast import jobs as podcast_jobs
 
     original = await question(db_session, test_workspace)
     unaffected = await question(db_session, test_workspace, title="Other source", answer="Other answer")
@@ -605,7 +607,7 @@ async def test_real_lifespan_retries_frozen_script_and_delivers_audio_first(
 
 @pytest.mark.asyncio
 async def test_languages_keep_frozen_versions_and_reach_jobs(db_session, test_workspace, content, monkeypatch, synthetic_generation_quota):
-    from app.services import podcast_jobs
+    from app.domains.podcast import jobs as podcast_jobs
 
     original = await question(db_session, test_workspace)
     scripted = []

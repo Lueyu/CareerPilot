@@ -18,8 +18,8 @@ from app.models import (
     SkillState,
     Workspace,
 )
-from app.services.competency import recompute_skill_states
-from app.services.tenant_standard import tenant_standard, uses_tenant_standard
+from app.domains.assessment.competency import recompute_skill_states
+from app.domains.bank.tenant_standard import tenant_standard, uses_tenant_standard
 
 router = APIRouter()
 

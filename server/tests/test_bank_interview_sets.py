@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.api.v1 import bank
 from app.api.v1.exams import CreateExamReq, issue_exam
 from app.models import Exam, ExamQuestion, Project, Question, Skill, Workspace
-from app.services.llm import LLMCallResult
+from app.ai.llm.adapter import LLMCallResult
 
 
 def screenshot(name, text):
@@ -179,7 +179,7 @@ async def test_screenshots_to_project_paper_with_explicit_promotion(db_session, 
     assert entry['questions'][1]['evidence'] is None
     assert entry['questions'][1]['rewrite_method'] == 'conditional_rules'
     assert first['generation_meta']['extraction_method'] == 'rules'
-    from app.services import interview_rewrite
+    from app.domains.bank import rewrite as interview_rewrite
     manual = Project(workspace_id=test_workspace.id, name='Manual queue', repo_url='', owner='', repo='',
                      meta={'kind': 'manual', 'profile': {'role': 'Backend engineer', 'responsibilities': 'Owned idempotency and duplicate suppression'}})
     db_session.add(manual)

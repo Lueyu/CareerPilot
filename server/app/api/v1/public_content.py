@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_workspace
 from app.config import get_settings
 from app.db import get_session
-from app.i18n import message as localized_message
-from app.input_contracts import BoundedObject, InputModel
+from app.platform.i18n.core import message as localized_message
+from app.platform.runtime.input_contracts import BoundedObject, InputModel
 from app.models import (
     ContentPublication,
     ContentPublicationRule,
@@ -37,10 +37,10 @@ from app.models.public_content import (
     DRAFT_STATUS_ROLLED_BACK,
     DRAFT_STATUS_VALIDATION_FAILED,
 )
-from app.services.content_validation import is_low_risk, run_all
-from app.services.github_publish import GitHubError, GitHubPublisher
-from app.services.repository_credentials import repository_credentials
-from app.services.tracing import add_span, emit_event, finish_trace, start_trace
+from app.domains.public.content_validation import is_low_risk, run_all
+from app.platform.repos.github_write import GitHubError, GitHubPublisher
+from app.platform.repos.credentials import repository_credentials
+from app.ai.telemetry.tracing import add_span, emit_event, finish_trace, start_trace
 
 router = APIRouter()
 

@@ -10,14 +10,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api.v1 import study_chat as api
 from app.models.study_chat import StudyMessage
-from app.services import study_chat as worker
-from app.services.llm import LLMCallResult, ToolCallItem
-from app.services.study_blocks import extract_blocks
-from app.services.agent_tools import get_study_chat_native_tools
-from app.services.study_teaching_tools import (
-    TEACHING_VISUAL_TOOLS,
-    validate_visual_tool_call,
-)
+from app.domains.study import chat as worker
+from app.ai.llm.adapter import LLMCallResult, ToolCallItem
+from app.domains.study.blocks import extract_blocks
+from app.ai.harness.tools import get_study_chat_native_tools
+from app.domains.study.teaching_tools import TEACHING_VISUAL_TOOLS, validate_visual_tool_call
 
 
 def _sample_calls():
@@ -499,7 +496,7 @@ async def test_llm_adapter_tools_rejected_settles_before_execution_zero_cost(mon
     import httpx
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
-    from app.services import llm as llm_mod
+    from app.ai.llm import adapter as llm_mod
 
     settled = []
 

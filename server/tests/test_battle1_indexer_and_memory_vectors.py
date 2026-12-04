@@ -6,20 +6,20 @@ import math
 import pytest
 from sqlalchemy import select, text
 
-from app.models import KnowledgeDocument, KnowledgeParentChunk, MemoryItem, SearchChunk, SearchTermDf, SearchWorkspaceStats
-from app.services.knowledge_indexer import (
+from app.ai.memory.long_term.ranking import (
+    ensure_memory_embeddings,
+    query_workspace_memories_pgvector,
+    rank_memories_hybrid,
+)
+from app.ai.rag.knowledge_indexer import (
     build_small_to_big_chunks,
     delete_knowledge_document_index,
     ingest_knowledge_document_bytes,
     reindex_knowledge_document,
     scope_key_for_workspace,
 )
-from app.services.memory_ranking import (
-    ensure_memory_embeddings,
-    query_workspace_memories_pgvector,
-    rank_memories_hybrid,
-)
-from app.services.rag_providers import get_embedding_provider, get_rerank_provider
+from app.ai.rag.providers import get_embedding_provider, get_rerank_provider
+from app.models import KnowledgeDocument, KnowledgeParentChunk, MemoryItem, SearchChunk, SearchTermDf, SearchWorkspaceStats
 
 
 def test_real_onnx_embedding_and_cross_encoder_reranker_contracts():

@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from app.services.rag_providers import (
+from app.ai.rag.providers import (
     FastEmbedOnnxProvider,
     FastEmbedOnnxReranker,
     HttpRerankProvider,

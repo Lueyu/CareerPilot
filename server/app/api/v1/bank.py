@@ -17,9 +17,9 @@ from sqlalchemy.orm import joinedload, selectinload
 
 from app.api.deps import get_workspace
 from app.db import SessionLocal, get_session
-from app.generation_i18n import with_output_language
-from app.i18n import message as localized_message
-from app.input_contracts import DraftEdit, InputModel, ItemKey, PositiveId
+from app.platform.i18n.generation import with_output_language
+from app.platform.i18n.core import message as localized_message
+from app.platform.runtime.input_contracts import DraftEdit, InputModel, ItemKey, PositiveId
 from app.models import (
     Exam,
     ImportItem,
@@ -32,29 +32,22 @@ from app.models import (
     Trace,
     Workspace,
 )
-from app.services import bank_review_actions as review_actions
-from app.services.answer_gen import generate_answer
-from app.services.answer_guides import current_reference, example_for
-from app.services.answer_guides import for_question as teaching_guide_for
-from app.services.bank_practice import (
-    allow_shared_public_bank_clause,
-    bank_list_question_clause,
-    is_shared_public_bank_allowed,
-    private_library_question_clause,
-    study_review_question_clause,
-    visible_question_workspace_clause,
-)
-from app.services.experienced_bank import is_owned_question, list_installed_pack, owned_question_clause
-from app.services.interview_import_text import extract_structured_questions as _extract_structured_questions
-from app.services.interview_import_text import read_json
-from app.services.interview_rewrite import rewrite_interview_questions
-from app.services.llm import AgentAdapter, prompt_messages
-from app.services.model_outbound import OutboundPolicyError
-from app.services.private_model_billing import BillingScope, BudgetPolicyError
-from app.services.project_context import PROFILE_LABELS, project_profile
-from app.services.text_extract import MAX_FILE_BYTES, MAX_TEXT_CHARS, extract_many_async
-from app.services.tracing import add_span, emit_event, finish_trace, start_trace
-from app.services.untrusted_source import SOURCE_AUTHORITY_CONTRACT, source_json, source_review
+from app.domains.bank import review_actions
+from app.domains.bank.answer_gen import generate_answer
+from app.domains.study.answer_guides import current_reference, example_for
+from app.domains.study.answer_guides import for_question as teaching_guide_for
+from app.domains.bank.practice import allow_shared_public_bank_clause, bank_list_question_clause, is_shared_public_bank_allowed, private_library_question_clause, study_review_question_clause, visible_question_workspace_clause
+from app.domains.bank.experienced_pack import is_owned_question, list_installed_pack, owned_question_clause
+from app.domains.bank.import_text import extract_structured_questions as _extract_structured_questions
+from app.domains.bank.import_text import read_json
+from app.domains.bank.rewrite import rewrite_interview_questions
+from app.ai.llm.adapter import AgentAdapter, prompt_messages
+from app.platform.security.outbound import OutboundPolicyError
+from app.ai.llm.billing import BillingScope, BudgetPolicyError
+from app.domains.project.context import PROFILE_LABELS, project_profile
+from app.platform.documents.text_extract import MAX_FILE_BYTES, MAX_TEXT_CHARS, extract_many_async
+from app.ai.telemetry.tracing import add_span, emit_event, finish_trace, start_trace
+from app.ai.harness.context.untrusted_envelope import SOURCE_AUTHORITY_CONTRACT, source_json, source_review
 
 router = APIRouter()
 
@@ -234,7 +227,7 @@ async def bank_detail(
     if result is None:
         raise HTTPException(status_code=404, detail="question not found")
     question, study_session_id = result
-    from app.services.learning_exposure import record_reference_exposure
+    from app.domains.learning.exposure import record_reference_exposure
     teaching_guide = teaching_guide_for(question)
     beginner_example = example_for(question)
     if question.answer_html or question.rubric or teaching_guide or beginner_example:
@@ -664,7 +657,7 @@ async def _fill_answers(session: AsyncSession, candidates: list[dict], sm: dict[
         return 0
     hints_by_skill = {}
     if workspace_id is not None:
-        from app.services.bank_review_memory import load_review_feedback
+        from app.domains.bank.review_memory import load_review_feedback
 
         skill_keys = {candidate.get("skill_key") or "agent" for candidate in todo}
         for hint in await load_review_feedback(session, workspace_id, skill_keys):
@@ -893,7 +886,7 @@ async def create_interview_set(
     import_id: int, req: InterviewSetRequest,
     ws: Workspace = Depends(get_workspace), session: AsyncSession = Depends(get_session),
 ):
-    from app.services.study_project_evidence import collect_project_evidence
+    from app.domains.study.project_evidence import collect_project_evidence
 
     imported = await _owned_import(session, ws, import_id)
     title = req.title.strip()
@@ -1084,7 +1077,7 @@ async def generate_question_answer(
     if question.generation_meta and force:
         raise HTTPException(409, localized_message("errors.this_question_comes_from_a_project_workshop_create_a"))
     if (question.answer_html or "").strip() and not force:
-        from app.services.learning_exposure import record_reference_exposure
+        from app.domains.learning.exposure import record_reference_exposure
         await record_reference_exposure(session, ws, question, source='bank_answer')
         await session.commit()
         return {
@@ -1103,7 +1096,7 @@ async def generate_question_answer(
     question.answer_html = answer_html
     if not question.rubric or force:
         question.rubric = {**rubric, "source": source}
-    from app.services.learning_exposure import record_reference_exposure
+    from app.domains.learning.exposure import record_reference_exposure
     await record_reference_exposure(session, ws, question, source='bank_answer_generated')
     await session.commit()
     return {
@@ -1151,104 +1144,11 @@ async def review_import_item(
 
 
 async def _approve_locked_import(session, ws, imp, req, *, commit=True, require_review_content=False, generated=False):
-    if generated or review_actions.generated_import(imp):
-        from app.services.question_review import approve_generated
+    from app.domains.bank.import_helpers import _approve_locked_import as _domain_approve
 
-        return await approve_generated(session, ws, imp.id, req.item_ids, req.edits, locked_import=imp,
-                                       commit=commit, require_review_content=require_review_content)
-    t0 = time.perf_counter()
-    trace = await start_trace(
-        session, ws.id, "bank_import", "导入面经: 审核入库",
-        short_code=await _unique_trace_code(session, f"TR-A{imp.id}"),
+    return await _domain_approve(
+        session, ws, imp, req, commit=commit, require_review_content=require_review_content, generated=generated,
     )
-    if imp.status not in ("REVIEW", "APPROVED"):
-        raise HTTPException(status_code=409, detail=f"import status is {imp.status}")
-
-    items = (
-        await session.execute(
-            select(ImportItem).where(ImportItem.session_id == imp.id, ImportItem.status == "DRAFT")
-            .order_by(ImportItem.id).with_for_update().execution_options(populate_existing=True)
-        )
-    ).scalars().all()
-    if req.item_ids is not None:
-        items = [it for it in items if it.id in req.item_ids]
-
-    sm = await _skill_map(session)
-    created = []
-    for it in items:
-        review_actions.ensure_not_revising(it)
-        edit = (req.edits or {}).get(it.id)
-        edits = edit.model_dump(exclude_unset=True) if edit is not None else {}
-        title = edits.get("title", it.title)
-        skill_key = edits.get("skill_key", it.suggested_skill_key)
-        skill = sm.get(skill_key or "") or sm.get("agent")
-        if skill is None:
-            raise HTTPException(409, localized_message("errors.no_question_skill_domains_are_configured_for_this_workspace"))
-        title_changed = title != it.title
-        if require_review_content:
-            it.is_duplicate_of = await _find_import_duplicate(session, ws.id, title, it.is_duplicate_of)
-        if it.is_duplicate_of and not title_changed:
-            it.status = "MERGED"
-            it.merged_into = it.is_duplicate_of
-            if not require_review_content:
-                review_actions.bump_review_revision(it)
-            continue
-        answer_html = edits.get("answer_html", it.draft_answer or "")
-        rubric = edits.get("rubric", it.draft_rubric)
-        # 兜底: 审核时仍然没有答案的题, 现场补一份(LLM 优先, 否则规则模板)
-        replace_draft = title_changed and not (str(edits.get("answer_html") or "").strip() and edits.get("rubric"))
-        if not require_review_content and (replace_draft or not str(answer_html or "").strip()):
-            answer_html, auto_rubric, source = await generate_answer(
-                title, skill.key if skill else "agent", skill.name if skill else "agent", edits.get("qtype", "open"),
-                billing_scope=BillingScope(ws.id, f"import:{imp.id}:merge"),
-            )
-            rubric = {**auto_rubric, "source": source} if replace_draft or not rubric else rubric
-        question = Question(
-            short_code=edits.get("short_code", f"Q-U{imp.id}-{it.id}"),
-            workspace_id=ws.id,
-            title=title,
-            qtype=edits.get("qtype", "open"),
-            topic=edits.get("topic", SKILL_TOPIC.get(skill_key or "", "harness")),
-            skill_id=skill.id,
-            difficulty=edits.get("difficulty", 3),
-            options=edits.get("options"),
-            answer_html=answer_html,
-            rubric=rubric or {"points": [{"title": "要点", "keywords": [title[:10]]}], "max_points": 5.0},
-            company=edits.get("company", (imp.meta or {}).get("company") or "用户导入"),
-            role=edits.get("role"),
-            level=edits.get("level", (imp.meta or {}).get("level") or None),
-            source_type="USER_PRIVATE",
-            tags=edits.get("tags", []),
-            is_demo=ws.is_demo,
-            generation_meta={"source_import_id": imp.id, "source_item_id": it.id,
-                             "source_files": (it.generation_meta or {}).get('source_files', []),
-                             "extracted_title": it.title},
-        )
-        session.add(question)
-        await session.flush()
-        it.status = "APPROVED"
-        it.question_id = question.id
-        if not require_review_content:
-            review_actions.bump_review_revision(it)
-        created.append(question.short_code)
-    add_span(session, trace, "approve", 25, detail={"created": len(created), "merged": sum(1 for i in items if i.is_duplicate_of)})
-
-    # 仅当该会话不再剩 DRAFT 项时才结束审核(单题通过保持 REVIEW, 其余题仍可继续审)
-    await session.flush()
-    remaining = (
-        await session.execute(
-            select(func.count(ImportItem.id)).where(
-                ImportItem.session_id == imp.id, ImportItem.status == "DRAFT"
-            )
-        )
-    ).scalar_one()
-    if remaining == 0:
-        imp.status = "APPROVED"
-    await finish_trace(session, trace, "SUCCESS", int((time.perf_counter() - t0) * 1000), 0 if require_review_content else 0.02)
-    await emit_event(session, ws.id, "import.approved", {"import_id": imp.id, "created": created}, "import", imp.id)
-    if commit:
-        await session.commit()
-    return {"created": created, "import_id": imp.id, "status": imp.status}
 
 
 async def _find_import_duplicate(session, workspace_id, title, suggested_id):
@@ -1308,7 +1208,7 @@ async def update_question(
     from copy import deepcopy
     from datetime import datetime, timezone
 
-    from app.services.assessment_versions import digest
+    from app.domains.assessment.versions import digest
     before={k:deepcopy(getattr(q,k)) for k in ('title','qtype','topic','skill_id','difficulty','role','level','options','rubric','answer_html')}
     if "skill_key" in data:
         sm = await _skill_map(session)

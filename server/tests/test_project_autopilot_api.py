@@ -12,10 +12,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api.deps import get_workspace
 from app.db import get_session
-from app.i18n import LanguageMiddleware
+from app.platform.i18n.core import LanguageMiddleware
 from app.models import AnalysisStep, AppSetting, MemoryItem, Project, ProjectAnalysis, Workspace
-from app.services.project_autopilot_config import CONSENT_VERSION, DEFAULT_BUDGET
-from app.services.project_jobs import utcnow
+from app.domains.project.autopilot.config import CONSENT_VERSION, DEFAULT_BUDGET
+from app.domains.project.jobs import utcnow
 
 
 def test_report_changes_use_the_saved_locale_without_rewriting_originals():
@@ -60,8 +60,8 @@ async def consent(session, ws):
 
 @pytest.mark.asyncio
 async def test_worker_handoff_stages_one_consented_scan_without_replacing_old_work(db_session, test_workspace):
-    from app.services import project_jobs
-    from app.services.project_prompts import PROMPT_BUNDLE_VERSION
+    from app.domains.project import jobs as project_jobs
+    from app.domains.project.prompts import PROMPT_BUNDLE_VERSION
     p = await project(db_session, test_workspace)
     old = await project_jobs.enqueue(db_session, p, 'existing', prompt_bundle_version='old')
     old.status = 'RUNNING'
@@ -111,7 +111,7 @@ async def test_enable_requires_explicit_transfer_consent_and_queues_existing_rep
 @pytest.mark.asyncio
 @pytest.mark.parametrize(('headers', 'language'), [({'Accept-Language': 'en'}, 'en'), ({}, 'zh-CN')])
 async def test_check_updates_only_marks_due_without_source_or_model_requests(db_session,test_workspace,monkeypatch,headers,language):
-    from app.services import project_scheduler
+    from app.domains.project import scheduler as project_scheduler
     p=await project(db_session,test_workspace);await consent(db_session,test_workspace)
     p.next_check_at=utcnow()+timedelta(hours=6);await db_session.commit()
     async def forbidden(*args,**kwargs):raise AssertionError('HTTP route must not fetch repositories')
@@ -151,7 +151,8 @@ async def test_check_updates_only_marks_due_without_source_or_model_requests(db_
 
 @pytest.mark.asyncio
 async def test_manual_check_keeps_pending_full_scan_and_its_request_key(db_session, test_workspace, monkeypatch):
-    from app.services import project_jobs, project_scheduler
+    from app.domains.project import jobs as project_jobs
+    from app.domains.project import scheduler as project_scheduler
 
     p = await project(db_session, test_workspace)
     await consent(db_session, test_workspace)
@@ -366,8 +367,8 @@ async def test_run_details_include_safe_trace_and_attempt_metadata(db_session,te
 
 @pytest.mark.asyncio
 async def test_first_enable_resumes_same_config_consent_blocked_run_without_a_second_full_request(db_session,test_workspace):
-    from app.services.project_autopilot_config import model_fingerprint, runtime_config
-    from app.services.project_scheduler import versions
+    from app.domains.project.autopilot.config import model_fingerprint, runtime_config
+    from app.domains.project.scheduler import versions
     p=await project(db_session,test_workspace)
     config,_,_=await runtime_config(db_session,test_workspace.id,require_consent=False)
     pipeline,prompt=versions()

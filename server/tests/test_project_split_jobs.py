@@ -8,7 +8,7 @@ from sqlalchemy import select
 from test_project_jobs import setup_run
 
 from app.models import AnalysisStep
-from app.services import project_jobs as jobs
+from app.domains.project import jobs
 
 
 def row_value(row):
@@ -35,7 +35,7 @@ async def test_control_does_not_reactivate_or_rewrite_superseded_parent(db_sessi
 
 
 async def split_fixture(session, workspace):
-    from app.services import project_autopilot_engine as engine
+    from app.domains.project import autopilot as engine
     sha = 'a' * 40
     _, project, run = await setup_run(session, workspace,
         pipeline_version=engine.PIPELINE_VERSION, prompt_bundle_version=engine.PROMPT_BUNDLE_VERSION,
@@ -92,7 +92,7 @@ async def test_split_is_atomic_idempotent_and_preserves_failed_history(db_sessio
     assert run.result_meta['source_splits'] == [plan]
     rows = (await db_session.scalars(select(AnalysisStep).where(AnalysisStep.run_id == run.id))).all()
     assert all(row_value(s) == old_success[s.id] for s in rows if s.id in old_success)
-    from app.services.project_stage_splits import plan_specs
+    from app.domains.project.stage_splits import plan_specs
     specs = plan_specs(plan)
     child_keys = [s['key'] for s in specs[:-1]]
     children = [s for s in rows if s.step_key in child_keys]
@@ -107,7 +107,7 @@ async def test_split_is_atomic_idempotent_and_preserves_failed_history(db_sessio
 
 @pytest.mark.asyncio
 async def test_split_children_resume_independently_and_keep_parent_queue_position(db_session, test_workspace):
-    from app.services.project_stage_splits import plan_specs
+    from app.domains.project.stage_splits import plan_specs
     run, parent, groups, at = await split_fixture(db_session, test_workspace)
     await jobs.ensure_steps(db_session, run, [{'key': 'analyze:later-original', 'stage': 'analyze_module',
         'requires': [], 'payload': {}, 'uses_model': True}])
@@ -179,7 +179,7 @@ async def test_split_cannot_cross_workspace_or_reopen_after_module_creation(db_s
 @pytest.mark.asyncio
 @pytest.mark.parametrize('tamper', ['input_hash', 'requires', 'uses_model', 'parent_retry'])
 async def test_changed_split_nodes_are_rejected_before_model_budget_is_consumed(db_session, test_workspace, tamper):
-    from app.services.project_stage_splits import plan_specs
+    from app.domains.project.stage_splits import plan_specs
     run, parent, groups, at = await split_fixture(db_session, test_workspace)
     plan = await jobs.split_failed_source_stage(db_session, run.id, test_workspace.id, parent.id, groups)
     child = await db_session.scalar(select(AnalysisStep).where(AnalysisStep.run_id == run.id,

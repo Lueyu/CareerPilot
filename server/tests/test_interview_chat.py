@@ -7,8 +7,8 @@ from sqlalchemy import delete
 
 from app.api.v1 import study_chat as api
 from app.models import Question, Workspace
-from app.services import study_chat as worker
-from app.services.interview_workflow import WorkflowChange as Change, change_workflow
+from app.domains.study import chat as worker
+from app.domains.study.interview_workflow import WorkflowChange as Change, change_workflow
 
 
 def test_workflow_transitions_require_current_revision_and_keep_skips():

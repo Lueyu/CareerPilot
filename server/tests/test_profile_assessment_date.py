@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.db import get_session
 from app.main import app
 from app.models import Evidence, Skill, SkillState
-from app.services.competency import recompute_skill_states
+from app.domains.assessment.competency import recompute_skill_states
 
 
 @pytest.mark.asyncio

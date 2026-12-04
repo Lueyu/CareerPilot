@@ -42,15 +42,10 @@ from app.models import (
 from app.models.question import SOURCE_PRIVATE
 from app.models.study_chat import StudySession
 from app.models.study_notes import StudyNote, StudyNoteVersion
-from app.services.agent_react import BoundedReActBudget, BoundedReActOutcome, run_bounded_react_loop
-from app.services.agent_tools import (
-    AGENT_TOOLS_VERSION,
-    AgentToolContext,
-    agent_tools_prompt,
-    get_study_chat_native_tools,
-)
-from app.services.llm import AgentAdapter, LLMCallResult, ToolCallItem
-from app.services.prompt_registry import PROMPT_REGISTRY
+from app.ai.harness.loop import BoundedReActBudget, BoundedReActOutcome, run_bounded_react_loop
+from app.ai.harness.tools import AGENT_TOOLS_VERSION, AgentToolContext, agent_tools_prompt, get_study_chat_native_tools
+from app.ai.llm.adapter import AgentAdapter, LLMCallResult, ToolCallItem
+from app.ai.llm.prompts import PROMPT_REGISTRY
 
 DATASET_PATH = Path(__file__).resolve().parent / "agent_trajectory_v1.json"
 EXPECTED_DATASET_SHA256 = "f8d99c3b9b00ab34a2584c3fa067918ab4a30709d2b344c42eda8c041e8f0e23"

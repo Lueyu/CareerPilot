@@ -20,9 +20,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
-from app.i18n import request_language
-from app.input_contracts import InputModel
+from app.platform.i18n.core import message as localized_message
+from app.platform.i18n.core import request_language
+from app.platform.runtime.input_contracts import InputModel
 from app.api.deps import get_workspace
 from app.db import get_session
 from app.models import (
@@ -36,23 +36,18 @@ from app.models import (
     SkillState,
     Workspace,
 )
-from app.services.bank_practice import (
-    is_bank_practice_snapshot,
-    is_private_library_question,
-    is_shared_public_bank_allowed,
-    visible_question_workspace_clause,
-)
-from app.services.competency import recompute_skill_states
-from app.services.experienced_bank import catalog_questions, is_owned_question, load_catalog
-from app.generation_i18n import with_output_language
-from app.services.interview_exam import InterviewExamConfig, answer_format, localized, select_interview_paper
-from app.services.learning_loop import complete_retest_for_exam
-from app.services.llm import adapter as llm_adapter
-from app.services.llm import prompt_messages
-from app.services.planner import plan_tasks_for_exam
-from app.services.retest_targets import load_retest_plan
-from app.services.selection import select_questions_for_exam
-from app.services.tracing import add_span, emit_event, finish_trace, start_trace
+from app.domains.bank.practice import is_bank_practice_snapshot, is_private_library_question, is_shared_public_bank_allowed, visible_question_workspace_clause
+from app.domains.assessment.competency import recompute_skill_states
+from app.domains.bank.experienced_pack import catalog_questions, is_owned_question, load_catalog
+from app.platform.i18n.generation import with_output_language
+from app.domains.assessment.exams import InterviewExamConfig, answer_format, localized, select_interview_paper
+from app.domains.learning.loop import complete_retest_for_exam
+from app.ai.llm.adapter import adapter as llm_adapter
+from app.ai.llm.adapter import prompt_messages
+from app.domains.learning.planner import plan_tasks_for_exam
+from app.domains.assessment.retest_targets import load_retest_plan
+from app.domains.bank.selection import select_questions_for_exam
+from app.ai.telemetry.tracing import add_span, emit_event, finish_trace, start_trace
 
 router = APIRouter()
 
@@ -260,7 +255,7 @@ async def issue_exam(
                     raise HTTPException(409, localized("本次重试的组卷设置已改变。", "This retry has different paper settings."))
                 return await _exam_detail(session, ws, existing_pre.id)
         if config.origin_session_id is not None:
-            from app.services.study_practice import owned_session
+            from app.domains.study.practice import owned_session
             await owned_session(session, ws.id, config.origin_session_id)
         preselected_live_questions, _ = await select_interview_paper(
             session, ws.id, config, effective_count, persist=False
@@ -295,7 +290,7 @@ async def issue_exam(
             await session.commit()
             return await _exam_detail(session, ws, existing.id)
     if config and config.origin_session_id is not None:
-        from app.services.study_practice import owned_session
+        from app.domains.study.practice import owned_session
         await owned_session(session, ws.id, config.origin_session_id)
     skill_key = req.skill_key
     excluded = list(req.exclude_question_ids)
@@ -303,12 +298,7 @@ async def issue_exam(
     retest_plan = None
     study_topic = None
     if study_practice is not None:
-        from app.services.study_practice import (
-            assert_retest_ready,
-            resolve_retest_skill,
-            skill_snapshot,
-            taught_question_ids,
-        )
+        from app.domains.study.practice import assert_retest_ready, resolve_retest_skill, skill_snapshot, taught_question_ids
         if study_practice.retest_exam_id:
             previous = await _get_own_exam(session, ws, study_practice.retest_exam_id, lock=True)
             _maybe_expire(previous)
@@ -458,10 +448,10 @@ async def issue_exam(
     if not questions:
         await session.rollback()
         raise HTTPException(status_code=409, detail=localized_message("errors.this_skill_domain_has_no_unused_question_add_questions"))
-    from app.services.project_assessment import freeze_assessment
+    from app.domains.project.assessment_freeze import freeze_assessment
     exam.project_assessment = await freeze_assessment(session, ws.id, questions, req.project_generation_id)
     from app.models import JobStandard, JobStandardTarget
-    from app.services.assessment_versions import digest, question_snapshot
+    from app.domains.assessment.versions import digest, question_snapshot
     standard_role = 'AI Agent 应用开发工程师'
     standard=await session.scalar(select(JobStandard).where(
         JobStandard.role == standard_role, JobStandard.is_seed.is_(True))
@@ -501,7 +491,7 @@ async def issue_exam(
             snapshot.pop('question_version', None)
             snapshot['question_version'] = digest(snapshot)
     if study_practice is not None:
-        from app.services.study_practice import card_event_through
+        from app.domains.study.practice import card_event_through
         study_practice.retest_exam_id = exam.id
         snapshots[0].update(study_practice_id=study_practice.id, study_session_id=study_practice.session_id,
                             study_knowledge_point=study_topic,
@@ -577,7 +567,7 @@ async def save_answer(
     if _maybe_expire(exam):
         await session.commit()
         raise HTTPException(409,localized_message("errors.the_exam_has_timed_out_your_saved_answers_are"))
-    from app.services.assessment_versions import save_revision
+    from app.domains.assessment.versions import save_revision
     answer=await save_revision(session,eq,req)
     await session.commit()
     return {"ok": True,"revision":answer.revision,"saved_at":dt.datetime.now(dt.timezone.utc).isoformat()}
@@ -681,13 +671,13 @@ async def _finalize_exam(session: AsyncSession, ws: Workspace, exam: Exam, trace
 
     if exam.questions and all((eq.frozen_snapshot or {}).get('interview_set') for eq in exam.questions):
         exam.summary = {**exam.summary, "observations": [], "learning_tasks": []}
-        from app.services.task_memory import sync_exam_completion_memory
+        from app.domains.learning.task_memory import sync_exam_completion_memory
         await sync_exam_completion_memory(session, ws.id)
         await finish_trace(session, trace, "SUCCESS", int((time.perf_counter() - t0) * 1000))
         await emit_event(session, ws.id, "exam.completed", {"exam_id": exam.id, "score": exam.score}, "exam", exam.id)
         return
 
-    from app.services.task_memory import sync_exam_completion_memory
+    from app.domains.learning.task_memory import sync_exam_completion_memory
     await sync_exam_completion_memory(session, ws.id)
 
     # 6) 写证据(完成后才有资格作为能力证据)
@@ -785,8 +775,8 @@ async def submit_exam(
     session: AsyncSession = Depends(get_session), req: SubmitExamReq | None = None,
 ):
     """Atomically save the last edits and freeze; independent Worker grades later."""
-    from app.services import assessment_jobs as jobs
-    from app.services.assessment_versions import save_revision
+    from app.domains.assessment import jobs
+    from app.domains.assessment.versions import save_revision
     exam=await _get_own_exam(session,ws,exam_id,lock=True)
     if exam.status=='COMPLETED':
         await session.commit()
@@ -823,7 +813,7 @@ async def abort_exam(
     """放弃考试: CREATED/ACTIVE/SUBMITTED → ABORTED(不可恢复)。"""
     exam = await _get_own_exam(session, ws, exam_id, lock=True)
     if exam.active_scoring_run_id and exam.status in ('SCORING','SCORING_RETRY_WAIT','SCORING_FAILED','NEEDS_REVIEW'):
-        from app.services.assessment_jobs import cancel
+        from app.domains.assessment.jobs import cancel
         await cancel(session,ws,exam)
         await session.commit()
         return {'id':exam.id,'status':exam.status}
@@ -844,7 +834,7 @@ async def rescore_exam(
     exam_id: int, ws: Workspace = Depends(get_workspace), session: AsyncSession = Depends(get_session),
 ):
     """Retry only failed frozen inputs; completed historical grades are immutable."""
-    from app.services import assessment_jobs as jobs
+    from app.domains.assessment import jobs
     exam=await _get_own_exam(session,ws,exam_id,lock=True)
     if exam.status=='COMPLETED':
         await session.commit()
@@ -874,8 +864,8 @@ async def create_shadow_review(
     session: AsyncSession = Depends(get_session),
 ):
     """Run a read-only shadow evaluation without altering official exam scores or competency evidence."""
-    from app.services.assessment_rubric import AssessmentJudgeError
-    from app.services.shadow_judge import run_shadow_exam_review
+    from app.ai.eval.rubric_contract import AssessmentJudgeError
+    from app.domains.assessment.grading.shadow_service import run_shadow_exam_review
 
     req = body or ShadowReviewReq()
     lang = request_language()
@@ -905,7 +895,7 @@ async def get_shadow_reviews(
     session: AsyncSession = Depends(get_session),
 ):
     """Return read-only shadow review history persisted for an exam."""
-    from app.services.shadow_judge import list_shadow_reviews
+    from app.domains.assessment.grading.shadow_service import list_shadow_reviews
 
     try:
         return await list_shadow_reviews(session, ws, exam_id)
@@ -1272,7 +1262,7 @@ async def _exam_report(session: AsyncSession, ws: Workspace, exam_id: int) -> di
     if exam.status not in (Exam.STATUS_COMPLETED, Exam.STATUS_SCORING_FAILED,'SCORING','SCORING_RETRY_WAIT','NEEDS_REVIEW','FROZEN'):
         raise HTTPException(status_code=409, detail="exam not completed yet")
     degraded = exam.status != Exam.STATUS_COMPLETED
-    from app.services.assessment_jobs import view as scoring_view
+    from app.domains.assessment.jobs import view as scoring_view
     scoring_task=await scoring_view(session,exam.active_scoring_run_id)
     breakdown = _skill_breakdown(exam.questions)
     states_map = await _states_map(session, ws, breakdown)

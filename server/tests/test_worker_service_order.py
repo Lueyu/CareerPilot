@@ -3,8 +3,11 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from app import project_worker as worker
-from app.services import assessment_jobs, assessment_worker, project_scheduler, study_notes
+from app.entrypoints.workers import project_worker as worker
+from app.domains.assessment import jobs as assessment_jobs
+from app.domains.assessment import worker as assessment_worker
+from app.domains.study import notes as study_notes
+from app.domains.project import scheduler as project_scheduler
 
 
 @pytest.mark.asyncio

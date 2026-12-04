@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
-from app import personal_startup as _personal_startup  # noqa: F401 (preflight before runtime imports)
+from app.entrypoints import personal_startup as _personal_startup  # noqa: F401 (preflight before runtime imports)
 from app.api.errors import ErrorBoundary, install_error_handlers
 from app.api.input_boundary import JsonInputBoundary
 from app.api import metrics as metrics_api
@@ -55,23 +55,21 @@ from app.api.v1 import (
 )
 from app.config import get_settings
 from app.db import engine
-from app.i18n import LanguageMiddleware
+from app.platform.i18n.core import LanguageMiddleware
 from app.models import Base  # noqa: F401  (注册全部模型)
-from app.observability import RequestContextMiddleware, configure_logging
-from app.readiness import readiness_response
-from app.services.knowledge_indexer import (
+from app.ai.rag.knowledge_indexer import (
     recover_interrupted_knowledge_jobs,
     shutdown_knowledge_tasks,
 )
-from app.services.live_exam_tasks import (
-    recover_interrupted as recover_live_exam_tasks,
-    shutdown_active_tasks as shutdown_live_exam_tasks,
-)
-from app.services.model_outbound import close_model_clients
-from app.services.podcast_jobs import run_worker as run_podcast_worker
-from app.services.recovery_control import RecoveryBlocked, require_normal
-from app.services.study_chat import recover_interrupted as recover_study_chat
-from app.services.study_chat import shutdown_active_generations
+from app.ai.telemetry.http_middleware import RequestContextMiddleware, configure_logging
+from app.domains.assessment.live_tasks import recover_interrupted as recover_live_exam_tasks
+from app.domains.assessment.live_tasks import shutdown_active_tasks as shutdown_live_exam_tasks
+from app.domains.podcast.jobs import run_worker as run_podcast_worker
+from app.domains.study.chat import recover_interrupted as recover_study_chat
+from app.domains.study.chat import shutdown_active_generations
+from app.platform.runtime.readiness import readiness_response
+from app.platform.runtime.recovery_control import RecoveryBlocked, require_normal
+from app.platform.security.outbound import close_model_clients
 
 
 @asynccontextmanager

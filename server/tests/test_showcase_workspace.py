@@ -7,9 +7,9 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
-from app import showcase
+from app.entrypoints.showcase import runner as showcase
 from app.models import Question, Skill, Workspace
-from app.seed import SKILLS
+from app.entrypoints.seed import SKILLS
 
 
 @pytest.fixture

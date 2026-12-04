@@ -34,18 +34,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.api.v1.memory import _ExtractedMemoryEnvelope
 from app.config import Settings
 from app.models.private_model import PrivateModelCall
-from app.services import llm
-from app.services import private_model_billing as billing
-from app.services.context_masking import ObservationMasker, ToolOutputBudget, bound_tool_output
-from app.services.interview_rewrite import _RewriteBatchEnvelope
-from app.services.llm import AgentAdapter, prompt_messages
-from app.services.private_model_billing import BillingScope
-from app.services.structured_output import (
-    clear_schema_capability_cache,
-    compile_strict_response_format,
-)
-from app.services.study_interview_questions import GuideContent
-from app.services.study_notes import CardBatch, NoteOutput
+from app.ai.llm import adapter as llm
+from app.ai.llm import billing
+from app.ai.harness.context.masking import ObservationMasker, ToolOutputBudget, bound_tool_output
+from app.domains.bank.rewrite import _RewriteBatchEnvelope
+from app.ai.llm.adapter import AgentAdapter, prompt_messages
+from app.ai.llm.billing import BillingScope
+from app.ai.llm.structured_output import clear_schema_capability_cache, compile_strict_response_format
+from app.domains.study.conversation_questions import GuideContent
+from app.domains.study.notes import CardBatch, NoteOutput
 
 
 class NestedCitation(BaseModel):

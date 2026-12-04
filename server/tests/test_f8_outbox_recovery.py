@@ -6,9 +6,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_assessment_reliability import prepared, result_for
 
 from app.models import ScoringStep
-from app.services import assessment_jobs as jobs
-from app.services import assessment_worker as worker
-from app.services.assessment_rubric import AssessmentJudgeError
+from app.domains.assessment import jobs
+from app.domains.assessment import worker
+from app.ai.eval.rubric_contract import AssessmentJudgeError
 
 
 @pytest.mark.asyncio

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db import get_session
 from app.main import app
-from app.services import study_chat as worker
+from app.domains.study import chat as worker
 from bench_study_chat import (
     PROMPTS,
     benchmark,
@@ -43,7 +43,7 @@ async def test_benchmark_over_loopback_production_routes(monkeypatch, db_session
         return {"provider": "fixture", "api_key": "fixture", "base_url": "http://fixture.invalid/v1",
                 "model": "fixture-model"}
 
-    from app.services.llm import LLMCallResult
+    from app.ai.llm.adapter import LLMCallResult
 
     class FixtureAdapter:
         async def complete(self, messages, *, on_content=None, on_reasoning=None, **kwargs):

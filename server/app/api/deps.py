@@ -7,11 +7,11 @@ from app.config import get_settings
 from app.db import get_session
 from app.models import Workspace
 from app.models.auth import AuthAccount
-from app.services.local_credentials import AuthenticatedPrincipal, authenticate, tenant_workspace_ids
+from app.platform.auth.local_credentials import AuthenticatedPrincipal, authenticate, tenant_workspace_ids
 
 try:
-    from app.services.auth_accounts import authenticate_cookie_session
-    from app.services.auth_security import UNSAFE_METHODS, read_session_cookie, verify_csrf_origin
+    from app.platform.auth.sessions import authenticate_cookie_session
+    from app.platform.auth.security import UNSAFE_METHODS, read_session_cookie, verify_csrf_origin
 except ModuleNotFoundError:  # minimal public-only image omits personal cookie auth
     authenticate_cookie_session = None  # type: ignore[assignment]
     UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})

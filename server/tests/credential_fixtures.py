@@ -1,5 +1,5 @@
 """Explicit enrollment for synthetic test credentials, never a runtime bypass."""
-from app.services.local_credentials import enroll
+from app.platform.auth.local_credentials import enroll
 
 
 async def enroll_token(session, token, workspace=None):

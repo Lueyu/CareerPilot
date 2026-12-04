@@ -14,11 +14,11 @@ from app.api.v1 import study_practice as api
 from app.models import Evidence, Exam, ExamQuestion, Question, Skill, SkillState
 from app.models.study_chat import StudyMessage, StudySession
 from app.models.study_notes import StudyCard, StudyCardEvent, StudyNote, StudyNoteVersion
-from app.services import assessment_jobs as jobs
-from app.services import assessment_worker as worker
-from app.services import study_practice as service
-from app.services.assessment_rubric import AssessmentJudgeError
-from app.services.learning_exposure import record_reference_exposure
+from app.domains.assessment import jobs
+from app.domains.assessment import worker
+from app.domains.study import practice as service
+from app.ai.eval.rubric_contract import AssessmentJudgeError
+from app.domains.learning.exposure import record_reference_exposure
 
 
 async def setup_lesson(session, ws, monkeypatch, *, with_card=False):

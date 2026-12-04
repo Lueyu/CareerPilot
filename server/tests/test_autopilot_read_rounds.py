@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 from test_project_autopilot_engine import context, drive, fixture_pipeline, runtime
 
-from app.services.llm import LLMCallResult
+from app.ai.llm.adapter import LLMCallResult
 
 
 async def dependency_fixture(monkeypatch, *, cycle=False):

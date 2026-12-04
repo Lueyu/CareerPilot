@@ -68,10 +68,10 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'Database bootstrap failed' }
             & $pythonPath migrate.py
             if ($LASTEXITCODE -ne 0) { throw 'Database migration failed' }
-            & $pythonPath -m app.seed
+            & $pythonPath -m app.entrypoints.seed
             if ($LASTEXITCODE -ne 0) { throw 'Personal workspace initialization failed' }
             if ($WithShowcase) {
-                & $pythonPath -m app.showcase
+                & $pythonPath -m app.entrypoints.showcase
                 if ($LASTEXITCODE -ne 0) { throw 'Additional workspace initialization failed' }
             }
         }

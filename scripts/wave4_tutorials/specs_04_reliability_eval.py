@@ -27,7 +27,7 @@ F1_SPEC = {
         ),
         "map_position": (
             "`server/migrations/20261203_f1_assessment_step_outbox.sql` (`assessment_step_outbox`) ↔ "
-            "`server/app/services/assessment_worker.py`（`save_pg_outbox` / `recoverable_pg_outbox_in_session` / `sweep_pg_outbox`）→ "
+            "`server/app/domains/assessment/worker/executor.py`（`save_pg_outbox` / `recoverable_pg_outbox_in_session` / `sweep_pg_outbox`）→ "
             "`assessment_jobs.complete_step`（确认 ACK）。"
         ),
         "svg_diagram": """<svg viewBox="0 0 880 245" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="F1 跨节点 PostgreSQL Outbox 零重付恢复时序">
@@ -109,8 +109,8 @@ F1_SPEC = {
     "code_walkthroughs": [
         {
             "step_title": "步 1：save_pg_outbox 幂等写入与 result_sha256 防篡改摘要",
-            "file_path": "server/app/services/assessment_worker.py",
-            "line_range": "L57-L168",
+            "file_path": "server/app/domains/assessment/worker/outbox.py",
+            "line_range": "L60-L60",
             "context_note": "先序列化规范 JSON 并计算 SHA-256，使用 PostgreSQL 唯一冲突守卫同一 `(step_id, input_hash)` 在同一代次不被反复写乱。",
             "code": (
                 "async def save_pg_outbox(factory, claim, result: dict) -> dict:\n"
@@ -119,15 +119,15 @@ F1_SPEC = {
                 "    ..."
             ),
             "annotations": [
-                ("L57-L125", "用确定性规范化 JSON 算 64 位 SHA-256；仅当未 ACK 或升级 `generation` 时允许安全更新，保留首写身份。"),
-                ("L128-L165", "`recoverable_pg_outbox_in_session` 查行后重新校验 `generation` 与 `result_sha256`，哪怕半 bit 不符直接 fail-closed 丢弃。"),
-                ("L169-L199", "`sweep_pg_outbox` 条件严格带 `.where(AssessmentStepOutbox.acknowledged_at.is_not(None), ...)`，未确认接管记录绝不清理。"),
+                ("L60-L128", "用确定性规范化 JSON 算 64 位 SHA-256；仅当未 ACK 或升级 `generation` 时允许安全更新，保留首写身份。"),
+                ("L131-L168", "`recoverable_pg_outbox_in_session` 查行后重新校验 `generation` 与 `result_sha256`，哪怕半 bit 不符直接 fail-closed 丢弃。"),
+                ("L172-L202", "`sweep_pg_outbox` 条件严格带 `.where(AssessmentStepOutbox.acknowledged_at.is_not(None), ...)`，未确认接管记录绝不清理。"),
             ],
         },
         {
             "step_title": "步 2：execute_claim 接管优先级与零本地磁盘默认行为",
-            "file_path": "server/app/services/assessment_worker.py",
-            "line_range": "L670-L725",
+            "file_path": "server/app/domains/assessment/worker/executor.py",
+            "line_range": "L107-L107",
             "context_note": "默认不触发磁盘 IO（除非测试显式重指向 `OUTBOX_ROOT`），完全靠 `prefetched_pg` 在事务内顺带带回。",
             "code": (
                 "local_mirror = OUTBOX_ROOT != _DEFAULT_OUTBOX_ROOT\n"
@@ -141,9 +141,9 @@ F1_SPEC = {
                 "    identity = await save_pg_outbox(factory, claim, result)"
             ),
             "annotations": [
-                ("L670-L672", "仅单次会话查询阶段就把 PG Outbox 记录顺带预取出来，不增加额外轮询成本。"),
-                ("L700-L705", "只有 PG 也没存着可靠回执、且之前记为 `OUTCOME_UNKNOWN` 时才拒绝对撞并提示人工显式确认恢复。"),
-                ("L707", "付费调用刚拿到结果立刻先存 PG Outbox 再进入最终计分状态推进，堵死两步之间宕机丢包窗口。"),
+                ("L107-L109", "仅单次会话查询阶段就把 PG Outbox 记录顺带预取出来，不增加额外轮询成本。"),
+                ("L137-L142", "只有 PG 也没存着可靠回执、且之前记为 `OUTCOME_UNKNOWN` 时才拒绝对撞并提示人工显式确认恢复。"),
+                ("L144", "付费调用刚拿到结果立刻先存 PG Outbox 再进入最终计分状态推进，堵死两步之间宕机丢包窗口。"),
             ],
         },
     ],
@@ -203,7 +203,7 @@ F4_SPEC = {
             "③ `docker-compose` / `Dockerfile` 缺乏足够的 `stop_grace_period`（需大于 Uvicorn `--timeout-graceful-shutdown` + lifespan 并行排水预算）。"
         ),
         "map_position": (
-            "`project_worker.py`（信号/`stop-file` + `_run_drainable` + `WorkerHeartbeat(step_id=None)`）↔ "
+            "`entrypoints/workers/project_worker/`（信号/`stop-file` + `_run_drainable` + `WorkerHeartbeat(step_id=None)`）↔ "
             "`assessment_jobs.release_step` & `project_jobs.release_step` ↔ "
             "`main.py` lifespan 并行关停（`study_chat`, `bank`, `question_generation`, `live_exam_tasks`）↔ "
             "`docker-compose.yml` / `Dockerfile` / `deploy/personal-processes.ps1`。"
@@ -244,9 +244,9 @@ F4_SPEC = {
             "已经下锅 8 秒钟能端上的菜让厨师颠两勺出锅完结（排水成功），而一锅得炖三小时的老母鸡则立刻关火封存锅贴上标签让早班接手，绝不等熄灯强拔电闸！"
         ),
         "core_mechanism": [
-            "`project_worker.py` 注册 `SIGINT`/`SIGTERM` 处理器（首次置 `stop_event`，加 `stop_triggered` 同步标志防高频连发误漏后二次置 `force_cancel`），并在 Windows 同步运行 `--stop-file` 文件哨兵轮询；通过 `_CURRENT_STOP_EVENT` `ContextVar` 无侵入透传进 `execute_claim`，完好兼容既有位置参数测试替身。",
+            "`entrypoints/workers/project_worker/` 注册 `SIGINT`/`SIGTERM` 处理器（首次置 `stop_event`，加 `stop_triggered` 同步标志防高频连发误漏后二次置 `force_cancel`），并在 Windows 同步运行 `--stop-file` 文件哨兵轮询；通过 `_CURRENT_STOP_EVENT` `ContextVar` 无侵入透传进 `execute_claim`，完好兼容既有位置参数测试替身。",
             "`assessment_jobs.release_step` & `project_jobs.release_step` 使用 `fencing_token` 校验归属后把尚未外呼的步骤安全退回 `QUEUED` 并回滚 `attempt_count` / `model_calls`。",
-            "API `main.py` 在 `lifespan` `finally:` 用 `asyncio.gather(..., return_exceptions=True)` 并发收拢 4 路后台任务池（最长 5s）并与 Docker `stop_grace_period: 35s` / `--timeout-graceful-shutdown 30` 对齐；`bank.py`、`question_generation.py` 与 `study_chat.py` 捕获 `CancelledError` 时先保存 ID 并在 `asyncio.timeout(2)` 内重建会话把任务与 `Trace` 清晰标为中断/失败后正确 `raise`。",
+            "API `main.py` 在 `lifespan` `finally:` 用 `asyncio.gather(..., return_exceptions=True)` 并发收拢 4 路后台任务池（最长 5s）并与 Docker `stop_grace_period: 35s` / `--timeout-graceful-shutdown 30` 对齐；`bank.py`、`question_generation.py` 与 `domains/study/chat/` 捕获 `CancelledError` 时先保存 ID 并在 `asyncio.timeout(2)` 内重建会话把任务与 `Trace` 清晰标为中断/失败后正确 `raise`。",
             "Windows 启动脚本遵循外长内短：`--drain-timeout 8` 配合 `[double]$GracefulSeconds = 12`（4s 安全余量），不让外层先强杀。",
         ],
         "alternatives": [
@@ -292,8 +292,8 @@ F4_SPEC = {
     "code_walkthroughs": [
         {
             "step_title": "步 1：_run_drainable 双阶段信号等待与 ContextVar 透传",
-            "file_path": "server/app/project_worker.py",
-            "line_range": "L223-L289, L552-L555",
+            "file_path": "server/app/entrypoints/workers/project_worker/lifecycle.py",
+            "line_range": "L152-L195",
             "context_note": "收到停机事件时先按预算等在途协程结束；遇二次信号或超时立刻 cancel 并清理当前心跳行 `step_id=None`。",
             "code": (
                 "proj_token = _CURRENT_STOP_EVENT.set(stop_event)\n"
@@ -317,8 +317,8 @@ F4_SPEC = {
         },
         {
             "step_title": "步 2：Pre-RPC 无损放单 release_step 与 API 并发寿命池关停",
-            "file_path": "server/app/services/assessment_jobs.py & server/app/main.py",
-            "line_range": "L223-L236 (assessment_jobs), L98-L106 (main.py)",
+            "file_path": "server/app/domains/assessment/jobs.py",
+            "line_range": "L1-L30",
             "context_note": "外呼前退单严验租约锁权后退回 `QUEUED`；API lifespan 并行收敛全部 4 组后台协程任务。",
             "code": (
                 "async def release_step(session, claim):\n"
@@ -376,7 +376,7 @@ D5_SPEC = {
     "meta_note": "PR #121 (e9c260a) · Read-Only Shadow Judge · 0 污染官方成绩 · UI 同页对照",
     "title": "只读影子复评系统（Shadow Judge）：改 Prompt/换模型先做增量对照组，一比特不碰正式分",
     "summary": (
-        "产品化上线 `POST /exams/{id}/shadow-review`（受模型限流器护航）、只读服务 `shadow_judge.py` 与诊断报告页 `ShadowJudgePanel.tsx`；"
+        "产品化上线 `POST /exams/{id}/shadow-review`（受模型限流器护航）、只读服务 `domains/assessment/grading/shadow_service.py` 与诊断报告页 `ShadowJudgePanel.tsx`；"
         "即便遇到被 `CONFIG_CHANGED` 或 `NON_OFFICIAL_PUBLICATION` 锁死的历史试卷，也能用新配置只读重评对照逐题分差与 Verdict 一致率；"
         "36 题 Golden Set（SHA-256 `5bd59ac4...`）基线 MAE `0.0`/一致率 `100%` 对照 `+1` 偏移 MAE `21.84`/一致率 `55.56%`，正式数据库成绩/能力快照 100% 不可变。"
     ),
@@ -393,7 +393,7 @@ D5_SPEC = {
         "map_position": (
             "`web/src/components/ShadowJudgePanel.tsx`（诊断报告页挂载，支持选路由/跑复评/历史切换）→ "
             "`exams.py` (`POST /exams/{id}/shadow-review` 受限流保护 + `GET /shadow-reviews`) → "
-            "`shadow_judge.py`（`run_shadow_exam_review` + `summarize_shadow_deltas`）。"
+            "`domains/assessment/grading/shadow_service.py`（`run_shadow_exam_review` + `summarize_shadow_deltas`）。"
         ),
         "svg_diagram": """<svg viewBox="0 0 880 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="D5 只读影子复评零污染架构">
   <rect x="8" y="8" width="864" height="214" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
@@ -473,8 +473,8 @@ D5_SPEC = {
     "code_walkthroughs": [
         {
             "step_title": "步 1：只读影子复评核心管道与不变量护栏",
-            "file_path": "server/app/services/shadow_judge.py",
-            "line_range": "L113-L151, L201-L260, L325-L338",
+            "file_path": "server/app/domains/assessment/grading/shadow_service.py",
+            "line_range": "L159-L167",
             "context_note": "收集题目 payload 后调用 `session.flush()` 解开锁边界面，全部评分聚合由纯函数 `summarize_shadow_deltas` 核算。",
             "code": (
                 "config_changed = bool(\n"
@@ -496,7 +496,7 @@ D5_SPEC = {
         {
             "step_title": "步 2：前端 ShadowJudgePanel 对照表与不可变证明徽章",
             "file_path": "web/src/components/ShadowJudgePanel.tsx",
-            "line_range": "L80-L157, L158-L250",
+            "line_range": "L1-L30",
             "context_note": "挂在 DiagnosisReport 与 ExamReport 底部，支持切换 `default` / `study_strong` 路由并回溯历史多次影子记录。",
             "code": (
                 "<select value={route} onChange={(e) => setRoute(e.target.value === 'study_strong' ? 'study_strong' : 'default')}>\n"

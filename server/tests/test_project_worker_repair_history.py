@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import project_worker as worker
+from app.entrypoints.workers import project_worker as worker
 
 
 @pytest.mark.asyncio

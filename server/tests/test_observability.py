@@ -32,23 +32,21 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_llm_stream_transport import DONE, Body, event, frame
 
-import app.observability as obs
+from app.ai.telemetry import http_middleware as obs
 from app.config import Settings, get_settings
 from app.db import get_session
 from app.models import AgentMetric, Exam, Project, Question, Skill
 from app.models.private_model import PrivateModelCall
 from app.models.study_chat import StudyMessage
-from app.services import (
-    assessment_jobs,
-    assessment_worker,
-    llm,
-    private_model_billing,
-    project_autopilot_config,
-    project_autopilot_engine,
-    project_jobs,
-)
-from app.services import study_chat as study_worker
-from app.services.private_model_billing import BillingScope
+from app.domains.assessment import jobs as assessment_jobs
+from app.domains.assessment import worker as assessment_worker
+from app.domains.project.autopilot import config as project_autopilot_config
+from app.domains.project import autopilot as project_autopilot_engine
+from app.domains.project import jobs as project_jobs
+from app.ai.llm import adapter as llm
+from app.ai.llm import billing as private_model_billing
+from app.domains.study import chat as study_worker
+from app.ai.llm.billing import BillingScope
 
 SYNTHETIC_CFG = {
     "provider": "synthetic",
@@ -467,7 +465,7 @@ async def test_e2e_three_point_correlation_default_mode_and_durable_workers(
     monkeypatch.setattr(assessment_jobs, "runtime_config", fake_runtime_cfg)
     monkeypatch.setattr(assessment_worker, "runtime_config", fake_runtime_cfg)
     monkeypatch.setattr(project_autopilot_config, "runtime_config", fake_runtime_cfg)
-    import app.project_worker as project_worker_mod
+    from app.entrypoints.workers import project_worker as project_worker_mod
 
     monkeypatch.setattr(project_worker_mod, "runtime_config", fake_runtime_cfg)
 

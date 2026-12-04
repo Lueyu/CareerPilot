@@ -418,8 +418,8 @@ def strata(rows, summarize):
 
 
 async def run(fixture, roots):
-    chat = import_module("app.services.study_chat")
-    evidence = import_module("app.services.study_project_evidence")
+    chat = import_module("app.domains.study.chat")
+    evidence = import_module("app.domains.study.project_evidence")
     request_model = import_module("app.api.v1.study_chat").NewMessage
     routing = []
     for case in fixture["routing"]:

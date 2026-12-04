@@ -16,7 +16,7 @@ from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateSchema, DropSchema
 from test_assessment_reliability import result_for
 
-from app import seed
+from app.entrypoints import seed
 from app.api.deps import require_auth
 from app.api.v1 import bank, exams
 from app.db import get_session
@@ -32,11 +32,14 @@ from app.models import (
     Skill,
     Workspace,
 )
-from app.services import answer_guides, assessment_jobs, assessment_worker, experienced_bank
-from app.services.answer_guides import for_question, published_guides
-from app.services.learning_exposure import EVENT_KIND
-from app.services.local_credentials import AuthenticatedPrincipal
-from app.services.recovery_control import provision_known_installation
+from app.domains.study import answer_guides
+from app.domains.assessment import jobs as assessment_jobs
+from app.domains.assessment import worker as assessment_worker
+from app.domains.bank import experienced_pack as experienced_bank
+from app.domains.study.answer_guides import for_question, published_guides
+from app.domains.learning.exposure import EVENT_KIND
+from app.platform.auth.local_credentials import AuthenticatedPrincipal
+from app.platform.runtime.recovery_control import provision_known_installation
 
 CRITERIA = ["说明连接超时的可观测信号", "给出重试预算与退避策略", "说明如何检查重复请求的副作用"]
 

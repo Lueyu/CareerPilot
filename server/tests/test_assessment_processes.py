@@ -21,7 +21,7 @@ from sqlalchemy.pool import NullPool
 from test_assessment_reliability import prepared
 
 from app.models import Base, CompetencySnapshot, Evidence, Exam, ScoringRun, ScoringStep, Workspace
-from app.services import assessment_jobs as jobs
+from app.domains.assessment import jobs
 
 SERVER = Path(__file__).resolve().parents[1]
 HARNESS = r'''
@@ -29,8 +29,8 @@ import asyncio,json,os,sys,time
 from pathlib import Path
 sys.path[:0]=json.loads(os.environ['FIXTURE_PYTHON_PATHS'])
 import httpx
-from app.services import assessment_jobs as jobs,assessment_worker as worker
-from app.services.llm import AgentAdapter
+from app.domains.assessment import jobs, worker
+from app.ai.llm.adapter import AgentAdapter
 from test_assessment_reliability import result_for
 folder=Path(os.environ['FIXTURE_FOLDER'])
 async def forbidden(*args,**kwargs):raise AssertionError('Fixture forbids live model/source calls')
@@ -47,7 +47,7 @@ async def evaluate(claim,cfg,repair=None):
         while not (folder/'release-slow').exists():await asyncio.sleep(.05)
     return result_for(claim,criterion_score=2)
 worker.evaluate=evaluate
-from app import project_worker
+from app.entrypoints.workers import project_worker
 asyncio.run(project_worker.serve(poll_seconds=.05,lease_seconds=1.2,heartbeat_seconds=.2))
 '''
 
@@ -129,7 +129,7 @@ async def assessment_process(tmp_path, monkeypatch):
     async with factory() as session:
         from credential_fixtures import enroll_token
 
-        from app.services.recovery_control import provision_known_installation
+        from app.platform.runtime.recovery_control import provision_known_installation
         await provision_known_installation(session)
         await enroll_token(session,token)
         workspace = Workspace(slug='assessment-process-fixture', name='Explicit assessment process fixture')

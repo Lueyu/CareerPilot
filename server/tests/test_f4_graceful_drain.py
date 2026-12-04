@@ -15,7 +15,7 @@ import yaml
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app import project_worker as worker
+from app.entrypoints.workers import project_worker as worker
 from app.models import (
     AnalysisStep,
     ImportSession,
@@ -28,7 +28,9 @@ from app.models import (
     Trace,
     WorkerHeartbeat,
 )
-from app.services import assessment_jobs, assessment_worker, project_jobs
+from app.domains.assessment import jobs as assessment_jobs
+from app.domains.assessment import worker as assessment_worker
+from app.domains.project import jobs as project_jobs
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -114,7 +116,8 @@ async def test_f4_worker_drains_fast_inflight_project_step_and_skips_next(db_ses
     monkeypatch.setattr(worker, "reconcile", lambda *_a, **_kw: _async_val(None))
     monkeypatch.setattr(assessment_worker, "reconcile", lambda *_a, **_kw: _async_val(None))
     monkeypatch.setattr(assessment_worker, "sweep_outbox", lambda *_a, **_kw: _async_val(0))
-    from app.services import project_scheduler, study_notes
+    from app.domains.study import notes as study_notes
+    from app.domains.project import scheduler as project_scheduler
 
     monkeypatch.setattr(project_scheduler, "tick", lambda *_a, **_kw: _async_val(None))
     monkeypatch.setattr(study_notes, "process_next_note_job", lambda *_a, **_kw: _async_val(False))
@@ -178,7 +181,8 @@ async def test_f4_worker_releases_slow_step_lease_immediately_on_drain_timeout(d
     monkeypatch.setattr(worker, "reconcile", lambda *_a, **_kw: _async_val(None))
     monkeypatch.setattr(assessment_worker, "reconcile", lambda *_a, **_kw: _async_val(None))
     monkeypatch.setattr(assessment_worker, "sweep_outbox", lambda *_a, **_kw: _async_val(0))
-    from app.services import project_scheduler, study_notes
+    from app.domains.study import notes as study_notes
+    from app.domains.project import scheduler as project_scheduler
 
     monkeypatch.setattr(project_scheduler, "tick", lambda *_a, **_kw: _async_val(None))
     monkeypatch.setattr(study_notes, "process_next_note_job", lambda *_a, **_kw: _async_val(False))
@@ -269,7 +273,7 @@ async def test_f4_lifespan_shutdown_interrupts_study_chat_import_and_generation_
     monkeypatch,
 ):
     from app.api.v1 import bank, question_generation
-    from app.services import study_chat
+    from app.domains.study import chat as study_chat
 
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
     monkeypatch.setattr(study_chat, "SessionLocal", factory)
@@ -381,7 +385,7 @@ async def test_f4_subprocess_real_graceful_drain_and_lease_release(db_session, t
     cmd = [
         sys.executable,
         "-m",
-        "app.project_worker",
+        "app.entrypoints.workers.project_worker",
         "--poll-seconds",
         "0.2",
         "--heartbeat-seconds",

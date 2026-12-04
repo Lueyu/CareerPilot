@@ -14,8 +14,8 @@ import httpx
 import pytest
 
 from app.config import get_settings
-from app.services import model_outbound as outbound
-from app.services.llm import AgentAdapter, prompt_messages
+from app.platform.security import outbound
+from app.ai.llm.adapter import AgentAdapter, prompt_messages
 
 
 @pytest.mark.asyncio
@@ -254,9 +254,9 @@ async def test_http_settings_refuses_request_side_exception_and_sanitizes_dns_er
     body = {"provider": "synthetic", "api_key": "synthetic-only", "model": "fake",
             "base_url": "https://hidden.example/v1", "model_local_origins": ["https://hidden.example"]}
     # Mock the billing admission only for a policy-focused connection probe.
-    monkeypatch.setattr("app.services.llm.reserve", AsyncMock(return_value="synthetic-policy-call"))
-    from app.services.private_model_billing import Charge
-    monkeypatch.setattr("app.services.llm.settle", AsyncMock(return_value=Charge("synthetic-policy-call", "UNKNOWN", None, 1)))
+    monkeypatch.setattr("app.ai.llm.adapter.reserve", AsyncMock(return_value="synthetic-policy-call"))
+    from app.ai.llm.billing import Charge
+    monkeypatch.setattr("app.ai.llm.adapter.settle", AsyncMock(return_value=Charge("synthetic-policy-call", "UNKNOWN", None, 1)))
     monkeypatch.setattr(AgentAdapter, "_record_metric", AsyncMock())
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         for method, path in (("PUT", "/settings/llm"), ("POST", "/settings/llm/test")):
@@ -270,8 +270,8 @@ async def test_http_settings_refuses_request_side_exception_and_sanitizes_dns_er
 @pytest.mark.asyncio
 async def test_workspace_podcast_stored_url_reaches_policy(monkeypatch, db_session, test_workspace, secrets_key):
     from app.models import AppSetting
-    from app.services.podcast_content import make_scripts
-    from app.services.secret_storage import seal_setting
+    from app.domains.podcast.content import make_scripts
+    from app.platform.auth.secret_storage import seal_setting
 
     key = f"llm:{test_workspace.id}"
     db_session.add(AppSetting(key=key, value=seal_setting(key, {"provider": "synthetic",
@@ -436,7 +436,7 @@ async def test_redirect_does_not_forward_key(monkeypatch, stream):
 @pytest.mark.asyncio
 async def test_settings_save_and_test_errors_are_safe_and_have_no_write(monkeypatch, db_session, secrets_key):
     from app.api.v1 import settings as api
-    from app.services import llm
+    from app.ai.llm import adapter as llm
 
     monkeypatch.setattr(llm, "get_llm_config", AsyncMock(return_value={}))
     monkeypatch.setattr(api, "get_llm_config", AsyncMock(return_value={"provider": "synthetic",

@@ -53,7 +53,7 @@ async def test_configured_build_serves_assets_and_spa_alongside_api(tmp_path, mo
         # Prove the fixture did not bypass or weaken the production recovery guard.
         from sqlalchemy import text
 
-        from app.services.recovery_control import provision_known_installation
+        from app.platform.runtime.recovery_control import provision_known_installation
         try:
             await db_session.execute(text("UPDATE recovery_control SET access_state='QUARANTINED'"))
             await db_session.commit()

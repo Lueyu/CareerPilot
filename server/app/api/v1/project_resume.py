@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.i18n import message as localized_message
+from app.platform.i18n.core import message as localized_message
 from app.api.deps import get_workspace
 from app.api.v1.project_autopilot import freshness, valid_report
 from app.db import get_session
@@ -13,7 +13,7 @@ from app.models.project import Project
 from app.models.project_analysis import ProjectAnalysis
 from app.models.project_resume import ProjectResumeDraft
 from app.models.workspace import Workspace
-from app.services.project_context import project_profile
+from app.domains.project.context import project_profile
 
 router = APIRouter()
 
