@@ -124,7 +124,9 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             return msgs, min(remaining_budget, available, candidate.output_tokens), active_tools
 
         if use_tools:
-            msgs, allow, active_tools = _try(get_study_chat_native_tools())
+            msgs, allow, active_tools = _try(
+                get_study_chat_native_tools(include_project_tools=bool(turn.get("has_bound_project", True)))
+            )
             if allow >= 256:
                 return msgs, allow, active_tools
         return _try(None)
