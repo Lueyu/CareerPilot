@@ -1,6 +1,6 @@
 ---
 name: rsi-flywheel
-description: Run one disciplined CareerPilot Agent Recursive Self-Improvement (RSI) optimization cycle—or a serial multi-domain batch queue—using redacted ECS/local telemetry, cooldown-aware triage, isolated Git branch patches, anti-fake real-LLM offline gates, dual-ledger tracking, and mandatory human-readable Chinese optimization reports. Trigger when the user asks to run an RSI cycle, optimize all failing metrics in order, triage bad cases, or evolve prompts/RAG/ReAct/routing safely.
+description: Run one disciplined CareerPilot Agent Recursive Self-Improvement (RSI) optimization cycle—or a serial multi-domain batch queue—using redacted ECS/local telemetry, cooldown-aware triage, isolated Git branch patches, anti-fake real-LLM offline gates, dual-ledger tracking, mandatory human-readable Chinese optimization reports, and natural-tone publishing to Lueyu's personal site (/evolution). Trigger when the user asks to run an RSI cycle, optimize all failing metrics in order, triage bad cases, evolve prompts/RAG/ReAct/routing safely, or publish RSI changes to the personal webpage.
 ---
 
 # CareerPilot Agent RSI Flywheel SOP
@@ -68,6 +68,9 @@ python scripts/rsi/rsi_cli.py ledger check-cooldown --domain <domain>
   - **Tier 1**: Create experiment via `/dev/telemetry` RSI Lab tab (or `rsi_cli.py experiment create`) and step through `DEV_ONLY -> CANARY_10 -> CANARY_30 -> FULL_100 -> COMPLETED` with millisecond rollback ready.
   - **Tier 2**: Register `SOAK` experiment with `prev_backup_dir` from `RELEASE_META.json`; Watchdog (`python -m app.ai.rsi.watchdog --once` & `alert_worker`) guards the 24h soak window and invokes `deploy/ops/rollback-release.ps1` automatically on guardrail breach.
 
+### Step 7: Publish Evolution Note to Personal Website (`lueyu.github.io/evolution`)
+- After a `KEEP` cycle (or notable infra fix) is merged/deployed to ECS—or when the user asks to update the webpage—append a natural, non-repetitive bilingual entry to `D:\personal-webpage\lueyu.github.io\src\lib\evolutionLogs.ts` following the **Personal Website Evolution Log Publishing Guide** below, build-check, and publish to `lueyu.github.io`.
+
 ---
 
 ## Mode B: Serial Batch-Queue Mode (Optimize Multiple Failing Metrics in Order)
@@ -96,6 +99,7 @@ Use this mode whenever the user asks to **optimize multiple / all failing metric
 4. **Pre-Launch Autonomous Closeout (only when owner-authorized in current session)**:
    - For each `KEEP` domain PR whose CI checks pass 100%, merge into `dev` serially (each domain keeps its own clean PR & commit history).
    - After all queued domains complete (or budget stops), register `release/owner-tested-dev` for the final `dev` SHA, open & merge `dev → master`, deploy to ECS via the `ecs-cloud-deploy` 6-step pipeline, verify public endpoint & Watchdog scheduled task, and include exact before/after metrics + rollback path in `batch-summary.md`.
+   - Sync the shipped `KEEP` runs (and any blocker fixes) into `D:\personal-webpage\lueyu.github.io\src\lib\evolutionLogs.ts` per the **Personal Website Evolution Log Publishing Guide** below (refreshing `EVOLUTION_RELEASE_META` and `EVOLUTION_HERO_STATS`), verify build + live `https://lueyu.github.io/evolution`, and report the live link in the morning handoff.
 
 ---
 
@@ -129,3 +133,44 @@ Every completed RSI run (and chat handoff summary) MUST include these 3 sections
    - 上线后重点盯哪些 `/dev/telemetry` 指标（如 4 维分、点踩率、P95 TTFT）
    - 推荐放量节奏（`DEV_ONLY → CANARY_10 → CANARY_30 → FULL_100` 或 Tier 2 24h `SOAK`）与自动回滚触发红线
 ```
+
+---
+
+## Personal Website Evolution Log Publishing Guide (`lueyu.github.io/evolution`)
+
+CareerPilot's public self-evolution column lives as a standalone route (`/evolution`) in `D:\personal-webpage\lueyu.github.io` (separate from `/blog`). Whenever a `KEEP` optimization (or major RSI platform/enabler fix) lands on `dev`/`master` and ECS, keep the webpage in sync using the rules below.
+
+### 1. Data & File Touchpoints
+- **Primary data file**: `D:\personal-webpage\lueyu.github.io\src\lib\evolutionLogs.ts`
+  1. Prepend a new `EvolutionEntry` to the top of `EVOLUTION_ENTRIES` (`id` matches `<run-id>`, e.g. `20261205-routing-flash-thinking`).
+  2. Update `EVOLUTION_RELEASE_META` (`releaseSha`, `baselineSha`, `totalGateSpendCny`) when a new production SHA goes live on ECS.
+  3. Update `EVOLUTION_HERO_STATS` only when a headline KPI moves meaningfully (keep exactly 4 scannable tiles).
+- **Static route check**: Verify `D:\personal-webpage\lueyu.github.io\vite.config.ts` still includes `'evolution'` in `github-pages-project-routes` (no extra route needed for new entries since `/evolution#<id>` deep-links inside the column).
+- **UI & Search**: `EvolutionPage.tsx` and `siteSearch.ts` automatically render and index every item in `EVOLUTION_ENTRIES`—do NOT duplicate entry copy across components.
+
+### 2. 去 AI 味、反千篇一律写作红线（Hard Writing Guardrails）
+The public `/evolution` column must read like Lueyu's real engineering notebook—NEVER like an AI-generated changelog or corporate release note:
+1. **先读最近 2–3 条再动笔**：写新条目前先读 `EVOLUTION_ENTRIES.slice(0, 3)`，刻意错开最近几条用过的开场角度、句式节奏与 `callout.kind`，严禁连续两条长得像同一个模板复制出来的。
+2. **轮换叙事切入点（禁止套「背景→根因→方案→总结」八股）**：每次从下面挑一种最贴合本次真实经历的角度来写：
+   - **悬案倒推**：直接甩出一条离谱的线上 Trace 或异常数字，顺藤摸瓜拆出根因。
+   - **反差揭底**：把监控现象和数据库/配置里真实的荒诞现状摆在一起（例如「243 道题但索引表是 0」）。
+   - **先自曝翻车**：坦白第一版改动怎么在真模型门禁里被打脸，再讲第二版怎么补齐。
+   - **排障插曲**：轻快串联多处连环挡路的低级/外部坑，讲清怎么一块儿清干净。
+   - **取舍辩护**：重点写排除了哪些“看起来省事但会伤长尾/KV-Cache/盲测”的方案，为什么选了更克制的改法。
+3. **轮换微结构 (`callout.kind`)**：在 `'snippet'`（短 diff/配置对比）、`'trial-error'`（尝试 1 vs 尝试 2 试错记录）、`'receipt-list'`（实测时间/指标账）和**省略 `callout`** 之间自然轮换，不为了凑版面硬塞。
+4. **标题与禁用词黑名单**：
+   - **标题**：写具体现场问题或反直觉事实（如「快模型怎么拖了 35 秒才吐出第一个字？」），**禁止**「XX 域性能优化」「XX 模块升级总结」这类模板标题。
+   - **绝对禁用词**：「值得注意的是」「综上所述」「显而易见」「赋能」「闭环」「痛点」「抓手」「组合拳」「显著提升」「大幅跃升」「这标志着」「由此可见」「不仅如此」「总而言之」。
+5. **事实、双语与安全**：
+   - 所有数字、PR 号、commit SHA、改动文件路径与门禁回执必须严格来自真实 `docs/rsi/runs/<run-id>/report.md`、`rsi_gate.py` 与 ECS 验收，零虚构。
+   - `story`（中文）与 `storyEn`（英文）各自按母语工程师口吻自然写，不做逐字机翻。
+   - 零敏感信息：绝不出现 `API_TOKEN`、网关 Key、数据库密码或原始用户 PII。
+
+### 3. Build, Verify & Publish Checklist
+```powershell
+cd D:\personal-webpage\lueyu.github.io
+npm run build                        # must pass tsc --noEmit and generate dist/evolution/index.html
+Test-Path "dist\evolution\index.html"
+```
+- When changing layout/CSS (not just data), preview locally on `http://localhost:4173/evolution` and verify both desktop (Day/Night) and `390px` mobile have zero horizontal overflow.
+- Commit cleanly on `master`, push `origin master`, wait for GitHub Actions `Deploy GitHub Pages` (`conclusion == "success"`), and verify `curl -s -o /dev/null -w "%{http_code}\n" -L "https://lueyu.github.io/evolution"` returns `200`.
