@@ -83,6 +83,9 @@ export function ToolProposalCard({
       );
       const merged: ToolProposalBlock = { ...liveProposal, ...updated, type: "tool_proposal" };
       setLiveProposal(merged);
+      if (kind === "approve" && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+        window.dispatchEvent(new Event("interview-context-changed"));
+      }
       onUpdated?.(merged);
     } catch (err) {
       const norm = normalizeError(err);

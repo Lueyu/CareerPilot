@@ -353,26 +353,15 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
             with using_language(language):
                 await _pkg()._generate(turn, settings, deadline, trace, save, fail, language)
         if trace.get("stage") == "completed" and not coach.get("workflow"):
-            try:
-                from app.ai.memory.long_term import extract_and_persist_turn_memories
+            from app.domains.study.chat.post_turn import run_post_turn_memory_consolidation
 
-                user_msg = turn["history"][0]
-                async with _pkg().SessionLocal() as mem_session:
-                    created_memories = await extract_and_persist_turn_memories(
-                        mem_session,
-                        workspace_id=turn["row"].workspace_id,
-                        session_id=turn["row"].id,
-                        user_message_id=user_msg.id,
-                        user_text=user_msg.content,
-                    )
-                    if created_memories or mem_session.dirty:
-                        await mem_session.commit()
-            except Exception as mem_exc:
-                logging.getLogger(__name__).warning(
-                    "post-turn memory extraction skipped for message %s (%s)",
-                    message_id,
-                    type(mem_exc).__name__,
-                )
+            await run_post_turn_memory_consolidation(
+                pkg=_pkg(),
+                message_id=message_id,
+                turn=turn,
+                coach=coach,
+                notify_stream_fn=notify_stream,
+            )
     except InterruptedError:
         return
     except asyncio.CancelledError:
@@ -456,6 +445,8 @@ def stream_snapshot(row):
     }
     if coach.get("error_detail"):
         snap["error_detail"] = coach["error_detail"]
+    if coach.get("memory_events"):
+        snap["memory_events"] = coach["memory_events"]
     return snap
 
 

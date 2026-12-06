@@ -412,6 +412,10 @@ export interface MessageStreamEvent {
   stage: string | null;
   /** 推理模型的实时思考文本; 仅流式期间存在, 不落库。 */
   reasoning?: string | null;
+  /** ReAct 实时自主调用的工具步骤 */
+  tool_steps?: Array<{ tool: string; status: string; round: number; elapsed_ms?: number }>;
+  /** 自主记忆写入事件 */
+  memory_events?: Array<Record<string, unknown>>;
 }
 
 /** 用 fetch 消费 SSE(text/event-stream): EventSource 无法携带 X-Api-Token/X-Workspace 头。 */

@@ -346,6 +346,32 @@ async def execute_study_react_turn(
     except Exception:
         effective_react_budget = base_react_budget
 
+    live_tool_steps: list[dict] = []
+
+    def _publish_tool_step(step_rec) -> None:
+        live_tool_steps.append(
+            {
+                "tool": step_rec.tool_name,
+                "status": step_rec.status,
+                "round": step_rec.round_no,
+                "elapsed_ms": step_rec.elapsed_ms,
+            }
+        )
+        _pkg()._publish_live(
+            message_id,
+            {
+                "id": message_id,
+                "status": "generating",
+                "content": "",
+                "model": model,
+                "attempt": attempt,
+                "error": None,
+                "stage": "generating",
+                "reasoning": None,
+                "tool_steps": list(live_tool_steps),
+            },
+        )
+
     react_outcome = await run_bounded_react_loop(
         initial_result=result,
         base_messages=messages,
@@ -357,6 +383,7 @@ async def execute_study_react_turn(
         allow_visual_tools=not text_only_request,
         budget=effective_react_budget,
         wall_deadline=deadline,
+        on_step=_publish_tool_step,
     )
     tool_blocks = react_outcome.visual_blocks
     proposal_blocks = react_outcome.proposal_blocks

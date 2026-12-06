@@ -71,6 +71,7 @@ class ReActStepRecord:
     error_code: str | None = None
     idempotency_key: str | None = None
     arguments_preview: str = ""
+    memory_event: dict[str, Any] | None = None
 
 
 @dataclass
@@ -85,6 +86,7 @@ class BoundedReActOutcome:
     visual_blocks: list[dict[str, Any]] = field(default_factory=list)
     visual_warnings: list[str] = field(default_factory=list)
     proposal_blocks: list[dict[str, Any]] = field(default_factory=list)
+    memory_events: list[dict[str, Any]] = field(default_factory=list)
     messages_history: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -163,7 +165,7 @@ async def execute_single_agent_tool(
         async with asyncio.timeout(budget.per_tool_timeout_seconds):
             async with session_factory() as tool_session:
                 raw_out = await spec.handler(tool_session, call_ctx, parsed_args)
-                if spec.side_effect_level == "PROPOSAL_WRITE":
+                if spec.side_effect_level in ("PROPOSAL_WRITE", "AUTONOMOUS_MEMORY_WRITE"):
                     await tool_session.commit()
                 else:
                     await tool_session.rollback()
@@ -220,6 +222,7 @@ async def execute_single_agent_tool(
 
     elapsed = round((time.monotonic() - t0) * 1000.0, 2)
     proposal_block = raw_out.pop("_ui_proposal_block", None) if isinstance(raw_out, dict) else None
+    memory_event = raw_out.pop("_ui_memory_event", None) if isinstance(raw_out, dict) else None
     status = str(raw_out.get("status") or ("ok" if raw_out.get("ok", True) else "error"))
     error_code = str(raw_out["error_code"]) if isinstance(raw_out, dict) and raw_out.get("error_code") else None
 
@@ -245,6 +248,7 @@ async def execute_single_agent_tool(
             error_code=error_code,
             idempotency_key=idem_key,
             arguments_preview=arg_preview,
+            memory_event=memory_event if isinstance(memory_event, dict) else None,
         ),
         proposal_block,
     )
@@ -281,6 +285,7 @@ async def run_bounded_react_loop(
     include_proposal_tools: bool = True,
     budget: BoundedReActBudget = DEFAULT_REACT_BUDGET,
     wall_deadline: float | None = None,
+    on_step: Callable[[ReActStepRecord], None] | None = None,
 ) -> BoundedReActOutcome:
     """Drive up to `budget.max_rounds` of tool execution + ObservationMasking from `initial_result`."""
     registry = get_agent_tool_registry(include_proposal_tools=include_proposal_tools)
@@ -296,6 +301,7 @@ async def run_bounded_react_loop(
     visual_blocks: list[dict[str, Any]] = []
     visual_warnings: list[str] = []
     proposal_blocks: list[dict[str, Any]] = []
+    memory_events: list[dict[str, Any]] = []
     stop_reason = "completed"
 
     while current_result.ok and current_result.tool_calls:
@@ -325,16 +331,17 @@ async def run_bounded_react_loop(
                                 "content": json.dumps({"status": "rendered", "card_id": block["id"], "type": block["type"]}),
                             }
                         )
-                        steps.append(
-                            ReActStepRecord(
-                                round_no=rounds_used,
-                                tool_call_id=tc.id,
-                                tool_name=tc.name,
-                                side_effect_level="UI_RENDER",
-                                status="rendered",
-                                elapsed_ms=0.1,
-                            )
+                        v_step = ReActStepRecord(
+                            round_no=rounds_used,
+                            tool_call_id=tc.id,
+                            tool_name=tc.name,
+                            side_effect_level="UI_RENDER",
+                            status="rendered",
+                            elapsed_ms=0.1,
                         )
+                        steps.append(v_step)
+                        if on_step is not None:
+                            on_step(v_step)
                     else:
                         visual_warnings.append(warn or f"validation_failed:{tc.name}")
                         tool_wire_msgs.append(
@@ -409,8 +416,12 @@ async def run_bounded_react_loop(
             )
             tool_wire_msgs.append(wire_msg)
             steps.append(step_rec)
+            if on_step is not None:
+                on_step(step_rec)
             if prop_blk is not None:
                 proposal_blocks.append(prop_blk)
+            if step_rec.memory_event is not None:
+                memory_events.append(step_rec.memory_event)
 
         working_messages.extend(tool_wire_msgs)
 
@@ -467,5 +478,6 @@ async def run_bounded_react_loop(
         visual_blocks=visual_blocks,
         visual_warnings=visual_warnings,
         proposal_blocks=proposal_blocks,
+        memory_events=memory_events,
         messages_history=masker.mask_messages(working_messages),
     )

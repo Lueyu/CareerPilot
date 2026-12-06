@@ -4,6 +4,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
+  type DragEvent,
   type KeyboardEvent,
   type MutableRefObject,
 } from "react";
@@ -113,6 +115,10 @@ export default function Composer({
   activeExamFocus,
   onClearExamFocus,
   textareaRef,
+  attachments = [],
+  onAddFiles,
+  onRemoveFile,
+  fileInputRef,
 }: {
   input: string;
   put: (text: string) => void;
@@ -142,16 +148,68 @@ export default function Composer({
   activeExamFocus?: ActiveExamFocus | null;
   onClearExamFocus?: () => void;
   textareaRef?: MutableRefObject<HTMLTextAreaElement | null>;
+  attachments?: File[];
+  onAddFiles?: (files: File[]) => void;
+  onRemoveFile?: (index: number) => void;
+  fileInputRef?: MutableRefObject<HTMLInputElement | null>;
 }) {
   const t = useT();
   const english = useLocale() === "en";
   const label = (zh: string, en: string) => (english ? en : zh);
 
   const localTextarea = useRef<HTMLTextAreaElement | null>(null);
+  const localFileInput = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const prevPaletteRef = useRef(palette);
   const [activeIndex, setActiveIndex] = useState(0);
   const [navigated, setNavigated] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+
+  const hasSendableContent = Boolean(input.trim()) || attachments.length > 0;
+
+  function triggerFilePicker() {
+    const el = fileInputRef?.current ?? localFileInput.current;
+    el?.click?.();
+  }
+
+  function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (!onAddFiles || disabled || running) return;
+    const items = event.clipboardData?.items;
+    if (!items?.length) return;
+    const pastedFiles: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const it = items[i];
+      if (it.kind === "file") {
+        const f = it.getAsFile();
+        if (f) pastedFiles.push(f);
+      }
+    }
+    if (pastedFiles.length > 0) {
+      event.preventDefault();
+      onAddFiles(pastedFiles);
+    }
+  }
+
+  function handleDragOver(event: DragEvent<HTMLFormElement>) {
+    if (!onAddFiles || disabled || running) return;
+    event.preventDefault();
+    if (!dragActive) setDragActive(true);
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLFormElement>) {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setDragActive(false);
+  }
+
+  function handleDrop(event: DragEvent<HTMLFormElement>) {
+    if (!onAddFiles || disabled || running) return;
+    event.preventDefault();
+    setDragActive(false);
+    const dropped = Array.from(event.dataTransfer?.files ?? []);
+    if (dropped.length > 0) {
+      onAddFiles(dropped);
+    }
+  }
 
   const slash = /^\/([a-z]*)$/i.exec(input.trim());
   const query = slash?.[1].toLowerCase() ?? "";
@@ -568,14 +626,36 @@ export default function Composer({
 
       <form
         data-tour-id="composer"
-        className={
-          mockMode?.active ? "ia-chat-composer-box is-mock-answer" : "ia-chat-composer-box"
-        }
+        className={`ia-chat-composer-box${mockMode?.active ? " is-mock-answer" : ""}${dragActive ? " is-drag-active" : ""}`}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
         onSubmit={(event) => {
           event.preventDefault();
           send();
         }}
       >
+        {onAddFiles && (
+          <input
+            ref={(el) => {
+              localFileInput.current = el;
+              if (fileInputRef) fileInputRef.current = el;
+            }}
+            type="file"
+            multiple
+            accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.docx,.md,.txt"
+            className="cp-sr-only"
+            data-testid="composer-file-input"
+            aria-label={label("上传面经图片或文档", "Upload interview images or files")}
+            disabled={disabled || running}
+            onChange={(event) => {
+              const picked = Array.from(event.target.files ?? []);
+              if (picked.length > 0) onAddFiles(picked);
+              event.target.value = "";
+            }}
+          />
+        )}
+
         {activeExamFocus && !mockMode?.active && (
           <div className="ia-composer-exam-pill" data-testid="composer-exam-focus-pill" role="status">
             <span className="ia-composer-exam-pill-copy">
@@ -620,6 +700,33 @@ export default function Composer({
           </div>
         )}
 
+        {attachments.length > 0 && (
+          <div className="cp-composer-attachments" data-testid="composer-attachment-tray">
+            {attachments.map((file, idx) => {
+              const isImg = /^image\//i.test(file.type) || /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+              const kb = Math.max(1, Math.round(file.size / 1024));
+              return (
+                <span key={`${file.name}:${file.size}:${idx}`} className="cp-composer-attach-chip">
+                  <KitIcon name={isImg ? "file" : "paperclip"} size={12} />
+                  <span className="cp-composer-attach-name" title={file.name}>
+                    {file.name}
+                  </span>
+                  <small className="cp-tabular">{kb}KB</small>
+                  {onRemoveFile && (
+                    <button
+                      type="button"
+                      className="cp-composer-attach-rm"
+                      aria-label={label(`移除 ${file.name}`, `Remove ${file.name}`)}
+                      onClick={() => onRemoveFile(idx)}
+                    >
+                      ×
+                    </button>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+        )}
         {mockMode?.active ? (
           <div className="ia-composer-mock-strip" role="status">
             <span className="ia-composer-mock-title">
@@ -664,6 +771,7 @@ export default function Composer({
           value={input}
           maxLength={8000}
           onKeyDown={inputKey}
+          onPaste={handlePaste}
           onChange={(event) => put(event.target.value)}
           placeholder={
             placeholderOverride ||
@@ -697,6 +805,22 @@ export default function Composer({
             >
               <KitIcon name="plus" size={16} />
             </button>
+            {onAddFiles && !mockMode?.active && (
+              <button
+                type="button"
+                className={`ia-composer-plus-btn cp-composer-attach-btn${attachments.length > 0 ? " is-active" : ""}`}
+                data-testid="composer-attach-trigger"
+                aria-label={label("上传面经截图或文件", "Attach interview image or file")}
+                title={label(
+                  "上传面经截图 / PDF / DOCX / MD（支持拖拽与粘贴截图）",
+                  "Upload interview screenshot / PDF / DOCX / MD (drag & drop or paste)",
+                )}
+                disabled={disabled || running}
+                onClick={triggerFilePicker}
+              >
+                <KitIcon name="paperclip" size={15} />
+              </button>
+            )}
             {status && <span role="status">{status}</span>}
           </div>
 
@@ -757,7 +881,7 @@ export default function Composer({
                 className="ia-chat-primary ia-chat-send"
                 type="submit"
                 aria-label={t("interview.send")}
-                disabled={!input.trim() || disabled}
+                disabled={!hasSendableContent || disabled}
               >
                 <KitIcon name="arrow-up" size={16} />
               </button>

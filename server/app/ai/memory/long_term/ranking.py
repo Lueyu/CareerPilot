@@ -24,8 +24,11 @@ from app.ai.rag.providers import (
 from app.models import MemoryItem
 
 _TYPE_IMPORTANCE: dict[str, float] = {
+    "Identity": 1.28,
+    "StandingRule": 1.22,
     "CareerGoal": 1.12,
     "ProjectDecision": 1.04,
+    "WorkingFocus": 1.02,
     "LearningObservation": 0.98,
     "Preference": 0.96,
     "LearningPreference": 0.96,
@@ -33,25 +36,30 @@ _TYPE_IMPORTANCE: dict[str, float] = {
     "ProjectIssue": 0.92,
     "BankReviewFeedback": 0.90,
     "ProjectUnderstanding": 0.88,
+    "EpisodicNote": 0.88,
     "Feedback": 0.85,
 }
 
 # (half_life_days, asymptotic_floor)
 _DECAY_PROFILE: dict[str, tuple[float, float]] = {
+    "Identity": (365.0, 0.92),
+    "StandingRule": (365.0, 0.88),
     "CareerGoal": (180.0, 0.72),
     "Preference": (180.0, 0.72),
     "LearningPreference": (180.0, 0.72),
     "ProjectDecision": (150.0, 0.68),
     "ProjectUnderstanding": (90.0, 0.55),
+    "EpisodicNote": (90.0, 0.55),
     "ProjectIssue": (60.0, 0.50),
     "LearningObservation": (45.0, 0.45),
     "KnowledgeGapSignal": (45.0, 0.45),
     "BankReviewFeedback": (60.0, 0.50),
     "Feedback": (45.0, 0.45),
+    "WorkingFocus": (14.0, 0.35),
 }
 
 _IDENTITY_ANCHOR_TYPES: frozenset[str] = frozenset(
-    {"CareerGoal", "Preference", "LearningPreference"}
+    {"Identity", "StandingRule", "CareerGoal", "Preference", "LearningPreference"}
 )
 
 _BGE_ISOTROPIC_FLOOR = 0.36
@@ -59,11 +67,18 @@ _BGE_ISOTROPIC_FLOOR = 0.36
 
 def memory_importance(row: MemoryItem) -> float:
     base = _TYPE_IMPORTANCE.get(row.mtype, 0.85)
+    explicit_imp = getattr(row, "importance", None)
+    if isinstance(explicit_imp, (int, float)) and math.isfinite(explicit_imp) and explicit_imp > 0:
+        # Respect user/consolidator importance override while preserving type baseline ordering
+        imp_factor = 0.85 + 0.30 * max(0.1, min(1.0, float(explicit_imp)))
+    else:
+        imp_factor = 1.0
+    tier_boost = 1.12 if getattr(row, "tier", None) == MemoryItem.TIER_CORE else 1.0
     user_boost = 1.05 if row.source == "USER" else 1.0
     raw_conf = float(row.extract_confidence) if row.extract_confidence is not None else 0.9
     conf = raw_conf if math.isfinite(raw_conf) else 0.9
     conf_factor = 0.92 + 0.08 * max(0.0, min(1.0, conf))
-    return round(base * user_boost * conf_factor, 6)
+    return round(base * imp_factor * tier_boost * user_boost * conf_factor, 6)
 
 
 def memory_time_decay(row: MemoryItem, *, now: datetime | None = None) -> float:
