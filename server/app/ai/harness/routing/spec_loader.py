@@ -1,4 +1,4 @@
-"""前后端共享意图路由契约（`intent_routing_v1.json`）加载器与第一层正则规则匹配（B2）。"""
+"""前后端共享意图路由契约（`intent_routing_v1.json`）加载器与第一层正则规则匹配（B2/B10）。"""
 from __future__ import annotations
 
 import hashlib
@@ -12,8 +12,23 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 SHARED_SPEC_PATH = Path(__file__).resolve().with_name("intent_routing_v1.json")
-INTENT_ROUTER_VERSION = "careerpilot-intent-router-v1.1"
+INTENT_ROUTER_VERSION = "careerpilot-intent-router-v2.0"
 CLARIFICATION_CONFIDENCE_FLOOR = 0.55
+
+RouteMode = Literal[
+    "deterministic",
+    "live_llm",
+    "live_llm_cache",
+    "offline_onnx_fallback",
+    "clarification",
+]
+RouteTier = Literal[
+    "deterministic_rule",
+    "flash_llm",
+    "flash_llm_cache",
+    "onnx_prototype_fallback",
+    "clarification_gate",
+]
 
 AllowedRole = Literal["interviewer", "exam", "coach", "analyst", "resume", "collect"]
 AllowedAction = Literal[
@@ -42,16 +57,33 @@ AllowedPanelIntent = Literal[
     "history",
 ]
 
-FLASH_INTENT_ROUTER_SYSTEM = """You are CareerPilot's fast intent router for AI engineering interview prep.
+FLASH_INTENT_ROUTER_SYSTEM = """You are CareerPilot's fast cross-industry intent router for career & interview preparation (Algorithms/ML, Backend, Frontend, Product Management, Finance/Risk, Operations/Legal, etc.).
 Classify the user's message into ONE primary agent `role`, backend `action`, optional `panel_intent`, and calibrated `confidence` in [0.0, 1.0].
-- Roles:
-  - `exam`: formal timed diagnostic assessment / paper setup (`panel_intent="exam"`).
-  - `interviewer`: live interactive mock interview or follow-up grilling (`action="interview"`).
-  - `resume`: job description matching (`action="jd"`, `panel_intent="jd"`) or codebase STAR project packaging (`action="project"` / `"improve"`).
-  - `analyst`: competency gap benchmark (`panel_intent="benchmark"`) or assessment score trends (`panel_intent="history"`).
-  - `collect`: importing/archiving raw interview notes (`panel_intent="import"`) or browsing the question bank (`panel_intent="questions"`).
-  - `coach`: technical explanation (`explain`/`why`/`mechanism`/`simplify`/`diagram`/`demo`), answer critique (`critique`), study plan (`panel_intent="plan"`), flashcards (`panel_intent="flashcard"`), or practice (`panel_intent="practice"`/`"quiz"`).
-- Set `is_ambiguous=true` ONLY when the utterance lacks a concrete topic/object or explicitly hesitates between two distinct product workflows."""
+
+Role / Action / Panel Intent Matrix:
+- `exam`, action=`explain`, panel_intent=`exam`: formal timed closed-book diagnostic test / full mock exam paper to score readiness.
+- `interviewer`, action=`interview`, panel_intent=`null`: interactive live mock interview, pressure grilling, or multi-turn follow-up probing on a topic.
+- `resume`, action=`jd`, panel_intent=`jd`: pasting, parsing, or matching against a job posting / role requirements / JD.
+- `resume`, action=`project`, panel_intent=`null`: polishing, structuring, or articulating past project work, business impact, or engineering highlights for interviews (use action=`improve` only if explicitly asking to strengthen/upgrade the project itself).
+- `analyst`, action=`explain`, panel_intent=`benchmark`: assessing skill gaps, competency shortfalls, or readiness gaps against a target role/level.
+- `analyst`, action=`explain`, panel_intent=`history`: reviewing past assessment/exam score history, progression, or trends over time.
+- `collect`, action=`explain`, panel_intent=`import`: archiving/saving newly asked real interview questions or raw interview notes into the personal library.
+- `collect`, action=`explain`, panel_intent=`questions`: searching or browsing existing questions in the question bank.
+- `coach`, action=`simplify`, panel_intent=`null`: user says an explanation/proof/concept is too dense/confusing and asks for an intuitive everyday analogy or beginner-friendly breakdown.
+- `coach`, action=`critique`, panel_intent=`null`: user shares or mentions their draft/spoken answer and asks to poke holes, find logical flaws, or check missing rubric points.
+- `coach`, action=`explain`, panel_intent=`plan`: planning a prioritized study roadmap, review sequence, or weekly prep schedule.
+- `coach`, action=`explain`, panel_intent=`practice` | `quiz` | `flashcard`: targeted practice drills, quick short quiz, or flashcards.
+- `coach`, action=`why` | `mechanism` | `diagram` | `demo` | `explain`, panel_intent=`null`: direct domain, technical, business, legal, or financial knowledge questions (including tradeoff questions like "which approach is safer: X or Y?").
+
+Ambiguity Rule:
+- Set `is_ambiguous=true` ONLY when:
+  1. The utterance is pronoun-only / targetless with no concrete topic or workflow (e.g., "帮我处理下这个", "handle that one"), OR
+  2. The user explicitly hesitates between TWO distinct CareerPilot workflows (e.g., running an exam vs importing notes vs mock interview).
+- NEVER set `is_ambiguous=true` for a concrete domain/technical/business tradeoff question — classify those as `coach` (`explain` or `why`, `panel_intent=null`).
+
+Output Format:
+Return ONLY one valid JSON object matching this exact schema:
+{"role": "...", "action": "...", "panel_intent": "..." or null, "confidence": 0.0-1.0, "is_ambiguous": false, "rationale": "brief <=15-word reason"}"""
 
 
 class FlashIntentClassification(BaseModel):
@@ -62,7 +94,7 @@ class FlashIntentClassification(BaseModel):
     panel_intent: AllowedPanelIntent | None = None
     confidence: float = Field(ge=0.0, le=1.0)
     is_ambiguous: bool = False
-    rationale: str = Field(min_length=1, max_length=200)
+    rationale: str = Field(default="Classified by lightweight Flash intent router.", max_length=200)
 
 
 @dataclass(frozen=True)
@@ -70,13 +102,15 @@ class HybridRouteDecision:
     role: str
     action: str
     panel_intent: str | None
-    tier_used: Literal["deterministic_rule", "flash_classifier", "semantic_prototype", "clarification_gate"]
+    tier_used: RouteTier
     confidence: float
     needs_clarification: bool
     clarification_options: tuple[str, ...]
     matched_rule_id: str | None
     rationale: str
     alternatives: tuple[dict[str, str], ...]
+    route_mode: RouteMode = "deterministic"
+    cache_hit: bool = False
 
 
 @lru_cache(maxsize=1)

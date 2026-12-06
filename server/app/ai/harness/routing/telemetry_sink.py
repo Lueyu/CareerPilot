@@ -38,6 +38,8 @@ async def record_routing_decision(
     )
     evidence_refs = [
         f"tier:{decision.tier_used}",
+        f"route_mode:{decision.route_mode}",
+        f"cache_hit:{'true' if decision.cache_hit else 'false'}",
         f"confidence:{decision.confidence:.2f}",
         f"rule:{decision.matched_rule_id or 'none'}",
         f"spec:{shared_sha[:12]}",
