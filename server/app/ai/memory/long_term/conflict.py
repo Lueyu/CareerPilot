@@ -14,7 +14,8 @@ from app.models import MemoryItem
 from app.ai.telemetry.tracing import emit_event
 
 _QUESTION_FORM_RE = re.compile(
-    r"(?:[?？]\s*$|^(?:请问|帮我(?:讲|解释|分析|看看|列出)|什么是|为什么|为何|怎么|如何|有哪些|有什么|"
+    r"(?:[?？]\s*$|(?:哪些|哪个|哪种|哪里|什么|如何|怎么|为什么|为何).{0,24}[?？]?$|吗\s*[?？]?$|"
+    r"^(?:请问|帮我(?:讲|解释|分析|看看|列出)|什么是|为什么|为何|怎么|如何|有哪些|有什么|"
     r"what\s+is|how\s+(?:do|does|to)|why\s+(?:do|does|is)|can\s+you\s+explain)\b)",
     re.I,
 )
@@ -26,16 +27,52 @@ _CORRECTION_CUE_RE = re.compile(
 )
 
 _SELF_SIGNAL_RE = re.compile(
-    r"(?:我(?:现在|目前|当前|一直|其实|想|希望|计划|准备|正在|主要|平时|喜欢|偏好|习惯|不想|希望你|"
+    r"(?:我叫|我是[\u4e00-\u9fffA-Za-z0-9_·-]{1,24}|本人是|这个系统的?(?:开发者|作者|负责人|维护者)|"
+    r"我(?:现在|目前|当前|一直|其实|想|希望|计划|准备|正在|主要|平时|喜欢|偏好|习惯|不想|希望你|最近|近期|这周|这两周|"
     r"不太?(?:会|懂|熟)|没(?:学|用|接触)过|负责|主导|独立)|"
-    r"我的(?:目标|求职|岗位|方向|城市|薪资|偏好|习惯|薄弱|短板|职责|分工|项目)|"
-    r"更正一下|纠正一下|记住我|补充一下我的|我们项目(?:选了|用了|决定|采用|改成)|面试官(?:反馈|建议我|说我)|"
-    r"\b(?:my\s+(?:target\s+role|goal|preference|responsibility|weakness)|"
-    r"i\s+(?:prefer|am\s+targeting|am\s+aiming\s+for|work\s+on|am\s+responsible\s+for)|correction:))",
+    r"(?:最近|近期|这周|这两周|本周|接下来)(?:[一二两三几\d]{0,2}[天周月])?(?:我在|我准备|在准备|在做|重点|主要)|"
+    r"以后(?:回答|回复|讲解|沟通)?(?:请|都|直接|不要|别)|回答时请|回复时请|直接给(?:架构|代码|结论)|少说客套|别说套话|"
+    r"我的(?:名字|身份|角色|背景|目标|求职|岗位|方向|城市|薪资|偏好|习惯|薄弱|短板|职责|分工|项目)|"
+    r"更正一下|纠正一下|记住我|记住这|帮我记住|补充一下我的|我们项目(?:选了|用了|决定|采用|改成)|面试官(?:反馈|建议我|说我)|"
+    r"\b(?:my\s+name\s+is|i\s+am\s+(?:the\s+)?(?:developer|author|creator|owner|maintainer|engineer)|"
+    r"my\s+(?:target\s+role|goal|preference|responsibility|weakness|role|focus)|"
+    r"i\s+(?:prefer|am\s+targeting|am\s+aiming\s+for|work\s+on|am\s+working\s+on|am\s+responsible\s+for)|"
+    r"remember\s+(?:that|me)|always\s+respond|correction:))",
     re.I,
 )
 
 _CHAT_TURN_RULES: tuple[tuple[str, float, re.Pattern[str]], ...] = (
+    (
+        "Identity",
+        0.95,
+        re.compile(
+            r"(?:(?:我叫|本人是|我的名字是)[\u4e00-\u9fffA-Za-z0-9_·-]{1,24}|"
+            r"我是[\u4e00-\u9fffA-Za-z0-9_·-]{1,24}(?:[，,、]|$|\s|的?(?:开发者|作者|负责人|工程师|架构师|学生|产品|面试者|创始人|维护者))|"
+            r"(?:这个|本|CareerPilot)系统的?(?:开发者|作者|负责人|维护者|架构师)|"
+            r"\b(?:my\s+name\s+is|i\s+am\s+(?:the\s+)?(?:developer|creator|author|owner|maintainer|founder))\b)",
+            re.I,
+        ),
+    ),
+    (
+        "StandingRule",
+        0.92,
+        re.compile(
+            r"(?:(?:以后|之后|后续|平时)(?:回答|回复|讲解|沟通)?(?:请|都|尽量|一律)?(?:直接|不要|别|用|按|保持)|"
+            r"(?:回答|回复)直接给(?:架构|代码|结论)|少说客套|别说套话|不要复述(?:需求|问题)|"
+            r"\b(?:always\s+(?:reply|respond|answer)|keep\s+answers?\s+concise|no\s+fluff)\b)",
+            re.I,
+        ),
+    ),
+    (
+        "WorkingFocus",
+        0.87,
+        re.compile(
+            r"(?:(?:最近|近期|这周|这两周|本周|接下来)(?:[一二两三几\d]{0,2}[天周月])?(?:我在|我准备|在准备|在做|重点|主要|要搞定|正在)|"
+            r"(?:当前|目前)正在(?:重构|打磨|开发|备战|刷|排查|攻克)|"
+            r"\b(?:this\s+week|recently|currently\s+working\s+on|focusing\s+on\s+for\s+the\s+next)\b)",
+            re.I,
+        ),
+    ),
     (
         "CareerGoal",
         0.88,
@@ -86,14 +123,18 @@ _CHAT_TURN_RULES: tuple[tuple[str, float, re.Pattern[str]], ...] = (
 )
 
 _IMPORTANCE_BY_TYPE: dict[str, float] = {
-    "CareerGoal": 1.0,
+    "Identity": 1.0,
+    "StandingRule": 0.98,
+    "CareerGoal": 0.95,
     "ProjectDecision": 0.92,
     "Preference": 0.88,
     "LearningPreference": 0.88,
+    "WorkingFocus": 0.86,
     "LearningObservation": 0.85,
     "KnowledgeGapSignal": 0.84,
     "ProjectUnderstanding": 0.80,
     "ProjectIssue": 0.82,
+    "EpisodicNote": 0.78,
     "Feedback": 0.78,
 }
 
@@ -128,6 +169,25 @@ def _significant_tokens(text: str) -> set[str]:
 def infer_memory_slot(mtype: str, content: str) -> str:
     """Map `(mtype, content)` to a deterministic semantic conflict slot."""
     text = (content or "").strip()
+    if mtype == "Identity":
+        if re.search(r"(?:我叫|名字|姓名|my\s+name\s+is)", text, re.I) or re.search(
+            r"(?:开发者|作者|负责人|维护者|架构师|工程师|学生|创始人|developer|author|creator|owner|maintainer)",
+            text,
+            re.I,
+        ):
+            return "user_identity"
+        return "user_background"
+
+    if mtype == "StandingRule":
+        if re.search(r"(?:中文|英文|双语|english|chinese)", text, re.I):
+            return "pref_language"
+        if re.search(r"(?:格式|表格|markdown|json|字以内|简短|分点|代码块)", text, re.I):
+            return "pref_response_format"
+        return "pref_communication_style"
+
+    if mtype == "WorkingFocus":
+        return "working_focus"
+
     if mtype == "CareerGoal":
         if re.search(r"(?:薪资|年包|总包|月薪|\b\d{2,3}\s*[wkWK]\b)", text) and not re.search(
             r"(?:岗位|职位|工程师|研发|架构|方向|城市|上海|北京|深圳|杭州|广州|Agent|后端|前端|算法)",
@@ -204,7 +264,11 @@ def detect_conflicting_active_memory(
             continue
         if existing.mtype not in compatible:
             continue
-        existing_slot = (existing.meta or {}).get("slot") or infer_memory_slot(existing.mtype, existing.content)
+        existing_slot = (
+            getattr(existing, "slot_key", None)
+            or (existing.meta or {}).get("slot")
+            or infer_memory_slot(existing.mtype, existing.content)
+        )
         if resolved_slot in SINGLETON_SLOTS and existing_slot == resolved_slot:
             return existing, False
 
@@ -231,9 +295,21 @@ def _default_rank_memories(rows: Sequence[MemoryItem], query: str) -> list[tuple
 def has_durable_memory_signal(user_text: str) -> bool:
     """Fast deterministic gate avoiding extraction overhead on pure technical questions."""
     text = (user_text or "").strip()
-    if len(text) < 6:
+    if len(text) < 4:
+        return False
+    if _QUESTION_FORM_RE.search(text) and not _SELF_SIGNAL_RE.search(text):
         return False
     return bool(_SELF_SIGNAL_RE.search(text))
+
+
+def is_pure_study_question(user_text: str) -> bool:
+    text = (user_text or "").strip()
+    if not text:
+        return True
+    raw_clauses = [c.strip() for c in re.findall(r"[^。！？!\n；;]+[。！？!\n；;]?", text) if c and c.strip()]
+    if not raw_clauses:
+        return True
+    return all(_QUESTION_FORM_RE.search(c) for c in raw_clauses)
 
 
 def extract_turn_candidates_deterministic(user_text: str) -> list[dict[str, Any]]:
@@ -242,12 +318,15 @@ def extract_turn_candidates_deterministic(user_text: str) -> list[dict[str, Any]
     if not has_durable_memory_signal(text):
         return []
 
-    clauses = [c.strip() for c in re.split(r"[。！？!\n；;]+", text) if c and c.strip()]
+    raw_clauses = [c.strip() for c in re.findall(r"[^。！？!\n；;]+[。！？!\n；;]?", text) if c and c.strip()]
     extracted: list[dict[str, Any]] = []
     seen_slots: set[tuple[str, str]] = set()
 
-    for clause in clauses:
-        if len(clause) < 6 or _QUESTION_FORM_RE.search(clause):
+    for raw_clause in raw_clauses:
+        if _QUESTION_FORM_RE.search(raw_clause):
+            continue
+        clause = raw_clause.rstrip("。！？!\n；; ").strip()
+        if len(clause) < 6:
             continue
         if not _SELF_SIGNAL_RE.search(clause):
             continue

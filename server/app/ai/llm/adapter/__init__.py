@@ -20,6 +20,7 @@ from app.ai.llm.adapter.types import (
     _normalize_tool_call,
     _parse_response_tool_calls,
     is_context_length_result,
+    model_supports_vision,
     normalize_messages,
     prompt_messages,
 )
@@ -51,6 +52,7 @@ __all__ = [
     "get_workspace_llm_config",
     "is_context_length_result",
     "model_client",
+    "model_supports_vision",
     "normalize_messages",
     "prompt_messages",
     "reserve",

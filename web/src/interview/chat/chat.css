@@ -3235,3 +3235,848 @@
     display: none;
   }
 }
+
+
+/* ============ 3-Tier Autonomous Memory UI (Figma 11.1 / 11.2 / 11.4) ============ */
+.cp-mem-pill {
+  margin-top: 10px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-accent-border);
+  background: var(--cp-bg-surface);
+  overflow: hidden;
+  font-size: 12px;
+}
+.cp-mem-pill--conflict {
+  border-color: var(--cp-status-partial-border);
+  background: var(--cp-status-partial-bg);
+}
+.cp-mem-pill--undone {
+  border-color: var(--cp-border-subtle);
+  background: var(--cp-bg-subtle);
+  opacity: 0.78;
+}
+.cp-mem-pill-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  flex-wrap: wrap;
+}
+.cp-mem-pill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--cp-text-primary);
+  text-align: left;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+.cp-mem-pill-icon {
+  display: inline-flex;
+  color: var(--cp-accent-text);
+}
+.cp-mem-pill-summary {
+  font-weight: 500;
+  color: var(--cp-accent-text);
+}
+.cp-mem-pill--conflict .cp-mem-pill-summary {
+  color: var(--cp-status-partial-fg);
+}
+.cp-mem-pill--undone .cp-mem-pill-summary {
+  color: var(--cp-text-muted);
+}
+.cp-mem-pill-counts {
+  display: inline-flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.cp-mem-pill-chevron {
+  font-size: 11px;
+  color: var(--cp-text-muted);
+  margin-left: auto;
+}
+.cp-mem-pill-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.cp-mem-pill-link,
+.cp-mem-pill-undo {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.cp-mem-pill-link {
+  color: var(--cp-text-secondary);
+}
+.cp-mem-pill-link:hover {
+  color: var(--cp-text-primary);
+}
+.cp-mem-pill-undo {
+  color: var(--cp-status-gap-fg);
+}
+.cp-mem-pill-undo:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.cp-mem-pill-error {
+  margin: 0;
+  padding: 4px 12px 8px;
+  color: var(--cp-status-gap-fg);
+  font-size: 11px;
+}
+.cp-mem-pill-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cp-mem-pill-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-bg-subtle);
+}
+.cp-mem-pill-item.is-undone {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.cp-mem-pill-item-body {
+  flex: 1;
+  min-width: 0;
+  color: var(--cp-text-primary);
+  line-height: 1.45;
+}
+.cp-mem-pill-supersede {
+  display: inline;
+  margin-left: 4px;
+  color: var(--cp-text-muted);
+}
+.cp-mem-pill-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.cp-mem-pill-status {
+  font-size: 11px;
+  color: var(--cp-text-muted);
+}
+
+.cp-mem-tier-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-full);
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.cp-mem-tier-chip.is-core {
+  color: var(--cp-accent-text);
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+}
+.cp-mem-tier-chip.is-short {
+  color: var(--cp-status-partial-fg);
+  background: var(--cp-status-partial-bg);
+  border-color: var(--cp-status-partial-border);
+}
+.cp-mem-tier-chip.is-long {
+  color: var(--cp-source-repo-fg);
+  background: var(--cp-source-repo-bg);
+  border-color: var(--cp-source-repo-border);
+}
+.cp-mem-mtype-chip,
+.cp-mem-ttl-chip,
+.cp-mem-mention-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: var(--cp-radius-full);
+  font-size: 11px;
+  background: var(--cp-bg-subtle);
+  color: var(--cp-text-secondary);
+  border: 1px solid var(--cp-border-subtle);
+}
+.cp-mem-ttl-chip {
+  color: var(--cp-status-partial-fg);
+  background: var(--cp-status-partial-bg);
+  border-color: var(--cp-status-partial-border);
+}
+.ia-memory-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.cp-mem-tier-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.cp-mem-tier-tab {
+  padding: 4px 10px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-subtle);
+  color: var(--cp-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.cp-mem-tier-tab.is-active {
+  color: var(--cp-accent-text);
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+}
+.cp-mem-core-budget {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-bg-subtle);
+  border: 1px solid var(--cp-border-subtle);
+}
+.cp-mem-core-budget-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--cp-accent-text);
+  margin-bottom: 6px;
+}
+.cp-mem-budget-meter {
+  display: block;
+  width: 100%;
+  height: 5px;
+  border: 0;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-bg-canvas);
+  overflow: hidden;
+  accent-color: var(--cp-accent-solid);
+}
+.cp-mem-budget-meter::-webkit-progress-bar {
+  background: var(--cp-bg-canvas);
+  border-radius: var(--cp-radius-full);
+}
+.cp-mem-budget-meter::-webkit-progress-value {
+  background: var(--cp-accent-solid);
+  border-radius: var(--cp-radius-full);
+}
+.cp-mem-quick-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-accent-border);
+  background: var(--cp-bg-elevated);
+}
+.cp-mem-quick-add-row {
+  display: flex;
+  gap: 6px;
+}
+.cp-mem-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-primary);
+  font-size: 12px;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Sub-project A: Immersive Chat Interview Import, Checklist & Commit Card    */
+/* -------------------------------------------------------------------------- */
+
+.cp-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cp-import-bar {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  box-shadow: var(--cp-shadow-sm);
+}
+
+.cp-import-bar-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cp-import-bar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cp-import-bar-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-accent-tint);
+  border: 1px solid var(--cp-accent-border);
+  color: var(--cp-accent-text);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cp-import-bar-source {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--cp-text-primary);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-import-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-full);
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-subtle);
+  color: var(--cp-text-secondary);
+}
+
+.cp-import-mode-chip.is-vision {
+  background: var(--cp-source-ai-bg);
+  border-color: var(--cp-source-ai-border);
+  color: var(--cp-source-ai-fg);
+}
+
+.cp-import-mode-chip.is-ocr_fallback {
+  background: var(--cp-status-partial-bg);
+  border-color: var(--cp-status-partial-border);
+  color: var(--cp-status-partial-fg);
+}
+
+.cp-import-bar-progress {
+  font-size: 12px;
+  color: var(--cp-text-secondary);
+}
+
+.cp-import-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cp-import-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ia-chat button.cp-import-q-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ia-chat button.cp-import-q-pill:hover:not(:disabled) {
+  border-color: var(--cp-accent-border);
+  color: var(--cp-text-primary);
+}
+
+.ia-chat button.cp-import-q-pill.is-teaching {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-solid);
+  color: var(--cp-accent-text);
+  font-weight: 600;
+}
+
+.ia-chat button.cp-import-q-pill.is-covered {
+  background: var(--cp-status-mastered-bg);
+  border-color: var(--cp-status-mastered-border);
+  color: var(--cp-status-mastered-fg);
+}
+
+.ia-chat button.cp-import-q-pill.is-dup {
+  background: var(--cp-status-partial-bg);
+  border-color: var(--cp-status-partial-border);
+  color: var(--cp-status-partial-fg);
+}
+
+.cp-import-q-glyph {
+  font-size: 11px;
+  line-height: 1;
+}
+
+/* Composer attachments & drag-drop */
+
+.ia-chat-composer-box.is-drag-active {
+  border-color: var(--cp-accent-solid);
+  box-shadow: 0 0 0 2px var(--cp-accent-tint);
+}
+
+.cp-composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px 2px;
+}
+
+.cp-composer-attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 4px 8px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-subtle);
+  color: var(--cp-text-primary);
+  font-size: 12px;
+}
+
+.cp-composer-attach-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-composer-attach-chip small {
+  color: var(--cp-text-muted);
+  font-size: 11px;
+}
+
+.ia-chat button.cp-composer-attach-rm {
+  border: 0;
+  background: transparent;
+  color: var(--cp-text-secondary);
+  padding: 0 2px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.ia-chat button.cp-composer-attach-rm:hover {
+  color: var(--cp-status-gap-fg);
+}
+
+/* User message attachment chips */
+
+.cp-user-bubble-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cp-user-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cp-user-attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-primary);
+  font-size: 11.5px;
+}
+
+.cp-user-attach-chip small {
+  padding: 1px 5px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+/* Live SSE autonomous tool call strip */
+
+.cp-live-tools-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11.5px;
+}
+
+.cp-live-tools-strip.is-completed {
+  margin-top: 2px;
+  margin-bottom: 6px;
+}
+
+.cp-live-tools-label {
+  color: var(--cp-text-muted);
+  font-weight: 500;
+}
+
+.cp-live-tool-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-subtle);
+  color: var(--cp-text-secondary);
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+}
+
+.cp-live-tool-pill.is-done {
+  border-color: var(--cp-status-mastered-border);
+  background: var(--cp-status-mastered-bg);
+  color: var(--cp-status-mastered-fg);
+}
+
+.cp-live-tool-pill.is-failed {
+  border-color: var(--cp-status-gap-border);
+  background: var(--cp-status-gap-bg);
+  color: var(--cp-status-gap-fg);
+}
+
+/* Guided next-step bar beneath assistant reply */
+
+.cp-guided-step-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-surface);
+}
+
+.ia-chat button.cp-guided-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  color: var(--cp-text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ia-chat button.cp-guided-action-btn:hover:not(:disabled) {
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
+}
+
+.ia-chat button.cp-guided-action-btn.is-primary {
+  background: var(--cp-accent-solid);
+  border-color: var(--cp-accent-solid);
+  color: var(--cp-accent-on-solid, #ffffff);
+  font-weight: 600;
+}
+
+.ia-chat button.cp-guided-action-btn.is-selected {
+  background: var(--cp-status-mastered-bg);
+  border-color: var(--cp-status-mastered-border);
+  color: var(--cp-status-mastered-fg);
+}
+
+/* In-Chat Multi-Select Bank Commit Card */
+
+.cp-commit-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--cp-radius-lg);
+  border: 1px solid var(--cp-accent-border);
+  background: var(--cp-bg-elevated);
+  box-shadow: var(--cp-shadow-md);
+}
+
+.cp-commit-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cp-commit-card-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cp-commit-card-title-group h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--cp-text-primary);
+}
+
+.cp-commit-card-batch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cp-commit-review-warn {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-status-partial-border);
+  background: var(--cp-status-partial-bg);
+  color: var(--cp-status-partial-fg);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.cp-commit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.cp-commit-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-surface);
+}
+
+.cp-commit-row.is-checked {
+  border-color: var(--cp-accent-border);
+  background: var(--cp-bg-elevated);
+}
+
+.cp-commit-row.is-dup {
+  border-color: var(--cp-status-partial-border);
+}
+
+.cp-commit-row.is-saved {
+  border-color: var(--cp-status-mastered-border);
+  opacity: 0.9;
+}
+
+.cp-commit-check-wrap {
+  display: inline-flex;
+  align-items: center;
+  padding-top: 3px;
+  cursor: pointer;
+}
+
+.cp-commit-row-body {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ia-chat button.cp-commit-title-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cp-text-primary);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.ia-chat button.cp-commit-title-btn:hover:not(:disabled) {
+  color: var(--cp-accent-text);
+}
+
+.cp-commit-title-input {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-accent-solid);
+  background: var(--cp-bg-well);
+  color: var(--cp-text-primary);
+  font-size: 13px;
+}
+
+.cp-commit-row-hint {
+  font-size: 11.5px;
+  color: var(--cp-text-muted);
+  line-height: 1.4;
+}
+
+.cp-commit-row-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cp-commit-status-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-full);
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-subtle);
+  color: var(--cp-text-secondary);
+  white-space: nowrap;
+}
+
+.cp-commit-status-chip.is-warn {
+  background: var(--cp-status-partial-bg);
+  border-color: var(--cp-status-partial-border);
+  color: var(--cp-status-partial-fg);
+}
+
+.cp-commit-status-chip.is-pass {
+  background: var(--cp-status-mastered-bg);
+  border-color: var(--cp-status-mastered-border);
+  color: var(--cp-status-mastered-fg);
+}
+
+.cp-commit-status-chip.is-neutral {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
+}
+
+.cp-commit-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-status-gap-bg);
+  border: 1px solid var(--cp-status-gap-border);
+  color: var(--cp-status-gap-fg);
+  font-size: 12.5px;
+}
+
+.cp-commit-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cp-border-subtle);
+}
+
+.cp-commit-foot-note {
+  font-size: 12px;
+  color: var(--cp-text-secondary);
+}
+
+.cp-commit-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cp-commit-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-status-mastered-border);
+  background: var(--cp-status-mastered-bg);
+  color: var(--cp-status-mastered-fg);
+}
+
+.cp-commit-receipt-copy {
+  display: grid;
+  gap: 3px;
+}
+
+.cp-commit-receipt-copy strong {
+  font-size: 13.5px;
+}
+
+.cp-commit-receipt-copy small {
+  font-size: 12px;
+  opacity: 0.9;
+}
+
+.cp-commit-receipt-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cp-commit-library-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-status-mastered-border);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.cp-commit-library-link:hover {
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
+}

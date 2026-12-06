@@ -12,7 +12,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from app.platform.documents.policy import IMAGE_SUFFIXES, PERSONAL_POLICY, TEXT_SUFFIXES  # noqa: F401
+from app.platform.documents.policy import IMAGE_SUFFIXES, PERSONAL_POLICY, TEXT_SUFFIXES, ParserPolicy  # noqa: F401
 from app.platform.documents.runner import parse_document, run_cancellable
 
 # 单文件最大 12MB / 总文本 60k 字符, 防止一次导入撑爆上下文
@@ -54,21 +54,39 @@ class ExtractResult:
         return [f for f in self.files if f.ok]
 
 
-def extract_one(name: str, raw: bytes, *, cancel: threading.Event | None = None) -> ExtractedFile:
+def extract_one(
+    name: str,
+    raw: bytes,
+    *,
+    cancel: threading.Event | None = None,
+    policy: ParserPolicy = PERSONAL_POLICY,
+) -> ExtractedFile:
     """Keep legacy metadata while all decoding runs in an owned resource boundary."""
     suffix = "." + name.lower().rsplit(".", 1)[-1] if "." in name else ""
-    result = parse_document(suffix, raw, PERSONAL_POLICY, cancel=cancel)
+    result = parse_document(suffix, raw, policy, cancel=cancel)
     return ExtractedFile(name, suffix, result.ok, result.chars, result.text,
                          result.error, result.warning)
 
 
-def extract_many(items: list[tuple[str, bytes]], *, cancel: threading.Event | None = None) -> ExtractResult:
+def extract_many(
+    items: list[tuple[str, bytes]],
+    *,
+    cancel: threading.Event | None = None,
+    policy: ParserPolicy = PERSONAL_POLICY,
+) -> ExtractResult:
     """Source order and partial successes survive concurrent bounded parses."""
     if len(items) <= 1:
-        return ExtractResult([extract_one(name, raw, cancel=cancel) for name, raw in items])
+        return ExtractResult([extract_one(name, raw, cancel=cancel, policy=policy) for name, raw in items])
     with ThreadPoolExecutor(max_workers=min(3, len(items))) as pool:
-        return ExtractResult(list(pool.map(lambda kv: extract_one(*kv, cancel=cancel), items)))
+        return ExtractResult(list(pool.map(lambda kv: extract_one(*kv, cancel=cancel, policy=policy), items)))
 
 
-async def extract_many_async(items: list[tuple[str, bytes]]) -> ExtractResult:
-    return await run_cancellable(extract_many, items)
+async def extract_many_async(
+    items: list[tuple[str, bytes]],
+    *,
+    policy: ParserPolicy = PERSONAL_POLICY,
+) -> ExtractResult:
+    return await run_cancellable(
+        lambda batch, cancel=None: extract_many(batch, cancel=cancel, policy=policy),
+        items,
+    )

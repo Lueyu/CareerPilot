@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -415,6 +415,68 @@ async def recover_interrupted_knowledge_jobs() -> None:
         for doc in recoverable:
             await reindex_knowledge_document(session, doc)
         await session.commit()
+
+
+async def process_next_knowledge_index_job(
+    factory: Any,
+    worker_id: str,
+    *,
+    lease_seconds: float = 120.0,
+) -> bool:
+    """Claim and index one pending/expired-lease KnowledgeDocument in standalone worker (A8)."""
+    now = datetime.now(timezone.utc)
+    claimed_id: int | None = None
+    claimed_token: int = 0
+    async with factory() as session:
+        doc = (
+            await session.scalars(
+                select(KnowledgeDocument)
+                .where(
+                    KnowledgeDocument.status.in_(
+                        [
+                            KnowledgeDocument.STATUS_UPLOADED,
+                            KnowledgeDocument.STATUS_PARSING,
+                            KnowledgeDocument.STATUS_INDEXING,
+                        ]
+                    ),
+                    KnowledgeDocument.parsed_markdown != "",
+                    (KnowledgeDocument.lease_until.is_(None)) | (KnowledgeDocument.lease_until < now),
+                )
+                .order_by(KnowledgeDocument.id.asc())
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            )
+        ).first()
+        if doc is None:
+            return False
+        doc.fencing_token = int(doc.fencing_token or 0) + 1
+        doc.status = KnowledgeDocument.STATUS_INDEXING
+        doc.lease_owner = str(worker_id)[:120]
+        doc.lease_until = now + timedelta(seconds=max(15.0, float(lease_seconds)))
+        claimed_id = doc.id
+        claimed_token = doc.fencing_token
+        await session.commit()
+
+    async with factory() as session:
+        doc = await session.get(KnowledgeDocument, claimed_id)
+        if doc is None or int(doc.fencing_token or 0) != claimed_token:
+            return False
+        try:
+            await reindex_knowledge_document(session, doc)
+            await session.commit()
+        except Exception as exc:
+            await session.rollback()
+            log.exception("worker_knowledge_index_failed", extra={"doc_id": claimed_id, "worker_id": worker_id})
+            async with factory() as fail_session:
+                bad = await fail_session.get(KnowledgeDocument, claimed_id)
+                if bad is not None and int(bad.fencing_token or 0) == claimed_token:
+                    bad.status = KnowledgeDocument.STATUS_FAILED
+                    bad.error_code = "worker_index_failed"
+                    bad.error_message = str(exc)[:300]
+                    bad.lease_owner = None
+                    bad.lease_until = None
+                    await fail_session.commit()
+        return True
 
 
 async def shutdown_knowledge_tasks() -> None:

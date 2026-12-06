@@ -3,7 +3,7 @@ import { api, ApiError } from "../../api/client";
 import { useLocale } from "../../i18n";
 import { Icon } from "../kit/Icon";
 import { TactileButton } from "../kit/TactileControls";
-import { errorText, type ChatSource } from "./model";
+import { errorText, type ChatSource, type MemoryTier } from "./model";
 
 export interface MemoryPanelProps {
   sources: ChatSource[];
@@ -29,6 +29,13 @@ interface RawMemoryItem {
   id: number;
   mtype: string;
   content: string;
+  tier?: MemoryTier | string;
+  slot_key?: string | null;
+  importance?: number;
+  expires_at?: string | null;
+  mention_count?: number;
+  supersedes_id?: number | null;
+  superseded_by?: number | null;
   source?: string;
   source_ref?: string | null;
   extract_confidence?: number | null;
@@ -38,6 +45,11 @@ interface RawMemoryItem {
   meta?: MemoryMeta | null;
   goal_id?: number;
   change_reason?: string | null;
+}
+
+interface CoreBudgetInfo {
+  used_tokens: number;
+  limit_tokens: number;
 }
 
 interface CandidateDetail {
@@ -56,6 +68,12 @@ interface MemoryEntry {
   id: number;
   mtype: string;
   content: string;
+  tier: MemoryTier;
+  slot_key?: string | null;
+  expires_at?: string | null;
+  mention_count: number;
+  supersedes_id?: number | null;
+  superseded_by?: number | null;
   source: string;
   source_ref?: string | null;
   extract_confidence?: number | null;
@@ -99,6 +117,20 @@ function positiveGoalId(item: MemoryEntry): number | null {
   return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
+function normalizeEntryTier(rawTier?: string | null, mtype?: string): MemoryTier {
+  if (rawTier === "core" || rawTier === "short_term" || rawTier === "long_term") return rawTier;
+  if (mtype === "Identity" || mtype === "StandingRule") return "core";
+  if (mtype === "WorkingFocus") return "short_term";
+  return "long_term";
+}
+
+function remainingDays(expiresAt?: string | null): number | null {
+  if (!expiresAt) return null;
+  const ms = Date.parse(expiresAt) - Date.now();
+  if (!Number.isFinite(ms)) return null;
+  return Math.max(0, Math.ceil(ms / 86_400_000));
+}
+
 function resolveProvenance(item: MemoryEntry): ProvenanceKind {
   const source = (item.source || "").trim().toLowerCase();
   const scope = typeof item.meta?.scope === "string" ? item.meta.scope.trim().toLowerCase() : "";
@@ -107,11 +139,11 @@ function resolveProvenance(item: MemoryEntry): ProvenanceKind {
   if (source === "repository_observation" || scope === "repository_observation") return "repo";
   if (source === "independent_score") return "score";
   if (source === "user_statement") return "user";
-  if (source === "ai_draft" || source === "extracted" || source === "dialog_import") return "ai";
+  if (source === "ai_auto" || source === "ai_draft" || source === "extracted" || source === "dialog_import") return "ai";
 
   if (PROJECT_TYPES.has(mtype)) return "repo";
   if (mtype === "LearningObservation" || mtype === "Assessment") return "score";
-  if (mtype === "UserFact" || mtype === "Preference" || source === "user") return "user";
+  if (mtype === "Identity" || mtype === "StandingRule" || mtype === "UserFact" || mtype === "Preference" || source === "user") return "user";
 
   return "ai";
 }
@@ -137,6 +169,12 @@ function mergeMemoryItems(
       id: item.id,
       mtype: item.mtype,
       content: item.content,
+      tier: normalizeEntryTier(item.tier, item.mtype),
+      slot_key: item.slot_key ?? null,
+      expires_at: item.expires_at ?? null,
+      mention_count: typeof item.mention_count === "number" ? item.mention_count : 1,
+      supersedes_id: item.supersedes_id ?? null,
+      superseded_by: item.superseded_by ?? null,
       source: item.source ?? detail?.source ?? "",
       source_ref: item.source_ref ?? detail?.source_ref ?? null,
       extract_confidence: item.extract_confidence ?? null,
@@ -154,10 +192,17 @@ function mergeMemoryItems(
     if (seen.has(detail.id)) continue;
     const status = detail.status || "PENDING_REVIEW";
     if (!isPendingStatus(status)) continue;
+    const mtype = detail.mtype || "ProjectUnderstanding";
     merged.push({
       id: detail.id,
-      mtype: detail.mtype || "ProjectUnderstanding",
+      mtype,
       content: detail.content,
+      tier: normalizeEntryTier(undefined, mtype),
+      slot_key: null,
+      expires_at: null,
+      mention_count: 1,
+      supersedes_id: null,
+      superseded_by: null,
       source: detail.source || "repository_observation",
       source_ref: detail.source_ref ?? null,
       extract_confidence: null,
@@ -195,6 +240,13 @@ export function MemoryPanel({
   const closingProgrammaticallyRef = useRef(false);
 
   const [state, setState] = useState<LoadState>({ kind: "loading" });
+  const [coreBudget, setCoreBudget] = useState<CoreBudgetInfo>({ used_tokens: 0, limit_tokens: 500 });
+  const [tierFilter, setTierFilter] = useState<"all" | MemoryTier>("all");
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [addTier, setAddTier] = useState<MemoryTier>("core");
+  const [addMtype, setAddMtype] = useState("Identity");
+  const [addContent, setAddContent] = useState("");
+  const [addSaving, setAddSaving] = useState(false);
   const [busyIds, setBusyIds] = useState<Set<number>>(() => new Set());
   const [editingTarget, setEditingTarget] = useState<EditTarget | null>(null);
   const editingTargetRef = useRef<EditTarget | null>(null);
@@ -247,7 +299,7 @@ export function MemoryPanel({
 
       try {
         const [memoryRes, candidatesRes] = await Promise.all([
-          api.get<{ items?: RawMemoryItem[] }>("/memory", controller?.signal),
+          api.get<{ items?: RawMemoryItem[]; core_budget?: CoreBudgetInfo }>("/memory", controller?.signal),
           api
             .get<{ items?: CandidateDetail[] }>("/memory-candidates", controller?.signal)
             .catch(() => ({ items: [] as CandidateDetail[] })),
@@ -257,6 +309,12 @@ export function MemoryPanel({
 
         const rawMemories = Array.isArray(memoryRes?.items) ? memoryRes.items : [];
         const rawCandidates = Array.isArray(candidatesRes?.items) ? candidatesRes.items : [];
+        if (memoryRes?.core_budget && typeof memoryRes.core_budget.used_tokens === "number") {
+          setCoreBudget({
+            used_tokens: memoryRes.core_budget.used_tokens,
+            limit_tokens: memoryRes.core_budget.limit_tokens || 500,
+          });
+        }
         const merged = mergeMemoryItems(rawMemories, rawCandidates);
 
         const currentEdit = editingTargetRef.current;
@@ -300,6 +358,14 @@ export function MemoryPanel({
     }
   }, [refreshTrigger, loadMemories]);
 
+  useEffect(() => {
+    const onContextChanged = () => {
+      void loadMemories(false);
+    };
+    window.addEventListener("interview-context-changed", onContextChanged);
+    return () => window.removeEventListener("interview-context-changed", onContextChanged);
+  }, [loadMemories]);
+
   const pendingItems = useMemo(
     () =>
       state.kind === "ready" ? state.items.filter((item) => isPendingStatus(item.status)) : [],
@@ -309,6 +375,22 @@ export function MemoryPanel({
     () => (state.kind === "ready" ? state.items.filter((item) => item.status === "ACTIVE") : []),
     [state],
   );
+  const coreItems = useMemo(
+    () => activeItems.filter((item) => item.tier === "core"),
+    [activeItems],
+  );
+  const shortItems = useMemo(
+    () => activeItems.filter((item) => item.tier === "short_term"),
+    [activeItems],
+  );
+  const longItems = useMemo(
+    () => activeItems.filter((item) => item.tier === "long_term"),
+    [activeItems],
+  );
+  const filteredActiveItems = useMemo(() => {
+    if (tierFilter === "all") return activeItems;
+    return activeItems.filter((item) => item.tier === tierFilter);
+  }, [activeItems, tierFilter]);
 
   function provenanceLabel(kind: ProvenanceKind): string {
     if (kind === "repo") return label("仓库观察", "Repo observation");
@@ -525,6 +607,55 @@ export function MemoryPanel({
     });
   }
 
+  async function updateMemoryTier(item: MemoryEntry, nextTier: MemoryTier) {
+    await withItemBusy(item.id, async () => {
+      await api.patch(`/memory/${item.id}`, {
+        tier: nextTier,
+        ttl_days: nextTier === "short_term" ? 14 : undefined,
+      });
+      await finalizeMutation(item.id);
+    });
+  }
+
+  async function rollbackMemory(item: MemoryEntry) {
+    await withItemBusy(item.id, async () => {
+      await api.post(`/memory/${item.id}/rollback`);
+      await finalizeMutation(item.id);
+    });
+  }
+
+  async function handleManualAdd() {
+    const trimmed = addContent.trim();
+    if (!trimmed || addSaving) return;
+    setAddSaving(true);
+    setActionError("");
+    try {
+      await api.post("/memory", {
+        mtype: addMtype,
+        tier: addTier,
+        content: trimmed,
+        ttl_days: addTier === "short_term" ? 14 : undefined,
+      });
+      if (!mountedRef.current) return;
+      setAddContent("");
+      setShowAddForm(false);
+      await loadMemories(false);
+      if (mountedRef.current) {
+        window.dispatchEvent(new Event("interview-context-changed"));
+      }
+    } catch (err) {
+      if (mountedRef.current) setActionError(errorText(err));
+    } finally {
+      if (mountedRef.current) setAddSaving(false);
+    }
+  }
+
+  function tierLabel(tier: MemoryTier): string {
+    if (tier === "core") return label("全局常驻", "Global Core");
+    if (tier === "short_term") return label("短期工作", "Short-Term");
+    return label("长期语义", "Long-Term");
+  }
+
   const content = (
     <div className="ia-chat-memory-body">
       <header className="ia-chat-card-head ia-memory-header">
@@ -532,19 +663,86 @@ export function MemoryPanel({
           <span className="ia-memory-header-icon" aria-hidden="true">
             <Icon name="memory" size={16} />
           </span>
-          <h2>{label("对话记忆与审核", "Memory & candidate review")}</h2>
+          <h2>{label("自主记忆库", "Autonomous Memory")}</h2>
         </div>
-        {!embedded && onClose && (
-          <button
-            type="button"
-            className="ia-memory-close"
-            onClick={onClose}
-            aria-label={label("关闭记忆", "Close memory")}
+        <div className="ia-memory-header-actions">
+          <TactileButton
+            variant={showAddForm ? "secondary" : "primary"}
+            size="sm"
+            onClick={() => setShowAddForm((v) => !v)}
           >
-            <Icon name="close" size={16} />
-          </button>
-        )}
+            {showAddForm ? label("收起", "Close") : label("+ 手动添加", "+ Add")}
+          </TactileButton>
+          {!embedded && onClose && (
+            <button
+              type="button"
+              className="ia-memory-close"
+              onClick={onClose}
+              aria-label={label("关闭记忆", "Close memory")}
+            >
+              <Icon name="close" size={16} />
+            </button>
+          )}
+        </div>
       </header>
+
+      {showAddForm && (
+        <section className="cp-mem-quick-add" data-memory-quick-add="true">
+          <div className="cp-mem-quick-add-row">
+            <select
+              className="cp-mem-select"
+              aria-label={label("记忆层级", "Memory tier")}
+              value={addTier}
+              onChange={(e) => {
+                const next = e.target.value as MemoryTier;
+                setAddTier(next);
+                if (next === "core" && !["Identity", "StandingRule"].includes(addMtype)) setAddMtype("Identity");
+                if (next === "short_term") setAddMtype("WorkingFocus");
+                if (next === "long_term" && ["Identity", "StandingRule", "WorkingFocus"].includes(addMtype)) setAddMtype("ProjectDecision");
+              }}
+            >
+              <option value="core">{label("全局常驻 (System Prefix)", "Global Core")}</option>
+              <option value="short_term">{label("短期工作 (14 天 TTL)", "Short-Term (14d TTL)")}</option>
+              <option value="long_term">{label("长期语义 (按需召回)", "Long-Term Semantic")}</option>
+            </select>
+            <select
+              className="cp-mem-select"
+              aria-label={label("记忆分类", "Memory category")}
+              value={addMtype}
+              onChange={(e) => setAddMtype(e.target.value)}
+            >
+              <option value="Identity">{label("身份 · Identity", "Identity")}</option>
+              <option value="StandingRule">{label("协作规则 · StandingRule", "StandingRule")}</option>
+              <option value="WorkingFocus">{label("近期重点 · WorkingFocus", "WorkingFocus")}</option>
+              <option value="CareerGoal">{label("求职目标 · CareerGoal", "CareerGoal")}</option>
+              <option value="Preference">{label("偏好 · Preference", "Preference")}</option>
+              <option value="ProjectDecision">{label("项目决策 · ProjectDecision", "ProjectDecision")}</option>
+              <option value="EpisodicNote">{label("经验记录 · EpisodicNote", "EpisodicNote")}</option>
+            </select>
+          </div>
+          <textarea
+            className="ia-memory-textarea"
+            rows={2}
+            placeholder={label("例如：我是王猎宇，CareerPilot 开发者；回答直接给结论", "e.g. I am the developer of CareerPilot; keep replies direct")}
+            value={addContent}
+            disabled={addSaving}
+            onChange={(e) => setAddContent(e.target.value)}
+          />
+          <div className="ia-memory-card-actions">
+            <TactileButton
+              variant="primary"
+              size="sm"
+              disabled={addSaving || addContent.trim().length < 2}
+              onClick={() => void handleManualAdd()}
+            >
+              {addSaving ? label("保存中…", "Saving…") : label("立即生效", "Save active")}
+            </TactileButton>
+            <TactileButton variant="ghost" size="sm" onClick={() => setShowAddForm(false)}>
+              {label("取消", "Cancel")}
+            </TactileButton>
+          </div>
+        </section>
+      )}
 
       {actionError && (
         <p role="alert" className="ia-memory-alert">
@@ -689,30 +887,84 @@ export function MemoryPanel({
 
           <section className="ia-memory-section" data-memory-section="active">
             <div className="ia-memory-section-head">
-              <h3>{label("已确认记忆", "Confirmed active memories")}</h3>
+              <h3>{label("生效记忆 · 3-Tier", "Active 3-Tier Memory")}</h3>
               <span className="ia-memory-pill cp-tabular">{activeItems.length}</span>
             </div>
-            <p className="ia-memory-section-desc">
-              {label(
-                "可随时纠正表述或移除不再适用的记忆；本轮实际引用以来源区为准。",
-                "Edit or remove active memories anytime; check sources below for what this turn used.",
-              )}
-            </p>
-            {activeItems.length ? (
+
+            <div className="cp-mem-tier-tabs" role="tablist" aria-label={label("按分层筛选记忆", "Filter memories by tier")}>
+              {(
+                [
+                  { id: "all", text: label(`全部 ${activeItems.length}`, `All ${activeItems.length}`) },
+                  { id: "core", text: label(`全局常驻 ${coreItems.length}`, `Core ${coreItems.length}`) },
+                  { id: "short_term", text: label(`短期 ${shortItems.length}`, `Short ${shortItems.length}`) },
+                  { id: "long_term", text: label(`长期 ${longItems.length}`, `Long ${longItems.length}`) },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tierFilter === tab.id}
+                  className={`cp-mem-tier-tab${tierFilter === tab.id ? " is-active" : ""}`}
+                  onClick={() => setTierFilter(tab.id)}
+                >
+                  {tab.text}
+                </button>
+              ))}
+            </div>
+
+            <div className="cp-mem-core-budget" data-core-budget="true">
+              <div className="cp-mem-core-budget-row">
+                <span>{label("GLOBAL CORE · 系统前缀常驻", "GLOBAL CORE · System Prefix")}</span>
+                <span className="cp-tabular">
+                  {coreBudget.used_tokens} / {coreBudget.limit_tokens} tok
+                </span>
+              </div>
+              <progress
+                className="cp-mem-budget-meter"
+                max={Math.max(1, coreBudget.limit_tokens)}
+                value={Math.min(coreBudget.limit_tokens, coreBudget.used_tokens)}
+                aria-label={label("全局常驻记忆 Token 预算", "Global Core memory token budget")}
+              />
+            </div>
+
+            {filteredActiveItems.length ? (
               <ul className="ia-memory-list">
-                {activeItems.map((item) => {
+                {filteredActiveItems.map((item) => {
                   const provenance = resolveProvenance(item);
                   const stale = isStaleFreshness(item.freshness);
                   const isBusy = busyIds.has(item.id);
                   const isEditing =
                     editingTarget?.id === item.id && editingTarget.bucket === "active";
+                  const ttlLeft = item.tier === "short_term" ? remainingDays(item.expires_at) : null;
+                  const tierCls =
+                    item.tier === "core" ? "is-core" : item.tier === "short_term" ? "is-short" : "is-long";
 
                   return (
-                    <li key={item.id} className="ia-memory-card is-active" data-memory-id={item.id}>
+                    <li
+                      key={item.id}
+                      className={`ia-memory-card is-active is-tier-${item.tier}`}
+                      data-memory-id={item.id}
+                      data-memory-tier={item.tier}
+                    >
                       <div className="ia-memory-card-meta">
+                        <span className={`cp-mem-tier-chip ${tierCls}`}>{tierLabel(item.tier)}</span>
+                        <span className="cp-mem-mtype-chip">{item.mtype}</span>
                         <span className="ia-source-badge" data-source-kind={provenance}>
-                          {provenanceLabel(provenance)}
+                          {item.source === "AI_AUTO"
+                            ? label("AI 自主写入", "AI Auto")
+                            : provenanceLabel(provenance)}
                         </span>
+                        {ttlLeft !== null && (
+                          <span className="cp-mem-ttl-chip cp-tabular">
+                            {label(`剩余 ${ttlLeft} 天`, `${ttlLeft}d left`)}
+                          </span>
+                        )}
+                        {item.mention_count > 1 && (
+                          <span className="cp-mem-mention-chip cp-tabular">
+                            {label(`提及 ${item.mention_count} 次`, `${item.mention_count}×`)}
+                          </span>
+                        )}
                         {stale && (
                           <span className="ia-memory-freshness-warn" data-freshness="stale">
                             {label("来源待复核", "Needs review")}
@@ -752,10 +1004,52 @@ export function MemoryPanel({
                       ) : (
                         <>
                           <p className="ia-memory-content">{item.content}</p>
-                          {item.source_ref && (
-                            <small className="ia-memory-ref cp-tabular">{item.source_ref}</small>
+                          {(item.slot_key || item.source_ref) && (
+                            <small className="ia-memory-ref cp-tabular">
+                              {[item.slot_key ? `slot:${item.slot_key}` : null, item.source_ref].filter(Boolean).join(" · ")}
+                            </small>
                           )}
                           <div className="ia-memory-card-actions">
+                            {item.tier === "short_term" && (
+                              <TactileButton
+                                variant="secondary"
+                                size="sm"
+                                disabled={isBusy}
+                                onClick={() => void updateMemoryTier(item, "long_term")}
+                              >
+                                {label("晋升长期", "Promote")}
+                              </TactileButton>
+                            )}
+                            {item.tier === "long_term" && (
+                              <TactileButton
+                                variant="ghost"
+                                size="sm"
+                                disabled={isBusy}
+                                onClick={() => void updateMemoryTier(item, "core")}
+                              >
+                                {label("置顶全局", "Pin Core")}
+                              </TactileButton>
+                            )}
+                            {item.tier === "core" && (
+                              <TactileButton
+                                variant="ghost"
+                                size="sm"
+                                disabled={isBusy}
+                                onClick={() => void updateMemoryTier(item, "long_term")}
+                              >
+                                {label("移至长期", "Move Long")}
+                              </TactileButton>
+                            )}
+                            {item.supersedes_id ? (
+                              <TactileButton
+                                variant="ghost"
+                                size="sm"
+                                disabled={isBusy}
+                                onClick={() => void rollbackMemory(item)}
+                              >
+                                {label("回滚旧版", "Rollback")}
+                              </TactileButton>
+                            ) : null}
                             <TactileButton
                               variant="secondary"
                               size="sm"
@@ -782,8 +1076,8 @@ export function MemoryPanel({
             ) : (
               <p className="ia-memory-empty">
                 {label(
-                  "此工作区还没有已确认的记忆条目。",
-                  "No confirmed memories in this workspace yet.",
+                  "当前分层暂无生效记忆条目。",
+                  "No active memories in this tier yet.",
                 )}
               </p>
             )}

@@ -36,6 +36,7 @@ interface StreamTelemetry {
   lastStageAt: number;
   totalMs: number;
   steps: MessageTraceStep[];
+  toolSteps: Array<{ tool: string; status: string; duration_ms?: number }>;
 }
 
 interface CachedMessageTrace {
@@ -163,6 +164,7 @@ export function useConversation(sessionId?: number) {
       const totalMs = Math.max(0, now - startedAt);
       const nextModel = event.model ?? prev?.model ?? null;
       const nextReasoning = event.reasoning ?? prev?.reasoning ?? null;
+      const nextToolSteps = event.tool_steps ?? prev?.toolSteps ?? [];
       const nextAttempt = attempt ?? 1;
       const nextSnapshot: StreamTelemetry = {
         id: messageId,
@@ -178,8 +180,13 @@ export function useConversation(sessionId?: number) {
         lastStageAt,
         totalMs,
         steps,
+        toolSteps: nextToolSteps,
       };
       trackerRef.current = nextSnapshot;
+
+      if (event.memory_events?.length && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+        window.dispatchEvent(new Event("interview-context-changed"));
+      }
 
       if (event.status !== "generating") {
         completedTracesRef.current.set(messageId, {
@@ -228,6 +235,7 @@ export function useConversation(sessionId?: number) {
           reasoning: stream.reasoning ?? message.trace?.reasoning,
           totalMs: stream.totalMs,
           steps: stream.steps.length ? stream.steps : message.trace?.steps,
+          live_tool_steps: stream.toolSteps.length ? stream.toolSteps : message.trace?.live_tool_steps,
         };
         return {
           ...message,
