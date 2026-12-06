@@ -1,0 +1,138 @@
+"""Tests for Cloud ASR settings (encrypted SiliconFlow SenseVoiceSmall) and /audio/transcribe."""
+from __future__ import annotations
+
+import httpx
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.db import get_session
+from app.main import app
+from app.platform import asr as asr_mod
+
+
+class _DummyClient:
+    def __init__(self, responder):
+        self._responder = responder
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+    async def post(self, url, **kwargs):
+        return self._responder("POST", url, kwargs)
+
+    async def get(self, url, **kwargs):
+        return self._responder("GET", url, kwargs)
+
+
+@pytest.mark.asyncio
+async def test_cloud_asr_settings_and_transcription(
+    db_session, test_workspace, enrolled_default_owner, secrets_key, monkeypatch
+):
+    async def _override_session():
+        yield db_session
+
+    app.dependency_overrides[get_session] = _override_session
+    headers = {
+        "Authorization": f"Bearer {enrolled_default_owner}",
+        "X-Workspace": test_workspace.slug,
+    }
+
+    async def _allow_public_url(url: str):
+        if "127.0.0.1" in url or "169.254." in url:
+            from app.platform.security.outbound import OutboundPolicyError
+            raise OutboundPolicyError("PRIVATE_HOST_BLOCKED")
+
+    monkeypatch.setattr(asr_mod, "validate_model_url", _allow_public_url)
+
+    captured: dict = {}
+
+    def _mock_responder(method, url, kwargs):
+        captured["method"] = method
+        captured["url"] = url
+        captured["headers"] = kwargs.get("headers")
+        captured["data"] = kwargs.get("data")
+        captured["files"] = kwargs.get("files")
+        return httpx.Response(200, json={"text": "使用 asyncio.Lock 和 time.monotonic 实现限流器"})
+
+    monkeypatch.setattr(asr_mod, "model_client", lambda url, **kw: _DummyClient(_mock_responder))
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Default unconfigured state advertises SiliconFlow SenseVoiceSmall preset
+            r0 = await client.get("/api/v1/settings/asr", headers=headers)
+            assert r0.status_code == 200
+            d0 = r0.json()
+            assert d0["configured"] is False
+            assert d0["model"] == "FunAudioLLM/SenseVoiceSmall"
+            assert any(p["id"] == "siliconflow" for p in d0["presets"])
+
+            # Transcribing without config fails closed with 503 ASR_UNCONFIGURED
+            r_unconf = await client.post(
+                "/api/v1/audio/transcribe",
+                files={"file": ("voice.webm", b"OggS-fake-audio", "audio/webm")},
+                headers=headers,
+            )
+            assert r_unconf.status_code == 503
+
+            # 2. Private IP SSRF URL is blocked on save
+            r_ssrf = await client.put(
+                "/api/v1/settings/asr",
+                json={
+                    "provider": "custom",
+                    "base_url": "http://127.0.0.1:9999/v1/audio/transcriptions",
+                    "model": "FunAudioLLM/SenseVoiceSmall",
+                    "api_key": "sk-secret-key-12345678",
+                },
+                headers=headers,
+            )
+            assert r_ssrf.status_code in (400, 403, 422)
+
+            # 3. Save SiliconFlow key (never echoed in plaintext)
+            r_save = await client.put(
+                "/api/v1/settings/asr",
+                json={
+                    "provider": "siliconflow",
+                    "base_url": "https://api.siliconflow.cn/v1/audio/transcriptions",
+                    "model": "FunAudioLLM/SenseVoiceSmall",
+                    "api_key": "sk-sf-secret-99887766",
+                },
+                headers=headers,
+            )
+            assert r_save.status_code == 200
+            assert r_save.json()["configured"] is True
+            assert "sk-sf-secret-99887766" not in r_save.text
+            assert r_save.json()["key_masked"].startswith("sk-s")
+
+            # 4. Reject invalid format & oversized payload
+            r_bad = await client.post(
+                "/api/v1/audio/transcribe",
+                files={"file": ("evil.exe", b"MZ...", "application/x-msdownload")},
+                headers=headers,
+            )
+            assert r_bad.status_code == 422
+
+            # 5. Successful Cloud ASR transcription
+            r_ok = await client.post(
+                "/api/v1/audio/transcribe",
+                files={"file": ("hold.webm", b"\x1a\x45\xdf\xa3mockwebm", "audio/webm")},
+                data={"language": "zh"},
+                headers=headers,
+            )
+            assert r_ok.status_code == 200
+            body = r_ok.json()
+            assert "asyncio.Lock" in body["text"]
+            assert body["model"] == "FunAudioLLM/SenseVoiceSmall"
+            assert body["provider"] == "siliconflow"
+            assert captured["url"] == "https://api.siliconflow.cn/v1/audio/transcriptions"
+            assert captured["headers"]["Authorization"] == "Bearer sk-sf-secret-99887766"
+            assert captured["data"]["model"] == "FunAudioLLM/SenseVoiceSmall"
+
+            # 6. Reset deletes workspace ASR config cleanly
+            r_del = await client.delete("/api/v1/settings/asr", headers=headers)
+            assert r_del.status_code == 200
+            assert r_del.json()["configured"] is False
+    finally:
+        app.dependency_overrides.pop(get_session, None)

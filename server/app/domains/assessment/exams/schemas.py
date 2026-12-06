@@ -167,6 +167,8 @@ class LiveExamQuestionSchema(BaseModel):
     answer_indices: list[int] | None = None
     blanks: list[LiveBlankSpec] | None = None
     code_snippet: str | None = Field(default=None, max_length=4000)
+    code_language: str | None = Field(default=None, max_length=32)
+    starter_code: str | None = Field(default=None, max_length=4000)
     rubric_points: list[LiveRubricPoint] = Field(min_length=1, max_length=8)
     reference_answer: str = Field(min_length=4, max_length=4000)
     advice: str = Field(default="", max_length=600)
@@ -383,6 +385,12 @@ def build_live_exam_system_prompt(
         )
     formats = [fmt for fmt, qty in batch_mix.items() if qty > 0 and fmt in LIVE_EXAM_FORMAT_EXAMPLES]
     if formats:
+        if "code" in formats:
+            extra_sections.append(
+                "CODE IDE FIELDS (OPTIONAL FOR `code` QUESTIONS): You may include `code_language` "
+                "(e.g. \"python\" | \"typescript\" | \"javascript\" | \"go\" | \"java\" | \"sql\") "
+                "and `starter_code` (clean function/class skeleton pre-filled in the candidate's mini-IDE)."
+            )
         examples = {"questions": [LIVE_EXAM_FORMAT_EXAMPLES[fmt] for fmt in formats]}
         extra_sections.append(
             "VALID JSON EXAMPLE FOR REQUESTED FORMAT(S) (match keys and types strictly):\n"
@@ -402,6 +410,8 @@ _KNOWN_LIVE_QUESTION_KEYS = frozenset({
     "answer_indices",
     "blanks",
     "code_snippet",
+    "code_language",
+    "starter_code",
     "rubric_points",
     "reference_answer",
     "advice",

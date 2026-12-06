@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError, normalizeError, workspaceStorageKey, type StructuredExamAnswer } from "../../api/client";
+import { useLocale } from "../../i18n";
 import { clearSavedDraft, useExamDraft } from "../../lib/useExamDraft";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { ExamChronometer } from "../kit/ExamChronometer";
@@ -8,6 +9,14 @@ import { Icon } from "../kit/Icon";
 import { ConfirmDialog } from "../kit/MotionFeedback";
 import { Keycap, TactileButton } from "../kit/TactileControls";
 import { triggerTactile } from "../kit/tactileFeedback";
+import { HoldToTalkButton } from "../voice/HoldToTalkButton";
+import { trackCodeIdeSession } from "../uxTelemetry";
+import {
+  CODE_LANGUAGE_OPTIONS,
+  CodeEditor,
+  inferCodeLanguage,
+  type SupportedCodeLang,
+} from "./CodeEditor";
 import {
   answered,
   CANONICAL_FORMATS,
@@ -75,14 +84,21 @@ function useRemaining(attempt: Attempt, receivedAt: number) {
 
 function isTextEditableElement(target: EventTarget | null): boolean {
   if (!target || typeof target !== "object") return false;
-  const el = target as { tagName?: string; type?: string; isContentEditable?: boolean };
+  const el = target as {
+    tagName?: string;
+    type?: string;
+    isContentEditable?: boolean;
+    closest?: (selector: string) => unknown;
+  };
   const tag = String(el.tagName ?? "").toUpperCase();
   if (tag === "TEXTAREA" || tag === "SELECT") return true;
   if (tag === "INPUT") {
     const inputType = String(el.type ?? "text").toLowerCase();
     return !["radio", "checkbox", "button", "submit", "reset"].includes(inputType);
   }
-  return Boolean(el.isContentEditable);
+  if (Boolean(el.isContentEditable)) return true;
+  if (typeof el.closest === "function" && el.closest(".cm-editor")) return true;
+  return false;
 }
 
 function isRadioInput(target: EventTarget | null): boolean {
@@ -106,6 +122,7 @@ export function TimedExam({
   routeSession?: number;
 }) {
   const copy = useCopy();
+  const english = useLocale() === "en";
   const navigate = useNavigate();
   const storageKey = workspaceStorageKey("ia-exam-position:" + attempt.id);
   const [position, setPosition] = useState(() => readPosition(storageKey));
@@ -113,6 +130,15 @@ export function TimedExam({
   const [working, setWorking] = useState(false);
   const [checkSubmission, setCheckSubmission] = useState(false);
   const [error, setError] = useState<ErrorLike>(null);
+  const [codeLangByOrder, setCodeLangByOrder] = useState<Record<number, SupportedCodeLang>>({});
+  const seededStarterOrdersRef = useRef<Set<number>>(new Set());
+  const ideStatsRef = useRef<{
+    orderNo: number;
+    language: string;
+    usedTab: boolean;
+    resetCount: number;
+    fullscreenUsed: boolean;
+  } | null>(null);
   const action = useRef(false);
   const blankInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   const remaining = useRemaining(attempt, receivedAt);
@@ -150,6 +176,52 @@ export function TimedExam({
   useEffect(() => {
     if (draft.serverExam && draft.serverExam.status !== "ACTIVE") void refresh();
   }, [draft.serverExam, refresh]);
+
+  const activeCodeLang: SupportedCodeLang = useMemo(() => {
+    if (!question) return "python";
+    return (
+      codeLangByOrder[question.order_no] ??
+      inferCodeLanguage(question.code_language, question.code_snippet, question.title)
+    );
+  }, [codeLangByOrder, question]);
+
+  // Pre-fill starter_code once if a code question is untouched and empty
+  useEffect(() => {
+    if (!question || fmt !== "code" || !entry || !question.starter_code) return;
+    if (seededStarterOrdersRef.current.has(question.order_no)) return;
+    const currentText = typeof entry.value === "string" ? entry.value : "";
+    seededStarterOrdersRef.current.add(question.order_no);
+    if (!currentText.trim()) {
+      draft.edit(index, question.starter_code);
+    }
+  }, [draft, entry, fmt, index, question]);
+
+  // Emit zero-PII UX-RSI Mini-IDE telemetry when leaving a code question
+  useEffect(() => {
+    if (fmt !== "code" || !question) return;
+    const orderNo = question.order_no;
+    ideStatsRef.current = {
+      orderNo,
+      language: activeCodeLang,
+      usedTab: false,
+      resetCount: 0,
+      fullscreenUsed: false,
+    };
+    return () => {
+      const s = ideStatsRef.current;
+      if (s && s.orderNo === orderNo) {
+        trackCodeIdeSession({
+          examId: attempt.id,
+          orderNo: s.orderNo,
+          language: s.language,
+          usedTab: s.usedTab,
+          resetCount: s.resetCount,
+          fullscreenUsed: s.fullscreenUsed,
+        });
+      }
+      ideStatsRef.current = null;
+    };
+  }, [attempt.id, fmt, question?.order_no]);
 
   const select = (newOrder: number) => {
     triggerTactile("tick");
@@ -394,7 +466,7 @@ export function TimedExam({
         </div>
       </header>
 
-      <main className="cp-exam-layout">
+      <main className={`cp-exam-layout${fmt === "code" ? " is-code-mode" : ""}`}>
         <aside
           className="cp-exam-console"
           aria-label={copy("考试仪表与题目矩阵", "Exam console and question matrix")}
@@ -503,7 +575,7 @@ export function TimedExam({
         </aside>
 
         <section className="cp-exam-stage">
-          <div className="cp-exam-question-card">
+          <div className={`cp-exam-question-card${fmt === "code" ? " is-code-split" : ""}`}>
             <header className="cp-exam-q-head">
               <div className="cp-exam-q-badges">
                 <span className="cp-exam-q-badge cp-tabular">
@@ -545,86 +617,158 @@ export function TimedExam({
               </div>
             </header>
 
-            {fmt === "fill_blank" ? (
-              <div className="cp-blank-sentence" id="ia-exam-question-title">
-                {(() => {
-                  let renderedBlankOrdinal = 0;
-                  return blankSegments.map((seg, sIdx) => {
-                    if (seg.kind === "text") {
-                      return <span key={`${order}-t-${sIdx}`}>{seg.text}</span>;
-                    }
-                    const ordinal = renderedBlankOrdinal++;
-                    const refKey = `${order}:${ordinal}`;
-                    return (
-                      <input
-                        key={`${order}-b-${sIdx}-${seg.index}`}
-                        ref={(el) => {
-                          if (el) {
-                            blankInputRefs.current.set(refKey, el);
-                          } else {
-                            blankInputRefs.current.delete(refKey);
-                          }
-                        }}
-                        type="text"
-                        className={`cp-blank-slot${(blanksValues[seg.index] ?? "").trim() ? " is-filled" : ""}`}
-                        aria-label={copy(`第 ${seg.index + 1} 空`, `Blank ${seg.index + 1}`)}
-                        placeholder={copy(`第 ${seg.index + 1} 空…`, `Slot ${seg.index + 1}…`)}
+            {fmt === "code" ? (
+              <div className="cp-exam-code-split" data-testid="exam-code-split-studio">
+                <div className="cp-exam-code-stem">
+                  <h2 id="ia-exam-question-title" className="cp-exam-q-title">
+                    {question.order_no}. {question.title}
+                  </h2>
+                  {question.code_snippet ? (
+                    <pre className="cp-exam-snippet">
+                      <code>{question.code_snippet}</code>
+                    </pre>
+                  ) : null}
+                  <p className="cp-exam-code-guide">
+                    {copy(
+                      "提示：请重点展示核心数据结构、边界处理与异常收敛逻辑。提交后由静态 Rubric 评分引擎逐项评审，不会执行代码。",
+                      "Tip: Focus on core data structures, edge cases, and error handling. Graded statically against the rubric (no code execution).",
+                    )}
+                  </p>
+                </div>
+
+                <fieldset
+                  className="cp-exam-answer-fieldset cp-exam-code-ide-col"
+                  aria-labelledby="ia-exam-question-title"
+                  disabled={!entry || outOfTime || working || checkSubmission}
+                >
+                  <CodeEditor
+                    value={typeof entry?.value === "string" ? entry.value : ""}
+                    onChange={(next) => draft.edit(index, next)}
+                    language={activeCodeLang}
+                    onLanguageChange={(nextLang) => {
+                      setCodeLangByOrder((prev) => ({ ...prev, [question.order_no]: nextLang }));
+                      if (ideStatsRef.current) ideStatsRef.current.language = nextLang;
+                    }}
+                    starterCode={question.starter_code}
+                    codeSnippet={question.code_snippet}
+                    disabled={!entry || outOfTime || working || checkSubmission}
+                    ariaLabel={copy("我的代码", "My code")}
+                    placeholder={copy(
+                      "在此编写核心实现代码或状态机…",
+                      "Write your implementation or state machine here…",
+                    )}
+                    onTabUsed={() => {
+                      if (ideStatsRef.current) ideStatsRef.current.usedTab = true;
+                    }}
+                    onTemplateReset={() => {
+                      if (ideStatsRef.current) ideStatsRef.current.resetCount += 1;
+                    }}
+                    onFullscreenToggle={(fs) => {
+                      if (fs && ideStatsRef.current) ideStatsRef.current.fullscreenUsed = true;
+                    }}
+                    extraToolbarSlot={
+                      <HoldToTalkButton
+                        variant="compact"
+                        english={english}
                         disabled={!entry || outOfTime || working || checkSubmission}
-                        value={blanksValues[seg.index] ?? ""}
-                        onChange={(event) => {
-                          const count = Math.max(
-                            question.blanks_count ?? 1,
-                            seg.index + 1,
-                            blanksValues.length,
+                        testId="exam-code-voice-note"
+                        onTranscript={(spoken) => {
+                          const prefix =
+                            CODE_LANGUAGE_OPTIONS.find((o) => o.id === activeCodeLang)?.comment ?? "#";
+                          const current = typeof entry?.value === "string" ? entry.value : "";
+                          const sep = current && !current.endsWith("\n") ? "\n" : "";
+                          draft.edit(
+                            index,
+                            `${current}${sep}${prefix} ${copy("思路备注", "Note")}: ${spoken}\n`,
                           );
-                          const next = Array.from({ length: count }, (_, idx) =>
-                            idx === seg.index
-                              ? event.target.value
-                              : String(blanksValues[idx] ?? ""),
-                          );
-                          draft.edit(index, { blanks: next });
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Tab" && !event.shiftKey) {
-                            const nextInput = blankInputRefs.current.get(`${order}:${ordinal + 1}`);
-                            if (nextInput) {
-                              event.preventDefault();
-                              triggerTactile("tick");
-                              nextInput.focus();
-                            }
-                          }
                         }}
                       />
-                    );
-                  });
-                })()}
+                    }
+                  />
+                </fieldset>
               </div>
             ) : (
-              <h2 id="ia-exam-question-title" className="cp-exam-q-title">
-                {question.order_no}. {question.title}
-              </h2>
-            )}
+              <>
+                {fmt === "fill_blank" ? (
+                  <div className="cp-blank-sentence" id="ia-exam-question-title">
+                    {(() => {
+                      let renderedBlankOrdinal = 0;
+                      return blankSegments.map((seg, sIdx) => {
+                        if (seg.kind === "text") {
+                          return <span key={`${order}-t-${sIdx}`}>{seg.text}</span>;
+                        }
+                        const ordinal = renderedBlankOrdinal++;
+                        const refKey = `${order}:${ordinal}`;
+                        return (
+                          <input
+                            key={`${order}-b-${sIdx}-${seg.index}`}
+                            ref={(el) => {
+                              if (el) {
+                                blankInputRefs.current.set(refKey, el);
+                              } else {
+                                blankInputRefs.current.delete(refKey);
+                              }
+                            }}
+                            type="text"
+                            className={`cp-blank-slot${(blanksValues[seg.index] ?? "").trim() ? " is-filled" : ""}`}
+                            aria-label={copy(`第 ${seg.index + 1} 空`, `Blank ${seg.index + 1}`)}
+                            placeholder={copy(`第 ${seg.index + 1} 空…`, `Slot ${seg.index + 1}…`)}
+                            disabled={!entry || outOfTime || working || checkSubmission}
+                            value={blanksValues[seg.index] ?? ""}
+                            onChange={(event) => {
+                              const count = Math.max(
+                                question.blanks_count ?? 1,
+                                seg.index + 1,
+                                blanksValues.length,
+                              );
+                              const next = Array.from({ length: count }, (_, idx) =>
+                                idx === seg.index
+                                  ? event.target.value
+                                  : String(blanksValues[idx] ?? ""),
+                              );
+                              draft.edit(index, { blanks: next });
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === "Tab" && !event.shiftKey) {
+                                const nextInput = blankInputRefs.current.get(`${order}:${ordinal + 1}`);
+                                if (nextInput) {
+                                  event.preventDefault();
+                                  triggerTactile("tick");
+                                  nextInput.focus();
+                                }
+                              }
+                            }}
+                          />
+                        );
+                      });
+                    })()}
+                  </div>
+                ) : (
+                  <h2 id="ia-exam-question-title" className="cp-exam-q-title">
+                    {question.order_no}. {question.title}
+                  </h2>
+                )}
 
-            {question.code_snippet ? (
-              fmt === "case_proposal" ? (
-                <div className="cp-case-exhibit" role="region" aria-label={copy("案例背景材料", "Case exhibit")}>
-                  <span className="cp-case-exhibit-tag">
-                    {copy("案例背景与已知条件", "Case Exhibit & Given Facts")}
-                  </span>
-                  <p className="cp-case-exhibit-body">{question.code_snippet}</p>
-                </div>
-              ) : (
-                <pre className="cp-exam-snippet">
-                  <code>{question.code_snippet}</code>
-                </pre>
-              )
-            ) : null}
+                {question.code_snippet ? (
+                  fmt === "case_proposal" ? (
+                    <div className="cp-case-exhibit" role="region" aria-label={copy("案例背景材料", "Case exhibit")}>
+                      <span className="cp-case-exhibit-tag">
+                        {copy("案例背景与已知条件", "Case Exhibit & Given Facts")}
+                      </span>
+                      <p className="cp-case-exhibit-body">{question.code_snippet}</p>
+                    </div>
+                  ) : (
+                    <pre className="cp-exam-snippet">
+                      <code>{question.code_snippet}</code>
+                    </pre>
+                  )
+                ) : null}
 
-            <fieldset
-              className="cp-exam-answer-fieldset"
-              aria-labelledby="ia-exam-question-title"
-              disabled={!entry || outOfTime || working || checkSubmission}
-            >
+                <fieldset
+                  className="cp-exam-answer-fieldset"
+                  aria-labelledby="ia-exam-question-title"
+                  disabled={!entry || outOfTime || working || checkSubmission}
+                >
               {fmt === "single_choice" && (
                 <div className="cp-exam-options">
                   {question.options?.map((option, optIdx) => {
@@ -717,6 +861,23 @@ export function TimedExam({
                       })}
                     </div>
                   )}
+                  <div className="cp-exam-voice-row">
+                    <span>{copy("根因与修复说明", "Root cause & fix")}</span>
+                    <HoldToTalkButton
+                      variant="compact"
+                      english={english}
+                      disabled={!entry || outOfTime || working || checkSubmission}
+                      testId="exam-spotbug-voice-btn"
+                      onTranscript={(spoken) => {
+                        const prev = spotBugVal.reason ?? "";
+                        const sep = prev && !prev.endsWith(" ") ? " " : "";
+                        draft.edit(index, {
+                          choice_index: spotBugVal.choice_index ?? null,
+                          reason: `${prev}${sep}${spoken}`,
+                        });
+                      }}
+                    />
+                  </div>
                   <textarea
                     rows={4}
                     maxLength={10000}
@@ -915,33 +1076,40 @@ export function TimedExam({
                 );
               })()}
 
-              {(fmt === "open" || fmt === "code") && (
-                <textarea
-                  rows={fmt === "code" ? 13 : 8}
-                  maxLength={30000}
-                  className={`cp-exam-textarea${fmt === "code" ? " ia-exam-code" : ""}`}
-                  spellCheck={fmt !== "code"}
-                  autoCapitalize={fmt === "code" ? "off" : undefined}
-                  autoCorrect={fmt === "code" ? "off" : undefined}
-                  aria-label={
-                    fmt === "code" ? copy("我的代码", "My code") : copy("我的答案", "My answer")
-                  }
-                  placeholder={
-                    fmt === "code"
-                      ? copy(
-                          "在此编写核心实现代码或状态机…",
-                          "Write your implementation or state machine here…",
-                        )
-                      : copy(
-                          "在此清晰阐述你的架构思路、取舍与边界处理…",
-                          "Write your structured technical answer here…",
-                        )
-                  }
-                  value={typeof entry?.value === "string" ? entry.value : ""}
-                  onChange={(event) => draft.edit(index, event.target.value)}
-                />
+              {fmt === "open" && (
+                <div className="cp-exam-open-wrap">
+                  <div className="cp-exam-voice-row">
+                    <span>{copy("结构化作答（支持按住说话口述转文字）", "Structured answer (hold-to-talk supported)")}</span>
+                    <HoldToTalkButton
+                      variant="compact"
+                      english={english}
+                      disabled={!entry || outOfTime || working || checkSubmission}
+                      testId="exam-open-voice-btn"
+                      onTranscript={(spoken) => {
+                        const prev = typeof entry?.value === "string" ? entry.value : "";
+                        const sep = prev && !prev.endsWith(" ") ? " " : "";
+                        draft.edit(index, `${prev}${sep}${spoken}`);
+                      }}
+                    />
+                  </div>
+                  <textarea
+                    rows={8}
+                    maxLength={30000}
+                    className="cp-exam-textarea"
+                    spellCheck={true}
+                    aria-label={copy("我的答案", "My answer")}
+                    placeholder={copy(
+                      "在此清晰阐述你的架构思路、取舍与边界处理…",
+                      "Write your structured technical answer here…",
+                    )}
+                    value={typeof entry?.value === "string" ? entry.value : ""}
+                    onChange={(event) => draft.edit(index, event.target.value)}
+                  />
+                </div>
               )}
-            </fieldset>
+                </fieldset>
+              </>
+            )}
 
             {entry?.conflict && (
               <div className="ia-exam-conflict" role="alert">

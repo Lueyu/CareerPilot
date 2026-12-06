@@ -17,6 +17,11 @@ from app.ai.rag import search_bank_paginated
 from app.models import Project, ProjectAnalysis
 from app.models.study_notes import StudyNote, StudyNoteVersion
 from app.domains.project.sources import is_safe_source_path
+from app.domains.study.agent_tools.exam_tools import (
+    EXAM_READ_ONLY_TOOL_SPECS,
+    GetExamDetailArgs,
+    ListRecentExamsArgs,
+)
 from app.domains.study.project_evidence import MAX_FILE_BYTES, Search, _allowed_path, _checkout, _linked, _open_directory, _read_file, _snapshot_files, _source_lines, collect_project_evidence
 
 class SearchBankArgs(StrictToolArgs):
@@ -361,5 +366,6 @@ READ_ONLY_TOOL_SPECS: tuple[AgentToolSpec, ...] = (
         side_effect_level="READ_ONLY",
         handler=_exec_get_user_memory,
     ),
+    *EXAM_READ_ONLY_TOOL_SPECS,
 )
 

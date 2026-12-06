@@ -192,6 +192,10 @@ def question_snapshot(q, standard=None, *, private_library_practice=False):
     }
     if gen_meta.get("code_snippet"):
         material["code_snippet"] = str(gen_meta["code_snippet"])
+    if gen_meta.get("code_language"):
+        material["code_language"] = str(gen_meta["code_language"])
+    if gen_meta.get("starter_code"):
+        material["starter_code"] = str(gen_meta["starter_code"])
     if gen_meta.get("source") == "ai_live":
         material["ai_live"] = True
         material["ai_live_model"] = gen_meta.get("model")
