@@ -353,63 +353,15 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
             with using_language(language):
                 await _pkg()._generate(turn, settings, deadline, trace, save, fail, language)
         if trace.get("stage") == "completed" and not coach.get("workflow"):
-            try:
-                from app.ai.memory.long_term import consolidate_turn_memories
+            from app.domains.study.chat.post_turn import run_post_turn_memory_consolidation
 
-                user_msg = turn["history"][0]
-                existing_events = list(coach.get("memory_events") or [])
-                consolidator_cfg = None
-                try:
-                    consolidator_cfg = await _pkg().get_llm_config()
-                except Exception:
-                    consolidator_cfg = None
-                scope_mem_billing = (
-                    BillingScope(turn["row"].workspace_id, "memory:consolidate")
-                    if consolidator_cfg
-                    else None
-                )
-                async with _pkg().SessionLocal() as mem_session:
-                    new_events = await consolidate_turn_memories(
-                        mem_session,
-                        workspace_id=turn["row"].workspace_id,
-                        session_id=turn["row"].id,
-                        user_message_id=user_msg.id,
-                        user_text=user_msg.content,
-                        assistant_text=turn.get("final_content") or "",
-                        existing_turn_events=existing_events,
-                        llm_adapter=_pkg().AgentAdapter() if consolidator_cfg else None,
-                        llm_config=consolidator_cfg,
-                        billing_scope=scope_mem_billing,
-                    )
-                    if new_events:
-                        combined_events = [*existing_events, *new_events]
-                        coach["memory_events"] = combined_events
-                        await mem_session.execute(
-                            update(StudyMessage)
-                            .where(StudyMessage.id == message_id)
-                            .values(
-                                coach=func.jsonb_set(
-                                    func.coalesce(StudyMessage.coach, literal({}, type_=JSONB)),
-                                    array(["memory_events"]),
-                                    literal(combined_events, type_=JSONB),
-                                    True,
-                                )
-                            )
-                        )
-                    if new_events or mem_session.dirty:
-                        await mem_session.commit()
-                    if new_events:
-                        updated_row = await mem_session.scalar(
-                            select(StudyMessage).where(StudyMessage.id == message_id)
-                        )
-                        if updated_row is not None:
-                            notify_stream(updated_row)
-            except Exception as mem_exc:
-                logging.getLogger(__name__).warning(
-                    "post-turn memory consolidation skipped for message %s (%s)",
-                    message_id,
-                    type(mem_exc).__name__,
-                )
+            await run_post_turn_memory_consolidation(
+                pkg=_pkg(),
+                message_id=message_id,
+                turn=turn,
+                coach=coach,
+                notify_stream_fn=notify_stream,
+            )
     except InterruptedError:
         return
     except asyncio.CancelledError:

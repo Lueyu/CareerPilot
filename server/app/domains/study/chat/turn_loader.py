@@ -345,7 +345,28 @@ async def _gather_sources(session, turn, timeout, save):
             )
 
     async def _fetch_memory():
+        from app.ai.memory import long_term as memory_context
+        from app.ai.memory.long_term import budget_assembler as _ba
+
         async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
+            if memory_context.build_memory_context is not _ba.build_memory_context:
+                recalled = await memory_context.build_memory_context(
+                    sub,
+                    row.workspace_id,
+                    query=question,
+                    project_id=project_id,
+                    skill_ids=skill_ids,
+                )
+                recalled_list = list(recalled or [])
+                ids = [int(r["id"]) for r in recalled_list if isinstance(r, dict) and r.get("id")]
+                return {
+                    "core_memories": [],
+                    "core_tokens": 0,
+                    "core_ids": [],
+                    "recalled_excerpts": recalled_list,
+                    "recalled_ids": ids,
+                    "all_memory_ids": ids,
+                }
             layered = await build_layered_memory_context(
                 sub,
                 row.workspace_id,

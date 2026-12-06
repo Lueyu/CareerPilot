@@ -384,7 +384,7 @@ async def correct_memory(
         meta={**dict(m.meta or {}), "supersedes_id": m.id, "supersedes_preview": m.content[:160]},
         extract_confidence=1.0,
         status="ACTIVE",
-        freshness="CURRENT",
+        freshness="NEEDS_REVIEW" if m.freshness == "NEEDS_REVIEW" else "CURRENT",
         confirmed_at=now,
         updated_at=now,
         supersedes_id=m.id,
