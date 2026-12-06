@@ -1,6 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { api } from "../../api/client";
-import type { MessageFeedbackData, MessageFeedbackReason } from "./model";
+import type {
+  MessageFeedbackData,
+  MessageFeedbackNegativeReason,
+  MessageFeedbackPositiveReason,
+  MessageFeedbackReason,
+} from "./model";
 import { sessionPath } from "./useConversation";
 
 interface Props {
@@ -8,15 +13,46 @@ interface Props {
   messageId: number;
   initial?: MessageFeedbackData | null;
   english?: boolean;
-  onUpdated?: (next: MessageFeedbackData) => void;
+  onUpdated?: (next: MessageFeedbackData | null) => void;
+  renderVoiceTrigger?: (onTranscript: (text: string) => void) => React.ReactNode;
 }
 
-const REASON_OPTIONS: { id: MessageFeedbackReason; zh: string; en: string }[] = [
+export const NEGATIVE_REASON_OPTIONS: readonly {
+  id: MessageFeedbackNegativeReason;
+  zh: string;
+  en: string;
+}[] = [
   { id: "inaccurate", zh: "不准确", en: "Inaccurate" },
   { id: "off_topic", zh: "答非所问", en: "Off-topic" },
+  { id: "context_lost", zh: "不知道我的上下文", en: "Lost context" },
+  { id: "ux_friction", zh: "界面流程不好用", en: "UX friction" },
   { id: "too_slow", zh: "太慢", en: "Too slow" },
   { id: "bad_format", zh: "格式问题", en: "Formatting" },
 ];
+
+export const POSITIVE_REASON_OPTIONS: readonly {
+  id: MessageFeedbackPositiveReason;
+  zh: string;
+  en: string;
+}[] = [
+  { id: "clear_explanation", zh: "讲解清晰", en: "Clear explanation" },
+  { id: "accurate_review", zh: "复盘准确", en: "Accurate review" },
+  { id: "great_visual", zh: "图表直观", en: "Great visuals" },
+  { id: "practical_script", zh: "话术实用", en: "Practical script" },
+];
+
+const NEGATIVE_TAG_SET = new Set<string>(NEGATIVE_REASON_OPTIONS.map((o) => o.id));
+const POSITIVE_TAG_SET = new Set<string>(POSITIVE_REASON_OPTIONS.map((o) => o.id));
+const MAX_NOTE_LEN = 1000;
+
+function reasonLabel(tag: MessageFeedbackReason | null | undefined, english: boolean): string {
+  if (!tag) return "";
+  const hit =
+    NEGATIVE_REASON_OPTIONS.find((o) => o.id === tag) ??
+    POSITIVE_REASON_OPTIONS.find((o) => o.id === tag);
+  if (!hit) return tag;
+  return english ? hit.en : hit.zh;
+}
 
 export function MessageFeedbackBar({
   sessionId,
@@ -24,98 +60,330 @@ export function MessageFeedbackBar({
   initial = null,
   english = false,
   onUpdated,
+  renderVoiceTrigger,
 }: Props) {
-  const [rating, setRating] = useState<"up" | "down" | null>(initial?.rating ?? null);
-  const [reasonTag, setReasonTag] = useState<MessageFeedbackReason | null>(
+  const [saved, setSaved] = useState<MessageFeedbackData | null>(initial);
+  const [draftOpen, setDraftOpen] = useState<boolean>(false);
+  const [draftRating, setDraftRating] = useState<"up" | "down" | null>(initial?.rating ?? null);
+  const [draftReason, setDraftReason] = useState<MessageFeedbackReason | null>(
     initial?.reason_tag ?? null,
   );
-  const [showReasons, setShowReasons] = useState<boolean>(initial?.rating === "down");
+  const [draftNote, setDraftNote] = useState<string>(initial?.note ?? "");
   const [busy, setBusy] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setSaved(initial);
+    if (!draftOpen) {
+      setDraftRating(initial?.rating ?? null);
+      setDraftReason(initial?.reason_tag ?? null);
+      setDraftNote(initial?.note ?? "");
+    }
+  }, [initial?.rating, initial?.reason_tag, initial?.note, messageId]);
+
   const label = (zh: string, en: string) => (english ? en : zh);
 
-  async function submit(nextRating: "up" | "down", nextReason: MessageFeedbackReason | null) {
+  /**
+   * Anti-misclick: clicking thumbs up/down ONLY opens or updates the local draft.
+   * No network request is sent until the user clicks "确认提交" (Confirm).
+   */
+  function openOrSwitchDraft(nextRating: "up" | "down") {
     if (busy) return;
-    const prevRating = rating;
-    const prevReason = reasonTag;
-    setRating(nextRating);
-    setReasonTag(nextRating === "down" ? nextReason : null);
-    setShowReasons(nextRating === "down");
     setError(null);
+    if (!draftOpen) {
+      const baseReason = saved?.reason_tag ?? null;
+      const validForNext =
+        nextRating === "down"
+          ? baseReason && NEGATIVE_TAG_SET.has(baseReason)
+            ? baseReason
+            : null
+          : baseReason && POSITIVE_TAG_SET.has(baseReason)
+            ? baseReason
+            : null;
+      setDraftRating(nextRating);
+      setDraftReason(validForNext);
+      setDraftNote(saved?.note ?? "");
+      setDraftOpen(true);
+      return;
+    }
+    if (draftRating === nextRating) {
+      // Clicking the active draft rating again cancels if no committed record changed
+      return;
+    }
+    setDraftRating(nextRating);
+    setDraftReason((prev) => {
+      if (!prev) return null;
+      if (nextRating === "down") return NEGATIVE_TAG_SET.has(prev) ? prev : null;
+      return POSITIVE_TAG_SET.has(prev) ? prev : null;
+    });
+  }
+
+  function cancelDraft() {
+    if (busy) return;
+    setDraftOpen(false);
+    setDraftRating(saved?.rating ?? null);
+    setDraftReason(saved?.reason_tag ?? null);
+    setDraftNote(saved?.note ?? "");
+    setError(null);
+  }
+
+  function startEditSaved() {
+    if (busy || !saved) return;
+    setDraftRating(saved.rating);
+    setDraftReason(saved.reason_tag ?? null);
+    setDraftNote(saved.note ?? "");
+    setDraftOpen(true);
+    setError(null);
+  }
+
+  async function confirmSubmit() {
+    if (busy || !draftRating) return;
     setBusy(true);
+    setError(null);
+    const trimmedNote = draftNote.trim().slice(0, MAX_NOTE_LEN);
     try {
       const res = await api.post<MessageFeedbackData>(
         `${sessionPath(sessionId)}/messages/${messageId}/feedback`,
         {
-          rating: nextRating,
-          reason_tag: nextRating === "down" ? nextReason : null,
+          rating: draftRating,
+          reason_tag: draftReason,
+          note: trimmedNote || null,
         },
       );
-      setRating(res.rating);
-      setReasonTag(res.reason_tag ?? null);
-      onUpdated?.(res);
+      const committed: MessageFeedbackData = {
+        rating: res.rating,
+        reason_tag: res.reason_tag ?? null,
+        note: res.note ?? (trimmedNote || null),
+        updated_at: res.updated_at ?? null,
+      };
+      setSaved(committed);
+      setDraftRating(committed.rating);
+      setDraftReason(committed.reason_tag ?? null);
+      setDraftNote(committed.note ?? "");
+      setDraftOpen(false);
+      onUpdated?.(committed);
     } catch {
-      setRating(prevRating);
-      setReasonTag(prevReason);
-      setError(label("反馈提交失败，请重试", "Could not save feedback"));
+      setError(label("反馈提交失败，请重试", "Could not save feedback. Please retry."));
     } finally {
       setBusy(false);
     }
   }
 
+  async function revokeSaved() {
+    if (busy || !saved) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.del(`${sessionPath(sessionId)}/messages/${messageId}/feedback`);
+      setSaved(null);
+      setDraftRating(null);
+      setDraftReason(null);
+      setDraftNote("");
+      setDraftOpen(false);
+      onUpdated?.(null);
+    } catch {
+      setError(label("撤销反馈失败，请重试", "Could not undo feedback. Please retry."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onTextareaKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancelDraft();
+    } else if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      void confirmSubmit();
+    }
+  }
+
+  const activeVisualRating = draftOpen ? draftRating : saved?.rating ?? null;
+  const reasonOptions =
+    draftRating === "down" ? NEGATIVE_REASON_OPTIONS : POSITIVE_REASON_OPTIONS;
+  const savedReasonText = reasonLabel(saved?.reason_tag, english);
+
   return (
-    <div className="ia-msg-feedback" data-testid={`msg-feedback-${messageId}`}>
-      <div className="ia-msg-feedback-btns" role="group" aria-label={label("回复质量反馈", "Reply feedback")}>
+    <div
+      className={`ia-msg-feedback${draftOpen ? " is-draft-open" : ""}`}
+      data-testid={`msg-feedback-${messageId}`}
+    >
+      <div
+        className="ia-msg-feedback-btns"
+        role="group"
+        aria-label={label("回复质量反馈", "Reply feedback")}
+      >
         <button
           type="button"
-          className={`ia-minimal-action-btn ia-msg-fb-btn ${rating === "up" ? "is-up" : ""}`}
-          aria-pressed={rating === "up"}
+          className={`ia-minimal-action-btn ia-msg-fb-btn ${activeVisualRating === "up" ? "is-up" : ""}`}
+          aria-pressed={activeVisualRating === "up"}
           aria-label={label("有帮助", "Helpful")}
           disabled={busy}
-          onClick={() => void submit("up", null)}
+          onClick={() => openOrSwitchDraft("up")}
         >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
             <path d="M7 10v12" />
             <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" />
           </svg>
           <span>{label("有帮助", "Helpful")}</span>
         </button>
+
         <button
           type="button"
-          className={`ia-minimal-action-btn ia-msg-fb-btn ${rating === "down" ? "is-down" : ""}`}
-          aria-pressed={rating === "down"}
+          className={`ia-minimal-action-btn ia-msg-fb-btn ${activeVisualRating === "down" ? "is-down" : ""}`}
+          aria-pressed={activeVisualRating === "down"}
           aria-label={label("待改进", "Needs work")}
           disabled={busy}
-          onClick={() => void submit("down", reasonTag)}
+          onClick={() => openOrSwitchDraft("down")}
         >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
             <path d="M17 14V2" />
             <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z" />
           </svg>
           <span>{label("待改进", "Needs work")}</span>
         </button>
+
+        {!draftOpen && saved && (
+          <div className="ia-msg-feedback-receipt" data-testid={`msg-feedback-receipt-${messageId}`}>
+            <span className={`ia-msg-receipt-pill is-${saved.rating}`}>
+              {label("已记录：", "Saved: ")}
+              {saved.rating === "up" ? label("有帮助", "Helpful") : label("待改进", "Needs work")}
+              {savedReasonText ? ` · ${savedReasonText}` : ""}
+            </span>
+            <button
+              type="button"
+              className="ia-msg-receipt-link"
+              disabled={busy}
+              onClick={startEditSaved}
+            >
+              {label("修改/改选", "Edit")}
+            </button>
+            <button
+              type="button"
+              className="ia-msg-receipt-link is-revoke"
+              disabled={busy}
+              onClick={() => void revokeSaved()}
+            >
+              {label("撤销", "Undo")}
+            </button>
+          </div>
+        )}
       </div>
 
-      {showReasons && rating === "down" && (
+      {draftOpen && draftRating && (
         <div
-          className="ia-msg-feedback-reasons"
-          role="group"
-          aria-label={label("选择主要问题", "Select main issue")}
+          className={`ia-msg-feedback-drawer is-${draftRating}`}
+          data-testid={`msg-feedback-drawer-${messageId}`}
+          role="region"
+          aria-label={label("反馈详情草稿", "Feedback draft")}
         >
-          <span className="ia-msg-feedback-prompt">{label("主要问题：", "Main issue:")}</span>
-          {REASON_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              className={`ia-msg-reason-chip ${reasonTag === opt.id ? "is-selected" : ""}`}
-              aria-pressed={reasonTag === opt.id}
+          <div className="ia-msg-feedback-drawer-head">
+            <span className="ia-msg-feedback-draft-hint">
+              {draftRating === "down"
+                ? label(
+                    "已预选「待改进」（未提交，可随时切回「有帮助」）",
+                    'Draft: "Needs work" (not submitted yet — you can still switch)',
+                  )
+                : label(
+                    "已预选「有帮助」（未提交，可补充亮点或切换）",
+                    'Draft: "Helpful" (not submitted yet — optional details below)',
+                  )}
+            </span>
+          </div>
+
+          <div
+            className="ia-msg-feedback-reasons"
+            role="group"
+            aria-label={
+              draftRating === "down"
+                ? label("选择主要问题", "Select main issue")
+                : label("选择做得好的地方", "Select highlight")
+            }
+          >
+            {reasonOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`ia-msg-reason-chip ${draftReason === opt.id ? "is-selected" : ""}`}
+                aria-pressed={draftReason === opt.id}
+                disabled={busy}
+                onClick={() => setDraftReason((cur) => (cur === opt.id ? null : opt.id))}
+              >
+                {label(opt.zh, opt.en)}
+              </button>
+            ))}
+          </div>
+
+          <div className="ia-msg-feedback-note-wrap">
+            <textarea
+              className="ia-msg-feedback-note"
+              rows={2}
+              maxLength={MAX_NOTE_LEN}
               disabled={busy}
-              onClick={() => void submit("down", opt.id)}
-            >
-              {label(opt.zh, opt.en)}
-            </button>
-          ))}
+              aria-label={label("补充具体原因或改进建议", "Add specific details or suggestions")}
+              placeholder={
+                draftRating === "down"
+                  ? label(
+                      "补充具体原因（可选）：例如期望的复盘方式、哪里没对齐考试上下文或体验卡点…",
+                      "Optional details: what went wrong, missing context, or UX friction…",
+                    )
+                  : label(
+                      "补充哪些点特别有帮助（可选），帮助系统沉淀优秀范例…",
+                      "Optional details: what made this reply especially helpful…",
+                    )
+              }
+              value={draftNote}
+              onChange={(event) => setDraftNote(event.target.value)}
+              onKeyDown={onTextareaKeyDown}
+            />
+            <div className="ia-msg-feedback-drawer-foot">
+              <div className="ia-msg-feedback-foot-left">
+                {renderVoiceTrigger?.((text) =>
+                  setDraftNote((prev) => {
+                    const sep = prev && !prev.endsWith(" ") ? " " : "";
+                    return (prev + sep + text).slice(0, MAX_NOTE_LEN);
+                  }),
+                )}
+                <span className="ia-msg-feedback-count cp-tabular">
+                  {draftNote.length} / {MAX_NOTE_LEN}
+                </span>
+              </div>
+              <div className="ia-msg-feedback-foot-actions">
+                <button
+                  type="button"
+                  className="ia-msg-fb-cancel"
+                  disabled={busy}
+                  onClick={cancelDraft}
+                >
+                  {label("取消", "Cancel")}
+                </button>
+                <button
+                  type="button"
+                  className="ia-msg-fb-confirm"
+                  disabled={busy}
+                  onClick={() => void confirmSubmit()}
+                >
+                  {busy ? label("提交中…", "Saving…") : label("确认提交", "Confirm submit")}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

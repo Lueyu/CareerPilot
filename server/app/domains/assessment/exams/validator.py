@@ -141,6 +141,10 @@ def _build_question_from_live_item(
     }
     if item.code_snippet and item.code_snippet.strip():
         gen_meta["code_snippet"] = item.code_snippet.strip()
+    if item.code_language and item.code_language.strip():
+        gen_meta["code_language"] = item.code_language.strip().lower()[:32]
+    if item.starter_code and item.starter_code.strip():
+        gen_meta["starter_code"] = item.starter_code.strip()
 
     escaped_ref = html.escape(item.reference_answer.strip()).replace("\n", "<br>")
     q = Question(

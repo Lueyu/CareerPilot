@@ -6,7 +6,9 @@ from app.domains.study.agent_tools.note_proposal import (
 )
 from app.domains.study.agent_tools.read_tools import (
     READ_ONLY_TOOL_SPECS,
+    GetExamDetailArgs,
     GetUserMemoryArgs,
+    ListRecentExamsArgs,
     ReadFileLinesArgs,
     ReadNoteArgs,
     SearchBankArgs,
@@ -14,7 +16,9 @@ from app.domains.study.agent_tools.read_tools import (
 )
 
 __all__ = [
+    "GetExamDetailArgs",
     "GetUserMemoryArgs",
+    "ListRecentExamsArgs",
     "PROPOSE_STUDY_NOTE_SPEC",
     "ProposeStudyNoteArgs",
     "READ_ONLY_TOOL_SPECS",
@@ -22,5 +26,5 @@ __all__ = [
     "ReadNoteArgs",
     "SearchBankArgs",
     "SearchCodeArgs",
-    "_commit_study_note_proposal"
+    "_commit_study_note_proposal",
 ]

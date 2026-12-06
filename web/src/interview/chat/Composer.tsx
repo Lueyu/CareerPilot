@@ -14,11 +14,13 @@ import type { InspectorTab } from "./ContextInspector";
 import {
   roles,
   workflows,
+  type ActiveExamFocus,
   type Intent,
   type InterviewerPressure,
   type Role,
   type Workflow,
 } from "./model";
+import { HoldToTalkButton } from "../voice/HoldToTalkButton";
 
 export type ComposerMode = "chat" | "practice" | "mock";
 
@@ -108,6 +110,8 @@ export default function Composer({
   onStartMock,
   placeholderOverride,
   mockMode,
+  activeExamFocus,
+  onClearExamFocus,
   textareaRef,
 }: {
   input: string;
@@ -135,6 +139,8 @@ export default function Composer({
   onStartMock?: () => void;
   placeholderOverride?: string;
   mockMode?: MockComposerMode;
+  activeExamFocus?: ActiveExamFocus | null;
+  onClearExamFocus?: () => void;
   textareaRef?: MutableRefObject<HTMLTextAreaElement | null>;
 }) {
   const t = useT();
@@ -570,6 +576,50 @@ export default function Composer({
           send();
         }}
       >
+        {activeExamFocus && !mockMode?.active && (
+          <div className="ia-composer-exam-pill" data-testid="composer-exam-focus-pill" role="status">
+            <span className="ia-composer-exam-pill-copy">
+              <KitIcon name="target" size={13} />
+              <strong>
+                {activeExamFocus.orderNo
+                  ? label(
+                      `当前聚焦：考试 #${activeExamFocus.examId} · 第 ${activeExamFocus.orderNo} 题`,
+                      `Focused: Exam #${activeExamFocus.examId} · Q#${activeExamFocus.orderNo}`,
+                    )
+                  : label(
+                      `当前绑定：考试 #${activeExamFocus.examId} · 整场复盘`,
+                      `Bound: Exam #${activeExamFocus.examId} · Full review`,
+                    )}
+              </strong>
+              {activeExamFocus.questionTitle && (
+                <span className="ia-composer-exam-pill-title">
+                  {activeExamFocus.questionTitle}
+                </span>
+              )}
+              {activeExamFocus.rubricCriterion && (
+                <span className="ia-composer-exam-pill-rubric">
+                  {label("评分项：", "Rubric: ")}
+                  {activeExamFocus.rubricCriterion}
+                </span>
+              )}
+            </span>
+            {onClearExamFocus && (
+              <button
+                type="button"
+                className="ia-composer-exam-pill-clear"
+                onClick={onClearExamFocus}
+                aria-label={
+                  activeExamFocus.orderNo
+                    ? label("切回整场考试复盘", "Switch back to whole exam")
+                    : label("解除考试聚焦", "Clear exam focus")
+                }
+              >
+                ×
+              </button>
+            )}
+          </div>
+        )}
+
         {mockMode?.active ? (
           <div className="ia-composer-mock-strip" role="status">
             <span className="ia-composer-mock-title">
@@ -650,34 +700,69 @@ export default function Composer({
             {status && <span role="status">{status}</span>}
           </div>
 
-          {running ? (
-            <button
-              type="button"
-              className="ia-chat-primary ia-chat-send"
-              onClick={interrupt}
-              disabled={disabled}
-            >
-              {t("interview.stop")}
-            </button>
-          ) : mockMode?.active ? (
-            <button
-              className="ia-chat-primary ia-chat-send ia-chat-send-label"
-              type="submit"
-              disabled={!input.trim() || disabled}
-            >
-              <span>{mockMode.submitLabel}</span>
-              <KitIcon name="send" size={14} />
-            </button>
-          ) : (
-            <button
-              className="ia-chat-primary ia-chat-send"
-              type="submit"
-              aria-label={t("interview.send")}
-              disabled={!input.trim() || disabled}
-            >
-              <KitIcon name="arrow-up" size={16} />
-            </button>
-          )}
+          <div className="ia-composer-minimal-right">
+            <HoldToTalkButton
+              english={english}
+              disabled={disabled || running}
+              variant="bar"
+              enableHotkey
+              testId="composer-voice-btn"
+              onTranscript={(spoken) => {
+                const el = localTextarea.current;
+                const current = input;
+                if (
+                  el &&
+                  typeof el.selectionStart === "number" &&
+                  typeof el.selectionEnd === "number"
+                ) {
+                  const startPos = el.selectionStart;
+                  const endPos = el.selectionEnd;
+                  const before = current.slice(0, startPos);
+                  const after = current.slice(endPos);
+                  const padLeft = before && !/\s$/.test(before) ? " " : "";
+                  const next = (before + padLeft + spoken + after).slice(0, 8000);
+                  put(next);
+                  requestAnimationFrame(() => {
+                    const pos = Math.min(next.length, before.length + padLeft.length + spoken.length);
+                    el.focus?.();
+                    el.setSelectionRange?.(pos, pos);
+                  });
+                } else {
+                  const sep = current && !/\s$/.test(current) ? " " : "";
+                  put((current + sep + spoken).slice(0, 8000));
+                }
+              }}
+            />
+
+            {running ? (
+              <button
+                type="button"
+                className="ia-chat-primary ia-chat-send"
+                onClick={interrupt}
+                disabled={disabled}
+              >
+                {t("interview.stop")}
+              </button>
+            ) : mockMode?.active ? (
+              <button
+                className="ia-chat-primary ia-chat-send ia-chat-send-label"
+                type="submit"
+                disabled={!input.trim() || disabled}
+              >
+                <span>{mockMode.submitLabel}</span>
+                <KitIcon name="send" size={14} />
+              </button>
+            ) : (
+              <button
+                className="ia-chat-primary ia-chat-send"
+                type="submit"
+                aria-label={t("interview.send")}
+                disabled={!input.trim() || disabled}
+              >
+                <KitIcon name="arrow-up" size={16} />
+              </button>
+            )}
+          </div>
         </div>
       </form>
     </footer>

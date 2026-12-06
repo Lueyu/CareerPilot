@@ -41,14 +41,26 @@ function withFetchMock(handler, fn) {
     });
 }
 
-test("MessageFeedbackBar submits thumbs-down with reason chip and restores state on failure", async () => {
+test("MessageFeedbackBar anti-misclick draft, switching, explicit confirm, edit and revoke", async () => {
   const calls = [];
   await withFetchMock(
     async (url, init) => {
+      const method = init?.method ?? "GET";
       const body = init?.body ? JSON.parse(String(init.body)) : {};
-      calls.push({ url: String(url), body });
+      calls.push({ method, url: String(url), body });
+      if (method === "DELETE") {
+        return new Response(JSON.stringify({ deleted: true, message_id: 99 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       return new Response(
-        JSON.stringify({ message_id: 99, rating: body.rating, reason_tag: body.reason_tag ?? null }),
+        JSON.stringify({
+          message_id: 99,
+          rating: body.rating,
+          reason_tag: body.reason_tag ?? null,
+          note: body.note ?? null,
+        }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     },
@@ -57,36 +69,74 @@ test("MessageFeedbackBar submits thumbs-down with reason chip and restores state
       await act(async () => {
         tree = create(h(MessageFeedbackBar, { sessionId: 7, messageId: 99 }));
       });
+
+      // 1. Clicking 待改进 opens draft WITHOUT sending any HTTP request (anti-misclick!)
       const downBtn = tree.root.findByProps({ "aria-label": "待改进" });
       await act(async () => {
         downBtn.props.onClick();
       });
-      assert.equal(calls.length, 1);
-      assert.match(calls[0].url, /\/study\/sessions\/7\/messages\/99\/feedback$/);
-      assert.equal(calls[0].body.rating, "down");
+      assert.equal(calls.length, 0, "clicking 待改进 must NOT immediately POST");
 
-      // Reason chips appear only after thumbs-down
-      const inaccurateChip = tree.root
+      // Negative UX tag appears in draft
+      const contextLostChip = tree.root
         .findAllByType("button")
-        .find((b) => String(b.props.children) === "不准确");
-      assert.ok(inaccurateChip, "expected inaccurate reason chip to be rendered");
+        .find((b) => String(b.props.children) === "不知道我的上下文");
+      assert.ok(contextLostChip, "expected context_lost reason chip");
       await act(async () => {
-        inaccurateChip.props.onClick();
+        contextLostChip.props.onClick();
       });
-      assert.equal(calls.length, 2);
-      assert.equal(calls[1].body.reason_tag, "inaccurate");
+      assert.equal(calls.length, 0, "selecting a chip must NOT immediately POST");
 
-      // Clicking thumbs-up collapses reason chips
+      // 2. Switching to 有帮助 in draft swaps tags without POST and keeps user note
+      const noteBox = tree.root.findByType("textarea");
+      await act(async () => {
+        noteBox.props.onChange({ target: { value: "点错了，其实复盘很清晰" } });
+      });
       const upBtn = tree.root.findByProps({ "aria-label": "有帮助" });
       await act(async () => {
         upBtn.props.onClick();
       });
-      assert.equal(calls[2].body.rating, "up");
-      assert.equal(calls[2].body.reason_tag, null);
-      const chipsAfterUp = tree.root
+      assert.equal(calls.length, 0, "switching to 有帮助 in draft must NOT immediately POST");
+
+      const clearChip = tree.root
         .findAllByType("button")
-        .filter((b) => String(b.props.children) === "不准确");
-      assert.equal(chipsAfterUp.length, 0);
+        .find((b) => String(b.props.children) === "讲解清晰");
+      assert.ok(clearChip, "expected positive reason chip after switching to 有帮助");
+      await act(async () => {
+        clearChip.props.onClick();
+      });
+
+      // 3. Explicit Confirm submits ONLY the final choice
+      const confirmBtn = tree.root
+        .findAllByType("button")
+        .find((b) => String(b.props.children) === "确认提交");
+      assert.ok(confirmBtn, "expected 确认提交 button");
+      await act(async () => {
+        await confirmBtn.props.onClick();
+      });
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].method, "POST");
+      assert.match(calls[0].url, /\/study\/sessions\/7\/messages\/99\/feedback$/);
+      assert.equal(calls[0].body.rating, "up");
+      assert.equal(calls[0].body.reason_tag, "clear_explanation");
+      assert.equal(calls[0].body.note, "点错了，其实复盘很清晰");
+
+      // 4. Receipt shows committed feedback with 撤销 (revoke)
+      const receipt = tree.root.findByProps({ "data-testid": "msg-feedback-receipt-99" });
+      assert.ok(receipt);
+      const revokeBtn = tree.root
+        .findAllByType("button")
+        .find((b) => String(b.props.children) === "撤销");
+      assert.ok(revokeBtn, "expected 撤销 button");
+      await act(async () => {
+        await revokeBtn.props.onClick();
+      });
+      assert.equal(calls.length, 2);
+      assert.equal(calls[1].method, "DELETE");
+      assert.equal(
+        tree.root.findAllByProps({ "data-testid": "msg-feedback-receipt-99" }).length,
+        0,
+      );
     },
   );
 });

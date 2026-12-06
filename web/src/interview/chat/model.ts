@@ -198,7 +198,34 @@ export interface ToolProposalBlock {
   revision: number;
 }
 
-export type MessageFeedbackReason = "inaccurate" | "off_topic" | "too_slow" | "bad_format";
+export type MessageFeedbackNegativeReason =
+  | "inaccurate"
+  | "off_topic"
+  | "too_slow"
+  | "bad_format"
+  | "context_lost"
+  | "ux_friction";
+
+export type MessageFeedbackPositiveReason =
+  | "clear_explanation"
+  | "accurate_review"
+  | "great_visual"
+  | "practical_script";
+
+export type MessageFeedbackReason =
+  | MessageFeedbackNegativeReason
+  | MessageFeedbackPositiveReason;
+
+export type ExamReviewMode = "direct" | "socratic" | "interviewer";
+
+export interface ActiveExamFocus {
+  examId: number;
+  examTitle?: string;
+  orderNo?: number | null;
+  questionTitle?: string | null;
+  verdict?: string | null;
+  rubricCriterion?: string | null;
+}
 
 export interface MessageFeedbackData {
   rating: "up" | "down";
@@ -240,6 +267,8 @@ export interface Session {
     project_subagent_state?: ProjectSubagentState;
     project_id?: number;
     topic?: string;
+    active_exam_id?: number | null;
+    active_question_order?: number | null;
   };
   messages: Message[];
   exam_reports?: number[];
@@ -253,8 +282,12 @@ export function positiveId(value?: string | null): number | undefined {
   return Number.isSafeInteger(id) ? id : undefined;
 }
 
-export function chatUrl(sessionId?: number, report?: number) {
-  return "/chat" + (sessionId ? "/" + sessionId : "") + (report ? "?report=" + report : "");
+export function chatUrl(sessionId?: number, report?: number, prompt?: string) {
+  const query = new URLSearchParams();
+  if (report) query.set("report", String(report));
+  if (prompt) query.set("prompt", prompt);
+  const qs = query.toString();
+  return "/chat" + (sessionId ? "/" + sessionId : "") + (qs ? "?" + qs : "");
 }
 
 export function examConfigUrl(sessionId?: number, topic?: string) {
