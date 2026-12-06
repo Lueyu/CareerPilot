@@ -109,6 +109,27 @@ WORKER_LLM_TOKENS_TOTAL = Gauge(
     registry=PROMETHEUS_REGISTRY,
 )
 
+WORKER_LLM_DURATION_MS_SUM = Gauge(
+    "careerpilot_worker_llm_duration_ms_sum",
+    "Cumulative end-to-end LLM completion latency in milliseconds inside standalone workers",
+    ["provider", "model"],
+    registry=PROMETHEUS_REGISTRY,
+)
+
+WORKER_LLM_TTFT_MS_SUM = Gauge(
+    "careerpilot_worker_llm_ttft_ms_sum",
+    "Cumulative time-to-first-token (TTFT) in milliseconds inside standalone workers",
+    ["provider", "model"],
+    registry=PROMETHEUS_REGISTRY,
+)
+
+WORKER_LLM_TTFT_COUNT = Gauge(
+    "careerpilot_worker_llm_ttft_count",
+    "Cumulative number of streaming LLM calls with TTFT observations inside standalone workers",
+    ["provider", "model"],
+    registry=PROMETHEUS_REGISTRY,
+)
+
 WORKER_LLM_CACHE_SAVINGS_CNY_TOTAL = Gauge(
     "careerpilot_worker_llm_cache_savings_cny_total",
     "Cumulative prefix/KV cache savings in CNY from standalone background workers",
@@ -185,22 +206,9 @@ def record_llm_call(
         mod = (model or "unknown")[:80]
         k = (kind or "llm")[:48]
         status = "ok" if ok else "error"
-        LLM_REQUESTS_TOTAL.labels(provider=prov, model=mod, kind=k, status=status).inc()
-        LLM_DURATION_SECONDS.labels(provider=prov, model=mod).observe(max(0.0, float(duration_ms or 0) / 1000.0))
-        if ttft_ms is not None and float(ttft_ms) >= 0:
-            LLM_TTFT_SECONDS.labels(provider=prov, model=mod).observe(float(ttft_ms) / 1000.0)
-        if prompt_tokens and prompt_tokens > 0:
-            LLM_TOKENS_TOTAL.labels(provider=prov, model=mod, token_type="prompt").inc(int(prompt_tokens))
-        if completion_tokens and completion_tokens > 0:
-            LLM_TOKENS_TOTAL.labels(provider=prov, model=mod, token_type="completion").inc(int(completion_tokens))
-        if cached_tokens and cached_tokens > 0:
-            LLM_TOKENS_TOTAL.labels(provider=prov, model=mod, token_type="cached").inc(int(cached_tokens))
-        if cache_savings_cny and cache_savings_cny > 0:
-            LLM_CACHE_SAVINGS_CNY_TOTAL.labels(provider=prov, model=mod).inc(float(cache_savings_cny))
-        if not ok:
-            LLM_ERRORS_TOTAL.labels(provider=prov, error_kind=(error_kind or "unknown")[:48]).inc()
         with _WORKER_ROLLUP_LOCK:
-            if _WORKER_ROLLUP_ID:
+            in_worker = bool(_WORKER_ROLLUP_ID)
+            if in_worker:
                 err_k = (error_kind or "unknown")[:48] if not ok else ""
                 key = (prov, mod, k, status, err_k)
                 bucket = _WORKER_ROLLUP_PENDING.get(key)
@@ -229,8 +237,27 @@ def record_llm_call(
                     bucket["cached_tokens"] += int(cached_tokens)
                 if cache_savings_cny and cache_savings_cny > 0:
                     bucket["cache_savings_cny"] += float(cache_savings_cny)
+        if in_worker:
+            return
+        LLM_REQUESTS_TOTAL.labels(provider=prov, model=mod, kind=k, status=status).inc()
+        LLM_DURATION_SECONDS.labels(provider=prov, model=mod).observe(max(0.0, float(duration_ms or 0) / 1000.0))
+        if ttft_ms is not None and float(ttft_ms) >= 0:
+            LLM_TTFT_SECONDS.labels(provider=prov, model=mod).observe(float(ttft_ms) / 1000.0)
+        if prompt_tokens and prompt_tokens > 0:
+            LLM_TOKENS_TOTAL.labels(provider=prov, model=mod, token_type="prompt").inc(int(prompt_tokens))
+        if completion_tokens and completion_tokens > 0:
+            LLM_TOKENS_TOTAL.labels(provider=prov, model=mod, token_type="completion").inc(int(completion_tokens))
+        if cached_tokens and cached_tokens > 0:
+            LLM_TOKENS_TOTAL.labels(provider=prov, model=mod, token_type="cached").inc(int(cached_tokens))
+        if cache_savings_cny and cache_savings_cny > 0:
+            LLM_CACHE_SAVINGS_CNY_TOTAL.labels(provider=prov, model=mod).inc(float(cache_savings_cny))
+        if not ok:
+            LLM_ERRORS_TOTAL.labels(provider=prov, error_kind=(error_kind or "unknown")[:48]).inc()
     except Exception:
         pass
+
+
+record_llm_metric_for_prometheus = record_llm_call
 
 
 async def flush_worker_metric_rollups(session: AsyncSession) -> int:
@@ -317,6 +344,9 @@ async def refresh_worker_llm_metrics(session: AsyncSession) -> None:
                         WorkerMetricRollup.status,
                         WorkerMetricRollup.error_kind,
                         func.sum(WorkerMetricRollup.call_count),
+                        func.sum(WorkerMetricRollup.duration_ms_sum),
+                        func.sum(WorkerMetricRollup.ttft_ms_sum),
+                        func.sum(WorkerMetricRollup.ttft_count),
                         func.sum(WorkerMetricRollup.prompt_tokens),
                         func.sum(WorkerMetricRollup.completion_tokens),
                         func.sum(WorkerMetricRollup.cached_tokens),
@@ -335,15 +365,38 @@ async def refresh_worker_llm_metrics(session: AsyncSession) -> None:
         return
 
     req_totals: dict[tuple[str, str, str, str], float] = {}
+    dur_totals: dict[tuple[str, str], float] = {}
+    ttft_sum_totals: dict[tuple[str, str], float] = {}
+    ttft_cnt_totals: dict[tuple[str, str], float] = {}
     tok_totals: dict[tuple[str, str, str], float] = {}
     save_totals: dict[tuple[str, str], float] = {}
     err_totals: dict[tuple[str, str], float] = {}
-    for prov, mod, kind, status, err_k, calls, p_tok, c_tok, cache_tok, savings in rows:
+    for (
+        prov,
+        mod,
+        kind,
+        status,
+        err_k,
+        calls,
+        dur_ms,
+        ttft_ms,
+        ttft_cnt,
+        p_tok,
+        c_tok,
+        cache_tok,
+        savings,
+    ) in rows:
         p = str(prov or "unknown")[:48]
         m = str(mod or "unknown")[:80]
         k = str(kind or "llm")[:48]
         st = str(status or "ok")[:16]
         req_totals[(p, m, k, st)] = req_totals.get((p, m, k, st), 0.0) + float(calls or 0)
+        if dur_ms:
+            dur_totals[(p, m)] = dur_totals.get((p, m), 0.0) + float(dur_ms)
+        if ttft_ms:
+            ttft_sum_totals[(p, m)] = ttft_sum_totals.get((p, m), 0.0) + float(ttft_ms)
+        if ttft_cnt:
+            ttft_cnt_totals[(p, m)] = ttft_cnt_totals.get((p, m), 0.0) + float(ttft_cnt)
         if p_tok:
             tok_totals[(p, m, "prompt")] = tok_totals.get((p, m, "prompt"), 0.0) + float(p_tok)
         if c_tok:
@@ -356,8 +409,21 @@ async def refresh_worker_llm_metrics(session: AsyncSession) -> None:
             ek = str(err_k or "unknown")[:48]
             err_totals[(p, ek)] = err_totals.get((p, ek), 0.0) + float(calls or 0)
 
+    WORKER_LLM_REQUESTS_TOTAL.clear()
+    WORKER_LLM_DURATION_MS_SUM.clear()
+    WORKER_LLM_TTFT_MS_SUM.clear()
+    WORKER_LLM_TTFT_COUNT.clear()
+    WORKER_LLM_TOKENS_TOTAL.clear()
+    WORKER_LLM_CACHE_SAVINGS_CNY_TOTAL.clear()
+    WORKER_LLM_ERRORS_TOTAL.clear()
     for (p, m, k, st), val in req_totals.items():
         WORKER_LLM_REQUESTS_TOTAL.labels(provider=p, model=m, kind=k, status=st).set(val)
+    for (p, m), val in dur_totals.items():
+        WORKER_LLM_DURATION_MS_SUM.labels(provider=p, model=m).set(val)
+    for (p, m), val in ttft_sum_totals.items():
+        WORKER_LLM_TTFT_MS_SUM.labels(provider=p, model=m).set(val)
+    for (p, m), val in ttft_cnt_totals.items():
+        WORKER_LLM_TTFT_COUNT.labels(provider=p, model=m).set(val)
     for (p, m, tt), val in tok_totals.items():
         WORKER_LLM_TOKENS_TOTAL.labels(provider=p, model=m, token_type=tt).set(val)
     for (p, m), val in save_totals.items():

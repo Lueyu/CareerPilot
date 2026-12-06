@@ -1,0 +1,174 @@
+{
+  "verified_at": "2026-12-06T18:26:50.195837+00:00",
+  "short_code": "TR-K5JAEGER",
+  "otel_trace_id": "0fded83e0b04438b9e7b59a13a74a45c",
+  "expected_span_count": 10,
+  "battle_span_names": [
+    "rag.document_parse",
+    "rag.query_rewrite",
+    "rag.hybrid_retrieve",
+    "rag.cross_encoder_rerank",
+    "routing.hybrid_intent",
+    "workflow.semantic_signal_eval",
+    "memory.async_extract_nli"
+  ],
+  "otlp_scope": {
+    "name": "careerpilot.genai.tracing",
+    "version": "k5-v2"
+  },
+  "otlp_resource_attributes": {
+    "service.name": {
+      "stringValue": "careerpilot-server"
+    },
+    "service.version": {
+      "stringValue": "k5-v2"
+    },
+    "careerpilot.trace.short_code": {
+      "stringValue": "TR-K5JAEGER"
+    },
+    "careerpilot.trace.kind": {
+      "stringValue": "study_chat"
+    }
+  },
+  "verification_backend": "jaeger_all_in_one_otlp_http",
+  "jaeger_image": "jaegertracing/all-in-one:latest",
+  "otlp_http_endpoint": "http://127.0.0.1:4318/v1/traces",
+  "otlp_http_push": {
+    "status_code": 200,
+    "ok": true,
+    "body": "{\"partialSuccess\":{}}"
+  },
+  "jaeger_roundtrip": {
+    "jaeger_trace_id": "0fded83e0b04438b9e7b59a13a74a45c",
+    "jaeger_span_count": 10,
+    "battle_spans_verified": [
+      "rag.document_parse",
+      "rag.query_rewrite",
+      "rag.hybrid_retrieve",
+      "rag.cross_encoder_rerank",
+      "routing.hybrid_intent",
+      "workflow.semantic_signal_eval",
+      "memory.async_extract_nli"
+    ],
+    "tag_prefixes_verified": {
+      "gen_ai.": [
+        "gen_ai.operation.name",
+        "gen_ai.request.model",
+        "gen_ai.response.finish_reasons",
+        "gen_ai.response.model",
+        "gen_ai.system",
+        "gen_ai.usage.cached_tokens",
+        "gen_ai.usage.input_tokens",
+        "gen_ai.usage.output_tokens",
+        "gen_ai.usage.total_tokens"
+      ],
+      "rag.": [
+        "rag.bm25_hits",
+        "rag.char_count",
+        "rag.dense_hits",
+        "rag.format",
+        "rag.fused_docs",
+        "rag.iterative_scan",
+        "rag.latency_ms",
+        "rag.page_count",
+        "rag.parser_engine",
+        "rag.rerank.candidates",
+        "rag.rerank.kept_count",
+        "rag.rerank.model",
+        "rag.rerank.top_score",
+        "rag.rewritten",
+        "rag.turn_count"
+      ],
+      "routing.": [
+        "routing.cache_hit",
+        "routing.confidence",
+        "routing.route_mode",
+        "routing.tier_used"
+      ],
+      "workflow.": [
+        "workflow.core_mechanism_depth",
+        "workflow.signal_source",
+        "workflow.tradeoff_awareness",
+        "workflow.transition"
+      ],
+      "memory.": [
+        "memory.extracted_count",
+        "memory.nli_decisions"
+      ]
+    },
+    "error_span_verified": true,
+    "spans": [
+      {
+        "operationName": "turn.study_chat",
+        "spanID": "fc9e6ae9be634a38",
+        "parentSpanID": null,
+        "tag_count": 7,
+        "has_error_tag": false
+      },
+      {
+        "operationName": "rag.document_parse",
+        "spanID": "48316054d8a54065",
+        "parentSpanID": "fc9e6ae9be634a38",
+        "tag_count": 10,
+        "has_error_tag": false
+      },
+      {
+        "operationName": "rag.query_rewrite",
+        "spanID": "9de30e10611048bb",
+        "parentSpanID": "fc9e6ae9be634a38",
+        "tag_count": 9,
+        "has_error_tag": false
+      },
+      {
+        "operationName": "rag.hybrid_retrieve",
+        "spanID": "4eb5044592c34f88",
+        "parentSpanID": "fc9e6ae9be634a38",
+        "tag_count": 10,
+        "has_error_tag": false
+      },
+      {
+        "operationName": "rag.cross_encoder_rerank",
+        "spanID": "2b6fe29eb3414f67",
+        "parentSpanID": "fc9e6ae9be634a38",
+        "tag_count": 12,
+        "has_error_tag": false
+      },
+      {
+        "operationName": "routing.hybrid_intent",
+        "spanID": "8f31a5b2b18a4a95",
+        "parentSpanID": "fc9e6ae9be634a38",
+        "tag_count": 10,
+        "has_error_tag": false
+      },
+      {
+        "operationName": "workflow.semantic_signal_eval",
+        "spanID": "049ce6ad23f44da0",
+        "parentSpanID": "fc9e6ae9be634a38",
+        "tag_count": 10,
+        "has_error_tag": false
+      },
+      {
+        "operationName": "memory.async_extract_nli",
+        "spanID": "4872edc7f0e9411c",
+        "parentSpanID": "fc9e6ae9be634a38",
+        "tag_count": 8,
+        "has_error_tag": false
+      },
+      {
+        "operationName": "gen_ai.chat",
+        "spanID": "ab6969820e1340a5",
+        "parentSpanID": "fc9e6ae9be634a38",
+        "tag_count": 15,
+        "has_error_tag": false
+      },
+      {
+        "operationName": "gen_ai.chat.fallback_probe",
+        "spanID": "dcb56c4536ad45ea",
+        "parentSpanID": "ab6969820e1340a5",
+        "tag_count": 12,
+        "has_error_tag": true
+      }
+    ]
+  },
+  "passed": true
+}

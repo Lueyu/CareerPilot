@@ -8,6 +8,8 @@ import GenAISpanTree, {
   formatCnyCost,
 } from "../src/components/observability/GenAISpanTree.tsx";
 import ContextInspector from "../src/interview/chat/ContextInspector.tsx";
+import Sidebar from "../src/components/Sidebar.tsx";
+import { WorkspaceSessionProviderForTest } from "../src/interview/auth/AuthGate.tsx";
 import Observatory from "../src/pages/Observatory.tsx";
 import { getLocale, setLocale } from "../src/i18n.ts";
 
@@ -311,5 +313,146 @@ test("K3 Observatory expands a trace into interactive GenAISpanTree and hits /ot
   } finally {
     if (tree) await act(async () => tree.unmount());
     globalThis.fetch = prevFetch;
+  }
+});
+
+test("K5 dual-role gating hides trace inspector tab and /observatory nav link from standard accounts while showing them to developers", async () => {
+  const prevLocale = getLocale();
+  const prevFetch = globalThis.fetch;
+  const fetchedUrls = [];
+  globalThis.fetch = async (url) => {
+    fetchedUrls.push(new URL(String(url), "http://localhost").pathname);
+    return Response.json({ items: [] });
+  };
+  setLocale("en");
+  let stdTree;
+  let devTree;
+  let stdSide;
+  let devSide;
+  try {
+    // 1. Standard user: ContextInspector hides "Trace" tab and never fetches /observatory/traces/* even if tab="trace"
+    await act(async () => {
+      stdTree = create(
+        React.createElement(
+          MemoryRouter,
+          { future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+          React.createElement(
+            WorkspaceSessionProviderForTest,
+            { isOwner: false, isDeveloper: false, accountTier: "standard" },
+            React.createElement(ContextInspector, {
+              open: true,
+              tab: "trace",
+              onTabChange: () => {},
+              onClose: () => {},
+              sources: [],
+              memoryRefreshKey: 0,
+              pendingMemoryCount: 0,
+              onPendingCountChange: () => {},
+              pressure: "realistic",
+              onPressureChange: () => {},
+              interruptEnabled: false,
+              onInterruptEnabledChange: () => {},
+              inspectedMessage: {
+                id: 91,
+                role: "assistant",
+                request_id: "req-91",
+                content: "Clean coaching answer.",
+                status: "completed",
+                attempt: 1,
+                trace: { stage: "completed", trace_db_id: 99, trace_short_code: "TR-HIDDEN91", spans: [] },
+              },
+            }),
+          ),
+        ),
+      );
+      await flush();
+    });
+    const stdRadios = stdTree.root.findAllByProps({ role: "radio" }).map((el) => textOf(el));
+    assert.ok(!stdRadios.some((lbl) => /Trace|轨迹/.test(lbl)), "Standard account must NOT see Trace tab");
+    assert.equal(stdTree.root.findAllByProps({ "data-testid": "genai-span-tree" }).length, 0);
+    assert.equal(
+      fetchedUrls.some((u) => u.includes("/observatory")),
+      false,
+      "Standard account must NEVER fetch /observatory endpoints",
+    );
+
+    // 2. Developer user: ContextInspector shows "Trace" tab and renders GenAISpanTree
+    await act(async () => {
+      devTree = create(
+        React.createElement(
+          MemoryRouter,
+          { future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+          React.createElement(
+            WorkspaceSessionProviderForTest,
+            { isOwner: false, isDeveloper: true, accountTier: "developer" },
+            React.createElement(ContextInspector, {
+              open: true,
+              tab: "trace",
+              onTabChange: () => {},
+              onClose: () => {},
+              sources: [],
+              memoryRefreshKey: 0,
+              pendingMemoryCount: 0,
+              onPendingCountChange: () => {},
+              pressure: "realistic",
+              onPressureChange: () => {},
+              interruptEnabled: false,
+              onInterruptEnabledChange: () => {},
+              inspectedMessage: {
+                id: 92,
+                role: "assistant",
+                request_id: "req-92",
+                content: "Developer view.",
+                status: "completed",
+                attempt: 1,
+                trace: { stage: "completed", trace_short_code: "TR-DEV92", spans: SAMPLE_SPANS },
+              },
+            }),
+          ),
+        ),
+      );
+      await flush();
+    });
+    const devRadios = devTree.root.findAllByProps({ role: "radio" }).map((el) => textOf(el));
+    assert.ok(devRadios.some((lbl) => /Trace|轨迹/.test(lbl)), "Developer account must see Trace tab");
+    assert.equal(devTree.root.findAllByProps({ "data-testid": "genai-span-tree" }).length, 1);
+
+    // 3. Sidebar hides /observatory for standard accounts and shows /observatory for developers
+    const personalWs = { kind: "personal", label: "Workspace", name: "demo", openSwitcher: () => {} };
+    await act(async () => {
+      stdSide = create(
+        React.createElement(
+          MemoryRouter,
+          { future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+          React.createElement(
+            WorkspaceSessionProviderForTest,
+            { isOwner: false, isDeveloper: false, accountTier: "standard" },
+            React.createElement(Sidebar, { workspace: personalWs }),
+          ),
+        ),
+      );
+      devSide = create(
+        React.createElement(
+          MemoryRouter,
+          { future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+          React.createElement(
+            WorkspaceSessionProviderForTest,
+            { isOwner: false, isDeveloper: true, accountTier: "developer" },
+            React.createElement(Sidebar, { workspace: personalWs }),
+          ),
+        ),
+      );
+    });
+    const stdLinks = stdSide.root.findAllByType("a").map((a) => a.props.href);
+    const devLinks = devSide.root.findAllByType("a").map((a) => a.props.href);
+    assert.equal(stdLinks.includes("/observatory"), false, "Standard account must NOT see /observatory nav link");
+    assert.equal(devLinks.includes("/observatory"), true, "Developer account must see /observatory nav link");
+  } finally {
+    if (stdTree) await act(async () => stdTree.unmount());
+    if (devTree) await act(async () => devTree.unmount());
+    if (stdSide) await act(async () => stdSide.unmount());
+    if (devSide) await act(async () => devSide.unmount());
+    globalThis.fetch = prevFetch;
+    setLocale(prevLocale);
   }
 });

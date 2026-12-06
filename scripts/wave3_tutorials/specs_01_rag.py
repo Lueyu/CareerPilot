@@ -49,20 +49,20 @@ SPECS_RAG = [
   <text x="670" y="142" text-anchor="middle" fill="#0f6251" font-size="22" font-weight="bold">➜</text>
   <rect x="688" y="42" width="188" height="196" rx="12" fill="#fff1f2" stroke="#fda4af"/>
   <text x="782" y="70" text-anchor="middle" fill="#9f1239" font-size="13.5" font-weight="bold">④ 主任把关 · 精排门控</text>
-  <text x="700" y="98" fill="#881337" font-size="12">Cross-Encoder 逐对精排</text>
-  <text x="700" y="122" fill="#881337" font-size="12">阈值 MIN_RERANK=0.235</text>
-  <text x="700" y="150" fill="#be123c" font-size="12" font-weight="bold">Recall@12: 0.9899</text>
-  <text x="700" y="172" fill="#be123c" font-size="12" font-weight="bold">MRR: 0.9914</text>
-  <text x="700" y="196" fill="#0f6251" font-size="11.5" font-weight="bold">超纲空引拒答率: 100%</text>
+  <text x="700" y="98" fill="#881337" font-size="12">真神经 Cross-Encoder 精排</text>
+  <text x="700" y="122" fill="#881337" font-size="12">Sigmoid 阈值 (Dev 40 题标定)</text>
+  <text x="700" y="150" fill="#be123c" font-size="12" font-weight="bold">Blind Recall@5: 0.8780</text>
+  <text x="700" y="172" fill="#be123c" font-size="12" font-weight="bold">多轮 Recall@12: 0.9167</text>
+  <text x="700" y="196" fill="#0f6251" font-size="11.5" font-weight="bold">超纲空引精确率: 100%</text>
 </svg>""",
-        "diagram_caption": "图注：每加一级组件都在冻结的 A4 72 题基准集（58 正例 + 14 超纲题，rag-a1-ablation-20261202.json）上跑出真实消融数据。",
+        "diagram_caption": "图注：v1 骨架（archive_v1_synthetic/rag-a1-ablation-20261202.json 已归档）已于第 5 波 A8/A9/A11 升级为真多格式父子索引 + 精确 Okapi BM25 + 512d ONNX HNSW + 真 Cross-Encoder；160 篇 / 2,028 子块零泄题 Blind Test 实测见 docs/benchmarks/rag-a1-industrial-v2-20261203.json。",
         "jargon_dict": [
-            ("Parent-Child Contextual Header（父子上下文页眉）", "切出来的每张小卡片开头强行印上「来自哪篇面经、哪个章节标题」，防止小卡片里写一句「它会导致死锁」却没人知道「它」是谁。"),
+            ("Parent-Child Contextual Header（父子上下文页眉）", "切出来的每张小卡片开头强行印上「来自哪篇文档、哪个章节标题」，防止小卡片里写一句「它会导致死锁」却没人知道「它」是谁。"),
             ("AST（抽象语法树）切块", "切 Python 代码时不按固定字数硬剁，而是顺着 class 和 def 函数边界整块拆下，绝不把一个函数劈成上下两半。"),
-            ("BM25 / PostgreSQL tsvector", "高级版关键词字面打分器，遇到「HNSW」「Outbox」这种硬核专有名词一抓一个准，词越稀罕权重越高。"),
-            ("pgvector HNSW", "PostgreSQL 里的多层高速公路向量索引，把句子变成 256 维坐标，就算用户把「防重放」说成「避免扣两次钱」也能靠距离近找出来。"),
+            ("Okapi BM25（精确词法打分）", "v1 早期仅用 PostgreSQL `ts_rank_cd`，第 5 波 A9 已升级为真正维护语料 IDF 与长度归一的精确 Okapi BM25，遇到专有名词一抓一个准。"),
+            ("pgvector HNSW (512d 真神经向量)", "PostgreSQL 里的多层高速公路向量索引：v1 曾用 256 维自指哈希向量占位，第 5 波 A8/A9 已替换为真 ONNX 神经网络 512 维稠密向量 + `hnsw.iterative_scan`，就算用户用口语同义改写也能精准召回。"),
             ("RRF（倒数排名融合，k=60）", "BM25 打分可能是 8.5，向量余弦是 0.82，俩分数没法直接相加；干脆只看各自排第几名，按 1/(60+名次) 折算成选票相加。"),
-            ("Cross-Encoder Rerank（交叉编码精排与阈值门控）", "把问题和前 50 份候选摆在一起逐字交叉比对，低于 0.235 分直接拦在门外返回空列表，绝不硬塞垃圾凑数。"),
+            ("Cross-Encoder Rerank（真神经网络交叉编码精排与阈值门控）", "v1 早期曾用 9 权重启发式公式占位，第 5 波 A9 已替换为真 ONNX Cross-Encoder，并在独立 40 题 Dev 集标定 Sigmoid 阈值，低于阈值直接拒答。"),
         ],
         "core_triple": {
             "metaphor": (
@@ -73,7 +73,7 @@ SPECS_RAG = [
             "story": [
                 "改造前（词法基线阶段），长面经无结构化切块、源码按 8000 字硬切，长文档后半截的追问细节极易丢失或失配。",
                 "更糟的是，候选人用大白话搜「怎么防止后台任务崩溃后重复扣用户的钱」，库里明明有篇讲「Assessment Outbox 幂等重放」的笔记，因为字面没出现原词，词法检索在口语同义改写子集上直接交了白卷（`colloquial_paraphrase` Recall@12 为 `0.0000`）！",
-                "换成结构化切块 + 页眉注入 + 双路 RRF + 精排门控后，72 道冻结评测题（58 正例 + 14 超纲题）总 Recall@12 从 `0.6379` 升至 `0.9899`，MRR 从 `0.5939` 升至 `0.9914`，口语同义改写子集直接从 `0.0000` 拉满到 `1.0000`！",
+                "A1 先搭起了父子上下文切块 + 增量落库 + 双路 RRF + 精排门控四阶工程骨架；随后第 5 波（A8/A9/A11）彻底清零 v1 的 `ts_rank_cd`、256 维哈希与 9 权重伪精排（旧 72 题报告已归档至 `archive_v1_synthetic/`），在 160 篇跨领域多格式文档（1,030 父块 / 2,028 子块）与 100 题 SHA-256 锁定零泄题盲测集上，五阶实测取得 Recall@5 `0.8780`、多轮代词追问 Recall@12 `0.9167`、超纲空引精确率 `1.0000`、跨租户泄漏 `0`！",
             ],
             "eng_summary": (
                 "记住这句话：工业级 RAG 的上限由「切块语义完整性（Contextual Chunking）」决定，"
@@ -95,18 +95,18 @@ SPECS_RAG = [
                 "spoken_walkthrough": [
                     "注意啊，重点来了！实测消融数据里藏着一个极真实的工程教训：词法基线在 14 道超纲无答案题上的空引精确率原本是 `0.8571`，但上了 `chunked_bm25` 和 `hybrid_rrf` 后，高召回副作用直接把超纲空引精确率砸到了 `0.5000`！",
                     "为什么？因为细粒度切块和稠密向量是个「老好人」——哪怕你问超纲题，它也会在题库里硬挑出局部擦边词或距离最近的切片塞给大模型，引发强行附会幻觉。",
-                    "所以我们在第四阶段 Cross-Encoder 逐对精排后设了一道校准硬门槛 `MIN_RERANK_SCORE = 0.235`：凡是精排分过不了 `0.235` 的候选一律清退，一举把 14 道超纲题的空引精确率从 `0.5000` 拉回到 `1.0000`（零污染），同时把 MRR 推高到 `0.9914`！",
+                    "所以在第四阶段神经 Cross-Encoder 逐对精排后，我们在物理隔离的 40 题 Dev 集上标定 Sigmoid 相关度门槛（绝不在盲测集上调参）：低于门槛的候选一律清退，在 100 题 Blind Test 的纯中文超纲题上稳稳守住 `1.0000` 空引精确率（零污染），同时把前 5 召回推高到 `0.8780`！",
                 ],
-                "golden_quote": "切块与向量双路天然偏向高召回而牺牲超纲拒答率（0.8571→0.5000）；必须在精排层配校准过的相关性下界门控（MIN_RERANK_SCORE=0.235），才能夺回 100% 空引精确率。",
+                "golden_quote": "切块与向量双路天然偏向高召回而牺牲超纲拒答率；必须在真 Cross-Encoder 精排层配 Dev 集独立标定的 Sigmoid 相关性下界门控，才能在 Blind Test 守住 100% 空引精确率。",
             },
         ],
         "tiny_code": {
             "real_files": [
-                "server/app/services/hybrid_rag.py",
-                "server/app/models/search_chunk.py",
-                "docs/benchmarks/rag-a1-ablation-20261202.json",
+                "server/app/ai/rag/pipeline.py",
+                "server/app/ai/rag/knowledge_retriever/",
+                "docs/benchmarks/rag-a1-industrial-v2-20261203.json",
             ],
-            "intro": "看 `hybrid_rag.py` 里把双路候选合成为 RRF 分数并经 `rerank_chunk_pair` 门控过滤的真实源码片段：",
+            "intro": "看检索管线里把双路候选合成为 RRF 分数并经精排门控过滤的核心骨架（第 5 波已升级为真神经 Cross-Encoder 精排与父块聚合）：",
             "snippet": """by_chunk_id: dict[int, dict[str, Any]] = {}
 for rank, r in enumerate(bm25_rows, start=1):
     entry = by_chunk_id.setdefault(int(r["id"]), {**r, "bm25_score": 0.0, "dense_sim": 0.0, "rrf_score": 0.0})
@@ -123,14 +123,13 @@ for c in fused_chunks:
                 ("for rank, r in enumerate(bm25_rows, start=1)", "字面管理员交出 BM25 候选，按 1/(60+名次) 投出第一张选票。"),
                 ("for rank, r in enumerate(dense_rows, start=1)", "向量老护士交出 HNSW 候选，同样按 1/(60+名次) 累加选票，双路共现切片冲顶。"),
                 ("ce_score = rerank_chunk_pair(question, ...)", "主任医师结合标题、父子页眉、正文与概念轴逐对精排打分。"),
-                ("if ce_score >= MIN_RERANK_SCORE", "低于 0.235 分的一律拦在门外，把超纲空引精确率从 0.5000 救回 1.0000！"),
+                ("if ce_score >= MIN_RERANK_SCORE", "低于 Dev 集标定门槛的一律拦在门外，在 100 题 Blind Test 守住 1.0000 超纲空引精确率！"),
             ],
         },
         "recite_30s": (
-            "在 CareerPilot 的资料库检索升级中，我没有直接套固定长度切块，而是基于 A4 冻结的 72 题基准集（58 正例 + 14 超纲题）分四阶段做消融验证："
-            "第一步按 Markdown 标题 QA 对和 Python AST 函数边界切块，并前置注入「来源-文档-领域-章节」父子上下文头，配合 content_sha256 做增量落库；"
-            "第二步用 jieba 分词建 PostgreSQL tsvector BM25 索引；第三步引入 pgvector HNSW 向量召回并用 RRF(k=60) 无参融合；"
-            "第四步加 Cross-Encoder 精排与 0.235 相关性阈值门控。最终 Recall@12 走完 0.6379→0.9167→0.9914→0.9899，MRR 从 0.5939 升至 0.9914，口语改写从 0.0000 升至 1.0000，超纲空引精确率从 0.5000 恢复至 1.0000（p50=21.04ms / p95=57.25ms）。"
+            "在资料库检索升级中，我按 v1 搭骨架、v2 全真化的两步推进：先落地父子上下文头切块、Python AST 切块、content_sha256 增量索引与 RRF(k=60) 融合接口，"
+            "随后在第 5 波彻底清零旧版词法/哈希近似，升级为真多格式解析 + Small-to-Big 父子异步索引 + 精确 Okapi BM25 ∥ 512d ONNX HNSW（带 iterative_scan）+ 真神经 Cross-Encoder 精排。"
+            "在 160 篇跨领域语料（1,030 父块 / 2,028 子块）与 100 题零泄题盲测集上，实测 Recall@5 达 0.8780、多轮代词追问 Recall@12 达 0.9167、超纲空引精确率 1.0000、跨租户泄漏 0。"
         ),
         "followups": [
             {
@@ -143,11 +142,12 @@ for c in fused_chunks:
                 ],
             },
             {
-                "q": "为什么四阶段消融里 `hybrid_rrf_rerank` 的 Recall@12（0.9899）比 `hybrid_rrf`（0.9914）微降了 0.0015，你们却坚持上线第 4 阶段？",
-                "why_ask": "考察真实实验权衡（Recall vs Precision/MRR）而非背假完美数据。",
-                "opening_line": "这正是四阶段真实消融的价值：用 0.0015 的极微小召回代价，换取了 MRR 从 0.9741 升至 0.9914 以及超纲空引精确率从 0.5000 跃升至 1.0000！",
+                "q": "为什么线上坚持保留 Cross-Encoder 精排阈值门控，哪怕它在本地 CPU 上会增加精排耗时？",
+                "why_ask": "考察真实实验权衡（Precision/拒答率 vs 延迟）而非背假完美数据。",
+                "opening_line": "因为双路召回天然偏高召回、容易对超纲问题塞进擦边片段；只有真神经 Cross-Encoder + Dev 集独立标定的 Sigmoid 门槛，才能在 100 题零泄题盲测里守住 1.0000 空引精确率。",
                 "points": [
-                    "实测四步演进非常清晰：词法基线（Recall@12 `0.6379` / MRR `0.5939` / p50 `7.15ms`）→ `chunked_bm25`（`0.9167` / `0.8546`）→ `hybrid_rrf`（`0.9914` / `0.9741`，口语改写 `0.0000→0.9750`，但超纲空引精确率跌至 `0.5000`）→ `hybrid_rrf_rerank`（`0.9899` / `0.9914`，口语改写 `1.0000`，超纲空引精确率 `1.0000`，p50 `21.04ms` / p95 `57.25ms`）。",
+                    "在 160 篇 / 2,028 子块工业级真语料盲测（`rag-a1-industrial-v2-20261203.json`）中，五阶消融把 Recall@5 推至 `0.8780`、多轮追问 Recall@12 推至 `0.9167`、超纲拒答精确率 `1.0000`、跨租户泄漏 `0`。",
+                    "我们同时也诚实测出本地 CPU 跑 ONNX Cross-Encoder 精排的真实耗时在秒级（见 E6 端到端实测），生产高并发可迁至独立 GPU/ONNX 推理服务。",
                 ],
             },
             {
@@ -160,8 +160,8 @@ for c in fused_chunks:
             },
         ],
         "red_lines": [
-            "离线评测与单机默认采用确定性校准双语特征哈希 + 概念轴混合嵌入（256 维），零外网 API 依赖即可复现消融指标；同时通过 `_CUSTOM_EMBEDDER` 预留了外挂云端 Embedding 模型的扩展口，面试时如实讲清这一本地优先设计即可。",
-            "代码切块目前对 Python 走原生 `ast` 语法树解析，对 TS/Go/SQL 走缩进与花括号结构块回退（尚未引入全量跨文件调用图，后者列在第 5 波 A5 冻结池）。",
+            "早期 v1 报告（`archive_v1_synthetic/rag-a1-ablation-20261202.json`）使用的 PG `ts_rank_cd`、256 维自指哈希向量与 9 权重启发式公式已彻底下线删除，严禁将其 `0.9914` 作为当前真 RAG 成绩引用；当前生产已升级为真 Okapi BM25 + 512d ONNX HNSW + 真 Cross-Encoder，全部数字以 `docs/benchmarks/rag-a1-industrial-v2-20261203.json` 为准。",
+            "代码切块目前对 Python 走原生 `ast` 语法树解析，对 TS/Go/SQL 走缩进与花括号结构块回退（尚未引入全量跨文件调用图，后者列在第 9 波 A5 冻结池）。",
         ],
     },
     {
@@ -275,7 +275,7 @@ score = round(rel * imp * dec, 6)""",
         },
         "recite_30s": (
             "针对长周期使用后记忆召回的「唯近因陷阱」，我实现了 A6 三维联合记忆排序模块 `memory_ranking.py`，替换了原先四处 `ORDER BY id DESC LIMIT N` 查询。"
-            "打分公式采用 `Relevance × Importance × TimeDecay`：相关性结合 256 维语义余弦、双语概念轴与分词重合度，并为全局求职目标与偏好提供身份锚点基线；"
+            "打分公式采用 `Relevance × Importance × TimeDecay`：相关性已于第 5 波 A10 升级为持久化 512 维 ONNX 神经向量 + PostgreSQL `pgvector` HNSW 下推召回（替代早期 256 维内存哈希），并为全局求职目标与偏好提供身份锚点基线；"
             "重要度按记忆类型与用户确认状态分级；时间衰减采用带非零渐近地板的分类型半衰期曲线（如 CareerGoal 半衰期 180 天、保底 0.72，做题观察 45 天、保底 0.45），"
             "既能在聊特定技术栈时精准唤醒数月前的相关薄弱点，又防止近期琐碎记录挤走核心求职目标。"
         ),
@@ -283,7 +283,7 @@ score = round(rel * imp * dec, 6)""",
             {
                 "q": "如果一个工作区未来攒了上万条记忆，全拉进 Python 算联合打分会慢吗？",
                 "why_ask": "考察单机规模预估与数据库下推扩展路径。",
-                "opening_line": "当前先在 SQL 层按 `workspace_id + status='ACTIVE'` 过滤并截候选集，百至千级活跃记忆耗时不到 2ms；上万规模已有清晰下推路径。",
+                "opening_line": "第 5 波 A10 已将 `memory_items.embedding_512` 落库并建 PostgreSQL `pgvector` HNSW 索引下推粗召回，再在应用层乘 `Importance × TimeDecay` 精排，彻底告别全表拉内存重算。",
                 "points": [
                     "个人备战工作区经冲突替代（supersede）后，有效 `ACTIVE` 记忆通常在几十到几百条量级，内存向量点积微秒级完成；",
                     "若扩展到多租户海量历史记忆，可直接复用 A1 的 `pgvector` HNSW 索引在 PG 内做 Top-100 粗召回，再在应用层乘 `Importance × TimeDecay` 精排。",

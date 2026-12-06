@@ -1,0 +1,51 @@
+{
+  "benchmark": "g11_multiprocess_metrics_verify",
+  "verified_at_utc": "2026-12-06T18:25:23.487839+00:00",
+  "passed": true,
+  "database_name": "careerpilot_g11_verify_20261207_022444_0ed2f3_test",
+  "processes": {
+    "harness_pid": 28852,
+    "worker_pid": 37832,
+    "api_pid": 13272,
+    "distinct_os_processes": true,
+    "api_bind": "http://127.0.0.1:65213",
+    "worker_id": "worker-g11-verify",
+    "worker_flushed_buckets": 4
+  },
+  "auth_matrix": {
+    "unauthenticated_status": 401,
+    "standard_user_status": 403,
+    "standard_user_error_code": "DEVELOPER_TIER_REQUIRED",
+    "developer_cookie_status": 200,
+    "developer_cookie_cache_control": "no-store",
+    "developer_bearer_status": 200,
+    "owner_pat_status": 200,
+    "owner_pat_cache_control": "no-store",
+    "revoked_developer_bearer_status": 403,
+    "revoked_developer_bearer_error_code": "DEV_TOKEN_REVOKED",
+    "revoked_developer_cookie_status": 401,
+    "revoked_developer_relogin_status": 403,
+    "revoked_developer_relogin_error_code": "DEV_TOKEN_REVOKED"
+  },
+  "worker_metrics_observed": {
+    "requests_assessment_grade_ok": 1.0,
+    "requests_assessment_grade_error": 1.0,
+    "requests_project_analysis_ok": 1.0,
+    "requests_knowledge_index_ok": 1.0,
+    "tokens_deepseek_prompt": 3600.0,
+    "tokens_deepseek_completion": 1000.0,
+    "tokens_deepseek_cached": 2400.0,
+    "tokens_zhipu_prompt": 900.0,
+    "duration_ms_sum_deepseek": 2070.0,
+    "duration_ms_sum_zhipu": 410.0,
+    "ttft_ms_sum_deepseek": 405.0,
+    "ttft_count_deepseek": 2.0,
+    "ttft_ms_sum_zhipu": 95.0,
+    "ttft_count_zhipu": 1.0,
+    "errors_deepseek_timeout": 1.0,
+    "cache_savings_cny_deepseek": 0.0072,
+    "cache_savings_cny_zhipu": 0.0006
+  },
+  "developer_and_owner_payloads_match": true,
+  "zero_web_llm_double_count": true
+}

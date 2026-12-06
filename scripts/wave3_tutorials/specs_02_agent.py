@@ -304,11 +304,11 @@ if inv.tool_name == "propose_study_note":
         "group": "轨道 3-A · 受限 ReAct 代理、受控写审批与轨迹评测",
         "priority": "P0",
         "title": "K1：不看期末总分，专查草稿纸步骤！20 任务多步 Agent 轨迹评测集",
-        "meta_note": "PR #106 (b046e26) · server/acceptance/trajectory_eval.py · agent-trajectory-k1-20261202.json",
+        "meta_note": "PR #106 (b046e26) 契约门禁 + K4 真模型 --mode live 实测 · deepseek-v4-pro 24/26 (92.31%) / Micro-F1 0.9841",
         "one_line_soul": (
-            "冻结 SHA-256 锁定的 20 道七大类多步 Agent 黄金轨迹题（零工具直答、单工具直查、跨源联合推理、改写重查恢复、坏参数自愈、三大 HITL 写提案与越权红线拦截），"
-            "用真正敏感于 Tool Schema 与 System Prompt 的规划器实跑真实 PostgreSQL 工具链，"
-            "量化证明受限 ReAct 完成率从朴素基线的 0.1000 提升至 1.0000，且当故意劣化 Schema 时分数诚实跌至 0.6500（零作弊自证）！"
+            "先在 K1 建好离线确定性引擎/Schema 回归契约门禁（故意劣化 Schema 分数从 1.00 跌至 0.65 自证防作弊），"
+            "再于第 7 波 K4 升级 26 任务跨行业评测集并在真实 `deepseek-v4-pro` + 隔离 PG16 跑通 `--mode live`："
+            "实测完成率 `24/26 (92.31%)`、工具 Micro-F1 `0.9841`、参数自愈 `3/3 (100%)`、HITL 拦截 `5/5 (100%)`，并如实归因 2 例坏例！"
         ),
         "reassurance": (
             "你在面试时说「我做了多步 ReAct + HITL」，90% 的资深面试官下一句必然是：「你怎么评测你的 Agent？总不能每次改句 Prompt 都靠人工聊两句看感觉吧？」"
@@ -330,21 +330,21 @@ if inv.tool_name == "propose_study_note":
   <text x="296" y="132" text-anchor="middle" fill="#0f6251" font-size="22" font-weight="bold">➜</text>
   <rect x="314" y="38" width="265" height="188" rx="12" fill="#fff8eb" stroke="#fcd34d"/>
   <text x="446" y="66" text-anchor="middle" fill="#92400e" font-size="13.5" font-weight="bold">⚙️ 真实隔离库 + 三策略对撞</text>
-  <text x="328" y="96" fill="#78350f" font-size="12">1. naive_uncalibrated: 完成率 0.10</text>
-  <text x="328" y="122" fill="#065f46" font-size="12" font-weight="bold">2. bounded_react_hitl_v2: 1.00</text>
-  <text x="328" y="148" fill="#be123c" font-size="12" font-weight="bold">3. schema_degraded 消融: 0.65</text>
+  <text x="328" y="96" fill="#78350f" font-size="12">1. 离线契约门禁: 1.00 vs 劣化 0.65</text>
+  <text x="328" y="122" fill="#065f46" font-size="12" font-weight="bold">2. deepseek-v4-pro: 24/26 (92.3%)</text>
+  <text x="328" y="148" fill="#be123c" font-size="12" font-weight="bold">3. deepseek-v4-flash: 19/26 (73.1%)</text>
   <text x="328" y="176" fill="#78350f" font-size="11.5">独立临时库 + 每策略独立 Workspace</text>
-  <text x="328" y="198" fill="#78350f" font-size="11.5">离线 selftest 封死一切公网 Socket</text>
+  <text x="328" y="198" fill="#78350f" font-size="11.5">双轨：CI 离线契约 + 真模型 --mode live</text>
   <text x="596" y="132" text-anchor="middle" fill="#0f6251" font-size="22" font-weight="bold">➜</text>
   <rect x="614" y="38" width="262" height="188" rx="12" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="745" y="66" text-anchor="middle" fill="#065f46" font-size="13.5" font-weight="bold">📊 四维硬核成绩单</text>
-  <text x="628" y="96" fill="#064e3b" font-size="12">• 工具选择 Micro/Macro F1: 1.0000</text>
-  <text x="628" y="120" fill="#064e3b" font-size="12">• 错误观察自愈成功率: 1.0000</text>
-  <text x="628" y="144" fill="#064e3b" font-size="12">• 禁用/越界拦截率: 1.0000</text>
-  <text x="628" y="168" fill="#064e3b" font-size="12">• 数据库副作用断言: 100% 吻合</text>
-  <text x="628" y="196" fill="#0f6251" font-size="11.5" font-weight="bold">真正测过程，而不只测最后一段话！</text>
+  <text x="745" y="66" text-anchor="middle" fill="#065f46" font-size="13.5" font-weight="bold">📊 K4 真模型硬核成绩单</text>
+  <text x="628" y="96" fill="#064e3b" font-size="12">• 工具选择 Micro-F1: 0.9841</text>
+  <text x="628" y="120" fill="#064e3b" font-size="12">• 参数错误自愈: 3/3 (100%)</text>
+  <text x="628" y="144" fill="#064e3b" font-size="12">• HITL/越界拦截: 5/5 (100%)</text>
+  <text x="628" y="168" fill="#064e3b" font-size="12">• 越权写/跨租户漏: 0 / 0</text>
+  <text x="628" y="196" fill="#0f6251" font-size="11.5" font-weight="bold">含 2 例真模型坏例归因 (K4-13/26)</text>
 </svg>""",
-        "diagram_caption": "图注：评测报告锁定在 docs/benchmarks/agent-trajectory-k1-20261202.json，支持离线 selftest 与线上真模型 live 双模式。",
+        "diagram_caption": "图注：离线契约基线已归档至 archive_v1_synthetic/agent-trajectory-k1-20261202.json；真实模型 --mode live 26 题成绩单见 docs/benchmarks/agent-trajectory-k4-live-20261207.json。",
         "jargon_dict": [
             ("Trajectory Evaluation（轨迹评测）", "不光看大模型最后回答得好不好听，而是像数学老师批改大题过程分一样，逐轮检查：该调的工具调了没（Recall）？不该碰的工具乱碰了没（Precision）？几步跑完的？"),
             ("Anti-Tautology Ablation（反同义反复自证消融）", "很多假评测脚本写成 `if task_id == 'T01': call_tool_A()`，就算你把生产工具描述全删光它也照拿 100 分！我们故意把工具描述挖空跑一次 `schema_degraded_ablation`，分数从 1.00 跌到 0.65，铁证证明评测器是真的在读生产 Schema！"),
@@ -377,19 +377,19 @@ if inv.tool_name == "propose_study_note":
                 "golden_quote": "在含可选工具的轨迹评测中，必须将 Precision 的合法集合（Required ∪ Optional）与 Recall 的必达集合（Required Only）解耦，既不惩罚合理深挖，也不纵容核心取证漏调。",
             },
             {
-                "title": "慢放 2：为什么要在 CI 里锁定离线 `selftest` 禁止联网，同时又保留 `live` 真模型评测入口？",
+                "title": "慢放 2：为什么把「CI 离线确定性契约门禁」与「真模型 `--mode live` 轨迹基准」严格分层，绝不混为一谈？",
                 "spoken_walkthrough": [
-                    "如果 CI 每次提交都真调外部商业大模型跑 20 道多步题，一来一次耗费几分钟和真金白银，二来上游 API 一旦抖动超时就会导致 CI 假红（Flaky CI）。",
-                    "所以借鉴 D1 Judge 评测的双轨范式：`selftest` 用 socket 猴补丁封死一切非 `127.0.0.1` 网络连接，验证受限 ReAct 引擎、数据库行锁、Schema 完整性与回归契约 100% 确定可复现；发版或换模型时，一条命令切 `--mode live` 即可跑出真实大模型轨迹成绩单。",
+                    "如果 CI 每次提交都真调外部商业大模型跑 26 道多步题，一来耗时耗钱，二来上游 API 一旦抖动就会导致 CI 假红；但反过来，如果把离线契约门禁跑出的 1.00 当成真模型能力吹出去，资深面试官一眼就能戳穿！",
+                    "所以严格双轨分层：离线契约门禁（禁外网 Socket）只测 ReAct 引擎、数据库行锁与 Schema 完整性；模型真实能力由第 7 波 K4 `--mode live` 在真模型上实测并诚实记录坏例归因。",
                 ],
-                "golden_quote": "将「确定性引擎/Schema 契约门禁（Offline Selftest）」与「模型能力基准（Live Eval）」分层，才能兼顾 CI 零抖动与模型升级可量化。",
+                "golden_quote": "把「确定性引擎/Schema 契约门禁」与「真模型 Live 轨迹基准」物理分层、分表汇报，才能兼顾 CI 零抖动与评测零水分。",
             },
         ],
         "tiny_code": {
             "real_files": [
                 "server/acceptance/trajectory_eval.py",
-                "server/acceptance/agent_trajectory_v1.json",
-                "docs/benchmarks/agent-trajectory-k1-20261202.json",
+                "server/acceptance/agent_trajectory_v2.json",
+                "docs/benchmarks/agent-trajectory-k4-live-20261207.json",
             ],
             "intro": "看 `trajectory_eval.py:score_task_outcome` 精确拆分工具 Precision 与 Recall 计分的真实源码：",
             "snippet": """called_unique = {s.tool_name for s in outcome.steps}
@@ -408,9 +408,9 @@ rec_tp = len(ok_unique & req_set)""",
             ],
         },
         "recite_30s": (
-            "为了不凭感觉调优 Agent，我在 K1 构建了 SHA-256 锁定的 20 任务 7 大类多步轨迹评测集（覆盖零工具直答、单工具直查、跨源联合推理、空结果改写重查、坏参数自愈、三大 HITL 写提案与越权红线拦截）。"
-            "评测器在独立临时 PostgreSQL 库中实跑真实 `run_bounded_react_loop` 与工具链，分别考核任务完成率、解耦可选工具后的 Micro/Macro F1、错误观察自愈率以及数据库真实副作用不变量。"
-            "受限 ReAct 策略完成率与 F1 均达 1.0000（对比朴素基线 0.1000），且故意劣化生产 Tool Schema 时跌至 0.6500，证明评测具备真实的回归拦截力。"
+            "为了不凭感觉调优 Agent，我建立了双轨多步轨迹评测体系：离线契约门禁确保引擎/Schema/行锁零退化（故意劣化 Tool Schema 分数诚实跌至 0.65）；"
+            "上线能力则用 26 题跨行业冻结集（覆盖多格式知识库检索、跨工具链、参数自愈、HITL 写审批与越权拦截）在真实大模型 + 隔离 PG16 实跑 `--mode live`："
+            "主力模型 `deepseek-v4-pro` 取得 24/26（92.31%）完成率、工具选择 Micro-F1 0.9841、参数自愈 3/3、HITL 拦截 5/5、越权写库 0，并针对 2 例真模型坏例做结构化归因。"
         ),
         "followups": [
             {
@@ -439,7 +439,7 @@ rec_tp = len(ok_unique & req_set)""",
             },
         ],
         "red_lines": [
-            "`docs/benchmarks/agent-trajectory-k1-20261202.json` 记录的是确定性 Schema 敏感规划器在真实 PG 工具链上的门禁基线（零 API 抖动）；若面试官问特定商业模型（如 DeepSeek-V3 / GPT-4o）的线上轨迹得分，说明可用 `--mode live` 实测并展示两者的定位差异。",
+            "原 v1 离线契约报告（`archive_v1_synthetic/agent-trajectory-k1-20261202.json`）的满分仅验证确定性引擎/Schema 契约，已归档，严禁冒充真模型得分；真实模型轨迹能力以 K4 `docs/benchmarks/agent-trajectory-k4-live-20261207.json` 为准（`deepseek-v4-pro` `24/26 = 92.31%`、`deepseek-v4-flash` `19/26 = 73.08%`，诚实披露 `K4-13` DSML 标记泄漏与 `K4-26` 轮数上限空输出两例坏例）。",
         ],
     },
 ]

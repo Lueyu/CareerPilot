@@ -1,6 +1,7 @@
 import { useT } from '../i18n';
 import React from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import { useWorkspaceSession } from './WorkspaceLogin';
 
 // —— v3.1 信息架构: 一级导航 5 项(合并页), 高级功能收进次级区 ——
 
@@ -48,6 +49,11 @@ export default function Sidebar({ workspace }: { workspace: SidebarWorkspace }) 
   const t = useT();
   const personal = workspace.kind === 'personal';
   const { pathname } = useLocation();
+  const { isDeveloper, accountTier, isOwner } = useWorkspaceSession();
+  const canInspectObservatory = isDeveloper || accountTier === 'developer' || isOwner;
+  const advancedItems = canInspectObservatory
+    ? ADVANCED
+    : ADVANCED.filter((n) => n.to !== '/observatory');
 
   const itemCls = (active: boolean) => `nav-item ${active ? 'active' : ''}`;
 
@@ -95,7 +101,7 @@ export default function Sidebar({ workspace }: { workspace: SidebarWorkspace }) 
         <>
           <div className="nav-adv-label">{t('shell.advanced')}</div>
           <nav className="nav nav-adv">
-            {ADVANCED.map((n) => (
+            {advancedItems.map((n) => (
               <NavLink
                 key={n.to}
                 to={n.to}

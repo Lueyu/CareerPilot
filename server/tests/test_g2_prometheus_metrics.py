@@ -223,7 +223,7 @@ def _collect_route_paths(router_or_app) -> set[str]:
 
 
 def test_g2_metrics_route_also_mounted_with_owner_guard():
-    from app.api.deps import require_local_owner
+    from app.api.deps import require_developer_or_owner
     from app.api.metrics import router as metrics_router
     from app.public_main import app as public_app
 
@@ -232,4 +232,4 @@ def test_g2_metrics_route_also_mounted_with_owner_guard():
     metrics_routes = [r for r in metrics_router.routes if getattr(r, "path", None) == "/metrics"]
     assert len(metrics_routes) == 1
     deps = [d.dependency for d in getattr(metrics_routes[0], "dependencies", ())]
-    assert require_local_owner in deps
+    assert require_developer_or_owner in deps

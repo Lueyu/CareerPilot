@@ -7,13 +7,14 @@ C3_SPEC = {
     "chapter": "4-A · 成本治理与首字延迟优化（C3 → E4）",
     "priority": "P1",
     "tier": "deep",
-    "meta_note": "PR #117 (e538850) · Cached Hit 85.69% · Grading Cache -80% 调用",
+    "meta_note": "PR #117 (e538850) + C10 真模型实测 · qwen4-max 94.16% / deepseek-v4-flash 67.37% · Grading Cache 2,757x 加速",
     "title": "Prompt 前缀缓存与确定性批改缓存：不改模型也能砍掉一半耗时与费用",
     "summary": (
         "把可变上下文后置、稳定系统前缀与工具定义锚定在前缀位置，按厂商方言精确投放 Anthropic "
         "`cache_control: ephemeral` 与 OpenAI `prompt_cache_key`，配合 PostgreSQL `assessment_judge_cache` "
-        "对相同「题目+作答+Rubric+模型指纹+Prompt版本」实现 0 模型调用复用；实测热轮次缓存命中率 `85.69%`，"
-        "批改外部调用降 `80%`（25→5）且 25/25 零分值漂移（p50 `87.44ms → 24.11ms`）。"
+        "对相同「题目+作答+Rubric+模型指纹+Prompt版本」实现 0 模型调用复用；旧版合成夹具报告（`85.69%`）已归档，"
+        "真公网 API 实测（`c10-prefix-cache-live-20261207.json`）：`qwen4-max` 热轮次 `cached_tokens` 命中 `94.16%`（总费用 `-49.09%`），"
+        "`deepseek-v4-flash` 命中 `67.37%`（总费用 `-53.11%`），隔离 PG16 评分缓存 `5/5 (100%)` 零漂移复现（`20,349ms → 7.38ms`，`2,757x` 加速）。"
     ),
     "pain_scene": {
         "scenario": (
@@ -43,8 +44,8 @@ C3_SPEC = {
   <text x="324" y="92" text-anchor="middle" fill="#152238" font-size="12" font-weight="bold">2. 方言按能力投放</text>
   <text x="324" y="112" text-anchor="middle" fill="#475569" font-size="11">Anthropic ephemeral / OpenAI key</text>
   <rect x="44" y="142" width="368" height="64" rx="8" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="228" y="168" text-anchor="middle" fill="#065f46" font-size="12.5" font-weight="bold">实测热轮次缓存命中率 85.69%（12,600 cached tok）</text>
-  <text x="228" y="190" text-anchor="middle" fill="#0f6251" font-size="11.5">计费按 cached_input_price_ratio 折算，省钱落 AgentMetric</text>
+  <text x="228" y="168" text-anchor="middle" fill="#065f46" font-size="12.5" font-weight="bold">真 API 实测命中：qwen4-max 94.16% / deepseek 67.37%</text>
+  <text x="228" y="190" text-anchor="middle" fill="#0f6251" font-size="11.5">总费用降 49%–53%，反例易变前缀命中 0.00%</text>
 
   <rect x="449" y="26" width="405" height="198" rx="12" fill="#fff8eb" stroke="#fcd34d"/>
   <text x="651" y="52" text-anchor="middle" fill="#92400e" font-size="13.5" font-weight="bold">第二层：确定性批改缓存（Grading Cache）</text>
@@ -55,8 +56,8 @@ C3_SPEC = {
   <text x="747" y="92" text-anchor="middle" fill="#152238" font-size="12" font-weight="bold">命中后 Rehydrate 校验</text>
   <text x="747" y="112" text-anchor="middle" fill="#475569" font-size="11">重绑 answer_revision_id + 引用重验</text>
   <rect x="467" y="142" width="368" height="64" rx="8" fill="#fff1f2" stroke="#fda4af"/>
-  <text x="651" y="168" text-anchor="middle" fill="#881337" font-size="12.5" font-weight="bold">5 题 × 5 轮调用 25 → 5（命中 80%，25/25 零漂移）</text>
-  <text x="651" y="190" text-anchor="middle" fill="#be123c" font-size="11.5">p50 延迟 87.44ms → 24.11ms；repair 轮强制 bypass</text>
+  <text x="651" y="168" text-anchor="middle" fill="#881337" font-size="12.5" font-weight="bold">真 PG16 批改缓存 5/5 (100%) 零漂移复用</text>
+  <text x="651" y="190" text-anchor="middle" fill="#be123c" font-size="11.5">耗时 20,349ms → 7.38ms (2,757x)；repair 轮强制 bypass</text>
 </svg>""",
         "diagram_caption": "图 C3-1：大模型 KV-Cache 前缀复用与评分表缓存的双层成本与延迟治理链路",
         "jargon": [
@@ -115,7 +116,7 @@ C3_SPEC = {
             "        return _validate_project_result(cached, payload)  # usage.model_calls == 0"
         ),
         "why_it_matters": (
-            "既在相同提交重评/回归测试时节省 80% 外部调用并把 p50 从 87.44ms 压到 24.11ms，又绝不在模型/Prompt/Rubric 变更时返回脏分值。"
+            "既在相同提交重评/回归测试时跳过外部模型调用（真实 PG16 实测 5/5 命中、耗时从 20,349ms 压到 7.38ms、0.0% 分值漂移），又绝不在模型/Prompt/Rubric 变更时返回脏分值。"
         ),
     },
     "code_walkthroughs": [
@@ -178,8 +179,8 @@ C3_SPEC = {
     "interview_combat": {
         "project_hook": (
             "我在做多轮 AI 面试辅导和批改系统时，专门做过两层计算节省：在线对话靠前缀锚点与方言适配器把首字与 Prefill 成本打下来，"
-            "离线/重复批改靠版本化 PostgreSQL 缓存表做到零外部调用复用。在我们的压测里，热轮次缓存命中率到 85.69%，"
-            "重复批改的场景调用次数降了 80%、p50 延迟从 87.44ms 降到 24.11ms，而且 25 次对比分值完全一致。"
+            "离线/重复批改靠版本化 PostgreSQL 缓存表做到零外部调用复用。我们在真实云端模型上做过零 Mock 的配对实测：固定稳定前缀后，热轮次缓存命中率在两家主流模型上分别达到 94.16% 和 67.37%，总调用成本下降 49% 到 53%（而反例里在前缀混入动态时间戳时命中率直接归零）；"
+            "重复批改表命中率 5/5、零分值漂移，平均耗时从 20.3 秒降到 7.38 毫秒。"
         ),
         "chains": [
             {
@@ -216,7 +217,8 @@ C3_SPEC = {
         ],
     },
     "honest_boundaries": [
-        "Prefix Caching 的 85.69% 热轮次命中率依赖本地可控前缀测试夹具按约定比例回吐 `cached_tokens`，真实公网多云端点的实际缓存命中时长受各厂商 5–10 分钟 TTL 驱逐窗口影响。",
+        "早期 v1 报告（`archive_v1_synthetic/e4-ttft-prefix-cache-20261203.json`）中的 `85.69%` 属于本地合成夹具验证，已归档下线；当前全部数字取自零 Mock 真上游 API 实测回执 `docs/benchmarks/c10-prefix-cache-live-20261207.json`（`synthetic_transport: false`）。",
+        "公网多云端点的实际缓存命中时长受各厂商 5–10 分钟 KV-Cache TTL 驱逐窗口与最小前缀 token 阈值（如 1,024 tokens）约束，超短对话不会触发前缀缓存。",
         "`assessment_judge_cache` 命中仅针对文本与结构维度完全一致的作答；用户只要改动任意标点导致 `answer_sha256` 变化即触发重新评分，不做语义近似模糊命中以免破坏评分严谨性。",
         "部分第三方 OpenAI-compatible 代理不回传 `prompt_tokens_details.cached_tokens`，此时指标稳妥记为 `0`（不虚构省钱数额）。",
     ],
@@ -227,13 +229,14 @@ E4_SPEC = {
     "chapter": "4-A · 成本治理与首字延迟优化（C3 → E4）",
     "priority": "P1",
     "tier": "deep",
-    "meta_note": "PR #119 (d8adcbd) · gather_sources p50 -46.4% · hybrid_rag p50 -62.9%",
-    "title": "TTFT 首字延迟拆解攻坚：独立只读子会话并发取证 + Hybrid RAG 热路径指纹跳过",
+    "meta_note": "PR #119 (d8adcbd) + E6 真千块级 PG16 实测 · 0 sleep · 并行隐藏 project/memory 仅 0.07ms 额外开销",
+    "title": "TTFT 首字延迟拆解攻坚：独立只读子会话并发取证 + 真千块级负载瓶颈解剖",
     "summary": (
-        "用独立只读数据库子会话把原先串行在单会话上的项目证据、用户记忆与 JD 取证改为 `asyncio.gather` 并发执行，"
-        "同时用单次紧凑 SQL 聚合指纹 + LRU 缓存让未变更工作区的 `hybrid_rag` 同步跳过全量表扫描；"
-        "配对 A/B 实测：并发取证 p50 耗时 `349.87ms → 187.38ms`（`1.87x`），Hybrid RAG 同步路径 `61.72ms → 22.87ms`（`2.70x`），"
-        "命中工作区指纹缓存后跳过全量表扫描。"
+        "用独立只读数据库子会话把原先串行在单会话上的知识库、项目证据与用户记忆取证改为 `asyncio.gather` 并发执行，"
+        "同时用单次紧凑 SQL 聚合指纹 + LRU 缓存让未变更工作区的增量同步跳过全量表扫描；"
+        "旧版含人工 sleep 的合成报告（`187.38ms`/`2.70x`）已归档，真千块级 PG16（215 篇 / 2,083 子块 512d HNSW）+ 真流式 LLM 配对 A/B（`e6-ttft-live-20261207.json`，`synthetic_sleep_ms: 0`）实测："
+        "并发取证把 `project (15.29ms)` 与 `memory (25.75ms)` 完整隐藏进最慢分支 `knowledge (2386.93ms)`（仅 `0.07ms` 调度开销，gather P50 `2592.30ms → 2387.00ms`），"
+        "端到端 TTFT P50 `3481.68ms → 3260.01ms`（`-221.67ms`），并诚实暴露真正主瓶颈在本地 CPU ONNX 精排（`~2.4s`）与上游 LLM 首字耗时（`~0.75–0.93s`）。"
     ),
     "pain_scene": {
         "scenario": (
@@ -253,16 +256,16 @@ E4_SPEC = {
         "svg_diagram": """<svg viewBox="0 0 880 245" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="E4 串行改并发取证与指纹快路径对比">
   <rect x="8" y="8" width="864" height="229" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
   <rect x="26" y="24" width="828" height="86" rx="12" fill="#fff1f2" stroke="#fda4af"/>
-  <text x="44" y="48" fill="#881337" font-size="13" font-weight="bold">改造前 · 单 AsyncSession 迫使串行排队（349.87ms p50）+ 热路径重复全表对账（61.72ms p50）</text>
+  <text x="44" y="48" fill="#881337" font-size="13" font-weight="bold">改造前 · 单 AsyncSession 迫使三路串行排队（gather P50 2592.30ms · 端到端 TTFT 3481.68ms）</text>
   <rect x="44" y="60" width="230" height="36" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-  <text x="159" y="83" text-anchor="middle" fill="#152238" font-size="12">1. 取用户记忆 (~110ms)</text>
+  <text x="159" y="83" text-anchor="middle" fill="#152238" font-size="12">1. 查用户记忆 HNSW (~25.8ms)</text>
   <rect x="294" y="60" width="250" height="36" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-  <text x="419" y="83" text-anchor="middle" fill="#152238" font-size="12">2. 取项目代码证据 (~175ms)</text>
-  <rect x="564" y="60" width="210" height="36" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
-  <text x="669" y="83" text-anchor="middle" fill="#152238" font-size="12">3. 查最新 JD (~65ms)</text>
+  <text x="419" y="83" text-anchor="middle" fill="#152238" font-size="12">2. 查项目代码证据 (~15.3ms)</text>
+  <rect x="564" y="60" width="240" height="36" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="684" y="83" text-anchor="middle" fill="#152238" font-size="12">3. 查 2,083 子块 RAG (~2387ms)</text>
 
   <rect x="26" y="124" width="828" height="98" rx="12" fill="#ecfdf5" stroke="#6ee7b7"/>
-  <text x="44" y="148" fill="#065f46" font-size="13" font-weight="bold">改造后 · 独立只读子会话并发 gather（187.38ms p50，1.87x）+ 单次指纹跳过（22.87ms p50，2.70x）</text>
+  <text x="44" y="148" fill="#065f46" font-size="13" font-weight="bold">改造后 · 独立只读子会话并发 gather（P50 2387.00ms，0.07ms 开销）· 端到端 TTFT 3260.01ms（-221.67ms）</text>
   <rect x="44" y="160" width="245" height="46" rx="8" fill="#ffffff" stroke="#6ee7b7"/>
   <text x="166" y="180" text-anchor="middle" fill="#065f46" font-size="12" font-weight="bold">子会话 A: memory + 指纹</text>
   <text x="166" y="197" text-anchor="middle" fill="#475569" font-size="11">独立只读连接 · 无锁并行</text>
@@ -296,7 +299,7 @@ E4_SPEC = {
             (
                 "全局用后台定时任务异步重建 `SearchChunk`，检索时完全不做同步检查",
                 "用户刚上传完面经或修改笔记，立刻在聊天里提问就会搜不到最新内容（写后读不一致）。",
-                "单条轻指纹 + LRU（22.87ms）：未改数据 1 次轻量指纹查询通过；一旦发现任意哈希或行数变化立即当场增量补齐切片，兼具强一致与快速度。",
+                "单条轻指纹 + LRU：未改数据 1 次轻量指纹查询跳过全量扫描；一旦发现任意哈希或行数变化立即当场增量补齐切片，兼具强一致与快速度。",
             ),
             (
                 "为了强行并发直接把父级 `AsyncSession` 传进 `asyncio.gather`",
@@ -328,7 +331,7 @@ E4_SPEC = {
             "raw_results = await asyncio.gather(*(tasks[k] for k in keys))"
         ),
         "why_it_matters": (
-            "配对基准测试里并发分支使 `_gather_sources` p50 从 `349.87ms` 降到 `187.38ms`（1.87x 加速），彻底避免了共用 AsyncSession 的连接竞态崩溃。"
+            "在零人工 sleep 的真实 2,083 子块 PostgreSQL 16 + 真流式模型 AB/BA 配对实测中，独立只读子会话并发把 project（15.29ms）与 memory（25.75ms）完整藏进最慢分支 knowledge（2386.93ms），仅引入 0.07ms 调度开销且 0 次读时写库，端到端 TTFT P50 净降 221.67ms，同时彻底避免共用 AsyncSession 的连接竞态崩溃。"
         ),
     },
     "code_walkthroughs": [
@@ -379,15 +382,16 @@ E4_SPEC = {
             "annotations": [
                 ("L291-L386", "`_workspace_sync_fingerprint` 在 `begin_nested()` 内计算 `Question`/`Skill`/`ImportSession`/`StudyNote`/`SearchChunk` 的行数与 `hashtext` 聚合元组，异常则回退安全全量比对。"),
                 ("L399", "缓存键带引擎 URL、工作区 ID 与 `pgvector` 状态，彻底隔离测试库/多实例/多工作区。"),
-                ("L402-L405", "指纹完全吻合直接 LRU `move_to_end` 并返回 `fast_path: True`，p50 从 61.72ms 降至 22.87ms（2.7x）。"),
+                ("L402-L405", "指纹完全吻合直接 LRU `move_to_end` 并返回 `fast_path: True`，读路径严格跳过全量增量表扫描与 DB 写入。"),
             ],
         },
     ],
     "interview_combat": {
         "project_hook": (
             "我在优化 AI 助手首字延迟时没有只盯着模型侧流式输出，而是先给后端取证前置链路打了精确分枝耗时，"
-            "查出两大瓶颈：项目代码取证、记忆和 JD 串行排队，以及 RAG 热路径每次同步都要全量扫库。我把多路取证改成独立只读子会话 `asyncio.gather`，"
-            "又给 RAG 加了基于 PostgreSQL `hashtext` 聚合的单往返指纹快路径，把并发取证 p50 从 349.87ms 降到 187.38ms、热路径 RAG 从 61.72ms 降到 22.87ms。"
+            "把知识库检索、项目代码取证、用户记忆召回改成独立只读子会话 `asyncio.gather` 并发执行，并把索引写入彻底解耦到后台 Worker 消除读路径写库。"
+            "在真实 2,000+ 子块 PostgreSQL 16 和真实公网流式模型上做零假睡 AB/BA 配对实测：并发扇出把项目取证和记忆召回完全藏进了最慢的知识库精排分支里（仅 0.07ms 调度开销），端到端首字延迟 P50 净降约 222ms；"
+            "同时分枝打点也诚实定位出真正的下一阶段主瓶颈在本地 CPU ONNX Cross-Encoder 精排（约 2.4 秒）和上游模型网络首字耗时（0.75–0.93 秒），后续提速方向一目了然。"
         ),
         "chains": [
             {
@@ -424,7 +428,8 @@ E4_SPEC = {
         ],
     },
     "honest_boundaries": [
-        "1.87x 与 2.70x 加速数字是在本地隔离 PostgreSQL 上关闭/开启开关的配对 A/B 实测值（`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`），公网大模型真实推理时的总体 TTFT 改善比例仍受上游模型首 token 生成耗时占比限制。",
+        "早期 v1 报告（`archive_v1_synthetic/e4-ttft-prefix-cache-20261203.json`）中的 `1.87x / 2.70x` 含人工 `asyncio.sleep`，已归档下线；当前全部数字取自零假睡真实 2,083 子块 PG16 + 真流式 LLM 实测回执 `docs/benchmarks/e6-ttft-live-20261207.json`（`synthetic_sleep_ms: 0`）。",
+        "真千块级实测明确暴露了 Amdahl 定律约束：本地 CPU 上跑神经 Cross-Encoder 精排占了 `~2.4s`，上游模型自身网络 TTFT 占 `~0.75–0.93s`，因此并发取证在总体 TTFT 上的净收益是 `3481.68ms → 3260.01ms`（`-221.67ms`），要再压缩 1 秒以上需把精排迁到 GPU/专用 ONNX 推理服务或精简精排候选数。",
         "`_workspace_sync_fingerprint` 依赖 PostgreSQL 特有函数 `hashtext`，若未来迁移至非 PG 数据库需对应替换为便携式聚合表达式。",
         "并发派生 2–3 个只读子会话会在高 QPS 下短暂增加连接池峰值占用，部署时需保持数据库连接池大小至少为并发工作槽数的 3 倍以上。",
     ],
