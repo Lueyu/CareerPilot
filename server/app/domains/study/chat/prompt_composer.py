@@ -80,6 +80,9 @@ def _compose_request(turn, trace, language: Locale):
     persisted_summary = load_rolling_summary(context)
     if persisted_summary is not None:
         request_data["rolling_summary"] = persisted_summary
+    core_memories = turn.get("core_memories") or []
+    if core_memories:
+        request_data["session_memory"] = core_memories
     instruction = "\n".join((
         teaching_prompt(action, language),
         generation_message("study_chat.context_contract", language),
@@ -191,6 +194,49 @@ def _compose_request(turn, trace, language: Locale):
     proactive_diagram = wants_teaching_diagram(action, question)
     if proactive_diagram:
         turn_directives["proactive_diagram"] = localized_message("blocks.proactive", language)
+    import_staging = context.get("interview_import")
+    if isinstance(import_staging, dict) and (import_staging.get("items") or []):
+        staged_items = import_staging.get("items") or []
+        active_idx = max(0, min(len(staged_items) - 1, int(import_staging.get("active_index", 0))))
+        active_q = staged_items[active_idx]
+        request_data["interview_import_staging"] = {
+            "source_label": import_staging.get("source_label"),
+            "parse_mode": import_staging.get("parse_mode"),
+            "total": len(staged_items),
+            "active_question_number": active_idx + 1,
+            "active_question": {
+                "order_no": active_q.get("order_no", active_idx + 1),
+                "title": active_q.get("title"),
+                "skill_key": active_q.get("suggested_skill_key"),
+                "is_duplicate": active_q.get("is_duplicate_of") is not None,
+                "teach_status": active_q.get("teach_status"),
+            },
+            "checklist": [
+                {
+                    "n": it.get("order_no", i + 1),
+                    "title": str(it.get("title") or "")[:120],
+                    "status": it.get("teach_status", "pending"),
+                    "duplicate": it.get("is_duplicate_of") is not None,
+                    "selected": bool(it.get("selected_to_save")),
+                }
+                for i, it in enumerate(staged_items[:20])
+            ],
+        }
+        if not import_staging.get("committed_at"):
+            turn_directives["interview_import_coach"] = (
+                f"The user has an active extracted interview checklist ({len(staged_items)} questions) in this chat. "
+                f"Currently focused on Question #{active_idx + 1}: {active_q.get('title')!r}. "
+                "Walk through ONLY this single question in depth (never dump answers for all questions at once). "
+                "Autonomously invoke 0..3 visual teaching tools (`render_diagram`, `render_table`, `render_step_stepper`, "
+                "`render_interview_playbook`, `render_analogy_card`, `render_code_block`, `render_micro_check`, etc.) "
+                "when diagrams, comparisons, or answer skeletons deepen understanding. "
+                "If this is the first turn after upload, briefly list the numbered 1..N extracted question titles first, "
+                "then dive straight into Question #1. "
+                "If the user asks for the next question ('下一题') or a specific number ('讲第4题'), call "
+                "`advance_import_question` first so the persisted checklist updates. "
+                "When all questions are covered or the user asks to save/select questions into the bank, call "
+                "`advance_import_question(open_commit_card=True)` so they can check & commit right inside chat."
+            )
     if turn_directives:
         request_data["turn_directives"] = turn_directives
     artifact = action if action in ("diagram", "demo") and not TEXT_ONLY.search(question) else None

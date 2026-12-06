@@ -15,6 +15,7 @@ from app.ai.memory.long_term.conflict import _default_rank_memories
 from app.ai.memory.long_term.taxonomy import (
     BANK_REVIEW_FEEDBACK_TYPE,
     CHAT_MEMORY_TYPES,
+    CORE_MEMORY_TOKEN_BUDGET,
     PROJECT_TYPES,
     eligible,
     load_review_feedback,
@@ -31,11 +32,16 @@ def _format_memory_payload(row: MemoryItem, score: float) -> tuple[str, dict[str
     payload: dict[str, Any] = {
         "memory_id": row.id,
         "type": row.mtype,
+        "tier": getattr(row, "tier", MemoryItem.TIER_LONG_TERM),
         "content": row.content[:900],
         "provenance": provenance,
         "revision": row.revision,
         "relevance_score": round(score, 4),
     }
+    if getattr(row, "slot_key", None):
+        payload["slot_key"] = row.slot_key
+    if getattr(row, "expires_at", None):
+        payload["expires_at"] = row.expires_at.isoformat()
     if row.confirmed_at:
         payload["confirmed_at"] = row.confirmed_at.isoformat()
     if row.source_ref:
@@ -166,6 +172,166 @@ async def build_memory_context(
                     excerpts.append(item)
 
     return excerpts
+
+
+def estimate_core_memory_tokens(
+    items: Sequence[MemoryItem],
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+) -> int:
+    core_payload = [
+        {
+            "id": m.id,
+            "type": m.mtype,
+            "slot": getattr(m, "slot_key", None) or (m.meta or {}).get("slot"),
+            "content": (m.content or "")[:400],
+        }
+        for m in items
+        if getattr(m, "tier", None) == MemoryItem.TIER_CORE and eligible(m)
+    ]
+    if not core_payload:
+        return 0
+    return DEFAULT_TOKEN_COUNTER.count_text(
+        json.dumps(core_payload, ensure_ascii=False),
+        provider=provider,
+        model=model,
+    ).tokens
+
+
+async def build_layered_memory_context(
+    session: AsyncSession,
+    workspace_id: int,
+    *,
+    query: str = "",
+    project_id: int | None = None,
+    skill_ids: Sequence[int] = (),
+    core_token_budget: int = CORE_MEMORY_TOKEN_BUDGET,
+    recall_token_budget: int = 750,
+    max_recall_items: int = 8,
+    provider: str | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """Build 3-Tier memory context:
+    - `core_memories`: always-on Global Core items (<= 500 tokens) injected into `system` prompt `<session_memory>`.
+    - `recalled_excerpts`: on-demand Long-Term + active Short-Term items (<= 750 tokens) for `<context_materials>`.
+    """
+    if not isinstance(session, AsyncSession):
+        return {
+            "core_memories": [],
+            "core_tokens": 0,
+            "core_ids": [],
+            "recalled_excerpts": [],
+            "recalled_ids": [],
+            "all_memory_ids": [],
+        }
+
+    rows = await load_eligible_active_memories(
+        session,
+        workspace_id,
+        project_id=project_id,
+        query=query,
+    )
+    if not rows:
+        return {
+            "core_memories": [],
+            "core_tokens": 0,
+            "core_ids": [],
+            "recalled_excerpts": [],
+            "recalled_ids": [],
+            "all_memory_ids": [],
+        }
+
+    # Layer 1: Global Core (strict budget, sorted by importance desc, id asc for stable KV-Cache prefix)
+    core_rows = sorted(
+        [r for r in rows if getattr(r, "tier", None) == MemoryItem.TIER_CORE],
+        key=lambda r: (-float(getattr(r, "importance", 0.8) or 0.8), int(r.id or 0)),
+    )
+    core_memories: list[dict[str, Any]] = []
+    core_ids: list[int] = []
+    core_tokens = 0
+    for row in core_rows:
+        entry = {
+            "id": row.id,
+            "type": row.mtype,
+            "slot": getattr(row, "slot_key", None) or (row.meta or {}).get("slot"),
+            "content": (row.content or "")[:360],
+            "provenance": memory_provenance(row),
+        }
+        cost = DEFAULT_TOKEN_COUNTER.count_text(
+            json.dumps(entry, ensure_ascii=False),
+            provider=provider,
+            model=model,
+        ).tokens
+        if core_memories and core_tokens + cost > core_token_budget:
+            continue
+        core_tokens += cost
+        core_memories.append(entry)
+        if row.id is not None:
+            core_ids.append(row.id)
+
+    core_id_set = set(core_ids)
+
+    # Layer 2 & 3: Long-Term Semantic + Active Short-Term Working (excluding items already pinned in Core)
+    recall_candidates = [r for r in rows if r.id not in core_id_set]
+    ranked = await asyncio.to_thread(_default_rank_memories, recall_candidates, query) if recall_candidates else []
+
+    recalled_excerpts: list[dict[str, Any]] = []
+    recalled_ids: list[int] = []
+    used_tokens = 0
+    for row, score in ranked[: max_recall_items * 2]:
+        if len(recalled_excerpts) >= max_recall_items:
+            break
+        label, payload, provenance = _format_memory_payload(row, score)
+        item = excerpt("user_memory", row.id, label, payload, provenance)
+        serialized = json.dumps(item, ensure_ascii=False)
+        cost = DEFAULT_TOKEN_COUNTER.count_text(serialized, provider=provider, model=model).tokens
+        if recalled_excerpts and used_tokens + cost > recall_token_budget:
+            continue
+        if not recalled_excerpts and cost > max(recall_token_budget, 256):
+            payload["content"] = row.content[:320]
+            item = excerpt("user_memory", row.id, label, payload, provenance)
+            cost = DEFAULT_TOKEN_COUNTER.count_text(
+                json.dumps(item, ensure_ascii=False), provider=provider, model=model
+            ).tokens
+        used_tokens += cost
+        recalled_excerpts.append(item)
+        if row.id is not None:
+            recalled_ids.append(row.id)
+
+    # Scoped bank review feedback when asking about question drafting / bank review
+    if skill_ids and used_tokens < recall_token_budget and re.search(
+        r"(?:出题|草稿题|审题|题库生成|审核反馈|draft\s+question|question\s+generation)",
+        query or "",
+        re.I,
+    ):
+        skill_keys = list(
+            (await session.scalars(select(Skill.key).where(Skill.id.in_(list(skill_ids))))).all()
+        )
+        if skill_keys:
+            cases = await load_review_feedback(session, workspace_id, skill_keys, query=query)
+            if cases:
+                item = excerpt(
+                    "user_memory",
+                    0,
+                    f"题库审核历史偏好 ({BANK_REVIEW_FEEDBACK_TYPE})",
+                    {"cases": cases[:3], "boundary_note": "仅用于出题风格参考"},
+                    "user_statement",
+                )
+                cost = DEFAULT_TOKEN_COUNTER.count_text(
+                    json.dumps(item, ensure_ascii=False), provider=provider, model=model
+                ).tokens
+                if used_tokens + cost <= recall_token_budget:
+                    recalled_excerpts.append(item)
+
+    return {
+        "core_memories": core_memories,
+        "core_tokens": core_tokens,
+        "core_ids": core_ids,
+        "recalled_excerpts": recalled_excerpts,
+        "recalled_ids": recalled_ids,
+        "all_memory_ids": [*core_ids, *recalled_ids],
+    }
 
 
 async def get_user_memory(

@@ -14,6 +14,7 @@ MAX_PINNED_FACTS = 24
 MAX_FACT_CHARS = 180
 
 FactCategory = Literal[
+    "user_identity",
     "target_role",
     "format_constraint",
     "technical_scope",
@@ -53,6 +54,16 @@ ROLLING_SUMMARY_SYSTEM = (
 _CLAUSE_SPLIT_RE = re.compile(r"(?:\n+|(?<=[。！？；;!?]))\s*")
 
 _FACT_EXTRACTORS: tuple[tuple[FactCategory, str, re.Pattern[str]], ...] = (
+    (
+        "user_identity",
+        "user_identity",
+        re.compile(
+            r"(?:(?:我叫|我是|本人是|名字是)[\u4e00-\u9fffA-Za-z0-9_·-]{1,24}|"
+            r"(?:这个|本)系统的?(?:开发者|作者|负责人|维护者|架构师)|"
+            r"\b(?:my\s+name\s+is|i\s+am\s+(?:the\s+)?(?:developer|creator|author|owner|maintainer))\b)",
+            re.I,
+        ),
+    ),
     (
         "target_role",
         "target_role",
@@ -126,6 +137,8 @@ def _rejection_target(clause: str) -> str | None:
 
 
 def _slot_key(category: FactCategory, prefix: str, clause: str) -> str:
+    if category == "user_identity":
+        return "user_identity"
     if category == "target_role":
         return "target_role"
     if category == "format_constraint":

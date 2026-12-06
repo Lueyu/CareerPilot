@@ -4,7 +4,7 @@ import time
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
@@ -112,7 +112,7 @@ def message_item(
         "id", "request_id", "role", "content", "status", "action", "sources",
         "created_at", "attempt", "error", "model", "project_id")}
     item.update({k: v for k, v in (row.coach or {}).items() if k in (
-        "blocks", "tool_proposals", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail")})
+        "blocks", "tool_proposals", "memory_events", "attachments", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail")})
     if live_invocations is not None and isinstance(item.get("tool_proposals"), list):
         hydrated = []
         for p in item["tool_proposals"]:
@@ -247,12 +247,18 @@ async def detail(session_id: int, session: Db, ws: Owner):
         }
         for fb in fb_rows
     }
-    return {
+    from app.domains.study.import_staging import hydrate_import_staging
+
+    hydrated_import = await hydrate_import_staging(session, ws.id, row)
+    payload = {
         **session_item(row),
         "conditional_workflow": cond_wf,
         "messages": [message_item(m, live_by_inv_id, feedback_by_msg_id) for m in messages],
         "exam_reports": list(reports),
     }
+    if hydrated_import is not None:
+        payload["context"] = {**(payload.get("context") or {}), "interview_import": hydrated_import}
+    return payload
 
 
 @router.patch("/{session_id}")
@@ -861,3 +867,220 @@ async def submit_message_feedback(
         "note": fb.note,
         "updated_at": fb.updated_at.isoformat() if fb.updated_at else now_utc.isoformat(),
     }
+
+
+# ---------------- Sub-project A: Immersive In-Chat Interview Import & Guided Staging ----------------
+
+
+class ImportStagingPatchReq(Input):
+    active_index: int | None = Field(default=None, ge=0, le=50)
+    mark_covered_index: int | None = Field(default=None, ge=0, le=50)
+    toggle_item_id: PositiveId | None = None
+    selected_to_save: bool | None = None
+    select_all_new: bool | None = None
+    skip_duplicates: bool | None = None
+    show_commit_card: bool | None = None
+    edits: dict[int, dict[str, str]] | None = None
+
+
+class ImportStagingCommitReq(Input):
+    item_ids: list[PositiveId] = Field(min_length=1, max_length=50)
+    edits: dict[int, dict[str, str]] | None = None
+
+
+@router.post("/{session_id}/import-materials", status_code=202)
+async def import_chat_materials(
+    session_id: int,
+    tasks: BackgroundTasks,
+    session: Db,
+    ws: Owner,
+    files: list[UploadFile] = File(default=[]),
+    pasted_text: str = Form(default=""),
+    instruction: str = Form(default=""),
+    company: str = Form(default=""),
+    level: str = Form(default=""),
+    request_id: str = Form(default=""),
+    accept_language: Annotated[str | None, Header()] = None,
+):
+    """Upload images/PDF/DOCX/MD/TXT or pasted interview text directly inside `/chat/:id`.
+
+    Fast-extracts deduplicated questions into persisted session staging (`StudySession.context['interview_import']`),
+    records the user message with attachment chips, and triggers the AI's first guided teaching turn.
+    """
+    from uuid import uuid4
+    from app.domains.study.import_staging import MAX_CHAT_IMPORT_FILES, parse_and_stage_chat_materials
+
+    submitted_at = time.monotonic()
+    if len(files) > MAX_CHAT_IMPORT_FILES:
+        raise HTTPException(400, f"单次最多上传 {MAX_CHAT_IMPORT_FILES} 个附件")
+
+    raw_items: list[tuple[str, bytes]] = []
+    for f in files:
+        data = await f.read()
+        if not data:
+            continue
+        if len(data) > 50 * 1024 * 1024:
+            raise HTTPException(413, f"文件 {f.filename} 超过大小限制")
+        raw_items.append((f.filename or "upload", data))
+
+    row = await owned(session, ws.id, session_id, lock=True)
+    await expire_generations(session, row.id)
+    if row.status != "active":
+        raise HTTPException(409, localized_message("errors.resume_the_study_session_before_continuing"))
+    if await session.scalar(
+        select(StudyMessage.id).where(StudyMessage.session_id == row.id, StudyMessage.status == "generating").limit(1)
+    ):
+        raise HTTPException(409, localized_message("errors.a_reply_is_still_being_generated_wait_for_it"))
+
+    staging = await parse_and_stage_chat_materials(
+        session,
+        ws,
+        row,
+        raw_items=raw_items,
+        pasted_text=pasted_text,
+        company=company.strip() or None,
+        level=level.strip() or None,
+    )
+
+    req_id = (request_id or "").strip() or f"chat-import-{uuid4().hex[:16]}"
+    q_count = len(staging.get("items") or [])
+    user_text = (instruction or "").strip() or (
+        f"我上传了面经资料（{staging['source_label']}，共识别 {q_count} 题）。"
+        "请先列出 1..N 题干清单，然后从第 1 题开始一题一题给我精讲，按需配图或答题卡，讲完再由我决定哪些题入库。"
+    )
+    if row.title in {localized_message("session.new", "zh-CN"), localized_message("session.new", "en")}:
+        row.title = f"面经精讲 · {staging['source_label']}"[:80]
+    row.context = {**row.context, "topic": row.context.get("topic") or staging["source_label"]}
+    row.updated_at = datetime.now(timezone.utc)
+
+    parent = await session.scalar(
+        select(StudyMessage)
+        .where(StudyMessage.session_id == row.id, StudyMessage.status == "completed")
+        .order_by(StudyMessage.id.desc())
+        .limit(1)
+    )
+    mode = row.context.get("mode", "auto")
+    user_msg = StudyMessage(
+        session_id=row.id,
+        role="user",
+        action="explain",
+        content=user_text[:8000],
+        project_id=row.context.get("project_id"),
+        request_id=req_id,
+        status="completed",
+        coach={
+            "mode": mode,
+            "parent_message_id": parent.id if parent else None,
+            "attachments": staging.get("attachments") or [],
+            "import_id": staging["import_id"],
+        },
+    )
+    session.add(user_msg)
+    await session.flush()
+
+    language = negotiated_language(accept_language) if accept_language else request_language()
+    corr_id = current_correlation_id()
+    trace_hdr = current_trace_id()
+    admission = await admit_generation(session, ws.id)
+    coach = {
+        "mode": mode,
+        "response_language": language,
+        "parent_message_id": user_msg.id,
+        "trace": {
+            "stage": "queued",
+            "calls": [],
+            "request_id": req_id,
+            "workspace_id": ws.id,
+            "admission": admission,
+        },
+    }
+    if corr_id:
+        coach["trace"]["correlation_id"] = corr_id
+    if trace_hdr:
+        coach["trace"]["trace_id"] = trace_hdr
+    generation_event(coach["trace"], "accepted", 1)
+
+    reply = StudyMessage(
+        session_id=row.id,
+        role="assistant",
+        action="explain",
+        content="",
+        sources=[],
+        project_id=row.context.get("project_id"),
+        request_id=req_id,
+        status="generating",
+        expires_at=lease_deadline(),
+        coach=coach,
+    )
+    session.add(reply)
+    await session.flush()
+    tasks.add_task(
+        generate_reply,
+        reply.id,
+        reply.attempt,
+        submitted_at=submitted_at,
+        accepted_at=time.monotonic(),
+        correlation_id=corr_id or None,
+        trace_id=trace_hdr or None,
+    )
+    await session.commit()
+    return {
+        **ticket(user_msg.id, reply),
+        "session_id": row.id,
+        "import_staging": staging,
+    }
+
+
+@router.get("/{session_id}/import-staging")
+async def get_chat_import_staging(session_id: int, session: Db, ws: Owner):
+    from app.domains.study.import_staging import hydrate_import_staging
+
+    row = await owned(session, ws.id, session_id)
+    staging = await hydrate_import_staging(session, ws.id, row)
+    return {"staging": staging}
+
+
+@router.patch("/{session_id}/import-staging")
+async def patch_chat_import_staging(
+    session_id: int,
+    body: ImportStagingPatchReq,
+    session: Db,
+    ws: Owner,
+):
+    from app.domains.study.import_staging import update_import_staging
+
+    row = await owned(session, ws.id, session_id, lock=True)
+    staging = await update_import_staging(
+        session,
+        ws.id,
+        row,
+        active_index=body.active_index,
+        mark_covered_index=body.mark_covered_index,
+        toggle_item_id=body.toggle_item_id,
+        selected_to_save=body.selected_to_save,
+        select_all_new=body.select_all_new,
+        skip_duplicates=body.skip_duplicates,
+        show_commit_card=body.show_commit_card,
+        edits=body.edits,
+    )
+    await session.commit()
+    return {"staging": staging}
+
+
+@router.post("/{session_id}/import-staging/commit")
+async def commit_chat_import_staging(
+    session_id: int,
+    body: ImportStagingCommitReq,
+    session: Db,
+    ws: Owner,
+):
+    from app.domains.study.import_staging import commit_import_staging
+
+    row = await owned(session, ws.id, session_id, lock=True)
+    return await commit_import_staging(
+        session,
+        ws,
+        row,
+        item_ids=body.item_ids,
+        edits=body.edits,
+    )

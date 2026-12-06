@@ -7,6 +7,7 @@ from app.ai.harness.tools.registry import (
     register_read_only_tools,
     register_visual_tools_provider,
 )
+from app.domains.learning.autonomous_memory_tools import AUTONOMOUS_MEMORY_TOOL_SPECS
 from app.domains.learning.hitl_proposals import (
     HITL_PROPOSAL_TOOL_SPECS,
     _commit_memory_proposal,
@@ -16,6 +17,7 @@ from app.domains.study.agent_tools import (
     READ_ONLY_TOOL_SPECS as DEFAULT_READ_ONLY_SPECS,
     _commit_study_note_proposal,
 )
+from app.domains.study.agent_tools.import_tools import IMPORT_STAGING_TOOL_SPECS
 from app.domains.study.teaching_tools import MAX_VISUAL_BLOCKS, TEACHING_VISUAL_TOOLS, validate_visual_tool_call
 
 
@@ -26,6 +28,10 @@ def register_default_agent_tools() -> None:
         validate_visual_tool_call,
         max_blocks=MAX_VISUAL_BLOCKS,
     )
+    for spec in AUTONOMOUS_MEMORY_TOOL_SPECS:
+        register_agent_tool(spec)
+    for spec in IMPORT_STAGING_TOOL_SPECS:
+        register_agent_tool(spec)
     for spec in HITL_PROPOSAL_TOOL_SPECS:
         register_agent_tool(spec)
     register_hitl_committer('propose_study_note', _commit_study_note_proposal)

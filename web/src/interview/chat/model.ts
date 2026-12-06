@@ -70,6 +70,7 @@ export interface MessageTrace {
   };
   spans?: MessageTraceSpan[];
   steps?: MessageTraceStep[];
+  live_tool_steps?: Array<{ tool: string; status: string; duration_ms?: number }>;
   [key: string]: unknown;
 }
 export type Intent =
@@ -207,6 +208,69 @@ export interface MessageFeedbackData {
   updated_at?: string | null;
 }
 
+export type MemoryTier = "core" | "long_term" | "short_term";
+
+export interface MemoryEvent {
+  memory_id: number;
+  action: "created" | "updated" | "merged" | "promoted" | "forgotten" | string;
+  mtype: string;
+  tier: MemoryTier | string;
+  slot_key?: string | null;
+  content: string;
+  expires_at?: string | null;
+  mention_count?: number;
+  superseded_id?: number | null;
+  superseded_preview?: string | null;
+  promoted_from?: string | null;
+  reason?: string;
+}
+
+export interface ChatAttachmentMeta {
+  name: string;
+  kind?: "image" | "document" | string;
+  mode?: "vision" | "ocr_fallback" | "doc_rich" | "text" | string;
+  size_bytes?: number;
+  dimensions?: string | null;
+  chars?: number;
+  error?: string | null;
+}
+
+export interface ImportStagingItem {
+  item_id: number;
+  order_no: number;
+  title: string;
+  suggested_skill_key?: string | null;
+  is_duplicate_of?: number | null;
+  teach_status: "pending" | "teaching" | "covered" | string;
+  selected_to_save: boolean;
+  db_status?: string;
+  saved_question_id?: number | null;
+  saved_short_code?: string | null;
+}
+
+export interface ImportStagingCommittedSummary {
+  committed_count: number;
+  merged_count: number;
+  skipped_count: number;
+  question_ids: number[];
+  committed_at: string;
+  background_enriching?: boolean;
+}
+
+export interface ImportStagingState {
+  import_id: number;
+  short_code?: string;
+  source_label: string;
+  parse_mode: "vision" | "ocr_fallback" | "doc_rich" | "text" | string;
+  attachments?: ChatAttachmentMeta[];
+  active_index: number;
+  show_commit_card?: boolean;
+  committed_at?: string | null;
+  committed_summary?: ImportStagingCommittedSummary | null;
+  source_review?: { flagged?: boolean; matches?: unknown[]; truncated?: boolean } | null;
+  items: ImportStagingItem[];
+}
+
 export interface Message {
   workflow?: WorkflowMessageScope;
   feedback?: MessageFeedbackData | null;
@@ -224,6 +288,8 @@ export interface Message {
   action?: string;
   blocks?: TeachingBlock[];
   tool_proposals?: ToolProposalBlock[];
+  memory_events?: MemoryEvent[];
+  attachments?: ChatAttachmentMeta[];
   library_inventory?: LibraryInventory;
   model?: string | null;
   trace?: MessageTrace | null;
@@ -238,6 +304,7 @@ export interface Session {
   context: {
     interview_workflow?: WorkflowRun;
     project_subagent_state?: ProjectSubagentState;
+    interview_import?: ImportStagingState;
     project_id?: number;
     topic?: string;
   };

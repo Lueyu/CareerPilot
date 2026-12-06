@@ -1,7 +1,8 @@
-"""跨领域长期记忆分类常量、资格门控（eligibility）、来源归因与审核偏好读取。"""
+"""跨领域长期记忆分类常量、3-Tier 分层规则、资格门控（eligibility）、来源归因与审核偏好读取。"""
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +16,22 @@ BANK_REVIEW_FEEDBACK_TYPE = 'BankReviewFeedback'
 MAX_REVIEW_CASES = 8
 MAX_REVIEW_EXCERPT = 1200
 
+DEFAULT_SHORT_TERM_TTL_DAYS = 14
+SHORT_TERM_AUTO_PROMOTE_MENTIONS = 3
+CORE_MEMORY_TOKEN_BUDGET = 500
+
+VALID_MEMORY_TIERS: frozenset[str] = frozenset(
+    {MemoryItem.TIER_CORE, MemoryItem.TIER_LONG_TERM, MemoryItem.TIER_SHORT_TERM}
+)
+
+CORE_DEFAULT_TYPES: frozenset[str] = frozenset({"Identity", "StandingRule"})
+SHORT_TERM_DEFAULT_TYPES: frozenset[str] = frozenset({"WorkingFocus"})
+
 CHAT_MEMORY_TYPES: tuple[str, ...] = (
+    "Identity",
+    "StandingRule",
+    "WorkingFocus",
+    "EpisodicNote",
     "CareerGoal",
     "Preference",
     "LearningPreference",
@@ -27,8 +43,39 @@ CHAT_MEMORY_TYPES: tuple[str, ...] = (
     "Feedback",
 )
 
+# System-evidenced observation types are never autonomously created/overwritten by chat tools or consolidator.
+SYSTEM_PROTECTED_TYPES: frozenset[str] = frozenset(
+    {
+        "LearningObservation",
+        "ProjectUnderstanding",
+        "ProjectIssue",
+        TASK_COMPLETION_TYPE,
+        BANK_REVIEW_FEEDBACK_TYPE,
+    }
+)
+
+AUTONOMOUS_WRITABLE_TYPES: frozenset[str] = frozenset(
+    {
+        "Identity",
+        "StandingRule",
+        "WorkingFocus",
+        "EpisodicNote",
+        "CareerGoal",
+        "Preference",
+        "LearningPreference",
+        "ProjectDecision",
+        "KnowledgeGapSignal",
+        "Feedback",
+    }
+)
+
 SINGLETON_SLOTS: frozenset[str] = frozenset(
     {
+        "user_identity",
+        "user_role",
+        "user_background",
+        "pref_communication_style",
+        "pref_response_format",
         "career_target_role",
         "career_salary",
         "pref_explanation_style",
@@ -39,11 +86,41 @@ SINGLETON_SLOTS: frozenset[str] = frozenset(
         "proj_queue",
         "proj_llm_gateway",
         "proj_rag",
+        "working_focus",
     }
 )
 
 
-def eligible(row: MemoryItem) -> bool:
+def default_tier_for_mtype(mtype: str) -> str:
+    if mtype in CORE_DEFAULT_TYPES:
+        return MemoryItem.TIER_CORE
+    if mtype in SHORT_TERM_DEFAULT_TYPES:
+        return MemoryItem.TIER_SHORT_TERM
+    return MemoryItem.TIER_LONG_TERM
+
+
+def normalize_tier(tier: str | None, mtype: str) -> str:
+    cleaned = (tier or "").strip().lower()
+    if cleaned in VALID_MEMORY_TIERS:
+        return cleaned
+    return default_tier_for_mtype(mtype)
+
+
+def is_expired(row: MemoryItem, *, now: datetime | None = None) -> bool:
+    exp = getattr(row, "expires_at", None)
+    if exp is None:
+        return False
+    ref = now or datetime.now(timezone.utc)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=timezone.utc)
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    return exp <= ref
+
+
+def eligible(row: MemoryItem, *, now: datetime | None = None) -> bool:
+    if is_expired(row, now=now):
+        return False
     return (
         row.mtype not in (TASK_COMPLETION_TYPE, BANK_REVIEW_FEEDBACK_TYPE)
         and row.status == 'ACTIVE'

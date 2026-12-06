@@ -87,6 +87,86 @@ def _parse_response_tool_calls(raw_calls: Any) -> tuple[ToolCallItem, ...]:
     return tuple(parsed)
 
 
+_VISION_MODEL_PATTERNS = (
+    "gpt-4o",
+    "gpt-4.1",
+    "gpt-4.5",
+    "gpt-5",
+    "o1",
+    "o3",
+    "o4",
+    "gemini-",
+    "claude-3",
+    "claude-4",
+    "qwen-vl",
+    "qwen2-vl",
+    "qwen2.5-vl",
+    "qwen3-vl",
+    "glm-4v",
+    "glm-4.5v",
+    "doubao-vision",
+    "step-1v",
+    "pixtral",
+    "llava",
+    "internvl",
+)
+
+_DATA_IMAGE_URL_PREFIXES = (
+    "data:image/png;base64,",
+    "data:image/jpeg;base64,",
+    "data:image/jpg;base64,",
+    "data:image/webp;base64,",
+    "data:image/gif;base64,",
+)
+MAX_INLINE_IMAGE_DATA_URL_CHARS = 14_000_000  # ~10 MiB decoded
+
+
+def model_supports_vision(cfg: Mapping[str, Any] | None) -> bool:
+    """Return True when the configured model supports OpenAI-compatible `image_url` inputs."""
+    if not isinstance(cfg, Mapping):
+        return False
+    explicit = cfg.get("vision")
+    if isinstance(explicit, bool):
+        return explicit
+    model_name = str(cfg.get("model") or "").strip().lower()
+    if not model_name:
+        return False
+    return any(pat in model_name for pat in _VISION_MODEL_PATTERNS)
+
+
+def _normalize_multimodal_content(parts: Sequence[Any]) -> list[dict[str, Any]]:
+    if not 1 <= len(parts) <= 12:
+        raise ValueError("multimodal content must contain 1..12 parts")
+    out: list[dict[str, Any]] = []
+    for part in parts:
+        if not isinstance(part, Mapping):
+            raise ValueError("multimodal content part must be a mapping")
+        ptype = part.get("type")
+        if ptype == "text":
+            txt = part.get("text")
+            if not isinstance(txt, str):
+                raise ValueError("text content part requires string text")
+            out.append({"type": "text", "text": txt})
+        elif ptype == "image_url":
+            img = part.get("image_url")
+            if not isinstance(img, Mapping):
+                raise ValueError("image_url content part requires mapping")
+            url = img.get("url")
+            if (
+                not isinstance(url, str)
+                or not url.startswith(_DATA_IMAGE_URL_PREFIXES)
+                or len(url) > MAX_INLINE_IMAGE_DATA_URL_CHARS
+            ):
+                raise ValueError("image_url must be a bounded inline data:image/*;base64 URL")
+            detail = img.get("detail", "auto")
+            if detail not in ("auto", "low", "high"):
+                detail = "auto"
+            out.append({"type": "image_url", "image_url": {"url": url, "detail": detail}})
+        else:
+            raise ValueError(f"unsupported multimodal part type: {ptype!r}")
+    return out
+
+
 def normalize_messages(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Validate and normalize a multi-turn OpenAI-compatible messages sequence."""
     if not isinstance(messages, Sequence) or isinstance(messages, (str, bytes)) or not 1 <= len(messages) <= 256:
@@ -109,6 +189,8 @@ def normalize_messages(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, 
             if not normalized_calls:
                 raise ValueError("assistant tool_calls cannot be empty")
             msg: dict[str, Any] = {"role": "assistant", "content": content, "tool_calls": normalized_calls}
+        elif role == "user" and isinstance(content, list):
+            msg = {"role": "user", "content": _normalize_multimodal_content(content)}
         else:
             if not isinstance(content, str):
                 raise ValueError(f"{role} content must be a string")
