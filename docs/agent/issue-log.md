@@ -332,3 +332,34 @@
 ## A1/A4/A6/H4 (v2) · 2026-12-03 · DONE
 - 结论：完成战役 1 工业级多格式知识库与四阶段混合检索 v2 升级——落地 100% 宽松协议多格式版面感知解析（PDF 字号标题还原/双栏重排/表格提取/扫描件 RapidOCR + Office/PPTX 备注/HTML/IPYNB/AST）、读写解耦父子分离切块（~1500 字父块 + ~310 字句重叠子块 + 跨块表头自动重复）、前置多轮指代改写、精确 Robertson-Walker Okapi BM25（k1=1.2, b=0.75）+ bge-small-zh-v1.5 512d HNSW（iterative_scan=relaxed_order）+ 文档级 MaxP RRF(k=20) + bge-reranker-base Cross-Encoder 精排及 A6 记忆持久化 512d 向量重排；交付普通用户零术语阅读界面与 Owner 签发开发者令牌门禁（cp_dev_live_...）Smoked Obsidian 调试透视抽屉。在 160 篇多格式文档（2,028 子块）与 100 题零泄漏盲测集上 Recall@5 达 0.8780（超越单路 BM25 0.8659）、多轮追问 Recall@12 由 0.5833 升至 0.9167、超纲空引精确率由 0.1111 升至 1.0000（跨租户泄漏 0）。
 - 证据：docs/benchmarks/rag-a1-industrial-v2-20261203.json
+
+## H9 · 2026-12-07 · DONE
+- 结论：PR #135 已合入 dev 并经四层模块化重构与隔离 PG16 复验通过：standard/developer 账号分层、Owner 签发 HMAC-SHA256 开发者令牌（吊销即 403 DEV_TOKEN_REVOKED）、本人 workspace_id 归属门禁与前后端双态脱敏隔离（test_battle1_schema_and_auth_tokens + battle1-role-split-kb.test.mjs 全绿）
+- PR：https://github.com/Lueyu/CareerPilot/pull/135
+- 验证 SHA：502163b
+- 证据：server/tests/test_battle1_schema_and_auth_tokens.py
+
+## A8 · 2026-12-07 · DONE
+- 结论：PR #135 落地 100% 宽松协议多格式版面感知解析（KNOWLEDGE_POLICY 50MB/300页/50万字）与 Small-to-Big 父子分离异步索引（~1500字父块/~310字句重叠子块+跨块表头复写），本次补齐独立 project_worker FOR UPDATE SKIP LOCKED + fencing_token 索引排水并经隔离 PG16 复验全绿
+- PR：https://github.com/Lueyu/CareerPilot/pull/135
+- 验证 SHA：502163b
+- 证据：server/tests/test_battle1_indexer_and_memory_vectors.py
+
+## A9 · 2026-12-07 · DONE
+- 结论：PR #135/138/152 落地纯只读四阶段真神经 Hybrid RAG v2：门控多轮指代改写 + 精确 Robertson-Walker Okapi BM25 (k1=1.2,b=0.75) + bge-small-zh-v1.5 512d HNSW (iterative_scan=relaxed_order) + 文档级 MaxP RRF(k=20) + bge-reranker-base Cross-Encoder 精排与 Dev 集标定阈值，隔离 PG16 复验全绿
+- PR：https://github.com/Lueyu/CareerPilot/pull/135
+- 验证 SHA：502163b
+- 证据：docs/benchmarks/rag-a1-industrial-v2-20261203.json
+- 遗留/后续：embed_text_256 仅剩 routing/vector_tier.py 一处引用，将于第 7 波 B10 彻底删除
+
+## A10 · 2026-12-07 · DONE
+- 结论：PR #135 落地 memory_items.embedding_512 持久化 512d 神经向量列与 pgvector HNSW 索引，替代旧 256d 假哈希向量与 Python 内存重算，隔离 PG16 test_a6_persistent_memory_embeddings_and_pgvector_recall 复验通过，解锁第 6 波 C8
+- PR：https://github.com/Lueyu/CareerPilot/pull/135
+- 验证 SHA：502163b
+- 证据：server/tests/test_battle1_indexer_and_memory_vectors.py
+
+## A11 · 2026-12-07 · DONE
+- 结论：PR #135 交付 160 篇多格式真语料（1,030 父块 / 2,028 子块，0 自指泄题）与物理隔离 40 Dev / 100 SHA-256 锁定 Blind Test 五阶消融：Recall@5 0.8780（超越单路 BM25 0.8659）、多轮追问 Recall@12 0.5833->0.9167、超纲空引精确率 0.1111->1.0000、跨租户泄漏 0
+- PR：https://github.com/Lueyu/CareerPilot/pull/135
+- 验证 SHA：502163b
+- 证据：docs/benchmarks/rag-a1-industrial-v2-20261203.json

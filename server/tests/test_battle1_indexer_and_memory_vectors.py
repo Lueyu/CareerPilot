@@ -215,3 +215,40 @@ async def test_a6_persistent_memory_embeddings_and_pgvector_recall(db_session, t
     )
     ranked = rank_memories_hybrid(candidates, "分布式节点网络分区重连后任期号飙升怎么防打断主节点")
     assert ranked[0][0].id == m_target.id
+
+
+@pytest.mark.asyncio
+async def test_a8_standalone_worker_claims_and_reindexes_expired_knowledge_job(db_session, test_workspace):
+    from datetime import datetime, timedelta, timezone
+    from app.ai.rag.knowledge_indexer import process_next_knowledge_index_job
+    from app.db import SessionLocal
+
+    doc = KnowledgeDocument(
+        workspace_id=test_workspace.id,
+        source_kind="uploaded_file",
+        title="Standalone Worker Recovery Guide",
+        file_name="worker-guide.md",
+        file_suffix=".md",
+        file_size_bytes=256,
+        raw_sha256="a" * 64,
+        parsed_markdown="# Lease Recovery\n\nPostgreSQL FOR UPDATE SKIP LOCKED prevents duplicate worker indexing.",
+        status=KnowledgeDocument.STATUS_INDEXING,
+        progress_pct=50,
+        lease_owner="crashed-worker",
+        lease_until=datetime.now(timezone.utc) - timedelta(minutes=5),
+        fencing_token=1,
+    )
+    db_session.add(doc)
+    await db_session.commit()
+    doc_id = doc.id
+
+    ran = await process_next_knowledge_index_job(SessionLocal, "standalone-worker-1")
+    assert ran is True
+
+    db_session.expire_all()
+    refreshed = await db_session.get(KnowledgeDocument, doc_id)
+    assert refreshed is not None
+    assert refreshed.status == KnowledgeDocument.STATUS_READY
+    assert refreshed.fencing_token >= 2
+    assert refreshed.child_chunk_count >= 1
+    assert refreshed.lease_owner is None

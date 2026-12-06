@@ -7,6 +7,7 @@ from app.ai.rag.knowledge_indexer.chunk_builder import (
 from app.ai.rag.knowledge_indexer.jobs import (
     create_pending_knowledge_document,
     index_study_note_by_id,
+    process_next_knowledge_index_job,
     recover_interrupted_knowledge_jobs,
     schedule_study_note_index,
     shutdown_knowledge_tasks,
@@ -37,6 +38,7 @@ __all__ = [
     "index_study_note_by_id",
     "ingest_knowledge_document_bytes",
     "jobs",
+    "process_next_knowledge_index_job",
     "recover_interrupted_knowledge_jobs",
     "reindex_knowledge_document",
     "schedule_study_note_index",
