@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.ai.rsi.bad_cases import build_rsi_pull_bundle
 from app.db import get_session
@@ -123,3 +123,5 @@ async def test_feedback_switch_and_revoke_supersede_diagnostics_and_feed_ux_rsi(
             assert active_diags_after == []
     finally:
         app.dependency_overrides.pop(get_session, None)
+        await db_session.execute(delete(TelemetryEvent).where(TelemetryEvent.client_id == "client_test_01"))
+        await db_session.commit()
