@@ -95,9 +95,9 @@ SPECS_MEMORY = [
         ],
         "tiny_code": {
             "real_files": [
-                "server/app/services/memory_context.py",
+                "server/app/ai/memory/long_term/",
                 "server/app/api/v1/memory.py",
-                "docs/benchmarks/memory-c5-lifecycle-20261202.json",
+                "docs/benchmarks/c8-memory-nli-20261207.json",
             ],
             "intro": "看 `memory_context.py` 中处理同槽位冲突检测并构造 `CANDIDATE` 记忆的真实源码：",
             "snippet": """slot = str(raw.get("slot") or infer_memory_slot(mtype, content))
@@ -153,7 +153,7 @@ row = MemoryItem(
             },
         ],
         "red_lines": [
-            "回合后提取器默认采用高信噪比确定性槽位抽取（零额外 LLM 账单开销），避免每聊一句话都多调一次付费大模型；同时支持在聊天中由 Agent 主动调用 `propose_memory_candidate` 发起结构化审批卡片。",
+            "C5 先搭好了只读安全、CANDIDATE 隔离审批、`supersedes_id` 演化链与下游级联失效底座；第 6 波 C8 已删除旧固定句式正则与写死槽位，升级为异步受限结构化抽取 + 512d PG HNSW 语义召回 + 开放域 NLI 冲突判定（`ADD|SUPERSEDE|NOOP`，真模型实测提取 16/16、NLI 12/12，见 `docs/benchmarks/c8-memory-nli-20261207.json`）。",
         ],
     },
 ]

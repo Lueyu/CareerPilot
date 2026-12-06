@@ -7,12 +7,13 @@ C2_SPEC = {
     "chapter": "4-B · 长程记忆不失真与上下文溢出隔离（C2 + D6）",
     "priority": "P1",
     "tier": "deep",
-    "meta_note": "PR #120 (6bbca6f) · 长程约束保留率 0% → 100% (7/7) · C3 前缀不变性",
+    "meta_note": "PR #120 (6bbca6f) + C9 真 LLM 升级 · 跨行业 24 轮约束保留 24/24 (100%) vs 旧 4/24 (16.67%) · 2.62x 压缩",
     "title": "长对话滚轮压缩：永不截断的 Pinned Facts 钉子户与 Epoch 分块 Rolling Summary",
     "summary": (
-        "抛弃固定字符 slice `[:180]` 的暴力失忆做法，改用确定性槽位提取生成永不裁剪的 `Pinned Facts`（支持否定词/纠正词自动废止旧槽位），"
-        "并对超窗旧对话按固定 Epoch 块做增量 `Rolling Summary`——保持同一 Epoch 内部已有摘要与钉死事实字节级不变以兼容 KV-Cache 前缀缓存；"
-        "24 轮 48 条消息三档预算基准测试中，传统方案保留率 `0/7 (0.0%)`，本方案 `7/7 (100.0%)`。"
+        "抛弃固定字符 slice `[:180]` 的暴力失忆做法，搭建永不裁剪的 `Pinned Facts`（支持否定/更正自动废止旧槽位）"
+        "与固定 Epoch 块增量 `Rolling Summary` 骨架——保持同一 Epoch 内部已有摘要与钉死事实字节级不变以兼容 KV-Cache 前缀缓存；"
+        "后续 C9 彻底删除 v1 固定正则提取器，升级为 Epoch 边界受限结构化增量抽取（`PinnedFactDeltaBatch`）；"
+        "旧版正则基准（`7/7`）已归档，真模型 `deepseek-v4-flash` 四行业 × 24 轮（96 轮，58 次真调用，`c9-long-context-live-20261207.json`）实测：紧缩预算约束保留率 `24/24 (100%)` 对比旧方案 `4/24 (16.67%)`、更正驱逐 `4/4 (100%)`、压缩比 `2.62x`（省 `61.77%` Token）、同 Epoch 前缀稳定 `64/64 (100%)`。"
     ),
     "pain_scene": {
         "scenario": (
@@ -37,12 +38,12 @@ C2_SPEC = {
   <text x="40" y="124" fill="#be123c" font-size="12" font-weight="bold">• 否定纠正自动驱逐旧矛盾槽位</text>
   <text x="40" y="148" fill="#0f6251" font-size="12" font-weight="bold">• 预算紧张时永不裁剪该区</text>
   <rect x="40" y="168" width="230" height="40" rx="8" fill="#ffffff" stroke="#6ee7b7"/>
-  <text x="155" y="193" text-anchor="middle" fill="#065f46" font-size="12" font-weight="bold">24 轮约束保留: 7/7 (100%)</text>
+  <text x="155" y="193" text-anchor="middle" fill="#065f46" font-size="12" font-weight="bold">真 LLM 4 行业保留: 24/24 (100%)</text>
 
   <rect x="304" y="26" width="272" height="198" rx="12" fill="#eef4ff" stroke="#93c5fd"/>
   <text x="440" y="52" text-anchor="middle" fill="#1e3a8a" font-size="13.5" font-weight="bold">Zone 2 · Epoch Rolling Summary</text>
   <text x="320" y="80" fill="#334155" font-size="12">• 仅当旧消息满 1 个 Epoch 块才压缩</text>
-  <text x="320" y="102" fill="#1d4ed8" font-size="12" font-weight="bold">• 同 Epoch 内 16/16 轮前缀 SHA 恒定</text>
+  <text x="320" y="102" fill="#1d4ed8" font-size="12" font-weight="bold">• 同 Epoch 内 64/64 轮前缀 SHA 恒定</text>
   <text x="320" y="124" fill="#334155" font-size="12">• 有模型走 structured summary，</text>
   <text x="320" y="144" fill="#334155" font-size="12">  无模型自动降级确定性规则合并</text>
   <rect x="320" y="168" width="240" height="40" rx="8" fill="#ffffff" stroke="#93c5fd"/>
@@ -55,7 +56,7 @@ C2_SPEC = {
   <text x="610" y="128" fill="#334155" font-size="12">3️⃣ 再缩 RAG/代码参考材料正文</text>
   <text x="610" y="152" fill="#334155" font-size="12">4️⃣ 最后缩短 recent 轮次字符数</text>
   <rect x="610" y="168" width="230" height="40" rx="8" fill="#ffffff" stroke="#fcd34d"/>
-  <text x="725" y="193" text-anchor="middle" fill="#92400e" font-size="12" font-weight="bold">三档预算 (3k/4.2k/6k) 全通过</text>
+  <text x="725" y="193" text-anchor="middle" fill="#92400e" font-size="12" font-weight="bold">2.62x 压缩 · 省 61.77% Token</text>
 </svg>""",
         "diagram_caption": "图 C2-1：Pinned Facts 钉死区 + Epoch 块稳态摘要 + 分级退让预算引擎",
         "jargon": [
@@ -71,8 +72,8 @@ C2_SPEC = {
             "后备箱空间不够时先丢空水瓶（旧闲聊和冗余证据原文），无论如何不准撕仪表盘上的红色禁令便签！"
         ),
         "core_mechanism": [
-            "`extract_pinned_facts_from_turns` 把用户话语按标点分句，结合 `_FACT_EXTRACTORS` 与 `_CORRECTION_RE` 生成带稳定顺序与 `_slot_key` 的 `PinnedFact` 列表；若未变化则秩序与文本字节原样不动。",
-            "发现否定/更正声明时，`_supersede_rejected_slots` 自动剔除旧的被否定陈述（24 轮测试里「原本使用 Redis Streams」被后续弃用声明精准清理出 `pinned_facts`）。",
+            "v1 底座先建好永不裁剪的 `Pinned Facts` 数据结构与 `fit_c2_messages` 分级预算退让；随后 C9 删除了 `_FACT_EXTRACTORS`/`_CORRECTION_RE` 正则，改由 Epoch 边界的结构化抽取输出 `PinnedFactDeltaBatch`（`UPSERT` / `SUPERSEDE`），再由确定性 `apply_pinned_fact_ops` 更新槽位并保持未变字节秩序。",
+            "发现否定/更正声明时，结构化抽取显式产出 `SUPERSEDE` 操作精准驱逐被推翻的旧约束（四行业 24 轮真模型实测 4/4 次更正 100% 驱逐旧矛盾条件）。",
             "`compact_session_memory_epoch` 只在窗口外未覆盖消息达到 `EPOCH_CHUNK_SIZE` 时才打包压缩：优先用 `run_structured_completion` 产结构化 `RollingSummary`，若无外部模型则无缝退回 `summarize_turns_deterministic` 确定性摘要。",
             "`fit_c2_messages` 按严格优先级裁切超预算包：① 移出最老逐字轮次进临时摘录；② 缩减附带检索材料文本；③ 仅到最后迫不得已才截短近期原话长度——全程绝不动 `Pinned Facts`。",
         ],
@@ -80,7 +81,7 @@ C2_SPEC = {
             (
                 "每轮请求都把全历史喂给便宜小模型重新 Summarize",
                 "摘要文本每一轮都会微调改动几个字，直接击穿 Prefix KV-Cache，且每轮多花一次额外 LLM RTT 延迟。",
-                "改用 `EPOCH_CHUNK_SIZE` 周期块增量落库，实测同一 Epoch 内 `16/16` 次连续过渡摘要零漂移。",
+                "改用 `EPOCH_CHUNK_SIZE` 周期块增量落库，真 LLM 四行业 24 轮实测同一 Epoch 内 `64/64`（100%）次连续过渡摘要前缀零漂移。",
             ),
             (
                 "纯粹依赖向量记忆检索（A6）代替对话内 Pinned Facts",
@@ -109,15 +110,15 @@ C2_SPEC = {
             "# 超限时先逐轮移出普通 history，再缩 materials，pinned_facts 全程零截断"
         ),
         "why_it_matters": (
-            "`3000`/`4200`/`6000` 三档紧缩预算基准下，旧方案约束保留率为 `0/7 (0.0%)`，新方案稳稳守住 `7/7 (100.0%)` 且被推翻的旧条件正确移除。"
+            "真模型四行业 24 轮（96 轮）紧缩预算基准下，旧方案约束保留率仅 `4/24 (16.67%)`，新方案守住 `24/24 (100.0%)` 且 4/4 被推翻旧条件精准移除，压缩比 `2.62x`。"
         ),
     },
     "code_walkthroughs": [
         {
-            "step_title": "步 1：确定性提取 Pinned Facts 与旧槽位纠正驱逐",
+            "step_title": "步 1：Epoch 边界结构化增量抽取与确定性槽位更新",
             "file_path": "server/app/ai/memory/short_term/pinned_facts.py",
-            "line_range": "L179-L192",
-            "context_note": "用纯确定性正则+槽位键提取，零额外 LLM 花费且只要新轮不含新约束就不改变原有字节顺序。",
+            "line_range": "L1-L95",
+            "context_note": "v1 确定性槽位骨架已升级为结构化 `PinnedFactDeltaBatch` + 确定性 `apply_pinned_fact_ops`：仅在 Epoch 边界执行抽取，同 Epoch 内前缀字节零变动。",
             "code": (
                 "def _supersede_rejected_slots(by_slot: dict[str, dict[str, Any]], order: list[str], slot: str, stmt: str) -> None:\n"
                 "    target = _rejection_target(stmt)\n"
@@ -167,9 +168,9 @@ C2_SPEC = {
     ],
     "interview_combat": {
         "project_hook": (
-            "在做一个需要记住用户求职岗位、硬件显存限制、禁用技术栈和回答禁令的长程学习 Coach 时，我发现简单把早期聊天 slice 截断会让模型 15 轮之后彻底「违背禁令」。"
-            "我设计了一套三区上下文管理架构：把核心约束抽出放进永不裁剪的 Pinned Facts（带纠正顶替），把老对话按 Epoch 块增量总结成结构化摘要并保证同 Epoch 内前缀零变化以保 KV-Cache，"
-            "基准压测 24 轮对话约束保留率从 0% 提到 100%（7/7）。"
+            "在做一个需要记住用户求职岗位、预算或显存红线、格式禁令的长程学习助手时，我发现简单把早期聊天 slice 截断会让模型 15 轮之后彻底「违背禁令」。"
+            "我设计了一套三区上下文管理架构：把核心约束抽出放进永不裁剪的 Pinned Facts（支持更正顶替旧槽位），把老对话按固定 Epoch 块增量总结成结构化摘要并保证同 Epoch 内前缀零变化以保 KV-Cache，"
+            "最终升级为 Epoch 边界受限结构化增量抽取后，在跨四个行业共 96 轮真实模型盲测中，紧缩预算下的核心约束保留率从 16.67%（4/24）提升到 100%（24/24），总 Token 压缩 2.62 倍。"
         ),
         "chains": [
             {
@@ -178,19 +179,20 @@ C2_SPEC = {
                 "intent1": "考察是否意识到「动态总结」与「KV-Cache 前缀缓存」之间的工程冲突。",
                 "a1": (
                     "每轮重总结有一个致命伤：哪怕你只改了一个助词，发送给大模型的消息前缀字节就变了，导致之前算好的几千 token Prefill KV-Cache 全部作废（Cache Miss）。"
-                    "按 `EPOCH_CHUNK_SIZE` 分块压缩后，只要还在当前窗口累积期内，`pinned_facts` 和上一期 `rolling_summary` 完全原封不动，实测同 Epoch 内 16/16 次过渡哈希零变化，兼顾长程记忆与高缓存命中。"
+                    "按 `EPOCH_CHUNK_SIZE` 分块压缩后，只要还在当前窗口累积期内，`pinned_facts` 和上一期 `rolling_summary` 完全原封不动，真模型四行业 96 轮实测同 Epoch 内 64/64 次过渡哈希零变化，兼顾长程记忆与高缓存命中。"
                 ),
                 "q2": "如果用户在第 12 轮推翻了自己第 2 轮说的一个硬约束（比如从不用 Redis 改成必须用），你这个钉死机制会死板地把两条相反约束都塞给模型吗？",
                 "intent2": "深挖状态一致性与矛盾消解能力。",
                 "a2": (
-                    "不会。抽取器在识别到否定词或纠正表达时，会抽取出被否定的主体关键词，触发 `_supersede_rejected_slots` 在确认态列表里移除与之冲突的旧约束；"
-                    "同时像目标岗位、输出格式和同一指标的 SLA 采用单槽覆盖策略，后说为准。我们的 24 轮基准专项测过这一点：弃用声明生效后旧组件名从 `pinned_facts` 中被干净移除了。"
+                    "不会。我们在 Epoch 边界用受限结构化抽取识别新增与更正操作（`UPSERT` / `SUPERSEDE`），再由确定性槽位更新器精准移除被推翻的旧约束并写入新值；"
+                    "我们的四行业 24 轮真模型盲测专项测过跨行业改口场景，4 次更正 100% 把旧矛盾条件从 `pinned_facts` 中干净清理掉了。"
                 ),
             },
         ],
     },
     "honest_boundaries": [
-        "目前的事实抽取依赖精心覆盖中英文常用约束表达的正则+槽位规则（而非额外开销一次 LLM 提取），遇到极其隐晦委婉的暗示性偏好可能漏抓。",
+        "早期 v1 正则基准（`archive_v1_synthetic/c2-long-context-retention-20261203.json` 的 `7/7`）已归档；当前生产代码已由 C9 替换为 Epoch 边界受限结构化抽取，真实 4 行业 × 24 轮实测见 `docs/benchmarks/c9-long-context-live-20261207.json`。",
+        "真模型 58 次实测调用中，`RollingSummary` 有 3/28 次因上游小模型 JSON 偶发字段漂移走确定性摘要回退，工程上靠安全回退保主链路不中断；且 Epoch 边界单次抽取延迟 P50 约 `6.6s`，需放在后台/非阻塞路径。",
         "`MAX_PINNED_FACTS` 设了数量上限以防极端多约束本身撑爆窗口；超过上限时保留最近写入的规范化槽位。",
     ],
 }

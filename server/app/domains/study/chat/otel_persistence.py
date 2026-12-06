@@ -1,46 +1,248 @@
-"""伴学回合全链路 OpenTelemetry GenAI Span 树与诊断快照落库器（K3）。"""
+"""伴学回合全链路 OpenTelemetry GenAI Span 树与诊断快照落库器（K3/K5）。"""
 from __future__ import annotations
-import sys
-import asyncio
-import json
+
 import logging
-import re
-import time
-from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass, field
+import sys
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
-from sqlalchemy import case, func, literal, select, update
-from sqlalchemy.dialects.postgresql import JSONB, array
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-
-from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
-from app.db import SessionLocal
-from app.platform.i18n.generation import generation_message, saved_language
-from app.platform.i18n.core import Locale, using_language
-from app.platform.i18n.core import message as localized_message
-from app.models.jd import JdSource
-from app.models.study_chat import StudyMessage, StudySession
-from app.ai.telemetry.http_middleware import bind_correlation_context, current_correlation_id, current_trace_id, get_logger
-from app.platform.errors import build_error_object, classify_llm_error
-from app.ai.memory.short_term import compact_react_messages_for_retry, compact_session_memory_epoch, extract_pinned_facts_from_turns, fit_c2_messages, load_pinned_facts, load_rolling_summary
-from app.ai.llm.adapter import AgentAdapter, LLMCallResult, get_llm_config, is_context_length_result
-from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
-from app.platform.security.outbound import OutboundPolicyError
-from app.ai.llm.billing import BillingScope, BudgetPolicyError
-from app.domains.study.chat.capacity import generation_event, interrupted_coach
-from app.domains.study.routing_policy import (
-    POLICY_VERSION,
-    STREAM_CAPABILITIES,
-    transient_failure,
-    tutoring_intent,
-    tutoring_profiles,
-)
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def _pkg():
     return sys.modules[__package__]
+
+
+def _ms_int(value: Any, default: int = 0) -> int:
+    try:
+        return max(0, int(round(float(value))))
+    except (TypeError, ValueError):
+        return default
+
+
+def record_rag_pipeline_spans(
+    session: AsyncSession,
+    trace: Any,
+    parent_span_id: str | None,
+    rag_debug: Mapping[str, Any] | None,
+    *,
+    started_at: datetime | None = None,
+) -> list[Any]:
+    """Emit uniform Battle 1 RAG child spans (`A8`/`A9`) under `parent_span_id`."""
+    if not isinstance(rag_debug, Mapping):
+        return []
+    from app.ai.telemetry.tracing import add_span
+    from app.models import TraceSpan
+
+    cursor = started_at or getattr(trace, "started_at", None) or datetime.now(timezone.utc)
+    timings = rag_debug.get("stage_timings_ms") if isinstance(rag_debug.get("stage_timings_ms"), Mapping) else {}
+    counts = rag_debug.get("stage_counts") if isinstance(rag_debug.get("stage_counts"), Mapping) else {}
+    emitted: list[Any] = []
+
+    parse_info = rag_debug.get("document_parse") if isinstance(rag_debug.get("document_parse"), Mapping) else None
+    if parse_info is None and any(k in rag_debug for k in ("parser_engine", "format", "page_count", "char_count")):
+        parse_info = rag_debug
+    if parse_info is not None:
+        dur = _ms_int(parse_info.get("duration_ms") or parse_info.get("latency_ms") or timings.get("parse_ms"), 1)
+        attrs = {
+            "rag.format": str(parse_info.get("format") or "unknown"),
+            "rag.page_count": int(parse_info.get("page_count") or 0),
+            "rag.char_count": int(parse_info.get("char_count") or 0),
+            "rag.parser_engine": str(parse_info.get("parser_engine") or "default"),
+        }
+        emitted.append(add_span(
+            session, trace, "rag.document_parse", duration_ms=dur, span_kind="RETRIEVAL",
+            parent_span_id=parent_span_id, status=str(parse_info.get("status") or TraceSpan.STATUS_OK),
+            started_at=cursor, ended_at=cursor + timedelta(milliseconds=dur),
+            detail=dict(parse_info), attributes=attrs,
+        ))
+        cursor = cursor + timedelta(milliseconds=dur)
+
+    rw_info = rag_debug.get("query_rewrite") if isinstance(rag_debug.get("query_rewrite"), Mapping) else None
+    if rw_info is None and any(k in rag_debug for k in ("rewrite_triggered", "rewritten")):
+        rw_info = {
+            "rewritten": bool(rag_debug.get("rewrite_triggered", rag_debug.get("rewritten"))),
+            "turn_count": int(rag_debug.get("turn_count") or 0),
+            "latency_ms": timings.get("rewrite_ms", rag_debug.get("rewrite_latency_ms", 0)),
+        }
+    if rw_info is not None:
+        lat = float(rw_info.get("latency_ms") or timings.get("rewrite_ms") or 0.0)
+        dur = _ms_int(lat, 0)
+        attrs = {
+            "rag.rewritten": bool(rw_info.get("rewritten", rw_info.get("rewrite_triggered", False))),
+            "rag.turn_count": int(rw_info.get("turn_count") or 0),
+            "rag.latency_ms": round(lat, 3),
+        }
+        emitted.append(add_span(
+            session, trace, "rag.query_rewrite", duration_ms=dur, span_kind="RETRIEVAL",
+            parent_span_id=parent_span_id, status=str(rw_info.get("status") or TraceSpan.STATUS_OK),
+            started_at=cursor, ended_at=cursor + timedelta(milliseconds=dur),
+            detail=dict(rw_info), attributes=attrs,
+        ))
+        cursor = cursor + timedelta(milliseconds=dur)
+
+    hr_info = rag_debug.get("hybrid_retrieve") if isinstance(rag_debug.get("hybrid_retrieve"), Mapping) else None
+    if hr_info is None and any(
+        k in rag_debug or k in counts
+        for k in ("bm25_candidates", "bm25_hits", "dense_candidates", "dense_hits", "rrf_fused", "fused_docs")
+    ):
+        hr_info = {
+            "bm25_hits": int(rag_debug.get("bm25_hits", rag_debug.get("bm25_candidates", counts.get("bm25_candidates", 0))) or 0),
+            "dense_hits": int(rag_debug.get("dense_hits", rag_debug.get("dense_candidates", counts.get("dense_candidates", 0))) or 0),
+            "fused_docs": int(rag_debug.get("fused_docs", rag_debug.get("rrf_fused", counts.get("rrf_fused", 0))) or 0),
+            "iterative_scan": bool(rag_debug.get("iterative_scan", True)),
+            "duration_ms": timings.get("hybrid_ms") or timings.get("retrieve_ms") or rag_debug.get("total_ms"),
+        }
+    if hr_info is not None:
+        dur = _ms_int(hr_info.get("duration_ms") or hr_info.get("latency_ms"), 1)
+        attrs = {
+            "rag.bm25_hits": int(hr_info.get("bm25_hits") or 0),
+            "rag.dense_hits": int(hr_info.get("dense_hits") or 0),
+            "rag.fused_docs": int(hr_info.get("fused_docs") or 0),
+            "rag.iterative_scan": bool(hr_info.get("iterative_scan", False)),
+        }
+        emitted.append(add_span(
+            session, trace, "rag.hybrid_retrieve", duration_ms=dur, span_kind="RETRIEVAL",
+            parent_span_id=parent_span_id, status=str(hr_info.get("status") or TraceSpan.STATUS_OK),
+            started_at=cursor, ended_at=cursor + timedelta(milliseconds=dur),
+            detail=dict(hr_info), attributes=attrs,
+        ))
+        cursor = cursor + timedelta(milliseconds=dur)
+
+    ce_info = rag_debug.get("cross_encoder_rerank") if isinstance(rag_debug.get("cross_encoder_rerank"), Mapping) else None
+    if ce_info is None and any(
+        k in rag_debug or k in counts
+        for k in ("rerank_passed", "kept_count", "rerank_model", "top_ce_score", "top_score")
+    ):
+        ce_info = {
+            "model": str(rag_debug.get("rerank_model") or "BAAI/bge-reranker-base"),
+            "candidates": int(rag_debug.get("rrf_fused", counts.get("rrf_fused", 0)) or 0),
+            "kept_count": int(rag_debug.get("rerank_passed", counts.get("rerank_passed", 0)) or 0),
+            "top_score": rag_debug.get("top_ce_score", rag_debug.get("top_score")),
+            "duration_ms": timings.get("rerank_ms"),
+        }
+    if ce_info is not None:
+        dur = _ms_int(ce_info.get("duration_ms") or ce_info.get("latency_ms") or timings.get("rerank_ms"), 1)
+        top_score = ce_info.get("top_score", ce_info.get("top_ce_score"))
+        attrs: dict[str, Any] = {
+            "rag.rerank.model": str(ce_info.get("model") or "BAAI/bge-reranker-base"),
+            "rag.rerank.candidates": int(ce_info.get("candidates") or 0),
+            "rag.rerank.kept_count": int(ce_info.get("kept_count") or 0),
+        }
+        if top_score is not None:
+            attrs["rag.rerank.top_score"] = round(float(top_score), 5)
+        emitted.append(add_span(
+            session, trace, "rag.cross_encoder_rerank", duration_ms=dur, span_kind="RETRIEVAL",
+            parent_span_id=parent_span_id, status=str(ce_info.get("status") or TraceSpan.STATUS_OK),
+            started_at=cursor, ended_at=cursor + timedelta(milliseconds=dur),
+            detail=dict(ce_info), attributes=attrs,
+        ))
+    return emitted
+
+
+def record_battle_spans(
+    session: AsyncSession,
+    trace: Any,
+    parent_span_id: str | None,
+    battle_telemetry: Mapping[str, Any] | None,
+    *,
+    started_at: datetime | None = None,
+    rag_parent_span_id: str | None = None,
+) -> list[Any]:
+    """Emit all present Battle 1-3 child spans (`A8`/`A9`/`B9`/`B10`/`C8`) with uniform OTel attributes."""
+    if not isinstance(battle_telemetry, Mapping):
+        return []
+    from app.ai.telemetry.tracing import add_span
+    from app.models import TraceSpan
+
+    cursor = started_at or getattr(trace, "started_at", None) or datetime.now(timezone.utc)
+    emitted: list[Any] = []
+
+    rag_payload: dict[str, Any] = {}
+    if isinstance(battle_telemetry.get("rag_diagnostics"), Mapping):
+        rag_payload.update(battle_telemetry["rag_diagnostics"])
+    for key in ("document_parse", "query_rewrite", "hybrid_retrieve", "cross_encoder_rerank"):
+        if isinstance(battle_telemetry.get(key), Mapping):
+            rag_payload[key] = battle_telemetry[key]
+    if rag_payload:
+        rag_spans = record_rag_pipeline_spans(
+            session, trace, rag_parent_span_id or parent_span_id, rag_payload, started_at=cursor,
+        )
+        emitted.extend(rag_spans)
+        cursor = cursor + timedelta(milliseconds=sum(int(s.duration_ms or 0) for s in rag_spans))
+
+    route_info = (
+        battle_telemetry.get("routing_hybrid_intent")
+        if isinstance(battle_telemetry.get("routing_hybrid_intent"), Mapping)
+        else battle_telemetry.get("hybrid_router")
+        if isinstance(battle_telemetry.get("hybrid_router"), Mapping)
+        else None
+    )
+    if route_info is not None and any(k in route_info for k in ("tier_used", "route_mode", "confidence", "cache_hit")):
+        dur = _ms_int(route_info.get("duration_ms") or route_info.get("elapsed_ms") or route_info.get("latency_ms"), 0)
+        attrs: dict[str, Any] = {
+            "routing.tier_used": str(route_info.get("tier_used") or "unknown"),
+            "routing.route_mode": str(route_info.get("route_mode") or "deterministic"),
+            "routing.cache_hit": bool(route_info.get("cache_hit", False)),
+        }
+        if route_info.get("confidence") is not None:
+            attrs["routing.confidence"] = round(float(route_info["confidence"]), 4)
+        emitted.append(add_span(
+            session, trace, "routing.hybrid_intent", duration_ms=dur, span_kind="ROUTER",
+            parent_span_id=parent_span_id, status=str(route_info.get("status") or TraceSpan.STATUS_OK),
+            started_at=cursor, ended_at=cursor + timedelta(milliseconds=dur),
+            detail=dict(route_info), attributes=attrs,
+        ))
+        cursor = cursor + timedelta(milliseconds=dur)
+
+    wf_info = (
+        battle_telemetry.get("workflow_semantic_eval")
+        if isinstance(battle_telemetry.get("workflow_semantic_eval"), Mapping)
+        else battle_telemetry.get("conditional_state")
+        if isinstance(battle_telemetry.get("conditional_state"), Mapping)
+        else None
+    )
+    if wf_info is not None and any(k in wf_info for k in ("signal_source", "transition", "core_mechanism_depth")):
+        signals = wf_info.get("signals") if isinstance(wf_info.get("signals"), Mapping) else {}
+        dur = _ms_int(wf_info.get("duration_ms") or wf_info.get("latency_ms"), 0)
+        depth_val = wf_info.get("core_mechanism_depth", signals.get("core_mechanism_depth"))
+        tradeoff_val = wf_info.get("tradeoff_awareness", signals.get("tradeoff_awareness"))
+        attrs = {
+            "workflow.signal_source": str(wf_info.get("signal_source") or "unknown"),
+            "workflow.transition": str(wf_info.get("transition") or "unknown"),
+            **({"workflow.core_mechanism_depth": str(depth_val)} if depth_val is not None else {}),
+            **({"workflow.tradeoff_awareness": str(tradeoff_val)} if tradeoff_val is not None else {}),
+        }
+        emitted.append(add_span(
+            session, trace, "workflow.semantic_signal_eval", duration_ms=dur, span_kind="INTERNAL",
+            parent_span_id=parent_span_id, status=str(wf_info.get("status") or TraceSpan.STATUS_OK),
+            started_at=cursor, ended_at=cursor + timedelta(milliseconds=dur),
+            detail=dict(wf_info), attributes=attrs,
+        ))
+        cursor = cursor + timedelta(milliseconds=dur)
+
+    mem_info = (
+        battle_telemetry.get("memory_async_extract_nli")
+        if isinstance(battle_telemetry.get("memory_async_extract_nli"), Mapping)
+        else battle_telemetry.get("memory_nli")
+        if isinstance(battle_telemetry.get("memory_nli"), Mapping)
+        else None
+    )
+    if mem_info is not None and any(k in mem_info for k in ("extracted_count", "nli_decisions")):
+        dur = _ms_int(mem_info.get("duration_ms") or mem_info.get("latency_ms"), 0)
+        attrs = {
+            "memory.extracted_count": int(mem_info.get("extracted_count") or 0),
+            "memory.nli_decisions": mem_info.get("nli_decisions") if mem_info.get("nli_decisions") is not None else {},
+        }
+        emitted.append(add_span(
+            session, trace, "memory.async_extract_nli", duration_ms=dur, span_kind="INTERNAL",
+            parent_span_id=parent_span_id, status=str(mem_info.get("status") or TraceSpan.STATUS_OK),
+            started_at=cursor, ended_at=cursor + timedelta(milliseconds=dur),
+            detail=dict(mem_info), attributes=attrs,
+        ))
+    return emitted
 
 async def _persist_study_chat_otel_trace(
     turn: dict | None,
@@ -154,6 +356,7 @@ async def _persist_study_chat_otel_trace(
 
             gather_ms = int(round(float(latency.get("gather_sources_ms") or 0)))
             branches = trace.get("gather_branches") if isinstance(trace.get("gather_branches"), dict) else {}
+            rag_span = None
             if gather_ms > 0 or branches:
                 sources = turn.get("sources") or []
                 rag_start = base_dt + timedelta(milliseconds=cursor_ms)
@@ -166,64 +369,55 @@ async def _persist_study_chat_otel_trace(
                 if rag_diag:
                     rag_detail["rag_diagnostics"] = rag_diag
                 rag_span = add_span(
-                    otel_session,
-                    otel_trace,
-                    "rag.parallel_gather",
-                    duration_ms=max(1, gather_ms),
-                    span_kind="RETRIEVAL",
-                    parent_span_id=root_span.otel_span_id,
-                    status=TraceSpan.STATUS_OK,
-                    started_at=rag_start,
-                    ended_at=rag_start + timedelta(milliseconds=max(1, gather_ms)),
-                    detail=rag_detail,
+                    otel_session, otel_trace, "rag.parallel_gather", duration_ms=max(1, gather_ms),
+                    span_kind="RETRIEVAL", parent_span_id=root_span.otel_span_id, status=TraceSpan.STATUS_OK,
+                    started_at=rag_start, ended_at=rag_start + timedelta(milliseconds=max(1, gather_ms)), detail=rag_detail,
                 )
                 emitted.append(rag_span)
-                branch_names = {
-                    "memory": "rag.memory_context",
-                    "project": "rag.project_evidence",
-                    "jd": "rag.jd_query",
-                }
+                branch_names = {"memory": "rag.memory_context", "project": "rag.project_evidence", "jd": "rag.jd_query"}
                 for b_key, b_ms in branches.items():
-                    b_dur = max(0, int(round(float(b_ms or 0))))
-                    emitted.append(
-                        add_span(
-                            otel_session,
-                            otel_trace,
-                            branch_names.get(b_key, f"rag.{b_key}"),
-                            duration_ms=b_dur,
-                            span_kind="RETRIEVAL",
-                            parent_span_id=rag_span.otel_span_id,
-                            status=TraceSpan.STATUS_OK,
-                            started_at=rag_start,
-                            ended_at=rag_start + timedelta(milliseconds=b_dur),
-                            detail={"branch": b_key},
-                        )
-                    )
+                    b_dur = _ms_int(b_ms, 0)
+                    emitted.append(add_span(
+                        otel_session, otel_trace, branch_names.get(b_key, f"rag.{b_key}"), duration_ms=b_dur,
+                        span_kind="RETRIEVAL", parent_span_id=rag_span.otel_span_id, status=TraceSpan.STATUS_OK,
+                        started_at=rag_start, ended_at=rag_start + timedelta(milliseconds=b_dur), detail={"branch": b_key},
+                    ))
                 cursor_ms += max(1, gather_ms)
+
+            coach_wf = (turn.get("coach") or {}).get("workflow")
+            wf_cond = coach_wf.get("conditional_state") if isinstance(coach_wf, Mapping) else None
+            battle_payload: dict[str, Any] = {
+                bk: trace[bk]
+                for bk in ("rag_diagnostics", "document_parse", "query_rewrite", "hybrid_retrieve", "cross_encoder_rerank", "workflow_semantic_eval", "memory_nli", "memory_async_extract_nli")
+                if isinstance(trace.get(bk), Mapping)
+            }
+            if isinstance(hr, Mapping):
+                battle_payload["routing_hybrid_intent"] = {**hr, "duration_ms": latency.get("hybrid_router_ms", hr.get("elapsed_ms", 0))}
+            if isinstance(wf_cond, Mapping) and "workflow_semantic_eval" not in battle_payload:
+                battle_payload["conditional_state"] = wf_cond
+            if battle_payload:
+                emitted.extend(record_battle_spans(
+                    otel_session, otel_trace, root_span.otel_span_id, battle_payload,
+                    started_at=base_dt + timedelta(milliseconds=cursor_ms),
+                    rag_parent_span_id=rag_span.otel_span_id if rag_span is not None else root_span.otel_span_id,
+                ))
 
             ctx_tel = trace.get("context_memory") or {}
             if isinstance(ctx_tel, dict) and ctx_tel.get("epoch_compacted"):
                 c_usage = ctx_tel.get("compaction_usage") or {}
-                emitted.append(
-                    add_span(
-                        otel_session,
-                        otel_trace,
-                        "context.rolling_summary",
-                        duration_ms=0,
-                        span_kind="INTERNAL",
-                        parent_span_id=root_span.otel_span_id,
-                        status=TraceSpan.STATUS_OK,
-                        started_at=base_dt + timedelta(milliseconds=cursor_ms),
-                        ended_at=base_dt + timedelta(milliseconds=cursor_ms),
-                        detail={
-                            "compaction_mode": ctx_tel.get("compaction_mode"),
-                            "newly_compacted_turns": ctx_tel.get("newly_compacted_turns"),
-                            "covered_until_message_id": ctx_tel.get("covered_until_message_id"),
-                            "prompt_tokens": c_usage.get("prompt_tokens"),
-                            "completion_tokens": c_usage.get("completion_tokens"),
-                        },
-                    )
-                )
+                emitted.append(add_span(
+                    otel_session, otel_trace, "context.rolling_summary", duration_ms=0, span_kind="INTERNAL",
+                    parent_span_id=root_span.otel_span_id, status=TraceSpan.STATUS_OK,
+                    started_at=base_dt + timedelta(milliseconds=cursor_ms),
+                    ended_at=base_dt + timedelta(milliseconds=cursor_ms),
+                    detail={
+                        "compaction_mode": ctx_tel.get("compaction_mode"),
+                        "newly_compacted_turns": ctx_tel.get("newly_compacted_turns"),
+                        "covered_until_message_id": ctx_tel.get("covered_until_message_id"),
+                        "prompt_tokens": c_usage.get("prompt_tokens"),
+                        "completion_tokens": c_usage.get("completion_tokens"),
+                    },
+                ))
 
             round_parent_spans: dict[int, str] = {}
             react_steps = ((trace.get("agent_react") or {}).get("steps")) or []
@@ -297,81 +491,46 @@ async def _persist_study_chat_otel_trace(
                 tool_round_idx = round_num
                 if not is_err and tool_round_idx in steps_by_round:
                     for st in steps_by_round.pop(tool_round_idx):
-                        t_dur = max(0, int(round(float(st.get("elapsed_ms") or 0))))
+                        t_dur = _ms_int(st.get("elapsed_ms"), 0)
                         t_start = base_dt + timedelta(milliseconds=cursor_ms)
                         t_name = str(st.get("tool") or "unknown")
-                        t_ok = st.get("status") != "error"
-                        emitted.append(
-                            add_span(
-                                otel_session,
-                                otel_trace,
-                                f"tool.{t_name}",
-                                duration_ms=t_dur,
-                                span_kind="TOOL",
-                                parent_span_id=c_span.otel_span_id,
-                                status=TraceSpan.STATUS_OK if t_ok else TraceSpan.STATUS_ERROR,
-                                started_at=t_start,
-                                ended_at=t_start + timedelta(milliseconds=t_dur),
-                                detail={
-                                    "tool_name": t_name,
-                                    "tool_status": st.get("status"),
-                                    "side_effect_level": st.get("side_effect_level"),
-                                    "round": st.get("round"),
-                                    "truncated": st.get("truncated"),
-                                    "error_code": st.get("error_code"),
-                                },
-                            )
-                        )
+                        emitted.append(add_span(
+                            otel_session, otel_trace, f"tool.{t_name}", duration_ms=t_dur, span_kind="TOOL",
+                            parent_span_id=c_span.otel_span_id,
+                            status=TraceSpan.STATUS_OK if st.get("status") != "error" else TraceSpan.STATUS_ERROR,
+                            started_at=t_start, ended_at=t_start + timedelta(milliseconds=t_dur),
+                            detail={
+                                "tool_name": t_name, "tool_status": st.get("status"),
+                                "side_effect_level": st.get("side_effect_level"), "round": st.get("round"),
+                                "truncated": st.get("truncated"), "error_code": st.get("error_code"),
+                            },
+                        ))
                         cursor_ms += t_dur
 
             for leftover_steps in steps_by_round.values():
                 for st in leftover_steps:
-                    t_dur = max(0, int(round(float(st.get("elapsed_ms") or 0))))
+                    t_dur = _ms_int(st.get("elapsed_ms"), 0)
                     t_name = str(st.get("tool") or "unknown")
                     t_parent = round_parent_spans.get(int(st.get("round") or 1), root_span.otel_span_id)
-                    emitted.append(
-                        add_span(
-                            otel_session,
-                            otel_trace,
-                            f"tool.{t_name}",
-                            duration_ms=t_dur,
-                            span_kind="TOOL",
-                            parent_span_id=t_parent,
-                            status=TraceSpan.STATUS_ERROR if st.get("status") == "error" else TraceSpan.STATUS_OK,
-                            started_at=base_dt + timedelta(milliseconds=cursor_ms),
-                            ended_at=base_dt + timedelta(milliseconds=cursor_ms + t_dur),
-                            detail={
-                                "tool_name": t_name,
-                                "tool_status": st.get("status"),
-                                "round": st.get("round"),
-                                "error_code": st.get("error_code"),
-                            },
-                        )
-                    )
+                    emitted.append(add_span(
+                        otel_session, otel_trace, f"tool.{t_name}", duration_ms=t_dur, span_kind="TOOL",
+                        parent_span_id=t_parent,
+                        status=TraceSpan.STATUS_ERROR if st.get("status") == "error" else TraceSpan.STATUS_OK,
+                        started_at=base_dt + timedelta(milliseconds=cursor_ms),
+                        ended_at=base_dt + timedelta(milliseconds=cursor_ms + t_dur),
+                        detail={"tool_name": t_name, "tool_status": st.get("status"), "round": st.get("round"), "error_code": st.get("error_code")},
+                    ))
 
-            await finish_trace(
-                otel_session,
-                otel_trace,
-                status=trace_status,
-                duration_ms=total_ms,
-                cost_cny=total_cost,
-                fail_reason=trace.get("error_kind"),
-            )
+            await finish_trace(otel_session, otel_trace, status=trace_status, duration_ms=total_ms, cost_cny=total_cost, fail_reason=trace.get("error_kind"))
             await otel_session.commit()
 
             trace["trace_db_id"] = otel_trace.id
             trace["trace_short_code"] = otel_trace.short_code
             trace["otel_trace_id"] = otel_trace.otel_trace_id
-            trace["spans"] = build_span_tree(
-                [
-                    serialize_span_node(
-                        sp,
-                        trace_started_at=otel_trace.started_at,
-                        fallback_trace_id=otel_trace.otel_trace_id,
-                    )
-                    for sp in emitted
-                ]
-            )
+            trace["spans"] = build_span_tree([
+                serialize_span_node(sp, trace_started_at=otel_trace.started_at, fallback_trace_id=otel_trace.otel_trace_id)
+                for sp in emitted
+            ])
     except Exception as exc:
         logging.getLogger(__name__).warning("study_chat otel trace persistence skipped (%s)", type(exc).__name__)
 

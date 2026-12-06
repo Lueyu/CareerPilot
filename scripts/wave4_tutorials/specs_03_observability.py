@@ -181,7 +181,7 @@ K3_SPEC = {
         ],
     },
     "honest_boundaries": [
-        "目前已实现完整的 OTLP/HTTP JSON 文档生成与浏览器本地文件导出（`/observatory/traces/{id}/otlp`），尚未内置后台主动向远端 OTLP gRPC Collector 推送的异步批处理导流器（保持零外部运维依赖）。",
+        "原 K3 仅做本地 OTLP JSON 文件导出；第 8 波 K5 已完成标准 OTLP/HTTP JSON Protobuf 映射校准（`k5-v2`、`status.code=2` 映射与全部 7 类战役 1–3 子 Span），并在真实 Jaeger 容器验证 HTTP 200 收录 10/10 节点（回执见 `docs/benchmarks/k5-otlp-jaeger-20261207.json`），同时前端 `/observatory` 与 trace 抽屉已按角色门禁严格收口仅 `developer`/`owner` 可见。",
         "升级迁移前的历史旧 `TraceSpan` 行由于缺少 `parent_span_id`，在回放树中被干净归为根下深度 `0` 平级节点，并基于原 `id` / `short_code` 确定性派生合法 32/16-hex ID。",
     ],
 }
@@ -348,15 +348,15 @@ G2_SPEC = {
                 "q2": "如果在多 worker 进程架构下部署，单一进程的 `prometheus_client` Counter 会有什么限制？",
                 "intent2": "考察诚实的架构拓展边界与多进程演进方案。",
                 "a2": (
-                    "单进程内存 Counter 只反映当前 API 实例收到并处理的 HTTP 和网关请求，而独立背景进程 `project_worker` 的状态并不会自然合在 API 进程的 Counter 里。"
-                    "正因如此，我们把队列深度和滞留年龄做成了直接在 `/metrics` 查询 PostgreSQL 真相源的 `Gauge`，保证跨进程全局准确；未来扩到多副本 API 时可配置 `PROMETHEUS_MULTIPROC_DIR` 或直接靠 K8s ServiceMonitor 按 Pod 分别采集后 PromQL `sum` 聚合。"
+                    "单进程内存 Counter 确实只反映当前 API 实例收到并处理的 HTTP 和网关请求，独立背景进程 `project_worker` 的 LLM 指标不会自然出现在 API 内存里。"
+                    "为此我们在数据库侧把队列深度和滞留年龄做成实查 PostgreSQL 的 Gauge，同时把独立 Worker 进程的 LLM 计数、耗时、TTFT 和费用通过持久化汇总表实时聚合到 `/metrics` 的专属 `worker_llm_*` 指标里，并严格校验不与 Web Counter 重复统计；多副本 API 则可配合 ServiceMonitor 按实例采集后 PromQL `sum` 聚合。"
                 ),
             },
         ],
     },
     "honest_boundaries": [
-        "`careerpilot_http_requests_total` 与 `careerpilot_llm_requests_total` 为 API 进程内 Counter，独立运行的背景 Worker 进程指标目前主要通过查询 PG 状态表的 `careerpilot_worker_queue_*` Gauge 与数据库 `agent_metrics` 汇聚呈现。",
-        "公开环境虽然已开放 `/metrics` 并接入白名单测试，实际抓取仍需要运维配置正确的 Owner bearer/header 凭证（刻意不开放匿名免鉴权抓取）。",
+        "原 G2 仅汇总 API 单进程内存 Counter；第 8 波 G11 已通过共享 PostgreSQL 跨进程聚合打通独立 Worker 进程的 7 项 `careerpilot_worker_llm_*` 指标（实测双 OS 进程验证非零且 0 重复计数，见 `docs/benchmarks/g11-multiprocess-metrics-20261207.json`），同时将 `/metrics` 鉴权升级为 `require_developer_or_owner` 并验过完整 8 态吊销矩阵。",
+        "公开环境虽然已开放 `/metrics` 并接入白名单测试，实际抓取仍需要运维配置正确的 Owner 或未吊销 Developer 凭证（刻意不开放匿名与普通用户抓取）。",
     ],
 }
 

@@ -391,3 +391,15 @@
 ## E6 · 2026-12-07 · DONE
 - 结论：归档旧sleep报告，在215篇/2083子块真PG16 HNSW+真实deepseek-v4-flash流式跑6轮AB/BA配对实测(0ms sleep)：并发只读gather将project/memory完全隐藏于knowledge内(gather P50 2592->2387ms 1.09x且0写库，e2e TTFT P50 -221.67ms)
 - 证据：docs/benchmarks/e6-ttft-live-20261207.json
+
+## G11 · 2026-12-07 · DONE
+- 结论：真实双OS进程PG聚合7项worker_llm_*非零且0重复计数+8态鉴权/吊销矩阵通过
+- 证据：docs/benchmarks/g11-multiprocess-metrics-20261207.json
+
+## K5 · 2026-12-07 · DONE
+- 结论：OTLP/HTTP JSON k5-v2实推Jaeger HTTP 200收录10/10节点(含7类战役1-3子Span+ERROR)+双角色收口
+- 证据：docs/benchmarks/k5-otlp-jaeger-20261207.json
+
+## I5 · 2026-12-07 · DONE
+- 结论：归档5份旧合成报告，诚实重修KNOWN_ISSUES红线与wave3/4讲义脚本并对齐第5-8波真模型回执
+- 证据：docs/benchmarks/archive_v1_synthetic/README.md

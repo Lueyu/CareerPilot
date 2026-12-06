@@ -1,13 +1,17 @@
-"""trace / event 辅助 + OpenTelemetry GenAI Span Tree & OTLP JSON 导出 (K3)."""
+"""trace / event 辅助 + OpenTelemetry GenAI Span Tree & OTLP/HTTP JSON 导出 (K3/K5)."""
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import urlparse
 from uuid import uuid4
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Event, Trace, TraceSpan
@@ -16,6 +20,18 @@ _HEX_32 = re.compile(r"^[0-9a-f]{32}$")
 _HEX_16 = re.compile(r"^[0-9a-f]{16}$")
 
 SPAN_KINDS = frozenset({"INTERNAL", "CLIENT", "SERVER", "LLM", "TOOL", "RETRIEVAL", "ROUTER"})
+OTLP_SERVICE_VERSION = "k5-v2"
+OTLP_SCOPE_VERSION = "k5-v2"
+
+BATTLE_SPAN_NAMES: tuple[str, ...] = (
+    "rag.document_parse",
+    "rag.query_rewrite",
+    "rag.hybrid_retrieve",
+    "rag.cross_encoder_rerank",
+    "routing.hybrid_intent",
+    "workflow.semantic_signal_eval",
+    "memory.async_extract_nli",
+)
 
 
 def derive_otel_trace_id(seed: str | int | None = None) -> str:
@@ -61,7 +77,7 @@ def _infer_operation_name(name: str, span_kind: str) -> str:
         return "execute_tool"
     if kind == "RETRIEVAL" or "rag" in low or "retriev" in low:
         return "retrieval"
-    if kind == "ROUTER" or "router" in low:
+    if kind == "ROUTER" or "router" in low or low.startswith("routing."):
         return "route"
     return "agent_turn"
 
@@ -261,9 +277,13 @@ def _otlp_any_value(val: Any) -> dict[str, Any] | None:
     if isinstance(val, int):
         return {"intValue": str(val)}
     if isinstance(val, float):
+        if not math.isfinite(val):
+            return {"stringValue": str(val)}
         return {"doubleValue": val}
     if isinstance(val, str):
         return {"stringValue": val}
+    if isinstance(val, Mapping):
+        return {"stringValue": json.dumps(val, ensure_ascii=False, sort_keys=True, default=str)}
     if isinstance(val, Sequence) and not isinstance(val, (bytes, bytearray)):
         items = [x for item in val if (x := _otlp_any_value(item)) is not None]
         return {"arrayValue": {"values": items}}
@@ -406,7 +426,7 @@ def summarize_trace_cache(spans: Sequence[TraceSpan], *, redact_cost: bool = Fal
 def export_trace_otlp(trace: Trace, spans: Sequence[TraceSpan]) -> dict[str, Any]:
     """Serialize Trace + Spans into OTLP/HTTP JSON (`resourceSpans.scopeSpans.spans`)."""
     redact_cost = trace.kind == "project_autopilot"
-    trace_hex = getattr(trace, "otel_trace_id", None) or derive_otel_trace_id(trace.id or trace.short_code)
+    trace_hex = derive_otel_trace_id(getattr(trace, "otel_trace_id", None) or trace.id or trace.short_code)
     nodes = build_span_tree(
         [
             serialize_span_node(
@@ -428,25 +448,32 @@ def export_trace_otlp(trace: Trace, spans: Sequence[TraceSpan]) -> dict[str, Any
         end_iso = node.get("ended_at")
         s_dt = datetime.fromisoformat(start_iso) if start_iso else (trace_start_dt + timedelta(milliseconds=idx))
         e_dt = datetime.fromisoformat(end_iso) if end_iso else (s_dt + timedelta(milliseconds=int(node.get("duration_ms") or 0)))
+        start_ns = max(0, _datetime_ns(s_dt, fallback=trace_start_dt))
+        end_ns = max(start_ns, _datetime_ns(e_dt, fallback=s_dt))
+        node_attrs = node.get("attributes") or {}
         otlp_attrs = [
             {"key": k, "value": ov}
-            for k, v in sorted((node.get("attributes") or {}).items())
+            for k, v in sorted(node_attrs.items())
             if (ov := _otlp_any_value(v)) is not None
         ]
         kind_code = 3 if node.get("span_kind") in {"CLIENT", "LLM"} else 2 if node.get("span_kind") == "SERVER" else 1
-        status_code = 2 if node.get("status") == TraceSpan.STATUS_ERROR else 1
+        raw_status = str(node.get("status") or "").upper()
+        is_error_status = raw_status in {TraceSpan.STATUS_ERROR, "ERROR", "FAILED"}
+        status_code = 2 if is_error_status else 1
+        status_obj: dict[str, Any] = {"code": status_code}
+        if raw_status == TraceSpan.STATUS_HEALED:
+            status_obj["message"] = str(node.get("status"))
+        elif is_error_status and node_attrs.get("error.type"):
+            status_obj["message"] = str(node_attrs["error.type"])
         span_payload: dict[str, Any] = {
             "traceId": trace_hex,
             "spanId": node["otel_span_id"],
             "name": node["name"],
             "kind": kind_code,
-            "startTimeUnixNano": str(_datetime_ns(s_dt)),
-            "endTimeUnixNano": str(_datetime_ns(e_dt)),
+            "startTimeUnixNano": str(start_ns),
+            "endTimeUnixNano": str(end_ns),
             "attributes": otlp_attrs,
-            "status": {
-                "code": status_code,
-                **({"message": node.get("status")} if node.get("status") == TraceSpan.STATUS_HEALED else {}),
-            },
+            "status": status_obj,
         }
         if node.get("parent_span_id"):
             span_payload["parentSpanId"] = node["parent_span_id"]
@@ -458,17 +485,42 @@ def export_trace_otlp(trace: Trace, spans: Sequence[TraceSpan]) -> dict[str, Any
                 "resource": {
                     "attributes": [
                         {"key": "service.name", "value": {"stringValue": "careerpilot-server"}},
-                        {"key": "careerpilot.trace.short_code", "value": {"stringValue": trace.short_code}},
-                        {"key": "careerpilot.trace.kind", "value": {"stringValue": trace.kind}},
+                        {"key": "service.version", "value": {"stringValue": OTLP_SERVICE_VERSION}},
+                        {"key": "careerpilot.trace.short_code", "value": {"stringValue": str(trace.short_code)}},
+                        {"key": "careerpilot.trace.kind", "value": {"stringValue": str(trace.kind)}},
                     ]
                 },
                 "scopeSpans": [
                     {
-                        "scope": {"name": "careerpilot.genai.tracing", "version": "k3-v1"},
+                        "scope": {"name": "careerpilot.genai.tracing", "version": OTLP_SCOPE_VERSION},
                         "spans": otlp_spans,
                     }
                 ],
             }
         ]
+    }
+
+
+async def push_trace_otlp_http(
+    payload: dict[str, Any],
+    endpoint_url: str,
+    *,
+    timeout_seconds: float = 5.0,
+) -> dict[str, Any]:
+    """POST an OTLP/HTTP JSON trace payload to `/v1/traces` and return HTTP status receipt."""
+    parsed = urlparse(endpoint_url)
+    target = endpoint_url.rstrip("/")
+    if not parsed.path or parsed.path == "/":
+        target = f"{target}/v1/traces"
+    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+        resp = await client.post(
+            target,
+            json=payload,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+        )
+    return {
+        "status_code": resp.status_code,
+        "ok": 200 <= resp.status_code < 300,
+        "body": resp.text,
     }
 

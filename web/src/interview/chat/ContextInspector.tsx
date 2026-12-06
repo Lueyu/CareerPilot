@@ -124,7 +124,9 @@ export function ContextInspector({
   const english = useLocale() === "en";
   const t = useT();
   const label = (zh: string, en: string) => (english ? en : zh);
-  const { isDeveloper } = useWorkspaceSession();
+  const { isDeveloper, accountTier, isOwner } = useWorkspaceSession();
+  const canInspectTrace = isDeveloper || accountTier === "developer" || isOwner;
+  const effectiveTab: InspectorTab = tab === "trace" && !canInspectTrace ? "reference" : tab;
 
   const [isOverlay, setIsOverlay] = useState<boolean>(() => isOverlayViewport());
   const [pressureStep, setPressureStep] = useState<number>(() => readInitialPressureStep(pressure));
@@ -252,7 +254,14 @@ export function ContextInspector({
   const traceDbId = inspectedMessage?.trace?.trace_db_id;
   const inlineSpansCount = inspectedMessage?.trace?.spans?.length ?? 0;
   useEffect(() => {
-    if (!open || tab !== "trace" || inspectedMessageId == null || !traceDbId || inlineSpansCount > 0) {
+    if (
+      !open ||
+      !canInspectTrace ||
+      effectiveTab !== "trace" ||
+      inspectedMessageId == null ||
+      !traceDbId ||
+      inlineSpansCount > 0
+    ) {
       return;
     }
     let active = true;
@@ -275,7 +284,7 @@ export function ContextInspector({
       active = false;
       ctrl?.abort();
     };
-  }, [open, tab, inspectedMessageId, traceDbId, inlineSpansCount]);
+  }, [open, canInspectTrace, effectiveTab, inspectedMessageId, traceDbId, inlineSpansCount]);
 
   if (!open) return null;
 
@@ -286,7 +295,7 @@ export function ContextInspector({
       badge: pendingMemoryCount > 0 ? String(pendingMemoryCount) : undefined,
     },
     { value: "reference", label: label("解析", "Reference") },
-    { value: "trace", label: label("轨迹", "Trace") },
+    ...(canInspectTrace ? [{ value: "trace" as const, label: label("轨迹", "Trace") }] : []),
     { value: "pressure", label: label("压力", "Pressure") },
   ];
 
@@ -399,7 +408,7 @@ export function ContextInspector({
       <aside
         ref={panelRef}
         className="ia-inspector"
-        data-inspector-tab={tab}
+        data-inspector-tab={effectiveTab}
         role={isOverlay ? "dialog" : undefined}
         aria-modal={isOverlay ? "true" : undefined}
         tabIndex={-1}
@@ -423,7 +432,7 @@ export function ContextInspector({
             </button>
           </div>
           <LiquidSegmented<InspectorTab>
-            value={tab}
+            value={effectiveTab}
             options={tabs}
             onChange={onTabChange}
             ariaLabel={label("检查器标签", "Inspector tabs")}
@@ -432,7 +441,7 @@ export function ContextInspector({
         </header>
 
         <div className="ia-inspector-body">
-          {tab === "memory" && (
+          {effectiveTab === "memory" && (
             <MemoryPanel
               embedded
               sources={sources}
@@ -441,7 +450,7 @@ export function ContextInspector({
             />
           )}
 
-          {tab === "reference" && (
+          {effectiveTab === "reference" && (
             <div className="ia-inspector-pane">
               {inspectedMessage ? (
                 <>
@@ -508,7 +517,7 @@ export function ContextInspector({
             </div>
           )}
 
-          {tab === "trace" && (
+          {effectiveTab === "trace" && canInspectTrace && (
             <div className="ia-inspector-pane">
               {inspectedMessage ? (
                 <>
@@ -641,7 +650,7 @@ export function ContextInspector({
             </div>
           )}
 
-          {tab === "pressure" && (
+          {effectiveTab === "pressure" && (
             <div className="ia-inspector-pane ia-pressure-pod">
               <div className="ia-pressure-knob-wrap">
                 <RotaryKnob<InterviewerPressure>
