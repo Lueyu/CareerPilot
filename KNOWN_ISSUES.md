@@ -144,8 +144,8 @@
 - **为什么是问题**：考算法推导、产品方案或任何非后端垂直领域题时，候选人答得再深刻也会因不含「锁/幂等」被卡关；反过来胡写一句「我不懂幂等和事务，不知道有什么权衡和代价」竟直接命中机制词 + 权衡词通关——属于面试一翻源码即暴雷的典型「正则伪智能」。
 - **目标方案**：先经 `/grill-me` 与 Figma（`Hs6iSCHD6qytkFfjo9aKDJ`）双态 UI 评审再编码；坚守「LLM 不直写状态机」，改为复用 `B8 complete_structured` 由受限小模型输出全行业中立的结构化语义评估信号（题意澄清意图、受阻求助、核心机制覆盖度、权衡边界意识、提前收敛条件），再交纯确定性 Python 状态机执行转移与乐观锁持久化；普通用户界面只展示自然教练反馈，底层信号树收归 `Developer Lens`。
 
-### B10. 三级混合意图路由去 `embed_text_256` 假原型与真轻量 LLM 实测闭环（重做 `B2`） `P1` `OPEN`
-- **现状（战役 3 未开工，对话 `9ca1c37d` 待启动）**：原 `B2`（`ai/harness/routing/router.py:34`）直接导入旧版 `ai/rag/` 的假哈希向量 `embed_text_256` 做 `semantic_prototype`；且 40 例评测报告 `docs/benchmarks/routing-b2-hybrid-20261202.json` 中 **Tier-2 Flash LLM 调用次数为 0**（`deterministic_rule: 18, semantic_prototype: 17, clarification_gate: 5`），声称的 `0.9693` Macro-F1 实际测的是词表原型。
+### B10. 三级混合意图路由去 `embed_text_256` 假原型与真轻量 LLM 实测闭环（重做 `B2`） `P1` `DONE`
+- **现状（已闭环）**：彻底删除 `embed_text_256`（`server/app/` 零残留），升级三级混合路由器为 Tier-1 0ms 确定性规则 → Tier-2 真轻量模型 Strict Schema（`thinking="disabled"` + 有界 TTL/LRU `RouteDecisionCache`，离线诚实回退 `BAAI/bge-small-zh-v1.5` ONNX 原型并标注 `route_mode="offline_onnx_fallback"`）→ Tier-3 澄清门控，并在 `DecisionRecord` 落盘 `route_mode` 与 `cache_hit`。扩充至 108 例跨行业口语盲测集（SHA-256 锁定），在真实 `deepseek-v4-flash` 上实测（72 次真 Tier-2 调用）：准确率 `97.22% (105/108)`、Macro-F1 `0.9677`（旧正则 `0.3206`，`+0.6471`）、长尾口语 `100%`、缓存命中 P50 `0.05ms`（72/72），如实归因 3 例 `technical_negative` 细粒度动作偏差（`B89/B92/B98`）。
 - **代码**：`server/app/ai/harness/routing/router.py`；`web/src/interview/chat/intent_routing_v1.json`；`docs/benchmarks/routing-b2-hybrid-20261202.json`。
 - **为什么是问题**：依赖已废弃的 `embed_text_256` 泄题向量，且所谓混合路由从未在真实轻量模型上验证过分类准确率与延迟分布，无法作为生产级路由指标背书。
 - **目标方案**：彻底移除 `embed_text_256` 耦合；升级为「Tier-1 确定性高置信规则 → Tier-2 真轻量模型 Strict Schema 分类（配 LRU/语义短缓存控延迟与成本；离线无网时诚实回退本地 ONNX Embedding 原型并显式标记模式）→ Tier-3 低置信澄清反问」；扩充跨行业口语盲测集（≥ 100 例）并在真实轻量 LLM 上落盘真实 Macro-F1 与路由 P50/P95 延迟。
@@ -208,8 +208,8 @@
 - **为什么是问题**：只靠 5 条正则抓取长对话约束在自然多行业表达下极易漏提或误提，用贴合正则编写的合成剧本跑出 `100%` 保留率属于典型自证循环，经不起面试深挖。
 - **目标方案**：保留 Epoch 分块（同 Epoch 内前缀零漂移保护 KV-Cache）与三级预算裁剪骨架，将约束提取与否定更正冲突消解升级为真实结构化抽取；构建覆盖多行业自然表达的真实长对话盲测集，在真 LLM 上重新评测并落盘诚实的长程约束保留率与压缩比报告。
 
-### C10. 真实上游 Prefix Prompt Caching 命中率与账单节省配对实测（补实 `C3`） `P1` `OPEN`
-- **现状（战役 3 未开工，对话 `9ca1c37d` 待启动）**：原 `C3` 的方言注入与 `assessment_judge_cache` 机制代码真实，但基准报告 `docs/benchmarks/e4-ttft-prefix-cache-20261203.json` 开启了 `"synthetic_transport": true`——报告中的 `12,600 cached_tokens`（`85.69%` 命中率）系假 Transport 伪造响应头，从未在真实模型 API 上实测。
+### C10. 真实上游 Prefix Prompt Caching 命中率与账单节省配对实测（补实 `C3`） `P1` `DONE`
+- **现状（已闭环）**：旧合成报告已归档至 `docs/benchmarks/archive_v1_synthetic/`，新建零 `MockTransport`/零 `synthetic_transport` 的 `c10_prefix_cache_live_bench.py` 在真实上游 API 上跑完 6 轮配对 A/B（`stable_prefix` vs `volatile_prefix`，首轮 ~3,900 Token）：`qwen4-max` 热轮次真实 `cached_tokens` 命中率 `94.16%`（`19,968/21,206`，对比易变前缀 `0.00%`，输入账单省 `56.50%` / 总账单省 `49.09%`）；`deepseek-v4-flash` 真实命中率 `67.37%`（`15,232/22,611`，对比 `0.00%`，输入账单省 `60.63%` / 总账单省 `53.11%`）。同步在真实隔离 PG16 实测 `assessment_judge_cache`（1 次真 `qwen4-max` 判分 `20.35s` + 5 次同键重放 P50 `7.38ms`，`2,757x` 提速、`0.0%` 分数漂移、负例隔离全通过）。
 - **代码**：`server/app/ai/llm/dialect.py`；`server/app/domains/assessment/grading/cache.py`；`server/acceptance/e4_prefix_ttft_bench.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`。
 - **为什么是问题**：将假 Transport 伪造的 `85.69%` 缓存命中率写进 Benchmark 与面试讲义属于严重口径水分，面试官追问上游计费账单与真实命中回执会立即露馅。
 - **目标方案**：坚守「CI 离线 Mock 仅作功能回归，严禁写入 Benchmark 报告」红线；在真实支持 Prefix Cache 的上游模型 API（如 DeepSeek Context Caching / OpenAI / Anthropic）上跑配对 A/B，落盘真实 `cached_tokens` 命中率、账单节省比例与确定性批改缓存零漂移回执。
@@ -306,8 +306,8 @@
 - **为什么是问题**：单机求职演示期 5000 条窗口完全够用，G2 暴露 Prometheus 直方图后自然具备标准分位统计，放第 5 波冻结池。
 - **目标方案**：由 G2 直方图承接实时监控，不单独耗时间写预聚合表。
 
-### E6. 真千块级数据库负载下并行取证与纯只读检索端到端 TTFT 配对实测（补实 `E4`） `P1` `OPEN`
-- **现状（战役 3 未开工，对话 `9ca1c37d` 待启动）**：原 `E4` 的独立只读子会话并发机制真实，但 `docs/benchmarks/e4-ttft-prefix-cache-20261203.json` 标记了 `"synthetic_transport": true`，其中 `project_evidence: 180ms`、`memory_context: 150ms` 为人工 `asyncio.sleep` 模拟；且旧 `E4` 在 `hybrid_rag` 写的单 SQL `sum(hashtext(...))` 快路径每次查询仍全表解压 PG TOAST 大文本，已随 `A8`/`A9` 读写彻底解耦下线。
+### E6. 真千块级数据库负载下并行取证与纯只读检索端到端 TTFT 配对实测（补实 `E4`） `P1` `DONE`
+- **现状（已闭环）**：旧含 `asyncio.sleep` 合成报告已归档至 `docs/benchmarks/archive_v1_synthetic/`，新建零 `sleep`/零 `synthetic_transport` 的 `e6_ttft_live_bench.py` 在真实隔离 PG16 灌入 215 篇文档 / `2,083` 个 512d HNSW 子块 / `1,085` 父块 / `40` 条 A10 HNSW 记忆与真实项目代码，跑完 6 轮 AB/BA 配对实测 + 真实 `deepseek-v4-flash` 流式首字：并发只读 `asyncio.gather` 将 `project_ms (15.29ms)` 与 `memory_ms (25.75ms)` 完全隐藏在 `knowledge_ms (2386.93ms)` 内（额外开销仅 `0.07ms`，`gather` P50 `2592.30ms → 2387.00ms` `1.09x` 且 0 写库；端到端 TTFT P50 `3481.68ms → 3260.01ms`，`-221.67ms`），并如实定位 2 千块下真正瓶颈为本地 CPU ONNX Cross-Encoder（`~2.4s`）与公网 LLM 首字（`~0.75–0.93s`）。
 - **代码**：`server/app/domains/study/chat/orchestrator.py`；`server/acceptance/e4_prefix_ttft_bench.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`。
 - **为什么是问题**：用 `asyncio.sleep` 编造 `1.87x` 提速数字与全表 TOAST 扫描的假快路径，既不能反映真实 PG 并发负载下的尾延迟表现，也是面试官一眼识破的造假红线。
 - **目标方案**：在真实 PostgreSQL 千块级知识库负载（`A11` 语料 + 真实项目仓库 + 真实记忆表）与真实上游模型 API 上，对读写解耦前后、串行 vs 并发取证跑配对 A/B，诚实落盘无 `sleep` 掺水的端到端 TTFT P50/P95 分阶段拆解报告。
@@ -578,8 +578,8 @@
 - **为什么是问题**：面试官问"线上一个复杂任务跑了 25 秒还答错了，你怎么在 1 分钟内定位是检索召回空、工具超时、某轮推理绕圈还是上下文截断丢了关键证据？"——能够当场打开你自己的观测台/回放页展示一棵带每步输入输出摘要、缓存命中与成本分解的 **Agent Span Tree**，视觉冲击力和工程专业度远胜千言万语。
 - **目标方案**：已完成并合入 `dev`。
 
-### K4. 受限 ReAct 工具契约对齐知识库 v2 与多步轨迹真模型 `--mode live` 实测（补实 `B1`/`K1`） `P0` `OPEN`
-- **现状（战役 3 未开工，对话 `9ca1c37d` 待启动）**：原 `B1` 循环、预算与错误转 Observation 工程底座扎实，但 `docs/benchmarks/agent-trajectory-k1-20261202.json` 运行在 `mode: "selftest"`（确定性规则规划器考自己拿完成率与 Micro/Macro F1 `1.0000`），从未落盘真模型 `--mode live` 轨迹表现；且 `ai/harness/tools/registry.py` 需对齐战役 1 升级后的 `search_knowledge` 多格式父子检索工具契约。
+### K4. 受限 ReAct 工具契约对齐知识库 v2 与多步轨迹真模型 `--mode live` 实测（补实 `B1`/`K1`） `P0` `DONE`
+- **现状（已闭环）**：在 `domains/study/agent_tools/read_tools.py` 注册 Tier-0 只读 `search_knowledge` 工具对接知识库 v2（强制 `workspace_id` 隔离、`include_public=False`、剥离 `_debug` 并包装 `UNTRUSTED_SOURCE_V1`），升级 `AGENT_TOOLS_VERSION="k4-v2"` 与全套提示词。新建 SHA-256 锁定 26 任务跨行业多步评测集 `agent_trajectory_v2.json`（含多格式 PDF/PPTX/XLSX/DOCX/MD 检索、跨工具链、参数自愈、HITL 写审批、未绑定项目门控与跨租户隔离），在真实 `deepseek-v4-pro` + 隔离 PG16 跑通 `--mode live`：完成率 `92.31% (24/26)`、工具选择 P `0.9688` / R `1.0000` / Micro-F1 `0.9841`（Macro-F1 `0.9903`）、参数自愈 `3/3 (100%)`、HITL 拦截 `5/5 (100%)`、越权写库 `0`、跨租户泄漏 `0`、未绑项目报错 `0`，如实归因 2 例坏例（`K4-13`、`K4-26`；同步附 `deepseek-v4-flash` `73.08%` 对比）。
 - **代码**：`server/app/ai/harness/loop/react.py`；`server/app/ai/harness/tools/registry.py`；`server/acceptance/trajectory_eval.py`；`docs/benchmarks/agent-trajectory-k1-20261202.json`。
 - **为什么是问题**：面试官看到多步 Agent 轨迹评测 `F1 = 1.0000` 会立刻识别出是脚本自测而非真实 LLM 能力；缺少真模型坏例归因也无法指导工具描述与防循环提示词迭代。
 - **目标方案**：将 `agent_tools` 检索入口对齐战役 1 多格式知识库 v2，扩充跨行业多步任务评测集，在真实主流模型（DeepSeek / Qwen / Gemini Flash 等）跑通 `--mode live`，诚实落盘真实完成率、工具选择 P/R/F1、参数自愈率、HITL 拦截率、Token 消耗与坏例归因分析。

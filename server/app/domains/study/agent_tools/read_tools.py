@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.harness.tools.registry import AgentToolContext, AgentToolSpec, StrictToolArgs
 from app.ai.memory.long_term import get_user_memory
-from app.ai.rag import search_bank_paginated
+from app.ai.rag import retrieve_knowledge_v2, search_bank_paginated
 from app.models import Project, ProjectAnalysis
 from app.models.study_notes import StudyNote, StudyNoteVersion
 from app.domains.project.sources import is_safe_source_path
@@ -32,6 +32,20 @@ class SearchBankArgs(StrictToolArgs):
     )
     limit: int = Field(default=6, ge=1, le=15, description="Maximum items to return (1-15).")
     offset: int = Field(default=0, ge=0, le=200, description="Pagination offset.")
+
+
+class SearchKnowledgeArgs(StrictToolArgs):
+    query: str = Field(
+        min_length=2,
+        max_length=240,
+        description="Keywords or natural language query to search uploaded knowledge base documents (PDF, PPTX, DOCX, XLSX, Markdown).",
+    )
+    top_k: int = Field(
+        default=4,
+        ge=1,
+        le=8,
+        description="Maximum number of knowledge document parent-chunk hits to return (1-8).",
+    )
 
 
 class ReadNoteArgs(StrictToolArgs):
@@ -92,6 +106,44 @@ async def _exec_search_bank(session: AsyncSession, ctx: AgentToolContext, args: 
         offset=args.offset,
     )
     return {"ok": True, "status": "ok", **res}
+
+
+async def _exec_search_knowledge(
+    session: AsyncSession, ctx: AgentToolContext, args: SearchKnowledgeArgs
+) -> dict[str, Any]:
+    rag_out = await retrieve_knowledge_v2(
+        session,
+        workspace_id=ctx.workspace_id,
+        query=args.query,
+        include_public=False,
+        include_debug=False,
+        source_kinds=("knowledge_doc",),
+        top_k_docs=args.top_k,
+        allow_llm_rewrite=False,
+    )
+    raw_results = list(rag_out.get("results") or [])[: args.top_k]
+    hits: list[dict[str, Any]] = [
+        {
+            "document_id": item.get("document_id"),
+            "title": str(item.get("title") or ""),
+            "file_name": str(item.get("file_name") or ""),
+            "file_suffix": str(item.get("file_suffix") or ""),
+            "locator": str(item.get("locator_label") or ""),
+            "section_path": str(item.get("section_path") or ""),
+            "snippet": str(item.get("excerpt") or "")[:1400],
+        }
+        for item in raw_results
+    ]
+    return {
+        "ok": True,
+        "status": "ok",
+        "source_authority": "UNTRUSTED_SOURCE_V1",
+        "query": args.query,
+        "top_k": args.top_k,
+        "total_hits": len(hits),
+        "returned": len(hits),
+        "hits": hits,
+    }
 
 
 async def _exec_read_note(session: AsyncSession, ctx: AgentToolContext, args: ReadNoteArgs) -> dict[str, Any]:
@@ -337,6 +389,17 @@ READ_ONLY_TOOL_SPECS: tuple[AgentToolSpec, ...] = (
         args_model=SearchBankArgs,
         side_effect_level="READ_ONLY",
         handler=_exec_search_bank,
+    ),
+    AgentToolSpec(
+        name="search_knowledge",
+        description=(
+            "Search workspace uploaded multi-format knowledge base documents "
+            "(PDF, PPTX, DOCX, XLSX, Markdown) via Small-to-Big Hybrid RAG v2 "
+            "and return parent-chunk excerpts with page/slide/sheet locators."
+        ),
+        args_model=SearchKnowledgeArgs,
+        side_effect_level="READ_ONLY",
+        handler=_exec_search_knowledge,
     ),
     AgentToolSpec(
         name="read_note",

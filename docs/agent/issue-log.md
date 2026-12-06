@@ -375,3 +375,19 @@
 ## C9 · 2026-12-07 · DONE
 - 结论：删除5条固定正则，保留Epoch分块保KV-Cache骨架并升级为结构化PinnedFacts增量提取；4行业96轮真模型盲测紧预算保留率24/24(100% vs 旧截断16.67%)、反转剔除4/4、压缩2.62x、同Epoch字节稳定100%
 - 证据：docs/benchmarks/c9-long-context-live-20261207.json
+
+## B10 · 2026-12-07 · DONE
+- 结论：彻底删除 embed_text_256，升级三级路由 Tier-2 为真轻量模型+TTL/LRU缓存+离线ONNX回退；108例跨行业盲测在真实deepseek-v4-flash(72次实调)上取得97.22%准确率与0.9677 Macro-F1(旧正则0.3206)，缓存命中P50 0.05ms
+- 证据：docs/benchmarks/routing-b10-live-20261207.json
+
+## K4 · 2026-12-07 · DONE
+- 结论：注册只读 search_knowledge 工具对接知识库v2并升级 AGENT_TOOLS_VERSION=k4-v2；26任务跨行业多步评测集在真实deepseek-v4-pro+隔离PG16跑通--mode live：完成率92.31%(24/26)、工具F1 0.9841、HITL 5/5、0越权写库/0跨租户泄漏，如实归因2例坏例
+- 证据：docs/benchmarks/agent-trajectory-k4-live-20261207.json
+
+## C10 · 2026-12-07 · DONE
+- 结论：归档旧synthetic报告，在真实上游API跑6轮稳定vs易变前缀配对A/B：qwen4-max热命中94.16%(省输入成本56.50%)、deepseek-v4-flash热命中67.37%(省输入成本60.63%，易变前缀均0%)；真PG16判分缓存5/5命中0漂移(2757x提速)
+- 证据：docs/benchmarks/c10-prefix-cache-live-20261207.json
+
+## E6 · 2026-12-07 · DONE
+- 结论：归档旧sleep报告，在215篇/2083子块真PG16 HNSW+真实deepseek-v4-flash流式跑6轮AB/BA配对实测(0ms sleep)：并发只读gather将project/memory完全隐藏于knowledge内(gather P50 2592->2387ms 1.09x且0写库，e2e TTFT P50 -221.67ms)
+- 证据：docs/benchmarks/e6-ttft-live-20261207.json

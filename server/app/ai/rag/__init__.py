@@ -25,7 +25,6 @@ from app.ai.rag.chunking import (
     chunk_markdown_document,
     chunk_source_line_ranges,
     current_retrieval_mode,
-    embed_text_256,
     using_retrieval_mode,
 )
 from app.ai.rag.indexer import sync_workspace_library_chunks
@@ -56,7 +55,6 @@ __all__ = [
     "compute_okapi_bm25_idf",
     "cosine_similarity",
     "current_retrieval_mode",
-    "embed_text_256",
     "indexer",
     "knowledge_indexer",
     "knowledge_v2",

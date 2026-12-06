@@ -1,15 +1,17 @@
-"""三级混合意图路由主引擎（规则层 -> 原型向量层 -> Flash 受限解码层，B2）。"""
+"""三级混合意图路由主引擎（Tier-1 确定性规则 -> Tier-2 真轻量 LLM+TTL/LRU 缓存 / 离线 ONNX 原型回退 -> Tier-3 澄清门，B10）。"""
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from uuid import uuid4
-from app.ai.llm.billing import BudgetPolicyError
-from collections.abc import Mapping
 import logging
+import re
 import sys
+import threading
 import time
 from typing import Any
+from uuid import uuid4
 
 from app.ai.harness.routing.spec_loader import (
     CLARIFICATION_CONFIDENCE_FLOOR,
@@ -19,19 +21,78 @@ from app.ai.harness.routing.spec_loader import (
     parse_prompt_shared,
 )
 from app.ai.harness.routing.vector_tier import (
-    _DOMAIN_CUE_BOOSTS,
-    _HESITATION_RE,
     _INTENT_HUMAN_LABELS,
     _UNDERSPECIFIED_RE,
-    _WORKFLOW_CONCEPT_CUES,
     _detect_multi_workflow_conflict,
     _format_alt,
-    _score_semantic_prototypes,
+    _score_semantic_prototypes_async,
 )
 from app.ai.llm.adapter import prompt_messages
-from app.ai.llm.billing import BillingScope
+from app.ai.llm.billing import BillingScope, BudgetPolicyError
 
 logger = logging.getLogger(__name__)
+
+ROUTE_CACHE_MAX_ENTRIES = 512
+ROUTE_CACHE_TTL_SECONDS = 600.0
+_WS_COLLAPSE_RE = re.compile(r"\s+")
+
+
+def _normalize_cache_key(question: str, locked_role: str | None) -> tuple[str, str]:
+    q_norm = _WS_COLLAPSE_RE.sub(" ", (question or "").strip()).casefold()
+    return (q_norm, locked_role or "")
+
+
+class RouteDecisionCache:
+    """Bounded thread-safe TTL + LRU cache for Tier-2 live Flash LLM routing decisions."""
+
+    def __init__(
+        self,
+        *,
+        max_entries: int = ROUTE_CACHE_MAX_ENTRIES,
+        ttl_seconds: float = ROUTE_CACHE_TTL_SECONDS,
+    ) -> None:
+        self._max_entries = max(1, int(max_entries))
+        self._ttl_seconds = max(0.0, float(ttl_seconds))
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[tuple[str, str], tuple[float, HybridRouteDecision]] = OrderedDict()
+
+    def get(self, key: tuple[str, str]) -> HybridRouteDecision | None:
+        now = time.monotonic()
+        with self._lock:
+            item = self._entries.get(key)
+            if item is None:
+                return None
+            expires_at, decision = item
+            if now >= expires_at:
+                self._entries.pop(key, None)
+                return None
+            self._entries.move_to_end(key)
+            return decision
+
+    def put(self, key: tuple[str, str], decision: HybridRouteDecision) -> None:
+        expires_at = time.monotonic() + self._ttl_seconds
+        with self._lock:
+            self._entries[key] = (expires_at, decision)
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._max_entries:
+                self._entries.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+
+_ROUTE_DECISION_CACHE = RouteDecisionCache()
+
+
+def clear_route_decision_cache() -> None:
+    """Clear the process-level Tier-2 Flash route decision cache (used in tests and benchmarks)."""
+    _ROUTE_DECISION_CACHE.clear()
+
 
 def _pkg():
     return sys.modules[__package__]
@@ -67,6 +128,8 @@ async def route_hybrid_intent(
             matched_rule_id=rule_tag,
             rationale=f"Authoritative caller context ({rule_tag}) honoured at 0ms.",
             alternatives=(),
+            route_mode="deterministic",
+            cache_hit=False,
         )
 
     # Multi-workflow hesitation check BEFORE single-rule match so "不确定先组卷考试还是先做模拟面试"
@@ -85,6 +148,8 @@ async def route_hybrid_intent(
             matched_rule_id=None,
             rationale="User explicitly hesitated between multiple distinct product workflows; requesting disambiguation.",
             alternatives=tuple(_format_alt(k, 0.45) for k in conflicting_workflows[:3]),
+            route_mode="clarification",
+            cache_hit=False,
         )
 
     # Frontend sends `agent_role="coach"` even when the user did NOT lock a role.
@@ -106,6 +171,8 @@ async def route_hybrid_intent(
             matched_rule_id=f"slash_select:{t1['role']}",
             rationale="Explicit slash role command.",
             alternatives=(),
+            route_mode="deterministic",
+            cache_hit=False,
         )
 
     if t1["rule_id"] is not None or t1["action"] != "explain":
@@ -120,6 +187,8 @@ async def route_hybrid_intent(
             matched_rule_id=t1["rule_id"] or f"teaching_action:{t1['action']}",
             rationale=f"Matched shared deterministic rule ({t1['rule_id'] or t1['action']}).",
             alternatives=(),
+            route_mode="deterministic",
+            cache_hit=False,
         )
 
     # Pronoun-only / targetless utterances trigger Tier 3 Clarification Gate
@@ -142,113 +211,137 @@ async def route_hybrid_intent(
                 _format_alt(("coach", "explain", None), 0.25),
                 _format_alt(("coach", "critique", None), 0.22),
             ),
+            route_mode="clarification",
+            cache_hit=False,
         )
 
-    # Pre-score local semantic prototypes (0.2ms) to detect gray-zone workflow/role utterances
-    ranked = _score_semantic_prototypes(clean_q)
-    top_proto_score = ranked[0][1] if ranked else 0.0
-
-    # Resolve Flash config lazily ONLY when explicitly supplied OR utterance is in the colloquial gray zone
-    effective_flash_cfg = flash_llm_config
-    if effective_flash_cfg is None and flash_config_loader is not None and 0.28 <= top_proto_score < 0.78:
-        try:
-            effective_flash_cfg = await flash_config_loader()
-        except BudgetPolicyError as exc:
-            if getattr(exc, "code", "") == "RECOVERY_QUARANTINED":
-                raise
-            logger.warning("intent_router flash_config_loader budget error (%s)", exc.code)
-        except Exception as exc:
-            logger.warning("intent_router flash_config_loader failed (%s)", type(exc).__name__)
-
-    # Tier 2a: Live Flash Structured Classifier (strictly bounded <= 2.8s & <= 120 tokens)
-    if (
-        effective_flash_cfg
-        and effective_flash_cfg.get("api_key")
-        and effective_flash_cfg.get("base_url")
-        and effective_flash_cfg.get("model")
-    ):
-        effective_scope = billing_scope
-        if effective_scope is None and workspace_id is not None:
-            effective_scope = BillingScope(workspace_id, f"intent_router:{uuid4().hex[:12]}")
-        try:
-            adapter = _pkg().AgentAdapter()
-            structured = await asyncio.wait_for(
-                adapter.complete_structured(
-                    prompt_messages(FLASH_INTENT_ROUTER_SYSTEM, clean_q[:600]),
-                    FlashIntentClassification,
-                    cfg={**effective_flash_cfg, "output_limit": 120},
-                    repair_shots=0,
-                    timeout=2.8,
-                    stream=False,
-                    billing_scope=effective_scope,
-                    prompt_bundle="study_chat.intent_router",
-                ),
-                timeout=3.2,
+    # Tier 2a: Check bounded TTL+LRU cache when a live lightweight LLM channel is available
+    has_llm_channel = flash_llm_config is not None or flash_config_loader is not None
+    cache_key = _normalize_cache_key(clean_q, locked_role)
+    if has_llm_channel:
+        cached_decision = _ROUTE_DECISION_CACHE.get(cache_key)
+        if cached_decision is not None:
+            return replace(
+                cached_decision,
+                tier_used="flash_llm_cache",
+                route_mode="live_llm_cache",
+                cache_hit=True,
             )
-            if structured.ok and structured.parsed is not None:
-                parsed: FlashIntentClassification = structured.parsed
-                cand_key = (parsed.role, parsed.action, parsed.panel_intent)
-                if parsed.is_ambiguous or parsed.confidence < CLARIFICATION_CONFIDENCE_FLOOR:
-                    try:
-                        from app.ai.telemetry.diagnostics import record_diagnostic
-                        from app.models.system_diagnostic import SystemDiagnostic
 
-                        await record_diagnostic(
-                            category=SystemDiagnostic.CATEGORY_ROUTING_LOW_CONF,
-                            outcome=SystemDiagnostic.OUTCOME_FAILED,
-                            severity="info",
-                            workspace_id=workspace_id,
-                            error_code="ROUTING_CLARIFICATION_GATE",
-                            model=effective_flash_cfg.get("model"),
-                            summary={
-                                "tier_used": "clarification_gate",
-                                "source": "flash_classifier",
-                                "confidence": round(parsed.confidence, 4),
-                                "is_ambiguous": bool(parsed.is_ambiguous),
-                                "candidate": f"{parsed.role}:{parsed.action}",
-                            },
-                            repro_payload={
-                                "input": {"query": clean_q[:400], "locked_role": locked_role},
-                                "context": {"rationale": parsed.rationale},
-                            },
-                        )
-                    except Exception:
-                        pass
-                    return HybridRouteDecision(
-                        role=locked_role or "coach",
-                        action="explain",
-                        panel_intent=None,
-                        tier_used="clarification_gate",
-                        confidence=round(parsed.confidence, 4),
-                        needs_clarification=True,
-                        clarification_options=(
-                            _INTENT_HUMAN_LABELS.get(cand_key, f"{parsed.role}:{parsed.action}"),
-                            "核心技术概念与机制精讲（Concept Coaching）",
-                        ),
-                        matched_rule_id=None,
-                        rationale=parsed.rationale,
-                        alternatives=(_format_alt(cand_key, parsed.confidence),),
-                    )
-                return HybridRouteDecision(
-                    role=locked_role or parsed.role,
-                    action=parsed.action,
-                    panel_intent=parsed.panel_intent,
-                    tier_used="flash_classifier",
-                    confidence=round(parsed.confidence, 4),
-                    needs_clarification=False,
-                    clarification_options=(),
-                    matched_rule_id=None,
-                    rationale=parsed.rationale,
-                    alternatives=tuple(_format_alt(k, sc) for k, sc in ranked[:2]),
+        effective_flash_cfg = flash_llm_config
+        if effective_flash_cfg is None and flash_config_loader is not None:
+            try:
+                effective_flash_cfg = await flash_config_loader()
+            except BudgetPolicyError as exc:
+                if getattr(exc, "code", "") == "RECOVERY_QUARANTINED":
+                    raise
+                logger.warning("intent_router flash_config_loader budget error (%s)", exc.code)
+            except Exception as exc:
+                logger.warning("intent_router flash_config_loader failed (%s)", type(exc).__name__)
+
+        # Tier 2a: Live Lightweight Flash LLM Strict-Schema Classifier (thinking="disabled")
+        if (
+            effective_flash_cfg
+            and effective_flash_cfg.get("api_key")
+            and effective_flash_cfg.get("base_url")
+            and effective_flash_cfg.get("model")
+        ):
+            effective_scope = billing_scope
+            if effective_scope is None and workspace_id is not None:
+                effective_scope = BillingScope(workspace_id, f"intent_router:{uuid4().hex[:12]}")
+            req_timeout = float(effective_flash_cfg.get("timeout") or 4.5)
+            call_cfg = {
+                **effective_flash_cfg,
+                "output_limit": int(effective_flash_cfg.get("output_limit") or 120),
+                "thinking": "disabled",
+            }
+            try:
+                adapter = _pkg().AgentAdapter()
+                structured = await asyncio.wait_for(
+                    adapter.complete_structured(
+                        prompt_messages(FLASH_INTENT_ROUTER_SYSTEM, clean_q[:600]),
+                        FlashIntentClassification,
+                        cfg=call_cfg,
+                        repair_shots=0,
+                        timeout=req_timeout,
+                        stream=False,
+                        billing_scope=effective_scope,
+                        prompt_bundle="study_chat.intent_router",
+                    ),
+                    timeout=req_timeout + 0.6,
                 )
-        except BudgetPolicyError as exc:
-            if getattr(exc, "code", "") == "RECOVERY_QUARANTINED":
-                raise
-            logger.warning("intent_router flash_classifier degraded on budget policy (%s)", exc.code)
-        except Exception as exc:
-            logger.warning("intent_router flash_classifier degraded to prototype (%s)", type(exc).__name__)
+                if structured.ok and structured.parsed is not None:
+                    parsed: FlashIntentClassification = structured.parsed
+                    rationale_text = (parsed.rationale or "").strip() or "Classified by lightweight Flash intent router."
+                    cand_key = (parsed.role, parsed.action, parsed.panel_intent)
+                    if parsed.is_ambiguous or parsed.confidence < CLARIFICATION_CONFIDENCE_FLOOR:
+                        try:
+                            from app.ai.telemetry.diagnostics import record_diagnostic
+                            from app.models.system_diagnostic import SystemDiagnostic
 
-    # Tier 2b: Calibrated Hybrid Semantic Prototype Scorer (offline / Flash-unavailable fallback)
+                            await record_diagnostic(
+                                category=SystemDiagnostic.CATEGORY_ROUTING_LOW_CONF,
+                                outcome=SystemDiagnostic.OUTCOME_FAILED,
+                                severity="info",
+                                workspace_id=workspace_id,
+                                error_code="ROUTING_CLARIFICATION_GATE",
+                                model=effective_flash_cfg.get("model"),
+                                summary={
+                                    "tier_used": "clarification_gate",
+                                    "source": "flash_llm",
+                                    "confidence": round(parsed.confidence, 4),
+                                    "is_ambiguous": bool(parsed.is_ambiguous),
+                                    "candidate": f"{parsed.role}:{parsed.action}",
+                                },
+                                repro_payload={
+                                    "input": {"query": clean_q[:400], "locked_role": locked_role},
+                                    "context": {"rationale": parsed.rationale},
+                                },
+                            )
+                        except Exception:
+                            pass
+                        return HybridRouteDecision(
+                            role=locked_role or "coach",
+                            action="explain",
+                            panel_intent=None,
+                            tier_used="clarification_gate",
+                            confidence=round(parsed.confidence, 4),
+                            needs_clarification=True,
+                            clarification_options=(
+                                _INTENT_HUMAN_LABELS.get(cand_key, f"{parsed.role}:{parsed.action}"),
+                                "核心技术概念与机制精讲（Concept Coaching）",
+                            ),
+                            matched_rule_id=None,
+                            rationale=rationale_text,
+                            alternatives=(_format_alt(cand_key, parsed.confidence),),
+                            route_mode="clarification",
+                            cache_hit=False,
+                        )
+                    decision = HybridRouteDecision(
+                        role=locked_role or parsed.role,
+                        action=parsed.action,
+                        panel_intent=parsed.panel_intent,
+                        tier_used="flash_llm",
+                        confidence=round(parsed.confidence, 4),
+                        needs_clarification=False,
+                        clarification_options=(),
+                        matched_rule_id=None,
+                        rationale=rationale_text,
+                        alternatives=(),
+                        route_mode="live_llm",
+                        cache_hit=False,
+                    )
+                    _ROUTE_DECISION_CACHE.put(cache_key, decision)
+                    return decision
+            except BudgetPolicyError as exc:
+                if getattr(exc, "code", "") == "RECOVERY_QUARANTINED":
+                    raise
+                logger.warning("intent_router flash_llm degraded on budget policy (%s)", exc.code)
+            except Exception as exc:
+                logger.warning("intent_router flash_llm degraded to offline ONNX fallback (%s)", type(exc).__name__)
+
+    # Tier 2b: Honest Offline Local Neural ONNX Prototype Fallback (no LLM configured / offline / error)
+    ranked = await _score_semantic_prototypes_async(clean_q)
     if ranked and ranked[0][1] >= CLARIFICATION_CONFIDENCE_FLOOR:
         best_key, best_score = ranked[0]
         second_score = ranked[1][1] if len(ranked) > 1 else 0.0
@@ -266,7 +359,7 @@ async def route_hybrid_intent(
                     error_code="ROUTING_PROTOTYPE_TIE",
                     summary={
                         "tier_used": "clarification_gate",
-                        "source": "semantic_prototype",
+                        "source": "onnx_prototype_fallback",
                         "confidence": round(best_score, 4),
                         "top2_gap": round(best_score - second_score, 4),
                     },
@@ -289,34 +382,40 @@ async def route_hybrid_intent(
                     _INTENT_HUMAN_LABELS.get(k2, f"{k2[0]}:{k2[1]}"),
                 ),
                 matched_rule_id=None,
-                rationale="Top-2 colloquial workflow intents have near-identical confidence; asking user to clarify.",
+                rationale="Top-2 offline ONNX workflow prototypes have near-identical confidence; asking user to clarify.",
                 alternatives=tuple(_format_alt(k, sc) for k, sc in ranked[:3]),
+                route_mode="clarification",
+                cache_hit=False,
             )
         return HybridRouteDecision(
             role=locked_role or best_key[0],
             action=best_key[1],
             panel_intent=best_key[2],
-            tier_used="semantic_prototype",
+            tier_used="onnx_prototype_fallback",
             confidence=round(best_score, 4),
             needs_clarification=False,
             clarification_options=(),
             matched_rule_id=None,
-            rationale=f"Classified colloquial long-tail intent via calibrated semantic prototype ({best_key[0]}:{best_key[1]}).",
+            rationale=f"Offline local ONNX prototype fallback classified colloquial intent ({best_key[0]}:{best_key[1]}).",
             alternatives=tuple(_format_alt(k, sc) for k, sc in ranked[1:3]),
+            route_mode="offline_onnx_fallback",
+            cache_hit=False,
         )
 
-    # Default clean conceptual explanation (`coach:explain`)
+    # Offline fallback default clean conceptual explanation (`coach:explain`)
     return HybridRouteDecision(
         role=selected_role or "coach",
         action="explain",
         panel_intent=None,
-        tier_used="deterministic_rule",
+        tier_used="onnx_prototype_fallback",
         confidence=0.85,
         needs_clarification=False,
         clarification_options=(),
         matched_rule_id="default_concept_explain",
-        rationale="Direct conceptual or technical question routed to default coach explanation.",
+        rationale="Direct conceptual or domain question routed to default coach explanation via offline ONNX fallback.",
         alternatives=tuple(_format_alt(k, sc) for k, sc in ranked[:2] if sc >= 0.20),
+        route_mode="offline_onnx_fallback",
+        cache_hit=False,
     )
 
 
