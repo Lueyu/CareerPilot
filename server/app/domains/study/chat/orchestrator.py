@@ -418,6 +418,9 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 coach["blocks"] = blocks
                 if proposal_blocks:
                     coach["tool_proposals"] = proposal_blocks
+                if react_outcome is not None and getattr(react_outcome, "memory_events", None):
+                    coach["memory_events"] = list(react_outcome.memory_events)
+                turn["final_content"] = content or raw_text
                 await save("completed", status="completed", content=content or raw_text,
                            error=None, expires_at=None)
                 return

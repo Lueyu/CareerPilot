@@ -37,6 +37,9 @@ import {
   ReportCard,
 } from "./DataCards";
 import { JdCard, MaterialCard, SaveNote } from "./MaterialCards";
+import { MemoryWritePill } from "./MemoryWritePill";
+import { SessionInterviewChecklistBar } from "./SessionInterviewChecklistBar";
+import { InChatBankCommitCard } from "./InChatBankCommitCard";
 import { mockInterviewProgress } from "./mockInterview";
 import MockInterviewGuide from "./MockInterviewGuide";
 import {
@@ -53,6 +56,8 @@ import {
   workflows,
   type ActiveExamFocus,
   type ExamReviewMode,
+  type ImportStagingItem,
+  type ImportStagingState,
   type Intent,
   type InterviewerPressure,
   type Message,
@@ -264,6 +269,10 @@ function Conversation({
   const [hiddenReports, setHiddenReports] = useState<number[]>([]);
   const [copiedMessageId, setCopiedMessageId] = useState<number | null>(null);
   const [moreMenuMessageId, setMoreMenuMessageId] = useState<number | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [stagingOverride, setStagingOverride] = useState<ImportStagingState | undefined>(undefined);
+  const [commitCardOpen, setCommitCardOpen] = useState(false);
+  const [uploadingImport, setUploadingImport] = useState(false);
   const [reviewMode, setReviewMode] = useState<ExamReviewMode>("direct");
   const [activeExamFocus, setActiveExamFocus] = useState<ActiveExamFocus | null>(null);
   const [boundExamTitle, setBoundExamTitle] = useState<string>("");
@@ -301,6 +310,7 @@ function Conversation({
   const scroll = useRef<HTMLDivElement>(null);
   useScrollbarGutter(mainRef, scroll);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerFileInputRef = useRef<HTMLInputElement | null>(null);
   const stickToEnd = useRef(true);
   const prevDraftKeyRef = useRef(activeDraftKey);
   const activeDraftKeyRef = useRef(activeDraftKey);
@@ -395,6 +405,23 @@ function Conversation({
     };
   }, []);
 
+  const activeStaging = stagingOverride ?? session?.context?.interview_import;
+
+  useEffect(() => {
+    setStagingOverride(undefined);
+    setPendingFiles([]);
+    setCommitCardOpen(false);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (session?.context?.interview_import) {
+      setStagingOverride(undefined);
+      if (session.context.interview_import.show_commit_card) {
+        setCommitCardOpen(true);
+      }
+    }
+  }, [session?.context?.interview_import]);
+
   const explicitNew = !sessionId && params.get("new") === "1";
   useEffect(() => {
     if (!explicitNew || navigationType !== "PUSH") return;
@@ -406,6 +433,9 @@ function Conversation({
     setPalette(false);
     setMockIntroOpen(false);
     setError(null);
+    setPendingFiles([]);
+    setStagingOverride(undefined);
+    setCommitCardOpen(false);
     createdSession.current = undefined;
     pendingSend.current = undefined;
   }, [chatDraftKey, explicitNew, locationKey, navigationType]);
@@ -912,9 +942,136 @@ function Conversation({
     }
   }
 
+  function handleAddFiles(incoming: File[]) {
+    if (!incoming.length) return;
+    const valid: File[] = [];
+    for (const f of incoming) {
+      if (f.size > 12 * 1024 * 1024) {
+        setError(
+          label(
+            `文件「${f.name}」超过 12MB 上限，请压缩后再上传。`,
+            `File "${f.name}" exceeds the 12MB limit.`,
+          ),
+        );
+        continue;
+      }
+      valid.push(f);
+    }
+    if (!valid.length) return;
+    setPendingFiles((prev) => {
+      const merged = [...prev];
+      for (const f of valid) {
+        if (merged.length >= 6) break;
+        if (!merged.some((ex) => ex.name === f.name && ex.size === f.size)) {
+          merged.push(f);
+        }
+      }
+      if (prev.length + valid.length > 6) {
+        setError(label("单次最多同时上传 6 个附件。", "Up to 6 files per upload."));
+      }
+      return merged;
+    });
+  }
+
+  function handleRemoveFile(index: number) {
+    setPendingFiles((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  async function patchImportStaging(payload: Record<string, unknown>): Promise<ImportStagingState | undefined> {
+    if (!sessionId) return undefined;
+    const res = await api.patch<{ staging: ImportStagingState }>(
+      sessionPath(sessionId) + "/import-staging",
+      payload,
+    );
+    if (res?.staging && active.current) {
+      setStagingOverride(res.staging);
+      if (res.staging.show_commit_card) setCommitCardOpen(true);
+    }
+    return res?.staging;
+  }
+
+  async function handleSelectImportQuestion(index: number, item: ImportStagingItem) {
+    if (!sessionId || busy || generating || unavailable) return;
+    await patchImportStaging({ active_index: index }).catch(() => {});
+    const prompt = english
+      ? `Walk me through Question ${item.order_no}: "${item.title}". Use teaching visual cards where helpful.`
+      : `请精讲第 ${item.order_no} 题：「${item.title}」，按需调用可视化教学卡片帮我彻底理解。`;
+    await sendMessage(prompt, "coach");
+  }
+
+  async function handleAdvanceImportQuestion() {
+    if (!sessionId || !activeStaging || busy || generating || unavailable) return;
+    const items = activeStaging.items ?? [];
+    const curIdx = Math.max(0, Math.min(items.length - 1, activeStaging.active_index ?? 0));
+    const nextIdx = items.findIndex((it, idx) => idx > curIdx && it.teach_status !== "covered");
+    if (nextIdx < 0) {
+      setCommitCardOpen(true);
+      await patchImportStaging({ mark_covered_index: curIdx, show_commit_card: true }).catch(() => {});
+      return;
+    }
+    const target = items[nextIdx];
+    await patchImportStaging({ mark_covered_index: curIdx, active_index: nextIdx }).catch(() => {});
+    const prompt = english
+      ? `I got Question ${curIdx + 1}. Please move on to Question ${target.order_no}: "${target.title}".`
+      : `第 ${curIdx + 1} 题我理解了，请继续精讲第 ${target.order_no} 题：「${target.title}」。`;
+    await sendMessage(prompt, "coach");
+  }
+
+  async function handleToggleSelectCurrentImport() {
+    if (!sessionId || !activeStaging || busy) return;
+    const items = activeStaging.items ?? [];
+    const cur = items[Math.max(0, Math.min(items.length - 1, activeStaging.active_index ?? 0))];
+    if (!cur || cur.saved_question_id) return;
+    await patchImportStaging({
+      toggle_item_id: cur.item_id,
+      selected_to_save: !cur.selected_to_save,
+    }).catch(() => {});
+  }
+
+  async function handleOpenCommitCard() {
+    setCommitCardOpen(true);
+    stickToEnd.current = true;
+    if (sessionId && activeStaging && !activeStaging.show_commit_card) {
+      await patchImportStaging({ show_commit_card: true }).catch(() => {});
+    }
+  }
+
   async function send() {
-    if (!input.trim() || unavailable || generating || busy) return;
+    if ((!input.trim() && pendingFiles.length === 0) || unavailable || generating || busy) return;
     const raw = input.trim();
+
+    if (pendingFiles.length > 0) {
+      const filesToSend = [...pendingFiles];
+      const draftKeyBeforeSend = activeDraftKey;
+      await perform(async () => {
+        setUploadingImport(true);
+        try {
+          const topicHint = raw || filesToSend.map((f) => f.name).join("、");
+          const id = await ensureSession(topicHint);
+          const form = new FormData();
+          for (const f of filesToSend) form.append("files", f);
+          if (raw) form.set("instruction", raw);
+          form.set("request_id", crypto.randomUUID());
+          const res = await api.upload<{ import_staging?: ImportStagingState }>(
+            sessionPath(id) + "/import-materials",
+            form,
+          );
+          remember(draftKeyBeforeSend, "");
+          if (active.current) {
+            setPendingFiles([]);
+            if (activeDraftKeyRef.current === draftKeyBeforeSend) setInput("");
+            if (id === sessionId && res?.import_staging) {
+              setStagingOverride(res.import_staging);
+            }
+          }
+          stickToEnd.current = true;
+          await moveTo(id);
+        } finally {
+          if (active.current) setUploadingImport(false);
+        }
+      });
+      return;
+    }
 
     // Concurrency boundary: if AI Live Exam generation is running in this chat,
     // gracefully collapse it into a 1-line background bar, notify the user, and answer normally.
@@ -1333,6 +1490,15 @@ function Conversation({
                 />
               )}
 
+              {activeStaging?.items?.length ? (
+                <SessionInterviewChecklistBar
+                  staging={activeStaging}
+                  busy={busy || !!generating || unavailable}
+                  onSelectQuestion={(idx, item) => void handleSelectImportQuestion(idx, item)}
+                  onOpenCommitCard={() => void handleOpenCommitCard()}
+                />
+              ) : null}
+
               {mockGuideRun && mockGuideElement}
 
               {isMinimalEmpty && (
@@ -1372,6 +1538,14 @@ function Conversation({
                     >
                       <KitIcon name="file" size={14} />
                       <span>{label("粘贴 JD 对标能力差距", "Paste JD to benchmark gaps")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ia-minimal-hero-chip"
+                      onClick={() => composerFileInputRef.current?.click()}
+                    >
+                      <KitIcon name="paperclip" size={14} />
+                      <span>{label("上传面经截图 / 文档逐题精讲", "Upload interview notes / screenshots")}</span>
                     </button>
                   </div>
                   <FirstActionStarters
@@ -1444,7 +1618,20 @@ function Conversation({
                       key={message.id}
                       aria-label={t("interview.message.mine")}
                     >
-                      <p>{message.content}</p>
+                      <div className="cp-user-bubble-body">
+                        {message.attachments?.length ? (
+                          <div className="cp-user-attachments" data-testid="user-message-attachments">
+                            {message.attachments.map((att, attIdx) => (
+                              <span key={`${att.name}:${attIdx}`} className="cp-user-attach-chip">
+                                <KitIcon name={att.kind === "image" ? "file" : "paperclip"} size={12} />
+                                <span>{att.name}</span>
+                                <small>{att.mode === "vision" ? "Vision" : att.mode === "ocr" ? "OCR" : "Doc"}</small>
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                        <p>{message.content}</p>
+                      </div>
                       <span aria-hidden="true">{t("interview.message.me")}</span>
                     </article>
                   );
@@ -1505,8 +1692,38 @@ function Conversation({
                           label={message.trace?.stage || t("interview.message.preparing")}
                           defaultAriaLabel={label("思考中", "Thinking")}
                         />
+                        {message.trace?.live_tool_steps?.length ? (
+                          <div className="cp-live-tools-strip" data-testid="live-tool-steps">
+                            <span className="cp-live-tools-label">{label("自主调用：", "Tools:")}</span>
+                            {message.trace.live_tool_steps.map((st, sIdx) => (
+                              <span
+                                key={`${st.tool}:${sIdx}`}
+                                className={`cp-live-tool-pill is-${st.status}`}
+                              >
+                                {st.tool}
+                                {typeof st.duration_ms === "number" ? ` · ${st.duration_ms}ms` : ""}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
                       </div>
                     )}
+
+                    {message.status === "completed" &&
+                      Array.isArray((message.trace?.agent_react as { steps?: Array<{ tool: string; ok?: boolean }> } | undefined)?.steps) &&
+                      ((message.trace?.agent_react as { steps?: Array<{ tool: string; ok?: boolean }> }).steps?.length ?? 0) > 0 && (
+                        <div className="cp-live-tools-strip is-completed" data-testid="completed-tool-steps">
+                          <span className="cp-live-tools-label">{label("已自主调用：", "Invoked:")}</span>
+                          {((message.trace?.agent_react as { steps: Array<{ tool: string; ok?: boolean }> }).steps).map((st, sIdx) => (
+                            <span
+                              key={`${st.tool}:${sIdx}`}
+                              className={`cp-live-tool-pill ${st.ok === false ? "is-failed" : "is-done"}`}
+                            >
+                              {st.tool}
+                            </span>
+                          ))}
+                        </div>
+                      )}
 
                     {text && (
                       <div className="ia-chat-prose">
@@ -1548,9 +1765,18 @@ function Conversation({
                             key={prop.invocation_id}
                             proposal={prop}
                             disabled={unavailable}
+                            onUpdated={() => setMemoryRefreshKey((c) => c + 1)}
                           />
                         ))}
                       </div>
+                    ) : null}
+
+                    {message.status === "completed" && message.memory_events?.length ? (
+                      <MemoryWritePill
+                        events={message.memory_events}
+                        onOpenMemory={() => openInspector("memory")}
+                        onMutated={() => setMemoryRefreshKey((c) => c + 1)}
+                      />
                     ) : null}
 
                     {(message.status === "failed" || message.status === "interrupted") && (
@@ -1731,6 +1957,104 @@ function Conversation({
                 );
               })}
 
+              {sessionId &&
+                activeStaging?.items?.length &&
+                latest &&
+                !generating &&
+                !unavailable &&
+                !activeStaging.committed_at ? (
+                <div className="cp-guided-step-bar" data-testid="guided-import-action-bar">
+                  {(() => {
+                    const items = activeStaging.items;
+                    const curIdx = Math.max(0, Math.min(items.length - 1, activeStaging.active_index ?? 0));
+                    const curItem = items[curIdx];
+                    const nextIdx = items.findIndex((it, idx) => idx > curIdx && it.teach_status !== "covered");
+                    const selectedCount = items.filter((it) => it.selected_to_save && !it.saved_question_id).length;
+                    return (
+                      <>
+                        {nextIdx >= 0 ? (
+                          <button
+                            type="button"
+                            className="cp-guided-action-btn is-primary"
+                            disabled={busy}
+                            onClick={() => void handleAdvanceImportQuestion()}
+                          >
+                            {label(
+                              `继续讲第 ${items[nextIdx].order_no} 题 →`,
+                              `Next: Question ${items[nextIdx].order_no} →`,
+                            )}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="cp-guided-action-btn is-primary"
+                            disabled={busy}
+                            onClick={() => void handleOpenCommitCard()}
+                          >
+                            {label("全部讲完 · 勾选入库 →", "All covered · Save to Bank →")}
+                          </button>
+                        )}
+                        {curItem && !curItem.saved_question_id && (
+                          <button
+                            type="button"
+                            className={`cp-guided-action-btn${curItem.selected_to_save ? " is-selected" : ""}`}
+                            disabled={busy}
+                            onClick={() => void handleToggleSelectCurrentImport()}
+                          >
+                            {curItem.selected_to_save
+                              ? label(`✓ 第 ${curItem.order_no} 题已待入库`, `✓ Q${curItem.order_no} queued`)
+                              : label(`+ 勾选第 ${curItem.order_no} 题入库`, `+ Queue Q${curItem.order_no}`)}
+                          </button>
+                        )}
+                        {curItem && (
+                          <button
+                            type="button"
+                            className="cp-guided-action-btn"
+                            disabled={busy}
+                            onClick={() => {
+                              put(
+                                english
+                                  ? `Let me try answering Question ${curItem.order_no} ("${curItem.title}"): `
+                                  : `我来试答第 ${curItem.order_no} 题（${curItem.title}）：`,
+                              );
+                              composerTextareaRef.current?.focus?.();
+                            }}
+                          >
+                            {label("我来试答这题", "Try answering")}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="cp-guided-action-btn"
+                          disabled={busy}
+                          onClick={() => void handleOpenCommitCard()}
+                        >
+                          {label(`勾选入库确认 (${selectedCount})`, `Review & Save (${selectedCount})`)}
+                        </button>
+                      </>
+                    );
+                  })()}
+                </div>
+              ) : null}
+
+              {sessionId &&
+                activeStaging?.items?.length &&
+                (commitCardOpen || activeStaging.show_commit_card) ? (
+                <InChatBankCommitCard
+                  sessionId={sessionId}
+                  staging={activeStaging}
+                  onUpdated={(next) => {
+                    setStagingOverride(next);
+                    void refresh().catch(() => {});
+                  }}
+                  onStartExam={(topic) => open("exam", topic)}
+                  onDismiss={() => {
+                    setCommitCardOpen(false);
+                    void patchImportStaging({ show_commit_card: false }).catch(() => {});
+                  }}
+                />
+              ) : null}
+
               {sessionTasks.length > 0 && (
                 <div className="ia-chat-live-tasks" data-testid="chat-live-exam-tasks">
                   {sessionTasks.map((task) => (
@@ -1849,8 +2173,18 @@ function Conversation({
             open={open}
             disabled={busy || unavailable}
             running={!!generating}
-            status={busy ? t("interview.saving") : undefined}
+            status={
+              uploadingImport
+                ? label("正在解析面经资料…", "Parsing interview materials…")
+                : busy
+                  ? t("interview.saving")
+                  : undefined
+            }
             send={() => void send()}
+            attachments={pendingFiles}
+            onAddFiles={handleAddFiles}
+            onRemoveFile={handleRemoveFile}
+            fileInputRef={composerFileInputRef}
             interrupt={() => {
               if (generating) void changeReply(generating, "interrupt");
             }}

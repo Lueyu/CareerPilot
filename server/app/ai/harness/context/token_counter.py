@@ -24,6 +24,7 @@ from functools import lru_cache
 from typing import Any
 
 _ASCII_RUN = re.compile(r"[A-Za-z0-9_]+")
+IMAGE_PART_FIXED_TOKENS = 1200
 
 # SHA-1 cache filenames used by tiktoken's read_file_cached for its blob URLs.
 _ENCODING_CACHE_SHA1: dict[str, str] = {
@@ -229,6 +230,19 @@ class TokenCounter:
             if isinstance(content, str) and content:
                 utf8_total += len(content.encode("utf-8"))
                 raw_total += raw_tokens(content)
+            elif isinstance(content, list):
+                for part in content:
+                    if not isinstance(part, Mapping):
+                        continue
+                    ptype = part.get("type")
+                    if ptype == "text":
+                        ptxt = part.get("text")
+                        if isinstance(ptxt, str) and ptxt:
+                            utf8_total += len(ptxt.encode("utf-8"))
+                            raw_total += raw_tokens(ptxt)
+                    elif ptype == "image_url":
+                        raw_total += IMAGE_PART_FIXED_TOKENS
+                        utf8_total += IMAGE_PART_FIXED_TOKENS
             for field_name, extra_framing in (("name", 2), ("tool_call_id", 3)):
                 val = msg.get(field_name)
                 if isinstance(val, str) and val:
@@ -263,6 +277,14 @@ class TokenCounter:
             content = item.get("content")
             if isinstance(content, str):
                 body_bytes += len(content.encode("utf-8"))
+            elif isinstance(content, list):
+                for part in content:
+                    if not isinstance(part, Mapping):
+                        continue
+                    if part.get("type") == "text" and isinstance(part.get("text"), str):
+                        body_bytes += len(part["text"].encode("utf-8"))
+                    elif part.get("type") == "image_url":
+                        body_bytes += IMAGE_PART_FIXED_TOKENS
             for key in ("name", "tool_call_id"):
                 val = item.get(key)
                 if isinstance(val, str):

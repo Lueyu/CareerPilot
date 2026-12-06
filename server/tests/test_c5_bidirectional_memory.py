@@ -657,73 +657,62 @@ async def test_chat_e2e_extract_confirm_conflict_supersede_and_withdraw(monkeypa
             assert reply is not None and reply.status == "completed"
             return reply
 
-        # Turn 1: User declares initial career goal -> extracted as CANDIDATE (not yet injected)
+        # Turn 1: User declares initial career goal -> autonomously saved as ACTIVE (Sub-project B)
         reply1 = await _run_turn("c5-t1", "我的求职目标岗位是北京 Java 后端开发工程师。")
         assert reply1.coach["trace"]["memory_context"]["injected_count"] == 0
 
         mem_list_1 = (await list_memory(ws=test_workspace, session=db_session))["items"]
         assert len(mem_list_1) == 1
-        cand1 = mem_list_1[0]
-        assert cand1["mtype"] == "CareerGoal"
-        assert cand1["status"] == "CANDIDATE"
-        assert cand1["supersedes_id"] is None
-        assert "北京 Java" in cand1["content"]
+        mem1 = mem_list_1[0]
+        assert mem1["mtype"] == "CareerGoal"
+        assert mem1["status"] == "ACTIVE"
+        assert mem1["supersedes_id"] is None
+        assert "北京 Java" in mem1["content"]
 
-        # Turn 2: Pure question -> unconfirmed candidate NOT injected
+        # Turn 2 in a fresh session immediately injects autonomously persisted memory #1
         reply2 = await _run_turn("c5-t2", "帮我讲讲什么是幂等键？")
-        assert reply2.coach["trace"]["memory_context"]["injected_count"] == 0
-        assert "北京 Java" not in json.dumps(chat_payloads[-1], ensure_ascii=False)
+        assert reply2.coach["trace"]["memory_context"]["memory_ids"] == [mem1["id"]]
+        assert "北京 Java" in json.dumps(chat_payloads[-1], ensure_ascii=False)
 
-        # User confirms candidate #1 -> becomes ACTIVE
-        conf1 = await confirm_memory(cand1["id"], ws=test_workspace, session=db_session)
-        assert conf1["status"] == "ACTIVE" and conf1["superseded"] is None
-
+        # Multi-turn session sid_main verifies live atomic supersede -> withdraw in the SAME session too!
         sid_main = (await chat_api.create(chat_api.StartSession(), db_session, test_workspace))["id"]
 
-        # Turn 3: Confirmed memory #1 IS injected; user updates target role -> NLI links supersedes_id -> #1
+        # Turn 3: Active memory #1 IS injected into study_chat context; user expresses conflicting update
         reply3 = await _run_turn(
             "c5-t3",
             "更正一下，我现在目标岗位改成上海 AI Agent 研发工程师了。",
             session_id=sid_main,
         )
-        assert reply3.coach["trace"]["memory_context"]["memory_ids"] == [cand1["id"]]
+        assert reply3.coach["trace"]["memory_context"]["memory_ids"] == [mem1["id"]]
         assert "北京 Java" in chat_payloads[-1]["messages"][-1]["content"]
 
+        # Post-turn consolidator atomically supersedes #1 with new ACTIVE #2
         mem_list_3 = (await list_memory(ws=test_workspace, session=db_session))["items"]
         by_id_3 = {m["id"]: m for m in mem_list_3}
-        cand2 = next(m for m in mem_list_3 if m["status"] == "CANDIDATE")
-        assert cand2["mtype"] == "CareerGoal"
-        assert cand2["supersedes_id"] == cand1["id"]
-        assert "上海 AI Agent" in cand2["content"]
-        assert by_id_3[cand1["id"]]["status"] == "ACTIVE"
+        mem2 = next(m for m in mem_list_3 if m["status"] == "ACTIVE")
+        assert mem2["mtype"] == "CareerGoal"
+        assert mem2["supersedes_id"] == mem1["id"]
+        assert "上海 AI Agent" in mem2["content"]
+        assert by_id_3[mem1["id"]]["status"] == "SUPERSEDED"
+        assert by_id_3[mem1["id"]]["superseded_by"] == mem2["id"]
 
-        # One-click confirm #2 -> atomically activates #2 and supersedes #1
-        conf2 = await confirm_memory(cand2["id"], ws=test_workspace, session=db_session)
-        assert conf2 == {"id": cand2["id"], "status": "ACTIVE", "superseded": cand1["id"]}
-
-        mem_list_4 = (await list_memory(ws=test_workspace, session=db_session))["items"]
-        by_id_4 = {m["id"]: m for m in mem_list_4}
-        assert by_id_4[cand1["id"]]["status"] == "SUPERSEDED"
-        assert by_id_4[cand1["id"]]["superseded_by"] == cand2["id"]
-        assert by_id_4[cand2["id"]]["status"] == "ACTIVE"
-
-        # Turn 4: Subsequent turn cites ONLY #2 ("上海 AI Agent"), never #1
+        # Turn 4 (same session sid_main!): Subsequent turn cites ONLY #2 ("上海 AI Agent"), never #1
         reply4 = await _run_turn("c5-t4", "按我的目标方向该优先准备哪些系统设计题？", session_id=sid_main)
-        assert reply4.coach["trace"]["memory_context"]["memory_ids"] == [cand2["id"]]
+        assert reply4.coach["trace"]["memory_context"]["memory_ids"] == [mem2["id"]]
         last_user_msg_4 = chat_payloads[-1]["messages"][-1]["content"]
         assert "上海 AI Agent" in last_user_msg_4
         assert "北京 Java" not in last_user_msg_4
 
-        # User withdraws/deletes #2 -> Turn 5 & 6 cite NEITHER #1 NOR #2
-        del_res = await delete_memory(cand2["id"], ws=test_workspace, session=db_session)
+        # User withdraws/deletes #2 -> Turn 5 (same session sid_main + fresh session!) cites NEITHER #1 NOR #2
+        del_res = await delete_memory(mem2["id"], ws=test_workspace, session=db_session)
         assert del_res["status"] == "DISMISSED"
 
         reply5 = await _run_turn("c5-t5", "再讲讲超时重试退避策略。", session_id=sid_main)
         assert reply5.coach["trace"]["memory_context"]["injected_count"] == 0
         assert reply5.coach["trace"]["memory_context"]["memory_ids"] == []
         last_user_msg_5 = chat_payloads[-1]["messages"][-1]["content"]
-        assert f'"memory_id": {cand2["id"]}' not in last_user_msg_5
-        assert f'"memory_id": {cand1["id"]}' not in last_user_msg_5
+        assert f'"memory_id": {mem2["id"]}' not in last_user_msg_5
+        assert f'"memory_id": {mem1["id"]}' not in last_user_msg_5
 
         reply6 = await _run_turn("c5-t6", "讲讲令牌桶限流。")
         assert "上海 AI Agent" not in json.dumps(chat_payloads[-1], ensure_ascii=False)

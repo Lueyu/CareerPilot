@@ -20,6 +20,7 @@ MAX_PINNED_FACTS = 24
 MAX_FACT_CHARS = 180
 
 FactCategory = Literal[
+    "user_identity",
     "target_role",
     "format_constraint",
     "domain_context",

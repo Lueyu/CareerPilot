@@ -18,7 +18,19 @@ from app.platform.i18n.core import message as localized_message
 from app.models import MemoryItem, Workspace
 from app.domains.bank.review_memory import BANK_REVIEW_FEEDBACK_TYPE, review_feedback_eligible
 from app.ai.llm.adapter import AgentAdapter, get_llm_config, prompt_messages
-from app.ai.memory.long_term import persist_extracted_candidates
+from app.ai.memory.long_term import (
+    AUTONOMOUS_WRITABLE_TYPES,
+    CORE_MEMORY_TOKEN_BUDGET,
+    DEFAULT_SHORT_TERM_TTL_DAYS,
+    SYSTEM_PROTECTED_TYPES,
+    VALID_MEMORY_TIERS,
+    apply_autonomous_memory_write,
+    ensure_memory_embeddings,
+    estimate_core_memory_tokens,
+    normalize_tier,
+    persist_extracted_candidates,
+    rollback_memory_item,
+)
 from app.platform.security.outbound import OutboundPolicyError
 from app.ai.llm.billing import BillingScope, BudgetPolicyError
 from app.domains.project.candidates import eligible
@@ -41,8 +53,61 @@ class CorrectReq(BaseModel):
         return value.strip()
 
 
+class CreateMemoryReq(BaseModel):
+    mtype: str = Field(default="EpisodicNote", min_length=2, max_length=32)
+    content: str = Field(min_length=2, max_length=2000)
+    tier: Literal["core", "long_term", "short_term"] | None = None
+    slot_key: str | None = Field(default=None, max_length=64)
+    ttl_days: int | None = Field(default=None, ge=1, le=90)
+    importance: float | None = Field(default=None, ge=0.1, le=1.0)
+
+    @field_validator("content")
+    @classmethod
+    def _nonblank_create(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("记忆内容不能为空")
+        return value.strip()
+
+
+class PatchMemoryReq(BaseModel):
+    content: str | None = Field(default=None, min_length=2, max_length=2000)
+    tier: Literal["core", "long_term", "short_term"] | None = None
+    slot_key: str | None = Field(default=None, max_length=64)
+    ttl_days: int | None = Field(default=None, ge=1, le=90)
+    importance: float | None = Field(default=None, ge=0.1, le=1.0)
+    expected_revision: int | None = None
+
+
 class ImportDialogReq(BaseModel):
     text: str
+
+
+def _serialize_memory(m: MemoryItem) -> dict:
+    return {
+        "id": m.id,
+        "mtype": m.mtype,
+        "content": m.content,
+        "tier": getattr(m, "tier", MemoryItem.TIER_LONG_TERM),
+        "slot_key": getattr(m, "slot_key", None) or (m.meta or {}).get("slot"),
+        "importance": float(getattr(m, "importance", 0.8) or 0.8),
+        "expires_at": m.expires_at.isoformat() if getattr(m, "expires_at", None) else None,
+        "mention_count": int(getattr(m, "mention_count", 1) or 1),
+        "source": m.source,
+        "source_ref": m.source_ref,
+        "extract_confidence": m.extract_confidence,
+        "status": m.status,
+        "revision": m.revision,
+        "freshness": m.freshness,
+        "eligible_for_personalization": eligible(m),
+        "ineligible_reason": _personalization_reason(m),
+        "eligible_for_bank_generation": review_feedback_eligible(m),
+        "meta": m.meta,
+        "supersedes_id": m.supersedes_id or (m.meta or {}).get("supersedes_id"),
+        "superseded_by": m.superseded_by,
+        "created_at": m.created_at.isoformat(),
+        "updated_at": m.updated_at.isoformat() if getattr(m, "updated_at", None) else m.created_at.isoformat(),
+        "confirmed_at": m.confirmed_at.isoformat() if m.confirmed_at else None,
+    }
 
 
 def _personalization_reason(memory: MemoryItem) -> str | None:
@@ -114,6 +179,11 @@ def _serialize_memory_item(m: MemoryItem, *, include_debug: bool) -> dict:
         "id": m.id,
         "mtype": m.mtype,
         "content": m.content,
+        "tier": getattr(m, "tier", MemoryItem.TIER_LONG_TERM),
+        "slot_key": (getattr(m, "slot_key", None) or (m.meta or {}).get("slot")) if include_debug else None,
+        "importance": float(getattr(m, "importance", 0.8) or 0.8),
+        "expires_at": m.expires_at.isoformat() if getattr(m, "expires_at", None) else None,
+        "mention_count": int(getattr(m, "mention_count", 1) or 1),
         "source": m.source,
         "source_ref": m.source_ref,
         "extract_confidence": m.extract_confidence if include_debug else None,
@@ -127,6 +197,7 @@ def _serialize_memory_item(m: MemoryItem, *, include_debug: bool) -> dict:
         "supersedes_id": m.supersedes_id or (m.meta or {}).get("supersedes_id"),
         "superseded_by": m.superseded_by,
         "created_at": m.created_at.isoformat(),
+        "updated_at": m.updated_at.isoformat() if getattr(m, "updated_at", None) else m.created_at.isoformat(),
         "confirmed_at": m.confirmed_at.isoformat() if m.confirmed_at else None,
     }
     if include_debug:
@@ -148,9 +219,143 @@ async def list_memory(
             .order_by(MemoryItem.id.desc())
         )
     ).scalars().all()
+    core_used = estimate_core_memory_tokens(items)
     return {
-        "items": [_serialize_memory_item(m, include_debug=include_debug) for m in items]
+        "items": [_serialize_memory_item(m, include_debug=include_debug) for m in items],
+        "core_budget": {
+            "used_tokens": core_used,
+            "limit_tokens": CORE_MEMORY_TOKEN_BUDGET,
+        },
     }
+
+
+@router.post("/memory")
+async def create_memory(
+    req: CreateMemoryReq,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    """手动新增一条记忆，立即生效（ACTIVE）并持久化向量。"""
+    if req.mtype in SYSTEM_PROTECTED_TYPES or req.mtype not in AUTONOMOUS_WRITABLE_TYPES:
+        raise HTTPException(400, f"不支持手动创建的记忆类型: {req.mtype}")
+    await lock_project_memories(session, ws.id)
+    res = await apply_autonomous_memory_write(
+        session,
+        ws.id,
+        mtype=req.mtype,
+        content=req.content,
+        tier=req.tier,
+        slot_key=req.slot_key,
+        ttl_days=req.ttl_days,
+        importance=req.importance,
+        source="USER",
+        source_ref="manual:memory_panel",
+        confidence=1.0,
+        reason="用户手动录入",
+        embed=True,
+    )
+    item = res.get("item")
+    if item is None:
+        raise HTTPException(400, "记忆内容无效或受系统保护")
+    serialized = _serialize_memory(item)
+    await session.commit()
+    return {
+        "item": serialized,
+        "action": res["status"],
+        "event": res.get("event"),
+    }
+
+
+@router.patch("/memory/{item_id}")
+async def patch_memory(
+    item_id: int,
+    req: PatchMemoryReq,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    """调整记忆层级（置顶全局/晋升长期/改短期 TTL）或原位修正内容。"""
+    await lock_project_memories(session, ws.id)
+    m = (
+        await session.execute(
+            select(MemoryItem)
+            .where(MemoryItem.id == item_id, MemoryItem.workspace_id == ws.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if m is None:
+        raise HTTPException(status_code=404, detail="memory not found")
+    if m.status != MemoryItem.STATUS_ACTIVE:
+        raise HTTPException(409, localized_message("errors.only_the_active_memory_can_be_corrected_reload_the"))
+    if req.expected_revision is not None and req.expected_revision != m.revision:
+        raise HTTPException(409, localized_message("errors.this_study_memory_has_changed_reopen_it_before_making"))
+
+    now = dt.datetime.now(dt.timezone.utc)
+    if req.content is not None and req.content.strip() != m.content.strip():
+        if m.mtype in SYSTEM_PROTECTED_TYPES:
+            raise HTTPException(409, "系统证据类记忆请通过纠偏入口修改")
+        target_tier = normalize_tier(req.tier or m.tier, m.mtype)
+        res = await apply_autonomous_memory_write(
+            session,
+            ws.id,
+            mtype=m.mtype,
+            content=req.content.strip(),
+            tier=target_tier,
+            slot_key=req.slot_key if req.slot_key is not None else m.slot_key,
+            ttl_days=req.ttl_days,
+            importance=req.importance if req.importance is not None else m.importance,
+            source="USER",
+            source_ref=f"memory:{m.id}",
+            confidence=1.0,
+            reason="用户编辑记忆",
+            supersedes_id=m.id,
+            embed=True,
+        )
+        new_item = res.get("item")
+        serialized_new = _serialize_memory(new_item)
+        old_id = m.id
+        await session.commit()
+        return {"item": serialized_new, "superseded": old_id, "action": res["status"]}
+
+    if req.tier is not None and req.tier in VALID_MEMORY_TIERS:
+        m.tier = req.tier
+        if req.tier == MemoryItem.TIER_SHORT_TERM:
+            days = req.ttl_days or DEFAULT_SHORT_TERM_TTL_DAYS
+            m.expires_at = now + dt.timedelta(days=days)
+        else:
+            m.expires_at = None
+    elif req.ttl_days is not None and m.tier == MemoryItem.TIER_SHORT_TERM:
+        m.expires_at = now + dt.timedelta(days=req.ttl_days)
+
+    if req.slot_key is not None:
+        m.slot_key = req.slot_key.strip()[:64] or None
+    if req.importance is not None:
+        m.importance = float(req.importance)
+    m.revision += 1
+    m.updated_at = now
+    await session.flush()
+    try:
+        await ensure_memory_embeddings(session, [m])
+    except Exception:
+        pass
+    serialized_m = _serialize_memory(m)
+    await session.commit()
+    return {"item": serialized_m, "superseded": None, "action": "updated"}
+
+
+@router.post("/memory/{item_id}/rollback")
+async def rollback_memory(
+    item_id: int,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    """一键撤销自主/纠偏写入：撤回当前条目，并原子恢复被它替代的旧条目（如有）。"""
+    await lock_project_memories(session, ws.id)
+    res = await rollback_memory_item(session, ws.id, item_id)
+    if res is None:
+        raise HTTPException(status_code=404, detail="memory not found")
+    await session.commit()
+    return res
 
 
 @router.post("/memory/{item_id}/confirm")
@@ -212,10 +417,18 @@ async def confirm_memory(
 
     if old is not None and old.status == "ACTIVE":
         old.status = "SUPERSEDED"
+        old.freshness = "OUTDATED"
         old.superseded_by = m.id
         old.revision += 1
+        old.updated_at = now
         superseded_id = old.id
 
+    m.updated_at = now
+    await session.flush()
+    try:
+        await ensure_memory_embeddings(session, [m])
+    except Exception:
+        pass
     await session.commit()
     return {"id": m.id, "status": m.status, "superseded": superseded_id}
 
@@ -244,26 +457,40 @@ async def correct_memory(
         raise HTTPException(409, localized_message("errors.only_the_active_memory_can_be_corrected_reload_the"))
     if m.mtype in LEARNING_TYPES and req.expected_revision != m.revision:
         raise HTTPException(409, localized_message("errors.this_study_memory_has_changed_reopen_it_before_making"))
+    now = dt.datetime.now(dt.timezone.utc)
     new = MemoryItem(
         workspace_id=ws.id,
         mtype=m.mtype,
         content=req.content.strip(),
+        tier=getattr(m, "tier", MemoryItem.TIER_LONG_TERM),
+        slot_key=getattr(m, "slot_key", None),
+        importance=float(getattr(m, "importance", 0.8) or 0.8),
+        expires_at=getattr(m, "expires_at", None),
+        mention_count=int(getattr(m, "mention_count", 1) or 1),
         source="USER",
         source_ref=f'memory:{m.id}',
-        meta=dict(m.meta or {}),
+        meta={**dict(m.meta or {}), "supersedes_id": m.id, "supersedes_preview": m.content[:160]},
         extract_confidence=1.0,
         status="ACTIVE",
-        freshness=m.freshness,
-        confirmed_at=dt.datetime.now(dt.timezone.utc),
+        freshness="NEEDS_REVIEW" if m.freshness == "NEEDS_REVIEW" else "CURRENT",
+        confirmed_at=now,
+        updated_at=now,
+        supersedes_id=m.id,
         superseded_by=None,
     )
     session.add(new)
     await session.flush()
     m.status = "SUPERSEDED"
+    m.freshness = "OUTDATED"
     m.revision += 1
     m.superseded_by = new.id
+    m.updated_at = now
     if m.mtype in LEARNING_TYPES:
         await invalidate_memory_dependents(session, ws.id, m.id, '用户纠正了所引用的学习记忆')
+    try:
+        await ensure_memory_embeddings(session, [new])
+    except Exception:
+        pass
     await session.commit()
     return {"id": new.id, "superseded": m.id, "status": new.status}
 

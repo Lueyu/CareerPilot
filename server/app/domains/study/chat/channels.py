@@ -190,7 +190,10 @@ def fit_messages(
             if isinstance(stable_session_memory, list)
             else stable_session_memory
         )
-        stable_block = f"<session_memory>\n{source_json(normalized_mem)}\n</session_memory>"
+        stable_block = (
+            "[Verified Global Core Memory — Always Honor User Identity, Role & Standing Rules]\n"
+            f"<session_memory>\n{source_json(normalized_mem)}\n</session_memory>"
+        )
         if "\n\n" in system_content:
             head, sep, tail_lang = system_content.rpartition("\n\n")
             system_content = f"{head}\n{stable_block}{sep}{tail_lang}"

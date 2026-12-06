@@ -299,7 +299,7 @@ async def _readonly_gather_session(primary_session, *, force_independent: bool):
 
 async def _gather_sources(session, turn, timeout, save):
     """Collect project code evidence, active memories, and optional JD concurrently using isolated sessions."""
-    from app.ai.memory.long_term import build_memory_context
+    from app.ai.memory.long_term import build_layered_memory_context
     from app.domains.study.project_evidence import collect_project_evidence
 
     gather_started = time.perf_counter()
@@ -345,14 +345,42 @@ async def _gather_sources(session, turn, timeout, save):
             )
 
     async def _fetch_memory():
+        from app.ai.memory import long_term as memory_context
+        from app.ai.memory.long_term import budget_assembler as _ba
+
         async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
-            return await build_memory_context(
+            if memory_context.build_memory_context is not _ba.build_memory_context:
+                recalled = await memory_context.build_memory_context(
+                    sub,
+                    row.workspace_id,
+                    query=question,
+                    project_id=project_id,
+                    skill_ids=skill_ids,
+                )
+                recalled_list = list(recalled or [])
+                ids = [int(r["id"]) for r in recalled_list if isinstance(r, dict) and r.get("id")]
+                return {
+                    "core_memories": [],
+                    "core_tokens": 0,
+                    "core_ids": [],
+                    "recalled_excerpts": recalled_list,
+                    "recalled_ids": ids,
+                    "all_memory_ids": ids,
+                }
+            layered = await build_layered_memory_context(
                 sub,
                 row.workspace_id,
                 query=question,
                 project_id=project_id,
                 skill_ids=skill_ids,
             )
+            # Commit any legacy memory embedding backfill only when running in an independent session
+            if sub is not session and sub.dirty:
+                try:
+                    await sub.commit()
+                except Exception:
+                    await sub.rollback()
+            return layered
 
     async def _fetch_jd():
         async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
@@ -424,13 +452,22 @@ async def _gather_sources(session, turn, timeout, save):
                        project_id and s not in sources)
 
     sources = turn["sources"]
-    memory_excerpts = results["memory"]
+    memory_layered = results["memory"] or {}
+    core_memories = memory_layered.get("core_memories") or []
+    memory_excerpts = memory_layered.get("recalled_excerpts") or []
+    if core_memories:
+        turn["core_memories"] = core_memories
     if memory_excerpts:
         sources.extend(memory_excerpts)
+    all_mem_ids = memory_layered.get("all_memory_ids") or [m["id"] for m in memory_excerpts if m.get("id")]
     trace_obj = turn["coach"].setdefault("trace", {})
     trace_obj["memory_context"] = {
-        "injected_count": len(memory_excerpts),
-        "memory_ids": [m["id"] for m in memory_excerpts if m.get("id")],
+        "injected_count": len(core_memories) + len(memory_excerpts),
+        "core_count": len(core_memories),
+        "core_tokens": int(memory_layered.get("core_tokens") or 0),
+        "core_ids": list(memory_layered.get("core_ids") or []),
+        "recalled_ids": list(memory_layered.get("recalled_ids") or []),
+        "memory_ids": all_mem_ids,
     }
     if need_jd_fetch:
         jd = results["jd"]
