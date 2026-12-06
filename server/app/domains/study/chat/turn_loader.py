@@ -116,7 +116,11 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     sources = [
         s
         for s in reply.sources or []
-        if not (s["kind"].startswith("project_") or s["kind"] in ("scope_gap", "jd", "user_memory"))
+        if not (
+            s["kind"].startswith("project_")
+            or s["kind"].startswith("exam_")
+            or s["kind"] in ("scope_gap", "jd", "user_memory")
+        )
     ]
     report_evidence = []
     scope = coach.get("workflow")
@@ -152,9 +156,40 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             )
         ).all()
         has_bound_project = len(proj_rows) == 1
+    exam_review = coach.get("exam_review") if isinstance(coach.get("exam_review"), dict) else None
+    if not exam_review:
+        ctx_exam_id = (row.context or {}).get("active_exam_id")
+        if isinstance(ctx_exam_id, int) and ctx_exam_id > 0:
+            exam_review = {
+                "exam_id": ctx_exam_id,
+                "order_no": (row.context or {}).get("active_question_order"),
+                "review_mode": "direct",
+                "rubric_criterion": None,
+            }
+    if not exam_review and re.search(r"复盘|考试|考卷|错题|成绩|得分|report|exam|review", question, re.I):
+        from app.models import Exam
+
+        linked_exam_id = await session.scalar(
+            select(Exam.id)
+            .where(
+                Exam.workspace_id == row.workspace_id,
+                Exam.status == Exam.STATUS_COMPLETED,
+                Exam.interview_config["origin_session_id"].as_integer() == row.id,
+            )
+            .order_by(Exam.completed_at.desc(), Exam.id.desc())
+            .limit(1)
+        )
+        if linked_exam_id is not None:
+            exam_review = {
+                "exam_id": int(linked_exam_id),
+                "order_no": None,
+                "review_mode": "direct",
+                "rubric_criterion": None,
+            }
     return {"message_id": message_id, "attempt": attempt, "reply": reply, "row": row,
             "history": history, "question": question, "action": action, "prior": prior,
             "project_id": reply.project_id, "has_bound_project": has_bound_project,
+            "exam_review": exam_review,
             "sources": sources, "coach": coach,
             "report_evidence": report_evidence, "hybrid_decision": hybrid_decision,
             "effective_agent_role": effective_role}
@@ -288,7 +323,9 @@ async def _gather_sources(session, turn, timeout, save):
     )
     need_project_fetch = bool(project_task and project_id)
     need_jd_fetch = action == "jd"
-    concurrent_branches = 1 + int(need_project_fetch) + int(need_jd_fetch)
+    exam_review = turn.get("exam_review") if isinstance(turn.get("exam_review"), dict) else None
+    need_exam_fetch = bool(exam_review and isinstance(exam_review.get("exam_id"), int))
+    concurrent_branches = 1 + int(need_project_fetch) + int(need_jd_fetch) + int(need_exam_fetch)
     use_parallel = concurrent_branches > 1
 
     if project_task:
@@ -333,6 +370,18 @@ async def _gather_sources(session, turn, timeout, save):
                 .limit(1)
             )
 
+    async def _fetch_exam():
+        from app.domains.study.exam_context import load_exam_review_sources
+
+        async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
+            return await load_exam_review_sources(
+                sub,
+                row.workspace_id,
+                int(exam_review["exam_id"]),
+                order_no=exam_review.get("order_no"),
+                rubric_criterion=exam_review.get("rubric_criterion"),
+            )
+
     branch_timings: dict[str, float] = {}
 
     async def _timed_branch(branch_key: str, coro):
@@ -347,6 +396,8 @@ async def _gather_sources(session, turn, timeout, save):
         tasks["project"] = _timed_branch("project", _fetch_project())
     if need_jd_fetch:
         tasks["jd"] = _timed_branch("jd", _fetch_jd())
+    if need_exam_fetch:
+        tasks["exam"] = _timed_branch("exam", _fetch_exam())
 
     keys = list(tasks)
     if len(keys) == 1:
@@ -402,6 +453,16 @@ async def _gather_sources(session, turn, timeout, save):
         if jd:
             sources.append({"kind": "jd", "id": jd.id, "label": jd.title, "text": jd.raw_text[:3500],
                             "date": jd.created_at.isoformat(), "provenance": "imported_jd"})
+    if need_exam_fetch:
+        exam_excerpts = results.get("exam") or []
+        if exam_excerpts:
+            sources.extend(exam_excerpts)
+        trace_obj["exam_context"] = {
+            "exam_id": exam_review.get("exam_id"),
+            "order_no": exam_review.get("order_no"),
+            "review_mode": exam_review.get("review_mode", "direct"),
+            "injected_count": len(exam_excerpts),
+        }
     gather_ms = round((time.perf_counter() - gather_started) * 1000, 2)
     trace_obj.setdefault("latency", {})["gather_sources_ms"] = gather_ms
     trace_obj["gather_mode"] = "parallel" if use_parallel else "single"

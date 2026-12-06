@@ -52,6 +52,8 @@ class StartSession(Input):
     topic: str = Field(default="", max_length=8000)
     title: str | None = Field(default=None, min_length=1, max_length=160)
     skill_id: PositiveId | None = None
+    active_exam_id: PositiveId | None = None
+    active_question_order: PositiveId | None = None
 
 
 class EditSession(Input):
@@ -60,10 +62,15 @@ class EditSession(Input):
     active_mode: Literal["free", "interview", "mock", "project"] | None = None
     title: str | None = Field(default=None, min_length=1, max_length=160)
     status: Literal["active", "ended"] | None = None
+    active_exam_id: PositiveId | None = None
+    active_question_order: PositiveId | None = None
 
 
 class InterviewQuestionRequest(Input):
     pass
+
+
+ReviewMode = Literal["direct", "socratic", "interviewer"]
 
 
 class NewMessage(Input):
@@ -80,12 +87,30 @@ class NewMessage(Input):
     content: str = Field(min_length=1, max_length=8000)
     action: Literal["explain", "simplify", "example", "project", "mechanism", "why", "diagram", "demo", "interview", "critique", "jd", "improve"] = "explain"
     project_id: PositiveId | None = None
+    exam_id: PositiveId | None = None
+    exam_order_no: PositiveId | None = None
+    review_mode: ReviewMode | None = None
+    rubric_criterion: str | None = Field(default=None, max_length=200)
+
+
+FeedbackReasonTag = Literal[
+    "inaccurate",
+    "off_topic",
+    "too_slow",
+    "bad_format",
+    "context_lost",
+    "ux_friction",
+    "clear_explanation",
+    "accurate_review",
+    "great_visual",
+    "practical_script",
+]
 
 
 class MessageFeedbackInput(Input):
     rating: Literal["up", "down"]
-    reason_tag: Literal["inaccurate", "off_topic", "too_slow", "bad_format"] | None = None
-    note: str | None = Field(default=None, max_length=280)
+    reason_tag: FeedbackReasonTag | None = None
+    note: str | None = Field(default=None, max_length=1000)
 
 
 def session_item(row):
@@ -112,7 +137,7 @@ def message_item(
         "id", "request_id", "role", "content", "status", "action", "sources",
         "created_at", "attempt", "error", "model", "project_id")}
     item.update({k: v for k, v in (row.coach or {}).items() if k in (
-        "blocks", "tool_proposals", "memory_events", "attachments", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail")})
+        "blocks", "tool_proposals", "memory_events", "attachments", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail", "exam_review")})
     if live_invocations is not None and isinstance(item.get("tool_proposals"), list):
         hydrated = []
         for p in item["tool_proposals"]:
@@ -150,6 +175,13 @@ async def check_project(session, workspace_id, project_id):
         raise HTTPException(404, localized_message("errors.project_not_found"))
 
 
+async def check_exam(session, workspace_id, exam_id):
+    if exam_id is not None and not await session.scalar(select(Exam.id).where(
+        Exam.id == exam_id, Exam.workspace_id == workspace_id
+    )):
+        raise HTTPException(404, localized_message("errors.exam_not_found"))
+
+
 @router.post("", status_code=201)
 async def create(body: StartSession, session: Db, ws: Owner):
     if body.source_type != "free" and body.source_id is None:
@@ -157,7 +189,12 @@ async def create(body: StartSession, session: Db, ws: Owner):
     await workspace_lock(session, ws)
     context = await entry_context(session, ws, body)
     await check_project(session, ws.id, body.project_id)
+    if body.active_exam_id is not None:
+        await check_exam(session, ws.id, body.active_exam_id)
     context.update(mode=body.mode, project_id=body.project_id)
+    if body.active_exam_id is not None:
+        context["active_exam_id"] = body.active_exam_id
+        context["active_question_order"] = body.active_question_order
     row = StudySession(workspace_id=ws.id, title=body.title or context["topic"][:80] or localized_message("session.new"),
                        context=context)
     session.add(row)
@@ -267,6 +304,14 @@ async def edit(session_id: int, body: EditSession, session: Db, ws: Owner):
     if "project_id" in body.model_fields_set:
         await check_project(session, ws.id, body.project_id)
         row.context = {**row.context, "project_id": body.project_id}
+    if "active_exam_id" in body.model_fields_set:
+        await check_exam(session, ws.id, body.active_exam_id)
+        next_ctx = {**row.context, "active_exam_id": body.active_exam_id}
+        if body.active_exam_id is None:
+            next_ctx["active_question_order"] = None
+        row.context = next_ctx
+    if "active_question_order" in body.model_fields_set:
+        row.context = {**row.context, "active_question_order": body.active_question_order}
     if body.mode:
         row.context = {**row.context, "mode": body.mode}
     if body.active_mode is not None:
@@ -519,6 +564,28 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
         if project_id:
             row.context = {**row.context, "project_id": project_id}
     await check_project(session, ws.id, project_id)
+    if body.exam_id is not None:
+        await check_exam(session, ws.id, body.exam_id)
+    bound_exam_id = body.exam_id if body.exam_id is not None else row.context.get("active_exam_id")
+    if body.exam_id is not None or body.exam_order_no is not None:
+        bound_order_no = body.exam_order_no
+        row.context = {
+            **row.context,
+            "active_exam_id": bound_exam_id,
+            "active_question_order": bound_order_no,
+        }
+    else:
+        bound_order_no = row.context.get("active_question_order")
+    exam_review_binding = (
+        {
+            "exam_id": bound_exam_id,
+            "order_no": bound_order_no,
+            "review_mode": body.review_mode or "direct",
+            "rubric_criterion": body.rubric_criterion,
+        }
+        if bound_exam_id is not None
+        else None
+    )
     parent = await session.scalar(messages.where(StudyMessage.status == "completed",
         StudyMessage.project_id.is_not_distinct_from(project_id)).order_by(StudyMessage.id.desc()).limit(1))
     for identifier in (body.parent_message_id, body.revision_of):
@@ -596,6 +663,8 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
         generation_event(coach["trace"], "accepted", 1)
     if workflow_binding:
         coach["workflow"] = workflow_binding
+    if exam_review_binding:
+        coach["exam_review"] = exam_review_binding
     reply = StudyMessage(session_id=row.id, role="assistant", action=body.action, content="", sources=sources,
                          project_id=project_id, request_id=body.request_id, status="generating", expires_at=lease_deadline())
     if inventory is not None:
@@ -755,8 +824,8 @@ async def submit_message_feedback(
     from app.ai.rsi.context import current_rsi_attribution
     from app.models.rsi import MessageFeedback
 
-    reason_tag = body.reason_tag if body.rating == "down" else None
-    note = (body.note or "").strip()[:280] or None
+    reason_tag = body.reason_tag
+    note = (body.note or "").strip()[:1000] or None
     now_utc = datetime.now(timezone.utc)
     rsi_attr = current_rsi_attribution()
     coach_meta = reply.coach if isinstance(reply.coach, dict) else {}
@@ -809,11 +878,29 @@ async def submit_message_feedback(
         fb = existing
     await session.commit()
 
-    if body.rating == "down":
-        try:
-            from app.ai.telemetry.diagnostics import record_diagnostic
-            from app.models.system_diagnostic import SystemDiagnostic
+    try:
+        from app.ai.telemetry.diagnostics import record_diagnostic
+        from app.models.system_diagnostic import SystemDiagnostic
 
+        # Always supersede any previous active down-feedback diagnostic for this message so
+        # the user's final choice (changed to 'up' or updated 'down' reason/note) is authoritative.
+        await session.execute(
+            update(SystemDiagnostic)
+            .where(
+                SystemDiagnostic.category == SystemDiagnostic.CATEGORY_STUDY_CHAT,
+                SystemDiagnostic.source_task_id == f"study_msg:{reply.id}",
+                SystemDiagnostic.workspace_id == ws.id,
+                SystemDiagnostic.outcome == SystemDiagnostic.OUTCOME_FAILED,
+            )
+            .values(
+                outcome=SystemDiagnostic.OUTCOME_SUPERSEDED,
+                user_action="feedback_changed",
+                user_action_at=now_utc,
+            )
+        )
+        await session.commit()
+
+        if body.rating == "down":
             coach_data = reply.coach if isinstance(reply.coach, dict) else {}
             trace_data = coach_data.get("trace") if isinstance(coach_data.get("trace"), dict) else {}
             user_prompt = await session.scalar(
@@ -857,8 +944,8 @@ async def submit_message_feedback(
                     },
                 },
             )
-        except Exception:
-            pass
+    except Exception:
+        pass
 
     return {
         "message_id": reply.id,
@@ -867,6 +954,58 @@ async def submit_message_feedback(
         "note": fb.note,
         "updated_at": fb.updated_at.isoformat() if fb.updated_at else now_utc.isoformat(),
     }
+
+
+@router.delete("/{session_id}/messages/{message_id}/feedback")
+async def delete_message_feedback(
+    session_id: int,
+    message_id: int,
+    session: Db,
+    ws: Owner,
+):
+    """Revoke explicit feedback on a message and supersede any linked down-feedback diagnostic."""
+    row = await owned(session, ws.id, session_id)
+    reply = await session.scalar(
+        select(StudyMessage).where(
+            StudyMessage.id == message_id,
+            StudyMessage.session_id == row.id,
+            StudyMessage.role == "assistant",
+        )
+    )
+    if reply is None:
+        raise HTTPException(404, localized_message("errors.reply_not_found"))
+
+    from app.models.rsi import MessageFeedback
+    from app.models.system_diagnostic import SystemDiagnostic
+
+    existing = await session.scalar(
+        select(MessageFeedback).where(
+            MessageFeedback.message_id == reply.id,
+            MessageFeedback.workspace_id == ws.id,
+        )
+    )
+    deleted = False
+    if existing is not None:
+        await session.delete(existing)
+        deleted = True
+
+    now_utc = datetime.now(timezone.utc)
+    await session.execute(
+        update(SystemDiagnostic)
+        .where(
+            SystemDiagnostic.category == SystemDiagnostic.CATEGORY_STUDY_CHAT,
+            SystemDiagnostic.source_task_id == f"study_msg:{reply.id}",
+            SystemDiagnostic.workspace_id == ws.id,
+            SystemDiagnostic.outcome == SystemDiagnostic.OUTCOME_FAILED,
+        )
+        .values(
+            outcome=SystemDiagnostic.OUTCOME_SUPERSEDED,
+            user_action="feedback_revoked",
+            user_action_at=now_utc,
+        )
+    )
+    await session.commit()
+    return {"deleted": deleted, "message_id": reply.id}
 
 
 # ---------------- Sub-project A: Immersive In-Chat Interview Import & Guided Staging ----------------

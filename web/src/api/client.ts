@@ -709,6 +709,8 @@ export interface ExamQuestionView {
   answer_format?: string | null;
   options: string[] | null; difficulty?: number; skill: string | null;
   code_snippet?: string | null;
+  code_language?: string | null;
+  starter_code?: string | null;
   blanks_count?: number;
   ai_live?: boolean;
   rubric_visible?: boolean;
@@ -775,6 +777,8 @@ export interface ExamReportData {
     exam_question_id?:number;
     order_no: number; short_code: string; title: string; qtype: string; options: string[] | null;
     code_snippet?: string | null;
+    code_language?: string | null;
+    starter_code?: string | null;
     blanks_count?: number;
     ai_live?: boolean;
     skill: string | null; skill_key?: string | null; reference_answer?: string | null; frozen?: any;
@@ -811,6 +815,37 @@ export interface ExamsData {
 export interface ExamHistoryPage extends ExamsData {
   total_count: number;
   next_cursor: number | null;
+}
+
+export interface AsrSettingsData {
+  active: boolean;
+  provider: string;
+  base_url: string;
+  model: string;
+  api_key_set: boolean;
+  source: 'db' | 'global_db' | 'env' | 'none';
+  default_provider?: string;
+  default_base_url?: string;
+  default_model?: string;
+  max_audio_bytes?: number;
+}
+
+export interface AsrTranscribeResult {
+  text: string;
+  language?: string | null;
+  provider: string;
+  model: string;
+  duration_ms: number;
+}
+
+export interface AsrTestResult {
+  ok: boolean;
+  provider?: string;
+  model?: string;
+  latency_ms?: number | null;
+  error?: string | null;
+  code?: string | null;
+  config?: AsrSettingsData;
 }
 
 export interface LearningData {

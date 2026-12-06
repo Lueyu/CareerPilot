@@ -53,6 +53,8 @@ import {
   roles,
   workflowCommand,
   workflows,
+  type ActiveExamFocus,
+  type ExamReviewMode,
   type ImportStagingItem,
   type ImportStagingState,
   type Intent,
@@ -69,6 +71,13 @@ import { Flashcards, PracticeCard } from "./PracticeCards";
 import { ConditionalWorkflowBanner } from "./ConditionalWorkflowBanner";
 import { MessageFeedbackBar } from "./MessageFeedbackBar";
 import { ToolProposalCard } from "./ToolProposalCard";
+import { ExamReviewPane, type ExamReviewAskPayload } from "../exam/ExamReviewPane";
+import { HoldToTalkButton } from "../voice/HoldToTalkButton";
+import {
+  trackReportChatBounce,
+  trackReportQuestionAsk,
+  trackUnlinkedExamReview,
+} from "../uxTelemetry";
 import { track } from "../../telemetry";
 import { Card } from "./ui";
 import { notifyHistory, sessionPath, sessionsPath, useConversation } from "./useConversation";
@@ -262,6 +271,11 @@ function Conversation({
   const [stagingOverride, setStagingOverride] = useState<ImportStagingState | undefined>(undefined);
   const [commitCardOpen, setCommitCardOpen] = useState(false);
   const [uploadingImport, setUploadingImport] = useState(false);
+  const [reviewMode, setReviewMode] = useState<ExamReviewMode>("direct");
+  const [activeExamFocus, setActiveExamFocus] = useState<ActiveExamFocus | null>(null);
+  const [boundExamTitle, setBoundExamTitle] = useState<string>("");
+  const [splitDismissed, setSplitDismissed] = useState<boolean>(false);
+  const [mobileSplitTab, setMobileSplitTab] = useState<"report" | "chat">("report");
 
   const {
     tasks: allWorkspaceTasks,
@@ -311,16 +325,29 @@ function Conversation({
       : undefined) ?? latest;
 
   const report = positiveId(params.get("report"));
+  const activeReportId =
+    report ??
+    (!splitDismissed && session?.context.active_exam_id
+      ? positiveId(String(session.context.active_exam_id))
+      : undefined);
   const reports = [
     ...new Set([...(report ? [report] : []), ...(session?.exam_reports ?? [])]),
-  ].filter((id) => !hiddenReports.includes(id));
+  ].filter((id) => !hiddenReports.includes(id) && id !== activeReportId);
   const externalTopic = params.get("topic")?.trim().slice(0, 500);
+  const externalPrompt = params.get("prompt")?.trim().slice(0, 4000);
+  const externalFocusOrder = positiveId(params.get("focus"));
+  const externalRubricCriterion = params.get("rubric")?.trim().slice(0, 200) || null;
   const externalSkill = params.get("skill");
   const linkedWorkflow = workflows.find((item) => item.id === externalSkill);
   const externalQuestion = positiveId(params.get("question"));
   const queryPanel: Panel | undefined = params.get("kind") === "jd" ? { intent: "jd" } : undefined;
   const visiblePanel = panel ?? queryPanel;
   const unavailable = invalidId || (!!sessionId && (!session || session.status !== "active"));
+
+  const consumedPromptRef = useRef<string>("");
+  const syncedExamBindRef = useRef<string>("");
+  const reportArrivedAtRef = useRef<number | null>(null);
+  const sentTurnSinceReportRef = useRef<boolean>(false);
 
   const hasMockRun = run?.id === "mock";
   const hasActiveMockRun = hasMockRun && run.status !== "completed";
@@ -439,6 +466,90 @@ function Conversation({
     };
   }, [externalQuestion]);
 
+  // Sync active exam focus & persist active_exam_id binding on session when ?report= arrives
+  useEffect(() => {
+    if (!activeReportId) {
+      setActiveExamFocus(null);
+      return;
+    }
+    setSplitDismissed(false);
+    setActiveExamFocus((prev) => {
+      if (prev && prev.examId === activeReportId) {
+        return boundExamTitle && prev.examTitle !== boundExamTitle
+          ? { ...prev, examTitle: boundExamTitle }
+          : prev;
+      }
+      return {
+        examId: activeReportId,
+        examTitle: boundExamTitle || undefined,
+        orderNo: externalFocusOrder ?? session?.context.active_question_order ?? null,
+        rubricCriterion: externalRubricCriterion,
+      };
+    });
+  }, [activeReportId, boundExamTitle, externalFocusOrder, externalRubricCriterion, session?.context.active_question_order]);
+
+  useEffect(() => {
+    if (!sessionId || !report || unavailable) return;
+    const key = `${sessionId}:${report}`;
+    if (syncedExamBindRef.current === key) return;
+    if (session?.context.active_exam_id === report) {
+      syncedExamBindRef.current = key;
+      return;
+    }
+    syncedExamBindRef.current = key;
+    void api
+      .patch(sessionPath(sessionId), {
+        active_exam_id: report,
+        ...(externalFocusOrder ? { active_question_order: externalFocusOrder } : {}),
+      })
+      .catch(() => {});
+  }, [sessionId, report, externalFocusOrder, session?.context.active_exam_id, unavailable]);
+
+  // UX-RSI telemetry: detect fast bounce out of ?report= chat without engaging
+  useEffect(() => {
+    if (!report) return;
+    reportArrivedAtRef.current = Date.now();
+    sentTurnSinceReportRef.current = false;
+    return () => {
+      if (reportArrivedAtRef.current != null && !sentTurnSinceReportRef.current) {
+        const elapsedMs = Date.now() - reportArrivedAtRef.current;
+        if (elapsedMs >= 500 && elapsedMs <= 20_000) {
+          trackReportChatBounce(report, elapsedMs);
+        }
+      }
+      reportArrivedAtRef.current = null;
+    };
+  }, [report]);
+
+  // Auto-consume ?prompt= deep-link arriving from ExamReport (once per prompt signature)
+  useEffect(() => {
+    if (!externalPrompt || unavailable || generating || busy) return;
+    const sig = `${sessionId ?? "new"}:${report ?? 0}:${externalFocusOrder ?? 0}:${externalPrompt}`;
+    if (consumedPromptRef.current === sig) return;
+    consumedPromptRef.current = sig;
+    removeQuery("prompt", "focus", "rubric");
+    setMobileSplitTab("chat");
+    const targetExamId = report ?? activeReportId;
+    if (targetExamId) {
+      setActiveExamFocus({
+        examId: targetExamId,
+        examTitle: boundExamTitle || undefined,
+        orderNo: externalFocusOrder ?? null,
+        rubricCriterion: externalRubricCriterion,
+      });
+    }
+    void sendMessage(externalPrompt, "coach", {
+      examReview: targetExamId
+        ? {
+            examId: targetExamId,
+            examOrderNo: externalFocusOrder ?? null,
+            reviewMode,
+            rubricCriterion: externalRubricCriterion,
+          }
+        : undefined,
+    });
+  }, [externalPrompt, unavailable, generating, busy, sessionId, report, activeReportId, externalFocusOrder, externalRubricCriterion, boundExamTitle, reviewMode]);
+
   const lastReplyText = messages[messages.length - 1]?.content;
   useEffect(() => {
     const element = scroll.current;
@@ -538,6 +649,7 @@ function Conversation({
       source_type: "free",
       topic: topic.slice(0, 8000),
       title: topic.replace(/\s+/g, " ").slice(0, 80),
+      ...(activeReportId ? { active_exam_id: activeReportId } : {}),
     });
     createdSession.current = created.id;
     notifyHistory();
@@ -565,6 +677,12 @@ function Conversation({
       projectId?: number;
       questionId?: number;
       mock?: { run: WorkflowRun; purpose: MockPurpose };
+      examReview?: {
+        examId: number;
+        examOrderNo?: number | null;
+        reviewMode?: ExamReviewMode;
+        rubricCriterion?: string | null;
+      };
     } = {},
   ) {
     const body = {
@@ -577,6 +695,16 @@ function Conversation({
       mode: "auto",
       project_id: details.projectId,
       agent_question_id: details.questionId,
+      ...(details.examReview
+        ? {
+            exam_id: details.examReview.examId,
+            ...(details.examReview.examOrderNo ? { exam_order_no: details.examReview.examOrderNo } : {}),
+            ...(details.examReview.reviewMode ? { review_mode: details.examReview.reviewMode } : {}),
+            ...(details.examReview.rubricCriterion
+              ? { rubric_criterion: details.examReview.rubricCriterion }
+              : {}),
+          }
+        : {}),
       ...(details.mock
         ? {
             purpose: details.mock.purpose,
@@ -604,6 +732,12 @@ function Conversation({
       questionId?: number;
       fromComposer?: boolean;
       mock?: { run: WorkflowRun; purpose: MockPurpose };
+      examReview?: {
+        examId: number;
+        examOrderNo?: number | null;
+        reviewMode?: ExamReviewMode;
+        rubricCriterion?: string | null;
+      };
     } = {},
   ) {
     if (!content.trim() || unavailable || generating) return false;
@@ -615,6 +749,7 @@ function Conversation({
       );
       return false;
     }
+    sentTurnSinceReportRef.current = true;
     const draftKeyBeforeSend = activeDraftKey;
     return perform(async () => {
       const id = await ensureSession(content);
@@ -632,6 +767,41 @@ function Conversation({
       }
       stickToEnd.current = true;
       await moveTo(id);
+    });
+  }
+
+  function handleAskFromExamPane(payload: ExamReviewAskPayload) {
+    setActiveExamFocus({
+      examId: payload.examId,
+      examTitle: payload.examTitle,
+      orderNo: payload.orderNo,
+      questionTitle: payload.questionTitle,
+      verdict: payload.verdict,
+      rubricCriterion: payload.rubricCriterion ?? null,
+    });
+    setMobileSplitTab("chat");
+    trackReportQuestionAsk({
+      examId: payload.examId,
+      orderNo: payload.orderNo,
+      verdict: payload.verdict,
+      reviewMode,
+      viaRubric: Boolean(payload.rubricCriterion),
+    });
+    if (sessionId && payload.orderNo != null) {
+      void api
+        .patch(sessionPath(sessionId), {
+          active_exam_id: payload.examId,
+          active_question_order: payload.orderNo,
+        })
+        .catch(() => {});
+    }
+    void sendMessage(payload.prompt, "coach", {
+      examReview: {
+        examId: payload.examId,
+        examOrderNo: payload.orderNo,
+        reviewMode,
+        rubricCriterion: payload.rubricCriterion ?? null,
+      },
     });
   }
 
@@ -984,7 +1154,27 @@ function Conversation({
         try { track("chat.quick_reask", undefined, { age_ms: Math.round(ageMs) }); } catch { /* best-effort */ }
       }
     }
-    if (await sendMessage(parsed.content, parsed.role, { fromComposer: true })) {
+    if (
+      !activeReportId &&
+      /(?:复盘|讲讲|分析|看看).{0,8}(?:考试|试卷|错题|测验)|(?:这次|上次|刚才|刚考完).{0,6}(?:考试|测验)/i.test(
+        parsed.content,
+      )
+    ) {
+      trackUnlinkedExamReview(sessionId, Boolean(session?.exam_reports?.length));
+    }
+    if (
+      await sendMessage(parsed.content, parsed.role, {
+        fromComposer: true,
+        examReview: activeReportId
+          ? {
+              examId: activeReportId,
+              examOrderNo: activeExamFocus?.orderNo ?? null,
+              reviewMode,
+              rubricCriterion: activeExamFocus?.rubricCriterion ?? null,
+            }
+          : undefined,
+      })
+    ) {
       setPalette(false);
       if (parsed.intent === visiblePanel?.intent) setPanel(undefined);
     }
@@ -1176,10 +1366,92 @@ function Conversation({
     }
   }
 
+  const isSplitExamOpen = Boolean(activeReportId);
+
   return (
     <section className="ia-chat" aria-label={t("interview.workspace")}>
-      <div className="ia-chat-workspace" data-inspector-open={inspectorOpen ? "true" : "false"}>
+      {isSplitExamOpen && (
+        <div className="ia-split-mobile-tabs" role="tablist" aria-label={label("复盘视图切换", "Review view switcher")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileSplitTab === "report"}
+            className={`ia-split-mobile-tab${mobileSplitTab === "report" ? " is-active" : ""}`}
+            onClick={() => setMobileSplitTab("report")}
+          >
+            {label(`诊断报告 #${activeReportId}`, `Report #${activeReportId}`)}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileSplitTab === "chat"}
+            className={`ia-split-mobile-tab${mobileSplitTab === "chat" ? " is-active" : ""}`}
+            onClick={() => setMobileSplitTab("chat")}
+          >
+            {label("AI 精讲对话", "AI Tutor Chat")}
+          </button>
+        </div>
+      )}
+      <div
+        className="ia-chat-workspace"
+        data-inspector-open={inspectorOpen ? "true" : "false"}
+        data-split-exam={isSplitExamOpen ? "true" : "false"}
+        data-mobile-split-tab={mobileSplitTab}
+      >
+        {isSplitExamOpen && activeReportId && (
+          <aside className="ia-chat-exam-split" data-testid="chat-split-exam-pane">
+            <ExamReviewPane
+              examId={activeReportId}
+              compact
+              activeOrderNo={activeExamFocus?.orderNo ?? null}
+              originSessionId={sessionId}
+              onAskQuestion={handleAskFromExamPane}
+              onReportLoaded={(loaded) => setBoundExamTitle(loaded.title)}
+              onClose={() => {
+                setSplitDismissed(true);
+                setActiveExamFocus(null);
+                removeQuery("report", "focus", "rubric");
+              }}
+            />
+          </aside>
+        )}
         <div className="ia-chat-main" ref={mainRef}>
+          {isSplitExamOpen && activeReportId && (
+            <div className="ia-tutor-mode-bar" data-testid="exam-tutor-mode-bar">
+              <div className="ia-tutor-bound-pill">
+                <KitIcon name="target" size={13} />
+                <span>
+                  {label(
+                    `已绑定考试 #${activeReportId}${boundExamTitle ? ` · ${boundExamTitle}` : ""}`,
+                    `Bound Exam #${activeReportId}${boundExamTitle ? ` · ${boundExamTitle}` : ""}`,
+                  )}
+                </span>
+              </div>
+              <div
+                className="ia-tutor-mode-pills"
+                role="group"
+                aria-label={label("AI 精讲教学模式", "AI Tutor teaching mode")}
+              >
+                {(
+                  [
+                    { id: "direct" as const, zh: "直讲精解", en: "Direct" },
+                    { id: "socratic" as const, zh: "苏格拉底引导", en: "Socratic" },
+                    { id: "interviewer" as const, zh: "面试官追问", en: "Interviewer" },
+                  ]
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={reviewMode === m.id}
+                    className={`ia-tutor-mode-pill${reviewMode === m.id ? " is-active" : ""}`}
+                    onClick={() => setReviewMode(m.id)}
+                  >
+                    {label(m.zh, m.en)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div
             className={`ia-chat-scroll${isMinimalEmpty ? " is-minimal-empty" : ""}`}
             ref={scroll}
@@ -1589,6 +1861,14 @@ function Conversation({
                               messageId={message.id}
                               initial={message.feedback ?? null}
                               english={english}
+                              renderVoiceTrigger={(onText) => (
+                                <HoldToTalkButton
+                                  variant="compact"
+                                  english={english}
+                                  onTranscript={onText}
+                                  testId={`feedback-voice-${message.id}`}
+                                />
+                              )}
                             />
                           )}
                           <div className="ia-minimal-more-wrap">
@@ -1921,6 +2201,33 @@ function Conversation({
                     "组卷正在后台流式生成，你随时可以继续发消息聊其他问题…",
                     "Exam is streaming in the background — feel free to keep asking questions…",
                   )
+                : activeExamFocus
+                  ? label(
+                      activeExamFocus.orderNo
+                        ? `针对考试 #${activeExamFocus.examId} 第 ${activeExamFocus.orderNo} 题继续追问，或按住说话…`
+                        : `直接问整场考试 #${activeExamFocus.examId} 的复盘问题，或点击左侧任意题目精讲…`,
+                      activeExamFocus.orderNo
+                        ? `Ask follow-ups on Exam #${activeExamFocus.examId} Q#${activeExamFocus.orderNo}, or hold to talk…`
+                        : `Ask about Exam #${activeExamFocus.examId}, or click any question on the left…`,
+                    )
+                  : undefined
+            }
+            activeExamFocus={activeExamFocus}
+            onClearExamFocus={
+              activeExamFocus
+                ? () => {
+                    if (activeExamFocus.orderNo != null) {
+                      setActiveExamFocus({
+                        examId: activeExamFocus.examId,
+                        examTitle: activeExamFocus.examTitle,
+                        orderNo: null,
+                        questionTitle: null,
+                        rubricCriterion: null,
+                      });
+                    } else {
+                      setActiveExamFocus(null);
+                    }
+                  }
                 : undefined
             }
             mockMode={

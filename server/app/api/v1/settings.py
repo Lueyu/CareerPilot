@@ -1511,3 +1511,72 @@ async def reset_gitcode_read_settings(
     await session.execute(delete(AppSetting).where(AppSetting.key == f"gitcode:{ws.id}"))
     await session.commit()
     return {"active": False, "writes_enabled": False}
+
+
+class AsrUpdate(BaseModel):
+    provider: str = "siliconflow"
+    base_url: str = "https://api.siliconflow.cn/v1/audio/transcriptions"
+    model: str = "FunAudioLLM/SenseVoiceSmall"
+    api_key: str | None = None
+
+
+@router.get("/settings/asr")
+async def get_asr_settings(
+    ws: Workspace = Depends(get_workspace), session: AsyncSession = Depends(get_session),
+):
+    from app.platform.asr import serialize_asr_settings
+
+    return await serialize_asr_settings(session, ws.id)
+
+
+@router.put("/settings/asr")
+async def update_asr_settings(
+    body: AsrUpdate,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    from app.platform.asr import AsrError, save_workspace_asr_settings
+
+    try:
+        return await save_workspace_asr_settings(
+            session,
+            ws.id,
+            provider=body.provider,
+            base_url=body.base_url,
+            model=body.model,
+            api_key=body.api_key,
+        )
+    except AsrError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "message": exc.message}) from exc
+
+
+@router.delete("/settings/asr")
+async def reset_asr_settings(
+    ws: Workspace = Depends(get_workspace), session: AsyncSession = Depends(get_session),
+):
+    from app.platform.asr import reset_workspace_asr_settings
+
+    return await reset_workspace_asr_settings(session, ws.id)
+
+
+@router.post("/settings/asr/test")
+async def test_asr_settings(
+    body: AsrUpdate | None = Body(default=None),
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    from app.platform.asr import AsrError, resolve_asr_config, test_asr_connection
+
+    cfg = await resolve_asr_config(session, ws.id)
+    if body is not None:
+        cfg = {
+            **cfg,
+            "provider": body.provider or cfg.get("provider"),
+            "base_url": body.base_url or cfg.get("base_url"),
+            "model": body.model or cfg.get("model"),
+            "api_key": (body.api_key or "").strip() or cfg.get("api_key"),
+        }
+    try:
+        return await test_asr_connection(cfg)
+    except AsrError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "message": exc.message}) from exc

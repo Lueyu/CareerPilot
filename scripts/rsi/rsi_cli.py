@@ -387,11 +387,41 @@ def triage_pull_bundle(
                 }
             )
 
+    ux_items = [
+        item for item in (bundle.get("ux_feedback") or [])
+        if isinstance(item, Mapping)
+    ]
+    if not ux_items:
+        ux_items = [
+            bc for bc in bad_cases
+            if isinstance(bc, Mapping)
+            and bc.get("source") == "user_feedback_down"
+            and (str(bc.get("reason_tag") or "") in {"context_lost", "ux_friction"} or bool(str(bc.get("note") or "").strip()))
+        ]
+    ux_by_tag: dict[str, int] = {}
+    for ux in ux_items:
+        tag = str(ux.get("reason_tag") or "note_only")
+        ux_by_tag[tag] = ux_by_tag.get(tag, 0) + 1
+
     return {
         "total_bad_cases": len(bad_cases),
         "cooldown_domains": cooldowns,
         "skipped_by_cooldown": skipped_cooldown,
         "top_candidates": candidates,
+        "ux_feedback_dossier": {
+            "count": len(ux_items),
+            "by_reason_tag": ux_by_tag,
+            "friction_counts": dict(bundle.get("ux_friction_counts") or {}),
+            "positive_golden_count": len(bundle.get("positive_goldens") or []),
+            "samples": [
+                {
+                    "case_key": u.get("case_key"),
+                    "reason_tag": u.get("reason_tag"),
+                    "note": str(u.get("note") or "")[:240],
+                }
+                for u in ux_items[:10]
+            ],
+        },
     }
 
 

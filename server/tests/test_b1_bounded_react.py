@@ -36,6 +36,8 @@ def test_b1_five_read_only_tools_whitelist_and_idempotency():
         "search_code",
         "read_file_lines",
         "get_user_memory",
+        "list_recent_exams",
+        "get_exam_detail",
     ]
     for spec in READ_ONLY_TOOL_SPECS:
         assert spec.side_effect_level == "READ_ONLY"

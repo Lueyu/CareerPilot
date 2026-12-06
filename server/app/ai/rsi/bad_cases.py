@@ -4,14 +4,23 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.rsi.attribution import build_rsi_overview
 from app.ai.rsi.context import get_release_sha
 from app.ai.telemetry.diagnostics import redact_sensitive_payload
+from app.models import TelemetryEvent
 from app.models.rsi import MessageFeedback, RsiEvalJob, RsiOnlineEval
 from app.models.system_diagnostic import SystemDiagnostic
+
+_UX_REASON_TAGS = frozenset({"context_lost", "ux_friction"})
+_UX_FRICTION_EVENT_NAMES = (
+    "ux_report_chat_bounce",
+    "ux_report_question_ask",
+    "ux_unlinked_exam_review",
+    "ux_code_ide_session",
+)
 
 
 def _parse_since(since: str | None, days: int) -> datetime:
@@ -74,7 +83,34 @@ async def build_rsi_pull_bundle(
         )
     ).all()
 
+    up_fb_rows = (
+        await session.scalars(
+            select(MessageFeedback)
+            .where(
+                MessageFeedback.created_at >= cutoff,
+                MessageFeedback.rating == "up",
+                (MessageFeedback.note.is_not(None)) | (MessageFeedback.reason_tag.is_not(None)),
+            )
+            .order_by(MessageFeedback.created_at.desc(), MessageFeedback.id.desc())
+            .limit(capped_limit)
+        )
+    ).all()
+
+    friction_counts_rows = (
+        await session.execute(
+            select(TelemetryEvent.event, func.count(TelemetryEvent.id))
+            .where(
+                TelemetryEvent.created_at >= cutoff,
+                TelemetryEvent.event.in_(_UX_FRICTION_EVENT_NAMES),
+            )
+            .group_by(TelemetryEvent.event)
+        )
+    ).all()
+    ux_friction_counts = {str(event): int(cnt) for event, cnt in friction_counts_rows}
+
     bad_cases: list[dict[str, Any]] = []
+    ux_feedback: list[dict[str, Any]] = []
+    positive_goldens: list[dict[str, Any]] = []
     for ev, snap in low_eval_rows:
         bad_cases.append({
             "source": "online_judge",
@@ -112,9 +148,29 @@ async def build_rsi_pull_bundle(
             "created_at": d.created_at.isoformat() if d.created_at else None,
         })
     for fb in down_fb_rows:
-        bad_cases.append({
+        item = {
             "source": "user_feedback_down",
             "case_key": f"feedback:msg:{fb.message_id}",
+            "message_id": fb.message_id,
+            "session_id": fb.session_id,
+            "reason_tag": fb.reason_tag,
+            "note": fb.note,
+            "release_sha": fb.release_sha,
+            "experiment_id": fb.experiment_id,
+            "variant": fb.variant,
+            "created_at": fb.created_at.isoformat() if fb.created_at else None,
+        }
+        bad_cases.append(item)
+        if (fb.reason_tag in _UX_REASON_TAGS) or bool((fb.note or "").strip()):
+            ux_feedback.append({
+                **item,
+                "track": "ux_product" if fb.reason_tag in _UX_REASON_TAGS else "agent_with_note",
+            })
+
+    for fb in up_fb_rows:
+        positive_goldens.append({
+            "source": "user_feedback_up",
+            "case_key": f"golden:msg:{fb.message_id}",
             "message_id": fb.message_id,
             "session_id": fb.session_id,
             "reason_tag": fb.reason_tag,
@@ -135,5 +191,8 @@ async def build_rsi_pull_bundle(
         "summary": ops_summary_data,
         "rsi_overview": overview,
         "bad_cases": bad_cases[:capped_limit * 2],
+        "ux_feedback": ux_feedback[:capped_limit],
+        "ux_friction_counts": ux_friction_counts,
+        "positive_goldens": positive_goldens[:capped_limit],
     }
     return redact_sensitive_payload(bundle, max_str_bytes=8192)

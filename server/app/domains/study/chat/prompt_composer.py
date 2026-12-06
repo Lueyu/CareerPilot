@@ -237,6 +237,42 @@ def _compose_request(turn, trace, language: Locale):
                 "When all questions are covered or the user asks to save/select questions into the bank, call "
                 "`advance_import_question(open_commit_card=True)` so they can check & commit right inside chat."
             )
+    exam_review = turn.get("exam_review") if isinstance(turn.get("exam_review"), dict) else None
+    if exam_review and exam_review.get("exam_id") and not coach.get("workflow"):
+        rmode = str(exam_review.get("review_mode") or "direct")
+        q_order = exam_review.get("order_no")
+        rubric_focus = exam_review.get("rubric_criterion")
+        focus_note = (
+            f"Focused on Exam #{exam_review['exam_id']} Question #{q_order}"
+            + (f" (specifically rubric criterion: {rubric_focus})" if rubric_focus else "")
+            if q_order
+            else f"Focused on full Exam #{exam_review['exam_id']} report summary"
+        )
+        if rmode == "socratic":
+            mode_guide = (
+                "Teaching mode = Socratic Guidance: Do NOT dump the full reference answer immediately. "
+                "Pinpoint 1 specific gap from the frozen user_statement vs assessment evidence, ask 1-2 concrete guiding questions "
+                "so the candidate discovers the missing mechanism themselves, and offer to reveal the full fix when ready."
+            )
+        elif rmode == "interviewer":
+            mode_guide = (
+                "Teaching mode = Interviewer Follow-up: Act as a rigorous technical interviewer probing the candidate's actual answer. "
+                "Challenge edge cases, failure modes, and trade-offs directly linked to the missed rubric points, one question at a time."
+            )
+        else:
+            mode_guide = (
+                "Teaching mode = Direct Structured Mastery (4 steps): "
+                "(1) Gap Diagnosis — quote concrete flaws/omissions comparing the candidate's frozen answer (user_statement) against the rubric evidence (assessment); "
+                "(2) Deep Principle & Visual Fix — explain the underlying mechanism clearly (use render_code_block diff / render_diagram / render_analogy_card when helpful); "
+                "(3) High-Score Interview Answer Skeleton; "
+                "(4) End with 1 short 30-second verification follow-up question targeting the exact weak spot."
+            )
+        turn_directives["exam_review_directive"] = (
+            f"{focus_note}. Frozen exam evidence is attached in sources (`exam_report`, `exam_question_stem`, "
+            f"`exam_user_answer`, `exam_question_assessment`). Never claim you don't know which exam the user means; "
+            f"never fabricate unrecorded answers; for code questions always respect `NOT_EXECUTED` static review boundaries. "
+            f"{mode_guide}"
+        )
     if turn_directives:
         request_data["turn_directives"] = turn_directives
     artifact = action if action in ("diagram", "demo") and not TEXT_ONLY.search(question) else None

@@ -2875,6 +2875,368 @@
   }
 }
 
+
+/* -------------------------------------------------------------------------- */
+/* Split-Screen Exam Review Workbench, Focus Pill & Anti-Misclick Feedback    */
+/* -------------------------------------------------------------------------- */
+
+.ia-split-mobile-tabs {
+  display: none;
+}
+
+.ia-chat-workspace[data-split-exam="true"] {
+  display: grid;
+  grid-template-columns: minmax(380px, 46%) minmax(0, 1fr);
+  gap: 0;
+  height: 100%;
+  min-height: 0;
+}
+
+.ia-chat-workspace[data-split-exam="true"][data-inspector-open="true"] {
+  grid-template-columns: minmax(340px, 40%) minmax(0, 1fr) 360px;
+}
+
+.ia-chat-exam-split {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  border-right: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-well);
+  display: flex;
+  flex-direction: column;
+}
+
+.ia-tutor-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 18px;
+  border-bottom: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-glass);
+  backdrop-filter: var(--cp-glass-blur);
+  flex: none;
+}
+
+.ia-tutor-bound-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cp-accent-text);
+  min-width: 0;
+}
+
+.ia-tutor-bound-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+
+.ia-tutor-mode-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-well);
+}
+
+.ia-chat button.ia-tutor-mode-pill {
+  padding: 4px 10px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cp-text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ia-chat button.ia-tutor-mode-pill.is-active {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
+}
+
+.ia-composer-exam-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-accent-border);
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+  font-size: 12px;
+}
+
+.ia-composer-exam-pill-copy {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ia-composer-exam-pill-title {
+  color: var(--cp-text-primary);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ia-composer-exam-pill-rubric {
+  padding: 1px 7px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-bg-elevated);
+  border: 1px solid var(--cp-accent-border);
+  font-size: 11px;
+}
+
+.ia-chat button.ia-composer-exam-pill-clear {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--cp-radius-full);
+  background: transparent;
+  color: var(--cp-accent-text);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.ia-composer-minimal-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ia-composer-minimal-right .ia-chat-send {
+  margin-left: 0;
+}
+
+/* Anti-Misclick Detailed Feedback Drawer & Receipt */
+.ia-msg-feedback {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.ia-msg-feedback.is-draft-open {
+  width: 100%;
+  flex-basis: 100%;
+  order: 10;
+}
+
+.ia-msg-feedback-btns {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ia-msg-feedback-receipt {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: 4px;
+  font-size: 11.5px;
+}
+
+.ia-msg-receipt-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--cp-radius-full);
+  font-weight: 600;
+}
+
+.ia-msg-receipt-pill.is-up {
+  background: var(--cp-status-pass-bg);
+  border: 1px solid var(--cp-status-pass-border);
+  color: var(--cp-status-pass-fg);
+}
+
+.ia-msg-receipt-pill.is-down {
+  background: var(--cp-status-partial-bg);
+  border: 1px solid var(--cp-status-partial-border);
+  color: var(--cp-status-partial-fg);
+}
+
+.ia-chat button.ia-msg-receipt-link {
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--cp-text-secondary);
+  font-size: 11.5px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ia-chat button.ia-msg-receipt-link.is-revoke {
+  color: var(--cp-status-gap-fg);
+}
+
+.ia-msg-feedback-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  box-shadow: var(--cp-shadow-sm);
+}
+
+.ia-msg-feedback-drawer.is-down {
+  border-color: var(--cp-status-partial-border);
+}
+
+.ia-msg-feedback-drawer.is-up {
+  border-color: var(--cp-status-pass-border);
+}
+
+.ia-msg-feedback-draft-hint {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cp-text-secondary);
+}
+
+.ia-msg-feedback-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ia-chat button.ia-msg-reason-chip {
+  padding: 4px 10px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-secondary);
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.ia-chat button.ia-msg-reason-chip.is-selected {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
+  font-weight: 650;
+}
+
+.ia-msg-feedback-note-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ia-chat textarea.ia-msg-feedback-note {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-well);
+  color: var(--cp-text-primary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.ia-msg-feedback-drawer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ia-msg-feedback-foot-left,
+.ia-msg-feedback-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ia-msg-feedback-count {
+  font-size: 11px;
+  color: var(--cp-text-muted);
+}
+
+.ia-chat button.ia-msg-fb-cancel {
+  padding: 5px 11px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-default);
+  background: transparent;
+  color: var(--cp-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ia-chat button.ia-msg-fb-confirm {
+  padding: 5px 12px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-accent-solid);
+  background: var(--cp-accent-solid);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (max-width: 768px) {
+  .ia-split-mobile-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-bottom: 1px solid var(--cp-border-subtle);
+    background: var(--cp-bg-elevated);
+  }
+
+  .ia-chat button.ia-split-mobile-tab {
+    padding: 10px 12px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--cp-text-secondary);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .ia-chat button.ia-split-mobile-tab.is-active {
+    color: var(--cp-accent-text);
+    border-bottom-color: var(--cp-accent-solid);
+  }
+
+  .ia-chat-workspace[data-split-exam="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ia-chat-workspace[data-split-exam="true"][data-mobile-split-tab="chat"] .ia-chat-exam-split {
+    display: none;
+  }
+
+  .ia-chat-workspace[data-split-exam="true"][data-mobile-split-tab="report"] .ia-chat-main {
+    display: none;
+  }
+}
+
+
 /* ============ 3-Tier Autonomous Memory UI (Figma 11.1 / 11.2 / 11.4) ============ */
 .cp-mem-pill {
   margin-top: 10px;
