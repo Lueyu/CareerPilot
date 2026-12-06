@@ -15,6 +15,7 @@ import {
   type BackgroundTaskItem,
 } from "../../api/client";
 import StudyMarkdown from "../../components/StudyMarkdown";
+import { useWorkspaceSession } from "../../components/WorkspaceLogin";
 import { TeachingLayoutComposer } from "../teaching/TeachingLayoutComposer";
 import { useLocale, useT } from "../../i18n";
 import { useScrollbarGutter } from "../../lib/useScrollbarGutter";
@@ -190,6 +191,7 @@ function Conversation({
 }: Props & { sessionId?: number; invalidId: boolean }) {
   const t = useT();
   const locale = useLocale();
+  const { isDeveloper } = useWorkspaceSession();
   const english = locale === "en";
   const label = (zh: string, en: string) => (english ? en : zh);
   const navigate = useNavigate();
@@ -1152,7 +1154,10 @@ function Conversation({
       run={mockGuideRun}
       messages={messages}
       busy={busy || unavailable}
-      canConverge={Boolean(liveMockConditional?.transition === "CONVERGE_TO_REPORT")}
+      canConverge={Boolean(
+        liveMockConditional?.can_converge ||
+          liveMockConditional?.transition === "CONVERGE_TO_REPORT",
+      )}
       pressure={pressure}
       onOpenPressure={() => openInspector("pressure")}
       onFocusComposer={() => composerTextareaRef.current?.focus?.()}
@@ -1318,6 +1323,7 @@ function Conversation({
                   projectState={session.context?.project_subagent_state}
                   liveConditional={session.conditional_workflow}
                   disabled={busy || !!generating || unavailable}
+                  isDeveloper={isDeveloper}
                   onExitMode={() =>
                     void perform(async () => {
                       await api.patch(sessionPath(session.id), { active_mode: "free" });

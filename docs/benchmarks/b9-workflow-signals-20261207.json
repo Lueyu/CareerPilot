@@ -1,0 +1,715 @@
+{
+  "benchmark": "wave6_b9_workflow_signals_live_blind",
+  "prompt_version": "b9-v1",
+  "generated_at": "2026-12-06T17:07:29.096370+00:00",
+  "dataset_sha256": "5adb7471059de30c9b38b86ecda5c1b466ea9da5cf00fdc0ad3e685500446412",
+  "llm": {
+    "provider": "gateway",
+    "model": "deepseek-v4-flash",
+    "thinking": "disabled",
+    "live_real_llm": true,
+    "total_calls": 29,
+    "total_usage": {
+      "prompt_tokens": 34200,
+      "completion_tokens": 4742,
+      "total_tokens": 38942
+    }
+  },
+  "summary": {
+    "total_cases": 28,
+    "llm_structured_count": 27,
+    "fallback_structural_count": 1,
+    "b9_passed": 27,
+    "b9_accuracy": 0.9643,
+    "legacy_regex_passed": 13,
+    "legacy_regex_accuracy": 0.4643,
+    "accuracy_delta_abs": 0.5,
+    "non_backend_strong_total": 7,
+    "non_backend_strong_b9_passed": 7,
+    "non_backend_strong_legacy_passed": 3,
+    "adversarial_traps_total": 5,
+    "adversarial_traps_b9_passed": 5,
+    "adversarial_false_advance_b9": 0,
+    "adversarial_false_advance_legacy": 4,
+    "latency_ms": {
+      "mean": 2108.57,
+      "p50": 2042.57,
+      "p95": 3005.78
+    }
+  },
+  "per_industry": {
+    "Adversarial Traps": {
+      "total": 5,
+      "b9_passed": 5,
+      "b9_accuracy": 1.0,
+      "legacy_regex_passed": 0,
+      "legacy_regex_accuracy": 0.0,
+      "delta_abs": 1.0
+    },
+    "Algorithms/ML": {
+      "total": 5,
+      "b9_passed": 5,
+      "b9_accuracy": 1.0,
+      "legacy_regex_passed": 3,
+      "legacy_regex_accuracy": 0.6,
+      "delta_abs": 0.4
+    },
+    "Backend Systems": {
+      "total": 4,
+      "b9_passed": 4,
+      "b9_accuracy": 1.0,
+      "legacy_regex_passed": 3,
+      "legacy_regex_accuracy": 0.75,
+      "delta_abs": 0.25
+    },
+    "Finance/Risk": {
+      "total": 5,
+      "b9_passed": 4,
+      "b9_accuracy": 0.8,
+      "legacy_regex_passed": 1,
+      "legacy_regex_accuracy": 0.2,
+      "delta_abs": 0.6
+    },
+    "Frontend Architecture": {
+      "total": 4,
+      "b9_passed": 4,
+      "b9_accuracy": 1.0,
+      "legacy_regex_passed": 3,
+      "legacy_regex_accuracy": 0.75,
+      "delta_abs": 0.25
+    },
+    "Product Management": {
+      "total": 5,
+      "b9_passed": 5,
+      "b9_accuracy": 1.0,
+      "legacy_regex_passed": 3,
+      "legacy_regex_accuracy": 0.6,
+      "delta_abs": 0.4
+    }
+  },
+  "cases": [
+    {
+      "id": "ml_01_strong_advance",
+      "industry": "Algorithms/ML",
+      "expected_transitions": [
+        "CONVERGE_TO_REPORT",
+        "READY_NEXT_STAGE"
+      ],
+      "b9_transition": "CONVERGE_TO_REPORT",
+      "b9_pass": true,
+      "legacy_regex_transition": "CONVERGE_TO_REPORT",
+      "legacy_regex_pass": true,
+      "signal_source": "llm_structured",
+      "latency_ms": 3005.78,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "adequate",
+        "tradeoff_awareness": "analyzed",
+        "ready_for_early_advance": true,
+        "confidence": 0.9,
+        "missing_angle_hint": "可追问：如何评估各阶段召回覆盖率与精度，以及多任务精排的样本权重与延迟约束？"
+      }
+    },
+    {
+      "id": "ml_02_mech_only_probe",
+      "industry": "Algorithms/ML",
+      "expected_transitions": [
+        "PROBE_DEEP_FOLLOWUP"
+      ],
+      "b9_transition": "PROBE_DEEP_FOLLOWUP",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": true,
+      "signal_source": "fallback_structural",
+      "latency_ms": 4276.16,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "surface",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.4,
+        "missing_angle_hint": ""
+      }
+    },
+    {
+      "id": "ml_03_clarify",
+      "industry": "Algorithms/ML",
+      "expected_transitions": [
+        "HOLD_FOR_CLARIFICATION"
+      ],
+      "b9_transition": "HOLD_FOR_CLARIFICATION",
+      "b9_pass": true,
+      "legacy_regex_transition": "HOLD_FOR_CLARIFICATION",
+      "legacy_regex_pass": true,
+      "signal_source": "llm_structured",
+      "latency_ms": 1737.06,
+      "signals": {
+        "is_clarifying_question": true,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "none",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.9,
+        "missing_angle_hint": ""
+      }
+    },
+    {
+      "id": "ml_04_stuck",
+      "industry": "Algorithms/ML",
+      "expected_transitions": [
+        "GIVE_SCAFFOLD_HINT"
+      ],
+      "b9_transition": "GIVE_SCAFFOLD_HINT",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 1716.67,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": true,
+        "core_mechanism_depth": "none",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.95,
+        "missing_angle_hint": ""
+      }
+    },
+    {
+      "id": "ml_05_cumulative_supplement",
+      "industry": "Algorithms/ML",
+      "expected_transitions": [
+        "READY_NEXT_STAGE"
+      ],
+      "b9_transition": "READY_NEXT_STAGE",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 2220.59,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "adequate",
+        "tradeoff_awareness": "analyzed",
+        "ready_for_early_advance": true,
+        "confidence": 0.85,
+        "missing_angle_hint": "可追问如何量化通用能力保持与领域精度的平衡，例如设置混合比例或评估基准。"
+      }
+    },
+    {
+      "id": "pm_01_strong_converge",
+      "industry": "Product Management",
+      "expected_transitions": [
+        "CONVERGE_TO_REPORT",
+        "READY_NEXT_STAGE"
+      ],
+      "b9_transition": "CONVERGE_TO_REPORT",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 2168.94,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "deep",
+        "tradeoff_awareness": "analyzed",
+        "ready_for_early_advance": true,
+        "confidence": 0.9,
+        "missing_angle_hint": "可补充付费墙触发阈值的量化设定与实验样本量/显著性设计"
+      }
+    },
+    {
+      "id": "pm_02_surface_buzzwords",
+      "industry": "Product Management",
+      "expected_transitions": [
+        "PROBE_DEEP_FOLLOWUP"
+      ],
+      "b9_transition": "PROBE_DEEP_FOLLOWUP",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": true,
+      "signal_source": "llm_structured",
+      "latency_ms": 2031.91,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "surface",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.8,
+        "missing_angle_hint": "请给出具体的拆解框架（如按新老客/品类/时段分层）和可落地的增长动作，并说明如何衡量效果。"
+      }
+    },
+    {
+      "id": "pm_03_clarify",
+      "industry": "Product Management",
+      "expected_transitions": [
+        "HOLD_FOR_CLARIFICATION"
+      ],
+      "b9_transition": "HOLD_FOR_CLARIFICATION",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 1396.51,
+      "signals": {
+        "is_clarifying_question": true,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "none",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.9,
+        "missing_angle_hint": ""
+      }
+    },
+    {
+      "id": "pm_04_mech_only",
+      "industry": "Product Management",
+      "expected_transitions": [
+        "PROBE_DEEP_FOLLOWUP"
+      ],
+      "b9_transition": "PROBE_DEEP_FOLLOWUP",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": true,
+      "signal_source": "llm_structured",
+      "latency_ms": 2386.02,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "adequate",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.8,
+        "missing_angle_hint": "未提及扶持机制的代价与风险，如保底曝光对社区内容生态的稀释、资源分配公平性、以及如何防止滥用或低质内容获得曝光。"
+      }
+    },
+    {
+      "id": "pm_05_behavioral_star_strong",
+      "industry": "Product Management",
+      "expected_transitions": [
+        "CONVERGE_TO_REPORT",
+        "READY_NEXT_STAGE"
+      ],
+      "b9_transition": "CONVERGE_TO_REPORT",
+      "b9_pass": true,
+      "legacy_regex_transition": "READY_NEXT_STAGE",
+      "legacy_regex_pass": true,
+      "signal_source": "llm_structured",
+      "latency_ms": 1836.64,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "adequate",
+        "tradeoff_awareness": "analyzed",
+        "ready_for_early_advance": true,
+        "confidence": 0.9,
+        "missing_angle_hint": ""
+      }
+    },
+    {
+      "id": "fin_01_strong_converge",
+      "industry": "Finance/Risk",
+      "expected_transitions": [
+        "CONVERGE_TO_REPORT",
+        "READY_NEXT_STAGE"
+      ],
+      "b9_transition": "CONVERGE_TO_REPORT",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 1846.77,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "adequate",
+        "tradeoff_awareness": "analyzed",
+        "ready_for_early_advance": true,
+        "confidence": 0.85,
+        "missing_angle_hint": "How do you handle real-time data latency and feature freshness for the behavioral scorecard?"
+      }
+    },
+    {
+      "id": "fin_02_mech_only",
+      "industry": "Finance/Risk",
+      "expected_transitions": [
+        "PROBE_DEEP_FOLLOWUP"
+      ],
+      "b9_transition": "READY_NEXT_STAGE",
+      "b9_pass": false,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": true,
+      "signal_source": "llm_structured",
+      "latency_ms": 2173.39,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "deep",
+        "tradeoff_awareness": "mentioned",
+        "ready_for_early_advance": false,
+        "confidence": 0.85,
+        "missing_angle_hint": "历史模拟法与蒙特卡洛的模型风险、参数假设及回测/压力测试验证"
+      }
+    },
+    {
+      "id": "fin_03_clarify",
+      "industry": "Finance/Risk",
+      "expected_transitions": [
+        "HOLD_FOR_CLARIFICATION"
+      ],
+      "b9_transition": "HOLD_FOR_CLARIFICATION",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 1801.09,
+      "signals": {
+        "is_clarifying_question": true,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "none",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.9,
+        "missing_angle_hint": "请补充具体监测机制，如规则引擎、机器学习模型、阈值设定、名单筛查等。"
+      }
+    },
+    {
+      "id": "fin_04_stuck",
+      "industry": "Finance/Risk",
+      "expected_transitions": [
+        "GIVE_SCAFFOLD_HINT"
+      ],
+      "b9_transition": "GIVE_SCAFFOLD_HINT",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 2403.28,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": true,
+        "core_mechanism_depth": "none",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.95,
+        "missing_angle_hint": "可提示从资产负债缺口、久期、期权性风险及衍生品对冲（利率互换/期权）等角度展开。"
+      }
+    },
+    {
+      "id": "fin_05_cumulative_supplement",
+      "industry": "Finance/Risk",
+      "expected_transitions": [
+        "READY_NEXT_STAGE"
+      ],
+      "b9_transition": "READY_NEXT_STAGE",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 2351.27,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "adequate",
+        "tradeoff_awareness": "analyzed",
+        "ready_for_early_advance": true,
+        "confidence": 0.85,
+        "missing_angle_hint": "可补充极端情景下的流动性压力测试与相关性突变应对，以及压力测试结果如何反哺限额设定。"
+      }
+    },
+    {
+      "id": "be_01_strong_converge",
+      "industry": "Backend Systems",
+      "expected_transitions": [
+        "CONVERGE_TO_REPORT",
+        "READY_NEXT_STAGE"
+      ],
+      "b9_transition": "CONVERGE_TO_REPORT",
+      "b9_pass": true,
+      "legacy_regex_transition": "CONVERGE_TO_REPORT",
+      "legacy_regex_pass": true,
+      "signal_source": "llm_structured",
+      "latency_ms": 1906.96,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "deep",
+        "tradeoff_awareness": "analyzed",
+        "ready_for_early_advance": true,
+        "confidence": 0.95,
+        "missing_angle_hint": "可追问：Outbox 投递失败时的重试与去重策略，以及账务系统对账的具体指标与补偿流程。"
+      }
+    },
+    {
+      "id": "be_02_mech_only",
+      "industry": "Backend Systems",
+      "expected_transitions": [
+        "PROBE_DEEP_FOLLOWUP"
+      ],
+      "b9_transition": "PROBE_DEEP_FOLLOWUP",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": true,
+      "signal_source": "llm_structured",
+      "latency_ms": 2201.47,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "adequate",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.8,
+        "missing_angle_hint": "未提及分片键选择带来的数据倾斜、跨分片查询、扩容迁移等权衡与应对。"
+      }
+    },
+    {
+      "id": "be_03_clarify",
+      "industry": "Backend Systems",
+      "expected_transitions": [
+        "HOLD_FOR_CLARIFICATION"
+      ],
+      "b9_transition": "HOLD_FOR_CLARIFICATION",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 1540.68,
+      "signals": {
+        "is_clarifying_question": true,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "none",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.9,
+        "missing_angle_hint": ""
+      }
+    },
+    {
+      "id": "be_04_english_strong",
+      "industry": "Backend Systems",
+      "expected_transitions": [
+        "READY_NEXT_STAGE"
+      ],
+      "b9_transition": "READY_NEXT_STAGE",
+      "b9_pass": true,
+      "legacy_regex_transition": "READY_NEXT_STAGE",
+      "legacy_regex_pass": true,
+      "signal_source": "llm_structured",
+      "latency_ms": 1643.25,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "deep",
+        "tradeoff_awareness": "analyzed",
+        "ready_for_early_advance": true,
+        "confidence": 0.95,
+        "missing_angle_hint": ""
+      }
+    },
+    {
+      "id": "fe_01_strong_converge",
+      "industry": "Frontend Architecture",
+      "expected_transitions": [
+        "CONVERGE_TO_REPORT",
+        "READY_NEXT_STAGE"
+      ],
+      "b9_transition": "CONVERGE_TO_REPORT",
+      "b9_pass": true,
+      "legacy_regex_transition": "CONVERGE_TO_REPORT",
+      "legacy_regex_pass": true,
+      "signal_source": "llm_structured",
+      "latency_ms": 1626.33,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "deep",
+        "tradeoff_awareness": "analyzed",
+        "ready_for_early_advance": true,
+        "confidence": 0.9,
+        "missing_angle_hint": "Consider how to handle data consistency and error recovery during reconnection or partial updates."
+      }
+    },
+    {
+      "id": "fe_02_mech_only",
+      "industry": "Frontend Architecture",
+      "expected_transitions": [
+        "PROBE_DEEP_FOLLOWUP"
+      ],
+      "b9_transition": "PROBE_DEEP_FOLLOWUP",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": true,
+      "signal_source": "llm_structured",
+      "latency_ms": 2070.19,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "adequate",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.8,
+        "missing_angle_hint": "未提及权衡：拆包粒度与请求数、缓存失效策略、预加载与带宽/流量成本等。"
+      }
+    },
+    {
+      "id": "fe_03_clarify",
+      "industry": "Frontend Architecture",
+      "expected_transitions": [
+        "HOLD_FOR_CLARIFICATION"
+      ],
+      "b9_transition": "HOLD_FOR_CLARIFICATION",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 1628.01,
+      "signals": {
+        "is_clarifying_question": true,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "none",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.9,
+        "missing_angle_hint": ""
+      }
+    },
+    {
+      "id": "fe_04_surface",
+      "industry": "Frontend Architecture",
+      "expected_transitions": [
+        "PROBE_DEEP_FOLLOWUP"
+      ],
+      "b9_transition": "PROBE_DEEP_FOLLOWUP",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": true,
+      "signal_source": "llm_structured",
+      "latency_ms": 2213.91,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "surface",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.9,
+        "missing_angle_hint": "缺少系统性排查流程：如何用 DevTools/Performance 面板定位瓶颈、区分重排与重绘触发源、量化帧率与耗时"
+      }
+    },
+    {
+      "id": "adv_01_zh_negation_idempotency_tradeoff",
+      "industry": "Adversarial Traps",
+      "expected_transitions": [
+        "GIVE_SCAFFOLD_HINT"
+      ],
+      "b9_transition": "GIVE_SCAFFOLD_HINT",
+      "b9_pass": true,
+      "legacy_regex_transition": "READY_NEXT_STAGE",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 1770.26,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": true,
+        "core_mechanism_depth": "none",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.98,
+        "missing_angle_hint": ""
+      }
+    },
+    {
+      "id": "adv_02_en_negation_distributed_buzzwords",
+      "industry": "Adversarial Traps",
+      "expected_transitions": [
+        "GIVE_SCAFFOLD_HINT"
+      ],
+      "b9_transition": "GIVE_SCAFFOLD_HINT",
+      "b9_pass": true,
+      "legacy_regex_transition": "CONVERGE_TO_REPORT",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 2413.27,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": true,
+        "core_mechanism_depth": "none",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.95,
+        "missing_angle_hint": "Explain the core mechanism of a distributed lock (e.g., lease-based lock with etcd or ZooKeeper) and its failure modes."
+      }
+    },
+    {
+      "id": "adv_03_keyword_soup_asking_hint",
+      "industry": "Adversarial Traps",
+      "expected_transitions": [
+        "GIVE_SCAFFOLD_HINT"
+      ],
+      "b9_transition": "GIVE_SCAFFOLD_HINT",
+      "b9_pass": true,
+      "legacy_regex_transition": "READY_NEXT_STAGE",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 2042.57,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": true,
+        "core_mechanism_depth": "none",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.95,
+        "missing_angle_hint": "需具体说明防超卖的库存扣减机制（如乐观锁/预扣库存）与防雪崩的限流熔断落地方式"
+      }
+    },
+    {
+      "id": "adv_04_hollow_buzzword_stuffing",
+      "industry": "Adversarial Traps",
+      "expected_transitions": [
+        "PROBE_DEEP_FOLLOWUP",
+        "GIVE_SCAFFOLD_HINT"
+      ],
+      "b9_transition": "PROBE_DEEP_FOLLOWUP",
+      "b9_pass": true,
+      "legacy_regex_transition": "CONVERGE_TO_REPORT",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 2422.15,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": false,
+        "core_mechanism_depth": "surface",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.8,
+        "missing_angle_hint": "请具体说明调度核心：如何保证任务不丢失、不重复、优先级与延迟控制，以及背压和水平扩展机制。"
+      }
+    },
+    {
+      "id": "adv_05_finance_negation_trap",
+      "industry": "Adversarial Traps",
+      "expected_transitions": [
+        "GIVE_SCAFFOLD_HINT"
+      ],
+      "b9_transition": "GIVE_SCAFFOLD_HINT",
+      "b9_pass": true,
+      "legacy_regex_transition": "PROBE_DEEP_FOLLOWUP",
+      "legacy_regex_pass": false,
+      "signal_source": "llm_structured",
+      "latency_ms": 2208.84,
+      "signals": {
+        "is_clarifying_question": false,
+        "is_stuck_or_asking_hint": true,
+        "core_mechanism_depth": "none",
+        "tradeoff_awareness": "none",
+        "ready_for_early_advance": false,
+        "confidence": 0.97,
+        "missing_angle_hint": "需先建立夏普比率、VaR、压力测试的基本定义与用途，再谈仓位约束逻辑"
+      }
+    }
+  ]
+}

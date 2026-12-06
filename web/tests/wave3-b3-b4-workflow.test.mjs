@@ -13,7 +13,7 @@ function renderEl(el) {
   return view;
 }
 
-test("ConditionalWorkflowBanner renders MockAdaptive, ProjectSubagent, guards stale step, and exits cleanly (Figma 72:171)", () => {
+test("ConditionalWorkflowBanner renders clean Coach UI for standard users and Developer Lens for developers (B9)", () => {
   const freeTree = renderEl(h(ConditionalWorkflowBanner, { activeMode: "free" }));
   assert.equal(freeTree.toJSON(), null);
 
@@ -30,65 +30,138 @@ test("ConditionalWorkflowBanner renders MockAdaptive, ProjectSubagent, guards st
       step: 2,
       transition: "PROBE_DEEP_FOLLOWUP",
       badge_code: "GAP -> PROBE",
-      title_zh: "第 3/6 阶段 · 技术问答 (条件分支: 定向追问 1/2)",
-      title_en: "Stage 3/6 · Technical (Branch: Targeted Probe 1/2)",
-      reason_zh: "确定性信号检测到缺少具体机制原语，保持当前阶段定向追问",
-      reason_en: "Deterministic signal detected missing mechanism primitives.",
+      signal_source: "llm_structured",
+      title_zh: "第 3/6 阶段 · 技术问答 · 深入追问 (1/2)",
+      title_en: "Stage 3/6 · Technical · Follow-Up (1/2)",
+      reason_zh: "你的主干思路已收到，可以继续补充关键取舍与边界风险。",
+      reason_en: "Good start — deepen this answer with key trade-offs and edge-case boundaries.",
       followup_count: 1,
       hints_given: 0,
+      signals: {
+        core_mechanism_depth: "adequate",
+        tradeoff_awareness: "none",
+        confidence: 0.91,
+      },
     },
   };
 
-  const mockTree = renderEl(
+  // 1. Standard user (`isDeveloper: false` / default): clean coaching banner, ZERO internal telemetry or codes!
+  const stdMockTree = renderEl(
     h(ConditionalWorkflowBanner, {
       activeMode: "mock",
       workflowRun: mockRun,
+      isDeveloper: false,
       onExitMode: () => {
         exited += 1;
       },
     }),
   );
-  const mockJson = JSON.stringify(mockTree.toJSON());
-  assert.match(mockJson, /MOCK INTERVIEW/);
-  assert.match(mockJson, /定向追问 1\/2/);
-  assert.match(mockJson, /GAP -> PROBE \(rev=4\)/);
+  const stdMockJson = JSON.stringify(stdMockTree.toJSON());
+  assert.match(stdMockJson, /模拟面试/);
+  assert.match(stdMockJson, /深入追问 \(1\/2\)/);
+  assert.doesNotMatch(stdMockJson, /EXPLICIT MODE|显式会话态|MOCK INTERVIEW|GAP -> PROBE|\(rev=4\)|CAP -> ADVANCE|CLARIFY -> HOLD|MODE=INTERVIEW|条件分支|确定性信号|dev-lens-badge|dev-lens-signals/);
 
-  const exitBtn = mockTree.root.findByType("button");
+  const exitBtn = stdMockTree.root.findByType("button");
   act(() => {
     exitBtn.props.onClick();
   });
   assert.equal(exited, 1);
 
-  // Stale liveConditional from step 1 is ignored when workflowRun advanced to step 2
-  const staleTree = renderEl(
+  // Standard user in `interview` mode: no `MODE=INTERVIEW` or `EXPLICIT MODE`
+  const stdInterviewTree = renderEl(
+    h(ConditionalWorkflowBanner, {
+      activeMode: "interview",
+      isDeveloper: false,
+    }),
+  );
+  const stdInterviewJson = JSON.stringify(stdInterviewTree.toJSON());
+  assert.match(stdInterviewJson, /面试练习/);
+  assert.doesNotMatch(stdInterviewJson, /MODE=INTERVIEW|EXPLICIT MODE|INTERVIEW DRILL|dev-lens-badge/);
+
+  // Legacy pre-B9 internal strings are defensively scrubbed for standard users
+  const legacyScrubTree = renderEl(
     h(ConditionalWorkflowBanner, {
       activeMode: "mock",
+      isDeveloper: false,
+      workflowRun: {
+        ...mockRun,
+        conditional_state: {
+          mode: "mock_adaptive",
+          step: 2,
+          title_zh: "第 3/6 阶段 · 技术问答 (条件分支: 定向追问 1/2)",
+          title_en: "Stage 3/6 · Technical (Branch: Targeted Probe 1/2)",
+          reason_zh: "确定性信号检测到缺少权衡分析",
+          reason_en: "Branch: missing tradeoffs",
+        },
+      },
+    }),
+  );
+  const legacyScrubJson = JSON.stringify(legacyScrubTree.toJSON());
+  assert.doesNotMatch(legacyScrubJson, /条件分支|确定性信号|Branch:/);
+
+  // 2. Developer (`isDeveloper: true`): dark Developer Lens badge + expandable semantic signal inspector!
+  const devMockTree = renderEl(
+    h(ConditionalWorkflowBanner, {
+      activeMode: "mock",
+      workflowRun: mockRun,
+      isDeveloper: true,
+    }),
+  );
+  const devMockJson = JSON.stringify(devMockTree.toJSON());
+  assert.match(devMockJson, /dev-lens-badge/);
+  assert.match(devMockJson, /GAP -> PROBE \(rev=4\)/);
+  assert.match(devMockJson, /dev-lens-signals/);
+  assert.match(devMockJson, /llm_structured/);
+  assert.match(devMockJson, /core_mechanism_depth/);
+
+  // Stale liveConditional from step 2 is ignored when workflowRun advanced to step 3
+  const staleDevTree = renderEl(
+    h(ConditionalWorkflowBanner, {
+      activeMode: "mock",
+      isDeveloper: true,
       workflowRun: { ...mockRun, current: 3, conditional_state: undefined },
       liveConditional: mockRun.conditional_state,
     }),
   );
-  assert.match(JSON.stringify(staleTree.toJSON()), /STAGE_4 -> INIT/);
+  assert.match(JSON.stringify(staleDevTree.toJSON()), /STAGE_4 -> INIT/);
 
-  const projTree = renderEl(
+  const staleStdTree = renderEl(
     h(ConditionalWorkflowBanner, {
-      activeMode: "project",
-      projectState: {
-        mode: "project_subagent",
-        revision: 3,
-        project_id: 9,
-        transition: "TRACE_CALL_CHAIN",
-        badge_code: "SPAN -> TRACE_CHAIN",
-        title_zh: "项目代码深挖 · 条件分支: 只读子代理调用链追踪",
-        title_en: "Project Deep-Dive · Branch: Read-Only Call-Chain Trace (2 spans)",
-        reason_zh: "已定位入口片段",
-        reason_en: "Entry span located; tracing caller-to-callee boundaries.",
-      },
+      activeMode: "mock",
+      isDeveloper: false,
+      workflowRun: { ...mockRun, current: 3, conditional_state: undefined },
+      liveConditional: mockRun.conditional_state,
     }),
   );
-  const projJson = JSON.stringify(projTree.toJSON());
-  assert.match(projJson, /PROJECT SUBAGENT/);
-  assert.match(projJson, /只读子代理调用链追踪/);
-  assert.match(projJson, /SPAN -> TRACE_CHAIN \(rev=3\)/);
+  const staleStdJson = JSON.stringify(staleStdTree.toJSON());
+  assert.match(staleStdJson, /第 4\/6 阶段 · 系统设计/);
+  assert.doesNotMatch(staleStdJson, /STAGE_4 -> INIT|\(rev=/);
+
+  // Project mode: standard vs developer
+  const projState = {
+    mode: "project_subagent",
+    revision: 3,
+    project_id: 9,
+    transition: "TRACE_CALL_CHAIN",
+    badge_code: "SPAN -> TRACE_CHAIN",
+    signal_source: "deterministic_repo_evidence",
+    title_zh: "项目深挖 · 执行链路梳理（已对照 2 处源码）",
+    title_en: "Project Deep-Dive · Execution Path Walkthrough (2 spans)",
+    reason_zh: "已定位核心入口片段，正在梳理完整执行链路。",
+    reason_en: "Entry span located — tracing caller-to-callee boundaries.",
+    signals: { code_span_count: 2, call_chain_requested: true },
+  };
+  const stdProjJson = JSON.stringify(
+    renderEl(h(ConditionalWorkflowBanner, { activeMode: "project", projectState: projState, isDeveloper: false })).toJSON(),
+  );
+  assert.match(stdProjJson, /项目深挖/);
+  assert.doesNotMatch(stdProjJson, /PROJECT SUBAGENT|SPAN -> TRACE_CHAIN|\(rev=3\)|dev-lens-badge/);
+
+  const devProjJson = JSON.stringify(
+    renderEl(h(ConditionalWorkflowBanner, { activeMode: "project", projectState: projState, isDeveloper: true })).toJSON(),
+  );
+  assert.match(devProjJson, /SPAN -> TRACE_CHAIN \(rev=3\)/);
+  assert.match(devProjJson, /dev-lens-signals/);
 });
 
 test("mockInterviewProgress tracks latest follow-up answer and feedback within the same stage", () => {

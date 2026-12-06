@@ -18,6 +18,17 @@ type ProvenanceKind = "repo" | "user" | "score" | "ai";
 type EditBucket = "pending" | "active";
 type EditTarget = { id: number; bucket: EditBucket };
 
+interface MemoryDebugInfo {
+  slot?: string;
+  semantic_topic?: string;
+  nli_decision?: string;
+  nli_rationale?: string;
+  cosine_similarity?: number;
+  extract_confidence?: number;
+  extractor_version?: string;
+  nli_version?: string;
+}
+
 interface MemoryMeta {
   goal_id?: number;
   scope?: string;
@@ -36,8 +47,10 @@ interface RawMemoryItem {
   revision?: number;
   freshness?: string | null;
   meta?: MemoryMeta | null;
+  supersedes_id?: number | null;
   goal_id?: number;
   change_reason?: string | null;
+  _debug?: MemoryDebugInfo | null;
 }
 
 interface CandidateDetail {
@@ -63,8 +76,10 @@ interface MemoryEntry {
   revision?: number;
   freshness?: string | null;
   meta?: MemoryMeta | null;
+  supersedes_id?: number | null;
   goal_id?: number;
   change_reason?: string | null;
+  _debug?: MemoryDebugInfo | null;
 }
 
 interface BatchReviewResult {
@@ -144,9 +159,11 @@ function mergeMemoryItems(
       revision: detail?.revision ?? item.revision,
       freshness: detail?.freshness ?? item.freshness ?? null,
       meta: item.meta ?? null,
+      supersedes_id: item.supersedes_id ?? null,
       goal_id: item.goal_id,
       change_reason:
         detail?.change_reason ?? item.meta?.change_reason ?? item.change_reason ?? null,
+      _debug: item._debug ?? null,
     });
   }
 
@@ -588,10 +605,23 @@ export function MemoryPanel({
                   const isBusy = busyIds.has(item.id);
                   const isEditing =
                     editingTarget?.id === item.id && editingTarget.bucket === "pending";
-                  const confidencePct =
-                    typeof item.extract_confidence === "number"
-                      ? `${Math.round(item.extract_confidence * 100)}%`
+                  const debugInfo = item._debug ?? null;
+                  const debugConf =
+                    debugInfo && typeof (debugInfo.extract_confidence ?? item.extract_confidence) === "number"
+                      ? `${Math.round((debugInfo.extract_confidence ?? item.extract_confidence ?? 0) * 100)}%`
                       : null;
+                  const debugSummary = debugInfo
+                    ? [
+                        debugInfo.nli_decision,
+                        debugInfo.semantic_topic ?? debugInfo.slot,
+                        typeof debugInfo.cosine_similarity === "number"
+                          ? `sim ${debugInfo.cosine_similarity.toFixed(2)}`
+                          : null,
+                        debugConf,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : null;
 
                   return (
                     <li
@@ -608,8 +638,10 @@ export function MemoryPanel({
                             {label("来源已变化，需复核", "Needs review — source changed")}
                           </span>
                         )}
-                        {confidencePct && (
-                          <span className="ia-memory-confidence cp-tabular">{confidencePct}</span>
+                        {debugSummary && (
+                          <span className="ia-memory-confidence cp-tabular" data-memory-debug="true">
+                            {debugSummary}
+                          </span>
                         )}
                       </div>
 

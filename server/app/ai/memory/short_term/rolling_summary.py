@@ -1,10 +1,10 @@
-"""分代块触发的结构化滚动摘要（Epoch-Chunked Rolling Summary）压缩器（C2）。"""
+"""分代块触发的结构化滚动摘要（Epoch-Chunked Rolling Summary）压缩器（C2/C9）。"""
 from __future__ import annotations
 
-import logging
-import re
 from collections.abc import Mapping, Sequence
 import json
+import logging
+import re
 from typing import Any
 
 from app.ai.llm.adapter import AgentAdapter
@@ -14,13 +14,25 @@ from app.ai.memory.short_term.pinned_facts import (
     EPOCH_CHUNK_SIZE,
     RECENT_TURN_WINDOW,
     ROLLING_SUMMARY_SYSTEM,
-    _NUMERIC_TOKEN_RE,
-    _TERM_RE,
     RollingSummary,
     extract_pinned_facts_from_turns,
+    extract_pinned_facts_structured,
     load_pinned_facts,
 )
-from app.ai.harness.context.untrusted_envelope import source_json
+
+_FALLBACK_TERM_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.:/-]{2,32}|[\u4e00-\u9fff]{2,12}")
+_FALLBACK_NUM_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:ms|s|GB|MB|TB|QPS|RPS|CNY|USD|bps|元|万|亿|字|轮|%|x|倍|k|K|M)")
+_SUMMARY_COMMITMENT_CATS = frozenset(
+    {
+        "numeric_constraint",
+        "numeric_sla",
+        "domain_context",
+        "technical_scope",
+        "exclusion",
+        "rejection",
+    }
+)
+
 
 def load_rolling_summary(context: Mapping[str, Any] | None) -> dict[str, Any] | None:
     raw = (context or {}).get("rolling_summary")
@@ -74,12 +86,12 @@ def summarize_turns_deterministic(
         if speaker == "user":
             if "?" in text or "？" in text:
                 open_qs = _dedupe_extend(open_qs, [first_clause], 6)
-            terms = [m.group(0) for m in _TERM_RE.finditer(first_clause) if len(m.group(0)) >= 3]
+            terms = [m.group(0) for m in _FALLBACK_TERM_RE.finditer(first_clause) if len(m.group(0)) >= 3]
             if terms:
                 topics = _dedupe_extend(topics, [", ".join(terms[:3])], 8)
             else:
                 topics = _dedupe_extend(topics, [first_clause[:80]], 8)
-            nums = _NUMERIC_TOKEN_RE.findall(text)
+            nums = _FALLBACK_NUM_RE.findall(text)
             if nums:
                 commitments = _dedupe_extend(commitments, [f"{first_clause[:64]} ({'; '.join(nums[:3])})"], 8)
         else:
@@ -90,10 +102,9 @@ def summarize_turns_deterministic(
 
     if pinned_facts:
         for f in pinned_facts:
-            if f.get("category") in ("numeric_sla", "technical_scope"):
+            if f.get("category") in _SUMMARY_COMMITMENT_CATS:
                 commitments = _dedupe_extend(commitments, [str(f.get("statement") or "")], 8)
 
-    # Clear open questions if many turns followed or cap conservatively
     prose_parts = []
     if topics:
         prose_parts.append("已讨论主题: " + "；".join(topics[:4]))
@@ -116,6 +127,12 @@ def summarize_turns_deterministic(
     ).model_dump()
 
 
+def _child_billing_scope(scope: BillingScope | None, suffix: str) -> BillingScope | None:
+    if scope is None:
+        return None
+    return BillingScope(scope.workspace_id, f"{scope.operation}:{suffix}"[:160])
+
+
 async def compact_session_memory_epoch(
     turns: Sequence[Mapping[str, Any]],
     *,
@@ -128,10 +145,14 @@ async def compact_session_memory_epoch(
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, Any]]:
     """Update pinned_facts and compact any closed epoch chunk of older turns.
 
+    Both structured PinnedFacts extraction and RollingSummary compaction run ONLY at
+    Epoch boundaries (``len(uncovered) >= chunk_size``), keeping intra-epoch prefix
+    serialization byte-identical for KV-Cache stability.
+
     Returns ``(pinned_facts, rolling_summary, telemetry)``.
     """
     existing_facts = load_pinned_facts(context)
-    pinned_facts, facts_changed = extract_pinned_facts_from_turns(turns, existing_facts)
+    pinned_facts, explicit_changed = extract_pinned_facts_from_turns(turns, existing_facts)
     prior_summary = load_rolling_summary(context)
     covered_until = int((prior_summary or {}).get("covered_until_message_id") or 0)
 
@@ -143,7 +164,8 @@ async def compact_session_memory_epoch(
     ]
     telemetry: dict[str, Any] = {
         "pinned_facts_count": len(pinned_facts),
-        "facts_updated": facts_changed,
+        "facts_updated": explicit_changed,
+        "pinned_facts_mode": "explicit_ops" if explicit_changed else "noop",
         "epoch_compacted": False,
         "compaction_mode": "noop",
         "newly_compacted_turns": 0,
@@ -153,9 +175,33 @@ async def compact_session_memory_epoch(
 
     compacted_count = (len(uncovered) // chunk_size) * chunk_size
     chunk = uncovered[:compacted_count]
-    new_summary: dict[str, Any] | None = None
 
-    if adapter is not None and llm_config is not None and llm_config.get("model"):
+    has_llm = adapter is not None and llm_config is not None and bool(llm_config.get("model"))
+    if has_llm:
+        # Extract/supersede durable PinnedFacts across the closed epoch chunk plus any newer turns
+        # since the prior cursor so reversals are captured right at the epoch boundary before summarizing.
+        fact_turns = [
+            t
+            for t in turns
+            if (isinstance(t.get("id"), int) and t["id"] > covered_until) or t.get("id") is None
+        ]
+        if not fact_turns:
+            fact_turns = list(chunk)
+        pinned_facts, llm_facts_changed, facts_mode = await extract_pinned_facts_structured(
+            fact_turns,
+            pinned_facts,
+            adapter=adapter,
+            llm_config=llm_config,
+            billing_scope=_child_billing_scope(billing_scope, "pinned_facts"),
+        )
+        telemetry["pinned_facts_count"] = len(pinned_facts)
+        telemetry["facts_updated"] = explicit_changed or llm_facts_changed
+        telemetry["pinned_facts_mode"] = facts_mode
+    else:
+        telemetry["pinned_facts_mode"] = "offline_noop"
+
+    new_summary: dict[str, Any] | None = None
+    if has_llm:
         payload = {
             "prior_summary": prior_summary,
             "pinned_facts": [f["statement"] for f in pinned_facts],
@@ -168,7 +214,9 @@ async def compact_session_memory_epoch(
                 for t in chunk
             ],
         }
-        summary_cfg = {**dict(llm_config), "output_limit": int(llm_config.get("output_limit") or 800)}
+        summary_cfg = {**dict(llm_config or {}), "output_limit": int((llm_config or {}).get("output_limit") or 800)}
+        if "flash" in str(summary_cfg.get("model") or "").lower():
+            summary_cfg["thinking"] = "disabled"
         try:
             res = await run_structured_completion(
                 adapter,
@@ -208,4 +256,3 @@ async def compact_session_memory_epoch(
     telemetry["newly_compacted_turns"] = len(chunk)
     telemetry["covered_until_message_id"] = new_summary["covered_until_message_id"]
     return pinned_facts, new_summary, telemetry
-

@@ -138,8 +138,8 @@
 - **为什么是问题**：受限解码护栏与多步工具观察压缩组件已就绪。
 - **目标方案**：已完成并合入 `dev`。
 
-### B9. 自适应面试条件状态图去正则化——领域无关结构化语义信号与双态教练 UI（重做 `B3`） `P0` `OPEN`
-- **现状（战役 2 未开工，对话 `0c0ddac7` 待启动）**：原 `B3`（`ai/harness/workflow/:79-95, 269`）用硬编码后端黑话正则 `_MECHANISM_PRIMITIVES_RE`（`幂等|锁|事务|MVCC|HNSW|BM25...`）和 `_TRADEOFF_BOUNDARY_RE` 统计词频（`mech_count < 2 or not has_tradeoff` 就强制判缺深度追问），且前端 `ConditionalWorkflowBanner` 直接把 `CAP->ADVANCE`、`HOLD_FOR_CLARIFICATION` 等内部枚举码暴露给普通用户。
+### B9. 自适应面试条件状态图去正则化——领域无关结构化语义信号与双态教练 UI（重做 `B3`） `P0` `DONE`
+- **现状（已闭环）**：彻底删除 `_MECHANISM_PRIMITIVES_RE`/`_TRADEOFF_BOUNDARY_RE` 等后端黑话正则，新增 `ai/harness/workflow/semantic_signals.py`（`MockAnswerSemanticSignals` + `study_chat.mock_semantic_signal_v1`），由受限小模型输出全行业中立结构化语义信号再交纯确定性 Python 状态机决策，前后端（`study_chat.py` + `ConditionalWorkflowBanner.tsx`）按 `H9` 双角色脱敏（普通用户零内部枚举码，开发者保留深色 `Developer Lens`）。28 例跨行业（算法/产品/金融/前端/后端）+ 对抗否定陷阱盲测集在真实 `deepseek-v4-flash` 上实测准确率 `96.43%`（27/28，对比旧正则 `46.43%`，+50.0%），对抗否定陷阱 `5/5 (100%)` 零误通关（旧正则 `0/5` 且 `4/5` 误通关），P50 `2042.57ms`。
 - **代码**：`server/app/ai/harness/workflow/session_mode.py`；`server/app/domains/study/mock_interview.py`；`web/src/interview/chat/ConditionalWorkflowBanner.tsx`。
 - **为什么是问题**：考算法推导、产品方案或任何非后端垂直领域题时，候选人答得再深刻也会因不含「锁/幂等」被卡关；反过来胡写一句「我不懂幂等和事务，不知道有什么权衡和代价」竟直接命中机制词 + 权衡词通关——属于面试一翻源码即暴雷的典型「正则伪智能」。
 - **目标方案**：先经 `/grill-me` 与 Figma（`Hs6iSCHD6qytkFfjo9aKDJ`）双态 UI 评审再编码；坚守「LLM 不直写状态机」，改为复用 `B8 complete_structured` 由受限小模型输出全行业中立的结构化语义评估信号（题意澄清意图、受阻求助、核心机制覆盖度、权衡边界意识、提前收敛条件），再交纯确定性 Python 状态机执行转移与乐观锁持久化；普通用户界面只展示自然教练反馈，底层信号树收归 `Developer Lens`。
@@ -196,14 +196,14 @@
 - **为什么是问题**：已终结单条 `user` JSON 硬塞历史与实例可变状态并发竞态两大反模式。
 - **目标方案**：已完成并合入 `dev`。
 
-### C8. 双向记忆异步结构化提取与基于 PG HNSW 的语义 NLI 冲突演化（重做 `C5`） `P0` `OPEN`
-- **现状（战役 2 未开工，对话 `0c0ddac7` 待启动）**：原 `C5`（`ai/memory/long_term/:59-120`）仅靠 `_CHAT_TURN_RULES` 与 `_CORRECTION_CUE_RE` 固定正则句式（必须说出「我的求职目标是」「更正一下」等模板话）提取候选记忆，且仅在 10 个写死 `SINGLETON_SLOTS` 内做机械同槽覆盖。
+### C8. 双向记忆异步结构化提取与基于 PG HNSW 的语义 NLI 冲突演化（重做 `C5`） `P0` `DONE`
+- **现状（已闭环）**：彻底删除 `_CHAT_TURN_RULES`/`_CORRECTION_CUE_RE` 正则与 10 槽写死限制，新增 `ai/memory/long_term/extractor.py`（`memory.extract_v2`）与 `nli_resolver.py`（`memory.nli_v1`），回合结束后异步非阻塞抽取开放域用户事实，经 `A10` 512 维 `pgvector` HNSW 召回近邻 `ACTIVE` 记忆并做结构化语义 NLI 判定（`ADD | SUPERSEDE | NOOP`），坚守人工确认（`CANDIDATE → ACTIVE`）与级联失效护栏，按双角色向普通用户脱敏内部槽位与置信度。28 例跨行业盲测集在真实 `deepseek-v4-flash` + 隔离 PG16 HNSW 上实测抽取 `16/16 (100%)`、PG HNSW Top-1 召回 `100%`、开放域 NLI 判定 `12/12 (100%)`（`SUPERSEDE 5/5`、`NOOP 4/4`、`ADD 3/3`）。
 - **代码**：`server/app/ai/memory/long_term/budget_assembler.py`；`server/app/api/v1/memory.py`；`server/tests/test_c5_bidirectional_memory.py`。
 - **为什么是问题**：真实对话中用户以自然口语表达背景、偏好与纠正时正则漏提率极高，且非预设 10 个槽位之外的语义矛盾完全无法识别与演化，不具备全行业泛化能力。
 - **目标方案**：回合结束后异步（不阻塞流式首字）通过 `B8 complete_structured` 抽取跨行业高价值用户事实候选，依托 `A10` 落地的 `memory_items.embedding_512` PG HNSW 召回存量相近 `ACTIVE` 记忆并做结构化 NLI 冲突/替代判定（`ADD | SUPERSEDE | NOOP`）；严守人工确认（`CANDIDATE → ACTIVE`）与 `invalidate_memory_dependents` 级联失效护栏，并按双角色契约向普通用户隐藏槽位键名与置信度分数。
 
-### C9. 长对话 `Pinned Facts` 与 `Rolling Summary` 去正则化及真实长对话盲测（重做 `C2`） `P1` `OPEN`
-- **现状（战役 2 未开工，对话 `0c0ddac7` 待启动）**：原 `C2`（`ai/memory/short_term/:76-120`）的 `_FACT_EXTRACTORS` 仅用 5 条固定正则提取约束；基准报告 `docs/benchmarks/c2-long-context-retention-20261203.json` 的 `7/7 (100%)` 实为专门迎合这 5 条正则编写的 24 轮合成剧本测出。
+### C9. 长对话 `Pinned Facts` 与 `Rolling Summary` 去正则化及真实长对话盲测（重做 `C2`） `P1` `DONE`
+- **现状（已闭环）**：彻底删除 `ai/memory/short_term/pinned_facts.py` 的 5 条固定正则，保留 `EPOCH_CHUNK_SIZE=6` 分块保 KV-Cache 与三级预算退让骨架，升级为 `study_chat.pinned_facts_extract`（`PinnedFactDeltaBatch`：`UPSERT | SUPERSEDE | REMOVE`）与确定性规范槽位归并。新建 4 行业×24 轮（96 轮 / 24 约束 + 4 次中途反转，零正则诱饵）自然长对话盲测集在真实 `deepseek-v4-flash`（58 次实调）上实测紧预算保留率 `24/24 (100.0%)`（旧截断 `4/24 = 16.67%`，+83.33 pp）、反转约束剔除 `4/4 (100%)`、压缩比 `2.62x`（省 `61.77%` Token）、同 Epoch 前缀字节稳定率 `100.0% (64/64)`（如实记录 3/28 Epoch 摘要回退确定性兜底）。
 - **代码**：`server/app/ai/memory/short_term/rolling_summary.py`；`docs/benchmarks/c2-long-context-retention-20261203.json`；`server/tests/test_c2_d6_context_memory.py`。
 - **为什么是问题**：只靠 5 条正则抓取长对话约束在自然多行业表达下极易漏提或误提，用贴合正则编写的合成剧本跑出 `100%` 保留率属于典型自证循环，经不起面试深挖。
 - **目标方案**：保留 Epoch 分块（同 Epoch 内前缀零漂移保护 KV-Cache）与三级预算裁剪骨架，将约束提取与否定更正冲突消解升级为真实结构化抽取；构建覆盖多行业自然表达的真实长对话盲测集，在真 LLM 上重新评测并落盘诚实的长程约束保留率与压缩比报告。
