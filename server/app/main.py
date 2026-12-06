@@ -18,6 +18,7 @@ from app.api.rate_limits import ApiRateLimitMiddleware
 from app.api.recovery_guard import RecoveryGuardMiddleware
 from app.api.v1 import (
     assessment_feedback,
+    audio,
     auth,
     bank,
     benchmark,
@@ -198,6 +199,7 @@ app.include_router(learning_memory.router, prefix="/api/v1")
 app.include_router(retest_mappings.router, prefix="/api/v1")
 app.include_router(feedback.router, prefix="/api/v1")
 app.include_router(tasks.router, prefix="/api/v1")
+app.include_router(audio.router, prefix="/api/v1")
 app.include_router(tool_invocations.router, prefix="/api/v1")
 app.include_router(metrics_api.router)
 

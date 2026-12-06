@@ -1,0 +1,271 @@
+"""Tests for exam review frozen context, Tier-0 ReAct exam tools, and optional code IDE schema."""
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+
+from app.ai.harness.tools.registry import AgentToolContext, get_agent_tool_registry
+from app.db import get_session
+from app.domains.assessment.exams.schemas import InterviewExamConfig, LiveExamQuestionSchema
+from app.domains.assessment.exams.validator import validate_and_build_live_question_detailed
+from app.domains.assessment.versions import question_snapshot
+from app.domains.study.chat.prompt_composer import _compose_request
+from app.domains.study.chat.turn_loader import _gather_sources, _load_turn
+from app.domains.study.exam_context import load_exam_review_sources
+from app.main import app
+from app.models import Exam, ExamAnswer, ExamQuestion, Question, Skill, StudyMessage, StudySession, Workspace
+
+
+async def _seed_graded_exam(db_session, workspace: Workspace) -> tuple[Exam, ExamQuestion]:
+    skill = await db_session.scalar(select(Skill).limit(1))
+    if skill is None:
+        skill = Skill(key="async-concurrency", name="异步并发与限流")
+        db_session.add(skill)
+        await db_session.flush()
+
+    q = Question(
+        short_code=f"CODE-{uuid4().hex[:6].upper()}",
+        workspace_id=workspace.id,
+        title="实现异步滑动窗口限流器 SlidingWindowLimiter",
+        qtype="code",
+        topic="async-concurrency",
+        skill_id=skill.id,
+        difficulty=4,
+        answer_html="<p>使用 time.monotonic() + deque + asyncio.Lock 实现。</p>",
+        rubric={"max_points": 5.0, "points": [{"title": "单调时钟与并发安全", "keywords": ["monotonic", "Lock"]}]},
+        tags=["code", "ai_live"],
+        generation_meta={
+            "source": "ai_live",
+            "code_language": "python",
+            "starter_code": "class SlidingWindowLimiter:\n    async def allow(self, key: str) -> bool:\n        pass",
+        },
+    )
+    q.skill = skill
+    db_session.add(q)
+    await db_session.flush()
+
+    snap = question_snapshot(q)
+    exam = Exam(
+        workspace_id=workspace.id,
+        title="Agent 工程并发诊断卷",
+        kind=Exam.KIND_DIAGNOSIS,
+        status=Exam.STATUS_COMPLETED,
+        score=40.0,
+        total_points=5.0,
+        gained_points=2.0,
+        summary={"overall": {"weak": ["异步并发与限流"]}},
+    )
+    db_session.add(exam)
+    await db_session.flush()
+
+    eq = ExamQuestion(
+        exam_id=exam.id,
+        question_id=q.id,
+        order_no=1,
+        creation_snapshot=snap,
+        frozen_snapshot=snap,
+    )
+    db_session.add(eq)
+    await db_session.flush()
+
+    ans = ExamAnswer(
+        exam_question_id=eq.id,
+        text_answer="now = time.time()\nreturn True",
+        points=2.0,
+        max_points=5.0,
+        verdict="WRONG",
+        judge_version="judge-v2",
+        feedback={
+            "judge_reasoning": "使用了 time.time() 且缺少 asyncio.Lock",
+            "missed_points": [{"title": "单调时钟 monotonic"}, {"title": "协程互斥锁 asyncio.Lock"}],
+            "criterion_scores": [
+                {
+                    "criterion_id": "c1",
+                    "title": "时间窗口裁剪",
+                    "score": 1.0,
+                    "max_score": 2.5,
+                    "why_not_higher": "使用了 time.time() 易受系统校时回拨",
+                    "answer_quotes": ["now = time.time()"],
+                }
+            ],
+        },
+    )
+    db_session.add(ans)
+    await db_session.commit()
+    return exam, eq
+
+
+@pytest.mark.asyncio
+async def test_exam_review_sources_and_react_tools_workspace_isolated(db_session, test_workspace):
+    exam, _ = await _seed_graded_exam(db_session, test_workspace)
+
+    other_ws = Workspace(slug="other-" + uuid4().hex[:8], name="Other", is_demo=False)
+    db_session.add(other_ws)
+    await db_session.commit()
+
+    try:
+        # Whole exam + focused question sources preserve user_statement vs assessment provenance
+        sources = await load_exam_review_sources(
+            db_session, test_workspace.id, exam.id, order_no=1, rubric_criterion="时间窗口裁剪"
+        )
+        kinds = {s["kind"]: s for s in sources}
+        assert "exam_report" in kinds
+        assert "exam_question_stem" in kinds
+        assert kinds["exam_user_answer"]["provenance"] == "user_statement"
+        assert "time.time()" in kinds["exam_user_answer"]["text"]
+        assert kinds["exam_question_assessment"]["provenance"] == "assessment"
+        assert "NOT_EXECUTED" in kinds["exam_question_assessment"]["text"]
+        assert "时间窗口裁剪" in kinds["exam_question_assessment"]["text"]
+
+        # Cross-workspace isolation returns empty
+        leaked = await load_exam_review_sources(db_session, other_ws.id, exam.id, order_no=1)
+        assert leaked == []
+
+        # Tier-0 ReAct tools are registered and workspace-isolated
+        registry = get_agent_tool_registry(include_proposal_tools=False)
+        assert "list_recent_exams" in registry
+        assert "get_exam_detail" in registry
+
+        ctx_own = AgentToolContext(workspace_id=test_workspace.id)
+        ctx_other = AgentToolContext(workspace_id=other_ws.id)
+
+        list_spec = registry["list_recent_exams"]
+        listed = await list_spec.handler(db_session, ctx_own, list_spec.args_model())
+        assert listed["ok"] is True
+        assert any(item["exam_id"] == exam.id for item in listed["exams"])
+
+        listed_other = await list_spec.handler(db_session, ctx_other, list_spec.args_model())
+        assert listed_other["exams"] == []
+
+        detail_spec = registry["get_exam_detail"]
+        detail = await detail_spec.handler(
+            db_session, ctx_own, detail_spec.args_model(exam_id=exam.id, order_no=1)
+        )
+        assert detail["ok"] is True
+        assert detail["user_answer_provenance"] == "user_statement"
+        assert detail["question"]["code_language"] == "python"
+        assert "SlidingWindowLimiter" in (detail["question"]["starter_code"] or "")
+
+        missing_q = await detail_spec.handler(
+            db_session, ctx_own, detail_spec.args_model(exam_id=exam.id, order_no=9)
+        )
+        assert missing_q["ok"] is False
+        assert missing_q["error_code"] == "exam_question_not_found"
+
+        forbidden = await detail_spec.handler(
+            db_session, ctx_other, detail_spec.args_model(exam_id=exam.id)
+        )
+        assert forbidden["ok"] is False
+        assert forbidden["error_code"] == "exam_not_found"
+    finally:
+        await db_session.delete(other_ws)
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_study_chat_binds_exam_and_injects_into_turn_without_polluting_prefix(
+    db_session, test_workspace, enrolled_default_owner, monkeypatch
+):
+    exam, _ = await _seed_graded_exam(db_session, test_workspace)
+    monkeypatch.setattr("app.api.v1.study_chat.generate_reply", lambda *a, **kw: None)
+
+    async def _override_session():
+        yield db_session
+
+    app.dependency_overrides[get_session] = _override_session
+    headers = {
+        "Authorization": f"Bearer {enrolled_default_owner}",
+        "X-Workspace": test_workspace.slug,
+    }
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            created = await client.post(
+                "/api/v1/study/sessions",
+                json={"source_type": "free", "active_exam_id": exam.id},
+                headers=headers,
+            )
+            assert created.status_code == 201
+            sid = created.json()["id"]
+            assert created.json()["context"]["active_exam_id"] == exam.id
+
+            sent = await client.post(
+                f"/api/v1/study/sessions/{sid}/messages",
+                json={
+                    "request_id": f"req-{uuid4().hex[:8]}",
+                    "content": "帮我复盘第 1 题的代码失分原因",
+                    "exam_id": exam.id,
+                    "exam_order_no": 1,
+                    "review_mode": "socratic",
+                    "rubric_criterion": "时间窗口裁剪",
+                },
+                headers=headers,
+            )
+            assert sent.status_code == 202
+            reply_id = sent.json()["assistant_message_id"]
+
+            # Load turn & gather sources -> frozen exam evidence and volatile turn_directives injected
+            coach: dict = {}
+            trace: dict = {}
+            turn = await _load_turn(db_session, reply_id, 1, coach, trace)
+            assert turn is not None
+            assert turn["exam_review"]["exam_id"] == exam.id
+            assert turn["exam_review"]["order_no"] == 1
+            assert turn["exam_review"]["review_mode"] == "socratic"
+
+            async def _noop_save(_stage):
+                return None
+
+            await _gather_sources(db_session, turn, 10.0, _noop_save)
+            assert any(s["kind"] == "exam_user_answer" for s in turn["sources"])
+            assert trace["exam_context"]["exam_id"] == exam.id
+            assert trace["exam_context"]["injected_count"] == 4
+
+            _compose_request(turn, trace, "zh-CN")
+            directives = turn["request_data"].get("turn_directives") or {}
+            assert "exam_review_directive" in directives
+            assert "Socratic" in directives["exam_review_directive"]
+            assert "时间窗口裁剪" in directives["exam_review_directive"]
+            # Static system instruction stays free of volatile exam IDs for Prefix KV-Cache
+            assert f"Exam #{exam.id}" not in turn["instruction"]
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+
+
+def test_code_question_schema_optional_language_and_starter_backward_compat():
+    cfg = InterviewExamConfig(mode="test", source="ai_live", question_mix={"code": 1}, topic="concurrency")
+
+    # Legacy item without code_language / starter_code remains 100% valid
+    legacy = {
+        "format": "code",
+        "title": "请实现一个线程安全 LRU 缓存类",
+        "difficulty": 4,
+        "rubric_points": [{"title": "O(1) 操作", "detail": "双向链表+哈希表", "keywords": ["OrderedDict"]}],
+        "reference_answer": "使用 OrderedDict 实现 O(1) get/put。",
+    }
+    out_legacy = validate_and_build_live_question_detailed(
+        legacy, workspace_id=1, skill=None, config=cfg, model_name="test-model"
+    )
+    assert out_legacy.question is not None
+    assert "code_language" not in (out_legacy.question.generation_meta or {})
+
+    # New item with code_language + starter_code preserves both in generation_meta & snapshot
+    rich = {
+        **legacy,
+        "code_language": "TypeScript",
+        "starter_code": "export class LRUCache<K, V> {\n  constructor(private cap: number) {}\n}",
+    }
+    schema_obj = LiveExamQuestionSchema.model_validate(rich)
+    assert schema_obj.code_language == "TypeScript"
+    out_rich = validate_and_build_live_question_detailed(
+        rich, workspace_id=1, skill=None, config=cfg, model_name="test-model"
+    )
+    assert out_rich.question is not None
+    out_rich.question.id = 42
+    assert out_rich.question.generation_meta["code_language"] == "typescript"
+    assert "LRUCache" in out_rich.question.generation_meta["starter_code"]
+    snap = question_snapshot(out_rich.question)
+    assert snap["code_language"] == "typescript"
+    assert "LRUCache" in snap["starter_code"]

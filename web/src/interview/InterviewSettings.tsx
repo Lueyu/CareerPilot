@@ -5,6 +5,8 @@ import {
   ApiError,
   downloadWorkspaceExport,
   normalizeError,
+  type AsrSettingsData,
+  type AsrTestResult,
   type ErrorAction,
   type SettingsOverview,
   type StructuredError,
@@ -1074,6 +1076,299 @@ function ModelForm({ label, highlightTest }: { label: Label; highlightTest: bool
   );
 }
 
+const ASR_PRESETS = [
+  {
+    id: "siliconflow",
+    zh: "硅基流动 · SenseVoiceSmall（推荐）",
+    en: "SiliconFlow · SenseVoiceSmall (Recommended)",
+    provider: "siliconflow",
+    base_url: "https://api.siliconflow.cn/v1/audio/transcriptions",
+    model: "FunAudioLLM/SenseVoiceSmall",
+    key_placeholder: "sk-...",
+  },
+  {
+    id: "openai",
+    zh: "OpenAI Whisper",
+    en: "OpenAI Whisper",
+    provider: "openai",
+    base_url: "https://api.openai.com/v1/audio/transcriptions",
+    model: "whisper-1",
+    key_placeholder: "sk-proj-...",
+  },
+  {
+    id: "custom",
+    zh: "自定义 OpenAI 兼容 ASR",
+    en: "Custom OpenAI-Compatible ASR",
+    provider: "custom",
+    base_url: "",
+    model: "",
+    key_placeholder: "API Key",
+  },
+] as const;
+
+function CloudAsrForm({ label, defaultOpen = false }: { label: Label; defaultOpen?: boolean }) {
+  const [config, setConfig] = useState<AsrSettingsData | null>(null);
+  const [expanded, setExpanded] = useState<boolean>(defaultOpen);
+  const [presetId, setPresetId] = useState<string>("siliconflow");
+  const [provider, setProvider] = useState<string>("siliconflow");
+  const [baseUrl, setBaseUrl] = useState<string>("https://api.siliconflow.cn/v1/audio/transcriptions");
+  const [model, setModel] = useState<string>("FunAudioLLM/SenseVoiceSmall");
+  const [apiKey, setApiKey] = useState<string>("");
+  const [loaded, setLoaded] = useState<boolean>(false);
+  const [busy, setBusy] = useState<boolean>(false);
+  const [testing, setTesting] = useState<boolean>(false);
+  const [message, setMessage] = useState<string>("");
+  const [testResult, setTestResult] = useState<AsrTestResult | null>(null);
+  const [error, setError] = useState<ErrorLike>(null);
+  const mountedRef = useRef(true);
+
+  const hydrate = useCallback((data: AsrSettingsData) => {
+    setConfig(data);
+    const p = (data.provider || "siliconflow").toLowerCase();
+    const matched = ASR_PRESETS.find((item) => item.id === p);
+    setPresetId(matched ? matched.id : "custom");
+    setProvider(data.provider || "siliconflow");
+    setBaseUrl(data.base_url || "https://api.siliconflow.cn/v1/audio/transcriptions");
+    setModel(data.model || "FunAudioLLM/SenseVoiceSmall");
+    setApiKey("");
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+    void api
+      .get<AsrSettingsData>("/settings/asr", controller?.signal)
+      .then((data) => {
+        if (!mountedRef.current) return;
+        hydrate(data);
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (mountedRef.current && !controller?.signal.aborted) {
+          setLoaded(true);
+        }
+      });
+    return () => {
+      mountedRef.current = false;
+      controller?.abort();
+    };
+  }, [hydrate]);
+
+  function selectPreset(id: string) {
+    setPresetId(id);
+    const found = ASR_PRESETS.find((item) => item.id === id);
+    if (!found) return;
+    setProvider(found.provider);
+    if (found.id !== "custom") {
+      setBaseUrl(found.base_url);
+      setModel(found.model);
+    }
+    setMessage("");
+    setTestResult(null);
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setMessage("");
+    setTestResult(null);
+    try {
+      const payload: Record<string, string> = {
+        provider: provider.trim() || "siliconflow",
+        base_url: baseUrl.trim(),
+        model: model.trim(),
+      };
+      if (apiKey.trim()) payload.api_key = apiKey.trim();
+      const updated = await api.put<AsrSettingsData>("/settings/asr", payload);
+      if (!mountedRef.current) return;
+      hydrate(updated);
+      setMessage(label("云端语音转写配置已加密保存", "Cloud ASR settings encrypted and saved"));
+    } catch (reason) {
+      if (mountedRef.current) setError(normalizeError(reason));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  async function runTest() {
+    setTesting(true);
+    setError(null);
+    setMessage("");
+    setTestResult(null);
+    try {
+      const payload: Record<string, string> = {
+        provider: provider.trim() || "siliconflow",
+        base_url: baseUrl.trim(),
+        model: model.trim(),
+      };
+      if (apiKey.trim()) payload.api_key = apiKey.trim();
+      const res = await api.post<AsrTestResult>("/settings/asr/test", payload);
+      if (!mountedRef.current) return;
+      setTestResult(res);
+      if (res.config) hydrate(res.config);
+    } catch (reason) {
+      if (mountedRef.current) setError(normalizeError(reason));
+    } finally {
+      if (mountedRef.current) setTesting(false);
+    }
+  }
+
+  async function resetToDefault() {
+    setBusy(true);
+    setError(null);
+    setMessage("");
+    setTestResult(null);
+    try {
+      const res = await api.del<AsrSettingsData>("/settings/asr");
+      if (!mountedRef.current) return;
+      hydrate(res);
+      setMessage(label("已清除当前工作区 ASR 覆盖并恢复默认", "Cleared workspace ASR override"));
+    } catch (reason) {
+      if (mountedRef.current) setError(normalizeError(reason));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  return (
+    <SettingsCard
+      title={label("云端语音转写 (Cloud ASR)", "Cloud Speech-to-Text (ASR)")}
+      icon="audio"
+      sectionId="asr"
+      detail={label(
+        "按住说话将音频发往云端 ASR 转写为文字（默认硅基流动 SenseVoiceSmall，不下载本地离线模型；密钥采用 AES-GCM 加密落库）。",
+        "Hold-to-talk audio transcribes via Cloud ASR (defaults to SiliconFlow SenseVoiceSmall, zero local model downloads; keys are AES-GCM encrypted).",
+      )}
+      actions={
+        <TactileButton
+          variant="secondary"
+          size="sm"
+          onClick={() => setExpanded((cur) => !cur)}
+        >
+          {expanded ? label("收起配置", "Hide config") : label("配置云端 ASR", "Configure ASR")}
+        </TactileButton>
+      }
+    >
+      <ErrorNotice error={error} />
+      <div className="ia-settings-inline-meta">
+        <span className="ia-diag-pill" data-status={config?.active ? "pass" : "partial"}>
+          <span className="ia-diag-pill-label">{label("状态", "Status")}</span>
+          <strong>
+            {config?.active
+              ? label(`已就绪 (${config.model})`, `Ready (${config.model})`)
+              : label("未配置 API Key（可使用浏览器语音兜底）", "API Key missing (browser fallback available)")}
+          </strong>
+        </span>
+      </div>
+      {loaded && expanded && (
+        <form className="ia-settings-form" onSubmit={(e) => void save(e)} data-testid="asr-settings-form">
+          <div className="ia-settings-actions" role="group" aria-label={label("云端 ASR 服务预设", "Cloud ASR preset")}>
+            {ASR_PRESETS.map((item) => (
+              <TactileButton
+                key={item.id}
+                variant={presetId === item.id ? "primary" : "secondary"}
+                size="sm"
+                disabled={busy || testing}
+                onClick={() => selectPreset(item.id)}
+              >
+                {label(item.zh, item.en)}
+              </TactileButton>
+            ))}
+          </div>
+
+          <label>
+            {label("接口地址 (Transcriptions Endpoint)", "Endpoint URL")}
+            <input
+              type="url"
+              value={baseUrl}
+              onChange={(event) => setBaseUrl(event.target.value)}
+              placeholder="https://api.siliconflow.cn/v1/audio/transcriptions"
+              required
+              disabled={busy || testing}
+            />
+          </label>
+
+          <label>
+            {label("转写模型", "Model")}
+            <input
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+              placeholder="FunAudioLLM/SenseVoiceSmall"
+              required
+              disabled={busy || testing}
+            />
+          </label>
+
+          <label>
+            {label(
+              config?.api_key_set ? "API Key（已加密保存，留空表示保持不变）" : "API Key（必填，支持免费额度）",
+              config?.api_key_set ? "API Key (encrypted — leave blank to keep)" : "API Key",
+            )}
+            <input
+              type="password"
+              autoComplete="off"
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+              placeholder={
+                config?.api_key_set
+                  ? label("••••••••（已配置，输入新 Key 可覆盖）", "•••••••• (saved; enter new key to replace)")
+                  : "sk-..."
+              }
+              disabled={busy || testing}
+            />
+          </label>
+
+          <div className="ia-settings-actions">
+            <TactileButton type="submit" variant="primary" disabled={busy || testing}>
+              {busy ? label("保存中…", "Saving…") : label("保存 ASR 配置", "Save ASR config")}
+            </TactileButton>
+            <TactileButton
+              variant="secondary"
+              disabled={busy || testing}
+              onClick={() => void runTest()}
+            >
+              {testing ? label("探测中…", "Testing…") : label("测试连通性", "Test connectivity")}
+            </TactileButton>
+            {config?.source === "db" && (
+              <TactileButton
+                variant="ghost"
+                disabled={busy || testing}
+                onClick={() => void resetToDefault()}
+              >
+                {label("恢复默认", "Reset")}
+              </TactileButton>
+            )}
+          </div>
+
+          {message && (
+            <p role="status" className="ia-settings-inline-status">
+              {message}
+            </p>
+          )}
+          {testResult && (
+            <p
+              role="status"
+              className="ia-settings-inline-status"
+              data-testid="asr-test-receipt"
+            >
+              {testResult.ok
+                ? label(
+                    `连通性正常 · ${testResult.model ?? model}${testResult.latency_ms != null ? ` · ${testResult.latency_ms}ms` : ""}`,
+                    `Connected · ${testResult.model ?? model}${testResult.latency_ms != null ? ` · ${testResult.latency_ms}ms` : ""}`,
+                  )
+                : label(
+                    `探测失败：${testResult.error || testResult.code || "请检查 API Key 或地址"}`,
+                    `Test failed: ${testResult.error || testResult.code || "Check API key or URL"}`,
+                  )}
+            </p>
+          )}
+        </form>
+      )}
+    </SettingsCard>
+  );
+}
+
 function AccountForm({ label }: { label: Label }) {
   const { setWsOpen } = useAppState();
   const { canSignOut, signOut } = useWorkspaceSession();
@@ -1489,6 +1784,15 @@ export default function InterviewSettings() {
         </div>
       </SettingsCard>
       {isOwner && <ModelForm label={label} highlightTest={highlightLlmTest} />}
+      {isOwner && (
+        <CloudAsrForm
+          label={label}
+          defaultOpen={
+            searchParams.get("focus") === "asr" ||
+            (typeof window !== "undefined" && window.location?.hash === "#asr")
+          }
+        />
+      )}
       <AccountSecuritySection />
       <AccountForm label={label} />
       <DiagnosticsCard label={label} />

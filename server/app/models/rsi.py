@@ -30,7 +30,9 @@ class MessageFeedback(Base):
     __table_args__ = (
         CheckConstraint("rating IN ('up', 'down')", name="ck_message_feedback_rating"),
         CheckConstraint(
-            "reason_tag IS NULL OR reason_tag IN ('inaccurate', 'off_topic', 'too_slow', 'bad_format')",
+            "reason_tag IS NULL OR reason_tag IN ("
+            "'inaccurate', 'off_topic', 'too_slow', 'bad_format', 'context_lost', 'ux_friction', "
+            "'clear_explanation', 'accurate_review', 'great_visual', 'practical_script')",
             name="ck_message_feedback_reason_tag",
         ),
         Index("ix_message_feedback_ws_created", "workspace_id", "created_at"),
@@ -44,7 +46,7 @@ class MessageFeedback(Base):
     message_id: Mapped[int] = mapped_column(ForeignKey("study_messages.id", ondelete="CASCADE"), unique=True)
     rating: Mapped[str] = mapped_column(String(8))
     reason_tag: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    note: Mapped[str | None] = mapped_column(String(280), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     release_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
     experiment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     variant: Mapped[str | None] = mapped_column(String(16), nullable=True)
