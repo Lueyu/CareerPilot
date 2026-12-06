@@ -36,15 +36,16 @@ def fit_c2_messages(
     4. Retrieved ``materials`` (code/RAG excerpts — trimmed cleanly before sacrificing ``pinned_facts``).
     """
     material = dict(data)
+    raw_turns = list(material.pop("turns", []))
     turns = [
         {"id": t.get("id"), "speaker": t.get("speaker", "user"), "text": str(t.get("text") or "")}
-        for t in material.pop("turns", [])
+        for t in raw_turns
     ]
     raw_materials = [dict(m) for m in (material.get("materials") or []) if isinstance(m, Mapping)]
     if raw_materials:
         material["materials"] = raw_materials
 
-    all_for_facts = [*turns]
+    all_for_facts = [*raw_turns]
     if question.strip():
         all_for_facts.append({"id": None, "speaker": "user", "text": question})
     pinned = extract_pinned_facts_from_turns(all_for_facts, load_pinned_facts(material))[0]

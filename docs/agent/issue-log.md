@@ -363,3 +363,15 @@
 - PR：https://github.com/Lueyu/CareerPilot/pull/135
 - 验证 SHA：502163b
 - 证据：docs/benchmarks/rag-a1-industrial-v2-20261203.json
+
+## B9 · 2026-12-07 · DONE
+- 结论：删除后端黑话正则，落地全行业中立结构化语义信号状态机与双角色教练横幅；28例跨行业+对抗陷阱真模型实测准确率96.43%（旧正则46.43%）、对抗陷阱5/5零误通关，前后端与架构边界全绿
+- 证据：docs/benchmarks/b9-workflow-signals-20261207.json
+
+## C8 · 2026-12-07 · DONE
+- 结论：删除正则句式与10槽限制，落地异步结构化开放域提取 + PG16 embedding_512 HNSW 近邻检索 + 语义 NLI (ADD/SUPERSEDE/NOOP) 与双角色脱敏；28例真模型+PG16 HNSW盲测提取16/16、NLI 12/12、Top-1召回100%
+- 证据：docs/benchmarks/c8-memory-nli-20261207.json
+
+## C9 · 2026-12-07 · DONE
+- 结论：删除5条固定正则，保留Epoch分块保KV-Cache骨架并升级为结构化PinnedFacts增量提取；4行业96轮真模型盲测紧预算保留率24/24(100% vs 旧截断16.67%)、反转剔除4/4、压缩2.62x、同Epoch字节稳定100%
+- 证据：docs/benchmarks/c9-long-context-live-20261207.json

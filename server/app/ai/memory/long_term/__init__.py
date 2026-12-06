@@ -1,10 +1,5 @@
-"""跨会话长期记忆治理引擎（C5/A6 + Sub-project B 3-Tier Autonomous Memory）。"""
+"""跨会话长期记忆治理引擎（C5/A6/C8 + 3-Tier Autonomous Memory）：结构化提取、PG HNSW 语义 NLI 演化、三维时间衰减排序与预算上下文装配。"""
 from app.ai.memory.long_term import ranking
-from app.ai.memory.long_term.ranking import (
-    ensure_memory_embeddings,
-    query_workspace_memories_pgvector,
-    rank_memories_hybrid,
-)
 from app.ai.memory.long_term.budget_assembler import (
     build_layered_memory_context,
     build_memory_context,
@@ -28,6 +23,25 @@ from app.ai.memory.long_term.consolidator import (
     apply_autonomous_memory_write,
     consolidate_turn_memories,
     rollback_memory_item,
+)
+from app.ai.memory.long_term.extractor import (
+    MEMORY_EXTRACT_SYSTEM,
+    MEMORY_EXTRACT_VERSION,
+    ExtractedMemoryFact,
+    MemoryExtractionBatch,
+    extract_turn_memories_structured,
+)
+from app.ai.memory.long_term.nli_resolver import (
+    MEMORY_NLI_SYSTEM,
+    MEMORY_NLI_VERSION,
+    MemoryNliVerdict,
+    find_similar_active_memories_pgvector,
+    resolve_memory_conflict_nli,
+)
+from app.ai.memory.long_term.ranking import (
+    ensure_memory_embeddings,
+    query_workspace_memories_pgvector,
+    rank_memories_hybrid,
 )
 from app.ai.memory.long_term.taxonomy import (
     AUTONOMOUS_WRITABLE_TYPES,
@@ -60,7 +74,14 @@ __all__ = [
     "CORE_DEFAULT_TYPES",
     "CORE_MEMORY_TOKEN_BUDGET",
     "DEFAULT_SHORT_TERM_TTL_DAYS",
+    "ExtractedMemoryFact",
     "LEARNING_TYPES",
+    "MEMORY_EXTRACT_SYSTEM",
+    "MEMORY_EXTRACT_VERSION",
+    "MEMORY_NLI_SYSTEM",
+    "MEMORY_NLI_VERSION",
+    "MemoryExtractionBatch",
+    "MemoryNliVerdict",
     "MemoryRanker",
     "PROJECT_TYPES",
     "SHORT_TERM_AUTO_PROMOTE_MENTIONS",
@@ -81,6 +102,8 @@ __all__ = [
     "estimate_core_memory_tokens",
     "extract_and_persist_turn_memories",
     "extract_turn_candidates_deterministic",
+    "extract_turn_memories_structured",
+    "find_similar_active_memories_pgvector",
     "get_user_memory",
     "has_durable_memory_signal",
     "infer_memory_slot",
@@ -95,6 +118,7 @@ __all__ = [
     "rank_memories_hybrid",
     "ranking",
     "register_memory_ranker",
+    "resolve_memory_conflict_nli",
     "review_feedback_eligible",
     "rollback_memory_item",
 ]

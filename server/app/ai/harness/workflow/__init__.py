@@ -1,12 +1,20 @@
-"""显式会话模式治理与确定性条件工作流状态图（B3/B4）。"""
+"""显式会话模式治理、跨行业语义信号提取与确定性条件工作流状态图（B3/B4/B9）。"""
 from app.ai.harness.workflow.mock_graph import (
     MockConditionalEval,
     default_mock_conditional_state,
     evaluate_mock_turn_signals,
+    sanitize_conditional_state_for_audience,
 )
 from app.ai.harness.workflow.project_graph import (
     ProjectConditionalEval,
     evaluate_project_subagent_signals,
+)
+from app.ai.harness.workflow.semantic_signals import (
+    MOCK_SEMANTIC_SIGNAL_SYSTEM,
+    MOCK_SEMANTIC_SIGNAL_VERSION,
+    MockAnswerSemanticSignals,
+    extract_mock_semantic_signals,
+    fallback_structural_signals,
 )
 from app.ai.harness.workflow.session_mode import (
     EXPLICIT_MODE_EXIT_RE,
@@ -27,6 +35,9 @@ __all__ = [
     "MAX_STAGE_CLARIFICATIONS",
     "MAX_STAGE_FOLLOWUPS",
     "MAX_STAGE_HINTS",
+    "MOCK_SEMANTIC_SIGNAL_SYSTEM",
+    "MOCK_SEMANTIC_SIGNAL_VERSION",
+    "MockAnswerSemanticSignals",
     "MockConditionalEval",
     "MockTransition",
     "ProjectConditionalEval",
@@ -37,6 +48,9 @@ __all__ = [
     "english_stage_name",
     "evaluate_mock_turn_signals",
     "evaluate_project_subagent_signals",
+    "extract_mock_semantic_signals",
+    "fallback_structural_signals",
     "is_explicit_mode_exit",
-    "resolve_session_mode_on_send"
+    "resolve_session_mode_on_send",
+    "sanitize_conditional_state_for_audience",
 ]

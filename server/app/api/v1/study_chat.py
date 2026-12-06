@@ -10,13 +10,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_workspace
+from app.api.deps import get_workspace, require_auth
 from app.db import get_session
+from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.platform.i18n.core import message as localized_message
 from app.platform.i18n.core import negotiated_language, request_language
 from app.models import Exam, Workspace
 from app.models.project import Project
 from app.models.study_chat import StudyMessage, StudySession
+from app.ai.llm.billing import BillingScope
 from app.ai.telemetry.http_middleware import current_correlation_id, current_trace_id
 from app.domains.study import mock_interview
 from app.domains.study.answer_guides import example_for
@@ -113,14 +115,48 @@ class MessageFeedbackInput(Input):
     note: str | None = Field(default=None, max_length=1000)
 
 
-def session_item(row):
+def _is_developer_principal(principal: AuthenticatedPrincipal | None, ws: Workspace) -> bool:
+    if isinstance(principal, AuthenticatedPrincipal):
+        if getattr(ws, "is_demo", False):
+            return False
+        return bool(principal.can_view_developer_diagnostics(ws.id))
+    return not getattr(ws, "is_demo", False)
+
+
+async def _resolve_mock_signal_llm(ws_id: int, *, is_owner: bool = True) -> tuple[object | None, dict | None]:
+    """Fetch fast LLM config for mock semantic signal extraction, returning (None, None) when unconfigured."""
+    try:
+        from app.ai.llm.adapter import AgentAdapter, get_workspace_llm_config
+
+        cfg = await get_workspace_llm_config(ws_id, is_owner=is_owner)
+        if not (isinstance(cfg, dict) and cfg.get("api_key") and cfg.get("base_url") and cfg.get("model")):
+            return None, None
+        return AgentAdapter(), dict(cfg)
+    except Exception:
+        return None, None
+
+
+def session_item(row, *, is_developer: bool = True):
+    from app.ai.harness.workflow import sanitize_conditional_state_for_audience
+
     ctx = dict(row.context or {})
     if "interview_workflow" in ctx:
         wf = normalize_workflow(ctx.get("interview_workflow"))
         if wf is None:
             ctx.pop("interview_workflow", None)
         else:
-            ctx["interview_workflow"] = wf
+            wf_copy = dict(wf)
+            if isinstance(wf_copy.get("conditional_state"), dict):
+                wf_copy["conditional_state"] = sanitize_conditional_state_for_audience(
+                    wf_copy["conditional_state"],
+                    is_developer=is_developer,
+                )
+            ctx["interview_workflow"] = wf_copy
+    if isinstance(ctx.get("project_subagent_state"), dict):
+        ctx["project_subagent_state"] = sanitize_conditional_state_for_audience(
+            ctx["project_subagent_state"],
+            is_developer=is_developer,
+        )
     return dict(id=row.id, title=row.title, status=row.status,
                 active_mode=getattr(row, "active_mode", None) or "free",
                 context=ctx, mode=ctx.get("mode", "auto"),
@@ -132,12 +168,24 @@ def message_item(
     row,
     live_invocations: dict[int, dict] | None = None,
     feedback_by_msg_id: dict[int, dict] | None = None,
+    *,
+    is_developer: bool = True,
 ):
+    from app.ai.harness.workflow import sanitize_conditional_state_for_audience
+
     item = {name: getattr(row, name) for name in (
         "id", "request_id", "role", "content", "status", "action", "sources",
         "created_at", "attempt", "error", "model", "project_id")}
     item.update({k: v for k, v in (row.coach or {}).items() if k in (
         "blocks", "tool_proposals", "memory_events", "attachments", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail", "exam_review")})
+    if isinstance(item.get("workflow"), dict) and isinstance(item["workflow"].get("conditional_state"), dict):
+        item["workflow"] = {
+            **item["workflow"],
+            "conditional_state": sanitize_conditional_state_for_audience(
+                item["workflow"]["conditional_state"],
+                is_developer=is_developer,
+            ),
+        }
     if live_invocations is not None and isinstance(item.get("tool_proposals"), list):
         hydrated = []
         for p in item["tool_proposals"]:
@@ -221,7 +269,12 @@ async def interview_question_topic(question_id: int, session: Db, ws: Owner):
 
 
 @router.get("/{session_id}")
-async def detail(session_id: int, session: Db, ws: Owner):
+async def detail(
+    session_id: int,
+    session: Db,
+    ws: Owner,
+    principal: AuthenticatedPrincipal | None = Depends(require_auth),
+):
     row = await owned(session, ws.id, session_id, lock=True)
     expired = await expire_generations(session, session_id)
     if expired.rowcount:
@@ -284,13 +337,16 @@ async def detail(session_id: int, session: Db, ws: Owner):
         }
         for fb in fb_rows
     }
+    from app.ai.harness.workflow import sanitize_conditional_state_for_audience
     from app.domains.study.import_staging import hydrate_import_staging
 
+    is_dev = _is_developer_principal(principal, ws)
+    safe_cond_wf = sanitize_conditional_state_for_audience(cond_wf, is_developer=is_dev)
     hydrated_import = await hydrate_import_staging(session, ws.id, row)
     payload = {
-        **session_item(row),
-        "conditional_workflow": cond_wf,
-        "messages": [message_item(m, live_by_inv_id, feedback_by_msg_id) for m in messages],
+        **session_item(row, is_developer=is_dev),
+        "conditional_workflow": safe_cond_wf,
+        "messages": [message_item(m, live_by_inv_id, feedback_by_msg_id, is_developer=is_dev) for m in messages],
         "exam_reports": list(reports),
     }
     if hydrated_import is not None:
@@ -299,7 +355,13 @@ async def detail(session_id: int, session: Db, ws: Owner):
 
 
 @router.patch("/{session_id}")
-async def edit(session_id: int, body: EditSession, session: Db, ws: Owner):
+async def edit(
+    session_id: int,
+    body: EditSession,
+    session: Db,
+    ws: Owner,
+    principal: AuthenticatedPrincipal | None = Depends(require_auth),
+):
     row = await owned(session, ws.id, session_id, lock=True)
     if "project_id" in body.model_fields_set:
         await check_project(session, ws.id, body.project_id)
@@ -335,11 +397,17 @@ async def edit(session_id: int, body: EditSession, session: Db, ws: Owner):
         row.status = body.status
     row.updated_at = datetime.now(timezone.utc)
     await session.commit()
-    return session_item(row)
+    return session_item(row, is_developer=_is_developer_principal(principal, ws))
 
 
 @router.patch("/{session_id}/interview-workflow")
-async def edit_interview_workflow(session_id: int, body: WorkflowChange, session: Db, ws: Owner):
+async def edit_interview_workflow(
+    session_id: int,
+    body: WorkflowChange,
+    session: Db,
+    ws: Owner,
+    principal: AuthenticatedPrincipal | None = Depends(require_auth),
+):
     row = await owned(session, ws.id, session_id, lock=True)
     await expire_generations(session, row.id)
     if row.status != "active":
@@ -382,6 +450,17 @@ async def edit_interview_workflow(session_id: int, body: WorkflowChange, session
     row.active_mode = "mock" if run.get("status") == "running" else "free"
     row.updated_at = datetime.now(timezone.utc)
     await session.commit()
+    from app.ai.harness.workflow import sanitize_conditional_state_for_audience
+
+    is_dev = _is_developer_principal(principal, ws)
+    if isinstance(run.get("conditional_state"), dict):
+        return {
+            **run,
+            "conditional_state": sanitize_conditional_state_for_audience(
+                run["conditional_state"],
+                is_developer=is_dev,
+            ),
+        }
     return run
 
 
@@ -469,7 +548,8 @@ def library_retrieval_trace(sources, started_ms, finished_ms):
 
 @router.post("/{session_id}/messages", status_code=202)
 async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, session: Db, ws: Owner,
-               accept_language: Annotated[str | None, Header()] = None):
+               accept_language: Annotated[str | None, Header()] = None,
+               principal: AuthenticatedPrincipal | None = Depends(require_auth)):
     submitted_at = time.monotonic()
     await workspace_lock(session, ws)
     row = await owned(session, ws.id, session_id, lock=True)
@@ -504,7 +584,11 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
-    from app.ai.harness.workflow import evaluate_mock_turn_signals, resolve_session_mode_on_send
+    from app.ai.harness.workflow import (
+        evaluate_mock_turn_signals,
+        extract_mock_semantic_signals,
+        resolve_session_mode_on_send,
+    )
 
     inferred_action = teaching_action(body.action, body.content)
     if workflow_binding and body.purpose == "mock_answer" and active_wf:
@@ -512,6 +596,29 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
         prior_texts = mock_interview.stage_prior_substantive_answers(active_wf, all_messages)
         step_idx = int(active_wf["current"])
         step_label = active_wf["steps"][step_idx]
+        stage_question = next(
+            (
+                m.content
+                for m in reversed(all_messages)
+                if m.id > active_wf.get("boundary_message_id", 0)
+                and m.role == "assistant"
+                and ((m.coach or {}).get("workflow") or {}).get("purpose") == "mock_question"
+                and ((m.coach or {}).get("workflow") or {}).get("step") == step_idx
+            ),
+            "",
+        )
+        is_owner_caller = principal.is_owner if isinstance(principal, AuthenticatedPrincipal) else True
+        sig_adapter, sig_cfg = await _resolve_mock_signal_llm(ws.id, is_owner=is_owner_caller)
+        sem_signals, sig_source = await extract_mock_semantic_signals(
+            body.content,
+            step_index=step_idx,
+            step_name=step_label,
+            question_context=stage_question,
+            prior_stage_answers=prior_texts,
+            adapter=sig_adapter,  # type: ignore[arg-type]
+            llm_config=sig_cfg,
+            billing_scope=BillingScope(ws.id, f"study_chat:{row.id}:mock_signals"),
+        )
         ev = evaluate_mock_turn_signals(
             body.content,
             step_index=step_idx,
@@ -521,20 +628,28 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
             hints_given=int(prior_cs.get("hints_given", 0)) if prior_cs.get("step") == step_idx else 0,
             clarify_count=int(prior_cs.get("clarify_count", 0)) if prior_cs.get("step") == step_idx else 0,
             prior_stage_answers=prior_texts,
+            semantic_signals=sem_signals,
+            signal_source=sig_source,
         )
         next_cs = {
             "mode": "mock_adaptive",
             "step": step_idx,
             "transition": ev.transition,
             "badge_code": ev.badge_code,
+            "signal_source": ev.signal_source,
             "title_zh": ev.title_zh,
             "title_en": ev.title_en,
             "reason_zh": ev.reason_zh,
             "reason_en": ev.reason_en,
+            "coach_title_zh": ev.coach_title_zh,
+            "coach_title_en": ev.coach_title_en,
+            "coach_reason_zh": ev.coach_reason_zh,
+            "coach_reason_en": ev.coach_reason_en,
             "followup_count": ev.followup_count,
             "hints_given": ev.hints_given,
             "clarify_count": ev.clarify_count,
             "allow_same_stage_reanswer": ev.allow_same_stage_reanswer,
+            "can_converge": ev.transition == "CONVERGE_TO_REPORT",
             "signals": ev.signals,
             "prompt_directive": ev.prompt_directive,
         }

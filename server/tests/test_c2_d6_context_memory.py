@@ -1,4 +1,4 @@
-"""Wave 4 C2 + D6 tests: Pinned Facts, Epoch Rolling Summary, B8 Isolation & One-Shot Context Shrink Retry."""
+"""Wave 4/6 C2 + D6 + C9 tests: De-regexified Pinned Facts, Epoch Rolling Summary, B8 Isolation & D6 Shrink Retry."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -8,6 +8,7 @@ from uuid import uuid4
 from fastapi import BackgroundTasks
 import httpx
 import pytest
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from acceptance.c2_long_context_bench import PLANTED_CONSTRAINTS, _build_dialogue
@@ -20,7 +21,23 @@ from app.ai.harness import tools as agent_tools
 from app.ai.llm import adapter as llm_service
 from app.ai.llm import billing
 from app.ai.llm import structured_output
-from app.ai.memory.short_term import EPOCH_CHUNK_SIZE, RollingSummary, compact_session_memory_epoch, extract_pinned_facts_from_turns
+from app.ai.memory.short_term import (
+    EPOCH_CHUNK_SIZE,
+    MAX_PINNED_FACTS,
+    PINNED_FACTS_EXTRACT_SYSTEM,
+    PINNED_FACTS_VERSION,
+    PinnedFactDeltaBatch,
+    PinnedFactOp,
+    RollingSummary,
+    apply_pinned_fact_ops,
+    canonicalize_slot,
+    compact_session_memory_epoch,
+    extract_pinned_facts_from_turns,
+    extract_pinned_facts_structured,
+    fit_c2_messages,
+    load_pinned_facts,
+)
+from app.ai.memory.short_term import pinned_facts as pinned_facts_mod
 from app.ai.llm.adapter import AgentAdapter, is_context_length_result, prompt_messages
 from app.ai.llm.billing import BillingScope
 from model_transport_fixtures import install_model_transport
@@ -69,7 +86,14 @@ def _wire_study_chat(monkeypatch, db_session, *, max_context: int = 8192):
                 "model": "deepseek-chat",
                 "input_cny_per_million": "2",
                 "output_cny_per_million": "8",
-            }
+            },
+            {
+                "provider": "deepseek",
+                "base_url": "https://api.deepseek.com",
+                "model": "deepseek-v4-flash",
+                "input_cny_per_million": "1",
+                "output_cny_per_million": "4",
+            },
         ],
         private_llm_daily_budget_cny="100",
         private_llm_billing_mode="metered",
@@ -81,20 +105,106 @@ def _wire_study_chat(monkeypatch, db_session, *, max_context: int = 8192):
     return factory
 
 
-def test_c2_pinned_facts_never_truncated_across_long_dialogue():
+def test_c9_de_regexified_module_and_strict_schema():
+    for removed in ("_FACT_EXTRACTORS", "_REJECT_TARGET_RE", "_CORRECTION_RE"):
+        assert not hasattr(pinned_facts_mod, removed), f"{removed} must be removed in C9"
+    assert PINNED_FACTS_VERSION == "c9-v2"
+    assert "UPSERT" in PINNED_FACTS_EXTRACT_SYSTEM
+    assert "SUPERSEDE" in PINNED_FACTS_EXTRACT_SYSTEM
+    assert "REMOVE" in PINNED_FACTS_EXTRACT_SYSTEM
+
+    strict_schema = structured_output.compile_strict_response_format(PinnedFactDeltaBatch)
+    assert strict_schema is not None
+    assert strict_schema["type"] == "json_schema"
+    assert strict_schema["json_schema"]["strict"] is True
+
+    # Backward compatibility with legacy persisted categories + new domain-neutral categories
+    loaded = load_pinned_facts(
+        {
+            "pinned_facts": [
+                {"slot": "Legacy Stack", "category": "technical_scope", "statement": "PostgreSQL 16"},
+                {"slot": "Legacy SLA", "category": "numeric_sla", "statement": "P99 < 200ms"},
+                {"slot": "Legacy Rej", "category": "rejection", "statement": "No LangChain"},
+                {"slot": "Risk Limit", "category": "numeric_constraint", "statement": "Max drawdown <= 6%"},
+                {"slot": "Domain", "category": "domain_context", "statement": "B2B SaaS compliance"},
+                {"slot": "Excl", "category": "exclusion", "statement": "No public cloud storage"},
+                {"slot": "Pref", "category": "preference", "statement": "Lead with executive summary"},
+            ]
+        }
+    )
+    assert len(loaded) == 7
+    assert {f["slot"] for f in loaded} == {
+        "legacy_stack",
+        "legacy_sla",
+        "legacy_rej",
+        "risk_limit",
+        "domain",
+        "excl",
+        "pref",
+    }
+
+
+@pytest.mark.asyncio
+async def test_c9_apply_pinned_fact_ops_and_fit_c2_never_truncated():
     turns = _build_dialogue(24)
+    # Offline deterministic helper never fabricates regex facts from raw turns.
+    offline_facts, offline_changed = extract_pinned_facts_from_turns(turns)
+    assert offline_facts == [] and offline_changed is False
+
+    # Offline structured call returns clean noop without regex fabrication.
+    noop_facts, noop_changed, noop_mode = await extract_pinned_facts_structured(turns, existing=offline_facts)
+    assert noop_facts == [] and noop_changed is False and noop_mode == "offline_noop"
+
+    # Deterministic merger handles canonicalization, UPSERT, SUPERSEDE, REMOVE, order-invariance, and cap.
+    ops = [
+        PinnedFactOp(op="UPSERT", slot=" Target Role ", category="target_role", statement="Senior LLM Infra Engineer", source_message_id=101),
+        PinnedFactOp(op="UPSERT", slot="format_no_pseudo", category="format_constraint", statement="禁止用伪代码回答", source_message_id=103),
+        PinnedFactOp(op="UPSERT", slot="format_no_diagram", category="format_constraint", statement="不要输出任何流程图", source_message_id=105),
+        PinnedFactOp(op="UPSERT", slot="sla_ttft", category="numeric_constraint", statement="TTFT P99 < 420ms，QPS 1800", source_message_id=107),
+        PinnedFactOp(op="UPSERT", slot="hw_vram", category="numeric_constraint", statement="24GB VRAM 单卡部署", source_message_id=109),
+        PinnedFactOp(op="UPSERT", slot="queue_backend", category="domain_context", statement="任务队列使用 Redis Streams", source_message_id=111),
+        PinnedFactOp(op="UPSERT", slot="stack_db", category="domain_context", statement="PostgreSQL 16 + asyncpg", source_message_id=115),
+        PinnedFactOp(op="UPSERT", slot="temp_note", category="preference", statement="临时提醒：可以删除", source_message_id=117),
+        PinnedFactOp(
+            op="SUPERSEDE",
+            slot="queue_outbox",
+            replaces_slot="Queue Backend",
+            category="domain_context",
+            statement="改用 PostgreSQL Outbox + SKIP LOCKED，不再使用 Redis 队列",
+            source_message_id=119,
+        ),
+        PinnedFactOp(op="REMOVE", slot="temp_note", category="preference", statement=""),
+    ]
+    facts, changed = apply_pinned_fact_ops([], ops)
+    assert changed is True and len(facts) == 7
+    assert [f["slot"] for f in facts] == sorted(f["slot"] for f in facts)
+    fact_blob = json.dumps(facts, ensure_ascii=False)
+    assert "Redis Streams" not in fact_blob
+    assert "临时提醒" not in fact_blob
+    assert "PostgreSQL Outbox + SKIP LOCKED" in fact_blob
+
+    # Canonical slot ordering produces byte-identical serialization regardless of op arrival order.
+    reversed_upserts = [o for o in reversed(ops[:7]) if o.slot != "queue_backend"]
+    order_a, _ = apply_pinned_fact_ops([], [o for o in ops[:7] if o.slot != "queue_backend"])
+    order_b, _ = apply_pinned_fact_ops([], reversed_upserts)
+    assert json.dumps(order_a, ensure_ascii=False) == json.dumps(order_b, ensure_ascii=False)
+
+    # Cap at MAX_PINNED_FACTS keeping newest slots.
+    many_ops = [
+        PinnedFactOp(op="UPSERT", slot=f"slot_{i:02d}", category="preference", statement=f"Fact {i}")
+        for i in range(MAX_PINNED_FACTS + 5)
+    ]
+    capped, _ = apply_pinned_fact_ops([], many_ops)
+    assert len(capped) == MAX_PINNED_FACTS
+    assert canonicalize_slot("slot_00") not in {f["slot"] for f in capped}
+    assert f"slot_{MAX_PINNED_FACTS + 4:02d}" in {f["slot"] for f in capped}
+
     bulky = [
         {"kind": "project_code", "id": i, "label": f"mod_{i}.py", "text": "x = 1\n" * 180, "provenance": "project_code"}
         for i in range(6)
     ]
-    facts, changed = extract_pinned_facts_from_turns(turns)
-    assert changed is True and len(facts) == 7
-    fact_blob = json.dumps(facts, ensure_ascii=False)
-    assert "Redis Streams" not in fact_blob  # Superseded cleanly by C8
-    assert "PostgreSQL Outbox + SKIP LOCKED" in fact_blob
-
     msgs = chat_worker.fit_messages(
-        {"topic": "LLM Infra", "materials": bulky, "turns": turns},
+        {"topic": "LLM Infra", "pinned_facts": facts, "materials": bulky, "turns": turns},
         "总结前面所有限制",
         "Strict architect coach",
         3000,
@@ -110,16 +220,50 @@ async def test_c2_epoch_compaction_threshold_structured_llm_and_fallback(monkeyp
     _wire_study_chat(monkeypatch, db_session)
     turns = _build_dialogue(8)  # 16 messages -> older = 10 messages -> 1 chunk of 6 turns, 4 remainder
 
-    # Inside first epoch (< 6 older turns) -> noop (preserves C3 prefix cache)
+    # Inside first epoch (< 6 older turns) -> noop (preserves C3 prefix cache, zero regex fabrication)
     facts_small, summary_small, meta_small = await compact_session_memory_epoch(turns[:10], context={})
     assert summary_small is None and meta_small["compaction_mode"] == "noop"
-    assert len(facts_small) >= 3
+    assert facts_small == [] and meta_small["pinned_facts_mode"] == "noop"
 
-    calls = 0
+    calls: list[dict] = []
 
-    def summary_handler(req: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
+    def epoch_handler(req: httpx.Request) -> httpx.Response:
+        payload = json.loads(req.content)
+        calls.append(payload)
+        sys_prompt = str(payload["messages"][0]["content"])
+        if "PinnedFactDeltaBatch" in sys_prompt:
+            batch = PinnedFactDeltaBatch(
+                operations=[
+                    PinnedFactOp(
+                        op="UPSERT",
+                        slot="target_role",
+                        category="target_role",
+                        statement="Senior LLM Infra Engineer",
+                        source_message_id=101,
+                    ),
+                    PinnedFactOp(
+                        op="UPSERT",
+                        slot="format_no_pseudocode",
+                        category="format_constraint",
+                        statement="禁止用伪代码回答",
+                        source_message_id=103,
+                    ),
+                    PinnedFactOp(
+                        op="UPSERT",
+                        slot="hw_vram",
+                        category="numeric_constraint",
+                        statement="24GB VRAM FP8",
+                        source_message_id=109,
+                    ),
+                ]
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"finish_reason": "stop", "message": {"content": batch.model_dump_json()}}],
+                    "usage": {"prompt_tokens": 220, "completion_tokens": 60, "total_tokens": 280},
+                },
+            )
         out = RollingSummary(
             covered_until_message_id=106,
             covered_turn_count=EPOCH_CHUNK_SIZE,
@@ -137,8 +281,13 @@ async def test_c2_epoch_compaction_threshold_structured_llm_and_fallback(monkeyp
             },
         )
 
-    install_model_transport(monkeypatch, httpx.MockTransport(summary_handler))
-    cfg = {"provider": "deepseek", "base_url": "https://api.deepseek.com", "model": "deepseek-chat", "api_key": "sk-c2"}
+    install_model_transport(monkeypatch, httpx.MockTransport(epoch_handler))
+    cfg = {
+        "provider": "deepseek",
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-v4-flash",
+        "api_key": "sk-c2",
+    }
     facts, summary, meta = await compact_session_memory_epoch(
         turns[:12],  # 12 messages -> older = 6 messages -> compacts 1 epoch [101..106]
         context={},
@@ -146,9 +295,14 @@ async def test_c2_epoch_compaction_threshold_structured_llm_and_fallback(monkeyp
         llm_config=cfg,
         billing_scope=BillingScope(test_workspace.id, "c2:summary"),
     )
-    assert calls == 1
+    assert len(calls) == 2
+    assert calls[0].get("thinking") == {"type": "disabled"}
+    assert calls[1].get("thinking") == {"type": "disabled"}
     assert meta["epoch_compacted"] is True
+    assert meta["facts_updated"] is True
+    assert meta["pinned_facts_mode"].startswith("llm_")
     assert meta["newly_compacted_turns"] == EPOCH_CHUNK_SIZE
+    assert len(facts) == 3
     assert summary is not None and "Continuous Batching" in summary["topics_covered"]
 
     # Subsequent turns within the next epoch (16 msgs -> older=10, uncovered=4 < 6) must NOT re-trigger compaction
@@ -159,18 +313,21 @@ async def test_c2_epoch_compaction_threshold_structured_llm_and_fallback(monkeyp
         llm_config=cfg,
         billing_scope=BillingScope(test_workspace.id, "c2:noop2"),
     )
-    assert meta2["compaction_mode"] == "noop" and calls == 1 and summary2 == summary
+    assert meta2["compaction_mode"] == "noop" and len(calls) == 2
+    assert facts2 == facts and summary2 == summary
 
-    # Deterministic fallback when upstream fails with HTTP 500
+    # Deterministic fallback when upstream fails with HTTP 500 preserves existing validated facts cleanly
     install_model_transport(monkeypatch, httpx.MockTransport(lambda _r: httpx.Response(500, json={"error": {"message": "down"}})))
     facts3, summary3, meta3 = await compact_session_memory_epoch(
         turns,
-        context={},
+        context={"pinned_facts": facts},
         adapter=AgentAdapter(),
         llm_config=cfg,
         billing_scope=BillingScope(test_workspace.id, "c2:fallback"),
     )
     assert meta3["epoch_compacted"] is True and meta3["compaction_mode"] == "deterministic"
+    assert meta3["pinned_facts_mode"] == "llm_fallback_noop"
+    assert facts3 == facts
     assert summary3 is not None and summary3["covered_turn_count"] == EPOCH_CHUNK_SIZE
 
 
@@ -233,13 +390,34 @@ async def test_d6_context_length_400_never_poisons_b8_schema_or_tools_cache(monk
 @pytest.mark.asyncio
 async def test_d6_study_chat_auto_shrink_retry_and_double_overflow(monkeypatch, db_session, test_workspace):
     _wire_study_chat(monkeypatch, db_session)
-    # Seed multi-turn dialogue with Pinned Facts + verbose assistant replies
+    # Seed multi-turn dialogue with persisted Pinned Facts + verbose assistant replies
     sess = await chat_api.create(chat_api.StartSession(mode="flash"), db_session, test_workspace)
+    sess_row = await db_session.get(StudySession, sess["id"])
+    merged_ctx = {
+        **(sess_row.context or {}),
+        "pinned_facts": [
+            {"slot": "format_no_pseudocode", "category": "format_constraint", "statement": "禁止用伪代码回答"},
+            {"slot": "sla_ttft", "category": "numeric_constraint", "statement": "控制 TTFT P99 < 250ms"},
+        ],
+    }
+    await db_session.execute(
+        update(StudySession)
+        .where(StudySession.id == sess["id"])
+        .values(context=merged_ctx)
+    )
 
     seen_payloads: list[dict] = []
 
     def shrink_recover_handler(req: httpx.Request) -> httpx.Response:
         payload = json.loads(req.content)
+        if not payload.get("stream"):
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
+                },
+            )
         seen_payloads.append(payload)
         if len(seen_payloads) == 1:
             return httpx.Response(
@@ -299,8 +477,17 @@ async def test_d6_study_chat_auto_shrink_retry_and_double_overflow(monkeypatch, 
     # Verify double context overflow stops after 2 attempts cleanly without looping
     double_calls = 0
 
-    def always_too_long(_req: httpx.Request) -> httpx.Response:
+    def always_too_long(req: httpx.Request) -> httpx.Response:
         nonlocal double_calls
+        payload = json.loads(req.content)
+        if not payload.get("stream"):
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
+                },
+            )
         double_calls += 1
         return httpx.Response(400, content=b"prompt is too long for context window")
 
@@ -341,6 +528,14 @@ async def test_d6_react_followup_context_overflow_shrinks_tool_outputs(monkeypat
 
     def react_handler(req: httpx.Request) -> httpx.Response:
         payload = json.loads(req.content)
+        if not payload.get("stream"):
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
+                },
+            )
         calls.append(payload)
         idx = len(calls)
         if idx == 1:
@@ -381,17 +576,32 @@ async def test_d6_react_followup_context_overflow_shrinks_tool_outputs(monkeypat
 
 @pytest.mark.asyncio
 async def test_current_question_supersedes_old_fact_and_llm_cursor_cannot_stall_epoch(monkeypatch, db_session, test_workspace):
-    from app.ai.memory.short_term import compact_session_memory_epoch, fit_c2_messages
-
     _wire_study_chat(monkeypatch, db_session)
+    existing = [
+        {"slot": "state_cache", "category": "domain_context", "statement": "必须使用 Redis 做状态缓存。", "source_message_id": 1}
+    ]
     turns = [
         {"id": 1, "speaker": "user", "text": "必须使用 Redis 做状态缓存。"},
         {"id": 2, "speaker": "assistant", "text": "明白。"},
+        {
+            "id": 3,
+            "speaker": "user",
+            "text": "从现在起不再考虑 Redis，改用 PostgreSQL 状态表。",
+            "pinned_fact_ops": [
+                {
+                    "op": "SUPERSEDE",
+                    "slot": "state_storage",
+                    "replaces_slot": "state_cache",
+                    "category": "domain_context",
+                    "statement": "改用 PostgreSQL 状态表，不再使用 Redis",
+                    "source_message_id": 3,
+                }
+            ],
+        },
     ]
-    question = "从现在起不再考虑 Redis，改用 PostgreSQL 状态表。"
-    pinned, _ = extract_pinned_facts_from_turns(turns)
+    question = "按最新约束给出状态表方案。"
     msgs = fit_c2_messages(
-        {"turns": turns, "pinned_facts": pinned, "materials": []},
+        {"turns": turns, "pinned_facts": existing, "materials": []},
         question,
         "system\n\n<session_memory>mem</session_memory>",
         4096,
@@ -402,7 +612,7 @@ async def test_current_question_supersedes_old_fact_and_llm_cursor_cannot_stall_
     )
     user_payload = msgs[-1]["content"]
     assert "必须使用 redis" not in user_payload.lower()
-    assert "postgresql" in user_payload.lower() or "pg" in user_payload.lower()
+    assert "postgresql" in user_payload.lower()
 
     hallucinated = RollingSummary(
         covered_until_message_id=999999,
@@ -413,24 +623,40 @@ async def test_current_question_supersedes_old_fact_and_llm_cursor_cannot_stall_
         commitments_and_constraints=[],
         summary_prose="decided pg",
     )
-    install_model_transport(
-        monkeypatch,
-        httpx.MockTransport(
-            lambda req: httpx.Response(
-                200,
-                json={
-                    "choices": [{"finish_reason": "stop", "message": {"content": hallucinated.model_dump_json()}}],
-                    "usage": {"prompt_tokens": 20, "completion_tokens": 15, "total_tokens": 35},
-                },
-            )
-        ),
-    )
+
+    def cursor_clamp_handler(req: httpx.Request) -> httpx.Response:
+        payload = json.loads(req.content)
+        sys_prompt = str(payload["messages"][0]["content"])
+        if "PinnedFactDeltaBatch" in sys_prompt:
+            content = PinnedFactDeltaBatch(
+                operations=[
+                    PinnedFactOp(
+                        op="SUPERSEDE",
+                        slot="state_storage",
+                        replaces_slot="state_cache",
+                        category="domain_context",
+                        statement="改用 PostgreSQL 状态表",
+                        source_message_id=15,
+                    )
+                ]
+            ).model_dump_json()
+        else:
+            content = hallucinated.model_dump_json()
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"finish_reason": "stop", "message": {"content": content}}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 15, "total_tokens": 35},
+            },
+        )
+
+    install_model_transport(monkeypatch, httpx.MockTransport(cursor_clamp_handler))
 
     chunk = [{"id": 11 + i, "speaker": "user" if i % 2 == 0 else "assistant", "text": f"turn {i}"} for i in range(12)]
     cfg = {"provider": "deepseek", "base_url": "https://api.deepseek.com", "model": "deepseek-chat", "api_key": "sk-c2"}
-    _facts, summary, tel = await compact_session_memory_epoch(
+    facts, summary, tel = await compact_session_memory_epoch(
         chunk,
-        context={},
+        context={"pinned_facts": existing},
         adapter=AgentAdapter(),
         llm_config=cfg,
         billing_scope=BillingScope(test_workspace.id, "c2:cursor-clamp"),
@@ -438,4 +664,4 @@ async def test_current_question_supersedes_old_fact_and_llm_cursor_cannot_stall_
     assert summary is not None
     assert summary["covered_until_message_id"] == 16
     assert tel["covered_until_message_id"] == 16
-
+    assert {f["slot"] for f in facts} == {"state_storage"}

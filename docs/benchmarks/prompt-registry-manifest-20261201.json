@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "bundle_count": 20,
-  "manifest_sha256": "38acdca73bbff81c5a8b209f8a807ca1581b266226e15efc5749ec0fc1da6be9",
+  "bundle_count": 24,
+  "manifest_sha256": "756f4976da1809b0c774af59df88a00b976a52bc11795819d9b27ed79d8b3bd4",
   "bundles": [
     {
       "bundle_id": "answer.reference_gen",
@@ -143,6 +143,36 @@
         "en": "7d8d7fcf626478b52c8833ab41eb3651050b5f8a7c199bba7012ff5a533ecaa3",
         "raw": "b3baec9bb45945cd9a038bb6ef93a441c0d652c2c3bbec37ae8fb1c46273e9f3",
         "zh-CN": "7d356a57c0a2d78c2758179cb1e14ed775398e929a46748a1d1e0387256e562d"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "memory.extract_v2",
+      "bundle_version": "c8-v2",
+      "category": "memory",
+      "description": "C8 async open-domain structured user memory fact extraction.",
+      "eval_gates": [
+        "C8"
+      ],
+      "bundle_sha256": "2eaedf6c09209f2f86fe3a0f28fd79aae4737cc777f55c00709f6effa70341b2",
+      "prompt_hashes": {
+        "schema": "902c80a39e29d3dd8bbf94a82a77a2237d6c97b3021d94c308960180ed1ba649",
+        "system": "bfe3da3e5088b4ae3ded628b537696d8c17738e66223bb3488f8871b3b0065a6"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "memory.nli_v1",
+      "bundle_version": "c8-nli-v1",
+      "category": "memory",
+      "description": "C8 semantic NLI conflict & supersede resolver over PG HNSW active memory neighbors.",
+      "eval_gates": [
+        "C8"
+      ],
+      "bundle_sha256": "dd0d6a3db2312b8711e5e06e4ed9fa0afc8af87e7e2acdbc3ab27e2feb2b7234",
+      "prompt_hashes": {
+        "schema": "72237d326d775551122a76cb55747b958733ee83b659aa84175f9b2903a3cf28",
+        "system": "3663c543d0b37a4e59138b978bf23f6538b9bff793eea4dbe72d5a389bfce6f7"
       },
       "tool_schema_sha256": null
     },
@@ -317,6 +347,36 @@
       "tool_schema_sha256": null
     },
     {
+      "bundle_id": "study_chat.mock_semantic_signal_v1",
+      "bundle_version": "b9-v1",
+      "category": "study_chat",
+      "description": "B9 domain-agnostic structured semantic signal extraction for adaptive mock interviews.",
+      "eval_gates": [
+        "B9"
+      ],
+      "bundle_sha256": "90b8182eb5505c702c8e9f4b5906eebe0eea9793624d491ed42b8aa90f9f3fcc",
+      "prompt_hashes": {
+        "schema": "7a3a03e601cb5099dd17a57dbeebb31082850507d1d4b1558d51f594326d1593",
+        "system": "7522eab88e8228f754caf6ea4bfd372b27944c30a7542e7eb666a13865330180"
+      },
+      "tool_schema_sha256": null
+    },
+    {
+      "bundle_id": "study_chat.pinned_facts_extract",
+      "bundle_version": "c9-v2",
+      "category": "study_chat",
+      "description": "C9 structured long-dialogue PinnedFacts delta extraction replacing hardcoded regexes.",
+      "eval_gates": [
+        "C9"
+      ],
+      "bundle_sha256": "b3d72b86eced4435e459cd952af2fdb9f34a08fe2bce6307aedfbab60cb22668",
+      "prompt_hashes": {
+        "schema": "57d4baa5963dd87755d697d3c424ae2ff90c81df3230bdb4926ec56efaea9fba",
+        "system": "32627e0bb9f3925240674816c32e726ec9eb9c2f880242e209a58a1b555f051b"
+      },
+      "tool_schema_sha256": null
+    },
+    {
       "bundle_id": "study_chat.rolling_summary",
       "bundle_version": "study-chat-rolling-summary-v1",
       "category": "study_chat",
@@ -324,10 +384,10 @@
       "eval_gates": [
         "auto_quality"
       ],
-      "bundle_sha256": "cafcb26b45715018d50e3658019b544f6b3f926050bf0ce9a5346f2072c47c01",
+      "bundle_sha256": "9c40fce78720db6138f86146787d2b4a95d754e1ea5f1c25c69045d19d8b84ec",
       "prompt_hashes": {
         "schema": "1e5447c2e69c805df251290609377377e06c16bdafef36b828b2362fc8dbd226",
-        "system": "8d1f88da2ae59b12e1213dcff9f36e4838538baccb7c3d9bd2ab32b615af63db"
+        "system": "4df449b445c933e8b28a81f7dca8768cc28ce572ce936c7f5f004e354b896f59"
       },
       "tool_schema_sha256": null
     },
