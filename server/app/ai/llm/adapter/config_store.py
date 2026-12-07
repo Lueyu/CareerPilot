@@ -7,6 +7,15 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.ai.llm.model_registry import (
+    LLM_REGISTRY_SETTING_KEY,
+    get_llm_registry,
+    mask_llm_registry_for_api,
+    normalize_llm_registry_payload,
+    resolve_effective_llm_config,
+    save_llm_registry,
+    workspace_llm_registry_key,
+)
 from app.platform.auth.secret_storage import SecretStorageError, open_setting
 
 def _pkg():
@@ -118,4 +127,22 @@ async def get_workspace_llm_config(workspace_id: int | None, *, is_owner: bool =
             }
 
     return {"provider": "", "base_url": "", "model": "", "api_key": "", "source": "none"}
+
+
+async def resolve_model_for_slot(
+    slot: str = "primary",
+    override_model_id: str | None = None,
+    *,
+    workspace_id: int | None = None,
+    is_owner: bool = True,
+) -> dict[str, Any]:
+    """Convenience wrapper resolving a workspace/global model for `primary` or `fast` slot."""
+    norm_slot = "fast" if slot == "fast" else "primary"
+    return await resolve_effective_llm_config(
+        workspace_id=workspace_id,
+        slot=norm_slot,
+        override_model_id=override_model_id,
+        is_owner=is_owner,
+    )
+
 

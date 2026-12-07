@@ -1,0 +1,501 @@
+import { useMemo, useState } from "react";
+import { api, ApiError } from "../../api/client";
+import {
+  ButtonLink,
+  dateText,
+  matches,
+  PageTitle,
+  QueryState,
+  reveal,
+  Search,
+  useAction,
+  useRead,
+} from "./ui";
+
+export type LongTermMemoryItem = {
+  id: number;
+  mtype: string;
+  content: string;
+  tier?: "core" | "long_term" | "short_term" | string;
+  slot_key?: string | null;
+  importance?: number;
+  source?: string;
+  source_ref?: string | null;
+  status?: string;
+  revision?: number;
+  freshness?: string | null;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type MemoryListPayload = {
+  items: LongTermMemoryItem[];
+  core_budget?: { used_tokens: number; limit_tokens: number };
+};
+
+type CategoryKey = "all" | "core" | "career" | "project" | "preference";
+
+const CATEGORIES: { id: CategoryKey; label: string }[] = [
+  { id: "all", label: "全部" },
+  { id: "core", label: "身份底线 Core" },
+  { id: "career", label: "求职目标" },
+  { id: "project", label: "项目认知" },
+  { id: "preference", label: "学习偏好" },
+];
+
+const CREATABLE_MTYPES: { value: string; label: string; defaultTier: "core" | "long_term" }[] = [
+  { value: "Identity", label: "身份底线（Identity）", defaultTier: "core" },
+  { value: "StandingRule", label: "长期原则（StandingRule）", defaultTier: "core" },
+  { value: "CareerGoal", label: "求职目标（CareerGoal）", defaultTier: "long_term" },
+  { value: "ProjectDecision", label: "项目认知（ProjectDecision）", defaultTier: "long_term" },
+  { value: "LearningPreference", label: "学习偏好（LearningPreference）", defaultTier: "long_term" },
+  { value: "Preference", label: "通用偏好（Preference）", defaultTier: "long_term" },
+  { value: "EpisodicNote", label: "长期备忘（EpisodicNote）", defaultTier: "long_term" },
+];
+
+const SYSTEM_PROTECTED_TYPES = new Set([
+  "LearningObservation",
+  "ProjectUnderstanding",
+  "ProjectIssue",
+  "TaskCompletion",
+  "BankReviewFeedback",
+]);
+
+const PROJECT_MTYPES = new Set(["ProjectUnderstanding", "ProjectDecision", "ProjectIssue"]);
+const PREFERENCE_MTYPES = new Set([
+  "Preference",
+  "LearningPreference",
+  "LearningObservation",
+  "KnowledgeGapSignal",
+  "Feedback",
+  "EpisodicNote",
+]);
+
+export function resolveMemoryTier(item: LongTermMemoryItem): "core" | "long_term" | "short_term" {
+  if (item.tier === "core" || item.tier === "long_term" || item.tier === "short_term") {
+    return item.tier;
+  }
+  if (item.mtype === "Identity" || item.mtype === "StandingRule") return "core";
+  if (item.mtype === "WorkingFocus") return "short_term";
+  return "long_term";
+}
+
+export function isDurableMemory(item: LongTermMemoryItem): boolean {
+  if (!item) return false;
+  const status = (item.status ?? "ACTIVE").toUpperCase();
+  if (status === "DISMISSED" || status === "SUPERSEDED") return false;
+  if (item.mtype === "WorkingFocus") return false;
+  const tier = resolveMemoryTier(item);
+  return tier === "core" || tier === "long_term";
+}
+
+function mtypeLabel(mtype: string): string {
+  switch (mtype) {
+    case "Identity":
+      return "身份底线";
+    case "StandingRule":
+      return "长期原则";
+    case "CareerGoal":
+      return "求职目标";
+    case "ProjectUnderstanding":
+    case "ProjectDecision":
+    case "ProjectIssue":
+      return "项目认知";
+    case "LearningPreference":
+    case "Preference":
+      return "学习偏好";
+    case "LearningObservation":
+    case "KnowledgeGapSignal":
+      return "能力观察";
+    case "Feedback":
+      return "复盘反馈";
+    case "EpisodicNote":
+      return "长期备忘";
+    default:
+      return mtype;
+  }
+}
+
+function sourceLabel(source?: string): string {
+  const norm = (source ?? "").trim().toLowerCase();
+  if (norm === "user" || norm === "user_statement") return "手动维护";
+  if (norm === "repository_observation") return "项目扫描";
+  if (norm === "ai_auto" || norm === "extracted" || norm === "ai_draft") return "AI 提炼";
+  if (norm === "independent_score") return "评测沉淀";
+  return norm ? source! : "工作区记忆";
+}
+
+function matchesCategory(item: LongTermMemoryItem, category: CategoryKey): boolean {
+  if (category === "all") return true;
+  const tier = resolveMemoryTier(item);
+  if (category === "core") {
+    return tier === "core" || item.mtype === "Identity" || item.mtype === "StandingRule";
+  }
+  if (category === "career") return item.mtype === "CareerGoal";
+  if (category === "project") return PROJECT_MTYPES.has(item.mtype);
+  if (category === "preference") return PREFERENCE_MTYPES.has(item.mtype);
+  return true;
+}
+
+export default function LongTermMemorySection() {
+  const resource = useRead<MemoryListPayload>("/memory");
+  const action = useAction();
+
+  const [category, setCategory] = useState<CategoryKey>("all");
+  const [query, setQuery] = useState("");
+  const [showCreate, setShowCreate] = useState(false);
+  const [newMtype, setNewMtype] = useState("CareerGoal");
+  const [newTier, setNewTier] = useState<"core" | "long_term">("long_term");
+  const [newContent, setNewContent] = useState("");
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const durableItems = useMemo(() => {
+    const raw = resource.data?.items ?? [];
+    return raw
+      .filter(isDurableMemory)
+      .sort((a, b) => {
+        const aCore = resolveMemoryTier(a) === "core" ? 1 : 0;
+        const bCore = resolveMemoryTier(b) === "core" ? 1 : 0;
+        if (aCore !== bCore) return bCore - aCore;
+        return b.id - a.id;
+      });
+  }, [resource.data]);
+
+  const filteredItems = useMemo(
+    () =>
+      durableItems.filter(
+        (item) =>
+          matchesCategory(item, category) &&
+          matches(query, item.content, mtypeLabel(item.mtype), item.mtype),
+      ),
+    [durableItems, category, query],
+  );
+
+  const coreCount = useMemo(
+    () => durableItems.filter((item) => resolveMemoryTier(item) === "core").length,
+    [durableItems],
+  );
+
+  const coreBudget = resource.data?.core_budget;
+
+  function handleCreateSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const content = newContent.trim();
+    if (content.length < 2) return;
+    void action.run(async () => {
+      await api.post("/memory", {
+        content,
+        mtype: newMtype,
+        tier: newTier,
+      });
+      setNewContent("");
+      setShowCreate(false);
+      setNotice("已新增长期记忆并立即生效。");
+      resource.reload();
+    });
+  }
+
+  function handleSaveEdit(item: LongTermMemoryItem) {
+    const trimmed = editDraft.trim();
+    if (trimmed.length < 2) return;
+    void action.run(async () => {
+      const payload: Record<string, unknown> = { content: trimmed };
+      if (item.revision != null) payload.expected_revision = item.revision;
+      try {
+        await api.patch(`/memory/${item.id}`, payload);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409 && SYSTEM_PROTECTED_TYPES.has(item.mtype)) {
+          await api.post(`/memory/${item.id}/correct`, payload);
+        } else {
+          throw err;
+        }
+      }
+      setEditingId(null);
+      setEditDraft("");
+      setNotice("记忆内容已更新。");
+      resource.reload();
+    });
+  }
+
+  function handleToggleCore(item: LongTermMemoryItem) {
+    const nextTier = resolveMemoryTier(item) === "core" ? "long_term" : "core";
+    void action.run(async () => {
+      await api.patch(`/memory/${item.id}`, { tier: nextTier });
+      setNotice(nextTier === "core" ? "已置顶为 Core 身份底线。" : "已取消 Core 置顶，转为长期记忆。");
+      resource.reload();
+    });
+  }
+
+  function handleDelete(item: LongTermMemoryItem) {
+    void action.run(async () => {
+      await api.del(`/memory/${item.id}`);
+      if (editingId === item.id) {
+        setEditingId(null);
+        setEditDraft("");
+      }
+      setNotice("已移除该条记忆。");
+      resource.reload();
+    });
+  }
+
+  return (
+    <>
+      <PageTitle
+        title="长期记忆"
+        intro="管理个人身份底线、求职目标、项目认知与学习偏好；所有条目支持直接编辑与 Core 置顶。"
+      >
+        <button
+          type="button"
+          className="ial-button ial-primary"
+          data-testid="ltm-add-toggle"
+          onClick={() => {
+            setShowCreate((open) => !open);
+            setNotice("");
+          }}
+        >
+          + 新增记忆
+        </button>
+      </PageTitle>
+
+      <div className="cp-ltm-banner" role="note">
+        <div className="cp-ltm-banner-text">
+          <strong>长期记忆专管</strong>
+          <span>
+            短期会话记忆（WorkingFocus）由聊天页「Prompt 透视」自动流转与清理；此处仅保留可跨会话复用的长期记忆与 Core 身份底线。
+          </span>
+        </div>
+        <div className="cp-ltm-banner-meta">
+          {coreBudget ? (
+            <span className="cp-ltm-budget-pill cp-tabular">
+              Core 预算 {coreBudget.used_tokens} / {coreBudget.limit_tokens} tokens
+            </span>
+          ) : (
+            <span className="cp-ltm-budget-pill cp-tabular">Core 置顶 {coreCount} 条</span>
+          )}
+          <ButtonLink to="/chat?memory=1">查看 Prompt 透视</ButtonLink>
+        </div>
+      </div>
+
+      <section className="ial-panel">
+        <div className="cp-ltm-filter-row" role="tablist" aria-label="长期记忆分类筛选">
+          {CATEGORIES.map((cat) => {
+            const count = durableItems.filter((item) => matchesCategory(item, cat.id)).length;
+            const active = category === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`ltm-filter-${cat.id}`}
+                className={`cp-filter-pill${active ? " is-active" : ""}`}
+                onClick={() => setCategory(cat.id)}
+              >
+                <span>{cat.label}</span>
+                <small className="cp-tabular">{count}</small>
+              </button>
+            );
+          })}
+          <span className="ial-spacer" />
+          <Search value={query} onChange={setQuery} placeholder="搜索记忆内容" />
+        </div>
+
+        {showCreate && (
+          <form className="ial-form ial-inset cp-ltm-create-form" ref={reveal} onSubmit={handleCreateSubmit}>
+            <h3>新增长期记忆</h3>
+            <div className="ial-fields">
+              <label>
+                记忆类别
+                <select
+                  aria-label="记忆类别"
+                  value={newMtype}
+                  onChange={(event) => {
+                    const nextType = event.target.value;
+                    setNewMtype(nextType);
+                    const preset = CREATABLE_MTYPES.find((opt) => opt.value === nextType);
+                    if (preset) setNewTier(preset.defaultTier);
+                  }}
+                >
+                  {CREATABLE_MTYPES.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="cp-ltm-checkbox-field">
+                <span>记忆层级</span>
+                <span className="cp-ltm-checkbox-row">
+                  <input
+                    type="checkbox"
+                    aria-label="置顶为 Core 身份底线"
+                    checked={newTier === "core"}
+                    onChange={(event) => setNewTier(event.target.checked ? "core" : "long_term")}
+                  />
+                  <span>📌 置顶为 Core 身份底线（每次对话稳定注入）</span>
+                </span>
+              </label>
+            </div>
+            <label>
+              记忆内容
+              <textarea
+                aria-label="记忆内容"
+                required
+                minLength={2}
+                maxLength={2000}
+                rows={3}
+                value={newContent}
+                onChange={(event) => setNewContent(event.target.value)}
+                placeholder="例如：4 年后端与 LLM 工程经验，目标冲刺 AI Agent 平台 P6，回答偏爱先讲架构权衡再给指标。"
+              />
+            </label>
+            <div className="ial-actions">
+              <button
+                type="submit"
+                className="ial-button ial-primary"
+                disabled={action.busy || newContent.trim().length < 2}
+              >
+                保存记忆
+              </button>
+              <button
+                type="button"
+                className="ial-button"
+                disabled={action.busy}
+                onClick={() => setShowCreate(false)}
+              >
+                取消
+              </button>
+            </div>
+          </form>
+        )}
+
+        <QueryState error={action.error} errorDetail={action.errorDetail} />
+        {notice && (
+          <p className="cp-status-toast" role="status">
+            {notice}
+          </p>
+        )}
+        <QueryState
+          {...resource}
+          retry={resource.reload}
+          empty={
+            resource.data && !filteredItems.length
+              ? query || category !== "all"
+                ? "当前筛选条件下暂无长期记忆。"
+                : "暂无长期记忆。点击右上角「+ 新增记忆」或在聊天中自然交流即可沉淀。"
+              : undefined
+          }
+        />
+
+        {filteredItems.length > 0 && (
+          <ul className="cp-ltm-list">
+            {filteredItems.map((item) => {
+              const isCore = resolveMemoryTier(item) === "core";
+              const isEditing = editingId === item.id;
+              return (
+                <li
+                  key={item.id}
+                  className={`cp-ltm-card${isCore ? " is-core" : ""}`}
+                  data-testid={`ltm-card-${item.id}`}
+                >
+                  <div className="cp-ltm-card-head">
+                    <div className="cp-ltm-badges">
+                      <span className={`cp-ltm-tier-badge${isCore ? " is-core" : ""}`}>
+                        {isCore ? "📌 Core 置顶" : "长期记忆"}
+                      </span>
+                      <span className="cp-ltm-type-badge">{mtypeLabel(item.mtype)}</span>
+                      <span className="cp-ltm-source-badge">{sourceLabel(item.source)}</span>
+                    </div>
+                    {item.updated_at || item.created_at ? (
+                      <small className="cp-tabular">
+                        {dateText(item.updated_at ?? item.created_at)}
+                      </small>
+                    ) : null}
+                  </div>
+
+                  {isEditing ? (
+                    <form
+                      className="cp-ltm-inline-edit"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        handleSaveEdit(item);
+                      }}
+                    >
+                      <textarea
+                        aria-label={`编辑记忆 ${item.id}`}
+                        rows={3}
+                        minLength={2}
+                        maxLength={2000}
+                        required
+                        value={editDraft}
+                        onChange={(event) => setEditDraft(event.target.value)}
+                      />
+                      <div className="ial-actions">
+                        <button
+                          type="submit"
+                          className="ial-button ial-primary"
+                          disabled={action.busy || editDraft.trim().length < 2}
+                        >
+                          保存修改
+                        </button>
+                        <button
+                          type="button"
+                          className="ial-button"
+                          disabled={action.busy}
+                          onClick={() => {
+                            setEditingId(null);
+                            setEditDraft("");
+                          }}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <p className="cp-ltm-content">{item.content}</p>
+                      <div className="cp-ltm-card-actions">
+                        <button
+                          type="button"
+                          className="ial-button"
+                          disabled={action.busy}
+                          onClick={() => {
+                            setEditingId(item.id);
+                            setEditDraft(item.content);
+                            setNotice("");
+                          }}
+                        >
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          className={`ial-button${isCore ? " cp-ltm-pin-active" : ""}`}
+                          disabled={action.busy}
+                          data-testid={`ltm-pin-${item.id}`}
+                          onClick={() => handleToggleCore(item)}
+                        >
+                          {isCore ? "取消置顶" : "📌 置顶 Core"}
+                        </button>
+                        <button
+                          type="button"
+                          className="ial-button cp-button-danger-ghost"
+                          disabled={action.busy}
+                          data-testid={`ltm-delete-${item.id}`}
+                          onClick={() => handleDelete(item)}
+                        >
+                          删除
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}

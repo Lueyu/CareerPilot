@@ -4,6 +4,7 @@ __all__ = [
     "agent_tools",
     "answer_guides",
     "blocks",
+    "builtin_skills",
     "chat",
     "context_snapshot",
     "conversation_questions",

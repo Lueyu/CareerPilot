@@ -940,11 +940,523 @@
 /* -------------------------------------------------------------------------- */
 
 .ia-settings {
-  width: min(100% - 40px, 984px);
+  width: min(100% - 40px, 1140px);
   margin-inline: auto;
   padding-block: 28px 44px;
   display: grid;
+  gap: 18px;
+}
+
+.ia-settings-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.ia-settings-nav {
+  position: sticky;
+  top: 20px;
+  border: 1px solid var(--cp-border-default);
+  border-radius: var(--cp-radius-lg);
+  background: var(--cp-bg-surface);
+  box-shadow: var(--cp-shadow-ceramic);
+  padding: 8px;
+}
+
+.ia-settings-tablist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.interview-app button.ia-settings-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cp-text-secondary);
+  font-family: var(--cp-font-sans);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--cp-dur-fast) var(--cp-ease-out),
+    border-color var(--cp-dur-fast) var(--cp-ease-out),
+    color var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.interview-app button.ia-settings-nav-btn:hover {
+  background: var(--cp-bg-hover);
+  color: var(--cp-text-primary);
+}
+
+.interview-app button.ia-settings-nav-btn.is-active {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+  color: var(--cp-accent-text);
+  font-weight: 600;
+}
+
+.interview-app button.ia-settings-nav-btn:focus-visible {
+  outline: 2px solid var(--cp-focus-ring);
+  outline-offset: 2px;
+}
+
+.ia-settings-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.ia-settings-nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ia-settings-content {
+  min-width: 0;
+}
+
+.ia-settings-panel-stack {
+  display: grid;
   gap: 14px;
+  min-width: 0;
+}
+
+.ia-models-routing-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ia-settings-select {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  color: var(--cp-text-primary);
+  font-family: var(--cp-font-sans);
+  font-size: 13.5px;
+}
+
+.ia-settings-select:focus-visible {
+  outline: 2px solid var(--cp-focus-ring);
+  outline-offset: 2px;
+}
+
+.ia-provider-add-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-well);
+}
+
+.ia-provider-add-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cp-text-secondary);
+}
+
+.interview-app button.ia-provider-add-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  color: var(--cp-text-primary);
+  font-family: var(--cp-font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--cp-dur-fast) var(--cp-ease-out),
+    border-color var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.interview-app button.ia-provider-add-chip:hover {
+  border-color: var(--cp-accent-border);
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+}
+
+.ia-provider-pool-list {
+  display: grid;
+  gap: 12px;
+}
+
+.ia-provider-pool-card {
+  border: 1px solid var(--cp-border-default);
+  border-radius: var(--cp-radius-md);
+  background: var(--cp-bg-elevated);
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+}
+
+.ia-provider-pool-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ia-provider-pool-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ia-provider-pool-name {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--cp-text-primary);
+}
+
+.ia-provider-pool-slug {
+  padding: 1px 6px;
+  border-radius: var(--cp-radius-xs);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-well);
+  color: var(--cp-text-secondary);
+  font-family: var(--cp-font-mono);
+  font-size: 11.5px;
+}
+
+.ia-provider-key-badge {
+  padding: 2px 8px;
+  border-radius: var(--cp-radius-full);
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--cp-status-partial-border);
+  background: var(--cp-status-partial-bg);
+  color: var(--cp-status-partial-fg);
+}
+
+.ia-provider-key-badge[data-configured="true"] {
+  border-color: var(--cp-status-pass-border);
+  background: var(--cp-status-pass-bg);
+  color: var(--cp-status-pass-fg);
+}
+
+.ia-provider-count-pill {
+  padding: 2px 8px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-subtle);
+  color: var(--cp-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.ia-provider-pool-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.ia-provider-pool-body {
+  padding-top: 8px;
+  border-top: 1px solid var(--cp-border-subtle);
+}
+
+.ia-provider-models-box {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-well);
+}
+
+.ia-provider-models-head {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cp-text-primary);
+}
+
+.ia-provider-models-empty {
+  font-size: 12.5px;
+  color: var(--cp-text-muted);
+}
+
+.ia-provider-models-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ia-provider-model-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-elevated);
+}
+
+.ia-provider-model-row.is-enabled {
+  border-color: var(--cp-accent-border);
+}
+
+.ia-settings-form label.ia-model-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.ia-settings-form label.ia-model-check-label input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--cp-accent-solid);
+}
+
+.ia-model-check-title {
+  color: var(--cp-text-primary);
+}
+
+.ia-model-id-code {
+  padding: 1px 6px;
+  border-radius: var(--cp-radius-xs);
+  background: var(--cp-bg-code);
+  border: 1px solid var(--cp-border-subtle);
+  color: var(--cp-text-secondary);
+  font-family: var(--cp-font-mono);
+  font-size: 11.5px;
+}
+
+.ia-capability-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.interview-app button.ia-cap-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-muted);
+  font-family: var(--cp-font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--cp-dur-fast) var(--cp-ease-out),
+    border-color var(--cp-dur-fast) var(--cp-ease-out),
+    color var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.interview-app button.ia-cap-pill.is-active {
+  border-color: var(--cp-accent-border);
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+  font-weight: 600;
+}
+
+.interview-app button.ia-cap-pill:focus-visible {
+  outline: 2px solid var(--cp-focus-ring);
+  outline-offset: 2px;
+}
+
+.ia-provider-add-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ia-provider-add-model-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ia-settings-danger-zone {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-status-gap-border);
+  background: var(--cp-status-gap-bg);
+}
+
+.ia-settings-danger-copy {
+  display: grid;
+  gap: 4px;
+}
+
+.ia-settings-danger-copy strong {
+  font-size: 13px;
+  color: var(--cp-status-gap-fg);
+}
+
+.ia-settings-danger-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ia-settings-danger-controls input {
+  flex: 1 1 200px;
+  max-width: 280px;
+  padding: 7px 10px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  color: var(--cp-text-primary);
+  font-family: var(--cp-font-mono);
+  font-size: 12.5px;
+}
+
+/* AccountSecuritySection & Developer Tokens Layout Helpers */
+.cp-sec-grid {
+  display: grid;
+  gap: 14px;
+}
+
+.cp-sec-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cp-sec-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-accent-border);
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.cp-sec-tenant-summary {
+  font-size: 12px;
+  color: var(--cp-text-muted);
+  margin-top: 4px;
+}
+
+.cp-sec-pw-form {
+  max-width: 460px;
+}
+
+.cp-sec-dev-form {
+  max-width: 620px;
+}
+
+.cp-sec-dev-grid {
+  display: grid;
+  grid-template-columns: 1fr 120px auto;
+  gap: 10px;
+}
+
+.cp-sec-mint-banner {
+  margin-top: 4px;
+}
+
+.cp-sec-mint-code {
+  margin-left: 8px;
+  user-select: all;
+  font-family: var(--cp-font-mono);
+}
+
+.cp-sec-token-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cp-sec-token-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-default);
+  font-size: 12.5px;
+}
+
+.cp-sec-token-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cp-sec-token-prefix {
+  font-weight: 700;
+  font-family: var(--cp-font-mono);
+}
+
+.cp-sec-token-note {
+  opacity: 0.78;
+}
+
+@media (max-width: 768px) {
+  .ia-settings-layout {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .ia-settings-nav {
+    position: static;
+    padding: 6px;
+    overflow-x: auto;
+  }
+
+  .ia-settings-tablist {
+    flex-direction: row;
+    gap: 6px;
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .interview-app button.ia-settings-nav-btn {
+    width: auto;
+    flex: 1 0 auto;
+    justify-content: center;
+    padding: 8px 12px;
+  }
+
+  .ia-models-routing-grid,
+  .cp-sec-dev-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .ia-settings-heading h1 {

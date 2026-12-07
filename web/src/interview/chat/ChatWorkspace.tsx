@@ -14,7 +14,6 @@ import {
   workspaceStorageKey,
   type BackgroundTaskItem,
 } from "../../api/client";
-import StudyMarkdown from "../../components/StudyMarkdown";
 import { useWorkspaceSession } from "../../components/WorkspaceLogin";
 import { TeachingLayoutComposer } from "../teaching/TeachingLayoutComposer";
 import { useLocale, useT } from "../../i18n";
@@ -22,9 +21,16 @@ import { useScrollbarGutter } from "../../lib/useScrollbarGutter";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon as KitIcon } from "../kit/Icon";
 import { AIThinkingOrb } from "../kit/MotionFeedback";
+import { UnifiedProse } from "../kit/UnifiedProse";
 import { InlineExamTaskCard } from "../tasks/InlineExamTaskCard";
 import { useTaskCenter } from "../tasks/TaskCenterContext";
-import FirstActionStarters from "../onboarding/FirstActionStarters";
+import {
+  FEATURED_EMPTY_SKILLS,
+  getBuiltinSkill,
+  getDefaultSkillParams,
+  matchPressureIntent,
+  type BuiltinSkillSpec,
+} from "./builtinSkills";
 import Composer, { type ComposerMode } from "./Composer";
 import ContextInspector, { type InspectorTab } from "./ContextInspector";
 import {
@@ -36,12 +42,15 @@ import {
   QuestionSearchCard,
   ReportCard,
 } from "./DataCards";
+import { InlinePressureCard } from "./InlinePressureCard";
+import { InlineReferenceCard, isQuestionLinkedReply } from "./InlineReferenceCard";
 import { JdCard, MaterialCard, SaveNote } from "./MaterialCards";
 import { MemoryWritePill } from "./MemoryWritePill";
 import { SessionInterviewChecklistBar } from "./SessionInterviewChecklistBar";
 import { InChatBankCommitCard } from "./InChatBankCommitCard";
 import { mockInterviewProgress } from "./mockInterview";
 import MockInterviewGuide from "./MockInterviewGuide";
+import { SkillIcon } from "./SkillLauncherPopover";
 import {
   chatUrl,
   errorText,
@@ -55,6 +64,7 @@ import {
   workflowCommand,
   workflows,
   type ActiveExamFocus,
+  type ContextAttachment,
   type ExamReviewMode,
   type ImportStagingItem,
   type ImportStagingState,
@@ -62,6 +72,7 @@ import {
   type InterviewerPressure,
   type Message,
   type MockPurpose,
+  type ModelOption,
   type Role,
   type Session,
   type Workflow,
@@ -93,6 +104,29 @@ type ExamConfig = (options: {
 type Props = { renderExamConfig?: ExamConfig };
 type Panel = { intent: Intent | "project"; topic?: string; focus?: number };
 type Question = { id: number; title: string };
+
+interface HeroStageSummary {
+  loaded: boolean;
+  targetRole: string;
+  targetLevel: string;
+  hasProjects: boolean;
+  hasJd: boolean;
+  evidenceTotal: number;
+  todayTask: { id: number; title: string; est_minutes?: number } | null;
+  topGap: { name: string; level: number | null; target_level: number | null } | null;
+}
+
+interface DashboardHeroResponse {
+  workspace?: { target_role?: string | null; target_level?: string | null };
+  stats?: { evidence_total?: number; today_tasks?: number };
+  domains?: Array<{
+    name?: string;
+    level?: number | null;
+    target_level?: number | null;
+    status?: string;
+  }>;
+  today_tasks?: Array<{ id: number; title: string; est_minutes?: number }>;
+}
 
 const roleActions: Record<Role, Panel["intent"]> = {
   interviewer: "practice",
@@ -247,20 +281,36 @@ function Conversation({
 
   const [input, setInput] = useState(() => restore(activeDraftKey));
   const [selectedRole, setLocalRole] = useState<Role | null>(null);
+  const [activeSkill, setActiveSkill] = useState<BuiltinSkillSpec | null>(null);
+  const [skillParams, setSkillParams] = useState<Record<string, string>>({});
+  const [contextAttachments, setContextAttachments] = useState<ContextAttachment[]>([]);
+  const [unpinnedHistory, setUnpinnedHistory] = useState<ContextAttachment[]>([]);
+  const [selectedModel, setSelectedModel] = useState<ModelOption | null>(null);
+  const [heroStage, setHeroStage] = useState<HeroStageSummary>({
+    loaded: false,
+    targetRole: "",
+    targetLevel: "",
+    hasProjects: false,
+    hasJd: false,
+    evidenceTotal: 0,
+    todayTask: null,
+    topGap: null,
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorLike>(null);
   const [palette, setPalette] = useState(params.get("palette") === "1");
-  const [inspectorOpen, setInspectorOpen] = useState(params.get("memory") === "1");
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("memory");
+  const [inspectorOpen, setInspectorOpen] = useState(
+    params.get("memory") === "1" || params.get("inspector") === "1",
+  );
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("prompt");
   const [inspectedMessageId, setInspectedMessageId] = useState<number>();
-  const [pendingMemoryCount, setPendingMemoryCount] = useState(0);
-  const [memoryRefreshKey, setMemoryRefreshKey] = useState(0);
   const [pressure, setPressure] = useState<InterviewerPressure>(() =>
     readPressure(pressureStorageKey),
   );
   const [interruptEnabled, setInterruptEnabled] = useState(
     () => restore(interruptStorageKey) === "1",
   );
+  const [mockPressureWidgetOpen, setMockPressureWidgetOpen] = useState(false);
   const [mockIntroOpen, setMockIntroOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>();
   const [question, setQuestion] = useState<Question>();
@@ -315,8 +365,8 @@ function Conversation({
   const prevDraftKeyRef = useRef(activeDraftKey);
   const activeDraftKeyRef = useRef(activeDraftKey);
   activeDraftKeyRef.current = activeDraftKey;
-  const prevCompletedIdRef = useRef<number | undefined>(undefined);
-  const hasSeenCompletedRef = useRef(false);
+  const appliedPressureMsgsRef = useRef<Set<number>>(new Set());
+  const hydratedPinnedSessionRef = useRef<number | undefined>(undefined);
 
   const latest = [...messages]
     .reverse()
@@ -376,34 +426,110 @@ function Conversation({
     }
   }, [activeDraftKey]);
 
-  // Bump memoryRefreshKey whenever a new assistant reply finishes
+  // Sync inspector open state with InterviewShell topbar button
   useEffect(() => {
-    const latestId = latest?.id;
-    if (!hasSeenCompletedRef.current) {
-      if (session || !sessionId) {
-        hasSeenCompletedRef.current = true;
-        prevCompletedIdRef.current = latestId;
-      }
-      return;
-    }
-    if (latestId && latestId !== prevCompletedIdRef.current) {
-      prevCompletedIdRef.current = latestId;
-      setMemoryRefreshKey((current) => current + 1);
-    }
-  }, [latest?.id, session, sessionId]);
+    if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
+    window.dispatchEvent(
+      new CustomEvent("interview-prompt-inspector-state", { detail: { open: inspectorOpen } }),
+    );
+  }, [inspectorOpen]);
 
   useEffect(() => {
     active.current = true;
-    const openMemory = () => {
-      setInspectorTab("memory");
+    const openPromptInspector = () => {
+      setInspectorTab("prompt");
       setInspectorOpen(true);
     };
-    window.addEventListener("interview-memory-open", openMemory);
+    const togglePromptInspector = () => {
+      setInspectorTab("prompt");
+      setInspectorOpen((cur) => !cur);
+    };
+    window.addEventListener("interview-memory-open", openPromptInspector);
+    window.addEventListener("interview-prompt-inspector-toggle", togglePromptInspector);
     return () => {
       active.current = false;
-      window.removeEventListener("interview-memory-open", openMemory);
+      window.removeEventListener("interview-memory-open", openPromptInspector);
+      window.removeEventListener("interview-prompt-inspector-toggle", togglePromptInspector);
+      window.dispatchEvent(
+        new CustomEvent("interview-prompt-inspector-state", { detail: { open: false } }),
+      );
     };
   }, []);
+
+  // Hydrate pinned context attachments from session context
+  useEffect(() => {
+    if (!session?.id || hydratedPinnedSessionRef.current === session.id) return;
+    hydratedPinnedSessionRef.current = session.id;
+    const pinned = session.context?.pinned_contexts ?? [];
+    if (pinned.length > 0) {
+      setContextAttachments(
+        pinned.map((item, idx) => ({
+          ...item,
+          id: item.id || `${item.kind}:${item.ref_id ?? item.label ?? idx}`,
+          pinned: true,
+        })),
+      );
+    }
+  }, [session?.id, session?.context?.pinned_contexts]);
+
+  // Apply explicit pressure_control.requested_mode once when a reply arrives
+  useEffect(() => {
+    for (const msg of messages) {
+      const requested = msg.pressure_control?.requested_mode;
+      if (
+        msg.role === "assistant" &&
+        requested &&
+        (requested === "gentle" || requested === "realistic" || requested === "stress") &&
+        !appliedPressureMsgsRef.current.has(msg.id)
+      ) {
+        appliedPressureMsgsRef.current.add(msg.id);
+        setPressure(requested);
+        remember(pressureStorageKey, requested);
+      }
+    }
+  }, [messages, pressureStorageKey]);
+
+  // Fetch adaptive empty-state summary lazily on blank /chat
+  useEffect(() => {
+    if (sessionId) return;
+    let current = true;
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+    Promise.all([
+      api.get<DashboardHeroResponse>("/dashboard", ctrl?.signal).catch(() => null),
+      api.get<{ items?: unknown[] }>("/projects", ctrl?.signal).catch(() => null),
+    ]).then(([dash, proj]) => {
+      if (!current) return;
+      const projectsCount = Array.isArray(proj?.items) ? proj.items.length : 0;
+      const domains = Array.isArray(dash?.domains) ? dash.domains : [];
+      const belowTarget = domains
+        .filter((d) => d.status === "BELOW_TARGET" || (typeof d.level === "number" && typeof d.target_level === "number" && d.level < d.target_level))
+        .sort((a, b) => ((b.target_level ?? 0) - (b.level ?? 0)) - ((a.target_level ?? 0) - (a.level ?? 0)));
+      const firstTask = Array.isArray(dash?.today_tasks) && dash.today_tasks.length > 0 ? dash.today_tasks[0] : null;
+      const topGapRaw = belowTarget[0] ?? null;
+      const targetRole = (dash?.workspace?.target_role || "").trim();
+      const targetLevel = (dash?.workspace?.target_level || "").trim();
+      setHeroStage({
+        loaded: true,
+        targetRole,
+        targetLevel,
+        hasProjects: projectsCount > 0,
+        hasJd: Boolean(targetRole || domains.length > 0),
+        evidenceTotal: dash?.stats?.evidence_total ?? 0,
+        todayTask: firstTask,
+        topGap: topGapRaw?.name
+          ? {
+              name: topGapRaw.name,
+              level: topGapRaw.level ?? null,
+              target_level: topGapRaw.target_level ?? null,
+            }
+          : null,
+      });
+    });
+    return () => {
+      current = false;
+      ctrl?.abort();
+    };
+  }, [sessionId]);
 
   const activeStaging = stagingOverride ?? session?.context?.interview_import;
 
@@ -411,6 +537,11 @@ function Conversation({
     setStagingOverride(undefined);
     setPendingFiles([]);
     setCommitCardOpen(false);
+    setActiveSkill(null);
+    setSkillParams({});
+    setContextAttachments([]);
+    setUnpinnedHistory([]);
+    hydratedPinnedSessionRef.current = undefined;
   }, [sessionId]);
 
   useEffect(() => {
@@ -428,10 +559,15 @@ function Conversation({
     setInput("");
     remember(chatDraftKey, "");
     setLocalRole(null);
+    setActiveSkill(null);
+    setSkillParams({});
+    setContextAttachments([]);
+    setUnpinnedHistory([]);
     setPanel(undefined);
     setQuestion(undefined);
     setPalette(false);
     setMockIntroOpen(false);
+    setMockPressureWidgetOpen(false);
     setError(null);
     setPendingFiles([]);
     setStagingOverride(undefined);
@@ -440,11 +576,11 @@ function Conversation({
     pendingSend.current = undefined;
   }, [chatDraftKey, explicitNew, locationKey, navigationType]);
 
-  const queryMemory = params.get("memory") === "1";
+  const queryMemory = params.get("memory") === "1" || params.get("inspector") === "1";
   const queryPalette = params.get("palette") === "1";
   useEffect(() => {
     if (queryMemory) {
-      setInspectorTab("memory");
+      setInspectorTab("prompt");
       setInspectorOpen(true);
     }
   }, [queryMemory]);
@@ -596,15 +732,75 @@ function Conversation({
 
   function closeInspector() {
     setInspectorOpen(false);
-    removeQuery("memory");
+    removeQuery("memory", "inspector");
   }
 
-  function toggleInspectorTab(tab: InspectorTab) {
-    if (inspectorOpen && inspectorTab === tab) {
-      closeInspector();
-    } else {
-      openInspector(tab);
+  function handleSelectSkill(skill: BuiltinSkillSpec, presetPrompt?: string) {
+    setActiveSkill(skill);
+    const defaults = getDefaultSkillParams(skill);
+    if (skill.id === "mock") {
+      defaults.pressure = pressure;
     }
+    setSkillParams(defaults);
+    if (presetPrompt) {
+      put(presetPrompt);
+    }
+    composerTextareaRef.current?.focus?.();
+  }
+
+  function handleClearSkill() {
+    setActiveSkill(null);
+    setSkillParams({});
+  }
+
+  function handleChangeSkillParam(key: string, value: string) {
+    setSkillParams((prev) => ({ ...prev, [key]: value }));
+    if (
+      activeSkill?.id === "mock" &&
+      key === "pressure" &&
+      (value === "gentle" || value === "realistic" || value === "stress")
+    ) {
+      updatePressure(value);
+    }
+  }
+
+  function handleAddContext(item: ContextAttachment) {
+    setContextAttachments((prev) => {
+      if (prev.some((existing) => existing.id === item.id)) return prev;
+      return [...prev, item];
+    });
+    setUnpinnedHistory((prev) => prev.filter((u) => u.id !== item.id));
+  }
+
+  function handleRemoveContext(id: string) {
+    setContextAttachments((prev) => {
+      const removed = prev.find((item) => item.id === id);
+      if (removed?.pinned) {
+        setUnpinnedHistory((hist) => [
+          ...hist.filter((h) => h.id !== id),
+          { ...removed, pinned: false, unpin: true },
+        ]);
+      }
+      return prev.filter((item) => item.id !== id);
+    });
+  }
+
+  function handleTogglePinContext(id: string) {
+    setContextAttachments((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const nextPinned = !item.pinned;
+        if (!nextPinned) {
+          setUnpinnedHistory((hist) => [
+            ...hist.filter((h) => h.id !== id),
+            { ...item, pinned: false, unpin: true },
+          ]);
+        } else {
+          setUnpinnedHistory((hist) => hist.filter((h) => h.id !== id));
+        }
+        return { ...item, pinned: nextPinned };
+      }),
+    );
   }
 
   function withPressureDirective(prompt: string) {
@@ -678,6 +874,19 @@ function Conversation({
     details: {
       projectId?: number;
       questionId?: number;
+      actionOverride?: string;
+      modelId?: string;
+      activeSkill?: string;
+      skillParams?: Record<string, string>;
+      contextAttachments?: Array<{
+        kind: string;
+        ref_id?: string | number;
+        label: string;
+        url?: string;
+        content_preview?: string;
+        pinned?: boolean;
+        unpin?: boolean;
+      }>;
       mock?: { run: WorkflowRun; purpose: MockPurpose };
       examReview?: {
         examId: number;
@@ -693,10 +902,18 @@ function Conversation({
       action:
         details.mock?.purpose === "mock_answer"
           ? "critique"
-          : studyAction(role, content, details.questionId),
+          : details.actionOverride ?? studyAction(role, content, details.questionId),
       mode: "auto",
       project_id: details.projectId,
       agent_question_id: details.questionId,
+      ...(details.modelId ? { model_id: details.modelId } : {}),
+      ...(details.activeSkill ? { active_skill: details.activeSkill } : {}),
+      ...(details.skillParams && Object.keys(details.skillParams).length > 0
+        ? { skill_params: details.skillParams }
+        : {}),
+      ...(details.contextAttachments?.length
+        ? { context_attachments: details.contextAttachments }
+        : {}),
       ...(details.examReview
         ? {
             exam_id: details.examReview.examId,
@@ -732,6 +949,19 @@ function Conversation({
     options: {
       projectId?: number;
       questionId?: number;
+      actionOverride?: string;
+      modelId?: string;
+      activeSkill?: string;
+      skillParams?: Record<string, string>;
+      contextAttachments?: Array<{
+        kind: string;
+        ref_id?: string | number;
+        label: string;
+        url?: string;
+        content_preview?: string;
+        pinned?: boolean;
+        unpin?: boolean;
+      }>;
       fromComposer?: boolean;
       mock?: { run: WorkflowRun; purpose: MockPurpose };
       examReview?: {
@@ -1037,7 +1267,17 @@ function Conversation({
   }
 
   async function send() {
-    if ((!input.trim() && pendingFiles.length === 0) || unavailable || generating || busy) return;
+    if (
+      (!input.trim() &&
+        pendingFiles.length === 0 &&
+        contextAttachments.length === 0 &&
+        !activeSkill) ||
+      unavailable ||
+      generating ||
+      busy
+    ) {
+      return;
+    }
     const raw = input.trim();
 
     if (pendingFiles.length > 0) {
@@ -1115,8 +1355,75 @@ function Conversation({
       });
       return;
     }
-    const parsed = parsePrompt(raw, selectedRole);
-    const isExplicitCoachReset = /^\/coach(?:\s|$)/i.test(raw.trim());
+
+    const outgoingContexts = [
+      ...contextAttachments.map((c) => ({
+        kind: c.kind,
+        ref_id: c.ref_id ?? c.id,
+        label: c.label,
+        ...(c.url ? { url: c.url } : {}),
+        ...(c.content_preview ? { content_preview: c.content_preview } : {}),
+        pinned: Boolean(c.pinned),
+      })),
+      ...unpinnedHistory.map((u) => ({
+        kind: u.kind,
+        ref_id: u.ref_id ?? u.id,
+        label: u.label,
+        pinned: false,
+        unpin: true,
+      })),
+    ];
+
+    const slashSkillMatch = !activeSkill ? /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(raw) : null;
+    const inlineSkill = slashSkillMatch ? getBuiltinSkill(slashSkillMatch[1]) : undefined;
+    const effectiveSkill = activeSkill ?? inlineSkill ?? null;
+    const effectiveSkillParams = activeSkill
+      ? skillParams
+      : inlineSkill
+        ? getDefaultSkillParams(inlineSkill)
+        : undefined;
+
+    if (effectiveSkill) {
+      const userBody = activeSkill ? raw : (slashSkillMatch?.[2] ?? "").trim();
+      const effectiveContent =
+        userBody ||
+        (english ? effectiveSkill.defaultPromptEn : effectiveSkill.defaultPromptZh);
+      if (
+        await sendMessage(effectiveContent, effectiveSkill.defaultRole, {
+          fromComposer: true,
+          actionOverride: effectiveSkill.defaultAction,
+          modelId: selectedModel?.id,
+          activeSkill: effectiveSkill.id,
+          skillParams: effectiveSkillParams,
+          contextAttachments: outgoingContexts.length > 0 ? outgoingContexts : undefined,
+          examReview: activeReportId
+            ? {
+                examId: activeReportId,
+                examOrderNo: activeExamFocus?.orderNo ?? null,
+                reviewMode,
+                rubricCriterion: activeExamFocus?.rubricCriterion ?? null,
+              }
+            : undefined,
+        })
+      ) {
+        setPalette(false);
+        setActiveSkill(null);
+        setSkillParams({});
+        setContextAttachments((prev) => prev.filter((c) => c.pinned));
+        setUnpinnedHistory([]);
+      }
+      return;
+    }
+
+    const effectiveRaw =
+      raw ||
+      (contextAttachments.length > 0
+        ? english
+          ? `Please review the attached context: ${contextAttachments.map((c) => c.label).join(", ")}`
+          : `请结合已挂载的上下文进行分析：${contextAttachments.map((c) => c.label).join("、")}`
+        : "");
+    const parsed = parsePrompt(effectiveRaw, selectedRole);
+    const isExplicitCoachReset = /^\/coach(?:\s|$)/i.test(effectiveRaw.trim());
     if (parsed.kind === "select") {
       showRole(parsed.role);
       if (
@@ -1167,6 +1474,8 @@ function Conversation({
     if (
       await sendMessage(parsed.content, parsed.role, {
         fromComposer: true,
+        modelId: selectedModel?.id,
+        contextAttachments: outgoingContexts.length > 0 ? outgoingContexts : undefined,
         examReview: activeReportId
           ? {
               examId: activeReportId,
@@ -1178,6 +1487,8 @@ function Conversation({
       })
     ) {
       setPalette(false);
+      setContextAttachments((prev) => prev.filter((c) => c.pinned));
+      setUnpinnedHistory([]);
       if (parsed.intent === visiblePanel?.intent) setPanel(undefined);
     }
   }
@@ -1316,7 +1627,7 @@ function Conversation({
           liveMockConditional?.transition === "CONVERGE_TO_REPORT",
       )}
       pressure={pressure}
-      onOpenPressure={() => openInspector("pressure")}
+      onOpenPressure={() => setMockPressureWidgetOpen((cur) => !cur)}
       onFocusComposer={() => composerTextareaRef.current?.focus?.()}
       onCloseIntro={
         !mockGuideRun
@@ -1501,59 +1812,138 @@ function Conversation({
 
               {mockGuideRun && mockGuideElement}
 
-              {isMinimalEmpty && (
-                <section
-                  className="ia-minimal-hero"
-                  data-testid="minimal-chat-hero"
-                  aria-label={label("开始对话", "Start conversation")}
-                >
-                  <h1>{label("今天想从哪场面试开始？", "What should we practice today?")}</h1>
-                  <p>
-                    {label(
-                      "直接提问，或一键发起 AI 实时出卷与模拟面试。按 / 或点击左下角 + 可随时调出工具。",
-                      "Ask anything directly, or launch an AI Live Exam or Mock Interview. Type / or click + for tools.",
-                    )}
-                  </p>
-                  <div className="ia-minimal-hero-chips">
-                    <button
-                      type="button"
-                      className="ia-minimal-hero-chip"
-                      onClick={() => open("exam")}
-                    >
-                      <KitIcon name="sparkles" size={14} />
-                      <span>{label("AI 实时出卷 · RAG / Agent", "AI Live Exam · RAG / Agent")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="ia-minimal-hero-chip"
-                      onClick={() => handleModeChange("mock")}
-                    >
-                      <KitIcon name="target" size={14} />
-                      <span>{label("开始一场模拟面试", "Start a mock interview")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="ia-minimal-hero-chip"
-                      onClick={() => open("jd")}
-                    >
-                      <KitIcon name="file" size={14} />
-                      <span>{label("粘贴 JD 对标能力差距", "Paste JD to benchmark gaps")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="ia-minimal-hero-chip"
-                      onClick={() => composerFileInputRef.current?.click()}
-                    >
-                      <KitIcon name="paperclip" size={14} />
-                      <span>{label("上传面经截图 / 文档逐题精讲", "Upload interview notes / screenshots")}</span>
-                    </button>
-                  </div>
-                  <FirstActionStarters
-                    onStartLiveExam={() => open("exam")}
-                    onStartMock={() => handleModeChange("mock")}
-                  />
-                </section>
+              {mockPressureWidgetOpen && (
+                <InlinePressureCard
+                  pressure={pressure}
+                  onPressureChange={updatePressure}
+                  interruptEnabled={interruptEnabled}
+                  onInterruptEnabledChange={updateInterruptEnabled}
+                />
               )}
+
+              {isMinimalEmpty && (() => {
+                const isColdStart =
+                  !heroStage.hasProjects &&
+                  !heroStage.hasJd &&
+                  !heroStage.todayTask &&
+                  heroStage.evidenceTotal === 0;
+                const profileSkill = getBuiltinSkill("profile");
+                const planSkill = getBuiltinSkill("plan");
+                const drillSkill = getBuiltinSkill("drill");
+                return (
+                  <section
+                    className="ia-minimal-hero cp-v5-empty-hero"
+                    data-testid="minimal-chat-hero"
+                    data-hero-stage={isColdStart ? "cold_start" : "personalized"}
+                    aria-label={label("开始对话", "Start conversation")}
+                  >
+                    <h1>
+                      {isColdStart
+                        ? label("先建立你的专属面试档案", "Build your personal interview profile")
+                        : heroStage.targetRole
+                          ? label(
+                              `冲刺 ${heroStage.targetRole}${heroStage.targetLevel ? ` · ${heroStage.targetLevel}` : ""}`,
+                              `Prep for ${heroStage.targetRole}${heroStage.targetLevel ? ` · ${heroStage.targetLevel}` : ""}`,
+                            )
+                          : label("继续你的定向面试备战", "Continue your interview prep")}
+                    </h1>
+                    <p>
+                      {isColdStart
+                        ? label(
+                            "导入简历、GitHub 项目或目标 JD，CareerPilot 会立即生成针对你的追问与出卷基准。",
+                            "Import your resume, GitHub repo, or target JD so CareerPilot tailors every drill and interview.",
+                          )
+                        : label(
+                            "按 / 调出 11 项面试 Agent 技能，或按 @ 挂载项目、题库与外部链接开始训练。",
+                            "Type / for 11 interview Agent skills, or @ to attach projects, questions & links.",
+                          )}
+                    </p>
+
+                    {isColdStart ? (
+                      <button
+                        type="button"
+                        className="cp-hero-cold-cta"
+                        data-testid="empty-hero-profile-cta"
+                        onClick={() => {
+                          if (profileSkill) handleSelectSkill(profileSkill);
+                        }}
+                      >
+                        <SkillIcon icon="folder-git" size={15} />
+                        <span>
+                          {label(
+                            "启动 /profile 背景与项目扫描 · 零表单建立档案 →",
+                            "Launch /profile Scanner · Build profile with zero forms →",
+                          )}
+                        </span>
+                      </button>
+                    ) : (
+                      (heroStage.todayTask || heroStage.topGap) && (
+                        <button
+                          type="button"
+                          className="cp-hero-prep-capsule"
+                          data-testid="empty-hero-prep-capsule"
+                          onClick={() => {
+                            if (heroStage.todayTask && planSkill) {
+                              handleSelectSkill(
+                                planSkill,
+                                english
+                                  ? `Let's start today's prep task: ${heroStage.todayTask.title}`
+                                  : `开始今日备战任务：${heroStage.todayTask.title}`,
+                              );
+                            } else if (heroStage.topGap && drillSkill) {
+                              handleSelectSkill(
+                                drillSkill,
+                                english
+                                  ? `Run a targeted weakness drill on ${heroStage.topGap.name}`
+                                  : `针对我当前薄弱项「${heroStage.topGap.name}」进行专项突破`,
+                              );
+                            }
+                          }}
+                        >
+                          <span className="cp-hero-capsule-dot" aria-hidden="true" />
+                          <strong>
+                            {heroStage.todayTask
+                              ? label("今日备战计划", "Today's Plan")
+                              : label("优先短板攻坚", "Top Gap Focus")}
+                          </strong>
+                          <span className="cp-hero-capsule-text">
+                            {heroStage.todayTask
+                              ? `${heroStage.todayTask.title}${heroStage.todayTask.est_minutes ? ` · ${heroStage.todayTask.est_minutes}m` : ""}`
+                              : heroStage.topGap
+                                ? `${heroStage.topGap.name}${heroStage.topGap.level != null && heroStage.topGap.target_level != null ? ` (L${heroStage.topGap.level} → L${heroStage.topGap.target_level})` : ""}`
+                                : ""}
+                          </span>
+                          <span className="cp-hero-capsule-arrow" aria-hidden="true">→</span>
+                        </button>
+                      )
+                    )}
+
+                    <div
+                      className="cp-hero-skills-grid"
+                      data-testid="empty-hero-core-skills"
+                    >
+                      {FEATURED_EMPTY_SKILLS.map((skill) => (
+                        <button
+                          key={skill.id}
+                          type="button"
+                          className="cp-hero-skill-bar"
+                          data-testid={`hero-skill-${skill.id}`}
+                          onClick={() => handleSelectSkill(skill)}
+                        >
+                          <span className="ia-minimal-tool-icon" aria-hidden="true">
+                            <SkillIcon icon={skill.icon} size={15} />
+                          </span>
+                          <span className="ia-minimal-tool-copy">
+                            <strong>{label(skill.titleZh, skill.titleEn)}</strong>
+                            <small>{label(skill.descriptionZh, skill.descriptionEn)}</small>
+                          </span>
+                          <code className="cp-skill-cmd-badge">{skill.command}</code>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                );
+              })()}
 
               {invalidId && (
                 <p role="alert">
@@ -1663,6 +2053,15 @@ function Conversation({
                     ? ` · ${Math.round(cacheHitRate * 100)}% cached`
                     : "";
                 const moreOpen = moreMenuMessageId === message.id;
+                const matchedUserPressure = user ? matchPressureIntent(user.content) : null;
+                const showInlinePressure =
+                  message.status !== "generating" &&
+                  (Boolean(message.pressure_control?.open_widget) ||
+                    Boolean(matchedUserPressure?.open_widget));
+                const showInlineReference = isQuestionLinkedReply(message, user);
+                const hasMoreActions = Boolean(
+                  text && !message.workflow && message.status === "completed" && sessionId,
+                );
 
                 return (
                   <article
@@ -1727,12 +2126,30 @@ function Conversation({
 
                     {text && (
                       <div className="ia-chat-prose">
-                        {message.status === "generating" ? (
-                          <p className="ia-chat-stream">{text}</p>
-                        ) : (
-                          <StudyMarkdown text={text} allowLinks={false} />
-                        )}
+                        <UnifiedProse
+                          text={text}
+                          streaming={message.status === "generating"}
+                          allowLinks={false}
+                        />
                       </div>
+                    )}
+
+                    {showInlinePressure && (
+                      <InlinePressureCard
+                        pressure={pressure}
+                        onPressureChange={updatePressure}
+                        interruptEnabled={interruptEnabled}
+                        onInterruptEnabledChange={updateInterruptEnabled}
+                        requestedMode={
+                          message.pressure_control?.requested_mode ??
+                          matchedUserPressure?.requested_mode
+                        }
+                        messageId={message.id}
+                      />
+                    )}
+
+                    {showInlineReference && (
+                      <InlineReferenceCard message={message} isDeveloper={isDeveloper} />
                     )}
 
                     {inventory && (
@@ -1765,7 +2182,7 @@ function Conversation({
                             key={prop.invocation_id}
                             proposal={prop}
                             disabled={unavailable}
-                            onUpdated={() => setMemoryRefreshKey((c) => c + 1)}
+                            onUpdated={() => void refresh().catch(() => {})}
                           />
                         ))}
                       </div>
@@ -1774,8 +2191,8 @@ function Conversation({
                     {message.status === "completed" && message.memory_events?.length ? (
                       <MemoryWritePill
                         events={message.memory_events}
-                        onOpenMemory={() => openInspector("memory")}
-                        onMutated={() => setMemoryRefreshKey((c) => c + 1)}
+                        onOpenMemory={() => openInspector("prompt", message.id)}
+                        onMutated={() => void refresh().catch(() => {})}
                       />
                     ) : null}
 
@@ -1877,79 +2294,60 @@ function Conversation({
                               )}
                             />
                           )}
-                          <div className="ia-minimal-more-wrap">
-                            <button
-                              type="button"
-                              className="ia-minimal-action-btn"
-                              aria-expanded={moreOpen}
-                              aria-label={label("更多操作", "More actions")}
-                              onClick={() =>
-                                setMoreMenuMessageId((cur) =>
-                                  cur === message.id ? null : message.id,
-                                )
-                              }
-                            >
-                              <span>{label("更多 ···", "More ···")}</span>
-                            </button>
-                            {moreOpen && (
-                              <div className="ia-minimal-more-menu" role="menu">
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setMoreMenuMessageId(null);
-                                    openInspector("trace", message.id);
-                                  }}
-                                >
-                                  {label("执行轨迹", "Execution trace")}
-                                </button>
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setMoreMenuMessageId(null);
-                                    openInspector("reference", message.id);
-                                  }}
-                                >
-                                  {label("完整解析", "Full reference")}
-                                </button>
-                                {text && !message.workflow && message.status === "completed" && sessionId && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      role="menuitem"
-                                      onClick={() => {
-                                        setMoreMenuMessageId(null);
-                                        open("practice", undefined, message.id);
-                                      }}
-                                    >
-                                      {t("interview.message.practice")}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      role="menuitem"
-                                      onClick={() => {
-                                        setMoreMenuMessageId(null);
-                                        open("quiz", undefined, message.id);
-                                      }}
-                                    >
-                                      {t("interview.message.quiz")}
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            )}
-                          </div>
+                          {hasMoreActions && (
+                            <div className="ia-minimal-more-wrap">
+                              <button
+                                type="button"
+                                className="ia-minimal-action-btn"
+                                aria-expanded={moreOpen}
+                                aria-label={label("更多操作", "More actions")}
+                                onClick={() =>
+                                  setMoreMenuMessageId((cur) =>
+                                    cur === message.id ? null : message.id,
+                                  )
+                                }
+                              >
+                                <span>{label("更多 ···", "More ···")}</span>
+                              </button>
+                              {moreOpen && (
+                                <div className="ia-minimal-more-menu" role="menu">
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setMoreMenuMessageId(null);
+                                      open("practice", undefined, message.id);
+                                    }}
+                                  >
+                                    {t("interview.message.practice")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setMoreMenuMessageId(null);
+                                      open("quiz", undefined, message.id);
+                                    }}
+                                  >
+                                    {t("interview.message.quiz")}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <button
                           type="button"
                           className="ia-minimal-reply-meta cp-tabular"
-                          onClick={() => openInspector("trace", message.id)}
-                          title={label("查看执行轨迹", "Inspect execution trace")}
+                          data-testid={`reply-prompt-meta-${message.id}`}
+                          onClick={() => openInspector("prompt", message.id)}
+                          title={label("查看当轮 Prompt 拼装明细", "Inspect turn Prompt Assembly")}
                         >
                           {modelName || roleTitle}
                           {durationLabel ? ` · ${durationLabel}` : ""}
                           {cacheHitBadge}
+                          {" · "}
+                          {label("查看当轮 Prompt ↗", "View turn Prompt ↗")}
                         </button>
                       </footer>
                     )}
@@ -2185,6 +2583,19 @@ function Conversation({
             onAddFiles={handleAddFiles}
             onRemoveFile={handleRemoveFile}
             fileInputRef={composerFileInputRef}
+            activeSkill={activeSkill}
+            skillParams={skillParams}
+            onSelectSkill={(skill) => handleSelectSkill(skill)}
+            onClearSkill={handleClearSkill}
+            onChangeSkillParam={handleChangeSkillParam}
+            contextAttachments={contextAttachments}
+            onAddContext={handleAddContext}
+            onRemoveContext={handleRemoveContext}
+            onTogglePinContext={handleTogglePinContext}
+            selectedModel={selectedModel}
+            onSelectModel={setSelectedModel}
+            sessionId={sessionId}
+            sessionModelId={session?.context?.active_model_id ?? null}
             interrupt={() => {
               if (generating) void changeReply(generating, "interrupt");
             }}
@@ -2193,8 +2604,6 @@ function Conversation({
             pressure={pressure}
             inspectorOpen={inspectorOpen}
             inspectorTab={inspectorTab}
-            onTogglePressure={() => toggleInspectorTab("pressure")}
-            onOpenMemory={() => toggleInspectorTab("memory")}
             examActive={visiblePanel?.intent === "exam"}
             onToggleExam={() => {
               if (visiblePanel?.intent === "exam") setPanel(undefined);
@@ -2259,15 +2668,12 @@ function Conversation({
           tab={inspectorTab}
           onTabChange={setInspectorTab}
           onClose={closeInspector}
-          sources={latest?.sources ?? []}
-          memoryRefreshKey={memoryRefreshKey}
-          pendingMemoryCount={pendingMemoryCount}
-          onPendingCountChange={setPendingMemoryCount}
           inspectedMessage={inspectedMessage}
-          pressure={pressure}
-          onPressureChange={updatePressure}
-          interruptEnabled={interruptEnabled}
-          onInterruptEnabledChange={updateInterruptEnabled}
+          onMemoryEvicted={() => {
+            if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+              window.dispatchEvent(new Event("interview-context-changed"));
+            }
+          }}
         />
       </div>
     </section>

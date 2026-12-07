@@ -21,6 +21,7 @@
   --cp-font-size-md: 0.9375rem;
   --cp-font-size-lg: 1.375rem;
   --cp-font-size-hero: clamp(1.75rem, 2.7vw, 2.375rem);
+  --cp-prose-measure: 72ch;
 
   /* Ceramic Light Surfaces */
   --cp-bg-canvas: #f6f5f0;
@@ -41,6 +42,7 @@
 
   /* Ink & Text */
   --cp-text-primary: #18181b;
+  --cp-prose-body: #27272a;
   --cp-text-secondary: #52525b;
   --cp-text-muted: #63636d;
   --cp-text-placeholder: #63636d;
@@ -145,6 +147,8 @@
 
   /* Dark Ink & Text */
   --cp-text-primary: #f4f4f6;
+  --cp-prose-body: #d4d4dc;
+  --cp-prose-measure: 72ch;
   --cp-text-secondary: #b4b4c0;
   --cp-text-muted: #9898aa;
   --cp-text-placeholder: #8e8ea0;

@@ -23,6 +23,7 @@ from app.api.v1 import (
     bank,
     benchmark,
     career_assets,
+    curation,
     dashboard,
     evolution,
     exams,
@@ -33,6 +34,7 @@ from app.api.v1 import (
     learning_memory,
     learning_projects,
     memory,
+    model_registry,
     observatory,
     onboarding,
     ops,
@@ -199,6 +201,8 @@ app.include_router(learning_memory.router, prefix="/api/v1")
 app.include_router(retest_mappings.router, prefix="/api/v1")
 app.include_router(feedback.router, prefix="/api/v1")
 app.include_router(tasks.router, prefix="/api/v1")
+app.include_router(curation.router, prefix="/api/v1")
+app.include_router(model_registry.router, prefix="/api/v1")
 app.include_router(audio.router, prefix="/api/v1")
 app.include_router(tool_invocations.router, prefix="/api/v1")
 app.include_router(metrics_api.router)

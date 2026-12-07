@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,9 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.platform.i18n.core import message as localized_message
 from app.api.deps import get_workspace
 from app.db import get_session
+from app.models.memory import MemoryItem
 from app.models.project import Project, ProjectFinding, ProjectScan
 from app.models.project_resume import ProjectResumeDraft
 from app.models.workspace import Workspace
+from app.domains.project.ephemeral_scanner import scan_ephemeral_upload_bytes, scan_external_project_url
 from app.domains.project.static_analyzer import coverage_for_scan
 from app.domains.project.context import project_kind, project_profile
 
@@ -272,6 +274,269 @@ async def delete_project(
             step.status='CANCELLED';step.fencing_token+=1;step.lease_owner=None;step.lease_expires_at=None
     await session.commit()
     return {"deleted": True, "id": project_id}
+
+
+class ProjectScanUrlIn(BaseModel):
+    url: str = Field(min_length=4, max_length=2048)
+    role_hint: str | None = Field(default=None, max_length=160)
+    name: str | None = Field(default=None, max_length=120)
+
+
+async def _upsert_scanned_project_and_memories(
+    session: AsyncSession,
+    ws: Workspace,
+    dossier: dict,
+    *,
+    project_id: int | None = None,
+    repo_url: str = "",
+    owner: str = "",
+    repo: str = "",
+    kind: str = "ephemeral_upload",
+    name_override: str | None = None,
+) -> tuple[Project, list[dict]]:
+    now = datetime.now(timezone.utc)
+    project_name = (name_override or "").strip() or dossier["name"]
+    p: Project | None = None
+    if project_id is not None:
+        p = await _get_project(session, ws, project_id)
+    elif repo_url:
+        p = (
+            await session.execute(
+                select(Project).where(
+                    Project.workspace_id == ws.id,
+                    Project.repo_url == repo_url,
+                    Project.archived_at.is_(None),
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+    else:
+        p = (
+            await session.execute(
+                select(Project).where(
+                    Project.workspace_id == ws.id,
+                    Project.name == project_name,
+                    Project.archived_at.is_(None),
+                    func.coalesce(Project.meta["kind"].as_string(), "") == kind,
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+
+    existing_meta = dict(p.meta or {}) if p else {}
+    merged_profile = {**(project_profile(p) if p else {}), **(dossier.get("profile") or {})}
+    next_meta = {
+        **existing_meta,
+        "kind": kind,
+        "description": dossier.get("summary") or existing_meta.get("description") or "",
+        "profile": merged_profile,
+        "profile_version": int(existing_meta.get("profile_version") or 0) + 1,
+        "profile_updated_at": now.isoformat(),
+        "stack": list(dossier.get("stack") or []),
+        "key_highlights": list(dossier.get("key_highlights") or []),
+        "interview_probes": list(dossier.get("interview_probes") or []),
+        "file_tree_sample": list(dossier.get("file_tree_sample") or []),
+        "source_kind": dossier.get("source_kind"),
+        "source_filename": dossier.get("source_filename"),
+        "source_url": repo_url or existing_meta.get("source_url"),
+        "file_kind": dossier.get("file_kind"),
+        "fetch_mode": dossier.get("fetch_mode"),
+        "raw_file_persisted": False,
+    }
+    if p is None:
+        p = Project(
+            workspace_id=ws.id,
+            name=project_name[:255],
+            repo_url=repo_url,
+            owner=owner[:255],
+            repo=repo[:255],
+            branch=str(dossier.get("default_branch") or ("main" if repo_url else ""))[:128],
+            status="SUCCESS",
+            last_scanned_at=now,
+            meta=next_meta,
+        )
+        session.add(p)
+        await session.flush()
+    else:
+        p.name = project_name[:255]
+        if repo_url:
+            p.repo_url = repo_url
+        if owner:
+            p.owner = owner[:255]
+        if repo:
+            p.repo = repo[:255]
+        p.status = "SUCCESS"
+        p.last_scanned_at = now
+        p.meta = next_meta
+        await session.flush()
+
+    memories_updated: list[dict] = []
+    for entry in dossier.get("memories") or []:
+        slot_key = str(entry.get("slot_key") or "")[:64] or None
+        content = str(entry.get("content") or "").strip()
+        if not content:
+            continue
+        existing_mem = None
+        if slot_key:
+            existing_mem = (
+                await session.execute(
+                    select(MemoryItem).where(
+                        MemoryItem.workspace_id == ws.id,
+                        MemoryItem.mtype == "ProjectUnderstanding",
+                        MemoryItem.slot_key == slot_key,
+                        MemoryItem.status == MemoryItem.STATUS_ACTIVE,
+                    ).limit(1)
+                )
+            ).scalar_one_or_none()
+        mem_meta = {
+            "project_id": p.id,
+            "project_name": p.name,
+            "source_kind": dossier.get("source_kind"),
+            "raw_file_persisted": False,
+        }
+        if existing_mem is not None:
+            existing_mem.content = content
+            existing_mem.tier = MemoryItem.TIER_LONG_TERM
+            existing_mem.importance = float(entry.get("importance") or 0.85)
+            existing_mem.updated_at = now
+            existing_mem.confirmed_at = existing_mem.confirmed_at or now
+            existing_mem.freshness = "CURRENT"
+            existing_mem.revision = int(existing_mem.revision or 1) + 1
+            existing_mem.meta = {**(existing_mem.meta or {}), **mem_meta}
+            mem_row = existing_mem
+        else:
+            mem_row = MemoryItem(
+                workspace_id=ws.id,
+                mtype="ProjectUnderstanding",
+                content=content,
+                tier=MemoryItem.TIER_LONG_TERM,
+                slot_key=slot_key,
+                importance=float(entry.get("importance") or 0.85),
+                source="AI_AUTO",
+                source_ref=f"project-scan:{p.id}",
+                status=MemoryItem.STATUS_ACTIVE,
+                confirmed_at=now,
+                freshness="CURRENT",
+                meta=mem_meta,
+            )
+            session.add(mem_row)
+            await session.flush()
+        memories_updated.append({
+            "id": mem_row.id,
+            "mtype": mem_row.mtype,
+            "tier": mem_row.tier,
+            "slot_key": mem_row.slot_key,
+            "content": mem_row.content,
+            "status": mem_row.status,
+        })
+    await session.commit()
+    return p, memories_updated
+
+
+@router.post("/projects/scan-ephemeral-upload")
+async def scan_ephemeral_upload(
+    file: UploadFile = File(...),
+    role_hint: str | None = Form(default=None),
+    project_id: int | None = Form(default=None),
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    raw_buf: bytearray | None = None
+    try:
+        raw_bytes = await file.read()
+        raw_buf = bytearray(raw_bytes)
+        del raw_bytes
+        dossier = scan_ephemeral_upload_bytes(
+            file.filename or "upload.txt",
+            bytes(raw_buf),
+            role_hint=role_hint or ws.target_role,
+            workspace_id=ws.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        if raw_buf is not None:
+            if len(raw_buf):
+                raw_buf[:] = b"\x00" * len(raw_buf)
+            raw_buf.clear()
+        await file.close()
+
+    project, memories_updated = await _upsert_scanned_project_and_memories(
+        session, ws, dossier, project_id=project_id, kind="ephemeral_upload",
+    )
+    return {
+        "project": _project_view(project),
+        "dossier": dossier,
+        "memories_updated": memories_updated,
+        "raw_file_persisted": False,
+    }
+
+
+@router.post("/projects/scan-url")
+async def scan_project_url(
+    body: ProjectScanUrlIn,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    try:
+        dossier = await scan_external_project_url(
+            body.url,
+            role_hint=body.role_hint or ws.target_role,
+            workspace_id=ws.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    project, memories_updated = await _upsert_scanned_project_and_memories(
+        session,
+        ws,
+        dossier,
+        repo_url=dossier.get("repo_url") or body.url.strip(),
+        owner=dossier.get("owner") or "",
+        repo=dossier.get("repo") or "",
+        kind=dossier.get("provider") or "portfolio",
+        name_override=body.name,
+    )
+    return {
+        "project": _project_view(project),
+        "dossier": dossier,
+        "memories_updated": memories_updated,
+    }
+
+
+@router.post("/projects/{project_id}/resync")
+async def resync_project(
+    project_id: int,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    p = await _get_project(session, ws, project_id)
+    source_url = (p.repo_url or (p.meta or {}).get("source_url") or "").strip()
+    if not source_url:
+        raise HTTPException(status_code=422, detail="该项目未绑定在线链接，无法执行同步")
+    try:
+        dossier = await scan_external_project_url(
+            source_url,
+            role_hint=ws.target_role,
+            workspace_id=ws.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    project, memories_updated = await _upsert_scanned_project_and_memories(
+        session,
+        ws,
+        dossier,
+        project_id=p.id,
+        repo_url=dossier.get("repo_url") or source_url,
+        owner=dossier.get("owner") or p.owner,
+        repo=dossier.get("repo") or p.repo,
+        kind=dossier.get("provider") or project_kind(p),
+        name_override=p.name,
+    )
+    return {
+        "project": _project_view(project),
+        "dossier": dossier,
+        "memories_updated": memories_updated,
+    }
 
 
 @router.get("/projects/{project_id}/scans")

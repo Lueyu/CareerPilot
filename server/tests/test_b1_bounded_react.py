@@ -41,6 +41,9 @@ def test_b1_five_read_only_tools_whitelist_and_idempotency():
         "get_user_memory",
         "list_recent_exams",
         "get_exam_detail",
+        "get_study_plan_status",
+        "get_competency_gaps",
+        "get_project_dossier",
     ]
     assert AGENT_TOOLS_VERSION == "k4-v2"
     for lang in ("zh-CN", "en"):

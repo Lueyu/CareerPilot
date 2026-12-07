@@ -5,8 +5,8 @@ import {
   type KnowledgeDocumentDetail,
   type KnowledgeDocumentItem,
 } from '../../api/knowledge';
-import StudyMarkdown from '../../components/StudyMarkdown';
 import { useWorkspaceSession } from '../../components/WorkspaceLogin';
+import { UnifiedProse } from '../kit/UnifiedProse';
 import DeveloperRagDrawer from './DeveloperRagDrawer';
 import { ButtonLink, chatLink } from './ui';
 import './knowledge.css';
@@ -138,11 +138,11 @@ export default function KnowledgeBaseWorkspace() {
   }
 
   return (
-    <section className="ial-panel" aria-label="多格式个人知识库" style={{ marginBottom: 18 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+    <section className="ial-panel cp-kb-panel" aria-label="多格式个人知识库">
+      <div className="cp-kb-head-row">
         <div>
-          <h2 style={{ margin: '0 0 4px', fontSize: 16 }}>多格式参考资料库</h2>
-          <p style={{ margin: 0, fontSize: 12.5, opacity: 0.76 }}>
+          <h2 className="cp-kb-heading">多格式参考资料库</h2>
+          <p className="cp-kb-subtitle">
             导入技术书籍、面经文档、架构讲义或源码文件，在对话中随时提问并定位原文出处。
           </p>
         </div>
@@ -152,7 +152,7 @@ export default function KnowledgeBaseWorkspace() {
           placeholder="搜索已导入文档…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          style={{ padding: '7px 12px', borderRadius: 10, border: '1px solid var(--cp-border-default, #d7d5ce)', fontSize: 13 }}
+          className="cp-kb-search-input"
         />
       </div>
 
@@ -192,7 +192,7 @@ export default function KnowledgeBaseWorkspace() {
       </div>
 
       {err && (
-        <p role="alert" style={{ color: '#b91c1c', fontSize: 12.5, marginTop: 10 }}>
+        <p role="alert" className="cp-kb-error">
           {err}
         </p>
       )}
@@ -221,7 +221,7 @@ export default function KnowledgeBaseWorkspace() {
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                <div className="cp-kb-row-actions">
                   {doc.status === 'READY' && (
                     <button
                       type="button"
@@ -260,16 +260,16 @@ export default function KnowledgeBaseWorkspace() {
           <div className="cp-kb-reader-card">
             <div className="cp-kb-reader-head">
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div className="cp-kb-reader-title-group">
                   <button type="button" className="ial-button" onClick={closeReader}>
                     ← 返回资料列表
                   </button>
                   <span className="cp-kb-format-pill">{detail.format_label}</span>
-                  <strong style={{ fontSize: 16 }}>{detail.title}</strong>
+                  <strong className="cp-kb-reader-title">{detail.title}</strong>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div className="cp-kb-reader-actions">
                 <ButtonLink to={chatLink('review', `结合知识库里的《${detail.title}》讲解重点`)} primary>
                   围绕本文提问 →
                 </ButtonLink>
@@ -297,8 +297,8 @@ export default function KnowledgeBaseWorkspace() {
               </div>
             )}
 
-            <div className="ia-chat-prose">
-              <StudyMarkdown text={detail.clean_markdown || '暂无正文内容。'} allowLinks={false} />
+            <div className="cp-kb-reader-prose">
+              <UnifiedProse text={detail.clean_markdown || '暂无正文内容。'} allowLinks={false} />
             </div>
           </div>
 

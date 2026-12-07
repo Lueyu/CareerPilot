@@ -6,6 +6,7 @@ import { Icon as KitIcon } from "../kit/Icon";
 import {
   ButtonLink,
   chatLink,
+  chatPromptLink,
   dateText,
   examLink,
   PageTitle,
@@ -16,12 +17,40 @@ import {
   useRead,
 } from "./ui";
 import { ExamTrend, percent, scoreTimeline, type Domain } from "./charts";
+import StudyPlanCalendarBoard from "./StudyPlanCalendarBoard";
 
 type Standard = BenchmarkData["standard"];
 type BenchmarkRow = Omit<BenchmarkData["rows"][number], "skill_key" | "skill"> & {
   skill: { key: string; name: string };
 };
-type Benchmark = { standard: Standard | null; rows: BenchmarkRow[] };
+
+export type TargetJdInfo = {
+  id: number | null;
+  origin: "ai_synthesized" | "user_saved" | string;
+  title: string;
+  company?: string | null;
+  role?: string | null;
+  level?: string | null;
+  summary?: string | null;
+  requirements?: string[];
+  keywords?: string[];
+  skill_hits?: string[];
+  text?: string;
+  status?: string;
+  synthesized_from?: {
+    projects_count?: number;
+    memories_count?: number;
+    target_role?: string;
+  };
+  created_at?: string | null;
+};
+
+type Benchmark = {
+  standard: Standard | null;
+  rows: BenchmarkRow[];
+  target_jd?: TargetJdInfo | null;
+};
+
 type Job = {
   id: number;
   title: string;
@@ -30,6 +59,11 @@ type Job = {
   status: string;
   created_at?: string | null;
 };
+
+type JobsResponse = Items<Job> & {
+  target_jd?: TargetJdInfo | null;
+};
+
 type SavedJob = { title: string; applied: { version: string | null } };
 
 function isTargetLevel(value: number | null): value is number {
@@ -48,22 +82,25 @@ function formatLevelGap(diff: number): string {
 function JobForm({
   standard,
   latest,
+  targetJd,
   onClose,
   onSaved,
 }: {
   standard?: Standard | null;
   latest?: Job;
+  targetJd?: TargetJdInfo | null;
   onClose: () => void;
   onSaved: (job: SavedJob) => void;
 }) {
-  const [title, setTitle] = useState(latest?.title ?? "");
-  const [role, setRole] = useState(latest?.role || standard?.role || "");
-  const [company, setCompany] = useState(latest?.company ?? "");
-  const [body, setBody] = useState("");
+  const [title, setTitle] = useState(latest?.title ?? targetJd?.title ?? "");
+  const [role, setRole] = useState(latest?.role || targetJd?.role || standard?.role || "");
+  const [company, setCompany] = useState(latest?.company ?? targetJd?.company ?? "");
+  const [body, setBody] = useState(targetJd?.text ?? "");
   const action = useAction();
   return (
     <form
       className="ial-form ial-inset"
+      data-testid="target-jd-form"
       onSubmit={(event) => {
         event.preventDefault();
         if (!title.trim() || body.trim().length < 30) return;
@@ -79,11 +116,12 @@ function JobForm({
         });
       }}
     >
-      <h3>{latest ? "更新岗位 JD" : "设置目标岗位"}</h3>
+      <h3>{latest || targetJd ? "微调或替换目标岗位 JD" : "设置目标岗位"}</h3>
       <div className="ial-fields">
         <label>
           JD 标题
           <input
+            aria-label="JD 标题"
             value={title}
             required
             maxLength={120}
@@ -92,11 +130,17 @@ function JobForm({
         </label>
         <label>
           岗位名称
-          <input value={role} maxLength={120} onChange={(event) => setRole(event.target.value)} />
+          <input
+            aria-label="岗位名称"
+            value={role}
+            maxLength={120}
+            onChange={(event) => setRole(event.target.value)}
+          />
         </label>
         <label>
           公司（可选）
           <input
+            aria-label="公司（可选）"
             value={company}
             maxLength={120}
             onChange={(event) => setCompany(event.target.value)}
@@ -116,9 +160,11 @@ function JobForm({
         />
       </label>
       <small>
-        {latest
-          ? "更新会基于粘贴的原文生成新版岗位标准。请重新粘贴完整 JD（至少 30 字）。"
-          : "粘贴至少 30 字岗位描述，用于更新岗位要求。"}
+        {targetJd?.origin === "ai_synthesized"
+          ? "已为你预填 AI 合成的目标岗位 JD，可直接微调后保存，或整段替换为目标公司的真实 JD（至少 30 字）。"
+          : latest
+            ? "更新会基于粘贴的原文生成新版岗位标准。请确认完整 JD（至少 30 字）。"
+            : "粘贴至少 30 字岗位描述，用于更新岗位要求。"}
       </small>
       <QueryState error={action.error} />
       <div className="ial-actions">
@@ -166,7 +212,7 @@ function GapList({ domains }: { domains: Domain[] }) {
 
 function WorkspaceCompetency() {
   const benchmark = useRead<Benchmark>("/benchmark");
-  const jobs = useRead<Items<Job>>("/benchmark/jds");
+  const jobs = useRead<JobsResponse>("/benchmark/jds");
   const history = useRead<ExamHistoryPage>("/exams/history");
   const [editing, setEditing] = useState(false);
   const [editingSkills, setEditingSkills] = useState(false);
@@ -176,6 +222,9 @@ function WorkspaceCompetency() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const standard = benchmark.data?.standard;
   const latest = jobs.data?.items.find((job) => job.status === "APPLIED") ?? jobs.data?.items[0];
+  const targetJd = benchmark.data?.target_jd ?? jobs.data?.target_jd ?? null;
+  const isAiSynthesizedJd = targetJd?.origin === "ai_synthesized";
+
   const domains: Domain[] = standard
     ? (benchmark.data?.rows ?? []).flatMap((row) => {
         if (!isTargetLevel(row.target_level)) return [];
@@ -230,42 +279,117 @@ function WorkspaceCompetency() {
   const points = scoreTimeline(history.data?.history ?? []);
   const savedActive = saved?.applied.version && saved.applied.version === standard?.version;
 
+  const jdDomainPills = [
+    ...new Set([
+      ...(targetJd?.skill_hits ?? []),
+      ...(targetJd?.keywords ?? []),
+      ...domains.map((d) => d.name),
+    ]),
+  ].slice(0, 10);
+
   return (
     <div className="ial-page">
-      <PageTitle title="能力对标" intro="查看你与目标岗位之间的差距。" />
-      <section className="ial-panel ial-job">
+      <PageTitle
+        title="能力对标"
+        intro="AI 预生成目标岗位 JD、动态日程看板与诚实能力雷达，精准闭环每一次备战。"
+      />
+
+      <section
+        className={`ial-panel ial-job cp-target-jd-card${isAiSynthesizedJd ? " is-ai-synthesized" : ""}`}
+        data-testid="target-jd-card"
+      >
         <PanelTitle
           icon="projects"
-          title={standard?.role || "目标岗位"}
-          detail={standard?.is_seed ? "种子岗位标准" : standard ? "已应用岗位标准" : undefined}
+          title={targetJd?.title || standard?.role || "目标岗位"}
+          detail={
+            isAiSynthesizedJd
+              ? "AI 自动合成初始对标 JD"
+              : targetJd?.origin === "user_saved"
+                ? "已应用用户真实 JD"
+                : standard?.is_seed
+                  ? "种子岗位标准"
+                  : standard
+                    ? "已应用岗位标准"
+                    : undefined
+          }
         />
+
+        {isAiSynthesizedJd && (
+          <div className="cp-ai-jd-badge" data-testid="ai-synthesized-jd-badge">
+            ✨ AI 基于你的长期记忆与项目库自动生成 · 告别空白表单
+          </div>
+        )}
+
         <QueryState
           {...benchmark}
           retry={benchmark.reload}
-          empty={benchmark.data && !standard ? "暂无岗位标准。" : undefined}
+          empty={benchmark.data && !standard && !targetJd ? "暂无岗位标准。" : undefined}
         />
-        {standard && (
-          <p>{[standard.level, standard.note, standard.version].filter(Boolean).join(" · ")}</p>
+
+        {targetJd ? (
+          <div className="cp-target-jd-body">
+            <div className="cp-target-jd-meta">
+              {targetJd.role && <span className="cp-jd-role-pill">{targetJd.role}</span>}
+              {targetJd.level && <span className="cp-jd-level-pill">{targetJd.level}</span>}
+              {targetJd.company && <span className="cp-jd-company-pill">{targetJd.company}</span>}
+              {targetJd.created_at && (
+                <small className="cp-tabular">保存于 {dateText(targetJd.created_at)}</small>
+              )}
+            </div>
+            {targetJd.summary && <p className="cp-target-jd-summary">{targetJd.summary}</p>}
+            {!!targetJd.requirements?.length && (
+              <ul className="cp-target-jd-reqs">
+                {targetJd.requirements.slice(0, 4).map((req, idx) => (
+                  <li key={idx}>{req}</li>
+                ))}
+              </ul>
+            )}
+            {jdDomainPills.length > 0 && (
+              <div className="cp-pill-row" aria-label="目标能力域标签">
+                {jdDomainPills.map((pill) => (
+                  <span key={pill} className="cp-stack-pill">
+                    {pill}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            {standard && (
+              <p>{[standard.level, standard.note, standard.version].filter(Boolean).join(" · ")}</p>
+            )}
+            {latest && (
+              <p className="ial-muted">
+                最近保存的 JD · {latest.title}
+                {latest.company ? " · " + latest.company : ""}
+                {latest.created_at ? " · " + dateText(latest.created_at) : ""}
+              </p>
+            )}
+          </>
         )}
-        {latest && (
-          <p className="ial-muted">
-            最近保存的 JD · {latest.title}
-            {latest.company ? " · " + latest.company : ""}
-            {latest.created_at ? " · " + dateText(latest.created_at) : ""}
-          </p>
-        )}
+
         {jobs.error && <QueryState error={"JD 记录读取失败。" + jobs.error} retry={jobs.reload} />}
         {saved && (
           <p role="status">
             {savedActive ? "已应用新版岗位标准。" : "JD 已保存。以当前显示的岗位标准版本为准。"}
           </p>
         )}
+
         <div className="ial-actions">
           {!editing && (
-            <button className="ial-button ial-primary" onClick={() => setEditing(true)}>
-              {latest ? "编辑或粘贴 JD" : "设置目标 JD"}
+            <button
+              type="button"
+              className="ial-button ial-primary"
+              data-testid="edit-target-jd-btn"
+              onClick={() => setEditing(true)}
+            >
+              ✎ 微调 / 粘贴真实 JD
             </button>
           )}
+          <ButtonLink to={chatPromptLink(`/jd ${targetJd?.role || standard?.role || ""}`)}>
+            💬 用 /jd 校准
+          </ButtonLink>
           {!editingSkills && (
             <button
               type="button"
@@ -278,10 +402,11 @@ function WorkspaceCompetency() {
               编辑考察维度
             </button>
           )}
-          <ButtonLink to={chatLink("prep", standard?.role || latest?.title)}>
+          <ButtonLink to={chatLink("prep", standard?.role || targetJd?.role || latest?.title)}>
             在聊天中制定备战计划
           </ButtonLink>
         </div>
+
         {editingSkills && (
           <form
             className="ial-form ial-inset"
@@ -324,10 +449,12 @@ function WorkspaceCompetency() {
             </div>
           </form>
         )}
+
         {editing && (
           <JobForm
             standard={standard}
             latest={latest}
+            targetJd={targetJd}
             onClose={() => setEditing(false)}
             onSaved={(value) => {
               setSaved(value);
@@ -338,6 +465,9 @@ function WorkspaceCompetency() {
           />
         )}
       </section>
+
+      <StudyPlanCalendarBoard />
+
       <div className="cp-comp-hero-grid">
         <section className="ial-panel cp-comp-radar-panel">
           <PanelTitle

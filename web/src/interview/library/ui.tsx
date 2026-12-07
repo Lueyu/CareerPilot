@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api, normalizeError, type StructuredError } from "../../api/client";
 import { sanitizeReviewAnswer } from "../../pages/BankReviewQueue";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
+import { UnifiedProse } from "../kit/UnifiedProse";
 import arrow from "./assets/arrow.svg";
 import bookmark from "./assets/bookmark.svg";
 import chart from "./assets/chart.svg";
@@ -10,6 +11,7 @@ import chevron from "./assets/chevron.svg";
 import filter from "./assets/filter.svg";
 import history from "./assets/history.svg";
 import materials from "./assets/materials.svg";
+import memory from "./assets/memory.svg";
 import notes from "./assets/notes.svg";
 import paperclip from "./assets/paperclip.svg";
 import podcasts from "./assets/podcasts.svg";
@@ -26,6 +28,7 @@ const icons = {
   filter,
   history,
   materials,
+  memory,
   notes,
   paperclip,
   podcasts,
@@ -174,9 +177,35 @@ export function QueryState({
   return empty ? <p className="ial-state">{empty}</p> : null;
 }
 
-export function Reference({ html }: { html: string }) {
-  const markup = sanitizeReviewAnswer(html).replace(/\s+href="[^"]*"/gi, "");
-  return <div className="ial-prose" dangerouslySetInnerHTML={{ __html: markup }} />;
+const HTML_BLOCK_OR_FORMAT_RE =
+  /<(?:p|div|h[1-6]|ul|ol|li|pre|table|thead|tbody|tr|td|th|blockquote|section|article|br|hr|strong|em|dl|dt|dd)\b[^>]*>/i;
+
+export function looksLikeHtml(value: string): boolean {
+  return HTML_BLOCK_OR_FORMAT_RE.test(value);
+}
+
+export function Reference({
+  html,
+  markdown,
+  allowLinks = false,
+}: {
+  html?: string;
+  markdown?: string;
+  allowLinks?: boolean;
+}) {
+  if (markdown && markdown.trim()) {
+    return <UnifiedProse text={markdown} allowLinks={allowLinks} />;
+  }
+  const raw = html ?? "";
+  if (!raw.trim()) return null;
+  if (!looksLikeHtml(raw)) {
+    return <UnifiedProse text={raw} allowLinks={allowLinks} />;
+  }
+  const safeMarkup =
+    typeof document === "undefined" || typeof document.createElement !== "function"
+      ? raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      : sanitizeReviewAnswer(raw).replace(/\s+href="[^"]*"/gi, "");
+  return <div className="cp-prose ial-prose" dangerouslySetInnerHTML={{ __html: safeMarkup }} />;
 }
 
 export function useRead<T>(path: string | null, interval = 0) {
@@ -269,6 +298,11 @@ export function chatLink(_legacySkill: string, topic?: string) {
   if (topic) params.set("topic", topic);
   const query = params.toString();
   return query ? "/chat?" + query : "/chat";
+}
+
+export function chatPromptLink(prompt: string) {
+  const trimmed = prompt.trim();
+  return trimmed ? "/chat?" + new URLSearchParams({ prompt: trimmed }) : "/chat";
 }
 
 export function examLink(topic?: string) {

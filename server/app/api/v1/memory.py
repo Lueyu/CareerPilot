@@ -71,11 +71,22 @@ class CreateMemoryReq(BaseModel):
 
 class PatchMemoryReq(BaseModel):
     content: str | None = Field(default=None, min_length=2, max_length=2000)
+    mtype: str | None = Field(default=None, min_length=2, max_length=32)
     tier: Literal["core", "long_term", "short_term"] | None = None
     slot_key: str | None = Field(default=None, max_length=64)
     ttl_days: int | None = Field(default=None, ge=1, le=90)
     importance: float | None = Field(default=None, ge=0.1, le=1.0)
     expected_revision: int | None = None
+
+    @field_validator("content")
+    @classmethod
+    def _nonblank_patch(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("记忆内容不能为空")
+        return stripped
 
 
 class ImportDialogReq(BaseModel):
@@ -294,14 +305,21 @@ async def patch_memory(
         raise HTTPException(409, localized_message("errors.this_study_memory_has_changed_reopen_it_before_making"))
 
     now = dt.datetime.now(dt.timezone.utc)
+    if req.mtype is not None:
+        if req.mtype in SYSTEM_PROTECTED_TYPES or req.mtype not in AUTONOMOUS_WRITABLE_TYPES:
+            raise HTTPException(400, f"不支持修改为记忆类型: {req.mtype}")
+        if m.mtype in SYSTEM_PROTECTED_TYPES:
+            raise HTTPException(409, "系统证据类记忆不支持更改类型")
+    effective_mtype = req.mtype or m.mtype
+
     if req.content is not None and req.content.strip() != m.content.strip():
         if m.mtype in SYSTEM_PROTECTED_TYPES:
             raise HTTPException(409, "系统证据类记忆请通过纠偏入口修改")
-        target_tier = normalize_tier(req.tier or m.tier, m.mtype)
+        target_tier = normalize_tier(req.tier or m.tier, effective_mtype)
         res = await apply_autonomous_memory_write(
             session,
             ws.id,
-            mtype=m.mtype,
+            mtype=effective_mtype,
             content=req.content.strip(),
             tier=target_tier,
             slot_key=req.slot_key if req.slot_key is not None else m.slot_key,
@@ -320,6 +338,8 @@ async def patch_memory(
         await session.commit()
         return {"item": serialized_new, "superseded": old_id, "action": res["status"]}
 
+    if req.mtype is not None:
+        m.mtype = req.mtype
     if req.tier is not None and req.tier in VALID_MEMORY_TIERS:
         m.tier = req.tier
         if req.tier == MemoryItem.TIER_SHORT_TERM:
@@ -517,13 +537,14 @@ async def delete_memory(
     if m is None:
         raise HTTPException(status_code=404, detail="memory not found")
     if m.status == 'DISMISSED':
-        return {"id": m.id, "status": m.status}
+        return {"id": m.id, "status": m.status, "tier": m.tier, "mtype": m.mtype}
     m.status = "DISMISSED"
     m.revision += 1
+    m.updated_at = dt.datetime.now(dt.timezone.utc)
     if m.mtype in LEARNING_TYPES:
         await invalidate_memory_dependents(session, ws.id, m.id, '用户撤回了所引用的学习记忆')
     await session.commit()
-    return {"id": m.id, "status": m.status}
+    return {"id": m.id, "status": m.status, "tier": m.tier, "mtype": m.mtype}
 
 
 @router.post("/memory/import-dialog")

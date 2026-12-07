@@ -93,6 +93,10 @@ class NewMessage(Input):
     exam_order_no: PositiveId | None = None
     review_mode: ReviewMode | None = None
     rubric_criterion: str | None = Field(default=None, max_length=200)
+    model_id: str | None = Field(default=None, max_length=160)
+    active_skill: str | None = Field(default=None, max_length=64)
+    skill_params: dict | None = None
+    context_attachments: list[dict] | None = None
 
 
 FeedbackReasonTag = Literal[
@@ -177,7 +181,7 @@ def message_item(
         "id", "request_id", "role", "content", "status", "action", "sources",
         "created_at", "attempt", "error", "model", "project_id")}
     item.update({k: v for k, v in (row.coach or {}).items() if k in (
-        "blocks", "tool_proposals", "memory_events", "attachments", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail", "exam_review")})
+        "blocks", "tool_proposals", "memory_events", "attachments", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail", "exam_review", "pressure_control", "active_skill", "model_id", "context_attachments")})
     if isinstance(item.get("workflow"), dict) and isinstance(item["workflow"].get("conditional_state"), dict):
         item["workflow"] = {
             **item["workflow"],
@@ -784,6 +788,40 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
         coach["workflow"] = workflow_binding
     if exam_review_binding:
         coach["exam_review"] = exam_review_binding
+    if body.model_id:
+        coach["model_id"] = body.model_id
+        row.context = {**row.context, "active_model_id": body.model_id}
+    if body.active_skill:
+        coach["active_skill"] = body.active_skill.strip().lstrip("/").lower()
+    if isinstance(body.skill_params, dict) and body.skill_params:
+        coach["skill_params"] = dict(body.skill_params)
+    existing_pinned_ctx = [dict(c) for c in (row.context.get("pinned_contexts") or []) if isinstance(c, dict)]
+    incoming_ctx = [dict(c) for c in (body.context_attachments or []) if isinstance(c, dict)]
+    if incoming_ctx:
+        pinned_map = {f"{c.get('kind')}:{c.get('ref_id') or c.get('label')}": c for c in existing_pinned_ctx}
+        for c in incoming_ctx:
+            ck = f"{c.get('kind')}:{c.get('ref_id') or c.get('label')}"
+            if c.get("pinned"):
+                pinned_map[ck] = c
+            elif c.get("unpin"):
+                pinned_map.pop(ck, None)
+        existing_pinned_ctx = list(pinned_map.values())[:12]
+        row.context = {**row.context, "pinned_contexts": existing_pinned_ctx}
+    merged_ctx: list[dict] = []
+    seen_ctx_keys: set[str] = set()
+    for c in [*existing_pinned_ctx, *incoming_ctx]:
+        if c.get("unpin"):
+            continue
+        ck = f"{c.get('kind')}:{c.get('ref_id') or c.get('label')}"
+        if ck not in seen_ctx_keys:
+            seen_ctx_keys.add(ck)
+            merged_ctx.append(c)
+    if merged_ctx:
+        coach["context_attachments"] = merged_ctx[:16]
+    from app.domains.study.builtin_skills import match_pressure_control_intent
+    pressure_match = match_pressure_control_intent(body.content)
+    if pressure_match is not None:
+        coach["pressure_control"] = pressure_match
     reply = StudyMessage(session_id=row.id, role="assistant", action=body.action, content="", sources=sources,
                          project_id=project_id, request_id=body.request_id, status="generating", expires_at=lease_deadline())
     if inventory is not None:
@@ -1342,3 +1380,11 @@ async def commit_chat_import_staging(
         item_ids=body.item_ids,
         edits=body.edits,
     )
+
+
+@router.get("/study/skills")
+async def list_builtin_skills(ws: Workspace = Depends(get_workspace)):
+    """Return the 11 built-in Interview Agent Skills catalog for the chat '/' launcher."""
+    from app.domains.study.builtin_skills import serialize_skill_catalog
+
+    return {"items": serialize_skill_catalog()}

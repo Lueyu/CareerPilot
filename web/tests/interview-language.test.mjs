@@ -56,13 +56,13 @@ test('header and settings switch chat controls immediately and preserve drafts a
     assert.match(output(), /在聊天内作答/);
     await act(async () => {
       view.root.findByProps({ 'aria-label': '聊天输入' }).props.onChange({ target: { value: '未发送的草稿' } });
-      view.root.findByProps({ 'data-testid': 'composer-plus-trigger' }).props.onClick();
+      view.root.findByProps({ 'data-testid': 'composer-skills-trigger' }).props.onClick();
       setLocale('en');
     });
     assert.equal(values.get('careerpilot.locale'), 'en');
     assert.equal(view.root.findByProps({ 'aria-label': 'Chat input' }).props.value, '未发送的草稿');
-    for (const label of ['Resume conversation', 'Tools & commands', 'AI Live Exam', 'Mock Interview',
-      'Import Material / JD', 'Answer in chat', 'Save as study note', savedReply, savedQuestion, '保存的对话标题']) {
+    for (const label of ['Resume conversation', 'Skills', 'AI Live Exam', 'Mock Interview',
+      'Grill Me', 'Answer in chat', 'Save as study note', savedReply, savedQuestion, '保存的对话标题']) {
       assert.ok(output().includes(label), label);
     }
     await api.get('/language-fixture');
@@ -73,11 +73,11 @@ test('header and settings switch chat controls immediately and preserve drafts a
     assert.equal(view.root.findByProps({ 'aria-label': '聊天输入' }).props.value, '未发送的草稿');
     await api.get('/language-fixture');
     assert.equal(calls.at(-1).language, 'zh-CN');
-    await act(async () => router.navigate('/settings'));
+    await act(async () => router.navigate('/settings?tab=appearance'));
     const settings = view.root.findByProps({ className: 'ia-settings' });
     await act(async () => settings.findByType('select').props.onChange({ target: { value: 'en' } }));
     assert.equal(values.get('careerpilot.locale'), 'en');
-    assert.match(output(), /Test & connect/);
+    assert.match(output(), /Appearance/);
     await act(async () => router.navigate('/chat/7'));
     assert.equal(view.root.findByProps({ 'aria-label': 'Chat input' }).props.value, '未发送的草稿');
     assert.ok(output().includes(savedReply));

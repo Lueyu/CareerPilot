@@ -273,8 +273,43 @@ def _compose_request(turn, trace, language: Locale):
             f"never fabricate unrecorded answers; for code questions always respect `NOT_EXECUTED` static review boundaries. "
             f"{mode_guide}"
         )
+    if coach.get("active_skill"):
+        from app.domains.study.builtin_skills import build_skill_directive
+
+        skill_dir = build_skill_directive(
+            str(coach.get("active_skill") or ""),
+            coach.get("skill_params") if isinstance(coach.get("skill_params"), dict) else None,
+            language,
+        )
+        if skill_dir:
+            turn_directives["active_skill_directive"] = skill_dir
+            trace["active_skill"] = str(coach.get("active_skill"))
+    if isinstance(coach.get("context_attachments"), list) and coach["context_attachments"]:
+        request_data["explicit_contexts"] = coach["context_attachments"][:16]
     if turn_directives:
         request_data["turn_directives"] = turn_directives
+    try:
+        from app.ai.harness.context.progressive_assembler import assemble_progressive_context
+
+        hd_obj = turn.get("hybrid_decision")
+        prog = assemble_progressive_context(
+            base_system_prompt=instruction[:400],
+            core_memories=[m for m in core_memories if isinstance(m, dict) and m.get("tier") == "core"],
+            tool_schemas_signature="agent_tools_v5",
+            route_role=str(getattr(hd_obj, "role", None) or agent_role or "coach"),
+            route_action=str(getattr(hd_obj, "action", None) or action or "explain"),
+            panel_intent=getattr(hd_obj, "panel_intent", None),
+            active_skill=str(coach.get("active_skill") or "") or None,
+            skill_directive=str(turn_directives.get("active_skill_directive") or ""),
+            explicit_attachments=coach.get("context_attachments") or (),
+            semantic_memories=[m for m in core_memories if isinstance(m, dict) and m.get("tier") != "core"],
+            study_plan_snapshot=context.get("study_plan_snapshot") or "备战计划日历与每日任务状态",
+            project_dossier=context.get("project_dossier_summary") or (f"project_id={project_id}" if project_id else None),
+            pressure_directive=coach.get("pressure_directive"),
+        )
+        trace["prompt_assembly_snapshot"] = prog.snapshot
+    except Exception:
+        pass
     artifact = action if action in ("diagram", "demo") and not TEXT_ONLY.search(question) else None
     intent = tutoring_intent(action, question, turn["prior"], sources, artifact, proactive_diagram, project_id)
     trace.update(
@@ -313,4 +348,25 @@ def attempt_deadline(remaining: float, max_calls: int, settings) -> float:
     if max_calls > 1:
         cap = min(cap, max(5.0, remaining / 2))
     return min(remaining, cap)
+
+
+async def resolve_turn_llm_config(pkg, turn, deadline: float):
+    """Resolve active LLM config honoring optional per-turn `model_id` from multi-model registry."""
+    coach = turn.get("coach") if isinstance(turn.get("coach"), dict) else {}
+    row = turn.get("row")
+    override_id = coach.get("model_id") or (getattr(row, "context", None) or {}).get("active_model_id")
+    if isinstance(override_id, str) and override_id.strip():
+        try:
+            from app.ai.llm.model_registry import resolve_effective_llm_config
+
+            ws_id = getattr(row, "workspace_id", None)
+            resolved = await asyncio.wait_for(
+                resolve_effective_llm_config(ws_id, slot="primary", override_model_id=override_id.strip()),
+                max(0, deadline - time.monotonic()),
+            )
+            if isinstance(resolved, dict) and resolved.get("api_key") and resolved.get("model"):
+                return resolved
+        except Exception:
+            pass
+    return await asyncio.wait_for(pkg.get_llm_config(), max(0, deadline - time.monotonic()))
 
