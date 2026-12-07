@@ -1,6 +1,5 @@
 """伴学回合上下文加载、三级混合意图路由协同与四路并行证据收集（E4）。"""
 from __future__ import annotations
-from app.domains.study.chat.channels import teaching_action
 import sys
 import asyncio
 import json
@@ -22,6 +21,7 @@ from app.models.jd import JdSource
 from app.models.study_chat import StudyMessage, StudySession
 from app.ai.llm.billing import BillingScope
 from app.domains.study.chat.channels import PROJECT_EVIDENCE_TIMEOUT_SECONDS, branch_history, teaching_action
+from app.domains.study.chat.grill_turn import apply_persisted_grill_skill, resolve_turn_grill_state
 from app.domains.study.chat.nl_context_resolver import (
     fetch_inline_url_sources,
     match_project_by_natural_language,
@@ -53,11 +53,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     question = history[0].content
     active_skill_ids, fast_skill_decision = resolve_turn_skills(coach, question)
     existing_grill = (row.context or {}).get("grill_state") if isinstance(row.context, dict) else None
-    from app.domains.study.chat.grill_turn import apply_persisted_grill_skill, resolve_turn_grill_state
-
-    active_skill_ids, explicit_grill_invoked = apply_persisted_grill_skill(
-        active_skill_ids, coach, existing_grill, question
-    )
+    active_skill_ids, explicit_grill_invoked = apply_persisted_grill_skill(active_skill_ids, coach, existing_grill, question)
     if fast_skill_decision is not None:
         hybrid_decision = fast_skill_decision
         action = reply.action if reply.action != "explain" else fast_skill_decision.action
@@ -208,13 +204,8 @@ async def _load_turn(session, message_id, attempt, coach, trace):
                 "rubric_criterion": None,
             }
     grill_state = await resolve_turn_grill_state(
-        session,
-        row=row,
-        coach=coach,
-        question=question,
-        existing_grill=existing_grill,
-        explicit_grill_invoked=explicit_grill_invoked,
-        resolved_project_id=resolved_project_id,
+        session, row=row, coach=coach, question=question, existing_grill=existing_grill,
+        explicit_grill_invoked=explicit_grill_invoked, resolved_project_id=resolved_project_id,
         nl_bound_project_name=nl_bound_project_name,
     )
     if grill_state and grill_state.get("active"):
