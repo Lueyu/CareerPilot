@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import time
 from typing import Any
 
 MAX_FOLDER_FILES = 200
@@ -14,34 +15,14 @@ MAX_FILE_CHARS = 200_000
 MAX_TOTAL_CHARS = 4_000_000
 MAX_READ_WINDOW = 220
 
-_IGNORED_DIRS = frozenset({
-    ".git",
-    "node_modules",
-    ".venv",
-    "venv",
-    "dist",
-    "build",
-    "__pycache__",
-    ".next",
-    ".nuxt",
-    "target",
-    ".idea",
-    ".pytest_cache",
-    ".mypy_cache",
-    "coverage",
-})
-_SENSITIVE_FILENAMES = frozenset({
-    ".env",
-    ".env.local",
-    ".env.production",
-    ".env.development",
-    "id_rsa",
-    "id_ed25519",
-    "id_ecdsa",
-    "credentials.json",
-    "service-account.json",
-})
-_SENSITIVE_EXTS = frozenset({".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".sqlite", ".db", ".exe", ".dll", ".so", ".bin"})
+_SHARED_FOLDER_FILTER: dict[str, Any] = (
+    json.loads(Path(__file__).with_name("builtin_skills_v1.json").read_text(encoding="utf-8")).get("folder_filter")
+    or {}
+)
+_IGNORED_DIRS = frozenset(str(x).lower() for x in _SHARED_FOLDER_FILTER.get("ignored_dirs", ()))
+_SENSITIVE_FILENAMES = frozenset(str(x).lower() for x in _SHARED_FOLDER_FILTER.get("sensitive_filenames", ()))
+_SENSITIVE_PREFIXES = tuple(str(x).lower() for x in _SHARED_FOLDER_FILTER.get("sensitive_filename_prefixes", (".env.",)))
+_SENSITIVE_EXTS = frozenset(str(x).lower() for x in _SHARED_FOLDER_FILTER.get("blocked_extensions", ()))
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"-----BEGIN [A-Z0-9 ]+ PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]+ PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
@@ -49,7 +30,10 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"), "sk-[REDACTED]"),
     (re.compile(r"\bAIza[0-9A-Za-z\-_]{24,}"), "AIza[REDACTED]"),
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), "gh_[REDACTED]"),
-    (re.compile(r"(?im)^(\s*(?:API_KEY|SECRET_KEY|CAREERPILOT_SECRETS_KEY|API_TOKEN|POSTGRES_PASSWORD|DATABASE_URL|OPENAI_API_KEY|GITHUB_TOKEN|GITCODE_TOKEN)\s*=\s*)\S+"), r"\1[REDACTED]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AKIA[REDACTED]"),
+    (re.compile(r"\bLTAI[0-9A-Za-z]{12,24}\b"), "LTAI[REDACTED]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]{10,}\.[A-Za-z0-9._-]{10,}\b"), "[REDACTED_JWT]"),
+    (re.compile(r"(?im)^(\s*[A-Za-z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|ACCESS_KEY|DATABASE_URL)[A-Za-z0-9_]*\s*[:=]\s*[\"']?)[^\s\"']+"), r"\1[REDACTED]"),
 )
 
 
@@ -79,7 +63,7 @@ def _normalize_rel_path(raw: str) -> str | None:
     if any(p.lower() in _IGNORED_DIRS for p in parts[:-1]):
         return None
     leaf = parts[-1].lower()
-    if leaf in _SENSITIVE_FILENAMES or leaf.startswith(".env."):
+    if leaf in _SENSITIVE_FILENAMES or any(leaf.startswith(p) for p in _SENSITIVE_PREFIXES):
         return None
     if Path(leaf).suffix.lower() in _SENSITIVE_EXTS:
         return None
@@ -144,7 +128,12 @@ def save_authorized_folder(
     target = _snapshot_path(workspace_id, session_id)
     tmp = target.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
     tmp.replace(target)
+    sweep_expired_authorized_folders()
 
     return {
         "folder_name": clean_name,
@@ -156,12 +145,34 @@ def save_authorized_folder(
     }
 
 
+def sweep_expired_authorized_folders(ttl_seconds: int = 86400) -> int:
+    """Remove authorized folder snapshots older than `ttl_seconds` (default 24h)."""
+    cutoff = time.time() - max(0, int(ttl_seconds))
+    removed = 0
+    try:
+        root = _storage_dir()
+        for entry in root.glob("ws_*_sess_*.json"):
+            try:
+                if entry.stat().st_mtime < cutoff:
+                    entry.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                continue
+    except OSError:
+        return removed
+    return removed
+
+
 def delete_authorized_folder(workspace_id: int, session_id: int) -> bool:
     target = _snapshot_path(workspace_id, session_id)
     if target.exists():
         target.unlink(missing_ok=True)
         return True
     return False
+
+
+def has_authorized_folder(workspace_id: int, session_id: int | None) -> bool:
+    return _load_snapshot(workspace_id, session_id) is not None
 
 
 def _load_snapshot(workspace_id: int, session_id: int | None) -> dict[str, Any] | None:

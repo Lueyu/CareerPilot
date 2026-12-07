@@ -98,6 +98,17 @@ export function InlineReferenceCard({
                     <>
                       <div className="cp-inline-ref-source-head">
                         <strong>{source.label}</strong>
+                        {(source.untrusted ||
+                          source.source_authority === "UNTRUSTED_SOURCE_V1" ||
+                          source.kind === "inline_url_context" ||
+                          source.provenance === "inline_url") && (
+                          <small
+                            className="ia-inspector-chip"
+                            data-testid="untrusted-external-source-badge"
+                          >
+                            {label("外部网页·未验证", "External Web · Unverified")}
+                          </small>
+                        )}
                         {isDeveloper && source.provenance && (
                           <small className="ia-inspector-chip">{source.provenance}</small>
                         )}

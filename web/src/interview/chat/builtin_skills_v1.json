@@ -1,0 +1,91 @@
+{
+  "version": "1.0.0",
+  "leading_slash_token_pattern": "^/([a-z][a-z0-9_-]{1,24})(?=\\s|$)",
+  "role_priority": {
+    "interviewer": 4,
+    "exam": 3,
+    "resume": 2,
+    "analyst": 2,
+    "collect": 2,
+    "coach": 1
+  },
+  "incompatible_skills": {
+    "mock": ["grill", "exam", "plan", "profile", "jd"],
+    "grill": ["mock", "exam"],
+    "exam": ["mock", "grill"]
+  },
+  "folder_filter": {
+    "ignored_dirs": [
+      ".git",
+      "node_modules",
+      ".venv",
+      "venv",
+      "dist",
+      "build",
+      "__pycache__",
+      ".next",
+      ".nuxt",
+      "target",
+      ".idea",
+      ".pytest_cache",
+      ".mypy_cache",
+      "coverage"
+    ],
+    "sensitive_filenames": [
+      ".env",
+      ".env.local",
+      ".env.production",
+      ".env.development",
+      "id_rsa",
+      "id_ed25519",
+      "id_ecdsa",
+      "credentials.json",
+      "service-account.json"
+    ],
+    "sensitive_filename_prefixes": [
+      ".env."
+    ],
+    "blocked_extensions": [
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".gif",
+      ".webp",
+      ".ico",
+      ".bmp",
+      ".pdf",
+      ".zip",
+      ".tar",
+      ".gz",
+      ".7z",
+      ".rar",
+      ".exe",
+      ".dll",
+      ".so",
+      ".dylib",
+      ".bin",
+      ".wasm",
+      ".woff",
+      ".woff2",
+      ".ttf",
+      ".otf",
+      ".mp3",
+      ".mp4",
+      ".mov",
+      ".avi",
+      ".wav",
+      ".webm",
+      ".ogg",
+      ".pem",
+      ".key",
+      ".p12",
+      ".pfx",
+      ".jks",
+      ".keystore",
+      ".db",
+      ".sqlite",
+      ".pyc",
+      ".class"
+    ]
+  }
+}

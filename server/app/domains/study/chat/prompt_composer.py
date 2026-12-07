@@ -308,6 +308,20 @@ def _compose_request(turn, trace, language: Locale):
         }
     if isinstance(coach.get("context_attachments"), list) and coach["context_attachments"]:
         request_data["explicit_contexts"] = coach["context_attachments"][:16]
+    nl_pid = turn.get("nl_bound_project_id")
+    nl_pname = turn.get("nl_bound_project_name")
+    if nl_pid and nl_pname:
+        turn_directives["nl_project_attribution"] = (
+            f"Project '{nl_pname}' (project_id={nl_pid}) was auto-associated from the user's message. "
+            "Ground any project-specific technical claims in the retrieved project evidence and keep the attribution transparent."
+        )
+    ambiguous_names = turn.get("nl_ambiguous_projects") or []
+    if ambiguous_names:
+        joined = ", ".join(str(n) for n in ambiguous_names[:5])
+        turn_directives["project_disambiguation_gate"] = (
+            f"Multiple workspace projects ({joined}) were mentioned in this turn, so no single project's code evidence was auto-bound. "
+            "Do not silently assume unretrieved implementation details for one side; answer neutrally or ask which specific project to inspect in depth."
+        )
     if turn_directives:
         request_data["turn_directives"] = turn_directives
     try:
@@ -355,8 +369,12 @@ def _compose_request(turn, trace, language: Locale):
         )
     except Exception:
         pass
+    from app.domains.study.chat.capacity import select_turn_tool_flags
+
+    tool_flags = select_turn_tool_flags(turn)
+    trace["tool_flags"] = dict(tool_flags)
     turn.update(mode=mode, intent=intent, artifact=artifact, request_data=request_data,
-                instruction=instruction, proactive_diagram=proactive_diagram)
+                instruction=instruction, proactive_diagram=proactive_diagram, tool_flags=tool_flags)
 
 
 def attempt_deadline(remaining: float, max_calls: int, settings) -> float:
