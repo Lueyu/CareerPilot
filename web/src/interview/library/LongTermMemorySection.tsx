@@ -25,19 +25,26 @@ export type LongTermMemoryItem = {
   status?: string;
   revision?: number;
   freshness?: string | null;
+  high_value_group?: "capability" | "project" | "profile" | "focus" | "noise" | string;
+  is_legacy_noise?: boolean;
+  noise_reason?: string | null;
+  supersedes_id?: number | null;
+  superseded_preview?: string | null;
   created_at?: string;
   updated_at?: string;
 };
 
 export type MemoryListPayload = {
   items: LongTermMemoryItem[];
+  legacy_noise_count?: number;
   core_budget?: { used_tokens: number; limit_tokens: number };
 };
 
-type CategoryKey = "all" | "core" | "career" | "project" | "preference";
+type CategoryKey = "all" | "capability" | "core" | "career" | "project" | "preference";
 
 const CATEGORIES: { id: CategoryKey; label: string }[] = [
   { id: "all", label: "全部" },
+  { id: "capability", label: "能力与短板" },
   { id: "core", label: "身份底线 Core" },
   { id: "career", label: "求职目标" },
   { id: "project", label: "项目认知" },
@@ -62,6 +69,7 @@ const SYSTEM_PROTECTED_TYPES = new Set([
   "BankReviewFeedback",
 ]);
 
+const CAPABILITY_MTYPES = new Set(["KnowledgeGapSignal", "Feedback", "LearningObservation"]);
 const PROJECT_MTYPES = new Set(["ProjectUnderstanding", "ProjectDecision", "ProjectIssue"]);
 const PREFERENCE_MTYPES = new Set([
   "Preference",
@@ -128,6 +136,9 @@ function sourceLabel(source?: string): string {
 
 function matchesCategory(item: LongTermMemoryItem, category: CategoryKey): boolean {
   if (category === "all") return true;
+  if (category === "capability") {
+    return item.high_value_group === "capability" || CAPABILITY_MTYPES.has(item.mtype);
+  }
   const tier = resolveMemoryTier(item);
   if (category === "core") {
     return tier === "core" || item.mtype === "Identity" || item.mtype === "StandingRule";
@@ -162,7 +173,7 @@ export default function LongTermMemorySection() {
   const durableItems = useMemo(() => {
     const raw = resource.data?.items ?? [];
     return raw
-      .filter(isDurableMemory)
+      .filter((it) => isDurableMemory(it) && !it.is_legacy_noise)
       .sort((a, b) => {
         const aCore = resolveMemoryTier(a) === "core" ? 1 : 0;
         const bCore = resolveMemoryTier(b) === "core" ? 1 : 0;
@@ -170,6 +181,21 @@ export default function LongTermMemorySection() {
         return b.id - a.id;
       });
   }, [resource.data]);
+
+  const legacyNoiseItems = useMemo(() => {
+    const raw = resource.data?.items ?? [];
+    return raw.filter((it) => Boolean(it.is_legacy_noise) && (it.status ?? "ACTIVE").toUpperCase() !== "DISMISSED" && (it.status ?? "ACTIVE").toUpperCase() !== "SUPERSEDED");
+  }, [resource.data]);
+
+  function handleArchiveLegacyNoise() {
+    if (legacyNoiseItems.length === 0) return;
+    void action.run(async () => {
+      const ids = legacyNoiseItems.map((it) => it.id);
+      const res = await api.post<{ archived_count: number }>("/memory/cleanup-noise", { ids });
+      setNotice(`已归档 ${res?.archived_count ?? ids.length} 条历史低价值噪音记忆。`);
+      resource.reload();
+    });
+  }
 
   const filteredItems = useMemo(
     () =>
@@ -287,6 +313,35 @@ export default function LongTermMemorySection() {
           {canInspectPrompt && <ButtonLink to="/chat?memory=1">查看 Prompt 透视</ButtonLink>}
         </div>
       </div>
+
+      {legacyNoiseItems.length > 0 && (
+        <section className="cp-ltm-noise-banner" data-testid="ltm-noise-cleanup-banner" role="region" aria-label="历史低价值记忆清理">
+          <div className="cp-ltm-noise-head">
+            <div>
+              <strong>{`发现 ${legacyNoiseItems.length} 条历史低价值噪音记忆（活动流水账 / 空白反馈 / README 照搬）`}</strong>
+              <p>已自动从对话召回中降权滤除，建议一键归档保持长期记忆高信噪比。</p>
+            </div>
+            <button
+              type="button"
+              className="ial-button ial-primary"
+              data-testid="ltm-archive-noise-btn"
+              disabled={action.busy}
+              onClick={handleArchiveLegacyNoise}
+            >
+              {`一键归档 (${legacyNoiseItems.length})`}
+            </button>
+          </div>
+          <ul className="cp-ltm-noise-list">
+            {legacyNoiseItems.slice(0, 6).map((item) => (
+              <li key={item.id} className="cp-ltm-noise-row">
+                <code className="cp-tabular">{`#${item.id} ${item.mtype}`}</code>
+                <span>{item.content.slice(0, 90)}</span>
+                {item.noise_reason && <small>{item.noise_reason}</small>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="ial-panel">
         <div className="cp-ltm-filter-row" role="tablist" aria-label="长期记忆分类筛选">
@@ -466,6 +521,12 @@ export default function LongTermMemorySection() {
                   ) : (
                     <>
                       <p className="cp-ltm-content">{item.content}</p>
+                      {item.superseded_preview && (
+                        <div className="cp-ltm-supersede-trail" data-testid={`ltm-supersede-${item.id}`}>
+                          <span className="cp-ltm-supersede-badge">SUPERSEDE 演进</span>
+                          <small>{`替代旧记录：${item.superseded_preview}`}</small>
+                        </div>
+                      )}
                       <div className="cp-ltm-card-actions">
                         <button
                           type="button"

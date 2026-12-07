@@ -42,6 +42,7 @@ from app.ai.memory.long_term.taxonomy import (
     DEFAULT_SHORT_TERM_TTL_DAYS,
     SHORT_TERM_AUTO_PROMOTE_MENTIONS,
     SYSTEM_PROTECTED_TYPES,
+    detect_legacy_noise_memory,
     eligible,
     normalize_tier,
 )
@@ -79,26 +80,23 @@ class _ConsolidationBatch(BaseModel):
 
 
 MEMORY_CONSOLIDATOR_SYSTEM = (
-    "You are an industrial-grade autonomous memory curator (like Codex / Antigravity memory).\n"
-    "Analyze the latest user turn alongside existing active workspace memories, and decide which "
-    "durable or working facts deserve to be saved, updated, merged, forgotten, or ignored.\n\n"
-    "Tier Rules:\n"
-    "- `core`: Always-on global profile (Identity: user's name/role/relationship to system; "
-    "StandingRule: persistent communication/formatting preferences). Keep ultra-concise and high-signal.\n"
-    "- `short_term`: Temporary cross-session working focus (WorkingFocus: current week/sprint/interview prep, "
-    "default ttl_days=14).\n"
-    "- `long_term`: Durable semantic memory (CareerGoal, ProjectDecision, Preference, KnowledgeGapSignal, "
-    "EpisodicNote, Feedback).\n\n"
-    "Operations:\n"
-    "- `ADD`: New fact not covered by existing memories.\n"
-    "- `UPDATE`: User changed or corrected an existing memory -> set `target_memory_id` to replace it atomically.\n"
-    "- `MERGE`: Reinforce or enrich an existing memory -> set `target_memory_id` with merged concise content.\n"
-    "- `FORGET`: User explicitly asks to forget/discard an existing memory -> set `target_memory_id`.\n"
-    "- `NOOP`: Pure questions, ephemeral small talk, or already accurately stored facts.\n\n"
-    "Rules:\n"
-    "- NEVER fabricate facts not stated by the user.\n"
-    "- Write concise third-person Chinese (or user's language) statements (<= 160 chars each).\n"
-    "- Return ONLY valid JSON matching {\"operations\": [...]}. Return {\"operations\": []} if nothing merits storing.\n"
+    "You are CareerPilot's Memory 2.0 autonomous curator (inspired by Mem0 / Letta / Graphiti).\n"
+    "Save ONLY high-value, cross-session facts belonging to 4 durable classes:\n"
+    "1. Capability & Blindspot Evolution (`KnowledgeGapSignal`, `Feedback`): concrete technical blindspots exposed "
+    "in Q&A/Grill, OR verified mastery upgrades that SUPERSEDE (`action=UPDATE` with `target_memory_id` or shared `slot_key`) "
+    "an older blindspot.\n"
+    "2. Project Ownership & Trade-offs (`ProjectDecision`): what the user personally designed/decided, why option A over B, "
+    "costs/sacrifices, and real metrics.\n"
+    "3. Core Profile & Constraints (`Identity`, `CareerGoal` -> `tier=core` for Identity/StandingRule): target role, "
+    "seniority, industry, timeline, hard constraints.\n"
+    "4. Working Focus & Coaching Rules (`WorkingFocus` [short_term, ttl_days=14], `StandingRule`, `LearningPreference`, `Preference`): "
+    "current prep focus and explicit coaching style rules.\n\n"
+    "STRICT REJECTION (return {\"operations\": []}):\n"
+    "- NEVER store activity logs ('completed an exam/drill'), README marketing summaries, empty placeholders ('无具体题目'), "
+    "or one-off factual questions.\n"
+    "- NEVER fabricate metrics or ownership not stated by the user.\n"
+    "- Write concise third-person Chinese (or user's language) statements (<= 160 chars).\n"
+    "- Return ONLY valid JSON matching {\"operations\": [...]}.\n"
     + SOURCE_AUTHORITY_CONTRACT
 )
 
@@ -160,6 +158,9 @@ async def apply_autonomous_memory_write(
     clean_content = re.sub(r"\s+", " ", (content or "").strip())[:600]
     if not clean_content or clean_mtype in SYSTEM_PROTECTED_TYPES or clean_mtype not in AUTONOMOUS_WRITABLE_TYPES:
         return {"status": "rejected", "reason": "protected_or_invalid_mtype", "event": None, "item": None}
+    is_noise, noise_reason = detect_legacy_noise_memory(clean_mtype, clean_content, source=source)
+    if is_noise:
+        return {"status": "rejected", "reason": noise_reason or "low_value_noise", "event": None, "item": None}
 
     resolved_tier = normalize_tier(tier, clean_mtype)
     resolved_slot = (slot_key or "").strip()[:64] or infer_memory_slot(clean_mtype, clean_content)

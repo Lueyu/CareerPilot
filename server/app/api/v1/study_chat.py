@@ -58,6 +58,7 @@ class StartSession(Input):
     skill_id: PositiveId | None = None
     active_exam_id: PositiveId | None = None
     active_question_order: PositiveId | None = None
+    import_id: PositiveId | None = None
 
 
 class EditSession(Input):
@@ -181,6 +182,7 @@ def session_item(row, *, is_developer: bool = True):
                 active_mode=getattr(row, "active_mode", None) or "free",
                 context=ctx, mode=ctx.get("mode", "auto"),
                 project_id=ctx.get("project_id"),
+                grill_state=ctx.get("grill_state"),
                 created_at=row.created_at, updated_at=row.updated_at)
 
 
@@ -315,6 +317,47 @@ async def create(body: StartSession, session: Db, ws: Owner):
     if body.active_exam_id is not None:
         context["active_exam_id"] = body.active_exam_id
         context["active_question_order"] = body.active_question_order
+    if body.import_id is not None:
+        from app.models.question import ImportItem, ImportSession
+
+        imp_row = await session.scalar(
+            select(ImportSession).where(ImportSession.id == body.import_id, ImportSession.workspace_id == ws.id)
+        )
+        if imp_row is not None:
+            imp_items = (
+                await session.scalars(
+                    select(ImportItem)
+                    .where(ImportItem.session_id == imp_row.id)
+                    .order_by(ImportItem.id.asc())
+                )
+            ).all()
+            if imp_items:
+                imp_meta = imp_row.meta if isinstance(imp_row.meta, dict) else {}
+                context["interview_import"] = {
+                    "import_id": imp_row.id,
+                    "short_code": imp_row.short_code,
+                    "source_label": imp_row.filename or f"面经 #{imp_row.id}",
+                    "parse_mode": str(imp_meta.get("parse_mode") or "text"),
+                    "active_index": 0,
+                    "show_commit_card": False,
+                    "committed_at": None,
+                    "interview_notes": list(imp_meta.get("interview_notes") or []),
+                    "items": [
+                        {
+                            "item_id": it.id,
+                            "order_no": idx + 1,
+                            "title": it.title,
+                            "suggested_skill_key": it.suggested_skill_key,
+                            "is_duplicate_of": None,
+                            "teach_status": "pending",
+                            "selected_to_save": True,
+                            "db_status": it.status,
+                        }
+                        for idx, it in enumerate(imp_items)
+                    ],
+                }
+                if not context.get("topic"):
+                    context["topic"] = f"面经刷题：{imp_row.filename or imp_row.id}"
     row = StudySession(workspace_id=ws.id, title=body.title or context["topic"][:80] or localized_message("session.new"),
                        context=context)
     session.add(row)

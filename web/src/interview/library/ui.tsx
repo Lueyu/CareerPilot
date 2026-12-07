@@ -300,9 +300,17 @@ export function chatLink(_legacySkill: string, topic?: string) {
   return query ? "/chat?" + query : "/chat";
 }
 
-export function chatPromptLink(prompt: string) {
+export function chatPromptLink(
+  prompt: string,
+  opts?: { projectId?: number | null; importId?: number | null },
+) {
   const trimmed = prompt.trim();
-  return trimmed ? "/chat?" + new URLSearchParams({ prompt: trimmed }) : "/chat";
+  const params = new URLSearchParams();
+  if (trimmed) params.set("prompt", trimmed);
+  if (opts?.projectId != null && opts.projectId > 0) params.set("project_id", String(opts.projectId));
+  if (opts?.importId != null && opts.importId > 0) params.set("import_id", String(opts.importId));
+  const qs = params.toString();
+  return qs ? "/chat?" + qs : "/chat";
 }
 
 export function examLink(topic?: string) {

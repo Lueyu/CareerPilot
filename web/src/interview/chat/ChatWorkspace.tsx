@@ -50,6 +50,7 @@ import {
 import { InlinePressureCard } from "./InlinePressureCard";
 import { InlineReferenceCard, isQuestionLinkedReply } from "./InlineReferenceCard";
 import { CitationSourceItem } from "./CitationSourceItem";
+import { GrillProgressBar } from "./GrillProgressBar";
 import { JdCard, MaterialCard, SaveNote } from "./MaterialCards";
 import { MemoryWritePill } from "./MemoryWritePill";
 import { SessionInterviewChecklistBar } from "./SessionInterviewChecklistBar";
@@ -953,6 +954,9 @@ function Conversation({
     }
   }
 
+  const urlProjectId = positiveId(params.get("project_id"));
+  const urlImportId = positiveId(params.get("import_id"));
+
   async function ensureSession(topic: string) {
     const id = sessionId ?? createdSession.current;
     if (id) return id;
@@ -961,6 +965,8 @@ function Conversation({
       topic: topic.slice(0, 8000),
       title: topic.replace(/\s+/g, " ").slice(0, 80),
       ...(activeReportId ? { active_exam_id: activeReportId } : {}),
+      ...(urlProjectId ? { project_id: urlProjectId } : {}),
+      ...(urlImportId ? { import_id: urlImportId } : {}),
     });
     createdSession.current = created.id;
     notifyHistory();
@@ -1021,7 +1027,7 @@ function Conversation({
           ? "critique"
           : details.actionOverride ?? studyAction(role, content, details.questionId),
       mode: "auto",
-      project_id: details.projectId,
+      project_id: details.projectId ?? urlProjectId ?? session?.context?.project_id,
       agent_question_id: details.questionId,
       ...(details.modelId ? { model_id: details.modelId } : {}),
       ...(details.activeSkill ? { active_skill: details.activeSkill } : {}),
@@ -1951,6 +1957,20 @@ function Conversation({
                       await moveTo(session.id);
                     })
                   }
+                />
+              )}
+
+              {(session?.grill_state || session?.context?.grill_state)?.active && (
+                <GrillProgressBar
+                  grillState={(session?.grill_state || session?.context?.grill_state)!}
+                  disabled={busy || !!generating || unavailable}
+                  onExitGrill={() => {
+                    if (!session) return;
+                    void perform(async () => {
+                      await sendTo(session.id, "退出 grill", "coach", { actionOverride: "explain" });
+                      await moveTo(session.id);
+                    });
+                  }}
                 />
               )}
 

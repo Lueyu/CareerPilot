@@ -16,7 +16,9 @@ from app.ai.memory.long_term.taxonomy import (
     BANK_REVIEW_FEEDBACK_TYPE,
     CHAT_MEMORY_TYPES,
     CORE_MEMORY_TOKEN_BUDGET,
+    MEMORY_RECALL_MIN_SCORE,
     PROJECT_TYPES,
+    detect_legacy_noise_memory,
     eligible,
     load_review_feedback,
     memory_provenance,
@@ -253,7 +255,10 @@ async def build_layered_memory_context(
     for row in core_rows:
         entry = {
             "id": row.id,
+            "memory_id": row.id,
             "type": row.mtype,
+            "mtype": row.mtype,
+            "tier": MemoryItem.TIER_CORE,
             "slot": getattr(row, "slot_key", None) or (row.meta or {}).get("slot"),
             "content": (row.content or "")[:360],
             "provenance": memory_provenance(row),
@@ -278,10 +283,42 @@ async def build_layered_memory_context(
 
     recalled_excerpts: list[dict[str, Any]] = []
     recalled_ids: list[int] = []
+    filtered_samples: list[dict[str, Any]] = []
+    filtered_out_count = 0
+    has_query = bool((query or "").strip())
     used_tokens = 0
-    for row, score in ranked[: max_recall_items * 2]:
+    for row, score in ranked:
+        is_noise, noise_reason = detect_legacy_noise_memory(
+            row.mtype, row.content, source=row.source, meta=row.meta if isinstance(row.meta, dict) else None
+        )
+        if is_noise:
+            filtered_out_count += 1
+            if len(filtered_samples) < 12:
+                filtered_samples.append(
+                    {
+                        "memory_id": row.id,
+                        "mtype": row.mtype,
+                        "score": round(float(score), 4),
+                        "reason": noise_reason or "legacy_noise",
+                        "content": (row.content or "")[:140],
+                    }
+                )
+            continue
+        if has_query and float(score) < MEMORY_RECALL_MIN_SCORE:
+            filtered_out_count += 1
+            if len(filtered_samples) < 12:
+                filtered_samples.append(
+                    {
+                        "memory_id": row.id,
+                        "mtype": row.mtype,
+                        "score": round(float(score), 4),
+                        "reason": f"below_threshold:{MEMORY_RECALL_MIN_SCORE}",
+                        "content": (row.content or "")[:140],
+                    }
+                )
+            continue
         if len(recalled_excerpts) >= max_recall_items:
-            break
+            continue
         label, payload, provenance = _format_memory_payload(row, score)
         item = excerpt("user_memory", row.id, label, payload, provenance)
         serialized = json.dumps(item, ensure_ascii=False)
@@ -331,6 +368,11 @@ async def build_layered_memory_context(
         "recalled_excerpts": recalled_excerpts,
         "recalled_ids": recalled_ids,
         "all_memory_ids": [*core_ids, *recalled_ids],
+        "retrieval_meta": {
+            "filtered_out_count": filtered_out_count,
+            "threshold": MEMORY_RECALL_MIN_SCORE,
+            "filtered_samples": filtered_samples,
+        },
     }
 
 

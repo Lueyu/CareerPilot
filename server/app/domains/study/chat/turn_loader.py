@@ -52,6 +52,22 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     history = await branch_history(session, reply)
     question = history[0].content
     active_skill_ids, fast_skill_decision = resolve_turn_skills(coach, question)
+    existing_grill = (row.context or {}).get("grill_state") if isinstance(row.context, dict) else None
+    explicit_grill_invoked = "grill" in active_skill_ids
+    from app.domains.study.grill_engine import advance_grill_session_state, is_grill_exit_request
+
+    if (
+        not explicit_grill_invoked
+        and isinstance(existing_grill, dict)
+        and existing_grill.get("active")
+        and not any(s in ("mock", "exam") for s in active_skill_ids)
+        and not coach.get("workflow")
+        and not is_grill_exit_request(question)
+    ):
+        active_skill_ids = ["grill", *active_skill_ids]
+        coach["active_skill"] = "grill"
+        if not coach.get("active_skills"):
+            coach["active_skills"] = list(active_skill_ids)
     if fast_skill_decision is not None:
         hybrid_decision = fast_skill_decision
         action = reply.action if reply.action != "explain" else fast_skill_decision.action
@@ -201,12 +217,65 @@ async def _load_turn(session, message_id, attempt, coach, trace):
                 "review_mode": "direct",
                 "rubric_criterion": None,
             }
+    grill_state = None
+    if explicit_grill_invoked or (isinstance(existing_grill, dict) and existing_grill.get("active")):
+        proj_name = nl_bound_project_name
+        proj_stack = ""
+        if resolved_project_id is not None:
+            try:
+                from app.models.project import Project as _ProjModel
+
+                prow = await session.get(_ProjModel, resolved_project_id)
+                if prow is not None:
+                    proj_name = prow.name
+                    proj_stack = " ".join(
+                        str(x)
+                        for x in (
+                            [prow.name, getattr(prow, "summary", "") or ""]
+                            + list((getattr(prow, "meta", None) or {}).get("stack") or [])
+                        )
+                        if x
+                    )
+            except Exception:
+                pass
+        target_role_str = str((row.context or {}).get("target_role") or "")
+        industry_str = str((row.context or {}).get("industry") or "")
+        if not target_role_str:
+            try:
+                from app.models.workspace import Workspace as _WsModel
+
+                ws_row = await session.get(_WsModel, row.workspace_id)
+                ws_prof = getattr(ws_row, "profile", None) or {}
+                if isinstance(ws_prof, dict):
+                    target_role_str = str(ws_prof.get("target_role") or ws_prof.get("role") or "")
+                    industry_str = industry_str or str(ws_prof.get("industry") or ws_prof.get("domain_key") or "")
+            except Exception:
+                pass
+        grill_params = coach.get("skill_params")
+        if isinstance(coach.get("skill_params_map"), dict) and isinstance(coach["skill_params_map"].get("grill"), dict):
+            grill_params = coach["skill_params_map"]["grill"]
+        grill_state = advance_grill_session_state(
+            existing_grill,
+            explicit_grill_invoked=explicit_grill_invoked,
+            skill_params=grill_params,
+            user_text=question,
+            session_context=row.context if isinstance(row.context, dict) else {},
+            project_id=resolved_project_id,
+            project_name=proj_name,
+            project_stack=proj_stack,
+            target_role=target_role_str,
+            industry=industry_str,
+        )
+        if grill_state and grill_state.get("active"):
+            action = "interview"
+            effective_role = "interviewer"
     return {"message_id": message_id, "attempt": attempt, "reply": reply, "row": row,
             "history": history, "question": question, "action": action, "prior": prior,
             "project_id": resolved_project_id, "has_bound_project": has_bound_project,
             "nl_bound_project_id": nl_bound_project_id, "nl_bound_project_name": nl_bound_project_name,
             "nl_ambiguous_projects": nl_ambiguous_projects,
             "skip_repo_urls": skip_repo_urls, "active_skills": active_skill_ids,
+            "grill_state": grill_state,
             "exam_review": exam_review,
             "sources": sources, "coach": coach,
             "report_evidence": report_evidence, "hybrid_decision": hybrid_decision,
@@ -491,6 +560,8 @@ async def _gather_sources(session, turn, timeout, save):
     memory_layered = results["memory"] or {}
     core_memories = memory_layered.get("core_memories") or []
     memory_excerpts = memory_layered.get("recalled_excerpts") or []
+    if memory_layered.get("retrieval_meta"):
+        turn["memory_retrieval_meta"] = memory_layered["retrieval_meta"]
     if core_memories:
         turn["core_memories"] = core_memories
     if memory_excerpts:

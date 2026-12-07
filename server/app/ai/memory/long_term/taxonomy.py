@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timezone
+import re
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +20,58 @@ MAX_REVIEW_EXCERPT = 1200
 DEFAULT_SHORT_TERM_TTL_DAYS = 14
 SHORT_TERM_AUTO_PROMOTE_MENTIONS = 3
 CORE_MEMORY_TOKEN_BUDGET = 500
+MEMORY_RECALL_MIN_SCORE = 0.35
+
+_BLANK_FEEDBACK_NOISE = frozenset(
+    {"无具体题目", "无", "暂无", "none", "n/a", "null", "没有", "无反馈", "未填写"}
+)
+
+
+def detect_legacy_noise_memory(
+    mtype: str,
+    content: str | None,
+    *,
+    source: str | None = None,
+    meta: dict | None = None,
+) -> tuple[bool, str | None]:
+    """Identify low-value activity logs, blank placeholders, or raw README boilerplate copies."""
+    del source
+    text = (content or "").strip()
+    low = text.casefold()
+    if mtype == TASK_COMPLETION_TYPE:
+        return True, "活动流水账日志（考试/任务完成记录不进长期记忆）"
+    if not text or low in _BLANK_FEEDBACK_NOISE or len(text) < 4:
+        return True, "空白或过短无效占位内容"
+    if mtype == BANK_REVIEW_FEEDBACK_TYPE and (len(text) < 8 or "无具体题目" in text):
+        return True, "空白或无效题库反馈"
+    if mtype == "ProjectUnderstanding":
+        if "primary language:" in low and len(text) < 220:
+            return True, "仓库基础元数据冗余（已由项目档案维护）"
+        if (meta or {}).get("legacy_auto_activated") and len(text) < 40:
+            return True, "旧版自动生成的低信息量项目摘要"
+        if re.search(r"用自己的面经和项目练面试.*支持本地部署", text):
+            return True, "README 宣传语照搬（缺乏个人归属与技术权衡）"
+    return False, None
+
+
+def classify_high_value_memory_group(
+    mtype: str,
+    content: str | None,
+    *,
+    source: str | None = None,
+    meta: dict | None = None,
+) -> str:
+    """Map memory rows into the 4 high-value Memory 2.0 groups (+ 'noise')."""
+    is_noise, _ = detect_legacy_noise_memory(mtype, content, source=source, meta=meta)
+    if is_noise:
+        return "noise"
+    if mtype in ("KnowledgeGapSignal", "Feedback", "LearningObservation"):
+        return "capability"
+    if mtype in ("ProjectDecision", "ProjectUnderstanding", "ProjectIssue"):
+        return "project"
+    if mtype in ("Identity", "CareerGoal"):
+        return "profile"
+    return "focus"
 
 VALID_MEMORY_TIERS: frozenset[str] = frozenset(
     {MemoryItem.TIER_CORE, MemoryItem.TIER_LONG_TERM, MemoryItem.TIER_SHORT_TERM}

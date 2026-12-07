@@ -585,7 +585,10 @@ export function Projects() {
                       })()}
 
                       <div className="cp-proj-card-actions">
-                        <ButtonLink to={chatPromptLink(`/grill ${project.name}`)} primary>
+                        <ButtonLink
+                          to={chatPromptLink(`/grill ${project.name}`, { projectId: project.id })}
+                          primary
+                        >
                           在聊天中深挖 (/grill)
                         </ButtonLink>
                         {(project.autopilot?.latest_valid_report ||

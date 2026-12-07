@@ -77,9 +77,15 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
     trace.update(profile_skips=skipped, max_output_tokens=budget)
 
     text_only_request = bool(TEXT_ONLY.search(question))
+    active_skill_set = {
+        str(s).strip().lower()
+        for s in [*(coach.get("active_skills") or []), coach.get("active_skill") or "", *(turn.get("active_skills") or [])]
+        if str(s).strip()
+    }
+    is_grill_active = bool((turn.get("grill_state") or {}).get("active")) or ("grill" in active_skill_set)
     allow_native_tools = (
         not text_only_request
-        and turn["action"] not in ("interview", "interview_question", "notes")
+        and (turn["action"] not in ("interview", "interview_question", "notes") or is_grill_active)
         and not coach.get("workflow")
     )
 
@@ -127,13 +133,21 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
 
         if use_tools:
             t_flags = turn.get("tool_flags") or select_turn_tool_flags(turn)
-            full_tools = get_study_chat_native_tools(**t_flags)
-            fit_meta["total_available_tools"] = len(full_tools or [])
+            raw_full_tools = get_study_chat_native_tools(**t_flags)
+            if is_grill_active:
+                from app.domains.study.grill_engine import filter_tools_for_grill
+
+                full_tools = filter_tools_for_grill(raw_full_tools)
+                fit_meta["total_available_tools"] = len(raw_full_tools or [])
+                fit_meta["tools_pruned_reason"] = "grill_safe_whitelist"
+            else:
+                full_tools = raw_full_tools
+                fit_meta["total_available_tools"] = len(full_tools or [])
+                fit_meta["tools_pruned_reason"] = None
             msgs, allow, active_tools, full_tok = _try(full_tools)
             no_tool_tok = _messages_tokens(msgs, tools=None, provider=provider, model=model)
             full_tools_tok = max(0, full_tok - no_tool_tok)
             fit_meta["tools_tokens_est"] = full_tools_tok
-            fit_meta["tools_pruned_reason"] = None
             fit_meta["headroom_guard_triggered"] = False
             fit_meta["saved_tool_tokens_est"] = 0
             min_headroom = min(remaining_budget, candidate.output_tokens, 4096)
