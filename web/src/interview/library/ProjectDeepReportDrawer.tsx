@@ -182,7 +182,7 @@ export function ProjectDeepReportDrawer({
         </header>
 
         <div className="ial-actions" style={{ flexWrap: "wrap" }}>
-          <ButtonLink to={chatPromptLink(`/grill ${projectName}`)} primary>
+          <ButtonLink to={chatPromptLink(`/grill ${projectName}`, { projectId })} primary>
             🔥 用 /grill 极限拷打此项目
           </ButtonLink>
           <ButtonLink

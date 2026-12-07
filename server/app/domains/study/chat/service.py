@@ -295,7 +295,11 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                         if c2_meta.get("facts_updated") or c2_meta.get("epoch_compacted"):
                             turn["c2_context_updates"] = (c2_facts, c2_summary)
                     _compose_request(turn, trace, language)
-                if turn.get("project_conditional_state") is not None or turn.get("c2_context_updates") is not None:
+                if (
+                    turn.get("project_conditional_state") is not None
+                    or turn.get("c2_context_updates") is not None
+                    or turn.get("grill_state") is not None
+                ):
                     try:
                         from sqlalchemy import text as sql_text
 
@@ -307,6 +311,13 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                                     ctx_expr,
                                     array(["project_subagent_state"]),
                                     literal(turn["project_conditional_state"], type_=JSONB),
+                                    True,
+                                )
+                            if turn.get("grill_state") is not None:
+                                ctx_expr = func.jsonb_set(
+                                    ctx_expr,
+                                    array(["grill_state"]),
+                                    literal(turn["grill_state"], type_=JSONB),
                                     True,
                                 )
                             c2_upd = turn.get("c2_context_updates")

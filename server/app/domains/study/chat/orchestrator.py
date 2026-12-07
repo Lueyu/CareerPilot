@@ -59,9 +59,15 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
     trace.update(profile_skips=skipped, max_output_tokens=budget)
 
     text_only_request = bool(TEXT_ONLY.search(question))
+    active_skill_set = {
+        str(s).strip().lower()
+        for s in [*(coach.get("active_skills") or []), coach.get("active_skill") or "", *(turn.get("active_skills") or [])]
+        if str(s).strip()
+    }
+    is_grill_active = bool((turn.get("grill_state") or {}).get("active")) or ("grill" in active_skill_set)
     allow_native_tools = (
         not text_only_request
-        and turn["action"] not in ("interview", "interview_question", "notes")
+        and (turn["action"] not in ("interview", "interview_question", "notes") or is_grill_active)
         and not coach.get("workflow")
     )
 
@@ -76,6 +82,10 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         shrink_ratio: float | None = None,
         target_prompt_limit: int | None = None,
     ):
+        tool_filter = None
+        if is_grill_active:
+            from app.domains.study.grill_engine import filter_tools_for_grill
+            tool_filter = filter_tools_for_grill
         return fit_candidate_with_tools(
             candidate,
             system,
@@ -92,6 +102,8 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             fit_meta=fit_meta,
             shrink_ratio=shrink_ratio,
             target_prompt_limit=target_prompt_limit,
+            tool_filter=tool_filter,
+            tool_filter_reason="grill_safe_whitelist" if is_grill_active else None,
             fit_messages_fn=fit_messages,
             messages_tokens_fn=_messages_tokens,
         )

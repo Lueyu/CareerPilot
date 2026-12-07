@@ -5825,3 +5825,171 @@
   color: var(--cp-text-muted);
   text-align: center;
 }
+
+
+/* ============================================================================
+ * Pack 3A · Grill 2.0 Persistent Progress Bar (Project 3-Layer & Interview Exp)
+ * ============================================================================ */
+
+.cp-grill-bar {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--cp-radius-md);
+  background: var(--cp-bg-surface);
+  border: 1px solid var(--cp-accent-border);
+}
+
+.cp-grill-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cp-grill-bar-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cp-grill-mode-badge {
+  padding: 3px 9px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-accent-solid);
+  color: var(--cp-text-on-accent);
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.cp-grill-meta-pill {
+  padding: 3px 9px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-source-score-bg);
+  color: var(--cp-source-score-fg);
+  border: 1px solid var(--cp-source-score-border);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.cp-grill-rubric-pill {
+  padding: 3px 9px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-accent-tint);
+  color: var(--cp-accent-text);
+  border: 1px solid var(--cp-accent-border);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.cp-grill-assist-pill {
+  padding: 3px 9px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-status-partial-bg);
+  color: var(--cp-status-partial-fg);
+  border: 1px solid var(--cp-status-partial-border);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.cp-grill-exit-btn {
+  padding: 4px 10px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  color: var(--cp-text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.cp-grill-exit-btn:hover:not(:disabled) {
+  color: var(--cp-text-primary);
+  border-color: var(--cp-border-strong);
+}
+
+.cp-grill-stepper {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cp-grill-step {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-bg-elevated);
+  border: 1px solid var(--cp-border-subtle);
+}
+
+.cp-grill-step.is-done {
+  background: var(--cp-status-pass-bg);
+  border-color: var(--cp-status-pass-border);
+}
+
+.cp-grill-step.is-active {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+}
+
+.cp-grill-step-title {
+  font-size: 12px;
+  color: var(--cp-text-primary);
+}
+
+.cp-grill-step.is-done .cp-grill-step-title {
+  color: var(--cp-status-pass-fg);
+}
+
+.cp-grill-step.is-active .cp-grill-step-title {
+  color: var(--cp-accent-text);
+}
+
+.cp-grill-step-hint {
+  font-size: 10.5px;
+  color: var(--cp-text-secondary);
+  line-height: 1.35;
+}
+
+.cp-grill-exp-progress {
+  display: grid;
+  gap: 6px;
+}
+
+.cp-grill-exp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--cp-text-primary);
+}
+
+.cp-grill-notes-pill {
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-status-partial-bg);
+  color: var(--cp-status-partial-fg);
+  font-size: 11px;
+}
+
+.cp-grill-exp-meter {
+  width: 100%;
+  height: 7px;
+  border-radius: var(--cp-radius-full);
+  overflow: hidden;
+  accent-color: var(--cp-status-pass-fg);
+}
+
+@media (max-width: 768px) {
+  .cp-grill-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -87,32 +87,35 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         ),
     ),
     BuiltinSkillSpec(
-        "grill", "/grill", "flame", "极限追问拷打 (Grill Me)", "Relentless Grill Me",
-        "沿着决策树无情拷打项目选型、数据量级、故障降级与个人贡献，直到堵死每个盲区。",
-        "Relentless decision-tree adversarial probing across tradeoffs, scale, failover, and ownership.",
+        "grill", "/grill", "flame", "极限追问拷打 (Grill 2.0)", "Relentless Grill 2.0",
+        "项目逐层深挖 + 面经刷题闭环：支持按行业加载专属考纲、卡壳时自动画图定位代码并当场复测、实时沉淀能力记忆。",
+        "Structured project deep-dive & interview-exp grilling with pluggable domain rubrics, visual/code breakdowns, and capability memory.",
         "interviewer", "interview",
         params=(
-            _param("focus", "拷打对象", "Target", "project", _opt("project", "核心项目架构", "Core Project"), _opt("architecture", "技术方案设计", "System Design"), _opt("answer", "面试作答草稿", "Draft Answer")),
-            _param("intensity", "烈度", "Intensity", "hardcore", _opt("standard", "严厉深挖", "Strict"), _opt("hardcore", "极限拷打", "Hardcore")),
+            _param(
+                "target", "拷打对象", "Target", "project",
+                _opt("project", "核心项目深挖", "Core Project"),
+                _opt("interview_exp", "面经逐题拷打", "Interview Exp"),
+                _opt("design", "技术方案设计", "System Design"),
+                _opt("answer", "面试作答草稿", "Draft Answer"),
+            ),
+            _param(
+                "intensity", "烈度", "Intensity", "devil",
+                _opt("deep", "逐层深挖", "Deep Probe"),
+                _opt("devil", "魔鬼拷打", "Devil's Advocate"),
+            ),
         ),
         directive_zh=(
-            "[技能激活：/grill 极限追问拷打协议 (Grill-Me Decision Tree)]\n"
-            "执行无情、递归的决策树压力质询，直到候选人方案/项目的每个分支都经得起推敲：\n"
-            "1. **四维决策树路径**：依次沿「① 选型权衡（为何不是更简单的替代方案）→ ② 数据量级与延迟预算（QPS/P99/内存/成本）"
-            "→ ③ 故障注入与降级边界（依赖超时、脏写、雪崩、回滚）→ ④ 个人真实贡献（剥离“我们”，追问你亲手拍板的边界）」逐枝收敛。\n"
-            "2. **严格每轮 1–2 记尖锐追问**：严禁过早说教、严禁在候选人尝试防守前直接给出标准答案、严禁抛出泛泛空问。\n"
-            "3. **零放水校验**：遇到“提升了性能”“做了高可用”“我们一起做的”等模糊表述，立即定住该分支追要数字、机制与个人决策。\n"
-            "4. **终局产出《防守盲区卡 (Defense Blindspot Card)》**：分支收敛或用户收尾时输出结构化卡片，列出：已守住的强项论据（Defended Strengths）、"
-            "暴露的盲区漏洞（Exposed Blindspots）、必须补齐的量化数字（Missing Metrics）与最高杠杆 2 项补强练习（Top Remediation Actions）。"
+            "[技能激活：/grill 2.0 决策树极限追问拷打与可视化辅导协议]\n"
+            "1. 按当前会话绑定的行业 Rubric 与决策树路径逐层追问（每轮 1–2 记尖锐追问），严禁过早说教、严禁放过空洞套话与流水账。\n"
+            "2. 用户卡壳或求助时，主动调用 `render_diagram` / `render_code_block` / `read_file_lines` 辅助讲透核心思想与真实代码证据，再换角度当场复测。\n"
+            "3. 关键能力盲区、复测通过与项目技术权衡通过 `memory_save` 实时沉淀为高价值长期记忆，收尾输出《防守盲区卡 (Defense Blindspot Card)》。"
         ),
         directive_en=(
-            "[Active Skill: /grill Relentless Grill-Me Protocol]\n"
-            "Run a relentless branch-by-branch decision-tree stress test:\n"
-            "1. **Decision-Tree Spine**: Probe sequentially across (1) Tradeoffs & simpler alternatives -> (2) Scale, QPS, P99 & cost budgets -> "
-            "(3) Failure modes, rollback & degradation -> (4) Personal ownership ('I' vs 'we').\n"
-            "2. **1-2 Sharp Probes Per Round**: NEVER lecture prematurely or hand out reference answers before the candidate defends.\n"
-            "3. **Zero Hand-Waving**: Hold the branch whenever claims lack numbers, mechanisms, or personal rationale.\n"
-            "4. **Conclude with a Defense Blindspot Card**: Summarize Defended Strengths, Exposed Blindspots, Missing Metrics, and Top 2 Remediation Actions."
+            "[Active Skill: /grill 2.0 Decision-Tree Deep Probing & Visual Coaching Protocol]\n"
+            "1. 1-2 Sharp Probes per turn following the active domain rubric pack; never lecture prematurely or accept buzzword summaries.\n"
+            "2. On user stalls, invoke visual/code tools (`render_diagram`, `render_code_block`, `read_file_lines`) to clarify, then verify with a fresh follow-up.\n"
+            "3. Save high-signal capability gaps, mastery breakthroughs, and project trade-offs via `memory_save`, concluding with a Defense Blindspot Card."
         ),
     ),
     BuiltinSkillSpec(

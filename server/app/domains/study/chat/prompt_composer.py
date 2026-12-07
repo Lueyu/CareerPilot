@@ -285,15 +285,43 @@ def _compose_request(turn, trace, language: Locale):
         single_sid = str(coach.get("active_skill")).strip().lstrip("/").lower()
         if single_sid and single_sid not in active_skills_list:
             active_skills_list.insert(0, single_sid)
+    grill_state = turn.get("grill_state") if isinstance(turn.get("grill_state"), dict) else None
     if active_skills_list:
         from app.domains.study.builtin_skills import build_multi_skill_directive
 
-        skill_dir = build_multi_skill_directive(
-            active_skills_list,
-            coach.get("skill_params_map") if isinstance(coach.get("skill_params_map"), dict) else None,
-            coach.get("skill_params") if isinstance(coach.get("skill_params"), dict) else None,
-            language,
-        )
+        non_grill_skills = [s for s in active_skills_list if s != "grill"] if (grill_state and grill_state.get("active")) else active_skills_list
+        skill_parts: list[str] = []
+        if grill_state and grill_state.get("active"):
+            from app.domains.study.grill_engine import build_grill_turn_directive
+
+            skill_parts.append(
+                build_grill_turn_directive(
+                    grill_state,
+                    has_project_evidence=bool(project_id or turn.get("has_bound_project")),
+                    import_staging=import_staging if isinstance(import_staging, dict) else None,
+                    language=language,
+                )
+            )
+            request_data["grill_state"] = {
+                "target": grill_state.get("target"),
+                "intensity": grill_state.get("intensity"),
+                "rubric_pack_id": grill_state.get("rubric_pack_id"),
+                "current_stage_index": grill_state.get("current_stage_index"),
+                "round_in_stage": grill_state.get("round_in_stage"),
+                "stalled_this_turn": grill_state.get("stalled_this_turn"),
+                "project_name": grill_state.get("project_name"),
+            }
+            trace["grill_state"] = grill_state
+        if non_grill_skills:
+            extra_dir = build_multi_skill_directive(
+                non_grill_skills,
+                coach.get("skill_params_map") if isinstance(coach.get("skill_params_map"), dict) else None,
+                coach.get("skill_params") if isinstance(coach.get("skill_params"), dict) else None,
+                language,
+            )
+            if extra_dir:
+                skill_parts.append(extra_dir)
+        skill_dir = "\n\n".join(p for p in skill_parts if p)
         if skill_dir:
             turn_directives["active_skill_directive"] = skill_dir
             trace["active_skills"] = active_skills_list

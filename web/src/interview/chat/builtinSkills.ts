@@ -142,6 +142,7 @@ export const BUILTIN_SKILLS: readonly BuiltinSkillSpec[] = [
         defaultValue: "project",
         options: [
           { value: "project", labelZh: "核心项目", labelEn: "Core Project" },
+          { value: "interview_exp", labelZh: "面经刷题", labelEn: "Interview Exp" },
           { value: "design", labelZh: "技术方案", labelEn: "System Design" },
           { value: "answer", labelZh: "作答草稿", labelEn: "Draft Answer" },
         ],

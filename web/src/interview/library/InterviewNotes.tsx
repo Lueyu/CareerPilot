@@ -6,6 +6,7 @@ import { useTaskCenter } from "../tasks/TaskCenterContext";
 import {
   ButtonLink,
   chatLink,
+  chatPromptLink,
   dateText,
   Icon,
   matches,
@@ -480,6 +481,14 @@ export default function InterviewNotes() {
                   subtitle={paper.project_name}
                   status="面试题集"
                 >
+                  <ButtonLink
+                    to={chatPromptLink(`/grill 用面经模式逐题拷打「${paper.title}」`, {
+                      importId: paper.import_id,
+                    })}
+                    primary
+                  >
+                    🔥 /grill 刷这套面经
+                  </ButtonLink>
                   <button
                     type="button"
                     className="ial-button"

@@ -522,7 +522,41 @@ export interface ImportStagingState {
   committed_at?: string | null;
   committed_summary?: ImportStagingCommittedSummary | null;
   source_review?: { flagged?: boolean; matches?: unknown[]; truncated?: boolean } | null;
+  interview_notes?: string[];
   items: ImportStagingItem[];
+}
+
+export interface GrillStageItem {
+  id: string;
+  label_zh: string;
+  label_en: string;
+  hint_zh?: string;
+  hint_en?: string;
+}
+
+export interface GrillSessionState {
+  active: boolean;
+  target: "project" | "interview_exp" | "design" | "answer" | string;
+  intensity?: "deep" | "devil" | string;
+  rubric_pack_id?: string;
+  rubric_pack_label_zh?: string;
+  rubric_pack_label_en?: string;
+  stages?: GrillStageItem[];
+  current_stage_index?: number;
+  round_in_stage?: number;
+  total_rounds?: number;
+  stall_count?: number;
+  stalled_this_turn?: boolean;
+  project_id?: number | null;
+  project_name?: string | null;
+  import_id?: number | null;
+  questions_progress?: {
+    passed: number;
+    total: number;
+    current_index: number;
+    source_label?: string;
+    notes_count?: number;
+  } | null;
 }
 
 export interface Message {
@@ -577,11 +611,13 @@ export interface Session {
   title: string;
   status: "active" | "ended";
   active_mode?: SessionActiveMode;
+  grill_state?: GrillSessionState | null;
   conditional_workflow?: (MockConditionalState | ProjectSubagentState) | null;
   context: {
     interview_workflow?: WorkflowRun;
     project_subagent_state?: ProjectSubagentState;
     interview_import?: ImportStagingState;
+    grill_state?: GrillSessionState | null;
     project_id?: number;
     topic?: string;
     active_exam_id?: number | null;

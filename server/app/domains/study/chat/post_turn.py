@@ -26,9 +26,42 @@ async def run_post_turn_memory_consolidation(
         existing_events = list(coach.get("memory_events") or [])
         consolidator_cfg = None
         try:
-            consolidator_cfg = await pkg.get_llm_config()
+            from app.ai.llm.model_registry import resolve_effective_llm_config
+
+            ws_id = getattr(turn["row"], "workspace_id", None)
+            override_mid = coach.get("model_id") or (getattr(turn["row"], "context", None) or {}).get("active_model_id")
+            resolved = await resolve_effective_llm_config(ws_id, slot="fast", override_model_id=override_mid)
+            if isinstance(resolved, dict) and resolved.get("api_key") and resolved.get("model"):
+                consolidator_cfg = {
+                    **resolved,
+                    "thinking": "disabled",
+                    "thinking_mode": "disabled",
+                    "enable_thinking": False,
+                }
         except Exception:
             consolidator_cfg = None
+        if consolidator_cfg is None:
+            try:
+                base_cfg = await pkg.get_llm_config()
+                if isinstance(base_cfg, dict) and base_cfg.get("api_key") and base_cfg.get("model"):
+                    consolidator_cfg = {
+                        **base_cfg,
+                        "thinking": "disabled",
+                        "thinking_mode": "disabled",
+                        "enable_thinking": False,
+                    }
+            except Exception:
+                consolidator_cfg = None
+        grill_ctx = turn.get("grill_state") if isinstance(turn.get("grill_state"), dict) else None
+        effective_user_text = user_msg.content
+        if grill_ctx and grill_ctx.get("active"):
+            stage_idx = int(grill_ctx.get("current_stage_index") or 0)
+            stages = grill_ctx.get("stages") or []
+            stage_label = stages[stage_idx].get("label_zh") if 0 <= stage_idx < len(stages) else ""
+            effective_user_text = (
+                f"[Grill 场景 | 对象={grill_ctx.get('target')} | 阶段={stage_label} | 卡壳={bool(grill_ctx.get('stalled_this_turn'))}]\n"
+                f"{user_msg.content}"
+            )
         scope_mem_billing = (
             BillingScope(turn["row"].workspace_id, "memory:consolidate")
             if consolidator_cfg
@@ -40,7 +73,7 @@ async def run_post_turn_memory_consolidation(
                 workspace_id=turn["row"].workspace_id,
                 session_id=turn["row"].id,
                 user_message_id=user_msg.id,
-                user_text=user_msg.content,
+                user_text=effective_user_text,
                 assistant_text=turn.get("final_content") or "",
                 existing_turn_events=existing_events,
                 llm_adapter=pkg.AgentAdapter() if consolidator_cfg else None,
