@@ -351,7 +351,12 @@ test("Composer v5 separates [+ Add Context] and [/ 技能] 11-Skill bar launcher
     });
     assert.equal(view.root.findAllByProps({ "data-testid": "inline-exam-capsule" }).length, 0);
 
-    // Reopen [/ 技能] popover and dismiss on Escape
+    // Multi-skill popover stays open after picking /exam; Done closes it, trigger reopens, Escape dismisses
+    assert.equal(view.root.findAllByProps({ "data-testid": "composer-trigger-popover" }).length, 1);
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "skill-popover-done" }).props.onClick();
+    });
+    assert.equal(view.root.findAllByProps({ "data-testid": "composer-trigger-popover" }).length, 0);
     await act(async () => {
       view.root.findByProps({ "data-testid": "composer-skills-trigger" }).props.onClick();
     });

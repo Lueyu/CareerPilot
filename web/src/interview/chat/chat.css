@@ -4395,14 +4395,90 @@
   color: var(--cp-text-primary);
 }
 
+.ia-chat-palette.cp-skill-popover,
+.ia-chat-palette.cp-add-context-popover {
+  max-height: none;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 .cp-skill-popover {
   max-width: 560px;
 }
 
 .cp-skill-list-scroll {
-  max-height: 360px;
+  max-height: min(46vh, 340px);
   overflow-y: auto;
-  padding-right: 2px;
+  overflow-x: hidden;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.34) transparent;
+}
+
+.cp-skill-list-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.cp-skill-list-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cp-skill-list-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.32);
+  border-radius: 999px;
+}
+
+.cp-skill-list-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}
+
+.cp-skill-list-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.cp-skill-bar-item.is-selected {
+  background: color-mix(in srgb, var(--cp-accent) 13%, transparent);
+  border-color: color-mix(in srgb, var(--cp-accent) 42%, var(--cp-border-subtle));
+}
+
+.cp-skill-selected-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--cp-accent);
+  color: #fff;
+  flex: none;
+}
+
+.cp-popover-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.ia-chat button.cp-popover-text-btn {
+  padding: 3px 8px;
+  border-radius: var(--cp-radius-xs);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-well);
+  color: var(--cp-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ia-chat button.cp-popover-text-btn.is-primary {
+  background: var(--cp-accent);
+  border-color: var(--cp-accent);
+  color: #fff;
 }
 
 .cp-skill-cmd-badge {
@@ -4458,9 +4534,31 @@
 .cp-ctx-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  max-height: 360px;
-  overflow-y: auto;
+  gap: 10px;
+  overflow: visible;
+}
+
+.cp-ctx-local-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 768px) {
+  .cp-ctx-local-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cp-ctx-nl-hint {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-bg-well);
+  border: 1px solid var(--cp-border-subtle);
+  color: var(--cp-text-muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .cp-ctx-section {

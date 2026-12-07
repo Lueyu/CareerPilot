@@ -33,7 +33,16 @@ async def runtime_config(session,workspace_id,require_consent=True):
         key = 'llm'
         row = await session.get(AppSetting, key)
     config = resolve_llm_config(env, open_setting(key, row.value) if row else None)
-    config.pop("source")
+    if not config.get("api_key"):
+        try:
+            from app.ai.llm.model_registry import resolve_effective_llm_config
+
+            v5_cfg = await resolve_effective_llm_config(workspace_id, is_owner=True, session=session)
+            if isinstance(v5_cfg, dict) and v5_cfg.get("api_key") and v5_cfg.get("model"):
+                config = {**config, **{k: v for k, v in v5_cfg.items() if v is not None}}
+        except Exception:
+            pass
+    config.pop("source", None)
     config['auto_profiles'] = {tier: study_routing.profile(config, tier) for tier in ('flash', 'strong')}
     credentials=await repository_credentials(session,workspace_id)
     return config,credentials,consent

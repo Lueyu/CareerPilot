@@ -1,7 +1,7 @@
 """CareerPilot v5 11 项内置面试与备战 Agent 技能目录、快捷参数契约与系统指令生成器。"""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import re
 from typing import Any
@@ -254,12 +254,53 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
 )
 
 SKILL_SPECS_BY_ID: dict[str, BuiltinSkillSpec] = {spec.id: spec for spec in SKILL_SPECS}
+SKILL_SPECS_BY_COMMAND: dict[str, BuiltinSkillSpec] = {
+    spec.command.lstrip("/").lower(): spec for spec in SKILL_SPECS
+}
+_SLASH_TOKEN_RE = re.compile(r"(?:^|\s)/([a-z][a-z0-9_-]{1,24})(?=\s|$|[，。！？,:;：])", re.IGNORECASE)
 
 
 def get_skill_spec(skill_id: str | None) -> BuiltinSkillSpec | None:
     if not skill_id:
         return None
-    return SKILL_SPECS_BY_ID.get(str(skill_id).strip().lower().lstrip("/"))
+    key = str(skill_id).strip().lower().lstrip("/")
+    return SKILL_SPECS_BY_ID.get(key) or SKILL_SPECS_BY_COMMAND.get(key)
+
+
+def parse_inline_slash_skills(question: str) -> tuple[list[str], str]:
+    """Extract built-in `/command` skill invocations anywhere in a message (e.g. `/grill CareerPilot`)."""
+    text = (question or "").strip()
+    if not text or "/" not in text:
+        return [], text
+    matched: list[str] = []
+    seen: set[str] = set()
+    for match in _SLASH_TOKEN_RE.finditer(text):
+        token = match.group(1).lower()
+        spec = get_skill_spec(token)
+        if spec is not None and spec.id not in seen:
+            seen.add(spec.id)
+            matched.append(spec.id)
+    cleaned = text
+    if matched:
+        cleaned = _SLASH_TOKEN_RE.sub(
+            lambda m: "" if get_skill_spec(m.group(1)) is not None else m.group(0),
+            text,
+        ).strip()
+    return matched, cleaned
+
+
+def resolve_skills_primary_route(skill_ids: Sequence[str]) -> tuple[str | None, str | None, str | None]:
+    """Choose coordinated (role, action, panel_intent) across 1..N co-active skills."""
+    specs = [spec for sid in skill_ids if (spec := get_skill_spec(sid)) is not None]
+    if not specs:
+        return None, None, None
+    role_priority = {"interviewer": 4, "exam": 3, "resume": 2, "analyst": 2, "collect": 2, "coach": 1}
+    best_role_spec = max(specs, key=lambda s: role_priority.get(s.default_role, 0))
+    primary_action = specs[0].default_action
+    if best_role_spec.default_role == "interviewer" and primary_action == "explain":
+        primary_action = best_role_spec.default_action
+    panel_intent = next((s.panel_intent for s in specs if s.panel_intent), None)
+    return best_role_spec.default_role, primary_action, panel_intent
 
 
 def serialize_skill_catalog(locale: str = "zh-CN") -> list[dict[str, Any]]:
@@ -316,6 +357,42 @@ def build_skill_directive(skill_id: str, skill_params: Mapping[str, Any] | None 
     if not pairs:
         return base
     return f"{base}\n{'Active Parameters' if is_en else '当前快捷参数'}: " + ", ".join(pairs)
+
+
+def build_multi_skill_directive(
+    skill_ids: Sequence[str],
+    skill_params_map: Mapping[str, Any] | None = None,
+    legacy_params: Mapping[str, Any] | None = None,
+    locale: str = "zh-CN",
+) -> str:
+    """Compose localized directives for 1..N simultaneously active built-in skills."""
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for sid in skill_ids:
+        spec = get_skill_spec(sid)
+        if spec is not None and spec.id not in seen:
+            seen.add(spec.id)
+            ordered.append(spec.id)
+    if not ordered:
+        return ""
+    params_by_id = skill_params_map if isinstance(skill_params_map, Mapping) else {}
+    parts: list[str] = []
+    for idx, sid in enumerate(ordered):
+        per_skill = params_by_id.get(sid)
+        if not isinstance(per_skill, Mapping) and idx == 0 and isinstance(legacy_params, Mapping):
+            per_skill = legacy_params
+        piece = build_skill_directive(sid, per_skill if isinstance(per_skill, Mapping) else None, locale)
+        if piece:
+            parts.append(piece)
+    if len(parts) <= 1:
+        return parts[0] if parts else ""
+    is_en = str(locale or "").lower().startswith("en")
+    header = (
+        f"[Multi-Skill Composition ({len(parts)} skills active — integrate seamlessly in one cohesive turn)]"
+        if is_en
+        else f"[多技能协同模式（已同时激活 {len(parts)} 项技能，请在一次连贯回复中有机融合）]"
+    )
+    return header + "\n\n" + "\n\n".join(parts)
 
 
 _PRESSURE_INTENT_RE = re.compile(

@@ -25,6 +25,7 @@ import { UnifiedProse } from "../kit/UnifiedProse";
 import { InlineExamTaskCard } from "../tasks/InlineExamTaskCard";
 import { useTaskCenter } from "../tasks/TaskCenterContext";
 import {
+  extractSlashSkillsFromText,
   FEATURED_EMPTY_SKILLS,
   getBuiltinSkill,
   getDefaultSkillParams,
@@ -53,6 +54,7 @@ import MockInterviewGuide from "./MockInterviewGuide";
 import { SkillIcon } from "./SkillLauncherPopover";
 import {
   chatUrl,
+  formatSourcePreviewText,
   errorText,
   examConfigUrl,
   examTopic,
@@ -64,6 +66,8 @@ import {
   workflowCommand,
   workflows,
   type ActiveExamFocus,
+  type AuthorizedFolderMeta,
+  type AuthorizedFolderPayload,
   type ContextAttachment,
   type ExamReviewMode,
   type ImportStagingItem,
@@ -281,8 +285,12 @@ function Conversation({
 
   const [input, setInput] = useState(() => restore(activeDraftKey));
   const [selectedRole, setLocalRole] = useState<Role | null>(null);
-  const [activeSkill, setActiveSkill] = useState<BuiltinSkillSpec | null>(null);
-  const [skillParams, setSkillParams] = useState<Record<string, string>>({});
+  const [activeSkills, setActiveSkills] = useState<BuiltinSkillSpec[]>([]);
+  const [skillParamsById, setSkillParamsById] = useState<Record<string, Record<string, string>>>({});
+  const activeSkill = activeSkills[0] ?? null;
+  const [authorizedFolder, setAuthorizedFolder] = useState<AuthorizedFolderMeta | null>(null);
+  const [pendingFolderPayload, setPendingFolderPayload] = useState<AuthorizedFolderPayload | null>(null);
+  const [folderAuthorizing, setFolderAuthorizing] = useState(false);
   const [contextAttachments, setContextAttachments] = useState<ContextAttachment[]>([]);
   const [unpinnedHistory, setUnpinnedHistory] = useState<ContextAttachment[]>([]);
   const [selectedModel, setSelectedModel] = useState<ModelOption | null>(null);
@@ -537,12 +545,22 @@ function Conversation({
     setStagingOverride(undefined);
     setPendingFiles([]);
     setCommitCardOpen(false);
-    setActiveSkill(null);
-    setSkillParams({});
+    setActiveSkills([]);
+    setSkillParamsById({});
+    setPendingFolderPayload(null);
+    setAuthorizedFolder(null);
     setContextAttachments([]);
     setUnpinnedHistory([]);
     hydratedPinnedSessionRef.current = undefined;
   }, [sessionId]);
+
+  useEffect(() => {
+    if (session?.context?.authorized_folder) {
+      setAuthorizedFolder(session.context.authorized_folder);
+    } else if (session?.id && !pendingFolderPayload) {
+      setAuthorizedFolder(null);
+    }
+  }, [session?.id, session?.context?.authorized_folder, pendingFolderPayload]);
 
   useEffect(() => {
     if (session?.context?.interview_import) {
@@ -559,8 +577,10 @@ function Conversation({
     setInput("");
     remember(chatDraftKey, "");
     setLocalRole(null);
-    setActiveSkill(null);
-    setSkillParams({});
+    setActiveSkills([]);
+    setSkillParamsById({});
+    setAuthorizedFolder(null);
+    setPendingFolderPayload(null);
     setContextAttachments([]);
     setUnpinnedHistory([]);
     setPanel(undefined);
@@ -736,31 +756,97 @@ function Conversation({
   }
 
   function handleSelectSkill(skill: BuiltinSkillSpec, presetPrompt?: string) {
-    setActiveSkill(skill);
-    const defaults = getDefaultSkillParams(skill);
-    if (skill.id === "mock") {
-      defaults.pressure = pressure;
-    }
-    setSkillParams(defaults);
     if (presetPrompt) {
+      setActiveSkills([skill]);
+      const defaults = getDefaultSkillParams(skill);
+      if (skill.id === "mock") {
+        defaults.pressure = pressure;
+      }
+      setSkillParamsById({ [skill.id]: defaults });
       put(presetPrompt);
+    } else {
+      setActiveSkills((prev) => {
+        const exists = prev.some((s) => s.id === skill.id);
+        if (exists) return prev.filter((s) => s.id !== skill.id);
+        return [...prev, skill];
+      });
+      setSkillParamsById((prev) => {
+        if (prev[skill.id]) return prev;
+        const defaults = getDefaultSkillParams(skill);
+        if (skill.id === "mock") defaults.pressure = pressure;
+        return { ...prev, [skill.id]: defaults };
+      });
     }
     composerTextareaRef.current?.focus?.();
   }
 
-  function handleClearSkill() {
-    setActiveSkill(null);
-    setSkillParams({});
+  function handleRemoveSkill(skillId: string) {
+    setActiveSkills((prev) => prev.filter((s) => s.id !== skillId));
+    setSkillParamsById((prev) => {
+      if (!(skillId in prev)) return prev;
+      const next = { ...prev };
+      delete next[skillId];
+      return next;
+    });
   }
 
-  function handleChangeSkillParam(key: string, value: string) {
-    setSkillParams((prev) => ({ ...prev, [key]: value }));
+  function handleClearSkill() {
+    setActiveSkills([]);
+    setSkillParamsById({});
+  }
+
+  function handleChangeSkillParam(key: string, value: string, skillId?: string) {
+    const targetId = skillId || activeSkill?.id;
+    if (!targetId) return;
+    setSkillParamsById((prev) => ({
+      ...prev,
+      [targetId]: { ...(prev[targetId] ?? {}), [key]: value },
+    }));
     if (
-      activeSkill?.id === "mock" &&
+      targetId === "mock" &&
       key === "pressure" &&
       (value === "gentle" || value === "realistic" || value === "stress")
     ) {
       updatePressure(value);
+    }
+  }
+
+  async function handleAuthorizeFolder(payload: AuthorizedFolderPayload) {
+    if (!sessionId) {
+      setPendingFolderPayload(payload);
+      setAuthorizedFolder({
+        folder_name: payload.folder_name,
+        file_count: payload.files.length,
+        sample_paths: payload.files.slice(0, 40).map((f) => f.path),
+      });
+      return;
+    }
+    setFolderAuthorizing(true);
+    setError(null);
+    try {
+      const res = await api.post<{ authorized_folder: AuthorizedFolderMeta }>(
+        `${sessionPath(sessionId)}/authorized-folder`,
+        payload,
+      );
+      if (active.current) {
+        setAuthorizedFolder(res.authorized_folder);
+        setPendingFolderPayload(null);
+      }
+    } catch (reason) {
+      if (active.current) setError(normalizeError(reason));
+    } finally {
+      if (active.current) setFolderAuthorizing(false);
+    }
+  }
+
+  async function handleRevokeFolder() {
+    setPendingFolderPayload(null);
+    setAuthorizedFolder(null);
+    if (!sessionId) return;
+    try {
+      await api.del(`${sessionPath(sessionId)}/authorized-folder`);
+    } catch {
+      // Ignore cleanup errors if session already changed.
     }
   }
 
@@ -877,7 +963,10 @@ function Conversation({
       actionOverride?: string;
       modelId?: string;
       activeSkill?: string;
+      activeSkills?: string[];
       skillParams?: Record<string, string>;
+      skillParamsMap?: Record<string, Record<string, string>>;
+      authorizedFolder?: AuthorizedFolderPayload;
       contextAttachments?: Array<{
         kind: string;
         ref_id?: string | number;
@@ -908,9 +997,14 @@ function Conversation({
       agent_question_id: details.questionId,
       ...(details.modelId ? { model_id: details.modelId } : {}),
       ...(details.activeSkill ? { active_skill: details.activeSkill } : {}),
+      ...(details.activeSkills?.length ? { active_skills: details.activeSkills } : {}),
       ...(details.skillParams && Object.keys(details.skillParams).length > 0
         ? { skill_params: details.skillParams }
         : {}),
+      ...(details.skillParamsMap && Object.keys(details.skillParamsMap).length > 0
+        ? { skill_params_map: details.skillParamsMap }
+        : {}),
+      ...(details.authorizedFolder ? { authorized_folder: details.authorizedFolder } : {}),
       ...(details.contextAttachments?.length
         ? { context_attachments: details.contextAttachments }
         : {}),
@@ -952,7 +1046,10 @@ function Conversation({
       actionOverride?: string;
       modelId?: string;
       activeSkill?: string;
+      activeSkills?: string[];
       skillParams?: Record<string, string>;
+      skillParamsMap?: Record<string, Record<string, string>>;
+      authorizedFolder?: AuthorizedFolderPayload;
       contextAttachments?: Array<{
         kind: string;
         ref_id?: string | number;
@@ -1271,7 +1368,8 @@ function Conversation({
       (!input.trim() &&
         pendingFiles.length === 0 &&
         contextAttachments.length === 0 &&
-        !activeSkill) ||
+        !authorizedFolder &&
+        activeSkills.length === 0) ||
       unavailable ||
       generating ||
       busy
@@ -1374,27 +1472,51 @@ function Conversation({
       })),
     ];
 
-    const slashSkillMatch = !activeSkill ? /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(raw) : null;
-    const inlineSkill = slashSkillMatch ? getBuiltinSkill(slashSkillMatch[1]) : undefined;
-    const effectiveSkill = activeSkill ?? inlineSkill ?? null;
-    const effectiveSkillParams = activeSkill
-      ? skillParams
-      : inlineSkill
-        ? getDefaultSkillParams(inlineSkill)
-        : undefined;
+    const inlineParsed = extractSlashSkillsFromText(raw);
+    const mergedSkills: BuiltinSkillSpec[] = [];
+    const seenSkillIds = new Set<string>();
+    for (const sk of [...activeSkills, ...inlineParsed.skills]) {
+      if (!seenSkillIds.has(sk.id)) {
+        seenSkillIds.add(sk.id);
+        mergedSkills.push(sk);
+      }
+    }
+    const primarySkill = mergedSkills[0] ?? null;
 
-    if (effectiveSkill) {
-      const userBody = activeSkill ? raw : (slashSkillMatch?.[2] ?? "").trim();
+    if (primarySkill) {
+      const mergedParamsMap: Record<string, Record<string, string>> = {};
+      for (const sk of mergedSkills) {
+        mergedParamsMap[sk.id] = skillParamsById[sk.id] ?? getDefaultSkillParams(sk);
+      }
+      const userBody = inlineParsed.skills.length > 0 ? inlineParsed.cleanedText : raw;
       const effectiveContent =
         userBody ||
-        (english ? effectiveSkill.defaultPromptEn : effectiveSkill.defaultPromptZh);
+        (english ? primarySkill.defaultPromptEn : primarySkill.defaultPromptZh);
+      const rolePriority: Record<string, number> = {
+        interviewer: 4,
+        exam: 3,
+        resume: 2,
+        analyst: 2,
+        collect: 2,
+        coach: 1,
+      };
+      const coordinatedRole = mergedSkills.reduce<Role>(
+        (best, cur) =>
+          (rolePriority[cur.defaultRole] ?? 0) > (rolePriority[best] ?? 0)
+            ? cur.defaultRole
+            : best,
+        primarySkill.defaultRole,
+      );
       if (
-        await sendMessage(effectiveContent, effectiveSkill.defaultRole, {
+        await sendMessage(effectiveContent, coordinatedRole, {
           fromComposer: true,
-          actionOverride: effectiveSkill.defaultAction,
+          actionOverride: primarySkill.defaultAction,
           modelId: selectedModel?.id,
-          activeSkill: effectiveSkill.id,
-          skillParams: effectiveSkillParams,
+          activeSkill: primarySkill.id,
+          activeSkills: mergedSkills.map((s) => s.id),
+          skillParams: mergedParamsMap[primarySkill.id],
+          skillParamsMap: mergedParamsMap,
+          authorizedFolder: pendingFolderPayload ?? undefined,
           contextAttachments: outgoingContexts.length > 0 ? outgoingContexts : undefined,
           examReview: activeReportId
             ? {
@@ -1407,8 +1529,9 @@ function Conversation({
         })
       ) {
         setPalette(false);
-        setActiveSkill(null);
-        setSkillParams({});
+        setActiveSkills([]);
+        setSkillParamsById({});
+        setPendingFolderPayload(null);
         setContextAttachments((prev) => prev.filter((c) => c.pinned));
         setUnpinnedHistory([]);
       }
@@ -1417,11 +1540,15 @@ function Conversation({
 
     const effectiveRaw =
       raw ||
-      (contextAttachments.length > 0
+      (authorizedFolder
         ? english
-          ? `Please review the attached context: ${contextAttachments.map((c) => c.label).join(", ")}`
-          : `请结合已挂载的上下文进行分析：${contextAttachments.map((c) => c.label).join("、")}`
-        : "");
+          ? `Please inspect the authorized local folder "${authorizedFolder.folder_name}" (${authorizedFolder.file_count} files) and summarize its architecture.`
+          : `请先浏览我授权的本地文件夹「${authorizedFolder.folder_name}」（共 ${authorizedFolder.file_count} 个文件）并梳理核心结构。`
+        : contextAttachments.length > 0
+          ? english
+            ? `Please review the attached context: ${contextAttachments.map((c) => c.label).join(", ")}`
+            : `请结合已挂载的上下文进行分析：${contextAttachments.map((c) => c.label).join("、")}`
+          : "");
     const parsed = parsePrompt(effectiveRaw, selectedRole);
     const isExplicitCoachReset = /^\/coach(?:\s|$)/i.test(effectiveRaw.trim());
     if (parsed.kind === "select") {
@@ -1475,6 +1602,7 @@ function Conversation({
       await sendMessage(parsed.content, parsed.role, {
         fromComposer: true,
         modelId: selectedModel?.id,
+        authorizedFolder: pendingFolderPayload ?? undefined,
         contextAttachments: outgoingContexts.length > 0 ? outgoingContexts : undefined,
         examReview: activeReportId
           ? {
@@ -1487,6 +1615,7 @@ function Conversation({
       })
     ) {
       setPalette(false);
+      setPendingFolderPayload(null);
       setContextAttachments((prev) => prev.filter((c) => c.pinned));
       setUnpinnedHistory([]);
       if (parsed.intent === visiblePanel?.intent) setPanel(undefined);
@@ -2236,12 +2365,15 @@ function Conversation({
                           {t("interview.message.sources", { count: citations.length })}
                         </summary>
                         <ul>
-                          {citations.map((source, sourceIndex) => (
-                            <li key={source.kind + ":" + source.id + ":" + sourceIndex}>
-                              <strong>{source.label}</strong>
-                              {source.text && <p>{source.text}</p>}
-                            </li>
-                          ))}
+                          {citations.map((source, sourceIndex) => {
+                            const cleanText = formatSourcePreviewText(source.text);
+                            return (
+                              <li key={source.kind + ":" + source.id + ":" + sourceIndex}>
+                                <strong>{source.label}</strong>
+                                {cleanText && <p>{cleanText}</p>}
+                              </li>
+                            );
+                          })}
                         </ul>
                       </details>
                     )}
@@ -2584,10 +2716,16 @@ function Conversation({
             onRemoveFile={handleRemoveFile}
             fileInputRef={composerFileInputRef}
             activeSkill={activeSkill}
-            skillParams={skillParams}
+            activeSkills={activeSkills}
+            skillParamsById={skillParamsById}
             onSelectSkill={(skill) => handleSelectSkill(skill)}
+            onRemoveSkill={handleRemoveSkill}
             onClearSkill={handleClearSkill}
             onChangeSkillParam={handleChangeSkillParam}
+            authorizedFolder={authorizedFolder}
+            onAuthorizeFolder={handleAuthorizeFolder}
+            onRevokeFolder={handleRevokeFolder}
+            folderAuthorizing={folderAuthorizing}
             contextAttachments={contextAttachments}
             onAddContext={handleAddContext}
             onRemoveContext={handleRemoveContext}

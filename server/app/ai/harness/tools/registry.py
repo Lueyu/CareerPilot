@@ -18,6 +18,10 @@ SideEffectLevel = Literal["READ_ONLY", "PROPOSAL_WRITE", "AUTONOMOUS_MEMORY_WRIT
 VALID_SIDE_EFFECT_LEVELS = frozenset({"READ_ONLY", "PROPOSAL_WRITE", "AUTONOMOUS_MEMORY_WRITE"})
 AGENT_TOOLS_VERSION = "k4-v2"
 PROJECT_BOUND_TOOL_NAMES = frozenset({"search_code", "read_file_lines"})
+IMPORT_STAGING_TOOL_NAMES = frozenset({"get_session_import_checklist", "advance_import_question"})
+FOLDER_READ_TOOL_NAMES = frozenset(
+    {"list_authorized_folder", "search_authorized_folder", "read_authorized_folder_file"}
+)
 
 _AGENT_REACT_GUIDANCE_ZH = (
     "[受限 ReAct 证据探索、自主记忆与 HITL 审批协议]\n"
@@ -188,39 +192,63 @@ def get_visual_tools_runtime() -> tuple[int, Callable[..., tuple[dict[str, Any] 
     return _MAX_VISUAL_BLOCKS, _VISUAL_VALIDATOR
 
 def get_agent_tool_registry(
-    *, include_proposal_tools: bool = True, include_project_tools: bool = True
+    *,
+    include_proposal_tools: bool = True,
+    include_project_tools: bool = True,
+    include_import_tools: bool = True,
+    include_folder_tools: bool = True,
 ) -> dict[str, AgentToolSpec]:
     ensure_default_tools_bootstrapped()
     reg = {
         spec.name: spec
         for spec in _pkg().READ_ONLY_TOOL_SPECS
-        if include_project_tools or spec.name not in PROJECT_BOUND_TOOL_NAMES
+        if (include_project_tools or spec.name not in PROJECT_BOUND_TOOL_NAMES)
+        and (include_import_tools or spec.name not in IMPORT_STAGING_TOOL_NAMES)
+        and (include_folder_tools or spec.name not in FOLDER_READ_TOOL_NAMES)
     }
     if include_proposal_tools:
         for name, spec in _EXTRA_TOOL_SPECS.items():
-            if include_project_tools or name not in PROJECT_BOUND_TOOL_NAMES:
+            if (
+                (include_project_tools or name not in PROJECT_BOUND_TOOL_NAMES)
+                and (include_import_tools or name not in IMPORT_STAGING_TOOL_NAMES)
+                and (include_folder_tools or name not in FOLDER_READ_TOOL_NAMES)
+            ):
                 reg[name] = spec
     return reg
 
 def get_agent_openai_tools(
-    *, include_proposal_tools: bool = True, include_project_tools: bool = True
+    *,
+    include_proposal_tools: bool = True,
+    include_project_tools: bool = True,
+    include_import_tools: bool = True,
+    include_folder_tools: bool = False,
 ) -> list[dict[str, Any]]:
     reg = get_agent_tool_registry(
         include_proposal_tools=include_proposal_tools,
         include_project_tools=include_project_tools,
+        include_import_tools=include_import_tools,
+        include_folder_tools=include_folder_tools,
     )
     return [spec.to_openai_schema() for spec in reg.values()]
 
 def get_study_chat_native_tools(
-    *, include_proposal_tools: bool = True, include_project_tools: bool = True
+    *,
+    include_proposal_tools: bool = True,
+    include_project_tools: bool = True,
+    include_visual_tools: bool = True,
+    include_import_tools: bool = True,
+    include_folder_tools: bool = False,
 ) -> list[dict[str, Any]]:
     """Return static ordered OpenAI tool list combining visual teaching tools + bounded agent tools."""
     ensure_default_tools_bootstrapped()
+    visual = list(_VISUAL_TOOLS_SCHEMAS) if include_visual_tools else []
     return [
-        *_VISUAL_TOOLS_SCHEMAS,
+        *visual,
         *get_agent_openai_tools(
             include_proposal_tools=include_proposal_tools,
             include_project_tools=include_project_tools,
+            include_import_tools=include_import_tools,
+            include_folder_tools=include_folder_tools,
         ),
     ]
 

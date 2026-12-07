@@ -24,6 +24,28 @@ type BenchmarkRow = Omit<BenchmarkData["rows"][number], "skill_key" | "skill"> &
   skill: { key: string; name: string };
 };
 
+export type TargetJdSkillHit =
+  | string
+  | {
+      skill_key?: string | null;
+      skill_name?: string | null;
+      hits?: number | null;
+    };
+
+export function normalizeJdSkillPill(raw: unknown): string {
+  if (typeof raw === "string") return raw.trim();
+  if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    const name = typeof obj.skill_name === "string" ? obj.skill_name.trim() : "";
+    if (name) return name;
+    const key = typeof obj.skill_key === "string" ? obj.skill_key.trim() : "";
+    if (key) return key;
+    const label = typeof obj.name === "string" ? obj.name.trim() : typeof obj.label === "string" ? obj.label.trim() : "";
+    if (label) return label;
+  }
+  return "";
+}
+
 export type TargetJdInfo = {
   id: number | null;
   origin: "ai_synthesized" | "user_saved" | string;
@@ -32,9 +54,9 @@ export type TargetJdInfo = {
   role?: string | null;
   level?: string | null;
   summary?: string | null;
-  requirements?: string[];
-  keywords?: string[];
-  skill_hits?: string[];
+  requirements?: Array<string | Record<string, unknown>>;
+  keywords?: Array<string | Record<string, unknown>>;
+  skill_hits?: TargetJdSkillHit[];
   text?: string;
   status?: string;
   synthesized_from?: {
@@ -281,11 +303,14 @@ function WorkspaceCompetency() {
 
   const jdDomainPills = [
     ...new Set([
-      ...(targetJd?.skill_hits ?? []),
-      ...(targetJd?.keywords ?? []),
-      ...domains.map((d) => d.name),
-    ]),
+      ...(targetJd?.skill_hits ?? []).map((item) => normalizeJdSkillPill(item)),
+      ...(targetJd?.keywords ?? []).map((item) => normalizeJdSkillPill(item)),
+      ...domains.map((d) => String(d.name ?? "").trim()),
+    ].filter(Boolean)),
   ].slice(0, 10);
+  const jdRequirements = (targetJd?.requirements ?? [])
+    .map((req) => (typeof req === "string" ? req.trim() : normalizeJdSkillPill(req)))
+    .filter(Boolean);
 
   return (
     <div className="ial-page">
@@ -337,9 +362,9 @@ function WorkspaceCompetency() {
               )}
             </div>
             {targetJd.summary && <p className="cp-target-jd-summary">{targetJd.summary}</p>}
-            {!!targetJd.requirements?.length && (
+            {!!jdRequirements.length && (
               <ul className="cp-target-jd-reqs">
-                {targetJd.requirements.slice(0, 4).map((req, idx) => (
+                {jdRequirements.slice(0, 4).map((req, idx) => (
                   <li key={idx}>{req}</li>
                 ))}
               </ul>

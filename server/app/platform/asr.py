@@ -104,12 +104,36 @@ def _mask_key(key: str) -> str:
     return f"{clean[:4]}…{clean[-4:]}"
 
 
+_ASR_SEAL_CONTEXT = "llm:asr"
+
+
+def _open_asr_raw(ws_key: str, value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    raw_key = value.get("api_key")
+    if isinstance(raw_key, dict) and "$secret" in raw_key:
+        try:
+            opened = open_setting(_ASR_SEAL_CONTEXT, value)
+            if isinstance(opened, dict):
+                return opened
+        except Exception:
+            pass
+        return open_setting(ws_key, value)
+    return dict(value)
+
+
+def _seal_asr_payload(ws_key: str, payload: dict[str, Any]) -> dict[str, Any]:
+    if os.environ.get("CAREERPILOT_SECRETS_KEY"):
+        return seal_setting(_ASR_SEAL_CONTEXT, payload)
+    return seal_setting(ws_key, payload)
+
+
 async def resolve_asr_config(session: AsyncSession, workspace_id: int) -> dict[str, Any]:
     """Load effective ASR config: workspace AppSetting -> global AppSetting -> env vars."""
     ws_key = f"asr:{workspace_id}"
     row = await session.get(AppSetting, ws_key)
     if row is not None:
-        raw = open_setting(ws_key, row.value)
+        raw = _open_asr_raw(ws_key, row.value)
         if isinstance(raw, dict) and raw.get("api_key"):
             return {
                 "provider": str(raw.get("provider") or DEFAULT_ASR_PROVIDER),
@@ -120,7 +144,7 @@ async def resolve_asr_config(session: AsyncSession, workspace_id: int) -> dict[s
             }
     global_row = await session.get(AppSetting, "asr")
     if global_row is not None:
-        raw = open_setting("asr", global_row.value)
+        raw = _open_asr_raw("asr", global_row.value)
         if isinstance(raw, dict) and raw.get("api_key"):
             return {
                 "provider": str(raw.get("provider") or DEFAULT_ASR_PROVIDER),
@@ -134,8 +158,11 @@ async def resolve_asr_config(session: AsyncSession, workspace_id: int) -> dict[s
 
 async def serialize_asr_settings(session: AsyncSession, workspace_id: int) -> dict[str, Any]:
     cfg = await resolve_asr_config(session, workspace_id)
+    configured = bool(cfg.get("api_key"))
     return {
-        "configured": bool(cfg.get("api_key")),
+        "configured": configured,
+        "active": configured,
+        "api_key_set": configured,
         "provider": cfg.get("provider") or DEFAULT_ASR_PROVIDER,
         "base_url": cfg.get("base_url") or DEFAULT_ASR_BASE_URL,
         "model": cfg.get("model") or DEFAULT_ASR_MODEL,
@@ -161,7 +188,7 @@ async def save_workspace_asr_settings(
 
     ws_key = f"asr:{workspace_id}"
     row = await session.get(AppSetting, ws_key)
-    existing = open_setting(ws_key, row.value) if row is not None else {}
+    existing = _open_asr_raw(ws_key, row.value) if row is not None else {}
     effective_key = (api_key or "").strip() or str(existing.get("api_key") or "").strip()
     if not effective_key:
         raise AsrError("ASR_API_KEY_REQUIRED", "请填写语音识别 API Key（如硅基流动 SiliconFlow Key）。", 422)
@@ -172,7 +199,7 @@ async def save_workspace_asr_settings(
         "model": (model or DEFAULT_ASR_MODEL).strip()[:160],
         "api_key": effective_key[:512],
     }
-    sealed = seal_setting(ws_key, payload)
+    sealed = _seal_asr_payload(ws_key, payload)
     if row is None:
         session.add(AppSetting(key=ws_key, value=sealed))
     else:

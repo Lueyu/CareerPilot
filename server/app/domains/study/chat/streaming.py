@@ -139,7 +139,7 @@ async def run_stream_attempt(
 
         call["provider_start_ms"] = round((started - turn["submitted_at"]) * 1000, 2)
         trace["latency"].setdefault("provider_start_ms", call["provider_start_ms"])
-        prefix_key = f"cp:study:{turn['row'].workspace_id}:{turn['row'].id}"
+        prefix_key = f"cp:study:{turn['row'].workspace_id}:v5"
         flusher_task = asyncio.create_task(_draft_flusher())
         operation = asyncio.create_task(
             adapter.complete(
@@ -203,6 +203,10 @@ async def run_stream_attempt(
         if timed_out or result is None:
             # Adapter cancellation cleanup records cancellation; the outer deadline owns the reason.
             result = LLMCallResult(ok=False, error={"kind": "timeout"}, meta=attempt_meta)
+        else:
+            from app.domains.study.chat.capacity import salvage_truncated_stream_result
+
+            result = salvage_truncated_stream_result(result, fragments, artifact=artifact)
         return result, fragments
 
 def record_call_telemetry(trace_dict: dict, target_call: dict, res: LLMCallResult) -> None:
@@ -260,7 +264,7 @@ async def execute_study_react_turn(
             model=cfg.get("model"),
         )
         fu_available = selected.context - fu_prompt_tokens - 64
-        fu_output = min(allowance, budget_ref[0], fu_available, selected.output_tokens)
+        fu_output = min(budget_ref[0], fu_available, selected.output_tokens)
         if fu_output < 128:
             return LLMCallResult(ok=False, error={"kind": "context_budget_exhausted"})
         fu_call = dict(
@@ -294,7 +298,7 @@ async def execute_study_react_turn(
                 provider=cfg.get("provider"),
                 model=cfg.get("model"),
             )
-            sh_fu_output = min(allowance, budget_ref[0], selected.context - sh_fu_tokens - 64, selected.output_tokens)
+            sh_fu_output = min(budget_ref[0], selected.context - sh_fu_tokens - 64, selected.output_tokens)
             if sh_fu_output >= 128:
                 fu_call = dict(
                     provider=cfg["provider"], requested_model=model, reported_model=None,
@@ -332,7 +336,7 @@ async def execute_study_react_turn(
     base_react_budget = BoundedReActBudget(
         max_rounds=5,
         max_tool_calls=12,
-        max_total_tokens=max(8_000, min(32_000, selected.context)),
+        max_total_tokens=max(12_000, min(64_000, selected.context)),
         per_tool_timeout_seconds=8.0,
         min_remaining_wall_seconds=3.0,
     )
