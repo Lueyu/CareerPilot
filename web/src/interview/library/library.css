@@ -307,10 +307,13 @@
 }
 .ial-page .ial-search input {
   border: 0;
+  background: transparent;
   padding-inline: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
   width: min(32vw, 166px);
 }
-.ial-page :is(.ial-search, .ial-form, .ial-toolbar, .ial-version) :is(input, select, textarea),
+.ial-page :is(.ial-form, .ial-toolbar, .ial-version) :is(input, select, textarea),
 .ial-page .ial-toolbar > select {
   min-height: 34px;
   min-width: 0;
@@ -322,9 +325,15 @@
   font: inherit;
   font-size: 13px;
 }
+.ial-page .ial-search input,
 .ial-page .ial-toolbar .ial-search input {
   border: 0;
   background: transparent;
+  min-height: 34px;
+  color: var(--ia-ink, #242638);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
 }
 .ial-page .ial-form {
   display: grid;
@@ -526,10 +535,18 @@
   --podlib-hero: #25273a;
   --podlib-lime: #e2dcff;
   --text: var(--ia-ink, #242638);
+  --text-3: var(--ia-muted, #606378);
   --card: var(--ia-surface, #fff);
+  --surface-3: var(--cp-bg-well, var(--ia-bg, #f3f3f9));
   --border: var(--ia-line, #dedfeb);
   --primary-600: var(--ia-accent, #5145bd);
   --primary-50: var(--ia-tint, #eeecff);
+  --primary-200: var(--cp-accent-border, var(--ia-accent, #5145bd));
+}
+.interview-app[data-interview-theme="dark"] .ial-page .ial-podcasts
+  :is(.podlib-outline, .podlib-neutral, .podlib-search, .podlib-episode, .podlib-nav-row)
+  .podlib-icon img {
+  filter: brightness(0) invert(0.9);
 }
 .ial-page .ial-podcasts .podcast-dialog {
   color: var(--ia-ink, #242638);
@@ -546,20 +563,75 @@
   .ial-page .ial-destination {
     grid-column: span 1;
   }
+  .ial-page .ial-panel-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
 }
 @media (max-width: 560px) {
   .ial-page {
-    width: calc(100% - 24px);
-    padding-top: 14px;
+    width: calc(100% - 20px);
+    padding-top: 10px;
   }
   .ial-page .ial-head {
     align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .ial-page .ial-head h1 {
+    font-size: 21px;
   }
   .ial-page .ial-panel {
     padding: 12px;
+    border-radius: 12px;
   }
   .ial-page .ial-library-grid {
     gap: 8px;
+  }
+  .ial-page .ial-destination {
+    padding: 12px;
+    gap: 6px;
+  }
+  .ial-page .ial-destination .ial-icon-tile {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+  .ial-page .ial-destination h2 {
+    font-size: 14px;
+  }
+  .ial-page .ial-destination p {
+    font-size: 11.5px;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .ial-page .ial-count strong {
+    font-size: 22px;
+  }
+  .ial-page .ial-search {
+    flex: 1 1 100%;
+    width: 100%;
+    min-height: 40px;
+    padding: 0 10px;
+  }
+  .ial-page .ial-search input {
+    width: 100%;
+    font-size: 14px;
+  }
+  .ial-page .ial-toolbar {
+    gap: 8px;
+  }
+  .ial-page .ial-toolbar > select {
+    flex: 1 1 calc(50% - 4px);
+    min-height: 40px;
+    font-size: 13.5px;
+  }
+  .ial-page .ial-button {
+    min-height: 36px;
   }
   .ial-page .ial-row {
     flex-wrap: wrap;
@@ -2310,9 +2382,22 @@
 }
 
 @media (max-width: 520px) {
-  .interview-app .cp-lib-grid-6,
+  .interview-app .cp-lib-grid-6 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
   .interview-app .cp-plan-grid {
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    gap: 10px;
+    padding-bottom: 6px;
+    scrollbar-width: thin;
+  }
+  .interview-app .cp-plan-grid > * {
+    flex: 0 0 min(265px, 82vw);
+    scroll-snap-align: start;
   }
 }
 

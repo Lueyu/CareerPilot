@@ -322,3 +322,20 @@
     grid-template-columns: 1fr;
   }
 }
+
+@media (max-width: 768px) {
+  .cp-kb-dropzone {
+    padding: 16px 12px;
+  }
+  .cp-kb-doc-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+  }
+  .cp-kb-search,
+  .cp-kb-search input {
+    width: 100%;
+    max-width: 100%;
+  }
+}
