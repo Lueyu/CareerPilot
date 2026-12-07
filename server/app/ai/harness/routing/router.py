@@ -6,6 +6,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 import logging
+import os
 import re
 import sys
 import threading
@@ -92,6 +93,28 @@ _ROUTE_DECISION_CACHE = RouteDecisionCache()
 def clear_route_decision_cache() -> None:
     """Clear the process-level Tier-2 Flash route decision cache (used in tests and benchmarks)."""
     _ROUTE_DECISION_CACHE.clear()
+
+
+def _is_http_embedding_provider() -> bool:
+    try:
+        from app.ai.rag.providers import get_embedding_provider
+
+        provider = get_embedding_provider()
+        cls_name = type(provider).__name__.lower()
+        if "onnx" in cls_name or "fastembed" in cls_name:
+            return False
+        if (
+            "http" in cls_name
+            or "openai" in cls_name
+            or "siliconflow" in cls_name
+            or "remote" in cls_name
+            or bool(getattr(provider, "base_url", None))
+        ):
+            return True
+    except Exception:
+        pass
+    kind = os.environ.get("RAG_EMBEDDING_PROVIDER", "").strip().lower()
+    return kind in {"http", "siliconflow"}
 
 
 def _pkg():
@@ -348,9 +371,17 @@ async def route_hybrid_intent(
                     raise
                 logger.warning("intent_router flash_llm degraded on budget policy (%s)", exc.code)
             except Exception as exc:
-                logger.warning("intent_router flash_llm degraded to offline ONNX fallback (%s)", type(exc).__name__)
+                logger.warning("intent_router flash_llm degraded to semantic prototype fallback (%s)", type(exc).__name__)
 
-    # Tier 2b: Honest Offline Local Neural ONNX Prototype Fallback (no LLM configured / offline / error)
+    # Tier 2b: Honest Semantic Prototype Fallback (HTTP embedding provider or offline local ONNX)
+    is_http_proto = _is_http_embedding_provider()
+    proto_source_label = "http_prototype_fallback" if is_http_proto else "onnx_prototype_fallback"
+    proto_match_tier = "http_prototype_match" if is_http_proto else "onnx_prototype_fallback"
+    proto_match_mode = "http_prototype_match" if is_http_proto else "offline_onnx_fallback"
+    proto_fallback_tier = "http_prototype_fallback" if is_http_proto else "onnx_prototype_fallback"
+    proto_fallback_mode = "http_prototype_fallback" if is_http_proto else "offline_onnx_fallback"
+    proto_desc = "HTTP semantic prototype" if is_http_proto else "offline local ONNX"
+
     ranked = ranked_pre if ranked_pre is not None else await _score_semantic_prototypes_async(clean_q)
     if ranked and ranked[0][1] >= CLARIFICATION_CONFIDENCE_FLOOR:
         best_key, best_score = ranked[0]
@@ -369,7 +400,7 @@ async def route_hybrid_intent(
                     error_code="ROUTING_PROTOTYPE_TIE",
                     summary={
                         "tier_used": "clarification_gate",
-                        "source": "onnx_prototype_fallback",
+                        "source": proto_source_label,
                         "confidence": round(best_score, 4),
                         "top2_gap": round(best_score - second_score, 4),
                     },
@@ -392,7 +423,7 @@ async def route_hybrid_intent(
                     _INTENT_HUMAN_LABELS.get(k2, f"{k2[0]}:{k2[1]}"),
                 ),
                 matched_rule_id=None,
-                rationale="Top-2 offline ONNX workflow prototypes have near-identical confidence; asking user to clarify.",
+                rationale=f"Top-2 {proto_desc} workflow prototypes have near-identical confidence; asking user to clarify.",
                 alternatives=tuple(_format_alt(k, sc) for k, sc in ranked[:3]),
                 route_mode="clarification",
                 cache_hit=False,
@@ -401,30 +432,30 @@ async def route_hybrid_intent(
             role=locked_role or best_key[0],
             action=best_key[1],
             panel_intent=best_key[2],
-            tier_used="onnx_prototype_fallback",
+            tier_used=proto_match_tier,
             confidence=round(best_score, 4),
             needs_clarification=False,
             clarification_options=(),
             matched_rule_id=None,
-            rationale=f"Offline local ONNX prototype fallback classified colloquial intent ({best_key[0]}:{best_key[1]}).",
+            rationale=f"{proto_desc} prototype classified colloquial intent ({best_key[0]}:{best_key[1]}).",
             alternatives=tuple(_format_alt(k, sc) for k, sc in ranked[1:3]),
-            route_mode="offline_onnx_fallback",
+            route_mode=proto_match_mode,
             cache_hit=False,
         )
 
-    # Offline fallback default clean conceptual explanation (`coach:explain`)
+    # Fallback default clean conceptual explanation (`coach:explain`)
     return HybridRouteDecision(
         role=selected_role or "coach",
         action="explain",
         panel_intent=None,
-        tier_used="onnx_prototype_fallback",
+        tier_used=proto_fallback_tier,
         confidence=0.85,
         needs_clarification=False,
         clarification_options=(),
         matched_rule_id="default_concept_explain",
-        rationale="Direct conceptual or domain question routed to default coach explanation via offline ONNX fallback.",
+        rationale=f"Direct conceptual or domain question routed to default coach explanation via {proto_desc} fallback.",
         alternatives=tuple(_format_alt(k, sc) for k, sc in ranked[:2] if sc >= 0.20),
-        route_mode="offline_onnx_fallback",
+        route_mode=proto_fallback_mode,
         cache_hit=False,
     )
 

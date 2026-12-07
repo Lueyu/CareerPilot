@@ -181,7 +181,7 @@ def _cfg_is_callable(cfg: dict[str, Any] | None, adapter: AgentAdapter) -> bool:
 
 def _fast_extraction_cfg(cfg: dict[str, Any] | None) -> dict[str, Any]:
     base = dict(cfg or {})
-    base["thinking_mode"] = "disabled"
+    base["thinking"] = "disabled"
     base["enable_thinking"] = False
     base["reasoning_effort"] = "none"
     existing_out = int(base.get("output_limit") or 2400)
@@ -194,7 +194,11 @@ async def extract_questions_via_vision(
     *,
     cfg: dict[str, Any],
     billing_scope: BillingScope | None = None,
-) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]]]:
+    return_notes: bool = False,
+) -> (
+    tuple[list[dict[str, Any]] | None, list[dict[str, Any]]]
+    | tuple[list[dict[str, Any]] | None, list[dict[str, Any]], list[str]]
+):
     """Send bounded base64 images directly to a Vision-capable LLM to extract interview questions."""
     parts: list[dict[str, Any]] = [
         {"type": "text", "text": "请提取以下面经图片中的所有面试题目，严格输出 JSON 对象。"}
@@ -219,11 +223,11 @@ async def extract_questions_via_vision(
         )
 
     if len(parts) <= 1:
-        return None, meta_entries
+        return (None, meta_entries, []) if return_notes else (None, meta_entries)
 
     adapter = AgentAdapter()
     if not _cfg_is_callable(cfg, adapter):
-        return None, meta_entries
+        return (None, meta_entries, []) if return_notes else (None, meta_entries)
 
     try:
         res = await adapter.complete(
@@ -237,13 +241,14 @@ async def extract_questions_via_vision(
             timeout=40.0,
         )
         if res.ok and res.content:
-            parsed = parse_llm_extracted_questions(res.content)
+            parsed, notes = parse_llm_extracted_questions(res.content, return_notes=True)
             if parsed:
                 vision_names = [m["name"] for m in meta_entries if m.get("mode") == "vision"]
                 for p in parsed:
                     p["extraction_method"] = "vision_llm"
                     p["source_files"] = vision_names
-                return parsed[:MAX_CHAT_IMPORT_QUESTIONS], meta_entries
+                out_q = parsed[:MAX_CHAT_IMPORT_QUESTIONS]
+                return (out_q, meta_entries, notes[:12]) if return_notes else (out_q, meta_entries)
         else:
             logger.warning(
                 "Vision extraction returned non-ok/empty result (ok=%s, error=%s), falling back to OCR",
@@ -252,7 +257,7 @@ async def extract_questions_via_vision(
             )
     except Exception as exc:
         logger.warning("Vision extraction failed, will fall back to RapidOCR (%s)", type(exc).__name__)
-    return None, meta_entries
+    return (None, meta_entries, []) if return_notes else (None, meta_entries)
 
 
 async def extract_questions_from_text(

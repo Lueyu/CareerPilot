@@ -934,9 +934,15 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
         coach["workflow"] = workflow_binding
     if exam_review_binding:
         coach["exam_review"] = exam_review_binding
-    if body.model_id:
-        coach["model_id"] = body.model_id
-        row.context = {**row.context, "active_model_id": body.model_id}
+    clean_body_model_id = (body.model_id or "").strip() or None
+    effective_model_id = clean_body_model_id or str((row.context or {}).get("active_model_id") or "").strip() or None
+    if effective_model_id:
+        coach["model_id"] = effective_model_id
+    if clean_body_model_id:
+        row.context = {**(row.context or {}), "active_model_id": clean_body_model_id}
+    cur_import = (row.context or {}).get("interview_import")
+    if isinstance(cur_import, dict) and cur_import.get("just_imported"):
+        row.context = {**(row.context or {}), "interview_import": {**cur_import, "just_imported": False}}
     if body.disable_nl_project_bind:
         coach["disable_nl_project_bind"] = True
     from app.domains.study.builtin_skills import normalize_compatible_skills, parse_inline_slash_skills
@@ -1081,6 +1087,9 @@ async def retry(session_id: int, message_id: int, tasks: BackgroundTasks, sessio
     previous_trace.pop("latency", None)
     previous_trace.pop("terminal_write_at", None)
     retry_coach = {k: v for k, v in (reply.coach or {}).items() if k != "error_detail"}
+    active_mid = str((row.context or {}).get("active_model_id") or "").strip()
+    if active_mid and not retry_coach.get("model_id"):
+        retry_coach["model_id"] = active_mid
     reply.coach = {**retry_coach, "trace": {**previous_trace, "calls": calls, "stage": "queued", "error_kind": None}}
     reply.attempt += 1
     corr_id = current_correlation_id()
@@ -1414,6 +1423,7 @@ async def _process_chat_import_and_reply(
             pass
 
     try:
+        parse_started_at = time.monotonic()
         await _publish_stage("parsing_attachments")
         async with SessionLocal() as bg_db:
             ws = await bg_db.scalar(select(Workspace).where(Workspace.id == ws_id))
@@ -1434,6 +1444,8 @@ async def _process_chat_import_and_reply(
                 is_owner=is_owner_ws,
                 on_stage=_publish_stage,
             )
+            import_parse_ms = round((time.monotonic() - parse_started_at) * 1000, 2)
+            staging = {**staging, "just_imported": True}
 
             q_count = len(staging.get("items") or [])
             notes = staging.get("interview_notes") or []
@@ -1443,12 +1455,12 @@ async def _process_chat_import_and_reply(
             elif grill_intent:
                 final_user_text = (
                     f"我上传了面经资料（{staging['source_label']}，共识别 {q_count} 道可练面试题{notes_hint}）。"
-                    "请先列出 1..N 题干清单，然后按 Grill 追问模式从第 1 题开始：先由我用自己的话作答，你针对模糊处追问深挖，再帮我讲透核心思想与关联概念。"
+                    "请先列出 1..N 题干清单与提取摘要，并确认我将如何开始 Grill 深度追问（如从第 1 题开问或指定题号）。"
                 )
             else:
                 final_user_text = (
                     f"我上传了面经资料（{staging['source_label']}，共识别 {q_count} 题{notes_hint}）。"
-                    "请先列出 1..N 题干清单，然后从第 1 题开始一题一题给我精讲，按需配图或答题卡，讲完再由我决定哪些题入库。"
+                    "请先列出 1..N 题干清单与面经要点摘要，再询问我希望如何继续（如逐题精讲第 1 题、/grill 深度追问、模拟面试或挑选入库）。"
                 )
 
             if row.title in {localized_message("session.new", "zh-CN"), localized_message("session.new", "en")}:
@@ -1469,15 +1481,35 @@ async def _process_chat_import_and_reply(
                     **(umsg.coach or {}),
                     "attachments": staging.get("attachments") or [],
                     "import_id": staging["import_id"],
+                    "import_parse_ms": import_parse_ms,
                 }
+            rmsg = await bg_db.scalar(select(StudyMessage).where(StudyMessage.id == reply_id))
+            if rmsg is not None:
+                rcoach = dict(rmsg.coach or {})
+                rtrace = dict(rcoach.get("trace") or {})
+                rtrace["import_parse_ms"] = import_parse_ms
+                rtrace["document_parse"] = {
+                    "import_parse_ms": import_parse_ms,
+                    "duration_ms": import_parse_ms,
+                    "latency_ms": import_parse_ms,
+                    "parse_mode": staging.get("parse_mode"),
+                    "attachments": len(staging.get("attachments") or []),
+                    "questions_extracted": q_count,
+                    "parser_engine": staging.get("parse_mode") or "import",
+                    "status": "OK",
+                }
+                rcoach["import_parse_ms"] = import_parse_ms
+                rcoach["trace"] = rtrace
+                rmsg.coach = rcoach
             await bg_db.commit()
 
+        post_parse_at = time.monotonic()
         await _publish_stage("starting")
         await generate_reply(
             reply_id,
             attempt,
-            submitted_at=submitted_at,
-            accepted_at=accepted_at,
+            submitted_at=post_parse_at,
+            accepted_at=post_parse_at,
             correlation_id=correlation_id,
             trace_id=trace_id,
         )

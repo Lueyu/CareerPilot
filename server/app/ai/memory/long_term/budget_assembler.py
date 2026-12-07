@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import json
 import re
 from typing import Any
@@ -27,10 +27,29 @@ from app.models import MemoryItem, Skill
 from app.platform.runtime.excerpts import excerpt
 from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
 
-def _format_memory_payload(row: MemoryItem, score: float) -> tuple[str, dict[str, Any], str]:
+def _format_memory_payload(
+    row: MemoryItem,
+    score: float,
+    *,
+    project_names: Mapping[int, str] | None = None,
+) -> tuple[str, dict[str, Any], str]:
     provenance = memory_provenance(row)
     meta = row.meta or {}
-    label = f"已确认记忆 · {row.mtype} ({provenance})"
+    pid = meta.get("project_id")
+    pname: str | None = None
+    if isinstance(meta.get("project_name"), str) and meta["project_name"].strip():
+        pname = meta["project_name"].strip()
+    elif pid is not None and project_names:
+        try:
+            pname = project_names.get(int(pid))
+        except (TypeError, ValueError):
+            pname = None
+
+    label = (
+        f"已确认记忆 · {row.mtype} · {pname} ({provenance})"
+        if pname and row.mtype in (*PROJECT_TYPES, "ProjectDecision")
+        else f"已确认记忆 · {row.mtype} ({provenance})"
+    )
     payload: dict[str, Any] = {
         "memory_id": row.id,
         "type": row.mtype,
@@ -51,9 +70,25 @@ def _format_memory_payload(row: MemoryItem, score: float) -> tuple[str, dict[str
     if row.mtype == "LearningObservation":
         payload["boundary_note"] = "仅作教学背景参考，不等同于独立考试能力评分证据"
     if row.mtype in PROJECT_TYPES:
-        payload["project_id"] = meta.get("project_id")
+        payload["project_id"] = pid
         payload["source_revision"] = meta.get("source_revision")
+        if pname:
+            payload["project_name"] = pname
+    elif row.mtype == "ProjectDecision":
+        if pid is not None:
+            payload["project_id"] = pid
+        if pname:
+            payload["project_name"] = pname
     return label, payload, provenance
+
+
+async def _load_active_project_names(
+    session: AsyncSession,
+    workspace_id: int,
+) -> tuple[dict[int, str], set[int]]:
+    from app.ai.memory.long_term.ranking import _load_workspace_project_maps
+
+    return await _load_workspace_project_maps(session, workspace_id)
 
 
 async def load_eligible_active_memories(
@@ -63,6 +98,8 @@ async def load_eligible_active_memories(
     mtypes: Sequence[str] | None = None,
     project_id: int | None = None,
     query: str = "",
+    include_project_memories: bool | None = None,
+    ambiguous_project_names: Sequence[str] = (),
 ) -> list[MemoryItem]:
     if not isinstance(session, AsyncSession):
         return []
@@ -77,7 +114,11 @@ async def load_eligible_active_memories(
             mtypes=allowed_types,
             project_id=project_id,
             limit=32,
+            include_project_memories=include_project_memories,
+            ambiguous_project_names=ambiguous_project_names,
         )
+    active_projects_map, archived_project_ids = await _load_active_project_names(session, workspace_id)
+    has_ambiguous = bool(ambiguous_project_names)
     rows = (
         await session.scalars(
             select(MemoryItem)
@@ -94,11 +135,30 @@ async def load_eligible_active_memories(
     for row in rows:
         if not eligible(row):
             continue
+        row_pid = (row.meta or {}).get("project_id")
+        row_pid_int: int | None = None
+        if row_pid is not None:
+            try:
+                row_pid_int = int(row_pid)
+            except (TypeError, ValueError):
+                row_pid_int = None
+        if row_pid_int is not None and row_pid_int in archived_project_ids:
+            continue
         if row.mtype in PROJECT_TYPES:
-            if project_id is None:
+            if project_id is not None:
+                if row_pid_int is None or row_pid_int != int(project_id):
+                    continue
+            else:
+                if has_ambiguous or include_project_memories is not True:
+                    explicit_proj_only = mtypes is not None and set(allowed_types) <= set(PROJECT_TYPES)
+                    if has_ambiguous or include_project_memories is False or not explicit_proj_only:
+                        continue
+                if row_pid_int is None or row_pid_int not in active_projects_map:
+                    continue
+        elif row.mtype == "ProjectDecision" and row_pid_int is not None and project_id is None:
+            if has_ambiguous:
                 continue
-            row_pid = (row.meta or {}).get("project_id")
-            if row_pid is None or int(row_pid) != int(project_id):
+            if (active_projects_map or archived_project_ids) and row_pid_int not in active_projects_map:
                 continue
         filtered.append(row)
     return filtered
@@ -115,17 +175,26 @@ async def build_memory_context(
     max_items: int = 8,
     provider: str | None = None,
     model: str | None = None,
+    include_project_memories: bool | None = None,
+    ambiguous_project_names: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
     """Build bounded, provenance-tagged `user_memory` excerpts for `study_chat`."""
     if not isinstance(session, AsyncSession) or token_budget <= 0 or max_items <= 0:
         return []
 
+    sess_info = getattr(session, "info", None)
+    before_backfilled = int(sess_info.get("memory_embeddings_backfilled") or 0) if isinstance(sess_info, dict) else 0
     rows = await load_eligible_active_memories(
         session,
         workspace_id,
         project_id=project_id,
         query=query,
+        include_project_memories=include_project_memories,
+        ambiguous_project_names=ambiguous_project_names,
     )
+    after_backfilled = int(sess_info.get("memory_embeddings_backfilled") or 0) if isinstance(sess_info, dict) else 0
+    embeddings_backfilled = max(0, after_backfilled - before_backfilled)
+    active_projects_map, _ = await _load_active_project_names(session, workspace_id) if rows else ({}, set())
     ranked = await asyncio.to_thread(_default_rank_memories, rows, query) if rows else []
 
     excerpts: list[dict[str, Any]] = []
@@ -133,7 +202,7 @@ async def build_memory_context(
     for row, score in ranked[: max_items * 2]:
         if len(excerpts) >= max_items:
             break
-        label, payload, provenance = _format_memory_payload(row, score)
+        label, payload, provenance = _format_memory_payload(row, score, project_names=active_projects_map)
         item = excerpt("user_memory", row.id, label, payload, provenance)
         serialized = json.dumps(item, ensure_ascii=False)
         cost = DEFAULT_TOKEN_COUNTER.count_text(serialized, provider=provider, model=model).tokens
@@ -213,6 +282,8 @@ async def build_layered_memory_context(
     max_recall_items: int = 8,
     provider: str | None = None,
     model: str | None = None,
+    include_project_memories: bool | None = None,
+    ambiguous_project_names: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Build 3-Tier memory context:
     - `core_memories`: always-on Global Core items (<= 500 tokens) injected into `system` prompt `<session_memory>`.
@@ -228,12 +299,18 @@ async def build_layered_memory_context(
             "all_memory_ids": [],
         }
 
+    sess_info = getattr(session, "info", None)
+    before_backfilled = int(sess_info.get("memory_embeddings_backfilled") or 0) if isinstance(sess_info, dict) else 0
     rows = await load_eligible_active_memories(
         session,
         workspace_id,
         project_id=project_id,
         query=query,
+        include_project_memories=include_project_memories,
+        ambiguous_project_names=ambiguous_project_names,
     )
+    after_backfilled = int(sess_info.get("memory_embeddings_backfilled") or 0) if isinstance(sess_info, dict) else 0
+    embeddings_backfilled = max(0, after_backfilled - before_backfilled)
     if not rows:
         return {
             "core_memories": [],
@@ -243,6 +320,7 @@ async def build_layered_memory_context(
             "recalled_ids": [],
             "all_memory_ids": [],
         }
+    active_projects_map, _ = await _load_active_project_names(session, workspace_id)
 
     # Layer 1: Global Core (strict budget, sorted by importance desc, id asc for stable KV-Cache prefix)
     core_rows = sorted(
@@ -319,7 +397,7 @@ async def build_layered_memory_context(
             continue
         if len(recalled_excerpts) >= max_recall_items:
             continue
-        label, payload, provenance = _format_memory_payload(row, score)
+        label, payload, provenance = _format_memory_payload(row, score, project_names=active_projects_map)
         item = excerpt("user_memory", row.id, label, payload, provenance)
         serialized = json.dumps(item, ensure_ascii=False)
         cost = DEFAULT_TOKEN_COUNTER.count_text(serialized, provider=provider, model=model).tokens
@@ -368,6 +446,7 @@ async def build_layered_memory_context(
         "recalled_excerpts": recalled_excerpts,
         "recalled_ids": recalled_ids,
         "all_memory_ids": [*core_ids, *recalled_ids],
+        "embeddings_backfilled": embeddings_backfilled,
         "retrieval_meta": {
             "filtered_out_count": filtered_out_count,
             "threshold": MEMORY_RECALL_MIN_SCORE,
@@ -385,6 +464,8 @@ async def get_user_memory(
     project_id: int | None = None,
     skill_keys: Sequence[str] = (),
     limit: int = 8,
+    include_project_memories: bool | None = None,
+    ambiguous_project_names: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Read-only Agent tool handler (`get_user_memory`) for Bounded ReAct Loop (B1)."""
     bounded_limit = max(1, min(int(limit), 20))
@@ -394,12 +475,15 @@ async def get_user_memory(
         mtypes=mtypes,
         project_id=project_id,
         query=query,
+        include_project_memories=include_project_memories,
+        ambiguous_project_names=ambiguous_project_names,
     )
+    active_projects_map, _ = await _load_active_project_names(session, workspace_id) if rows else ({}, set())
     ranked = await asyncio.to_thread(_default_rank_memories, rows, query) if rows else []
     selected = ranked[:bounded_limit]
     items = []
     for row, score in selected:
-        _, payload, _ = _format_memory_payload(row, score)
+        _, payload, _ = _format_memory_payload(row, score, project_names=active_projects_map)
         items.append(payload)
 
     review_cases: list[dict[str, Any]] = []

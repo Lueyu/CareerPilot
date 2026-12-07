@@ -26,6 +26,7 @@ from app.ai.telemetry.http_middleware import bind_correlation_context, current_c
 from app.platform.errors import build_error_object, classify_llm_error
 from app.ai.memory.short_term import compact_react_messages_for_retry, compact_session_memory_epoch, extract_pinned_facts_from_turns, fit_c2_messages, load_pinned_facts, load_rolling_summary
 from app.ai.llm.adapter import AgentAdapter, LLMCallResult, get_llm_config, is_context_length_result
+from app.ai.llm.stream import DsmlStreamFilter, strip_dsml_markup
 from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
 from app.platform.security.outbound import OutboundPolicyError
 from app.ai.llm.billing import BillingScope, BudgetPolicyError
@@ -42,12 +43,46 @@ from app.ai.harness.loop import BoundedReActBudget, run_bounded_react_loop
 from app.ai.harness.tools import AgentToolContext
 from app.domains.study.chat.channels import (
     STREAM_LIVE_PUSH_SECONDS,
-    _STREAM_BLOCK_FENCE,
     _messages_tokens,
 )
 
 def _pkg():
     return sys.modules[__package__]
+
+
+_COMPLETE_STUDY_FENCE_RE = re.compile(
+    r"(?:^|\r?\n)[ \t]*```study-blocks[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*```[ \t]*"
+)
+_OPEN_STUDY_FENCE_RE = re.compile(
+    r"(?:^|\r?\n)[ \t]*```study-blocks[ \t]*(?:\r?\n|$)"
+)
+
+
+def _visible_stream_text(raw_body: str) -> str:
+    """Strip DSML markup and hide/strip study-blocks fences from live SSE/draft text."""
+    if not raw_body:
+        return ""
+    text = strip_dsml_markup(raw_body)[0] if "DSML" in raw_body else raw_body
+    for _ in range(4):
+        match = _COMPLETE_STUDY_FENCE_RE.search(text)
+        if not match:
+            break
+        before = text[: match.start()].rstrip()
+        after = text[match.end() :].lstrip(" \t\r\n")
+        if before and after:
+            text = f"{before}\n\n{after}".rstrip()
+        else:
+            text = before or after.strip()
+    fence = _OPEN_STUDY_FENCE_RE.search(text)
+    if fence is not None:
+        text = text[: fence.start()].rstrip()
+    # Hold back an incomplete opening ```study-blocks header at the tail while streaming.
+    last_nl = text.rfind("\n")
+    tail_line_start = last_nl + 1 if last_nl >= 0 else 0
+    tail = text[tail_line_start:].lstrip(" \t")
+    if tail.startswith("`") and "```study-blocks".startswith(tail):
+        text = text[: last_nl if last_nl >= 0 else 0].rstrip()
+    return text
 
 async def run_stream_attempt(
     adapter, cfg, model, messages, allowance, call, remaining,
@@ -57,6 +92,7 @@ async def run_stream_attempt(
         fragments = []
         reasoning_parts = []
         attempt_meta: dict = {}
+        dsml_filter = DsmlStreamFilter()
         started = time.monotonic()
         last_publish = last_push = float("-inf")
         dirty_draft: list[str | None] = [None]
@@ -66,7 +102,8 @@ async def run_stream_attempt(
         operation: asyncio.Task | None = None
 
         def live_snapshot():
-            return {"id": message_id, "status": "generating", "content": "" if artifact else "".join(fragments),
+            visible = "" if artifact else _visible_stream_text("".join(fragments))
+            return {"id": message_id, "status": "generating", "content": visible,
                     "model": model, "attempt": attempt, "error": None, "stage": "generating",
                     "reasoning": "".join(reasoning_parts) or None}
 
@@ -108,15 +145,17 @@ async def run_stream_attempt(
 
         async def partial(text):
             nonlocal last_publish, last_push
-            fragments.append(text)
+            cleaned_chunk = dsml_filter.feed(text)
+            if not cleaned_chunk:
+                return
+            fragments.append(cleaned_chunk)
             if artifact:
                 return
             now = time.monotonic()
+            visible = _visible_stream_text("".join(fragments))
             first_body = False
-            if "first_visible_body_ms" not in call and text.strip():
-                body = "".join(fragments)
-                fence = _STREAM_BLOCK_FENCE.search(body)
-                first_body = bool((body[:fence.start()] if fence else body).strip())
+            if "first_visible_body_ms" not in call and visible.strip():
+                first_body = True
             if first_body:
                 call["first_visible_body_ms"] = round((now - started) * 1000, 2)
                 timing = trace["latency"]
@@ -124,12 +163,12 @@ async def run_stream_attempt(
                 timing.setdefault("body_release_stage", "stream")
                 _pkg()._publish_live(message_id, live_snapshot())
                 last_push = now
-                await save("generating", content="".join(fragments))
+                await save("generating", content=visible)
                 last_publish = time.monotonic()
             else:
                 push_live(now)
                 if "first_visible_body_ms" in call:
-                    dirty_draft[0] = "".join(fragments)
+                    dirty_draft[0] = visible
                     flush_signal.set()
 
         async def thinking(text):
@@ -200,6 +239,13 @@ async def run_stream_attempt(
             await asyncio.gather(flusher_task, return_exceptions=True)
         if flusher_interrupted:
             raise InterruptedError
+        tail_chunk = dsml_filter.flush()
+        if tail_chunk:
+            fragments.append(tail_chunk)
+        if dsml_filter.stripped:
+            attempt_meta["dsml_stripped"] = True
+            if result is not None and isinstance(getattr(result, "meta", None), dict):
+                result.meta.setdefault("dsml_stripped", True)
         if timed_out or result is None:
             # Adapter cancellation cleanup records cancellation; the outer deadline owns the reason.
             result = LLMCallResult(ok=False, error={"kind": "timeout"}, meta=attempt_meta)
@@ -334,7 +380,11 @@ async def execute_study_react_turn(
                 fu_output = sh_fu_output
         fu_used = (fu_result.usage or {}).get("completion_tokens")
         budget_ref[0] -= fu_used if type(fu_used) is int and fu_used >= 0 else fu_output
-        if fu_result.ok and (bool((fu_result.content or "").strip()) or bool(fu_result.tool_calls)):
+        clean_fu_content, _ = strip_dsml_markup(fu_result.content or "")
+        vis_fu_content = _visible_stream_text(clean_fu_content)
+        if vis_fu_content:
+            live_content_state[0] = vis_fu_content
+        if fu_result.ok and (bool(clean_fu_content.strip()) or bool(fu_result.tool_calls)):
             fu_call["outcome"] = "completed"
         else:
             fu_err = fu_result.error or {"kind": "followup_empty"}
@@ -362,6 +412,7 @@ async def execute_study_react_turn(
         effective_react_budget = base_react_budget
 
     live_tool_steps: list[dict] = []
+    live_content_state = [_visible_stream_text(strip_dsml_markup(result.content or "")[0])]
 
     def _publish_tool_step(step_rec) -> None:
         live_tool_steps.append(
@@ -372,17 +423,27 @@ async def execute_study_react_turn(
                 "elapsed_ms": step_rec.elapsed_ms,
             }
         )
+        streams = getattr(_pkg(), "_STREAMS", None)
+        channel = streams.get(message_id) if isinstance(streams, dict) else None
+        prev = channel.latest if channel is not None else None
+        preserved_content = live_content_state[0]
+        preserved_reasoning = None
+        if isinstance(prev, dict) and prev.get("attempt") == attempt:
+            if isinstance(prev.get("content"), str) and prev["content"]:
+                preserved_content = _visible_stream_text(strip_dsml_markup(prev["content"])[0])
+                live_content_state[0] = preserved_content
+            preserved_reasoning = prev.get("reasoning")
         _pkg()._publish_live(
             message_id,
             {
                 "id": message_id,
                 "status": "generating",
-                "content": "",
+                "content": preserved_content,
                 "model": model,
                 "attempt": attempt,
                 "error": None,
                 "stage": "generating",
-                "reasoning": None,
+                "reasoning": preserved_reasoning,
                 "tool_steps": list(live_tool_steps),
             },
         )
@@ -407,6 +468,7 @@ async def execute_study_react_turn(
     trace["agent_react"] = {
         "rounds_used": react_outcome.rounds_used,
         "tool_calls_executed": react_outcome.tool_calls_executed,
+        "non_visual_tool_calls_executed": react_outcome.non_visual_tool_calls_executed,
         "total_tokens_used": react_outcome.total_tokens_used,
         "stop_reason": react_outcome.stop_reason,
         "steps": [

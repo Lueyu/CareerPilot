@@ -8,11 +8,26 @@ class LocalFallback extends Component<{children:ReactNode; fallback:ReactNode; r
  state={failed:false,retry:0}; static getDerivedStateFromError(){return {failed:true};}
  render(){return this.state.failed?<div>{this.props.fallback}<button onClick={()=>this.setState(s=>({failed:false,retry:s.retry+1}))}>{this.props.retryLabel}</button></div>:this.props.children;}
 }
+const DSML_PAIRED_RE = /<[｜|]+DSML[｜|]+[^>]*>[\s\S]*?<\/[｜|]+DSML[｜|]+[^>]*>/g;
+const DSML_TRAILING_UNCLOSED_RE = /<[｜|]+DSML(?:[｜|]+[\s\S]*)?$/g;
+const DSML_STRAY_TAG_RE = /<\/?[｜|]+DSML[｜|]+[^>]*>/g;
+
+function stripDsmlMarkup(text: string): string {
+  if (!text || !/<\/?[｜|]+DSML/.test(text)) return text;
+  return text
+    .replace(DSML_PAIRED_RE, "")
+    .replace(DSML_TRAILING_UNCLOSED_RE, "")
+    .replace(DSML_STRAY_TAG_RE, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function StudyText({text,blocks=[],sources=[],streaming=false}:{text:string;blocks?:unknown[]|null;sources?:Evidence[]|null;streaming?:boolean}){
   const t = useT();
 
- const fence=streaming?/(?:^|\n)```study-blocks\s*(?:\n|$)/.exec(text):null;
- const displayed=fence?text.slice(0,fence.index):text;
+ const sanitized=stripDsmlMarkup(text);
+ const fence=streaming?/(?:^|\n)```study-blocks\s*(?:\n|$)/.exec(sanitized):null;
+ const displayed=fence?sanitized.slice(0,fence.index):sanitized;
  // 流式期间用纯文本渲染, 避免每帧整段 markdown 重解析(卡顿主因); 完成后一次性渲染富文本。
  return <div className="study-prose"><LocalFallback retryLabel={t("study.renderAgain")} fallback={<pre>{displayed}</pre>}>{streaming?<pre className="study-plain-text">{displayed}<span className="study-caret" aria-hidden="true" /></pre>:<StudyMarkdown text={displayed} />}</LocalFallback>
  {fence&&<small role="status">{t("study.receivingDiagram")}</small>}

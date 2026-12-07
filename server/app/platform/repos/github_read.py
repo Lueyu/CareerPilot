@@ -5,6 +5,7 @@ token 来自设置页或 .env(get_github_token); 无 token 时匿名访问公共
 """
 import base64
 import time
+from urllib.parse import quote
 
 import httpx
 
@@ -69,7 +70,11 @@ async def fetch_tree(owner: str, repo: str, token: str | None = None, branch: st
     if not branch:
         meta = await fetch_repo_meta(owner, repo, token)
         branch = meta["default_branch"]
-    r = await _get(f"{_API}/repos/{owner}/{repo}/git/trees/{branch}", token, params={"recursive": "1"})
+    r = await _get(
+        f"{_API}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/git/trees/{quote(str(branch), safe='')}",
+        token,
+        params={"recursive": "1"},
+    )
     d = r.json()
     items = []
     for it in d.get("tree", []):
@@ -127,9 +132,10 @@ async def fetch_file_text(owner: str, repo: str, path: str, token: str | None = 
     return r.text
 
 
-async def collect_repo_snapshot(owner: str, repo: str, branch: str | None = None) -> dict:
+async def collect_repo_snapshot(owner: str, repo: str, branch: str | None = None, *, token: str | None = None) -> dict:
     """一次扫描需要的全部只读数据(meta+readme+tree+languages+commit 数)。"""
-    token = await get_github_token()
+    if token is None:
+        token = await get_github_token()
     meta = await fetch_repo_meta(owner, repo, token)
     br = branch or meta["default_branch"]
     readme, tree, langs, commits = "", [], {}, None

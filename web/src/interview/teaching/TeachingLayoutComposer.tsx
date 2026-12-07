@@ -18,6 +18,34 @@ interface TeachingLayoutComposerProps {
   onRetest?: (topic: string) => void;
 }
 
+const BLOCK_VISUAL_PRIORITY: Record<string, number> = {
+  diagram: 0,
+  analogy_card: 0,
+  chart: 1,
+  mindmap: 1,
+  formula_breakdown: 1,
+  table: 2,
+  step_stepper: 2,
+  code_block: 2,
+  interactive_lab: 3,
+  demo: 3,
+  interview_playbook: 4,
+  micro_check: 5,
+};
+
+function sortBlocksVisualFirst(blocks: TeachingBlock[]): TeachingBlock[] {
+  if (blocks.length <= 1) return blocks;
+  return blocks
+    .map((block, idx) => ({ block, idx }))
+    .sort((a, b) => {
+      const pa = BLOCK_VISUAL_PRIORITY[a.block.type] ?? 3;
+      const pb = BLOCK_VISUAL_PRIORITY[b.block.type] ?? 3;
+      if (pa !== pb) return pa - pb;
+      return a.idx - b.idx;
+    })
+    .map((item) => item.block);
+}
+
 function TeachingCard({
   anchorId,
   slotIndex,
@@ -153,7 +181,7 @@ export function TeachingLayoutComposer({
   const copy = (zh: string, en: string) => (locale === "en" ? en : zh);
   const [activeAnchor, setActiveAnchor] = useState<string>("");
 
-  const safeBlocks = Array.isArray(blocks) ? blocks : [];
+  const safeBlocks = Array.isArray(blocks) ? sortBlocksVisualFirst(blocks) : [];
   if (safeBlocks.length === 0) return null;
 
   const slots = composeTeachingGrid(safeBlocks);

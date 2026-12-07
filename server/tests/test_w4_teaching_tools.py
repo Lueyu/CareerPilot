@@ -310,9 +310,26 @@ async def test_study_chat_native_tool_calls_silent_degradation_and_followup(monk
     row = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == rid))
     assert row is not None and row.status == "completed"
     assert "KV Cache" in row.content
-    assert len(received_tools) == 1 and len(received_tools[0]) == len(
-        get_study_chat_native_tools(include_project_tools=False, include_import_tools=False)
-    )
+    from app.domains.study.chat.capacity import select_turn_tool_flags
+
+    expected_flags = {
+        k: v
+        for k, v in select_turn_tool_flags(
+            {
+                "action": "explain",
+                "mode": "free",
+                "project_id": None,
+                "nl_bound_project_id": None,
+                "has_authorized_folder": False,
+                "has_import_staging": False,
+                "exam_id": None,
+            },
+            question="一句话讲明白为什么不能在 system prompt 头部放时间戳？",
+        ).items()
+        if k.startswith("include_")
+    }
+    expected_tools = get_study_chat_native_tools(**expected_flags)
+    assert len(received_tools) == 1 and len(received_tools[0]) == len(expected_tools) < 18
     tool_names = {(t.get("function") or {}).get("name") for t in received_tools[0]}
     assert "search_code" not in tool_names and "read_file_lines" not in tool_names
     blocks = (row.coach or {}).get("blocks") or []
@@ -436,8 +453,27 @@ async def test_study_chat_tool_followup_prefix_cache_http400_fallback_and_text_o
     await worker.generate_reply(sent["assistant_message_id"], 1)
     row = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == sent["assistant_message_id"]))
     assert row is not None and row.status == "completed"
-    expected_tool_count = len(get_study_chat_native_tools(include_project_tools=False, include_import_tools=False))
-    assert followup_seen == [(True, expected_tool_count, "auto"), (True, expected_tool_count, "none")]
+    from app.domains.study.chat.capacity import select_turn_tool_flags
+
+    fu_flags = {
+        k: v
+        for k, v in select_turn_tool_flags(
+            {
+                "action": "explain",
+                "mode": "free",
+                "project_id": None,
+                "nl_bound_project_id": None,
+                "has_authorized_folder": False,
+                "has_import_staging": False,
+                "exam_id": None,
+            },
+            question="解释前缀缓存",
+        ).items()
+        if k.startswith("include_")
+    }
+    expected_tool_count = len(get_study_chat_native_tools(**fu_flags))
+    assert expected_tool_count < 18
+    assert followup_seen == [(True, expected_tool_count, "auto"), (True, expected_tool_count, "auto")]
     calls = (row.coach or {}).get("trace", {}).get("calls", [])
     assert len(calls) == 2
     assert calls[0]["billing_call_id"] == "bill-1" and calls[0]["outcome"] == "completed"

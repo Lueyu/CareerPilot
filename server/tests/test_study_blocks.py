@@ -37,7 +37,7 @@ class StudyBlockTests(unittest.TestCase):
         block=dict(type='chart',basis='observed',unit='秒',title='耗时',summary='来源记录',points=[['耗时',2,0,['seconds']]])
         sources=[{'text':'{"seconds":2}'}]; self.assertEqual(len(extract_blocks(reply(block),sources)[1]),1)
         for invalid in [[],[{'text':'{"other":2}'}],[{'text':'{"seconds":3}'}]]:
-            self.assertEqual(extract_blocks(reply(block),invalid),(reply(block),[]))
+            self.assertEqual(extract_blocks(reply(block),invalid),('原理说明。',[]))
 
     def test_project_diagram_requires_read_code_and_valid_edges(self):
         block=dict(type='diagram',kind='sequence',basis='project',title='入队',summary='流程',nodes=['入口','队列'],edges=[[0,1,'提交']],sources=[0])
@@ -45,5 +45,6 @@ class StudyBlockTests(unittest.TestCase):
         self.assertFalse(extract_blocks(reply(block),[{'kind':'project_code'}])[1])
 
     def test_incomplete_payload_and_trailing_prose_are_retained(self):
-        for value in ['正文\n```study-blocks\n{','```study-blocks\n[]\n```\n继续讲','```py\npass\n```']:
-            self.assertEqual(extract_blocks(value,[]),(value,[]))
+        self.assertEqual(extract_blocks('正文\n```study-blocks\n{',[]),('正文\n```study-blocks\n{',[]))
+        self.assertEqual(extract_blocks('```study-blocks\n[]\n```\n继续讲',[]),('继续讲',[]))
+        self.assertEqual(extract_blocks('```py\npass\n```',[]),('```py\npass\n```',[]))

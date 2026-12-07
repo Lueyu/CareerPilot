@@ -1,0 +1,1543 @@
+"""Black-box acceptance & regression suite for `/chat/19` deep audit & harness optimization (M1-M5).
+
+Tests observable behavior and public contracts from SPEC.md without relying on internal implementation details.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import time
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+import pytest_asyncio
+from fastapi import BackgroundTasks
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from test_llm_stream_transport import CONFIG, DONE, Body, event, frame, install
+
+from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
+from app.ai.harness.loop.react import BoundedReActBudget, run_bounded_react_loop
+from app.ai.harness.routing.router import clear_route_decision_cache, route_hybrid_intent
+from app.ai.harness.tools import AgentToolContext, agent_tools_prompt, get_study_chat_native_tools
+from app.ai.llm.adapter import AgentAdapter, LLMCallResult, ToolCallItem, model_supports_vision
+from app.ai.llm.model_registry import normalize_llm_registry_payload, save_llm_registry
+from app.ai.llm.presets import model_capabilities_for
+from app.ai.llm.stream import ChatCompletionStream, DsmlStreamFilter, strip_dsml_markup
+from app.ai.memory.long_term.budget_assembler import build_layered_memory_context, build_memory_context
+from app.api.v1 import study_chat as chat_api
+from app.config import get_settings
+from app.domains.project.autopilot import sources as autopilot_sources
+from app.domains.study import chat as chat_worker
+from app.domains.study.blocks import block_prompt, extract_blocks
+from app.domains.study.chat.capacity import select_turn_tool_flags
+from app.domains.study.chat.tool_fit import attach_prompt_debug
+from app.domains.study.import_extract import _fast_extraction_cfg, parse_llm_extracted_questions
+from app.domains.study.import_staging import parse_and_stage_chat_materials
+from app.domains.study.routing_policy import profile as routing_profile, tutoring_intent, tutoring_profiles
+from app.models import AppSetting, MemoryItem, Project, StudyMessage, StudySession
+from app.platform.auth.secret_storage import seal_setting
+
+
+# ---------------------------------------------------------------------------
+# Helpers & /chat/19 realistic fixtures
+# ---------------------------------------------------------------------------
+
+@pytest_asyncio.fixture(autouse=True)
+async def _dispose_global_engine_after_test():
+    yield
+    from app import db as app_db
+
+    await app_db.engine.dispose()
+
+
+def _sample_analogy_args() -> dict:
+    return {
+        "title": "评测兜底就像发布前的质检流水线",
+        "summary": "通过确定性断言与多维打分防止模型退化",
+        "core_intuition": "生成结果先经过结构化校验与离线门禁，再放行给用户。",
+        "analogy": "像汽车出厂前的自动化检测线，不合格直接拦截在车间内。",
+        "takeaway": "把评测兜底放到生成链路最外层。",
+        "tags": ["评测", "兜底"],
+    }
+
+
+def _sample_diagram_dict(title: str = "Agentic RAG 分层架构") -> dict:
+    return {
+        "type": "diagram",
+        "kind": "layered_architecture",
+        "basis": "teaching",
+        "title": title,
+        "summary": "展示五层容错与评测兜底链路",
+        "layers": [
+            {
+                "level": "L1",
+                "label": "输入隔离",
+                "tone": "teal",
+                "nodes": [{"label": "Prompt Guard", "detail": "隔离不可信上下文"}],
+            },
+            {
+                "level": "L5",
+                "label": "评测兜底",
+                "tone": "accent",
+                "nodes": [{"label": "Gate Check", "detail": "格式与事实校验"}],
+            },
+        ],
+        "edges": [[0, 1, "校验"]],
+    }
+
+
+def _sample_playbook_dict() -> dict:
+    return {
+        "type": "playbook",
+        "title": "算法题口述答题框架",
+        "summary": "30 秒定性 + 分层拆解 + 边界追问",
+        "opening_pitch": "先明确时间复杂度与空间复杂度目标，再给核心数据结构。",
+        "answer_layers": [
+            {"tag": "定性", "content": "识别单调栈或滑动窗口模型"},
+            {"tag": "实现", "content": "口述状态转移与边界条件"},
+        ],
+        "follow_ups": [
+            {"question": "输入流无限长怎么办？", "key_point": "切换为固定窗口或采样统计"}
+        ],
+        "red_flags": ["未说明边界空输入处理"],
+    }
+
+
+def _sample_micro_check_dict() -> dict:
+    return {
+        "type": "micro_check",
+        "title": "30 秒自测",
+        "summary": "检验对评测兜底的理解",
+        "kind": "single_choice",
+        "prompt": "为何不能仅靠单次主观打分放行线上变更？",
+        "options": ["缺乏可复现门禁与回归基线", "Token 成本一定更高"],
+        "answer_index": 0,
+        "explanation": "需要确定性回归门禁防止线上静默退化。",
+        "retest_topic": "Agent 评测体系",
+    }
+
+
+class _DelayedReasoningBody(httpx.AsyncByteStream):
+    """Yields periodic reasoning deltas past first_content_timeout before emitting content."""
+
+    def __init__(self, delays_and_chunks: list[tuple[float, bytes]]) -> None:
+        self._items = delays_and_chunks
+        self.closed = False
+
+    async def __aiter__(self):
+        for delay, chunk in self._items:
+            if delay > 0:
+                await asyncio.sleep(delay)
+            yield chunk
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+# ---------------------------------------------------------------------------
+# M1: DSML Sanitizer, Reasoning Timeout Grace & Vision Registry
+# ---------------------------------------------------------------------------
+
+def test_m1_strip_dsml_markup_handles_paired_unclosed_and_stray_tags():
+    clean, changed = strip_dsml_markup("普通中文回答，无任何 DSML 标签。")
+    assert clean == "普通中文回答，无任何 DSML 标签。"
+    assert changed is False
+
+    # Real /chat/19 msg 70/72 fullwidth double-bar & single-bar DSML patterns
+    polluted = (
+        "我们先看结论。\n"
+        "<｜｜DSML｜｜function_calls>\n"
+        '<｜｜DSML｜｜invoke name="render_diagram">\n'
+        '<｜｜DSML｜｜parameter name="title" string="true">图</｜｜DSML｜｜parameter>\n'
+        "</｜｜DSML｜｜invoke>\n"
+        "</｜｜DSML｜｜function_calls>\n"
+        "<｜DSML｜tool_calls><｜DSML｜invoke name=\"render_table\"></｜DSML｜invoke></｜DSML｜tool_calls>"
+    )
+    cleaned, changed = strip_dsml_markup(polluted)
+    assert changed is True
+    assert "DSML" not in cleaned
+    assert "我们先看结论。" in cleaned
+
+    # Unclosed trailing DSML block
+    trailing = "前置说明\n<｜｜DSML｜｜function_calls><｜｜DSML｜｜invoke name=\"render_micro_check\""
+    cleaned_t, changed_t = strip_dsml_markup(trailing)
+    assert changed_t is True
+    assert cleaned_t == "前置说明"
+    assert "DSML" not in cleaned_t
+
+
+@pytest.mark.asyncio
+async def test_m1_chunked_dsml_stream_never_leaks_and_dsml_only_with_tools_does_not_fail_empty(
+    monkeypatch, mock_private_billing
+):
+    # Split opening <｜｜DSML｜｜function_calls> across multiple SSE deltas
+    deltas = [
+        "这是有效正文。",
+        "<｜",
+        "｜DSML｜",
+        "｜function_calls>",
+        '<｜DSML｜invoke name="render_diagram"></｜DSML｜invoke>',
+        "</｜｜DSML｜｜function_calls>",
+        "后半句结论。",
+    ]
+    raw = b"".join(frame(d) for d in deltas) + frame(finish="stop") + DONE
+    install(monkeypatch, Body([raw]))
+
+    emitted: list[str] = []
+
+    async def on_content(chunk: str) -> None:
+        emitted.append(chunk)
+
+    adapter = AgentAdapter()
+    res = await adapter.complete(
+        [{"role": "system", "content": "sys"}, {"role": "user", "content": "usr"}],
+        cfg=CONFIG,
+        stream=True,
+        on_content=on_content,
+    )
+    assert res.ok is True
+    joined = "".join(emitted)
+    assert "DSML" not in joined
+    assert "function_calls" not in joined
+    assert "这是有效正文。" in joined
+    assert "后半句结论。" in joined
+    assert "DSML" not in (res.content or "")
+    assert res.meta.get("dsml_stripped") is True
+
+    # DSML-only output alongside tool_calls (msg 70 / msg 72 pattern) must NOT raise empty_content
+    dsml_only_raw = (
+        event(
+            {
+                "id": "dsml-only-1",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "role": "assistant",
+                            "content": '<｜｜DSML｜｜function_calls><｜｜DSML｜｜invoke name="render_diagram"></｜｜DSML｜｜invoke></｜｜DSML｜｜function_calls>',
+                        },
+                        "finish_reason": None,
+                    }
+                ],
+            }
+        )
+        + event(
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call_a1",
+                                    "type": "function",
+                                    "function": {"name": "render_analogy_card", "arguments": "{}"},
+                                }
+                            ]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            }
+        )
+        + DONE
+    )
+    install(monkeypatch, Body([dsml_only_raw]))
+    res_only = await adapter.complete(
+        [{"role": "system", "content": "sys"}, {"role": "user", "content": "usr"}],
+        cfg=CONFIG,
+        tools=[{"type": "function", "function": {"name": "render_analogy_card", "parameters": {"type": "object"}}}],
+        stream=True,
+    )
+    assert res_only.ok is True
+    assert res_only.meta.get("dsml_stripped") is True
+    assert "DSML" not in (res_only.content or "")
+    assert len(res_only.tool_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_m1_reasoning_stream_timeout_grace_and_stalled_abort():
+    # Active reasoning chunks arrive past first_content_timeout=0.12s -> succeeds
+    body_active = _DelayedReasoningBody(
+        [
+            (0.02, frame(role="assistant", reasoning_content="步骤一思考...")),
+            (0.08, frame(reasoning_content="步骤二思考...")),
+            (0.08, frame(reasoning_content="步骤三思考...")),
+            (0.02, frame("最终可见回答")),
+            (0.0, frame(finish="stop") + DONE),
+        ]
+    )
+    stream_ok = ChatCompletionStream(meta={}, started_at=time.monotonic(), first_content_timeout=0.12)
+    resp_ok = httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=body_active)
+    out = await stream_ok.read(resp_ok)
+    assert out["content"] == "最终可见回答"
+    assert "first_reasoning_ms" in stream_ok.meta
+
+    # Completely stalled stream with no chunks -> still aborts on first_content_timeout
+    stream_stall = ChatCompletionStream(meta={}, started_at=time.monotonic(), first_content_timeout=0.08)
+    resp_stall = httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Body([], stall=True))
+    with pytest.raises(Exception):
+        await asyncio.wait_for(stream_stall.read(resp_stall), timeout=2.0)
+
+
+def test_m1_vision_capability_detection_and_stale_false_upgrade():
+    for v_model in ("kimi-k3.1-pro", "kimi-k2.5", "kimi-vl", "qwen3-vl-plus", "glm-4.5v", "gpt-4o"):
+        assert model_supports_vision({"model": v_model}) is True, f"{v_model} must support vision"
+        assert model_capabilities_for(v_model)["vision"] is True
+
+    assert model_supports_vision({"model": "deepseek-chat"}) is False
+
+    # Stored v2 registry with stale capabilities={"vision": False} for kimi-k3.1-pro must auto-upgrade
+    normalized = normalize_llm_registry_payload(
+        {
+            "version": 2,
+            "default_model_id": "gateway::kimi-k3.1-pro",
+            "providers": [
+                {
+                    "id": "gateway",
+                    "provider": "openai",
+                    "base_url": "https://gateway.example/v1",
+                    "api_key": "sk-test-gateway",
+                    "models": [
+                        {
+                            "id": "gateway::kimi-k3.1-pro",
+                            "model": "kimi-k3.1-pro",
+                            "label": "Kimi K3.1 Pro",
+                            "enabled": True,
+                            "capabilities": {"vision": False, "native_pdf": False, "reasoning": False},
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    model_entry = normalized["providers"][0]["models"][0]
+    assert model_entry["capabilities"]["vision"] is True
+
+
+# ---------------------------------------------------------------------------
+# M2: ReAct KV-Cache Preservation, Counting, Block Extraction & Visual Dedup
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_m2_react_keeps_tool_choice_auto_counts_visual_calls_and_sanitizes_dsml(
+    monkeypatch, db_session, test_workspace
+):
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    calls_seen: list[dict] = []
+    flags = select_turn_tool_flags({"action": "explain", "mode": "free"}, "评测怎么做的？")
+    tools = get_study_chat_native_tools(
+        **{k: v for k, v in flags.items() if k.startswith("include_")}
+    )
+
+    async def fake_llm_caller(messages, passed_tools, tool_choice, round_no):
+        calls_seen.append(
+            {
+                "round_no": round_no,
+                "tool_choice": tool_choice,
+                "tools": passed_tools,
+                "messages": json.loads(json.dumps(messages, ensure_ascii=False)),
+            }
+        )
+        if len(calls_seen) == 1:
+            # Round 2 after initial visual tool call: return clean prose, no more tools
+            return LLMCallResult(ok=True, content="这是结合视觉类比卡的最终文字精讲。", tool_calls=(), finish_reason="stop")
+        return LLMCallResult(ok=True, content="兜底完成。", tool_calls=(), finish_reason="stop")
+
+    initial = LLMCallResult(
+        ok=True,
+        content=(
+            "前置导语。\n"
+            '<｜｜DSML｜｜function_calls><｜｜DSML｜｜invoke name="render_diagram"></｜｜DSML｜｜invoke></｜｜DSML｜｜function_calls>'
+        ),
+        tool_calls=(
+            ToolCallItem(
+                id="tc_vis_1",
+                name="render_analogy_card",
+                arguments=json.dumps(_sample_analogy_args(), ensure_ascii=False),
+            ),
+        ),
+        finish_reason="tool_calls",
+        usage={"prompt_tokens": 500, "completion_tokens": 80},
+    )
+
+    outcome = await run_bounded_react_loop(
+        initial_result=initial,
+        base_messages=[
+            {"role": "system", "content": "You are a tutor."},
+            {"role": "user", "content": "评测怎么做的？"},
+        ],
+        tools=tools,
+        llm_caller=fake_llm_caller,
+        session_factory=factory,
+        ctx=AgentToolContext(workspace_id=test_workspace.id, session_id=1, message_id=1),
+        allow_visual_tools=True,
+        include_proposal_tools=False,
+        budget=BoundedReActBudget(max_rounds=5, max_tool_calls=12, max_total_tokens=64_000),
+    )
+
+    assert len(calls_seen) == 1
+    assert calls_seen[0]["tool_choice"] != "none"
+    assert calls_seen[0]["tool_choice"] in (None, "auto")
+    assert calls_seen[0]["tools"] == tools
+    # Assistant message placed into working_messages must be stripped of DSML
+    wire_str = json.dumps(calls_seen[0]["messages"], ensure_ascii=False)
+    assert "DSML" not in wire_str
+    # Visual render_* call MUST be counted in tool_calls_executed
+    assert outcome.tool_calls_executed >= 1
+    assert len(outcome.visual_blocks) == 1
+    assert "DSML" not in outcome.final_text
+    assert "最终文字精讲" in outcome.final_text
+
+
+@pytest.mark.asyncio
+async def test_m2_react_dsml_only_followup_never_revives_initial_dsml_and_caps_visual_retries(
+    monkeypatch, db_session, test_workspace
+):
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    flags = select_turn_tool_flags({"action": "explain", "mode": "free"}, "讲解")
+    tools = get_study_chat_native_tools(
+        **{k: v for k, v in flags.items() if k.startswith("include_")}
+    )
+    round_calls = 0
+
+    async def fake_llm_caller(messages, passed_tools, tool_choice, round_no):
+        nonlocal round_calls
+        round_calls += 1
+        assert tool_choice != "none"
+        # Model keeps trying to emit another visual tool + DSML
+        return LLMCallResult(
+            ok=True,
+            content='<｜｜DSML｜｜function_calls><｜｜DSML｜｜invoke name="render_micro_check"></｜｜DSML｜｜invoke></｜｜DSML｜｜function_calls>',
+            tool_calls=(
+                ToolCallItem(
+                    id=f"tc_vis_{round_calls + 1}",
+                    name="render_diagram",
+                    arguments=json.dumps(
+                        {k: v for k, v in _sample_diagram_dict().items() if k != "type"},
+                        ensure_ascii=False,
+                    ),
+                ),
+            ),
+            finish_reason="tool_calls",
+            meta={"dsml_stripped": True},
+        )
+
+    initial = LLMCallResult(
+        ok=True,
+        content='<｜｜DSML｜｜function_calls><｜｜DSML｜｜invoke name="render_table"></｜｜DSML｜｜invoke></｜｜DSML｜｜function_calls>',
+        tool_calls=(
+            ToolCallItem(
+                id="tc_vis_1",
+                name="render_analogy_card",
+                arguments=json.dumps(_sample_analogy_args(), ensure_ascii=False),
+            ),
+        ),
+        finish_reason="tool_calls",
+        meta={"dsml_stripped": True},
+    )
+
+    outcome = await run_bounded_react_loop(
+        initial_result=initial,
+        base_messages=[
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "讲解"},
+        ],
+        tools=tools,
+        llm_caller=fake_llm_caller,
+        session_factory=factory,
+        ctx=AgentToolContext(workspace_id=test_workspace.id, session_id=1, message_id=1),
+        allow_visual_tools=True,
+        include_proposal_tools=False,
+        budget=BoundedReActBudget(max_rounds=5, max_tool_calls=12, max_total_tokens=64_000, max_visual_followup_retries=1),
+    )
+    assert "DSML" not in outcome.final_text
+    assert outcome.tool_calls_executed >= 1
+    assert round_calls <= 2
+
+
+def test_m2_extract_blocks_fault_tolerant_with_playbook_alias_invalid_sibling_and_trailing_prose():
+    # Msg 68 real pattern: [diagram, playbook, micro_check] + trailing text
+    payload = [_sample_diagram_dict(), _sample_playbook_dict(), _sample_micro_check_dict()]
+    content = (
+        "先看口述算法题思路：\n"
+        "```study-blocks\n"
+        + json.dumps(payload, ensure_ascii=False)
+        + "\n```\n"
+        "以上是核心答题路径。"
+    )
+    prose, blocks = extract_blocks(content, [])
+    assert "study-blocks" not in prose
+    assert "先看口述算法题思路" in prose
+    assert "以上是核心答题路径" in prose
+    assert len(blocks) == 3
+    assert any(b.get("type") == "interview_playbook" for b in blocks)
+    assert any(b.get("type") == "diagram" for b in blocks)
+    assert any(b.get("type") == "micro_check" for b in blocks)
+
+    # One corrupted sibling MUST NOT discard valid siblings or leak raw fence
+    mixed = [
+        _sample_diagram_dict("保留图"),
+        {"type": "nonexistent_block_v99", "title": "坏块"},
+        _sample_micro_check_dict(),
+    ]
+    mixed_text = "正文。\n```study-blocks\n" + json.dumps(mixed, ensure_ascii=False) + "\n```"
+    prose2, blocks2 = extract_blocks(mixed_text, [])
+    assert "study-blocks" not in prose2
+    assert len(blocks2) == 2
+    assert {b["type"] for b in blocks2} == {"diagram", "micro_check"}
+
+
+def test_m2_block_prompt_suppresses_study_blocks_and_demo_when_visual_tools_enabled():
+    prompt = block_prompt(
+        "explain",
+        "如何设计分布式缓存故障恢复？",
+        [],
+        language="zh-CN",
+        include_visual_tools=True,
+        omit_fence_instructions=True,
+    )
+    assert "study-blocks" not in prompt
+    assert '"preset":"checkpoint"' not in prompt
+    assert "故障窗口" not in prompt
+
+    # Default call without omit_fence_instructions keeps PROMPT_REGISTRY frozen manifest parity
+    default_prompt = block_prompt("explain", "如何设计分布式缓存故障恢复？", [], language="zh-CN")
+    assert "study-blocks" in default_prompt
+
+
+@pytest.mark.asyncio
+async def test_m2_study_chat_deduplicates_duplicate_diagrams_and_recovers_from_dsml_only_text(
+    monkeypatch, db_session, test_workspace, mock_private_billing
+):
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(chat_worker, "SessionLocal", factory)
+    monkeypatch.setattr(
+        chat_worker,
+        "get_settings",
+        lambda: get_settings().model_copy(
+            update={
+                "llm_provider": "deepseek",
+                "llm_base_url": "https://api.deepseek.com",
+                "llm_model": "deepseek-chat",
+                "llm_api_key": "sk-test-m2-only",
+                "study_strong_model": "",
+                "study_strong_api_key": "",
+            }
+        ),
+    )
+
+    async def fake_resolve(*args, **kwargs):
+        return {
+            "provider": "deepseek",
+            "base_url": "https://api.deepseek.com",
+            "model": "deepseek-chat",
+            "api_key": "sk-test-m2-only",
+            "source": "env",
+            "context_limit": 32768,
+            "override_applied": False,
+        }
+
+    monkeypatch.setattr("app.domains.study.chat.prompt_composer.resolve_turn_llm_config", fake_resolve)
+    monkeypatch.setattr(chat_worker, "resolve_turn_llm_config", fake_resolve)
+
+    # Simulate LLM calling render_diagram once, then emitting duplicate diagram inside study-blocks + DSML
+    dup_diag = _sample_diagram_dict("核心流程")
+    call_idx = 0
+
+    async def handler(request):
+        nonlocal call_idx
+        call_idx += 1
+        if call_idx == 1:
+            raw = (
+                event(
+                    {
+                        "id": "m2-r1",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {
+                                    "role": "assistant",
+                                    "content": "<｜｜DSML｜｜function_calls><｜｜DSML｜｜invoke name=\"render_table\"></｜｜DSML｜｜invoke></｜｜DSML｜｜function_calls>",
+                                    "tool_calls": [
+                                        {
+                                            "index": 0,
+                                            "id": "call_d1",
+                                            "type": "function",
+                                            "function": {
+                                                "name": "render_diagram",
+                                                "arguments": json.dumps(
+                                                    {k: v for k, v in dup_diag.items() if k != "type"},
+                                                    ensure_ascii=False,
+                                                ),
+                                            },
+                                        }
+                                    ],
+                                },
+                                "finish_reason": "tool_calls",
+                            }
+                        ],
+                    }
+                )
+                + DONE
+            )
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Body([raw]))
+
+        # Round 2: returns DSML-only + duplicate study-blocks fence
+        raw2 = (
+            frame(
+                '<｜｜DSML｜｜function_calls><｜｜DSML｜｜invoke name="render_micro_check"></｜｜DSML｜｜invoke></｜｜DSML｜｜function_calls>\n'
+                "```study-blocks\n"
+                + json.dumps([dup_diag], ensure_ascii=False)
+                + "\n```"
+            )
+            + frame(finish="stop")
+            + DONE
+        )
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Body([raw2]))
+
+    install(monkeypatch, Body([]), handler=handler)
+
+    sid = (await chat_api.create(chat_api.StartSession(topic="M2 Dedup"), db_session, test_workspace))["id"]
+    ticket = await chat_api.send(
+        sid,
+        chat_api.NewMessage(request_id=f"m2-{uuid4().hex}", content="解释一下评测兜底的架构流程"),
+        BackgroundTasks(),
+        db_session,
+        test_workspace,
+    )
+    rid = ticket["assistant_message_id"]
+    await chat_worker.generate_reply(rid, ticket["attempt"])
+
+    row = await db_session.get(StudyMessage, rid)
+    assert row is not None
+    assert row.status == "completed", f"Expected completed, got {row.status} error={row.error!r}"
+    assert "DSML" not in (row.content or "")
+    assert "study-blocks" not in (row.content or "")
+    assert (row.content or "").strip() != ""
+    blocks = (row.coach or {}).get("blocks") or []
+    assert len(blocks) == 1
+    assert blocks[0]["type"] == "diagram"
+
+
+# ---------------------------------------------------------------------------
+# M3: Tool Gating, Honest Prompt Snapshot, Override, Memory Recall & Router
+# ---------------------------------------------------------------------------
+
+def test_m3_tool_registry_categorization_intent_gating_and_prompt_alignment():
+    # include_proposal_tools=False MUST NOT drop import, autonomous memory, or folder tools
+    tools = get_study_chat_native_tools(
+        include_proposal_tools=False,
+        include_project_tools=False,
+        include_visual_tools=True,
+        include_import_tools=True,
+        include_folder_tools=True,
+    )
+    names = [t["function"]["name"] for t in tools]
+    assert "advance_import_question" in names
+    assert "get_session_import_checklist" in names
+    assert "memory_save" in names
+    assert "memory_update" in names
+    assert "memory_forget" in names
+    assert "list_authorized_folder" in names
+    assert "propose_study_note" not in names
+    assert "search_code" not in names
+    assert "read_file_lines" not in names
+
+    # Conceptual turn without bound project, import, or exam must prune aggressively (< 18 tools, < 8k tokens)
+    flags = select_turn_tool_flags(
+        {
+            "action": "explain",
+            "mode": "free",
+            "project_id": None,
+            "nl_bound_project_id": None,
+            "has_authorized_folder": False,
+            "has_import_staging": False,
+            "exam_id": None,
+        },
+        question="什么是 Transformer 的注意力缩放因子 sqrt(d_k)？",
+    )
+    assert flags["include_project_tools"] is False
+    assert flags.get("include_import_tools") is False
+
+    tool_kwargs = {k: v for k, v in flags.items() if k.startswith("include_")}
+    pruned_tools = get_study_chat_native_tools(**tool_kwargs)
+    assert len(pruned_tools) < 18
+    tool_tokens = DEFAULT_TOKEN_COUNTER.count_messages(
+        [], tools=pruned_tools, provider="deepseek", model="deepseek-chat"
+    ).tokens
+    assert tool_tokens < 8000
+
+    # Deterministic static ordering -> identical SHA256 across calls
+    sha1 = hashlib.sha256(json.dumps(pruned_tools, sort_keys=False).encode("utf-8")).hexdigest()
+    pruned_tools_2 = get_study_chat_native_tools(**tool_kwargs)
+    sha2 = hashlib.sha256(json.dumps(pruned_tools_2, sort_keys=False).encode("utf-8")).hexdigest()
+    assert sha1 == sha2
+
+    # agent_tools_prompt without project tools must not advertise search_code / read_file_lines
+    sys_prompt = agent_tools_prompt("zh-CN", include_project_tools=False)
+    assert "`search_code`" not in sys_prompt
+    assert "`read_file_lines`" not in sys_prompt
+
+
+def test_m3_attach_prompt_debug_records_honest_prompt_assembly_snapshot():
+    long_system = "系统指令：" + ("A" * 2400)
+    long_user = "用户提问：" + ("B" * 1600)
+    messages = [{"role": "system", "content": long_system}, {"role": "user", "content": long_user}]
+    call_tools = get_study_chat_native_tools(
+        include_proposal_tools=False,
+        include_project_tools=False,
+        include_visual_tools=True,
+        include_import_tools=False,
+    )
+    trace: dict = {}
+    selected = SimpleNamespace(
+        tier="flash",
+        context=32768,
+        output_tokens=4096,
+        config={"provider": "openai", "model": "kimi-k3.1-pro"},
+    )
+    call = {
+        "provider": "openai",
+        "requested_model": "kimi-k3.1-pro",
+        "tier": "flash",
+        "usage": {"prompt_tokens": 2500, "completion_tokens": 120},
+        "finish_reason": "stop",
+        "outcome": "completed",
+    }
+    turn = {
+        "action": "explain",
+        "mode": "free",
+        "question": long_user,
+        "coach": {},
+        "request_data": {},
+        "sources": [],
+    }
+    attach_prompt_debug(
+        trace,
+        messages=messages,
+        call_tools=call_tools,
+        selected=selected,
+        call=call,
+        turn=turn,
+        allowance=20000,
+        fit_meta={},
+        tools_fallback_used=False,
+    )
+    snapshot = trace.get("prompt_assembly_snapshot") or (trace.get("prompt_debug") or {}).get("prompt_assembly_snapshot")
+    assert snapshot is not None, "prompt_assembly_snapshot must be recorded in trace or prompt_debug"
+    # Must reflect real tool schemas & messages tokens, never hardcoded 5 / 379
+    layer0_tool_tokens = next(
+        (b.get("tokens", 0) for b in snapshot.get("layer0_blocks", []) if b.get("kind") == "tool_schemas"),
+        0,
+    )
+    tool_schema_tokens = (
+        snapshot.get("tool_schemas_tokens")
+        or snapshot.get("tool_schema_tokens")
+        or layer0_tool_tokens
+        or snapshot.get("tool_schemas", 0)
+    )
+    total_tokens = snapshot.get("total_tokens", 0)
+    assert tool_schema_tokens > 500
+    assert total_tokens > 1000
+
+
+def test_m3_routing_policy_override_vs_auto_and_conceptual_how_question():
+    settings = get_settings().model_copy(
+        update={
+            "llm_provider": "openai",
+            "llm_base_url": "https://gateway.example/v1",
+            "llm_model": "deepseek-v4-flash",
+            "llm_api_key": "sk-test-flash",
+            "study_flash_model": "deepseek-chat",
+            "study_strong_provider": "openai",
+            "study_strong_base_url": "https://gateway.example/v1",
+            "study_strong_model": "deepseek-v4-pro",
+            "study_strong_api_key": "sk-test-strong",
+        }
+    )
+
+    # 1. Explicit override (kimi-k3.1-pro) MUST NOT be overwritten by study_flash_model/study_strong_model
+    override_base = {
+        "provider": "openai",
+        "base_url": "https://gateway.example/v1",
+        "model": "kimi-k3.1-pro",
+        "api_key": "sk-test-kimi",
+        "override_applied": True,
+    }
+    prof_flash = routing_profile(override_base, "flash", settings)
+    assert prof_flash["model"] == "kimi-k3.1-pro"
+    assert "thinking" not in prof_flash
+
+    intent = tutoring_intent("explain", "如何让大模型不使用先验知识？", [], [], None, False)
+    # General conceptual "如何..." question must stay on fast flash tier rather than slow reasoning strong tier
+    assert intent.preferred_tier == "flash"
+
+    override_profiles, _ = tutoring_profiles(override_base, settings, "auto", intent)
+    assert override_profiles[0].config["model"] == "kimi-k3.1-pro"
+
+    # 2. Default model with override_applied=False keeps normal auto tiering
+    default_base = {
+        "provider": "openai",
+        "base_url": "https://gateway.example/v1",
+        "model": "deepseek-v4-flash",
+        "api_key": "sk-test-flash",
+        "override_applied": False,
+    }
+    complex_intent = tutoring_intent(
+        "explain",
+        "在线上高并发分布式环境下，既要保证吞吐又要控制尾延迟，如何定位故障窗口并设计幂等恢复架构？",
+        [],
+        [],
+        None,
+        False,
+    )
+    auto_profiles, _ = tutoring_profiles(default_base, settings, "auto", complex_intent)
+    assert auto_profiles[0].tier in ("flash", "strong")
+    assert {p.tier for p in auto_profiles} >= {"flash", "strong"}
+
+
+@pytest.mark.asyncio
+async def test_m3_project_understanding_memory_recall_archived_filter_and_backfill(
+    monkeypatch, db_session, test_workspace
+):
+    # Create one active Project and one archived Project
+    active_proj = Project(
+        workspace_id=test_workspace.id,
+        name="CareerPilot",
+        repo_url="https://github.com/Lueyu/CareerPilot",
+        owner="Lueyu",
+        repo="CareerPilot",
+        branch="main",
+        archived_at=None,
+    )
+    archived_proj = Project(
+        workspace_id=test_workspace.id,
+        name="ArchivedLegacy",
+        repo_url="https://github.com/Lueyu/ArchivedLegacy",
+        owner="Lueyu",
+        repo="ArchivedLegacy",
+        branch="main",
+        archived_at=datetime.now(timezone.utc) - timedelta(days=10),
+    )
+    db_session.add_all([active_proj, archived_proj])
+    await db_session.flush()
+
+    m_active = MemoryItem(
+        workspace_id=test_workspace.id,
+        mtype="ProjectUnderstanding",
+        content="CareerPilot 采用 Bounded ReAct 与 Hybrid RAG 进行 AI 工程师面试辅导。",
+        source="SYSTEM",
+        source_ref=f"project:{active_proj.id}",
+        meta={"project_id": active_proj.id, "project_name": "CareerPilot"},
+        status="ACTIVE",
+        freshness="CURRENT",
+        confirmed_at=datetime.now(timezone.utc),
+        embedding_json=None,
+    )
+    m_archived = MemoryItem(
+        workspace_id=test_workspace.id,
+        mtype="ProjectUnderstanding",
+        content="ArchivedLegacy 是已归档的旧项目，不应在无绑定时召回。",
+        source="SYSTEM",
+        source_ref=f"project:{archived_proj.id}",
+        meta={"project_id": archived_proj.id, "project_name": "ArchivedLegacy"},
+        status="ACTIVE",
+        freshness="CURRENT",
+        confirmed_at=datetime.now(timezone.utc),
+        embedding_json=None,
+    )
+    db_session.add_all([m_active, m_archived])
+    await db_session.commit()
+
+    # Recall with project_id=None on a project-background question
+    recalled = await build_memory_context(
+        db_session,
+        test_workspace.id,
+        query="第 1 题：项目介绍和深挖",
+        project_id=None,
+    )
+    recalled_texts = " ".join(str(item.get("text", "")) for item in recalled)
+    assert "CareerPilot" in recalled_texts
+    assert "ArchivedLegacy" not in recalled_texts
+
+
+@pytest.mark.asyncio
+async def test_m3_router_hybrid_reports_http_prototype_when_http_provider_active(monkeypatch):
+    clear_route_decision_cache()
+    monkeypatch.setenv("RAG_EMBEDDING_PROVIDER", "http")
+    monkeypatch.setenv("RAG_EMBEDDING_BASE_URL", "https://embed.invalid/v1")
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "1")
+
+    class _FakeHttpEmbedder:
+        provider_name = "http"
+
+        def embed_documents_sync(self, texts: list[str]) -> list[list[float]]:
+            return [[0.01] * 16 for _ in texts]
+
+        async def embed_query(self, text: str) -> list[float]:
+            return [0.01] * 16
+
+    monkeypatch.setattr("app.ai.rag.providers.get_embedding_provider", lambda: _FakeHttpEmbedder())
+    monkeypatch.setattr("app.ai.harness.routing.vector_tier.get_embedding_provider", lambda: _FakeHttpEmbedder())
+
+    decision = await route_hybrid_intent(
+        "请帮我讲一下注意力缩放因子的作用",
+        explicit_action="explain",
+        flash_llm_config=None,
+    )
+    assert "onnx" not in decision.tier_used.lower()
+    assert "onnx" not in decision.route_mode.lower()
+
+
+# ---------------------------------------------------------------------------
+# M4: Image Import VLM Routing, just_imported Lifecycle & Timing Attribution
+# ---------------------------------------------------------------------------
+
+def test_m4_fast_extraction_cfg_and_vision_notes_parsing():
+    cfg = _fast_extraction_cfg({"provider": "deepseek", "model": "deepseek-chat"})
+    assert cfg.get("thinking") == "disabled"
+
+    raw_json = json.dumps(
+        {
+            "questions": [
+                {"title": "项目介绍和深挖", "skill_key": "agent", "confidence": 0.95},
+                {"title": "口述算法题", "skill_key": "backend", "confidence": 0.9},
+            ],
+            "interview_notes": ["一面 45min，反问 5min", "面试官侧重系统稳定性"],
+        },
+        ensure_ascii=False,
+    )
+    questions, notes = parse_llm_extracted_questions(raw_json, return_notes=True)
+    assert len(questions) == 2
+    assert notes == ["一面 45min，反问 5min", "面试官侧重系统稳定性"]
+
+
+@pytest.mark.asyncio
+async def test_m4_import_staging_uses_session_vision_model_and_preserves_notes(
+    monkeypatch, db_session, test_workspace, secrets_key, mock_private_billing
+):
+    # Configure v2 registry with kimi-k3.1-pro (explicitly marked vision=False in DB to also test stale-False upgrade)
+    registry_payload = {
+        "version": 2,
+        "default_model_id": "gateway::deepseek-v4-flash",
+        "fast_model_id": "gateway::deepseek-v4-flash",
+        "providers": [
+            {
+                "id": "gateway",
+                "provider": "openai",
+                "base_url": "https://gateway.invalid/v1",
+                "api_key": "sk-test-m4-gateway",
+                "models": [
+                    {
+                        "id": "gateway::deepseek-v4-flash",
+                        "model": "deepseek-v4-flash",
+                        "label": "DeepSeek Flash",
+                        "enabled": True,
+                        "capabilities": {"vision": False, "native_pdf": False, "reasoning": False},
+                    },
+                    {
+                        "id": "gateway::kimi-k3.1-pro",
+                        "model": "kimi-k3.1-pro",
+                        "label": "Kimi K3.1 Pro",
+                        "enabled": True,
+                        "capabilities": {"vision": False, "native_pdf": False, "reasoning": False},
+                    },
+                ],
+            }
+        ],
+    }
+    await save_llm_registry(registry_payload, workspace_id=test_workspace.id, session=db_session)
+
+    sid = (await chat_api.create(chat_api.StartSession(topic="Import Vision"), db_session, test_workspace))["id"]
+    study_row = await db_session.get(StudySession, sid)
+    assert study_row is not None
+    study_row.context = {**(study_row.context or {}), "active_model_id": "gateway::kimi-k3.1-pro"}
+    await db_session.commit()
+
+    # Valid tiny 1x1 PNG bytes
+    tiny_png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+    )
+
+    seen_models: list[str] = []
+
+    async def handler(request):
+        body = json.loads(request.content)
+        seen_models.append(body["model"])
+        vlm_payload = json.dumps(
+            {
+                "questions": [
+                    {"title": "项目介绍和深挖", "skill_key": "agent", "confidence": 0.94},
+                    {"title": "评测怎么做的", "skill_key": "eval", "confidence": 0.91},
+                ],
+                "interview_notes": ["面试时长 50 分钟"],
+            },
+            ensure_ascii=False,
+        )
+        return httpx.Response(
+            200,
+            json={
+                "id": "vlm-1",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": vlm_payload}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1200, "completion_tokens": 60, "total_tokens": 1260},
+            },
+        )
+
+    install(monkeypatch, Body([]), handler=handler)
+
+    staging = await parse_and_stage_chat_materials(
+        db_session,
+        test_workspace,
+        study_row,
+        raw_items=[("面经截图.png", tiny_png)],
+        model_id="gateway::kimi-k3.1-pro",
+    )
+    assert seen_models == ["kimi-k3.1-pro"]
+    assert staging["parse_mode"] == "vision"
+    assert len(staging["items"]) == 2
+    assert staging.get("interview_notes") == ["面试时长 50 分钟"]
+
+
+@pytest.mark.asyncio
+async def test_m4_import_materials_sets_just_imported_and_separates_import_parse_ms(
+    monkeypatch, db_session, test_workspace, mock_private_billing
+):
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(chat_api, "SessionLocal", factory)
+
+    captured_generate_calls: list[dict] = []
+
+    async def fake_parse_and_stage(*args, **kwargs):
+        await asyncio.sleep(0.05)
+        return {
+            "import_id": 99,
+            "source_label": "面经.md",
+            "parse_mode": "text",
+            "active_index": 0,
+            "items": [
+                {
+                    "item_id": 1,
+                    "order_no": 1,
+                    "title": "项目介绍和深挖",
+                    "suggested_skill_key": "agent",
+                    "teach_status": "pending",
+                    "selected_to_save": True,
+                }
+            ],
+        }
+
+    async def fake_generate_reply(message_id, attempt, *, submitted_at=None, accepted_at=None, **kwargs):
+        captured_generate_calls.append(
+            {
+                "message_id": message_id,
+                "attempt": attempt,
+                "submitted_at": submitted_at,
+                "accepted_at": accepted_at,
+            }
+        )
+        async with factory() as peer:
+            msg = await peer.get(StudyMessage, message_id)
+            if msg is not None:
+                msg.status = "completed"
+                msg.content = "已为你提取 1 道面试题，请问你想如何继续？"
+                msg.expires_at = None
+                await peer.commit()
+
+    monkeypatch.setattr("app.domains.study.import_staging.parse_and_stage_chat_materials", fake_parse_and_stage)
+    monkeypatch.setattr(chat_api, "generate_reply", fake_generate_reply)
+
+    sid = (await chat_api.create(chat_api.StartSession(topic="Import Timing"), db_session, test_workspace))["id"]
+    tasks = BackgroundTasks()
+    resp = await chat_api.import_chat_materials(
+        sid,
+        tasks,
+        db_session,
+        test_workspace,
+        files=[],
+        pasted_text="1. 项目介绍和深挖\n2. 评测怎么做的",
+        instruction="导入面经",
+        model_id="gateway::kimi-k3.1-pro",
+        request_id=f"imp-{uuid4().hex}",
+    )
+    assert resp["status"] == "generating"
+    # Run the scheduled background task directly
+    for task in tasks.tasks:
+        await task.func(*task.args, **task.kwargs)
+
+    assert len(captured_generate_calls) == 1
+    call_info = captured_generate_calls[0]
+    # Fresh post-parse submitted_at should be >= accepted_at (not pre-parse start)
+    assert call_info["submitted_at"] is not None
+    if call_info["accepted_at"] is not None:
+        assert call_info["submitted_at"] >= call_info["accepted_at"]
+
+    row = await db_session.get(StudySession, sid)
+    assert row is not None
+    await db_session.refresh(row)
+    staging = (row.context or {}).get("interview_import") or {}
+    assert staging.get("just_imported") is True
+    assert row.context.get("active_model_id") == "gateway::kimi-k3.1-pro"
+
+    # Follow-up message omitting model_id preserves active_model_id
+    follow_tasks = BackgroundTasks()
+    await chat_api.send(
+        sid,
+        chat_api.NewMessage(request_id=f"follow-{uuid4().hex}", content="请精讲第 1 题"),
+        follow_tasks,
+        db_session,
+        test_workspace,
+    )
+    await db_session.refresh(row)
+    assert (row.context or {}).get("active_model_id") == "gateway::kimi-k3.1-pro"
+
+    # Patching active_index clears just_imported
+    await chat_api.patch_chat_import_staging(
+        sid,
+        chat_api.ImportStagingPatchReq(active_index=0),
+        db_session,
+        test_workspace,
+    )
+    await db_session.refresh(row)
+    assert ((row.context or {}).get("interview_import") or {}).get("just_imported") is False
+
+
+# ---------------------------------------------------------------------------
+# M5: GitHub ?recursive=1 Single Request, Truncated Fallback, Isolation & Win10054
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_m5_github_recursive_tree_single_call_truncated_fallback_and_credential_isolation(monkeypatch):
+    sha = "a" * 40
+    tree_sha = "b" * 40
+    project = {"kind": "github", "owner": "Lueyu", "repo": "CareerPilot", "branch": "main"}
+
+    # 1. Single-call ?recursive=1 when truncated=False, ignoring global GITHUB_TOKEN
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_forbidden_global_token")
+    requests_seen: list[httpx.Request] = []
+
+    async def handler_ok(request: httpx.Request) -> httpx.Response:
+        requests_seen.append(request)
+        assert "ghp_forbidden_global_token" not in request.headers.get("authorization", "")
+        if request.url.path.endswith(f"/git/trees/{tree_sha}"):
+            assert request.url.params.get("recursive") == "1"
+            return httpx.Response(
+                200,
+                json={
+                    "tree": [
+                        {"path": "server/app/main.py", "type": "blob", "sha": "1" * 40, "size": 120},
+                        {"path": ".env", "type": "blob", "sha": "2" * 40, "size": 20},
+                    ],
+                    "truncated": False,
+                },
+            )
+        raise AssertionError(f"Unexpected path: {request.url}")
+
+    orig_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: orig_client(transport=httpx.MockTransport(handler_ok), **kw))
+
+    page = await autopilot_sources.fetch_manifest_page(
+        project,
+        {"target_sha": sha, "tree_sha": tree_sha},
+        None,
+        {},
+    )
+    assert len(requests_seen) == 1
+    assert page["complete"] is True
+    assert page["next_cursor"] is None
+    assert any(e["path"] == "server/app/main.py" for e in page["entries"])
+
+    # 2. Fallback to BFS when recursive=1 returns truncated=True
+    bfs_requests: list[str] = []
+
+    async def handler_truncated(request: httpx.Request) -> httpx.Response:
+        bfs_requests.append(str(request.url))
+        if request.url.params.get("recursive") == "1":
+            return httpx.Response(200, json={"tree": [], "truncated": True})
+        if request.url.path.endswith(f"/git/trees/{tree_sha}"):
+            return httpx.Response(
+                200,
+                json={
+                    "tree": [
+                        {"path": "src", "type": "tree", "sha": "c" * 40},
+                        {"path": "README.md", "type": "blob", "sha": "d" * 40, "size": 50},
+                    ],
+                    "truncated": False,
+                },
+            )
+        if request.url.path.endswith("c" * 40):
+            return httpx.Response(
+                200,
+                json={"tree": [{"path": "index.py", "type": "blob", "sha": "e" * 40, "size": 10}], "truncated": False},
+            )
+        raise AssertionError(f"Unexpected path: {request.url}")
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: orig_client(transport=httpx.MockTransport(handler_truncated), **kw))
+
+    p1 = await autopilot_sources.fetch_manifest_page(
+        project,
+        {"target_sha": sha, "tree_sha": tree_sha},
+        None,
+        {"github_token": "explicit-ws-token"},
+    )
+    assert p1["complete"] is False
+    assert p1["next_cursor"] is not None
+    all_entries = list(p1["entries"])
+    cursor = p1["next_cursor"]
+    pages = 1
+    while cursor is not None and pages < 5:
+        nxt = await autopilot_sources.fetch_manifest_page(
+            project,
+            {"target_sha": sha, "tree_sha": tree_sha},
+            cursor,
+            {"github_token": "explicit-ws-token"},
+        )
+        all_entries.extend(nxt["entries"])
+        cursor = nxt["next_cursor"]
+        pages += 1
+    assert cursor is None
+    assert any(e["path"] == "src/index.py" for e in all_entries)
+
+
+@pytest.mark.asyncio
+async def test_m5_windows_winerror_10054_exception_handler_suppresses_benign_disconnect(monkeypatch):
+    monkeypatch.setattr(
+        get_settings(),
+        "database_url",
+        "postgresql+asyncpg://careerpilot:synthetic_24_char_pw_123456@127.0.0.1:5432/careerpilot_core_test",
+    )
+    monkeypatch.setattr(get_settings(), "api_token", "synthetic-owner-token-24chars-min")
+    import app.main as app_main
+
+    # Test with a dedicated loop + patched lifespan dependencies so no external DB/worker is touched
+    loop = asyncio.get_running_loop()
+    prev_handler = loop.get_exception_handler()
+    forwarded: list[dict] = []
+
+    def spy_default(lp, context):
+        forwarded.append(context)
+
+    loop.set_exception_handler(spy_default)
+
+    # Check if app.main exposes a helper or installs during lifespan
+    handler_fn = getattr(app_main, "_win_proactor_exception_handler", None)
+    if handler_fn is None:
+        # Exercise lifespan with harmless stubs to verify handler installation on Windows
+        monkeypatch.setattr(app_main, "configure_logging", lambda *a, **kw: None)
+        async def _noop(*a, **kw):
+            return None
+        monkeypatch.setattr(app_main, "recover_study_chat", _noop)
+        monkeypatch.setattr(app_main, "recover_live_exam_tasks", _noop)
+        monkeypatch.setattr(app_main, "recover_interrupted_knowledge_jobs", _noop)
+        monkeypatch.setattr(app_main, "refresh_active_tier1_experiments", _noop)
+        monkeypatch.setattr(app_main, "shutdown_active_generations", _noop)
+        monkeypatch.setattr(app_main, "shutdown_live_exam_tasks", _noop)
+        monkeypatch.setattr(app_main, "shutdown_knowledge_tasks", _noop)
+        monkeypatch.setattr(app_main, "close_model_clients", _noop)
+        monkeypatch.setattr(app_main, "run_podcast_worker", lambda: asyncio.sleep(3600))
+        monkeypatch.setattr(app_main, "run_tier1_override_refresher", lambda: asyncio.sleep(3600))
+        monkeypatch.setattr(app_main.sys, "platform", "win32")
+        # Stub engine/Base metadata create_all
+        class _DummyConn:
+            async def run_sync(self, fn):
+                return None
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        async def _raise_recovery_blocked(*a, **kw):
+            raise app_main.RecoveryBlocked()
+
+        monkeypatch.setattr(app_main, "require_normal", _raise_recovery_blocked)
+        monkeypatch.setattr(app_main, "engine", SimpleNamespace(begin=lambda: _DummyConn(), dispose=_noop))
+        monkeypatch.setattr(app_main, "SessionLocal", lambda: _DummyConn())
+
+        try:
+            async with app_main.lifespan(app_main.app):
+                installed = loop.get_exception_handler()
+                assert installed is not None
+                err_10054 = ConnectionResetError(10054, "An existing connection was forcibly closed by the remote host")
+                err_10054.winerror = 10054
+                installed(loop, {"message": "Exception in callback _ProactorBasePipeTransport._call_connection_lost", "exception": err_10054})
+                assert len(forwarded) == 0
+
+                other_err = RuntimeError("unrelated loop bug")
+                installed(loop, {"message": "Unhandled error", "exception": other_err})
+                assert len(forwarded) == 1
+        finally:
+            loop.set_exception_handler(prev_handler)
+    else:
+        try:
+            err_10054 = ConnectionResetError(10054, "Connection reset")
+            err_10054.winerror = 10054
+            handler_fn(
+                loop,
+                {"message": "Exception in callback _ProactorBasePipeTransport._call_connection_lost", "exception": err_10054},
+                previous_handler=spy_default,
+            )
+            assert len(forwarded) == 0
+
+            other_err = RuntimeError("unrelated loop bug")
+            handler_fn(loop, {"message": "Unhandled", "exception": other_err}, previous_handler=spy_default)
+            assert len(forwarded) == 1
+        finally:
+            loop.set_exception_handler(prev_handler)
+
+
+# ---------------------------------------------------------------------------
+# Gate 2 Permanent Regression Cases (a)-(d)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_gate2_react_blocks_pruned_tool_call_execution(monkeypatch, db_session, test_workspace):
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    tools = get_study_chat_native_tools(
+        include_proposal_tools=False,
+        include_project_tools=False,
+        include_visual_tools=True,
+        include_import_tools=False,
+    )
+    assert all(t["function"]["name"] != "search_code" for t in tools)
+
+    async def fake_caller(messages, passed_tools, tool_choice, round_no):
+        return LLMCallResult(ok=True, content="未绑定项目时不执行源码检索。", tool_calls=(), finish_reason="stop")
+
+    initial = LLMCallResult(
+        ok=True,
+        content="",
+        tool_calls=(
+            ToolCallItem(id="tc_pruned_1", name="search_code", arguments='{"query":"orchestrator"}'),
+        ),
+        finish_reason="tool_calls",
+    )
+
+    outcome = await run_bounded_react_loop(
+        initial_result=initial,
+        base_messages=[
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "看看源码"},
+        ],
+        tools=tools,
+        llm_caller=fake_caller,
+        session_factory=factory,
+        ctx=AgentToolContext(workspace_id=test_workspace.id, session_id=1, message_id=1),
+        allow_visual_tools=True,
+        include_proposal_tools=False,
+    )
+    assert any(
+        s.tool_name == "search_code" and s.status == "error" and s.error_code == "unknown_or_forbidden_tool"
+        for s in outcome.steps
+    )
+    assert "未绑定项目" in outcome.final_text
+
+
+@pytest.mark.asyncio
+async def test_gate2_turn_loader_embedding_backfill_commits_and_nl_ambiguous_filters(
+    monkeypatch, db_session, test_workspace
+):
+    from app.domains.study.chat import turn_loader
+
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(chat_worker, "SessionLocal", factory)
+
+    proj_a = Project(
+        workspace_id=test_workspace.id,
+        name="CareerPilot",
+        repo_url="https://github.com/Lueyu/CareerPilot",
+        owner="Lueyu",
+        repo="CareerPilot",
+        branch="main",
+        archived_at=None,
+    )
+    proj_b = Project(
+        workspace_id=test_workspace.id,
+        name="AlphaBot",
+        repo_url="https://github.com/Lueyu/AlphaBot",
+        owner="Lueyu",
+        repo="AlphaBot",
+        branch="main",
+        archived_at=None,
+    )
+    db_session.add_all([proj_a, proj_b])
+    await db_session.flush()
+
+    mem = MemoryItem(
+        workspace_id=test_workspace.id,
+        mtype="ProjectUnderstanding",
+        content="CareerPilot 使用 PostgreSQL pgvector 与 Bounded ReAct 驱动面试辅导。",
+        source="SYSTEM",
+        source_ref=f"project:{proj_a.id}",
+        meta={"project_id": proj_a.id, "project_name": "CareerPilot"},
+        status="ACTIVE",
+        freshness="CURRENT",
+        confirmed_at=datetime.now(timezone.utc),
+        embedding_model="",
+        embedding_json=None,
+    )
+    mem_non_project = MemoryItem(
+        workspace_id=test_workspace.id,
+        mtype="KnowledgeGapSignal",
+        tier=MemoryItem.TIER_LONG_TERM,
+        content="在系统项目架构设计面试中，需要重点巩固长短期记忆检索与降级策略。",
+        source="USER",
+        status="ACTIVE",
+        freshness="CURRENT",
+        confirmed_at=datetime.now(timezone.utc),
+        embedding_model="",
+        embedding_json=None,
+    )
+    db_session.add_all([mem, mem_non_project])
+    await db_session.flush()
+
+    sid = (await chat_api.create(chat_api.StartSession(topic="Gate2 Backfill"), db_session, test_workspace))["id"]
+    sess_row = await db_session.get(StudySession, sid)
+    await db_session.commit()
+    mem_id = mem.id
+
+    class _Fake512Embedder:
+        model_id = "fake-bge-512"
+        dim = 512
+
+        async def embed_documents(self, texts):
+            return [[0.05] * 512 for _ in texts]
+
+        def embed_documents_sync(self, texts):
+            return [[0.05] * 512 for _ in texts]
+
+        async def embed_query(self, text):
+            return [0.05] * 512
+
+        def embed_query_sync(self, text):
+            return [0.05] * 512
+
+    fake_emb = _Fake512Embedder()
+    monkeypatch.setattr("app.ai.memory.long_term.ranking.get_embedding_provider", lambda: fake_emb)
+    monkeypatch.setattr("app.ai.rag.providers.get_embedding_provider", lambda: fake_emb)
+    monkeypatch.setattr("app.ai.memory.long_term.ranking.get_rerank_provider", lambda: None)
+
+    async def _noop_save(*a, **kw):
+        return None
+
+    # 1. With nl_ambiguous_projects non-empty, ambiguous project memories are excluded
+    ambig_trace: dict = {}
+    turn_ambig = {
+        "question": "介绍一下项目架构",
+        "action": "explain",
+        "project_id": None,
+        "row": sess_row,
+        "history": [],
+        "prior": [],
+        "sources": [],
+        "project_relevant": True,
+        "has_bound_project": False,
+        "has_unarchived_projects": True,
+        "nl_ambiguous_projects": ["CareerPilot", "AlphaBot"],
+        "coach": {"trace": ambig_trace},
+        "trace": ambig_trace,
+    }
+    await turn_loader._gather_sources(db_session, turn_ambig, timeout=5.0, save=_noop_save)
+    mem_trace = turn_ambig["coach"]["trace"].get("memory_context") or {}
+    ambig_recalled_ids = mem_trace.get("recalled_ids") or []
+    assert len(ambig_recalled_ids) > 0, f"Expected non-project memory recall to run, got {mem_trace}"
+    assert mem_id not in ambig_recalled_ids
+    assert all(
+        "CareerPilot 使用 PostgreSQL" not in str(s.get("text", ""))
+        for s in turn_ambig["sources"]
+    )
+
+    # 2. With use_parallel=False (only 1 branch: memory, since need_dossier_fetch=False) and no ambiguity,
+    # ensure_memory_embeddings flush() + turn_loader commit() persists embedding_json to DB
+    backfill_trace: dict = {}
+    turn_backfill = {
+        "question": "详细介绍 CareerPilot 项目的 Bounded ReAct 架构",
+        "action": "explain",
+        "project_id": None,
+        "row": sess_row,
+        "history": [],
+        "prior": [],
+        "sources": [],
+        "project_relevant": True,
+        "has_bound_project": False,
+        "has_unarchived_projects": False,  # forces need_dossier_fetch=False -> concurrent_branches=1 -> use_parallel=False
+        "nl_ambiguous_projects": [],
+        "coach": {"trace": backfill_trace},
+        "trace": backfill_trace,
+    }
+    await turn_loader._gather_sources(db_session, turn_backfill, timeout=5.0, save=_noop_save)
+
+    async with factory() as verify_sess:
+        persisted = await verify_sess.get(MemoryItem, mem_id)
+        assert persisted is not None
+        assert isinstance(persisted.embedding_json, list) and len(persisted.embedding_json) == 512
+
+
+def test_gate2_tool_fit_attach_prompt_debug_zero_tools_ignores_stale_fit_meta():
+    messages = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]
+    trace: dict = {}
+    selected = SimpleNamespace(
+        tier="flash",
+        context=32768,
+        output_tokens=4096,
+        config={"provider": "openai", "model": "deepseek-chat"},
+    )
+    call = {
+        "provider": "openai",
+        "requested_model": "deepseek-chat",
+        "tier": "flash",
+        "usage": {"prompt_tokens": 50, "completion_tokens": 10},
+        "finish_reason": "stop",
+        "outcome": "completed",
+    }
+    turn = {
+        "action": "explain",
+        "mode": "free",
+        "question": "hi",
+        "coach": {},
+        "request_data": {},
+        "sources": [],
+    }
+    attach_prompt_debug(
+        trace,
+        messages=messages,
+        call_tools=None,
+        selected=selected,
+        call=call,
+        turn=turn,
+        allowance=20000,
+        fit_meta={"tools_tokens_est": 9999},
+        tools_fallback_used=True,
+    )
+    snapshot = trace.get("prompt_assembly_snapshot") or (trace.get("prompt_debug") or {}).get("prompt_assembly_snapshot")
+    assert snapshot is not None
+    layer0_tool_tokens = next(
+        (b.get("tokens", 0) for b in snapshot.get("layer0_blocks", []) if b.get("kind") == "tool_schemas"),
+        0,
+    )
+    assert snapshot.get("tool_schemas_tokens", 0) == 0
+    assert layer0_tool_tokens == 0
+
+
+def test_gate2_extract_blocks_indented_fence_and_same_line_trailing_prose():
+    payload = [_sample_diagram_dict("缩进围栏图"), _sample_micro_check_dict()]
+    content = (
+        "前面导语。\n"
+        "  ```study-blocks\n"
+        + json.dumps(payload, ensure_ascii=False)
+        + "\n  ``` 继续同行正文"
+    )
+    prose, blocks = extract_blocks(content, [])
+    assert len(blocks) == 2
+    assert "study-blocks" not in prose
+    assert "前面导语。" in prose
+    assert "继续同行正文" in prose

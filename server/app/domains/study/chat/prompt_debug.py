@@ -294,9 +294,12 @@ def build_prompt_debug_payload(
 
     # Tool schema tokens
     active_tools_list = [t for t in (active_tools or []) if isinstance(t, dict)]
-    if tools_tokens_est <= 0 and active_tools_list:
-        tools_tokens_est = _count_tokens(json.dumps(active_tools_list, ensure_ascii=False), provider=provider, model=model)
-    tools_tokens = max(0, int(tools_tokens_est))
+    if not active_tools_list:
+        tools_tokens = 0
+    else:
+        if tools_tokens_est <= 0:
+            tools_tokens_est = _count_tokens(json.dumps(active_tools_list, ensure_ascii=False), provider=provider, model=model)
+        tools_tokens = max(0, int(tools_tokens_est))
 
     # History tokens (remaining non-system message tokens after memory + attachments)
     raw_non_sys_tokens = sum(_count_tokens(m["text"], provider=provider, model=model) for m in non_sys_msgs)

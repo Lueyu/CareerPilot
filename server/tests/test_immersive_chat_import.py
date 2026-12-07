@@ -252,19 +252,20 @@ async def test_image_import_prefers_vision_and_falls_back_to_rapidocr(monkeypatc
     sid_v = (await chat_api.create(chat_api.StartSession(), db_session, test_workspace))["id"]
     row_v = await db_session.scalar(select(StudySession).where(StudySession.id == sid_v))
 
-    async def _fake_vision(image_items, *, cfg, billing_scope=None):
-        return (
-            [
-                {
-                    "title": "什么是 KV-Cache Prefix Caching？为什么工具列表不能动态乱序？",
-                    "skill_key": "agent",
-                    "confidence": 0.96,
-                    "extraction_method": "vision_llm",
-                    "source_files": [image_items[0][0]],
-                }
-            ],
-            [{"name": image_items[0][0], "kind": "image", "mode": "vision"}],
-        )
+    async def _fake_vision(image_items, *, cfg, billing_scope=None, return_notes: bool = False):
+        items = [
+            {
+                "title": "什么是 KV-Cache Prefix Caching？为什么工具列表不能动态乱序？",
+                "skill_key": "agent",
+                "confidence": 0.96,
+                "extraction_method": "vision_llm",
+                "source_files": [image_items[0][0]],
+            }
+        ]
+        atts = [{"name": image_items[0][0], "kind": "image", "mode": "vision"}]
+        if return_notes:
+            return items, atts, []
+        return items, atts
 
     monkeypatch.setattr(staging_mod, "_extract_questions_via_vision", _fake_vision)
     st_v = await parse_and_stage_chat_materials(

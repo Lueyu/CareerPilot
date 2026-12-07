@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -79,55 +80,73 @@ from app.platform.security.outbound import close_model_clients
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
-    get_settings().require_secure_personal_startup()
-    # 模型定义用于启动建表；部署入口也会执行 migrations/*.sql。
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    loop = asyncio.get_running_loop()
+    prior_loop_exception_handler = None
+    win_exception_handler = None
+    if sys.platform == "win32":
+        prior_loop_exception_handler = loop.get_exception_handler()
+
+        def _win_loop_exception_handler(target_loop: asyncio.AbstractEventLoop, context: dict) -> None:
+            exc = context.get("exception")
+            if isinstance(exc, ConnectionResetError) and getattr(exc, "winerror", None) == 10054:
+                return
+            if prior_loop_exception_handler is not None:
+                prior_loop_exception_handler(target_loop, context)
+            else:
+                target_loop.default_exception_handler(context)
+
+        win_exception_handler = _win_loop_exception_handler
+        loop.set_exception_handler(win_exception_handler)
+
     podcast_worker = None
     rsi_override_refresher = None
     rag_warmup_task = None
     try:
-        async with SessionLocal() as rsi_session:
-            await refresh_active_tier1_experiments(rsi_session)
-    except Exception:
-        pass
-    try:
-        await require_normal()
-    except RecoveryBlocked:
-        pass  # Health remains available, but no recovered work is resumed.
-    else:
-        await question_generation.recover_interrupted()
-        await project_analysis.recover_interrupted()
-        await recover_study_chat()
-        await recover_live_exam_tasks()
-        await recover_interrupted_knowledge_jobs()
-        podcast_worker = asyncio.create_task(run_podcast_worker())
-        rsi_override_refresher = asyncio.create_task(run_tier1_override_refresher(SessionLocal))
+        get_settings().require_secure_personal_startup()
+        # 模型定义用于启动建表；部署入口也会执行 migrations/*.sql。
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        try:
+            async with SessionLocal() as rsi_session:
+                await refresh_active_tier1_experiments(rsi_session)
+        except Exception:
+            pass
+        try:
+            await require_normal()
+        except RecoveryBlocked:
+            pass  # Health remains available, but no recovered work is resumed.
+        else:
+            await question_generation.recover_interrupted()
+            await project_analysis.recover_interrupted()
+            await recover_study_chat()
+            await recover_live_exam_tasks()
+            await recover_interrupted_knowledge_jobs()
+            podcast_worker = asyncio.create_task(run_podcast_worker())
+            rsi_override_refresher = asyncio.create_task(run_tier1_override_refresher(SessionLocal))
 
-        async def _warm_library_indexes() -> None:
-            import os as _os
+            async def _warm_library_indexes() -> None:
+                import os as _os
 
-            if _os.environ.get("PYTEST_CURRENT_TEST") or get_settings().database_url.rstrip("/").endswith("_test"):
-                return
-            try:
-                await asyncio.sleep(3.0)
-                from sqlalchemy import select as _sa_select
-                from app.ai.rag import sync_workspace_library_chunks
-                from app.models import Workspace
+                if _os.environ.get("PYTEST_CURRENT_TEST") or get_settings().database_url.rstrip("/").endswith("_test"):
+                    return
+                try:
+                    await asyncio.sleep(3.0)
+                    from sqlalchemy import select as _sa_select
+                    from app.ai.rag import sync_workspace_library_chunks
+                    from app.models import Workspace
 
-                async with SessionLocal() as warm_session:
-                    ws_ids = list((await warm_session.scalars(_sa_select(Workspace.id).order_by(Workspace.id.asc()).limit(20))).all())
-                for ws_id in ws_ids:
                     async with SessionLocal() as warm_session:
-                        await sync_workspace_library_chunks(warm_session, int(ws_id), include_public=True)
-                        await warm_session.commit()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                pass
+                        ws_ids = list((await warm_session.scalars(_sa_select(Workspace.id).order_by(Workspace.id.asc()).limit(20))).all())
+                    for ws_id in ws_ids:
+                        async with SessionLocal() as warm_session:
+                            await sync_workspace_library_chunks(warm_session, int(ws_id), include_public=True)
+                            await warm_session.commit()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    pass
 
-        rag_warmup_task = asyncio.create_task(_warm_library_indexes())
-    try:
+            rag_warmup_task = asyncio.create_task(_warm_library_indexes())
         yield
     finally:
         for bg_task in (podcast_worker, rsi_override_refresher, rag_warmup_task):
@@ -145,6 +164,8 @@ async def lifespan(app: FastAPI):
         )
         await close_model_clients()
         await engine.dispose()
+        if win_exception_handler is not None and loop.get_exception_handler() is win_exception_handler:
+            loop.set_exception_handler(prior_loop_exception_handler)
 
 
 app = FastAPI(

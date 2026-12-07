@@ -56,9 +56,13 @@ export function inferModelCapabilities(modelName: string): ModelCapabilities {
   const low = (modelName || "").toLowerCase();
   const isGemini = low.includes("gemini");
   const isClaude = low.includes("claude");
-  const isOpenAiVision = /gpt-4o|gpt-4\.1|gpt-4-vision|o4|o3|o1/.test(low);
-  const isVl = /[-_.]vl\b|vision|qwen.*vl|glm-4v|pixtral|llava/.test(low);
-  const vision = isGemini || isClaude || isOpenAiVision || isVl;
+  const isOpenAiVision = /gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-4-vision|o4|o3|o1/.test(low);
+  const isKimiVision = /kimi[-_.]k2\.5|kimi[-_.]k3|kimi[-_.]vl/.test(low);
+  const isVl =
+    /[-_.]vl\b|vision|qwen.*vl|qwen2\.5-vl|qwen3-vl|glm-4(?:\.\d+)?v|deepseek[-_.]vl|pixtral|llava|internvl|doubao-vision|step-1v/.test(
+      low,
+    );
+  const vision = isGemini || isClaude || isOpenAiVision || isKimiVision || isVl;
   const native_pdf = isGemini || isClaude;
   const reasoning = /reasoner|-r1\b|thinking|gemini-2\.5|claude-(?:sonnet|opus)-4|o1|o3|o4/.test(low);
   return { vision, native_pdf, reasoning };
@@ -87,16 +91,9 @@ function normalizeModelList(data: RawModelsRegistryResponse | null | undefined):
     seen.add(id);
     const inferred = inferModelCapabilities(modelName);
     const caps: ModelCapabilities = {
-      vision:
-        typeof raw.capabilities?.vision === "boolean" ? raw.capabilities.vision : inferred.vision,
-      native_pdf:
-        typeof raw.capabilities?.native_pdf === "boolean"
-          ? raw.capabilities.native_pdf
-          : inferred.native_pdf,
-      reasoning:
-        typeof raw.capabilities?.reasoning === "boolean"
-          ? raw.capabilities.reasoning
-          : inferred.reasoning,
+      vision: Boolean(raw.capabilities?.vision) || inferred.vision,
+      native_pdf: Boolean(raw.capabilities?.native_pdf) || inferred.native_pdf,
+      reasoning: Boolean(raw.capabilities?.reasoning) || inferred.reasoning,
     };
     out.push({
       id,

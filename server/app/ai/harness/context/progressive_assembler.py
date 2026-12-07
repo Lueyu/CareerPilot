@@ -14,8 +14,8 @@ MEMORY_SIMILARITY_FLOOR = 0.62
 SINGLE_QUESTION_MAX_MEMORIES = 3
 SINGLE_QUESTION_ACTIONS = frozenset({"explain", "why", "mechanism", "diagram", "simplify"})
 PLAN_OR_BENCHMARK_INTENTS = frozenset({"plan", "benchmark"})
-INTERVIEW_OR_PROJECT_SKILLS = frozenset({"mock", "grill", "star", "profile", "postmortem"})
-INTERVIEW_OR_PROJECT_ROLES = frozenset({"interviewer", "resume"})
+INTERVIEW_OR_PROJECT_SKILLS = frozenset({"mock", "grill", "star", "profile", "postmortem", "project", "sysdesign"})
+INTERVIEW_OR_PROJECT_ROLES = frozenset({"interviewer", "resume", "project_coach"})
 DEFAULT_LAYER2_TOOLS: tuple[str, ...] = ("get_study_plan_status", "get_competency_gaps", "get_project_dossier")
 
 
@@ -109,6 +109,7 @@ def assemble_progressive_context(
     study_plan_snapshot: Mapping[str, Any] | str | None = None,
     competency_gap_summary: Mapping[str, Any] | str | None = None,
     project_dossier: Mapping[str, Any] | str | None = None,
+    project_relevant: bool = False,
     target_jd: Mapping[str, Any] | str | None = None,
     pressure_directive: str | None = None,
     layer2_available_tools: Sequence[str] = DEFAULT_LAYER2_TOOLS,
@@ -246,7 +247,7 @@ def assemble_progressive_context(
 
     dossier_text = _render_payload(project_dossier)
     if dossier_text:
-        if is_interview_or_project_turn or has_explicit_project:
+        if is_interview_or_project_turn or has_explicit_project or project_relevant:
             _inject("project_dossier", "项目档案上下文", dossier_text, score=1.0, source_id="project_dossier")
         else:
             _skip("project_dossier", "项目档案上下文", dossier_text, "unrelated_to_single_question_turn" if is_single_question_turn else "not_needed_for_turn_intent", source_id="project_dossier")

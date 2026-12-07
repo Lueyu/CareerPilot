@@ -3,10 +3,12 @@ from __future__ import annotations
 from app.domains.study.chat.channels import render_conversation
 import sys
 import asyncio
+import inspect
 import json
 import logging
 import re
 import time
+from typing import Any
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -84,19 +86,46 @@ def _compose_request(turn, trace, language: Locale):
     if core_memories:
         request_data["session_memory"] = core_memories
     from app.domains.study.chat.capacity import select_turn_tool_flags
+    from app.ai.harness.tools import agent_tools_prompt, get_study_chat_native_tools
 
     tool_flags = select_turn_tool_flags(turn, question)
+    use_visual_tools = bool(
+        tool_flags["include_visual_tools"]
+        and not bool(coach.get("workflow"))
+        and not TEXT_ONLY.search(question)
+    )
+    bp_kwargs: dict[str, Any] = {
+        "language": language,
+        "include_visual_tools": tool_flags["include_visual_tools"] and not bool(coach.get("workflow")),
+        "include_project_tools": tool_flags["include_project_tools"],
+    }
+    if "omit_fence_instructions" in inspect.signature(block_prompt).parameters:
+        bp_kwargs["omit_fence_instructions"] = use_visual_tools
+    raw_block_prompt = block_prompt(action, question, sources, **bp_kwargs)
+    if use_visual_tools and action not in ("interview", "interview_question", "notes"):
+        default_tools_guidance = agent_tools_prompt(
+            language,
+            include_project_tools=tool_flags["include_project_tools"],
+        )
+        aligned_tools_guidance = agent_tools_prompt(
+            language,
+            include_project_tools=tool_flags["include_project_tools"],
+            include_project_discovery=tool_flags.get("include_project_discovery", True),
+            include_exam_tools=tool_flags.get("include_exam_tools", True),
+            include_proposal_tools=tool_flags.get("include_proposal_tools", True),
+            include_import_tools=tool_flags.get("include_import_tools", True),
+            include_folder_tools=tool_flags.get("include_folder_tools", False),
+            include_v5_action_tools=tool_flags.get("include_v5_action_tools", True),
+            include_memory_tools=tool_flags.get("include_memory_tools", True),
+            include_plan_gap_tools=tool_flags.get("include_plan_gap_tools", True),
+            include_niche_visual_tools=tool_flags.get("include_niche_visual_tools", True),
+        )
+        if default_tools_guidance in raw_block_prompt:
+            raw_block_prompt = raw_block_prompt.replace(default_tools_guidance, aligned_tools_guidance, 1)
     instruction = "\n".join((
         teaching_prompt(action, language),
         generation_message("study_chat.context_contract", language),
-        block_prompt(
-            action,
-            question,
-            sources,
-            language=language,
-            include_visual_tools=tool_flags["include_visual_tools"] and not bool(coach.get("workflow")),
-            include_project_tools=tool_flags["include_project_tools"],
-        ),
+        raw_block_prompt,
     ))
     turn_directives: dict[str, Any] = {}
     hd = turn.get("hybrid_decision")
@@ -116,12 +145,20 @@ def _compose_request(turn, trace, language: Locale):
     agent_role = turn.get("effective_agent_role") or coach.get("agent_role")
     if agent_role in ROLE_INSTRUCTIONS:
         instruction += "\n" + ROLE_INSTRUCTIONS[agent_role]
+        fence_rule = (
+            "Reserve code fences for actual code only (never emit study-blocks JSON; use render_* visual tools instead)."
+            if use_visual_tools
+            else (
+                "Reserve code fences for actual code only."
+                if TEXT_ONLY.search(question)
+                else "Reserve code fences for actual code and the explicitly requested study-blocks format."
+            )
+        )
         instruction += (
             "\nProvide a substantive written response before or alongside any structured block. "
             "Use Markdown paragraphs, headings or lists as needed. "
             "Put each table row on its own line, with matching columns. "
-            "Keep follow-up suggestions as prose or list items. Reserve code fences for actual code "
-            "and the explicitly requested study-blocks format."
+            f"Keep follow-up suggestions as prose or list items. {fence_rule}"
         )
         trace["agent_role"] = agent_role
         workflow = normalize_workflow(context.get("interview_workflow"))
@@ -196,15 +233,20 @@ def _compose_request(turn, trace, language: Locale):
         turn_directives["project_conditional_directive"] = proj_eval.prompt_directive
     proactive_diagram = wants_teaching_diagram(action, question)
     if proactive_diagram:
-        turn_directives["proactive_diagram"] = localized_message("blocks.proactive", language)
+        msg_key = "blocks.proactive_tools" if use_visual_tools else "blocks.proactive"
+        turn_directives["proactive_diagram"] = localized_message(msg_key, language)
     import_staging = context.get("interview_import")
     if isinstance(import_staging, dict) and (import_staging.get("items") or []):
         staged_items = import_staging.get("items") or []
         active_idx = max(0, min(len(staged_items) - 1, int(import_staging.get("active_index", 0))))
         active_q = staged_items[active_idx]
+        import_notes = [str(n) for n in (import_staging.get("interview_notes") or [])[:12] if str(n).strip()]
+        just_imported = bool(import_staging.get("just_imported"))
         request_data["interview_import_staging"] = {
             "source_label": import_staging.get("source_label"),
             "parse_mode": import_staging.get("parse_mode"),
+            "just_imported": just_imported,
+            "interview_notes": import_notes,
             "total": len(staged_items),
             "active_question_number": active_idx + 1,
             "active_question": {
@@ -226,20 +268,28 @@ def _compose_request(turn, trace, language: Locale):
             ],
         }
         if not import_staging.get("committed_at"):
-            turn_directives["interview_import_coach"] = (
-                f"The user has an active extracted interview checklist ({len(staged_items)} questions) in this chat. "
-                f"Currently focused on Question #{active_idx + 1}: {active_q.get('title')!r}. "
-                "Walk through ONLY this single question in depth (never dump answers for all questions at once). "
-                "Autonomously invoke 0..3 visual teaching tools (`render_diagram`, `render_table`, `render_step_stepper`, "
-                "`render_interview_playbook`, `render_analogy_card`, `render_code_block`, `render_micro_check`, etc.) "
-                "when diagrams, comparisons, or answer skeletons deepen understanding. "
-                "If this is the first turn after upload, briefly list the numbered 1..N extracted question titles first, "
-                "then dive straight into Question #1. "
-                "If the user asks for the next question ('下一题') or a specific number ('讲第4题'), call "
-                "`advance_import_question` first so the persisted checklist updates. "
-                "When all questions are covered or the user asks to save/select questions into the bank, call "
-                "`advance_import_question(open_commit_card=True)` so they can check & commit right inside chat."
-            )
+            if just_imported:
+                turn_directives["interview_import_coach"] = (
+                    f"The user just imported an interview checklist ({len(staged_items)} questions) in this chat. "
+                    "Present the numbered extracted questions 1..N cleanly (noting any duplicate items already in bank), "
+                    "briefly summarize any extracted interview metadata/notes (`interview_import_staging.interview_notes`, `source_label`, `parse_mode`), "
+                    "and ask the user how they want to proceed (e.g. `逐题精讲第 1 题` / `/grill 深度追问` / `模拟面试` / `勾选入库`). "
+                    "Do NOT dump a full unsolicited lecture or answer for Question #1 before the user chooses how to proceed. "
+                    "On subsequent turns, use `advance_import_question` when moving between questions or opening the bank commit card."
+                )
+            else:
+                turn_directives["interview_import_coach"] = (
+                    f"The user has an active extracted interview checklist ({len(staged_items)} questions) in this chat. "
+                    f"Currently focused on Question #{active_idx + 1}: {active_q.get('title')!r}. "
+                    "Walk through ONLY this single question in depth (never dump answers for all questions at once). "
+                    "Autonomously invoke 0..3 visual teaching tools (`render_diagram`, `render_table`, `render_step_stepper`, "
+                    "`render_interview_playbook`, `render_analogy_card`, `render_code_block`, `render_micro_check`, etc.) "
+                    "when diagrams, comparisons, or answer skeletons deepen understanding. "
+                    "If the user asks for the next question ('下一题') or a specific number ('讲第4题'), call "
+                    "`advance_import_question` first so the persisted checklist updates. "
+                    "When all questions are covered or the user asks to save/select questions into the bank, call "
+                    "`advance_import_question(open_commit_card=True)` so they can check & commit right inside chat."
+                )
     exam_review = turn.get("exam_review") if isinstance(turn.get("exam_review"), dict) else None
     if exam_review and exam_review.get("exam_id") and not coach.get("workflow"):
         rmode = str(exam_review.get("review_mode") or "direct")
@@ -344,6 +394,15 @@ def _compose_request(turn, trace, language: Locale):
             "Ground any project-specific technical claims in the retrieved project evidence and keep the attribution transparent."
         )
     ambiguous_names = turn.get("nl_ambiguous_projects") or []
+    dossier_summary = turn.get("project_dossier_summary") or context.get("project_dossier_summary")
+    if dossier_summary and not ambiguous_names:
+        request_data["project_dossier_summary"] = dossier_summary
+        if project_id is None and turn.get("project_relevant"):
+            turn_directives["project_context_cue"] = (
+                "Workspace project background (`project_dossier_summary` and any `user_memory` items tagged with `project_name`) "
+                "is available in context. Ground project-specific guidance in those facts, and call `get_project_dossier` or `get_user_memory` "
+                "if more detail is needed—never fabricate unverified source-code implementation details when no repository is bound."
+            )
     if ambiguous_names:
         joined = ", ".join(str(n) for n in ambiguous_names[:5])
         turn_directives["project_disambiguation_gate"] = (
@@ -354,21 +413,30 @@ def _compose_request(turn, trace, language: Locale):
         request_data["turn_directives"] = turn_directives
     try:
         from app.ai.harness.context.progressive_assembler import assemble_progressive_context
+        from app.domains.study.chat.tool_fit import _extract_semantic_memories_from_sources
 
         hd_obj = turn.get("hybrid_decision")
+        tools_sig = ""
+        if not TEXT_ONLY.search(question) and not coach.get("workflow"):
+            try:
+                active_tools_preview = get_study_chat_native_tools(**tool_flags)
+                tools_sig = json.dumps(active_tools_preview, ensure_ascii=False, sort_keys=True) if active_tools_preview else ""
+            except Exception:
+                tools_sig = ""
         prog = assemble_progressive_context(
-            base_system_prompt=instruction[:400],
+            base_system_prompt=instruction,
             core_memories=[m for m in core_memories if isinstance(m, dict) and m.get("tier") == "core"],
-            tool_schemas_signature="agent_tools_v5",
+            tool_schemas_signature=tools_sig,
             route_role=str(getattr(hd_obj, "role", None) or agent_role or "coach"),
             route_action=str(getattr(hd_obj, "action", None) or action or "explain"),
             panel_intent=getattr(hd_obj, "panel_intent", None),
             active_skill=str(coach.get("active_skill") or "") or None,
             skill_directive=str(turn_directives.get("active_skill_directive") or ""),
             explicit_attachments=coach.get("context_attachments") or (),
-            semantic_memories=[m for m in core_memories if isinstance(m, dict) and m.get("tier") != "core"],
-            study_plan_snapshot=context.get("study_plan_snapshot") or "备战计划日历与每日任务状态",
-            project_dossier=context.get("project_dossier_summary") or (f"project_id={project_id}" if project_id else None),
+            semantic_memories=_extract_semantic_memories_from_sources(sources),
+            study_plan_snapshot=context.get("study_plan_snapshot"),
+            project_dossier=dossier_summary,
+            project_relevant=bool(turn.get("project_relevant") or project_id is not None),
             pressure_directive=coach.get("pressure_directive"),
         )
         trace["prompt_assembly_snapshot"] = prog.snapshot
@@ -376,11 +444,13 @@ def _compose_request(turn, trace, language: Locale):
         pass
     artifact = action if action in ("diagram", "demo") and not TEXT_ONLY.search(question) else None
     intent = tutoring_intent(action, question, turn["prior"], sources, artifact, proactive_diagram, project_id)
+    aligned_role = str(getattr(turn.get("hybrid_decision"), "role", None) or agent_role or "coach")
     trace.update(
         policy_version=POLICY_VERSION, action=action, mode=mode, project_id=project_id,
         message_ids=[m.id for m in reversed(history[:12])],
         preferred_tier=intent.preferred_tier if mode == "auto" else mode,
-        role=intent.role, reason_codes=[code for code, _ in intent.reasons],
+        role=intent.role, agent_role=trace.get("agent_role") or aligned_role,
+        reason_codes=[code for code, _ in intent.reasons],
         reason=localized_message("route.separator").join(reason for _, reason in intent.reasons) if mode == "auto" else localized_message("route.manual"),
         evidence={"status": intent.evidence, "code_files": intent.code_files},
         required_capabilities=sorted(STREAM_CAPABILITIES), preferred_capabilities=sorted(intent.specialties),
@@ -397,44 +467,11 @@ def _compose_request(turn, trace, language: Locale):
         )
     except Exception:
         pass
-    from app.domains.study.chat.capacity import select_turn_tool_flags
-
-    tool_flags = select_turn_tool_flags(turn)
+    tool_flags = select_turn_tool_flags(turn, question)
     trace["tool_flags"] = dict(tool_flags)
     turn.update(mode=mode, intent=intent, artifact=artifact, request_data=request_data,
                 instruction=instruction, proactive_diagram=proactive_diagram, tool_flags=tool_flags)
 
 
-def attempt_deadline(remaining: float, max_calls: int, settings) -> float:
-    """Bound one attempt so a stalled first call cannot consume the retry budget.
-
-    With two chances, the first attempt is also capped at half of what is left,
-    leaving at least a minimal window for the alternate tier when the overall
-    deadline itself is short.
-    """
-    cap = float(settings.study_attempt_timeout_seconds)
-    if max_calls > 1:
-        cap = min(cap, max(5.0, remaining / 2))
-    return min(remaining, cap)
-
-
-async def resolve_turn_llm_config(pkg, turn, deadline: float):
-    """Resolve active LLM config honoring optional per-turn `model_id` from multi-model registry."""
-    coach = turn.get("coach") if isinstance(turn.get("coach"), dict) else {}
-    row = turn.get("row")
-    override_id = coach.get("model_id") or (getattr(row, "context", None) or {}).get("active_model_id")
-    if isinstance(override_id, str) and override_id.strip():
-        try:
-            from app.ai.llm.model_registry import resolve_effective_llm_config
-
-            ws_id = getattr(row, "workspace_id", None)
-            resolved = await asyncio.wait_for(
-                resolve_effective_llm_config(ws_id, slot="primary", override_model_id=override_id.strip()),
-                max(0, deadline - time.monotonic()),
-            )
-            if isinstance(resolved, dict) and resolved.get("api_key") and resolved.get("model"):
-                return resolved
-        except Exception:
-            pass
-    return await asyncio.wait_for(pkg.get_llm_config(), max(0, deadline - time.monotonic()))
+from app.domains.study.chat.turn_model_config import attempt_deadline, resolve_turn_llm_config  # noqa: E402,F401
 
