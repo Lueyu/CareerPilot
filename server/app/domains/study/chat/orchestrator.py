@@ -118,7 +118,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             return msgs, min(remaining_budget, available, candidate.output_tokens), active_tools
 
         if use_tools:
-            t_flags = select_turn_tool_flags(turn, question)
+            t_flags = turn.get("tool_flags") or select_turn_tool_flags(turn)
             msgs, allow, active_tools = _try(get_study_chat_native_tools(**t_flags))
             min_headroom = min(remaining_budget, candidate.output_tokens, 4096)
             if allow < min_headroom and t_flags.get("include_visual_tools") and not artifact and not proactive_diagram:

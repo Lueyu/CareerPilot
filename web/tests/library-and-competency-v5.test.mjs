@@ -558,9 +558,11 @@ test("Projects removes manual ProjectForm modal and supports URL scan, ephemeral
     view.root.findByType("form").props.onSubmit({ preventDefault() {} });
     await flush();
   });
+  const consentCheckbox = view.root.findByProps({ "data-testid": "project-scan-consent-checkbox" });
+  assert.equal(consentCheckbox.props.checked, false);
   assert.deepEqual(calls.post[0], [
     "/projects/scan-url",
-    { url: "https://github.com/example/agentops" },
+    { url: "https://github.com/example/agentops", acknowledge_source_transfer: false },
   ]);
 
   // Ephemeral upload

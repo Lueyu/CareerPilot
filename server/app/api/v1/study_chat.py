@@ -100,6 +100,7 @@ class NewMessage(Input):
     skill_params_map: dict[str, dict] | None = None
     context_attachments: list[dict] | None = None
     authorized_folder: dict | None = None
+    disable_nl_project_bind: bool = False
 
 
 class AuthorizedFolderFileIn(Input):
@@ -194,7 +195,7 @@ def message_item(
         "id", "request_id", "role", "content", "status", "action", "sources",
         "created_at", "attempt", "error", "model", "project_id")}
     item.update({k: v for k, v in (row.coach or {}).items() if k in (
-        "blocks", "tool_proposals", "memory_events", "attachments", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail", "exam_review", "pressure_control", "active_skill", "active_skills", "model_id", "context_attachments")})
+        "blocks", "tool_proposals", "memory_events", "attachments", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail", "exam_review", "pressure_control", "active_skill", "active_skills", "model_id", "context_attachments", "nl_bound_project")})
     if isinstance(item.get("workflow"), dict) and isinstance(item["workflow"].get("conditional_state"), dict):
         item["workflow"] = {
             **item["workflow"],
@@ -839,13 +840,15 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
     if body.model_id:
         coach["model_id"] = body.model_id
         row.context = {**row.context, "active_model_id": body.model_id}
-    from app.domains.study.builtin_skills import get_skill_spec, parse_inline_slash_skills
+    if body.disable_nl_project_bind:
+        coach["disable_nl_project_bind"] = True
+    from app.domains.study.builtin_skills import normalize_compatible_skills, parse_inline_slash_skills
 
-    merged_skills: list[str] = []
-    for raw_sid in [*(body.active_skills or []), *([body.active_skill] if body.active_skill else []), *parse_inline_slash_skills(body.content)[0]]:
-        spec = get_skill_spec(raw_sid)
-        if spec is not None and spec.id not in merged_skills:
-            merged_skills.append(spec.id)
+    merged_skills, dropped_skills = normalize_compatible_skills(
+        [*(body.active_skills or []), *([body.active_skill] if body.active_skill else []), *parse_inline_slash_skills(body.content)[0]]
+    )
+    if dropped_skills:
+        coach["trace"]["dropped_incompatible_skills"] = dropped_skills
     if merged_skills:
         coach["active_skills"] = merged_skills
         coach["active_skill"] = merged_skills[0]

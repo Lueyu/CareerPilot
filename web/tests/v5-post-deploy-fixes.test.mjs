@@ -1,8 +1,30 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { test } from "node:test";
 import { normalizeJdSkillPill } from "../src/interview/library/Competency.tsx";
 import { formatSourcePreviewText } from "../src/interview/chat/model.ts";
-import { extractSlashSkillsFromText } from "../src/interview/chat/builtinSkills.ts";
+import {
+  areSkillsIncompatible,
+  extractSlashSkillsFromText,
+  getBuiltinSkill,
+  normalizeCompatibleSkills,
+  resolveCoordinatedSkillRole,
+  SHARED_SKILL_SPEC,
+  toggleCompatibleSkills,
+} from "../src/interview/chat/builtinSkills.ts";
+
+test("builtin_skills_v1.json is byte-identical between web and server", () => {
+  const fePath = resolve(process.cwd(), "src/interview/chat/builtin_skills_v1.json");
+  const bePath = resolve(process.cwd(), "../server/app/domains/study/builtin_skills_v1.json");
+  const feHash = createHash("sha256").update(readFileSync(fePath)).digest("hex");
+  const beHash = createHash("sha256").update(readFileSync(bePath)).digest("hex");
+  assert.equal(feHash, beHash);
+  assert.ok(SHARED_SKILL_SPEC.folder_filter.sensitive_filenames.includes("id_rsa"));
+  assert.ok(SHARED_SKILL_SPEC.folder_filter.sensitive_filenames.includes("service-account.json"));
+  assert.ok(SHARED_SKILL_SPEC.folder_filter.blocked_extensions.includes(".jks"));
+});
 
 test("normalizeJdSkillPill safely handles both strings and {skill_key, skill_name, hits} objects", () => {
   assert.equal(normalizeJdSkillPill("Agent 架构"), "Agent 架构");
@@ -32,7 +54,7 @@ test("formatSourcePreviewText strips raw UNTRUSTED_SOURCE_V1 / provenance JSON e
   assert.equal(formatSourcePreviewText("普通文本引用摘录"), "普通文本引用摘录");
 });
 
-test("extractSlashSkillsFromText extracts single and multiple slash skills while preserving arguments", () => {
+test("extractSlashSkillsFromText only extracts leading consecutive slash commands", () => {
   const one = extractSlashSkillsFromText("/grill CareerPilot");
   assert.deepEqual(one.skillIds, ["grill"]);
   assert.equal(one.cleanedText, "CareerPilot");
@@ -41,6 +63,41 @@ test("extractSlashSkillsFromText extracts single and multiple slash skills while
   assert.deepEqual(multi.skillIds, ["grill", "star"]);
   assert.equal(multi.cleanedText, "拷打并精修 CareerPilot 架构");
 
-  const none = extractSlashSkillsFromText("帮我看下 https://github.com/Lueyu/CareerPilot");
-  assert.deepEqual(none.skillIds, []);
+  // Paths, URLs, and mid-sentence /commands must NOT trigger
+  assert.deepEqual(extractSlashSkillsFromText("/tmp/test.py 报错了").skillIds, []);
+  assert.deepEqual(extractSlashSkillsFromText("帮我对比 /mock 和 /grill 的区别").skillIds, []);
+  assert.deepEqual(
+    extractSlashSkillsFromText("帮我看下 https://github.com/Lueyu/CareerPilot").skillIds,
+    [],
+  );
+});
+
+test("skill mutual exclusion and shared role_priority work consistently", () => {
+  assert.equal(areSkillsIncompatible("mock", "grill"), true);
+  assert.equal(areSkillsIncompatible("grill", "mock"), true);
+  assert.equal(areSkillsIncompatible("grill", "star"), false);
+
+  const mock = getBuiltinSkill("mock");
+  const grill = getBuiltinSkill("grill");
+  const star = getBuiltinSkill("star");
+  assert.ok(mock && grill && star);
+
+  // Toggling incompatible skill replaces conflicting one
+  const afterReplace = toggleCompatibleSkills([mock, star], grill);
+  assert.deepEqual(
+    afterReplace.map((s) => s.id),
+    ["star", "grill"],
+  );
+
+  const norm = normalizeCompatibleSkills([mock, grill, star]);
+  assert.deepEqual(
+    norm.kept.map((s) => s.id),
+    ["mock", "star"],
+  );
+  assert.deepEqual(
+    norm.dropped.map((s) => s.id),
+    ["grill"],
+  );
+
+  assert.equal(resolveCoordinatedSkillRole([star, grill]), "interviewer");
 });

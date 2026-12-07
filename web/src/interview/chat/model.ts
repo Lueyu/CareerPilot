@@ -283,6 +283,8 @@ export interface ChatSource {
   label: string;
   text?: string;
   provenance?: string;
+  source_authority?: string;
+  untrusted?: boolean;
 }
 
 export interface LibraryInventory {
@@ -445,6 +447,7 @@ export interface Message {
   active_skills?: string[] | null;
   pressure_control?: PressureControlPayload | null;
   context_attachments?: ContextAttachment[] | null;
+  nl_bound_project?: { id: number; name: string } | null;
   exam_review?: Record<string, unknown> | null;
   agent_question_id?: number | null;
   question_id?: number | null;
