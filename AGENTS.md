@@ -21,3 +21,12 @@ CareerPilot 帮助 AI 工程师在本地用真实作答找出差距，按失分�
 先检查 Git 状态、相关差异和现有文件。共享工作区只写本次获准的路径，保留已有更改和未跟踪文件。自动验收使用独立测试库和本机回环地址，个人实例的进程、运行记录和数据由使用者管理。
 
 默认交付范围是本地改动、验证、预览和记录。提交、推送、部署、外部消息及修改日程须有相应授权。每次运行的报告和证据归入 `.agent-runs/<run>/`。
+
+## 架构、生产与内容红线
+
+- **以 `origin/dev` 为事实源**：主工作区可能保留本地学习注释或未提交文件而落后远端；查证代码、清单或开 worktree 前先 `git fetch origin dev`，对照 `origin/dev` 读盘并始终从 `origin/dev` 切独立 worktree。
+- **反伪智能与架构门禁**：遵守四层单向无环架构与受管模块 `<= 550` 行红线（`test_architecture_boundaries.py`）。严禁在版本化路由规约（`intent_routing_v1.json`）之外散落隐式决策正则或用关键词替代状态裁剪工具；基准与质量评测禁止以 `selftest`/合成 `sleep` 冒充真模型实测。
+- **2C2G 生产 ECS 约束**：面向生产的功能默认不在 2vCPU/2GB 阿里云 ECS 常驻运行重型本地模型推理（ONNX Embedding/Reranker、本地 ASR），优先远程 API 并保留显式禁用开关（如 `RAG_DISABLE_LOCAL_ONNX`）。
+- **双角色隔离（`standard` vs `developer`/`owner`）**：任何涉及 UI、鉴权或诊断的新能力，不得向 `standard` 账号暴露开发者调试界面或在挂载时无条件探测特权接口（如 `/ops/*`、`/dev/telemetry`）。
+- **私有与教学产物严禁入库**：`docs/known-issues/tutorials/`、`index.html`、`timeline.html`、`STUDY_GUIDE.md` 及 `personal/` 默认仅保存本地，严禁 `git add`、提交或推送到 GitHub（除非用户当次明确要求入库）。
+- **夜间/无人值守边界确认**：执行前明确本次授权终点是“仅本地分支验证”还是“CI 绿后自动合 `dev`/`master`/部署 ECS”，避免因默认边界误停在半路。
