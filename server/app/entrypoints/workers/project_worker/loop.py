@@ -126,16 +126,21 @@ async def serve(
     enable_worker_metric_rollup(worker_id)
     next_outbox_sweep=0.0
     next_metrics_flush=0.0
+
+    async def _flush_metrics_now() -> None:
+        nonlocal next_metrics_flush
+        with suppress(Exception):
+            async with factory() as metrics_session:
+                await flush_worker_metric_rollups(metrics_session)
+        next_metrics_flush=time.monotonic()+15.0
+
     try:
         while not _stopping():
             if not await allowed():
                 return
             await announce_worker()
             if time.monotonic()>=next_metrics_flush:
-                with suppress(Exception):
-                    async with factory() as metrics_session:
-                        await flush_worker_metric_rollups(metrics_session)
-                next_metrics_flush=time.monotonic()+15.0
+                await _flush_metrics_now()
             from app.domains.assessment import jobs as assessment_jobs
             from app.domains.assessment import worker as assessment_worker
             if time.monotonic()>=next_outbox_sweep:
@@ -156,6 +161,7 @@ async def serve(
                     force_cancel_event,
                 )
                 await assessment_worker.reconcile(factory)
+                await _flush_metrics_now()
                 if once or _stopping():return
             if _stopping():
                 break
@@ -166,6 +172,8 @@ async def serve(
                 drain_timeout_seconds,
                 force_cancel_event,
             )
+            if note:
+                await _flush_metrics_now()
             if _stopping():
                 return
             if note and once: return
@@ -181,6 +189,7 @@ async def serve(
                     force_cancel_event,
                 )
                 await pw.reconcile(factory)
+                await _flush_metrics_now()
                 if _stopping():
                     return
             if once:return
@@ -192,6 +201,8 @@ async def serve(
                     drain_timeout_seconds,
                     force_cancel_event,
                 )
+                if kb_ran:
+                    await _flush_metrics_now()
                 if _stopping():
                     return
                 if kb_ran and once:
@@ -203,6 +214,8 @@ async def serve(
                     drain_timeout_seconds,
                     force_cancel_event,
                 )
+                if rsi_ran:
+                    await _flush_metrics_now()
                 if not (kb_ran or rsi_ran):
                     await _sleep_or_stop(poll_seconds, stop_event)
     finally:

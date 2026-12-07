@@ -164,3 +164,53 @@ async def test_e4_hybrid_rag_fast_path_skips_unchanged_and_invalidates_on_mutati
     await db_session.commit()
     fourth = await hybrid_rag.sync_workspace_library_chunks(db_session, test_workspace.id)
     assert fourth.get("fast_path") is None and fourth["synced"] >= 1
+
+
+def test_wave7_c10_and_e6_live_benchmark_receipts_are_non_synthetic() -> None:
+    """Verify Wave 7 C10 & E6 live receipts exist with synthetic_transport=false and zero fake sleeps."""
+    import ast
+    import json
+    from pathlib import Path
+
+    server_root = Path(__file__).resolve().parents[1]
+    repo_root = server_root.parent
+    c10_script = server_root / "acceptance" / "c10_prefix_cache_live_bench.py"
+    e6_script = server_root / "acceptance" / "e6_ttft_live_bench.py"
+    c10_receipt_path = repo_root / "docs" / "benchmarks" / "c10-prefix-cache-live-20261207.json"
+    e6_receipt_path = repo_root / "docs" / "benchmarks" / "e6-ttft-live-20261207.json"
+
+    for script_path in (c10_script, e6_script):
+        assert script_path.is_file(), f"Missing live benchmark script: {script_path}"
+        tree = ast.parse(script_path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in ("MockTransport", "sleep"):
+                if isinstance(node.value, ast.Name) and node.value.id in ("httpx", "asyncio", "time"):
+                    raise AssertionError(
+                        f"Forbidden synthetic call {node.value.id}.{node.attr} in {script_path.name}"
+                    )
+
+    c10 = json.loads(c10_receipt_path.read_text(encoding="utf-8"))
+    assert c10["synthetic_transport"] is False
+    assert c10["synthetic_sleep_ms"] == 0
+    assert c10["live_real_llm"] is True
+    for model_name in ("qwen4-max", "deepseek-v4-flash"):
+        msum = c10["summary"][model_name]
+        assert msum["turn1_prompt_tokens_stable"] >= 2800
+        assert msum["stable_warm_cached_tokens"] > 0
+        assert msum["stable_warm_cache_hit_rate"] > msum["volatile_warm_cache_hit_rate"]
+    pg_cache = c10["summary"]["pg16_grading_cache"]
+    assert pg_cache["external_llm_calls_executed"] == 1
+    assert pg_cache["pg_persisted_hit_count"] == 5
+    assert pg_cache["score_drift_pct"] == 0.0
+    assert pg_cache["negative_isolation_passed"] is True
+
+    e6 = json.loads(e6_receipt_path.read_text(encoding="utf-8"))
+    assert e6["synthetic_transport"] is False
+    assert e6["synthetic_sleep_ms"] == 0
+    assert e6["live_real_llm"] is True
+    assert e6["corpus"]["child_chunks"] >= 1500
+    assert e6["corpus"]["child_chunks_with_embedding_512"] >= 1500
+    assert e6["corpus"]["memory_items"] >= 30
+    assert e6["summary"]["candidate_wave4_wave5_parallel_readonly_gather"]["readonly_zero_db_writes_verified"] is True
+    assert len(e6["paired_trials"]) == 6
+

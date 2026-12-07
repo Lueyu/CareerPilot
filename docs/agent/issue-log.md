@@ -363,3 +363,43 @@
 - PR：https://github.com/Lueyu/CareerPilot/pull/135
 - 验证 SHA：502163b
 - 证据：docs/benchmarks/rag-a1-industrial-v2-20261203.json
+
+## B9 · 2026-12-07 · DONE
+- 结论：删除后端黑话正则，落地全行业中立结构化语义信号状态机与双角色教练横幅；28例跨行业+对抗陷阱真模型实测准确率96.43%（旧正则46.43%）、对抗陷阱5/5零误通关，前后端与架构边界全绿
+- 证据：docs/benchmarks/b9-workflow-signals-20261207.json
+
+## C8 · 2026-12-07 · DONE
+- 结论：删除正则句式与10槽限制，落地异步结构化开放域提取 + PG16 embedding_512 HNSW 近邻检索 + 语义 NLI (ADD/SUPERSEDE/NOOP) 与双角色脱敏；28例真模型+PG16 HNSW盲测提取16/16、NLI 12/12、Top-1召回100%
+- 证据：docs/benchmarks/c8-memory-nli-20261207.json
+
+## C9 · 2026-12-07 · DONE
+- 结论：删除5条固定正则，保留Epoch分块保KV-Cache骨架并升级为结构化PinnedFacts增量提取；4行业96轮真模型盲测紧预算保留率24/24(100% vs 旧截断16.67%)、反转剔除4/4、压缩2.62x、同Epoch字节稳定100%
+- 证据：docs/benchmarks/c9-long-context-live-20261207.json
+
+## B10 · 2026-12-07 · DONE
+- 结论：彻底删除 embed_text_256，升级三级路由 Tier-2 为真轻量模型+TTL/LRU缓存+离线ONNX回退；108例跨行业盲测在真实deepseek-v4-flash(72次实调)上取得97.22%准确率与0.9677 Macro-F1(旧正则0.3206)，缓存命中P50 0.05ms
+- 证据：docs/benchmarks/routing-b10-live-20261207.json
+
+## K4 · 2026-12-07 · DONE
+- 结论：注册只读 search_knowledge 工具对接知识库v2并升级 AGENT_TOOLS_VERSION=k4-v2；26任务跨行业多步评测集在真实deepseek-v4-pro+隔离PG16跑通--mode live：完成率92.31%(24/26)、工具F1 0.9841、HITL 5/5、0越权写库/0跨租户泄漏，如实归因2例坏例
+- 证据：docs/benchmarks/agent-trajectory-k4-live-20261207.json
+
+## C10 · 2026-12-07 · DONE
+- 结论：归档旧synthetic报告，在真实上游API跑6轮稳定vs易变前缀配对A/B：qwen4-max热命中94.16%(省输入成本56.50%)、deepseek-v4-flash热命中67.37%(省输入成本60.63%，易变前缀均0%)；真PG16判分缓存5/5命中0漂移(2757x提速)
+- 证据：docs/benchmarks/c10-prefix-cache-live-20261207.json
+
+## E6 · 2026-12-07 · DONE
+- 结论：归档旧sleep报告，在215篇/2083子块真PG16 HNSW+真实deepseek-v4-flash流式跑6轮AB/BA配对实测(0ms sleep)：并发只读gather将project/memory完全隐藏于knowledge内(gather P50 2592->2387ms 1.09x且0写库，e2e TTFT P50 -221.67ms)
+- 证据：docs/benchmarks/e6-ttft-live-20261207.json
+
+## G11 · 2026-12-07 · DONE
+- 结论：真实双OS进程PG聚合7项worker_llm_*非零且0重复计数+8态鉴权/吊销矩阵通过
+- 证据：docs/benchmarks/g11-multiprocess-metrics-20261207.json
+
+## K5 · 2026-12-07 · DONE
+- 结论：OTLP/HTTP JSON k5-v2实推Jaeger HTTP 200收录10/10节点(含7类战役1-3子Span+ERROR)+双角色收口
+- 证据：docs/benchmarks/k5-otlp-jaeger-20261207.json
+
+## I5 · 2026-12-07 · DONE
+- 结论：归档5份旧合成报告，诚实重修KNOWN_ISSUES红线与wave3/4讲义脚本并对齐第5-8波真模型回执
+- 证据：docs/benchmarks/archive_v1_synthetic/README.md

@@ -1,6 +1,10 @@
-"""三级混合意图路由器与前后端共享路由规格引擎（Wave 3 B2）。"""
+"""三级混合意图路由器与前后端共享路由规格引擎（Wave 3 B2 / Wave 7 B10）。"""
 from app.ai.harness.routing.router import (
+    ROUTE_CACHE_MAX_ENTRIES,
+    ROUTE_CACHE_TTL_SECONDS,
+    RouteDecisionCache,
     align_decision_with_effective_turn,
+    clear_route_decision_cache,
     route_hybrid_intent,
 )
 from app.ai.harness.routing.spec_loader import (
@@ -10,6 +14,8 @@ from app.ai.harness.routing.spec_loader import (
     SHARED_SPEC_PATH,
     FlashIntentClassification,
     HybridRouteDecision,
+    RouteMode,
+    RouteTier,
     load_shared_intent_spec,
     parse_prompt_shared,
     teaching_action_shared,
@@ -28,13 +34,19 @@ __all__ = [
     "FlashIntentClassification",
     "HybridRouteDecision",
     "INTENT_ROUTER_VERSION",
+    "ROUTE_CACHE_MAX_ENTRIES",
+    "ROUTE_CACHE_TTL_SECONDS",
+    "RouteDecisionCache",
+    "RouteMode",
+    "RouteTier",
     "SHARED_SPEC_PATH",
     "_SEMANTIC_PROTOTYPES",
     "align_decision_with_effective_turn",
+    "clear_route_decision_cache",
     "load_shared_intent_spec",
     "parse_prompt_shared",
     "record_routing_decision",
     "record_routing_decision_isolated",
     "route_hybrid_intent",
-    "teaching_action_shared"
+    "teaching_action_shared",
 ]

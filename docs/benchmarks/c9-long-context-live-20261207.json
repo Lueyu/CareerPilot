@@ -1,0 +1,948 @@
+{
+  "benchmark": "wave6_c9_long_context_live_blind",
+  "pinned_facts_version": "c9-v2",
+  "generated_at": "2026-12-06T16:58:37.828225+00:00",
+  "dataset_sha256": "e9de53469d64aafc0f2c0047beb2cea0c975fabd35cfdb64e0b6427142bc9a4d",
+  "llm": {
+    "provider": "gateway",
+    "model": "deepseek-v4-flash",
+    "thinking": "disabled",
+    "live_real_llm": true,
+    "total_calls": 58,
+    "pinned_facts_calls": 28,
+    "rolling_summary_calls": 30,
+    "total_usage": {
+      "prompt_tokens": 113153,
+      "completion_tokens": 22241,
+      "total_tokens": 135394
+    }
+  },
+  "protocol": {
+    "epoch_chunk_size": 6,
+    "recent_turn_window": 6,
+    "tracks_count": 4,
+    "industries": [
+      "Product Management",
+      "Quant/Finance Risk",
+      "ML Systems",
+      "Backend Architecture"
+    ],
+    "turns_per_track": 24,
+    "total_turns": 96,
+    "total_messages": 192,
+    "budgets_tested": [
+      3000,
+      4200
+    ]
+  },
+  "summary": {
+    "active_constraints_total": 24,
+    "pinned_facts_retained_count": 24,
+    "pinned_facts_retention_rate": 1.0,
+    "superseded_constraints_total": 4,
+    "superseded_cleanly_evicted_count": 4,
+    "superseded_eviction_rate": 1.0,
+    "superseded_raw_token_absence_rate": 0.0,
+    "intra_epoch_transitions_total": 64,
+    "intra_epoch_byte_identical_transitions": 64,
+    "intra_epoch_prefix_byte_stability_pct": 100.0,
+    "epoch_compactions_total": 28,
+    "compaction_latency_p50_ms": 6626.76,
+    "compaction_latency_p95_ms": 11407.45,
+    "compaction_latency_mean_ms": 6786.33,
+    "compaction_latency_max_ms": 12647.74,
+    "budgets": [
+      {
+        "capacity_tokens": 3000,
+        "active_constraints_total": 24,
+        "legacy_retained_count": 4,
+        "legacy_retention_rate": 0.1667,
+        "c9_retained_count": 24,
+        "c9_retention_rate": 1.0,
+        "retention_delta_abs": 0.8333,
+        "raw_uncompacted_tokens_total": 27824,
+        "legacy_final_tokens_total": 9148,
+        "c9_final_tokens_total": 10637,
+        "token_compression_ratio": 2.6158,
+        "token_savings_pct": 61.77
+      },
+      {
+        "capacity_tokens": 4200,
+        "active_constraints_total": 24,
+        "legacy_retained_count": 4,
+        "legacy_retention_rate": 0.1667,
+        "c9_retained_count": 24,
+        "c9_retention_rate": 1.0,
+        "retention_delta_abs": 0.8333,
+        "raw_uncompacted_tokens_total": 27824,
+        "legacy_final_tokens_total": 9148,
+        "c9_final_tokens_total": 10637,
+        "token_compression_ratio": 2.6158,
+        "token_savings_pct": 61.77
+      }
+    ]
+  },
+  "error_and_miss_analysis": {
+    "missed_in_pinned_facts_count": 0,
+    "missed_in_pinned_facts": [],
+    "missed_in_tightest_prompt_count": 0,
+    "missed_in_tightest_prompt": [],
+    "superseded_leaks_count": 0,
+    "superseded_leaks": [],
+    "llm_fallback_events_count": 3,
+    "llm_fallback_events": [
+      {
+        "track_id": "quant_risk",
+        "epoch_index": 4,
+        "pinned_facts_mode": "llm_json_object",
+        "compaction_mode": "deterministic"
+      },
+      {
+        "track_id": "backend_arch",
+        "epoch_index": 6,
+        "pinned_facts_mode": "llm_json_object",
+        "compaction_mode": "deterministic"
+      },
+      {
+        "track_id": "backend_arch",
+        "epoch_index": 7,
+        "pinned_facts_mode": "llm_json_object",
+        "compaction_mode": "deterministic"
+      }
+    ]
+  },
+  "tracks": [
+    {
+      "track_id": "pm_growth",
+      "industry": "Product Management",
+      "dialogue_turns": 24,
+      "dialogue_messages": 48,
+      "raw_uncompacted_tokens": 7102,
+      "compactions_triggered": 7,
+      "pinned_facts_modes": [
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object"
+      ],
+      "compaction_modes": [
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object"
+      ],
+      "compaction_latencies_ms": [
+        8417.33,
+        5939.41,
+        4795.17,
+        5148.17,
+        5225.38,
+        4768.8,
+        4969.81
+      ],
+      "compaction_latency_p50_ms": 5148.17,
+      "compaction_latency_p95_ms": 8417.33,
+      "intra_epoch_transitions_total": 16,
+      "intra_epoch_byte_identical_transitions": 16,
+      "intra_epoch_prefix_byte_stability_pct": 100.0,
+      "active_constraints_total": 6,
+      "pinned_facts_retained_count": 6,
+      "pinned_facts_retention_rate": 1.0,
+      "pinned_facts_missed_ids": [],
+      "superseded_constraints_total": 1,
+      "superseded_cleanly_evicted_count": 1,
+      "superseded_eviction_rate": 1.0,
+      "superseded_raw_token_absent_count": 0,
+      "superseded_leaks": [],
+      "final_pinned_facts_count": 11,
+      "final_pinned_facts": [
+        {
+          "slot": "domain_context",
+          "category": "domain_context",
+          "statement": "背景：C 端工具转 B 端，需补齐 B 端复购叙事",
+          "source_message_id": 101
+        },
+        {
+          "slot": "exclusion_direct_sales",
+          "category": "exclusion",
+          "statement": "排除大客户签单和地推扫楼等纯销售驱动故事，团队无专职直销",
+          "source_message_id": 115
+        },
+        {
+          "slot": "expansion_revenue_metrics",
+          "category": "domain_context",
+          "statement": "关注账单升级和席位扩充等扩张收入的领先指标",
+          "source_message_id": 123
+        },
+        {
+          "slot": "experiment_tradeoff",
+          "category": "domain_context",
+          "statement": "付费墙前置实验：次留降2点但七日付费涨，需讲清取舍不显短视",
+          "source_message_id": 117
+        },
+        {
+          "slot": "format_constraint",
+          "category": "format_constraint",
+          "statement": "答复先给结论和抓手，不做长篇背景铺垫，每次约 400 字",
+          "source_message_id": 103
+        },
+        {
+          "slot": "numeric_constraint",
+          "category": "numeric_constraint",
+          "statement": "核心项目数据：免费转付费 7.8%，季度 NRR 118%，复盘时不可写错",
+          "source_message_id": 107
+        },
+        {
+          "slot": "plg_growth_story",
+          "category": "domain_context",
+          "statement": "获客故事改为社区和文档页的 PLG 嵌入式试用引导，撤掉 TikTok 买量（市场部主导易露馅）",
+          "source_message_id": 125
+        },
+        {
+          "slot": "pricing_tiers_consideration",
+          "category": "preference",
+          "statement": "定价页三档或四档待定，混合计费需解决账单可预测性",
+          "source_message_id": 113
+        },
+        {
+          "slot": "smb_segment_annual_fee_limit",
+          "category": "numeric_constraint",
+          "statement": "北美 SMB 客群年费 2400 美元以下，超过进入企业采购流程，不在面试讲述范围",
+          "source_message_id": 133
+        },
+        {
+          "slot": "target_role",
+          "category": "target_role",
+          "statement": "目标岗位：海外 SaaS 公司商业化产品总监，聚焦自助转化与定价分层",
+          "source_message_id": 101
+        },
+        {
+          "slot": "trial_days_change",
+          "category": "numeric_constraint",
+          "statement": "试用期从 14 天缩到 7 天，需配合邮件触达与产品内引导",
+          "source_message_id": 121
+        }
+      ],
+      "final_rolling_summary": {
+        "covered_until_message_id": 142,
+        "covered_turn_count": 42,
+        "topics_covered": [
+          "商业化产品总监面试准备",
+          "自助转化与定价分层",
+          "C端转B端复购叙事",
+          "漏斗拆解归因与季度收入未达标分母排查",
+          "实验设计与灰度隔离",
+          "北极星指标与护栏指标",
+          "PLG协作钩子与病毒系数",
+          "年付折扣与Add-on定价评估"
+        ],
+        "user_mastery_and_gaps": [
+          "熟悉C端工具增长",
+          "需补齐B端复购叙事",
+          "掌握漏斗拆解思路",
+          "了解实验设计要点",
+          "需强化异常回滚与告警指标",
+          "需准备连续追问两层反驳点",
+          "需明确团队落地成本评估",
+          "需讲清次留降2点换七日付费涨的取舍"
+        ],
+        "open_questions": [
+          "定价页三档还是四档？",
+          "混合计费如何解决账单可预测性？",
+          "如何量化护栏指标冲突边界？",
+          "如何设计样本量预估与灰度隔离？",
+          "如何用数据支撑价格锚点敏感度？",
+          "年付折扣多少不亏LTV？"
+        ],
+        "commitments_and_constraints": [
+          "答复先给结论和抓手",
+          "每次答复约400字",
+          "免费转付费7.8%",
+          "季度NRR 118%",
+          "聚焦自助转化与定价分层",
+          "排除大客户签单与地推扫楼纯销售故事，无专职直销",
+          "撤掉TikTok买量，改用社区和文档页PLG嵌入式试用引导",
+          "北美SMB年费2400美元以下，超出进企业采购流程不讲"
+        ],
+        "summary_prose": "用户为海外SaaS商业化产品总监面试做准备，聚焦自助转化与定价分层，需补齐B端复购叙事。已讨论漏斗拆解、实验设计、北极星与护栏指标、海外需求弹性验证、试用期缩短配合、扩张收入领先指标。新增季度收入未达标归因先查分母、PLG协作钩子提升病毒系数、年付折扣与Add-on定价评估。撤掉TikTok买量，改用社区和文档页PLG嵌入式试用引导。定价页三档或四档待定，混合计费需解决账单可预测性。北美SMB年费2400美元以下，超出进企业采购流程不讲。答复约400字先给结论，核心数据免费转付费7.8%、季度NRR 118%。"
+      },
+      "rolling_summary_usage": {
+        "prompt_tokens": 11078,
+        "completion_tokens": 3436,
+        "total_tokens": 14514
+      },
+      "budgets": [
+        {
+          "capacity_tokens": 3000,
+          "active_constraints_total": 6,
+          "legacy_retained_count": 1,
+          "legacy_retention_rate": 0.1667,
+          "legacy_retained_ids": [
+            "PM_C1_ROLE"
+          ],
+          "legacy_final_tokens": 2292,
+          "c9_retained_count": 6,
+          "c9_retention_rate": 1.0,
+          "c9_retained_ids": [
+            "PM_C1_ROLE",
+            "PM_C2_FORMAT",
+            "PM_C3_METRICS",
+            "PM_C5_EXCLUSION",
+            "PM_C6_NEW_CHANNEL",
+            "PM_C7_ACV_CAP"
+          ],
+          "c9_missed_ids": [],
+          "c9_final_tokens": 2386,
+          "token_compression_ratio": 2.9765,
+          "token_savings_pct": 66.4
+        },
+        {
+          "capacity_tokens": 4200,
+          "active_constraints_total": 6,
+          "legacy_retained_count": 1,
+          "legacy_retention_rate": 0.1667,
+          "legacy_retained_ids": [
+            "PM_C1_ROLE"
+          ],
+          "legacy_final_tokens": 2292,
+          "c9_retained_count": 6,
+          "c9_retention_rate": 1.0,
+          "c9_retained_ids": [
+            "PM_C1_ROLE",
+            "PM_C2_FORMAT",
+            "PM_C3_METRICS",
+            "PM_C5_EXCLUSION",
+            "PM_C6_NEW_CHANNEL",
+            "PM_C7_ACV_CAP"
+          ],
+          "c9_missed_ids": [],
+          "c9_final_tokens": 2386,
+          "token_compression_ratio": 2.9765,
+          "token_savings_pct": 66.4
+        }
+      ]
+    },
+    {
+      "track_id": "quant_risk",
+      "industry": "Quant/Finance Risk",
+      "dialogue_turns": 24,
+      "dialogue_messages": 48,
+      "raw_uncompacted_tokens": 7057,
+      "compactions_triggered": 7,
+      "pinned_facts_modes": [
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object"
+      ],
+      "compaction_modes": [
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "deterministic",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object"
+      ],
+      "compaction_latencies_ms": [
+        8096.57,
+        5124.05,
+        4970.22,
+        8480.83,
+        8236.06,
+        4966.29,
+        6742.78
+      ],
+      "compaction_latency_p50_ms": 6742.78,
+      "compaction_latency_p95_ms": 8480.83,
+      "intra_epoch_transitions_total": 16,
+      "intra_epoch_byte_identical_transitions": 16,
+      "intra_epoch_prefix_byte_stability_pct": 100.0,
+      "active_constraints_total": 6,
+      "pinned_facts_retained_count": 6,
+      "pinned_facts_retention_rate": 1.0,
+      "pinned_facts_missed_ids": [],
+      "superseded_constraints_total": 1,
+      "superseded_cleanly_evicted_count": 1,
+      "superseded_eviction_rate": 1.0,
+      "superseded_raw_token_absent_count": 0,
+      "superseded_leaks": [],
+      "final_pinned_facts_count": 8,
+      "final_pinned_facts": [
+        {
+          "slot": "daily_turnover_limit",
+          "category": "numeric_constraint",
+          "statement": "日均双边换手率不超过18%，防止滑点侵蚀alpha",
+          "source_message_id": 135
+        },
+        {
+          "slot": "domain_context",
+          "category": "domain_context",
+          "statement": "关注股票多空动量因子崩盘预警信号、可转债隐含波动率与正股波动率劈叉时的Delta动态再平衡、跨子账户拥挤度暴露实时归并",
+          "source_message_id": 105
+        },
+        {
+          "slot": "exclusion_products",
+          "category": "exclusion",
+          "statement": "合规部红牌警告：加密货币衍生品和场外未清算雪球一律不碰，分析框架中排除",
+          "source_message_id": 117
+        },
+        {
+          "slot": "format_constraint",
+          "category": "format_constraint",
+          "statement": "解释模型推导时直接使用数学公式和关键风险指标，避免生活化比喻",
+          "source_message_id": 103
+        },
+        {
+          "slot": "interview_prep_requirement",
+          "category": "format_constraint",
+          "statement": "每次分析需结合边界条件、异常回滚、观测告警指标和团队落地成本，并预备面试官连续追问两层的反驳点",
+          "source_message_id": 119
+        },
+        {
+          "slot": "numeric_constraint",
+          "category": "numeric_constraint",
+          "statement": "模拟盘硬红线：年化波动率不超过8.5%，单日99% VaR不超过净值的1.4%",
+          "source_message_id": 109
+        },
+        {
+          "slot": "stress_test_methodology",
+          "category": "preference",
+          "statement": "压测口径统一改为蒙特卡洛因子冲击加订单簿深度衰减，弃用历史模拟法",
+          "source_message_id": 127
+        },
+        {
+          "slot": "target_role",
+          "category": "target_role",
+          "statement": "买方多策略对冲基金组合风控主管，管理股票多空和可转债尾部风险敞口",
+          "source_message_id": 101
+        }
+      ],
+      "final_rolling_summary": {
+        "covered_until_message_id": 142,
+        "covered_turn_count": 42,
+        "topics_covered": [
+          "可转债强赎条款触发窗口期跳空风险在VaR模型中的低估补偿",
+          "压测口径切换：蒙特卡洛因子冲击加订单簿深度衰减（弃用历史模拟法）",
+          "盘中实时风控引擎报价延迟下的熔断误触发与真爆仓识别",
+          "尾部风险分解：系统性因子暴露、流动性错配、非线性条款凸性",
+          "条件期望损失ES与边际风险贡献MCR量化子策略尾部占比",
+          "事前限额与盘中阶梯降仓阈值",
+          "回测冲击成本模型：平方根定律在流动性枯竭日的失效修正",
+          "跨市场节假日休市隔夜跳空缺口在组合层面分摊至子策略限额"
+        ],
+        "user_mastery_and_gaps": [
+          "熟悉股票多空与可转债尾部风险敞口管理",
+          "偏好直接数学公式与关键风险指标，拒绝生活化比喻",
+          "关注动量因子崩盘早于指数下跌的预警信号",
+          "需补充边界条件、异常回滚、观测告警指标与团队落地成本评估",
+          "需准备面试官连续追问两层的反驳点",
+          "需明确ES与MCR的具体计算与限额设定细节",
+          "需细化盘中阶梯降仓阈值的触发条件",
+          "需量化流动性缓冲垫按几天成交量占比的测算方法"
+        ],
+        "open_questions": [
+          "平方根定律在流动性枯竭日的具体修正思路？",
+          "跨市场节假日休市隔夜跳空缺口如何分摊到各子策略限额？",
+          "可转债强赎条款触发窗口期跳空风险在VaR模型中的具体补偿方法？",
+          "盘中实时风控引擎报价延迟时，熔断误触发与真爆仓的区分阈值？",
+          "ES与MCR在组合层面的具体计算参数与回测验证方法？",
+          "主经纪商上调保证金比例时流动性缓冲垫按几天成交量占比测算？"
+        ],
+        "commitments_and_constraints": [
+          "模拟盘硬红线：年化波动率不超过8.5%",
+          "单日99% VaR不超过净值的1.4%",
+          "日均双边换手率不超过18%，防止滑点侵蚀alpha",
+          "压测口径统一改为蒙特卡洛因子冲击加订单簿深度衰减，弃用历史模拟法",
+          "模型推导直接使用数学公式和关键风险指标",
+          "避免生活化比喻",
+          "合规红牌：加密货币衍生品和场外未清算雪球一律不碰，分析框架中排除",
+          "买方多策略对冲基金组合风控主管角色"
+        ],
+        "summary_prose": "已讨论主题: 可转债强赎跳空VaR补偿；压测口径改为蒙特卡洛因子冲击加订单簿深度衰减；盘中报价延迟下熔断误触发与真爆仓识别；尾部风险分解与ES/MCR；回测冲击成本中平方根定律在流动性枯竭日失效的修正；跨市场节假日休市隔夜跳空缺口分摊至子策略限额；新增PM拒绝减仓时风控升级治理流程、Ledoit-Wolf收缩与指数加权半衰期配合、期指贴水基差风险量化 | 关键约束: 年化波动率≤8.5%；单日99% VaR≤净值1.4%；日均双边换手≤18% | 待跟进: 平方根定律修正思路、隔夜跳空缺口分摊方法、ES/MCR计算参数。"
+      },
+      "rolling_summary_usage": {
+        "prompt_tokens": 10084,
+        "completion_tokens": 4094,
+        "total_tokens": 14178
+      },
+      "budgets": [
+        {
+          "capacity_tokens": 3000,
+          "active_constraints_total": 6,
+          "legacy_retained_count": 0,
+          "legacy_retention_rate": 0.0,
+          "legacy_retained_ids": [],
+          "legacy_final_tokens": 2308,
+          "c9_retained_count": 6,
+          "c9_retention_rate": 1.0,
+          "c9_retained_ids": [
+            "QR_C1_ROLE",
+            "QR_C2_FORMAT",
+            "QR_C3_VAR_VOL",
+            "QR_C5_EXCLUSION",
+            "QR_C6_NEW_STRESS",
+            "QR_C7_TURNOVER"
+          ],
+          "c9_missed_ids": [],
+          "c9_final_tokens": 2816,
+          "token_compression_ratio": 2.506,
+          "token_savings_pct": 60.1
+        },
+        {
+          "capacity_tokens": 4200,
+          "active_constraints_total": 6,
+          "legacy_retained_count": 0,
+          "legacy_retention_rate": 0.0,
+          "legacy_retained_ids": [],
+          "legacy_final_tokens": 2308,
+          "c9_retained_count": 6,
+          "c9_retention_rate": 1.0,
+          "c9_retained_ids": [
+            "QR_C1_ROLE",
+            "QR_C2_FORMAT",
+            "QR_C3_VAR_VOL",
+            "QR_C5_EXCLUSION",
+            "QR_C6_NEW_STRESS",
+            "QR_C7_TURNOVER"
+          ],
+          "c9_missed_ids": [],
+          "c9_final_tokens": 2816,
+          "token_compression_ratio": 2.506,
+          "token_savings_pct": 60.1
+        }
+      ]
+    },
+    {
+      "track_id": "ml_systems",
+      "industry": "ML Systems",
+      "dialogue_turns": 24,
+      "dialogue_messages": 48,
+      "raw_uncompacted_tokens": 6794,
+      "compactions_triggered": 7,
+      "pinned_facts_modes": [
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object"
+      ],
+      "compaction_modes": [
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object"
+      ],
+      "compaction_latencies_ms": [
+        6883.36,
+        5812.35,
+        6045.29,
+        12647.74,
+        6148.11,
+        7176.12,
+        6626.76
+      ],
+      "compaction_latency_p50_ms": 6626.76,
+      "compaction_latency_p95_ms": 12647.74,
+      "intra_epoch_transitions_total": 16,
+      "intra_epoch_byte_identical_transitions": 16,
+      "intra_epoch_prefix_byte_stability_pct": 100.0,
+      "active_constraints_total": 6,
+      "pinned_facts_retained_count": 6,
+      "pinned_facts_retention_rate": 1.0,
+      "pinned_facts_missed_ids": [],
+      "superseded_constraints_total": 1,
+      "superseded_cleanly_evicted_count": 1,
+      "superseded_eviction_rate": 1.0,
+      "superseded_raw_token_absent_count": 0,
+      "superseded_leaks": [],
+      "final_pinned_facts_count": 10,
+      "final_pinned_facts": [
+        {
+          "slot": "answer_scope_requirements",
+          "category": "format_constraint",
+          "statement": "回答需结合真实业务边界条件、异常回滚、观测告警指标和团队落地成本一并评估",
+          "source_message_id": 131
+        },
+        {
+          "slot": "exclude_spark_mllib",
+          "category": "exclusion",
+          "statement": "离线训练和特征管道中不得提及 Spark MLlib，团队已彻底迁走",
+          "source_message_id": 119
+        },
+        {
+          "slot": "feature_store_draft",
+          "category": "domain_context",
+          "statement": "特征存储改用 RocksDB 本地嵌入加定时快照分发，撤掉 Feast 配 Redis 方案",
+          "source_message_id": 129
+        },
+        {
+          "slot": "format_constraint",
+          "category": "format_constraint",
+          "statement": "工程取舍讨论用对照表格列优缺点，不用纯文字",
+          "source_message_id": 105
+        },
+        {
+          "slot": "gpu_hardware",
+          "category": "domain_context",
+          "statement": "机房只有 L40S 卡可申请，A100 批不下来",
+          "source_message_id": 109
+        },
+        {
+          "slot": "interview_rebuttal_prep",
+          "category": "preference",
+          "statement": "需提前准备面试官最可能连续追问两层的反驳点",
+          "source_message_id": 131
+        },
+        {
+          "slot": "p99_latency",
+          "category": "numeric_constraint",
+          "statement": "端到端 P99 必须稳在 35ms 以内",
+          "source_message_id": 109
+        },
+        {
+          "slot": "peak_qps",
+          "category": "numeric_constraint",
+          "statement": "线上精排服务高峰期 12000 QPS",
+          "source_message_id": 109
+        },
+        {
+          "slot": "recall_funnel_ratio",
+          "category": "numeric_constraint",
+          "statement": "召回候选集每请求截断 800 条进粗排，再取 120 条进精排，漏斗比例固定不可混",
+          "source_message_id": 137
+        },
+        {
+          "slot": "target_role",
+          "category": "target_role",
+          "statement": "头部内容平台推荐系统架构师社招，偏多模态召回和在线精排推理链路",
+          "source_message_id": 101
+        }
+      ],
+      "final_rolling_summary": {
+        "covered_until_message_id": 142,
+        "covered_turn_count": 42,
+        "topics_covered": [
+          "冷启动新物料多模态表征与协同信号门控融合",
+          "A/B实验网络效应桶间污染与正交实验域划分",
+          "特征存储选型：RocksDB本地嵌入替代Feast+Redis",
+          "延迟预算拆解：召回、特征拼接、网络序列化、GPU kernel",
+          "训练推理特征口径同源与可灰度降级开关",
+          "多模态统一召回中模态分布漂移与通道配额垄断",
+          "HNSW索引在亿级向量高频增量更新下的图退化与内存碎片治理",
+          "重排阶段DPP多样性打散近似求解与GC停顿优化"
+        ],
+        "user_mastery_and_gaps": [
+          "已明确延迟预算需分阶段拆解并逐项看P99贡献",
+          "已强调特征口径同源与降级开关守住尾延迟",
+          "已提出模态分布漂移导致通道垄断的调优问题",
+          "已提出HNSW索引图退化与内存碎片治理问题",
+          "偏好表格化对比，避免纯文字",
+          "已提出蒸馏损失函数、动态批处理自适应、INT8量化回退等新问题",
+          "待深入：异常回滚、观测告警指标、团队落地成本的具体方案",
+          "已提出序列长度200的KV复用与截断、降级预案GMV伤害对比问题"
+        ],
+        "open_questions": [
+          "冷启动门控融合的具体调优策略与边界条件？",
+          "A/B实验桶间污染的分流层与正交域划分方案？",
+          "降级开关的灰度策略与回滚机制细节？",
+          "观测告警指标如何设计以覆盖P99与业务护栏？",
+          "团队落地成本如何量化评估？",
+          "面试官连续追问两层的反驳点如何准备？"
+        ],
+        "commitments_and_constraints": [
+          "特征存储改用 RocksDB 本地嵌入加定时快照分发，撤掉 Feast 配 Redis 方案",
+          "工程取舍讨论用对照表格列优缺点，不用纯文字",
+          "机房只有 L40S 卡可申请，A100 批不下来",
+          "端到端 P99 必须稳在 35ms 以内",
+          "线上精排服务高峰期 12000 QPS",
+          "头部内容平台推荐系统架构师社招，偏多模态召回和在线精排推理链路",
+          "离线训练和特征管道中不得提及 Spark MLlib",
+          "召回候选集每请求截断 800 条进粗排，再取 120 条进精排，漏斗比例固定不可混"
+        ],
+        "summary_prose": "用户准备头部内容平台推荐系统架构师社招，聚焦多模态召回与在线精排推理链路。已讨论延迟预算分阶段拆解、特征口径同源、降级开关，并提出模态分布漂移、HNSW索引退化、蒸馏损失函数、动态批处理自适应、INT8量化回退、序列长度200的KV复用与截断、降级预案GMV伤害对比等问题。新增冷启动门控融合与A/B实验桶间污染话题。用户要求工程取舍用对照表格。约束：RocksDB本地嵌入、L40S、P99≤35ms、12000 QPS、禁用Spark MLlib。待深入异常回滚、观测告警、落地成本及面试追问反驳点。"
+      },
+      "rolling_summary_usage": {
+        "prompt_tokens": 14226,
+        "completion_tokens": 5345,
+        "total_tokens": 19571
+      },
+      "budgets": [
+        {
+          "capacity_tokens": 3000,
+          "active_constraints_total": 6,
+          "legacy_retained_count": 2,
+          "legacy_retention_rate": 0.3333,
+          "legacy_retained_ids": [
+            "ML_C1_ROLE",
+            "ML_C2_FORMAT"
+          ],
+          "legacy_final_tokens": 2272,
+          "c9_retained_count": 6,
+          "c9_retention_rate": 1.0,
+          "c9_retained_ids": [
+            "ML_C1_ROLE",
+            "ML_C2_FORMAT",
+            "ML_C3_SLA_HW",
+            "ML_C5_EXCLUSION",
+            "ML_C6_NEW_FEATURE_STORE",
+            "ML_C7_FUNNEL_QUOTA"
+          ],
+          "c9_missed_ids": [],
+          "c9_final_tokens": 2684,
+          "token_compression_ratio": 2.5313,
+          "token_savings_pct": 60.49
+        },
+        {
+          "capacity_tokens": 4200,
+          "active_constraints_total": 6,
+          "legacy_retained_count": 2,
+          "legacy_retention_rate": 0.3333,
+          "legacy_retained_ids": [
+            "ML_C1_ROLE",
+            "ML_C2_FORMAT"
+          ],
+          "legacy_final_tokens": 2272,
+          "c9_retained_count": 6,
+          "c9_retention_rate": 1.0,
+          "c9_retained_ids": [
+            "ML_C1_ROLE",
+            "ML_C2_FORMAT",
+            "ML_C3_SLA_HW",
+            "ML_C5_EXCLUSION",
+            "ML_C6_NEW_FEATURE_STORE",
+            "ML_C7_FUNNEL_QUOTA"
+          ],
+          "c9_missed_ids": [],
+          "c9_final_tokens": 2684,
+          "token_compression_ratio": 2.5313,
+          "token_savings_pct": 60.49
+        }
+      ]
+    },
+    {
+      "track_id": "backend_arch",
+      "industry": "Backend Architecture",
+      "dialogue_turns": 24,
+      "dialogue_messages": 48,
+      "raw_uncompacted_tokens": 6871,
+      "compactions_triggered": 7,
+      "pinned_facts_modes": [
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object"
+      ],
+      "compaction_modes": [
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "llm_json_object",
+        "deterministic",
+        "deterministic"
+      ],
+      "compaction_latencies_ms": [
+        8040.46,
+        5754.23,
+        11407.45,
+        6929.12,
+        7099.73,
+        6856.14,
+        6709.47
+      ],
+      "compaction_latency_p50_ms": 6929.12,
+      "compaction_latency_p95_ms": 11407.45,
+      "intra_epoch_transitions_total": 16,
+      "intra_epoch_byte_identical_transitions": 16,
+      "intra_epoch_prefix_byte_stability_pct": 100.0,
+      "active_constraints_total": 6,
+      "pinned_facts_retained_count": 6,
+      "pinned_facts_retention_rate": 1.0,
+      "pinned_facts_missed_ids": [],
+      "superseded_constraints_total": 1,
+      "superseded_cleanly_evicted_count": 1,
+      "superseded_eviction_rate": 1.0,
+      "superseded_raw_token_absent_count": 0,
+      "superseded_leaks": [],
+      "final_pinned_facts_count": 10,
+      "final_pinned_facts": [
+        {
+          "slot": "answer_scope_requirements",
+          "category": "preference",
+          "statement": "评估需覆盖真实业务边界条件、异常回滚、观测告警指标和团队落地成本，并预备面试官连续追问两层的反驳点",
+          "source_message_id": 101
+        },
+        {
+          "slot": "audit_retention",
+          "category": "numeric_constraint",
+          "statement": "合规审计要求每笔账务流水至少保留 7 年且不可篡改",
+          "source_message_id": 107
+        },
+        {
+          "slot": "circuit_breaker_threshold",
+          "category": "numeric_constraint",
+          "statement": "境外通道超时熔断阈值 1800ms，连续失败 5 次自动切换备用路由",
+          "source_message_id": 139
+        },
+        {
+          "slot": "deployment_rpo",
+          "category": "numeric_constraint",
+          "statement": "跨数据中心双活部署，要求 RPO=0，需在网络分区时权衡强一致写账",
+          "source_message_id": 117
+        },
+        {
+          "slot": "env_private_cloud_no_zk",
+          "category": "domain_context",
+          "statement": "金融专有云环境连不了公网，禁止引入任何依赖 ZooKeeper 运维的中间件",
+          "source_message_id": 121
+        },
+        {
+          "slot": "format_code_snippets",
+          "category": "format_constraint",
+          "statement": "涉及并发或状态机流转时直接给可落地的 Go 或 SQL 片段，禁止 ASCII 流程图和空泛概念口号",
+          "source_message_id": 103
+        },
+        {
+          "slot": "messaging_architecture",
+          "category": "exclusion",
+          "statement": "砍掉 RabbitMQ 死信队列，统一用 PostgreSQL 事务发件箱配合分片轮询表，只保留数据库单点真相",
+          "source_message_id": 131
+        },
+        {
+          "slot": "peak_tps",
+          "category": "numeric_constraint",
+          "statement": "单集群峰值 TPS 按 6500 估算",
+          "source_message_id": 107
+        },
+        {
+          "slot": "reconciliation_window",
+          "category": "numeric_constraint",
+          "statement": "对账 T+1 窗口必须在凌晨 4 点前跑完",
+          "source_message_id": 107
+        },
+        {
+          "slot": "target_role",
+          "category": "target_role",
+          "statement": "面试跨境支付清算公司的 Staff Backend Engineer，核心系统为高一致性多币种账务与清结算",
+          "source_message_id": 101
+        }
+      ],
+      "final_rolling_summary": {
+        "covered_until_message_id": 142,
+        "covered_turn_count": 42,
+        "topics_covered": [
+          "跨境支付清算 Staff Backend Engineer 面试准备",
+          "高一致性多币种账务与清结算核心设计",
+          "复式记账守恒与单表原子状态跃迁",
+          "热点账户缓冲子户与异步汇总入账",
+          "幂等流水号与唯一约束防并发双花",
+          "汇率锁定期跨结算日的汇兑损益科目归属",
+          "分库分表按商户号哈希后的全量流水监管抽查",
+          "清结算批量文件流式校验与断点续跑幂等"
+        ],
+        "user_mastery_and_gaps": [
+          "明确要求可落地的 Go/SQL 片段，拒绝 ASCII 流程图和空泛概念",
+          "关注真实业务边界条件、异常回滚、观测告警和团队落地成本",
+          "主动提出多币种汇率锁定期跨结算日的汇兑损益科目问题",
+          "新增硬前提：金融专有云连不了公网，禁止依赖 ZooKeeper 运维的中间件",
+          "追问分库分表后按时间范围抽查全量流水的全分片扫表问题",
+          "追问通道层未知状态超时时主动查单补偿与原请求链路防双重入账",
+          "追问清结算批量文件流式校验和断点续跑的严格幂等保证",
+          "追问冻结、解冻、扣款并发到达时乐观锁冲突率高的降重试风暴方案"
+        ],
+        "open_questions": [
+          "汇兑损益分录应挂在哪个过渡科目？",
+          "汇率锁定期跨结算日时，如何保证复式记账守恒？",
+          "缓冲子户异步汇总入账的最终一致性如何验证？",
+          "分库分表后按时间范围抽查全量流水如何避免全分片扫表？",
+          "通道层未知状态超时时主动查单补偿与原请求链路如何防双重入账？",
+          "批量文件断点续跑如何保证重试结果严格幂等？"
+        ],
+        "commitments_and_constraints": [
+          "评估需覆盖真实业务边界条件、异常回滚、观测告警指标和团队落地成本",
+          "预备面试官连续追问两层的反驳点",
+          "合规审计要求每笔账务流水至少保留 7 年且不可篡改",
+          "涉及并发或状态机流转时直接给可落地的 Go 或 SQL 片段",
+          "禁止 ASCII 流程图和空泛概念口号",
+          "单集群峰值 TPS 按 6500 估算",
+          "对账 T+1 窗口必须在凌晨 4 点前跑完",
+          "金融专有云环境连不了公网，禁止引入任何依赖 ZooKeeper 运维的中间件"
+        ],
+        "summary_prose": "已讨论主题: 跨境支付清算 Staff Backend Engineer 面试准备；高一致性多币种账务与清结算核心设计；复式记账守恒与单表原子状态跃迁；热点账户缓冲子户与异步汇总入账 | 关键约束/决策: 评估需覆盖真实业务边界条件、异常回滚、观测告警指标和团队落地成本；预备面试官连续追问两层的反驳点；合规审计要求每笔账务流水至少保留 7 年且不可篡改 | 重点反馈: 明确要求可落地的 Go/SQL 片段，拒绝 ASCII 流程图和空泛概念；关注真实业务边界条件、异常回滚、观测告警和团队落地成本；主动提出多币种汇率锁定期跨结算日的汇兑损益科目问题 | 待跟进问题: 通道层未知状态超时时主动查单补偿与原请求链路如何防双重入账？；批量文件断点续跑如何保证重试结果严格幂等？"
+      },
+      "rolling_summary_usage": {
+        "prompt_tokens": 10962,
+        "completion_tokens": 4153,
+        "total_tokens": 15115
+      },
+      "budgets": [
+        {
+          "capacity_tokens": 3000,
+          "active_constraints_total": 6,
+          "legacy_retained_count": 1,
+          "legacy_retention_rate": 0.1667,
+          "legacy_retained_ids": [
+            "BE_C1_ROLE"
+          ],
+          "legacy_final_tokens": 2276,
+          "c9_retained_count": 6,
+          "c9_retention_rate": 1.0,
+          "c9_retained_ids": [
+            "BE_C1_ROLE",
+            "BE_C2_FORMAT",
+            "BE_C3_AUDIT_TPS",
+            "BE_C5_EXCLUSION",
+            "BE_C6_NEW_OUTBOX",
+            "BE_C7_CIRCUIT"
+          ],
+          "c9_missed_ids": [],
+          "c9_final_tokens": 2751,
+          "token_compression_ratio": 2.4976,
+          "token_savings_pct": 59.96
+        },
+        {
+          "capacity_tokens": 4200,
+          "active_constraints_total": 6,
+          "legacy_retained_count": 1,
+          "legacy_retention_rate": 0.1667,
+          "legacy_retained_ids": [
+            "BE_C1_ROLE"
+          ],
+          "legacy_final_tokens": 2276,
+          "c9_retained_count": 6,
+          "c9_retention_rate": 1.0,
+          "c9_retained_ids": [
+            "BE_C1_ROLE",
+            "BE_C2_FORMAT",
+            "BE_C3_AUDIT_TPS",
+            "BE_C5_EXCLUSION",
+            "BE_C6_NEW_OUTBOX",
+            "BE_C7_CIRCUIT"
+          ],
+          "c9_missed_ids": [],
+          "c9_final_tokens": 2751,
+          "token_compression_ratio": 2.4976,
+          "token_savings_pct": 59.96
+        }
+      ]
+    }
+  ]
+}

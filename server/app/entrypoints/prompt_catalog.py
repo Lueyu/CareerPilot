@@ -500,6 +500,9 @@ def register_default_prompts(registry: PromptRegistry) -> PromptRegistry:
     )
     for spec in specs:
         registry.register(spec)
+    from app.entrypoints.prompt_catalog_wave6 import register_wave6_prompt_bundles
+
+    register_wave6_prompt_bundles(registry)
     return registry
 
 

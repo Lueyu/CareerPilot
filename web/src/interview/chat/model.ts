@@ -94,42 +94,67 @@ export type SessionActiveMode = "free" | "interview" | "mock" | "project";
 export interface MockConditionalState {
   mode?: "mock_adaptive" | string;
   step: number;
-  transition:
+  transition?:
     | "STAGE_INIT"
     | "HOLD_FOR_CLARIFICATION"
     | "GIVE_SCAFFOLD_HINT"
     | "PROBE_DEEP_FOLLOWUP"
+    | "STAGE_CAP_REACHED"
     | "CONVERGE_TO_REPORT"
     | "READY_NEXT_STAGE"
     | string;
-  badge_code: string;
+  badge_code?: string;
+  signal_source?: string;
   title_zh: string;
   title_en: string;
   reason_zh: string;
   reason_en: string;
-  followup_count: number;
-  hints_given: number;
+  coach_title_zh?: string;
+  coach_title_en?: string;
+  coach_reason_zh?: string;
+  coach_reason_en?: string;
+  followup_count?: number;
+  hints_given?: number;
+  clarify_count?: number;
   allow_same_stage_reanswer?: boolean;
+  can_converge?: boolean;
   signals?: Record<string, unknown>;
+  _debug?: {
+    transition?: string;
+    badge_code?: string;
+    signal_source?: string;
+    signals?: Record<string, unknown>;
+  };
 }
 
 export interface ProjectSubagentState {
   mode?: "project_subagent" | string;
-  revision: number;
+  revision?: number;
   project_id?: number | null;
-  transition:
+  transition?:
     | "REQUIRE_PROJECT_BINDING"
     | "LOCATE_ENTRY_SYMBOLS"
     | "TRACE_CALL_CHAIN"
     | "PROPOSE_GAP_REMEDIATION"
     | "SYNTHESIZE_STAR_DEFENSE"
     | string;
-  badge_code: string;
+  badge_code?: string;
+  signal_source?: string;
   title_zh: string;
   title_en: string;
   reason_zh: string;
   reason_en: string;
+  coach_title_zh?: string;
+  coach_title_en?: string;
+  coach_reason_zh?: string;
+  coach_reason_en?: string;
   signals?: Record<string, unknown>;
+  _debug?: {
+    transition?: string;
+    badge_code?: string;
+    signal_source?: string;
+    signals?: Record<string, unknown>;
+  };
 }
 
 export interface WorkflowRun {

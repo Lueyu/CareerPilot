@@ -10,13 +10,14 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_workspace
+from app.api.deps import get_workspace, get_workspace_principal
 from app.db import get_session
+from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.platform.i18n.generation import with_output_language
 from app.platform.i18n.core import message as localized_message
 from app.models import MemoryItem, Workspace
 from app.domains.bank.review_memory import BANK_REVIEW_FEEDBACK_TYPE, review_feedback_eligible
-from app.ai.llm.adapter import AgentAdapter, prompt_messages
+from app.ai.llm.adapter import AgentAdapter, get_llm_config, prompt_messages
 from app.ai.memory.long_term import (
     AUTONOMOUS_WRITABLE_TYPES,
     CORE_MEMORY_TOKEN_BUDGET,
@@ -119,11 +120,101 @@ def _personalization_reason(memory: MemoryItem) -> str | None:
     return "来源已变化，需要复核" if memory.freshness != "CURRENT" else "尚未确认或已被替代"
 
 
+_INTERNAL_MEMORY_META_KEYS = frozenset(
+    {
+        "slot",
+        "semantic_topic",
+        "nli_decision",
+        "nli_rationale",
+        "nli_confidence",
+        "nli_mode",
+        "nli_version",
+        "cosine_similarity",
+        "extract_confidence",
+        "extractor_version",
+        "evidence_quote",
+    }
+)
+
+
+def _include_memory_debug(principal: object, workspace_id: int) -> bool:
+    if not isinstance(principal, AuthenticatedPrincipal):
+        return True
+    return principal.can_view_developer_diagnostics(workspace_id)
+
+
+def _scrub_memory_meta(meta: dict | None, *, include_debug: bool) -> dict | None:
+    if meta is None:
+        return None
+    if include_debug:
+        return dict(meta)
+    return {k: v for k, v in meta.items() if k not in _INTERNAL_MEMORY_META_KEYS}
+
+
+def _memory_debug_payload(m: MemoryItem) -> dict:
+    raw_meta = m.meta if isinstance(m.meta, dict) else {}
+    dbg = {
+        k: raw_meta[k]
+        for k in (
+            "slot",
+            "semantic_topic",
+            "nli_decision",
+            "nli_rationale",
+            "nli_confidence",
+            "nli_mode",
+            "nli_version",
+            "cosine_similarity",
+            "extractor_version",
+            "evidence_quote",
+        )
+        if k in raw_meta
+    }
+    if m.extract_confidence is not None:
+        dbg["extract_confidence"] = m.extract_confidence
+    return dbg
+
+
+def _serialize_memory_item(m: MemoryItem, *, include_debug: bool) -> dict:
+    item = {
+        "id": m.id,
+        "mtype": m.mtype,
+        "content": m.content,
+        "tier": getattr(m, "tier", MemoryItem.TIER_LONG_TERM),
+        "slot_key": (getattr(m, "slot_key", None) or (m.meta or {}).get("slot")) if include_debug else None,
+        "importance": float(getattr(m, "importance", 0.8) or 0.8),
+        "expires_at": m.expires_at.isoformat() if getattr(m, "expires_at", None) else None,
+        "mention_count": int(getattr(m, "mention_count", 1) or 1),
+        "source": m.source,
+        "source_ref": m.source_ref,
+        "extract_confidence": m.extract_confidence if include_debug else None,
+        "status": m.status,
+        "revision": m.revision,
+        "freshness": m.freshness,
+        "eligible_for_personalization": eligible(m),
+        "ineligible_reason": _personalization_reason(m),
+        "eligible_for_bank_generation": review_feedback_eligible(m),
+        "meta": _scrub_memory_meta(m.meta, include_debug=include_debug),
+        "supersedes_id": m.supersedes_id or (m.meta or {}).get("supersedes_id"),
+        "superseded_by": m.superseded_by,
+        "created_at": m.created_at.isoformat(),
+        "updated_at": m.updated_at.isoformat() if getattr(m, "updated_at", None) else m.created_at.isoformat(),
+        "confirmed_at": m.confirmed_at.isoformat() if m.confirmed_at else None,
+    }
+    if include_debug:
+        item["_debug"] = _memory_debug_payload(m)
+    return item
+
+
 @router.get("/memory")
 async def list_memory(
     ws: Workspace = Depends(get_workspace),
     session: AsyncSession = Depends(get_session),
+    principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
 ):
+    effective_principal = (
+        principal if isinstance(principal, AuthenticatedPrincipal) else getattr(ws, "_auth_principal", None)
+    )
+    include_debug = _include_memory_debug(effective_principal, ws.id)
     items = (
         await session.execute(
             select(MemoryItem)
@@ -133,7 +224,7 @@ async def list_memory(
     ).scalars().all()
     core_used = estimate_core_memory_tokens(items)
     return {
-        "items": [_serialize_memory(m) for m in items],
+        "items": [_serialize_memory_item(m, include_debug=include_debug) for m in items],
         "core_budget": {
             "used_tokens": core_used,
             "limit_tokens": CORE_MEMORY_TOKEN_BUDGET,
@@ -440,18 +531,38 @@ async def import_dialog(
     req: ImportDialogReq,
     ws: Workspace = Depends(get_workspace),
     session: AsyncSession = Depends(get_session),
+    principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
 ):
     """导入对话 → 提取候选记忆(存为 CANDIDATE, 用户确认后转 ACTIVE)。"""
     text = req.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="text required")
 
+    effective_principal = (
+        principal if isinstance(principal, AuthenticatedPrincipal) else getattr(ws, "_auth_principal", None)
+    )
+    include_debug = _include_memory_debug(effective_principal, ws.id)
     candidates = await _extract_memories(text, billing_scope=BillingScope(ws.id, "memory:extract"))
+    nli_adapter: AgentAdapter | None = None
+    nli_cfg: dict | None = None
+    probe_adapter = AgentAdapter()
+    if probe_adapter.active:
+        try:
+            cfg = await get_llm_config()
+            if isinstance(cfg, dict) and cfg.get("model"):
+                nli_adapter = probe_adapter
+                nli_cfg = {**cfg, "thinking": "disabled"}
+        except Exception:
+            nli_adapter = None
+            nli_cfg = None
     await persist_extracted_candidates(
         session,
         ws.id,
         candidates,
         source="DIALOG_IMPORT",
+        adapter=nli_adapter,
+        llm_config=nli_cfg,
+        billing_scope=BillingScope(ws.id, "memory:nli:import"),
     )
     await session.commit()
 
@@ -462,20 +573,21 @@ async def import_dialog(
             ).order_by(MemoryItem.id.desc())
         )
     ).scalars().all()
-    return {
-        "candidates": [
-            {
-                "id": m.id,
-                "mtype": m.mtype,
-                "content": m.content,
-                "extract_confidence": m.extract_confidence,
-                "status": m.status,
-                "supersedes_id": m.supersedes_id or (m.meta or {}).get("supersedes_id"),
-                "meta": m.meta,
-            }
-            for m in items
-        ]
-    }
+    out_candidates = []
+    for m in items:
+        row = {
+            "id": m.id,
+            "mtype": m.mtype,
+            "content": m.content,
+            "extract_confidence": m.extract_confidence if include_debug else None,
+            "status": m.status,
+            "supersedes_id": m.supersedes_id or (m.meta or {}).get("supersedes_id"),
+            "meta": _scrub_memory_meta(m.meta, include_debug=include_debug),
+        }
+        if include_debug:
+            row["_debug"] = _memory_debug_payload(m)
+        out_candidates.append(row)
+    return {"candidates": out_candidates}
 
 
 MTYPE_RULES = [

@@ -1,4 +1,4 @@
-"""RAG 检索模式上下文、结构化 Markdown/代码行号切块与确定性兼容向量接口。"""
+"""RAG 检索模式上下文与结构化 Markdown/代码行号切块工具。"""
 from __future__ import annotations
 
 import ast
@@ -7,12 +7,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import contextvars
 from dataclasses import dataclass
-import hashlib
-import math
 import re
 from typing import Any, Literal
-
-import jieba
 
 from app.ai.rag.knowledge_indexer import build_small_to_big_chunks
 
@@ -80,24 +76,6 @@ def using_retrieval_mode(mode: RetrievalMode) -> Iterator[None]:
         yield
     finally:
         _RETRIEVAL_MODE_VAR.reset(tok)
-
-
-def embed_text_256(text_input: str) -> list[float]:
-    """Pure char/word n-gram feature-hashing shim retained ONLY for legacy B2 `intent_router.py` prototypes."""
-    src = (text_input or "").strip().casefold()
-    if not src:
-        return [0.0] * 256
-    vec = [0.0] * 256
-    tokens = [t.strip() for t in jieba.cut_for_search(src) if len(t.strip()) >= 2]
-    compact = re.sub(r"\s+", "", src)
-    grams = [compact[i : i + 3] for i in range(max(0, len(compact) - 2))][:128]
-    for feat, weight in ([*( (t, 1.4) for t in tokens ), *( (g, 0.8) for g in grams )]):
-        digest = hashlib.blake2b(feat.encode("utf-8"), digest_size=4).digest()
-        idx = int.from_bytes(digest[:2], "little") % 256
-        sign = 1.0 if (digest[2] & 1) == 0 else -1.0
-        vec[idx] += sign * weight
-    norm = math.sqrt(sum(v * v for v in vec))
-    return [v / norm for v in vec] if norm > 1e-12 else vec
 
 
 @dataclass(slots=True)

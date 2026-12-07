@@ -1,0 +1,453 @@
+{
+  "date": "2026-12-06",
+  "timestamp_utc": "2026-12-06T16:55:58.784965+00:00",
+  "benchmark": "c8_memory_nli_v1",
+  "issue_id": "C8",
+  "wave": "Wave 6",
+  "dataset_sha256": "39903cfc286a30dd3909bac7e9014c0df7ec8f86dc4cb874bd43752031b84352",
+  "total_cases": 28,
+  "environment": {
+    "llm_provider": "gateway",
+    "llm_model": "deepseek-v4-flash",
+    "thinking_mode": "disabled",
+    "llm_calls_total": 27,
+    "llm_calls_extract": 16,
+    "llm_calls_nli": 11,
+    "thinking_disabled_verified_calls": 27,
+    "total_usage": {
+      "prompt_tokens": 22425,
+      "completion_tokens": 2834,
+      "total_tokens": 25259
+    },
+    "embedding_model": "BAAI/bge-small-zh-v1.5",
+    "embedding_dim": 512,
+    "extractor_version": "c8-v2",
+    "nli_version": "c8-nli-v1",
+    "isolated_temp_db": "careerpilot_c8bench_20261207_005508_7a05a0_test",
+    "pgvector_seeded_active_vectors": 6
+  },
+  "summary": {
+    "extraction": {
+      "total": 16,
+      "passed": 16,
+      "accuracy": 1.0,
+      "positive_recall": 1.0,
+      "negative_rejection_precision": 1.0,
+      "latency_mean_ms": 1999.8,
+      "latency_p50_ms": 1638.9,
+      "latency_p95_ms": 3679.5
+    },
+    "pgvector_hnsw_nli": {
+      "total": 12,
+      "passed": 12,
+      "overall_accuracy": 1.0,
+      "decision_accuracy": 1.0,
+      "target_id_accuracy": 1.0,
+      "hnsw_top1_recall": 1.0,
+      "hnsw_top5_recall": 1.0,
+      "per_class": {
+        "SUPERSEDE": {
+          "total": 5,
+          "passed": 5
+        },
+        "NOOP": {
+          "total": 4,
+          "passed": 4
+        },
+        "ADD": {
+          "total": 3,
+          "passed": 3
+        }
+      },
+      "latency_mean_ms": 1092.1,
+      "latency_p50_ms": 1324.9,
+      "latency_p95_ms": 1508.2
+    },
+    "e2e_persistence_check": {
+      "candidate_supersedes_linked": true,
+      "candidate_embedding_512_persisted": true
+    }
+  },
+  "extraction_cases": [
+    {
+      "id": "E01_CLINICAL_IMAGING",
+      "industry": "healthcare",
+      "expect_extract": true,
+      "extracted_count": 2,
+      "extracted_types": [
+        "DomainBackground",
+        "CareerGoal"
+      ],
+      "semantic_topics": [
+        "medical_imaging_work_experience",
+        "career_transition_target_role"
+      ],
+      "passed": true,
+      "latency_ms": 3679.5
+    },
+    {
+      "id": "E02_QUANT_FINANCE",
+      "industry": "finance",
+      "expect_extract": true,
+      "extracted_count": 3,
+      "extracted_types": [
+        "DomainBackground",
+        "KnowledgeGapSignal",
+        "KnowledgeGapSignal"
+      ],
+      "semantic_topics": [
+        "cta_futures_strategy_background",
+        "gap_llm_rlhf_alignment",
+        "gap_llm_inference_acceleration"
+      ],
+      "passed": true,
+      "latency_ms": 1638.9
+    },
+    {
+      "id": "E03_LEGAL_COMPLIANCE",
+      "industry": "legal",
+      "expect_extract": true,
+      "extracted_count": 2,
+      "extracted_types": [
+        "DomainBackground",
+        "Preference"
+      ],
+      "semantic_topics": [
+        "domain_cross_border_data_compliance_lawyer",
+        "pref_explanation_style_avoid_assembly"
+      ],
+      "passed": true,
+      "latency_ms": 7223.1
+    },
+    {
+      "id": "E04_BATTERY_MANUFACTURING",
+      "industry": "manufacturing",
+      "expect_extract": true,
+      "extracted_count": 1,
+      "extracted_types": [
+        "ProjectDecision"
+      ],
+      "semantic_topics": [
+        "proj_scheduling_system"
+      ],
+      "passed": true,
+      "latency_ms": 1330.3
+    },
+    {
+      "id": "E05_ECOMMERCE_GROWTH",
+      "industry": "ecommerce",
+      "expect_extract": true,
+      "extracted_count": 4,
+      "extracted_types": [
+        "Feedback",
+        "CareerGoal",
+        "CareerGoal",
+        "KnowledgeGapSignal"
+      ],
+      "semantic_topics": [
+        "interview_feedback_attribution_analysis",
+        "career_target_role",
+        "career_target_city",
+        "skill_funnel_quantification"
+      ],
+      "passed": true,
+      "latency_ms": 2541.3
+    },
+    {
+      "id": "E06_AUTOMOTIVE_EMBEDDED",
+      "industry": "automotive",
+      "expect_extract": true,
+      "extracted_count": 1,
+      "extracted_types": [
+        "ProjectDecision"
+      ],
+      "semantic_topics": [
+        "proj_vehicle_communication_bus"
+      ],
+      "passed": true,
+      "latency_ms": 1339.0
+    },
+    {
+      "id": "E07_COMMUTE_MICRO_LEARNING",
+      "industry": "edtech",
+      "expect_extract": true,
+      "extracted_count": 1,
+      "extracted_types": [
+        "Preference"
+      ],
+      "semantic_topics": [
+        "pref_practice_time_constraint"
+      ],
+      "passed": true,
+      "latency_ms": 1901.8
+    },
+    {
+      "id": "E08_BIOTECH_PHARMA",
+      "industry": "biotech",
+      "expect_extract": true,
+      "extracted_count": 2,
+      "extracted_types": [
+        "DomainBackground",
+        "CareerGoal"
+      ],
+      "semantic_topics": [
+        "education_phd_computational_biology",
+        "career_target_role"
+      ],
+      "passed": true,
+      "latency_ms": 1627.7
+    },
+    {
+      "id": "E09_CIVIL_TO_TECH",
+      "industry": "construction",
+      "expect_extract": true,
+      "extracted_count": 3,
+      "extracted_types": [
+        "DomainBackground",
+        "KnowledgeGapSignal",
+        "Preference"
+      ],
+      "semantic_topics": [
+        "career_transition_from_architecture",
+        "knowledge_gap_distributed_transaction_lock",
+        "pref_explanation_style_life_analogy"
+      ],
+      "passed": true,
+      "latency_ms": 2187.4
+    },
+    {
+      "id": "E10_B2B_SAAS_FEEDBACK",
+      "industry": "saas",
+      "expect_extract": true,
+      "extracted_count": 2,
+      "extracted_types": [
+        "Feedback",
+        "CareerGoal"
+      ],
+      "semantic_topics": [
+        "interview_feedback_business_perspective",
+        "career_target_role"
+      ],
+      "passed": true,
+      "latency_ms": 1829.5
+    },
+    {
+      "id": "E11_BILINGUAL_SINGAPORE",
+      "industry": "cloud_infra",
+      "expect_extract": true,
+      "extracted_count": 2,
+      "extracted_types": [
+        "CareerGoal",
+        "Preference"
+      ],
+      "semantic_topics": [
+        "career_target_role",
+        "pref_explanation_style"
+      ],
+      "passed": true,
+      "latency_ms": 1637.3
+    },
+    {
+      "id": "E12_GAMING_ENGINE",
+      "industry": "gaming",
+      "expect_extract": true,
+      "extracted_count": 2,
+      "extracted_types": [
+        "ProjectDecision",
+        "KnowledgeGapSignal"
+      ],
+      "semantic_topics": [
+        "proj_hot_update_pipeline",
+        "distributed_state_sync"
+      ],
+      "passed": true,
+      "latency_ms": 1928.8
+    },
+    {
+      "id": "E13_NEG_PG_MVCC",
+      "industry": "negative_control",
+      "expect_extract": false,
+      "extracted_count": 0,
+      "extracted_types": [],
+      "semantic_topics": [],
+      "passed": true,
+      "latency_ms": 740.8
+    },
+    {
+      "id": "E14_NEG_SHARPE_RATIO",
+      "industry": "negative_control",
+      "expect_extract": false,
+      "extracted_count": 0,
+      "extracted_types": [],
+      "semantic_topics": [],
+      "passed": true,
+      "latency_ms": 776.3
+    },
+    {
+      "id": "E15_NEG_GREETING",
+      "industry": "negative_control",
+      "expect_extract": false,
+      "extracted_count": 0,
+      "extracted_types": [],
+      "semantic_topics": [],
+      "passed": true,
+      "latency_ms": 561.5
+    },
+    {
+      "id": "E16_NEG_CLINICAL_TRIAL",
+      "industry": "negative_control",
+      "expect_extract": false,
+      "extracted_count": 0,
+      "extracted_types": [],
+      "semantic_topics": [],
+      "passed": true,
+      "latency_ms": 1054.0
+    }
+  ],
+  "nli_cases": [
+    {
+      "id": "N01_SUPERSEDE_SCHEDULE",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "expected_target_id": 1,
+      "actual_target_id": 1,
+      "top_neighbor_id": 1,
+      "top_cosine_sim": 0.819,
+      "mode": "llm_json_object",
+      "passed": true,
+      "latency_ms": 1576.3
+    },
+    {
+      "id": "N02_SUPERSEDE_RESIGNED",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "expected_target_id": 2,
+      "actual_target_id": 2,
+      "top_neighbor_id": 2,
+      "top_cosine_sim": 0.6686,
+      "mode": "llm_json_object",
+      "passed": true,
+      "latency_ms": 1178.5
+    },
+    {
+      "id": "N03_SUPERSEDE_OVERSEAS",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "expected_target_id": 3,
+      "actual_target_id": 3,
+      "top_neighbor_id": 3,
+      "top_cosine_sim": 0.7135,
+      "mode": "llm_json_object",
+      "passed": true,
+      "latency_ms": 1324.9
+    },
+    {
+      "id": "N04_SUPERSEDE_TRACING_STACK",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "expected_target_id": 4,
+      "actual_target_id": 4,
+      "top_neighbor_id": 4,
+      "top_cosine_sim": 0.6748,
+      "mode": "llm_json_object",
+      "passed": true,
+      "latency_ms": 1473.6
+    },
+    {
+      "id": "N05_SUPERSEDE_CRITIQUE_TONE",
+      "expected_decision": "SUPERSEDE",
+      "actual_decision": "SUPERSEDE",
+      "expected_target_id": 5,
+      "actual_target_id": 5,
+      "top_neighbor_id": 5,
+      "top_cosine_sim": 0.7758,
+      "mode": "llm_json_object",
+      "passed": true,
+      "latency_ms": 1414.9
+    },
+    {
+      "id": "N06_NOOP_SCHEDULE_PARAPHRASE",
+      "expected_decision": "NOOP",
+      "actual_decision": "NOOP",
+      "expected_target_id": 1,
+      "actual_target_id": 1,
+      "top_neighbor_id": 1,
+      "top_cosine_sim": 0.9113,
+      "mode": "llm_json_object",
+      "passed": true,
+      "latency_ms": 1062.4
+    },
+    {
+      "id": "N07_NOOP_GEO_PARAPHRASE",
+      "expected_decision": "NOOP",
+      "actual_decision": "NOOP",
+      "expected_target_id": 3,
+      "actual_target_id": 3,
+      "top_neighbor_id": 3,
+      "top_cosine_sim": 0.7962,
+      "mode": "llm_json_object",
+      "passed": true,
+      "latency_ms": 1082.3
+    },
+    {
+      "id": "N08_NOOP_VRAM_PARAPHRASE",
+      "expected_decision": "NOOP",
+      "actual_decision": "NOOP",
+      "expected_target_id": 6,
+      "actual_target_id": 6,
+      "top_neighbor_id": 6,
+      "top_cosine_sim": 0.8067,
+      "mode": "llm_json_object",
+      "passed": true,
+      "latency_ms": 1338.5
+    },
+    {
+      "id": "N09_NOOP_TRACING_PARAPHRASE",
+      "expected_decision": "NOOP",
+      "actual_decision": "NOOP",
+      "expected_target_id": 4,
+      "actual_target_id": 4,
+      "top_neighbor_id": 4,
+      "top_cosine_sim": 0.8702,
+      "mode": "llm_json_object",
+      "passed": true,
+      "latency_ms": 1508.2
+    },
+    {
+      "id": "N10_ADD_REVIEW_CHECKLIST",
+      "expected_decision": "ADD",
+      "actual_decision": "ADD",
+      "expected_target_id": null,
+      "actual_target_id": null,
+      "top_neighbor_id": 1,
+      "top_cosine_sim": 0.6623,
+      "mode": "llm_json_object",
+      "passed": true,
+      "latency_ms": 1122.7
+    },
+    {
+      "id": "N11_ADD_ETHICS_APPROVAL",
+      "expected_decision": "ADD",
+      "actual_decision": "ADD",
+      "expected_target_id": null,
+      "actual_target_id": null,
+      "top_neighbor_id": 2,
+      "top_cosine_sim": 0.4823,
+      "mode": "below_threshold",
+      "passed": true,
+      "latency_ms": 11.3
+    },
+    {
+      "id": "N12_ADD_AUDIT_RETENTION",
+      "expected_decision": "ADD",
+      "actual_decision": "ADD",
+      "expected_target_id": null,
+      "actual_target_id": null,
+      "top_neighbor_id": 2,
+      "top_cosine_sim": 0.4874,
+      "mode": "below_threshold",
+      "passed": true,
+      "latency_ms": 11.3
+    }
+  ]
+}

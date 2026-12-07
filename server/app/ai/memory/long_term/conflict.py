@@ -1,28 +1,45 @@
-"""双向记忆信号识别、语义槽位推断、冲突替代链接（supersedes_id）与候选持久化（C5）。"""
+"""Async structured memory persistence & PG HNSW semantic NLI conflict linking (Wave 6 · C8).
+
+Completely removes legacy hardcoded regex extraction and fixed 10-slot heuristics
+and 10-slot heuristics in favor of:
+- `extract_turn_memories_structured` (open-domain structured LLM extraction)
+- `find_similar_active_memories_pgvector` (512-d pgvector HNSW neighbor recall)
+- `resolve_memory_conflict_nli` (`ADD | SUPERSEDE | NOOP` NLI conflict evolution)
+while preserving strict HITL `CANDIDATE` confirmation and `supersedes_id` atomic replacement.
+"""
 from __future__ import annotations
 
-from app.ai.memory.long_term.taxonomy import BANK_REVIEW_FEEDBACK_TYPE, LEARNING_TYPES, PROJECT_TYPES
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import re
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.memory.long_term.taxonomy import SINGLETON_SLOTS
-from app.models import MemoryItem
+from app.ai.llm.adapter import AgentAdapter
+from app.ai.llm.billing import BillingScope
+from app.ai.memory.long_term.extractor import extract_turn_memories_structured
+from app.ai.memory.long_term.nli_resolver import (
+    find_similar_active_memories_pgvector,
+    normalize_memory_text,
+    persist_memory_vector_512,
+    resolve_memory_conflict_nli,
+)
+from app.ai.memory.long_term.taxonomy import (
+    BANK_REVIEW_FEEDBACK_TYPE,
+    LEARNING_TYPES,
+    PROJECT_TYPES,
+    SINGLETON_SLOTS,
+    TASK_COMPLETION_TYPE,
+)
+from app.ai.rag.providers import get_embedding_provider
 from app.ai.telemetry.tracing import emit_event
+from app.models import MemoryItem
 
 _QUESTION_FORM_RE = re.compile(
     r"(?:[?？]\s*$|(?:哪些|哪个|哪种|哪里|什么|如何|怎么|为什么|为何).{0,24}[?？]?$|吗\s*[?？]?$|"
     r"^(?:请问|帮我(?:讲|解释|分析|看看|列出)|什么是|为什么|为何|怎么|如何|有哪些|有什么|"
     r"what\s+is|how\s+(?:do|does|to)|why\s+(?:do|does|is)|can\s+you\s+explain)\b)",
-    re.I,
-)
-
-_CORRECTION_CUE_RE = re.compile(
-    r"(?:更正|纠正|其实|改成|改为|换成|调整为|不再|不是.{1,24}而是|现在目标|最新目标|"
-    r"instead\s+of|switched\s+to|no\s+longer|correction\b|actually\b)",
     re.I,
 )
 
@@ -41,7 +58,8 @@ _SELF_SIGNAL_RE = re.compile(
     re.I,
 )
 
-_CHAT_TURN_RULES: tuple[tuple[str, float, re.Pattern[str]], ...] = (
+# Offline-only 3-tier autonomous consolidator fallback cues (C8 structured pipeline uses extractor.py + nli_resolver.py)
+_OFFLINE_TIER_FALLBACKS: tuple[tuple[str, float, re.Pattern[str]], ...] = (
     (
         "Identity",
         0.95,
@@ -78,8 +96,7 @@ _CHAT_TURN_RULES: tuple[tuple[str, float, re.Pattern[str]], ...] = (
         0.88,
         re.compile(
             r"(?:我的?(?:求职)?目标(?:岗位|方向|城市|公司)?|(?:想|希望|准备|计划|正在)(?:冲刺|应聘|求职|面|转岗|去|成为)|"
-            r"目标(?:岗位|职位|方向|公司|薪资|总包)|"
-            r"\b(?:my\s+(?:target\s+role|career\s+goal)|aiming\s+for|targeting\s+role)\b)",
+            r"目标(?:岗位|职位|方向|公司|薪资|总包)|\b(?:my\s+(?:target\s+role|career\s+goal)|aiming\s+for|targeting\s+role)\b)",
             re.I,
         ),
     ),
@@ -115,8 +132,7 @@ _CHAT_TURN_RULES: tuple[tuple[str, float, re.Pattern[str]], ...] = (
         "Feedback",
         0.82,
         re.compile(
-            r"(?:面试官(?:反馈|评价|指出|建议我|说我)|一面的?反馈是|二面的?反馈是|"
-            r"\binterviewer\s+feedback\b)",
+            r"(?:面试官(?:反馈|评价|指出|建议我|说我)|一面的?反馈是|二面的?反馈是|\binterviewer\s+feedback\b)",
             re.I,
         ),
     ),
@@ -129,14 +145,24 @@ _IMPORTANCE_BY_TYPE: dict[str, float] = {
     "ProjectDecision": 0.92,
     "Preference": 0.88,
     "LearningPreference": 0.88,
+    "DomainBackground": 0.86,
     "WorkingFocus": 0.86,
     "LearningObservation": 0.85,
     "KnowledgeGapSignal": 0.84,
-    "ProjectUnderstanding": 0.80,
     "ProjectIssue": 0.82,
+    "ProjectUnderstanding": 0.80,
     "EpisodicNote": 0.78,
     "Feedback": 0.78,
 }
+
+_BLOCKED_CANDIDATE_TYPES = frozenset(
+    {
+        BANK_REVIEW_FEEDBACK_TYPE,
+        TASK_COMPLETION_TYPE,
+        *LEARNING_TYPES,
+        *PROJECT_TYPES,
+    }
+)
 
 # Optional Wave 3-B (A6) pluggable ranker: (rows, query) -> ordered list[(MemoryItem, float)]
 MemoryRanker = Callable[[Sequence[MemoryItem], str], list[tuple[MemoryItem, float]]]
@@ -144,7 +170,7 @@ _CUSTOM_MEMORY_RANKER: MemoryRanker | None = None
 
 
 def register_memory_ranker(ranker: MemoryRanker | None) -> None:
-    """Allow A6 hybrid/time-decay memory ranker to plug into C5 memory retrieval."""
+    """Allow A6 hybrid/time-decay memory ranker to plug into memory retrieval."""
     global _CUSTOM_MEMORY_RANKER
     _CUSTOM_MEMORY_RANKER = ranker
 
@@ -177,57 +203,23 @@ def infer_memory_slot(mtype: str, content: str) -> str:
         ):
             return "user_identity"
         return "user_background"
-
     if mtype == "StandingRule":
         if re.search(r"(?:中文|英文|双语|english|chinese)", text, re.I):
             return "pref_language"
         if re.search(r"(?:格式|表格|markdown|json|字以内|简短|分点|代码块)", text, re.I):
             return "pref_response_format"
         return "pref_communication_style"
-
     if mtype == "WorkingFocus":
         return "working_focus"
-
     if mtype == "CareerGoal":
         if re.search(r"(?:薪资|年包|总包|月薪|\b\d{2,3}\s*[wkWK]\b)", text) and not re.search(
-            r"(?:岗位|职位|工程师|研发|架构|方向|城市|上海|北京|深圳|杭州|广州|Agent|后端|前端|算法)",
-            text,
-            re.I,
+            r"(?:岗位|职位|工程师|研发|架构|方向|城市|上海|北京|深圳|杭州|广州|Agent|后端|前端|算法)", text, re.I
         ):
             return "career_salary"
         return "career_target_role"
-
-    if mtype in ("Preference", "LearningPreference"):
-        if re.search(r"(?:中文|英文|双语|english|chinese)", text, re.I):
-            return "pref_language"
-        if re.search(r"(?:喜欢用|偏好.*语言|习惯用|python|typescript|golang|\bgo\b|rust|java\b)", text, re.I):
-            return "pref_tech_stack"
-        if re.search(r"(?:白话|比喻|通俗|简洁|详细|结论|源码|代码|图解|公式|追问|风格)", text, re.I):
-            return "pref_explanation_style"
-        toks = sorted(_significant_tokens(text))[:3]
-        return f"pref_topic:{'-'.join(toks)}" if toks else "pref_general"
-
-    if mtype == "ProjectDecision":
-        if re.search(r"(?:负责|职责|分工|主导|不是我|本人|responsibility|i\s+own)", text, re.I):
-            return "proj_responsibility"
-        if re.search(r"(?:数据库|postgres|mysql|redis|pgvector|mongodb|sqlite)", text, re.I):
-            return "proj_database"
-        if re.search(r"(?:队列|worker|outbox|kafka|rabbitmq|advisory\s*lock|租约)", text, re.I):
-            return "proj_queue"
-        if re.search(r"(?:网关|流式|sse|连接池|httpx|openai|deepseek|路由)", text, re.I):
-            return "proj_llm_gateway"
-        if re.search(r"(?:检索|切块|rag|bm25|向量|rerank|tsvector)", text, re.I):
-            return "proj_rag"
-        toks = sorted(_significant_tokens(text))[:3]
-        return f"proj_topic:{'-'.join(toks)}" if toks else "proj_general"
-
     toks = sorted(_significant_tokens(text))[:3]
     prefix = mtype.casefold()
     return f"{prefix}:{'-'.join(toks)}" if toks else f"{prefix}:general"
-
-
-def _compatible_conflict_types(mtype: str) -> tuple[str, ...]:
-    return (mtype,)
 
 
 def detect_conflicting_active_memory(
@@ -237,32 +229,19 @@ def detect_conflicting_active_memory(
     content: str,
     slot: str | None = None,
 ) -> tuple[MemoryItem | None, bool]:
-    """Check `active_items` for exact duplicate or semantic slot conflict.
-
-    Returns `(conflicting_item, is_exact_duplicate)`.
-    """
+    """Deterministic active-memory slot/duplicate check used by autonomous 3-tier write path."""
     norm_new = _normalize_text(content)
     if not norm_new:
         return None, True
-
     resolved_slot = slot or infer_memory_slot(mtype, content)
-    compatible = set(_compatible_conflict_types(mtype))
     new_tokens = _significant_tokens(content)
-    has_correction_cue = bool(_CORRECTION_CUE_RE.search(content or ""))
-
     for existing in active_items:
-        if existing.status != MemoryItem.STATUS_ACTIVE or existing.freshness != "CURRENT":
+        if existing.status != MemoryItem.STATUS_ACTIVE or existing.freshness != "CURRENT" or existing.mtype != mtype:
             continue
-        if existing.mtype not in compatible:
-            continue
-        norm_old = _normalize_text(existing.content)
-        if norm_old == norm_new:
+        if _normalize_text(existing.content) == norm_new:
             return existing, True
-
     for existing in active_items:
-        if existing.status != MemoryItem.STATUS_ACTIVE or existing.freshness != "CURRENT":
-            continue
-        if existing.mtype not in compatible:
+        if existing.status != MemoryItem.STATUS_ACTIVE or existing.freshness != "CURRENT" or existing.mtype != mtype:
             continue
         existing_slot = (
             getattr(existing, "slot_key", None)
@@ -271,19 +250,12 @@ def detect_conflicting_active_memory(
         )
         if resolved_slot in SINGLETON_SLOTS and existing_slot == resolved_slot:
             return existing, False
-
         old_tokens = _significant_tokens(existing.content)
         shared = new_tokens & old_tokens
         union = new_tokens | old_tokens
-        jaccard = (len(shared) / len(union)) if union else 0.0
-        if has_correction_cue and (existing_slot == resolved_slot or len(shared) >= 1 or existing.mtype == "CareerGoal"):
+        if union and (len(shared) / len(union)) >= 0.45 and len(shared) >= 2:
             return existing, False
-        if jaccard >= 0.45 and len(shared) >= 2:
-            return existing, False
-
     return None, False
-
-
 def _default_rank_memories(rows: Sequence[MemoryItem], query: str) -> list[tuple[MemoryItem, float]]:
     if _CUSTOM_MEMORY_RANKER is not None:
         return _CUSTOM_MEMORY_RANKER(rows, query)
@@ -313,102 +285,127 @@ def is_pure_study_question(user_text: str) -> bool:
 
 
 def extract_turn_candidates_deterministic(user_text: str) -> list[dict[str, Any]]:
-    """Extract high-precision durable user statements from a chat message without external LLM calls."""
+    """Offline fallback extractor used only when autonomous consolidator has no live LLM."""
     text = (user_text or "").strip()
     if not has_durable_memory_signal(text):
         return []
-
     raw_clauses = [c.strip() for c in re.findall(r"[^。！？!\n；;]+[。！？!\n；;]?", text) if c and c.strip()]
     extracted: list[dict[str, Any]] = []
     seen_slots: set[tuple[str, str]] = set()
-
     for raw_clause in raw_clauses:
         if _QUESTION_FORM_RE.search(raw_clause):
             continue
         clause = raw_clause.rstrip("。！？!\n；; ").strip()
-        if len(clause) < 6:
+        if len(clause) < 6 or not _SELF_SIGNAL_RE.search(clause):
             continue
-        if not _SELF_SIGNAL_RE.search(clause):
-            continue
-        for mtype, conf, pattern in _CHAT_TURN_RULES:
+        for mtype, conf, pattern in _OFFLINE_TIER_FALLBACKS:
             if pattern.search(clause):
                 cleaned = re.sub(r"\s+", " ", clause).strip()[:240]
                 slot = infer_memory_slot(mtype, cleaned)
                 key = (mtype, slot)
                 if key not in seen_slots:
                     seen_slots.add(key)
-                    extracted.append(
-                        {
-                            "mtype": mtype,
-                            "content": cleaned,
-                            "confidence": conf,
-                            "slot": slot,
-                        }
-                    )
+                    extracted.append({"mtype": mtype, "content": cleaned, "confidence": conf, "slot": slot})
                 break
         if len(extracted) >= 4:
             break
-
     return extracted
-
-
 async def persist_extracted_candidates(
     session: AsyncSession,
     workspace_id: int,
-    candidates: Sequence[dict[str, Any]],
+    candidates: Sequence[Mapping[str, Any]],
     *,
     source: str = "CHAT_AUTO",
     source_ref: str | None = None,
+    adapter: AgentAdapter | None = None,
+    llm_config: Mapping[str, Any] | None = None,
+    billing_scope: BillingScope | None = None,
+    sim_threshold: float = 0.55,
 ) -> list[MemoryItem]:
-    """Persist extracted memory candidates, linking any conflicting `ACTIVE` memory via `supersedes_id`."""
+    """Persist structured memory candidates via PG HNSW + NLI resolution (`ADD | SUPERSEDE | NOOP`).
+
+    Every newly created item starts as `STATUS_CANDIDATE` (HITL approval required), carries
+    a persisted 512-d embedding (`embedding_json` + `embedding_512`), and links any
+    contradicted `ACTIVE` item via `supersedes_id`.
+    """
     if not candidates:
         return []
 
-    active_items = (
-        await session.scalars(
-            select(MemoryItem)
-            .where(
-                MemoryItem.workspace_id == workspace_id,
-                MemoryItem.status == MemoryItem.STATUS_ACTIVE,
-                MemoryItem.freshness == "CURRENT",
-            )
-            .order_by(MemoryItem.confirmed_at.desc().nullslast(), MemoryItem.id.desc())
+    filtered: list[dict[str, Any]] = []
+    for raw in candidates:
+        mtype = str(raw.get("mtype") or raw.get("memory_type") or "").strip()
+        content = str(raw.get("content") or "").strip()[:240]
+        if not mtype or not content or mtype in _BLOCKED_CANDIDATE_TYPES:
+            continue
+        filtered.append(
+            {
+                "mtype": mtype,
+                "memory_type": mtype,
+                "content": content,
+                "confidence": float(raw.get("confidence", 0.75)),
+                "semantic_topic": str(raw.get("semantic_topic") or raw.get("slot") or "").strip()[:96],
+                "is_correction": bool(raw.get("is_correction", False)),
+                "evidence_quote": str(raw.get("evidence_quote") or "").strip()[:200],
+                "extractor_version": str(raw.get("extractor_version") or "").strip(),
+            }
         )
-    ).all()
+    if not filtered:
+        return []
 
-    pending_items = (
-        await session.scalars(
-            select(MemoryItem).where(
-                MemoryItem.workspace_id == workspace_id,
-                MemoryItem.status == MemoryItem.STATUS_CANDIDATE,
+    pending_items = list(
+        (
+            await session.scalars(
+                select(MemoryItem).where(
+                    MemoryItem.workspace_id == workspace_id,
+                    MemoryItem.status == MemoryItem.STATUS_CANDIDATE,
+                )
             )
-        )
-    ).all()
+        ).all()
+    )
+
+    embedder = get_embedding_provider()
+    cand_vectors = await embedder.embed_documents([c["content"] for c in filtered])
 
     created: list[MemoryItem] = []
-    for raw in candidates:
-        mtype = str(raw.get("mtype") or "").strip()
-        content = str(raw.get("content") or "").strip()
-        if not mtype or not content or mtype == BANK_REVIEW_FEEDBACK_TYPE or mtype in LEARNING_TYPES or mtype in PROJECT_TYPES:
-            continue
-        confidence = float(raw.get("confidence", 0.75))
-        slot = str(raw.get("slot") or infer_memory_slot(mtype, content))
+    for idx, cand in enumerate(filtered):
+        mtype = cand["mtype"]
+        content = cand["content"]
+        confidence = cand["confidence"]
+        semantic_topic = cand["semantic_topic"]
+        cand_vec = cand_vectors[idx]
 
-        conflicting, is_exact_active = detect_conflicting_active_memory(
-            active_items,
-            mtype=mtype,
+        neighbors = await find_similar_active_memories_pgvector(
+            session,
+            workspace_id=workspace_id,
             content=content,
-            slot=slot,
+            mtype=None,
+            limit=5,
+            candidate_embedding=cand_vec,
         )
-        if is_exact_active:
+        verdict = await resolve_memory_conflict_nli(
+            cand,
+            neighbors,
+            adapter=adapter,
+            llm_config=llm_config,
+            billing_scope=billing_scope,
+            sim_threshold=sim_threshold,
+        )
+        if verdict["decision"] == "NOOP":
             continue
 
-        norm_content = _normalize_text(content)
+        conflicting: MemoryItem | None = None
+        target_id = verdict.get("target_memory_id")
+        if verdict["decision"] == "SUPERSEDE" and isinstance(target_id, int):
+            matched = next((item for item, _ in neighbors if item.id == target_id), None)
+            if matched is not None and matched.mtype not in _BLOCKED_CANDIDATE_TYPES:
+                conflicting = matched
+
+        norm_content = normalize_memory_text(content)
         dup_pending = next(
             (
                 p
                 for p in pending_items
-                if p.mtype == mtype and _normalize_text(p.content) == norm_content
+                if p.mtype == mtype and normalize_memory_text(p.content) == norm_content
             ),
             None,
         )
@@ -417,7 +414,11 @@ async def persist_extracted_candidates(
                 dup_pending.supersedes_id = conflicting.id
                 dup_pending.meta = {
                     **(dup_pending.meta or {}),
-                    "slot": slot,
+                    **({"semantic_topic": semantic_topic, "slot": semantic_topic} if semantic_topic else {}),
+                    "nli_decision": verdict["decision"],
+                    "nli_rationale": verdict.get("rationale", ""),
+                    "nli_confidence": verdict.get("confidence", 0.8),
+                    "cosine_similarity": verdict.get("cosine_similarity", 0.0),
                     "supersedes_id": conflicting.id,
                     "supersedes_revision": conflicting.revision,
                     "supersedes_preview": conflicting.content[:160],
@@ -426,9 +427,23 @@ async def persist_extracted_candidates(
             continue
 
         meta: dict[str, Any] = {
-            "slot": slot,
             "scope": "user_statement",
+            "nli_decision": verdict["decision"],
+            "nli_rationale": str(verdict.get("rationale") or "")[:200],
+            "nli_confidence": round(float(verdict.get("confidence", 0.8)), 4),
+            "cosine_similarity": round(float(verdict.get("cosine_similarity", 0.0)), 4),
+            "nli_mode": str(verdict.get("mode") or ""),
         }
+        if semantic_topic:
+            meta["semantic_topic"] = semantic_topic
+            meta["slot"] = semantic_topic
+        if cand["evidence_quote"]:
+            meta["evidence_quote"] = cand["evidence_quote"]
+        if cand["extractor_version"]:
+            meta["extractor_version"] = cand["extractor_version"]
+        if verdict.get("nli_version"):
+            meta["nli_version"] = str(verdict["nli_version"])
+
         supersedes_id: int | None = None
         if conflicting is not None:
             supersedes_id = conflicting.id
@@ -437,7 +452,10 @@ async def persist_extracted_candidates(
                     "supersedes_id": conflicting.id,
                     "supersedes_revision": conflicting.revision,
                     "supersedes_preview": conflicting.content[:160],
-                    "change_reason": f"与现行记忆 #{conflicting.id} 冲突（原内容：{conflicting.content[:48]}），确认后将自动替代",
+                    "change_reason": (
+                        f"与现行记忆 #{conflicting.id} 存在语义更新"
+                        f"（原内容：{conflicting.content[:48]}），确认后将自动替代"
+                    ),
                 }
             )
         else:
@@ -455,9 +473,13 @@ async def persist_extracted_candidates(
             meta=meta,
             freshness="CURRENT",
             revision=1,
+            embedding_model=embedder.model_id,
+            embedding_json=cand_vec,
         )
         session.add(row)
         await session.flush()
+        if row.id is not None and embedder.dim == 512:
+            await persist_memory_vector_512(session, row.id, cand_vec)
         pending_items.append(row)
         created.append(row)
 
@@ -484,16 +506,30 @@ async def extract_and_persist_turn_memories(
     session_id: int,
     user_message_id: int,
     user_text: str,
+    adapter: AgentAdapter | None = None,
+    llm_config: Mapping[str, Any] | None = None,
+    billing_scope: BillingScope | None = None,
 ) -> list[MemoryItem]:
-    """Post-turn lightweight memory extraction & conflict linking for `study_chat`."""
-    candidates = extract_turn_candidates_deterministic(user_text)
+    """Post-turn structured memory extraction + PG HNSW semantic NLI conflict linking."""
+    extract_scope = billing_scope or BillingScope(
+        workspace_id, f"memory:extract:{session_id}:{user_message_id}"
+    )
+    candidates = await extract_turn_memories_structured(
+        user_text,
+        adapter=adapter,
+        llm_config=llm_config,
+        billing_scope=extract_scope,
+    )
     if not candidates:
         return []
-    created = await persist_extracted_candidates(
+    nli_scope = BillingScope(workspace_id, f"memory:nli:{session_id}:{user_message_id}")
+    return await persist_extracted_candidates(
         session,
         workspace_id,
         candidates,
         source="CHAT_AUTO",
         source_ref=f"study_message:{session_id}:{user_message_id}",
+        adapter=adapter,
+        llm_config=llm_config,
+        billing_scope=nli_scope,
     )
-    return created

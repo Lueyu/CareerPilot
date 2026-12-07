@@ -1,11 +1,12 @@
-"""第二层双语工程语义原型向量匹配与多工作流冲突检测（B2）。"""
+"""离线神经 ONNX 原型回退评分与多工作流冲突检测（B10，基于本地 BGE ONNX 向量）。"""
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
-from functools import lru_cache
 import re
+import threading
 
-from app.ai.rag import cosine_similarity, embed_text_256
+from app.ai.rag.providers import EmbeddingProvider, cosine_similarity, get_embedding_provider
 
 _SEMANTIC_PROTOTYPES: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] = (
     (
@@ -174,30 +175,72 @@ def _format_alt(key: tuple[str, str, str | None], confidence: float) -> dict[str
     return {"text": label, "why": f"confidence={confidence:.2f}"}
 
 
-@lru_cache(maxsize=1)
-def _prototype_vectors() -> list[tuple[tuple[str, str, str | None], list[list[float]]]]:
-    out = []
+_PROTO_VEC_LOCK = threading.Lock()
+_PROTO_VEC_CACHE: dict[str, list[tuple[tuple[str, str, str | None], list[list[float]]]]] = {}
+
+
+def _prototype_vectors(
+    embedder: EmbeddingProvider | None = None,
+) -> list[tuple[tuple[str, str, str | None], list[list[float]]]]:
+    provider = embedder or get_embedding_provider()
+    cache_key = f"{type(provider).__name__}:{getattr(provider, 'model_id', 'unknown')}"
+    with _PROTO_VEC_LOCK:
+        cached = _PROTO_VEC_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
+    flat_phrases: list[str] = []
+    counts: list[tuple[tuple[str, str, str | None], int]] = []
     for role, act, p_int, phrases in _SEMANTIC_PROTOTYPES:
-        vecs = [embed_text_256(p) for p in phrases]
-        out.append(((role, act, p_int), vecs))
+        counts.append(((role, act, p_int), len(phrases)))
+        flat_phrases.extend(phrases)
+
+    all_vecs = provider.embed_documents_sync(flat_phrases)
+    out: list[tuple[tuple[str, str, str | None], list[list[float]]]] = []
+    cursor = 0
+    for key, count in counts:
+        out.append((key, all_vecs[cursor : cursor + count]))
+        cursor += count
+
+    with _PROTO_VEC_LOCK:
+        _PROTO_VEC_CACHE[cache_key] = out
     return out
 
 
-def _score_semantic_prototypes(question: str) -> list[tuple[tuple[str, str, str | None], float]]:
-    q_vec = embed_text_256(question)
+def _score_with_query_vec(
+    question: str,
+    q_vec: Sequence[float],
+    proto_vecs: Sequence[tuple[tuple[str, str, str | None], Sequence[Sequence[float]]]],
+) -> list[tuple[tuple[str, str, str | None], float]]:
     scores: dict[tuple[str, str, str | None], float] = {}
-    for key, p_vecs in _prototype_vectors():
+    for key, p_vecs in proto_vecs:
         best_cos = max(cosine_similarity(q_vec, pv) for pv in p_vecs)
-        # Calibrate 256d char/token n-gram cosine [0.14, 0.68] -> [0.0, 0.88] so genuine
-        # paraphrases exceed CLARIFICATION_CONFIDENCE_FLOOR (0.55) without exact string overlap.
-        calibrated = min(0.88, max(0.0, (best_cos - 0.14) / 0.54))
+        # Calibrate bge-small-zh-v1.5 cosine [0.53, 0.83] -> [0.0, 0.88] so genuine
+        # paraphrases cross CLARIFICATION_CONFIDENCE_FLOOR (0.55) while domain Q&A stays below.
+        calibrated = min(0.88, max(0.0, (best_cos - 0.53) / 0.30))
         scores[key] = calibrated
 
     for pat, key, boost in _DOMAIN_CUE_BOOSTS:
         if pat.search(question):
-            scores[key] = min(0.95, max(scores.get(key, 0.0), 0.30) + boost)
+            scores[key] = min(0.95, max(scores.get(key, 0.0), 0.28) + boost)
 
     return sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
+
+
+def _score_semantic_prototypes(question: str) -> list[tuple[tuple[str, str, str | None], float]]:
+    embedder = get_embedding_provider()
+    proto_vecs = _prototype_vectors(embedder)
+    q_vec = embedder.embed_query_sync(question)
+    return _score_with_query_vec(question, q_vec, proto_vecs)
+
+
+async def _score_semantic_prototypes_async(
+    question: str,
+) -> list[tuple[tuple[str, str, str | None], float]]:
+    embedder = get_embedding_provider()
+    proto_vecs = await asyncio.to_thread(_prototype_vectors, embedder)
+    q_vec = await embedder.embed_query(question)
+    return _score_with_query_vec(question, q_vec, proto_vecs)
 
 
 def _detect_multi_workflow_conflict(question: str) -> list[tuple[str, str, str | None]]:

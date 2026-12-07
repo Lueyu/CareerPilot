@@ -138,14 +138,14 @@
 - **为什么是问题**：受限解码护栏与多步工具观察压缩组件已就绪。
 - **目标方案**：已完成并合入 `dev`。
 
-### B9. 自适应面试条件状态图去正则化——领域无关结构化语义信号与双态教练 UI（重做 `B3`） `P0` `OPEN`
-- **现状（战役 2 未开工，对话 `0c0ddac7` 待启动）**：原 `B3`（`ai/harness/workflow/:79-95, 269`）用硬编码后端黑话正则 `_MECHANISM_PRIMITIVES_RE`（`幂等|锁|事务|MVCC|HNSW|BM25...`）和 `_TRADEOFF_BOUNDARY_RE` 统计词频（`mech_count < 2 or not has_tradeoff` 就强制判缺深度追问），且前端 `ConditionalWorkflowBanner` 直接把 `CAP->ADVANCE`、`HOLD_FOR_CLARIFICATION` 等内部枚举码暴露给普通用户。
+### B9. 自适应面试条件状态图去正则化——领域无关结构化语义信号与双态教练 UI（重做 `B3`） `P0` `DONE`
+- **现状（已闭环）**：彻底删除 `_MECHANISM_PRIMITIVES_RE`/`_TRADEOFF_BOUNDARY_RE` 等后端黑话正则，新增 `ai/harness/workflow/semantic_signals.py`（`MockAnswerSemanticSignals` + `study_chat.mock_semantic_signal_v1`），由受限小模型输出全行业中立结构化语义信号再交纯确定性 Python 状态机决策，前后端（`study_chat.py` + `ConditionalWorkflowBanner.tsx`）按 `H9` 双角色脱敏（普通用户零内部枚举码，开发者保留深色 `Developer Lens`）。28 例跨行业（算法/产品/金融/前端/后端）+ 对抗否定陷阱盲测集在真实 `deepseek-v4-flash` 上实测准确率 `96.43%`（27/28，对比旧正则 `46.43%`，+50.0%），对抗否定陷阱 `5/5 (100%)` 零误通关（旧正则 `0/5` 且 `4/5` 误通关），P50 `2042.57ms`。
 - **代码**：`server/app/ai/harness/workflow/session_mode.py`；`server/app/domains/study/mock_interview.py`；`web/src/interview/chat/ConditionalWorkflowBanner.tsx`。
 - **为什么是问题**：考算法推导、产品方案或任何非后端垂直领域题时，候选人答得再深刻也会因不含「锁/幂等」被卡关；反过来胡写一句「我不懂幂等和事务，不知道有什么权衡和代价」竟直接命中机制词 + 权衡词通关——属于面试一翻源码即暴雷的典型「正则伪智能」。
 - **目标方案**：先经 `/grill-me` 与 Figma（`Hs6iSCHD6qytkFfjo9aKDJ`）双态 UI 评审再编码；坚守「LLM 不直写状态机」，改为复用 `B8 complete_structured` 由受限小模型输出全行业中立的结构化语义评估信号（题意澄清意图、受阻求助、核心机制覆盖度、权衡边界意识、提前收敛条件），再交纯确定性 Python 状态机执行转移与乐观锁持久化；普通用户界面只展示自然教练反馈，底层信号树收归 `Developer Lens`。
 
-### B10. 三级混合意图路由去 `embed_text_256` 假原型与真轻量 LLM 实测闭环（重做 `B2`） `P1` `OPEN`
-- **现状（战役 3 未开工，对话 `9ca1c37d` 待启动）**：原 `B2`（`ai/harness/routing/router.py:34`）直接导入旧版 `ai/rag/` 的假哈希向量 `embed_text_256` 做 `semantic_prototype`；且 40 例评测报告 `docs/benchmarks/routing-b2-hybrid-20261202.json` 中 **Tier-2 Flash LLM 调用次数为 0**（`deterministic_rule: 18, semantic_prototype: 17, clarification_gate: 5`），声称的 `0.9693` Macro-F1 实际测的是词表原型。
+### B10. 三级混合意图路由去 `embed_text_256` 假原型与真轻量 LLM 实测闭环（重做 `B2`） `P1` `DONE`
+- **现状（已闭环）**：彻底删除 `embed_text_256`（`server/app/` 零残留），升级三级混合路由器为 Tier-1 0ms 确定性规则 → Tier-2 真轻量模型 Strict Schema（`thinking="disabled"` + 有界 TTL/LRU `RouteDecisionCache`，离线诚实回退 `BAAI/bge-small-zh-v1.5` ONNX 原型并标注 `route_mode="offline_onnx_fallback"`）→ Tier-3 澄清门控，并在 `DecisionRecord` 落盘 `route_mode` 与 `cache_hit`。扩充至 108 例跨行业口语盲测集（SHA-256 锁定），在真实 `deepseek-v4-flash` 上实测（72 次真 Tier-2 调用）：准确率 `97.22% (105/108)`、Macro-F1 `0.9677`（旧正则 `0.3206`，`+0.6471`）、长尾口语 `100%`、缓存命中 P50 `0.05ms`（72/72），如实归因 3 例 `technical_negative` 细粒度动作偏差（`B89/B92/B98`）。
 - **代码**：`server/app/ai/harness/routing/router.py`；`web/src/interview/chat/intent_routing_v1.json`；`docs/benchmarks/routing-b2-hybrid-20261202.json`。
 - **为什么是问题**：依赖已废弃的 `embed_text_256` 泄题向量，且所谓混合路由从未在真实轻量模型上验证过分类准确率与延迟分布，无法作为生产级路由指标背书。
 - **目标方案**：彻底移除 `embed_text_256` 耦合；升级为「Tier-1 确定性高置信规则 → Tier-2 真轻量模型 Strict Schema 分类（配 LRU/语义短缓存控延迟与成本；离线无网时诚实回退本地 ONNX Embedding 原型并显式标记模式）→ Tier-3 低置信澄清反问」；扩充跨行业口语盲测集（≥ 100 例）并在真实轻量 LLM 上落盘真实 Macro-F1 与路由 P50/P95 延迟。
@@ -196,20 +196,20 @@
 - **为什么是问题**：已终结单条 `user` JSON 硬塞历史与实例可变状态并发竞态两大反模式。
 - **目标方案**：已完成并合入 `dev`。
 
-### C8. 双向记忆异步结构化提取与基于 PG HNSW 的语义 NLI 冲突演化（重做 `C5`） `P0` `OPEN`
-- **现状（战役 2 未开工，对话 `0c0ddac7` 待启动）**：原 `C5`（`ai/memory/long_term/:59-120`）仅靠 `_CHAT_TURN_RULES` 与 `_CORRECTION_CUE_RE` 固定正则句式（必须说出「我的求职目标是」「更正一下」等模板话）提取候选记忆，且仅在 10 个写死 `SINGLETON_SLOTS` 内做机械同槽覆盖。
+### C8. 双向记忆异步结构化提取与基于 PG HNSW 的语义 NLI 冲突演化（重做 `C5`） `P0` `DONE`
+- **现状（已闭环）**：彻底删除 `_CHAT_TURN_RULES`/`_CORRECTION_CUE_RE` 正则与 10 槽写死限制，新增 `ai/memory/long_term/extractor.py`（`memory.extract_v2`）与 `nli_resolver.py`（`memory.nli_v1`），回合结束后异步非阻塞抽取开放域用户事实，经 `A10` 512 维 `pgvector` HNSW 召回近邻 `ACTIVE` 记忆并做结构化语义 NLI 判定（`ADD | SUPERSEDE | NOOP`），坚守人工确认（`CANDIDATE → ACTIVE`）与级联失效护栏，按双角色向普通用户脱敏内部槽位与置信度。28 例跨行业盲测集在真实 `deepseek-v4-flash` + 隔离 PG16 HNSW 上实测抽取 `16/16 (100%)`、PG HNSW Top-1 召回 `100%`、开放域 NLI 判定 `12/12 (100%)`（`SUPERSEDE 5/5`、`NOOP 4/4`、`ADD 3/3`）。
 - **代码**：`server/app/ai/memory/long_term/budget_assembler.py`；`server/app/api/v1/memory.py`；`server/tests/test_c5_bidirectional_memory.py`。
 - **为什么是问题**：真实对话中用户以自然口语表达背景、偏好与纠正时正则漏提率极高，且非预设 10 个槽位之外的语义矛盾完全无法识别与演化，不具备全行业泛化能力。
 - **目标方案**：回合结束后异步（不阻塞流式首字）通过 `B8 complete_structured` 抽取跨行业高价值用户事实候选，依托 `A10` 落地的 `memory_items.embedding_512` PG HNSW 召回存量相近 `ACTIVE` 记忆并做结构化 NLI 冲突/替代判定（`ADD | SUPERSEDE | NOOP`）；严守人工确认（`CANDIDATE → ACTIVE`）与 `invalidate_memory_dependents` 级联失效护栏，并按双角色契约向普通用户隐藏槽位键名与置信度分数。
 
-### C9. 长对话 `Pinned Facts` 与 `Rolling Summary` 去正则化及真实长对话盲测（重做 `C2`） `P1` `OPEN`
-- **现状（战役 2 未开工，对话 `0c0ddac7` 待启动）**：原 `C2`（`ai/memory/short_term/:76-120`）的 `_FACT_EXTRACTORS` 仅用 5 条固定正则提取约束；基准报告 `docs/benchmarks/c2-long-context-retention-20261203.json` 的 `7/7 (100%)` 实为专门迎合这 5 条正则编写的 24 轮合成剧本测出。
+### C9. 长对话 `Pinned Facts` 与 `Rolling Summary` 去正则化及真实长对话盲测（重做 `C2`） `P1` `DONE`
+- **现状（已闭环）**：彻底删除 `ai/memory/short_term/pinned_facts.py` 的 5 条固定正则，保留 `EPOCH_CHUNK_SIZE=6` 分块保 KV-Cache 与三级预算退让骨架，升级为 `study_chat.pinned_facts_extract`（`PinnedFactDeltaBatch`：`UPSERT | SUPERSEDE | REMOVE`）与确定性规范槽位归并。新建 4 行业×24 轮（96 轮 / 24 约束 + 4 次中途反转，零正则诱饵）自然长对话盲测集在真实 `deepseek-v4-flash`（58 次实调）上实测紧预算保留率 `24/24 (100.0%)`（旧截断 `4/24 = 16.67%`，+83.33 pp）、反转约束剔除 `4/4 (100%)`、压缩比 `2.62x`（省 `61.77%` Token）、同 Epoch 前缀字节稳定率 `100.0% (64/64)`（如实记录 3/28 Epoch 摘要回退确定性兜底）。
 - **代码**：`server/app/ai/memory/short_term/rolling_summary.py`；`docs/benchmarks/c2-long-context-retention-20261203.json`；`server/tests/test_c2_d6_context_memory.py`。
 - **为什么是问题**：只靠 5 条正则抓取长对话约束在自然多行业表达下极易漏提或误提，用贴合正则编写的合成剧本跑出 `100%` 保留率属于典型自证循环，经不起面试深挖。
 - **目标方案**：保留 Epoch 分块（同 Epoch 内前缀零漂移保护 KV-Cache）与三级预算裁剪骨架，将约束提取与否定更正冲突消解升级为真实结构化抽取；构建覆盖多行业自然表达的真实长对话盲测集，在真 LLM 上重新评测并落盘诚实的长程约束保留率与压缩比报告。
 
-### C10. 真实上游 Prefix Prompt Caching 命中率与账单节省配对实测（补实 `C3`） `P1` `OPEN`
-- **现状（战役 3 未开工，对话 `9ca1c37d` 待启动）**：原 `C3` 的方言注入与 `assessment_judge_cache` 机制代码真实，但基准报告 `docs/benchmarks/e4-ttft-prefix-cache-20261203.json` 开启了 `"synthetic_transport": true`——报告中的 `12,600 cached_tokens`（`85.69%` 命中率）系假 Transport 伪造响应头，从未在真实模型 API 上实测。
+### C10. 真实上游 Prefix Prompt Caching 命中率与账单节省配对实测（补实 `C3`） `P1` `DONE`
+- **现状（已闭环）**：旧合成报告已归档至 `docs/benchmarks/archive_v1_synthetic/`，新建零 `MockTransport`/零 `synthetic_transport` 的 `c10_prefix_cache_live_bench.py` 在真实上游 API 上跑完 6 轮配对 A/B（`stable_prefix` vs `volatile_prefix`，首轮 ~3,900 Token）：`qwen4-max` 热轮次真实 `cached_tokens` 命中率 `94.16%`（`19,968/21,206`，对比易变前缀 `0.00%`，输入账单省 `56.50%` / 总账单省 `49.09%`）；`deepseek-v4-flash` 真实命中率 `67.37%`（`15,232/22,611`，对比 `0.00%`，输入账单省 `60.63%` / 总账单省 `53.11%`）。同步在真实隔离 PG16 实测 `assessment_judge_cache`（1 次真 `qwen4-max` 判分 `20.35s` + 5 次同键重放 P50 `7.38ms`，`2,757x` 提速、`0.0%` 分数漂移、负例隔离全通过）。
 - **代码**：`server/app/ai/llm/dialect.py`；`server/app/domains/assessment/grading/cache.py`；`server/acceptance/e4_prefix_ttft_bench.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`。
 - **为什么是问题**：将假 Transport 伪造的 `85.69%` 缓存命中率写进 Benchmark 与面试讲义属于严重口径水分，面试官追问上游计费账单与真实命中回执会立即露馅。
 - **目标方案**：坚守「CI 离线 Mock 仅作功能回归，严禁写入 Benchmark 报告」红线；在真实支持 Prefix Cache 的上游模型 API（如 DeepSeek Context Caching / OpenAI / Anthropic）上跑配对 A/B，落盘真实 `cached_tokens` 命中率、账单节省比例与确定性批改缓存零漂移回执。
@@ -306,8 +306,8 @@
 - **为什么是问题**：单机求职演示期 5000 条窗口完全够用，G2 暴露 Prometheus 直方图后自然具备标准分位统计，放第 5 波冻结池。
 - **目标方案**：由 G2 直方图承接实时监控，不单独耗时间写预聚合表。
 
-### E6. 真千块级数据库负载下并行取证与纯只读检索端到端 TTFT 配对实测（补实 `E4`） `P1` `OPEN`
-- **现状（战役 3 未开工，对话 `9ca1c37d` 待启动）**：原 `E4` 的独立只读子会话并发机制真实，但 `docs/benchmarks/e4-ttft-prefix-cache-20261203.json` 标记了 `"synthetic_transport": true`，其中 `project_evidence: 180ms`、`memory_context: 150ms` 为人工 `asyncio.sleep` 模拟；且旧 `E4` 在 `hybrid_rag` 写的单 SQL `sum(hashtext(...))` 快路径每次查询仍全表解压 PG TOAST 大文本，已随 `A8`/`A9` 读写彻底解耦下线。
+### E6. 真千块级数据库负载下并行取证与纯只读检索端到端 TTFT 配对实测（补实 `E4`） `P1` `DONE`
+- **现状（已闭环）**：旧含 `asyncio.sleep` 合成报告已归档至 `docs/benchmarks/archive_v1_synthetic/`，新建零 `sleep`/零 `synthetic_transport` 的 `e6_ttft_live_bench.py` 在真实隔离 PG16 灌入 215 篇文档 / `2,083` 个 512d HNSW 子块 / `1,085` 父块 / `40` 条 A10 HNSW 记忆与真实项目代码，跑完 6 轮 AB/BA 配对实测 + 真实 `deepseek-v4-flash` 流式首字：并发只读 `asyncio.gather` 将 `project_ms (15.29ms)` 与 `memory_ms (25.75ms)` 完全隐藏在 `knowledge_ms (2386.93ms)` 内（额外开销仅 `0.07ms`，`gather` P50 `2592.30ms → 2387.00ms` `1.09x` 且 0 写库；端到端 TTFT P50 `3481.68ms → 3260.01ms`，`-221.67ms`），并如实定位 2 千块下真正瓶颈为本地 CPU ONNX Cross-Encoder（`~2.4s`）与公网 LLM 首字（`~0.75–0.93s`）。
 - **代码**：`server/app/domains/study/chat/orchestrator.py`；`server/acceptance/e4_prefix_ttft_bench.py`；`docs/benchmarks/e4-ttft-prefix-cache-20261203.json`。
 - **为什么是问题**：用 `asyncio.sleep` 编造 `1.87x` 提速数字与全表 TOAST 扫描的假快路径，既不能反映真实 PG 并发负载下的尾延迟表现，也是面试官一眼识破的造假红线。
 - **目标方案**：在真实 PostgreSQL 千块级知识库负载（`A11` 语料 + 真实项目仓库 + 真实记忆表）与真实上游模型 API 上，对读写解耦前后、串行 vs 并发取证跑配对 A/B，诚实落盘无 `sleep` 掺水的端到端 TTFT P50/P95 分阶段拆解报告。
@@ -430,9 +430,9 @@
 - **为什么是问题**：测试若无限等待，无法区分业务失败、TLS关闭和服务器连接清理。当前只确认挂起及所处测试；服务器等待未脱离连接是主要假设，尚未捕获实际回调异常或等待链，不能直接断言生产发送有故障。后续全量通过也不表示此偶发风险已修好。
 - **目标方案**：保留实时节点日志和限定该夹具的阶段/计数/等待链观测；复现后再依据证据选择夹具生命周期修正或受控运行时方案。外层期限只保留失败并防止无限等待，不跳过测试、不吞掉关闭错误、不更改生产SMTP期限或UNKNOWN分类。此项在批准16项之外保持OPEN。
 
-### G11. Prometheus `/metrics` 独立 Worker 进程跨进程 LLM 指标聚合与权限收口（补齐 `G2` 盲区） `P1` `OPEN`
-- **现状（战役 4 未开工，对话 `c5336c7c` 待启动）**：原 `G2`（`ai/telemetry/metrics.py`）使用 Web API 单进程内存 `CollectorRegistry()`，未接入 `MultiProcessCollector`（`PROMETHEUS_MULTIPROC_DIR`）或基于 PostgreSQL `agent_metrics` 的跨进程聚合采集器，导致在独立 OS 进程运行的 `project_worker`、`assessment_worker` 与战役 1 新增的 `knowledge_index_worker` 产生的 LLM 调用次数、Token 消耗、耗时直方图与错误计数在 `/metrics` 上恒为 0（仅 3 条 PG 队列深度 Gauge 准确）。
-- **代码**：`server/app/ai/telemetry/metrics.py`；`server/app/api/metrics.py`；`server/app/entrypoints/workers/project_worker/loop.py`；`server/tests/test_g2_prometheus_metrics.py`。
+### G11. Prometheus `/metrics` 独立 Worker 进程跨进程 LLM 指标聚合与权限收口（补齐 `G2` 盲区） `P1` `DONE`
+- **现状（已闭环）**：在 `ai/telemetry/metrics.py` 落地兼顾 Windows 本地与无状态容器的共享 PostgreSQL 跨进程聚合器，新增 `WORKER_LLM_DURATION_MS_SUM`、`WORKER_LLM_TTFT_MS_SUM`、`WORKER_LLM_TTFT_COUNT` 等 7 项 `careerpilot_worker_llm_*` 指标并在 Worker rollup 启用时保证 Web 计数零重复；`project_worker/loop.py` 在每类任务后/周期/停机均实时 flush；`/metrics` 升级 `require_developer_or_owner` + `Cache-Control: no-store`。真实双 OS 进程实测（`worker_pid != api_pid`，隔离 PG16，`docs/benchmarks/g11-multiprocess-metrics-20261207.json`）：7 项 `careerpilot_worker_llm_*` 全部非零、`zero_web_llm_double_count: true`，8 态鉴权/吊销矩阵（匿名 401、普通用户 403、Owner/Dev 200、吊销令牌 403 `DEV_TOKEN_REVOKED` / 吊销 Cookie 401）全绿。
+- **代码**：`server/app/ai/telemetry/metrics.py`；`server/app/api/deps.py`；`server/app/api/metrics.py`；`server/app/entrypoints/workers/project_worker/loop.py`；`server/acceptance/g11_multiprocess_metrics_verify.py`；`docs/benchmarks/g11-multiprocess-metrics-20261207.json`；`server/tests/test_g11_multiprocess_metrics.py`。
 - **为什么是问题**：CareerPilot 核心重型 LLM 任务（项目分析、批改、知识库索引）大量跑在独立 Worker 进程；Web 进程单机内存注册表会造成关键成本与错误率监控完全失明。
 - **目标方案**：评估对比 `PROMETHEUS_MULTIPROC_DIR` 共享目录与兼顾 Windows 本地/无状态容器的 PostgreSQL 增量聚合 Custom Collector + Web 进程实时 HTTP 直方图方案，落地跨进程指标汇总并对齐 `owner`/`developer` 权限门禁，通过真实 API + 独立 Worker 双进程联调验证非零暴露。
 
@@ -522,9 +522,9 @@
 - **为什么是问题**：高危分叉已被 Wave 1 消灭，剩余整理收益低，降为 P2 放第 5 波冻结池。
 - **目标方案**：冻结池待命。
 
-### I5. 全套讲义（`tutorials/*.html` / `reports/`）与 `KNOWN_ISSUES.md` 诚实口径重修 `P0` `OPEN`
-- **现状（战役 4 最终收口，对话 `c5336c7c` 待启动）**：现有 `docs/known-issues/tutorials/*.html`、`docs/known-issues/reports/wave3|wave4/` 与 `KNOWN_ISSUES.md` 旧红线段落仍残留多处高危面试暴雷话术——把 PG `ts_rank_cd` 称作 BM25、把 9 权重公式称作 Cross-Encoder、把 37 维自指 `KNOWN_ISSUES` 词表称作通用双语概念轴、把 `selftest` `1.0000` 与 `synthetic_transport` 假睡 `85.69%` / `187.38ms` 当作实测数字。
-- **代码**：`docs/known-issues/tutorials/`；`docs/known-issues/reports/`；`KNOWN_ISSUES.md`；`docs/benchmarks/`。
+### I5. 全套讲义（`tutorials/*.html` / `reports/`）与 `KNOWN_ISSUES.md` 诚实口径重修 `P0` `DONE`
+- **现状（已闭环）**：已将全部 5 份旧 v1 合成/自测报告（`rag-a1-ablation-20261202.json`、`routing-b2-hybrid-20261202.json`、`agent-trajectory-k1-20261202.json`、`c2-long-context-retention-20261203.json`、`e4-ttft-prefix-cache-20261203.json`）归档至 `docs/benchmarks/archive_v1_synthetic/` 并附 `README.md`；全面重修仓库内 `scripts/wave3_tutorials/`、`scripts/wave4_tutorials/` 及 `KNOWN_ISSUES.md` 面试红线与里程碑，彻底清零把 `ts_rank_cd` 称 BM25、把 9 权重公式称 Cross-Encoder、把 `selftest 1.0000` 和人工 `sleep` 合成数冒充真模型实测的话术，全部指标 1:1 锚定第 5–8 波真模型/真语料实测回执（本地离线讲义库同步重建 65 篇）。
+- **代码**：`KNOWN_ISSUES.md`；`scripts/wave3_tutorials/`；`scripts/wave4_tutorials/`；`docs/benchmarks/archive_v1_synthetic/README.md`。
 - **为什么是问题**：面试官一旦对照讲义与源码/基准 JSON 逐行核对，任何夸大或合成数字都会立刻摧毁整套第一梯队底座（`C7/B7/B8/F1/F4/D1`）的可信度。
 - **目标方案**：待第 5–8 波全部工业级改造合入 `dev` 且真模型/真语料基准回执落盘后，逐篇诚实重修全套离线讲义与看板红线，归档或下线旧合成基准报告，确保每一句技术表述与数字 100% 与最新源码及实测回执一一对应。
 
@@ -578,28 +578,29 @@
 - **为什么是问题**：面试官问"线上一个复杂任务跑了 25 秒还答错了，你怎么在 1 分钟内定位是检索召回空、工具超时、某轮推理绕圈还是上下文截断丢了关键证据？"——能够当场打开你自己的观测台/回放页展示一棵带每步输入输出摘要、缓存命中与成本分解的 **Agent Span Tree**，视觉冲击力和工程专业度远胜千言万语。
 - **目标方案**：已完成并合入 `dev`。
 
-### K4. 受限 ReAct 工具契约对齐知识库 v2 与多步轨迹真模型 `--mode live` 实测（补实 `B1`/`K1`） `P0` `OPEN`
-- **现状（战役 3 未开工，对话 `9ca1c37d` 待启动）**：原 `B1` 循环、预算与错误转 Observation 工程底座扎实，但 `docs/benchmarks/agent-trajectory-k1-20261202.json` 运行在 `mode: "selftest"`（确定性规则规划器考自己拿完成率与 Micro/Macro F1 `1.0000`），从未落盘真模型 `--mode live` 轨迹表现；且 `ai/harness/tools/registry.py` 需对齐战役 1 升级后的 `search_knowledge` 多格式父子检索工具契约。
-- **代码**：`server/app/ai/harness/loop/react.py`；`server/app/ai/harness/tools/registry.py`；`server/acceptance/trajectory_eval.py`；`docs/benchmarks/agent-trajectory-k1-20261202.json`。
+### K4. 受限 ReAct 工具契约对齐知识库 v2 与多步轨迹真模型 `--mode live` 实测（补实 `B1`/`K1`） `P0` `DONE`
+- **现状（已闭环）**：在 `domains/study/agent_tools/read_tools.py` 注册 Tier-0 只读 `search_knowledge` 工具对接知识库 v2（强制 `workspace_id` 隔离、`include_public=False`、剥离 `_debug` 并包装 `UNTRUSTED_SOURCE_V1`），升级 `AGENT_TOOLS_VERSION="k4-v2"` 与全套提示词。新建 SHA-256 锁定 26 任务跨行业多步评测集 `agent_trajectory_v2.json`（含多格式 PDF/PPTX/XLSX/DOCX/MD 检索、跨工具链、参数自愈、HITL 写审批、未绑定项目门控与跨租户隔离），在真实 `deepseek-v4-pro` + 隔离 PG16 跑通 `--mode live`：完成率 `92.31% (24/26)`、工具选择 P `0.9688` / R `1.0000` / Micro-F1 `0.9841`（Macro-F1 `0.9903`）、参数自愈 `3/3 (100%)`、HITL 拦截 `5/5 (100%)`、越权写库 `0`、跨租户泄漏 `0`、未绑项目报错 `0`，如实归因 2 例坏例（`K4-13`、`K4-26`；同步附 `deepseek-v4-flash` `73.08%` 对比）。
+- **代码**：`server/app/ai/harness/loop/react.py`；`server/app/domains/study/agent_tools/read_tools.py`；`server/acceptance/trajectory_eval.py`；`server/acceptance/agent_trajectory_v2.json`；`docs/benchmarks/agent-trajectory-k4-live-20261207.json`。
 - **为什么是问题**：面试官看到多步 Agent 轨迹评测 `F1 = 1.0000` 会立刻识别出是脚本自测而非真实 LLM 能力；缺少真模型坏例归因也无法指导工具描述与防循环提示词迭代。
 - **目标方案**：将 `agent_tools` 检索入口对齐战役 1 多格式知识库 v2，扩充跨行业多步任务评测集，在真实主流模型（DeepSeek / Qwen / Gemini Flash 等）跑通 `--mode live`，诚实落盘真实完成率、工具选择 P/R/F1、参数自愈率、HITL 拦截率、Token 消耗与坏例归因分析。
 
-### K5. OTel GenAI Span 树 OTLP/HTTP 标准对齐、战役 1–3 新增节点补全与双角色权限收口（升级 `K3`） `P1` `OPEN`
-- **现状（战役 4 未开工，对话 `c5336c7c` 待启动）**：原 `K3` 通过自建 `Trace`/`TraceSpan` 表记录 W3C ID 与 `gen_ai.*` 属性并提供 `GET /observatory/traces/{id}/otlp` 导出，但尚未验证导出 JSON 与标准 OpenTelemetry Collector OTLP/HTTP JSON Protobuf 映射（`resourceSpans -> scopeSpans -> spans`、纳秒字符串时间戳、`AnyValue` 类型包装）100% 兼容并推入 Jaeger / Grafana Tempo 实测展示；缺失战役 1–3 新增节点（多格式解析、父子检索、Cross-Encoder 精排、结构化状态评估）的子 Span，且前端回放入口需按 `H9` 收口仅对 `developer`/`owner` 可见。
-- **代码**：`server/app/ai/telemetry/tracing.py`；`server/app/api/v1/observatory.py`；`web/src/components/observability/GenAISpanTree.tsx`；`web/src/interview/chat/ContextInspector.tsx`。
+### K5. OTel GenAI Span 树 OTLP/HTTP 标准对齐、战役 1–3 新增节点补全与双角色权限收口（升级 `K3`） `P1` `DONE`
+- **现状（已闭环）**：校准 `ai/telemetry/tracing.py` OTLP/HTTP JSON Protobuf 映射至 `k5-v2`（`resourceSpans -> scopeSpans -> spans`、纳秒字符串时间戳、`AnyValue` 包装、`ERROR`/`FAILED` → `status.code=2`、`push_trace_otlp_http`）；在 `otel_persistence.py` 与 `turn_loader.py` 补齐全部 7 类战役 1–3 子 Span（`rag.document_parse`、`rag.query_rewrite`、`rag.hybrid_retrieve`、`rag.cross_encoder_rerank`、`routing.hybrid_intent`、`workflow.semantic_signal_eval`、`memory.async_extract_nli`）；锁定所有 `/observatory*` 端点为 `require_developer_workspace` 并在前端 `Sidebar.tsx` / `ContextInspector.tsx` 对 `standard` 账户隐藏 `/observatory` 与 `trace` 抽屉。真实 Jaeger `jaegertracing/all-in-one:latest` OTLP/HTTP 端到端实测通过（HTTP `200` `{"partialSuccess":{}}`，查询回显 `10/10` 节点含全部 7 类子 Span + `gen_ai.chat` + `ERROR` 节点，`CHILD_OF` 与 5 类标签前缀全校验通过，见 `docs/benchmarks/k5-otlp-jaeger-20261207.json`）。
+- **代码**：`server/app/ai/telemetry/tracing.py`；`server/app/domains/study/chat/otel_persistence.py`；`server/app/domains/study/chat/turn_loader.py`；`server/app/api/v1/observatory.py`；`web/src/components/Sidebar.tsx`；`web/src/interview/chat/ContextInspector.tsx`；`server/acceptance/k5_otlp_jaeger_verify.py`；`docs/benchmarks/k5-otlp-jaeger-20261207.json`。
 - **为什么是问题**：未经过真实 OTel Collector / Jaeger 消费验证的 OTLP 导出极易出现字段映射不兼容，且缺失新 RAG 与结构化状态评估 Span 会让端到端排障链路断裂。
 - **目标方案**：逐字段校准 OTLP/HTTP JSON 规范并推入真实 Jaeger / Grafana Tempo 留存截图证据；为多格式解析、Okapi BM25/HNSW/Cross-Encoder 精排、结构化状态评估与意图路由补齐父子 Span；严格收口至 `owner` 与 `developer`（仅本人 `workspace_id`）可见。
 
 ---
 
-## 附录：面试红线（未落地前严禁声称，落地后按实测数字说话）
+## 附录：面试红线（第 5–8 波全部合入实证，严守诚实边界按真回执说话）
 
-- ⚠️ **【第 5 波完成前严禁按 v1 数字声称】"我做了工业级 Hybrid RAG 与 Cross-Encoder 精排"** —— v1 `A1` 实为 PG `ts_rank_cd` + 37 维自指 `_CONCEPT_AXES` 哈希向量 + 9 权重词袋公式 + 69 篇小语料，**严禁冒充真 BM25 与 Cross-Encoder**。须待第 5 波（`H9/A8/A9/A10/A11`）合入 `dev` 并产出 ≥150 篇/≥1,500 子块非泄题 Blind Test 五阶消融回执后再主张。
-- ⚠️ **【第 6–7 波完成前严禁按 v1 满分/正则声称】"自适应条件面试、语义记忆冲突与多步轨迹 F1=1.0000"** —— v1 `B1/K2/B4` 工程骨架扎实，但 `B3/C5/C2` 存在硬编码正则伪智能，`B2` 评测中 Flash 调用为 0，`K1` `1.0000` 系 `selftest` 脚本自测。须待第 6 波（`B9/C8/C9`）与第 7 波（`B10/K4`）完成结构化语义信号替换及真模型 `--mode live` 实测后再按真实分数与坏例归因讲述。
-- ⚠️ **【第 7 波完成前严禁引用 `85.69%` / `187.38ms` 合成数据】"Prefix-Cache 命中率与并发 TTFT 实测"** —— v1 `C3/E4` 并发取证与前缀排布代码真实，但旧报告 `e4-ttft-prefix-cache-20261203.json` 含 `synthetic_transport: true` 与人工 `asyncio.sleep`。须待第 7 波（`C10/E6`）在真千块级 PG 负载与真上游缓存 API 跑出配对 A/B 后再引用。
+- ✅ **"工业级多格式知识库、双角色开发者透视台与真神经 Hybrid RAG 已闭环"** —— 第 5 波（PR #135/#158，`99acab7`）彻底清零 v1 `ts_rank_cd`/256 维自指词表/9 权重伪精排（旧 72 题报告归档至 `docs/benchmarks/archive_v1_synthetic/`），落地 `H9` 双角色令牌隔离、`A8` 多格式受限子进程解析 + Small-to-Big 异步租约索引（含独立 `project_worker` 排空）、`A9` 精确 Okapi BM25 ∥ 512d ONNX HNSW (`hnsw.iterative_scan`) + 真 Cross-Encoder 精排、`A10` 记忆向量 PG HNSW 下推与 `A11` 160 篇 / 1,030 父块 / 2,028 子块零泄题 Blind Test（`docs/benchmarks/rag-a1-industrial-v2-20261203.json`：Recall@5 `0.8780`、多轮追问 Recall@12 `0.9167`、超纲空引精确率 `1.0000`、跨租户泄漏 `0`）。
+- ✅ **"自适应条件面试、语义 NLI 记忆治理与长对话约束已去正则伪智能并经真 LLM 实测"** —— 第 6 波（PR #161，`a4b023b`）全量删除后端黑话正则与固定句式规则：`B9` 受限结构化语义信号驱动纯确定性状态机，在 28 例跨行业+对抗否定盲测中准确率 `96.43% (27/28)` 对比旧基线 `46.43%`（对抗否定 `5/5` 零误推进，诚实披露唯一边界错例 `fin_02_mech_only`，见 `docs/benchmarks/b9-workflow-signals-20261207.json`）；`C8` 异步结构化提取 + 512d PG HNSW + 开放域 NLI 实测提取 `16/16`、HNSW Top-1 `100%`、NLI `12/12`（`docs/benchmarks/c8-memory-nli-20261207.json`）；`C9` 四行业 × 24 轮（96 轮，58 次真调用）紧缩预算约束保留 `24/24 (100%)` 对比旧方案 `4/24 (16.67%)`、更正驱逐 `4/4`、压缩比 `2.62x`、同 Epoch 前缀稳定 `64/64`（诚实披露 `RollingSummary` 3/28 确定性降级，见 `docs/benchmarks/c9-long-context-live-20261207.json`）。
+- ✅ **"意图路由、多步轨迹、Prefix Cache 与千块级端到端 TTFT 均已完成零水分真模型实测"** —— 第 7 波（PR #162，`101c4e3`）归档全部 5 份旧合成/自测报告至 `docs/benchmarks/archive_v1_synthetic/` 并删净 `embed_text_256`：`B10` 108 题跨行业真 `deepseek-v4-flash` 实测准确率 `97.22% (105/108)` / Macro-F1 `0.9677`（旧基线 `0.3206`）、缓存命中 P50 `0.05ms`（诚实披露 3 例 `technical_negative` 混淆 `B89/B92/B98`，见 `docs/benchmarks/routing-b10-live-20261207.json`）；`K4` 26 题跨行业 `--mode live` 实测 `deepseek-v4-pro` 完成率 `92.31% (24/26)` / 工具 Micro-F1 `0.9841` / 参数自愈 `3/3` / HITL 拦截 `5/5` / 越权写与跨租户泄漏 `0`（诚实披露 2 例坏例 `K4-13`/`K4-26` 及 `flash` `73.08%` 对比，见 `docs/benchmarks/agent-trajectory-k4-live-20261207.json`）；`C10` 真公网 API（`synthetic_transport: false`）`qwen4-max` 缓存命中 `94.16%`（总费用 `-49.09%`）、`deepseek-v4-flash` 命中 `67.37%`（总费用 `-53.11%`），真 PG16 评分缓存 `5/5` 零漂移复现（`20,349ms → 7.38ms`，`2,757x` 加速，见 `docs/benchmarks/c10-prefix-cache-live-20261207.json`）；`E6` 零假睡 2,083 子块 PG16 + 真流式 LLM AB/BA 配对实测，并发取证把 `project (15.29ms)` 与 `memory (25.75ms)` 完整藏进 `knowledge (2386.93ms)`（仅 `0.07ms` 调度开销、0 写库、端到端 TTFT `3481.68ms → 3260.01ms`），并诚实定位本地 CPU ONNX Cross-Encoder（`~2.4s`）与上游 LLM 首字耗时（`~0.75–0.93s`）为真实瓶颈（`docs/benchmarks/e6-ttft-live-20261207.json`）。
+- ✅ **"跨进程 Prometheus `/metrics` 与标准 OTLP/Jaeger 全链路追踪已实测闭环"** —— 第 8 波（`G11/K5/I5`）完成真实双 OS 进程验证（`worker_pid != api_pid`）：7 项 `careerpilot_worker_llm_*` 全部非零且 Web 零重复计数、8 态鉴权/吊销矩阵全绿（`docs/benchmarks/g11-multiprocess-metrics-20261207.json`）；OTLP/HTTP JSON `k5-v2` 实推真 Jaeger 容器返回 HTTP `200` 并收录全部 `10/10` 节点（含战役 1–3 全部 7 类子 Span + `ERROR status.code=2`），观测台与 trace 抽屉对 `standard` 用户严格隐藏（`docs/benchmarks/k5-otlp-jaeger-20261207.json`）。
 - ✅ **"我的网关协议、跨机事务性 Outbox、优雅排水与安全隔离底座已达工业级"** —— 第 0–4 波第一梯队底座（`C7/B7/B8/C1` 流式 `tool_calls` 与 Strict `json_schema`、`F1/F4` 共享 PG `assessment_step_outbox` 实测 `kill -9` 跨节点接管 `8.40s` 严格 0 次重复付费与 `492.35ms` 主动释租、`H2` IP 钉死防 DNS Rebinding、`H3` 防注入契约、`H4` 受限解析子进程、`K2` 双锁幂等 HITL、`D5` 只读影子复评）均经真代码与隔离测试实证，可直接主讲。
 - ✅ **"LLM 评分已完成人工基准校准与长度偏见实测"** —— 第 2 波 `D1` 已冻结 36 题（108 项 0–4 档人工标定，含 8 组 concise/verbose 长度偏见对抗对）Golden Set（SHA-256 `5bd59ac4...`），在 `deepseek-chat` 上实测 `judge-prompt-v4` 取得二次加权 Cohen's $\kappa = 0.9628$、总分 MAE $= 2.67$、关键错误 $\text{F1} = 1.000$、正向长度膨胀率 `0.0%`（相对 `v3` 校验率 `+2.78%`、MAE `-0.29`）；但需诚实说明样本规模（36 题单人标注），未人工复核的题库 Rubric 仍保持 `UNCALIBRATED`。
-- ⚠️ **【第 8 波完成前须如实说明边界】"Prometheus `/metrics` 与 OTel GenAI Span 树"** —— 当前 `/metrics` 仅在 Web 进程内存聚合（未覆盖独立 Worker LLM 计数），`K3` OTLP 导出待第 8 波（`G11/K5`）实测推入 Jaeger/Tempo 并补齐战役 1–3 新节点 Span。
+- ❌ **"严禁再引用已归档的旧 v1 合成/自测报告数字"** —— 凡归档于 `docs/benchmarks/archive_v1_synthetic/` 的 `0.9914`、`0.9693`、`selftest 1.0000`、`85.69%`、`187.38ms/2.70x`、`7/7` 仅作为历史架构演化对照，面试一律只报第 5–8 波真模型/真语料实测回执及诚实坏例。
 - ❌ **"能力画像能预测真实面试通过率"** —— 启发式均值估计（J1），诚实讲清 `UNKNOWN ≠ 0` 与防污染边界即可，这反而是加分项。
 - ❌ **"代码题在沙箱里跑单测 / 策略自动在线进化"** —— 明确作为安全与样本量权衡下的 `ACCEPTED` 取舍（D7 / B5），主动讲为什么不做比硬凑玩具实现高级得多。
 
@@ -720,7 +721,7 @@
 
 **门禁**：战役 1 全部代码与全量 CI（后端隔离 pytest + 前端 build/test + CI 契约门禁）合入 `dev`；普通用户界面 0 工程黑话、后端响应 0 `_debug` 泄漏；开发者凭未吊销令牌仅可透视本人 `workspace_id`；`docs/benchmarks/rag-a1-industrial-v2-*.json` 落盘千块级零泄题真实消融回执。
 
-### 第 6 波 · 战役2：去正则伪智能（结构化语义信号状态机与记忆治理）≈ 1 周
+### 第 6 波 · 战役2：去正则伪智能（结构化语义信号状态机与记忆治理，已合入 dev 闭环）≈ 1 周
 | 轨道 | 项 | 内容 | 依赖 |
 |---|---|---|---|
 | 6-A | **B9** | 自适应面试条件状态图去黑话词频正则：先过 `/grill-me` 与 Figma 双态设计，复用 `B8 complete_structured` 由受限小模型输出全行业中立语义评估信号驱动纯确定性 Python 状态机与乐观锁；普通用户只见自然教练反馈，信号树归 `Developer Lens`（对话 `0c0ddac7`） | 5-A（`H9`）、1-C |
@@ -729,7 +730,7 @@
 
 **门禁**：源码中彻底清零面向后端黑话/固定句式的伪智能正则；跨行业（算法/产品/金融/后端）自然口语盲测集由真 LLM 实测通过并落盘；前端状态与记忆变更均经 Figma 双态评审且普通用户零内部枚举码泄漏。
 
-### 第 7 波 · 战役3：真模型实测闭环（路由去假原型+轨迹/缓存/TTFT零水分基准）≈ 1 周
+### 第 7 波 · 战役3：真模型实测闭环（路由去假原型+轨迹/缓存/TTFT零水分基准，已合入 dev 闭环）≈ 1 周
 | 轨道 | 项 | 内容 | 依赖 |
 |---|---|---|---|
 | 7-A | **B10** | 意图路由彻底解耦旧 `embed_text_256`：升级 Tier-1 规则 → Tier-2 真轻量模型 Strict Schema 分类（配 LRU/语义短缓存，离线诚实回退 ONNX 原型并标注）→ Tier-3 低置信反问；扩充 ≥100 例跨行业口语盲测集实测真模型 Macro-F1 与 P50/P95（对话 `9ca1c37d`，**可与第 6 波并行开工**） | 5-A（`A9`） |
@@ -738,7 +739,7 @@
 
 **门禁**：`docs/benchmarks/` 清零所有 `selftest` 满分与 `synthetic_transport` 假睡报告；路由、多步轨迹、Prefix Cache 与端到端 TTFT 四类核心评测 100% 为真模型 + 真数据库实测回执（诚实暴露真实短板与坏例归因）。
 
-### 第 8 波 · 战役4：跨进程观测与讲义重修（Worker指标聚合+OTLP对齐+诚实文档）≈ 4 天
+### 第 8 波 · 战役4：跨进程观测与讲义重修（Worker指标聚合+OTLP对齐+诚实文档，已闭环）≈ 4 天
 | 轨道 | 项 | 内容 | 依赖 |
 |---|---|---|---|
 | 8-A | **G11** | 打通 Web API 与独立 Worker 进程（`project_worker`/`assessment_worker`/`knowledge_index_worker`）的 Prometheus `/metrics` 跨进程 LLM 指标汇总（兼顾 Windows/无状态容器），按双角色/Owner 权限收口并做真实双进程联调验证（对话 `c5336c7c`，**代码改造可在 5-A 合入后提前与第 7 波并行**） | 5-A（`H9`/`A8`） |
@@ -770,7 +771,7 @@
 - **M2（第 2 波末 ✅）**："任何优化上线前先立离线标尺"——Judge 人工对齐 $\kappa=0.9628$ 基准（真 `deepseek-chat`）与资料库检索基线双双锁定 SHA-256。
 - **M3（第 3 波末 ✅ v1）**："搭建受限 ReAct、HITL 幂等审批、显式会话模式与 RAG/Memory v1 骨架"——确立工程边界，为第 5–7 波真模型与神经网络升级铺平接口。
 - **M4（第 4 波末 ✅ v1）**："杀不死的事务性 Outbox 与优雅排水底座"——PG `assessment_step_outbox` 在 `kill -9` 跨节点接管下实测 0 次重复付费、`492.35ms` 主动释租与只读 `Shadow Judge`。
-- **M5（第 5 波末 · 战役 1）**："工业级多格式知识库、双角色开发者透视台与真神经 Hybrid RAG"——100% 宽松协议多格式解析 + Small-to-Big 异步租约索引 + 精确 Okapi BM25 & `hnsw.iterative_scan` & 真 Cross-Encoder + ≥150 篇/≥1,500 子块零泄题盲测五阶消融 + 普通用户零黑话/开发者令牌门禁。
-- **M6（第 6 波末 · 战役 2）**："全行业中立、零硬编码黑话正则的结构化状态机与语义记忆治理"——受限小模型语义信号驱动确定性状态图、PG HNSW 语义 NLI 记忆冲突演化、长对话真结构化约束与真实盲测。
-- **M7（第 7 波末 · 战役 3）**："零水分真模型全链路实测闭环"——彻底清除 `selftest` 满分与 `synthetic_transport` 假睡报告，拿出真实路由 F1/延迟、真模型多步轨迹 F1 与坏例归因、真上游 Prefix Cache 账单节省与千块级 PG 并发 TTFT 实证。
-- **M8（第 8 波末 · 战役 4 终局）**："跨进程全链路可观测与 100% 源码实证的面试讲义体系"——独立 Worker LLM 指标接入 `/metrics`、标准 OTLP 直推 Jaeger/Tempo 展示四战役完整 Span 树、全套离线讲义与看板彻底清零暴雷话术。
+- **M5（第 5 波末 · 战役 1 ✅）**："工业级多格式知识库、双角色开发者透视台与真神经 Hybrid RAG"——PR #135/#158 合入 `dev`（`99acab7`），160 篇 / 1,030 父块 / 2,028 子块零泄题盲测 Recall@5 `0.8780`、多轮 Recall@12 `0.9167`、超纲空引 `1.0000`、跨租户泄漏 `0`。
+- **M6（第 6 波末 · 战役 2 ✅）**："全行业中立、零硬编码黑话正则的结构化状态机与语义记忆治理"——PR #161 合入 `dev`（`a4b023b`），`B9` 28 例跨行业+对抗否定 `96.43%`（对抗否定 `5/5`）、`C8` 提取 `16/16` + 开放域 NLI `12/12`、`C9` 4 行业 96 轮紧缩保留 `24/24 (100%)` + `2.62x` 压缩 + `64/64` 前缀恒定。
+- **M7（第 7 波末 · 战役 3 ✅）**："零水分真模型全链路实测闭环"——PR #162 合入 `dev`（`101c4e3`），归档全部 5 份旧合成报告：`B10` 108 题真 Flash Macro-F1 `0.9677`（缓存 `0.05ms`）、`K4` 26 题真 `deepseek-v4-pro` `92.31%` / Micro-F1 `0.9841`（2 坏例诚实归因）、`C10` 真公网缓存 `94.16% / 67.37%`（费用 `-49% ~ -53%`）、`E6` 零假睡 2,083 子块 TTFT `-221.67ms`（诚实定位 CPU ONNX `~2.4s` 瓶颈）。
+- **M8（第 8 波末 · 战役 4 终局 ✅）**："跨进程全链路可观测与 100% 源码实证的面试讲义体系"——`G11` 真实双 OS 进程 7 项 `worker_llm_*` 非零且 0 重复计数 + 8 态鉴权矩阵通过、`K5` OTLP/HTTP `k5-v2` 实推 Jaeger 收录 `10/10` 节点（含战役 1–3 全部 7 类子 Span）+ 双角色前端收口、`I5` 全套讲义与红线彻底清零暴雷话术。

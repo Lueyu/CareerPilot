@@ -1,0 +1,649 @@
+{
+  "benchmark": "wave7_e6_ttft_live_parallel_gather",
+  "generated_at": "2026-12-06T17:41:57.966535+00:00",
+  "python_version": "3.12.10",
+  "synthetic_transport": false,
+  "synthetic_sleep_ms": 0,
+  "live_real_llm": true,
+  "isolated_database": "careerpilot_e6live_20261207_013833_76f3c0_test",
+  "llm": {
+    "provider": "deepseek",
+    "model": "deepseek-v4-flash",
+    "thinking": "disabled",
+    "stream": true
+  },
+  "protocol": {
+    "warmup_queries_excluded": 1,
+    "repeats": 6,
+    "alternating_ab_ba": true,
+    "baseline": "serial_gather_with_legacy_sync_check",
+    "candidate": "wave4_wave5_parallel_readonly_gather"
+  },
+  "corpus": {
+    "total_documents": 215,
+    "child_chunks": 2083,
+    "child_chunks_with_embedding_512": 2083,
+    "parent_chunks": 1085,
+    "search_term_df_rows": 4833,
+    "search_workspace_stats_chunks": 2083,
+    "library_questions": 40,
+    "library_study_notes": 10,
+    "library_import_sessions": 5,
+    "project_snapshot_files": 9,
+    "memory_items": 40,
+    "memory_items_with_embedding_512": 40,
+    "seed_wall_seconds": 115.61,
+    "bi_encoder": "BAAI/bge-small-zh-v1.5",
+    "cross_encoder": "BAAI/bge-reranker-base"
+  },
+  "summary": {
+    "baseline_serial_gather_with_legacy_sync_check": {
+      "legacy_sync_ms": {
+        "n": 6,
+        "min": 20.75,
+        "p50": 25.65,
+        "mean": 29.43,
+        "p95": 49.3,
+        "max": 49.3
+      },
+      "knowledge_retrieve_ms": {
+        "n": 6,
+        "min": 1981.73,
+        "p50": 2520.64,
+        "mean": 2756.62,
+        "p95": 4338.58,
+        "max": 4338.58
+      },
+      "knowledge_ms": {
+        "n": 6,
+        "min": 2008.68,
+        "p50": 2557.11,
+        "mean": 2786.05,
+        "p95": 4362.93,
+        "max": 4362.93
+      },
+      "project_ms": {
+        "n": 6,
+        "min": 4.69,
+        "p50": 5.48,
+        "mean": 6.38,
+        "p95": 10.81,
+        "max": 10.81
+      },
+      "memory_ms": {
+        "n": 6,
+        "min": 17.45,
+        "p50": 18.06,
+        "mean": 23.0,
+        "p95": 39.32,
+        "max": 39.32
+      },
+      "gather_total_ms": {
+        "n": 6,
+        "min": 2032.3,
+        "p50": 2592.3,
+        "mean": 2816.33,
+        "p95": 4386.95,
+        "max": 4386.95
+      },
+      "llm_ttft_ms": {
+        "n": 6,
+        "min": 557.73,
+        "p50": 748.73,
+        "mean": 794.86,
+        "p95": 1197.05,
+        "max": 1197.05
+      },
+      "llm_total_ms": {
+        "n": 6,
+        "min": 2044.5,
+        "p50": 3234.77,
+        "mean": 3400.09,
+        "p95": 4690.47,
+        "max": 4690.47
+      },
+      "e2e_ttft_ms": {
+        "n": 6,
+        "min": 2786.87,
+        "p50": 3481.68,
+        "mean": 3611.18,
+        "p95": 5106.55,
+        "max": 5106.55
+      }
+    },
+    "candidate_wave4_wave5_parallel_readonly_gather": {
+      "knowledge_ms": {
+        "n": 6,
+        "min": 2096.96,
+        "p50": 2386.93,
+        "mean": 2722.25,
+        "p95": 4348.55,
+        "max": 4348.55
+      },
+      "project_ms": {
+        "n": 6,
+        "min": 13.06,
+        "p50": 15.29,
+        "mean": 15.1,
+        "p95": 16.61,
+        "max": 16.61
+      },
+      "memory_ms": {
+        "n": 6,
+        "min": 24.36,
+        "p50": 25.75,
+        "mean": 26.87,
+        "p95": 31.26,
+        "max": 31.26
+      },
+      "gather_total_ms": {
+        "n": 6,
+        "min": 2097.14,
+        "p50": 2387.0,
+        "mean": 2722.34,
+        "p95": 4348.64,
+        "max": 4348.64
+      },
+      "llm_ttft_ms": {
+        "n": 6,
+        "min": 602.35,
+        "p50": 926.54,
+        "mean": 882.59,
+        "p95": 1019.02,
+        "max": 1019.02
+      },
+      "llm_total_ms": {
+        "n": 6,
+        "min": 2075.87,
+        "p50": 3015.03,
+        "mean": 3377.1,
+        "p95": 5756.71,
+        "max": 5756.71
+      },
+      "e2e_ttft_ms": {
+        "n": 6,
+        "min": 2784.33,
+        "p50": 3260.01,
+        "mean": 3604.94,
+        "p95": 5367.66,
+        "max": 5367.66
+      },
+      "readonly_zero_db_writes_verified": true
+    },
+    "paired_comparison": {
+      "gather_speedup_ratio": 1.09,
+      "gather_speedup_ratio_mean": 1.03,
+      "gather_delta_ms_p50": -205.3,
+      "gather_delta_ms_mean": -93.99,
+      "e2e_ttft_delta_ms": -221.67,
+      "e2e_ttft_delta_ms_mean": -6.24,
+      "paired_query_gather_delta_ms_p50": -89.91,
+      "paired_query_e2e_ttft_delta_ms_p50": 97.38
+    }
+  },
+  "warmup_excluded": {
+    "query_id": "W0_WARMUP",
+    "baseline_gather_ms": 2181.48,
+    "baseline_llm_ttft_ms": 2311.31,
+    "candidate_gather_ms": 2230.33,
+    "candidate_llm_ttft_ms": 579.99
+  },
+  "paired_trials": [
+    {
+      "trial_index": 1,
+      "query_id": "Q1_PGVECTOR_HNSW",
+      "query": "多租户知识库里为什么必须设置 hnsw.iterative_scan='relaxed_order'？结合项目里的 hybrid_search_hnsw 源码说明原理。",
+      "execution_order": [
+        "baseline",
+        "candidate"
+      ],
+      "baseline": {
+        "mode": "serial_gather_with_legacy_sync_check",
+        "legacy_sync_ms": 49.3,
+        "legacy_sync_fast_path": false,
+        "knowledge_retrieve_ms": 2559.88,
+        "knowledge_ms": 2609.18,
+        "project_ms": 6.59,
+        "memory_ms": 39.32,
+        "gather_total_ms": 2655.76,
+        "llm_ttft_ms": 797.31,
+        "llm_total_ms": 4135.72,
+        "e2e_ttft_ms": 3453.07,
+        "hits": {
+          "knowledge_docs": 5,
+          "project_code_excerpts": 4,
+          "memories_recalled": 16
+        },
+        "llm_stream": {
+          "llm_ttft_ms": 797.31,
+          "stream_first_content_ms": 797,
+          "response_headers_ms": 796,
+          "llm_total_ms": 4135.72,
+          "output_chars": 597,
+          "usage": {
+            "prompt_tokens": 550,
+            "completion_tokens": 329,
+            "total_tokens": 879,
+            "cached_tokens": 0
+          },
+          "reported_model": "deepseek-v4-flash-ga-260731"
+        }
+      },
+      "candidate": {
+        "mode": "wave4_wave5_parallel_readonly_gather",
+        "knowledge_ms": 2417.63,
+        "project_ms": 13.06,
+        "memory_ms": 26.15,
+        "gather_total_ms": 2417.69,
+        "readonly_zero_db_writes": true,
+        "llm_ttft_ms": 896.96,
+        "llm_total_ms": 2075.87,
+        "e2e_ttft_ms": 3314.65,
+        "hits": {
+          "knowledge_docs": 5,
+          "project_code_excerpts": 4,
+          "memories_recalled": 16
+        },
+        "llm_stream": {
+          "llm_ttft_ms": 896.96,
+          "stream_first_content_ms": 896,
+          "response_headers_ms": 896,
+          "llm_total_ms": 2075.87,
+          "output_chars": 294,
+          "usage": {
+            "prompt_tokens": 551,
+            "completion_tokens": 150,
+            "total_tokens": 701,
+            "cached_tokens": 0
+          },
+          "reported_model": "deepseek-v4.1-flash-1017"
+        }
+      },
+      "paired_delta": {
+        "gather_delta_ms": -238.07,
+        "gather_speedup_ratio": 1.1,
+        "e2e_ttft_delta_ms": -138.42
+      }
+    },
+    {
+      "trial_index": 2,
+      "query_id": "Q2_RAFT_PREVOTE",
+      "query": "Raft 协议里 PreVote 和 ReadIndex 分别解决什么问题？项目中 consensus_guard.py 是如何检查任期膨胀的？",
+      "execution_order": [
+        "candidate",
+        "baseline"
+      ],
+      "baseline": {
+        "mode": "serial_gather_with_legacy_sync_check",
+        "legacy_sync_ms": 26.95,
+        "legacy_sync_fast_path": false,
+        "knowledge_retrieve_ms": 1981.73,
+        "knowledge_ms": 2008.68,
+        "project_ms": 4.69,
+        "memory_ms": 17.61,
+        "gather_total_ms": 2032.3,
+        "llm_ttft_ms": 754.57,
+        "llm_total_ms": 3349.12,
+        "e2e_ttft_ms": 2786.87,
+        "hits": {
+          "knowledge_docs": 5,
+          "project_code_excerpts": 2,
+          "memories_recalled": 16
+        },
+        "llm_stream": {
+          "llm_ttft_ms": 754.57,
+          "stream_first_content_ms": 754,
+          "response_headers_ms": 754,
+          "llm_total_ms": 3349.12,
+          "output_chars": 495,
+          "usage": {
+            "prompt_tokens": 443,
+            "completion_tokens": 235,
+            "total_tokens": 678,
+            "cached_tokens": 0
+          },
+          "reported_model": "deepseek-v4-flash-ga-260731"
+        }
+      },
+      "candidate": {
+        "mode": "wave4_wave5_parallel_readonly_gather",
+        "knowledge_ms": 2096.96,
+        "project_ms": 16.11,
+        "memory_ms": 31.26,
+        "gather_total_ms": 2097.14,
+        "readonly_zero_db_writes": true,
+        "llm_ttft_ms": 972.08,
+        "llm_total_ms": 3953.73,
+        "e2e_ttft_ms": 3069.22,
+        "hits": {
+          "knowledge_docs": 5,
+          "project_code_excerpts": 2,
+          "memories_recalled": 16
+        },
+        "llm_stream": {
+          "llm_ttft_ms": 972.08,
+          "stream_first_content_ms": 972,
+          "response_headers_ms": 971,
+          "llm_total_ms": 3953.73,
+          "output_chars": 571,
+          "usage": {
+            "prompt_tokens": 443,
+            "completion_tokens": 259,
+            "total_tokens": 702,
+            "cached_tokens": 0
+          },
+          "reported_model": "deepseek-v4-flash-ga-260731"
+        }
+      },
+      "paired_delta": {
+        "gather_delta_ms": 64.84,
+        "gather_speedup_ratio": 0.97,
+        "e2e_ttft_delta_ms": 282.35
+      }
+    },
+    {
+      "trial_index": 3,
+      "query_id": "Q3_KAFKA_REBALANCE",
+      "query": "为什么金融链路不能把 Kafka unclean.leader.election.enable 设为 true？结合项目 consumer_rebalance.py 解释 CooperativeStickyAssignor。",
+      "execution_order": [
+        "baseline",
+        "candidate"
+      ],
+      "baseline": {
+        "mode": "serial_gather_with_legacy_sync_check",
+        "legacy_sync_ms": 31.61,
+        "legacy_sync_fast_path": false,
+        "knowledge_retrieve_ms": 2242.25,
+        "knowledge_ms": 2273.86,
+        "project_ms": 10.81,
+        "memory_ms": 27.5,
+        "gather_total_ms": 2313.23,
+        "llm_ttft_ms": 1197.05,
+        "llm_total_ms": 2044.5,
+        "e2e_ttft_ms": 3510.28,
+        "hits": {
+          "knowledge_docs": 2,
+          "project_code_excerpts": 1,
+          "memories_recalled": 16
+        },
+        "llm_stream": {
+          "llm_ttft_ms": 1197.05,
+          "stream_first_content_ms": 1197,
+          "response_headers_ms": 1196,
+          "llm_total_ms": 2044.5,
+          "output_chars": 371,
+          "usage": {
+            "prompt_tokens": 374,
+            "completion_tokens": 166,
+            "total_tokens": 540,
+            "cached_tokens": 0
+          },
+          "reported_model": "deepseek-v4.1-flash-1017"
+        }
+      },
+      "candidate": {
+        "mode": "wave4_wave5_parallel_readonly_gather",
+        "knowledge_ms": 2181.87,
+        "project_ms": 16.61,
+        "memory_ms": 29.73,
+        "gather_total_ms": 2181.98,
+        "readonly_zero_db_writes": true,
+        "llm_ttft_ms": 602.35,
+        "llm_total_ms": 3445.58,
+        "e2e_ttft_ms": 2784.33,
+        "hits": {
+          "knowledge_docs": 2,
+          "project_code_excerpts": 1,
+          "memories_recalled": 16
+        },
+        "llm_stream": {
+          "llm_ttft_ms": 602.35,
+          "stream_first_content_ms": 602,
+          "response_headers_ms": 602,
+          "llm_total_ms": 3445.58,
+          "output_chars": 614,
+          "usage": {
+            "prompt_tokens": 373,
+            "completion_tokens": 265,
+            "total_tokens": 638,
+            "cached_tokens": 0
+          },
+          "reported_model": "deepseek-v4-flash-ga-260731"
+        }
+      },
+      "paired_delta": {
+        "gather_delta_ms": -131.25,
+        "gather_speedup_ratio": 1.06,
+        "e2e_ttft_delta_ms": -725.95
+      }
+    },
+    {
+      "trial_index": 4,
+      "query_id": "Q4_REDIS_STAMPEDE",
+      "query": "Redis Cluster 热点 Key 过期瞬间如何用 Singleflight 避免数据库雪崩？结合项目 cache_guard.py 说明 Hash Tag 约束。",
+      "execution_order": [
+        "candidate",
+        "baseline"
+      ],
+      "baseline": {
+        "mode": "serial_gather_with_legacy_sync_check",
+        "legacy_sync_ms": 20.75,
+        "legacy_sync_fast_path": false,
+        "knowledge_retrieve_ms": 2935.87,
+        "knowledge_ms": 2956.62,
+        "project_ms": 5.39,
+        "memory_ms": 18.14,
+        "gather_total_ms": 2980.87,
+        "llm_ttft_ms": 557.73,
+        "llm_total_ms": 3060.3,
+        "e2e_ttft_ms": 3538.6,
+        "hits": {
+          "knowledge_docs": 2,
+          "project_code_excerpts": 2,
+          "memories_recalled": 17
+        },
+        "llm_stream": {
+          "llm_ttft_ms": 557.73,
+          "stream_first_content_ms": 557,
+          "response_headers_ms": 557,
+          "llm_total_ms": 3060.3,
+          "output_chars": 588,
+          "usage": {
+            "prompt_tokens": 411,
+            "completion_tokens": 283,
+            "total_tokens": 694,
+            "cached_tokens": 0
+          },
+          "reported_model": "deepseek-v4-flash-ga-260731"
+        }
+      },
+      "candidate": {
+        "mode": "wave4_wave5_parallel_readonly_gather",
+        "knowledge_ms": 2932.24,
+        "project_ms": 13.98,
+        "memory_ms": 24.36,
+        "gather_total_ms": 2932.31,
+        "readonly_zero_db_writes": true,
+        "llm_ttft_ms": 956.11,
+        "llm_total_ms": 2584.49,
+        "e2e_ttft_ms": 3888.42,
+        "hits": {
+          "knowledge_docs": 2,
+          "project_code_excerpts": 2,
+          "memories_recalled": 17
+        },
+        "llm_stream": {
+          "llm_ttft_ms": 956.11,
+          "stream_first_content_ms": 956,
+          "response_headers_ms": 955,
+          "llm_total_ms": 2584.49,
+          "output_chars": 443,
+          "usage": {
+            "prompt_tokens": 412,
+            "completion_tokens": 217,
+            "total_tokens": 629,
+            "cached_tokens": 0
+          },
+          "reported_model": "deepseek-v4.1-flash-1017"
+        }
+      },
+      "paired_delta": {
+        "gather_delta_ms": -48.56,
+        "gather_speedup_ratio": 1.02,
+        "e2e_ttft_delta_ms": 349.82
+      }
+    },
+    {
+      "trial_index": 5,
+      "query_id": "Q5_VLLM_PAGED_KV",
+      "query": "vLLM PagedAttention 如何把 KV-Cache 碎片压到 4% 以内？结合项目 prefix_budget.py 分析 Prefix Caching 命中收益。",
+      "execution_order": [
+        "baseline",
+        "candidate"
+      ],
+      "baseline": {
+        "mode": "serial_gather_with_legacy_sync_check",
+        "legacy_sync_ms": 23.64,
+        "legacy_sync_fast_path": false,
+        "knowledge_retrieve_ms": 2481.41,
+        "knowledge_ms": 2505.05,
+        "project_ms": 5.58,
+        "memory_ms": 17.45,
+        "gather_total_ms": 2528.84,
+        "llm_ttft_ms": 742.88,
+        "llm_total_ms": 4690.47,
+        "e2e_ttft_ms": 3271.72,
+        "hits": {
+          "knowledge_docs": 2,
+          "project_code_excerpts": 1,
+          "memories_recalled": 17
+        },
+        "llm_stream": {
+          "llm_ttft_ms": 742.88,
+          "stream_first_content_ms": 742,
+          "response_headers_ms": 742,
+          "llm_total_ms": 4690.47,
+          "output_chars": 801,
+          "usage": {
+            "prompt_tokens": 387,
+            "completion_tokens": 368,
+            "total_tokens": 755,
+            "cached_tokens": 0
+          },
+          "reported_model": "deepseek-v4-flash-ga-260731"
+        }
+      },
+      "candidate": {
+        "mode": "wave4_wave5_parallel_readonly_gather",
+        "knowledge_ms": 2356.24,
+        "project_ms": 16.36,
+        "memory_ms": 24.39,
+        "gather_total_ms": 2356.31,
+        "readonly_zero_db_writes": true,
+        "llm_ttft_ms": 849.05,
+        "llm_total_ms": 5756.71,
+        "e2e_ttft_ms": 3205.36,
+        "hits": {
+          "knowledge_docs": 2,
+          "project_code_excerpts": 1,
+          "memories_recalled": 17
+        },
+        "llm_stream": {
+          "llm_ttft_ms": 849.05,
+          "stream_first_content_ms": 849,
+          "response_headers_ms": 848,
+          "llm_total_ms": 5756.71,
+          "output_chars": 880,
+          "usage": {
+            "prompt_tokens": 387,
+            "completion_tokens": 422,
+            "total_tokens": 809,
+            "cached_tokens": 0
+          },
+          "reported_model": "deepseek-v4-flash-ga-260731"
+        }
+      },
+      "paired_delta": {
+        "gather_delta_ms": -172.53,
+        "gather_speedup_ratio": 1.07,
+        "e2e_ttft_delta_ms": -66.36
+      }
+    },
+    {
+      "trial_index": 6,
+      "query_id": "Q6_PG_XID_FREEZE",
+      "query": "PostgreSQL MVCC 出现 autovacuum_freeze_max_age 冻结风暴怎么排查？结合项目 xid_monitor.py 说明告警阈值。",
+      "execution_order": [
+        "candidate",
+        "baseline"
+      ],
+      "baseline": {
+        "mode": "serial_gather_with_legacy_sync_check",
+        "legacy_sync_ms": 24.35,
+        "legacy_sync_fast_path": false,
+        "knowledge_retrieve_ms": 4338.58,
+        "knowledge_ms": 4362.93,
+        "project_ms": 5.23,
+        "memory_ms": 17.99,
+        "gather_total_ms": 4386.95,
+        "llm_ttft_ms": 719.6,
+        "llm_total_ms": 3120.42,
+        "e2e_ttft_ms": 5106.55,
+        "hits": {
+          "knowledge_docs": 5,
+          "project_code_excerpts": 1,
+          "memories_recalled": 17
+        },
+        "llm_stream": {
+          "llm_ttft_ms": 719.6,
+          "stream_first_content_ms": 719,
+          "response_headers_ms": 719,
+          "llm_total_ms": 3120.42,
+          "output_chars": 507,
+          "usage": {
+            "prompt_tokens": 412,
+            "completion_tokens": 264,
+            "total_tokens": 676,
+            "cached_tokens": 0
+          },
+          "reported_model": "deepseek-v4-flash-ga-260731"
+        }
+      },
+      "candidate": {
+        "mode": "wave4_wave5_parallel_readonly_gather",
+        "knowledge_ms": 4348.55,
+        "project_ms": 14.46,
+        "memory_ms": 25.35,
+        "gather_total_ms": 4348.64,
+        "readonly_zero_db_writes": true,
+        "llm_ttft_ms": 1019.02,
+        "llm_total_ms": 2446.24,
+        "e2e_ttft_ms": 5367.66,
+        "hits": {
+          "knowledge_docs": 5,
+          "project_code_excerpts": 1,
+          "memories_recalled": 17
+        },
+        "llm_stream": {
+          "llm_ttft_ms": 1019.02,
+          "stream_first_content_ms": 1019,
+          "response_headers_ms": 1018,
+          "llm_total_ms": 2446.24,
+          "output_chars": 415,
+          "usage": {
+            "prompt_tokens": 413,
+            "completion_tokens": 206,
+            "total_tokens": 619,
+            "cached_tokens": 0
+          },
+          "reported_model": "deepseek-v4.1-flash-1017"
+        }
+      },
+      "paired_delta": {
+        "gather_delta_ms": -38.31,
+        "gather_speedup_ratio": 1.01,
+        "e2e_ttft_delta_ms": 261.11
+      }
+    }
+  ]
+}

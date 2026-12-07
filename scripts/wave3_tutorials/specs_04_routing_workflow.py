@@ -7,11 +7,11 @@ SPECS_ROUTING_WORKFLOW = [
         "group": "轨道 3-D · 三级混合意图路由与确定性条件工作流",
         "priority": "P1",
         "title": "B2：前后端同读一本字典 + 三级分诊台！混合意图路由与 PG 行锁破案记",
-        "meta_note": "PR #110 (8151e41) · intent_routing_v1.json & intent_router.py · Macro-F1 0.3324 → 0.9693",
+        "meta_note": "PR #110 (8151e41) 共享契约 + B10 真 Flash 实测 · 108 题 Macro-F1 0.9677 vs 旧 0.3206 · 缓存命中 0.05ms",
         "one_line_soul": (
             "用一份双端字节级对齐的 `intent_routing_v1.json`（全量采用引擎无关 ASCII 环视）根治前后端正则分裂，"
-            "搭起「0ms 确定性规则 → ≤2.8s 受限 Flash 结构化分类/校准向量原型 → <0.55 低置信反问澄清」三级医院分诊台，"
-            "在 40 例零泄漏盲测集上把意图路由 Macro-F1 从 0.3324 拉升到 0.9693，同时技术权衡负例零误判！"
+            "搭起「0ms 确定性规则 → 真轻量 Flash Strict Schema 分类（配 TTL/LRU 缓存，离线诚实回退 ONNX 原型）→ <0.55 低置信反问澄清」三级分诊台；"
+            "旧版 256d 哈希原型报告已归档，第 7 波 B10 在 108 例跨行业盲测集（72 次真 `deepseek-v4-flash` 调用）实测准确率 `97.22% (105/108)`、Macro-F1 `0.9677`（旧基线 `0.3206`）！"
         ),
         "reassurance": (
             "这一讲藏着两个面试王炸故事！第一个是跨语言正则大坑：**同一句中文紧贴英文 `粘贴一份阿里P6岗位JD`，为什么前端 JS 正则能命中，后端 Python 正则却当场瞎掉？**"
@@ -36,8 +36,8 @@ SPECS_ROUTING_WORKFLOW = [
   <text x="276" y="96" fill="#064e3b" font-size="11.5">口语灰区才唤醒 Tier 2a Flash：</text>
   <text x="276" y="118" fill="#064e3b" font-size="11.5">≤2.8s · ≤120 tokens · Strict Schema</text>
   <text x="276" y="140" fill="#064e3b" font-size="11.5">带 BillingScope + 隔离态熔断透传</text>
-  <text x="276" y="166" fill="#0f6251" font-size="11.5" font-weight="bold">离线自动降级 Tier 2b 校准原型</text>
-  <text x="276" y="190" fill="#065f46" font-size="11.5" font-weight="bold">总 F1 +0.6369 / 口语长尾 +0.8788！</text>
+  <text x="276" y="166" fill="#0f6251" font-size="11.5" font-weight="bold">LRU 缓存 0.05ms · 离线回退 ONNX 原型</text>
+  <text x="276" y="190" fill="#065f46" font-size="11.5" font-weight="bold">108 题真 Flash Macro-F1: 0.9677！</text>
   <text x="513" y="135" text-anchor="middle" fill="#0f6251" font-size="22" font-weight="bold">➜</text>
   <rect x="530" y="40" width="180" height="190" rx="12" fill="#fff8eb" stroke="#fcd34d"/>
   <text x="620" y="68" text-anchor="middle" fill="#92400e" font-size="13.5" font-weight="bold">Tier 3 · 低置信礼貌反问</text>
@@ -53,7 +53,7 @@ SPECS_ROUTING_WORKFLOW = [
   <text x="750" y="146" fill="#4c1d95" font-size="11">FOR NO KEY UPDATE</text>
   <text x="750" y="170" fill="#5b21b6" font-size="11" font-weight="bold">观测台一键点开审计</text>
 </svg>""",
-        "diagram_caption": "图注：40 例零泄漏盲测报告见 docs/benchmarks/routing-b2-hybrid-20261202.json（Macro-F1: 0.3324 → 0.9693）。",
+        "diagram_caption": "图注：旧 40 题哈希原型报告已归档至 archive_v1_synthetic/routing-b2-hybrid-20261202.json；108 题跨行业真 Flash 实测见 docs/benchmarks/routing-b10-live-20261207.json（Macro-F1: 0.3206 → 0.9677）。",
         "jargon_dict": [
             ("Shared Contract Fixture（前后端共享意图夹具）", "前后端不再各写一堆正则互相抄错，而是共同读取同一份 `intent_routing_v1.json`，单测强制校验双端文件 SHA-256 一字不差。"),
             ("JS vs Python `\\b` Word Boundary Split（跨语言词边界分叉）", "JavaScript 正则里汉字不算单词字符（`岗位JD` 之间有 `\\b`），而 Python 3 默认把汉字也当成单词字符（`岗位JD` 之间没有 `\\b`）！改用 `(?<![A-Za-z0-9_])JD(?![A-Za-z0-9_])` 才让两边彻底统一。"),
@@ -69,7 +69,7 @@ SPECS_ROUTING_WORKFLOW = [
             "story": [
                 "改造前，前端 `model.ts` 和后端 `study_chat.py` 各维护一套手写正则：用户换句大白话「刚跟快手考官聊完，把被问到的三道题收进库里沉淀下」，两边正则全漏，直接当成普通闲聊解释了（口语长尾子集旧版 F1 惨跌到 0.00）！",
                 "更绝的是我们在实现 B2 审查中连破两桩奇案：第一桩是 `\\bJD\\b` 在中文紧挨英文时 JS 命中、Python 漏判；第二桩是写 `DecisionRecord` 审计表时，因为主会话刚跑过 `SELECT workspaces.id FOR UPDATE`，PG 外键检查需要拿 `workspaces` 的 `FOR KEY SHARE` 共享锁，结果被 `FOR UPDATE` 死死堵住！把 `workspace_lock` 升级成 `FOR NO KEY UPDATE` 后，测试从卡死瞬间变成 10 秒全绿！",
-                "最终在严格零重叠的 40 道盲测题上，Macro-F1 从 0.3324 跃升至 0.9693，且 4 道高难度技术取舍负例（「不知道先更新数据库还是先删缓存」）零误伤！",
+                "第 7 波 B10 彻底删除 `embed_text_256` 哈希向量并接入真 `deepseek-v4-flash` Strict Schema 路由与 TTL/LRU 缓存，在 108 题跨行业盲测集上准确率达 `97.22% (105/108)`、Macro-F1 从 `0.3206` 跃升至 `0.9677`、口语长尾 `100%`、缓存命中 P50 `0.05ms`，并诚实披露 3 例技术权衡负例误判（`B89/B92/B98`）！",
             ],
             "eng_summary": (
                 "记住这句话：高性价比意图路由的标准范式是「高频确定性规则 0ms 兜底 + 灰区有界小模型结构化精排 + 低置信度反问防乱猜」，"
@@ -98,8 +98,8 @@ SPECS_ROUTING_WORKFLOW = [
         "tiny_code": {
             "real_files": [
                 "web/src/interview/chat/intent_routing_v1.json",
-                "server/app/services/intent_router.py",
-                "server/app/api/v1/study_chat.py",
+                "server/app/ai/harness/routing/",
+                "docs/benchmarks/routing-b10-live-20261207.json",
             ],
             "intro": "看 `intent_router.py` 按需触发有界 Tier-2a Flash 结构化分类并守护安全隔离闸门的核心片段：",
             "snippet": """if effective_flash_cfg and effective_flash_cfg.get("api_key") and effective_flash_cfg.get("model"):
@@ -123,9 +123,9 @@ SPECS_ROUTING_WORKFLOW = [
             ],
         },
         "recite_30s": (
-            "为解决前后端意图正则漂移与长尾口语漏判，我在 B2 落地了共享契约与三级混合路由器。首先抽离双端字节级一致的 `intent_routing_v1.json`，"
-            "用 ASCII 负向环视消除 JS 与 Python 的 Unicode 词边界分叉，覆盖 0ms 确定性高频规则；其次对口语灰区按需调用 2.8 秒/120 Token 有界的 Flash Strict Schema 分类器（离线自动降级校准语义原型）；"
-            "最后对低于 0.55 的指代不明或多工作流竞争请求触发澄清反问。在严格零泄漏的 40 题盲测集上，Macro-F1 从 0.3324 提升至 0.9693，且每次决策落库 `DecisionRecord` 供观测台审计。"
+            "为解决前后端意图正则漂移与长尾口语漏判，我落地了共享契约与三级混合路由器。首先抽离双端字节级一致的 `intent_routing_v1.json`，"
+            "用 ASCII 负向环视消除 JS 与 Python 的 Unicode 词边界分叉，覆盖 0ms 确定性高频规则；其次对口语灰区调用带 TTL/LRU 缓存（命中 0.05ms）的真轻量 Flash Strict Schema 分类器（彻底删除旧哈希向量，离线诚实回退 ONNX 原型并标注）；"
+            "最后对低于 0.55 的指代不明或多工作流竞争请求触发澄清反问。在 108 例跨行业真模型盲测中 Macro-F1 从 0.3206 提升至 0.9677（准确率 97.22%），每次决策落库 `DecisionRecord` 供观测台审计。"
         ),
         "followups": [
             {
@@ -137,11 +137,11 @@ SPECS_ROUTING_WORKFLOW = [
                 ],
             },
             {
-                "q": "你怎么保证评测报告里的 0.9693 不是因为测试句子抄了代码里的原型词表？",
-                "why_ask": "考察评测防泄漏（Data Leakage）纪律。",
-                "opening_line": "我们在 `test_b2_hybrid_routing.py` 写了自动化防泄漏门禁断言，强制检查 40 条盲测题与 `contract_cases` 及 `_SEMANTIC_PROTOTYPES` 零重合。",
+                "q": "你怎么保证评测报告里的 0.9677 不是靠本地关键词或原句抄袭刷出来的？",
+                "why_ask": "考察评测防泄漏（Data Leakage）纪律与真模型验证。",
+                "opening_line": "旧版 40 题报告（Flash 调用为 0、靠 256d 哈希原型）已归档下线；当前 108 题跨行业盲测中 72 道灰区题全部由真实 `deepseek-v4-flash` 在线分类，且单测强制校验与规则/原型零重合。",
                 "points": [
-                    "哪怕有人往盲测集里复制了一条原型原句，CI 单测会当场报错失败，从制度上杜绝刷榜自嗨。",
+                    "并诚实保留了 3 例真实边界误判（`B89/B92/B98`，`coach:why` 与 `coach:explain` 细粒度混淆），完全没有为刷满分去凑规则。",
                 ],
             },
             {
@@ -154,7 +154,7 @@ SPECS_ROUTING_WORKFLOW = [
             },
         ],
         "red_lines": [
-            "Tier 2b 离线语义原型用于无 API 密钥环境或上游超时降级托底；连接真实 LLM 后灰区请求优先走 Tier 2a 结构化分类，两者共享同一套低置信度阈值 `0.55`。",
+            "旧版 40 题哈希原型报告（`archive_v1_synthetic/routing-b2-hybrid-20261202.json`）已归档；当前生产已于 B10 删除 `embed_text_256`，真 Flash 108 题盲测结果见 `docs/benchmarks/routing-b10-live-20261207.json`（冷调用 P50 `1210.09ms`、缓存命中 `0.05ms`，诚实标注 3 例 `technical_negative` 细粒度混淆）。",
         ],
     },
     {
@@ -366,8 +366,8 @@ SPECS_ROUTING_WORKFLOW = [
         ],
         "tiny_code": {
             "real_files": [
-                "server/app/services/conditional_workflow.py",
-                "server/app/services/mock_interview.py",
+                "server/app/ai/harness/workflow/",
+                "server/app/domains/study/mock_interview.py",
                 "web/src/interview/chat/ConditionalWorkflowBanner.tsx",
             ],
             "intro": "看 `mock_interview.py` 在保持原有阶段门禁的同时放行有界同阶段补答的守卫代码：",
@@ -418,7 +418,7 @@ if state["phase"] != "answer" and not can_reanswer_same_stage:
             },
         ],
         "red_lines": [
-            "第 0 波 I1 下线的那 5 个空壳流程（`prep/digest/boost` 等）并未复活；我们只对真正具备证据边界价值的 `mock`（自适应模拟面试）与 `project`（只读代码深挖）做了高含金量条件状态图深化。",
+            "B3 奠定了纯确定性条件状态图与乐观锁骨架，早期规则原语已于第 6 波 B9 彻底删除，升级为全行业中立的受限结构化语义信号（`MockAnswerSemanticSignals`），在 28 例跨行业+对抗否定盲测中准确率从 46.43% 升至 96.43%（27/28，对抗否定 5/5 零误判，仅 1 例 `fin_02_mech_only` 边界失误，见 `docs/benchmarks/b9-workflow-signals-20261207.json`）。第 0 波 I1 下线的 5 个空壳流程未复活。",
         ],
     },
 ]

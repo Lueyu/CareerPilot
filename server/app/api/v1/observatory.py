@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_workspace
+from app.api.deps import require_developer_workspace
 from app.db import get_session
 from app.models import DecisionRecord, Event, Trace, TraceSpan, Workspace
 from app.ai.telemetry.tracing import build_span_tree, derive_otel_trace_id, export_trace_otlp, serialize_span_node, summarize_trace_cache
@@ -25,7 +25,7 @@ ENGINES = [
 
 @router.get("/observatory")
 async def observatory(
-    ws: Workspace = Depends(get_workspace),
+    ws: Workspace = Depends(require_developer_workspace),
     session: AsyncSession = Depends(get_session),
 ):
     traces = (
@@ -92,7 +92,7 @@ async def _engines(session: AsyncSession, ws: Workspace, traces: list[Trace]) ->
 @router.get("/observatory/traces")
 async def list_traces(
     limit: int = 30,
-    ws: Workspace = Depends(get_workspace),
+    ws: Workspace = Depends(require_developer_workspace),
     session: AsyncSession = Depends(get_session),
 ):
     traces = (
@@ -130,7 +130,7 @@ async def list_traces(
 @router.get("/observatory/traces/{trace_id}")
 async def trace_detail(
     trace_id: int,
-    ws: Workspace = Depends(get_workspace),
+    ws: Workspace = Depends(require_developer_workspace),
     session: AsyncSession = Depends(get_session),
 ):
     t = (
@@ -189,7 +189,7 @@ async def trace_detail(
 @router.get("/observatory/traces/{trace_id}/otlp")
 async def trace_otlp(
     trace_id: int,
-    ws: Workspace = Depends(get_workspace),
+    ws: Workspace = Depends(require_developer_workspace),
     session: AsyncSession = Depends(get_session),
 ):
     t = (
@@ -202,7 +202,7 @@ async def trace_otlp(
 
 @router.get("/observatory/decisions")
 async def list_decisions(
-    ws: Workspace = Depends(get_workspace),
+    ws: Workspace = Depends(require_developer_workspace),
     session: AsyncSession = Depends(get_session),
 ):
     dcs = (
@@ -230,7 +230,7 @@ async def list_decisions(
 @router.get("/observatory/events")
 async def recent_events(
     limit: int = 30,
-    ws: Workspace = Depends(get_workspace),
+    ws: Workspace = Depends(require_developer_workspace),
     session: AsyncSession = Depends(get_session),
 ):
     events = (
@@ -248,7 +248,7 @@ async def recent_events(
 
 @router.get("/observatory/agents")
 async def agent_runs(
-    ws: Workspace = Depends(get_workspace),
+    ws: Workspace = Depends(require_developer_workspace),
     session: AsyncSession = Depends(get_session),
 ):
     """Agent Run 聚合: LLM 调用 span(llm:*) 按模型分组的调用次数/延迟/token/估算成本。"""

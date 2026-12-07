@@ -57,8 +57,9 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     for key in ("admission", "lifecycle", "request_id", "workspace_id", "correlation_id", "trace_id"):
         if key in previous_trace:
             trace[key] = previous_trace[key]
-    if "library_retrieval" in previous_trace:
-        trace["library_retrieval"] = previous_trace["library_retrieval"]
+    for key in ("library_retrieval", "rag_diagnostics", "document_parse", "workflow_semantic_eval", "memory_nli"):
+        if key in previous_trace:
+            trace[key] = previous_trace[key]
     coach["trace"] = trace
     row = await session.get(StudySession, reply.session_id)
     history = await branch_history(session, reply)
@@ -104,6 +105,8 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     )
     trace["hybrid_router"] = {
         "tier_used": hybrid_decision.tier_used,
+        "route_mode": getattr(hybrid_decision, "route_mode", None),
+        "cache_hit": bool(getattr(hybrid_decision, "cache_hit", False)),
         "confidence": hybrid_decision.confidence,
         "role": hybrid_decision.role,
         "action": hybrid_decision.action,
@@ -209,7 +212,16 @@ async def _resolve_turn_hybrid_routing(turn, trace, settings):
     attempt = turn["attempt"]
     initial = turn["hybrid_decision"]
 
-    if not coach.get("workflow") and reply.action == "explain" and initial.tier_used != "deterministic_rule":
+    has_library_lookup = any(
+        isinstance(s, dict) and s.get("kind") == "library_summary"
+        for s in (reply.sources or [])
+    )
+    if (
+        not coach.get("workflow")
+        and reply.action == "explain"
+        and not has_library_lookup
+        and initial.tier_used != "deterministic_rule"
+    ):
         async def _load_flash_cfg():
             cfg = dict(await _pkg().get_llm_config() or {})
             if not (cfg.get("provider") and cfg.get("api_key") and cfg.get("base_url")):
@@ -268,6 +280,8 @@ async def _resolve_turn_hybrid_routing(turn, trace, settings):
     )
     trace["hybrid_router"] = {
         "tier_used": initial.tier_used,
+        "route_mode": getattr(initial, "route_mode", None),
+        "cache_hit": bool(getattr(initial, "cache_hit", False)),
         "confidence": initial.confidence,
         "role": initial.role,
         "action": initial.action,

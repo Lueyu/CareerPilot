@@ -423,3 +423,281 @@ async def test_k3_persist_trace_links_round_3_and_context_shrink_to_llm_parents(
     assert by_name["tool.search_code"]["parent_span_id"] == round3_healed["otel_span_id"]
 
 
+@pytest.mark.asyncio
+async def test_k5_otlp_calibration_all_7_battle_spans_and_push_http(
+    db_session,
+    test_workspace,
+    monkeypatch,
+):
+    from datetime import datetime, timezone
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.ai.telemetry import BATTLE_SPAN_NAMES, push_trace_otlp_http
+    from app.domains.study import chat as chat_worker
+    from app.domains.study.chat.otel_persistence import record_battle_spans, record_rag_pipeline_spans
+    from app.models import StudyMessage, StudySession, Trace
+
+    assert len(BATTLE_SPAN_NAMES) == 7
+    assert set(BATTLE_SPAN_NAMES) == {
+        "rag.document_parse",
+        "rag.query_rewrite",
+        "rag.hybrid_retrieve",
+        "rag.cross_encoder_rerank",
+        "routing.hybrid_intent",
+        "workflow.semantic_signal_eval",
+        "memory.async_extract_nli",
+    }
+
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(chat_worker, "SessionLocal", factory)
+
+    sess = StudySession(workspace_id=test_workspace.id, title="K5 Battle 1-3 Trace", active_mode="interview")
+    db_session.add(sess)
+    await db_session.flush()
+    msg = StudyMessage(
+        session_id=sess.id,
+        request_id="k5-battle-all-7",
+        role="assistant",
+        status="generating",
+        action="interview",
+        content="ok",
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    trace_payload = {
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "latency": {"finalizing_ms": 920, "hybrid_router_ms": 14, "gather_sources_ms": 88},
+        "hybrid_router": {
+            "tier_used": "flash_llm",
+            "route_mode": "live_llm",
+            "confidence": 0.93,
+            "cache_hit": False,
+            "role": "interviewer",
+            "action": "interview",
+        },
+        "gather_branches": {"memory": 22},
+        "document_parse": {"format": "pdf", "page_count": 12, "char_count": 18420, "parser_engine": "pymupdf4llm", "duration_ms": 19},
+        "rag_diagnostics": {
+            "rewrite_triggered": True,
+            "turn_count": 3,
+            "bm25_candidates": 24,
+            "dense_candidates": 30,
+            "rrf_fused": 16,
+            "iterative_scan": True,
+            "rerank_model": "BAAI/bge-reranker-base",
+            "rerank_passed": 5,
+            "top_ce_score": 0.9123,
+            "stage_timings_ms": {"rewrite_ms": 11.5, "hybrid_ms": 21.0, "rerank_ms": 34.2},
+        },
+        "memory_nli": {
+            "extracted_count": 2,
+            "nli_decisions": {"ADD": 1, "SUPERSEDE": 1, "NOOP": 0},
+            "duration_ms": 27,
+        },
+        "calls": [
+            {
+                "retry_kind": None,
+                "outcome": "completed",
+                "elapsed_ms": 420,
+                "provider": "deepseek",
+                "requested_model": "deepseek-chat",
+                "usage": {"prompt_tokens": 1200, "completion_tokens": 220, "total_tokens": 1420},
+                "cached_tokens": 800,
+                "finish_reason": "stop",
+            },
+            {
+                "retry_kind": "artifact_repair",
+                "outcome": "failed",
+                "error": "schema_mismatch",
+                "elapsed_ms": 40,
+                "provider": "deepseek",
+                "requested_model": "deepseek-chat",
+            },
+        ],
+    }
+    coach = {
+        "mode": "deep",
+        "workflow": {
+            "conditional_state": {
+                "signal_source": "llm_structured",
+                "transition": "ADVANCE_STAGE",
+                "signals": {"core_mechanism_depth": "deep", "tradeoff_awareness": "analyzed"},
+            }
+        },
+    }
+    turn = {"row": sess, "message_id": msg.id, "attempt": 1, "action": "interview", "question": "Explain HNSW", "coach": coach}
+    await chat_worker._persist_study_chat_otel_trace(turn, trace_payload, status="completed")
+
+    spans = trace_payload["spans"]
+    by_name = {s["name"]: s for s in spans}
+    for required_name in BATTLE_SPAN_NAMES:
+        assert required_name in by_name, f"Missing Battle span {required_name}"
+
+    assert by_name["rag.document_parse"]["attributes"]["rag.parser_engine"] == "pymupdf4llm"
+    assert by_name["rag.query_rewrite"]["attributes"]["rag.rewritten"] is True
+    assert by_name["rag.hybrid_retrieve"]["attributes"]["rag.bm25_hits"] == 24
+    assert by_name["rag.cross_encoder_rerank"]["attributes"]["rag.rerank.kept_count"] == 5
+    assert by_name["routing.hybrid_intent"]["attributes"]["routing.route_mode"] == "live_llm"
+    assert by_name["workflow.semantic_signal_eval"]["attributes"]["workflow.core_mechanism_depth"] == "deep"
+    assert by_name["memory.async_extract_nli"]["attributes"]["memory.extracted_count"] == 2
+
+    # Direct helper check for document ingest (A8) + FAILED status code calibration
+    tr = await db_session.get(Trace, trace_payload["trace_db_id"])
+    assert tr is not None
+    extra_rag = record_rag_pipeline_spans(
+        db_session,
+        tr,
+        by_name["turn.study_chat"]["otel_span_id"],
+        {"document_parse": {"format": "docx", "page_count": 4, "char_count": 3200, "parser_engine": "python-docx", "status": "FAILED"}},
+    )
+    assert len(extra_rag) == 1
+    assert extra_rag[0].status == "FAILED"
+    await db_session.flush()
+    await db_session.refresh(tr, ["spans"])
+
+    otlp = export_trace_otlp(tr, tr.spans)
+    res_attrs = {a["key"]: a["value"] for a in otlp["resourceSpans"][0]["resource"]["attributes"]}
+    assert res_attrs["service.name"] == {"stringValue": "careerpilot-server"}
+    assert "service.version" in res_attrs
+    assert res_attrs["careerpilot.trace.short_code"] == {"stringValue": tr.short_code}
+    assert res_attrs["careerpilot.trace.kind"] == {"stringValue": "study_chat"}
+
+    scope_block = otlp["resourceSpans"][0]["scopeSpans"][0]
+    assert scope_block["scope"] == {"name": "careerpilot.genai.tracing", "version": "k5-v2"}
+
+    otlp_spans = scope_block["spans"]
+    failed_spans = [s for s in otlp_spans if s["status"]["code"] == 2]
+    assert len(failed_spans) >= 2, "Both TraceSpan.STATUS_ERROR and FAILED must serialize to OTLP status.code=2"
+    for sp in otlp_spans:
+        assert re.fullmatch(r"[0-9a-f]{32}", sp["traceId"])
+        assert re.fullmatch(r"[0-9a-f]{16}", sp["spanId"])
+        if "parentSpanId" in sp:
+            assert re.fullmatch(r"[0-9a-f]{16}", sp["parentSpanId"])
+        assert sp["kind"] in (1, 2, 3)
+        s_ns = int(sp["startTimeUnixNano"])
+        e_ns = int(sp["endTimeUnixNano"])
+        assert e_ns >= s_ns > 0
+
+    # Verify push_trace_otlp_http POSTs application/json cleanly
+    captured: dict = {}
+
+    def _mock_otlp_receiver(req: httpx.Request) -> httpx.Response:
+        captured["url"] = str(req.url)
+        captured["ct"] = req.headers.get("content-type")
+        captured["body"] = req.content
+        return httpx.Response(200, json={"partialSuccess": {}})
+
+    real_async_client = httpx.AsyncClient
+
+    def _patched_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(_mock_otlp_receiver)
+        return real_async_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _patched_client)
+    receipt = await push_trace_otlp_http(otlp, "http://127.0.0.1:4318/v1/traces")
+    assert receipt["ok"] is True
+    assert receipt["status_code"] == 200
+    assert captured["url"] == "http://127.0.0.1:4318/v1/traces"
+    assert "application/json" in (captured["ct"] or "")
+
+
+@pytest.mark.asyncio
+async def test_k5_observatory_dual_role_gating_standard_403_and_cross_tenant_developer_isolation(
+    db_session,
+    test_workspace,
+    enrolled_default_owner,
+):
+    from app.platform.auth.developer_tokens import issue_developer_token
+
+    _, dev_tok_1 = await issue_developer_token(db_session, note="K5 Dev 1", days=7)
+    _, dev_tok_2 = await issue_developer_token(db_session, note="K5 Dev 2", days=7)
+    await db_session.commit()
+
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as std_client,
+        httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as dev1_client,
+        httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as dev2_client,
+        httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as owner_client,
+    ):
+        r_std = await std_client.post(
+            "/api/v1/auth/register",
+            json={"username": "k5_std_user", "password": "k5-safe-password-2026", "account_tier": "standard"},
+        )
+        assert r_std.status_code == 201, r_std.text
+        std_ws_id = r_std.json()["workspace"]["id"]
+
+        r_dev1 = await dev1_client.post(
+            "/api/v1/auth/register",
+            json={
+                "username": "k5_dev_one",
+                "password": "k5-safe-password-2026",
+                "account_tier": "developer",
+                "developer_token": dev_tok_1,
+            },
+        )
+        assert r_dev1.status_code == 201, r_dev1.text
+        dev1_ws_id = r_dev1.json()["workspace"]["id"]
+        dev1_ws_slug = r_dev1.json()["workspace"]["slug"]
+
+        r_dev2 = await dev2_client.post(
+            "/api/v1/auth/register",
+            json={
+                "username": "k5_dev_two",
+                "password": "k5-safe-password-2026",
+                "account_tier": "developer",
+                "developer_token": dev_tok_2,
+            },
+        )
+        assert r_dev2.status_code == 201, r_dev2.text
+
+        std_tr = await start_trace(db_session, std_ws_id, "study_chat", "Std Trace")
+        dev1_tr = await start_trace(db_session, dev1_ws_id, "study_chat", "Dev1 Trace")
+        add_span(db_session, dev1_tr, "turn.study_chat", duration_ms=10, span_kind="SERVER")
+        owner_tr = await start_trace(db_session, test_workspace.id, "study_chat", "Owner Trace")
+        add_span(db_session, owner_tr, "turn.study_chat", duration_ms=10, span_kind="SERVER")
+        await db_session.commit()
+
+        # 1. Standard account receives 403 DEVELOPER_TIER_REQUIRED on ALL observatory endpoints
+        for path in (
+            "/api/v1/observatory",
+            "/api/v1/observatory/traces",
+            f"/api/v1/observatory/traces/{std_tr.id}",
+            f"/api/v1/observatory/traces/{std_tr.id}/otlp",
+        ):
+            res = await std_client.get(path)
+            assert res.status_code == 403, f"Expected 403 for standard on {path}, got {res.status_code}"
+            assert res.json()["detail"]["code"] == "DEVELOPER_TIER_REQUIRED"
+
+        # 2. Own-workspace developer retains full access
+        for path in (
+            "/api/v1/observatory",
+            "/api/v1/observatory/traces",
+            f"/api/v1/observatory/traces/{dev1_tr.id}",
+            f"/api/v1/observatory/traces/{dev1_tr.id}/otlp",
+        ):
+            res = await dev1_client.get(path)
+            assert res.status_code == 200, f"Expected 200 for own-workspace dev on {path}: {res.text}"
+
+        # 3. Cross-tenant developer receives 403/404 on dev1's trace & workspace
+        cross_trace = await dev2_client.get(f"/api/v1/observatory/traces/{dev1_tr.id}")
+        assert cross_trace.status_code in (403, 404)
+        cross_otlp = await dev2_client.get(f"/api/v1/observatory/traces/{dev1_tr.id}/otlp")
+        assert cross_otlp.status_code in (403, 404)
+        cross_ws = await dev2_client.get("/api/v1/observatory/traces", headers={"X-Workspace": dev1_ws_slug})
+        assert cross_ws.status_code in (403, 404)
+
+        # 4. Owner PAT retains full access on owner workspace
+        owner_headers = {"X-Workspace": test_workspace.slug, "X-API-Token": enrolled_default_owner}
+        for path in (
+            "/api/v1/observatory",
+            "/api/v1/observatory/traces",
+            f"/api/v1/observatory/traces/{owner_tr.id}",
+            f"/api/v1/observatory/traces/{owner_tr.id}/otlp",
+        ):
+            res = await owner_client.get(path, headers=owner_headers)
+            assert res.status_code == 200, f"Expected 200 for owner PAT on {path}: {res.text}"
+
+
+

@@ -13,6 +13,7 @@ from app.domains.study.agent_tools.read_tools import (
     ReadNoteArgs,
     SearchBankArgs,
     SearchCodeArgs,
+    SearchKnowledgeArgs,
 )
 
 __all__ = [
@@ -26,5 +27,6 @@ __all__ = [
     "ReadNoteArgs",
     "SearchBankArgs",
     "SearchCodeArgs",
+    "SearchKnowledgeArgs",
     "_commit_study_note_proposal",
 ]
