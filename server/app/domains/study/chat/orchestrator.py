@@ -83,6 +83,14 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         and not coach.get("workflow")
     )
 
+    fit_meta: dict[str, object] = {
+        "total_available_tools": 0,
+        "tools_pruned_reason": None,
+        "headroom_guard_triggered": False,
+        "tools_tokens_est": 0,
+        "saved_tool_tokens_est": 0,
+    }
+
     def fit(
         candidate,
         system,
@@ -115,19 +123,46 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             )
             prompt_tokens = _messages_tokens(msgs, tools=active_tools, provider=provider, model=model)
             available = candidate.context - prompt_tokens - 64
-            return msgs, min(remaining_budget, available, candidate.output_tokens), active_tools
+            return msgs, min(remaining_budget, available, candidate.output_tokens), active_tools, prompt_tokens
 
         if use_tools:
             t_flags = turn.get("tool_flags") or select_turn_tool_flags(turn)
-            msgs, allow, active_tools = _try(get_study_chat_native_tools(**t_flags))
+            full_tools = get_study_chat_native_tools(**t_flags)
+            fit_meta["total_available_tools"] = len(full_tools or [])
+            msgs, allow, active_tools, full_tok = _try(full_tools)
+            no_tool_tok = _messages_tokens(msgs, tools=None, provider=provider, model=model)
+            full_tools_tok = max(0, full_tok - no_tool_tok)
+            fit_meta["tools_tokens_est"] = full_tools_tok
+            fit_meta["tools_pruned_reason"] = None
+            fit_meta["headroom_guard_triggered"] = False
+            fit_meta["saved_tool_tokens_est"] = 0
             min_headroom = min(remaining_budget, candidate.output_tokens, 4096)
             if allow < min_headroom and t_flags.get("include_visual_tools") and not artifact and not proactive_diagram:
-                msgs, allow, active_tools = _try(get_study_chat_native_tools(**{**t_flags, "include_visual_tools": False}))
+                pruned_tools = get_study_chat_native_tools(**{**t_flags, "include_visual_tools": False})
+                msgs, allow, active_tools, pruned_tok = _try(pruned_tools)
+                no_tool_pruned = _messages_tokens(msgs, tools=None, provider=provider, model=model)
+                pruned_tools_tok = max(0, pruned_tok - no_tool_pruned)
+                fit_meta["tools_tokens_est"] = pruned_tools_tok
+                fit_meta["saved_tool_tokens_est"] = max(0, full_tools_tok - pruned_tools_tok)
+                fit_meta["tools_pruned_reason"] = "visual_tools_pruned_for_headroom"
             # Hard headroom floor: never dispatch a reply starved to ~300 output tokens by tool schemas
             safe_floor = min(remaining_budget, candidate.output_tokens, 1024)
             if allow >= safe_floor:
                 return msgs, allow, active_tools
-        return _try(None)
+            fit_meta["headroom_guard_triggered"] = True
+            fit_meta["tools_pruned_reason"] = "headroom_below_1024_dropped_tools"
+            fit_meta["tools_tokens_est"] = 0
+            fit_meta["saved_tool_tokens_est"] = full_tools_tok
+        else:
+            fit_meta["tools_tokens_est"] = 0
+            fit_meta["tools_pruned_reason"] = (
+                "text_only_request" if text_only_request
+                else "action_disabled_tools" if turn["action"] in ("interview", "interview_question", "notes")
+                else "workflow_active" if coach.get("workflow")
+                else "tools_disabled"
+            )
+        msgs, allow, active_tools, _ = _try(None)
+        return msgs, allow, active_tools
 
     options = []
     for candidate in profiles:
@@ -419,6 +454,28 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 if react_outcome is not None and getattr(react_outcome, "memory_events", None):
                     coach["memory_events"] = list(react_outcome.memory_events)
                 turn["final_content"] = content or raw_text
+                try:
+                    from app.domains.study.chat.prompt_debug import build_prompt_debug_payload
+
+                    trace["prompt_debug"] = build_prompt_debug_payload(
+                        messages=messages,
+                        active_tools=call_tools,
+                        selected=selected,
+                        call=call,
+                        turn=turn,
+                        trace=trace,
+                        allowance=allowance,
+                        total_available_tools=int(fit_meta.get("total_available_tools") or 0),
+                        tools_pruned_reason=(
+                            "provider_rejected_tools" if tools_fallback_used else fit_meta.get("tools_pruned_reason")
+                        ),
+                        headroom_guard_triggered=bool(fit_meta.get("headroom_guard_triggered")),
+                        tools_tokens_est=int(fit_meta.get("tools_tokens_est") or 0),
+                        saved_tool_tokens_est=int(fit_meta.get("saved_tool_tokens_est") or 0),
+                        react_outcome=react_outcome,
+                    )
+                except Exception:
+                    pass
                 await save("completed", status="completed", content=content or raw_text,
                            error=None, expires_at=None)
                 return
@@ -460,6 +517,28 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             request_id=current_correlation_id(),
         )
         turn["coach"]["error_detail"] = err_obj
+        try:
+            from app.domains.study.chat.prompt_debug import build_prompt_debug_payload
+
+            trace["prompt_debug"] = build_prompt_debug_payload(
+                messages=messages,
+                active_tools=call_tools,
+                selected=selected,
+                call=call,
+                turn=turn,
+                trace=trace,
+                allowance=allowance,
+                total_available_tools=int(fit_meta.get("total_available_tools") or 0),
+                tools_pruned_reason=(
+                    "provider_rejected_tools" if tools_fallback_used else fit_meta.get("tools_pruned_reason")
+                ),
+                headroom_guard_triggered=bool(fit_meta.get("headroom_guard_triggered")),
+                tools_tokens_est=int(fit_meta.get("tools_tokens_est") or 0),
+                saved_tool_tokens_est=int(fit_meta.get("saved_tool_tokens_est") or 0),
+                react_outcome=None,
+            )
+        except Exception:
+            pass
         await save("failed", status="failed", content=repair_draft or ("".join(fragments) if streamed_answer else ""),
                    error=err_obj["message"], expires_at=None)
         return

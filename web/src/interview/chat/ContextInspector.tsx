@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Pin, Trash2 } from "lucide-react";
+import { Check, Copy, Pin, ShieldCheck, Trash2 } from "lucide-react";
 import { api, type TracesData } from "../../api/client";
 import GenAISpanTree, {
   buildClientOtlpBundle,
@@ -192,6 +192,22 @@ export function ContextInspector({
   const [evictingIds, setEvictingIds] = useState<Set<number>>(() => new Set());
   const [evictedIds, setEvictedIds] = useState<Set<number>>(() => new Set());
   const [evictError, setEvictError] = useState<string>("");
+  const [copiedKey, setCopiedKey] = useState<string>("");
+  const [showRawJson, setShowRawJson] = useState<boolean>(false);
+
+  async function copyDebugText(key: string, text: string) {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+      setCopiedKey(key);
+      if (typeof window !== "undefined") {
+        window.setTimeout(() => setCopiedKey((cur) => (cur === key ? "" : cur)), 1800);
+      }
+    } catch {
+      setCopiedKey("");
+    }
+  }
 
   const panelRef = useRef<HTMLElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
@@ -360,6 +376,7 @@ export function ContextInspector({
       ? ` (${prefixCache.cached_tokens >= 1000 ? `${(prefixCache.cached_tokens / 1000).toFixed(2)}k` : prefixCache.cached_tokens} tok)`
       : "";
 
+  const promptDebug = inspectedMessage?.trace?.prompt_debug ?? null;
   const snapshot = inspectedMessage?.trace?.prompt_assembly_snapshot ?? null;
   const layer0Blocks = snapshot?.layer0_blocks ?? [];
   const layer1Items = snapshot?.layer1_injected ?? [];
@@ -455,16 +472,39 @@ export function ContextInspector({
             <div className="ia-inspector-title">
               <Icon name="panel-right" size={16} />
               <h2>{label("Prompt 透视", "Prompt Inspector")}</h2>
+              <span className="cp-pdebug-role-badge" data-testid="prompt-inspector-owner-badge">
+                <ShieldCheck size={11} aria-hidden="true" />
+                <span>{label("Owner / Dev", "Owner / Dev")}</span>
+              </span>
             </div>
-            <button
-              ref={closeBtnRef}
-              type="button"
-              className="ia-inspector-close"
-              aria-label={label("关闭检查器", "Close inspector")}
-              onClick={onClose}
-            >
-              <Icon name="close" size={16} />
-            </button>
+            <div className="cp-pdebug-head-actions">
+              {promptDebug && (
+                <button
+                  type="button"
+                  className="cp-pdebug-copy-btn"
+                  data-testid="copy-prompt-debug-json"
+                  onClick={() =>
+                    void copyDebugText("all", JSON.stringify(promptDebug, null, 2))
+                  }
+                >
+                  {copiedKey === "all" ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                  <span>
+                    {copiedKey === "all"
+                      ? label("已复制", "Copied")
+                      : label("复制 Debug JSON", "Copy Debug JSON")}
+                  </span>
+                </button>
+              )}
+              <button
+                ref={closeBtnRef}
+                type="button"
+                className="ia-inspector-close"
+                aria-label={label("关闭检查器", "Close inspector")}
+                onClick={onClose}
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </div>
           </div>
           <LiquidSegmented<InspectorTab>
             value={effectiveTab}
@@ -494,7 +534,404 @@ export function ContextInspector({
                     )}
                   </div>
 
-                  {snapshot ? (
+                  {promptDebug ? (
+                    <div className="cp-pdebug-v2" data-testid="prompt-debug-v2">
+                      {/* 1. Real LLM Call KPI Strip */}
+                      {(() => {
+                        const cs = promptDebug.call_summary;
+                        const tb = promptDebug.token_breakdown;
+                        const realIn = cs?.prompt_tokens_actual ?? cs?.prompt_tokens_est ?? tb?.total_tokens ?? 0;
+                        const realOut = cs?.completion_tokens_actual;
+                        const cacheRate =
+                          typeof cs?.cache_hit_rate === "number"
+                            ? `${Math.round(cs.cache_hit_rate * 100)}%`
+                            : cacheHitPct || "—";
+                        const segs = tb?.segments ?? [];
+                        let cursor = 0;
+                        const svgBars = segs
+                          .filter((s) => s.tokens > 0)
+                          .map((s) => {
+                            const w = Math.max(1.5, Math.min(100 - cursor, s.pct || 0));
+                            const rect = { key: s.key, x: cursor, w };
+                            cursor = Math.min(100, cursor + w);
+                            return rect;
+                          });
+                        return (
+                          <>
+                            <div className="cp-pdebug-kpi-grid" data-testid="prompt-debug-kpi-grid">
+                              <div className="cp-pdebug-kpi-card">
+                                <span>{label("真实模型 / 档位", "Model / Tier")}</span>
+                                <strong className="cp-tabular">
+                                  {cs?.requested_model || modelName || "—"}
+                                </strong>
+                                <small className="cp-tabular">
+                                  {[cs?.tier || "auto", cs?.thinking_mode ? `thinking:${cs.thinking_mode}` : null]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </small>
+                              </div>
+                              <div className={`cp-pdebug-kpi-card${cs?.headroom_guard_triggered ? " is-warn" : ""}`}>
+                                <span>{label("真实 Token (入→出)", "Tokens (In→Out)")}</span>
+                                <strong className="cp-tabular">
+                                  {realOut != null ? `${realIn.toLocaleString()}→${realOut.toLocaleString()}` : `${realIn.toLocaleString()}`}
+                                </strong>
+                                <small className="cp-tabular">
+                                  {cs?.headroom_guard_triggered
+                                    ? label("触发余量保底裁剪", "Headroom guard active")
+                                    : label(`输出上限 ${cs?.output_limit ?? "—"}`, `Out limit ${cs?.output_limit ?? "—"}`)}
+                                </small>
+                              </div>
+                              <div className="cp-pdebug-kpi-card">
+                                <span>{label("耗时 / 首字", "Elapsed / TTFT")}</span>
+                                <strong className="cp-tabular">
+                                  {formatDuration(cs?.elapsed_ms ?? elapsedMs)}
+                                </strong>
+                                <small className="cp-tabular">
+                                  {`TTFT ${formatDuration(cs?.ttft_ms ?? ttftMs)}`}
+                                </small>
+                              </div>
+                              <div className="cp-pdebug-kpi-card">
+                                <span>{label("缓存命中 / 结束", "Cache / Finish")}</span>
+                                <strong className="cp-tabular">{cacheRate}</strong>
+                                <small className="cp-tabular">
+                                  {`finish: ${cs?.finish_reason || cs?.outcome || statusText(inspectedMessage.status)}`}
+                                </small>
+                              </div>
+                            </div>
+
+                            {/* 2. Real Token Stacked Proportion Bar */}
+                            <section className="cp-prompt-budget-card cp-pdebug-breakdown" data-testid="prompt-debug-token-breakdown">
+                              <div className="cp-prompt-budget-head">
+                                <strong>{label("真实输入 Token 构成分布", "Real Input Token Breakdown")}</strong>
+                                <span className="cp-tabular cp-prompt-total-tok">
+                                  {tb?.context_window
+                                    ? `${(tb.total_tokens || 0).toLocaleString()} / ${tb.context_window.toLocaleString()} ctx${tb.utilization_pct != null ? ` (${tb.utilization_pct}%)` : ""}`
+                                    : `${(tb?.total_tokens || 0).toLocaleString()} tok`}
+                                </span>
+                              </div>
+                              <svg
+                                className="cp-pdebug-stack-svg"
+                                viewBox="0 0 100 6"
+                                preserveAspectRatio="none"
+                                role="img"
+                                aria-label={label("真实输入 Token 构成条", "Real input token proportion bar")}
+                              >
+                                <rect x="0" y="0" width="100" height="6" rx="3" className="cp-pdebug-seg-track" />
+                                {svgBars.map((bar) => (
+                                  <rect
+                                    key={bar.key}
+                                    x={bar.x}
+                                    y="0"
+                                    width={bar.w}
+                                    height="6"
+                                    className={`cp-pdebug-seg is-${bar.key}`}
+                                  />
+                                ))}
+                              </svg>
+                              <div className="cp-pdebug-legend cp-tabular">
+                                {segs.map((seg) => (
+                                  <span key={seg.key} className={`cp-pdebug-leg-pill is-${seg.key}`}>
+                                    {`${english ? seg.label_en : seg.label_zh} ${seg.tokens.toLocaleString()} (${seg.pct}%)`}
+                                  </span>
+                                ))}
+                              </div>
+                              {(cs?.headroom_guard_triggered || cs?.tools_pruned_reason) && (
+                                <p className="cp-pdebug-guard-note" data-testid="prompt-debug-guard-note">
+                                  {cs?.headroom_guard_triggered
+                                    ? label(
+                                        `余量保护已触发（${cs.tools_pruned_reason || "headroom_guard"}）：已自动裁剪工具 Schema 以保证输出余量（${cs.output_limit ?? 0} tok）。`,
+                                        `Headroom guard triggered (${cs.tools_pruned_reason || "headroom_guard"}): pruned tool schemas to preserve output budget (${cs.output_limit ?? 0} tok).`,
+                                      )
+                                    : label(
+                                        `工具裁剪策略：${cs?.tools_pruned_reason}`,
+                                        `Tool pruning policy: ${cs?.tools_pruned_reason}`,
+                                      )}
+                                </p>
+                              )}
+                            </section>
+
+                            {/* 3. Real System Prompt */}
+                            {promptDebug.system_prompt && (
+                              <details className="cp-pdebug-section" open data-testid="prompt-debug-system">
+                                <summary className="cp-pdebug-section-head">
+                                  <strong>{label("System Prompt · 实际发送指令", "System Prompt · Actual Sent")}</strong>
+                                  <span className="cp-pdebug-sec-meta">
+                                    <span className="ia-inspector-chip cp-tabular">
+                                      {`${promptDebug.system_prompt.tokens.toLocaleString()} tok`}
+                                    </span>
+                                  </span>
+                                </summary>
+                                <div className="cp-pdebug-section-body">
+                                  <div className="cp-pdebug-code-actions">
+                                    <small className="cp-tabular">
+                                      {`${promptDebug.system_prompt.full_chars ?? promptDebug.system_prompt.text.length} chars`}
+                                      {promptDebug.system_prompt.truncated
+                                        ? label("（已按 120KB 预算截断）", " (truncated to 120KB budget)")
+                                        : ""}
+                                    </small>
+                                    <button
+                                      type="button"
+                                      className="cp-pdebug-mini-btn"
+                                      onClick={() =>
+                                        void copyDebugText("sys", promptDebug.system_prompt?.text || "")
+                                      }
+                                    >
+                                      {copiedKey === "sys" ? label("已复制", "Copied") : label("复制", "Copy")}
+                                    </button>
+                                  </div>
+                                  <pre className="cp-pdebug-pre">{promptDebug.system_prompt.text}</pre>
+                                </div>
+                              </details>
+                            )}
+
+                            {/* 4. Injected & Filtered Memories */}
+                            {promptDebug.memories && (
+                              <details className="cp-pdebug-section" open data-testid="prompt-debug-memories">
+                                <summary className="cp-pdebug-section-head">
+                                  <strong>
+                                    {label(
+                                      `注入记忆 · ${promptDebug.memories.injected_count} 条命中`,
+                                      `Injected Memories · ${promptDebug.memories.injected_count} hit`,
+                                    )}
+                                  </strong>
+                                  <span className="cp-pdebug-sec-meta">
+                                    {promptDebug.memories.filtered_out_count > 0 && (
+                                      <span className="ia-inspector-chip cp-tabular">
+                                        {label(
+                                          `滤除 ${promptDebug.memories.filtered_out_count} 条`,
+                                          `Filtered ${promptDebug.memories.filtered_out_count}`,
+                                        )}
+                                      </span>
+                                    )}
+                                  </span>
+                                </summary>
+                                <div className="cp-pdebug-section-body">
+                                  {evictError && (
+                                    <p className="ia-trace-error" role="alert">
+                                      {evictError}
+                                    </p>
+                                  )}
+                                  {promptDebug.memories.injected.length > 0 ? (
+                                    <ul className="cp-prompt-block-list">
+                                      {promptDebug.memories.injected.map((mem, idx) => {
+                                        const memId = parseNumericMemoryId(
+                                          mem.memory_id != null ? String(mem.memory_id) : null,
+                                        );
+                                        const isEvicted = memId != null && evictedIds.has(memId);
+                                        const isEvicting = memId != null && evictingIds.has(memId);
+                                        return (
+                                          <li
+                                            key={`${mem.memory_id ?? idx}:${idx}`}
+                                            className={`cp-prompt-block-row is-layer1${isEvicted ? " is-evicted" : ""}`}
+                                          >
+                                            <div className="cp-prompt-item-copy">
+                                              <div className="cp-prompt-item-tags">
+                                                {typeof mem.score === "number" && (
+                                                  <small className="cp-tabular cp-prompt-score">
+                                                    {`score ${mem.score.toFixed(2)}`}
+                                                  </small>
+                                                )}
+                                                <span className={`cp-prompt-kind-pill is-${mem.tier || "long_term"}`}>
+                                                  {mem.mtype}
+                                                </span>
+                                              </div>
+                                              <span className="cp-prompt-block-label">{mem.content}</span>
+                                            </div>
+                                            {memId != null && (
+                                              <div className="cp-prompt-item-right">
+                                                <button
+                                                  type="button"
+                                                  className="cp-prompt-evict-btn"
+                                                  data-testid={`evict-memory-${memId}`}
+                                                  disabled={isEvicting || isEvicted}
+                                                  onClick={() => void handleEvictMemory(memId)}
+                                                >
+                                                  <Trash2 size={11} aria-hidden="true" />
+                                                  <span>
+                                                    {isEvicted
+                                                      ? label("已移出", "Evicted")
+                                                      : isEvicting
+                                                        ? label("移出中…", "Evicting…")
+                                                        : label("驱逐", "Evict")}
+                                                  </span>
+                                                </button>
+                                              </div>
+                                            )}
+                                          </li>
+                                        );
+                                      })}
+                                    </ul>
+                                  ) : (
+                                    <p className="ia-inspector-empty">
+                                      {label("本轮未注入长期记忆。", "No long-term memories injected this turn.")}
+                                    </p>
+                                  )}
+                                  {promptDebug.memories.filtered_out_count > 0 && (
+                                    <details className="cp-pdebug-subdetails">
+                                      <summary>
+                                        {label(
+                                          `查看被相似度阈值${promptDebug.memories.filtered_threshold != null ? ` (<${promptDebug.memories.filtered_threshold})` : ""} 过滤的 ${promptDebug.memories.filtered_out_count} 条记忆`,
+                                          `View ${promptDebug.memories.filtered_out_count} filtered memories${promptDebug.memories.filtered_threshold != null ? ` (<${promptDebug.memories.filtered_threshold})` : ""}`,
+                                        )}
+                                      </summary>
+                                      <ul className="cp-prompt-skipped-list">
+                                        {(promptDebug.memories.filtered_samples || []).map((fm, i) => (
+                                          <li key={`${fm.memory_id ?? i}:${i}`} className="cp-prompt-skipped-row">
+                                            <div className="cp-prompt-skipped-copy">
+                                              <strong>{fm.mtype}</strong>
+                                              <small>{fm.content}</small>
+                                            </div>
+                                            {typeof fm.score === "number" && (
+                                              <span className="cp-prompt-saved-tok cp-tabular">
+                                                {fm.score.toFixed(2)}
+                                              </span>
+                                            )}
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </details>
+                                  )}
+                                </div>
+                              </details>
+                            )}
+
+                            {/* 5. Mounted Tool Schemas */}
+                            {promptDebug.tools && (
+                              <details className="cp-pdebug-section" open data-testid="prompt-debug-tools">
+                                <summary className="cp-pdebug-section-head">
+                                  <strong>
+                                    {label(
+                                      `挂载工具 Schemas · ${promptDebug.tools.active_count} / ${promptDebug.tools.total_available_count} 已激活`,
+                                      `Mounted Tools · ${promptDebug.tools.active_count} / ${promptDebug.tools.total_available_count} active`,
+                                    )}
+                                  </strong>
+                                  <span className="ia-inspector-chip cp-tabular">
+                                    {`${promptDebug.tools.tokens.toLocaleString()} tok`}
+                                  </span>
+                                </summary>
+                                <div className="cp-pdebug-section-body">
+                                  <div className="cp-prompt-tool-pills">
+                                    {promptDebug.tools.active_names.length > 0 ? (
+                                      promptDebug.tools.active_names.map((name) => (
+                                        <code key={name} className="cp-prompt-tool-chip is-active">
+                                          {name}
+                                        </code>
+                                      ))
+                                    ) : (
+                                      <span className="ia-inspector-empty">
+                                        {label("本轮未挂载原生工具。", "No native tools mounted this turn.")}
+                                      </span>
+                                    )}
+                                    {promptDebug.tools.skipped_count > 0 && (
+                                      <span className="cp-prompt-tool-chip is-muted cp-tabular">
+                                        {label(
+                                          `+${promptDebug.tools.skipped_count} 未挂载${promptDebug.tools.saved_tokens_est ? `（节省 ~${promptDebug.tools.saved_tokens_est.toLocaleString()} tok）` : ""}`,
+                                          `+${promptDebug.tools.skipped_count} pruned${promptDebug.tools.saved_tokens_est ? ` (~${promptDebug.tools.saved_tokens_est.toLocaleString()} tok saved)` : ""}`,
+                                        )}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </details>
+                            )}
+
+                            {/* 6. History Turns */}
+                            {promptDebug.history && (
+                              <details className="cp-pdebug-section" data-testid="prompt-debug-history">
+                                <summary className="cp-pdebug-section-head">
+                                  <strong>
+                                    {label(
+                                      `历史对话上下文 · ${promptDebug.history.turn_count} 轮${promptDebug.history.collapsed_earlier_count ? `（折叠 ${promptDebug.history.collapsed_earlier_count} 轮）` : ""}`,
+                                      `Conversation History · ${promptDebug.history.turn_count} turns${promptDebug.history.collapsed_earlier_count ? ` (${promptDebug.history.collapsed_earlier_count} collapsed)` : ""}`,
+                                    )}
+                                  </strong>
+                                </summary>
+                                <div className="cp-pdebug-section-body">
+                                  {(promptDebug.history.turns || []).length > 0 ? (
+                                    <ul className="cp-prompt-block-list">
+                                      {(promptDebug.history.turns || []).map((ht, idx) => (
+                                        <li key={idx} className="cp-prompt-block-row">
+                                          <span className="cp-prompt-block-label">
+                                            <code className="cp-pdebug-role-tag">{ht.role}</code> {ht.preview}
+                                          </span>
+                                          <span className="cp-prompt-block-tok cp-tabular">{`${ht.chars}c`}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="ia-inspector-empty">
+                                      {label("首轮对话，暂无前置历史。", "First turn — no prior history.")}
+                                    </p>
+                                  )}
+                                </div>
+                              </details>
+                            )}
+
+                            {/* 7. ReAct Steps Replay */}
+                            {!!promptDebug.react_steps?.length && (
+                              <details className="cp-pdebug-section" data-testid="prompt-debug-react">
+                                <summary className="cp-pdebug-section-head">
+                                  <strong>
+                                    {label(
+                                      `ReAct 工具调用回放 · ${promptDebug.react_steps.length} 步`,
+                                      `ReAct Tool Replay · ${promptDebug.react_steps.length} steps`,
+                                    )}
+                                  </strong>
+                                </summary>
+                                <div className="cp-pdebug-section-body">
+                                  <ul className="cp-prompt-block-list">
+                                    {promptDebug.react_steps.map((st, idx) => (
+                                      <li key={`${st.step}:${idx}`} className="cp-prompt-block-row">
+                                        <span className="cp-prompt-block-label">
+                                          <code className="cp-pdebug-role-tag">{`#${st.step} ${st.tool_name}`}</code>{" "}
+                                          {st.result_preview || st.args_preview || st.status}
+                                        </span>
+                                        {typeof st.duration_ms === "number" && (
+                                          <span className="cp-prompt-block-tok cp-tabular">
+                                            {formatDuration(st.duration_ms)}
+                                          </span>
+                                        )}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              </details>
+                            )}
+
+                            {/* 8. Raw Redacted Debug Payload */}
+                            <details
+                              className="cp-pdebug-section"
+                              data-testid="prompt-debug-raw-json"
+                              onToggle={(e) => setShowRawJson((e.currentTarget as HTMLDetailsElement).open)}
+                            >
+                              <summary className="cp-pdebug-section-head">
+                                <strong>{label("原始脱敏 Debug Payload (JSON)", "Raw Redacted Debug Payload (JSON)")}</strong>
+                                {typeof promptDebug.payload_bytes === "number" && (
+                                  <span className="ia-inspector-chip cp-tabular">
+                                    {`${(promptDebug.payload_bytes / 1024).toFixed(1)} KB`}
+                                  </span>
+                                )}
+                              </summary>
+                              {showRawJson && (
+                                <div className="cp-pdebug-section-body">
+                                  <pre className="cp-pdebug-pre">
+                                    {JSON.stringify(promptDebug, null, 2)}
+                                  </pre>
+                                </div>
+                              )}
+                            </details>
+
+                            <p className="cp-pdebug-foot-note cp-tabular">
+                              {label(
+                                `Payload ${typeof promptDebug.payload_bytes === "number" ? (promptDebug.payload_bytes / 1024).toFixed(1) : "—"} KB / 120 KB 上限 · API Key 与 Token 已脱敏`,
+                                `Payload ${typeof promptDebug.payload_bytes === "number" ? (promptDebug.payload_bytes / 1024).toFixed(1) : "—"} KB / 120 KB cap · API keys & tokens redacted`,
+                              )}
+                            </p>
+                          </>
+                        );
+                      })()}
+                    </div>
+                  ) : snapshot ? (
                     <>
                       <section className="cp-prompt-budget-card" data-testid="prompt-token-bar">
                         <div className="cp-prompt-budget-head">

@@ -5570,3 +5570,258 @@
     width: min(290px, calc(100vw - 32px));
   }
 }
+
+
+/* ============================================================================
+ * Pack 2 · Prompt Inspector 2.0 (Owner / Developer Diagnostics)
+ * ============================================================================ */
+
+.cp-pdebug-role-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-full);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--cp-accent-text);
+  background: var(--cp-accent-tint);
+  border: 1px solid var(--cp-accent-border);
+}
+
+.cp-pdebug-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cp-pdebug-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-accent-border);
+  background: var(--cp-accent-solid);
+  color: var(--cp-text-on-accent);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cp-pdebug-copy-btn:hover {
+  background: var(--cp-accent-hover);
+}
+
+.cp-pdebug-v2 {
+  display: grid;
+  gap: 10px;
+}
+
+.cp-pdebug-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cp-pdebug-kpi-card {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-bg-elevated);
+  border: 1px solid var(--cp-border-subtle);
+}
+
+.cp-pdebug-kpi-card.is-warn {
+  border-color: var(--cp-status-partial-border);
+  background: var(--cp-status-partial-bg);
+}
+
+.cp-pdebug-kpi-card span {
+  font-size: 10.5px;
+  color: var(--cp-text-muted);
+}
+
+.cp-pdebug-kpi-card strong {
+  font-size: 13px;
+  font-family: var(--cp-font-mono);
+  color: var(--cp-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-pdebug-kpi-card small {
+  font-size: 10.5px;
+  color: var(--cp-text-secondary);
+}
+
+.cp-pdebug-stack-svg {
+  width: 100%;
+  height: 10px;
+  display: block;
+  border-radius: var(--cp-radius-full);
+  overflow: hidden;
+}
+
+.cp-pdebug-seg-track {
+  fill: var(--cp-bg-well);
+}
+
+.cp-pdebug-seg.is-system {
+  fill: var(--cp-accent-solid);
+}
+
+.cp-pdebug-seg.is-memory {
+  fill: var(--cp-status-pass-fg);
+}
+
+.cp-pdebug-seg.is-history {
+  fill: var(--cp-source-score-fg);
+}
+
+.cp-pdebug-seg.is-tools {
+  fill: var(--cp-status-partial-fg);
+}
+
+.cp-pdebug-seg.is-attachments {
+  fill: var(--cp-source-repo-fg);
+}
+
+.cp-pdebug-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cp-pdebug-leg-pill {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-bg-elevated);
+  border: 1px solid var(--cp-border-subtle);
+  color: var(--cp-text-secondary);
+}
+
+.cp-pdebug-leg-pill.is-system {
+  color: var(--cp-accent-text);
+  background: var(--cp-accent-tint);
+}
+
+.cp-pdebug-leg-pill.is-memory {
+  color: var(--cp-status-pass-fg);
+  background: var(--cp-status-pass-bg);
+}
+
+.cp-pdebug-leg-pill.is-tools {
+  color: var(--cp-status-partial-fg);
+  background: var(--cp-status-partial-bg);
+}
+
+.cp-pdebug-guard-note {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: var(--cp-radius-sm);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--cp-status-partial-fg);
+  background: var(--cp-status-partial-bg);
+  border: 1px solid var(--cp-status-partial-border);
+}
+
+.cp-pdebug-section {
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-surface);
+  overflow: hidden;
+}
+
+.cp-pdebug-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  font-size: 12px;
+  color: var(--cp-text-primary);
+  cursor: pointer;
+  list-style: none;
+}
+
+.cp-pdebug-section-body {
+  padding: 0 11px 11px;
+  display: grid;
+  gap: 8px;
+}
+
+.cp-pdebug-code-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--cp-text-muted);
+}
+
+.cp-pdebug-mini-btn {
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-xs);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  color: var(--cp-accent-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.cp-pdebug-pre {
+  margin: 0;
+  padding: 9px 10px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-bg-code);
+  border: 1px solid var(--cp-border-subtle);
+  color: var(--cp-text-code);
+  font-family: var(--cp-font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cp-pdebug-subdetails {
+  font-size: 11px;
+  color: var(--cp-text-muted);
+}
+
+.cp-pdebug-subdetails summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.cp-pdebug-role-tag {
+  font-family: var(--cp-font-mono);
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: var(--cp-radius-xs);
+  background: var(--cp-bg-well);
+  color: var(--cp-accent-text);
+}
+
+.cp-prompt-tool-chip.is-active {
+  color: var(--cp-status-pass-fg);
+  background: var(--cp-status-pass-bg);
+  border: 1px solid var(--cp-status-pass-border);
+}
+
+.cp-prompt-tool-chip.is-muted {
+  color: var(--cp-text-muted);
+  background: var(--cp-bg-well);
+}
+
+.cp-pdebug-foot-note {
+  margin: 2px 0 0;
+  font-size: 10.5px;
+  color: var(--cp-text-muted);
+  text-align: center;
+}
