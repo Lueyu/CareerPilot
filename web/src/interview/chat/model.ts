@@ -93,6 +93,109 @@ export interface PromptAssemblySnapshot {
   skipped_blocks?: PromptAssemblySkippedBlock[];
 }
 
+export interface PromptDebugSegment {
+  key: "system" | "memory" | "history" | "tools" | "attachments" | string;
+  label_zh: string;
+  label_en: string;
+  tokens: number;
+  pct: number;
+}
+
+export interface PromptDebugMemoryItem {
+  memory_id?: number | string | null;
+  mtype: string;
+  tier?: string;
+  score?: number | null;
+  content: string;
+  provenance?: string;
+}
+
+export interface PromptDebugFilteredMemory {
+  memory_id?: number | string | null;
+  mtype: string;
+  score?: number | null;
+  reason?: string;
+  content: string;
+}
+
+export interface PromptDebugReactStep {
+  step: number;
+  tool_name: string;
+  status: string;
+  duration_ms?: number | null;
+  args_preview?: string;
+  result_preview?: string;
+}
+
+export interface PromptDebugPayload {
+  version: string;
+  payload_bytes?: number;
+  budget_bytes?: number;
+  truncated?: boolean;
+  call_summary?: {
+    provider?: string | null;
+    requested_model?: string | null;
+    reported_model?: string | null;
+    tier?: string | null;
+    thinking_mode?: string | null;
+    context_window?: number;
+    output_limit?: number;
+    prompt_tokens_est?: number;
+    prompt_tokens_actual?: number | null;
+    completion_tokens_actual?: number | null;
+    cached_tokens?: number | null;
+    cache_hit_rate?: number | null;
+    elapsed_ms?: number | null;
+    ttft_ms?: number | null;
+    finish_reason?: string | null;
+    outcome?: string | null;
+    headroom_guard_triggered?: boolean;
+    tools_pruned_reason?: string | null;
+  };
+  token_breakdown?: {
+    total_tokens: number;
+    estimated_total_tokens?: number;
+    context_window?: number;
+    utilization_pct?: number | null;
+    segments: PromptDebugSegment[];
+  };
+  system_prompt?: {
+    text: string;
+    tokens: number;
+    full_chars?: number;
+    truncated?: boolean;
+    active_skills?: string[];
+    role?: string | null;
+  };
+  memories?: {
+    injected_count: number;
+    injected: PromptDebugMemoryItem[];
+    filtered_out_count: number;
+    filtered_threshold?: number | null;
+    filtered_samples?: PromptDebugFilteredMemory[];
+  };
+  history?: {
+    turn_count: number;
+    collapsed_earlier_count: number;
+    pinned_facts_count?: number;
+    has_rolling_summary?: boolean;
+    turns?: Array<{ role: string; chars: number; preview: string }>;
+  };
+  tools?: {
+    active_count: number;
+    total_available_count: number;
+    active_names: string[];
+    skipped_count: number;
+    skipped_reason?: string | null;
+    tokens: number;
+    saved_tokens_est?: number;
+    schemas_preview?: Array<{ name: string; description?: string; param_count?: number }>;
+  };
+  attachments?: Array<{ kind: string; label: string; chars: number; tokens: number; preview?: string }>;
+  react_steps?: PromptDebugReactStep[];
+  raw_messages?: Array<{ role: string; chars: number; content: string; truncated?: boolean }>;
+}
+
 export interface MessageTrace {
   stage?: string;
   model?: string;
@@ -104,6 +207,7 @@ export interface MessageTrace {
   trace_short_code?: string;
   otel_trace_id?: string;
   active_skill?: string;
+  prompt_debug?: PromptDebugPayload | null;
   prompt_assembly_snapshot?: PromptAssemblySnapshot | null;
   prefix_cache?: {
     prompt_tokens?: number | null;
