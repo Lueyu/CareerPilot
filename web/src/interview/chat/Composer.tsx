@@ -29,6 +29,7 @@ import { AddContextPopover } from "./AddContextPopover";
 import {
   BUILTIN_SKILLS,
   getDefaultSkillParams,
+  SHARED_SKILL_SPEC,
   type BuiltinSkillSpec,
 } from "./builtinSkills";
 import type { InspectorTab } from "./ContextInspector";
@@ -78,63 +79,18 @@ function isImageFile(file: File): boolean {
   return /^image\//i.test(file.type) || /\.(png|jpe?g|webp|gif)$/i.test(file.name);
 }
 
-const FOLDER_IGNORED_SEGMENTS = new Set([
-  ".git",
-  "node_modules",
-  ".venv",
-  "venv",
-  "dist",
-  "build",
-  "__pycache__",
-  ".next",
-  ".nuxt",
-  "target",
-  ".idea",
-  ".pytest_cache",
-  ".mypy_cache",
-  "coverage",
-]);
-
-const FOLDER_BLOCKED_EXTS = new Set([
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".gif",
-  ".webp",
-  ".ico",
-  ".bmp",
-  ".pdf",
-  ".zip",
-  ".tar",
-  ".gz",
-  ".7z",
-  ".rar",
-  ".exe",
-  ".dll",
-  ".so",
-  ".dylib",
-  ".bin",
-  ".wasm",
-  ".woff",
-  ".woff2",
-  ".ttf",
-  ".otf",
-  ".mp3",
-  ".mp4",
-  ".mov",
-  ".avi",
-  ".wav",
-  ".webm",
-  ".ogg",
-  ".pem",
-  ".key",
-  ".p12",
-  ".pfx",
-  ".db",
-  ".sqlite",
-  ".pyc",
-  ".class",
-]);
+const FOLDER_IGNORED_SEGMENTS = new Set(
+  SHARED_SKILL_SPEC.folder_filter.ignored_dirs.map((d) => d.toLowerCase()),
+);
+const FOLDER_SENSITIVE_FILENAMES = new Set(
+  SHARED_SKILL_SPEC.folder_filter.sensitive_filenames.map((f) => f.toLowerCase()),
+);
+const FOLDER_SENSITIVE_PREFIXES = SHARED_SKILL_SPEC.folder_filter.sensitive_filename_prefixes.map(
+  (p) => p.toLowerCase(),
+);
+const FOLDER_BLOCKED_EXTS = new Set(
+  SHARED_SKILL_SPEC.folder_filter.blocked_extensions.map((e) => e.toLowerCase()),
+);
 
 const MAX_CLIENT_FOLDER_FILES = 200;
 const MAX_CLIENT_FILE_BYTES = 200 * 1024;
@@ -161,7 +117,12 @@ async function readLocalFolderSelection(fileList: FileList): Promise<AuthorizedF
     const segs = relPath.split("/");
     if (segs.slice(0, -1).some((seg) => FOLDER_IGNORED_SEGMENTS.has(seg.toLowerCase()))) continue;
     const leaf = segs[segs.length - 1].toLowerCase();
-    if (leaf === ".env" || leaf.startsWith(".env.") || leaf === "credentials.json") continue;
+    if (
+      FOLDER_SENSITIVE_FILENAMES.has(leaf) ||
+      FOLDER_SENSITIVE_PREFIXES.some((prefix) => leaf.startsWith(prefix))
+    ) {
+      continue;
+    }
     const dotIdx = leaf.lastIndexOf(".");
     const ext = dotIdx >= 0 ? leaf.slice(dotIdx) : "";
     if (FOLDER_BLOCKED_EXTS.has(ext)) continue;
@@ -877,39 +838,52 @@ export default function Composer({
               </span>
             ))}
 
-            {activeSkills.some((sk) => sk.params.length > 0) && (
-              <div className="cp-skill-params-row" data-testid="composer-skill-params">
-                {activeSkills.flatMap((sk) =>
-                  sk.params.map((param) => {
-                    const skParams = skillParamsById[sk.id] ?? {};
-                    const val = skParams[param.key] ?? param.defaultValue;
-                    const paramLabel =
-                      activeSkills.length > 1
-                        ? `${label(sk.titleZh, sk.titleEn).slice(0, 4)}·${label(param.labelZh, param.labelEn)}`
-                        : label(param.labelZh, param.labelEn);
-                    return (
-                      <label key={`${sk.id}:${param.key}`} className="cp-skill-param-pill">
-                        <span className="cp-skill-param-label">{paramLabel}:</span>
-                        <select
-                          className="cp-skill-param-select"
-                          data-testid={`skill-param-${param.key}`}
-                          aria-label={paramLabel}
-                          value={val}
-                          disabled={disabled || running}
-                          onChange={(event) => changeSkillParam(sk.id, param.key, event.target.value)}
-                        >
-                          {param.options.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {label(opt.labelZh, opt.labelEn)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    );
-                  }),
-                )}
-              </div>
-            )}
+            {activeSkills.some((sk) => sk.params.length > 0) && (() => {
+              const paramKeyCounts: Record<string, number> = {};
+              for (const sk of activeSkills) {
+                for (const p of sk.params) {
+                  paramKeyCounts[p.key] = (paramKeyCounts[p.key] ?? 0) + 1;
+                }
+              }
+              return (
+                <div className="cp-skill-params-row" data-testid="composer-skill-params">
+                  {activeSkills.flatMap((sk) =>
+                    sk.params.map((param) => {
+                      const skParams = skillParamsById[sk.id] ?? {};
+                      const val = skParams[param.key] ?? param.defaultValue;
+                      const paramLabel =
+                        activeSkills.length > 1
+                          ? `${label(sk.titleZh, sk.titleEn).slice(0, 4)}·${label(param.labelZh, param.labelEn)}`
+                          : label(param.labelZh, param.labelEn);
+                      const paramTestId =
+                        paramKeyCounts[param.key] > 1
+                          ? `skill-param-${sk.id}-${param.key}`
+                          : `skill-param-${param.key}`;
+                      return (
+                        <label key={`${sk.id}:${param.key}`} className="cp-skill-param-pill">
+                          <span className="cp-skill-param-label">{paramLabel}:</span>
+                          <select
+                            className="cp-skill-param-select"
+                            data-testid={paramTestId}
+                            data-skill-param={`${sk.id}:${param.key}`}
+                            aria-label={paramLabel}
+                            value={val}
+                            disabled={disabled || running}
+                            onChange={(event) => changeSkillParam(sk.id, param.key, event.target.value)}
+                          >
+                            {param.options.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {label(opt.labelZh, opt.labelEn)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      );
+                    }),
+                  )}
+                </div>
+              );
+            })()}
 
             {activeSkills.some((sk) => sk.id === "exam") && onToggleExam && (
               <button

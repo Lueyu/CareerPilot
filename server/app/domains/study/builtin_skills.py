@@ -3,8 +3,21 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+import json
+from pathlib import Path
 import re
 from typing import Any
+
+BUILTIN_SKILLS_SPEC: dict[str, Any] = json.loads(
+    Path(__file__).with_name("builtin_skills_v1.json").read_text(encoding="utf-8")
+)
+ROLE_PRIORITY: dict[str, int] = {
+    str(k): int(v) for k, v in (BUILTIN_SKILLS_SPEC.get("role_priority") or {}).items()
+}
+INCOMPATIBLE_SKILLS: dict[str, frozenset[str]] = {
+    str(k): frozenset(str(x) for x in v)
+    for k, v in (BUILTIN_SKILLS_SPEC.get("incompatible_skills") or {}).items()
+}
 
 
 @dataclass(frozen=True)
@@ -257,7 +270,10 @@ SKILL_SPECS_BY_ID: dict[str, BuiltinSkillSpec] = {spec.id: spec for spec in SKIL
 SKILL_SPECS_BY_COMMAND: dict[str, BuiltinSkillSpec] = {
     spec.command.lstrip("/").lower(): spec for spec in SKILL_SPECS
 }
-_SLASH_TOKEN_RE = re.compile(r"(?:^|\s)/([a-z][a-z0-9_-]{1,24})(?=\s|$|[，。！？,:;：])", re.IGNORECASE)
+_LEADING_SLASH_TOKEN_RE = re.compile(
+    str(BUILTIN_SKILLS_SPEC["leading_slash_token_pattern"]),
+    re.IGNORECASE,
+)
 
 
 def get_skill_spec(skill_id: str | None) -> BuiltinSkillSpec | None:
@@ -267,35 +283,60 @@ def get_skill_spec(skill_id: str | None) -> BuiltinSkillSpec | None:
     return SKILL_SPECS_BY_ID.get(key) or SKILL_SPECS_BY_COMMAND.get(key)
 
 
+def are_skills_incompatible(skill_a: str, skill_b: str) -> bool:
+    if skill_a == skill_b:
+        return False
+    return (
+        skill_b in INCOMPATIBLE_SKILLS.get(skill_a, frozenset())
+        or skill_a in INCOMPATIBLE_SKILLS.get(skill_b, frozenset())
+    )
+
+
+def normalize_compatible_skills(skill_ids: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Deduplicate valid skill IDs and drop any later skill incompatible with an earlier kept skill."""
+    kept: list[str] = []
+    dropped: list[str] = []
+    seen: set[str] = set()
+    for raw_id in skill_ids:
+        spec = get_skill_spec(raw_id)
+        if spec is None or spec.id in seen:
+            continue
+        seen.add(spec.id)
+        if any(are_skills_incompatible(spec.id, existing) for existing in kept):
+            dropped.append(spec.id)
+        else:
+            kept.append(spec.id)
+    return kept, dropped
+
+
 def parse_inline_slash_skills(question: str) -> tuple[list[str], str]:
-    """Extract built-in `/command` skill invocations anywhere in a message (e.g. `/grill CareerPilot`)."""
-    text = (question or "").strip()
-    if not text or "/" not in text:
-        return [], text
+    """Extract leading consecutive built-in `/command` invocations at the start of a message."""
+    rest = (question or "").strip()
+    if not rest or not rest.startswith("/"):
+        return [], rest
     matched: list[str] = []
     seen: set[str] = set()
-    for match in _SLASH_TOKEN_RE.finditer(text):
-        token = match.group(1).lower()
-        spec = get_skill_spec(token)
-        if spec is not None and spec.id not in seen:
+    while rest.startswith("/"):
+        match = _LEADING_SLASH_TOKEN_RE.match(rest)
+        if match is None:
+            break
+        spec = get_skill_spec(match.group(1))
+        if spec is None:
+            break
+        if spec.id not in seen:
             seen.add(spec.id)
             matched.append(spec.id)
-    cleaned = text
-    if matched:
-        cleaned = _SLASH_TOKEN_RE.sub(
-            lambda m: "" if get_skill_spec(m.group(1)) is not None else m.group(0),
-            text,
-        ).strip()
-    return matched, cleaned
+        rest = rest[match.end():].lstrip()
+    return matched, rest
 
 
 def resolve_skills_primary_route(skill_ids: Sequence[str]) -> tuple[str | None, str | None, str | None]:
-    """Choose coordinated (role, action, panel_intent) across 1..N co-active skills."""
-    specs = [spec for sid in skill_ids if (spec := get_skill_spec(sid)) is not None]
+    """Choose coordinated (role, action, panel_intent) across 1..N compatible co-active skills."""
+    compatible_ids, _ = normalize_compatible_skills(skill_ids)
+    specs = [spec for sid in compatible_ids if (spec := get_skill_spec(sid)) is not None]
     if not specs:
         return None, None, None
-    role_priority = {"interviewer": 4, "exam": 3, "resume": 2, "analyst": 2, "collect": 2, "coach": 1}
-    best_role_spec = max(specs, key=lambda s: role_priority.get(s.default_role, 0))
+    best_role_spec = max(specs, key=lambda s: ROLE_PRIORITY.get(s.default_role, 0))
     primary_action = specs[0].default_action
     if best_role_spec.default_role == "interviewer" and primary_action == "explain":
         primary_action = best_role_spec.default_action
@@ -365,14 +406,8 @@ def build_multi_skill_directive(
     legacy_params: Mapping[str, Any] | None = None,
     locale: str = "zh-CN",
 ) -> str:
-    """Compose localized directives for 1..N simultaneously active built-in skills."""
-    ordered: list[str] = []
-    seen: set[str] = set()
-    for sid in skill_ids:
-        spec = get_skill_spec(sid)
-        if spec is not None and spec.id not in seen:
-            seen.add(spec.id)
-            ordered.append(spec.id)
+    """Compose localized directives for 1..N compatible simultaneously active built-in skills."""
+    ordered, _dropped = normalize_compatible_skills(skill_ids)
     if not ordered:
         return ""
     params_by_id = skill_params_map if isinstance(skill_params_map, Mapping) else {}
@@ -387,12 +422,21 @@ def build_multi_skill_directive(
     if len(parts) <= 1:
         return parts[0] if parts else ""
     is_en = str(locale or "").lower().startswith("en")
-    header = (
-        f"[Multi-Skill Composition ({len(parts)} skills active — integrate seamlessly in one cohesive turn)]"
-        if is_en
-        else f"[多技能协同模式（已同时激活 {len(parts)} 项技能，请在一次连贯回复中有机融合）]"
+    if is_en:
+        header = (
+            f"[Multi-Skill Composition ({len(parts)} compatible skills: 1 primary + {len(parts) - 1} lens modifier(s))]"
+        )
+        return (
+            f"{header}\n\n"
+            f"[Primary Execution Skill]\n{parts[0]}\n\n"
+            f"[Co-Active Lens Modifier(s)]\n" + "\n\n".join(parts[1:])
+        )
+    header = f"[多技能协同模式（已激活 {len(parts)} 项兼容技能：1 项主执行 + {len(parts) - 1} 项视角修饰）]"
+    return (
+        f"{header}\n\n"
+        f"[主执行技能 / Primary Execution Skill]\n{parts[0]}\n\n"
+        f"[协同视角修饰 / Co-Active Lens Modifier(s)]\n" + "\n\n".join(parts[1:])
     )
-    return header + "\n\n" + "\n\n".join(parts)
 
 
 _PRESSURE_INTENT_RE = re.compile(

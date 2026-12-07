@@ -139,7 +139,7 @@ async def run_stream_attempt(
 
         call["provider_start_ms"] = round((started - turn["submitted_at"]) * 1000, 2)
         trace["latency"].setdefault("provider_start_ms", call["provider_start_ms"])
-        prefix_key = f"cp:study:{turn['row'].workspace_id}:v5"
+        prefix_key = f"cp:study:{turn['row'].workspace_id}:{turn['row'].id}"
         flusher_task = asyncio.create_task(_draft_flusher())
         operation = asyncio.create_task(
             adapter.complete(
@@ -206,7 +206,18 @@ async def run_stream_attempt(
         else:
             from app.domains.study.chat.capacity import salvage_truncated_stream_result
 
-            result = salvage_truncated_stream_result(result, fragments, artifact=artifact)
+            row_ctx = getattr(turn.get("row"), "context", None)
+            turn_lang = (
+                turn.get("language")
+                or (row_ctx.get("language") if isinstance(row_ctx, dict) else None)
+                or "zh-CN"
+            )
+            result = salvage_truncated_stream_result(
+                result,
+                fragments,
+                artifact=artifact,
+                language=str(turn_lang),
+            )
         return result, fragments
 
 def record_call_telemetry(trace_dict: dict, target_call: dict, res: LLMCallResult) -> None:

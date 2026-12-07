@@ -142,13 +142,25 @@ async def _load_turn(session, message_id, attempt, coach, trace):
                 "feedback_message_id": feedback.id, "answer": answer.content, "feedback": feedback.content})
     resolved_project_id = reply.project_id
     skip_repo_urls: set[str] = set()
-    if resolved_project_id is None:
-        matched_pid, skip_repo_urls = await match_project_by_natural_language(session, row.workspace_id, question)
-        if matched_pid is not None:
-            resolved_project_id = matched_pid
-            trace["nl_bound_project_id"] = matched_pid
+    nl_bound_project_id: int | None = None
+    nl_bound_project_name: str | None = None
+    nl_ambiguous_projects: list[str] = []
+    disable_nl_bind = bool(coach.get("disable_nl_project_bind"))
+    if resolved_project_id is None and not disable_nl_bind:
+        nl_res = await match_project_by_natural_language(session, row.workspace_id, question)
+        skip_repo_urls = set(nl_res.repo_urls)
+        if nl_res.project_id is not None:
+            resolved_project_id = nl_res.project_id
+            nl_bound_project_id = nl_res.project_id
+            nl_bound_project_name = nl_res.project_name
+            trace["nl_bound_project_id"] = nl_res.project_id
+            trace["nl_bound_project_name"] = nl_res.project_name
+            coach["nl_bound_project"] = {"id": nl_res.project_id, "name": nl_res.project_name}
+        elif nl_res.ambiguous_names:
+            nl_ambiguous_projects = list(nl_res.ambiguous_names)
+            trace["nl_ambiguous_projects"] = nl_ambiguous_projects
     has_bound_project = resolved_project_id is not None
-    if not has_bound_project:
+    if not has_bound_project and not disable_nl_bind and not nl_ambiguous_projects:
         from app.models.project import Project
 
         proj_rows = (
@@ -192,6 +204,8 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     return {"message_id": message_id, "attempt": attempt, "reply": reply, "row": row,
             "history": history, "question": question, "action": action, "prior": prior,
             "project_id": resolved_project_id, "has_bound_project": has_bound_project,
+            "nl_bound_project_id": nl_bound_project_id, "nl_bound_project_name": nl_bound_project_name,
+            "nl_ambiguous_projects": nl_ambiguous_projects,
             "skip_repo_urls": skip_repo_urls, "active_skills": active_skill_ids,
             "exam_review": exam_review,
             "sources": sources, "coach": coach,
@@ -328,7 +342,7 @@ async def _gather_sources(session, turn, timeout, save):
     project_task = (
         action in ("project", "improve")
         or getattr(row, "active_mode", None) == "project"
-        or bool(turn.get("coach", {}).get("trace", {}).get("nl_bound_project_id"))
+        or bool(turn.get("nl_bound_project_id"))
         or (
             project_id
             and (

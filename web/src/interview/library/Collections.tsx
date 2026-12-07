@@ -107,6 +107,7 @@ export function Projects() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("recent");
   const [scanUrl, setScanUrl] = useState("");
+  const [scanConsent, setScanConsent] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [scanStatus, setScanStatus] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -151,13 +152,18 @@ export function Projects() {
     setScanStatus("正在通过在线链接抓取与分析项目架构、技术栈并同步长期记忆…");
     void scanAction.run(async () => {
       try {
-        const res = await api.post<ProjectScanResponse>("/projects/scan-url", { url: trimmed });
+        const res = await api.post<ProjectScanResponse>("/projects/scan-url", {
+          url: trimmed,
+          acknowledge_source_transfer: scanConsent,
+        });
         const memCount = res.memories_updated?.length ?? 0;
         setScanUrl("");
         setScanStatus(
           res.deep_scan_run_id
             ? `已登记「${res.project?.name || "项目"}」并启动 9 阶段源码深度扫描（任务 #${res.deep_scan_run_id}），后台将逐模块精读代码并生成架构报告。`
-            : `已完成「${res.project?.name || "项目"}」在线链接扫描${memCount ? `，同步 ${memCount} 条长期记忆` : ""}。`,
+            : res.autopilot?.consent_required && /github\.com|gitcode\.com/i.test(trimmed)
+              ? `已导入「${res.project?.name || "项目"}」基础档案${memCount ? `（同步 ${memCount} 条长期记忆）` : ""}。9 阶段源码深扫需先确认源码传输授权，可在下方项目卡片一键授权启动。`
+              : `已完成「${res.project?.name || "项目"}」在线链接扫描${memCount ? `，同步 ${memCount} 条长期记忆` : ""}。`,
         );
         resource.reload();
       } catch (err) {
@@ -195,12 +201,16 @@ export function Projects() {
     setScanStatus("");
     void cardAction.run(async () => {
       try {
-        const res = await api.post<ProjectScanResponse>(`/projects/${project.id}/resync`);
+        const res = await api.post<ProjectScanResponse>(`/projects/${project.id}/resync`, {
+          acknowledge_source_transfer: false,
+        });
         const memCount = res.memories_updated?.length ?? 0;
         setScanStatus(
           res.deep_scan_run_id
             ? `已为「${project.name}」触发 9 阶段深度源码扫描（任务 #${res.deep_scan_run_id}），可实时查看模块精读进度。`
-            : `已同步「${project.name}」最新在线链接信息${memCount ? `，刷新 ${memCount} 条项目记忆` : ""}。`,
+            : res.autopilot?.consent_required
+              ? `已同步「${project.name}」基础元信息。如需启动 9 阶段源码深度扫描，请点击「确认源码传输并启动 9 阶段深扫」。`
+              : `已同步「${project.name}」最新在线链接信息${memCount ? `，刷新 ${memCount} 条项目记忆` : ""}。`,
         );
         resource.reload();
       } finally {
@@ -276,6 +286,29 @@ export function Projects() {
                 {scanAction.busy ? "扫描中…" : "扫描链接"}
               </button>
             </div>
+            <label
+              className="cp-proj-consent-check"
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 8,
+                marginTop: 8,
+                fontSize: 12,
+                color: "var(--cp-text-muted)",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                data-testid="project-scan-consent-checkbox"
+                checked={scanConsent}
+                disabled={scanAction.busy}
+                onChange={(event) => setScanConsent(event.target.checked)}
+              />
+              <span>
+                确认将仓库源码片段发送给已配置的 LLM 以启动 9 阶段深度源码扫描（未勾选仅同步仓库摘要与 README）
+              </span>
+            </label>
           </form>
 
           <div
@@ -530,6 +563,23 @@ export function Projects() {
                                 上次深扫受阻：{run.error.message}
                               </p>
                             )}
+                            {isRepo &&
+                              !activeRun &&
+                              (Boolean(ap?.consent_required) || run?.error?.code === "CONSENT_REQUIRED") && (
+                                <div style={{ marginTop: 8 }}>
+                                  <button
+                                    type="button"
+                                    className="ial-button ial-primary"
+                                    data-testid={`project-consent-deep-scan-${project.id}`}
+                                    disabled={cardAction.busy}
+                                    onClick={() => handleTriggerAiDeepScan(project)}
+                                  >
+                                    {resyncingId === project.id
+                                      ? "启动深扫中…"
+                                      : "确认源码传输并启动 9 阶段深扫"}
+                                  </button>
+                                </div>
+                              )}
                           </div>
                         );
                       })()}
@@ -598,6 +648,7 @@ export function Projects() {
           <ProjectDeepReportDrawer
             projectId={reportDrawerProject.id}
             projectName={reportDrawerProject.name}
+            consentRequired={Boolean(reportDrawerProject.autopilot?.consent_required)}
             onClose={() => setReportDrawerProject(null)}
             onTriggerRescan={() => {
               const target = reportDrawerProject;

@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 KEY_ENV = "CAREERPILOT_SECRETS_KEY"
 VERSION = "fernet-v1"
-_FAMILIES = frozenset({"llm", "github", "gitcode"})
+_FAMILIES = frozenset({"llm", "github", "gitcode", "asr"})
 
 
 class SecretStorageError(HTTPException):

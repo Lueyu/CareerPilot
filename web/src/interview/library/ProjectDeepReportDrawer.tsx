@@ -89,11 +89,13 @@ export function isAutopilotRunActive(status?: string | null): boolean {
 export function ProjectDeepReportDrawer({
   projectId,
   projectName,
+  consentRequired = false,
   onClose,
   onTriggerRescan,
 }: {
   projectId: number;
   projectName: string;
+  consentRequired?: boolean;
   onClose: () => void;
   onTriggerRescan?: () => void;
 }) {
@@ -192,10 +194,32 @@ export function ProjectDeepReportDrawer({
           </ButtonLink>
           {onTriggerRescan && (
             <button type="button" className="ial-button" onClick={onTriggerRescan}>
-              ↻ 触发全量源码重扫
+              {consentRequired || latestRun?.error?.code === "CONSENT_REQUIRED"
+                ? "✓ 确认源码传输并启动 9 阶段深扫"
+                : "↻ 触发全量源码重扫"}
             </button>
           )}
         </div>
+
+        {!loading &&
+          !isAutopilotRunActive(latestRun?.status) &&
+          (consentRequired || latestRun?.error?.code === "CONSENT_REQUIRED") &&
+          onTriggerRescan && (
+            <div className="ial-inset" data-testid="drawer-consent-banner">
+              <strong>需要确认源码传输授权</strong>
+              <p className="ial-muted" style={{ margin: "6px 0 10px" }}>
+                9 阶段深度扫描会将仓库核心源码片段发送至你配置的 LLM 以生成架构报告与追问点；未经明确确认不会自动传输源码。
+              </p>
+              <button
+                type="button"
+                className="ial-button ial-primary"
+                data-testid="drawer-consent-deep-scan"
+                onClick={onTriggerRescan}
+              >
+                确认源码传输并启动 9 阶段深扫
+              </button>
+            </div>
+          )}
 
         {loading && <p className="ial-muted">正在加载项目深度源码报告…</p>}
         {error && <p role="alert">{error}</p>}

@@ -125,7 +125,9 @@ def ensure_secrets_key(path: Path) -> bool:
             Fernet(existing.encode("ascii"))
             return False
         except Exception:
-            pass
+            raise RuntimeError(
+                "CAREERPILOT_SECRETS_KEY in env file is malformed; refusing to overwrite existing key to protect encrypted credentials."
+            ) from None
     raw = path.read_text(encoding="utf-8")
     key = Fernet.generate_key().decode("ascii")
     lines = [line for line in raw.splitlines() if not line.strip().startswith("CAREERPILOT_SECRETS_KEY=")]

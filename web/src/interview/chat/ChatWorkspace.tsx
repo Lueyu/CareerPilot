@@ -25,11 +25,15 @@ import { UnifiedProse } from "../kit/UnifiedProse";
 import { InlineExamTaskCard } from "../tasks/InlineExamTaskCard";
 import { useTaskCenter } from "../tasks/TaskCenterContext";
 import {
+  areSkillsIncompatible,
   extractSlashSkillsFromText,
   FEATURED_EMPTY_SKILLS,
   getBuiltinSkill,
   getDefaultSkillParams,
   matchPressureIntent,
+  normalizeCompatibleSkills,
+  resolveCoordinatedSkillRole,
+  toggleCompatibleSkills,
   type BuiltinSkillSpec,
 } from "./builtinSkills";
 import Composer, { type ComposerMode } from "./Composer";
@@ -783,16 +787,21 @@ function Conversation({
       setSkillParamsById({ [skill.id]: defaults });
       put(presetPrompt);
     } else {
-      setActiveSkills((prev) => {
-        const exists = prev.some((s) => s.id === skill.id);
-        if (exists) return prev.filter((s) => s.id !== skill.id);
-        return [...prev, skill];
-      });
+      setActiveSkills((prev) => toggleCompatibleSkills(prev, skill));
       setSkillParamsById((prev) => {
-        if (prev[skill.id]) return prev;
+        if (prev[skill.id]) {
+          const next = { ...prev };
+          delete next[skill.id];
+          return next;
+        }
+        const updated: Record<string, Record<string, string>> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (!areSkillsIncompatible(k, skill.id)) updated[k] = v;
+        }
         const defaults = getDefaultSkillParams(skill);
         if (skill.id === "mock") defaults.pressure = pressure;
-        return { ...prev, [skill.id]: defaults };
+        updated[skill.id] = defaults;
+        return updated;
       });
     }
     composerTextareaRef.current?.focus?.();
@@ -985,6 +994,7 @@ function Conversation({
       skillParams?: Record<string, string>;
       skillParamsMap?: Record<string, Record<string, string>>;
       authorizedFolder?: AuthorizedFolderPayload;
+      disableNlProjectBind?: boolean;
       contextAttachments?: Array<{
         kind: string;
         ref_id?: string | number;
@@ -1023,6 +1033,7 @@ function Conversation({
         ? { skill_params_map: details.skillParamsMap }
         : {}),
       ...(details.authorizedFolder ? { authorized_folder: details.authorizedFolder } : {}),
+      ...(details.disableNlProjectBind ? { disable_nl_project_bind: true } : {}),
       ...(details.contextAttachments?.length
         ? { context_attachments: details.contextAttachments }
         : {}),
@@ -1068,6 +1079,7 @@ function Conversation({
       skillParams?: Record<string, string>;
       skillParamsMap?: Record<string, Record<string, string>>;
       authorizedFolder?: AuthorizedFolderPayload;
+      disableNlProjectBind?: boolean;
       contextAttachments?: Array<{
         kind: string;
         ref_id?: string | number;
@@ -1503,14 +1515,10 @@ function Conversation({
     ];
 
     const inlineParsed = extractSlashSkillsFromText(raw);
-    const mergedSkills: BuiltinSkillSpec[] = [];
-    const seenSkillIds = new Set<string>();
-    for (const sk of [...activeSkills, ...inlineParsed.skills]) {
-      if (!seenSkillIds.has(sk.id)) {
-        seenSkillIds.add(sk.id);
-        mergedSkills.push(sk);
-      }
-    }
+    const { kept: mergedSkills } = normalizeCompatibleSkills([
+      ...activeSkills,
+      ...inlineParsed.skills,
+    ]);
     const primarySkill = mergedSkills[0] ?? null;
 
     if (primarySkill) {
@@ -1522,21 +1530,7 @@ function Conversation({
       const effectiveContent =
         userBody ||
         (english ? primarySkill.defaultPromptEn : primarySkill.defaultPromptZh);
-      const rolePriority: Record<string, number> = {
-        interviewer: 4,
-        exam: 3,
-        resume: 2,
-        analyst: 2,
-        collect: 2,
-        coach: 1,
-      };
-      const coordinatedRole = mergedSkills.reduce<Role>(
-        (best, cur) =>
-          (rolePriority[cur.defaultRole] ?? 0) > (rolePriority[best] ?? 0)
-            ? cur.defaultRole
-            : best,
-        primarySkill.defaultRole,
-      );
+      const coordinatedRole = resolveCoordinatedSkillRole(mergedSkills, primarySkill.defaultRole);
       if (
         await sendMessage(effectiveContent, coordinatedRole, {
           fromComposer: true,
@@ -2218,6 +2212,13 @@ function Conversation({
                   (Boolean(message.pressure_control?.open_widget) ||
                     Boolean(matchedUserPressure?.open_widget));
                 const showInlineReference = isQuestionLinkedReply(message, user);
+                const untrustedUrlSources = (message.sources ?? []).filter(
+                  (src) =>
+                    Boolean(src.untrusted) ||
+                    src.source_authority === "UNTRUSTED_SOURCE_V1" ||
+                    src.kind === "inline_url_context" ||
+                    src.provenance === "inline_url",
+                );
                 const hasMoreActions = Boolean(
                   text && !message.workflow && message.status === "completed" && sessionId,
                 );
@@ -2290,6 +2291,55 @@ function Conversation({
                           ))}
                         </div>
                       )}
+
+                    {message.status !== "generating" && message.nl_bound_project && (
+                      <div
+                        className="cp-live-tools-strip"
+                        data-testid={`nl-bound-project-chip-${message.id}`}
+                      >
+                        <span className="cp-live-tool-pill is-done">
+                          {label(
+                            `🔗 已自动关联项目：${message.nl_bound_project.name}`,
+                            `🔗 Auto-linked project: ${message.nl_bound_project.name}`,
+                          )}
+                        </span>
+                        {user?.content && !message.workflow && (
+                          <button
+                            type="button"
+                            className="ial-button"
+                            data-testid={`nl-unbind-retry-${message.id}`}
+                            disabled={busy || unavailable || Boolean(generating)}
+                            onClick={() =>
+                              void sendMessage(user.content, message.agent_role || "coach", {
+                                disableNlProjectBind: true,
+                                modelId: selectedModel?.id,
+                              })
+                            }
+                          >
+                            {label("不关联项目重新回答", "Retry without project")}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {message.status !== "generating" && untrustedUrlSources.length > 0 && (
+                      <div
+                        className="cp-live-tools-strip"
+                        data-testid={`untrusted-url-strip-${message.id}`}
+                      >
+                        <span
+                          className="cp-live-tool-pill"
+                          data-testid="untrusted-external-source-badge"
+                        >
+                          {label("外部网页·未验证", "External Web · Unverified")}
+                        </span>
+                        {untrustedUrlSources.map((src, uIdx) => (
+                          <span key={`${src.id}:${uIdx}`} className="cp-live-tools-label">
+                            {src.label}
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                     {text && (
                       <div className="ia-chat-prose">

@@ -91,7 +91,7 @@ export function InlineReferenceCard({
         <div className="cp-inline-ref-body" data-testid={`inline-reference-body-${message.id}`}>
           {rubricSources.length > 0 ? (
             <ul className="cp-inline-ref-sources">
-              {sources.map((source, idx) => (
+              {rubricSources.map((source, idx) => (
                 <li key={`${source.kind}:${source.id}:${idx}`} className="cp-inline-ref-source-item">
                   <CitationSourceItem source={source} isDeveloper={isDeveloper} />
                 </li>

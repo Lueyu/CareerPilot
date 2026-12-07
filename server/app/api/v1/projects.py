@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -284,6 +284,11 @@ class ProjectScanUrlIn(BaseModel):
     url: str = Field(min_length=4, max_length=2048)
     role_hint: str | None = Field(default=None, max_length=160)
     name: str | None = Field(default=None, max_length=120)
+    acknowledge_source_transfer: bool = False
+
+
+class ProjectResyncIn(BaseModel):
+    acknowledge_source_transfer: bool = False
 
 
 async def _upsert_scanned_project_and_memories(
@@ -441,6 +446,7 @@ async def _enqueue_deep_repo_analysis(
     project: Project,
     *,
     force_new: bool = False,
+    acknowledge_source_transfer: bool = False,
 ) -> tuple[int | None, dict | None]:
     """Enqueue full 9-stage ProjectAutopilot deep source analysis for GitHub/GitCode repositories."""
     from app.api.v1.project_autopilot import autopilot_view
@@ -453,6 +459,9 @@ async def _enqueue_deep_repo_analysis(
         return None, await autopilot_view(session, project)
     try:
         config, _, settings = await runtime_config(session, ws.id, require_consent=False)
+        workspace_consented = bool(settings["enabled"] and settings.get("consent_version") == CONSENT_VERSION)
+        if not acknowledge_source_transfer and not workspace_consented:
+            return None, await autopilot_view(session, project)
         await session.execute(text("SELECT pg_advisory_xact_lock(20261117, 0)"))
         pipeline, prompt = versions()
         run = await project_jobs.enqueue(
@@ -469,8 +478,9 @@ async def _enqueue_deep_repo_analysis(
         if run.status in project_jobs.OPEN:
             await session.flush()
             await session.refresh(run, with_for_update=True)
-            run.result_meta = {**(run.result_meta or {}), "source_transfer_consent": CONSENT_VERSION}
-            await session.flush()
+            if acknowledge_source_transfer:
+                run.result_meta = {**(run.result_meta or {}), "source_transfer_consent": CONSENT_VERSION}
+                await session.flush()
             if run.status == "BLOCKED" and await session.scalar(
                 select(AnalysisStep.id).where(
                     AnalysisStep.run_id == run.id,
@@ -570,7 +580,12 @@ async def scan_project_url(
         kind=provider,
         name_override=body.name,
     )
-    run_id, autopilot = await _enqueue_deep_repo_analysis(session, ws, project)
+    run_id, autopilot = await _enqueue_deep_repo_analysis(
+        session,
+        ws,
+        project,
+        acknowledge_source_transfer=bool(body.acknowledge_source_transfer),
+    )
     proj_view = {**_project_view(project), "autopilot": autopilot}
     return {
         "project": proj_view,
@@ -584,6 +599,7 @@ async def scan_project_url(
 @router.post("/projects/{project_id}/resync")
 async def resync_project(
     project_id: int,
+    body: ProjectResyncIn | None = Body(default=None),
     ws: Workspace = Depends(get_workspace),
     session: AsyncSession = Depends(get_session),
 ):
@@ -611,7 +627,13 @@ async def resync_project(
         kind=dossier.get("provider") or project_kind(p),
         name_override=p.name,
     )
-    run_id, autopilot = await _enqueue_deep_repo_analysis(session, ws, project, force_new=False)
+    run_id, autopilot = await _enqueue_deep_repo_analysis(
+        session,
+        ws,
+        project,
+        force_new=False,
+        acknowledge_source_transfer=bool(body and body.acknowledge_source_transfer),
+    )
     proj_view = {**_project_view(project), "autopilot": autopilot}
     return {
         "project": proj_view,

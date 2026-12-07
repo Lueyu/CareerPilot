@@ -8,6 +8,8 @@ from __future__ import annotations
 import html
 import io
 import ipaddress
+import json
+import logging
 import re
 import zipfile
 from pathlib import PurePosixPath
@@ -18,6 +20,8 @@ from xml.etree import ElementTree
 import httpx
 
 from app.platform.security.outbound import ModelOutboundPolicy, OutboundPolicyError, parse_endpoint, vetted_target
+
+logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_ZIP_ENTRIES = 200
@@ -411,9 +415,10 @@ async def enrich_dossier_with_llm(
 
     Gracefully returns the deterministic dossier unchanged if no LLM is configured or on any failure.
     """
+    fallback = {**dossier, "deep_synthesized": False}
     excerpt = (raw_excerpt or "").strip()[:10000]
     if len(excerpt) < 80:
-        return dossier
+        return fallback
     try:
         from app.ai.llm.adapter import AgentAdapter, prompt_messages
         from app.ai.llm.billing import BillingScope
@@ -421,7 +426,7 @@ async def enrich_dossier_with_llm(
 
         cfg = await resolve_effective_llm_config(workspace_id, is_owner=True)
         if not (isinstance(cfg, dict) and cfg.get("api_key") and cfg.get("model") and cfg.get("base_url")):
-            return dossier
+            return fallback
         sys_prompt = (
             "你是资深技术面试官与架构师。请基于用户提供的项目/简历摘录做深度架构拆解，仅输出合法 JSON："
             '{"summary":"200字以内核心架构与业务价值总结",'
@@ -445,14 +450,14 @@ async def enrich_dossier_with_llm(
             billing_scope=scope,
         )
         if not res.ok or not (res.content or "").strip():
-            return dossier
+            return fallback
         raw_json = res.content.strip()
-        m = re.search(r"\{[\s\S]*\}", raw_json)
-        if not m:
-            return dossier
-        parsed = json.loads(m.group(0))
+        start_idx = raw_json.find("{")
+        if start_idx < 0:
+            return fallback
+        parsed, _ = json.JSONDecoder().raw_decode(raw_json[start_idx:])
         if not isinstance(parsed, dict):
-            return dossier
+            return fallback
         updated = dict(dossier)
         profile = dict(updated.get("profile") or {})
         if isinstance(parsed.get("summary"), str) and parsed["summary"].strip():
@@ -479,4 +484,5 @@ async def enrich_dossier_with_llm(
         updated["deep_synthesized"] = True
         return updated
     except Exception:
-        return dossier
+        logger.debug("ephemeral_dossier_llm_enrich_failed", exc_info=True)
+        return fallback
