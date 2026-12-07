@@ -474,10 +474,49 @@ export const FEATURED_EMPTY_SKILLS: readonly BuiltinSkillSpec[] = FEATURED_IDS.m
   (id) => BUILTIN_SKILLS_BY_ID[id],
 ).filter(Boolean);
 
+const BUILTIN_SKILLS_BY_COMMAND: Readonly<Record<string, BuiltinSkillSpec>> = Object.fromEntries(
+  BUILTIN_SKILLS.map((skill) => [skill.command.replace(/^\/+/, "").toLowerCase(), skill]),
+);
+
+const INLINE_SLASH_SKILL_RE = /(?:^|\s)\/([a-z][a-z0-9_-]{1,24})(?=\s|$|[，。！？,:;：])/gi;
+
 export function getBuiltinSkill(id?: string | null): BuiltinSkillSpec | undefined {
   if (!id) return undefined;
   const key = id.trim().toLowerCase().replace(/^\/+/, "");
-  return BUILTIN_SKILLS_BY_ID[key];
+  return BUILTIN_SKILLS_BY_ID[key] ?? BUILTIN_SKILLS_BY_COMMAND[key];
+}
+
+export function extractSlashSkillsFromText(raw: string): {
+  skillIds: BuiltinSkillId[];
+  skills: BuiltinSkillSpec[];
+  cleanedText: string;
+} {
+  const text = (raw || "").trim();
+  if (!text || !text.includes("/")) {
+    return { skillIds: [], skills: [], cleanedText: text };
+  }
+  const seen = new Set<string>();
+  const skills: BuiltinSkillSpec[] = [];
+  INLINE_SLASH_SKILL_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = INLINE_SLASH_SKILL_RE.exec(text)) !== null) {
+    const spec = getBuiltinSkill(match[1]);
+    if (spec && !seen.has(spec.id)) {
+      seen.add(spec.id);
+      skills.push(spec);
+    }
+  }
+  const cleanedText =
+    skills.length > 0
+      ? text
+          .replace(INLINE_SLASH_SKILL_RE, (full, tok: string) => (getBuiltinSkill(tok) ? "" : full))
+          .trim()
+      : text;
+  return {
+    skillIds: skills.map((s) => s.id),
+    skills,
+    cleanedText,
+  };
 }
 
 export function getDefaultSkillParams(skill: BuiltinSkillSpec): Record<string, string> {

@@ -442,12 +442,27 @@ export interface Message {
   model?: string | null;
   model_id?: string | null;
   active_skill?: string | null;
+  active_skills?: string[] | null;
   pressure_control?: PressureControlPayload | null;
   context_attachments?: ContextAttachment[] | null;
   exam_review?: Record<string, unknown> | null;
   agent_question_id?: number | null;
   question_id?: number | null;
   trace?: MessageTrace | null;
+}
+
+export interface AuthorizedFolderMeta {
+  folder_name: string;
+  file_count: number;
+  skipped_count?: number;
+  total_bytes?: number;
+  sample_paths?: string[];
+  authorized_at?: string;
+}
+
+export interface AuthorizedFolderPayload {
+  folder_name: string;
+  files: Array<{ path: string; content: string }>;
 }
 
 export interface Session {
@@ -466,6 +481,7 @@ export interface Session {
     active_question_order?: number | null;
     active_model_id?: string | null;
     pinned_contexts?: ContextAttachment[];
+    authorized_folder?: AuthorizedFolderMeta | null;
   };
   messages: Message[];
   exam_reports?: number[];
@@ -577,4 +593,81 @@ export function materialText(request?: string) {
   if (!request) return undefined;
   const separator = /[：:\n]/.exec(request);
   return separator ? request.slice(separator.index + 1).trim() || undefined : undefined;
+}
+
+/**
+ * Strip internal UNTRUSTED_SOURCE_V1 / provenance JSON envelopes before displaying
+ * source excerpts in chat citation drawers or inline reference cards.
+ */
+export function formatSourcePreviewText(raw: string | null | undefined): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+
+  const tryExtractFromObject = (obj: unknown): string | null => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    const rec = obj as Record<string, unknown>;
+    const candidateKeys = [
+      "content",
+      "summary",
+      "text",
+      "excerpt",
+      "body",
+      "stem",
+      "description",
+      "answer",
+      "user_statement",
+    ];
+    const parts: string[] = [];
+    for (const key of candidateKeys) {
+      const val = rec[key];
+      if (typeof val === "string" && val.trim()) {
+        parts.push(val.trim());
+      }
+    }
+    if (parts.length > 0) return parts.join("\n\n");
+    if (rec.data && typeof rec.data === "object") {
+      const nested = tryExtractFromObject(rec.data);
+      if (nested) return nested;
+    }
+    if (Array.isArray(rec.items)) {
+      const itemTexts = rec.items
+        .map((it) => (typeof it === "string" ? it.trim() : tryExtractFromObject(it) || ""))
+        .filter(Boolean);
+      if (itemTexts.length > 0) return itemTexts.join("\n");
+    }
+    return null;
+  };
+
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const extracted = tryExtractFromObject(parsed);
+      if (extracted) return extracted;
+    } catch {
+      // Fall through to regex extraction for truncated JSON strings.
+    }
+  }
+
+  // Handle truncated or envelope-wrapped JSON strings containing `"provenance":`
+  if (trimmed.startsWith("{") && /"provenance"\s*:/.test(trimmed)) {
+    const contentMatch = /"(?:content|summary|text|excerpt)"\s*:\s*"((?:\\.|[^"\\])+)"/.exec(trimmed);
+    if (contentMatch) {
+      try {
+        return JSON.parse(`"${contentMatch[1]}"`) as string;
+      } catch {
+        return contentMatch[1].replace(/\\n/g, "\n").replace(/\\"/g, '"');
+      }
+    }
+    const bareMatch = /^\{\s*"((?:\\.|[^"\\])+)"\s*,\s*"provenance"\s*:/.exec(trimmed);
+    if (bareMatch) {
+      try {
+        return JSON.parse(`"${bareMatch[1]}"`) as string;
+      } catch {
+        return bareMatch[1].replace(/\\n/g, "\n").replace(/\\"/g, '"');
+      }
+    }
+  }
+
+  return trimmed;
 }

@@ -83,6 +83,9 @@ def _compose_request(turn, trace, language: Locale):
     core_memories = turn.get("core_memories") or []
     if core_memories:
         request_data["session_memory"] = core_memories
+    from app.domains.study.chat.capacity import select_turn_tool_flags
+
+    tool_flags = select_turn_tool_flags(turn, question)
     instruction = "\n".join((
         teaching_prompt(action, language),
         generation_message("study_chat.context_contract", language),
@@ -91,8 +94,8 @@ def _compose_request(turn, trace, language: Locale):
             question,
             sources,
             language=language,
-            include_visual_tools=not bool(coach.get("workflow")),
-            include_project_tools=bool(turn.get("has_bound_project", True)),
+            include_visual_tools=tool_flags["include_visual_tools"] and not bool(coach.get("workflow")),
+            include_project_tools=tool_flags["include_project_tools"],
         ),
     ))
     turn_directives: dict[str, Any] = {}
@@ -273,17 +276,36 @@ def _compose_request(turn, trace, language: Locale):
             f"never fabricate unrecorded answers; for code questions always respect `NOT_EXECUTED` static review boundaries. "
             f"{mode_guide}"
         )
+    active_skills_list: list[str] = [
+        str(s).strip().lstrip("/").lower()
+        for s in (coach.get("active_skills") or [])
+        if isinstance(s, str) and s.strip()
+    ]
     if coach.get("active_skill"):
-        from app.domains.study.builtin_skills import build_skill_directive
+        single_sid = str(coach.get("active_skill")).strip().lstrip("/").lower()
+        if single_sid and single_sid not in active_skills_list:
+            active_skills_list.insert(0, single_sid)
+    if active_skills_list:
+        from app.domains.study.builtin_skills import build_multi_skill_directive
 
-        skill_dir = build_skill_directive(
-            str(coach.get("active_skill") or ""),
+        skill_dir = build_multi_skill_directive(
+            active_skills_list,
+            coach.get("skill_params_map") if isinstance(coach.get("skill_params_map"), dict) else None,
             coach.get("skill_params") if isinstance(coach.get("skill_params"), dict) else None,
             language,
         )
         if skill_dir:
             turn_directives["active_skill_directive"] = skill_dir
-            trace["active_skill"] = str(coach.get("active_skill"))
+            trace["active_skills"] = active_skills_list
+            trace["active_skill"] = active_skills_list[0]
+    auth_folder = context.get("authorized_folder")
+    if isinstance(auth_folder, dict) and auth_folder.get("file_count"):
+        request_data["authorized_local_folder"] = {
+            "folder_name": auth_folder.get("folder_name"),
+            "file_count": auth_folder.get("file_count"),
+            "sample_paths": (auth_folder.get("sample_paths") or [])[:40],
+            "note": "User granted read-only access to this local folder. Call `list_authorized_folder`, `search_authorized_folder`, or `read_authorized_folder_file` to inspect files.",
+        }
     if isinstance(coach.get("context_attachments"), list) and coach["context_attachments"]:
         request_data["explicit_contexts"] = coach["context_attachments"][:16]
     if turn_directives:

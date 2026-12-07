@@ -102,15 +102,15 @@ class Settings(BaseSettings):
     study_output_budget: int = 16000
     # 单档最大输出 token。reasoning 模型会把思考 token 计入 max_tokens,
     # 预算过小会导致思考阶段就触顶截断, 触发不必要的档位升级重跑。
-    study_flash_output_tokens: int = 6000
-    study_strong_output_tokens: int = 12000
+    study_flash_output_tokens: int = 8192
+    study_strong_output_tokens: int = 16000
     # 用户可调; 默认给足 30 分钟(上限 MAX_STUDY_TIMEOUT_SECONDS)。
     study_timeout_seconds: int = Field(default=MAX_STUDY_TIMEOUT_SECONDS, ge=1, le=MAX_STUDY_TIMEOUT_SECONDS)
     study_generation_workspace_limit: int = Field(default=2, ge=1, le=100)
     study_generation_global_limit: int = Field(default=4, ge=1, le=100)
     study_generation_wait_seconds: float = Field(default=5, gt=0, le=30)
-    study_flash_context: int = 24000
-    study_strong_context: int = 48000
+    study_flash_context: int = 64000
+    study_strong_context: int = 128000
     # Deployment-declared capabilities. Text and stream are required for chat.
     # Specialist capabilities guide Auto selection when a matching seat is available.
     study_flash_capabilities: list[str] = ["text", "stream"]

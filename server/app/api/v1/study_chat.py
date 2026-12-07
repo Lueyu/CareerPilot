@@ -95,8 +95,21 @@ class NewMessage(Input):
     rubric_criterion: str | None = Field(default=None, max_length=200)
     model_id: str | None = Field(default=None, max_length=160)
     active_skill: str | None = Field(default=None, max_length=64)
+    active_skills: list[str] | None = None
     skill_params: dict | None = None
+    skill_params_map: dict[str, dict] | None = None
     context_attachments: list[dict] | None = None
+    authorized_folder: dict | None = None
+
+
+class AuthorizedFolderFileIn(Input):
+    path: str = Field(min_length=1, max_length=320)
+    content: str = Field(max_length=250000)
+
+
+class AuthorizedFolderIn(Input):
+    folder_name: str = Field(min_length=1, max_length=120)
+    files: list[AuthorizedFolderFileIn] = Field(min_length=1, max_length=250)
 
 
 FeedbackReasonTag = Literal[
@@ -181,7 +194,7 @@ def message_item(
         "id", "request_id", "role", "content", "status", "action", "sources",
         "created_at", "attempt", "error", "model", "project_id")}
     item.update({k: v for k, v in (row.coach or {}).items() if k in (
-        "blocks", "tool_proposals", "memory_events", "attachments", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail", "exam_review", "pressure_control", "active_skill", "model_id", "context_attachments")})
+        "blocks", "tool_proposals", "memory_events", "attachments", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail", "exam_review", "pressure_control", "active_skill", "active_skills", "model_id", "context_attachments")})
     if isinstance(item.get("workflow"), dict) and isinstance(item["workflow"].get("conditional_state"), dict):
         item["workflow"] = {
             **item["workflow"],
@@ -487,14 +500,49 @@ async def create_interview_question(
 
 @router.delete("/{session_id}")
 async def archive(session_id: int, session: Db, ws: Owner):
+    from app.domains.study.authorized_folder import delete_authorized_folder
+
     row = await owned(session, ws.id, session_id, lock=True)
     row.hidden_at = datetime.now(timezone.utc)
     row.status = "ended"
+    delete_authorized_folder(ws.id, row.id)
     await session.execute(update(StudyMessage).where(StudyMessage.session_id == row.id,
         StudyMessage.status == "generating").values(status="interrupted", expires_at=None, error="会话已移除",
                                                    coach=interrupted_coach("cancelled")))
     await session.commit()
     return {"id": row.id}
+
+
+@router.post("/{session_id}/authorized-folder")
+async def authorize_session_folder(session_id: int, body: AuthorizedFolderIn, session: Db, ws: Owner):
+    from app.domains.study.authorized_folder import save_authorized_folder
+
+    row = await owned(session, ws.id, session_id, lock=True)
+    try:
+        meta = save_authorized_folder(
+            ws.id,
+            row.id,
+            body.folder_name,
+            [{"path": f.path, "content": f.content} for f in body.files],
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    row.context = {**(row.context or {}), "authorized_folder": meta}
+    await session.commit()
+    return {"session_id": row.id, "authorized_folder": meta}
+
+
+@router.delete("/{session_id}/authorized-folder")
+async def revoke_session_folder(session_id: int, session: Db, ws: Owner):
+    from app.domains.study.authorized_folder import delete_authorized_folder
+
+    row = await owned(session, ws.id, session_id, lock=True)
+    delete_authorized_folder(ws.id, row.id)
+    next_ctx = dict(row.context or {})
+    next_ctx.pop("authorized_folder", None)
+    row.context = next_ctx
+    await session.commit()
+    return {"session_id": row.id, "revoked": True}
 
 
 def ticket(user_id, reply):
@@ -791,10 +839,33 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
     if body.model_id:
         coach["model_id"] = body.model_id
         row.context = {**row.context, "active_model_id": body.model_id}
-    if body.active_skill:
-        coach["active_skill"] = body.active_skill.strip().lstrip("/").lower()
+    from app.domains.study.builtin_skills import get_skill_spec, parse_inline_slash_skills
+
+    merged_skills: list[str] = []
+    for raw_sid in [*(body.active_skills or []), *([body.active_skill] if body.active_skill else []), *parse_inline_slash_skills(body.content)[0]]:
+        spec = get_skill_spec(raw_sid)
+        if spec is not None and spec.id not in merged_skills:
+            merged_skills.append(spec.id)
+    if merged_skills:
+        coach["active_skills"] = merged_skills
+        coach["active_skill"] = merged_skills[0]
     if isinstance(body.skill_params, dict) and body.skill_params:
         coach["skill_params"] = dict(body.skill_params)
+    if isinstance(body.skill_params_map, dict) and body.skill_params_map:
+        coach["skill_params_map"] = {str(k): dict(v) for k, v in body.skill_params_map.items() if isinstance(v, dict)}
+    if isinstance(body.authorized_folder, dict) and isinstance(body.authorized_folder.get("files"), list):
+        from app.domains.study.authorized_folder import save_authorized_folder
+
+        try:
+            folder_meta = save_authorized_folder(
+                ws.id,
+                row.id,
+                str(body.authorized_folder.get("folder_name") or "local-folder"),
+                body.authorized_folder["files"],
+            )
+            row.context = {**(row.context or {}), "authorized_folder": folder_meta}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     existing_pinned_ctx = [dict(c) for c in (row.context.get("pinned_contexts") or []) if isinstance(c, dict)]
     incoming_ctx = [dict(c) for c in (body.context_attachments or []) if isinstance(c, dict)]
     if incoming_ctx:

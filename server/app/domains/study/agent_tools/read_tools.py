@@ -204,6 +204,13 @@ async def _resolve_owned_project(
 async def _exec_search_code(session: AsyncSession, ctx: AgentToolContext, args: SearchCodeArgs) -> dict[str, Any]:
     proj = await _resolve_owned_project(session, ctx, args.project_id)
     if proj is None:
+        from app.domains.study.authorized_folder import search_authorized_folder_files
+
+        folder_res = search_authorized_folder_files(
+            ctx.workspace_id, ctx.session_id, query=args.query, max_results=args.max_results
+        )
+        if folder_res.get("ok"):
+            return folder_res
         return {
             "ok": False,
             "status": "error",
@@ -275,6 +282,17 @@ def _sync_read_checkout_lines(
 async def _exec_read_file_lines(session: AsyncSession, ctx: AgentToolContext, args: ReadFileLinesArgs) -> dict[str, Any]:
     proj = await _resolve_owned_project(session, ctx, args.project_id)
     if proj is None:
+        from app.domains.study.authorized_folder import read_authorized_folder_lines
+
+        folder_res = read_authorized_folder_lines(
+            ctx.workspace_id,
+            ctx.session_id,
+            path=args.path,
+            start_line=args.start_line,
+            end_line=args.end_line,
+        )
+        if folder_res.get("ok") or folder_res.get("error_code") == "file_not_found":
+            return folder_res
         return {
             "ok": False,
             "status": "error",

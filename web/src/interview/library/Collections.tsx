@@ -6,6 +6,12 @@ import { UnifiedProse } from "../kit/UnifiedProse";
 import KnowledgeBaseWorkspace from "./KnowledgeBaseWorkspace";
 import Podcasts from "./Podcasts";
 import {
+  describeAutopilotStage,
+  isAutopilotRunActive,
+  ProjectDeepReportDrawer,
+  type ProjectAutopilotStatus,
+} from "./ProjectDeepReportDrawer";
+import {
   ButtonLink,
   chatLink,
   chatPromptLink,
@@ -39,6 +45,7 @@ type EnrichedProject = Omit<ProjectRecord, "meta"> & {
   description?: string | null;
   last_scanned_at?: string | null;
   meta?: ProjectDossierMeta | null;
+  autopilot?: ProjectAutopilotStatus | null;
 };
 
 type ProjectScanResponse = {
@@ -52,6 +59,8 @@ type ProjectScanResponse = {
   };
   memories_updated?: Array<{ id: number; content: string; mtype: string }>;
   raw_file_persisted?: boolean;
+  deep_scan_run_id?: number | null;
+  autopilot?: ProjectAutopilotStatus | null;
 };
 
 function extractStackPills(project: EnrichedProject): string[] {
@@ -105,11 +114,24 @@ export function Projects() {
   const [editStack, setEditStack] = useState("");
   const [resyncingId, setResyncingId] = useState<number | null>(null);
   const [removing, setRemoving] = useState<EnrichedProject>();
+  const [reportDrawerProject, setReportDrawerProject] = useState<EnrichedProject | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const scanAction = useAction();
   const cardAction = useAction();
   const resource = useRead<Items<EnrichedProject>>("/projects");
+
+  const hasActiveDeepScan = (resource.data?.items ?? []).some((item) =>
+    isAutopilotRunActive(item.autopilot?.latest_run?.status),
+  );
+
+  useEffect(() => {
+    if (!hasActiveDeepScan) return;
+    const timer = window.setInterval(() => {
+      resource.reload();
+    }, 3500);
+    return () => window.clearInterval(timer);
+  }, [hasActiveDeepScan, resource.reload]);
 
   const projects = (resource.data?.items ?? []).filter((item) =>
     matches(
@@ -133,7 +155,9 @@ export function Projects() {
         const memCount = res.memories_updated?.length ?? 0;
         setScanUrl("");
         setScanStatus(
-          `已完成「${res.project?.name || "项目"}」在线链接扫描${memCount ? `，同步 ${memCount} 条长期记忆` : ""}。`,
+          res.deep_scan_run_id
+            ? `已登记「${res.project?.name || "项目"}」并启动 9 阶段源码深度扫描（任务 #${res.deep_scan_run_id}），后台将逐模块精读代码并生成架构报告。`
+            : `已完成「${res.project?.name || "项目"}」在线链接扫描${memCount ? `，同步 ${memCount} 条长期记忆` : ""}。`,
         );
         resource.reload();
       } catch (err) {
@@ -174,8 +198,27 @@ export function Projects() {
         const res = await api.post<ProjectScanResponse>(`/projects/${project.id}/resync`);
         const memCount = res.memories_updated?.length ?? 0;
         setScanStatus(
-          `已同步「${project.name}」最新在线链接信息${memCount ? `，刷新 ${memCount} 条项目记忆` : ""}。`,
+          res.deep_scan_run_id
+            ? `已为「${project.name}」触发 9 阶段深度源码扫描（任务 #${res.deep_scan_run_id}），可实时查看模块精读进度。`
+            : `已同步「${project.name}」最新在线链接信息${memCount ? `，刷新 ${memCount} 条项目记忆` : ""}。`,
         );
+        resource.reload();
+      } finally {
+        setResyncingId(null);
+      }
+    });
+  }
+
+  function handleTriggerAiDeepScan(project: EnrichedProject) {
+    setResyncingId(project.id);
+    setScanStatus("");
+    void cardAction.run(async () => {
+      try {
+        await api.post(`/projects/${project.id}/ai-scan`, {
+          acknowledge_source_transfer: true,
+          mode: "full",
+        });
+        setScanStatus(`已为「${project.name}」重新排队全量 9 阶段源码深度扫描。`);
         resource.reload();
       } finally {
         setResyncingId(null);
@@ -412,10 +455,101 @@ export function Projects() {
                         </p>
                       )}
 
+                      {(() => {
+                        const ap = project.autopilot;
+                        const run = ap?.latest_run;
+                        const activeRun = isAutopilotRunActive(run?.status);
+                        const hasReport = Boolean(ap?.latest_valid_report);
+                        const isRepo =
+                          project.kind === "github" ||
+                          project.kind === "gitcode" ||
+                          /github\.com|gitcode\.com/i.test(url);
+                        if (!isRepo && !run && !hasReport) return null;
+                        const totalMods = run?.total_modules ?? 0;
+                        const doneMods = run?.completed_modules ?? 0;
+                        const pct =
+                          activeRun && totalMods > 0
+                            ? Math.max(12, Math.min(95, Math.round((doneMods / totalMods) * 100)))
+                            : activeRun
+                              ? 20
+                              : hasReport
+                                ? 100
+                                : 0;
+                        return (
+                          <div
+                            className="ial-inset"
+                            data-testid={`project-deep-scan-status-${project.id}`}
+                            style={{ padding: "10px 12px", marginTop: 8, marginBottom: 8 }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: 8,
+                                fontSize: 12,
+                              }}
+                            >
+                              <strong>
+                                {activeRun
+                                  ? `深度源码扫描中 · ${describeAutopilotStage(run?.stage)}`
+                                  : hasReport
+                                    ? "✅ 已完成多阶段源码深度架构分析"
+                                    : ap?.user_status || "尚未执行全量源码深度扫描"}
+                              </strong>
+                              <span className="ial-muted cp-tabular">
+                                {activeRun && totalMods > 0
+                                  ? `${doneMods}/${totalMods} 模块`
+                                  : hasReport && ap?.latest_valid_report?.as_of
+                                    ? dateText(ap.latest_valid_report.as_of)
+                                    : ""}
+                              </span>
+                            </div>
+                            {activeRun && (
+                              <div
+                                style={{
+                                  marginTop: 6,
+                                  height: 5,
+                                  borderRadius: 999,
+                                  background: "var(--cp-border-subtle)",
+                                  overflow: "hidden",
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: `${pct}%`,
+                                    height: "100%",
+                                    background: "var(--cp-accent)",
+                                    transition: "width 0.35s ease",
+                                  }}
+                                />
+                              </div>
+                            )}
+                            {run?.error?.message && !activeRun && (
+                              <p className="ial-muted" style={{ margin: "6px 0 0", fontSize: 12 }}>
+                                上次深扫受阻：{run.error.message}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       <div className="cp-proj-card-actions">
                         <ButtonLink to={chatPromptLink(`/grill ${project.name}`)} primary>
                           在聊天中深挖 (/grill)
                         </ButtonLink>
+                        {(project.autopilot?.latest_valid_report ||
+                          project.autopilot?.latest_run ||
+                          /github\.com|gitcode\.com/i.test(url)) && (
+                          <button
+                            type="button"
+                            className="ial-button"
+                            data-testid={`project-deep-report-${project.id}`}
+                            onClick={() => setReportDrawerProject(project)}
+                          >
+                            📄 深度架构报告
+                          </button>
+                        )}
                         {url && (
                           <button
                             type="button"
@@ -424,7 +558,7 @@ export function Projects() {
                             disabled={cardAction.busy}
                             onClick={() => handleResync(project)}
                           >
-                            {resyncingId === project.id ? "同步中…" : "↻ 同步链接"}
+                            {resyncingId === project.id ? "启动深扫中…" : "↻ 深度重扫仓库"}
                           </button>
                         )}
                         <button
@@ -458,6 +592,19 @@ export function Projects() {
               );
             })}
           </div>
+        )}
+
+        {reportDrawerProject && (
+          <ProjectDeepReportDrawer
+            projectId={reportDrawerProject.id}
+            projectName={reportDrawerProject.name}
+            onClose={() => setReportDrawerProject(null)}
+            onTriggerRescan={() => {
+              const target = reportDrawerProject;
+              setReportDrawerProject(null);
+              handleTriggerAiDeepScan(target);
+            }}
+          />
         )}
 
         {removing && (

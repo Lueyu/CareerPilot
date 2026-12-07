@@ -19,6 +19,7 @@ from app.domains.study.agent_tools import (
     V5_READ_ONLY_TOOL_SPECS,
     _commit_study_note_proposal,
 )
+from app.domains.study.agent_tools.folder_tools import FOLDER_READ_TOOL_SPECS
 from app.domains.study.agent_tools.import_tools import IMPORT_STAGING_TOOL_SPECS
 from app.domains.study.teaching_tools import MAX_VISUAL_BLOCKS, TEACHING_VISUAL_TOOLS, validate_visual_tool_call
 
@@ -33,6 +34,8 @@ def register_default_agent_tools() -> None:
     for spec in AUTONOMOUS_MEMORY_TOOL_SPECS:
         register_agent_tool(spec)
     for spec in IMPORT_STAGING_TOOL_SPECS:
+        register_agent_tool(spec)
+    for spec in FOLDER_READ_TOOL_SPECS:
         register_agent_tool(spec)
     for spec in V5_ACTION_TOOL_SPECS:
         register_agent_tool(spec)

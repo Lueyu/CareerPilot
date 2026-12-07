@@ -182,6 +182,8 @@ def classify_llm_error(
         effective_stream_error and any(tok in effective_stream_error.lower() for tok in CONTEXT_LENGTH_MARKERS)
     ):
         return "LLM_CONTEXT_TOO_LONG", ctx, None
+    if effective_stream_error and effective_stream_error.lower() == "output_truncated":
+        return "LLM_OUTPUT_TRUNCATED", ctx, retry_after
     if kind == "configuration":
         return "LLM_NOT_CONFIGURED", ctx, None
     if kind == "outbound_policy":

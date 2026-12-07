@@ -15,21 +15,15 @@ from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
-from app.db import SessionLocal
-from app.platform.i18n.generation import generation_message, saved_language
-from app.platform.i18n.core import Locale, using_language
+from app.config import get_settings
+from app.platform.i18n.generation import generation_message
+from app.platform.i18n.core import Locale
 from app.platform.i18n.core import message as localized_message
-from app.models.jd import JdSource
-from app.models.study_chat import StudyMessage, StudySession
-from app.ai.telemetry.http_middleware import bind_correlation_context, current_correlation_id, current_trace_id, get_logger
+from app.models.study_chat import StudyMessage
+from app.ai.telemetry.http_middleware import bind_correlation_context, current_correlation_id, current_trace_id
 from app.platform.errors import build_error_object, classify_llm_error
-from app.ai.memory.short_term import compact_react_messages_for_retry, compact_session_memory_epoch, extract_pinned_facts_from_turns, fit_c2_messages, load_pinned_facts, load_rolling_summary
-from app.ai.llm.adapter import AgentAdapter, LLMCallResult, get_llm_config, is_context_length_result
-from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
-from app.platform.security.outbound import OutboundPolicyError
-from app.ai.llm.billing import BillingScope, BudgetPolicyError
-from app.domains.study.chat.capacity import generation_event, interrupted_coach
+from app.ai.llm.adapter import LLMCallResult, is_context_length_result
+from app.domains.study.chat.capacity import generation_event, select_turn_tool_flags
 from app.domains.study.routing_policy import (
     POLICY_VERSION,
     STREAM_CAPABILITIES,
@@ -124,9 +118,11 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             return msgs, min(remaining_budget, available, candidate.output_tokens), active_tools
 
         if use_tools:
-            msgs, allow, active_tools = _try(
-                get_study_chat_native_tools(include_project_tools=bool(turn.get("has_bound_project", True)))
-            )
+            t_flags = select_turn_tool_flags(turn, question)
+            msgs, allow, active_tools = _try(get_study_chat_native_tools(**t_flags))
+            min_headroom = min(remaining_budget, candidate.output_tokens, 4096)
+            if allow < min_headroom and t_flags.get("include_visual_tools") and not artifact and not proactive_diagram:
+                msgs, allow, active_tools = _try(get_study_chat_native_tools(**{**t_flags, "include_visual_tools": False}))
             if allow >= 256:
                 return msgs, allow, active_tools
         return _try(None)

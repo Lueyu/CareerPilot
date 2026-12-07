@@ -776,19 +776,28 @@ function CloudAsrCard({ label, defaultOpen = false }: { label: Label; defaultOpe
       </header>
 
       <ErrorNotice error={error} />
-      <div className="ia-settings-inline-meta">
-        <span className="ia-diag-pill" data-status={config?.active ? "pass" : "partial"}>
-          <span className="ia-diag-pill-label">{label("状态", "Status")}</span>
-          <strong>
-            {config?.active
-              ? label(`已就绪 (${config.model})`, `Ready (${config.model})`)
-              : label(
-                  "未配置 API Key（可使用浏览器语音兜底）",
-                  "API Key missing (browser fallback available)",
-                )}
-          </strong>
-        </span>
-      </div>
+      {(() => {
+        const isAsrActive = Boolean(config?.active ?? config?.configured);
+        const maskedHint = config?.key_masked ? ` · ${config.key_masked}` : "";
+        return (
+          <div className="ia-settings-inline-meta">
+            <span className="ia-diag-pill" data-status={isAsrActive ? "pass" : "partial"}>
+              <span className="ia-diag-pill-label">{label("状态", "Status")}</span>
+              <strong>
+                {isAsrActive
+                  ? label(
+                      `已就绪 (${config?.model || model}${maskedHint})`,
+                      `Ready (${config?.model || model}${maskedHint})`,
+                    )
+                  : label(
+                      "未配置 API Key（可使用浏览器语音兜底）",
+                      "API Key missing (browser fallback available)",
+                    )}
+              </strong>
+            </span>
+          </div>
+        );
+      })()}
 
       {loaded && expanded && (
         <form
@@ -839,10 +848,12 @@ function CloudAsrCard({ label, defaultOpen = false }: { label: Label; defaultOpe
 
           <label>
             {label(
-              config?.api_key_set
+              Boolean(config?.api_key_set ?? config?.configured)
                 ? "API Key（已加密保存，留空表示保持不变）"
                 : "API Key（必填，支持免费额度）",
-              config?.api_key_set ? "API Key (encrypted — leave blank to keep)" : "API Key",
+              Boolean(config?.api_key_set ?? config?.configured)
+                ? "API Key (encrypted — leave blank to keep)"
+                : "API Key",
             )}
             <input
               type="password"
@@ -850,10 +861,10 @@ function CloudAsrCard({ label, defaultOpen = false }: { label: Label; defaultOpe
               value={apiKey}
               onChange={(event) => setApiKey(event.target.value)}
               placeholder={
-                config?.api_key_set
+                Boolean(config?.api_key_set ?? config?.configured)
                   ? label(
-                      "••••••••（已配置，输入新 Key 可覆盖）",
-                      "•••••••• (saved; enter new key to replace)",
+                      `${config?.key_masked || "sk-****"}（已保存，留空保持不变）`,
+                      `${config?.key_masked || "sk-****"} (saved; leave blank to keep)`,
                     )
                   : "sk-..."
               }
@@ -872,7 +883,7 @@ function CloudAsrCard({ label, defaultOpen = false }: { label: Label; defaultOpe
             >
               {testing ? label("探测中…", "Testing…") : label("测试连通性", "Test connectivity")}
             </TactileButton>
-            {config?.source === "db" && (
+            {(config?.source === "db" || config?.source === "workspace") && (
               <TactileButton
                 variant="ghost"
                 disabled={busy || testing}

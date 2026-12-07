@@ -3,7 +3,7 @@ import { BookOpen, ChevronDown } from "lucide-react";
 import { useLocale } from "../../i18n";
 import { UnifiedProse } from "../kit/UnifiedProse";
 import { KnowledgeCitationCard } from "../library/KnowledgeCitationCard";
-import type { ChatSource, Message } from "./model";
+import { formatSourcePreviewText, type ChatSource, type Message } from "./model";
 
 export interface InlineReferenceCardProps {
   message: Message;
@@ -103,7 +103,7 @@ export function InlineReferenceCard({
                         )}
                       </div>
                       {source.text && (
-                        <UnifiedProse text={source.text} allowLinks={false} />
+                        <UnifiedProse text={formatSourcePreviewText(source.text)} allowLinks={false} />
                       )}
                     </>
                   )}

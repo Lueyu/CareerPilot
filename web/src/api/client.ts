@@ -818,12 +818,14 @@ export interface ExamHistoryPage extends ExamsData {
 }
 
 export interface AsrSettingsData {
-  active: boolean;
+  active?: boolean;
+  configured?: boolean;
   provider: string;
   base_url: string;
   model: string;
-  api_key_set: boolean;
-  source: 'db' | 'global_db' | 'env' | 'none';
+  api_key_set?: boolean;
+  key_masked?: string;
+  source: 'db' | 'global_db' | 'workspace' | 'global' | 'env' | 'none';
   default_provider?: string;
   default_base_url?: string;
   default_model?: string;
