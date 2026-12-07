@@ -123,7 +123,9 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             min_headroom = min(remaining_budget, candidate.output_tokens, 4096)
             if allow < min_headroom and t_flags.get("include_visual_tools") and not artifact and not proactive_diagram:
                 msgs, allow, active_tools = _try(get_study_chat_native_tools(**{**t_flags, "include_visual_tools": False}))
-            if allow >= 256:
+            # Hard headroom floor: never dispatch a reply starved to ~300 output tokens by tool schemas
+            safe_floor = min(remaining_budget, candidate.output_tokens, 1024)
+            if allow >= safe_floor:
                 return msgs, allow, active_tools
         return _try(None)
 

@@ -172,6 +172,7 @@ export default function Composer({
   status,
   send,
   disabled,
+  submitting = false,
   running,
   interrupt,
   onToggleExam,
@@ -217,6 +218,7 @@ export default function Composer({
   status?: string;
   send: () => void;
   disabled: boolean;
+  submitting?: boolean;
   running: boolean;
   interrupt: () => void;
   mode?: ComposerMode;
@@ -1237,9 +1239,14 @@ export default function Composer({
                 className="ia-chat-primary ia-chat-send"
                 type="submit"
                 aria-label={t("interview.send")}
+                aria-busy={submitting || undefined}
                 disabled={!hasSendableContent || disabled}
               >
-                <KitIcon name="arrow-up" size={16} />
+                {submitting ? (
+                  <span className="cp-send-spinner" aria-hidden="true" />
+                ) : (
+                  <KitIcon name="arrow-up" size={16} />
+                )}
               </button>
             )}
           </div>

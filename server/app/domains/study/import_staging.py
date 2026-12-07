@@ -17,6 +17,7 @@ Replaces the fragmented MaterialCard -> /library/notes jump with an end-to-end i
 """
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 import datetime as dt
 import logging
 import re
@@ -31,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.harness.context.untrusted_envelope import source_review
 from app.ai.llm.adapter import get_llm_config, model_supports_vision
 from app.ai.llm.billing import BillingScope
+from app.ai.llm.model_registry import resolve_effective_llm_config
 from app.domains.bank.import_helpers import normalized_title
 from app.domains.study.import_commit import commit_import_staging
 from app.domains.study.import_extract import (
@@ -56,6 +58,57 @@ __all__ = [
 ]
 
 
+_FAST_TEXT_SUFFIXES = frozenset({".txt", ".md", ".markdown"})
+_FAST_TEXT_MAX_BYTES = 2 * 1024 * 1024
+
+
+def _decode_plain_text_fast(data: bytes) -> str:
+    """Decode plain UTF-8/GB18030 text files in-process (<5ms) without spawning a subprocess."""
+    for enc in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
+async def _resolve_import_llm_cfg(
+    session: AsyncSession,
+    ws: Workspace,
+    study_session: StudySession,
+    *,
+    model_id: str | None = None,
+    is_owner: bool = True,
+) -> dict[str, Any] | None:
+    override = (model_id or "").strip() or str((study_session.context or {}).get("active_model_id") or "").strip() or None
+    try:
+        # Prefer session-selected model or workspace fast slot (respects BYOK & user model picker)
+        resolved = await resolve_effective_llm_config(
+            ws.id,
+            slot="fast",
+            override_model_id=override,
+            is_owner=is_owner,
+            session=session,
+        )
+        if resolved and resolved.get("api_key") and resolved.get("model"):
+            return resolved
+        resolved_primary = await resolve_effective_llm_config(
+            ws.id,
+            slot="primary",
+            override_model_id=override,
+            is_owner=is_owner,
+            session=session,
+        )
+        if resolved_primary and resolved_primary.get("api_key") and resolved_primary.get("model"):
+            return resolved_primary
+    except Exception:
+        pass
+    try:
+        return await get_llm_config()
+    except Exception:
+        return None
+
+
 async def parse_and_stage_chat_materials(
     session: AsyncSession,
     ws: Workspace,
@@ -66,6 +119,9 @@ async def parse_and_stage_chat_materials(
     company: str | None = None,
     level: str | None = None,
     llm_cfg: dict[str, Any] | None = None,
+    model_id: str | None = None,
+    is_owner: bool = True,
+    on_stage: Callable[[str], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Parse uploaded images/docs + pasted text fast, persist ImportSession/ImportItems, and bind to StudySession."""
 
@@ -77,23 +133,30 @@ async def parse_and_stage_chat_materials(
         raise HTTPException(400, "请上传图片/文档或粘贴面经文本")
 
     image_items: list[tuple[str, bytes]] = []
+    fast_text_items: list[tuple[str, bytes]] = []
     doc_items: list[tuple[str, bytes]] = []
     for fname, data in raw_items:
         ext = Path(fname or "").suffix.lower()
         if ext in IMAGE_SUFFIXES:
             image_items.append((fname, data))
+        elif ext in _FAST_TEXT_SUFFIXES and len(data) <= _FAST_TEXT_MAX_BYTES:
+            fast_text_items.append((fname, data))
         else:
             doc_items.append((fname, data))
 
     cfg = llm_cfg
     if cfg is None:
-        try:
-            cfg = await get_llm_config()
-        except Exception:
-            cfg = None
+        cfg = await _resolve_import_llm_cfg(
+            session,
+            ws,
+            study_session,
+            model_id=model_id,
+            is_owner=is_owner,
+        )
 
     billing = BillingScope(ws.id, f"chat_import:{study_session.id}")
     candidates: list[dict[str, Any]] = []
+    interview_notes: list[str] = []
     by_norm: dict[str, dict[str, Any]] = {}
     text_parts: list[tuple[str, str]] = [("粘贴文本", clean_paste)] if clean_paste else []
     attachments_meta: list[dict[str, Any]] = []
@@ -101,7 +164,7 @@ async def parse_and_stage_chat_materials(
 
     def _add_candidate(cand: dict[str, Any], source_name: str) -> None:
         title = re.sub(r"\s+", " ", str(cand.get("title") or "").strip())
-        if not title or len(title) < 4:
+        if not title or len(title) < 2:
             return
         key = normalized_title(title)
         if not key:
@@ -155,7 +218,23 @@ async def parse_and_stage_chat_materials(
             for f in ocr_batch.ok_files:
                 text_parts.append((f.name, f.text))
 
-    # 2. Documents (PDF / DOCX / MD / TXT / Office): reuse KNOWLEDGE_POLICY (scanned-PDF OCR + structured tables)
+    # 2a. Fast in-process path for plain text (.txt / .md <= 2MB) — avoids Windows subprocess startup
+    for fname, data in fast_text_items:
+        decoded = _decode_plain_text_fast(data).strip()
+        parse_modes.add("doc_rich")
+        attachments_meta.append(
+            {
+                "name": fname,
+                "kind": "document",
+                "mode": "text_fast",
+                "chars": len(decoded),
+                "error": None if decoded else "文件内容为空",
+            }
+        )
+        if decoded:
+            text_parts.append((fname, decoded))
+
+    # 2b. Rich Documents (PDF / DOCX / Office / >2MB text): reuse KNOWLEDGE_POLICY
     if doc_items:
         doc_batch = await extract_many_async(doc_items, policy=KNOWLEDGE_POLICY)
         parse_modes.add("doc_rich")
@@ -176,12 +255,19 @@ async def parse_and_stage_chat_materials(
         parse_modes.add("text")
 
     # 3. Extract questions from parsed document/OCR/pasted text (fast: no upfront answer pre-generation!)
+    if text_parts and on_stage is not None:
+        await on_stage("extracting_questions")
     for src_name, txt in text_parts:
         if not (txt or "").strip():
             continue
-        extracted_q = await extract_questions_from_text(txt[:24000], cfg=cfg, billing_scope=billing)
+        extracted_q, extracted_notes = await extract_questions_from_text(
+            txt, cfg=cfg, billing_scope=billing, return_notes=True
+        )
         for qc in extracted_q:
             _add_candidate(qc, src_name)
+        for note in extracted_notes:
+            if note not in interview_notes:
+                interview_notes.append(note)
 
     candidates = candidates[:MAX_CHAT_IMPORT_QUESTIONS]
     if not candidates:
@@ -230,32 +316,38 @@ async def parse_and_stage_chat_materials(
             "company": company or None,
             "level": level or None,
             "source_review": review_info,
+            "interview_notes": interview_notes[:12],
             "progress": {"step": 5, "total": 5, "note": f"聊天内快速抽题完成（{len(candidates)} 题）"},
         },
     )
     session.add(imp)
     await session.flush()
 
-    staged_items: list[dict[str, Any]] = []
-    for idx, c in enumerate(candidates, 1):
+    item_rows: list[ImportItem] = []
+    for c in candidates:
         dup_id = existing_by_norm.get(normalized_title(c["title"]))
-        item = ImportItem(
-            session_id=imp.id,
-            title=c["title"],
-            extract_confidence=c["confidence"],
-            suggested_skill_key=c["skill_key"],
-            draft_answer=c.get("draft_answer") or "",
-            draft_rubric=c.get("rubric"),
-            generation_meta={
-                "source_files": c["source_files"],
-                "extraction_method": c["extraction_method"],
-                "study_session_id": study_session.id,
-            },
-            is_duplicate_of=dup_id,
-            status="DRAFT",
+        item_rows.append(
+            ImportItem(
+                session_id=imp.id,
+                title=c["title"],
+                extract_confidence=c["confidence"],
+                suggested_skill_key=c["skill_key"],
+                draft_answer=c.get("draft_answer") or "",
+                draft_rubric=c.get("rubric"),
+                generation_meta={
+                    "source_files": c["source_files"],
+                    "extraction_method": c["extraction_method"],
+                    "study_session_id": study_session.id,
+                },
+                is_duplicate_of=dup_id,
+                status="DRAFT",
+            )
         )
-        session.add(item)
-        await session.flush()
+    session.add_all(item_rows)
+    await session.flush()
+
+    staged_items: list[dict[str, Any]] = []
+    for idx, item in enumerate(item_rows, 1):
         staged_items.append(
             {
                 "item_id": item.id,
@@ -264,7 +356,7 @@ async def parse_and_stage_chat_materials(
                 "suggested_skill_key": item.suggested_skill_key,
                 "is_duplicate_of": item.is_duplicate_of,
                 "teach_status": "teaching" if idx == 1 else "pending",
-                "selected_to_save": dup_id is None,
+                "selected_to_save": item.is_duplicate_of is None,
                 "saved_question_id": None,
                 "saved_short_code": None,
             }
@@ -276,6 +368,7 @@ async def parse_and_stage_chat_materials(
         "source_label": source_label,
         "parse_mode": primary_mode,
         "attachments": attachments_meta,
+        "interview_notes": interview_notes[:12],
         "active_index": 0,
         "show_commit_card": False,
         "committed_at": None,

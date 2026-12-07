@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { isQuestionLinkedReply } from "../src/interview/chat/InlineReferenceCard.tsx";
+import * as chatModel from "../src/interview/chat/model.ts";
+
+test("chat.css aligns all user bubbles (short & long) to the right without double 82% shrink", async () => {
+  const css = await readFile(new URL("../src/interview/chat/chat.css", import.meta.url), "utf8");
+
+  const contentRule = /\.ia-chat-content\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(
+    contentRule,
+    /grid-template-columns\s*:\s*minmax\(\s*0\s*,\s*1fr\s*\)/,
+    ".ia-chat-content must constrain its implicit grid track to minmax(0, 1fr)",
+  );
+
+  const bodyRule = /\.cp-user-bubble-body\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(
+    bodyRule,
+    /justify-items\s*:\s*end/,
+    ".cp-user-bubble-body must right-align child bubbles inside its grid",
+  );
+  assert.match(
+    bodyRule,
+    /max-width\s*:\s*min\(\s*82%\s*,\s*610px\s*\)/,
+    ".cp-user-bubble-body must carry the 82%/610px max-width cap",
+  );
+
+  const userPRule = /\.ia-chat-user\s+p\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(
+    userPRule,
+    /max-width\s*:\s*100%/,
+    ".ia-chat-user p must use max-width: 100% rather than double-applying 82%",
+  );
+
+  const attachRule = /\.cp-user-attachments\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(
+    attachRule,
+    /justify-content\s*:\s*flex-end/,
+    ".cp-user-attachments must right-align attachment chips",
+  );
+});
+
+test("parseCitationSource turns structured JSON sources into readable cards without raw JSON or internal scores", () => {
+  assert.equal(typeof chatModel.parseCitationSource, "function", "parseCitationSource must be exported");
+
+  const memParsed = chatModel.parseCitationSource({
+    kind: "user_memory",
+    id: 2,
+    label: "已确认记忆 · ProjectDecision (user_statement)",
+    text: JSON.stringify({
+      memory_id: 2,
+      type: "ProjectDecision",
+      tier: "long_term",
+      content: "用户名为 Lueyu，是本系统的创造者。",
+      provenance: "user_statement",
+      revision: 1,
+      relevance_score: 0.4703,
+      _debug: { ce_score: 0.88 },
+    }),
+  });
+  assert.equal(memParsed.kind, "user_memory");
+  assert.match(memParsed.categoryLabel, /记忆/);
+  assert.equal(memParsed.body, "用户名为 Lueyu，是本系统的创造者。");
+  assert.ok(!memParsed.body.includes("{"), "user_memory body must not contain raw JSON");
+  assert.ok(!JSON.stringify(memParsed).includes("0.4703"), "must not expose relevance_score");
+  assert.ok(!JSON.stringify(memParsed).includes("_debug"), "must not expose _debug");
+
+  const skillParsed = chatModel.parseCitationSource({
+    kind: "skill_state",
+    id: 9,
+    label: "能力域状态",
+    text: JSON.stringify({
+      "知识点 ID": "rag_retrieval",
+      "证据状态": "weak",
+      "证据数": 3,
+      "最近得分": 62,
+    }),
+  });
+  assert.ok(!skillParsed.body.includes("{"), "skill_state must not render raw JSON braces");
+  assert.ok(skillParsed.metaTags.length >= 2, "skill_state must extract readable metaTags");
+
+  const qParsed = chatModel.parseCitationSource({
+    kind: "question",
+    id: 101,
+    label: "题库原题",
+    text: JSON.stringify({
+      question_id: 101,
+      title: "如何防止 RAG 召回噪声污染上下文？",
+      rubric: ["提及混合检索与重排", "提及阈值截断与引用校验"],
+      relevance_score: 0.91,
+    }),
+  });
+  assert.equal(qParsed.title, "如何防止 RAG 召回噪声污染上下文？");
+  assert.ok(!qParsed.body.includes("{"), "question source must not render raw JSON");
+  assert.ok(!JSON.stringify(qParsed).includes("0.91"), "question source must hide internal score");
+});
+
+test("isQuestionLinkedReply does NOT open Reference/Rubric card for interview turns that only cite user_memory", () => {
+  const memOnlyInterviewMsg = {
+    id: 54,
+    role: "assistant",
+    status: "completed",
+    action: "interview",
+    content: "CareerPilot 的核心链路是什么？",
+    sources: [
+      {
+        kind: "user_memory",
+        id: 2,
+        label: "已确认记忆 · ProjectDecision",
+        text: JSON.stringify({ content: "用户名为 Lueyu", provenance: "user_statement" }),
+      },
+    ],
+  };
+  assert.equal(
+    isQuestionLinkedReply(memOnlyInterviewMsg),
+    false,
+    "interview reply citing only user_memory must not trigger Reference/Rubric card",
+  );
+
+  const realQuestionReply = {
+    id: 55,
+    role: "assistant",
+    status: "completed",
+    action: "interview",
+    content: "很好，我们对照评分要点复盘。",
+    sources: [
+      {
+        kind: "question",
+        id: 10,
+        label: "原题",
+        text: JSON.stringify({ title: "RAG 混合检索" }),
+      },
+    ],
+  };
+  assert.equal(
+    isQuestionLinkedReply(realQuestionReply),
+    true,
+    "interview reply citing an actual question source should still trigger Reference card",
+  );
+});
+
+test("CitationSourceItem renders clean readable card for memory/skill_state and hides raw JSON", async () => {
+  const mod = await import("../src/interview/chat/CitationSourceItem.tsx");
+  const html = renderToStaticMarkup(
+    h(
+      MemoryRouter,
+      null,
+      h(mod.CitationSourceItem, {
+        source: {
+          kind: "user_memory",
+          id: 2,
+          label: "已确认记忆 · ProjectDecision",
+          text: JSON.stringify({
+            memory_id: 2,
+            type: "ProjectDecision",
+            content: "核心架构选用了 FastAPI + PostgreSQL。",
+            provenance: "user_statement",
+            relevance_score: 0.51,
+          }),
+        },
+        isDeveloper: false,
+      }),
+    ),
+  );
+  assert.ok(html.includes("核心架构选用了 FastAPI + PostgreSQL。"), "must show clean content");
+  assert.ok(!html.includes("relevance_score"), "must not leak relevance_score");
+  assert.ok(!html.includes('"memory_id"'), "must not render raw JSON keys");
+});
+
+test("Prompt Inspector is strictly gated to Owner/Developer (hidden for standard users and Demo)", async () => {
+  const authMod = await import("../src/interview/auth/AuthGate.tsx");
+  assert.equal(typeof authMod.canInspectPromptDiagnostics, "function", "canInspectPromptDiagnostics must be exported");
+
+  assert.equal(
+    authMod.canInspectPromptDiagnostics({ isOwner: false, isDeveloper: false, accountTier: "standard", activeWorkspace: "user1" }),
+    false,
+    "standard user must NOT access Prompt Inspector",
+  );
+  assert.equal(
+    authMod.canInspectPromptDiagnostics({ isOwner: true, isDeveloper: true, accountTier: "developer", activeWorkspace: "demo", isDemo: true }),
+    false,
+    "demo workspace must NOT access Prompt Inspector",
+  );
+  assert.equal(
+    authMod.canInspectPromptDiagnostics({ isOwner: true, isDeveloper: false, accountTier: "standard", activeWorkspace: "personal" }),
+    true,
+    "owner must access Prompt Inspector",
+  );
+  assert.equal(
+    authMod.canInspectPromptDiagnostics({ isOwner: false, isDeveloper: true, accountTier: "developer", activeWorkspace: "devws" }),
+    true,
+    "developer tier must access Prompt Inspector",
+  );
+
+  // ContextInspector component returns empty markup when standard user
+  const { ContextInspector } = await import("../src/interview/chat/ContextInspector.tsx");
+  const { WorkspaceSessionContext } = authMod;
+  const standardSession = {
+    canSignOut: true,
+    signOut: () => {},
+    account: { id: 9, email: "u@example.com", account_tier: "standard", is_owner: false },
+    isOwner: false,
+    accountTier: "standard",
+    isDeveloper: false,
+    authMethod: "password",
+    identities: [],
+    activeWorkspace: "u9",
+    sessionNamespaceKey: "9:u9",
+    switchWorkspace: () => {},
+    refreshSession: async () => {},
+  };
+  const standardHtml = renderToStaticMarkup(
+    h(
+      WorkspaceSessionContext.Provider,
+      { value: standardSession },
+      h(
+        MemoryRouter,
+        null,
+        h(ContextInspector, {
+          open: true,
+          tab: "prompt",
+          onTabChange: () => {},
+          onClose: () => {},
+          inspectedMessage: null,
+        }),
+      ),
+    ),
+  );
+  assert.equal(standardHtml, "", "ContextInspector must render nothing for standard users");
+
+  // Static check that InterviewShell and ChatWorkspace gate prompt inspector triggers via canInspectPromptDiagnostics
+  const shellSrc = await readFile(new URL("../src/interview/InterviewShell.tsx", import.meta.url), "utf8");
+  const chatSrc = await readFile(new URL("../src/interview/chat/ChatWorkspace.tsx", import.meta.url), "utf8");
+  assert.match(shellSrc, /canInspectPromptDiagnostics/, "InterviewShell must gate topbar Prompt Inspector button");
+  assert.match(chatSrc, /canInspectPromptDiagnostics/, "ChatWorkspace must gate reply Prompt Inspector triggers");
+});
+

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { api, ApiError } from "../../api/client";
+import { canInspectPromptDiagnostics, useWorkspaceSession } from "../../components/WorkspaceLogin";
 import {
   ButtonLink,
   dateText,
@@ -138,6 +139,13 @@ function matchesCategory(item: LongTermMemoryItem, category: CategoryKey): boole
 }
 
 export default function LongTermMemorySection() {
+  const { isOwner, isDeveloper, accountTier, activeWorkspace } = useWorkspaceSession();
+  const canInspectPrompt = canInspectPromptDiagnostics({
+    isOwner,
+    isDeveloper,
+    accountTier,
+    activeWorkspace,
+  });
   const resource = useRead<MemoryListPayload>("/memory");
   const action = useAction();
 
@@ -263,7 +271,9 @@ export default function LongTermMemorySection() {
         <div className="cp-ltm-banner-text">
           <strong>长期记忆专管</strong>
           <span>
-            短期会话记忆（WorkingFocus）由聊天页「Prompt 透视」自动流转与清理；此处仅保留可跨会话复用的长期记忆与 Core 身份底线。
+            {canInspectPrompt
+              ? "短期会话记忆（WorkingFocus）由聊天页「Prompt 透视」自动流转与清理；此处仅保留可跨会话复用的长期记忆与 Core 身份底线。"
+              : "此处集中管理可跨会话复用的长期记忆与 Core 身份底线，随时可新增、编辑或清理。"}
           </span>
         </div>
         <div className="cp-ltm-banner-meta">
@@ -274,7 +284,7 @@ export default function LongTermMemorySection() {
           ) : (
             <span className="cp-ltm-budget-pill cp-tabular">Core 置顶 {coreCount} 条</span>
           )}
-          <ButtonLink to="/chat?memory=1">查看 Prompt 透视</ButtonLink>
+          {canInspectPrompt && <ButtonLink to="/chat?memory=1">查看 Prompt 透视</ButtonLink>}
         </div>
       </div>
 
