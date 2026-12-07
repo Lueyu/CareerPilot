@@ -215,10 +215,20 @@ async def route_hybrid_intent(
             cache_hit=False,
         )
 
-    # Tier 2a: Check bounded TTL+LRU cache when a live lightweight LLM channel is available
-    has_llm_channel = flash_llm_config is not None or flash_config_loader is not None
+    # Tier 2a: Check bounded TTL+LRU cache & invoke live lightweight Flash LLM.
+    # - Explicit `flash_llm_config` always invokes live Flash (benchmarks & direct callers).
+    # - Lazy `flash_config_loader` (production study_chat) gates on the local ONNX prototype
+    #   gray zone [CLARIFICATION_CONFIDENCE_FLOOR=0.55, 0.78) so ordinary concept/applied Q&A
+    #   (including English prompts whose bge-small-zh baseline sits in 0.28..0.53) incur 0 extra LLM calls.
+    ranked_pre: list[tuple[tuple[str, str, str | None], float]] | None = None
+    should_try_llm = flash_llm_config is not None
+    if not should_try_llm and flash_config_loader is not None:
+        ranked_pre = await _score_semantic_prototypes_async(clean_q)
+        top_proto_score = ranked_pre[0][1] if ranked_pre else 0.0
+        should_try_llm = CLARIFICATION_CONFIDENCE_FLOOR <= top_proto_score < 0.78
+
     cache_key = _normalize_cache_key(clean_q, locked_role)
-    if has_llm_channel:
+    if should_try_llm:
         cached_decision = _ROUTE_DECISION_CACHE.get(cache_key)
         if cached_decision is not None:
             return replace(
@@ -341,7 +351,7 @@ async def route_hybrid_intent(
                 logger.warning("intent_router flash_llm degraded to offline ONNX fallback (%s)", type(exc).__name__)
 
     # Tier 2b: Honest Offline Local Neural ONNX Prototype Fallback (no LLM configured / offline / error)
-    ranked = await _score_semantic_prototypes_async(clean_q)
+    ranked = ranked_pre if ranked_pre is not None else await _score_semantic_prototypes_async(clean_q)
     if ranked and ranked[0][1] >= CLARIFICATION_CONFIDENCE_FLOOR:
         best_key, best_score = ranked[0]
         second_score = ranked[1][1] if len(ranked) > 1 else 0.0
