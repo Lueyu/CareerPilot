@@ -14,7 +14,7 @@ import {
   workspaceStorageKey,
   type BackgroundTaskItem,
 } from "../../api/client";
-import { useWorkspaceSession } from "../../components/WorkspaceLogin";
+import { canInspectPromptDiagnostics, useWorkspaceSession } from "../../components/WorkspaceLogin";
 import { TeachingLayoutComposer } from "../teaching/TeachingLayoutComposer";
 import { useLocale, useT } from "../../i18n";
 import { useScrollbarGutter } from "../../lib/useScrollbarGutter";
@@ -45,6 +45,7 @@ import {
 } from "./DataCards";
 import { InlinePressureCard } from "./InlinePressureCard";
 import { InlineReferenceCard, isQuestionLinkedReply } from "./InlineReferenceCard";
+import { CitationSourceItem } from "./CitationSourceItem";
 import { JdCard, MaterialCard, SaveNote } from "./MaterialCards";
 import { MemoryWritePill } from "./MemoryWritePill";
 import { SessionInterviewChecklistBar } from "./SessionInterviewChecklistBar";
@@ -54,7 +55,6 @@ import MockInterviewGuide from "./MockInterviewGuide";
 import { SkillIcon } from "./SkillLauncherPopover";
 import {
   chatUrl,
-  formatSourcePreviewText,
   errorText,
   examConfigUrl,
   examTopic,
@@ -234,7 +234,13 @@ function Conversation({
 }: Props & { sessionId?: number; invalidId: boolean }) {
   const t = useT();
   const locale = useLocale();
-  const { isDeveloper } = useWorkspaceSession();
+  const { isOwner, isDeveloper, accountTier, activeWorkspace } = useWorkspaceSession();
+  const canInspectPrompt = canInspectPromptDiagnostics({
+    isOwner,
+    isDeveloper,
+    accountTier,
+    activeWorkspace,
+  });
   const english = locale === "en";
   const label = (zh: string, en: string) => (english ? en : zh);
   const navigate = useNavigate();
@@ -308,7 +314,7 @@ function Conversation({
   const [error, setError] = useState<ErrorLike>(null);
   const [palette, setPalette] = useState(params.get("palette") === "1");
   const [inspectorOpen, setInspectorOpen] = useState(
-    params.get("memory") === "1" || params.get("inspector") === "1",
+    () => canInspectPrompt && (params.get("memory") === "1" || params.get("inspector") === "1"),
   );
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("prompt");
   const [inspectedMessageId, setInspectedMessageId] = useState<number>();
@@ -445,10 +451,15 @@ function Conversation({
   useEffect(() => {
     active.current = true;
     const openPromptInspector = () => {
+      if (!canInspectPrompt) {
+        navigate("/library/memory");
+        return;
+      }
       setInspectorTab("prompt");
       setInspectorOpen(true);
     };
     const togglePromptInspector = () => {
+      if (!canInspectPrompt) return;
       setInspectorTab("prompt");
       setInspectorOpen((cur) => !cur);
     };
@@ -462,7 +473,7 @@ function Conversation({
         new CustomEvent("interview-prompt-inspector-state", { detail: { open: false } }),
       );
     };
-  }, []);
+  }, [canInspectPrompt, navigate]);
 
   // Hydrate pinned context attachments from session context
   useEffect(() => {
@@ -599,11 +610,17 @@ function Conversation({
   const queryMemory = params.get("memory") === "1" || params.get("inspector") === "1";
   const queryPalette = params.get("palette") === "1";
   useEffect(() => {
-    if (queryMemory) {
-      setInspectorTab("prompt");
-      setInspectorOpen(true);
+    if (!queryMemory) return;
+    if (!canInspectPrompt) {
+      if (params.get("memory") === "1") {
+        navigate("/library/memory", { replace: true });
+      }
+      setInspectorOpen(false);
+      return;
     }
-  }, [queryMemory]);
+    setInspectorTab("prompt");
+    setInspectorOpen(true);
+  }, [queryMemory, canInspectPrompt, navigate, params]);
   useEffect(() => {
     if (queryPalette) setPalette(true);
   }, [queryPalette]);
@@ -745,6 +762,7 @@ function Conversation({
   }
 
   function openInspector(tab: InspectorTab, messageId?: number) {
+    if (!canInspectPrompt) return;
     if (messageId != null) setInspectedMessageId(messageId);
     setInspectorTab(tab);
     setInspectorOpen(true);
@@ -1389,8 +1407,20 @@ function Conversation({
           const form = new FormData();
           for (const f of filesToSend) form.append("files", f);
           if (raw) form.set("instruction", raw);
+          if (selectedModel?.id) form.set("model_id", selectedModel.id);
+          if (activeSkills.length > 0) {
+            form.set("active_skill", activeSkills[0].id);
+            form.set("active_skills", JSON.stringify(activeSkills.map((s) => s.id)));
+            const mergedParams =
+              activeSkills.length === 1
+                ? (skillParamsById[activeSkills[0].id] ?? {})
+                : skillParamsById;
+            if (Object.keys(mergedParams).length > 0) {
+              form.set("skill_params", JSON.stringify(mergedParams));
+            }
+          }
           form.set("request_id", crypto.randomUUID());
-          const res = await api.upload<{ import_staging?: ImportStagingState }>(
+          const res = await api.upload<{ import_staging?: ImportStagingState | null; import_pending?: boolean }>(
             sessionPath(id) + "/import-materials",
             form,
           );
@@ -2217,7 +2247,15 @@ function Conversation({
                     {message.status === "generating" && (
                       <div className="ia-chat-thinking">
                         <AIThinkingOrb
-                          label={message.trace?.stage || t("interview.message.preparing")}
+                          label={
+                            message.trace?.stage === "parsing_attachments"
+                              ? label("正在读取附件内容…", "Reading uploaded attachments…")
+                              : message.trace?.stage === "extracting_questions"
+                                ? label("正在识别面试题清单…", "Extracting interview questions…")
+                                : message.trace?.stage === "starting" || message.trace?.stage === "queued"
+                                  ? label("正在启动首轮回复…", "Preparing first reply…")
+                                  : message.trace?.stage || t("interview.message.preparing")
+                          }
                           defaultAriaLabel={label("思考中", "Thinking")}
                         />
                         {message.trace?.live_tool_steps?.length ? (
@@ -2320,7 +2358,11 @@ function Conversation({
                     {message.status === "completed" && message.memory_events?.length ? (
                       <MemoryWritePill
                         events={message.memory_events}
-                        onOpenMemory={() => openInspector("prompt", message.id)}
+                        onOpenMemory={() =>
+                          canInspectPrompt
+                            ? openInspector("prompt", message.id)
+                            : navigate("/library/memory")
+                        }
                         onMutated={() => void refresh().catch(() => {})}
                       />
                     ) : null}
@@ -2365,15 +2407,11 @@ function Conversation({
                           {t("interview.message.sources", { count: citations.length })}
                         </summary>
                         <ul>
-                          {citations.map((source, sourceIndex) => {
-                            const cleanText = formatSourcePreviewText(source.text);
-                            return (
-                              <li key={source.kind + ":" + source.id + ":" + sourceIndex}>
-                                <strong>{source.label}</strong>
-                                {cleanText && <p>{cleanText}</p>}
-                              </li>
-                            );
-                          })}
+                          {citations.map((source, sourceIndex) => (
+                            <li key={source.kind + ":" + source.id + ":" + sourceIndex}>
+                              <CitationSourceItem source={source} isDeveloper={isDeveloper} />
+                            </li>
+                          ))}
                         </ul>
                       </details>
                     )}
@@ -2468,19 +2506,26 @@ function Conversation({
                             </div>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          className="ia-minimal-reply-meta cp-tabular"
-                          data-testid={`reply-prompt-meta-${message.id}`}
-                          onClick={() => openInspector("prompt", message.id)}
-                          title={label("查看当轮 Prompt 拼装明细", "Inspect turn Prompt Assembly")}
-                        >
-                          {modelName || roleTitle}
-                          {durationLabel ? ` · ${durationLabel}` : ""}
-                          {cacheHitBadge}
-                          {" · "}
-                          {label("查看当轮 Prompt ↗", "View turn Prompt ↗")}
-                        </button>
+                        {canInspectPrompt ? (
+                          <button
+                            type="button"
+                            className="ia-minimal-reply-meta cp-tabular"
+                            data-testid={`reply-prompt-meta-${message.id}`}
+                            onClick={() => openInspector("prompt", message.id)}
+                            title={label("查看当轮 Prompt 拼装明细", "Inspect turn Prompt Assembly")}
+                          >
+                            {modelName || roleTitle}
+                            {durationLabel ? ` · ${durationLabel}` : ""}
+                            {cacheHitBadge}
+                            {" · "}
+                            {label("查看当轮 Prompt ↗", "View turn Prompt ↗")}
+                          </button>
+                        ) : (
+                          <span className="ia-minimal-reply-meta cp-tabular">
+                            {modelName || roleTitle}
+                            {durationLabel ? ` · ${durationLabel}` : ""}
+                          </span>
+                        )}
                       </footer>
                     )}
                   </article>
@@ -2702,10 +2747,11 @@ function Conversation({
             start={(id) => void start(id)}
             open={open}
             disabled={busy || unavailable}
+            submitting={uploadingImport || busy}
             running={!!generating}
             status={
               uploadingImport
-                ? label("正在解析面经资料…", "Parsing interview materials…")
+                ? label("正在上传附件…", "Uploading attachments…")
                 : busy
                   ? t("interview.saving")
                   : undefined

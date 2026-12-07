@@ -671,3 +671,244 @@ export function formatSourcePreviewText(raw: string | null | undefined): string 
 
   return trimmed;
 }
+
+export interface ParsedCitationTag {
+  label: string;
+  value: string;
+}
+
+export interface ParsedCitationSource {
+  kind: string;
+  categoryLabel: string;
+  title: string;
+  body: string;
+  provenanceLabel?: string;
+  metaTags: ParsedCitationTag[];
+}
+
+const INTERNAL_CITATION_KEYS = new Set([
+  "_debug",
+  "relevance_score",
+  "ce_prob",
+  "ce_score",
+  "dense_score",
+  "dense_sim",
+  "bm25_score",
+  "rrf_rank",
+  "score",
+  "memory_id",
+  "question_id",
+  "id",
+  "revision",
+  "tier",
+  "provenance",
+  "confirmed_at",
+  "updated_at",
+  "created_at",
+  "source",
+  "source_ref",
+  "type",
+  "mtype",
+  "slot_key",
+  "status",
+]);
+
+const MEMORY_TYPE_ZH: Record<string, string> = {
+  Identity: "个人画像",
+  StandingRule: "长期规则",
+  CareerGoal: "求职目标",
+  Preference: "个人偏好",
+  LearningPreference: "学习偏好",
+  ProjectDecision: "项目决策",
+  ProjectUnderstanding: "项目认知",
+  ProjectIssue: "项目风险",
+  KnowledgeGapSignal: "薄弱信号",
+  LearningObservation: "能力观察",
+  WorkingFocus: "近期聚焦",
+  EpisodicNote: "阶段记录",
+  Feedback: "教练反馈",
+};
+
+const PROVENANCE_ZH: Record<string, string> = {
+  user_statement: "用户自述",
+  repository_observation: "代码仓库观测",
+  system_assessment: "评测实证",
+  system_generated: "系统沉淀",
+};
+
+const CATEGORY_ZH: Record<string, string> = {
+  user_memory: "记忆",
+  project_memory: "项目记忆",
+  skill_state: "能力域状态",
+  question: "题库原题",
+  library_question: "题库题目",
+  library_interview_set: "面经套题",
+  teaching_guide: "精讲要点",
+  assessment: "评测记录",
+  task: "学习任务",
+  goal: "备战目标",
+  knowledge_doc: "知识库文档",
+  library_note: "学习笔记",
+};
+
+const CATEGORY_EN: Record<string, string> = {
+  user_memory: "Memory",
+  project_memory: "Project Memory",
+  skill_state: "Skill State",
+  question: "Question",
+  library_question: "Library Question",
+  library_interview_set: "Interview Set",
+  teaching_guide: "Guide",
+  assessment: "Assessment",
+  task: "Task",
+  goal: "Goal",
+  knowledge_doc: "Knowledge Doc",
+  library_note: "Study Note",
+};
+
+function cleanCitationLabel(rawLabel: string, fallback: string): string {
+  const cleaned = (rawLabel || "")
+    .replace(/\s*\((?:user_statement|repository_observation|system_assessment|system_generated)\)\s*/gi, "")
+    .trim();
+  return cleaned || fallback;
+}
+
+function tryParseJsonObject(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function formatTagValue(val: unknown): string {
+  if (val == null) return "";
+  if (typeof val === "string") return val.trim();
+  if (typeof val === "number" || typeof val === "boolean") return String(val);
+  if (Array.isArray(val)) {
+    return val
+      .map((item) => (typeof item === "string" || typeof item === "number" ? String(item).trim() : ""))
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(" / ");
+  }
+  return "";
+}
+
+/**
+ * Parse any ChatSource (including JSON-serialized backend excerpts) into a clean,
+ * human-readable card view model while stripping internal retrieval/debug keys.
+ */
+export function parseCitationSource(source: ChatSource, english = false): ParsedCitationSource {
+  const kind = String(source.kind || "reference").toLowerCase();
+  const baseCategory = (english ? CATEGORY_EN[kind] : CATEGORY_ZH[kind]) || (english ? "Reference" : "参考依据");
+  const rawText = typeof source.text === "string" ? source.text.trim() : "";
+  const parsed = rawText ? tryParseJsonObject(rawText) : null;
+
+  let categoryLabel = baseCategory;
+  let title = cleanCitationLabel(source.label || "", baseCategory);
+  let body = "";
+  let provenanceLabel: string | undefined;
+  const metaTags: ParsedCitationTag[] = [];
+
+  const rawProv = String(source.provenance || (parsed?.provenance as string) || "").trim();
+  if (rawProv) {
+    provenanceLabel = english ? rawProv.replace(/_/g, " ") : PROVENANCE_ZH[rawProv] || rawProv;
+  }
+
+  if (parsed) {
+    if (kind === "user_memory") {
+      const mtype = String(parsed.type || parsed.mtype || "").trim();
+      const mappedType = !english && mtype && MEMORY_TYPE_ZH[mtype] ? MEMORY_TYPE_ZH[mtype] : mtype;
+      categoryLabel = mappedType
+        ? `${baseCategory} · ${mappedType}`
+        : baseCategory;
+      title = mappedType || title;
+      body = typeof parsed.content === "string" ? parsed.content.trim() : formatSourcePreviewText(rawText);
+      return { kind, categoryLabel, title, body, provenanceLabel, metaTags };
+    }
+
+    const titleCandidate =
+      (typeof parsed.title === "string" && parsed.title.trim()) ||
+      (typeof parsed.name === "string" && parsed.name.trim()) ||
+      (typeof parsed["题目"] === "string" && String(parsed["题目"]).trim()) ||
+      (typeof parsed["文档"] === "string" && String(parsed["文档"]).trim()) ||
+      "";
+    if (titleCandidate) {
+      title = titleCandidate;
+    }
+
+    const bodyParts: string[] = [];
+    for (const key of ["content", "summary", "text", "excerpt", "body", "stem", "description", "answer", "user_statement", "摘录"]) {
+      const val = parsed[key];
+      if (typeof val === "string" && val.trim() && val.trim() !== title) {
+        bodyParts.push(val.trim());
+      }
+    }
+    if (Array.isArray(parsed.rubric) && parsed.rubric.length > 0) {
+      const points = parsed.rubric
+        .map((r) => (typeof r === "string" ? r.trim() : ""))
+        .filter(Boolean)
+        .slice(0, 5);
+      if (points.length > 0) {
+        bodyParts.push(points.map((pt) => `• ${pt}`).join("\n"));
+      }
+    }
+    body = bodyParts.join("\n\n");
+
+    const usedBodyKeys = new Set([
+      "title",
+      "name",
+      "题目",
+      "文档",
+      "content",
+      "summary",
+      "text",
+      "excerpt",
+      "body",
+      "stem",
+      "description",
+      "answer",
+      "user_statement",
+      "摘录",
+      "rubric",
+    ]);
+    for (const [k, v] of Object.entries(parsed)) {
+      if (INTERNAL_CITATION_KEYS.has(k) || INTERNAL_CITATION_KEYS.has(k.toLowerCase()) || usedBodyKeys.has(k)) {
+        continue;
+      }
+      if (k.startsWith("_")) continue;
+      const valStr = formatTagValue(v);
+      if (!valStr) continue;
+      metaTags.push({ label: k, value: valStr.length > 60 ? valStr.slice(0, 59) + "…" : valStr });
+      if (metaTags.length >= 4) break;
+    }
+
+    return { kind, categoryLabel, title, body, provenanceLabel, metaTags };
+  }
+
+  // Non-JSON or truncated JSON envelope: never dump raw braces to the user.
+  const preview = formatSourcePreviewText(rawText);
+  if (preview.startsWith("{") && /"\w+"\s*:/.test(preview)) {
+    const kvMatches = Array.from(preview.matchAll(/"([^"]{1,30})"\s*:\s*"((?:\\.|[^"\\]){1,140})"/g));
+    const extractedParts: string[] = [];
+    for (const match of kvMatches) {
+      const k = match[1];
+      if (INTERNAL_CITATION_KEYS.has(k) || INTERNAL_CITATION_KEYS.has(k.toLowerCase()) || k.startsWith("_")) {
+        continue;
+      }
+      extractedParts.push(match[2].replace(/\\n/g, "\n").replace(/\\"/g, '"'));
+    }
+    body = extractedParts.join("\n").trim();
+  } else {
+    body = preview;
+  }
+
+  return { kind, categoryLabel, title, body, provenanceLabel, metaTags };
+}

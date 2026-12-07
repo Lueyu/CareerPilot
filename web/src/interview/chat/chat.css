@@ -191,6 +191,7 @@
 
 .ia-chat-content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   padding: 20px 0 28px;
   overflow-wrap: anywhere;
@@ -268,7 +269,7 @@
   border-radius: var(--cp-radius-lg);
   padding: 9px 14px;
   width: fit-content;
-  max-width: min(82%, 610px);
+  max-width: 100%;
 }
 
 .ia-chat-user > span {
@@ -3707,12 +3708,128 @@
   display: grid;
   gap: 6px;
   min-width: 0;
+  max-width: min(82%, 610px);
+  justify-items: end;
 }
 
 .cp-user-attachments {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
+}
+
+/* Structured Citation Source Cards (Pack 1 P0-1) */
+
+.ia-chat-sources ul {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.cp-citation-item {
+  display: grid;
+  gap: 5px;
+  padding: 9px 11px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-surface);
+}
+
+.cp-citation-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cp-citation-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-accent-tint);
+  border: 1px solid var(--cp-accent-border);
+  color: var(--cp-accent-text);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cp-citation-badge.is-memory {
+  background: color-mix(in srgb, var(--cp-status-pass-bg) 80%, transparent);
+  border-color: var(--cp-status-pass-border);
+  color: var(--cp-status-pass-fg);
+}
+
+.cp-citation-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cp-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.cp-citation-provenance {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-bg-well);
+  border: 1px solid var(--cp-border-subtle);
+  color: var(--cp-text-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.cp-citation-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--cp-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cp-citation-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.cp-citation-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--cp-radius-xs);
+  background: var(--cp-bg-well);
+  border: 1px solid var(--cp-border-subtle);
+  color: var(--cp-text-secondary);
+  font-size: 11px;
+}
+
+.cp-citation-tag em {
+  font-style: normal;
+  color: var(--cp-text-muted);
+}
+
+.cp-send-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-top-color: currentColor;
+  animation: cp-spin 0.75s linear infinite;
+}
+
+@keyframes cp-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .cp-user-attach-chip {

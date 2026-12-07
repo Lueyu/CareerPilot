@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, getWorkspace, workspaceStorageKey, type SettingsOverview } from "../api/client";
 import { useAppState } from "../components/AppState";
-import { useWorkspaceSession } from "../components/WorkspaceLogin";
+import { canInspectPromptDiagnostics, useWorkspaceSession } from "../components/WorkspaceLogin";
 import { useLocale, useT } from "../i18n";
 import CommandPalette from "./CommandPalette";
 import { useInterviewAppearance } from "./appearance";
@@ -210,7 +210,7 @@ export default function InterviewShell() {
 function InterviewShellInner() {
   const { dark, setPreference } = useInterviewAppearance();
   const { wsOpen, setWsOpen } = useAppState();
-  const { canSignOut, signOut, account, isOwner, activeWorkspace } = useWorkspaceSession();
+  const { canSignOut, signOut, account, isOwner, isDeveloper, accountTier, activeWorkspace } = useWorkspaceSession();
   const { replayWizard, replayTour, markCompetencyVisited } = useOnboarding();
   const t = useT();
   const workspace = activeWorkspace || getWorkspace();
@@ -440,13 +440,25 @@ function InterviewShellInner() {
     return () => window.removeEventListener("keydown", onWindowKeyDown);
   }, [cmdOpen, mobileDrawerOpen, wsOpen]);
 
+  const canInspectPrompt = canInspectPromptDiagnostics({
+    isOwner,
+    isDeveloper,
+    accountTier,
+    activeWorkspace: workspace,
+    isDemo: Boolean(overview?.workspace?.is_demo),
+  });
+
   const openMemory = useCallback(() => {
+    if (!canInspectPrompt) {
+      navigate("/library/memory");
+      return;
+    }
     if (isChat && location.pathname !== "/chat/exam") {
       window.dispatchEvent(new CustomEvent("interview-memory-open"));
     } else {
       navigate("/chat?memory=1");
     }
-  }, [isChat, location.pathname, navigate]);
+  }, [canInspectPrompt, isChat, location.pathname, navigate]);
 
   const toggleTheme = useCallback(() => {
     setPreference(dark ? "light" : "dark");
@@ -640,7 +652,7 @@ function InterviewShellInner() {
             )}
           </div>
           <div className="ia-top-tools">
-            {isChat && location.pathname !== "/chat/exam" && (
+            {canInspectPrompt && isChat && location.pathname !== "/chat/exam" && (
               <button
                 type="button"
                 className={`ia-theme ia-prompt-inspector-trigger${promptInspectorOpen ? " is-active" : ""}`}

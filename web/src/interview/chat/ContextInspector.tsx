@@ -7,7 +7,7 @@ import GenAISpanTree, {
   type OTelSpanNode,
   triggerOtlpDownload,
 } from "../../components/observability/GenAISpanTree";
-import { useWorkspaceSession } from "../../components/WorkspaceLogin";
+import { canInspectPromptDiagnostics, useWorkspaceSession } from "../../components/WorkspaceLogin";
 import { useLocale, useT } from "../../i18n";
 import { Icon } from "../kit/Icon";
 import { LiquidSegmented } from "../kit/TactileControls";
@@ -178,8 +178,14 @@ export function ContextInspector({
   const english = useLocale() === "en";
   const t = useT();
   const label = (zh: string, en: string) => (english ? en : zh);
-  const { isDeveloper, accountTier, isOwner } = useWorkspaceSession();
-  const canInspectOtel = isDeveloper || accountTier === "developer" || isOwner;
+  const { isDeveloper, accountTier, isOwner, activeWorkspace } = useWorkspaceSession();
+  const canInspectPrompt = canInspectPromptDiagnostics({
+    isOwner,
+    isDeveloper,
+    accountTier,
+    activeWorkspace,
+  });
+  const canInspectOtel = canInspectPrompt;
   const effectiveTab: InspectorTab = tab === "trace" && canInspectOtel ? "trace" : "prompt";
 
   const [isOverlay, setIsOverlay] = useState<boolean>(() => isOverlayViewport());
@@ -324,7 +330,7 @@ export function ContextInspector({
     };
   }, [open, canInspectOtel, effectiveTab, inspectedMessageId, traceDbId, inlineSpansCount]);
 
-  if (!open) return null;
+  if (!open || !canInspectPrompt) return null;
 
   const tabs: { value: InspectorTab; label: string }[] = [
     { value: "prompt", label: label("Prompt 拼装明细", "Prompt Assembly") },
