@@ -189,14 +189,22 @@ test("InterviewSettings renders LiquidSegmented theme switcher, LanguageSelector
     });
 
     const settingsRoot = view.root.findByProps({ className: "ia-settings" });
+    // Default tab is models: verify Chinese labels first
+    assert.match(textContent(settingsRoot), /测试并连接/);
+    assert.match(textContent(settingsRoot), /环境变量/);
+
+    // Switch to Appearance tab via 2-level left secondary navigation
+    const appearanceTab = settingsRoot.findByProps({ "data-testid": "settings-tab-appearance" });
+    await act(async () => {
+      appearanceTab.props.onClick();
+    });
+
     const radioGroup = settingsRoot.findByProps({ role: "radiogroup" });
     const radios = radioGroup.findAllByProps({ role: "radio" });
     assert.equal(radios.length, 3);
     assert.match(textContent(radioGroup), /浅色/);
     assert.match(textContent(radioGroup), /深色/);
     assert.match(textContent(radioGroup), /跟随系统/);
-    assert.match(textContent(settingsRoot), /测试并连接/);
-    assert.match(textContent(settingsRoot), /环境变量/);
 
     // Switch theme via LiquidSegmented
     const darkRadio = radios.find((r) => textContent(r).includes("深色"));
@@ -213,18 +221,29 @@ test("InterviewSettings renders LiquidSegmented theme switcher, LanguageSelector
       select.props.onChange({ target: { value: "en" } });
     });
 
-    const enText = textContent(view.toJSON());
-    assert.match(enText, /Test & connect/);
-    assert.match(enText, /Light/);
-    assert.match(enText, /Dark/);
-    assert.match(enText, /System/);
-    assert.match(enText, /Environment/);
+    const enAppearanceText = textContent(view.toJSON());
+    assert.match(enAppearanceText, /Light/);
+    assert.match(enAppearanceText, /Dark/);
+    assert.match(enAppearanceText, /System/);
     // Exclude LanguageSelector's native Chinese option label ("简体中文") when checking for leaked CJK copy
-    const enTextWithoutLangOption = enText.replace(/简体中文/g, "");
+    const enAppearanceWithoutLangOption = enAppearanceText.replace(/简体中文/g, "");
     assert.equal(
-      /[\u4e00-\u9fff]/.test(enTextWithoutLangOption),
+      /[\u4e00-\u9fff]/.test(enAppearanceWithoutLangOption),
       false,
-      `Found CJK text in English mode: ${enTextWithoutLangOption}`,
+      `Found CJK text in English Appearance tab: ${enAppearanceWithoutLangOption}`,
+    );
+
+    // Switch back to Models tab in English and verify zero CJK leaks there too
+    await act(async () => {
+      settingsRoot.findByProps({ "data-testid": "settings-tab-models" }).props.onClick();
+    });
+    const enModelsText = textContent(view.toJSON());
+    assert.match(enModelsText, /Test & connect/);
+    assert.match(enModelsText, /Environment/);
+    assert.equal(
+      /[\u4e00-\u9fff]/.test(enModelsText),
+      false,
+      `Found CJK text in English Models tab: ${enModelsText}`,
     );
   } finally {
     if (view) await act(async () => view.unmount());
@@ -297,14 +316,16 @@ test("InterviewSettings LLM connectivity test handles success, failure payload, 
 
     assert.match(textContent(view.toJSON()), /DB override/);
 
-    // Expand advanced settings to edit model without saving; leave API key blank (must be omitted from payload)
-    const advToggle = view.root.findByProps({ "data-testid": "llm-advanced-toggle" });
+    // Switch enabled model from gpt-4o-mini to gpt-4.1-mini without saving; leave API key blank (omitted)
+    const mini4oCheck = view.root
+      .findByProps({ "data-testid": "model-row-openai-gpt-4o-mini" })
+      .findByType("input");
+    const mini41Check = view.root
+      .findByProps({ "data-testid": "model-row-openai-gpt-4.1-mini" })
+      .findByType("input");
     await act(async () => {
-      advToggle.props.onClick();
-    });
-    const modelInput = findInputByLabel(view.root, /Model name/);
-    await act(async () => {
-      modelInput.props.onChange({ target: { value: "gpt-4.1-mini" } });
+      mini4oCheck.props.onChange({ target: { checked: false } });
+      mini41Check.props.onChange({ target: { checked: true } });
     });
 
     const testBtn = view.root.findByProps({ "data-testid": "llm-test-btn" });
@@ -576,7 +597,7 @@ test("InterviewSettings Diagnostics & OTel Trace card displays health/traces, re
         path: "/settings",
       },
     ],
-    { initialEntries: ["/settings"] },
+    { initialEntries: ["/settings?tab=diagnostics"] },
   );
 
   let view;
@@ -645,7 +666,7 @@ test("InterviewSettings shows Sign Out TactileButton when WorkspaceLogin session
         path: "/settings",
       },
     ],
-    { initialEntries: ["/settings"] },
+    { initialEntries: ["/settings?tab=account"] },
   );
 
   let view;
@@ -1478,28 +1499,33 @@ test("InterviewSettings PUT /settings/llm save flow, confirmReset double-click g
       view = create(h(RouterProvider, { router }));
     });
 
-    // Save flow: whitespace-only model rejected client-side before PUT
-    const advToggle = view.root.findByProps({ "data-testid": "llm-advanced-toggle" });
+    // Save flow: disabling all models is rejected client-side before PUT
+    const mini4oCheck = view.root
+      .findByProps({ "data-testid": "model-row-openai-gpt-4o-mini" })
+      .findByType("input");
+    const providerCard = view.root.findByProps({ "data-testid": "provider-pool-card-openai" });
+    const providerForm = providerCard.findByType("form");
     await act(async () => {
-      advToggle.props.onClick();
+      mini4oCheck.props.onChange({ target: { checked: false } });
     });
-    const modelInput = findInputByLabel(view.root, /Model name/);
-    const llmForm = view.root.findAllByType("form")[0];
     await act(async () => {
-      modelInput.props.onChange({ target: { value: "   " } });
-    });
-    await act(async () => {
-      await llmForm.props.onSubmit({ preventDefault() {} });
+      await providerForm.props.onSubmit({ preventDefault() {} });
     });
     assert.equal(requests.some((r) => r.method === "PUT"), false);
     assert.ok(view.root.findAllByProps({ role: "alert" }).length >= 1);
 
     // Valid PUT /settings/llm succeeds, shows Saved, then clears notice on subsequent edit
+    const gpt41Check = view.root
+      .findByProps({ "data-testid": "model-row-openai-gpt-4.1" })
+      .findByType("input");
     await act(async () => {
-      findInputByLabel(view.root, /Model name/).props.onChange({ target: { value: "gpt-4.1" } });
+      gpt41Check.props.onChange({ target: { checked: true } });
     });
     await act(async () => {
-      await view.root.findAllByType("form")[0].props.onSubmit({ preventDefault() {} });
+      await view.root
+        .findByProps({ "data-testid": "provider-pool-card-openai" })
+        .findByType("form")
+        .props.onSubmit({ preventDefault() {} });
     });
     const putReq = requests.find((r) => r.path.endsWith("/settings/llm") && r.method === "PUT");
     assert.deepEqual(putReq.body, {
@@ -1509,7 +1535,10 @@ test("InterviewSettings PUT /settings/llm save flow, confirmReset double-click g
     });
     assert.match(textContent(view.toJSON()), /Saved/);
     await act(async () => {
-      findInputByLabel(view.root, /Model name/).props.onChange({ target: { value: "gpt-4.1-nano" } });
+      view.root
+        .findByProps({ "data-testid": "model-row-openai-gpt-4.1-mini" })
+        .findByType("input")
+        .props.onChange({ target: { checked: true } });
     });
     assert.equal(textContent(view.toJSON()).includes("Saved"), false, "Editing input should clear stale Saved notice");
 

@@ -43,6 +43,43 @@ export function HoldToTalkButton({
   const cancellingRef = useRef<boolean>(false);
   const holdModeRef = useRef<boolean>(false);
   const hotkeyActiveRef = useRef<boolean>(false);
+  const toastRef = useRef<HTMLDivElement>(null);
+
+  const hasFeedback = Boolean(recorder.error || recorder.notice);
+
+  // Baseline #4: click anywhere outside .cp-voice-toast immediately dismisses voice feedback
+  useEffect(() => {
+    if (
+      !hasFeedback ||
+      typeof document === "undefined" ||
+      typeof document.addEventListener !== "function"
+    ) {
+      return;
+    }
+    const onPointerDown = (event: Event) => {
+      const target = event.target as Node | null;
+      const toast = toastRef.current;
+      if (
+        toast &&
+        target &&
+        (toast === target || (typeof toast.contains === "function" && toast.contains(target)))
+      ) {
+        return;
+      }
+      recorder.clearFeedback();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [hasFeedback, recorder.clearFeedback]);
+
+  // Baseline #4: auto-dismiss non-actionable transient errors/notices after 5000ms
+  useEffect(() => {
+    if (!hasFeedback || recorder.needsAsrConfig) return;
+    const timer = setTimeout(() => {
+      recorder.clearFeedback();
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [hasFeedback, recorder.error, recorder.notice, recorder.needsAsrConfig, recorder.clearFeedback]);
 
   // Optional Alt+Space hold-to-talk shortcut for desktop chat composer
   useEffect(() => {
@@ -233,8 +270,9 @@ export function HoldToTalkButton({
         </button>
       )}
 
-      {(recorder.error || recorder.notice) && (
+      {hasFeedback && (
         <div
+          ref={toastRef}
           className={`cp-voice-toast${recorder.error ? " is-error" : ""}`}
           role="status"
           data-testid={`${testId}-status`}

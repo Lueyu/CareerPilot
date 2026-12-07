@@ -64,7 +64,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         TOOL_SCHEMAS_VERSION,
     )
     timing = trace["latency"]
-    base = await asyncio.wait_for(_pkg().get_llm_config(), max(0, deadline - time.monotonic()))
+    base = await _pkg().resolve_turn_llm_config(_pkg(), turn, deadline)
     budget = max(0, min(settings.study_output_budget, 32000))
     mode = turn["mode"]
     intent = turn["intent"]

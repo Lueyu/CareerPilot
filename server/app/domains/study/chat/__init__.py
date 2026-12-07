@@ -31,7 +31,7 @@ from app.domains.study.chat.channels import (
 )
 from app.domains.study.chat.orchestrator import _generate, _keep_generation_lease, generate_reply
 from app.domains.study.chat.otel_persistence import _persist_study_chat_otel_trace
-from app.domains.study.chat.prompt_composer import _compose_request, attempt_deadline
+from app.domains.study.chat.prompt_composer import _compose_request, attempt_deadline, resolve_turn_llm_config
 from app.domains.study.chat.service import (
     _execute_reply,
     expire_message_if_stale,
@@ -77,6 +77,7 @@ __all__ = [
     "_release_channel",
     "_resolve_turn_hybrid_routing",
     "attempt_deadline",
+    "resolve_turn_llm_config",
     "branch_history",
     "capacity",
     "execution_slots",

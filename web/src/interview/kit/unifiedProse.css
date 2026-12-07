@@ -1,0 +1,671 @@
+/* Antigravity-Grade Unified Rich Typography & Figure Canvas
+ * Strictly scoped to .cp-prose and .cp-figure-* with dual-theme --cp-* tokens.
+ */
+
+.cp-prose {
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--cp-font-sans);
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--cp-prose-body, #27272a);
+  overflow-wrap: anywhere;
+}
+
+.cp-prose > :first-child {
+  margin-top: 0;
+}
+
+.cp-prose > :last-child {
+  margin-bottom: 0;
+}
+
+/* Four-Tier Optical Heading Hierarchy */
+.cp-prose h1 {
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  margin: 28px 0 12px;
+  color: var(--cp-text-primary);
+}
+
+.cp-prose h2 {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  margin: 26px 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--cp-border-subtle);
+  color: var(--cp-text-primary);
+}
+
+.cp-prose h3 {
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 20px 0 8px;
+  color: var(--cp-text-primary);
+}
+
+.cp-prose h4 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 14px 0 6px;
+  color: var(--cp-text-primary);
+}
+
+/* Body Measure (72ch) & Scannable Emphasis */
+.cp-prose p,
+.cp-prose li {
+  font-size: 15px;
+  line-height: 1.75;
+  max-width: var(--cp-prose-measure, 72ch);
+  color: var(--cp-prose-body, #27272a);
+}
+
+.cp-prose p {
+  margin: 10px 0;
+  white-space: normal;
+}
+
+.cp-prose strong {
+  color: var(--cp-text-primary);
+  font-weight: 600;
+}
+
+.cp-prose ul,
+.cp-prose ol {
+  padding-inline-start: 1.45em;
+  margin: 10px 0;
+}
+
+.cp-prose li + li {
+  margin-top: 6px;
+}
+
+.cp-prose li > ul,
+.cp-prose li > ol {
+  margin-top: 6px;
+  margin-bottom: 4px;
+}
+
+.cp-prose hr {
+  border: 0;
+  border-top: 1px solid var(--cp-border-subtle);
+  margin: 22px 0;
+}
+
+.cp-prose a {
+  color: var(--cp-accent-text);
+  text-decoration: underline;
+  text-decoration-color: var(--cp-accent-border);
+  text-underline-offset: 3px;
+  transition: color var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.cp-prose a:hover {
+  color: var(--cp-accent-hover);
+  text-decoration-color: currentColor;
+}
+
+/* Inline Code Pills */
+.cp-prose :not(pre) > code {
+  font-family: var(--cp-font-mono);
+  font-size: 0.87em;
+  padding: 2px 6px;
+  margin: 0 2px;
+  border-radius: 5px;
+  background: var(--cp-bg-code);
+  border: 1px solid var(--cp-border-subtle);
+  color: var(--cp-text-code);
+  white-space: break-spaces;
+}
+
+/* Standard Blockquote */
+.cp-prose .cp-prose-quote {
+  margin: 14px 0;
+  padding: 8px 14px;
+  border-inline-start: 3px solid var(--cp-border-strong);
+  background: var(--cp-bg-well);
+  border-radius: 0 var(--cp-radius-sm) var(--cp-radius-sm) 0;
+  color: var(--cp-text-secondary);
+  max-width: var(--cp-prose-measure, 72ch);
+}
+
+.cp-prose .cp-prose-quote > :first-child {
+  margin-top: 0;
+}
+
+.cp-prose .cp-prose-quote > :last-child {
+  margin-bottom: 0;
+}
+
+/* Semantic Callout Cards (GFM Alerts) */
+.cp-prose .cp-prose-callout {
+  margin: 16px 0;
+  padding: 12px 15px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-subtle);
+  border-inline-start-width: 3px;
+  border-inline-start-style: solid;
+  max-width: var(--cp-prose-measure, 72ch);
+}
+
+.cp-prose .cp-prose-callout--tip {
+  background: var(--cp-status-pass-bg);
+  border-color: var(--cp-status-pass-border);
+  border-inline-start-color: var(--cp-status-pass-fg);
+}
+
+.cp-prose .cp-prose-callout--important {
+  background: var(--cp-accent-tint);
+  border-color: var(--cp-accent-border);
+  border-inline-start-color: var(--cp-accent-solid);
+}
+
+.cp-prose .cp-prose-callout--warning {
+  background: var(--cp-status-partial-bg);
+  border-color: var(--cp-status-partial-border);
+  border-inline-start-color: var(--cp-status-partial-fg);
+}
+
+.cp-prose .cp-prose-callout--note {
+  background: var(--cp-bg-well);
+  border-color: var(--cp-border-default);
+  border-inline-start-color: var(--cp-text-secondary);
+}
+
+.cp-prose .cp-prose-callout-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.cp-prose .cp-prose-callout--tip .cp-prose-callout-head {
+  color: var(--cp-status-pass-fg);
+}
+
+.cp-prose .cp-prose-callout--important .cp-prose-callout-head {
+  color: var(--cp-accent-text);
+}
+
+.cp-prose .cp-prose-callout--warning .cp-prose-callout-head {
+  color: var(--cp-status-partial-fg);
+}
+
+.cp-prose .cp-prose-callout--note .cp-prose-callout-head {
+  color: var(--cp-text-primary);
+}
+
+.cp-prose .cp-prose-callout-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.cp-prose .cp-prose-callout-body > :first-child {
+  margin-top: 0;
+}
+
+.cp-prose .cp-prose-callout-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* Full-Width Breakouts (100% container width beyond 72ch measure) */
+.cp-prose .cp-prose-code,
+.cp-prose .cp-prose-table-wrap,
+.cp-prose .cp-figure-canvas,
+.cp-prose .cp-prose-inline-figure,
+.cp-prose .cp-prose-figure-paragraph,
+.cp-prose .katex-display {
+  max-width: 100%;
+}
+
+/* IDE-Grade Fenced Code Blocks */
+.cp-prose .cp-prose-code {
+  margin: 16px 0;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-code);
+  color: var(--cp-text-code);
+  overflow: hidden;
+}
+
+.cp-prose .cp-prose-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  padding: 5px 10px 5px 12px;
+  border-bottom: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-subtle);
+}
+
+.cp-prose .cp-prose-code-lang {
+  font-family: var(--cp-font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--cp-text-secondary);
+}
+
+.cp-prose .cp-prose-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-secondary);
+  font-family: var(--cp-font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    background-color var(--cp-dur-fast) var(--cp-ease-out),
+    border-color var(--cp-dur-fast) var(--cp-ease-out),
+    color var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.cp-prose .cp-prose-code-copy:hover {
+  background: var(--cp-bg-elevated);
+  border-color: var(--cp-border-default);
+  color: var(--cp-text-primary);
+}
+
+.cp-prose .cp-prose-code-copy.is-copied {
+  background: var(--cp-status-pass-bg);
+  border-color: var(--cp-status-pass-border);
+  color: var(--cp-status-pass-fg);
+}
+
+.cp-prose .cp-prose-code-copy:focus-visible {
+  outline: 2px solid var(--cp-focus-ring);
+  outline-offset: 2px;
+}
+
+.cp-prose .cp-prose-code pre {
+  margin: 0;
+  padding: 13px 16px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-family: var(--cp-font-mono);
+  font-size: 13.5px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  overscroll-behavior-inline: contain;
+}
+
+.cp-prose .cp-prose-code pre code {
+  font-family: inherit;
+  font-size: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+}
+
+/* Daylight Syntax Highlighting Palette (WCAG AA >= 4.5:1 on Ceramic Light) */
+.cp-prose .cp-prose-code .hljs-keyword,
+.cp-prose .cp-prose-code .hljs-selector-tag,
+.cp-prose .cp-prose-code .hljs-operator {
+  color: #4b46c8;
+}
+
+.cp-prose .cp-prose-code .hljs-string,
+.cp-prose .cp-prose-code .hljs-attr,
+.cp-prose .cp-prose-code .hljs-attribute {
+  color: #166534;
+}
+
+.cp-prose .cp-prose-code .hljs-title,
+.cp-prose .cp-prose-code .hljs-section,
+.cp-prose .cp-prose-code .hljs-number,
+.cp-prose .cp-prose-code .hljs-literal {
+  color: #92400e;
+}
+
+.cp-prose .cp-prose-code .hljs-built_in,
+.cp-prose .cp-prose-code .hljs-type,
+.cp-prose .cp-prose-code .hljs-title.class_,
+.cp-prose .cp-prose-code .hljs-class .hljs-title {
+  color: #0f766e;
+}
+
+.cp-prose .cp-prose-code .hljs-comment,
+.cp-prose .cp-prose-code .hljs-quote {
+  color: #52525b;
+  font-style: italic;
+}
+
+.cp-prose .cp-prose-code .hljs-deletion {
+  color: #b91c1c;
+}
+
+.cp-prose .cp-prose-code .hljs-addition {
+  color: #166534;
+}
+
+/* Smoked Obsidian Dark Syntax Palette (WCAG AA >= 4.5:1 on #0d0d12) */
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-keyword,
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-selector-tag,
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-operator {
+  color: #c4b5fd;
+}
+
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-string,
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-attr,
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-attribute {
+  color: #86efac;
+}
+
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-title,
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-section,
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-number,
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-literal {
+  color: #fcd34d;
+}
+
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-built_in,
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-type,
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-title.class_,
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-class .hljs-title {
+  color: #5eead4;
+}
+
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-comment,
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-quote {
+  color: #94a3b8;
+  font-style: italic;
+}
+
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-deletion {
+  color: #fca5a5;
+}
+
+.interview-app[data-interview-theme="dark"] .cp-prose .cp-prose-code .hljs-addition {
+  color: #86efac;
+}
+
+/* Modern Frameless Data Tables */
+.cp-prose .cp-prose-table-wrap {
+  margin: 16px 0;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.cp-prose .cp-prose-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.cp-prose .cp-prose-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--cp-bg-subtle);
+  color: var(--cp-text-primary);
+  font-weight: 600;
+  text-align: start;
+  padding: 9px 13px;
+  border: 0;
+  border-bottom: 1px solid var(--cp-border-default);
+  white-space: nowrap;
+}
+
+.cp-prose .cp-prose-table tbody td {
+  padding: 9px 13px;
+  border: 0;
+  border-bottom: 1px solid var(--cp-border-subtle);
+  color: var(--cp-prose-body, #27272a);
+  vertical-align: top;
+}
+
+.cp-prose .cp-prose-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.cp-prose .cp-prose-table tbody tr:hover td {
+  background: var(--cp-bg-hover);
+}
+
+/* Display KaTeX Math Surface */
+.cp-prose .katex-display {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border-radius: var(--cp-radius-md);
+  background: var(--cp-bg-well);
+  border: 1px solid var(--cp-border-subtle);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
+}
+
+/* Figure Canvas & Lightbox */
+.cp-prose-inline-figure,
+.cp-prose-figure-paragraph {
+  margin: 16px 0;
+}
+
+.cp-prose-img-fallback {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--cp-radius-xs);
+  background: var(--cp-bg-well);
+  color: var(--cp-text-muted);
+  font-size: 13px;
+}
+
+.cp-figure-canvas {
+  margin: 16px 0;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+  overflow: hidden;
+  box-shadow: var(--cp-shadow-sm);
+}
+
+.cp-figure-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-elevated);
+}
+
+.cp-figure-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cp-figure-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cp-text-primary);
+}
+
+.cp-figure-basis {
+  padding: 1px 7px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-accent-tint);
+  border: 1px solid var(--cp-accent-border);
+  color: var(--cp-accent-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.cp-figure-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 4px 9px;
+  border-radius: var(--cp-radius-full);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+  color: var(--cp-text-secondary);
+  font-family: var(--cp-font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--cp-dur-fast) var(--cp-ease-out),
+    color var(--cp-dur-fast) var(--cp-ease-out),
+    border-color var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.cp-figure-zoom-btn:hover {
+  background: var(--cp-bg-hover);
+  border-color: var(--cp-border-strong);
+  color: var(--cp-text-primary);
+}
+
+.cp-figure-zoom-btn:focus-visible {
+  outline: 2px solid var(--cp-focus-ring);
+  outline-offset: 2px;
+}
+
+.cp-figure-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background-color: var(--cp-bg-well);
+  background-image: radial-gradient(var(--cp-border-default) 1px, transparent 1px);
+  background-size: 16px 16px;
+  overflow-x: auto;
+}
+
+.cp-figure-img {
+  display: block;
+  max-width: 100%;
+  max-height: 460px;
+  height: auto;
+  border-radius: var(--cp-radius-sm);
+  object-fit: contain;
+}
+
+.cp-figure-caption {
+  padding: 8px 14px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--cp-text-secondary);
+  border-top: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-elevated);
+}
+
+/* Lightbox Overlay */
+.cp-figure-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(12, 12, 18, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.cp-figure-lightbox-panel {
+  width: min(92vw, 1180px);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--cp-radius-lg);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  box-shadow: var(--cp-shadow-popover);
+  overflow: hidden;
+}
+
+.cp-figure-lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--cp-border-subtle);
+  background: var(--cp-bg-surface);
+}
+
+.cp-figure-lightbox-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cp-figure-lightbox-title {
+  font-size: 14px;
+  color: var(--cp-text-primary);
+}
+
+.cp-figure-lightbox-caption {
+  font-size: 12.5px;
+  color: var(--cp-text-secondary);
+}
+
+.cp-figure-lightbox-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--cp-radius-sm);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-elevated);
+  color: var(--cp-text-primary);
+  cursor: pointer;
+}
+
+.cp-figure-lightbox-close:hover {
+  background: var(--cp-bg-hover);
+}
+
+.cp-figure-lightbox-close:focus-visible {
+  outline: 2px solid var(--cp-focus-ring);
+  outline-offset: 2px;
+}
+
+.cp-figure-lightbox-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--cp-bg-well);
+  background-image: radial-gradient(var(--cp-border-default) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.cp-figure-lightbox-stage .cp-figure-img {
+  max-height: 76vh;
+}

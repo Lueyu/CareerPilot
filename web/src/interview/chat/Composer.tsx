@@ -9,20 +9,40 @@ import {
   type KeyboardEvent,
   type MutableRefObject,
 } from "react";
-import { Link } from "react-router-dom";
+import {
+  BookOpen,
+  Briefcase,
+  ClipboardCheck,
+  FileText,
+  FolderGit2,
+  Image as ImageIcon,
+  Link2,
+  Pin,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { useLocale, useT } from "../../i18n";
-import { Icon as KitIcon, type IconName } from "../kit/Icon";
+import { Icon as KitIcon } from "../kit/Icon";
+import { HoldToTalkButton } from "../voice/HoldToTalkButton";
+import { AddContextPopover } from "./AddContextPopover";
+import {
+  BUILTIN_SKILLS,
+  getDefaultSkillParams,
+  type BuiltinSkillSpec,
+} from "./builtinSkills";
 import type { InspectorTab } from "./ContextInspector";
+import { ModelPickerButton } from "./ModelPickerButton";
 import {
   roles,
-  workflows,
   type ActiveExamFocus,
+  type ContextAttachment,
   type Intent,
   type InterviewerPressure,
+  type ModelOption,
   type Role,
   type Workflow,
 } from "./model";
-import { HoldToTalkButton } from "../voice/HoldToTalkButton";
+import { SkillIcon, SkillLauncherPopover } from "./SkillLauncherPopover";
 
 export type ComposerMode = "chat" | "practice" | "mock";
 
@@ -51,45 +71,28 @@ type PaletteAction = {
   run: () => void;
 };
 
-type PrimaryToolSpec = {
-  id: "exam" | "mock" | "import";
-  slash: string;
-  icon: IconName;
-  zhTitle: string;
-  enTitle: string;
-  zhDesc: string;
-  enDesc: string;
-};
+function isImageFile(file: File): boolean {
+  return /^image\//i.test(file.type) || /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+}
 
-const PRIMARY_TOOLS: readonly PrimaryToolSpec[] = [
-  {
-    id: "exam",
-    slash: "exam",
-    icon: "sparkles",
-    zhTitle: "AI 实时出卷",
-    enTitle: "AI Live Exam",
-    zhDesc: "后台流式出题并逐题校验，不阻塞对话",
-    enDesc: "Stream & validate questions in background",
-  },
-  {
-    id: "mock",
-    slash: "mock",
-    icon: "target",
-    zhTitle: "模拟面试",
-    enTitle: "Mock Interview",
-    zhDesc: "六阶段真实面试流程与逐轮追问",
-    enDesc: "6-stage realistic interview walkthrough",
-  },
-  {
-    id: "import",
-    slash: "import",
-    icon: "paperclip",
-    zhTitle: "导入资料 / JD",
-    enTitle: "Import Material / JD",
-    zhDesc: "粘贴面经、项目笔记或目标岗位 JD",
-    enDesc: "Paste notes, interview logs, or target JD",
-  },
-];
+function renderContextIcon(kind: ContextAttachment["kind"]) {
+  switch (kind) {
+    case "url":
+      return <Link2 size={12} aria-hidden="true" />;
+    case "question":
+      return <Sparkles size={12} aria-hidden="true" />;
+    case "project":
+      return <FolderGit2 size={12} aria-hidden="true" />;
+    case "exam":
+      return <ClipboardCheck size={12} aria-hidden="true" />;
+    case "jd":
+      return <Briefcase size={12} aria-hidden="true" />;
+    case "note":
+      return <BookOpen size={12} aria-hidden="true" />;
+    default:
+      return <FileText size={12} aria-hidden="true" />;
+  }
+}
 
 export default function Composer({
   input,
@@ -105,9 +108,6 @@ export default function Composer({
   disabled,
   running,
   interrupt,
-  pressure = "realistic",
-  onTogglePressure,
-  onOpenMemory,
   onToggleExam,
   onStartMock,
   placeholderOverride,
@@ -119,6 +119,19 @@ export default function Composer({
   onAddFiles,
   onRemoveFile,
   fileInputRef,
+  activeSkill: controlledSkill,
+  skillParams: controlledSkillParams,
+  onSelectSkill,
+  onClearSkill,
+  onChangeSkillParam,
+  contextAttachments = [],
+  onAddContext,
+  onRemoveContext,
+  onTogglePinContext,
+  selectedModel: controlledModel,
+  onSelectModel,
+  sessionId,
+  sessionModelId,
 }: {
   input: string;
   put: (text: string) => void;
@@ -152,6 +165,19 @@ export default function Composer({
   onAddFiles?: (files: File[]) => void;
   onRemoveFile?: (index: number) => void;
   fileInputRef?: MutableRefObject<HTMLInputElement | null>;
+  activeSkill?: BuiltinSkillSpec | null;
+  skillParams?: Record<string, string>;
+  onSelectSkill?: (skill: BuiltinSkillSpec) => void;
+  onClearSkill?: () => void;
+  onChangeSkillParam?: (key: string, value: string) => void;
+  contextAttachments?: ContextAttachment[];
+  onAddContext?: (item: ContextAttachment) => void;
+  onRemoveContext?: (id: string) => void;
+  onTogglePinContext?: (id: string) => void;
+  selectedModel?: ModelOption | null;
+  onSelectModel?: (model: ModelOption | null) => void;
+  sessionId?: number;
+  sessionModelId?: string | null;
 }) {
   const t = useT();
   const english = useLocale() === "en";
@@ -159,17 +185,49 @@ export default function Composer({
 
   const localTextarea = useRef<HTMLTextAreaElement | null>(null);
   const localFileInput = useRef<HTMLInputElement | null>(null);
+  const skillPopoverRef = useRef<HTMLElement>(null);
+  const skillsTriggerRef = useRef<HTMLButtonElement>(null);
+  const addContextPopoverRef = useRef<HTMLElement>(null);
+  const plusTriggerRef = useRef<HTMLButtonElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const prevPaletteRef = useRef(palette);
+
   const [activeIndex, setActiveIndex] = useState(0);
   const [navigated, setNavigated] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  const [addContextOpen, setAddContextOpen] = useState(false);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [atDismissed, setAtDismissed] = useState(false);
+  const [localSkill, setLocalSkill] = useState<BuiltinSkillSpec | null>(null);
+  const [localSkillParams, setLocalSkillParams] = useState<Record<string, string>>({});
+  const [localModel, setLocalModel] = useState<ModelOption | null>(null);
+  const [pinnedFileKeys, setPinnedFileKeys] = useState<Set<string>>(() => new Set());
 
-  const hasSendableContent = Boolean(input.trim()) || attachments.length > 0;
+  const activeSkill = controlledSkill !== undefined ? controlledSkill : localSkill;
+  const skillParams = controlledSkillParams !== undefined ? controlledSkillParams : localSkillParams;
+  const selectedModel = controlledModel !== undefined ? controlledModel : localModel;
+  const handleModelSelect = onSelectModel ?? setLocalModel;
 
-  function triggerFilePicker() {
+  const hasImageAttachment = useMemo(
+    () =>
+      attachments.some(isImageFile) ||
+      contextAttachments.some((c) => c.kind === "file" && c.isImage),
+    [attachments, contextAttachments],
+  );
+
+  const hasSendableContent =
+    Boolean(input.trim()) ||
+    attachments.length > 0 ||
+    contextAttachments.length > 0 ||
+    Boolean(activeSkill);
+
+  function triggerFilePicker(accept?: string) {
     const el = fileInputRef?.current ?? localFileInput.current;
-    el?.click?.();
+    if (!el) return;
+    if (accept) {
+      el.accept = accept;
+    }
+    el.click?.();
   }
 
   function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
@@ -212,28 +270,40 @@ export default function Composer({
   }
 
   const slash = /^\/([a-z]*)$/i.exec(input.trim());
-  const query = slash?.[1].toLowerCase() ?? "";
-  const shown = palette || !!slash;
+  const slashQuery = slash?.[1].toLowerCase() ?? "";
+  const slashActive = Boolean(slash) && !slashDismissed;
+  const skillOpen = palette || slashActive;
 
-  const visibleTools = useMemo(
-    () =>
-      query
-        ? PRIMARY_TOOLS.filter((item) => item.slash.startsWith(query))
-        : [...PRIMARY_TOOLS],
-    [query],
-  );
-  const matchingRoles = useMemo(
-    () => (query ? roles.filter((item) => item.id.startsWith(query)) : []),
-    [query],
-  );
-  const visibleWorkflows = useMemo(
-    () =>
-      query
-        ? workflows.filter((item) => (item.id as string) !== "mock" && item.id.startsWith(query))
-        : [],
-    [query],
-  );
+  const atMatch = /(?:^|\s)@([^\s]*)$/.exec(input);
+  const atQuery = atMatch?.[1] ?? "";
+  const atActive = Boolean(atMatch) && !atDismissed && !skillOpen;
+  const contextOpen = addContextOpen || atActive;
+
+  const visibleSkills = useMemo(() => {
+    if (!slashQuery) return BUILTIN_SKILLS;
+    return BUILTIN_SKILLS.filter(
+      (skill) =>
+        skill.id.includes(slashQuery) ||
+        skill.command.slice(1).startsWith(slashQuery) ||
+        skill.titleZh.toLowerCase().includes(slashQuery) ||
+        skill.titleEn.toLowerCase().includes(slashQuery),
+    );
+  }, [slashQuery]);
+
+  const matchingRoles = useMemo(() => {
+    if (!slashQuery) return [];
+    const skillIds = new Set(visibleSkills.map((s) => s.id as string));
+    return roles.filter(
+      (item) => item.id.startsWith(slashQuery) && !skillIds.has(item.id),
+    );
+  }, [slashQuery, visibleSkills]);
+
   const selected = roles.find((item) => item.id === role);
+
+  const attachedContextIds = useMemo(
+    () => new Set(contextAttachments.map((c) => c.id)),
+    [contextAttachments],
+  );
 
   const slashRef = useRef(slash);
   slashRef.current = slash;
@@ -280,18 +350,55 @@ export default function Composer({
   useEffect(() => {
     setActiveIndex(0);
     setNavigated(false);
-  }, [shown, query]);
+  }, [skillOpen, slashQuery]);
 
   useEffect(() => {
     if (palette && !prevPaletteRef.current) {
+      setAddContextOpen(false);
       localTextarea.current?.focus?.();
     }
     prevPaletteRef.current = palette;
   }, [palette]);
 
+  // Baseline #3: Document-level pointerdown click-outside dismissal for both popovers
   useEffect(() => {
     if (
-      !shown ||
+      (!skillOpen && !contextOpen) ||
+      typeof document === "undefined" ||
+      typeof document.addEventListener !== "function"
+    ) {
+      return;
+    }
+    const onPointerDown = (event: Event) => {
+      const target = event.target as Node | null;
+      const isInside = (el: HTMLElement | null) =>
+        Boolean(
+          el &&
+            target &&
+            (el === target || (typeof el.contains === "function" && el.contains(target))),
+        );
+
+      if (skillOpen && !isInside(skillPopoverRef.current) && !isInside(skillsTriggerRef.current)) {
+        togglePaletteRef.current(false);
+        setSlashDismissed(true);
+      }
+      if (
+        contextOpen &&
+        !isInside(addContextPopoverRef.current) &&
+        !isInside(plusTriggerRef.current)
+      ) {
+        setAddContextOpen(false);
+        setAtDismissed(true);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [skillOpen, contextOpen]);
+
+  // Window Escape handler respecting modal z-index stacking
+  useEffect(() => {
+    if (
+      (!skillOpen && !contextOpen) ||
       typeof window === "undefined" ||
       typeof window.addEventListener !== "function"
     ) {
@@ -302,78 +409,95 @@ export default function Composer({
       if (hasHigherModal()) return;
       if (event.key !== "Escape") return;
       event.preventDefault?.();
-      if (slashRef.current) putRef.current("");
-      togglePaletteRef.current(false);
+      if (skillOpen) {
+        if (slashRef.current) putRef.current("");
+        togglePaletteRef.current(false);
+        setSlashDismissed(true);
+      }
+      if (contextOpen) {
+        setAddContextOpen(false);
+        setAtDismissed(true);
+      }
       localTextarea.current?.focus?.();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener?.("keydown", onKeyDown);
-  }, [shown]);
+  }, [skillOpen, contextOpen]);
 
   function focusTextarea() {
     localTextarea.current?.focus?.();
   }
 
-  function closePopover() {
+  function closeSkillPopover() {
     if (slash) put("");
     togglePalette(false);
+    setSlashDismissed(true);
   }
 
-  function runTool(id: PrimaryToolSpec["id"]) {
-    closePopover();
-    if (id === "exam") {
-      if (onToggleExam) onToggleExam();
-      else open("exam");
-      return;
+  function closeContextPopover() {
+    setAddContextOpen(false);
+    setAtDismissed(true);
+  }
+
+  function mountSkill(skill: BuiltinSkillSpec) {
+    closeSkillPopover();
+    if (onSelectSkill) {
+      onSelectSkill(skill);
+    } else {
+      setLocalSkill(skill);
+      setLocalSkillParams(getDefaultSkillParams(skill));
+      if (skill.id === "exam") {
+        if (onToggleExam) onToggleExam();
+        else open("exam");
+      } else if (skill.id === "mock") {
+        if (onStartMock) onStartMock();
+        else start("mock");
+      } else if (skill.panelIntent) {
+        open(skill.panelIntent);
+      }
     }
-    if (id === "mock") {
-      if (onStartMock) onStartMock();
-      else start("mock");
-      return;
+    focusTextarea();
+  }
+
+  function clearMountedSkill() {
+    if (onClearSkill) onClearSkill();
+    else {
+      setLocalSkill(null);
+      setLocalSkillParams({});
     }
-    open("import");
+    focusTextarea();
+  }
+
+  function changeSkillParam(key: string, value: string) {
+    if (onChangeSkillParam) onChangeSkillParam(key, value);
+    else setLocalSkillParams((prev) => ({ ...prev, [key]: value }));
   }
 
   function pickRole(id: Role) {
     selectRole(id);
-    closePopover();
+    closeSkillPopover();
     if (id === "exam") open("exam");
     focusTextarea();
   }
 
-  function runWorkflow(id: Workflow) {
-    closePopover();
-    start(id);
+  function handleAddContextItem(item: ContextAttachment) {
+    if (atMatch) {
+      const cleaned = input.replace(/(?:^|\s)@[^\s]*$/, "").trimEnd();
+      put(cleaned);
+    }
+    onAddContext?.(item);
+    focusTextarea();
   }
 
-  const secondaryIntents: readonly { intent: Intent; zh: string; en: string }[] = [
-    { intent: "jd", zh: "对标 JD", en: "Match JD" },
-    { intent: "plan", zh: "学习计划", en: "Study plan" },
-    { intent: "questions", zh: "搜题练题", en: "Search questions" },
-  ];
-
   const paletteActions: PaletteAction[] = [
-    ...visibleTools.map((tool) => ({
-      key: `tool:${tool.id}`,
-      run: () => runTool(tool.id),
+    ...visibleSkills.map((skill) => ({
+      key: `skill:${skill.id}`,
+      run: () => mountSkill(skill),
     })),
     ...matchingRoles.map((item) => ({
       key: `role:${item.id}`,
       run: () => pickRole(item.id),
     })),
-    ...visibleWorkflows.map((item) => ({
-      key: `workflow:${item.id}`,
-      run: () => runWorkflow(item.id),
-    })),
-    ...(!query
-      ? secondaryIntents.map((item) => ({
-          key: `intent:${item.intent}`,
-          run: () => {
-            closePopover();
-            open(item.intent);
-          },
-        }))
-      : []),
   ];
 
   const safeIndex =
@@ -382,10 +506,10 @@ export default function Composer({
   optionRefs.current.length = paletteActions.length;
 
   useEffect(() => {
-    if (shown && navigated) {
+    if (skillOpen && navigated) {
       optionRefs.current[safeIndex]?.scrollIntoView?.({ block: "nearest" });
     }
-  }, [shown, navigated, safeIndex]);
+  }, [skillOpen, navigated, safeIndex]);
 
   function inputKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (
@@ -396,7 +520,7 @@ export default function Composer({
       return;
     }
 
-    if (shown && paletteActions.length > 0) {
+    if (skillOpen && paletteActions.length > 0) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
         setNavigated(true);
@@ -411,9 +535,10 @@ export default function Composer({
       }
     }
 
-    if (event.key === "Escape" && shown) {
+    if (event.key === "Escape" && (skillOpen || contextOpen)) {
       event.preventDefault();
-      closePopover();
+      if (skillOpen) closeSkillPopover();
+      if (contextOpen) closeContextPopover();
       return;
     }
 
@@ -421,208 +546,46 @@ export default function Composer({
     event.preventDefault();
     if (disabled || running) return;
 
-    if (shown && paletteActions.length > 0 && (slash || navigated || !input.trim())) {
+    if (skillOpen && paletteActions.length > 0 && (slashActive || navigated || !input.trim())) {
       paletteActions[safeIndex]?.run();
       return;
     }
-    if (!slash || !paletteActions.length) {
+    if (!slashActive || !paletteActions.length) {
       send();
     }
   }
 
-  const pressureLabel =
-    pressure === "gentle"
-      ? label("压力 · 温和", "Pressure · Gentle")
-      : pressure === "stress"
-        ? label("压力 · 压力", "Pressure · Stress")
-        : label("压力 · 真实", "Pressure · Realistic");
-
-  let cursor = 0;
+  const hasChips = attachments.length > 0 || contextAttachments.length > 0;
 
   return (
     <footer className="ia-chat-composer ia-chat-composer--minimal">
-      {shown && (
-        <section
-          className="ia-chat-palette ia-minimal-popover"
-          aria-label={label("快捷工具与斜杠命令", "Tools & slash commands")}
-          data-testid="composer-trigger-popover"
-        >
-          <header className="ia-chat-card-head">
-            <h3>{label("发起工具或命令", "Tools & commands")}</h3>
-            <button
-              type="button"
-              onClick={closePopover}
-              aria-label={t("interview.palette.close")}
-            >
-              ×
-            </button>
-          </header>
+      <SkillLauncherPopover
+        open={skillOpen}
+        query={slashQuery}
+        skills={visibleSkills}
+        matchingRoles={matchingRoles}
+        activeIndex={safeIndex}
+        onActiveIndexChange={setActiveIndex}
+        onSelectSkill={mountSkill}
+        onSelectRole={pickRole}
+        onClose={closeSkillPopover}
+        disabled={disabled || running}
+        popoverRef={skillPopoverRef}
+        optionRefs={optionRefs}
+      />
 
-          <div
-            className="ia-chat-palette-options"
-            role="listbox"
-            aria-label={label("工具列表", "Tool options")}
-          >
-            <div className="ia-minimal-tool-list">
-              {visibleTools.map((tool) => {
-                const idx = cursor++;
-                const isHighlighted = idx === safeIndex;
-                return (
-                  <button
-                    ref={(el) => {
-                      optionRefs.current[idx] = el;
-                    }}
-                    key={tool.id}
-                    type="button"
-                    role="option"
-                    aria-selected={isHighlighted}
-                    className={`ia-minimal-tool-item${isHighlighted ? " is-active" : ""}`}
-                    data-testid={`composer-tool-${tool.id}`}
-                    disabled={disabled || running}
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => runTool(tool.id)}
-                  >
-                    <span className="ia-minimal-tool-icon" aria-hidden="true">
-                      <KitIcon name={tool.icon} size={15} />
-                    </span>
-                    <span className="ia-minimal-tool-copy">
-                      <strong>{label(tool.zhTitle, tool.enTitle)}</strong>
-                      <small>{label(tool.zhDesc, tool.enDesc)}</small>
-                    </span>
-                    <code>/{tool.slash}</code>
-                  </button>
-                );
-              })}
-
-              {matchingRoles.map((item) => {
-                const idx = cursor++;
-                const isHighlighted = idx === safeIndex;
-                return (
-                  <button
-                    ref={(el) => {
-                      optionRefs.current[idx] = el;
-                    }}
-                    key={item.id}
-                    type="button"
-                    role="option"
-                    aria-selected={isHighlighted}
-                    className={`ia-minimal-tool-item${isHighlighted ? " is-active" : ""}`}
-                    disabled={disabled || running}
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => pickRole(item.id)}
-                  >
-                    <span className="ia-minimal-tool-icon" aria-hidden="true">
-                      <KitIcon name="user" size={14} />
-                    </span>
-                    <span className="ia-minimal-tool-copy">
-                      <strong>{t("interview.role." + item.id)}</strong>
-                      <small>{t("interview.role." + item.id + ".detail")}</small>
-                    </span>
-                    <code>/{item.id}</code>
-                  </button>
-                );
-              })}
-
-              {visibleWorkflows.map((item) => {
-                const idx = cursor++;
-                const isHighlighted = idx === safeIndex;
-                return (
-                  <button
-                    ref={(el) => {
-                      optionRefs.current[idx] = el;
-                    }}
-                    key={item.id}
-                    type="button"
-                    role="option"
-                    aria-selected={isHighlighted}
-                    className={`ia-minimal-tool-item${isHighlighted ? " is-active" : ""}`}
-                    disabled={disabled || running}
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => runWorkflow(item.id)}
-                  >
-                    <span className="ia-minimal-tool-icon" aria-hidden="true">
-                      <KitIcon name="play" size={14} />
-                    </span>
-                    <span className="ia-minimal-tool-copy">
-                      <strong>{t("interview.workflow." + item.id)}</strong>
-                    </span>
-                    <code>/{item.id}</code>
-                  </button>
-                );
-              })}
-
-              {visibleTools.length === 0 &&
-                matchingRoles.length === 0 &&
-                visibleWorkflows.length === 0 && (
-                  <p className="ia-minimal-tool-empty">{t("interview.roles.empty")}</p>
-                )}
-            </div>
-
-            {!query && (
-              <div className="ia-minimal-secondary-row">
-                {secondaryIntents.map((item) => {
-                  const idx = cursor++;
-                  const isHighlighted = idx === safeIndex;
-                  return (
-                    <button
-                      ref={(el) => {
-                        optionRefs.current[idx] = el;
-                      }}
-                      key={item.intent}
-                      type="button"
-                      role="option"
-                      aria-selected={isHighlighted}
-                      className={`ia-minimal-chip${isHighlighted ? " is-active" : ""}`}
-                      disabled={disabled || running}
-                      onMouseEnter={() => setActiveIndex(idx)}
-                      onClick={() => {
-                        closePopover();
-                        open(item.intent);
-                      }}
-                    >
-                      {label(item.zh, item.en)}
-                    </button>
-                  );
-                })}
-                {onTogglePressure && (
-                  <button
-                    type="button"
-                    className="ia-minimal-chip"
-                    onClick={() => {
-                      closePopover();
-                      onTogglePressure();
-                    }}
-                  >
-                    <KitIcon name="sliders" size={12} />
-                    <span>{pressureLabel}</span>
-                  </button>
-                )}
-                {onOpenMemory && (
-                  <button
-                    type="button"
-                    className="ia-minimal-chip"
-                    onClick={() => {
-                      closePopover();
-                      onOpenMemory();
-                    }}
-                  >
-                    <KitIcon name="memory" size={12} />
-                    <span>{label("会话记忆", "Memory")}</span>
-                  </button>
-                )}
-                <Link
-                  to="/library/podcasts"
-                  className="ia-minimal-chip"
-                  onClick={closePopover}
-                >
-                  <KitIcon name="headphones" size={12} />
-                  <span>{label("通勤播客", "Podcast")}</span>
-                </Link>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
+      <AddContextPopover
+        open={contextOpen}
+        query={atQuery}
+        selectedModel={selectedModel}
+        attachedIds={attachedContextIds}
+        onPickDocFiles={() => triggerFilePicker(".pdf,.docx,.md,.txt,.zip")}
+        onPickImageFiles={() => triggerFilePicker(".png,.jpg,.jpeg,.webp,.gif")}
+        onAddContext={handleAddContextItem}
+        onClose={closeContextPopover}
+        disabled={disabled || running}
+        popoverRef={addContextPopoverRef}
+      />
 
       <form
         data-tour-id="composer"
@@ -643,7 +606,7 @@ export default function Composer({
             }}
             type="file"
             multiple
-            accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.docx,.md,.txt"
+            accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.docx,.md,.txt,.zip"
             className="cp-sr-only"
             data-testid="composer-file-input"
             aria-label={label("上传面经图片或文档", "Upload interview images or files")}
@@ -700,18 +663,105 @@ export default function Composer({
           </div>
         )}
 
-        {attachments.length > 0 && (
-          <div className="cp-composer-attachments" data-testid="composer-attachment-tray">
+        {activeSkill && !mockMode?.active && (
+          <div className="cp-composer-skill-strip" data-testid="composer-active-skill-strip">
+            <span className="cp-active-skill-pill" data-testid="composer-active-skill-pill">
+              <SkillIcon icon={activeSkill.icon} size={13} />
+              <strong>{label(activeSkill.titleZh, activeSkill.titleEn)}</strong>
+              <button
+                type="button"
+                className="cp-active-skill-clear"
+                data-testid="composer-active-skill-clear"
+                onClick={clearMountedSkill}
+                aria-label={label(`取消技能 ${activeSkill.titleZh}`, `Clear skill ${activeSkill.titleEn}`)}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            </span>
+
+            {activeSkill.params.length > 0 && (
+              <div className="cp-skill-params-row" data-testid="composer-skill-params">
+                {activeSkill.params.map((param) => {
+                  const val = skillParams[param.key] ?? param.defaultValue;
+                  const paramLabel = label(param.labelZh, param.labelEn);
+                  return (
+                    <label key={param.key} className="cp-skill-param-pill">
+                      <span className="cp-skill-param-label">{paramLabel}:</span>
+                      <select
+                        className="cp-skill-param-select"
+                        data-testid={`skill-param-${param.key}`}
+                        aria-label={paramLabel}
+                        value={val}
+                        disabled={disabled || running}
+                        onChange={(event) => changeSkillParam(param.key, event.target.value)}
+                      >
+                        {param.options.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {label(opt.labelZh, opt.labelEn)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
+            {activeSkill.id === "exam" && onToggleExam && (
+              <button
+                type="button"
+                className="cp-skill-quick-action"
+                data-testid="skill-open-exam-panel"
+                disabled={disabled || running}
+                onClick={onToggleExam}
+              >
+                {label("展开组卷表单", "Exam form")}
+              </button>
+            )}
+          </div>
+        )}
+
+        {hasChips && (
+          <div
+            className="cp-composer-attachments cp-composer-context-chips"
+            data-testid="composer-attachment-tray"
+          >
             {attachments.map((file, idx) => {
-              const isImg = /^image\//i.test(file.type) || /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+              const isImg = isImageFile(file);
               const kb = Math.max(1, Math.round(file.size / 1024));
+              const fileKey = `${file.name}:${file.size}:${idx}`;
+              const isPinned = pinnedFileKeys.has(fileKey);
               return (
-                <span key={`${file.name}:${file.size}:${idx}`} className="cp-composer-attach-chip">
-                  <KitIcon name={isImg ? "file" : "paperclip"} size={12} />
+                <span
+                  key={fileKey}
+                  className={`cp-composer-attach-chip${isPinned ? " is-pinned" : ""}`}
+                >
+                  {isImg ? <ImageIcon size={12} aria-hidden="true" /> : <FileText size={12} aria-hidden="true" />}
                   <span className="cp-composer-attach-name" title={file.name}>
                     {file.name}
                   </span>
                   <small className="cp-tabular">{kb}KB</small>
+                  <button
+                    type="button"
+                    className={`cp-chip-pin-btn${isPinned ? " is-pinned" : ""}`}
+                    data-testid={`context-pin-file-${idx}`}
+                    aria-pressed={isPinned}
+                    title={
+                      isPinned
+                        ? label("已固定为会话常驻，点击取消", "Pinned to session; click to unpin")
+                        : label("点击固定为当前会话常驻", "Click to pin for this session")
+                    }
+                    onClick={() =>
+                      setPinnedFileKeys((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(fileKey)) next.delete(fileKey);
+                        else next.add(fileKey);
+                        return next;
+                      })
+                    }
+                  >
+                    <Pin size={11} aria-hidden="true" />
+                  </button>
                   {onRemoveFile && (
                     <button
                       type="button"
@@ -725,8 +775,58 @@ export default function Composer({
                 </span>
               );
             })}
+
+            {contextAttachments.map((chip) => {
+              const isPinned = Boolean(chip.pinned);
+              return (
+                <span
+                  key={chip.id}
+                  className={`cp-composer-attach-chip cp-context-chip${isPinned ? " is-pinned" : ""}`}
+                  data-testid={`composer-context-chip-${chip.id}`}
+                >
+                  {renderContextIcon(chip.kind)}
+                  <span className="cp-composer-attach-name" title={chip.subtitle || chip.label}>
+                    {chip.label}
+                  </span>
+                  {isPinned && (
+                    <small className="cp-chip-pin-tag">{label("常驻", "Pinned")}</small>
+                  )}
+                  <button
+                    type="button"
+                    className={`cp-chip-pin-btn${isPinned ? " is-pinned" : ""}`}
+                    data-testid={`context-pin-${chip.id}`}
+                    aria-pressed={isPinned}
+                    aria-label={
+                      isPinned
+                        ? label(`取消固定 ${chip.label}`, `Unpin ${chip.label}`)
+                        : label(`固定 ${chip.label} 为会话常驻`, `Pin ${chip.label} to session`)
+                    }
+                    title={
+                      isPinned
+                        ? label("已固定为会话常驻 · 点击取消", "Pinned to session · click to unpin")
+                        : label("仅本条消息消费 · 点击 📌 固定常驻", "Turn-scoped · click 📌 to pin for session")
+                    }
+                    onClick={() => onTogglePinContext?.(chip.id)}
+                  >
+                    <Pin size={11} aria-hidden="true" />
+                  </button>
+                  {onRemoveContext && (
+                    <button
+                      type="button"
+                      className="cp-composer-attach-rm"
+                      data-testid={`context-rm-${chip.id}`}
+                      aria-label={label(`移除 ${chip.label}`, `Remove ${chip.label}`)}
+                      onClick={() => onRemoveContext(chip.id)}
+                    >
+                      ×
+                    </button>
+                  )}
+                </span>
+              );
+            })}
           </div>
         )}
+
         {mockMode?.active ? (
           <div className="ia-composer-mock-strip" role="status">
             <span className="ia-composer-mock-title">
@@ -772,7 +872,11 @@ export default function Composer({
           maxLength={8000}
           onKeyDown={inputKey}
           onPaste={handlePaste}
-          onChange={(event) => put(event.target.value)}
+          onChange={(event) => {
+            setSlashDismissed(false);
+            setAtDismissed(false);
+            put(event.target.value);
+          }}
           placeholder={
             placeholderOverride ||
             (mockMode?.active
@@ -780,51 +884,89 @@ export default function Composer({
                   "写下你对当前面试问题的回答，完成后点击右侧提交回答…",
                   "Write your answer to the current interview question, then submit…",
                 )
-              : label(
-                  "输入你想聊的面试问题，或输入 / 调出出卷与模拟面试…",
-                  "Ask an interview question, or type / for Live Exam & Mock Interview…",
-                ))
+              : activeSkill
+                ? label(
+                    `已挂载 ${activeSkill.command}：直接按 Enter 立即启动，或补充你的项目/题目要求…`,
+                    `${activeSkill.command} ready: press Enter to launch with defaults, or add specifics…`,
+                  )
+                : label(
+                    "直接提问，输入 / 调出 11 项面试技能，或输入 @ 挂载项目、题库与链接…",
+                    "Ask anything, type / for 11 interview skills, or @ to attach projects, questions & links…",
+                  ))
           }
         />
 
         <div className="ia-chat-actions ia-chat-composer-actions ia-composer-minimal-bar">
           <div className="ia-composer-minimal-left" data-tour-id="composer-pills">
             <button
+              ref={plusTriggerRef}
               type="button"
-              className={`ia-composer-plus-btn${shown ? " is-active" : ""}`}
+              className={`ia-composer-toolbar-pill${contextOpen ? " is-active" : ""}`}
               data-testid="composer-plus-trigger"
-              aria-expanded={shown}
-              aria-label={label("打开工具与命令", "Open tools & commands")}
-              title={label("工具与命令（也可输入 /）", "Tools & commands (or type /)")}
+              aria-expanded={contextOpen}
+              aria-label={label("添加上下文（文件、链接或 @ 站内资产）", "Add Context (files, links, or @ assets)")}
+              title={label("添加上下文（也可输入 @）", "Add Context (or type @)")}
+              disabled={disabled || running}
               onClick={() => {
-                const nextShown = !shown;
-                if (shown && slash) put("");
-                togglePalette(nextShown);
-                if (nextShown) focusTextarea();
+                const next = !contextOpen;
+                if (next) {
+                  togglePalette(false);
+                  setSlashDismissed(true);
+                  setAtDismissed(false);
+                } else {
+                  setAtDismissed(true);
+                }
+                setAddContextOpen(next);
               }}
             >
-              <KitIcon name="plus" size={16} />
+              <KitIcon name="plus" size={14} />
+              <span className="ia-composer-toolbar-label">{label("添加上下文", "Add Context")}</span>
             </button>
-            {onAddFiles && !mockMode?.active && (
-              <button
-                type="button"
-                className={`ia-composer-plus-btn cp-composer-attach-btn${attachments.length > 0 ? " is-active" : ""}`}
-                data-testid="composer-attach-trigger"
-                aria-label={label("上传面经截图或文件", "Attach interview image or file")}
-                title={label(
-                  "上传面经截图 / PDF / DOCX / MD（支持拖拽与粘贴截图）",
-                  "Upload interview screenshot / PDF / DOCX / MD (drag & drop or paste)",
-                )}
-                disabled={disabled || running}
-                onClick={triggerFilePicker}
-              >
-                <KitIcon name="paperclip" size={15} />
-              </button>
-            )}
+
+            <button
+              ref={skillsTriggerRef}
+              type="button"
+              className={`ia-composer-toolbar-pill${skillOpen ? " is-active" : ""}`}
+              data-testid="composer-skills-trigger"
+              aria-expanded={skillOpen}
+              aria-label={label("打开 11 项内置面试技能", "Open 11 built-in interview skills")}
+              title={label("面试与备战技能（也可输入 /）", "Interview & prep skills (or type /)")}
+              disabled={disabled || running}
+              onClick={() => {
+                const next = !skillOpen;
+                if (skillOpen && slash) put("");
+                if (next) {
+                  setAddContextOpen(false);
+                  setAtDismissed(true);
+                  setSlashDismissed(false);
+                } else {
+                  setSlashDismissed(true);
+                }
+                togglePalette(next);
+                if (next) focusTextarea();
+              }}
+            >
+              <code className="ia-composer-slash-glyph" aria-hidden="true">/</code>
+              <span className="ia-composer-toolbar-label">{label("技能", "Skills")}</span>
+            </button>
+
             {status && <span role="status">{status}</span>}
           </div>
 
           <div className="ia-composer-minimal-right">
+            <ModelPickerButton
+              sessionId={sessionId}
+              sessionModelId={sessionModelId}
+              selectedModel={selectedModel}
+              onSelectModel={handleModelSelect}
+              hasImageAttachment={hasImageAttachment}
+              disabled={disabled || running}
+              onWillOpen={() => {
+                togglePalette(false);
+                setAddContextOpen(false);
+              }}
+            />
+
             <HoldToTalkButton
               english={english}
               disabled={disabled || running}

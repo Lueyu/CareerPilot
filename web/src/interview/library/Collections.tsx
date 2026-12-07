@@ -1,16 +1,14 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api, type ExamHistoryPage, type ExamsData } from "../../api/client";
-import StudyMarkdown from "../../components/StudyMarkdown";
+import type { ProjectProfile, ProjectRecord } from "../../lib/questionWorkshop";
+import { UnifiedProse } from "../kit/UnifiedProse";
 import KnowledgeBaseWorkspace from "./KnowledgeBaseWorkspace";
-import { useT } from "../../i18n";
-import {
-  PROFILE_FIELDS,
-  type ProjectProfile,
-  type ProjectRecord,
-} from "../../lib/questionWorkshop";
+import Podcasts from "./Podcasts";
 import {
   ButtonLink,
   chatLink,
+  chatPromptLink,
   dateText,
   matches,
   PageTitle,
@@ -23,201 +21,465 @@ import {
   useRead,
 } from "./ui";
 
-function ProjectForm({
-  project,
-  onClose,
-  onSaved,
-}: {
-  project: ProjectRecord | null;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const t = useT();
-  const initial = project?.profile ?? project?.meta?.profile ?? {};
-  const [name, setName] = useState(project?.name ?? "");
-  const [profile, setProfile] = useState<ProjectProfile>(initial);
-  const action = useAction();
-  const changes = Object.fromEntries(
-    PROFILE_FIELDS.flatMap(([field]) => {
-      const value = (profile[field] ?? "").trim();
-      return value === (initial[field] ?? "") ? [] : [[field, value]];
-    }),
-  );
+type ProjectDossierMeta = {
+  kind?: string;
+  description?: string;
+  profile?: ProjectProfile;
+  stack?: string[];
+  key_highlights?: string[];
+  interview_probes?: string[];
+  source_url?: string | null;
+  source_kind?: string | null;
+  source_filename?: string | null;
+  raw_file_persisted?: boolean;
+  profile_updated_at?: string | null;
+};
 
+type EnrichedProject = Omit<ProjectRecord, "meta"> & {
+  description?: string | null;
+  last_scanned_at?: string | null;
+  meta?: ProjectDossierMeta | null;
+};
+
+type ProjectScanResponse = {
+  project: EnrichedProject;
+  dossier?: {
+    name?: string;
+    summary?: string;
+    stack?: string[];
+    key_highlights?: string[];
+    interview_probes?: string[];
+  };
+  memories_updated?: Array<{ id: number; content: string; mtype: string }>;
+  raw_file_persisted?: boolean;
+};
+
+function extractStackPills(project: EnrichedProject): string[] {
+  const fromMeta = Array.isArray(project.meta?.stack) ? project.meta!.stack : [];
+  const profile = project.profile ?? project.meta?.profile;
+  const fromProfile = (profile?.stack ?? "")
+    .split(/[,，、;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...new Set([...fromMeta, ...fromProfile])].slice(0, 12);
+}
+
+function projectSummary(project: EnrichedProject): string {
+  const profile = project.profile ?? project.meta?.profile;
   return (
-    <form
-      className="ial-form ial-inset"
-      ref={reveal}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!name.trim()) return;
-        void action.run(async () => {
-          if (project) await api.patch(`/projects/${project.id}/profile`, { profile: changes });
-          else await api.post("/projects", { name: name.trim(), kind: "manual", profile });
-          onSaved();
-        });
-      }}
-    >
-      <h3>{project ? "编辑 " + project.name : "新增项目"}</h3>
-      {!project && (
-        <label>
-          项目名称
-          <input
-            required
-            maxLength={120}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </label>
-      )}
-      <div className="ial-fields">
-        {PROFILE_FIELDS.map(([field, label, hint]) => (
-          <label key={field}>
-            {t(label)}
-            <textarea
-              aria-label={t(label)}
-              rows={3}
-              maxLength={5000}
-              placeholder={t(hint)}
-              value={profile[field] ?? ""}
-              onChange={(event) =>
-                setProfile((value) => ({ ...value, [field]: event.target.value }))
-              }
-            />
-          </label>
-        ))}
-      </div>
-      <QueryState error={action.error} />
-      <div className="ial-actions">
-        <button
-          className="ial-button ial-primary"
-          disabled={action.busy || !name.trim() || (!!project && !Object.keys(changes).length)}
-        >
-          保存项目
-        </button>
-        <button type="button" className="ial-button" disabled={action.busy} onClick={onClose}>
-          取消
-        </button>
-      </div>
-    </form>
+    profile?.background?.trim() ||
+    project.description?.trim() ||
+    project.meta?.description?.trim() ||
+    profile?.outcomes?.trim() ||
+    profile?.responsibilities?.trim() ||
+    ""
   );
+}
+
+function projectSourceUrl(project: EnrichedProject): string {
+  return (project.repo_url || project.meta?.source_url || "").trim();
+}
+
+function projectSourceBadge(project: EnrichedProject): string {
+  const url = projectSourceUrl(project);
+  if (url) {
+    if (/github\.com/i.test(url)) return "GitHub 链接";
+    if (/gitlab\.com/i.test(url)) return "GitLab 链接";
+    if (/linkedin\.com/i.test(url)) return "LinkedIn 经历";
+    return "在线链接";
+  }
+  if (project.meta?.raw_file_persisted === false || project.kind === "ephemeral_upload") {
+    return "零落盘解析";
+  }
+  return "项目档案";
 }
 
 export function Projects() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("recent");
-  const [editor, setEditor] = useState<ProjectRecord | null>();
-  const [removing, setRemoving] = useState<ProjectRecord>();
-  const action = useAction();
-  const resource = useRead<Items<ProjectRecord>>("/projects");
+  const [scanUrl, setScanUrl] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [scanStatus, setScanStatus] = useState("");
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editSummary, setEditSummary] = useState("");
+  const [editStack, setEditStack] = useState("");
+  const [resyncingId, setResyncingId] = useState<number | null>(null);
+  const [removing, setRemoving] = useState<EnrichedProject>();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const scanAction = useAction();
+  const cardAction = useAction();
+  const resource = useRead<Items<EnrichedProject>>("/projects");
+
   const projects = (resource.data?.items ?? []).filter((item) =>
-    matches(query, item.name, item.profile?.stack),
+    matches(
+      query,
+      item.name,
+      projectSummary(item),
+      extractStackPills(item).join(" "),
+      projectSourceUrl(item),
+    ),
   );
   projects.sort((a, b) => (sort === "name" ? a.name.localeCompare(b.name, "zh-CN") : b.id - a.id));
+
+  function handleUrlScan(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmed = scanUrl.trim();
+    if (!trimmed) return;
+    setScanStatus("正在通过在线链接抓取与分析项目架构、技术栈并同步长期记忆…");
+    void scanAction.run(async () => {
+      try {
+        const res = await api.post<ProjectScanResponse>("/projects/scan-url", { url: trimmed });
+        const memCount = res.memories_updated?.length ?? 0;
+        setScanUrl("");
+        setScanStatus(
+          `已完成「${res.project?.name || "项目"}」在线链接扫描${memCount ? `，同步 ${memCount} 条长期记忆` : ""}。`,
+        );
+        resource.reload();
+      } catch (err) {
+        setScanStatus("");
+        throw err;
+      }
+    });
+  }
+
+  function handleEphemeralUpload(fileList: FileList | null) {
+    const file = fileList?.[0];
+    if (!file || scanAction.busy) return;
+    setScanStatus(`正在内存流瞬时分析「${file.name}」，不落盘原文件…`);
+    void scanAction.run(async () => {
+      try {
+        const form = new FormData();
+        form.append("file", file);
+        const res = await api.upload<ProjectScanResponse>("/projects/scan-ephemeral-upload", form);
+        const memCount = res.memories_updated?.length ?? 0;
+        setScanStatus(
+          `已瞬时解析「${res.project?.name || file.name}」并同步 ${memCount} 条长期记忆（原文件未落盘）。`,
+        );
+        resource.reload();
+      } catch (err) {
+        setScanStatus("");
+        throw err;
+      } finally {
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
+    });
+  }
+
+  function handleResync(project: EnrichedProject) {
+    setResyncingId(project.id);
+    setScanStatus("");
+    void cardAction.run(async () => {
+      try {
+        const res = await api.post<ProjectScanResponse>(`/projects/${project.id}/resync`);
+        const memCount = res.memories_updated?.length ?? 0;
+        setScanStatus(
+          `已同步「${project.name}」最新在线链接信息${memCount ? `，刷新 ${memCount} 条项目记忆` : ""}。`,
+        );
+        resource.reload();
+      } finally {
+        setResyncingId(null);
+      }
+    });
+  }
+
+  function handleSaveInlineEdit(project: EnrichedProject) {
+    void cardAction.run(async () => {
+      await api.patch(`/projects/${project.id}/profile`, {
+        profile: {
+          background: editSummary.trim(),
+          stack: editStack.trim(),
+        },
+      });
+      setEditingId(null);
+      setScanStatus(`已保存「${project.name}」摘要微调。`);
+      resource.reload();
+    });
+  }
 
   return (
     <>
       <PageTitle
-        title="项目背景库"
-        intro={resource.data ? `${resource.data.items.length} 个项目` : undefined}
+        title="经历与项目库"
+        intro="告别繁琐手工表单：粘贴在线链接或拖入本地简历/代码包，AI 自动提炼项目档案并同步长期记忆。"
       />
+
+      <section className="ial-panel cp-proj-ingest-panel" aria-label="AI 扫描与本地零落盘分析区">
+        <div className="cp-proj-ingest-grid">
+          <form className="cp-proj-url-box" onSubmit={handleUrlScan}>
+            <div className="cp-proj-box-head">
+              <h3>在线链接扫描</h3>
+              <span className="cp-proj-hint-pill">GitHub · GitLab · LinkedIn · 作品集</span>
+            </div>
+            <p className="cp-proj-box-desc">
+              粘贴仓库或在线简历链接，自动联网解析核心架构、量化成果与面试追问点。
+            </p>
+            <div className="cp-proj-url-row">
+              <input
+                type="url"
+                aria-label="项目或在线简历链接"
+                data-testid="project-url-input"
+                placeholder="https://github.com/owner/repo 或在线简历 / 作品集 URL"
+                value={scanUrl}
+                disabled={scanAction.busy}
+                onChange={(event) => setScanUrl(event.target.value)}
+              />
+              <button
+                type="submit"
+                className="ial-button ial-primary"
+                data-testid="project-url-submit"
+                disabled={scanAction.busy || !scanUrl.trim()}
+              >
+                {scanAction.busy ? "扫描中…" : "扫描链接"}
+              </button>
+            </div>
+          </form>
+
+          <div
+            className={`cp-proj-dropzone${dragging ? " is-dragging" : ""}`}
+            data-testid="project-ephemeral-dropzone"
+            onClick={() => fileInputRef.current?.click()}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragging(false);
+              handleEphemeralUpload(event.dataTransfer.files);
+            }}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              hidden
+              data-testid="project-ephemeral-file"
+              aria-label="选择本地简历或项目压缩包"
+              accept=".pdf,.docx,.md,.markdown,.txt,.zip"
+              onChange={(event) => handleEphemeralUpload(event.target.files)}
+            />
+            <div className="cp-proj-drop-title">
+              {scanAction.busy
+                ? "正在内存流瞬时分析文件…"
+                : "拖拽本地简历 / 项目 .zip 到此处，或点击上传分析"}
+            </div>
+            <p className="cp-proj-drop-formats">支持 PDF · DOCX · Markdown · .zip 项目压缩包</p>
+            <div className="cp-privacy-badge" data-testid="ephemeral-privacy-badge">
+              🔒 仅在内存流瞬时分析并提炼项目与长期记忆，绝不存储用户原文件
+            </div>
+          </div>
+        </div>
+
+        <QueryState error={scanAction.error} errorDetail={scanAction.errorDetail} />
+        <QueryState error={cardAction.error} errorDetail={cardAction.errorDetail} />
+        {scanStatus && (
+          <p className="cp-status-toast" role="status">
+            {scanStatus}
+          </p>
+        )}
+      </section>
+
       <section className="ial-panel">
         <div className="ial-toolbar">
-          <Search value={query} onChange={setQuery} placeholder="搜索项目" />
+          <Search value={query} onChange={setQuery} placeholder="搜索项目名、技术栈或摘要" />
           <select
             aria-label="项目排序"
             value={sort}
             onChange={(event) => setSort(event.target.value)}
           >
-            <option value="recent">最新加入</option>
+            <option value="recent">最新解析</option>
             <option value="name">按项目名</option>
           </select>
           <span className="ial-spacer" />
-          <button
-            className="ial-button ial-primary"
-            onClick={() => {
-              setEditor(null);
-              setRemoving(undefined);
-            }}
-          >
-            新增项目
-          </button>
+          <small className="cp-tabular">
+            {resource.data ? `共 ${resource.data.items.length} 项经历` : ""}
+          </small>
         </div>
+
         <QueryState
           {...resource}
           retry={resource.reload}
           empty={
             resource.data && !projects.length
               ? query
-                ? "没有符合条件的项目。"
-                : "暂无项目背景。"
+                ? "没有符合条件的项目经历。"
+                : "暂无项目档案。在上方贴入 GitHub / 作品集链接，或拖入本地简历 / .zip 即可零落盘生成。"
               : undefined
           }
         />
-        <ul className="ial-list">
-          {projects.map((project) => {
-            const profile = project.profile ?? project.meta?.profile;
-            return (
-              <Row
-                icon="projects"
-                key={project.id}
-                title={project.name}
-                subtitle={profile?.stack || profile?.background || undefined}
-                status={profile?.responsibilities ? "已补充本人贡献" : "待补本人贡献"}
-              >
-                <button
-                  className="ial-button"
-                  onClick={() => {
-                    setEditor(project);
-                    setRemoving(undefined);
-                  }}
+
+        {projects.length > 0 && (
+          <div className="cp-proj-card-grid">
+            {projects.map((project) => {
+              const summary = projectSummary(project);
+              const stacks = extractStackPills(project);
+              const url = projectSourceUrl(project);
+              const highlights = project.meta?.key_highlights ?? [];
+              const probes = project.meta?.interview_probes ?? [];
+              const isEditing = editingId === project.id;
+
+              return (
+                <article
+                  key={project.id}
+                  className="cp-proj-card"
+                  data-testid={`project-card-${project.id}`}
                 >
-                  查看或编辑
-                </button>
-                <ButtonLink to={chatLink("project", project.name)}>在聊天中打磨</ButtonLink>
-                <button
-                  className="ial-button"
-                  onClick={() => {
-                    setRemoving(project);
-                    setEditor(undefined);
-                  }}
-                >
-                  归档
-                </button>
-              </Row>
-            );
-          })}
-        </ul>
-        {editor !== undefined && (
-          <ProjectForm
-            project={editor}
-            key={editor?.id ?? "new"}
-            onClose={() => setEditor(undefined)}
-            onSaved={() => {
-              setEditor(undefined);
-              resource.reload();
-            }}
-          />
+                  <header className="cp-proj-card-head">
+                    <div className="cp-proj-card-title-row">
+                      <h3>{project.name}</h3>
+                      <span className="cp-proj-source-pill">{projectSourceBadge(project)}</span>
+                    </div>
+                    {project.last_scanned_at ? (
+                      <small className="cp-tabular">
+                        更新于 {dateText(project.last_scanned_at)}
+                      </small>
+                    ) : null}
+                  </header>
+
+                  {isEditing ? (
+                    <form
+                      className="cp-proj-inline-form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        handleSaveInlineEdit(project);
+                      }}
+                    >
+                      <label>
+                        项目摘要与本人核心贡献
+                        <textarea
+                          aria-label={`编辑 ${project.name} 摘要`}
+                          rows={3}
+                          maxLength={5000}
+                          value={editSummary}
+                          onChange={(event) => setEditSummary(event.target.value)}
+                        />
+                      </label>
+                      <label>
+                        技术栈标签（逗号分隔）
+                        <input
+                          aria-label={`编辑 ${project.name} 技术栈`}
+                          value={editStack}
+                          onChange={(event) => setEditStack(event.target.value)}
+                        />
+                      </label>
+                      <div className="ial-actions">
+                        <button
+                          type="submit"
+                          className="ial-button ial-primary"
+                          disabled={cardAction.busy}
+                        >
+                          保存微调
+                        </button>
+                        <button
+                          type="button"
+                          className="ial-button"
+                          disabled={cardAction.busy}
+                          onClick={() => setEditingId(null)}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <p className="cp-proj-summary">
+                        {summary || "AI 已记录该项目基础信息，可在聊天中进一步深挖个人核心贡献。"}
+                      </p>
+
+                      {stacks.length > 0 && (
+                        <div className="cp-pill-row" aria-label="技术栈">
+                          {stacks.map((tag) => (
+                            <span key={tag} className="cp-stack-pill">
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {highlights.length > 0 && (
+                        <ul className="cp-proj-highlights">
+                          {highlights.slice(0, 3).map((item, idx) => (
+                            <li key={idx}>{item}</li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {probes.length > 0 && (
+                        <p className="cp-proj-probe-hint">
+                          <strong>高频追问：</strong>
+                          {probes[0]}
+                        </p>
+                      )}
+
+                      <div className="cp-proj-card-actions">
+                        <ButtonLink to={chatPromptLink(`/grill ${project.name}`)} primary>
+                          在聊天中深挖 (/grill)
+                        </ButtonLink>
+                        {url && (
+                          <button
+                            type="button"
+                            className="ial-button"
+                            data-testid={`project-resync-${project.id}`}
+                            disabled={cardAction.busy}
+                            onClick={() => handleResync(project)}
+                          >
+                            {resyncingId === project.id ? "同步中…" : "↻ 同步链接"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="ial-button"
+                          disabled={cardAction.busy}
+                          onClick={() => {
+                            setEditingId(project.id);
+                            setEditSummary(summary);
+                            setEditStack(stacks.join(", "));
+                            setRemoving(undefined);
+                          }}
+                        >
+                          编辑摘要
+                        </button>
+                        <button
+                          type="button"
+                          className="ial-button"
+                          disabled={cardAction.busy}
+                          onClick={() => {
+                            setRemoving(project);
+                            setEditingId(null);
+                          }}
+                        >
+                          归档
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </article>
+              );
+            })}
+          </div>
         )}
+
         {removing && (
-          <div className="ial-inset">
+          <div className="ial-inset cp-proj-archive-confirm" ref={reveal}>
             <p>
-              将「{removing.name}」从项目背景库归档？关联的项目记忆将停用，正在运行的分析将取消。
+              将「{removing.name}」从经历与项目库归档？关联的项目记忆将停用，正在运行的分析将取消。
             </p>
-            <QueryState error={action.error} />
             <div className="ial-actions">
               <button
+                type="button"
                 className="ial-button"
-                disabled={action.busy}
+                disabled={cardAction.busy}
                 onClick={() => setRemoving(undefined)}
               >
                 取消
               </button>
               <button
+                type="button"
                 className="ial-button ial-primary"
-                disabled={action.busy}
+                disabled={cardAction.busy}
                 onClick={() =>
-                  void action.run(async () => {
+                  void cardAction.run(async () => {
                     await api.del(`/projects/${removing.id}`);
                     setRemoving(undefined);
                     resource.reload();
@@ -279,8 +541,8 @@ export function History() {
   return (
     <>
       <PageTitle
-        title="历史记录"
-        intro={source.data ? `${source.data.total_count} 次` : undefined}
+        title="评测历史"
+        intro={source.data ? `${source.data.total_count} 次正式考试与模拟记录` : undefined}
       />
       <section className="ial-panel">
         <div className="ial-toolbar">
@@ -333,7 +595,9 @@ export function History() {
               ]
                 .filter(Boolean)
                 .join(" · ")}
-              status={row.status === "COMPLETED" && row.score != null ? row.score + " 分" : "暂无分数"}
+              status={
+                row.status === "COMPLETED" && row.score != null ? row.score + " 分" : "暂无分数"
+              }
             >
               {reportable.has(row.status) && (
                 <ButtonLink to={`/chat/exam/${row.id}/report`}>查看报告</ButtonLink>
@@ -429,8 +693,8 @@ function NoteEditor({
           )}
           {versionId && <QueryState {...revision} retry={revision.reload} />}
           {viewing && (
-            <div className="ial-inset ial-prose">
-              <StudyMarkdown text={viewing.body} allowLinks={false} />
+            <div className="ial-inset cp-study-note-prose">
+              <UnifiedProse text={viewing.body} allowLinks={false} />
               {!!viewing.sources?.length && (
                 <details>
                   <summary>原始摘录</summary>
@@ -545,71 +809,122 @@ function NoteEditor({
   );
 }
 
-export function Materials() {
+export function Materials({ initialTab = "notes" }: { initialTab?: "notes" | "podcasts" }) {
+  const [params, setParams] = useSearchParams();
+  const urlRequestsPodcasts =
+    params.get("tab") === "podcasts" || params.has("episode") || params.has("questions");
+  const [tab, setTab] = useState<"notes" | "podcasts">(
+    urlRequestsPodcasts ? "podcasts" : initialTab,
+  );
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("recent");
   const [opened, setOpened] = useState<number>();
+
+  useEffect(() => {
+    if (urlRequestsPodcasts) setTab("podcasts");
+  }, [urlRequestsPodcasts]);
+
   const resource = useRead<Items<StudyNoteSummary>>(
-    "/study/notes?" + new URLSearchParams({ q: query.trim() }),
+    tab === "notes" ? "/study/notes?" + new URLSearchParams({ q: query.trim() }) : null,
   );
   const notes = [...(resource.data?.items ?? [])];
   if (sort === "name") notes.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+
+  function selectTab(next: "notes" | "podcasts") {
+    setTab(next);
+    if (next === "notes" && params.get("tab") === "podcasts") {
+      const updated = new URLSearchParams(params);
+      updated.delete("tab");
+      setParams(updated, { replace: true });
+    }
+  }
+
   return (
     <>
-      <PageTitle title="学习资料" intro={resource.data ? `${notes.length} 份笔记` : undefined} />
-      <KnowledgeBaseWorkspace />
-      <section className="ial-panel">
-        <div className="ial-toolbar">
-          <Search value={query} onChange={setQuery} placeholder="搜索笔记" />
-          <select
-            aria-label="笔记排序"
-            value={sort}
-            onChange={(event) => setSort(event.target.value)}
-          >
-            <option value="recent">最近更新</option>
-            <option value="name">按笔记名称</option>
-          </select>
-          <span className="ial-spacer" />
-          <ButtonLink to={chatLink("review", query.trim())} primary>
-            开始学习
-          </ButtonLink>
-        </div>
-        <QueryState
-          {...resource}
-          retry={resource.reload}
-          empty={resource.data && !notes.length ? "没有符合条件的学习笔记。" : undefined}
-        />
-        <ul className="ial-list">
-          {notes.map((note) => (
-            <Row
-              icon="materials"
-              key={note.id}
-              title={note.title}
-              subtitle="复习笔记"
-              status={dateText(note.updated_at)}
-            >
-              <button
-                className="ial-button"
-                aria-expanded={opened === note.id}
-                onClick={() => setOpened(opened === note.id ? undefined : note.id)}
+      <PageTitle
+        title="学习资料与播客"
+        intro="在一个入口统一管理复习笔记、多格式参考资料库与通勤播客音频。"
+      />
+
+      <div className="cp-materials-tabs" role="tablist" aria-label="学习资料与播客视图切换">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "notes"}
+          data-testid="materials-tab-notes"
+          className={`cp-segment-tab${tab === "notes" ? " is-active" : ""}`}
+          onClick={() => selectTab("notes")}
+        >
+          复习笔记
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "podcasts"}
+          data-testid="materials-tab-podcasts"
+          className={`cp-segment-tab${tab === "podcasts" ? " is-active" : ""}`}
+          onClick={() => selectTab("podcasts")}
+        >
+          通勤播客
+        </button>
+      </div>
+
+      {tab === "podcasts" ? (
+        <Podcasts />
+      ) : (
+        <>
+          <KnowledgeBaseWorkspace />
+          <section className="ial-panel">
+            <div className="ial-toolbar">
+              <Search value={query} onChange={setQuery} placeholder="搜索笔记" />
+              <select
+                aria-label="笔记排序"
+                value={sort}
+                onChange={(event) => setSort(event.target.value)}
               >
-                打开笔记
-              </button>
-            </Row>
-          ))}
-          <Row icon="podcasts" title="通勤播客" subtitle="听题目讲解，按上次进度继续">
-            <ButtonLink to="/library/podcasts">打开播客库</ButtonLink>
-          </Row>
-        </ul>
-        {opened !== undefined && (
-          <NoteEditor
-            id={opened}
-            key={opened}
-            onSaved={resource.reload}
-            onClose={() => setOpened(undefined)}
-          />
-        )}
-      </section>
+                <option value="recent">最近更新</option>
+                <option value="name">按笔记名称</option>
+              </select>
+              <span className="ial-spacer" />
+              <ButtonLink to={chatLink("review", query.trim())} primary>
+                开始学习
+              </ButtonLink>
+            </div>
+            <QueryState
+              {...resource}
+              retry={resource.reload}
+              empty={resource.data && !notes.length ? "没有符合条件的学习笔记。" : undefined}
+            />
+            <ul className="ial-list">
+              {notes.map((note) => (
+                <Row
+                  icon="materials"
+                  key={note.id}
+                  title={note.title}
+                  subtitle="复习笔记"
+                  status={dateText(note.updated_at)}
+                >
+                  <button
+                    className="ial-button"
+                    aria-expanded={opened === note.id}
+                    onClick={() => setOpened(opened === note.id ? undefined : note.id)}
+                  >
+                    打开笔记
+                  </button>
+                </Row>
+              ))}
+            </ul>
+            {opened !== undefined && (
+              <NoteEditor
+                id={opened}
+                key={opened}
+                onSaved={resource.reload}
+                onClose={() => setOpened(undefined)}
+              />
+            )}
+          </section>
+        </>
+      )}
     </>
   );
 }

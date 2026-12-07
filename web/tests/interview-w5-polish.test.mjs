@@ -620,99 +620,71 @@ test("Podcasts 26-tick RotaryKnob maps all 6 detents 1:1, handles Arrow/PageUp/P
   assert.equal(back15.props.disabled, true);
 });
 
-test("InterviewNotes renders untrusted XSS strictly as text, scopes AI 草稿 to DRAFT, and keeps notice visible after approve", async (t) => {
+test("InterviewNotes renders untrusted XSS strictly as escaped text and keeps RL feedback toast visible after dismiss", async (t) => {
   setupEnv(t);
   const xssPayload =
     '<script>alert("xss")</script><img src=x onerror="alert(2)">\n超长无空格URL_https://example.com/' +
     "a".repeat(120);
-  let batchState = {
-    id: 7,
-    short_code: "IMP-W5",
-    status: "REVIEW",
-    meta: { extracted_source_text: xssPayload },
-    items: [
-      {
-        id: 81,
-        title: "如何防止 RAG 检索注入？",
-        status: "DRAFT",
-        extract_confidence: 0.92,
-        suggested_skill_key: "safety",
-        has_reviewable_answer: true,
-        review_revision: 1,
-        draft_answer: "<p>隔离外部文档指令并校验来源。</p>",
-        draft_rubric: { points: [{ title: "隔离不可信上下文" }] },
-      },
-      {
-        id: 82,
-        title: "已入库题目示例",
-        status: "APPROVED",
-        extract_confidence: 0.98,
-        suggested_skill_key: "rag",
-        has_reviewable_answer: true,
-        review_revision: 2,
-        draft_answer: "<p>已审核讲解。</p>",
-        draft_rubric: { points: [{ title: "召回与重排" }] },
-      },
-    ],
-  };
+  let admittedState = [
+    {
+      id: 81,
+      question_id: 81,
+      short_code: "Q-W5-81",
+      title: "如何防止 RAG 检索注入？",
+      topic: "safety",
+      difficulty: 4,
+      trace_id: 701,
+      ai_action: "ADAPT",
+      confidence: 0.92,
+      ai_rationale: xssPayload,
+      matched_project: "HybridRAG Engine",
+      answer_markdown: "隔离外部文档指令并校验来源。\n\n<script>alert('bad')</script>",
+    },
+  ];
 
   t.mock.method(api, "get", async (reqPath) => {
-    if (reqPath === "/bank/imports/7") return batchState;
-    if (reqPath === "/bank/imports/pending") return { imports: [batchState] };
+    if (reqPath === "/bank/curation/admitted") return { items: admittedState, total: admittedState.length };
+    if (reqPath === "/bank/curation/filtered") return { items: [], total: 0, window_days: 30 };
     if (reqPath === "/bank/interview-sets") return { items: [] };
     throw new Error(`Unexpected GET ${reqPath}`);
   });
   t.mock.method(api, "post", async (reqPath) => {
-    if (reqPath === "/bank/imports/7/items/81/review") {
-      batchState = {
-        ...batchState,
-        items: batchState.items.map((it) => (it.id === 81 ? { ...it, status: "APPROVED" } : it)),
-      };
-      return { outcome: "approved", item: batchState.items[0] };
+    if (reqPath === "/bank/curation/701/feedback") {
+      admittedState = [];
+      return { trace_id: 701, action: "dismiss", explicit_reward: -1, archived: true };
     }
     throw new Error(`Unexpected POST ${reqPath}`);
   });
 
-  const view = await mountView(t, h(InterviewNotes), { route: "/library/notes?batch=7" });
+  const view = await mountView(t, h(InterviewNotes), { route: "/library/notes" });
 
-  // Untrusted XSS payload must be escaped plain text inside .cp-split-source .ial-prewrap, zero injected <script>/<img> nodes
-  const prewrap = view.root.findByProps({ className: "ial-prewrap" });
-  assert.equal(prewrap.children.join(""), xssPayload);
+  // Untrusted XSS payload must be rendered strictly as text, zero injected <script>/<img> nodes
   assert.equal(view.root.findAllByType("script").length, 0);
-  assert.equal(prewrap.findAllByType("img").length, 0);
   assert.ok(
     view.root
       .findAllByType("img")
       .every((img) => img.props.onError == null && img.props.src !== "x"),
   );
+  const rationaleBox = view.root.findByProps({ "data-testid": "curation-rationale-701" });
+  assert.match(collectText(rationaleBox), /alert\("xss"\)/);
 
-  // Only the DRAFT item carries the AI 草稿 badge
-  const draftBadges = view.root.findAllByProps({ className: "cp-ai-draft-badge" });
-  assert.equal(draftBadges.length, 1);
-
-  // Approving transitions item.status to APPROVED, reloads batch, and MUST keep <details open> + "已入库" notice visible!
-  const approveBtn = view.root
-    .findAllByType("button")
-    .find((b) => collectText(b).trim() === "审核入库");
-  assert.ok(approveBtn);
+  // Dismissing records RL -1 and keeps status toast visible
+  const dismissBtn = view.root.findByProps({ "data-testid": "curation-dismiss-701" });
   await act(async () => {
-    approveBtn.props.onClick();
+    dismissBtn.props.onClick();
     await Promise.resolve();
     await Promise.resolve();
   });
-  const firstDetails = view.root.findAllByType("details")[0];
-  assert.equal(
-    firstDetails.props.open,
-    true,
-    "details must stay open after approve so notice remains visible",
-  );
   const statusNotices = view.root
     .findAllByProps({ role: "status" })
     .map((n) => collectText(n).trim());
-  assert.ok(statusNotices.includes("已入库"), "approval status notice must remain visible");
+  assert.ok(
+    statusNotices.some((msg) => msg.includes("RL -1")),
+    "RL feedback status notice must remain visible",
+  );
 });
 
-test("Library avoids 0 集 flash while loading podcasts and every --cp-* var in library.css exists in tokens-v4.css", async (t) => {
+test("Library avoids 0 flash while loading podcasts and every --cp-* var in library.css exists in tokens-v4.css", async (t) => {
   setupEnv(t);
   let resolvePodcasts;
   const podcastsPending = new Promise((resolve) => {
@@ -720,9 +692,10 @@ test("Library avoids 0 集 flash while loading podcasts and every --cp-* var in 
   });
 
   t.mock.method(api, "get", async (reqPath) => {
+    if (reqPath === "/memory") return { items: [] };
     if (reqPath === "/bank?limit=1") return { total: 12 };
     if (reqPath === "/projects") return { items: [{ id: 1 }] };
-    if (reqPath === "/bank/imports/pending") return { imports: [] };
+    if (reqPath === "/bank/curation/admitted") return { items: [], total: 0 };
     if (reqPath === "/bank/interview-sets") return { items: [] };
     if (reqPath === "/exams/history") return { total_count: 3, history: [] };
     if (reqPath === "/study/notes") return { items: [{ id: 1 }, { id: 2 }] };
@@ -736,15 +709,15 @@ test("Library avoids 0 集 flash while loading podcasts and every --cp-* var in 
     { route: "/library" },
   );
 
-  // While /podcasts is still loading, podcasts card must show "—", NEVER "0 集"
-  const podcastCard = view.root.findByProps({
-    className: "ial-panel ial-destination ial-destination-podcasts",
+  // While /podcasts is still loading, merged materials+podcasts card must show "—", NEVER flash stale count
+  const materialsCard = view.root.findByProps({
+    className: "ial-panel ial-destination ial-destination-materials",
   });
-  const loadingText = collectText(podcastCard);
+  const loadingText = collectText(materialsCard);
   assert.match(loadingText, /—/);
   assert.doesNotMatch(loadingText, /\b0\s*集/);
 
-  // Resolve podcasts -> now shows 2 集 and resume badge
+  // Resolve podcasts -> now shows 4 份资料 (2 notes + 2 episodes) and resume badge
   await act(async () => {
     resolvePodcasts({
       episodes: [
@@ -770,9 +743,9 @@ test("Library avoids 0 集 flash while loading podcasts and every --cp-* var in 
     await Promise.resolve();
   });
   const loadedText = collectText(
-    view.root.findByProps({ className: "ial-panel ial-destination ial-destination-podcasts" }),
+    view.root.findByProps({ className: "ial-panel ial-destination ial-destination-materials" }),
   );
-  assert.match(loadedText, /2\s*集/);
+  assert.match(loadedText, /4\s*份资料/);
   assert.match(loadedText, /0:45 待续听/);
 
   // Programmatic CSS token parity & cleanup check

@@ -15,6 +15,8 @@ from app.domains.learning.hitl_proposals import (
 )
 from app.domains.study.agent_tools import (
     READ_ONLY_TOOL_SPECS as DEFAULT_READ_ONLY_SPECS,
+    V5_ACTION_TOOL_SPECS,
+    V5_READ_ONLY_TOOL_SPECS,
     _commit_study_note_proposal,
 )
 from app.domains.study.agent_tools.import_tools import IMPORT_STAGING_TOOL_SPECS
@@ -22,7 +24,7 @@ from app.domains.study.teaching_tools import MAX_VISUAL_BLOCKS, TEACHING_VISUAL_
 
 
 def register_default_agent_tools() -> None:
-    register_read_only_tools(DEFAULT_READ_ONLY_SPECS)
+    register_read_only_tools((*DEFAULT_READ_ONLY_SPECS, *V5_READ_ONLY_TOOL_SPECS))
     register_visual_tools_provider(
         TEACHING_VISUAL_TOOLS,
         validate_visual_tool_call,
@@ -31,6 +33,8 @@ def register_default_agent_tools() -> None:
     for spec in AUTONOMOUS_MEMORY_TOOL_SPECS:
         register_agent_tool(spec)
     for spec in IMPORT_STAGING_TOOL_SPECS:
+        register_agent_tool(spec)
+    for spec in V5_ACTION_TOOL_SPECS:
         register_agent_tool(spec)
     for spec in HITL_PROPOSAL_TOOL_SPECS:
         register_agent_tool(spec)

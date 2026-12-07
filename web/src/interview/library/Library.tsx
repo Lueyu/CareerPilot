@@ -7,53 +7,60 @@ import { LiveWaveform } from "../kit/MotionFeedback";
 import { useOnboarding } from "../onboarding/OnboardingContext";
 import Questions from "./Questions";
 import { History, Materials, Projects, type StudyNoteSummary } from "./Collections";
-import InterviewNotes, { type PendingImports, type InterviewSet } from "./InterviewNotes";
-import Podcasts from "./Podcasts";
+import InterviewNotes, {
+  type AdmittedCurationPayload,
+  type InterviewSet,
+} from "./InterviewNotes";
+import LongTermMemorySection, {
+  isDurableMemory,
+  resolveMemoryTier,
+  type MemoryListPayload,
+} from "./LongTermMemorySection";
 import { ButtonLink, Icon, PageTitle, type Items, useRead } from "./ui";
 import { duration, readyEpisodes } from "../../podcasts/library/model";
 
 const sections = [
   {
-    id: "questions",
-    title: "我的题库",
-    description: "题目、标签、难度和收藏",
-    unit: "题",
-    Component: Questions,
+    id: "memory",
+    title: "长期记忆",
+    description: "个人身份底线、求职目标、项目认知与学习偏好（支持直接编辑）",
+    unit: "条记忆",
+    Component: LongTermMemorySection,
   },
   {
     id: "projects",
     title: "经历与项目库",
-    description: "简历经历、STAR 业务案例、作品集与可选代码仓",
+    description: "贴链接扫描与本地简历/ZIP 零落盘解析",
     unit: "项经历",
     Component: Projects,
   },
   {
+    id: "questions",
+    title: "我的题库",
+    description: "题目、标签、难度与收藏",
+    unit: "题",
+    Component: Questions,
+  },
+  {
     id: "notes",
     title: "面经素材库",
-    description: "导入面经、审核候选题和查看面试题集",
-    unit: "条可见记录",
+    description: "AI 自主入库真题、RL 过滤捞回与异步导入",
+    unit: "条真题",
     Component: InterviewNotes,
   },
   {
-    id: "history",
-    title: "历史记录",
-    description: "历次考试、模拟和评分报告",
-    unit: "次",
-    Component: History,
-  },
-  {
     id: "materials",
-    title: "学习资料",
-    description: "复习笔记和通勤播客",
-    unit: "份笔记",
+    title: "学习资料与播客",
+    description: "复习笔记、多格式参考资料库与通勤播客",
+    unit: "份资料",
     Component: Materials,
   },
   {
-    id: "podcasts",
-    title: "通勤播客",
-    description: "题库讲解与播放记录",
-    unit: "集",
-    Component: Podcasts,
+    id: "history",
+    title: "评测历史",
+    description: "历次正式考试、模拟面试与评分报告",
+    unit: "次",
+    Component: History,
   },
 ] as const;
 
@@ -61,29 +68,43 @@ function LibraryHome() {
   const { state: obState } = useOnboarding();
   const [generatingPack, setGeneratingPack] = useState(false);
   const [packMsg, setPackMsg] = useState<string | null>(null);
-  const bank = useRead<{ total: number }>("/bank?limit=1");
+  const memory = useRead<MemoryListPayload>("/memory");
   const projects = useRead<Items<{ id: number }>>("/projects");
-  const pending = useRead<PendingImports>("/bank/imports/pending");
+  const bank = useRead<{ total: number }>("/bank?limit=1");
+  const admitted = useRead<AdmittedCurationPayload>("/bank/curation/admitted");
   const sets = useRead<Items<InterviewSet>>("/bank/interview-sets");
-  const history = useRead<ExamHistoryPage>("/exams/history");
   const materials = useRead<Items<StudyNoteSummary>>("/study/notes");
   const podcasts = useRead<PodcastLibrary>("/podcasts");
+  const history = useRead<ExamHistoryPage>("/exams/history");
+
+  const durableMemories = (memory.data?.items ?? []).filter(isDurableMemory);
+  const coreMemoryCount = durableMemories.filter(
+    (item) => resolveMemoryTier(item) === "core",
+  ).length;
   const ready = readyEpisodes(podcasts.data?.episodes ?? []);
-  const pendingDraftCount = (pending.data?.imports ?? []).reduce(
-    (sum, batch) => sum + batch.items.filter((item) => item.status === "DRAFT").length,
-    0,
-  );
+
+  const notesCount =
+    admitted.data && !admitted.error
+      ? (admitted.data.total ?? admitted.data.items.length) +
+        (sets.data && !sets.error ? sets.data.items.length : 0)
+      : sets.data && !sets.error
+        ? sets.data.items.length
+        : undefined;
+
+  const materialsCount =
+    materials.data && !materials.error && podcasts.data && !podcasts.error
+      ? materials.data.items.length + ready.length
+      : undefined;
+
   const counts: Record<string, number | undefined> = {
-    questions: bank.error ? undefined : bank.data?.total,
+    memory: memory.data && !memory.error ? durableMemories.length : undefined,
     projects: projects.error ? undefined : projects.data?.items.length,
-    notes:
-      pending.data && sets.data && !pending.error && !sets.error
-        ? pending.data.imports.length + sets.data.items.length
-        : undefined,
+    questions: bank.error ? undefined : bank.data?.total,
+    notes: notesCount,
+    materials: materialsCount,
     history: history.error ? undefined : history.data?.total_count,
-    materials: materials.error ? undefined : materials.data?.items.length,
-    podcasts: podcasts.data && !podcasts.error ? ready.length : undefined,
   };
+
   const resumed = ready.find(
     (episode) =>
       episode.position_seconds > 0 && episode.position_seconds < episode.duration_seconds,
@@ -95,17 +116,28 @@ function LibraryHome() {
       : 0;
 
   const badgeFor = (id: string): { label: string; tone: "pass" | "partial" | "neutral" } | null => {
-    if (id === "notes" && pendingDraftCount > 0) {
-      return { label: `${pendingDraftCount} 题待审草稿`, tone: "partial" };
+    if (id === "memory") {
+      return coreMemoryCount > 0
+        ? { label: `${coreMemoryCount} 条 Core 置顶`, tone: "pass" }
+        : { label: "直接编辑", tone: "neutral" };
+    }
+    if (id === "projects") {
+      return { label: "零落盘扫描", tone: "neutral" };
     }
     if (id === "questions" && counts.questions != null && counts.questions > 0) {
       return { label: "已审核题库", tone: "pass" };
     }
-    if (id === "materials") {
-      return { label: "Markdown / KaTeX", tone: "neutral" };
+    if (id === "notes") {
+      return { label: "AI 筛选 · RL", tone: "neutral" };
     }
-    if (id === "podcasts" && resumed) {
-      return { label: `${duration(resumed.position_seconds)} 待续听`, tone: "pass" };
+    if (id === "materials") {
+      if (resumed) {
+        return { label: `${duration(resumed.position_seconds)} 待续听`, tone: "pass" };
+      }
+      if (podcasts.data && !podcasts.error && ready.length > 0) {
+        return { label: `${ready.length} 集播客`, tone: "neutral" };
+      }
+      return { label: "笔记 + 播客", tone: "neutral" };
     }
     return null;
   };
@@ -118,7 +150,9 @@ function LibraryHome() {
       if (res.status === "llm_unconfigured") {
         setPackMsg(res.message || "请先在设置中配置当前工作区可用的大模型连接。");
       } else {
-        setPackMsg(`已按「${obState?.workspace.target_role || "当前岗位"}」生成并入库 ${res.generated_count} 道专属母题。`);
+        setPackMsg(
+          `已按「${obState?.workspace.target_role || "当前岗位"}」生成并入库 ${res.generated_count} 道专属母题。`,
+        );
         bank.reload();
       }
     } catch (err) {
@@ -132,7 +166,7 @@ function LibraryHome() {
     <>
       <PageTitle
         title="资料库"
-        intro="管理岗位专属题库、简历经历/STAR 案例、面经真题、考试记录与学习资料；任一条目均可一键带入聊天开练。"
+        intro="六大独立知识与资产模块：长期记忆、零落盘项目库、题库、AI 自主筛选面经、学习资料与播客、评测历史。"
       >
         <button
           type="button"
@@ -144,7 +178,7 @@ function LibraryHome() {
         </button>
         <ButtonLink to="/library/notes?import=1" primary>
           <Icon name="paperclip" />
-          导入面经 / 简历
+          导入面经
         </ButtonLink>
       </PageTitle>
       {packMsg && (
@@ -152,13 +186,14 @@ function LibraryHome() {
           {packMsg}
         </p>
       )}
-      <div className="ial-library-grid cp-lib-grid-6">
+      <div className="ial-library-grid cp-lib-grid-6" data-testid="library-orthogonal-grid">
         {sections.map(({ id, title, description, unit }) => {
           const badge = badgeFor(id);
           return (
             <Link
               key={id}
               to={`/library/${id}`}
+              data-testid={`library-card-${id}`}
               className={`ial-panel ial-destination ial-destination-${id}`}
             >
               <span className="ial-destination-top">
@@ -230,6 +265,16 @@ function LibraryHome() {
 
 export default function Library() {
   const { section } = useParams();
+  if (section === "podcasts") {
+    return (
+      <div className="ial-page" key={getWorkspace() + ":podcasts"}>
+        <Link className="ial-back" to="/library">
+          返回资料库 <Icon name="chevron" />
+        </Link>
+        <Materials initialTab="podcasts" />
+      </div>
+    );
+  }
   const selected = sections.find((item) => item.id === section);
   if (section && !selected) return <Navigate to="/library" replace />;
   return (

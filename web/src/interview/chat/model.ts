@@ -47,6 +47,52 @@ export interface MessageTraceStep {
   durationMs?: number;
 }
 
+export interface PromptAssemblyLayer0Block {
+  kind: string;
+  label: string;
+  tokens: number;
+  cache_stable?: boolean;
+}
+
+export interface PromptAssemblyLayer1Item {
+  kind: string;
+  label: string;
+  tokens: number;
+  score?: number | null;
+  source_id?: string | null;
+  mtype?: string;
+  tier?: MemoryTier | string;
+  attachment_kind?: string;
+  pinned?: boolean;
+}
+
+export interface PromptAssemblySkippedBlock {
+  kind: string;
+  label: string;
+  reason: string;
+  saved_tokens: number;
+  source_id?: string | null;
+}
+
+export interface PromptAssemblyToolPull {
+  tool?: string;
+  name?: string;
+  tokens?: number;
+  summary?: string;
+}
+
+export interface PromptAssemblySnapshot {
+  total_tokens: number;
+  prefix_cache_tokens: number;
+  prefix_sha256?: string;
+  turn_profile?: string;
+  layer0_blocks?: PromptAssemblyLayer0Block[];
+  layer1_injected?: PromptAssemblyLayer1Item[];
+  layer2_available_tools?: string[];
+  layer2_tool_pulls?: PromptAssemblyToolPull[];
+  skipped_blocks?: PromptAssemblySkippedBlock[];
+}
+
 export interface MessageTrace {
   stage?: string;
   model?: string;
@@ -57,6 +103,8 @@ export interface MessageTrace {
   trace_db_id?: number;
   trace_short_code?: string;
   otel_trace_id?: string;
+  active_skill?: string;
+  prompt_assembly_snapshot?: PromptAssemblySnapshot | null;
   prefix_cache?: {
     prompt_tokens?: number | null;
     cached_tokens?: number | null;
@@ -72,6 +120,54 @@ export interface MessageTrace {
   steps?: MessageTraceStep[];
   live_tool_steps?: Array<{ tool: string; status: string; duration_ms?: number }>;
   [key: string]: unknown;
+}
+
+export interface ModelCapabilities {
+  vision: boolean;
+  native_pdf: boolean;
+  reasoning: boolean;
+}
+
+export interface ModelOption {
+  id: string;
+  model: string;
+  label: string;
+  provider_id?: string;
+  provider?: string;
+  provider_name?: string;
+  enabled?: boolean;
+  has_key?: boolean;
+  shared?: boolean;
+  capabilities: ModelCapabilities;
+}
+
+export type ContextAttachmentKind =
+  | "file"
+  | "url"
+  | "question"
+  | "project"
+  | "exam"
+  | "jd"
+  | "note";
+
+export interface ContextAttachment {
+  id: string;
+  kind: ContextAttachmentKind;
+  ref_id?: string | number;
+  label: string;
+  subtitle?: string;
+  url?: string;
+  content_preview?: string;
+  pinned?: boolean;
+  unpin?: boolean;
+  isImage?: boolean;
+  sizeBytes?: number;
+}
+
+export interface PressureControlPayload {
+  open_widget: boolean;
+  requested_mode?: InterviewerPressure | null;
+  rule_id?: string;
 }
 export type Intent =
   | "exam"
@@ -344,6 +440,13 @@ export interface Message {
   attachments?: ChatAttachmentMeta[];
   library_inventory?: LibraryInventory;
   model?: string | null;
+  model_id?: string | null;
+  active_skill?: string | null;
+  pressure_control?: PressureControlPayload | null;
+  context_attachments?: ContextAttachment[] | null;
+  exam_review?: Record<string, unknown> | null;
+  agent_question_id?: number | null;
+  question_id?: number | null;
   trace?: MessageTrace | null;
 }
 
@@ -361,6 +464,8 @@ export interface Session {
     topic?: string;
     active_exam_id?: number | null;
     active_question_order?: number | null;
+    active_model_id?: string | null;
+    pinned_contexts?: ContextAttachment[];
   };
   messages: Message[];
   exam_reports?: number[];
