@@ -223,6 +223,7 @@ function InterviewShellInner() {
   );
   const [cmdOpen, setCmdOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [promptInspectorOpen, setPromptInspectorOpen] = useState(false);
 
   const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -266,7 +267,20 @@ function InterviewShellInner() {
 
   useEffect(() => {
     setMobileDrawerOpen(false);
+    if (!location.pathname.startsWith("/chat") || location.pathname === "/chat/exam") {
+      setPromptInspectorOpen(false);
+    }
   }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const onInspectorState = (event: Event) => {
+      const detail = (event as CustomEvent<{ open?: boolean }>).detail;
+      setPromptInspectorOpen(Boolean(detail?.open));
+    };
+    window.addEventListener("interview-prompt-inspector-state", onInspectorState);
+    return () => window.removeEventListener("interview-prompt-inspector-state", onInspectorState);
+  }, []);
 
   useEffect(() => {
     if (
@@ -626,6 +640,29 @@ function InterviewShellInner() {
             )}
           </div>
           <div className="ia-top-tools">
+            {isChat && location.pathname !== "/chat/exam" && (
+              <button
+                type="button"
+                className={`ia-theme ia-prompt-inspector-trigger${promptInspectorOpen ? " is-active" : ""}`}
+                data-testid="topbar-prompt-inspector-btn"
+                aria-pressed={promptInspectorOpen}
+                aria-label={label("打开 Prompt 透视与执行轨迹", "Toggle Prompt & Trace Inspector")}
+                title={label(
+                  "透视当轮 Prompt 拼装、记忆注入与执行轨迹",
+                  "Inspect Prompt Assembly, Memory & Execution Trace",
+                )}
+                onClick={() => {
+                  if (mobileDrawerOpen) drawerSkipFocusRestoreRef.current = true;
+                  setMobileDrawerOpen(false);
+                  window.dispatchEvent(new CustomEvent("interview-prompt-inspector-toggle"));
+                }}
+              >
+                <Icon name="panel-right" size={15} />
+                <span className="ia-prompt-inspector-label">
+                  {label("Prompt 透视", "Prompt Inspector")}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               className="ia-cmdk-trigger"

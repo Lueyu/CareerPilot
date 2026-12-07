@@ -1,16 +1,17 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, ApiError, type ImportReview } from "../../api/client";
-import ImportSourceReview, { importSourceText } from "../../components/ImportSourceReview";
+import { api } from "../../api/client";
+import { UnifiedProse } from "../kit/UnifiedProse";
+import { useTaskCenter } from "../tasks/TaskCenterContext";
 import {
-  chatLink,
   ButtonLink,
+  chatLink,
+  dateText,
   Icon,
   matches,
   PageTitle,
   QueryState,
   reveal,
-  Reference,
   Row,
   Search,
   type Items,
@@ -18,16 +19,53 @@ import {
   useRead,
 } from "./ui";
 
-type ReviewItem = ImportReview["items"][number] & {
-  has_reviewable_answer: boolean;
-  review_revision: number;
-  review_state?: "idle" | "running" | "failed";
-  review_error?: string | null;
+export type AdmittedCurationItem = {
+  id: number;
+  question_id?: number;
+  short_code?: string;
+  title: string;
+  topic?: string;
+  qtype?: string;
+  difficulty?: number;
+  company?: string | null;
+  role?: string | null;
+  tags?: string[];
+  trace_id: number;
+  task_id?: string | null;
+  ai_action: "ADMIT" | "ADAPT" | string;
+  confidence?: number | null;
+  ai_rationale?: string | null;
+  matched_project?: string | null;
+  adapted_prompt?: string | null;
+  answer_markdown?: string | null;
+  explicit_reward?: number;
+  created_at?: string | null;
 };
-type Batch = Omit<ImportReview, "items"> & {
-  items: ReviewItem[];
+
+export type FilteredCurationItem = {
+  trace_id: number;
+  task_id?: string | null;
+  source_kind?: string | null;
+  title: string;
+  raw_question?: Record<string, unknown>;
+  ai_action: string;
+  confidence?: number | null;
+  ai_rationale?: string | null;
+  explicit_reward?: number;
+  created_at?: string | null;
 };
-export type PendingImports = { imports: Batch[] };
+
+export type AdmittedCurationPayload = {
+  items: AdmittedCurationItem[];
+  total?: number;
+};
+
+export type FilteredCurationPayload = {
+  items: FilteredCurationItem[];
+  total?: number;
+  window_days?: number;
+};
+
 export type InterviewSet = {
   id: string;
   import_id: number;
@@ -35,469 +73,515 @@ export type InterviewSet = {
   project_name: string;
   questions?: { id?: number; item_id: number; title: string }[];
 };
-type ReviewKind = "approve" | "revise" | "reject";
-type ReviewOperation = {
-  action: ReviewKind;
-  feedback?: string;
-  revision: number;
-  request_id: string;
-};
-const statuses: Record<string, string> = {
-  UPLOADED: "已接收",
-  PARSING: "解析中",
-  REVIEW: "待审核",
-  FAILED: "解析失败",
-  APPROVED: "已完成",
-  DRAFT: "待审核",
-  MERGED: "已合并",
-  REJECTED: "已驳回",
-};
 
-function ImportForm({
-  onClose,
-  onQueued,
-}: {
-  onClose: () => void;
-  onQueued: (id: number) => void;
-}) {
-  const [body, setBody] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const action = useAction();
-  return (
-    <form
-      className="ial-form ial-inset"
-      ref={reveal}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if ((!body.trim() && !files.length) || files.length > 12) return;
-        void action.run(async () => {
-          const form = new FormData();
-          form.set("pasted_text", body.trim());
-          files.forEach((file) => form.append("files", file));
-          const result = await api.upload<ImportReview>("/bank/imports/upload", form);
-          onQueued(result.id);
-        });
-      }}
-    >
-      <h3>导入面经</h3>
-      <label>
-        面经原文
-        <textarea
-          rows={6}
-          maxLength={60000}
-          value={body}
-          onChange={(event) => setBody(event.target.value)}
-          placeholder="粘贴笔试或面试原文"
-        />
-      </label>
-      <label>
-        上传文件
-        <input
-          type="file"
-          multiple
-          accept=".pdf,.docx,.md,.txt,.jpg,.jpeg,.png,.webp"
-          onChange={(event) => setFiles(Array.from(event.target.files ?? []))}
-        />
-      </label>
-      <small>最多 12 个文件。提取的题目经审核后入库。</small>
-      {files.length > 12 && <p role="alert">请选择不超过 12 个文件。</p>}
-      <QueryState error={action.error} />
-      <div className="ial-actions">
-        <button
-          className="ial-button ial-primary"
-          disabled={action.busy || (!body.trim() && !files.length) || files.length > 12}
-        >
-          提交解析
-        </button>
-        <button type="button" className="ial-button" disabled={action.busy} onClick={onClose}>
-          取消
-        </button>
-      </div>
-    </form>
-  );
+function formatConfidence(confidence?: number | null): string | null {
+  if (typeof confidence !== "number" || !Number.isFinite(confidence)) return null;
+  const pct = confidence <= 1 ? Math.round(confidence * 100) : Math.round(confidence);
+  return `${Math.max(0, Math.min(100, pct))}%`;
 }
 
-function ReviewRow({
-  item,
-  batchId,
-  onChanged,
-}: {
-  item: ReviewItem;
-  batchId: number;
-  onChanged: () => void;
-}) {
-  const [feedbackKind, setFeedbackKind] = useState<"revise" | "reject">();
-  const [feedback, setFeedback] = useState("");
-  const [retry, setRetry] = useState<ReviewOperation>();
-  const [notice, setNotice] = useState("");
-  const [expanded, setExpanded] = useState(item.status === "DRAFT");
-  const action = useAction();
-  const running = item.review_state === "running";
-  const reviewable = item.status === "DRAFT" && Number.isInteger(item.review_revision);
+function actionLabel(action: string): string {
+  if (action === "ADAPT") return "ADAPT · 结合项目改写";
+  if (action === "ADMIT") return "ADMIT · 精准入库";
+  return action || "ADMIT";
+}
 
-  function submit(kind: ReviewKind) {
-    if (action.busy || (running && !retry)) return;
-    const operation: ReviewOperation = retry ?? {
-      action: kind,
-      revision: item.review_revision,
-      request_id: crypto.randomUUID(),
-      ...(kind !== "approve" && feedback.trim() ? { feedback: feedback.trim() } : {}),
-    };
+function AsyncImportModal({
+  onClose,
+  onSubmitted,
+}: {
+  onClose: () => void;
+  onSubmitted: () => void;
+}) {
+  const [pastedText, setPastedText] = useState("");
+  const [url, setUrl] = useState("");
+  const [company, setCompany] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const action = useAction();
+
+  const canSubmit = Boolean(pastedText.trim() || url.trim() || files.length > 0) && files.length <= 12;
+
+  function addFiles(list: FileList | null) {
+    if (!list || list.length === 0) return;
+    const incoming = Array.from(list);
+    setFiles((prev) => [...prev, ...incoming].slice(0, 12));
+  }
+
+  function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!canSubmit || action.busy) return;
     void action.run(async () => {
-      try {
-        const result = await api.post<{ outcome: string; item: ReviewItem }>(
-          `/bank/imports/${batchId}/items/${item.id}/review`,
-          operation,
-        );
-        setRetry(undefined);
-        setFeedbackKind(undefined);
-        setFeedback("");
-        setNotice(
-          (
-            {
-              approved: "已入库",
-              merged: "已合并重复题",
-              rejected: "已驳回",
-              revised: "已重新生成讲解",
-              running: "正在重新生成讲解",
-              failed: "讲解未更新",
-            } as Record<string, string>
-          )[result.outcome] ?? "",
-        );
-      } catch (error) {
-        if (!(error instanceof ApiError) || error.status >= 500) setRetry(operation);
-        else setRetry(undefined);
-        throw error;
-      } finally {
-        onChanged();
+      if (files.length > 0) {
+        const form = new FormData();
+        if (pastedText.trim()) form.set("pasted_text", pastedText.trim());
+        if (url.trim()) form.set("url", url.trim());
+        if (company.trim()) form.set("company", company.trim());
+        form.set("source_kind", "file");
+        files.forEach((file) => form.append("files", file));
+        await api.upload("/tasks/import-interview-notes", form);
+      } else {
+        await api.post("/tasks/import-interview-notes", {
+          pasted_text: pastedText.trim(),
+          url: url.trim() || undefined,
+          company: company.trim() || undefined,
+          source_kind: url.trim() && !pastedText.trim() ? "url" : "text",
+        });
       }
+      onSubmitted();
     });
   }
 
   return (
-    <li className="ial-review-item cp-review-card">
-      <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-        <summary>
-          <span className="cp-review-summary-left">
-            {item.status === "DRAFT" ? <span className="cp-ai-draft-badge">AI 草稿</span> : null}
-            <strong>{item.title}</strong>
-          </span>
-          <small>{running ? "改写中" : (statuses[item.status] ?? item.status)}</small>
-        </summary>
-        <div className="ial-inset">
-          <div className="cp-review-meta-row">
-            <p>
-              {item.suggested_skill_key}
-              {item.is_duplicate_of ? " · 与题库中已有题目重复" : ""}
-            </p>
-            <ButtonLink to={chatLink("boost", item.title)}>带入聊天试答 →</ButtonLink>
-          </div>
-          {item.draft_answer ? <Reference html={item.draft_answer} /> : <p>暂无参考讲解。</p>}
-          {item.review_error && <p role="alert">{item.review_error}</p>}
-          {reviewable && !item.has_reviewable_answer && !item.is_duplicate_of && (
-            <small>补齐可用讲解和评分要点后可以审核入库。</small>
-          )}
-          <QueryState error={action.error} />
-          {notice && <p role="status">{notice}</p>}
-          {retry ? (
-            <div className="ial-actions">
-              <button
-                className="ial-button"
-                disabled={action.busy}
-                onClick={() => submit(retry.action)}
-              >
-                确认上次操作结果
-              </button>
+    <section
+      className="ial-inset cp-async-import-panel"
+      role="dialog"
+      aria-label="异步导入面经"
+      data-testid="async-import-modal"
+      ref={reveal}
+    >
+      <div className="cp-async-import-head">
+        <div>
+          <h3>异步导入面经</h3>
+          <p className="ial-muted">
+            提交后立即转入后台队列解析、智能去重并按你的项目与目标岗位自主入库，无需停留在当前页面等待。
+          </p>
+        </div>
+        <button type="button" className="ial-button" disabled={action.busy} onClick={onClose}>
+          关闭
+        </button>
+      </div>
+
+      <form className="ial-form" onSubmit={handleSubmit}>
+        <div
+          className={`cp-import-dropzone${dragging ? " is-dragging" : ""}`}
+          data-testid="import-notes-dropzone"
+          onClick={() => fileInputRef.current?.click()}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setDragging(false);
+            addFiles(event.dataTransfer.files);
+          }}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            data-testid="import-notes-file-input"
+            aria-label="上传面经文件"
+            accept=".pdf,.docx,.md,.markdown,.txt,.jpg,.jpeg,.png,.webp"
+            onChange={(event) => addFiles(event.target.files)}
+          />
+          <strong>拖拽面经文件到此处，或点击选择上传</strong>
+          <small>支持 PDF · DOCX · Markdown · 截图图片（最多 12 个文件）</small>
+          {files.length > 0 && (
+            <div className="cp-pill-row">
+              {files.map((file, idx) => (
+                <span key={`${file.name}-${idx}`} className="cp-stack-pill">
+                  {file.name}
+                </span>
+              ))}
             </div>
-          ) : (
-            reviewable && (
-              <>
-                {feedbackKind ? (
-                  <form
-                    className="ial-form"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      submit(feedbackKind);
-                    }}
-                  >
-                    <label>
-                      {feedbackKind === "revise" ? "改写意见" : "驳回原因（可选）"}
-                      <textarea
-                        rows={3}
-                        maxLength={1000}
-                        value={feedback}
-                        onChange={(event) => setFeedback(event.target.value)}
-                      />
-                    </label>
-                    <div className="ial-actions">
-                      <button
-                        className="ial-button ial-primary"
-                        disabled={
-                          action.busy || running || (feedbackKind === "revise" && !feedback.trim())
-                        }
-                      >
-                        {feedbackKind === "revise" ? "提交改写" : "确认驳回"}
-                      </button>
-                      <button
-                        type="button"
-                        className="ial-button"
-                        disabled={action.busy}
-                        onClick={() => setFeedbackKind(undefined)}
-                      >
-                        取消
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className="ial-actions">
-                    <button
-                      className="ial-button ial-primary"
-                      disabled={
-                        action.busy ||
-                        running ||
-                        (!item.has_reviewable_answer && !item.is_duplicate_of)
-                      }
-                      onClick={() => submit("approve")}
-                    >
-                      审核入库
-                    </button>
-                    <button
-                      className="ial-button"
-                      disabled={action.busy || running}
-                      onClick={() => setFeedbackKind("revise")}
-                    >
-                      改写讲解
-                    </button>
-                    <button
-                      className="ial-button"
-                      disabled={action.busy || running}
-                      onClick={() => setFeedbackKind("reject")}
-                    >
-                      驳回
-                    </button>
-                  </div>
-                )}
-              </>
-            )
           )}
         </div>
-      </details>
-    </li>
+
+        <div className="ial-fields">
+          <label>
+            面经链接（可选）
+            <input
+              type="url"
+              aria-label="面经链接"
+              data-testid="import-notes-url"
+              placeholder="https://..."
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+            />
+          </label>
+          <label>
+            来源公司 / 场次（可选）
+            <input
+              aria-label="来源公司"
+              placeholder="例如：字节跳动 AI Lab 一面"
+              maxLength={80}
+              value={company}
+              onChange={(event) => setCompany(event.target.value)}
+            />
+          </label>
+        </div>
+
+        <label>
+          粘贴面经原文（可选）
+          <textarea
+            aria-label="面经原文"
+            data-testid="import-notes-text"
+            rows={5}
+            maxLength={60000}
+            value={pastedText}
+            onChange={(event) => setPastedText(event.target.value)}
+            placeholder="直接粘贴牛客 / 小红书 / 个人复盘面经题目，支持多题混合文本…"
+          />
+        </label>
+
+        <QueryState error={action.error} errorDetail={action.errorDetail} />
+
+        <div className="ial-actions">
+          <button
+            type="submit"
+            className="ial-button ial-primary"
+            data-testid="import-notes-submit"
+            disabled={action.busy || !canSubmit}
+          >
+            {action.busy ? "提交中…" : "加入后台异步解析"}
+          </button>
+          <button type="button" className="ial-button" disabled={action.busy} onClick={onClose}>
+            取消
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }
 
 export default function InterviewNotes() {
   const [params, setParams] = useSearchParams();
+  const taskCenter = useTaskCenter();
+
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("all");
-  const [sort, setSort] = useState("recent");
+  const [actionFilter, setActionFilter] = useState("all");
+  const [importOpen, setImportOpen] = useState(() => params.get("import") === "1");
+  const [filteredOpen, setFilteredOpen] = useState(false);
   const [selectedSet, setSelectedSet] = useState<InterviewSet>();
-  const importing = params.get("import") === "1";
-  const rawBatchId = params.get("batch");
-  const batchId =
-    rawBatchId && /^[1-9]\d{0,9}$/.test(rawBatchId) && Number(rawBatchId) <= 2147483647
-      ? Number(rawBatchId)
-      : undefined;
-  const pending = useRead<PendingImports>("/bank/imports/pending");
+  const [toast, setToast] = useState("");
+  const [dismissedIds, setDismissedIds] = useState<Set<number>>(() => new Set());
+  const [salvagedIds, setSalvagedIds] = useState<Set<number>>(() => new Set());
+
+  const feedbackAction = useAction();
+  const admitted = useRead<AdmittedCurationPayload>("/bank/curation/admitted");
+  const filtered = useRead<FilteredCurationPayload>("/bank/curation/filtered");
   const sets = useRead<Items<InterviewSet>>("/bank/interview-sets");
-  const current = useRead<Batch>(batchId ? "/bank/imports/" + batchId : null, 2500);
-  const imports = (pending.data?.imports ?? []).filter((item) =>
-    matches(
-      query,
-      item.short_code,
-      item.meta?.company,
-      ...item.items.map((question) => question.title),
-    ),
+
+  const showImportModal = importOpen || params.get("import") === "1";
+
+  const admittedItems = (admitted.data?.items ?? []).filter(
+    (item) =>
+      !dismissedIds.has(item.trace_id) &&
+      (actionFilter === "all" || item.ai_action === actionFilter) &&
+      matches(
+        query,
+        item.title,
+        item.topic,
+        item.company,
+        item.matched_project,
+        item.ai_rationale,
+      ),
   );
+
+  const filteredItems = (filtered.data?.items ?? []).filter(
+    (item) =>
+      !salvagedIds.has(item.trace_id) && matches(query, item.title, item.ai_rationale, item.source_kind),
+  );
+
   const interviewSets = (sets.data?.items ?? []).filter((item) =>
     matches(query, item.title, item.project_name),
   );
-  if (sort === "oldest") {
-    imports.reverse();
-    interviewSets.reverse();
+
+  function openImport() {
+    setImportOpen(true);
+    setSelectedSet(undefined);
   }
-  const rows = filter === "sets" ? [] : imports;
-  const papers = filter === "pending" ? [] : interviewSets;
-  const activeBatch = current.data;
-  const originalSource = importSourceText(activeBatch?.meta);
-  function openBatch(id: number) {
-    setParams({ batch: String(id) }, { replace: true });
+
+  function closeImport() {
+    setImportOpen(false);
+    if (params.has("import")) {
+      const next = new URLSearchParams(params);
+      next.delete("import");
+      setParams(next, { replace: true });
+    }
+  }
+
+  function handleImportSubmitted() {
+    closeImport();
+    setToast("已加入后台异步解析 · 进度实时同步至右上角任务与消息中心");
+    void taskCenter.refresh();
+  }
+
+  function handleDismiss(item: AdmittedCurationItem) {
+    void feedbackAction.run(async () => {
+      await api.post(`/bank/curation/${item.trace_id}/feedback`, { action: "dismiss" });
+      setDismissedIds((prev) => new Set(prev).add(item.trace_id));
+      setToast("已标记「不适合我」(RL -1)，后续 AI 将降低同类题目的入库权重。");
+      admitted.reload();
+    });
+  }
+
+  function handleSalvage(item: FilteredCurationItem) {
+    void feedbackAction.run(async () => {
+      await api.post(`/bank/curation/${item.trace_id}/feedback`, { action: "salvage" });
+      setSalvagedIds((prev) => new Set(prev).add(item.trace_id));
+      setToast("已捞回入库 (RL +1)，题目已加入面经素材库并同步增强召回偏好。");
+      admitted.reload();
+      filtered.reload();
+    });
   }
 
   return (
     <>
-      <PageTitle title="面经素材库" intro="查看待审核的面经和已保存的项目面试题集。" />
-      <section className="ial-panel">
-        <div className="ial-toolbar">
-          <Search value={query} onChange={setQuery} placeholder="搜索面经与题集" />
-          <select
-            aria-label="面经类型"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-          >
-            <option value="all">全部类型</option>
-            <option value="pending">待审核</option>
-            <option value="sets">面试题集</option>
-          </select>
-          <select
-            aria-label="面经排序"
-            value={sort}
-            onChange={(event) => setSort(event.target.value)}
-          >
-            <option value="recent">从新到旧</option>
-            <option value="oldest">从旧到新</option>
-          </select>
-          <span className="ial-spacer" />
+      <PageTitle
+        title="面经素材库"
+        intro="AI 自主筛选与项目定制改写高价值真题；不合适一键负反馈（RL -1），误杀随时在 30 天过滤池一键捞回（RL +1）。"
+      >
+        <button
+          type="button"
+          className="ial-button ial-primary"
+          data-testid="open-async-import"
+          onClick={openImport}
+        >
+          <Icon name="paperclip" />
+          导入面经
+        </button>
+      </PageTitle>
+
+      {toast && (
+        <div className="cp-status-toast cp-status-toast-row" role="status" data-testid="curation-toast">
+          <span>{toast}</span>
           <button
-            className="ial-button ial-primary"
-            onClick={() => {
-              setSelectedSet(undefined);
-              setParams({ import: "1" }, { replace: true });
-            }}
+            type="button"
+            className="ial-button"
+            onClick={() => taskCenter.openDrawer("active")}
           >
-            <Icon name="paperclip" />
-            导入面经
+            查看任务中心
           </button>
         </div>
-        {importing && (
-          <ImportForm onClose={() => setParams({}, { replace: true })} onQueued={openBatch} />
-        )}
-        <QueryState {...pending} retry={pending.reload} />
-        <QueryState {...sets} retry={sets.reload} />
-        {pending.data && sets.data && !rows.length && !papers.length && (
-          <QueryState empty="暂无符合条件的面经或题集。" />
-        )}
-        <ul className="ial-list">
-          {rows
-            .filter((batch) => batch.id !== activeBatch?.id || activeBatch.status === "REVIEW")
-            .map((batch) => (
-              <Row
-                icon="notes"
-                key={batch.id}
-                title={
-                  batch.meta?.company
-                    ? batch.meta.company + " · " + batch.short_code
-                    : batch.short_code
-                }
-                subtitle={
-                  batch.items.filter((item) => item.status === "DRAFT").length + " 道待审题"
-                }
-                status="待审核"
-              >
-                <button
-                  className="ial-button"
-                  onClick={() => {
-                    setSelectedSet(undefined);
-                    openBatch(batch.id);
-                  }}
+      )}
+
+      {showImportModal && (
+        <AsyncImportModal onClose={closeImport} onSubmitted={handleImportSubmitted} />
+      )}
+
+      <section className="ial-panel">
+        <div className="ial-toolbar">
+          <Search value={query} onChange={setQuery} placeholder="搜索真题、公司、关联项目或 AI 理由" />
+          <select
+            aria-label="AI 入库方式筛选"
+            value={actionFilter}
+            onChange={(event) => setActionFilter(event.target.value)}
+          >
+            <option value="all">全部入库真题</option>
+            <option value="ADAPT">ADAPT · 项目定制改写</option>
+            <option value="ADMIT">ADMIT · 精准入库</option>
+          </select>
+          <span className="ial-spacer" />
+          <small className="cp-tabular">
+            {admitted.data ? `已入库 ${admittedItems.length} 题` : ""}
+          </small>
+        </div>
+
+        <QueryState error={feedbackAction.error} errorDetail={feedbackAction.errorDetail} />
+        <QueryState
+          {...admitted}
+          retry={admitted.reload}
+          empty={
+            admitted.data && !admittedItems.length && !interviewSets.length
+              ? query || actionFilter !== "all"
+                ? "没有符合筛选条件的入库面经。"
+                : "暂无 AI 自主入库的面经真题。点击右上角「导入面经」提交文件、链接或文本即可后台异步解析。"
+              : undefined
+          }
+        />
+
+        {admittedItems.length > 0 && (
+          <ul className="cp-curation-list">
+            {admittedItems.map((item) => {
+              const conf = formatConfidence(item.confidence);
+              return (
+                <li
+                  key={item.trace_id}
+                  className="cp-curation-card"
+                  data-testid={`curation-admitted-${item.trace_id}`}
                 >
-                  打开审核
-                </button>
-              </Row>
-            ))}
-          {papers.map((paper) => (
-            <Row
-              icon="notes"
-              key={paper.id}
-              title={paper.title}
-              subtitle={paper.project_name}
-              status="面试题集"
-            >
-              <button
-                className="ial-button"
-                onClick={() => {
-                  setSelectedSet(paper);
-                  setParams({}, { replace: true });
-                }}
-              >
-                查看题集
-              </button>
-            </Row>
-          ))}
-        </ul>
-        {batchId && (
-          <section className="ial-open" ref={reveal} aria-label="面经审核">
-            <div className="ial-toolbar">
-              <h3>导入批次 {activeBatch?.short_code}</h3>
-              <span className="ial-spacer" />
-              <button
-                className="ial-button"
-                onClick={() => {
-                  setParams({}, { replace: true });
-                  pending.reload();
-                }}
-              >
-                关闭审核
-              </button>
-            </div>
-            <QueryState {...current} retry={current.reload} />
-            {activeBatch && (
-              <>
-                <p role="status">
-                  {statuses[activeBatch.status] ?? activeBatch.status}
-                  {activeBatch.meta?.progress?.note ? " · " + activeBatch.meta.progress.note : ""}
-                </p>
-                {activeBatch.meta?.error && <QueryState error={activeBatch.meta.error} />}
-                {!!activeBatch.meta?.files?.length && (
-                  <ul>
-                    {activeBatch.meta.files.map((file, index) => (
-                      <li key={index}>
-                        {file.name} ·{" "}
-                        {file.error ?? file.warning ?? (file.ok ? "读取成功" : "未能读取")}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <ImportSourceReview review={activeBatch.meta?.source_review} />
-                <div className={originalSource ? "cp-split-review" : "cp-split-review is-single"}>
-                  {originalSource && (
-                    <aside className="cp-split-source" aria-label="导入面经原文对照">
-                      <header className="cp-split-source-head">
-                        <span className="cp-untrusted-badge">原文对照 · 不可信外部输入</span>
-                        <small className="cp-tabular">{originalSource.length} 字符</small>
-                      </header>
-                      <p className="ial-prewrap">{originalSource}</p>
-                    </aside>
-                  )}
-                  <div className="cp-split-candidates">
-                    <ul className="ial-list">
-                      {activeBatch.items.map((item) => (
-                        <ReviewRow
-                          key={item.id}
-                          item={item}
-                          batchId={activeBatch.id}
-                          onChanged={() => {
-                            current.reload();
-                            pending.reload();
-                          }}
-                        />
-                      ))}
-                    </ul>
-                    {activeBatch.status === "REVIEW" && !activeBatch.items.length && (
-                      <QueryState empty="未提取到可审核的题目。" />
+                  <header className="cp-curation-head">
+                    <div className="cp-curation-title-wrap">
+                      <h3>{item.title}</h3>
+                      <div className="cp-curation-meta">
+                        {item.company && <span>{item.company}</span>}
+                        {item.topic && <span>{item.topic}</span>}
+                        {item.difficulty ? (
+                          <span className="cp-tabular">难度 {item.difficulty} / 5</span>
+                        ) : null}
+                        {item.created_at ? (
+                          <span className="cp-tabular">{dateText(item.created_at)}</span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </header>
+
+                  <div className="cp-curation-rationale" data-testid={`curation-rationale-${item.trace_id}`}>
+                    <span
+                      className={`cp-curation-badge ${
+                        item.ai_action === "ADAPT" ? "is-adapt" : "is-admit"
+                      }`}
+                    >
+                      🤖 AI 入库理由 · {actionLabel(item.ai_action)}
+                      {conf ? ` · 置信度 ${conf}` : ""}
+                    </span>
+                    {item.matched_project && (
+                      <span className="cp-curation-project-pill">
+                        关联项目：{item.matched_project}
+                      </span>
                     )}
+                    {item.ai_rationale && <p>{item.ai_rationale}</p>}
                   </div>
-                </div>
-              </>
-            )}
-          </section>
+
+                  {item.answer_markdown ? (
+                    <details className="cp-curation-answer" open>
+                      <summary>参考讲解与高分破题思路</summary>
+                      <div className="cp-curation-answer-body">
+                        <UnifiedProse text={item.answer_markdown} allowLinks={false} />
+                      </div>
+                    </details>
+                  ) : null}
+
+                  <div className="cp-curation-actions">
+                    <ButtonLink to={chatLink("boost", item.title)} primary>
+                      💬 带入聊天开练
+                    </ButtonLink>
+                    <button
+                      type="button"
+                      className="ial-button cp-rl-dismiss-btn"
+                      data-testid={`curation-dismiss-${item.trace_id}`}
+                      disabled={feedbackAction.busy}
+                      onClick={() => handleDismiss(item)}
+                    >
+                      👎 不适合我 (RL -1)
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         )}
-        {selectedSet && (
-          <section className="ial-open" ref={reveal} aria-label="面试题集">
-            <div className="ial-toolbar">
-              <h3>{selectedSet.title}</h3>
-              <span className="ial-spacer" />
-              <button className="ial-button" onClick={() => setSelectedSet(undefined)}>
-                关闭题集
-              </button>
-            </div>
-            <ol>
-              {selectedSet.questions?.map((question) => (
-                <li key={question.id ?? question.item_id}>{question.title}</li>
+
+        {interviewSets.length > 0 && (
+          <div className="cp-interview-sets-block">
+            <h3 className="cp-subsection-title">已保存的项目面试题集</h3>
+            <ul className="ial-list">
+              {interviewSets.map((paper) => (
+                <Row
+                  icon="notes"
+                  key={paper.id}
+                  title={paper.title}
+                  subtitle={paper.project_name}
+                  status="面试题集"
+                >
+                  <button
+                    type="button"
+                    className="ial-button"
+                    onClick={() => setSelectedSet(paper)}
+                  >
+                    查看题集
+                  </button>
+                </Row>
               ))}
-            </ol>
-            <ButtonLink to={chatLink("digest", selectedSet.title)}>在聊天中消化考点</ButtonLink>
-          </section>
+            </ul>
+            {selectedSet && (
+              <section className="ial-open" ref={reveal} aria-label="面试题集">
+                <div className="ial-toolbar">
+                  <h3>{selectedSet.title}</h3>
+                  <span className="ial-spacer" />
+                  <button
+                    type="button"
+                    className="ial-button"
+                    onClick={() => setSelectedSet(undefined)}
+                  >
+                    关闭题集
+                  </button>
+                </div>
+                <ol>
+                  {selectedSet.questions?.map((question) => (
+                    <li key={question.id ?? question.item_id}>{question.title}</li>
+                  ))}
+                </ol>
+                <ButtonLink to={chatLink("digest", selectedSet.title)}>在聊天中消化考点</ButtonLink>
+              </section>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="ial-panel cp-filtered-drawer" aria-label="AI 自动过滤池">
+        <button
+          type="button"
+          className="cp-filtered-drawer-toggle"
+          aria-expanded={filteredOpen}
+          data-testid="curation-filtered-toggle"
+          onClick={() => setFilteredOpen((open) => !open)}
+        >
+          <span className="cp-filtered-toggle-title">
+            <strong>🗂️ AI 自动过滤池（近 30 天）</strong>
+            <small>自动跳过重复题、寒暄或与目标岗位无关题目，支持随时一键捞回并纠偏 AI</small>
+          </span>
+          <span className="cp-filtered-count-pill cp-tabular">
+            {filtered.data ? `${filteredItems.length} 题` : "—"} {filteredOpen ? "▴" : "▾"}
+          </span>
+        </button>
+
+        {filteredOpen && (
+          <div className="cp-filtered-drawer-body" data-testid="curation-filtered-list">
+            <QueryState
+              {...filtered}
+              retry={filtered.reload}
+              empty={
+                filtered.data && !filteredItems.length
+                  ? "近 30 天暂无被 AI 自动过滤的题目。"
+                  : undefined
+              }
+            />
+            {filteredItems.length > 0 && (
+              <ul className="cp-filtered-list">
+                {filteredItems.map((item) => (
+                  <li
+                    key={item.trace_id}
+                    className="cp-filtered-row"
+                    data-testid={`curation-filtered-${item.trace_id}`}
+                  >
+                    <div className="cp-filtered-row-main">
+                      <strong>{item.title || "未命名题目"}</strong>
+                      <p className="cp-filtered-reason">
+                        跳过理由：{item.ai_rationale || "与当前目标岗位关联度较低或已存在相似题"}
+                      </p>
+                      <small className="cp-tabular">
+                        {[
+                          item.source_kind ? `来源 ${item.source_kind}` : "",
+                          formatConfidence(item.confidence)
+                            ? `置信度 ${formatConfidence(item.confidence)}`
+                            : "",
+                          dateText(item.created_at),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className="ial-button ial-primary"
+                      data-testid={`curation-salvage-${item.trace_id}`}
+                      disabled={feedbackAction.busy}
+                      onClick={() => handleSalvage(item)}
+                    >
+                      捞回入库 (RL +1)
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
       </section>
     </>

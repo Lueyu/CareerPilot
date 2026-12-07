@@ -240,19 +240,21 @@ test("Blank /chat hides MockInterviewGuide by default and reveals it via Compose
       view = create(h(RouterProvider, { router }));
     });
 
-    // Blank /chat must NOT dump MockInterviewGuide intro card; renders minimal hero + 3 chips
+    // Blank /chat must NOT dump MockInterviewGuide intro card; renders dynamic v5 hero + 2x2 core skills
     assert.equal(view.root.findAllByType(MockInterviewGuide).length, 0, "Blank /chat must not mount MockInterviewGuide by default");
     assert.equal(view.root.findAllByProps({ "data-testid": "minimal-chat-hero" }).length, 1, "Blank /chat should render minimal hero");
+    assert.equal(view.root.findAllByProps({ "data-testid": "empty-hero-core-skills" }).length, 1, "Blank /chat should render 2x2 core skills");
     assert.equal(view.root.findAllByType("textarea").length, 1, "Blank /chat should render exactly one textarea");
 
-    // Click minimal hero chip "开始一场模拟面试" -> reveals MockInterviewGuide
-    const mockChip = findButtonByText(view.root, /开始一场模拟面试/);
-    assert.ok(mockChip, "Expected Mock interview starter chip in minimal hero");
+    // Click 2x2 hero bar "/mock" -> mounts /mock skill pill with quick params in Composer
+    const mockBar = view.root.findByProps({ "data-testid": "hero-skill-mock" });
+    assert.ok(mockBar, "Expected /mock core skill bar in hero");
     await act(async () => {
-      mockChip.props.onClick();
+      mockBar.props.onClick();
     });
-    assert.equal(view.root.findAllByType(MockInterviewGuide).length, 1, "Triggering Mock interview must display MockInterviewGuide");
-    assert.equal(view.root.findAllByType("textarea").length, 1, "Mock intro must still keep only one textarea");
+    assert.match(textContent(view.root.findByProps({ "data-testid": "composer-active-skill-pill" })), /模拟面试/);
+    assert.equal(view.root.findAllByProps({ "data-testid": "skill-param-pressure" }).length, 1);
+    assert.equal(view.root.findAllByType("textarea").length, 1, "Mounting /mock skill must keep only one textarea");
   } finally {
     if (view) await act(async () => view.unmount());
     router.dispose();
@@ -285,10 +287,10 @@ test("Blank /chat hides MockInterviewGuide by default and reveals it via Compose
 });
 
 // ============================================================================
-// 3. On-demand Summon Pills: Pressure, Exam Builder, Podcast Popover
+// 3. Composer v5 [+ Add Context] & [/ 技能] 11-Skill Bar Launcher + Exam Toggle
 // ============================================================================
 
-test("Composer Summon Pills toggle Pressure inspector with live RotaryKnob sync, inline Exam config, and Podcast popover", async () => {
+test("Composer v5 separates [+ Add Context] and [/ 技能] 11-Skill bar launcher with zero clutter row, mounts /exam quick params, and toggles inline Exam config", async () => {
   const env = setupEnv();
   globalThis.fetch = async (url) => {
     const path = new URL(String(url), "http://localhost").pathname;
@@ -304,7 +306,7 @@ test("Composer Summon Pills toggle Pressure inspector with live RotaryKnob sync,
           renderExamConfig: () => h("div", { "data-testid": "inline-exam-capsule" }, "Mock Exam Builder"),
         }),
       },
-      { path: "/library/podcasts", element: h("div", null, "Podcasts") },
+      { path: "/settings", element: h("div", null, "Settings") },
     ],
     { initialEntries: ["/chat"] },
   );
@@ -316,82 +318,48 @@ test("Composer Summon Pills toggle Pressure inspector with live RotaryKnob sync,
       view = create(h(RouterProvider, { router }));
     });
 
-    const openPlus = async () => {
-      const plusBtn = view.root.findByProps({ "data-testid": "composer-plus-trigger" });
-      await act(async () => {
-        plusBtn.props.onClick();
-      });
-    };
-
-    // Open + popover -> Pressure chip shows default "压力 · 真实"
-    await openPlus();
-    const pressureBtn = () => findButtonByText(view.root, /压力\s*·/);
-    assert.match(textContent(pressureBtn()), /压力\s*·\s*真实/);
-    assert.equal(
-      view.root.findByProps({ className: "ia-chat-workspace" }).props["data-inspector-open"],
-      "false",
-    );
-
-    // Click Pressure chip -> opens ContextInspector on "pressure" tab with RotaryKnob & HardwareToggle
+    // Click [+ 添加上下文] -> opens Add Context popover with multimodal status bar
     await act(async () => {
-      pressureBtn().props.onClick();
+      view.root.findByProps({ "data-testid": "composer-plus-trigger" }).props.onClick();
     });
-    assert.equal(
-      view.root.findByProps({ className: "ia-chat-workspace" }).props["data-inspector-open"],
-      "true",
-    );
-    const inspector = view.root.findByProps({ className: "ia-inspector" });
-    assert.equal(inspector.props["data-inspector-tab"], "pressure");
+    assert.equal(view.root.findAllByProps({ "data-testid": "composer-add-context-popover" }).length, 1);
+    assert.equal(view.root.findAllByProps({ "data-testid": "add-context-multimodal-bar" }).length, 1);
 
-    // Rotate knob to "stress" via detent button -> persists & reflects inside + popover
-    const stressDetent = inspector
-      .findAllByType("button")
-      .find((b) => String(b.props.className ?? "").includes("cp-knob-detent-btn") && /压力/.test(textContent(b)));
-    assert.ok(stressDetent, "Expected Stress detent button inside RotaryKnob");
+    // Click [/ 技能] -> swaps to 11-Skill single-column horizontal bar popover with ZERO .ia-minimal-secondary-row
     await act(async () => {
-      stressDetent.props.onClick();
+      view.root.findByProps({ "data-testid": "composer-skills-trigger" }).props.onClick();
     });
-    assert.equal(env.localStorage.getItem(workspaceStorageKey("cp-interviewer-pressure")), "stress");
+    assert.equal(view.root.findAllByProps({ "data-testid": "composer-add-context-popover" }).length, 0);
+    const skillPopover = view.root.findByProps({ "data-testid": "composer-trigger-popover" });
+    assert.equal(skillPopover.findAllByProps({ role: "option" }).length, 11, "Skill launcher must display all 11 built-in skills");
+    assert.equal(findAllByClass(skillPopover, "ia-minimal-secondary-row").length, 0, "Zero bottom secondary clutter row");
 
-    // Toggle HardwareToggle for follow-up interruptions -> persists
-    const hwToggle = inspector.findByProps({ role: "switch" });
-    assert.equal(hwToggle.props["aria-checked"], false);
-    await act(async () => {
-      hwToggle.props.onClick();
-    });
-    assert.equal(inspector.findByProps({ role: "switch" }).props["aria-checked"], true);
-    assert.equal(env.localStorage.getItem(workspaceStorageKey("cp-interviewer-interrupt")), "1");
-
-    // Reopen + popover -> shows updated "压力 · 压力" and clicking closes inspector
-    await openPlus();
-    assert.match(textContent(pressureBtn()), /压力\s*·\s*压力/);
-    await act(async () => {
-      pressureBtn().props.onClick();
-    });
-    assert.equal(view.root.findAllByProps({ className: "ia-inspector" }).length, 0);
-
-    // Open + popover -> Exam tool summons inline Exam Config, and toggles off cleanly
+    // Pick /exam -> mounts active skill pill + quick params, and exam form button toggles inline Exam Config
     assert.equal(view.root.findAllByProps({ "data-testid": "inline-exam-capsule" }).length, 0);
-    await openPlus();
     await act(async () => {
       view.root.findByProps({ "data-testid": "composer-tool-exam" }).props.onClick();
+    });
+    assert.match(textContent(view.root.findByProps({ "data-testid": "composer-active-skill-pill" })), /AI 实时出卷/);
+    assert.equal(view.root.findAllByProps({ "data-testid": "skill-param-question_count" }).length, 1);
+
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "skill-open-exam-panel" }).props.onClick();
     });
     assert.equal(view.root.findAllByProps({ "data-testid": "inline-exam-capsule" }).length, 1);
-    await openPlus();
     await act(async () => {
-      view.root.findByProps({ "data-testid": "composer-tool-exam" }).props.onClick();
+      view.root.findByProps({ "data-testid": "skill-open-exam-panel" }).props.onClick();
     });
     assert.equal(view.root.findAllByProps({ "data-testid": "inline-exam-capsule" }).length, 0);
 
-    // Open + popover -> contains direct link to /library/podcasts and dismisses on Escape
-    await openPlus();
-    const popover = view.root.findByProps({ "data-testid": "composer-trigger-popover" });
-    const podcastLink = popover.findAllByType("a").find((a) => String(a.props.href ?? "").includes("/library/podcasts"));
-    assert.ok(podcastLink, "Minimal + popover must link to /library/podcasts");
+    // Reopen [/ 技能] popover and dismiss on Escape
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "composer-skills-trigger" }).props.onClick();
+    });
+    assert.equal(view.root.findAllByProps({ "data-testid": "composer-trigger-popover" }).length, 1);
     await act(async () => {
       env.viewport.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
     });
-    assert.equal(view.root.findAllByProps({ "data-testid": "composer-trigger-popover" }).length, 0, "Escape must close + popover");
+    assert.equal(view.root.findAllByProps({ "data-testid": "composer-trigger-popover" }).length, 0, "Escape must close skill popover");
   } finally {
     if (view) await act(async () => view.unmount());
     router.dispose();
@@ -400,50 +368,62 @@ test("Composer Summon Pills toggle Pressure inspector with live RotaryKnob sync,
 });
 
 // ============================================================================
-// 4. ContextInspector: 4 tabs, live badge, backdrop drag-out, Escape, focus restore
+// 4. ContextInspector: Pure 2-Tab (Prompt Assembly + Trace), Evict, Escape, Focus Restore
 // ============================================================================
 
-test("ContextInspector switches all 4 tabs, shows pending memory badge, guards drag-out backdrop, handles Escape, and restores overlay focus", async () => {
+test("ContextInspector renders pure 2-tab Prompt Assembly & Execution Trace, evicts memory via DELETE /memory/{id}, guards drag-out backdrop, handles Escape, and restores overlay focus", async () => {
   const env = setupEnv({ mobileOverlay: true });
   const triggerBtn = new FocusableElement();
   globalThis.document.activeElement = triggerBtn;
 
-  globalThis.fetch = async (url) => {
+  const deletedMemoryPaths = [];
+  globalThis.fetch = async (url, options = {}) => {
     const path = new URL(String(url), "http://localhost").pathname;
-    if (path.endsWith("/memory")) {
-      return Response.json({
-        items: [
-          { id: 10, mtype: "UserFact", content: "Targeting Staff AI Engineer", status: "CANDIDATE", source: "user_statement" },
-          { id: 11, mtype: "UserFact", content: "Prefers concise feedback", status: "ACTIVE", source: "user_statement" },
-        ],
-      });
+    if (path.includes("/memory/") && (options.method || "GET").toUpperCase() === "DELETE") {
+      deletedMemoryPaths.push(path);
+      return Response.json({ ok: true });
     }
-    if (path.endsWith("/memory-candidates")) return Response.json({ items: [] });
     return Response.json({ items: [] });
   };
 
-  let currentTab = "memory";
+  let currentTab = "prompt";
   let isOpen = true;
-  let pendingCount = 0;
-  let currentPressure = "realistic";
-  let currentInterrupt = false;
   let closeCalls = 0;
 
   const sampleMessage = {
     id: 42,
     role: "assistant",
-    agent_role: "interviewer",
+    agent_role: "coach",
     request_id: "req-42",
-    content: "## Retrieval Tradeoffs\n\nHybrid search improves recall.\n```study-blocks\n[]\n```",
+    content: "## Retrieval Tradeoffs\n\nHybrid search improves recall.",
     status: "completed",
     attempt: 1,
-    action: "interview",
+    action: "explain",
     model: "gpt-4.1-mini",
     sources: [{ kind: "repo", id: 1, label: "retriever.py", text: "BM25 + dense vector fusion" }],
     trace: {
       stage: "completed",
       model: "gpt-4.1-mini",
       totalMs: 1420,
+      prefix_cache: { prompt_tokens: 1800, cached_tokens: 1200, cache_hit_rate: 0.67 },
+      prompt_assembly_snapshot: {
+        total_tokens: 1850,
+        prefix_cache_tokens: 1200,
+        prefix_sha256: "abcdef1234567890",
+        turn_profile: "single_question_conceptual",
+        layer0_blocks: [
+          { kind: "base_system_prompt", label: "核心系统角色与安全契约", tokens: 900, cache_stable: true },
+          { kind: "core_identity_rules", label: "核心身份与常驻规则", tokens: 300, cache_stable: true },
+        ],
+        layer1_injected: [
+          { kind: "semantic_memory", label: "相关记忆 · UserFact: Targeting Staff AI Engineer", tokens: 120, score: 0.88, source_id: "10", tier: "long_term", mtype: "UserFact" },
+        ],
+        layer2_available_tools: ["get_study_plan_status", "get_project_dossier"],
+        layer2_tool_pulls: [],
+        skipped_blocks: [
+          { kind: "study_plan", label: "每日学习计划", reason: "single_question_turn_gated", saved_tokens: 460, source_id: "study_plan" },
+        ],
+      },
       steps: [
         { label: "Retrieve context", stage: "retrieving", durationMs: 320 },
         { label: "Draft answer", stage: "generating", durationMs: 1100 },
@@ -467,24 +447,7 @@ test("ContextInspector switches all 4 tabs, shows pending memory badge, guards d
           isOpen = false;
           view.update(renderInspector());
         },
-        sources: sampleMessage.sources,
-        memoryRefreshKey: 0,
-        pendingMemoryCount: pendingCount,
-        onPendingCountChange: (count) => {
-          pendingCount = count;
-          view.update(renderInspector());
-        },
         inspectedMessage: sampleMessage,
-        pressure: currentPressure,
-        onPressureChange: (next) => {
-          currentPressure = next;
-          view.update(renderInspector());
-        },
-        interruptEnabled: currentInterrupt,
-        onInterruptEnabledChange: (next) => {
-          currentInterrupt = next;
-          view.update(renderInspector());
-        },
       }),
     );
 
@@ -495,28 +458,30 @@ test("ContextInspector switches all 4 tabs, shows pending memory badge, guards d
       view = create(renderInspector());
     });
 
-    // Memory tab embeds MemoryPanel and surfaces pending badge "1"
-    const memoryTabRadio = view.root
-      .findAllByProps({ role: "radio" })
-      .find((r) => /记忆/.test(textContent(r)));
-    assert.ok(memoryTabRadio, "Expected Memory radio tab");
-    assert.match(textContent(memoryTabRadio), /1/, "Memory tab must show live pending badge");
-    assert.match(textContent(view.toJSON()), /Targeting Staff AI Engineer/);
+    // Pure 2 tabs ONLY: Prompt Assembly & Execution Trace
+    const radios = view.root.findAllByProps({ role: "radio" });
+    assert.equal(radios.length, 2, "ContextInspector must render strictly 2 tabs (Prompt + Trace)");
+    assert.match(textContent(radios[0]), /Prompt 拼装明细/);
+    assert.match(textContent(radios[1]), /执行轨迹/);
 
-    // Switch to Reference tab
-    const refRadio = view.root.findAllByProps({ role: "radio" }).find((r) => /解析/.test(textContent(r)));
+    // Prompt Assembly tab displays Layer 0 cache, Layer 1 memory + Evict button, and skipped Study Plan
+    const promptText = textContent(view.toJSON());
+    assert.match(promptText, /1850 tok/);
+    assert.match(promptText, /Targeting Staff AI Engineer/);
+    assert.match(promptText, /按意图智能跳过项/);
+    assert.match(promptText, /每日学习计划/);
+
+    // One-click Evict invokes DELETE /memory/10
+    const evictBtn = view.root.findByProps({ "data-testid": "evict-memory-10" });
     await act(async () => {
-      refRadio.props.onClick();
+      await evictBtn.props.onClick();
     });
-    const refText = textContent(view.toJSON());
-    assert.match(refText, /Hybrid search improves recall/);
-    assert.match(refText, /retriever\.py/);
-    assert.equal(refText.includes("study-blocks"), false, "Reference tab must strip raw study-blocks fence");
+    assert.equal(deletedMemoryPaths.length, 1);
+    assert.ok(deletedMemoryPaths[0].endsWith("/memory/10"));
 
-    // Switch to Trace tab
-    const traceRadio = view.root.findAllByProps({ role: "radio" }).find((r) => /轨迹/.test(textContent(r)));
+    // Switch to Execution Trace tab
     await act(async () => {
-      traceRadio.props.onClick();
+      radios[1].props.onClick();
     });
     const traceText = textContent(view.toJSON());
     assert.match(traceText, /#42/);
@@ -526,17 +491,13 @@ test("ContextInspector switches all 4 tabs, shows pending memory badge, guards d
     const settingsLink = view.root.findAllByType("a").find((a) => String(a.props.href ?? "") === "/settings");
     assert.ok(settingsLink, "Trace tab must link to /settings Runtime Diagnostics & OTel Trace");
 
-    // Switch to Pressure tab and verify bilingual en mode has zero CJK
-    const pressureRadio = view.root.findAllByProps({ role: "radio" }).find((r) => /压力/.test(textContent(r)));
-    await act(async () => {
-      pressureRadio.props.onClick();
-    });
+    // Bilingual en mode has zero CJK
     await act(async () => {
       setLocale("en");
     });
     const enInspector = textContent(view.toJSON());
-    assert.match(enInspector, /INTERVIEWER PRESSURE/i);
-    assert.match(enInspector, /Allow follow-up interruptions/);
+    assert.match(enInspector, /Prompt Assembly/);
+    assert.match(enInspector, /Execution Trace/);
     assert.equal(/[\u4e00-\u9fff]/.test(enInspector), false, `Found CJK in English ContextInspector: ${enInspector}`);
 
     // Drag-out on backdrop must NOT close
@@ -649,29 +610,33 @@ test("Assistant reply renders collapsed trust bar opening inspector tabs and AIT
     assert.equal(orbWraps.length, 1, "Generating message must render AIThinkingOrb");
     assert.match(textContent(orbWraps[0]), /检索知识库/);
 
-    // Completed message #51 renders minimal 3-action footer + model/duration meta
+    // Completed message #51 renders model/duration meta with "查看当轮 Prompt ↗"
     const replyMeta = view.root.findByProps({ className: "ia-minimal-reply-meta cp-tabular" });
     assert.match(textContent(replyMeta), /gpt-4\.1-mini/);
+    assert.match(textContent(replyMeta), /查看当轮 Prompt ↗/);
 
-    // Open "更多 ···" menu -> click "完整解析" -> opens ContextInspector on reference tab for message #51
+    // "更多 ···" menu contains Practice/Quiz ONLY — ZERO "完整解析" or "执行轨迹"
     const moreBtn = view.root.findByProps({ "aria-label": "更多操作" });
     await act(async () => {
       moreBtn.props.onClick();
     });
-    const openRefBtn = findButtonByText(view.root, /完整解析/);
-    assert.ok(openRefBtn, "Expected Full reference menu item on assistant message");
-    await act(async () => {
-      openRefBtn.props.onClick();
-    });
-    assert.equal(view.root.findByProps({ className: "ia-inspector" }).props["data-inspector-tab"], "reference");
-    assert.match(textContent(view.root.findByProps({ className: "ia-inspector" })), /Hybrid search blends BM25/);
+    const moreMenu = view.root.findByProps({ role: "menu" });
+    assert.equal(/完整解析|执行轨迹/.test(textContent(moreMenu)), false, "More menu must NOT contain Full reference or Execution trace");
 
-    // Clicking model meta opens ContextInspector on trace tab for message #51
+    // Clicking reply metadata footer opens ContextInspector on Prompt Assembly tab pinned to message #51
     await act(async () => {
       replyMeta.props.onClick();
     });
-    assert.equal(view.root.findByProps({ className: "ia-inspector" }).props["data-inspector-tab"], "trace");
+    assert.equal(view.root.findByProps({ className: "ia-inspector" }).props["data-inspector-tab"], "prompt");
     assert.match(textContent(view.root.findByProps({ className: "ia-inspector" })), /#51/);
+
+    // Switching to Trace tab shows message #51 execution trace
+    const traceRadio = view.root.findAllByProps({ role: "radio" }).find((r) => /执行轨迹/.test(textContent(r)));
+    await act(async () => {
+      traceRadio.props.onClick();
+    });
+    assert.equal(view.root.findByProps({ className: "ia-inspector" }).props["data-inspector-tab"], "trace");
+    assert.match(textContent(view.root.findByProps({ className: "ia-inspector" })), /Retrieve notes/);
   } finally {
     if (view) await act(async () => view.unmount());
     router.dispose();
@@ -725,16 +690,16 @@ test("Composer slash menu supports ArrowDown/ArrowUp/Enter/Escape keyboard navig
     });
     assert.equal(entries()[0].props["aria-selected"], true);
 
-    // Filter to "/inter" -> Enter executes highlighted role ("interviewer") and clears slash text
+    // Filter to "/grill" -> Enter mounts highlighted /grill skill pill with quick params and clears slash text
     await act(async () => {
-      inputEl().props.onChange({ target: { value: "/inter" } });
+      inputEl().props.onChange({ target: { value: "/grill" } });
     });
     await act(async () => {
       inputEl().props.onKeyDown({ key: "Enter", nativeEvent: {}, preventDefault() {} });
     });
     assert.equal(inputEl().props.value, "");
     assert.equal(findAllByClass(view.root, "ia-chat-palette").length, 0);
-    assert.match(textContent(view.root.findByProps({ className: "ia-chat-selected" })), /面试官/);
+    assert.match(textContent(view.root.findByProps({ "data-testid": "composer-active-skill-pill" })), /极限追问拷打/);
 
     // Reopen with "/" and close with Escape
     await act(async () => {
@@ -881,11 +846,11 @@ test("Mock Interview answer phase renders EXACTLY ONE textarea across ChatWorksp
       assert.ok(ALLOWED_MESSAGE_KEYS.has(key), `Unexpected extra JSON field in POST /messages: ${key}`);
     }
 
-    // Dispatching topbar "interview-memory-open" opens ContextInspector on memory tab
+    // Dispatching topbar "interview-prompt-inspector-toggle" opens ContextInspector on prompt tab
     await act(async () => {
-      env.viewport.dispatchEvent(new CustomEvent("interview-memory-open"));
+      env.viewport.dispatchEvent(new CustomEvent("interview-prompt-inspector-toggle"));
     });
-    assert.equal(view.root.findByProps({ className: "ia-inspector" }).props["data-inspector-tab"], "memory");
+    assert.equal(view.root.findByProps({ className: "ia-inspector" }).props["data-inspector-tab"], "prompt");
   } finally {
     if (view) await act(async () => view.unmount());
     router.dispose();
@@ -1583,23 +1548,23 @@ test("ChatWorkspace allows switching Composer mode back to chat after completed 
     // Completed mock run keeps composer unlocked in standard chat mode (no mock-answer trap)
     assert.equal(findAllByClass(view.root, "ia-composer-mock-strip").length, 0, "Completed mock run must not trap Composer in mock answer mode");
 
-    // Open exam builder via + popover -> renders inline exam pod
+    // Open exam builder via / Skills popover -> mount /exam -> expand inline exam pod
     await act(async () => {
-      view.root.findByProps({ "data-testid": "composer-plus-trigger" }).props.onClick();
+      view.root.findByProps({ "data-testid": "composer-skills-trigger" }).props.onClick();
     });
     await act(async () => {
       view.root.findByProps({ "data-testid": "composer-tool-exam" }).props.onClick();
+    });
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "skill-open-exam-panel" }).props.onClick();
     });
     assert.equal(view.root.findAllByProps({ "data-testid": "exam-cap" }).length, 1);
 
-    // Toggle exam builder again via + popover -> dismisses exam panel cleanly
+    // Toggle exam builder again -> dismisses exam panel cleanly
     await act(async () => {
-      view.root.findByProps({ "data-testid": "composer-plus-trigger" }).props.onClick();
+      view.root.findByProps({ "data-testid": "skill-open-exam-panel" }).props.onClick();
     });
-    await act(async () => {
-      view.root.findByProps({ "data-testid": "composer-tool-exam" }).props.onClick();
-    });
-    assert.equal(view.root.findAllByProps({ "data-testid": "exam-cap" }).length, 0, "Toggling exam tool again must dismiss exam panel");
+    assert.equal(view.root.findAllByProps({ "data-testid": "exam-cap" }).length, 0, "Toggling exam form again must dismiss exam panel");
   } finally {
     if (view) await act(async () => view.unmount());
     router.dispose();

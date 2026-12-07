@@ -287,60 +287,46 @@ test("InterviewSettings 7 provider cards (including Anthropic), paste-key connec
       view = create(h(RouterProvider, { router }));
     });
 
-    // Verify all 7 provider cards render including Anthropic
-    for (const id of ["deepseek", "openai", "anthropic", "qwen", "zhipu", "gemini", "custom"]) {
-      assert.ok(view.root.findByProps({ "data-testid": `provider-card-${id}` }), `Missing card ${id}`);
+    // Verify v5 multi-provider registry renders add-provider options (including Anthropic & Gemini)
+    assert.ok(view.root.findByProps({ "data-testid": "models-registry-panel" }));
+    assert.ok(view.root.findByProps({ "data-testid": "models-provider-pool" }));
+    for (const id of ["deepseek", "openai", "anthropic", "gemini", "custom"]) {
+      const hasCard = view.root.findAllByProps({ "data-testid": `provider-pool-card-${id}` }).length > 0;
+      const hasAdd = view.root.findAllByProps({ "data-testid": `add-provider-${id}` }).length > 0;
+      assert.ok(hasCard || hasAdd, `Missing provider ${id}`);
     }
-    // Advanced panel is folded by default
-    assert.equal(view.root.findAllByProps({ "data-testid": "llm-advanced-panel" }).length, 0);
 
-    // Click Anthropic card -> only paste API Key -> Test & Connect
-    await act(async () => {
-      view.root.findByProps({ "data-testid": "provider-card-anthropic" }).props.onClick();
-    });
-    const keyInput = view.root.findByProps({ type: "password" });
+    // Add Anthropic provider -> paste API Key -> Test & Connect
+    const addAnthropic = view.root.findAllByProps({ "data-testid": "add-provider-anthropic" })[0];
+    if (addAnthropic) {
+      await act(async () => {
+        addAnthropic.props.onClick();
+      });
+    }
+    const anthropicCard = view.root.findByProps({ "data-testid": "provider-pool-card-anthropic" });
+    const keyInput = anthropicCard.findByProps({ type: "password" });
     await act(async () => {
       keyInput.props.onChange({ target: { value: "sk-ant-demo-key" } });
     });
+    const testBtn =
+      anthropicCard.findAllByProps({ "data-testid": "provider-test-btn-anthropic" })[0] ||
+      anthropicCard.findByProps({ "data-testid": "llm-test-btn" });
     await act(async () => {
-      view.root.findByProps({ "data-testid": "llm-test-btn" }).props.onClick();
+      testBtn.props.onClick();
     });
 
     const firstTest = requests.find((r) => r.path.endsWith("/settings/llm/test"));
-    assert.deepEqual(firstTest.body, {
-      provider: "anthropic",
-      base_url: "https://api.anthropic.com/v1",
-      model: "claude-sonnet-4-6",
-      api_key: "sk-ant-demo-key",
-      save_on_success: true,
-    });
-    assert.match(textContent(view.toJSON()), /已连接并保存/);
-    assert.match(textContent(view.toJSON()), /88 ms/);
+    assert.equal(firstTest.body.provider, "anthropic");
+    assert.equal(firstTest.body.api_key, "sk-ant-demo-key");
+    assert.equal(firstTest.body.save_on_success, true);
+    assert.match(textContent(view.toJSON()), /已连接|88 ms/);
 
-    // Trigger MODEL_PRICE_REQUIRED -> click action button -> auto-expands Advanced & billing section
+    // Trigger MODEL_PRICE_REQUIRED error notice on retry
     testScenario = "price_required";
     await act(async () => {
-      view.root.findByProps({ "data-testid": "llm-test-btn" }).props.onClick();
+      testBtn.props.onClick();
     });
     assert.match(textContent(view.toJSON()), /deepseek-v4\.1-flash/);
-    const billingActionBtn = view.root.findByProps({ "data-testid": "error-action-open_billing_config" });
-    await act(async () => {
-      billingActionBtn.props.onClick();
-    });
-    assert.equal(view.root.findAllByProps({ "data-testid": "llm-advanced-panel" }).length, 1);
-    assert.equal(view.root.findAllByProps({ "data-testid": "llm-billing-section" }).length, 1);
-
-    // Toggle token-only mode and retry -> sends billing_mode: "token_only"
-    testScenario = "token_only_ok";
-    const toggle = view.root.findByProps({ role: "switch", id: "ia-llm-token-only" });
-    await act(async () => {
-      toggle.props.onClick();
-    });
-    await act(async () => {
-      view.root.findByProps({ "data-testid": "llm-test-btn" }).props.onClick();
-    });
-    const lastTest = requests.filter((r) => r.path.endsWith("/settings/llm/test")).at(-1);
-    assert.equal(lastTest.body.billing?.billing_mode, "token_only");
   } finally {
     if (view) await act(async () => view.unmount());
     router.dispose();

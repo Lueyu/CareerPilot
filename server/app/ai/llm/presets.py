@@ -12,6 +12,9 @@ class PresetModel:
     input_cny_per_million: str
     output_cny_per_million: str
     recommended: bool = False
+    vision: bool = False
+    native_pdf: bool = False
+    reasoning: bool = False
 
 
 @dataclass(frozen=True)
@@ -42,7 +45,7 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         docs_url="https://platform.deepseek.com/api_keys",
         models=(
             PresetModel("deepseek-chat", "DeepSeek Chat (V3)", "2", "8", recommended=True),
-            PresetModel("deepseek-reasoner", "DeepSeek Reasoner (R1)", "4", "16"),
+            PresetModel("deepseek-reasoner", "DeepSeek Reasoner (R1)", "4", "16", reasoning=True),
         ),
     ),
     ProviderPreset(
@@ -55,12 +58,12 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         key_placeholder="sk-proj-...",
         docs_url="https://platform.openai.com/api-keys",
         models=(
-            PresetModel("gpt-4.1-mini", "GPT-4.1 mini", "3", "12", recommended=True),
-            PresetModel("gpt-4.1", "GPT-4.1", "15", "60"),
-            PresetModel("gpt-4o-mini", "GPT-4o mini", "1.1", "4.4"),
-            PresetModel("gpt-4o", "GPT-4o", "18", "72"),
-            PresetModel("gpt-5-mini", "GPT-5 mini", "2", "15"),
-            PresetModel("gpt-5", "GPT-5", "9", "72"),
+            PresetModel("gpt-4.1-mini", "GPT-4.1 mini", "3", "12", recommended=True, vision=True, native_pdf=True),
+            PresetModel("gpt-4.1", "GPT-4.1", "15", "60", vision=True, native_pdf=True),
+            PresetModel("gpt-4o-mini", "GPT-4o mini", "1.1", "4.4", vision=True),
+            PresetModel("gpt-4o", "GPT-4o", "18", "72", vision=True, native_pdf=True),
+            PresetModel("gpt-5-mini", "GPT-5 mini", "2", "15", vision=True, native_pdf=True, reasoning=True),
+            PresetModel("gpt-5", "GPT-5", "9", "72", vision=True, native_pdf=True, reasoning=True),
         ),
     ),
     ProviderPreset(
@@ -73,10 +76,12 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         key_placeholder="sk-ant-...",
         docs_url="https://console.anthropic.com/settings/keys",
         models=(
-            PresetModel("claude-sonnet-4-6", "Claude Sonnet 4.6", "22", "110", recommended=True),
-            PresetModel("claude-sonnet-4-5", "Claude Sonnet 4.5", "22", "110"),
-            PresetModel("claude-haiku-4-5", "Claude Haiku 4.5", "7.5", "37.5"),
-            PresetModel("claude-opus-4-6", "Claude Opus 4.6", "110", "550"),
+            PresetModel("claude-sonnet-4-6", "Claude Sonnet 4.6", "22", "110", recommended=True, vision=True, native_pdf=True, reasoning=True),
+            PresetModel("claude-sonnet-4", "Claude Sonnet 4", "22", "110", vision=True, native_pdf=True, reasoning=True),
+            PresetModel("claude-sonnet-4-5", "Claude Sonnet 4.5", "22", "110", vision=True, native_pdf=True, reasoning=True),
+            PresetModel("claude-3-7-sonnet", "Claude 3.7 Sonnet", "22", "110", vision=True, native_pdf=True, reasoning=True),
+            PresetModel("claude-haiku-4-5", "Claude Haiku 4.5", "7.5", "37.5", vision=True, native_pdf=True),
+            PresetModel("claude-opus-4-6", "Claude Opus 4.6", "110", "550", vision=True, native_pdf=True, reasoning=True),
         ),
     ),
     ProviderPreset(
@@ -92,7 +97,7 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
             PresetModel("qwen-plus", "Qwen Plus", "0.8", "2", recommended=True),
             PresetModel("qwen-turbo", "Qwen Turbo", "0.3", "0.6"),
             PresetModel("qwen-max", "Qwen Max", "2.4", "9.6"),
-            PresetModel("qwq-plus", "QwQ Plus", "1.6", "4"),
+            PresetModel("qwq-plus", "QwQ Plus", "1.6", "4", reasoning=True),
         ),
     ),
     ProviderPreset(
@@ -121,9 +126,9 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         key_placeholder="AIza...",
         docs_url="https://aistudio.google.com/apikey",
         models=(
-            PresetModel("gemini-2.5-flash", "Gemini 2.5 Flash", "1.1", "4.4", recommended=True),
-            PresetModel("gemini-2.5-pro", "Gemini 2.5 Pro", "9.5", "72"),
-            PresetModel("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "0.75", "3"),
+            PresetModel("gemini-2.5-flash", "Gemini 2.5 Flash", "1.1", "4.4", recommended=True, vision=True, native_pdf=True),
+            PresetModel("gemini-2.5-pro", "Gemini 2.5 Pro", "9.5", "72", vision=True, native_pdf=True, reasoning=True),
+            PresetModel("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "0.75", "3", vision=True, native_pdf=True),
         ),
     ),
     ProviderPreset(
@@ -200,6 +205,101 @@ def detect_preset_id(provider: str | None, base_url: str | None) -> str:
     return "custom"
 
 
+_VISION_HEURISTICS = (
+    "gpt-4o",
+    "gpt-4.1",
+    "gpt-4.5",
+    "gpt-5",
+    "o1",
+    "o3",
+    "o4",
+    "gemini-",
+    "claude-3",
+    "claude-4",
+    "claude-sonnet-4",
+    "claude-opus-4",
+    "claude-haiku-4",
+    "qwen-vl",
+    "qwen2-vl",
+    "qwen2.5-vl",
+    "qwen3-vl",
+    "glm-4v",
+    "glm-4.5v",
+    "doubao-vision",
+    "step-1v",
+    "pixtral",
+    "llava",
+    "internvl",
+)
+
+_NATIVE_PDF_HEURISTICS = (
+    "gemini-",
+    "claude-3-5",
+    "claude-3-7",
+    "claude-4",
+    "claude-sonnet-4",
+    "claude-opus-4",
+    "claude-haiku-4",
+    "gpt-4.1",
+    "gpt-4o",
+    "gpt-5",
+)
+
+_REASONING_HEURISTICS = (
+    "reasoner",
+    "deepseek-r1",
+    "-r1",
+    "qwq",
+    "thinking",
+    "gemini-2.5-pro",
+    "claude-3-7",
+    "claude-sonnet-4",
+    "claude-opus-4",
+    "gpt-5",
+)
+
+
+def _bare_model_id(model_id: str | None) -> str:
+    raw = str(model_id or "").strip()
+    if "::" in raw:
+        raw = raw.split("::", 1)[1].strip()
+    return raw
+
+
+def model_capabilities_for(model_id: str | None) -> dict[str, bool]:
+    """Return canonical `{vision, native_pdf, reasoning}` flags for a preset or custom model ID."""
+    bare = _bare_model_id(model_id).lower()
+    if not bare:
+        return {"vision": False, "native_pdf": False, "reasoning": False}
+    candidates = [bare]
+    if "/" in bare:
+        candidates.append(bare.rsplit("/", 1)[1].strip())
+
+    for cand in candidates:
+        for preset in PROVIDER_PRESETS:
+            for item in preset.models:
+                if item.id.lower() == cand:
+                    return {
+                        "vision": bool(item.vision),
+                        "native_pdf": bool(item.native_pdf),
+                        "reasoning": bool(item.reasoning),
+                    }
+
+    target = candidates[-1]
+    vision = any(tok in target for tok in _VISION_HEURISTICS)
+    native_pdf = any(tok in target for tok in _NATIVE_PDF_HEURISTICS) and "gpt-4o-mini" not in target
+    reasoning = (
+        any(tok in target for tok in _REASONING_HEURISTICS)
+        or target in {"o1", "o3", "o4"}
+        or target.startswith(("o1-", "o3-", "o4-"))
+    )
+    return {
+        "vision": vision,
+        "native_pdf": native_pdf,
+        "reasoning": reasoning,
+    }
+
+
 def serialize_presets() -> list[dict[str, Any]]:
     return [
         {
@@ -219,6 +319,14 @@ def serialize_presets() -> list[dict[str, Any]]:
                     "input_cny_per_million": m.input_cny_per_million,
                     "output_cny_per_million": m.output_cny_per_million,
                     "recommended": m.recommended,
+                    "vision": m.vision,
+                    "native_pdf": m.native_pdf,
+                    "reasoning": m.reasoning,
+                    "capabilities": {
+                        "vision": m.vision,
+                        "native_pdf": m.native_pdf,
+                        "reasoning": m.reasoning,
+                    },
                 }
                 for m in p.models
             ],

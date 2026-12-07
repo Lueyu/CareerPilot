@@ -1,37 +1,34 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type TracesData, workspaceStorageKey } from "../../api/client";
-import StudyMarkdown from "../../components/StudyMarkdown";
+import { Pin, Trash2 } from "lucide-react";
+import { api, type TracesData } from "../../api/client";
 import GenAISpanTree, {
   buildClientOtlpBundle,
   type OTelSpanNode,
   triggerOtlpDownload,
 } from "../../components/observability/GenAISpanTree";
+import { useWorkspaceSession } from "../../components/WorkspaceLogin";
 import { useLocale, useT } from "../../i18n";
 import { Icon } from "../kit/Icon";
-import { anchorStepForDetent, detentIndexForGearStep, RotaryKnob } from "../kit/RotaryKnob";
-import { HardwareToggle, LiquidSegmented } from "../kit/TactileControls";
-import { useWorkspaceSession } from "../../components/WorkspaceLogin";
-import { KnowledgeCitationCard } from "../library/KnowledgeCitationCard";
-import { MemoryPanel } from "./MemoryPanel";
-import { roles, type ChatSource, type InterviewerPressure, type Message } from "./model";
+import { LiquidSegmented } from "../kit/TactileControls";
+import {
+  roles,
+  type ChatSource,
+  type Message,
+  type PromptAssemblyLayer1Item,
+  type PromptAssemblySkippedBlock,
+} from "./model";
 
-export type InspectorTab = "memory" | "reference" | "trace" | "pressure";
+export type InspectorTab = "prompt" | "trace";
 
 interface ContextInspectorProps {
   open: boolean;
   tab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
   onClose: () => void;
-  sources: ChatSource[];
-  memoryRefreshKey: number;
-  pendingMemoryCount: number;
-  onPendingCountChange: (count: number) => void;
   inspectedMessage?: Message;
-  pressure: InterviewerPressure;
-  onPressureChange: (pressure: InterviewerPressure) => void;
-  interruptEnabled: boolean;
-  onInterruptEnabledChange: (enabled: boolean) => void;
+  onMemoryEvicted?: (memoryId: number) => void;
+  sources?: ChatSource[];
 }
 
 const FOCUSABLE_SELECTOR =
@@ -40,7 +37,7 @@ const FOCUSABLE_SELECTOR =
 const HIGHER_MODAL_SELECTOR =
   "dialog[open], .cp-cmdk-dialog, .cp-dialog-panel, .ia-drawer, .modal-mask";
 
-const DOCKED_POPOVER_SELECTOR = ".ia-podcast-popover, .ia-chat-palette";
+const DOCKED_POPOVER_SELECTOR = ".ia-podcast-popover, .ia-chat-palette, .cp-model-picker-menu";
 
 type Focusable = { focus: () => void; isConnected?: boolean };
 
@@ -75,35 +72,99 @@ function formatDuration(ms?: number): string {
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
-function cleanMessageProse(content: string): string {
-  return content.split(/(?:^|\n)```study-blocks\s*(?:\n|$)/, 1)[0].trim();
+function parseNumericMemoryId(sourceId?: string | null): number | null {
+  if (!sourceId) return null;
+  const m = /^(?:mem:)?(\d+)$/.exec(String(sourceId).trim());
+  if (!m) return null;
+  const id = Number(m[1]);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-const PRESSURE_GEAR_STEPS = 25;
-const PRESSURE_STEP_KEY = "cp-pressure-gear-step";
-const PRESSURE_TIERS: readonly InterviewerPressure[] = ["gentle", "realistic", "stress"];
-
-function readInitialPressureStep(pressure: InterviewerPressure): number {
-  const tierIdx = Math.max(0, PRESSURE_TIERS.indexOf(pressure));
-  try {
-    if (typeof window !== "undefined" && window.localStorage) {
-      const stored = window.localStorage.getItem(workspaceStorageKey(PRESSURE_STEP_KEY));
-      if (stored !== null && stored.trim() !== "") {
-        const raw = Number(stored);
-        if (
-          Number.isInteger(raw) &&
-          raw >= 0 &&
-          raw < PRESSURE_GEAR_STEPS &&
-          detentIndexForGearStep(raw, PRESSURE_GEAR_STEPS, PRESSURE_TIERS.length) === tierIdx
-        ) {
-          return raw;
-        }
-      }
-    }
-  } catch {
-    // Ignore restricted storage environments.
+function formatTurnProfile(profile: string | undefined, english: boolean): string {
+  switch (profile) {
+    case "single_question_conceptual":
+      return english ? "Single-Question Concept" : "单题概念精讲";
+    case "interview_or_project":
+      return english ? "Interview / Project Deep-Dive" : "面试 / 项目深挖";
+    case "planning_or_benchmark":
+      return english ? "Prep Plan & Benchmark" : "备战计划与对标";
+    case "general_coaching":
+      return english ? "General Coaching" : "通用备战辅导";
+    default:
+      return profile || (english ? "Standard Turn" : "标准对话轮次");
   }
-  return anchorStepForDetent(tierIdx, PRESSURE_TIERS.length, PRESSURE_GEAR_STEPS);
+}
+
+function formatLayer1KindTag(item: PromptAssemblyLayer1Item, english: boolean): string {
+  if (item.kind === "semantic_memory") {
+    if (item.tier === "short_term") return english ? "Short-Term Memory" : "短期工作记忆";
+    if (item.tier === "core") return english ? "Core Identity" : "核心身份";
+    return english ? "Long-Term Memory" : "长期记忆";
+  }
+  if (item.kind === "explicit_context") {
+    return english ? "@Context" : "@显式上下文";
+  }
+  if (item.kind === "skill_directive") {
+    return english ? "Skill Directive" : "技能指令";
+  }
+  if (item.kind === "study_plan_snapshot") {
+    return english ? "Study Plan" : "备战计划";
+  }
+  if (item.kind === "competency_gap_summary") {
+    return english ? "Competency Gaps" : "能力短板";
+  }
+  if (item.kind === "project_dossier") {
+    return english ? "Project Dossier" : "项目档案";
+  }
+  if (item.kind === "target_jd") {
+    return english ? "Target JD" : "目标 JD";
+  }
+  if (item.kind === "pressure_directive") {
+    return english ? "Pressure Mode" : "压力指令";
+  }
+  return item.kind;
+}
+
+function formatSkipReason(block: PromptAssemblySkippedBlock, english: boolean): string {
+  const raw = block.reason || "";
+  if (raw === "single_question_turn_gated") {
+    return english
+      ? "Skipped on single-question conceptual turn to prevent distraction"
+      : "单题概念精讲轮次，按意图门控跳过每日计划";
+  }
+  if (raw === "interview_turn_skips_daily_calendar") {
+    return english
+      ? "Skipped daily study calendar during live interview turn"
+      : "模拟面试轮次，自动跳过每日学习日程";
+  }
+  if (raw === "unrelated_to_single_question_turn") {
+    return english
+      ? "Unrelated to this single conceptual question"
+      : "与当前单题无关，按意图门控跳过";
+  }
+  if (raw === "not_interview_turn") {
+    return english
+      ? "Skipped because this turn is not an interview round"
+      : "非模拟面试轮次，未注入压力指令";
+  }
+  if (raw === "not_needed_for_turn_intent") {
+    return english
+      ? "Not needed for this turn's detected intent"
+      : "当前对话意图无需该上下文，已智能跳过";
+  }
+  if (raw.startsWith("below_similarity_threshold:")) {
+    const detail = raw.slice("below_similarity_threshold:".length);
+    return english
+      ? `Below semantic similarity floor (${detail})`
+      : `语义相关性低于阈值 (${detail})`;
+  }
+  if (raw.startsWith("top_k_memory_cap:")) {
+    const cap = raw.slice("top_k_memory_cap:".length);
+    return english
+      ? `Trimmed by per-turn top-${cap} memory cap`
+      : `超出单轮 Top-${cap} 记忆数量上限`;
+  }
+  return raw;
 }
 
 export function ContextInspector({
@@ -111,45 +172,21 @@ export function ContextInspector({
   tab,
   onTabChange,
   onClose,
-  sources,
-  memoryRefreshKey,
-  pendingMemoryCount,
-  onPendingCountChange,
   inspectedMessage,
-  pressure,
-  onPressureChange,
-  interruptEnabled,
-  onInterruptEnabledChange,
+  onMemoryEvicted,
 }: ContextInspectorProps) {
   const english = useLocale() === "en";
   const t = useT();
   const label = (zh: string, en: string) => (english ? en : zh);
   const { isDeveloper, accountTier, isOwner } = useWorkspaceSession();
-  const canInspectTrace = isDeveloper || accountTier === "developer" || isOwner;
-  const effectiveTab: InspectorTab = tab === "trace" && !canInspectTrace ? "reference" : tab;
+  const canInspectOtel = isDeveloper || accountTier === "developer" || isOwner;
+  const effectiveTab: InspectorTab = tab === "trace" && canInspectOtel ? "trace" : "prompt";
 
   const [isOverlay, setIsOverlay] = useState<boolean>(() => isOverlayViewport());
-  const [pressureStep, setPressureStep] = useState<number>(() => readInitialPressureStep(pressure));
+  const [evictingIds, setEvictingIds] = useState<Set<number>>(() => new Set());
+  const [evictedIds, setEvictedIds] = useState<Set<number>>(() => new Set());
+  const [evictError, setEvictError] = useState<string>("");
 
-  useEffect(() => {
-    const expectedTier = Math.max(0, PRESSURE_TIERS.indexOf(pressure));
-    setPressureStep((prev) =>
-      detentIndexForGearStep(prev, PRESSURE_GEAR_STEPS, PRESSURE_TIERS.length) === expectedTier
-        ? prev
-        : anchorStepForDetent(expectedTier, PRESSURE_TIERS.length, PRESSURE_GEAR_STEPS),
-    );
-  }, [pressure]);
-
-  const handlePressureStepChange = (nextStep: number) => {
-    setPressureStep(nextStep);
-    try {
-      if (typeof window !== "undefined" && window.localStorage) {
-        window.localStorage.setItem(workspaceStorageKey(PRESSURE_STEP_KEY), String(nextStep));
-      }
-    } catch {
-      // Ignore storage failures.
-    }
-  };
   const panelRef = useRef<HTMLElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const prevFocusRef = useRef<Focusable | null>(null);
@@ -253,10 +290,11 @@ export function ContextInspector({
   const inspectedMessageId = inspectedMessage?.id;
   const traceDbId = inspectedMessage?.trace?.trace_db_id;
   const inlineSpansCount = inspectedMessage?.trace?.spans?.length ?? 0;
+
   useEffect(() => {
     if (
       !open ||
-      !canInspectTrace ||
+      !canInspectOtel ||
       effectiveTab !== "trace" ||
       inspectedMessageId == null ||
       !traceDbId ||
@@ -284,57 +322,14 @@ export function ContextInspector({
       active = false;
       ctrl?.abort();
     };
-  }, [open, canInspectTrace, effectiveTab, inspectedMessageId, traceDbId, inlineSpansCount]);
+  }, [open, canInspectOtel, effectiveTab, inspectedMessageId, traceDbId, inlineSpansCount]);
 
   if (!open) return null;
 
-  const tabs: { value: InspectorTab; label: string; badge?: string }[] = [
-    {
-      value: "memory",
-      label: label("记忆", "Memory"),
-      badge: pendingMemoryCount > 0 ? String(pendingMemoryCount) : undefined,
-    },
-    { value: "reference", label: label("解析", "Reference") },
-    ...(canInspectTrace ? [{ value: "trace" as const, label: label("轨迹", "Trace") }] : []),
-    { value: "pressure", label: label("压力", "Pressure") },
+  const tabs: { value: InspectorTab; label: string }[] = [
+    { value: "prompt", label: label("Prompt 拼装明细", "Prompt Assembly") },
+    ...(canInspectOtel ? [{ value: "trace" as const, label: label("执行轨迹 (Trace)", "Execution Trace") }] : []),
   ];
-
-  const pressureDetents: readonly {
-    value: InterviewerPressure;
-    label: string;
-    shortLabel: string;
-  }[] = [
-    {
-      value: "gentle",
-      label: label("温和引导", "Gentle"),
-      shortLabel: label("温和", "Mild"),
-    },
-    {
-      value: "realistic",
-      label: label("真实面试", "Realistic"),
-      shortLabel: label("真实", "Real"),
-    },
-    {
-      value: "stress",
-      label: label("压力追问", "Stress"),
-      shortLabel: label("压力", "High"),
-    },
-  ];
-
-  const pressureDescription: Record<InterviewerPressure, string> = {
-    gentle: label(
-      "温和引导：注重拆解思路与循序提示，适合初次演练或补齐基础表达。",
-      "Gentle guidance: emphasizes structured hints and collaborative framing for early practice.",
-    ),
-    realistic: label(
-      "真实面试：保持一线技术面试官的节奏，围绕架构取舍、故障排查和项目贡献追问。",
-      "Realistic interview: matches standard technical interview pacing on tradeoffs, debugging, and ownership.",
-    ),
-    stress: label(
-      "压力追问：高频质疑边界条件、容量瓶颈与指标真实性，检验抗压表达与证据严谨度。",
-      "Stress follow-ups: aggressively probes edge cases, bottlenecks, and metric rigor under pressure.",
-    ),
-  };
 
   const roleMeta = inspectedMessage?.agent_role
     ? roles.find((item) => item.id === inspectedMessage.agent_role)
@@ -343,6 +338,7 @@ export function ContextInspector({
     ? t("interview.role." + roleMeta.id)
     : label("面试 AI 助手", "Interview AI assistant");
   const modelName = inspectedMessage?.model || inspectedMessage?.trace?.model || "";
+  const activeSkill = inspectedMessage?.active_skill || inspectedMessage?.trace?.active_skill || "";
   const elapsedMs = inspectedMessage?.trace?.duration_ms ?? inspectedMessage?.trace?.totalMs;
   const ttftMs =
     typeof inspectedMessage?.trace?.latency?.first_visible_body_ms === "number"
@@ -357,6 +353,21 @@ export function ContextInspector({
     typeof prefixCache?.cached_tokens === "number" && prefixCache.cached_tokens > 0
       ? ` (${prefixCache.cached_tokens >= 1000 ? `${(prefixCache.cached_tokens / 1000).toFixed(2)}k` : prefixCache.cached_tokens} tok)`
       : "";
+
+  const snapshot = inspectedMessage?.trace?.prompt_assembly_snapshot ?? null;
+  const layer0Blocks = snapshot?.layer0_blocks ?? [];
+  const layer1Items = snapshot?.layer1_injected ?? [];
+  const skippedBlocks = snapshot?.skipped_blocks ?? [];
+  const layer2Tools = snapshot?.layer2_available_tools ?? [];
+  const layer2Pulls = snapshot?.layer2_tool_pulls ?? [];
+  const totalTokens = snapshot?.total_tokens ?? 0;
+  const prefixTokens = snapshot?.prefix_cache_tokens ?? 0;
+  const layer1Tokens = Math.max(0, totalTokens - prefixTokens);
+  const totalSavedTokens = skippedBlocks.reduce(
+    (sum, item) => sum + (typeof item.saved_tokens === "number" ? item.saved_tokens : 0),
+    0,
+  );
+
   const traceSteps = inspectedMessage?.trace?.steps ?? [];
   const activeHydrated =
     hydratedTrace &&
@@ -382,7 +393,6 @@ export function ContextInspector({
     activeHydrated?.shortCode ||
     inspectedMessage?.trace?.trace_short_code ||
     (inspectedMessage ? `#${inspectedMessage.id}` : undefined);
-  const prose = inspectedMessage ? cleanMessageProse(inspectedMessage.content) : "";
 
   const statusText = (status: Message["status"]) => {
     if (status === "completed") return label("已完成", "Completed");
@@ -390,6 +400,25 @@ export function ContextInspector({
     if (status === "interrupted") return label("已停止", "Interrupted");
     return label("失败", "Failed");
   };
+
+  async function handleEvictMemory(memId: number) {
+    if (evictingIds.has(memId) || evictedIds.has(memId)) return;
+    setEvictError("");
+    setEvictingIds((prev) => new Set(prev).add(memId));
+    try {
+      await api.del(`/memory/${memId}`);
+      setEvictedIds((prev) => new Set(prev).add(memId));
+      onMemoryEvicted?.(memId);
+    } catch {
+      setEvictError(label(`移出记忆 #${memId} 失败，请稍后重试。`, `Failed to evict memory #${memId}.`));
+    } finally {
+      setEvictingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(memId);
+        return next;
+      });
+    }
+  }
 
   return (
     <>
@@ -412,14 +441,14 @@ export function ContextInspector({
         role={isOverlay ? "dialog" : undefined}
         aria-modal={isOverlay ? "true" : undefined}
         tabIndex={-1}
-        aria-label={label("上下文检查器", "Context inspector")}
+        aria-label={label("Prompt 透视与执行轨迹", "Prompt & Trace Inspector")}
       >
         <div className="ia-inspector-handle" aria-hidden="true" />
         <header className="ia-inspector-head">
           <div className="ia-inspector-head-row">
             <div className="ia-inspector-title">
               <Icon name="panel-right" size={16} />
-              <h2>{label("上下文检查器", "Context inspector")}</h2>
+              <h2>{label("Prompt 透视", "Prompt Inspector")}</h2>
             </div>
             <button
               ref={closeBtnRef}
@@ -441,84 +470,258 @@ export function ContextInspector({
         </header>
 
         <div className="ia-inspector-body">
-          {effectiveTab === "memory" && (
-            <MemoryPanel
-              embedded
-              sources={sources}
-              refreshTrigger={memoryRefreshKey}
-              onPendingCountChange={onPendingCountChange}
-            />
-          )}
-
-          {effectiveTab === "reference" && (
-            <div className="ia-inspector-pane">
+          {effectiveTab === "prompt" && (
+            <div className="ia-inspector-pane cp-prompt-inspector-pane" data-testid="prompt-assembly-pane">
               {inspectedMessage ? (
                 <>
                   <div className="ia-inspector-meta-pills">
-                    <span className="ia-inspector-chip cp-tabular">
-                      {`#${inspectedMessage.id}`}
-                    </span>
+                    <span className="ia-inspector-chip cp-tabular">{`#${inspectedMessage.id}`}</span>
                     <span className="ia-inspector-chip">{roleTitle}</span>
-                    {inspectedMessage.action && (
-                      <span className="ia-inspector-chip">{inspectedMessage.action}</span>
+                    {activeSkill && (
+                      <span className="ia-inspector-chip is-accent cp-tabular">/{activeSkill}</span>
                     )}
                     {modelName && <span className="ia-inspector-chip cp-tabular">{modelName}</span>}
+                    {snapshot?.turn_profile && (
+                      <span className="ia-inspector-chip">
+                        {formatTurnProfile(snapshot.turn_profile, english)}
+                      </span>
+                    )}
                   </div>
-                  {prose ? (
-                    <div className="ia-chat-prose ia-inspector-prose">
-                      <StudyMarkdown text={prose} allowLinks={false} />
-                    </div>
+
+                  {snapshot ? (
+                    <>
+                      <section className="cp-prompt-budget-card" data-testid="prompt-token-bar">
+                        <div className="cp-prompt-budget-head">
+                          <strong>{label("本轮上下文 Token 构成", "Turn Context Token Budget")}</strong>
+                          <span className="cp-tabular cp-prompt-total-tok">
+                            {`${totalTokens} tok`}
+                          </span>
+                        </div>
+                        <progress
+                          className="cp-prompt-token-meter"
+                          value={prefixTokens}
+                          max={Math.max(1, totalTokens)}
+                          aria-label={label("Layer 0 稳定前缀占比", "Layer 0 stable prefix ratio")}
+                        />
+                        <div className="cp-prompt-budget-legend cp-tabular">
+                          <span className="is-l0">
+                            {label(`Layer 0 稳定前缀 ${prefixTokens} tok`, `Layer 0 Prefix ${prefixTokens} tok`)}
+                          </span>
+                          <span className="is-l1">
+                            {label(`Layer 1 动态注入 ${layer1Tokens} tok`, `Layer 1 Injected ${layer1Tokens} tok`)}
+                          </span>
+                          {totalSavedTokens > 0 && (
+                            <span className="is-saved">
+                              {label(`跳过节省 ${totalSavedTokens} tok`, `Saved ${totalSavedTokens} tok`)}
+                            </span>
+                          )}
+                        </div>
+                      </section>
+
+                      <section className="ia-inspector-section cp-prompt-layer-card" data-testid="prompt-layer0-section">
+                        <div className="cp-prompt-section-head">
+                          <h3>{label("Layer 0 · 稳定前缀与 KV-Cache", "Layer 0 · Stable Prefix & KV-Cache")}</h3>
+                          <span className="cp-prompt-cache-pill cp-tabular">
+                            {cacheHitPct
+                              ? `${label("缓存命中", "Cache Hit")} ${cacheHitPct}${cachedTokText}`
+                              : label("KV-Cache 稳定前缀", "Cache-Stable Prefix")}
+                          </span>
+                        </div>
+                        {snapshot.prefix_sha256 && (
+                          <p className="cp-prompt-hash-line cp-tabular">
+                            {label("前缀指纹：", "Prefix SHA: ")}
+                            <code>{snapshot.prefix_sha256.slice(0, 12)}</code>
+                          </p>
+                        )}
+                        {layer0Blocks.length > 0 ? (
+                          <ul className="cp-prompt-block-list">
+                            {layer0Blocks.map((block, idx) => (
+                              <li key={`${block.kind}:${idx}`} className="cp-prompt-block-row">
+                                <span className="cp-prompt-block-label">{block.label}</span>
+                                <span className="cp-prompt-block-tok cp-tabular">{`${block.tokens} tok`}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="ia-inspector-empty">
+                            {label("已启用默认系统稳定前缀。", "Default stable system prefix active.")}
+                          </p>
+                        )}
+                      </section>
+
+                      <section className="ia-inspector-section cp-prompt-layer-card" data-testid="prompt-layer1-section">
+                        <div className="cp-prompt-section-head">
+                          <h3>{label("Layer 1 · 本轮按需注入项", "Layer 1 · Injected Context")}</h3>
+                          <span className="ia-inspector-chip cp-tabular">{layer1Items.length}</span>
+                        </div>
+
+                        {evictError && (
+                          <p className="ia-trace-error" role="alert">
+                            {evictError}
+                          </p>
+                        )}
+
+                        {layer1Items.length > 0 ? (
+                          <ul className="cp-prompt-block-list">
+                            {layer1Items.map((item, idx) => {
+                              const memId =
+                                item.kind === "semantic_memory"
+                                  ? parseNumericMemoryId(item.source_id)
+                                  : null;
+                              const isEvicted = memId != null && evictedIds.has(memId);
+                              const isEvicting = memId != null && evictingIds.has(memId);
+                              return (
+                                <li
+                                  key={`${item.kind}:${item.source_id ?? idx}:${idx}`}
+                                  className={`cp-prompt-block-row is-layer1${isEvicted ? " is-evicted" : ""}`}
+                                >
+                                  <div className="cp-prompt-item-copy">
+                                    <div className="cp-prompt-item-tags">
+                                      <span className={`cp-prompt-kind-pill is-${item.tier || item.kind}`}>
+                                        {formatLayer1KindTag(item, english)}
+                                      </span>
+                                      {item.pinned && (
+                                        <span className="cp-prompt-pin-pill">
+                                          <Pin size={10} aria-hidden="true" />
+                                          {label("常驻", "Pinned")}
+                                        </span>
+                                      )}
+                                      {typeof item.score === "number" && item.kind === "semantic_memory" && (
+                                        <small className="cp-tabular cp-prompt-score">
+                                          {`${Math.round(item.score * 100)}%`}
+                                        </small>
+                                      )}
+                                    </div>
+                                    <span className="cp-prompt-block-label">{item.label}</span>
+                                  </div>
+                                  <div className="cp-prompt-item-right">
+                                    <span className="cp-prompt-block-tok cp-tabular">{`${item.tokens} tok`}</span>
+                                    {memId != null && (
+                                      <button
+                                        type="button"
+                                        className="cp-prompt-evict-btn"
+                                        data-testid={`evict-memory-${memId}`}
+                                        disabled={isEvicting || isEvicted}
+                                        onClick={() => void handleEvictMemory(memId)}
+                                        title={label("立即从记忆库移出该条记忆", "Evict this memory from store")}
+                                      >
+                                        <Trash2 size={11} aria-hidden="true" />
+                                        <span>
+                                          {isEvicted
+                                            ? label("已移出", "Evicted")
+                                            : isEvicting
+                                              ? label("移出中…", "Evicting…")
+                                              : label("移出", "Evict")}
+                                        </span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        ) : (
+                          <p className="ia-inspector-empty">
+                            {label(
+                              "本轮为纯粹轻量化对话，未注入额外动态上下文。",
+                              "Lightweight turn — no extra dynamic Layer 1 blocks injected.",
+                            )}
+                          </p>
+                        )}
+                      </section>
+
+                      {(layer2Tools.length > 0 || layer2Pulls.length > 0) && (
+                        <section className="ia-inspector-section cp-prompt-layer-card">
+                          <h3>{label("Layer 2 · 按需工具箱 (Pull)", "Layer 2 · On-Demand Pull Tools")}</h3>
+                          <div className="cp-prompt-tool-pills">
+                            {layer2Tools.map((tool) => (
+                              <code key={tool} className="cp-prompt-tool-chip">
+                                {tool}
+                              </code>
+                            ))}
+                          </div>
+                          {layer2Pulls.length > 0 && (
+                            <ul className="cp-prompt-block-list">
+                              {layer2Pulls.map((pull, idx) => (
+                                <li key={`${pull.tool || pull.name || idx}:${idx}`} className="cp-prompt-block-row">
+                                  <span className="cp-prompt-block-label">
+                                    {pull.tool || pull.name || `tool #${idx + 1}`}
+                                    {pull.summary ? ` · ${pull.summary}` : ""}
+                                  </span>
+                                  {typeof pull.tokens === "number" && (
+                                    <span className="cp-prompt-block-tok cp-tabular">{`${pull.tokens} tok`}</span>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </section>
+                      )}
+
+                      <details
+                        className="cp-prompt-skipped"
+                        data-testid="prompt-skipped-section"
+                      >
+                        <summary>
+                          <span>
+                            {label(
+                              `按意图智能跳过项 (${skippedBlocks.length})`,
+                              `Skipped by intent gating (${skippedBlocks.length})`,
+                            )}
+                          </span>
+                          {totalSavedTokens > 0 && (
+                            <small className="cp-tabular">
+                              {label(`节省 ~${totalSavedTokens} tok`, `Saved ~${totalSavedTokens} tok`)}
+                            </small>
+                          )}
+                        </summary>
+                        {skippedBlocks.length > 0 ? (
+                          <ul className="cp-prompt-skipped-list">
+                            {skippedBlocks.map((block, idx) => (
+                              <li
+                                key={`${block.kind}:${block.source_id ?? idx}:${idx}`}
+                                className="cp-prompt-skipped-row"
+                                data-testid={`skipped-block-${block.kind}`}
+                              >
+                                <div className="cp-prompt-skipped-copy">
+                                  <strong>{block.label}</strong>
+                                  <small>{formatSkipReason(block, english)}</small>
+                                </div>
+                                <span className="cp-prompt-saved-tok cp-tabular">
+                                  {`-${block.saved_tokens} tok`}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="ia-inspector-empty">
+                            {label("本轮没有被门控跳过的候选项。", "No candidate blocks were skipped on this turn.")}
+                          </p>
+                        )}
+                      </details>
+                    </>
                   ) : (
                     <p className="ia-inspector-empty">
                       {label(
-                        "该条回复暂无正文解析内容。",
-                        "No prose explanation recorded on this reply.",
+                        "该历史回复暂未记录渐进式 Prompt 拼装快照；发送新消息后可实时透视 Layer 0 缓存前缀、Layer 1 注入记忆与智能跳过项。",
+                        "No progressive prompt assembly snapshot stored on this historical reply. New turns record Layer 0 prefix cache, Layer 1 memories, and intent-gated skips automatically.",
                       )}
                     </p>
                   )}
-                  <section className="ia-inspector-section">
-                    <h3>{label("引用来源", "Source citations")}</h3>
-                    {inspectedMessage.sources?.length ? (
-                      <ul className="ia-inspector-sources">
-                        {inspectedMessage.sources.map((source, idx) => (
-                          <li key={source.kind + ":" + source.id + ":" + idx}>
-                            {source.kind === "knowledge_doc" || source.kind === "library_note" ? (
-                              <KnowledgeCitationCard source={source} isDeveloper={isDeveloper} />
-                            ) : (
-                              <>
-                                <strong>{source.label}</strong>
-                                {isDeveloper && source.provenance && (
-                                  <small className="ia-inspector-chip">{source.provenance}</small>
-                                )}
-                                {source.text && <p>{source.text}</p>}
-                              </>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="ia-inspector-empty">
-                        {label(
-                          "该条回复未附带外部引用来源。",
-                          "No external source citations attached to this reply.",
-                        )}
-                      </p>
-                    )}
-                  </section>
                 </>
               ) : (
                 <p className="ia-inspector-empty">
                   {label(
-                    "点击任意一条助手回复下方的「完整解析」，即可在此对照阅读结构化解析与引用来源。",
-                    'Select "Full reference" on any assistant reply to inspect its structured explanation and sources here.',
+                    "发送对话或点击任意助手回复底部的「查看当轮 Prompt ↗」，即可透视本轮实际拼装的 Prompt 上下文与跳过项。",
+                    'Send a message or click "View turn Prompt ↗" on any assistant reply to inspect its assembled context and skipped items.',
                   )}
                 </p>
               )}
             </div>
           )}
 
-          {effectiveTab === "trace" && canInspectTrace && (
-            <div className="ia-inspector-pane">
+          {effectiveTab === "trace" && (
+            <div className="ia-inspector-pane" data-testid="execution-trace-pane">
               {inspectedMessage ? (
                 <>
                   <div className="ia-trace-grid">
@@ -577,25 +780,35 @@ export function ContextInspector({
                         cacheSavingsCny={prefixCache?.cache_savings_cny ?? null}
                         compact
                         locale={english ? "en" : "zh-CN"}
-                        onExportOtlp={async () => {
-                          if (traceDbId) {
-                            try {
-                              const payload = await api.get(`/observatory/traces/${traceDbId}/otlp`);
-                              triggerOtlpDownload(`${traceShortCode || "trace"}-otlp.json`, payload);
-                              return;
-                            } catch {
-                              // Fall back to client bundle below.
-                            }
-                          }
-                          triggerOtlpDownload(
-                            `${traceShortCode || "trace"}-otlp.json`,
-                            buildClientOtlpBundle(
-                              traceShortCode,
-                              activeHydrated?.otelTraceId ?? inspectedMessage.trace?.otel_trace_id,
-                              spanTreeNodes,
-                            ),
-                          );
-                        }}
+                        onExportOtlp={
+                          canInspectOtel
+                            ? async () => {
+                                if (traceDbId) {
+                                  try {
+                                    const payload = await api.get(
+                                      `/observatory/traces/${traceDbId}/otlp`,
+                                    );
+                                    triggerOtlpDownload(
+                                      `${traceShortCode || "trace"}-otlp.json`,
+                                      payload,
+                                    );
+                                    return;
+                                  } catch {
+                                    // Fall back to client bundle below.
+                                  }
+                                }
+                                triggerOtlpDownload(
+                                  `${traceShortCode || "trace"}-otlp.json`,
+                                  buildClientOtlpBundle(
+                                    traceShortCode,
+                                    activeHydrated?.otelTraceId ??
+                                      inspectedMessage.trace?.otel_trace_id,
+                                    spanTreeNodes,
+                                  ),
+                                );
+                              }
+                            : undefined
+                        }
                       />
                     ) : inspectedMessage.trace?.stage ? (
                       <p className="ia-inspector-empty">{inspectedMessage.trace.stage}</p>
@@ -647,61 +860,6 @@ export function ContextInspector({
                   <Icon name="arrow-right" size={14} />
                 </Link>
               </footer>
-            </div>
-          )}
-
-          {effectiveTab === "pressure" && (
-            <div className="ia-inspector-pane ia-pressure-pod">
-              <div className="ia-pressure-knob-wrap">
-                <RotaryKnob<InterviewerPressure>
-                  title={label("面试官压力档位", "INTERVIEWER PRESSURE")}
-                  value={pressure}
-                  detents={pressureDetents}
-                  onChange={onPressureChange}
-                  precisionSteps={PRESSURE_GEAR_STEPS}
-                  fineStep={pressureStep}
-                  onFineStepChange={handlePressureStepChange}
-                  muteSoundLabel={label("静音机械刻度声", "Mute tactile click sound")}
-                  enableSoundLabel={label("开启机械刻度声", "Enable tactile click sound")}
-                  formatValue={(detent, step, total) => {
-                    const pct = Math.round((step / Math.max(1, total - 1)) * 100);
-                    return `${detent.label} · ${pct}%`;
-                  }}
-                  accentTone={
-                    pressure === "stress" ? "amber" : pressure === "gentle" ? "emerald" : "indigo"
-                  }
-                />
-              </div>
-
-              <div className="ia-pressure-toggle-row">
-                <div className="ia-pressure-toggle-copy">
-                  <label htmlFor="cp-pressure-interrupt">
-                    {label("允许打断追问", "Allow follow-up interruptions")}
-                  </label>
-                  <p>
-                    {label(
-                      "开启后，模拟面试提问会更主动深挖边界条件与量化证据。",
-                      "When enabled, mock interview questions proactively probe edge cases and metrics.",
-                    )}
-                  </p>
-                </div>
-                <HardwareToggle
-                  id="cp-pressure-interrupt"
-                  checked={interruptEnabled}
-                  onChange={onInterruptEnabledChange}
-                  label={label("允许打断追问", "Allow follow-up interruptions")}
-                />
-              </div>
-
-              <div className="ia-pressure-note">
-                <p>{pressureDescription[pressure]}</p>
-                <small>
-                  {label(
-                    "档位偏好保存在本机，仅影响模拟面试提问风格，不会改变正式考试的独立评分标准。",
-                    "Saved locally. Guides mock interview questioning style without changing independent formal exam scoring.",
-                  )}
-                </small>
-              </div>
             </div>
           )}
         </div>

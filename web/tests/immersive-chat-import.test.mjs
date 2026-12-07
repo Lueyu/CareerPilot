@@ -278,7 +278,7 @@ test("Composer renders attach button, attachment preview chips, and allows sendi
       );
     });
 
-    assert.ok(view.root.findByProps({ "data-testid": "composer-attach-trigger" }));
+    assert.ok(view.root.findByProps({ "data-testid": "composer-plus-trigger" }));
     const tray = view.root.findByProps({ "data-testid": "composer-attachment-tray" });
     assert.match(textContent(tray), /bytedance-screen\.png/);
     assert.match(textContent(tray), /48\s*KB/);

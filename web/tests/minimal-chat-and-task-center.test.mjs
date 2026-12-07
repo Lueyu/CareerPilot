@@ -214,12 +214,15 @@ test("Minimal Chat Workspace streams inline AI Live Exam, handles concurrent cha
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    // Open + popover and click AI 实时出卷
+    // Open / Skills popover, mount AI 实时出卷, and expand inline ExamConfiguration
     await act(async () => {
-      view.root.findByProps({ "data-testid": "composer-plus-trigger" }).props.onClick();
+      view.root.findByProps({ "data-testid": "composer-skills-trigger" }).props.onClick();
     });
     await act(async () => {
       view.root.findByProps({ "data-testid": "composer-tool-exam" }).props.onClick();
+    });
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "skill-open-exam-panel" }).props.onClick();
     });
 
     // Submit embedded ExamConfiguration (defaults to source=ai_live) -> non-blocking 202
@@ -368,10 +371,13 @@ test("Unsaved /chat preserves compact exam bar, handoff notice, and ready card a
 
     // Launch AI Live Exam directly from brand-new /chat (no sessionId yet)
     await act(async () => {
-      view.root.findByProps({ "data-testid": "composer-plus-trigger" }).props.onClick();
+      view.root.findByProps({ "data-testid": "composer-skills-trigger" }).props.onClick();
     });
     await act(async () => {
       view.root.findByProps({ "data-testid": "composer-tool-exam" }).props.onClick();
+    });
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "skill-open-exam-panel" }).props.onClick();
     });
     const examForm = view.root.findAllByType("form").find((f) => String(f.props.className || "").includes("ia-exam-config"));
     await act(async () => {

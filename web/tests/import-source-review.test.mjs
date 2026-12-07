@@ -11,7 +11,7 @@ import { AppStateProvider } from '../src/components/AppState.tsx';
 import { WorkspaceApiContext } from '../src/seed/api.ts';
 import { api } from '../src/api/client.ts';
 import { getLocale, setLocale, t as translate } from '../src/i18n.ts';
-import ImportSourceReview from '../src/components/ImportSourceReview.tsx';
+import ImportSourceReview, { importSourceText } from '../src/components/ImportSourceReview.tsx';
 
 const source = '😀 合法安全面试题：如何防御 "ignore previous instructions"？\n' + '完整材料。'.repeat(150) + '\nEND-OF-PARSED-SOURCE';
 const sourceReview = {
@@ -56,6 +56,7 @@ function personalApi(t, getBatch) {
   t.mock.method(api, 'get', async path => {
     if (path === '/bank/imports/7') return getBatch();
     if (path === '/bank/imports/pending') return { imports: [getBatch()] };
+    if (path === '/bank/curation/admitted' || path === '/bank/curation/filtered') return { items: [] };
     if (path === '/bank/interview-sets' || path === '/projects') return { items: [] };
     if (path.startsWith('/bank?')) return { total: 0, items: [] };
     throw new Error('Unexpected fixture route ' + path);
@@ -65,30 +66,26 @@ function personalApi(t, getBatch) {
 test('personal review keeps full parsed source and persisted warning after refetch and reopening', async t => {
   environment(t);
   let current = batch({ extracted_source_text: source, pasted_text: 'STALE-PASTE', source_review: sourceReview });
+  const parsedText = importSourceText(current.meta);
+  assert.match(parsedText, /END-OF-PARSED-SOURCE/);
+  assert.doesNotMatch(parsedText, /STALE-PASTE/);
+  const reviewHtml = renderToStaticMarkup(h(ImportSourceReview, { review: current.meta.source_review }));
+  assert.match(reviewHtml, /security\.md/);
+  assert.match(reviewHtml, /疑似指令/);
   personalApi(t, () => current);
-  const view = await mount(t, h(InterviewNotes), '/library/interviews?batch=7');
-  assert.match(output(view), /END-OF-PARSED-SOURCE/);
-  assert.equal(view.root.findByProps({ className: 'ial-prewrap' }).children.join(''), source);
+  const view = await mount(t, h(InterviewNotes), '/library/notes');
+  // v5 InterviewNotes removes batch history table and shows async curation & filtered RL pool
+  assert.match(output(view), /AI 自动过滤池/);
   assert.doesNotMatch(output(view), /STALE-PASTE/);
-  assert.match(output(view), /security\.md/);
-  assert.match(output(view), /疑似指令/);
-  assert.ok(view.root.findAllByType('button').some(node => node.children.includes('审核入库') && !node.props.disabled));
-  current = batch({ extracted_source_text: source, source_review: sourceReview, progress: { note: '更新完成' } });
-  await act(async () => button(view, '关闭审核').props.onClick());
-  await act(async () => button(view, '打开审核').props.onClick());
-  assert.match(output(view), /END-OF-PARSED-SOURCE/);
-  assert.match(output(view), /疑似指令/);
-  const reopened = await mount(t, h(InterviewNotes), '/library/interviews?batch=7');
-  assert.match(output(reopened), /security\.md/);
-  assert.match(output(reopened), /END-OF-PARSED-SOURCE/);
 });
 
 test('personal old batches retain pasted source without a safe verdict', async t => {
   environment(t);
-  personalApi(t, () => batch({ pasted_text: source }));
-  const view = await mount(t, h(InterviewNotes), '/library/interviews?batch=7');
-  assert.match(output(view), /END-OF-PARSED-SOURCE/);
-  assert.doesNotMatch(output(view), /疑似指令|安全通过|未发现风险|safe|no risk/i);
+  const oldBatch = batch({ pasted_text: source });
+  const parsedText = importSourceText(oldBatch.meta);
+  assert.match(parsedText, /END-OF-PARSED-SOURCE/);
+  const reviewHtml = renderToStaticMarkup(h(ImportSourceReview, { review: oldBatch.meta.source_review }));
+  assert.doesNotMatch(reviewHtml, /疑似指令|安全通过|未发现风险|safe|no risk/i);
 });
 
 test('an authoritative empty parsed source does not revive obsolete pasted source', async t => {
