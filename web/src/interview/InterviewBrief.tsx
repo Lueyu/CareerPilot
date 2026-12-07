@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, workspaceStorageKey, type DashboardData } from "../api/client";
 import { useLocale } from "../i18n";
+import { canInspectPromptDiagnostics, useWorkspaceSession } from "../components/WorkspaceLogin";
 import { Icon } from "./kit/Icon";
 
 const shanghaiDay = new Intl.DateTimeFormat("sv-SE", {
@@ -21,6 +22,13 @@ function readDismissed(key: string): boolean {
 
 export default function InterviewBrief() {
   const english = useLocale() === "en";
+  const { isOwner, isDeveloper, accountTier, activeWorkspace } = useWorkspaceSession();
+  const canInspectPrompt = canInspectPromptDiagnostics({
+    isOwner,
+    isDeveloper,
+    accountTier,
+    activeWorkspace,
+  });
   const label = (zh: string, en: string) => (english ? en : zh);
   const safeId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const titleId = `ia-brief-title-${safeId}`;
@@ -159,12 +167,18 @@ export default function InterviewBrief() {
             >
               {label("查看备战计划", "View prep plan")}
             </Link>
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent("interview-memory-open"))}
-            >
-              {label("打开记忆审核", "Open memory review")}
-            </button>
+            {canInspectPrompt ? (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent("interview-memory-open"))}
+              >
+                {label("打开记忆审核", "Open memory review")}
+              </button>
+            ) : (
+              <Link to="/library/memory">
+                {label("管理长期记忆", "Manage memory")}
+              </Link>
+            )}
           </div>
           {recent.length > 0 && (
             <div className="ia-brief-evidence">

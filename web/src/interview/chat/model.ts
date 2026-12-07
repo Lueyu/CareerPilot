@@ -93,6 +93,109 @@ export interface PromptAssemblySnapshot {
   skipped_blocks?: PromptAssemblySkippedBlock[];
 }
 
+export interface PromptDebugSegment {
+  key: "system" | "memory" | "history" | "tools" | "attachments" | string;
+  label_zh: string;
+  label_en: string;
+  tokens: number;
+  pct: number;
+}
+
+export interface PromptDebugMemoryItem {
+  memory_id?: number | string | null;
+  mtype: string;
+  tier?: string;
+  score?: number | null;
+  content: string;
+  provenance?: string;
+}
+
+export interface PromptDebugFilteredMemory {
+  memory_id?: number | string | null;
+  mtype: string;
+  score?: number | null;
+  reason?: string;
+  content: string;
+}
+
+export interface PromptDebugReactStep {
+  step: number;
+  tool_name: string;
+  status: string;
+  duration_ms?: number | null;
+  args_preview?: string;
+  result_preview?: string;
+}
+
+export interface PromptDebugPayload {
+  version: string;
+  payload_bytes?: number;
+  budget_bytes?: number;
+  truncated?: boolean;
+  call_summary?: {
+    provider?: string | null;
+    requested_model?: string | null;
+    reported_model?: string | null;
+    tier?: string | null;
+    thinking_mode?: string | null;
+    context_window?: number;
+    output_limit?: number;
+    prompt_tokens_est?: number;
+    prompt_tokens_actual?: number | null;
+    completion_tokens_actual?: number | null;
+    cached_tokens?: number | null;
+    cache_hit_rate?: number | null;
+    elapsed_ms?: number | null;
+    ttft_ms?: number | null;
+    finish_reason?: string | null;
+    outcome?: string | null;
+    headroom_guard_triggered?: boolean;
+    tools_pruned_reason?: string | null;
+  };
+  token_breakdown?: {
+    total_tokens: number;
+    estimated_total_tokens?: number;
+    context_window?: number;
+    utilization_pct?: number | null;
+    segments: PromptDebugSegment[];
+  };
+  system_prompt?: {
+    text: string;
+    tokens: number;
+    full_chars?: number;
+    truncated?: boolean;
+    active_skills?: string[];
+    role?: string | null;
+  };
+  memories?: {
+    injected_count: number;
+    injected: PromptDebugMemoryItem[];
+    filtered_out_count: number;
+    filtered_threshold?: number | null;
+    filtered_samples?: PromptDebugFilteredMemory[];
+  };
+  history?: {
+    turn_count: number;
+    collapsed_earlier_count: number;
+    pinned_facts_count?: number;
+    has_rolling_summary?: boolean;
+    turns?: Array<{ role: string; chars: number; preview: string }>;
+  };
+  tools?: {
+    active_count: number;
+    total_available_count: number;
+    active_names: string[];
+    skipped_count: number;
+    skipped_reason?: string | null;
+    tokens: number;
+    saved_tokens_est?: number;
+    schemas_preview?: Array<{ name: string; description?: string; param_count?: number }>;
+  };
+  attachments?: Array<{ kind: string; label: string; chars: number; tokens: number; preview?: string }>;
+  react_steps?: PromptDebugReactStep[];
+  raw_messages?: Array<{ role: string; chars: number; content: string; truncated?: boolean }>;
+}
+
 export interface MessageTrace {
   stage?: string;
   model?: string;
@@ -104,6 +207,7 @@ export interface MessageTrace {
   trace_short_code?: string;
   otel_trace_id?: string;
   active_skill?: string;
+  prompt_debug?: PromptDebugPayload | null;
   prompt_assembly_snapshot?: PromptAssemblySnapshot | null;
   prefix_cache?: {
     prompt_tokens?: number | null;
@@ -283,6 +387,8 @@ export interface ChatSource {
   label: string;
   text?: string;
   provenance?: string;
+  source_authority?: string;
+  untrusted?: boolean;
 }
 
 export interface LibraryInventory {
@@ -416,7 +522,41 @@ export interface ImportStagingState {
   committed_at?: string | null;
   committed_summary?: ImportStagingCommittedSummary | null;
   source_review?: { flagged?: boolean; matches?: unknown[]; truncated?: boolean } | null;
+  interview_notes?: string[];
   items: ImportStagingItem[];
+}
+
+export interface GrillStageItem {
+  id: string;
+  label_zh: string;
+  label_en: string;
+  hint_zh?: string;
+  hint_en?: string;
+}
+
+export interface GrillSessionState {
+  active: boolean;
+  target: "project" | "interview_exp" | "design" | "answer" | string;
+  intensity?: "deep" | "devil" | string;
+  rubric_pack_id?: string;
+  rubric_pack_label_zh?: string;
+  rubric_pack_label_en?: string;
+  stages?: GrillStageItem[];
+  current_stage_index?: number;
+  round_in_stage?: number;
+  total_rounds?: number;
+  stall_count?: number;
+  stalled_this_turn?: boolean;
+  project_id?: number | null;
+  project_name?: string | null;
+  import_id?: number | null;
+  questions_progress?: {
+    passed: number;
+    total: number;
+    current_index: number;
+    source_label?: string;
+    notes_count?: number;
+  } | null;
 }
 
 export interface Message {
@@ -442,12 +582,28 @@ export interface Message {
   model?: string | null;
   model_id?: string | null;
   active_skill?: string | null;
+  active_skills?: string[] | null;
   pressure_control?: PressureControlPayload | null;
   context_attachments?: ContextAttachment[] | null;
+  nl_bound_project?: { id: number; name: string } | null;
   exam_review?: Record<string, unknown> | null;
   agent_question_id?: number | null;
   question_id?: number | null;
   trace?: MessageTrace | null;
+}
+
+export interface AuthorizedFolderMeta {
+  folder_name: string;
+  file_count: number;
+  skipped_count?: number;
+  total_bytes?: number;
+  sample_paths?: string[];
+  authorized_at?: string;
+}
+
+export interface AuthorizedFolderPayload {
+  folder_name: string;
+  files: Array<{ path: string; content: string }>;
 }
 
 export interface Session {
@@ -455,17 +611,20 @@ export interface Session {
   title: string;
   status: "active" | "ended";
   active_mode?: SessionActiveMode;
+  grill_state?: GrillSessionState | null;
   conditional_workflow?: (MockConditionalState | ProjectSubagentState) | null;
   context: {
     interview_workflow?: WorkflowRun;
     project_subagent_state?: ProjectSubagentState;
     interview_import?: ImportStagingState;
+    grill_state?: GrillSessionState | null;
     project_id?: number;
     topic?: string;
     active_exam_id?: number | null;
     active_question_order?: number | null;
     active_model_id?: string | null;
     pinned_contexts?: ContextAttachment[];
+    authorized_folder?: AuthorizedFolderMeta | null;
   };
   messages: Message[];
   exam_reports?: number[];
@@ -577,4 +736,322 @@ export function materialText(request?: string) {
   if (!request) return undefined;
   const separator = /[：:\n]/.exec(request);
   return separator ? request.slice(separator.index + 1).trim() || undefined : undefined;
+}
+
+/**
+ * Strip internal UNTRUSTED_SOURCE_V1 / provenance JSON envelopes before displaying
+ * source excerpts in chat citation drawers or inline reference cards.
+ */
+export function formatSourcePreviewText(raw: string | null | undefined): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+
+  const tryExtractFromObject = (obj: unknown): string | null => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    const rec = obj as Record<string, unknown>;
+    const candidateKeys = [
+      "content",
+      "summary",
+      "text",
+      "excerpt",
+      "body",
+      "stem",
+      "description",
+      "answer",
+      "user_statement",
+    ];
+    const parts: string[] = [];
+    for (const key of candidateKeys) {
+      const val = rec[key];
+      if (typeof val === "string" && val.trim()) {
+        parts.push(val.trim());
+      }
+    }
+    if (parts.length > 0) return parts.join("\n\n");
+    if (rec.data && typeof rec.data === "object") {
+      const nested = tryExtractFromObject(rec.data);
+      if (nested) return nested;
+    }
+    if (Array.isArray(rec.items)) {
+      const itemTexts = rec.items
+        .map((it) => (typeof it === "string" ? it.trim() : tryExtractFromObject(it) || ""))
+        .filter(Boolean);
+      if (itemTexts.length > 0) return itemTexts.join("\n");
+    }
+    return null;
+  };
+
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const extracted = tryExtractFromObject(parsed);
+      if (extracted) return extracted;
+    } catch {
+      // Fall through to regex extraction for truncated JSON strings.
+    }
+  }
+
+  // Handle truncated or envelope-wrapped JSON strings containing `"provenance":`
+  if (trimmed.startsWith("{") && /"provenance"\s*:/.test(trimmed)) {
+    const contentMatch = /"(?:content|summary|text|excerpt)"\s*:\s*"((?:\\.|[^"\\])+)"/.exec(trimmed);
+    if (contentMatch) {
+      try {
+        return JSON.parse(`"${contentMatch[1]}"`) as string;
+      } catch {
+        return contentMatch[1].replace(/\\n/g, "\n").replace(/\\"/g, '"');
+      }
+    }
+    const bareMatch = /^\{\s*"((?:\\.|[^"\\])+)"\s*,\s*"provenance"\s*:/.exec(trimmed);
+    if (bareMatch) {
+      try {
+        return JSON.parse(`"${bareMatch[1]}"`) as string;
+      } catch {
+        return bareMatch[1].replace(/\\n/g, "\n").replace(/\\"/g, '"');
+      }
+    }
+  }
+
+  return trimmed;
+}
+
+export interface ParsedCitationTag {
+  label: string;
+  value: string;
+}
+
+export interface ParsedCitationSource {
+  kind: string;
+  categoryLabel: string;
+  title: string;
+  body: string;
+  provenanceLabel?: string;
+  metaTags: ParsedCitationTag[];
+}
+
+const INTERNAL_CITATION_KEYS = new Set([
+  "_debug",
+  "relevance_score",
+  "ce_prob",
+  "ce_score",
+  "dense_score",
+  "dense_sim",
+  "bm25_score",
+  "rrf_rank",
+  "score",
+  "memory_id",
+  "question_id",
+  "id",
+  "revision",
+  "tier",
+  "provenance",
+  "confirmed_at",
+  "updated_at",
+  "created_at",
+  "source",
+  "source_ref",
+  "type",
+  "mtype",
+  "slot_key",
+  "status",
+]);
+
+const MEMORY_TYPE_ZH: Record<string, string> = {
+  Identity: "个人画像",
+  StandingRule: "长期规则",
+  CareerGoal: "求职目标",
+  Preference: "个人偏好",
+  LearningPreference: "学习偏好",
+  ProjectDecision: "项目决策",
+  ProjectUnderstanding: "项目认知",
+  ProjectIssue: "项目风险",
+  KnowledgeGapSignal: "薄弱信号",
+  LearningObservation: "能力观察",
+  WorkingFocus: "近期聚焦",
+  EpisodicNote: "阶段记录",
+  Feedback: "教练反馈",
+};
+
+const PROVENANCE_ZH: Record<string, string> = {
+  user_statement: "用户自述",
+  repository_observation: "代码仓库观测",
+  system_assessment: "评测实证",
+  system_generated: "系统沉淀",
+};
+
+const CATEGORY_ZH: Record<string, string> = {
+  user_memory: "记忆",
+  project_memory: "项目记忆",
+  skill_state: "能力域状态",
+  question: "题库原题",
+  library_question: "题库题目",
+  library_interview_set: "面经套题",
+  teaching_guide: "精讲要点",
+  assessment: "评测记录",
+  task: "学习任务",
+  goal: "备战目标",
+  knowledge_doc: "知识库文档",
+  library_note: "学习笔记",
+};
+
+const CATEGORY_EN: Record<string, string> = {
+  user_memory: "Memory",
+  project_memory: "Project Memory",
+  skill_state: "Skill State",
+  question: "Question",
+  library_question: "Library Question",
+  library_interview_set: "Interview Set",
+  teaching_guide: "Guide",
+  assessment: "Assessment",
+  task: "Task",
+  goal: "Goal",
+  knowledge_doc: "Knowledge Doc",
+  library_note: "Study Note",
+};
+
+function cleanCitationLabel(rawLabel: string, fallback: string): string {
+  const cleaned = (rawLabel || "")
+    .replace(/\s*\((?:user_statement|repository_observation|system_assessment|system_generated)\)\s*/gi, "")
+    .trim();
+  return cleaned || fallback;
+}
+
+function tryParseJsonObject(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function formatTagValue(val: unknown): string {
+  if (val == null) return "";
+  if (typeof val === "string") return val.trim();
+  if (typeof val === "number" || typeof val === "boolean") return String(val);
+  if (Array.isArray(val)) {
+    return val
+      .map((item) => (typeof item === "string" || typeof item === "number" ? String(item).trim() : ""))
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(" / ");
+  }
+  return "";
+}
+
+/**
+ * Parse any ChatSource (including JSON-serialized backend excerpts) into a clean,
+ * human-readable card view model while stripping internal retrieval/debug keys.
+ */
+export function parseCitationSource(source: ChatSource, english = false): ParsedCitationSource {
+  const kind = String(source.kind || "reference").toLowerCase();
+  const baseCategory = (english ? CATEGORY_EN[kind] : CATEGORY_ZH[kind]) || (english ? "Reference" : "参考依据");
+  const rawText = typeof source.text === "string" ? source.text.trim() : "";
+  const parsed = rawText ? tryParseJsonObject(rawText) : null;
+
+  let categoryLabel = baseCategory;
+  let title = cleanCitationLabel(source.label || "", baseCategory);
+  let body = "";
+  let provenanceLabel: string | undefined;
+  const metaTags: ParsedCitationTag[] = [];
+
+  const rawProv = String(source.provenance || (parsed?.provenance as string) || "").trim();
+  if (rawProv) {
+    provenanceLabel = english ? rawProv.replace(/_/g, " ") : PROVENANCE_ZH[rawProv] || rawProv;
+  }
+
+  if (parsed) {
+    if (kind === "user_memory") {
+      const mtype = String(parsed.type || parsed.mtype || "").trim();
+      const mappedType = !english && mtype && MEMORY_TYPE_ZH[mtype] ? MEMORY_TYPE_ZH[mtype] : mtype;
+      categoryLabel = mappedType
+        ? `${baseCategory} · ${mappedType}`
+        : baseCategory;
+      title = mappedType || title;
+      body = typeof parsed.content === "string" ? parsed.content.trim() : formatSourcePreviewText(rawText);
+      return { kind, categoryLabel, title, body, provenanceLabel, metaTags };
+    }
+
+    const titleCandidate =
+      (typeof parsed.title === "string" && parsed.title.trim()) ||
+      (typeof parsed.name === "string" && parsed.name.trim()) ||
+      (typeof parsed["题目"] === "string" && String(parsed["题目"]).trim()) ||
+      (typeof parsed["文档"] === "string" && String(parsed["文档"]).trim()) ||
+      "";
+    if (titleCandidate) {
+      title = titleCandidate;
+    }
+
+    const bodyParts: string[] = [];
+    for (const key of ["content", "summary", "text", "excerpt", "body", "stem", "description", "answer", "user_statement", "摘录"]) {
+      const val = parsed[key];
+      if (typeof val === "string" && val.trim() && val.trim() !== title) {
+        bodyParts.push(val.trim());
+      }
+    }
+    if (Array.isArray(parsed.rubric) && parsed.rubric.length > 0) {
+      const points = parsed.rubric
+        .map((r) => (typeof r === "string" ? r.trim() : ""))
+        .filter(Boolean)
+        .slice(0, 5);
+      if (points.length > 0) {
+        bodyParts.push(points.map((pt) => `• ${pt}`).join("\n"));
+      }
+    }
+    body = bodyParts.join("\n\n");
+
+    const usedBodyKeys = new Set([
+      "title",
+      "name",
+      "题目",
+      "文档",
+      "content",
+      "summary",
+      "text",
+      "excerpt",
+      "body",
+      "stem",
+      "description",
+      "answer",
+      "user_statement",
+      "摘录",
+      "rubric",
+    ]);
+    for (const [k, v] of Object.entries(parsed)) {
+      if (INTERNAL_CITATION_KEYS.has(k) || INTERNAL_CITATION_KEYS.has(k.toLowerCase()) || usedBodyKeys.has(k)) {
+        continue;
+      }
+      if (k.startsWith("_")) continue;
+      const valStr = formatTagValue(v);
+      if (!valStr) continue;
+      metaTags.push({ label: k, value: valStr.length > 60 ? valStr.slice(0, 59) + "…" : valStr });
+      if (metaTags.length >= 4) break;
+    }
+
+    return { kind, categoryLabel, title, body, provenanceLabel, metaTags };
+  }
+
+  // Non-JSON or truncated JSON envelope: never dump raw braces to the user.
+  const preview = formatSourcePreviewText(rawText);
+  if (preview.startsWith("{") && /"\w+"\s*:/.test(preview)) {
+    const kvMatches = Array.from(preview.matchAll(/"([^"]{1,30})"\s*:\s*"((?:\\.|[^"\\]){1,140})"/g));
+    const extractedParts: string[] = [];
+    for (const match of kvMatches) {
+      const k = match[1];
+      if (INTERNAL_CITATION_KEYS.has(k) || INTERNAL_CITATION_KEYS.has(k.toLowerCase()) || k.startsWith("_")) {
+        continue;
+      }
+      extractedParts.push(match[2].replace(/\\n/g, "\n").replace(/\\"/g, '"'));
+    }
+    body = extractedParts.join("\n").trim();
+  } else {
+    body = preview;
+  }
+
+  return { kind, categoryLabel, title, body, provenanceLabel, metaTags };
 }

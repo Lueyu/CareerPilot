@@ -134,8 +134,11 @@ async def resolve_asr_config(session: AsyncSession, workspace_id: int) -> dict[s
 
 async def serialize_asr_settings(session: AsyncSession, workspace_id: int) -> dict[str, Any]:
     cfg = await resolve_asr_config(session, workspace_id)
+    configured = bool(cfg.get("api_key"))
     return {
-        "configured": bool(cfg.get("api_key")),
+        "configured": configured,
+        "active": configured,
+        "api_key_set": configured,
         "provider": cfg.get("provider") or DEFAULT_ASR_PROVIDER,
         "base_url": cfg.get("base_url") or DEFAULT_ASR_BASE_URL,
         "model": cfg.get("model") or DEFAULT_ASR_MODEL,

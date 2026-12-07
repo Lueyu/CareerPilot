@@ -2,6 +2,7 @@ import type { MutableRefObject, RefObject } from "react";
 import {
   Briefcase,
   Calendar,
+  Check,
   ClipboardCheck,
   Flame,
   FolderGit2,
@@ -58,10 +59,12 @@ export interface SkillLauncherPopoverProps {
   open: boolean;
   query: string;
   skills: readonly BuiltinSkillSpec[];
+  selectedSkillIds?: ReadonlySet<string>;
   matchingRoles?: ReadonlyArray<(typeof roles)[number]>;
   activeIndex: number;
   onActiveIndexChange: (index: number) => void;
   onSelectSkill: (skill: BuiltinSkillSpec) => void;
+  onClearAllSkills?: () => void;
   onSelectRole?: (role: Role) => void;
   onClose: () => void;
   disabled?: boolean;
@@ -73,10 +76,12 @@ export function SkillLauncherPopover({
   open,
   query,
   skills,
+  selectedSkillIds,
   matchingRoles = [],
   activeIndex,
   onActiveIndexChange,
   onSelectSkill,
+  onClearAllSkills,
   onSelectRole,
   onClose,
   disabled = false,
@@ -91,6 +96,7 @@ export function SkillLauncherPopover({
 
   const totalCount = skills.length + matchingRoles.length;
   const safeIndex = totalCount > 0 ? Math.min(activeIndex, totalCount - 1) : 0;
+  const selectedCount = selectedSkillIds?.size ?? 0;
   let cursor = 0;
 
   return (
@@ -104,30 +110,56 @@ export function SkillLauncherPopover({
         <div className="cp-popover-title-group">
           <h3>{label("面试与备战技能", "Interview & Prep Skills")}</h3>
           <span className="cp-popover-count cp-tabular">
-            {query
-              ? `${totalCount}`
-              : label(`${skills.length} 项内置技能`, `${skills.length} built-in`)}
+            {selectedCount > 0
+              ? label(`已选 ${selectedCount} 项 · 可多选`, `${selectedCount} selected`)
+              : query
+                ? `${totalCount}`
+                : label(`${skills.length} 项技能 · 支持多选`, `${skills.length} skills · multi-select`)}
           </span>
         </div>
-        <button
-          type="button"
-          className="cp-popover-close-btn"
-          onClick={onClose}
-          aria-label={t("interview.palette.close")}
-        >
-          <X size={14} aria-hidden="true" />
-        </button>
+        <div className="cp-popover-head-actions">
+          {selectedCount > 0 && onClearAllSkills && (
+            <button
+              type="button"
+              className="cp-popover-text-btn"
+              data-testid="skill-popover-clear-all"
+              onClick={onClearAllSkills}
+            >
+              {label("清空", "Clear")}
+            </button>
+          )}
+          {selectedCount > 0 && (
+            <button
+              type="button"
+              className="cp-popover-text-btn is-primary"
+              data-testid="skill-popover-done"
+              onClick={onClose}
+            >
+              {label("完成", "Done")}
+            </button>
+          )}
+          <button
+            type="button"
+            className="cp-popover-close-btn"
+            onClick={onClose}
+            aria-label={t("interview.palette.close")}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
       </header>
 
       <div
         className="ia-chat-palette-options cp-skill-list-scroll"
         role="listbox"
+        aria-multiselectable="true"
         aria-label={label("内置技能列表", "Built-in skill options")}
       >
         <div className="ia-minimal-tool-list cp-skill-bar-list">
           {skills.map((skill) => {
             const idx = cursor++;
             const isHighlighted = idx === safeIndex;
+            const isSelected = Boolean(selectedSkillIds?.has(skill.id));
             return (
               <button
                 ref={(el) => {
@@ -137,7 +169,8 @@ export function SkillLauncherPopover({
                 type="button"
                 role="option"
                 aria-selected={isHighlighted}
-                className={`ia-minimal-tool-item cp-skill-bar-item${isHighlighted ? " is-active" : ""}`}
+                data-selected={isSelected ? "true" : "false"}
+                className={`ia-minimal-tool-item cp-skill-bar-item${isHighlighted ? " is-active" : ""}${isSelected ? " is-selected" : ""}`}
                 data-testid={`composer-tool-${skill.id}`}
                 data-skill-id={skill.id}
                 disabled={disabled}
@@ -151,6 +184,11 @@ export function SkillLauncherPopover({
                   <strong>{label(skill.titleZh, skill.titleEn)}</strong>
                   <small>{label(skill.descriptionZh, skill.descriptionEn)}</small>
                 </span>
+                {isSelected && (
+                  <span className="cp-skill-selected-check" aria-hidden="true">
+                    <Check size={11} strokeWidth={2.4} />
+                  </span>
+                )}
                 <code className="cp-skill-cmd-badge">{skill.command}</code>
               </button>
             );

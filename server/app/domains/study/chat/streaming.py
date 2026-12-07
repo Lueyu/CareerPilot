@@ -203,6 +203,21 @@ async def run_stream_attempt(
         if timed_out or result is None:
             # Adapter cancellation cleanup records cancellation; the outer deadline owns the reason.
             result = LLMCallResult(ok=False, error={"kind": "timeout"}, meta=attempt_meta)
+        else:
+            from app.domains.study.chat.capacity import salvage_truncated_stream_result
+
+            row_ctx = getattr(turn.get("row"), "context", None)
+            turn_lang = (
+                turn.get("language")
+                or (row_ctx.get("language") if isinstance(row_ctx, dict) else None)
+                or "zh-CN"
+            )
+            result = salvage_truncated_stream_result(
+                result,
+                fragments,
+                artifact=artifact,
+                language=str(turn_lang),
+            )
         return result, fragments
 
 def record_call_telemetry(trace_dict: dict, target_call: dict, res: LLMCallResult) -> None:
@@ -260,7 +275,7 @@ async def execute_study_react_turn(
             model=cfg.get("model"),
         )
         fu_available = selected.context - fu_prompt_tokens - 64
-        fu_output = min(allowance, budget_ref[0], fu_available, selected.output_tokens)
+        fu_output = min(budget_ref[0], fu_available, selected.output_tokens)
         if fu_output < 128:
             return LLMCallResult(ok=False, error={"kind": "context_budget_exhausted"})
         fu_call = dict(
@@ -294,7 +309,7 @@ async def execute_study_react_turn(
                 provider=cfg.get("provider"),
                 model=cfg.get("model"),
             )
-            sh_fu_output = min(allowance, budget_ref[0], selected.context - sh_fu_tokens - 64, selected.output_tokens)
+            sh_fu_output = min(budget_ref[0], selected.context - sh_fu_tokens - 64, selected.output_tokens)
             if sh_fu_output >= 128:
                 fu_call = dict(
                     provider=cfg["provider"], requested_model=model, reported_model=None,
@@ -332,7 +347,7 @@ async def execute_study_react_turn(
     base_react_budget = BoundedReActBudget(
         max_rounds=5,
         max_tool_calls=12,
-        max_total_tokens=max(8_000, min(32_000, selected.context)),
+        max_total_tokens=max(12_000, min(64_000, selected.context)),
         per_tool_timeout_seconds=8.0,
         min_remaining_wall_seconds=3.0,
     )

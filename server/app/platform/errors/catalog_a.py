@@ -378,6 +378,24 @@ ERROR_CATALOG_A: dict[str, ErrorSpec] = {
         action=_ACTION_RETRY,
         public_action=_ACTION_RETRY,
     ),
+    "LLM_OUTPUT_TRUNCATED": ErrorSpec(
+        code="LLM_OUTPUT_TRUNCATED",
+        category="llm",
+        default_status=502,
+        retryable=True,
+        title=_L("模型输出触达单次长度上限被截断", "Model output reached token limit"),
+        message=_L(
+            "模型在思考或生成过程中达到单次输出 Token 上限（finish_reason=length），未能产出完整结构化结果。",
+            "The model hit its single-turn output token limit before completing a valid response.",
+        ),
+        hint=_L(
+            "请缩小单次提问范围、点击重试，或在模型设置中切换输出上限更高的模型（或分步回复「继续」展开）。",
+            "Narrow the turn scope, click retry, or switch to a model with a higher output token limit.",
+        ),
+        public_hint=_L("本轮生成过长被截断，请重试或缩小提问范围。", "Response hit output limit. Please retry or narrow the prompt."),
+        action=_ACTION_RETRY,
+        public_action=_ACTION_RETRY,
+    ),
     "LLM_INVALID_RESPONSE": ErrorSpec(
         code="LLM_INVALID_RESPONSE",
         category="llm",

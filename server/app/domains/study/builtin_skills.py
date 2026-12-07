@@ -1,10 +1,23 @@
 """CareerPilot v5 11 项内置面试与备战 Agent 技能目录、快捷参数契约与系统指令生成器。"""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+import json
+from pathlib import Path
 import re
 from typing import Any
+
+BUILTIN_SKILLS_SPEC: dict[str, Any] = json.loads(
+    Path(__file__).with_name("builtin_skills_v1.json").read_text(encoding="utf-8")
+)
+ROLE_PRIORITY: dict[str, int] = {
+    str(k): int(v) for k, v in (BUILTIN_SKILLS_SPEC.get("role_priority") or {}).items()
+}
+INCOMPATIBLE_SKILLS: dict[str, frozenset[str]] = {
+    str(k): frozenset(str(x) for x in v)
+    for k, v in (BUILTIN_SKILLS_SPEC.get("incompatible_skills") or {}).items()
+}
 
 
 @dataclass(frozen=True)
@@ -74,32 +87,35 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         ),
     ),
     BuiltinSkillSpec(
-        "grill", "/grill", "flame", "极限追问拷打 (Grill Me)", "Relentless Grill Me",
-        "沿着决策树无情拷打项目选型、数据量级、故障降级与个人贡献，直到堵死每个盲区。",
-        "Relentless decision-tree adversarial probing across tradeoffs, scale, failover, and ownership.",
+        "grill", "/grill", "flame", "极限追问拷打 (Grill 2.0)", "Relentless Grill 2.0",
+        "项目逐层深挖 + 面经刷题闭环：支持按行业加载专属考纲、卡壳时自动画图定位代码并当场复测、实时沉淀能力记忆。",
+        "Structured project deep-dive & interview-exp grilling with pluggable domain rubrics, visual/code breakdowns, and capability memory.",
         "interviewer", "interview",
         params=(
-            _param("focus", "拷打对象", "Target", "project", _opt("project", "核心项目架构", "Core Project"), _opt("architecture", "技术方案设计", "System Design"), _opt("answer", "面试作答草稿", "Draft Answer")),
-            _param("intensity", "烈度", "Intensity", "hardcore", _opt("standard", "严厉深挖", "Strict"), _opt("hardcore", "极限拷打", "Hardcore")),
+            _param(
+                "target", "拷打对象", "Target", "project",
+                _opt("project", "核心项目深挖", "Core Project"),
+                _opt("interview_exp", "面经逐题拷打", "Interview Exp"),
+                _opt("design", "技术方案设计", "System Design"),
+                _opt("answer", "面试作答草稿", "Draft Answer"),
+            ),
+            _param(
+                "intensity", "烈度", "Intensity", "devil",
+                _opt("deep", "逐层深挖", "Deep Probe"),
+                _opt("devil", "魔鬼拷打", "Devil's Advocate"),
+            ),
         ),
         directive_zh=(
-            "[技能激活：/grill 极限追问拷打协议 (Grill-Me Decision Tree)]\n"
-            "执行无情、递归的决策树压力质询，直到候选人方案/项目的每个分支都经得起推敲：\n"
-            "1. **四维决策树路径**：依次沿「① 选型权衡（为何不是更简单的替代方案）→ ② 数据量级与延迟预算（QPS/P99/内存/成本）"
-            "→ ③ 故障注入与降级边界（依赖超时、脏写、雪崩、回滚）→ ④ 个人真实贡献（剥离“我们”，追问你亲手拍板的边界）」逐枝收敛。\n"
-            "2. **严格每轮 1–2 记尖锐追问**：严禁过早说教、严禁在候选人尝试防守前直接给出标准答案、严禁抛出泛泛空问。\n"
-            "3. **零放水校验**：遇到“提升了性能”“做了高可用”“我们一起做的”等模糊表述，立即定住该分支追要数字、机制与个人决策。\n"
-            "4. **终局产出《防守盲区卡 (Defense Blindspot Card)》**：分支收敛或用户收尾时输出结构化卡片，列出：已守住的强项论据（Defended Strengths）、"
-            "暴露的盲区漏洞（Exposed Blindspots）、必须补齐的量化数字（Missing Metrics）与最高杠杆 2 项补强练习（Top Remediation Actions）。"
+            "[技能激活：/grill 2.0 决策树极限追问拷打与可视化辅导协议]\n"
+            "1. 按当前会话绑定的行业 Rubric 与决策树路径逐层追问（每轮 1–2 记尖锐追问），严禁过早说教、严禁放过空洞套话与流水账。\n"
+            "2. 用户卡壳或求助时，主动调用 `render_diagram` / `render_code_block` / `read_file_lines` 辅助讲透核心思想与真实代码证据，再换角度当场复测。\n"
+            "3. 关键能力盲区、复测通过与项目技术权衡通过 `memory_save` 实时沉淀为高价值长期记忆，收尾输出《防守盲区卡 (Defense Blindspot Card)》。"
         ),
         directive_en=(
-            "[Active Skill: /grill Relentless Grill-Me Protocol]\n"
-            "Run a relentless branch-by-branch decision-tree stress test:\n"
-            "1. **Decision-Tree Spine**: Probe sequentially across (1) Tradeoffs & simpler alternatives -> (2) Scale, QPS, P99 & cost budgets -> "
-            "(3) Failure modes, rollback & degradation -> (4) Personal ownership ('I' vs 'we').\n"
-            "2. **1-2 Sharp Probes Per Round**: NEVER lecture prematurely or hand out reference answers before the candidate defends.\n"
-            "3. **Zero Hand-Waving**: Hold the branch whenever claims lack numbers, mechanisms, or personal rationale.\n"
-            "4. **Conclude with a Defense Blindspot Card**: Summarize Defended Strengths, Exposed Blindspots, Missing Metrics, and Top 2 Remediation Actions."
+            "[Active Skill: /grill 2.0 Decision-Tree Deep Probing & Visual Coaching Protocol]\n"
+            "1. 1-2 Sharp Probes per turn following the active domain rubric pack; never lecture prematurely or accept buzzword summaries.\n"
+            "2. On user stalls, invoke visual/code tools (`render_diagram`, `render_code_block`, `read_file_lines`) to clarify, then verify with a fresh follow-up.\n"
+            "3. Save high-signal capability gaps, mastery breakthroughs, and project trade-offs via `memory_save`, concluding with a Defense Blindspot Card."
         ),
     ),
     BuiltinSkillSpec(
@@ -254,12 +270,81 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
 )
 
 SKILL_SPECS_BY_ID: dict[str, BuiltinSkillSpec] = {spec.id: spec for spec in SKILL_SPECS}
+SKILL_SPECS_BY_COMMAND: dict[str, BuiltinSkillSpec] = {
+    spec.command.lstrip("/").lower(): spec for spec in SKILL_SPECS
+}
+_LEADING_SLASH_TOKEN_RE = re.compile(
+    str(BUILTIN_SKILLS_SPEC["leading_slash_token_pattern"]),
+    re.IGNORECASE,
+)
 
 
 def get_skill_spec(skill_id: str | None) -> BuiltinSkillSpec | None:
     if not skill_id:
         return None
-    return SKILL_SPECS_BY_ID.get(str(skill_id).strip().lower().lstrip("/"))
+    key = str(skill_id).strip().lower().lstrip("/")
+    return SKILL_SPECS_BY_ID.get(key) or SKILL_SPECS_BY_COMMAND.get(key)
+
+
+def are_skills_incompatible(skill_a: str, skill_b: str) -> bool:
+    if skill_a == skill_b:
+        return False
+    return (
+        skill_b in INCOMPATIBLE_SKILLS.get(skill_a, frozenset())
+        or skill_a in INCOMPATIBLE_SKILLS.get(skill_b, frozenset())
+    )
+
+
+def normalize_compatible_skills(skill_ids: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Deduplicate valid skill IDs and drop any later skill incompatible with an earlier kept skill."""
+    kept: list[str] = []
+    dropped: list[str] = []
+    seen: set[str] = set()
+    for raw_id in skill_ids:
+        spec = get_skill_spec(raw_id)
+        if spec is None or spec.id in seen:
+            continue
+        seen.add(spec.id)
+        if any(are_skills_incompatible(spec.id, existing) for existing in kept):
+            dropped.append(spec.id)
+        else:
+            kept.append(spec.id)
+    return kept, dropped
+
+
+def parse_inline_slash_skills(question: str) -> tuple[list[str], str]:
+    """Extract leading consecutive built-in `/command` invocations at the start of a message."""
+    rest = (question or "").strip()
+    if not rest or not rest.startswith("/"):
+        return [], rest
+    matched: list[str] = []
+    seen: set[str] = set()
+    while rest.startswith("/"):
+        match = _LEADING_SLASH_TOKEN_RE.match(rest)
+        if match is None:
+            break
+        spec = get_skill_spec(match.group(1))
+        if spec is None:
+            break
+        if spec.id not in seen:
+            seen.add(spec.id)
+            matched.append(spec.id)
+        rest = rest[match.end():].lstrip()
+    return matched, rest
+
+
+def resolve_skills_primary_route(skill_ids: Sequence[str]) -> tuple[str | None, str | None, str | None]:
+    """Choose coordinated (role, action, panel_intent) across 1..N compatible co-active skills."""
+    compatible_ids, _ = normalize_compatible_skills(skill_ids)
+    specs = [spec for sid in compatible_ids if (spec := get_skill_spec(sid)) is not None]
+    if not specs:
+        return None, None, None
+    best_role_spec = max(specs, key=lambda s: ROLE_PRIORITY.get(s.default_role, 0))
+    primary_action = specs[0].default_action
+    if best_role_spec.default_role == "interviewer" and primary_action == "explain":
+        primary_action = best_role_spec.default_action
+    panel_intent = next((s.panel_intent for s in specs if s.panel_intent), None)
+    return best_role_spec.default_role, primary_action, panel_intent
 
 
 def serialize_skill_catalog(locale: str = "zh-CN") -> list[dict[str, Any]]:
@@ -316,6 +401,45 @@ def build_skill_directive(skill_id: str, skill_params: Mapping[str, Any] | None 
     if not pairs:
         return base
     return f"{base}\n{'Active Parameters' if is_en else '当前快捷参数'}: " + ", ".join(pairs)
+
+
+def build_multi_skill_directive(
+    skill_ids: Sequence[str],
+    skill_params_map: Mapping[str, Any] | None = None,
+    legacy_params: Mapping[str, Any] | None = None,
+    locale: str = "zh-CN",
+) -> str:
+    """Compose localized directives for 1..N compatible simultaneously active built-in skills."""
+    ordered, _dropped = normalize_compatible_skills(skill_ids)
+    if not ordered:
+        return ""
+    params_by_id = skill_params_map if isinstance(skill_params_map, Mapping) else {}
+    parts: list[str] = []
+    for idx, sid in enumerate(ordered):
+        per_skill = params_by_id.get(sid)
+        if not isinstance(per_skill, Mapping) and idx == 0 and isinstance(legacy_params, Mapping):
+            per_skill = legacy_params
+        piece = build_skill_directive(sid, per_skill if isinstance(per_skill, Mapping) else None, locale)
+        if piece:
+            parts.append(piece)
+    if len(parts) <= 1:
+        return parts[0] if parts else ""
+    is_en = str(locale or "").lower().startswith("en")
+    if is_en:
+        header = (
+            f"[Multi-Skill Composition ({len(parts)} compatible skills: 1 primary + {len(parts) - 1} lens modifier(s))]"
+        )
+        return (
+            f"{header}\n\n"
+            f"[Primary Execution Skill]\n{parts[0]}\n\n"
+            f"[Co-Active Lens Modifier(s)]\n" + "\n\n".join(parts[1:])
+        )
+    header = f"[多技能协同模式（已激活 {len(parts)} 项兼容技能：1 项主执行 + {len(parts) - 1} 项视角修饰）]"
+    return (
+        f"{header}\n\n"
+        f"[主执行技能 / Primary Execution Skill]\n{parts[0]}\n\n"
+        f"[协同视角修饰 / Co-Active Lens Modifier(s)]\n" + "\n\n".join(parts[1:])
+    )
 
 
 _PRESSURE_INTENT_RE = re.compile(

@@ -15,6 +15,7 @@ import {
   ClipboardCheck,
   FileText,
   FolderGit2,
+  FolderOpen,
   Image as ImageIcon,
   Link2,
   Pin,
@@ -28,6 +29,7 @@ import { AddContextPopover } from "./AddContextPopover";
 import {
   BUILTIN_SKILLS,
   getDefaultSkillParams,
+  SHARED_SKILL_SPEC,
   type BuiltinSkillSpec,
 } from "./builtinSkills";
 import type { InspectorTab } from "./ContextInspector";
@@ -35,6 +37,8 @@ import { ModelPickerButton } from "./ModelPickerButton";
 import {
   roles,
   type ActiveExamFocus,
+  type AuthorizedFolderMeta,
+  type AuthorizedFolderPayload,
   type ContextAttachment,
   type Intent,
   type InterviewerPressure,
@@ -75,6 +79,68 @@ function isImageFile(file: File): boolean {
   return /^image\//i.test(file.type) || /\.(png|jpe?g|webp|gif)$/i.test(file.name);
 }
 
+const FOLDER_IGNORED_SEGMENTS = new Set(
+  SHARED_SKILL_SPEC.folder_filter.ignored_dirs.map((d) => d.toLowerCase()),
+);
+const FOLDER_SENSITIVE_FILENAMES = new Set(
+  SHARED_SKILL_SPEC.folder_filter.sensitive_filenames.map((f) => f.toLowerCase()),
+);
+const FOLDER_SENSITIVE_PREFIXES = SHARED_SKILL_SPEC.folder_filter.sensitive_filename_prefixes.map(
+  (p) => p.toLowerCase(),
+);
+const FOLDER_BLOCKED_EXTS = new Set(
+  SHARED_SKILL_SPEC.folder_filter.blocked_extensions.map((e) => e.toLowerCase()),
+);
+
+const MAX_CLIENT_FOLDER_FILES = 200;
+const MAX_CLIENT_FILE_BYTES = 200 * 1024;
+const MAX_CLIENT_TOTAL_BYTES = 3.8 * 1024 * 1024;
+
+async function readLocalFolderSelection(fileList: FileList): Promise<AuthorizedFolderPayload | null> {
+  const rawFiles = Array.from(fileList);
+  if (!rawFiles.length) return null;
+  let folderName = "local-folder";
+  const collected: Array<{ path: string; content: string }> = [];
+  let totalBytes = 0;
+
+  for (const file of rawFiles) {
+    if (collected.length >= MAX_CLIENT_FOLDER_FILES) break;
+    const relRaw = ((file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name)
+      .replace(/\\/g, "/")
+      .replace(/^\/+/, "");
+    const parts = relRaw.split("/").filter(Boolean);
+    if (parts.length >= 2 && folderName === "local-folder") {
+      folderName = parts[0];
+    }
+    const relPath = parts.length >= 2 ? parts.slice(1).join("/") : parts[0] || file.name;
+    if (!relPath) continue;
+    const segs = relPath.split("/");
+    if (segs.slice(0, -1).some((seg) => FOLDER_IGNORED_SEGMENTS.has(seg.toLowerCase()))) continue;
+    const leaf = segs[segs.length - 1].toLowerCase();
+    if (
+      FOLDER_SENSITIVE_FILENAMES.has(leaf) ||
+      FOLDER_SENSITIVE_PREFIXES.some((prefix) => leaf.startsWith(prefix))
+    ) {
+      continue;
+    }
+    const dotIdx = leaf.lastIndexOf(".");
+    const ext = dotIdx >= 0 ? leaf.slice(dotIdx) : "";
+    if (FOLDER_BLOCKED_EXTS.has(ext)) continue;
+    if (file.size <= 0 || file.size > MAX_CLIENT_FILE_BYTES) continue;
+    if (totalBytes + file.size > MAX_CLIENT_TOTAL_BYTES) continue;
+    try {
+      const text = await file.text();
+      if (text.includes("\u0000")) continue;
+      collected.push({ path: relPath, content: text });
+      totalBytes += text.length;
+    } catch {
+      // Skip unreadable file cleanly.
+    }
+  }
+  if (!collected.length) return null;
+  return { folder_name: folderName, files: collected };
+}
+
 function renderContextIcon(kind: ContextAttachment["kind"]) {
   switch (kind) {
     case "url":
@@ -106,6 +172,7 @@ export default function Composer({
   status,
   send,
   disabled,
+  submitting = false,
   running,
   interrupt,
   onToggleExam,
@@ -120,12 +187,19 @@ export default function Composer({
   onRemoveFile,
   fileInputRef,
   activeSkill: controlledSkill,
+  activeSkills: controlledSkills,
   skillParams: controlledSkillParams,
+  skillParamsById: controlledSkillParamsById,
   onSelectSkill,
+  onRemoveSkill,
   onClearSkill,
   onChangeSkillParam,
+  authorizedFolder,
+  onAuthorizeFolder,
+  onRevokeFolder,
+  folderAuthorizing = false,
   contextAttachments = [],
-  onAddContext,
+  onAddContext: _onAddContext,
   onRemoveContext,
   onTogglePinContext,
   selectedModel: controlledModel,
@@ -144,6 +218,7 @@ export default function Composer({
   status?: string;
   send: () => void;
   disabled: boolean;
+  submitting?: boolean;
   running: boolean;
   interrupt: () => void;
   mode?: ComposerMode;
@@ -166,10 +241,17 @@ export default function Composer({
   onRemoveFile?: (index: number) => void;
   fileInputRef?: MutableRefObject<HTMLInputElement | null>;
   activeSkill?: BuiltinSkillSpec | null;
+  activeSkills?: BuiltinSkillSpec[];
   skillParams?: Record<string, string>;
+  skillParamsById?: Record<string, Record<string, string>>;
   onSelectSkill?: (skill: BuiltinSkillSpec) => void;
+  onRemoveSkill?: (skillId: string) => void;
   onClearSkill?: () => void;
-  onChangeSkillParam?: (key: string, value: string) => void;
+  onChangeSkillParam?: (key: string, value: string, skillId?: string) => void;
+  authorizedFolder?: AuthorizedFolderMeta | null;
+  onAuthorizeFolder?: (payload: AuthorizedFolderPayload) => void | Promise<void>;
+  onRevokeFolder?: () => void | Promise<void>;
+  folderAuthorizing?: boolean;
   contextAttachments?: ContextAttachment[];
   onAddContext?: (item: ContextAttachment) => void;
   onRemoveContext?: (id: string) => void;
@@ -185,6 +267,7 @@ export default function Composer({
 
   const localTextarea = useRef<HTMLTextAreaElement | null>(null);
   const localFileInput = useRef<HTMLInputElement | null>(null);
+  const localFolderInput = useRef<HTMLInputElement | null>(null);
   const skillPopoverRef = useRef<HTMLElement>(null);
   const skillsTriggerRef = useRef<HTMLButtonElement>(null);
   const addContextPopoverRef = useRef<HTMLElement>(null);
@@ -197,14 +280,26 @@ export default function Composer({
   const [dragActive, setDragActive] = useState(false);
   const [addContextOpen, setAddContextOpen] = useState(false);
   const [slashDismissed, setSlashDismissed] = useState(false);
-  const [atDismissed, setAtDismissed] = useState(false);
-  const [localSkill, setLocalSkill] = useState<BuiltinSkillSpec | null>(null);
-  const [localSkillParams, setLocalSkillParams] = useState<Record<string, string>>({});
+  const [localSkills, setLocalSkills] = useState<BuiltinSkillSpec[]>([]);
+  const [localSkillParamsById, setLocalSkillParamsById] = useState<Record<string, Record<string, string>>>({});
   const [localModel, setLocalModel] = useState<ModelOption | null>(null);
   const [pinnedFileKeys, setPinnedFileKeys] = useState<Set<string>>(() => new Set());
+  const [folderWarning, setFolderWarning] = useState("");
 
-  const activeSkill = controlledSkill !== undefined ? controlledSkill : localSkill;
-  const skillParams = controlledSkillParams !== undefined ? controlledSkillParams : localSkillParams;
+  const activeSkills: BuiltinSkillSpec[] = useMemo(() => {
+    if (controlledSkills !== undefined) return controlledSkills;
+    if (controlledSkill !== undefined) return controlledSkill ? [controlledSkill] : [];
+    return localSkills;
+  }, [controlledSkills, controlledSkill, localSkills]);
+  const activeSkill = activeSkills[0] ?? null;
+  const activeSkillIdSet = useMemo(() => new Set(activeSkills.map((s) => s.id)), [activeSkills]);
+  const skillParamsById = useMemo(() => {
+    if (controlledSkillParamsById !== undefined) return controlledSkillParamsById;
+    if (controlledSkillParams !== undefined && activeSkill) {
+      return { [activeSkill.id]: controlledSkillParams };
+    }
+    return localSkillParamsById;
+  }, [controlledSkillParamsById, controlledSkillParams, activeSkill, localSkillParamsById]);
   const selectedModel = controlledModel !== undefined ? controlledModel : localModel;
   const handleModelSelect = onSelectModel ?? setLocalModel;
 
@@ -219,7 +314,8 @@ export default function Composer({
     Boolean(input.trim()) ||
     attachments.length > 0 ||
     contextAttachments.length > 0 ||
-    Boolean(activeSkill);
+    Boolean(authorizedFolder) ||
+    activeSkills.length > 0;
 
   function triggerFilePicker(accept?: string) {
     const el = fileInputRef?.current ?? localFileInput.current;
@@ -228,6 +324,11 @@ export default function Composer({
       el.accept = accept;
     }
     el.click?.();
+  }
+
+  function triggerFolderPicker() {
+    setFolderWarning("");
+    localFolderInput.current?.click?.();
   }
 
   function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
@@ -273,11 +374,7 @@ export default function Composer({
   const slashQuery = slash?.[1].toLowerCase() ?? "";
   const slashActive = Boolean(slash) && !slashDismissed;
   const skillOpen = palette || slashActive;
-
-  const atMatch = /(?:^|\s)@([^\s]*)$/.exec(input);
-  const atQuery = atMatch?.[1] ?? "";
-  const atActive = Boolean(atMatch) && !atDismissed && !skillOpen;
-  const contextOpen = addContextOpen || atActive;
+  const contextOpen = addContextOpen;
 
   const visibleSkills = useMemo(() => {
     if (!slashQuery) return BUILTIN_SKILLS;
@@ -299,11 +396,6 @@ export default function Composer({
   }, [slashQuery, visibleSkills]);
 
   const selected = roles.find((item) => item.id === role);
-
-  const attachedContextIds = useMemo(
-    () => new Set(contextAttachments.map((c) => c.id)),
-    [contextAttachments],
-  );
 
   const slashRef = useRef(slash);
   slashRef.current = slash;
@@ -388,7 +480,6 @@ export default function Composer({
         !isInside(plusTriggerRef.current)
       ) {
         setAddContextOpen(false);
-        setAtDismissed(true);
       }
     };
     document.addEventListener("pointerdown", onPointerDown);
@@ -416,7 +507,6 @@ export default function Composer({
       }
       if (contextOpen) {
         setAddContextOpen(false);
-        setAtDismissed(true);
       }
       localTextarea.current?.focus?.();
     };
@@ -436,16 +526,24 @@ export default function Composer({
 
   function closeContextPopover() {
     setAddContextOpen(false);
-    setAtDismissed(true);
   }
 
   function mountSkill(skill: BuiltinSkillSpec) {
-    closeSkillPopover();
+    if (slash) {
+      put("");
+      closeSkillPopover();
+    }
     if (onSelectSkill) {
       onSelectSkill(skill);
     } else {
-      setLocalSkill(skill);
-      setLocalSkillParams(getDefaultSkillParams(skill));
+      setLocalSkills((prev) =>
+        prev.some((s) => s.id === skill.id)
+          ? prev.filter((s) => s.id !== skill.id)
+          : [...prev, skill],
+      );
+      setLocalSkillParamsById((prev) =>
+        prev[skill.id] ? prev : { ...prev, [skill.id]: getDefaultSkillParams(skill) },
+      );
       if (skill.id === "exam") {
         if (onToggleExam) onToggleExam();
         else open("exam");
@@ -459,33 +557,40 @@ export default function Composer({
     focusTextarea();
   }
 
-  function clearMountedSkill() {
-    if (onClearSkill) onClearSkill();
-    else {
-      setLocalSkill(null);
-      setLocalSkillParams({});
+  function removeMountedSkill(skillId: string) {
+    if (onRemoveSkill) {
+      onRemoveSkill(skillId);
+    } else if (onClearSkill && activeSkills.length <= 1) {
+      onClearSkill();
+    } else {
+      setLocalSkills((prev) => prev.filter((s) => s.id !== skillId));
     }
     focusTextarea();
   }
 
-  function changeSkillParam(key: string, value: string) {
-    if (onChangeSkillParam) onChangeSkillParam(key, value);
-    else setLocalSkillParams((prev) => ({ ...prev, [key]: value }));
+  function clearAllMountedSkills() {
+    if (onClearSkill) onClearSkill();
+    else {
+      setLocalSkills([]);
+      setLocalSkillParamsById({});
+    }
+    focusTextarea();
+  }
+
+  function changeSkillParam(skillId: string, key: string, value: string) {
+    if (onChangeSkillParam) onChangeSkillParam(key, value, skillId);
+    else {
+      setLocalSkillParamsById((prev) => ({
+        ...prev,
+        [skillId]: { ...(prev[skillId] ?? {}), [key]: value },
+      }));
+    }
   }
 
   function pickRole(id: Role) {
     selectRole(id);
     closeSkillPopover();
     if (id === "exam") open("exam");
-    focusTextarea();
-  }
-
-  function handleAddContextItem(item: ContextAttachment) {
-    if (atMatch) {
-      const cleaned = input.replace(/(?:^|\s)@[^\s]*$/, "").trimEnd();
-      put(cleaned);
-    }
-    onAddContext?.(item);
     focusTextarea();
   }
 
@@ -546,16 +651,23 @@ export default function Composer({
     event.preventDefault();
     if (disabled || running) return;
 
-    if (skillOpen && paletteActions.length > 0 && (slashActive || navigated || !input.trim())) {
+    if (
+      skillOpen &&
+      paletteActions.length > 0 &&
+      (slashActive || navigated || (!input.trim() && activeSkills.length === 0))
+    ) {
       paletteActions[safeIndex]?.run();
       return;
     }
     if (!slashActive || !paletteActions.length) {
+      if (skillOpen) togglePalette(false);
+      if (contextOpen) setAddContextOpen(false);
       send();
     }
   }
 
-  const hasChips = attachments.length > 0 || contextAttachments.length > 0;
+  const hasChips =
+    attachments.length > 0 || contextAttachments.length > 0 || Boolean(authorizedFolder);
 
   return (
     <footer className="ia-chat-composer ia-chat-composer--minimal">
@@ -563,10 +675,12 @@ export default function Composer({
         open={skillOpen}
         query={slashQuery}
         skills={visibleSkills}
+        selectedSkillIds={activeSkillIdSet}
         matchingRoles={matchingRoles}
         activeIndex={safeIndex}
         onActiveIndexChange={setActiveIndex}
         onSelectSkill={mountSkill}
+        onClearAllSkills={clearAllMountedSkills}
         onSelectRole={pickRole}
         onClose={closeSkillPopover}
         disabled={disabled || running}
@@ -576,14 +690,14 @@ export default function Composer({
 
       <AddContextPopover
         open={contextOpen}
-        query={atQuery}
         selectedModel={selectedModel}
-        attachedIds={attachedContextIds}
+        hasAuthorizedFolder={Boolean(authorizedFolder)}
+        authorizedFolderName={authorizedFolder?.folder_name ?? null}
         onPickDocFiles={() => triggerFilePicker(".pdf,.docx,.md,.txt,.zip")}
+        onPickFolder={triggerFolderPicker}
         onPickImageFiles={() => triggerFilePicker(".png,.jpg,.jpeg,.webp,.gif")}
-        onAddContext={handleAddContextItem}
         onClose={closeContextPopover}
-        disabled={disabled || running}
+        disabled={disabled || running || folderAuthorizing}
         popoverRef={addContextPopoverRef}
       />
 
@@ -618,6 +732,37 @@ export default function Composer({
             }}
           />
         )}
+
+        <input
+          ref={localFolderInput}
+          type="file"
+          multiple
+          // @ts-expect-error webkitdirectory is supported by Chromium/Safari/Firefox browsers
+          webkitdirectory=""
+          directory=""
+          className="cp-sr-only"
+          data-testid="composer-folder-input"
+          aria-label={label("授权本地文件夹只读访问", "Authorize read-only local folder")}
+          disabled={disabled || running || folderAuthorizing}
+          onChange={(event) => {
+            const files = event.target.files;
+            if (!files || files.length === 0) return;
+            void readLocalFolderSelection(files).then((payload) => {
+              if (!payload) {
+                setFolderWarning(
+                  label(
+                    "该目录内未找到可读的文本/代码文件（已跳过 node_modules/.git/.env 与二进制文件）。",
+                    "No readable text/code files found in this folder.",
+                  ),
+                );
+                return;
+              }
+              setFolderWarning("");
+              void onAuthorizeFolder?.(payload);
+            });
+            event.target.value = "";
+          }}
+        />
 
         {activeExamFocus && !mockMode?.active && (
           <div className="ia-composer-exam-pill" data-testid="composer-exam-focus-pill" role="status">
@@ -663,51 +808,84 @@ export default function Composer({
           </div>
         )}
 
-        {activeSkill && !mockMode?.active && (
+        {activeSkills.length > 0 && !mockMode?.active && (
           <div className="cp-composer-skill-strip" data-testid="composer-active-skill-strip">
-            <span className="cp-active-skill-pill" data-testid="composer-active-skill-pill">
-              <SkillIcon icon={activeSkill.icon} size={13} />
-              <strong>{label(activeSkill.titleZh, activeSkill.titleEn)}</strong>
-              <button
-                type="button"
-                className="cp-active-skill-clear"
-                data-testid="composer-active-skill-clear"
-                onClick={clearMountedSkill}
-                aria-label={label(`取消技能 ${activeSkill.titleZh}`, `Clear skill ${activeSkill.titleEn}`)}
+            {activeSkills.map((sk) => (
+              <span
+                key={sk.id}
+                className="cp-active-skill-pill"
+                data-testid={
+                  sk.id === activeSkill?.id
+                    ? "composer-active-skill-pill"
+                    : `composer-active-skill-pill-${sk.id}`
+                }
               >
-                <X size={12} aria-hidden="true" />
-              </button>
-            </span>
+                <SkillIcon icon={sk.icon} size={13} />
+                <strong>{label(sk.titleZh, sk.titleEn)}</strong>
+                <button
+                  type="button"
+                  className="cp-active-skill-clear"
+                  data-testid={
+                    sk.id === activeSkill?.id
+                      ? "composer-active-skill-clear"
+                      : `composer-active-skill-clear-${sk.id}`
+                  }
+                  onClick={() => removeMountedSkill(sk.id)}
+                  aria-label={label(`取消技能 ${sk.titleZh}`, `Clear skill ${sk.titleEn}`)}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              </span>
+            ))}
 
-            {activeSkill.params.length > 0 && (
-              <div className="cp-skill-params-row" data-testid="composer-skill-params">
-                {activeSkill.params.map((param) => {
-                  const val = skillParams[param.key] ?? param.defaultValue;
-                  const paramLabel = label(param.labelZh, param.labelEn);
-                  return (
-                    <label key={param.key} className="cp-skill-param-pill">
-                      <span className="cp-skill-param-label">{paramLabel}:</span>
-                      <select
-                        className="cp-skill-param-select"
-                        data-testid={`skill-param-${param.key}`}
-                        aria-label={paramLabel}
-                        value={val}
-                        disabled={disabled || running}
-                        onChange={(event) => changeSkillParam(param.key, event.target.value)}
-                      >
-                        {param.options.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {label(opt.labelZh, opt.labelEn)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
+            {activeSkills.some((sk) => sk.params.length > 0) && (() => {
+              const paramKeyCounts: Record<string, number> = {};
+              for (const sk of activeSkills) {
+                for (const p of sk.params) {
+                  paramKeyCounts[p.key] = (paramKeyCounts[p.key] ?? 0) + 1;
+                }
+              }
+              return (
+                <div className="cp-skill-params-row" data-testid="composer-skill-params">
+                  {activeSkills.flatMap((sk) =>
+                    sk.params.map((param) => {
+                      const skParams = skillParamsById[sk.id] ?? {};
+                      const val = skParams[param.key] ?? param.defaultValue;
+                      const paramLabel =
+                        activeSkills.length > 1
+                          ? `${label(sk.titleZh, sk.titleEn).slice(0, 4)}·${label(param.labelZh, param.labelEn)}`
+                          : label(param.labelZh, param.labelEn);
+                      const paramTestId =
+                        paramKeyCounts[param.key] > 1
+                          ? `skill-param-${sk.id}-${param.key}`
+                          : `skill-param-${param.key}`;
+                      return (
+                        <label key={`${sk.id}:${param.key}`} className="cp-skill-param-pill">
+                          <span className="cp-skill-param-label">{paramLabel}:</span>
+                          <select
+                            className="cp-skill-param-select"
+                            data-testid={paramTestId}
+                            data-skill-param={`${sk.id}:${param.key}`}
+                            aria-label={paramLabel}
+                            value={val}
+                            disabled={disabled || running}
+                            onChange={(event) => changeSkillParam(sk.id, param.key, event.target.value)}
+                          >
+                            {param.options.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {label(opt.labelZh, opt.labelEn)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      );
+                    }),
+                  )}
+                </div>
+              );
+            })()}
 
-            {activeSkill.id === "exam" && onToggleExam && (
+            {activeSkills.some((sk) => sk.id === "exam") && onToggleExam && (
               <button
                 type="button"
                 className="cp-skill-quick-action"
@@ -721,11 +899,50 @@ export default function Composer({
           </div>
         )}
 
+        {folderWarning && (
+          <p className="cp-ctx-nl-hint" role="alert">
+            {folderWarning}
+          </p>
+        )}
+
         {hasChips && (
           <div
             className="cp-composer-attachments cp-composer-context-chips"
             data-testid="composer-attachment-tray"
           >
+            {authorizedFolder && (
+              <span
+                className="cp-composer-attach-chip is-pinned"
+                data-testid="composer-authorized-folder-chip"
+                title={label(
+                  `已授权 Agent 只读访问「${authorizedFolder.folder_name}」内的 ${authorizedFolder.file_count} 个文件`,
+                  `Agent has read-only access to ${authorizedFolder.file_count} files in ${authorizedFolder.folder_name}`,
+                )}
+              >
+                <FolderOpen size={12} aria-hidden="true" />
+                <span className="cp-composer-attach-name">{authorizedFolder.folder_name}</span>
+                <small className="cp-tabular">
+                  {label(
+                    `${authorizedFolder.file_count} 个文件 · 只读已授权`,
+                    `${authorizedFolder.file_count} files · read-only`,
+                  )}
+                </small>
+                {onRevokeFolder && (
+                  <button
+                    type="button"
+                    className="cp-composer-attach-rm"
+                    data-testid="composer-revoke-folder-btn"
+                    aria-label={label(
+                      `撤销文件夹 ${authorizedFolder.folder_name} 访问权限`,
+                      `Revoke folder access for ${authorizedFolder.folder_name}`,
+                    )}
+                    onClick={() => void onRevokeFolder()}
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            )}
             {attachments.map((file, idx) => {
               const isImg = isImageFile(file);
               const kb = Math.max(1, Math.round(file.size / 1024));
@@ -874,7 +1091,6 @@ export default function Composer({
           onPaste={handlePaste}
           onChange={(event) => {
             setSlashDismissed(false);
-            setAtDismissed(false);
             put(event.target.value);
           }}
           placeholder={
@@ -884,14 +1100,14 @@ export default function Composer({
                   "写下你对当前面试问题的回答，完成后点击右侧提交回答…",
                   "Write your answer to the current interview question, then submit…",
                 )
-              : activeSkill
+              : activeSkills.length > 0
                 ? label(
-                    `已挂载 ${activeSkill.command}：直接按 Enter 立即启动，或补充你的项目/题目要求…`,
-                    `${activeSkill.command} ready: press Enter to launch with defaults, or add specifics…`,
+                    `已挂载 ${activeSkills.map((s) => s.command).join(" + ")}：直接按 Enter 启动，或补充项目名/链接/具体要求…`,
+                    `${activeSkills.map((s) => s.command).join(" + ")} ready: press Enter to launch, or add specifics…`,
                   )
                 : label(
-                    "直接提问，输入 / 调出 11 项面试技能，或输入 @ 挂载项目、题库与链接…",
-                    "Ask anything, type / for 11 interview skills, or @ to attach projects, questions & links…",
+                    "直接提问，可自然提及项目名/GitHub 链接，或输入 / 组合多项面试技能…",
+                    "Ask anything, mention projects or GitHub URLs naturally, or type / to combine skills…",
                   ))
           }
         />
@@ -904,17 +1120,14 @@ export default function Composer({
               className={`ia-composer-toolbar-pill${contextOpen ? " is-active" : ""}`}
               data-testid="composer-plus-trigger"
               aria-expanded={contextOpen}
-              aria-label={label("添加上下文（文件、链接或 @ 站内资产）", "Add Context (files, links, or @ assets)")}
-              title={label("添加上下文（也可输入 @）", "Add Context (or type @)")}
+              aria-label={label("添加本地文件、文件夹授权或图片", "Add local files, folder access, or images")}
+              title={label("添加本地文件 / 授权文件夹 / 图片", "Add local files, folder, or images")}
               disabled={disabled || running}
               onClick={() => {
                 const next = !contextOpen;
                 if (next) {
                   togglePalette(false);
                   setSlashDismissed(true);
-                  setAtDismissed(false);
-                } else {
-                  setAtDismissed(true);
                 }
                 setAddContextOpen(next);
               }}
@@ -926,18 +1139,17 @@ export default function Composer({
             <button
               ref={skillsTriggerRef}
               type="button"
-              className={`ia-composer-toolbar-pill${skillOpen ? " is-active" : ""}`}
+              className={`ia-composer-toolbar-pill${skillOpen || activeSkills.length > 0 ? " is-active" : ""}`}
               data-testid="composer-skills-trigger"
               aria-expanded={skillOpen}
-              aria-label={label("打开 11 项内置面试技能", "Open 11 built-in interview skills")}
-              title={label("面试与备战技能（也可输入 /）", "Interview & prep skills (or type /)")}
+              aria-label={label("打开 11 项内置面试技能（支持多选）", "Open 11 built-in interview skills (multi-select)")}
+              title={label("面试与备战技能（支持多选，也可输入 /）", "Interview & prep skills (multi-select, or type /)")}
               disabled={disabled || running}
               onClick={() => {
                 const next = !skillOpen;
                 if (skillOpen && slash) put("");
                 if (next) {
                   setAddContextOpen(false);
-                  setAtDismissed(true);
                   setSlashDismissed(false);
                 } else {
                   setSlashDismissed(true);
@@ -947,7 +1159,11 @@ export default function Composer({
               }}
             >
               <code className="ia-composer-slash-glyph" aria-hidden="true">/</code>
-              <span className="ia-composer-toolbar-label">{label("技能", "Skills")}</span>
+              <span className="ia-composer-toolbar-label">
+                {activeSkills.length > 0
+                  ? label(`技能 (${activeSkills.length})`, `Skills (${activeSkills.length})`)
+                  : label("技能", "Skills")}
+              </span>
             </button>
 
             {status && <span role="status">{status}</span>}
@@ -1023,9 +1239,14 @@ export default function Composer({
                 className="ia-chat-primary ia-chat-send"
                 type="submit"
                 aria-label={t("interview.send")}
+                aria-busy={submitting || undefined}
                 disabled={!hasSendableContent || disabled}
               >
-                <KitIcon name="arrow-up" size={16} />
+                {submitting ? (
+                  <span className="cp-send-spinner" aria-hidden="true" />
+                ) : (
+                  <KitIcon name="arrow-up" size={16} />
+                )}
               </button>
             )}
           </div>

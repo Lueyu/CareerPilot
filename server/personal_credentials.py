@@ -114,6 +114,28 @@ def initialize(path: Path, *, host="127.0.0.1", port=5432, user="careerpilot", d
     return True
 
 
+def ensure_secrets_key(path: Path) -> bool:
+    """Idempotently append CAREERPILOT_SECRETS_KEY to an existing env file if missing or blank."""
+    if not path.exists():
+        raise FileNotFoundError(f"Env file not found: {path}")
+    values = dotenv_values(path)
+    existing = (values.get("CAREERPILOT_SECRETS_KEY") or "").strip()
+    if existing:
+        try:
+            Fernet(existing.encode("ascii"))
+            return False
+        except Exception:
+            raise RuntimeError(
+                "CAREERPILOT_SECRETS_KEY in env file is malformed; refusing to overwrite existing key to protect encrypted credentials."
+            ) from None
+    raw = path.read_text(encoding="utf-8")
+    key = Fernet.generate_key().decode("ascii")
+    lines = [line for line in raw.splitlines() if not line.strip().startswith("CAREERPILOT_SECRETS_KEY=")]
+    lines.append(f"CAREERPILOT_SECRETS_KEY={key}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -126,6 +148,8 @@ def main() -> int:
     commands.add_parser("check", help="validate resolved env before any database operation")
     private = commands.add_parser("create-private-file", help="exclusively create and verify an empty private deployment artifact")
     private.add_argument("--output", type=Path, required=True)
+    ensure_key = commands.add_parser("ensure-secrets-key", help="idempotently append CAREERPILOT_SECRETS_KEY to an existing env file if missing")
+    ensure_key.add_argument("--env-file", type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.command == "init":
@@ -134,6 +158,9 @@ def main() -> int:
         elif args.command == "create-private-file":
             create_private_empty(args.output)
             print("Empty private deployment artifact created and permissions verified.")
+        elif args.command == "ensure-secrets-key":
+            added = ensure_secrets_key(args.env_file)
+            print("CAREERPILOT_SECRETS_KEY provisioned." if added else "CAREERPILOT_SECRETS_KEY already present.")
         else:
             get_settings().require_secure_personal_startup()
             print("Personal credential preflight passed.")

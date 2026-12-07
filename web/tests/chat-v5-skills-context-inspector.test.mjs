@@ -220,21 +220,29 @@ test("All 11 built-in skills render in bar launcher with zero clutter, mount /gr
 // 2. Add Context Multimodal Banner, Model Switch Vision Warning, & Pin Toggle
 // ============================================================================
 
-test("Add Context reflects live multimodal status bar, warns on text-only model with image, attaches URL/@assets, and preserves pinned chips across sends", async () => {
+test("Add Context reflects live multimodal status bar, offers local docs/folder/images without URL/@asset clutter, authorizes local folder, and warns on text-only model with image", async () => {
   const env = setupEnv();
   const posted = [];
+  const folderPosts = [];
 
   globalThis.fetch = async (url, options = {}) => {
     const u = new URL(String(url), "http://localhost");
     const method = (options.method || "GET").toUpperCase();
     if (u.pathname.endsWith("/settings/models")) return Response.json(MODELS_REGISTRY_FIXTURE);
-    if (u.pathname.endsWith("/bank")) {
-      return Response.json({
-        items: [{ id: 701, short_code: "Q-701", title: "RAG 混合检索如何设计 RRF 重排？", topic: "RAG" }],
-      });
-    }
     if (u.pathname.endsWith("/study/sessions/12") && method === "GET") {
       return Response.json({ id: 12, title: "Context Session", status: "active", context: {}, messages: [] });
+    }
+    if (u.pathname.endsWith("/study/sessions/12/authorized-folder") && method === "POST") {
+      const body = JSON.parse(String(options.body));
+      folderPosts.push(body);
+      return Response.json({
+        session_id: 12,
+        authorized_folder: {
+          folder_name: body.folder_name,
+          file_count: body.files.length,
+          sample_paths: body.files.map((f) => f.path),
+        },
+      });
     }
     if (u.pathname.endsWith("/study/sessions/12/messages") && method === "POST") {
       posted.push(JSON.parse(String(options.body)));
@@ -259,7 +267,7 @@ test("Add Context reflects live multimodal status bar, warns on text-only model 
       await new Promise((r) => setTimeout(r, 25));
     });
 
-    // Default model Gemini 2.5 Pro supports vision -> green multimodal status bar & enabled image button
+    // Default model Gemini 2.5 Pro supports vision -> green multimodal status bar & enabled image/folder buttons
     await act(async () => {
       view.root.findByProps({ "data-testid": "composer-plus-trigger" }).props.onClick();
       await new Promise((r) => setTimeout(r, 25));
@@ -267,37 +275,23 @@ test("Add Context reflects live multimodal status bar, warns on text-only model 
     const greenBar = view.root.findByProps({ "data-testid": "add-context-multimodal-bar" });
     assert.match(textContent(greenBar), /🟢.*Gemini 2\.5 Pro.*支持多模态/);
     assert.equal(view.root.findByProps({ "data-testid": "add-context-image-btn" }).props.disabled, false);
+    assert.equal(view.root.findAllByProps({ "data-testid": "ctx-pick-folder" }).length, 1);
+    assert.equal(view.root.findAllByProps({ "data-testid": "add-context-nl-hint" }).length, 1);
+    // URL input and station asset tabs must NOT exist in Add Context popover
+    assert.equal(view.root.findAllByProps({ "data-testid": "add-context-url-input" }).length, 0);
 
-    // Attach workspace question asset from @search
+    // Authorize a local folder via folder input
+    const mockFile = new File(["def run(): return 1\n"], "main.py", { type: "text/plain" });
+    Object.defineProperty(mockFile, "webkitRelativePath", { value: "demo-repo/src/main.py" });
     await act(async () => {
-      view.root.findByProps({ "data-testid": "add-context-asset-question:701" }).props.onClick();
-    });
-    assert.equal(view.root.findAllByProps({ "data-testid": "composer-context-chip-question:701" }).length, 1);
-
-    // Reopen Add Context and attach URL
-    await act(async () => {
-      view.root.findByProps({ "data-testid": "composer-plus-trigger" }).props.onClick();
-    });
-    await act(async () => {
-      view.root.findByProps({ "data-testid": "add-context-url-input" }).props.onChange({
-        target: { value: "https://github.com/lueyu/careerpilot" },
+      view.root.findByProps({ "data-testid": "composer-folder-input" }).props.onChange({
+        target: { files: [mockFile], value: "" },
       });
+      await new Promise((r) => setTimeout(r, 25));
     });
-    await act(async () => {
-      view.root.findByProps({ "data-testid": "add-context-url-submit" }).props.onClick();
-    });
-    assert.equal(
-      view.root.findAllByProps({ "data-testid": "composer-context-chip-url:https://github.com/lueyu/careerpilot" }).length,
-      1,
-    );
-
-    // Pin the question chip (📌), leave URL chip turn-scoped
-    const pinBtn = view.root.findByProps({ "data-testid": "context-pin-question:701" });
-    assert.equal(pinBtn.props["aria-pressed"], false);
-    await act(async () => {
-      pinBtn.props.onClick();
-    });
-    assert.equal(view.root.findByProps({ "data-testid": "context-pin-question:701" }).props["aria-pressed"], true);
+    assert.equal(folderPosts.length, 1);
+    assert.equal(folderPosts[0].folder_name, "demo-repo");
+    assert.equal(view.root.findAllByProps({ "data-testid": "composer-authorized-folder-chip" }).length, 1);
 
     // Switch model to DeepSeek Chat (V3) (text-only) -> yellow status bar + disabled image button
     await act(async () => {
@@ -318,12 +312,16 @@ test("Add Context reflects live multimodal status bar, warns on text-only model 
     assert.ok(modelsLink);
     assert.equal(modelsLink.props.href, "/settings?tab=models");
 
-    // Close Add Context and send a message -> pinned question stays mounted, unpinned URL clears
+    // Multi-skill selection + send with DeepSeek Chat
     await act(async () => {
-      env.doc.dispatchEvent(makePointerDown({}));
+      view.root.findByProps({ "data-testid": "composer-skills-trigger" }).props.onClick();
     });
     await act(async () => {
-      view.root.findByProps({ "aria-label": "聊天输入" }).props.onChange({ target: { value: "结合这两个资料帮我复盘" } });
+      view.root.findByProps({ "data-testid": "composer-tool-grill" }).props.onClick();
+      view.root.findByProps({ "data-testid": "composer-tool-star" }).props.onClick();
+    });
+    await act(async () => {
+      view.root.findByProps({ "aria-label": "聊天输入" }).props.onChange({ target: { value: "拷打 CareerPilot 并精修回答" } });
     });
     await act(async () => {
       view.root.findByProps({ className: "ia-chat-composer-box" }).props.onSubmit({ preventDefault() {} });
@@ -332,16 +330,7 @@ test("Add Context reflects live multimodal status bar, warns on text-only model 
 
     assert.equal(posted.length, 1);
     assert.equal(posted[0].model_id, "deepseek::deepseek-chat");
-    assert.equal(posted[0].context_attachments.length, 2);
-    assert.equal(posted[0].context_attachments.find((c) => c.kind === "question").pinned, true);
-    assert.equal(posted[0].context_attachments.find((c) => c.kind === "url").pinned, false);
-
-    // After send: pinned chip stays, turn-scoped URL is cleared
-    assert.equal(view.root.findAllByProps({ "data-testid": "composer-context-chip-question:701" }).length, 1);
-    assert.equal(
-      view.root.findAllByProps({ "data-testid": "composer-context-chip-url:https://github.com/lueyu/careerpilot" }).length,
-      0,
-    );
+    assert.deepEqual(posted[0].active_skills, ["grill", "star"]);
 
     // Attaching an image while text-only DeepSeek model is active emits inline vision warning
     const imgFile = new File(["fake-png"], "diagram.png", { type: "image/png" });

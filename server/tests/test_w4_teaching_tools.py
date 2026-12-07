@@ -310,7 +310,9 @@ async def test_study_chat_native_tool_calls_silent_degradation_and_followup(monk
     row = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == rid))
     assert row is not None and row.status == "completed"
     assert "KV Cache" in row.content
-    assert len(received_tools) == 1 and len(received_tools[0]) == len(get_study_chat_native_tools(include_project_tools=False))
+    assert len(received_tools) == 1 and len(received_tools[0]) == len(
+        get_study_chat_native_tools(include_project_tools=False, include_import_tools=False)
+    )
     tool_names = {(t.get("function") or {}).get("name") for t in received_tools[0]}
     assert "search_code" not in tool_names and "read_file_lines" not in tool_names
     blocks = (row.coach or {}).get("blocks") or []
@@ -434,7 +436,7 @@ async def test_study_chat_tool_followup_prefix_cache_http400_fallback_and_text_o
     await worker.generate_reply(sent["assistant_message_id"], 1)
     row = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == sent["assistant_message_id"]))
     assert row is not None and row.status == "completed"
-    expected_tool_count = len(get_study_chat_native_tools(include_project_tools=False))
+    expected_tool_count = len(get_study_chat_native_tools(include_project_tools=False, include_import_tools=False))
     assert followup_seen == [(True, expected_tool_count, "auto"), (True, expected_tool_count, "none")]
     calls = (row.coach or {}).get("trace", {}).get("calls", [])
     assert len(calls) == 2

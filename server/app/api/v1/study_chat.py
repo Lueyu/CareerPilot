@@ -1,5 +1,7 @@
 """Workspace-owned tutoring sessions. A committed turn survives a lost browser connection."""
 import json
+from pathlib import Path
+import re
 import time
 from datetime import datetime, timezone
 from typing import Annotated, Literal
@@ -11,7 +13,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_workspace, get_workspace_principal
-from app.db import get_session
+from app.db import SessionLocal, get_session
 from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.platform.i18n.core import message as localized_message
 from app.platform.i18n.core import negotiated_language, request_language
@@ -56,6 +58,7 @@ class StartSession(Input):
     skill_id: PositiveId | None = None
     active_exam_id: PositiveId | None = None
     active_question_order: PositiveId | None = None
+    import_id: PositiveId | None = None
 
 
 class EditSession(Input):
@@ -95,8 +98,22 @@ class NewMessage(Input):
     rubric_criterion: str | None = Field(default=None, max_length=200)
     model_id: str | None = Field(default=None, max_length=160)
     active_skill: str | None = Field(default=None, max_length=64)
+    active_skills: list[str] | None = None
     skill_params: dict | None = None
+    skill_params_map: dict[str, dict] | None = None
     context_attachments: list[dict] | None = None
+    authorized_folder: dict | None = None
+    disable_nl_project_bind: bool = False
+
+
+class AuthorizedFolderFileIn(Input):
+    path: str = Field(min_length=1, max_length=320)
+    content: str = Field(max_length=250000)
+
+
+class AuthorizedFolderIn(Input):
+    folder_name: str = Field(min_length=1, max_length=120)
+    files: list[AuthorizedFolderFileIn] = Field(min_length=1, max_length=250)
 
 
 FeedbackReasonTag = Literal[
@@ -165,7 +182,46 @@ def session_item(row, *, is_developer: bool = True):
                 active_mode=getattr(row, "active_mode", None) or "free",
                 context=ctx, mode=ctx.get("mode", "auto"),
                 project_id=ctx.get("project_id"),
+                grill_state=ctx.get("grill_state"),
                 created_at=row.created_at, updated_at=row.updated_at)
+
+
+_INTERNAL_SOURCE_DEBUG_KEYS = frozenset({
+    "_debug",
+    "relevance_score",
+    "ce_prob",
+    "ce_score",
+    "dense_score",
+    "dense_sim",
+    "bm25_score",
+    "rrf_rank",
+})
+
+
+def _sanitize_sources_for_audience(sources, *, is_developer: bool):
+    if is_developer or not isinstance(sources, list):
+        return sources
+    cleaned = []
+    for src in sources:
+        if not isinstance(src, dict):
+            cleaned.append(src)
+            continue
+        item = {k: v for k, v in src.items() if k not in _INTERNAL_SOURCE_DEBUG_KEYS and not str(k).startswith("_")}
+        raw_text = item.get("text")
+        if isinstance(raw_text, str) and raw_text.lstrip().startswith("{"):
+            try:
+                parsed = json.loads(raw_text)
+                if isinstance(parsed, dict):
+                    sanitized = {
+                        k: v
+                        for k, v in parsed.items()
+                        if k not in _INTERNAL_SOURCE_DEBUG_KEYS and not str(k).startswith("_")
+                    }
+                    item["text"] = json.dumps(sanitized, ensure_ascii=False)
+            except Exception:
+                pass
+        cleaned.append(item)
+    return cleaned
 
 
 def message_item(
@@ -180,8 +236,22 @@ def message_item(
     item = {name: getattr(row, name) for name in (
         "id", "request_id", "role", "content", "status", "action", "sources",
         "created_at", "attempt", "error", "model", "project_id")}
-    item.update({k: v for k, v in (row.coach or {}).items() if k in (
-        "blocks", "tool_proposals", "memory_events", "attachments", "trace", "revision_of", "parent_message_id", "mode", "agent_role", "library_inventory", "workflow", "error_detail", "exam_review", "pressure_control", "active_skill", "model_id", "context_attachments")})
+    item["sources"] = _sanitize_sources_for_audience(item.get("sources"), is_developer=is_developer)
+    allowed_coach_keys = (
+        "blocks", "tool_proposals", "memory_events", "attachments", "revision_of",
+        "parent_message_id", "mode", "agent_role", "library_inventory", "workflow",
+        "error_detail", "exam_review", "pressure_control", "active_skill", "active_skills",
+        "model_id", "context_attachments", "nl_bound_project",
+    )
+    coach_data = row.coach or {}
+    item.update({k: v for k, v in coach_data.items() if k in allowed_coach_keys})
+    if is_developer:
+        if "trace" in coach_data:
+            item["trace"] = coach_data["trace"]
+    elif getattr(row, "status", None) == "generating":
+        raw_trace = coach_data.get("trace")
+        if isinstance(raw_trace, dict) and isinstance(raw_trace.get("stage"), str):
+            item["trace"] = {"stage": raw_trace["stage"]}
     if isinstance(item.get("workflow"), dict) and isinstance(item["workflow"].get("conditional_state"), dict):
         item["workflow"] = {
             **item["workflow"],
@@ -247,6 +317,47 @@ async def create(body: StartSession, session: Db, ws: Owner):
     if body.active_exam_id is not None:
         context["active_exam_id"] = body.active_exam_id
         context["active_question_order"] = body.active_question_order
+    if body.import_id is not None:
+        from app.models.question import ImportItem, ImportSession
+
+        imp_row = await session.scalar(
+            select(ImportSession).where(ImportSession.id == body.import_id, ImportSession.workspace_id == ws.id)
+        )
+        if imp_row is not None:
+            imp_items = (
+                await session.scalars(
+                    select(ImportItem)
+                    .where(ImportItem.session_id == imp_row.id)
+                    .order_by(ImportItem.id.asc())
+                )
+            ).all()
+            if imp_items:
+                imp_meta = imp_row.meta if isinstance(imp_row.meta, dict) else {}
+                context["interview_import"] = {
+                    "import_id": imp_row.id,
+                    "short_code": imp_row.short_code,
+                    "source_label": imp_row.filename or f"面经 #{imp_row.id}",
+                    "parse_mode": str(imp_meta.get("parse_mode") or "text"),
+                    "active_index": 0,
+                    "show_commit_card": False,
+                    "committed_at": None,
+                    "interview_notes": list(imp_meta.get("interview_notes") or []),
+                    "items": [
+                        {
+                            "item_id": it.id,
+                            "order_no": idx + 1,
+                            "title": it.title,
+                            "suggested_skill_key": it.suggested_skill_key,
+                            "is_duplicate_of": None,
+                            "teach_status": "pending",
+                            "selected_to_save": True,
+                            "db_status": it.status,
+                        }
+                        for idx, it in enumerate(imp_items)
+                    ],
+                }
+                if not context.get("topic"):
+                    context["topic"] = f"面经刷题：{imp_row.filename or imp_row.id}"
     row = StudySession(workspace_id=ws.id, title=body.title or context["topic"][:80] or localized_message("session.new"),
                        context=context)
     session.add(row)
@@ -487,14 +598,49 @@ async def create_interview_question(
 
 @router.delete("/{session_id}")
 async def archive(session_id: int, session: Db, ws: Owner):
+    from app.domains.study.authorized_folder import delete_authorized_folder
+
     row = await owned(session, ws.id, session_id, lock=True)
     row.hidden_at = datetime.now(timezone.utc)
     row.status = "ended"
+    delete_authorized_folder(ws.id, row.id)
     await session.execute(update(StudyMessage).where(StudyMessage.session_id == row.id,
         StudyMessage.status == "generating").values(status="interrupted", expires_at=None, error="会话已移除",
                                                    coach=interrupted_coach("cancelled")))
     await session.commit()
     return {"id": row.id}
+
+
+@router.post("/{session_id}/authorized-folder")
+async def authorize_session_folder(session_id: int, body: AuthorizedFolderIn, session: Db, ws: Owner):
+    from app.domains.study.authorized_folder import save_authorized_folder
+
+    row = await owned(session, ws.id, session_id, lock=True)
+    try:
+        meta = save_authorized_folder(
+            ws.id,
+            row.id,
+            body.folder_name,
+            [{"path": f.path, "content": f.content} for f in body.files],
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    row.context = {**(row.context or {}), "authorized_folder": meta}
+    await session.commit()
+    return {"session_id": row.id, "authorized_folder": meta}
+
+
+@router.delete("/{session_id}/authorized-folder")
+async def revoke_session_folder(session_id: int, session: Db, ws: Owner):
+    from app.domains.study.authorized_folder import delete_authorized_folder
+
+    row = await owned(session, ws.id, session_id, lock=True)
+    delete_authorized_folder(ws.id, row.id)
+    next_ctx = dict(row.context or {})
+    next_ctx.pop("authorized_folder", None)
+    row.context = next_ctx
+    await session.commit()
+    return {"session_id": row.id, "revoked": True}
 
 
 def ticket(user_id, reply):
@@ -791,10 +937,35 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
     if body.model_id:
         coach["model_id"] = body.model_id
         row.context = {**row.context, "active_model_id": body.model_id}
-    if body.active_skill:
-        coach["active_skill"] = body.active_skill.strip().lstrip("/").lower()
+    if body.disable_nl_project_bind:
+        coach["disable_nl_project_bind"] = True
+    from app.domains.study.builtin_skills import normalize_compatible_skills, parse_inline_slash_skills
+
+    merged_skills, dropped_skills = normalize_compatible_skills(
+        [*(body.active_skills or []), *([body.active_skill] if body.active_skill else []), *parse_inline_slash_skills(body.content)[0]]
+    )
+    if dropped_skills:
+        coach["trace"]["dropped_incompatible_skills"] = dropped_skills
+    if merged_skills:
+        coach["active_skills"] = merged_skills
+        coach["active_skill"] = merged_skills[0]
     if isinstance(body.skill_params, dict) and body.skill_params:
         coach["skill_params"] = dict(body.skill_params)
+    if isinstance(body.skill_params_map, dict) and body.skill_params_map:
+        coach["skill_params_map"] = {str(k): dict(v) for k, v in body.skill_params_map.items() if isinstance(v, dict)}
+    if isinstance(body.authorized_folder, dict) and isinstance(body.authorized_folder.get("files"), list):
+        from app.domains.study.authorized_folder import save_authorized_folder
+
+        try:
+            folder_meta = save_authorized_folder(
+                ws.id,
+                row.id,
+                str(body.authorized_folder.get("folder_name") or "local-folder"),
+                body.authorized_folder["files"],
+            )
+            row.context = {**(row.context or {}), "authorized_folder": folder_meta}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     existing_pinned_ctx = [dict(c) for c in (row.context.get("pinned_contexts") or []) if isinstance(c, dict)]
     incoming_ctx = [dict(c) for c in (body.context_attachments or []) if isinstance(c, dict)]
     if incoming_ctx:
@@ -1184,6 +1355,154 @@ class ImportStagingCommitReq(Input):
     edits: dict[int, dict[str, str]] | None = None
 
 
+_GRILL_INTENT_RE = re.compile(r"(?<![A-Za-z])grill(?![A-Za-z])|拷打|压力追问|追问式", re.I)
+
+
+def _detect_import_grill_intent(
+    row: StudySession,
+    active_skills: list[str],
+    instruction: str,
+    prior_user_texts: list[str],
+) -> bool:
+    if "grill" in active_skills:
+        return True
+    if getattr(row, "active_mode", None) == "interview":
+        return True
+    if _GRILL_INTENT_RE.search(instruction or ""):
+        return True
+    if _GRILL_INTENT_RE.search(row.title or ""):
+        return True
+    return any(_GRILL_INTENT_RE.search(t or "") for t in prior_user_texts[:4])
+
+
+async def _process_chat_import_and_reply(
+    *,
+    ws_id: int,
+    is_owner_ws: bool,
+    session_id: int,
+    user_msg_id: int,
+    reply_id: int,
+    attempt: int,
+    raw_items: list[tuple[str, bytes]],
+    pasted_text: str,
+    instruction: str,
+    company: str | None,
+    level: str | None,
+    model_id: str | None,
+    grill_intent: bool,
+    submitted_at: float,
+    accepted_at: float,
+    correlation_id: str | None,
+    trace_id: str | None,
+) -> None:
+    """Background pipeline: parse attachments -> extract questions -> persist staging -> generate_reply."""
+    from app.domains.study import chat as chat_worker
+    from app.domains.study import import_staging as staging_mod
+
+    async def _publish_stage(stage: str) -> None:
+        try:
+            async with SessionLocal() as stage_db:
+                rmsg = await stage_db.scalar(select(StudyMessage).where(StudyMessage.id == reply_id))
+                if rmsg is None or rmsg.status != "generating":
+                    return
+                coach = dict(rmsg.coach or {})
+                tr = dict(coach.get("trace") or {})
+                tr["stage"] = stage
+                coach["trace"] = tr
+            await chat_worker.publish(reply_id, attempt, coach=coach)
+        except Exception:
+            pass
+
+    try:
+        await _publish_stage("parsing_attachments")
+        async with SessionLocal() as bg_db:
+            ws = await bg_db.scalar(select(Workspace).where(Workspace.id == ws_id))
+            row = await bg_db.scalar(
+                select(StudySession).where(StudySession.id == session_id, StudySession.workspace_id == ws_id)
+            )
+            if ws is None or row is None:
+                return
+            staging = await staging_mod.parse_and_stage_chat_materials(
+                bg_db,
+                ws,
+                row,
+                raw_items=raw_items,
+                pasted_text=pasted_text,
+                company=company,
+                level=level,
+                model_id=model_id,
+                is_owner=is_owner_ws,
+                on_stage=_publish_stage,
+            )
+
+            q_count = len(staging.get("items") or [])
+            notes = staging.get("interview_notes") or []
+            notes_hint = f"（另已归类 {len(notes)} 条面试备注/元信息）" if notes else ""
+            if (instruction or "").strip():
+                final_user_text = instruction.strip()
+            elif grill_intent:
+                final_user_text = (
+                    f"我上传了面经资料（{staging['source_label']}，共识别 {q_count} 道可练面试题{notes_hint}）。"
+                    "请先列出 1..N 题干清单，然后按 Grill 追问模式从第 1 题开始：先由我用自己的话作答，你针对模糊处追问深挖，再帮我讲透核心思想与关联概念。"
+                )
+            else:
+                final_user_text = (
+                    f"我上传了面经资料（{staging['source_label']}，共识别 {q_count} 题{notes_hint}）。"
+                    "请先列出 1..N 题干清单，然后从第 1 题开始一题一题给我精讲，按需配图或答题卡，讲完再由我决定哪些题入库。"
+                )
+
+            if row.title in {localized_message("session.new", "zh-CN"), localized_message("session.new", "en")}:
+                prefix = "面经拷打" if grill_intent else "面经精讲"
+                row.title = f"{prefix} · {staging['source_label']}"[:80]
+            ctx = dict(row.context or {})
+            ctx["topic"] = ctx.get("topic") or staging["source_label"]
+            ctx["interview_import"] = staging
+            if model_id:
+                ctx["active_model_id"] = model_id
+            row.context = ctx
+            row.updated_at = datetime.now(timezone.utc)
+
+            umsg = await bg_db.scalar(select(StudyMessage).where(StudyMessage.id == user_msg_id))
+            if umsg is not None:
+                umsg.content = final_user_text[:8000]
+                umsg.coach = {
+                    **(umsg.coach or {}),
+                    "attachments": staging.get("attachments") or [],
+                    "import_id": staging["import_id"],
+                }
+            await bg_db.commit()
+
+        await _publish_stage("starting")
+        await generate_reply(
+            reply_id,
+            attempt,
+            submitted_at=submitted_at,
+            accepted_at=accepted_at,
+            correlation_id=correlation_id,
+            trace_id=trace_id,
+        )
+    except HTTPException as exc:
+        err_text = str(exc.detail or "面经资料解析失败，请检查文件格式或补充文字。")
+        async with SessionLocal() as err_db:
+            rmsg = await err_db.scalar(select(StudyMessage).where(StudyMessage.id == reply_id))
+            coach = dict((rmsg.coach if rmsg else None) or {})
+            tr = dict(coach.get("trace") or {})
+            tr["stage"] = "failed"
+            tr["error_kind"] = "import_parse_failed"
+            coach["trace"] = tr
+        await chat_worker.publish(reply_id, attempt, status="failed", error=err_text, expires_at=None, coach=coach)
+    except Exception as exc:
+        err_text = f"解析上传资料时遇到异常（{type(exc).__name__}），请重试或直接粘贴文本。"
+        async with SessionLocal() as err_db:
+            rmsg = await err_db.scalar(select(StudyMessage).where(StudyMessage.id == reply_id))
+            coach = dict((rmsg.coach if rmsg else None) or {})
+            tr = dict(coach.get("trace") or {})
+            tr["stage"] = "failed"
+            tr["error_kind"] = "import_parse_error"
+            coach["trace"] = tr
+        await chat_worker.publish(reply_id, attempt, status="failed", error=err_text, expires_at=None, coach=coach)
+
+
 @router.post("/{session_id}/import-materials", status_code=202)
 async def import_chat_materials(
     session_id: int,
@@ -1196,15 +1515,20 @@ async def import_chat_materials(
     company: str = Form(default=""),
     level: str = Form(default=""),
     request_id: str = Form(default=""),
+    model_id: str = Form(default=""),
+    active_skill: str = Form(default=""),
+    active_skills: str = Form(default=""),
+    skill_params: str = Form(default=""),
     accept_language: Annotated[str | None, Header()] = None,
 ):
     """Upload images/PDF/DOCX/MD/TXT or pasted interview text directly inside `/chat/:id`.
 
-    Fast-extracts deduplicated questions into persisted session staging (`StudySession.context['interview_import']`),
-    records the user message with attachment chips, and triggers the AI's first guided teaching turn.
+    Returns HTTP 202 immediately (<500ms) after persisting the user turn and generating placeholder,
+    then runs parsing + LLM/rule question extraction + first AI reply asynchronously in BackgroundTasks.
     """
     from uuid import uuid4
-    from app.domains.study.import_staging import MAX_CHAT_IMPORT_FILES, parse_and_stage_chat_materials
+    from app.domains.study.import_staging import MAX_CHAT_IMPORT_FILES
+    from app.platform.documents.policy import IMAGE_SUFFIXES
 
     submitted_at = time.monotonic()
     if len(files) > MAX_CHAT_IMPORT_FILES:
@@ -1219,6 +1543,48 @@ async def import_chat_materials(
             raise HTTPException(413, f"文件 {f.filename} 超过大小限制")
         raw_items.append((f.filename or "upload", data))
 
+    def _form_str(val: object) -> str:
+        return val.strip() if isinstance(val, str) else ""
+
+    clean_paste = _form_str(pasted_text)
+    clean_instruction = _form_str(instruction)
+    clean_company = _form_str(company)
+    clean_level = _form_str(level)
+    clean_request_id = _form_str(request_id)
+    clean_model_id = _form_str(model_id)
+    clean_active_skill = _form_str(active_skill)
+    clean_active_skills = _form_str(active_skills)
+    clean_skill_params = _form_str(skill_params)
+
+    if not raw_items and not clean_paste:
+        raise HTTPException(400, "请上传图片/文档或粘贴面经文本")
+
+    parsed_skills: list[str] = []
+    if clean_active_skill:
+        parsed_skills.append(clean_active_skill)
+    if clean_active_skills:
+        try:
+            loaded_skills = json.loads(clean_active_skills)
+            if isinstance(loaded_skills, list):
+                for sk in loaded_skills:
+                    s = str(sk or "").strip()
+                    if s and s not in parsed_skills:
+                        parsed_skills.append(s)
+        except Exception:
+            for sk in clean_active_skills.split(","):
+                s = sk.strip()
+                if s and s not in parsed_skills:
+                    parsed_skills.append(s)
+
+    parsed_skill_params: dict = {}
+    if clean_skill_params:
+        try:
+            loaded_params = json.loads(clean_skill_params)
+            if isinstance(loaded_params, dict):
+                parsed_skill_params = loaded_params
+        except Exception:
+            parsed_skill_params = {}
+
     row = await owned(session, ws.id, session_id, lock=True)
     await expire_generations(session, row.id)
     if row.status != "active":
@@ -1228,25 +1594,37 @@ async def import_chat_materials(
     ):
         raise HTTPException(409, localized_message("errors.a_reply_is_still_being_generated_wait_for_it"))
 
-    staging = await parse_and_stage_chat_materials(
-        session,
-        ws,
-        row,
-        raw_items=raw_items,
-        pasted_text=pasted_text,
-        company=company.strip() or None,
-        level=level.strip() or None,
-    )
+    prior_user_rows = (
+        await session.scalars(
+            select(StudyMessage.content)
+            .where(StudyMessage.session_id == row.id, StudyMessage.role == "user")
+            .order_by(StudyMessage.id.asc())
+            .limit(4)
+        )
+    ).all()
+    grill_intent = _detect_import_grill_intent(row, parsed_skills, clean_instruction, list(prior_user_rows))
 
-    req_id = (request_id or "").strip() or f"chat-import-{uuid4().hex[:16]}"
-    q_count = len(staging.get("items") or [])
-    user_text = (instruction or "").strip() or (
-        f"我上传了面经资料（{staging['source_label']}，共识别 {q_count} 题）。"
-        "请先列出 1..N 题干清单，然后从第 1 题开始一题一题给我精讲，按需配图或答题卡，讲完再由我决定哪些题入库。"
+    req_id = clean_request_id or f"chat-import-{uuid4().hex[:16]}"
+    pending_attachments = [
+        {
+            "name": fname,
+            "kind": "image" if Path(fname).suffix.lower() in IMAGE_SUFFIXES else "document",
+            "mode": "pending",
+            "chars": 0,
+            "error": None,
+        }
+        for fname, _ in raw_items
+    ]
+    label_names = " + ".join([a["name"] for a in pending_attachments[:2]]) + (
+        f" 等 {len(pending_attachments)} 份" if len(pending_attachments) > 2 else ""
     )
-    if row.title in {localized_message("session.new", "zh-CN"), localized_message("session.new", "en")}:
-        row.title = f"面经精讲 · {staging['source_label']}"[:80]
-    row.context = {**row.context, "topic": row.context.get("topic") or staging["source_label"]}
+    source_hint = label_names or (clean_company or "粘贴面经")
+    initial_user_text = clean_instruction or (
+        f"我上传了面经资料（{source_hint}），正在解析识别面试题…"
+    )
+    effective_model_id = clean_model_id or str((row.context or {}).get("active_model_id") or "").strip() or None
+    if effective_model_id:
+        row.context = {**(row.context or {}), "active_model_id": effective_model_id}
     row.updated_at = datetime.now(timezone.utc)
 
     parent = await session.scalar(
@@ -1255,21 +1633,36 @@ async def import_chat_materials(
         .order_by(StudyMessage.id.desc())
         .limit(1)
     )
-    mode = row.context.get("mode", "auto")
+    mode = (row.context or {}).get("mode", "auto")
+    action_name = "interview" if grill_intent else "explain"
+    user_coach: dict = {
+        "mode": mode,
+        "parent_message_id": parent.id if parent else None,
+        "attachments": pending_attachments,
+        "import_pending": True,
+    }
+    if effective_model_id:
+        user_coach["model_id"] = effective_model_id
+    if grill_intent:
+        user_coach["active_skill"] = "grill"
+        user_coach["agent_role"] = "interviewer"
+        if "grill" not in parsed_skills:
+            parsed_skills.insert(0, "grill")
+    if parsed_skills:
+        user_coach["active_skills"] = parsed_skills
+        user_coach.setdefault("active_skill", parsed_skills[0])
+    if parsed_skill_params:
+        user_coach["skill_params"] = parsed_skill_params
+
     user_msg = StudyMessage(
         session_id=row.id,
         role="user",
-        action="explain",
-        content=user_text[:8000],
-        project_id=row.context.get("project_id"),
+        action=action_name,
+        content=initial_user_text[:8000],
+        project_id=(row.context or {}).get("project_id"),
         request_id=req_id,
         status="completed",
-        coach={
-            "mode": mode,
-            "parent_message_id": parent.id if parent else None,
-            "attachments": staging.get("attachments") or [],
-            "import_id": staging["import_id"],
-        },
+        coach=user_coach,
     )
     session.add(user_msg)
     await session.flush()
@@ -1278,18 +1671,28 @@ async def import_chat_materials(
     corr_id = current_correlation_id()
     trace_hdr = current_trace_id()
     admission = await admit_generation(session, ws.id)
-    coach = {
+    coach: dict = {
         "mode": mode,
         "response_language": language,
         "parent_message_id": user_msg.id,
         "trace": {
-            "stage": "queued",
+            "stage": "parsing_attachments",
             "calls": [],
             "request_id": req_id,
             "workspace_id": ws.id,
             "admission": admission,
         },
     }
+    if effective_model_id:
+        coach["model_id"] = effective_model_id
+    if grill_intent:
+        coach["active_skill"] = "grill"
+        coach["agent_role"] = "interviewer"
+    if parsed_skills:
+        coach["active_skills"] = parsed_skills
+        coach.setdefault("active_skill", parsed_skills[0])
+    if parsed_skill_params:
+        coach["skill_params"] = parsed_skill_params
     if corr_id:
         coach["trace"]["correlation_id"] = corr_id
     if trace_hdr:
@@ -1299,10 +1702,10 @@ async def import_chat_materials(
     reply = StudyMessage(
         session_id=row.id,
         role="assistant",
-        action="explain",
+        action=action_name,
         content="",
         sources=[],
-        project_id=row.context.get("project_id"),
+        project_id=(row.context or {}).get("project_id"),
         request_id=req_id,
         status="generating",
         expires_at=lease_deadline(),
@@ -1310,10 +1713,25 @@ async def import_chat_materials(
     )
     session.add(reply)
     await session.flush()
+
+    from app.config import get_settings
+
+    is_owner_ws = bool(ws.slug and ws.slug == get_settings().default_workspace_slug)
     tasks.add_task(
-        generate_reply,
-        reply.id,
-        reply.attempt,
+        _process_chat_import_and_reply,
+        ws_id=ws.id,
+        is_owner_ws=is_owner_ws,
+        session_id=row.id,
+        user_msg_id=user_msg.id,
+        reply_id=reply.id,
+        attempt=reply.attempt,
+        raw_items=raw_items,
+        pasted_text=clean_paste,
+        instruction=clean_instruction,
+        company=clean_company or None,
+        level=clean_level or None,
+        model_id=effective_model_id,
+        grill_intent=grill_intent,
         submitted_at=submitted_at,
         accepted_at=time.monotonic(),
         correlation_id=corr_id or None,
@@ -1323,7 +1741,8 @@ async def import_chat_materials(
     return {
         **ticket(user_msg.id, reply),
         "session_id": row.id,
-        "import_staging": staging,
+        "import_staging": None,
+        "import_pending": True,
     }
 
 

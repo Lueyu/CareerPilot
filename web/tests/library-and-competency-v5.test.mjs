@@ -77,7 +77,7 @@ async function flush(turns = 4) {
   }
 }
 
-async function mountView(t, element, { route = "/" } = {}) {
+async function mountView(t, element, { route = "/", session = {} } = {}) {
   let view;
   await act(async () => {
     view = create(
@@ -89,7 +89,7 @@ async function mountView(t, element, { route = "/" } = {}) {
         },
         h(
           WorkspaceSessionProviderForTest,
-          { isOwner: false, isDeveloper: false, accountTier: "standard" },
+          { isOwner: false, isDeveloper: false, accountTier: "standard", ...session },
           element,
         ),
       ),
@@ -400,7 +400,15 @@ test("LongTermMemorySection filters out short_term memories and supports direct 
   assert.match(initialText, /5 年分布式与 AI Agent 架构经验/);
   assert.match(initialText, /目标拿到一线大厂 AI 应用架构师 Offer/);
   assert.doesNotMatch(initialText, /今天临时练习的一道 SQL 题/);
-  assert.match(initialText, /Prompt 透视/);
+  // Standard user must NOT see Prompt Inspector link or copy
+  assert.doesNotMatch(initialText, /Prompt 透视/);
+
+  // Owner / Developer still sees Prompt Inspector link
+  const ownerView = await mountView(t, h(LongTermMemorySection), {
+    route: "/library/memory",
+    session: { isOwner: true },
+  });
+  assert.match(collectText(ownerView.toJSON()), /Prompt 透视/);
 
   // Category filter pill: 求职目标
   await act(async () => {
@@ -558,9 +566,11 @@ test("Projects removes manual ProjectForm modal and supports URL scan, ephemeral
     view.root.findByType("form").props.onSubmit({ preventDefault() {} });
     await flush();
   });
+  const consentCheckbox = view.root.findByProps({ "data-testid": "project-scan-consent-checkbox" });
+  assert.equal(consentCheckbox.props.checked, false);
   assert.deepEqual(calls.post[0], [
     "/projects/scan-url",
-    { url: "https://github.com/example/agentops" },
+    { url: "https://github.com/example/agentops", acknowledge_source_transfer: false },
   ]);
 
   // Ephemeral upload

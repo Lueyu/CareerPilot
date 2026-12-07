@@ -14,7 +14,7 @@ import {
   workspaceStorageKey,
   type BackgroundTaskItem,
 } from "../../api/client";
-import { useWorkspaceSession } from "../../components/WorkspaceLogin";
+import { canInspectPromptDiagnostics, useWorkspaceSession } from "../../components/WorkspaceLogin";
 import { TeachingLayoutComposer } from "../teaching/TeachingLayoutComposer";
 import { useLocale, useT } from "../../i18n";
 import { useScrollbarGutter } from "../../lib/useScrollbarGutter";
@@ -25,10 +25,15 @@ import { UnifiedProse } from "../kit/UnifiedProse";
 import { InlineExamTaskCard } from "../tasks/InlineExamTaskCard";
 import { useTaskCenter } from "../tasks/TaskCenterContext";
 import {
+  areSkillsIncompatible,
+  extractSlashSkillsFromText,
   FEATURED_EMPTY_SKILLS,
   getBuiltinSkill,
   getDefaultSkillParams,
   matchPressureIntent,
+  normalizeCompatibleSkills,
+  resolveCoordinatedSkillRole,
+  toggleCompatibleSkills,
   type BuiltinSkillSpec,
 } from "./builtinSkills";
 import Composer, { type ComposerMode } from "./Composer";
@@ -44,6 +49,8 @@ import {
 } from "./DataCards";
 import { InlinePressureCard } from "./InlinePressureCard";
 import { InlineReferenceCard, isQuestionLinkedReply } from "./InlineReferenceCard";
+import { CitationSourceItem } from "./CitationSourceItem";
+import { GrillProgressBar } from "./GrillProgressBar";
 import { JdCard, MaterialCard, SaveNote } from "./MaterialCards";
 import { MemoryWritePill } from "./MemoryWritePill";
 import { SessionInterviewChecklistBar } from "./SessionInterviewChecklistBar";
@@ -64,6 +71,8 @@ import {
   workflowCommand,
   workflows,
   type ActiveExamFocus,
+  type AuthorizedFolderMeta,
+  type AuthorizedFolderPayload,
   type ContextAttachment,
   type ExamReviewMode,
   type ImportStagingItem,
@@ -230,7 +239,13 @@ function Conversation({
 }: Props & { sessionId?: number; invalidId: boolean }) {
   const t = useT();
   const locale = useLocale();
-  const { isDeveloper } = useWorkspaceSession();
+  const { isOwner, isDeveloper, accountTier, activeWorkspace } = useWorkspaceSession();
+  const canInspectPrompt = canInspectPromptDiagnostics({
+    isOwner,
+    isDeveloper,
+    accountTier,
+    activeWorkspace,
+  });
   const english = locale === "en";
   const label = (zh: string, en: string) => (english ? en : zh);
   const navigate = useNavigate();
@@ -281,8 +296,12 @@ function Conversation({
 
   const [input, setInput] = useState(() => restore(activeDraftKey));
   const [selectedRole, setLocalRole] = useState<Role | null>(null);
-  const [activeSkill, setActiveSkill] = useState<BuiltinSkillSpec | null>(null);
-  const [skillParams, setSkillParams] = useState<Record<string, string>>({});
+  const [activeSkills, setActiveSkills] = useState<BuiltinSkillSpec[]>([]);
+  const [skillParamsById, setSkillParamsById] = useState<Record<string, Record<string, string>>>({});
+  const activeSkill = activeSkills[0] ?? null;
+  const [authorizedFolder, setAuthorizedFolder] = useState<AuthorizedFolderMeta | null>(null);
+  const [pendingFolderPayload, setPendingFolderPayload] = useState<AuthorizedFolderPayload | null>(null);
+  const [folderAuthorizing, setFolderAuthorizing] = useState(false);
   const [contextAttachments, setContextAttachments] = useState<ContextAttachment[]>([]);
   const [unpinnedHistory, setUnpinnedHistory] = useState<ContextAttachment[]>([]);
   const [selectedModel, setSelectedModel] = useState<ModelOption | null>(null);
@@ -300,7 +319,7 @@ function Conversation({
   const [error, setError] = useState<ErrorLike>(null);
   const [palette, setPalette] = useState(params.get("palette") === "1");
   const [inspectorOpen, setInspectorOpen] = useState(
-    params.get("memory") === "1" || params.get("inspector") === "1",
+    () => canInspectPrompt && (params.get("memory") === "1" || params.get("inspector") === "1"),
   );
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("prompt");
   const [inspectedMessageId, setInspectedMessageId] = useState<number>();
@@ -437,10 +456,15 @@ function Conversation({
   useEffect(() => {
     active.current = true;
     const openPromptInspector = () => {
+      if (!canInspectPrompt) {
+        navigate("/library/memory");
+        return;
+      }
       setInspectorTab("prompt");
       setInspectorOpen(true);
     };
     const togglePromptInspector = () => {
+      if (!canInspectPrompt) return;
       setInspectorTab("prompt");
       setInspectorOpen((cur) => !cur);
     };
@@ -454,7 +478,7 @@ function Conversation({
         new CustomEvent("interview-prompt-inspector-state", { detail: { open: false } }),
       );
     };
-  }, []);
+  }, [canInspectPrompt, navigate]);
 
   // Hydrate pinned context attachments from session context
   useEffect(() => {
@@ -537,12 +561,22 @@ function Conversation({
     setStagingOverride(undefined);
     setPendingFiles([]);
     setCommitCardOpen(false);
-    setActiveSkill(null);
-    setSkillParams({});
+    setActiveSkills([]);
+    setSkillParamsById({});
+    setPendingFolderPayload(null);
+    setAuthorizedFolder(null);
     setContextAttachments([]);
     setUnpinnedHistory([]);
     hydratedPinnedSessionRef.current = undefined;
   }, [sessionId]);
+
+  useEffect(() => {
+    if (session?.context?.authorized_folder) {
+      setAuthorizedFolder(session.context.authorized_folder);
+    } else if (session?.id && !pendingFolderPayload) {
+      setAuthorizedFolder(null);
+    }
+  }, [session?.id, session?.context?.authorized_folder, pendingFolderPayload]);
 
   useEffect(() => {
     if (session?.context?.interview_import) {
@@ -559,8 +593,10 @@ function Conversation({
     setInput("");
     remember(chatDraftKey, "");
     setLocalRole(null);
-    setActiveSkill(null);
-    setSkillParams({});
+    setActiveSkills([]);
+    setSkillParamsById({});
+    setAuthorizedFolder(null);
+    setPendingFolderPayload(null);
     setContextAttachments([]);
     setUnpinnedHistory([]);
     setPanel(undefined);
@@ -579,11 +615,17 @@ function Conversation({
   const queryMemory = params.get("memory") === "1" || params.get("inspector") === "1";
   const queryPalette = params.get("palette") === "1";
   useEffect(() => {
-    if (queryMemory) {
-      setInspectorTab("prompt");
-      setInspectorOpen(true);
+    if (!queryMemory) return;
+    if (!canInspectPrompt) {
+      if (params.get("memory") === "1") {
+        navigate("/library/memory", { replace: true });
+      }
+      setInspectorOpen(false);
+      return;
     }
-  }, [queryMemory]);
+    setInspectorTab("prompt");
+    setInspectorOpen(true);
+  }, [queryMemory, canInspectPrompt, navigate, params]);
   useEffect(() => {
     if (queryPalette) setPalette(true);
   }, [queryPalette]);
@@ -725,6 +767,7 @@ function Conversation({
   }
 
   function openInspector(tab: InspectorTab, messageId?: number) {
+    if (!canInspectPrompt) return;
     if (messageId != null) setInspectedMessageId(messageId);
     setInspectorTab(tab);
     setInspectorOpen(true);
@@ -736,31 +779,102 @@ function Conversation({
   }
 
   function handleSelectSkill(skill: BuiltinSkillSpec, presetPrompt?: string) {
-    setActiveSkill(skill);
-    const defaults = getDefaultSkillParams(skill);
-    if (skill.id === "mock") {
-      defaults.pressure = pressure;
-    }
-    setSkillParams(defaults);
     if (presetPrompt) {
+      setActiveSkills([skill]);
+      const defaults = getDefaultSkillParams(skill);
+      if (skill.id === "mock") {
+        defaults.pressure = pressure;
+      }
+      setSkillParamsById({ [skill.id]: defaults });
       put(presetPrompt);
+    } else {
+      setActiveSkills((prev) => toggleCompatibleSkills(prev, skill));
+      setSkillParamsById((prev) => {
+        if (prev[skill.id]) {
+          const next = { ...prev };
+          delete next[skill.id];
+          return next;
+        }
+        const updated: Record<string, Record<string, string>> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (!areSkillsIncompatible(k, skill.id)) updated[k] = v;
+        }
+        const defaults = getDefaultSkillParams(skill);
+        if (skill.id === "mock") defaults.pressure = pressure;
+        updated[skill.id] = defaults;
+        return updated;
+      });
     }
     composerTextareaRef.current?.focus?.();
   }
 
-  function handleClearSkill() {
-    setActiveSkill(null);
-    setSkillParams({});
+  function handleRemoveSkill(skillId: string) {
+    setActiveSkills((prev) => prev.filter((s) => s.id !== skillId));
+    setSkillParamsById((prev) => {
+      if (!(skillId in prev)) return prev;
+      const next = { ...prev };
+      delete next[skillId];
+      return next;
+    });
   }
 
-  function handleChangeSkillParam(key: string, value: string) {
-    setSkillParams((prev) => ({ ...prev, [key]: value }));
+  function handleClearSkill() {
+    setActiveSkills([]);
+    setSkillParamsById({});
+  }
+
+  function handleChangeSkillParam(key: string, value: string, skillId?: string) {
+    const targetId = skillId || activeSkill?.id;
+    if (!targetId) return;
+    setSkillParamsById((prev) => ({
+      ...prev,
+      [targetId]: { ...(prev[targetId] ?? {}), [key]: value },
+    }));
     if (
-      activeSkill?.id === "mock" &&
+      targetId === "mock" &&
       key === "pressure" &&
       (value === "gentle" || value === "realistic" || value === "stress")
     ) {
       updatePressure(value);
+    }
+  }
+
+  async function handleAuthorizeFolder(payload: AuthorizedFolderPayload) {
+    if (!sessionId) {
+      setPendingFolderPayload(payload);
+      setAuthorizedFolder({
+        folder_name: payload.folder_name,
+        file_count: payload.files.length,
+        sample_paths: payload.files.slice(0, 40).map((f) => f.path),
+      });
+      return;
+    }
+    setFolderAuthorizing(true);
+    setError(null);
+    try {
+      const res = await api.post<{ authorized_folder: AuthorizedFolderMeta }>(
+        `${sessionPath(sessionId)}/authorized-folder`,
+        payload,
+      );
+      if (active.current) {
+        setAuthorizedFolder(res.authorized_folder);
+        setPendingFolderPayload(null);
+      }
+    } catch (reason) {
+      if (active.current) setError(normalizeError(reason));
+    } finally {
+      if (active.current) setFolderAuthorizing(false);
+    }
+  }
+
+  async function handleRevokeFolder() {
+    setPendingFolderPayload(null);
+    setAuthorizedFolder(null);
+    if (!sessionId) return;
+    try {
+      await api.del(`${sessionPath(sessionId)}/authorized-folder`);
+    } catch {
+      // Ignore cleanup errors if session already changed.
     }
   }
 
@@ -840,6 +954,9 @@ function Conversation({
     }
   }
 
+  const urlProjectId = positiveId(params.get("project_id"));
+  const urlImportId = positiveId(params.get("import_id"));
+
   async function ensureSession(topic: string) {
     const id = sessionId ?? createdSession.current;
     if (id) return id;
@@ -848,6 +965,8 @@ function Conversation({
       topic: topic.slice(0, 8000),
       title: topic.replace(/\s+/g, " ").slice(0, 80),
       ...(activeReportId ? { active_exam_id: activeReportId } : {}),
+      ...(urlProjectId ? { project_id: urlProjectId } : {}),
+      ...(urlImportId ? { import_id: urlImportId } : {}),
     });
     createdSession.current = created.id;
     notifyHistory();
@@ -877,7 +996,11 @@ function Conversation({
       actionOverride?: string;
       modelId?: string;
       activeSkill?: string;
+      activeSkills?: string[];
       skillParams?: Record<string, string>;
+      skillParamsMap?: Record<string, Record<string, string>>;
+      authorizedFolder?: AuthorizedFolderPayload;
+      disableNlProjectBind?: boolean;
       contextAttachments?: Array<{
         kind: string;
         ref_id?: string | number;
@@ -904,13 +1027,19 @@ function Conversation({
           ? "critique"
           : details.actionOverride ?? studyAction(role, content, details.questionId),
       mode: "auto",
-      project_id: details.projectId,
+      project_id: details.projectId ?? urlProjectId ?? session?.context?.project_id,
       agent_question_id: details.questionId,
       ...(details.modelId ? { model_id: details.modelId } : {}),
       ...(details.activeSkill ? { active_skill: details.activeSkill } : {}),
+      ...(details.activeSkills?.length ? { active_skills: details.activeSkills } : {}),
       ...(details.skillParams && Object.keys(details.skillParams).length > 0
         ? { skill_params: details.skillParams }
         : {}),
+      ...(details.skillParamsMap && Object.keys(details.skillParamsMap).length > 0
+        ? { skill_params_map: details.skillParamsMap }
+        : {}),
+      ...(details.authorizedFolder ? { authorized_folder: details.authorizedFolder } : {}),
+      ...(details.disableNlProjectBind ? { disable_nl_project_bind: true } : {}),
       ...(details.contextAttachments?.length
         ? { context_attachments: details.contextAttachments }
         : {}),
@@ -952,7 +1081,11 @@ function Conversation({
       actionOverride?: string;
       modelId?: string;
       activeSkill?: string;
+      activeSkills?: string[];
       skillParams?: Record<string, string>;
+      skillParamsMap?: Record<string, Record<string, string>>;
+      authorizedFolder?: AuthorizedFolderPayload;
+      disableNlProjectBind?: boolean;
       contextAttachments?: Array<{
         kind: string;
         ref_id?: string | number;
@@ -1271,7 +1404,8 @@ function Conversation({
       (!input.trim() &&
         pendingFiles.length === 0 &&
         contextAttachments.length === 0 &&
-        !activeSkill) ||
+        !authorizedFolder &&
+        activeSkills.length === 0) ||
       unavailable ||
       generating ||
       busy
@@ -1291,8 +1425,20 @@ function Conversation({
           const form = new FormData();
           for (const f of filesToSend) form.append("files", f);
           if (raw) form.set("instruction", raw);
+          if (selectedModel?.id) form.set("model_id", selectedModel.id);
+          if (activeSkills.length > 0) {
+            form.set("active_skill", activeSkills[0].id);
+            form.set("active_skills", JSON.stringify(activeSkills.map((s) => s.id)));
+            const mergedParams =
+              activeSkills.length === 1
+                ? (skillParamsById[activeSkills[0].id] ?? {})
+                : skillParamsById;
+            if (Object.keys(mergedParams).length > 0) {
+              form.set("skill_params", JSON.stringify(mergedParams));
+            }
+          }
           form.set("request_id", crypto.randomUUID());
-          const res = await api.upload<{ import_staging?: ImportStagingState }>(
+          const res = await api.upload<{ import_staging?: ImportStagingState | null; import_pending?: boolean }>(
             sessionPath(id) + "/import-materials",
             form,
           );
@@ -1374,27 +1520,33 @@ function Conversation({
       })),
     ];
 
-    const slashSkillMatch = !activeSkill ? /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(raw) : null;
-    const inlineSkill = slashSkillMatch ? getBuiltinSkill(slashSkillMatch[1]) : undefined;
-    const effectiveSkill = activeSkill ?? inlineSkill ?? null;
-    const effectiveSkillParams = activeSkill
-      ? skillParams
-      : inlineSkill
-        ? getDefaultSkillParams(inlineSkill)
-        : undefined;
+    const inlineParsed = extractSlashSkillsFromText(raw);
+    const { kept: mergedSkills } = normalizeCompatibleSkills([
+      ...activeSkills,
+      ...inlineParsed.skills,
+    ]);
+    const primarySkill = mergedSkills[0] ?? null;
 
-    if (effectiveSkill) {
-      const userBody = activeSkill ? raw : (slashSkillMatch?.[2] ?? "").trim();
+    if (primarySkill) {
+      const mergedParamsMap: Record<string, Record<string, string>> = {};
+      for (const sk of mergedSkills) {
+        mergedParamsMap[sk.id] = skillParamsById[sk.id] ?? getDefaultSkillParams(sk);
+      }
+      const userBody = inlineParsed.skills.length > 0 ? inlineParsed.cleanedText : raw;
       const effectiveContent =
         userBody ||
-        (english ? effectiveSkill.defaultPromptEn : effectiveSkill.defaultPromptZh);
+        (english ? primarySkill.defaultPromptEn : primarySkill.defaultPromptZh);
+      const coordinatedRole = resolveCoordinatedSkillRole(mergedSkills, primarySkill.defaultRole);
       if (
-        await sendMessage(effectiveContent, effectiveSkill.defaultRole, {
+        await sendMessage(effectiveContent, coordinatedRole, {
           fromComposer: true,
-          actionOverride: effectiveSkill.defaultAction,
+          actionOverride: primarySkill.defaultAction,
           modelId: selectedModel?.id,
-          activeSkill: effectiveSkill.id,
-          skillParams: effectiveSkillParams,
+          activeSkill: primarySkill.id,
+          activeSkills: mergedSkills.map((s) => s.id),
+          skillParams: mergedParamsMap[primarySkill.id],
+          skillParamsMap: mergedParamsMap,
+          authorizedFolder: pendingFolderPayload ?? undefined,
           contextAttachments: outgoingContexts.length > 0 ? outgoingContexts : undefined,
           examReview: activeReportId
             ? {
@@ -1407,8 +1559,9 @@ function Conversation({
         })
       ) {
         setPalette(false);
-        setActiveSkill(null);
-        setSkillParams({});
+        setActiveSkills([]);
+        setSkillParamsById({});
+        setPendingFolderPayload(null);
         setContextAttachments((prev) => prev.filter((c) => c.pinned));
         setUnpinnedHistory([]);
       }
@@ -1417,11 +1570,15 @@ function Conversation({
 
     const effectiveRaw =
       raw ||
-      (contextAttachments.length > 0
+      (authorizedFolder
         ? english
-          ? `Please review the attached context: ${contextAttachments.map((c) => c.label).join(", ")}`
-          : `请结合已挂载的上下文进行分析：${contextAttachments.map((c) => c.label).join("、")}`
-        : "");
+          ? `Please inspect the authorized local folder "${authorizedFolder.folder_name}" (${authorizedFolder.file_count} files) and summarize its architecture.`
+          : `请先浏览我授权的本地文件夹「${authorizedFolder.folder_name}」（共 ${authorizedFolder.file_count} 个文件）并梳理核心结构。`
+        : contextAttachments.length > 0
+          ? english
+            ? `Please review the attached context: ${contextAttachments.map((c) => c.label).join(", ")}`
+            : `请结合已挂载的上下文进行分析：${contextAttachments.map((c) => c.label).join("、")}`
+          : "");
     const parsed = parsePrompt(effectiveRaw, selectedRole);
     const isExplicitCoachReset = /^\/coach(?:\s|$)/i.test(effectiveRaw.trim());
     if (parsed.kind === "select") {
@@ -1475,6 +1632,7 @@ function Conversation({
       await sendMessage(parsed.content, parsed.role, {
         fromComposer: true,
         modelId: selectedModel?.id,
+        authorizedFolder: pendingFolderPayload ?? undefined,
         contextAttachments: outgoingContexts.length > 0 ? outgoingContexts : undefined,
         examReview: activeReportId
           ? {
@@ -1487,6 +1645,7 @@ function Conversation({
       })
     ) {
       setPalette(false);
+      setPendingFolderPayload(null);
       setContextAttachments((prev) => prev.filter((c) => c.pinned));
       setUnpinnedHistory([]);
       if (parsed.intent === visiblePanel?.intent) setPanel(undefined);
@@ -1801,6 +1960,20 @@ function Conversation({
                 />
               )}
 
+              {(session?.grill_state || session?.context?.grill_state)?.active && (
+                <GrillProgressBar
+                  grillState={(session?.grill_state || session?.context?.grill_state)!}
+                  disabled={busy || !!generating || unavailable}
+                  onExitGrill={() => {
+                    if (!session) return;
+                    void perform(async () => {
+                      await sendTo(session.id, "退出 grill", "coach", { actionOverride: "explain" });
+                      await moveTo(session.id);
+                    });
+                  }}
+                />
+              )}
+
               {activeStaging?.items?.length ? (
                 <SessionInterviewChecklistBar
                   staging={activeStaging}
@@ -2059,6 +2232,13 @@ function Conversation({
                   (Boolean(message.pressure_control?.open_widget) ||
                     Boolean(matchedUserPressure?.open_widget));
                 const showInlineReference = isQuestionLinkedReply(message, user);
+                const untrustedUrlSources = (message.sources ?? []).filter(
+                  (src) =>
+                    Boolean(src.untrusted) ||
+                    src.source_authority === "UNTRUSTED_SOURCE_V1" ||
+                    src.kind === "inline_url_context" ||
+                    src.provenance === "inline_url",
+                );
                 const hasMoreActions = Boolean(
                   text && !message.workflow && message.status === "completed" && sessionId,
                 );
@@ -2088,7 +2268,15 @@ function Conversation({
                     {message.status === "generating" && (
                       <div className="ia-chat-thinking">
                         <AIThinkingOrb
-                          label={message.trace?.stage || t("interview.message.preparing")}
+                          label={
+                            message.trace?.stage === "parsing_attachments"
+                              ? label("正在读取附件内容…", "Reading uploaded attachments…")
+                              : message.trace?.stage === "extracting_questions"
+                                ? label("正在识别面试题清单…", "Extracting interview questions…")
+                                : message.trace?.stage === "starting" || message.trace?.stage === "queued"
+                                  ? label("正在启动首轮回复…", "Preparing first reply…")
+                                  : message.trace?.stage || t("interview.message.preparing")
+                          }
                           defaultAriaLabel={label("思考中", "Thinking")}
                         />
                         {message.trace?.live_tool_steps?.length ? (
@@ -2123,6 +2311,55 @@ function Conversation({
                           ))}
                         </div>
                       )}
+
+                    {message.status !== "generating" && message.nl_bound_project && (
+                      <div
+                        className="cp-live-tools-strip"
+                        data-testid={`nl-bound-project-chip-${message.id}`}
+                      >
+                        <span className="cp-live-tool-pill is-done">
+                          {label(
+                            `🔗 已自动关联项目：${message.nl_bound_project.name}`,
+                            `🔗 Auto-linked project: ${message.nl_bound_project.name}`,
+                          )}
+                        </span>
+                        {user?.content && !message.workflow && (
+                          <button
+                            type="button"
+                            className="ial-button"
+                            data-testid={`nl-unbind-retry-${message.id}`}
+                            disabled={busy || unavailable || Boolean(generating)}
+                            onClick={() =>
+                              void sendMessage(user.content, message.agent_role || "coach", {
+                                disableNlProjectBind: true,
+                                modelId: selectedModel?.id,
+                              })
+                            }
+                          >
+                            {label("不关联项目重新回答", "Retry without project")}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {message.status !== "generating" && untrustedUrlSources.length > 0 && (
+                      <div
+                        className="cp-live-tools-strip"
+                        data-testid={`untrusted-url-strip-${message.id}`}
+                      >
+                        <span
+                          className="cp-live-tool-pill"
+                          data-testid="untrusted-external-source-badge"
+                        >
+                          {label("外部网页·未验证", "External Web · Unverified")}
+                        </span>
+                        {untrustedUrlSources.map((src, uIdx) => (
+                          <span key={`${src.id}:${uIdx}`} className="cp-live-tools-label">
+                            {src.label}
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                     {text && (
                       <div className="ia-chat-prose">
@@ -2191,7 +2428,11 @@ function Conversation({
                     {message.status === "completed" && message.memory_events?.length ? (
                       <MemoryWritePill
                         events={message.memory_events}
-                        onOpenMemory={() => openInspector("prompt", message.id)}
+                        onOpenMemory={() =>
+                          canInspectPrompt
+                            ? openInspector("prompt", message.id)
+                            : navigate("/library/memory")
+                        }
                         onMutated={() => void refresh().catch(() => {})}
                       />
                     ) : null}
@@ -2238,8 +2479,7 @@ function Conversation({
                         <ul>
                           {citations.map((source, sourceIndex) => (
                             <li key={source.kind + ":" + source.id + ":" + sourceIndex}>
-                              <strong>{source.label}</strong>
-                              {source.text && <p>{source.text}</p>}
+                              <CitationSourceItem source={source} isDeveloper={isDeveloper} />
                             </li>
                           ))}
                         </ul>
@@ -2336,19 +2576,26 @@ function Conversation({
                             </div>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          className="ia-minimal-reply-meta cp-tabular"
-                          data-testid={`reply-prompt-meta-${message.id}`}
-                          onClick={() => openInspector("prompt", message.id)}
-                          title={label("查看当轮 Prompt 拼装明细", "Inspect turn Prompt Assembly")}
-                        >
-                          {modelName || roleTitle}
-                          {durationLabel ? ` · ${durationLabel}` : ""}
-                          {cacheHitBadge}
-                          {" · "}
-                          {label("查看当轮 Prompt ↗", "View turn Prompt ↗")}
-                        </button>
+                        {canInspectPrompt ? (
+                          <button
+                            type="button"
+                            className="ia-minimal-reply-meta cp-tabular"
+                            data-testid={`reply-prompt-meta-${message.id}`}
+                            onClick={() => openInspector("prompt", message.id)}
+                            title={label("查看当轮 Prompt 拼装明细", "Inspect turn Prompt Assembly")}
+                          >
+                            {modelName || roleTitle}
+                            {durationLabel ? ` · ${durationLabel}` : ""}
+                            {cacheHitBadge}
+                            {" · "}
+                            {label("查看当轮 Prompt ↗", "View turn Prompt ↗")}
+                          </button>
+                        ) : (
+                          <span className="ia-minimal-reply-meta cp-tabular">
+                            {modelName || roleTitle}
+                            {durationLabel ? ` · ${durationLabel}` : ""}
+                          </span>
+                        )}
                       </footer>
                     )}
                   </article>
@@ -2570,10 +2817,11 @@ function Conversation({
             start={(id) => void start(id)}
             open={open}
             disabled={busy || unavailable}
+            submitting={uploadingImport || busy}
             running={!!generating}
             status={
               uploadingImport
-                ? label("正在解析面经资料…", "Parsing interview materials…")
+                ? label("正在上传附件…", "Uploading attachments…")
                 : busy
                   ? t("interview.saving")
                   : undefined
@@ -2584,10 +2832,16 @@ function Conversation({
             onRemoveFile={handleRemoveFile}
             fileInputRef={composerFileInputRef}
             activeSkill={activeSkill}
-            skillParams={skillParams}
+            activeSkills={activeSkills}
+            skillParamsById={skillParamsById}
             onSelectSkill={(skill) => handleSelectSkill(skill)}
+            onRemoveSkill={handleRemoveSkill}
             onClearSkill={handleClearSkill}
             onChangeSkillParam={handleChangeSkillParam}
+            authorizedFolder={authorizedFolder}
+            onAuthorizeFolder={handleAuthorizeFolder}
+            onRevokeFolder={handleRevokeFolder}
+            folderAuthorizing={folderAuthorizing}
             contextAttachments={contextAttachments}
             onAddContext={handleAddContext}
             onRemoveContext={handleRemoveContext}

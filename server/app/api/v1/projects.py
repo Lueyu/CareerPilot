@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +15,11 @@ from app.models.memory import MemoryItem
 from app.models.project import Project, ProjectFinding, ProjectScan
 from app.models.project_resume import ProjectResumeDraft
 from app.models.workspace import Workspace
-from app.domains.project.ephemeral_scanner import scan_ephemeral_upload_bytes, scan_external_project_url
+from app.domains.project.ephemeral_scanner import (
+    enrich_dossier_with_llm,
+    scan_ephemeral_upload_bytes,
+    scan_external_project_url,
+)
 from app.domains.project.static_analyzer import coverage_for_scan
 from app.domains.project.context import project_kind, project_profile
 
@@ -280,6 +284,11 @@ class ProjectScanUrlIn(BaseModel):
     url: str = Field(min_length=4, max_length=2048)
     role_hint: str | None = Field(default=None, max_length=160)
     name: str | None = Field(default=None, max_length=120)
+    acknowledge_source_transfer: bool = False
+
+
+class ProjectResyncIn(BaseModel):
+    acknowledge_source_transfer: bool = False
 
 
 async def _upsert_scanned_project_and_memories(
@@ -431,6 +440,62 @@ async def _upsert_scanned_project_and_memories(
     return p, memories_updated
 
 
+async def _enqueue_deep_repo_analysis(
+    session: AsyncSession,
+    ws: Workspace,
+    project: Project,
+    *,
+    force_new: bool = False,
+    acknowledge_source_transfer: bool = False,
+) -> tuple[int | None, dict | None]:
+    """Enqueue full 9-stage ProjectAutopilot deep source analysis for GitHub/GitCode repositories."""
+    from app.api.v1.project_autopilot import autopilot_view
+    from app.domains.project import jobs as project_jobs
+    from app.domains.project.autopilot.config import CONSENT_VERSION, model_fingerprint, runtime_config
+    from app.domains.project.scheduler import versions
+    from app.models import AnalysisStep
+
+    if project_kind(project) not in ("github", "gitcode") or not (project.owner and project.repo):
+        return None, await autopilot_view(session, project)
+    try:
+        config, _, settings = await runtime_config(session, ws.id, require_consent=False)
+        workspace_consented = bool(settings["enabled"] and settings.get("consent_version") == CONSENT_VERSION)
+        if not acknowledge_source_transfer and not workspace_consented:
+            return None, await autopilot_view(session, project)
+        await session.execute(text("SELECT pg_advisory_xact_lock(20261117, 0)"))
+        pipeline, prompt = versions()
+        run = await project_jobs.enqueue(
+            session,
+            project,
+            uuid4().hex,
+            mode="full",
+            budget=settings["budget"],
+            reuse_open=not force_new,
+            model_config_fingerprint=model_fingerprint(config),
+            pipeline_version=pipeline,
+            prompt_bundle_version=prompt,
+        )
+        if run.status in project_jobs.OPEN:
+            await session.flush()
+            await session.refresh(run, with_for_update=True)
+            if acknowledge_source_transfer:
+                run.result_meta = {**(run.result_meta or {}), "source_transfer_consent": CONSENT_VERSION}
+                await session.flush()
+            if run.status == "BLOCKED" and await session.scalar(
+                select(AnalysisStep.id).where(
+                    AnalysisStep.run_id == run.id,
+                    AnalysisStep.status == "BLOCKED",
+                    AnalysisStep.error_category == "CONSENT_REQUIRED",
+                ).limit(1)
+            ):
+                await project_jobs.control_run(session, run.id, ws.id, "resume")
+        await session.commit()
+        return run.id, await autopilot_view(session, project)
+    except Exception:
+        await session.rollback()
+        return None, await autopilot_view(session, project)
+
+
 @router.post("/projects/scan-ephemeral-upload")
 async def scan_ephemeral_upload(
     file: UploadFile = File(...),
@@ -440,6 +505,7 @@ async def scan_ephemeral_upload(
     session: AsyncSession = Depends(get_session),
 ):
     raw_buf: bytearray | None = None
+    excerpt_for_llm = ""
     try:
         raw_bytes = await file.read()
         raw_buf = bytearray(raw_bytes)
@@ -450,6 +516,13 @@ async def scan_ephemeral_upload(
             role_hint=role_hint or ws.target_role,
             workspace_id=ws.id,
         )
+        excerpt_for_llm = "\n".join(
+            [
+                str(dossier.get("summary") or ""),
+                *(str(h) for h in (dossier.get("key_highlights") or [])),
+                *(str(p) for p in (dossier.get("file_tree_sample") or [])[:30]),
+            ]
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     finally:
@@ -459,6 +532,9 @@ async def scan_ephemeral_upload(
             raw_buf.clear()
         await file.close()
 
+    dossier = await enrich_dossier_with_llm(
+        dossier, excerpt_for_llm, workspace_id=ws.id, role_hint=role_hint or ws.target_role
+    )
     project, memories_updated = await _upsert_scanned_project_and_memories(
         session, ws, dossier, project_id=project_id, kind="ephemeral_upload",
     )
@@ -485,6 +561,15 @@ async def scan_project_url(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    provider = str(dossier.get("provider") or "portfolio")
+    if provider not in ("github", "gitcode"):
+        dossier = await enrich_dossier_with_llm(
+            dossier,
+            "\n".join([str(dossier.get("summary") or ""), *(str(h) for h in (dossier.get("key_highlights") or []))]),
+            workspace_id=ws.id,
+            role_hint=body.role_hint or ws.target_role,
+        )
+
     project, memories_updated = await _upsert_scanned_project_and_memories(
         session,
         ws,
@@ -492,19 +577,29 @@ async def scan_project_url(
         repo_url=dossier.get("repo_url") or body.url.strip(),
         owner=dossier.get("owner") or "",
         repo=dossier.get("repo") or "",
-        kind=dossier.get("provider") or "portfolio",
+        kind=provider,
         name_override=body.name,
     )
+    run_id, autopilot = await _enqueue_deep_repo_analysis(
+        session,
+        ws,
+        project,
+        acknowledge_source_transfer=bool(body.acknowledge_source_transfer),
+    )
+    proj_view = {**_project_view(project), "autopilot": autopilot}
     return {
-        "project": _project_view(project),
+        "project": proj_view,
         "dossier": dossier,
         "memories_updated": memories_updated,
+        "deep_scan_run_id": run_id,
+        "autopilot": autopilot,
     }
 
 
 @router.post("/projects/{project_id}/resync")
 async def resync_project(
     project_id: int,
+    body: ProjectResyncIn | None = Body(default=None),
     ws: Workspace = Depends(get_workspace),
     session: AsyncSession = Depends(get_session),
 ):
@@ -532,10 +627,20 @@ async def resync_project(
         kind=dossier.get("provider") or project_kind(p),
         name_override=p.name,
     )
+    run_id, autopilot = await _enqueue_deep_repo_analysis(
+        session,
+        ws,
+        project,
+        force_new=False,
+        acknowledge_source_transfer=bool(body and body.acknowledge_source_transfer),
+    )
+    proj_view = {**_project_view(project), "autopilot": autopilot}
     return {
-        "project": _project_view(project),
+        "project": proj_view,
         "dossier": dossier,
         "memories_updated": memories_updated,
+        "deep_scan_run_id": run_id,
+        "autopilot": autopilot,
     }
 
 

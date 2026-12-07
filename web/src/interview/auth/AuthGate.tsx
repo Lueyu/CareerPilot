@@ -60,7 +60,22 @@ export interface WorkspaceSessionValue {
   refreshSession: () => Promise<void>;
 }
 
-const WorkspaceSessionContext = createContext<WorkspaceSessionValue>({
+export interface PromptDiagnosticsAccessInput {
+  isOwner?: boolean;
+  isDeveloper?: boolean;
+  accountTier?: AccountTier | string;
+  activeWorkspace?: string;
+  isDemo?: boolean;
+}
+
+export function canInspectPromptDiagnostics(input: PromptDiagnosticsAccessInput): boolean {
+  if (input.isDemo || input.activeWorkspace === 'demo') {
+    return false;
+  }
+  return Boolean(input.isOwner || input.isDeveloper || input.accountTier === 'developer');
+}
+
+export const WorkspaceSessionContext = createContext<WorkspaceSessionValue>({
   canSignOut: false,
   signOut: () => {},
   account: null,

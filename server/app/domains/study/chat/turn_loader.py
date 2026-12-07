@@ -1,6 +1,5 @@
 """伴学回合上下文加载、三级混合意图路由协同与四路并行证据收集（E4）。"""
 from __future__ import annotations
-from app.domains.study.chat.channels import teaching_action
 import sys
 import asyncio
 import json
@@ -16,30 +15,18 @@ from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.config import MAX_STUDY_TIMEOUT_SECONDS, get_settings
-from app.db import SessionLocal
-from app.platform.i18n.generation import generation_message, saved_language
-from app.platform.i18n.core import Locale, using_language
+from app.config import get_settings
 from app.platform.i18n.core import message as localized_message
 from app.models.jd import JdSource
 from app.models.study_chat import StudyMessage, StudySession
-from app.ai.telemetry.http_middleware import bind_correlation_context, current_correlation_id, current_trace_id, get_logger
-from app.platform.errors import build_error_object, classify_llm_error
-from app.ai.memory.short_term import compact_react_messages_for_retry, compact_session_memory_epoch, extract_pinned_facts_from_turns, fit_c2_messages, load_pinned_facts, load_rolling_summary
-from app.ai.llm.adapter import AgentAdapter, LLMCallResult, get_llm_config, is_context_length_result
-from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
-from app.platform.security.outbound import OutboundPolicyError
-from app.ai.llm.billing import BillingScope, BudgetPolicyError
-from app.domains.study.chat.capacity import generation_event, interrupted_coach
-from app.domains.study.routing_policy import (
-    POLICY_VERSION,
-    STREAM_CAPABILITIES,
-    transient_failure,
-    tutoring_intent,
-    tutoring_profiles,
+from app.ai.llm.billing import BillingScope
+from app.domains.study.chat.channels import PROJECT_EVIDENCE_TIMEOUT_SECONDS, branch_history, teaching_action
+from app.domains.study.chat.grill_turn import apply_persisted_grill_skill, resolve_turn_grill_state
+from app.domains.study.chat.nl_context_resolver import (
+    fetch_inline_url_sources,
+    match_project_by_natural_language,
+    resolve_turn_skills,
 )
-
-from app.domains.study.chat.channels import PROJECT_EVIDENCE_TIMEOUT_SECONDS, branch_history
 
 def _pkg():
     return sys.modules[__package__]
@@ -64,45 +51,53 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     row = await session.get(StudySession, reply.session_id)
     history = await branch_history(session, reply)
     question = history[0].content
-    from app.ai.harness.routing import align_decision_with_effective_turn, route_hybrid_intent
-
-    hybrid_decision = await route_hybrid_intent(
-        question,
-        explicit_action=reply.action,
-        selected_role=coach.get("agent_role"),
-        workflow_active=bool(coach.get("workflow")),
-    )
-    action = teaching_action(reply.action, question)
-    if action == "explain" and hybrid_decision.action != "explain" and not coach.get("workflow"):
-        action = hybrid_decision.action
-    prior = next((m for m in history[1:] if m.role == "assistant"), None)
-    from app.ai.harness.workflow import is_explicit_mode_exit
-
-    session_mode = getattr(row, "active_mode", None) or "free"
-    if (
-        reply.action == "explain"
-        and action == "explain"
-        and not coach.get("workflow")
-        and not is_explicit_mode_exit(question)
-    ):
-        if session_mode == "interview" and hybrid_decision.panel_intent is None:
-            action = "interview"
-        elif session_mode == "project" and hybrid_decision.panel_intent is None:
-            action = "project"
-    pinned_role = coach.get("agent_role")
-    if pinned_role not in (None, "coach"):
-        effective_role = pinned_role
-    elif action == "interview":
-        effective_role = "interviewer"
-    elif not hybrid_decision.needs_clarification and hybrid_decision.confidence >= 0.60:
-        effective_role = hybrid_decision.role
+    active_skill_ids, fast_skill_decision = resolve_turn_skills(coach, question)
+    existing_grill = (row.context or {}).get("grill_state") if isinstance(row.context, dict) else None
+    active_skill_ids, explicit_grill_invoked = apply_persisted_grill_skill(active_skill_ids, coach, existing_grill, question)
+    if fast_skill_decision is not None:
+        hybrid_decision = fast_skill_decision
+        action = reply.action if reply.action != "explain" else fast_skill_decision.action
+        effective_role = coach.get("agent_role") or fast_skill_decision.role
     else:
-        effective_role = pinned_role or "coach"
-    hybrid_decision = align_decision_with_effective_turn(
-        hybrid_decision,
-        effective_role=effective_role,
-        effective_action=action,
-    )
+        from app.ai.harness.routing import align_decision_with_effective_turn, route_hybrid_intent
+
+        hybrid_decision = await route_hybrid_intent(
+            question,
+            explicit_action=reply.action,
+            selected_role=coach.get("agent_role"),
+            workflow_active=bool(coach.get("workflow")),
+        )
+        action = teaching_action(reply.action, question)
+        if action == "explain" and hybrid_decision.action != "explain" and not coach.get("workflow"):
+            action = hybrid_decision.action
+        from app.ai.harness.workflow import is_explicit_mode_exit
+
+        session_mode = getattr(row, "active_mode", None) or "free"
+        if (
+            reply.action == "explain"
+            and action == "explain"
+            and not coach.get("workflow")
+            and not is_explicit_mode_exit(question)
+        ):
+            if session_mode == "interview" and hybrid_decision.panel_intent is None:
+                action = "interview"
+            elif session_mode == "project" and hybrid_decision.panel_intent is None:
+                action = "project"
+        pinned_role = coach.get("agent_role")
+        if pinned_role not in (None, "coach"):
+            effective_role = pinned_role
+        elif action == "interview":
+            effective_role = "interviewer"
+        elif not hybrid_decision.needs_clarification and hybrid_decision.confidence >= 0.60:
+            effective_role = hybrid_decision.role
+        else:
+            effective_role = pinned_role or "coach"
+        hybrid_decision = align_decision_with_effective_turn(
+            hybrid_decision,
+            effective_role=effective_role,
+            effective_action=action,
+        )
+    prior = next((m for m in history[1:] if m.role == "assistant"), None)
     trace["hybrid_router"] = {
         "tier_used": hybrid_decision.tier_used,
         "route_mode": getattr(hybrid_decision, "route_mode", None),
@@ -147,8 +142,27 @@ async def _load_turn(session, message_id, attempt, coach, trace):
                 continue
             report_evidence.append({"step": accepted["step"], "answer_message_id": answer.id,
                 "feedback_message_id": feedback.id, "answer": answer.content, "feedback": feedback.content})
-    has_bound_project = reply.project_id is not None
-    if not has_bound_project:
+    resolved_project_id = reply.project_id
+    skip_repo_urls: set[str] = set()
+    nl_bound_project_id: int | None = None
+    nl_bound_project_name: str | None = None
+    nl_ambiguous_projects: list[str] = []
+    disable_nl_bind = bool(coach.get("disable_nl_project_bind"))
+    if resolved_project_id is None and not disable_nl_bind:
+        nl_res = await match_project_by_natural_language(session, row.workspace_id, question)
+        skip_repo_urls = set(nl_res.repo_urls)
+        if nl_res.project_id is not None:
+            resolved_project_id = nl_res.project_id
+            nl_bound_project_id = nl_res.project_id
+            nl_bound_project_name = nl_res.project_name
+            trace["nl_bound_project_id"] = nl_res.project_id
+            trace["nl_bound_project_name"] = nl_res.project_name
+            coach["nl_bound_project"] = {"id": nl_res.project_id, "name": nl_res.project_name}
+        elif nl_res.ambiguous_names:
+            nl_ambiguous_projects = list(nl_res.ambiguous_names)
+            trace["nl_ambiguous_projects"] = nl_ambiguous_projects
+    has_bound_project = resolved_project_id is not None
+    if not has_bound_project and not disable_nl_bind and not nl_ambiguous_projects:
         from app.models.project import Project
 
         proj_rows = (
@@ -189,9 +203,21 @@ async def _load_turn(session, message_id, attempt, coach, trace):
                 "review_mode": "direct",
                 "rubric_criterion": None,
             }
+    grill_state = await resolve_turn_grill_state(
+        session, row=row, coach=coach, question=question, existing_grill=existing_grill,
+        explicit_grill_invoked=explicit_grill_invoked, resolved_project_id=resolved_project_id,
+        nl_bound_project_name=nl_bound_project_name,
+    )
+    if grill_state and grill_state.get("active"):
+        action = "interview"
+        effective_role = "interviewer"
     return {"message_id": message_id, "attempt": attempt, "reply": reply, "row": row,
             "history": history, "question": question, "action": action, "prior": prior,
-            "project_id": reply.project_id, "has_bound_project": has_bound_project,
+            "project_id": resolved_project_id, "has_bound_project": has_bound_project,
+            "nl_bound_project_id": nl_bound_project_id, "nl_bound_project_name": nl_bound_project_name,
+            "nl_ambiguous_projects": nl_ambiguous_projects,
+            "skip_repo_urls": skip_repo_urls, "active_skills": active_skill_ids,
+            "grill_state": grill_state,
             "exam_review": exam_review,
             "sources": sources, "coach": coach,
             "report_evidence": report_evidence, "hybrid_decision": hybrid_decision,
@@ -220,7 +246,7 @@ async def _resolve_turn_hybrid_routing(turn, trace, settings):
         not coach.get("workflow")
         and reply.action == "explain"
         and not has_library_lookup
-        and initial.tier_used != "deterministic_rule"
+        and initial.tier_used not in ("deterministic_rule", "explicit_skill")
     ):
         async def _load_flash_cfg():
             cfg = dict(await _pkg().get_llm_config() or {})
@@ -327,10 +353,12 @@ async def _gather_sources(session, turn, timeout, save):
     project_task = (
         action in ("project", "improve")
         or getattr(row, "active_mode", None) == "project"
+        or bool(turn.get("nl_bound_project_id"))
         or (
             project_id
             and (
-                action in ("mechanism", "diagram", "why")
+                action in ("mechanism", "diagram", "why", "interview")
+                or any(s in ("grill", "project", "star", "sysdesign", "postmortem") for s in (turn.get("active_skills") or ()))
                 or re.search(r"项目|代码|文件|调用链|project|source code|file|call chain", question, re.I)
             )
         )
@@ -433,6 +461,11 @@ async def _gather_sources(session, turn, timeout, save):
         tasks["jd"] = _timed_branch("jd", _fetch_jd())
     if need_exam_fetch:
         tasks["exam"] = _timed_branch("exam", _fetch_exam())
+    if "http://" in question.lower() or "https://" in question.lower():
+        tasks["inline_urls"] = _timed_branch(
+            "inline_urls",
+            fetch_inline_url_sources(question, skip_repo_urls=turn.get("skip_repo_urls")),
+        )
 
     keys = list(tasks)
     if len(keys) == 1:
@@ -469,6 +502,8 @@ async def _gather_sources(session, turn, timeout, save):
     memory_layered = results["memory"] or {}
     core_memories = memory_layered.get("core_memories") or []
     memory_excerpts = memory_layered.get("recalled_excerpts") or []
+    if memory_layered.get("retrieval_meta"):
+        turn["memory_retrieval_meta"] = memory_layered["retrieval_meta"]
     if core_memories:
         turn["core_memories"] = core_memories
     if memory_excerpts:
@@ -498,6 +533,8 @@ async def _gather_sources(session, turn, timeout, save):
             "review_mode": exam_review.get("review_mode", "direct"),
             "injected_count": len(exam_excerpts),
         }
+    if "inline_urls" in results and results["inline_urls"]:
+        sources.extend(results["inline_urls"])
     gather_ms = round((time.perf_counter() - gather_started) * 1000, 2)
     trace_obj.setdefault("latency", {})["gather_sources_ms"] = gather_ms
     trace_obj["gather_mode"] = "parallel" if use_parallel else "single"

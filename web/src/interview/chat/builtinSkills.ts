@@ -1,4 +1,7 @@
 import type { Intent, InterviewerPressure, Role } from "./model";
+import sharedSkillSpec from "./builtin_skills_v1.json";
+
+export const SHARED_SKILL_SPEC = sharedSkillSpec;
 
 export type BuiltinSkillId =
   | "mock"
@@ -139,6 +142,7 @@ export const BUILTIN_SKILLS: readonly BuiltinSkillSpec[] = [
         defaultValue: "project",
         options: [
           { value: "project", labelZh: "核心项目", labelEn: "Core Project" },
+          { value: "interview_exp", labelZh: "面经刷题", labelEn: "Interview Exp" },
           { value: "design", labelZh: "技术方案", labelEn: "System Design" },
           { value: "answer", labelZh: "作答草稿", labelEn: "Draft Answer" },
         ],
@@ -474,10 +478,96 @@ export const FEATURED_EMPTY_SKILLS: readonly BuiltinSkillSpec[] = FEATURED_IDS.m
   (id) => BUILTIN_SKILLS_BY_ID[id],
 ).filter(Boolean);
 
+const BUILTIN_SKILLS_BY_COMMAND: Readonly<Record<string, BuiltinSkillSpec>> = Object.fromEntries(
+  BUILTIN_SKILLS.map((skill) => [skill.command.replace(/^\/+/, "").toLowerCase(), skill]),
+);
+
+const LEADING_SLASH_SKILL_RE = new RegExp(sharedSkillSpec.leading_slash_token_pattern, "i");
+const ROLE_PRIORITY: Readonly<Record<string, number>> = sharedSkillSpec.role_priority;
+const INCOMPATIBLE_SKILLS: Readonly<Record<string, readonly string[]>> =
+  sharedSkillSpec.incompatible_skills;
+
 export function getBuiltinSkill(id?: string | null): BuiltinSkillSpec | undefined {
   if (!id) return undefined;
   const key = id.trim().toLowerCase().replace(/^\/+/, "");
-  return BUILTIN_SKILLS_BY_ID[key];
+  return BUILTIN_SKILLS_BY_ID[key] ?? BUILTIN_SKILLS_BY_COMMAND[key];
+}
+
+export function areSkillsIncompatible(skillA: string, skillB: string): boolean {
+  if (skillA === skillB) return false;
+  const listA = INCOMPATIBLE_SKILLS[skillA] ?? [];
+  const listB = INCOMPATIBLE_SKILLS[skillB] ?? [];
+  return listA.includes(skillB) || listB.includes(skillA);
+}
+
+export function normalizeCompatibleSkills(skills: readonly BuiltinSkillSpec[]): {
+  kept: BuiltinSkillSpec[];
+  dropped: BuiltinSkillSpec[];
+} {
+  const kept: BuiltinSkillSpec[] = [];
+  const dropped: BuiltinSkillSpec[] = [];
+  const seen = new Set<string>();
+  for (const sk of skills) {
+    if (seen.has(sk.id)) continue;
+    seen.add(sk.id);
+    if (kept.some((existing) => areSkillsIncompatible(sk.id, existing.id))) {
+      dropped.push(sk);
+    } else {
+      kept.push(sk);
+    }
+  }
+  return { kept, dropped };
+}
+
+export function toggleCompatibleSkills(
+  current: readonly BuiltinSkillSpec[],
+  target: BuiltinSkillSpec,
+): BuiltinSkillSpec[] {
+  if (current.some((s) => s.id === target.id)) {
+    return current.filter((s) => s.id !== target.id);
+  }
+  return [...current.filter((s) => !areSkillsIncompatible(s.id, target.id)), target];
+}
+
+export function resolveCoordinatedSkillRole(
+  skills: readonly BuiltinSkillSpec[],
+  fallback: Role = "coach",
+): Role {
+  if (!skills.length) return fallback;
+  return skills.reduce<Role>(
+    (best, cur) =>
+      (ROLE_PRIORITY[cur.defaultRole] ?? 0) > (ROLE_PRIORITY[best] ?? 0) ? cur.defaultRole : best,
+    skills[0].defaultRole,
+  );
+}
+
+export function extractSlashSkillsFromText(raw: string): {
+  skillIds: BuiltinSkillId[];
+  skills: BuiltinSkillSpec[];
+  cleanedText: string;
+} {
+  let rest = (raw || "").trim();
+  if (!rest || !rest.startsWith("/")) {
+    return { skillIds: [], skills: [], cleanedText: rest };
+  }
+  const seen = new Set<string>();
+  const skills: BuiltinSkillSpec[] = [];
+  while (rest.startsWith("/")) {
+    const match = LEADING_SLASH_SKILL_RE.exec(rest);
+    if (!match) break;
+    const spec = getBuiltinSkill(match[1]);
+    if (!spec) break;
+    if (!seen.has(spec.id)) {
+      seen.add(spec.id);
+      skills.push(spec);
+    }
+    rest = rest.slice(match[0].length).trimStart();
+  }
+  return {
+    skillIds: skills.map((s) => s.id),
+    skills,
+    cleanedText: rest,
+  };
 }
 
 export function getDefaultSkillParams(skill: BuiltinSkillSpec): Record<string, string> {

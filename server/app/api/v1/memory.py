@@ -36,6 +36,10 @@ from app.ai.llm.billing import BillingScope, BudgetPolicyError
 from app.domains.project.candidates import eligible
 from app.domains.project.memory import lock_project_memories
 from app.domains.learning.task_memory import TASK_COMPLETION_TYPE
+from app.ai.memory.long_term.taxonomy import (
+    classify_high_value_memory_group,
+    detect_legacy_noise_memory,
+)
 from app.ai.harness.context.untrusted_envelope import SOURCE_AUTHORITY_CONTRACT, source_json
 
 router = APIRouter()
@@ -185,13 +189,25 @@ def _memory_debug_payload(m: MemoryItem) -> dict:
     return dbg
 
 
-def _serialize_memory_item(m: MemoryItem, *, include_debug: bool) -> dict:
+def _serialize_memory_item(
+    m: MemoryItem,
+    *,
+    include_debug: bool,
+    by_id: dict[int, MemoryItem] | None = None,
+) -> dict:
+    raw_meta = m.meta if isinstance(m.meta, dict) else {}
+    is_noise, noise_reason = detect_legacy_noise_memory(m.mtype, m.content, source=m.source, meta=raw_meta)
+    hv_group = classify_high_value_memory_group(m.mtype, m.content, source=m.source, meta=raw_meta)
+    sup_id = m.supersedes_id or raw_meta.get("supersedes_id")
+    sup_preview = None
+    if sup_id and by_id and int(sup_id) in by_id:
+        sup_preview = (by_id[int(sup_id)].content or "")[:140]
     item = {
         "id": m.id,
         "mtype": m.mtype,
         "content": m.content,
         "tier": getattr(m, "tier", MemoryItem.TIER_LONG_TERM),
-        "slot_key": (getattr(m, "slot_key", None) or (m.meta or {}).get("slot")) if include_debug else None,
+        "slot_key": (getattr(m, "slot_key", None) or raw_meta.get("slot")) if include_debug else None,
         "importance": float(getattr(m, "importance", 0.8) or 0.8),
         "expires_at": m.expires_at.isoformat() if getattr(m, "expires_at", None) else None,
         "mention_count": int(getattr(m, "mention_count", 1) or 1),
@@ -204,8 +220,12 @@ def _serialize_memory_item(m: MemoryItem, *, include_debug: bool) -> dict:
         "eligible_for_personalization": eligible(m),
         "ineligible_reason": _personalization_reason(m),
         "eligible_for_bank_generation": review_feedback_eligible(m),
+        "high_value_group": hv_group,
+        "is_legacy_noise": is_noise,
+        "noise_reason": noise_reason,
         "meta": _scrub_memory_meta(m.meta, include_debug=include_debug),
-        "supersedes_id": m.supersedes_id or (m.meta or {}).get("supersedes_id"),
+        "supersedes_id": sup_id,
+        "superseded_preview": sup_preview,
         "superseded_by": m.superseded_by,
         "created_at": m.created_at.isoformat(),
         "updated_at": m.updated_at.isoformat() if getattr(m, "updated_at", None) else m.created_at.isoformat(),
@@ -226,21 +246,64 @@ async def list_memory(
         principal if isinstance(principal, AuthenticatedPrincipal) else getattr(ws, "_auth_principal", None)
     )
     include_debug = _include_memory_debug(effective_principal, ws.id)
-    items = (
+    all_rows = (
         await session.execute(
             select(MemoryItem)
-            .where(MemoryItem.workspace_id == ws.id, MemoryItem.status != "DISMISSED")
+            .where(MemoryItem.workspace_id == ws.id)
             .order_by(MemoryItem.id.desc())
         )
     ).scalars().all()
+    by_id = {int(r.id): r for r in all_rows if r.id is not None}
+    items = [r for r in all_rows if r.status != "DISMISSED"]
     core_used = estimate_core_memory_tokens(items)
+    serialized = [_serialize_memory_item(m, include_debug=include_debug, by_id=by_id) for m in items]
+    noise_count = sum(1 for s in serialized if s.get("is_legacy_noise") and s.get("status") != "SUPERSEDED")
     return {
-        "items": [_serialize_memory_item(m, include_debug=include_debug) for m in items],
+        "items": serialized,
+        "legacy_noise_count": noise_count,
         "core_budget": {
             "used_tokens": core_used,
             "limit_tokens": CORE_MEMORY_TOKEN_BUDGET,
         },
     }
+
+
+class CleanupNoiseReq(BaseModel):
+    ids: list[int] | None = None
+
+
+@router.post("/memory/cleanup-noise")
+async def cleanup_legacy_noise_memories(
+    req: CleanupNoiseReq | None = None,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    """Soft-archive legacy low-value noise memories (activity logs, blank feedback, README copies)."""
+    await lock_project_memories(session, ws.id)
+    target_ids = set(int(i) for i in (req.ids or []) if isinstance(i, int) and i > 0) if req else set()
+    rows = (
+        await session.execute(
+            select(MemoryItem)
+            .where(MemoryItem.workspace_id == ws.id, MemoryItem.status != "DISMISSED")
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().all()
+    archived_ids: list[int] = []
+    for row in rows:
+        is_noise, _ = detect_legacy_noise_memory(
+            row.mtype, row.content, source=row.source, meta=row.meta if isinstance(row.meta, dict) else None
+        )
+        if not is_noise:
+            continue
+        if target_ids and row.id not in target_ids:
+            continue
+        row.status = "DISMISSED"
+        row.freshness = "OUTDATED"
+        row.revision = (row.revision or 1) + 1
+        archived_ids.append(row.id)
+    await session.commit()
+    return {"archived_count": len(archived_ids), "archived_ids": archived_ids}
 
 
 @router.post("/memory")

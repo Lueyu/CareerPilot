@@ -8,6 +8,8 @@ from __future__ import annotations
 import html
 import io
 import ipaddress
+import json
+import logging
 import re
 import zipfile
 from pathlib import PurePosixPath
@@ -18,6 +20,8 @@ from xml.etree import ElementTree
 import httpx
 
 from app.platform.security.outbound import ModelOutboundPolicy, OutboundPolicyError, parse_endpoint, vetted_target
+
+logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_ZIP_ENTRIES = 200
@@ -398,3 +402,87 @@ async def scan_external_project_url(
         text=fetched_text, file_tree=[], source_kind="url_scan", file_kind=provider, role_hint=role_hint,
         extra={"provider": provider, "owner": owner, "repo": repo, "repo_url": parsed["url"], "fetch_mode": fetch_mode, **extra_meta},
     )
+
+
+async def enrich_dossier_with_llm(
+    dossier: dict[str, Any],
+    raw_excerpt: str,
+    *,
+    workspace_id: int | None = None,
+    role_hint: str | None = None,
+) -> dict[str, Any]:
+    """Optional deep LLM synthesis for ephemeral ZIP/resume uploads or non-repo URLs.
+
+    Gracefully returns the deterministic dossier unchanged if no LLM is configured or on any failure.
+    """
+    fallback = {**dossier, "deep_synthesized": False}
+    excerpt = (raw_excerpt or "").strip()[:10000]
+    if len(excerpt) < 80:
+        return fallback
+    try:
+        from app.ai.llm.adapter import AgentAdapter, prompt_messages
+        from app.ai.llm.billing import BillingScope
+        from app.ai.llm.model_registry import resolve_effective_llm_config
+
+        cfg = await resolve_effective_llm_config(workspace_id, is_owner=True)
+        if not (isinstance(cfg, dict) and cfg.get("api_key") and cfg.get("model") and cfg.get("base_url")):
+            return fallback
+        sys_prompt = (
+            "你是资深技术面试官与架构师。请基于用户提供的项目/简历摘录做深度架构拆解，仅输出合法 JSON："
+            '{"summary":"200字以内核心架构与业务价值总结",'
+            '"responsibilities":"候选人核心职责与主导决策",'
+            '"outcomes":"可量化成果或关键工程指标（未知则注明待补充）",'
+            '"key_highlights":["3-5条深度架构亮点或技术取舍"],'
+            '"interview_probes":["5道直击原理、边界条件、故障降级与个人贡献的高难面试追问题"],'
+            '"stack":["识别出的核心技术栈标签"]}'
+        )
+        user_prompt = (
+            f"项目名：{dossier.get('name')}\n目标岗位：{role_hint or 'AI / 后端工程师'}\n"
+            f"目录样本：{', '.join((dossier.get('file_tree_sample') or [])[:30])}\n\n"
+            f"原始摘录：\n{excerpt}"
+        )
+        adapter = AgentAdapter()
+        scope = BillingScope(workspace_id, "project:ephemeral_deep_synthesis") if workspace_id else None
+        res = await adapter.complete(
+            prompt_messages(sys_prompt, user_prompt),
+            cfg={**cfg, "output_limit": 1600},
+            timeout=25.0,
+            billing_scope=scope,
+        )
+        if not res.ok or not (res.content or "").strip():
+            return fallback
+        raw_json = res.content.strip()
+        start_idx = raw_json.find("{")
+        if start_idx < 0:
+            return fallback
+        parsed, _ = json.JSONDecoder().raw_decode(raw_json[start_idx:])
+        if not isinstance(parsed, dict):
+            return fallback
+        updated = dict(dossier)
+        profile = dict(updated.get("profile") or {})
+        if isinstance(parsed.get("summary"), str) and parsed["summary"].strip():
+            updated["summary"] = parsed["summary"].strip()[:1200]
+            profile["background"] = updated["summary"]
+        if isinstance(parsed.get("responsibilities"), str) and parsed["responsibilities"].strip():
+            profile["responsibilities"] = parsed["responsibilities"].strip()[:1200]
+        if isinstance(parsed.get("outcomes"), str) and parsed["outcomes"].strip():
+            profile["outcomes"] = parsed["outcomes"].strip()[:1200]
+        if isinstance(parsed.get("key_highlights"), list):
+            hl = [str(x).strip()[:280] for x in parsed["key_highlights"] if str(x).strip()][:5]
+            if hl:
+                updated["key_highlights"] = hl
+        if isinstance(parsed.get("interview_probes"), list):
+            probes = [str(x).strip()[:280] for x in parsed["interview_probes"] if str(x).strip()][:6]
+            if probes:
+                updated["interview_probes"] = probes
+        if isinstance(parsed.get("stack"), list):
+            st = list(dict.fromkeys([*(updated.get("stack") or []), *(str(x).strip()[:40] for x in parsed["stack"] if str(x).strip())]))[:12]
+            if st:
+                updated["stack"] = st
+                profile["stack"] = ", ".join(st)
+        updated["profile"] = profile
+        updated["deep_synthesized"] = True
+        return updated
+    except Exception:
+        logger.debug("ephemeral_dossier_llm_enrich_failed", exc_info=True)
+        return fallback

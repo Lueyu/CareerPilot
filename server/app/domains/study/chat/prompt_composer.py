@@ -83,6 +83,9 @@ def _compose_request(turn, trace, language: Locale):
     core_memories = turn.get("core_memories") or []
     if core_memories:
         request_data["session_memory"] = core_memories
+    from app.domains.study.chat.capacity import select_turn_tool_flags
+
+    tool_flags = select_turn_tool_flags(turn, question)
     instruction = "\n".join((
         teaching_prompt(action, language),
         generation_message("study_chat.context_contract", language),
@@ -91,8 +94,8 @@ def _compose_request(turn, trace, language: Locale):
             question,
             sources,
             language=language,
-            include_visual_tools=not bool(coach.get("workflow")),
-            include_project_tools=bool(turn.get("has_bound_project", True)),
+            include_visual_tools=tool_flags["include_visual_tools"] and not bool(coach.get("workflow")),
+            include_project_tools=tool_flags["include_project_tools"],
         ),
     ))
     turn_directives: dict[str, Any] = {}
@@ -273,19 +276,80 @@ def _compose_request(turn, trace, language: Locale):
             f"never fabricate unrecorded answers; for code questions always respect `NOT_EXECUTED` static review boundaries. "
             f"{mode_guide}"
         )
+    active_skills_list: list[str] = [
+        str(s).strip().lstrip("/").lower()
+        for s in (coach.get("active_skills") or [])
+        if isinstance(s, str) and s.strip()
+    ]
     if coach.get("active_skill"):
-        from app.domains.study.builtin_skills import build_skill_directive
+        single_sid = str(coach.get("active_skill")).strip().lstrip("/").lower()
+        if single_sid and single_sid not in active_skills_list:
+            active_skills_list.insert(0, single_sid)
+    grill_state = turn.get("grill_state") if isinstance(turn.get("grill_state"), dict) else None
+    if active_skills_list:
+        from app.domains.study.builtin_skills import build_multi_skill_directive
 
-        skill_dir = build_skill_directive(
-            str(coach.get("active_skill") or ""),
-            coach.get("skill_params") if isinstance(coach.get("skill_params"), dict) else None,
-            language,
-        )
+        non_grill_skills = [s for s in active_skills_list if s != "grill"] if (grill_state and grill_state.get("active")) else active_skills_list
+        skill_parts: list[str] = []
+        if grill_state and grill_state.get("active"):
+            from app.domains.study.grill_engine import build_grill_turn_directive
+
+            skill_parts.append(
+                build_grill_turn_directive(
+                    grill_state,
+                    has_project_evidence=bool(project_id or turn.get("has_bound_project")),
+                    import_staging=import_staging if isinstance(import_staging, dict) else None,
+                    language=language,
+                )
+            )
+            request_data["grill_state"] = {
+                "target": grill_state.get("target"),
+                "intensity": grill_state.get("intensity"),
+                "rubric_pack_id": grill_state.get("rubric_pack_id"),
+                "current_stage_index": grill_state.get("current_stage_index"),
+                "round_in_stage": grill_state.get("round_in_stage"),
+                "stalled_this_turn": grill_state.get("stalled_this_turn"),
+                "project_name": grill_state.get("project_name"),
+            }
+            trace["grill_state"] = grill_state
+        if non_grill_skills:
+            extra_dir = build_multi_skill_directive(
+                non_grill_skills,
+                coach.get("skill_params_map") if isinstance(coach.get("skill_params_map"), dict) else None,
+                coach.get("skill_params") if isinstance(coach.get("skill_params"), dict) else None,
+                language,
+            )
+            if extra_dir:
+                skill_parts.append(extra_dir)
+        skill_dir = "\n\n".join(p for p in skill_parts if p)
         if skill_dir:
             turn_directives["active_skill_directive"] = skill_dir
-            trace["active_skill"] = str(coach.get("active_skill"))
+            trace["active_skills"] = active_skills_list
+            trace["active_skill"] = active_skills_list[0]
+    auth_folder = context.get("authorized_folder")
+    if isinstance(auth_folder, dict) and auth_folder.get("file_count"):
+        request_data["authorized_local_folder"] = {
+            "folder_name": auth_folder.get("folder_name"),
+            "file_count": auth_folder.get("file_count"),
+            "sample_paths": (auth_folder.get("sample_paths") or [])[:40],
+            "note": "User granted read-only access to this local folder. Call `list_authorized_folder`, `search_authorized_folder`, or `read_authorized_folder_file` to inspect files.",
+        }
     if isinstance(coach.get("context_attachments"), list) and coach["context_attachments"]:
         request_data["explicit_contexts"] = coach["context_attachments"][:16]
+    nl_pid = turn.get("nl_bound_project_id")
+    nl_pname = turn.get("nl_bound_project_name")
+    if nl_pid and nl_pname:
+        turn_directives["nl_project_attribution"] = (
+            f"Project '{nl_pname}' (project_id={nl_pid}) was auto-associated from the user's message. "
+            "Ground any project-specific technical claims in the retrieved project evidence and keep the attribution transparent."
+        )
+    ambiguous_names = turn.get("nl_ambiguous_projects") or []
+    if ambiguous_names:
+        joined = ", ".join(str(n) for n in ambiguous_names[:5])
+        turn_directives["project_disambiguation_gate"] = (
+            f"Multiple workspace projects ({joined}) were mentioned in this turn, so no single project's code evidence was auto-bound. "
+            "Do not silently assume unretrieved implementation details for one side; answer neutrally or ask which specific project to inspect in depth."
+        )
     if turn_directives:
         request_data["turn_directives"] = turn_directives
     try:
@@ -333,8 +397,12 @@ def _compose_request(turn, trace, language: Locale):
         )
     except Exception:
         pass
+    from app.domains.study.chat.capacity import select_turn_tool_flags
+
+    tool_flags = select_turn_tool_flags(turn)
+    trace["tool_flags"] = dict(tool_flags)
     turn.update(mode=mode, intent=intent, artifact=artifact, request_data=request_data,
-                instruction=instruction, proactive_diagram=proactive_diagram)
+                instruction=instruction, proactive_diagram=proactive_diagram, tool_flags=tool_flags)
 
 
 def attempt_deadline(remaining: float, max_calls: int, settings) -> float:
