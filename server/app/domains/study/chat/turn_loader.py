@@ -212,7 +212,16 @@ async def _resolve_turn_hybrid_routing(turn, trace, settings):
     attempt = turn["attempt"]
     initial = turn["hybrid_decision"]
 
-    if not coach.get("workflow") and reply.action == "explain" and initial.tier_used != "deterministic_rule":
+    has_library_lookup = any(
+        isinstance(s, dict) and s.get("kind") == "library_summary"
+        for s in (reply.sources or [])
+    )
+    if (
+        not coach.get("workflow")
+        and reply.action == "explain"
+        and not has_library_lookup
+        and initial.tier_used != "deterministic_rule"
+    ):
         async def _load_flash_cfg():
             cfg = dict(await _pkg().get_llm_config() or {})
             if not (cfg.get("provider") and cfg.get("api_key") and cfg.get("base_url")):

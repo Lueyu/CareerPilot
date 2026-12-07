@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_workspace, require_auth
+from app.api.deps import get_workspace, get_workspace_principal
 from app.db import get_session
 from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.platform.i18n.generation import with_output_language
@@ -208,10 +208,13 @@ def _serialize_memory_item(m: MemoryItem, *, include_debug: bool) -> dict:
 @router.get("/memory")
 async def list_memory(
     ws: Workspace = Depends(get_workspace),
-    principal: AuthenticatedPrincipal = Depends(require_auth),
     session: AsyncSession = Depends(get_session),
+    principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
 ):
-    include_debug = _include_memory_debug(principal, ws.id)
+    effective_principal = (
+        principal if isinstance(principal, AuthenticatedPrincipal) else getattr(ws, "_auth_principal", None)
+    )
+    include_debug = _include_memory_debug(effective_principal, ws.id)
     items = (
         await session.execute(
             select(MemoryItem)
@@ -527,15 +530,18 @@ async def delete_memory(
 async def import_dialog(
     req: ImportDialogReq,
     ws: Workspace = Depends(get_workspace),
-    principal: AuthenticatedPrincipal = Depends(require_auth),
     session: AsyncSession = Depends(get_session),
+    principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
 ):
     """导入对话 → 提取候选记忆(存为 CANDIDATE, 用户确认后转 ACTIVE)。"""
     text = req.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="text required")
 
-    include_debug = _include_memory_debug(principal, ws.id)
+    effective_principal = (
+        principal if isinstance(principal, AuthenticatedPrincipal) else getattr(ws, "_auth_principal", None)
+    )
+    include_debug = _include_memory_debug(effective_principal, ws.id)
     candidates = await _extract_memories(text, billing_scope=BillingScope(ws.id, "memory:extract"))
     nli_adapter: AgentAdapter | None = None
     nli_cfg: dict | None = None

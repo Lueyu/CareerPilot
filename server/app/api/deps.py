@@ -215,7 +215,14 @@ async def get_workspace(
         raise HTTPException(status_code=404, detail="workspace not found")
     if (ws.is_demo or ws.slug == "demo") and isinstance(request, Request) and request.method.upper() in UNSAFE_METHODS:
         raise HTTPException(status_code=403, detail="演示工作区仅支持只读浏览。")
+    ws._auth_principal = _auth
     return ws
+
+
+def get_workspace_principal(
+    ws: Workspace = Depends(get_workspace),
+) -> AuthenticatedPrincipal | None:
+    return getattr(ws, "_auth_principal", None)
 
 
 async def require_developer_workspace(

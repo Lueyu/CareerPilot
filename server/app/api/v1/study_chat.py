@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_workspace, require_auth
+from app.api.deps import get_workspace, get_workspace_principal
 from app.db import get_session
 from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.platform.i18n.core import message as localized_message
@@ -273,8 +273,9 @@ async def detail(
     session_id: int,
     session: Db,
     ws: Owner,
-    principal: AuthenticatedPrincipal | None = Depends(require_auth),
+    principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
 ):
+    principal = principal if isinstance(principal, AuthenticatedPrincipal) else getattr(ws, "_auth_principal", None)
     row = await owned(session, ws.id, session_id, lock=True)
     expired = await expire_generations(session, session_id)
     if expired.rowcount:
@@ -360,8 +361,9 @@ async def edit(
     body: EditSession,
     session: Db,
     ws: Owner,
-    principal: AuthenticatedPrincipal | None = Depends(require_auth),
+    principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
 ):
+    principal = principal if isinstance(principal, AuthenticatedPrincipal) else getattr(ws, "_auth_principal", None)
     row = await owned(session, ws.id, session_id, lock=True)
     if "project_id" in body.model_fields_set:
         await check_project(session, ws.id, body.project_id)
@@ -406,8 +408,9 @@ async def edit_interview_workflow(
     body: WorkflowChange,
     session: Db,
     ws: Owner,
-    principal: AuthenticatedPrincipal | None = Depends(require_auth),
+    principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
 ):
+    principal = principal if isinstance(principal, AuthenticatedPrincipal) else getattr(ws, "_auth_principal", None)
     row = await owned(session, ws.id, session_id, lock=True)
     await expire_generations(session, row.id)
     if row.status != "active":
@@ -549,7 +552,8 @@ def library_retrieval_trace(sources, started_ms, finished_ms):
 @router.post("/{session_id}/messages", status_code=202)
 async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, session: Db, ws: Owner,
                accept_language: Annotated[str | None, Header()] = None,
-               principal: AuthenticatedPrincipal | None = Depends(require_auth)):
+               principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal)):
+    principal = principal if isinstance(principal, AuthenticatedPrincipal) else getattr(ws, "_auth_principal", None)
     submitted_at = time.monotonic()
     await workspace_lock(session, ws)
     row = await owned(session, ws.id, session_id, lock=True)
