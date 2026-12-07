@@ -173,18 +173,35 @@ async def fetch_manifest_page(project, snapshot, cursor, credentials):
     kind, owner, repo = _identity(project)
     revision = _sha(snapshot['target_sha'])
     if kind == 'github':
-        pending = list((cursor or {}).get('pending') or [{'prefix': '', 'sha': snapshot.get('tree_sha') or revision}])
-        node = pending.pop(0)
-        data, _ = await _json(kind, f'/repos/{owner}/{repo}/git/trees/{quote(node["sha"], safe="")}', credentials)
-        if data.get('truncated') or not isinstance(data.get('tree'), list):
-            raise SourceError('MANIFEST_INCOMPLETE', '单个目录仍被服务端截断，已保存的清单不能标记完整')
-        entries = [_entry(item, node['prefix']) for item in data['tree']]
-        for e in entries:
-            if e['type'] == 'tree':
-                if not e['blob_oid'] or e['category'] == 'unsafe_path':
-                    raise SourceError('MANIFEST_INCOMPLETE', '子目录缺少有效版本，无法继续完整遍历')
-                pending.append({'prefix': e['path'].rstrip('/') + '/', 'sha': e['blob_oid']})
-        continuation = {'pending': pending} if pending else None
+        root_sha = snapshot.get('tree_sha') or revision
+        if not (cursor or {}).get('pending'):
+            data, _ = await _json(
+                kind,
+                f'/repos/{owner}/{repo}/git/trees/{quote(root_sha, safe="")}',
+                credentials,
+                params={'recursive': '1'},
+            )
+            if not isinstance(data.get('tree'), list):
+                raise SourceError('MANIFEST_INCOMPLETE', '仓库目录分页响应不完整')
+            if not data.get('truncated'):
+                entries = [_entry(item) for item in data['tree']]
+                continuation = None
+            else:
+                entries = []
+                continuation = {'pending': [{'prefix': '', 'sha': root_sha}]}
+        else:
+            pending = list(cursor['pending'])
+            node = pending.pop(0)
+            data, _ = await _json(kind, f'/repos/{owner}/{repo}/git/trees/{quote(node["sha"], safe="")}', credentials)
+            if data.get('truncated') or not isinstance(data.get('tree'), list):
+                raise SourceError('MANIFEST_INCOMPLETE', '单个目录仍被服务端截断，已保存的清单不能标记完整')
+            entries = [_entry(item, node['prefix']) for item in data['tree']]
+            for e in entries:
+                if e['type'] == 'tree':
+                    if not e['blob_oid'] or e['category'] == 'unsafe_path':
+                        raise SourceError('MANIFEST_INCOMPLETE', '子目录缺少有效版本，无法继续完整遍历')
+                    pending.append({'prefix': e['path'].rstrip('/') + '/', 'sha': e['blob_oid']})
+            continuation = {'pending': pending} if pending else None
     else:
         page = (cursor or {}).get('page', 1)
         data, headers = await _json(kind, f'/repos/{owner}/{repo}/git/trees/{revision}', credentials,

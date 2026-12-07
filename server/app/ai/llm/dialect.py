@@ -121,7 +121,7 @@ class ProviderDialect:
         cache_prefix: bool = True,
         prompt_cache_key: str | None = None,
     ) -> dict[str, Any]:
-        thinking = cfg.get("thinking")
+        thinking = cfg.get("thinking") if "thinking" in cfg else cfg.get("thinking_mode")
         thinking_mode = thinking if thinking in ("enabled", "disabled") else None
         self._apply_thinking_and_reasoning(
             payload,

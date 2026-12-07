@@ -21,7 +21,7 @@ import { useScrollbarGutter } from "../../lib/useScrollbarGutter";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon as KitIcon } from "../kit/Icon";
 import { AIThinkingOrb } from "../kit/MotionFeedback";
-import { UnifiedProse } from "../kit/UnifiedProse";
+import { stripDsmlMarkup, UnifiedProse } from "../kit/UnifiedProse";
 import { InlineExamTaskCard } from "../tasks/InlineExamTaskCard";
 import { useTaskCenter } from "../tasks/TaskCenterContext";
 import {
@@ -191,6 +191,13 @@ function studyAction(role: Role, content: string, questionId?: number) {
   if (role === "resume") return "project";
   return "explain";
 }
+
+const POST_PROSE_BLOCK_TYPES = new Set([
+  "micro_check",
+  "interview_playbook",
+  "interactive_lab",
+  "demo",
+]);
 
 function AnswerQuestion({
   question,
@@ -719,6 +726,7 @@ function Conversation({
       });
     }
     void sendMessage(externalPrompt, "coach", {
+      modelId: selectedModel?.id,
       examReview: targetExamId
         ? {
             examId: targetExamId,
@@ -1019,6 +1027,7 @@ function Conversation({
       };
     } = {},
   ) {
+    const effectiveModelId = details.modelId ?? selectedModel?.id;
     const body = {
       content,
       agent_role: role,
@@ -1029,7 +1038,7 @@ function Conversation({
       mode: "auto",
       project_id: details.projectId ?? urlProjectId ?? session?.context?.project_id,
       agent_question_id: details.questionId,
-      ...(details.modelId ? { model_id: details.modelId } : {}),
+      ...(effectiveModelId ? { model_id: effectiveModelId } : {}),
       ...(details.activeSkill ? { active_skill: details.activeSkill } : {}),
       ...(details.activeSkills?.length ? { active_skills: details.activeSkills } : {}),
       ...(details.skillParams && Object.keys(details.skillParams).length > 0
@@ -1161,6 +1170,7 @@ function Conversation({
         .catch(() => {});
     }
     void sendMessage(payload.prompt, "coach", {
+      modelId: selectedModel?.id,
       examReview: {
         examId: payload.examId,
         examOrderNo: payload.orderNo,
@@ -1204,6 +1214,7 @@ function Conversation({
               isFinalReport ? baseQuestionPrompt : withPressureDirective(baseQuestionPrompt),
               "interviewer",
               {
+                modelId: selectedModel?.id,
                 mock: {
                   run: workflow,
                   purpose: isFinalReport ? "mock_report" : "mock_question",
@@ -1260,7 +1271,9 @@ function Conversation({
               ? withPressureDirective(mockBasePrompt)
               : definition.prompt + (topic ? "\n主题：" + topic : ""),
             definition.role,
-            workflow === "mock" ? { mock: { run: started, purpose: "mock_question" } } : {},
+            workflow === "mock"
+              ? { modelId: selectedModel?.id, mock: { run: started, purpose: "mock_question" } }
+              : { modelId: selectedModel?.id },
           );
         }
       } finally {
@@ -1359,7 +1372,7 @@ function Conversation({
     const prompt = english
       ? `Walk me through Question ${item.order_no}: "${item.title}". Use teaching visual cards where helpful.`
       : `请精讲第 ${item.order_no} 题：「${item.title}」，按需调用可视化教学卡片帮我彻底理解。`;
-    await sendMessage(prompt, "coach");
+    await sendMessage(prompt, "coach", { modelId: selectedModel?.id });
   }
 
   async function handleAdvanceImportQuestion() {
@@ -1377,7 +1390,28 @@ function Conversation({
     const prompt = english
       ? `I got Question ${curIdx + 1}. Please move on to Question ${target.order_no}: "${target.title}".`
       : `第 ${curIdx + 1} 题我理解了，请继续精讲第 ${target.order_no} 题：「${target.title}」。`;
-    await sendMessage(prompt, "coach");
+    await sendMessage(prompt, "coach", { modelId: selectedModel?.id });
+  }
+
+  async function handleStartImportGrill() {
+    if (!sessionId || !activeStaging || busy || generating || unavailable) return;
+    const grillSkill = getBuiltinSkill("grill");
+    const prompt = english
+      ? `Start /grill mode on the imported interview questions (${activeStaging.source_label}). Begin probing me starting with Question 1.`
+      : `请开启 /grill 拷打模式，围绕刚导入的「${activeStaging.source_label}」面经题目，从第 1 题开始向我发问追击。`;
+    await sendMessage(prompt, grillSkill?.defaultRole ?? "interviewer", {
+      actionOverride: grillSkill?.defaultAction ?? "interview",
+      modelId: selectedModel?.id,
+      activeSkill: "grill",
+      activeSkills: ["grill"],
+      skillParams: { target: "interview_exp", intensity: "deep" },
+      skillParamsMap: { grill: { target: "interview_exp", intensity: "deep" } },
+    });
+  }
+
+  async function handleStartImportMock() {
+    if (!sessionId || !activeStaging || busy || generating || unavailable) return;
+    await start("mock", activeStaging.source_label);
   }
 
   async function handleToggleSelectCurrentImport() {
@@ -1497,6 +1531,7 @@ function Conversation({
     if (isMockAnswerActive && run) {
       await sendMessage(raw, "interviewer", {
         fromComposer: true,
+        modelId: selectedModel?.id,
         mock: { run, purpose: "mock_answer" },
       });
       return;
@@ -1739,7 +1774,7 @@ function Conversation({
                   title +
                   "」的项目资料，帮我用 STAR 梳理本人贡献。明确还需要我补充哪些事实。",
                 "resume",
-                { projectId: id },
+                { projectId: id, modelId: selectedModel?.id },
               )
             }
           />
@@ -1802,7 +1837,7 @@ function Conversation({
           ? sendMessage(
               purpose === "mock_question" ? withPressureDirective(content) : content,
               "interviewer",
-              { mock: { run, purpose } },
+              { modelId: selectedModel?.id, mock: { run, purpose } },
             )
           : Promise.resolve(false)
       }
@@ -1967,7 +2002,10 @@ function Conversation({
                   onExitGrill={() => {
                     if (!session) return;
                     void perform(async () => {
-                      await sendTo(session.id, "退出 grill", "coach", { actionOverride: "explain" });
+                      await sendTo(session.id, "退出 grill", "coach", {
+                        actionOverride: "explain",
+                        modelId: selectedModel?.id,
+                      });
                       await moveTo(session.id);
                     });
                   }}
@@ -1980,6 +2018,8 @@ function Conversation({
                   busy={busy || !!generating || unavailable}
                   onSelectQuestion={(idx, item) => void handleSelectImportQuestion(idx, item)}
                   onOpenCommitCard={() => void handleOpenCommitCard()}
+                  onStartGrill={() => void handleStartImportGrill()}
+                  onStartMock={() => void handleStartImportMock()}
                 />
               ) : null}
 
@@ -2188,7 +2228,13 @@ function Conversation({
                               <span key={`${att.name}:${attIdx}`} className="cp-user-attach-chip">
                                 <KitIcon name={att.kind === "image" ? "file" : "paperclip"} size={12} />
                                 <span>{att.name}</span>
-                                <small>{att.mode === "vision" ? "Vision" : att.mode === "ocr" ? "OCR" : "Doc"}</small>
+                                <small>
+                                  {att.mode === "vision"
+                                    ? "Vision"
+                                    : att.mode === "ocr" || att.mode === "ocr_fallback"
+                                      ? "OCR"
+                                      : "Doc"}
+                                </small>
                               </span>
                             ))}
                           </div>
@@ -2213,9 +2259,16 @@ function Conversation({
                 const citations = inventory
                   ? message.sources?.filter(({ kind }) => kind !== "library_summary")
                   : message.sources;
-                const text = message.content
-                  .split(/(?:^|\n)```study-blocks\s*(?:\n|$)/, 1)[0]
-                  .trim();
+                const text = stripDsmlMarkup(
+                  message.content.split(/(?:^|\n)```study-blocks\s*(?:\n|$)/, 1)[0],
+                ).trim();
+                const allBlocks = message.blocks ?? [];
+                const primaryVisualBlocks = allBlocks.filter(
+                  (blk) => !POST_PROSE_BLOCK_TYPES.has(blk.type),
+                );
+                const postProseBlocks = allBlocks.filter((blk) =>
+                  POST_PROSE_BLOCK_TYPES.has(blk.type),
+                );
                 const modelName = message.model || message.trace?.model || "";
                 const durationLabel = formatTrustDuration(
                   message.trace?.duration_ms ?? message.trace?.totalMs,
@@ -2361,6 +2414,15 @@ function Conversation({
                       </div>
                     )}
 
+                    {message.status === "completed" && primaryVisualBlocks.length > 0 ? (
+                      <TeachingLayoutComposer
+                        messageId={message.id}
+                        blocks={primaryVisualBlocks}
+                        sources={message.sources ?? []}
+                        onRetest={(topic) => open("exam", topic)}
+                      />
+                    ) : null}
+
                     {text && (
                       <div className="ia-chat-prose">
                         <UnifiedProse
@@ -2403,10 +2465,10 @@ function Conversation({
                         <p>{message.blocks?.[0]?.summary || t("interview.message.empty")}</p>
                       )}
 
-                    {message.status === "completed" && message.blocks?.length ? (
+                    {message.status === "completed" && postProseBlocks.length > 0 ? (
                       <TeachingLayoutComposer
                         messageId={message.id}
-                        blocks={message.blocks}
+                        blocks={postProseBlocks}
                         sources={message.sources ?? []}
                         onRetest={(topic) => open("exam", topic)}
                       />
@@ -2613,69 +2675,117 @@ function Conversation({
                     const items = activeStaging.items;
                     const curIdx = Math.max(0, Math.min(items.length - 1, activeStaging.active_index ?? 0));
                     const curItem = items[curIdx];
+                    const coveredCount = items.filter((it) => it.teach_status === "covered").length;
+                    const isFreshImport =
+                      Boolean((activeStaging as ImportStagingState & { just_imported?: boolean }).just_imported) ||
+                      (coveredCount === 0 && items[0]?.teach_status === "pending");
                     const nextIdx = items.findIndex((it, idx) => idx > curIdx && it.teach_status !== "covered");
                     const selectedCount = items.filter((it) => it.selected_to_save && !it.saved_question_id).length;
                     return (
                       <>
-                        {nextIdx >= 0 ? (
-                          <button
-                            type="button"
-                            className="cp-guided-action-btn is-primary"
-                            disabled={busy}
-                            onClick={() => void handleAdvanceImportQuestion()}
-                          >
-                            {label(
-                              `继续讲第 ${items[nextIdx].order_no} 题 →`,
-                              `Next: Question ${items[nextIdx].order_no} →`,
-                            )}
-                          </button>
+                        {activeStaging.parse_mode === "ocr_fallback" && (
+                          <span className="cp-import-mode-chip is-ocr_fallback">
+                            {label("OCR 文字识别", "OCR Text Recognition")}
+                          </span>
+                        )}
+                        {isFreshImport ? (
+                          <>
+                            <button
+                              type="button"
+                              className="cp-guided-action-btn is-primary"
+                              disabled={busy}
+                              onClick={() => void handleSelectImportQuestion(0, items[0])}
+                            >
+                              {label("精讲第 1 题 →", "Explain Q1 →")}
+                            </button>
+                            <button
+                              type="button"
+                              className="cp-guided-action-btn"
+                              disabled={busy}
+                              onClick={() => void handleStartImportGrill()}
+                            >
+                              {label("/grill 拷打", "/grill Probe")}
+                            </button>
+                            <button
+                              type="button"
+                              className="cp-guided-action-btn"
+                              disabled={busy}
+                              onClick={() => void handleStartImportMock()}
+                            >
+                              {label("模拟面试", "Mock Interview")}
+                            </button>
+                            <button
+                              type="button"
+                              className="cp-guided-action-btn"
+                              disabled={busy}
+                              onClick={() => void handleOpenCommitCard()}
+                            >
+                              {label(`勾选入库 (${selectedCount})`, `Save to Bank (${selectedCount})`)}
+                            </button>
+                          </>
                         ) : (
-                          <button
-                            type="button"
-                            className="cp-guided-action-btn is-primary"
-                            disabled={busy}
-                            onClick={() => void handleOpenCommitCard()}
-                          >
-                            {label("全部讲完 · 勾选入库 →", "All covered · Save to Bank →")}
-                          </button>
+                          <>
+                            {nextIdx >= 0 ? (
+                              <button
+                                type="button"
+                                className="cp-guided-action-btn is-primary"
+                                disabled={busy}
+                                onClick={() => void handleAdvanceImportQuestion()}
+                              >
+                                {label(
+                                  `继续讲第 ${items[nextIdx].order_no} 题 →`,
+                                  `Next: Question ${items[nextIdx].order_no} →`,
+                                )}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="cp-guided-action-btn is-primary"
+                                disabled={busy}
+                                onClick={() => void handleOpenCommitCard()}
+                              >
+                                {label("全部讲完 · 勾选入库 →", "All covered · Save to Bank →")}
+                              </button>
+                            )}
+                            {curItem && !curItem.saved_question_id && (
+                              <button
+                                type="button"
+                                className={`cp-guided-action-btn${curItem.selected_to_save ? " is-selected" : ""}`}
+                                disabled={busy}
+                                onClick={() => void handleToggleSelectCurrentImport()}
+                              >
+                                {curItem.selected_to_save
+                                  ? label(`✓ 第 ${curItem.order_no} 题已待入库`, `✓ Q${curItem.order_no} queued`)
+                                  : label(`+ 勾选第 ${curItem.order_no} 题入库`, `+ Queue Q${curItem.order_no}`)}
+                              </button>
+                            )}
+                            {curItem && (
+                              <button
+                                type="button"
+                                className="cp-guided-action-btn"
+                                disabled={busy}
+                                onClick={() => {
+                                  put(
+                                    english
+                                      ? `Let me try answering Question ${curItem.order_no} ("${curItem.title}"): `
+                                      : `我来试答第 ${curItem.order_no} 题（${curItem.title}）：`,
+                                  );
+                                  composerTextareaRef.current?.focus?.();
+                                }}
+                              >
+                                {label("我来试答这题", "Try answering")}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="cp-guided-action-btn"
+                              disabled={busy}
+                              onClick={() => void handleOpenCommitCard()}
+                            >
+                              {label(`勾选入库确认 (${selectedCount})`, `Review & Save (${selectedCount})`)}
+                            </button>
+                          </>
                         )}
-                        {curItem && !curItem.saved_question_id && (
-                          <button
-                            type="button"
-                            className={`cp-guided-action-btn${curItem.selected_to_save ? " is-selected" : ""}`}
-                            disabled={busy}
-                            onClick={() => void handleToggleSelectCurrentImport()}
-                          >
-                            {curItem.selected_to_save
-                              ? label(`✓ 第 ${curItem.order_no} 题已待入库`, `✓ Q${curItem.order_no} queued`)
-                              : label(`+ 勾选第 ${curItem.order_no} 题入库`, `+ Queue Q${curItem.order_no}`)}
-                          </button>
-                        )}
-                        {curItem && (
-                          <button
-                            type="button"
-                            className="cp-guided-action-btn"
-                            disabled={busy}
-                            onClick={() => {
-                              put(
-                                english
-                                  ? `Let me try answering Question ${curItem.order_no} ("${curItem.title}"): `
-                                  : `我来试答第 ${curItem.order_no} 题（${curItem.title}）：`,
-                              );
-                              composerTextareaRef.current?.focus?.();
-                            }}
-                          >
-                            {label("我来试答这题", "Try answering")}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="cp-guided-action-btn"
-                          disabled={busy}
-                          onClick={() => void handleOpenCommitCard()}
-                        >
-                          {label(`勾选入库确认 (${selectedCount})`, `Review & Save (${selectedCount})`)}
-                        </button>
                       </>
                     );
                   })()}
@@ -2759,7 +2869,7 @@ function Conversation({
                         "\n\n我的作答：" +
                         answer,
                       "interviewer",
-                      { questionId: question.id },
+                      { questionId: question.id, modelId: selectedModel?.id },
                     );
                     if (ok && active.current) {
                       setQuestion(undefined);

@@ -56,6 +56,24 @@ const CALLOUT_META: Record<
 
 const CALLOUT_PREFIX_RE = /^\s*\[!(TIP|IMPORTANT|WARNING|NOTE)\](?:[ \t]*\r?\n|[ \t]+|$)([\s\S]*)$/i;
 
+const DSML_PAIRED_RE = /<[｜|]+DSML[｜|]+[^>]*>[\s\S]*?<\/[｜|]+DSML[｜|]+[^>]*>/g;
+const DSML_TRAILING_UNCLOSED_RE = /<[｜|]+DSML(?:[｜|]+[\s\S]*)?$/g;
+const DSML_STRAY_TAG_RE = /<\/?[｜|]+DSML[｜|]+[^>]*>/g;
+
+/**
+ * Defense-in-depth sanitizer stripping leaked DeepSeek DSML XML tool-call markup
+ * (including incomplete streaming tails) before Markdown rendering or copy/save.
+ */
+export function stripDsmlMarkup(text: string): string {
+  if (!text || !/<\/?[｜|]+DSML/.test(text)) return text;
+  return text
+    .replace(DSML_PAIRED_RE, "")
+    .replace(DSML_TRAILING_UNCLOSED_RE, "")
+    .replace(DSML_STRAY_TAG_RE, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 const LANGUAGE_LABELS: Record<string, string> = {
   py: "Python",
   python: "Python",
@@ -510,10 +528,10 @@ export function UnifiedProse({
 }: UnifiedProseProps) {
   const english = useLocale() === "en";
 
-  const preparedText = useMemo(
-    () => (streaming ? stabilizeStreamingMarkdown(text) : text),
-    [text, streaming],
-  );
+  const preparedText = useMemo(() => {
+    const sanitized = stripDsmlMarkup(text);
+    return streaming ? stabilizeStreamingMarkdown(sanitized) : sanitized;
+  }, [text, streaming]);
 
   const segments = useMemo(
     () => splitMarkdownWithFigures(preparedText, inlineFigures),

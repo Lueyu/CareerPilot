@@ -7,9 +7,10 @@ Upgrades A6 from in-Python 256-d hashed vectors + manual `_CONCEPT_AXES` to:
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 import math
+import re
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,6 +64,11 @@ _IDENTITY_ANCHOR_TYPES: frozenset[str] = frozenset(
 )
 
 _BGE_ISOTROPIC_FLOOR = 0.36
+_PROJECT_QUERY_RE = re.compile(
+    r"项目|经历|经验|简历|深挖|拷打|架构|系统设计|源码|仓库|模块|负责|主导|"
+    r"\b(?:star|project|experience|resume|architecture|repo(?:sitory)?|dossier)\b",
+    re.I,
+)
 
 
 def memory_importance(row: MemoryItem) -> float:
@@ -138,6 +144,8 @@ def memory_relevance(
 
     ce_signal = math.sqrt(max(0.0, float(ce_prob))) if ce_prob is not None else 0.0
     raw_rel = 0.80 * ce_signal + 0.35 * cal_dense + 0.30 * tok_cov
+    if row.mtype in ("ProjectUnderstanding", "ProjectDecision") and _PROJECT_QUERY_RE.search(clean_q):
+        raw_rel = max(raw_rel, 0.22)
 
     floor = 0.26 if row.mtype in _IDENTITY_ANCHOR_TYPES else 0.12
     if raw_rel > 0.08:
@@ -195,7 +203,15 @@ def rank_memories_hybrid(
             else 0.0
         )
         floor = 0.26 if only.mtype in _IDENTITY_ANCHOR_TYPES else 0.12
-        rel = round(min(1.0, max(floor, 0.26 + 0.30 * tok_cov)) if tok_cov > 0.0 else max(floor, 0.55 if only.mtype in _IDENTITY_ANCHOR_TYPES else 0.40), 6)
+        is_proj_item = only.mtype in (*PROJECT_TYPES, "ProjectDecision")
+        if tok_cov > 0.0:
+            rel = round(min(1.0, max(floor, 0.26 + 0.30 * tok_cov)), 6)
+        elif is_proj_item and _PROJECT_QUERY_RE.search(clean_q):
+            rel = 0.55
+        elif is_proj_item:
+            rel = floor
+        else:
+            rel = round(max(floor, 0.55 if only.mtype in _IDENTITY_ANCHOR_TYPES else 0.40), 6)
         score = round(rel * memory_importance(only) * memory_time_decay(only, now=ref_now), 6)
         return [(only, score)]
 
@@ -237,7 +253,7 @@ def rank_memories_hybrid(
             prelim.append((cos + 0.15 * hits, idx))
         prelim.sort(reverse=True)
         ce_indices = [idx for _, idx in prelim[:24]]
-        if ce_indices:
+        if ce_indices and reranker is not None:
             ce_scores = reranker.rerank_sync(clean_q, [str(rows[i].content or "") for i in ce_indices])
             for idx, prob in zip(ce_indices, ce_scores):
                 ce_probs_map[idx] = prob
@@ -273,10 +289,13 @@ async def _has_memory_vec512(session: AsyncSession) -> bool:
     return row is not None
 
 
-async def ensure_memory_embeddings(session: AsyncSession, items: Sequence[MemoryItem]) -> None:
-    """Persist 512-d embeddings (`embedding_json` + `embedding_512` HNSW) for unindexed `MemoryItem` rows."""
+async def ensure_memory_embeddings(session: AsyncSession, items: Sequence[MemoryItem]) -> int:
+    """Persist 512-d embeddings (`embedding_json` + `embedding_512` HNSW) for unindexed `MemoryItem` rows.
+
+    Returns the number of rows backfilled and flushed in this call.
+    """
     if not items:
-        return
+        return 0
     embedder = get_embedding_provider()
     stale = [
         it
@@ -289,7 +308,7 @@ async def ensure_memory_embeddings(session: AsyncSession, items: Sequence[Memory
         )
     ]
     if not stale:
-        return
+        return 0
 
     vectors = await embedder.embed_documents([str(it.content or "") for it in stale])
     has_v512 = embedder.dim == 512 and await _has_memory_vec512(session)
@@ -305,6 +324,37 @@ async def ensure_memory_embeddings(session: AsyncSession, items: Sequence[Memory
                 text("UPDATE memory_items SET embedding_512 = CAST(:v AS vector) WHERE id = :mid"),
                 {"v": vec_lit, "mid": it.id},
             )
+    sess_info = getattr(session, "info", None)
+    if isinstance(sess_info, dict):
+        sess_info["memory_embeddings_backfilled"] = int(sess_info.get("memory_embeddings_backfilled") or 0) + len(stale)
+    return len(stale)
+
+
+async def _load_workspace_project_maps(
+    session: AsyncSession,
+    workspace_id: int,
+) -> tuple[dict[int, str], set[int]]:
+    """Return `(active_project_names, archived_project_ids)` for the workspace."""
+    from app.models.project import Project
+
+    try:
+        rows = (
+            await session.execute(
+                select(Project.id, Project.name, Project.archived_at).where(Project.workspace_id == workspace_id)
+            )
+        ).all()
+    except Exception:
+        return {}, set()
+    active: dict[int, str] = {}
+    archived: set[int] = set()
+    for pid, name, archived_at in rows:
+        if pid is None:
+            continue
+        if archived_at is None:
+            active[int(pid)] = str(name or f"Project #{pid}")
+        else:
+            archived.add(int(pid))
+    return active, archived
 
 
 async def query_workspace_memories_pgvector(
@@ -315,11 +365,16 @@ async def query_workspace_memories_pgvector(
     mtypes: Sequence[str],
     project_id: int | None = None,
     limit: int = 32,
+    include_project_memories: bool | None = None,
+    ambiguous_project_names: Sequence[str] = (),
 ) -> list[MemoryItem]:
     """Fetch eligible workspace memories using PostgreSQL `pgvector` HNSW + permanent identity anchors."""
     allowed = tuple(mtypes)
     if not allowed:
         return []
+
+    active_projects_map, archived_project_ids = await _load_workspace_project_maps(session, workspace_id)
+    has_ambiguous = bool(ambiguous_project_names)
 
     base_rows = (
         await session.scalars(
@@ -336,19 +391,40 @@ async def query_workspace_memories_pgvector(
     for row in base_rows:
         if not eligible(row):
             continue
+        row_pid = (row.meta or {}).get("project_id")
+        row_pid_int: int | None = None
+        if row_pid is not None:
+            try:
+                row_pid_int = int(row_pid)
+            except (TypeError, ValueError):
+                row_pid_int = None
+
+        if row_pid_int is not None and row_pid_int in archived_project_ids:
+            continue
+
         if row.mtype in PROJECT_TYPES:
-            if project_id is None:
+            if project_id is not None:
+                if row_pid_int is None or row_pid_int != int(project_id):
+                    continue
+            else:
+                if has_ambiguous or include_project_memories is False:
+                    continue
+                if include_project_memories is None:
+                    explicit_proj_only = mtypes is not None and set(allowed) <= set(PROJECT_TYPES)
+                    if not explicit_proj_only and not (query and _PROJECT_QUERY_RE.search(query.strip())):
+                        continue
+                if row_pid_int is None or row_pid_int not in active_projects_map:
+                    continue
+        elif row.mtype == "ProjectDecision" and row_pid_int is not None and project_id is None:
+            if has_ambiguous:
                 continue
-            row_pid = (row.meta or {}).get("project_id")
-            if row_pid is None or int(row_pid) != int(project_id):
+            if (active_projects_map or archived_project_ids) and row_pid_int not in active_projects_map:
                 continue
+
         eligible_rows.append(row)
 
     if not eligible_rows:
         return []
-    # Single-item fast-path: 1 memory needs neither pgvector HNSW candidate pruning nor ONNX re-embedding on read-only turns.
-    if len(eligible_rows) == 1:
-        return eligible_rows
 
     await ensure_memory_embeddings(session, eligible_rows)
 

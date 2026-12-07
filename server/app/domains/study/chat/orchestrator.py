@@ -17,6 +17,7 @@ from app.models.study_chat import StudyMessage
 from app.ai.telemetry.http_middleware import bind_correlation_context, current_correlation_id, current_trace_id
 from app.platform.errors import build_error_object, classify_llm_error
 from app.ai.llm.adapter import LLMCallResult, is_context_length_result
+from app.ai.llm.stream import strip_dsml_markup
 from app.domains.study.chat.capacity import generation_event
 from app.domains.study.routing_policy import transient_failure, tutoring_profiles
 from app.domains.study.chat.channels import _messages_tokens, execution_slots, fit_messages
@@ -26,6 +27,13 @@ from app.domains.study.chat.streaming import (
     execute_study_react_turn,
     record_call_telemetry,
     run_stream_attempt,
+)
+from app.domains.study.chat.visual_dedup import (
+    _VISUAL_PRIORITY,
+    _dedup_and_order_blocks,
+    _normalize_block_title,
+    _recover_block_summary_prose,
+    assemble_study_blocks_and_prose,
 )
 
 def _pkg():
@@ -298,12 +306,13 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         used = (result.usage or {}).get("completion_tokens")
         budget -= used if type(used) is int and used >= 0 else allowance
         has_tool_calls = bool(result.tool_calls)
-        has_content = bool((result.content or "").strip())
+        clean_initial_content, initial_dsml_stripped = strip_dsml_markup(result.content or "")
+        has_content = bool(clean_initial_content.strip())
         if result.ok and (has_content or has_tool_calls):
             tool_blocks: list[dict] = []
             proposal_blocks: list[dict] = []
             tool_warnings: list[str] = []
-            raw_text = result.content or ""
+            raw_text = clean_initial_content
             react_outcome = None
 
             if has_tool_calls and not text_only_request:
@@ -322,21 +331,20 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     "visual teaching tool validation warnings for message %s: %s", message_id, tool_warnings
                 )
 
-            content, fence_blocks = extract_blocks(raw_text, sources)
-            blocks = [*tool_blocks, *fence_blocks][:MAX_VISUAL_BLOCKS]
-            for pos, block in enumerate(blocks):
-                block["id"] = f"b{pos + 1}"
-            if text_only_request:
-                blocks = []
-            if blocks:
-                trace["visual_tools"] = [b.get("tool") or b.get("type") for b in blocks]
-            if proposal_blocks:
-                trace["proposal_tools"] = [b.get("tool_name") or b.get("type") for b in proposal_blocks]
-            if not content.strip() and (blocks or proposal_blocks):
-                summary_src = [*blocks, *proposal_blocks]
-                content = "\n\n".join(
-                    f"**{b['title']}**：{b['summary']}" for b in summary_src[:3] if b.get("title") and b.get("summary")
-                )
+            raw_text, content, blocks = assemble_study_blocks_and_prose(
+                raw_text=raw_text,
+                sources=sources,
+                tool_blocks=tool_blocks,
+                proposal_blocks=proposal_blocks,
+                text_only_request=text_only_request,
+                max_blocks=MAX_VISUAL_BLOCKS,
+                extract_blocks_fn=extract_blocks,
+                strip_dsml_fn=strip_dsml_markup,
+                trace=trace,
+                initial_dsml_stripped=initial_dsml_stripped,
+                meta=meta,
+                react_outcome=react_outcome,
+            )
             can_retry = index == 0 and max_calls == 2 and budget >= 256 and deadline - time.monotonic() >= 5
             react_failed = (
                 react_outcome is not None
@@ -359,8 +367,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 if proactive_diagram and not any(block['type'] == 'diagram' for block in blocks):
                     fallback = teaching_diagram_fallback(question, language)
                     if fallback:
-                        fallback['id'] = f'b{min(len(blocks), MAX_VISUAL_BLOCKS - 1) + 1}'
-                        blocks = [*blocks[: MAX_VISUAL_BLOCKS - 1], fallback]
+                        blocks = _dedup_and_order_blocks([*blocks[: MAX_VISUAL_BLOCKS - 1], fallback], [], max_blocks=MAX_VISUAL_BLOCKS)
                         trace['diagram_result'] = 'teaching_fallback'
                     else:
                         trace["diagram_result"] = "text_only"
@@ -369,7 +376,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     for block in blocks
                 ):
                     call["error"] = "invalid_artifact"
-                    repair_draft = content or raw_text
+                    repair_draft = content
                     if can_retry:
                         repair = generation_message("study_chat.artifact_repair", language)
                         repair_instruction = f"{turn['instruction']}\n{repair}\n\n{output_language}"
@@ -386,7 +393,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                             await save("repairing")
                             continue
                     trace["error_kind"] = "invalid_artifact"
-                    await save("failed", status="failed", content=repair_draft,
+                    await save("failed", status="failed", content=strip_dsml_markup(repair_draft)[0],
                                error=localized_message("study.error.diagram"), expires_at=None)
                     return
                 for block in blocks:
@@ -397,13 +404,14 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     coach["tool_proposals"] = proposal_blocks
                 if react_outcome is not None and getattr(react_outcome, "memory_events", None):
                     coach["memory_events"] = list(react_outcome.memory_events)
-                turn["final_content"] = content or raw_text
+                final_content = strip_dsml_markup(content)[0]
+                turn["final_content"] = final_content
                 attach_prompt_debug(
                     trace, messages=messages, call_tools=call_tools, selected=selected, call=call,
                     turn=turn, allowance=allowance, fit_meta=fit_meta,
                     tools_fallback_used=tools_fallback_used, react_outcome=react_outcome,
                 )
-                await save("completed", status="completed", content=content or raw_text,
+                await save("completed", status="completed", content=final_content,
                            error=None, expires_at=None)
                 return
         can_retry = index == 0 and max_calls == 2 and budget >= 256 and deadline - time.monotonic() >= 5
@@ -449,7 +457,8 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             turn=turn, allowance=allowance, fit_meta=fit_meta,
             tools_fallback_used=tools_fallback_used, react_outcome=None,
         )
-        await save("failed", status="failed", content=repair_draft or ("".join(fragments) if streamed_answer else ""),
+        fail_content = strip_dsml_markup(repair_draft or ("".join(fragments) if streamed_answer else ""))[0]
+        await save("failed", status="failed", content=fail_content,
                    error=err_obj["message"], expires_at=None)
         return
 

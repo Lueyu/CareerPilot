@@ -162,17 +162,54 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             nl_ambiguous_projects = list(nl_res.ambiguous_names)
             trace["nl_ambiguous_projects"] = nl_ambiguous_projects
     has_bound_project = resolved_project_id is not None
-    if not has_bound_project and not disable_nl_bind and not nl_ambiguous_projects:
+    has_unarchived_projects = False
+    if not disable_nl_bind:
         from app.models.project import Project
 
-        proj_rows = (
-            await session.scalars(
-                select(Project.id)
-                .where(Project.workspace_id == row.workspace_id, Project.archived_at.is_(None))
-                .limit(2)
+        try:
+            proj_rows = (
+                await session.scalars(
+                    select(Project.id)
+                    .where(Project.workspace_id == row.workspace_id, Project.archived_at.is_(None))
+                    .limit(2)
+                )
+            ).all()
+            has_unarchived_projects = len(proj_rows) > 0
+        except Exception:
+            has_unarchived_projects = has_bound_project
+    else:
+        has_unarchived_projects = has_bound_project
+
+    import_staging_ctx = (row.context or {}).get("interview_import") if isinstance(row.context, dict) else None
+    active_import_title = ""
+    if (
+        isinstance(import_staging_ctx, dict)
+        and (import_staging_ctx.get("items") or [])
+        and not import_staging_ctx.get("committed_at")
+    ):
+        st_items = import_staging_ctx.get("items") or []
+        try:
+            st_idx = max(0, min(len(st_items) - 1, int(import_staging_ctx.get("active_index", 0))))
+            active_import_title = str((st_items[st_idx] or {}).get("title") or "")
+        except Exception:
+            active_import_title = ""
+    proj_probe = f"{question}\n{active_import_title}"
+    project_relevant = bool(
+        has_bound_project
+        or action in ("project", "improve")
+        or getattr(row, "active_mode", None) == "project"
+        or any(s in ("grill", "project", "star", "sysdesign", "postmortem", "resume") for s in active_skill_ids)
+        or (
+            has_unarchived_projects
+            and not nl_ambiguous_projects
+            and re.search(
+                r"项目|经历|经验|简历|深挖|拷打|架构|系统设计|源码|仓库|模块|负责|主导|"
+                r"\b(?:star|project|experience|resume|architecture|repo(?:sitory)?|dossier)\b",
+                proj_probe,
+                re.I,
             )
-        ).all()
-        has_bound_project = len(proj_rows) == 1
+        )
+    )
     exam_review = coach.get("exam_review") if isinstance(coach.get("exam_review"), dict) else None
     if not exam_review:
         ctx_exam_id = (row.context or {}).get("active_exam_id")
@@ -209,11 +246,22 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         nl_bound_project_name=nl_bound_project_name,
     )
     if grill_state and grill_state.get("active"):
+        from app.ai.harness.routing import align_decision_with_effective_turn
+
         action = "interview"
         effective_role = "interviewer"
+        hybrid_decision = align_decision_with_effective_turn(
+            hybrid_decision,
+            effective_role=effective_role,
+            effective_action=action,
+        )
+        if isinstance(trace.get("hybrid_router"), dict):
+            trace["hybrid_router"]["role"] = hybrid_decision.role
+            trace["hybrid_router"]["action"] = hybrid_decision.action
     return {"message_id": message_id, "attempt": attempt, "reply": reply, "row": row,
             "history": history, "question": question, "action": action, "prior": prior,
             "project_id": resolved_project_id, "has_bound_project": has_bound_project,
+            "has_unarchived_projects": has_unarchived_projects, "project_relevant": project_relevant,
             "nl_bound_project_id": nl_bound_project_id, "nl_bound_project_name": nl_bound_project_name,
             "nl_ambiguous_projects": nl_ambiguous_projects,
             "skip_repo_urls": skip_repo_urls, "active_skills": active_skill_ids,
@@ -224,122 +272,16 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             "effective_agent_role": effective_role}
 
 
-async def _resolve_turn_hybrid_routing(turn, trace, settings):
-    """Run live Tier-2a Flash intent classification (when gray-zone) and persist DecisionRecord in an isolated session."""
-    from app.ai.harness.routing import align_decision_with_effective_turn, record_routing_decision_isolated, route_hybrid_intent
-
-    router_started = time.perf_counter()
-    reply = turn["reply"]
-    row = turn["row"]
-    coach = turn["coach"]
-    question = turn["question"]
-    prior = turn["prior"]
-    message_id = turn["message_id"]
-    attempt = turn["attempt"]
-    initial = turn["hybrid_decision"]
-
-    has_library_lookup = any(
-        isinstance(s, dict) and s.get("kind") == "library_summary"
-        for s in (reply.sources or [])
-    )
-    if (
-        not coach.get("workflow")
-        and reply.action == "explain"
-        and not has_library_lookup
-        and initial.tier_used not in ("deterministic_rule", "explicit_skill")
-    ):
-        async def _load_flash_cfg():
-            cfg = dict(await _pkg().get_llm_config() or {})
-            if not (cfg.get("provider") and cfg.get("api_key") and cfg.get("base_url")):
-                cfg = dict(await _pkg().AgentAdapter()._effective_for_workspace(row.workspace_id) or {})
-            if settings.study_flash_model:
-                cfg["model"] = settings.study_flash_model
-            if settings.study_flash_thinking in ("disabled", "enabled"):
-                cfg["thinking"] = settings.study_flash_thinking
-            return cfg
-
-        upgraded = await route_hybrid_intent(
-            question,
-            explicit_action=reply.action,
-            selected_role=coach.get("agent_role"),
-            workflow_active=False,
-            workspace_id=row.workspace_id,
-            billing_scope=BillingScope(row.workspace_id, f"intent_router:{message_id}:attempt:{attempt}"),
-            flash_config_loader=_load_flash_cfg,
-        )
-        action = teaching_action(reply.action, question)
-        if action == "explain" and upgraded.action != "explain":
-            action = upgraded.action
-        from app.ai.harness.workflow import is_explicit_mode_exit
-
-        session_mode = getattr(row, "active_mode", None) or "free"
-        if reply.action == "explain" and action == "explain" and not is_explicit_mode_exit(question):
-            if session_mode == "interview" and upgraded.panel_intent is None:
-                action = "interview"
-            elif session_mode == "project" and upgraded.panel_intent is None:
-                action = "project"
-        pinned_role = coach.get("agent_role")
-        if pinned_role not in (None, "coach"):
-            effective_role = pinned_role
-        elif action == "interview":
-            effective_role = "interviewer"
-        elif not upgraded.needs_clarification and upgraded.confidence >= 0.60:
-            effective_role = upgraded.role
-        else:
-            effective_role = pinned_role or "coach"
-        initial = align_decision_with_effective_turn(
-            upgraded,
-            effective_role=effective_role,
-            effective_action=action,
-        )
-        turn["action"] = action
-        turn["hybrid_decision"] = initial
-        turn["effective_agent_role"] = effective_role
-
-    decision_id = await record_routing_decision_isolated(
-        workspace_id=row.workspace_id,
-        message_id=message_id,
-        attempt=attempt,
-        question=question,
-        decision=initial,
-        session_factory=_pkg().SessionLocal,
-    )
-    trace["hybrid_router"] = {
-        "tier_used": initial.tier_used,
-        "route_mode": getattr(initial, "route_mode", None),
-        "cache_hit": bool(getattr(initial, "cache_hit", False)),
-        "confidence": initial.confidence,
-        "role": initial.role,
-        "action": initial.action,
-        "panel_intent": initial.panel_intent,
-        "needs_clarification": initial.needs_clarification,
-        "clarification_options": list(initial.clarification_options),
-        "matched_rule_id": initial.matched_rule_id,
-        "decision_record_id": decision_id,
-    }
-    trace.setdefault("latency", {})["hybrid_router_ms"] = round((time.perf_counter() - router_started) * 1000, 2)
-
-
-@asynccontextmanager
-async def _readonly_gather_session(primary_session, *, force_independent: bool):
-    """Allocate a separate short-lived read-only AsyncSession per concurrent task."""
-    if not force_independent:
-        yield primary_session
-        return
-    bind = getattr(primary_session, "bind", None)
-    engine_bind = bind if isinstance(bind, AsyncEngine) else getattr(bind, "engine", None)
-    if isinstance(primary_session, AsyncSession) and isinstance(engine_bind, AsyncEngine):
-        sub_factory = async_sessionmaker(engine_bind, expire_on_commit=False, autoflush=False)
-        async with sub_factory() as sub:
-            yield sub
-        return
-    async with _pkg().SessionLocal() as sub:
-        yield sub
+from app.domains.study.chat.turn_memory import (
+    _fetch_turn_memory,
+    _load_project_dossier_summary,
+    _readonly_gather_session,
+    _resolve_turn_hybrid_routing,
+)
 
 
 async def _gather_sources(session, turn, timeout, save):
     """Collect project code evidence, active memories, and optional JD concurrently using isolated sessions."""
-    from app.ai.memory.long_term import build_layered_memory_context
     from app.domains.study.project_evidence import collect_project_evidence
 
     gather_started = time.perf_counter()
@@ -364,10 +306,15 @@ async def _gather_sources(session, turn, timeout, save):
         )
     )
     need_project_fetch = bool(project_task and project_id)
+    need_dossier_fetch = bool(
+        turn.get("project_relevant")
+        and turn.get("has_unarchived_projects")
+        and not turn.get("nl_ambiguous_projects")
+    )
     need_jd_fetch = action == "jd"
     exam_review = turn.get("exam_review") if isinstance(turn.get("exam_review"), dict) else None
     need_exam_fetch = bool(exam_review and isinstance(exam_review.get("exam_id"), int))
-    concurrent_branches = 1 + int(need_project_fetch) + int(need_jd_fetch) + int(need_exam_fetch)
+    concurrent_branches = 1 + int(need_project_fetch) + int(need_dossier_fetch) + int(need_jd_fetch) + int(need_exam_fetch)
     use_parallel = concurrent_branches > 1
 
     if project_task:
@@ -387,42 +334,11 @@ async def _gather_sources(session, turn, timeout, save):
             )
 
     async def _fetch_memory():
-        from app.ai.memory import long_term as memory_context
-        from app.ai.memory.long_term import budget_assembler as _ba
+        return await _fetch_turn_memory(session, turn, use_parallel=use_parallel)
 
+    async def _fetch_dossier():
         async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
-            if memory_context.build_memory_context is not _ba.build_memory_context:
-                recalled = await memory_context.build_memory_context(
-                    sub,
-                    row.workspace_id,
-                    query=question,
-                    project_id=project_id,
-                    skill_ids=skill_ids,
-                )
-                recalled_list = list(recalled or [])
-                ids = [int(r["id"]) for r in recalled_list if isinstance(r, dict) and r.get("id")]
-                return {
-                    "core_memories": [],
-                    "core_tokens": 0,
-                    "core_ids": [],
-                    "recalled_excerpts": recalled_list,
-                    "recalled_ids": ids,
-                    "all_memory_ids": ids,
-                }
-            layered = await build_layered_memory_context(
-                sub,
-                row.workspace_id,
-                query=question,
-                project_id=project_id,
-                skill_ids=skill_ids,
-            )
-            # Commit any legacy memory embedding backfill only when running in an independent session
-            if sub is not session and sub.dirty:
-                try:
-                    await sub.commit()
-                except Exception:
-                    await sub.rollback()
-            return layered
+            return await _load_project_dossier_summary(sub, row.workspace_id, project_id=project_id)
 
     async def _fetch_jd():
         async with _readonly_gather_session(session, force_independent=use_parallel) as sub:
@@ -457,6 +373,8 @@ async def _gather_sources(session, turn, timeout, save):
     tasks: dict[str, Any] = {"memory": _timed_branch("memory", _fetch_memory())}
     if need_project_fetch:
         tasks["project"] = _timed_branch("project", _fetch_project())
+    if need_dossier_fetch:
+        tasks["dossier"] = _timed_branch("dossier", _fetch_dossier())
     if need_jd_fetch:
         tasks["jd"] = _timed_branch("jd", _fetch_jd())
     if need_exam_fetch:
@@ -533,6 +451,8 @@ async def _gather_sources(session, turn, timeout, save):
             "review_mode": exam_review.get("review_mode", "direct"),
             "injected_count": len(exam_excerpts),
         }
+    if "dossier" in results and results["dossier"]:
+        turn["project_dossier_summary"] = results["dossier"]
     if "inline_urls" in results and results["inline_urls"]:
         sources.extend(results["inline_urls"])
     gather_ms = round((time.perf_counter() - gather_started) * 1000, 2)

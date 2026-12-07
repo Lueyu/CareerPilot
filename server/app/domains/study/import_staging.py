@@ -20,8 +20,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 import datetime as dt
 import logging
-import re
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -32,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.harness.context.untrusted_envelope import source_review
 from app.ai.llm.adapter import get_llm_config, model_supports_vision
 from app.ai.llm.billing import BillingScope
-from app.ai.llm.model_registry import resolve_effective_llm_config
+from app.ai.llm.model_registry import get_llm_registry, resolve_effective_llm_config
 from app.domains.bank.import_helpers import normalized_title
 from app.domains.study.import_commit import commit_import_staging
 from app.domains.study.import_extract import (
@@ -41,8 +39,19 @@ from app.domains.study.import_extract import (
     extract_questions_from_text,
     extract_questions_via_vision as _extract_questions_via_vision,
 )
+from app.domains.study.import_staging_helpers import (
+    add_import_candidate,
+    apply_staging_item_updates,
+    build_source_label,
+    build_staged_items,
+    build_staging_payload,
+    decode_plain_text_fast as _decode_plain_text_fast,
+    merge_interview_notes,
+    partition_import_raw_items,
+    resolve_primary_mode,
+)
 from app.models import ImportItem, ImportSession, Question, StudySession, Workspace
-from app.platform.documents.policy import IMAGE_SUFFIXES, KNOWLEDGE_POLICY, PERSONAL_POLICY
+from app.platform.documents.policy import KNOWLEDGE_POLICY, PERSONAL_POLICY
 from app.platform.documents.text_extract import extract_many_async
 from app.platform.workspace.visibility import visible_question_workspace_clause
 
@@ -58,18 +67,8 @@ __all__ = [
 ]
 
 
-_FAST_TEXT_SUFFIXES = frozenset({".txt", ".md", ".markdown"})
-_FAST_TEXT_MAX_BYTES = 2 * 1024 * 1024
-
-
-def _decode_plain_text_fast(data: bytes) -> str:
-    """Decode plain UTF-8/GB18030 text files in-process (<5ms) without spawning a subprocess."""
-    for enc in ("utf-8-sig", "utf-8", "gb18030"):
-        try:
-            return data.decode(enc)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("utf-8", errors="replace")
+def _is_callable_cfg(cfg: dict[str, Any] | None) -> bool:
+    return bool(isinstance(cfg, dict) and cfg.get("api_key") and cfg.get("model"))
 
 
 async def _resolve_import_llm_cfg(
@@ -79,19 +78,23 @@ async def _resolve_import_llm_cfg(
     *,
     model_id: str | None = None,
     is_owner: bool = True,
+    prefer_vision: bool = False,
 ) -> dict[str, Any] | None:
     override = (model_id or "").strip() or str((study_session.context or {}).get("active_model_id") or "").strip() or None
+    resolved_fast: dict[str, Any] | None = None
+    resolved_primary: dict[str, Any] | None = None
     try:
         # Prefer session-selected model or workspace fast slot (respects BYOK & user model picker)
-        resolved = await resolve_effective_llm_config(
+        resolved_fast = await resolve_effective_llm_config(
             ws.id,
             slot="fast",
             override_model_id=override,
             is_owner=is_owner,
             session=session,
         )
-        if resolved and resolved.get("api_key") and resolved.get("model"):
-            return resolved
+        if _is_callable_cfg(resolved_fast) and (not prefer_vision or model_supports_vision(resolved_fast)):
+            return resolved_fast
+
         resolved_primary = await resolve_effective_llm_config(
             ws.id,
             slot="primary",
@@ -99,13 +102,65 @@ async def _resolve_import_llm_cfg(
             is_owner=is_owner,
             session=session,
         )
-        if resolved_primary and resolved_primary.get("api_key") and resolved_primary.get("model"):
+        if _is_callable_cfg(resolved_primary) and (not prefer_vision or model_supports_vision(resolved_primary)):
             return resolved_primary
+
+        if prefer_vision:
+            if override is not None:
+                for slot_name in ("primary", "fast"):
+                    slot_cfg = await resolve_effective_llm_config(
+                        ws.id,
+                        slot=slot_name,  # type: ignore[arg-type]
+                        override_model_id=None,
+                        is_owner=is_owner,
+                        session=session,
+                    )
+                    if _is_callable_cfg(slot_cfg) and model_supports_vision(slot_cfg):
+                        return slot_cfg
+            for reg_ws_id in (ws.id, None):
+                try:
+                    reg = await get_llm_registry(workspace_id=reg_ws_id, session=session)
+                except Exception:
+                    reg = None
+                if not isinstance(reg, dict):
+                    continue
+                for prov in reg.get("providers") or ():
+                    if not isinstance(prov, dict) or not prov.get("api_key"):
+                        continue
+                    for m in prov.get("models") or ():
+                        if not isinstance(m, dict) or not m.get("enabled"):
+                            continue
+                        caps = m.get("capabilities") if isinstance(m.get("capabilities"), dict) else {}
+                        if not model_supports_vision({"model": m.get("model"), "vision": caps.get("vision")}):
+                            continue
+                        cand_id = str(m.get("id") or m.get("model") or "").strip()
+                        if not cand_id:
+                            continue
+                        cand_cfg = await resolve_effective_llm_config(
+                            ws.id,
+                            slot="primary",
+                            override_model_id=cand_id,
+                            is_owner=is_owner,
+                            session=session,
+                        )
+                        if _is_callable_cfg(cand_cfg) and model_supports_vision(cand_cfg):
+                            return cand_cfg
     except Exception:
         pass
     try:
-        return await get_llm_config()
+        env_cfg = await get_llm_config()
+        if prefer_vision and _is_callable_cfg(env_cfg) and model_supports_vision(env_cfg):
+            return env_cfg
+        if _is_callable_cfg(resolved_fast):
+            return resolved_fast
+        if _is_callable_cfg(resolved_primary):
+            return resolved_primary
+        return env_cfg
     except Exception:
+        if _is_callable_cfg(resolved_fast):
+            return resolved_fast
+        if _is_callable_cfg(resolved_primary):
+            return resolved_primary
         return None
 
 
@@ -132,17 +187,7 @@ async def parse_and_stage_chat_materials(
     if not raw_items and not clean_paste:
         raise HTTPException(400, "请上传图片/文档或粘贴面经文本")
 
-    image_items: list[tuple[str, bytes]] = []
-    fast_text_items: list[tuple[str, bytes]] = []
-    doc_items: list[tuple[str, bytes]] = []
-    for fname, data in raw_items:
-        ext = Path(fname or "").suffix.lower()
-        if ext in IMAGE_SUFFIXES:
-            image_items.append((fname, data))
-        elif ext in _FAST_TEXT_SUFFIXES and len(data) <= _FAST_TEXT_MAX_BYTES:
-            fast_text_items.append((fname, data))
-        else:
-            doc_items.append((fname, data))
+    image_items, fast_text_items, doc_items = partition_import_raw_items(raw_items)
 
     cfg = llm_cfg
     if cfg is None:
@@ -152,6 +197,7 @@ async def parse_and_stage_chat_materials(
             study_session,
             model_id=model_id,
             is_owner=is_owner,
+            prefer_vision=bool(image_items),
         )
 
     billing = BillingScope(ws.id, f"chat_import:{study_session.id}")
@@ -162,45 +208,33 @@ async def parse_and_stage_chat_materials(
     attachments_meta: list[dict[str, Any]] = []
     parse_modes: set[str] = set()
 
-    def _add_candidate(cand: dict[str, Any], source_name: str) -> None:
-        title = re.sub(r"\s+", " ", str(cand.get("title") or "").strip())
-        if not title or len(title) < 2:
-            return
-        key = normalized_title(title)
-        if not key:
-            return
-        if key in by_norm:
-            sf = by_norm[key].setdefault("source_files", [])
-            if source_name not in sf:
-                sf.append(source_name)
-            return
-        entry = {
-            "title": title[:500],
-            "skill_key": str(cand.get("skill_key") or "agent")[:32],
-            "confidence": float(cand.get("confidence", 0.85)),
-            "extraction_method": str(cand.get("extraction_method") or "rules"),
-            "source_files": list(cand.get("source_files") or [source_name]),
-            "draft_answer": str(cand.get("draft_answer") or ""),
-            "rubric": cand.get("rubric"),
-        }
-        by_norm[key] = entry
-        candidates.append(entry)
-
     # 1. Images: prefer Vision LLM if supported; automatic fallback to bounded RapidOCR
     if image_items:
         vision_ok = False
         if model_supports_vision(cfg):
-            vis_cands, vis_meta = await _extract_questions_via_vision(
+            vis_res = await _extract_questions_via_vision(
                 image_items,
                 cfg=cfg or {},
                 billing_scope=billing,
+                return_notes=True,
             )
+            if isinstance(vis_res, tuple) and len(vis_res) == 3:
+                vis_cands, vis_meta, vis_notes = vis_res
+            else:
+                vis_cands, vis_meta = vis_res
+                vis_notes = []
             if vis_cands:
                 vision_ok = True
                 parse_modes.add("vision")
                 attachments_meta.extend(vis_meta)
                 for vc in vis_cands:
-                    _add_candidate(vc, (vc.get("source_files") or [image_items[0][0]])[0])
+                    add_import_candidate(
+                        vc,
+                        (vc.get("source_files") or [image_items[0][0]])[0],
+                        by_norm=by_norm,
+                        candidates=candidates,
+                    )
+                merge_interview_notes(interview_notes, vis_notes)
 
         if not vision_ok:
             ocr_batch = await extract_many_async(image_items, policy=PERSONAL_POLICY)
@@ -264,10 +298,8 @@ async def parse_and_stage_chat_materials(
             txt, cfg=cfg, billing_scope=billing, return_notes=True
         )
         for qc in extracted_q:
-            _add_candidate(qc, src_name)
-        for note in extracted_notes:
-            if note not in interview_notes:
-                interview_notes.append(note)
+            add_import_candidate(qc, src_name, by_norm=by_norm, candidates=candidates)
+        merge_interview_notes(interview_notes, extracted_notes)
 
     candidates = candidates[:MAX_CHAT_IMPORT_QUESTIONS]
     if not candidates:
@@ -287,19 +319,8 @@ async def parse_and_stage_chat_materials(
     existing_by_norm = {normalized_title(t): qid for qid, t in existing_rows}
 
     review_info = source_review(text_parts) if text_parts else {"flagged": False, "matches": [], "truncated": False}
-    primary_mode = (
-        "vision"
-        if "vision" in parse_modes
-        else "ocr_fallback"
-        if "ocr_fallback" in parse_modes
-        else "doc_rich"
-        if "doc_rich" in parse_modes
-        else "text"
-    )
-    file_names = [a["name"] for a in attachments_meta]
-    source_label = " + ".join(file_names[:2]) + (f" 等 {len(file_names)} 份" if len(file_names) > 2 else "")
-    if not source_label:
-        source_label = (company or "粘贴面经") + (f" · {level}" if level else "")
+    primary_mode = resolve_primary_mode(parse_modes)
+    source_label = build_source_label(attachments_meta, company, level)
 
     # 5. Persist ImportSession(REVIEW) + ImportItem(DRAFT)
     imp = ImportSession(
@@ -346,36 +367,17 @@ async def parse_and_stage_chat_materials(
     session.add_all(item_rows)
     await session.flush()
 
-    staged_items: list[dict[str, Any]] = []
-    for idx, item in enumerate(item_rows, 1):
-        staged_items.append(
-            {
-                "item_id": item.id,
-                "order_no": idx,
-                "title": item.title,
-                "suggested_skill_key": item.suggested_skill_key,
-                "is_duplicate_of": item.is_duplicate_of,
-                "teach_status": "teaching" if idx == 1 else "pending",
-                "selected_to_save": item.is_duplicate_of is None,
-                "saved_question_id": None,
-                "saved_short_code": None,
-            }
-        )
-
-    staging = {
-        "import_id": imp.id,
-        "short_code": imp.short_code,
-        "source_label": source_label,
-        "parse_mode": primary_mode,
-        "attachments": attachments_meta,
-        "interview_notes": interview_notes[:12],
-        "active_index": 0,
-        "show_commit_card": False,
-        "committed_at": None,
-        "committed_summary": None,
-        "source_review": review_info,
-        "items": staged_items,
-    }
+    staged_items = build_staged_items(item_rows)
+    staging = build_staging_payload(
+        import_id=imp.id,
+        short_code=imp.short_code,
+        source_label=source_label,
+        primary_mode=primary_mode,
+        attachments_meta=attachments_meta,
+        interview_notes=interview_notes,
+        review_info=review_info,
+        staged_items=staged_items,
+    )
     study_session.context = {**(study_session.context or {}), "interview_import": staging}
     return staging
 
@@ -449,43 +451,20 @@ async def update_import_staging(
 
     staging = {**raw, "items": [dict(x) for x in (raw.get("items") or [])]}
     items = staging["items"]
-    n = len(items)
-    if n == 0:
+    if not items:
         raise HTTPException(404, "面经清单为空")
 
-    if mark_covered_index is not None and 0 <= mark_covered_index < n:
-        items[mark_covered_index]["teach_status"] = "covered"
-
-    if active_index is not None:
-        clamped = max(0, min(n - 1, int(active_index)))
-        prev_idx = int(staging.get("active_index", 0))
-        if 0 <= prev_idx < n and prev_idx != clamped and items[prev_idx].get("teach_status") == "teaching":
-            items[prev_idx]["teach_status"] = "covered"
-        staging["active_index"] = clamped
-        if items[clamped].get("teach_status") != "covered":
-            items[clamped]["teach_status"] = "teaching"
-
-    if toggle_item_id is not None:
-        for entry in items:
-            if entry["item_id"] == toggle_item_id:
-                entry["selected_to_save"] = (
-                    bool(selected_to_save)
-                    if selected_to_save is not None
-                    else not bool(entry.get("selected_to_save"))
-                )
-                break
-
-    if select_all_new:
-        for entry in items:
-            entry["selected_to_save"] = entry.get("is_duplicate_of") is None
-
-    if skip_duplicates:
-        for entry in items:
-            if entry.get("is_duplicate_of") is not None:
-                entry["selected_to_save"] = False
-
-    if show_commit_card is not None:
-        staging["show_commit_card"] = bool(show_commit_card)
+    apply_staging_item_updates(
+        staging,
+        items,
+        active_index=active_index,
+        mark_covered_index=mark_covered_index,
+        toggle_item_id=toggle_item_id,
+        selected_to_save=selected_to_save,
+        select_all_new=select_all_new,
+        skip_duplicates=skip_duplicates,
+        show_commit_card=show_commit_card,
+    )
 
     if edits:
         import_id = int(staging["import_id"])
