@@ -73,7 +73,33 @@
   margin-bottom: 14px;
 }
 
+.interview-app .shadow-judge-card {
+  --card: var(--cp-bg-surface);
+  --border: var(--cp-border-default);
+  --surface: var(--cp-bg-well);
+  --surface-2: var(--cp-bg-well);
+  --text: var(--cp-text-primary);
+  --text-1: var(--cp-text-primary);
+  --text-2: var(--cp-text-secondary);
+  --text-3: var(--cp-text-muted);
+  --primary: var(--cp-accent-text);
+  --primary-tint: var(--cp-accent-tint);
+  color: var(--cp-text-primary);
+}
+
 @media (max-width: 780px) {
+  .shadow-judge-card {
+    padding: 14px;
+  }
+  .shadow-judge-controls {
+    width: 100%;
+  }
+  .shadow-judge-select {
+    flex: 1 1 180px;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 38px;
+  }
   .shadow-judge-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

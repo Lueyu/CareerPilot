@@ -198,7 +198,9 @@
 .podcast-standalone li button { align-items: center; display: flex; gap: 12px; justify-content: space-between; text-align: left; width: 100%; }
 .podcast-standalone li small { color: var(--podcast-muted); flex: none; }
 @media (max-width: 760px) {
-  .podcast-mini-online { bottom: calc(10px + env(safe-area-inset-bottom) + var(--tabbar-h, 0px)); }
+  .podcast-mini-online {
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px) + var(--ia-mobile-nav-height, var(--tabbar-h, 58px)));
+  }
 }
 
 @media (max-width: 540px) {

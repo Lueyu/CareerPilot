@@ -2152,17 +2152,18 @@
 @media (max-width: 768px) {
   .ia-chat {
     height: calc(
-      100dvh - 56px - var(--ia-mobile-nav-height, 58px) - env(safe-area-inset-bottom, 0px)
+      100dvh - 54px - env(safe-area-inset-top, 0px) - var(--ia-mobile-nav-height, 58px) -
+        env(safe-area-inset-bottom, 0px)
     );
   }
 
   .ia-chat-content,
   .ia-chat-composer {
-    width: calc(100% - 24px);
+    width: calc(100% - 20px);
   }
 
   .ia-chat-content {
-    padding-top: 12px;
+    padding-top: 10px;
   }
 
   .ia-chat-heading {
@@ -2174,11 +2175,66 @@
   }
 
   .ia-chat-card {
-    padding: 13px;
+    padding: 12px;
   }
 
   .ia-chat-starters {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ia-chat-composer--minimal {
+    padding-bottom: 10px;
+  }
+
+  .ia-chat-composer--minimal .ia-chat-composer-box {
+    padding: 10px 11px 8px;
+    border-radius: var(--cp-radius-lg);
+  }
+
+  .ia-chat-composer textarea {
+    font-size: 15px;
+    min-height: 36px;
+  }
+
+  .ia-composer-minimal-bar {
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding-top: 6px;
+  }
+
+  .ia-composer-minimal-left {
+    gap: 5px;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .ia-chat button.ia-composer-toolbar-pill {
+    min-width: 36px;
+    height: 36px;
+    padding: 0 9px;
+    justify-content: center;
+  }
+
+  .ia-chat button.cp-model-picker-btn {
+    height: 36px;
+    max-width: 128px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .ia-chat button.cp-voice-trigger--bar {
+    height: 36px;
+    min-width: 36px;
+    padding: 0 9px;
+  }
+
+  .ia-chat button.cp-voice-trigger--bar:not(.is-transcribing) > span {
+    display: none;
+  }
+
+  .ia-chat button.ia-chat-send {
+    min-width: 38px;
+    height: 36px;
   }
 
   .ia-chat-composer-actions > button:not(.ia-chat-send),
@@ -2197,9 +2253,10 @@
   }
 
   .ia-chat .ia-inspector-head .cp-segmented--sm .cp-segmented-option {
-    padding: 4px 5px;
-    font-size: 11.5px;
+    padding: 6px 6px;
+    font-size: 12px;
     gap: 4px;
+    min-height: 36px;
   }
 
   .ia-inspector-backdrop {
@@ -2212,10 +2269,11 @@
     height: auto;
     max-height: 82dvh;
     z-index: 63;
+    background: var(--cp-bg-elevated);
     border-left: 0;
     border-top: 1px solid var(--cp-border-default);
     border-radius: 22px 22px 0 0;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   }
 
   .ia-inspector-handle {
@@ -5556,7 +5614,49 @@
 }
 
 @media (max-width: 768px) {
-  .cp-hero-skills-grid,
+  .ia-chat-scroll.is-minimal-empty {
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+
+  .ia-minimal-hero {
+    margin: 10px auto 12px;
+    padding: 4px 2px;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .ia-minimal-hero h1 {
+    font-size: 20px;
+    line-height: 1.3;
+  }
+
+  .ia-minimal-hero p {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .cp-hero-skills-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .ia-chat button.cp-hero-skill-bar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 10px 11px;
+  }
+
+  .ia-chat .cp-hero-skill-bar .cp-hero-skill-desc {
+    font-size: 11.5px;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
   .cp-ctx-file-actions {
     grid-template-columns: 1fr;
   }
