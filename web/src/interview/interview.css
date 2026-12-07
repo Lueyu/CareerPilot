@@ -1429,33 +1429,123 @@
 
 @media (max-width: 768px) {
   .ia-settings-layout {
-    grid-template-columns: 1fr;
-    gap: 14px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
   }
 
   .ia-settings-nav {
     position: static;
     padding: 6px;
-    overflow-x: auto;
+    overflow: visible;
   }
 
   .ia-settings-tablist {
-    flex-direction: row;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
-    width: max-content;
-    min-width: 100%;
+    width: 100%;
+    min-width: 0;
   }
 
   .interview-app button.ia-settings-nav-btn {
-    width: auto;
-    flex: 1 0 auto;
+    width: 100%;
+    min-height: 40px;
     justify-content: center;
-    padding: 8px 12px;
+    padding: 8px 10px;
+    font-size: 13px;
   }
 
   .ia-models-routing-grid,
   .cp-sec-dev-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ia-settings-card {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px;
+    gap: 12px;
+    overflow-x: clip;
+  }
+
+  .ia-settings-card > *,
+  .ia-settings-form,
+  .ia-settings-form label,
+  .ia-models-routing-grid > *,
+  .ia-provider-add-bar,
+  .ia-provider-pool-list,
+  .ia-provider-pool-card,
+  .ia-provider-pool-body,
+  .ia-provider-models-box,
+  .ia-provider-models-list,
+  .ia-advanced-grid,
+  .ia-advanced-grid > *,
+  .ia-key-input-wrap {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .ia-provider-pool-list,
+  .ia-provider-pool-card,
+  .ia-provider-models-box,
+  .ia-provider-models-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ia-provider-pool-card {
+    padding: 12px;
+  }
+
+  .ia-provider-models-box {
+    padding: 10px;
+  }
+
+  .ia-provider-add-model-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .ia-provider-add-model-row input {
+    flex: 1 1 160px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .ia-settings-form input,
+  .ia-settings-form textarea {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 14px;
+  }
+
+  .ia-settings-select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    font-size: 14px;
+  }
+
+  .ia-settings-card .cp-segmented {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ia-settings-card .cp-segmented-option {
+    min-height: 38px;
+  }
+
+  .cp-sec-token-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .cp-sec-token-row .cp-auth-secondary-btn {
+    width: 100%;
+    min-height: 38px;
   }
 }
 
@@ -2444,6 +2534,7 @@
     display: block;
     min-width: 0;
     --ia-mobile-nav-height: 58px;
+    --tabbar-h: 58px;
   }
 
   .ia-rail {
@@ -2452,16 +2543,28 @@
 
   .ia-mobile-menu-btn {
     display: inline-flex;
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    min-height: 38px;
   }
 
   .ia-topbar {
-    min-height: 56px;
-    padding: 0 12px;
+    min-height: 54px;
+    padding: max(4px, env(safe-area-inset-top, 0px)) 12px 4px;
+    gap: 8px;
   }
 
   .ia-location,
   .ia-top-tools {
     gap: 6px;
+  }
+
+  .ia-location strong {
+    font-size: 14.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .ia-topbar .ia-top-avatar,
@@ -2470,7 +2573,8 @@
   .ia-location-icon,
   .ia-cmdk-label,
   .ia-theme-label,
-  .ia-memory-label {
+  .ia-memory-label,
+  .ia-tc-trigger-label {
     display: none;
   }
 
@@ -2480,8 +2584,12 @@
 
   .ia-cmdk-trigger,
   .ia-memory-indicator,
-  .ia-theme {
-    padding: 0 8px;
+  .ia-theme,
+  .ia-task-center-trigger {
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0 9px;
+    justify-content: center;
   }
 
   .ia-stage {
@@ -2489,7 +2597,7 @@
   }
 
   .ia-stage[data-page="chat"] {
-    height: calc(100dvh - 56px);
+    height: calc(100dvh - 54px - env(safe-area-inset-top, 0px));
   }
 
   .ia-mobile-nav {
@@ -2520,7 +2628,17 @@
   }
 
   .ia-settings {
-    width: min(100% - 24px, 984px);
+    width: calc(100% - 20px);
+    padding-top: 12px;
+    gap: 12px;
+  }
+
+  .ia-settings-heading h1 {
+    font-size: 21px;
+  }
+
+  .ia-settings-heading p {
+    font-size: 13px;
   }
 
   .ia-settings-card-head {

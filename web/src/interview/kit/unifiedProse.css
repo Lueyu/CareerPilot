@@ -669,3 +669,68 @@
 .cp-figure-lightbox-stage .cp-figure-img {
   max-height: 76vh;
 }
+
+@media (max-width: 768px) {
+  .cp-prose {
+    font-size: 14.5px;
+    line-height: 1.68;
+  }
+
+  .cp-prose p,
+  .cp-prose li {
+    font-size: 14.5px;
+    line-height: 1.68;
+  }
+
+  .cp-prose h1 {
+    font-size: 19px;
+    margin: 18px 0 8px;
+  }
+
+  .cp-prose h2 {
+    font-size: 17px;
+    margin: 16px 0 8px;
+  }
+
+  .cp-prose h3 {
+    font-size: 15.5px;
+    margin: 14px 0 6px;
+  }
+
+  .cp-prose .cp-prose-code {
+    margin: 12px 0;
+  }
+
+  .cp-prose .cp-prose-code pre {
+    padding: 10px 12px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    scrollbar-width: thin;
+  }
+
+  .cp-prose .cp-prose-table-wrap {
+    margin: 12px 0;
+    scrollbar-width: thin;
+  }
+
+  .cp-prose .cp-prose-table {
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+
+  .cp-prose .cp-prose-table thead th,
+  .cp-prose .cp-prose-table tbody td {
+    padding: 7px 9px;
+  }
+
+  .cp-prose .cp-prose-table tbody td {
+    min-width: 96px;
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
+
+  .cp-prose .katex-display {
+    padding: 10px 12px;
+    margin: 12px 0;
+  }
+}
