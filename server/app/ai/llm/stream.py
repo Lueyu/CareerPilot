@@ -14,7 +14,19 @@ from typing import Any
 
 import httpx
 
+from app.ai.llm.dsml import DsmlStreamFilter, _MULTI_BLANK_LINE_RE, strip_dsml_markup
 from app.platform.security.redaction import safe_request_id
+
+__all__ = [
+    "ChatCompletionStream",
+    "DEFAULT_LIMITS",
+    "DsmlStreamFilter",
+    "StreamFailure",
+    "StreamLimits",
+    "strip_dsml_markup",
+]
+
+_REASONING_STALL_TIMEOUT_SECONDS = 30.0
 
 
 @dataclass(frozen=True)
@@ -70,9 +82,12 @@ class ChatCompletionStream:
         self.reported_model: str | None = None
         self.parts: list[str] = []
         self.content_bytes = 0
+        self.raw_content_bytes = 0
         self.reasoning_parts: list[str] = []
         self.reasoning_bytes = 0
         self.reasoning_chars = 0
+        self._last_reasoning_ms: int | None = None
+        self._dsml_filter = DsmlStreamFilter()
         self._tool_builders: dict[int, dict[str, Any]] = {}
         self.tool_bytes = 0
         self.finish: str | None = None
@@ -95,6 +110,7 @@ class ChatCompletionStream:
         self.parts.clear()
         self.reasoning_parts.clear()
         self._tool_builders.clear()
+        self._dsml_filter.reset()
         raise StreamFailure(code)
 
     def _accumulate_tool_calls(self, raw_tool_calls: Any) -> None:
@@ -201,13 +217,29 @@ class ChatCompletionStream:
         if not data:
             return
         if data == "[DONE]":
+            tail = self._dsml_filter.flush()
+            if self._dsml_filter.stripped:
+                self.meta["dsml_stripped"] = True
+            if tail:
+                self.content_bytes += len(tail.encode("utf-8"))
+                self.parts.append(tail)
+                if "first_content_ms" not in self.meta:
+                    self.meta["sse_events_before_content"] = self.meta["sse_data_event_count"] - 1
+                    if previous_event_ms is None:
+                        self.meta.pop("last_sse_before_content_ms", None)
+                    else:
+                        self.meta["last_sse_before_content_ms"] = previous_event_ms
+                self.meta.setdefault("first_content_ms", self.elapsed())
+                if "first_nonwhitespace_content_ms" not in self.meta and tail.strip():
+                    self.meta["first_nonwhitespace_content_ms"] = event_ms
             allowed_finishes = ("stop", "tool_calls") if self.allow_tools else ("stop",)
             if self.finish not in allowed_finishes:
                 self.fail("missing_finish")
             has_tools = bool(self._tool_builders)
             if self.finish == "tool_calls" and not has_tools:
                 self.fail("invalid_delta")
-            if not has_tools and (not self.parts or not any(part.strip() for part in self.parts)):
+            dsml_stripped = bool(self.meta.get("dsml_stripped"))
+            if not has_tools and not dsml_stripped and (not self.parts or not any(part.strip() for part in self.parts)):
                 self.fail("empty_content")
             self.done = True
             self.meta.update(stream_done=True, stream_done_ms=self.elapsed())
@@ -265,19 +297,24 @@ class ChatCompletionStream:
                 size = len(content.encode("utf-8"))
             except UnicodeEncodeError:
                 self.fail("invalid_content")
-            if self.content_bytes + size > self.limits.content_bytes:
+            if self.raw_content_bytes + size > self.limits.content_bytes:
                 self.fail("content_limit")
-            self.content_bytes += size
-            self.parts.append(content)
-            if "first_content_ms" not in self.meta:
-                self.meta["sse_events_before_content"] = self.meta["sse_data_event_count"] - 1
-                if previous_event_ms is None:
-                    self.meta.pop("last_sse_before_content_ms", None)
-                else:
-                    self.meta["last_sse_before_content_ms"] = previous_event_ms
-            self.meta.setdefault("first_content_ms", self.elapsed())
-            if "first_nonwhitespace_content_ms" not in self.meta and content.strip():
-                self.meta["first_nonwhitespace_content_ms"] = event_ms
+            self.raw_content_bytes += size
+            filtered = self._dsml_filter.feed(content)
+            if self._dsml_filter.stripped:
+                self.meta["dsml_stripped"] = True
+            if filtered:
+                self.content_bytes += len(filtered.encode("utf-8"))
+                self.parts.append(filtered)
+                if "first_content_ms" not in self.meta:
+                    self.meta["sse_events_before_content"] = self.meta["sse_data_event_count"] - 1
+                    if previous_event_ms is None:
+                        self.meta.pop("last_sse_before_content_ms", None)
+                    else:
+                        self.meta["last_sse_before_content_ms"] = previous_event_ms
+                self.meta.setdefault("first_content_ms", self.elapsed())
+                if "first_nonwhitespace_content_ms" not in self.meta and filtered.strip():
+                    self.meta["first_nonwhitespace_content_ms"] = event_ms
         raw_rc = delta.get("reasoning_content")
         raw_r = delta.get("reasoning")
         if (raw_rc is not None and not isinstance(raw_rc, str)) or (
@@ -296,7 +333,9 @@ class ChatCompletionStream:
             self.reasoning_chars += len(reasoning)
             self.reasoning_parts.append(reasoning)
             self.meta["reasoning_chars"] = self.reasoning_chars
-            self.meta.setdefault("first_reasoning_ms", self.elapsed())
+            now_ms = self.elapsed()
+            self.meta.setdefault("first_reasoning_ms", now_ms)
+            self._last_reasoning_ms = now_ms
         # Reasoning content is surfaced live via on_reasoning, never persisted.
         finish = choice.get("finish_reason")
         if finish is not None:
@@ -330,7 +369,19 @@ class ChatCompletionStream:
                         and "first_content_ms" not in self.meta
                         and "first_tool_call_ms" not in self.meta
                     ):
-                        remaining = self.first_content_timeout - self.elapsed() / 1000
+                        if "first_reasoning_ms" in self.meta:
+                            stall_limit = min(
+                                _REASONING_STALL_TIMEOUT_SECONDS,
+                                max(self.first_content_timeout * 2.5, self.first_content_timeout),
+                            )
+                            last_ms = (
+                                self._last_reasoning_ms
+                                if self._last_reasoning_ms is not None
+                                else self.meta["first_reasoning_ms"]
+                            )
+                            remaining = stall_limit - max(0, self.elapsed() - last_ms) / 1000
+                        else:
+                            remaining = self.first_content_timeout - self.elapsed() / 1000
                         if remaining <= 0:
                             self.fail("first_content_timeout")
                         try:
@@ -374,6 +425,10 @@ class ChatCompletionStream:
                         event_type, event_bytes = None, 0
                         if self.done:
                             content = "".join(self.parts)
+                            if self.meta.get("dsml_stripped"):
+                                content, _ = strip_dsml_markup(content)
+                                content = _MULTI_BLANK_LINE_RE.sub("\n\n", content).strip()
+                                self.content_bytes = len(content.encode("utf-8"))
                             assembled_tools = self._finalize_tool_calls()
                             self.meta.update(
                                 response_body_complete=True,
@@ -407,3 +462,4 @@ class ChatCompletionStream:
             self.parts.clear()
             self.reasoning_parts.clear()
             self._tool_builders.clear()
+            self._dsml_filter.reset()

@@ -35,6 +35,42 @@ async def test_probe_and_tree_walk_pin_version_and_account_for_all_paths(monkeyp
             return httpx.Response(200, json={'id': 9, 'default_branch': 'main'})
         if '/commits/' in path:
             return httpx.Response(200, json={'sha': SHA, 'commit': {'tree': {'sha': TREE}}, 'parents': []})
+        if path.endswith(TREE) and request.url.params.get('recursive') == '1':
+            return httpx.Response(200, json={'tree': [
+                {'path': 'src', 'type': 'tree', 'sha': 'c' * 40},
+                {'path': '.env', 'type': 'blob', 'sha': 'd' * 40, 'size': 30},
+                {'path': 'package-lock.json', 'type': 'blob', 'sha': 'e' * 40, 'size': 30},
+                *[{'path': f'src/f{i}.py', 'type': 'blob', 'sha': f'{i:040x}', 'size': 5} for i in range(350)],
+            ], 'truncated': False})
+        raise AssertionError(f'{path} params={dict(request.url.params)}')
+    install_http(monkeypatch, handler)
+    snapshot = await api.probe_repository(PROJECT, {'github_token': 'explicit-fixture'})
+    assert snapshot['target_sha'] == SHA and snapshot['tree_sha'] == TREE
+    first = await api.fetch_manifest_page(PROJECT, snapshot, None, {'github_token': 'explicit-fixture'})
+    assert first['complete'] and first['next_cursor'] is None
+    entries = first['entries']
+    assert len([e for e in entries if e['type'] == 'blob']) == 352
+    assert next(e for e in entries if e['path'] == '.env')['included'] is False
+    assert next(e for e in entries if e['path'] == 'package-lock.json')['category'] == 'dependency_lock'
+    assert next(e for e in entries if e['path'] == 'src/f349.py')['blob_oid'] == f'{349:040x}'
+    tree_requests = [r for r in requests if '/git/trees/' in r.url.path]
+    assert len(tree_requests) == 1 and tree_requests[0].url.params.get('recursive') == '1'
+
+
+@pytest.mark.asyncio
+async def test_probe_and_tree_walk_falls_back_to_bfs_when_recursive_truncated(monkeypatch):
+    api = sources()
+    requests = []
+    async def handler(request):
+        requests.append(request)
+        assert request.headers['authorization'] == 'Bearer explicit-fixture'
+        path = request.url.path
+        if path.endswith('/repos/fixture/sample'):
+            return httpx.Response(200, json={'id': 9, 'default_branch': 'main'})
+        if '/commits/' in path:
+            return httpx.Response(200, json={'sha': SHA, 'commit': {'tree': {'sha': TREE}}, 'parents': []})
+        if path.endswith(TREE) and request.url.params.get('recursive') == '1':
+            return httpx.Response(200, json={'tree': [], 'truncated': True})
         if path.endswith(TREE):
             return httpx.Response(200, json={'tree': [{'path': 'src', 'type': 'tree', 'sha': 'c' * 40},
                 {'path': '.env', 'type': 'blob', 'sha': 'd' * 40, 'size': 30},
@@ -45,17 +81,19 @@ async def test_probe_and_tree_walk_pin_version_and_account_for_all_paths(monkeyp
         raise AssertionError(path)
     install_http(monkeypatch, handler)
     snapshot = await api.probe_repository(PROJECT, {'github_token': 'explicit-fixture'})
-    assert snapshot['target_sha'] == SHA and snapshot['tree_sha'] == TREE
     first = await api.fetch_manifest_page(PROJECT, snapshot, None, {'github_token': 'explicit-fixture'})
-    assert not first['complete'] and first['next_cursor']
-    second = await api.fetch_manifest_page(PROJECT, snapshot, first['next_cursor'], {'github_token': 'explicit-fixture'})
-    assert second['complete'] and second['next_cursor'] is None
-    entries = first['entries'] + second['entries']
+    entries = list(first['entries'])
+    cursor = first['next_cursor']
+    pages = 1
+    while cursor is not None and pages < 5:
+        nxt = await api.fetch_manifest_page(PROJECT, snapshot, cursor, {'github_token': 'explicit-fixture'})
+        entries.extend(nxt['entries'])
+        cursor = nxt['next_cursor']
+        complete = nxt['complete']
+        pages += 1
+    assert pages >= 2 and complete and cursor is None
     assert len([e for e in entries if e['type'] == 'blob']) == 352
-    assert next(e for e in entries if e['path'] == '.env')['included'] is False
-    assert next(e for e in entries if e['path'] == 'package-lock.json')['category'] == 'dependency_lock'
     assert next(e for e in entries if e['path'] == 'src/f349.py')['blob_oid'] == f'{349:040x}'
-    assert all('recursive' not in r.url.params for r in requests)
 
 
 @pytest.mark.asyncio

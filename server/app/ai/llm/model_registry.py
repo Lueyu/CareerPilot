@@ -67,7 +67,7 @@ def _normalize_capabilities(model: str, raw_caps: Any) -> dict[str, bool]:
     if isinstance(raw_caps, Mapping):
         for key in ("vision", "native_pdf", "reasoning"):
             if isinstance(raw_caps.get(key), bool):
-                base[key] = bool(raw_caps[key])
+                base[key] = base[key] or bool(raw_caps[key])
     return base
 
 

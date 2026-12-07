@@ -102,6 +102,12 @@ TOOL_BY_NAME: dict[str, tuple[str, type[BaseModel]]] = {
     name: (block_type, schema) for name, block_type, _desc, schema in _TOOL_REGISTRY
 }
 TOOL_NAME_BY_TYPE: dict[str, str] = {block_type: name for name, block_type, _desc, _schema in _TOOL_REGISTRY}
+BLOCK_TYPE_ALIASES: dict[str, str] = {
+    "playbook": "interview_playbook",
+}
+TOOL_NAME_ALIASES: dict[str, str] = {
+    "render_playbook": "render_interview_playbook",
+}
 V4_BLOCK_TYPES = frozenset(TOOL_NAME_BY_TYPE.keys())
 
 
@@ -374,10 +380,14 @@ def normalize_v4_block(raw: dict[str, Any], sources: list[dict[str, Any]], posit
     if not isinstance(raw, dict):
         raise ValueError("block must be object")
     tool_name = raw.get("tool")
+    if isinstance(tool_name, str):
+        tool_name = TOOL_NAME_ALIASES.get(tool_name.strip(), tool_name.strip())
     if isinstance(tool_name, str) and tool_name in TOOL_BY_NAME:
         payload = {k: v for k, v in raw.items() if k not in ("tool", "type", "id", "layout")}
     else:
         kind = raw.get("type")
+        if isinstance(kind, str):
+            kind = BLOCK_TYPE_ALIASES.get(kind.strip(), kind.strip())
         if not isinstance(kind, str) or kind not in TOOL_NAME_BY_TYPE:
             raise ValueError("unsupported v4 block type")
         tool_name = TOOL_NAME_BY_TYPE[kind]

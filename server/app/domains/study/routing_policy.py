@@ -52,15 +52,19 @@ CONTINUATION = (
 # A situation followed by a request for a decision is common outside technical roles.
 SCENARIO_CLAUSE = re.compile(r"[。！？；，;!?\n]|(?<!\d)[.,](?=\s)|\b(?:but|while|given that)\b", re.I)
 SCENARIO_DECISION = re.compile(
-    r"怎么(?:办|做|定|选|查|判断|调整|处理|验证)|如何|怎样|怎么办|该(?:先|选|做|如何|怎么)|"
+    r"怎么(?:办|定|选|查|判断|调整|处理|验证|取舍|排查)|该(?:先|选|做|如何|怎么)|"
     r"要不要|能否(?:判断|保证)|优先(?:考虑|处理|解决)|请(?:提出|评估|推荐|给出)|"
-    r"\b(?:what (?:would|should|could)|which (?:would|should)|how (?:would|should|can|do) (?:we|you)|"
+    r"如何(?:选择|取舍|权衡|排查|定位|验证|决策|设计|规划|应对|判断|处理)|"
+    r"\b(?:what (?:would|should|could)|which (?:would|should)|"
+    r"how (?:would|should) (?:we|you) (?:choose|decide|handle|investigate|prioriti[sz]e|design|mitigate)|"
     r"recommend|prioriti[sz]e|evaluate|investigate|decide|propose|assess)\b", re.I,
 )
 COUNTERFACTUAL = re.compile(r"如果|假如|假设|一旦|即使|倘若|\b(?:suppose|imagine|what if|even if|unless|if)\b", re.I)
 BOUNDED_ANSWER = re.compile(
-    r"一句话|用.{0,4}句话|举.{0,4}例子|是什么|什么意思|什么是|名词解释|"
-    r"\b(?:in one sentence|give (?:me )?an example|what (?:is|does .+ mean)|define)\b", re.I,
+    r"一句话|用.{0,4}句话|举.{0,4}例子|是什么|什么意思|名词解释|"
+    r"(?:如何|怎么|怎样)(?:理解|解释|工作|运行|使用|实现|防止|避免|解决)|"
+    r"\b(?:in one sentence|give (?:me )?an example|what (?:is|does .+ mean)|define|"
+    r"how (?:does|do) .+ work|how to (?:implement|use|prevent|avoid))\b", re.I,
 )
 
 
@@ -97,7 +101,11 @@ def tutoring_intent(action, question, prior, sources, artifact, proactive_diagra
     project_turn = action in {"project", "improve"} or (
         action not in {"interview", "critique", "jd", "simplify", "example"}
         and bool(project_id and (PROJECT_REFERENCE.search(question) or (
-            continues and (prior_trace.get("role") == "project_coach" or prior.action in {"project", "improve"})
+            continues and (
+                prior_trace.get("tutoring_role") == "project_coach"
+                or prior_trace.get("role") == "project_coach"
+                or prior.action in {"project", "improve"}
+            )
         )))
     )
     version_gap = any(
@@ -159,6 +167,10 @@ def profile(base, tier, settings=None):
     if settings is None:
         settings = get_settings()
     inherited = {k: v for k, v in base.items() if k != "thinking"}
+    if base.get("override_applied"):
+        if not (isinstance(inherited.get("model"), str) and inherited["model"].strip()):
+            return None
+        return dict(inherited)
     if tier == "flash":
         flash = {**inherited, "model": settings.study_flash_model or base.get("model")}
         thinking = getattr(settings, "study_flash_thinking", None)

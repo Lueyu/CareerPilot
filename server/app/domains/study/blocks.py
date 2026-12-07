@@ -5,8 +5,9 @@ import re
 
 from app.platform.i18n.core import Locale, message
 from app.domains.study.teaching_tools import MAX_VISUAL_BLOCKS, V4_BLOCK_TYPES, normalize_v4_block, visual_tools_prompt
+from app.domains.study.teaching_tools.registry import BLOCK_TYPE_ALIASES
 
-FENCE = re.compile(r"(?:^|\n)```study-blocks[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*$")
+FENCE = re.compile(r"(?:^|\r?\n)[ \t]*```study-blocks[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*")
 KINDS = {'architecture', 'flow', 'sequence', 'state'}
 PRESETS = {'chunk', 'retry', 'checkpoint', 'queue'}
 
@@ -49,6 +50,7 @@ def block_prompt(
     language: Locale | None = None,
     include_visual_tools: bool = True,
     include_project_tools: bool = True,
+    omit_fence_instructions: bool = False,
 ):
     if TEXT_ONLY.search(question):
         return message("blocks.text_only", language)
@@ -56,13 +58,12 @@ def block_prompt(
     if include_visual_tools and action not in ("interview", "interview_question", "notes"):
         from app.ai.harness.tools import agent_tools_prompt
 
-        return (
-            base
-            + "\n"
-            + visual_tools_prompt(language)
+        tools_tail = (
+            visual_tools_prompt(language)
             + "\n"
             + agent_tools_prompt(language, include_project_tools=include_project_tools)
         )
+        return tools_tail if omit_fence_instructions else (base + "\n" + tools_tail)
     return base
 
 
@@ -120,8 +121,9 @@ def normalize(raw, sources, position):
                 point.extend([ref,path])
             points.append(point)
         return dict(base, basis=raw['basis'], unit=text(raw['unit'],25), points=points)
-    # W4 11-tool structured v4 blocks
-    if kind in V4_BLOCK_TYPES or isinstance(raw.get('tool'), str):
+    # W4 11-tool structured v4 blocks (including legacy aliases like "playbook")
+    norm_kind = BLOCK_TYPE_ALIASES.get(kind.strip(), kind.strip()) if isinstance(kind, str) else kind
+    if norm_kind in V4_BLOCK_TYPES or isinstance(raw.get('tool'), str):
         return normalize_v4_block(raw, sources, position)
     raise ValueError('unsupported block')
 
@@ -130,13 +132,38 @@ def _reject_json_const(val):
     raise ValueError(f"disallowed JSON constant: {val}")
 
 
+def _strip_fence_match(text: str, match: re.Match[str]) -> str:
+    before = text[: match.start()].rstrip()
+    after = text[match.end() :].lstrip(" \t\r\n")
+    if before and after:
+        return f"{before}\n\n{after}".rstrip()
+    return before or after.strip()
+
+
 def extract_blocks(content, sources):
-    match = FENCE.search(content)
-    if not match or len(match[1]) > 65536:
+    if not isinstance(content, str) or not content:
         return content, []
-    try:
-        parsed_rows = json.loads(match[1], parse_constant=_reject_json_const)
-        blocks = [normalize(raw, sources or [], i) for i, raw in enumerate(rows(parsed_rows, 1, MAX_VISUAL_BLOCKS))]
-    except (ValueError, KeyError, TypeError, IndexError, OverflowError, RecursionError):
-        return content, []
-    return content[:match.start()].rstrip(), blocks
+    working = content
+    blocks: list[dict] = []
+    for _ in range(4):
+        match = FENCE.search(working)
+        if not match:
+            break
+        raw_payload = match[1]
+        working = _strip_fence_match(working, match)
+        if len(raw_payload) > 65536:
+            continue
+        try:
+            parsed_rows = json.loads(raw_payload, parse_constant=_reject_json_const)
+        except (ValueError, KeyError, TypeError, IndexError, OverflowError, RecursionError):
+            continue
+        if not isinstance(parsed_rows, list) or not parsed_rows:
+            continue
+        for raw in parsed_rows:
+            if len(blocks) >= MAX_VISUAL_BLOCKS:
+                break
+            try:
+                blocks.append(normalize(raw, sources or [], len(blocks)))
+            except (ValueError, KeyError, TypeError, IndexError, OverflowError, RecursionError):
+                continue
+    return working, blocks

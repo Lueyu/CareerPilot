@@ -8,11 +8,13 @@ export interface SessionInterviewChecklistBarProps {
   busy?: boolean;
   onSelectQuestion: (index: number, item: ImportStagingItem) => void;
   onOpenCommitCard: () => void;
+  onStartGrill?: () => void;
+  onStartMock?: () => void;
 }
 
 function parseModeText(mode: string, english: boolean): string {
   if (mode === "vision") return english ? "Vision Direct" : "Vision 直读";
-  if (mode === "ocr_fallback") return english ? "RapidOCR Fallback" : "自动降级 OCR";
+  if (mode === "ocr_fallback") return english ? "OCR Text Recognition" : "OCR 文字识别";
   if (mode === "doc_rich") return english ? "Rich Doc Parser" : "强解析 OCR";
   return english ? "Text Extract" : "文本抽题";
 }
@@ -22,6 +24,8 @@ export function SessionInterviewChecklistBar({
   busy = false,
   onSelectQuestion,
   onOpenCommitCard,
+  onStartGrill,
+  onStartMock,
 }: SessionInterviewChecklistBarProps) {
   const english = useLocale() === "en";
   const label = (zh: string, en: string) => (english ? en : zh);
@@ -34,6 +38,13 @@ export function SessionInterviewChecklistBar({
   const selectedCount = items.filter((it) => it.selected_to_save || it.saved_question_id).length;
   const savedCount = items.filter((it) => Boolean(it.saved_question_id)).length;
   const activeIndex = Math.max(0, Math.min(items.length - 1, staging.active_index ?? 0));
+  const justImported = Boolean(
+    (staging as ImportStagingState & { just_imported?: boolean }).just_imported,
+  );
+  const showQuickActions =
+    !collapsed &&
+    !staging.committed_at &&
+    (justImported || (coveredCount === 0 && (Boolean(onStartGrill) || Boolean(onStartMock))));
 
   return (
     <section
@@ -120,6 +131,50 @@ export function SessionInterviewChecklistBar({
               </button>
             );
           })}
+        </div>
+      )}
+
+      {showQuickActions && (
+        <div
+          className="cp-import-pills-row"
+          data-testid="checklist-post-import-actions"
+        >
+          <TactileButton
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => onSelectQuestion(0, items[0])}
+          >
+            {label("精讲第 1 题", "Explain Q1")}
+          </TactileButton>
+          {onStartGrill && (
+            <TactileButton
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={onStartGrill}
+            >
+              {label("/grill 拷打", "/grill Probe")}
+            </TactileButton>
+          )}
+          {onStartMock && (
+            <TactileButton
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={onStartMock}
+            >
+              {label("模拟面试", "Mock Interview")}
+            </TactileButton>
+          )}
+          <TactileButton
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={onOpenCommitCard}
+          >
+            {label("勾选入库", "Save to Bank")}
+          </TactileButton>
         </div>
       )}
     </section>

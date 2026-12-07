@@ -1,12 +1,12 @@
 """原生多轮对话消息数据结构、序列化校验与上下文超长结果判定（C7）。"""
 from __future__ import annotations
 
-from app.platform.errors import classify_llm_error
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from app.platform.errors import CONTEXT_LENGTH_MARKERS
+from app.ai.llm.presets import _VISION_HEURISTICS, model_capabilities_for
+from app.platform.errors import CONTEXT_LENGTH_MARKERS, classify_llm_error
 
 MessageRole = Literal["system", "user", "assistant", "tool"]
 _VALID_ROLES = frozenset({"system", "user", "assistant", "tool"})
@@ -87,29 +87,7 @@ def _parse_response_tool_calls(raw_calls: Any) -> tuple[ToolCallItem, ...]:
     return tuple(parsed)
 
 
-_VISION_MODEL_PATTERNS = (
-    "gpt-4o",
-    "gpt-4.1",
-    "gpt-4.5",
-    "gpt-5",
-    "o1",
-    "o3",
-    "o4",
-    "gemini-",
-    "claude-3",
-    "claude-4",
-    "qwen-vl",
-    "qwen2-vl",
-    "qwen2.5-vl",
-    "qwen3-vl",
-    "glm-4v",
-    "glm-4.5v",
-    "doubao-vision",
-    "step-1v",
-    "pixtral",
-    "llava",
-    "internvl",
-)
+_VISION_MODEL_PATTERNS = _VISION_HEURISTICS
 
 _DATA_IMAGE_URL_PREFIXES = (
     "data:image/png;base64,",
@@ -131,7 +109,9 @@ def model_supports_vision(cfg: Mapping[str, Any] | None) -> bool:
     model_name = str(cfg.get("model") or "").strip().lower()
     if not model_name:
         return False
-    return any(pat in model_name for pat in _VISION_MODEL_PATTERNS)
+    return model_capabilities_for(model_name)["vision"] or any(
+        pat in model_name for pat in _VISION_MODEL_PATTERNS
+    )
 
 
 def _normalize_multimodal_content(parts: Sequence[Any]) -> list[dict[str, Any]]:

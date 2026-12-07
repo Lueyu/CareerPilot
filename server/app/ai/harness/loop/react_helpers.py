@@ -1,0 +1,319 @@
+"""Helper types, tool-execution wrapper, and budget/dedup utilities for Bounded ReAct Loop."""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.ai.harness.context.masking import (
+    ToolOutputBudget,
+    bound_tool_output,
+)
+from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
+from app.ai.harness.context.untrusted_envelope import source_json
+from app.ai.harness.tools import (
+    AgentToolContext,
+    AgentToolSpec,
+    validate_tool_arguments,
+)
+from app.ai.llm.adapter import LLMCallResult
+
+PER_TOOL_OUTPUT_BUDGET = ToolOutputBudget(
+    max_chars=3_600,
+    max_lines=120,
+    head_lines=85,
+    tail_lines=25,
+)
+
+
+@dataclass(frozen=True)
+class BoundedReActBudget:
+    max_rounds: int = 5
+    max_tool_calls: int = 12
+    max_total_tokens: int = 16_000
+    per_tool_timeout_seconds: float = 8.0
+    min_remaining_wall_seconds: float = 3.0
+    max_visual_followup_retries: int = 1
+
+
+DEFAULT_REACT_BUDGET = BoundedReActBudget()
+
+
+@dataclass
+class ReActStepRecord:
+    round_no: int
+    tool_call_id: str
+    tool_name: str
+    side_effect_level: str
+    status: str  # "ok" | "error" | "pending_approval" | "rendered"
+    elapsed_ms: float
+    truncated: bool = False
+    error_code: str | None = None
+    idempotency_key: str | None = None
+    arguments_preview: str = ""
+    memory_event: dict[str, Any] | None = None
+
+
+@dataclass
+class BoundedReActOutcome:
+    final_result: LLMCallResult
+    final_text: str
+    rounds_used: int
+    tool_calls_executed: int
+    total_tokens_used: int
+    stop_reason: str  # "completed" | "max_rounds_reached" | "tool_budget_exhausted" | "token_budget_exhausted" | "wall_time_exhausted" | "llm_error"
+    steps: list[ReActStepRecord] = field(default_factory=list)
+    visual_blocks: list[dict[str, Any]] = field(default_factory=list)
+    visual_warnings: list[str] = field(default_factory=list)
+    proposal_blocks: list[dict[str, Any]] = field(default_factory=list)
+    memory_events: list[dict[str, Any]] = field(default_factory=list)
+    messages_history: list[dict[str, Any]] = field(default_factory=list)
+    non_visual_tool_calls_executed: int = 0
+
+
+LLMCaller = Callable[
+    [list[dict[str, Any]], Sequence[Mapping[str, Any]] | None, str | None, int],
+    Awaitable[LLMCallResult],
+]
+
+_VISUAL_FOLLOWUP_GUIDANCE = (
+    "Visual teaching blocks captured. Now deliver the prose explanation directly "
+    "without calling more visual tools unless essential facts are missing."
+)
+_BUDGET_EXHAUSTED_GUIDANCE = (
+    "Tool or round budget reached. Synthesize the final prose answer directly now "
+    "without calling any further tools."
+)
+
+
+async def execute_single_agent_tool(
+    session_factory: async_sessionmaker[AsyncSession],
+    ctx: AgentToolContext,
+    *,
+    tc_id: str,
+    tc_name: str,
+    tc_arguments: str | Mapping[str, Any],
+    round_no: int,
+    registry: Mapping[str, AgentToolSpec],
+    budget: BoundedReActBudget,
+) -> tuple[dict[str, Any], ReActStepRecord, dict[str, Any] | None]:
+    """Validate and execute one agent tool call safely, returning `(wire_msg, step_record, proposal_block)`."""
+    t0 = time.monotonic()
+    arg_preview = (
+        tc_arguments[:180]
+        if isinstance(tc_arguments, str)
+        else json.dumps(tc_arguments, ensure_ascii=False)[:180]
+    )
+
+    spec = registry.get(tc_name)
+    if spec is None:
+        err_payload = {
+            "ok": False,
+            "status": "error",
+            "error_code": "unknown_or_forbidden_tool",
+            "tool": tc_name,
+            "allowed_tools": sorted(registry.keys()),
+            "recovery_hint": "Only whitelisted tools in `allowed_tools` may be invoked.",
+        }
+        elapsed = round((time.monotonic() - t0) * 1000.0, 2)
+        return (
+            {"role": "tool", "tool_call_id": tc_id, "content": json.dumps(err_payload, ensure_ascii=False)},
+            ReActStepRecord(
+                round_no=round_no,
+                tool_call_id=tc_id,
+                tool_name=tc_name,
+                side_effect_level="FORBIDDEN",
+                status="error",
+                elapsed_ms=elapsed,
+                error_code="unknown_or_forbidden_tool",
+                arguments_preview=arg_preview,
+            ),
+            None,
+        )
+
+    parsed_args, val_error = validate_tool_arguments(spec, tc_arguments)
+    if val_error is not None or parsed_args is None:
+        elapsed = round((time.monotonic() - t0) * 1000.0, 2)
+        return (
+            {"role": "tool", "tool_call_id": tc_id, "content": json.dumps(val_error, ensure_ascii=False)},
+            ReActStepRecord(
+                round_no=round_no,
+                tool_call_id=tc_id,
+                tool_name=tc_name,
+                side_effect_level=spec.side_effect_level,
+                status="error",
+                elapsed_ms=elapsed,
+                error_code=str((val_error or {}).get("error_code") or "invalid_tool_arguments"),
+                arguments_preview=arg_preview,
+            ),
+            None,
+        )
+
+    call_ctx = replace(ctx, tool_call_id=tc_id)
+    idem_key = spec.compute_idempotency_key(call_ctx, parsed_args)
+    try:
+        async with asyncio.timeout(budget.per_tool_timeout_seconds):
+            async with session_factory() as tool_session:
+                raw_out = await spec.handler(tool_session, call_ctx, parsed_args)
+                if spec.side_effect_level in ("PROPOSAL_WRITE", "AUTONOMOUS_MEMORY_WRITE"):
+                    await tool_session.commit()
+                else:
+                    await tool_session.rollback()
+    except TimeoutError:
+        elapsed = round((time.monotonic() - t0) * 1000.0, 2)
+        timeout_obs = {
+            "ok": False,
+            "status": "error",
+            "error_code": "tool_timeout",
+            "tool": tc_name,
+            "timeout_seconds": budget.per_tool_timeout_seconds,
+            "recovery_hint": "Narrow the search query or line range, or synthesize from available evidence.",
+        }
+        return (
+            {"role": "tool", "tool_call_id": tc_id, "content": json.dumps(timeout_obs, ensure_ascii=False)},
+            ReActStepRecord(
+                round_no=round_no,
+                tool_call_id=tc_id,
+                tool_name=tc_name,
+                side_effect_level=spec.side_effect_level,
+                status="error",
+                elapsed_ms=elapsed,
+                error_code="tool_timeout",
+                idempotency_key=idem_key,
+                arguments_preview=arg_preview,
+            ),
+            None,
+        )
+    except Exception as exc:
+        elapsed = round((time.monotonic() - t0) * 1000.0, 2)
+        err_obs = {
+            "ok": False,
+            "status": "error",
+            "error_code": "tool_execution_failed",
+            "tool": tc_name,
+            "reason": type(exc).__name__,
+            "recovery_hint": "Adjust parameters or continue with existing context.",
+        }
+        return (
+            {"role": "tool", "tool_call_id": tc_id, "content": json.dumps(err_obs, ensure_ascii=False)},
+            ReActStepRecord(
+                round_no=round_no,
+                tool_call_id=tc_id,
+                tool_name=tc_name,
+                side_effect_level=spec.side_effect_level,
+                status="error",
+                elapsed_ms=elapsed,
+                error_code="tool_execution_failed",
+                idempotency_key=idem_key,
+                arguments_preview=arg_preview,
+            ),
+            None,
+        )
+
+    elapsed = round((time.monotonic() - t0) * 1000.0, 2)
+    proposal_block = raw_out.pop("_ui_proposal_block", None) if isinstance(raw_out, dict) else None
+    memory_event = raw_out.pop("_ui_memory_event", None) if isinstance(raw_out, dict) else None
+    status = str(raw_out.get("status") or ("ok" if raw_out.get("ok", True) else "error"))
+    error_code = str(raw_out["error_code"]) if isinstance(raw_out, dict) and raw_out.get("error_code") else None
+
+    serialized = source_json(raw_out)
+    bounded = bound_tool_output(
+        serialized,
+        source_id=str(raw_out.get("source_id")) if isinstance(raw_out, dict) and raw_out.get("source_id") else None,
+        path=str(raw_out.get("path")) if isinstance(raw_out, dict) and raw_out.get("path") else None,
+        start_line=raw_out.get("start_line") if isinstance(raw_out, dict) else None,
+        end_line=raw_out.get("end_line") if isinstance(raw_out, dict) else None,
+        budget=PER_TOOL_OUTPUT_BUDGET,
+    )
+    return (
+        {"role": "tool", "tool_call_id": tc_id, "content": bounded.content},
+        ReActStepRecord(
+            round_no=round_no,
+            tool_call_id=tc_id,
+            tool_name=tc_name,
+            side_effect_level=spec.side_effect_level,
+            status=status,
+            elapsed_ms=elapsed,
+            truncated=bounded.truncated,
+            error_code=error_code,
+            idempotency_key=idem_key,
+            arguments_preview=arg_preview,
+            memory_event=memory_event if isinstance(memory_event, dict) else None,
+        ),
+        proposal_block,
+    )
+
+
+def _estimate_turn_tokens(
+    res: LLMCallResult,
+    msgs: Sequence[Mapping[str, Any]],
+    tools: Sequence[Mapping[str, Any]] | None,
+) -> int:
+    usage = res.usage or {}
+    tot = int(usage.get("total_tokens") or 0)
+    if tot > 0:
+        return tot
+    pt = int(usage.get("prompt_tokens") or 0)
+    ct = int(usage.get("completion_tokens") or 0)
+    if pt + ct > 0:
+        return pt + ct
+    est_in = DEFAULT_TOKEN_COUNTER.count_messages(list(msgs), tools=tools).tokens
+    est_out = max(1, len(res.content or "") // 4) + sum(len(tc.arguments or "") // 4 for tc in (res.tool_calls or ()))
+    return est_in + est_out
+
+
+def _normalize_visual_title(title: Any) -> str:
+    return " ".join(str(title or "").strip().lower().split())
+
+
+def _canonical_tool_signature(tc_name: str, tc_arguments: str | Mapping[str, Any]) -> tuple[str, str]:
+    if isinstance(tc_arguments, Mapping):
+        try:
+            canon = json.dumps(dict(tc_arguments), ensure_ascii=False, sort_keys=True)
+        except Exception:
+            canon = str(tc_arguments)
+    elif isinstance(tc_arguments, str):
+        try:
+            parsed = json.loads(tc_arguments)
+            canon = json.dumps(parsed, ensure_ascii=False, sort_keys=True)
+        except Exception:
+            canon = tc_arguments.strip()
+    else:
+        canon = str(tc_arguments)
+    return (tc_name, canon)
+
+
+def _extract_visual_dedup_key(tc_name: str, tc_arguments: str | Mapping[str, Any]) -> tuple[str, str]:
+    args_dict: Mapping[str, Any] | None = None
+    if isinstance(tc_arguments, Mapping):
+        args_dict = tc_arguments
+    elif isinstance(tc_arguments, str):
+        try:
+            parsed = json.loads(tc_arguments)
+            if isinstance(parsed, Mapping):
+                args_dict = parsed
+        except Exception:
+            args_dict = None
+    if args_dict is not None:
+        norm_title = _normalize_visual_title(args_dict.get("title"))
+        if norm_title:
+            return (tc_name, norm_title)
+    return _canonical_tool_signature(tc_name, tc_arguments)
+
+
+def _extract_allowed_tool_names(tools: Sequence[Mapping[str, Any]]) -> set[str]:
+    names: set[str] = set()
+    for item in tools:
+        if not isinstance(item, Mapping):
+            continue
+        fn = item.get("function")
+        if isinstance(fn, Mapping) and isinstance(fn.get("name"), str) and fn["name"]:
+            names.add(fn["name"])
+        elif isinstance(item.get("name"), str) and item["name"]:
+            names.add(item["name"])
+    return names
