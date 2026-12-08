@@ -243,13 +243,15 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
             turn_holder["turn"] = turn
             is_owner_ws = False
             try:
+                from app.domains.study.chat.turn_model_config import resolve_workspace_is_owner
+
                 await ensure_tier1_overrides_fresh(session)
                 ws_id = getattr(turn["row"], "workspace_id", None)
                 if ws_id is not None:
-                    ws_slug = await session.scalar(select(Workspace.slug).where(Workspace.id == ws_id))
-                    is_owner_ws = bool(ws_slug and ws_slug == settings.default_workspace_slug)
+                    is_owner_ws = await resolve_workspace_is_owner(session, ws_id, settings)
             except Exception:
                 pass
+            turn["is_owner_ws"] = is_owner_ws
             generation_event(trace, "running", attempt)
             await save("starting")
             channel = _pkg()._STREAMS.setdefault(message_id, _StreamChannel())
