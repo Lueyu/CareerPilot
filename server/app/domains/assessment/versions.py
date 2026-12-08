@@ -196,6 +196,15 @@ def question_snapshot(q, standard=None, *, private_library_practice=False):
         material["code_language"] = str(gen_meta["code_language"])
     if gen_meta.get("starter_code"):
         material["starter_code"] = str(gen_meta["starter_code"])
+    raw_test_cases = gen_meta.get("test_cases")
+    if isinstance(raw_test_cases, list) and raw_test_cases:
+        bounded_cases = [
+            deepcopy(tc.model_dump() if hasattr(tc, "model_dump") else tc)
+            for tc in raw_test_cases[:20]
+            if isinstance(tc, dict) or hasattr(tc, "model_dump")
+        ]
+        if bounded_cases:
+            material["test_cases"] = bounded_cases
     if gen_meta.get("source") == "ai_live":
         material["ai_live"] = True
         material["ai_live_model"] = gen_meta.get("model")

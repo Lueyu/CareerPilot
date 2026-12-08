@@ -129,6 +129,7 @@ def _is_sensitive_key(key: str) -> bool:
         "output_limit",
         "tokens",
         "token_only",
+        "token_delta",
         "billing_mode",
     } or low.endswith("_tokens"):
         return False

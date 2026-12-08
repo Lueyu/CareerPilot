@@ -522,11 +522,19 @@ async def _persist_study_chat_otel_trace(
                     ))
 
             await finish_trace(otel_session, otel_trace, status=trace_status, duration_ms=total_ms, cost_cny=total_cost, fail_reason=trace.get("error_kind"))
+            from app.ai.harness.loop.trajectory import persist_study_chat_trajectory_safe
+
+            persisted_traj_id, persisted_traj_code = await persist_study_chat_trajectory_safe(
+                otel_session, turn, otel_trace=otel_trace, row=row, message_id=message_id, status=status
+            )
             await otel_session.commit()
 
             trace["trace_db_id"] = otel_trace.id
             trace["trace_short_code"] = otel_trace.short_code
             trace["otel_trace_id"] = otel_trace.otel_trace_id
+            if persisted_traj_id is not None:
+                trace["trajectory_id"] = persisted_traj_id
+                trace["trajectory_short_code"] = persisted_traj_code
             trace["spans"] = build_span_tree([
                 serialize_span_node(sp, trace_started_at=otel_trace.started_at, fallback_trace_id=otel_trace.otel_trace_id)
                 for sp in emitted

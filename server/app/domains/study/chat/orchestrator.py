@@ -41,6 +41,7 @@ def _pkg():
 
 async def _generate(turn, settings, deadline, trace, save, fail, language: Locale):
     """Run the selected profile and at most one pre-publication retry."""
+    from app.ai.harness.loop.trajectory import finalize_study_trajectory, record_study_step0
     from app.ai.harness.tools import AGENT_TOOLS_VERSION, get_study_chat_native_tools
     from app.domains.study.blocks import TEXT_ONLY, extract_blocks, teaching_diagram_fallback
     from app.domains.study.teaching_tools import (
@@ -302,6 +303,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     tools=call_tools, tool_choice="auto" if call_tools else None,
                 )
                 record_call_telemetry(trace, call, result)
+        trajectory_capture = record_study_step0(turn, messages=messages, tools=call_tools, result=result, model=model, provider=cfg.get("provider"))
         meta = result.meta or {}
         used = (result.usage or {}).get("completion_tokens")
         budget -= used if type(used) is int and used >= 0 else allowance
@@ -321,7 +323,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     turn=turn, result=result, messages=messages, call_tools=call_tools, sources=sources,
                     text_only_request=text_only_request, message_id=message_id, attempt=attempt, index=index,
                     selected=selected, cfg=cfg, model=model, allowance=allowance, missing=missing,
-                    deadline=deadline, settings=settings, adapter=adapter, trace=trace, save=save, budget_ref=budget_ref,
+                    deadline=deadline, settings=settings, adapter=adapter, trace=trace, save=save, budget_ref=budget_ref, trajectory_capture=trajectory_capture,
                 )
                 budget = budget_ref[0]
 
@@ -406,6 +408,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     coach["memory_events"] = list(react_outcome.memory_events)
                 final_content = strip_dsml_markup(content)[0]
                 turn["final_content"] = final_content
+                finalize_study_trajectory(turn, final_text=final_content, react_outcome=react_outcome)
                 attach_prompt_debug(
                     trace, messages=messages, call_tools=call_tools, selected=selected, call=call,
                     turn=turn, allowance=allowance, fit_meta=fit_meta,
@@ -444,13 +447,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             upstream_error=getattr(result, "upstream_error", None),
             stream_error=meta.get("stream_error"),
         )
-        err_obj = build_error_object(
-            err_code,
-            lang=language,
-            context=err_ctx,
-            retry_after=err_retry,
-            request_id=current_correlation_id(),
-        )
+        err_obj = build_error_object(err_code, lang=language, context=err_ctx, retry_after=err_retry, request_id=current_correlation_id())
         turn["coach"]["error_detail"] = err_obj
         attach_prompt_debug(
             trace, messages=messages, call_tools=call_tools, selected=selected, call=call,
@@ -458,6 +455,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             tools_fallback_used=tools_fallback_used, react_outcome=None,
         )
         fail_content = strip_dsml_markup(repair_draft or ("".join(fragments) if streamed_answer else ""))[0]
+        finalize_study_trajectory(turn, final_text=fail_content, fallback_stop_reason=str(trace.get("error_kind") or "failed"))
         await save("failed", status="failed", content=fail_content,
                    error=err_obj["message"], expires_at=None)
         return

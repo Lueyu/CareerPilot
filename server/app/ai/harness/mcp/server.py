@@ -1,0 +1,262 @@
+"""Standard MCP Server exposing CareerPilot's 5 read-only evidence tools (R3, zero domain imports)."""
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+import json
+import os
+from typing import TYPE_CHECKING, Any
+
+from mcp.server.lowlevel import Server
+from mcp.server.stdio import stdio_server
+import mcp.types as mcp_types
+from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.harness.mcp.gateway import MCP_EVIDENCE_TOOL_NAMES, McpPermissionGateway
+
+if TYPE_CHECKING:
+    from app.ai.harness.tools.registry import AgentToolContext, StrictToolArgs
+
+ToolExecFn = Callable[[AsyncSession, "AgentToolContext", Any], Awaitable[dict[str, Any]]]
+
+
+@dataclass(frozen=True)
+class McpEvidenceToolBinding:
+    name: str
+    description: str
+    args_model: type[StrictToolArgs] | None
+    handler: ToolExecFn
+    input_schema: dict[str, Any] | None = None
+
+
+_REGISTERED_BINDINGS: dict[str, McpEvidenceToolBinding] = {}
+
+_FALLBACK_DESCRIPTIONS: dict[str, str] = {
+    "search_bank": "Search workspace question bank, interview sets, and study notes with Hybrid RAG + Rerank.",
+    "read_note": "Read full or paginated Markdown content of a workspace StudyNote by note_id.",
+    "search_code": "Search workspace project repository or verified analysis snapshot for code evidence.",
+    "read_file_lines": "Read a bounded 1-based line window (<=150 lines) of a safe project source file.",
+    "get_user_memory": "Retrieve confirmed ACTIVE user memories ranked by relevance and time decay.",
+}
+
+
+def register_mcp_evidence_handlers(
+    bindings: Mapping[str, McpEvidenceToolBinding | ToolExecFn],
+) -> None:
+    """Register domain handlers for the 5 MCP evidence tools without `app.ai.* -> app.domains.*` imports."""
+    for name, entry in bindings.items():
+        if name not in MCP_EVIDENCE_TOOL_NAMES:
+            continue
+        if isinstance(entry, McpEvidenceToolBinding):
+            _REGISTERED_BINDINGS[name] = entry
+        elif callable(entry):
+            _REGISTERED_BINDINGS[name] = McpEvidenceToolBinding(
+                name=name,
+                description=_FALLBACK_DESCRIPTIONS.get(name, name),
+                args_model=None,
+                handler=entry,
+            )
+
+
+def _clean_json_schema(args_model: type[StrictToolArgs]) -> dict[str, Any]:
+    raw_schema = args_model.model_json_schema()
+    raw_schema.pop("title", None)
+    for prop in (raw_schema.get("properties") or {}).values():
+        if isinstance(prop, dict):
+            prop.pop("title", None)
+    return raw_schema
+
+
+def _optional_int(val: Any) -> int | None:
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_stdio_context(server: Server[Any]) -> AgentToolContext:
+    from app.ai.harness.tools.registry import AgentToolContext
+
+    meta_dict: dict[str, Any] = {}
+    try:
+        req_ctx = server.request_context
+        raw_meta = getattr(req_ctx, "meta", None)
+        if raw_meta is not None:
+            if hasattr(raw_meta, "model_dump"):
+                meta_dict = dict(raw_meta.model_dump() or {})
+            elif isinstance(raw_meta, Mapping):
+                meta_dict = dict(raw_meta)
+    except LookupError:
+        meta_dict = {}
+
+    ws_id = _optional_int(meta_dict.get("workspace_id"))
+    if ws_id is None:
+        ws_id = _optional_int(os.environ.get("CAREERPILOT_MCP_WORKSPACE_ID"))
+    proj_id = _optional_int(meta_dict.get("project_id"))
+    if proj_id is None:
+        proj_id = _optional_int(os.environ.get("CAREERPILOT_MCP_PROJECT_ID"))
+    sess_id = _optional_int(meta_dict.get("session_id"))
+    if sess_id is None:
+        sess_id = _optional_int(os.environ.get("CAREERPILOT_MCP_SESSION_ID"))
+
+    raw_skills = meta_dict.get("skill_ids")
+    skill_ids: tuple[int, ...] = ()
+    if isinstance(raw_skills, (list, tuple)):
+        skill_ids = tuple(int(x) for x in raw_skills if isinstance(x, int) and not isinstance(x, bool))
+
+    return AgentToolContext(
+        workspace_id=ws_id or 0,
+        session_id=sess_id,
+        project_id=proj_id,
+        skill_ids=skill_ids,
+        tool_call_id=str(meta_dict.get("tool_call_id") or ""),
+    )
+
+
+def _structured_result(payload: dict[str, Any]) -> mcp_types.CallToolResult:
+    return mcp_types.CallToolResult(
+        content=[mcp_types.TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))],
+        structuredContent=payload,
+        isError=False,
+    )
+
+
+def _resolve_bindings(
+    tool_handlers: Mapping[str, McpEvidenceToolBinding | ToolExecFn] | None,
+) -> dict[str, McpEvidenceToolBinding]:
+    merged: dict[str, McpEvidenceToolBinding] = dict(_REGISTERED_BINDINGS)
+    if tool_handlers:
+        for name, entry in tool_handlers.items():
+            if name not in MCP_EVIDENCE_TOOL_NAMES:
+                continue
+            if isinstance(entry, McpEvidenceToolBinding):
+                merged[name] = entry
+            elif callable(entry):
+                prev = merged.get(name)
+                merged[name] = McpEvidenceToolBinding(
+                    name=name,
+                    description=prev.description if prev else _FALLBACK_DESCRIPTIONS.get(name, name),
+                    args_model=prev.args_model if prev else None,
+                    handler=entry,
+                    input_schema=prev.input_schema if prev else None,
+                )
+    return merged
+
+
+def create_mcp_evidence_server(
+    *,
+    session: AsyncSession | None = None,
+    ctx: AgentToolContext | None = None,
+    gateway: McpPermissionGateway | None = None,
+    tool_handlers: Mapping[str, McpEvidenceToolBinding | ToolExecFn] | None = None,
+) -> Server[Any]:
+    """Create a standard `mcp.server.lowlevel.Server` bound to `(session, ctx)` or short-lived stdio sessions."""
+    server: Server[Any] = Server("careerpilot-evidence")
+    effective_gateway = gateway or McpPermissionGateway()
+
+    @server.list_tools()
+    async def _list_tools() -> list[mcp_types.Tool]:
+        bindings = _resolve_bindings(tool_handlers)
+        tools: list[mcp_types.Tool] = []
+        for name in sorted(MCP_EVIDENCE_TOOL_NAMES):
+            b = bindings.get(name)
+            if b is not None and b.args_model is not None:
+                schema = _clean_json_schema(b.args_model)
+                desc = b.description
+            elif b is not None and b.input_schema is not None:
+                schema = dict(b.input_schema)
+                desc = b.description
+            else:
+                schema = {"type": "object", "properties": {}}
+                desc = _FALLBACK_DESCRIPTIONS.get(name, name)
+            tools.append(mcp_types.Tool(name=name, description=desc, inputSchema=schema))
+        return tools
+
+    @server.call_tool(validate_input=False)
+    async def _call_tool(tool_name: str, arguments: dict[str, Any] | None) -> mcp_types.CallToolResult:
+        args_dict = dict(arguments or {})
+        bindings = _resolve_bindings(tool_handlers)
+        binding = bindings.get(tool_name)
+        if tool_name not in MCP_EVIDENCE_TOOL_NAMES:
+            denied = effective_gateway.authorize_call(ctx, tool_name, args_dict)
+            assert denied is not None
+            return _structured_result(denied)
+        if binding is None:
+            return mcp_types.CallToolResult(
+                content=[mcp_types.TextContent(type="text", text=f"No handler registered for {tool_name}")],
+                isError=True,
+            )
+
+        owns_session = False
+        active_session = session
+        active_ctx = ctx
+        if active_session is None or active_ctx is None:
+            if active_ctx is None:
+                active_ctx = _extract_stdio_context(server)
+            if active_session is None:
+                from app.db import SessionLocal
+
+                active_session = SessionLocal()
+                owns_session = True
+
+        try:
+            gate_err = await effective_gateway.authorize_call_with_session(
+                active_session, active_ctx, tool_name, args_dict,
+            )
+            if gate_err is not None:
+                return _structured_result(gate_err)
+
+            parsed_args: Any = args_dict
+            if binding.args_model is not None:
+                try:
+                    parsed_args = binding.args_model.model_validate(args_dict)
+                except ValidationError as exc:
+                    formatted = [
+                        {
+                            "field": ".".join(str(p) for p in err.get("loc", ())) or "<root>",
+                            "message": err.get("msg", "invalid"),
+                            "type": err.get("type", ""),
+                        }
+                        for err in exc.errors()
+                    ]
+                    return _structured_result(
+                        {
+                            "ok": False,
+                            "status": "error",
+                            "error_code": "invalid_tool_arguments",
+                            "tool": tool_name,
+                            "errors": formatted[:6],
+                            "recovery_hint": f"Fix the invalid fields in {tool_name} arguments and retry only if needed.",
+                        }
+                    )
+
+            raw_out = await binding.handler(active_session, active_ctx, parsed_args)
+            safe_out = effective_gateway.redact_output(raw_out, tool_name=tool_name)
+            return _structured_result(safe_out)
+        finally:
+            if owns_session and active_session is not None:
+                try:
+                    await active_session.rollback()
+                except Exception:
+                    pass
+                await active_session.close()
+
+    return server
+
+
+async def run_stdio_server(
+    *,
+    tool_handlers: Mapping[str, McpEvidenceToolBinding | ToolExecFn] | None = None,
+) -> None:
+    """Run the 5-tool MCP evidence server over stdio."""
+    server = create_mcp_evidence_server(tool_handlers=tool_handlers)
+    async with stdio_server() as (read_stream, write_stream):
+        await server.run(
+            read_stream,
+            write_stream,
+            server.create_initialization_options(),
+        )

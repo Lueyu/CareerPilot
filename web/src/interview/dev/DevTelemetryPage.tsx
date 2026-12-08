@@ -17,9 +17,10 @@ import {
 import { BrandEmblem } from "../kit/BrandEmblem";
 import { EvalConsoleTab } from "./EvalConsoleTab";
 import { RsiLabTab } from "./RsiLabTab";
+import { TrajectoryReplayTab } from "./TrajectoryReplayTab";
 import "./devTelemetry.css";
 
-type DevTab = "overview" | "repro" | "rsi" | "health" | "eval";
+type DevTab = "overview" | "repro" | "trajectory" | "rsi" | "health" | "eval";
 type ReproLayerTab = "all" | "input" | "raw_output" | "validation" | "context";
 
 const WINDOW_OPTIONS = [7, 14, 30, 90] as const;
@@ -445,6 +446,14 @@ export default function DevTelemetryPage() {
               onClick={() => setTab("repro")}
             >
               报错复现与诊断 ({diagTotal})
+            </button>
+            <button
+              type="button"
+              className={`cp-dev-nav-tab${tab === "trajectory" ? " is-active" : ""}`}
+              data-testid="dev-tab-trajectory"
+              onClick={() => setTab("trajectory")}
+            >
+              轨迹回放与分叉
             </button>
             <button
               type="button"
@@ -1488,7 +1497,15 @@ export default function DevTelemetryPage() {
           </div>
         )}
 
-        {/* ==================== VIEW 3: RSI EXPERIMENT LAB & ONLINE JUDGE ==================== */}
+        {/* ==================== VIEW 3: TRAJECTORY REPLAY & STEP-K FORK ==================== */}
+        {tab === "trajectory" && (
+          <TrajectoryReplayTab
+            availableModels={availableModels}
+            onToast={showToast}
+          />
+        )}
+
+        {/* ==================== VIEW 4: RSI EXPERIMENT LAB & ONLINE JUDGE ==================== */}
         {tab === "rsi" && (
           <RsiLabTab
             overview={rsiOverview}

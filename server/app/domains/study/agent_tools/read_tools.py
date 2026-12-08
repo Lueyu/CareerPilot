@@ -16,7 +16,7 @@ from app.ai.memory.long_term import get_user_memory
 from app.ai.rag import retrieve_knowledge_v2, search_bank_paginated
 from app.models import Project, ProjectAnalysis
 from app.models.study_notes import StudyNote, StudyNoteVersion
-from app.domains.project.sources import is_safe_source_path
+from app.domains.project.sources import is_safe_source_path, redact_source
 from app.domains.study.agent_tools.exam_tools import (
     EXAM_READ_ONLY_TOOL_SPECS,
     GetExamDetailArgs,
@@ -398,13 +398,44 @@ async def _exec_get_user_memory(session: AsyncSession, ctx: AgentToolContext, ar
     return {"ok": True, "status": "ok", **res}
 
 
+async def _call_evidence_via_mcp(
+    session: AsyncSession,
+    ctx: AgentToolContext,
+    tool_name: str,
+    args: StrictToolArgs,
+) -> dict[str, Any]:
+    from app.ai.harness.mcp import get_default_mcp_client
+
+    return await get_default_mcp_client().call_evidence_tool(session, ctx, tool_name, args)
+
+
+async def _mcp_search_bank(session: AsyncSession, ctx: AgentToolContext, args: SearchBankArgs) -> dict[str, Any]:
+    return await _call_evidence_via_mcp(session, ctx, "search_bank", args)
+
+
+async def _mcp_read_note(session: AsyncSession, ctx: AgentToolContext, args: ReadNoteArgs) -> dict[str, Any]:
+    return await _call_evidence_via_mcp(session, ctx, "read_note", args)
+
+
+async def _mcp_search_code(session: AsyncSession, ctx: AgentToolContext, args: SearchCodeArgs) -> dict[str, Any]:
+    return await _call_evidence_via_mcp(session, ctx, "search_code", args)
+
+
+async def _mcp_read_file_lines(session: AsyncSession, ctx: AgentToolContext, args: ReadFileLinesArgs) -> dict[str, Any]:
+    return await _call_evidence_via_mcp(session, ctx, "read_file_lines", args)
+
+
+async def _mcp_get_user_memory(session: AsyncSession, ctx: AgentToolContext, args: GetUserMemoryArgs) -> dict[str, Any]:
+    return await _call_evidence_via_mcp(session, ctx, "get_user_memory", args)
+
+
 READ_ONLY_TOOL_SPECS: tuple[AgentToolSpec, ...] = (
     AgentToolSpec(
         name="search_bank",
         description="Search workspace question bank, interview sets, and study notes with Hybrid RAG + Rerank.",
         args_model=SearchBankArgs,
         side_effect_level="READ_ONLY",
-        handler=_exec_search_bank,
+        handler=_mcp_search_bank,
     ),
     AgentToolSpec(
         name="search_knowledge",
@@ -422,29 +453,66 @@ READ_ONLY_TOOL_SPECS: tuple[AgentToolSpec, ...] = (
         description="Read full or paginated Markdown content of a workspace StudyNote by note_id.",
         args_model=ReadNoteArgs,
         side_effect_level="READ_ONLY",
-        handler=_exec_read_note,
+        handler=_mcp_read_note,
     ),
     AgentToolSpec(
         name="search_code",
         description="Search workspace project repository or verified analysis snapshot for code evidence.",
         args_model=SearchCodeArgs,
         side_effect_level="READ_ONLY",
-        handler=_exec_search_code,
+        handler=_mcp_search_code,
     ),
     AgentToolSpec(
         name="read_file_lines",
         description="Read a bounded 1-based line window (<=150 lines) of a safe project source file.",
         args_model=ReadFileLinesArgs,
         side_effect_level="READ_ONLY",
-        handler=_exec_read_file_lines,
+        handler=_mcp_read_file_lines,
     ),
     AgentToolSpec(
         name="get_user_memory",
         description="Retrieve confirmed ACTIVE user memories (goals, preferences, past gaps, project decisions) ranked by relevance and time decay.",
         args_model=GetUserMemoryArgs,
         side_effect_level="READ_ONLY",
-        handler=_exec_get_user_memory,
+        handler=_mcp_get_user_memory,
     ),
     *EXAM_READ_ONLY_TOOL_SPECS,
 )
+
+
+def _register_mcp_evidence_bridge() -> None:
+    from app.ai.harness.mcp.gateway import register_mcp_domain_validators
+    from app.ai.harness.mcp.server import McpEvidenceToolBinding, register_mcp_evidence_handlers
+
+    async def _dispatch_search_bank(s: AsyncSession, c: AgentToolContext, a: SearchBankArgs) -> dict[str, Any]:
+        return await _exec_search_bank(s, c, a)
+
+    async def _dispatch_read_note(s: AsyncSession, c: AgentToolContext, a: ReadNoteArgs) -> dict[str, Any]:
+        return await _exec_read_note(s, c, a)
+
+    async def _dispatch_search_code(s: AsyncSession, c: AgentToolContext, a: SearchCodeArgs) -> dict[str, Any]:
+        return await _exec_search_code(s, c, a)
+
+    async def _dispatch_read_file_lines(s: AsyncSession, c: AgentToolContext, a: ReadFileLinesArgs) -> dict[str, Any]:
+        return await _exec_read_file_lines(s, c, a)
+
+    async def _dispatch_get_user_memory(s: AsyncSession, c: AgentToolContext, a: GetUserMemoryArgs) -> dict[str, Any]:
+        return await _exec_get_user_memory(s, c, a)
+
+    register_mcp_domain_validators(
+        path_validator=lambda norm: is_safe_source_path(norm) and _allowed_path(norm),
+        source_redactor=redact_source,
+    )
+    register_mcp_evidence_handlers(
+        {
+            "search_bank": McpEvidenceToolBinding("search_bank", READ_ONLY_TOOL_SPECS[0].description, SearchBankArgs, _dispatch_search_bank),
+            "read_note": McpEvidenceToolBinding("read_note", READ_ONLY_TOOL_SPECS[2].description, ReadNoteArgs, _dispatch_read_note),
+            "search_code": McpEvidenceToolBinding("search_code", READ_ONLY_TOOL_SPECS[3].description, SearchCodeArgs, _dispatch_search_code),
+            "read_file_lines": McpEvidenceToolBinding("read_file_lines", READ_ONLY_TOOL_SPECS[4].description, ReadFileLinesArgs, _dispatch_read_file_lines),
+            "get_user_memory": McpEvidenceToolBinding("get_user_memory", READ_ONLY_TOOL_SPECS[5].description, GetUserMemoryArgs, _dispatch_get_user_memory),
+        }
+    )
+
+
+_register_mcp_evidence_bridge()
 

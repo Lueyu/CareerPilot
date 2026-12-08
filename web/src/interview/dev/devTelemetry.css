@@ -1346,3 +1346,191 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ==================== R1: Trajectory Replay & Step-K Fork ==================== */
+
+.cp-dev-status-pill.is-cyan {
+  background: var(--dev-cyan-soft);
+  border-color: rgba(6, 182, 212, 0.35);
+  color: #22d3ee;
+}
+
+.cp-dev-status-pill.is-inherited {
+  background: var(--dev-accent-soft);
+  border-color: rgba(99, 102, 241, 0.35);
+  color: #a5b4fc;
+}
+
+.cp-dev-traj-grid {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.cp-dev-traj-lineage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.cp-dev-traj-workbench {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--dev-surface);
+  border: 1px solid var(--dev-border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cp-dev-traj-action-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cp-dev-traj-fork-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dev-border);
+}
+
+.cp-dev-traj-fork-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cp-dev-traj-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--dev-text-sec);
+}
+
+.cp-dev-traj-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--dev-bg);
+  color: var(--dev-text);
+  border: 1px solid var(--dev-border);
+  font-family: var(--dev-mono);
+  font-size: 12px;
+  resize: vertical;
+}
+
+.cp-dev-traj-diff-card {
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--dev-surface);
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cp-dev-traj-diff-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cp-dev-traj-diff-row {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--dev-card);
+  border: 1px solid var(--dev-border);
+  border-left: 3px solid var(--dev-border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cp-dev-traj-diff-row.is-inherited {
+  border-left-color: var(--dev-accent);
+}
+
+.cp-dev-traj-diff-row.is-identical {
+  border-left-color: var(--dev-emerald);
+}
+
+.cp-dev-traj-diff-row.is-diverged {
+  border-left-color: var(--dev-coral);
+  background: rgba(244, 63, 94, 0.06);
+}
+
+.cp-dev-traj-diff-row.is-added {
+  border-left-color: var(--dev-cyan);
+}
+
+.cp-dev-traj-diff-row.is-removed {
+  border-left-color: var(--dev-amber);
+}
+
+.cp-dev-traj-diff-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cp-dev-traj-diff-pane {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--dev-bg);
+  border: 1px solid var(--dev-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cp-dev-traj-diff-preview {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dev-text-sec);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cp-dev-traj-msg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.cp-dev-traj-msg-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cp-dev-traj-tool-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--dev-bg);
+  border: 1px solid var(--dev-border);
+}
+
+@media (max-width: 1100px) {
+  .cp-dev-traj-grid,
+  .cp-dev-traj-diff-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

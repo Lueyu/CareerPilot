@@ -21,7 +21,7 @@ from app.ai.harness.tools import (
     AgentToolSpec,
     validate_tool_arguments,
 )
-from app.ai.llm.adapter import LLMCallResult
+from app.ai.llm.adapter.types import LLMCallResult
 
 PER_TOOL_OUTPUT_BUDGET = ToolOutputBudget(
     max_chars=3_600,
@@ -156,10 +156,17 @@ async def execute_single_agent_tool(
 
     call_ctx = replace(ctx, tool_call_id=tc_id)
     idem_key = spec.compute_idempotency_key(call_ctx, parsed_args)
+    tool_timeout = spec.timeout_seconds if spec.timeout_seconds is not None else budget.per_tool_timeout_seconds
     try:
-        async with asyncio.timeout(budget.per_tool_timeout_seconds):
+        async with asyncio.timeout(tool_timeout):
             async with session_factory() as tool_session:
-                raw_out = await spec.handler(tool_session, call_ctx, parsed_args)
+                if tc_name == "deep_dive_project_source":
+                    from app.ai.harness.subagents.project_deep_dive import use_subagent_session_factory
+
+                    with use_subagent_session_factory(session_factory):
+                        raw_out = await spec.handler(tool_session, call_ctx, parsed_args)
+                else:
+                    raw_out = await spec.handler(tool_session, call_ctx, parsed_args)
                 if spec.side_effect_level in ("PROPOSAL_WRITE", "AUTONOMOUS_MEMORY_WRITE"):
                     await tool_session.commit()
                 else:
@@ -171,7 +178,7 @@ async def execute_single_agent_tool(
             "status": "error",
             "error_code": "tool_timeout",
             "tool": tc_name,
-            "timeout_seconds": budget.per_tool_timeout_seconds,
+            "timeout_seconds": tool_timeout,
             "recovery_hint": "Narrow the search query or line range, or synthesize from available evidence.",
         }
         return (
