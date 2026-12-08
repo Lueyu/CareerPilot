@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { api, getWorkspace, workspaceStorageKey, type SettingsOverview } from "../api/client";
+import { api, getWorkspace, sendLocalFeedback, workspaceStorageKey, type SettingsOverview } from "../api/client";
 import { useAppState } from "../components/AppState";
+import FeedbackDialog from "../components/FeedbackDialog";
 import { canInspectPromptDiagnostics, useWorkspaceSession } from "../components/WorkspaceLogin";
+import { WorkspaceApiContext } from "../seed/api";
 import { useLocale, useT } from "../i18n";
 import CommandPalette from "./CommandPalette";
 import { useInterviewAppearance } from "./appearance";
@@ -215,6 +217,7 @@ function InterviewShellInner() {
   const { canSignOut, signOut, account, isOwner, isDeveloper, accountTier, activeWorkspace } = useWorkspaceSession();
   const { replayWizard, replayTour, markCompetencyVisited } = useOnboarding();
   const t = useT();
+  const workspaceApi = useContext(WorkspaceApiContext);
   const workspace = activeWorkspace || getWorkspace();
   const railStorageKey = workspaceStorageKey("cp-rail-collapsed");
 
@@ -723,6 +726,23 @@ function InterviewShellInner() {
                   <Icon name="search" size={18} />
                 </button>
               )}
+              <FeedbackDialog
+                key={workspace}
+                triggerClassName="ia-theme ia-feedback-trigger"
+                triggerLabelClassName="ia-theme-label"
+                triggerTestId="shell-global-feedback-trigger"
+                send={
+                  workspaceApi
+                    ? (submission, signal) =>
+                        workspaceApi.send("/product-feedback", "POST", submission, {
+                          signal,
+                          mode: "same-origin",
+                          redirect: "error",
+                          expectedStatus: 200,
+                        })
+                    : sendLocalFeedback
+                }
+              />
               <TaskCenterTopbarButton
                 onBeforeOpen={() => {
                   if (mobileDrawerOpen) drawerSkipFocusRestoreRef.current = true;
@@ -956,6 +976,24 @@ function InterviewShellInner() {
               </span>
             </button>
           )}
+
+          <button
+            type="button"
+            className="cp-m-more-row"
+            data-testid="mobile-more-feedback"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              const trigger = document.querySelector<HTMLButtonElement>(
+                '[data-testid="shell-global-feedback-trigger"]',
+              );
+              trigger?.click();
+            }}
+          >
+            <span className="cp-m-more-row-left">
+              <Icon name="chat" size={18} />
+              <span>{label("意见反馈与问题上报", "Send feedback")}</span>
+            </span>
+          </button>
 
           <button
             type="button"

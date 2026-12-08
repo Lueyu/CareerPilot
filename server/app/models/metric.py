@@ -20,6 +20,7 @@ class AgentMetric(Base):
         Index("ix_agent_metrics_prompt_bundle", "prompt_bundle_version", "created_at"),
         Index("ix_agent_metrics_release_created", "release_sha", "created_at"),
         Index("ix_agent_metrics_exp_variant", "experiment_id", "variant", "created_at"),
+        Index("ix_agent_metrics_is_eval_created", "is_eval", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -55,6 +56,7 @@ class AgentMetric(Base):
     workspace_id: Mapped[int | None] = mapped_column(
         ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True
     )
+    is_eval: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

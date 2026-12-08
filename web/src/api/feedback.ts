@@ -1,6 +1,114 @@
 import { t as translate } from '../i18n';
+import { api } from './client';
+
 export type FeedbackSubmission = { submission_id: string; message: string };
 export type SendFeedback = (submission: FeedbackSubmission, signal: AbortSignal) => Promise<unknown>;
+
+export type FeedbackSnapshotSourceKind =
+  | 'chat_dislike'
+  | 'chat_like'
+  | 'global_feedback'
+  | 'exam_ambiguity';
+
+export interface FeedbackSnapshotInput {
+  source_kind: FeedbackSnapshotSourceKind;
+  session_id?: number | null;
+  message_id?: number | null;
+  trace_id?: string | null;
+  route: string;
+  viewport: string;
+  reason_tag?: string | null;
+  note?: string | null;
+  context_summary?: Record<string, unknown>;
+}
+
+export interface FeedbackSnapshotResponse {
+  id: number;
+  status: string;
+}
+
+const LAST_TRACE_STORAGE_KEY = 'cp-last-active-trace-id';
+let inMemoryLastTraceId: string | null = null;
+
+export function setLastActiveTraceId(traceId: string | null | undefined): void {
+  const normalized = typeof traceId === 'string' && traceId.trim() ? traceId.trim().slice(0, 128) : null;
+  inMemoryLastTraceId = normalized;
+  try {
+    if (typeof window !== 'undefined') {
+      (window as unknown as Record<string, unknown>).__cpLastTraceId = normalized;
+    }
+    if (normalized) {
+      globalThis.sessionStorage?.setItem?.(LAST_TRACE_STORAGE_KEY, normalized);
+    } else {
+      globalThis.sessionStorage?.removeItem?.(LAST_TRACE_STORAGE_KEY);
+    }
+  } catch {
+    /* ignore storage failures */
+  }
+}
+
+export function getLastActiveTraceId(): string | null {
+  if (inMemoryLastTraceId) return inMemoryLastTraceId;
+  try {
+    if (typeof window !== 'undefined') {
+      const fromWindow = (window as unknown as Record<string, unknown>).__cpLastTraceId;
+      if (typeof fromWindow === 'string' && fromWindow.trim()) return fromWindow.trim();
+    }
+    const stored = globalThis.sessionStorage?.getItem?.(LAST_TRACE_STORAGE_KEY);
+    if (stored && stored.trim()) return stored.trim();
+  } catch {
+    /* ignore storage failures */
+  }
+  return null;
+}
+
+export function currentFeedbackRoute(): string {
+  try {
+    if (typeof window !== 'undefined' && window.location) {
+      const raw = `${window.location.pathname || '/'}${window.location.search || ''}`;
+      return raw.slice(0, 255) || '/';
+    }
+  } catch {
+    /* non-browser env */
+  }
+  return '/';
+}
+
+export function currentFeedbackViewport(): string {
+  try {
+    if (typeof window !== 'undefined' && Number.isFinite(window.innerWidth) && Number.isFinite(window.innerHeight)) {
+      return `${Math.max(1, Math.round(window.innerWidth))}x${Math.max(1, Math.round(window.innerHeight))}`;
+    }
+  } catch {
+    /* non-browser env */
+  }
+  return '1440x900';
+}
+
+export function parseSessionIdFromRoute(route: string): number | null {
+  const m = route.match(/^\/(?:study\/)?chat\/(\d+)(?:[/?#]|$)/);
+  if (!m) return null;
+  const parsed = Number(m[1]);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+export async function submitFeedbackSnapshot(
+  input: FeedbackSnapshotInput,
+): Promise<FeedbackSnapshotResponse> {
+  const route = (input.route || currentFeedbackRoute()).slice(0, 255) || '/';
+  const viewport = (input.viewport || currentFeedbackViewport()).slice(0, 32) || '1440x900';
+  return api.post<FeedbackSnapshotResponse>('/feedback/snapshot', {
+    source_kind: input.source_kind,
+    session_id: input.session_id ?? null,
+    message_id: input.message_id ?? null,
+    trace_id: input.trace_id ?? null,
+    route,
+    viewport,
+    reason_tag: input.reason_tag ?? null,
+    note: input.note ? input.note.slice(0, 2000) : null,
+    context_summary: input.context_summary ?? {},
+  });
+}
 
 export function createFeedbackId(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();

@@ -52,10 +52,13 @@ async def list_diagnostics(
     search: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    include_eval: bool = False,
 ) -> dict[str, Any]:
     """Return lightweight paginated diagnostic items (omits 64KB repro_payload for fast list loads)."""
     cutoff = _window_start(days)
     filters = [SystemDiagnostic.created_at >= cutoff]
+    if not include_eval:
+        filters.append(SystemDiagnostic.is_eval.is_(False))
     if category and category.strip() and category.strip().lower() != "all":
         filters.append(SystemDiagnostic.category == category.strip())
     if outcome and outcome.strip() and outcome.strip().lower() != "all":
@@ -99,16 +102,20 @@ async def list_diagnostics(
     }
 
 
-async def get_diagnostic_detail(session: AsyncSession, diag_id: int) -> dict[str, Any] | None:
+async def get_diagnostic_detail(
+    session: AsyncSession, diag_id: int, *, include_eval: bool = False
+) -> dict[str, Any] | None:
     """Return full 4-layer redacted diagnostic snapshot + deterministic attribution + 14d similar count."""
     row = await session.get(SystemDiagnostic, diag_id)
-    if row is None:
+    if row is None or (not include_eval and getattr(row, "is_eval", False)):
         return None
 
     similar_filters = [
         SystemDiagnostic.created_at >= _window_start(14),
         SystemDiagnostic.category == row.category,
     ]
+    if not include_eval:
+        similar_filters.append(SystemDiagnostic.is_eval.is_(False))
     if row.error_code:
         similar_filters.append(SystemDiagnostic.error_code == row.error_code)
     else:

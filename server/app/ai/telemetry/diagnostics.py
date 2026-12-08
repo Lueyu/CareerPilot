@@ -54,6 +54,8 @@ RETENTION_MAX_ROWS = 5_000
 _PRUNE_INTERVAL_SECONDS = 600.0
 _last_prune_mono = 0.0
 
+_NUMERIC_ID_SAFE_KEYS = frozenset({"session_id", "study_session_id"})
+
 _SENSITIVE_KEY_TOKENS = (
     "api_key",
     "apikey",
@@ -72,6 +74,7 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bsk-[A-Za-z0-9_\-]{12,}"), "sk-[REDACTED]"),
     (re.compile(r"\bAIza[0-9A-Za-z_\-]{20,}"), "AIza[REDACTED]"),
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{16,}"), "gh_[REDACTED]"),
+    (re.compile(r"(?i)(postgres(?:ql)?(?:\+\w+)?://)[^\s'\"`<>]+"), r"\1[REDACTED_DSN]"),
     (re.compile(r"(?i)(api[_-]?key|secret|password|authorization|cookie)\s*[:=]\s*['\"]?[^\s'\",;}{]{6,}['\"]?"), r"\1=[REDACTED]"),
 )
 
@@ -152,7 +155,9 @@ def redact_sensitive_payload(
                 out["__truncated_keys__"] = True
                 break
             ks = str(k)
-            if _is_sensitive_key(ks):
+            if ks.strip().lower() in _NUMERIC_ID_SAFE_KEYS and isinstance(v, int) and not isinstance(v, bool):
+                out[ks] = v
+            elif _is_sensitive_key(ks):
                 out[ks] = "[REDACTED]"
             else:
                 out[ks] = redact_sensitive_payload(
@@ -248,11 +253,20 @@ async def _record_diagnostic_internal(
 
         factory = session_factory or app_db.SessionLocal
         async with factory.begin() as db:
+            from app.ai.llm.adapter.telemetry_sink import current_eval_context
+            from app.models.workspace import Workspace
+
+            is_eval = current_eval_context()
+            if not is_eval and workspace_id is not None:
+                is_eval = bool(
+                    await db.scalar(select(Workspace.is_eval).where(Workspace.id == workspace_id))
+                )
             if deduplicate and clean_outcome in DEDUP_OUTCOMES:
                 if clean_corr:
                     existing_corr = await db.scalar(
                         select(SystemDiagnostic)
                         .where(
+                            SystemDiagnostic.is_eval.is_(is_eval),
                             SystemDiagnostic.correlation_id == clean_corr,
                             SystemDiagnostic.outcome == clean_outcome,
                         )
@@ -283,6 +297,7 @@ async def _record_diagnostic_internal(
                     existing_task = await db.scalar(
                         select(SystemDiagnostic)
                         .where(
+                            SystemDiagnostic.is_eval.is_(is_eval),
                             SystemDiagnostic.source_task_id == clean_task_id,
                             SystemDiagnostic.category == clean_cat,
                             SystemDiagnostic.outcome == clean_outcome,
@@ -309,6 +324,7 @@ async def _record_diagnostic_internal(
                 if clean_cat in FINGERPRINT_DEDUP_CATEGORIES and dedup_window_seconds > 0:
                     window_start = now_utc - dt.timedelta(seconds=dedup_window_seconds)
                     fp_stmt = select(SystemDiagnostic).where(
+                        SystemDiagnostic.is_eval.is_(is_eval),
                         SystemDiagnostic.category == clean_cat,
                         SystemDiagnostic.outcome == clean_outcome,
                         SystemDiagnostic.created_at >= window_start,
@@ -352,6 +368,7 @@ async def _record_diagnostic_internal(
                 severity=str(severity)[:16],
                 correlation_id=clean_corr,
                 workspace_id=workspace_id,
+                is_eval=is_eval,
                 source_task_id=clean_task_id,
                 error_code=clean_err_code,
                 provider=(str(provider)[:64] if provider else None),

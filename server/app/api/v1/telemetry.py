@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_local_owner
 from app.db import get_session
 from app.platform.runtime.input_contracts import BoundedObject, InputModel
-from app.models import TelemetryEvent
+from app.models import TelemetryEvent, Workspace
 
 router = APIRouter()
 
@@ -52,6 +52,8 @@ class TelemetryBatch(InputModel):
     timezone: str | None = Field(default=None, max_length=64)
     device: str | None = Field(default=None, max_length=16)
     viewport: str | None = Field(default=None, max_length=24)
+    is_eval: bool = False
+    workspace_slug: str | None = Field(default=None, max_length=64)
 
 
 def _region_for_timezone(tz: str | None) -> str | None:
@@ -115,6 +117,12 @@ async def collect_telemetry(
 
     ip_hash = hashlib.sha256(_client_ip(request).encode()).hexdigest()
     region = _region_for_timezone(batch.timezone)
+    req_ws_slug = (request.headers.get("x-workspace") or batch.workspace_slug or "").strip()
+    is_eval = bool(batch.is_eval)
+    if req_ws_slug:
+        ws_is_eval = await session.scalar(select(Workspace.is_eval).where(Workspace.slug == req_ws_slug))
+        if ws_is_eval is not None:
+            is_eval = bool(ws_is_eval)
     rows = []
     for item in batch.events:
         if not _EVENT_NAME.match(item.name):
@@ -130,6 +138,7 @@ async def collect_telemetry(
                 timezone=batch.timezone,
                 region=region,
                 ip_hash=ip_hash,
+                is_eval=is_eval,
             )
         )
     session.add_all(rows)
@@ -148,14 +157,22 @@ async def telemetry_summary(
     session: AsyncSession = Depends(get_session),
 ):
     """所有者仪表: 用户数(总/日活/周活/月活)、事件分布、页面、设备、地域、趋势。"""
-    total_users = await session.scalar(select(func.count(func.distinct(TelemetryEvent.client_id)))) or 0
-    total_events = await session.scalar(select(func.count(TelemetryEvent.id))) or 0
+    total_users = (
+        await session.scalar(
+            select(func.count(func.distinct(TelemetryEvent.client_id))).where(TelemetryEvent.is_eval.is_(False))
+        )
+        or 0
+    )
+    total_events = (
+        await session.scalar(select(func.count(TelemetryEvent.id)).where(TelemetryEvent.is_eval.is_(False))) or 0
+    )
     now_utc = datetime.now(timezone.utc)
 
     def distinct_since(days: int):
         cutoff = now_utc - timedelta(days=days)
         return select(func.count(func.distinct(TelemetryEvent.client_id))).where(
-            TelemetryEvent.created_at >= cutoff
+            TelemetryEvent.is_eval.is_(False),
+            TelemetryEvent.created_at >= cutoff,
         )
 
     active_1d = await session.scalar(distinct_since(1)) or 0
@@ -164,25 +181,27 @@ async def telemetry_summary(
 
     top_events = (await session.execute(
         select(TelemetryEvent.event, func.count(TelemetryEvent.id).label("n"))
+        .where(TelemetryEvent.is_eval.is_(False))
         .group_by(TelemetryEvent.event).order_by(func.count(TelemetryEvent.id).desc()).limit(12)
     )).all()
     top_pages = (await session.execute(
         select(TelemetryEvent.page, func.count(TelemetryEvent.id).label("n"))
-        .where(TelemetryEvent.event == "page_view", TelemetryEvent.page.is_not(None))
+        .where(TelemetryEvent.is_eval.is_(False), TelemetryEvent.event == "page_view", TelemetryEvent.page.is_not(None))
         .group_by(TelemetryEvent.page).order_by(func.count(TelemetryEvent.id).desc()).limit(12)
     )).all()
     devices = (await session.execute(
         select(TelemetryEvent.device, func.count(TelemetryEvent.id).label("n"))
+        .where(TelemetryEvent.is_eval.is_(False))
         .group_by(TelemetryEvent.device).order_by(func.count(TelemetryEvent.id).desc())
     )).all()
     regions = (await session.execute(
         select(TelemetryEvent.region, func.count(TelemetryEvent.id).label("n"))
-        .where(TelemetryEvent.region.is_not(None))
+        .where(TelemetryEvent.is_eval.is_(False), TelemetryEvent.region.is_not(None))
         .group_by(TelemetryEvent.region).order_by(func.count(TelemetryEvent.id).desc())
     )).all()
     locales = (await session.execute(
         select(TelemetryEvent.locale, func.count(TelemetryEvent.id).label("n"))
-        .where(TelemetryEvent.locale.is_not(None))
+        .where(TelemetryEvent.is_eval.is_(False), TelemetryEvent.locale.is_not(None))
         .group_by(TelemetryEvent.locale).order_by(func.count(TelemetryEvent.id).desc())
     )).all()
 
@@ -193,7 +212,7 @@ async def telemetry_summary(
             func.count(TelemetryEvent.id).label("events"),
             func.count(func.distinct(TelemetryEvent.client_id)).label("users"),
         )
-        .where(TelemetryEvent.created_at >= now_utc - timedelta(days=13))
+        .where(TelemetryEvent.is_eval.is_(False), TelemetryEvent.created_at >= now_utc - timedelta(days=13))
         .group_by(_DAY).order_by(_DAY)
     )).all()
     trend = [

@@ -104,7 +104,11 @@ async def list_workspaces(
     from app.ai.llm.adapter import get_llm_sharing_config
 
     cfg = get_settings()
-    statement = select(Workspace).order_by(Workspace.is_demo, Workspace.id)
+    statement = (
+        select(Workspace)
+        .where(Workspace.is_eval.is_(False))
+        .order_by(Workspace.is_demo, Workspace.id)
+    )
     account: AuthAccount | None = None
     if scope.account_id is not None:
         account = await session.get(AuthAccount, scope.account_id)
@@ -169,6 +173,7 @@ async def list_workspaces(
             await session.scalar(
                 select(func.coalesce(func.sum(PrivateModelCall.charged_nano_cny), 0)).where(
                     PrivateModelCall.day == today_china,
+                    PrivateModelCall.is_eval.is_(False),
                     or_(*spend_conds),
                 )
             )
@@ -252,7 +257,7 @@ async def _manageable_workspace(session: AsyncSession, workspace_id: int, scope:
         raise HTTPException(status_code=403, detail="local owner required")
 
     ws = await session.get(Workspace, workspace_id)
-    if ws is None:
+    if ws is None or getattr(ws, "is_eval", False):
         raise HTTPException(status_code=404, detail=localized_message("errors.this_workspace_does_not_exist"))
     if ws.is_demo or ws.slug == "demo":
         raise HTTPException(status_code=403, detail="演示工作区仅支持只读浏览。")
@@ -271,6 +276,7 @@ async def _manageable_workspace(session: AsyncSession, workspace_id: int, scope:
         allowed = await session.scalar(
             select(Workspace.id).where(
                 Workspace.id == workspace_id,
+                Workspace.is_eval.is_(False),
                 or_(
                     Workspace.owner_account_id == scope.account_id,
                     and_(
@@ -288,6 +294,7 @@ async def _manageable_workspace(session: AsyncSession, workspace_id: int, scope:
     allowed = await session.scalar(
         select(Workspace.id).where(
             Workspace.id == workspace_id,
+            Workspace.is_eval.is_(False),
             Workspace.id.not_in(tenant_workspace_ids()),
             Workspace.id.not_in(_non_owner_account_workspace_ids()),
             Workspace.id.not_in(non_owner_owned_workspace_ids()),

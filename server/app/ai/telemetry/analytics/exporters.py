@@ -32,6 +32,7 @@ async def export_diagnostics_bundle(
     template: str = "optimize_prompt",
     model: str | None = None,
     category: str | None = None,
+    include_eval: bool = False,
 ) -> tuple[str, str, str]:
     """Generate a redacted, self-contained Markdown prompt pack or JSON bundle for an external Coding Agent."""
     slices = (
@@ -42,7 +43,9 @@ async def export_diagnostics_bundle(
     if not slices:
         slices = set(_VALID_INCLUDE_SLICES)
 
-    analytics = await build_diagnostics_analytics(session, days=days, model=model, category=category)
+    analytics = await build_diagnostics_analytics(
+        session, days=days, model=model, category=category, include_eval=include_eval
+    )
     sample_list = await list_diagnostics(
         session,
         days=days,
@@ -50,6 +53,7 @@ async def export_diagnostics_bundle(
         category=category,
         limit=12,
         offset=0,
+        include_eval=include_eval,
     )
     # Hydrate up to 5 non-first-pass samples with compact repro excerpts
     sample_details: list[dict[str, Any]] = []
@@ -61,7 +65,7 @@ async def export_diagnostics_bundle(
         if not interesting:
             interesting = sample_list["items"][:3]
         for it in interesting:
-            detail = await get_diagnostic_detail(session, it["id"])
+            detail = await get_diagnostic_detail(session, it["id"], include_eval=include_eval)
             if detail:
                 repro = detail.get("repro_payload") or {}
                 compact_repro = {
@@ -266,9 +270,10 @@ async def export_single_diagnostic(
     layers: str | None = None,
     include_similar: bool = True,
     include_prompt: bool = True,
+    include_eval: bool = False,
 ) -> tuple[str, str, str] | None:
     """Export one diagnostic record as Agent-Ready Markdown, redacted JSON, or a runnable pytest scaffold."""
-    detail = await get_diagnostic_detail(session, diag_id)
+    detail = await get_diagnostic_detail(session, diag_id, include_eval=include_eval)
     if detail is None:
         return None
 

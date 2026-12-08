@@ -25,6 +25,11 @@ from app.api.errors import ErrorBoundary, install_error_handlers
 from app.api.rate_limits import ApiRateLimitMiddleware
 from app.api.recovery_guard import RecoveryGuardMiddleware
 from app.api.v1 import ops, telemetry
+
+try:
+    from app.api.v1 import ops_eval
+except ImportError:  # minimal public-only image omits ops_eval
+    ops_eval = None
 from app.db import Base, engine
 from app.platform.i18n.core import LanguageMiddleware
 from app.ai.telemetry.http_middleware import RequestContextMiddleware, configure_logging
@@ -71,6 +76,28 @@ async def initialize_public_database():
                                   "ON agent_metrics (correlation_id)"))
             await db.execute(text("CREATE INDEX IF NOT EXISTS ix_agent_metrics_prompt_bundle "
                                   "ON agent_metrics (prompt_bundle_version, created_at)"))
+        # Idempotent is_eval isolation columns across all 9 affected tables
+        for stmt in (
+            "ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS is_eval BOOLEAN NOT NULL DEFAULT FALSE",
+            "CREATE INDEX IF NOT EXISTS ix_workspaces_is_eval ON workspaces (is_eval)",
+            "ALTER TABLE agent_metrics ADD COLUMN IF NOT EXISTS is_eval BOOLEAN NOT NULL DEFAULT FALSE",
+            "CREATE INDEX IF NOT EXISTS ix_agent_metrics_is_eval_created ON agent_metrics (is_eval, created_at)",
+            "ALTER TABLE traces ADD COLUMN IF NOT EXISTS is_eval BOOLEAN NOT NULL DEFAULT FALSE",
+            "CREATE INDEX IF NOT EXISTS ix_traces_is_eval_started ON traces (is_eval, started_at)",
+            "ALTER TABLE system_diagnostics ADD COLUMN IF NOT EXISTS is_eval BOOLEAN NOT NULL DEFAULT FALSE",
+            "CREATE INDEX IF NOT EXISTS ix_sys_diag_is_eval_created ON system_diagnostics (is_eval, created_at)",
+            "ALTER TABLE message_feedback ADD COLUMN IF NOT EXISTS is_eval BOOLEAN NOT NULL DEFAULT FALSE",
+            "CREATE INDEX IF NOT EXISTS ix_message_feedback_is_eval_created ON message_feedback (is_eval, created_at)",
+            "ALTER TABLE rsi_eval_jobs ADD COLUMN IF NOT EXISTS is_eval BOOLEAN NOT NULL DEFAULT FALSE",
+            "CREATE INDEX IF NOT EXISTS ix_rsi_eval_jobs_is_eval_created ON rsi_eval_jobs (is_eval, created_at)",
+            "ALTER TABLE rsi_online_evals ADD COLUMN IF NOT EXISTS is_eval BOOLEAN NOT NULL DEFAULT FALSE",
+            "CREATE INDEX IF NOT EXISTS ix_rsi_online_evals_is_eval_created ON rsi_online_evals (is_eval, created_at)",
+            "ALTER TABLE private_model_calls ADD COLUMN IF NOT EXISTS is_eval BOOLEAN NOT NULL DEFAULT FALSE",
+            "CREATE INDEX IF NOT EXISTS ix_private_model_calls_is_eval_day ON private_model_calls (is_eval, day)",
+            "ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS is_eval BOOLEAN NOT NULL DEFAULT FALSE",
+            "CREATE INDEX IF NOT EXISTS ix_telemetry_events_is_eval_created ON telemetry_events (is_eval, created_at)",
+        ):
+            await db.execute(text(stmt))
 
 
 @asynccontextmanager
@@ -97,6 +124,8 @@ for routes in (public_auth.router, public_library.router, public_coach.router, p
                public_dashboard.router, public_learning.router, public_native.router, public_feedback.router,
                telemetry.router, ops.router):
     app.include_router(routes, prefix="/api/v1")
+if ops_eval is not None:
+    app.include_router(ops_eval.router, prefix="/api/v1")
 
 
 class PrivateResponses:
@@ -132,6 +161,8 @@ def error_response_policy(responder):
 app.add_middleware(PrivateResponses)
 app.add_middleware(ErrorBoundary, counts=app.state.http_error_counts, response_policy=error_response_policy)
 app.add_middleware(RequestContextMiddleware, counts=app.state.http_error_counts)
+if ops_eval is not None:
+    app.add_middleware(ops_eval.OpsEvalNoStoreMiddleware)
 
 
 @app.get("/healthz")

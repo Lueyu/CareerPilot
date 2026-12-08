@@ -167,9 +167,11 @@ async def start_trace(
     if not short_code:
         short_code = f"TR-{uuid4().hex[:8].upper()}"
     resolved_otel_id = derive_otel_trace_id(otel_trace_id)
+    from app.ai.llm.adapter.telemetry_sink import resolve_workspace_is_eval
     from app.ai.rsi.context import current_rsi_attribution
 
     rsi_attr = current_rsi_attribution()
+    is_eval = await resolve_workspace_is_eval(workspace_id, session=session)
     trace = Trace(
         workspace_id=workspace_id,
         kind=kind,
@@ -181,6 +183,7 @@ async def start_trace(
         release_sha=rsi_attr.release_sha,
         experiment_id=rsi_attr.experiment_id,
         variant=rsi_attr.variant,
+        is_eval=is_eval,
     )
     session.add(trace)
     await session.flush()
