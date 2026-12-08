@@ -17,6 +17,8 @@ import {
   useAction,
   useRead,
 } from "./ui";
+import { MobileBottomSheet } from "../mobile/MobileBottomSheet";
+import { useIsMobile } from "../mobile/useMobileViewport";
 
 type Question = BankData["items"][number];
 const pageSize = 40;
@@ -196,6 +198,8 @@ function QuestionReference({ question }: { question: Question }) {
 }
 
 export default function Questions() {
+  const isMobile = useIsMobile();
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
@@ -364,73 +368,120 @@ export default function Questions() {
             }}
             placeholder="搜索题目"
           />
-          <select
-            aria-label="题目范围"
-            value={scope}
-            onChange={(event) => {
-              setScope(event.target.value);
-              setOffset(0);
-              setExpanded(undefined);
-              setSelection(undefined);
-            }}
-          >
-            <option value="all">全部题目</option>
-            <option value="mine">工作区题目</option>
-            <option value="favorites">此浏览器收藏</option>
-          </select>
-          <select
-            aria-label="知识点"
-            value={topic}
-            onChange={(event) => {
-              setTopic(event.target.value);
-              setOffset(0);
-              setSelection(undefined);
-            }}
-          >
-            <option value="">全部知识点</option>
-            {[
-              ...new Set([
-                ...(topic ? [topic] : []),
-                ...(source.data?.facets?.topics ?? []).map((item) => item.name),
-              ]),
-            ].map((value) => (
-              <option key={value}>{value}</option>
-            ))}
-          </select>
-          <select
-            aria-label="难度"
-            value={difficulty}
-            onChange={(event) => {
-              setDifficulty(event.target.value);
-              setOffset(0);
-            }}
-          >
-            <option value="">全部难度</option>
-            {[1, 2, 3, 4, 5].map((value) => (
-              <option key={value} value={value}>
-                {value} / 5
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="排序"
-            value={sort}
-            onChange={(event) => {
-              setSort(event.target.value);
-              setOffset(0);
-            }}
-          >
-            <option value="default">默认排序</option>
-            <option value="new">最新加入</option>
-            <option value="difficulty">难度从高到低</option>
-          </select>
-          <span className="ial-spacer" />
-          <button className="ial-button" onClick={() => setTable((value) => !value)}>
-            {table ? "列表视图" : "表格视图"}
-          </button>
-          <ButtonLink to={examLink(topic)} primary>
-            从题库抽题
-          </ButtonLink>
+          {isMobile ? (
+            <div className="cp-m-q-filter-bar">
+              <div className="cp-m-q-scope-pills" role="group" aria-label="题目范围">
+                {(
+                  [
+                    { id: "all", label: "全部" },
+                    { id: "mine", label: "工作区" },
+                    { id: "favorites", label: "已收藏" },
+                  ] as const
+                ).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={`cp-m-preset-pill${scope === s.id ? " is-active" : ""}`}
+                    aria-pressed={scope === s.id}
+                    onClick={() => {
+                      setScope(s.id);
+                      setOffset(0);
+                      setExpanded(undefined);
+                      setSelection(undefined);
+                    }}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={`cp-m-preset-pill${topic || difficulty || sort !== "default" ? " is-active" : ""}`}
+                  data-testid="mobile-questions-filter-trigger"
+                  aria-expanded={mobileFilterOpen}
+                  onClick={() => setMobileFilterOpen(true)}
+                >
+                  {`筛选${
+                    [topic, difficulty, sort !== "default" ? sort : ""].filter(Boolean).length > 0
+                      ? ` · ${[topic, difficulty, sort !== "default" ? sort : ""].filter(Boolean).length}`
+                      : ""
+                  } ▾`}
+                </button>
+              </div>
+              <ButtonLink to={examLink(topic)} primary>
+                抽题考试
+              </ButtonLink>
+            </div>
+          ) : (
+            <>
+              <select
+                aria-label="题目范围"
+                value={scope}
+                onChange={(event) => {
+                  setScope(event.target.value);
+                  setOffset(0);
+                  setExpanded(undefined);
+                  setSelection(undefined);
+                }}
+              >
+                <option value="all">全部题目</option>
+                <option value="mine">工作区题目</option>
+                <option value="favorites">此浏览器收藏</option>
+              </select>
+              <select
+                aria-label="知识点"
+                value={topic}
+                onChange={(event) => {
+                  setTopic(event.target.value);
+                  setOffset(0);
+                  setSelection(undefined);
+                }}
+              >
+                <option value="">全部知识点</option>
+                {[
+                  ...new Set([
+                    ...(topic ? [topic] : []),
+                    ...(source.data?.facets?.topics ?? []).map((item) => item.name),
+                  ]),
+                ].map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+              <select
+                aria-label="难度"
+                value={difficulty}
+                onChange={(event) => {
+                  setDifficulty(event.target.value);
+                  setOffset(0);
+                }}
+              >
+                <option value="">全部难度</option>
+                {[1, 2, 3, 4, 5].map((value) => (
+                  <option key={value} value={value}>
+                    {value} / 5
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="排序"
+                value={sort}
+                onChange={(event) => {
+                  setSort(event.target.value);
+                  setOffset(0);
+                }}
+              >
+                <option value="default">默认排序</option>
+                <option value="new">最新加入</option>
+                <option value="difficulty">难度从高到低</option>
+              </select>
+              <span className="ial-spacer" />
+              <button className="ial-button" onClick={() => setTable((value) => !value)}>
+                {table ? "列表视图" : "表格视图"}
+              </button>
+              <ButtonLink to={examLink(topic)} primary>
+                从题库抽题
+              </ButtonLink>
+            </>
+          )}
         </div>
         <QueryState
           {...source}
@@ -600,6 +651,126 @@ export default function Questions() {
         {batchNotice && <p role="status">{batchNotice}</p>}
         {!exactCount && <small>当前最多加载 5,000 道题。请缩小搜索范围以查看其余题目。</small>}
       </section>
+
+      {isMobile && (
+        <MobileBottomSheet
+          open={mobileFilterOpen}
+          onClose={() => setMobileFilterOpen(false)}
+          title="多维筛选与排序"
+          testId="mobile-questions-filter-sheet"
+          footer={
+            <div className="cp-m-filter-sheet-foot">
+              <button
+                type="button"
+                className="ial-button"
+                onClick={() => {
+                  setTopic("");
+                  setDifficulty("");
+                  setSort("default");
+                  setOffset(0);
+                }}
+              >
+                重置
+              </button>
+              <button
+                type="button"
+                className="ial-button ial-primary"
+                onClick={() => setMobileFilterOpen(false)}
+              >
+                {`查看 ${rows.length} 道匹配题目`}
+              </button>
+            </div>
+          }
+        >
+          <div className="cp-m-filter-group">
+            <span className="cp-m-filter-group-label">知识点能力域</span>
+            <div className="cp-m-filter-pills">
+              <button
+                type="button"
+                className={`cp-m-preset-pill${topic === "" ? " is-active" : ""}`}
+                onClick={() => {
+                  setTopic("");
+                  setOffset(0);
+                }}
+              >
+                全部知识点
+              </button>
+              {[
+                ...new Set([
+                  ...(topic ? [topic] : []),
+                  ...(source.data?.facets?.topics ?? []).map((item) => item.name),
+                ]),
+              ].map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`cp-m-preset-pill${topic === value ? " is-active" : ""}`}
+                  onClick={() => {
+                    setTopic(value);
+                    setOffset(0);
+                  }}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="cp-m-filter-group">
+            <span className="cp-m-filter-group-label">难度分级</span>
+            <div className="cp-m-filter-pills">
+              <button
+                type="button"
+                className={`cp-m-preset-pill${difficulty === "" ? " is-active" : ""}`}
+                onClick={() => {
+                  setDifficulty("");
+                  setOffset(0);
+                }}
+              >
+                不限难度
+              </button>
+              {[1, 2, 3, 4, 5].map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`cp-m-preset-pill cp-tabular${difficulty === String(value) ? " is-active" : ""}`}
+                  onClick={() => {
+                    setDifficulty(String(value));
+                    setOffset(0);
+                  }}
+                >
+                  {`L${value}`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="cp-m-filter-group">
+            <span className="cp-m-filter-group-label">排序方式</span>
+            <div className="cp-m-filter-pills">
+              {(
+                [
+                  { id: "default", label: "默认排序" },
+                  { id: "new", label: "最新加入" },
+                  { id: "difficulty", label: "难度从高到低" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`cp-m-preset-pill${sort === opt.id ? " is-active" : ""}`}
+                  onClick={() => {
+                    setSort(opt.id);
+                    setOffset(0);
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </MobileBottomSheet>
+      )}
     </>
   );
 }

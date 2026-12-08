@@ -6,6 +6,7 @@ import "./voice.css";
 
 interface HoldToTalkButtonProps {
   onTranscript: (text: string) => void;
+  onRecordingChange?: (active: boolean) => void;
   disabled?: boolean;
   english?: boolean;
   variant?: "bar" | "compact";
@@ -25,6 +26,7 @@ function formatMmSs(sec: number): string {
 
 export function HoldToTalkButton({
   onTranscript,
+  onRecordingChange,
   disabled = false,
   english = false,
   variant = "bar",
@@ -114,6 +116,20 @@ export function HoldToTalkButton({
   const isRecording = recorder.phase === "recording" || recorder.phase === "cancelling";
   const isTranscribing = recorder.phase === "transcribing";
   const isFallbackListening = recorder.phase === "fallback_listening";
+
+  useEffect(() => {
+    const active = isRecording || isFallbackListening;
+    onRecordingChange?.(active);
+    if (typeof document !== "undefined" && document.documentElement) {
+      if (active) document.documentElement.dataset.cpMobileRecording = "true";
+      else delete document.documentElement.dataset.cpMobileRecording;
+    }
+    return () => {
+      if (typeof document !== "undefined" && document.documentElement) {
+        delete document.documentElement.dataset.cpMobileRecording;
+      }
+    };
+  }, [isRecording, isFallbackListening, onRecordingChange]);
 
   function handlePointerDown(event: PointerEvent<HTMLButtonElement>) {
     if (disabled || isTranscribing) return;

@@ -32,6 +32,7 @@ import { usePodcastAudio } from "../../podcasts/usePodcastAudio";
 import { Icon as KitIcon } from "../kit/Icon";
 import { LiveWaveform } from "../kit/MotionFeedback";
 import { RotaryKnob, type KnobDetent } from "../kit/RotaryKnob";
+import { useIsMobile } from "../mobile/useMobileViewport";
 import { triggerTactile } from "../kit/tactileFeedback";
 import { ButtonLink, chatLink, errorText, QueryState, useAction, useRead } from "./ui";
 import PodcastDeviceCopies from "./PodcastDeviceCopies";
@@ -71,6 +72,7 @@ function fineStepToSpeed(step: number): number {
 }
 
 export default function Podcasts() {
+  const isMobile = useIsMobile();
   const [params, setParams] = useSearchParams();
   const [view, setView] = useState<View>({ kind: "library" });
   const [showPlayer, setShowPlayer] = useState(false);
@@ -579,32 +581,62 @@ export default function Podcasts() {
                 </button>
               </div>
               <div className="cp-pod-speed-dial">
-                <RotaryKnob<number>
-                  title="精密倍速拨盘"
-                  value={
-                    SPEED_STOPS.reduce((best, s) =>
-                      Math.abs(s.value - audio.playbackRate) <
-                      Math.abs(best.value - audio.playbackRate)
-                        ? s
-                        : best,
-                    ).value
-                  }
-                  detents={SPEED_STOPS}
-                  precisionSteps={SPEED_TICKS}
-                  fineStep={speedToFineStep(audio.playbackRate)}
-                  formatValue={(_detent, fs) => `${fineStepToSpeed(fs).toFixed(2)}×`}
-                  size={104}
-                  accentTone="indigo"
-                  onFineStepChange={(fs) => audio.setPlaybackRate(fineStepToSpeed(fs))}
-                  onChange={() => {}}
-                />
-                <div className="cp-pod-speed-meta">
-                  <strong>26 档微步调速（0.75× – 2.00×）</strong>
-                  <small>滚轮或拖拽逐 0.05× 微调，每 0.25× 档位（0.75×–2.00×）附带磁吸停顿。</small>
-                  <ButtonLink to={chatLink("boost", current.topic || current.title)} primary>
-                    听完了 · 去聊天考我一道同域新题 →
-                  </ButtonLink>
-                </div>
+                {isMobile ? (
+                  <div className="cp-m-pod-speed-block" data-testid="mobile-podcast-speed-pills">
+                    <span className="cp-m-pod-speed-label">播放倍速</span>
+                    <div className="cp-m-pod-speed-pills" role="group" aria-label="播放倍速">
+                      {[0.75, 1.0, 1.25, 1.5, 2.0].map((rate) => {
+                        const active = Math.abs(audio.playbackRate - rate) < 0.03;
+                        return (
+                          <button
+                            key={rate}
+                            type="button"
+                            className={`cp-m-preset-pill cp-tabular${active ? " is-active" : ""}`}
+                            aria-pressed={active}
+                            onClick={() => {
+                              triggerTactile("segment");
+                              audio.setPlaybackRate(rate);
+                            }}
+                          >
+                            {`${rate.toFixed(rate % 1 === 0 ? 1 : 2)}×`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <ButtonLink to={chatLink("boost", current.topic || current.title)} primary>
+                      听完了 · 去聊天考我一道同域新题 →
+                    </ButtonLink>
+                  </div>
+                ) : (
+                  <>
+                    <RotaryKnob<number>
+                      title="精密倍速拨盘"
+                      value={
+                        SPEED_STOPS.reduce((best, s) =>
+                          Math.abs(s.value - audio.playbackRate) <
+                          Math.abs(best.value - audio.playbackRate)
+                            ? s
+                            : best,
+                        ).value
+                      }
+                      detents={SPEED_STOPS}
+                      precisionSteps={SPEED_TICKS}
+                      fineStep={speedToFineStep(audio.playbackRate)}
+                      formatValue={(_detent, fs) => `${fineStepToSpeed(fs).toFixed(2)}×`}
+                      size={104}
+                      accentTone="indigo"
+                      onFineStepChange={(fs) => audio.setPlaybackRate(fineStepToSpeed(fs))}
+                      onChange={() => {}}
+                    />
+                    <div className="cp-pod-speed-meta">
+                      <strong>26 档微步调速（0.75× – 2.00×）</strong>
+                      <small>滚轮或拖拽逐 0.05× 微调，每 0.25× 档位（0.75×–2.00×）附带磁吸停顿。</small>
+                      <ButtonLink to={chatLink("boost", current.topic || current.title)} primary>
+                        听完了 · 去聊天考我一道同域新题 →
+                      </ButtonLink>
+                    </div>
+                  </>
+                )}
               </div>
               <div className="ial-actions" role="group" aria-label="熟悉程度">
                 {(["unfamiliar", "familiar"] as const).map((value) => (

@@ -13,6 +13,8 @@ import GettingStartedChecklist from "./onboarding/GettingStartedChecklist";
 import { useOnboarding } from "./onboarding/OnboardingContext";
 import { TaskCenterProvider, useTaskCenter } from "./tasks/TaskCenterContext";
 import { TaskCenterDrawer } from "./tasks/TaskCenterDrawer";
+import { MobileBottomSheet } from "./mobile/MobileBottomSheet";
+import { useIsMobile, useMobileKeyboardOpen } from "./mobile/useMobileViewport";
 
 const destinations = [
   { to: "/chat", icon: "chat", zh: "聊天工作台", en: "Chat workspace" },
@@ -223,7 +225,10 @@ function InterviewShellInner() {
   );
   const [cmdOpen, setCmdOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [promptInspectorOpen, setPromptInspectorOpen] = useState(false);
+  const isMobile = useIsMobile();
+  useMobileKeyboardOpen(isMobile);
 
   const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -267,6 +272,7 @@ function InterviewShellInner() {
 
   useEffect(() => {
     setMobileDrawerOpen(false);
+    setMobileMoreOpen(false);
     if (!location.pathname.startsWith("/chat") || location.pathname === "/chat/exam") {
       setPromptInspectorOpen(false);
     }
@@ -692,12 +698,52 @@ function InterviewShellInner() {
               <Keycap aria-hidden="true">⌘K</Keycap>
             </button>
             <div data-tour-id="topbar-tasks-account" className="cp-topbar-tour-group">
+              {isChat && (
+                <Link
+                  to="/chat?new=1"
+                  className="cp-m-topbar-icon-btn cp-m-topbar-new-chat"
+                  data-testid="mobile-topbar-new-chat"
+                  aria-label={label("开启新对话", "New conversation")}
+                  title={label("开启新对话", "New conversation")}
+                >
+                  <Icon name="edit" size={18} />
+                </Link>
+              )}
+              {page?.to === "/library" && (
+                <button
+                  type="button"
+                  className="cp-m-topbar-icon-btn cp-m-topbar-search"
+                  data-testid="mobile-topbar-search"
+                  aria-label={label("搜索资料库与命令", "Search library and commands")}
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    setCmdOpen(true);
+                  }}
+                >
+                  <Icon name="search" size={18} />
+                </button>
+              )}
               <TaskCenterTopbarButton
                 onBeforeOpen={() => {
                   if (mobileDrawerOpen) drawerSkipFocusRestoreRef.current = true;
                   setMobileDrawerOpen(false);
+                  setMobileMoreOpen(false);
                 }}
               />
+              <button
+                type="button"
+                className={`cp-m-topbar-icon-btn cp-m-topbar-more-btn${promptInspectorOpen ? " has-indicator" : ""}`}
+                data-testid="mobile-topbar-more-trigger"
+                aria-expanded={mobileMoreOpen}
+                aria-label={label("更多操作", "More actions")}
+                title={label("更多操作", "More actions")}
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  setMobileMoreOpen((open) => !open);
+                }}
+              >
+                <Icon name="more" size={20} />
+              </button>
               <button
                 type="button"
                 className="ia-theme"
@@ -806,17 +852,28 @@ function InterviewShellInner() {
             </section>
 
             <footer className="ia-drawer-footer">
-              {isOwner && (
-                <Link
-                  to="/dev/telemetry"
-                  className="ia-dev-entry"
-                  data-testid="owner-dev-telemetry-mobile-link"
-                  onClick={() => setMobileDrawerOpen(false)}
+              <div className="cp-m-drawer-quick-row">
+                <button
+                  type="button"
+                  className="cp-m-drawer-quick-btn"
+                  data-testid="mobile-drawer-theme-btn"
+                  onClick={toggleTheme}
                 >
-                  <Icon name="layers" size={15} />
-                  <span>{label("开发者控制台", "Dev Telemetry")}</span>
-                </Link>
-              )}
+                  <Icon name={dark ? "sun" : "moon"} size={15} />
+                  <span>{dark ? label("浅色模式", "Light mode") : label("深色模式", "Dark mode")}</span>
+                </button>
+                {isOwner && (
+                  <Link
+                    to="/dev/telemetry"
+                    className="ia-dev-entry cp-m-drawer-quick-btn"
+                    data-testid="owner-dev-telemetry-mobile-link"
+                    onClick={() => setMobileDrawerOpen(false)}
+                  >
+                    <Icon name="layers" size={15} />
+                    <span>{label("开发者控制台", "Dev Telemetry")}</span>
+                  </Link>
+                )}
+              </div>
               <button
                 type="button"
                 className="ia-account-switch"
@@ -854,6 +911,116 @@ function InterviewShellInner() {
           </aside>
         </div>
       )}
+
+      <MobileBottomSheet
+        open={mobileMoreOpen}
+        onClose={() => setMobileMoreOpen(false)}
+        title={label("快捷操作与工具", "Quick Actions & Tools")}
+        testId="mobile-topbar-more-sheet"
+        closeLabel={label("关闭更多操作", "Close more actions")}
+      >
+        <div className="cp-m-more-list">
+          <button
+            type="button"
+            className="cp-m-more-row"
+            data-testid="mobile-more-search"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setCmdOpen(true);
+            }}
+          >
+            <span className="cp-m-more-row-left">
+              <Icon name="search" size={18} />
+              <span>{label("全局搜索与跳转", "Global search & jump")}</span>
+            </span>
+            <span className="cp-m-more-tag cp-tabular">⌘K</span>
+          </button>
+
+          {canInspectPrompt && isChat && location.pathname !== "/chat/exam" && (
+            <button
+              type="button"
+              className={`cp-m-more-row${promptInspectorOpen ? " is-active" : ""}`}
+              data-testid="mobile-more-prompt-inspector"
+              aria-pressed={promptInspectorOpen}
+              onClick={() => {
+                setMobileMoreOpen(false);
+                window.dispatchEvent(new CustomEvent("interview-prompt-inspector-toggle"));
+              }}
+            >
+              <span className="cp-m-more-row-left">
+                <Icon name="panel-right" size={18} />
+                <span>{label("Prompt 透视与执行轨迹", "Prompt & Trace Inspector")}</span>
+              </span>
+              <span className="cp-m-more-tag">
+                {promptInspectorOpen ? label("已开", "On") : label("关闭", "Off")}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="cp-m-more-row"
+            data-testid="mobile-more-theme"
+            onClick={() => {
+              toggleTheme();
+              setMobileMoreOpen(false);
+            }}
+          >
+            <span className="cp-m-more-row-left">
+              <Icon name={dark ? "sun" : "moon"} size={18} />
+              <span>
+                {dark ? label("切换浅色主题 (Ceramic Light)", "Switch to Ceramic Light") : label("切换深色主题 (Smoked Obsidian)", "Switch to Smoked Obsidian")}
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="cp-m-more-row"
+            data-testid="mobile-more-workspace"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setWsOpen(true);
+            }}
+          >
+            <span className="cp-m-more-row-left">
+              <Icon name="user" size={18} />
+              <span>{label("切换工作区", "Switch workspace")}</span>
+            </span>
+            <span className="cp-m-more-tag">{displayName}</span>
+          </button>
+
+          <button
+            type="button"
+            className="cp-m-more-row"
+            data-testid="mobile-more-tour"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              void replayTour();
+            }}
+          >
+            <span className="cp-m-more-row-left">
+              <Icon name="sparkles" size={18} />
+              <span>{label("重播界面导览", "Replay product tour")}</span>
+            </span>
+          </button>
+
+          {isOwner && (
+            <Link
+              to="/dev/telemetry"
+              className="cp-m-more-row"
+              data-testid="mobile-more-dev"
+              onClick={() => setMobileMoreOpen(false)}
+            >
+              <span className="cp-m-more-row-left">
+                <Icon name="layers" size={18} />
+                <span>{label("开发者遥测控制台", "Dev Telemetry Console")}</span>
+              </span>
+              <Icon name="chevron-right" size={16} />
+            </Link>
+          )}
+        </div>
+      </MobileBottomSheet>
 
       <CommandPalette
         open={cmdOpen}

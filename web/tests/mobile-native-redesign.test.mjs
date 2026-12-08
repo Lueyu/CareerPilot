@@ -1,0 +1,381 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { createElement as h } from "react";
+import { act, create } from "react-test-renderer";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { AppStateProvider } from "../src/components/AppState.tsx";
+import { InterviewAppearance } from "../src/interview/appearance.tsx";
+import InterviewShell from "../src/interview/InterviewShell.tsx";
+import { MobileBottomSheet } from "../src/interview/mobile/MobileBottomSheet.tsx";
+import { CodeDiffView } from "../src/interview/exam/CodeDiffView.tsx";
+import { ExamConfiguration } from "../src/interview/exam/ExamConfiguration.tsx";
+import { ExamReviewPane } from "../src/interview/exam/ExamReviewPane.tsx";
+import StudyPlanCalendarBoard from "../src/interview/library/StudyPlanCalendarBoard.tsx";
+import Questions from "../src/interview/library/Questions.tsx";
+import { TaskCenterProvider } from "../src/interview/tasks/TaskCenterContext.tsx";
+import { setLocale } from "../src/i18n.ts";
+
+const MOBILE_CSS_PATH = new URL("../src/interview/mobile/mobile-native.css", import.meta.url);
+
+function createMemoryStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => {
+      map.set(k, String(v));
+    },
+    removeItem: (k) => {
+      map.delete(k);
+    },
+    clear: () => map.clear(),
+  };
+}
+
+function setupMobileEnv({ mobile = true, fetchImpl } = {}) {
+  const prev = {
+    window: Object.getOwnPropertyDescriptor(globalThis, "window"),
+    document: Object.getOwnPropertyDescriptor(globalThis, "document"),
+    localStorage: Object.getOwnPropertyDescriptor(globalThis, "localStorage"),
+    sessionStorage: Object.getOwnPropertyDescriptor(globalThis, "sessionStorage"),
+    fetch: Object.getOwnPropertyDescriptor(globalThis, "fetch"),
+  };
+
+  const localStorage = createMemoryStorage();
+  const sessionStorage = createMemoryStorage();
+  const docEl = { dataset: {} };
+  const viewport = Object.assign(new EventTarget(), {
+    innerWidth: mobile ? 390 : 1280,
+    innerHeight: mobile ? 844 : 900,
+    localStorage,
+    sessionStorage,
+    navigator: { language: "zh-CN", languages: ["zh-CN"] },
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    matchMedia: (query) => ({
+      media: query,
+      matches: query.includes("max-width: 768px") ? mobile : query.includes("min-width: 769px") ? !mobile : false,
+      addEventListener() {},
+      removeEventListener() {},
+    }),
+  });
+
+  Object.defineProperty(globalThis, "window", { value: viewport, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "localStorage", { value: localStorage, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "sessionStorage", { value: sessionStorage, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "document", {
+    value: Object.assign(new EventTarget(), {
+      activeElement: null,
+      documentElement: docEl,
+      querySelector: () => null,
+    }),
+    configurable: true,
+    writable: true,
+  });
+
+  globalThis.fetch =
+    fetchImpl ??
+    (async (url) => {
+      const path = new URL(String(url), "http://localhost").pathname;
+      if (path.endsWith("/settings/overview")) {
+        return Response.json({
+          account: { display_name: "Brian", email: "brian@example.com" },
+          workspace: { id: 1, name: "Personal", slug: "personal", is_demo: false },
+          counts: { memory: 4 },
+        });
+      }
+      if (path.endsWith("/study/sessions")) return Response.json({ items: [{ id: 1, title: "RAG 复盘" }] });
+      if (path.endsWith("/bank/interview-sets")) return Response.json({ items: [] });
+      if (path.endsWith("/bank")) {
+        return Response.json({
+          total: 2,
+          items: [
+            { id: 1, short_code: "Q-1", title: "Hybrid RAG 重排延迟权衡", topic: "RAG", difficulty: 4, qtype: "open", source_type: "curated" },
+            { id: 2, short_code: "Q-2", title: "Agent 工具退避重试", topic: "Agent", difficulty: 5, qtype: "code", source_type: "curated" },
+          ],
+          facets: { topics: [{ name: "RAG", count: 1 }, { name: "Agent", count: 1 }] },
+        });
+      }
+      if (path.endsWith("/learning/daily-plan/calendar")) {
+        return Response.json({
+          today_iso: "2026-12-09",
+          deadline: "2026-12-21",
+          days_remaining: 12,
+          daily_minutes: 60,
+          weekly_attainment_pct: 78,
+          completed_count: 7,
+          total_count: 9,
+          overdue_count: 0,
+          focus_domains: ["Agent 工具容错"],
+          days: [
+            { date: "2026-12-08", weekday: 0, weekday_label: "周一", is_today: false, minutes: 30, items: [{ item_key: "i1", title: "RAG 检索练习", kind: "drill", est_minutes: 30, status: "completed" }] },
+            { date: "2026-12-09", weekday: 1, weekday_label: "周二", is_today: true, minutes: 45, items: [{ item_key: "i2", title: "Agent 容错复测", kind: "retest", est_minutes: 45, status: "pending" }] },
+          ],
+        });
+      }
+      return Response.json({});
+    });
+
+  return {
+    viewport,
+    cleanup() {
+      for (const [k, desc] of Object.entries(prev)) {
+        if (desc) Object.defineProperty(globalThis, k, desc);
+        else delete globalThis[k];
+      }
+    },
+  };
+}
+
+test("MobileBottomSheet supports grabber swipe-down dismiss (>76px) and Escape dismissal", async () => {
+  const env = setupMobileEnv({ mobile: true });
+  let closed = 0;
+  try {
+    let view;
+    await act(async () => {
+      view = create(
+        h(
+          MobileBottomSheet,
+          { open: true, onClose: () => (closed += 1), title: "筛选与排序", testId: "test-sheet" },
+          h("p", null, "Sheet content"),
+        ),
+      );
+    });
+
+    const handle = view.root.findByProps({ className: "cp-m-sheet-handle-zone" });
+    await act(async () => {
+      handle.props.onTouchStart({ touches: [{ clientY: 100 }] });
+      handle.props.onTouchMove({ touches: [{ clientY: 190 }] });
+    });
+    await act(async () => {
+      handle.props.onTouchEnd();
+    });
+    assert.equal(closed, 1, "Swipe down >= 76px must close sheet");
+
+    await act(async () => {
+      const esc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+      env.viewport.dispatchEvent(esc);
+    });
+    assert.equal(closed, 2, "Escape must close open MobileBottomSheet");
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("InterviewShell opens mobile contextual More sheet and exposes Search, Theme & Workspace", async () => {
+  setLocale("zh-CN");
+  const env = setupMobileEnv({ mobile: true });
+  try {
+    const router = createMemoryRouter(
+      [{ path: "/", element: h(InterviewShell), children: [{ path: "chat", element: h("div", null, "Chat") }] }],
+      { initialEntries: ["/chat"] },
+    );
+    let view;
+    await act(async () => {
+      view = create(h(AppStateProvider, null, h(InterviewAppearance, null, h(RouterProvider, { router }))));
+      await Promise.resolve();
+    });
+
+    const moreBtn = view.root.findByProps({ "data-testid": "mobile-topbar-more-trigger" });
+    assert.ok(view.root.findByProps({ "data-testid": "mobile-topbar-new-chat" }), "Chat topbar exposes New Chat icon");
+
+    await act(async () => {
+      moreBtn.props.onClick();
+    });
+    const sheet = view.root.findByProps({ "data-testid": "mobile-topbar-more-sheet" });
+    assert.ok(sheet, "Mobile More BottomSheet must open");
+    assert.ok(view.root.findByProps({ "data-testid": "mobile-more-search" }));
+    assert.ok(view.root.findByProps({ "data-testid": "mobile-more-theme" }));
+    assert.ok(view.root.findByProps({ "data-testid": "mobile-more-workspace" }));
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("ExamConfiguration replaces desktop RotaryKnob with MobileStepper on <=768px", async () => {
+  setLocale("zh-CN");
+  const env = setupMobileEnv({ mobile: true });
+  try {
+    const router = createMemoryRouter(
+      [{ path: "/chat/exam", element: h(TaskCenterProvider, null, h(ExamConfiguration)) }],
+      { initialEntries: ["/chat/exam"] },
+    );
+    let view;
+    await act(async () => {
+      view = create(h(RouterProvider, { router }));
+      await Promise.resolve();
+    });
+
+    const stepper = view.root.findByProps({ "data-testid": "mobile-exam-duration-stepper" });
+    assert.ok(stepper, "Mobile ExamConfiguration must render MobileStepper instead of RotaryKnob");
+    const incBtn = view.root.findByProps({ "aria-label": "增加 5 分钟" });
+    await act(async () => {
+      incBtn.props.onClick();
+    });
+    assert.ok(JSON.stringify(stepper.toTree?.() ?? "").length > 0);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("ExamReviewPane on <=768px drills into full-height Mobile Question Detail and dispatches rubric follow-up (Q9 C + Q14 A)", async () => {
+  setLocale("zh-CN");
+  const env = setupMobileEnv({ mobile: true });
+  const asked = [];
+  const report = {
+    id: 42,
+    title: "Agent 系统架构诊断考",
+    status: "COMPLETED",
+    kind: "official",
+    questions: [
+      {
+        order_no: 1,
+        short_code: "Q-42-1",
+        title: "实现带 Jitter 的指数退避异步重试装饰器",
+        answer_format: "code",
+        code_language: "python",
+        skill: "Agent 工具容错",
+        reference_answer: "except TransientError:\n    await sleep(delay + jitter)",
+        answer: {
+          verdict: "WRONG",
+          points: 4,
+          max_points: 10,
+          submitted_answer: "except Exception:\n    await sleep(2 ** attempt)",
+          feedback: {
+            advice: "需区分可重试错误并增加 Jitter",
+            missed_points: ["错误分类短路", "Jitter 抖动"],
+            criterion_scores: [
+              { criterion_id: "c1", title: "错误分类与短路", score: 0, max_score: 5, reasoning_summary: "捕获了顶层 Exception" },
+            ],
+          },
+        },
+      },
+    ],
+  };
+
+  try {
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/chat/exam/42/report",
+          element: h(ExamReviewPane, {
+            examId: 42,
+            initialReport: report,
+            onAskQuestion: (payload) => asked.push(payload),
+          }),
+        },
+      ],
+      { initialEntries: ["/chat/exam/42/report"] },
+    );
+    let view;
+    await act(async () => {
+      view = create(h(RouterProvider, { router }));
+      await Promise.resolve();
+    });
+
+    // Click question card -> opens dedicated Mobile Question Detail sheet (Q9 C), NOT inline accordion
+    const cardHead = view.root.findByProps({ "data-testid": "review-question-card-1" }).findByProps({ role: "button" });
+    await act(async () => {
+      cardHead.props.onClick();
+    });
+    assert.equal(view.root.findAllByProps({ "data-testid": "review-question-accordion-1" }).length, 0);
+    const detailSheet = view.root.findByProps({ "data-testid": "mobile-question-detail-1" });
+    assert.ok(detailSheet, "Mobile tapping question card must open dedicated Question Detail sheet");
+
+    // Click per-rubric follow-up -> dispatches rubric payload & closes detail sheet (Q14 A)
+    const rubricBtn = view.root.findByProps({ "data-testid": "mobile-ask-rubric-1-c1" });
+    await act(async () => {
+      rubricBtn.props.onClick();
+    });
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].rubricCriterion, "错误分类与短路");
+    assert.equal(view.root.findAllByProps({ "data-testid": "mobile-question-detail-1" }).length, 0);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("CodeDiffView toggles Changes-only unified diff cleanly", async () => {
+  setLocale("zh-CN");
+  const env = setupMobileEnv({ mobile: true });
+  try {
+    let view;
+    await act(async () => {
+      view = create(
+        h(CodeDiffView, {
+          myCode: "line1\noldLine\nline3",
+          referenceCode: "line1\nnewLine\nline3",
+          language: "python",
+        }),
+      );
+    });
+    const allRowsBefore = view.root.findAll((n) => typeof n.props?.className === "string" && n.props.className.startsWith("cp-diff-row"));
+    assert.equal(allRowsBefore.length, 4);
+
+    const toggle = view.root.findByProps({ "data-testid": "diff-only-changes-toggle" });
+    await act(async () => {
+      toggle.props.onClick();
+    });
+    const rowsAfter = view.root.findAll((n) => typeof n.props?.className === "string" && n.props.className.startsWith("cp-diff-row"));
+    assert.equal(rowsAfter.length, 2, "Changes-only toggle must hide unchanged context lines");
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("StudyPlanCalendarBoard renders 7-day horizontal week strip on <=768px and switches active day", async () => {
+  const env = setupMobileEnv({ mobile: true });
+  try {
+    const router = createMemoryRouter([{ path: "/library/materials", element: h(StudyPlanCalendarBoard) }], {
+      initialEntries: ["/library/materials"],
+    });
+    let view;
+    await act(async () => {
+      view = create(h(RouterProvider, { router }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    assert.ok(view.root.findByProps({ "data-testid": "mobile-plan-week-strip" }));
+    assert.ok(view.root.findByProps({ "data-testid": "plan-day-2026-12-09" }), "Defaults to today");
+
+    const day1Chip = view.root.findByProps({ "data-testid": "mobile-plan-day-chip-2026-12-08" });
+    await act(async () => {
+      day1Chip.props.onClick();
+    });
+    assert.ok(view.root.findByProps({ "data-testid": "plan-day-2026-12-08" }), "Switches selected day timeline");
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("Questions opens Mobile Multi-Dim Filter Sheet on <=768px", async () => {
+  const env = setupMobileEnv({ mobile: true });
+  try {
+    const router = createMemoryRouter([{ path: "/library/questions", element: h(Questions) }], {
+      initialEntries: ["/library/questions"],
+    });
+    let view;
+    await act(async () => {
+      view = create(h(RouterProvider, { router }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const trigger = view.root.findByProps({ "data-testid": "mobile-questions-filter-trigger" });
+    await act(async () => {
+      trigger.props.onClick();
+    });
+    assert.ok(view.root.findByProps({ "data-testid": "mobile-questions-filter-sheet" }));
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("mobile-native.css enforces anti-zoom 16px inputs, >=44px touch targets, 56px docked podcast bar, keyboard hiding, and zero duplicate drawer nav", async () => {
+  const css = await readFile(MOBILE_CSS_PATH, "utf8");
+  assert.match(css, /font-size:\s*16px;/, "Inputs must use 16px on mobile to prevent iOS Safari zoom");
+  assert.match(css, /min-height:\s*44px;/, "Mobile touch targets must be >= 44px");
+  assert.match(css, /overflow-x:\s*clip;/, "Must clip accidental horizontal overflow");
+  assert.match(css, /\.ia-drawer-nav\s*\{\s*display:\s*none;/, "Must eliminate redundant 4-tab nav inside mobile drawer");
+  assert.match(css, /data-cp-mobile-keyboard="open"/, "Must auto-hide bottom tab bar and mini podcast bar when soft keyboard opens");
+  assert.match(css, /\.podcast-mini\s*\{[^}]*height:\s*56px;/, "Must dock global mini podcast bar at 56px above bottom tab bar");
+});

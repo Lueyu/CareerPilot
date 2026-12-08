@@ -10,6 +10,8 @@ import { ConfirmDialog } from "../kit/MotionFeedback";
 import { Keycap, TactileButton } from "../kit/TactileControls";
 import { triggerTactile } from "../kit/tactileFeedback";
 import { HoldToTalkButton } from "../voice/HoldToTalkButton";
+import { MobileBottomSheet } from "../mobile/MobileBottomSheet";
+import { useIsMobile } from "../mobile/useMobileViewport";
 import { trackCodeIdeSession } from "../uxTelemetry";
 import {
   CODE_LANGUAGE_OPTIONS,
@@ -122,6 +124,7 @@ export function TimedExam({
   routeSession?: number;
 }) {
   const copy = useCopy();
+  const isMobile = useIsMobile();
   const english = useLocale() === "en";
   const navigate = useNavigate();
   const storageKey = workspaceStorageKey("ia-exam-position:" + attempt.id);
@@ -131,6 +134,8 @@ export function TimedExam({
   const [checkSubmission, setCheckSubmission] = useState(false);
   const [error, setError] = useState<ErrorLike>(null);
   const [codeLangByOrder, setCodeLangByOrder] = useState<Record<number, SupportedCodeLang>>({});
+  const [mobileMatrixOpen, setMobileMatrixOpen] = useState(false);
+  const [mobileCodeTab, setMobileCodeTab] = useState<"stem" | "code" | "voice">("stem");
   const seededStarterOrdersRef = useRef<Set<number>>(new Set());
   const ideStatsRef = useRef<{
     orderNo: number;
@@ -416,6 +421,11 @@ export function TimedExam({
       ? entry.value
       : { choice_index: null, reason: typeof entry?.value === "string" ? entry.value : "" };
 
+  const remainingSecondsSafe = Math.max(0, Math.floor(remaining ?? totalSeconds));
+  const remainingMmSs = `${String(Math.floor(remainingSecondsSafe / 60)).padStart(2, "0")}:${String(
+    remainingSecondsSafe % 60,
+  ).padStart(2, "0")}`;
+
   return (
     <div className="cp-exam-cockpit" data-cockpit="obsidian">
       <header className="cp-exam-topbar">
@@ -426,7 +436,7 @@ export function TimedExam({
             leadingIcon={<Icon name="arrow-left" size={15} />}
             onClick={() => setConfirmation("leave")}
           >
-            {copy("暂存退出", "Save & exit")}
+            {isMobile ? copy("退出", "Exit") : copy("暂存退出", "Save & exit")}
           </TactileButton>
           <div className="cp-exam-title-wrap">
             <h1>{attempt.title}</h1>
@@ -454,6 +464,22 @@ export function TimedExam({
             </div>
           </div>
         </div>
+        <div className="cp-m-exam-compact-pills">
+          <span className="cp-m-exam-timer-pill cp-tabular" aria-label={copy("剩余时间", "Time remaining")}>
+            <Icon name="clock" size={13} />
+            <span>{remainingMmSs}</span>
+          </span>
+          <button
+            type="button"
+            className="cp-m-exam-matrix-btn cp-tabular"
+            data-testid="mobile-exam-matrix-trigger"
+            aria-expanded={mobileMatrixOpen}
+            onClick={() => setMobileMatrixOpen(true)}
+          >
+            <span>{`${index + 1}/${questions.length}`}</span>
+            <Icon name="chevron" size={13} />
+          </button>
+        </div>
         <div className="cp-exam-topgroup">
           <TactileButton
             variant="primary"
@@ -461,7 +487,7 @@ export function TimedExam({
             disabled={outOfTime || working || hasConflict || checkSubmission}
             onClick={() => setConfirmation("submit")}
           >
-            {copy("交卷并生成报告", "Submit & grade")}
+            {isMobile ? copy("交卷", "Submit") : copy("交卷并生成报告", "Submit & grade")}
           </TactileButton>
         </div>
       </header>
@@ -618,7 +644,36 @@ export function TimedExam({
             </header>
 
             {fmt === "code" ? (
-              <div className="cp-exam-code-split" data-testid="exam-code-split-studio">
+              <div
+                className="cp-exam-code-split"
+                data-testid="exam-code-split-studio"
+                data-mobile-code-tab={mobileCodeTab}
+              >
+                <div
+                  className="cp-m-code-tabs"
+                  role="tablist"
+                  aria-label={copy("代码题视图切换", "Code question view tabs")}
+                  data-testid="mobile-code-tab-bar"
+                >
+                  {(
+                    [
+                      { id: "stem" as const, zh: "题干要求", en: "Prompt" },
+                      { id: "code" as const, zh: "代码编辑", en: "Code" },
+                      { id: "voice" as const, zh: "思路/语音", en: "Voice Notes" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={mobileCodeTab === tab.id}
+                      className={`cp-m-code-tab${mobileCodeTab === tab.id ? " is-active" : ""}`}
+                      onClick={() => setMobileCodeTab(tab.id)}
+                    >
+                      {copy(tab.zh, tab.en)}
+                    </button>
+                  ))}
+                </div>
                 <div className="cp-exam-code-stem">
                   <h2 id="ia-exam-question-title" className="cp-exam-q-title">
                     {question.order_no}. {question.title}
@@ -686,6 +741,31 @@ export function TimedExam({
                     }
                   />
                 </fieldset>
+                <div className="cp-m-code-voice-pane">
+                  <p className="cp-exam-code-guide">
+                    {copy(
+                      "用语音口述思路，转写后将自动作为注释追加到你的代码末尾。",
+                      "Dictate your approach; the transcript appends as a comment in your code.",
+                    )}
+                  </p>
+                  <HoldToTalkButton
+                    variant="bar"
+                    english={english}
+                    disabled={!entry || outOfTime || working || checkSubmission}
+                    testId="exam-code-mobile-voice-note"
+                    onTranscript={(spoken) => {
+                      const prefix =
+                        CODE_LANGUAGE_OPTIONS.find((o) => o.id === activeCodeLang)?.comment ?? "#";
+                      const current = typeof entry?.value === "string" ? entry.value : "";
+                      const sep = current && !current.endsWith("\n") ? "\n" : "";
+                      draft.edit(
+                        index,
+                        `${current}${sep}${prefix} ${copy("思路备注", "Note")}: ${spoken}\n`,
+                      );
+                      setMobileCodeTab("code");
+                    }}
+                  />
+                </div>
               </div>
             ) : (
               <>
@@ -1185,6 +1265,76 @@ export function TimedExam({
         </section>
       </main>
 
+      <MobileBottomSheet
+        open={mobileMatrixOpen}
+        onClose={() => setMobileMatrixOpen(false)}
+        title={copy(`题目矩阵（已答 ${complete} / ${questions.length}）`, `Question Matrix (${complete} / ${questions.length})`)}
+        testId="mobile-exam-matrix-sheet"
+        closeLabel={copy("关闭题目矩阵", "Close question matrix")}
+        footer={
+          <div className="cp-m-matrix-foot">
+            <TactileButton variant="secondary" size="md" onClick={() => setMobileMatrixOpen(false)}>
+              {copy("继续答题", "Keep answering")}
+            </TactileButton>
+            <TactileButton
+              variant="primary"
+              size="md"
+              disabled={outOfTime || working || hasConflict || checkSubmission}
+              onClick={() => {
+                setMobileMatrixOpen(false);
+                setConfirmation("submit");
+              }}
+            >
+              {copy("确认交卷", "Submit paper")}
+            </TactileButton>
+          </div>
+        }
+      >
+        <div className="cp-m-matrix-legend">
+          <span>
+            <i className="is-done" /> {copy(`已答 ${complete}`, `Done ${complete}`)}
+          </span>
+          <span>
+            <i className="is-current" /> {copy(`当前 #${order}`, `Now #${order}`)}
+          </span>
+          <span>
+            <i className="is-flagged" /> {copy(`疑难 ${position.marked.length}`, `Flagged ${position.marked.length}`)}
+          </span>
+          <span>
+            <i className="is-todo" /> {copy(`未答 ${questions.length - complete}`, `Left ${questions.length - complete}`)}
+          </span>
+        </div>
+        <div className="cp-m-matrix-grid">
+          {questions.map((item, offset) => {
+            const isDone = answered(draft.entries[offset]?.value);
+            const isFlagged = position.marked.includes(item.order_no);
+            const isCurrent = index === offset;
+            return (
+              <button
+                type="button"
+                key={item.order_no}
+                className={`cp-m-matrix-tile cp-tabular${isCurrent ? " is-current" : ""}${isDone ? " is-done" : ""}${isFlagged ? " is-flagged" : ""}`}
+                onClick={() => {
+                  select(item.order_no);
+                  setMobileMatrixOpen(false);
+                }}
+              >
+                <strong>{String(item.order_no).padStart(2, "0")}</strong>
+                <small>
+                  {isCurrent
+                    ? copy("当前", "Now")
+                    : isFlagged
+                      ? copy("疑难", "Flag")
+                      : isDone
+                        ? copy("已答", "Done")
+                        : copy("未答", "Todo")}
+                </small>
+              </button>
+            );
+          })}
+        </div>
+      </MobileBottomSheet>
+
       <ConfirmDialog
         open={confirmation === "submit"}
         title={copy("确认交卷？", "Submit this paper?")}
@@ -1208,6 +1358,76 @@ export function TimedExam({
           if (!working) setConfirmation(undefined);
         }}
       />
+
+      <MobileBottomSheet
+        open={mobileMatrixOpen}
+        onClose={() => setMobileMatrixOpen(false)}
+        title={copy(`题目矩阵（已答 ${complete} / ${questions.length}）`, `Question Matrix (${complete} / ${questions.length})`)}
+        testId="mobile-exam-matrix-sheet"
+        closeLabel={copy("关闭题目矩阵", "Close question matrix")}
+        footer={
+          <div className="cp-m-matrix-foot">
+            <TactileButton variant="secondary" size="md" onClick={() => setMobileMatrixOpen(false)}>
+              {copy("继续答题", "Keep answering")}
+            </TactileButton>
+            <TactileButton
+              variant="primary"
+              size="md"
+              disabled={outOfTime || working || hasConflict || checkSubmission}
+              onClick={() => {
+                setMobileMatrixOpen(false);
+                setConfirmation("submit");
+              }}
+            >
+              {copy("确认交卷", "Submit paper")}
+            </TactileButton>
+          </div>
+        }
+      >
+        <div className="cp-m-matrix-legend">
+          <span>
+            <i className="is-done" /> {copy(`已答 ${complete}`, `Done ${complete}`)}
+          </span>
+          <span>
+            <i className="is-current" /> {copy(`当前 #${order}`, `Now #${order}`)}
+          </span>
+          <span>
+            <i className="is-flagged" /> {copy(`疑难 ${position.marked.length}`, `Flagged ${position.marked.length}`)}
+          </span>
+          <span>
+            <i className="is-todo" /> {copy(`未答 ${questions.length - complete}`, `Left ${questions.length - complete}`)}
+          </span>
+        </div>
+        <div className="cp-m-matrix-grid">
+          {questions.map((item, offset) => {
+            const isDone = answered(draft.entries[offset]?.value);
+            const isFlagged = position.marked.includes(item.order_no);
+            const isCurrent = index === offset;
+            return (
+              <button
+                type="button"
+                key={item.order_no}
+                className={`cp-m-matrix-tile cp-tabular${isCurrent ? " is-current" : ""}${isDone ? " is-done" : ""}${isFlagged ? " is-flagged" : ""}`}
+                onClick={() => {
+                  select(item.order_no);
+                  setMobileMatrixOpen(false);
+                }}
+              >
+                <strong>{String(item.order_no).padStart(2, "0")}</strong>
+                <small>
+                  {isCurrent
+                    ? copy("当前", "Now")
+                    : isFlagged
+                      ? copy("疑难", "Flag")
+                      : isDone
+                        ? copy("已答", "Done")
+                        : copy("未答", "Todo")}
+                </small>
+              </button>
+            );
+          })}
+        </div>
+      </MobileBottomSheet>
 
       <ConfirmDialog
         open={confirmation === "leave"}

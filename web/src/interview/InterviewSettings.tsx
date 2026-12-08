@@ -17,6 +17,7 @@ import { Icon, type IconName } from "./kit/Icon";
 import { ConfirmDialog } from "./kit/MotionFeedback";
 import { HardwareToggle, LiquidSegmented, TactileButton } from "./kit/TactileControls";
 import { useTactileSoundPreference } from "./kit/tactileFeedback";
+import { useIsMobile } from "./mobile/useMobileViewport";
 import AccountSecuritySection, {
   DeveloperTokensCard,
   OnboardingReplayCard,
@@ -551,6 +552,7 @@ function DiagnosticsCard({ label }: { label: Label }) {
 
 export default function InterviewSettings() {
   const english = useLocale() === "en";
+  const isMobile = useIsMobile();
   const label: Label = (zh, en) => (english ? en : zh);
   const { preference, setPreference } = useInterviewAppearance();
   const { soundEnabled, setSoundEnabled } = useTactileSoundPreference();
@@ -568,11 +570,13 @@ export default function InterviewSettings() {
     icon: IconName;
     zh: string;
     en: string;
+    zhMobile: string;
+    enMobile: string;
   }> = [
-    { id: "models", icon: "model", zh: "模型与多模态", en: "Models & Multimodal" },
-    { id: "appearance", icon: "settings", zh: "界面与偏好", en: "Appearance & Preferences" },
-    { id: "account", icon: "user", zh: "账号与工作区", en: "Account & Workspaces" },
-    { id: "diagnostics", icon: "chart", zh: "系统诊断与开发者", en: "Diagnostics & Developer" },
+    { id: "models", icon: "model", zh: "模型与多模态", en: "Models & Multimodal", zhMobile: "模型", enMobile: "Models" },
+    { id: "appearance", icon: "settings", zh: "界面与偏好", en: "Appearance & Preferences", zhMobile: "外观", enMobile: "Look" },
+    { id: "account", icon: "user", zh: "账号与工作区", en: "Account & Workspaces", zhMobile: "账号", enMobile: "Account" },
+    { id: "diagnostics", icon: "chart", zh: "系统诊断与开发者", en: "Diagnostics & Developer", zhMobile: "诊断", enMobile: "Diag" },
   ];
 
   const themeOptions = [
@@ -626,7 +630,9 @@ export default function InterviewSettings() {
                   <span className="ia-settings-nav-icon" aria-hidden="true">
                     <Icon name={item.icon} size={16} />
                   </span>
-                  <span className="ia-settings-nav-label">{label(item.zh, item.en)}</span>
+                  <span className="ia-settings-nav-label">
+                    {isMobile ? label(item.zhMobile, item.enMobile) : label(item.zh, item.en)}
+                  </span>
                 </button>
               );
             })}
