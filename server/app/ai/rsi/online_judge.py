@@ -81,12 +81,17 @@ async def enqueue_rsi_eval_job(
             safe_snap = {}
 
         async def _insert(db: AsyncSession) -> int | None:
+            from app.ai.llm.adapter.telemetry_sink import resolve_workspace_is_eval
+
+            if await resolve_workspace_is_eval(workspace_id, session=db):
+                return None
             stmt = (
                 pg_insert(RsiEvalJob)
                 .values(
                     target_kind=target_kind,
                     target_id=str(target_id)[:64],
                     workspace_id=workspace_id,
+                    is_eval=False,
                     release_sha=resolved_release,
                     experiment_id=resolved_exp_id,
                     variant=resolved_variant,
@@ -124,7 +129,10 @@ async def check_judge_safety_fuse(session: AsyncSession, *, now: datetime | None
     hourly_calls = int(
         (
             await session.scalar(
-                select(func.count(RsiOnlineEval.id)).where(RsiOnlineEval.created_at >= hour_ago)
+                select(func.count(RsiOnlineEval.id)).where(
+                    RsiOnlineEval.is_eval.is_(False),
+                    RsiOnlineEval.created_at >= hour_ago,
+                )
             )
         )
         or 0
@@ -133,7 +141,8 @@ async def check_judge_safety_fuse(session: AsyncSession, *, now: datetime | None
         (
             await session.scalar(
                 select(func.coalesce(func.sum(RsiOnlineEval.cost_cny), 0.0)).where(
-                    RsiOnlineEval.created_at >= day_start
+                    RsiOnlineEval.is_eval.is_(False),
+                    RsiOnlineEval.created_at >= day_start,
                 )
             )
         )
@@ -143,7 +152,8 @@ async def check_judge_safety_fuse(session: AsyncSession, *, now: datetime | None
         (
             await session.scalar(
                 select(func.coalesce(func.sum(RsiOnlineEval.total_tokens), 0)).where(
-                    RsiOnlineEval.created_at >= day_start
+                    RsiOnlineEval.is_eval.is_(False),
+                    RsiOnlineEval.created_at >= day_start,
                 )
             )
         )
@@ -213,6 +223,7 @@ async def claim_next_rsi_eval_job(
     stmt = (
         select(RsiEvalJob)
         .where(
+            RsiEvalJob.is_eval.is_(False),
             or_(
                 RsiEvalJob.status == RsiEvalJob.STATUS_QUEUED,
                 (RsiEvalJob.status == RsiEvalJob.STATUS_RUNNING) & (RsiEvalJob.lease_until <= now),
@@ -411,6 +422,7 @@ async def evaluate_rsi_job(
         target_kind=job.target_kind,
         target_id=job.target_id,
         workspace_id=job.workspace_id,
+        is_eval=bool(getattr(job, "is_eval", False)),
         release_sha=job.release_sha,
         experiment_id=job.experiment_id,
         variant=job.variant,

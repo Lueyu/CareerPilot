@@ -337,3 +337,43 @@ def serialize_presets() -> list[dict[str, Any]]:
         }
         for p in PROVIDER_PRESETS
     ]
+
+
+# Eval-only reference CNY pricing (per 1M input / output tokens) for gateway / target / judge models.
+# Keeps eval workspaces metered under EVAL_DAILY_BUDGET_CNY without touching normal/owner quotas.
+EVAL_REFERENCE_PRICES_CNY: dict[str, tuple[str, str]] = {
+    "deepseek-v4-flash": ("1", "2"),
+    "kimi-k3.1-pro": ("4", "16"),
+    "qwen4-max": ("2.4", "9.6"),
+    "qwen3.8-flash": ("0.5", "1.5"),
+    "glm-5.4": ("3", "12"),
+}
+EVAL_FALLBACK_PRICE_CNY: tuple[str, str] = ("2", "8")
+
+
+def find_eval_reference_price(model: str | None, *, fallback: bool = True) -> dict[str, str] | None:
+    """Return reference CNY pricing for Eval Workspace models (by model name, regardless of gateway URL)."""
+    bare = _bare_model_id(model).lower()
+    if "/" in bare:
+        bare = bare.rsplit("/", 1)[1].strip()
+    if bare in EVAL_REFERENCE_PRICES_CNY:
+        in_p, out_p = EVAL_REFERENCE_PRICES_CNY[bare]
+        return {"input_cny_per_million": in_p, "output_cny_per_million": out_p, "source": "eval_catalog"}
+    for key, (in_p, out_p) in EVAL_REFERENCE_PRICES_CNY.items():
+        if key in bare:
+            return {"input_cny_per_million": in_p, "output_cny_per_million": out_p, "source": "eval_catalog"}
+    for preset in PROVIDER_PRESETS:
+        for item in preset.models:
+            if item.id.lower() == bare:
+                return {
+                    "input_cny_per_million": item.input_cny_per_million,
+                    "output_cny_per_million": item.output_cny_per_million,
+                    "source": f"preset:{preset.id}",
+                }
+    if fallback:
+        return {
+            "input_cny_per_million": EVAL_FALLBACK_PRICE_CNY[0],
+            "output_cny_per_million": EVAL_FALLBACK_PRICE_CNY[1],
+            "source": "eval_fallback",
+        }
+    return None

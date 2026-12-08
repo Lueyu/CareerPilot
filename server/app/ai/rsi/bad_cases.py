@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.rsi.attribution import build_rsi_overview
 from app.ai.rsi.context import get_release_sha
 from app.ai.telemetry.diagnostics import compute_error_fingerprint, redact_sensitive_payload
-from app.models import TelemetryEvent
+from app.models import TelemetryEvent, Workspace
 from app.models.background_task import BackgroundTask
 from app.models.podcast import PodcastEpisode
 from app.models.project_analysis import ProjectAnalysis
@@ -151,6 +151,7 @@ async def build_rsi_pull_bundle(
         await session.scalars(
             select(SystemDiagnostic)
             .where(
+                SystemDiagnostic.is_eval.is_(False),
                 SystemDiagnostic.created_at >= cutoff,
                 SystemDiagnostic.outcome.in_(
                     (SystemDiagnostic.OUTCOME_FAILED, SystemDiagnostic.OUTCOME_BANK_FALLBACK_PASS, SystemDiagnostic.OUTCOME_OVERRUN)
@@ -215,10 +216,15 @@ async def build_rsi_pull_bundle(
         )
 
     # Safety-net scan of live task tables for historical failures created before real-time hooks shipped
+    eval_ws_ids = select(Workspace.id).where(Workspace.is_eval.is_(True))
     fallback_bg = (
         await session.scalars(
             select(BackgroundTask)
-            .where(BackgroundTask.status == BackgroundTask.STATUS_FAILED, BackgroundTask.updated_at >= cutoff)
+            .where(
+                BackgroundTask.status == BackgroundTask.STATUS_FAILED,
+                BackgroundTask.updated_at >= cutoff,
+                BackgroundTask.workspace_id.not_in(eval_ws_ids),
+            )
             .order_by(BackgroundTask.updated_at.desc())
             .limit(30)
         )
@@ -264,6 +270,7 @@ async def build_rsi_pull_bundle(
             .where(
                 ProjectAnalysis.status.in_(("BLOCKED", "FAILED", "FAILED_FINAL", "PAUSED_BUDGET")),
                 ProjectAnalysis.updated_at >= cutoff,
+                ProjectAnalysis.workspace_id.not_in(eval_ws_ids),
             )
             .order_by(ProjectAnalysis.updated_at.desc())
             .limit(30)
@@ -308,7 +315,10 @@ async def build_rsi_pull_bundle(
     fallback_pod = (
         await session.scalars(
             select(PodcastEpisode)
-            .where(PodcastEpisode.status.in_(("script_failed", "audio_failed")))
+            .where(
+                PodcastEpisode.status.in_(("script_failed", "audio_failed")),
+                PodcastEpisode.workspace_id.not_in(eval_ws_ids),
+            )
             .order_by(PodcastEpisode.id.desc())
             .limit(30)
         )
@@ -373,7 +383,12 @@ async def build_rsi_pull_bundle(
         await session.execute(
             select(RsiOnlineEval, RsiEvalJob.payload_snapshot)
             .join(RsiEvalJob, RsiOnlineEval.job_id == RsiEvalJob.id)
-            .where(RsiOnlineEval.created_at >= cutoff, RsiOnlineEval.overall_score <= 3.0)
+            .where(
+                RsiOnlineEval.is_eval.is_(False),
+                RsiEvalJob.is_eval.is_(False),
+                RsiOnlineEval.created_at >= cutoff,
+                RsiOnlineEval.overall_score <= 3.0,
+            )
             .order_by(RsiOnlineEval.created_at.desc(), RsiOnlineEval.id.desc())
             .limit(capped_limit)
         )
@@ -382,7 +397,11 @@ async def build_rsi_pull_bundle(
     down_fb_rows = (
         await session.scalars(
             select(MessageFeedback)
-            .where(MessageFeedback.created_at >= cutoff, MessageFeedback.rating == "down")
+            .where(
+                MessageFeedback.is_eval.is_(False),
+                MessageFeedback.created_at >= cutoff,
+                MessageFeedback.rating == "down",
+            )
             .order_by(MessageFeedback.created_at.desc(), MessageFeedback.id.desc())
             .limit(capped_limit)
         )
@@ -392,6 +411,7 @@ async def build_rsi_pull_bundle(
         await session.scalars(
             select(MessageFeedback)
             .where(
+                MessageFeedback.is_eval.is_(False),
                 MessageFeedback.created_at >= cutoff,
                 MessageFeedback.rating == "up",
                 (MessageFeedback.note.is_not(None)) | (MessageFeedback.reason_tag.is_not(None)),
@@ -405,6 +425,7 @@ async def build_rsi_pull_bundle(
         await session.execute(
             select(TelemetryEvent.event, func.count(TelemetryEvent.id))
             .where(
+                TelemetryEvent.is_eval.is_(False),
                 TelemetryEvent.created_at >= cutoff,
                 TelemetryEvent.event.in_(_UX_FRICTION_EVENT_NAMES),
             )

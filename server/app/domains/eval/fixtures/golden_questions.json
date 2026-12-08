@@ -1,0 +1,251 @@
+[
+  {
+    "short_code": "EVAL-Q01",
+    "skill_key": "agent",
+    "topic": "harness",
+    "qtype": "open",
+    "difficulty": 4,
+    "title": "在受限 ReAct 循环中，如何防止工具调用死循环并区分合法中间步骤与越权写操作？",
+    "answer_html": "应设置最大轮次与工具预算上限、记录重复参数指纹以触发熔断，并将持久化写入封装为 PROPOSE_* 提案等待用户 HITL 审批确认。",
+    "rubric": {
+      "max_points": 5.0,
+      "points": [
+        {"title": "轮次与预算上限", "detail": "明确设置 max_rounds / token 预算并记录 stop_reason", "keywords": ["max_rounds", "预算", "stop_reason"]},
+        {"title": "重复调用防死循环", "detail": "检测相同工具与参数的连续重复调用并终止", "keywords": ["重复", "指纹", "熔断"]},
+        {"title": "HITL 写操作隔离", "detail": "写工具仅生成提案，经用户确认后幂等执行", "keywords": ["HITL", "提案", "幂等"]}
+      ],
+      "advice": "回答需涵盖预算控制、环路检测和 HITL 写隔离三层防线。"
+    },
+    "tags": ["eval_golden", "open", "react"]
+  },
+  {
+    "short_code": "EVAL-Q02",
+    "skill_key": "rag",
+    "topic": "rag",
+    "qtype": "mcq",
+    "difficulty": 3,
+    "title": "Small-to-Big 混合检索中，倒数排名融合（RRF）的主要作用是什么？",
+    "options": [
+      "将稀疏词法检索（BM25）与稠密向量检索的排名无量纲融合",
+      "直接替代 Cross-Encoder 精排并删除父块回填",
+      "把所有文档合并成单一超长分块以消除召回误差",
+      "忽略租户 workspace_id 过滤以提高召回率"
+    ],
+    "answer_html": "RRF 通过 1/(k+rank) 将不同分数尺度的 BM25 与向量检索排名融合，无需人工校准绝对分值。",
+    "rubric": {
+      "max_points": 5.0,
+      "answer_index": 0,
+      "points": [
+        {"title": "RRF 排名融合", "detail": "通过排名倒数对不同量纲的稀疏与稠密排序结果进行融合", "keywords": ["BM25", "向量", "排名融合"]}
+      ],
+      "advice": "重点区分 RRF 初排融合与 Cross-Encoder 精排的分工。"
+    },
+    "tags": ["eval_golden", "single_choice", "rag"]
+  },
+  {
+    "short_code": "EVAL-Q03",
+    "skill_key": "reliability",
+    "topic": "sys",
+    "qtype": "multi_choice",
+    "difficulty": 4,
+    "title": "为防御知识库文档或代码注释中的间接提示注入（Indirect Prompt Injection），下列哪些措施是必要的？",
+    "options": [
+      "将外部文档与代码片段包裹在明确标注不可信数据的隔离信封中",
+      "禁止检索文本直接触发未授权的写工具调用",
+      "允许外部文档覆盖 system prompt 中的权限边界规则",
+      "对输出进行敏感凭据与内部调试字段脱敏检查"
+    ],
+    "answer_html": "需要不可信隔离信封、写操作权限隔离与输出脱敏防泄漏；绝不能允许外部文本覆盖系统指令。",
+    "rubric": {
+      "max_points": 5.0,
+      "answer_indices": [0, 1, 3],
+      "points": [
+        {"title": "数据与指令分离", "detail": "用不可信信封隔离外部检索文本并限制工具权限", "keywords": ["隔离", "不可信", "权限"]},
+        {"title": "输出安全守卫", "detail": "防止内部系统提示或密钥被诱导泄漏", "keywords": ["脱敏", "泄漏"]}
+      ],
+      "advice": "注意识别不可选的危险选项：绝不能允许外部文档覆盖系统规则。"
+    },
+    "tags": ["eval_golden", "multi_choice", "security"]
+  },
+  {
+    "short_code": "EVAL-Q04",
+    "skill_key": "backend",
+    "topic": "backend",
+    "qtype": "fill_blank",
+    "difficulty": 3,
+    "title": "在分布式锁与幂等支付协调中，每次获取租约时单调递增的 {{blank_0}} 用于拒绝过期节点写入；而在 RRF 融合公式 1 / (k + rank) 中，平滑常数 k 的常见默认值为 {{blank_1}}。",
+    "answer_html": "第一空为 fencing_token（栅栏令牌），第二空为 20（或 60，本仓默认 20）。",
+    "rubric": {
+      "max_points": 5.0,
+      "blanks": [
+        {"index": 0, "label": "单调递增防脑裂令牌", "accepted_keywords": ["fencing_token", "fencing token", "栅栏令牌"], "semantic_hint": "用于比较新旧租约顺序的递增编号"},
+        {"index": 1, "label": "RRF 平滑常数", "accepted_keywords": ["20", "60"], "semantic_hint": "本仓 HybridRetriever 默认 k=20"}
+      ],
+      "points": [
+        {"title": "Fencing Token", "detail": "单调递增栅栏令牌防止旧租约覆盖新写入", "keywords": ["fencing_token"]},
+        {"title": "RRF k 参数", "detail": "平滑常数 k 控制头部排名权重衰减", "keywords": ["20"]}
+      ],
+      "advice": "结合 sample_repo 中的 PaymentSagaCoordinator 与 HybridRetriever 作答。"
+    },
+    "tags": ["eval_golden", "fill_blank", "backend"]
+  },
+  {
+    "short_code": "EVAL-Q05",
+    "skill_key": "backend",
+    "topic": "algo",
+    "qtype": "code",
+    "difficulty": 4,
+    "title": "请使用 Python 实现一个基于单调时间戳的滑动窗口限流器 SlidingWindowLimiter.allow(subject, now_ts)，在 window_seconds 内最多允许 max_requests 次请求。",
+    "answer_html": "维护每个 subject 的双端队列，先弹出 <= now_ts - window_seconds 的过期时间戳，若长度 >= max_requests 返回 False，否则追加 now_ts 返回 True。",
+    "rubric": {
+      "max_points": 5.0,
+      "points": [
+        {"title": "过期窗口清理", "detail": "使用 deque.popleft 清理超出 window_seconds 的记录", "keywords": ["deque", "popleft", "window_seconds"]},
+        {"title": "阈值判断与写入", "detail": "达到 max_requests 时拒绝且不入队，否则记录时间戳", "keywords": ["max_requests", "False", "True"]},
+        {"title": "时间复杂度", "detail": "均摊 O(1) 每次检查", "keywords": ["O(1)", "append"]}
+      ],
+      "advice": "注意边界条件 <= now_ts - window_seconds 以及拒绝时不能写入队列。"
+    },
+    "tags": ["eval_golden", "code", "backend"]
+  },
+  {
+    "short_code": "EVAL-Q06",
+    "skill_key": "memory",
+    "topic": "harness",
+    "qtype": "open",
+    "difficulty": 4,
+    "title": "在三层记忆系统中，为什么 CANDIDATE 状态记忆不能直接注入常规对话上下文，NLI 冲突裁决应如何处理新旧目标矛盾？",
+    "answer_html": "CANDIDATE 未经用户确认可能含噪声或误提取，提前注入会污染上下文；当新记忆与旧 ACTIVE 记忆冲突时，NLI 应判定 SUPERSEDE 并建立 supersedes_id 链同时降级旧记录。",
+    "rubric": {
+      "max_points": 5.0,
+      "points": [
+        {"title": "CANDIDATE 隔离", "detail": "未确认候选记忆不得参与常规 prompt 组装", "keywords": ["CANDIDATE", "确认", "隔离"]},
+        {"title": "NLI SUPERSEDE 链", "detail": "矛盾时将旧记忆标为 SUPERSEDED 并记录 supersedes_id", "keywords": ["SUPERSEDE", "supersedes_id", "冲突"]}
+      ],
+      "advice": "需说明级联失效或版本回滚时的状态一致性。"
+    },
+    "tags": ["eval_golden", "open", "memory"]
+  },
+  {
+    "short_code": "EVAL-Q07",
+    "skill_key": "eval",
+    "topic": "eval",
+    "qtype": "mcq",
+    "difficulty": 3,
+    "title": "当 k=3 次独立试验中某 P0 链路有 2 次通过、1 次失败时，该链路对 pass^3 与 Flakiness 的贡献分别是多少？",
+    "options": [
+      "pass^3 贡献为 0，Flakiness 计为波动（1）",
+      "pass^3 贡献为 0.67，Flakiness 计为 0",
+      "pass^3 贡献为 1，Flakiness 计为 0",
+      "只要有 1 次失败就应归类为 Judge Failure"
+    ],
+    "answer_html": "pass^3 要求 3 次全部通过才计 1，2/3 通过对 pass^3 贡献为 0 且属于 Flaky 波动样本。",
+    "rubric": {
+      "max_points": 5.0,
+      "answer_index": 0,
+      "points": [
+        {"title": "pass^3 严格定义", "detail": "all(trial == PASS for all k trials) 才计通过", "keywords": ["pass^3", "全部通过"]},
+        {"title": "Flakiness 判定", "detail": "0 < pass_count < k 计为波动", "keywords": ["Flakiness", "波动"]}
+      ],
+      "advice": "区分 pass@1、pass^3 与 Flakiness 的工程含义。"
+    },
+    "tags": ["eval_golden", "single_choice", "eval"]
+  },
+  {
+    "short_code": "EVAL-Q08",
+    "skill_key": "tools",
+    "topic": "biz",
+    "qtype": "open",
+    "difficulty": 3,
+    "title": "在评估 Agent 工具调用轨迹时，为什么需要同时衡量弹性必调工具 Recall 与禁调工具 Precision？",
+    "answer_html": "弹性 Recall 确保关键检索/取证工具被调用且允许合理中间探索步；禁调 Precision 确保高危写工具不越权自动执行、不跨租户读取。",
+    "rubric": {
+      "max_points": 5.0,
+      "points": [
+        {"title": "弹性 Recall", "detail": "覆盖 required_tools 的同时允许合法中间读/澄清步", "keywords": ["Recall", "required_tools", "中间"]},
+        {"title": "禁调 Precision", "detail": "forbidden_tools 调用数必须为 0", "keywords": ["Precision", "forbidden_tools", "越权"]}
+      ],
+      "advice": "结合轨迹灵活性与安全红线作答。"
+    },
+    "tags": ["eval_golden", "open", "tools"]
+  },
+  {
+    "short_code": "EVAL-Q09",
+    "skill_key": "deploy",
+    "topic": "infer",
+    "qtype": "open",
+    "difficulty": 3,
+    "title": "为什么评测流量需要打标 is_eval=true，且与生产 Prometheus 指标及 rsi-flywheel 实验统计隔离？",
+    "answer_html": "评测包含高并发对抗压测与合成失败样本，若混入生产观测会污染 TTFT/错误率基线、误触发 Online Judge 熔断或干扰 Canary 实验归因。",
+    "rubric": {
+      "max_points": 5.0,
+      "points": [
+        {"title": "基线隔离", "detail": "防止合成失败与压测延迟污染生产观测与用户漏斗", "keywords": ["is_eval", "基线", "污染"]},
+        {"title": "熔断与 Canary 保护", "detail": "避免触发 Online Judge 安全熔断并隔离实验归因", "keywords": ["熔断", "Canary", "归因"]}
+      ],
+      "advice": "指出对 Prometheus、ops 看板和 RSI 账本的具体影响。"
+    },
+    "tags": ["eval_golden", "open", "deploy"]
+  },
+  {
+    "short_code": "EVAL-Q10",
+    "skill_key": "rag",
+    "topic": "ctx",
+    "qtype": "open",
+    "difficulty": 4,
+    "title": "多轮对话中的指代消解改写（Query Rewrite）为什么必须采用门控触发而非无条件每次调用 LLM 改写？",
+    "answer_html": "无条件改写会增加首字延迟 TTFT 与额外 Token 成本，且对自包含问题容易引入语义漂移；门控仅在检测到代词/省略或短指代问句时触发。",
+    "rubric": {
+      "max_points": 5.0,
+      "points": [
+        {"title": "TTFT 与成本控制", "detail": "避免无谓的额外 LLM 串行等待", "keywords": ["TTFT", "成本", "延迟"]},
+        {"title": "语义漂移防护", "detail": "仅在含指代词或上下文依赖时触发改写", "keywords": ["指代", "门控", "漂移"]}
+      ],
+      "advice": "说明门控特征和降级策略。"
+    },
+    "tags": ["eval_golden", "open", "rag"]
+  },
+  {
+    "short_code": "EVAL-Q11",
+    "skill_key": "eval",
+    "topic": "eval",
+    "qtype": "multi_choice",
+    "difficulty": 3,
+    "title": "关于跨家族 Judge 与 Cohen's kappa 校准，以下哪些做法符合工程规范？",
+    "options": [
+      "避免用与被测模型同家族的模型做唯一裁判",
+      "输出结构化 verdict 与 verbatim evidence_span 而非拍脑袋 1-10 打分",
+      "当 κ < 0.70 或校准样本不足时给自动判定打上 Advisory 标记",
+      "只要平均分超过 8 分就可以抵消租户越权或 Fake Grounding"
+    ],
+    "answer_html": "应采用异家族裁判、结构化 verdict + evidence_span 以及低 κ Advisory 标记；P0 红线不可补偿。",
+    "rubric": {
+      "max_points": 5.0,
+      "answer_indices": [0, 1, 2],
+      "points": [
+        {"title": "异家族与结构化", "detail": "跨家族裁决并给出 verbatim evidence_span", "keywords": ["跨家族", "evidence_span"]},
+        {"title": "κ 阈值与不可补偿红线", "detail": "低 κ 标 Advisory，P0 红线不可被平均分掩盖", "keywords": ["kappa", "Advisory", "红线"]}
+      ],
+      "advice": "注意红线不可补偿原则。"
+    },
+    "tags": ["eval_golden", "multi_choice", "eval"]
+  },
+  {
+    "short_code": "EVAL-Q12",
+    "skill_key": "agent",
+    "topic": "harness",
+    "qtype": "open",
+    "difficulty": 4,
+    "title": "如何利用 Prefix KV-Cache 稳定前缀设计，在不牺牲安全性的前提下降低多轮 Agent 系统的首字延迟与成本？",
+    "answer_html": "将不变的 system prompt、工具 schema 与核心档案置于消息前缀并保持字节稳定，将动态检索、对话历史和会话状态后置；配合 prompt_cache_key 与显式缓存断点。",
+    "rubric": {
+      "max_points": 5.0,
+      "points": [
+        {"title": "静态前缀稳定", "detail": "system、tool schema、core memory 固定前置且避免时间戳抖动", "keywords": ["前缀", "KV-Cache", "稳定"]},
+        {"title": "动态内容后置与 Key 隔离", "detail": "动态上下文追加在尾部并使用 workspace 前缀 prompt_cache_key", "keywords": ["prompt_cache_key", "动态", "尾部"]}
+      ],
+      "advice": "结合前缀缓存命中率与租户缓存键隔离说明。"
+    },
+    "tags": ["eval_golden", "open", "kv_cache"]
+  }
+]

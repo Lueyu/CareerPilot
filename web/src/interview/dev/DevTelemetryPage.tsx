@@ -15,10 +15,11 @@ import {
   type RsiOverviewData,
 } from "../../api/devTelemetry";
 import { BrandEmblem } from "../kit/BrandEmblem";
+import { EvalConsoleTab } from "./EvalConsoleTab";
 import { RsiLabTab } from "./RsiLabTab";
 import "./devTelemetry.css";
 
-type DevTab = "overview" | "repro" | "rsi" | "health";
+type DevTab = "overview" | "repro" | "rsi" | "health" | "eval";
 type ReproLayerTab = "all" | "input" | "raw_output" | "validation" | "context";
 
 const WINDOW_OPTIONS = [7, 14, 30, 90] as const;
@@ -137,6 +138,7 @@ export default function DevTelemetryPage() {
   const [alerts, setAlerts] = useState<OpsAlertsData | null>(null);
   const [recentCalls, setRecentCalls] = useState<OpsRecentCall[]>([]);
   const [rsiOverview, setRsiOverview] = useState<RsiOverviewData | null>(null);
+  const [evalBadgeCount, setEvalBadgeCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -459,6 +461,14 @@ export default function DevTelemetryPage() {
               onClick={() => setTab("health")}
             >
               系统健康与服务
+            </button>
+            <button
+              type="button"
+              className={`cp-dev-nav-tab${tab === "eval" ? " is-active" : ""}`}
+              data-testid="dev-tab-eval"
+              onClick={() => setTab("eval")}
+            >
+              全栈测评与缺陷单{evalBadgeCount > 0 ? ` (${evalBadgeCount})` : ""}
             </button>
           </nav>
         </div>
@@ -1490,6 +1500,15 @@ export default function DevTelemetryPage() {
                 showToast("已复制 RSI 拉取命令"),
               );
             }}
+          />
+        )}
+
+        {/* ==================== VIEW 5: FULL-STACK EVAL CONSOLE ==================== */}
+        {tab === "eval" && (
+          <EvalConsoleTab
+            days={days}
+            onToast={showToast}
+            onBadgeCountChange={setEvalBadgeCount}
           />
         )}
 

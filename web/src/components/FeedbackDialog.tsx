@@ -3,7 +3,17 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type K
 import { ApiError } from '../api/client';
 import { SeedApiError } from '../seed/api';
 import {
-  createFeedbackId, feedbackCompareUrl, feedbackForkUrl, feedbackResult, feedbackWasSent, type SendFeedback,
+  createFeedbackId,
+  currentFeedbackRoute,
+  currentFeedbackViewport,
+  feedbackCompareUrl,
+  feedbackForkUrl,
+  feedbackResult,
+  feedbackWasSent,
+  getLastActiveTraceId,
+  parseSessionIdFromRoute,
+  submitFeedbackSnapshot,
+  type SendFeedback,
 } from '../api/feedback';
 import './feedbackDialog.css';
 
@@ -12,7 +22,17 @@ type FeedbackState =
   | { kind: 'idle' | 'sending' | 'sent' }
   | { kind: 'error'; status: number };
 
-export default function FeedbackDialog({ send }: { send: SendFeedback }) {
+export default function FeedbackDialog({
+  send,
+  triggerClassName = 'btn feedback-entry',
+  triggerLabelClassName,
+  triggerTestId,
+}: {
+  send: SendFeedback;
+  triggerClassName?: string;
+  triggerLabelClassName?: string;
+  triggerTestId?: string;
+}) {
   const t = useT();
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -84,6 +104,22 @@ export default function FeedbackDialog({ send }: { send: SendFeedback }) {
       submissions.current.delete(message);
       setDraft('');
       setState({ kind: 'sent' });
+      const route = currentFeedbackRoute();
+      const viewport = currentFeedbackViewport();
+      void submitFeedbackSnapshot({
+        source_kind: 'global_feedback',
+        session_id: parseSessionIdFromRoute(route),
+        trace_id: getLastActiveTraceId(),
+        route,
+        viewport,
+        note: message,
+        context_summary: {
+          theme:
+            typeof document !== 'undefined'
+              ? (document.documentElement?.dataset?.theme ?? null)
+              : null,
+        },
+      }).catch(() => {});
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof SeedApiError && error.status === 409 && error.code === 'workspace_changed') {
@@ -98,13 +134,15 @@ export default function FeedbackDialog({ send }: { send: SendFeedback }) {
   }
 
   return <>
-    <button ref={trigger} className="btn feedback-entry" type="button" aria-haspopup="dialog"
+    <button ref={trigger} className={triggerClassName} type="button" aria-haspopup="dialog"
+      data-testid={triggerTestId}
+      title={t('shell.feedback')}
       aria-label={t('shell.feedback')}
       aria-controls={id} aria-expanded={open} onClick={() => {
         dialog.current?.showModal();
         setOpen(true);
         tabButtons.current[0]?.focus();
-      }}>{t('shell.feedback')}<span className="feedback-entry-icon" aria-hidden="true">✉</span></button>
+      }}><span className={triggerLabelClassName}>{t('shell.feedback')}</span><span className={triggerLabelClassName ? undefined : 'feedback-entry-icon'} aria-hidden="true">✉</span></button>
     <dialog ref={dialog} className="feedback-dialog" id={id} aria-labelledby={id + '-title'}
       onClose={() => {
         setOpen(false);

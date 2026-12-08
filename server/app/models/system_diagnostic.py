@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Index, Integer, String, func
+from sqlalchemy import Boolean, DateTime, Index, Integer, String, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -25,6 +25,7 @@ class SystemDiagnostic(Base):
         Index("ix_sys_diag_source_task", "source_task_id"),
         Index("ix_sys_diag_release_created", "release_sha", "created_at"),
         Index("ix_sys_diag_exp_variant", "experiment_id", "variant", "created_at"),
+        Index("ix_sys_diag_is_eval_created", "is_eval", "created_at"),
     )
 
     CATEGORY_EXAM_GENERATION = "exam_generation"
@@ -53,6 +54,7 @@ class SystemDiagnostic(Base):
     severity: Mapped[str] = mapped_column(String(16), default="info")
     correlation_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     workspace_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    is_eval: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     source_task_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     provider: Mapped[str | None] = mapped_column(String(64), nullable=True)

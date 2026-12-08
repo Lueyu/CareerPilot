@@ -1,12 +1,12 @@
 """Authenticated product feedback shared by the native API and registered gateway."""
 import hashlib
 from datetime import timedelta
-from typing import Annotated
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -139,3 +139,91 @@ class FeedbackRoute(APIRoute):
 
 
 Database = Annotated[AsyncSession, Depends(get_session)]
+
+
+class FeedbackSnapshotInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    source_kind: Literal["chat_dislike", "chat_like", "global_feedback", "exam_ambiguity"]
+    session_id: int | None = None
+    message_id: int | None = None
+    trace_id: str | None = Field(default=None, max_length=128)
+    route: str = Field(min_length=1, max_length=255)
+    viewport: str = Field(min_length=3, max_length=32)
+    reason_tag: str | None = Field(default=None, max_length=48)
+    note: str | None = Field(default=None, max_length=2000)
+    context_summary: dict[str, Any] = Field(default_factory=dict)
+
+
+async def persist_feedback_snapshot(
+    session: AsyncSession,
+    *,
+    workspace: Any,
+    payload: FeedbackSnapshotInput,
+    commit: bool = True,
+):
+    """Persist one redacted `EvalFeedbackSnapshot` row into the unified defect pool."""
+    from app.ai.telemetry.diagnostics import redact_sensitive_payload, redact_sensitive_text
+    from app.models.eval import EvalFeedbackSnapshot
+    from app.models.study_chat import StudyMessage, StudySession
+
+    resolved_trace_id = (payload.trace_id or "").strip()[:128] or None
+    resolved_session_id = payload.session_id if isinstance(payload.session_id, int) and payload.session_id > 0 else None
+
+    if payload.message_id is not None and (resolved_trace_id is None or resolved_session_id is None):
+        msg_row = await session.scalar(
+            select(StudyMessage)
+            .join(StudySession, StudyMessage.session_id == StudySession.id)
+            .where(
+                StudyMessage.id == payload.message_id,
+                StudySession.workspace_id == workspace.id,
+            )
+        )
+        if msg_row is not None:
+            if resolved_session_id is None:
+                resolved_session_id = msg_row.session_id
+            if resolved_trace_id is None and isinstance(msg_row.coach, dict):
+                trace_meta = msg_row.coach.get("trace")
+                if isinstance(trace_meta, dict):
+                    raw_tid = (
+                        trace_meta.get("otel_trace_id")
+                        or trace_meta.get("trace_id")
+                        or trace_meta.get("correlation_id")
+                    )
+                    if raw_tid:
+                        resolved_trace_id = str(raw_tid).strip()[:128] or None
+
+    raw_ctx = dict(payload.context_summary or {})
+    if resolved_session_id is not None and "session_id" not in raw_ctx:
+        raw_ctx["session_id"] = resolved_session_id
+    safe_ctx = redact_sensitive_payload(raw_ctx, max_str_bytes=2048)
+    if not isinstance(safe_ctx, dict):
+        safe_ctx = {}
+    if resolved_session_id is not None and isinstance(resolved_session_id, int):
+        safe_ctx["session_id"] = resolved_session_id
+
+    safe_note: str | None = None
+    if payload.note:
+        cleaned = redact_sensitive_text(payload.note, max_bytes=2000).strip()
+        safe_note = cleaned[:2000] or None
+
+    row = EvalFeedbackSnapshot(
+        workspace_id=workspace.id,
+        is_eval=bool(getattr(workspace, "is_eval", False)),
+        source_kind=payload.source_kind,
+        session_id=resolved_session_id,
+        message_id=payload.message_id if isinstance(payload.message_id, int) and payload.message_id > 0 else None,
+        trace_id=resolved_trace_id,
+        route=payload.route[:255],
+        viewport=payload.viewport[:32],
+        reason_tag=(payload.reason_tag[:48] if payload.reason_tag else None),
+        note=safe_note,
+        context_summary=safe_ctx,
+        status="NEW",
+    )
+    session.add(row)
+    await session.flush()
+    if commit:
+        await session.commit()
+        await session.refresh(row)
+    return row

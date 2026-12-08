@@ -1,9 +1,10 @@
 """私有模型预算预留（reserve）与幂等原子结算（settle）账本（E2）。"""
 from __future__ import annotations
 
-from app.ai.llm.presets import normalize_base_url
+from app.ai.llm.presets import find_eval_reference_price, normalize_base_url
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
+import os
 import sys
 from typing import Any
 from uuid import uuid4
@@ -41,7 +42,10 @@ async def _load_ui_billing(db) -> dict[str, Any] | None:
 async def billing_today_spent_cny(db) -> float:
     day = _pkg().now().astimezone(CHINA).date()
     spent = await db.scalar(
-        select(func.coalesce(func.sum(PrivateModelCall.charged_nano_cny), 0)).where(PrivateModelCall.day == day)
+        select(func.coalesce(func.sum(PrivateModelCall.charged_nano_cny), 0)).where(
+            PrivateModelCall.day == day,
+            PrivateModelCall.is_eval.is_(False),
+        )
     )
     if not isinstance(spent, (int, float)) or isinstance(spent, bool):
         return 0.0
@@ -102,7 +106,33 @@ async def reserve(
 
             ui_billing = await _load_ui_billing(db)
             resolved = resolve_model_billing(cfg, settings, ui_billing=ui_billing, override=billing_override)
-            if resolved.price_source == "missing":
+
+            from app.models.auth import AuthAccount
+            from app.models.workspace import Workspace
+
+            ws_row = (
+                await db.execute(
+                    select(Workspace.owner_account_id, Workspace.is_eval).where(Workspace.id == scope.workspace_id)
+                )
+            ).one_or_none()
+            ws_is_eval = bool(ws_row[1]) if ws_row is not None else False
+            ws_owner_account_id = ws_row[0] if ws_row is not None else None
+
+            effective_billing_mode = resolved.billing_mode
+            effective_input_price = resolved.input_cny_per_million
+            effective_output_price = resolved.output_cny_per_million
+            effective_daily_budget_cny = resolved.daily_budget_cny
+
+            if ws_is_eval:
+                eval_budget = (os.environ.get("EVAL_DAILY_BUDGET_CNY") or "300").strip() or "300"
+                if not (billing_override and isinstance(billing_override.daily_budget_cny, str) and billing_override.daily_budget_cny.strip()):
+                    effective_daily_budget_cny = eval_budget
+                if resolved.price_source in {"missing", "auto_token_only"}:
+                    eval_ref = find_eval_reference_price(cfg.get("model"), fallback=True)
+                    effective_billing_mode = "metered"
+                    effective_input_price = eval_ref["input_cny_per_million"]
+                    effective_output_price = eval_ref["output_cny_per_million"]
+            elif resolved.price_source == "missing":
                 raise BudgetPolicyError("MODEL_PRICE_REQUIRED", status=503, context=model_ctx)
 
             eff_account_id: int | None = (
@@ -111,18 +141,13 @@ async def reserve(
                 else (cfg.get("account_id") if type(cfg.get("account_id")) is int else None)
             )
             if eff_account_id is None:
-                from app.models.auth import AuthAccount
-                from app.models.workspace import Workspace
-
-                eff_account_id = await db.scalar(
-                    select(Workspace.owner_account_id).where(Workspace.id == scope.workspace_id)
-                )
+                eff_account_id = ws_owner_account_id
                 if eff_account_id is None:
                     eff_account_id = await db.scalar(
                         select(AuthAccount.id).where(AuthAccount.workspace_id == scope.workspace_id)
                     )
 
-            if resolved.billing_mode == "token_only":
+            if effective_billing_mode == "token_only":
                 db.add(
                     PrivateModelCall(
                         id=call_id,
@@ -142,13 +167,14 @@ async def reserve(
                         charged_nano_cny=0,
                         state="RESERVED",
                         billing_mode="token_only",
+                        is_eval=ws_is_eval,
                     )
                 )
                 return call_id
 
-            input_price = money(resolved.input_cny_per_million)
-            output_price = money(resolved.output_cny_per_million)
-            daily_limit = money(resolved.daily_budget_cny)
+            input_price = money(effective_input_price)
+            output_price = money(effective_output_price)
+            daily_limit = money(effective_daily_budget_cny)
             if daily_limit <= 0:
                 raise BudgetPolicyError("DAILY_BUDGET_REQUIRED", status=503, context=model_ctx)
             reserved = cost(input_ceiling, max_tokens, input_price, output_price)
@@ -157,14 +183,15 @@ async def reserve(
             retry_after = max(1, int((reset - clock).total_seconds()) + 1)
             spent = await db.scalar(
                 select(func.coalesce(func.sum(PrivateModelCall.charged_nano_cny), 0)).where(
-                    PrivateModelCall.day == day
+                    PrivateModelCall.day == day,
+                    PrivateModelCall.is_eval.is_(ws_is_eval),
                 )
             )
             if spent + reserved > daily_limit:
                 raise BudgetPolicyError(
                     "DAILY_BUDGET_EXHAUSTED",
                     retry_after=retry_after,
-                    context={**model_ctx, "daily_budget_cny": resolved.daily_budget_cny},
+                    context={**model_ctx, "daily_budget_cny": effective_daily_budget_cny},
                 )
             if cfg.get("source") == "shared" and cfg.get("daily_limit_cny"):
                 ws_daily_limit = money(str(cfg["daily_limit_cny"]))
@@ -178,6 +205,7 @@ async def reserve(
                 ws_spent = await db.scalar(
                     select(func.coalesce(func.sum(PrivateModelCall.charged_nano_cny), 0)).where(
                         PrivateModelCall.day == day,
+                        PrivateModelCall.is_eval.is_(ws_is_eval),
                         tenant_scope_clause,
                     )
                 )
@@ -206,6 +234,7 @@ async def reserve(
                     charged_nano_cny=reserved,
                     state="RESERVED",
                     billing_mode="metered",
+                    is_eval=ws_is_eval,
                 )
             )
     except SQLAlchemyError:
