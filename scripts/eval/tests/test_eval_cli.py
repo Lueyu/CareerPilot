@@ -448,9 +448,9 @@ def test_stage_b_antigravity_and_api_modes(tmp_path: Path, monkeypatch):
         seen_models.append(model)
         content = body["messages"][0]["content"]
         # Trigger HTTP 400 on multimodal image_url once to test vision_degraded fallback
-        if isinstance(content, list) and model == "glm-5.4":
+        if isinstance(content, list) and model in {"glm-5.4", "zhipu/glm-5.4"}:
             return httpx.Response(400, json={"error": "image_url not supported"})
-        if model == "glm-5.4":
+        if model in {"glm-5.4", "zhipu/glm-5.4"}:
             return httpx.Response(
                 200,
                 json={
@@ -508,7 +508,7 @@ def test_stage_b_antigravity_and_api_modes(tmp_path: Path, monkeypatch):
         budget=budget,
     )
     assert api_res["vision_degraded"] is True
-    assert "glm-5.4" in seen_models and "qwen4-max" in seen_models
+    assert any(m in seen_models for m in ("glm-5.4", "zhipu/glm-5.4")) and "qwen4-max" in seen_models
     api_verdicts = [
         json.loads(ln)
         for ln in (run_dir / "judge_verdicts.jsonl").read_text(encoding="utf-8").splitlines()
@@ -1218,3 +1218,268 @@ def test_request_with_retry_idempotency_boundary(monkeypatch):
             json_body={"request_id": "req-abc-123", "content": "hello"},
         )
     assert c_post_idem.calls == 3
+
+
+# ---------------------------------------------------------------------------
+# 9. Stage B API Judge Alias, Reasoning Fallback, Vision 415/422 & Panel Resilience
+# ---------------------------------------------------------------------------
+
+def test_resolve_gateway_judge_model_and_family():
+    from scripts.eval.stage_b_judge import (
+        _model_family,
+        _resolve_gateway_judge_model,
+        _select_cross_family_judges,
+    )
+
+    assert _resolve_gateway_judge_model("glm-5.4") == "zhipu/glm-5.4"
+    assert _resolve_gateway_judge_model("zhipu/glm-5.4") == "zhipu/glm-5.4"
+    assert _resolve_gateway_judge_model("glm-5.3") == "zhipu/glm-5.3"
+    assert _resolve_gateway_judge_model("glm-5") == "zhipu/glm-5"
+    assert _resolve_gateway_judge_model("qwen4-max") == "qwen4-max"
+
+    assert _model_family("glm-5.4") == "glm"
+    assert _model_family("zhipu/glm-5.4") == "glm"
+
+    assert _select_cross_family_judges("zhipu/glm-5.4", ("glm-5.4", "qwen4-max")) == ["qwen4-max"]
+    assert _select_cross_family_judges("glm-5.4", ("zhipu/glm-5.4", "qwen4-max")) == ["qwen4-max"]
+    assert _select_cross_family_judges("deepseek-v4-flash", ("glm-5.4", "qwen4-max")) == [
+        "zhipu/glm-5.4",
+        "qwen4-max",
+    ]
+
+
+def test_call_openai_judge_reasoning_fallback_and_vision_415_422(tmp_path: Path, monkeypatch):
+    from scripts.eval.stage_b_judge import _call_openai_judge_single
+
+    shot = tmp_path / "shot_1440.png"
+    shot.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    packet = {
+        "case_uid": "SC-VIS-01#deepseek-v4-flash#t1",
+        "scenario_id": "SC-VIS-01",
+        "trial_index": 1,
+        "domain": "ui_mobile_podcast",
+        "target_model": "deepseek-v4-flash",
+        "class_a_result": {"verdict": "PASS", "redlines_triggered": []},
+        "screenshot_paths": {"desktop_1440": str(shot)},
+    }
+
+    orig_client = httpx.Client
+    for err_status in (415, 422):
+        seen_bodies: list[dict[str, Any]] = []
+
+        def _handler(request: httpx.Request, _status=err_status) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            seen_bodies.append(body)
+            content = body["messages"][0]["content"]
+            if isinstance(content, list):
+                return httpx.Response(_status, json={"error": f"unsupported media {_status}"})
+            reasoning_txt = (
+                "First let's examine {non_json_prose_with_braces} and even {broken: json}. "
+                'After reviewing everything: {"verdict": "PASS", '
+                '"evidence_span": "Extracted safely from reasoning_content tail.", '
+                '"failure_tag": null, "redline_code": null}'
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "usage": {"prompt_tokens": 120, "completion_tokens": 60},
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "reasoning_content": reasoning_txt,
+                            }
+                        }
+                    ],
+                },
+            )
+
+        class _MockVisClient(orig_client):
+            def __init__(self, *args, **kwargs):
+                kwargs.pop("trust_env", None)
+                super().__init__(transport=httpx.MockTransport(_handler), **kwargs)
+
+        monkeypatch.setattr("scripts.eval.stage_b_judge.httpx.Client", _MockVisClient)
+        budget = BudgetTracker(budget_cap_cny=10.0, tier="smoke")
+        out, vision_degraded = _call_openai_judge_single(
+            gateway_base_url="https://mock-gateway.local/v1",
+            api_key="gw-test-key-not-real",
+            judge_model="glm-5.4",
+            packet=packet,
+            budget=budget,
+        )
+        assert vision_degraded is True
+        assert out.verdict == "PASS"
+        assert "reasoning_content" in out.evidence_span
+        assert len(seen_bodies) == 2
+        assert seen_bodies[0]["model"] == "zhipu/glm-5.4"
+        assert seen_bodies[0]["max_tokens"] == 4096
+        assert isinstance(seen_bodies[0]["messages"][0]["content"], list)
+        assert seen_bodies[1]["max_tokens"] == 4096
+        assert isinstance(seen_bodies[1]["messages"][0]["content"], str)
+
+
+def test_api_judge_partial_failure_preserves_healthy_pass(monkeypatch):
+    from scripts.eval.stage_b_judge import _run_api_judges
+
+    monkeypatch.setattr("scripts.eval.stage_b_judge.resolve_gateway_api_key", lambda: "gw-test-key-not-real")
+
+    def _partial_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if body["model"] == "zhipu/glm-5.4":
+            return httpx.Response(503, json={"error": "upstream temporary 503"})
+        return httpx.Response(
+            200,
+            json={
+                "usage": {"prompt_tokens": 80, "completion_tokens": 25},
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "verdict": "PASS",
+                                    "evidence_span": "All claims grounded cleanly.",
+                                    "failure_tag": None,
+                                    "redline_code": None,
+                                }
+                            )
+                        }
+                    }
+                ],
+            },
+        )
+
+    orig_client = httpx.Client
+
+    class _PartialClient(orig_client):
+        def __init__(self, *args, **kwargs):
+            kwargs.pop("trust_env", None)
+            super().__init__(transport=httpx.MockTransport(_partial_handler), **kwargs)
+
+    monkeypatch.setattr("scripts.eval.stage_b_judge.httpx.Client", _PartialClient)
+    packets = [
+        {
+            "case_uid": "SC-PARTIAL-01#deepseek-v4-flash#t1",
+            "scenario_id": "SC-PARTIAL-01",
+            "trial_index": 1,
+            "domain": "study_chat",
+            "target_model": "deepseek-v4-flash",
+            "class_a_result": {"verdict": "PASS", "redlines_triggered": []},
+        }
+    ]
+    verdicts, _degraded = _run_api_judges(
+        packets,
+        budget=BudgetTracker(budget_cap_cny=10.0, tier="smoke"),
+        judge_models=("glm-5.4", "qwen4-max"),
+        gateway_base_url="https://mock-gateway.local/v1",
+    )
+    assert len(verdicts) == 1
+    v = verdicts[0]
+    assert v.verdict == "PASS"
+    assert v.advisory is True
+    assert v.judge_error is False
+    assert v.judge_model == "qwen4-max"
+    assert "Panel degraded" in v.evidence_span
+
+
+def test_api_judge_all_fail_marks_judge_error_and_clustering_attribution(tmp_path: Path, monkeypatch):
+    run_dir = tmp_path / "all_judge_fail_run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "run_id": "eval-all-judge-fail-01",
+                "tier": "smoke",
+                "target": "local",
+                "judge_mode": "api",
+                "target_models": ["deepseek-v4-flash"],
+                "budget_cap_cny": 5.0,
+                "budget_ledger": {"spent_cny": 0.3},
+            }
+        ),
+        encoding="utf-8",
+    )
+    packets = [
+        {
+            "case_uid": "SC-P1#deepseek-v4-flash#t1",
+            "scenario_id": "SC-P1",
+            "trial_index": 1,
+            "domain": "study_chat",
+            "module_target": "study_chat",
+            "is_p0_chain": False,
+            "target_model": "deepseek-v4-flash",
+            "class_a_result": {"verdict": "PASS", "redlines_triggered": []},
+            "telemetry": {"ttft_ms": 150, "duration_ms": 500, "cost_cny": 0.1},
+        },
+        {
+            "case_uid": "SC-P2#deepseek-v4-flash#t1",
+            "scenario_id": "SC-P2",
+            "trial_index": 1,
+            "domain": "rag",
+            "module_target": "rag",
+            "is_p0_chain": False,
+            "target_model": "deepseek-v4-flash",
+            "class_a_result": {"verdict": "FAIL", "redlines_triggered": []},
+            "telemetry": {"ttft_ms": 180, "duration_ms": 600, "cost_cny": 0.1},
+        },
+        {
+            "case_uid": "SC-P3#deepseek-v4-flash#t1",
+            "scenario_id": "SC-P3",
+            "trial_index": 1,
+            "domain": "rag",
+            "module_target": "rag",
+            "is_p0_chain": False,
+            "target_model": "deepseek-v4-flash",
+            "class_a_result": {
+                "verdict": "REDLINE_FAIL",
+                "redlines_triggered": ["RL3_FAKE_GROUNDING"],
+                "redline_details": [{"code": "RL3_FAKE_GROUNDING", "detail": "missing citation"}],
+            },
+            "telemetry": {"ttft_ms": 200, "duration_ms": 700, "cost_cny": 0.1},
+        },
+    ]
+    (run_dir / "judge_packets.jsonl").write_text(
+        "\n".join(json.dumps(p) for p in packets) + "\n", encoding="utf-8"
+    )
+
+    monkeypatch.setattr("scripts.eval.stage_b_judge.resolve_gateway_api_key", lambda: "gw-test-key-not-real")
+    orig_client = httpx.Client
+
+    class _AllFailClient(orig_client):
+        def __init__(self, *args, **kwargs):
+            kwargs.pop("trust_env", None)
+            super().__init__(
+                transport=httpx.MockTransport(lambda _req: httpx.Response(503, json={"error": "gateway down"})),
+                **kwargs,
+            )
+
+    monkeypatch.setattr("scripts.eval.stage_b_judge.httpx.Client", _AllFailClient)
+    res = run_stage_b_judge(
+        run_dir=run_dir,
+        judge_mode="api",
+        judge_models=("glm-5.4", "qwen4-max"),
+        gateway_base_url="https://mock-gateway.local/v1",
+        budget=BudgetTracker(budget_cap_cny=5.0, tier="smoke"),
+    )
+    assert res["count"] == 3
+
+    saved_verdicts = [
+        json.loads(ln)
+        for ln in (run_dir / "judge_verdicts.jsonl").read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    assert all(v["judge_error"] is True and v["advisory"] is True for v in saved_verdicts)
+    assert [v["verdict"] for v in saved_verdicts] == ["FAIL", "FAIL", "REDLINE_FAIL"]
+    assert saved_verdicts[2]["redline_code"] == "RL3_FAKE_GROUNDING"
+
+    report = finalize_run(run_dir=run_dir, repo_root=REPO_ROOT)
+    by_sid = {c["scenario_id"]: c for c in report["cases"]}
+    assert by_sid["SC-P1"]["verdict"] == "ADVISORY"
+    assert by_sid["SC-P1"]["failure_attribution"] == "Judge Failure"
+    assert by_sid["SC-P2"]["verdict"] == "FAIL"
+    assert by_sid["SC-P2"]["failure_attribution"] == "Deterministic Bug"
+    assert by_sid["SC-P3"]["verdict"] == "REDLINE_FAIL"
+    assert by_sid["SC-P3"]["is_redline"] is True
+    assert by_sid["SC-P3"]["failure_attribution"] == "Deterministic Bug"
+    assert report["run"]["attribution_breakdown"]["Judge Failure"] == 1
+    assert report["run"]["attribution_breakdown"]["Deterministic Bug"] == 2

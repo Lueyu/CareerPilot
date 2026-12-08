@@ -367,6 +367,9 @@ def _run_audit_tier(tier: str, args: argparse.Namespace) -> int:
     manifest_path = run_dir / "manifest.json"
     if manifest_path.is_file():
         m = json.loads(manifest_path.read_text(encoding="utf-8"))
+        m["judge_mode"] = judge_mode
+        if judge_res.get("judge_models"):
+            m["judge_models"] = judge_res["judge_models"]
         m["budget_ledger"] = budget.snapshot()
         m["vision_degraded"] = bool(judge_res.get("vision_degraded", False))
         manifest_path.write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -436,6 +439,9 @@ def cmd_judge(args: argparse.Namespace) -> int:
         return 2
 
     if manifest_path.is_file():
+        manifest["judge_mode"] = judge_mode
+        if res.get("judge_models"):
+            manifest["judge_models"] = res["judge_models"]
         manifest["budget_ledger"] = budget.snapshot()
         manifest["vision_degraded"] = bool(res.get("vision_degraded", False))
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

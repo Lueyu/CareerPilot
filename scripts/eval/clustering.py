@@ -112,7 +112,7 @@ def _attribute_failure(
         return None
     if packet.get("infra_error") or final_verdict == "INFRA_ERROR":
         return "Infra-Env"
-    if verdict_row and verdict_row.get("advisory") and (packet.get("class_a_result") or {}).get("verdict") == "PASS":
+    if verdict_row and (verdict_row.get("judge_error") or verdict_row.get("advisory")) and (packet.get("class_a_result") or {}).get("verdict") == "PASS":
         return "Judge Failure"
     if len(chain_verdicts) >= 2:
         pass_cnt = sum(1 for v in chain_verdicts if v == "PASS")
