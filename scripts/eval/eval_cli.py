@@ -38,7 +38,7 @@ from scripts.eval.config import (
     resolve_gateway_base_url,
 )
 from scripts.eval.l1_runner import run_l1
-from scripts.eval.l2_simulator import run_single_job, switch_eval_workspace_model
+from scripts.eval.l2_simulator import build_infra_error_packet, run_single_job, switch_eval_workspace_model
 from scripts.eval.scenarios import build_execution_matrix, catalog_sha256
 from scripts.eval.stage_b_judge import JudgeConfigurationError, run_stage_b_judge
 
@@ -123,6 +123,28 @@ def _flush_stage_a_artifacts(
     )
 
 
+def _load_checkpoint_packets(ckpt_path: Path) -> tuple[list[dict[str, Any]], set[tuple[str, str, int]], float]:
+    """Load deduplicated completed packets from `judge_packets.ckpt.jsonl` for resume."""
+    if not ckpt_path.is_file():
+        return [], set(), 0.0
+    by_key: dict[tuple[str, str, int], dict[str, Any]] = {}
+    for raw_line in ckpt_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            pkt = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(pkt, dict) or not pkt.get("scenario_id") or not pkt.get("target_model"):
+            continue
+        key = (str(pkt["scenario_id"]), str(pkt["target_model"]), int(pkt.get("trial_index") or 1))
+        by_key[key] = pkt
+    packets = list(by_key.values())
+    spent = sum(float((p.get("telemetry") or {}).get("cost_cny") or 0.0) for p in packets)
+    return packets, set(by_key.keys()), round(spent, 6)
+
+
 def _execute_stage_a(
     *,
     tier: str,
@@ -136,6 +158,8 @@ def _execute_stage_a(
     run_dir.mkdir(parents=True, exist_ok=True)
     screenshots_dir = run_dir / "screenshots"
     screenshots_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_path = run_dir / "judge_packets.ckpt.jsonl"
+    manifest_path = run_dir / "manifest.json"
 
     target_models = (
         [m.strip() for m in str(args.target_models).split(",") if m.strip()]
@@ -162,29 +186,75 @@ def _execute_stage_a(
     if getattr(args, "skip_l3", False):
         skipped_layers.append("L3")
 
-    l1_summary = run_l1(
-        tier,
-        repo_root=REPO_ROOT,
-        domain_filter=domain_filter,
-        skip_l1=bool(getattr(args, "skip_l1", False)),
+    resume_requested = bool(getattr(args, "resume", False)) or (
+        bool(getattr(args, "run_dir", None)) and ckpt_path.is_file()
     )
+    packets: list[dict[str, Any]] = []
+    completed_keys: set[tuple[str, str, int]] = set()
+    prior_manifest: dict[str, Any] = {}
+    if manifest_path.is_file():
+        try:
+            prior_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            prior_manifest = {}
 
-    jobs = build_execution_matrix(
+    if resume_requested and ckpt_path.is_file():
+        packets, completed_keys, ckpt_spent = _load_checkpoint_packets(ckpt_path)
+        manifest_spent = float(((prior_manifest.get("budget_ledger") or {}).get("spent_cny")) or 0.0)
+        budget.spent_cny = round(max(ckpt_spent, manifest_spent), 6)
+
+    if resume_requested and prior_manifest.get("l1_summary") and not getattr(args, "skip_l1", False):
+        l1_summary = prior_manifest["l1_summary"]
+    else:
+        l1_summary = run_l1(
+            tier,
+            repo_root=REPO_ROOT,
+            domain_filter=domain_filter,
+            skip_l1=bool(getattr(args, "skip_l1", False)),
+        )
+
+    all_jobs = build_execution_matrix(
         tier=tier,
         target_models=target_models,
         scenario_ids=scenario_ids,
         domain_filter=domain_filter,
         skip_l3=bool(getattr(args, "skip_l3", False)),
     )
+    total_jobs = len(all_jobs)
+
+    if completed_keys:
+        jobs = [
+            j
+            for j in all_jobs
+            if (str(j["scenario_id"]), str(j["target_model"]), int(j["trial_index"])) not in completed_keys
+        ]
+        print(
+            f"[eval] resumed {len(packets)}/{total_jobs} jobs from {ckpt_path} (spend=¥{budget.spent_cny:.2f}, remaining={len(jobs)})",
+            file=sys.stderr,
+            flush=True,
+        )
+    else:
+        jobs = all_jobs
 
     # Group jobs by target_model so Eval Workspace model switching is deterministic & thread-safe
     jobs_by_model: dict[str, list[dict[str, Any]]] = {}
     for j in jobs:
         jobs_by_model.setdefault(str(j["target_model"]), []).append(j)
 
-    packets: list[dict[str, Any]] = []
     aborted = False
     abort_reason = ""
+
+    def _record_ckpt(pkt: dict[str, Any]) -> None:
+        packets.append(pkt)
+        with ckpt_path.open("a", encoding="utf-8", newline="\n") as ckpt_fh:
+            ckpt_fh.write(json.dumps(pkt, ensure_ascii=False) + "\n")
+            ckpt_fh.flush()
+        passed_flag = bool((pkt.get("class_a_result") or {}).get("passed"))
+        print(
+            f"[eval] {len(packets)}/{total_jobs} {pkt['scenario_id']}@{pkt['target_model']} k={pkt['trial_index']} passed={passed_flag} spend=¥{budget.spent_cny:.2f}",
+            file=sys.stderr,
+            flush=True,
+        )
 
     try:
         for model_id, model_jobs in jobs_by_model.items():
@@ -193,7 +263,7 @@ def _execute_stage_a(
             if cfg.concurrency <= 1:
                 for job in model_jobs:
                     pkt = run_single_job(job, cfg=cfg, budget=budget, screenshots_dir=screenshots_dir)
-                    packets.append(pkt)
+                    _record_ckpt(pkt)
             else:
                 with ThreadPoolExecutor(max_workers=cfg.concurrency) as pool:
                     fut_map = {
@@ -201,8 +271,14 @@ def _execute_stage_a(
                         for job in model_jobs
                     }
                     for fut in as_completed(fut_map):
-                        pkt = fut.result()
-                        packets.append(pkt)
+                        job = fut_map[fut]
+                        try:
+                            pkt = fut.result()
+                        except BudgetExceededError:
+                            raise
+                        except Exception as exc:
+                            pkt = build_infra_error_packet(job, exc)
+                        _record_ckpt(pkt)
     except BudgetExceededError as exc:
         aborted = True
         abort_reason = str(exc)
@@ -636,6 +712,7 @@ def _add_common_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--concurrency", type=int, default=None, help="Worker concurrency (ECS max 2)")
     p.add_argument("--run-id", default=None)
     p.add_argument("--run-dir", default=None)
+    p.add_argument("--resume", action="store_true", help="Resume Stage A from judge_packets.ckpt.jsonl in --run-dir")
     p.add_argument("--skip-l1", action="store_true")
     p.add_argument("--skip-l3", action="store_true")
     p.add_argument("--target-models", default=None, help="Comma-separated target models")

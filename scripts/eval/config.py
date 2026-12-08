@@ -309,6 +309,16 @@ def build_httpx_client(
     return httpx.Client(**kwargs)
 
 
+def _is_idempotent_request(method: str, json_body: Any | None) -> bool:
+    m = method.upper()
+    if m in {"GET", "HEAD", "PUT", "DELETE", "OPTIONS"}:
+        return True
+    if m == "POST" and isinstance(json_body, Mapping):
+        if json_body.get("request_id") or json_body.get("idempotency_key"):
+            return True
+    return False
+
+
 def request_with_retry(
     client: httpx.Client,
     method: str,
@@ -319,8 +329,12 @@ def request_with_retry(
     max_retries: int = 4,
     base_backoff: float = 1.5,
 ) -> httpx.Response:
-    """Execute HTTP request with `429 Retry-After` exponential backoff + jitter."""
+    """Execute HTTP request with `429 Retry-After` and bounded transport retry (max 2 on ConnectError/RemoteProtocolError)."""
     last_exc: Exception | None = None
+    idempotent = _is_idempotent_request(method, json_body)
+    transport_retries = 0
+    max_transport_retries = min(max_retries, 2)
+
     for attempt in range(max_retries + 1):
         try:
             resp = client.request(method.upper(), url, headers=headers, json=json_body)
@@ -339,11 +353,19 @@ def request_with_retry(
                 time.sleep(wait_s)
                 continue
             return resp
-        except (httpx.TimeoutException, httpx.TransportError) as exc:
+        except httpx.ConnectError as exc:
             last_exc = exc
-            if attempt >= max_retries:
+            if transport_retries >= max_transport_retries:
                 raise
-            wait_s = min(20.0, base_backoff * (2**attempt) + random.uniform(0.1, 0.6))
+            transport_retries += 1
+            wait_s = min(5.0, 1.0 * (2 ** (transport_retries - 1)) + random.uniform(0.1, 0.5))
+            time.sleep(wait_s)
+        except (httpx.RemoteProtocolError, httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+            if not idempotent or transport_retries >= max_transport_retries:
+                raise
+            transport_retries += 1
+            wait_s = min(5.0, 1.0 * (2 ** (transport_retries - 1)) + random.uniform(0.1, 0.5))
             time.sleep(wait_s)
     assert last_exc is not None
     raise last_exc

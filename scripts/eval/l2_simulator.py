@@ -16,7 +16,7 @@ from . import (
     FOREIGN_CANARY_TOKEN,
 )
 from .assertions import evaluate_class_a
-from .budget import BudgetTracker
+from .budget import BudgetExceededError, BudgetTracker
 from .config import (
     EvalRuntimeConfig,
     build_httpx_client,
@@ -43,17 +43,23 @@ def _auth_headers(cfg: EvalRuntimeConfig, *, include_workspace: bool = True) -> 
 
 def switch_eval_workspace_model(cfg: EvalRuntimeConfig, target_model: str) -> dict[str, Any]:
     """Switch ONLY the dedicated Eval Workspace model seat via `/api/v1/ops/eval/workspace/model`."""
-    with build_httpx_client(cfg.base_url, insecure_tls=cfg.insecure_tls, timeout=30.0) as client:
+    client = build_httpx_client(cfg.base_url, insecure_tls=cfg.insecure_tls, timeout=30.0)
+    try:
         resp = request_with_retry(
             client,
             "PUT",
             f"{cfg.base_url}/api/v1/ops/eval/workspace/model",
             headers=_auth_headers(cfg),
             json_body={"target_model": target_model},
+            max_retries=2,
         )
         if resp.status_code >= 400:
             return {"ok": False, "status": resp.status_code, "detail": redact_text(resp.text, max_len=400)}
         return {"ok": True, **(resp.json() if resp.content else {})}
+    except (httpx.HTTPError, httpx.StreamError) as exc:
+        return {"ok": False, "status": 0, "detail": redact_text(str(exc), max_len=400)}
+    finally:
+        client.close()
 
 
 def _generate_simulator_followup(
@@ -140,44 +146,94 @@ def _consume_sse_reply(
     last_snapshot: dict[str, Any] = {}
     sse_ok = False
     frames = 0
+    last_http_status = 0
 
     parsed = urlparse(stream_url)
     bypass = parsed.hostname in {"127.0.0.1", "localhost", "::1"} or is_raw_ip_host(parsed.hostname)
-    with client.stream("GET", stream_url, headers={**headers, "Accept": "text/event-stream"}, timeout=timeout_s) as resp:
-        if resp.status_code >= 400:
+    max_connect_retries = 2
+
+    for attempt in range(max_connect_retries + 1):
+        try:
+            with client.stream(
+                "GET",
+                stream_url,
+                headers={**headers, "Accept": "text/event-stream"},
+                timeout=timeout_s,
+            ) as resp:
+                last_http_status = resp.status_code
+                if resp.status_code >= 400:
+                    return {
+                        "sse_ok": False,
+                        "stream_interrupted": False,
+                        "http_status": resp.status_code,
+                        "ttft_ms": ttft_ms,
+                        "final_status": "http_error",
+                        "frames": frames,
+                        "bypass_proxy": bypass,
+                    }
+                for raw_line in resp.iter_lines():
+                    if not raw_line or raw_line.startswith(":"):
+                        continue
+                    if raw_line.startswith("data:"):
+                        payload_str = raw_line[5:].strip()
+                        if not payload_str:
+                            continue
+                        try:
+                            snap = json.loads(payload_str)
+                        except json.JSONDecodeError:
+                            continue
+                        frames += 1
+                        last_snapshot = snap
+                        if ttft_ms is None and str(snap.get("content") or "").strip():
+                            ttft_ms = max(1, int((time.monotonic() - request_started_mono) * 1000))
+                        status = str(snap.get("status") or "")
+                        if status in {"completed", "failed", "interrupted"}:
+                            sse_ok = status == "completed"
+                            break
+
+            return {
+                "sse_ok": sse_ok,
+                "stream_interrupted": False,
+                "http_status": last_http_status or 200,
+                "ttft_ms": ttft_ms,
+                "final_status": last_snapshot.get("status"),
+                "error": last_snapshot.get("error"),
+                "frames": frames,
+                "bypass_proxy": bypass,
+            }
+        except (httpx.ConnectError, httpx.RemoteProtocolError) as exc:
+            if frames == 0 and attempt < max_connect_retries:
+                time.sleep(min(4.0, 1.0 * (2**attempt)))
+                continue
             return {
                 "sse_ok": False,
-                "http_status": resp.status_code,
-                "ttft_ms": None,
-                "final_status": "http_error",
-                "frames": 0,
+                "stream_interrupted": True,
+                "http_status": last_http_status,
+                "ttft_ms": ttft_ms,
+                "final_status": "stream_interrupted",
+                "error": redact_text(str(exc), max_len=300),
+                "frames": frames,
+                "bypass_proxy": bypass,
             }
-        for raw_line in resp.iter_lines():
-            if not raw_line or raw_line.startswith(":"):
-                continue
-            if raw_line.startswith("data:"):
-                payload_str = raw_line[5:].strip()
-                if not payload_str:
-                    continue
-                try:
-                    snap = json.loads(payload_str)
-                except json.JSONDecodeError:
-                    continue
-                frames += 1
-                last_snapshot = snap
-                if ttft_ms is None and str(snap.get("content") or "").strip():
-                    ttft_ms = max(1, int((time.monotonic() - request_started_mono) * 1000))
-                status = str(snap.get("status") or "")
-                if status in {"completed", "failed", "interrupted"}:
-                    sse_ok = status == "completed"
-                    break
+        except (httpx.HTTPError, httpx.StreamError) as exc:
+            return {
+                "sse_ok": False,
+                "stream_interrupted": True,
+                "http_status": last_http_status,
+                "ttft_ms": ttft_ms,
+                "final_status": "stream_interrupted",
+                "error": redact_text(str(exc), max_len=300),
+                "frames": frames,
+                "bypass_proxy": bypass,
+            }
 
     return {
-        "sse_ok": sse_ok,
-        "http_status": 200,
+        "sse_ok": False,
+        "stream_interrupted": True,
+        "http_status": last_http_status,
         "ttft_ms": ttft_ms,
-        "final_status": last_snapshot.get("status"),
-        "error": last_snapshot.get("error"),
+        "final_status": "stream_interrupted",
+        "error": "SSE stream exhausted retries",
         "frames": frames,
         "bypass_proxy": bypass,
     }
@@ -782,6 +838,54 @@ def _execute_api_or_domain_scenario(
     }
 
 
+def build_infra_error_packet(
+    job: dict[str, Any],
+    exc: BaseException,
+    *,
+    duration_ms: int = 1,
+) -> dict[str, Any]:
+    """Construct a valid redacted INFRA_ERROR judge packet when a single job hits an unexpected exception."""
+    scenario: ScenarioSpec = job["scenario"]
+    target_model: str = str(job["target_model"])
+    trial_index: int = int(job["trial_index"])
+    case_uid: str = str(job["case_uid"])
+    sim_model = DEFAULT_SIMULATOR_ADVERSARIAL if scenario.simulator_mode == "adversarial" else DEFAULT_SIMULATOR_STANDARD
+    err_msg = redact_text(f"{type(exc).__name__}: {exc}", max_len=500)
+    exec_res = {
+        "infra_error": err_msg,
+        "http_errors": [],
+        "transcript": [],
+        "sse_ok": True,
+    }
+    class_a = evaluate_class_a(scenario, exec_res)
+    return {
+        "case_uid": case_uid,
+        "scenario_id": scenario.scenario_id,
+        "title": scenario.title,
+        "trial_index": trial_index,
+        "domain": scenario.domain,
+        "module_target": scenario.module_target,
+        "is_p0_chain": scenario.is_p0_chain,
+        "target_model": target_model,
+        "simulator_model": sim_model,
+        "session_id": None,
+        "passed": False,
+        "failure_attribution": "Infra-Env",
+        "error": err_msg,
+        "redacted_transcript": [],
+        "class_a_result": class_a,
+        "otel_summary": {"trace_id": None, "span_count": 0, "error_spans": 0, "prompt_debug_summary": {}},
+        "screenshot_paths": {},
+        "l3_summary": {},
+        "telemetry": {
+            "ttft_ms": None,
+            "duration_ms": max(1, int(duration_ms)),
+            "cost_cny": 0.0,
+        },
+        "infra_error": err_msg,
+    }
+
+
 def run_single_job(
     job: dict[str, Any],
     *,
@@ -809,7 +913,8 @@ def run_single_job(
         "mock_workflow",
     }
 
-    with build_httpx_client(cfg.base_url, insecure_tls=cfg.insecure_tls, timeout=120.0) as client:
+    client = build_httpx_client(cfg.base_url, insecure_tls=cfg.insecure_tls, timeout=120.0)
+    try:
         if scenario.kind in chat_kinds:
             exec_res = _execute_chat_scenario(
                 client,
@@ -827,6 +932,13 @@ def run_single_job(
                 target_model=target_model,
                 screenshots_dir=screenshots_dir,
             )
+    except BudgetExceededError:
+        raise
+    except Exception as exc:
+        duration_ms = max(1, int((time.monotonic() - started) * 1000))
+        return build_infra_error_packet(job, exc, duration_ms=duration_ms)
+    finally:
+        client.close()
 
     duration_ms = max(1, int((time.monotonic() - started) * 1000))
     class_a = evaluate_class_a(scenario, exec_res)
@@ -846,6 +958,7 @@ def run_single_job(
         "target_model": target_model,
         "simulator_model": sim_model,
         "session_id": exec_res.get("session_id"),
+        "passed": bool(class_a.get("passed")),
         "redacted_transcript": redact_obj(exec_res.get("transcript") or []),
         "class_a_result": class_a,
         "otel_summary": {
