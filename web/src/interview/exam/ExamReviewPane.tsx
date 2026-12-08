@@ -8,6 +8,8 @@ import { Icon } from "../kit/Icon";
 import { TactileButton } from "../kit/TactileControls";
 import { triggerTactile } from "../kit/tactileFeedback";
 import { CodeDiffView } from "./CodeDiffView";
+import { MobileBottomSheet } from "../mobile/MobileBottomSheet";
+import { useIsMobile } from "../mobile/useMobileViewport";
 import "./exam.css";
 import {
   answered,
@@ -156,11 +158,13 @@ export function ExamReviewPane({
   onClose,
 }: ExamReviewPaneProps) {
   const copy = useCopy();
+  const isMobile = useIsMobile();
   const navigate = useNavigate();
   const [report, setReport] = useState<Report | null>(initialReport);
   const [error, setError] = useState<ErrorLike>(null);
   const [revision, setRevision] = useState(0);
   const [expandedOrder, setExpandedOrder] = useState<number | null>(activeOrderNo ?? null);
+  const [mobileDetailOrder, setMobileDetailOrder] = useState<number | null>(null);
   const [filter, setFilter] = useState<VerdictFilter>("ALL");
   const [skillFilter, setSkillFilter] = useState<string | null>(null);
   const [rescoring, setRescoring] = useState(false);
@@ -672,14 +676,22 @@ export function ExamReviewPane({
                       className="cp-report-item-head cp-report-item-toggle"
                       role="button"
                       tabIndex={0}
-                      aria-expanded={isExpanded}
-                      onClick={() =>
-                        setExpandedOrder((cur) => (cur === item.order_no ? null : item.order_no))
-                      }
+                      aria-expanded={isMobile ? mobileDetailOrder === item.order_no : isExpanded}
+                      onClick={() => {
+                        if (isMobile) {
+                          setMobileDetailOrder(item.order_no);
+                        } else {
+                          setExpandedOrder((cur) => (cur === item.order_no ? null : item.order_no));
+                        }
+                      }}
                       onKeyDown={(ev) => {
                         if (ev.key === "Enter" || ev.key === " ") {
                           ev.preventDefault();
-                          setExpandedOrder((cur) => (cur === item.order_no ? null : item.order_no));
+                          if (isMobile) {
+                            setMobileDetailOrder(item.order_no);
+                          } else {
+                            setExpandedOrder((cur) => (cur === item.order_no ? null : item.order_no));
+                          }
                         }
                       }}
                     >
@@ -754,18 +766,24 @@ export function ExamReviewPane({
                         <TactileButton
                           variant="ghost"
                           size="sm"
-                          onClick={() =>
-                            setExpandedOrder((cur) => (cur === item.order_no ? null : item.order_no))
-                          }
+                          onClick={() => {
+                            if (isMobile) {
+                              setMobileDetailOrder(item.order_no);
+                            } else {
+                              setExpandedOrder((cur) => (cur === item.order_no ? null : item.order_no));
+                            }
+                          }}
                         >
-                          {isExpanded
-                            ? copy("收起依据 ▴", "Hide evidence ▴")
-                            : copy("展开作答与依据 ▾", "View answer & evidence ▾")}
+                          {isMobile
+                            ? copy("查看逐题诊断 ›", "Open detail ›")
+                            : isExpanded
+                              ? copy("收起依据 ▴", "Hide evidence ▴")
+                              : copy("展开作答与依据 ▾", "View answer & evidence ▾")}
                         </TactileButton>
                       </div>
                     </div>
 
-                    {isExpanded && (
+                    {!isMobile && isExpanded && (
                       <div
                         className="cp-report-accordion-body"
                         data-testid={`review-question-accordion-${item.order_no}`}
@@ -943,6 +961,216 @@ export function ExamReviewPane({
             <ShadowJudgePanel examId={examId} />
           )}
       </div>
+
+      {isMobile &&
+        mobileDetailOrder != null &&
+        report &&
+        (() => {
+          const item = report.questions.find((q) => q.order_no === mobileDetailOrder);
+          if (!item) return null;
+          const verdict = verdictOf(item);
+          const tier = verdictTier(verdict);
+          const fmt = canonicalFormat(item.answer_format ?? item.qtype);
+          const original = formatSubmittedDisplay(item, copy);
+          const fb = item.answer?.feedback;
+          const hitTitles = (fb?.hit_points ?? [])
+            .map((p) => (typeof p === "string" ? p : p.title))
+            .filter(Boolean);
+          const missedTitles = (fb?.missed_points ?? [])
+            .map((p) => (typeof p === "string" ? p : p.title))
+            .filter(Boolean);
+          const correctSingle =
+            item.correct_choice_index == null ? undefined : item.options?.[item.correct_choice_index];
+          const correctMulti = item.correct_choice_indices?.length
+            ? item.correct_choice_indices
+                .map((i) => `${String.fromCharCode(65 + i)}. ${item.options?.[i] ?? ""}`)
+                .join("；")
+            : undefined;
+
+          return (
+            <MobileBottomSheet
+              open
+              fullHeight
+              onClose={() => setMobileDetailOrder(null)}
+              title={copy(
+                `第 ${item.order_no} / ${report.questions.length} 题 · 逐题诊断`,
+                `Q#${item.order_no} / ${report.questions.length} · Detail`,
+              )}
+              subtitle={`${verdictLabel(verdict, copy)}${
+                item.answer?.points != null
+                  ? ` · ${item.answer.points}/${item.answer.max_points}`
+                  : ""
+              }${item.skill ? ` · ${item.skill}` : ""}`}
+              testId={`mobile-question-detail-${item.order_no}`}
+              closeLabel={copy("返回诊断报告", "Back to report")}
+              footer={
+                <div className="cp-m-qdetail-foot">
+                  <button
+                    type="button"
+                    className="cp-btn cp-btn--primary cp-btn--md cp-m-qdetail-cta"
+                    data-testid={`mobile-detail-ask-question-${item.order_no}`}
+                    onClick={() => {
+                      setMobileDetailOrder(null);
+                      dispatchAsk({
+                        examId,
+                        examTitle: report.title,
+                        orderNo: item.order_no,
+                        questionTitle: item.title,
+                        verdict,
+                        prompt:
+                          tier === "PASS"
+                            ? copy(
+                                `我在考试 #${examId} 第 ${item.order_no} 题「${item.title.slice(0, 60)}」已达标，请帮我做 L2 生产级深挖追问，检查有没有隐藏的边界或扩展考点。`,
+                                `I passed Q${item.order_no} ("${item.title.slice(0, 60)}") in exam #${examId}. Challenge me with a production-level L2 follow-up.`,
+                              )
+                            : copy(
+                                `请帮我精讲考试 #${examId} 第 ${item.order_no} 题「${item.title.slice(0, 60)}」：对照我的原答和评分细则，指出根因缺口并教我改进。`,
+                                `Teach me Q${item.order_no} ("${item.title.slice(0, 60)}") from exam #${examId}: compare my answer against the rubric and guide me to fix gaps.`,
+                              ),
+                      });
+                    }}
+                  >
+                    {tier === "PASS"
+                      ? copy("带此题进入 L2 深挖追问 →", "Deep dive with AI →")
+                      : copy("带此题聚焦进入 AI 精讲 →", "Tutor this question with AI →")}
+                  </button>
+                </div>
+              }
+            >
+              <div className="cp-m-qdetail-body">
+                <div className="cp-m-qdetail-head">
+                  <span className={`cp-verdict-pill is-${tier.toLowerCase()} cp-tabular`}>
+                    {verdictLabel(verdict, copy)}
+                    {item.answer?.points != null
+                      ? ` · ${item.answer.points}/${item.answer.max_points}`
+                      : ""}
+                  </span>
+                  <span className="cp-report-format-chip">{formatLabel(fmt, copy)}</span>
+                </div>
+                <h3 className="cp-m-qdetail-title">{item.title}</h3>
+
+                {fmt === "code" ? (
+                  <CodeDiffView
+                    myCode={original}
+                    referenceCode={item.reference_answer}
+                    language={item.code_language}
+                  />
+                ) : (
+                  <>
+                    <div className="cp-accordion-block">
+                      <h4>{copy("我的原答", "My original answer")}</h4>
+                      <p className="ia-exam-original">
+                        {original.trim()
+                          ? original
+                          : copy("本题未作答。", "This question was unanswered.")}
+                      </p>
+                    </div>
+                    <div className="cp-accordion-block">
+                      <h4>{copy("标准答案对比", "Reference answer")}</h4>
+                      {correctSingle && (
+                        <p>
+                          {copy("正确选项", "Correct option")} · {correctSingle}
+                        </p>
+                      )}
+                      {correctMulti && (
+                        <p>
+                          {copy("正确选项集合", "Correct options")} · {correctMulti}
+                        </p>
+                      )}
+                      {item.reference_answer ? (
+                        <div
+                          className="ia-exam-answer-html"
+                          dangerouslySetInnerHTML={{ __html: storedReference(item.reference_answer) }}
+                        />
+                      ) : (
+                        !correctSingle &&
+                        !correctMulti && (
+                          <p>{copy("此题暂无已保存的参考答案。", "No saved reference answer.")}</p>
+                        )
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {(hitTitles.length > 0 || missedTitles.length > 0) && (
+                  <div className="cp-accordion-points">
+                    {hitTitles.length > 0 && (
+                      <div className="cp-point-box is-hit">
+                        <h4>{copy("已覆盖要点", "Covered")}</h4>
+                        <ul>
+                          {hitTitles.map((pt, i) => (
+                            <li key={i}>{pt}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {missedTitles.length > 0 && (
+                      <div className="cp-point-box is-missed">
+                        <h4>{copy("缺失 / 待改进要点", "Missed / Needs work")}</h4>
+                        <ul>
+                          {missedTitles.map((pt, i) => (
+                            <li key={i}>{pt}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {fb?.criterion_scores && fb.criterion_scores.length > 0 && (
+                  <div className="cp-accordion-block">
+                    <h4>{copy("逐项 Rubric 评分细则", "Per-criterion rubric breakdown")}</h4>
+                    <ul className="cp-rubric-list">
+                      {fb.criterion_scores.map((criterion) => {
+                        const cTitle = criterion.title || criterion.criterion_id;
+                        const isFull = criterion.score >= criterion.max_score;
+                        return (
+                          <li
+                            key={criterion.criterion_id}
+                            className={`cp-rubric-item${isFull ? " is-full" : " is-gap"}`}
+                          >
+                            <div className="cp-rubric-item-head">
+                              <strong>{cTitle}</strong>
+                              <span className="cp-tabular">
+                                {criterion.score} / {criterion.max_score}
+                              </span>
+                              <button
+                                type="button"
+                                className="cp-rubric-ask-btn"
+                                data-testid={`mobile-ask-rubric-${item.order_no}-${criterion.criterion_id}`}
+                                onClick={() => {
+                                  setMobileDetailOrder(null);
+                                  dispatchAsk({
+                                    examId,
+                                    examTitle: report.title,
+                                    orderNo: item.order_no,
+                                    questionTitle: item.title,
+                                    verdict,
+                                    rubricCriterion: cTitle,
+                                    prompt: copy(
+                                      `针对考试 #${examId} 第 ${item.order_no} 题的评分项「${cTitle}」（当前得分 ${criterion.score}/${criterion.max_score}），请单独拆解我为什么没拿满分，以及怎么写/答才能拿满？`,
+                                      `For exam #${examId} Q${item.order_no}, rubric criterion "${cTitle}" (${criterion.score}/${criterion.max_score}): break down what I missed and how to get full marks.`,
+                                    ),
+                                  });
+                                }}
+                              >
+                                {copy("追问此项 →", "Ask AI →")}
+                              </button>
+                            </div>
+                            {criterion.reasoning_summary && <p>{criterion.reasoning_summary}</p>}
+                            {criterion.why_not_higher && (
+                              <p className="cp-rubric-why">{criterion.why_not_higher}</p>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </MobileBottomSheet>
+          );
+        })()}
     </section>
   );
 }

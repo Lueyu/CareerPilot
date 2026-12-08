@@ -38,6 +38,7 @@ import { BrandEmblem } from '../kit/BrandEmblem';
 import '../styles/tokens-v4.css';
 import '../kit/kit.css';
 import './auth.css';
+import '../mobile/mobile-auth.css';
 import AccountForm from './AccountForm';
 import AuthStage from './AuthStage';
 import DeveloperPatView from './DeveloperPatView';

@@ -3038,6 +3038,9 @@ function Conversation({
                   : undefined
             }
             activeExamFocus={activeExamFocus}
+            onReturnToExamReport={
+              isSplitExamOpen && activeReportId ? () => setMobileSplitTab("report") : undefined
+            }
             onClearExamFocus={
               activeExamFocus
                 ? () => {

@@ -142,7 +142,7 @@ export default function FeedbackDialog({
         dialog.current?.showModal();
         setOpen(true);
         tabButtons.current[0]?.focus();
-      }}><span className={triggerLabelClassName}>{t('shell.feedback')}</span><span className={triggerLabelClassName ? undefined : 'feedback-entry-icon'} aria-hidden="true">✉</span></button>
+      }}>{triggerLabelClassName ? <span className={triggerLabelClassName}>{t('shell.feedback')}</span> : t('shell.feedback')}<span className={triggerLabelClassName ? undefined : 'feedback-entry-icon'} aria-hidden="true">✉</span></button>
     <dialog ref={dialog} className="feedback-dialog" id={id} aria-labelledby={id + '-title'}
       onClose={() => {
         setOpen(false);

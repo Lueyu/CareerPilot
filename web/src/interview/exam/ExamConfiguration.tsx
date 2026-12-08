@@ -11,6 +11,8 @@ import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon, type IconName } from "../kit/Icon";
 import { PrecisionStepper } from "../kit/PrecisionControls";
 import { RotaryKnob } from "../kit/RotaryKnob";
+import { MobileStepper } from "../mobile/MobileStepper";
+import { useIsMobile } from "../mobile/useMobileViewport";
 import { LiquidSegmented, TactileButton } from "../kit/TactileControls";
 import { triggerTactile } from "../kit/tactileFeedback";
 import { useOnboarding } from "../onboarding/OnboardingContext";
@@ -148,6 +150,7 @@ export function ExamConfiguration({
   onLiveExamStarted?: (task: BackgroundTaskItem) => void;
 }) {
   const copy = useCopy();
+  const isMobile = useIsMobile();
   const navigate = useNavigate();
   const { state: onboardingState } = useOnboarding();
   const defaultPracticalFmt = onboardingState?.workspace.default_practical_format ?? "code";
@@ -602,20 +605,41 @@ export function ExamConfiguration({
           </div>
 
           <div className="cp-exam-knob-block">
-            <RotaryKnob<number>
-              title={copy("模考限时", "EXAM DURATION")}
-              value={minutes}
-              detents={DURATION_DETENTS}
-              precisionSteps={DURATION_GEAR_STEPS}
-              fineStep={durationStep}
-              size={112}
-              accentTone="indigo"
-              muteSoundLabel={copy("静音机械刻度声", "Mute tactile click sound")}
-              enableSoundLabel={copy("开启机械刻度声", "Enable tactile click sound")}
-              onFineStepChange={(step) => setDurationStep(step)}
-              onChange={() => {}}
-              formatValue={(_detent, step) => `${stepToMinutes(step)} min`}
-            />
+            {isMobile ? (
+              <MobileStepper
+                title={copy("考试倒计时", "Exam duration")}
+                subtitle={copy("到点自动锁定原答并触发 AI 评分", "Auto-locks answers and grades at timeout")}
+                valueLabel={copy(`${minutes} 分钟`, `${minutes} min`)}
+                canDecrement={durationStep > 0}
+                canIncrement={durationStep < DURATION_GEAR_STEPS - 1}
+                onDecrement={() => setDurationStep((s) => Math.max(0, s - 1))}
+                onIncrement={() => setDurationStep((s) => Math.min(DURATION_GEAR_STEPS - 1, s + 1))}
+                decrementLabel={copy("减少 5 分钟", "Decrease 5 minutes")}
+                incrementLabel={copy("增加 5 分钟", "Increase 5 minutes")}
+                disabled={starting}
+                testId="mobile-exam-duration-stepper"
+                presets={[15, 30, 45, 60].map((presetMin) => ({
+                  label: copy(`${presetMin} 分`, `${presetMin}m`),
+                  active: minutes === presetMin,
+                  onSelect: () => setDurationStep(Math.round((presetMin - DURATION_MIN) / DURATION_STEP)),
+                }))}
+              />
+            ) : (
+              <RotaryKnob<number>
+                title={copy("模考限时", "EXAM DURATION")}
+                value={minutes}
+                detents={DURATION_DETENTS}
+                precisionSteps={DURATION_GEAR_STEPS}
+                fineStep={durationStep}
+                size={112}
+                accentTone="indigo"
+                muteSoundLabel={copy("静音机械刻度声", "Mute tactile click sound")}
+                enableSoundLabel={copy("开启机械刻度声", "Enable tactile click sound")}
+                onFineStepChange={(step) => setDurationStep(step)}
+                onChange={() => {}}
+                formatValue={(_detent, step) => `${stepToMinutes(step)} min`}
+              />
+            )}
           </div>
         </fieldset>
       </div>

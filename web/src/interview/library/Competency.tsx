@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, getWorkspace, type BenchmarkData, type ExamHistoryPage } from "../../api/client";
 import { EvidenceGauge } from "../kit/EvidenceGauge";
 import { HonestRadar } from "../kit/HonestRadar";
+import { useIsMobile } from "../mobile/useMobileViewport";
 import { Icon as KitIcon } from "../kit/Icon";
 import {
   ButtonLink,
@@ -233,6 +234,8 @@ function GapList({ domains }: { domains: Domain[] }) {
 }
 
 function WorkspaceCompetency() {
+  const isMobile = useIsMobile();
+  const [mobileJdExpanded, setMobileJdExpanded] = useState(false);
   const benchmark = useRead<Benchmark>("/benchmark");
   const jobs = useRead<JobsResponse>("/benchmark/jds");
   const history = useRead<ExamHistoryPage>("/exams/history");
@@ -360,14 +363,29 @@ function WorkspaceCompetency() {
               {targetJd.created_at && (
                 <small className="cp-tabular">保存于 {dateText(targetJd.created_at)}</small>
               )}
+              {isMobile && (
+                <button
+                  type="button"
+                  className="cp-m-jd-collapse-btn"
+                  data-testid="mobile-jd-collapse-toggle"
+                  aria-expanded={mobileJdExpanded}
+                  onClick={() => setMobileJdExpanded((open) => !open)}
+                >
+                  {mobileJdExpanded ? "收起 JD 详情 ▴" : "展开 JD 详情 ▾"}
+                </button>
+              )}
             </div>
-            {targetJd.summary && <p className="cp-target-jd-summary">{targetJd.summary}</p>}
-            {!!jdRequirements.length && (
-              <ul className="cp-target-jd-reqs">
-                {jdRequirements.slice(0, 4).map((req, idx) => (
-                  <li key={idx}>{req}</li>
-                ))}
-              </ul>
+            {(!isMobile || mobileJdExpanded) && (
+              <>
+                {targetJd.summary && <p className="cp-target-jd-summary">{targetJd.summary}</p>}
+                {!!jdRequirements.length && (
+                  <ul className="cp-target-jd-reqs">
+                    {jdRequirements.slice(0, 4).map((req, idx) => (
+                      <li key={idx}>{req}</li>
+                    ))}
+                  </ul>
+                )}
+              </>
             )}
             {jdDomainPills.length > 0 && (
               <div className="cp-pill-row" aria-label="目标能力域标签">
