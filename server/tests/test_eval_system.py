@@ -52,7 +52,7 @@ def eval_env():
     from app.ai.llm import billing as billing_pkg
     from app.api import rate_limits as rate_limits_mod
     from app.main import app as main_app
-    from app.models import Base, User, Workspace
+    from app.models import Base, JobStandard, JobStandardTarget, Skill, User, Workspace, WorkspaceMember
     from app.models.auth import AuthAccount
     from app.platform.auth import local_credentials
     from app.platform.runtime.recovery_control import provision_known_installation
@@ -95,6 +95,9 @@ def eval_env():
         async with test_session_local() as session:
             async with session.begin():
                 await provision_known_installation(session)
+
+                existing_skill_ids = list((await session.scalars(select(Skill.id))).all())
+                existing_standard_ids = list((await session.scalars(select(JobStandard.id))).all())
 
                 personal = await session.scalar(select(Workspace).where(Workspace.slug == "personal"))
                 created_personal = False
@@ -179,6 +182,8 @@ def eval_env():
                 "std_account_id": std_acc.id,
                 "std_user_id": std_user.id,
                 "std_token": std_account_token,
+                "existing_skill_ids": existing_skill_ids,
+                "existing_standard_ids": existing_standard_ids,
             }
 
     ids = asyncio.run(_bootstrap())
@@ -187,6 +192,7 @@ def eval_env():
         from app.models import (
             AgentMetric,
             AppSetting,
+            CareerAsset,
             EvalCaseResult,
             EvalDefectTicket,
             EvalFeedbackSnapshot,
@@ -198,8 +204,12 @@ def eval_env():
             MemoryItem,
             MessageFeedback,
             PodcastEpisode,
+            PodcastSource,
             PrivateModelCall,
             Project,
+            ProjectFinding,
+            ProjectResumeDraft,
+            ProjectScan,
             Question,
             RsiEvalJob,
             RsiOnlineEval,
@@ -272,10 +282,16 @@ def eval_env():
                         )
                     )
                     await session.execute(delete(KnowledgeDocument).where(KnowledgeDocument.workspace_id.in_(target_ws_ids)))
+                    await session.execute(delete(PodcastEpisode).where(PodcastEpisode.workspace_id.in_(target_ws_ids)))
+                    await session.execute(delete(PodcastSource).where(PodcastSource.workspace_id.in_(target_ws_ids)))
                     await session.execute(delete(Question).where(Question.workspace_id.in_(target_ws_ids)))
                     await session.execute(delete(MemoryItem).where(MemoryItem.workspace_id.in_(target_ws_ids)))
-                    await session.execute(delete(PodcastEpisode).where(PodcastEpisode.workspace_id.in_(target_ws_ids)))
+                    await session.execute(delete(CareerAsset).where(CareerAsset.workspace_id.in_(target_ws_ids)))
+                    await session.execute(delete(ProjectResumeDraft).where(ProjectResumeDraft.workspace_id.in_(target_ws_ids)))
+                    await session.execute(delete(ProjectFinding).where(ProjectFinding.workspace_id.in_(target_ws_ids)))
+                    await session.execute(delete(ProjectScan).where(ProjectScan.workspace_id.in_(target_ws_ids)))
                     await session.execute(delete(Project).where(Project.workspace_id.in_(target_ws_ids)))
+                    await session.execute(delete(WorkspaceMember).where(WorkspaceMember.workspace_id.in_(target_ws_ids)))
                     await session.execute(
                         delete(AppSetting).where(
                             AppSetting.key.in_(
@@ -288,6 +304,7 @@ def eval_env():
                 await session.execute(delete(AuthSession).where(AuthSession.account_id == ids["std_account_id"]))
                 await session.execute(delete(AuthAccount).where(AuthAccount.id == ids["std_account_id"]))
                 await session.execute(delete(User).where(User.id == ids["std_user_id"]))
+                await session.execute(delete(User).where(User.email.like("%@eval.local.invalid")))
                 await session.execute(
                     delete(LocalCredential).where(LocalCredential.token_hash.in_([owner_digest, tenant_digest]))
                 )
@@ -296,6 +313,23 @@ def eval_env():
                 )
                 if target_ws_ids:
                     await session.execute(delete(Workspace).where(Workspace.id.in_(target_ws_ids)))
+
+                # Remove any base Skill / JobStandard rows seeded by eval_env so later tests see an unpolluted DB
+                std_stmt = select(JobStandard.id)
+                if ids["existing_standard_ids"]:
+                    std_stmt = std_stmt.where(JobStandard.id.notin_(ids["existing_standard_ids"]))
+                added_std_ids = list((await session.scalars(std_stmt)).all())
+                if added_std_ids:
+                    await session.execute(delete(JobStandardTarget).where(JobStandardTarget.standard_id.in_(added_std_ids)))
+                    await session.execute(delete(JobStandard).where(JobStandard.id.in_(added_std_ids)))
+
+                skill_stmt = select(Skill.id)
+                if ids["existing_skill_ids"]:
+                    skill_stmt = skill_stmt.where(Skill.id.notin_(ids["existing_skill_ids"]))
+                added_skill_ids = list((await session.scalars(skill_stmt)).all())
+                if added_skill_ids:
+                    await session.execute(delete(JobStandardTarget).where(JobStandardTarget.skill_id.in_(added_skill_ids)))
+                    await session.execute(delete(Skill).where(Skill.id.in_(added_skill_ids)))
 
     try:
         yield {
@@ -1676,6 +1710,10 @@ def test_alerts_observers_and_watchdog_exclude_is_eval(eval_env):
                 eval_ws = await ensure_eval_workspace(s)
                 await s.commit()
 
+                dc_before = await daily_cost(s, cfg, now)
+                me_before = await model_errors(s, cfg, now)
+                wd_before = await collect_health_status(s)
+
                 # Seed high-cost SETTLED PrivateModelCall & 5 failed http_5xx AgentMetric rows with is_eval=True
                 pmc = PrivateModelCall(
                     id=uuid4().hex,
@@ -1721,18 +1759,18 @@ def test_alerts_observers_and_watchdog_exclude_is_eval(eval_env):
                 await s.commit()
 
                 dc_obs = await daily_cost(s, cfg, now)
-                assert dc_obs.state != ObservationState.ALERT
-                assert dc_obs.facts["today"]["known_nano_cny"] == 0
-                assert dc_obs.facts["today"]["estimated_nano_cny"] == 0
-                assert dc_obs.facts["exposure_nano_cny"] == 0
+                assert dc_obs.state == dc_before.state
+                assert dc_obs.facts["today"]["known_nano_cny"] == dc_before.facts["today"]["known_nano_cny"]
+                assert dc_obs.facts["today"]["estimated_nano_cny"] == dc_before.facts["today"]["estimated_nano_cny"]
+                assert dc_obs.facts["exposure_nano_cny"] == dc_before.facts["exposure_nano_cny"]
 
                 me_obs = await model_errors(s, cfg, now)
-                assert me_obs.state == ObservationState.UNKNOWN
-                assert me_obs.facts["recorded_model_calls"] == 0
-                assert me_obs.facts["failed_model_calls"] == 0
+                assert me_obs.state == me_before.state
+                assert me_obs.facts["recorded_model_calls"] == me_before.facts["recorded_model_calls"]
+                assert me_obs.facts["failed_model_calls"] == me_before.facts["failed_model_calls"]
 
                 wd_status = await collect_health_status(s)
-                assert wd_status.get("http_total", 0) == 0
+                assert wd_status.get("http_total", 0) == wd_before.get("http_total", 0)
         finally:
             async with eval_env["SessionLocal"]() as s:
                 async with s.begin():
