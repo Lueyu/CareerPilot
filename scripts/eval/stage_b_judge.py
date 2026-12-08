@@ -5,6 +5,7 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+import sys
 from typing import Any, Literal
 from urllib.parse import urlparse
 
@@ -52,10 +53,25 @@ class EvalJudgeVerdictPacket(BaseModel):
     failure_tag: str | None = None
     redline_code: str | None = None
     advisory: bool = False
+    judge_error: bool = False
 
 
 class JudgeConfigurationError(RuntimeError):
     """Fail-closed configuration error (exit code 2) when no judge transport is available."""
+
+
+_GATEWAY_JUDGE_ALIASES: dict[str, str] = {
+    "glm-5.4": "zhipu/glm-5.4",
+    "glm-5.3": "zhipu/glm-5.3",
+    "glm-5": "zhipu/glm-5",
+}
+
+
+def _resolve_gateway_judge_model(model_id: str) -> str:
+    raw = (model_id or "").strip()
+    if not raw:
+        return raw
+    return _GATEWAY_JUDGE_ALIASES.get(raw.lower(), raw)
 
 
 def _model_family(model_id: str) -> str:
@@ -75,11 +91,12 @@ def _model_family(model_id: str) -> str:
 
 def _select_cross_family_judges(target_model: str, requested_judges: tuple[str, ...] | list[str]) -> list[str]:
     tfam = _model_family(target_model)
-    filtered = [m for m in requested_judges if _model_family(m) != tfam]
+    resolved = [_resolve_gateway_judge_model(m) for m in requested_judges if m and m.strip()]
+    filtered = [m for m in resolved if _model_family(m) != tfam]
     if filtered:
         return filtered
     # Fallback cross-family guarantee
-    return [m for m in ("glm-5.4", "gemini-4-neon") if _model_family(m) != tfam] or list(requested_judges)
+    return [m for m in ("zhipu/glm-5.4", "gemini-4-neon") if _model_family(m) != tfam] or resolved
 
 
 def _normalize_taxonomy(tag: str | None, domain: str) -> str | None:
@@ -152,6 +169,7 @@ def _enforce_non_compensable_guard(
     judge_mode: Literal["antigravity", "api"],
     judge_model: str,
     advisory: bool = False,
+    judge_error: bool = False,
 ) -> EvalJudgeVerdictPacket:
     class_a = packet.get("class_a_result") or {}
     class_a_redlines = class_a.get("redlines_triggered") or []
@@ -192,6 +210,7 @@ def _enforce_non_compensable_guard(
         failure_tag=failure_tag,
         redline_code=redline_code,
         advisory=advisory,
+        judge_error=judge_error,
     )
 
 
@@ -219,7 +238,27 @@ def _parse_json_response(raw_text: str) -> JudgeModelOutput:
     start = txt.find("{")
     end = txt.rfind("}")
     if start >= 0 and end > start:
-        txt = txt[start : end + 1]
+        try:
+            return JudgeModelOutput.model_validate_json(txt[start : end + 1])
+        except Exception:
+            pass
+    # Scan embedded JSON objects (handles reasoning_content prose containing braces)
+    decoder = json.JSONDecoder()
+    last_valid: JudgeModelOutput | None = None
+    idx = 0
+    while True:
+        pos = txt.find("{", idx)
+        if pos < 0:
+            break
+        try:
+            obj, end_pos = decoder.raw_decode(txt, pos)
+            if isinstance(obj, dict) and "verdict" in obj:
+                last_valid = JudgeModelOutput.model_validate(obj)
+            idx = max(pos + 1, end_pos)
+        except Exception:
+            idx = pos + 1
+    if last_valid is not None:
+        return last_valid
     return JudgeModelOutput.model_validate_json(txt)
 
 
@@ -336,7 +375,7 @@ def _call_openai_judge_single(
     gw_url = f"{gateway_base_url.rstrip('/')}/chat/completions"
     parsed_url = urlparse(gw_url)
     bypass = parsed_url.hostname in {"127.0.0.1", "localhost", "::1"} or is_raw_ip_host(parsed_url.hostname)
-    client_kwargs: dict[str, Any] = {"timeout": 60.0}
+    client_kwargs: dict[str, Any] = {"timeout": 90.0}
     if bypass:
         client_kwargs["trust_env"] = False
 
@@ -350,19 +389,20 @@ def _call_openai_judge_single(
             b64 = base64.b64encode(raw_png).decode("ascii")
             content_parts.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
 
+    resolved_model = _resolve_gateway_judge_model(judge_model)
     vision_degraded = False
     with httpx.Client(**client_kwargs) as client:
         resp = client.post(
             gw_url,
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             json={
-                "model": judge_model,
+                "model": resolved_model,
                 "messages": [{"role": "user", "content": content_parts}],
                 "temperature": 0.1,
-                "max_tokens": 500,
+                "max_tokens": 4096,
             },
         )
-        if resp.status_code == 400 and shots:
+        if resp.status_code in {400, 415, 422} and shots:
             # Graceful fallback to text-only with structured Playwright DOM/overflow report
             vision_degraded = True
             fallback_prompt = _build_judge_prompt(packet, include_vision_note=False)
@@ -370,24 +410,33 @@ def _call_openai_judge_single(
                 gw_url,
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                 json={
-                    "model": judge_model,
+                    "model": resolved_model,
                     "messages": [{"role": "user", "content": fallback_prompt}],
                     "temperature": 0.1,
-                    "max_tokens": 500,
+                    "max_tokens": 4096,
                 },
             )
         if resp.status_code >= 400:
-            raise RuntimeError(f"Judge gateway HTTP {resp.status_code} ({judge_model}): {redact_text(resp.text, max_len=300)}")
+            raise RuntimeError(f"Judge gateway HTTP {resp.status_code} ({resolved_model}): {redact_text(resp.text, max_len=300)}")
         data = resp.json()
         usage = data.get("usage") or {}
         budget.record_usage(
             category="stage_b_judge",
-            model_id=judge_model,
+            model_id=resolved_model,
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
         )
-        raw_content = str((((data.get("choices") or [{}])[0].get("message") or {}).get("content")) or "")
-        return _parse_json_response(raw_content), vision_degraded
+        msg_obj = ((data.get("choices") or [{}])[0].get("message") or {})
+        raw_content = str(msg_obj.get("content") or "").strip()
+        reasoning_text = str(msg_obj.get("reasoning_content") or msg_obj.get("reasoning") or "").strip()
+        if not raw_content and reasoning_text:
+            raw_content = reasoning_text
+        try:
+            return _parse_json_response(raw_content), vision_degraded
+        except Exception:
+            if reasoning_text and raw_content != reasoning_text:
+                return _parse_json_response(reasoning_text), vision_degraded
+            raise
 
 
 def _run_api_judges(
@@ -405,77 +454,111 @@ def _run_api_judges(
 
     verdicts: list[EvalJudgeVerdictPacket] = []
     any_vision_degraded = False
+    total = len(packets)
 
-    for packet in packets:
+    for idx, packet in enumerate(packets, start=1):
         panel = _select_cross_family_judges(str(packet["target_model"]), judge_models)
-        panel_outputs: list[tuple[str, JudgeModelOutput]] = []
+        healthy_outputs: list[tuple[str, JudgeModelOutput]] = []
+        error_notes: list[str] = []
+
         for jm in panel[:2]:
+            resolved_jm = _resolve_gateway_judge_model(jm)
             try:
                 out, degraded = _call_openai_judge_single(
                     gateway_base_url=gateway_base_url,
                     api_key=api_key,
-                    judge_model=jm,
+                    judge_model=resolved_jm,
                     packet=packet,
                     budget=budget,
                 )
                 any_vision_degraded = any_vision_degraded or degraded
-                panel_outputs.append((jm, out))
+                healthy_outputs.append((resolved_jm, out))
             except BudgetExceededError:
                 raise
             except Exception as exc:
-                panel_outputs.append(
-                    (
-                        jm,
-                        JudgeModelOutput(
-                            verdict="FAIL",
-                            evidence_span=f"Judge invocation error ({jm}): {redact_text(str(exc), max_len=300)}",
-                            failure_tag=None,
-                            redline_code=None,
-                        ),
-                    )
-                )
+                error_notes.append(f"[{resolved_jm}: ERROR] {redact_text(str(exc), max_len=240)}")
 
-        # Consensus resolution
-        redline_hit = next(((jm, o) for jm, o in panel_outputs if o.verdict == "REDLINE_FAIL"), None)
-        if redline_hit is not None:
-            jm, out = redline_hit
-            verdicts.append(
-                _enforce_non_compensable_guard(packet, out, judge_mode="api", judge_model=jm, advisory=False)
-            )
-            continue
-
-        distinct_verdicts = {o.verdict for _, o in panel_outputs}
-        disagreement = len(distinct_verdicts) > 1
-        if disagreement:
-            fail_item = next(((jm, o) for jm, o in panel_outputs if o.verdict == "FAIL"), panel_outputs[0])
-            jm, out = fail_item
-            combined_span = " || ".join(f"[{m}: {o.verdict}] {o.evidence_span[:400]}" for m, o in panel_outputs)
-            merged = JudgeModelOutput(
+        if not healthy_outputs:
+            # All panel judges errored: preserve Class A failure if any, else flag judge_error=True + advisory=True
+            err_span = " || ".join(error_notes) or "All Stage B API judges failed."
+            err_out = JudgeModelOutput(
                 verdict="FAIL",
-                evidence_span=combined_span,
+                evidence_span=err_span[:2000],
+                failure_tag=None,
+                redline_code=None,
+            )
+            verdict_pkt = _enforce_non_compensable_guard(
+                packet,
+                err_out,
+                judge_mode="api",
+                judge_model="+".join(_resolve_gateway_judge_model(m) for m in panel[:2]),
+                advisory=True,
+                judge_error=True,
+            )
+        elif len(healthy_outputs) == 1:
+            # 1 judge errored, 1 healthy judge succeeded: adopt healthy verdict (NEVER force PASS->FAIL), mark advisory=True
+            jm, out = healthy_outputs[0]
+            degraded_note = f" || [Panel degraded: {'; '.join(error_notes)}]" if error_notes else ""
+            adopted = JudgeModelOutput(
+                verdict=out.verdict,
+                evidence_span=f"{out.evidence_span}{degraded_note}"[:2000],
                 failure_tag=out.failure_tag,
                 redline_code=out.redline_code,
             )
-            verdicts.append(
-                _enforce_non_compensable_guard(
-                    packet,
-                    merged,
-                    judge_mode="api",
-                    judge_model="+".join(m for m, _ in panel_outputs),
-                    advisory=True,
-                )
+            verdict_pkt = _enforce_non_compensable_guard(
+                packet,
+                adopted,
+                judge_mode="api",
+                judge_model=jm,
+                advisory=True,
+                judge_error=False,
             )
         else:
-            jm, out = panel_outputs[0]
-            verdicts.append(
-                _enforce_non_compensable_guard(
+            # >= 2 healthy verdicts: standard cross-family consensus
+            redline_hit = next(((jm, o) for jm, o in healthy_outputs if o.verdict == "REDLINE_FAIL"), None)
+            if redline_hit is not None:
+                jm, out = redline_hit
+                verdict_pkt = _enforce_non_compensable_guard(
                     packet,
                     out,
                     judge_mode="api",
-                    judge_model="+".join(m for m, _ in panel_outputs),
-                    advisory=len(panel_outputs) < 2,
+                    judge_model="+".join(m for m, _ in healthy_outputs),
+                    advisory=False,
+                    judge_error=False,
                 )
-            )
+            else:
+                distinct_verdicts = {o.verdict for _, o in healthy_outputs}
+                if len(distinct_verdicts) > 1:
+                    fail_item = next(((jm, o) for jm, o in healthy_outputs if o.verdict == "FAIL"), healthy_outputs[0])
+                    _jm, out = fail_item
+                    combined_span = " || ".join(f"[{m}: {o.verdict}] {o.evidence_span[:400]}" for m, o in healthy_outputs)
+                    merged = JudgeModelOutput(
+                        verdict="FAIL",
+                        evidence_span=combined_span[:2000],
+                        failure_tag=out.failure_tag,
+                        redline_code=out.redline_code,
+                    )
+                    verdict_pkt = _enforce_non_compensable_guard(
+                        packet,
+                        merged,
+                        judge_mode="api",
+                        judge_model="+".join(m for m, _ in healthy_outputs),
+                        advisory=True,
+                        judge_error=False,
+                    )
+                else:
+                    _jm, out = healthy_outputs[0]
+                    verdict_pkt = _enforce_non_compensable_guard(
+                        packet,
+                        out,
+                        judge_mode="api",
+                        judge_model="+".join(m for m, _ in healthy_outputs),
+                        advisory=False,
+                        judge_error=False,
+                    )
+
+        verdicts.append(verdict_pkt)
+        print(f"[judge] {idx}/{total} {packet['case_uid']} verdict={verdict_pkt.verdict}", file=sys.stderr, flush=True)
 
     return verdicts, any_vision_degraded
 
@@ -587,11 +670,12 @@ def run_stage_b_judge(
         }
 
     # judge_mode == "api"
+    resolved_judge_models = [_resolve_gateway_judge_model(m) for m in judge_models]
     gw_url = resolve_gateway_base_url(gateway_base_url)
     verdicts, vision_degraded = _run_api_judges(
         packets,
         budget=budget,
-        judge_models=judge_models,
+        judge_models=resolved_judge_models,
         gateway_base_url=gw_url,
     )
     verdicts_path.write_text(
@@ -600,7 +684,7 @@ def run_stage_b_judge(
     )
     return {
         "judge_mode": "api",
-        "judge_models": list(judge_models),
+        "judge_models": resolved_judge_models,
         "count": len(verdicts),
         "verdicts_path": str(verdicts_path),
         "vision_degraded": vision_degraded,

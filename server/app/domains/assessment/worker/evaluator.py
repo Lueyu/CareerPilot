@@ -287,6 +287,22 @@ async def evaluate(claim, cfg, repair=None, *, use_cache: bool = True):
     qv = payload.get('question_version')
     from app.domains.assessment.grading.cache import lookup_cached_judgement, store_cached_judgement
 
+    sandbox_verification = None
+    if qtype in ('code', 'coding') and (submitted.get('text_answer') or '').strip():
+        try:
+            from app.config import get_settings
+
+            if getattr(get_settings(), 'sandbox_enabled', False):
+                from app.domains.assessment.grading.sandbox_runner import run_code_for_claim
+
+                sandbox_verification = await run_code_for_claim(
+                    payload,
+                    code=submitted.get('text_answer') or '',
+                )
+        except Exception:
+            log.warning('sandbox verification failed open to rubric grading', exc_info=True)
+            sandbox_verification = None
+
     if use_cache and not repair:
         cached = await lookup_cached_judgement(
             workspace_id=claim.workspace_id,
@@ -302,7 +318,16 @@ async def evaluate(claim, cfg, repair=None, *, use_cache: bool = True):
         )
         if cached is not None:
             try:
-                return _validate_project_result(cached, payload)
+                validated_cached = _validate_project_result(cached, payload)
+                if sandbox_verification is not None:
+                    validated_cached = {
+                        **validated_cached,
+                        'request_meta': {
+                            **(validated_cached.get('request_meta') or {}),
+                            'sandbox_verification': sandbox_verification,
+                        },
+                    }
+                return validated_cached
             except AssessmentJudgeError:
                 pass
     result = await _pkg().judge_frozen_answer(
@@ -320,6 +345,14 @@ async def evaluate(claim, cfg, repair=None, *, use_cache: bool = True):
         language=lang,
     )
     validated = _validate_project_result(result, payload)
+    if sandbox_verification is not None:
+        validated = {
+            **validated,
+            'request_meta': {
+                **(validated.get('request_meta') or {}),
+                'sandbox_verification': sandbox_verification,
+            },
+        }
     if not repair:
         await store_cached_judgement(
             workspace_id=claim.workspace_id,

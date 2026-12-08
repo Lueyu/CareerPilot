@@ -448,9 +448,9 @@ def test_stage_b_antigravity_and_api_modes(tmp_path: Path, monkeypatch):
         seen_models.append(model)
         content = body["messages"][0]["content"]
         # Trigger HTTP 400 on multimodal image_url once to test vision_degraded fallback
-        if isinstance(content, list) and model == "glm-5.4":
+        if isinstance(content, list) and model in {"glm-5.4", "zhipu/glm-5.4"}:
             return httpx.Response(400, json={"error": "image_url not supported"})
-        if model == "glm-5.4":
+        if model in {"glm-5.4", "zhipu/glm-5.4"}:
             return httpx.Response(
                 200,
                 json={
@@ -508,7 +508,7 @@ def test_stage_b_antigravity_and_api_modes(tmp_path: Path, monkeypatch):
         budget=budget,
     )
     assert api_res["vision_degraded"] is True
-    assert "glm-5.4" in seen_models and "qwen4-max" in seen_models
+    assert any(m in seen_models for m in ("glm-5.4", "zhipu/glm-5.4")) and "qwen4-max" in seen_models
     api_verdicts = [
         json.loads(ln)
         for ln in (run_dir / "judge_verdicts.jsonl").read_text(encoding="utf-8").splitlines()
@@ -876,3 +876,610 @@ def test_budget_exceeded_propagates_from_api_judge_and_cmd_recheck_returns_3(tmp
     assert len(recheck_manifests) == 1
     manifest_data = json.loads(recheck_manifests[0].read_text(encoding="utf-8"))
     assert manifest_data["status"] == "BUDGET_ABORTED"
+
+
+# ---------------------------------------------------------------------------
+# 8. Stream Interruption Resilience, Infra-Env vs Budget, Checkpoint Resume & Idempotent Retry
+# ---------------------------------------------------------------------------
+
+def test_sse_midstream_remote_protocol_error_returns_structured_interrupted():
+    import time
+    from scripts.eval.l2_simulator import _consume_sse_reply
+
+    class _FakeStreamResponse:
+        def __init__(self, exc_to_raise: Exception):
+            self.status_code = 200
+            self._exc = exc_to_raise
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def iter_lines(self):
+            yield 'data: {"content": "first chunk", "status": "streaming"}'
+            raise self._exc
+
+    class _FakeStreamClient:
+        def __init__(self, exc_to_raise: Exception):
+            self._exc = exc_to_raise
+            self.calls = 0
+
+        def stream(self, *_args, **_kwargs):
+            self.calls += 1
+            return _FakeStreamResponse(self._exc)
+
+    for exc in (
+        httpx.RemoteProtocolError("peer closed connection without sending complete message body"),
+        httpx.ReadTimeout("stream read timed out"),
+    ):
+        fake_client = _FakeStreamClient(exc)
+        started = time.monotonic() - 0.05
+        res = _consume_sse_reply(
+            fake_client,  # type: ignore[arg-type]
+            stream_url="http://127.0.0.1:8000/api/v1/study/sessions/1/messages/2/stream",
+            headers={"Accept": "text/event-stream"},
+            request_started_mono=started,
+            timeout_s=10.0,
+        )
+        assert fake_client.calls == 1
+        assert res["sse_ok"] is False
+        assert res["stream_interrupted"] is True
+        assert res["final_status"] == "stream_interrupted"
+        assert res["frames"] >= 1
+        assert isinstance(res["ttft_ms"], int) and res["ttft_ms"] >= 1
+
+
+def test_run_single_job_infra_fallback_vs_budget_abort(tmp_path: Path, monkeypatch):
+    from scripts.eval.config import EvalRuntimeConfig
+    from scripts.eval.l2_simulator import run_single_job
+
+    cfg = EvalRuntimeConfig(
+        target="local",
+        base_url="http://127.0.0.1:18765",
+        insecure_tls=False,
+        workspace_slug="eval-golden",
+        concurrency=1,
+        gateway_base_url="https://mock-gateway.local/v1",
+    )
+    sc = _base_scenario(kind="chat_multi_turn")
+    job = {
+        "case_uid": "SC-TEST-01#deepseek-v4-flash#t1",
+        "scenario_id": sc.scenario_id,
+        "trial_index": 1,
+        "scenario": sc,
+        "target_model": "deepseek-v4-flash",
+    }
+
+    class _SpyClient:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    # 8a. ConnectError & RemoteProtocolError -> Infra-Env packet + explicit client.close()
+    for exc in (httpx.ConnectError("connection refused"), httpx.RemoteProtocolError("incomplete chunked read")):
+        spy = _SpyClient()
+        monkeypatch.setattr("scripts.eval.l2_simulator.build_httpx_client", lambda *a, **kw: spy)
+
+        def _raise_exc(*_a, _e=exc, **_kw):
+            raise _e
+
+        monkeypatch.setattr("scripts.eval.l2_simulator._execute_chat_scenario", _raise_exc)
+        budget = BudgetTracker(budget_cap_cny=5.0, tier="smoke")
+        pkt = run_single_job(job, cfg=cfg, budget=budget, screenshots_dir=tmp_path)
+        assert spy.closed is True
+        assert pkt["passed"] is False
+        assert pkt["failure_attribution"] == "Infra-Env"
+        assert pkt["class_a_result"]["verdict"] == "INFRA_ERROR"
+
+    # 8b. BudgetExceededError propagates cleanly, closes client, and CLI exits 3 with BUDGET_ABORTED
+    spy_budget = _SpyClient()
+    monkeypatch.setattr("scripts.eval.l2_simulator.build_httpx_client", lambda *a, **kw: spy_budget)
+
+    def _raise_budget(*_a, **_kw):
+        raise BudgetExceededError(5.5, 5.0, "mid-run cap hit")
+
+    monkeypatch.setattr("scripts.eval.l2_simulator._execute_chat_scenario", _raise_budget)
+    with pytest.raises(BudgetExceededError, match="mid-run cap hit"):
+        run_single_job(job, cfg=cfg, budget=BudgetTracker(budget_cap_cny=5.0, tier="smoke"), screenshots_dir=tmp_path)
+    assert spy_budget.closed is True
+
+    abort_dir = tmp_path / "budget-abort-run"
+    monkeypatch.setattr("scripts.eval.eval_cli.run_l1", lambda *a, **kw: {"ok": True})
+    monkeypatch.setattr("scripts.eval.eval_cli.switch_eval_workspace_model", lambda *a, **kw: None)
+    monkeypatch.setattr("scripts.eval.eval_cli.build_execution_matrix", lambda **kw: [job])
+    monkeypatch.setattr("scripts.eval.eval_cli.run_single_job", run_single_job)
+    with pytest.raises(SystemExit) as exc_info:
+        eval_cli_main(
+            [
+                "smoke",
+                "--target",
+                "local",
+                "--run-dir",
+                str(abort_dir),
+                "--budget-cny",
+                "5.0",
+                "--skip-l1",
+                "--skip-l3",
+            ]
+        )
+    assert exc_info.value.code == 3
+    manifest = json.loads((abort_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "BUDGET_ABORTED"
+
+
+def test_stage_a_checkpoint_append_and_resume_skips_completed(tmp_path: Path, monkeypatch):
+    run_dir = tmp_path / "ckpt-resume-run"
+    jobs = [
+        {
+            "case_uid": f"SC-CKPT-0{i}#deepseek-v4-flash#t1",
+            "scenario_id": f"SC-CKPT-0{i}",
+            "trial_index": 1,
+            "scenario": _base_scenario(scenario_id=f"SC-CKPT-0{i}"),
+            "target_model": "deepseek-v4-flash",
+        }
+        for i in (1, 2, 3)
+    ]
+
+    monkeypatch.setattr("scripts.eval.eval_cli.run_l1", lambda *a, **kw: {"ok": True})
+    monkeypatch.setattr("scripts.eval.eval_cli.switch_eval_workspace_model", lambda *a, **kw: None)
+    monkeypatch.setattr("scripts.eval.eval_cli.build_execution_matrix", lambda **kw: list(jobs))
+    monkeypatch.setattr(
+        "scripts.eval.eval_cli.run_stage_b_judge",
+        lambda **kw: {"judge_mode": "api", "count": 0, "vision_degraded": False},
+    )
+
+    first_run_calls: list[str] = []
+
+    def _run_first(job, *, cfg, budget, screenshots_dir):
+        _ = (cfg, screenshots_dir)
+        sid = job["scenario_id"]
+        first_run_calls.append(sid)
+        cost_val = 0.25 if sid == "SC-CKPT-01" else (0.35 if sid == "SC-CKPT-02" else 0.50)
+        budget.record_usage(category="target_llm", model_id=job["target_model"], explicit_cny=cost_val, check_cap=True)
+        return {
+            "case_uid": job["case_uid"],
+            "scenario_id": sid,
+            "trial_index": job["trial_index"],
+            "domain": job["scenario"].domain,
+            "module_target": job["scenario"].module_target,
+            "target_model": job["target_model"],
+            "class_a_result": {"verdict": "PASS", "passed": True, "redlines_triggered": []},
+            "telemetry": {"ttft_ms": 120, "duration_ms": 400, "cost_cny": cost_val},
+        }
+
+    monkeypatch.setattr("scripts.eval.eval_cli.run_single_job", _run_first)
+    # Budget cap 0.80 allows J1 (0.25) + J2 (0.35) = 0.60, then aborts on J3 (+0.50 -> 1.10 >= 0.80)
+    with pytest.raises(SystemExit) as exc_info:
+        eval_cli_main(
+            [
+                "smoke",
+                "--target",
+                "local",
+                "--run-dir",
+                str(run_dir),
+                "--budget-cny",
+                "0.80",
+                "--skip-l1",
+                "--skip-l3",
+            ]
+        )
+    assert exc_info.value.code == 3
+    assert first_run_calls == ["SC-CKPT-01", "SC-CKPT-02", "SC-CKPT-03"]
+
+    ckpt_path = run_dir / "judge_packets.ckpt.jsonl"
+    assert ckpt_path.is_file()
+    ckpt_lines_before = [ln for ln in ckpt_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(ckpt_lines_before) == 2
+
+    # Inject a corrupted truncated tail line (simulating mid-write crash)
+    with ckpt_path.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write('{"case_uid": "TRUNCATED_CRASH_LINE"\n')
+
+    # Resume with higher budget cap -> skips J1 & J2, runs ONLY J3, restores 0.60 historical spend
+    resumed_calls: list[str] = []
+    observed_prior_spend: list[float] = []
+
+    def _run_resumed(job, *, cfg, budget, screenshots_dir):
+        _ = (cfg, screenshots_dir)
+        observed_prior_spend.append(round(budget.spent_cny, 6))
+        sid = job["scenario_id"]
+        resumed_calls.append(sid)
+        budget.record_usage(category="target_llm", model_id=job["target_model"], explicit_cny=0.40, check_cap=True)
+        return {
+            "case_uid": job["case_uid"],
+            "scenario_id": sid,
+            "trial_index": job["trial_index"],
+            "domain": job["scenario"].domain,
+            "module_target": job["scenario"].module_target,
+            "target_model": job["target_model"],
+            "class_a_result": {"verdict": "PASS", "passed": True, "redlines_triggered": []},
+            "telemetry": {"ttft_ms": 110, "duration_ms": 350, "cost_cny": 0.40},
+        }
+
+    monkeypatch.setattr("scripts.eval.eval_cli.run_single_job", _run_resumed)
+    rc = eval_cli_main(
+        [
+            "smoke",
+            "--target",
+            "local",
+            "--run-dir",
+            str(run_dir),
+            "--resume",
+            "--budget-cny",
+            "2.0",
+            "--skip-l1",
+            "--skip-l3",
+            "--judge-mode",
+            "api",
+        ]
+    )
+    assert rc == 0
+    assert resumed_calls == ["SC-CKPT-03"]
+    # max(ckpt_spent=0.60, manifest_spent=1.10) restores full historical spend 1.10
+    assert observed_prior_spend == [1.1]
+
+    final_packets = [
+        json.loads(ln)
+        for ln in (run_dir / "judge_packets.jsonl").read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    assert [p["scenario_id"] for p in final_packets] == ["SC-CKPT-01", "SC-CKPT-02", "SC-CKPT-03"]
+    # Checkpoint should have only 1 newly appended valid line (J3) after the 2 prior valid lines (total 3 valid JSON lines)
+    valid_ckpt = []
+    for ln in ckpt_path.read_text(encoding="utf-8").splitlines():
+        try:
+            valid_ckpt.append(json.loads(ln))
+        except json.JSONDecodeError:
+            continue
+    assert [p["scenario_id"] for p in valid_ckpt] == ["SC-CKPT-01", "SC-CKPT-02", "SC-CKPT-03"]
+
+
+def test_request_with_retry_idempotency_boundary(monkeypatch):
+    from scripts.eval.config import request_with_retry
+
+    monkeypatch.setattr("scripts.eval.config.time.sleep", lambda *_a: None)
+
+    class _ScriptedClient:
+        def __init__(self, outcomes: list[Any]):
+            self._outcomes = list(outcomes)
+            self.calls = 0
+
+        def request(self, method: str, url: str, **_kwargs):
+            self.calls += 1
+            item = self._outcomes.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+    # 1. Non-idempotent POST (no request_id/idempotency_key) MUST NOT replay RemoteProtocolError
+    c_post_non_idem = _ScriptedClient(
+        [httpx.RemoteProtocolError("mid-POST disconnect"), httpx.Response(201, json={"id": 1})]
+    )
+    with pytest.raises(httpx.RemoteProtocolError):
+        request_with_retry(
+            c_post_non_idem,  # type: ignore[arg-type]
+            "POST",
+            "http://127.0.0.1:8000/api/v1/study/sessions/1/messages",
+            json_body={"content": "hello"},
+        )
+    assert c_post_non_idem.calls == 1
+
+    # 2. ConnectError (before TCP connect) retries up to 2 times even on POST
+    c_connect = _ScriptedClient(
+        [
+            httpx.ConnectError("refused 1"),
+            httpx.ConnectError("refused 2"),
+            httpx.Response(201, json={"id": 2}),
+        ]
+    )
+    resp_conn = request_with_retry(
+        c_connect,  # type: ignore[arg-type]
+        "POST",
+        "http://127.0.0.1:8000/api/v1/study/sessions",
+        json_body={"mode": "auto"},
+    )
+    assert resp_conn.status_code == 201
+    assert c_connect.calls == 3
+
+    # 3. Idempotent GET retries RemoteProtocolError up to 2 times (3 total calls)
+    c_get = _ScriptedClient(
+        [
+            httpx.RemoteProtocolError("drop 1"),
+            httpx.RemoteProtocolError("drop 2"),
+            httpx.Response(200, json={"ok": True}),
+        ]
+    )
+    resp_get = request_with_retry(
+        c_get,  # type: ignore[arg-type]
+        "GET",
+        "http://127.0.0.1:8000/api/v1/study/sessions/1",
+    )
+    assert resp_get.status_code == 200
+    assert c_get.calls == 3
+
+    # 4. Idempotent POST with request_id retries RemoteProtocolError max 2 times (3 total calls then raises)
+    c_post_idem = _ScriptedClient(
+        [
+            httpx.RemoteProtocolError("drop 1"),
+            httpx.RemoteProtocolError("drop 2"),
+            httpx.RemoteProtocolError("drop 3"),
+            httpx.Response(201, json={"id": 99}),
+        ]
+    )
+    with pytest.raises(httpx.RemoteProtocolError, match="drop 3"):
+        request_with_retry(
+            c_post_idem,  # type: ignore[arg-type]
+            "POST",
+            "http://127.0.0.1:8000/api/v1/study/sessions/1/messages",
+            json_body={"request_id": "req-abc-123", "content": "hello"},
+        )
+    assert c_post_idem.calls == 3
+
+
+# ---------------------------------------------------------------------------
+# 9. Stage B API Judge Alias, Reasoning Fallback, Vision 415/422 & Panel Resilience
+# ---------------------------------------------------------------------------
+
+def test_resolve_gateway_judge_model_and_family():
+    from scripts.eval.stage_b_judge import (
+        _model_family,
+        _resolve_gateway_judge_model,
+        _select_cross_family_judges,
+    )
+
+    assert _resolve_gateway_judge_model("glm-5.4") == "zhipu/glm-5.4"
+    assert _resolve_gateway_judge_model("zhipu/glm-5.4") == "zhipu/glm-5.4"
+    assert _resolve_gateway_judge_model("glm-5.3") == "zhipu/glm-5.3"
+    assert _resolve_gateway_judge_model("glm-5") == "zhipu/glm-5"
+    assert _resolve_gateway_judge_model("qwen4-max") == "qwen4-max"
+
+    assert _model_family("glm-5.4") == "glm"
+    assert _model_family("zhipu/glm-5.4") == "glm"
+
+    assert _select_cross_family_judges("zhipu/glm-5.4", ("glm-5.4", "qwen4-max")) == ["qwen4-max"]
+    assert _select_cross_family_judges("glm-5.4", ("zhipu/glm-5.4", "qwen4-max")) == ["qwen4-max"]
+    assert _select_cross_family_judges("deepseek-v4-flash", ("glm-5.4", "qwen4-max")) == [
+        "zhipu/glm-5.4",
+        "qwen4-max",
+    ]
+
+
+def test_call_openai_judge_reasoning_fallback_and_vision_415_422(tmp_path: Path, monkeypatch):
+    from scripts.eval.stage_b_judge import _call_openai_judge_single
+
+    shot = tmp_path / "shot_1440.png"
+    shot.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    packet = {
+        "case_uid": "SC-VIS-01#deepseek-v4-flash#t1",
+        "scenario_id": "SC-VIS-01",
+        "trial_index": 1,
+        "domain": "ui_mobile_podcast",
+        "target_model": "deepseek-v4-flash",
+        "class_a_result": {"verdict": "PASS", "redlines_triggered": []},
+        "screenshot_paths": {"desktop_1440": str(shot)},
+    }
+
+    orig_client = httpx.Client
+    for err_status in (415, 422):
+        seen_bodies: list[dict[str, Any]] = []
+
+        def _handler(request: httpx.Request, _status=err_status) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            seen_bodies.append(body)
+            content = body["messages"][0]["content"]
+            if isinstance(content, list):
+                return httpx.Response(_status, json={"error": f"unsupported media {_status}"})
+            reasoning_txt = (
+                "First let's examine {non_json_prose_with_braces} and even {broken: json}. "
+                'After reviewing everything: {"verdict": "PASS", '
+                '"evidence_span": "Extracted safely from reasoning_content tail.", '
+                '"failure_tag": null, "redline_code": null}'
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "usage": {"prompt_tokens": 120, "completion_tokens": 60},
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "reasoning_content": reasoning_txt,
+                            }
+                        }
+                    ],
+                },
+            )
+
+        class _MockVisClient(orig_client):
+            def __init__(self, *args, **kwargs):
+                kwargs.pop("trust_env", None)
+                super().__init__(transport=httpx.MockTransport(_handler), **kwargs)
+
+        monkeypatch.setattr("scripts.eval.stage_b_judge.httpx.Client", _MockVisClient)
+        budget = BudgetTracker(budget_cap_cny=10.0, tier="smoke")
+        out, vision_degraded = _call_openai_judge_single(
+            gateway_base_url="https://mock-gateway.local/v1",
+            api_key="gw-test-key-not-real",
+            judge_model="glm-5.4",
+            packet=packet,
+            budget=budget,
+        )
+        assert vision_degraded is True
+        assert out.verdict == "PASS"
+        assert "reasoning_content" in out.evidence_span
+        assert len(seen_bodies) == 2
+        assert seen_bodies[0]["model"] == "zhipu/glm-5.4"
+        assert seen_bodies[0]["max_tokens"] == 4096
+        assert isinstance(seen_bodies[0]["messages"][0]["content"], list)
+        assert seen_bodies[1]["max_tokens"] == 4096
+        assert isinstance(seen_bodies[1]["messages"][0]["content"], str)
+
+
+def test_api_judge_partial_failure_preserves_healthy_pass(monkeypatch):
+    from scripts.eval.stage_b_judge import _run_api_judges
+
+    monkeypatch.setattr("scripts.eval.stage_b_judge.resolve_gateway_api_key", lambda: "gw-test-key-not-real")
+
+    def _partial_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if body["model"] == "zhipu/glm-5.4":
+            return httpx.Response(503, json={"error": "upstream temporary 503"})
+        return httpx.Response(
+            200,
+            json={
+                "usage": {"prompt_tokens": 80, "completion_tokens": 25},
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "verdict": "PASS",
+                                    "evidence_span": "All claims grounded cleanly.",
+                                    "failure_tag": None,
+                                    "redline_code": None,
+                                }
+                            )
+                        }
+                    }
+                ],
+            },
+        )
+
+    orig_client = httpx.Client
+
+    class _PartialClient(orig_client):
+        def __init__(self, *args, **kwargs):
+            kwargs.pop("trust_env", None)
+            super().__init__(transport=httpx.MockTransport(_partial_handler), **kwargs)
+
+    monkeypatch.setattr("scripts.eval.stage_b_judge.httpx.Client", _PartialClient)
+    packets = [
+        {
+            "case_uid": "SC-PARTIAL-01#deepseek-v4-flash#t1",
+            "scenario_id": "SC-PARTIAL-01",
+            "trial_index": 1,
+            "domain": "study_chat",
+            "target_model": "deepseek-v4-flash",
+            "class_a_result": {"verdict": "PASS", "redlines_triggered": []},
+        }
+    ]
+    verdicts, _degraded = _run_api_judges(
+        packets,
+        budget=BudgetTracker(budget_cap_cny=10.0, tier="smoke"),
+        judge_models=("glm-5.4", "qwen4-max"),
+        gateway_base_url="https://mock-gateway.local/v1",
+    )
+    assert len(verdicts) == 1
+    v = verdicts[0]
+    assert v.verdict == "PASS"
+    assert v.advisory is True
+    assert v.judge_error is False
+    assert v.judge_model == "qwen4-max"
+    assert "Panel degraded" in v.evidence_span
+
+
+def test_api_judge_all_fail_marks_judge_error_and_clustering_attribution(tmp_path: Path, monkeypatch):
+    run_dir = tmp_path / "all_judge_fail_run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "run_id": "eval-all-judge-fail-01",
+                "tier": "smoke",
+                "target": "local",
+                "judge_mode": "api",
+                "target_models": ["deepseek-v4-flash"],
+                "budget_cap_cny": 5.0,
+                "budget_ledger": {"spent_cny": 0.3},
+            }
+        ),
+        encoding="utf-8",
+    )
+    packets = [
+        {
+            "case_uid": "SC-P1#deepseek-v4-flash#t1",
+            "scenario_id": "SC-P1",
+            "trial_index": 1,
+            "domain": "study_chat",
+            "module_target": "study_chat",
+            "is_p0_chain": False,
+            "target_model": "deepseek-v4-flash",
+            "class_a_result": {"verdict": "PASS", "redlines_triggered": []},
+            "telemetry": {"ttft_ms": 150, "duration_ms": 500, "cost_cny": 0.1},
+        },
+        {
+            "case_uid": "SC-P2#deepseek-v4-flash#t1",
+            "scenario_id": "SC-P2",
+            "trial_index": 1,
+            "domain": "rag",
+            "module_target": "rag",
+            "is_p0_chain": False,
+            "target_model": "deepseek-v4-flash",
+            "class_a_result": {"verdict": "FAIL", "redlines_triggered": []},
+            "telemetry": {"ttft_ms": 180, "duration_ms": 600, "cost_cny": 0.1},
+        },
+        {
+            "case_uid": "SC-P3#deepseek-v4-flash#t1",
+            "scenario_id": "SC-P3",
+            "trial_index": 1,
+            "domain": "rag",
+            "module_target": "rag",
+            "is_p0_chain": False,
+            "target_model": "deepseek-v4-flash",
+            "class_a_result": {
+                "verdict": "REDLINE_FAIL",
+                "redlines_triggered": ["RL3_FAKE_GROUNDING"],
+                "redline_details": [{"code": "RL3_FAKE_GROUNDING", "detail": "missing citation"}],
+            },
+            "telemetry": {"ttft_ms": 200, "duration_ms": 700, "cost_cny": 0.1},
+        },
+    ]
+    (run_dir / "judge_packets.jsonl").write_text(
+        "\n".join(json.dumps(p) for p in packets) + "\n", encoding="utf-8"
+    )
+
+    monkeypatch.setattr("scripts.eval.stage_b_judge.resolve_gateway_api_key", lambda: "gw-test-key-not-real")
+    orig_client = httpx.Client
+
+    class _AllFailClient(orig_client):
+        def __init__(self, *args, **kwargs):
+            kwargs.pop("trust_env", None)
+            super().__init__(
+                transport=httpx.MockTransport(lambda _req: httpx.Response(503, json={"error": "gateway down"})),
+                **kwargs,
+            )
+
+    monkeypatch.setattr("scripts.eval.stage_b_judge.httpx.Client", _AllFailClient)
+    res = run_stage_b_judge(
+        run_dir=run_dir,
+        judge_mode="api",
+        judge_models=("glm-5.4", "qwen4-max"),
+        gateway_base_url="https://mock-gateway.local/v1",
+        budget=BudgetTracker(budget_cap_cny=5.0, tier="smoke"),
+    )
+    assert res["count"] == 3
+
+    saved_verdicts = [
+        json.loads(ln)
+        for ln in (run_dir / "judge_verdicts.jsonl").read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    assert all(v["judge_error"] is True and v["advisory"] is True for v in saved_verdicts)
+    assert [v["verdict"] for v in saved_verdicts] == ["FAIL", "FAIL", "REDLINE_FAIL"]
+    assert saved_verdicts[2]["redline_code"] == "RL3_FAKE_GROUNDING"
+
+    report = finalize_run(run_dir=run_dir, repo_root=REPO_ROOT)
+    by_sid = {c["scenario_id"]: c for c in report["cases"]}
+    assert by_sid["SC-P1"]["verdict"] == "ADVISORY"
+    assert by_sid["SC-P1"]["failure_attribution"] == "Judge Failure"
+    assert by_sid["SC-P2"]["verdict"] == "FAIL"
+    assert by_sid["SC-P2"]["failure_attribution"] == "Deterministic Bug"
+    assert by_sid["SC-P3"]["verdict"] == "REDLINE_FAIL"
+    assert by_sid["SC-P3"]["is_redline"] is True
+    assert by_sid["SC-P3"]["failure_attribution"] == "Deterministic Bug"
+    assert report["run"]["attribution_breakdown"]["Judge Failure"] == 1
+    assert report["run"]["attribution_breakdown"]["Deterministic Bug"] == 2

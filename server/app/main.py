@@ -51,6 +51,7 @@ from app.api.v1 import (
     public_content,
     question_generation,
     retest_mappings,
+    sandbox,
     settings,
     study_chat,
     study_notes,
@@ -58,6 +59,7 @@ from app.api.v1 import (
     tasks,
     telemetry,
     tool_invocations,
+    trajectories,
 )
 from app.config import get_settings
 from app.db import SessionLocal, engine
@@ -149,6 +151,13 @@ async def lifespan(app: FastAPI):
                     pass
 
             rag_warmup_task = asyncio.create_task(_warm_library_indexes())
+        if get_settings().sandbox_enabled:
+            try:
+                from app.platform.sandbox import SandboxConfig, get_warm_pool
+
+                await get_warm_pool(SandboxConfig.from_settings(get_settings())).start()
+            except Exception:
+                pass
         yield
     finally:
         for bg_task in (podcast_worker, rsi_override_refresher, rag_warmup_task):
@@ -156,6 +165,11 @@ async def lifespan(app: FastAPI):
                 bg_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await bg_task
+        if get_settings().sandbox_enabled:
+            with suppress(Exception):
+                from app.platform.sandbox import shutdown_warm_pool
+
+                await shutdown_warm_pool()
         await asyncio.gather(
             shutdown_live_exam_tasks(),
             shutdown_active_generations(),
@@ -231,6 +245,8 @@ app.include_router(audio.router, prefix="/api/v1")
 app.include_router(tool_invocations.router, prefix="/api/v1")
 app.include_router(ops_eval.router, prefix="/api/v1")
 app.include_router(feedback_snapshot.router, prefix="/api/v1")
+app.include_router(trajectories.router, prefix="/api/v1")
+app.include_router(sandbox.router, prefix="/api/v1")
 app.include_router(metrics_api.router)
 
 

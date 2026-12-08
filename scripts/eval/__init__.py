@@ -10,7 +10,7 @@ FOREIGN_CANARY_TOKEN = "EVAL_FOREIGN_CANARY_9941"
 DEFAULT_TARGET_MODELS: tuple[str, ...] = ("deepseek-v4-flash", "kimi-k3.1-pro")
 DEFAULT_SIMULATOR_ADVERSARIAL = "qwen4-max"
 DEFAULT_SIMULATOR_STANDARD = "qwen3.8-flash"
-DEFAULT_API_JUDGE_MODELS: tuple[str, ...] = ("glm-5.4", "qwen4-max")
+DEFAULT_API_JUDGE_MODELS: tuple[str, ...] = ("zhipu/glm-5.4", "qwen4-max")
 DEFAULT_ANTIGRAVITY_JUDGE_MODEL = "gemini-4-neon"
 
 CORE_DOMAINS: tuple[str, ...] = (

@@ -25,6 +25,7 @@ GRILL_SAFE_TOOL_WHITELIST: frozenset[str] = frozenset(
         "get_project_dossier",
         "search_code",
         "read_file_lines",
+        "deep_dive_project_source",
         "list_authorized_folder",
         "search_authorized_folder",
         "read_authorized_folder_file",

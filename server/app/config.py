@@ -132,6 +132,20 @@ class Settings(BaseSettings):
     # 评分引擎
     scorer_model_version: str = "rule-v1"
 
+    # 受控代码执行沙箱 (R2) + MCP 工具协议边界与深挖子代理 (R3)
+    sandbox_enabled: bool = False
+    sandbox_docker_image: str = "python:3.12-slim"
+    sandbox_warm_pool_size: int = Field(default=2, ge=0, le=4)
+    sandbox_max_concurrent: int = Field(default=2, ge=1, le=4)
+    sandbox_memory_limit: str = "128m"
+    sandbox_cpus: str = "0.5"
+    sandbox_pids_limit: int = Field(default=32, ge=8, le=128)
+    sandbox_timeout_seconds: float = Field(default=5.0, ge=0.5, le=15.0)
+    mcp_tool_timeout_seconds: float = Field(default=8.0, ge=1.0, le=30.0)
+    mcp_circuit_failure_threshold: int = Field(default=3, ge=1, le=20)
+    mcp_circuit_recovery_seconds: float = Field(default=30.0, ge=1.0, le=300.0)
+    subagent_deep_dive_timeout_seconds: float = Field(default=20.0, ge=5.0, le=60.0)
+
     # RSI 100% 异步在线评判引擎 (M2/M5): 独立异构裁判配置与异常防刷三闸保险丝
     rsi_online_judge_enabled: bool = True
     rsi_judge_provider: str = ""

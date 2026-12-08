@@ -299,6 +299,7 @@ def record_call_telemetry(trace_dict: dict, target_call: dict, res: LLMCallResul
 async def execute_study_react_turn(
     *, turn, result, messages, call_tools, sources, text_only_request, message_id, attempt,
     index, selected, cfg, model, allowance, missing, deadline, settings, adapter, trace, save, budget_ref: list[int],
+    trajectory_capture=None,
 ):
     artifact = turn["artifact"]
     raw_skill_ids = (turn.get("request_data") or {}).get("skill_ids") or []
@@ -460,6 +461,7 @@ async def execute_study_react_turn(
         budget=effective_react_budget,
         wall_deadline=deadline,
         on_step=_publish_tool_step,
+        trajectory_capture=trajectory_capture,
     )
     tool_blocks = react_outcome.visual_blocks
     proposal_blocks = react_outcome.proposal_blocks

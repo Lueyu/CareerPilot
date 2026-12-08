@@ -1,0 +1,30 @@
+{
+  "benchmark": "r3_mcp_subagent_context_reduction",
+  "generated_at": "2026-12-08T18:01:14.052663+00:00",
+  "mcp_tools_exposed": [
+    "get_user_memory",
+    "read_file_lines",
+    "read_note",
+    "search_bank",
+    "search_code"
+  ],
+  "mcp_tools_count": 5,
+  "baseline_main_tokens": 30865,
+  "subagent_main_tokens": 509,
+  "tokens_saved": 30356,
+  "token_reduction_pct": 98.35,
+  "summary_tokens": 394,
+  "summary_max_tokens_limit": 1500,
+  "tree_budget": {
+    "parent_max_tokens": 16000,
+    "parent_remaining_before": 16000,
+    "child_allocated_tokens": 6000,
+    "child_used_tokens": 2455,
+    "parent_remaining_after": 13545,
+    "tool_calls_used": 4,
+    "rounds_used": 2,
+    "max_depth_enforced": true,
+    "invariants_passed": true
+  },
+  "simulated": false
+}
