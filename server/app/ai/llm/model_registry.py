@@ -152,7 +152,13 @@ def normalize_llm_registry_payload(raw: Mapping[str, Any] | None) -> dict[str, A
     }
 
 
-def _find_entry(registry: Mapping[str, Any], target_id: str | None, *, require_api_key: bool = True) -> tuple[dict[str, Any], dict[str, Any]] | None:
+def _find_entry(
+    registry: Mapping[str, Any],
+    target_id: str | None,
+    *,
+    require_api_key: bool = True,
+    allow_bare_fallback: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
     target = str(target_id or "").strip()
     if not target:
         return None
@@ -162,6 +168,18 @@ def _find_entry(registry: Mapping[str, Any], target_id: str | None, *, require_a
         for m in prov.get("models") or ():
             if m.get("enabled") and (m.get("id") == target or m.get("model") == target):
                 return prov, m
+    if allow_bare_fallback and "::" in target:
+        bare = target.split("::", 1)[1].strip()
+        if bare:
+            matches = [
+                (prov, m)
+                for prov in registry.get("providers") or ()
+                if (not require_api_key or prov.get("api_key"))
+                for m in prov.get("models") or ()
+                if m.get("enabled") and m.get("model") == bare
+            ]
+            if len(matches) == 1:
+                return matches[0]
     return None
 
 
@@ -282,20 +300,63 @@ async def resolve_effective_llm_config(
     workspace_id: int | None = None, *, slot: Literal["primary", "fast"] = "primary", override_model_id: str | None = None, is_owner: bool = True, session: AsyncSession | None = None
 ) -> dict[str, Any]:
     """Resolve effective LLM credentials + capabilities for primary/fast slot or per-turn override."""
+    ws_reg: dict[str, Any] | None = None
     if workspace_id is not None:
         ws_reg = await get_llm_registry(workspace_id=workspace_id, session=session)
-        if (hit := _extract_slot_tuple(ws_reg, slot=slot, override_model_id=override_model_id, require_api_key=True)) is not None:
-            return _format_effective_config(hit[0], hit[1], slot=slot, source="byok")
 
-    global_reg = await get_llm_registry(workspace_id=None, session=session)
-    if (hit := _extract_slot_tuple(global_reg, slot=slot, override_model_id=override_model_id, require_api_key=True)) is not None:
+    global_reg: dict[str, Any] | None = None
+    global_source: str | None = None
+    global_extra: dict[str, Any] | None = None
+
+    async def _ensure_global() -> tuple[dict[str, Any] | None, str | None, dict[str, Any] | None]:
+        nonlocal global_reg, global_source, global_extra
+        if global_reg is not None or global_source == "denied":
+            return (None if global_source == "denied" else global_reg), global_source, global_extra
         if workspace_id is None or is_owner:
-            return _format_effective_config(hit[0], hit[1], slot=slot, source="db" if workspace_id is None else "owner_default")
+            global_reg = await get_llm_registry(workspace_id=None, session=session)
+            global_source = "db" if workspace_id is None else "owner_default"
+            return global_reg, global_source, None
         from app.ai.llm.adapter.config_store import get_llm_sharing_config
 
         sharing = await get_llm_sharing_config()
-        if sharing["enabled"]:
-            return _format_effective_config(hit[0], hit[1], slot=slot, source="shared", extra={"daily_limit_cny": sharing["per_workspace_daily_limit_cny"]})
+        if not sharing["enabled"]:
+            global_source = "denied"
+            return None, "denied", None
+        global_reg = await get_llm_registry(workspace_id=None, session=session)
+        global_source = "shared"
+        global_extra = {"daily_limit_cny": sharing["per_workspace_daily_limit_cny"]}
+        return global_reg, global_source, global_extra
+
+    clean_override = str(override_model_id or "").strip() or None
+    if clean_override:
+        if ws_reg is not None:
+            if (hit := _find_entry(ws_reg, clean_override, require_api_key=True)) is not None:
+                return _format_effective_config(hit[0], hit[1], slot=slot, source="byok")
+        g_reg, g_src, g_extra = await _ensure_global()
+        if g_reg is not None and g_src not in (None, "denied"):
+            if (hit := _find_entry(g_reg, clean_override, require_api_key=True)) is not None:
+                return _format_effective_config(hit[0], hit[1], slot=slot, source=g_src, extra=g_extra)
+
+        if "::" in clean_override:
+            exists_unkeyed = (ws_reg is not None and _find_entry(ws_reg, clean_override, require_api_key=False) is not None) or (
+                g_reg is not None and _find_entry(g_reg, clean_override, require_api_key=False) is not None
+            )
+            if not exists_unkeyed:
+                if ws_reg is not None:
+                    if (hit := _find_entry(ws_reg, clean_override, require_api_key=True, allow_bare_fallback=True)) is not None:
+                        return _format_effective_config(hit[0], hit[1], slot=slot, source="byok")
+                if g_reg is not None and g_src not in (None, "denied"):
+                    if (hit := _find_entry(g_reg, clean_override, require_api_key=True, allow_bare_fallback=True)) is not None:
+                        return _format_effective_config(hit[0], hit[1], slot=slot, source=g_src, extra=g_extra)
+
+    if ws_reg is not None:
+        if (hit := _extract_slot_tuple(ws_reg, slot=slot, override_model_id=None, require_api_key=True)) is not None:
+            return _format_effective_config(hit[0], hit[1], slot=slot, source="byok")
+
+    g_reg, g_src, g_extra = await _ensure_global()
+    if g_reg is not None and g_src not in (None, "denied"):
+        if (hit := _extract_slot_tuple(g_reg, slot=slot, override_model_id=None, require_api_key=True)) is not None:
+            return _format_effective_config(hit[0], hit[1], slot=slot, source=g_src, extra=g_extra)
 
     return {
         "provider": "", "provider_id": "", "base_url": "", "model": "", "model_id": None, "label": "", "api_key": "",

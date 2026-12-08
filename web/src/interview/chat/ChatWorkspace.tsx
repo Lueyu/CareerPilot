@@ -977,6 +977,13 @@ function Conversation({
       ...(urlImportId ? { import_id: urlImportId } : {}),
     });
     createdSession.current = created.id;
+    if (selectedModel?.id) {
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem(workspaceStorageKey(`cp-chat-model:${created.id}`), selectedModel.id);
+        }
+      } catch { /* ignore private storage errors */ }
+    }
     notifyHistory();
     return created.id;
   }
@@ -1702,6 +1709,7 @@ function Conversation({
           "/" +
           operation +
           (operation === "interrupt" ? "?expected_attempt=" + message.attempt : ""),
+        operation === "retry" && selectedModel?.id ? { model_id: selectedModel.id } : undefined,
       );
       await moveTo(sessionId);
     });
@@ -2959,7 +2967,9 @@ function Conversation({
             selectedModel={selectedModel}
             onSelectModel={setSelectedModel}
             sessionId={sessionId}
-            sessionModelId={session?.context?.active_model_id ?? null}
+            sessionModelId={
+              session?.id === sessionId ? (session?.context?.active_model_id ?? null) : null
+            }
             interrupt={() => {
               if (generating) void changeReply(generating, "interrupt");
             }}

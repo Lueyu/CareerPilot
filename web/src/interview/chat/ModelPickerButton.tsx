@@ -182,6 +182,8 @@ export function ModelPickerButton({
   const wrapRef = useRef<HTMLDivElement>(null);
   const onSelectModelRef = useRef(onSelectModel);
   onSelectModelRef.current = onSelectModel;
+  const selectedModelRef = useRef(selectedModel);
+  selectedModelRef.current = selectedModel;
 
   useEffect(() => {
     let active = true;
@@ -238,6 +240,7 @@ export function ModelPickerButton({
       const picked =
         findModel(savedId) ||
         findModel(sessionModelId) ||
+        (sessionId !== undefined && !sessionModelId ? findModel(selectedModelRef.current?.id) : undefined) ||
         findModel(defaultId) ||
         resolvedList[0];
 
