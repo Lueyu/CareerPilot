@@ -38,6 +38,8 @@ _NOISE_TITLE_RE = re.compile(
 _NOISE_CONTAINS_RE = re.compile(r"(?:忘记了|记不清了|反问\s*\d*\s*(?:min|分钟)?)", re.I)
 _HASHTAG_LINE_RE = re.compile(r"^\s*(?:#[^\s#]+[\s]*)+$")
 _PAREN_META_START_RE = re.compile(r"^\s*[\(（]")
+_CLOCK_TIME_LINE_RE = re.compile(r"^\s*[0-2]?\d\s*[:：]\s*[0-5]\d(?:\s*[:：]\s*[0-5]\d)?\s*$")
+_MEANINGFUL_TEXT_RE = re.compile(r"[A-Za-z\u4e00-\u9fff]")
 
 
 def split_interview_noise(items: list[dict[str, Any]], raw_text: str = "") -> tuple[list[dict[str, Any]], list[str]]:
@@ -85,6 +87,7 @@ def split_interview_noise(items: list[dict[str, Any]], raw_text: str = "") -> tu
 
         is_noise = (
             not title
+            or not _MEANINGFUL_TEXT_RE.search(title)
             or bool(_HASHTAG_LINE_RE.match(title))
             or bool(_NOISE_TITLE_RE.match(title))
             or (len(title) <= 18 and bool(_NOISE_CONTAINS_RE.search(title)))
@@ -135,7 +138,7 @@ def extract_structured_questions(text: str, *, include_numbered_answers: bool = 
     for line in text.splitlines():
         stripped = line.strip()
         qa = QA_HEAD.match(line)
-        numbered = NUMBERED_HEAD.match(line)
+        numbered = None if _CLOCK_TIME_LINE_RE.match(stripped) else NUMBERED_HEAD.match(line)
         heading = MARKDOWN_QUESTION.match(line) if include_numbered_answers else None
         next_title = (
             numbered.group(1).strip()
