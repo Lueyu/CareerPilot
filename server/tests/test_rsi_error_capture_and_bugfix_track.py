@@ -91,6 +91,7 @@ async def test_fingerprint_dedup_coalesces_burst_and_tracks_workspaces(diag_sess
     assert normalize_error_path("/api/v1/exams/101/submit?foo=1") == "/api/v1/exams/:id/submit"
     assert normalize_error_path("/api/v1/exams/202/submit") == "/api/v1/exams/:id/submit"
 
+    test_sha = f"burst-{uuid4().hex[:8]}"
     ids = set()
     for idx in range(25):
         ws_id = 1001 if idx % 2 == 0 else 1002
@@ -98,10 +99,10 @@ async def test_fingerprint_dedup_coalesces_burst_and_tracks_workspaces(diag_sess
             category=SystemDiagnostic.CATEGORY_API_ERROR,
             outcome=SystemDiagnostic.OUTCOME_FAILED,
             severity="error",
-            correlation_id=f"corr-burst-{idx}",
+            correlation_id=f"corr-burst-{test_sha}-{idx}",
             workspace_id=ws_id,
             error_code="INTERNAL_ERROR",
-            release_sha="abc1234",
+            release_sha=test_sha,
             summary={
                 "http_status": 500,
                 "request_path": f"/api/v1/exams/{100 + idx}/submit",
@@ -118,7 +119,10 @@ async def test_fingerprint_dedup_coalesces_burst_and_tracks_workspaces(diag_sess
     async with diag_session_factory() as db:
         rows = (
             await db.scalars(
-                select(SystemDiagnostic).where(SystemDiagnostic.error_code == "INTERNAL_ERROR")
+                select(SystemDiagnostic).where(
+                    SystemDiagnostic.error_code == "INTERNAL_ERROR",
+                    SystemDiagnostic.release_sha == test_sha,
+                )
             )
         ).all()
         assert len(rows) == 1
@@ -215,7 +219,9 @@ async def test_correlation_id_dedup_and_realtime_client_error_report_endpoint(
         client_rows = (
             await db.scalars(
                 select(SystemDiagnostic).where(
-                    SystemDiagnostic.category == SystemDiagnostic.CATEGORY_CLIENT_ERROR
+                    SystemDiagnostic.category == SystemDiagnostic.CATEGORY_CLIENT_ERROR,
+                    SystemDiagnostic.workspace_id == test_workspace.id,
+                    SystemDiagnostic.error_code == "FRONTEND_RUNTIME_ERROR",
                 )
             )
         ).all()
