@@ -1,6 +1,8 @@
 """Unified Task & Message Center API + Async Streaming AI Live Exam endpoints."""
 from __future__ import annotations
 
+from collections import defaultdict
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -10,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_workspace
+from app.ai.telemetry.diagnostics import record_client_error_batch
 from app.db import get_session
 from app.models import Workspace
 from app.models.background_task import BackgroundTask
@@ -95,6 +98,55 @@ async def cancel_task(
     session: AsyncSession = Depends(get_session),
 ):
     return await cancel_live_exam_task(session, ws.id, task_id)
+
+
+_CLIENT_ERROR_REPORT_RATE: dict[int, list[float]] = defaultdict(list)
+_CLIENT_ERROR_RATE_MAX = 30
+_CLIENT_ERROR_RATE_WINDOW = 60.0
+
+
+def _client_error_rate_limited(workspace_id: int) -> bool:
+    now = time.monotonic()
+    bucket = [ts for ts in _CLIENT_ERROR_REPORT_RATE[workspace_id] if now - ts < _CLIENT_ERROR_RATE_WINDOW]
+    _CLIENT_ERROR_REPORT_RATE[workspace_id] = bucket
+    if len(bucket) >= _CLIENT_ERROR_RATE_MAX:
+        return True
+    bucket.append(now)
+    return False
+
+
+class ClientErrorReportItem(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    message: str | None = Field(default=None, max_length=500)
+    status: int | None = Field(default=None, ge=0, le=599)
+    path: str | None = Field(default=None, max_length=200)
+    method: str | None = Field(default=None, max_length=16)
+    page: str | None = Field(default=None, max_length=200)
+    request_id: str | None = Field(default=None, max_length=128)
+    task_id: str | None = Field(default=None, max_length=64)
+    source: str | None = Field(default="message_center", max_length=32)
+    detail: str | None = Field(default=None, max_length=1200)
+    stack: str | None = Field(default=None, max_length=2000)
+    occurrences: int = Field(default=1, ge=1, le=50)
+
+
+class ReportTaskErrorsReq(BaseModel):
+    errors: list[ClientErrorReportItem] = Field(min_length=1, max_length=20)
+
+
+@router.post("/errors/report", status_code=202)
+async def report_task_errors(
+    req: ReportTaskErrorsReq,
+    ws: Workspace = Depends(get_workspace),
+):
+    """Silently ingest deduplicated real-time client/Message-Center errors into system_diagnostics."""
+    if _client_error_rate_limited(ws.id):
+        return {"ok": True, "recorded": 0, "deduplicated": 0, "rate_limited": True}
+    result = await record_client_error_batch(
+        ws.id,
+        [item.model_dump() for item in req.errors],
+    )
+    return {"ok": True, **result}
 
 
 class ClearTaskErrorsReq(BaseModel):

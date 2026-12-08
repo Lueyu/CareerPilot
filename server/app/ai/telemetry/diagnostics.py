@@ -19,8 +19,34 @@ from urllib.parse import urlparse
 from sqlalchemy import delete, select
 
 from app import db as app_db
+from app.ai.telemetry.error_fingerprint import (
+    DEDUP_OUTCOMES,
+    DEFAULT_DEDUP_WINDOW_SECONDS,
+    FINGERPRINT_DEDUP_CATEGORIES,
+    compute_error_fingerprint,
+    init_summary_metadata,
+    merge_into_existing_row,
+    normalize_error_message,
+    normalize_error_path,
+    record_client_error_batch,
+)
 from app.models.system_diagnostic import SystemDiagnostic
 from app.platform.runtime.failure_signals import FailureCode, record_failure
+
+__all__ = [
+    "DEFAULT_DEDUP_WINDOW_SECONDS",
+    "compute_error_fingerprint",
+    "extract_base_url_host",
+    "normalize_error_message",
+    "normalize_error_path",
+    "record_client_error_batch",
+    "record_diagnostic",
+    "record_user_action",
+    "redact_sensitive_payload",
+    "redact_sensitive_text",
+    "schedule_api_error_diagnostic",
+    "should_record_api_error",
+]
 
 MAX_RAW_OUTPUT_BYTES = 65_536
 RETENTION_DAYS = 30
@@ -56,6 +82,7 @@ _IGNORED_API_ERROR_PREFIXES = (
     "/api/v1/auth/login",
     "/api/v1/auth/session",
     "/api/v1/telemetry/events",
+    "/api/v1/tasks/errors/report",
 )
 
 
@@ -90,7 +117,6 @@ def redact_sensitive_text(text: str, *, max_bytes: int = MAX_RAW_OUTPUT_BYTES) -
 
 def _is_sensitive_key(key: str) -> bool:
     low = key.strip().lower()
-    # Allow safe counter/token-usage keys like prompt_tokens, max_tokens, token_only
     if low in {
         "prompt_tokens",
         "completion_tokens",
@@ -130,10 +156,7 @@ def redact_sensitive_payload(
                 out[ks] = "[REDACTED]"
             else:
                 out[ks] = redact_sensitive_payload(
-                    v,
-                    max_str_bytes=max_str_bytes,
-                    max_depth=max_depth - 1,
-                    max_items=max_items,
+                    v, max_str_bytes=max_str_bytes, max_depth=max_depth - 1, max_items=max_items
                 )
         return out
     if isinstance(value, (list, tuple, set)):
@@ -141,10 +164,7 @@ def redact_sensitive_payload(
         clipped = seq[:max_items]
         result = [
             redact_sensitive_payload(
-                item,
-                max_str_bytes=max_str_bytes,
-                max_depth=max_depth - 1,
-                max_items=max_items,
+                item, max_str_bytes=max_str_bytes, max_depth=max_depth - 1, max_items=max_items
             )
             for item in clipped
         ]
@@ -163,16 +183,13 @@ async def _maybe_prune(db) -> None:
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=RETENTION_DAYS)
     await db.execute(delete(SystemDiagnostic).where(SystemDiagnostic.created_at < cutoff))
     nth_id = await db.scalar(
-        select(SystemDiagnostic.id)
-        .order_by(SystemDiagnostic.id.desc())
-        .offset(RETENTION_MAX_ROWS)
-        .limit(1)
+        select(SystemDiagnostic.id).order_by(SystemDiagnostic.id.desc()).offset(RETENTION_MAX_ROWS).limit(1)
     )
     if nth_id is not None:
         await db.execute(delete(SystemDiagnostic).where(SystemDiagnostic.id <= nth_id))
 
 
-async def record_diagnostic(
+async def _record_diagnostic_internal(
     *,
     category: str,
     outcome: str,
@@ -194,9 +211,12 @@ async def record_diagnostic(
     release_sha: str | None = None,
     experiment_id: int | None = None,
     variant: str | None = None,
+    deduplicate: bool = True,
+    dedup_window_seconds: int = DEFAULT_DEDUP_WINDOW_SECONDS,
+    occurrence_delta: int = 1,
     session_factory: Any | None = None,
-) -> int | None:
-    """Persist one redacted 4-layer diagnostic row inside an isolated transaction."""
+) -> tuple[int | None, bool]:
+    """Persist or coalesce one redacted diagnostic row inside an isolated transaction."""
     try:
         from app.ai.rsi.context import current_rsi_attribution
 
@@ -204,20 +224,136 @@ async def record_diagnostic(
         resolved_release = (release_sha or rsi_attr.release_sha or "")[:40] or None
         resolved_exp_id = experiment_id if experiment_id is not None else rsi_attr.experiment_id
         resolved_variant = (variant or rsi_attr.variant or "")[:16] or None
-        safe_summary = redact_sensitive_payload(dict(summary or {}), max_str_bytes=4096)
-        safe_repro = redact_sensitive_payload(dict(repro_payload or {}), max_str_bytes=MAX_RAW_OUTPUT_BYTES)
+        clean_cat = str(category)[:32]
+        clean_outcome = str(outcome)[:32]
+        clean_err_code = str(error_code)[:64] if error_code else None
+        clean_corr = str(correlation_id)[:128] if correlation_id else None
+        clean_task_id = str(source_task_id)[:64] if source_task_id else None
+        delta = max(1, min(int(occurrence_delta or 1), 50))
+
+        safe_summary_raw = redact_sensitive_payload(dict(summary or {}), max_str_bytes=4096)
+        safe_summary = safe_summary_raw if isinstance(safe_summary_raw, dict) else {}
+        safe_repro_raw = redact_sensitive_payload(dict(repro_payload or {}), max_str_bytes=MAX_RAW_OUTPUT_BYTES)
+        safe_repro = safe_repro_raw if isinstance(safe_repro_raw, dict) else {}
         now_utc = dt.datetime.now(dt.timezone.utc)
+        now_iso = now_utc.isoformat()
+        fp = str(safe_summary.get("fingerprint") or "").strip()[:32] or compute_error_fingerprint(
+            category=clean_cat,
+            error_code=clean_err_code,
+            summary=safe_summary,
+            repro_payload=safe_repro,
+            release_sha=resolved_release,
+            redact_fn=redact_sensitive_text,
+        )
+
         factory = session_factory or app_db.SessionLocal
         async with factory.begin() as db:
+            if deduplicate and clean_outcome in DEDUP_OUTCOMES:
+                if clean_corr:
+                    existing_corr = await db.scalar(
+                        select(SystemDiagnostic)
+                        .where(
+                            SystemDiagnostic.correlation_id == clean_corr,
+                            SystemDiagnostic.outcome == clean_outcome,
+                        )
+                        .order_by(SystemDiagnostic.id.desc())
+                        .limit(1)
+                    )
+                    if existing_corr is not None and (
+                        existing_corr.error_code == clean_err_code
+                        or {existing_corr.category, clean_cat}
+                        <= {SystemDiagnostic.CATEGORY_API_ERROR, SystemDiagnostic.CATEGORY_CLIENT_ERROR}
+                    ):
+                        merge_into_existing_row(
+                            existing_corr,
+                            now_utc=now_utc,
+                            now_iso=now_iso,
+                            fingerprint=fp,
+                            workspace_id=workspace_id,
+                            correlation_id=clean_corr,
+                            source_task_id=clean_task_id,
+                            safe_summary=safe_summary,
+                            safe_repro=safe_repro,
+                            occurrence_delta=delta,
+                            increment_count=False,
+                        )
+                        return int(existing_corr.id), True
+
+                if clean_task_id:
+                    existing_task = await db.scalar(
+                        select(SystemDiagnostic)
+                        .where(
+                            SystemDiagnostic.source_task_id == clean_task_id,
+                            SystemDiagnostic.category == clean_cat,
+                            SystemDiagnostic.outcome == clean_outcome,
+                        )
+                        .order_by(SystemDiagnostic.id.desc())
+                        .limit(1)
+                    )
+                    if existing_task is not None:
+                        merge_into_existing_row(
+                            existing_task,
+                            now_utc=now_utc,
+                            now_iso=now_iso,
+                            fingerprint=fp,
+                            workspace_id=workspace_id,
+                            correlation_id=clean_corr,
+                            source_task_id=clean_task_id,
+                            safe_summary=safe_summary,
+                            safe_repro=safe_repro,
+                            occurrence_delta=delta,
+                            increment_count=True,
+                        )
+                        return int(existing_task.id), True
+
+                if clean_cat in FINGERPRINT_DEDUP_CATEGORIES and dedup_window_seconds > 0:
+                    window_start = now_utc - dt.timedelta(seconds=dedup_window_seconds)
+                    fp_stmt = select(SystemDiagnostic).where(
+                        SystemDiagnostic.category == clean_cat,
+                        SystemDiagnostic.outcome == clean_outcome,
+                        SystemDiagnostic.created_at >= window_start,
+                        SystemDiagnostic.summary["fingerprint"].astext == fp,
+                    )
+                    fp_stmt = (
+                        fp_stmt.where(SystemDiagnostic.release_sha.is_(None))
+                        if resolved_release is None
+                        else fp_stmt.where(SystemDiagnostic.release_sha == resolved_release)
+                    )
+                    existing_fp = await db.scalar(fp_stmt.order_by(SystemDiagnostic.id.desc()).limit(1))
+                    if existing_fp is not None:
+                        merge_into_existing_row(
+                            existing_fp,
+                            now_utc=now_utc,
+                            now_iso=now_iso,
+                            fingerprint=fp,
+                            workspace_id=workspace_id,
+                            correlation_id=clean_corr,
+                            source_task_id=clean_task_id,
+                            safe_summary=safe_summary,
+                            safe_repro=safe_repro,
+                            occurrence_delta=delta,
+                            increment_count=True,
+                        )
+                        return int(existing_fp.id), True
+
+            enriched_summary = init_summary_metadata(
+                safe_summary,
+                fingerprint=fp,
+                now_iso=now_iso,
+                workspace_id=workspace_id,
+                correlation_id=clean_corr,
+                source_task_id=clean_task_id,
+                occurrence_delta=delta,
+            )
             row = SystemDiagnostic(
                 created_at=now_utc,
-                category=str(category)[:32],
-                outcome=str(outcome)[:32],
+                category=clean_cat,
+                outcome=clean_outcome,
                 severity=str(severity)[:16],
-                correlation_id=(str(correlation_id)[:128] if correlation_id else None),
+                correlation_id=clean_corr,
                 workspace_id=workspace_id,
-                source_task_id=(str(source_task_id)[:64] if source_task_id else None),
-                error_code=(str(error_code)[:64] if error_code else None),
+                source_task_id=clean_task_id,
+                error_code=clean_err_code,
                 provider=(str(provider)[:64] if provider else None),
                 model=(str(model)[:120] if model else None),
                 base_url_host=extract_base_url_host(base_url),
@@ -230,17 +366,23 @@ async def record_diagnostic(
                 ttft_ms=int(ttft_ms) if isinstance(ttft_ms, (int, float)) else None,
                 user_action=(str(user_action)[:32] if user_action else None),
                 user_action_at=now_utc if user_action else None,
-                summary=safe_summary if isinstance(safe_summary, dict) else {},
-                repro_payload=safe_repro if isinstance(safe_repro, dict) else {},
+                summary=enriched_summary,
+                repro_payload=safe_repro,
             )
             db.add(row)
             await db.flush()
             diag_id = int(row.id)
             await _maybe_prune(db)
-            return diag_id
+            return diag_id, False
     except Exception:
         record_failure(FailureCode.DIAGNOSTIC_WRITE)
-        return None
+        return None, False
+
+
+async def record_diagnostic(**kwargs: Any) -> int | None:
+    """Persist one redacted 4-layer diagnostic row inside an isolated transaction (with dedup)."""
+    diag_id, _ = await _record_diagnostic_internal(**kwargs)
+    return diag_id
 
 
 async def record_user_action(
@@ -250,22 +392,47 @@ async def record_user_action(
     workspace_id: int | None = None,
     fallback_snapshot: Mapping[str, Any] | None = None,
 ) -> int | None:
-    """Attach a user disposal action (retried/deleted/cleared/fallback_bank) to an existing diagnostic,
-    or archive a new diagnostic row from fallback_snapshot before the source task is deleted."""
+    """Attach a user disposal action to an existing diagnostic, or archive from fallback_snapshot."""
     if not source_task_id:
         return None
     try:
         now_utc = dt.datetime.now(dt.timezone.utc)
+        clean_tid = str(source_task_id)[:64]
+        corr_id = (
+            str(fallback_snapshot.get("correlation_id") or "").strip()[:128]
+            if isinstance(fallback_snapshot, Mapping)
+            else ""
+        )
         async with app_db.SessionLocal.begin() as db:
             row = await db.scalar(
                 select(SystemDiagnostic)
-                .where(SystemDiagnostic.source_task_id == str(source_task_id)[:64])
+                .where(SystemDiagnostic.source_task_id == clean_tid)
                 .order_by(SystemDiagnostic.id.desc())
                 .limit(1)
             )
+            if row is None:
+                row = await db.scalar(
+                    select(SystemDiagnostic)
+                    .where(SystemDiagnostic.summary["sample_task_ids"].contains([clean_tid]))
+                    .order_by(SystemDiagnostic.id.desc())
+                    .limit(1)
+                )
+            if row is None and corr_id:
+                row = await db.scalar(
+                    select(SystemDiagnostic)
+                    .where(SystemDiagnostic.correlation_id == corr_id)
+                    .order_by(SystemDiagnostic.id.desc())
+                    .limit(1)
+                )
             if row is not None:
-                row.user_action = str(action)[:32]
+                clean_action = str(action)[:32]
+                row.user_action = clean_action
                 row.user_action_at = now_utc
+                cur_summary = dict(row.summary) if isinstance(row.summary, dict) else {}
+                action_counts = dict(cur_summary.get("user_action_counts") or {})
+                action_counts[clean_action] = int(action_counts.get(clean_action) or 0) + 1
+                cur_summary["user_action_counts"] = action_counts
+                row.summary = cur_summary
                 return int(row.id)
         if fallback_snapshot is not None:
             snap = dict(fallback_snapshot)
@@ -302,7 +469,6 @@ def should_record_api_error(path: str, status: int, error_code: str | None) -> b
         return False
     if any(clean_path.startswith(prefix) for prefix in _IGNORED_API_ERROR_PREFIXES):
         return False
-    # Exclude routine unauthenticated/forbidden/not-found probes unless they carry a catalog business code
     if status in (401, 403, 404) and error_code in (None, "UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "HTTP_ERROR"):
         return False
     return True
@@ -319,6 +485,7 @@ def schedule_api_error_diagnostic(
     error_code: str | None,
     correlation_id: str | None,
     error_obj: Mapping[str, Any] | None,
+    workspace_id: int | None = None,
     context: Mapping[str, Any] | None = None,
 ) -> None:
     """Fire-and-forget safe archiving of structured API errors into system_diagnostics."""
@@ -338,6 +505,7 @@ def schedule_api_error_diagnostic(
             outcome=SystemDiagnostic.OUTCOME_FAILED,
             severity="error" if status >= 500 else "warning",
             correlation_id=correlation_id,
+            workspace_id=workspace_id,
             error_code=error_code or f"HTTP_{status}",
             provider=ctx.get("provider"),
             model=ctx.get("model"),
@@ -349,11 +517,7 @@ def schedule_api_error_diagnostic(
                 "message": (error_obj or {}).get("message") if isinstance(error_obj, Mapping) else None,
             },
             repro_payload={
-                "input": {
-                    "method": method,
-                    "path": path,
-                    "context": ctx,
-                },
+                "input": {"method": method, "path": path, "context": ctx},
                 "error": dict(error_obj or {}) if isinstance(error_obj, Mapping) else {},
             },
         )

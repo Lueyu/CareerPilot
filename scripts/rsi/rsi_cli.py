@@ -13,9 +13,12 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
+import importlib.util
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -259,6 +262,405 @@ def compute_cooldown_domains(entries: Sequence[Mapping[str, Any]]) -> dict[str, 
     return cooled
 
 
+_USER_CONFIG_ERROR_CODES = frozenset({
+    "LLM_AUTH_INVALID",
+    "LLM_NOT_CONFIGURED",
+    "AUTH_BLOCKED",
+    "PROJECT_ANALYSIS_AUTH_BLOCKED",
+    "BUDGET_EXHAUSTED",
+    "DAILY_BUDGET_EXHAUSTED",
+    "PROJECT_ANALYSIS_BUDGET_EXHAUSTED",
+    "PROJECT_ANALYSIS_DAILY_BUDGET_EXHAUSTED",
+    "PODCAST_BUDGET_EXHAUSTED",
+    "INSUFFICIENT_QUOTA",
+    "UNAUTHORIZED",
+    "FORBIDDEN",
+    "API_KEY_INVALID",
+    "DEV_TOKEN_REVOKED",
+    "DEV_TOKEN_EXPIRED",
+    "DEV_TOKEN_UNBOUND",
+    "DEVELOPER_TIER_REQUIRED",
+    "WORKSPACE_READ_ONLY",
+})
+
+_EXTERNAL_NOISE_ERROR_CODES = frozenset({
+    "RATE_LIMITED",
+    "LLM_RATE_LIMIT",
+    "UPSTREAM_429",
+    "HTTP_429",
+    "LLM_TIMEOUT",
+    "UPSTREAM_TIMEOUT",
+    "UPSTREAM_5XX",
+    "UPSTREAM_UNAVAILABLE",
+    "PROJECT_ANALYSIS_RATE_LIMITED",
+    "PROJECT_ANALYSIS_PROVIDER_5XX",
+    "PROJECT_ANALYSIS_OUTCOME_UNKNOWN",
+    "PROJECT_ANALYSIS_WORKER_LOST",
+    "NETWORK_ERROR",
+    "NETWORK_OFFLINE",
+    "TASK_INTERRUPTED_BY_RESTART",
+})
+
+_REAL_BUG_INTERNAL_CODES = frozenset({
+    "INTERNAL_ERROR",
+    "DATABASE_ERROR",
+    "FRONTEND_RUNTIME_ERROR",
+    "FRONTEND_UNHANDLED_REJECTION",
+    "PODCAST_SCRIPT_FAILED",
+    "PODCAST_AUDIO_FAILED",
+    "EXAM_SCORING_FAILED",
+    "EXAM_GENERATION_FAILED",
+    "PROJECT_ANALYSIS_FAILED",
+    "PROJECT_ANALYSIS_CONFIG_CHANGED",
+    "PROJECT_ANALYSIS_VALIDATION_FAILED",
+    "PROJECT_ANALYSIS_INTERNAL_ERROR",
+})
+
+_SEVERITY_WEIGHT = {"critical": 4.0, "error": 3.0, "warning": 1.5, "info": 1.0}
+
+
+def _parse_iso_dt(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
+    except ValueError:
+        return None
+
+
+def _synthesize_error_clusters_from_bad_cases(
+    bad_cases: Sequence[Mapping[str, Any]],
+    *,
+    current_release_sha: str | None = None,
+) -> list[dict[str, Any]]:
+    """Fallback cluster builder for older pull bundles without `error_clusters`."""
+    clusters: dict[str, dict[str, Any]] = {}
+    for bc in bad_cases:
+        if not isinstance(bc, Mapping) or bc.get("source") != "system_diagnostic":
+            continue
+        if str(bc.get("outcome") or "") != "failed":
+            continue
+        cat = str(bc.get("category") or "api_error")
+        if cat in {"online_eval", "rag_miss", "routing_low_conf"}:
+            continue
+        code = str(bc.get("error_code") or f"{cat.upper()}_FAILED")
+        summ = bc.get("summary") if isinstance(bc.get("summary"), Mapping) else {}
+        repro = bc.get("repro_excerpt") if isinstance(bc.get("repro_excerpt"), Mapping) else {}
+        path = str(summ.get("request_path") or "")
+        status = summ.get("http_status")
+        sha = str(bc.get("release_sha") or "") or None
+        fp = str(bc.get("fingerprint") or summ.get("fingerprint") or "").strip()
+        if not fp:
+            raw = f"{cat}|{code}|{status or ''}|{path}|{sha or ''}"
+            fp = hashlib.sha256(raw.encode("utf-8", errors="ignore")).hexdigest()[:16]
+        entry = clusters.get(fp)
+        if entry is None:
+            entry = {
+                "fingerprint": fp,
+                "category": cat,
+                "error_code": code,
+                "severity": str(bc.get("severity") or "error"),
+                "http_status": status,
+                "request_path": path or None,
+                "http_method": summ.get("http_method"),
+                "client_page": summ.get("client_page"),
+                "stage": summ.get("stage") or summ.get("error_category"),
+                "occurrence_count": 0,
+                "affected_workspace_count": 0,
+                "first_seen_at": bc.get("created_at"),
+                "last_seen_at": bc.get("created_at"),
+                "release_shas": [],
+                "seen_on_current_release": True,
+                "user_actions": {},
+                "sample_message": summ.get("message"),
+                "sample_error": repro.get("error") or repro.get("client_error"),
+                "sample_correlation_ids": [],
+                "sample_task_ids": [],
+                "sample_diagnostic_ids": [],
+            }
+            clusters[fp] = entry
+        entry["occurrence_count"] += max(1, int(bc.get("occurrence_count") or summ.get("occurrence_count") or 1))
+        entry["affected_workspace_count"] = max(
+            int(entry["affected_workspace_count"]),
+            int(bc.get("affected_workspace_count") or summ.get("affected_workspace_count") or 1),
+        )
+        if sha and sha not in entry["release_shas"]:
+            entry["release_shas"].append(sha)
+        created_at = bc.get("created_at")
+        if isinstance(created_at, str) and created_at:
+            if not entry["first_seen_at"] or created_at < str(entry["first_seen_at"]):
+                entry["first_seen_at"] = created_at
+            if not entry["last_seen_at"] or created_at > str(entry["last_seen_at"]):
+                entry["last_seen_at"] = created_at
+        if bc.get("diagnostic_id") is not None:
+            entry["sample_diagnostic_ids"].append(bc["diagnostic_id"])
+    for entry in clusters.values():
+        shas = entry["release_shas"]
+        entry["seen_on_current_release"] = True if (not current_release_sha or not shas) else (current_release_sha in shas)
+    return list(clusters.values())
+
+
+def classify_error_cluster(
+    cluster: Mapping[str, Any],
+    *,
+    current_release_sha: str | None = None,
+) -> dict[str, Any]:
+    """Deterministically separate genuine code bugs from external/user-config/stale noise."""
+    cat = str(cluster.get("category") or "").strip().lower()
+    code = str(cluster.get("error_code") or "").strip().upper()
+    severity = str(cluster.get("severity") or "error").strip().lower()
+    status_raw = cluster.get("http_status")
+    http_status = int(status_raw) if isinstance(status_raw, int) and not isinstance(status_raw, bool) else None
+    occ = max(1, int(cluster.get("occurrence_count") or 1))
+    ws_cnt = max(0, int(cluster.get("affected_workspace_count") or 0))
+    msg = str(cluster.get("sample_message") or "")
+    shas = [str(s) for s in (cluster.get("release_shas") or []) if s]
+    seen_current = cluster.get("seen_on_current_release")
+    if seen_current is None:
+        seen_current = True if (not current_release_sha or not shas) else (current_release_sha in shas)
+
+    # 1. Stale release check
+    if not seen_current and current_release_sha and shas:
+        return {
+            "verdict_class": "STALE_RELEASE",
+            "is_real_bug": False,
+            "reason": f"Only observed on older release(s) {shas[:3]}, not on current `{current_release_sha}`.",
+        }
+
+    # 2. Clear user config / auth / quota / permission errors
+    if code in _USER_CONFIG_ERROR_CODES or http_status in {401, 403}:
+        return {
+            "verdict_class": "LIKELY_NOISE_USER_CONFIG",
+            "is_real_bug": False,
+            "reason": f"User configuration, credential, permission, or budget limit (`{code or http_status}`).",
+        }
+
+    # 3. External transient / rate-limit / restart noise (with escalation for systemic crashes)
+    if code in _EXTERNAL_NOISE_ERROR_CODES or http_status in {429, 502, 503, 504}:
+        if code == "TASK_INTERRUPTED_BY_RESTART" and (occ >= 5 or ws_cnt >= 3):
+            return {
+                "verdict_class": "NEEDS_INVESTIGATION",
+                "is_real_bug": False,
+                "reason": f"Frequent restart interruptions ({occ}x across {ws_cnt} workspaces) may indicate crash/OOM loop.",
+            }
+        if occ >= 10 and ws_cnt >= 3:
+            return {
+                "verdict_class": "NEEDS_INVESTIGATION",
+                "is_real_bug": False,
+                "reason": f"Widespread upstream/transient failures ({occ}x across {ws_cnt} workspaces) warrant circuit-breaker/timeout audit.",
+            }
+        return {
+            "verdict_class": "LIKELY_NOISE_EXTERNAL",
+            "is_real_bug": False,
+            "reason": f"External upstream transient/rate-limit/network condition (`{code or http_status}`).",
+        }
+
+    # 4. Strong real engineering bug indicators
+    is_5xx = (http_status is not None and http_status >= 500) or code.startswith("HTTP_5")
+    is_runtime_crash = any(
+        tok in msg for tok in ("TypeError", "ReferenceError", "Cannot read properties", "Traceback", "AttributeError", "KeyError")
+    )
+    if (
+        is_5xx
+        or code in _REAL_BUG_INTERNAL_CODES
+        or code.startswith("FRONTEND_")
+        or "INTERNAL" in code
+        or "CRASH" in code
+        or is_runtime_crash
+    ):
+        return {
+            "verdict_class": "REAL_BUG_CANDIDATE",
+            "is_real_bug": True,
+            "reason": f"Deterministic server/frontend/worker failure (`{code}`, status={http_status}, severity={severity}).",
+        }
+
+    # 5. Cross-user 4xx contract mismatch (e.g. broken frontend payload causing 422/400 across >=2 workspaces)
+    if http_status in {400, 404, 409, 422} and ws_cnt >= 2:
+        return {
+            "verdict_class": "REAL_BUG_CANDIDATE",
+            "is_real_bug": True,
+            "reason": f"HTTP {http_status} (`{code}`) reproduced across {ws_cnt} distinct workspaces ({occ}x) — likely API/UI contract bug.",
+        }
+
+    # 6. Unknown error-severity failure in backend worker or client
+    if severity in {"error", "critical"} and cat in {
+        "api_error",
+        "client_error",
+        "project_analysis",
+        "podcast",
+        "exam_generation",
+        "exam_scoring",
+        "study_chat",
+    }:
+        return {
+            "verdict_class": "REAL_BUG_CANDIDATE",
+            "is_real_bug": True,
+            "reason": f"Unclassified `{severity}` failure in `{cat}` (`{code}`, {occ}x).",
+        }
+
+    # 7. High-frequency single-workspace 4xx/warning -> needs investigation; rare single-user 4xx -> user noise
+    if occ >= 5:
+        return {
+            "verdict_class": "NEEDS_INVESTIGATION",
+            "is_real_bug": False,
+            "reason": f"Repeated warning/4xx (`{code}`, {occ}x in {ws_cnt} workspace) — inspect before auto-patching.",
+        }
+    return {
+        "verdict_class": "LIKELY_NOISE_USER_CONFIG",
+        "is_real_bug": False,
+        "reason": f"Low-volume single-workspace 4xx/warning (`{code}`, {occ}x).",
+    }
+
+
+def compute_fingerprint_ledger_state(entries: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Track cooldown & prior KEEP history per error fingerprint in `docs/rsi/ledger.jsonl`."""
+    by_fp: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for row in entries:
+        fp = str(
+            row.get("error_fingerprint")
+            or ((row.get("metrics") or {}).get("error_fingerprint") if isinstance(row.get("metrics"), Mapping) else "")
+            or ""
+        ).strip()
+        if fp:
+            by_fp[fp].append(row)
+
+    states: dict[str, dict[str, Any]] = {}
+    for fp, rows in by_fp.items():
+        verdicts = [str(r.get("verdict") or "").strip().upper() for r in rows if r.get("verdict")]
+        cooldown_reason: str | None = None
+        if verdicts:
+            if verdicts[-1] == "ROLLED_BACK":
+                cooldown_reason = "last_run_rolled_back"
+            elif len(verdicts) >= 2 and all(v in {"DISCARD", "DISCARDED"} for v in verdicts[-2:]):
+                cooldown_reason = "two_consecutive_discards"
+        keep_rows = [r for r in rows if str(r.get("verdict") or "").strip().upper() == "KEEP"]
+        last_keep = keep_rows[-1] if keep_rows else None
+        states[fp] = {
+            "attempts": len(rows),
+            "last_verdict": verdicts[-1] if verdicts else None,
+            "in_cooldown": cooldown_reason is not None,
+            "cooldown_reason": cooldown_reason,
+            "last_keep_ts": last_keep.get("ts") if last_keep else None,
+            "last_keep_run_id": last_keep.get("run_id") if last_keep else None,
+            "last_keep_release_sha": last_keep.get("release_sha") if last_keep else None,
+        }
+    return states
+
+
+def _error_cluster_priority(cluster: Mapping[str, Any], *, now_utc: datetime) -> float:
+    sev = _SEVERITY_WEIGHT.get(str(cluster.get("severity") or "error").lower(), 2.0)
+    occ = max(1, int(cluster.get("occurrence_count") or 1))
+    ws_cnt = max(1, int(cluster.get("affected_workspace_count") or 0))
+    freq_factor = 1.0 + math.log2(occ)
+    breadth_factor = 1.0 + 1.5 * ws_cnt
+    last_dt = _parse_iso_dt(cluster.get("last_seen_at"))
+    recency_boost = 1.35 if (last_dt is not None and (now_utc - last_dt) <= timedelta(hours=24)) else 1.0
+    actions = cluster.get("user_actions") if isinstance(cluster.get("user_actions"), Mapping) else {}
+    pain_hits = int(actions.get("retried") or 0) + int(actions.get("cleared") or 0) + int(actions.get("deleted") or 0)
+    pain_boost = 1.2 if pain_hits > 0 else 1.0
+    return round(sev * freq_factor * breadth_factor * recency_boost * pain_boost, 2)
+
+
+def triage_error_clusters(
+    bundle: Mapping[str, Any],
+    *,
+    ledger_entries: Sequence[Mapping[str, Any]] = (),
+    top_k: int = 5,
+    include_noise: bool = False,
+) -> dict[str, Any]:
+    """Filter noise, check fingerprint cooldown/fixes, and rank real engineering bug candidates."""
+    current_sha = str(bundle.get("current_release_sha") or "").strip() or None
+    raw_clusters = bundle.get("error_clusters")
+    if isinstance(raw_clusters, list) and raw_clusters:
+        clusters = [c for c in raw_clusters if isinstance(c, Mapping)]
+    else:
+        clusters = _synthesize_error_clusters_from_bad_cases(
+            bundle.get("bad_cases") or [],
+            current_release_sha=current_sha,
+        )
+
+    fp_states = compute_fingerprint_ledger_state(ledger_entries)
+    now_utc = _parse_iso_dt(bundle.get("pulled_at")) or datetime.now(timezone.utc)
+
+    real_bugs: list[dict[str, Any]] = []
+    needs_investigation: list[dict[str, Any]] = []
+    filtered_noise: list[dict[str, Any]] = []
+    stale_release: list[dict[str, Any]] = []
+    already_fixed: list[dict[str, Any]] = []
+    skipped_cooldown: list[dict[str, Any]] = []
+
+    for cluster in clusters:
+        fp = str(cluster.get("fingerprint") or "").strip()
+        cls = classify_error_cluster(cluster, current_release_sha=current_sha)
+        score = _error_cluster_priority(cluster, now_utc=now_utc)
+        fp_state = fp_states.get(fp)
+        enriched = {
+            **dict(cluster),
+            "verdict_class": cls["verdict_class"],
+            "classification_reason": cls["reason"],
+            "priority_score": score,
+            "ledger_state": fp_state,
+        }
+
+        if cls["verdict_class"] == "STALE_RELEASE":
+            stale_release.append(enriched)
+            continue
+        if cls["verdict_class"] in {"LIKELY_NOISE_EXTERNAL", "LIKELY_NOISE_USER_CONFIG"}:
+            filtered_noise.append(enriched)
+            continue
+
+        if fp_state and fp_state.get("in_cooldown"):
+            skipped_cooldown.append(enriched)
+            continue
+
+        # Skip errors already fixed unless they recurred AFTER the recorded KEEP timestamp
+        if fp_state and fp_state.get("last_keep_ts"):
+            keep_dt = _parse_iso_dt(fp_state.get("last_keep_ts"))
+            last_dt = _parse_iso_dt(cluster.get("last_seen_at"))
+            if keep_dt is not None and (last_dt is None or last_dt <= keep_dt):
+                already_fixed.append(enriched)
+                continue
+            enriched["is_regression_after_fix"] = True
+            enriched["priority_score"] = round(score * 1.5, 2)
+
+        if cls["verdict_class"] == "REAL_BUG_CANDIDATE":
+            enriched["target_domain"] = "bugfix"
+            enriched["recommended_tier"] = "tier2_bugfix"
+            enriched["single_variable_hypothesis"] = (
+                f"Fix real `{cluster.get('category')}` bug `{cluster.get('error_code')}` "
+                f"(fp={fp}, {cluster.get('occurrence_count', 1)}x across "
+                f"{cluster.get('affected_workspace_count', 0)} workspaces) with Red->Green regression test."
+            )
+            real_bugs.append(enriched)
+        else:
+            needs_investigation.append(enriched)
+
+    real_bugs.sort(key=lambda x: (-float(x["priority_score"]), -int(x.get("occurrence_count") or 1), str(x.get("fingerprint") or "")))
+    needs_investigation.sort(key=lambda x: (-float(x["priority_score"]), str(x.get("fingerprint") or "")))
+    noise_by_class = Counter(str(item.get("verdict_class") or "") for item in filtered_noise)
+
+    return {
+        "total_clusters": len(clusters),
+        "current_release_sha": current_sha,
+        "real_bug_count": len(real_bugs),
+        "needs_investigation_count": len(needs_investigation),
+        "filtered_noise_count": len(filtered_noise),
+        "filtered_noise_by_class": dict(noise_by_class),
+        "stale_release_count": len(stale_release),
+        "already_fixed_count": len(already_fixed),
+        "skipped_cooldown_count": len(skipped_cooldown),
+        "real_bugs": real_bugs[: max(1, int(top_k))],
+        "needs_investigation": needs_investigation[: max(1, int(top_k))],
+        "skipped_by_cooldown": skipped_cooldown,
+        "already_fixed": already_fixed,
+        "stale_release": stale_release[:10],
+        "filtered_noise": filtered_noise if include_noise else filtered_noise[:10],
+    }
+
+
 def _infer_domain(bc: Mapping[str, Any]) -> str:
     src = str(bc.get("source") or "")
     cat = str(bc.get("category") or "")
@@ -403,11 +805,30 @@ def triage_pull_bundle(
         tag = str(ux.get("reason_tag") or "note_only")
         ux_by_tag[tag] = ux_by_tag.get(tag, 0) + 1
 
+    err_triage = triage_error_clusters(bundle, ledger_entries=ledger_entries, top_k=3, include_noise=False)
     return {
         "total_bad_cases": len(bad_cases),
         "cooldown_domains": cooldowns,
         "skipped_by_cooldown": skipped_cooldown,
         "top_candidates": candidates,
+        "error_bugfix_summary": {
+            "total_clusters": err_triage["total_clusters"],
+            "real_bug_count": err_triage["real_bug_count"],
+            "needs_investigation_count": err_triage["needs_investigation_count"],
+            "filtered_noise_count": err_triage["filtered_noise_count"],
+            "top_real_bugs": [
+                {
+                    "fingerprint": b.get("fingerprint"),
+                    "category": b.get("category"),
+                    "error_code": b.get("error_code"),
+                    "occurrence_count": b.get("occurrence_count"),
+                    "affected_workspace_count": b.get("affected_workspace_count"),
+                    "priority_score": b.get("priority_score"),
+                    "request_path": b.get("request_path"),
+                }
+                for b in err_triage["real_bugs"]
+            ],
+        },
         "ux_feedback_dossier": {
             "count": len(ux_items),
             "by_reason_tag": ux_by_tag,
@@ -548,6 +969,8 @@ def append_ledger_entry(
         "metrics": entry.get("metrics") or {},
         "notes": str(entry.get("notes") or ""),
     }
+    if entry.get("error_fingerprint"):
+        record["error_fingerprint"] = str(entry["error_fingerprint"]).strip()[:64]
     with ledger_path.open("a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(redact_obj(record), ensure_ascii=False) + "\n")
     return record
@@ -596,6 +1019,7 @@ def cmd_pull(args: argparse.Namespace) -> int:
                 "ok": True,
                 "saved_to": str(out_path),
                 "bad_case_count": len(bundle.get("bad_cases") or []),
+                "error_cluster_count": len(bundle.get("error_clusters") or []),
                 "next_cursor": bundle.get("next_cursor"),
                 "current_release_sha": bundle.get("current_release_sha"),
             },
@@ -606,15 +1030,18 @@ def cmd_pull(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_triage(args: argparse.Namespace) -> int:
-    input_path: Path | None = args.input
-    if input_path is None:
-        pulls_dir = args.runs_dir / "pulls"
-        files = sorted(pulls_dir.glob("pull-*.json")) if pulls_dir.is_dir() else []
-        if not files:
-            raise SystemExit("No pull bundle found. Run `rsi_cli.py pull` first or pass --input.")
-        input_path = files[-1]
+def _resolve_latest_pull_bundle(input_path: Path | None, runs_dir: Path) -> Path:
+    if input_path is not None:
+        return input_path
+    pulls_dir = runs_dir / "pulls"
+    files = sorted(pulls_dir.glob("pull-*.json")) if pulls_dir.is_dir() else []
+    if not files:
+        raise SystemExit("No pull bundle found. Run `rsi_cli.py pull` first or pass --input.")
+    return files[-1]
 
+
+def cmd_triage(args: argparse.Namespace) -> int:
+    input_path = _resolve_latest_pull_bundle(args.input, args.runs_dir)
     bundle = json.loads(input_path.read_text(encoding="utf-8"))
     ledger = load_ledger(args.ledger)
     result = triage_pull_bundle(
@@ -626,6 +1053,126 @@ def cmd_triage(args: argparse.Namespace) -> int:
     result["source_bundle"] = str(input_path)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
+
+
+def cmd_triage_errors(args: argparse.Namespace) -> int:
+    input_path = _resolve_latest_pull_bundle(args.input, args.runs_dir)
+    bundle = json.loads(input_path.read_text(encoding="utf-8"))
+    ledger = load_ledger(args.ledger)
+    result = triage_error_clusters(
+        bundle,
+        ledger_entries=ledger,
+        top_k=args.top_k,
+        include_noise=bool(args.include_noise),
+    )
+    result["source_bundle"] = str(input_path)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _load_rsi_gate_module():
+    gate_path = REPO_ROOT / "server" / "acceptance" / "rsi_gate.py"
+    spec = importlib.util.spec_from_file_location("careerpilot_rsi_gate", gate_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load rsi_gate module from {gate_path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _run_shell_check(cmd: str, *, cwd: Path, parse_test_count) -> dict[str, Any]:
+    proc = subprocess.run(cmd, shell=True, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return {
+        "executed": True,
+        "cmd": cmd,
+        "exit_code": int(proc.returncode),
+        "tests_run": max(parse_test_count(proc.stdout, proc.stderr), 1 if proc.returncode == 0 and "passed" in proc.stdout.lower() else 0),
+        "stdout_tail": (proc.stdout or "")[-600:],
+        "stderr_tail": (proc.stderr or "")[-600:],
+    }
+
+
+def cmd_bugfix_gate(args: argparse.Namespace) -> int:
+    gate_mod = _load_rsi_gate_module()
+    if args.evidence_file is not None:
+        ev = json.loads(args.evidence_file.read_text(encoding="utf-8"))
+        repro_before = ev.get("repro_before") or {}
+        repro_after = ev.get("repro_after") or {}
+        regression = ev.get("regression") or {}
+        web_checks = ev.get("web_checks")
+        diff_files = list(ev.get("diff_files") or [])
+        fp = str(args.fingerprint or ev.get("fingerprint") or "").strip()
+    else:
+        fp = str(args.fingerprint or "").strip()
+        repro_before = {
+            "executed": args.repro_before_exit is not None,
+            "exit_code": args.repro_before_exit,
+            "tests_run": args.repro_before_tests,
+        }
+        repro_after = (
+            _run_shell_check(args.repro_cmd, cwd=REPO_ROOT, parse_test_count=gate_mod.parse_test_count)
+            if args.repro_cmd
+            else {"executed": False, "exit_code": None, "tests_run": 0}
+        )
+        regression = (
+            _run_shell_check(args.regression_cmd, cwd=REPO_ROOT, parse_test_count=gate_mod.parse_test_count)
+            if args.regression_cmd
+            else {"executed": False, "exit_code": None, "tests_run": 0}
+        )
+        diff_files = list(args.diff_file or [])
+        if not diff_files and args.diff_base:
+            proc = subprocess.run(
+                ["git", "diff", "--name-only", args.diff_base],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if proc.returncode == 0:
+                diff_files = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+        web_checks = None
+        if args.web_check or any(f.replace("\\", "/").startswith("web/") for f in diff_files):
+            npm_bin = "npm.cmd" if os.name == "nt" else "npm"
+            web_dir = REPO_ROOT / "web"
+            tc = subprocess.run(
+                [npm_bin, "run", "typecheck"],
+                cwd=str(web_dir),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            wt = subprocess.run(
+                [npm_bin, "test"],
+                cwd=str(web_dir),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            web_checks = {
+                "typecheck_executed": True,
+                "typecheck_exit_code": int(tc.returncode),
+                "tests_executed": True,
+                "tests_exit_code": int(wt.returncode),
+            }
+
+    result = gate_mod.evaluate_bugfix_gate(
+        fingerprint=fp,
+        repro_before=repro_before,
+        repro_after=repro_after,
+        regression=regression,
+        web_checks=web_checks,
+        require_web_checks=bool(args.web_check),
+        diff_files=diff_files,
+    )
+    encoded = json.dumps(result, ensure_ascii=False, indent=2)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(encoded + "\n", encoding="utf-8")
+    print(encoded)
+    return 0 if result["keep"] else 2
 
 
 def cmd_promote_badcase(args: argparse.Namespace) -> int:
@@ -905,6 +1452,7 @@ def cmd_ledger(args: argparse.Namespace) -> int:
                 "verdict": args.verdict,
                 "release_sha": args.release_sha,
                 "experiment_id": args.experiment_id,
+                "error_fingerprint": args.error_fingerprint,
                 "metrics": metrics,
                 "notes": args.notes or "",
             },
@@ -967,6 +1515,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_tri.add_argument("--distinct-domains", action="store_true", help="Keep at most one top bottleneck per domain")
     p_tri.set_defaults(func=cmd_triage)
 
+    p_te = sub.add_parser("triage-errors", help="Classify Message Center & system error clusters into real bugs vs noise")
+    p_te.add_argument("--input", type=Path, default=None)
+    p_te.add_argument("--top-k", type=int, default=5)
+    p_te.add_argument("--include-noise", action="store_true", help="Include full filtered noise list in output")
+    p_te.set_defaults(func=cmd_triage_errors)
+
+    p_bg = sub.add_parser("bugfix-gate", help="Run deterministic Red->Green + regression verification gate for bugfix RSI track")
+    p_bg.add_argument("--fingerprint", default="", help="Target error cluster fingerprint")
+    p_bg.add_argument("--evidence-file", type=Path, default=None, help="Pre-collected bugfix evidence JSON")
+    p_bg.add_argument("--repro-before-exit", type=int, default=None, help="Non-zero exit code of repro test BEFORE patch")
+    p_bg.add_argument("--repro-before-tests", type=int, default=1, help="Number of tests executed in pre-fix repro run")
+    p_bg.add_argument("--repro-cmd", default=None, help="Command to execute reproduction test AFTER patch")
+    p_bg.add_argument("--regression-cmd", default=None, help="Command to execute regression test suite AFTER patch")
+    p_bg.add_argument("--web-check", action="store_true", help="Require and execute web typecheck + npm test")
+    p_bg.add_argument("--diff-base", default=None, help="Git ref to inspect modified files via `git diff --name-only`")
+    p_bg.add_argument("--diff-file", action="append", default=None, help="Explicit changed file path(s)")
+    p_bg.add_argument("--output", type=Path, default=None)
+    p_bg.set_defaults(func=cmd_bugfix_gate)
+
     p_q = sub.add_parser("queue", help="Manage serial multi-domain RSI batch optimization queue")
     p_q.add_argument("--queue-file", type=Path, default=None)
     p_q.add_argument("--spend-log", type=Path, default=None)
@@ -1015,13 +1582,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_lc.add_argument("--domain", required=True)
     p_la = led_sub.add_parser("append")
     p_la.add_argument("--run-id", required=True)
-    p_la.add_argument("--tier", required=True, choices=["tier1_config", "tier2_release"])
+    p_la.add_argument("--tier", required=True, choices=["tier1_config", "tier2_release", "tier2_bugfix"])
     p_la.add_argument("--domain", required=True)
     p_la.add_argument("--hypothesis", required=True)
     p_la.add_argument("--branch", default="")
     p_la.add_argument("--verdict", required=True, choices=["KEEP", "DISCARDED", "NOT_ELIGIBLE", "BUDGET_EXCEEDED", "ROLLED_BACK"])
     p_la.add_argument("--release-sha", default=None)
     p_la.add_argument("--experiment-id", type=int, default=None)
+    p_la.add_argument("--error-fingerprint", default=None)
     p_la.add_argument("--metrics-json", default=None)
     p_la.add_argument("--notes", default="")
     p_led.set_defaults(func=cmd_ledger)

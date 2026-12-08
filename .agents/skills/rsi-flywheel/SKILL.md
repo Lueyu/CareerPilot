@@ -6,12 +6,16 @@ description: Run one disciplined CareerPilot Agent Recursive Self-Improvement (R
 # CareerPilot Agent RSI Flywheel SOP
 
 ## Hard Guardrails (NEVER Violate)
-1. **Single-variable hypothesis per branch**: Only mutate ONE domain (`prompt`, `react`, `rag`, `routing`, `workflow`, or `scoring`) per branch/PR so attribution stays clean. In batch mode, run distinct domains **serially on separate branches from `origin/dev`** — never mix multiple domains into one PR.
+1. **Single-variable hypothesis per branch**: Only mutate ONE domain (`prompt`, `react`, `rag`, `routing`, `workflow`, `scoring`, or `bugfix` — 1 error fingerprint per PR) per branch/PR so attribution stays clean. In batch mode, run distinct domains **serially on separate branches from `origin/dev`** — never mix multiple domains into one PR.
 2. **Tier 3 remains fused off**: NEVER enable `evolution_activation_enabled` or mutate `evolution.py` user study strategy (see `docs/adr/0005-accepted-evolution-activation-fuse.md`).
-3. **Cooldown lock**: NEVER pick a domain whose last run in `docs/rsi/ledger.jsonl` was `ROLLED_BACK` or whose last 2 consecutive runs were `DISCARDED`, unless the user explicitly overrides with a written root-cause analysis.
-4. **Anti-fake offline gate**: NEVER mark a cycle `KEEP` using `selftest`, `synthetic_transport=True`, or `llm_calls=0`. Only real LLM evaluations passing `server/acceptance/rsi_gate.py` within the two-tier spend cap (`--tier fast` ≤ ¥15 / `--tier full` ≤ ¥50) and UTC+8 daily cap (`≤ ¥200/day`) are eligible.
+3. **Cooldown lock**: NEVER pick a domain whose last run in `docs/rsi/ledger.jsonl` was `ROLLED_BACK` or whose last 2 consecutive runs were `DISCARDED` (and in `bugfix` track, enforce the same cooldown lock per `error_fingerprint`), unless the user explicitly overrides with a written root-cause analysis.
+4. **Anti-fake offline gate**:
+   - **AI quality domains (`prompt`, `react`, `rag`, `routing`, `workflow`, `scoring`)**: NEVER mark a cycle `KEEP` using `selftest`, `synthetic_transport=True`, or `llm_calls=0`. Only real LLM evaluations passing `server/acceptance/rsi_gate.py` within the two-tier spend cap (`--tier fast` ≤ ¥15 / `--tier full` ≤ ¥50) and UTC+8 daily cap (`≤ ¥200/day`) are eligible.
+   - **Deterministic engineering bugfix domain (`bugfix`)**: Use `python scripts/rsi/rsi_cli.py bugfix-gate` (`careerpilot.rsi_bugfix_gate_result.v1`), which mandates a verified **Red → Green** reproduction test (failing BEFORE patch with `exit_code != 0` and `tests_run >= 1`, passing AFTER patch), a passing regression suite, and frontend `typecheck` + `npm test` whenever `web/` changes.
 5. **Blind holdout firewall & anti-leakage**: NEVER open, read, or quote `server/acceptance/rsi_regression/blind/cases.jsonl` when diagnosing or editing code. Only consume aggregate `blind_summary` numbers from `rsi_gate.py`, and pass `--prompt-diff-file` on prompt edits so one-way n-gram anti-leakage runs automatically.
-6. **Merge & deploy gate**: Work strictly on an isolated `rsi/<run-id>-<domain>` branch. By default, NEVER merge to `dev`, push unapproved releases, or deploy to ECS without explicit human confirmation. **Exception — Owner-Authorized Pre-Launch Autonomous Mode**: while CareerPilot is not publicly launched AND the owner explicitly authorizes unattended continuous runs in the current session, the agent may auto-merge `KEEP` PRs one by one into `dev` (only after CI green + real-LLM gate `KEEP` + mandatory 3-part Chinese report committed), then at batch end promote `dev → master` (with release acceptance registration) and deploy to ECS guarded by the 2-minute Watchdog auto-rollback.
+6. **Merge & deploy gate**: Work strictly on an isolated `rsi/<run-id>-<domain>` branch. By default for AI-quality runs, NEVER merge to `dev`, push unapproved releases, or deploy to ECS without explicit human confirmation. **Owner-Authorized Autonomous Exceptions**:
+   - **Pre-Launch AI Batch Mode**: while CareerPilot is not publicly launched AND the owner explicitly authorizes unattended continuous runs in the current session, the agent may auto-merge `KEEP` PRs serially into `dev`, promote `dev → master`, and deploy to ECS guarded by Watchdog.
+   - **Mode C (`bugfix` Track — Owner-Approved End-to-End Ship Policy)**: Once a genuine Message Center / system error bugfix passes `bugfix-gate` (`verdict == "KEEP"`), commits the mandatory 3-part Chinese report & `docs/rsi/ledger.jsonl` entry (with `error_fingerprint`), and passes GitHub CI checks 100%, auto-merge the PR into `dev`, register `release/owner-tested-dev` for the final `dev` SHA, promote `dev → master`, and deploy to ECS via the `ecs-cloud-deploy` pipeline guarded by the 2-minute Watchdog auto-rollback.
 7. **Zero secrets in files/logs**: Pass Owner Token through `$env:CAREERPILOT_OWNER_TOKEN` or gitignored `personal/rsi-secrets.local.env` (auto-loaded by `rsi_cli.py`, never printed). Never paste tokens or raw user PII into reports, fixtures, or commits.
 
 ---
@@ -100,6 +104,40 @@ Use this mode whenever the user asks to **optimize multiple / all failing metric
    - For each `KEEP` domain PR whose CI checks pass 100%, merge into `dev` serially (each domain keeps its own clean PR & commit history).
    - After all queued domains complete (or budget stops), register `release/owner-tested-dev` for the final `dev` SHA, open & merge `dev → master`, deploy to ECS via the `ecs-cloud-deploy` 6-step pipeline, verify public endpoint & Watchdog scheduled task, and include exact before/after metrics + rollback path in `batch-summary.md`.
    - Sync the shipped `KEEP` runs (and any blocker fixes) into `D:\personal-webpage\lueyu.github.io\src\lib\evolutionLogs.ts` per the **Personal Website Evolution Log Publishing Guide** below (refreshing `EVOLUTION_RELEASE_META` and `EVOLUTION_HERO_STATS`), verify build + live `https://lueyu.github.io/evolution`, and report the live link in the morning handoff.
+
+---
+
+## Mode C: Message Center & System Error Bugfix Track (Manual Trigger → Auto Ship)
+
+Use this mode whenever the user asks to **scan all users' Message Center / system errors, filter out noise, identify genuine bugs, fix them, and ship**:
+
+1. **Pull deduplicated cross-user errors & classify real bugs vs noise**:
+   ```powershell
+   python scripts/rsi/rsi_cli.py pull --days 14 --limit 50
+   python scripts/rsi/rsi_cli.py triage-errors --top-k 5
+   ```
+   - `triage-errors` automatically excludes `LIKELY_NOISE_USER_CONFIG` (bad API keys, auth/budget limits, rare single-user 4xx), `LIKELY_NOISE_EXTERNAL` (upstream 429/timeout/transient network), `STALE_RELEASE` (only seen on older SHA), `ALREADY_FIXED`, and fingerprints in cooldown.
+   - Only act on `REAL_BUG_CANDIDATE` items (5xx/internal crashes, frontend runtime crashes, worker internal failures, cross-workspace 4xx contract bugs) after confirming root cause in source code. If a candidate turns out to be a false positive upon code inspection, record why and skip patching.
+2. **Isolate 1 branch per error fingerprint & prove Red → Green**:
+   - Branch from latest `origin/dev`: `git checkout -b rsi/<YYYYMMDD>-bugfix-<short-slug> origin/dev`.
+   - First write a minimal targeted reproduction test for the root cause and execute it on the unpatched code — record the real non-zero exit code & executed test count (`--repro-before-exit`, `--repro-before-tests`).
+   - Apply the minimal fix (zero unrelated refactors).
+3. **Run Deterministic Anti-Fake Bugfix Gate**:
+   ```powershell
+   python scripts/rsi/rsi_cli.py bugfix-gate --fingerprint <fp> --repro-before-exit 1 --repro-before-tests <n> --repro-cmd "<repro_test_cmd>" --regression-cmd "<regression_test_cmd>" --diff-base origin/dev --output .agent-runs/rsi/bugfix-gate-<run-id>.json
+   ```
+   - Automatically enforces frontend `npm run typecheck` + `npm test` whenever any `web/` file changes (or `--web-check` is passed).
+   - `verdict == "KEEP"` -> proceed to Step 4; otherwise write report + ledger entry and discard branch.
+4. **Commit Report & Ledger Entry**:
+   - Write the mandatory 3-part Chinese report to `docs/rsi/runs/<run-id>/report.md` (explaining 改了哪些东西 / 根因与误报排除证据 / 复现 Red→Green 与回归验证实证).
+   - Append to `docs/rsi/ledger.jsonl` with `--tier tier2_bugfix --domain bugfix --error-fingerprint <fp>`:
+     ```powershell
+     python scripts/rsi/rsi_cli.py ledger append --run-id <run-id> --tier tier2_bugfix --domain bugfix --error-fingerprint <fp> --hypothesis "<one-line>" --branch <branch> --verdict KEEP --metrics-json '<json>'
+     ```
+5. **Ship End-to-End (Owner-Approved Bugfix Ship Policy)**:
+   - Open PR to `dev` → wait for GitHub CI checks 100% green → merge into `dev`.
+   - Register `release/owner-tested-dev` for the merged `dev` SHA → open & merge `dev → master`.
+   - Deploy `master` to ECS via `ecs-cloud-deploy`, verify live health & 2-minute Watchdog status, and (for notable user-facing fixes) sync an entry to `lueyu.github.io/evolution`.
 
 ---
 

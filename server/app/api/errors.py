@@ -148,12 +148,15 @@ def error_response(
     try:
         from app.ai.telemetry.diagnostics import schedule_api_error_diagnostic
 
+        scope_state = scope.get("state")
+        ws_id = scope_state.get("workspace_id") if isinstance(scope_state, dict) else getattr(scope_state, "workspace_id", None)
         schedule_api_error_diagnostic(
             path=str(scope.get("path") or ""),
             method=str(scope.get("method") or "GET"),
             status=status,
             error_code=str(payload.get("code") or ""),
             correlation_id=str(payload.get("request_id") or "") or None,
+            workspace_id=int(ws_id) if isinstance(ws_id, int) else None,
             error_obj=payload.get("error") if isinstance(payload.get("error"), dict) else None,
             context=context,
         )

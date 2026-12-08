@@ -32,6 +32,7 @@ class SystemDiagnostic(Base):
     CATEGORY_PROJECT_ANALYSIS = "project_analysis"
     CATEGORY_PODCAST = "podcast"
     CATEGORY_API_ERROR = "api_error"
+    CATEGORY_CLIENT_ERROR = "client_error"
     CATEGORY_BILLING_OVERRUN = "billing_overrun"
     CATEGORY_STUDY_CHAT = "study_chat"
     CATEGORY_RAG_MISS = "rag_miss"
