@@ -1,0 +1,162 @@
+{
+  "benchmark": "r2_docker_sandbox_warm_pool",
+  "generated_at": "2026-12-08T18:06:26.746009+00:00",
+  "simulated": false,
+  "probe": {
+    "docker_available": true,
+    "transport": "wsl:Ubuntu",
+    "server_version": "29.7.2",
+    "image": "python:3.12-slim",
+    "image_available": true,
+    "error": null
+  },
+  "config": {
+    "image": "python:3.12-slim",
+    "memory_limit": "128m",
+    "cpus": "0.5",
+    "pids_limit": 32,
+    "warm_pool_size": 2,
+    "max_concurrent_containers": 2,
+    "security_flags": [
+      "--network=none",
+      "--read-only",
+      "--pids-limit=32",
+      "--memory=128m",
+      "--memory-swap=128m",
+      "--cpus=0.5",
+      "--cap-drop=ALL",
+      "--security-opt=no-new-privileges",
+      "--user=65534:65534",
+      "--tmpfs=/tmp:rw,noexec,nosuid,size=16m",
+      "--label=careerpilot.sandbox=true",
+      "-e",
+      "PYTHONDONTWRITEBYTECODE=1",
+      "-e",
+      "HOME=/tmp"
+    ]
+  },
+  "runs": 10,
+  "cold_start": {
+    "count": 10,
+    "min_ms": 3799.21,
+    "p50_ms": 4036.78,
+    "p95_ms": 4401.66,
+    "max_ms": 4494.99,
+    "mean_ms": 4066.45,
+    "samples_ms": [
+      4149.76,
+      3799.21,
+      4117.06,
+      4494.99,
+      4287.59,
+      4133.76,
+      3884.25,
+      3936.47,
+      3956.51,
+      3904.94
+    ],
+    "passed_runs": 10
+  },
+  "warm_pool": {
+    "count": 10,
+    "min_ms": 1244.85,
+    "p50_ms": 1466.33,
+    "p95_ms": 1822.5,
+    "max_ms": 1880.66,
+    "mean_ms": 1510.14,
+    "samples_ms": [
+      1412.07,
+      1751.41,
+      1244.85,
+      1880.66,
+      1381.01,
+      1290.89,
+      1667.09,
+      1313.88,
+      1638.98,
+      1520.59
+    ],
+    "passed_runs": 10,
+    "warm_pool_hits": 10,
+    "acquire_ms": {
+      "count": 10,
+      "min_ms": 0.0,
+      "p50_ms": 0.0,
+      "p95_ms": 0.01,
+      "max_ms": 0.01,
+      "mean_ms": 0.0,
+      "samples_ms": [
+        0.01,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "speedup": {
+    "p50_factor": 2.75,
+    "p95_factor": 2.42
+  },
+  "escape_probes": {
+    "network_egress_blocked": {
+      "passed": true,
+      "status": "passed",
+      "stdout": "BLOCKED_NETWORK: OSError",
+      "cleaned_up": true
+    },
+    "readonly_fs_blocked": {
+      "passed": true,
+      "status": "passed",
+      "stdout": "BLOCKED_ETC: OSError\nBLOCKED_ROOT: OSError",
+      "cleaned_up": true
+    },
+    "pids_limit_blocked": {
+      "passed": true,
+      "status": "passed",
+      "stdout": "BLOCKED_PIDS: BlockingIOError 31",
+      "cleaned_up": true
+    },
+    "infinite_loop_timeout_and_cleanup": {
+      "passed": true,
+      "status": "timeout",
+      "duration_ms": 2557.3,
+      "cleaned_up": true,
+      "leaked_containers": 0
+    }
+  },
+  "leaked_containers_after_shutdown": 0,
+  "all_checks_passed": true,
+  "docker_args_audit_sample": [
+    "run",
+    "--rm",
+    "--name",
+    "cp-sandbox-cold-cd9999c46618",
+    "--network=none",
+    "--read-only",
+    "--pids-limit=32",
+    "--memory=128m",
+    "--memory-swap=128m",
+    "--cpus=0.5",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--user=65534:65534",
+    "--tmpfs=/tmp:rw,noexec,nosuid,size=16m",
+    "--label=careerpilot.sandbox=true",
+    "-e",
+    "PYTHONDONTWRITEBYTECODE=1",
+    "-e",
+    "HOME=/tmp",
+    "-v",
+    "/mnt/c/Users/97956/AppData/Local/Temp/cp_sbx_pw7hf_9m:/work:ro",
+    "python:3.12-slim",
+    "python",
+    "-I",
+    "/work/runner.py"
+  ]
+}

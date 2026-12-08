@@ -83,6 +83,7 @@ from app.models.system_diagnostic import SystemDiagnostic  # noqa: F401
 from app.models.telemetry import TelemetryEvent  # noqa: F401
 from app.models.tool_invocation import ToolInvocation  # noqa: F401
 from app.models.trace import DecisionRecord, Event, Trace, TraceSpan  # noqa: F401
+from app.models.trajectory import AgentTrajectory, AgentTrajectoryStep  # noqa: F401
 from app.models.workspace import User, Workspace, WorkspaceMember  # noqa: F401
 from app.models.workspace_skill import WorkspaceSkill  # noqa: F401
 
@@ -100,4 +101,5 @@ __all__ = [
     "ToolInvocation", "MessageFeedback", "WorkerMetricRollup", "RsiEvalJob", "RsiOnlineEval",
     "RsiExperiment", "RsiExperimentEvent",
     "EvalRun", "EvalDefectTicket", "EvalCaseResult", "EvalJudgeVerdict", "EvalFeedbackSnapshot",
+    "AgentTrajectory", "AgentTrajectoryStep",
 ]

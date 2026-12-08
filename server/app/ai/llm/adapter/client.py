@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import select
 
 from app.ai.llm.adapter.config_store import get_workspace_llm_config
+from app.ai.llm.adapter.replay_transport import current_replay_transport
 from app.ai.llm.adapter.telemetry_sink import write_agent_metric
 from app.ai.llm.adapter.transport import build_transport_hooks, execute_transport_call
 from app.ai.llm.adapter.types import LLMCallResult, normalize_messages
@@ -120,17 +121,54 @@ class AgentAdapter:
         call_meta.clear()
         if billing_scope is None and trace is not None and getattr(trace, "workspace_id", None) is not None:
             billing_scope = BillingScope(trace.workspace_id, f"trace:{trace.id}:{span_name or 'llm'}")
+        replay_transport = (cfg.get("_replay_transport") if isinstance(cfg, Mapping) else None) or current_replay_transport()
         if cfg is None:
-            ws_id = billing_scope.workspace_id if billing_scope is not None else None
-            effective_fn = getattr(self._effective, "__func__", self._effective)
-            if ws_id is not None and effective_fn is _DEFAULT_ADAPTER_EFFECTIVE:
-                cfg = await self._effective_for_workspace(ws_id)
+            if replay_transport is not None and getattr(replay_transport, "should_short_circuit", False):
+                cfg = {}
             else:
-                cfg = await self._effective()
+                ws_id = billing_scope.workspace_id if billing_scope is not None else None
+                effective_fn = getattr(self._effective, "__func__", self._effective)
+                if ws_id is not None and effective_fn is _DEFAULT_ADAPTER_EFFECTIVE:
+                    cfg = await self._effective_for_workspace(ws_id)
+                else:
+                    cfg = await self._effective()
+                if replay_transport is None and isinstance(cfg, Mapping):
+                    replay_transport = cfg.get("_replay_transport") or current_replay_transport()
         try:
             wire_messages = normalize_messages(messages)
         except ValueError:
             return LLMCallResult(ok=False, error={"kind": "configuration"}, meta=call_meta)
+
+        if replay_transport is not None and getattr(replay_transport, "should_short_circuit", False):
+            try:
+                _fp_fn = _pkg().resolve_call_fingerprint
+                if _fp_fn is _ORIG_RESOLVE_CALL_FINGERPRINT:
+                    _fp_fn = _prompts_pkg.resolve_call_fingerprint
+                fp = _fp_fn(
+                    wire_messages,
+                    tools,
+                    explicit_bundle=prompt_bundle,
+                    span_name=span_name,
+                )
+                rp_bundle_ver: str = fp.bundle_version
+                rp_prompt_sha: str | None = fp.prompt_sha256
+                rp_tool_sha: str | None = fp.tool_schema_sha256
+            except Exception:
+                rp_bundle_ver = "unregistered"
+                rp_prompt_sha = None
+                rp_tool_sha = None
+            return await replay_transport.complete_from_replay(
+                wire_messages,
+                tools=tools,
+                tool_choice=tool_choice,
+                call_meta=call_meta,
+                prompt_bundle_version=rp_bundle_ver,
+                prompt_sha256=rp_prompt_sha,
+                tool_schema_sha256=rp_tool_sha,
+                stream=stream,
+                on_content=on_content,
+            )
+
         if not (cfg.get("provider") and cfg.get("api_key") and cfg.get("base_url")):
             return LLMCallResult(ok=False, error={"kind": "configuration"}, meta=call_meta)
         if total_timeout is not None and (

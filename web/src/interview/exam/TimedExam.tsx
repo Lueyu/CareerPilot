@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError, normalizeError, workspaceStorageKey, type StructuredExamAnswer } from "../../api/client";
+import {
+  sandboxApi,
+  type RunExamCodeResponse,
+  type SandboxExecStatus,
+  type SandboxStatusResponse,
+} from "../../api/sandbox";
 import { useLocale } from "../../i18n";
 import { clearSavedDraft, useExamDraft } from "../../lib/useExamDraft";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
@@ -134,6 +140,10 @@ export function TimedExam({
   const [checkSubmission, setCheckSubmission] = useState(false);
   const [error, setError] = useState<ErrorLike>(null);
   const [codeLangByOrder, setCodeLangByOrder] = useState<Record<number, SupportedCodeLang>>({});
+  const [sandboxStatus, setSandboxStatus] = useState<SandboxStatusResponse | null>(null);
+  const [sandboxResultsByOrder, setSandboxResultsByOrder] = useState<Record<number, RunExamCodeResponse>>({});
+  const [sandboxRunningOrder, setSandboxRunningOrder] = useState<number | null>(null);
+  const [sandboxErrorByOrder, setSandboxErrorByOrder] = useState<Record<number, string | null>>({});
   const [mobileMatrixOpen, setMobileMatrixOpen] = useState(false);
   const [mobileCodeTab, setMobileCodeTab] = useState<"stem" | "code" | "voice">("stem");
   const seededStarterOrdersRef = useRef<Set<number>>(new Set());
@@ -159,6 +169,8 @@ export function TimedExam({
   const index = questions.findIndex((q) => q.order_no === order);
   const question = questions[index];
   const fmt: CanonicalQuestionFormat = canonicalFormat(question?.answer_format ?? question?.qtype);
+  const rawQuestionFormat = String(question?.answer_format ?? question?.qtype ?? "").toLowerCase();
+  const isCodingQuestion = fmt === "code" || rawQuestionFormat === "coding";
   const entry = draft.entries[index];
   const complete = draft.entries.filter((item) => answered(item.value)).length;
   const hasConflict = draft.entries.some((item) => item.conflict);
@@ -189,6 +201,20 @@ export function TimedExam({
       inferCodeLanguage(question.code_language, question.code_snippet, question.title)
     );
   }, [codeLangByOrder, question]);
+
+  useEffect(() => {
+    if (!isCodingQuestion || sandboxStatus !== null) return;
+    const controller = new AbortController();
+    void sandboxApi
+      .getStatus(controller.signal)
+      .then((status) => {
+        if (!controller.signal.aborted) setSandboxStatus(status);
+      })
+      .catch(() => {
+        /* Fail-open: sandbox status probe must never block exam taking */
+      });
+    return () => controller.abort();
+  }, [isCodingQuestion, sandboxStatus]);
 
   // Pre-fill starter_code once if a code question is untouched and empty
   useEffect(() => {
@@ -326,6 +352,53 @@ export function TimedExam({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  const runSandboxCode = async () => {
+    if (!question || !isCodingQuestion || sandboxRunningOrder !== null) return;
+    const currentCode = typeof entry?.value === "string" ? entry.value : "";
+    if (!currentCode.trim()) return;
+    const targetOrder = question.order_no;
+    setSandboxRunningOrder(targetOrder);
+    setSandboxErrorByOrder((prev) => ({ ...prev, [targetOrder]: null }));
+    try {
+      const res = await sandboxApi.runExamQuestionCode(attempt.id, targetOrder, {
+        code: currentCode,
+        language: "python",
+      });
+      setSandboxResultsByOrder((prev) => ({ ...prev, [targetOrder]: res }));
+    } catch (failure) {
+      const msg = normalizeError(failure, copy("沙箱运行失败。", "Sandbox execution failed.")).message;
+      setSandboxErrorByOrder((prev) => ({ ...prev, [targetOrder]: msg }));
+    } finally {
+      setSandboxRunningOrder((cur) => (cur === targetOrder ? null : cur));
+    }
+  };
+
+  const sandboxStatusLabel = (status: SandboxExecStatus): string => {
+    switch (status) {
+      case "passed":
+        return copy("用例通过 (passed)", "Passed");
+      case "failed":
+        return copy("用例未通过 (failed)", "Failed");
+      case "no_test_cases":
+        return copy("语法/运行完成 (无预设用例)", "Ran (no test cases)");
+      case "timeout":
+        return copy("执行超时已强杀 (timeout)", "Timeout");
+      case "resource_exceeded":
+        return copy("资源超限已拦截 (resource_exceeded)", "Resource exceeded");
+      case "security_blocked":
+        return copy("安全策略拦截 (security_blocked)", "Security blocked");
+      case "unavailable":
+        return copy("沙箱暂不可用 (unavailable)", "Sandbox unavailable");
+      default:
+        return copy("运行异常 (error)", "Error");
+    }
+  };
+
+  const currentSandboxResult = question ? sandboxResultsByOrder[question.order_no] : undefined;
+  const currentSandboxError = question ? sandboxErrorByOrder[question.order_no] : undefined;
+  const sandboxRunning = question ? sandboxRunningOrder === question.order_no : false;
+  const currentCodeText = typeof entry?.value === "string" ? entry.value : "";
 
   const formatGroups = useMemo(() => {
     const groups: { format: CanonicalQuestionFormat; indices: number[] }[] = [];
@@ -740,6 +813,141 @@ export function TimedExam({
                       />
                     }
                   />
+                  <div
+                    className="cp-exam-sandbox-bar"
+                    data-testid="exam-sandbox-panel"
+                    style={{
+                      marginTop: 10,
+                      padding: "10px 12px",
+                      borderRadius: 10,
+                      border: "1px solid rgba(255, 255, 255, 0.1)",
+                      background: "rgba(15, 23, 42, 0.55)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <TactileButton
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          data-testid="exam-run-code-sandbox-btn"
+                          disabled={
+                            !entry ||
+                            outOfTime ||
+                            working ||
+                            checkSubmission ||
+                            sandboxRunning ||
+                            !currentCodeText.trim() ||
+                            activeCodeLang !== "python"
+                          }
+                          onClick={() => void runSandboxCode()}
+                        >
+                          {sandboxRunning
+                            ? copy("沙箱运行中…", "Running in sandbox…")
+                            : copy("运行代码用例 (Docker Sandbox)", "Run Code Cases (Docker Sandbox)")}
+                        </TactileButton>
+                        {activeCodeLang !== "python" ? (
+                          <span style={{ fontSize: 12, color: "rgba(244, 244, 246, 0.6)" }}>
+                            {copy("沙箱当前仅支持 Python 用例", "Sandbox currently supports Python only")}
+                          </span>
+                        ) : sandboxStatus ? (
+                          <span
+                            className="cp-exam-meta-pill cp-tabular"
+                            data-testid="exam-sandbox-status-pill"
+                          >
+                            {sandboxStatus.enabled && sandboxStatus.docker_available
+                              ? copy(
+                                  `Docker 就绪 · 预热池 ${sandboxStatus.pool_ready}/${sandboxStatus.warm_pool_size}`,
+                                  `Docker ready · Pool ${sandboxStatus.pool_ready}/${sandboxStatus.warm_pool_size}`,
+                                )
+                              : copy("沙箱未启用 / Docker 不可达", "Sandbox unavailable")}
+                          </span>
+                        ) : null}
+                      </div>
+                      {currentSandboxResult && (
+                        <span
+                          className={`cp-exam-meta-pill cp-tabular${
+                            currentSandboxResult.status === "passed" ? " is-live" : ""
+                          }`}
+                          data-testid="exam-sandbox-result-status"
+                        >
+                          {sandboxStatusLabel(currentSandboxResult.status)} ·{" "}
+                          {currentSandboxResult.passed_count}/{currentSandboxResult.total_count} ·{" "}
+                          {Math.round(currentSandboxResult.duration_ms)}ms ({currentSandboxResult.exec_mode})
+                        </span>
+                      )}
+                    </div>
+
+                    {currentSandboxError && (
+                      <p
+                        role="alert"
+                        style={{ margin: 0, fontSize: 12, color: "#fda4af" }}
+                        data-testid="exam-sandbox-error"
+                      >
+                        {currentSandboxError}
+                      </p>
+                    )}
+
+                    {currentSandboxResult && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        {currentSandboxResult.test_results.length > 0 && (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            {currentSandboxResult.test_results.map((tc, tcIdx) => (
+                              <div
+                                key={`${tc.name}-${tcIdx}`}
+                                data-testid={`exam-sandbox-case-${tcIdx}`}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  gap: 8,
+                                  padding: "4px 8px",
+                                  borderRadius: 6,
+                                  background: "rgba(255, 255, 255, 0.03)",
+                                  fontSize: 12,
+                                }}
+                              >
+                                <span className="cp-tabular">
+                                  {tc.passed ? "PASS" : "FAIL"} · {tc.name}
+                                </span>
+                                {(tc.error || tc.stderr) && (
+                                  <span style={{ color: "#fda4af", fontSize: 11 }}>
+                                    {(tc.error || tc.stderr || "").slice(0, 140)}
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {(currentSandboxResult.stdout || currentSandboxResult.stderr) && (
+                          <pre
+                            className="cp-exam-snippet"
+                            style={{ margin: 0, maxHeight: 140, overflow: "auto", fontSize: 11.5 }}
+                          >
+                            <code>
+                              {[
+                                currentSandboxResult.stdout ? `stdout:\n${currentSandboxResult.stdout}` : "",
+                                currentSandboxResult.stderr ? `stderr:\n${currentSandboxResult.stderr}` : "",
+                              ]
+                                .filter(Boolean)
+                                .join("\n")}
+                            </code>
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </fieldset>
                 <div className="cp-m-code-voice-pane">
                   <p className="cp-exam-code-guide">

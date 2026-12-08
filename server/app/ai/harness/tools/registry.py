@@ -264,6 +264,7 @@ class AgentToolSpec:
     args_model: type[StrictToolArgs]
     side_effect_level: SideEffectLevel
     handler: ToolHandler
+    timeout_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.side_effect_level not in VALID_SIDE_EFFECT_LEVELS:
@@ -353,6 +354,7 @@ def get_agent_tool_registry(
     include_v5_action_tools: bool = True,
     include_memory_tools: bool = True,
     include_plan_gap_tools: bool = True,
+    include_deep_dive_subagent: bool = False,
 ) -> dict[str, AgentToolSpec]:
     ensure_default_tools_bootstrapped()
     reg = {
@@ -396,6 +398,10 @@ def get_agent_tool_registry(
         elif not include_proposal_tools:
             continue
         reg[name] = spec
+    if include_deep_dive_subagent and include_project_tools:
+        sub_mod = importlib.import_module("app.ai.harness.subagents.project_deep_dive")
+        deep_dive_spec = sub_mod.PROJECT_DEEP_DIVE_TOOL_SPEC
+        reg[deep_dive_spec.name] = deep_dive_spec
     return reg
 
 def get_agent_openai_tools(
@@ -409,6 +415,7 @@ def get_agent_openai_tools(
     include_v5_action_tools: bool = True,
     include_memory_tools: bool = True,
     include_plan_gap_tools: bool = True,
+    include_deep_dive_subagent: bool = False,
 ) -> list[dict[str, Any]]:
     reg = get_agent_tool_registry(
         include_proposal_tools=include_proposal_tools,
@@ -420,6 +427,7 @@ def get_agent_openai_tools(
         include_v5_action_tools=include_v5_action_tools,
         include_memory_tools=include_memory_tools,
         include_plan_gap_tools=include_plan_gap_tools,
+        include_deep_dive_subagent=include_deep_dive_subagent,
     )
     return [spec.to_openai_schema() for spec in reg.values()]
 
@@ -436,6 +444,7 @@ def get_study_chat_native_tools(
     include_memory_tools: bool = True,
     include_plan_gap_tools: bool = True,
     include_niche_visual_tools: bool = True,
+    include_deep_dive_subagent: bool = False,
 ) -> list[dict[str, Any]]:
     """Return static ordered OpenAI tool list combining visual teaching tools + bounded agent tools."""
     ensure_default_tools_bootstrapped()
@@ -460,6 +469,7 @@ def get_study_chat_native_tools(
             include_v5_action_tools=include_v5_action_tools,
             include_memory_tools=include_memory_tools,
             include_plan_gap_tools=include_plan_gap_tools,
+            include_deep_dive_subagent=include_deep_dive_subagent,
         ),
     ]
 

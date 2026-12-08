@@ -157,6 +157,15 @@ class LiveRubricPoint(BaseModel):
     keywords: list[str] = Field(default_factory=list, max_length=10)
 
 
+class LiveCodeTestCase(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    input_code: str = Field(default="", max_length=8000)
+    stdin: str = Field(default="", max_length=8000)
+    expected_stdout: str | None = Field(default=None, max_length=8000)
+    assert_expr: str | None = Field(default=None, max_length=4000)
+
+
 class LiveExamQuestionSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
     format: QuestionFormat
@@ -169,6 +178,7 @@ class LiveExamQuestionSchema(BaseModel):
     code_snippet: str | None = Field(default=None, max_length=4000)
     code_language: str | None = Field(default=None, max_length=32)
     starter_code: str | None = Field(default=None, max_length=4000)
+    test_cases: list[LiveCodeTestCase] | None = Field(default=None, max_length=20)
     rubric_points: list[LiveRubricPoint] = Field(min_length=1, max_length=8)
     reference_answer: str = Field(min_length=4, max_length=4000)
     advice: str = Field(default="", max_length=600)
@@ -412,6 +422,7 @@ _KNOWN_LIVE_QUESTION_KEYS = frozenset({
     "code_snippet",
     "code_language",
     "starter_code",
+    "test_cases",
     "rubric_points",
     "reference_answer",
     "advice",
