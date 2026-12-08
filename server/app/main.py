@@ -29,6 +29,7 @@ from app.api.v1 import (
     evolution,
     exams,
     feedback,
+    feedback_snapshot,
     knowledge,
     learning,
     learning_feedback,
@@ -39,6 +40,7 @@ from app.api.v1 import (
     observatory,
     onboarding,
     ops,
+    ops_eval,
     podcasts,
     profile,
     project_analysis,
@@ -202,6 +204,7 @@ def error_response_policy(responder):
 app.add_middleware(CORSMiddleware, **_CORS_OPTIONS)
 app.add_middleware(ErrorBoundary, counts=app.state.http_error_counts, response_policy=error_response_policy)
 app.add_middleware(RequestContextMiddleware, counts=app.state.http_error_counts)
+app.add_middleware(ops_eval.OpsEvalNoStoreMiddleware)
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(onboarding.router, prefix="/api/v1")
@@ -226,6 +229,8 @@ app.include_router(curation.router, prefix="/api/v1")
 app.include_router(model_registry.router, prefix="/api/v1")
 app.include_router(audio.router, prefix="/api/v1")
 app.include_router(tool_invocations.router, prefix="/api/v1")
+app.include_router(ops_eval.router, prefix="/api/v1")
+app.include_router(feedback_snapshot.router, prefix="/api/v1")
 app.include_router(metrics_api.router)
 
 

@@ -173,6 +173,7 @@ async def compute_experiment_comparison(
         m_rows = (
             await session.scalars(
                 select(AgentMetric).where(
+                    AgentMetric.is_eval.is_(False),
                     AgentMetric.experiment_id == exp.id,
                     AgentMetric.created_at >= since,
                 ).limit(4000)
@@ -181,6 +182,7 @@ async def compute_experiment_comparison(
         e_rows = (
             await session.scalars(
                 select(RsiOnlineEval).where(
+                    RsiOnlineEval.is_eval.is_(False),
                     RsiOnlineEval.experiment_id == exp.id,
                     RsiOnlineEval.created_at >= since,
                 ).limit(2000)
@@ -189,6 +191,7 @@ async def compute_experiment_comparison(
         f_rows = (
             await session.scalars(
                 select(MessageFeedback).where(
+                    MessageFeedback.is_eval.is_(False),
                     MessageFeedback.experiment_id == exp.id,
                     MessageFeedback.created_at >= since,
                 ).limit(2000)
@@ -209,6 +212,7 @@ async def compute_experiment_comparison(
         m_rows = (
             await session.scalars(
                 select(AgentMetric).where(
+                    AgentMetric.is_eval.is_(False),
                     AgentMetric.release_sha.in_(shas) if shas else False,
                     AgentMetric.created_at >= baseline_cutoff,
                 ).limit(4000)
@@ -217,6 +221,7 @@ async def compute_experiment_comparison(
         e_rows = (
             await session.scalars(
                 select(RsiOnlineEval).where(
+                    RsiOnlineEval.is_eval.is_(False),
                     RsiOnlineEval.release_sha.in_(shas) if shas else False,
                     RsiOnlineEval.created_at >= baseline_cutoff,
                 ).limit(2000)
@@ -225,6 +230,7 @@ async def compute_experiment_comparison(
         f_rows = (
             await session.scalars(
                 select(MessageFeedback).where(
+                    MessageFeedback.is_eval.is_(False),
                     MessageFeedback.release_sha.in_(shas) if shas else False,
                     MessageFeedback.created_at >= baseline_cutoff,
                 ).limit(2000)
@@ -371,7 +377,7 @@ async def build_rsi_overview(session: AsyncSession, *, days: int = 14) -> dict[s
     evals = (
         await session.scalars(
             select(RsiOnlineEval)
-            .where(RsiOnlineEval.created_at >= cutoff)
+            .where(RsiOnlineEval.is_eval.is_(False), RsiOnlineEval.created_at >= cutoff)
             .order_by(RsiOnlineEval.id.desc())
             .limit(2000)
         )
@@ -409,7 +415,9 @@ async def build_rsi_overview(session: AsyncSession, *, days: int = 14) -> dict[s
     }
     queue_rows = (
         await session.execute(
-            select(RsiEvalJob.status, func.count(RsiEvalJob.id)).group_by(RsiEvalJob.status)
+            select(RsiEvalJob.status, func.count(RsiEvalJob.id))
+            .where(RsiEvalJob.is_eval.is_(False))
+            .group_by(RsiEvalJob.status)
         )
     ).all()
     queue_by_status = {str(st): int(cnt) for st, cnt in queue_rows}

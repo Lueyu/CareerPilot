@@ -91,6 +91,7 @@ import {
 import { Flashcards, PracticeCard } from "./PracticeCards";
 import { ConditionalWorkflowBanner } from "./ConditionalWorkflowBanner";
 import { MessageFeedbackBar } from "./MessageFeedbackBar";
+import { setLastActiveTraceId } from "../../api/feedback";
 import { ToolProposalCard } from "./ToolProposalCard";
 import { ExamReviewPane, type ExamReviewAskPayload } from "../exam/ExamReviewPane";
 import { HoldToTalkButton } from "../voice/HoldToTalkButton";
@@ -268,6 +269,22 @@ function Conversation({
     refresh,
     applyWorkflow,
   } = useConversation(sessionId);
+
+  useEffect(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m.role !== "assistant") continue;
+      const tid =
+        m.trace?.otel_trace_id ??
+        (typeof m.trace?.correlation_id === "string" ? m.trace.correlation_id : null) ??
+        m.trace?.trace_short_code ??
+        null;
+      if (tid) {
+        setLastActiveTraceId(tid);
+        return;
+      }
+    }
+  }, [messages]);
 
   const run = session?.context.interview_workflow;
   const mockState = run?.id === "mock" ? mockInterviewProgress(run, messages) : undefined;
@@ -2593,6 +2610,25 @@ function Conversation({
                               sessionId={sessionId}
                               messageId={message.id}
                               initial={message.feedback ?? null}
+                              traceId={
+                                message.trace?.otel_trace_id ??
+                                (typeof message.trace?.correlation_id === "string"
+                                  ? message.trace.correlation_id
+                                  : null) ??
+                                message.trace?.trace_short_code ??
+                                null
+                              }
+                              contextSummary={{
+                                active_mode: session?.active_mode ?? "free",
+                                model: modelName || null,
+                                prompt_bundle_version: message.trace?.prompt_debug?.version ?? null,
+                                tool_count: Array.isArray(
+                                  (message.trace?.agent_react as { steps?: unknown[] } | undefined)
+                                    ?.steps,
+                                )
+                                  ? (message.trace?.agent_react as { steps: unknown[] }).steps.length
+                                  : 0,
+                              }}
                               english={english}
                               renderVoiceTrigger={(onText) => (
                                 <HoldToTalkButton
@@ -3002,6 +3038,9 @@ function Conversation({
                   : undefined
             }
             activeExamFocus={activeExamFocus}
+            onReturnToExamReport={
+              isSplitExamOpen && activeReportId ? () => setMobileSplitTab("report") : undefined
+            }
             onClearExamFocus={
               activeExamFocus
                 ? () => {

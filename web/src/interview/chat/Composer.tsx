@@ -181,6 +181,7 @@ export default function Composer({
   mockMode,
   activeExamFocus,
   onClearExamFocus,
+  onReturnToExamReport,
   textareaRef,
   attachments = [],
   onAddFiles,
@@ -235,6 +236,7 @@ export default function Composer({
   mockMode?: MockComposerMode;
   activeExamFocus?: ActiveExamFocus | null;
   onClearExamFocus?: () => void;
+  onReturnToExamReport?: () => void;
   textareaRef?: MutableRefObject<HTMLTextAreaElement | null>;
   attachments?: File[];
   onAddFiles?: (files: File[]) => void;
@@ -285,6 +287,7 @@ export default function Composer({
   const [localModel, setLocalModel] = useState<ModelOption | null>(null);
   const [pinnedFileKeys, setPinnedFileKeys] = useState<Set<string>>(() => new Set());
   const [folderWarning, setFolderWarning] = useState("");
+  const [voiceRecording, setVoiceRecording] = useState(false);
 
   const activeSkills: BuiltinSkillSpec[] = useMemo(() => {
     if (controlledSkills !== undefined) return controlledSkills;
@@ -670,7 +673,10 @@ export default function Composer({
     attachments.length > 0 || contextAttachments.length > 0 || Boolean(authorizedFolder);
 
   return (
-    <footer className="ia-chat-composer ia-chat-composer--minimal">
+    <footer
+      className="ia-chat-composer ia-chat-composer--minimal"
+      data-voice-recording={voiceRecording ? "true" : undefined}
+    >
       <SkillLauncherPopover
         open={skillOpen}
         query={slashQuery}
@@ -791,6 +797,18 @@ export default function Composer({
                 </span>
               )}
             </span>
+            {onReturnToExamReport && (
+              <button
+                type="button"
+                className="cp-m-exam-focus-back"
+                data-testid="composer-exam-return-report"
+                onClick={onReturnToExamReport}
+              >
+                {activeExamFocus.orderNo
+                  ? label("回原题", "Question")
+                  : label("看报告", "Report")}
+              </button>
+            )}
             {onClearExamFocus && (
               <button
                 type="button"
@@ -1189,6 +1207,7 @@ export default function Composer({
               variant="bar"
               enableHotkey
               testId="composer-voice-btn"
+              onRecordingChange={setVoiceRecording}
               onTranscript={(spoken) => {
                 const el = localTextarea.current;
                 const current = input;

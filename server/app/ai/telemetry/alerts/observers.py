@@ -100,7 +100,7 @@ async def daily_cost(db, cfg, at):
             func.coalesce(func.sum(PrivateModelCall.charged_nano_cny).filter(PrivateModelCall.state == 'RESERVED'), 0),
             func.coalesce(func.sum(PrivateModelCall.charged_nano_cny).filter(PrivateModelCall.state == 'UNKNOWN'), 0),
             func.count().filter(PrivateModelCall.state != 'SETTLED'),
-        ).where(PrivateModelCall.day == day))).one()
+        ).where(PrivateModelCall.day == day, PrivateModelCall.is_eval.is_(False)))).one()
         start = datetime.combine(day, datetime.min.time(), CHINA)
         end = min(start + timedelta(days=1), at)
         estimate, unpriced, metrics = (await db.execute(select(
@@ -108,7 +108,7 @@ async def daily_cost(db, cfg, at):
                 AgentMetric.cost_basis == 'configured_price', AgentMetric.cost_cny >= 0), 0),
             func.count().filter((AgentMetric.cost_basis != 'configured_price') | AgentMetric.cost_cny.is_(None)
                                 | (AgentMetric.cost_cny < 0)), func.count(),
-        ).where(real_metrics(), AgentMetric.billing_call_id.is_(None),
+        ).where(real_metrics(), AgentMetric.is_eval.is_(False), AgentMetric.billing_call_id.is_(None),
                 AgentMetric.created_at >= start, AgentMetric.created_at < end))).one()
         days[day] = {'known_nano_cny': int(row[1]), 'estimated_nano_cny': int(estimate),
                      'reserved_nano_cny': int(row[2]), 'unknown_exposure_nano_cny': int(row[3]),
@@ -132,7 +132,8 @@ async def daily_cost(db, cfg, at):
 
 async def model_errors(db, cfg, at):
     total, errors = (await db.execute(select(func.count(), func.count().filter(AgentMetric.ok.is_(False))).where(
-        real_metrics(), AgentMetric.created_at >= at - timedelta(seconds=cfg.error_window_seconds),
+        real_metrics(), AgentMetric.is_eval.is_(False),
+        AgentMetric.created_at >= at - timedelta(seconds=cfg.error_window_seconds),
         AgentMetric.created_at <= at))).one()
     facts = {'coverage': 'persisted_adapter_outcomes_best_effort',
              'recorded_model_calls': total, 'failed_model_calls': errors, 'min_sample': cfg.error_min_sample,

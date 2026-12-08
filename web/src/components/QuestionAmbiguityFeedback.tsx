@@ -2,6 +2,12 @@ import {useT} from '../i18n';
 import React,{useEffect,useRef,useState} from 'react';
 import {ProjectCopyError} from '../lib/projectIntelligence';
 import {api} from '../api/client';
+import {
+  currentFeedbackRoute,
+  currentFeedbackViewport,
+  getLastActiveTraceId,
+  submitFeedbackSnapshot,
+} from '../api/feedback';
 
 type Category='QUESTION_AMBIGUITY'|'RUBRIC_AMBIGUITY'|'REFERENCE_ISSUE'|'OTHER';
 interface Feedback {id:number;status:'PENDING_REVIEW';reason:string;category:Category}
@@ -33,6 +39,15 @@ export default function QuestionAmbiguityFeedback({examId,questionId}:{examId:nu
       if(saved.status!=='PENDING_REVIEW' || !saved.id)throw new ProjectCopyError('projects.missingSavedFeedback');
       if(!alive.current)return;
       submitted.current=true;setItems(old=>[saved,...old.filter(item=>item.id!==saved.id)]);setReason('');request.current=null;
+      void submitFeedbackSnapshot({
+        source_kind:'exam_ambiguity',
+        trace_id:getLastActiveTraceId(),
+        route:currentFeedbackRoute(),
+        viewport:currentFeedbackViewport(),
+        reason_tag:category,
+        note:clean,
+        context_summary:{examId,questionId,category},
+      }).catch(()=>{});
     }catch(e){if(alive.current)setError({detail: e});}
     finally{pending.current=false;if(alive.current)setBusy(false);}
   };

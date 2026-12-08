@@ -17,6 +17,7 @@ import SpotlightTour from "./onboarding/SpotlightTour";
 import "./interview.css";
 import "./styles/tokens-v4.css";
 import "./kit/kit.css";
+import "./mobile/mobile-native.css";
 
 const Library = lazy(() => import("./library/Library"));
 const Competency = lazy(() => import("./library/Competency"));

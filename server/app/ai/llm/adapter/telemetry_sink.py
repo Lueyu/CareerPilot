@@ -1,7 +1,45 @@
 """模型调用指标持久化与 Prometheus 计数器上报接收器。"""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
+
+from sqlalchemy import select
+
+_EVAL_CONTEXT: ContextVar[bool] = ContextVar("careerpilot_eval_context", default=False)
+
+
+def current_eval_context() -> bool:
+    return bool(_EVAL_CONTEXT.get())
+
+
+@contextmanager
+def eval_context(active: bool = True) -> Iterator[None]:
+    token = _EVAL_CONTEXT.set(bool(active))
+    try:
+        yield
+    finally:
+        _EVAL_CONTEXT.reset(token)
+
+
+async def resolve_workspace_is_eval(workspace_id: int | None, session: Any | None = None) -> bool:
+    if current_eval_context():
+        return True
+    if workspace_id is None:
+        return False
+    try:
+        from app.models.workspace import Workspace
+
+        if session is not None and hasattr(session, "scalar"):
+            return bool(await session.scalar(select(Workspace.is_eval).where(Workspace.id == workspace_id)))
+        from app.db import SessionLocal
+
+        async with SessionLocal() as own:
+            return bool(await own.scalar(select(Workspace.is_eval).where(Workspace.id == workspace_id)))
+    except Exception:
+        return False
 
 
 async def write_agent_metric(
@@ -35,25 +73,27 @@ async def write_agent_metric(
     from app.models.metric import AgentMetric
 
     rsi_attr = current_rsi_attribution()
+    is_eval = await resolve_workspace_is_eval(workspace_id, session=session)
 
-    try:
-        from app.ai.telemetry.metrics import record_llm_call
+    if not is_eval:
+        try:
+            from app.ai.telemetry.metrics import record_llm_call
 
-        record_llm_call(
-            provider=provider,
-            model=model,
-            kind=kind,
-            ok=ok,
-            duration_ms=duration_ms,
-            ttft_ms=ttft_ms,
-            prompt_tokens=usage.get("prompt_tokens"),
-            completion_tokens=usage.get("completion_tokens"),
-            cached_tokens=cached_tokens,
-            cache_savings_cny=cache_savings_cny,
-            error_kind=error_kind,
-        )
-    except Exception:
-        pass
+            record_llm_call(
+                provider=provider,
+                model=model,
+                kind=kind,
+                ok=ok,
+                duration_ms=duration_ms,
+                ttft_ms=ttft_ms,
+                prompt_tokens=usage.get("prompt_tokens"),
+                completion_tokens=usage.get("completion_tokens"),
+                cached_tokens=cached_tokens,
+                cache_savings_cny=cache_savings_cny,
+                error_kind=error_kind,
+            )
+        except Exception:
+            pass
 
     metric = AgentMetric(
         kind=(kind or "llm")[:48],
@@ -72,6 +112,7 @@ async def write_agent_metric(
         cost_basis=cost_basis,
         billing_call_id=billing_call_id,
         workspace_id=workspace_id,
+        is_eval=is_eval,
         ok=bool(ok),
         error_kind=(error_kind or "")[:48] or None,
         finish_reason=(finish_reason or "")[:32] or None,

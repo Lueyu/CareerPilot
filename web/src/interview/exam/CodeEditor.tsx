@@ -345,6 +345,23 @@ export function CodeEditor({
     });
   }
 
+  function handleInsertSymbol(token: string) {
+    if (disabled) return;
+    const textToInsert = token === "Tab" ? "    " : token;
+    if (token === "Tab") onTabUsed?.();
+    const view = viewRef.current;
+    if (view) {
+      const { from, to } = view.state.selection.main;
+      view.dispatch({
+        changes: { from, to, insert: textToInsert },
+        selection: { anchor: from + textToInsert.length },
+      });
+      view.focus();
+      return;
+    }
+    onChange(`${valueRef.current}${textToInsert}`);
+  }
+
   const lineCount = value ? value.split("\n").length : 1;
 
   return (
@@ -451,6 +468,27 @@ export function CodeEditor({
           />
         )}
       </div>
+
+      {!disabled && (
+        <div
+          className="cp-m-code-symbar"
+          role="toolbar"
+          aria-label={copy("常用编程符号快捷栏", "Mobile code symbol bar")}
+          data-testid="mobile-code-symbol-bar"
+        >
+          {["Tab", "{", "}", "(", ")", "[", "]", ":", "=", "_", "->"].map((sym) => (
+            <button
+              key={sym}
+              type="button"
+              className={`cp-m-sym-key cp-tabular${sym === "Tab" ? " is-wide" : ""}`}
+              onMouseDown={(ev) => ev.preventDefault()}
+              onClick={() => handleInsertSymbol(sym)}
+            >
+              {sym}
+            </button>
+          ))}
+        </div>
+      )}
 
       <footer className="cp-mini-ide-statusbar" data-testid="ide-status-bar">
         <span className="cp-mini-ide-honest-badge">

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
+import { useIsMobile } from "../mobile/useMobileViewport";
 import {
   ButtonLink,
   chatLink,
@@ -87,7 +88,9 @@ export default function StudyPlanCalendarBoard() {
   const resource = useRead<StudyPlanCalendar>("/learning/daily-plan/calendar");
   const action = useAction();
 
+  const isMobile = useIsMobile();
   const [viewMode, setViewMode] = useState<"week" | "month">("week");
+  const [selectedDayIso, setSelectedDayIso] = useState<string | null>(null);
   const [naturalOpen, setNaturalOpen] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [overrideData, setOverrideData] = useState<StudyPlanCalendar | null>(null);
@@ -137,6 +140,14 @@ export default function StudyPlanCalendarBoard() {
   }
 
   const pct = Math.max(0, Math.min(100, calendar?.weekly_attainment_pct ?? 0));
+  const activeMobileDay = useMemo(() => {
+    if (!visibleDays.length) return null;
+    if (selectedDayIso) {
+      const hit = visibleDays.find((d) => d.date === selectedDayIso);
+      if (hit) return hit;
+    }
+    return visibleDays.find((d) => d.is_today) ?? visibleDays[0];
+  }, [visibleDays, selectedDayIso]);
 
   return (
     <section
@@ -287,10 +298,110 @@ export default function StudyPlanCalendarBoard() {
             </p>
           )}
 
-          <div
-            className={`cp-plan-grid${viewMode === "month" ? " is-month" : ""}`}
-            data-testid="plan-calendar-grid"
-          >
+          {isMobile && viewMode === "week" && visibleDays.length > 0 ? (
+            <div className="cp-m-plan-week" data-testid="mobile-plan-week-strip">
+              <div className="cp-m-week-strip" role="tablist" aria-label="本周备战日期选择">
+                {visibleDays.map((day) => {
+                  const active = activeMobileDay?.date === day.date;
+                  const allDone =
+                    day.items.length > 0 &&
+                    day.items.every((item) => item.status === "completed" || Boolean(item.completed_on));
+                  const hasOverdue = day.items.some(
+                    (item) =>
+                      item.status !== "completed" && !item.completed_on && day.date < calendar.today_iso,
+                  );
+                  const dotTone = allDone
+                    ? "is-done"
+                    : hasOverdue
+                      ? "is-overdue"
+                      : day.items.length > 0
+                        ? "is-todo"
+                        : "is-empty";
+                  return (
+                    <button
+                      key={day.date}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className={`cp-m-week-day${active ? " is-active" : ""}${day.is_today ? " is-today" : ""}`}
+                      data-testid={`mobile-plan-day-chip-${day.date}`}
+                      onClick={() => setSelectedDayIso(day.date)}
+                    >
+                      <small>{day.weekday_label.replace(/^周/, "")}</small>
+                      <strong className="cp-tabular">{day.date.slice(8, 10).replace(/^0/, "")}</strong>
+                      <span className={`cp-m-week-dot ${dotTone}`} aria-hidden="true" />
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeMobileDay && (
+                <div
+                  className="cp-plan-day cp-m-selected-day"
+                  data-testid={`plan-day-${activeMobileDay.date}`}
+                >
+                  <header className="cp-plan-day-head">
+                    <div className="cp-plan-day-date">
+                      <strong>{activeMobileDay.weekday_label}</strong>
+                      <span className="cp-tabular">{shortDateLabel(activeMobileDay.date)}</span>
+                      {activeMobileDay.is_today && <span className="cp-plan-today-pill">今日</span>}
+                    </div>
+                    <small className="cp-tabular">
+                      {`${activeMobileDay.items.length} 项 · ${activeMobileDay.minutes}m`}
+                    </small>
+                  </header>
+
+                  {activeMobileDay.items.length === 0 ? (
+                    <p className="cp-plan-day-empty">缓冲 / 复盘日，暂无排程任务</p>
+                  ) : (
+                    <ul className="cp-plan-task-list">
+                      {activeMobileDay.items.map((item) => {
+                        const isDone = item.status === "completed" || Boolean(item.completed_on);
+                        const isTodayTodo = activeMobileDay.is_today && !isDone;
+                        const isOverdue = !isDone && activeMobileDay.date < calendar.today_iso;
+                        const targetHref = item.action_url || chatLink("drill", item.title);
+                        return (
+                          <li
+                            key={item.item_key}
+                            className={`cp-plan-task-card${
+                              isDone
+                                ? " is-done"
+                                : isTodayTodo
+                                  ? " is-today-todo"
+                                  : isOverdue
+                                    ? " is-overdue"
+                                    : " is-upcoming"
+                            }`}
+                          >
+                            <Link to={targetHref} className="cp-plan-task-link">
+                              <span className="cp-plan-task-status">
+                                {isDone
+                                  ? "✓ 自动核销"
+                                  : isTodayTodo
+                                    ? "▶ 今日待完成"
+                                    : isOverdue
+                                      ? "已逾期"
+                                      : kindLabel(item.kind)}
+                              </span>
+                              <strong className="cp-plan-task-title">{item.title}</strong>
+                              <span className="cp-plan-task-foot cp-tabular">
+                                <span>{item.est_minutes} 分钟</span>
+                                {isTodayTodo && <span className="cp-plan-start-cta">立即开练 →</span>}
+                              </span>
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div
+              className={`cp-plan-grid${viewMode === "month" ? " is-month" : ""}`}
+              data-testid="plan-calendar-grid"
+            >
             {visibleDays.map((day) => (
               <div
                 key={day.date}
@@ -355,6 +466,7 @@ export default function StudyPlanCalendarBoard() {
               </div>
             ))}
           </div>
+          )}
         </>
       )}
     </section>
