@@ -162,6 +162,25 @@ def usage_tokens(usage, *, has_output: bool = True) -> tuple[int, int] | None:
     return values
 
 
+def _validate_multimodal_content(parts: list[Any]) -> None:
+    if not 1 <= len(parts) <= 12:
+        raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
+    for part in parts:
+        if not isinstance(part, Mapping):
+            raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
+        ptype = part.get("type")
+        if ptype == "text":
+            if not isinstance(part.get("text"), str):
+                raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
+        elif ptype == "image_url":
+            img = part.get("image_url")
+            url = img.get("url") if isinstance(img, Mapping) else None
+            if not isinstance(url, str) or not url.strip():
+                raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
+        else:
+            raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
+
+
 def messages_input_ceiling(
     messages: Sequence[Mapping[str, Any]],
     *,
@@ -178,7 +197,11 @@ def messages_input_ceiling(
         if not isinstance(item, Mapping) or not isinstance(item.get("role"), str):
             raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
         content = item.get("content")
-        if content is not None and not isinstance(content, str):
+        if content is None or isinstance(content, str):
+            continue
+        if isinstance(content, list):
+            _validate_multimodal_content(content)
+        else:
             raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
     from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
 
