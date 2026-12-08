@@ -86,7 +86,8 @@ async def build_diagnostics_analytics(
         summary = r.summary if isinstance(r.summary, dict) else {}
 
         if r.error_code:
-            error_code_counter[r.error_code] += 1
+            occ = max(1, int(summary.get("occurrence_count") or 1))
+            error_code_counter[r.error_code] += occ
             iso_ts = _iso(r.created_at) or ""
             if r.error_code not in error_code_latest or iso_ts > error_code_latest[r.error_code]:
                 error_code_latest[r.error_code] = iso_ts

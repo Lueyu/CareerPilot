@@ -24,6 +24,7 @@ import sys
 from typing import Any
 
 GATE_SCHEMA = "careerpilot.rsi_gate_result.v2"
+BUGFIX_GATE_SCHEMA = "careerpilot.rsi_bugfix_gate_result.v1"
 DEFAULT_DEV_DIR = Path(__file__).resolve().parent / "rsi_regression" / "dev"
 DEFAULT_BLIND_DIR = Path(__file__).resolve().parent / "rsi_regression" / "blind"
 DEFAULT_SPEND_LOG = Path(__file__).resolve().parents[2] / ".agent-runs" / "rsi" / "gate_spend.jsonl"
@@ -511,6 +512,146 @@ def evaluate_pareto_gate(
         "deltas": deltas,
         "blind_summary": sanitized_blind,
         "leakage_check": leakage_report,
+    }
+
+
+_PYTEST_COUNT_RE = re.compile(r"\b(\d+)\s+(?:passed|failed|error|errors)\b", re.IGNORECASE)
+_NODE_TEST_COUNT_RE = re.compile(r"(?:^|\n)\s*[#ℹ]?\s*(?:tests|pass|fail)\s+(\d+)\b", re.IGNORECASE)
+_FORBIDDEN_BUGFIX_PATHS = (
+    "server/acceptance/rsi_regression/blind/",
+    "server/app/domains/learning/evolution.py",
+    "server/app/ai/evolution.py",
+)
+
+
+def parse_test_count(stdout: str = "", stderr: str = "") -> int:
+    """Extract executed test count from pytest / node:test / vitest console output."""
+    combined = f"{stdout or ''}\n{stderr or ''}"
+    pytest_hits = [int(m.group(1)) for m in _PYTEST_COUNT_RE.finditer(combined)]
+    if pytest_hits:
+        return sum(pytest_hits)
+    node_hits = [int(m.group(1)) for m in _NODE_TEST_COUNT_RE.finditer(combined)]
+    if node_hits:
+        return max(node_hits)
+    return 0
+
+
+def evaluate_bugfix_gate(
+    *,
+    fingerprint: str,
+    repro_before: Mapping[str, Any],
+    repro_after: Mapping[str, Any],
+    regression: Mapping[str, Any],
+    web_checks: Mapping[str, Any] | None = None,
+    require_web_checks: bool = False,
+    diff_files: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Deterministic anti-fake verification gate for engineering bugfix RSI track.
+
+    Enforces:
+    1. Valid target error fingerprint & zero mutations to forbidden blind/Tier-3 files.
+    2. Real failing reproduction test BEFORE fix (Red: executed, exit_code != 0, tests_run >= 1).
+    3. Passing reproduction test AFTER fix (Green: executed, exit_code == 0, tests_run >= 1).
+    4. Passing regression test suite (executed, exit_code == 0, tests_run >= 1).
+    5. Mandatory frontend typecheck + tests whenever `require_web_checks=True` or `web/` files changed.
+    """
+    reasons: list[str] = []
+    fp = str(fingerprint or "").strip()
+    if not fp:
+        reasons.append("not_eligible:missing_error_fingerprint")
+
+    norm_files = [str(f).replace("\\", "/").lstrip("./") for f in diff_files if str(f).strip()]
+    for path in norm_files:
+        for forbidden in _FORBIDDEN_BUGFIX_PATHS:
+            if forbidden in path or path.endswith("/evolution.py"):
+                reasons.append(f"not_eligible:forbidden_file_mutated:{path}")
+
+    needs_web = bool(require_web_checks) or any(f.startswith("web/") for f in norm_files)
+
+    before_exec = bool(repro_before.get("executed"))
+    before_exit = repro_before.get("exit_code")
+    before_runs = int(repro_before.get("tests_run") or 0)
+    if not before_exec or before_exit is None or int(before_exit) == 0 or before_runs < 1:
+        reasons.append(
+            f"not_eligible:missing_failing_repro_before_fix"
+            f"(executed={before_exec},exit={before_exit},tests_run={before_runs})"
+        )
+
+    after_exec = bool(repro_after.get("executed"))
+    after_exit = repro_after.get("exit_code")
+    after_runs = int(repro_after.get("tests_run") or 0)
+    if not after_exec or after_exit is None or after_runs < 1:
+        reasons.append(
+            f"not_eligible:missing_repro_after_fix"
+            f"(executed={after_exec},exit={after_exit},tests_run={after_runs})"
+        )
+    elif int(after_exit) != 0:
+        reasons.append(f"repro_after_still_failing(exit={after_exit})")
+
+    reg_exec = bool(regression.get("executed"))
+    reg_exit = regression.get("exit_code")
+    reg_runs = int(regression.get("tests_run") or 0)
+    if not reg_exec or reg_exit is None or reg_runs < 1:
+        reasons.append(
+            f"not_eligible:missing_regression_suite"
+            f"(executed={reg_exec},exit={reg_exit},tests_run={reg_runs})"
+        )
+    elif int(reg_exit) != 0:
+        reasons.append(f"regression_suite_failed(exit={reg_exit})")
+
+    web_summary: dict[str, Any] = {"required": needs_web, "passed": True}
+    if needs_web:
+        wc = dict(web_checks or {})
+        tc_exec = bool(wc.get("typecheck_executed"))
+        tc_exit = wc.get("typecheck_exit_code")
+        wt_exec = bool(wc.get("tests_executed"))
+        wt_exit = wc.get("tests_exit_code")
+        web_summary.update({
+            "typecheck_executed": tc_exec,
+            "typecheck_exit_code": tc_exit,
+            "tests_executed": wt_exec,
+            "tests_exit_code": wt_exit,
+        })
+        if not tc_exec or tc_exit is None or not wt_exec or wt_exit is None:
+            web_summary["passed"] = False
+            reasons.append("not_eligible:missing_required_web_checks")
+        elif int(tc_exit) != 0 or int(wt_exit) != 0:
+            web_summary["passed"] = False
+            reasons.append(f"web_checks_failed(typecheck={tc_exit},tests={wt_exit})")
+
+    has_not_eligible = any(r.startswith("not_eligible:") for r in reasons)
+    if not reasons:
+        verdict = "KEEP"
+    elif has_not_eligible:
+        verdict = "NOT_ELIGIBLE"
+    else:
+        verdict = "DISCARD"
+
+    return {
+        "schema": BUGFIX_GATE_SCHEMA,
+        "track": "bugfix",
+        "deterministic_only": True,
+        "error_fingerprint": fp,
+        "verdict": verdict,
+        "keep": verdict == "KEEP",
+        "reasons": reasons,
+        "repro_before": {
+            "executed": before_exec,
+            "exit_code": before_exit,
+            "tests_run": before_runs,
+        },
+        "repro_after": {
+            "executed": after_exec,
+            "exit_code": after_exit,
+            "tests_run": after_runs,
+        },
+        "regression": {
+            "executed": reg_exec,
+            "exit_code": reg_exit,
+            "tests_run": reg_runs,
+        },
+        "web_checks": web_summary,
+        "diff_files": norm_files,
     }
 
 

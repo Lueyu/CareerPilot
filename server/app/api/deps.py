@@ -216,6 +216,8 @@ async def get_workspace(
     if (ws.is_demo or ws.slug == "demo") and isinstance(request, Request) and request.method.upper() in UNSAFE_METHODS:
         raise HTTPException(status_code=403, detail="演示工作区仅支持只读浏览。")
     ws._auth_principal = _auth
+    if isinstance(request, Request):
+        request.state.workspace_id = ws.id
     return ws
 
 

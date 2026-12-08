@@ -8,6 +8,7 @@ from sqlalchemy import select, text
 
 from app.platform.i18n.core import Locale, request_language
 from app.models import AnalysisStep, AppSetting, Project, ProjectAnalysis
+from app.ai.telemetry.error_fingerprint import record_project_failure_diagnostic as _emit_project_failure_diagnostic
 from app.ai.telemetry.http_middleware import current_correlation_id, current_trace_id
 
 ACTIVE = ('QUEUED', 'RUNNING', 'RETRY_WAIT')
@@ -185,7 +186,12 @@ async def claim_step(session, owner, lease_seconds=45, now=None):
         .with_for_update(of=AnalysisStep,skip_locked=True))).all()
     priorities=await _split_priorities(session,rows)
     rows.sort(key=lambda pair:priorities.get(pair[0].id,(pair[0].id,0,pair[0].id)))
+    blocked_events: list[tuple[int, int, int, str, str, str, str, str | None, int]] = []
+    seen_config_blocked: set[int] = set()
     for step,run in rows:
+        if run.status=='BLOCKED' and (run.result_meta or {}).get('error_category')=='CONFIG_CHANGED' and run.id not in seen_config_blocked:
+            seen_config_blocked.add(run.id)
+            blocked_events.append((run.workspace_id, run.project_id, run.id, step.stage, step.step_key, 'CONFIG_CHANGED', run.error or '', (run.result_meta or {}).get('correlation_id'), step.retry_count))
         if run.status not in ACTIVE:
             continue
         if step.next_retry_at and step.next_retry_at>now:
@@ -203,18 +209,21 @@ async def claim_step(session, owner, lease_seconds=45, now=None):
                 step.error='后台租约已过期，模型调用结果与费用未知；请检查后显式恢复。'
                 step.lease_owner=None;step.lease_expires_at=None;step.fencing_token+=1
                 run.status='BLOCKED';run.error=step.error;run.updated_at=now
+                blocked_events.append((run.workspace_id, run.project_id, run.id, step.stage, step.step_key, 'OUTCOME_UNKNOWN', step.error, (run.result_meta or {}).get('correlation_id'), step.retry_count))
                 continue
             if step.retry_count>=3:
                 step.status='BLOCKED';step.error_category='WORKER_LOST'
                 step.error='本阶段连续丢失 Worker 租约；已停止自动接管，请检查 Worker 后恢复。'
                 step.lease_owner=None;step.lease_expires_at=None;step.fencing_token+=1
                 run.status='BLOCKED';run.error=step.error;run.updated_at=now
+                blocked_events.append((run.workspace_id, run.project_id, run.id, step.stage, step.step_key, 'WORKER_LOST', step.error, (run.result_meta or {}).get('correlation_id'), step.retry_count))
                 continue
         used=dict(run.usage or {})
         call_limit = (run.budget or {}).get('max_model_calls')
         if step.uses_model and call_limit is not None and used.get('model_calls',0)>=call_limit:
             run.status='PAUSED_BUDGET'; run.error='已达到本次分析调用预算；已完成阶段保留。'
             run.updated_at=now
+            blocked_events.append((run.workspace_id, run.project_id, run.id, step.stage, step.step_key, 'BUDGET_EXHAUSTED', run.error, (run.result_meta or {}).get('correlation_id'), step.retry_count))
             continue
         attempts=list(step.attempts or [])
         step.attempt_count+=1; step.fencing_token+=1
@@ -230,8 +239,12 @@ async def claim_step(session, owner, lease_seconds=45, now=None):
                     dict(step.input_json),owner,step.fencing_token,
                     run_meta.get('correlation_id') or '', run_meta.get('http_trace_id') or '')
         await session.commit()
+        for ws_id, proj_id, r_id, stg, s_key, err_cat, msg, corr, r_cnt in blocked_events:
+            await _emit_project_failure_diagnostic(workspace_id=ws_id, project_id=proj_id, run_id=r_id, stage=stg, step_key=s_key, error_category=err_cat, message=msg, correlation_id=corr, retry_count=r_cnt)
         return claim
     await session.commit()
+    for ws_id, proj_id, r_id, stg, s_key, err_cat, msg, corr, r_cnt in blocked_events:
+        await _emit_project_failure_diagnostic(workspace_id=ws_id, project_id=proj_id, run_id=r_id, stage=stg, step_key=s_key, error_category=err_cat, message=msg, correlation_id=corr, retry_count=r_cnt)
     return None
 
 async def _owned(session, claim, now):
@@ -337,15 +350,33 @@ async def fail_step(session,claim,category,message,retry_after=None,request_id=N
     step.usage=usage or {'known':False};step.request_meta=request_meta or {}
     step.attempts=[*(step.attempts or []),{'attempt':step.attempt_count,'outcome':category,
         'at':now.isoformat(),'request_id':request_id,'usage':step.usage,'request_meta':step.request_meta}]
-    if _retry_allowed(step,category):
+    terminal_blocked = not _retry_allowed(step,category)
+    if not terminal_blocked:
         step.status='RETRY_WAIT';run.status='RETRY_WAIT'
         step.next_retry_at=now+timedelta(seconds=max(float(retry_after or 0),min(300,5*2**step.retry_count)))
     else:
         step.status='BLOCKED';run.status='PAUSED_BUDGET' if category in ('BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED') else 'BLOCKED'
     step.lease_owner=None;step.lease_expires_at=None;step.updated_at=now
     run.error=step.error;run.updated_at=now
+    retry_cnt = step.retry_count
+    err_text = step.error
+    req_meta_snap = dict(step.request_meta or {})
     await record_span(session,run,step,'ERROR')
-    await session.commit();return True
+    await session.commit()
+    if terminal_blocked:
+        await _emit_project_failure_diagnostic(
+            workspace_id=claim.workspace_id,
+            project_id=claim.project_id,
+            run_id=claim.run_id,
+            stage=claim.stage,
+            step_key=claim.step_key,
+            error_category=category,
+            message=err_text,
+            correlation_id=claim.correlation_id or request_id,
+            retry_count=retry_cnt,
+            request_meta=req_meta_snap,
+        )
+    return True
 
 async def control_run(session,run_id,workspace_id,action, *, commit=True):
     await session.execute(text('SELECT pg_advisory_xact_lock(20261117, 0)'))

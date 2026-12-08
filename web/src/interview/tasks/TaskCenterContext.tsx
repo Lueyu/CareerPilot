@@ -18,6 +18,7 @@ import {
   listTasks,
   normalizeError,
   readTaskStream,
+  reportClientErrorsSilently,
   retryTask,
   startLiveExamTask,
   subscribeApiErrors,
@@ -28,6 +29,7 @@ import {
   type StructuredError,
 } from "../../api/client";
 import { examHref } from "../exam/examState";
+import { createErrorTelemetrySync } from "./errorTelemetrySync";
 
 export type TaskCenterTab = "all" | "active" | "errors";
 
@@ -190,6 +192,7 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
   const refreshSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const recordedTaskErrorsRef = useRef<Set<string>>(new Set());
+  const telemetrySyncRef = useRef(createErrorTelemetrySync(reportClientErrorsSilently));
 
   const clearReconnectTimers = useCallback(() => {
     for (const timer of reconnectTimersRef.current.values()) {
@@ -200,8 +203,53 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     mountedRef.current = true;
+    const sync = telemetrySyncRef.current;
+    const handlePageHide = () => sync.flushNow();
+    const handleWindowError = (event: ErrorEvent) => {
+      const msg = String(event.message || event.error?.message || "").trim();
+      if (!msg || /ResizeObserver loop/i.test(msg)) return;
+      sync.enqueue({
+        code: "FRONTEND_RUNTIME_ERROR",
+        message: msg,
+        page: typeof window !== "undefined" ? window.location.pathname : undefined,
+        source: "window_error",
+        detail: event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : undefined,
+        stack: typeof event.error?.stack === "string" ? event.error.stack : undefined,
+      });
+    };
+    const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+      const reason = event.reason;
+      if (reason && typeof reason === "object" && (reason as { name?: string }).name === "AbortError") {
+        return;
+      }
+      const msg =
+        reason instanceof Error
+          ? reason.message
+          : typeof reason === "string"
+            ? reason
+            : "";
+      if (!msg.trim()) return;
+      sync.enqueue({
+        code: "FRONTEND_UNHANDLED_REJECTION",
+        message: msg,
+        page: typeof window !== "undefined" ? window.location.pathname : undefined,
+        source: "unhandledrejection",
+        stack: reason instanceof Error ? reason.stack : undefined,
+      });
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("pagehide", handlePageHide);
+      window.addEventListener("error", handleWindowError);
+      window.addEventListener("unhandledrejection", handleUnhandledRejection);
+    }
     return () => {
       mountedRef.current = false;
+      sync.flushNow();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("pagehide", handlePageHide);
+        window.removeEventListener("error", handleWindowError);
+        window.removeEventListener("unhandledrejection", handleUnhandledRejection);
+      }
       for (const controller of streamsRef.current.values()) {
         controller.abort();
       }
@@ -218,6 +266,8 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
     setSelectedTaskId(null);
     setChatTaskBindings({});
     recordedTaskErrorsRef.current.clear();
+    telemetrySyncRef.current.flushNow();
+    telemetrySyncRef.current.reset();
     refreshSeqRef.current += 1;
     for (const controller of streamsRef.current.values()) {
       controller.abort();
@@ -229,6 +279,18 @@ export function TaskCenterProvider({ children }: { children: ReactNode }) {
   const reportError = useCallback(
     (error: StructuredError, meta?: ApiErrorMeta & { taskId?: string }) => {
       if (!error || !error.code) return;
+      telemetrySyncRef.current.enqueue({
+        code: error.code,
+        message: error.message,
+        status: typeof error.status === "number" ? error.status : undefined,
+        path: meta?.path,
+        method: meta?.method,
+        page: typeof window !== "undefined" ? window.location.pathname : undefined,
+        request_id: error.request_id,
+        task_id: meta?.taskId,
+        source: meta?.taskId ? "task_center" : "message_center",
+        detail: error.hint || undefined,
+      });
       setErrors((prev) => {
         const now = Date.now();
         const duplicate = prev.find((item) => {
