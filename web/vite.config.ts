@@ -25,7 +25,7 @@ export default defineConfig({
           if (/node_modules[\\/](@codemirror|@lezer|style-mod|w3c-keyname|crelt)[\\/]/.test(id)) return 'codemirror-core';
           if (/node_modules[\\/]/.test(id)) return 'vendor';
           if (/[\\/]src[\\/]locales[\\/]/.test(id)) return 'locales';
-          if (/[\\/]src[\\/]interview[\\/](exam|teaching|onboarding)[\\/]/.test(id)) return 'interview-modules';
+          if (/[\\/]src[\\/]interview[\\/](teaching|kit)[\\/]/.test(id)) return 'interview-kit';
         },
       },
     },
