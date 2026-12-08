@@ -484,3 +484,85 @@ test("ChatWorkspace renders ocr_fallback chip, strips DSML in prose/Copy, positi
     env.cleanup();
   }
 });
+
+test("ModelPickerButton preserves chosen kimi-k3.1-pro across new->sessionId transition before session loads", async () => {
+  const env = setupBrowserEnv({ "careerpilot.locale": "zh-CN" });
+  setLocale("zh-CN");
+
+  globalThis.fetch = async (url) => {
+    const path = new URL(url, "http://localhost").pathname;
+    if (path.endsWith("/settings/models")) {
+      return Response.json({
+        default_model_id: "gateway::deepseek-chat",
+        models: [
+          {
+            id: "gateway::deepseek-chat",
+            model: "deepseek-chat",
+            label: "deepseek-chat",
+            enabled: true,
+            has_key: true,
+            capabilities: { vision: false, native_pdf: false, reasoning: false },
+          },
+          {
+            id: "gateway::kimi-k3.1-pro",
+            model: "kimi-k3.1-pro",
+            label: "kimi-k3.1-pro",
+            enabled: true,
+            has_key: true,
+            capabilities: { vision: true, native_pdf: true, reasoning: true },
+          },
+        ],
+      });
+    }
+    return Response.json({});
+  };
+
+  let picked = null;
+  let view;
+  const renderPicker = (sessionId, sessionModelId) =>
+    h(
+      MemoryRouter,
+      null,
+      h(ModelPickerButton, {
+        sessionId,
+        sessionModelId,
+        selectedModel: picked,
+        onSelectModel: (m) => {
+          picked = m;
+        },
+      }),
+    );
+
+  try {
+    await act(async () => {
+      view = create(renderPicker(undefined, null));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.equal(picked?.id, "gateway::deepseek-chat");
+
+    // User explicitly switches to kimi-k3.1-pro on /chat
+    const trigger = view.root.findByProps({ "data-testid": "composer-model-picker" });
+    await act(async () => {
+      trigger.props.onClick();
+    });
+    const kimiItem = view.root.findByProps({ "data-testid": "model-option-gateway::kimi-k3.1-pro" });
+    await act(async () => {
+      kimiItem.props.onClick();
+    });
+    assert.equal(picked?.id, "gateway::kimi-k3.1-pro");
+
+    // Navigate to newly created session 99 while session detail is still loading (sessionModelId === null)
+    await act(async () => {
+      view.update(renderPicker(99, null));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.equal(picked?.id, "gateway::kimi-k3.1-pro", "Must not revert to default deepseek-chat during session load");
+  } finally {
+    if (view) await act(async () => view.unmount());
+    env.cleanup();
+  }
+});

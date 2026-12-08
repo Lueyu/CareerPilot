@@ -30,7 +30,10 @@ async def run_post_turn_memory_consolidation(
 
             ws_id = getattr(turn["row"], "workspace_id", None)
             override_mid = coach.get("model_id") or (getattr(turn["row"], "context", None) or {}).get("active_model_id")
-            resolved = await resolve_effective_llm_config(ws_id, slot="fast", override_model_id=override_mid)
+            is_owner_ws = bool(turn.get("is_owner_ws", True))
+            resolved = await resolve_effective_llm_config(
+                ws_id, slot="fast", override_model_id=override_mid, is_owner=is_owner_ws
+            )
             if isinstance(resolved, dict) and resolved.get("api_key") and resolved.get("model"):
                 consolidator_cfg = {
                     **resolved,

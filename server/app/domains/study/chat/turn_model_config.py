@@ -18,60 +18,115 @@ def attempt_deadline(remaining: float, max_calls: int, settings) -> float:
     return min(remaining, cap)
 
 
+async def resolve_workspace_is_owner(session, workspace_id: int | None, settings=None) -> bool:
+    """Return True when `workspace_id` belongs to an owner account or local default/test workspace."""
+    if workspace_id is None:
+        return True
+    try:
+        from sqlalchemy import or_, select
+
+        from app.config import get_settings
+        from app.models.auth import AuthAccount
+        from app.models.workspace import Workspace
+        from app.platform.auth.local_credentials import tenant_workspace_ids
+
+        cfg = settings if settings is not None else get_settings()
+        ws = await session.get(Workspace, workspace_id)
+        if ws is None:
+            return False
+        acct = None
+        if ws.owner_account_id is not None:
+            acct = await session.get(AuthAccount, ws.owner_account_id)
+        if acct is None:
+            acct = (
+                await session.execute(select(AuthAccount).where(AuthAccount.workspace_id == workspace_id))
+            ).scalar_one_or_none()
+        if acct is not None:
+            return bool(acct.is_owner)
+        if ws.is_demo or (ws.slug or "") == "demo":
+            return False
+        isolated = await session.scalar(
+            select(Workspace.id).where(
+                Workspace.id == workspace_id,
+                or_(
+                    Workspace.id.in_(tenant_workspace_ids()),
+                    Workspace.slug.like("u-%"),
+                ),
+            )
+        )
+        if isolated is None and ws.owner_account_id is None:
+            return True
+        return False
+    except Exception:
+        return False
+
+
+async def _has_explicit_v2_registry(session, ws_id: int | None, *, is_owner: bool) -> bool:
+    from sqlalchemy import select
+
+    from app.ai.llm.model_registry import LLM_REGISTRY_SETTING_KEY, workspace_llm_registry_key
+    from app.models import AppSetting
+
+    keys: list[str] = []
+    if ws_id is not None:
+        keys.append(workspace_llm_registry_key(ws_id))
+    if ws_id is None or is_owner:
+        keys.append(LLM_REGISTRY_SETTING_KEY)
+    else:
+        from app.ai.llm.adapter.config_store import get_llm_sharing_config
+
+        if (await get_llm_sharing_config()).get("enabled"):
+            keys.append(LLM_REGISTRY_SETTING_KEY)
+    if not keys:
+        return False
+    hit = await session.scalar(select(AppSetting.key).where(AppSetting.key.in_(keys)).limit(1))
+    return hit is not None
+
+
 async def resolve_turn_llm_config(pkg, turn, deadline: float):
-    """Resolve active LLM config honoring optional per-turn `model_id` from multi-model registry."""
+    """Resolve active LLM config honoring per-turn `model_id` and explicit v2 `llm_registry` config."""
     coach = turn.get("coach") if isinstance(turn.get("coach"), dict) else {}
     row = turn.get("row")
     row_ctx = getattr(row, "context", None) if row is not None else None
     raw_override = coach.get("model_id") or (row_ctx.get("active_model_id") if isinstance(row_ctx, dict) else None)
     override_id = raw_override.strip() if isinstance(raw_override, str) and raw_override.strip() else None
     trace = coach.get("trace") if isinstance(coach.get("trace"), dict) else None
+    ws_id = getattr(row, "workspace_id", None)
+    is_owner = bool(turn.get("is_owner_ws", True))
+
+    session_factory = getattr(pkg, "SessionLocal", None)
+    if session_factory is None:
+        from app.db import SessionLocal as session_factory
 
     if override_id:
         override_short = override_id.split("::", 1)[1] if "::" in override_id else override_id
         try:
-            from app.ai.llm.model_registry import get_llm_registry, resolve_effective_llm_config
+            from app.ai.llm.model_registry import resolve_effective_llm_config
 
-            ws_id = getattr(row, "workspace_id", None)
-            resolved = await asyncio.wait_for(
-                resolve_effective_llm_config(ws_id, slot="primary", override_model_id=override_id),
-                max(0, deadline - time.monotonic()),
-            )
+            async def _resolve_override():
+                async with session_factory() as reg_session:
+                    return await resolve_effective_llm_config(
+                        ws_id,
+                        slot="primary",
+                        override_model_id=override_id,
+                        is_owner=is_owner,
+                        session=reg_session,
+                    )
+
+            resolved = await asyncio.wait_for(_resolve_override(), max(0, deadline - time.monotonic()))
             has_creds = isinstance(resolved, dict) and bool(resolved.get("api_key")) and bool(resolved.get("model"))
             if has_creds:
                 res_mid = resolved.get("model_id")
                 if res_mid is not None:
-                    matched_override = res_mid == override_id or (
-                        "::" not in override_id and resolved.get("model") == override_short
-                    )
+                    matched_override = res_mid == override_id or resolved.get("model") == override_short
                 else:
                     matched_override = resolved.get("model") in (override_id, override_short)
             else:
                 matched_override = False
 
             if matched_override:
-                default_id: str | None = None
-                try:
-                    reg_scope = ws_id if resolved.get("source") == "byok" else None
-                    reg = await asyncio.wait_for(
-                        get_llm_registry(workspace_id=reg_scope),
-                        max(0, deadline - time.monotonic()),
-                    )
-                    if isinstance(reg, dict) and reg.get("default_model_id"):
-                        default_id = str(reg["default_model_id"]).strip() or None
-                except Exception:
-                    default_id = None
-
-                is_same_as_default = bool(
-                    default_id
-                    and (
-                        override_id == default_id
-                        or ("::" in default_id and default_id.split("::", 1)[1] == override_id)
-                    )
-                )
-                override_applied = (not is_same_as_default) or bool(coach.get("force_model_override"))
-                out = {**resolved, "override_applied": override_applied}
-                if trace is not None and override_applied:
+                out = {**resolved, "override_applied": True}
+                if trace is not None:
                     trace["model_override_applied"] = resolved.get("model_id") or resolved.get("model")
                 return out
 
@@ -90,4 +145,26 @@ async def resolve_turn_llm_config(pkg, turn, deadline: float):
                     "resolved_model": None,
                     "reason": f"error:{type(exc).__name__}",
                 }
+    else:
+        try:
+            from app.ai.llm.model_registry import resolve_effective_llm_config
+
+            async def _resolve_explicit_registry():
+                async with session_factory() as reg_session:
+                    if not await _has_explicit_v2_registry(reg_session, ws_id, is_owner=is_owner):
+                        return None
+                    return await resolve_effective_llm_config(
+                        ws_id,
+                        slot="primary",
+                        override_model_id=None,
+                        is_owner=is_owner,
+                        session=reg_session,
+                    )
+
+            resolved = await asyncio.wait_for(_resolve_explicit_registry(), max(0, deadline - time.monotonic()))
+            if isinstance(resolved, dict) and resolved.get("api_key") and resolved.get("model"):
+                return {**resolved, "override_applied": True}
+        except Exception:
+            pass
+
     return await asyncio.wait_for(pkg.get_llm_config(), max(0, deadline - time.monotonic()))

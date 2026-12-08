@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
@@ -1056,8 +1056,19 @@ async def interrupt(session_id: int, message_id: int, session: Db, ws: Owner,
     return ticket(user_id, reply)
 
 
+class RetryMessage(Input):
+    model_id: str | None = Field(default=None, max_length=160)
+
+
 @router.post("/{session_id}/messages/{message_id}/retry", status_code=202)
-async def retry(session_id: int, message_id: int, tasks: BackgroundTasks, session: Db, ws: Owner):
+async def retry(
+    session_id: int,
+    message_id: int,
+    tasks: BackgroundTasks,
+    session: Db,
+    ws: Owner,
+    body: RetryMessage | None = Body(default=None),
+):
     submitted_at = time.monotonic()
     await workspace_lock(session, ws)
     row = await owned(session, ws.id, session_id, lock=True)
@@ -1087,9 +1098,14 @@ async def retry(session_id: int, message_id: int, tasks: BackgroundTasks, sessio
     previous_trace.pop("latency", None)
     previous_trace.pop("terminal_write_at", None)
     retry_coach = {k: v for k, v in (reply.coach or {}).items() if k != "error_detail"}
-    active_mid = str((row.context or {}).get("active_model_id") or "").strip()
-    if active_mid and not retry_coach.get("model_id"):
-        retry_coach["model_id"] = active_mid
+    clean_retry_mid = ((body.model_id if isinstance(body, RetryMessage) else None) or "").strip() or None
+    if clean_retry_mid:
+        retry_coach["model_id"] = clean_retry_mid
+        row.context = {**(row.context or {}), "active_model_id": clean_retry_mid}
+    else:
+        active_mid = str((row.context or {}).get("active_model_id") or "").strip()
+        if active_mid and not retry_coach.get("model_id"):
+            retry_coach["model_id"] = active_mid
     reply.coach = {**retry_coach, "trace": {**previous_trace, "calls": calls, "stage": "queued", "error_kind": None}}
     reply.attempt += 1
     corr_id = current_correlation_id()
@@ -1747,8 +1763,13 @@ async def import_chat_materials(
     await session.flush()
 
     from app.config import get_settings
+    from app.domains.study.chat.turn_model_config import resolve_workspace_is_owner
 
-    is_owner_ws = bool(ws.slug and ws.slug == get_settings().default_workspace_slug)
+    principal = getattr(ws, "_auth_principal", None)
+    if isinstance(principal, AuthenticatedPrincipal):
+        is_owner_ws = bool(principal.is_owner)
+    else:
+        is_owner_ws = await resolve_workspace_is_owner(session, ws.id, get_settings())
     tasks.add_task(
         _process_chat_import_and_reply,
         ws_id=ws.id,
