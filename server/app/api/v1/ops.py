@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_local_owner
 from app.db import get_session
-from app.models import AgentMetric, StudyMessage, StudySession, TelemetryEvent, Trace, TraceSpan
+from app.models import AgentMetric, StudyMessage, StudySession, TelemetryEvent, Trace, TraceSpan, Workspace
 from app.platform.runtime.failure_signals import FailureCode, failure_snapshot, record_failure
 
 router = APIRouter()
@@ -54,21 +54,34 @@ async def _telemetry_block(session: AsyncSession) -> dict:
     try:
         async with session.begin_nested():
             summary["users"]["total"] = int(
-                (await session.execute(select(func.count(func.distinct(TelemetryEvent.client_id))))).scalar() or 0
+                (
+                    await session.execute(
+                        select(func.count(func.distinct(TelemetryEvent.client_id))).where(
+                            TelemetryEvent.is_eval.is_(False)
+                        )
+                    )
+                ).scalar()
+                or 0
             )
             for label, days in (("active_1d", 1), ("active_7d", 7), ("active_30d", 30)):
                 summary["users"][label] = int(
                     (
                         await session.execute(
                             select(func.count(func.distinct(TelemetryEvent.client_id))).where(
-                                TelemetryEvent.created_at >= _window_start(days)
+                                TelemetryEvent.is_eval.is_(False),
+                                TelemetryEvent.created_at >= _window_start(days),
                             )
                         )
                     ).scalar()
                     or 0
                 )
             summary["events_total"] = int(
-                (await session.execute(select(func.count(TelemetryEvent.id)))).scalar() or 0
+                (
+                    await session.execute(
+                        select(func.count(TelemetryEvent.id)).where(TelemetryEvent.is_eval.is_(False))
+                    )
+                ).scalar()
+                or 0
             )
 
             def _top(rows, limit=12):
@@ -77,6 +90,7 @@ async def _telemetry_block(session: AsyncSession) -> dict:
             events_rows = (
                 await session.execute(
                     select(TelemetryEvent.event, func.count(TelemetryEvent.id))
+                    .where(TelemetryEvent.is_eval.is_(False))
                     .group_by(TelemetryEvent.event)
                     .order_by(func.count(TelemetryEvent.id).desc())
                     .limit(12)
@@ -86,7 +100,11 @@ async def _telemetry_block(session: AsyncSession) -> dict:
             pages_rows = (
                 await session.execute(
                     select(TelemetryEvent.page, func.count(TelemetryEvent.id))
-                    .where(TelemetryEvent.event == "page_view", TelemetryEvent.page.is_not(None))
+                    .where(
+                        TelemetryEvent.is_eval.is_(False),
+                        TelemetryEvent.event == "page_view",
+                        TelemetryEvent.page.is_not(None),
+                    )
                     .group_by(TelemetryEvent.page)
                     .order_by(func.count(TelemetryEvent.id).desc())
                     .limit(12)
@@ -101,7 +119,7 @@ async def _telemetry_block(session: AsyncSession) -> dict:
                 rows = (
                     await session.execute(
                         select(column, func.count(TelemetryEvent.id))
-                        .where(column.is_not(None))
+                        .where(TelemetryEvent.is_eval.is_(False), column.is_not(None))
                         .group_by(column)
                         .order_by(func.count(TelemetryEvent.id).desc())
                         .limit(12)
@@ -136,8 +154,11 @@ async def _agent_block(session: AsyncSession, days: int = 14) -> dict:
             metrics = (
                 await session.execute(
                     select(AgentMetric)
-                    .where(((AgentMetric.provider.is_distinct_from("fixture")) | (AgentMetric.billing_call_id.is_not(None))),
-                           AgentMetric.created_at >= _window_start(days))
+                    .where(
+                        AgentMetric.is_eval.is_(False),
+                        ((AgentMetric.provider.is_distinct_from("fixture")) | (AgentMetric.billing_call_id.is_not(None))),
+                        AgentMetric.created_at >= _window_start(days),
+                    )
                     .order_by(AgentMetric.id.desc()).limit(5000)
                 )
             ).scalars().all()
@@ -272,12 +293,33 @@ async def _quality_block(session: AsyncSession) -> dict:
     }
     try:
         async with session.begin_nested():
-            out["sessions"] = int((await session.execute(select(func.count(StudySession.id)))).scalar() or 0)
-            out["messages"] = int((await session.execute(select(func.count(StudyMessage.id)))).scalar() or 0)
+            out["sessions"] = int(
+                (
+                    await session.execute(
+                        select(func.count(StudySession.id))
+                        .join(Workspace, StudySession.workspace_id == Workspace.id)
+                        .where(Workspace.is_eval.is_(False))
+                    )
+                ).scalar()
+                or 0
+            )
+            out["messages"] = int(
+                (
+                    await session.execute(
+                        select(func.count(StudyMessage.id))
+                        .join(StudySession, StudyMessage.session_id == StudySession.id)
+                        .join(Workspace, StudySession.workspace_id == Workspace.id)
+                        .where(Workspace.is_eval.is_(False))
+                    )
+                ).scalar()
+                or 0
+            )
             rows = (
                 await session.execute(
                     select(StudyMessage.status, func.count(StudyMessage.id))
-                    .where(StudyMessage.role == "assistant")
+                    .join(StudySession, StudyMessage.session_id == StudySession.id)
+                    .join(Workspace, StudySession.workspace_id == Workspace.id)
+                    .where(Workspace.is_eval.is_(False), StudyMessage.role == "assistant")
                     .group_by(StudyMessage.status)
                 )
             ).all()
@@ -290,8 +332,13 @@ async def _quality_block(session: AsyncSession) -> dict:
             retried = int(
                 (
                     await session.execute(
-                        select(func.count(StudyMessage.id)).where(
-                            StudyMessage.role == "assistant", StudyMessage.attempt > 1
+                        select(func.count(StudyMessage.id))
+                        .join(StudySession, StudyMessage.session_id == StudySession.id)
+                        .join(Workspace, StudySession.workspace_id == Workspace.id)
+                        .where(
+                            Workspace.is_eval.is_(False),
+                            StudyMessage.role == "assistant",
+                            StudyMessage.attempt > 1,
                         )
                     )
                 ).scalar()
@@ -310,14 +357,22 @@ async def _engine_block(session: AsyncSession) -> dict:
     try:
         async with session.begin_nested():
             traces = (
-                await session.execute(select(Trace).order_by(Trace.id.desc()).limit(500))
+                await session.execute(
+                    select(Trace).where(Trace.is_eval.is_(False)).order_by(Trace.id.desc()).limit(500)
+                )
             ).scalars().all()
             out["traces"] = len(traces)
             if traces:
                 success = sum(1 for t in traces if t.status == "SUCCESS")
                 out["success_rate"] = round(100.0 * success / len(traces), 1)
             spans = (
-                await session.execute(select(TraceSpan).order_by(TraceSpan.id.desc()).limit(2000))
+                await session.execute(
+                    select(TraceSpan)
+                    .join(Trace, TraceSpan.trace_id == Trace.id)
+                    .where(Trace.is_eval.is_(False))
+                    .order_by(TraceSpan.id.desc())
+                    .limit(2000)
+                )
             ).scalars().all()
             out["spans"] = len(spans)
             if spans:
@@ -340,8 +395,11 @@ async def _trend_block(session: AsyncSession, days: int = 14) -> list[dict]:
                         func.sum(AgentMetric.cost_cny).filter(AgentMetric.cost_basis == "configured_price"),
                         func.count(AgentMetric.id).filter(AgentMetric.cost_basis != "configured_price"),
                     )
-                    .where(AgentMetric.created_at >= _window_start(days),
-                           ((AgentMetric.provider.is_distinct_from("fixture")) | (AgentMetric.billing_call_id.is_not(None))))
+                    .where(
+                        AgentMetric.is_eval.is_(False),
+                        AgentMetric.created_at >= _window_start(days),
+                        ((AgentMetric.provider.is_distinct_from("fixture")) | (AgentMetric.billing_call_id.is_not(None))),
+                    )
                     .group_by(_DAY)
                     .order_by(_DAY)
                 )
@@ -362,7 +420,10 @@ async def _trend_block(session: AsyncSession, days: int = 14) -> list[dict]:
                         func.date_trunc("day", func.timezone("Asia/Shanghai", TelemetryEvent.created_at)).label("day"),
                         func.count(func.distinct(TelemetryEvent.client_id)),
                     )
-                    .where(TelemetryEvent.created_at >= _window_start(days))
+                    .where(
+                        TelemetryEvent.is_eval.is_(False),
+                        TelemetryEvent.created_at >= _window_start(days),
+                    )
                     .group_by(func.date_trunc("day", func.timezone("Asia/Shanghai", TelemetryEvent.created_at)))
                 )
             ).all()
@@ -401,7 +462,7 @@ async def _trajectory_block(session: AsyncSession, days: int = 14) -> dict:
                 await session.execute(
                     select(TraceSpan)
                     .join(Trace, TraceSpan.trace_id == Trace.id)
-                    .where(Trace.started_at >= cutoff)
+                    .where(Trace.is_eval.is_(False), Trace.started_at >= cutoff)
                     .order_by(TraceSpan.id.desc())
                     .limit(4000)
                 )
@@ -506,7 +567,8 @@ async def _trajectory_block(session: AsyncSession, days: int = 14) -> dict:
             inv_rows = (
                 await session.execute(
                     select(ToolInvocation.status, func.count(ToolInvocation.id))
-                    .where(ToolInvocation.created_at >= cutoff)
+                    .join(Workspace, ToolInvocation.workspace_id == Workspace.id)
+                    .where(Workspace.is_eval.is_(False), ToolInvocation.created_at >= cutoff)
                     .group_by(ToolInvocation.status)
                 )
             ).all()
@@ -547,7 +609,7 @@ async def _feedback_block(session: AsyncSession, days: int = 14) -> dict:
             rating_rows = (
                 await session.execute(
                     select(MessageFeedback.rating, func.count(MessageFeedback.id))
-                    .where(MessageFeedback.created_at >= cutoff)
+                    .where(MessageFeedback.is_eval.is_(False), MessageFeedback.created_at >= cutoff)
                     .group_by(MessageFeedback.rating)
                 )
             ).all()
@@ -562,6 +624,7 @@ async def _feedback_block(session: AsyncSession, days: int = 14) -> dict:
                 await session.execute(
                     select(MessageFeedback.reason_tag, func.count(MessageFeedback.id))
                     .where(
+                        MessageFeedback.is_eval.is_(False),
                         MessageFeedback.created_at >= cutoff,
                         MessageFeedback.rating == "down",
                         MessageFeedback.reason_tag.is_not(None),
@@ -577,7 +640,11 @@ async def _feedback_block(session: AsyncSession, days: int = 14) -> dict:
             imp_rows = (
                 await session.execute(
                     select(TelemetryEvent.event, func.count(TelemetryEvent.id))
-                    .where(TelemetryEvent.created_at >= cutoff, TelemetryEvent.event.in_(imp_events))
+                    .where(
+                        TelemetryEvent.is_eval.is_(False),
+                        TelemetryEvent.created_at >= cutoff,
+                        TelemetryEvent.event.in_(imp_events),
+                    )
                     .group_by(TelemetryEvent.event)
                 )
             ).all()
@@ -628,7 +695,10 @@ async def ops_recent(
     """最近调用明细(drill-down)。"""
     rows = (
         await session.execute(
-            select(AgentMetric).where(((AgentMetric.provider.is_distinct_from("fixture")) | (AgentMetric.billing_call_id.is_not(None))))
+            select(AgentMetric).where(
+                AgentMetric.is_eval.is_(False),
+                ((AgentMetric.provider.is_distinct_from("fixture")) | (AgentMetric.billing_call_id.is_not(None))),
+            )
             .order_by(AgentMetric.id.desc()).limit(limit)
         )
     ).scalars().all()

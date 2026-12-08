@@ -64,6 +64,8 @@ def _validate_provider_id(provider_id: str) -> str:
 
 
 def _target_scope_id(ws: Workspace, scope: AuthenticatedPrincipal) -> int | None:
+    if getattr(ws, "is_eval", False):
+        return ws.id
     return None if scope.is_owner else ws.id
 
 

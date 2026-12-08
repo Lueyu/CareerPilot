@@ -123,6 +123,7 @@ async def collect_health_status(
             await session.execute(
                 select(AgentMetric.ok, AgentMetric.error_kind)
                 .where(
+                    AgentMetric.is_eval.is_(False),
                     AgentMetric.created_at >= cutoff,
                     AgentMetric.provider.is_distinct_from("fixture"),
                 )

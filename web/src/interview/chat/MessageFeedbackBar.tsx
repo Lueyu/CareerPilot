@@ -1,5 +1,10 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { api } from "../../api/client";
+import {
+  currentFeedbackRoute,
+  currentFeedbackViewport,
+  getLastActiveTraceId,
+} from "../../api/feedback";
 import type {
   MessageFeedbackData,
   MessageFeedbackNegativeReason,
@@ -12,6 +17,8 @@ interface Props {
   sessionId: number;
   messageId: number;
   initial?: MessageFeedbackData | null;
+  traceId?: string | null;
+  contextSummary?: Record<string, unknown> | null;
   english?: boolean;
   onUpdated?: (next: MessageFeedbackData | null) => void;
   renderVoiceTrigger?: (onTranscript: (text: string) => void) => React.ReactNode;
@@ -58,6 +65,8 @@ export function MessageFeedbackBar({
   sessionId,
   messageId,
   initial = null,
+  traceId = null,
+  contextSummary = null,
   english = false,
   onUpdated,
   renderVoiceTrigger,
@@ -141,14 +150,22 @@ export function MessageFeedbackBar({
     setBusy(true);
     setError(null);
     const trimmedNote = draftNote.trim().slice(0, MAX_NOTE_LEN);
+    const resolvedTraceId = traceId ?? getLastActiveTraceId();
+    const payload: Record<string, unknown> = {
+      rating: draftRating,
+      reason_tag: draftReason,
+      note: trimmedNote || null,
+      route: currentFeedbackRoute(),
+      viewport: currentFeedbackViewport(),
+    };
+    if (resolvedTraceId) payload.trace_id = resolvedTraceId;
+    if (contextSummary && Object.keys(contextSummary).length > 0) {
+      payload.context_summary = contextSummary;
+    }
     try {
       const res = await api.post<MessageFeedbackData>(
         `${sessionPath(sessionId)}/messages/${messageId}/feedback`,
-        {
-          rating: draftRating,
-          reason_tag: draftReason,
-          note: trimmedNote || null,
-        },
+        payload,
       );
       const committed: MessageFeedbackData = {
         rating: res.rating,
@@ -305,6 +322,15 @@ export function MessageFeedbackBar({
                     'Draft: "Helpful" (not submitted yet — optional details below)',
                   )}
             </span>
+            {(traceId ?? getLastActiveTraceId()) && (
+              <span
+                className="ia-msg-feedback-count cp-tabular"
+                data-testid={`msg-feedback-snapshot-badge-${messageId}`}
+              >
+                {label("抓拍", "Snapshot")}: {(traceId ?? getLastActiveTraceId() ?? "").slice(0, 12)} ·{" "}
+                {currentFeedbackViewport()}
+              </span>
+            )}
           </div>
 
           <div

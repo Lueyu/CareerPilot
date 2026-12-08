@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import time
 from datetime import datetime, timezone
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
@@ -134,6 +134,10 @@ class MessageFeedbackInput(Input):
     rating: Literal["up", "down"]
     reason_tag: FeedbackReasonTag | None = None
     note: str | None = Field(default=None, max_length=1000)
+    trace_id: str | None = Field(default=None, max_length=128)
+    route: str | None = Field(default=None, max_length=255)
+    viewport: str | None = Field(default=None, max_length=32)
+    context_summary: dict[str, Any] | None = None
 
 
 def _is_developer_principal(principal: AuthenticatedPrincipal | None, ws: Workspace) -> bool:
@@ -1205,6 +1209,7 @@ async def submit_message_feedback(
             fb_experiment_id = eval_job.experiment_id
             fb_variant = eval_job.variant
 
+    ws_is_eval = bool(getattr(ws, "is_eval", False))
     existing = await session.scalar(
         select(MessageFeedback).where(MessageFeedback.message_id == reply.id)
     )
@@ -1219,6 +1224,7 @@ async def submit_message_feedback(
             release_sha=fb_release_sha,
             experiment_id=fb_experiment_id,
             variant=fb_variant,
+            is_eval=ws_is_eval,
             created_at=now_utc,
             updated_at=now_utc,
         )
@@ -1227,9 +1233,50 @@ async def submit_message_feedback(
         existing.rating = body.rating
         existing.reason_tag = reason_tag
         existing.note = note
+        existing.is_eval = ws_is_eval
         existing.updated_at = now_utc
         fb = existing
     await session.commit()
+
+    if body.rating == "down" or any(
+        v is not None for v in (body.trace_id, body.route, body.viewport, body.context_summary)
+    ):
+        try:
+            from app.api.v1.feedback_snapshot import FeedbackSnapshotInput, persist_feedback_snapshot
+
+            resolved_trace = (
+                (body.trace_id or "").strip()
+                or str(trace_meta.get("otel_trace_id") or trace_meta.get("trace_id") or trace_meta.get("correlation_id") or "").strip()
+                or None
+            )
+            snap_ctx: dict[str, Any] = {
+                "session_id": row.id,
+                "message_id": reply.id,
+                "rating": body.rating,
+                "action": reply.action,
+                "mode": coach_meta.get("mode"),
+                "model": reply.model or coach_meta.get("model_id"),
+            }
+            if isinstance(body.context_summary, dict):
+                snap_ctx.update(body.context_summary)
+            await persist_feedback_snapshot(
+                session,
+                workspace=ws,
+                payload=FeedbackSnapshotInput(
+                    source_kind="chat_dislike" if body.rating == "down" else "chat_like",
+                    session_id=row.id,
+                    message_id=reply.id,
+                    trace_id=resolved_trace,
+                    route=(body.route or f"/chat/{row.id}")[:255],
+                    viewport=(body.viewport or "1440x900")[:32],
+                    reason_tag=reason_tag,
+                    note=note,
+                    context_summary=snap_ctx,
+                ),
+                commit=True,
+            )
+        except Exception:
+            await session.rollback()
 
     try:
         from app.ai.telemetry.diagnostics import record_diagnostic

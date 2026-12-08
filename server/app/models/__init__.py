@@ -27,6 +27,13 @@ from app.models.knowledge import (  # noqa: F401
 from app.models.background_task import BackgroundTask  # noqa: F401
 from app.models.competency import CompetencySnapshot  # noqa: F401
 from app.models.curation_trace import CurationDecisionTrace  # noqa: F401
+from app.models.eval import (  # noqa: F401
+    EvalCaseResult,
+    EvalDefectTicket,
+    EvalFeedbackSnapshot,
+    EvalJudgeVerdict,
+    EvalRun,
+)
 from app.models.evidence import Evidence  # noqa: F401
 from app.models.evolution import EvolutionCandidate, EvolutionRun  # noqa: F401
 from app.models.exam import Exam, ExamAnswer, ExamQuestion  # noqa: F401
@@ -92,4 +99,5 @@ __all__ = [
     "EvolutionCandidate", "EvolutionRun", "CompetencySnapshot", "CurationDecisionTrace", "JdSource",
     "ToolInvocation", "MessageFeedback", "WorkerMetricRollup", "RsiEvalJob", "RsiOnlineEval",
     "RsiExperiment", "RsiExperimentEvent",
+    "EvalRun", "EvalDefectTicket", "EvalCaseResult", "EvalJudgeVerdict", "EvalFeedbackSnapshot",
 ]

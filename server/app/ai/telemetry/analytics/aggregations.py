@@ -23,10 +23,13 @@ async def build_diagnostics_analytics(
     days: int = 14,
     model: str | None = None,
     category: str | None = None,
+    include_eval: bool = False,
 ) -> dict[str, Any]:
     """Compute funnel, top failing fields/repairs, model matrix, billing overruns & Zero-LLM auto insights."""
     cutoff = _window_start(days)
     stmt = select(SystemDiagnostic).where(SystemDiagnostic.created_at >= cutoff)
+    if not include_eval:
+        stmt = stmt.where(SystemDiagnostic.is_eval.is_(False))
     if model and model.strip() and model.strip().lower() != "all":
         stmt = stmt.where(SystemDiagnostic.model == model.strip())
     if category and category.strip() and category.strip().lower() != "all":

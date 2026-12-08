@@ -117,12 +117,20 @@ async def _subject(request: Request, route: APIRoute, session, registered: bool)
                 _auth=scope,
                 x_workspace=request.headers.get("x-workspace"),
             )
+            if getattr(ws, "is_eval", False):
+                return None
             return f"workspace:{ws.id}"
         if not scope.is_owner:
-            workspace_id = await session.scalar(select(Workspace.id).where(Workspace.id == scope.workspace_id))
-            if workspace_id is None:
+            ws_row = (
+                await session.execute(
+                    select(Workspace.id, Workspace.is_eval).where(Workspace.id == scope.workspace_id)
+                )
+            ).one_or_none()
+            if ws_row is None:
                 raise HTTPException(404, "workspace not found")
-            return f"workspace:{workspace_id}"
+            if ws_row[1]:
+                return None
+            return f"workspace:{ws_row[0]}"
         return scope.subject
 
     from app.api.public_auth import _session_account, current_workspace
@@ -130,6 +138,9 @@ async def _subject(request: Request, route: APIRoute, session, registered: bool)
     if not calls & {_session_account, current_workspace}:
         return None
     account = await _session_account(request, session)
+    is_eval = await session.scalar(select(Workspace.is_eval).where(Workspace.id == account.workspace_id))
+    if is_eval:
+        return None
     return f"workspace:{account.workspace_id}"
 
 

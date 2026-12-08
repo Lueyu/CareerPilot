@@ -38,6 +38,7 @@ class MessageFeedback(Base):
         Index("ix_message_feedback_ws_created", "workspace_id", "created_at"),
         Index("ix_message_feedback_rating_created", "rating", "created_at"),
         Index("ix_message_feedback_exp_variant", "experiment_id", "variant", "created_at"),
+        Index("ix_message_feedback_is_eval_created", "is_eval", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -50,6 +51,7 @@ class MessageFeedback(Base):
     release_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
     experiment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     variant: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    is_eval: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -100,6 +102,7 @@ class RsiEvalJob(Base):
         ),
         Index("ix_rsi_eval_jobs_status_created", "status", "created_at"),
         Index("ix_rsi_eval_jobs_lease", "status", "lease_until"),
+        Index("ix_rsi_eval_jobs_is_eval_created", "is_eval", "created_at"),
     )
 
     STATUS_QUEUED = "QUEUED"
@@ -114,6 +117,7 @@ class RsiEvalJob(Base):
     workspace_id: Mapped[int | None] = mapped_column(
         ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True
     )
+    is_eval: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     release_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
     experiment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     variant: Mapped[str | None] = mapped_column(String(16), nullable=True)
@@ -143,6 +147,7 @@ class RsiOnlineEval(Base):
         Index("ix_rsi_online_evals_release_created", "release_sha", "created_at"),
         Index("ix_rsi_online_evals_exp_variant", "experiment_id", "variant", "created_at"),
         Index("ix_rsi_online_evals_score", "overall_score", "created_at"),
+        Index("ix_rsi_online_evals_is_eval_created", "is_eval", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -154,6 +159,7 @@ class RsiOnlineEval(Base):
     workspace_id: Mapped[int | None] = mapped_column(
         ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True
     )
+    is_eval: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     release_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
     experiment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     variant: Mapped[str | None] = mapped_column(String(16), nullable=True)

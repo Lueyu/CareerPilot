@@ -51,12 +51,32 @@ function timezone(): string {
   }
 }
 
+function activeEvalContext(): { isEval: boolean; workspaceSlug: string | null } {
+  try {
+    const slug =
+      globalThis.sessionStorage?.getItem?.('cp-login-workspace') ||
+      globalThis.localStorage?.getItem?.('cp-workspace') ||
+      '';
+    const flag =
+      typeof window !== 'undefined' &&
+      (window as unknown as Record<string, unknown>).__CP_IS_EVAL__ === true;
+    const isEvalSlug = slug === 'eval-golden' || slug === 'eval-foreign' || slug.startsWith('eval-');
+    if (flag || isEvalSlug) {
+      return { isEval: true, workspaceSlug: slug || null };
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return { isEval: false, workspaceSlug: null };
+}
+
 function flush() {
   timer = null;
   if (!queue.length) return;
   const events = queue;
   queue = [];
   try {
+    const { isEval, workspaceSlug } = activeEvalContext();
     const payload = JSON.stringify({
       client_id: storedId(),
       events,
@@ -64,6 +84,12 @@ function flush() {
       timezone: timezone(),
       device: deviceKind(),
       viewport: typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : '',
+      ...(isEval
+        ? {
+            is_eval: true,
+            ...(workspaceSlug ? { workspace_slug: workspaceSlug } : {}),
+          }
+        : {}),
     });
     if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
       const ok = navigator.sendBeacon(`${base}/telemetry/events`, new Blob([payload], { type: 'application/json' }));
