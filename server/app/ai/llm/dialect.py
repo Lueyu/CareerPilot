@@ -17,6 +17,14 @@ def _non_neg_int(value: Any) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
 
+def _omits_custom_temperature(model: Any) -> bool:
+    """Models that reject non-default `temperature` (e.g. `temperature=0.2` -> HTTP 400)."""
+    bare = str(model or "").strip().lower()
+    if "/" in bare:
+        bare = bare.rsplit("/", 1)[1].strip()
+    return bare.startswith(("kimi-k3", "kimi-k2.5"))
+
+
 def extract_usage_metrics(raw_usage: Mapping[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, int] | None, dict[str, Any]]:
     """Normalize OpenAI / DeepSeek / Qwen / Gemini / Anthropic usage payloads including cache counters.
 
@@ -141,6 +149,8 @@ class ProviderDialect:
                 payload["tool_choice"] = dict(tool_choice) if isinstance(tool_choice, Mapping) else tool_choice
         if stream:
             payload["stream"] = True
+        if _omits_custom_temperature(cfg.get("model") or payload.get("model")):
+            payload.pop("temperature", None)
         if cache_prefix and self.supports_prefix_cache:
             return self._apply_prefix_cache_options(payload, cfg=cfg, prompt_cache_key=prompt_cache_key)
         return {"cache_control_applied": False}
