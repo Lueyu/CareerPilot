@@ -559,6 +559,38 @@ export function deleteTask(
   );
 }
 
+export interface ClientErrorTelemetryItem {
+  code: string;
+  message?: string | null;
+  status?: number | null;
+  path?: string | null;
+  method?: string | null;
+  page?: string | null;
+  request_id?: string | null;
+  task_id?: string | null;
+  source?: string | null;
+  detail?: string | null;
+  stack?: string | null;
+  occurrences?: number;
+}
+
+/** 静默上报客户端/消息中心报错至后台诊断表（永不触发 emitApiError、永不抛错）。 */
+export async function reportClientErrorsSilently(
+  errors: ClientErrorTelemetryItem[],
+): Promise<void> {
+  if (!Array.isArray(errors) || errors.length === 0) return;
+  try {
+    await fetchNative('/tasks/errors/report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ errors: errors.slice(0, 20) }),
+      keepalive: true,
+    });
+  } catch {
+    /* Best-effort silent diagnostic sync */
+  }
+}
+
 export function clearTaskErrors(
   clientErrors: unknown[] = [],
 ): Promise<{

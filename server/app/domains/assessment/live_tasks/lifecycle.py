@@ -439,9 +439,27 @@ async def recover_interrupted() -> int:
                 finished_at=now,
                 updated_at=now,
             )
+            .returning(BackgroundTask.id, BackgroundTask.workspace_id, BackgroundTask.title)
         )
+        rows = res.all()
         await db.commit()
-        return int(res.rowcount or 0)
+    for task_id, ws_id, title in rows:
+        await record_diagnostic(
+            category=SystemDiagnostic.CATEGORY_EXAM_GENERATION,
+            outcome=SystemDiagnostic.OUTCOME_FAILED,
+            severity="warning",
+            workspace_id=ws_id,
+            source_task_id=task_id,
+            error_code="TASK_INTERRUPTED_BY_RESTART",
+            summary={
+                "title": title,
+                "message": err_obj.get("message"),
+            },
+            repro_payload={
+                "error": err_obj,
+            },
+        )
+    return len(rows)
 
 
 async def stream_task_events(workspace_id: int, task_id: str) -> AsyncIterator[str]:

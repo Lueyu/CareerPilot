@@ -12,8 +12,10 @@ from sqlalchemy import func, or_, select, update
 
 from app.db import SessionLocal
 from app.models.podcast import EpisodeStatus, PodcastEpisode, PodcastSource
+from app.models.system_diagnostic import SystemDiagnostic
 from app.domains.podcast.library import extend_series_playlists, lock_workspace
 from app.ai.llm.billing import BudgetPolicyError
+from app.ai.telemetry.diagnostics import record_diagnostic, redact_sensitive_text
 
 logger = logging.getLogger(__name__)
 
@@ -239,9 +241,35 @@ async def _run_claim(claim):
         except (Exception, asyncio.CancelledError) as exc:
             logger.warning("Podcast episode %s failed in %s (%s)", claim.episode_id, claim.status, type(exc).__name__)
             status, error = FAILURES[claim.status]
-            if isinstance(exc, BudgetPolicyError):
+            is_budget = isinstance(exc, BudgetPolicyError)
+            if is_budget:
                 error = str(exc)
             await _finish(claim, status=status, error=error)
+            await record_diagnostic(
+                category=SystemDiagnostic.CATEGORY_PODCAST,
+                outcome=SystemDiagnostic.OUTCOME_FAILED,
+                severity="warning" if is_budget else "error",
+                workspace_id=claim.workspace_id,
+                source_task_id=f"podcast:{claim.episode_id}",
+                error_code="PODCAST_BUDGET_EXHAUSTED" if is_budget else f"PODCAST_{status.value.upper()}",
+                summary={
+                    "episode_id": claim.episode_id,
+                    "stage": claim.status.value,
+                    "exception_type": type(exc).__name__,
+                    "message": error,
+                },
+                repro_payload={
+                    "input": {
+                        "episode_id": claim.episode_id,
+                        "stage": claim.status.value,
+                    },
+                    "error": {
+                        "exception_type": type(exc).__name__,
+                        "detail": redact_sensitive_text(str(exc), max_bytes=2048),
+                        "user_message": error,
+                    },
+                },
+            )
             return
 
         if result is None:
