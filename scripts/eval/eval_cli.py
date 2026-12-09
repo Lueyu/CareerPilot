@@ -16,16 +16,20 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.eval import (
+    CORE_DOMAINS,
     DEFAULT_ANTIGRAVITY_JUDGE_MODEL,
     DEFAULT_API_JUDGE_MODELS,
     DEFAULT_SIMULATOR_ADVERSARIAL,
     DEFAULT_SIMULATOR_STANDARD,
     DEFAULT_TARGET_MODELS,
+    EVAL_PROFILES,
     EVAL_WORKSPACE_SLUG,
 )
-from scripts.eval.budget import BudgetExceededError, BudgetTracker, resolve_tier_budget_cap
-from scripts.eval.clustering import finalize_run, upload_run_bundle
-from scripts.eval.config import (
+from scripts.eval.core.budget import BudgetExceededError, BudgetTracker, resolve_tier_budget_cap
+from scripts.eval.judging.clustering import finalize_run, upload_run_bundle
+from scripts.eval.judging.error_analysis import run_error_analysis
+from scripts.eval.runners.persona_sim.sim2real import seed_personas_from_snapshots
+from scripts.eval.core.config import (
     DEFAULT_DEV_CASES_PATH,
     DEFAULT_RUNS_ROOT,
     EvalRuntimeConfig,
@@ -37,10 +41,10 @@ from scripts.eval.config import (
     resolve_effective_concurrency,
     resolve_gateway_base_url,
 )
-from scripts.eval.l1_runner import run_l1
-from scripts.eval.l2_simulator import build_infra_error_packet, run_single_job, switch_eval_workspace_model
-from scripts.eval.scenarios import build_execution_matrix, catalog_sha256
-from scripts.eval.stage_b_judge import JudgeConfigurationError, run_stage_b_judge
+from scripts.eval.core.l1_runner import run_l1
+from scripts.eval.runners.l2_simulator import build_infra_error_packet, run_single_job, switch_eval_workspace_model
+from scripts.eval.core.scenarios import build_execution_matrix, catalog_sha256
+from scripts.eval.judging.stage_b_judge import JudgeConfigurationError, run_stage_b_judge
 
 
 def _make_runtime_config(args: argparse.Namespace) -> EvalRuntimeConfig:
@@ -173,10 +177,13 @@ def _execute_stage_a(
         else ([DEFAULT_ANTIGRAVITY_JUDGE_MODEL] if judge_mode == "antigravity" else list(DEFAULT_API_JUDGE_MODELS))
     )
 
+    profile = getattr(args, "profile", None)
+    eff_domain = domain_filter or getattr(args, "domain", None)
     cap = resolve_tier_budget_cap(
         tier,
         getattr(args, "budget_cny", None),
         allow_cap_override=bool(getattr(args, "allow_cap_override", False)),
+        profile=profile,
     )
     budget = BudgetTracker(budget_cap_cny=cap, tier=tier)
 
@@ -209,15 +216,19 @@ def _execute_stage_a(
         l1_summary = run_l1(
             tier,
             repo_root=REPO_ROOT,
-            domain_filter=domain_filter,
+            domain_filter=eff_domain,
+            profile=profile,
             skip_l1=bool(getattr(args, "skip_l1", False)),
+            database_url=getattr(args, "database_url", None),
+            run_dir=run_dir,
         )
 
     all_jobs = build_execution_matrix(
         tier=tier,
         target_models=target_models,
         scenario_ids=scenario_ids,
-        domain_filter=domain_filter,
+        domain_filter=eff_domain,
+        profile=profile,
         skip_l3=bool(getattr(args, "skip_l3", False)),
     )
     total_jobs = len(all_jobs)
@@ -481,14 +492,45 @@ def cmd_upload(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_analyze(args: argparse.Namespace) -> int:
+    out: dict[str, Any] = {"ok": True}
+    if args.run_dir:
+        out["error_analysis"] = run_error_analysis(Path(args.run_dir))
+    if getattr(args, "seed_from_snapshots", False):
+        cfg = _make_runtime_config(args)
+        headers: dict[str, str] = {"Accept": "application/json"}
+        if cfg.owner_token:
+            headers["X-Api-Token"] = cfg.owner_token
+            headers["Authorization"] = f"Bearer {cfg.owner_token}"
+        with build_httpx_client(cfg.base_url, insecure_tls=cfg.insecure_tls, timeout=30.0) as client:
+            resp = request_with_retry(
+                client,
+                "GET",
+                f"{cfg.base_url}/api/v1/ops/eval/feedback-snapshots?limit=50",
+                headers=headers,
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(f"Failed to fetch feedback snapshots HTTP {resp.status_code}")
+            snaps = resp.json().get("items") or []
+        out_path = Path(args.out_personas) if args.out_personas else (
+            Path(__file__).resolve().parent / "catalogs" / "personas" / "personas_from_snapshots.json"
+        )
+        seeded = seed_personas_from_snapshots(snaps, output_path=out_path)
+        out["seeded_personas"] = len(seeded)
+        out["out_personas"] = str(out_path)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0
+
+
 def _append_dev_regression_cases(
     *,
     ticket_code: str,
     ticket: dict[str, Any],
     cases: list[dict[str, Any]],
-    dev_cases_path: Path = DEFAULT_DEV_CASES_PATH,
+    dev_cases_path: Path | None = None,
 ) -> dict[str, Any]:
     """Append sanitized verified regression cases to `dev/cases.jsonl` with blind-overlap & dedup checks."""
+    dev_cases_path = dev_cases_path or DEFAULT_DEV_CASES_PATH
     dev_cases_path.parent.mkdir(parents=True, exist_ok=True)
     blind_cases_file = dev_cases_path.parent.parent / "blind" / "cases.jsonl"
     blind_grams: list[set[str]] = []
@@ -526,6 +568,20 @@ def _append_dev_regression_cases(
         if case_key in existing_keys:
             skipped_dup.append(case_key)
             continue
+        case_input: dict[str, Any] = {
+            "scenario_id": scen_id,
+            "target_model": c.get("target_model"),
+        }
+        if c.get("persona_spec"):
+            case_input["persona_spec"] = c.get("persona_spec")
+            hm = c.get("harness_metrics") or {}
+            if hm.get("sim_seed") is not None:
+                case_input["sim_seed"] = hm.get("sim_seed")
+            if hm.get("user_stop_reason"):
+                case_input["user_stop_reason"] = hm.get("user_stop_reason")
+            tr = c.get("redacted_transcript") or []
+            if tr:
+                case_input["frozen_transcript_prefix"] = tr[:6]
         rec = redact_obj(
             {
                 "case_key": case_key,
@@ -536,10 +592,7 @@ def _append_dev_regression_cases(
                 "taxonomy_category": ticket.get("taxonomy_category"),
                 "severity": "high" if ticket.get("severity") == "P0" else "medium",
                 "summary": str(ticket.get("title") or f"Promoted from {ticket_code}"),
-                "input": {
-                    "scenario_id": scen_id,
-                    "target_model": c.get("target_model"),
-                },
+                "input": case_input,
                 "assertions": {
                     "require_pass": True,
                     "forbid_redlines": True,
@@ -719,6 +772,9 @@ def _add_common_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--run-id", default=None)
     p.add_argument("--run-dir", default=None)
     p.add_argument("--resume", action="store_true", help="Resume Stage A from judge_packets.ckpt.jsonl in --run-dir")
+    p.add_argument("--profile", choices=list(EVAL_PROFILES), default=None, help="Run a targeted eval profile (quick/harness/ui/security/e2e/ai-quality/full)")
+    p.add_argument("--domain", choices=list(CORE_DOMAINS), default=None, help="Filter execution to a single domain")
+    p.add_argument("--database-url", default=None, help="Explicit isolated PostgreSQL URL for L1 suites")
     p.add_argument("--skip-l1", action="store_true")
     p.add_argument("--skip-l3", action="store_true")
     p.add_argument("--target-models", default=None, help="Comma-separated target models")
@@ -762,6 +818,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_up = sub.add_parser("upload", help="Upload finalized --run-dir to --target local|ecs")
     _add_common_flags(p_up)
     p_up.set_defaults(func=cmd_upload)
+
+    p_ana = sub.add_parser("analyze", help="Run inductive Open/Axial Error Analysis & optional Sim2Real snapshot seeding")
+    _add_common_flags(p_ana)
+    p_ana.add_argument("--seed-from-snapshots", action="store_true", help="Fetch real feedback snapshots and distill grounded personas")
+    p_ana.add_argument("--out-personas", default=None, help="Output JSON path for distilled real-snapshot personas")
+    p_ana.set_defaults(func=cmd_analyze)
 
     return parser
 

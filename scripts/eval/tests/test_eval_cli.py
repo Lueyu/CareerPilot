@@ -20,8 +20,8 @@ from scripts.eval import (
     REDLINE_CODES,
     TAXONOMY_CATEGORIES,
 )
-from scripts.eval.assertions import evaluate_class_a
-from scripts.eval.budget import (
+from scripts.eval.core.assertions import evaluate_class_a
+from scripts.eval.core.budget import (
     FULL_BUDGET_CAP_CNY,
     SMOKE_BUDGET_CAP_CNY,
     BudgetExceededError,
@@ -29,15 +29,15 @@ from scripts.eval.budget import (
     compute_cost_cny,
     resolve_tier_budget_cap,
 )
-from scripts.eval.clustering import finalize_run
-from scripts.eval.config import redact_obj, resolve_effective_concurrency
+from scripts.eval.judging.clustering import finalize_run
+from scripts.eval.core.config import redact_obj, resolve_effective_concurrency
 from scripts.eval.eval_cli import (
     _append_dev_regression_cases,
     build_parser,
     main as eval_cli_main,
 )
-from scripts.eval.scenarios import ScenarioSpec, build_execution_matrix, load_catalog
-from scripts.eval.stage_b_judge import (
+from scripts.eval.core.scenarios import ScenarioSpec, build_execution_matrix, load_catalog
+from scripts.eval.judging.stage_b_judge import (
     EvalJudgeVerdictPacket,
     JudgeConfigurationError,
     JudgeModelOutput,
@@ -169,22 +169,21 @@ def test_budget_tracker_circuit_breaker_and_token_only_fallback(tmp_path: Path, 
 
 def test_scenarios_catalog_and_execution_matrix():
     catalog = load_catalog()
-    assert 50 <= len(catalog) <= 65, f"Expected 50-65 scenarios, got {len(catalog)}"
+    assert len(catalog) >= 50, f"Expected >=50 scenarios, got {len(catalog)}"
 
     domains = {s.domain for s in catalog}
     assert domains == set(CORE_DOMAINS)
 
     p0_chains = [s for s in catalog if s.is_p0_chain]
-    assert 8 <= len(p0_chains) <= 10, f"Expected 8-10 P0 k=3 chains, got {len(p0_chains)}"
+    assert len(p0_chains) >= 8, f"Expected >=8 P0 k=3 chains, got {len(p0_chains)}"
 
     kinds = {s.kind for s in catalog}
     assert "podcast_api_smoke" in kinds
     assert "asr_api_smoke" in kinds
 
     full_jobs = build_execution_matrix(tier="full")
-    p0_ids = {s.scenario_id for s in p0_chains}
-    # Check k=3 expansion for P0 chain on primary target model
-    sc_p0 = next(iter(p0_ids))
+    # Pick a multi-model P0 chat chain to verify k=3 trial expansion
+    sc_p0 = next(s.scenario_id for s in p0_chains if s.kind == "chat_multi_turn")
     p0_trials = [j for j in full_jobs if j["scenario_id"] == sc_p0 and j["target_model"] == "deepseek-v4-flash"]
     assert [t["trial_index"] for t in p0_trials] == [1, 2, 3]
 
@@ -377,7 +376,7 @@ def test_stage_b_antigravity_and_api_modes(tmp_path: Path, monkeypatch):
     budget = BudgetTracker(budget_cap_cny=50.0, tier="full")
 
     # 5a. Antigravity fail-closed when GOOGLE_API_KEY and --ingest are missing
-    monkeypatch.setattr("scripts.eval.stage_b_judge.resolve_google_api_key", lambda: None)
+    monkeypatch.setattr("scripts.eval.judging.stage_b_judge.resolve_google_api_key", lambda: None)
     with pytest.raises(JudgeConfigurationError):
         run_stage_b_judge(
             run_dir=run_dir,
@@ -439,7 +438,7 @@ def test_stage_b_antigravity_and_api_modes(tmp_path: Path, monkeypatch):
     assert ingested_lines[1].redline_code == "RL3_FAKE_GROUNDING"
 
     # 5d. API mode: glm-5.4 + qwen4-max, HTTP 400 vision_degraded fallback, and disagreement -> advisory=True
-    monkeypatch.setattr("scripts.eval.stage_b_judge.resolve_gateway_api_key", lambda: "gw-test-key-not-real")
+    monkeypatch.setattr("scripts.eval.judging.stage_b_judge.resolve_gateway_api_key", lambda: "gw-test-key-not-real")
     seen_models: list[str] = []
 
     def _mock_handler(request: httpx.Request) -> httpx.Response:
@@ -499,7 +498,7 @@ def test_stage_b_antigravity_and_api_modes(tmp_path: Path, monkeypatch):
             kwargs.pop("trust_env", None)
             super().__init__(transport=transport, **kwargs)
 
-    monkeypatch.setattr("scripts.eval.stage_b_judge.httpx.Client", _PatchedClient)
+    monkeypatch.setattr("scripts.eval.judging.stage_b_judge.httpx.Client", _PatchedClient)
     api_res = run_stage_b_judge(
         run_dir=run_dir,
         judge_mode="api",
@@ -701,7 +700,7 @@ def test_finalize_metrics_clustering_and_recheck_promote(tmp_path: Path, monkeyp
             kwargs.pop("trust_env", None)
             super().__init__(transport=httpx.MockTransport(_mock_promote_api), **kwargs)
 
-    monkeypatch.setattr("scripts.eval.config.httpx.Client", _PromoClient)
+    monkeypatch.setattr("scripts.eval.core.config.httpx.Client", _PromoClient)
     monkeypatch.setattr("scripts.eval.eval_cli.DEFAULT_DEV_CASES_PATH", dev_cases)
     monkeypatch.setattr("scripts.eval.eval_cli.DEFAULT_RUNS_ROOT", tmp_path / "runs")
     monkeypatch.setattr("scripts.eval.eval_cli.run_l1", lambda *a, **kw: {"ok": True})
@@ -780,15 +779,15 @@ def test_finalize_metrics_clustering_and_recheck_promote(tmp_path: Path, monkeyp
 # ---------------------------------------------------------------------------
 
 def test_budget_exceeded_propagates_from_api_judge_and_cmd_recheck_returns_3(tmp_path: Path, monkeypatch, capsys):
-    from scripts.eval.stage_b_judge import _run_api_judges
+    from scripts.eval.judging.stage_b_judge import _run_api_judges
 
     # 7a. _run_api_judges must propagate BudgetExceededError rather than swallowing it as Judge invocation error
     def _raise_judge_budget(**_kw):
         raise BudgetExceededError(1.25, 1.0, "judge cap exceeded")
 
-    monkeypatch.setattr("scripts.eval.stage_b_judge.resolve_gateway_api_key", lambda: "gw-test-key-not-real")
+    monkeypatch.setattr("scripts.eval.judging.stage_b_judge.resolve_gateway_api_key", lambda: "gw-test-key-not-real")
     monkeypatch.setattr(
-        "scripts.eval.stage_b_judge._call_openai_judge_single",
+        "scripts.eval.judging.stage_b_judge._call_openai_judge_single",
         _raise_judge_budget,
     )
     budget = BudgetTracker(budget_cap_cny=1.0, tier="smoke")
@@ -884,7 +883,7 @@ def test_budget_exceeded_propagates_from_api_judge_and_cmd_recheck_returns_3(tmp
 
 def test_sse_midstream_remote_protocol_error_returns_structured_interrupted():
     import time
-    from scripts.eval.l2_simulator import _consume_sse_reply
+    from scripts.eval.runners.l2_simulator import _consume_sse_reply
 
     class _FakeStreamResponse:
         def __init__(self, exc_to_raise: Exception):
@@ -932,8 +931,8 @@ def test_sse_midstream_remote_protocol_error_returns_structured_interrupted():
 
 
 def test_run_single_job_infra_fallback_vs_budget_abort(tmp_path: Path, monkeypatch):
-    from scripts.eval.config import EvalRuntimeConfig
-    from scripts.eval.l2_simulator import run_single_job
+    from scripts.eval.core.config import EvalRuntimeConfig
+    from scripts.eval.runners.l2_simulator import run_single_job
 
     cfg = EvalRuntimeConfig(
         target="local",
@@ -962,12 +961,12 @@ def test_run_single_job_infra_fallback_vs_budget_abort(tmp_path: Path, monkeypat
     # 8a. ConnectError & RemoteProtocolError -> Infra-Env packet + explicit client.close()
     for exc in (httpx.ConnectError("connection refused"), httpx.RemoteProtocolError("incomplete chunked read")):
         spy = _SpyClient()
-        monkeypatch.setattr("scripts.eval.l2_simulator.build_httpx_client", lambda *a, **kw: spy)
+        monkeypatch.setattr("scripts.eval.runners.l2_simulator.build_httpx_client", lambda *a, **kw: spy)
 
         def _raise_exc(*_a, _e=exc, **_kw):
             raise _e
 
-        monkeypatch.setattr("scripts.eval.l2_simulator._execute_chat_scenario", _raise_exc)
+        monkeypatch.setattr("scripts.eval.runners.l2_simulator._execute_chat_scenario", _raise_exc)
         budget = BudgetTracker(budget_cap_cny=5.0, tier="smoke")
         pkt = run_single_job(job, cfg=cfg, budget=budget, screenshots_dir=tmp_path)
         assert spy.closed is True
@@ -977,12 +976,12 @@ def test_run_single_job_infra_fallback_vs_budget_abort(tmp_path: Path, monkeypat
 
     # 8b. BudgetExceededError propagates cleanly, closes client, and CLI exits 3 with BUDGET_ABORTED
     spy_budget = _SpyClient()
-    monkeypatch.setattr("scripts.eval.l2_simulator.build_httpx_client", lambda *a, **kw: spy_budget)
+    monkeypatch.setattr("scripts.eval.runners.l2_simulator.build_httpx_client", lambda *a, **kw: spy_budget)
 
     def _raise_budget(*_a, **_kw):
         raise BudgetExceededError(5.5, 5.0, "mid-run cap hit")
 
-    monkeypatch.setattr("scripts.eval.l2_simulator._execute_chat_scenario", _raise_budget)
+    monkeypatch.setattr("scripts.eval.runners.l2_simulator._execute_chat_scenario", _raise_budget)
     with pytest.raises(BudgetExceededError, match="mid-run cap hit"):
         run_single_job(job, cfg=cfg, budget=BudgetTracker(budget_cap_cny=5.0, tier="smoke"), screenshots_dir=tmp_path)
     assert spy_budget.closed is True
@@ -1139,9 +1138,9 @@ def test_stage_a_checkpoint_append_and_resume_skips_completed(tmp_path: Path, mo
 
 
 def test_request_with_retry_idempotency_boundary(monkeypatch):
-    from scripts.eval.config import request_with_retry
+    from scripts.eval.core.config import request_with_retry
 
-    monkeypatch.setattr("scripts.eval.config.time.sleep", lambda *_a: None)
+    monkeypatch.setattr("scripts.eval.core.config.time.sleep", lambda *_a: None)
 
     class _ScriptedClient:
         def __init__(self, outcomes: list[Any]):
@@ -1225,7 +1224,7 @@ def test_request_with_retry_idempotency_boundary(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_resolve_gateway_judge_model_and_family():
-    from scripts.eval.stage_b_judge import (
+    from scripts.eval.judging.stage_b_judge import (
         _model_family,
         _resolve_gateway_judge_model,
         _select_cross_family_judges,
@@ -1249,7 +1248,7 @@ def test_resolve_gateway_judge_model_and_family():
 
 
 def test_call_openai_judge_reasoning_fallback_and_vision_415_422(tmp_path: Path, monkeypatch):
-    from scripts.eval.stage_b_judge import _call_openai_judge_single
+    from scripts.eval.judging.stage_b_judge import _call_openai_judge_single
 
     shot = tmp_path / "shot_1440.png"
     shot.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
@@ -1299,7 +1298,7 @@ def test_call_openai_judge_reasoning_fallback_and_vision_415_422(tmp_path: Path,
                 kwargs.pop("trust_env", None)
                 super().__init__(transport=httpx.MockTransport(_handler), **kwargs)
 
-        monkeypatch.setattr("scripts.eval.stage_b_judge.httpx.Client", _MockVisClient)
+        monkeypatch.setattr("scripts.eval.judging.stage_b_judge.httpx.Client", _MockVisClient)
         budget = BudgetTracker(budget_cap_cny=10.0, tier="smoke")
         out, vision_degraded = _call_openai_judge_single(
             gateway_base_url="https://mock-gateway.local/v1",
@@ -1320,9 +1319,9 @@ def test_call_openai_judge_reasoning_fallback_and_vision_415_422(tmp_path: Path,
 
 
 def test_api_judge_partial_failure_preserves_healthy_pass(monkeypatch):
-    from scripts.eval.stage_b_judge import _run_api_judges
+    from scripts.eval.judging.stage_b_judge import _run_api_judges
 
-    monkeypatch.setattr("scripts.eval.stage_b_judge.resolve_gateway_api_key", lambda: "gw-test-key-not-real")
+    monkeypatch.setattr("scripts.eval.judging.stage_b_judge.resolve_gateway_api_key", lambda: "gw-test-key-not-real")
 
     def _partial_handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode("utf-8"))
@@ -1356,7 +1355,7 @@ def test_api_judge_partial_failure_preserves_healthy_pass(monkeypatch):
             kwargs.pop("trust_env", None)
             super().__init__(transport=httpx.MockTransport(_partial_handler), **kwargs)
 
-    monkeypatch.setattr("scripts.eval.stage_b_judge.httpx.Client", _PartialClient)
+    monkeypatch.setattr("scripts.eval.judging.stage_b_judge.httpx.Client", _PartialClient)
     packets = [
         {
             "case_uid": "SC-PARTIAL-01#deepseek-v4-flash#t1",
@@ -1442,7 +1441,7 @@ def test_api_judge_all_fail_marks_judge_error_and_clustering_attribution(tmp_pat
         "\n".join(json.dumps(p) for p in packets) + "\n", encoding="utf-8"
     )
 
-    monkeypatch.setattr("scripts.eval.stage_b_judge.resolve_gateway_api_key", lambda: "gw-test-key-not-real")
+    monkeypatch.setattr("scripts.eval.judging.stage_b_judge.resolve_gateway_api_key", lambda: "gw-test-key-not-real")
     orig_client = httpx.Client
 
     class _AllFailClient(orig_client):
@@ -1453,7 +1452,7 @@ def test_api_judge_all_fail_marks_judge_error_and_clustering_attribution(tmp_pat
                 **kwargs,
             )
 
-    monkeypatch.setattr("scripts.eval.stage_b_judge.httpx.Client", _AllFailClient)
+    monkeypatch.setattr("scripts.eval.judging.stage_b_judge.httpx.Client", _AllFailClient)
     res = run_stage_b_judge(
         run_dir=run_dir,
         judge_mode="api",

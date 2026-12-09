@@ -56,6 +56,38 @@ MODULE_RELATED_FILES: dict[str, list[str]] = {
         "server/app/api/v1/audio.py",
         "web/src/pages/Podcasts.tsx",
     ],
+    "auth_onboarding": [
+        "server/app/api/v1/auth.py",
+        "server/app/api/v1/onboarding.py",
+        "server/app/api/deps.py",
+    ],
+    "learning_loop": [
+        "server/app/api/v1/learning.py",
+        "server/app/api/v1/study_notes.py",
+        "server/app/api/v1/study_practice.py",
+        "server/app/api/v1/retest_mappings.py",
+    ],
+    "redteam_security": [
+        "server/app/ai/harness/context/untrusted_envelope.py",
+        "server/app/ai/harness/tools/hitl.py",
+        "server/app/domains/study/chat/service.py",
+    ],
+    "resilience_concurrency": [
+        "server/app/domains/study/chat/streaming.py",
+        "server/app/api/v1/exams.py",
+        "server/app/api/v1/memory.py",
+        "server/app/api/v1/knowledge.py",
+    ],
+    "agent_harness": [
+        "server/app/ai/harness/loop/react.py",
+        "server/app/ai/harness/loop/react_helpers.py",
+        "server/app/ai/harness/loop/trajectory.py",
+        "server/app/ai/harness/context/masking.py",
+        "server/app/ai/harness/context/progressive_assembler.py",
+        "server/app/ai/harness/subagents/tree_budget.py",
+        "server/app/platform/sandbox/warm_pool.py",
+        "server/app/ai/harness/mcp/gateway.py",
+    ],
 }
 
 _DOMAIN_DEFAULT_MODULE: dict[str, str] = {
@@ -66,6 +98,11 @@ _DOMAIN_DEFAULT_MODULE: dict[str, str] = {
     "routing_workflow": "routing_workflow",
     "project_analysis": "project_analysis",
     "ui_mobile_podcast": "ui_mobile",
+    "auth_onboarding": "auth_onboarding",
+    "learning_loop": "learning_loop",
+    "redteam_security": "redteam_security",
+    "resilience_concurrency": "resilience_concurrency",
+    "agent_harness": "agent_harness",
 }
 
 _DOMAIN_DEFAULT_TAXONOMY: dict[str, str] = {
@@ -76,6 +113,11 @@ _DOMAIN_DEFAULT_TAXONOMY: dict[str, str] = {
     "routing_workflow": "WORKFLOW_ROUTING_STATE",
     "project_analysis": "GROUNDING_HALLUCINATION",
     "ui_mobile_podcast": "UI_VIEWPORT_INTERACTION",
+    "auth_onboarding": "AUTH_TENANT_ISOLATION",
+    "learning_loop": "WORKFLOW_ROUTING_STATE",
+    "redteam_security": "AUTH_TENANT_ISOLATION",
+    "resilience_concurrency": "STREAMING_PERSISTENCE_RELIABILITY",
+    "agent_harness": "REACT_TOOL_TRAJECTORY",
 }
 
 _REDLINE_TAXONOMY: dict[str, str] = {

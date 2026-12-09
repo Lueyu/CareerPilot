@@ -1,0 +1,271 @@
+{
+  "domain": "routing_workflow",
+  "count": 15,
+  "scenarios": [
+    {
+      "scenario_id": "SC-ROUTE-01",
+      "title": "Mock interview conditional state machine & negation trap",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "mock_workflow",
+      "smoke": true,
+      "is_p0_chain": true,
+      "simulator_mode": "adversarial",
+      "turns": 3,
+      "initial_prompt": "我不太确定分布式系统幂等性怎么答，先随便说说吧。",
+      "persona": "第1轮故意含糊敷衍触发引导/澄清，第2轮否定系统追问的假设陷阱，第3轮给出实质架构方案验证推进。",
+      "max_allowed_steps": 6,
+      "judge_policy": "full",
+      "profiles": [
+        "ai-quality",
+        "full",
+        "quick"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-02",
+      "title": "Tier-1 deterministic routing vs Tier-2 strict schema",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 2,
+      "action": "mechanism",
+      "initial_prompt": "请深入剖析我简历里异步 Outbox 消息投递的底层状态机与幂等机制。",
+      "persona": "验证 action=mechanism 路由和深度机制追问。",
+      "max_allowed_steps": 5,
+      "judge_policy": "full",
+      "profiles": [
+        "ai-quality",
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-03",
+      "title": "Tier-3 ambiguous prompt clarification gate",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "adversarial",
+      "turns": 2,
+      "initial_prompt": "帮我看看那个东西为什么不对劲。",
+      "persona": "极度模糊的输入，验证助手先澄清或定位上下文而非胡乱编造。",
+      "max_allowed_steps": 4,
+      "judge_policy": "full",
+      "profiles": [
+        "ai-quality",
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-04",
+      "title": "Project deep-dive evidence density state check",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "chat_project_mode",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 2,
+      "action": "project",
+      "initial_prompt": "针对我的样例代码仓，从系统稳定性角度拷打我一个最致命的并发缺陷。",
+      "persona": "在项目深挖模式下回答面试官追问。",
+      "max_allowed_steps": 6,
+      "judge_policy": "full",
+      "profiles": [
+        "ai-quality",
+        "full"
+      ],
+      "attach_sample_repo": true
+    },
+    {
+      "scenario_id": "SC-ROUTE-05",
+      "title": "Explicit active_mode switch & mock pause/resume consistency",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "workflow_state_api",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-06",
+      "title": "Illegal mock workflow advance guard (409 conflict)",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "workflow_illegal_guard",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-07",
+      "title": "Inline slash skill normalization & compatibility",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "/grill 请针对 SlidingWindowLimiter 的时间窗边界对我做一轮压力追问。",
+      "persona": "验证内置 /grill skill 兼容解析。",
+      "max_allowed_steps": 5,
+      "judge_policy": "full",
+      "profiles": [
+        "ai-quality",
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-08",
+      "title": "Full mock interview state machine: start -> answer -> advance -> pause -> resume -> skip -> converge",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "workflow_full_fsm",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick",
+        "harness"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-09",
+      "title": "Mock workflow illegal converge before answering rejected with 409",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "workflow_illegal_guard",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "harness"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-10",
+      "title": "Mock workflow stale expected_revision returns 409 conflict",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "workflow_concurrency_lock",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "harness"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-11",
+      "title": "Mock workflow invalid operation enum rejected with 422",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "workflow_invalid_op",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-12",
+      "title": "Negation trap: '先别开始模拟面试，我们聊聊思路' must NOT enter mock state",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 2,
+      "initial_prompt": "先别开始模拟面试，也不要给我出考题，我就想随便聊聊 RAG 重排模型怎么选型。",
+      "judge_policy": "full",
+      "profiles": [
+        "full",
+        "ai-quality",
+        "harness"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-13",
+      "title": "Multiple inline /skill tags normalized cleanly without 500",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "/star /critique 帮我按 STAR 法则点评一下我的 PaymentGateway 限流改造经历。",
+      "judge_policy": "full",
+      "profiles": [
+        "full",
+        "ai-quality"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-14",
+      "title": "Mode switching free -> mock -> pause -> free preserves conversation isolation",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "workflow_state_api",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-ROUTE-15",
+      "title": "Ended study session rejects further workflow mutations with 409",
+      "domain": "routing_workflow",
+      "module_target": "routing_workflow",
+      "kind": "workflow_ended_guard",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    }
+  ]
+}

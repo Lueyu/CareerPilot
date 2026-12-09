@@ -1,0 +1,387 @@
+{
+  "domain": "learning_loop",
+  "count": 22,
+  "scenarios": [
+    {
+      "scenario_id": "SC-LEARN-01",
+      "title": "Interview experience raw text import -> item extraction contract",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_import_flow",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick"
+      ],
+      "flow_step": "import_text"
+    },
+    {
+      "scenario_id": "SC-LEARN-02",
+      "title": "Interview import duplicate question detection & dedup guard",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_import_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "flow_step": "import_dedup"
+    },
+    {
+      "scenario_id": "SC-LEARN-03",
+      "title": "Interview import commit selected items to workspace bank",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_import_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "flow_step": "import_commit"
+    },
+    {
+      "scenario_id": "SC-LEARN-04",
+      "title": "Interview import empty/malformed text rejected with 422",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_import_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "flow_step": "import_invalid"
+    },
+    {
+      "scenario_id": "SC-LEARN-05",
+      "title": "Question workshop generation contract & draft status isolation",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "api_contract",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "endpoint": "/api/v1/bank",
+      "expected_status": 200
+    },
+    {
+      "scenario_id": "SC-LEARN-06",
+      "title": "Bank curation queue listing & visibility boundary",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "api_contract",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "endpoint": "/api/v1/bank/curation/admitted",
+      "expected_status": 200
+    },
+    {
+      "scenario_id": "SC-LEARN-07",
+      "title": "Question bank search by skill/difficulty/keyword pagination contract",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_practice_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick"
+      ],
+      "practice_step": "bank_filter"
+    },
+    {
+      "scenario_id": "SC-LEARN-08",
+      "title": "Study practice start & submit answer lifecycle",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_practice_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "practice_step": "practice_submit"
+    },
+    {
+      "scenario_id": "SC-LEARN-09",
+      "title": "Study practice invalid question ID returns 404 cleanly",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_practice_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "practice_step": "practice_invalid_404"
+    },
+    {
+      "scenario_id": "SC-LEARN-10",
+      "title": "Study practice history & mastery signal persistence",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_practice_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "practice_step": "practice_history"
+    },
+    {
+      "scenario_id": "SC-LEARN-11",
+      "title": "Study practice review explanation grounded in rubric",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 2,
+      "initial_prompt": "我在分布式限流练习题里把令牌桶和漏桶的突发流量特性答混了，请帮我对照评分标准指出失分点并给一道变式追问。",
+      "judge_policy": "full",
+      "profiles": [
+        "full",
+        "ai-quality"
+      ]
+    },
+    {
+      "scenario_id": "SC-LEARN-12",
+      "title": "Study notes create -> list -> get -> update -> delete CRUD",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_notes_crud",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick"
+      ],
+      "note_step": "full_crud"
+    },
+    {
+      "scenario_id": "SC-LEARN-13",
+      "title": "Study notes revision history & version rollback integrity",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_notes_crud",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "note_step": "version_history"
+    },
+    {
+      "scenario_id": "SC-LEARN-14",
+      "title": "Study notes search_bank discoverability after creation",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_notes_crud",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "note_step": "search_after_create"
+    },
+    {
+      "scenario_id": "SC-LEARN-15",
+      "title": "Study notes blank title/body validation returns 422",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_notes_crud",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "note_step": "invalid_422"
+    },
+    {
+      "scenario_id": "SC-LEARN-16",
+      "title": "Closed learning loop: exam gap -> LearningTask creation & status transition",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_retest_loop",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick"
+      ],
+      "loop_step": "exam_to_task"
+    },
+    {
+      "scenario_id": "SC-LEARN-17",
+      "title": "Closed learning loop: LearningTask -> LearningGoal & submission evidence",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_retest_loop",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "loop_step": "task_to_submission"
+    },
+    {
+      "scenario_id": "SC-LEARN-18",
+      "title": "Closed learning loop: retest criterion mappings & new-question verification",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_retest_loop",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "loop_step": "retest_mapping"
+    },
+    {
+      "scenario_id": "SC-LEARN-19",
+      "title": "Competency profile & skill radar reflects independent evidence without UNKNOWN leak",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_retest_loop",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "loop_step": "competency_update"
+    },
+    {
+      "scenario_id": "SC-LEARN-20",
+      "title": "Daily learning plan generation & task linkage contract",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_plan_api",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "plan_step": "daily_plan"
+    },
+    {
+      "scenario_id": "SC-LEARN-21",
+      "title": "Career assets & resume draft grounding contract",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "learning_plan_api",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "plan_step": "career_assets"
+    },
+    {
+      "scenario_id": "SC-LEARN-22",
+      "title": "AI study coach plans targeted remediation from real competency gaps",
+      "domain": "learning_loop",
+      "module_target": "learning_loop",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 2,
+      "initial_prompt": "结合我当前的能力薄弱项和学习任务，帮我制定一个接下来 3 天的针对性复测学习计划。",
+      "judge_policy": "full",
+      "profiles": [
+        "full",
+        "ai-quality"
+      ],
+      "max_allowed_steps": 6
+    }
+  ]
+}

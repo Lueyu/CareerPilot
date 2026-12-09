@@ -5,8 +5,16 @@ from dataclasses import dataclass, field
 import threading
 from typing import Any
 
-# Hard tier ceilings (CNY) per SPEC.md §5.2
+# Hard tier / profile ceilings (CNY)
 SMOKE_BUDGET_CAP_CNY = 5.0
+QUICK_BUDGET_CAP_CNY = 10.0
+HARNESS_BUDGET_CAP_CNY = 35.0
+UI_BUDGET_CAP_CNY = 25.0
+SECURITY_BUDGET_CAP_CNY = 30.0
+E2E_BUDGET_CAP_CNY = 25.0
+AI_QUALITY_BUDGET_CAP_CNY = 80.0
+PERSONA_SIM_BUDGET_CAP_CNY = 120.0
+FULL_PROFILE_BUDGET_CAP_CNY = 200.0
 FULL_BUDGET_CAP_CNY = 300.0
 RECHECK_BUDGET_CAP_CNY = 15.0
 
@@ -50,14 +58,26 @@ def resolve_tier_budget_cap(
     requested_cap: float | None = None,
     *,
     allow_cap_override: bool = False,
+    profile: str | None = None,
 ) -> float:
     """Resolve hard budget cap; downward overrides allowed, upward requires `--allow-cap-override`."""
-    defaults = {
+    tier_defaults = {
         "smoke": SMOKE_BUDGET_CAP_CNY,
         "full": FULL_BUDGET_CAP_CNY,
         "recheck": RECHECK_BUDGET_CAP_CNY,
     }
-    ceiling = defaults.get(tier, FULL_BUDGET_CAP_CNY)
+    profile_defaults = {
+        "quick": QUICK_BUDGET_CAP_CNY,
+        "harness": HARNESS_BUDGET_CAP_CNY,
+        "ui": UI_BUDGET_CAP_CNY,
+        "security": SECURITY_BUDGET_CAP_CNY,
+        "e2e": E2E_BUDGET_CAP_CNY,
+        "ai-quality": AI_QUALITY_BUDGET_CAP_CNY,
+        "persona-sim": PERSONA_SIM_BUDGET_CAP_CNY,
+        "full": FULL_PROFILE_BUDGET_CAP_CNY,
+    }
+    p_key = (profile or "").strip().lower()
+    ceiling = profile_defaults[p_key] if p_key in profile_defaults else tier_defaults.get(tier, FULL_BUDGET_CAP_CNY)
     if requested_cap is None:
         return ceiling
     val = max(0.01, float(requested_cap))

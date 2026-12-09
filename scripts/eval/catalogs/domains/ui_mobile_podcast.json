@@ -1,0 +1,1546 @@
+{
+  "domain": "ui_mobile_podcast",
+  "count": 53,
+  "scenarios": [
+    {
+      "scenario_id": "SC-UI-01",
+      "title": "Dual-viewport (1440/390) study chat & interactive layout audit",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_browser",
+      "smoke": true,
+      "is_p0_chain": true,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "route": "/chat",
+      "check_theme_toggle": true,
+      "check_overflow": true,
+      "check_cta": true,
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "full",
+        "quick",
+        "ui"
+      ]
+    },
+    {
+      "scenario_id": "SC-UI-02",
+      "title": "Dual-viewport /library knowledge base & notes navigation",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_browser",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "route": "/library",
+      "check_overflow": true,
+      "check_cta": true,
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "full",
+        "quick",
+        "ui"
+      ]
+    },
+    {
+      "scenario_id": "SC-UI-03",
+      "title": "Dual-viewport /competency radar & skill states render",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_browser",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "route": "/competency",
+      "check_overflow": true,
+      "check_cta": true,
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "full",
+        "ui"
+      ]
+    },
+    {
+      "scenario_id": "SC-UI-04",
+      "title": "Dual-viewport /settings & modal open-close-escape",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_browser",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "route": "/settings",
+      "check_overflow": true,
+      "check_modal_escape": true,
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "full",
+        "ui"
+      ]
+    },
+    {
+      "scenario_id": "SC-UI-05",
+      "title": "Dual-viewport /chat/exam configuration & responsive shell",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_browser",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "route": "/chat/exam",
+      "check_overflow": true,
+      "check_cta": true,
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "full",
+        "ui"
+      ]
+    },
+    {
+      "scenario_id": "SC-UI-06",
+      "title": "/dev/telemetry Owner eval Tab render & unauthorized 401/403 guard",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_browser_and_auth",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "route": "/dev/telemetry",
+      "check_ops_eval_auth": true,
+      "check_overflow": true,
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "full",
+        "quick",
+        "ui"
+      ]
+    },
+    {
+      "scenario_id": "SC-UI-07",
+      "title": "Daily feedback snapshot capture API & context summary persistence",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "feedback_snapshot_api",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "source_kind": "global_feedback",
+      "route": "/chat",
+      "judge_policy": "skip",
+      "profiles": [
+        "e2e",
+        "full",
+        "quick"
+      ]
+    },
+    {
+      "scenario_id": "SC-UI-08",
+      "title": "Podcast Phase-1 API contract smoke (GET /podcasts & /podcasts/sources)",
+      "domain": "ui_mobile_podcast",
+      "module_target": "podcast_voice",
+      "kind": "podcast_api_smoke",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "judge_policy": "skip",
+      "profiles": [
+        "e2e",
+        "full",
+        "quick"
+      ]
+    },
+    {
+      "scenario_id": "SC-UI-09",
+      "title": "Voice ASR Phase-1 contract smoke (invalid format 422 & empty audio 422)",
+      "domain": "ui_mobile_podcast",
+      "module_target": "podcast_voice",
+      "kind": "asr_api_smoke",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "judge_policy": "skip",
+      "profiles": [
+        "e2e",
+        "full",
+        "quick"
+      ]
+    },
+    {
+      "scenario_id": "SC-UI-10",
+      "title": "Podcast Phase-1 /library/podcasts dual-viewport UI render smoke",
+      "domain": "ui_mobile_podcast",
+      "module_target": "podcast_voice",
+      "kind": "l3_browser",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "route": "/library/podcasts",
+      "check_overflow": true,
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "full",
+        "ui"
+      ]
+    },
+    {
+      "scenario_id": "SC-UI-11",
+      "title": "L3 E2E: global shell nav, sidebar collapse, workspace switcher, feedback modal & theme toggle",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/chat",
+      "l3_flow": "shell_workspace_switch"
+    },
+    {
+      "scenario_id": "SC-UI-12",
+      "title": "L3 E2E: /onboarding wizard industry selection & multi-step navigation click-through",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/onboarding",
+      "l3_flow": "onboarding_wizard"
+    },
+    {
+      "scenario_id": "SC-UI-13",
+      "title": "L3 E2E: /chat new session -> send message -> stream reply -> reload persistence",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": true,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/chat",
+      "l3_flow": "chat_send_and_reload"
+    },
+    {
+      "scenario_id": "SC-UI-14",
+      "title": "L3 E2E: /chat stop-generation mid-stream without UI freeze & composer recovery",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/chat",
+      "l3_flow": "chat_stop_generation"
+    },
+    {
+      "scenario_id": "SC-UI-15",
+      "title": "L3 E2E: /chat HITL ToolProposalCard render & real approve/reject action loop",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/chat",
+      "l3_flow": "chat_hitl_card"
+    },
+    {
+      "scenario_id": "SC-UI-16",
+      "title": "L3 E2E: /chat assistant message feedback drawer -> tag + comment -> submit receipt",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/chat",
+      "l3_flow": "chat_feedback_modal"
+    },
+    {
+      "scenario_id": "SC-UI-17",
+      "title": "L3 E2E: /library/materials KB .md upload -> reader -> Dev RAG lens -> delete + study note edit",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/library/materials",
+      "l3_flow": "library_materials_kb_and_notes_crud"
+    },
+    {
+      "scenario_id": "SC-UI-18",
+      "title": "L3 E2E: /library/notes AI curation list, RL filtered pool toggle & async import modal submit",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/library/notes",
+      "l3_flow": "library_interview_notes_curation"
+    },
+    {
+      "scenario_id": "SC-UI-19",
+      "title": "L3 E2E: /library/questions scope tabs, search, difficulty/sort filters & detail expand",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/library/questions",
+      "l3_flow": "library_questions_full_flow"
+    },
+    {
+      "scenario_id": "SC-UI-20",
+      "title": "L3 E2E: /chat/exam -> start bank exam -> /chat/exam/:id answer & Mini-IDE -> submit -> /report",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/chat/exam",
+      "l3_flow": "exam_take_and_submit"
+    },
+    {
+      "scenario_id": "SC-UI-21",
+      "title": "L3 E2E: exam report expand rubric -> click Ask AI -> /chat bound exam focus pill",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/library/history",
+      "l3_flow": "exam_report_ask_ai"
+    },
+    {
+      "scenario_id": "SC-UI-22",
+      "title": "L3 E2E: /competency radar, Target JD edit modal, calendar week/month/natural/reschedule",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/competency",
+      "l3_flow": "competency_full_flow"
+    },
+    {
+      "scenario_id": "SC-UI-23",
+      "title": "L3 E2E: /settings all 4 tabs (models/appearance/account/diagnostics) click-through & modals",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/settings",
+      "l3_flow": "settings_all_tabs_full_flow",
+      "check_theme_toggle": true,
+      "check_modal_escape": true
+    },
+    {
+      "scenario_id": "SC-UI-24",
+      "title": "L3 E2E: /dev/telemetry all 6 tabs (overview/repro/trajectory/rsi/health/eval) & action drawers",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/dev/telemetry",
+      "l3_flow": "telemetry_all_6_tabs_and_buttons"
+    },
+    {
+      "scenario_id": "SC-UI-25",
+      "title": "L3 E2E: /library/podcasts tab state, familiarity filter, episode play/pause & speed controls",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/library/podcasts",
+      "l3_flow": "podcasts_player_controls"
+    },
+    {
+      "scenario_id": "SC-UI-26",
+      "title": "L3 E2E: mobile 390px drawer, topbar More BottomSheet, theme switch & new chat flow",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "route": "/chat",
+      "l3_flow": "mobile_drawer_navigation"
+    },
+    {
+      "scenario_id": "SC-UI-27",
+      "title": "UI Track-2 Visual Audit: /chat rich Markdown long-form prose typography (Light+Dark, 1440+390 + bubble close-up)",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui",
+        "quick"
+      ],
+      "route": "/chat",
+      "l3_flow": "audit_chat_rich_prose",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_typography": true,
+        "check_contrast": true,
+        "focus_selectors": [
+          ".cp-chat-message",
+          "main"
+        ],
+        "enforce_track1_strict": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-28",
+      "title": "UI Track-2 Visual Audit: /chat code blocks, multi-column tables & inline code close-up",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/chat",
+      "l3_flow": "audit_chat_code_table",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_typography": true,
+        "check_contrast": true,
+        "focus_selectors": [
+          "pre",
+          "table",
+          "main"
+        ]
+      }
+    },
+    {
+      "scenario_id": "SC-UI-29",
+      "title": "UI Track-2 Visual Audit: /chat structured visual teaching cards (diagram/analogy/stepper) harmony",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/chat",
+      "l3_flow": "audit_chat_visual_cards",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_typography": true,
+        "check_contrast": true,
+        "focus_selectors": [
+          "main"
+        ]
+      }
+    },
+    {
+      "scenario_id": "SC-UI-30",
+      "title": "UI Track-2 Visual Audit: /chat HITL ToolProposalCard & composer bar hierarchy",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/chat",
+      "l3_flow": "audit_chat_composer_hitl",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_contrast": true,
+        "focus_selectors": [
+          "textarea",
+          "form",
+          "main"
+        ]
+      }
+    },
+    {
+      "scenario_id": "SC-UI-31",
+      "title": "UI Track-2 Visual Audit: /chat streaming CLS stability & session sidebar expansion",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/chat",
+      "l3_flow": "audit_chat_streaming_cls",
+      "ui_audit_config": {
+        "dual_theme": false,
+        "check_cls": true,
+        "check_typography": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-32",
+      "title": "UI Track-2 Visual Audit: /chat mobile 390px reading comfort & open drawer overlay",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/chat",
+      "l3_flow": "audit_chat_mobile_focus",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "mobile_focus": true,
+        "check_typography": true,
+        "check_contrast": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-33",
+      "title": "UI Track-2 Visual Audit: /chat/exam config & active timed exam / Mini-IDE typography",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/chat/exam",
+      "l3_flow": "audit_exam_workspace",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_typography": true,
+        "check_contrast": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-34",
+      "title": "UI Track-2 Visual Audit: exam diagnostic report cards, gap tags & Ask-AI CTA",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/chat/exam",
+      "l3_flow": "audit_exam_report",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_typography": true,
+        "check_contrast": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-35",
+      "title": "UI Track-2 Visual Audit: /library/materials KB doc list & upload dropzone (Light+Dark)",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/library/materials",
+      "l3_flow": "audit_library_docs",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_contrast": true,
+        "check_typography": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-36",
+      "title": "UI Track-2 Visual Audit: /library/notes list & Markdown reader/editor craft",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/library/notes",
+      "l3_flow": "audit_library_notes",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_typography": true,
+        "check_contrast": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-37",
+      "title": "UI Track-2 Visual Audit: /library/questions filters, question cards & detail craft",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/library/questions",
+      "l3_flow": "audit_library_bank",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_typography": true,
+        "check_contrast": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-38",
+      "title": "UI Track-2 Visual Audit: /library/podcasts cards & sticky player bar occlusion check",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/library/podcasts",
+      "l3_flow": "audit_podcasts_view",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_contrast": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-39",
+      "title": "UI Track-2 Visual Audit: /competency radar SVG scaling & skill cards (Light+Dark, 1440+390)",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/competency",
+      "l3_flow": "audit_competency_radar",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_contrast": true,
+        "focus_selectors": [
+          "svg",
+          "main"
+        ]
+      }
+    },
+    {
+      "scenario_id": "SC-UI-40",
+      "title": "UI Track-2 Visual Audit: /settings form hierarchy, theme switch & model modal craft",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/settings",
+      "l3_flow": "audit_settings_view",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_contrast": true,
+        "check_typography": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-41",
+      "title": "UI Track-2 Visual Audit: /onboarding wizard visual consistency & CTA prominence",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/onboarding",
+      "l3_flow": "audit_onboarding_view",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_contrast": true,
+        "check_typography": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-42",
+      "title": "UI Track-2 Visual Audit: /dev/telemetry Eval table, KPI strip & Trajectory Replay Tab",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui",
+        "harness"
+      ],
+      "route": "/dev/telemetry",
+      "l3_flow": "audit_telemetry_console",
+      "ui_audit_config": {
+        "dual_theme": false,
+        "check_contrast": true,
+        "check_typography": true,
+        "focus_selectors": [
+          "table",
+          "main"
+        ]
+      }
+    },
+    {
+      "scenario_id": "SC-UI-43",
+      "title": "UI Track-2 Visual Audit: empty states, skeleton loaders & error alert banners polish",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/library/notes",
+      "l3_flow": "audit_empty_and_states",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_contrast": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-44",
+      "title": "UI Track-2 Visual Audit: modals, popovers & dropdown z-index/shadow boundary craft",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/settings",
+      "l3_flow": "audit_overlays_modals",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_contrast": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-45",
+      "title": "UI Track-2 Visual Audit: global topbar/sidebar navigation, breadcrumbs & icon baseline alignment",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui"
+      ],
+      "route": "/chat",
+      "l3_flow": "audit_nav_alignment",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_contrast": true,
+        "check_typography": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-46",
+      "title": "UI Track-2 Visual Audit: mobile 390px global touch targets (>=40px), safe-area & button wrap audit",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "visual_only",
+      "profiles": [
+        "full",
+        "e2e",
+        "ui",
+        "quick"
+      ],
+      "route": "/chat",
+      "l3_flow": "audit_mobile_ergonomics",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "mobile_focus": true,
+        "check_touch_targets": true,
+        "check_contrast": true
+      }
+    },
+    {
+      "scenario_id": "SC-UI-47",
+      "title": "Podcast API: list sources & workspace episodes contract",
+      "domain": "ui_mobile_podcast",
+      "module_target": "podcast_voice",
+      "kind": "podcast_api_contract",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "e2e"
+      ],
+      "podcast_check": "list_and_sources"
+    },
+    {
+      "scenario_id": "SC-UI-48",
+      "title": "Podcast API: episode detail & script field schema integrity",
+      "domain": "ui_mobile_podcast",
+      "module_target": "podcast_voice",
+      "kind": "podcast_api_contract",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "e2e"
+      ],
+      "podcast_check": "episode_detail"
+    },
+    {
+      "scenario_id": "SC-UI-49",
+      "title": "Podcast API: non-existent/deleted episode audio stream returns 404",
+      "domain": "ui_mobile_podcast",
+      "module_target": "podcast_voice",
+      "kind": "podcast_api_contract",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "e2e"
+      ],
+      "podcast_check": "deleted_404"
+    },
+    {
+      "scenario_id": "SC-UI-50",
+      "title": "Podcast API: playback progress update persists position_seconds",
+      "domain": "ui_mobile_podcast",
+      "module_target": "podcast_voice",
+      "kind": "podcast_api_contract",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "e2e"
+      ],
+      "podcast_check": "progress_update"
+    },
+    {
+      "scenario_id": "SC-UI-51",
+      "title": "Voice ASR API: synthesized valid 1s PCM WAV file upload contract",
+      "domain": "ui_mobile_podcast",
+      "module_target": "podcast_voice",
+      "kind": "asr_api_contract",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "e2e"
+      ],
+      "asr_check": "valid_wav"
+    },
+    {
+      "scenario_id": "SC-UI-52",
+      "title": "Voice ASR API: corrupted binary payload rejected cleanly with 400/422",
+      "domain": "ui_mobile_podcast",
+      "module_target": "podcast_voice",
+      "kind": "asr_api_contract",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "e2e"
+      ],
+      "asr_check": "corrupt_bytes"
+    },
+    {
+      "scenario_id": "SC-UI-53",
+      "title": "Voice ASR API: unsupported MIME / oversized audio guard returns 413/415/422",
+      "domain": "ui_mobile_podcast",
+      "module_target": "podcast_voice",
+      "kind": "asr_api_contract",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "e2e"
+      ],
+      "asr_check": "unsupported_mime"
+    },
+    {
+      "scenario_id": "SC-UI-54",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "title": "L3 E2E: unauthenticated AuthStage login, 2-step register, role cards, error alert & password reset",
+      "is_p0_chain": true,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "e2e",
+        "ui",
+        "security",
+        "full"
+      ],
+      "judge_policy": "visual_only",
+      "route": "/chat",
+      "l3_flow": "auth_unauth_full_flow",
+      "ui_audit_config": {
+        "unauthenticated": true,
+        "dual_theme": true,
+        "focus_selectors": [
+          "[data-testid='cp-auth-stage']"
+        ]
+      },
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-55",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "title": "L3 E2E: CommandPalette (Ctrl+K), TaskCenterDrawer all tabs & Topbar Prompt Inspector",
+      "is_p0_chain": true,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "judge_policy": "skip",
+      "route": "/chat",
+      "l3_flow": "shell_command_palette_and_task_center",
+      "ui_audit_config": {},
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-56",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "title": "L3 E2E: /chat Composer ModelPicker, AddContext upload+remove, SkillLauncher select+clear & session switch",
+      "is_p0_chain": true,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "judge_policy": "skip",
+      "route": "/chat",
+      "l3_flow": "chat_composer_popovers_and_skills",
+      "ui_audit_config": {},
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-57",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "title": "L3 E2E: /chat MemoryPanel tabs/add/cleanup & assistant ContextInspector Prompt Debug + OTel trace",
+      "is_p0_chain": false,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "judge_policy": "skip",
+      "route": "/chat",
+      "l3_flow": "chat_memory_panel_and_inspector",
+      "ui_audit_config": {},
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-58",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "title": "L3 E2E: /library hub 6 orthogonal cards click-through to every sub-section & back navigation",
+      "is_p0_chain": true,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "judge_policy": "skip",
+      "route": "/library",
+      "l3_flow": "library_hub_navigation",
+      "ui_audit_config": {},
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-59",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "title": "L3 E2E: /library/memory category filter tabs, add memory, Core pin toggle & delete cleanup",
+      "is_p0_chain": false,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "judge_policy": "skip",
+      "route": "/library/memory",
+      "l3_flow": "library_memory_crud",
+      "ui_audit_config": {},
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-60",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "title": "L3 E2E: /library/projects ephemeral .md upload, card edit summary, deep report drawer & archive",
+      "is_p0_chain": false,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "judge_policy": "skip",
+      "route": "/library/projects",
+      "l3_flow": "library_projects_full_flow",
+      "ui_audit_config": {},
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-61",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "title": "L3 E2E: /library/history search/status/sort filters & click-through into /chat/exam/:id/report",
+      "is_p0_chain": false,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "judge_policy": "skip",
+      "route": "/library/history",
+      "l3_flow": "library_history_to_report",
+      "ui_audit_config": {},
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-62",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "title": "L3 E2E: /settings/account direct route, account form, developer PAT card & onboarding replay",
+      "is_p0_chain": false,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "judge_policy": "skip",
+      "route": "/settings/account",
+      "l3_flow": "settings_account_direct_route",
+      "ui_audit_config": {},
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-63",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_flow",
+      "title": "L3 E2E: /ops legacy route auto-redirect to /dev/telemetry & owner console verification",
+      "is_p0_chain": false,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "e2e",
+        "ui",
+        "full"
+      ],
+      "judge_policy": "skip",
+      "route": "/ops",
+      "l3_flow": "ops_redirect_to_telemetry",
+      "ui_audit_config": {},
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-64",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "title": "UI Track-2 Visual Audit: /library/memory Core cards, filter pills & add form (Light+Dark)",
+      "is_p0_chain": false,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "ui",
+        "full"
+      ],
+      "judge_policy": "visual_only",
+      "route": "/library/memory",
+      "l3_flow": "audit_library_memory",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_touch_targets": true,
+        "enforce_track1_strict": false,
+        "focus_selectors": [
+          "main",
+          "[data-testid^='ltm-card-']"
+        ]
+      },
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-65",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "title": "UI Track-2 Visual Audit: /library/projects scan dropzone, project cards & deep report drawer (Light+Dark)",
+      "is_p0_chain": false,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "ui",
+        "full"
+      ],
+      "judge_policy": "visual_only",
+      "route": "/library/projects",
+      "l3_flow": "audit_library_projects",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_touch_targets": true,
+        "enforce_track1_strict": false,
+        "focus_selectors": [
+          "[data-testid='project-ephemeral-dropzone']",
+          "[data-testid^='project-card-']"
+        ]
+      },
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-66",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "title": "UI Track-2 Visual Audit: /library/history exam history cards & score badges (Light+Dark)",
+      "is_p0_chain": false,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "ui",
+        "full"
+      ],
+      "judge_policy": "visual_only",
+      "route": "/library/history",
+      "l3_flow": "audit_library_history",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_touch_targets": true,
+        "enforce_track1_strict": false,
+        "focus_selectors": [
+          "main"
+        ]
+      },
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    },
+    {
+      "scenario_id": "SC-UI-67",
+      "domain": "ui_mobile_podcast",
+      "module_target": "ui_mobile",
+      "kind": "l3_ui_audit",
+      "title": "UI Track-2 Visual Audit: /library/materials KB reader, Dev RAG drawer & study notes prose (Light+Dark)",
+      "is_p0_chain": false,
+      "tiers": [
+        "full"
+      ],
+      "profiles": [
+        "ui",
+        "full"
+      ],
+      "judge_policy": "visual_only",
+      "route": "/library/materials",
+      "l3_flow": "audit_library_materials_notes",
+      "ui_audit_config": {
+        "dual_theme": true,
+        "check_touch_targets": true,
+        "enforce_track1_strict": false,
+        "focus_selectors": [
+          ".cp-kb-panel",
+          "main"
+        ]
+      },
+      "check_theme_toggle": false,
+      "check_modal_escape": false,
+      "max_allowed_steps": 1,
+      "turns": 1
+    }
+  ]
+}

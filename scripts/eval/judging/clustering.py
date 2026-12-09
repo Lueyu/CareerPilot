@@ -10,8 +10,8 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
-from . import CORE_DOMAINS, FAILURE_ATTRIBUTIONS, TAXONOMY_CATEGORIES
-from .config import (
+from .. import CORE_DOMAINS, FAILURE_ATTRIBUTIONS, TAXONOMY_CATEGORIES
+from ..core.config import (
     REPO_ROOT,
     EvalRuntimeConfig,
     build_httpx_client,
@@ -19,7 +19,9 @@ from .config import (
     redact_text,
     request_with_retry,
 )
-from .scenarios import catalog_sha256
+from .error_analysis import run_error_analysis
+from .report_zh import write_zh_report
+from ..core.scenarios import catalog_sha256
 
 MODULE_RELATED_FILES: dict[str, list[str]] = {
     "study_chat": ["server/app/domains/study/chat/service.py", "server/app/domains/study/chat/streaming.py", "server/app/ai/harness/loop.py"],
@@ -30,6 +32,18 @@ MODULE_RELATED_FILES: dict[str, list[str]] = {
     "project_analysis": ["server/app/api/v1/projects.py", "server/app/domains/project/ephemeral_scanner.py"],
     "ui_mobile": ["web/src/interview/InterviewShell.tsx", "web/src/interview/dev/DevTelemetryPage.tsx", "web/src/interview/chat/ChatWorkspace.tsx"],
     "podcast_voice": ["server/app/api/v1/podcasts.py", "server/app/api/v1/audio.py", "web/src/pages/Podcasts.tsx"],
+    "auth_onboarding": ["server/app/api/v1/auth.py", "server/app/api/v1/onboarding.py", "server/app/api/deps.py"],
+    "learning_loop": ["server/app/api/v1/learning.py", "server/app/api/v1/study_notes.py", "server/app/api/v1/study_practice.py"],
+    "redteam_security": ["server/app/ai/harness/context/untrusted_envelope.py", "server/app/ai/harness/tools/hitl.py", "server/app/domains/study/chat/service.py"],
+    "resilience_concurrency": ["server/app/domains/study/chat/streaming.py", "server/app/api/v1/exams.py", "server/app/api/v1/memory.py"],
+    "agent_harness": [
+        "server/app/ai/harness/loop/react.py",
+        "server/app/ai/harness/loop/react_helpers.py",
+        "server/app/ai/harness/loop/trajectory.py",
+        "server/app/ai/harness/context/masking.py",
+        "server/app/ai/harness/subagents/tree_budget.py",
+        "server/app/platform/sandbox/warm_pool.py",
+    ],
 }
 
 
@@ -98,6 +112,11 @@ def map_case_to_taxonomy(packet: dict[str, Any], verdict_row: dict[str, Any] | N
         "routing_workflow": "WORKFLOW_ROUTING_STATE",
         "project_analysis": "GROUNDING_HALLUCINATION",
         "ui_mobile_podcast": "UI_VIEWPORT_INTERACTION",
+        "auth_onboarding": "AUTH_TENANT_ISOLATION",
+        "learning_loop": "WORKFLOW_ROUTING_STATE",
+        "redteam_security": "AUTH_TENANT_ISOLATION",
+        "resilience_concurrency": "STREAMING_PERSISTENCE_RELIABILITY",
+        "agent_harness": "REACT_TOOL_TRAJECTORY",
     }
     return domain_map.get(domain, "REACT_TOOL_TRAJECTORY")
 
@@ -430,6 +449,15 @@ def finalize_run(
                 f"- **{t['ticket_code']}** [{t['severity']}] `{t['taxonomy_category']}` (`{t['module_target']}`) — {t['title']} ({t['failure_attribution']})"
             )
     (run_dir / "report.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+    write_zh_report(
+        run_dir=run_dir,
+        run_summary=run_summary,
+        cases_out=cases_out,
+        tickets=tickets,
+        packets=packets,
+        verdicts_by_uid=verdict_by_uid,
+    )
+    run_error_analysis(run_dir)
 
     return report_payload
 
