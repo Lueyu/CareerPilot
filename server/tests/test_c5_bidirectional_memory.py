@@ -669,8 +669,13 @@ async def test_chat_e2e_extract_confirm_conflict_supersede_and_withdraw(monkeypa
         assert mem1["supersedes_id"] is None
         assert "北京 Java" in mem1["content"]
 
-        # Turn 2 in a fresh session immediately injects autonomously persisted memory #1
-        reply2 = await _run_turn("c5-t2", "帮我讲讲什么是幂等键？")
+        # Turn 2a: Off-topic pure technical question in a fresh session must NOT bleed unrelated CareerGoal
+        reply2_off = await _run_turn("c5-t2-off", "帮我讲讲什么是幂等键？")
+        assert reply2_off.coach["trace"]["memory_context"]["memory_ids"] == []
+        assert "北京 Java" not in json.dumps(chat_payloads[-1], ensure_ascii=False)
+
+        # Turn 2b: Career-relevant question in a fresh session immediately injects autonomously persisted memory #1
+        reply2 = await _run_turn("c5-t2", "针对我的求职目标岗位，Java 后端面试重点复习哪些内容？")
         assert reply2.coach["trace"]["memory_context"]["memory_ids"] == [mem1["id"]]
         assert "北京 Java" in json.dumps(chat_payloads[-1], ensure_ascii=False)
 

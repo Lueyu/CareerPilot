@@ -389,4 +389,143 @@ async def test_e2e_developer_identity_injected_in_system_prompt_and_survives_shr
     assert "王猎宇" in shrunk_msgs[0]["content"]
 
 
+@pytest.mark.asyncio
+async def test_layered_memory_blocks_core_career_goal_and_schedule_bleed_on_off_topic_query(
+    db_session, test_workspace
+):
+    """Fix C1: Only Identity/StandingRule stay always-on in Core; CareerGoal/schedule require relevance."""
+    now = dt.datetime.now(dt.timezone.utc)
+    m_identity = MemoryItem(
+        workspace_id=test_workspace.id,
+        mtype="Identity",
+        tier=MemoryItem.TIER_CORE,
+        content="我是王猎宇，我是这个系统的开发者",
+        source="USER",
+        status="ACTIVE",
+        freshness="CURRENT",
+        importance=1.0,
+        confirmed_at=now,
+    )
+    m_rule = MemoryItem(
+        workspace_id=test_workspace.id,
+        mtype="StandingRule",
+        tier=MemoryItem.TIER_CORE,
+        content="以后回答直接给架构结论，少说客套",
+        source="USER",
+        status="ACTIVE",
+        freshness="CURRENT",
+        importance=0.98,
+        confirmed_at=now,
+    )
+    # Even if marked tier=core, CareerGoal & schedule LearningPreference must NOT bleed into off-topic queries.
+    m_goal = MemoryItem(
+        workspace_id=test_workspace.id,
+        mtype="CareerGoal",
+        tier=MemoryItem.TIER_CORE,
+        content="长期目标岗位：AI Agent 应用开发工程师 P6 档案",
+        source="USER",
+        status="ACTIVE",
+        freshness="CURRENT",
+        importance=0.95,
+        confirmed_at=now,
+    )
+    m_schedule = MemoryItem(
+        workspace_id=test_workspace.id,
+        mtype="LearningPreference",
+        tier=MemoryItem.TIER_CORE,
+        content="学习节奏：工作日120分钟、周末180分钟备考",
+        source="USER",
+        status="ACTIVE",
+        freshness="CURRENT",
+        importance=0.88,
+        confirmed_at=now,
+    )
+    db_session.add_all([m_identity, m_rule, m_goal, m_schedule])
+    await db_session.commit()
+
+    off_topic = await build_layered_memory_context(
+        db_session,
+        test_workspace.id,
+        query="分布式限流多节点怎么做才不超卖？",
+    )
+    assert set(off_topic["core_ids"]) == {m_identity.id, m_rule.id}
+    assert m_goal.id not in off_topic["all_memory_ids"]
+    assert m_schedule.id not in off_topic["all_memory_ids"]
+    assert off_topic["retrieval_meta"]["filtered_out_count"] >= 2
+
+    # When the user explicitly asks about their goal and study schedule, both are recalled in Layer 2.
+    on_topic = await build_layered_memory_context(
+        db_session,
+        test_workspace.id,
+        query="按我的目标岗位和每周学习时间安排帮我规划 AI Agent 复习计划",
+    )
+    assert set(on_topic["core_ids"]) == {m_identity.id, m_rule.id}
+    assert m_goal.id in on_topic["recalled_ids"]
+    assert m_schedule.id in on_topic["recalled_ids"]
+
+    # Single-memory workspace containing ONLY an unrelated CareerGoal must return zero memories on off-topic query.
+    single_ws = Workspace(slug=f"single-goal-{uuid4().hex[:10]}", name="Single Goal WS")
+    db_session.add(single_ws)
+    await db_session.flush()
+    try:
+        m_only_goal = MemoryItem(
+            workspace_id=single_ws.id,
+            mtype="CareerGoal",
+            tier=MemoryItem.TIER_LONG_TERM,
+            content="长期目标岗位：AI Agent 应用开发工程师 P6 档案",
+            source="USER",
+            status="ACTIVE",
+            freshness="CURRENT",
+            importance=0.95,
+            confirmed_at=now,
+        )
+        db_session.add(m_only_goal)
+        await db_session.commit()
+
+        single_off = await build_layered_memory_context(
+            db_session,
+            single_ws.id,
+            query="分布式限流多节点怎么做才不超卖？",
+        )
+        assert single_off["core_ids"] == []
+        assert single_off["recalled_ids"] == []
+        assert single_off["all_memory_ids"] == []
+    finally:
+        await db_session.execute(delete(Workspace).where(Workspace.id == single_ws.id))
+        await db_session.commit()
+
+
+def test_user_correction_phrases_captured_by_memory_signal_detector():
+    """Fix C1: Mid-conversation profile/assumption corrections must not be ignored as pure study Q&A."""
+    from app.ai.memory.long_term.conflict import (
+        _SELF_SIGNAL_RE,
+        has_durable_memory_signal,
+        is_pure_study_question,
+    )
+
+    corrections = [
+        "别按 Agent P6 讲，支付限流怎么设计？",
+        "不要按我的旧档案来答，推理网关 P99 怎么排查？",
+        "不用按 Agent 方向，直接讲 Redis 集群选主",
+        "不要套用我之前的求职背景，分布式限流怎么防超卖？",
+        "别提我的项目，纯粹问算法复杂度？",
+        "别讲我之前的学习计划，先看高并发扣款",
+        "我不是问 AI Agent，支付限流怎么做？",
+        "我不是要复习面经，今天只排查线上问题？",
+        "这个问题跟 Agent 岗位无关，支付限流怎么做才不超卖？",
+    ]
+    for msg in corrections:
+        assert _SELF_SIGNAL_RE.search(msg), f"_SELF_SIGNAL_RE missed correction: {msg}"
+        assert has_durable_memory_signal(msg) is True, f"has_durable_memory_signal missed: {msg}"
+        assert is_pure_study_question(msg) is False, f"is_pure_study_question swallowed correction: {msg}"
+
+    # Pure technical study questions stay gated out.
+    for pure_q in ("分布式限流多节点怎么做才不超卖？", "帮我讲讲什么是幂等键？"):
+        assert has_durable_memory_signal(pure_q) is False
+        assert is_pure_study_question(pure_q) is True
+
+    # Non-correction goal-referenced question still stays a pure study question (no spurious consolidator LLM call).
+    assert is_pure_study_question("按我的目标方向该优先准备哪些系统设计题？") is True
+
+
 pytestmark = pytest.mark.usefixtures("mock_private_billing")

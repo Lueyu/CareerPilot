@@ -253,3 +253,101 @@ def test_single_memory_item_skips_cross_encoder_rerank(monkeypatch):
     )
     ranked = rank_memories_hybrid([only], "InterviewBuddy TTFT 优化")
     assert len(ranked) == 1 and ranked[0][0].id == 99 and ranked[0][1] > 0.0
+
+
+def test_off_topic_technical_query_does_not_bleed_career_goal_or_schedule_while_preserving_anchors():
+    """Fix C1: Off-topic pure technical queries must not lift unrelated CareerGoal/schedule above 0.35 cutoff."""
+    from app.ai.memory.long_term.taxonomy import MEMORY_RECALL_MIN_SCORE
+
+    now = datetime(2026, 12, 10, 0, 0, tzinfo=timezone.utc)
+    career_goal = MemoryItem(
+        id=201,
+        workspace_id=1,
+        mtype="CareerGoal",
+        tier=MemoryItem.TIER_LONG_TERM,
+        content="长期目标岗位：AI Agent 应用开发工程师 P6 档案，重点冲刺大模型应用架构",
+        source="USER",
+        status="ACTIVE",
+        freshness="CURRENT",
+        importance=0.95,
+        confirmed_at=now,
+        extract_confidence=1.0,
+    )
+    schedule_pref = MemoryItem(
+        id=202,
+        workspace_id=1,
+        mtype="LearningPreference",
+        tier=MemoryItem.TIER_LONG_TERM,
+        content="学习时间安排：工作日120分钟、周末180分钟推进复习",
+        source="USER",
+        status="ACTIVE",
+        freshness="CURRENT",
+        importance=0.88,
+        confirmed_at=now,
+        extract_confidence=0.95,
+    )
+    identity = MemoryItem(
+        id=203,
+        workspace_id=1,
+        mtype="Identity",
+        tier=MemoryItem.TIER_CORE,
+        content="我是王猎宇，我是这个系统的开发者",
+        source="USER",
+        status="ACTIVE",
+        freshness="CURRENT",
+        importance=1.0,
+        confirmed_at=now,
+        extract_confidence=1.0,
+    )
+    standing_rule = MemoryItem(
+        id=204,
+        workspace_id=1,
+        mtype="StandingRule",
+        tier=MemoryItem.TIER_CORE,
+        content="以后回答直接给架构结论，少说客套",
+        source="USER",
+        status="ACTIVE",
+        freshness="CURRENT",
+        importance=0.98,
+        confirmed_at=now,
+        extract_confidence=0.95,
+    )
+
+    off_topic_query = "分布式限流多节点怎么做才不超卖？"
+
+    # Multi-memory path: unrelated CareerGoal & schedule stay strictly below MEMORY_RECALL_MIN_SCORE,
+    # while strict Identity & StandingRule anchors remain above threshold.
+    multi_scores = {
+        row.id: score
+        for row, score in rank_memories_hybrid(
+            [career_goal, schedule_pref, identity, standing_rule],
+            off_topic_query,
+            now=now,
+        )
+    }
+    assert multi_scores[career_goal.id] < MEMORY_RECALL_MIN_SCORE
+    assert multi_scores[schedule_pref.id] < MEMORY_RECALL_MIN_SCORE
+    assert multi_scores[identity.id] >= MEMORY_RECALL_MIN_SCORE
+    assert multi_scores[standing_rule.id] >= MEMORY_RECALL_MIN_SCORE
+
+    # Single-memory fast path (tok_cov == 0.0): must NOT blindly award 0.55/0.40 to non-anchor memories.
+    single_goal_score = rank_memories_hybrid([career_goal], off_topic_query, now=now)[0][1]
+    single_sched_score = rank_memories_hybrid([schedule_pref], off_topic_query, now=now)[0][1]
+    single_id_score = rank_memories_hybrid([identity], off_topic_query, now=now)[0][1]
+    single_rule_score = rank_memories_hybrid([standing_rule], off_topic_query, now=now)[0][1]
+    assert single_goal_score < MEMORY_RECALL_MIN_SCORE
+    assert single_sched_score < MEMORY_RECALL_MIN_SCORE
+    assert single_id_score >= MEMORY_RECALL_MIN_SCORE
+    assert single_rule_score >= MEMORY_RECALL_MIN_SCORE
+
+    # Relevant query recalls CareerGoal & LearningPreference cleanly above cutoff.
+    on_topic_scores = {
+        row.id: score
+        for row, score in rank_memories_hybrid(
+            [career_goal, schedule_pref],
+            "按我的目标岗位和每周学习时间安排制定 AI Agent 复习计划",
+            now=now,
+        )
+    }
+    assert on_topic_scores[career_goal.id] >= MEMORY_RECALL_MIN_SCORE
+    assert on_topic_scores[schedule_pref.id] >= MEMORY_RECALL_MIN_SCORE
