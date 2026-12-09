@@ -71,6 +71,7 @@ type HealthState =
 type TracesState =
   | { kind: "loading" }
   | { kind: "ok"; items: TraceItem[] }
+  | { kind: "restricted" }
   | { kind: "unavailable" };
 
 function SettingsCard({
@@ -331,8 +332,18 @@ function AccountForm({ label }: { label: Label }) {
 }
 
 function DiagnosticsCard({ label }: { label: Label }) {
-  const [health, setHealth] = useState<HealthState>({ kind: "loading" });
-  const [traces, setTraces] = useState<TracesState>({ kind: "loading" });
+  const { account, isOwner, isDeveloper, accountTier, activeWorkspace } = useWorkspaceSession();
+  const canReadHealth = Boolean(isOwner) && activeWorkspace !== "demo";
+  const canReadTraces =
+    activeWorkspace !== "demo" &&
+    (isDeveloper || accountTier === "developer" || (account === null && isOwner));
+
+  const [health, setHealth] = useState<HealthState>(() =>
+    canReadHealth ? { kind: "loading" } : { kind: "restricted" },
+  );
+  const [traces, setTraces] = useState<TracesState>(() =>
+    canReadTraces ? { kind: "loading" } : { kind: "restricted" },
+  );
   const [refreshing, setRefreshing] = useState(false);
 
   const reqSeqRef = useRef(0);
@@ -344,16 +355,30 @@ function DiagnosticsCard({ label }: { label: Label }) {
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     controllerRef.current = controller;
     const seq = ++reqSeqRef.current;
+
+    if (!canReadHealth && !canReadTraces) {
+      setHealth({ kind: "restricted" });
+      setTraces({ kind: "restricted" });
+      setRefreshing(false);
+      return;
+    }
+
     setRefreshing(true);
 
     const [healthOutcome, tracesOutcome] = await Promise.allSettled([
-      api.get<OpsHealth>("/ops/health", controller?.signal),
-      api.get<{ items?: TraceItem[] }>("/observatory/traces?limit=5", controller?.signal),
+      canReadHealth
+        ? api.get<OpsHealth>("/ops/health", controller?.signal)
+        : Promise.resolve(null),
+      canReadTraces
+        ? api.get<{ items?: TraceItem[] }>("/observatory/traces?limit=5", controller?.signal)
+        : Promise.resolve(null),
     ]);
 
     if (!mountedRef.current || seq !== reqSeqRef.current || controller?.signal.aborted) return;
 
-    if (healthOutcome.status === "fulfilled" && healthOutcome.value) {
+    if (!canReadHealth) {
+      setHealth({ kind: "restricted" });
+    } else if (healthOutcome.status === "fulfilled" && healthOutcome.value) {
       setHealth({ kind: "ok", data: healthOutcome.value });
     } else if (
       healthOutcome.status === "rejected" &&
@@ -365,14 +390,22 @@ function DiagnosticsCard({ label }: { label: Label }) {
       setHealth({ kind: "unavailable" });
     }
 
-    if (tracesOutcome.status === "fulfilled" && Array.isArray(tracesOutcome.value?.items)) {
+    if (!canReadTraces) {
+      setTraces({ kind: "restricted" });
+    } else if (tracesOutcome.status === "fulfilled" && Array.isArray(tracesOutcome.value?.items)) {
       setTraces({ kind: "ok", items: tracesOutcome.value.items });
+    } else if (
+      tracesOutcome.status === "rejected" &&
+      tracesOutcome.reason instanceof ApiError &&
+      (tracesOutcome.reason.status === 401 || tracesOutcome.reason.status === 403)
+    ) {
+      setTraces({ kind: "restricted" });
     } else {
       setTraces({ kind: "unavailable" });
     }
 
     setRefreshing(false);
-  }, []);
+  }, [canReadHealth, canReadTraces]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -482,6 +515,14 @@ function DiagnosticsCard({ label }: { label: Label }) {
         {traces.kind === "loading" && (
           <p role="status" className="ia-diag-muted">
             {label("正在读取追踪记录…", "Loading recent traces…")}
+          </p>
+        )}
+        {traces.kind === "restricted" && (
+          <p className="ia-diag-notice">
+            {label(
+              "执行追踪仅对本地所有者或已通过开发者令牌认证的账号开放。",
+              "Execution traces are restricted to local owners or accounts signed in with a Developer Token.",
+            )}
           </p>
         )}
         {traces.kind === "unavailable" && (
