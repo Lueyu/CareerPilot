@@ -12,7 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 SHARED_SPEC_PATH = Path(__file__).resolve().with_name("intent_routing_v1.json")
-INTENT_ROUTER_VERSION = "careerpilot-intent-router-v2.0"
+INTENT_ROUTER_VERSION = "interviewbuddy-intent-router-v2.0"
 CLARIFICATION_CONFIDENCE_FLOOR = 0.55
 
 RouteMode = Literal[
@@ -57,7 +57,7 @@ AllowedPanelIntent = Literal[
     "history",
 ]
 
-FLASH_INTENT_ROUTER_SYSTEM = """You are CareerPilot's fast cross-industry intent router for career & interview preparation (Algorithms/ML, Backend, Frontend, Product Management, Finance/Risk, Operations/Legal, etc.).
+FLASH_INTENT_ROUTER_SYSTEM = """You are InterviewBuddy's fast cross-industry intent router for career & interview preparation (Algorithms/ML, Backend, Frontend, Product Management, Finance/Risk, Operations/Legal, etc.).
 Classify the user's message into ONE primary agent `role`, backend `action`, optional `panel_intent`, and calibrated `confidence` in [0.0, 1.0].
 
 Role / Action / Panel Intent Matrix:
@@ -78,7 +78,7 @@ Role / Action / Panel Intent Matrix:
 Ambiguity Rule:
 - Set `is_ambiguous=true` ONLY when:
   1. The utterance is pronoun-only / targetless with no concrete topic or workflow (e.g., "帮我处理下这个", "handle that one"), OR
-  2. The user explicitly hesitates between TWO distinct CareerPilot workflows (e.g., running an exam vs importing notes vs mock interview).
+  2. The user explicitly hesitates between TWO distinct InterviewBuddy workflows (e.g., running an exam vs importing notes vs mock interview).
 - NEVER set `is_ambiguous=true` for a concrete domain/technical/business tradeoff question — classify those as `coach` (`explain` or `why`, `panel_intent=null`).
 
 Output Format:

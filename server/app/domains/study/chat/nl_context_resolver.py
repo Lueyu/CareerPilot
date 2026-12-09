@@ -1,7 +1,7 @@
 """Natural-language context auto-resolution for Study Chat turns.
 
 Automatically detects:
-1. Inline `/skill` commands in message text (e.g. `/grill CareerPilot`).
+1. Inline `/skill` commands in message text (e.g. `/grill InterviewBuddy`).
 2. Workspace `Project` names / `owner/repo` / repo URLs mentioned in natural language.
 3. External public URLs / GitHub links mentioned in natural language (SSRF-guarded preview).
 """
@@ -207,7 +207,7 @@ def extract_inline_urls(question: str) -> list[str]:
 async def _fetch_github_preview(owner: str, repo: str, url: str) -> dict[str, Any] | None:
     api_url = f"https://api.github.com/repos/{owner}/{repo}"
     readme_url = f"https://api.github.com/repos/{owner}/{repo}/readme"
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "CareerPilot-InlineUrl/1.0"}
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "InterviewBuddy-InlineUrl/1.0"}
     parts: list[str] = [f"GitHub 仓库：{owner}/{repo} ({url})"]
     try:
         await validate_model_url(api_url)
@@ -250,7 +250,7 @@ async def _fetch_generic_url_preview(url: str) -> dict[str, Any] | None:
     try:
         await validate_model_url(url)
         async with model_client(url, timeout=_INLINE_URL_TIMEOUT_S) as client:
-            resp = await client.get(url, headers={"User-Agent": "CareerPilot-InlineUrl/1.0"})
+            resp = await client.get(url, headers={"User-Agent": "InterviewBuddy-InlineUrl/1.0"})
             if resp.status_code >= 400:
                 return None
             raw = resp.text[:40000]

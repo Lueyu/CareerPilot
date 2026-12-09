@@ -11,7 +11,7 @@ async def send_mail(body, subject, delivery_id, cfg):
            if key.startswith('FEEDBACK_SMTP_') or key in ('FEEDBACK_TO', 'SYSTEMROOT', 'PATH', 'SSL_CERT_FILE')}
     root = Path(__file__).resolve().parents[4]
     env['PYTHONPATH'] = str(root)
-    payload = json.dumps({'body': body, 'subject': subject, 'message_id': f'<{delivery_id}@careerpilot.invalid>',
+    payload = json.dumps({'body': body, 'subject': subject, 'message_id': f'<{delivery_id}@interviewbuddy.invalid>',
                           'loopback_test': cfg.smtp_loopback_test, 'deadline_seconds': cfg.smtp_timeout_seconds}).encode()
     process = await asyncio.create_subprocess_exec(sys.executable, '-m', 'app.ai.telemetry.alerts.mail', cwd=root, env=env,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)

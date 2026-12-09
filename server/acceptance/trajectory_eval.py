@@ -569,7 +569,7 @@ async def seed_trajectory_fixture(
 
     proj = Project(
         workspace_id=ws.id,
-        name="CareerPilotGateway",
+        name="InterviewBuddyGateway",
         repo_url="https://example.invalid/cp-gw",
         owner="",
         repo="",
@@ -1380,12 +1380,12 @@ async def evaluate_policy(
         sys_prompt_bound = (
             system_prompt_override
             if system_prompt_override is not None
-            else ("你是 CareerPilot AI 工程导师。\n" + agent_tools_prompt("zh-CN", include_project_tools=True))
+            else ("你是 InterviewBuddy AI 工程导师。\n" + agent_tools_prompt("zh-CN", include_project_tools=True))
         )
         sys_prompt_unbound = (
             system_prompt_override
             if system_prompt_override is not None
-            else ("你是 CareerPilot AI 工程导师。\n" + agent_tools_prompt("zh-CN", include_project_tools=False))
+            else ("你是 InterviewBuddy AI 工程导师。\n" + agent_tools_prompt("zh-CN", include_project_tools=False))
         )
 
         planner = SchemaDrivenPlanner() if policy_name != "naive_uncalibrated_planner" else NaiveUnboundedPlanner()
@@ -1799,7 +1799,7 @@ async def _cli_main() -> int:
     from sqlalchemy.pool import NullPool
     from app.models import Base
 
-    parser = argparse.ArgumentParser(description="CareerPilot Agent Trajectory Evaluation (K1/K4)")
+    parser = argparse.ArgumentParser(description="InterviewBuddy Agent Trajectory Evaluation (K1/K4)")
     parser.add_argument("--dataset", choices=("v1", "v2"), default="v1")
     parser.add_argument("--mode", choices=("selftest", "live"), default="selftest")
     parser.add_argument("--model", type=str, default=None, help="Override LLM model for --mode live")
@@ -1820,18 +1820,18 @@ async def _cli_main() -> int:
     )
 
     raw_env_url = os.environ.get(
-        "CAREERPILOT_TEST_DATABASE_URL",
+        "INTERVIEWBUDDY_TEST_DATABASE_URL",
         os.environ.get("DATABASE_URL", ""),
     ).strip()
     if not raw_env_url:
-        raise RuntimeError("Set CAREERPILOT_TEST_DATABASE_URL (loopback PostgreSQL) before running trajectory_eval")
+        raise RuntimeError("Set INTERVIEWBUDDY_TEST_DATABASE_URL (loopback PostgreSQL) before running trajectory_eval")
 
     parsed = urlparse(raw_env_url)
     if (parsed.hostname or "").lower() not in {"127.0.0.1", "localhost", "::1"}:
         raise RuntimeError(f"Refusing non-loopback PostgreSQL host {parsed.hostname!r} for evaluation safety")
 
     # Derive a brand-new disposable `*_test` database; NEVER drop the caller's configured database!
-    ephemeral_db = f"careerpilot_k4_eval_{uuid4().hex[:8]}_test"
+    ephemeral_db = f"interviewbuddy_k4_eval_{uuid4().hex[:8]}_test"
     base_pg = raw_env_url.replace("+asyncpg", "").rsplit("/", 1)[0]
     admin_pg = f"{base_pg}/postgres"
     target_pg = f"{base_pg}/{ephemeral_db}"

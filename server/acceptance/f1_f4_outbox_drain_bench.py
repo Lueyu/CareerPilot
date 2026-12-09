@@ -34,7 +34,7 @@ if str(SERVER_DIR) not in sys.path:
 
 async def _provision_temp_db(base_db_url: str) -> tuple[str, str]:
     source = make_url(base_db_url)
-    temp_name = f"careerpilot_f1f4bench_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
+    temp_name = f"interviewbuddy_f1f4bench_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
     admin_conn = await asyncpg.connect(
         source.set(database="postgres").render_as_string(hide_password=False).replace("+asyncpg", "")
     )
@@ -227,13 +227,13 @@ async def _async_tuple(cfg: dict):
 
 
 async def run_benchmark() -> dict:
-    raw_base = os.environ.get("CAREERPILOT_TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
+    raw_base = os.environ.get("INTERVIEWBUDDY_TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
     if not raw_base:
         from app.config import get_settings
         raw_base = get_settings().database_url
     temp_name, db_url = await _provision_temp_db(raw_base)
     os.environ["DATABASE_URL"] = db_url
-    os.environ["CAREERPILOT_TEST_DATABASE_URL"] = db_url
+    os.environ["INTERVIEWBUDDY_TEST_DATABASE_URL"] = db_url
     api_token = os.environ.get("API_TOKEN")
     if not api_token or len(api_token) < 32:
         os.environ["API_TOKEN"] = secrets.token_urlsafe(32)
@@ -274,7 +274,7 @@ async def run_benchmark() -> dict:
             env1 = {
                 **os.environ,
                 "DATABASE_URL": db_url,
-                "CAREERPILOT_TEST_DATABASE_URL": db_url,
+                "INTERVIEWBUDDY_TEST_DATABASE_URL": db_url,
                 "LLM_PROVIDER": "openai",
                 "LLM_MODEL": cfg1["model"],
                 "LLM_API_KEY": cfg1["api_key"],
@@ -293,7 +293,7 @@ async def run_benchmark() -> dict:
                 "async def _rt(*_a, **_kw): return dict(CFG), {}, {}\n"
                 "worker.runtime_config = _rt\n"
                 "async def main():\n"
-                "    eng = create_async_engine(os.environ['CAREERPILOT_TEST_DATABASE_URL'], poolclass=NullPool)\n"
+                "    eng = create_async_engine(os.environ['INTERVIEWBUDDY_TEST_DATABASE_URL'], poolclass=NullPool)\n"
                 "    fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)\n"
                 "    try:\n"
                 "        orig = jobs.complete_step\n"
@@ -355,7 +355,7 @@ async def run_benchmark() -> dict:
                 "async def _rt(*_a, **_kw): return dict(CFG), {}, {}\n"
                 "worker.runtime_config = _rt\n"
                 "async def main():\n"
-                "    eng = create_async_engine(os.environ['CAREERPILOT_TEST_DATABASE_URL'], poolclass=NullPool)\n"
+                "    eng = create_async_engine(os.environ['INTERVIEWBUDDY_TEST_DATABASE_URL'], poolclass=NullPool)\n"
                 "    fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)\n"
                 "    try:\n"
                 "        async with fac() as s:\n"

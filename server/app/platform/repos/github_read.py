@@ -26,7 +26,7 @@ def _headers(token: str | None, raw: bool = False) -> dict:
     h = {
         "Accept": "application/vnd.github.raw+json" if raw else "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "CareerPilot-Local",
+        "User-Agent": "InterviewBuddy-Local",
     }
     if token:
         h["Authorization"] = f"Bearer {token}"

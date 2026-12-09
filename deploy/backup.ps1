@@ -7,7 +7,7 @@ param(
     [int]$Port = $(if ($env:PGPORT) { [int]$env:PGPORT } else { 5432 }),
     [string]$Username = $env:PGUSER,
     [string]$PgBin = '', [string]$AgeBin = '',
-    [string]$RecipientsFile = $env:CAREERPILOT_BACKUP_RECIPIENTS,
+    [string]$RecipientsFile = $(if ($env:INTERVIEWBUDDY_BACKUP_RECIPIENTS) { $env:INTERVIEWBUDDY_BACKUP_RECIPIENTS } else { $env:CAREERPILOT_BACKUP_RECIPIENTS }),
     [string]$OffsiteConfig = '', [switch]$ApplyRetention, [switch]$Pin,
     [string]$SuccessReceiptFile = ''
 )

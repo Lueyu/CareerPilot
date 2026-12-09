@@ -240,7 +240,7 @@ def generate_zh_report(
     adv_cnt = sum(1 for c in cases_out if c.get("verdict") == "ADVISORY")
 
     lines: list[str] = [
-        f"# CareerPilot 全栈体检与 Harness 诊断报告 — `{run_id}`",
+        f"# InterviewBuddy 全栈体检与 Harness 诊断报告 — `{run_id}`",
         "",
         "## 一、一页总览",
         "",

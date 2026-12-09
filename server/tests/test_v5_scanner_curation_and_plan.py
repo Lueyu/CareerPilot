@@ -305,7 +305,7 @@ async def test_benchmark_auto_synthesizes_target_jd_and_allows_user_override(db_
     db_session.add(
         Project(
             workspace_id=ws.id,
-            name="CareerPilot Core",
+            name="InterviewBuddy Core",
             repo_url="",
             owner="",
             repo="",

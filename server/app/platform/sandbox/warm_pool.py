@@ -241,7 +241,7 @@ class DockerWarmPool:
             self._schedule_replenish()
 
     async def reap_all(self) -> int:
-        """回收本池创建的所有容器及任何残留 careerpilot.sandbox=true 容器。"""
+        """回收本池创建的所有容器及任何残留 interviewbuddy.sandbox=true 容器。"""
         removed = 0
         async with self._pool_lock:
             queued = list(self._ready)

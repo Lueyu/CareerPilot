@@ -93,7 +93,7 @@ function setupBrowserEnv(initialStorage = {}) {
 }
 
 test("UnifiedProse and StudyText strip paired, single-bar, ASCII-bar, and unclosed streaming DSML markup", async () => {
-  const env = setupBrowserEnv({ "careerpilot.locale": "zh-CN" });
+  const env = setupBrowserEnv({ "interviewbuddy.locale": "zh-CN" });
   setLocale("zh-CN");
   const dsmlSample = [
     "这是核心结论。",
@@ -126,7 +126,7 @@ test("UnifiedProse and StudyText strip paired, single-bar, ASCII-bar, and unclos
 });
 
 test("inferModelCapabilities and ModelPickerButton recognize kimi-k3.1-pro vision even with stale false flags", async () => {
-  const env = setupBrowserEnv({ "careerpilot.locale": "zh-CN" });
+  const env = setupBrowserEnv({ "interviewbuddy.locale": "zh-CN" });
   setLocale("zh-CN");
   assert.equal(inferModelCapabilities("kimi-k3.1-pro").vision, true);
   assert.equal(inferModelCapabilities("kimi-k2.5").vision, true);
@@ -203,7 +203,7 @@ test("inferModelCapabilities and ModelPickerButton recognize kimi-k3.1-pro visio
 });
 
 test("SessionInterviewChecklistBar shows neutral OCR label and post-import quick actions", async () => {
-  const env = setupBrowserEnv({ "careerpilot.locale": "zh-CN" });
+  const env = setupBrowserEnv({ "interviewbuddy.locale": "zh-CN" });
   setLocale("zh-CN");
   let startedGrill = 0;
   let startedMock = 0;
@@ -276,7 +276,7 @@ test("SessionInterviewChecklistBar shows neutral OCR label and post-import quick
 });
 
 test("ChatWorkspace renders ocr_fallback chip, strips DSML in prose/Copy, positions visual blocks cleanly, and forwards model_id", async () => {
-  const env = setupBrowserEnv({ "careerpilot.locale": "zh-CN" });
+  const env = setupBrowserEnv({ "interviewbuddy.locale": "zh-CN" });
   setLocale("zh-CN");
   const sentBodies = [];
 
@@ -486,7 +486,7 @@ test("ChatWorkspace renders ocr_fallback chip, strips DSML in prose/Copy, positi
 });
 
 test("ModelPickerButton preserves chosen kimi-k3.1-pro across new->sessionId transition before session loads", async () => {
-  const env = setupBrowserEnv({ "careerpilot.locale": "zh-CN" });
+  const env = setupBrowserEnv({ "interviewbuddy.locale": "zh-CN" });
   setLocale("zh-CN");
 
   globalThis.fetch = async (url) => {

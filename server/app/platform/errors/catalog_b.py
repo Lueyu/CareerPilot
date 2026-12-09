@@ -75,8 +75,8 @@ ERROR_CATALOG_B: dict[str, ErrorSpec] = {
             "Could not encrypt or decrypt stored credentials. Check the deployment encryption key.",
         ),
         hint=_L(
-            "请检查环境变量 CAREERPILOT_SECRETS_KEY 是否配置为有效 Fernet 密钥，并确认离线密钥迁移已完成。",
-            "Verify CAREERPILOT_SECRETS_KEY is set to a valid Fernet key and offline secret migration completed.",
+            "请检查环境变量 INTERVIEWBUDDY_SECRETS_KEY 是否配置为有效 Fernet 密钥，并确认离线密钥迁移已完成。",
+            "Verify INTERVIEWBUDDY_SECRETS_KEY is set to a valid Fernet key and offline secret migration completed.",
         ),
         public_hint=_PUBLIC_CONTACT_HINT,
     ),

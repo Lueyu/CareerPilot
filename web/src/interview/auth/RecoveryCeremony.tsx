@@ -56,7 +56,7 @@ export default function RecoveryCeremony({
 
   function handleDownload() {
     const body = [
-      'CareerPilot Security Recovery Code',
+      'InterviewBuddy Security Recovery Code',
       `Account: ${username}`,
       `Recovery Code: ${recoveryCode}`,
       `Saved At: ${new Date().toISOString()}`,
@@ -68,7 +68,7 @@ export default function RecoveryCeremony({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `careerpilot-recovery-${username}.txt`;
+    a.download = `interviewbuddy-recovery-${username}.txt`;
     document.body.appendChild(a);
     a.click();
     a.remove();

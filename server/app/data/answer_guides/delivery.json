@@ -50,7 +50,7 @@
     },
     "example": "假设有 20 道虚构保修题，旧基线有 6 道因检索把已废止条款放进唯一证据位而错，其中两道会多赔。先只加按生效日期筛选，在独立的同类题上比较有效引用和处理正确数，再看其它意图有没有下降。另拿正确条款给意图混淆组做诊断，暂不把它和检索修复混成一个实验。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可用结构化评分项和输出校验的代码作起点。假设做售后评测，将漏字段、错引用和错分类分别设成可查的评分项，再比较单项改动。"
     },
@@ -83,7 +83,7 @@
     },
     "example": "试点一共省 1600 - 1380 = 220 分钟。不过 140 笔直接分流中有 14 笔误分。如果其中 2 笔让高优工单超时，且试点约定此类事件为零，就先保留高优工单人工处理。若新增团队工单更复杂，用同类难度的基线重比，避免把工单构成变了误当成模型退步。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/learning_exposure.py",
       "application": "可借学习曝光记录理解如何为每个样本保留来源。假设做工单分流统计，为每张合格单记录是否自动、首次是否正确和人工接管分钟数，再按类型聚合。"
     },
@@ -113,7 +113,7 @@
     },
     "example": "虚构订单 R18 的两条意见分别按旧、新政策计算。财务确认新版生效日期和这笔订单适用规则；平台只有只读查询。试点将正确规则和金额计算列进草稿，交财务走原退款。若销售要求演示自动退款，就演示草稿到人工签字的实际范围，并把自动提交列为依赖解决后的新里程碑。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/question_review.py",
       "application": "可从草稿审核与批准入库的边界理解权限划分。假设把它类比到退款，助手准备解释和资料，终审与真正的业务提交各有独立授权。"
     },
@@ -144,7 +144,7 @@
     },
     "example": "假服务先把审批 A42 对应的工单 W7 写入，再故意不给调用方回执。两条重试同时触发时，均带 A42 的键，最终只读回 W7。若真实下游无法按键去重且也不能查状态，首期撤掉自动重试及自动提交承诺，超时交人工确认后再处理。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/tests/test_assessment_processes.py",
       "application": "可借该文件的跨进程验收思路，假设为工单服务建立隔离夹具，将持久存储中的唯一业务记录作为恢复验收的依据。"
     },

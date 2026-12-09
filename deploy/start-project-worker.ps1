@@ -12,7 +12,7 @@ try {
     $env:DEFAULT_WORKSPACE_SLUG = 'personal'
     $env:PYTHONIOENCODING = 'utf-8'
     $worker = Start-CareerPilotWorker $projectDir $runtimePython $PollSeconds $LeaseSeconds $HeartbeatSeconds
-    Write-Host "Worker process alive: $($worker.Identity.pid). Check task/heartbeat status in CareerPilot; process startup does not mean analysis completed."
+    Write-Host "Worker process alive: $($worker.Identity.pid). Check task/heartbeat status in InterviewBuddy; process startup does not mean analysis completed."
 } finally {
     $env:DEFAULT_WORKSPACE_SLUG = $savedWorkspace
     $env:PYTHONIOENCODING = $savedEncoding

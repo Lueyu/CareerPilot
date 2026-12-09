@@ -60,7 +60,7 @@ def test_init_is_random_and_stable_without_overwriting(tmp_path):
     a, b = dotenv_values(first), dotenv_values(second)
     assert a["API_TOKEN"] != b["API_TOKEN"]
     assert a["POSTGRES_PASSWORD"] != b["POSTGRES_PASSWORD"]
-    assert a["CAREERPILOT_SECRETS_KEY"] != b["CAREERPILOT_SECRETS_KEY"]
+    assert a["INTERVIEWBUDDY_SECRETS_KEY"] != b["INTERVIEWBUDDY_SECRETS_KEY"]
 
 
 def test_existing_insecure_file_is_rejected_unchanged(tmp_path):
@@ -155,7 +155,7 @@ def test_real_startup_refuses_before_database_connection(tmp_path, entry, fault)
     env = {k: v for k, v in os.environ.items() if k.upper() in {
         "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
     }}
-    env.update(PYTHONUTF8="1", DEBUG="true", CAREERPILOT_ENV_FILE=str(tmp_path / "absent.env"),
+    env.update(PYTHONUTF8="1", DEBUG="true", INTERVIEWBUDDY_ENV_FILE=str(tmp_path / "absent.env"),
                LLM_API_KEY="", STUDY_STRONG_API_KEY="", GITHUB_TOKEN="", GITCODE_TOKEN="")
     if fault != "missing":
         env["API_TOKEN"] = "cp-dev-token" if fault == "weak-token" else api

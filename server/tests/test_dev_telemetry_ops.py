@@ -201,7 +201,7 @@ async def test_dev_telemetry_analytics_repro_detail_and_agent_exports(db_session
             # 4. Batch Markdown & JSON exports
             md_res = await client.get("/ops/diagnostics/export?format=markdown&days=14&template=optimize_prompt", headers=headers)
             assert md_res.status_code == 200
-            assert "CareerPilot 开发者遥测诊断导出包" in md_res.text
+            assert "InterviewBuddy 开发者遥测诊断导出包" in md_res.text
             assert "fill_blank:placeholder_mismatch" in md_res.text
             assert "sk-leaked-secret" not in md_res.text
 
@@ -209,7 +209,7 @@ async def test_dev_telemetry_analytics_repro_detail_and_agent_exports(db_session
             assert json_res.status_code == 200
             assert "attachment;" in json_res.headers.get("content-disposition", "")
             parsed = json_res.json()
-            assert parsed["schema"] == "careerpilot.dev_telemetry_bundle.v1"
+            assert parsed["schema"] == "interviewbuddy.dev_telemetry_bundle.v1"
             assert parsed["redacted"] is True
 
             # 5. Single-incident Markdown, JSON & pytest exports

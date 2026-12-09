@@ -195,7 +195,7 @@ TEMPLATE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CareerPilot 短板看板 · 工业级差距清单</title>
+<title>InterviewBuddy 短板看板 · 工业级差距清单</title>
 <style>
 :root{--bg:#0f1420;--panel:#171e2e;--panel2:#1d2639;--line:#2a3550;--text:#dbe4f5;--dim:#8b98b8;
 --p0:#ff5d5d;--p1:#ffb020;--p2:#4da3ff;--ok:#3ecf8e;--acc:#7c6cff}
@@ -254,7 +254,7 @@ a{color:var(--p2)}
 </head>
 <body>
 <header>
-  <h1>CareerPilot 短板看板 <span class="sub">目标：上海 AI Agent P6/P6+ 工业级竞争力 · 2026-11-29 四轮终审 · 事实源 KNOWN_ISSUES.md</span></h1>
+  <h1>InterviewBuddy 短板看板 <span class="sub">目标：上海 AI Agent P6/P6+ 工业级竞争力 · 2026-11-29 四轮终审 · 事实源 KNOWN_ISSUES.md</span></h1>
   <div class="sub" id="stats"></div>
   <div class="progress"><div id="pbar"></div></div>
   <div class="bar" id="filters"></div>
@@ -276,7 +276,7 @@ a{color:var(--p2)}
 <script>
 const ITEMS = JSON.parse(document.getElementById('data').textContent);
 const APPENDIX = __APPENDIX__;
-const KEY = 'careerpilot-known-issues-v1';
+const KEY = 'interviewbuddy-known-issues-v1';
 let store = {};
 try { store = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch(e) {}
 const save = () => localStorage.setItem(KEY, JSON.stringify(store));
@@ -381,7 +381,7 @@ TIMELINE_TEMPLATE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CareerPilot 施工时间线 · AI Agent 短板补全排程</title>
+<title>InterviewBuddy 施工时间线 · AI Agent 短板补全排程</title>
 <style>
 :root{--bg:#0f1420;--panel:#171e2e;--panel2:#1d2639;--line:#2a3550;--text:#dbe4f5;--dim:#8b98b8;
 --p0:#ff5d5d;--p1:#ffb020;--p2:#4da3ff;--ok:#3ecf8e;--acc:#7c6cff}
@@ -456,7 +456,7 @@ footer{color:var(--dim);font-size:12px;text-align:center;padding:20px}
 </head>
 <body>
 <header>
-  <h1>CareerPilot 施工时间线 <span class="sub">__SUMMARY__ · 同波可并行 / 跨波硬依赖 · 事实源 KNOWN_ISSUES.md</span></h1>
+  <h1>InterviewBuddy 施工时间线 <span class="sub">__SUMMARY__ · 同波可并行 / 跨波硬依赖 · 事实源 KNOWN_ISSUES.md</span></h1>
   <a class="chip" href="index.html">← 返回短板看板</a>
   <a class="chip" href="reports/wave4/index.html" style="border-color:#38bdf8;color:#7dd3fc">⚡ 第 4 波生产化进阶 9 篇图文教程 →</a>
   <a class="chip" href="reports/wave3/index.html" style="border-color:#7c6cff;color:#b8adff">🚀 第 3 波三大王牌 9 篇图文教程 →</a>
@@ -481,7 +481,7 @@ footer{color:var(--dim);font-size:12px;text-align:center;padding:20px}
 const DATA = JSON.parse(document.getElementById('data').textContent);
 const {items, waves, deps, miles} = DATA;
 const BY_ID = Object.fromEntries(items.map(i=>[i.id,i]));
-const KEY = 'careerpilot-known-issues-v1';
+const KEY = 'interviewbuddy-known-issues-v1';
 let store = {};
 try { store = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch(e) {}
 const st = id => (store[id] && store[id].status) || (BY_ID[id] ? BY_ID[id].status : 'OPEN');

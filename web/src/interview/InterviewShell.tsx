@@ -260,7 +260,7 @@ function InterviewShellInner() {
     account?.username ||
     overview?.account?.display_name ||
     overview?.workspace?.name ||
-    "CareerPilot";
+    "InterviewBuddy";
   const avatar = Array.from(displayName)[0] ?? "C";
 
   useEffect(() => {
@@ -542,11 +542,11 @@ function InterviewShellInner() {
     <div className="ia-shell" data-rail-collapsed={railCollapsed ? "true" : "false"}>
       <aside className="ia-rail" aria-label={label("侧边导航栏", "Sidebar navigation")}>
         <div className="ia-rail-head">
-          <Link className="ia-brand" to="/chat" title="CareerPilot" aria-label="CareerPilot">
+          <Link className="ia-brand" to="/chat" title="InterviewBuddy" aria-label="InterviewBuddy">
             <span>
               <BrandEmblem size={28} />
             </span>
-            {!railCollapsed && <span className="ia-brand-name">CareerPilot</span>}
+            {!railCollapsed && <span className="ia-brand-name">InterviewBuddy</span>}
           </Link>
           <button
             type="button"
@@ -815,7 +815,7 @@ function InterviewShellInner() {
                 <span>
                   <BrandEmblem size={28} />
                 </span>
-                <span className="ia-brand-name">CareerPilot</span>
+                <span className="ia-brand-name">InterviewBuddy</span>
               </Link>
               <button
                 ref={drawerCloseBtnRef}

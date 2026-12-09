@@ -5,7 +5,7 @@
   "footerName": "© 2026 agent-interview.icu · Public knowledge portal",
   "footerLicense": "Content licensed under CC BY-NC-SA 4.0",
   "footerAbout": "About this site",
-  "footerCredit": "Powered by CareerPilot",
+  "footerCredit": "Powered by InterviewBuddy",
   "navLabel": "Main navigation",
   "toc": "On this page",
   "readingTime": "{minutes} min read",
@@ -26,8 +26,8 @@
   "popular": "Popular topics",
   "latest": "Latest updates",
   "careerTitle": "Want a career workspace of your own?",
-  "careerDescription": "CareerPilot is a private workspace that runs locally. Import your interview notes and projects, and use your own work to find the skills you need to practice. This portal draws on its learning material.",
-  "aboutCareerPilot": "Learn about CareerPilot",
+  "careerDescription": "InterviewBuddy is a private workspace that runs locally. Import your interview notes and projects, and use your own work to find the skills you need to practice. This portal draws on its learning material.",
+  "aboutInterviewBuddy": "Learn about InterviewBuddy",
   "backToSection": "← Back to {section}",
   "backToQuestions": "← Back to interview questions",
   "questionListDescription": "Public AI agent engineering interview questions with detailed answers",
@@ -110,7 +110,7 @@
   "articles": {
     "/about/": {
       "title": "About this portal",
-      "description": "What agent-interview.icu is, how it relates to CareerPilot, where its content comes from, and how to contribute."
+      "description": "What agent-interview.icu is, how it relates to InterviewBuddy, where its content comes from, and how to contribute."
     },
     "/guides/agent-evaluation/": {
       "title": "Getting started with agent evaluation",

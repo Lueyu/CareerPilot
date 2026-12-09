@@ -1,4 +1,4 @@
-# CareerPilot 已知短板与工业级差距清单
+# InterviewBuddy 已知短板与工业级差距清单
 
 > 审计日期：2026-11-27（二轮）；2026-11-28（三轮）；2026-11-29（四轮终审）；**2026-12-03 五轮工业级深水区复审（对照 `origin/dev` @ `c0f3cbc` 全量源码与 `docs/benchmarks/` 回执，覆盖第 0–4 波已落地 54/73 项的真实工业成色核查）**。
 > 交互版看板：`docs/known-issues/index.html`；施工时间线：`docs/known-issues/timeline.html`。由 `scripts/build_known_issues_page.py` 从本文件生成，**本文件是唯一事实源**，改动后重跑脚本同步网页。
@@ -433,7 +433,7 @@
 ### G11. Prometheus `/metrics` 独立 Worker 进程跨进程 LLM 指标聚合与权限收口（补齐 `G2` 盲区） `P1` `DONE`
 - **现状（已闭环）**：在 `ai/telemetry/metrics.py` 落地兼顾 Windows 本地与无状态容器的共享 PostgreSQL 跨进程聚合器，新增 `WORKER_LLM_DURATION_MS_SUM`、`WORKER_LLM_TTFT_MS_SUM`、`WORKER_LLM_TTFT_COUNT` 等 7 项 `careerpilot_worker_llm_*` 指标并在 Worker rollup 启用时保证 Web 计数零重复；`project_worker/loop.py` 在每类任务后/周期/停机均实时 flush；`/metrics` 升级 `require_developer_or_owner` + `Cache-Control: no-store`。真实双 OS 进程实测（`worker_pid != api_pid`，隔离 PG16，`docs/benchmarks/g11-multiprocess-metrics-20261207.json`）：7 项 `careerpilot_worker_llm_*` 全部非零、`zero_web_llm_double_count: true`，8 态鉴权/吊销矩阵（匿名 401、普通用户 403、Owner/Dev 200、吊销令牌 403 `DEV_TOKEN_REVOKED` / 吊销 Cookie 401）全绿。
 - **代码**：`server/app/ai/telemetry/metrics.py`；`server/app/api/deps.py`；`server/app/api/metrics.py`；`server/app/entrypoints/workers/project_worker/loop.py`；`server/acceptance/g11_multiprocess_metrics_verify.py`；`docs/benchmarks/g11-multiprocess-metrics-20261207.json`；`server/tests/test_g11_multiprocess_metrics.py`。
-- **为什么是问题**：CareerPilot 核心重型 LLM 任务（项目分析、批改、知识库索引）大量跑在独立 Worker 进程；Web 进程单机内存注册表会造成关键成本与错误率监控完全失明。
+- **为什么是问题**：InterviewBuddy 核心重型 LLM 任务（项目分析、批改、知识库索引）大量跑在独立 Worker 进程；Web 进程单机内存注册表会造成关键成本与错误率监控完全失明。
 - **目标方案**：评估对比 `PROMETHEUS_MULTIPROC_DIR` 共享目录与兼顾 Windows 本地/无状态容器的 PostgreSQL 增量聚合 Custom Collector + Web 进程实时 HTTP 直方图方案，落地跨进程指标汇总并对齐 `owner`/`developer` 权限门禁，通过真实 API + 独立 Worker 双进程联调验证非零暴露。
 
 ---

@@ -154,9 +154,9 @@ class Fixture:
 async def process_fixture(tmp_path, request):
     # This URL is set by conftest, which rejects a personal DB; do not read a
     # restored personal DB's settings or inherit live provider credentials.
-    url = make_url(os.environ['CAREERPILOT_TEST_DATABASE_URL'])
+    url = make_url(os.environ['INTERVIEWBUDDY_TEST_DATABASE_URL'])
     assert url.database.endswith('_test')
-    database = 'careerpilot_process_' + uuid4().hex[:14] + '_test'
+    database = 'interviewbuddy_process_' + uuid4().hex[:14] + '_test'
     options = dict(host=url.host, port=url.port or 5432, user=url.username, password=url.password)
     admin = await asyncpg.connect(database='postgres', **options)
     try:

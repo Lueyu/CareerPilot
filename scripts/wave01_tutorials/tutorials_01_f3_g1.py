@@ -119,8 +119,8 @@ SPECS_F3_G1 = [
                 "why_ask": "考察防呆安全设计（Safety by Construction）。",
                 "opening_line": "我们在代码入口做了双重硬熔断，想删错库都删不掉：",
                 "points": [
-                    "**自动建临时库**：标准入口 `run_isolated_tests.py` 每次自动生成一个带时间戳和随机数的 `careerpilot_suite_xxx_test` 临时库，跑完只删这个临时库。",
-                    "**库名后缀死锁**：测试夹具强制校验数据库名必须以 `_test` 结尾，一旦发现连的是正式库名（比如个人实例的 `careerpilot`），测试还没开始就直接抛异常退出。",
+                    "**自动建临时库**：标准入口 `run_isolated_tests.py` 每次自动生成一个带时间戳和随机数的 `interviewbuddy_suite_xxx_test` 临时库，跑完只删这个临时库。",
+                    "**库名后缀死锁**：测试夹具强制校验数据库名必须以 `_test` 结尾，一旦发现连的是正式库名（比如个人实例的 `interviewbuddy`），测试还没开始就直接抛异常退出。",
                 ],
             },
             {

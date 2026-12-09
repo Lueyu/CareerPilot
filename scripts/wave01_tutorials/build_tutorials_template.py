@@ -344,7 +344,7 @@ def render_tutorial(spec: dict, *, prev_spec: dict | None = None, next_spec: dic
     pager = f'<div class="pager">{pager_left}{pager_right}</div>'
 
     footer = (
-        "<footer>CareerPilot 专属技术老师精讲讲义 · 零外部依赖离线 HTML · "
+        "<footer>InterviewBuddy 专属技术老师精讲讲义 · 零外部依赖离线 HTML · "
         "每一处路径、函数名与机制均严格对应仓库 dev 分支真实源码</footer>"
     )
     return (

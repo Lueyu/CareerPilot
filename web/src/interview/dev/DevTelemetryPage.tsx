@@ -306,7 +306,7 @@ export default function DevTelemetryPage() {
       template: exportTemplate,
       model: modelFilter,
     });
-    return `curl -sS -H "X-Api-Token: $CAREERPILOT_OWNER_TOKEN" "${originBase}${path}" -o telemetry-brief.md`;
+    return `curl -sS -H "X-Api-Token: $INTERVIEWBUDDY_OWNER_TOKEN" "${originBase}${path}" -o telemetry-brief.md`;
   }, [originBase, days, includeParam, exportTemplate, modelFilter]);
 
   const singleCurlCmd = useMemo(() => {
@@ -317,7 +317,7 @@ export default function DevTelemetryPage() {
       include_similar: includeSimilar,
       include_prompt: includePrompt,
     });
-    return `curl -sS -H "X-Api-Token: $CAREERPILOT_OWNER_TOKEN" "${originBase}${path}" -o diag-${selectedDiagId}.md`;
+    return `curl -sS -H "X-Api-Token: $INTERVIEWBUDDY_OWNER_TOKEN" "${originBase}${path}" -o diag-${selectedDiagId}.md`;
   }, [originBase, selectedDiagId, layersParam, includeSimilar, includePrompt]);
 
   function toggleSlice(key: string) {
@@ -360,7 +360,7 @@ export default function DevTelemetryPage() {
         template: exportTemplate,
         model: modelFilter,
       });
-      triggerBlobDownload(blob, `careerpilot-telemetry-${days}d.json`);
+      triggerBlobDownload(blob, `interviewbuddy-telemetry-${days}d.json`);
       showToast("已开始下载脱敏 JSON 诊断包");
     } finally {
       setExportBusy(false);
@@ -425,7 +425,7 @@ export default function DevTelemetryPage() {
         <div className="cp-dev-topbar-left">
           <div className="cp-dev-brand">
             <BrandEmblem size={24} />
-            <span>CareerPilot Dev Telemetry</span>
+            <span>InterviewBuddy Dev Telemetry</span>
           </div>
           <span className="cp-dev-owner-badge">OWNER ONLY</span>
           <span className="cp-dev-path-tag">/dev/telemetry</span>

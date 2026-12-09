@@ -1,6 +1,6 @@
 # Eval Sample Repository: Distributed Payment Gateway
 
-A minimal deterministic Python service used by CareerPilot's Evaluation Golden Seed.
+A minimal deterministic Python service used by InterviewBuddy's Evaluation Golden Seed.
 
 ## Key Modules & Symbols
 - `gateway.py`: `PaymentSagaCoordinator`, `FencingLease`, `GATEWAY_P99_TARGET_MS = 38`, `AIMD_MAX_INFLIGHT = 4096`.

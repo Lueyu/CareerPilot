@@ -1,4 +1,4 @@
-"""Stdio entrypoint for CareerPilot's 5-tool MCP evidence server (`python -m app.entrypoints.mcp_evidence_server`)."""
+"""Stdio entrypoint for InterviewBuddy's 5-tool MCP evidence server (`python -m app.entrypoints.mcp_evidence_server`)."""
 from __future__ import annotations
 
 import asyncio

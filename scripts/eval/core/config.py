@@ -153,15 +153,12 @@ def resolve_google_api_key() -> str | None:
     return None
 
 
-def resolve_owner_token(token_env: str = "CAREERPILOT_OWNER_TOKEN") -> str | None:
+def resolve_owner_token(token_env: str = "INTERVIEWBUDDY_OWNER_TOKEN") -> str | None:
     load_runtime_env_sources()
-    val = os.environ.get(token_env, "").strip()
-    if val:
-        return val
-    if token_env != "CAREERPILOT_OWNER_TOKEN":
-        alt = os.environ.get("CAREERPILOT_OWNER_TOKEN", "").strip()
-        if alt:
-            return alt
+    for key in (token_env, "INTERVIEWBUDDY_OWNER_TOKEN", "CAREERPILOT_OWNER_TOKEN"):
+        val = os.environ.get(key, "").strip()
+        if val:
+            return val
     return None
 
 
@@ -188,16 +185,24 @@ def discover_target_base_url(
         return url, _should_use_insecure_ip_tls(url, ecs_path)
 
     if target == "local":
-        for env_key in ("CAREERPILOT_EVAL_BASE_URL", "CAREERPILOT_LOCAL_BASE_URL"):
+        for env_key in (
+            "INTERVIEWBUDDY_EVAL_BASE_URL",
+            "INTERVIEWBUDDY_LOCAL_BASE_URL",
+            "CAREERPILOT_EVAL_BASE_URL",
+            "CAREERPILOT_LOCAL_BASE_URL",
+        ):
             val = os.environ.get(env_key, "").strip()
             if val:
                 return val.rstrip("/"), False
         return "http://127.0.0.1:8000", False
 
     # target == "ecs"
-    env_url = os.environ.get("CAREERPILOT_RSI_BASE_URL", "").strip() or os.environ.get(
-        "CAREERPILOT_EVAL_BASE_URL", ""
-    ).strip()
+    env_url = (
+        os.environ.get("INTERVIEWBUDDY_RSI_BASE_URL", "").strip()
+        or os.environ.get("INTERVIEWBUDDY_EVAL_BASE_URL", "").strip()
+        or os.environ.get("CAREERPILOT_RSI_BASE_URL", "").strip()
+        or os.environ.get("CAREERPILOT_EVAL_BASE_URL", "").strip()
+    )
     if env_url:
         return env_url.rstrip("/"), _should_use_insecure_ip_tls(env_url, ecs_path)
 
@@ -227,7 +232,11 @@ def _should_use_insecure_ip_tls(url: str, ecs_path: Path) -> bool:
     parsed = urlparse(url)
     if parsed.scheme != "https" or not is_raw_ip_host(parsed.hostname):
         return False
-    if os.environ.get("CAREERPILOT_RSI_INSECURE_IP", "").strip().lower() in {"1", "true", "yes"}:
+    insecure_flag = (
+        os.environ.get("INTERVIEWBUDDY_RSI_INSECURE_IP", "").strip()
+        or os.environ.get("CAREERPILOT_RSI_INSECURE_IP", "").strip()
+    )
+    if insecure_flag.lower() in {"1", "true", "yes"}:
         return True
     if ecs_path.is_file():
         try:
@@ -286,7 +295,7 @@ class EvalRuntimeConfig:
     workspace_slug: str
     concurrency: int
     gateway_base_url: str
-    token_env: str = "CAREERPILOT_OWNER_TOKEN"
+    token_env: str = "INTERVIEWBUDDY_OWNER_TOKEN"
 
     @property
     def owner_token(self) -> str | None:

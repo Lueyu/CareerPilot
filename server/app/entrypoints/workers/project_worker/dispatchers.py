@@ -16,7 +16,7 @@ from app.domains.project.autopilot.config import CONSENT_VERSION, model_fingerpr
 from app.domains.project.context import project_kind
 from app.domains.project.memory import PROJECT_TYPES, active_project_memories
 
-log = logging.getLogger('careerpilot.project_worker')
+log = logging.getLogger('interviewbuddy.project_worker')
 
 def _pkg():
     return sys.modules[__package__]
@@ -149,7 +149,7 @@ async def execute_claim(claim, worker_id, factory=None, lease_seconds=45, heartb
     if active_stop is not None and active_stop.is_set():
         async with factory() as rel_session:
             await jobs.release_step(rel_session, claim)
-        get_logger('careerpilot.project_worker').info(
+        get_logger('interviewbuddy.project_worker').info(
             'project.step.released_on_shutdown',
             run_id=claim.run_id,
             step_id=claim.step_id,
@@ -182,7 +182,7 @@ async def execute_claim(claim, worker_id, factory=None, lease_seconds=45, heartb
         try:
             await run_with_lease(execute_and_publish(),renew,lease,heartbeat_seconds)
             if lease.applied:
-                get_logger('careerpilot.project_worker').info(
+                get_logger('interviewbuddy.project_worker').info(
                     'project.step.completed',
                     run_id=claim.run_id,
                     step_id=claim.step_id,

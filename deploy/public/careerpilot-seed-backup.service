@@ -1,12 +1,12 @@
 [Unit]
-Description=Back up the CareerPilot public beta database
+Description=Back up the InterviewBuddy public beta database
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-EnvironmentFile=/etc/careerpilot-seed/backup.conf
-ExecStart=/opt/careerpilot-seed/current/backup.sh
+EnvironmentFile=/etc/interviewbuddy-seed/backup.conf
+ExecStart=/opt/interviewbuddy-seed/current/backup.sh
 PrivateTmp=true
 UMask=0077

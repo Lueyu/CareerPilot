@@ -21,7 +21,8 @@ _SAPI_PLAIN_TEXT = 16  # SVSFIsNotXML
 _MANDARIN_LOCALES = ("804", "1004", "404")  # zh-CN, zh-SG, zh-TW
 _SYNTHESIS_TIMEOUT = 120
 _MAX_SYNTHESIS_TIMEOUT = 2400
-_MODEL_DIR_ENV = "CAREERPILOT_PODCAST_MODEL_DIR"
+_MODEL_DIR_ENV = "INTERVIEWBUDDY_PODCAST_MODEL_DIR"
+_LEGACY_MODEL_DIR_ENV = "CAREERPILOT_PODCAST_MODEL_DIR"
 _DEFAULT_MODEL_DIR = Path(__file__).resolve().parents[4] / "personal/models/kokoro-int8-multi-lang-v1_1"
 # Voice indices in the sherpa-onnx v1.1-zh export.
 _KOKORO_SPEAKERS = {"zh": 3, "en": 0}
@@ -165,7 +166,7 @@ def _speech_phrases(text: str, language: str) -> Iterable[tuple[str, int, str]]:
 
 
 def _kokoro(text: str, language: str) -> tuple[Iterable[bytes], int] | None:
-    directory = Path(os.environ.get(_MODEL_DIR_ENV) or _DEFAULT_MODEL_DIR).expanduser().resolve()
+    directory = Path(os.environ.get(_MODEL_DIR_ENV) or os.environ.get(_LEGACY_MODEL_DIR_ENV) or _DEFAULT_MODEL_DIR).expanduser().resolve()
     if not (
         all((directory / file).is_file() for file in _MODEL_FILES)
         and (directory / "espeak-ng-data").is_dir()

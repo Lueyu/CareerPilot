@@ -1,6 +1,6 @@
-# CareerPilot 协作指引
+# InterviewBuddy 协作指引
 
-CareerPilot 帮助 AI 工程师在本地用真实作答找出差距，按失分项学习，再以独立新题验证改进。维护时优先保护个人数据、评分证据和项目归因。
+InterviewBuddy 帮助 AI 工程师在本地用真实作答找出差距，按失分项学习，再以独立新题验证改进。维护时优先保护个人数据、评分证据和项目归因。
 
 ## 选择工作方法
 
@@ -10,7 +10,7 @@ CareerPilot 帮助 AI 工程师在本地用真实作答找出差距，按失分�
 - [project-delivery](.agents/skills/project-delivery/SKILL.md) 用于实现已在授权范围内的改进、运行验收并提供本地预览。
 - [workflow-retro](.agents/skills/workflow-retro/SKILL.md) 用于依据交付证据和用户反馈改进后续工作方法。
 
-已明确的任务可直接进入交付，按需要补查证据。启用 poteto-mode 时沿用当前会话的 playbook 和模型路由，以上技能补充 CareerPilot 的项目约束、验收入口和本地交付边界。
+已明确的任务可直接进入交付，按需要补查证据。启用 poteto-mode 时沿用当前会话的 playbook 和模型路由，以上技能补充 InterviewBuddy 的项目约束、验收入口和本地交付边界。
 
 处理睡前建议或用户回复的建议编号时，先查[晚间审批账本](docs/agent/nightly.md)。用户采纳后，按依赖和优先级实施。每项创建单独的 PR，验证和审核通过后合入对应仓库的 `dev`。两套本地应用按各自的 `dev` 提交部署，并在晨报中给出体验入口。
 

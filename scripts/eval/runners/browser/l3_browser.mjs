@@ -359,7 +359,7 @@ async function main() {
   const webUrl = args['web-url'] || 'http://127.0.0.1:5173';
   const route = args.route || '/chat';
   const workspace = args.workspace || 'eval-golden';
-  const token = process.env.CAREERPILOT_OWNER_TOKEN || '';
+  const token = process.env.INTERVIEWBUDDY_OWNER_TOKEN || process.env.CAREERPILOT_OWNER_TOKEN || '';
   const scenarioId = args['scenario-id'] || 'SC-UI';
   const shotsDir = args['screenshots-dir'] || '';
   const checkThemeToggle = Boolean(args['check-theme']);

@@ -194,7 +194,8 @@ def backup_receipt(cfg, at):
         return unknown('backup', at, 'backup_not_configured')
     try:
         manifest = _read_json(Path(cfg.backup_receipt), min(.2, cfg.collection_timeout_seconds / 2))
-        if (manifest['owner'] != 'careerpilot-encrypted-backup-v1' or type(manifest['version']) is not int
+        if (manifest['owner'] not in ('interviewbuddy-encrypted-backup-v1', 'careerpilot-encrypted-backup-v1')
+                or type(manifest['version']) is not int
                 or manifest['version'] != 1 or manifest['owner_id'] != cfg.backup_owner_id
                 or manifest['source_database'] != cfg.backup_database
                 or manifest['status'] != 'ENCRYPTED_LOCAL_VERIFIED'

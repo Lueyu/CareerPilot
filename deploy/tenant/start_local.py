@@ -91,7 +91,7 @@ async def environment(args):
         if not all(model.get(k) for k in ("model", "api_key", "base_url")):
             raise ValueError("The personal model is not configured")
         env.update(SEED_MODEL_NAME=model["model"], SEED_MODEL_KEY=model["api_key"], SEED_MODEL_BASE_URL=model["base_url"],
-                   SEED_MODEL_PROVIDER_LABEL="CareerPilot · " + model["model"])
+                   SEED_MODEL_PROVIDER_LABEL="InterviewBuddy · " + model["model"])
         if "MODEL_LOCAL_ORIGINS" not in settings:
             env["MODEL_LOCAL_ORIGINS"] = json.dumps(get_settings().model_local_origins)
         flash = profile(model, "flash")

@@ -435,7 +435,7 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                     listener.set()
             _release_channel(message_id, channel)
         await asyncio.gather(heartbeat, return_exceptions=True)
-        get_logger("careerpilot.study_chat").info(
+        get_logger("interviewbuddy.study_chat").info(
             "study.reply.finished",
             message_id=message_id,
             attempt=attempt,

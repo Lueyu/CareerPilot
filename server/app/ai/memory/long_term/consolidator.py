@@ -80,7 +80,7 @@ class _ConsolidationBatch(BaseModel):
 
 
 MEMORY_CONSOLIDATOR_SYSTEM = (
-    "You are CareerPilot's Memory 2.0 autonomous curator (inspired by Mem0 / Letta / Graphiti).\n"
+    "You are InterviewBuddy's Memory 2.0 autonomous curator (inspired by Mem0 / Letta / Graphiti).\n"
     "Save ONLY high-value, cross-session facts belonging to 4 durable classes:\n"
     "1. Capability & Blindspot Evolution (`KnowledgeGapSignal`, `Feedback`): concrete technical blindspots exposed "
     "in Q&A/Grill, OR verified mastery upgrades that SUPERSEDE (`action=UPDATE` with `target_memory_id` or shared `slot_key`) "

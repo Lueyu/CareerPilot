@@ -171,7 +171,7 @@ def test_rsi_cli_pull_cursor_triage_cooldown_promote_and_ledger(tmp_path: Path, 
     received_queries: list[dict[str, list[str]]] = []
 
     sample_bundle = {
-        "schema": "careerpilot.rsi_pull_bundle.v1",
+        "schema": "interviewbuddy.rsi_pull_bundle.v1",
         "next_cursor": "2026-12-04T09:30:00+00:00",
         "current_release_sha": "abc1234",
         "redacted": True,
@@ -225,7 +225,7 @@ def test_rsi_cli_pull_cursor_triage_cooldown_promote_and_ledger(tmp_path: Path, 
     thread.start()
 
     secret_token = "cp-owner-secret-token-never-print-me"
-    monkeypatch.setenv("CAREERPILOT_OWNER_TOKEN", secret_token)
+    monkeypatch.setenv("INTERVIEWBUDDY_OWNER_TOKEN", secret_token)
     runs_dir = tmp_path / "rsi_runs"
     ledger_path = tmp_path / "ledger.jsonl"
     dev_cases_path = tmp_path / "dev_cases.jsonl"
@@ -527,6 +527,7 @@ def test_m5_serial_batch_queue_distinct_domains_budget_and_report_template(tmp_p
 
 def test_m5_unfiled_icp_direct_ip_discovery_and_local_secrets_autoload(tmp_path: Path, monkeypatch):
     """Unfiled ICP ECS configs resolve to https://publicIp:port and local gitignored secrets fill unset env only."""
+    monkeypatch.delenv("INTERVIEWBUDDY_RSI_BASE_URL", raising=False)
     monkeypatch.delenv("CAREERPILOT_RSI_BASE_URL", raising=False)
     ecs_cfg = tmp_path / "ecs-cloud.local.json"
     ecs_cfg.write_text(

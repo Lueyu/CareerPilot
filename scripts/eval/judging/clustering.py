@@ -431,7 +431,7 @@ def finalize_run(
     )
 
     md_lines = [
-        f"# CareerPilot Eval Report — `{run_id}`",
+        f"# InterviewBuddy Eval Report — `{run_id}`",
         "",
         f"- **Tier**: `{run_summary['tier']}` | **Target**: `{run_summary['target']}` | **Judge**: `{run_summary['judge_mode']}` | **Status**: `{run_summary['status']}`",
         f"- **pass@1**: `{pass_at_1}` | **pass^3**: `{pass_pow_3}` | **Flakiness**: `{flakiness_rate}`",

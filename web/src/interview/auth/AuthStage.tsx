@@ -27,10 +27,10 @@ export default function AuthStage({ children }: { children: ReactNode }) {
       <div className="cp-auth-blueprint-arc" aria-hidden="true" />
       <div className="cp-auth-split">
         {/* Left 56% Brand Optical Stage */}
-        <section className="cp-auth-stage" aria-label={text('CareerPilot 产品介绍', 'CareerPilot overview')}>
+        <section className="cp-auth-stage" aria-label={text('InterviewBuddy 产品介绍', 'InterviewBuddy overview')}>
           <div className="cp-auth-brand-row">
             <BrandEmblem size={36} />
-            <span className="cp-auth-brand-name">CareerPilot</span>
+            <span className="cp-auth-brand-name">InterviewBuddy</span>
             <span className="cp-auth-version-pill">
               {text('v4.7 · 实证进阶工作台', 'v4.7 · Evidence Workbench')}
             </span>
@@ -129,7 +129,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
           <div className="cp-auth-topbar">
             <div className="cp-auth-mobile-brand">
               <BrandEmblem size={28} />
-              <span>CareerPilot</span>
+              <span>InterviewBuddy</span>
             </div>
 
             <div className="cp-auth-util-group">

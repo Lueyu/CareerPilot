@@ -163,7 +163,7 @@ if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, '/')}`) {
   runBrowserPersonaProbe({
     webUrl: args['web-url'] || 'http://127.0.0.1:5173',
     workspace: args.workspace || 'eval-golden',
-    token: process.env.CAREERPILOT_OWNER_TOKEN || '',
+    token: process.env.INTERVIEWBUDDY_OWNER_TOKEN || process.env.CAREERPILOT_OWNER_TOKEN || '',
     personaId: args['persona-id'] || 'P-01',
     utterances,
     viewportWidth: Number(args.width || 1440),

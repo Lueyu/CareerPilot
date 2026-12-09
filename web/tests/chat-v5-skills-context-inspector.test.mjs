@@ -321,7 +321,7 @@ test("Add Context reflects live multimodal status bar, offers local docs/folder/
       view.root.findByProps({ "data-testid": "composer-tool-star" }).props.onClick();
     });
     await act(async () => {
-      view.root.findByProps({ "aria-label": "聊天输入" }).props.onChange({ target: { value: "拷打 CareerPilot 并精修回答" } });
+      view.root.findByProps({ "aria-label": "聊天输入" }).props.onChange({ target: { value: "拷打 InterviewBuddy 并精修回答" } });
     });
     await act(async () => {
       view.root.findByProps({ className: "ia-chat-composer-box" }).props.onSubmit({ preventDefault() {} });
@@ -725,7 +725,7 @@ test("Dynamic Empty-State Hero adapts between cold-start /profile CTA and person
         today_tasks: [{ id: 1, title: "完成 RAG 混合检索压测复盘", est_minutes: 25 }],
       });
     }
-    return Response.json({ items: [{ id: 1, name: "CareerPilot" }] });
+    return Response.json({ items: [{ id: 1, name: "InterviewBuddy" }] });
   };
 
   const warmRouter = createMemoryRouter([{ path: "/chat", element: h(ChatWorkspace) }], { initialEntries: ["/chat"] });

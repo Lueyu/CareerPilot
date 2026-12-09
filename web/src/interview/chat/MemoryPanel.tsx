@@ -737,7 +737,7 @@ export function MemoryPanel({
           <textarea
             className="ia-memory-textarea"
             rows={2}
-            placeholder={label("例如：我是王猎宇，CareerPilot 开发者；回答直接给结论", "e.g. I am the developer of CareerPilot; keep replies direct")}
+            placeholder={label("例如：我是王猎宇，InterviewBuddy 开发者；回答直接给结论", "e.g. I am the developer of InterviewBuddy; keep replies direct")}
             value={addContent}
             disabled={addSaving}
             onChange={(e) => setAddContent(e.target.value)}

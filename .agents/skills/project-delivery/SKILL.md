@@ -1,6 +1,6 @@
 ---
 name: project-delivery
-description: 当 CareerPilot 已有明确需求或已选定改进，需要在本地实现、验收和提供预览时使用。
+description: 当 InterviewBuddy 已有明确需求或已选定改进，需要在本地实现、验收和提供预览时使用。
 ---
 
 # 项目交付

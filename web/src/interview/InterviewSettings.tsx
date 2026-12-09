@@ -184,7 +184,7 @@ function AccountForm({ label }: { label: Label }) {
       const url = URL.createObjectURL(archive);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = "careerpilot-workspace.json";
+      anchor.download = "interviewbuddy-workspace.json";
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1_000);
     } catch (reason) {

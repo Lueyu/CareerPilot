@@ -1,9 +1,9 @@
 {
-  "name": "careerpilot-web",
+  "name": "interviewbuddy-web",
   "private": true,
   "version": "3.0.0",
   "type": "module",
-  "description": "CareerPilot 前端（依据 Figma 设计稿重写）",
+  "description": "InterviewBuddy 前端（依据 Figma 设计稿重写）",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

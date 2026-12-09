@@ -1,11 +1,11 @@
-[CmdletBinding(SupportsShouldProcess)]
+﻿[CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)][ValidateRange(1, 2147483647)][int]$PullRequest,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$TestedSha
 )
 
 $ErrorActionPreference = 'Stop'
-$repo = 'Lueyu/CareerPilot'
+$repo = 'Lueyu/InterviewBuddy'
 $TestedSha = $TestedSha.ToLowerInvariant()
 
 function Read-GitHub([string]$Path) {

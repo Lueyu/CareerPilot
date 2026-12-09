@@ -10,7 +10,7 @@
 
 可选方案是把查询、恢复检查和异常策略复制到两个入口。这样少一个模块，却增加两套政策漂移的机会。这里选择共享的小函数，复用既有 SessionLocal 和恢复闸，不另建健康状态缓存。仅预期的 SQLAlchemy、asyncpg、操作系统连接、超时和 RecoveryBlocked 异常转换为安全 503。任务取消和程序错误继续传播。
 
-个人 Compose、公开 Compose 和租户生成 API 探针改用 readiness。worker 继续依赖 API 的 service_healthy，不反向成为 API 就绪条件。公开探针仍携带正确 Host，客户端超时 2 秒，Docker 超时 3 秒。个人 Docker 超时保持 3 秒。本地 Nginx、候选预览 Nginx 和公开 Caddy 为探针精确反代，避免 SPA 的 HTML 200 冒充健康。候选预览仅改变 CareerPilot 检查路径，Squabble 仍用原路径。
+个人 Compose、公开 Compose 和租户生成 API 探针改用 readiness。worker 继续依赖 API 的 service_healthy，不反向成为 API 就绪条件。公开探针仍携带正确 Host，客户端超时 2 秒，Docker 超时 3 秒。个人 Docker 超时保持 3 秒。本地 Nginx、候选预览 Nginx 和公开 Caddy 为探针精确反代，避免 SPA 的 HTML 200 冒充健康。候选预览仅改变 InterviewBuddy 检查路径，Squabble 仍用原路径。
 
 数据库可查询只证明本次会话能够完成两项检查，不证明全部业务表、worker、队列、供应商、SMTP 或付费额度健康。Docker unhealthy 是状态；unless-stopped 不会因此自动重启正在运行的容器。depends_on 主要约束启动顺序，不是持续摘流。正式环境还需由反代或编排器消费 readiness，并为 liveness 单独配置适当的恢复策略。
 

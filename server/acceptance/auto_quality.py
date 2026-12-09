@@ -1,4 +1,4 @@
-"""Score CareerPilot's production Auto policy and project evidence offline."""
+"""Score InterviewBuddy's production Auto policy and project evidence offline."""
 from __future__ import annotations
 
 import argparse

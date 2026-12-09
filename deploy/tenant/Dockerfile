@@ -1,4 +1,4 @@
-# CareerPilot 后端 API — local-first 单机部署
+# InterviewBuddy 后端 API — local-first 单机部署
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 \

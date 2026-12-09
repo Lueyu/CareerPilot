@@ -2088,8 +2088,8 @@ function Conversation({
                     <p>
                       {isColdStart
                         ? label(
-                            "导入简历、GitHub 项目或目标 JD，CareerPilot 会立即生成针对你的追问与出卷基准。",
-                            "Import your resume, GitHub repo, or target JD so CareerPilot tailors every drill and interview.",
+                            "导入简历、GitHub 项目或目标 JD，InterviewBuddy 会立即生成针对你的追问与出卷基准。",
+                            "Import your resume, GitHub repo, or target JD so InterviewBuddy tailors every drill and interview.",
                           )
                         : label(
                             "按 / 调出 11 项面试 Agent 技能，或按 @ 挂载项目、题库与外部链接开始训练。",

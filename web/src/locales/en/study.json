@@ -216,7 +216,7 @@
   "explainedQuestionCount": "Questions explained: {explained} of {total}",
   "explanation": "Explanation",
   "exponentialBackoff": "Use exponential backoff",
-  "externalAssistanceNotCollected": "Outside assistance has yet to be reported (NOT_COLLECTED). CareerPilot records known in-app exposure and earlier answers, which cannot establish that the answer was entirely unaided.",
+  "externalAssistanceNotCollected": "Outside assistance has yet to be reported (NOT_COLLECTED). InterviewBuddy records known in-app exposure and earlier answers, which cannot establish that the answer was entirely unaided.",
   "failed": "Failed",
   "failedQuestionsList": "Questions that failed scoring: {questions}.",
   "failureCount": "Number of failures",

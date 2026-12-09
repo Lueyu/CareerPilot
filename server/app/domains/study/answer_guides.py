@@ -26,7 +26,7 @@ class Comparison(BaseModel):
 
 
 class ProjectExample(BaseModel):
-    name: Literal["AIDR", "Squabble", "CareerPilot"]
+    name: Literal["AIDR", "Squabble", "InterviewBuddy"]
     anchor: Text
     application: Text
 

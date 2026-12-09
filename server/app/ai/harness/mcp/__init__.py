@@ -1,4 +1,4 @@
-"""Standard MCP Server/Client decoupling for CareerPilot's 5 read-only evidence tools (R3)."""
+"""Standard MCP Server/Client decoupling for InterviewBuddy's 5 read-only evidence tools (R3)."""
 from app.ai.harness.mcp.client import McpEvidenceClient, get_default_mcp_client
 from app.ai.harness.mcp.gateway import (
     MCP_EVIDENCE_TOOL_NAMES,

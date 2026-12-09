@@ -1,6 +1,6 @@
 """工作空间与用户。
 
-CareerPilot 是多租户系统: 所有业务数据都挂在 workspace 下,
+InterviewBuddy 是多租户系统: 所有业务数据都挂在 workspace 下,
 API 层通过依赖注入强制 workspace 过滤(应用层隔离; 生产可叠加 PostgreSQL RLS)。
 """
 from datetime import datetime

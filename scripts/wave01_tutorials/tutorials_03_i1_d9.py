@@ -117,7 +117,7 @@ def normalize_workflow(raw: object) -> dict | None:
         "pr_info": "PR #76 → dev (31a7bd9)",
         "one_line_soul": "大模型给考生打分时必须从考生原话里摘出「呈堂证供」：我们写了一把带坐标反查的精密标尺，既允许跨行、全半角标点和合理的 `...` 省略号，又死死拦住只引一个 `'的'` 字凑数的假证据，而且一旦证据造假立刻拒出假成绩！",
         "reassurance": "欢迎来到第 1 波核心重头戏！别怕，D9 的原理特别好玩，就像当包青天审案核对证词录音。这一篇里藏着两个面试官听到会拍大腿叫绝的设计：**第一，怎么把标点空格全扒光比对之后，还能精准找回原话在第几个字到第几个字？第二，为什么我们打死也不用「编辑距离模糊匹配」？** 把这两点听懂，评估题你稳拿高分！",
-        "map_position": "在 CareerPilot 的灵魂模块「双轨考卷评分引擎（`assessment_rubric.py`）」里，大模型判卷官输出分数后，必须先过 D9 这道铁面无私的「证物核验关」，核验通过才准落库算分。",
+        "map_position": "在 InterviewBuddy 的灵魂模块「双轨考卷评分引擎（`assessment_rubric.py`）」里，大模型判卷官输出分数后，必须先过 D9 这道铁面无私的「证物核验关」，核验通过才准落库算分。",
         "svg_diagram": """
 <svg viewBox="0 0 880 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="D9 证物核验四步闯关图">
   <rect x="10" y="10" width="860" height="270" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>

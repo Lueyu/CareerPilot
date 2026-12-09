@@ -351,7 +351,7 @@ async def seed_eval_workspace(
                     part=1,
                     title="Episode 1 · 受限 ReAct 工程实践",
                     status="draft",
-                    script="【主播】欢迎收听 CareerPilot Eval 黄金播客占位脚本：受限 ReAct 应设置预算上限并隔离写提案。",
+                    script="【主播】欢迎收听 InterviewBuddy Eval 黄金播客占位脚本：受限 ReAct 应设置预算上限并隔离写提案。",
                     duration_seconds=45.0,
                     position_seconds=0.0,
                 )

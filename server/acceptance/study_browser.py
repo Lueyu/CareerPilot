@@ -208,7 +208,7 @@ def main():
         print(f"READY: PostgreSQL create permission; {config['provider']} / {config['model']}; study files and ports")
         return
 
-    database = f"careerpilot_study_{uuid4().hex[:12]}_test"
+    database = f"interviewbuddy_study_{uuid4().hex[:12]}_test"
     target = original_url.set(database=database)
     token = uuid4().hex
     preferred = Path(os.environ.get("STUDY_ACCEPTANCE_OUTPUT", ROOT / ".tmp/study-acceptance"))

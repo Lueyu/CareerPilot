@@ -1,9 +1,9 @@
 ---
 name: rsi-flywheel
-description: Run one disciplined CareerPilot Agent Recursive Self-Improvement (RSI) optimization cycle—or a serial multi-domain batch queue—using redacted ECS/local telemetry, cooldown-aware triage, isolated Git branch patches, anti-fake real-LLM offline gates, dual-ledger tracking, mandatory human-readable Chinese optimization reports, and natural-tone publishing to Lueyu's personal site (/evolution). Trigger when the user asks to run an RSI cycle, optimize all failing metrics in order, triage bad cases, evolve prompts/RAG/ReAct/routing safely, or publish RSI changes to the personal webpage.
+description: Run one disciplined InterviewBuddy Agent Recursive Self-Improvement (RSI) optimization cycle—or a serial multi-domain batch queue—using redacted ECS/local telemetry, cooldown-aware triage, isolated Git branch patches, anti-fake real-LLM offline gates, dual-ledger tracking, mandatory human-readable Chinese optimization reports, and natural-tone publishing to Lueyu's personal site (/evolution). Trigger when the user asks to run an RSI cycle, optimize all failing metrics in order, triage bad cases, evolve prompts/RAG/ReAct/routing safely, or publish RSI changes to the personal webpage.
 ---
 
-# CareerPilot Agent RSI Flywheel SOP
+# InterviewBuddy Agent RSI Flywheel SOP
 
 ## Hard Guardrails (NEVER Violate)
 1. **Single-variable hypothesis per branch**: Only mutate ONE domain (`prompt`, `react`, `rag`, `routing`, `workflow`, `scoring`, `bugfix` — 1 error fingerprint per PR, or `feedback` — 1 cohesive user suggestion/feedback item per PR) per branch/PR so attribution stays clean. In batch mode, run distinct domains/items **serially on separate branches from `origin/dev`** — never mix unrelated domains into one PR.
@@ -11,19 +11,19 @@ description: Run one disciplined CareerPilot Agent Recursive Self-Improvement (R
 3. **Cooldown & incremental-resolution lock**: NEVER pick a domain whose last run in `docs/rsi/ledger.jsonl` was `ROLLED_BACK` or whose last 2 consecutive runs were `DISCARDED` (and in `bugfix` / `feedback` tracks, enforce the same cooldown lock per `error_fingerprint` / `feedback_key`, AND NEVER re-fix any feedback item already marked `RESOLVED`/`PROMOTED`/`DISMISSED` in DB or `KEEP` in `docs/rsi/ledger.jsonl`), unless the user explicitly overrides with a written root-cause analysis.
 4. **Anti-fake offline gate**:
    - **AI quality domains (`prompt`, `react`, `rag`, `routing`, `workflow`, `scoring`)**: NEVER mark a cycle `KEEP` using `selftest`, `synthetic_transport=True`, or `llm_calls=0`. Only real LLM evaluations passing `server/acceptance/rsi_gate.py` within the two-tier spend cap (`--tier fast` ≤ ¥15 / `--tier full` ≤ ¥50) and UTC+8 daily cap (`≤ ¥200/day`) are eligible.
-   - **Deterministic engineering bugfix domain (`bugfix`)**: Use `python scripts/rsi/rsi_cli.py bugfix-gate` (`careerpilot.rsi_bugfix_gate_result.v1`), which mandates a verified **Red → Green** reproduction test (failing BEFORE patch with `exit_code != 0` and `tests_run >= 1`, passing AFTER patch), a passing regression suite, and frontend `typecheck` + `npm test` whenever `web/` changes.
+   - **Deterministic engineering bugfix domain (`bugfix`)**: Use `python scripts/rsi/rsi_cli.py bugfix-gate` (`interviewbuddy.rsi_bugfix_gate_result.v1`), which mandates a verified **Red → Green** reproduction test (failing BEFORE patch with `exit_code != 0` and `tests_run >= 1`, passing AFTER patch), a passing regression suite, and frontend `typecheck` + `npm test` whenever `web/` changes.
 5. **Blind holdout firewall & anti-leakage**: NEVER open, read, or quote `server/acceptance/rsi_regression/blind/cases.jsonl` when diagnosing or editing code. Only consume aggregate `blind_summary` numbers from `rsi_gate.py`, and pass `--prompt-diff-file` on prompt edits so one-way n-gram anti-leakage runs automatically.
 6. **Merge & deploy gate**: Work strictly on an isolated `rsi/<run-id>-<domain>` branch. By default for AI-quality runs, NEVER merge to `dev`, push unapproved releases, or deploy to ECS without explicit human confirmation. **Owner-Authorized Autonomous Exceptions**:
-   - **Pre-Launch AI Batch Mode**: while CareerPilot is not publicly launched AND the owner explicitly authorizes unattended continuous runs in the current session, the agent may auto-merge `KEEP` PRs serially into `dev`, promote `dev → master`, and deploy to ECS guarded by Watchdog.
+   - **Pre-Launch AI Batch Mode**: while InterviewBuddy is not publicly launched AND the owner explicitly authorizes unattended continuous runs in the current session, the agent may auto-merge `KEEP` PRs serially into `dev`, promote `dev → master`, and deploy to ECS guarded by Watchdog.
    - **Mode C (`bugfix` Track — Owner-Approved End-to-End Ship Policy)**: Once a genuine Message Center / system error bugfix passes `bugfix-gate` (`verdict == "KEEP"`), commits the mandatory 3-part Chinese report & `docs/rsi/ledger.jsonl` entry (with `error_fingerprint`), and passes GitHub CI checks 100%, auto-merge the PR into `dev`, register `release/owner-tested-dev` for the final `dev` SHA, promote `dev → master`, and deploy to ECS via the `ecs-cloud-deploy` pipeline guarded by the 2-minute Watchdog auto-rollback.
-7. **Zero secrets in files/logs**: Pass Owner Token through `$env:CAREERPILOT_OWNER_TOKEN` or gitignored `personal/rsi-secrets.local.env` (auto-loaded by `rsi_cli.py`, never printed). Never paste tokens or raw user PII into reports, fixtures, or commits.
+7. **Zero secrets in files/logs**: Pass Owner Token through `$env:INTERVIEWBUDDY_OWNER_TOKEN` or gitignored `personal/rsi-secrets.local.env` (auto-loaded by `rsi_cli.py`, never printed). Never paste tokens or raw user PII into reports, fixtures, or commits.
 
 ---
 
 ## Mode A: Single-Cycle 6-Step Execution Loop
 
 ### Step 1: Pull Redacted Telemetry & Bad Cases
-Ensure `$env:CAREERPILOT_OWNER_TOKEN` is set in the shell (never print it), then pull incrementally from ECS (auto-discovered from `personal/ecs-cloud.local.json`) or `--base-url http://127.0.0.1:8000`:
+Ensure `$env:INTERVIEWBUDDY_OWNER_TOKEN` is set in the shell (never print it), then pull incrementally from ECS (auto-discovered from `personal/ecs-cloud.local.json`) or `--base-url http://127.0.0.1:8000`:
 ```powershell
 python scripts/rsi/rsi_cli.py pull --days 14 --limit 50
 ```
@@ -209,7 +209,7 @@ Every completed RSI run (and chat handoff summary) MUST include these 3 sections
 
 ## Personal Website Evolution Log Publishing Guide (`lueyu.github.io/evolution`)
 
-CareerPilot's public self-evolution column lives as a standalone route (`/evolution`) in `D:\personal-webpage\lueyu.github.io` (separate from `/blog`). Whenever a `KEEP` optimization (or major RSI platform/enabler fix) lands on `dev`/`master` and ECS, keep the webpage in sync using the rules below.
+InterviewBuddy's public self-evolution column lives as a standalone route (`/evolution`) in `D:\personal-webpage\lueyu.github.io` (separate from `/blog`). Whenever a `KEEP` optimization (or major RSI platform/enabler fix) lands on `dev`/`master` and ECS, keep the webpage in sync using the rules below.
 
 ### 1. Data & File Touchpoints
 - **Primary data file**: `D:\personal-webpage\lueyu.github.io\src\lib\evolutionLogs.ts`

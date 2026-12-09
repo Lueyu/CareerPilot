@@ -1,4 +1,4 @@
-"""Dedicated application for the publicly registered edition of CareerPilot."""
+"""Dedicated application for the publicly registered edition of InterviewBuddy."""
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -42,7 +42,7 @@ async def initialize_public_database():
     configured = os.environ.get("DATABASE_URL")
     if not configured or make_url(configured) != engine.url:
         raise RuntimeError("Public mode requires an explicit, dedicated DATABASE_URL")
-    if not engine.url.password or engine.url.password in {"careerpilot_dev", "postgres"}:
+    if not engine.url.password or engine.url.password in {"interviewbuddy_dev", "careerpilot_dev", "postgres"}:
         raise RuntimeError("Configure independent public database credentials")
     async with engine.begin() as db:
         await db.execute(text("SELECT pg_advisory_xact_lock(725806111)"))
@@ -114,7 +114,7 @@ async def lifespan(application):
         await engine.dispose()
 
 
-app = FastAPI(title="CareerPilot", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="InterviewBuddy", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 install_error_handlers(app, public=True)
 app.add_middleware(ApiRateLimitMiddleware, registered=True)
 app.add_middleware(public_auth.PublicOriginGuard)
@@ -167,12 +167,12 @@ if ops_eval is not None:
 
 @app.get("/healthz")
 async def health():
-    return {"ok": True, "service": "careerpilot-public"}
+    return {"ok": True, "service": "interviewbuddy-public"}
 
 
 @app.get("/readyz")
 async def ready():
-    return await readiness_response("careerpilot-public")
+    return await readiness_response("interviewbuddy-public")
 
 
 app.include_router(metrics_api.router)

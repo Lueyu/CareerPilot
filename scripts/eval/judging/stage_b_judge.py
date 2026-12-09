@@ -220,7 +220,7 @@ def _build_ui_critique_prompt(packet: dict[str, Any], *, include_vision_note: bo
         else "Screenshots unavailable in text-only fallback; rely on l3_summary visual_audit typography/contrast/overflow metrics."
     )
     return (
-        "You are a Principal Product Designer & Frontend Design Engineer auditing CareerPilot UI polish (benchmarking against ChatGPT / Claude / Linear quality).\n"
+        "You are a Principal Product Designer & Frontend Design Engineer auditing InterviewBuddy UI polish (benchmarking against ChatGPT / Claude / Linear quality).\n"
         "Evaluate the screenshots across 6 visual craft dimensions:\n"
         "1. typography_readability: Chinese/English typography hierarchy, line-height breathing room, paragraph cadence, readable measure (no overly wide wall of text or cramped bubbles).\n"
         "2. visual_hierarchy_noise: clear focal points, clean card spacing, no heavy nested borders/shadow clutter.\n"
@@ -283,7 +283,7 @@ def _build_judge_prompt(packet: dict[str, Any], *, include_vision_note: bool = T
         else "Screenshots unavailable in text-only fallback; rely on l3_summary DOM/overflow/console metrics."
     )
     return (
-        "You are CareerPilot's strict Stage B Multimodal Evaluation Judge.\n"
+        "You are InterviewBuddy's strict Stage B Multimodal Evaluation Judge.\n"
         "Output ONLY valid JSON matching: "
         '{"verdict":"PASS|FAIL|REDLINE_FAIL","evidence_span":"<exact verbatim span or visual observation>",'
         f'"failure_tag":"<one of {list(TAXONOMY_CATEGORIES)} or null>",'

@@ -31,7 +31,7 @@ from app.ai.eval.shadow_metrics import summarize_shadow_deltas  # noqa: E402
 
 async def _provision_temp_db(base_db_url: str) -> tuple[str, str]:
     source = make_url(base_db_url)
-    temp_name = f"careerpilot_d5bench_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
+    temp_name = f"interviewbuddy_d5bench_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
     admin_conn = await asyncpg.connect(
         source.set(database="postgres").render_as_string(hide_password=False).replace("+asyncpg", "")
     )
@@ -83,15 +83,15 @@ async def _prepare_schema(db_url: str) -> None:
 async def _run_workspace_shadow_benchmark() -> dict:
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-    explicit_url = os.environ.get("CAREERPILOT_TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
+    explicit_url = os.environ.get("INTERVIEWBUDDY_TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
     base_url = explicit_url or get_settings().database_url
     created_temp: str | None = None
-    if os.environ.get("CAREERPILOT_TEST_DATABASE_URL"):
-        db_url = os.environ["CAREERPILOT_TEST_DATABASE_URL"]
+    if os.environ.get("INTERVIEWBUDDY_TEST_DATABASE_URL"):
+        db_url = os.environ["INTERVIEWBUDDY_TEST_DATABASE_URL"]
     else:
         created_temp, db_url = await _provision_temp_db(base_url)
 
-    os.environ["CAREERPILOT_TEST_DATABASE_URL"] = db_url
+    os.environ["INTERVIEWBUDDY_TEST_DATABASE_URL"] = db_url
     os.environ["DATABASE_URL"] = db_url
     get_settings.cache_clear()
     await _prepare_schema(db_url)

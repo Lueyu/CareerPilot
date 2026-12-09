@@ -21,9 +21,10 @@ def pytest_make_parametrize_id(config, val, argname):
     if isinstance(val, (bytes, bytearray)) and len(val) > 128:
         return f"bytes[{len(val)}]"
     return None
-TEST_DATABASE_URL = os.environ.get(
-    "CAREERPILOT_TEST_DATABASE_URL",
-    "postgresql+asyncpg://careerpilot:careerpilot_dev@127.0.0.1:5432/careerpilot_core_test",
+TEST_DATABASE_URL = (
+    os.environ.get("INTERVIEWBUDDY_TEST_DATABASE_URL")
+    or os.environ.get("CAREERPILOT_TEST_DATABASE_URL")
+    or "postgresql+asyncpg://careerpilot:careerpilot_dev@127.0.0.1:5432/interviewbuddy_core_test"
 )
 if not urlparse(TEST_DATABASE_URL).path.endswith("_test"):
     raise RuntimeError("Tests require an explicitly isolated database ending in _test")
@@ -131,7 +132,8 @@ def secrets_key(monkeypatch):
     """Explicit synthetic deployment key for credential-storage consumers only."""
     from cryptography.fernet import Fernet
 
-    monkeypatch.setenv("CAREERPILOT_SECRETS_KEY", Fernet.generate_key().decode())
+    monkeypatch.delenv("CAREERPILOT_SECRETS_KEY", raising=False)
+    monkeypatch.setenv("INTERVIEWBUDDY_SECRETS_KEY", Fernet.generate_key().decode())
 
 
 @pytest_asyncio.fixture

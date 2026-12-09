@@ -91,7 +91,7 @@ def _endpoint(read: RepoRead) -> tuple[str, dict[str, str]]:
             raise ValueError
 
     path = "/".join(quote(p, safe="") for p in [*prefix, *owner_repo, *tail])
-    headers = {"User-Agent": "CareerPilot-Local"}
+    headers = {"User-Agent": "InterviewBuddy-Local"}
     if read.provider == "github":
         headers["Accept"] = "application/vnd.github.raw+json" if read.raw else "application/vnd.github+json"
         headers["X-GitHub-Api-Version"] = "2022-11-28"

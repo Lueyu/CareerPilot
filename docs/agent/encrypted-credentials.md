@@ -4,11 +4,11 @@ LLM、GitHub、GitCode 的 AppSetting 凭据字段以 Fernet 信封落库。密�
 
 ## 部署密钥
 
-使用 Python cryptography 的 `Fernet.generate_key()` 在安全的部署密钥管理环境生成一次密钥。它是 32 字节随机数据的 URL-safe base64 编码，不是自选口令。通过 secret manager 将结果注入 API 和所有 worker 的进程环境 `CAREERPILOT_SECRETS_KEY`。应用不从数据库或 Settings/.env 文件读取主密钥。不要把结果粘贴到聊天、工单、日志、shell 历史、Git、API 请求或数据库。不要在每次启动时重新生成。
+使用 Python cryptography 的 `Fernet.generate_key()` 在安全的部署密钥管理环境生成一次密钥。它是 32 字节随机数据的 URL-safe base64 编码，不是自选口令。通过 secret manager 将结果注入 API 和所有 worker 的进程环境 `INTERVIEWBUDDY_SECRETS_KEY`。应用不从数据库或 Settings/.env 文件读取主密钥。不要把结果粘贴到聊天、工单、日志、shell 历史、Git、API 请求或数据库。不要在每次启动时重新生成。
 
 主密钥需要独立保管和恢复演练。数据库与归档里只有密文。丢失主密钥后不能恢复凭据，只能通过显式清除覆盖后重新录入。应用内存与已获部署环境访问权的攻击者不在静态加密的保护范围。旧备份和 PostgreSQL 旧页/WAL/历史快照可能仍有迁移前明文，需按凭据轮换与存储介质策略处置。G5 不声称安全擦除历史明文，也不替代 F6 的归档加密。
 
-根 docker-compose.yml 的共享后端 environment 已把宿主部署环境中的 CAREERPILOT_SECRETS_KEY 传给 server 与 worker，不传给 postgres 或 web。不要把值写进 Compose 文件或 .env。原生 Python 进程继承操作员注入的环境。其他定制容器/租户编排需要操作员用其 secret 注入机制提供同一个主密钥；未配置时只能使用原有 env-only 凭据，保存或读取 DB 中的非空秘密会拒绝。
+根 docker-compose.yml 的共享后端 environment 已把宿主部署环境中的 INTERVIEWBUDDY_SECRETS_KEY 传给 server 与 worker，不传给 postgres 或 web。不要把值写进 Compose 文件或 .env。原生 Python 进程继承操作员注入的环境。其他定制容器/租户编排需要操作员用其 secret 注入机制提供同一个主密钥；未配置时只能使用原有 env-only 凭据，保存或读取 DB 中的非空秘密会拒绝。
 
 ## 显式离线转换
 

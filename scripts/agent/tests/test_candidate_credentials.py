@@ -53,7 +53,7 @@ def test_preview_has_own_random_credentials_and_explicit_new_install_provision(t
         expected_url = f"postgresql+asyncpg://careerpilot:{credentials['POSTGRES_PASSWORD']}@postgres:5432/careerpilot"
         bound = (configured.get("API_TOKEN") == credentials["API_TOKEN"]
                  and configured.get("DATABASE_URL") == expected_url
-                 and configured.get("CAREERPILOT_SECRETS_KEY") == credentials["CAREERPILOT_SECRETS_KEY"])
+                 and configured.get("INTERVIEWBUDDY_SECRETS_KEY") == credentials["INTERVIEWBUDDY_SECRETS_KEY"])
         assert bound, f"{name} must use this attempt's private credentials"
     matching_password = snapshot["services"]["postgres"]["environment"]["POSTGRES_PASSWORD"] == credentials["POSTGRES_PASSWORD"]
     assert matching_password, "PostgreSQL and application credentials must agree"

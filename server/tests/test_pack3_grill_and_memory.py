@@ -61,10 +61,10 @@ def test_grill_state_persists_detects_stall_visual_teach_and_exits():
         None,
         explicit_grill_invoked=True,
         skill_params={"target": "project", "intensity": "devil"},
-        user_text="/grill CareerPilot",
-        session_context={"topic": "CareerPilot"},
+        user_text="/grill InterviewBuddy",
+        session_context={"topic": "InterviewBuddy"},
         project_id=7,
-        project_name="CareerPilot",
+        project_name="InterviewBuddy",
         target_role="AI Agent 应用开发工程师",
     )
     assert s1["active"] is True
@@ -78,9 +78,9 @@ def test_grill_state_persists_detects_stall_visual_teach_and_exits():
         explicit_grill_invoked=False,
         skill_params=None,
         user_text="我现在不知道 harness 拦截后具体做哪些事情，能帮我讲讲吗？",
-        session_context={"topic": "CareerPilot"},
+        session_context={"topic": "InterviewBuddy"},
         project_id=7,
-        project_name="CareerPilot",
+        project_name="InterviewBuddy",
         target_role="AI Agent 应用开发工程师",
     )
     assert s2["active"] is True
@@ -96,9 +96,9 @@ def test_grill_state_persists_detects_stall_visual_teach_and_exits():
         explicit_grill_invoked=False,
         skill_params=None,
         user_text="懂了，进入下一层设计层吧",
-        session_context={"topic": "CareerPilot"},
+        session_context={"topic": "InterviewBuddy"},
         project_id=7,
-        project_name="CareerPilot",
+        project_name="InterviewBuddy",
         target_role="AI Agent 应用开发工程师",
     )
     assert s3["current_stage_index"] == 1
@@ -109,7 +109,7 @@ def test_grill_state_persists_detects_stall_visual_teach_and_exits():
         explicit_grill_invoked=False,
         skill_params=None,
         user_text="退出 grill",
-        session_context={"topic": "CareerPilot"},
+        session_context={"topic": "InterviewBuddy"},
     )
     assert s4["active"] is False
 
@@ -132,7 +132,7 @@ def test_memory_noise_detection_and_four_class_grouping():
     assert detect_legacy_noise_memory("BankReviewFeedback", "无具体题目")[0] is True
     assert detect_legacy_noise_memory(
         "ProjectUnderstanding",
-        "项目「CareerPilot」核心亮点与指标：CareerPilot；Primary language: Python",
+        "项目「InterviewBuddy」核心亮点与指标：InterviewBuddy；Primary language: Python",
     )[0] is True
     assert detect_legacy_noise_memory(
         "ProjectDecision",
@@ -179,7 +179,7 @@ async def test_memory_cleanup_noise_and_consolidator_rejection(db_session, test_
     m_real = MemoryItem(
         workspace_id=test_workspace.id,
         mtype="ProjectDecision",
-        content="CareerPilot 采用自研有界 ReAct Harness 与 1024 token 保底裁剪，拒绝黑盒编排框架",
+        content="InterviewBuddy 采用自研有界 ReAct Harness 与 1024 token 保底裁剪，拒绝黑盒编排框架",
         tier="long_term",
         source="USER",
         status="ACTIVE",
@@ -192,7 +192,7 @@ async def test_memory_cleanup_noise_and_consolidator_rejection(db_session, test_
     layered = await build_layered_memory_context(
         db_session,
         test_workspace.id,
-        query="CareerPilot ReAct Harness 裁剪",
+        query="InterviewBuddy ReAct Harness 裁剪",
     )
     recalled_ids = layered["recalled_ids"]
     assert m_noise1.id not in recalled_ids

@@ -105,7 +105,7 @@ test("isQuestionLinkedReply does NOT open Reference/Rubric card for interview tu
     role: "assistant",
     status: "completed",
     action: "interview",
-    content: "CareerPilot 的核心链路是什么？",
+    content: "InterviewBuddy 的核心链路是什么？",
     sources: [
       {
         kind: "user_memory",

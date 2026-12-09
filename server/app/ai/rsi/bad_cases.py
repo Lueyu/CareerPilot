@@ -528,7 +528,7 @@ async def build_rsi_pull_bundle(
         })
 
     bundle = {
-        "schema": "careerpilot.rsi_pull_bundle.v1",
+        "schema": "interviewbuddy.rsi_pull_bundle.v1",
         "pulled_at": now.isoformat(),
         "since": cutoff.isoformat(),
         "next_cursor": now.isoformat(),

@@ -6,7 +6,7 @@
 
 使用 PowerShell 7、官方 age 与 age-keygen、原生 PostgreSQL pg_dump/pg_restore/psql 和具有建库权限的维护账号。pg_dump 不得早于服务器主版本，pg_restore 至少支持 dump 版本；本次隔离演练实际为客户端18.6、服务器18.6。优先使用一致主版本。恢复验证还需要安装项目依赖的 Python，包含 asyncpg、SQLAlchemy 和 cryptography。Linux 同样通过 `pwsh` 使用本套脚本，原生工具放在 PATH 或用 `-PgBin` 指定目录。
 
-只在操作终端设置 PGHOST、PGPORT、PGUSER、PGDATABASE、PGPASSWORD 或使用受保护的 PGPASSFILE。不要把密码、G5 主密钥或 age identity 值写进命令参数、日志、Git 或归档。无开发默认密码回退。G5 的 `CAREERPILOT_SECRETS_KEY` 用于解密数据库字段；age identity 用于解密备份文件，二者相互独立，必须分别保存在数据库与备份目录以外。公钥文件也放在归档目录之外。
+只在操作终端设置 PGHOST、PGPORT、PGUSER、PGDATABASE、PGPASSWORD 或使用受保护的 PGPASSFILE。不要把密码、G5 主密钥或 age identity 值写进命令参数、日志、Git 或归档。无开发默认密码回退。G5 的 `INTERVIEWBUDDY_SECRETS_KEY`（兼容 `CAREERPILOT_SECRETS_KEY`）用于解密数据库字段；age identity 用于解密备份文件，二者相互独立，必须分别保存在数据库与备份目录以外。公钥文件也放在归档目录之外。
 
 选择安全目录，先离线生成 age identity，再导出公钥。
 
@@ -15,8 +15,8 @@ $env:AGE_BIN = 'D:\tools\age\age.exe'
 $env:AGE_KEYGEN_BIN = 'D:\tools\age\age-keygen.exe'
 & $env:AGE_KEYGEN_BIN -o 'D:\secure\backup-identity.txt'
 & $env:AGE_KEYGEN_BIN -y 'D:\secure\backup-identity.txt' | Set-Content 'D:\secure\backup-recipients.txt' -Encoding ascii
-$env:CAREERPILOT_BACKUP_RECIPIENTS = 'D:\secure\backup-recipients.txt'
-$env:CAREERPILOT_BACKUP_IDENTITY = 'D:\secure\backup-identity.txt'
+$env:INTERVIEWBUDDY_BACKUP_RECIPIENTS = 'D:\secure\backup-recipients.txt'
+$env:INTERVIEWBUDDY_BACKUP_IDENTITY = 'D:\secure\backup-identity.txt'
 ```
 
 identity 目录与文件应仅允许运维用户读取。备份脚本只读取公钥。脚本为新建输出和原文临时目录设置私有 ACL，Unix 使用0700；既有输出目录权限由操作员核验。进程被强行结束或断电时 finally 无法执行，遗留 `.partial-*`/`cp-restore-*` 可能含原文，应由操作员确认没有活进程后在维护窗口检查并清理。不能把常规 finally 清理说成断电后的保证。SSD/快照上的安全擦除也不由此脚本保证。

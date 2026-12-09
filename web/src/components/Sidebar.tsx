@@ -68,9 +68,9 @@ export default function Sidebar({ workspace }: { workspace: SidebarWorkspace }) 
   return (
     <aside className="sidebar">
       <Link className="brand" to="/">
-        <div className="brand-logo">CP</div>
+        <div className="brand-logo">IB</div>
         <div>
-          <div className="brand-name">CareerPilot</div>
+          <div className="brand-name">InterviewBuddy</div>
           <div className="brand-sub">{t('shell.brandTagline')}</div>
         </div>
       </Link>

@@ -484,7 +484,7 @@ export default function OnboardingWizard() {
       <header className="cp-ob-topbar">
         <div className="cp-ob-brand">
           <BrandEmblem size={30} />
-          <span>CareerPilot</span>
+          <span>InterviewBuddy</span>
         </div>
 
         <nav className="cp-ob-stepper" aria-label={text('新手向导步骤', 'Onboarding steps')}>
@@ -522,8 +522,8 @@ export default function OnboardingWizard() {
             <div className="cp-ob-hero">
               <h1>
                 {text(
-                  '欢迎来到 CareerPilot，全行业面试实证进阶工作台',
-                  'Welcome to CareerPilot — Evidence-Driven Interview Mastery Across Industries',
+                  '欢迎来到 InterviewBuddy，全行业面试实证进阶工作台',
+                  'Welcome to InterviewBuddy — Evidence-Driven Interview Mastery Across Industries',
                 )}
               </h1>
               <p>

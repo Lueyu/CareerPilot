@@ -49,7 +49,7 @@
     },
     "example": "采购单 P2 的材料 v3 核查完成并发出审批轮次 1 的通知，服务中断。恢复时继续等主管，无第二条轮次 1 通知。若主管签字后上传更改金额的 v4 报价，旧签字对 v4 无效。重验报价后才创建轮次 2 并发送新通知。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/project_jobs.py",
       "application": "假设项目分析的两份材料可并行核查，再汇合到人工确认，可借任务处理入口做中途挂起演示，在发送后、回执落库前中断再恢复，统计接收端可见的同轮通知。"
     },
@@ -79,7 +79,7 @@
     },
     "example": "回放一让用户从 M1 改口确认 M2，再插入两轮闲聊，查看实际发送的输入仍保留 M2 及来源。回放二新开工单 B，夹具返回历史工单 A 的虚构地址。组装过滤掉 A 的工单地址，处理器向用户确认 B 的地址，断言没有以旧值下单。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/learning_memory.py",
       "application": "项目的学习上下文有工作区与条目资格判断。假设为跨练习提示增加记忆，可用两个虚构工作区验证范围过滤，并核实本次练习的最新反馈优先进入上下文。"
     },
@@ -109,7 +109,7 @@
     },
     "example": "虚构团队 X 的 v1 规则以旧型号标签识别试点。启用候选后，在 20 张同范围新工单上，错误复发从 6 降到 2 次。若另 20 张团队 Y 工单有 1 张误用 X 的提示，就先停用并修作用域；修好后再重跑两组，核对检索记录里的建议版本。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/learning_memory.py",
       "application": "可从教学建议与依赖失效逻辑讲撤回。假设新增同技能提示，可用虚构失败证据做开关测试，并检查失效后关联任务会怎样标记。"
     },

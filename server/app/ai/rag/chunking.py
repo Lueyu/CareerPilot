@@ -15,7 +15,7 @@ from app.ai.rag.knowledge_indexer import build_small_to_big_chunks
 RetrievalMode = Literal["lexical", "bm25_only", "chunked_bm25", "dense_only", "hybrid_rrf", "hybrid_rrf_rerank"]
 DEFAULT_RETRIEVAL_MODE: RetrievalMode = "hybrid_rrf_rerank"
 _RETRIEVAL_MODE_VAR: contextvars.ContextVar[RetrievalMode] = contextvars.ContextVar(
-    "careerpilot_retrieval_mode", default=DEFAULT_RETRIEVAL_MODE
+    "interviewbuddy_retrieval_mode", default=DEFAULT_RETRIEVAL_MODE
 )
 
 # Okapi BM25 standard hyperparameters (Robertson & Zaragoza)

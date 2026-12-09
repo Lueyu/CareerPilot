@@ -1,4 +1,4 @@
-"""Security primitives for CareerPilot unified auth (NIST SP 800-63B, scrypt, CSRF, cookies, throttles)."""
+"""Security primitives for InterviewBuddy unified auth (NIST SP 800-63B, scrypt, CSRF, cookies, throttles)."""
 from __future__ import annotations
 
 import hashlib
@@ -43,7 +43,7 @@ _COMMON_WEAK_PASSWORDS = frozenset({
     "abcd1234", "abcdefgh", "admin123", "admin1234", "root1234",
     "welcome1", "welcome123", "letmein1", "iloveyou", "monkey123",
     "dragon12", "football", "baseball", "sunshine", "princess",
-    "careerpilot", "changeme", "default1", "test1234", "1q2w3e4r",
+    "interviewbuddy", "careerpilot", "changeme", "default1", "test1234", "1q2w3e4r",
 })
 
 
@@ -52,6 +52,7 @@ def auth_secret_bytes() -> bytes:
     explicit = (cfg.auth_session_secret or "").strip()
     if len(explicit) >= 32:
         return explicit.encode("utf-8")
+    # Keep legacy HMAC domain separator so existing production session cookies remain valid across rebrand.
     fallback = (cfg.api_token or "").strip() or "careerpilot-ephemeral-local-dev-secret-key"
     return hmac.digest(fallback.encode("utf-8"), b"careerpilot-unified-auth-v1", "sha256")
 

@@ -493,7 +493,7 @@ function DataTab({ ov, toast }: { ov: SettingsOverview; toast: SettingsToast }) 
       const blob = await downloadWorkspaceExport();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `careerpilot-export-${ov.workspace.slug}-${new Date().toISOString().slice(0, 10).split('-').join('')}.json`;
+      a.download = `interviewbuddy-export-${ov.workspace.slug}-${new Date().toISOString().slice(0, 10).split('-').join('')}.json`;
       a.click();
       URL.revokeObjectURL(a.href);
       toast('📦', t => t('shell.exportDone'));

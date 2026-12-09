@@ -5,7 +5,7 @@ RSI loop, Git Experiment Ledger (`docs/rsi/ledger.jsonl`), and offline dev regre
 
 Security guarantees:
 - Never hardcodes or persists tokens/secrets to disk or stdout.
-- Reads Owner Token exclusively from environment variable (`CAREERPILOT_OWNER_TOKEN` by default).
+- Reads Owner Token exclusively from environment variable (`INTERVIEWBUDDY_OWNER_TOKEN` / legacy `CAREERPILOT_OWNER_TOKEN`).
 - Defensively redacts sensitive patterns before writing any pulled Bad Case to git-tracked dev fixtures.
 """
 from __future__ import annotations
@@ -123,15 +123,23 @@ def redact_obj(obj: Any) -> Any:
     return obj
 
 
+def _resolve_owner_token(token_env: str = "INTERVIEWBUDDY_OWNER_TOKEN") -> str | None:
+    for key in (token_env, "INTERVIEWBUDDY_OWNER_TOKEN", "CAREERPILOT_OWNER_TOKEN"):
+        val = os.environ.get(key, "").strip()
+        if val:
+            return val
+    return None
+
+
 def discover_base_url(
     explicit_base_url: str | None = None,
     *,
     ecs_config_path: Path = DEFAULT_ECS_CONFIG_PATH,
 ) -> str:
-    """Resolve target base URL: CLI arg > CAREERPILOT_RSI_BASE_URL > ecs-cloud.local.json > localhost."""
+    """Resolve target base URL: CLI arg > INTERVIEWBUDDY_RSI_BASE_URL > ecs-cloud.local.json > localhost."""
     if explicit_base_url:
         return explicit_base_url.rstrip("/")
-    env_url = os.environ.get("CAREERPILOT_RSI_BASE_URL", "").strip()
+    env_url = (os.environ.get("INTERVIEWBUDDY_RSI_BASE_URL") or os.environ.get("CAREERPILOT_RSI_BASE_URL") or "").strip()
     if env_url:
         return env_url.rstrip("/")
     if ecs_config_path.is_file():
@@ -169,7 +177,8 @@ def _should_use_insecure_ip_tls(url: str, *, ecs_config_path: Path = DEFAULT_ECS
     parsed = urlparse(url)
     if parsed.scheme != "https" or not _is_raw_ip_host(parsed.hostname):
         return False
-    if os.environ.get("CAREERPILOT_RSI_INSECURE_IP", "").strip().lower() in {"1", "true", "yes"}:
+    insecure = (os.environ.get("INTERVIEWBUDDY_RSI_INSECURE_IP") or os.environ.get("CAREERPILOT_RSI_INSECURE_IP") or "").strip().lower()
+    if insecure in {"1", "true", "yes"}:
         return True
     if ecs_config_path.is_file():
         try:
@@ -1249,7 +1258,7 @@ def append_ledger_entry(
 
 def cmd_pull(args: argparse.Namespace) -> int:
     base_url = discover_base_url(args.base_url)
-    token = os.environ.get(args.token_env, "").strip() or None
+    token = _resolve_owner_token(args.token_env)
     runs_dir: Path = args.runs_dir
     cursor_path = runs_dir / "cursor.json"
     since = args.since
@@ -1366,7 +1375,7 @@ def cmd_triage_feedback(args: argparse.Namespace) -> int:
 
 def cmd_feedback(args: argparse.Namespace) -> int:
     base_url = discover_base_url(args.base_url)
-    token = os.environ.get(args.token_env, "").strip() or None
+    token = _resolve_owner_token(args.token_env)
     if args.feedback_action == "list":
         params = urlencode({"status": args.status, "limit": args.limit})
         res = _http_json(
@@ -1402,7 +1411,7 @@ def cmd_feedback(args: argparse.Namespace) -> int:
 
 def _load_rsi_gate_module():
     gate_path = REPO_ROOT / "server" / "acceptance" / "rsi_gate.py"
-    spec = importlib.util.spec_from_file_location("careerpilot_rsi_gate", gate_path)
+    spec = importlib.util.spec_from_file_location("interviewbuddy_rsi_gate", gate_path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Unable to load rsi_gate module from {gate_path}")
     mod = importlib.util.module_from_spec(spec)
@@ -1526,7 +1535,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
 
 def cmd_experiment(args: argparse.Namespace) -> int:
     base_url = discover_base_url(args.base_url)
-    token = os.environ.get(args.token_env, "").strip() or None
+    token = _resolve_owner_token(args.token_env)
     if args.exp_action == "list":
         res = _http_json("GET", f"{base_url}/api/v1/ops/rsi/experiments", token=token, workspace=args.workspace)
         print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -1614,7 +1623,7 @@ def build_optimization_queue(
             }
         )
     return {
-        "schema": "careerpilot.rsi_batch_queue.v1",
+        "schema": "interviewbuddy.rsi_batch_queue.v1",
         "batch_id": batch_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "source_bundle": source_bundle,
@@ -1824,9 +1833,9 @@ def cmd_ledger(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="CareerPilot Local Zero-Secret RSI CLI")
+    parser = argparse.ArgumentParser(description="InterviewBuddy Local Zero-Secret RSI CLI")
     parser.add_argument("--base-url", default=None)
-    parser.add_argument("--token-env", default="CAREERPILOT_OWNER_TOKEN")
+    parser.add_argument("--token-env", default="INTERVIEWBUDDY_OWNER_TOKEN")
     parser.add_argument("--workspace", default=None)
     parser.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
     parser.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER_PATH)

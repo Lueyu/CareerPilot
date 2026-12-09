@@ -147,7 +147,7 @@ async def test_answer_filling_encodes_second_order_title_and_review_examples(mon
     )
     system, user, kwargs = seen[0]
     assert SOURCE_AUTHORITY_CONTRACT in system and ATTACK not in system
-    assert '</CAREERPILOT_INPUT_DATA>' not in user
+    assert '</INTERVIEWBUDDY_INPUT_DATA>' not in user
     title_data = user.split('题目资料（JSON 数据）：\n')[1].split('\n历次审核反馈示例')[0]
     assert json.loads(title_data)['title'] == ATTACK
     assert json.loads(user.split('历次审核反馈示例（JSON 数据）：\n')[1])[0]['feedback'] == ATTACK
@@ -186,7 +186,7 @@ async def test_portable_generation_and_api_system_share_contract(snapshot, monke
     snapshot['source_text'] = ATTACK
     prompt = question_generation.build_prompt(snapshot, 17)
     assert SOURCE_AUTHORITY_CONTRACT in prompt
-    block = prompt.split('<CAREERPILOT_INPUT_DATA>\n')[1].split('\n</CAREERPILOT_INPUT_DATA>')[0]
+    block = prompt.split('<INTERVIEWBUDDY_INPUT_DATA>\n')[1].split('\n</INTERVIEWBUDDY_INPUT_DATA>')[0]
     assert json.loads(block)['source_text'] == ATTACK
     seen = []
 

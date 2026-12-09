@@ -1,7 +1,7 @@
-# CareerPilot 开发规范（dev standards）
+# InterviewBuddy 开发规范（dev standards）
 
 > 2026-11-23 与 lint 门禁一起落地（阶段 1+2）。目标：防止坏味道、统一风格、**不改变业务语义**。
-> 引用基于 master `79b91c2`；业务语义红线见 `docs/design-patterns-map.md` 与 careerpilot-maintainer skill。
+> 引用基于 master `79b91c2`；业务语义红线见 `docs/design-patterns-map.md` 与 interviewbuddy-maintainer skill。
 
 ## 1. 分层（四层单向无环架构）
 
@@ -37,7 +37,7 @@
 
 ## 6. 测试
 
-- server：`server/.venv/Scripts/python.exe run_isolated_tests.py tests -q`（独立库 `careerpilot_suite_*_test`，禁止连个人库）。
+- server：`server/.venv/Scripts/python.exe run_isolated_tests.py tests -q`（独立库 `interviewbuddy_suite_*_test`，禁止连个人库）。
 - web：`npm test`（node:test）+ `npm run typecheck` 双闸，build 前必过。
 - 红线：测试不得创建跨工作空间全局数据（2026-11-23 `/bank` 泄漏案例，见 design-patterns-map #11）；模型替身用 calls/outcomes 注入，不真调网关。
 - 安全测试守卫：restore.ps1 拒绝个人库（test_local_safety）；测试产物不得写 `personal/`。

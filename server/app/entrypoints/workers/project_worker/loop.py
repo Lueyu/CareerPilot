@@ -18,7 +18,7 @@ from app.models import AppSetting
 from app.ai.telemetry.http_middleware import configure_logging, get_logger
 from app.platform.runtime.recovery_control import RecoveryBlocked, require_normal
 
-log = logging.getLogger('careerpilot.project_worker')
+log = logging.getLogger('interviewbuddy.project_worker')
 
 def _pkg():
     return sys.modules[__package__]
@@ -69,7 +69,7 @@ async def serve(
     async def watch_stop_file():
         while stop_file is not None and not stop_event.is_set():
             if stop_file.exists():
-                get_logger('careerpilot.project_worker').info('worker.stop_file.detected', stop_file=str(stop_file))
+                get_logger('interviewbuddy.project_worker').info('worker.stop_file.detected', stop_file=str(stop_file))
                 stop_event.set()
                 return
             await asyncio.sleep(0.15)
@@ -253,8 +253,8 @@ def main():
     args=parser.parse_args()
     settings = get_settings()
     worker_log = (
-        "logs/careerpilot-worker.log"
-        if "LOG_FILE" not in os.environ and settings.log_file == "logs/careerpilot.log"
+        "logs/interviewbuddy-worker.log"
+        if "LOG_FILE" not in os.environ and settings.log_file == "logs/interviewbuddy.log"
         else None
     )
     configure_logging(settings, log_file=worker_log)

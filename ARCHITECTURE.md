@@ -1,9 +1,9 @@
-# CareerPilot 架构与模块说明
+# InterviewBuddy 架构与模块说明
 
 > 同步基线：2026-11-30 `dev`（完成第 1 波 16 项安全/计费/容量/探针/告警底座 + 第 0 波可观测性 `G1`、架构决策集 `I2`、题干格式修复 `C6`、死代码与空壳工作流清理 `I1` 及引用校验加固 `D9`）。
 > 架构取舍依据见 [docs/adr/README.md](docs/adr/README.md)；工业级短板与波次排程唯一事实源见 [KNOWN_ISSUES.md](KNOWN_ISSUES.md)。
 
-CareerPilot 是面向 AI 工程师求职备战的 **Local-First（本地优先）能力诊断、源码级项目复盘与闭环学习系统**。系统坚持一条核心工程红线：**LLM 只做受控生成与逐项锚点判档；路由、检索门控、配额计费、总分折算、能力状态机、复测排程全部由确定性代码掌控，任何异常一律 fail-closed（不给假分、`UNKNOWN ≠ 0`、`user_statement ≠ repository_observation`）**。
+InterviewBuddy 是面向 AI 工程师求职备战的 **Local-First（本地优先）能力诊断、源码级项目复盘与闭环学习系统**。系统坚持一条核心工程红线：**LLM 只做受控生成与逐项锚点判档；路由、检索门控、配额计费、总分折算、能力状态机、复测排程全部由确定性代码掌控，任何异常一律 fail-closed（不给假分、`UNKNOWN ≠ 0`、`user_statement ≠ repository_observation`）**。
 
 - **后端（`server/`）**：FastAPI + SQLAlchemy 2.0 (async) + `asyncpg` + PostgreSQL 16 + `structlog`，双入口应用（个人版 `app/main.py` + 公开体验版 `app/public_main.py`）、统一后台执行进程 `app/project_worker.py`（合并消费项目分析 `project_jobs`、考试评分 `services/assessment_worker.py` 与学习笔记 `study_notes`，而 `podcast_jobs` 在个人版 API Lifespan 内运行）、独立周期巡检 CLI `app/alert_worker.py` 与受限文档解析子进程 `services/document_worker.py`，共约 40,000 行 Python 代码、50+ 张 ORM 表、29 个幂等 SQL 迁移脚本。
 - **前端（`web/`）**：React 18 + TypeScript + Vite，双工作台视图（对话与面试工作台 `/chat` + 题库/项目/能力中心 `/library`、`/competency`、`/settings`），约 30,000 行代码。
@@ -85,7 +85,7 @@ flowchart TB
 ## 4. 目录速查与验证入口
 
 ```text
-CareerPilot/
+InterviewBuddy/
 ├── server/
 │   ├── app/
 │   │   ├── main.py / public_main.py / personal_startup.py / observability.py / readiness.py

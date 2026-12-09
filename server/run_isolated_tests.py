@@ -17,14 +17,16 @@ from app.config import get_settings
 
 async def main():
     source=make_url(get_settings().database_url)
-    name='careerpilot_suite_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+uuid4().hex[:6]+'_test'
+    name='interviewbuddy_suite_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+uuid4().hex[:6]+'_test'
     connection=await asyncpg.connect(source.set(database='postgres').render_as_string(hide_password=False).replace('+asyncpg',''))
     try:
         await connection.execute('CREATE DATABASE "'+name+'"')
     finally:
         await connection.close()
     env=os.environ.copy()
-    env['CAREERPILOT_TEST_DATABASE_URL']=source.set(database=name).render_as_string(hide_password=False)
+    test_url=source.set(database=name).render_as_string(hide_password=False)
+    env['INTERVIEWBUDDY_TEST_DATABASE_URL']=test_url
+    env['CAREERPILOT_TEST_DATABASE_URL']=test_url
     env['PYTHONIOENCODING']='utf-8'
     print('Isolated test database: '+name,flush=True)
     return subprocess.call([sys.executable,'-m','pytest',*(sys.argv[1:] or ['tests','-q','--tb=short'])],

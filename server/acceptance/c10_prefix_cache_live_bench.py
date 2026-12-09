@@ -1,6 +1,6 @@
 """Wave 7 C10 Live Benchmark: Real Upstream Prefix Prompt Caching Paired A/B + Real PG16 Grading Cache.
 
-Evaluates CareerPilot's stable-prefix architecture (C7 + C3 + C9) against the legacy
+Evaluates InterviewBuddy's stable-prefix architecture (C7 + C3 + C9) against the legacy
 volatile-prefix anti-pattern using REAL upstream LLM APIs (both `qwen4-max` and
 `deepseek-v4-flash` with `thinking={"type": "disabled"}`) AND verifies real PostgreSQL 16
 `assessment_judge_cache` zero-drift deterministic replay.
@@ -52,12 +52,12 @@ from app.domains.assessment.grading.cache import lookup_cached_judgement  # noqa
 
 DEFAULT_SECRETS_PATH = Path(r"D:\agent-interview\personal\rsi-secrets.local.env")
 
-# Realistic >= 3,200-token CareerPilot system prompt + frozen Epoch-1 study reference context.
+# Realistic >= 3,200-token InterviewBuddy system prompt + frozen Epoch-1 study reference context.
 # Mirrors production C7/C3/C9 prompt layout: immutable coach contract + frozen pinned facts +
 # frozen Epoch-1 rolling summary + frozen workspace knowledge excerpts.
-_CAREERPILOT_SYSTEM_AND_EPOCH_CONTEXT = """# CareerPilot 伴学教练系统契约（Stable Prefix / C7+C3+C9）
+_INTERVIEWBUDDY_SYSTEM_AND_EPOCH_CONTEXT = """# InterviewBuddy 伴学教练系统契约（Stable Prefix / C7+C3+C9）
 
-你是 CareerPilot 资深 AI 工程面试与系统架构伴学教练。所有教学输出必须严格遵守以下不可变规则：
+你是 InterviewBuddy 资深 AI 工程面试与系统架构伴学教练。所有教学输出必须严格遵守以下不可变规则：
 1. 证据优先与零编造原则：
    - 凡涉及项目代码、数据库表结构、检索指标、基准报告或评分细则，必须严格引用上下文已提供的事实，禁止虚构文件路径、函数名、性能数据或未出现的配置项。
    - 若上下文证据不足，必须显式标注证据缺口（scope_gap）并指出需要补充查证的对象，不得用泛化套话填补。
@@ -77,7 +77,7 @@ _CAREERPILOT_SYSTEM_AND_EPOCH_CONTEXT = """# CareerPilot 伴学教练系统契�
 - standing_rule_2: 回答数据库与检索问题时优先分析 PostgreSQL 16 + pgvector 生产行为与故障恢复路径。
 - standing_rule_3: 涉及 LLM 推理与 Agent Harness 时必须区分 Prefill 阶段与 Decode 阶段成本，明确 Prefix Cache 命中率对 TTFT 与输入单价的真实影响。
 - standing_rule_4: 每次复盘评分与评测实验必须坚持防作弊原则——禁止合成假延迟、禁止用正则白名单替代语义理解、禁止用 Dev 集泄漏污染 Blind Test。
-- active_project: CareerPilot AI Agent 面试与伴学平台（FastAPI + Async SQLAlchemy + PostgreSQL 16 + pgvector HNSW + ONNX BGE Bi-Encoder/Cross-Encoder + OpenTelemetry Trace）。
+- active_project: InterviewBuddy AI Agent 面试与伴学平台（FastAPI + Async SQLAlchemy + PostgreSQL 16 + pgvector HNSW + ONNX BGE Bi-Encoder/Cross-Encoder + OpenTelemetry Trace）。
 
 ## [FROZEN EPOCH-1 ROLLING SUMMARY — ARCHITECTURE & RETRIEVAL DOSSIER]
 
@@ -90,11 +90,11 @@ _CAREERPILOT_SYSTEM_AND_EPOCH_CONTEXT = """# CareerPilot 伴学教练系统契�
 - 生产隔离纪律：任何检索 SQL 都必须在 `WHERE` 子句中强绑定 `workspace_id = :ws`（或在允许公共题库时显式限定 `workspace_id = :ws OR workspace_id IS NULL`），并通过外租户陷阱文档（Foreign Tenant Trap）回归测试保证 `foreign_workspace_leak_count == 0`。
 
 ### 专题二：工业级 Small-to-Big 四阶段混合检索管线（Okapi BM25 + HNSW + MaxP RRF + Cross-Encoder）
-CareerPilot RAG v2 严格遵循读写彻底解耦原则——检索热路径（`retrieve_knowledge_v2`）100% 只读，零表写入、零同步哈希扫描、零临时建索引：
+InterviewBuddy RAG v2 严格遵循读写彻底解耦原则——检索热路径（`retrieve_knowledge_v2`）100% 只读，零表写入、零同步哈希扫描、零临时建索引：
 - **Stage 0（门控指代消解 / Query Rewrite）**：仅当多轮对话出现代词指代（如“它”“上面那个参数”“这种方法”）且存在 `prior_turns` 时触发轻量重写；独立完整问句零开销直通，避免无谓延迟与语义漂移。
 - **Stage 1a（真 Okapi BM25 词法召回）**：基于持久化表 `search_term_df`（每词项文档频率 DF）与 `search_workspace_stats`（工作区总切片数 `N` 与平均词长 `avgdl`），按 Robertson-Walker 标准公式计算 IDF 与词频饱和度（`k1 = 1.2, b = 0.75`）。对专有名词、错误码、SQL 参数名（如 `autovacuum_freeze_max_age`、`unclean.leader.election.enable`）具有极高精确召回能力，彻底克服纯向量检索对罕见符号与精确数字不敏感的短板。
 - **Stage 1b（512 维稠密语义召回）**：由本地 ONNX `BAAI/bge-small-zh-v1.5` 生成 512 维查询向量，通过 PG16 `embedding_512 <=> CAST(:qvec AS vector)` 结合 `hnsw.iterative_scan = 'relaxed_order'` 召回语义近邻，弥补口语化中英混写与同义改写导致的词法失配。
-- **Stage 2（MaxP 文档级 RRF 融合）**：传统 chunk 级 RRF 容易让被切成数十段的长文档刷屏挤占 Top-K。CareerPilot 采用 MaxP 文档级倒数排名融合（`RRF_K = 20`），按文档最佳子块排名计算双路互补得分，并对同文档次优子块施加温和衰减因子（`0.25 * intra_idx`），将双路互补红利传播回文档内最相关子块，再以单文档子块上限约束构造紧凑的精排候选池（`RERANK_POOL_LIMIT`）。
+- **Stage 2（MaxP 文档级 RRF 融合）**：传统 chunk 级 RRF 容易让被切成数十段的长文档刷屏挤占 Top-K。InterviewBuddy 采用 MaxP 文档级倒数排名融合（`RRF_K = 20`），按文档最佳子块排名计算双路互补得分，并对同文档次优子块施加温和衰减因子（`0.25 * intra_idx`），将双路互补红利传播回文档内最相关子块，再以单文档子块上限约束构造紧凑的精排候选池（`RERANK_POOL_LIMIT`）。
 - **Stage 3（Cross-Encoder 全交叉注意力精排与可回答性门控）**：对候选子块运行 `BAAI/bge-reranker-base` 交叉编码器，捕捉否定语义（如“为什么不建议开启 unclean leader election”与正面推荐干扰项之间的极性反转）和表格/幻灯片备注细节。通过 Dev 集网格校准冻结的双阈值（`MIN_CE_ANSWERABLE_SCORE`、`MIN_CE_KEEP_SCORE`），在 OOD 不可回答问句上主动返回空集拒答，杜绝低相关噪声污染生成上下文。
 - **Stage 4（Small-to-Big 父块回填）**：检索与精排在细粒度 400~500 字子块上完成以保证信噪比，最终按 `parent_chunk_id` 回填完整 1,200~1,800 字父块（`knowledge_parent_chunks`）送入 LLM，既保留精确定位又不丢失上下文表格、代码定义和前后因果说明。
 
@@ -115,7 +115,7 @@ PostgreSQL 使用 32 位无符号事务 ID（XID），模 $2^{32}$ 环形比较�
 - **PagedAttention 显存去碎片化**：传统静态预分配需要按 `max_model_len` 为每个请求连续保留 KV-Cache 显存，导致 60% 以上的内部碎片与保留浪费。PagedAttention 借鉴操作系统虚拟内存分页机制，将 KV-Cache 切分为固定 16-token 大小的物理 Block，通过 Block Table 非连续映射逻辑序列，将显存碎片率压低至 4% 以下，从而把同等显存下的有效并发 Batch Size 提升 2~4 倍。
 - **Automatic Prefix Caching（APC / RadixAttention）**：当多个请求或同一多轮会话的连续回合共享完全一致的开头 token 序列时，推理引擎通过对每个 KV Block 的前缀内容计算哈希指纹，直接复用显存或主机内存池中的已计算 KV Block，跳过重复的 Prefill 矩阵乘法。
 - **缓存失效反模式（Volatile Prefix Anti-Pattern）**：只要在 system prompt 最开头注入 1 个动态 token（例如当前秒级时间戳 `2026-12-07T01:30:00Z`、每次变化的 `request_id` 或每轮刷新的检索块），从第 0 个 Block 起整个前缀哈希链就会彻底错位，Prefix Cache 命中率瞬间归零，系统不得不对数千个历史 token 反复执行全量 Prefill 计算并支付全额标准输入费用。
-- **定价与收益核算**：以 CareerPilot 内置模型目录为例，DeepSeek 系列缓存命中输入单价为标准输入的 10%（`cached_input_price_ratio = 0.1`），Qwen/DashScope 系列缓存命中输入单价为标准输入的 40%（`cached_input_price_ratio = 0.4`），OpenAI 系列为 50%，Anthropic 系列为 10%（写入 125%）。配合 C9 的 Epoch 冻结机制（单个 6-turn Epoch 内前缀 100% 字节稳定）与 C3 的确定性评分缓存（`assessment_judge_cache`），既能大幅降低高频多轮伴学输入账单，也能消除高并发场景下的 Prefill 排队延迟。
+- **定价与收益核算**：以 InterviewBuddy 内置模型目录为例，DeepSeek 系列缓存命中输入单价为标准输入的 10%（`cached_input_price_ratio = 0.1`），Qwen/DashScope 系列缓存命中输入单价为标准输入的 40%（`cached_input_price_ratio = 0.4`），OpenAI 系列为 50%，Anthropic 系列为 10%（写入 125%）。配合 C9 的 Epoch 冻结机制（单个 6-turn Epoch 内前缀 100% 字节稳定）与 C3 的确定性评分缓存（`assessment_judge_cache`），既能大幅降低高频多轮伴学输入账单，也能消除高并发场景下的 Prefill 排队延迟。
 
 ### 专题六：高并发 Agent Harness 并行证据收集与零写入热路径（E4/E6）
 在伴学聊天请求进入 LLM 流式首字生成（TTFT）前，Harness 必须汇集三类上下文：知识库检索（RAG v2）、项目源码快照/本地检出证据（Project Evidence）、以及用户长期记忆（Memory HNSW）。
@@ -124,7 +124,7 @@ PostgreSQL 使用 32 位无符号事务 ID（XID），模 $2^{32}$ 环形比较�
 
 ### 专题七：确定性跨运行评分缓存（C3 `assessment_judge_cache`）
 开放题严格评分（`judge_frozen_answer`）要求 LLM 逐项核对冻结 Rubric、提取候选人原答逐字引用（`answer_quotes`）并输出严格 Schema JSON，单次调用耗时数秒且存在非零模型采样抖动：
-- CareerPilot 以规范化 4 元组 + 元数据计算 SHA-256 键：`cache_key = sha256(workspace_id, question_version, answer_sha256, rubric_version, model_fingerprint, judge_version, prompt_version, language)`。
+- InterviewBuddy 以规范化 4 元组 + 元数据计算 SHA-256 键：`cache_key = sha256(workspace_id, question_version, answer_sha256, rubric_version, model_fingerprint, judge_version, prompt_version, language)`。
 - 仅当结果通过严格 `validate_judgement`（`validation_status == "VALID"`）才幂等写入 PostgreSQL 16 `assessment_judge_cache`（`ON CONFLICT DO NOTHING`）。
 - 重复评测、批量回归或幂等重试命中缓存时，系统从持久化行重新绑定当前 `answer_revision_id` 并再次执行 `validate_judgement` 强校验，以 0 次外部模型调用、毫秒级 PG 查询返回完全一致的分数与评语（0% accuracy/score drift）；一旦答案文本、评分标准版本或模型指纹发生任何变化，缓存键立即变更并安全未命中，杜绝陈旧分数污染。
 """
@@ -135,7 +135,7 @@ MULTI_TURN_QUESTIONS: tuple[str, ...] = (
     "第3轮：PostgreSQL 的 autovacuum_freeze_max_age 触发机制是什么？如果多张大表同时触及阈值或存在长空闲事务会发生什么？",
     "第4轮：Raft 生产加固中，PreVote 和 ReadIndex 各自消除了原生 Raft 的哪类故障或性能瓶颈？",
     "第5轮：从 vLLM PagedAttention 和 Prefix Caching 的底层机制解释，为什么在 system prompt 开头加动态时间戳会导致缓存命中率归零？",
-    "第6轮：综合前面五轮，说明 CareerPilot 如何把 Epoch 冻结前缀（C9）、并行只读收集（E4/E6）和 PG16 评分缓存（C3）协同起来降本增效？",
+    "第6轮：综合前面五轮，说明 InterviewBuddy 如何把 Epoch 冻结前缀（C9）、并行只读收集（E4/E6）和 PG16 评分缓存（C3）协同起来降本增效？",
 )
 
 
@@ -153,10 +153,10 @@ def _load_env_file(path: Path) -> dict[str, str]:
 
 
 def _preset_pricing_for_model(provider: str, model: str) -> dict[str, Any]:
-    """Lookup reference CNY/1M token pricing from CareerPilot's configured preset table + dialect ratio."""
+    """Lookup reference CNY/1M token pricing from InterviewBuddy's configured preset table + dialect ratio."""
     dialect = resolve_dialect(provider, model)
     m_low = model.lower()
-    # Map live family models to their canonical CareerPilot preset catalog reference entry.
+    # Map live family models to their canonical InterviewBuddy preset catalog reference entry.
     if "qwen" in m_low:
         preset_id, ref_model = "qwen", "qwen-max"
     elif "deepseek" in m_low:
@@ -280,8 +280,8 @@ async def _run_multi_turn_variant(
     system_hashes: list[str] = []
 
     stable_system = (
-        f"[CareerPilot Epoch Session: {run_nonce} | variant=stable_prefix]\n"
-        + _CAREERPILOT_SYSTEM_AND_EPOCH_CONTEXT
+        f"[InterviewBuddy Epoch Session: {run_nonce} | variant=stable_prefix]\n"
+        + _INTERVIEWBUDDY_SYSTEM_AND_EPOCH_CONTEXT
     )
 
     for turn_idx, user_q in enumerate(MULTI_TURN_QUESTIONS, start=1):
@@ -293,7 +293,7 @@ async def _run_multi_turn_variant(
                 f"[turn={turn_idx} ts={datetime.now(timezone.utc).isoformat()} "
                 f"retrieval_nonce={uuid4().hex} volatile_cursor={turn_idx * 997}]\n"
             )
-            system_msg = volatile_header + _CAREERPILOT_SYSTEM_AND_EPOCH_CONTEXT
+            system_msg = volatile_header + _INTERVIEWBUDDY_SYSTEM_AND_EPOCH_CONTEXT
 
         system_sha = hashlib.sha256(system_msg.encode("utf-8")).hexdigest()
         system_hashes.append(system_sha)
@@ -603,7 +603,7 @@ class _LiveJudgeAdapter:
 
 async def _provision_temp_db(base_db_url: str) -> tuple[str, str]:
     source = make_url(base_db_url)
-    temp_name = f"careerpilot_c10live_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
+    temp_name = f"interviewbuddy_c10live_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
     admin_dsn = source.set(database="postgres").render_as_string(hide_password=False).replace("+asyncpg", "")
     admin_conn = await asyncpg.connect(admin_dsn)
     try:
@@ -885,7 +885,7 @@ async def run_live_benchmark(
 
     prompt_local_tokens = int(
         DEFAULT_TOKEN_COUNTER.count_messages(
-            [{"role": "system", "content": _CAREERPILOT_SYSTEM_AND_EPOCH_CONTEXT}]
+            [{"role": "system", "content": _INTERVIEWBUDDY_SYSTEM_AND_EPOCH_CONTEXT}]
         ).tokens
     )
 
@@ -909,7 +909,7 @@ async def run_live_benchmark(
         "protocol": {
             "turns_per_variant": len(MULTI_TURN_QUESTIONS),
             "warm_turn_indices": [2, 3, 4, 5, 6],
-            "system_prompt_chars": len(_CAREERPILOT_SYSTEM_AND_EPOCH_CONTEXT),
+            "system_prompt_chars": len(_INTERVIEWBUDDY_SYSTEM_AND_EPOCH_CONTEXT),
             "system_prompt_local_estimated_tokens": prompt_local_tokens,
             "variants": {
                 "stable_prefix": "C7+C3+C9 byte-identical system prompt + append-only chronological multi-turn history; dynamic query at tail",

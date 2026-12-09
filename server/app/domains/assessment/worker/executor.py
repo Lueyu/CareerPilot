@@ -90,7 +90,7 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
     if active_stop is not None and active_stop.is_set():
         async with factory() as rel_session:
             await jobs.release_step(rel_session, claim)
-        get_logger('careerpilot.assessment_worker').info(
+        get_logger('interviewbuddy.assessment_worker').info(
             'assessment.step.released_on_shutdown',
             run_id=claim.run_id,
             step_id=claim.step_id,
@@ -135,7 +135,7 @@ async def execute_claim(claim,worker_id,factory,lease_seconds=45,heartbeat_secon
             if applied:
                 if record_path is not None:
                     await remove_acknowledged_outbox(factory,record_path,identity)
-                get_logger('careerpilot.assessment_worker').info(
+                get_logger('interviewbuddy.assessment_worker').info(
                     'assessment.step.completed',
                     run_id=claim.run_id,
                     step_id=claim.step_id,

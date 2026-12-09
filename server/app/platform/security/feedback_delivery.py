@@ -232,7 +232,7 @@ async def _review(settings: _Settings, message: str) -> None:
 
 
 def _send(settings: _Settings | SMTPSettings, message: str, *,
-          subject: str = 'CareerPilot product feedback', message_id: str | None = None) -> None:
+          subject: str = 'InterviewBuddy product feedback', message_id: str | None = None) -> None:
     email = EmailMessage(policy=policy.SMTP)
     email["From"] = settings.sender
     email["To"] = settings.recipient
