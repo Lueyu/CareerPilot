@@ -12,8 +12,10 @@ server/acceptance/skill_eval/
   sut.py           # 真实 prompt_composer + Tool Schema + 内存 Fixture 有界 ReAct 闭环 + --skill-file 注入
   judge.py         # 跨家族用户视角 LLM Judge（Task Completion / Clarity / Thumbs-Up / Skill-Specific）
   grader.py        # 统一评测执行器 + 失败置顶人工审核清单 review_sheet.md 生成器
-  compare.py       # 前后版本对比与四条硬门槛 KEEP / DISCARD 判定（兼容 rsi_gate.py）
-  nl_trigger/      # 全量 11 Skill 自然语言触发评测（330 条）
+  compare.py           # 前后版本对比与四条硬门槛 KEEP / DISCARD 判定（兼容 rsi_gate.py）
+  skillopt_adapter.py  # 官方微软 SkillOpt (ReflACTTrainer) EnvAdapter / SplitDataLoader 适配器
+  general_guardrail.py # 外部通用基准无退化门控（SearchQA + LiveMathematicianBench）
+  nl_trigger/          # 全量 11 Skill 自然语言触发评测（330 条）
   drill/           # /drill 弱项专项突破（50 条）
   star/            # /star 高分话术精修（50 条）
   postmortem/      # /postmortem 真面复盘诊脉（50 条）
@@ -35,6 +37,15 @@ python server/acceptance/skill_eval/star/grader.py --version v2-candidate --skil
 python server/acceptance/skill_eval/compare.py --before .agent-runs/skill_eval/star_before.json --after .agent-runs/skill_eval/star_after.json
 ```
 
-## SkillOpt 接入契约
-- 每条用例均强制标注 `split`（`train` / `val` / `regression`），避免拿评估集直接优化导致过拟合。
-- `grader.py` 与 `sut.py` 原生支持 `--skill-file <path.md>` 注入外部 Markdown 技能文档，后续编写 SkillOpt benchmark adapter 时可直接把 SkillOpt 生成的 `best_skill.md` 传入验证集门控，零改动生产运行时。
+## SkillOpt 调优与外部基准防退化门控
+- 每条用例均强制标注 `split`（`train:25` / `val:15` / `regression:10`），严格遵循「仅在 `train` 反思、`val` 门控选优、`regression` 盲测检验」。
+- **运行微软 SkillOpt 调优**：
+  ```powershell
+  $env:PYTHONUTF8 = "1"; $env:PYTHONPATH = "server"
+  python -m acceptance.skill_eval.skillopt_adapter --skill star --skillopt-repo <path-to-SkillOpt> --before-report <star_before.json> --out-root .agent-runs/skillopt/star
+  ```
+- **外部通用基准无退化门控（SearchQA + LiveMathematicianBench）**：
+  ```powershell
+  python -m acceptance.skill_eval.general_guardrail --searchqa-items <searchqa_split/test/items.json> --lmb-items <livemathematicianbench_split/test/items.json> --skill-file drill=server/app/domains/study/skill_directives/drill.md --skill-file star=server/app/domains/study/skill_directives/star.md --skill-file postmortem=server/app/domains/study/skill_directives/postmortem.md --skill-file grill=server/app/domains/study/skill_directives/grill.md --out .agent-runs/skillopt/general_guardrail.json
+  ```
+- 通过全部门控的 `best_skill.md` 落盘至 `server/app/domains/study/skill_directives/<skill_id>.md`，由 `builtin_skills.py::build_skill_directive()` 自动加载生效。
