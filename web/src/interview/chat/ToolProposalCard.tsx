@@ -3,12 +3,13 @@ import { api, normalizeError } from "../../api/client";
 import { useLocale } from "../../i18n";
 import { Icon, type IconName } from "../kit/Icon";
 import { TactileButton } from "../kit/TactileControls";
-import type { ToolProposalBlock } from "./model";
+import type { ClientEffect, ToolProposalBlock } from "./model";
 
 interface ToolProposalCardProps {
   proposal: ToolProposalBlock;
   disabled?: boolean;
   onUpdated?: (next: ToolProposalBlock) => void;
+  onClientEffects?: (effects: ClientEffect[]) => void;
 }
 
 const EN_LABEL_MAP: Record<string, string> = {
@@ -49,13 +50,16 @@ export function ToolProposalCard({
   proposal,
   disabled = false,
   onUpdated,
+  onClientEffects,
 }: ToolProposalCardProps) {
   const locale = useLocale();
   const en = locale === "en";
   const copy = (zh: string, enText: string) => (en ? enText : zh);
 
   const [liveProposal, setLiveProposal] = useState<ToolProposalBlock>(proposal);
-  const [submitting, setSubmitting] = useState<"approve" | "reject" | null>(null);
+  const [submitting, setSubmitting] = useState<"approve" | "reject" | "undo" | null>(null);
+  const [confirmInput, setConfirmInput] = useState("");
+  const [undone, setUndone] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Sync when parent passes a different invocation or fresher revision from DB
@@ -72,19 +76,40 @@ export function ToolProposalCard({
   const isRejected = status === "REJECTED";
   const shortIdem = (liveProposal.idempotency_key || "").slice(0, 10);
 
+  const confirmPhrase = (liveProposal.confirm_phrase || "").trim();
+  const confirmMatched = !confirmPhrase || confirmInput.trim() === confirmPhrase;
+  const riskTier = liveProposal.risk_tier || "TIER-1";
+
   async function handleAction(kind: "approve" | "reject") {
     if (!isPending || submitting || disabled) return;
+    if (kind === "approve" && !confirmMatched) {
+      setErrorMsg(copy(`请输入确认口令「${confirmPhrase}」后再批准。`, `Type "${confirmPhrase}" to confirm.`));
+      return;
+    }
     setSubmitting(kind);
     setErrorMsg(null);
     try {
+      const payload: Record<string, unknown> = { expected_revision: liveProposal.revision };
+      if (kind === "approve" && confirmPhrase) {
+        payload.confirm_text = confirmInput.trim();
+      }
       const updated = await api.post<ToolProposalBlock>(
         `/tool-invocations/${liveProposal.invocation_id}/${kind}`,
-        { expected_revision: liveProposal.revision },
+        payload,
       );
       const merged: ToolProposalBlock = { ...liveProposal, ...updated, type: "tool_proposal" };
       setLiveProposal(merged);
-      if (kind === "approve" && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
-        window.dispatchEvent(new Event("interview-context-changed"));
+      if (kind === "approve") {
+        const effects =
+          merged.client_effects ??
+          (Array.isArray((merged.result as { client_effects?: ClientEffect[] } | null)?.client_effects)
+            ? (merged.result as { client_effects?: ClientEffect[] }).client_effects
+            : undefined);
+        if (effects?.length && onClientEffects) {
+          onClientEffects(effects);
+        } else if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+          window.dispatchEvent(new Event("interview-context-changed"));
+        }
       }
       onUpdated?.(merged);
     } catch (err) {
@@ -95,12 +120,32 @@ export function ToolProposalCard({
     }
   }
 
+  async function handleUndoExecution() {
+    const aid = liveProposal.audit_id ?? (liveProposal.result as { audit_id?: number } | null)?.audit_id;
+    if (!aid || submitting || undone || disabled) return;
+    setSubmitting("undo");
+    setErrorMsg(null);
+    try {
+      const res = await api.post<{ client_effects?: ClientEffect[] }>(`/config-actions/audit/${aid}/undo`, {});
+      setUndone(true);
+      if (res?.client_effects?.length && onClientEffects) {
+        onClientEffects(res.client_effects);
+      } else if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("interview-context-changed"));
+      }
+    } catch (err) {
+      setErrorMsg(normalizeError(err).message || copy("该操作暂不支持撤销或已撤销。", "Undo unavailable."));
+    } finally {
+      setSubmitting(null);
+    }
+  }
+
   const stateTone = isExecuted ? "executed" : isRejected ? "rejected" : "pending";
   const badgeText = isExecuted
-    ? copy("TIER-1 · 已幂等落库", "TIER-1 · EXECUTED")
+    ? copy(`${riskTier} · 已幂等落库`, `${riskTier} · EXECUTED`)
     : isRejected
-      ? copy("TIER-1 · 已驳回", "TIER-1 · REJECTED")
-      : copy("TIER-1 · 待人工批准", "TIER-1 · PENDING APPROVAL");
+      ? copy(`${riskTier} · 已驳回`, `${riskTier} · REJECTED`)
+      : copy(`${riskTier} · 待人工批准`, `${riskTier} · PENDING APPROVAL`);
 
   const resultMeta = liveProposal.result ?? null;
   let receiptText: string | null = null;
@@ -169,6 +214,39 @@ export function ToolProposalCard({
         </dl>
       ) : null}
 
+      {liveProposal.diff_fields && liveProposal.diff_fields.length > 0 ? (
+        <dl className="cp-hitl-fields cp-hitl-diffs">
+          {liveProposal.diff_fields.map((diff, idx) => (
+            <div key={`${diff.label}-${idx}`} className="cp-hitl-field-row">
+              <dt>{diff.label}</dt>
+              <dd>
+                <span className="cp-hitl-diff-before">{diff.before}</span>
+                <span className="cp-hitl-diff-arrow"> → </span>
+                <span className="cp-hitl-diff-after">{diff.after}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+
+      {isPending && confirmPhrase ? (
+        <label className="cp-hitl-confirm-box">
+          <span>
+            {copy(
+              `高危确认：请输入「${confirmPhrase}」以解锁执行`,
+              `Destructive guard: type "${confirmPhrase}" to enable approval`,
+            )}
+          </span>
+          <input
+            type="text"
+            value={confirmInput}
+            onChange={(e) => setConfirmInput(e.target.value)}
+            placeholder={confirmPhrase}
+            disabled={disabled || submitting !== null}
+          />
+        </label>
+      ) : null}
+
       {errorMsg ? (
         <p className="cp-hitl-error" role="alert">
           {errorMsg}
@@ -199,7 +277,7 @@ export function ToolProposalCard({
                 variant="primary"
                 size="sm"
                 leadingIcon={<Icon name="check" size={13} />}
-                disabled={disabled || submitting !== null}
+                disabled={disabled || submitting !== null || !confirmMatched}
                 onClick={() => void handleAction("approve")}
               >
                 {submitting === "approve"
@@ -211,7 +289,21 @@ export function ToolProposalCard({
         ) : isExecuted ? (
           <div className="cp-hitl-receipt cp-hitl-receipt--executed">
             <Icon name="check" size={14} />
-            <span>{receiptText ?? copy("提案已幂等执行。", "Proposal executed idempotently.")}</span>
+            <span>
+              {undone
+                ? copy("已撤销该配置变更。", "Configuration change reverted.")
+                : (receiptText ?? copy("提案已幂等执行。", "Proposal executed idempotently."))}
+            </span>
+            {!undone && (liveProposal.audit_id ?? (liveProposal.result as { audit_id?: number } | null)?.audit_id) ? (
+              <TactileButton
+                variant="secondary"
+                size="sm"
+                disabled={disabled || submitting !== null}
+                onClick={() => void handleUndoExecution()}
+              >
+                {submitting === "undo" ? copy("撤销中…", "Reverting…") : copy("撤销", "Undo")}
+              </TactileButton>
+            ) : null}
           </div>
         ) : (
           <div className="cp-hitl-receipt cp-hitl-receipt--rejected">

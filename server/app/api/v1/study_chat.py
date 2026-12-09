@@ -246,6 +246,7 @@ def message_item(
         "parent_message_id", "mode", "agent_role", "library_inventory", "workflow",
         "error_detail", "exam_review", "pressure_control", "active_skill", "active_skills",
         "model_id", "context_attachments", "nl_bound_project", "project_import",
+        "config_cards", "client_effects", "secret_redacted",
     )
     coach_data = row.coach or {}
     item.update({k: v for k, v in coach_data.items() if k in allowed_coach_keys})
@@ -708,6 +709,11 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
                accept_language: Annotated[str | None, Header()] = None,
                principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal)):
     principal = principal if isinstance(principal, AuthenticatedPrincipal) else getattr(ws, "_auth_principal", None)
+    from app.platform.security.chat_secret_guard import scrub_chat_secrets
+
+    scrub_res = scrub_chat_secrets(body.content)
+    if scrub_res.redacted:
+        body = body.model_copy(update={"content": scrub_res.scrubbed_text})
     submitted_at = time.monotonic()
     await workspace_lock(session, ws)
     row = await owned(session, ws.id, session_id, lock=True)
@@ -924,7 +930,18 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
         "parent_message_id": user.id, "revision_of": body.revision_of,
         "trace": {"stage": "queued", "calls": [], "library_retrieval": library_trace,
                   "request_id": body.request_id, "workspace_id": ws.id},
+        "_principal": {
+            "is_owner": bool(principal.is_owner) if isinstance(principal, AuthenticatedPrincipal) else False,
+            "account_id": principal.account_id if isinstance(principal, AuthenticatedPrincipal) else None,
+            "account_tier": str(getattr(principal, "account_tier", "standard") or "standard") if isinstance(principal, AuthenticatedPrincipal) else "standard",
+            "auth_method": str(getattr(principal, "auth_method", "pat") or "pat") if isinstance(principal, AuthenticatedPrincipal) else "pat",
+        },
     }
+    if scrub_res.redacted:
+        coach["secret_redacted"] = {
+            "detected_kinds": list(scrub_res.detected_kinds),
+            "suggested_card_kind": scrub_res.suggested_card_kind,
+        }
     if corr_id:
         coach["trace"]["correlation_id"] = corr_id
     if trace_hdr:

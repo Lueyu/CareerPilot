@@ -178,12 +178,31 @@ export function ModelPickerButton({
   const [open, setOpen] = useState(false);
   const [models, setModels] = useState<ModelOption[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const onSelectModelRef = useRef(onSelectModel);
   onSelectModelRef.current = onSelectModel;
   const selectedModelRef = useRef(selectedModel);
   selectedModelRef.current = selectedModel;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onContextChanged = () => setReloadTick((n) => n + 1);
+    const onModelUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ modelId?: string }>).detail;
+      if (detail && typeof detail.modelId === "string") {
+        writeStoredModel(storageKey, detail.modelId);
+      }
+      setReloadTick((n) => n + 1);
+    };
+    window.addEventListener("interview-context-changed", onContextChanged);
+    window.addEventListener("cp-chat-model-updated", onModelUpdated);
+    return () => {
+      window.removeEventListener("interview-context-changed", onContextChanged);
+      window.removeEventListener("cp-chat-model-updated", onModelUpdated);
+    };
+  }, [storageKey]);
 
   useEffect(() => {
     let active = true;
@@ -254,7 +273,7 @@ export function ModelPickerButton({
       active = false;
       ctrl?.abort();
     };
-  }, [storageKey, sessionModelId]);
+  }, [storageKey, sessionModelId, reloadTick]);
 
   // Document-level click-outside dismissal + Escape dismissal
   useEffect(() => {

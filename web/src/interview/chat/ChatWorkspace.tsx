@@ -16,7 +16,11 @@ import {
 } from "../../api/client";
 import { canInspectPromptDiagnostics, useWorkspaceSession } from "../../components/WorkspaceLogin";
 import { TeachingLayoutComposer } from "../teaching/TeachingLayoutComposer";
-import { useLocale, useT } from "../../i18n";
+import { setLocale, useLocale, useT } from "../../i18n";
+import { useOptionalInterviewAppearance } from "../appearance";
+import { setTactileSoundEnabled } from "../kit/tactileFeedback";
+import { ConfigCard } from "./ConfigCard";
+import { applyClientEffects, detectDirectUploadIntent } from "./clientEffects";
 import { useScrollbarGutter } from "../../lib/useScrollbarGutter";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon as KitIcon } from "../kit/Icon";
@@ -74,6 +78,7 @@ import {
   type ActiveExamFocus,
   type AuthorizedFolderMeta,
   type AuthorizedFolderPayload,
+  type ClientEffect,
   type ContextAttachment,
   type ExamReviewMode,
   type ImportStagingItem,
@@ -248,7 +253,9 @@ function Conversation({
 }: Props & { sessionId?: number; invalidId: boolean }) {
   const t = useT();
   const locale = useLocale();
-  const { isOwner, isDeveloper, accountTier, activeWorkspace } = useWorkspaceSession();
+  const { isOwner, isDeveloper, accountTier, activeWorkspace, switchWorkspace, refreshSession } = useWorkspaceSession();
+  const appearanceCtx = useOptionalInterviewAppearance();
+  const setThemePreference = appearanceCtx?.setPreference;
   const canInspectPrompt = canInspectPromptDiagnostics({
     isOwner,
     isDeveloper,
@@ -270,6 +277,43 @@ function Conversation({
     refresh,
     applyWorkflow,
   } = useConversation(sessionId);
+
+  const [githubConnectedNotice, setGithubConnectedNotice] = useState(false);
+
+  useEffect(() => {
+    if (params.get("github_connected") === "1") {
+      setGithubConnectedNotice(true);
+      window.dispatchEvent(new Event("interview-context-changed"));
+      const next = new URLSearchParams(params);
+      next.delete("github_connected");
+      setParams(next, { replace: true });
+    }
+  }, [params, setParams]);
+
+  function dispatchChatClientEffects(effects: ClientEffect[] | null | undefined, dedupKey?: string) {
+    applyClientEffects(
+      effects,
+      {
+        setTheme: setThemePreference,
+        setLocale,
+        setTactileSound: setTactileSoundEnabled,
+        setInterviewerPressure: (mode, interrupt) => {
+          updatePressure(mode);
+          if (typeof interrupt === "boolean") updateInterruptEnabled(interrupt);
+        },
+        switchWorkspace,
+        refreshSession,
+      },
+      dedupKey,
+    );
+  }
+
+  useEffect(() => {
+    for (const m of messages) {
+      if (m.role !== "assistant" || m.status !== "completed" || !m.client_effects?.length) continue;
+      dispatchChatClientEffects(m.client_effects, `msg:${m.id}`);
+    }
+  }, [messages]);
 
   useEffect(() => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -1476,6 +1520,35 @@ function Conversation({
     if (pendingFiles.length > 0) {
       const filesToSend = [...pendingFiles];
       const draftKeyBeforeSend = activeDraftKey;
+      const directTarget = detectDirectUploadIntent(raw);
+      if (directTarget === "knowledge_document" || directTarget === "ephemeral_project_upload") {
+        await perform(async () => {
+          setUploadingImport(true);
+          try {
+            if (directTarget === "knowledge_document") {
+              const form = new FormData();
+              for (const f of filesToSend) form.append("files", f);
+              await api.upload("/knowledge/documents", form);
+            } else {
+              const form = new FormData();
+              form.append("file", filesToSend[0]);
+              await api.upload("/projects/scan-ephemeral-upload", form);
+            }
+            remember(draftKeyBeforeSend, "");
+            if (active.current) {
+              setPendingFiles([]);
+              if (activeDraftKeyRef.current === draftKeyBeforeSend) setInput("");
+            }
+            window.dispatchEvent(new Event("interview-context-changed"));
+            const id = await ensureSession(raw || filesToSend[0].name);
+            await moveTo(id);
+            await refresh().catch(() => {});
+          } finally {
+            if (active.current) setUploadingImport(false);
+          }
+        });
+        return;
+      }
       await perform(async () => {
         setUploadingImport(true);
         try {
@@ -2060,6 +2133,34 @@ function Conversation({
                 />
               )}
 
+              {githubConnectedNotice ? (
+                <div className="cp-cfg-secret-alert" role="status">
+                  <span>
+                    {label(
+                      "GitHub 授权已连接成功！你可以直接说“列出我的 GitHub 仓库并导入”来勾选私有或公开项目。",
+                      "GitHub connected! Ask to list your GitHub repositories to import public or private projects.",
+                    )}
+                  </span>{" "}
+                  <button
+                    type="button"
+                    className="cp-cfg-card__ghost"
+                    onClick={() => {
+                      setGithubConnectedNotice(false);
+                      setInput(label("列出我的 GitHub 仓库，我要导入项目", "List my GitHub repositories to import"));
+                    }}
+                  >
+                    {label("一键填入指令", "Fill Prompt")}
+                  </button>{" "}
+                  <button
+                    type="button"
+                    className="cp-cfg-card__ghost"
+                    onClick={() => setGithubConnectedNotice(false)}
+                  >
+                    {label("关闭", "Dismiss")}
+                  </button>
+                </div>
+              ) : null}
+
               {isMinimalEmpty && (() => {
                 const isColdStart =
                   !heroStage.hasProjects &&
@@ -2473,11 +2574,34 @@ function Conversation({
                       />
                     )}
 
+                    {message.secret_redacted ? (
+                      <div className="cp-cfg-secret-alert" role="status">
+                        {label(
+                          "安全提示：检测到你在消息中粘贴了敏感密钥，服务端已在入库前自动脱敏拦截。请使用下方加密安全卡片填写。",
+                          "Security notice: raw credentials were automatically scrubbed before storage. Please use the masked secret card below.",
+                        )}
+                      </div>
+                    ) : null}
+
                     {message.status !== "generating" && message.project_import ? (
                       <ProjectImportCard
                         payload={message.project_import}
                         onImported={() => void refresh().catch(() => {})}
                       />
+                    ) : null}
+
+                    {message.status !== "generating" && message.config_cards?.length ? (
+                      <div className="cp-cfg-stack">
+                        {message.config_cards.map((cfgCard, cfgIdx) => (
+                          <ConfigCard
+                            key={`${message.id}-cfg-${cfgIdx}`}
+                            card={cfgCard}
+                            disabled={unavailable}
+                            onClientEffects={(effs) => dispatchChatClientEffects(effs)}
+                            onMutated={() => void refresh().catch(() => {})}
+                          />
+                        ))}
+                      </div>
                     ) : null}
 
                     {showInlineReference && (
@@ -2494,7 +2618,8 @@ function Conversation({
 
                     {message.status === "completed" &&
                       !text &&
-                      !message.tool_proposals?.length && (
+                      !message.tool_proposals?.length &&
+                      !message.config_cards?.length && (
                         <p>{message.blocks?.[0]?.summary || t("interview.message.empty")}</p>
                       )}
 
@@ -2514,6 +2639,7 @@ function Conversation({
                             key={prop.invocation_id}
                             proposal={prop}
                             disabled={unavailable}
+                            onClientEffects={(effs) => dispatchChatClientEffects(effs)}
                             onUpdated={() => void refresh().catch(() => {})}
                           />
                         ))}

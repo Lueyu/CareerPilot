@@ -93,3 +93,7 @@ export function useInterviewAppearance() {
   if (!appearance) throw new Error("Interview appearance requires a workspace");
   return appearance;
 }
+
+export function useOptionalInterviewAppearance() {
+  return useContext(AppearanceContext);
+}

@@ -8,10 +8,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_workspace
+from app.api.deps import get_workspace, get_workspace_principal
 from app.db import get_session
 from app.models import Workspace
 from app.models.tool_invocation import ToolInvocation
+from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.ai.harness.tools import approve_tool_invocation, reject_tool_invocation, serialize_invocation
 
 Db = Annotated[AsyncSession, Depends(get_session)]
@@ -21,9 +22,10 @@ router = APIRouter(prefix="/tool-invocations", tags=["tool-invocations"])
 
 
 class ApproveInvocationBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     expected_revision: int | None = Field(default=None, gt=0)
+    confirm_text: str | None = Field(default=None, max_length=160)
 
 
 class RejectInvocationBody(BaseModel):
@@ -55,10 +57,21 @@ async def approve_endpoint(
     invocation_id: int,
     session: Db,
     ws: Owner,
+    principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
     body: ApproveInvocationBody | None = None,
 ):
+    resolved_p = principal if isinstance(principal, AuthenticatedPrincipal) else getattr(ws, "_auth_principal", None)
+    is_owner = bool(resolved_p.is_owner) if isinstance(resolved_p, AuthenticatedPrincipal) else True
     rev = body.expected_revision if body is not None else None
-    return await approve_tool_invocation(session, ws.id, invocation_id, expected_revision=rev)
+    confirm_text = body.confirm_text if body is not None else None
+    return await approve_tool_invocation(
+        session,
+        ws.id,
+        invocation_id,
+        expected_revision=rev,
+        is_owner=is_owner,
+        confirm_text=confirm_text,
+    )
 
 
 @router.post("/{invocation_id}/reject")

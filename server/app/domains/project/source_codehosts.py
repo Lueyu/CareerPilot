@@ -1,6 +1,7 @@
 """Structured API bundle fetchers for GitHub, Gitee, GitLab, GitCode, and Bitbucket."""
 from __future__ import annotations
 
+import inspect
 import json
 from typing import Any
 from urllib.parse import quote
@@ -12,11 +13,43 @@ from app.domains.project.sources import is_safe_source_path, redact_source
 _MANIFEST_CANDIDATES = ("package.json", "pyproject.toml", "requirements.txt", "go.mod", "Cargo.toml", "pom.xml")
 
 
-async def _fetch_github_bundle(parsed: dict[str, Any], *, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
+async def _call_resolve_github_token(
+    resolver: Any,
+    *,
+    workspace_id: int | None = None,
+    account_id: int | None = None,
+    is_owner: bool = False,
+) -> str:
+    try:
+        params = inspect.signature(resolver).parameters
+        if "workspace_id" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return await resolver(
+                workspace_id=workspace_id,
+                account_id=account_id,
+                is_owner=is_owner,
+            )
+    except (TypeError, ValueError):
+        pass
+    return await resolver()
+
+
+async def _fetch_github_bundle(
+    parsed: dict[str, Any],
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    workspace_id: int | None = None,
+    account_id: int | None = None,
+    is_owner: bool = False,
+) -> dict[str, Any]:
     from app.domains.project import source_ingest as _si
 
     owner, repo, branch = parsed["owner"], parsed["repo"], parsed["branch"]
-    token = await _si._resolve_github_token()
+    token = await _call_resolve_github_token(
+        _si._resolve_github_token,
+        workspace_id=workspace_id,
+        account_id=account_id,
+        is_owner=is_owner,
+    )
     gh_headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     if token:
         gh_headers["Authorization"] = f"Bearer {token}"

@@ -42,8 +42,16 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
     from app.domains.study.blocks import TEXT_ONLY, extract_blocks, teaching_diagram_fallback
     from app.domains.study.teaching_tools import MAX_VISUAL_BLOCKS, TOOL_SCHEMAS_VERSION
     timing = trace["latency"]
+    from app.domains.study.chat.turn_model_config import resolve_turn_runtime_prefs
+
     base = await _pkg().resolve_turn_llm_config(_pkg(), turn, deadline)
-    budget = max(0, min(settings.study_output_budget, 32000))
+    rt_prefs = await resolve_turn_runtime_prefs(_pkg(), turn, settings)
+    budget = max(0, min(int(rt_prefs.get("effective_max_output_tokens") or settings.study_output_budget), 32000))
+    rt_thinking = rt_prefs.get("thinking_mode")
+    if rt_thinking in ("enabled", "disabled"):
+        base = {**base, "thinking_override": rt_thinking}
+    if rt_prefs.get("override_active"):
+        trace["llm_runtime"] = {k: rt_prefs.get(k) for k in ("thinking_mode", "output_budget_preset", "effective_max_output_tokens")}
     mode = turn["mode"]
     intent = turn["intent"]
     artifact = turn["artifact"]
@@ -394,6 +402,10 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     coach["memory_events"] = list(react_outcome.memory_events)
                 if react_outcome is not None and getattr(react_outcome, "project_import", None):
                     coach["project_import"] = dict(react_outcome.project_import)
+                if react_outcome is not None and getattr(react_outcome, "config_cards", None):
+                    coach["config_cards"] = list(react_outcome.config_cards)
+                if react_outcome is not None and getattr(react_outcome, "client_effects", None):
+                    coach["client_effects"] = list(react_outcome.client_effects)
                 final_content = strip_dsml_markup(content)[0]
                 turn["final_content"] = final_content
                 finalize_study_trajectory(turn, final_text=final_content, react_outcome=react_outcome)

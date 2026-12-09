@@ -85,6 +85,7 @@ async def run_bounded_react_loop(
         include_deep_dive_subagent=bool(allowed_tool_names and "deep_dive_project_source" in allowed_tool_names),
         include_project_import_tools=True,
         include_web_search_tools=True,
+        include_config_tools=True,
     )
     if allowed_tool_names is not None:
         registry = {k: v for k, v in registry.items() if k in allowed_tool_names}
@@ -115,6 +116,8 @@ async def run_bounded_react_loop(
     proposal_blocks: list[dict[str, Any]] = []
     memory_events: list[dict[str, Any]] = []
     project_import_payload: dict[str, Any] | None = None
+    config_cards: list[dict[str, Any]] = []
+    client_effects: list[dict[str, Any]] = []
     seen_visual_keys: set[tuple[str, str]] = set()
     seen_tool_signatures: set[tuple[str, str]] = set()
     tool_name_counts: dict[str, int] = {}
@@ -399,6 +402,10 @@ async def run_bounded_react_loop(
                 memory_events.append(step_rec.memory_event)
             if step_rec.project_import is not None:
                 project_import_payload = step_rec.project_import
+            if step_rec.config_cards:
+                config_cards.extend(step_rec.config_cards)
+            if step_rec.client_effects:
+                client_effects.extend(step_rec.client_effects)
 
         working_messages.extend(tool_wire_msgs)
         if trajectory_capture is not None:
@@ -512,6 +519,8 @@ async def run_bounded_react_loop(
         proposal_blocks=proposal_blocks,
         memory_events=memory_events,
         project_import=project_import_payload,
+        config_cards=config_cards,
+        client_effects=client_effects,
         messages_history=_strip_transient_reasoning(masker.mask_messages(working_messages)),
         non_visual_tool_calls_executed=non_visual_tool_calls_executed,
     )
