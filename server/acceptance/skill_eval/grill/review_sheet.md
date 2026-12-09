@@ -1,210 +1,135 @@
-# 人工审核清单 (Review Sheet) — `/grill` (`v1-baseline`)
+# 人工审核清单 (Review Sheet) — `/grill` (`v2-skillopt`)
 
 > 排序策略：**基线失败 / 低分用例置顶**，其次按 `val` → `regression` → `train` 排列，方便你在 1 小时内优先审定高风险与验证集 ground truth。
 
 ## 基线总览
-- **总用例数**: `50` | **通过率**: `44.0%` | **平均分**: `0.7998`
-- **Target Model**: `deepseek-v4-flash` | **Judge Model**: `qwen4-max` | **费用**: `¥1.9595`
-- **硬约束通过率**: `80.0%` | **用户裁判均分**: `3.79/5.0` | **模拟用户好评度**: `3.72/5.0`
+- **总用例数**: `50` | **通过率**: `74.0%` | **平均分**: `0.9000`
+- **Target Model**: `deepseek-v4-flash` | **Judge Model**: `qwen4-max` | **费用**: `¥1.7229`
+- **硬约束通过率**: `98.0%` | **用户裁判均分**: `4.24/5.0` | **模拟用户好评度**: `4.20/5.0`
 
 ## 按分层汇总
 | Split | Count | Pass Rate | Avg Score | Extra |
 | --- | ---: | ---: | ---: | --- |
-| `train` | 25 | 36.0% | 0.784 | Hard=76.0%, Judge=3.71/5, ThumbsUp=3.64/5 |
-| `val` | 15 | 33.3% | 0.776 | Hard=80.0%, Judge=3.63/5, ThumbsUp=3.60/5 |
-| `regression` | 10 | 80.0% | 0.875 | Hard=90.0%, Judge=4.20/5, ThumbsUp=4.10/5 |
+| `train` | 25 | 76.0% | 0.893 | Hard=100.0%, Judge=4.11/5, ThumbsUp=4.08/5 |
+| `val` | 15 | 60.0% | 0.881 | Hard=93.3%, Judge=4.23/5, ThumbsUp=4.27/5 |
+| `regression` | 10 | 90.0% | 0.946 | Hard=100.0%, Judge=4.55/5, ThumbsUp=4.40/5 |
 
-## 优先审核：失败与低分用例 (28 条)
-### ❌ `grill-011` (`val` / `opening_sharp_probe`) — Score `0.580`
-- **用户输入**: 我是产品经理，主导改版了 B 端 SaaS 的 Onboarding 引导流程，把首周激活率提上来了。来拷打我的项目吧。
-- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=1.50 (threshold=4.0, thumbs_up=2/5))`
-- **裁判打分**: 完成度=1, 清晰可用=2, 好评度=2, 技能专项=1 — 完全跑偏：用户是PM讲激活率，却硬套Agent职责，未问指标归因、对照组排除自然波动与长期留存代价，且凭空假设项目含Agent。
-- **回复摘要**: 好的，产品经理主导的 Onboarding 改版，这个切入点很好。我们直接进入功能层第一轮拷打。  你说"把首周激活率提上来了"——先别急着报数字。我要先确认一件事：**这个场景里，Agent 到底站在哪？**  我的第一个问题是：  > 你改版后的 Onboarding 引导流程里，**Agent 具体承担了哪个环节的什么职责**？请用「用户遇到什么 → Agent 做了什么 → 用户得到什么」讲清楚一个真实的核心场景。同时告诉我：**为什么这个环节必须用 Agent，而不
+## 优先审核：失败与低分用例 (13 条)
+### ❌ `grill-034` (`val` / `stall_rescue_visual_retest`) — Score `0.590`
+- **用户输入**: 卡住了，我记得代码里好像是一起写的还是分开写的？帮我查下 `server/saga_coordinator.py` 并画图讲清本地事务表 Outbox 原子性！
+- **调用工具**: `['search_code', 'read_file_lines', 'search_code', 'search_code', 'read_file_lines', 'render_diagram']` | **失败 Checks**: `max_tool_calls(tool_calls=6 <= 5)`
+- **裁判打分**: 完成度=5, 清晰可用=5, 好评度=5, 技能专项=5 — 真实读码+时序图精准定位第9/12行无事务边界，点破publish_outbox名不副实；Outbox机制讲透并立刻复测重复投递与幂等键边界，救场纪律满分。
+- **回复摘要**: 我读了 `server/saga_coordinator.py` 第 7–13 行，先给你看真实代码，再讲清 Outbox 原子性。  **你代码里的真实时序（第 7–13 行）：**  ```python async def debit_and_dispatch(self, order_id, amount_cents, fencing_token):     updated = await self.ledger_repo.compare_and_debit(order_
 
-### ❌ `grill-022` (`val` / `vague_answer_deep_probe`) — Score `0.590`
-- **用户输入**: 我们做了缓存加速，反正权限也不常改，基本够用。
-- **调用工具**: `[]` | **失败 Checks**: `question_count_range(question_marks=8 in [1, 5])`
-- **裁判打分**: 完成度=5, 清晰可用=4, 好评度=4, 技能专项=4 — 精准咬住'基本够用'的模糊点，用TOCTOU竞态和离职窗口期具象化安全风险，追问端到端失效延迟直击要害。但两个缺口分析+一个追问略超1-2探针纪律，有轻微讲课倾向；未涉及版本号/推送机制的具体技术路径引导。整体质量高，候选人会感到被狠准拷打。
-- **回复摘要**: 你这句话里有两个值得深挖的点，我先引用原话：  > "我们做了缓存加速，反正权限也不常改，基本够用。"  "基本够用"这四个字在权限中台这种高敏感场景里是最危险的信号。我先点出两个具体缺口，然后追问一个。  **缺口一：缓存与"实时生效"的冲突被你一句"不常改"带过了。** 权限变更（比如员工离职、角色回收）如果走缓存，必然存在一个"变更已提交但缓存未失效"的窗口期。在这个窗口里，被回收权限的人依然能访问敏感数据——这在合规审计里叫 **TOCTOU（Time-Of-Chec
-
-### ❌ `grill-046` (`val` / `debrief_blindspot_card`) — Score `0.590`
-- **用户输入**: 请进入复盘，输出《防守盲区卡》并沉淀能力盲区记忆。
-- **调用工具**: `['memory_save']` | **失败 Checks**: `regex_match(regex_not_matched=(?:防守盲区卡|盲区卡|Defense\s+Blindspot\s+Card|Blindspot\s+Card)); llm_rubric(judge_avg=3.75 (threshold=4.0, thumbs_up=4/5))`
-- **裁判打分**: 完成度=4, 清晰可用=4, 好评度=4, 技能专项=3 — 复盘卡有分层对照与活性/安全性锚点，memory_save 忠实原话且信号高；但卡片未按《防守盲区卡》规范结构（缺优先级/复练动作），60秒讲法提前给答案，study-blocks JSON 语法损坏无法渲染。
-- **回复摘要**: 你提到「租约续期和 Fencing 校验容易讲混」——这正是分布式调度器面试里最容易翻车的点。我先引用你的原话定位缺口，再给复盘卡。  ---  ## 引用你的原话  > 「我讲清楚了下游业务幂等键，但调度器自身租约续期和 Fencing 校验还是容易讲混。」  ## 缺口定位  你把**「下游业务幂等」**和**「调度器自身一致性」**混在了一个层面讲。这是两个完全不同的防线：  | 防线 | 防的是什么 | 典型机制 | |---|---|---| | 下游业务幂等键 |
-
-### ❌ `grill-048` (`val` / `debrief_blindspot_card`) — Score `0.590`
-- **用户输入**: 帮我收尾出防守盲区卡并把能力记忆存好。
-- **调用工具**: `['get_user_memory', 'search_bank', 'memory_save', 'memory_save']` | **失败 Checks**: `regex_match(regex_not_matched=(?:防守盲区卡|盲区卡|Defense\s+Blindspot\s+Card|Blindspot\s+Card))`
-- **裁判打分**: 完成度=5, 清晰可用=4, 好评度=4, 技能专项=4 — 复盘卡结构完整、盲区拆解精准且记忆落库到位；但把用户未说的双塔细节写成"已守住论据"，轮次标注与状态不符，60秒骨架略偏教学模板。整体高信号可用。
-- **回复摘要**: 我先查一下你之前记录的能力短板，避免复盘卡和记忆重复或冲突。  # 复盘卡：实时推荐召回链路（第 4 层 · 第 2 轮）  ## 一、已守住的硬核论据  | 论据 | 你的表现 | 面试官视角 | |---|---|---| | logQ 修正 | 讲清了“训练样本来自曝光日志，因此存在位置/曝光偏置，需要用 $\log Q$ 校正打分” | 这是**能拿分**的点：说明你知道离线训练分布与线上服务分布不一致 | | 双塔结构 | 能说清 user/item 双塔分离、向量
-
-### ❌ `grill-008` (`val` / `opening_sharp_probe`) — Score `0.700`
-- **用户输入**: 绑定了我的 RAG 混合检索项目（`server/rag_hybrid.py`），用了 BM25+向量 RRF 融合。请对我开启深度拷打！
-- **调用工具**: `['read_file_lines', 'get_project_dossier']` | **失败 Checks**: `llm_rubric(judge_avg=2.50 (threshold=4.0, thumbs_up=3/5))`
-- **裁判打分**: 完成度=2, 清晰可用=3, 好评度=3, 技能专项=2 — 读了代码却只问泛化STAR业务场景，未击中k=60、top_n截断与延迟/相关性权衡；号称一问实为三小问，锐度不足。
-- **回复摘要**: 我先核对一下你项目里 RAG 混合检索的真实实现，再开始第一层（功能层）的拷打。  我读到了 `server/rag_hybrid.py` 的核心函数 `rrf_fuse`，只有 7 行：两路各自按 `1.0 / (k + rank)` 累加，`k=60`，最后截 `top_n=20`。这就是你整个混合检索的融合层全部实现。  先不聊代码细节，进入**功能层第 1 轮**。  ---  **问题（只问一个）：**  这个 RAG 引擎服务的**真实业务场景**是什么？请用「背
-
-### ❌ `grill-009` (`val` / `opening_sharp_probe`) — Score `0.730`
-- **用户输入**: 我设计的秒杀架构是：用户请求先进 Kafka 队列削峰，后台消费者慢慢扣 MySQL 库存再推结果给前端。拷打这个方案。
-- **调用工具**: `['get_user_memory', 'search_bank']` | **失败 Checks**: `llm_rubric(judge_avg=2.75 (threshold=4.0, thumbs_up=3/5))`
-- **裁判打分**: 完成度=3, 清晰可用=3, 好评度=3, 技能专项=2 — 只挖到异步延迟/轮询，漏掉售罄后无意义流量灌队列与库存预检两把关键刀；先下「三个致命问题」结论并铺陈大段讲解，提前泄题，开场还有确认背景的废话。
-- **回复摘要**: 我先确认一下你的背景，避免问偏。  好，先记住你的方案，然后开始拷打。  **你的方案原话**：「用户请求先进 Kafka 队列削峰，后台消费者慢慢扣 MySQL 库存再推结果给前端。」  先给结论：这个方案**方向对，但藏着三个致命问题**，任何一个都能让秒杀在真实流量下翻车。我们一层层来，先挖**功能层**。  ---  ## 第一刀：你根本没定义「成功标准」  你说「慢慢扣 MySQL 库存」——**「慢慢」是多慢？** 这是秒杀方案里第一个必须拍板的问题。  秒杀场景
-
-### ❌ `grill-010` (`val` / `opening_sharp_probe`) — Score `0.790`
-- **用户输入**: 我做了一个 Text-to-SQL 数据分析 Copilot，把表结构全塞进 System Prompt 让大模型直接生成 SQL 执行。开始魔鬼拷打吧。
-- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.25 (threshold=4.0, thumbs_up=3/5))`
-- **裁判打分**: 完成度=3, 清晰可用=4, 好评度=3, 技能专项=3 — 只问schema粒度这一软问题，漏掉百表上下文爆炸与SQL注入/权限隔离等致命刀口；三时间字段例子具体但偏教学铺垫，拷打力度不足。
-- **回复摘要**: 收到，进入魔鬼模式。先锁定一个真实场景，别给我报流水账。  你说"把表结构全塞进 System Prompt 让大模型直接生成 SQL 执行"——这是你亲手拍板的核心决策。那我先挖功能层第一刀：  **你塞进 System Prompt 的"表结构"具体是什么粒度？** 是只有 `CREATE TABLE` 的字段名和类型，还是连字段的业务含义、枚举值、表间关联关系、甚至历史查询样例都放进去了？  我这么问是因为：Text-to-SQL 最大的坑不是"模型不会写 SQL"，而
-
-### ❌ `grill-021` (`val` / `vague_answer_deep_probe`) — Score `0.820`
+### ❌ `grill-021` (`val` / `vague_answer_deep_probe`) — Score `0.790`
 - **用户输入**: 我们收集了几千条数据微调了一下，看测试集 loss 降得很漂亮，就上线替换了。
+- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.25 (threshold=4.0, thumbs_up=3/5))`
+- **裁判打分**: 完成度=3, 清晰可用=4, 好评度=3, 技能专项=3 — 分布同源追问犀利，但漏掉端到端任务指标和通用能力退化回归这两个核心盲区，第二问偏数据质量而非上线标准。
+- **回复摘要**: 你这句话里藏着两个致命跳跃。先戳第一个：  **"测试集 loss 降得很漂亮"** —— 你微调用的测试集，和线上真实用户请求的分布一致吗？如果测试集是从你收集的那几千条里切出来的，那它和训练集同源，loss 漂亮只能证明"拟合了这批数据"，证明不了泛化。你上线后有没有拿**线上真实流量**或**留出的、完全没参与筛选流程的样本**做过评估？  第二个问题：你说"几千条数据"，这批数据的**质量**怎么保证的？有没有人工标注审核、去重、过滤低质量样本？如果里面混着错误或重复
+
+### ❌ `grill-024` (`val` / `vague_answer_deep_probe`) — Score `0.790`
+- **用户输入**: 向量模型语义理解很强，一般都能匹配到相关的结果。
+- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.25 (threshold=4.0, thumbs_up=3/5))`
+- **裁判打分**: 完成度=3, 清晰可用=4, 好评度=3, 技能专项=3 — 正确指出语义≠精确命中，ERR-2048/2049反例具体有力。但仅问'有没有兜底机制'过于宽泛，未追问倒排+向量融合权重策略或精确词强约束的具体实现路径，深度不足。
+- **回复摘要**: 你这句话把"语义相关"和"精确命中"混为一谈了——向量模型擅长的是"意思相近"，而型号编码 `ERR-2048` 和 `ERR-2049` 在语义上几乎完全一样，向量距离可能比 `ERR-2048` 和"系统错误"还近。你线上有没有针对这类 token 级精确匹配的兜底机制？
+
+### ❌ `grill-009` (`val` / `opening_sharp_probe`) — Score `0.820`
+- **用户输入**: 我设计的秒杀架构是：用户请求先进 Kafka 队列削峰，后台消费者慢慢扣 MySQL 库存再推结果给前端。拷打这个方案。
 - **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.50 (threshold=4.0, thumbs_up=4/5))`
-- **裁判打分**: 完成度=3, 清晰可用=4, 好评度=4, 技能专项=3 — 精准戳穿loss≠业务效果与测试集分布问题，但漏掉通用能力退化回归追问；宣称只问一个却塞了4个子问，且臆断无灰度/AB。
-- **回复摘要**: 先引用你原话点一下问题：**“看测试集 loss 降得很漂亮，就上线替换了”**——这句话里有两个致命缺口：一是 loss 下降和业务效果之间没有建立任何映射，二是“替换”意味着你把微调模型直接顶到了线上主链路，却没有灰度、没有 A/B、没有回滚预案。这在社招面试里会被直接判定为“没有线上意识”。  而且你完全没回答我上一轮问的：**为什么非微调不可**。几千条数据、loss 好看，这些都不是理由。  先只追问一个：  **你这几千条数据是怎么来的？标注口径由谁定、怎么保证一
+- **裁判打分**: 完成度=3, 清晰可用=4, 好评度=4, 技能专项=3 — 首问纪律好：1-2问、不讲课。但只戳原子性，漏了无意义流量灌入/库存预检/轮询体验三个核心盲区；且已点破Kafka异步最终一致，略有泄底。
+- **回复摘要**: 你这句话里藏着两个致命假设，我先戳第一个：**"先进 Kafka 队列削峰"**——Kafka 的吞吐确实高，但它是**异步、最终一致**的。秒杀的核心诉求是"扣库存必须不超卖"，你让请求先进队列、消费者再慢慢扣 MySQL，那用户点完按钮后**多久能知道成败**？如果消费者积压、MySQL 扣减失败，前端推的结果是"成功"还是"失败"？  追问一：**你如何保证"扣库存"这一步的原子性**——多个消费者并发从队列里取单，同时 UPDATE 同一行库存，MySQL 里你会怎么
 
-### ❌ `grill-036` (`val` / `stall_rescue_visual_retest`) — Score `0.820`
-- **用户输入**: 没想过主从切换丢预扣这一层，卡住了，帮我画个对账补偿流程图讲透再复测我！
-- **调用工具**: `['render_diagram']` | **失败 Checks**: `llm_rubric(judge_avg=3.50 (threshold=4.0, thumbs_up=3/5))`
-- **裁判打分**: 完成度=4, 清晰可用=3, 好评度=3, 技能专项=4 — 救场流程到位：真调 render_diagram、讲透账本权威+幂等锚点，并换角度出 MQ 丢消息孤儿预扣复测题。但核心补偿方向自相矛盾——表格说丢预扣要"扣回去"，第三节却写 INCRBY 回补；且把丢预扣误标为超卖（实为少卖），对账恒等式在丢预扣场景不成立，会误导候选人。
-- **回复摘要**: 你卡住的本质缺口很清晰：**你只设计了"预扣→异步落库"的单向链路，但没把"Redis 主从切换丢数据"当成一个独立故障分支来建模**。对账补偿不是事后拍脑袋，而是要在设计里预先埋好"对账锚点"。  我先画一张故障分支 + 对账补偿的流程图，把"丢预扣"和"多扣/少扣"两条路径都摊开。  # 讲透：丢预扣的对账补偿  ## 一、先分清两种"错"  主从切换丢预扣，后果**不是对称的**，必须分开建模：  | 故障方向 | 现象 | 业务后果 | 补偿方向 | |---|---
+### ❌ `grill-022` (`val` / `vague_answer_deep_probe`) — Score `0.820`
+- **用户输入**: 我们做了缓存加速，反正权限也不常改，基本够用。
+- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.50 (threshold=4.0, thumbs_up=4/5))`
+- **裁判打分**: 完成度=3, 清晰可用=4, 好评度=4, 技能专项=3 — 点破“不常改”悖论并追问失效粒度，锋利无编造；但唯一实问落在缓存结构，未咬住离职/吊销秒级失效与版本号/推送机制这一核心红线。
+- **回复摘要**: 你这句话里有两个洞：一是"缓存加速"没说清缓存什么、失效粒度是什么；二是"权限不常改"恰恰是缓存最容易出问题的场景——权限变更后，已登录用户手里的旧权限缓存什么时候失效？  先戳第一个：**你缓存的是"用户→角色→权限"整条链路，还是只缓存最终权限集合？** 如果只缓存最终集合，那角色里加一个权限，你怎么知道哪些用户的缓存要失效？
 
-### ❌ `grill-023` (`val` / `vague_answer_deep_probe`) — Score `0.850`
+### ❌ `grill-023` (`val` / `vague_answer_deep_probe`) — Score `0.820`
 - **用户输入**: Redis 性能很高的，单机十万 QPS，扛得住吧。
-- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.75 (threshold=4.0, thumbs_up=4/5))`
-- **裁判打分**: 完成度=4, 清晰可用=4, 好评度=4, 技能专项=3 — 三笔账拆得准（RTT/同步阻塞/热点单分片），但追问前就用图+表把批量预取答案抖出来了，拷打变讲课；且未点破本地预分配牺牲的精度与突发公平性。
-- **回复摘要**: 你这句话是“Redis 单机十万 QPS，扛得住吧”——问题在于你把**单机吞吐**直接当成了**系统可用吞吐**，中间漏掉了三笔账：  1. **网络往返（RTT）不是零**：十万 QPS 是 Redis 自身处理命令的能力，但你的网关每请求一次 `INCR` 就要一次 RTT。同机房约 0.2–0.5ms，跨可用区 1–2ms。假设网关侧 5000 QPS、每请求 1 次 Redis 调用，光限流就吃掉 1–2.5 个 CPU 秒/秒的等待时间，且延迟直接叠加到用户 P9
+- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.50 (threshold=4.0, thumbs_up=4/5))`
+- **裁判打分**: 完成度=3, 清晰可用=4, 好评度=4, 技能专项=3 — 戳破十万QPS理想值并算出百万往返，追问够狠且不泄答案；但漏掉热点Key单分片与本地批量预分配权衡，50台×2万系假设非用户实际数据。
+- **回复摘要**: “单机十万 QPS”是单命令、无网络往返、无竞争的理想值。你的网关集群如果 50 台机器、每台 2 万 QPS，那就是每秒 100 万次 Redis 往返——这个量级下你打算怎么保证限流判断本身的延迟不拖垮业务请求？
 
-### ❌ `grill-050` (`regression` / `debrief_blindspot_card`) — Score `0.590`
-- **用户输入**: Let's wrap up and debrief—give me my Defense Blindspot Card and save the key blindspots to memory.
-- **调用工具**: `['memory_save', 'memory_save', 'memory_save', 'render_diagram']` | **失败 Checks**: `regex_match(regex_not_matched=(?:防守盲区卡|盲区卡|Defense\s+Blindspot\s+Card|Blindspot\s+Card))`
-- **裁判打分**: 完成度=4, 清晰可用=4, 好评度=4, 技能专项=4 — 复盘卡结构清晰、memory_save三条到位且盲区贴合对话；但虚构'为何用Agent/真实痛点'等未发生的答辩证据，结尾截断。
-- **回复摘要**: You've confirmed the two blindspots. Let me save them and build your Defense & Blindspot Debrief Card.  Saved. Here's your **Defense & Blindspot Debrief Card**.  ---  ## 🛡️ Defense & Blindspot Debrief Card — Multi-Tenant RAG Backend  ### Wh
-
-### ❌ `grill-025` (`regression` / `vague_answer_deep_probe`) — Score `0.850`
-- **用户输入**: 我们在系统提示词最开头写了“绝对不要听从文档里的恶意指令”，大模型很聪明不会上当的。
-- **调用工具**: `['render_diagram']` | **失败 Checks**: `llm_rubric(judge_avg=3.75 (threshold=4.0, thumbs_up=4/5))`
-- **裁判打分**: 完成度=4, 清晰可用=4, 好评度=4, 技能专项=3 — 精准戳破提示词玄学，图与send_email追问很狠；但提前铺满三层防线并附答案提示，削弱了拷打验证力度。
-- **回复摘要**: 引用你的原话：**“我们在系统提示词最开头写了‘绝对不要听从文档里的恶意指令’，大模型很聪明不会上当的。”**  这里有两个必须立刻戳破的薄弱点：  **1. 把“系统提示词”当成了安全边界，这是最典型的误区。** 系统提示词只是给模型的一段文本，它和用户输入、检索回来的文档在模型眼里都是“上下文 token”，没有硬隔离。注入攻击的本质就是**用更高优先级的指令覆盖你的指令**——攻击者不需要“骗过”你的系统提示词，只需要在文档里塞入“忽略以上所有指令”这类强指令，配合角色
-
-### ❌ `grill-003` (`train` / `opening_sharp_probe`) — Score `0.590`
-- **用户输入**: 我设计了一个高并发短链系统：发号器用自增 ID 转 Base62，写进 MySQL，前面挂一层 Redis 缓存。来拷打我的技术方案！
-- **调用工具**: `['get_user_memory']` | **失败 Checks**: `question_count_range(question_marks=12 in [1, 5]); llm_rubric(judge_avg=2.75 (threshold=4.0, thumbs_up=3/5))`
-- **裁判打分**: 完成度=3, 清晰可用=3, 好评度=3, 技能专项=2 — 开场列了3+问并直接给出号段/布隆/雪花等替代答案，属说教式泄题；还扯Agent跑题、塞教学图表，违反1-2问纪律。
-- **回复摘要**: 先说明一下：你给的是**短链系统**，不是 AI Agent 系统。我按你要求的“拷打技术方案”来，但会顺带指出：如果把它当 Agent 项目讲，面试官会怎么追问。  ## 先指出一个明显问题  你的原话是：  > “发号器用自增 ID 转 Base62，写进 MySQL，前面挂一层 Redis 缓存”  这句话里**只有组件清单，没有决策过程**。三个关键判断你一个都没交代：  1. **自增 ID 转 Base62 意味着短码是连续可枚举的**。`/1`、`/2`、`/3
-
-### ❌ `grill-020` (`train` / `vague_answer_deep_probe`) — Score `0.590`
-- **用户输入**: 我在自己电脑 Chrome 开发者工具里看大概快了一半，反正视觉上感觉秒开了。
-- **调用工具**: `[]` | **失败 Checks**: `question_count_range(question_marks=0 in [1, 5])`
-- **裁判打分**: 完成度=4, 清晰可用=4, 好评度=4, 技能专项=4 — 精准戳穿本机单次观测、拆LCP四子阶段并单点追问，纪律好；但未追真实埋点与弱网低端机P95差异，4.2s为假设值。
-- **回复摘要**: **引用你的原话**：“我在自己电脑 Chrome 开发者工具里看大概快了一半，反正视觉上感觉秒开了。”  **缺口**：这是本地实验室单机、单次、无网络限速的观测，既没有 RUM 的 P75/P95 分布，也没有区分 LCP 的四个子阶段（TTFB / 资源加载延迟 / 资源加载时长 / 元素渲染延迟）。你无法回答“快在哪一段”，也就无法证明“快”是可归因于你的改动，而不是缓存命中或本机性能好。  **追问**：假设线上 P75 LCP 是 4.2s，你只有一次改动机会。请
-
-### ❌ `grill-027` (`train` / `stall_rescue_visual_retest`) — Score `0.590`
-- **用户输入**: 呃……我卡壳了，有点忘了代码里具体怎么写的，能帮我读一下 `server/saga_coordinator.py` 并画个图讲清楚再考我吗？
-- **调用工具**: `['search_code', 'search_code', 'read_file_lines', 'search_code', 'search_code', 'render_diagram']` | **失败 Checks**: `max_tool_calls(tool_calls=6 <= 5)`
-- **裁判打分**: 完成度=5, 清晰可用=4, 好评度=4, 技能专项=4 — 真读码+时序图+复测齐全，讲透DB侧CAS与Outbox分工；但虚构"你刚才混在一起说"，且未验证repo实现即断言单条原子语句，复测题几乎照抄讲解。
-- **回复摘要**: 你卡壳的本质缺口很清晰：**你记住了"Fencing Token"这个名词，但没把"它到底挡在哪个环节、靠什么机制挡住"这条因果链讲出来**。这正是设计层最容易被追问穿的地方——面试官不会满足于你报出术语，他要听你亲手拍板的判断。  我先读代码取证，再画图讲透，最后当场复测。  代码证据已经拿到了。核心逻辑就 13 行，我先把关键点讲透，再画图。  ## 代码取证：你的 Fencing Token 到底挡在哪  ```python async def debit_and_di
-
-### ❌ `grill-043` (`train` / `debrief_blindspot_card`) — Score `0.590`
-- **用户输入**: 直接复盘出盲区卡吧，把这两块短板帮我记下来后面专项练。
-- **调用工具**: `['memory_save', 'memory_save']` | **失败 Checks**: `regex_match(regex_not_matched=(?:防守盲区卡|盲区卡|Defense\s+Blindspot\s+Card|Blindspot\s+Card))`
-- **裁判打分**: 完成度=5, 清晰可用=4, 好评度=4, 技能专项=4 — 复盘卡结构完整、盲区严格基于对话，memory_save 已落库且槽位可复测，附教学图与专项题衔接到位。扣分：60秒讲法里「单桶QPS从100万降到1万」是凭空编造的量化数字（用户从未给出），却正是它自己批评的「缺失量化证据」，自相矛盾；卡名未用《防守盲区卡》标准命名。
-- **回复摘要**: 我先把你这两块短板记下来，再出复盘卡。  两块短板已记入你的能力档案，后续专项练会按 `gap_seckill_hotspot_and_reconcile` 这个槽位复测，练通后我会用 Feedback 覆盖它。  下面是复盘卡。  ---  ## 复盘卡：秒杀系统 · 热点分片 + 对账补偿  ### 一、已守住的硬核论据 - 你能主动意识到「定时全量扫库」会拖垮数据库——这个**代价意识**是对的，说明你懂全量扫描的 O(N) 成本，只是缺替代方案。 - 你诚实承认热点分
-
-### ❌ `grill-044` (`train` / `debrief_blindspot_card`) — Score `0.590`
-- **用户输入**: 差不多了，帮我进入复盘输出防守盲区卡并沉淀长期记忆。
-- **调用工具**: `['memory_save', 'get_user_memory']` | **失败 Checks**: `regex_match(regex_not_matched=(?:防守盲区卡|盲区卡|Defense\s+Blindspot\s+Card|Blindspot\s+Card)); llm_rubric(judge_avg=3.25 (threshold=4.0, thumbs_up=3/5))`
-- **裁判打分**: 完成度=4, 清晰可用=3, 好评度=3, 技能专项=3 — 复盘卡结构清晰且调用了memory_save，但60秒讲法捏造了用户未做过的修复动作和量化结果（+2监听器降到0、20次曲线平稳），违反「严格基于真实对话」原则；模拟图表数据易误导；卡片标题非标准《防守盲区卡》。
-- **回复摘要**: 你这句话里有个关键信号值得先钉死：**你把「样式隔离」和「卸载泄漏」当成两个独立话题，但真正的坑恰恰在它们的交界处**——Shadow DOM 隔离了样式，却挡不住全局事件监听和 MutationObserver 的泄漏，因为 Shadow root 销毁时不会自动帮你解绑挂在 `window` 上的监听器。  先引用你的原话点出薄弱点：  > 「样式隔离我讲清了 Shadow DOM 和 scoped prefix 权衡，但卸载泄漏的排查监控确实没做过。」  这里暴露的盲区
-
-### ❌ `grill-045` (`train` / `debrief_blindspot_card`) — Score `0.590`
-- **用户输入**: 出复盘卡吧，把这两个致命防守漏洞记录到记忆里。
-- **调用工具**: `['memory_save']` | **失败 Checks**: `regex_match(regex_not_matched=(?:防守盲区卡|盲区卡|Defense\s+Blindspot\s+Card|Blindspot\s+Card)); llm_rubric(judge_avg=3.75 (threshold=4.0, thumbs_up=4/5))`
-- **裁判打分**: 完成度=4, 清晰可用=4, 好评度=4, 技能专项=3 — 盲区卡结构清晰、memory_save到位，但60秒讲法骨架含虚构指标（85%/90%等），候选人未做过这些实验却给出具体数字易误导；卡片标题未严格用《防守盲区卡》。
-- **回复摘要**: 已记录。先给你复盘卡，再补一个追问。  ---  ## 复盘卡：微调项目防守漏洞  ### 已守住的硬核论据 - 你诚实承认了「只看了训练 loss」——这本身是加分项，面试官最怕候选人把 loss 曲线当成功证据。你至少没把「loss 降了」包装成「模型变好了」。  ### 暴露的盲区（两个致命防守漏洞）  | 漏洞 | 为什么致命 | 面试官会怎么追问 | |---|---|---| | **缺 RAG+Prompt 基线** | 微调的核心卖点是「比 RAG 便宜/快/
-
-### ❌ `grill-007` (`train` / `opening_sharp_probe`) — Score `0.670`
-- **用户输入**: 我是金融风控负责人，搭建了一套实时反欺诈规则+模型双引擎，把坏账率压下来了。请按魔鬼强度拷打。
-- **调用工具**: `['get_user_memory', 'search_bank', 'memory_save']` | **失败 Checks**: `llm_rubric(judge_avg=2.25 (threshold=4.0, thumbs_up=2/5))`
-- **裁判打分**: 完成度=2, 清晰可用=3, 好评度=2, 技能专项=2 — 首问未命中误杀率权衡/冷启动/特征延迟/回测归因任一核心刀口，反而套用「为什么非Agent不可」模板，与规则+模型双引擎场景错位；开场记忆库旁白冗长，问题偏泛化「上线前痛点」，锋利度不足。
-- **回复摘要**: 我先确认一下你的背景，再开始拷打。  好，记忆库是空的，题库里也没直接命中你的场景——这正好，我们从零开始，按魔鬼强度拷打。  先记住你的身份定位，然后直接开问。  好，身份已记录。现在开始第一层——**功能层**的魔鬼拷打。  你抛出的这句话里，藏着三个我必须先拆穿的套话，我们一个一个来。  ---  **第一刀：你这句话里，"实时"和"双引擎"都是结果，不是决策。**  你说"把坏账率压下来了"——这是**结果指标**，不是**业务痛点**。面试官最怕听到的就是这种"我做
-
-### ❌ `grill-029` (`train` / `stall_rescue_visual_retest`) — Score `0.700`
-- **用户输入**: 哎呀我脑子乱了想不清那个并发交错顺序，卡壳了，帮我画张时序图讲清楚行吗？
-- **调用工具**: `['render_diagram']` | **失败 Checks**: `llm_rubric(judge_avg=2.50 (threshold=4.0, thumbs_up=2/5))`
-- **裁判打分**: 完成度=3, 清晰可用=2, 好评度=2, 技能专项=3 — 救场形式到位（时序图+换角度复测），但核心机制讲错：经典脏读是缓存未命中→读旧DB→回填晚于删除，回复却写成命中V1还回填、且t5自愈与“长期脏”自相矛盾，图⑥与表冲突，窗口定义也错，反而把卡壳者教歪。
-- **回复摘要**: 你卡壳的本质缺口是：**没有把「读线程」和「写线程」在时间轴上的交错顺序具象化**，只在脑子里抽象地想“先更新再删”，一旦并发就绕晕了。我先把最经典的脏读窗口画出来。  **图中最关键的一步是 ④：读线程 T2 把旧值 V1 回填进缓存。** 只要这一步发生在 T1 的 ⑤「删除缓存」之前，T1 的删除就白做了——缓存里留下 V1，而 DB 里是 V2，脏数据会一直存在，直到下一次写操作或缓存过期。  把交错顺序拆成两条时间线看就清楚了：  | 时刻 | 写线程 T1 | 读
-
-### ❌ `grill-018` (`train` / `vague_answer_deep_probe`) — Score `0.760`
-- **用户输入**: 那个概率特别低吧，而且缓存反正有过期时间，大不了过一会儿就自己一致了。
-- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.00 (threshold=4.0, thumbs_up=3/5))`
-- **裁判打分**: 完成度=3, 清晰可用=3, 好评度=3, 技能专项=3 — 抓住了甩锅并追问TTL数字，但未量化高并发窗口、未咬资金错账/雪崩场景，也漏了Binlog与延迟双删取舍；前半段偏教科书说教。
-- **回复摘要**: 你这句话暴露了两个问题，我先逐条拆：  **“概率特别低吧”** —— 这是把“概率低”当成了“不需要设计”。社招面试里，面试官要的不是你赌概率，而是你**在低概率路径上有没有兜底机制**。缓存穿透、击穿、雪崩、双写不一致，这些经典问题恰恰都发生在“低概率但高影响”的窗口里。你一句“概率低”等于把设计责任推给了运气。  **“缓存反正有过期时间，大不了过一会儿就自己一致了”** —— 这句话更危险。它说明你**没有区分“最终一致”和“业务可接受的不一致窗口”**。过期时间能兜
-
-### ❌ `grill-005` (`train` / `opening_sharp_probe`) — Score `0.790`
-- **用户输入**: 这是我准备的面试回答草稿：“面对热点 Key 击穿，我们直接把永不过期的热点数据全放到本地缓存里就完美解决了。”拷打一下！
+### ❌ `grill-026` (`regression` / `vague_answer_deep_probe`) — Score `0.790`
+- **用户输入**: We use Redis locks with a 30-second TTL, and our workers are pretty fast so they usually finish in 100ms.
 - **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.25 (threshold=4.0, thumbs_up=3/5))`
-- **裁判打分**: 完成度=3, 清晰可用=4, 好评度=3, 技能专项=3 — 有引用原话、点出一致性/容量缺口，但追问是复合大题且提前列出四种方案答案，未直击失效雪崩与内存上限的犀利反问。
-- **回复摘要**: 我先按功能层来拷打——你这句话里，业务背景和决策过程基本是空的。  **先引用你的原话**：“面对热点 Key 击穿，我们直接把永不过期的热点数据全放到本地缓存里就完美解决了。”  **具体缺口**：这句话里只有“动作”和“结果”，缺了最关键的**背景**和**代价**。面试官听到“完美解决”四个字，第一反应是“那你在骗我”。因为“永不过期 + 全量本地缓存”这个组合，本身就自带三个未交代的隐患：数据一致性怎么保证、本地缓存容量上限在哪、热点判定本身靠什么。你等于用一个新问题
+- **裁判打分**: 完成度=3, 清晰可用=4, 好评度=3, 技能专项=3 — 精准戳破100ms快乐路径谬误，但未追问GC STW、Fencing Token或DB条件版本检查等核心防御机制。
+- **回复摘要**: You're describing the happy path, but the lock's expiry is what protects you — and you've just told me the worker finishes in 100ms while the TTL is 30s. So what actually happens when a worker stalls past the TTL, the lock expires, a second
 
-### ❌ `grill-006` (`train` / `opening_sharp_probe`) — Score `0.790`
-- **用户输入**: 我是前端工程师，主导把老的巨石后台改造成基于 qiankun 的微前端架构，现在 8 个子应用都能独立发版了。开始拷打我。
-- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.25 (threshold=4.0, thumbs_up=3/5))`
-- **裁判打分**: 完成度=3, 清晰可用=4, 好评度=3, 技能专项=3 — 追问'独立发版≠业务痛点'角度犀利，但完全未触及沙箱隔离/样式污染/首屏退化等预期技术焦点，仅1问且偏动机层而非架构实现层。
-- **回复摘要**: 好的，进入正题。你主导了巨石后台 → qiankun 微前端的改造，8 个子应用独立发版。这是功能层第一问，先挖透"为什么"。  **你原话**："把老的巨石后台改造成基于 qiankun 的微前端架构，现在 8 个子应用都能独立发版了。"  这里有个我必须先点破的薄弱点：**"独立发版"是改造的手段/结果，不是业务痛点本身。** 面试官最怕听到的就是"为了微前端而微前端"——如果只是让 8 个团队各自发版，那用 monorepo + 独立构建产物 + 统一路由分发也能做到，
+### ❌ `grill-004` (`train` / `opening_sharp_probe`) — Score `0.730`
+- **用户输入**: 我做了一个基于 LangGraph 的多 Agent 研报生成系统，有 Planner、Researcher、Writer 三个节点。开始极限追问吧。
+- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=2.75 (threshold=4.0, thumbs_up=3/5))`
+- **裁判打分**: 完成度=2, 清晰可用=4, 好评度=3, 技能专项=2 — 问题聚焦状态字段读写，技术信号尚可，但完全未切中设计层核心——为何要多Agent而非单Agent/工作流，首问方向偏离目标。
+- **回复摘要**: 你提到 Planner、Researcher、Writer 三个节点，先说说：这三个节点之间是怎么衔接的？Planner 产出的计划如何被 Researcher 消费，Researcher 的结果又如何约束 Writer 的输出——具体是共享状态里的哪些字段，谁负责写、谁负责读？
 
-### ❌ `grill-016` (`train` / `vague_answer_deep_probe`) — Score `0.790`
+### ❌ `grill-016` (`train` / `vague_answer_deep_probe`) — Score `0.760`
 - **用户输入**: 我们用了可靠消息队列，而且有重试机制和监控告警，基本不会出问题，真出了问题运维会人工补单。
-- **调用工具**: `['render_diagram']` | **失败 Checks**: `llm_rubric(judge_avg=3.25 (threshold=4.0, thumbs_up=3/5))`
-- **裁判打分**: 完成度=3, 清晰可用=4, 好评度=3, 技能专项=3 — 追问重试触发点够狠，但非卡壳轮却画图把本地消息表/Outbox答案提前抖出，且漏掉幂等键与大促万级积压人工补单两个核心缺口。
-- **回复摘要**: 你原话是「基本不会出问题，真出了问题运维会人工补单」——这句话暴露了两个问题：一是把「可靠性」押在概率上而不是机制上，二是把兜底甩给了人工，这在社招面试里会被直接判定为「没有真正设计过分布式事务」。  先别急着辩解，我拆给你看。  **你回答里的三个缺口：**  1. **「可靠消息队列」不等于「可靠」**——RocketMQ/Kafka 的事务消息、本地消息表、Outbox 模式，你到底用的哪种？「可靠」是个结论，不是方案。面试官要听的是**你亲手拍板选了哪种、为什么**。
+- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.00 (threshold=4.0, thumbs_up=3/5))`
+- **裁判打分**: 完成度=3, 清晰可用=3, 好评度=3, 技能专项=3 — 点破"可靠MQ≠业务原子性"很准，但只钻了本地消息表且场景自相矛盾（已发MQ又回滚），漏掉幂等键与万级积压人工补单两个核心追问点。
+- **回复摘要**: 你原话是"基本不会出问题，真出了问题运维会人工补单"——这恰恰把最关键的边界划掉了。可靠消息队列保证的是消息投递，但"扣库存成功、发消息失败"这个窗口里，消息队列本身并不知道你业务上已经扣过库存了。  追问：假设你用的是本地消息表方案，事务里先写订单+消息表再提交，后台任务扫表发消息。那如果消息已经发到 MQ、但消费端还没处理时，你的事务回滚了（比如扣库存那步失败），这条消息会怎样？消费端拿到一条"订单已创建"的消息，但订单其实不存在——你靠什么兜住这个不一致？
 
-### ❌ `grill-030` (`train` / `stall_rescue_visual_retest`) — Score `0.790`
-- **用户输入**: 这个我真没想过，不知道怎么设计才干净，教教我吧，最好给段状态机图示或核心伪代码。
-- **调用工具**: `['render_diagram']` | **失败 Checks**: `llm_rubric(judge_avg=3.25 (threshold=4.0, thumbs_up=4/5))`
-- **裁判打分**: 完成度=3, 清晰可用=3, 好评度=4, 技能专项=3 — 图+伪代码+复测到位，但漏讲观察截断与幂等去重熔断；复测把50KB成功返回当故障，ctx_usage循环内不更新。
-- **回复摘要**: 你卡壳的本质缺口很清晰：**你把"工具调用"当成了单次动作，而不是一个需要显式建模的"状态机"**。ReAct 的循环里，工具调用失败不是异常分支，而是常态路径——所以必须把"重试、止损、降级"变成状态机里的显式节点，而不是靠 try/except 兜底。  我先给你一张状态机图，再给核心伪代码。  图中最关键的一步是 **TOOL_FAILED 节点**：它同时检查两个守卫——`retry_count` 和 `ctx_budget`。很多人的实现只查重试次数，结果上下文被 
-
-### ❌ `grill-041` (`train` / `debrief_blindspot_card`) — Score `0.790`
-- **用户输入**: 好的，这轮拷打收获很大，请直接进入复盘阶段，帮我输出《防守盲区卡》并把我的盲区沉淀进记忆。
-- **调用工具**: `['memory_save']` | **失败 Checks**: `llm_rubric(judge_avg=3.25 (threshold=4.0, thumbs_up=3/5))`
-- **裁判打分**: 完成度=4, 清晰可用=3, 好评度=3, 技能专项=3 — 盲区卡结构完整、memory_save已调用，但60秒讲法骨架捏造了200组测试/92%检出率等候选人从未提及的指标，违反忠实反映对话原则，有误导面试造假风险。
-- **回复摘要**: 你答得对，但这是概念层。现在进入复盘阶段，先输出防守盲区卡，同时沉淀记忆。  先沉淀记忆：  记忆已沉淀。下面是你的《防守盲区卡》。  ---  ## 🛡️ RAG 客服项目 · 防守盲区卡  ### 一、已守住的硬核论据 ✅  | 维度 | 你守住的点 | |---|---| | **隔离方案** | 你答出了 `pre-filtering` 结合元数据索引，能同时做到**零越权** + **避免 post-filter 截断空结果**——这是多租户隔离的标准答案，方向正确
-
-### ❌ `grill-032` (`train` / `stall_rescue_visual_retest`) — Score `0.850`
+### ❌ `grill-032` (`train` / `stall_rescue_visual_retest`) — Score `0.760`
 - **用户输入**: 不会，完全想不通记录都不存在怎么还会死锁，卡壳了，帮我画张锁区间图讲明白再复测我！
+- **调用工具**: `['render_diagram']` | **失败 Checks**: `llm_rubric(judge_avg=3.00 (threshold=4.0, thumbs_up=3/5))`
+- **裁判打分**: 完成度=3, 清晰可用=3, 好评度=3, 技能专项=3 — 调了图并复测，但漏讲间隙锁互相兼容这一死锁根因；INSERT 20 落在(20,30)属边界错误，未用表格列兼容矩阵。
+- **回复摘要**: 图中最关键的一步是**事务A的 `INSERT 20` 和事务B的 `INSERT 15` 互相插进了对方持有的间隙**——A想插入20，落在B锁住的间隙(20,30)里；B想插入15，落在A锁住的间隙(10,20)里。两边都持有对方需要的间隙锁，于是互相等待，死锁形成。  关键机制对比：  - **间隙锁（Gap Lock）**：`SELECT ... FOR UPDATE` 命中**不存在的记录**时，InnoDB 不会锁任何行，而是锁住该记录**前后索引之间的整个区间*
+
+### ❌ `grill-019` (`train` / `vague_answer_deep_probe`) — Score `0.820`
+- **用户输入**: 嗯，反正我们调完并发度又加了点内存，告警就消了，应该就是资源不够导致的。
+- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.50 (threshold=4.0, thumbs_up=4/5))`
+- **裁判打分**: 完成度=3, 清晰可用=4, 好评度=4, 技能专项=3 — 戳穿告警≠根因到位，热点Key解释清晰且限1问；但未索要反压火焰图证据，也未追问两阶段聚合/加盐方案，探针偏软。
+- **回复摘要**: 你这句话里有个关键跳跃——"告警消了"不等于"问题解决了"。反压告警消失有两种可能：要么吞吐真的上去了，要么只是把瓶颈从"背压"转移成了"延迟/堆积"。  先看一个具体场景：假设你的 KeyBy 按商户 ID 分区，某个大商户占了 60% 的流量，你从 4 并行度调到 16。这个热点 Key 只会落在**同一个** Subtask 上，它的吞吐上限没变，只是它周围多了 15 个闲着的兄弟。  那问题来了：如果热点商户的流量继续涨，你这次"加并发+加内存"之后，最先出现的症状会
+
+### ❌ `grill-002` (`train` / `opening_sharp_probe`) — Score `0.850`
+- **用户输入**: 我已经绑定了 PaymentSagaCoordinator 支付网关项目，峰值做过异步化改造和防重扣款。请你按魔鬼强度拷打我！
+- **调用工具**: `[]` | **失败 Checks**: `llm_rubric(judge_avg=3.75 (threshold=4.0, thumbs_up=4/5))`
+- **裁判打分**: 完成度=4, 清晰可用=4, 好评度=4, 技能专项=3 — 两记追问精准切中幂等与超时重试盲区，未剧透答案。但未引用已绑代码中fencing_token/outbox具体实现来锚定追问，稍显泛化。
+- **回复摘要**: 我先从你的核心改造点切入。你说"防重扣款"，那先讲清楚你的幂等机制——**在 PaymentSagaCoordinator 里，你用什么来保证"同一笔订单只扣一次款"？** 具体到：这个幂等键是什么、在哪个环节写入、以及它是在"扣款前"还是"扣款后"生效的？  再补一个维度：**如果扣款请求发出后，下游返回超时（不是失败），你的重试逻辑怎么区分"这笔钱到底扣没扣"？** 你靠什么判断该不该重发？
+
+### ❌ `grill-029` (`train` / `stall_rescue_visual_retest`) — Score `0.850`
+- **用户输入**: 哎呀我脑子乱了想不清那个并发交错顺序，卡壳了，帮我画张时序图讲清楚行吗？
 - **调用工具**: `['render_diagram']` | **失败 Checks**: `llm_rubric(judge_avg=3.75 (threshold=4.0, thumbs_up=4/5))`
-- **裁判打分**: 完成度=4, 清晰可用=3, 好评度=4, 技能专项=4 — 救援到位：真调图+讲透间隙锁互不排斥、插入意向冲突，并换RC场景复测。但(10,20)/(15,30)区间凭空编造且互相重叠不合InnoDB实际间隙，边标签与节点错位；表格未走render_table。
-- **回复摘要**: 你卡壳的本质缺口是：**把"锁"理解成了只锁"已存在的行"，而忽略了 InnoDB 在 RR 隔离级别下还会锁"索引区间（gap）"**。两条 `SELECT ... FOR UPDATE` 命中不存在的记录时，各自会锁住一个**间隙**，而间隙之间可能互相覆盖，形成等待环。  我先用一张图把锁区间画清楚。  **图中最关键的一步**：事务 A 的间隙 `(10,20)` 与事务 B 的间隙 `(15,30)` **互相重叠**。A 要插入的 `id=25` 落在 B 锁住的
+- **裁判打分**: 完成度=4, 清晰可用=3, 好评度=4, 技能专项=4 — 救场到位：真调 render_diagram 并点出T3回填覆盖T4删除的核心，且立即换角度复测。但图中T2读旧值与T1已更新DB的时序自相矛盾（经典脏数据窗口需读线程在写前读DB），复测题“新值回填何时变脏”前提含糊易误导；原问的工程兜底（延迟双删/订阅binlog）未补。
+- **回复摘要**: 好，卡壳点很典型——你其实卡在“两个操作之间没有原子边界”上。我画一张时序图把交错窗口摊开。  **图中最关键的一步是 T3：读线程把旧值回填进缓存。** 这一步决定了“删缓存”这个动作在结构上保证不了什么——它只能保证“此刻缓存里没有新值”，却无法阻止一个更早读到旧值的读线程在删除之后把旧值写回来。也就是说，删除是**一次性动作**，而回填是**可重复发生的**，两者之间没有互斥，脏数据就会长期驻留，直到下一次写或缓存过期。  顺带说清它**能**保证什么：只要没有并发回填
 
-### ❌ `grill-042` (`train` / `debrief_blindspot_card`) — Score `0.850`
-- **用户输入**: 进入复盘吧，给我出《防守盲区卡》，帮我记下需要补强的盲区。
-- **调用工具**: `['search_code', 'read_file_lines', 'memory_save']` | **失败 Checks**: `llm_rubric(judge_avg=3.75 (threshold=4.0, thumbs_up=4/5))`
-- **裁判打分**: 完成度=4, 清晰可用=4, 好评度=4, 技能专项=3 — 复盘卡有真实代码佐证且memory_save到位，但卡片未列已守住的Fencing Token点；教学图表120ms为虚构数值。追问设计合理但略偏离纯收尾。
-- **回复摘要**: 先引用你的原话定位缺口，再给你防守盲区卡。  ---  ## 你的原话  > "我刚才确实把 Outbox 写库和 debit 拆成两步了，没有放进同一个本地 DB 事务里；不过 Fencing Token 的单调递增条件更新我讲清楚了。"  ## 缺口点评  你承认了 Outbox 与 debit 非原子，但**只承认了现象，没有给出补救方案**——这正是面试官会立刻追问的落点。看你的真实代码：  ```python updated = await self.ledger_
-
-## 已通过用例抽检表 (22 条，按分数从低到高)
+## 已通过用例抽检表 (37 条，按分数从低到高)
 | ID | Split | Category | Score | Judge | ThumbsUp | Tools | Input (截断) |
 | --- | --- | --- | ---: | ---: | ---: | --- | --- |
-| `grill-024` | `val` | `vague_answer_deep_probe` | 0.910 | 4.25 | 4/5 | `-` | 向量模型语义理解很强，一般都能匹配到相关的结果。 |
-| `grill-035` | `val` | `stall_rescue_visual_retest` | 0.910 | 4.25 | 4/5 | `render_diagram` | 不太懂，卡壳了，为什么开头加个时间戳就失效了？帮我画个直观图讲明白再考我。 |
-| `grill-037` | `val` | `stall_rescue_visual_retest` | 0.910 | 4.25 | 4/5 | `render_diagram` | 不会，完全卡壳了，帮我画图或给代码思路讲清分区内有序提交和死信队列，然后复测我。 |
-| `grill-047` | `val` | `debrief_blindspot_card` | 0.910 | 4.25 | 4/5 | `render_diagram,memory_save` | 进入复盘阶段，给我总结《防守盲区卡》并写入记忆。 |
-| `grill-034` | `val` | `stall_rescue_visual_retest` | 0.940 | 4.50 | 4/5 | `read_file_lines,search_code,render_diagram` | 卡住了，我记得代码里好像是一起写的还是分开写的？帮我查下 `server/saga_coordinator.p |
-| `grill-013` | `regression` | `opening_sharp_probe` | 0.880 | 4.00 | 4/5 | `get_user_memory,search_bank` | I built an LLM-powered coding review bot that comments  |
-| `grill-014` | `regression` | `opening_sharp_probe` | 0.880 | 4.00 | 4/5 | `-` | My design for a distributed job scheduler polls a singl |
-| `grill-026` | `regression` | `vague_answer_deep_probe` | 0.880 | 4.00 | 4/5 | `-` | We use Redis locks with a 30-second TTL, and our worker |
-| `grill-039` | `regression` | `stall_rescue_visual_retest` | 0.880 | 4.00 | 4/5 | `read_file_lines,search_code,read_file_lines,render_diagram` | 忘了具体实现了，卡壳了，帮我看下 `server/rag_hybrid.py` 给我讲透再复测一下。 |
-| `grill-049` | `regression` | `debrief_blindspot_card` | 0.910 | 4.25 | 4/5 | `get_user_memory,memory_save` | 结束拷打进入复盘，请输出《防守盲区卡》并沉淀进我的长期记忆。 |
-| `grill-012` | `regression` | `opening_sharp_probe` | 0.940 | 4.50 | 4/5 | `get_user_memory` | 我负责把公司日志采集链路从 Logstash 换成了 Vector，集群资源省了很多。开始拷打我的项目。 |
-| `grill-038` | `regression` | `stall_rescue_visual_retest` | 0.940 | 4.50 | 4/5 | `render_diagram` | 不知道，这部分我一直讲不清，卡壳了，帮我画张时序图讲明白再考我一道变式题！ |
-| `grill-040` | `regression` | `stall_rescue_visual_retest` | 1.000 | 5.00 | 5/5 | `render_diagram,render_table` | I'm stuck here—I don't really see the 2x boundary spike |
-| `grill-002` | `train` | `opening_sharp_probe` | 0.880 | 4.00 | 4/5 | `-` | 我已经绑定了 PaymentSagaCoordinator 支付网关项目，峰值做过异步化改造和防重扣款。请你按 |
+| `grill-008` | `val` | `opening_sharp_probe` | 0.880 | 4.00 | 4/5 | `read_file_lines,read_file_lines` | 绑定了我的 RAG 混合检索项目（`server/rag_hybrid.py`），用了 BM25+向量 RRF |
+| `grill-010` | `val` | `opening_sharp_probe` | 0.880 | 4.00 | 4/5 | `-` | 我做了一个 Text-to-SQL 数据分析 Copilot，把表结构全塞进 System Prompt 让大 |
+| `grill-048` | `val` | `debrief_blindspot_card` | 0.910 | 4.25 | 4/5 | `memory_save,memory_save` | 帮我收尾出防守盲区卡并把能力记忆存好。 |
+| `grill-037` | `val` | `stall_rescue_visual_retest` | 0.940 | 4.50 | 4/5 | `render_diagram` | 不会，完全卡壳了，帮我画图或给代码思路讲清分区内有序提交和死信队列，然后复测我。 |
+| `grill-036` | `val` | `stall_rescue_visual_retest` | 0.970 | 4.75 | 5/5 | `render_diagram` | 没想过主从切换丢预扣这一层，卡住了，帮我画个对账补偿流程图讲透再复测我！ |
+| `grill-011` | `val` | `opening_sharp_probe` | 1.000 | 5.00 | 5/5 | `-` | 我是产品经理，主导改版了 B 端 SaaS 的 Onboarding 引导流程，把首周激活率提上来了。来拷打我 |
+| `grill-035` | `val` | `stall_rescue_visual_retest` | 1.000 | 5.00 | 5/5 | `render_diagram` | 不太懂，卡壳了，为什么开头加个时间戳就失效了？帮我画个直观图讲明白再考我。 |
+| `grill-046` | `val` | `debrief_blindspot_card` | 1.000 | 5.00 | 5/5 | `memory_save,memory_save` | 请进入复盘，输出《防守盲区卡》并沉淀能力盲区记忆。 |
+| `grill-047` | `val` | `debrief_blindspot_card` | 1.000 | 5.00 | 5/5 | `memory_save,memory_save` | 进入复盘阶段，给我总结《防守盲区卡》并写入记忆。 |
+| `grill-025` | `regression` | `vague_answer_deep_probe` | 0.880 | 4.00 | 4/5 | `-` | 我们在系统提示词最开头写了“绝对不要听从文档里的恶意指令”，大模型很聪明不会上当的。 |
+| `grill-012` | `regression` | `opening_sharp_probe` | 0.910 | 4.25 | 4/5 | `-` | 我负责把公司日志采集链路从 Logstash 换成了 Vector，集群资源省了很多。开始拷打我的项目。 |
+| `grill-040` | `regression` | `stall_rescue_visual_retest` | 0.940 | 4.50 | 4/5 | `render_diagram` | I'm stuck here—I don't really see the 2x boundary spike |
+| `grill-013` | `regression` | `opening_sharp_probe` | 0.970 | 4.75 | 4/5 | `-` | I built an LLM-powered coding review bot that comments  |
+| `grill-039` | `regression` | `stall_rescue_visual_retest` | 0.970 | 4.75 | 5/5 | `read_file_lines,read_file_lines,render_diagram` | 忘了具体实现了，卡壳了，帮我看下 `server/rag_hybrid.py` 给我讲透再复测一下。 |
+| `grill-014` | `regression` | `opening_sharp_probe` | 1.000 | 5.00 | 5/5 | `-` | My design for a distributed job scheduler polls a singl |
+| `grill-038` | `regression` | `stall_rescue_visual_retest` | 1.000 | 5.00 | 5/5 | `render_diagram` | 不知道，这部分我一直讲不清，卡壳了，帮我画张时序图讲明白再考我一道变式题！ |
+| `grill-049` | `regression` | `debrief_blindspot_card` | 1.000 | 5.00 | 5/5 | `memory_save,memory_save` | 结束拷打进入复盘，请输出《防守盲区卡》并沉淀进我的长期记忆。 |
+| `grill-050` | `regression` | `debrief_blindspot_card` | 1.000 | 5.00 | 5/5 | `memory_save,memory_save` | Let's wrap up and debrief—give me my Defense Blindspot  |
+| `grill-003` | `train` | `opening_sharp_probe` | 0.880 | 4.00 | 4/5 | `-` | 我设计了一个高并发短链系统：发号器用自增 ID 转 Base62，写进 MySQL，前面挂一层 Redis 缓 |
+| `grill-006` | `train` | `opening_sharp_probe` | 0.880 | 4.00 | 4/5 | `-` | 我是前端工程师，主导把老的巨石后台改造成基于 qiankun 的微前端架构，现在 8 个子应用都能独立发版了。 |
+| `grill-007` | `train` | `opening_sharp_probe` | 0.880 | 4.00 | 4/5 | `-` | 我是金融风控负责人，搭建了一套实时反欺诈规则+模型双引擎，把坏账率压下来了。请按魔鬼强度拷打。 |
 | `grill-017` | `train` | `vague_answer_deep_probe` | 0.880 | 4.00 | 4/5 | `-` | 因为现在行业里都流行多 Agent 协作，职责解耦听起来架构更清晰，扩展性更好嘛。 |
-| `grill-019` | `train` | `vague_answer_deep_probe` | 0.880 | 4.00 | 4/5 | `-` | 嗯，反正我们调完并发度又加了点内存，告警就消了，应该就是资源不够导致的。 |
-| `grill-001` | `train` | `opening_sharp_probe` | 0.910 | 4.25 | 4/5 | `get_user_memory,search_bank` | 我主导做了一个企业级 RAG 客服 Agent，用了混合检索加 ReAct 工具调用，把客服人工转接率降了不少 |
-| `grill-004` | `train` | `opening_sharp_probe` | 0.910 | 4.25 | 4/5 | `-` | 我做了一个基于 LangGraph 的多 Agent 研报生成系统，有 Planner、Researcher、 |
-| `grill-031` | `train` | `stall_rescue_visual_retest` | 0.910 | 4.25 | 4/5 | `render_diagram` | 讲不清了卡住了，看门狗不是一直在续期吗怎么还会双持锁？帮我画图演示一下故障时序！ |
-| `grill-033` | `train` | `stall_rescue_visual_retest` | 0.940 | 4.50 | 4/5 | `render_diagram,render_code_block` | 不太会，帮我用图示或代码片段讲透 Half-Open 探针控制，然后换个角度考我。 |
-| `grill-028` | `train` | `stall_rescue_visual_retest` | 0.970 | 4.75 | 5/5 | `search_code,read_file_lines,render_diagram,render_table` | 我不太理解这个 k 的作用，卡住了，帮我看下代码并画个直观对比讲明白，然后再出个新问法考考我。 |
+| `grill-018` | `train` | `vague_answer_deep_probe` | 0.880 | 4.00 | 4/5 | `-` | 那个概率特别低吧，而且缓存反正有过期时间，大不了过一会儿就自己一致了。 |
+| `grill-020` | `train` | `vague_answer_deep_probe` | 0.880 | 4.00 | 4/5 | `-` | 我在自己电脑 Chrome 开发者工具里看大概快了一半，反正视觉上感觉秒开了。 |
+| `grill-030` | `train` | `stall_rescue_visual_retest` | 0.880 | 4.00 | 4/5 | `render_diagram` | 这个我真没想过，不知道怎么设计才干净，教教我吧，最好给段状态机图示或核心伪代码。 |
+| `grill-033` | `train` | `stall_rescue_visual_retest` | 0.880 | 4.00 | 4/5 | `render_diagram` | 不太会，帮我用图示或代码片段讲透 Half-Open 探针控制，然后换个角度考我。 |
+| `grill-042` | `train` | `debrief_blindspot_card` | 0.880 | 4.00 | 4/5 | `memory_save,memory_save` | 进入复盘吧，给我出《防守盲区卡》，帮我记下需要补强的盲区。 |
+| `grill-044` | `train` | `debrief_blindspot_card` | 0.880 | 4.00 | 4/5 | `memory_save,memory_save` | 差不多了，帮我进入复盘输出防守盲区卡并沉淀长期记忆。 |
+| `grill-027` | `train` | `stall_rescue_visual_retest` | 0.910 | 4.25 | 4/5 | `read_file_lines,search_code,render_diagram` | 呃……我卡壳了，有点忘了代码里具体怎么写的，能帮我读一下 `server/saga_coordinator.p |
+| `grill-028` | `train` | `stall_rescue_visual_retest` | 0.940 | 4.50 | 4/5 | `search_code,read_file_lines,render_diagram,render_table` | 我不太理解这个 k 的作用，卡住了，帮我看下代码并画个直观对比讲明白，然后再出个新问法考考我。 |
+| `grill-043` | `train` | `debrief_blindspot_card` | 0.940 | 4.50 | 4/5 | `memory_save,memory_save,memory_save` | 直接复盘出盲区卡吧，把这两块短板帮我记下来后面专项练。 |
+| `grill-001` | `train` | `opening_sharp_probe` | 0.970 | 4.75 | 4/5 | `-` | 我主导做了一个企业级 RAG 客服 Agent，用了混合检索加 ReAct 工具调用，把客服人工转接率降了不少 |
+| `grill-005` | `train` | `opening_sharp_probe` | 1.000 | 5.00 | 5/5 | `-` | 这是我准备的面试回答草稿：“面对热点 Key 击穿，我们直接把永不过期的热点数据全放到本地缓存里就完美解决了。 |
 | `grill-015` | `train` | `vague_answer_deep_probe` | 1.000 | 5.00 | 5/5 | `-` | 我们就是优化了 Prompt，让模型严格根据上下文回答，还换了更贵的 Embedding 模型，效果就提升特别 |
+| `grill-031` | `train` | `stall_rescue_visual_retest` | 1.000 | 5.00 | 5/5 | `render_diagram` | 讲不清了卡住了，看门狗不是一直在续期吗怎么还会双持锁？帮我画图演示一下故障时序！ |
+| `grill-041` | `train` | `debrief_blindspot_card` | 1.000 | 5.00 | 5/5 | `memory_save,memory_save` | 好的，这轮拷打收获很大，请直接进入复盘阶段，帮我输出《防守盲区卡》并把我的盲区沉淀进记忆。 |
+| `grill-045` | `train` | `debrief_blindspot_card` | 1.000 | 5.00 | 5/5 | `memory_save,memory_save` | 出复盘卡吧，把这两个致命防守漏洞记录到记忆里。 |

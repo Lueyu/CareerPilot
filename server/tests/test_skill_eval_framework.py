@@ -171,3 +171,80 @@ def test_review_sheet_orders_failed_cases_first():
     }
     md = render_review_sheet_markdown(rep)
     assert md.index("drill-fail") < md.index("drill-pass")
+
+
+def test_skillopt_adapter_split_materialization_and_loader(tmp_path: Path):
+    from acceptance.skill_eval.skillopt_adapter import (
+        InterviewBuddySkillDataLoader,
+        export_seed_skill_md,
+        materialize_skillopt_split_dir,
+    )
+
+    cases_path = SKILL_EVAL_ROOT / "star" / "eval_cases.json"
+    split_dir = materialize_skillopt_split_dir(cases_path, tmp_path / "splits")
+    loader = InterviewBuddySkillDataLoader(split_dir=str(split_dir))
+    train_items = loader.load_split_items(str(split_dir / "train"))
+    val_items = loader.load_split_items(str(split_dir / "val"))
+    test_items = loader.load_split_items(str(split_dir / "test"))
+    assert (len(train_items), len(val_items), len(test_items)) == (25, 15, 10)
+    assert all("reference_text" in it and "task_type" in it for it in train_items)
+
+    seed = export_seed_skill_md("star", tmp_path / "seed_star.md")
+    text = seed.read_text(encoding="utf-8")
+    assert "/star" in text and "30 秒" in text
+
+
+def test_general_guardrail_evaluators_and_gates():
+    from acceptance.skill_eval.general_guardrail import (
+        evaluate_lmb_prediction,
+        evaluate_non_degradation_gates,
+        evaluate_searchqa_prediction,
+        normalize_lmb_item,
+    )
+
+    sq = evaluate_searchqa_prediction("Reasoning...\n<answer>The Abraham Lincoln!</answer>", ["Abraham Lincoln"])
+    assert sq["em"] == 1.0 and sq["f1"] == 1.0 and sq["sub_em"] == 1.0
+
+    lmb_item = normalize_lmb_item(
+        {
+            "no": 7,
+            "month": "202602",
+            "mcq": {
+                "question": "Which holds?",
+                "choices": [{"label": "B", "text": "x=2"}, {"label": "C", "text": "x=3"}],
+                "correct_choice": {"label": "A", "text": "x=1"},
+            },
+        }
+    )
+    assert [c["label"] for c in lmb_item["choices"]] == ["A", "B", "C"]
+    lmb_ok = evaluate_lmb_prediction("Step by step\n<answer>\\boxed{A}</answer>", lmb_item["correct_choice"], lmb_item["choices"])
+    assert lmb_ok["em"] == 1.0
+
+    gates_ok, passed_ok = evaluate_non_degradation_gates(
+        nl_hijack={"fpr": 0.0},
+        searchqa={"no_skill": {"f1": 0.86, "sub_em": 0.88}, "v1_baseline": {"f1": 0.83, "sub_em": 0.84}, "v2_skillopt": {"f1": 0.84, "sub_em": 0.86}},
+        lmb={"no_skill": {"em": 0.60}, "v1_baseline": {"em": 0.57}, "v2_skillopt": {"em": 0.63}},
+    )
+    assert passed_ok is True and all(g["passed"] for g in gates_ok.values())
+
+    gates_bad, passed_bad = evaluate_non_degradation_gates(
+        nl_hijack={"fpr": 0.12},
+        searchqa={"no_skill": {"f1": 0.86, "sub_em": 0.88}, "v1_baseline": {"f1": 0.83, "sub_em": 0.84}, "v2_skillopt": {"f1": 0.70, "sub_em": 0.72}},
+        lmb={"no_skill": {"em": 0.60}, "v1_baseline": {"em": 0.57}, "v2_skillopt": {"em": 0.40}},
+    )
+    assert passed_bad is False
+    assert not gates_bad["nl_trigger_external_fpr_le_5pct"]["passed"]
+    assert not gates_bad["searchqa_f1_vs_v1"]["passed"]
+    assert not gates_bad["lmb_acc_vs_v1"]["passed"]
+
+
+def test_capacity_exposes_gap_and_memory_tools_for_drill_and_postmortem():
+    from types import SimpleNamespace
+    from app.domains.study.chat.capacity import select_turn_tool_flags
+
+    drill_flags = select_turn_tool_flags({"row": SimpleNamespace(context={}), "coach": {"active_skills": ["drill"]}}, "带我练一下")
+    assert drill_flags["include_plan_gap_tools"] is True
+
+    pm_flags = select_turn_tool_flags({"row": SimpleNamespace(context={}), "coach": {"active_skills": ["postmortem"]}}, "复盘今天的面试")
+    assert pm_flags["include_memory_tools"] is True
+

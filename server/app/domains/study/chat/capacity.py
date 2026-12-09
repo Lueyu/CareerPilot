@@ -222,6 +222,7 @@ def select_turn_tool_flags(
 
     include_memory_tools = bool(
         grill_active
+        or "postmortem" in active_skill_set
         or include_proposal_tools
         or _MEMORY_CUE_RE.search(q_str)
     )
@@ -230,7 +231,7 @@ def select_turn_tool_flags(
     include_plan_gap_tools = bool(
         grill_active
         or action in ("jd",)
-        or bool(active_skill_set & {"plan", "benchmark", "jd", "exam"})
+        or bool(active_skill_set & {"plan", "benchmark", "jd", "exam", "drill"})
         or panel_intent in ("plan", "benchmark", "jd", "exam", "history")
         or _PLAN_CUE_RE.search(q_str)
         or _EXAM_CUE_RE.search(q_str)
