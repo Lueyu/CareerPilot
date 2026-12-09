@@ -317,147 +317,21 @@ async def _upsert_scanned_project_and_memories(
     kind: str = "ephemeral_upload",
     name_override: str | None = None,
 ) -> tuple[Project, list[dict]]:
-    now = datetime.now(timezone.utc)
-    project_name = (name_override or "").strip() or dossier["name"]
-    p: Project | None = None
+    from app.domains.project.import_persistence import upsert_scanned_project_and_memories
+
     if project_id is not None:
-        p = await _get_project(session, ws, project_id)
-    elif repo_url:
-        p = (
-            await session.execute(
-                select(Project).where(
-                    Project.workspace_id == ws.id,
-                    Project.repo_url == repo_url,
-                    Project.archived_at.is_(None),
-                ).limit(1)
-            )
-        ).scalar_one_or_none()
-    else:
-        p = (
-            await session.execute(
-                select(Project).where(
-                    Project.workspace_id == ws.id,
-                    Project.name == project_name,
-                    Project.archived_at.is_(None),
-                    func.coalesce(Project.meta["kind"].as_string(), "") == kind,
-                ).limit(1)
-            )
-        ).scalar_one_or_none()
-
-    existing_meta = dict(p.meta or {}) if p else {}
-    merged_profile = {**(project_profile(p) if p else {}), **(dossier.get("profile") or {})}
-    next_meta = {
-        **existing_meta,
-        "kind": kind,
-        "description": dossier.get("summary") or existing_meta.get("description") or "",
-        "profile": merged_profile,
-        "profile_version": int(existing_meta.get("profile_version") or 0) + 1,
-        "profile_updated_at": now.isoformat(),
-        "stack": list(dossier.get("stack") or []),
-        "key_highlights": list(dossier.get("key_highlights") or []),
-        "interview_probes": list(dossier.get("interview_probes") or []),
-        "file_tree_sample": list(dossier.get("file_tree_sample") or []),
-        "source_kind": dossier.get("source_kind"),
-        "source_filename": dossier.get("source_filename"),
-        "source_url": repo_url or existing_meta.get("source_url"),
-        "file_kind": dossier.get("file_kind"),
-        "platform_label": dossier.get("platform_label") or existing_meta.get("platform_label"),
-        "fetch_mode": dossier.get("fetch_mode"),
-        "fetch_status": dossier.get("fetch_status") or existing_meta.get("fetch_status") or "live",
-        "fetch_warning": dossier.get("fetch_warning") or "",
-        "platform_guidance": dossier.get("platform_guidance") or "",
-        "fallback_actions": list(dossier.get("fallback_actions") or []),
-        "needs_manual_supplement": bool(dossier.get("needs_manual_supplement", False)),
-        "raw_file_persisted": False,
-    }
-    if p is None:
-        p = Project(
-            workspace_id=ws.id,
-            name=project_name[:255],
-            repo_url=repo_url,
-            owner=owner[:255],
-            repo=repo[:255],
-            branch=str(dossier.get("default_branch") or ("main" if repo_url else ""))[:128],
-            status="SUCCESS",
-            last_scanned_at=now,
-            meta=next_meta,
-        )
-        session.add(p)
-        await session.flush()
-    else:
-        p.name = project_name[:255]
-        if repo_url:
-            p.repo_url = repo_url
-        if owner:
-            p.owner = owner[:255]
-        if repo:
-            p.repo = repo[:255]
-        p.status = "SUCCESS"
-        p.last_scanned_at = now
-        p.meta = next_meta
-        await session.flush()
-
-    memories_updated: list[dict] = []
-    for entry in dossier.get("memories") or []:
-        slot_key = str(entry.get("slot_key") or "")[:64] or None
-        content = str(entry.get("content") or "").strip()
-        if not content:
-            continue
-        existing_mem = None
-        if slot_key:
-            existing_mem = (
-                await session.execute(
-                    select(MemoryItem).where(
-                        MemoryItem.workspace_id == ws.id,
-                        MemoryItem.mtype == "ProjectUnderstanding",
-                        MemoryItem.slot_key == slot_key,
-                        MemoryItem.status == MemoryItem.STATUS_ACTIVE,
-                    ).limit(1)
-                )
-            ).scalar_one_or_none()
-        mem_meta = {
-            "project_id": p.id,
-            "project_name": p.name,
-            "source_kind": dossier.get("source_kind"),
-            "raw_file_persisted": False,
-        }
-        if existing_mem is not None:
-            existing_mem.content = content
-            existing_mem.tier = MemoryItem.TIER_LONG_TERM
-            existing_mem.importance = float(entry.get("importance") or 0.85)
-            existing_mem.updated_at = now
-            existing_mem.confirmed_at = existing_mem.confirmed_at or now
-            existing_mem.freshness = "CURRENT"
-            existing_mem.revision = int(existing_mem.revision or 1) + 1
-            existing_mem.meta = {**(existing_mem.meta or {}), **mem_meta}
-            mem_row = existing_mem
-        else:
-            mem_row = MemoryItem(
-                workspace_id=ws.id,
-                mtype="ProjectUnderstanding",
-                content=content,
-                tier=MemoryItem.TIER_LONG_TERM,
-                slot_key=slot_key,
-                importance=float(entry.get("importance") or 0.85),
-                source="AI_AUTO",
-                source_ref=f"project-scan:{p.id}",
-                status=MemoryItem.STATUS_ACTIVE,
-                confirmed_at=now,
-                freshness="CURRENT",
-                meta=mem_meta,
-            )
-            session.add(mem_row)
-            await session.flush()
-        memories_updated.append({
-            "id": mem_row.id,
-            "mtype": mem_row.mtype,
-            "tier": mem_row.tier,
-            "slot_key": mem_row.slot_key,
-            "content": mem_row.content,
-            "status": mem_row.status,
-        })
-    await session.commit()
-    return p, memories_updated
+        await _get_project(session, ws, project_id)
+    return await upsert_scanned_project_and_memories(
+        session,
+        ws,
+        dossier,
+        project_id=project_id,
+        repo_url=repo_url,
+        owner=owner,
+        repo=repo,
+        kind=kind,
+        name_override=name_override,
+    )
 
 
 async def _enqueue_deep_repo_analysis(
@@ -470,50 +344,16 @@ async def _enqueue_deep_repo_analysis(
 ) -> tuple[int | None, dict | None]:
     """Enqueue full 9-stage ProjectAutopilot deep source analysis for GitHub/GitCode repositories."""
     from app.api.v1.project_autopilot import autopilot_view
-    from app.domains.project import jobs as project_jobs
-    from app.domains.project.autopilot.config import CONSENT_VERSION, model_fingerprint, runtime_config
-    from app.domains.project.scheduler import versions
-    from app.models import AnalysisStep
+    from app.domains.project.import_persistence import enqueue_deep_repo_analysis_domain
 
-    if project_kind(project) not in ("github", "gitcode") or not (project.owner and project.repo):
-        return None, await autopilot_view(session, project)
-    try:
-        config, _, settings = await runtime_config(session, ws.id, require_consent=False)
-        workspace_consented = bool(settings["enabled"] and settings.get("consent_version") == CONSENT_VERSION)
-        if not acknowledge_source_transfer and not workspace_consented:
-            return None, await autopilot_view(session, project)
-        await session.execute(text("SELECT pg_advisory_xact_lock(20261117, 0)"))
-        pipeline, prompt = versions()
-        run = await project_jobs.enqueue(
-            session,
-            project,
-            uuid4().hex,
-            mode="full",
-            budget=settings["budget"],
-            reuse_open=not force_new,
-            model_config_fingerprint=model_fingerprint(config),
-            pipeline_version=pipeline,
-            prompt_bundle_version=prompt,
-        )
-        if run.status in project_jobs.OPEN:
-            await session.flush()
-            await session.refresh(run, with_for_update=True)
-            if acknowledge_source_transfer:
-                run.result_meta = {**(run.result_meta or {}), "source_transfer_consent": CONSENT_VERSION}
-                await session.flush()
-            if run.status == "BLOCKED" and await session.scalar(
-                select(AnalysisStep.id).where(
-                    AnalysisStep.run_id == run.id,
-                    AnalysisStep.status == "BLOCKED",
-                    AnalysisStep.error_category == "CONSENT_REQUIRED",
-                ).limit(1)
-            ):
-                await project_jobs.control_run(session, run.id, ws.id, "resume")
-        await session.commit()
-        return run.id, await autopilot_view(session, project)
-    except Exception:
-        await session.rollback()
-        return None, await autopilot_view(session, project)
+    run_id, _consent_required = await enqueue_deep_repo_analysis_domain(
+        session,
+        ws,
+        project,
+        force_new=force_new,
+        acknowledge_source_transfer=acknowledge_source_transfer,
+    )
+    return run_id, await autopilot_view(session, project)
 
 
 @router.post("/projects/scan-ephemeral-upload")
