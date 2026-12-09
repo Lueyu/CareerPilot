@@ -370,17 +370,24 @@ def execute_dynamic_persona_scenario(
         }
     session_id = create_resp.json()["id"]
 
-    # Attach sample_repo if persona requires project deep-dive
+    # Prepare optional project_id & authorized_folder if persona requires project deep-dive
+    attached_folder = load_sample_repo_authorized_folder() if persona.attach_sample_repo else None
+    project_id: int | None = None
     if persona.attach_sample_repo:
-        folder_payload = load_sample_repo_authorized_folder()
-        if folder_payload:
-            request_with_retry(
+        try:
+            proj_resp = request_with_retry(
                 client,
-                "PUT",
-                f"{cfg.base_url}/api/v1/study/sessions/{session_id}/authorized-folder",
+                "GET",
+                f"{cfg.base_url}/api/v1/projects",
                 headers=headers,
-                json_body=folder_payload,
+                max_retries=1,
             )
+            if proj_resp.status_code == 200:
+                p_items = proj_resp.json().get("items") or []
+                if p_items and isinstance(p_items[0], dict) and p_items[0].get("id") is not None:
+                    project_id = int(p_items[0]["id"])
+        except Exception:
+            project_id = None
 
     transcript: list[dict[str, Any]] = []
     called_tools: list[str] = []
@@ -466,19 +473,24 @@ def execute_dynamic_persona_scenario(
             user_turn_lengths.append(len(user_text))
             transcript.append({"role": "user", "turn": turn_idx, "content": user_text})
 
-            # Send real message to CareerPilot
+            # Send real message to CareerPilot (matching StudyMessageCreate contract)
             t_start = time.monotonic()
+            msg_body: dict[str, Any] = {
+                "request_id": f"psim-{persona.persona_id}-t{trial_index}-r{turn_idx}-{uuid4().hex[:6]}",
+                "content": user_text,
+                "action": "explain",
+                "model_id": target_model,
+            }
+            if project_id is not None:
+                msg_body["project_id"] = project_id
+            if attached_folder is not None and turn_idx == 1:
+                msg_body["authorized_folder"] = attached_folder
             post_resp = request_with_retry(
                 client,
                 "POST",
                 f"{cfg.base_url}/api/v1/study/sessions/{session_id}/messages",
                 headers=headers,
-                json_body={
-                    "content": user_text,
-                    "action": "ask",
-                    "request_id": f"psim-{persona.persona_id}-t{trial_index}-r{turn_idx}-{uuid4().hex[:6]}",
-                    "stream": True,
-                },
+                json_body=msg_body,
             )
             if post_resp.status_code >= 400:
                 http_errors.append({"endpoint": "/study/messages", "status": post_resp.status_code, "turn": turn_idx})

@@ -165,10 +165,10 @@ def _execute_stage_a(
     ckpt_path = run_dir / "judge_packets.ckpt.jsonl"
     manifest_path = run_dir / "manifest.json"
 
-    target_models = (
+    requested_target_models = (
         [m.strip() for m in str(args.target_models).split(",") if m.strip()]
         if getattr(args, "target_models", None)
-        else list(DEFAULT_TARGET_MODELS)
+        else None
     )
     judge_mode = str(getattr(args, "judge_mode", "antigravity") or "antigravity")
     judge_models = (
@@ -225,11 +225,15 @@ def _execute_stage_a(
 
     all_jobs = build_execution_matrix(
         tier=tier,
-        target_models=target_models,
+        target_models=requested_target_models,
         scenario_ids=scenario_ids,
         domain_filter=eff_domain,
         profile=profile,
         skip_l3=bool(getattr(args, "skip_l3", False)),
+    )
+    target_models = (
+        list(dict.fromkeys(str(j["target_model"]) for j in all_jobs))
+        or (list(requested_target_models) if requested_target_models else list(DEFAULT_TARGET_MODELS))
     )
     total_jobs = len(all_jobs)
 
