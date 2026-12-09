@@ -244,6 +244,20 @@ async def _run_claim(claim):
             is_budget = isinstance(exc, BudgetPolicyError)
             if is_budget:
                 error = str(exc)
+            else:
+                content_mod = import_module("app.domains.podcast.content")
+                user_error_types = tuple(
+                    cls
+                    for cls in (
+                        getattr(content_mod, "PodcastScriptError", None),
+                        getattr(content_mod, "PodcastAudioError", None),
+                    )
+                    if isinstance(cls, type) and issubclass(cls, BaseException)
+                )
+                if user_error_types and isinstance(exc, user_error_types):
+                    user_msg = redact_sensitive_text(str(exc), max_bytes=400).strip()
+                    if user_msg:
+                        error = user_msg
             await _finish(claim, status=status, error=error)
             await record_diagnostic(
                 category=SystemDiagnostic.CATEGORY_PODCAST,
