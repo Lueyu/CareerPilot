@@ -68,15 +68,26 @@ async def inspect_benchmark_state(session: AsyncSession, ws: Workspace) -> dict[
 def _normalize_weights_to_100(rows: list[WorkspaceSkill]) -> None:
     if not rows:
         return
+    floor = 1 if len(rows) <= 100 else 0
     raw = [max(1, int(r.weight_pct or 1)) for r in rows]
     total = sum(raw)
     if total == 100:
         return
-    scaled = [max(1, round(w * 100 / total)) for w in raw]
+    scaled = [max(floor, round(w * 100 / total)) for w in raw]
     diff = 100 - sum(scaled)
-    if diff != 0:
-        idx = max(range(len(scaled)), key=lambda i: scaled[i])
-        scaled[idx] = max(1, scaled[idx] + diff)
+    while diff != 0:
+        if diff > 0:
+            idx = max(range(len(scaled)), key=lambda i: (raw[i], -i))
+            scaled[idx] += diff
+            diff = 0
+        else:
+            candidates = [i for i, val in enumerate(scaled) if val > floor]
+            if not candidates:
+                break
+            idx = max(candidates, key=lambda i: scaled[i])
+            step = min(scaled[idx] - floor, -diff)
+            scaled[idx] -= step
+            diff += step
     for row, val in zip(rows, scaled):
         row.weight_pct = int(val)
 

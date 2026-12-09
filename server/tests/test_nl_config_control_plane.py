@@ -104,9 +104,9 @@ async def test_chat_ingress_scrubs_pasted_api_key_before_db_persistence(db_sessi
     tasks = BackgroundTasks()
     principal = AuthenticatedPrincipal(
         credential_id="test-owner",
+        generation="g1",
         kind="OWNER",
-        workspace_id=test_workspace.id,
-        is_owner=True,
+        workspace_id=None,
         auth_method="pat",
     )
     res = await chat_api.send(
@@ -291,85 +291,94 @@ async def test_github_oauth_repo_scope_and_workspace_pat_and_repo_listing(
     db_session.add(acct)
     await db_session.commit()
 
-    # Begin github_repo OAuth flow
-    started = await begin_oauth_flow(
-        db_session,
-        "github",
-        public_origin="https://interview-buddy.com",
-        intent="github_repo",
-        account_id=acct.id,
-        redirect_to="/chat/349",
-    )
-    assert "scope=read%3Auser+user%3Aemail+repo" in started["authorize_url"]
-
-    # Mock GitHub token exchange & user profile
-    def _gh_handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "github.com" and request.url.path == "/login/oauth/access_token":
-            return httpx.Response(200, json={"access_token": "gho_test_repo_oauth_token_1234567890"})
-        if request.url.host == "api.github.com" and request.url.path == "/user":
-            return httpx.Response(200, json={"id": 998877, "login": "octo-dev", "name": "Octo Dev", "email": "octo@example.com"})
-        if request.url.host == "api.github.com" and request.url.path == "/user/repos":
-            assert request.headers.get("Authorization") == "Bearer gho_test_repo_oauth_token_1234567890"
-            return httpx.Response(
-                200,
-                json=[
-                    {
-                        "full_name": "octo-dev/private-agent",
-                        "name": "private-agent",
-                        "html_url": "https://github.com/octo-dev/private-agent",
-                        "private": True,
-                        "language": "Python",
-                        "description": "Secret enterprise agent",
-                        "default_branch": "main",
-                        "stargazers_count": 3,
-                    }
-                ],
-            )
-        return httpx.Response(404)
-
-    transport = httpx.MockTransport(_gh_handler)
-    async with httpx.AsyncClient(transport=transport) as mock_client:
-        ret_acct, _ws, is_new, ret_intent, ret_redir = await complete_oauth_callback(
+    setting_key = f"github:oauth:{acct.id}"
+    ws_pat_key = f"github:ws:{test_workspace.id}"
+    try:
+        # Begin github_repo OAuth flow
+        started = await begin_oauth_flow(
             db_session,
             "github",
-            code="valid-code",
-            state=started["state"],
             public_origin="https://interview-buddy.com",
-            http_client=mock_client,
+            intent="github_repo",
+            account_id=acct.id,
+            redirect_to="/chat/349",
         )
-    await db_session.commit()
-    assert ret_acct.id == acct.id
-    assert is_new is False
-    assert ret_intent == "github_repo"
-    assert ret_redir == "/chat/349"
+        assert "scope=read%3Auser+user%3Aemail+repo" in started["authorize_url"]
 
-    # Verify token stored Fernet-encrypted in AppSetting("github:oauth:{account_id}")
-    setting_key = f"github:oauth:{acct.id}"
-    row = await db_session.get(AppSetting, setting_key)
-    assert row is not None
-    assert "gho_test_repo_oauth_token_1234567890" not in json.dumps(row.value)
-    opened = open_setting(setting_key, row.value)
-    assert opened["token"] == "gho_test_repo_oauth_token_1234567890"
-    assert opened["github_login"] == "octo-dev"
+        # Mock GitHub token exchange & user profile
+        def _gh_handler(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "github.com" and request.url.path == "/login/oauth/access_token":
+                return httpx.Response(200, json={"access_token": "gho_test_repo_oauth_token_1234567890"})
+            if request.url.host == "api.github.com" and request.url.path == "/user":
+                return httpx.Response(200, json={"id": 998877, "login": "octo-dev", "name": "Octo Dev", "email": "octo@example.com"})
+            if request.url.host == "api.github.com" and request.url.path == "/user/repos":
+                assert request.headers.get("Authorization") == "Bearer gho_test_repo_oauth_token_1234567890"
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "full_name": "octo-dev/private-agent",
+                            "name": "private-agent",
+                            "html_url": "https://github.com/octo-dev/private-agent",
+                            "private": True,
+                            "language": "Python",
+                            "description": "Secret enterprise agent",
+                            "default_branch": "main",
+                            "stargazers_count": 3,
+                        }
+                    ],
+                )
+            return httpx.Response(404)
 
-    # List user's GitHub repos via scoped token
-    listed = await list_github_repos_for_user(
-        db_session,
-        workspace_id=test_workspace.id,
-        account_id=acct.id,
-        is_owner=False,
-        transport=transport,
-    )
-    assert listed["connected"] is True
-    assert listed["source"] == "oauth"
-    assert len(listed["repos"]) == 1
-    assert listed["repos"][0]["full_name"] == "octo-dev/private-agent"
-    assert listed["repos"][0]["private"] is True
+        transport = httpx.MockTransport(_gh_handler)
+        async with httpx.AsyncClient(transport=transport) as mock_client:
+            ret_acct, _ws, is_new, ret_intent, ret_redir = await complete_oauth_callback(
+                db_session,
+                "github",
+                code="valid-code",
+                state=started["state"],
+                public_origin="https://interview-buddy.com",
+                http_client=mock_client,
+            )
+        await db_session.commit()
+        assert ret_acct.id == acct.id
+        assert is_new is False
+        assert ret_intent == "github_repo"
+        assert ret_redir == "/chat/349"
 
-    # Also test workspace PAT saving & masking
-    pat_res = await save_workspace_github_pat(db_session, test_workspace.id, "github_pat_1234567890abcdef")
-    assert pat_res["connected"] is True
-    assert "1234567890" not in pat_res["token_hint"]
+        # Verify token stored Fernet-encrypted in AppSetting("github:oauth:{account_id}")
+        row = await db_session.get(AppSetting, setting_key)
+        assert row is not None
+        assert "gho_test_repo_oauth_token_1234567890" not in json.dumps(row.value)
+        opened = open_setting(setting_key, row.value)
+        assert opened["token"] == "gho_test_repo_oauth_token_1234567890"
+        assert opened["github_login"] == "octo-dev"
+
+        # List user's GitHub repos via scoped token
+        listed = await list_github_repos_for_user(
+            db_session,
+            workspace_id=test_workspace.id,
+            account_id=acct.id,
+            is_owner=False,
+            transport=transport,
+        )
+        assert listed["connected"] is True
+        assert listed["source"] == "oauth"
+        assert len(listed["repos"]) == 1
+        assert listed["repos"][0]["full_name"] == "octo-dev/private-agent"
+        assert listed["repos"][0]["private"] is True
+
+        # Also test workspace PAT saving & masking
+        pat_res = await save_workspace_github_pat(db_session, test_workspace.id, "github_pat_1234567890abcdef")
+        assert pat_res["connected"] is True
+        assert "1234567890" not in pat_res["token_hint"]
+    finally:
+        from sqlalchemy import delete as sa_delete
+
+        await db_session.execute(sa_delete(AppSetting).where(AppSetting.key.in_([setting_key, ws_pat_key])))
+        await db_session.execute(sa_delete(AuthAccount).where(AuthAccount.id == acct.id))
+        await db_session.execute(sa_delete(User).where(User.id == u.id))
+        await db_session.commit()
 
 
 @pytest.mark.asyncio
@@ -388,12 +397,41 @@ async def test_feedback_library_benchmark_and_workspace_nl_tools(db_session, tes
     )
     db_session.add(msg)
 
-    # Seed a private question and a measured SkillState (to assert immutability!)
+    # Seed a private question, clean workspace skills, and a measured SkillState (to assert immutability!)
+    from app.models.workspace_skill import WorkspaceSkill
+
     skill = await db_session.scalar(select(Skill).limit(1))
     if skill is None:
         skill = Skill(key="agent", name="Agent 编排", description="Agent orchestration")
         db_session.add(skill)
         await db_session.flush()
+    second_skill = await db_session.scalar(select(Skill).where(Skill.id != skill.id).limit(1))
+    if second_skill is None:
+        second_skill = Skill(key=f"ws-rag-{uuid4().hex[:6]}", name="RAG 检索架构", description="RAG architecture")
+        db_session.add(second_skill)
+        await db_session.flush()
+    db_session.add_all(
+        [
+            WorkspaceSkill(
+                workspace_id=test_workspace.id,
+                skill_id=skill.id,
+                key=skill.key,
+                name=skill.name,
+                weight_pct=50,
+                target_level=3.8,
+                sort_order=0,
+            ),
+            WorkspaceSkill(
+                workspace_id=test_workspace.id,
+                skill_id=second_skill.id,
+                key=second_skill.key,
+                name=second_skill.name,
+                weight_pct=50,
+                target_level=3.8,
+                sort_order=1,
+            ),
+        ]
+    )
     sk_state = SkillState(
         workspace_id=test_workspace.id,
         skill_id=skill.id,
