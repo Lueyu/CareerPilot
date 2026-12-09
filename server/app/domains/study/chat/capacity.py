@@ -10,7 +10,7 @@ from app.platform.i18n.core import request_language
 from app.models.study_chat import StudyMessage, StudySession
 
 
-async def admit_generation(session, workspace_id):
+async def admit_generation(session, workspace_id, *, is_eval: bool = False):
     """Caller holds the Workspace row lock until its turn is committed."""
     settings = get_settings()
     await session.execute(select(func.pg_advisory_xact_lock(20261128, 1101)))
@@ -23,14 +23,16 @@ async def admit_generation(session, workspace_id):
     total, workspace = (await session.execute(select(
         func.count(), func.count().filter(active.c.workspace_id == workspace_id),
     ).select_from(active))).one()
-    if workspace >= settings.study_generation_workspace_limit or total >= settings.study_generation_global_limit:
+    ws_limit = settings.study_generation_eval_workspace_limit if is_eval else settings.study_generation_workspace_limit
+    global_limit = settings.study_generation_eval_global_limit if is_eval else settings.study_generation_global_limit
+    if workspace >= ws_limit or total >= global_limit:
         detail = ("学习回复正在生成，请稍后重试。" if request_language() == "zh-CN"
                   else "Study generation capacity is full. Retry shortly.")
         raise HTTPException(429, detail, headers={"Retry-After": "2"})
     return {
         "workspace_id": workspace_id,
-        "workspace_limit": settings.study_generation_workspace_limit,
-        "global_accepted_limit": settings.study_generation_global_limit,
+        "workspace_limit": ws_limit,
+        "global_accepted_limit": global_limit,
     }
 
 
@@ -89,6 +91,18 @@ _WEB_SEARCH_CUE_RE = re.compile(
     r"\b(?:web[_\s]?search|search\s+(?:the\s+)?web|google\s+it|find\s+repo)\b",
     re.I,
 )
+_CONFIG_CONTROL_CUE_RE = re.compile(
+    r"配置|设置|切换.{0,8}(?:模型|主题|语言|工作区|深色|浅色|暗黑|英文|中文)|"
+    r"(?:模型|api\s*key|token|密钥|预算|配额|额度|路由|思考模式|输出长度|max_tokens|asr|语音识别)|"
+    r"(?:连接|授权|绑定|解绑|查看).{0,8}(?:github|gitcode|仓库)|(?:私有仓库|私人仓库)|"
+    r"(?:反馈|提意见|提建议|报\s*bug|吐槽|点赞|点踩|不好用)|"
+    r"(?:资料库|知识库|文档|题库|播客|笔记|收藏|标签|合并题目|上传.{0,6}(?:文档|资料|简历))|"
+    r"(?:能力对标|能力维度|能力域|权重|目标职级|目标岗位|目标线|考察侧重点|评分标准|rubric|入门题包|学习任务)|"
+    r"(?:工作区|昵称|邮箱|主题|暗色|亮色|音效|触感|撤销|审计|改密码|删除工作区|开发者令牌)|"
+    r"\b(?:config(?:ure)?|settings?|model|token|api[_\s]?key|budget|routing|thinking|github|gitcode|"
+    r"feedback|bug\s*report|knowledge\s*base|podcast|benchmark|competency|rubric|workspace|theme|locale|undo)\b",
+    re.I,
+)
 _PROPOSAL_CUE_RE = re.compile(
     r"笔记|记下来|保存(?:到|进)?|存(?:到|进)?(?:笔记|题库|记忆)|"
     r"出.{0,6}题|练习题|刷题|测验|记忆提案|发起.{0,6}提案|待审批|审批卡片|"
@@ -96,11 +110,19 @@ _PROPOSAL_CUE_RE = re.compile(
     re.I,
 )
 _MEMORY_CUE_RE = re.compile(
-    r"我叫|我是|我在|我目前|我负责|我主导|我的(?:背景|目标|岗位|偏好|习惯|薄弱|职责)|"
-    r"以后(?:请|都|不要|别)|记住|记下|帮我记|更新记忆|修改记忆|忘掉|忘记|删除记忆|"
-    r"\b(?:my\s+name|i\s+am|i'm|i\s+work|i\s+prefer|remember|forget|update\s+memory)\b",
+    r"记住|记下|帮我记|存(?:入|进)记忆|写入记忆|更新记忆|修改记忆|忘掉|忘记|删除记忆|"
+    r"(?:改|修改|更新|替换|覆盖|调整)(?:一下|掉)?(?:我的|这个|那套|之前(?:记的)?|旧)?(?:长期)?(?:目标|偏好|档案|设定)|"
+    r"(?:长期目标|旧偏好|旧设定).{0,8}(?:改|更新|替换|覆盖)|(?:以后|后面)都按这个来|"
+    r"以后(?:请|都|不要|别)|每次(?:都|请)|长期(?:偏好|规则)|我叫|叫我|称呼我|"
+    r"\b(?:remember|forget|update\s+memory|save\s+(?:to\s+)?memory|from\s+now\s+on|my\s+name\s+is|call\s+me)\b",
     re.I,
 )
+_NO_WRITE_CUE_RE = re.compile(
+    r"别写库|不要写库|不写库|别建任务|别保存|不要保存|先别存|不用存|别落库|不要落库|别存入|"
+    r"\b(?:do\s+not\s+save|don['’]t\s+save|no\s+write)\b",
+    re.I,
+)
+_FORGET_MEMORY_CUE_RE = re.compile(r"删除记忆|忘掉|忘记")
 _NICHE_VISUAL_CUE_RE = re.compile(
     r"交互|演示|模拟|沙盒|调参|图表|柱状图|折线图|曲线|指标|对比数据|延迟分布|吞吐|评分|"
     r"公式|推导|数学|概率|损失函数|思维导图|脑图|知识图谱|知识体系|知识树|全景|"
@@ -208,10 +230,11 @@ def select_turn_tool_flags(
         or _PROPOSAL_CUE_RE.search(q_str)
     )
 
+    has_no_write_cue = bool(_NO_WRITE_CUE_RE.search(q_str))
+    has_forget_cue = bool(_FORGET_MEMORY_CUE_RE.search(q_str))
     include_memory_tools = bool(
-        grill_active
-        or include_proposal_tools
-        or _MEMORY_CUE_RE.search(q_str)
+        (grill_active or _MEMORY_CUE_RE.search(q_str))
+        and (not has_no_write_cue or has_forget_cue)
     )
 
     include_visual_tools = not bool(coach.get("workflow"))
@@ -236,6 +259,12 @@ def select_turn_tool_flags(
         bool(_WEB_SEARCH_CUE_RE.search(q_str))
         or (include_project_import_tools and bool(re.search(r"搜|找|查|search|github|开源", q_str, re.I)))
     )
+    include_config_tools = bool(
+        coach.get("secret_redacted")
+        or include_project_import_tools
+        or panel_intent in ("benchmark", "jd", "plan", "import")
+        or bool(_CONFIG_CONTROL_CUE_RE.search(q_str))
+    )
 
     return {
         "include_proposal_tools": include_proposal_tools,
@@ -251,6 +280,7 @@ def select_turn_tool_flags(
         "include_niche_visual_tools": include_niche_visual_tools,
         "include_project_import_tools": include_project_import_tools,
         "include_web_search_tools": include_web_search_tools,
+        "include_config_tools": include_config_tools,
     }
 
 

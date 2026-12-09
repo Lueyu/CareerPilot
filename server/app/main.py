@@ -24,6 +24,7 @@ from app.api.v1 import (
     bank,
     benchmark,
     career_assets,
+    config_actions,
     curation,
     dashboard,
     evolution,
@@ -243,6 +244,7 @@ app.include_router(curation.router, prefix="/api/v1")
 app.include_router(model_registry.router, prefix="/api/v1")
 app.include_router(audio.router, prefix="/api/v1")
 app.include_router(tool_invocations.router, prefix="/api/v1")
+app.include_router(config_actions.router, prefix="/api/v1")
 app.include_router(ops_eval.router, prefix="/api/v1")
 app.include_router(feedback_snapshot.router, prefix="/api/v1")
 app.include_router(trajectories.router, prefix="/api/v1")

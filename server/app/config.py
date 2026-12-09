@@ -108,6 +108,8 @@ class Settings(BaseSettings):
     study_timeout_seconds: int = Field(default=MAX_STUDY_TIMEOUT_SECONDS, ge=1, le=MAX_STUDY_TIMEOUT_SECONDS)
     study_generation_workspace_limit: int = Field(default=2, ge=1, le=100)
     study_generation_global_limit: int = Field(default=4, ge=1, le=100)
+    study_generation_eval_workspace_limit: int = Field(default=6, ge=1, le=100)
+    study_generation_eval_global_limit: int = Field(default=8, ge=1, le=200)
     study_generation_wait_seconds: float = Field(default=5, gt=0, le=30)
     study_flash_context: int = 64000
     study_strong_context: int = 128000

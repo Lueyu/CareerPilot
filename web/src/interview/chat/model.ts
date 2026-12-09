@@ -408,6 +408,82 @@ interface ToolProposalPreviewField {
   value: string;
 }
 
+export interface ToolProposalDiffField {
+  label: string;
+  before: string;
+  after: string;
+}
+
+export interface ClientEffect {
+  type:
+    | "refresh_context"
+    | "refresh_session"
+    | "set_theme"
+    | "set_locale"
+    | "set_tactile_sound"
+    | "set_session_model"
+    | "set_interviewer_pressure"
+    | "switch_workspace"
+    | "toggle_question_favorite"
+    | string;
+  value?: string;
+  enabled?: boolean;
+  model_id?: string;
+  mode?: InterviewerPressure;
+  interrupt_enabled?: boolean;
+  slug?: string;
+  short_code?: string;
+  favorited?: boolean;
+}
+
+export interface GithubRepoItem {
+  full_name: string;
+  name: string;
+  html_url: string;
+  private?: boolean;
+  language?: string;
+  description?: string;
+  default_branch?: string;
+  stars?: number;
+  updated_at?: string | null;
+}
+
+export interface ConfigCardPayload {
+  kind:
+    | "status_card"
+    | "secret_form"
+    | "github_connect"
+    | "upload_handoff"
+    | "audit_receipt"
+    | "guarded_link";
+  domain?: string;
+  title: string;
+  summary?: string;
+  items?: Array<{ label: string; value: string }>;
+  details?: Array<{ label: string; value: string }>;
+  link_to?: string;
+  link_label?: string;
+  audit_id?: number | null;
+  undo_supported?: boolean;
+  secret_target?: "llm_provider" | "asr_provider" | "github_pat" | "gitcode_pat" | string;
+  preset?: string;
+  base_url?: string;
+  model?: string;
+  is_owner?: boolean;
+  connected?: boolean;
+  source?: string;
+  github_login?: string | null;
+  token_hint?: string;
+  oauth_available?: boolean;
+  can_use_oauth?: boolean;
+  oauth_start_url?: string;
+  repos?: GithubRepoItem[];
+  error?: string | null;
+  upload_target?: "knowledge_document" | "ephemeral_project_upload" | "interview_notes" | string;
+  accept?: string;
+  topic?: string;
+}
+
 export interface ToolProposalBlock {
   type?: "tool_proposal";
   invocation_id: number;
@@ -420,6 +496,12 @@ export interface ToolProposalBlock {
   title: string;
   summary: string;
   preview_fields?: ToolProposalPreviewField[];
+  diff_fields?: ToolProposalDiffField[];
+  risk_tier?: "T1" | "T2" | "T3" | string;
+  required_role?: "owner" | string | null;
+  confirm_phrase?: string | null;
+  audit_id?: number | null;
+  client_effects?: ClientEffect[];
   arguments?: Record<string, unknown>;
   result?: Record<string, unknown> | null;
   reject_reason?: string | null;
@@ -612,6 +694,9 @@ export interface Message {
   active_skills?: string[] | null;
   pressure_control?: PressureControlPayload | null;
   project_import?: ProjectImportPayload | null;
+  config_cards?: ConfigCardPayload[] | null;
+  client_effects?: ClientEffect[] | null;
+  secret_redacted?: { detected_kinds?: string[]; suggested_card_kind?: string | null } | null;
   context_attachments?: ContextAttachment[] | null;
   nl_bound_project?: { id: number; name: string } | null;
   exam_review?: Record<string, unknown> | null;

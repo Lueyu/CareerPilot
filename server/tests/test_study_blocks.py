@@ -48,3 +48,21 @@ class StudyBlockTests(unittest.TestCase):
         self.assertEqual(extract_blocks('正文\n```study-blocks\n{',[]),('正文\n```study-blocks\n{',[]))
         self.assertEqual(extract_blocks('```study-blocks\n[]\n```\n继续讲',[]),('继续讲',[]))
         self.assertEqual(extract_blocks('```py\npass\n```',[]),('```py\npass\n```',[]))
+
+    def test_generic_service_architecture_and_retry_questions_do_not_force_proactive_diagram(self):
+        non_diagram_questions = [
+            '微服务调用超时怎么重试？',
+            '微服务架构和单体架构有什么关系？',
+            '支付服务调用下游接口失败时，如何设计幂等和退避重试机制避免重复扣款？',
+            'Redis 集群主从故障切换时，为什么会出现脑裂和数据丢失，怎么恢复一致性？',
+            'Explain how microservice retries handle transient failures without causing duplicate writes.',
+        ]
+        for q in non_diagram_questions:
+            self.assertFalse(wants_teaching_diagram('explain', q), f'unexpected proactive diagram for: {q}')
+        # Genuine multi-step flow / architecture walkthroughs still qualify
+        self.assertTrue(
+            wants_teaching_diagram(
+                'explain',
+                '从请求进入 API 网关到落库再到异步消费，请按调用链和数据流逐步拆解整个流转过程。',
+            )
+        )

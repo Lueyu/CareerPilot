@@ -403,10 +403,72 @@ async def test_cancelled_provider_finishes_cleanup_before_next_workspace_execute
         await db.commit()
 
 
-@pytest.mark.parametrize("field", ["study_generation_workspace_limit", "study_generation_global_limit", "study_generation_wait_seconds"])
+@pytest.mark.parametrize(
+    "field",
+    [
+        "study_generation_workspace_limit",
+        "study_generation_global_limit",
+        "study_generation_eval_workspace_limit",
+        "study_generation_eval_global_limit",
+        "study_generation_wait_seconds",
+    ],
+)
 def test_capacity_settings_reject_disabled_bounds(field):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, **{field: 0})
+
+
+@pytest.mark.asyncio
+async def test_eval_workspace_uses_eval_capacity_limits_while_production_stays_capped(db_session, test_workspace):
+    db, prod_ws = db_session, test_workspace
+    eval_ws = Workspace(slug=f"eval-cap-{uuid4().hex[:8]}", name="Eval Capacity WS", is_eval=True)
+    db.add(eval_ws)
+    await db.commit()
+    eval_ws_id = eval_ws.id
+    try:
+        # Non-eval production workspace remains strictly capped at workspace_limit=2
+        await accepted(db, prod_ws)
+        await accepted(db, prod_ws)
+        prod_sid = (await api.create(api.StartSession(), db, prod_ws))["id"]
+        with pytest.raises(HTTPException) as prod_refused:
+            await api.send(
+                prod_sid,
+                api.NewMessage(request_id="prod-3rd", content="超过生产上限"),
+                BackgroundTasks(),
+                db,
+                prod_ws,
+            )
+        assert prod_refused.value.status_code == 429
+        await db.rollback()
+        await db.refresh(eval_ws)
+
+        # Eval workspace can admit concurrency beyond 2 (up to eval_workspace_limit=6 and eval_global_limit=8)
+        for idx in range(6):
+            _, ticket, _ = await accepted(db, eval_ws, f"eval-req-{idx}")
+            assert ticket["status"] == "generating"
+
+        # 7th active turn in eval workspace hits eval_workspace_limit=6 / eval_global_limit=8 -> 429
+        eval_sid = (await api.create(api.StartSession(), db, eval_ws))["id"]
+        with pytest.raises(HTTPException) as eval_refused:
+            await api.send(
+                eval_sid,
+                api.NewMessage(request_id="eval-7th", content="超过评测上限"),
+                BackgroundTasks(),
+                db,
+                eval_ws,
+            )
+        assert eval_refused.value.status_code == 429
+
+        # Direct admit_generation check: is_eval=False enforces 2/4 while is_eval=True enforces 6/8
+        await db.rollback()
+        await db.refresh(eval_ws)
+        with pytest.raises(HTTPException) as non_eval_refused:
+            await capacity.admit_generation(db, eval_ws_id, is_eval=False)
+        assert non_eval_refused.value.status_code == 429
+    finally:
+        await db.rollback()
+        await db.execute(delete(Workspace).where(Workspace.id == eval_ws_id))
+        await db.commit()
 
 
 @pytest.mark.asyncio

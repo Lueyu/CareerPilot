@@ -131,6 +131,7 @@ def _compose_request(turn, trace, language: Locale):
             include_niche_visual_tools=tool_flags.get("include_niche_visual_tools", True),
             include_project_import_tools=tool_flags.get("include_project_import_tools", False),
             include_web_search_tools=tool_flags.get("include_web_search_tools", False),
+            include_config_tools=tool_flags.get("include_config_tools", False),
         )
         if default_tools_guidance in raw_block_prompt:
             raw_block_prompt = raw_block_prompt.replace(default_tools_guidance, aligned_tools_guidance, 1)
@@ -140,6 +141,14 @@ def _compose_request(turn, trace, language: Locale):
         raw_block_prompt,
     ))
     turn_directives: dict[str, Any] = {}
+    if isinstance(coach.get("secret_redacted"), dict):
+        sec_info = coach["secret_redacted"]
+        turn_directives["secret_redacted_notice"] = (
+            "The user accidentally pasted a raw secret/token into chat; the server scrubbed it BEFORE saving "
+            f"(kinds={sec_info.get('detected_kinds')}, suggested_card={sec_info.get('suggested_card_kind')}). "
+            "Inform the user their raw key was automatically redacted for safety (and advise rotating if needed), "
+            "and IMMEDIATELY call the appropriate config tool to open the inline masked secret form card."
+        )
     if clarification_active:
         opts = " / ".join(getattr(hd, "clarification_options", ())[:3])
         # Keep volatile per-turn confidence floats out of messages[0] system prefix so KV-Cache stays hot.
@@ -164,7 +173,7 @@ def _compose_request(turn, trace, language: Locale):
             )
         )
         instruction += (
-            "\nProvide a substantive written response before or alongside any structured block. "
+            "\nProvide a concise, high-signal written takeaway alongside any structured block without repeating the block's contents. "
             "Use Markdown paragraphs, headings or lists as needed. "
             "Put each table row on its own line, with matching columns. "
             f"Keep follow-up suggestions as prose or list items. {fence_rule}"

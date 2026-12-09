@@ -85,10 +85,12 @@ async def run_bounded_react_loop(
         include_deep_dive_subagent=bool(allowed_tool_names and "deep_dive_project_source" in allowed_tool_names),
         include_project_import_tools=True,
         include_web_search_tools=True,
+        include_config_tools=True,
     )
     if allowed_tool_names is not None:
         registry = {k: v for k, v in registry.items() if k in allowed_tool_names}
-    max_visual_blocks, visual_validator = get_visual_tools_runtime()
+    runtime_max_visual_blocks, visual_validator = get_visual_tools_runtime()
+    max_visual_blocks = min(runtime_max_visual_blocks, max(0, int(budget.max_visual_blocks_per_turn)))
     masker = ObservationMasker(keep_recent_rounds=1, fold_threshold_chars=360, preview_chars=140)
     effective_tool_executor = tool_executor or execute_single_agent_tool
 
@@ -115,6 +117,8 @@ async def run_bounded_react_loop(
     proposal_blocks: list[dict[str, Any]] = []
     memory_events: list[dict[str, Any]] = []
     project_import_payload: dict[str, Any] | None = None
+    config_cards: list[dict[str, Any]] = []
+    client_effects: list[dict[str, Any]] = []
     seen_visual_keys: set[tuple[str, str]] = set()
     seen_tool_signatures: set[tuple[str, str]] = set()
     tool_name_counts: dict[str, int] = {}
@@ -399,6 +403,10 @@ async def run_bounded_react_loop(
                 memory_events.append(step_rec.memory_event)
             if step_rec.project_import is not None:
                 project_import_payload = step_rec.project_import
+            if step_rec.config_cards:
+                config_cards.extend(step_rec.config_cards)
+            if step_rec.client_effects:
+                client_effects.extend(step_rec.client_effects)
 
         working_messages.extend(tool_wire_msgs)
         if trajectory_capture is not None:
@@ -435,7 +443,7 @@ async def run_bounded_react_loop(
 
         if hard_budget_stop:
             working_messages.append({"role": "user", "content": _BUDGET_EXHAUSTED_GUIDANCE})
-        elif only_visual_calls:
+        elif only_visual_calls and not round_recoverable_visual_retry:
             working_messages.append({"role": "user", "content": _VISUAL_FOLLOWUP_GUIDANCE})
 
         if (only_visual_calls or round_recoverable_visual_retry) and clean_assistant_content.strip():
@@ -469,6 +477,8 @@ async def run_bounded_react_loop(
         if only_visual_calls:
             if not current_result.tool_calls:
                 break
+            if round_recoverable_visual_retry:
+                continue
             has_non_duplicate = any(
                 (
                     _extract_visual_dedup_key(tc.name, tc.arguments) not in seen_visual_keys
@@ -512,6 +522,8 @@ async def run_bounded_react_loop(
         proposal_blocks=proposal_blocks,
         memory_events=memory_events,
         project_import=project_import_payload,
+        config_cards=config_cards,
+        client_effects=client_effects,
         messages_history=_strip_transient_reasoning(masker.mask_messages(working_messages)),
         non_visual_tool_calls_executed=non_visual_tool_calls_executed,
     )

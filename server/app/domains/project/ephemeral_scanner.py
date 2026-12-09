@@ -339,19 +339,26 @@ def _strip_html_to_text(raw_html: str) -> str:
 
 async def scan_external_project_url(
     url: str, *, role_hint: str | None = None, llm_adapter: Any = None,
-    workspace_id: int | None = None, fetch_remote: bool = True,
+    workspace_id: int | None = None, account_id: int | None = None, is_owner: bool = False,
+    fetch_remote: bool = True,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
     """Validate and scan GitHub/Gitee/GitLab/GitCode/LinkedIn/CN recruitment/portfolio URL."""
     from app.domains.project.source_ingest import PLATFORM_META, fetch_external_source_bundle
 
-    _ = llm_adapter, workspace_id
+    _ = llm_adapter
     parsed = validate_external_project_url(url)
     provider, owner, repo = parsed["provider"], parsed["owner"], parsed["repo"]
     meta = PLATFORM_META.get(provider, PLATFORM_META["portfolio"])
 
     if fetch_remote:
-        bundle = await fetch_external_source_bundle(parsed, transport=transport)
+        bundle = await fetch_external_source_bundle(
+            parsed,
+            transport=transport,
+            workspace_id=workspace_id,
+            account_id=account_id,
+            is_owner=is_owner,
+        )
     else:
         bundle = {
             "fetch_status": "offline_skipped",

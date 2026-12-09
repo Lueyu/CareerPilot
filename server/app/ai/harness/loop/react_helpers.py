@@ -36,9 +36,10 @@ class BoundedReActBudget:
     max_total_tokens: int = 16_000
     per_tool_timeout_seconds: float = 8.0
     min_remaining_wall_seconds: float = 3.0
-    max_visual_followup_retries: int = 1
+    max_visual_followup_retries: int = 0
     max_same_tool_calls_per_turn: int = 3
     max_visual_schema_retries: int = 1
+    max_visual_blocks_per_turn: int = 3
 
 
 DEFAULT_REACT_BUDGET = BoundedReActBudget()
@@ -58,6 +59,8 @@ class ReActStepRecord:
     arguments_preview: str = ""
     memory_event: dict[str, Any] | None = None
     project_import: dict[str, Any] | None = None
+    config_cards: list[dict[str, Any]] = field(default_factory=list)
+    client_effects: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -74,6 +77,8 @@ class BoundedReActOutcome:
     proposal_blocks: list[dict[str, Any]] = field(default_factory=list)
     memory_events: list[dict[str, Any]] = field(default_factory=list)
     project_import: dict[str, Any] | None = None
+    config_cards: list[dict[str, Any]] = field(default_factory=list)
+    client_effects: list[dict[str, Any]] = field(default_factory=list)
     messages_history: list[dict[str, Any]] = field(default_factory=list)
     non_visual_tool_calls_executed: int = 0
 
@@ -84,8 +89,8 @@ LLMCaller = Callable[
 ]
 
 _VISUAL_FOLLOWUP_GUIDANCE = (
-    "Visual teaching blocks captured. Now deliver the prose explanation directly "
-    "without calling more visual tools unless essential facts are missing."
+    "已生成视觉卡片，本轮禁止再调用任何 `render_*` 工具；"
+    "请直接输出简明导读与核心结论，不要在正文中重复复述卡片已展示的表格或代码。"
 )
 _BUDGET_EXHAUSTED_GUIDANCE = (
     "Tool or round budget reached. Synthesize the final prose answer directly now "
@@ -228,6 +233,14 @@ async def execute_single_agent_tool(
     proposal_block = raw_out.pop("_ui_proposal_block", None) if isinstance(raw_out, dict) else None
     memory_event = raw_out.pop("_ui_memory_event", None) if isinstance(raw_out, dict) else None
     project_import_payload = raw_out.pop("_ui_project_import", None) if isinstance(raw_out, dict) else None
+    raw_cfg_cards = raw_out.pop("_ui_config_card", None) if isinstance(raw_out, dict) else None
+    cfg_cards = (
+        [c for c in raw_cfg_cards if isinstance(c, dict)]
+        if isinstance(raw_cfg_cards, list)
+        else ([raw_cfg_cards] if isinstance(raw_cfg_cards, dict) else [])
+    )
+    raw_effects = raw_out.pop("_client_effects", None) if isinstance(raw_out, dict) else None
+    client_effects = [e for e in raw_effects if isinstance(e, dict)] if isinstance(raw_effects, list) else []
     status = str(raw_out.get("status") or ("ok" if raw_out.get("ok", True) else "error"))
     error_code = str(raw_out["error_code"]) if isinstance(raw_out, dict) and raw_out.get("error_code") else None
 
@@ -255,6 +268,8 @@ async def execute_single_agent_tool(
             arguments_preview=arg_preview,
             memory_event=memory_event if isinstance(memory_event, dict) else None,
             project_import=project_import_payload if isinstance(project_import_payload, dict) else None,
+            config_cards=cfg_cards,
+            client_effects=client_effects,
         ),
         proposal_block,
     )

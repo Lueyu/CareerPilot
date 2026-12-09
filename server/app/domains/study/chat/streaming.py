@@ -342,12 +342,18 @@ async def execute_study_react_turn(
 ):
     artifact = turn["artifact"]
     raw_skill_ids = (turn.get("request_data") or {}).get("skill_ids") or []
+    p_meta = (turn.get("coach") or {}).get("_principal") if isinstance(turn.get("coach"), dict) else None
+    p_dict = p_meta if isinstance(p_meta, dict) else {}
     tool_ctx = AgentToolContext(
         workspace_id=turn["row"].workspace_id,
         session_id=turn["row"].id,
         message_id=message_id,
         project_id=turn.get("project_id"),
         skill_ids=tuple(int(x) for x in raw_skill_ids if isinstance(x, int) and not isinstance(x, bool)),
+        is_owner=bool(p_dict.get("is_owner", turn.get("is_owner_ws", False))),
+        account_id=p_dict.get("account_id") if isinstance(p_dict.get("account_id"), int) else None,
+        account_tier=str(p_dict.get("account_tier") or "standard"),
+        auth_method=str(p_dict.get("auth_method") or "pat"),
     )
 
     async def _react_llm_caller(react_messages, react_tools, react_tool_choice, round_no):

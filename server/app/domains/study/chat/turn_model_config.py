@@ -83,6 +83,29 @@ async def _has_explicit_v2_registry(session, ws_id: int | None, *, is_owner: boo
     return hit is not None
 
 
+async def resolve_turn_runtime_prefs(pkg, turn, settings) -> dict:
+    """Resolve workspace/session LLM runtime overrides (thinking_mode & bounded output_budget)."""
+    from app.domains.config_control.llm_runtime import resolve_effective_turn_runtime
+    from app.models.workspace import Workspace
+
+    row = turn.get("row")
+    ws_id = getattr(row, "workspace_id", None)
+    sess_ctx = getattr(row, "context", None) if row is not None else None
+    ws_prefs: dict | None = None
+    if ws_id is not None:
+        session_factory = getattr(pkg, "SessionLocal", None)
+        if session_factory is None:
+            from app.db import SessionLocal as session_factory
+        try:
+            async with session_factory() as rt_sess:
+                ws = await rt_sess.get(Workspace, ws_id)
+                if ws is not None and isinstance(ws.preferences, dict):
+                    ws_prefs = ws.preferences
+        except Exception:
+            ws_prefs = None
+    return resolve_effective_turn_runtime(ws_prefs, sess_ctx, server_budget=settings.study_output_budget)
+
+
 async def resolve_turn_llm_config(pkg, turn, deadline: float):
     """Resolve active LLM config honoring per-turn `model_id` and explicit v2 `llm_registry` config."""
     coach = turn.get("coach") if isinstance(turn.get("coach"), dict) else {}
