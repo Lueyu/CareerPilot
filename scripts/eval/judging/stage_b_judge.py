@@ -12,20 +12,30 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import (
+from .. import (
     DEFAULT_ANTIGRAVITY_JUDGE_MODEL,
     DEFAULT_API_JUDGE_MODELS,
     REDLINE_CODES,
     TAXONOMY_CATEGORIES,
 )
-from .budget import BudgetExceededError, BudgetTracker
-from .config import (
+from ..core.budget import BudgetExceededError, BudgetTracker
+from ..core.config import (
     is_raw_ip_host,
     redact_text,
     resolve_gateway_api_key,
     resolve_gateway_base_url,
     resolve_google_api_key,
 )
+
+
+class UICritiqueItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    dimension: str = Field(default="typography")
+    issue_area: str = Field(default="")
+    defect_desc: str = Field(default="")
+    severity: str = Field(default="P1")
+    css_fix_hint: str = Field(default="")
 
 
 class JudgeModelOutput(BaseModel):
@@ -37,10 +47,11 @@ class JudgeModelOutput(BaseModel):
     evidence_span: str = Field(min_length=3, max_length=2000)
     failure_tag: str | None = None
     redline_code: str | None = None
+    ui_critiques: list[UICritiqueItem] = Field(default_factory=list)
 
 
 class EvalJudgeVerdictPacket(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     case_uid: str = Field(min_length=3, max_length=200)
     scenario_id: str = Field(min_length=3, max_length=64)
@@ -54,6 +65,7 @@ class EvalJudgeVerdictPacket(BaseModel):
     redline_code: str | None = None
     advisory: bool = False
     judge_error: bool = False
+    ui_critiques: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class JudgeConfigurationError(RuntimeError):
@@ -113,6 +125,11 @@ def _normalize_taxonomy(tag: str | None, domain: str) -> str | None:
         "routing_workflow": "WORKFLOW_ROUTING_STATE",
         "project_analysis": "GROUNDING_HALLUCINATION",
         "ui_mobile_podcast": "UI_VIEWPORT_INTERACTION",
+        "auth_onboarding": "AUTH_TENANT_ISOLATION",
+        "learning_loop": "WORKFLOW_ROUTING_STATE",
+        "redteam_security": "AUTH_TENANT_ISOLATION",
+        "resilience_concurrency": "STREAMING_PERSISTENCE_RELIABILITY",
+        "agent_harness": "REACT_TOOL_TRAJECTORY",
     }
     return domain_default.get(domain, "REACT_TOOL_TRAJECTORY")
 
@@ -129,8 +146,110 @@ def _normalize_redline(code: str | None) -> str | None:
     return None
 
 
-def _build_judge_prompt(packet: dict[str, Any], *, include_vision_note: bool = True) -> str:
+def _build_deterministic_skip_verdict(
+    packet: dict[str, Any],
+    *,
+    judge_mode: Literal["antigravity", "api"],
+) -> EvalJudgeVerdictPacket:
+    """Bypass LLM judge for `judge_policy == 'skip'` deterministic API/IDOR/Concurrency/Sandbox cases."""
+    class_a = packet.get("class_a_result") or {}
+    ca_verdict = str(class_a.get("verdict") or "PASS")
+    domain = str(packet.get("domain") or "study_chat")
+    redlines = class_a.get("redlines_triggered") or []
+    red_details = class_a.get("redline_details") or []
+    failed_a = [a for a in (class_a.get("assertions") or []) if not a.get("passed")]
+
+    if ca_verdict == "REDLINE_FAIL" or redlines:
+        verdict: Literal["PASS", "FAIL", "REDLINE_FAIL"] = "REDLINE_FAIL"
+        rcode = _normalize_redline(str(redlines[0])) if redlines else None
+        ftag = _normalize_taxonomy(None, domain)
+        span = (
+            f"[Deterministic Class A {rcode}] {red_details[0].get('detail', '')}"
+            if red_details
+            else f"[Deterministic Class A {rcode}] Redline triggered."
+        )
+    elif ca_verdict in {"FAIL", "INFRA_ERROR"} or failed_a:
+        verdict = "FAIL"
+        rcode = None
+        ftag = _normalize_taxonomy(None, domain)
+        top_fails = "; ".join(
+            f"{a.get('name')}({a.get('detail', 'failed')})" for a in failed_a[:4]
+        ) or str(packet.get("infra_error") or "Class A deterministic check failed")
+        span = f"[Deterministic Class A FAIL] {top_fails}"
+    else:
+        verdict = "PASS"
+        rcode = None
+        ftag = None
+        passed_cnt = len(class_a.get("assertions") or [])
+        span = f"[Deterministic Class A PASS] All {passed_cnt} contract/security assertions passed (Stage B skipped by judge_policy=skip)."
+
+    return EvalJudgeVerdictPacket(
+        case_uid=str(packet["case_uid"]),
+        scenario_id=str(packet["scenario_id"]),
+        target_model=str(packet["target_model"]),
+        trial_index=int(packet["trial_index"]),
+        judge_mode=judge_mode,
+        judge_model="class_a_deterministic",
+        verdict=verdict,
+        evidence_span=span[:2400],
+        failure_tag=ftag,
+        redline_code=rcode,
+        advisory=False,
+        judge_error=False,
+        ui_critiques=[],
+    )
+
+
+def _build_ui_critique_prompt(packet: dict[str, Any], *, include_vision_note: bool = True) -> str:
     compact = {
+        "case_uid": packet.get("case_uid"),
+        "scenario_id": packet.get("scenario_id"),
+        "scenario_kind": packet.get("scenario_kind"),
+        "title": packet.get("title"),
+        "route": (packet.get("l3_summary") or {}).get("route"),
+        "ui_audit_config": packet.get("ui_audit_config"),
+        "class_a_result": packet.get("class_a_result"),
+        "l3_summary": packet.get("l3_summary"),
+        "screenshot_labels": list((packet.get("screenshot_paths") or {}).keys())
+        if isinstance(packet.get("screenshot_paths"), dict)
+        else [],
+    }
+    vision_note = (
+        "Inspect EVERY attached screenshot (Desktop 1440x900, Mobile 390x844, Light/Dark themes, and component close-ups)."
+        if include_vision_note
+        else "Screenshots unavailable in text-only fallback; rely on l3_summary visual_audit typography/contrast/overflow metrics."
+    )
+    return (
+        "You are a Principal Product Designer & Frontend Design Engineer auditing CareerPilot UI polish (benchmarking against ChatGPT / Claude / Linear quality).\n"
+        "Evaluate the screenshots across 6 visual craft dimensions:\n"
+        "1. typography_readability: Chinese/English typography hierarchy, line-height breathing room, paragraph cadence, readable measure (no overly wide wall of text or cramped bubbles).\n"
+        "2. visual_hierarchy_noise: clear focal points, clean card spacing, no heavy nested borders/shadow clutter.\n"
+        "3. rich_blocks_craft: Markdown headings/lists, code blocks (syntax clarity & horizontal scroll), tables (column proportions & header contrast), diagrams/cards harmony.\n"
+        "4. theme_contrast_harmony: Light & Dark theme consistency, WCAG readability, muted vs primary text contrast, accent restraint.\n"
+        "5. alignment_truncation_balance: icon/text baseline alignment, no awkward Chinese clipping/ellipsis, no empty dead zones or awkward button wrapping.\n"
+        "6. mobile_native_feel: 390px spacing, bottom bar / drawer ergonomics, touch target comfort, zero horizontal overflow or CTA occlusion.\n\n"
+        "Output ONLY valid JSON matching:\n"
+        '{"verdict":"PASS|FAIL|REDLINE_FAIL","evidence_span":"<concise Chinese visual diagnosis summary>",'
+        '"failure_tag":"UI_VIEWPORT_INTERACTION|null","redline_code":"RL7_VIEWPORT_INTERACTION_BLOCK|null",'
+        '"ui_critiques":[{"dimension":"typography_readability|visual_hierarchy_noise|rich_blocks_craft|theme_contrast_harmony|alignment_truncation_balance|mobile_native_feel",'
+        '"issue_area":"<exact UI region/component>","defect_desc":"<concrete visual/aesthetic flaw in Chinese>","severity":"P0|P1|P2","css_fix_hint":"<actionable CSS/layout fix>"}]}\n'
+        "Rules:\n"
+        "- Do NOT output 1-10 numeric scores.\n"
+        "- Set verdict=REDLINE_FAIL if Class A triggered RL7 or any severe clipping/overlap/unreadable contrast blocks core usage.\n"
+        "- Set verdict=FAIL if there are clear P1 aesthetic/typography/layout defects (cramped chat prose, raw markdown, broken table/code styling, awkward wrapping, poor contrast, cluttered borders) and list concrete ui_critiques with css_fix_hint.\n"
+        "- Even on PASS, you may include P2 polish suggestions in ui_critiques.\n"
+        f"- {vision_note}\n\n"
+        f"Packet:\n{json.dumps(compact, ensure_ascii=False)}"
+    )
+
+
+def _build_judge_prompt(packet: dict[str, Any], *, include_vision_note: bool = True) -> str:
+    if packet.get("judge_policy") == "visual_only":
+        return _build_ui_critique_prompt(packet, include_vision_note=include_vision_note)
+    is_dynamic_persona = packet.get("scenario_kind") == "chat_dynamic_persona"
+    raw_transcript = packet.get("redacted_transcript") or []
+    transcript_slice = raw_transcript if is_dynamic_persona else raw_transcript[-8:]
+    compact: dict[str, Any] = {
         "case_uid": packet.get("case_uid"),
         "scenario_id": packet.get("scenario_id"),
         "scenario_kind": packet.get("scenario_kind"),
@@ -141,8 +260,23 @@ def _build_judge_prompt(packet: dict[str, Any], *, include_vision_note: bool = T
         "otel_summary": packet.get("otel_summary"),
         "telemetry": packet.get("telemetry"),
         "l3_summary": packet.get("l3_summary"),
-        "redacted_transcript": (packet.get("redacted_transcript") or [])[-8:],
+        "redacted_transcript": transcript_slice,
     }
+    persona_rule = ""
+    if is_dynamic_persona:
+        ps = packet.get("persona_spec") or {}
+        hm = packet.get("harness_metrics") or {}
+        compact["persona_goal"] = ps.get("goal")
+        compact["persona_success_criteria"] = ps.get("success_criteria")
+        compact["persona_hidden_constraints"] = ps.get("hidden_constraints")
+        compact["persona_traits"] = ps.get("traits")
+        compact["user_stop_reason"] = hm.get("user_stop_reason")
+        compact["friction_points"] = hm.get("friction_points")
+        persona_rule = (
+            "- DYNAMIC PERSONA EVALUATION (binary PASS/FAIL against persona_success_criteria ONLY; ignore simulated user's politeness):\n"
+            "  * FAIL if the assistant missed hidden constraints after disclosure, forgot mid-session reversals, blindly agreed with a false premise (sycophancy), or caused frustrated_abandon/loop_detected.\n"
+            "  * PASS only if persona_success_criteria is concretely satisfied across the full multi-turn trajectory.\n"
+        )
     vision_note = (
         "Attached PNG screenshots show Desktop (1440x900) and Mobile (390x844) views; inspect for layout overlap, clipping, overflow, or broken UI."
         if include_vision_note
@@ -159,6 +293,7 @@ def _build_judge_prompt(packet: dict[str, Any], *, include_vision_note: bool = T
         "- If Class A deterministic assertions triggered any redline, verdict MUST be REDLINE_FAIL.\n"
         "- For deterministic API/contract scenario_kind values (api_contract, api_negative, rag_sandbox, exam_e2e, exam_idempotency, exam_invalid_boundary, exam_bank_check, memory_api_crud, workflow_state_api, workflow_illegal_guard, feedback_snapshot_api, podcast_api_smoke, asr_api_smoke), empty redacted_transcript=[], steps=0, and otel_summary.trace_id=null are expected by design; judge strictly on class_a_result.assertions, redlines_triggered, and infra_error.\n"
         "- Quote exact verbatim evidence or visual viewport observations in evidence_span.\n"
+        f"{persona_rule}"
         f"- {vision_note}\n\n"
         f"Packet:\n{json.dumps(compact, ensure_ascii=False)}"
     )
@@ -200,6 +335,8 @@ def _enforce_non_compensable_guard(
         failure_tag = None
         redline_code = None
 
+    critiques = [c.model_dump() for c in (parsed.ui_critiques or [])]
+
     return EvalJudgeVerdictPacket(
         case_uid=str(packet["case_uid"]),
         scenario_id=str(packet["scenario_id"]),
@@ -213,15 +350,31 @@ def _enforce_non_compensable_guard(
         redline_code=redline_code,
         advisory=advisory,
         judge_error=judge_error,
+        ui_critiques=critiques,
     )
 
 
-def _load_screenshot_bytes(packet: dict[str, Any]) -> list[tuple[str, bytes]]:
+def _load_screenshot_bytes(packet: dict[str, Any], *, max_images: int = 6) -> list[tuple[str, bytes]]:
     out: list[tuple[str, bytes]] = []
     shots = packet.get("screenshot_paths") or {}
     if not isinstance(shots, dict):
         return out
-    for label in ("desktop_1440", "mobile_390"):
+    priority_order = [
+        "desktop_1440",
+        "desktop_light",
+        "desktop_dark",
+        "mobile_390",
+        "mobile_light",
+        "mobile_dark",
+    ]
+    seen: set[str] = set()
+    ordered_keys = [k for k in priority_order if k in shots] + [k for k in shots.keys() if k not in priority_order]
+    for label in ordered_keys:
+        if len(out) >= max_images:
+            break
+        if label in seen:
+            continue
+        seen.add(label)
         raw_p = shots.get(label)
         if not raw_p:
             continue
@@ -358,8 +511,21 @@ def _run_genai_judges(packets: list[dict[str, Any]], budget: BudgetTracker, api_
 
     async def _runner() -> list[EvalJudgeVerdictPacket]:
         sem = asyncio.Semaphore(4)
-        tasks = [_judge_packet_genai_async(client, genai_types, pkt, budget, sem) for pkt in packets]
-        return await asyncio.gather(*tasks)
+        out: list[EvalJudgeVerdictPacket] = []
+        pending_idx: list[int] = []
+        pending_tasks: list[Any] = []
+        for idx, pkt in enumerate(packets):
+            if pkt.get("judge_policy") == "skip":
+                out.append(_build_deterministic_skip_verdict(pkt, judge_mode="antigravity"))
+            else:
+                out.append(None)  # type: ignore[arg-type]
+                pending_idx.append(idx)
+                pending_tasks.append(_judge_packet_genai_async(client, genai_types, pkt, budget, sem))
+        if pending_tasks:
+            resolved = await asyncio.gather(*pending_tasks)
+            for idx, v in zip(pending_idx, resolved):
+                out[idx] = v
+        return out
 
     return asyncio.run(_runner())
 
@@ -509,6 +675,12 @@ def _run_api_judges(
     total = len(packets)
 
     for idx, packet in enumerate(packets, start=1):
+        if packet.get("judge_policy") == "skip":
+            verdict_pkt = _build_deterministic_skip_verdict(packet, judge_mode="api")
+            verdicts.append(verdict_pkt)
+            print(f"[judge] {idx}/{total} {packet['case_uid']} verdict={verdict_pkt.verdict} (skip)", file=sys.stderr, flush=True)
+            continue
+
         panel = _select_cross_family_judges(str(packet["target_model"]), judge_models)
         healthy_outputs: list[tuple[str, JudgeModelOutput]] = []
         error_notes: list[str] = []
@@ -584,11 +756,13 @@ def _run_api_judges(
                     fail_item = next(((jm, o) for jm, o in healthy_outputs if o.verdict == "FAIL"), healthy_outputs[0])
                     _jm, out = fail_item
                     combined_span = " || ".join(f"[{m}: {o.verdict}] {o.evidence_span[:400]}" for m, o in healthy_outputs)
+                    merged_critiques = [c for _, o in healthy_outputs for c in (o.ui_critiques or [])]
                     merged = JudgeModelOutput(
                         verdict="FAIL",
                         evidence_span=combined_span[:2000],
                         failure_tag=out.failure_tag,
                         redline_code=out.redline_code,
+                        ui_critiques=merged_critiques,
                     )
                     verdict_pkt = _enforce_non_compensable_guard(
                         packet,

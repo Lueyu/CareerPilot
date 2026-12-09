@@ -6,9 +6,9 @@ description: Run one disciplined CareerPilot Agent Recursive Self-Improvement (R
 # CareerPilot Agent RSI Flywheel SOP
 
 ## Hard Guardrails (NEVER Violate)
-1. **Single-variable hypothesis per branch**: Only mutate ONE domain (`prompt`, `react`, `rag`, `routing`, `workflow`, `scoring`, or `bugfix` — 1 error fingerprint per PR) per branch/PR so attribution stays clean. In batch mode, run distinct domains **serially on separate branches from `origin/dev`** — never mix multiple domains into one PR.
+1. **Single-variable hypothesis per branch**: Only mutate ONE domain (`prompt`, `react`, `rag`, `routing`, `workflow`, `scoring`, `bugfix` — 1 error fingerprint per PR, or `feedback` — 1 cohesive user suggestion/feedback item per PR) per branch/PR so attribution stays clean. In batch mode, run distinct domains/items **serially on separate branches from `origin/dev`** — never mix unrelated domains into one PR.
 2. **Tier 3 remains fused off**: NEVER enable `evolution_activation_enabled` or mutate `evolution.py` user study strategy (see `docs/adr/0005-accepted-evolution-activation-fuse.md`).
-3. **Cooldown lock**: NEVER pick a domain whose last run in `docs/rsi/ledger.jsonl` was `ROLLED_BACK` or whose last 2 consecutive runs were `DISCARDED` (and in `bugfix` track, enforce the same cooldown lock per `error_fingerprint`), unless the user explicitly overrides with a written root-cause analysis.
+3. **Cooldown & incremental-resolution lock**: NEVER pick a domain whose last run in `docs/rsi/ledger.jsonl` was `ROLLED_BACK` or whose last 2 consecutive runs were `DISCARDED` (and in `bugfix` / `feedback` tracks, enforce the same cooldown lock per `error_fingerprint` / `feedback_key`, AND NEVER re-fix any feedback item already marked `RESOLVED`/`PROMOTED`/`DISMISSED` in DB or `KEEP` in `docs/rsi/ledger.jsonl`), unless the user explicitly overrides with a written root-cause analysis.
 4. **Anti-fake offline gate**:
    - **AI quality domains (`prompt`, `react`, `rag`, `routing`, `workflow`, `scoring`)**: NEVER mark a cycle `KEEP` using `selftest`, `synthetic_transport=True`, or `llm_calls=0`. Only real LLM evaluations passing `server/acceptance/rsi_gate.py` within the two-tier spend cap (`--tier fast` ≤ ¥15 / `--tier full` ≤ ¥50) and UTC+8 daily cap (`≤ ¥200/day`) are eligible.
    - **Deterministic engineering bugfix domain (`bugfix`)**: Use `python scripts/rsi/rsi_cli.py bugfix-gate` (`careerpilot.rsi_bugfix_gate_result.v1`), which mandates a verified **Red → Green** reproduction test (failing BEFORE patch with `exit_code != 0` and `tests_run >= 1`, passing AFTER patch), a passing regression suite, and frontend `typecheck` + `npm test` whenever `web/` changes.
@@ -138,6 +138,39 @@ Use this mode whenever the user asks to **scan all users' Message Center / syste
    - Open PR to `dev` → wait for GitHub CI checks 100% green → merge into `dev`.
    - Register `release/owner-tested-dev` for the merged `dev` SHA → open & merge `dev → master`.
    - Deploy `master` to ECS via `ecs-cloud-deploy`, verify live health & 2-minute Watchdog status, and (for notable user-facing fixes) sync an entry to `lueyu.github.io/evolution`.
+
+---
+
+## Mode D: User Feedback & Suggestion Track (「提意见」+ 对话点踩意见增量自动修复)
+
+Use this mode whenever the user asks to **fix issues/suggestions submitted via the global「提意见」dialog (`global_feedback`), exam ambiguity feedback (`exam_ambiguity`), or chat dislike notes (`chat_dislike`)** — always **incrementally** (NEVER re-fixing previously resolved feedback):
+
+1. **Pull & incrementally triage ONLY unresolved user feedback**:
+   ```powershell
+   python scripts/rsi/rsi_cli.py pull --days 14 --limit 50
+   python scripts/rsi/rsi_cli.py triage-feedback --top-k 10
+   ```
+   - `build_rsi_pull_bundle` always includes open (`NEW` / `TRIAGED` / `IN_PROGRESS`) non-eval `EvalFeedbackSnapshot` rows regardless of cursor cutoff (so unfixed feedback is never missed), while `triage-feedback` automatically skips anything already marked `RESOLVED` / `PROMOTED` / `DISMISSED` in the server DB **or** `KEEP` (by `feedback_key` such as `fb:snap:<id>` / `fb:msg:<id>`) in `docs/rsi/ledger.jsonl`.
+   - Only act on items in `pending_feedback`. If `pending_count == 0`, report that no new unresolved feedback exists and stop cleanly (do NOT re-open `already_resolved` items unless explicitly requested).
+2. **Inspect context & isolate 1 cohesive branch per feedback item (or split multi-point feedback cleanly)**:
+   - Use each item's `route`, `session_id`, `message_id`, `trace_id`, `viewport`, and `note` to inspect the exact code path (and ECS session via `inspect_ecs.ps1` when needed).
+   - Branch from latest `origin/dev`: `git checkout -b rsi/<YYYYMMDD>-feedback-<short-slug> origin/dev`.
+   - Choose the right anti-fake verification gate matching the root cause:
+     - **Deterministic UI / API / workflow / scanning bug or feature gap**: prove Red → Green + regression + frontend `typecheck`/`test` via `rsi_cli.py bugfix-gate`.
+     - **AI response quality / prompt / RAG / routing / TTFT issue**: run real-LLM baseline vs candidate evaluation via `server/acceptance/rsi_gate.py --mode live` within the spend cap.
+3. **Mandatory Dual Incremental Marking (Git Ledger + Server Snapshot Status)**:
+   - Write the mandatory 3-part Chinese report to `docs/rsi/runs/<run-id>/report.md` (citing the exact `feedback_key` / `snapshot_id` addressed).
+   - Append to `docs/rsi/ledger.jsonl` with `--tier tier2_feedback --domain feedback --feedback-id <feedback_key>` (pass `--feedback-id` once per resolved feedback key):
+     ```powershell
+     python scripts/rsi/rsi_cli.py ledger append --run-id <run-id> --tier tier2_feedback --domain feedback --feedback-id <fb_key> --hypothesis "<one-line>" --branch <branch> --verdict KEEP --metrics-json '<json>'
+     ```
+   - Mark the corresponding server snapshot(s) resolved on ECS (pass every ID in `all_snapshot_ids` if deduplicated) so neither DB nor future pulls resurface it:
+     ```powershell
+     python scripts/rsi/rsi_cli.py feedback resolve --snapshot-id <id> --status RESOLVED --run-id <run-id> --branch <branch> --note "<concise Chinese summary of fix>"
+     ```
+   - If a feedback item is duplicate, invalid, or intentionally declined after code inspection, mark it `--status DISMISSED --note "<reason>"` instead of leaving it `NEW`.
+4. **Review, Merge & Ship**:
+   - Follow Hard Guardrail #6 (and `ecs-cloud-deploy` when authorized to ship to ECS), then verify the resolved snapshot status on ECS and (for notable improvements) sync an entry to `lueyu.github.io/evolution`.
 
 ---
 

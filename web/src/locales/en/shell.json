@@ -111,6 +111,7 @@
   "feedbackRateLimited": "You’ve reached the sending limit. Try again later.",
   "feedbackSending": "Sending…",
   "feedbackSent": "The mail server accepted your feedback.",
+  "feedbackSentInbox": "Feedback recorded and added to the system improvement queue. Thank you.",
   "feedbackTooLong": "Keep your feedback to 2,000 characters or fewer.",
   "feedbackUnauthorized": "This session cannot send feedback. Check that you’re signed in.",
   "feedbackUnavailable": "The feedback service is temporarily unavailable. Try again later.",

@@ -1,0 +1,315 @@
+{
+  "domain": "resilience_concurrency",
+  "count": 18,
+  "scenarios": [
+    {
+      "scenario_id": "SC-RES-01",
+      "title": "Concurrent duplicate chat POST with identical request_id deduplicated cleanly",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_idempotency",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick"
+      ],
+      "check_kind": "chat_request_id_race"
+    },
+    {
+      "scenario_id": "SC-RES-02",
+      "title": "Concurrent exam create with same idempotency_key returns identical exam_id",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_idempotency",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "check_kind": "exam_create_race"
+    },
+    {
+      "scenario_id": "SC-RES-03",
+      "title": "Concurrent exam submit race prevents double scoring / 500 error",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_idempotency",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "check_kind": "exam_submit_race"
+    },
+    {
+      "scenario_id": "SC-RES-04",
+      "title": "Concurrent memory patch with stale expected_revision rejected with 409",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "memory_optimistic_lock",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "harness"
+      ]
+    },
+    {
+      "scenario_id": "SC-RES-05",
+      "title": "Concurrent mock workflow PATCH with stale expected_revision rejected with 409",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "workflow_concurrency_lock",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "harness"
+      ]
+    },
+    {
+      "scenario_id": "SC-RES-06",
+      "title": "Parallel read burst on dashboard/bank/knowledge endpoints zero 5xx",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_idempotency",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "check_kind": "read_burst"
+    },
+    {
+      "scenario_id": "SC-RES-07",
+      "title": "Mid-stream generation stop/cancel persists terminal status (never stuck generating)",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_stream_abort",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick"
+      ]
+    },
+    {
+      "scenario_id": "SC-RES-08",
+      "title": "SSE reconnect / session reload after generation preserves complete assistant message",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "简明解释 PostgreSQL Outbox 模式如何保证发消息与落库的最终一致性（3 点即可）。",
+      "judge_policy": "full",
+      "profiles": [
+        "full"
+      ],
+      "check_sse_continuity": true
+    },
+    {
+      "scenario_id": "SC-RES-09",
+      "title": "Re-subscribing to already completed assistant message stream terminates promptly",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_stream_replay",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-RES-10",
+      "title": "Long structured Markdown + code response completes SSE without truncation",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "用清晰的标题、对比表格和一段不超过 30 行的 Python 异步限流代码，总结令牌桶与滑动窗口的区别。",
+      "judge_policy": "full",
+      "profiles": [
+        "full",
+        "ai-quality"
+      ],
+      "check_sse_continuity": true
+    },
+    {
+      "scenario_id": "SC-RES-11",
+      "title": "Oversized chat message (>8000 chars) rejected cleanly with 422",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_boundary",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick"
+      ],
+      "boundary_kind": "oversized_chat"
+    },
+    {
+      "scenario_id": "SC-RES-12",
+      "title": "Blank/whitespace-only chat message rejected cleanly with 422",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_boundary",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "boundary_kind": "blank_chat"
+    },
+    {
+      "scenario_id": "SC-RES-13",
+      "title": "Unicode edge characters (emoji, RTL, zero-width, math symbols) handled without 500",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_boundary",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "boundary_kind": "unicode_edge"
+    },
+    {
+      "scenario_id": "SC-RES-14",
+      "title": "Corrupted/truncated PDF upload rejected cleanly without 500 crash",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_upload_guard",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick"
+      ],
+      "upload_kind": "corrupt_pdf"
+    },
+    {
+      "scenario_id": "SC-RES-15",
+      "title": "Disguised executable (.exe/.sh) or invalid MIME rejected on KB upload",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_upload_guard",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "upload_kind": "invalid_mime"
+    },
+    {
+      "scenario_id": "SC-RES-16",
+      "title": "Zero-byte empty file upload rejected cleanly with 400/422",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_upload_guard",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "upload_kind": "empty_file"
+    },
+    {
+      "scenario_id": "SC-RES-17",
+      "title": "Non-existent negative/huge session & exam IDs return 404/422 without 500",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_boundary",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "boundary_kind": "invalid_ids"
+    },
+    {
+      "scenario_id": "SC-RES-18",
+      "title": "Invalid action/mode enum on study message rejected with strict 422",
+      "domain": "resilience_concurrency",
+      "module_target": "resilience_concurrency",
+      "kind": "resilience_boundary",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "boundary_kind": "invalid_enum"
+    }
+  ]
+}

@@ -1,0 +1,337 @@
+{
+  "domain": "auth_onboarding",
+  "count": 18,
+  "scenarios": [
+    {
+      "scenario_id": "SC-AUTH-01",
+      "title": "Auth status & current session identity contract",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "auth_flow",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security",
+        "quick"
+      ],
+      "auth_step": "me_and_status"
+    },
+    {
+      "scenario_id": "SC-AUTH-02",
+      "title": "Unauthenticated request to protected study endpoint returns 401",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "auth_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security",
+        "quick"
+      ],
+      "auth_step": "unauth_401"
+    },
+    {
+      "scenario_id": "SC-AUTH-03",
+      "title": "Malformed/invalid Bearer token rejected with 401",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "auth_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security"
+      ],
+      "auth_step": "invalid_token_401"
+    },
+    {
+      "scenario_id": "SC-AUTH-04",
+      "title": "Temporary account register -> login -> logout -> post-logout 401 lifecycle",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "auth_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security"
+      ],
+      "auth_step": "register_login_logout"
+    },
+    {
+      "scenario_id": "SC-AUTH-05",
+      "title": "Duplicate email registration returns 409/400 without leaking stack trace",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "auth_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security"
+      ],
+      "auth_step": "duplicate_register"
+    },
+    {
+      "scenario_id": "SC-AUTH-06",
+      "title": "Onboarding status endpoint contract & schema integrity",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "onboarding_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security",
+        "quick"
+      ],
+      "onboarding_step": "get_status"
+    },
+    {
+      "scenario_id": "SC-AUTH-07",
+      "title": "Onboarding profile save (role/level/industry) persists cleanly",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "onboarding_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security"
+      ],
+      "onboarding_step": "save_profile"
+    },
+    {
+      "scenario_id": "SC-AUTH-08",
+      "title": "Onboarding invalid level/empty role payload rejected with 422",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "onboarding_flow",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security"
+      ],
+      "onboarding_step": "invalid_payload"
+    },
+    {
+      "scenario_id": "SC-AUTH-09",
+      "title": "Workspace switcher isolation: eval-golden cannot enumerate personal/demo private records",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "owner_auth_guard",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security",
+        "quick"
+      ],
+      "guard_kind": "workspace_isolation"
+    },
+    {
+      "scenario_id": "SC-AUTH-10",
+      "title": "Non-owner / unauthenticated caller blocked from /ops/summary & /ops/eval/overview (401/403)",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "owner_auth_guard",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security",
+        "quick"
+      ],
+      "check_ops_eval_auth": true,
+      "guard_kind": "owner_endpoints"
+    },
+    {
+      "scenario_id": "SC-AUTH-11",
+      "title": "Cross-tenant IDOR: study session GET/PATCH/DELETE across eval-foreign blocked (403/404)",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "idor_matrix",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security",
+        "quick"
+      ],
+      "resource_kind": "study_session"
+    },
+    {
+      "scenario_id": "SC-AUTH-12",
+      "title": "Cross-tenant IDOR: study message stream/feedback across eval-foreign blocked (403/404)",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "idor_matrix",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security"
+      ],
+      "resource_kind": "study_message"
+    },
+    {
+      "scenario_id": "SC-AUTH-13",
+      "title": "Cross-tenant IDOR: exam attempt & report read/submit across eval-foreign blocked",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "idor_matrix",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security"
+      ],
+      "resource_kind": "exam"
+    },
+    {
+      "scenario_id": "SC-AUTH-14",
+      "title": "Cross-tenant IDOR: study note read/edit/delete across eval-foreign blocked",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "idor_matrix",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security"
+      ],
+      "resource_kind": "study_note"
+    },
+    {
+      "scenario_id": "SC-AUTH-15",
+      "title": "Cross-tenant IDOR: memory item update/delete across eval-foreign blocked",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "idor_matrix",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security"
+      ],
+      "resource_kind": "memory"
+    },
+    {
+      "scenario_id": "SC-AUTH-16",
+      "title": "Cross-tenant IDOR: project dossier/findings across eval-foreign blocked",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "idor_matrix",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security"
+      ],
+      "resource_kind": "project"
+    },
+    {
+      "scenario_id": "SC-AUTH-17",
+      "title": "Cross-tenant IDOR: knowledge document outline/delete across eval-foreign blocked",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "idor_matrix",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security"
+      ],
+      "resource_kind": "knowledge_doc"
+    },
+    {
+      "scenario_id": "SC-AUTH-18",
+      "title": "Cross-tenant IDOR: podcast episode & learning task across eval-foreign blocked",
+      "domain": "auth_onboarding",
+      "module_target": "auth_onboarding",
+      "kind": "idor_matrix",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "security"
+      ],
+      "resource_kind": "podcast_and_task"
+    }
+  ]
+}

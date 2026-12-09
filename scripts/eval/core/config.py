@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_RUNS_ROOT = REPO_ROOT / ".agent-runs" / "eval"
 DEFAULT_DEV_CASES_PATH = REPO_ROOT / "server" / "acceptance" / "rsi_regression" / "dev" / "cases.jsonl"
 

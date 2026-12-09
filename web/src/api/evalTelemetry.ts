@@ -178,7 +178,11 @@ export interface EvalFeedbackSnapshot {
   note: string | null;
   context_summary: Record<string, unknown>;
   linked_ticket_id: number | null;
-  status: 'NEW' | 'TRIAGED' | 'PROMOTED' | 'DISMISSED' | string;
+  status: 'NEW' | 'TRIAGED' | 'IN_PROGRESS' | 'RESOLVED' | 'PROMOTED' | 'DISMISSED' | string;
+  resolved_run_id?: string | null;
+  resolved_branch?: string | null;
+  resolved_note?: string | null;
+  resolved_at?: string | null;
   created_at: string | null;
 }
 

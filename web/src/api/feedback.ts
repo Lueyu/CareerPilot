@@ -142,6 +142,13 @@ export function feedbackWasSent(value: unknown): boolean {
   return typeof value === 'object' && value !== null && 'status' in value && value.status === 'sent';
 }
 
+export function feedbackDeliveryChannel(value: unknown): 'inbox' | 'email' {
+  if (typeof value === 'object' && value !== null && 'delivery' in value && (value as { delivery?: unknown }).delivery === 'inbox') {
+    return 'inbox';
+  }
+  return 'email';
+}
+
 const repository = 'https://github.com/Lueyu/CareerPilot';
 export const feedbackForkUrl = repository + '/fork';
 
