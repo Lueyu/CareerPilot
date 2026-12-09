@@ -2179,3 +2179,27 @@ async def test_eval_m2_tool_calls_wire_arg_sanitization_and_transient_reasoning_
     assert res.ok is True
     assert res.finish_reason == "tool_calls"
     assert res.meta.get("_transient_reasoning_content") == "流式推理内容"
+
+
+def test_eval_p32_p33_explicit_long_term_goal_override_unlocks_memory_tools() -> None:
+    """SC-PSIM-32#t1 / SC-PSIM-33#t1: explicit long-term goal/preference overwrite cues unlock memory tools."""
+    from app.domains.study.chat.capacity import select_turn_tool_flags
+
+    p32_flags = select_turn_tool_flags(
+        {"action": "explain", "mode": "free"},
+        "先别按我之前那个 Java 后端来了，我现在想主攻 Python AI Agent 工程，这个长期目标你改一下，后面都按这个来。",
+    )
+    assert p32_flags["include_memory_tools"] is True
+
+    p33_flags = select_turn_tool_flags(
+        {"action": "explain", "mode": "free"},
+        "先改一下我的长期目标：我不面纯 Java 业务后端了，现在主攻 Python AI Agent 工程。把之前记的那套旧偏好覆盖掉。",
+    )
+    assert p33_flags["include_memory_tools"] is True
+
+    # Negative-write guard still wins when user explicitly forbids persistence
+    no_write_flags = select_turn_tool_flags(
+        {"action": "explain", "mode": "free"},
+        "先别保存，别写库，我只是随便聊聊长期目标。",
+    )
+    assert no_write_flags["include_memory_tools"] is False
