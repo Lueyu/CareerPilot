@@ -27,6 +27,7 @@ from app.domains.eval.workspace_reset import reset_eval_workspace, set_eval_work
 from app.models.eval import (
     EvalCaseResult,
     EvalDefectTicket,
+    EvalFeedbackSnapshot,
     EvalJudgeVerdict,
     EvalRun,
 )
@@ -37,6 +38,7 @@ __all__ = [
     "get_eval_run_detail",
     "get_eval_ticket_detail",
     "list_eval_feedback_snapshots",
+    "patch_eval_feedback_snapshot_status",
     "patch_eval_ticket_status",
     "reset_workspace_for_eval",
     "serialize_case_summary",
@@ -355,3 +357,49 @@ async def patch_eval_ticket_status(
     await session.commit()
     await session.refresh(ticket)
     return serialize_ticket(ticket)
+
+
+_TERMINAL_FEEDBACK_STATUSES = frozenset({"RESOLVED", "PROMOTED", "DISMISSED"})
+
+
+async def patch_eval_feedback_snapshot_status(
+    session: AsyncSession,
+    *,
+    snapshot_id: int,
+    status: str,
+    resolved_run_id: str | None = None,
+    resolved_branch: str | None = None,
+    resolved_note: str | None = None,
+) -> dict[str, Any]:
+    row = await session.get(EvalFeedbackSnapshot, snapshot_id)
+    if row is None:
+        raise HTTPException(
+            404,
+            detail={"code": "EVAL_FEEDBACK_SNAPSHOT_NOT_FOUND", "snapshot_id": snapshot_id},
+        )
+
+    normalized_status = str(status or "").strip().upper()
+    row.status = normalized_status
+    if normalized_status in _TERMINAL_FEEDBACK_STATUSES:
+        row.resolved_at = datetime.now(timezone.utc)
+        if resolved_run_id is not None:
+            row.resolved_run_id = resolved_run_id.strip()[:64] or None
+        if resolved_branch is not None:
+            row.resolved_branch = resolved_branch.strip()[:128] or None
+        if resolved_note is not None:
+            cleaned = redact_sensitive_text(resolved_note, max_bytes=2000).strip()
+            row.resolved_note = cleaned[:2000] or None
+    elif normalized_status in {"NEW", "TRIAGED", "IN_PROGRESS"}:
+        if resolved_run_id is not None:
+            row.resolved_run_id = resolved_run_id.strip()[:64] or None
+        if resolved_branch is not None:
+            row.resolved_branch = resolved_branch.strip()[:128] or None
+        if resolved_note is not None:
+            cleaned = redact_sensitive_text(resolved_note, max_bytes=2000).strip()
+            row.resolved_note = cleaned[:2000] or None
+        if normalized_status == "NEW":
+            row.resolved_at = None
+
+    await session.commit()
+    await session.refresh(row)
+    return serialize_feedback_snapshot(row)

@@ -27,6 +27,10 @@ class FeedbackUnavailable(Exception):
     """Review or delivery failed without an SMTP acceptance."""
 
 
+class FeedbackMailNotConfigured(FeedbackUnavailable):
+    """Operator SMTP mail delivery is not configured on this instance."""
+
+
 class FeedbackDeliveryUnknown(Exception):
     """SMTP may have accepted the message, so retries risk duplicate mail."""
 
@@ -47,7 +51,21 @@ _REVIEW_POLICY = (
 )
 _VERDICTS = ("allow", "reject", "unclear")
 _EXPLICIT_REVIEW_ENV = ("FEEDBACK_REVIEW_BASE_URL", "FEEDBACK_REVIEW_MODEL", "FEEDBACK_REVIEW_API_KEY")
+_SMTP_CONFIG_ENV = (
+    "FEEDBACK_SMTP_HOST",
+    "FEEDBACK_SMTP_PORT",
+    "FEEDBACK_SMTP_TLS",
+    "FEEDBACK_SMTP_USERNAME",
+    "FEEDBACK_SMTP_PASSWORD",
+    "FEEDBACK_SMTP_FROM",
+    "FEEDBACK_TO",
+)
 _PUBLIC_ENV = ("SEED_PUBLIC_ORIGIN", "SEED_MODEL_BASE_URL", "SEED_MODEL_NAME", "SEED_MODEL_KEY")
+
+
+def is_mail_delivery_configured() -> bool:
+    """Return True when any operator SMTP feedback delivery variable is configured."""
+    return any(os.environ.get(name, "").strip() for name in _SMTP_CONFIG_ENV)
 _REVIEW_TIMEOUT = 10
 _SMTP_TIMEOUT = 5
 _MAX_REVIEW_BYTES = 16_384
@@ -273,6 +291,9 @@ async def review_and_send(message: str, submission_id: UUID) -> None:
     # Leave quotations, reports, and other contextual uses to semantic review.
     if _THREAT.fullmatch(normalized.strip()):
         raise FeedbackRejected
+
+    if not is_mail_delivery_configured():
+        raise FeedbackMailNotConfigured
 
     settings = _settings()
     await _review(settings, message)

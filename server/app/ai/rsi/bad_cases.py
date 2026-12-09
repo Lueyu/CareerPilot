@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.rsi.attribution import build_rsi_overview
 from app.ai.rsi.context import get_release_sha
+from app.ai.rsi.user_feedback import collect_user_feedback_items
 from app.ai.telemetry.diagnostics import compute_error_fingerprint, redact_sensitive_payload
 from app.models import TelemetryEvent, Workspace
 from app.models.background_task import BackgroundTask
@@ -434,8 +435,14 @@ async def build_rsi_pull_bundle(
     ).all()
     ux_friction_counts = {str(event): int(cnt) for event, cnt in friction_counts_rows}
 
+    user_feedback, ux_feedback = await collect_user_feedback_items(
+        session,
+        cutoff=cutoff,
+        limit=capped_limit,
+        down_fb_rows=down_fb_rows,
+    )
+
     bad_cases: list[dict[str, Any]] = []
-    ux_feedback: list[dict[str, Any]] = []
     positive_goldens: list[dict[str, Any]] = []
     for ev, snap in low_eval_rows:
         bad_cases.append({
@@ -531,6 +538,7 @@ async def build_rsi_pull_bundle(
         "rsi_overview": overview,
         "bad_cases": bad_cases[:capped_limit * 2],
         "error_clusters": error_clusters[:50],
+        "user_feedback": user_feedback,
         "ux_feedback": ux_feedback[:capped_limit],
         "ux_friction_counts": ux_friction_counts,
         "positive_goldens": positive_goldens[:capped_limit],

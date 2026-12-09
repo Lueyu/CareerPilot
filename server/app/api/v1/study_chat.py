@@ -1275,6 +1275,24 @@ async def submit_message_feedback(
                 ),
                 commit=True,
             )
+            if body.rating == "up":
+                from app.models.eval import EvalFeedbackSnapshot
+
+                await session.execute(
+                    update(EvalFeedbackSnapshot)
+                    .where(
+                        EvalFeedbackSnapshot.workspace_id == ws.id,
+                        EvalFeedbackSnapshot.source_kind == "chat_dislike",
+                        EvalFeedbackSnapshot.message_id == reply.id,
+                        EvalFeedbackSnapshot.status.in_(("NEW", "TRIAGED")),
+                    )
+                    .values(
+                        status="DISMISSED",
+                        resolved_note="user_switched_to_thumbs_up",
+                        resolved_at=now_utc,
+                    )
+                )
+                await session.commit()
         except Exception:
             await session.rollback()
 

@@ -806,6 +806,7 @@ def triage_pull_bundle(
         ux_by_tag[tag] = ux_by_tag.get(tag, 0) + 1
 
     err_triage = triage_error_clusters(bundle, ledger_entries=ledger_entries, top_k=3, include_noise=False)
+    fb_triage = triage_user_feedback(bundle, ledger_entries=ledger_entries, top_k=5, include_resolved=False)
     return {
         "total_bad_cases": len(bad_cases),
         "cooldown_domains": cooldowns,
@@ -829,6 +830,24 @@ def triage_pull_bundle(
                 for b in err_triage["real_bugs"]
             ],
         },
+        "user_feedback_summary": {
+            "total_items": fb_triage["total_items"],
+            "pending_count": fb_triage["pending_count"],
+            "already_resolved_count": fb_triage["already_resolved_count"],
+            "skipped_cooldown_count": fb_triage["skipped_cooldown_count"],
+            "top_pending": [
+                {
+                    "feedback_key": f.get("feedback_key"),
+                    "snapshot_id": f.get("snapshot_id"),
+                    "source_kind": f.get("source_kind"),
+                    "route": f.get("route"),
+                    "suggested_track": f.get("suggested_track"),
+                    "priority_score": f.get("priority_score"),
+                    "note": str(f.get("note") or "")[:240],
+                }
+                for f in fb_triage["pending_feedback"][:5]
+            ],
+        },
         "ux_feedback_dossier": {
             "count": len(ux_items),
             "by_reason_tag": ux_by_tag,
@@ -843,6 +862,253 @@ def triage_pull_bundle(
                 for u in ux_items[:10]
             ],
         },
+    }
+
+
+_TERMINAL_FEEDBACK_DB_STATUSES = frozenset({"RESOLVED", "PROMOTED", "DISMISSED"})
+
+
+def compute_feedback_ledger_state(entries: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Track prior KEEP resolutions and cooldown locks per feedback key in `docs/rsi/ledger.jsonl`."""
+    by_key: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for row in entries:
+        keys: list[str] = []
+        raw_ids = row.get("feedback_ids")
+        if isinstance(raw_ids, list):
+            keys.extend(str(k).strip() for k in raw_ids if str(k).strip())
+        single_id = str(row.get("feedback_id") or "").strip()
+        if single_id:
+            keys.append(single_id)
+        metrics = row.get("metrics")
+        if isinstance(metrics, Mapping):
+            m_ids = metrics.get("feedback_ids")
+            if isinstance(m_ids, list):
+                keys.extend(str(k).strip() for k in m_ids if str(k).strip())
+        for k in dict.fromkeys(keys):
+            by_key[k].append(row)
+
+    states: dict[str, dict[str, Any]] = {}
+    for fb_key, rows in by_key.items():
+        verdicts = [str(r.get("verdict") or "").strip().upper() for r in rows if r.get("verdict")]
+        cooldown_reason: str | None = None
+        if verdicts:
+            if verdicts[-1] == "ROLLED_BACK":
+                cooldown_reason = "last_run_rolled_back"
+            elif len(verdicts) >= 2 and all(v in {"DISCARD", "DISCARDED"} for v in verdicts[-2:]):
+                cooldown_reason = "two_consecutive_discards"
+        keep_rows = [r for r in rows if str(r.get("verdict") or "").strip().upper() == "KEEP"]
+        last_keep = keep_rows[-1] if keep_rows else None
+        states[fb_key] = {
+            "attempts": len(rows),
+            "last_verdict": verdicts[-1] if verdicts else None,
+            "in_cooldown": cooldown_reason is not None,
+            "cooldown_reason": cooldown_reason,
+            "resolved_in_ledger": last_keep is not None,
+            "last_keep_run_id": last_keep.get("run_id") if last_keep else None,
+            "last_keep_ts": last_keep.get("ts") if last_keep else None,
+            "last_keep_branch": last_keep.get("branch") if last_keep else None,
+            "last_keep_notes": str(last_keep.get("notes") or "")[:240] if last_keep else None,
+        }
+    return states
+
+
+def _synthesize_user_feedback_from_bundle(bundle: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Fallback user feedback extractor for older pull bundles without `user_feedback`."""
+    items: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for src_list in (bundle.get("ux_feedback") or [], bundle.get("bad_cases") or []):
+        for row in src_list:
+            if not isinstance(row, Mapping):
+                continue
+            src = str(row.get("source") or "")
+            if src not in {"user_feedback_down", "product_feedback", "exam_ambiguity"}:
+                continue
+            note = str(row.get("note") or "").strip()
+            reason_tag = row.get("reason_tag")
+            if not note and not reason_tag:
+                continue
+            msg_id = row.get("message_id")
+            snap_id = row.get("snapshot_id")
+            if src == "user_feedback_down" and msg_id is not None:
+                fb_key = f"fb:msg:{msg_id}"
+                source_kind = "chat_dislike"
+            elif snap_id is not None:
+                fb_key = f"fb:snap:{snap_id}"
+                source_kind = "global_feedback" if src == "product_feedback" else src
+            else:
+                fb_key = str(row.get("case_key") or f"fb:legacy:{len(items)}")
+                source_kind = "global_feedback" if src == "product_feedback" else "chat_dislike"
+            if fb_key in seen_keys:
+                continue
+            seen_keys.add(fb_key)
+            route = str(row.get("route") or (f"/chat/{row.get('session_id')}" if row.get("session_id") else "/"))
+            raw = f"{source_kind}|{route}|{' '.join(note.lower().split())}"
+            items.append({
+                "feedback_key": fb_key,
+                "snapshot_id": snap_id,
+                "all_snapshot_ids": [snap_id] if snap_id is not None else [],
+                "source_kind": source_kind,
+                "status": str(row.get("status") or "NEW").upper(),
+                "workspace_id": row.get("workspace_id"),
+                "session_id": row.get("session_id"),
+                "message_id": msg_id,
+                "trace_id": row.get("trace_id"),
+                "route": route,
+                "viewport": row.get("viewport"),
+                "reason_tag": reason_tag,
+                "note": note,
+                "context_summary": dict(row.get("context_summary") or {}) if isinstance(row.get("context_summary"), Mapping) else {},
+                "content_fingerprint": hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16],
+                "resolved_run_id": row.get("resolved_run_id"),
+                "resolved_branch": row.get("resolved_branch"),
+                "resolved_note": row.get("resolved_note"),
+                "resolved_at": row.get("resolved_at"),
+                "created_at": row.get("created_at"),
+            })
+    return items
+
+
+def _classify_user_feedback_item(item: Mapping[str, Any]) -> tuple[str, str]:
+    """Return `(suggested_track, suggested_domain)` for one user feedback item."""
+    kind = str(item.get("source_kind") or "").strip().lower()
+    note = str(item.get("note") or "").lower()
+    route = str(item.get("route") or "").lower()
+    reason_tag = str(item.get("reason_tag") or "").lower()
+
+    if kind == "exam_ambiguity":
+        return ("exam_ambiguity", "scoring")
+    if kind == "global_feedback":
+        if any(tok in note for tok in ("卡住", "报错", "不可用", "无法", "失败", "静默", "bug", "error", "401", "403", "500", "截断")):
+            return ("product_bug_or_ux", "feedback")
+        return ("product_feature_or_ux", "feedback")
+    # chat_dislike
+    if reason_tag in {"ux_friction"} or any(tok in note for tok in ("截断", "按钮", "卡住", "不可用", "界面", "卡片", "样式", "流式")):
+        return ("ux_and_agent", "feedback")
+    if any(tok in note for tok in ("ttft", "延迟", "太慢", "耗时")):
+        return ("performance_and_agent", "routing")
+    if any(tok in note for tok in ("个人背景", "项目内容", "上下文", "记忆", "资料库")):
+        return ("context_and_rag", "rag")
+    if route.startswith("/library"):
+        return ("product_feature_or_ux", "feedback")
+    return ("agent_quality", "prompt")
+
+
+def _feedback_priority_score(item: Mapping[str, Any], *, now_utc: datetime) -> float:
+    kind = str(item.get("source_kind") or "").strip().lower()
+    base = 3.5 if kind == "global_feedback" else (2.5 if kind == "exam_ambiguity" else 2.2)
+    note = str(item.get("note") or "").strip()
+    detail_boost = 1.3 if len(note) >= 40 else (1.15 if note else 0.8)
+    dt = _parse_iso_dt(item.get("created_at"))
+    recency_boost = 1.35 if (dt is not None and (now_utc - dt) <= timedelta(hours=48)) else 1.0
+    return round(base * detail_boost * recency_boost, 2)
+
+
+def triage_user_feedback(
+    bundle: Mapping[str, Any],
+    *,
+    ledger_entries: Sequence[Mapping[str, Any]] = (),
+    top_k: int = 10,
+    include_resolved: bool = False,
+) -> dict[str, Any]:
+    """Incrementally triage user suggestions ("提意见") & chat feedback, skipping already-resolved items."""
+    raw_items = bundle.get("user_feedback")
+    if isinstance(raw_items, list) and raw_items:
+        items = [dict(x) for x in raw_items if isinstance(x, Mapping)]
+    else:
+        items = _synthesize_user_feedback_from_bundle(bundle)
+
+    fb_states = compute_feedback_ledger_state(ledger_entries)
+    now_utc = _parse_iso_dt(bundle.get("pulled_at")) or datetime.now(timezone.utc)
+
+    deduped: dict[str, dict[str, Any]] = {}
+    for item in items:
+        if str(item.get("reason_tag") or "").strip().lower() == "eval_smoke_probe":
+            continue
+        if bool(item.get("is_eval", False)):
+            continue
+        fb_key = str(item.get("feedback_key") or "").strip()
+        if not fb_key:
+            snap_id = item.get("snapshot_id")
+            msg_id = item.get("message_id")
+            fb_key = f"fb:snap:{snap_id}" if snap_id is not None else (f"fb:msg:{msg_id}" if msg_id is not None else "")
+        if not fb_key:
+            continue
+        if fb_key not in deduped:
+            deduped[fb_key] = dict(item)
+            deduped[fb_key]["feedback_key"] = fb_key
+            all_ids = list(deduped[fb_key].get("all_snapshot_ids") or [])
+            if deduped[fb_key].get("snapshot_id") is not None and deduped[fb_key]["snapshot_id"] not in all_ids:
+                all_ids.insert(0, deduped[fb_key]["snapshot_id"])
+            deduped[fb_key]["all_snapshot_ids"] = all_ids
+        else:
+            existing = deduped[fb_key]
+            snap_id = item.get("snapshot_id")
+            if snap_id is not None and snap_id not in existing["all_snapshot_ids"]:
+                existing["all_snapshot_ids"].append(snap_id)
+
+    pending: list[dict[str, Any]] = []
+    already_resolved: list[dict[str, Any]] = []
+    skipped_cooldown: list[dict[str, Any]] = []
+
+    for item in deduped.values():
+        fb_key = item["feedback_key"]
+        fp = str(item.get("content_fingerprint") or "").strip()
+        db_status = str(item.get("status") or "NEW").strip().upper()
+        ledger_state = fb_states.get(fb_key) or (fb_states.get(f"fp:{fp}") if fp else None) or (fb_states.get(fp) if fp else None)
+
+        track, dom = _classify_user_feedback_item(item)
+        score = _feedback_priority_score(item, now_utc=now_utc)
+        enriched = {
+            **item,
+            "status": db_status,
+            "suggested_track": track,
+            "suggested_domain": dom,
+            "priority_score": score,
+            "ledger_state": ledger_state,
+        }
+
+        db_resolved = db_status in _TERMINAL_FEEDBACK_DB_STATUSES
+        ledger_resolved = bool(ledger_state and ledger_state.get("resolved_in_ledger"))
+        # For chat_dislike, allow reopening only if user submitted an updated note strictly AFTER the prior ledger KEEP
+        if ledger_resolved and not db_resolved and item.get("source_kind") == "chat_dislike":
+            item_dt = _parse_iso_dt(item.get("created_at"))
+            keep_dt = _parse_iso_dt(ledger_state.get("last_keep_ts") if ledger_state else None)
+            if item_dt is not None and keep_dt is not None and item_dt > keep_dt:
+                ledger_resolved = False
+                enriched["reopened_after_fix"] = True
+
+        if db_resolved or ledger_resolved:
+            resolved_source = "both" if (db_resolved and ledger_resolved) else ("db" if db_resolved else "ledger")
+            enriched["triage_status"] = "ALREADY_RESOLVED"
+            enriched["resolved_source"] = resolved_source
+            if not enriched.get("resolved_run_id") and ledger_state:
+                enriched["resolved_run_id"] = ledger_state.get("last_keep_run_id")
+            if not enriched.get("resolved_branch") and ledger_state:
+                enriched["resolved_branch"] = ledger_state.get("last_keep_branch")
+            already_resolved.append(enriched)
+            continue
+
+        if ledger_state and ledger_state.get("in_cooldown"):
+            enriched["triage_status"] = "COOLDOWN"
+            enriched["cooldown_reason"] = ledger_state.get("cooldown_reason")
+            skipped_cooldown.append(enriched)
+            continue
+
+        enriched["triage_status"] = "PENDING"
+        pending.append(enriched)
+
+    pending.sort(key=lambda x: (-float(x["priority_score"]), -(int(x.get("snapshot_id") or 0)), str(x.get("feedback_key") or "")))
+    already_resolved.sort(key=lambda x: str(x.get("resolved_at") or x.get("created_at") or ""), reverse=True)
+
+    return {
+        "total_items": len(deduped),
+        "pending_count": len(pending),
+        "already_resolved_count": len(already_resolved),
+        "skipped_cooldown_count": len(skipped_cooldown),
+        "positive_goldens_count": len(bundle.get("positive_goldens") or []),
+        "pending_feedback": pending[: max(1, int(top_k))],
+        "already_resolved": already_resolved if include_resolved else already_resolved[:10],
+        "skipped_cooldown": skipped_cooldown,
     }
 
 
@@ -971,6 +1237,11 @@ def append_ledger_entry(
     }
     if entry.get("error_fingerprint"):
         record["error_fingerprint"] = str(entry["error_fingerprint"]).strip()[:64]
+    raw_fb_ids = entry.get("feedback_ids")
+    if isinstance(raw_fb_ids, (list, tuple)):
+        cleaned_fb_ids = [str(x).strip()[:64] for x in raw_fb_ids if str(x).strip()]
+        if cleaned_fb_ids:
+            record["feedback_ids"] = list(dict.fromkeys(cleaned_fb_ids))
     with ledger_path.open("a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(redact_obj(record), ensure_ascii=False) + "\n")
     return record
@@ -1013,6 +1284,12 @@ def cmd_pull(args: argparse.Namespace) -> int:
             encoding="utf-8",
         )
 
+    user_fb_items = bundle.get("user_feedback") or []
+    pending_user_fb = [
+        item for item in user_fb_items
+        if isinstance(item, Mapping)
+        and str(item.get("status") or "NEW").upper() not in _TERMINAL_FEEDBACK_DB_STATUSES
+    ]
     print(
         json.dumps(
             {
@@ -1020,6 +1297,8 @@ def cmd_pull(args: argparse.Namespace) -> int:
                 "saved_to": str(out_path),
                 "bad_case_count": len(bundle.get("bad_cases") or []),
                 "error_cluster_count": len(bundle.get("error_clusters") or []),
+                "user_feedback_count": len(user_fb_items),
+                "pending_user_feedback_count": len(pending_user_fb),
                 "next_cursor": bundle.get("next_cursor"),
                 "current_release_sha": bundle.get("current_release_sha"),
             },
@@ -1068,6 +1347,57 @@ def cmd_triage_errors(args: argparse.Namespace) -> int:
     result["source_bundle"] = str(input_path)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
+
+
+def cmd_triage_feedback(args: argparse.Namespace) -> int:
+    input_path = _resolve_latest_pull_bundle(args.input, args.runs_dir)
+    bundle = json.loads(input_path.read_text(encoding="utf-8"))
+    ledger = load_ledger(args.ledger)
+    result = triage_user_feedback(
+        bundle,
+        ledger_entries=ledger,
+        top_k=args.top_k,
+        include_resolved=bool(args.include_resolved),
+    )
+    result["source_bundle"] = str(input_path)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_feedback(args: argparse.Namespace) -> int:
+    base_url = discover_base_url(args.base_url)
+    token = os.environ.get(args.token_env, "").strip() or None
+    if args.feedback_action == "list":
+        params = urlencode({"status": args.status, "limit": args.limit})
+        res = _http_json(
+            "GET",
+            f"{base_url}/api/v1/ops/eval/feedback-snapshots?{params}",
+            token=token,
+            workspace=args.workspace,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.feedback_action == "resolve":
+        updated: list[dict[str, Any]] = []
+        body: dict[str, Any] = {"status": args.status}
+        if args.run_id:
+            body["resolved_run_id"] = args.run_id
+        if args.branch:
+            body["resolved_branch"] = args.branch
+        if args.note:
+            body["resolved_note"] = args.note
+        for snap_id in dict.fromkeys(args.snapshot_id):
+            res = _http_json(
+                "PATCH",
+                f"{base_url}/api/v1/ops/eval/feedback-snapshots/{int(snap_id)}",
+                token=token,
+                workspace=args.workspace,
+                body=body,
+            )
+            updated.append(res)
+        print(json.dumps({"ok": True, "updated": updated}, ensure_ascii=False, indent=2))
+        return 0
+    return 1
 
 
 def _load_rsi_gate_module():
@@ -1453,6 +1783,7 @@ def cmd_ledger(args: argparse.Namespace) -> int:
                 "release_sha": args.release_sha,
                 "experiment_id": args.experiment_id,
                 "error_fingerprint": args.error_fingerprint,
+                "feedback_ids": list(args.feedback_id or []),
                 "metrics": metrics,
                 "notes": args.notes or "",
             },
@@ -1521,6 +1852,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_te.add_argument("--include-noise", action="store_true", help="Include full filtered noise list in output")
     p_te.set_defaults(func=cmd_triage_errors)
 
+    p_tf = sub.add_parser("triage-feedback", help="Incrementally triage user suggestions (提意见) & chat feedback, skipping resolved items")
+    p_tf.add_argument("--input", type=Path, default=None)
+    p_tf.add_argument("--top-k", type=int, default=10)
+    p_tf.add_argument("--include-resolved", action="store_true", help="Include full already-resolved history in output")
+    p_tf.set_defaults(func=cmd_triage_feedback)
+
+    p_fb = sub.add_parser("feedback", help="List or mark user feedback snapshots resolved on ECS/local")
+    fb_sub = p_fb.add_subparsers(dest="feedback_action", required=True)
+    p_fbl = fb_sub.add_parser("list", help="List EvalFeedbackSnapshot rows from /api/v1/ops/eval/feedback-snapshots")
+    p_fbl.add_argument("--status", default="NEW")
+    p_fbl.add_argument("--limit", type=int, default=50)
+    p_fbr = fb_sub.add_parser("resolve", help="Mark one or more feedback snapshots as RESOLVED/TRIAGED/DISMISSED")
+    p_fbr.add_argument("--snapshot-id", type=int, action="append", required=True)
+    p_fbr.add_argument("--status", default="RESOLVED", choices=["NEW", "TRIAGED", "IN_PROGRESS", "RESOLVED", "PROMOTED", "DISMISSED"])
+    p_fbr.add_argument("--run-id", default=None)
+    p_fbr.add_argument("--branch", default=None)
+    p_fbr.add_argument("--note", default=None)
+    p_fb.set_defaults(func=cmd_feedback)
+
     p_bg = sub.add_parser("bugfix-gate", help="Run deterministic Red->Green + regression verification gate for bugfix RSI track")
     p_bg.add_argument("--fingerprint", default="", help="Target error cluster fingerprint")
     p_bg.add_argument("--evidence-file", type=Path, default=None, help="Pre-collected bugfix evidence JSON")
@@ -1582,7 +1932,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_lc.add_argument("--domain", required=True)
     p_la = led_sub.add_parser("append")
     p_la.add_argument("--run-id", required=True)
-    p_la.add_argument("--tier", required=True, choices=["tier1_config", "tier2_release", "tier2_bugfix"])
+    p_la.add_argument("--tier", required=True, choices=["tier1_config", "tier2_release", "tier2_bugfix", "tier2_feedback"])
     p_la.add_argument("--domain", required=True)
     p_la.add_argument("--hypothesis", required=True)
     p_la.add_argument("--branch", default="")
@@ -1590,6 +1940,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_la.add_argument("--release-sha", default=None)
     p_la.add_argument("--experiment-id", type=int, default=None)
     p_la.add_argument("--error-fingerprint", default=None)
+    p_la.add_argument("--feedback-id", action="append", default=None, help="Resolved user feedback key(s), e.g. fb:snap:12 or fb:msg:764")
     p_la.add_argument("--metrics-json", default=None)
     p_la.add_argument("--notes", default="")
     p_led.set_defaults(func=cmd_ledger)
