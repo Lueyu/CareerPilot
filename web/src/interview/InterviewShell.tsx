@@ -544,7 +544,7 @@ function InterviewShellInner() {
         <div className="ia-rail-head">
           <Link className="ia-brand" to="/chat" title="InterviewBuddy" aria-label="InterviewBuddy">
             <span>
-              <BrandEmblem size={28} />
+              <BrandEmblem size={26} />
             </span>
             {!railCollapsed && <span className="ia-brand-name">InterviewBuddy</span>}
           </Link>
@@ -813,7 +813,7 @@ function InterviewShellInner() {
             <header className="ia-drawer-head">
               <Link className="ia-brand" to="/chat" onClick={() => setMobileDrawerOpen(false)}>
                 <span>
-                  <BrandEmblem size={28} />
+                  <BrandEmblem size={26} />
                 </span>
                 <span className="ia-brand-name">InterviewBuddy</span>
               </Link>

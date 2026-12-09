@@ -311,12 +311,8 @@ export default function AccountForm({
             </span>
           )}
         </span>
-        <span>{text('记住此设备（30 天免登）', 'Keep me signed in (30 days)')}</span>
+        <span>{text('30 天内免登录', 'Keep me signed in (30 days)')}</span>
       </button>
-      <span className="cp-auth-session-pill">
-        <Icon name="shield-check" size={14} />
-        <span>{text('HttpOnly 会话', 'HttpOnly cookie')}</span>
-      </span>
     </div>
   );
 
@@ -329,13 +325,13 @@ export default function AccountForm({
       <div className="cp-auth-card-head">
         <h2>
           {mode === 'login'
-            ? text('欢迎回到 InterviewBuddy', 'Welcome back to InterviewBuddy')
-            : text('创建 InterviewBuddy 账号', 'Create your InterviewBuddy account')}
+            ? text('欢迎回来', 'Welcome back')
+            : text('创建账号', 'Create account')}
         </h2>
         <p>
           {mode === 'login'
-            ? text('登录你的专属工作区，同步面试档案与能力坐标', 'Sign in to sync your interview dossier & evidence radar')
-            : text('30 秒开启独立隔离工作区，无需邮箱验证', 'Start an isolated workspace in 30s — no email verification needed')}
+            ? text('继续你的面试实证工作区', 'Continue to your interview evidence workspace')
+            : text('30 秒开启独立工作区，无需邮箱验证', 'Start a private workspace in 30s — no email required')}
         </p>
       </div>
 
@@ -365,7 +361,7 @@ export default function AccountForm({
             disabled={busy}
             onClick={() => switchMode('register')}
           >
-            {text('创建新账号', 'Create account')}
+            {text('创建账号', 'Create account')}
           </button>
         </div>
       )}
@@ -387,7 +383,7 @@ export default function AccountForm({
                     autoComplete="username"
                     required
                     className="cp-auth-input"
-                    placeholder={text('例如 lueyu', 'e.g. lueyu')}
+                    placeholder={text('输入用户名', 'Enter your username')}
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     onBlur={() => setTouched((prev) => ({ ...prev, username: true }))}
@@ -430,7 +426,7 @@ export default function AccountForm({
                 </div>
               </div>
 
-              {showLoginDevToken ? (
+              {showLoginDevToken && (
                 <div className="cp-auth-field">
                   <div className="cp-auth-label-row">
                     <label htmlFor="cp-auth-dev-token">
@@ -462,19 +458,38 @@ export default function AccountForm({
                     />
                   </div>
                 </div>
-              ) : (
-                <div className="cp-auth-dev-toggle-row">
-                  <button
-                    type="button"
-                    className="cp-auth-link-btn"
-                    onClick={() => setShowLoginDevToken(true)}
-                  >
-                    {text('开发者账号？输入签发令牌登录', 'Developer account? Enter issued token')}
-                  </button>
-                </div>
               )}
 
-              <div className="cp-auth-stage-footer">{renderOptionsRow()}</div>
+              <div className="cp-auth-stage-footer">
+                <div className="cp-auth-options-row">
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={rememberMe}
+                    className={`cp-auth-checkbox-label${rememberMe ? ' is-checked' : ''}`}
+                    onClick={() => setRememberMe((v) => !v)}
+                  >
+                    <span className="cp-auth-check-box" aria-hidden="true">
+                      {rememberMe && (
+                        <span className="cp-auth-icon-swap">
+                          <Icon name="check" size={11} />
+                        </span>
+                      )}
+                    </span>
+                    <span>{text('30 天内免登录', 'Keep me signed in (30 days)')}</span>
+                  </button>
+                  {!showLoginDevToken && (
+                    <button
+                      type="button"
+                      className="cp-auth-link-btn cp-auth-link-btn--muted"
+                      disabled={busy}
+                      onClick={() => setShowLoginDevToken(true)}
+                    >
+                      {text('开发者令牌', 'Dev token')}
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 
@@ -567,7 +582,7 @@ export default function AccountForm({
                     required
                     aria-invalid={showUsernameError || undefined}
                     className="cp-auth-input"
-                    placeholder={text('例如 lueyu', 'e.g. lueyu')}
+                    placeholder={text('输入用户名', 'Enter your username')}
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     onBlur={() => setTouched((prev) => ({ ...prev, username: true }))}
@@ -811,7 +826,7 @@ export default function AccountForm({
                   : cooldown > 0
                     ? text(`安全冷却中 (${formatCountdown(cooldown)})`, `Cooldown (${formatCountdown(cooldown)})`)
                     : mode === 'login'
-                      ? text('登录工作区 →', 'Sign in to workspace →')
+                      ? text('登录工作区', 'Sign in')
                       : text('下一步：设置密码 →', 'Next: Set password →')}
               </span>
             </button>
@@ -839,10 +854,12 @@ export default function AccountForm({
         </>
       )}
 
-      <button type="button" className="cp-auth-pat-trigger" disabled={busy} onClick={onOpenPat}>
-        <Icon name="terminal" size={14} />
-        <span>{text('开发者令牌登录（Workspace + PAT）', 'Developer access token (Workspace + PAT)')}</span>
-      </button>
+      <div className="cp-auth-card-footer">
+        <button type="button" className="cp-auth-pat-trigger" disabled={busy} onClick={onOpenPat}>
+          <Icon name="terminal" size={14} />
+          <span>{text('开发者令牌登录（PAT）', 'Developer token (PAT)')}</span>
+        </button>
+      </div>
     </section>
   );
 }

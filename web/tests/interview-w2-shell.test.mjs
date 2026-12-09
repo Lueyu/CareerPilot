@@ -1276,6 +1276,8 @@ test("interview.css uses strictly 3-tier breakpoints (1120px & 768px only), cons
   assert.ok(cmdkBackdropZ && Number(cmdkBackdropZ[1]) >= 80, "CommandPalette backdrop z-index must be >= 80");
   assert.ok(css.includes("overscroll-behavior: contain"), "Scroll containers must set overscroll-behavior: contain");
   assert.ok(css.includes(".ia-brand:focus-visible"), "Brand link must define focus-visible ring");
+  assert.match(css, /\.ia-shell\s*\{[^}]*grid-template-columns:\s*244px\s+minmax\(0,\s*1fr\);/, "Expanded rail must allocate 244px so InterviewBuddy brand never truncates");
+  assert.match(css, /\.ia-brand\s*\{[^}]*font-size:\s*15\.5px;/, "Sidebar brand wordmark must size cleanly at 15.5px without ellipsis");
   assert.match(css, /\.cp-cmdk-input\s*\{[^}]*font-size:\s*16px;/, "Mobile command palette input must use 16px font-size");
   assert.match(
     css,
