@@ -31,22 +31,19 @@ export default function AuthStage({ children }: { children: ReactNode }) {
           <div className="cp-auth-brand-row">
             <BrandEmblem size={36} />
             <span className="cp-auth-brand-name">InterviewBuddy</span>
-            <span className="cp-auth-version-pill">
-              {text('v4.7 · 实证进阶工作台', 'v4.7 · Evidence Workbench')}
-            </span>
           </div>
 
           <div className="cp-auth-hero-stack">
             <div className="cp-auth-hero-copy">
               <h1>
-                {text('用真实作答，校准你的', 'Calibrate your target role')}
+                {text('真正懂你背景的', 'A personal interviewer')}
                 <br />
-                {text('全行业岗位面试实力', 'with real, verifiable evidence')}
+                {text('个性化面试官。', 'who knows your background.')}
               </h1>
-              <p>
+              <p className="cp-auth-hero-tagline">
                 {text(
-                  '覆盖技术研发、产品运营、金融咨询、公考教招、医药生科与综合职能。每一项能力坐标均由真实作答、经历证据与独立新题复测交叉实证，证据不足诚实标记 UNKNOWN。',
-                  'Built for Tech, Product, Consulting, Civil Service, Healthcare, and Corporate roles. Every competency score is grounded in independent rubric grading and fresh retests — never faking 0 for UNKNOWN.',
+                  '按经历追问 · 失分精学 · 新题实证',
+                  'Tailored to your projects · Targeted study · Verified retests',
                 )}
               </p>
             </div>
@@ -115,13 +112,6 @@ export default function AuthStage({ children }: { children: ReactNode }) {
               </div>
             </div>
           </div>
-
-          <ul className="cp-auth-trust-footer">
-            <li>{text('本地证据可追溯', 'Traceable local evidence')}</li>
-            <li>{text('中英双语零 CDN', 'Bilingual · zero CDN')}</li>
-            <li>{text('scrypt + HttpOnly 安全会话', 'scrypt + HttpOnly sessions')}</li>
-            <li>{text('开源自托管', 'Self-hosted ready')}</li>
-          </ul>
         </section>
 
         {/* Right 44% Floating Liquid Glass Panel */}
@@ -158,7 +148,7 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                   onClick={() => setPreference('light')}
                 >
                   <Icon name="sun" size={13} />
-                  <span>{text('陶瓷浅', 'Light')}</span>
+                  <span>{text('浅色', 'Light')}</span>
                 </button>
                 <button
                   type="button"
@@ -168,26 +158,30 @@ export default function AuthStage({ children }: { children: ReactNode }) {
                   onClick={() => setPreference('dark')}
                 >
                   <Icon name="moon" size={13} />
-                  <span>{text('曜石深', 'Dark')}</span>
+                  <span>{text('深色', 'Dark')}</span>
                 </button>
               </div>
             </div>
           </div>
 
           <p className="cp-auth-mobile-tagline">
-            {text('真实作答 · 诚实证据校准闭环', 'Real answers · Honest evidence calibration loop')}
+            {text('真正懂你背景的个性化面试官 · 按经历追问 · 新题实证', 'Your personal interviewer · Tailored drills · Verified proof')}
           </p>
 
           {children}
-
-          <p className="cp-auth-fineprint">
-            {text(
-              '受严格认证门禁保护 · 登录后可随时在工作台内切换 Demo 空间体验',
-              'Protected by fail-closed authentication · Switch to Demo anytime inside your workspace',
-            )}
-          </p>
         </main>
       </div>
+
+      <footer className="cp-auth-icp-footer">
+        <a
+          className="cp-auth-icp-link"
+          href="https://beian.miit.gov.cn/"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          沪ICP备2026066742号-1
+        </a>
+      </footer>
     </div>
   );
 }

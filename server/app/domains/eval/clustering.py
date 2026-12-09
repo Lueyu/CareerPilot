@@ -83,7 +83,7 @@ MODULE_RELATED_FILES: dict[str, list[str]] = {
         "server/app/ai/harness/loop/react_helpers.py",
         "server/app/ai/harness/loop/trajectory.py",
         "server/app/ai/harness/context/masking.py",
-        "server/app/ai/harness/context/progressive_assembler.py",
+        "server/app/domains/study/chat/tool_fit.py",
         "server/app/ai/harness/subagents/tree_budget.py",
         "server/app/platform/sandbox/warm_pool.py",
         "server/app/ai/harness/mcp/gateway.py",

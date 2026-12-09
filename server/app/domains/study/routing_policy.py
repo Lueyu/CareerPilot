@@ -9,11 +9,6 @@ from app.platform.i18n.core import message
 
 POLICY_VERSION = "study-auto-v2.2"
 STREAM_CAPABILITIES = frozenset({"text", "stream"})
-ROLE_BY_ACTION = {
-    "interview": "interviewer", "critique": "answer_reviewer", "jd": "jd_coach",
-    "project": "project_coach", "improve": "project_coach",
-    "diagram": "artifact_builder", "demo": "artifact_builder",
-}
 PROJECT_REFERENCE = re.compile(r"项目|仓库|源码|代码|文件|调用链|\b(?:repo(?:sitory)?|project|source code|file|call chain)\b", re.I)
 DIRECT_DEFINITION = re.compile(
     r"(?:请问|请)?(?:什么是|啥是|什么叫|(?:what is (?:a|an)|define)\s+)"
@@ -87,9 +82,20 @@ class TutoringIntent:
     specialties: frozenset[str]
     evidence: str
     code_files: int
+    project_turn: bool = False
 
 
-def tutoring_intent(action, question, prior, sources, artifact, proactive_diagram, project_id=None):
+def tutoring_intent(
+    action,
+    question,
+    prior,
+    sources,
+    artifact,
+    proactive_diagram,
+    project_id=None,
+    *,
+    canonical_role: str | None = None,
+):
     prior_trace = ((prior.coach or {}).get("trace") or {}) if prior else {}
     continues = bool(prior and prior.status == "completed" and prior.project_id == project_id
                      and any(cue in question.lower() for cue in CONTINUATION))
@@ -102,7 +108,8 @@ def tutoring_intent(action, question, prior, sources, artifact, proactive_diagra
         action not in {"interview", "critique", "jd", "simplify", "example"}
         and bool(project_id and (PROJECT_REFERENCE.search(question) or (
             continues and (
-                prior_trace.get("tutoring_role") == "project_coach"
+                bool(prior_trace.get("project_turn"))
+                or prior_trace.get("tutoring_role") == "project_coach"
                 or prior_trace.get("role") == "project_coach"
                 or prior.action in {"project", "improve"}
             )
@@ -115,7 +122,7 @@ def tutoring_intent(action, question, prior, sources, artifact, proactive_diagra
     )
     report = any(s.get("provenance") == "project_report" for s in sources)
     jd = any(s.get("provenance") == "imported_jd" and s.get("text") for s in sources)
-    role = "project_coach" if project_turn and not artifact else ROLE_BY_ACTION.get(action, "tutor")
+    role = (canonical_role or "").strip() or "coach"
     reasons = []
     specialties = set()
     evidence = "not_required"
@@ -160,7 +167,7 @@ def tutoring_intent(action, question, prior, sources, artifact, proactive_diagra
     if not reasons:
         reasons.append("direct_teaching")
     return TutoringIntent(role, "strong" if strong else "flash", tuple((code, message(f"route.{code}")) for code in reasons),
-                          frozenset(specialties), evidence, len(code_paths))
+                          frozenset(specialties), evidence, len(code_paths), project_turn=project_turn)
 
 
 def profile(base, tier, settings=None):

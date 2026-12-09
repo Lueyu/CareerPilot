@@ -1026,6 +1026,16 @@ test("AuthStage enables EvidenceGauge legend, renders mobile tagline, and auth.c
     });
     assert.ok(tree.root.findByProps({ className: "cp-gauge-legend" }), "AuthStage must enable EvidenceGauge legend");
     assert.ok(tree.root.findByProps({ className: "cp-auth-mobile-tagline" }), "AuthStage must render mobile tagline");
+    const stageText = collectText(tree.toJSON());
+    assert.equal(stageText.includes("全行业"), false, "AuthStage must not mention 全行业");
+    assert.match(stageText, /真正懂你背景的/);
+    assert.match(stageText, /个性化面试官/);
+    assert.match(stageText, /真实作答诊断/);
+    assert.match(stageText, /按失分项精学/);
+    assert.match(stageText, /同域新题复测/);
+    const icpLink = tree.root.findByProps({ className: "cp-auth-icp-link" });
+    assert.equal(icpLink.props.href, "https://beian.miit.gov.cn/");
+    assert.equal(collectText(icpLink.props.children), "沪ICP备2026066742号-1");
     const themeGroup = tree.root.findByProps({ className: "cp-auth-theme-pill" });
     assert.ok(themeGroup.findByProps({ className: "cp-auth-theme-thumb" }), "Theme pill must render sliding thumb");
     const themeBtns = themeGroup.findAllByType("button");
