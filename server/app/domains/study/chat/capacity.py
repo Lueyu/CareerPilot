@@ -233,7 +233,7 @@ def select_turn_tool_flags(
     has_no_write_cue = bool(_NO_WRITE_CUE_RE.search(q_str))
     has_forget_cue = bool(_FORGET_MEMORY_CUE_RE.search(q_str))
     include_memory_tools = bool(
-        (grill_active or _MEMORY_CUE_RE.search(q_str))
+        (grill_active or "postmortem" in active_skill_set or _MEMORY_CUE_RE.search(q_str))
         and (not has_no_write_cue or has_forget_cue)
     )
 
@@ -241,7 +241,7 @@ def select_turn_tool_flags(
     include_plan_gap_tools = bool(
         grill_active
         or action in ("jd",)
-        or bool(active_skill_set & {"plan", "benchmark", "jd", "exam"})
+        or bool(active_skill_set & {"plan", "benchmark", "jd", "exam", "drill"})
         or panel_intent in ("plan", "benchmark", "jd", "exam", "history")
         or _PLAN_CUE_RE.search(q_str)
         or _EXAM_CUE_RE.search(q_str)

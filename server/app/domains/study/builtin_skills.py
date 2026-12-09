@@ -385,13 +385,31 @@ def serialize_skill_catalog(locale: str = "zh-CN") -> list[dict[str, Any]]:
     ]
 
 
+_SKILL_DIRECTIVES_DIR = Path(__file__).with_name("skill_directives")
+_EVOLVED_DIRECTIVE_CACHE: dict[str, str | None] = {}
+
+
+def load_evolved_skill_directive(skill_id: str) -> str | None:
+    """Load SkillOpt-verified Markdown directive from `skill_directives/<skill_id>.md` if present."""
+    clean_id = str(skill_id or "").strip().lstrip("/").lower()
+    if not clean_id:
+        return None
+    if clean_id in _EVOLVED_DIRECTIVE_CACHE:
+        return _EVOLVED_DIRECTIVE_CACHE[clean_id]
+    path = _SKILL_DIRECTIVES_DIR / f"{clean_id}.md"
+    text = path.read_text(encoding="utf-8-sig").strip() if path.is_file() else ""
+    _EVOLVED_DIRECTIVE_CACHE[clean_id] = text or None
+    return _EVOLVED_DIRECTIVE_CACHE[clean_id]
+
+
 def build_skill_directive(skill_id: str, skill_params: Mapping[str, Any] | None = None, locale: str = "zh-CN") -> str:
     """Build localized system directive for an active skill plus resolved quick-parameter overrides."""
     spec = get_skill_spec(skill_id)
     if spec is None:
         return ""
     is_en = str(locale or "").lower().startswith("en")
-    base = spec.directive_en if is_en else spec.directive_zh
+    evolved = load_evolved_skill_directive(spec.id)
+    base = evolved if evolved else (spec.directive_en if is_en else spec.directive_zh)
     provided = skill_params if isinstance(skill_params, Mapping) else {}
     pairs: list[str] = []
     for p in spec.params:
