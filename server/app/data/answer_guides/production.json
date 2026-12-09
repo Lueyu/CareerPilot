@@ -51,7 +51,7 @@
     },
     "example": "假设上限为 8 步。一开始已有甲方报价，前两次查询其实都是找乙方 100 件的同一批次，第 2 次在发请求前被判为重复。第 3 步换到有更新凭据的目录，拿到乙方同周期的有效报价。两份报价币种相同、数量都是 100 件，执行器立即交付对比，第 4 步没有搜索请求。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/project_autopilot_engine.py",
       "application": "代码中的 plan_steps 根据已有阶段产物编排后续步骤。假设做一个采购练习，可以将产物换成已核实报价与缺项清单，观察增加一份报价后计划如何收敛。"
     },
@@ -83,7 +83,7 @@
     },
     "example": "订单 O17 要退 80 元。任务先持久化操作号 R17，退款服务随后登记成功，工作进程却在记回执前重启。重投后，新进程查询 R17 得到原回执，把结果与后续通知的指针一起保存。退款服务流水为 1 笔、总额 80 元，任务最终进入可发通知的状态。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/project_jobs.py",
       "application": "这里的任务步骤用租约领取，完成时检查领取权。假设某步骤要调退款服务，可以在本地领取权之外引入外部操作号，对照测试旧进程的迟到写入与外部重复请求。"
     },
@@ -114,7 +114,7 @@
     },
     "example": "用两套合成 CSV 并发测试。甲团队的任务在 512 MiB 上限下需要 700 MiB，沙箱中止并返回「分析内存超限」。乙团队的小任务在自己的槽位完成。对比各跑 100 个乙团队小任务的有无干扰两组，记录排队 p95，再核对超限任务的槽位与临时盘已回收。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/run_isolated_tests.py",
       "application": "项目通过单独的测试库隔离验证数据。假设做 CSV 执行练习，可沿用每次验收独立资源的思路，另加计算沙箱和两租户合成负载检验。"
     },
@@ -146,7 +146,7 @@
     },
     "example": "假设 5% 灰度里有 120 单，其中取消单 3 条。120 单的总体数据正常，但取消类还没到约定的 30 单，保持 5%。第 4 条取消单被错误关闭时，立即把新流量切回旧版并停用新版关闭操作。某新版任务已经暂停 2 小时，继续保留它的新版检查点，由兼容进程核对后决定是继续安全步骤还是等待修复。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/tests/test_project_run_compatibility.py",
       "application": "测试覆盖旧流程或旧提示版本的任务不可直接恢复。假设演练客服回退，可借用这种带版本的检查点用例，再加一条旧工具不认识新版字段的轨迹。"
     },

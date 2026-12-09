@@ -1,4 +1,4 @@
-"""Meta-evaluation engine for CareerPilot's frozen-rubric LLM Judge (D1).
+"""Meta-evaluation engine for InterviewBuddy's frozen-rubric LLM Judge (D1).
 
 Supports three modes:
 - selftest: 100% offline (blocks outbound sockets), verifies the frozen golden set SHA-256,

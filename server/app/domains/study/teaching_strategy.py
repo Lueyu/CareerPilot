@@ -1,7 +1,7 @@
 """Select one teaching strategy for a learner-facing generation."""
 from app.platform.i18n.core import Locale, message
 
-STRATEGY_VERSION = "careerpilot-teaching-v2"
+STRATEGY_VERSION = "interviewbuddy-teaching-v2"
 
 
 def teaching_prompt(action: str, language: Locale | None = None) -> str:

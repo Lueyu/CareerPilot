@@ -56,7 +56,7 @@ async def _run(args: argparse.Namespace) -> int:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Manage CareerPilot Developer Access Tokens")
+    parser = argparse.ArgumentParser(description="Manage InterviewBuddy Developer Access Tokens")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_issue = sub.add_parser("issue", help="Issue a new developer access token")

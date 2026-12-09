@@ -42,7 +42,7 @@ def derive_otel_trace_id(seed: str | int | None = None) -> str:
             return cand
     if seed is None:
         return uuid4().hex
-    return hashlib.sha256(f"careerpilot-otel-trace:{seed}".encode("utf-8")).hexdigest()[:32]
+    return hashlib.sha256(f"interviewbuddy-otel-trace:{seed}".encode("utf-8")).hexdigest()[:32]
 
 
 def derive_otel_span_id(seed: str | int) -> str:
@@ -51,7 +51,7 @@ def derive_otel_span_id(seed: str | int) -> str:
         cand = seed.strip().lower()
         if _HEX_16.fullmatch(cand):
             return cand
-    return hashlib.sha256(f"careerpilot-otel-span:{seed}".encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(f"interviewbuddy-otel-span:{seed}".encode("utf-8")).hexdigest()[:16]
 
 
 def new_otel_span_id() -> str:
@@ -124,17 +124,17 @@ def merge_otel_genai_attributes(
             attrs["retrieval.chunk_ids"] = [str(c) for c in chunk_ids[:32]]
 
     if status == TraceSpan.STATUS_HEALED or d.get("self_healed"):
-        attrs["careerpilot.self_healed"] = True
+        attrs["interviewbuddy.self_healed"] = True
     if error_code := d.get("error_code") or d.get("error_kind"):
         attrs["error.type"] = str(error_code)
     if io_sum := d.get("io_summary"):
-        attrs["careerpilot.io_summary"] = str(io_sum)[:500]
+        attrs["interviewbuddy.io_summary"] = str(io_sum)[:500]
     if pbv := d.get("prompt_bundle_version"):
-        attrs["careerpilot.prompt_bundle_version"] = str(pbv)
+        attrs["interviewbuddy.prompt_bundle_version"] = str(pbv)
     if psha := d.get("prompt_sha256"):
-        attrs["careerpilot.prompt_sha256"] = str(psha)
+        attrs["interviewbuddy.prompt_sha256"] = str(psha)
     if tsha := d.get("tool_schema_sha256"):
-        attrs["careerpilot.tool_schema_sha256"] = str(tsha)
+        attrs["interviewbuddy.tool_schema_sha256"] = str(tsha)
 
     if not redact_cost:
         if cost_cny is not None:
@@ -414,7 +414,12 @@ def summarize_trace_cache(spans: Sequence[TraceSpan], *, redact_cost: bool = Fal
             if isinstance(sv, (int, float)):
                 has_savings = True
                 savings_total += float(sv)
-        if s.status == TraceSpan.STATUS_HEALED or attrs.get("careerpilot.self_healed") or det.get("self_healed"):
+        if (
+            s.status == TraceSpan.STATUS_HEALED
+            or attrs.get("interviewbuddy.self_healed")
+            or attrs.get("careerpilot.self_healed")
+            or det.get("self_healed")
+        ):
             healed_count += 1
     hit_rate = round(cached_total / prompt_total, 4) if has_usage and prompt_total > 0 else None
     return {
@@ -487,15 +492,15 @@ def export_trace_otlp(trace: Trace, spans: Sequence[TraceSpan]) -> dict[str, Any
             {
                 "resource": {
                     "attributes": [
-                        {"key": "service.name", "value": {"stringValue": "careerpilot-server"}},
+                        {"key": "service.name", "value": {"stringValue": "interviewbuddy-server"}},
                         {"key": "service.version", "value": {"stringValue": OTLP_SERVICE_VERSION}},
-                        {"key": "careerpilot.trace.short_code", "value": {"stringValue": str(trace.short_code)}},
-                        {"key": "careerpilot.trace.kind", "value": {"stringValue": str(trace.kind)}},
+                        {"key": "interviewbuddy.trace.short_code", "value": {"stringValue": str(trace.short_code)}},
+                        {"key": "interviewbuddy.trace.kind", "value": {"stringValue": str(trace.kind)}},
                     ]
                 },
                 "scopeSpans": [
                     {
-                        "scope": {"name": "careerpilot.genai.tracing", "version": OTLP_SCOPE_VERSION},
+                        "scope": {"name": "interviewbuddy.genai.tracing", "version": OTLP_SCOPE_VERSION},
                         "spans": otlp_spans,
                     }
                 ],

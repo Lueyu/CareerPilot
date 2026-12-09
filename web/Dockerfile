@@ -1,4 +1,4 @@
-# CareerPilot 前端 — Node 构建 + Nginx 静态托管
+# InterviewBuddy 前端 — Node 构建 + Nginx 静态托管
 # build context = 仓库根(docker-compose 已配置)
 # 题库数据 web/src/data/bank.json 已随仓库入库, 无需根目录 data.js
 FROM node:20-alpine AS build

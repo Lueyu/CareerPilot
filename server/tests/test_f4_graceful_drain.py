@@ -372,14 +372,14 @@ async def test_f4_lifespan_shutdown_interrupts_study_chat_import_and_generation_
 @pytest.mark.asyncio
 async def test_f4_subprocess_real_graceful_drain_and_lease_release(db_session, tmp_path):
     """Real worker subprocess catches shutdown signal/stop-file and exits cleanly."""
-    test_db_url = os.environ.get("CAREERPILOT_TEST_DATABASE_URL") or os.environ["DATABASE_URL"]
+    test_db_url = os.environ.get("INTERVIEWBUDDY_TEST_DATABASE_URL") or os.environ["DATABASE_URL"]
     ready_file = tmp_path / "worker.ready"
     stop_file = tmp_path / "worker.stop"
     server_root = REPO_ROOT / "server"
     env = {
         **os.environ,
         "DATABASE_URL": test_db_url,
-        "CAREERPILOT_TEST_DATABASE_URL": test_db_url,
+        "INTERVIEWBUDDY_TEST_DATABASE_URL": test_db_url,
         "PYTHONUNBUFFERED": "1",
     }
     cmd = [

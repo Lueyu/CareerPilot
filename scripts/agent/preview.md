@@ -1,6 +1,6 @@
-# CareerPilot local acceptance and preview
+# InterviewBuddy local acceptance and preview
 
-Run these commands from the CareerPilot checkout in PowerShell 7.
+Run these commands from the InterviewBuddy checkout in PowerShell 7.
 
 ```powershell
 pwsh -NoProfile -File .\scripts\agent\verify.ps1 -RunDir .agent-runs/pilot-local

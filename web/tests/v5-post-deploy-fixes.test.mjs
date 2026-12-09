@@ -55,19 +55,19 @@ test("formatSourcePreviewText strips raw UNTRUSTED_SOURCE_V1 / provenance JSON e
 });
 
 test("extractSlashSkillsFromText only extracts leading consecutive slash commands", () => {
-  const one = extractSlashSkillsFromText("/grill CareerPilot");
+  const one = extractSlashSkillsFromText("/grill InterviewBuddy");
   assert.deepEqual(one.skillIds, ["grill"]);
-  assert.equal(one.cleanedText, "CareerPilot");
+  assert.equal(one.cleanedText, "InterviewBuddy");
 
-  const multi = extractSlashSkillsFromText("/grill /star 拷打并精修 CareerPilot 架构");
+  const multi = extractSlashSkillsFromText("/grill /star 拷打并精修 InterviewBuddy 架构");
   assert.deepEqual(multi.skillIds, ["grill", "star"]);
-  assert.equal(multi.cleanedText, "拷打并精修 CareerPilot 架构");
+  assert.equal(multi.cleanedText, "拷打并精修 InterviewBuddy 架构");
 
   // Paths, URLs, and mid-sentence /commands must NOT trigger
   assert.deepEqual(extractSlashSkillsFromText("/tmp/test.py 报错了").skillIds, []);
   assert.deepEqual(extractSlashSkillsFromText("帮我对比 /mock 和 /grill 的区别").skillIds, []);
   assert.deepEqual(
-    extractSlashSkillsFromText("帮我看下 https://github.com/Lueyu/CareerPilot").skillIds,
+    extractSlashSkillsFromText("帮我看下 https://github.com/Lueyu/InterviewBuddy").skillIds,
     [],
   );
 });

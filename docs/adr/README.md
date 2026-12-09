@@ -1,6 +1,6 @@
 # 架构决策记录（ADR）
 
-本目录沉淀 CareerPilot 的「为什么这样设计」，与 [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) 的「还差什么」互补。
+本目录沉淀 InterviewBuddy 的「为什么这样设计」，与 [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) 的「还差什么」互补。
 
 - **事实源分工**：[KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) 是短板清单与状态流转的唯一事实源；本目录只记录**已生效的架构取舍或明确接受代价的边界决定**，不替代短板状态更新。
 - **来源**：第 0 波 `I2` 建立编号化 ADR 骨架，并吸收第 1 波已落地安全/计费/协议决策与正式 `ACCEPTED` 项。

@@ -19,8 +19,8 @@ class RsiAttribution:
     variant: str | None = None
 
 
-_RSI_ATTRIBUTION: ContextVar[RsiAttribution | None] = ContextVar("careerpilot_rsi_attribution", default=None)
-_RSI_DEV_OR_OWNER: ContextVar[bool] = ContextVar("careerpilot_rsi_dev_or_owner", default=False)
+_RSI_ATTRIBUTION: ContextVar[RsiAttribution | None] = ContextVar("interviewbuddy_rsi_attribution", default=None)
+_RSI_DEV_OR_OWNER: ContextVar[bool] = ContextVar("interviewbuddy_rsi_dev_or_owner", default=False)
 
 
 def _read_release_meta_sha() -> str | None:
@@ -62,7 +62,7 @@ def _git_short_sha() -> str | None:
 @lru_cache(maxsize=1)
 def get_release_sha() -> str:
     """Resolve current deployment release SHA (env -> RELEASE_META.json -> git HEAD -> dev-local)."""
-    env_sha = (os.environ.get("CAREERPILOT_RELEASE_SHA") or "").strip()
+    env_sha = (os.environ.get("INTERVIEWBUDDY_RELEASE_SHA") or os.environ.get("CAREERPILOT_RELEASE_SHA") or "").strip()
     if env_sha:
         return env_sha[:40]
     meta_sha = _read_release_meta_sha()

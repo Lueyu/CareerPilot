@@ -103,7 +103,7 @@ _HARDCODED_RECEIPT_PATHS: dict[str, str] = {
 
 
 def _resolve_isolated_test_db_url(env: dict[str, str]) -> str:
-    test_val = env.get("CAREERPILOT_TEST_DATABASE_URL", "").strip()
+    test_val = (env.get("INTERVIEWBUDDY_TEST_DATABASE_URL") or env.get("CAREERPILOT_TEST_DATABASE_URL") or "").strip()
     if test_val and urlparse(test_val).path.endswith("_test"):
         return test_val
     db_val = env.get("DATABASE_URL", "").strip()
@@ -116,7 +116,7 @@ def resolve_l1_database_url(repo_root: Path = REPO_ROOT, explicit_url: str | Non
     """Resolve an isolated PostgreSQL URL from CLI flag, env, or local server/.env files."""
     if explicit_url and explicit_url.strip():
         return explicit_url.strip()
-    for key in ("EVAL_L1_DATABASE_URL", "CAREERPILOT_TEST_DATABASE_URL", "TEST_DATABASE_URL", "DATABASE_URL"):
+    for key in ("EVAL_L1_DATABASE_URL", "INTERVIEWBUDDY_TEST_DATABASE_URL", "CAREERPILOT_TEST_DATABASE_URL", "TEST_DATABASE_URL", "DATABASE_URL"):
         val = (os.environ.get(key) or "").strip()
         if val.startswith("postgresql") and urlparse(val).path.endswith("_test"):
             return val
@@ -135,6 +135,7 @@ def build_l1_subprocess_env(
     env["PYTHONIOENCODING"] = "utf-8"
 
     isolated_db = database_url or _resolve_isolated_test_db_url(env)
+    env["INTERVIEWBUDDY_TEST_DATABASE_URL"] = isolated_db
     env["CAREERPILOT_TEST_DATABASE_URL"] = isolated_db
     env["DATABASE_URL"] = isolated_db
 
@@ -203,6 +204,8 @@ def _run_subprocess(
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
         isolated_db = _resolve_isolated_test_db_url(env)
+        if not env.get("INTERVIEWBUDDY_TEST_DATABASE_URL", "").strip():
+            env["INTERVIEWBUDDY_TEST_DATABASE_URL"] = isolated_db
         if not env.get("CAREERPILOT_TEST_DATABASE_URL", "").strip():
             env["CAREERPILOT_TEST_DATABASE_URL"] = isolated_db
         db_existing = env.get("DATABASE_URL", "").strip()

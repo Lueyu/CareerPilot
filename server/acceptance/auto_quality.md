@@ -1,10 +1,10 @@
-# CareerPilot Auto offline quality
+# InterviewBuddy Auto offline quality
 
-Run both suites from this repository root with the CareerPilot server environment.
+Run both suites from this repository root with the InterviewBuddy server environment.
 
 ```powershell
-$python = 'python'  # Run in the activated CareerPilot server environment.
-$out = Join-Path ([System.IO.Path]::GetTempPath()) 'careerpilot-auto-quality'
+$python = 'python'  # Run in the activated InterviewBuddy server environment.
+$out = Join-Path ([System.IO.Path]::GetTempPath()) 'interviewbuddy-auto-quality'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $frozenRouter = (Get-FileHash server/app/services/study_routing.py -Algorithm SHA256).Hash.ToLowerInvariant()
 $acceptedRouterBytes = @(

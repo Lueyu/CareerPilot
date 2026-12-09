@@ -1,4 +1,4 @@
-# CareerPilot 设计模式地图
+# InterviewBuddy 设计模式地图
 
 > 目的：把项目里**已经在用**的设计模式集中说明——在哪、怎么用、为什么这么选。面向学习理解与面试复盘。
 > 引用基于 2026-11-23 lint 门禁提交（ruff import 排序后）的当前代码；行号会随后续提交漂移，以符号检索为准。2026-11-27 依据本地 `agent_metrics` 的只读诊断与已合入修复更新了「已知坑」结论。
@@ -70,7 +70,7 @@
 
 ## 11. 测试隔离 harness + 模型替身
 
-- 位置：`server/run_isolated_tests.py`（每套件 CREATE DATABASE `careerpilot_suite_*_test` 并注入 `CAREERPILOT_TEST_DATABASE_URL`）；模型替身 = `calls/outcomes` 列表注入（`server/tests/test_study_interview_question.py`）
+- 位置：`server/run_isolated_tests.py`（每套件 CREATE DATABASE `interviewbuddy_suite_*_test` 并注入 `INTERVIEWBUDDY_TEST_DATABASE_URL`）；模型替身 = `calls/outcomes` 列表注入（`server/tests/test_study_interview_question.py`）
 - 反例教训（2026-11-23 实录）：`test_question_workshop.py:238` 创建 `workspace_id=None` 的 PUBLIC 题泄漏进后续测试 → 全量跑时 `test_study_interview_question` 的 `/bank` 隔离断言失败（单文件跑 18/18 通过）。**规范：测试不得创建跨工作空间全局数据，必须则必清理。**
 
 ## 12. 幂等迁移器（刻意取舍）

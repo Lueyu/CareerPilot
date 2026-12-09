@@ -59,9 +59,9 @@ async function run() {
     assert.equal(followup.trace.tier,'strong');
     const linked=page.getByLabel('关联项目');
     const linkedSaved=page.waitForResponse(r=>r.url()===url && r.request().method()==='PATCH');
-    await linked.selectOption({label:'CareerPilot'});
+    await linked.selectOption({label:'InterviewBuddy'});
     assert((await linkedSaved).ok());
-    const code = await send('结合 CareerPilot 项目讲解 study_chat 的 generate_reply 如何选择模型，引用一个实际文件、函数与版本。只讲已经查到的部分。',3);
+    const code = await send('结合 InterviewBuddy 项目讲解 study_chat 的 generate_reply 如何选择模型，引用一个实际文件、函数与版本。只讲已经查到的部分。',3);
     assert(code.sources.some(s=>s.path && s.revision));
     const demo=await send('做一个可以调整故障位置的 checkpoint 交互演示，并说明这是教学模拟。',4);
     assert(demo.blocks?.some(b=>b.type==='demo'));

@@ -378,7 +378,7 @@ def _build_memory_items_spec(project_id: int) -> list[dict[str, Any]]:
 
 async def _provision_temp_db(base_db_url: str) -> tuple[str, str]:
     source = make_url(base_db_url)
-    temp_name = f"careerpilot_e6live_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
+    temp_name = f"interviewbuddy_e6live_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
     admin_dsn = source.set(database="postgres").render_as_string(hide_password=False).replace("+asyncpg", "")
     admin_conn = await asyncpg.connect(admin_dsn)
     try:
@@ -544,9 +544,9 @@ async def _seed_thousand_chunk_workload(factory: async_sessionmaker) -> dict[str
         # 3. Seed realistic Project + ProjectAnalysis with multi-file verifiable snapshot evidence
         proj = Project(
             workspace_id=ws_id,
-            name="CareerPilot Infra Core",
-            repo_url="https://example.invalid/careerpilot-infra.git",
-            owner="careerpilot",
+            name="InterviewBuddy Infra Core",
+            repo_url="https://example.invalid/interviewbuddy-infra.git",
+            owner="interviewbuddy",
             repo="infra-core",
             last_seen_sha=PROJECT_REVISION,
             generation=1,
@@ -699,7 +699,7 @@ def _compose_study_messages(
     mem_snips = [f"[MEM:{m.mtype}] {str(m.content or '')[:160]}" for m in memories[:5]]
 
     system = (
-        "你是 CareerPilot 资深 AI 工程面试教练。严格依据给定的知识库片段、项目源码与用户记忆回答，"
+        "你是 InterviewBuddy 资深 AI 工程面试教练。严格依据给定的知识库片段、项目源码与用户记忆回答，"
         "用 2~3 句高密度中文工程结论作答，引用具体参数与文件名。"
     )
     context_block = "\n".join(

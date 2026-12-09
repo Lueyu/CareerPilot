@@ -93,7 +93,7 @@ async def export_task_prompt_bundles(
         ticket_payloads: list[dict[str, Any]] = []
 
         md_lines: list[str] = [
-            f"# CareerPilot Batch Fix Bundle — `{gkey}`",
+            f"# InterviewBuddy Batch Fix Bundle — `{gkey}`",
             "",
             f"- **Module Target**: `{module_target}`",
             f"- **Tickets**: {', '.join(f'`{c}`' for c in codes)}",

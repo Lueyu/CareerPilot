@@ -192,7 +192,7 @@ def review_feedback_eligible(row: MemoryItem) -> bool:
 
 
 def memory_provenance(row: MemoryItem) -> str:
-    """Preserve strict CareerPilot source boundaries (`user_statement` vs `repository_observation` vs `learning_record`)."""
+    """Preserve strict InterviewBuddy source boundaries (`user_statement` vs `repository_observation` vs `learning_record`)."""
     if row.mtype in PROJECT_TYPES:
         return "user_statement" if row.source == "USER" else "repository_observation"
     if row.mtype == "LearningObservation":

@@ -357,7 +357,7 @@ def _dataset_sha256() -> str:
 
 async def _provision_temp_db(base_db_url: str) -> tuple[str, str]:
     source = make_url(base_db_url)
-    temp_name = f"careerpilot_c8bench_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
+    temp_name = f"interviewbuddy_c8bench_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
     admin_conn = await asyncpg.connect(
         source.set(database="postgres").render_as_string(hide_password=False).replace("+asyncpg", "")
     )

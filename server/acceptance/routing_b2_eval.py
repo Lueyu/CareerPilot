@@ -170,7 +170,7 @@ _LEGACY_ROLES: tuple[tuple[str, re.Pattern[str]], ...] = (
 _LEGACY_ACTIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("demo", re.compile(r"交互(网页|演示)|可调参数|interactive (?:demo|simulation)", re.I)),
     ("improve", re.compile(r"补强|项目改进|improve my project", re.I)),
-    ("project", re.compile(r"结合.{0,60}项目|我的项目|my project|careerpilot.{0,40}(项目|代码|实现|架构|讲解)", re.I)),
+    ("project", re.compile(r"结合.{0,60}项目|我的项目|my project|interviewbuddy.{0,40}(项目|代码|实现|架构|讲解)", re.I)),
     ("diagram", re.compile(r"画(一张|个|一下)?图|时序图|架构图|状态图|(?:draw|show|create) (?:me )?(?:a |an )?(?:(?:sequence|architecture|state) )?diagram", re.I)),
     ("interview", re.compile(r"模拟面试|面试官追问|mock interview|interview me", re.I)),
     ("critique", re.compile(r"点评.{0,6}回答|(?:review|critique) my answer", re.I)),

@@ -57,7 +57,7 @@ const SAMPLE_SPANS = [
       "gen_ai.usage.cached_tokens": 1786,
       cache_savings_cny: 0.0042,
       "retrieval.chunk_ids": ["chk_a1_04", "chk_a1_19"],
-      "careerpilot.io_summary": "prefix cached 1,786 tok -> tool_calls=[search_code]",
+      "interviewbuddy.io_summary": "prefix cached 1,786 tok -> tool_calls=[search_code]",
     },
   },
   {
@@ -76,7 +76,7 @@ const SAMPLE_SPANS = [
       "gen_ai.system": "deepseek",
       "gen_ai.request.model": "deepseek-chat",
       "error.type": "context_length_exceeded",
-      "careerpilot.self_healed": true,
+      "interviewbuddy.self_healed": true,
     },
   },
   {

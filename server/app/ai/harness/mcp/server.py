@@ -1,4 +1,4 @@
-"""Standard MCP Server exposing CareerPilot's 5 read-only evidence tools (R3, zero domain imports)."""
+"""Standard MCP Server exposing InterviewBuddy's 5 read-only evidence tools (R3, zero domain imports)."""
 from __future__ import annotations
 
 import asyncio
@@ -95,13 +95,13 @@ def _extract_stdio_context(server: Server[Any]) -> AgentToolContext:
 
     ws_id = _optional_int(meta_dict.get("workspace_id"))
     if ws_id is None:
-        ws_id = _optional_int(os.environ.get("CAREERPILOT_MCP_WORKSPACE_ID"))
+        ws_id = _optional_int(os.environ.get("INTERVIEWBUDDY_MCP_WORKSPACE_ID") or os.environ.get("CAREERPILOT_MCP_WORKSPACE_ID"))
     proj_id = _optional_int(meta_dict.get("project_id"))
     if proj_id is None:
-        proj_id = _optional_int(os.environ.get("CAREERPILOT_MCP_PROJECT_ID"))
+        proj_id = _optional_int(os.environ.get("INTERVIEWBUDDY_MCP_PROJECT_ID") or os.environ.get("CAREERPILOT_MCP_PROJECT_ID"))
     sess_id = _optional_int(meta_dict.get("session_id"))
     if sess_id is None:
-        sess_id = _optional_int(os.environ.get("CAREERPILOT_MCP_SESSION_ID"))
+        sess_id = _optional_int(os.environ.get("INTERVIEWBUDDY_MCP_SESSION_ID") or os.environ.get("CAREERPILOT_MCP_SESSION_ID"))
 
     raw_skills = meta_dict.get("skill_ids")
     skill_ids: tuple[int, ...] = ()
@@ -155,7 +155,7 @@ def create_mcp_evidence_server(
     tool_handlers: Mapping[str, McpEvidenceToolBinding | ToolExecFn] | None = None,
 ) -> Server[Any]:
     """Create a standard `mcp.server.lowlevel.Server` bound to `(session, ctx)` or short-lived stdio sessions."""
-    server: Server[Any] = Server("careerpilot-evidence")
+    server: Server[Any] = Server("interviewbuddy-evidence")
     effective_gateway = gateway or McpPermissionGateway()
 
     @server.list_tools()

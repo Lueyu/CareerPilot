@@ -1,8 +1,8 @@
-# 参与 CareerPilot
+# 参与 InterviewBuddy
 
 你可以从一道题的纠错、一次界面试用或一个小补丁开始。使用问题和岗位建议可以在 Discussions 里聊。碰到能复现的问题，先搜一下已有 Issue，再选择反馈表单。想动手修，可以在对应 Issue 下留言说明打算改哪里。
 
-[交流想法](https://github.com/Lueyu/CareerPilot/discussions) · [搜索已有 Issue](https://github.com/Lueyu/CareerPilot/issues) · [提交反馈](https://github.com/Lueyu/CareerPilot/issues/new/choose)
+[交流想法](https://github.com/Lueyu/InterviewBuddy/discussions) · [搜索已有 Issue](https://github.com/Lueyu/InterviewBuddy/issues) · [提交反馈](https://github.com/Lueyu/InterviewBuddy/issues/new/choose)
 
 ## 第一次参与
 
@@ -26,7 +26,7 @@ cd server
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt -r requirements-dev.txt
-$env:DATABASE_URL = 'postgresql+asyncpg://dev_user:dev_password@127.0.0.1:5432/careerpilot_dev'
+$env:DATABASE_URL = 'postgresql+asyncpg://dev_user:dev_password@127.0.0.1:5432/interviewbuddy_dev'
 python bootstrap.py
 python migrate.py
 python -m app.seed
@@ -67,6 +67,6 @@ npm.cmd run build
 python run_isolated_tests.py tests -q --tb=short
 ```
 
-界面改动请在浏览器重走受影响的操作。文档改动请检查链接、命令和页面名称。从上游仓库最新的 `dev` 建分支，完成后把 PR 的目标选为 `Lueyu/CareerPilot:dev`。用模板写清改动原因、影响范围、实际运行的检查以及未验证的场景。有相关 Issue 时附编号。
+界面改动请在浏览器重走受影响的操作。文档改动请检查链接、命令和页面名称。从上游仓库最新的 `dev` 建分支，完成后把 PR 的目标选为 `Lueyu/InterviewBuddy:dev`。用模板写清改动原因、影响范围、实际运行的检查以及未验证的场景。有相关 Issue 时附编号。
 
 维护者审核最终提交后合入 `dev`。负责人 Lueyu 定期测试这个分支，通过后将验收的版本合入主干 `master`。[主干发布流程](docs/agent/release.md)

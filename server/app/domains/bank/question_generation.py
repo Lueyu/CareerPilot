@@ -69,7 +69,7 @@ def build_prompt(snapshot: dict, batch_id: int) -> str:
         )
     quantity = f"恰好 {count} 道" if snapshot.get("kind") != "import" else f"最多 {count} 道（原文不足时只输出实际提取的题，至少一道）"
     prompt = (
-        "你是 CareerPilot 的面试学习材料编辑。请生成" + quantity + "开放题及完整参考答案。\n"
+        "你是 InterviewBuddy 的面试学习材料编辑。请生成" + quantity + "开放题及完整参考答案。\n"
         + SOURCE_AUTHORITY_CONTRACT + "\n"
         "规则：\n"
         "1. 通用问题与项目无关时直接回答，question_mode=general，project_id=null，fact_refs=[]，project_answer 为空。不要硬套项目。\n"
@@ -83,8 +83,8 @@ def build_prompt(snapshot: dict, batch_id: int) -> str:
         "9. 若 project_issue_targets 非空，每题必须针对其中一个具体项目问题，fact_refs 包含该目标的 fact_ref，project_id 与其一致；本批次必须覆盖所有目标。不能退回无关通用题。先考察现状解释，再追问技术取舍、风险验证和改进；假设性问题仍标为假设，不把项目风险认定为个人能力短板。用户纠正过的记忆以当前 content 为准；不同版本不得当作同一时刻事实。\n\n"
         + review_guidance
         + "输出结构（示例文字需替换为实际内容）：\n" + json.dumps(example, ensure_ascii=False, indent=2)
-        + "\n\n<CAREERPILOT_INPUT_DATA>\n" + source_json(visible)
-        + "\n</CAREERPILOT_INPUT_DATA>\n请按上述结构输出，保留所有答案、追问和评分项。"
+        + "\n\n<INTERVIEWBUDDY_INPUT_DATA>\n" + source_json(visible)
+        + "\n</INTERVIEWBUDDY_INPUT_DATA>\n请按上述结构输出，保留所有答案、追问和评分项。"
     )
     language = saved_language(snapshot["generation_language"]) if "generation_language" in snapshot else request_language()
     return with_output_language(prompt, language)

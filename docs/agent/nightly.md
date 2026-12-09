@@ -1,8 +1,8 @@
 # 睡前审核与夜间开发
 
-北京时间 21:00，Codex 研究 CareerPilot 和 Squabble，目标在 22:00 给你第一批建议，留出睡前审核时间。22:45 开始执行已经采纳的任务。你可以在任意聊天回复「批准 CP01、SQ02，先做 SQ02」，也可以写「CP03 改成只做本地导出，按这个版本开工」。Codex 把原话登记为决定，逐项验证、审核并合入各项目的 `dev`。晨报提供两个 `dev` 的本地体验入口。CareerPilot 由负责人定期测试并按[主干发布流程](release.md)将已验收版本合入 `master`。Squabble 仍由你体验确认后合入 `main`。
+北京时间 21:00，Codex 研究 InterviewBuddy 和 Squabble，目标在 22:00 给你第一批建议，留出睡前审核时间。22:45 开始执行已经采纳的任务。你可以在任意聊天回复「批准 CP01、SQ02，先做 SQ02」，也可以写「CP03 改成只做本地导出，按这个版本开工」。Codex 把原话登记为决定，逐项验证、审核并合入各项目的 `dev`。晨报提供两个 `dev` 的本地体验入口。InterviewBuddy 由负责人定期测试并按[主干发布流程](release.md)将已验收版本合入 `master`。Squabble 仍由你体验确认后合入 `main`。
 
-两条自动化均从 CareerPilot 主检出调用 `scripts/agent/nightly.py`，共享本地账本 `.agent-runs/nightly.sqlite3`。从开发工作树或其他聊天处理回复时也要调用这个控制器。工作区和候选分支属于各自产品。历史单任务运行通过 `legacy` 查阅。
+两条自动化均从 InterviewBuddy 主检出调用 `scripts/agent/nightly.py`，共享本地账本 `.agent-runs/nightly.sqlite3`。从开发工作树或其他聊天处理回复时也要调用这个控制器。工作区和候选分支属于各自产品。历史单任务运行通过 `legacy` 查阅。
 
 ## 整理和审核一批建议
 
@@ -46,7 +46,7 @@ python scripts/agent/nightly.py record-dev --id $id --owner $owner --pr $prUrl -
 开发者在队列告一段落或遇阻时生成统一晨报并发回本地链接。默认涵盖两个项目，可用 `--ids` 限定本晚处理过的编号（含往日获批项），或用 `--batch` 回看一批建议。
 
 ```powershell
-python scripts/agent/review_board.py morning --output $morningReport --dev-preview $careerPilotRun --dev-preview $squabbleRun
+python scripts/agent/review_board.py morning --output $morningReport --dev-preview $interviewBuddyRun --dev-preview $squabbleRun
 ```
 
 晨报提供部署的 `dev` SHA、功能 PR、体验步骤、验收结果和待解决事项。通过验收且部署提交仍包含在对应仓库本地 `origin/dev` 中的预览会显示应用链接。验收失败的部署仍会显示证据入口。用户体验后决定是否把对应 `dev` 提交合入主干。

@@ -1,4 +1,4 @@
-"""Permissive-license multi-format structured Markdown parser for CareerPilot Knowledge Base.
+"""Permissive-license multi-format structured Markdown parser for InterviewBuddy Knowledge Base.
 
 All third-party dependencies used here are MIT / Apache-2.0 / BSD licensed:
 - PDF: pdfplumber (MIT) + pypdfium2 (Apache-2.0 / BSD-3-Clause) + RapidOCR (Apache-2.0)

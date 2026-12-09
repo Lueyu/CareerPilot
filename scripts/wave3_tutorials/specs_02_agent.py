@@ -232,7 +232,7 @@ bounded = bound_tool_output(source_json(raw_out), budget=PER_TOOL_OUTPUT_BUDGET)
             {
                 "title": "慢放 2：为什么 `propose_practice_question` 生成的题目必须锁死在 `PRIVATE_LIBRARY_ORIGINS`，不能进正式诊断考试？",
                 "spoken_walkthrough": [
-                    "回想咱们 CareerPilot 的最高宪法：**`ai_draft`（AI 起草内容）绝不等于校准过的权威考题！**",
+                    "回想咱们 InterviewBuddy 的最高宪法：**`ai_draft`（AI 起草内容）绝不等于校准过的权威考题！**",
                     "大模型顺手给你出的追问练习题，评分细则（rubric）没有经过 D1 人工基准集标定（`calibration_status: 'UNCALIBRATED'`）。如果让这种题混进正式模考卷去算你的胜任力等级，高分低分全凭运气，整个评测体系的公信力就垮了。",
                     "所以我们把它的来源固定为 `'hitl_practice'` 并注册进 `PRIVATE_LIBRARY_ORIGINS`——平时你随时可以在个人专项练习里刷它，但正式组卷引擎会自动把它滤除！",
                 ],
@@ -358,7 +358,7 @@ if inv.tool_name == "propose_study_note":
             ),
             "story": [
                 "第一版写 K1 离线评测器时，独立代码审查员（Reviewer）一针见血指出了两个大忌：① 千万不能在评测入口对传入的共享 `DATABASE_URL` 跑 `DROP DATABASE`，万一有人指错连接串会误伤开发库；② 离线模拟规划器绝不能偷看 `task_id`！",
-                "我们立刻重构：第一，强制校验回环地址并创建带随机后缀的独立临时库 `careerpilot_k1_eval_<rand>_test`，测完只删自己建的临时库，且三种策略各自独占独立 `Workspace` 互不串数据；",
+                "我们立刻重构：第一，强制校验回环地址并创建带随机后缀的独立临时库 `interviewbuddy_k1_eval_<rand>_test`，测完只删自己建的临时库，且三种策略各自独占独立 `Workspace` 互不串数据；",
                 "第二，写出纯靠解析生产 `tools` JSON Schema 与 `system` 提示词决策的 `SchemaDrivenPlanner`，并加上 `schema_degraded_ablation`（1.00 → 0.65），一次通过严苛复审！",
             ],
             "eng_summary": (

@@ -445,7 +445,7 @@ function ScopedPlayer({ identity, access, children }: { identity: PodcastIdentit
   useEffect(() => {
     const session = navigator.mediaSession;
     if (!session || typeof MediaMetadata === 'undefined' || !episode || locked) return;
-    session.metadata = new MediaMetadata({ title: episode.title, artist: 'CareerPilot', album: episode.topic });
+    session.metadata = new MediaMetadata({ title: episode.title, artist: 'InterviewBuddy', album: episode.topic });
     const actions: MediaSessionAction[] = [
       'play', 'pause', 'stop', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto',
     ];

@@ -119,7 +119,7 @@ async def run_benchmark() -> dict:
                 )
 
         baseline_messages = [
-            {"role": "system", "content": "You are CareerPilot technical coach."},
+            {"role": "system", "content": "You are InterviewBuddy technical coach."},
             {"role": "user", "content": "Trace the end-to-end order checkout and payment outbox call chain in my repo."},
             {
                 "role": "assistant",
@@ -230,7 +230,7 @@ async def run_benchmark() -> dict:
         )
 
         subagent_messages = [
-            {"role": "system", "content": "You are CareerPilot technical coach."},
+            {"role": "system", "content": "You are InterviewBuddy technical coach."},
             {"role": "user", "content": "Trace the end-to-end order checkout and payment outbox call chain in my repo."},
             {
                 "role": "assistant",

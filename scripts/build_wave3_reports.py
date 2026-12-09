@@ -104,7 +104,7 @@ def main() -> int:
         specs=ALL_WAVE3_SPECS,
         output_dir=args.out_dir,
         md_path=args.md_path,
-        project_title="CareerPilot 第 3 波（三大王牌主战役）9 堂通关私教课",
+        project_title="InterviewBuddy 第 3 波（三大王牌主战役）9 堂通关私教课",
         pack_soul=(
             "这 9 堂课一口气立住了高级 AI Agent 工程师最核心的三根顶梁柱："
             "① 结构化父子切块 + BM25/HNSW/RRF/Rerank 四阶段消融 RAG（Recall@12 0.9899）；"

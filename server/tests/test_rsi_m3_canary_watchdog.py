@@ -542,7 +542,7 @@ async def test_ops_rsi_endpoints_owner_auth_lifecycle_and_redacted_pull(
             assert "sk-secret-token-should-be-redacted-1234567890" not in pull_text
             assert "sk-proj-supersecretkey999999999999" not in pull_text
             pull_body = pull.json()
-            assert pull_body["schema"] == "careerpilot.rsi_pull_bundle.v1"
+            assert pull_body["schema"] == "interviewbuddy.rsi_pull_bundle.v1"
             assert pull_body["redacted"] is True
             assert pull_body["next_cursor"]
             assert any(bc["case_key"] == f"judge:study_chat:{job.target_id}" for bc in pull_body["bad_cases"])

@@ -1,4 +1,4 @@
-"""Tests for CareerPilot v4.7 unified auth (register, first-owner claim, NIST password, Cookie, CSRF, PAT, recovery)."""
+"""Tests for InterviewBuddy v4.7 unified auth (register, first-owner claim, NIST password, Cookie, CSRF, PAT, recovery)."""
 from __future__ import annotations
 
 import secrets

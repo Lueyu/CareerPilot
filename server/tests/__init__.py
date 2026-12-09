@@ -1,1 +1,1 @@
-"""CareerPilot backend test package (prevents shadowing by third-party site-packages/tests)."""
+"""InterviewBuddy backend test package (prevents shadowing by third-party site-packages/tests)."""

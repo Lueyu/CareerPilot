@@ -59,7 +59,7 @@ test('header and settings switch chat controls immediately and preserve drafts a
       view.root.findByProps({ 'data-testid': 'composer-skills-trigger' }).props.onClick();
       setLocale('en');
     });
-    assert.equal(values.get('careerpilot.locale'), 'en');
+    assert.equal(values.get('interviewbuddy.locale'), 'en');
     assert.equal(view.root.findByProps({ 'aria-label': 'Chat input' }).props.value, '未发送的草稿');
     for (const label of ['Resume conversation', 'Skills', 'AI Live Exam', 'Mock Interview',
       'Grill Me', 'Answer in chat', 'Save as study note', savedReply, savedQuestion, '保存的对话标题']) {
@@ -76,7 +76,7 @@ test('header and settings switch chat controls immediately and preserve drafts a
     await act(async () => router.navigate('/settings?tab=appearance'));
     const settings = view.root.findByProps({ className: 'ia-settings' });
     await act(async () => settings.findByType('select').props.onChange({ target: { value: 'en' } }));
-    assert.equal(values.get('careerpilot.locale'), 'en');
+    assert.equal(values.get('interviewbuddy.locale'), 'en');
     assert.match(output(), /Appearance/);
     await act(async () => router.navigate('/chat/7'));
     assert.equal(view.root.findByProps({ 'aria-label': 'Chat input' }).props.value, '未发送的草稿');

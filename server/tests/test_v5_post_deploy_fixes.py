@@ -1,4 +1,4 @@
-"""Regression tests covering CareerPilot v5 post-deploy stabilization & PR #169 audit remediation."""
+"""Regression tests covering InterviewBuddy v5 post-deploy stabilization & PR #169 audit remediation."""
 from __future__ import annotations
 
 import hashlib
@@ -98,9 +98,9 @@ def test_default_study_context_and_b7_sentence_boundary_salvage():
 
 def test_leading_slash_skills_compatibility_and_session_state_tool_flags():
     # Leading consecutive commands only
-    sids, cleaned = parse_inline_slash_skills("/grill /star CareerPilot 项目架构")
+    sids, cleaned = parse_inline_slash_skills("/grill /star InterviewBuddy 项目架构")
     assert sids == ["grill", "star"]
-    assert cleaned == "CareerPilot 项目架构"
+    assert cleaned == "InterviewBuddy 项目架构"
 
     # Non-leading commands, paths, URLs must NOT trigger skills
     assert parse_inline_slash_skills("/tmp/test.py 报错了") == ([], "/tmp/test.py 报错了")
@@ -161,7 +161,7 @@ def test_b3_ensure_secrets_key_refuses_to_overwrite_malformed(tmp_path):
     # Missing key -> provisions valid Fernet key
     assert personal_credentials.ensure_secrets_key(env_file) is True
     first_content = env_file.read_text(encoding="utf-8")
-    assert "CAREERPILOT_SECRETS_KEY=" in first_content
+    assert "INTERVIEWBUDDY_SECRETS_KEY=" in first_content
 
     # Valid key -> idempotent no-op
     assert personal_credentials.ensure_secrets_key(env_file) is False
@@ -169,7 +169,7 @@ def test_b3_ensure_secrets_key_refuses_to_overwrite_malformed(tmp_path):
 
     # Malformed non-empty key -> fail closed, leave file untouched, never echo secret value
     bad_val = "not-a-valid-fernet-key-secret-value-xyz"
-    bad_body = f"API_TOKEN=tok-placeholder\nCAREERPILOT_SECRETS_KEY={bad_val}\n"
+    bad_body = f"API_TOKEN=tok-placeholder\nINTERVIEWBUDDY_SECRETS_KEY={bad_val}\n"
     env_file.write_text(bad_body, encoding="utf-8")
     with pytest.raises(RuntimeError) as exc_info:
         personal_credentials.ensure_secrets_key(env_file)
@@ -178,7 +178,7 @@ def test_b3_ensure_secrets_key_refuses_to_overwrite_malformed(tmp_path):
 
 
 def test_authorized_folder_security_redaction_ttl_and_shared_filters(tmp_path, monkeypatch):
-    monkeypatch.setenv("CAREERPILOT_AUTHORIZED_FOLDER_DIR", str(tmp_path))
+    monkeypatch.setenv("INTERVIEWBUDDY_AUTHORIZED_FOLDER_DIR", str(tmp_path))
     jwt_sample = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
     meta = save_authorized_folder(
         99,
@@ -244,7 +244,7 @@ def test_authorized_folder_security_redaction_ttl_and_shared_filters(tmp_path, m
 
 @pytest.mark.asyncio
 async def test_b9_read_tools_unified_folder_fallback(db_session, test_workspace, tmp_path, monkeypatch):
-    monkeypatch.setenv("CAREERPILOT_AUTHORIZED_FOLDER_DIR", str(tmp_path))
+    monkeypatch.setenv("INTERVIEWBUDDY_AUTHORIZED_FOLDER_DIR", str(tmp_path))
     reg = get_agent_tool_registry(include_project_tools=True, include_folder_tools=True)
     ctx = AgentToolContext(workspace_id=test_workspace.id, session_id=777, project_id=None)
 
@@ -268,7 +268,8 @@ async def test_b9_read_tools_unified_folder_fallback(db_session, test_workspace,
 
 @pytest.mark.asyncio
 async def test_b1_cloud_asr_in_families_fail_closed_migration_and_aad(db_session, test_workspace, monkeypatch):
-    monkeypatch.setenv("CAREERPILOT_SECRETS_KEY", Fernet.generate_key().decode())
+    monkeypatch.delenv("CAREERPILOT_SECRETS_KEY", raising=False)
+    monkeypatch.setenv("INTERVIEWBUDDY_SECRETS_KEY", Fernet.generate_key().decode())
     ws_id = int(test_workspace.id)
     assert credential_setting(f"asr:{ws_id}") is True
     assert credential_setting("asr") is True
@@ -367,7 +368,7 @@ async def test_b5_consent_gate_and_issue2_nl_project_disambiguation(
 
     async def _fake_scan_url(url: str, **kwargs):
         return {
-            "name": "CareerPilot",
+            "name": "InterviewBuddy",
             "summary": "AI interview preparation copilot",
             "profile": {"background": "AI interview preparation copilot", "stack": "Python, FastAPI, React"},
             "stack": ["Python", "FastAPI", "React"],
@@ -379,8 +380,8 @@ async def test_b5_consent_gate_and_issue2_nl_project_disambiguation(
             "fetch_mode": "live",
             "provider": "github",
             "owner": "Lueyu",
-            "repo": "CareerPilot",
-            "repo_url": "https://github.com/Lueyu/CareerPilot",
+            "repo": "InterviewBuddy",
+            "repo_url": "https://github.com/Lueyu/InterviewBuddy",
             "default_branch": "master",
             "memories": [],
         }
@@ -394,7 +395,7 @@ async def test_b5_consent_gate_and_issue2_nl_project_disambiguation(
             # B5: Without explicit consent and with autopilot disabled -> no deep scan enqueued or consent forged
             resp_no_consent = await client.post(
                 "/api/v1/projects/scan-url",
-                json={"url": "https://github.com/Lueyu/CareerPilot"},
+                json={"url": "https://github.com/Lueyu/InterviewBuddy"},
                 headers=headers,
             )
             assert resp_no_consent.status_code == 200
@@ -424,10 +425,10 @@ async def test_b5_consent_gate_and_issue2_nl_project_disambiguation(
             assert (run.result_meta or {}).get("source_transfer_consent") == autopilot_config.CONSENT_VERSION
 
         # Issue #2: Single unambiguous match binds
-        res_one = await match_project_by_natural_language(db_session, test_workspace.id, "/grill CareerPilot")
+        res_one = await match_project_by_natural_language(db_session, test_workspace.id, "/grill InterviewBuddy")
         assert isinstance(res_one, NlProjectResolution)
         assert res_one.project_id == pid
-        assert res_one.project_name == "CareerPilot"
+        assert res_one.project_name == "InterviewBuddy"
         assert res_one.ambiguous_names == ()
 
         # Issue #2: Generic stopword project name ("test") never binds on generic text
@@ -443,10 +444,10 @@ async def test_b5_consent_gate_and_issue2_nl_project_disambiguation(
 
         # Issue #2: Multi-project mention returns project_id=None and surfaces ambiguous_names
         res_multi = await match_project_by_natural_language(
-            db_session, test_workspace.id, "CareerPilot 和 Squabble 哪个更适合写进简历"
+            db_session, test_workspace.id, "InterviewBuddy 和 Squabble 哪个更适合写进简历"
         )
         assert res_multi.project_id is None
-        assert set(res_multi.ambiguous_names) == {"CareerPilot", "Squabble"}
+        assert set(res_multi.ambiguous_names) == {"InterviewBuddy", "Squabble"}
     finally:
         app.dependency_overrides.pop(get_session, None)
 

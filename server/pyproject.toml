@@ -1,4 +1,4 @@
-# CareerPilot server 工具配置（阶段 1 门禁，2026-11-23）
+# InterviewBuddy server 工具配置（阶段 1 门禁，2026-11-23）
 # 只放工具配置，不定义 [project] 打包元数据——依赖管理仍走 requirements*.txt。
 
 [tool.ruff]

@@ -15,7 +15,7 @@ _FILLER = re.compile(
     r"讲讲|讲解|解释|说明|分析|看看|查看|打开|阅读|举例|相关|查找|代码|源码|实现|项目|文件|原理|机制|过程|处理|是怎样|的"
 )
 _COMMON = set("""
-    about agent all also and answer app are based can careerpilot code could current describe
+    about agent all also and answer app are based can careerpilot code could current describe interviewbuddy
     detail did difference does example explain file flow for from give have how implement implementation
     handle handles handling input into its just list look mechanism method model module more most
     only output overview part

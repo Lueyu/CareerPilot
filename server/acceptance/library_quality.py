@@ -1,4 +1,4 @@
-"""Offline stratified benchmark evaluator for CareerPilot library retrieval (KNOWN_ISSUES A4).
+"""Offline stratified benchmark evaluator for InterviewBuddy library retrieval (KNOWN_ISSUES A4).
 
 Evaluates `study_chat_context.library_sources` over the SHA-256-locked 72-query
 `library_quality_v1.json` fixture across 4 strata (`exact_term`,
@@ -532,7 +532,7 @@ async def _prepare_isolated_db(base_url: str, server_dir: Path) -> tuple[str, st
     source = make_url(base_url)
     if not _is_loopback_host(source.host):
         raise RuntimeError(f"Isolated evaluation DB host must be loopback, got {source.host!r}")
-    db_name = f"careerpilot_a4_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
+    db_name = f"interviewbuddy_a4_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
     test_url = source.set(database=db_name).render_as_string(hide_password=False)
     if not urlparse(test_url).path.endswith("_test"):
         raise RuntimeError("Isolated evaluation DB must end with _test")
@@ -642,7 +642,7 @@ def _materialize_ref(repo: Path, ref: str, target_dir: Path) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Evaluate CareerPilot library retrieval offline (A4).")
+    parser = argparse.ArgumentParser(description="Evaluate InterviewBuddy library retrieval offline (A4).")
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--baseline", type=str, default=None, help="Optional git ref for pre-A7 baseline comparison.")
     parser.add_argument("--database-url", type=str, default=os.environ.get("DATABASE_URL", ""))

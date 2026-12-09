@@ -237,7 +237,7 @@ async def test_library_mention_attaches_bank_sets_and_notes(db_session, test_wor
     db.add_all([own, public])
     db.add(ImportSession(workspace_id=ws.id, short_code="IM-" + uuid4().hex[:8], status=ImportSession.STATUS_APPROVED,
                          meta={"interview_sets": [{
-                             "id": uuid4().hex, "title": "字节跳动 RAG 面经", "project_name": "CareerPilot",
+                             "id": uuid4().hex, "title": "字节跳动 RAG 面经", "project_name": "InterviewBuddy",
                              "questions": [{"id": 9001, "title": "如何优化向量检索延迟"}],
                          }]}))
     session_row = StudySession(workspace_id=ws.id, title="RAG 复习", status="active",

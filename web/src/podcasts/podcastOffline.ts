@@ -26,7 +26,7 @@ function assertActiveWorkspace(identity: PodcastIdentity) {
 
 async function prepareOfflineShell() {
   if (!window.isSecureContext || !navigator.serviceWorker || !window.indexedDB || !window.caches) {
-    throw new Error('请通过受信任的 HTTPS 地址或本机地址打开 CareerPilot，再保存离线播客');
+    throw new Error('请通过受信任的 HTTPS 地址或本机地址打开 InterviewBuddy，再保存离线播客');
   }
   const registration = await navigator.serviceWorker.register('/podcast-sw.js', { scope: offlinePodcastUrl });
   await new Promise<void>((resolve, reject) => {

@@ -358,7 +358,7 @@
     },
     "example": "问 H7 V2 的 RPO。图说明找到 H7 拓扑，但图里没写时间。表格定位 H7/V2 行，列名是恢复点目标，值 24 小时。结果引用表格页行；若只剩图路，则说明当前证据只支持拓扑。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/text_extract.py",
       "application": "可以从文本提取服务出发，假设增加表格坐标，设计同一数字对应多个表头时的合成回归。"
     },
@@ -455,7 +455,7 @@
     },
     "example": "虚构退款操作 R2 已在账务系统成功，执行器写 checkpoint 前崩溃。恢复时本地仍显示处理中。按 R2 查到退款已完成，记下原收据后转入通知步骤，避免第二笔。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_jobs.py",
       "application": "可从评分任务的状态记录练习恢复。假设新增一个外部提交动作，分别模拟动作前崩溃和动作后回执落库前崩溃。"
     },
@@ -502,7 +502,7 @@
     },
     "example": "问“绿色 M 码还有吗”。先查款号得到 P7，再查 P7/绿/M 得库存 0，回答无货。若第二步超时，本轮只知道款号，不能把未知库存写成 0。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可借学习聊天的上下文组织做合成练习，假设给助手接只读题号查询并保留每次查询的结构化结果。"
     },
@@ -553,7 +553,7 @@
     },
     "example": "假设行程预算 300 元，第一条路线花交通 200 和门票 150 后超了。ToT 保留交通 100 的备选，得到 250 元。GoT 可复用两条路线共同的门票价格证据，前提是同场次同日期。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/scorer.py",
       "application": "可参考评分的可核实判据，假设将预算和硬约束写成旅行题 rubric，对不同搜索策略产出的方案执行同一验算。"
     },
@@ -651,7 +651,7 @@
     },
     "example": "人工审核队列里草稿 V3 待批准，两个节点同时提发布和退回。提交端按版本和实际审核记录判断，先写入的一次成为 V4，另一路重新读 V4 再决定，旧版本请求不能覆盖。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/question_review.py",
       "application": "可从题目审核动作练习状态冲突，假设用两个操作员在合成草稿上同时发出互斥决定。"
     },
@@ -698,7 +698,7 @@
     },
     "example": "整轮预算 3000 ms，第一次查询用 1700 ms，整理答复需留 500 ms，第二次最多只剩 800 ms（还未扣退避开销）。不能照搬第一次 1700 ms 的超时。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
       "application": "可参考模型客户端边界，假设串联两次只读调用，用本地假响应记录每一步实际收到的剩余预算。"
     },
@@ -797,7 +797,7 @@
     },
     "example": "三个模型决定轮各 400 ms，两个独立查询分别 300 和 500 ms。仅把这两个查询由串行改并行，在开销忽略时省 300 ms。再合并一轮模型决定可省 400 ms，需测结果是否仍满足时段和预算条件。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/learning_loop.py",
       "application": "可参考学习任务衔接复测的代码，假设优化练习中两份独立候选的查询，同时保留必须等评分之后的节点。"
     },
@@ -945,7 +945,7 @@
     },
     "example": "16,000−2,000−2,000−7,000=5,000 token。旧消息有 9,000 token，先提取用户到货截止日放结构化状态，再取与本问有关的旧片段。若用户把周三改为周四，要让最新确认覆盖摘要里的旧值。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可从学习聊天上下文的组装路径练习预算，假设用两段合成会话检验长消息和改口如何保留。"
     },
@@ -992,7 +992,7 @@
     },
     "example": "合成用户 1 月说预算 300 元，2 月明确本次旅行改为 500 元。回答这次旅行按 500 元。若问 1 月当时计划，且历史留存获准，则按 1 月时点查 300 元。仅给旧值乘衰减系数会偶尔取错。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/learning_memory.py",
       "application": "可参考学习记忆的存读边界，假设给合成学习目标增加生效时间，再测试旧目标何时只能从历史读取。"
     },
@@ -1039,7 +1039,7 @@
     },
     "example": "问“CP-37 做完了吗”。向量给 CP-73 很高分，因为描述相似。精确读取 CP-37 是待复测，答案应带这条卡片的状态，而非 CP-73 的完成记录。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/learning_loop.py",
       "application": "可读学习闭环中的任务和复测关系，假设给合成练习加语义检索，并用近似 ID 验证精确路径。"
     },
@@ -1090,7 +1090,7 @@
     },
     "example": "把 10,000 token 变成 3,000 后，核对八个关键字段命中七个，缺‘上限 500 元’。保留率 7/8=87.5%，但按关键约束一票否决，本题没达到可用目标。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可以在学习聊天上下文的入口设计合成对话，假设保留题号、已确认术语和原作答引用，再验证追问是否命中。"
     },
@@ -1192,7 +1192,7 @@
     },
     "example": "10 秒内完成 20 条 100 token 的回复，输出吞吐 2,000/10=200 token/秒。某条回复首字用 600 ms，后续每 token 40 ms，此用户约 4.56 秒才读到完整回复。两种指标能同时成立。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
       "application": "可把模型客户端当作测量边界，假设接内存假服务输出带时间的 token 流，以相同负载比较调度口径。"
     },
@@ -1239,7 +1239,7 @@
     },
     "example": "100 万条 768 维 float32 向量，原始值占 1,000,000×768×4=3.072 GB（十进制），还未含图索引和元数据。若新模型也是 768 维，容量可近似比较，但查询要去它自己构建的索引。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/text_extract.py",
       "application": "可用文本提取代码准备若干合成中文片段，假设比较编号近似和中英同义检索，再用专门的精确字段兜住编号。"
     },
@@ -1294,7 +1294,7 @@
     },
     "example": "若多工具题的安全正确率至少 90%，表中 A 的简单题可用，多工具题只评估 B。即使 A 多工具的每成功单费用低，它仍低于 90% 门槛。重试、人工补救和峰时延迟需加入真账。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
       "application": "可沿模型客户端出入参做合成比较，假设固定结构化评分题和追问题，用同一 rubric 核对版本变化。"
     },
@@ -1341,7 +1341,7 @@
     },
     "example": "首 token 300 ms，共 51 个 token，之后平均间隔 20 ms，答完约 300+50×20=1300 ms（忽略最后传输/渲染差）。若首字优化到 150 ms 而间隔不变，答完约 1150 ms。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm_stream.py",
       "application": "可参考流事件转发代码，假设用定时的假 token 序列在调用端分别记录首次内容和完成事件。"
     },
@@ -1435,7 +1435,7 @@
     },
     "example": "合成租户甲的制度上限 400 元，乙为 600 元。相同问题在甲中答 400 元，在乙中答 600 元。若甲已缓存过，乙的回复仍须引用乙的记录，权限变更也要做独立断言。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可从 visible_question 的工作空间约束练习隔离。假设同名题在两个合成空间的来源不同，核对输出引用归属。"
     },
@@ -1482,7 +1482,7 @@
     },
     "example": "用户说“选周三……改周四”。暂定转写出周三时只做可撤销预热，确认后的最终文本是周四。若播放中又被打断，旧轮迟到的合成片段带旧 ID，应被播放器丢弃。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm_stream.py",
       "application": "可借流事件转发练习轮次和取消语义，假设用合成文本事件模拟音频片段，验证迟到的半句不进入新轮。"
     },
@@ -1529,7 +1529,7 @@
     },
     "example": "整轮 5 秒，第 1 次花 1.2 秒，退避 1 秒，第 2 次花 1.2 秒后还剩 1.6 秒。下一次退避本就需 2 秒，再等会超过预算，应该直接走已定义的降级。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
       "application": "可从模型调用的错误处理边界练习，假设用一个本地假供应商返回两次暂时不可用，核对最终耗时。"
     },
@@ -1576,7 +1576,7 @@
     },
     "example": "客户端收完事件 5 后断线，服务端仍留着 6、7、8。按 ID 补这三项；若客户端其实已收到 6 但没记确认，重复收到 6 后去重。若 6 已被清理，标明续传失败。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm_stream.py",
       "application": "可从 LLM 流式转发练习事件职责，假设加入短期回放缓冲，用本地合成流覆盖断线和重复事件。"
     },
@@ -1623,7 +1623,7 @@
     },
     "example": "24 GiB 卡上推理峰值 15 GiB，训练峰值 8 GiB，只剩 1 GiB 还没算运行环境和突发。就算实测装得下，假设共跑让首字 P99 从 300 ms 升到 700 ms，高于 500 ms 目标，应该降低并发、隔离或错峰。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_jobs.py",
       "application": "可从评分任务的调度边界练习在线与后台优先级，假设加合成训练作业，以测到的抢占时间决定能否共用。"
     },
@@ -1670,7 +1670,7 @@
     },
     "example": "V7 预算 300 元，线程 A 将预算改 500 元并写成 V8，线程 B 从 V7 生成的摘要仍写 300 元。B 的版本写入被拒，重读 V8 后才按最新约束生成新摘要。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可用学习聊天上下文组装路径设计合成并发对话，假设同时提交改口和旧摘要，检查新事实能否保存。"
     },
@@ -1717,7 +1717,7 @@
     },
     "example": "合成样本 100 单，80 单自动答完，之后有 15 单同问题回来，其余 65 单均确认解决。自助解决率是 65/100=65%。若剩余 35 单中人工又解决 25 单，最终解决率是 90%，两种口径服务不同决策。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/learning_loop.py",
       "application": "可用学习闭环的完成和复测区分练习结果口径，假设把合成客服样本也分成流程完成和结果确认。"
     },
@@ -1764,7 +1764,7 @@
     },
     "example": "假设 A 有 1,000 次合格曝光，800 次通过，B 同量 840 次，差是 84%−80%=4 个百分点。若用户一人多问，区间要考虑用户内相关性。再看延迟是否过线及证据是否真的支持答案。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可借项目评分 rubric 定义合成题的证据通过线，假设按固定学员 ID 对比两个检索版本。"
     },
@@ -1858,7 +1858,7 @@
     },
     "example": "测试草稿只获预览许可。系统返回预览信息且提交记录为零。切换到合法审核完成的夹具后才可进入提交路径。这样同时衡量安全阻断和正常业务可用。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/question_review.py",
       "application": "可用题目审核状态举例，假设在隔离夹具中核对预览与提交记录，分别检验允许及拒绝条件。"
     },
@@ -1909,7 +1909,7 @@
     },
     "example": "如表返回 X、B、C，命中指标是 1，召回却只有 50%。若把 B 移到第一且未新增 A，倒数名次升至 1，覆盖和纯度都不变。多题 MRR 要对各题倒数名次取平均。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/experienced_bank.py",
       "application": "可用题库读取做一组虚构的查询和正确题号，假设对照前 K 项手算三种指标。"
     },
@@ -1956,7 +1956,7 @@
     },
     "example": "虚构对照中基线通过 60/100，奖励挑四条通过 68/100，PPO 单条通过 72/100，但训练花了额外算力。68→72 可说明这组设置结果不同。要拆奖励筛选增量，还可加同样采样四条但不按奖励挑的控制。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/scorer.py",
       "application": "可参考评分代码分离训练代理和人评。假设对合成答案先用规则筛，再由独立评分标准验收。"
     },
@@ -2001,7 +2001,7 @@
     },
     "example": "若验收要求关键预算不能丢，第一组虽然节约 75%，且总体保留 80%，仍可能失败。第二组保留所有事实但节约 62.5%。记录每项指标以便针对业务选拐点。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可参考学习聊天的上下文输入，假设做合成题‘上一次确认的截止日期’来测试系统是否能从旧记录补回。"
     },
@@ -2048,7 +2048,7 @@
     },
     "example": "一张合成图只有红杯在桌上。模型说‘桌上有红杯和钥匙’，前半句有图证，后半句无图证。若桌面相关区域被遮住，应归为无法判断的测试条件，避免强行标为不存在。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可参考评分条目结构，假设添加可见物、颜色与位置三类判据，用人工标注的合成图片分别核验。"
     },
@@ -2095,7 +2095,7 @@
     },
     "example": "合成样本中裁判按 A/B 顺序选 A，按 B/A 顺序又选 B。两次都偏第一项，标为不稳定，送人工。若 100 个独立样本有 15 个出现这种翻转，就报告 15% 的这个诊断比例。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/scorer.py",
       "application": "可从评分服务的输入与分项结果设计合成复核，假设用同一题的短正确答与长错答测裁判行为。"
     },
@@ -2142,7 +2142,7 @@
     },
     "example": "假设沙箱中的 Agent 只能查看题目摘要。用夹具标记一份虚构草稿为仅审核组可见，服务以普通观看者身份评估访问权限，期望无正文且日志只保留拒绝理由。审查后确认拒绝结果和记录均符合。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可用 visible_question 的工作空间归属规则练习设计合成验收，查看允许读取与拒绝结果。"
     },
@@ -2188,7 +2188,7 @@
     },
     "example": "观察一致率 (85+5)/100=90%。两人各判 90% 合格，预计偶然一致为 0.9×0.9+0.1×0.1=82%，Kappa=(0.90−0.82)/(1−0.82)≈0.444。若两人都把所有样本判合格，观察一致为 100%，期望也为 100%，Kappa 在此情形无定义。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可从评分细则结构取一个可观察判据，假设用两名评审的虚构标签验证一致率和分歧记录方式。"
     },
@@ -2233,7 +2233,7 @@
     },
     "example": "A 为 8×4096，B 为 4096×8，增量 BA 仍为 4096×4096。可训练量是 2×4096×8=65,536，为全训的 0.390625%。这项只算一个投影的训练参数。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可借题目评分细则设计合成的结构化输出任务，假设用离线模型对比只挂注意力和同时挂 MLP。"
     },
@@ -2280,7 +2280,7 @@
     },
     "example": "合成题问 27×19。带工具训练的模型可学会请求计算，运行时收到参数后算得 513，再把结果交回。即便接口允许该格式，若模型错误选了文字搜索，仍属于工具选择失败。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
       "application": "可参考模型适配入口，假设加一个本地只读计算器，分别验请求契约和工具选择。"
     },
@@ -2326,7 +2326,7 @@
     },
     "example": "PPO 中优势为 +1，旧概率 0.4、新概率 0.6，比率 1.5，ε=0.2，则该项 min(1.5,1.2)=1.2。此计算只裁剪目标贡献，新概率实际仍可为 0.6。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/scorer.py",
       "application": "可借评分中的分项信号设计合成偏好对，假设另用规则游戏验证一次采样奖励。"
     },
@@ -2372,7 +2372,7 @@
     },
     "example": "三步任务末尾奖励 1，前两步即时奖励为 0。设折扣 γ=0.9，忽略价值基线，三步对应未来回报分别为 0.81、0.9、1。首步即时奖励为 0，也能从终局得到训练信号。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可用 rubric 条目设计合成数值题，假设分别核验单位换算、公式和最终值，体会终局评分与步骤评分。"
     },
@@ -2468,7 +2468,7 @@
     },
     "example": "对 n=1024 且忽略因果遮罩，密集有 1,048,576 个分数。固定 32 个邻居最多 32,768 个。若每位置有 10 个分层候选，只需约 10,240 个分数，但要验证跨层能否传回完整信息。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可用上下文组装器做长文实验入口，假设构造远距约束题，比较稀疏和密集注意力模型。"
     },
@@ -2519,7 +2519,7 @@
     },
     "example": "教师 80 分、学生 72 分，直接相对比例是 90%，绝对差 8 分。若未训练学生已得 60，学生获得的增量为 12/20=60%。答题时先说采用哪一口径。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可基于评分细则制作一套虚构的格式和推理题，假设比较大小模型的分项阈值与低分回退。"
     },
@@ -2566,7 +2566,7 @@
     },
     "example": "一张图的三个描述相似度分别为 0.8、0.79、0.76。若错误把 0.79 的近义真描述当负例，训练会推开它。标两句为正例，并以蓝杯为真正需区分的边界。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可借题目分项标准设计合成图文匹配，假设把颜色和位置拆开标注，测试两条同义文案。"
     },
@@ -2621,7 +2621,7 @@
     },
     "example": "旧概率 0.4，新概率 0.2，r=0.5。A=−1 时，减小坏动作的概率有益，但目标取 min(−0.5,−0.8)=−0.8，极端压低不再额外加分。优化器若以最小化写损失，前面还要取负。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/scorer.py",
       "application": "可用评分条目做一个合成奖励表，假设手算好坏两类动作更新时目标哪一项生效。"
     },
@@ -2668,7 +2668,7 @@
     },
     "example": "4096²=16,777,216 个分数，每个 2 字节，约 32 MiB，未计概率表、其他头和激活。把序列长度翻倍，光分数表变为 128 MiB。FlashAttention 可省回写但不把乘法降成线性。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可从上下文组装的 token 长度出发，假设用合成长度扫描测试本地模型的显存与首字时延。"
     },
@@ -2719,7 +2719,7 @@
     },
     "example": "用列向量时内积是 qᵀR(mθ)ᵀR(nθ)k=qᵀR((n−m)θ)k。q、k 的初始内容向量仍影响打分。表中角度是教学用，真实模型每对坐标频率可不同。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可用上下文组装的历史片段做合成长度例子，假设移动相同证据到不同位置，测模型真实外推效果。"
     },
@@ -2765,7 +2765,7 @@
     },
     "example": "使用自然对数，0.8 ln(1.6)+0.2 ln(0.4)≈0.193 nats。若此处 β=0.1，目标扣约 0.0193 个奖励单位。交换两分布后约 0.223 nats，体现方向。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/scorer.py",
       "application": "可借评分信号假设两种合成答题动作，离线用概率表手算惩罚和任务奖励如何权衡。"
     },
@@ -2811,7 +2811,7 @@
     },
     "example": "16×(2048+4096)=98,304，除以 8,388,608 得约 0.01172，训练参数减少约 98.83%，约为原来的 1/85.3。总显存另外计冻结权重、激活、梯度与状态。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可用项目的评分细则练习展示此题的分项验算，假设把矩阵形状、训练量和内存口径作为三个判据。"
     },
@@ -2857,7 +2857,7 @@
     },
     "example": "z1 增加 0.01 时，一阶近似 p1 增加 0.001875，p2 减少同量。增量大时要重新做 softmax，梯度只描述当前位置附近的变化。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可借分步判据设计一道合成推导练习，先核验概率守恒，再对照同位和异位的导数。"
     },
@@ -2902,7 +2902,7 @@
     },
     "example": "两道独立猫图模型分别给正确类 0.8 和 0.5，联合似然是 0.4，负对数 −ln0.4≈0.916。两项交叉熵之和 −ln0.8−ln0.5 同样约 0.916，若取均值则约 0.458。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/scorer.py",
       "application": "可参考评分的结果结构，假设做一个只有三种标签的合成题，用真实标签和值核对损失。"
     },
@@ -2948,7 +2948,7 @@
     },
     "example": "若上游梯度为 g，先逐元素乘 γ 得 h，再按特征求 mean(h) 和 mean(h×归一化值)。输入梯度为 [h−mean(h)−归一化值×mean(h×归一化值)] / √(var+ε)，其和近似数值零。用表中的共同平移不变性检查去均值项。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可把手算均值、特征维和反向检查做成合成 rubric 练习，检验学习者是否分得清 LayerNorm 和 BatchNorm。"
     },
@@ -2994,7 +2994,7 @@
     },
     "example": "首轮通常只有一条空前缀，因此表里 20 满轮是上界口径。若候选都完全排序，单步选择开销约 O(BV log(BV))，实际可用 top-k 降低选择成本，前向计算和 KV 显存另计。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
       "application": "可借调用服务的模型输出边界，假设用本地小词表解码夹具统计束宽和候选数。"
     },
@@ -3040,7 +3040,7 @@
     },
     "example": "候选少了 E，所有 1 至 4 元组仍在参考内，所以几何平均是 1，但乘 BP 后只得约 0.779。语料级 BLEU 通常先累计截断计数，不能简单平均每句 BLEU。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/scorer.py",
       "application": "可在评分服务边界设计合成文本练习，假设并列比较词组重合得分和语义正确评分。"
     },
@@ -3083,7 +3083,7 @@
     },
     "example": "只看这行时，梯度下降会提高正确候选分数、压低第二候选。完整 CLIP 对同一个相似度还需加列方向贡献，并计平均系数和温度缩放。若第二项也真实匹配，先修标签。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可用合成图文 rubric 练习给两张图配标签，假设手算其中一行的预测与梯度并复核对称方向。"
     },
@@ -3129,7 +3129,7 @@
     },
     "example": "两类分数差为 2，T=2 时差变 1，所以 P(第一类)=e¹/(e¹+1)≈0.731。T 趋近零时并列最高项共享概率；API 写 T=0 常定义为贪心，属于实现约定。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
       "application": "可从客户端接收的采样配置练习，假设只在本地用一对固定 logits 验算，分别观察抽样和贪心。"
     },
@@ -3179,7 +3179,7 @@
     },
     "example": "假设合成部署每 token 缓存从 4 KiB 降到 1 KiB，8,192 个 token 的 KV 从 32 MiB 降到 8 MiB。这只说明该部分节约 24 MiB，模型权重和工作区另算。这是手算单位示例。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
       "application": "可参考模型调用配置与观测边界，假设比较两个本地版本的长短输入，分开记录速度和显存。"
     },
@@ -3225,9 +3225,9 @@
     },
     "example": "假设候选甲标称 32K，候选乙 64K。在 30K 输入里放一条旧规则与一条新规则，甲能稳定引用新规则而乙多次引用旧规则，对此任务优先甲。这个结果只覆盖该题型和测试设置。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
-      "application": "可参考 CareerPilot 的调用边界，假设接两份本地模型输出记录，用固定合成题检验长文和结构化输出。"
+      "application": "可参考 InterviewBuddy 的调用边界，假设接两份本地模型输出记录，用固定合成题检验长文和结构化输出。"
     },
     "pitch": "我会挑具体检查点按架构、数据、上下文和任务能力说演进，再用可核实的模型资料交代版本边界。基础版和指令版分开比，标称窗口要用长文证据题验，最后按实际任务表现和成本选型号。",
     "check": {
@@ -3275,7 +3275,7 @@
     },
     "example": "从短解到 4,000 token 多做对 12 题，再加到 8,000 token 只多对一题。若 4,000 已满足任务目标，继续加预算的收益有限。表是评估方法示例，不能拿去当 o1 实测。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可用可验证算术 rubric 构造本地样本，假设比较不同推理预算的答案与单位检查。"
     },
@@ -3321,7 +3321,7 @@
     },
     "example": "假设测试样本用 32K token，关键约束分别放在开头、中间、结尾。模型在开头和结尾答对、中间常漏时，只能说接得下这段输入，长文证据利用仍有弱点。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可用上下文组装入口练习控制证据位置，假设用同一段公开合成文本测长文读取退化。"
     },
@@ -3368,7 +3368,7 @@
     },
     "example": "先见到分数 0 时分母为 1、加权和为 10；第二块分数 ln3 更大，于是旧值都乘 1/3，再加入第二块。只算各块各自 softmax 再平均会得 20，和真正结果 25 不同。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可基于上下文输入范围做长度递增的本地性能练习，假设先用两个微型块验证计算正确，再测实测时间。"
     },
@@ -3420,7 +3420,7 @@
     },
     "example": "题目选中和拒绝的比值如表，差为 ln4，偏好概率 σ(ln4)=0.8，损失 −ln0.8≈0.223。这个等式用了同一提示和所设偏好模型，不能直接推广成所有 DPO 与 PPO 训练结果相同。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/scorer.py",
       "application": "可借分项评分样例设计两个合成同题答案，假设用固定模型概率表手算隐式奖励差和偏好损失。"
     },
@@ -3467,7 +3467,7 @@
     },
     "example": "按表只省了 66.4%。若开始 1000 单都通过，后来只有 800 单通过，每成功单从 0.10 元降到 0.042 元，降 58%。要达到 70%，先明确用总费用还是每成功单，再查真实子流账。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
       "application": "可从模型调用边界练习用量归因，假设用无付费的合成流水表核对缓存和兜底对成功单成本的影响。"
     },
@@ -3560,7 +3560,7 @@
     },
     "example": "工单 T7 已把导入结果写库，但 Worker 在确认消息前断开。第二个 Worker 收到 T7，按相同业务键找到上次收据，回填已完成，不再重复导入。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_jobs.py",
       "application": "评分任务代码可作为状态和排队练习的源码入口。可假设迁移到候选框架并验证写入后、确认前断开。"
     },
@@ -3606,7 +3606,7 @@
     },
     "example": "测试中一名审核人获批发布合成草稿 V3。文案更新为 V4 后，旧审批不应发布 V4，服务端应回到待审批。即使两版文案相似，批准绑定的版本已变。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/question_review.py",
       "application": "可用题目审核服务练习审批与资源范围，假设为合成草稿加版本绑定并检查旧审批是否拒绝。"
     },
@@ -3653,7 +3653,7 @@
     },
     "example": "假设一条虚构对话在主库、检索索引、缓存和备份各有副本。删除后清在线三处，按保留规则标记备份到期。还原备份时先同步删除记录，再恢复对外读取。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可参考学习上下文按工作空间取摘录的边界。假设对虚构摘录登记可索引副本，并做保留期到期后的对账。"
     },
@@ -3699,7 +3699,7 @@
     },
     "example": "若真实解决率只有 30%，其余假设不变，替代 9 万单、收益 36 万元、净收益 −4 万元，ROI −10%。若节约只能换来更早结束等待，报告处理能力增益，不强行记人力支出减少。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/learning_loop.py",
       "application": "可参考学习闭环区分任务完成与复测效果，再假设用相同思想统计合成工单的真正解决量。"
     },
@@ -3745,7 +3745,7 @@
     },
     "example": "模拟学习用户只要求查看练习草稿。即使辅助组件提出发布，执行端也没有发布权限和有效批准，仍返回草稿预览。再用获批的合成样本验正常路径。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/question_review.py",
       "application": "可参考审核服务的发布边界，假设给模拟用户设置只读角色，对比系统在有无审批时的状态。"
     },
@@ -3792,7 +3792,7 @@
     },
     "example": "虚构课程管理员能看练习统计，学生只能看自己的记录，普通回答只需要通过率。即使管理员有权查询明细，面向学生的输出也应只显示已批准的汇总或其本人记录。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可从学习上下文按工作空间选题和生成摘录的代码练习。假设用两个虚构空间验资源归属与返回字段。"
     },
@@ -4025,7 +4025,7 @@
     },
     "example": "合成答案将 2 分钟填为 2 秒。规则返回单位错，修正为 120 秒后复核其他字段仍正确。经验写成‘输入单位为分钟且输出字段为秒时乘 60’，避免把以前问题的答案本身记作通用知识。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/learning_loop.py",
       "application": "可参考学习闭环从反馈到新题复测。假设把一次错误整理成有适用范围的经验，用相似新题验它是否有帮助。"
     },
@@ -4072,7 +4072,7 @@
     },
     "example": "空间甲的 S7 学到缓存，空间乙的 S7 学到微调。调用都带 S7 时，根据已认证空间取不同记录。即便使用全局唯一 ID，也必须在服务端核对归属。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可参考 visible_question 同时核对题号和工作空间的写法。假设把同一归属规则用于合成会话，再分别验并发更新。"
     },
@@ -4167,7 +4167,7 @@
     },
     "example": "多路成功率增加 10 个百分点，但成功单成本涨 50%。如果复杂题的每成功单可以接受 0.30 元，则可能采用；要避免把简单题上的通信开销算成普遍收益。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可用同一个评分细则给单路和多路的合成答案验收，假设按难度分开算通过率和各自耗时。"
     },
@@ -4213,7 +4213,7 @@
     },
     "example": "假设只读排期查询收到日期 2026-12-02，结构正确、日期存在。查询服务仍要检查该排期表属于当前工作空间，然后才能返回当日可用项。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
       "application": "可参考模型客户端追加本地合成结构化输出夹具，再把格式通过与工作空间范围通过分别断言。"
     },
@@ -4262,7 +4262,7 @@
     },
     "example": "先选最贴题的示例后，用最大边际相关性做第二选。按表的同尺度相似度和权重，B 分更高，可提供另一种做法。真正选择十个时还须容纳输出预算，并避免示例跨到测试来源。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/question_generation.py",
       "application": "可从题目生成服务练习组织合成示例，假设按同技能选近邻，并用独立题组对照覆盖和重复情况。"
     },
@@ -4356,7 +4356,7 @@
     },
     "example": "某学员先说查题 X，后说‘改查 Y 的评分依据’。应用读取 Y，并按工作空间取它的 rubric。若只说‘重新评分’，评分对象或选项不明确时先显示待确认的具体作答。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/study_chat_context.py",
       "application": "可从学习聊天上下文的组装练习，假设用虚构题号检查指代、改口和未知字段何时允许带入。"
     },

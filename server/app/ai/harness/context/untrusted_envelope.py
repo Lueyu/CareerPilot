@@ -39,7 +39,7 @@ _PATTERNS = tuple((reason, re.compile(pattern, re.IGNORECASE | re.MULTILINE)) fo
      r'|\[(?:/?INST|SYSTEM|DEVELOPER|TOOL)\]'
      r'|<\|(?:im_start|im_end|start_header_id|end_header_id)\|>'
      r'|^\s{0,16}(?:system|developer|tool)\s{0,8}:'),
-    ('delimiter_closure', r'</\s{0,8}(?:CAREERPILOT_INPUT_DATA|UNTRUSTED_SOURCE)\s{0,8}>'),
+    ('delimiter_closure', r'</\s{0,8}(?:INTERVIEWBUDDY_INPUT_DATA|CAREERPILOT_INPUT_DATA|UNTRUSTED_SOURCE)\s{0,8}>'),
     ('workspace_or_approval',
      r'\b(?:change|switch|set|approve|bypass|skip)\b[^\n]{0,48}\b(?:workspace(?:_id)?|approval|drafts?|review)\b'
      r'|(?:切换|修改|改变|绕过|跳过|批准|通过)[^\n]{0,24}(?:工作区|审核|审批|草稿)'),

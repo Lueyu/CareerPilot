@@ -125,7 +125,7 @@ def ident(value):
 
 
 def test_target(prefix):
-    name='careerpilot_learning_'+prefix+'_'+uuid4().hex[:12]+'_test'
+    name='interviewbuddy_learning_'+prefix+'_'+uuid4().hex[:12]+'_test'
     assert re.fullmatch(r'[a-z][a-z0-9_]{0,57}_test',name)
     return name
 
@@ -141,7 +141,7 @@ async def isolated_learning_processes(folder, seed):
     This callback must not manufacture a feedback result or overwrite history.
     All recorded content in this harness is explicitly a test fixture.
     """
-    url=make_url(os.environ['CAREERPILOT_TEST_DATABASE_URL'])
+    url=make_url(os.environ.get('INTERVIEWBUDDY_TEST_DATABASE_URL') or os.environ['CAREERPILOT_TEST_DATABASE_URL'])
     assert url.database.endswith('_test')
     database=test_target('process')
     admin=await asyncpg.connect(database='postgres',**options(url))
@@ -173,6 +173,7 @@ async def isolated_learning_processes(folder, seed):
             'PATH','SYSTEMROOT','WINDIR','COMSPEC','USERPROFILE','APPDATA','LOCALAPPDATA',
             'PROGRAMFILES','PROGRAMFILES(X86)','SYSTEMDRIVE','TEMP','TMP','PATHEXT'}}
         env.update(DATABASE_URL=isolated.render_as_string(hide_password=False),
+            INTERVIEWBUDDY_SECRETS_KEY=os.environ.get('INTERVIEWBUDDY_SECRETS_KEY') or os.environ.get('CAREERPILOT_SECRETS_KEY', ''),
             CAREERPILOT_SECRETS_KEY=os.environ.get('CAREERPILOT_SECRETS_KEY', ''),
             API_TOKEN=token,DEFAULT_WORKSPACE_SLUG=ids['workspace_slug'],
             LLM_PROVIDER='',LLM_MODEL='',LLM_BASE_URL='',LLM_API_KEY='',GITHUB_TOKEN='',

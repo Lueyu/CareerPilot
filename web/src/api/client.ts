@@ -1,7 +1,7 @@
 import { t } from '../i18n';
 import { SeedApiError, type createWorkspaceApi } from '../seed/api';
 
-// CareerPilot API client — 后端 FastAPI (127.0.0.1:8000)
+// InterviewBuddy API client — 后端 FastAPI (127.0.0.1:8000)
 // 认证: X-Api-Token; 工作空间: X-Workspace (默认 personal)
 
 import {
@@ -288,8 +288,8 @@ export function normalizeError(input: unknown, fallbackMessage?: string): Struct
       category: 'network',
       title: isEn ? 'Cannot reach local backend' : '无法连接到本地后端服务',
       message: isEn
-        ? 'Could not reach the CareerPilot backend server. Please check whether the local API is running.'
-        : '无法连接到 CareerPilot 后端服务，请检查本地 API 服务是否已启动或端口是否可达。',
+        ? 'Could not reach the InterviewBuddy backend server. Please check whether the local API is running.'
+        : '无法连接到 InterviewBuddy 后端服务，请检查本地 API 服务是否已启动或端口是否可达。',
       hint: isEn
         ? 'Confirm the API process is listening and refresh the page.'
         : '请确认后端服务进程仍在运行，排查代理或端口占用后重试。',

@@ -149,7 +149,7 @@ export function feedbackDeliveryChannel(value: unknown): 'inbox' | 'email' {
   return 'email';
 }
 
-const repository = 'https://github.com/Lueyu/CareerPilot';
+const repository = 'https://github.com/Lueyu/InterviewBuddy';
 export const feedbackForkUrl = repository + '/fork';
 
 export function feedbackCompareUrl(owner: string, branch: string): string | undefined {

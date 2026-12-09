@@ -118,7 +118,7 @@ async function check({ base, registered, width }) {
     assert.equal(await quick.evaluate(el => el === document.activeElement), true);
     if (width <= 760) {
       const menu = page.getByRole('button', { name: '菜单', exact: true });
-      const drawer = page.getByRole('dialog', { name: 'CareerPilot 导航' });
+      const drawer = page.getByRole('dialog', { name: 'InterviewBuddy 导航' });
       await menu.click();
       await drawer.getByRole('link', { name: '设置与工作空间' }).click();
       await drawer.waitFor({ state: 'hidden' });
@@ -167,7 +167,7 @@ async function check({ base, registered, width }) {
     await page.keyboard.press('ArrowRight');
     assert.equal(await dialog.getByRole('tab', { name: '发起 PR' }).getAttribute('aria-selected'), 'true');
     assert.equal(await dialog.getByRole('link', { name: 'Fork 仓库' }).getAttribute('href'),
-      'https://github.com/Lueyu/CareerPilot/fork');
+      'https://github.com/Lueyu/InterviewBuddy/fork');
     await dialog.getByLabel('GitHub 用户名').fill('synthetic-user');
     const branch = dialog.getByLabel('包含改动的分支');
     await branch.fill('refs//bad');
@@ -175,10 +175,10 @@ async function check({ base, registered, width }) {
     await branch.fill('feature/中文');
     const github = dialog.getByRole('link', { name: '前往 GitHub' });
     assert.equal(await github.getAttribute('href'),
-      'https://github.com/Lueyu/CareerPilot/compare/dev...synthetic-user:feature%2F%E4%B8%AD%E6%96%87?expand=1');
+      'https://github.com/Lueyu/InterviewBuddy/compare/dev...synthetic-user:feature%2F%E4%B8%AD%E6%96%87?expand=1');
     await dialog.getByLabel('GitHub 用户名').fill('lueyu');
     assert.equal(await github.getAttribute('href'),
-      'https://github.com/Lueyu/CareerPilot/compare/dev...feature%2F%E4%B8%AD%E6%96%87?expand=1');
+      'https://github.com/Lueyu/InterviewBuddy/compare/dev...feature%2F%E4%B8%AD%E6%96%87?expand=1');
     assert.equal(await github.getAttribute('rel'), 'noreferrer');
     await dialog.getByRole('button', { name: '关闭' }).click();
     await dialog.waitFor({ state: 'hidden' });

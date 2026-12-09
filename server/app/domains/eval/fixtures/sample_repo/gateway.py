@@ -1,4 +1,4 @@
-"""Sample Payment Gateway & Saga Coordinator for CareerPilot Eval Golden Seed."""
+"""Sample Payment Gateway & Saga Coordinator for InterviewBuddy Eval Golden Seed."""
 from __future__ import annotations
 
 from dataclasses import dataclass

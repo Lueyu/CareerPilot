@@ -39,13 +39,13 @@ ${log ? `<details><summary>Runner log</summary><pre>${escape(log)}</pre></detail
   }
   return `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CareerPilot local acceptance</title>
+<title>InterviewBuddy local acceptance</title>
 <style>
 body{font:16px/1.55 system-ui,sans-serif;background:#f6f8fa;color:#17202a;margin:2rem auto;padding:0 1rem;max-width:58rem}
 h1,h2{line-height:1.2}h2{font-size:1.18rem}section{background:white;border:1px solid #d8dee4;border-radius:.5rem;margin:1rem 0;padding:0 1rem 1rem}
 code{overflow-wrap:anywhere}pre{overflow:auto;padding:.75rem;background:#f6f8fa}summary{cursor:pointer}
 </style>
-<main><h1>CareerPilot local acceptance</h1>
+<main><h1>InterviewBuddy local acceptance</h1>
 <p>Status <strong>${escape(receipt.status)}</strong> · ${escape(receipt.attempt)}</p>
 <p>Worktree <code>${escape(receipt.workspace ?? 'unavailable')}</code><br>
 Checked commit <code>${escape(receipt.checked_commit ?? 'unavailable')}</code><br>

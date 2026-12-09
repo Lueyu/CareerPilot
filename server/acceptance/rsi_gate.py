@@ -1,4 +1,4 @@
-"""Unified Anti-Fake Offline Evaluation Gate for CareerPilot Agent RSI (M4/M5).
+"""Unified Anti-Fake Offline Evaluation Gate for InterviewBuddy Agent RSI (M4/M5).
 
 Enforces:
 1. `real_llm_only=true`: Rejects `selftest`, `synthetic_transport=True`, or `llm_calls==0`
@@ -23,8 +23,8 @@ import subprocess
 import sys
 from typing import Any
 
-GATE_SCHEMA = "careerpilot.rsi_gate_result.v2"
-BUGFIX_GATE_SCHEMA = "careerpilot.rsi_bugfix_gate_result.v1"
+GATE_SCHEMA = "interviewbuddy.rsi_gate_result.v2"
+BUGFIX_GATE_SCHEMA = "interviewbuddy.rsi_bugfix_gate_result.v1"
 DEFAULT_DEV_DIR = Path(__file__).resolve().parent / "rsi_regression" / "dev"
 DEFAULT_BLIND_DIR = Path(__file__).resolve().parent / "rsi_regression" / "blind"
 DEFAULT_SPEND_LOG = Path(__file__).resolve().parents[2] / ".agent-runs" / "rsi" / "gate_spend.jsonl"
@@ -664,7 +664,7 @@ def run_pytest_targets(targets: Sequence[str], *, cwd: Path) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="CareerPilot Anti-Fake RSI Offline Evaluation Gate")
+    parser = argparse.ArgumentParser(description="InterviewBuddy Anti-Fake RSI Offline Evaluation Gate")
     parser.add_argument("--baseline", type=Path, required=True, help="Baseline live eval JSON report")
     parser.add_argument("--candidate", type=Path, required=True, help="Candidate live eval JSON report")
     parser.add_argument("--primary-metric", type=str, required=True, help="Primary target metric key in metrics{}")

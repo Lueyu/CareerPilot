@@ -1,6 +1,6 @@
 ---
 name: workflow-retro
-description: 当 CareerPilot 的一次本地交付结束、验收遇阻或收到用户反馈，需要复盘选题、实现、验收或技能时使用。
+description: 当 InterviewBuddy 的一次本地交付结束、验收遇阻或收到用户反馈，需要复盘选题、实现、验收或技能时使用。
 ---
 
 # 工作流复盘

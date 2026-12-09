@@ -1,4 +1,4 @@
-"""CareerPilot v5 11 项内置面试与备战 Agent 技能目录、快捷参数契约与系统指令生成器。"""
+"""InterviewBuddy v5 11 项内置面试与备战 Agent 技能目录、快捷参数契约与系统指令生成器。"""
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence

@@ -1,4 +1,4 @@
--- CareerPilot v5: RL Interview Note Curation Decision Traces
+-- InterviewBuddy v5: RL Interview Note Curation Decision Traces
 -- Idempotent migration: safe to run repeatedly via migrate.py and isolated test harness.
 
 CREATE TABLE IF NOT EXISTS curation_decision_traces (

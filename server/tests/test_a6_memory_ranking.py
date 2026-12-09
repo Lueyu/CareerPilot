@@ -245,11 +245,11 @@ def test_single_memory_item_skips_cross_encoder_rerank(monkeypatch):
         id=99,
         workspace_id=1,
         mtype="ProjectDecision",
-        content="用户正在维护 CareerPilot AI 工程面试系统。",
+        content="用户正在维护 InterviewBuddy AI 工程面试系统。",
         source="USER",
         status="ACTIVE",
         freshness="CURRENT",
         confirmed_at=datetime.now(timezone.utc),
     )
-    ranked = rank_memories_hybrid([only], "CareerPilot TTFT 优化")
+    ranked = rank_memories_hybrid([only], "InterviewBuddy TTFT 优化")
     assert len(ranked) == 1 and ranked[0][0].id == 99 and ranked[0][1] > 0.0

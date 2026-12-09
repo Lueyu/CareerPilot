@@ -89,7 +89,7 @@ def main() -> int:
         ("📅 波次时间线", "../../timeline.html"),
         ("🚀 第 3 波 9 讲", "../wave3/index.html"),
     ]
-    project_title = "CareerPilot 第 4 波（工程化纵深与可观测进阶）9 堂通关精讲"
+    project_title = "InterviewBuddy 第 4 波（工程化纵深与可观测进阶）9 堂通关精讲"
     pack_soul = (
         "第 4 波把前三波立住的 RAG/Agent/Memory 底座彻底打造成可上线、抗崩溃、可观测、能算账的生产级 AI 系统："
         "4-A 前缀与批改双层缓存 + 并发取证压低成本与 TTFT；"
@@ -119,7 +119,7 @@ def main() -> int:
         pack_soul=pack_soul,
         pack_reassurance=pack_reassurance,
         roadmap_svg=ROADMAP_SVG,
-        roadmap_caption="CareerPilot 第 4 波 4 条并进轨道 · 9 项工程化纵深改造与真实基准量化成果总览",
+        roadmap_caption="InterviewBuddy 第 4 波 4 条并进轨道 · 9 项工程化纵深改造与真实基准量化成果总览",
         extra_nav_links=extra_nav,
     )
     hub_path = args.out_dir.resolve() / "index.html"

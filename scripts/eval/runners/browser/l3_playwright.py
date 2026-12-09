@@ -15,13 +15,17 @@ BROWSER_SCRIPT = Path(__file__).resolve().with_name("l3_browser.mjs")
 def resolve_web_url(target: str, backend_base_url: str, explicit_web_url: str | None = None) -> str:
     if explicit_web_url and explicit_web_url.strip():
         return explicit_web_url.strip().rstrip("/")
-    env_url = os.environ.get("CAREERPILOT_WEB_URL", "").strip()
+    env_url = (os.environ.get("INTERVIEWBUDDY_WEB_URL") or os.environ.get("CAREERPILOT_WEB_URL") or "").strip()
     if env_url:
         return env_url.rstrip("/")
     if target == "ecs":
         return backend_base_url.rstrip("/")
     # Local Vite default if running, otherwise fallback to backend URL if static assets served
-    return os.environ.get("CAREERPILOT_LOCAL_WEB_URL", "http://127.0.0.1:5173").rstrip("/")
+    return (
+        os.environ.get("INTERVIEWBUDDY_LOCAL_WEB_URL")
+        or os.environ.get("CAREERPILOT_LOCAL_WEB_URL")
+        or "http://127.0.0.1:5173"
+    ).rstrip("/")
 
 
 def run_l3_inspection(
@@ -65,6 +69,7 @@ def run_l3_inspection(
 
     env = os.environ.copy()
     if owner_token:
+        env["INTERVIEWBUDDY_OWNER_TOKEN"] = owner_token
         env["CAREERPILOT_OWNER_TOKEN"] = owner_token
     env["PYTHONIOENCODING"] = "utf-8"
 

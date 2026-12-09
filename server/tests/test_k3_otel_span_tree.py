@@ -137,7 +137,7 @@ async def test_k3_otel_span_tree_hierarchy_otlp_and_observatory_endpoints(
         assert spans_by_name["gen_ai.chat · Round 2"]["attributes"]["gen_ai.usage.cached_tokens"] == 1786
         assert spans_by_name["tool.read_file"]["depth"] == 2
         assert spans_by_name["tool.read_file"]["parent_span_id"] == llm_r2.otel_span_id
-        assert spans_by_name["gen_ai.chat · Retry"]["attributes"]["careerpilot.self_healed"] is True
+        assert spans_by_name["gen_ai.chat · Retry"]["attributes"]["interviewbuddy.self_healed"] is True
 
         otlp_res = await client.get(f"/api/v1/observatory/traces/{tr.id}/otlp", headers=headers)
         assert otlp_res.status_code == 200
@@ -329,7 +329,7 @@ async def test_k3_runtime_study_chat_emits_live_span_tree_with_react_and_healed_
 
     healed_spans = [s for s in inline_spans if s["status"] == TraceSpan.STATUS_HEALED]
     assert len(healed_spans) == 1
-    assert healed_spans[0]["attributes"].get("careerpilot.self_healed") is True
+    assert healed_spans[0]["attributes"].get("interviewbuddy.self_healed") is True
 
     # Verify DecisionRecord links back to persisted runtime Trace & /observatory APIs work
     async def override_db():
@@ -558,13 +558,13 @@ async def test_k5_otlp_calibration_all_7_battle_spans_and_push_http(
 
     otlp = export_trace_otlp(tr, tr.spans)
     res_attrs = {a["key"]: a["value"] for a in otlp["resourceSpans"][0]["resource"]["attributes"]}
-    assert res_attrs["service.name"] == {"stringValue": "careerpilot-server"}
+    assert res_attrs["service.name"] == {"stringValue": "interviewbuddy-server"}
     assert "service.version" in res_attrs
-    assert res_attrs["careerpilot.trace.short_code"] == {"stringValue": tr.short_code}
-    assert res_attrs["careerpilot.trace.kind"] == {"stringValue": "study_chat"}
+    assert res_attrs["interviewbuddy.trace.short_code"] == {"stringValue": tr.short_code}
+    assert res_attrs["interviewbuddy.trace.kind"] == {"stringValue": "study_chat"}
 
     scope_block = otlp["resourceSpans"][0]["scopeSpans"][0]
-    assert scope_block["scope"] == {"name": "careerpilot.genai.tracing", "version": "k5-v2"}
+    assert scope_block["scope"] == {"name": "interviewbuddy.genai.tracing", "version": "k5-v2"}
 
     otlp_spans = scope_block["spans"]
     failed_spans = [s for s in otlp_spans if s["status"]["code"] == 2]

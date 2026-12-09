@@ -18,7 +18,7 @@ from app.platform.repos.transport import get_repo
 _API = "https://gitcode.com/api/v5"
 _RAW = "https://raw.gitcode.com"
 
-_HEADERS = {"User-Agent": "CareerPilot-Local", "Accept": "application/json"}
+_HEADERS = {"User-Agent": "InterviewBuddy-Local", "Accept": "application/json"}
 
 # README 候选名(按常见度排序); 命中第一个非空 200 即用。
 _README_CANDIDATES = (
@@ -68,7 +68,7 @@ async def _get(url: str, token: str | None, *, params: dict | None = None) -> ht
 async def _get_raw(url: str) -> str | None:
     """raw 服务器直读; 非 200 返回 None(不抛错, README/单文件读失败可降级)。"""
     try:
-        r = await get_repo(url, headers={"User-Agent": "CareerPilot-Local"})
+        r = await get_repo(url, headers={"User-Agent": "InterviewBuddy-Local"})
         if r.status_code == 200 and r.text:
             return r.text
     except Exception:  # noqa: BLE001

@@ -13,7 +13,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-logger = logging.getLogger("careerpilot.prometheus")
+logger = logging.getLogger("interviewbuddy.prometheus")
 
 PROMETHEUS_REGISTRY = CollectorRegistry(auto_describe=True)
 
@@ -22,14 +22,14 @@ _PATH_ID_RE = re.compile(
 )
 
 HTTP_REQUESTS_TOTAL = Counter(
-    "careerpilot_http_requests_total",
-    "Total HTTP requests processed by CareerPilot",
+    "interviewbuddy_http_requests_total",
+    "Total HTTP requests processed by InterviewBuddy",
     ["method", "path", "status"],
     registry=PROMETHEUS_REGISTRY,
 )
 
 HTTP_REQUEST_DURATION_SECONDS = Histogram(
-    "careerpilot_http_request_duration_seconds",
+    "interviewbuddy_http_request_duration_seconds",
     "HTTP request latency in seconds",
     ["method", "path"],
     buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0),
@@ -37,14 +37,14 @@ HTTP_REQUEST_DURATION_SECONDS = Histogram(
 )
 
 LLM_REQUESTS_TOTAL = Counter(
-    "careerpilot_llm_requests_total",
+    "interviewbuddy_llm_requests_total",
     "Total LLM provider calls recorded by AgentAdapter",
     ["provider", "model", "kind", "status"],
     registry=PROMETHEUS_REGISTRY,
 )
 
 LLM_DURATION_SECONDS = Histogram(
-    "careerpilot_llm_duration_seconds",
+    "interviewbuddy_llm_duration_seconds",
     "End-to-end LLM completion latency in seconds",
     ["provider", "model"],
     buckets=(0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 20.0, 45.0, 90.0),
@@ -52,7 +52,7 @@ LLM_DURATION_SECONDS = Histogram(
 )
 
 LLM_TTFT_SECONDS = Histogram(
-    "careerpilot_llm_ttft_seconds",
+    "interviewbuddy_llm_ttft_seconds",
     "Time to first token (TTFT) for LLM streaming calls in seconds",
     ["provider", "model"],
     buckets=(0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 15.0),
@@ -60,35 +60,35 @@ LLM_TTFT_SECONDS = Histogram(
 )
 
 LLM_TOKENS_TOTAL = Counter(
-    "careerpilot_llm_tokens_total",
+    "interviewbuddy_llm_tokens_total",
     "LLM token volume broken down by prompt, completion, and cached tokens",
     ["provider", "model", "token_type"],
     registry=PROMETHEUS_REGISTRY,
 )
 
 LLM_CACHE_SAVINGS_CNY_TOTAL = Counter(
-    "careerpilot_llm_cache_savings_cny_total",
+    "interviewbuddy_llm_cache_savings_cny_total",
     "Cumulative estimated prefix/KV cache cost savings in CNY",
     ["provider", "model"],
     registry=PROMETHEUS_REGISTRY,
 )
 
 LLM_ERRORS_TOTAL = Counter(
-    "careerpilot_llm_errors_total",
+    "interviewbuddy_llm_errors_total",
     "Total failed LLM calls grouped by provider and error kind",
     ["provider", "error_kind"],
     registry=PROMETHEUS_REGISTRY,
 )
 
 WORKER_QUEUE_DEPTH = Gauge(
-    "careerpilot_worker_queue_depth",
+    "interviewbuddy_worker_queue_depth",
     "Current background worker step count by queue and status",
     ["queue", "status"],
     registry=PROMETHEUS_REGISTRY,
 )
 
 WORKER_QUEUE_OLDEST_AGE_SECONDS = Gauge(
-    "careerpilot_worker_queue_oldest_age_seconds",
+    "interviewbuddy_worker_queue_oldest_age_seconds",
     "Age in seconds of the oldest active/queued item in each worker queue",
     ["queue"],
     registry=PROMETHEUS_REGISTRY,
@@ -96,49 +96,49 @@ WORKER_QUEUE_OLDEST_AGE_SECONDS = Gauge(
 
 # Cross-process standalone worker LLM metrics aggregated from PostgreSQL `worker_metric_rollups` (G11).
 WORKER_LLM_REQUESTS_TOTAL = Gauge(
-    "careerpilot_worker_llm_requests_total",
+    "interviewbuddy_worker_llm_requests_total",
     "Cumulative LLM provider calls executed inside standalone background workers",
     ["provider", "model", "kind", "status"],
     registry=PROMETHEUS_REGISTRY,
 )
 
 WORKER_LLM_TOKENS_TOTAL = Gauge(
-    "careerpilot_worker_llm_tokens_total",
+    "interviewbuddy_worker_llm_tokens_total",
     "Cumulative LLM tokens consumed inside standalone background workers",
     ["provider", "model", "token_type"],
     registry=PROMETHEUS_REGISTRY,
 )
 
 WORKER_LLM_DURATION_MS_SUM = Gauge(
-    "careerpilot_worker_llm_duration_ms_sum",
+    "interviewbuddy_worker_llm_duration_ms_sum",
     "Cumulative end-to-end LLM completion latency in milliseconds inside standalone workers",
     ["provider", "model"],
     registry=PROMETHEUS_REGISTRY,
 )
 
 WORKER_LLM_TTFT_MS_SUM = Gauge(
-    "careerpilot_worker_llm_ttft_ms_sum",
+    "interviewbuddy_worker_llm_ttft_ms_sum",
     "Cumulative time-to-first-token (TTFT) in milliseconds inside standalone workers",
     ["provider", "model"],
     registry=PROMETHEUS_REGISTRY,
 )
 
 WORKER_LLM_TTFT_COUNT = Gauge(
-    "careerpilot_worker_llm_ttft_count",
+    "interviewbuddy_worker_llm_ttft_count",
     "Cumulative number of streaming LLM calls with TTFT observations inside standalone workers",
     ["provider", "model"],
     registry=PROMETHEUS_REGISTRY,
 )
 
 WORKER_LLM_CACHE_SAVINGS_CNY_TOTAL = Gauge(
-    "careerpilot_worker_llm_cache_savings_cny_total",
+    "interviewbuddy_worker_llm_cache_savings_cny_total",
     "Cumulative prefix/KV cache savings in CNY from standalone background workers",
     ["provider", "model"],
     registry=PROMETHEUS_REGISTRY,
 )
 
 WORKER_LLM_ERRORS_TOTAL = Gauge(
-    "careerpilot_worker_llm_errors_total",
+    "interviewbuddy_worker_llm_errors_total",
     "Cumulative failed LLM calls inside standalone background workers",
     ["provider", "error_kind"],
     registry=PROMETHEUS_REGISTRY,

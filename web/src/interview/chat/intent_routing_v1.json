@@ -111,7 +111,7 @@
     },
     {
       "action": "project",
-      "pattern": "结合.{0,60}项目|我的项目|my project|careerpilot.{0,40}(?:项目|代码|实现|架构|讲解)"
+      "pattern": "结合.{0,60}项目|我的项目|my project|(?:interview.?buddy|careerpilot).{0,40}(?:项目|代码|实现|架构|讲解)"
     },
     {
       "action": "diagram",

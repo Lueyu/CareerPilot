@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app import db, main, public_main
 
 
-@pytest_asyncio.fixture(params=[(main.app, "careerpilot-api"), (public_main.app, "careerpilot-public")],
+@pytest_asyncio.fixture(params=[(main.app, "interviewbuddy-api"), (public_main.app, "interviewbuddy-public")],
                       ids=["personal", "public"])
 async def probe_client(request, monkeypatch):
     monkeypatch.setenv("SEED_PUBLIC_ORIGIN", "https://seed.test")
@@ -210,11 +210,11 @@ async def test_personal_static_fallback_does_not_hide_readiness(db_session, monk
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application),
                                 base_url="http://127.0.0.1") as client:
         assert (await client.get("/study")).text == "<main>Fixture SPA</main>"
-        assert_probe(await client.get("/readyz"), "careerpilot-api", True)
+        assert_probe(await client.get("/readyz"), "interviewbuddy-api", True)
         try:
             await db_session.execute(text("UPDATE recovery_control SET access_state='QUARANTINED'"))
             await db_session.commit()
-            assert_probe(await client.get("/readyz"), "careerpilot-api", False)
+            assert_probe(await client.get("/readyz"), "interviewbuddy-api", False)
             assert (await client.get("/healthz")).status_code == 200
         finally:
             await db_session.execute(text("UPDATE recovery_control SET access_state='NORMAL'"))

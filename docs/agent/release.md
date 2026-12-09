@@ -21,7 +21,7 @@ $tested = Read-Host '负责人已测试通过的 dev 完整 SHA'
 & {
     $ErrorActionPreference = 'Stop'
     ./scripts/agent/record-release-acceptance.ps1 -PullRequest $pr -TestedSha $tested
-    gh pr merge $pr --repo Lueyu/CareerPilot --merge --match-head-commit $tested
+    gh pr merge $pr --repo Lueyu/InterviewBuddy --merge --match-head-commit $tested
     if ($LASTEXITCODE -ne 0) { throw 'GitHub 未完成合并，请检查发布 PR。' }
 }
 ```
@@ -30,4 +30,4 @@ $tested = Read-Host '负责人已测试通过的 dev 完整 SHA'
 
 `master` 禁止直接推送、强推和删除。发布须经过 PR、解决所有评审讨论并通过 `release/owner-tested-dev`。GitHub 要求发布分支包含最新主干。只有仓库管理员可在 PR 内执行最终合并，目前为 Lueyu。负责人也是 PR 作者时，可以用实际测试结果登记验收。
 
-负责人验收状态按提交保存。GitHub 的分支规则检查状态和合并权限，登记脚本负责验证同仓 `dev` 来源。自动化测试通过后仍须等待负责人确认。[验收登记脚本](../../scripts/agent/record-release-acceptance.ps1) · [GitHub 规则](https://github.com/Lueyu/CareerPilot/rules)
+负责人验收状态按提交保存。GitHub 的分支规则检查状态和合并权限，登记脚本负责验证同仓 `dev` 来源。自动化测试通过后仍须等待负责人确认。[验收登记脚本](../../scripts/agent/record-release-acceptance.ps1) · [GitHub 规则](https://github.com/Lueyu/InterviewBuddy/rules)

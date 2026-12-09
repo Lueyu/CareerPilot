@@ -86,11 +86,11 @@ class McpEvidenceClient:
 
     def _default_stdio_params(self, ctx: AgentToolContext) -> StdioServerParameters:
         env = dict(os.environ)
-        env["CAREERPILOT_MCP_WORKSPACE_ID"] = str(ctx.workspace_id)
+        env["INTERVIEWBUDDY_MCP_WORKSPACE_ID"] = str(ctx.workspace_id)
         if ctx.project_id is not None:
-            env["CAREERPILOT_MCP_PROJECT_ID"] = str(ctx.project_id)
+            env["INTERVIEWBUDDY_MCP_PROJECT_ID"] = str(ctx.project_id)
         if ctx.session_id is not None:
-            env["CAREERPILOT_MCP_SESSION_ID"] = str(ctx.session_id)
+            env["INTERVIEWBUDDY_MCP_SESSION_ID"] = str(ctx.session_id)
         return StdioServerParameters(
             command=sys.executable,
             args=["-m", "app.entrypoints.mcp_evidence_server"],

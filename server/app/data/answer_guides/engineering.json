@@ -19,7 +19,7 @@
     },
     "example": "假设单批最多 4 个查询协程，进程共享 12 个名额，3 个满负荷批次就能填满。一次查询的伪代码为 async with asyncio.timeout_at(deadline) → async with db_slots → async with pool.acquire() as conn → await read_one(conn, doc_id)。若总预算 500 毫秒，等名额和借连接用了 420 毫秒，查询只剩 80 毫秒。离开上下文时释放已借的资源。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
       "application": "这里的异步 HTTP 调用和流式总超时可以用来讲两层等待。假设新增批量点评接口，可用假客户端跑 40 条作答和一次断连，观测健康检查延迟与连接占用。"
     },
@@ -49,7 +49,7 @@
     },
     "example": "租户 T 以键 K 提交月报。服务存下 R7，客户端在收到回包前超时，用 K 重发相同内容仍得到 R7。投递器送来两条消息，第一条把 R7 更新到 v3 完成，第二条读到终态就确认。若故意延迟的 v2 查询赶来写缓存，版本检查应拒绝。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/project_jobs.py",
       "application": "假设给项目分析的入队入口增加客户端重发能力，可以用虚构任务检查一次提交、重复投递和查询回填的顺序。"
     },
@@ -79,7 +79,7 @@
     },
     "example": "回归用例让两个请求都看到待审 v7。先让撤回提交，数据库变为撤回 v8。再放行审批的条件更新，更新行数为 0，HTTP 返回 409 和当前版本 v8，管理端刷新显示撤回。交换提交顺序时，审批可以先赢，后到的撤回按规格判定。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/question_review.py",
       "application": "假设面经审核页允许撤回待审草稿，可以用两个页面验证迟到的批准返回冲突，并检查题库是否出现发布条目。"
     },

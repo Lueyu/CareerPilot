@@ -1,11 +1,11 @@
-"""CareerPilot 云服务指标汇总 —— 独立后端容器服务。
+"""InterviewBuddy 云服务指标汇总 —— 独立后端容器服务。
 
 只读同一 PostgreSQL：聚合 agent_metrics / telemetry_events / study_messages /
 traces 等表，向所有者暴露指标汇总 JSON 与一个独立的 HTML 仪表盘。
 不对终端用户暴露；用 OPS_TOKEN 保护。
 
 运行：
-    DATABASE_URL=postgresql://user:pass@host:5432/careerpilot OPS_TOKEN=xxx \
+    DATABASE_URL=postgresql://user:pass@host:5432/interviewbuddy OPS_TOKEN=xxx \
     uvicorn app:app --host 0.0.0.0 --port 8099
 """
 from __future__ import annotations
@@ -25,10 +25,10 @@ from study_chat_trace import study_chat_projection
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 OPS_TOKEN = os.environ.get("OPS_TOKEN", "")
 PRIVATE_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
-DASHBOARD_COOKIE = "careerpilot_ops_dashboard"
+DASHBOARD_COOKIE = "interviewbuddy_ops_dashboard"
 DASHBOARD_SESSION_SECONDS = 900
 
-app = FastAPI(title="CareerPilot Ops Metrics", docs_url=None, openapi_url=None)
+app = FastAPI(title="InterviewBuddy Ops Metrics", docs_url=None, openapi_url=None)
 
 
 def _dsn() -> str:
@@ -71,7 +71,7 @@ async def healthz() -> dict:
         conn = await _connect()
         await conn.execute("SELECT 1")
         await conn.close()
-        return {"ok": True, "service": "careerpilot-ops"}
+        return {"ok": True, "service": "interviewbuddy-ops"}
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(503, f"database unavailable: {type(exc).__name__}") from exc
 
@@ -288,7 +288,7 @@ def _valid_dashboard_session(session: str) -> bool:
 _DASHBOARD = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="ops-session" content="__SESSION__">
-<title>CareerPilot · 云服务指标</title>
+<title>InterviewBuddy · 云服务指标</title>
 <style>
 :root{--bg:#0b1020;--card:#141a2e;--text:#e7ebf5;--dim:#8b93a8;--primary:#6b7cff}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
@@ -315,7 +315,7 @@ th{color:var(--dim);font-weight:500}.cols3{display:grid;grid-template-columns:re
 #trace-result dd{margin:0;overflow-wrap:anywhere}
 #err{color:#ff8a8a}@media(max-width:760px){.grid{grid-template-columns:repeat(2,1fr)}.cols3{grid-template-columns:1fr}}
 </style></head><body>
-<h1>CareerPilot · 云服务指标汇总</h1><p class="sub">内部观测面板 · 仅所有者可见 · <span id="gen">—</span></p>
+<h1>InterviewBuddy · 云服务指标汇总</h1><p class="sub">内部观测面板 · 仅所有者可见 · <span id="gen">—</span></p>
 <p class="note" id="win">—</p>
 <div id="err"></div>
 <div class="card"><h2>业务</h2><div class="grid" id="biz"></div></div>

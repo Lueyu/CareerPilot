@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "description": "50 orthogonal CareerPilot dynamic non-cooperative user personas (45 main 5x3x3 + 5 escalating adversarial/edge).",
+  "description": "50 orthogonal InterviewBuddy dynamic non-cooperative user personas (45 main 5x3x3 + 5 escalating adversarial/edge).",
   "matrix_summary": {
     "total": 50,
     "orthogonal_expected": 45,

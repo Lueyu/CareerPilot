@@ -1,4 +1,4 @@
-"""CareerPilot 种子数据脚本。
+"""InterviewBuddy 种子数据脚本。
 
 用法(在 server/ 目录): python -m app.seed
 
@@ -147,10 +147,10 @@ async def seed(*, include_demo: bool = False) -> None:
                 await session.flush()
                 print("[seed] workspace 'demo' (求职作战室) created")
             user = (
-                await session.execute(select(User).where(User.email == "demo@careerpilot.icu"))
+                await session.execute(select(User).where(User.email.in_(["demo@interview-buddy.com", "demo@careerpilot.icu"])))
             ).scalar_one_or_none()
             if user is None:
-                user = User(email="demo@careerpilot.icu", display_name="Lueyu")
+                user = User(email="demo@interview-buddy.com", display_name="Lueyu")
                 session.add(user)
                 await session.flush()
             exists_member = (

@@ -1,6 +1,6 @@
-# CareerPilot Agent RSI Experiment Ledger
+# InterviewBuddy Agent RSI Experiment Ledger
 
-This directory stores the Git-tracked half of the CareerPilot Dual Ledger (`docs/rsi/ledger.jsonl` + per-run evidence in `docs/rsi/runs/<run-id>/report.md`), complementing the runtime PostgreSQL control plane (`rsi_experiments` / `rsi_experiment_events`).
+This directory stores the Git-tracked half of the InterviewBuddy Dual Ledger (`docs/rsi/ledger.jsonl` + per-run evidence in `docs/rsi/runs/<run-id>/report.md`), complementing the runtime PostgreSQL control plane (`rsi_experiments` / `rsi_experiment_events`).
 
 ## Ledger Entry Schema (`docs/rsi/ledger.jsonl`)
 

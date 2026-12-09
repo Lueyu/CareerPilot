@@ -38,7 +38,11 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 
 def _storage_dir() -> Path:
-    override = os.environ.get("CAREERPILOT_AUTHORIZED_FOLDER_DIR", "").strip()
+    override = (
+        os.environ.get("INTERVIEWBUDDY_AUTHORIZED_FOLDER_DIR")
+        or os.environ.get("CAREERPILOT_AUTHORIZED_FOLDER_DIR")
+        or ""
+    ).strip()
     if override:
         root = Path(override)
     else:

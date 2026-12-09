@@ -71,7 +71,7 @@ function makeStaging(overrides = {}) {
 
 test("SessionInterviewChecklistBar displays Vision mode badge, 1..N pills, jump callback and commit trigger", () => {
   const origLocal = globalThis.localStorage;
-  globalThis.localStorage = createMemoryStorage({ "careerpilot.locale": "zh-CN" });
+  globalThis.localStorage = createMemoryStorage({ "interviewbuddy.locale": "zh-CN" });
 
   try {
     const picked = [];
@@ -123,7 +123,7 @@ test("InChatBankCommitCard supports inline edit, duplicate skip, POST /import-st
   const commitCalls = [];
 
   globalThis.sessionStorage = createMemoryStorage();
-  globalThis.localStorage = createMemoryStorage({ "careerpilot.locale": "zh-CN" });
+  globalThis.localStorage = createMemoryStorage({ "interviewbuddy.locale": "zh-CN" });
   globalThis.window = {
     location: { origin: "http://127.0.0.1:5173", pathname: "/chat/13", search: "" },
     dispatchEvent: (ev) => {
@@ -241,7 +241,7 @@ test("InChatBankCommitCard supports inline edit, duplicate skip, POST /import-st
 
 test("Composer renders attach button, attachment preview chips, and allows sending files even when text is empty", () => {
   const origLocal = globalThis.localStorage;
-  globalThis.localStorage = createMemoryStorage({ "careerpilot.locale": "zh-CN" });
+  globalThis.localStorage = createMemoryStorage({ "interviewbuddy.locale": "zh-CN" });
 
   try {
     let sent = 0;

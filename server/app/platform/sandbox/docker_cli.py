@@ -223,7 +223,7 @@ def build_security_flags(config: SandboxConfig) -> list[str]:
         "--security-opt=no-new-privileges",
         "--user=65534:65534",
         f"--tmpfs=/tmp:rw,noexec,nosuid,size={config.tmpfs_size}",
-        "--label=careerpilot.sandbox=true",
+        "--label=interviewbuddy.sandbox=true",
         "-e",
         "PYTHONDONTWRITEBYTECODE=1",
         "-e",
@@ -404,7 +404,7 @@ async def reap_labeled_containers(
 ) -> int:
     if backend not in ("native", "wsl"):
         return 0
-    args = ["ps", "-aq", "--filter", "label=careerpilot.sandbox=true"]
+    args = ["ps", "-aq", "--filter", "label=interviewbuddy.sandbox=true"]
     if name_prefix:
         args.extend(["--filter", f"name={name_prefix}"])
     try:

@@ -1,1 +1,1 @@
-"""CareerPilot Eval subpackage."""
+"""InterviewBuddy Eval subpackage."""

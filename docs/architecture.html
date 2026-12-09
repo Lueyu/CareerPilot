@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="generator" content="archify 3.2.0">
   <meta name="archify-reader-contract" content="declared-wide-v1">
-  <title>CareerPilot 系统架构总览</title>
+  <title>InterviewBuddy 系统架构总览</title>
   <script>
     // Resolve the theme before first paint so light-preference users don't
     // see a dark flash. The toolbar script below re-applies with UI state.
@@ -5194,7 +5194,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
            data-preset-badge-blueprint="蓝图 / 修订 01"
            data-preset-badge-editorial="编辑风格 / 现场笔记">
         <div class="pulse-dot"></div>
-        <h1>CareerPilot 系统架构总览</h1>
+        <h1>InterviewBuddy 系统架构总览</h1>
       </div>
     </div>
 
@@ -5204,7 +5204,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <div class="diagram-container" data-detail-level="read"
          data-preset-badge-editorial-plate="ARCHIFY / 图版 04">
       <svg viewBox="0 0 1180 1058" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14">
-        <title id="archify-diagram-title">CareerPilot 系统架构总览</title>
+        <title id="archify-diagram-title">InterviewBuddy 系统架构总览</title>
         <desc id="archify-diagram-description">由 Archify 生成的架构图。</desc>
         <!-- Definitions -->
         <defs>
@@ -5250,7 +5250,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <rect width="100%" height="100%" fill="url(#grid)" />
 
         <!-- Boundaries (behind everything) -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="CareerPilot 本地服务进程（FastAPI :8000）" x="390" y="190" width="750" height="590" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="InterviewBuddy 本地服务进程（FastAPI :8000）" x="390" y="190" width="750" height="590" rx="12" class="c-region" stroke-width="1"/>
 
         <!-- Connection paths (before components for correct z-order) -->
         <g data-graph-role="automatic-crossover" style="--step:0">
@@ -5322,8 +5322,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="context" x="495" y="114" class="t-muted" font-size="9" text-anchor="middle">35 表 · workspace 隔离</text>
         </g>
 
-        <g id="node-api" data-node-id="api" data-node-label="REST API /api/v1" tabindex="0" role="button" aria-label="聚焦REST API /api/v1，FastAPI :8000 · 13 路由, CareerPilot 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="FastAPI :8000 · 13 路由" data-node-tag="Token + Workspace 隔离" data-node-context="CareerPilot 本地服务进程（FastAPI :8000）">
-          <title>REST API /api/v1 · FastAPI :8000 · 13 路由 · CareerPilot 本地服务进程（FastAPI :8000） · Token + Workspace 隔离</title>
+        <g id="node-api" data-node-id="api" data-node-label="REST API /api/v1" tabindex="0" role="button" aria-label="聚焦REST API /api/v1，FastAPI :8000 · 13 路由, InterviewBuddy 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="FastAPI :8000 · 13 路由" data-node-tag="Token + Workspace 隔离" data-node-context="InterviewBuddy 本地服务进程（FastAPI :8000）">
+          <title>REST API /api/v1 · FastAPI :8000 · 13 路由 · InterviewBuddy 本地服务进程（FastAPI :8000） · Token + Workspace 隔离</title>
           <rect x="420" y="220" width="150" height="80" rx="8" class="c-mask"/>
           <rect x="420" y="220" width="150" height="80" rx="8" class="c-backend" data-animate="node" style="--step:2" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(426 226) scale(0.6875)">
@@ -5346,8 +5346,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="745" y="122" class="t-cloud" font-size="7" text-anchor="middle">deepseek-v4-flash</text>
         </g>
 
-        <g id="node-bg" data-node-id="bg" data-node-label="后台导入任务" tabindex="0" role="button" aria-label="聚焦后台导入任务，asyncio · 5 阶段真实进度, CareerPilot 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="asyncio · 5 阶段真实进度" data-node-context="CareerPilot 本地服务进程（FastAPI :8000）">
-          <title>后台导入任务 · asyncio · 5 阶段真实进度 · CareerPilot 本地服务进程（FastAPI :8000）</title>
+        <g id="node-bg" data-node-id="bg" data-node-label="后台导入任务" tabindex="0" role="button" aria-label="聚焦后台导入任务，asyncio · 5 阶段真实进度, InterviewBuddy 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="asyncio · 5 阶段真实进度" data-node-context="InterviewBuddy 本地服务进程（FastAPI :8000）">
+          <title>后台导入任务 · asyncio · 5 阶段真实进度 · InterviewBuddy 本地服务进程（FastAPI :8000）</title>
           <rect x="420" y="400" width="170" height="80" rx="8" class="c-mask"/>
           <rect x="420" y="400" width="170" height="80" rx="8" class="c-backend" data-animate="node" style="--step:3" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(426 406) scale(0.6875)">
@@ -5357,8 +5357,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="context" x="505" y="454" class="t-muted" font-size="9" text-anchor="middle">asyncio · 5 阶段真实进度</text>
         </g>
 
-        <g id="node-eng" data-node-id="eng" data-node-label="能力与评测引擎" tabindex="0" role="button" aria-label="聚焦能力与评测引擎，competency · scorer · judge, CareerPilot 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="competency · scorer · judge" data-node-context="CareerPilot 本地服务进程（FastAPI :8000）">
-          <title>能力与评测引擎 · competency · scorer · judge · CareerPilot 本地服务进程（FastAPI :8000）</title>
+        <g id="node-eng" data-node-id="eng" data-node-label="能力与评测引擎" tabindex="0" role="button" aria-label="聚焦能力与评测引擎，competency · scorer · judge, InterviewBuddy 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="competency · scorer · judge" data-node-context="InterviewBuddy 本地服务进程（FastAPI :8000）">
+          <title>能力与评测引擎 · competency · scorer · judge · InterviewBuddy 本地服务进程（FastAPI :8000）</title>
           <rect x="660" y="400" width="170" height="90" rx="8" class="c-mask"/>
           <rect x="660" y="400" width="170" height="90" rx="8" class="c-backend" data-animate="node" style="--step:6" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(666 406) scale(0.6875)">
@@ -5368,8 +5368,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="context" x="745" y="459" class="t-muted" font-size="9" text-anchor="middle">competency · scorer · judge</text>
         </g>
 
-        <g id="node-learn" data-node-id="learn" data-node-label="学习与解答引擎" tabindex="0" role="button" aria-label="聚焦学习与解答引擎，answer_gen · teaching · OCR, CareerPilot 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="answer_gen · teaching · OCR" data-node-context="CareerPilot 本地服务进程（FastAPI :8000）">
-          <title>学习与解答引擎 · answer_gen · teaching · OCR · CareerPilot 本地服务进程（FastAPI :8000）</title>
+        <g id="node-learn" data-node-id="learn" data-node-label="学习与解答引擎" tabindex="0" role="button" aria-label="聚焦学习与解答引擎，answer_gen · teaching · OCR, InterviewBuddy 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="answer_gen · teaching · OCR" data-node-context="InterviewBuddy 本地服务进程（FastAPI :8000）">
+          <title>学习与解答引擎 · answer_gen · teaching · OCR · InterviewBuddy 本地服务进程（FastAPI :8000）</title>
           <rect x="920" y="400" width="190" height="90" rx="8" class="c-mask"/>
           <rect x="920" y="400" width="190" height="90" rx="8" class="c-backend" data-animate="node" style="--step:7" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(926 406) scale(0.6875)">
@@ -5379,8 +5379,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="context" x="1015" y="459" class="t-muted" font-size="9" text-anchor="middle">answer_gen · teaching · OCR</text>
         </g>
 
-        <g id="node-obs" data-node-id="obs" data-node-label="观测底座" tabindex="0" role="button" aria-label="聚焦观测底座，Trace · Span · 决策 · 事件, CareerPilot 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Trace · Span · 决策 · 事件" data-node-context="CareerPilot 本地服务进程（FastAPI :8000）">
-          <title>观测底座 · Trace · Span · 决策 · 事件 · CareerPilot 本地服务进程（FastAPI :8000）</title>
+        <g id="node-obs" data-node-id="obs" data-node-label="观测底座" tabindex="0" role="button" aria-label="聚焦观测底座，Trace · Span · 决策 · 事件, InterviewBuddy 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Trace · Span · 决策 · 事件" data-node-context="InterviewBuddy 本地服务进程（FastAPI :8000）">
+          <title>观测底座 · Trace · Span · 决策 · 事件 · InterviewBuddy 本地服务进程（FastAPI :8000）</title>
           <rect x="420" y="540" width="170" height="80" rx="8" class="c-mask"/>
           <rect x="420" y="540" width="170" height="80" rx="8" class="c-backend" data-animate="node" style="--step:4" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(426 546) scale(0.6875)">
@@ -5390,8 +5390,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="context" x="505" y="594" class="t-muted" font-size="9" text-anchor="middle">Trace · Span · 决策 · 事件</text>
         </g>
 
-        <g id="node-asset" data-node-id="asset" data-node-label="项目资产管线" tabindex="0" role="button" aria-label="聚焦项目资产管线，扫描 → 校验 → PR → 发布, CareerPilot 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="扫描 → 校验 → PR → 发布" data-node-context="CareerPilot 本地服务进程（FastAPI :8000）">
-          <title>项目资产管线 · 扫描 → 校验 → PR → 发布 · CareerPilot 本地服务进程（FastAPI :8000）</title>
+        <g id="node-asset" data-node-id="asset" data-node-label="项目资产管线" tabindex="0" role="button" aria-label="聚焦项目资产管线，扫描 → 校验 → PR → 发布, InterviewBuddy 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="扫描 → 校验 → PR → 发布" data-node-context="InterviewBuddy 本地服务进程（FastAPI :8000）">
+          <title>项目资产管线 · 扫描 → 校验 → PR → 发布 · InterviewBuddy 本地服务进程（FastAPI :8000）</title>
           <rect x="920" y="560" width="190" height="90" rx="8" class="c-mask"/>
           <rect x="920" y="560" width="190" height="90" rx="8" class="c-backend" data-animate="node" style="--step:9" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(926 566) scale(0.6875)">
@@ -5401,8 +5401,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="context" x="1015" y="619" class="t-muted" font-size="9" text-anchor="middle">扫描 → 校验 → PR → 发布</text>
         </g>
 
-        <g id="node-evo" data-node-id="evo" data-node-label="进化实验室" tabindex="0" role="button" aria-label="聚焦进化实验室，确定性候选 · 人工批准, CareerPilot 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="确定性候选 · 人工批准" data-node-context="CareerPilot 本地服务进程（FastAPI :8000）">
-          <title>进化实验室 · 确定性候选 · 人工批准 · CareerPilot 本地服务进程（FastAPI :8000）</title>
+        <g id="node-evo" data-node-id="evo" data-node-label="进化实验室" tabindex="0" role="button" aria-label="聚焦进化实验室，确定性候选 · 人工批准, InterviewBuddy 本地服务进程（FastAPI :8000）" aria-pressed="false" data-node-kind="backend" data-node-sublabel="确定性候选 · 人工批准" data-node-context="InterviewBuddy 本地服务进程（FastAPI :8000）">
+          <title>进化实验室 · 确定性候选 · 人工批准 · InterviewBuddy 本地服务进程（FastAPI :8000）</title>
           <rect x="420" y="680" width="170" height="80" rx="8" class="c-mask"/>
           <rect x="420" y="680" width="170" height="80" rx="8" class="c-backend" data-animate="node" style="--step:8" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(426 686) scale(0.6875)">
@@ -5475,9 +5475,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="CareerPilot 本地服务进程（FastAPI :8000）">
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="InterviewBuddy 本地服务进程（FastAPI :8000）">
           <rect data-graph-role="structural-frame-label-mask" x="753" y="200" width="231.4" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="757" y="213" class="t-cloud" font-size="9" font-weight="600">CareerPilot 本地服务进程（FastAPI :8000）</text>
+          <text data-boundary-label="" x="757" y="213" class="t-cloud" font-size="9" font-weight="600">InterviewBuddy 本地服务进程（FastAPI :8000）</text>
         </g>
 
         <!-- Legend -->

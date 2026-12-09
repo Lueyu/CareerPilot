@@ -1,6 +1,6 @@
 # Live candidate previews
 
-Run the controller from the CareerPilot checkout with Python 3.12+ and a local Docker Engine with Compose v2. On Windows, use Docker Desktop in Linux container mode and PowerShell 7. Docker can download build images and dependencies anonymously. Prepare the host test runtime separately if a check needs Python or Node packages. The candidate worktree and run directory must stay available through morning review.
+Run the controller from the InterviewBuddy checkout with Python 3.12+ and a local Docker Engine with Compose v2. On Windows, use Docker Desktop in Linux container mode and PowerShell 7. Docker can download build images and dependencies anonymously. Prepare the host test runtime separately if a check needs Python or Node packages. The candidate worktree and run directory must stay available through morning review.
 
 ## Deploy the integrated dev branch
 
@@ -16,10 +16,10 @@ $base = (git -C $tree rev-parse HEAD).Trim()
 $sha = (Get-FileHash -LiteralPath (Join-Path $run change.patch) -Algorithm SHA256).Hash.ToLowerInvariant()
 ```
 
-### CareerPilot
+### InterviewBuddy
 
 ```powershell
-$project = 'careerpilot'
+$project = 'interviewbuddy'
 $regression = '["python","server/run_isolated_tests.py","tests/test_assessment_contract_guards.py","-q"]'
 python $cli start --run-dir $run --workspace $tree --base $base --patch-sha $sha --project $project --regression $regression
 ```
@@ -42,9 +42,9 @@ This uses the base's `docker-compose.demo.yml`, the candidate Dockerfile's `npm 
 
 ## Supply task-specific checks
 
-Pass `--regression` a JSON argument array for a check that demonstrates the relevant behavior. Commands run in the Git snapshot, with a fresh home, no inherited provider credentials, and a loopback-only `CANDIDATE_PREVIEW_URL`, `CANDIDATE_DATABASE_URL`, and `DATABASE_URL`. CareerPilot also sets the snapshot's backend `PYTHONPATH`. Host commands are for trusted project tests and fixture scripts. Make a check exit nonzero if its required test, dependency, fixture, or assertion is skipped. Use independent commands for the regression and browser assertions where both apply.
+Pass `--regression` a JSON argument array for a check that demonstrates the relevant behavior. Commands run in the Git snapshot, with a fresh home, no inherited provider credentials, and a loopback-only `CANDIDATE_PREVIEW_URL`, `CANDIDATE_DATABASE_URL`, and `DATABASE_URL`. InterviewBuddy also sets the snapshot's backend `PYTHONPATH`. Host commands are for trusted project tests and fixture scripts. Make a check exit nonzero if its required test, dependency, fixture, or assertion is skipped. Use independent commands for the regression and browser assertions where both apply.
 
-Pass `--ui` with a JSON command array for client changes or any task whose acceptance includes user-visible behavior. The browser command should open `CANDIDATE_PREVIEW_URL` using a fresh browser profile, perform the affected action with fictional data, assert the visible result, and log the observed behavior. A trusted wrapper under the run directory can run the browser with an explicit executable path. The controller requires a browser command for changes under CareerPilot's `web/` and Squabble's `client/`. For shared or server changes that affect the UI, supply it explicitly. Project fixture-only UI probes can supplement a live browser check.
+Pass `--ui` with a JSON command array for client changes or any task whose acceptance includes user-visible behavior. The browser command should open `CANDIDATE_PREVIEW_URL` using a fresh browser profile, perform the affected action with fictional data, assert the visible result, and log the observed behavior. A trusted wrapper under the run directory can run the browser with an explicit executable path. The controller requires a browser command for changes under InterviewBuddy's `web/` and Squabble's `client/`. For shared or server changes that affect the UI, supply it explicitly. Project fixture-only UI probes can supplement a live browser check.
 
 ## Check, recover, and stop
 

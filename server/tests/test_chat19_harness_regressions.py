@@ -812,10 +812,10 @@ async def test_m3_project_understanding_memory_recall_archived_filter_and_backfi
     # Create one active Project and one archived Project
     active_proj = Project(
         workspace_id=test_workspace.id,
-        name="CareerPilot",
-        repo_url="https://github.com/Lueyu/CareerPilot",
+        name="InterviewBuddy",
+        repo_url="https://github.com/Lueyu/InterviewBuddy",
         owner="Lueyu",
-        repo="CareerPilot",
+        repo="InterviewBuddy",
         branch="main",
         archived_at=None,
     )
@@ -834,10 +834,10 @@ async def test_m3_project_understanding_memory_recall_archived_filter_and_backfi
     m_active = MemoryItem(
         workspace_id=test_workspace.id,
         mtype="ProjectUnderstanding",
-        content="CareerPilot 采用 Bounded ReAct 与 Hybrid RAG 进行 AI 工程师面试辅导。",
+        content="InterviewBuddy 采用 Bounded ReAct 与 Hybrid RAG 进行 AI 工程师面试辅导。",
         source="SYSTEM",
         source_ref=f"project:{active_proj.id}",
-        meta={"project_id": active_proj.id, "project_name": "CareerPilot"},
+        meta={"project_id": active_proj.id, "project_name": "InterviewBuddy"},
         status="ACTIVE",
         freshness="CURRENT",
         confirmed_at=datetime.now(timezone.utc),
@@ -866,7 +866,7 @@ async def test_m3_project_understanding_memory_recall_archived_filter_and_backfi
         project_id=None,
     )
     recalled_texts = " ".join(str(item.get("text", "")) for item in recalled)
-    assert "CareerPilot" in recalled_texts
+    assert "InterviewBuddy" in recalled_texts
     assert "ArchivedLegacy" not in recalled_texts
 
 
@@ -1118,7 +1118,7 @@ async def test_m4_import_materials_sets_just_imported_and_separates_import_parse
 async def test_m5_github_recursive_tree_single_call_truncated_fallback_and_credential_isolation(monkeypatch):
     sha = "a" * 40
     tree_sha = "b" * 40
-    project = {"kind": "github", "owner": "Lueyu", "repo": "CareerPilot", "branch": "main"}
+    project = {"kind": "github", "owner": "Lueyu", "repo": "InterviewBuddy", "branch": "main"}
 
     # 1. Single-call ?recursive=1 when truncated=False, ignoring global GITHUB_TOKEN
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_forbidden_global_token")
@@ -1212,7 +1212,7 @@ async def test_m5_windows_winerror_10054_exception_handler_suppresses_benign_dis
     monkeypatch.setattr(
         get_settings(),
         "database_url",
-        "postgresql+asyncpg://careerpilot:synthetic_24_char_pw_123456@127.0.0.1:5432/careerpilot_core_test",
+        "postgresql+asyncpg://interviewbuddy:synthetic_24_char_pw_123456@127.0.0.1:5432/interviewbuddy_core_test",
     )
     monkeypatch.setattr(get_settings(), "api_token", "synthetic-owner-token-24chars-min")
     import app.main as app_main
@@ -1353,10 +1353,10 @@ async def test_gate2_turn_loader_embedding_backfill_commits_and_nl_ambiguous_fil
 
     proj_a = Project(
         workspace_id=test_workspace.id,
-        name="CareerPilot",
-        repo_url="https://github.com/Lueyu/CareerPilot",
+        name="InterviewBuddy",
+        repo_url="https://github.com/Lueyu/InterviewBuddy",
         owner="Lueyu",
-        repo="CareerPilot",
+        repo="InterviewBuddy",
         branch="main",
         archived_at=None,
     )
@@ -1375,10 +1375,10 @@ async def test_gate2_turn_loader_embedding_backfill_commits_and_nl_ambiguous_fil
     mem = MemoryItem(
         workspace_id=test_workspace.id,
         mtype="ProjectUnderstanding",
-        content="CareerPilot 使用 PostgreSQL pgvector 与 Bounded ReAct 驱动面试辅导。",
+        content="InterviewBuddy 使用 PostgreSQL pgvector 与 Bounded ReAct 驱动面试辅导。",
         source="SYSTEM",
         source_ref=f"project:{proj_a.id}",
-        meta={"project_id": proj_a.id, "project_name": "CareerPilot"},
+        meta={"project_id": proj_a.id, "project_name": "InterviewBuddy"},
         status="ACTIVE",
         freshness="CURRENT",
         confirmed_at=datetime.now(timezone.utc),
@@ -1442,7 +1442,7 @@ async def test_gate2_turn_loader_embedding_backfill_commits_and_nl_ambiguous_fil
         "project_relevant": True,
         "has_bound_project": False,
         "has_unarchived_projects": True,
-        "nl_ambiguous_projects": ["CareerPilot", "AlphaBot"],
+        "nl_ambiguous_projects": ["InterviewBuddy", "AlphaBot"],
         "coach": {"trace": ambig_trace},
         "trace": ambig_trace,
     }
@@ -1452,7 +1452,7 @@ async def test_gate2_turn_loader_embedding_backfill_commits_and_nl_ambiguous_fil
     assert len(ambig_recalled_ids) > 0, f"Expected non-project memory recall to run, got {mem_trace}"
     assert mem_id not in ambig_recalled_ids
     assert all(
-        "CareerPilot 使用 PostgreSQL" not in str(s.get("text", ""))
+        "InterviewBuddy 使用 PostgreSQL" not in str(s.get("text", ""))
         for s in turn_ambig["sources"]
     )
 
@@ -1460,7 +1460,7 @@ async def test_gate2_turn_loader_embedding_backfill_commits_and_nl_ambiguous_fil
     # ensure_memory_embeddings flush() + turn_loader commit() persists embedding_json to DB
     backfill_trace: dict = {}
     turn_backfill = {
-        "question": "详细介绍 CareerPilot 项目的 Bounded ReAct 架构",
+        "question": "详细介绍 InterviewBuddy 项目的 Bounded ReAct 架构",
         "action": "explain",
         "project_id": None,
         "row": sess_row,

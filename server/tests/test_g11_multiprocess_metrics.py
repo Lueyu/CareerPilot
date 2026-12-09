@@ -82,7 +82,7 @@ async def test_g11_worker_rollup_aggregates_all_fields_without_double_counting(d
         s
         for metric in LLM_REQUESTS_TOTAL.collect()
         for s in metric.samples
-        if s.name == "careerpilot_llm_requests_total" and s.labels.get("provider") == unique_provider
+        if s.name == "interviewbuddy_llm_requests_total" and s.labels.get("provider") == unique_provider
     ]
     assert web_for_provider == []
 
@@ -110,7 +110,7 @@ async def test_g11_worker_rollup_aggregates_all_fields_without_double_counting(d
 
     assert _sample_value(
         samples,
-        "careerpilot_worker_llm_requests_total",
+        "interviewbuddy_worker_llm_requests_total",
         provider=unique_provider,
         model="deepseek-chat",
         kind=unique_kind,
@@ -118,7 +118,7 @@ async def test_g11_worker_rollup_aggregates_all_fields_without_double_counting(d
     ) == 1.0
     assert _sample_value(
         samples,
-        "careerpilot_worker_llm_requests_total",
+        "interviewbuddy_worker_llm_requests_total",
         provider=unique_provider,
         model="deepseek-chat",
         kind=unique_kind,
@@ -126,7 +126,7 @@ async def test_g11_worker_rollup_aggregates_all_fields_without_double_counting(d
     ) == 1.0
     assert _sample_value(
         samples,
-        "careerpilot_worker_llm_requests_total",
+        "interviewbuddy_worker_llm_requests_total",
         provider=unique_provider,
         model="deepseek-chat",
         kind="knowledge_index",
@@ -134,53 +134,53 @@ async def test_g11_worker_rollup_aggregates_all_fields_without_double_counting(d
     ) == 1.0
     assert _sample_value(
         samples,
-        "careerpilot_worker_llm_tokens_total",
+        "interviewbuddy_worker_llm_tokens_total",
         provider=unique_provider,
         model="deepseek-chat",
         token_type="prompt",
     ) == 1500.0
     assert _sample_value(
         samples,
-        "careerpilot_worker_llm_tokens_total",
+        "interviewbuddy_worker_llm_tokens_total",
         provider=unique_provider,
         model="deepseek-chat",
         token_type="completion",
     ) == 340.0
     assert _sample_value(
         samples,
-        "careerpilot_worker_llm_tokens_total",
+        "interviewbuddy_worker_llm_tokens_total",
         provider=unique_provider,
         model="deepseek-chat",
         token_type="cached",
     ) == 750.0
     assert _sample_value(
         samples,
-        "careerpilot_worker_llm_duration_ms_sum",
+        "interviewbuddy_worker_llm_duration_ms_sum",
         provider=unique_provider,
         model="deepseek-chat",
     ) == 1260.0
     assert _sample_value(
         samples,
-        "careerpilot_worker_llm_ttft_ms_sum",
+        "interviewbuddy_worker_llm_ttft_ms_sum",
         provider=unique_provider,
         model="deepseek-chat",
     ) == 240.0
     assert _sample_value(
         samples,
-        "careerpilot_worker_llm_ttft_count",
+        "interviewbuddy_worker_llm_ttft_count",
         provider=unique_provider,
         model="deepseek-chat",
     ) == 2.0
     assert _sample_value(
         samples,
-        "careerpilot_worker_llm_errors_total",
+        "interviewbuddy_worker_llm_errors_total",
         provider=unique_provider,
         error_kind="rate_limit",
     ) == 1.0
     assert abs(
         _sample_value(
             samples,
-            "careerpilot_worker_llm_cache_savings_cny_total",
+            "interviewbuddy_worker_llm_cache_savings_cny_total",
             provider=unique_provider,
             model="deepseek-chat",
         )

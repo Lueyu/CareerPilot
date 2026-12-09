@@ -114,7 +114,7 @@ class SourceRepository:
             params = {"ref": self.revision}
         else:
             url = f"{gitcode_repo._RAW}/{owner}/{repo}/raw/{self.revision}/{encoded_path}"
-            headers, params = {"User-Agent": "CareerPilot-Local"}, None
+            headers, params = {"User-Agent": "InterviewBuddy-Local"}, None
         try:
             async with stream_repo(url, headers=headers, params=params) as response:
                 if response.status_code != 200:

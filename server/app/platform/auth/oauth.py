@@ -363,7 +363,7 @@ async def complete_oauth_callback(
         if account is None:
             raise HTTPException(status_code=404, detail="目标账号不存在。")
         if existing_identity is not None and existing_identity.account_id != account.id:
-            raise HTTPException(status_code=409, detail="该第三方账号已绑定到其他 CareerPilot 账号。")
+            raise HTTPException(status_code=409, detail="该第三方账号已绑定到其他 InterviewBuddy 账号。")
         if existing_identity is None:
             same_provider = await session.scalar(
                 select(UserIdentity).where(

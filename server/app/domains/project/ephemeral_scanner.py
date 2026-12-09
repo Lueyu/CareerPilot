@@ -373,7 +373,7 @@ async def scan_external_project_url(
     if fetch_remote:
         try:
             await vetted_target(parsed["endpoint"], ModelOutboundPolicy(frozenset()), timeout=2.5)
-            headers = {"User-Agent": "CareerPilot-Scanner/5.0", "Accept": "application/json, text/html;q=0.9"}
+            headers = {"User-Agent": "InterviewBuddy-Scanner/5.0", "Accept": "application/json, text/html;q=0.9"}
             async with httpx.AsyncClient(timeout=4.0, follow_redirects=False) as client:
                 if provider == "github" and owner and repo:
                     resp = await client.get(f"https://api.github.com/repos/{owner}/{repo}", headers={**headers, "Accept": "application/vnd.github+json"})

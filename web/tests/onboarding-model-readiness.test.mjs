@@ -42,7 +42,7 @@ test('onboarding offers model setup and still allows entering the homepage', asy
   assert.match(JSON.stringify(tree.toJSON()), /未配置.*开放题评分/);
   assert.ok(tree.root.findAllByType('a').some(link => link.props.href === '/settings?tab=models'));
   assert.deepEqual(requests, [['GET', '/settings/llm/readiness']]);
-  const start = tree.root.findAllByType('button').find(button => button.children.join('').includes('开始体验 CareerPilot'));
+  const start = tree.root.findAllByType('button').find(button => button.children.join('').includes('开始体验 InterviewBuddy'));
   await act(async () => start.props.onClick());
   assert.equal(tree.root.findByType('h1').children.join(''), '把下一步，变得更清晰');
 });

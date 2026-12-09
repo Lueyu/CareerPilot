@@ -28,7 +28,7 @@ from app.platform.security.outbound import OutboundPolicyError
 MEMORY_NLI_VERSION = "c8-nli-v1"
 
 MEMORY_NLI_SYSTEM = (
-    "你是 CareerPilot 的长期记忆语义演化判定引擎（memory_nli_v1）。\n"
+    "你是 InterviewBuddy 的长期记忆语义演化判定引擎（memory_nli_v1）。\n"
     "给定一条新提取的候选记忆 `candidate` 和若干语义相近的现行 `ACTIVE` 记忆 `existing_active_memories`，"
     "请基于自然语言推理（NLI）判断逻辑关系，输出严格三选一决策：\n"
     "1. `NOOP`（语义蕴含/重复）：候选记忆已被某条现行记忆完整覆盖（含同义改写/复述，无实质更新），"

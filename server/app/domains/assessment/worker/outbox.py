@@ -36,7 +36,7 @@ from app.domains.project.autopilot.config import model_fingerprint, runtime_conf
 def _pkg():
     return sys.modules[__package__]
 
-log=logging.getLogger('careerpilot.assessment_worker')
+log=logging.getLogger('interviewbuddy.assessment_worker')
 _DEFAULT_OUTBOX_ROOT=Path(__file__).resolve().parents[5] / 'personal' / 'assessment-outbox'
 OUTBOX_ROOT=_DEFAULT_OUTBOX_ROOT
 OUTBOX_TTL_SECONDS=7*24*3600

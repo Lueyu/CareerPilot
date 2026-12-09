@@ -104,7 +104,7 @@ async def reconcile(factory=None):
 async def worker_heartbeat(factory, worker_id, step_id=None, *, presence_only=False):
     jobs = _pkg().jobs
     async with factory() as session:
-        deployment=os.environ.get('CAREERPILOT_DEPLOYMENT','default')
+        deployment=os.environ.get('INTERVIEWBUDDY_DEPLOYMENT') or os.environ.get('CAREERPILOT_DEPLOYMENT') or 'default'
         from app.ai.telemetry.alerts.config import AlertConfig
         AlertConfig(deployment=deployment)
         stmt=insert(WorkerHeartbeat).values(worker_id=worker_id,pid=os.getpid(),last_seen_at=jobs.utcnow(),
@@ -173,7 +173,7 @@ async def _run_drainable(
 
         # Shutdown requested while step is in flight: drain cleanly up to drain_timeout_seconds,
         # unless a second signal triggers immediate cancellation.
-        get_logger('careerpilot.project_worker').info(
+        get_logger('interviewbuddy.project_worker').info(
             'worker.drain.waiting',
             drain_timeout_seconds=drain_timeout_seconds,
         )

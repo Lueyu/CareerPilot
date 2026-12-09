@@ -117,7 +117,7 @@ async def test_build_memory_context_and_get_user_memory_boundaries(db_session, t
     now = datetime.now(timezone.utc)
     proj = Project(
         workspace_id=test_workspace.id,
-        name="CareerPilotCore",
+        name="InterviewBuddyCore",
         repo_url="https://example.invalid/repo",
         owner="",
         repo="",

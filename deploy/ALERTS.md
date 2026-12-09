@@ -2,7 +2,7 @@
 
 Initialize the candidate database through the normal personal bootstrap/migrate or public initializer before running the alert worker. Both register the three alert ORM tables. Migration `20261129_alert_heartbeat.sql` adds explicit worker role and deployment; legacy rows cannot represent upgraded presence. The seed image includes the CLI, shared services and migration.
 
-Use a dedicated database per deployment. Set `CAREERPILOT_DEPLOYMENT` on the combined project/scoring/note worker. Match `deployment` in the alert configuration. Only that role's newest in-scope heartbeat counts. A metadata ticker continues during long scoring and note work without renewing business leases.
+Use a dedicated database per deployment. Set `INTERVIEWBUDDY_DEPLOYMENT` on the combined project/scoring/note worker. Match `deployment` in the alert configuration. Only that role's newest in-scope heartbeat counts. A metadata ticker continues during long scoring and note work without renewing business leases.
 
 Write a trusted absolute JSON file. Unknown keys and invalid bounds are rejected. Keep backup identities and paths in this operator file. They never appear in mail or ops facts.
 

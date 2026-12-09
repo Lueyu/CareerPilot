@@ -20,7 +20,7 @@
     },
     "example": "顾客问“能退一下吗”，助手留在等待单号，补交 S17 后恢复。模拟查询两次超时且用完预算，助手说明“暂时无法确认订单，已交人工核查”，保留单号和尝试次数。另一条用例里找到 S17 后收到审批拒绝，流程关闭退款分支。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_jobs.py",
       "application": "可对照评分作业的恢复和取消入口，设计一个合成客服图，验证等待输入、后台失败和业务拒绝会落到不同状态。"
     },
@@ -51,7 +51,7 @@
     },
     "example": "报销单 R9-v2 的流程线程是 T3，审批请求是 A8。两次批准同时到达，只有一次把 A8 改为已批准。随后制证 V51 已写库，进程尚未保存图进度就重启。图恢复后再走制证，通过 R9-v2 和 A8 的业务键查回 V51。最终数据是一条批准和一张凭证。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_worker.py",
       "application": "可借评分 worker 持久结果与恢复发布的边界做练习。假设增加一条合成审批流程，用独立凭证存储验证恢复重跑后的唯一业务结果。"
     },

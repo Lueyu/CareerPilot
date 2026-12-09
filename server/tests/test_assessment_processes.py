@@ -108,9 +108,9 @@ class Fixture:
 
 @pytest_asyncio.fixture
 async def assessment_process(tmp_path, monkeypatch):
-    url = make_url(os.environ['CAREERPILOT_TEST_DATABASE_URL'])
+    url = make_url(os.environ['INTERVIEWBUDDY_TEST_DATABASE_URL'])
     assert url.database.endswith('_test')
-    database = 'careerpilot_assessment_process_' + uuid4().hex[:12] + '_test'
+    database = 'interviewbuddy_assessment_process_' + uuid4().hex[:12] + '_test'
     options = dict(host=url.host, port=url.port or 5432, user=url.username, password=url.password)
     admin = await asyncpg.connect(database='postgres', **options)
     try:

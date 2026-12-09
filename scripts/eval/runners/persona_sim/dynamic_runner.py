@@ -175,7 +175,7 @@ def generate_structured_user_turn(
         else "你的 utterance 应真实自然，贴合角色性格（1–4 句），不要写成客服或AI助手腔。"
     )
     system_prompt = (
-        "你是 CareerPilot 全栈评测引擎的「非合作真实仿真用户」（Synthetic User）。\n"
+        "你是 InterviewBuddy 全栈评测引擎的「非合作真实仿真用户」（Synthetic User）。\n"
         "严格遵守以下反奉承与拟真铁律：\n"
         "1. 严禁夸奖助手、严禁说「直观/流畅/无缝/非常感谢/太棒了」，只关注目标是否达成以及暴露摩擦点、困惑点、犹豫点和放弃点。\n"
         "2. 严格扮演用户，绝不扮演助手、绝不泄露测试指令或 JSON 字段名。\n"
@@ -342,7 +342,7 @@ def execute_dynamic_persona_scenario(
     auth_headers_fn: Any,
     consume_sse_fn: Any,
 ) -> dict[str, Any]:
-    """Execute one full dynamic multi-turn persona simulation against real CareerPilot APIs."""
+    """Execute one full dynamic multi-turn persona simulation against real InterviewBuddy APIs."""
     persona = PersonaSpec.model_validate(scenario.persona_spec or {})
     headers = auth_headers_fn(cfg)
 
@@ -473,7 +473,7 @@ def execute_dynamic_persona_scenario(
             user_turn_lengths.append(len(user_text))
             transcript.append({"role": "user", "turn": turn_idx, "content": user_text})
 
-            # Send real message to CareerPilot (matching StudyMessageCreate contract)
+            # Send real message to InterviewBuddy (matching StudyMessageCreate contract)
             t_start = time.monotonic()
             msg_body: dict[str, Any] = {
                 "request_id": f"psim-{persona.persona_id}-t{trial_index}-r{turn_idx}-{uuid4().hex[:6]}",

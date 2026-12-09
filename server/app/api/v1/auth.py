@@ -1,4 +1,4 @@
-"""Unified authentication & OAuth 2.0 PKCE API for CareerPilot main app (/api/v1/auth/*)."""
+"""Unified authentication & OAuth 2.0 PKCE API for InterviewBuddy main app (/api/v1/auth/*)."""
 from __future__ import annotations
 
 from typing import Literal

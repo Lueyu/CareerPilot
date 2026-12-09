@@ -696,7 +696,7 @@ async def export_workspace(
     payload["events"] = [_row(e, ["kind", "payload", "ref_type", "ref_id", "created_at"]) for e in reversed(ev_rows)]
 
     content = json.dumps(payload, ensure_ascii=False, default=str)
-    filename = f"careerpilot-export-{ws.slug}-{datetime.now(timezone.utc).strftime('%Y%m%d')}.json"
+    filename = f"interviewbuddy-export-{ws.slug}-{datetime.now(timezone.utc).strftime('%Y%m%d')}.json"
     return Response(
         content=content,
         media_type="application/json",

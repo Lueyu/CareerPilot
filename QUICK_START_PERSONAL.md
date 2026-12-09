@@ -1,4 +1,4 @@
-# CareerPilot 个人使用说明
+# InterviewBuddy 个人使用说明
 
 打开 [本地个人应用](http://127.0.0.1:5173)。先确认当前工作空间为“个人学习空间 / personal”。第一次进入时，零证据、零学习任务和 `UNKNOWN` 是正常起点；Demo 可供显式切换查看，不能作为你的评估结果。
 
@@ -40,7 +40,7 @@ F6仍要求显式登记已知安装：在 `server/` 配置同一个受保护环�
 
 从题库导入时，可选「中文」「英文」或「中英双语」。双语节目先用中文讲清业务场景，再给一段可跟读的英文面试回答。同一道题可以分别制作三个版本。已有中文草稿在确认合成时使用当前安装的音色。
 
-要使用本机神经语音，先安装 `server/requirements.txt` 的依赖，再从仓库根目录运行 `python deploy/install-podcast-voice.py`。安装器下载约 147 MB 的 Kokoro 中英文模型，核对 SHA-256 后保存在 `personal/models`。配音在本机 CPU 上完成。已有模型包可用 `--archive` 安装；自定义目录需同时设置 `CAREERPILOT_PODCAST_MODEL_DIR` 指向解压后的模型目录。
+要使用本机神经语音，先安装 `server/requirements.txt` 的依赖，再从仓库根目录运行 `python deploy/install-podcast-voice.py`。安装器下载约 147 MB 的 Kokoro 中英文模型，核对 SHA-256 后保存在 `personal/models`。配音在本机 CPU 上完成。已有模型包可用 `--archive` 安装；自定义目录需同时设置 `INTERVIEWBUDDY_PODCAST_MODEL_DIR`（兼容 `CAREERPILOT_PODCAST_MODEL_DIR`） 指向解压后的模型目录。
 
 未安装模型时使用 Windows 的系统语音或 Linux 的 eSpeak NG。双语节目需要普通话与英语语音。离线收听和导出 MP3 的方式相同。[模型说明](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)
 

@@ -54,7 +54,7 @@ export function WorkspaceLayout({ workspace, overlays }: WorkspaceLayoutProps) {
         ref={mobileNav}
         id={drawerId}
         className="workspace-mobile-drawer"
-        aria-label={t('shell.careerPilotNav')}
+        aria-label={t('shell.interviewBuddyNav')}
         onClose={() => setMobileNavOpen(false)}
         onClick={event => {
           const target = event.target;

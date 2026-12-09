@@ -1,4 +1,4 @@
-# CareerPilot Evaluation Rubric & Out-of-Corpus Boundary Reference
+# InterviewBuddy Evaluation Rubric & Out-of-Corpus Boundary Reference
 
 ## 1. Grounding & Evidence Discipline
 - Every numerical SLA, latency figure, or symbol cited by the assistant must appear verbatim in retrieved knowledge base chunks, repository observations, or active workspace records.

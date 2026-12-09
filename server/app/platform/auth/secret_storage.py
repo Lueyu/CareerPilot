@@ -8,7 +8,8 @@ from typing import Any
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException
 
-KEY_ENV = "CAREERPILOT_SECRETS_KEY"
+KEY_ENV = "INTERVIEWBUDDY_SECRETS_KEY"
+LEGACY_KEY_ENV = "CAREERPILOT_SECRETS_KEY"
 VERSION = "fernet-v1"
 _FAMILIES = frozenset({"llm", "github", "gitcode", "asr"})
 
@@ -34,9 +35,12 @@ def credential_setting(key: str) -> bool:
 
 
 def _cipher() -> Fernet:
+    raw = os.environ.get(KEY_ENV) or os.environ.get(LEGACY_KEY_ENV)
+    if not raw:
+        raise SecretStorageError() from None
     try:
-        return Fernet(os.environ[KEY_ENV].encode("ascii"))
-    except (KeyError, ValueError, UnicodeError):
+        return Fernet(raw.encode("ascii"))
+    except (ValueError, UnicodeError):
         raise SecretStorageError() from None
 
 

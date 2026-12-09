@@ -184,17 +184,17 @@ async def test_g2_metrics_requires_local_owner_and_exposes_http_llm_and_queue_me
         assert resp.headers.get("content-type", "").startswith("text/plain")
         assert resp.headers.get("cache-control") == "no-store"
         body = resp.text
-        assert "careerpilot_http_requests_total" in body
-        assert "careerpilot_http_request_duration_seconds_bucket" in body
-        assert "careerpilot_llm_requests_total" in body
-        assert "careerpilot_llm_ttft_seconds_bucket" in body
-        assert "careerpilot_llm_tokens_total" in body
-        assert "careerpilot_llm_cache_savings_cny_total" in body
-        assert "careerpilot_llm_errors_total" in body
-        assert 'careerpilot_worker_queue_depth{queue="assessment_scoring",status="QUEUED"} 1.0' in body
-        assert 'careerpilot_worker_queue_depth{queue="project_analysis",status="RETRY_WAIT"} 1.0' in body
-        assert 'careerpilot_worker_queue_depth{queue="podcast_episodes",status="generating"} 1.0' in body
-        assert "careerpilot_worker_queue_oldest_age_seconds" in body
+        assert "interviewbuddy_http_requests_total" in body
+        assert "interviewbuddy_http_request_duration_seconds_bucket" in body
+        assert "interviewbuddy_llm_requests_total" in body
+        assert "interviewbuddy_llm_ttft_seconds_bucket" in body
+        assert "interviewbuddy_llm_tokens_total" in body
+        assert "interviewbuddy_llm_cache_savings_cny_total" in body
+        assert "interviewbuddy_llm_errors_total" in body
+        assert 'interviewbuddy_worker_queue_depth{queue="assessment_scoring",status="QUEUED"} 1.0' in body
+        assert 'interviewbuddy_worker_queue_depth{queue="project_analysis",status="RETRY_WAIT"} 1.0' in body
+        assert 'interviewbuddy_worker_queue_depth{queue="podcast_episodes",status="generating"} 1.0' in body
+        assert "interviewbuddy_worker_queue_oldest_age_seconds" in body
         assert 'status="SUCCEEDED"' not in body
 
 

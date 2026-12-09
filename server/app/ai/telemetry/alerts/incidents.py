@@ -119,7 +119,7 @@ async def deliver(factory, cfg, monitor):
                         'facts': condition.facts,
                         'delivery_note': 'SMTP acceptance only; no inbox or exactly-once guarantee'}, sort_keys=True)
                     try:
-                        status, code = await send_mail(body, f'CareerPilot {row.kind} {monitor}', row.id, cfg)
+                        status, code = await send_mail(body, f'InterviewBuddy {row.kind} {monitor}', row.id, cfg)
                     except asyncio.CancelledError:
                         row.status, row.error_code, row.updated_at = 'UNCERTAIN', 'sender_cancelled', utcnow()
                         await asyncio.shield(db.commit())

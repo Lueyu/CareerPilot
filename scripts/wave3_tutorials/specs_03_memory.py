@@ -136,7 +136,7 @@ row = MemoryItem(
             },
             {
                 "q": "系统自己判卷得出的失分观察（`LearningObservation`），允许聊天提取器或大模型工具直接伪造覆盖吗？",
-                "why_ask": "考察 CareerPilot 核心归因铁律（用户自述 ≠ 独立评分证据）。",
+                "why_ask": "考察 InterviewBuddy 核心归因铁律（用户自述 ≠ 独立评分证据）。",
                 "opening_line": "绝对禁止！我们在 Schema 层做了严格的记忆类型白名单隔离。",
                 "points": [
                     "无论是回合后对话提取还是 K2 的 `propose_memory_candidate` 工具，只允许提议 `CareerGoal`、`Preference`、`LearningPreference`、`ProjectDecision` 四类用户主权记忆；",

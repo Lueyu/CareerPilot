@@ -1,4 +1,4 @@
-# CareerPilot 公开种子版运维
+# InterviewBuddy 公开种子版运维
 
 ## 在本机启动可登录的完整工作台
 

@@ -1,4 +1,4 @@
-"""Deterministic hybrid retriever stub for CareerPilot Eval Golden Seed."""
+"""Deterministic hybrid retriever stub for InterviewBuddy Eval Golden Seed."""
 from __future__ import annotations
 
 

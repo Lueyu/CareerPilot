@@ -1,4 +1,4 @@
-"""Compare study chat over HTTP on two isolated, synthetic CareerPilot instances."""
+"""Compare study chat over HTTP on two isolated, synthetic InterviewBuddy instances."""
 
 import argparse
 import asyncio
@@ -37,7 +37,12 @@ class BenchFailure(Exception):
 
 def env(side, key):
     suffix = f"_{key}"
-    return os.environ.get(f"CAREERPILOT_BENCH_{side.upper()}{suffix}") or os.environ.get(f"CAREERPILOT_BENCH{suffix}")
+    return (
+        os.environ.get(f"INTERVIEWBUDDY_BENCH_{side.upper()}{suffix}")
+        or os.environ.get(f"INTERVIEWBUDDY_BENCH{suffix}")
+        or os.environ.get(f"CAREERPILOT_BENCH_{side.upper()}{suffix}")
+        or os.environ.get(f"CAREERPILOT_BENCH{suffix}")
+    )
 
 
 async def connect(client, side, auth):

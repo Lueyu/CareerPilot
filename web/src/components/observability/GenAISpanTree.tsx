@@ -81,7 +81,12 @@ function spanVisualTone(span: OTelSpanNode): VisualTone {
   const det = span.detail || {};
   const st = (span.status || "").toUpperCase();
   if (st === "ERROR" || st === "FAILED") return "error";
-  if (st === "HEALED" || Boolean(attrs["careerpilot.self_healed"]) || Boolean(det.self_healed)) {
+  if (
+    st === "HEALED" ||
+    Boolean(attrs["interviewbuddy.self_healed"]) ||
+    Boolean(attrs["careerpilot.self_healed"]) ||
+    Boolean(det.self_healed)
+  ) {
     return "healed";
   }
   const cached = numAttr(attrs, det, "gen_ai.usage.cached_tokens", "cached_tokens");
@@ -131,13 +136,13 @@ export function buildClientOtlpBundle(shortCode: string | undefined, otelTraceId
       {
         resource: {
           attributes: [
-            { key: "service.name", value: { stringValue: "careerpilot-web-client" } },
-            ...(shortCode ? [{ key: "careerpilot.trace.short_code", value: { stringValue: shortCode } }] : []),
+            { key: "service.name", value: { stringValue: "interviewbuddy-web-client" } },
+            ...(shortCode ? [{ key: "interviewbuddy.trace.short_code", value: { stringValue: shortCode } }] : []),
           ],
         },
         scopeSpans: [
           {
-            scope: { name: "careerpilot.genai.tracing", version: "k3-v1" },
+            scope: { name: "interviewbuddy.genai.tracing", version: "k3-v1" },
             spans: spans.map((s, idx) => ({
               traceId: s.otel_trace_id || traceId,
               spanId: s.otel_span_id || String(idx + 1).padStart(16, "0"),
@@ -262,7 +267,7 @@ function GenAISpanTree({
       ? (selDet.chunk_ids as unknown[]).map(String)
       : [];
   const ioSummary =
-    strAttr(selAttrs, selDet, "careerpilot.io_summary", "io_summary", "rationale", "summary") ||
+    strAttr(selAttrs, selDet, "interviewbuddy.io_summary", "careerpilot.io_summary", "io_summary", "rationale", "summary") ||
     strAttr(selAttrs, selDet, "tool.name");
 
   return (

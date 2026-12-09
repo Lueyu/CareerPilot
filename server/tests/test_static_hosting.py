@@ -13,7 +13,7 @@ from app import config
 async def test_configured_build_serves_assets_and_spa_alongside_api(tmp_path, monkeypatch, db_session):
     build = tmp_path / "dist"
     (build / "assets").mkdir(parents=True)
-    (build / "index.html").write_text("<main>CareerPilot fixture</main>", encoding="utf-8")
+    (build / "index.html").write_text("<main>InterviewBuddy fixture</main>", encoding="utf-8")
     (build / "assets" / "bundle.js").write_text("console.log('fixture')", encoding="utf-8")
     (build / "robots.txt").write_text("User-agent: *", encoding="utf-8")
     dotenv = tmp_path / ".env"
@@ -41,7 +41,7 @@ async def test_configured_build_serves_assets_and_spa_alongside_api(tmp_path, mo
         for path in ("/", "/study/session"):
             response = await client.get(path)
             assert response.status_code == 200
-            assert response.text == "<main>CareerPilot fixture</main>"
+            assert response.text == "<main>InterviewBuddy fixture</main>"
 
         assert (await client.get("/robots.txt")).text == "User-agent: *"
         asset = await client.get("/assets/bundle.js")

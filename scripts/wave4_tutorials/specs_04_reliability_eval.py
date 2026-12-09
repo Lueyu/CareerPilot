@@ -364,7 +364,7 @@ F4_SPEC = {
     },
     "honest_boundaries": [
         "若宿主机停机命令不经过协同信号直接拔电源或发 `SIGKILL`（`kill -9`），应用层信号句柄无法执行，此时依靠共享 PG Outbox 与租约 TTL 兜底。",
-        "Windows 平台上子进程不完整支持 POSIX `SIGTERM` 语义，本地守护脚本采用独立 `--stop-file` 文件旗标配合进程启停锁（`Enter-CareerPilotWorkerLock`）协作通知。",
+        "Windows 平台上子进程不完整支持 POSIX `SIGTERM` 语义，本地守护脚本采用独立 `--stop-file` 文件旗标配合进程启停锁（`Enter-InterviewBuddyWorkerLock`）协作通知。",
     ],
 }
 

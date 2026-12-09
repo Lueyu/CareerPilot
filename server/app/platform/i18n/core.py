@@ -10,7 +10,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 Locale = Literal["zh-CN", "en"]
-_language: ContextVar[Locale] = ContextVar("careerpilot_language", default="zh-CN")
+_language: ContextVar[Locale] = ContextVar("interviewbuddy_language", default="zh-CN")
 
 
 def negotiated_language(header: str) -> Locale:

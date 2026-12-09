@@ -1,4 +1,4 @@
-# CareerPilot 本地部署指南
+# InterviewBuddy 本地部署指南
 
 第一次安装请从[本机试用指南](docs/getting-started.md)开始。指南从空数据库出发，包含启动、打开题库、停止和下次继续的步骤。要修改代码和运行测试，请看[贡献指南](CONTRIBUTING.md)。
 

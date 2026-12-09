@@ -17,7 +17,8 @@ from pathlib import Path
 from uuid import uuid4
 
 PROJECTS = {
-    "careerpilot": ("docker-compose.yml", "web", 80, "/readyz", "CareerPilot"),
+    "careerpilot": ("docker-compose.yml", "web", 80, "/readyz", "InterviewBuddy"),
+    "interviewbuddy": ("docker-compose.yml", "web", 80, "/readyz", "InterviewBuddy"),
     "squabble": ("docker-compose.demo.yml", "app", 3000, "/api/health", "Squabble"),
 }
 OWNER = "local.candidate.delivery"
@@ -157,7 +158,8 @@ def configure(run, receipt, trusted_compose):
         credentials = preview_credentials(run)
         backend_credentials = {
             "API_TOKEN": credentials["API_TOKEN"],
-            "CAREERPILOT_SECRETS_KEY": credentials["CAREERPILOT_SECRETS_KEY"],
+            "INTERVIEWBUDDY_SECRETS_KEY": credentials["INTERVIEWBUDDY_SECRETS_KEY"],
+            "CAREERPILOT_SECRETS_KEY": credentials["INTERVIEWBUDDY_SECRETS_KEY"],
             "DATABASE_URL": f"postgresql+asyncpg://careerpilot:{credentials['POSTGRES_PASSWORD']}@postgres:5432/careerpilot",
         }
         for name in ("server", "worker"):
@@ -185,7 +187,7 @@ def configure(run, receipt, trusted_compose):
         dockerfile = (source / "web/Dockerfile").read_text(encoding="utf-8")
         before, marker, after = dockerfile.partition("RUN npm run build")
         if not marker:
-            raise ValueError("CareerPilot web Dockerfile needs an updated preview adapter.")
+            raise ValueError("InterviewBuddy web Dockerfile needs an updated preview adapter.")
         web["build"].pop("dockerfile", None)
         web["build"]["dockerfile_inline"] = (
             before + "ENV VITE_API_BASE=/api/v1 VITE_WORKSPACE=demo\n" + marker + after
@@ -197,12 +199,17 @@ def configure(run, receipt, trusted_compose):
         server = config["services"]["server"]
         dockerfile = (source / "server/Dockerfile").read_text(encoding="utf-8")
         commands = [line.removeprefix("CMD ") for line in dockerfile.splitlines() if line.startswith("CMD ")]
-        if server.get("command") is not None or len(commands) != 1 or "python -m app.seed &&" not in commands[0]:
-            raise ValueError("CareerPilot API startup needs an updated preview adapter.")
+        seed_marker = (
+            "python -m app.entrypoints.seed &&"
+            if len(commands) == 1 and "python -m app.entrypoints.seed &&" in commands[0]
+            else "python -m app.seed &&"
+        )
+        if server.get("command") is not None or len(commands) != 1 or seed_marker not in commands[0]:
+            raise ValueError("InterviewBuddy API startup needs an updated preview adapter.")
         startup_command = json.loads(commands[0])
         startup_command[-1] = startup_command[-1].replace(
-            "python -m app.seed &&",
-            'python -m app.seed --demo && python provision_recovery_control.py --confirm "PROVISION KNOWN INSTALLATION careerpilot" &&',
+            seed_marker,
+            f'{seed_marker[:-3]} --demo && python provision_recovery_control.py --confirm "PROVISION KNOWN INSTALLATION careerpilot" &&',
         )
         server["command"] = startup_command
     else:
@@ -220,7 +227,13 @@ def configure(run, receipt, trusted_compose):
 def preview_credentials(run):
     """Read the init CLI's fixed generated format; never place secrets in receipts."""
     values = dict(line.split("=", 1) for line in (run / "preview.env").read_text(encoding="utf-8").splitlines())
-    return {key: values[key] for key in ("API_TOKEN", "POSTGRES_PASSWORD", "CAREERPILOT_SECRETS_KEY")}
+    secrets_key = values.get("INTERVIEWBUDDY_SECRETS_KEY") or values["CAREERPILOT_SECRETS_KEY"]
+    return {
+        "API_TOKEN": values["API_TOKEN"],
+        "POSTGRES_PASSWORD": values["POSTGRES_PASSWORD"],
+        "INTERVIEWBUDDY_SECRETS_KEY": secrets_key,
+        "CAREERPILOT_SECRETS_KEY": secrets_key,
+    }
 
 
 def containers(run, receipt):
@@ -286,14 +299,14 @@ def application_check(run, receipt):
         raise ValueError("The preview did not serve its JavaScript bundle.")
     health = json.loads(request(port, health_path)[1])
     workspace = None
-    if project == "careerpilot":
-        if health.get("ok") is not True or health.get("service") != "careerpilot-api":
-            raise ValueError("CareerPilot API readiness failed.")
+    if project in ("careerpilot", "interviewbuddy"):
+        if health.get("ok") is not True or health.get("service") not in ("interviewbuddy-api", "careerpilot-api"):
+            raise ValueError("InterviewBuddy API readiness failed.")
         headers = {"X-Workspace": "demo", "X-Api-Token": preview_credentials(run)["API_TOKEN"]}
         dashboard = json.loads(request(port, "/api/v1/dashboard", headers)[1])
         workspace = dashboard.get("workspace", {})
         if workspace.get("slug") != "demo" or workspace.get("is_demo") is not True:
-            raise ValueError("CareerPilot did not reach the seeded preview workspace.")
+            raise ValueError("InterviewBuddy did not reach the seeded preview workspace.")
         workspace = workspace["slug"]
     elif health.get("status") != "ok":
         raise ValueError("Squabble database readiness failed.")

@@ -47,13 +47,13 @@ from app.config import Settings, get_settings
 REQUEST_ID_HEADER = "x-request-id"
 TRACE_ID_HEADER = "x-trace-id"
 RESPONSE_REQUEST_ID_HEADER = "X-Request-ID"
-DEFAULT_LOG_FILE = "logs/careerpilot.log"
+DEFAULT_LOG_FILE = "logs/interviewbuddy.log"
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _SERVER_ROOT = Path(__file__).resolve().parents[3]
 
-_correlation_id: ContextVar[str] = ContextVar("careerpilot_correlation_id", default="")
-_trace_id: ContextVar[str] = ContextVar("careerpilot_trace_id", default="")
+_correlation_id: ContextVar[str] = ContextVar("interviewbuddy_correlation_id", default="")
+_trace_id: ContextVar[str] = ContextVar("interviewbuddy_trace_id", default="")
 
 _configured = False
 
@@ -204,13 +204,13 @@ def configure_logging(
 
     root = logging.getLogger()
     for existing in list(root.handlers):
-        if getattr(existing, "_careerpilot_handler", False):
+        if getattr(existing, "_interviewbuddy_handler", False):
             root.removeHandler(existing)
             existing.close()
 
     stream = logging.StreamHandler(sys.stderr)
     stream.setFormatter(formatter)
-    stream._careerpilot_handler = True
+    stream._interviewbuddy_handler = True
     root.addHandler(stream)
 
     target_file = settings.log_file if log_file is None else log_file
@@ -226,7 +226,7 @@ def configure_logging(
                 raise
         else:
             rotating.setFormatter(formatter)
-            rotating._careerpilot_handler = True
+            rotating._interviewbuddy_handler = True
             root.addHandler(rotating)
 
     root.setLevel(getattr(logging, settings.log_level.upper(), logging.INFO))
@@ -310,7 +310,7 @@ class RequestContextMiddleware:
                 except Exception:
                     pass
                 if self.log_requests:
-                    get_logger("careerpilot.request").info(
+                    get_logger("interviewbuddy.request").info(
                         "http.request.completed",
                         method=scope.get("method", ""),
                         path=scope.get("path", ""),

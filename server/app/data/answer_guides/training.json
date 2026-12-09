@@ -19,7 +19,7 @@
     },
     "example": "70 亿 × 2 字节约 14 GB。两份 FP32 状态为 70 亿 × 2 × 4 字节，约 56 GB，合计约 70 GB，还没算梯度与前向保存的中间结果。即便显卡标称 24 GB 按 24 GiB 理解，也装不下这两项。LoRA 试跑若用 1,024 token 能运行，仍需用实际目标长度，例如 2,048 token，重测峰值。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/question_generation.py",
       "application": "假设要微调本地模型以改进补题结构化输出，可从生成与验证入口定义人工校验的合成训练样本和留出集，分别量字段正确率和无工具任务回归。"
     },
@@ -49,7 +49,7 @@
     },
     "example": "输入是“从上海出发，周五去杭州”，系统没有基准日期，优选问具体日期，劣选擅填 2026-11-27。同一留出场景补上“出发日 2026-11-27”后，优选直接填该日期，劣选再问一遍。评测分别看是否问对，以及调用所带日期是否正确。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/question_review.py",
       "application": "假设要教面经补题助手何时澄清标签，可以参考草稿审核入口设计合成偏好对，让已给标签直接进入提案、缺关键信息才追问。"
     },
@@ -139,7 +139,7 @@
     },
     "example": "假设每个方案预算 10 万训练 token。全配方用人工 6 万、合成 2 万、通用 2 万；消融用人工 7.5 万、通用 2.5 万。冻结一组新版工具字段题和一组故障恢复题。若全配方在恢复题提高 8 个百分点，但新版参数正确率降 6 个百分点，就查合成调用是否过拟合旧结构，再按故障组筛选保留范围。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/learning_exposure.py",
       "application": "这个文件可用于解释题目接触记录。假设制作结构化补题训练材料，可借同源题和独立练习的思路把近似草稿分成组，再留未见模板和工具规格做验收。"
     },
@@ -169,7 +169,7 @@
     },
     "example": "虚构主合同说 30 天交付，附录 A3 将试点项目改为 20 天。先断言 A3 在实际输入。假设周内只允许 60 次评审，分 40 次给训练难例、20 次给锁定评测，并对长度接近的答案做匿名人工核对。如果长答案引错条款还总被模型评高，就收紧评分标准再判断权重训练的结果。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/learning_memory.py",
       "application": "假设用合成答案试验漏证据提示，可以从教学候选与验证入口设计可撤销提醒，并用人工盲审将提示臂与基线对照，作为将来权重实验的依据。"
     },

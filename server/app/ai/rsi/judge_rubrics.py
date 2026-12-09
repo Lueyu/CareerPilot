@@ -115,7 +115,7 @@ def is_same_model_family(judge_model: str | None, target_model: str | None) -> b
 
 
 _CHAT_JUDGE_SYSTEM = (
-    "You are an independent strict AI engineering quality auditor for CareerPilot. "
+    "You are an independent strict AI engineering quality auditor for InterviewBuddy. "
     "Evaluate the assistant reply across 4 dimensions on a 1-5 integer scale: "
     "groundedness (faithfulness to supplied sources / zero fabricated claims), "
     "tool_efficiency (no redundant tool loops, called tools when needed), "

@@ -1,4 +1,4 @@
-# CareerPilot 面试学习教练
+# InterviewBuddy 面试学习教练
 
 本机入口为 [学习聊天](http://127.0.0.1:5173/study/chat) 和 [我的笔记 / 复习](http://127.0.0.1:5173/study/notes)。2026-11-18 的个人页面使用 `127.0.0.1:8002/api/v1`，数据存放在 PostgreSQL 的 `careerpilot` 库。刷新或重新打开页面后可以继续。
 
@@ -42,7 +42,7 @@ Invoke-RestMethod http://127.0.0.1:8002/healthz
 - `STUDY_FLASH_CAPABILITIES`、`STUDY_STRONG_CAPABILITIES` 是部署声明的能力清单。此版通过文本流和本地只读工具实现教学，未向模型开放任意工具或视觉输入。容量设置是本应用的输入限额，不代表厂商公布的最大上下文。优先压缩久远的背景，保留来源消息 ID。
 - 一轮总墙钟默认 1800 秒（`MAX_STUDY_TIMEOUT_SECONDS`，可用 `STUDY_TIMEOUT_SECONDS` 调整），但单次模型尝试最多 150 秒（`STUDY_ATTEMPT_TIMEOUT_SECONDS`），首段可见正文超过 60 秒未出现即放弃该次尝试（`STUDY_FIRST_CONTENT_TIMEOUT_SECONDS`），这样 Auto 的第二次机会不会被首次卡死耗尽。输出预算 `STUDY_OUTPUT_BUDGET` 默认 16000，单档上限 `STUDY_FLASH_OUTPUT_TOKENS` 6000、`STUDY_STRONG_OUTPUT_TOKENS` 12000。Auto 至多两次模型请求。允许合适的快速档失败转深度档，以及深度档对无效图形的一次有界修复；正文一旦已发布就不再切换档位。手选模型保持固定。能力、预算或服务不足会显示可恢复失败。每次调用区分请求模型与网关报告名，保存耗时、用量、错误及代次。未配置可信单价时费用显示未知。
 - 用户消息和排队状态先提交，前端同步服务端保存的分段结果。切换会话不改变运行归属，刷新后读取最新快照。停止、超时和重试通过消息 ID、尝试编号、租约及数据库条件更新防止迟到回复覆盖现状。服务意外退出后，过期任务进入可重试状态。
-- 绑定本地代码时，`STUDY_PROJECT_ROOTS` 使用 JSON，将 `工作区ID:项目ID` 映射到管理员批准的绝对目录。本机绑定为 `5:7` 对应 CareerPilot。服务端先做所有权检查，再筛选安全路径，排除个人数据、凭据、链接和超限文件。未绑定目录的项目可使用同工作区已有分析中具有版本与内容校验值的代码。当前方法支持有界静态检索；间接或动态调用可能漏检。
+- 绑定本地代码时，`STUDY_PROJECT_ROOTS` 使用 JSON，将 `工作区ID:项目ID` 映射到管理员批准的绝对目录。本机绑定为 `5:7` 对应 InterviewBuddy。服务端先做所有权检查，再筛选安全路径，排除个人数据、凭据、链接和超限文件。未绑定目录的项目可使用同工作区已有分析中具有版本与内容校验值的代码。当前方法支持有界静态检索；间接或动态调用可能漏检。
 - 正文渲染沿用 React，新增 Markdown、GFM、公式和高亮依赖以展示原始内容。产物只接收经校验的声明式数据，模型给出的脚本、HTML 与远程资源不会作为学习网页执行。真实图表要求数值与所引数据字段一致。
 
 主要入口为 `server/app/api/v1/study_chat.py`、`server/app/services/study_chat.py`、`study_routing.py`、`study_project_evidence.py`、`study_blocks.py` 和 `study_teaching.py`。复用原有 study_notes、study_practice、assessment_jobs 和 assessment_worker。界面位于 `web/src/pages/StudyChat.tsx` 和 `web/src/components/Study*.tsx`。教学来源、版本与许可证见 [原学习助手说明](study-assistant.md)。本次没有修改 pstack 的角色模型分配。
