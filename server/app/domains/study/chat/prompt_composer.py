@@ -173,7 +173,7 @@ def _compose_request(turn, trace, language: Locale):
             )
         )
         instruction += (
-            "\nProvide a substantive written response before or alongside any structured block. "
+            "\nProvide a concise, high-signal written takeaway alongside any structured block without repeating the block's contents. "
             "Use Markdown paragraphs, headings or lists as needed. "
             "Put each table row on its own line, with matching columns. "
             f"Keep follow-up suggestions as prose or list items. {fence_rule}"

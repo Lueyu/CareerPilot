@@ -402,22 +402,28 @@ def normalize_v4_block(raw: dict[str, Any], sources: list[dict[str, Any]], posit
 
 
 def visual_tools_prompt(language: Locale | None = None) -> str:
-    """Static cache-friendly prompt instructing LLM when to invoke 0..2 visual tools."""
+    """Static cache-friendly prompt instructing LLM to default to 0 visual tools (max 1-2 only when needed)."""
     if language == "en":
         return (
-            "Visual Teaching Tools (0..2 max per turn): You have 11 declarative visual tools "
+            "Visual Teaching Tools (default 0; hard cap 1-2 per turn): You have 11 declarative visual tools "
             "(render_analogy_card, render_diagram, render_table, render_step_stepper, render_interactive_lab, "
             "render_code_block, render_metric_chart, render_micro_check, render_interview_playbook, "
-            "render_formula_breakdown, render_mindmap). Call 0 tools for simple factual or clarification replies, "
-            "and at most 1-2 tools per turn when structured visuals genuinely clarify. Never emit Mermaid fences "
-            "or raw executable JS. In render_metric_chart, set data_origin='teaching' for illustrative figures "
-            "and use data_origin='observed' only when values exactly match cited message sources."
+            "render_formula_breakdown, render_mindmap). Default to 0 visual tool calls: answer directly in "
+            "concise Markdown, which handles normal tables, short code snippets, and bullet points with zero "
+            "extra round-trip latency. Call at most 1-2 render_* tools ONLY when a genuine diagram, state "
+            "stepper, or interactive visual adds clear value Markdown cannot express. NEVER wrap ordinary "
+            "prose, simple tables, or short code snippets into render_table or render_code_block. Never emit "
+            "Mermaid fences or raw executable JS. In render_metric_chart, set data_origin='teaching' for "
+            "illustrative figures and use data_origin='observed' only when values exactly match cited message sources."
         )
     return (
-        "视觉教学工具（每轮按需最多调用 0–2 项）：你拥有 11 项声明式视觉教学工具"
+        "视觉教学工具（默认 0 项，每轮硬上限 1–2 项）：你拥有 11 项声明式视觉教学工具"
         "（render_analogy_card / render_diagram / render_table / render_step_stepper / render_interactive_lab / "
         "render_code_block / render_metric_chart / render_micro_check / render_interview_playbook / "
-        "render_formula_breakdown / render_mindmap）。简单问答或澄清追问可不调用工具（0 项），确有需要时每轮最多调用 1–2 项。"
+        "render_formula_breakdown / render_mindmap）。默认不调用任何视觉工具（0 项）：常规表格、短代码片段、"
+        "要点列表请直接用纯 Markdown 输出，零额外往返延迟。仅当真正的交互架构图、状态步进演练或"
+        "可视化沙盒能带来 Markdown 无法表达的清晰增益时，才按需调用 1–2 项 render_* 工具；"
+        "严禁把普通文字、常规表格或短代码包装进 render_table 或 render_code_block。"
         "禁止输出 Mermaid 代码块或可执行 JS；调用 render_metric_chart 时，"
         "教学示意数字必须声明 data_origin='teaching'，仅当数值严格来自本轮消息引用来源时才允许使用 'observed'。"
     )

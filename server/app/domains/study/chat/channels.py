@@ -191,7 +191,9 @@ def fit_messages(
             else stable_session_memory
         )
         stable_block = (
-            "[Verified Global Core Memory — Always Honor User Identity, Role & Standing Rules]\n"
+            "[Verified Global Core Memory — Honor Standing Communication Rules & User Identity; "
+            "Career/Role/Schedule Background Is Optional Context Only and MUST Yield Whenever "
+            "the User's Current Query Is in Another Domain or Explicitly Overrides It]\n"
             f"<session_memory>\n{source_json(normalized_mem)}\n</session_memory>"
         )
         if "\n\n" in system_content:

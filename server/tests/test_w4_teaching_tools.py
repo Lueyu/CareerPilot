@@ -604,4 +604,8 @@ def test_visual_tools_prompt_aligned_with_max_visual_blocks():
         assert "3-6" not in text and "3–6" not in text
         assert "0" in text
         assert ("1-2" in text) or ("1–2" in text)
+        assert "Markdown" in text
+        assert "render_table" in text and "render_code_block" in text
+    assert "默认" in visual_tools_prompt("zh-CN")
+    assert "Default to 0" in visual_tools_prompt("en")
 

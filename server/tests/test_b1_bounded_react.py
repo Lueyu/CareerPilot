@@ -731,3 +731,87 @@ async def test_k4_search_knowledge_workspace_isolation_no_debug_and_react_loop(
             await delete_knowledge_document_index(db_session, own_doc)
         await db_session.execute(delete(Workspace).where(Workspace.id == foreign_ws.id))
         await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_visual_restraint_default_no_round3_chain_and_runtime_block_cap(db_session, test_workspace):
+    from app.ai.harness.loop.react_helpers import _VISUAL_FOLLOWUP_GUIDANCE
+    from app.domains.study.teaching_tools import MAX_VISUAL_BLOCKS, TEACHING_VISUAL_TOOLS
+
+    default_budget = BoundedReActBudget()
+    assert default_budget.max_visual_followup_retries == 0
+    assert default_budget.max_visual_blocks_per_turn == 3
+    assert MAX_VISUAL_BLOCKS == 11
+
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
+    ctx = AgentToolContext(workspace_id=test_workspace.id)
+
+    # 1. Round 1 emits 5 distinct render_analogy_card calls -> runtime caps at 3 blocks, excess skipped.
+    #    Round 2 receives strengthened guidance with tool_choice="auto"; even if model emits another
+    #    render_* call on Round 2, max_visual_followup_retries=0 stops immediately (no Round 3!).
+    followup_calls = []
+
+    async def stubborn_visual_caller(msgs, passed_tools, tool_choice, round_no):
+        followup_calls.append({"round_no": round_no, "tool_choice": tool_choice, "msgs": msgs})
+        return LLMCallResult(
+            ok=True,
+            content="简明导读结论。",
+            finish_reason="tool_calls",
+            tool_calls=(
+                ToolCallItem(
+                    id="tc_extra_r2",
+                    name="render_analogy_card",
+                    arguments=json.dumps(
+                        {
+                            "title": "第 6 张多余卡片",
+                            "summary": "不应被渲染",
+                            "core_intuition": "x",
+                            "analogy": "y",
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            ),
+            usage={"total_tokens": 120},
+        )
+
+    five_visual_calls = tuple(
+        ToolCallItem(
+            id=f"tc_v_{i}",
+            name="render_analogy_card",
+            arguments=json.dumps(
+                {
+                    "title": f"概念卡片 {i}",
+                    "summary": f"摘要 {i}",
+                    "core_intuition": f"直觉 {i}",
+                    "analogy": f"类比 {i}",
+                },
+                ensure_ascii=False,
+            ),
+        )
+        for i in range(1, 6)
+    )
+    outcome = await run_bounded_react_loop(
+        initial_result=LLMCallResult(
+            ok=True,
+            content="",
+            finish_reason="tool_calls",
+            tool_calls=five_visual_calls,
+            usage={"total_tokens": 200},
+        ),
+        base_messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "解释幂等"}],
+        tools=TEACHING_VISUAL_TOOLS,
+        llm_caller=stubborn_visual_caller,
+        session_factory=factory,
+        ctx=ctx,
+    )
+    assert len(outcome.visual_blocks) == 3
+    assert len(followup_calls) == 1
+    assert followup_calls[0]["tool_choice"] == "auto"
+    user_msgs = [m["content"] for m in followup_calls[0]["msgs"] if m.get("role") == "user"]
+    assert _VISUAL_FOLLOWUP_GUIDANCE in user_msgs
+    assert "禁止再调用任何 `render_*` 工具" in _VISUAL_FOLLOWUP_GUIDANCE
+    tool_msgs = [json.loads(m["content"]) for m in followup_calls[0]["msgs"] if m.get("role") == "tool"]
+    assert sum(1 for t in tool_msgs if t.get("status") == "rendered") == 3
+    assert sum(1 for t in tool_msgs if t.get("reason") == "visual_tools_disabled_or_full") == 2
+    assert outcome.final_text == "简明导读结论。"

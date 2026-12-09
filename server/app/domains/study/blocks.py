@@ -13,9 +13,9 @@ PRESETS = {'chunk', 'retry', 'checkpoint', 'queue'}
 
 QUEUE = re.compile(r'队列|\bqueues?\b', re.I)
 WORKER = re.compile(r'消费者|工作进程|\bworkers?\b', re.I)
-RELATION = re.compile(r'交互|调用链|数据流|流转|先后|状态转换|故障|失败|恢复|怎么.*(?:配合|串)|interact|sequence|data flow|transition|failure|recover', re.I)
+RELATION = re.compile(r'交互|调用链|调用顺序|数据流|流转|状态机|状态转换|流程图|时序图|架构图|怎么.*(?:配合|串|协作)|interact|sequence diagram|data flow|state transition|walkthrough', re.I)
 ARCHITECTURE = re.compile(r'模块|组件|环节|服务|架构|modules?|components?|services?|architecture', re.I)
-COOPERATION = re.compile(r'协作|配合|交互|连接|串联|调用|关系|work together|interact|connect|relationship', re.I)
+COOPERATION = re.compile(r'协作|配合|交互|串联|调用链|调用顺序|数据流|依赖关系|连接关系|work together|interact|call chain|data flow', re.I)
 RECOVERY = re.compile(r'故障|失败|崩溃|宕机|重试|恢复|重复|重新投递|幂等|failure|crash|retry|recover|duplicate|redeliver|idempoten', re.I)
 TEXT_ONLY = re.compile(r'(?:不要|不用|无需|别).{0,8}(?:图解|画图|图表|图示|配图)|(?:只要|只用|仅用|仅需|纯)\s*(?:文字|文本)|no diagrams?|text only|only (?:text|prose)', re.I)
 
