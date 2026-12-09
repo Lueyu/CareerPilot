@@ -161,6 +161,47 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         elif nl_res.ambiguous_names:
             nl_ambiguous_projects = list(nl_res.ambiguous_names)
             trace["nl_ambiguous_projects"] = nl_ambiguous_projects
+    from app.domains.study.chat.nl_context_resolver import extract_inline_urls
+
+    explicit_import_intent = bool(
+        "profile" in active_skill_ids
+        or re.search(
+            r"(?:导入|添加|录入|同步|扫描).{0,10}(?:我的)?(?:新)?(?:项目|仓库|简历|经历)|"
+            r"(?:项目|仓库|简历).{0,8}(?:导入|录入|入库)|\bimport[_\s]+project\b",
+            question,
+            re.I,
+        )
+    )
+    inline_urls_found = extract_inline_urls(question)
+    new_external_url_for_import = False
+    if inline_urls_found and resolved_project_id is not None:
+        from app.models.project import Project as _Proj
+
+        bound_proj = await session.get(_Proj, resolved_project_id)
+        bound_repo_norm = (getattr(bound_proj, "repo_url", "") or "").rstrip("/").lower()
+        if any(u.rstrip("/").lower() != bound_repo_norm for u in inline_urls_found):
+            new_external_url_for_import = True
+    elif inline_urls_found:
+        new_external_url_for_import = True
+
+    is_project_import_turn = bool(
+        explicit_import_intent
+        or (
+            new_external_url_for_import
+            and any(
+                re.search(
+                    r"github\.com|gitee\.com|gitlab\.com|gitcode\.com|bitbucket\.org|"
+                    r"linkedin\.com|zhipin\.com|liepin\.com|maimai\.cn|lagou\.com|zhaopin\.com|51job\.com|nowcoder\.com",
+                    u,
+                    re.I,
+                )
+                for u in inline_urls_found
+            )
+        )
+    )
+    if is_project_import_turn and new_external_url_for_import and nl_bound_project_id is None:
+        resolved_project_id = None
+
     has_bound_project = resolved_project_id is not None
     has_unarchived_projects = False
     if not disable_nl_bind:
@@ -262,6 +303,8 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             "history": history, "question": question, "action": action, "prior": prior,
             "project_id": resolved_project_id, "has_bound_project": has_bound_project,
             "has_unarchived_projects": has_unarchived_projects, "project_relevant": project_relevant,
+            "is_project_import_turn": is_project_import_turn,
+            "inline_urls": inline_urls_found,
             "nl_bound_project_id": nl_bound_project_id, "nl_bound_project_name": nl_bound_project_name,
             "nl_ambiguous_projects": nl_ambiguous_projects,
             "skip_repo_urls": skip_repo_urls, "active_skills": active_skill_ids,
@@ -293,15 +336,18 @@ async def _gather_sources(session, turn, timeout, save):
     prior = turn["prior"]
     sources = turn["sources"]
     project_task = (
-        action in ("project", "improve")
-        or getattr(row, "active_mode", None) == "project"
-        or bool(turn.get("nl_bound_project_id"))
-        or (
-            project_id
-            and (
-                action in ("mechanism", "diagram", "why", "interview")
-                or any(s in ("grill", "project", "star", "sysdesign", "postmortem") for s in (turn.get("active_skills") or ()))
-                or re.search(r"项目|代码|文件|调用链|project|source code|file|call chain", question, re.I)
+        not bool(turn.get("is_project_import_turn"))
+        and (
+            action in ("project", "improve")
+            or getattr(row, "active_mode", None) == "project"
+            or bool(turn.get("nl_bound_project_id"))
+            or (
+                project_id
+                and (
+                    action in ("mechanism", "diagram", "why", "interview")
+                    or any(s in ("grill", "project", "star", "sysdesign", "postmortem") for s in (turn.get("active_skills") or ()))
+                    or re.search(r"项目|代码|文件|调用链|project|source code|file|call chain", question, re.I)
+                )
             )
         )
     )

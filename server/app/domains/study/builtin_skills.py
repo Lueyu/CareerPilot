@@ -241,16 +241,18 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
     ),
     BuiltinSkillSpec(
         "profile", "/profile", "folder-git", "背景与项目扫描", "Profile & Project Scanner",
-        "引导导入 GitHub 链接或本地简历/代码包，零表单沉淀结构化项目档案与长期记忆。",
-        "Guided URL or ephemeral local resume/ZIP analysis to build Project Dossiers and Long-Term Memory.",
+        "支持 GitHub/Gitee/GitLab/GitCode、LinkedIn/Boss直聘/猎聘/脉脉文本或简历 PDF/ZIP 零表单导入项目档案与长期记忆。",
+        "Import projects from GitHub/Gitee/GitLab/GitCode, LinkedIn/job-site text, or local resume/ZIP into Project Dossiers & Long-Term Memory.",
         "resume", "project",
         directive_zh=(
             "[技能激活：/profile 背景与项目扫描]\n"
-            "调用 `get_project_dossier` 核对已有项目，引导通过链接或本地文件提炼「背景、架构与职责、量化指标、高频追问点」，并沉淀确认的长期经历与偏好。"
+            "若用户已给出仓库链接、作品集 URL、LinkedIn/国内招聘网站链接或粘贴的简历/项目经历文本，立即调用 `import_project` 完成入库与记忆沉淀（必要时配合 `inspect_remote_repo` 或 `web_search` 核对细节）。"
+            "若尚未提供来源，先调用 `get_project_dossier` 列出已有档案，并引导用户发仓库链接、粘贴 LinkedIn/Boss直聘/猎聘/脉脉项目经历文本或上传导出 PDF/DOCX/ZIP。"
         ),
         directive_en=(
             "[Active Skill: /profile Profile & Project Scanner]\n"
-            "Inspect existing projects via `get_project_dossier`, guide zero-form extraction of context/architecture/metrics/follow-ups, and persist confirmed durable facts."
+            "If the user supplies a repo/portfolio/LinkedIn/job-site URL or pasted project/resume text, invoke `import_project` immediately (using `inspect_remote_repo` or `web_search` if needed). "
+            "Otherwise call `get_project_dossier` to check existing projects and invite the user to share a URL, paste resume experience text, or upload a PDF/DOCX/ZIP."
         ),
     ),
     BuiltinSkillSpec(

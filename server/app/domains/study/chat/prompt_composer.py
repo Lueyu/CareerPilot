@@ -129,6 +129,8 @@ def _compose_request(turn, trace, language: Locale):
             include_memory_tools=tool_flags.get("include_memory_tools", True),
             include_plan_gap_tools=tool_flags.get("include_plan_gap_tools", True),
             include_niche_visual_tools=tool_flags.get("include_niche_visual_tools", True),
+            include_project_import_tools=tool_flags.get("include_project_import_tools", False),
+            include_web_search_tools=tool_flags.get("include_web_search_tools", False),
         )
         if default_tools_guidance in raw_block_prompt:
             raw_block_prompt = raw_block_prompt.replace(default_tools_guidance, aligned_tools_guidance, 1)
@@ -415,6 +417,15 @@ def _compose_request(turn, trace, language: Locale):
         turn_directives["project_disambiguation_gate"] = (
             f"Multiple workspace projects ({joined}) were mentioned in this turn, so no single project's code evidence was auto-bound. "
             "Do not silently assume unretrieved implementation details for one side; answer neutrally or ask which specific project to inspect in depth."
+        )
+    if turn.get("is_project_import_turn"):
+        turn_directives["project_import_mode"] = (
+            "The user wants to import a project or provided a new external project/profile URL. "
+            "If a URL, `owner/repo`, or pasted project/resume text is present, call `import_project` immediately to persist the Project Dossier(s) and bind this session. "
+            "If the user hasn't supplied a source yet, briefly list the supported zero-form options: "
+            "(1) Paste any GitHub/Gitee/GitLab/GitCode/Bitbucket or portfolio URL, "
+            "(2) Paste project experience text directly from LinkedIn / Boss直聘 / 猎聘 / 脉脉 / 拉勾 / 智联 / 前程无忧 / resume (supports auto-splitting multiple projects), or "
+            "(3) Upload exported PDF/DOCX/HTML/JSON resume or code ZIP in `/library/projects` or chat."
         )
     if turn_directives:
         request_data["turn_directives"] = turn_directives

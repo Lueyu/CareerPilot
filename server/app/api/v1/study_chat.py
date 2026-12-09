@@ -245,7 +245,7 @@ def message_item(
         "blocks", "tool_proposals", "memory_events", "attachments", "revision_of",
         "parent_message_id", "mode", "agent_role", "library_inventory", "workflow",
         "error_detail", "exam_review", "pressure_control", "active_skill", "active_skills",
-        "model_id", "context_attachments", "nl_bound_project",
+        "model_id", "context_attachments", "nl_bound_project", "project_import",
     )
     coach_data = row.coach or {}
     item.update({k: v for k, v in coach_data.items() if k in allowed_coach_keys})

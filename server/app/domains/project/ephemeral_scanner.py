@@ -5,6 +5,7 @@ and closed in `finally`. Zero raw user files are ever written to disk or DB.
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import io
 import ipaddress
@@ -194,6 +195,15 @@ def extract_text_from_upload_bytes(filename: str, raw_bytes: bytes) -> tuple[str
             return _sanitize_pg_text(_extract_pdf_in_memory(buf, streams)), [], "pdf"
         if suffix == ".docx":
             return _sanitize_pg_text(_extract_docx_in_memory(buf, streams)), [], "docx"
+        if suffix in (".html", ".htm"):
+            from app.domains.project.source_ingest import extract_structured_html
+
+            _, cleaned_html = extract_structured_html(_decode_text_bytes(buf))
+            return _sanitize_pg_text(cleaned_html)[:MAX_EXTRACTED_CHARS], [], "html"
+        if suffix == ".json":
+            from app.domains.project.source_ingest import format_json_resume_to_text
+
+            return _sanitize_pg_text(format_json_resume_to_text(_decode_text_bytes(buf)))[:MAX_EXTRACTED_CHARS], [], "json"
         kind = "markdown" if suffix in (".md", ".markdown") else "text"
         return _sanitize_pg_text(_decode_text_bytes(buf))[:MAX_EXTRACTED_CHARS], [], kind
     finally:
@@ -274,7 +284,8 @@ def _distill_dossier(
     probes.append(f"如果「{name}」遇到流量激增或上游超时，你的降级、限流与数据一致性边界是什么？")
     probes.append(f"在「{name}」中哪部分是你独立主导落地的，最棘手的一次故障是如何定位修复的？")
 
-    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:32] or "project"
+    ascii_slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:24]
+    slug = ascii_slug if len(ascii_slug) >= 3 else f"p-{hashlib.sha1(name.encode('utf-8')).hexdigest()[:10]}"
     memories: list[dict[str, Any]] = [{
         "mtype": "ProjectUnderstanding", "slot_key": f"project:{slug}:overview", "importance": 0.88,
         "content": f"项目「{name}」概述：{summary}" + (f" 核心技术栈：{stack_str}。" if stack_str else ""),
@@ -314,102 +325,101 @@ def scan_ephemeral_upload_bytes(
 
 def validate_external_project_url(url: str) -> dict[str, Any]:
     """Validate external http/https project URL against SSRF/private IP rules and classify provider."""
-    raw = (url or "").strip()
-    if not raw or len(raw) > 2048 or any(ord(c) <= 32 or ord(c) == 127 for c in raw) or "\\" in raw:
-        raise ValueError("Invalid project URL")
-    parts = urlsplit(raw)
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
-        raise ValueError("Only public http/https URLs without credentials are allowed")
-    host = parts.hostname.lower()
-    if host in ("localhost", "localhost.localdomain") or host.endswith((".local", ".internal")):
-        raise ValueError("Local or internal hostnames are not allowed")
-    port = parts.port or (443 if parts.scheme == "https" else 80)
-    origin_url = f"{parts.scheme}://{host}" + (f":{port}" if parts.port else "")
-    try:
-        endpoint = parse_endpoint(origin_url)
-    except OutboundPolicyError as exc:
-        raise ValueError("Unsafe or malformed URL host") from exc
-    policy = ModelOutboundPolicy(frozenset())
-    try:
-        policy.check_address(endpoint.origin, ipaddress.ip_address(host))
-    except ValueError:
-        pass
-    except OutboundPolicyError as exc:
-        raise ValueError("Private, loopback, or metadata IP addresses are blocked") from exc
+    from app.domains.project.source_ingest import classify_project_source_url
 
-    segs = [s for s in parts.path.strip("/").split("/") if s]
-    provider, owner, repo = "portfolio", "", ""
-    if host in ("github.com", "www.github.com"):
-        provider, owner, repo = "github", segs[0] if segs else "", segs[1].removesuffix(".git") if len(segs) >= 2 else ""
-    elif host in ("gitlab.com", "www.gitlab.com"):
-        provider, owner, repo = "gitlab", segs[0] if segs else "", segs[-1].removesuffix(".git") if len(segs) >= 2 else ""
-    elif host in ("gitcode.com", "www.gitcode.com"):
-        provider, owner, repo = "gitcode", segs[0] if segs else "", segs[1].removesuffix(".git") if len(segs) >= 2 else ""
-    elif "linkedin.com" in host:
-        provider, owner = "linkedin", (segs[1] if len(segs) >= 2 and segs[0] == "in" else (segs[0] if segs else ""))
-    return {"url": raw, "origin_url": origin_url, "endpoint": endpoint, "host": host, "provider": provider, "owner": owner, "repo": repo}
+    return classify_project_source_url(url)
 
 
 def _strip_html_to_text(raw_html: str) -> str:
-    cleaned = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", raw_html)
-    title_m = re.search(r"(?is)<title[^>]*>(.*?)</title>", cleaned)
-    meta_m = re.search(r'(?is)<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)["\']', cleaned)
-    body = re.sub(r"(?is)<[^>]+>", "\n", cleaned)
-    parts = [*(["# " + html.unescape(title_m.group(1)).strip()] if title_m else []),
-             *([html.unescape(meta_m.group(1)).strip()] if meta_m else []), html.unescape(body)]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(parts)).strip()[:MAX_EXTRACTED_CHARS]
+    from app.domains.project.source_ingest import extract_structured_html
+
+    _, text = extract_structured_html(raw_html)
+    return text[:MAX_EXTRACTED_CHARS]
 
 
 async def scan_external_project_url(
     url: str, *, role_hint: str | None = None, llm_adapter: Any = None,
     workspace_id: int | None = None, fetch_remote: bool = True,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
-    """Validate and scan GitHub/GitLab/LinkedIn/portfolio URL with resilient offline fallback."""
+    """Validate and scan GitHub/Gitee/GitLab/GitCode/LinkedIn/CN recruitment/portfolio URL."""
+    from app.domains.project.source_ingest import PLATFORM_META, fetch_external_source_bundle
+
     _ = llm_adapter, workspace_id
     parsed = validate_external_project_url(url)
     provider, owner, repo = parsed["provider"], parsed["owner"], parsed["repo"]
-    fetched_text, fetch_mode, extra_meta = "", "fallback_offline", {}
+    meta = PLATFORM_META.get(provider, PLATFORM_META["portfolio"])
 
     if fetch_remote:
-        try:
-            await vetted_target(parsed["endpoint"], ModelOutboundPolicy(frozenset()), timeout=2.5)
-            headers = {"User-Agent": "InterviewBuddy-Scanner/5.0", "Accept": "application/json, text/html;q=0.9"}
-            async with httpx.AsyncClient(timeout=4.0, follow_redirects=False) as client:
-                if provider == "github" and owner and repo:
-                    resp = await client.get(f"https://api.github.com/repos/{owner}/{repo}", headers={**headers, "Accept": "application/vnd.github+json"})
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        fetched_text = "\n".join(filter(None, [
-                            f"# {data.get('name') or repo}", data.get("description") or "",
-                            f"Primary language: {data['language']}" if data.get("language") else "",
-                            f"Topics: {', '.join(data.get('topics') or [])}" if data.get("topics") else "",
-                        ]))
-                        extra_meta.update(stars=data.get("stargazers_count"), default_branch=data.get("default_branch") or "main")
-                        fetch_mode = "live"
-                else:
-                    resp = await client.get(parsed["url"], headers=headers)
-                    if 200 <= resp.status_code < 300:
-                        raw_body = resp.text[:40_000]
-                        fetched_text = _strip_html_to_text(raw_body) if "html" in (resp.headers.get("content-type") or "").lower() else raw_body[:MAX_EXTRACTED_CHARS]
-                        fetch_mode = "live"
-        except Exception:
-            fetch_mode = "fallback_offline"
+        bundle = await fetch_external_source_bundle(parsed, transport=transport)
+    else:
+        bundle = {
+            "fetch_status": "offline_skipped",
+            "fetch_mode": "fallback_offline",
+            "text": "",
+            "file_tree": [],
+            "stack_hints": [],
+            "name_hint": repo or owner or parsed["host"],
+            "default_branch": parsed.get("branch") or "",
+            "extra_meta": {},
+            "fetch_warning": "已跳过远程联网拉取（离线模式）。",
+            "platform_guidance": meta["guidance_zh"],
+            "fallback_actions": list(meta["fallback_actions"]),
+            "needs_manual_supplement": True,
+        }
+
+    fetched_text = str(bundle.get("text") or "").strip()
+    fetch_status = str(bundle.get("fetch_status") or "fetch_failed")
+    fetch_mode = str(bundle.get("fetch_mode") or "fallback_offline")
+    file_tree = list(bundle.get("file_tree") or [])
+    stack_hints = list(bundle.get("stack_hints") or [])
+    extra_meta = dict(bundle.get("extra_meta") or {})
+    name_hint = str(bundle.get("name_hint") or repo or owner or parsed["host"])
 
     if not fetched_text:
-        if provider in ("github", "gitlab", "gitcode") and owner and repo:
-            fetched_text = f"# {repo}\n来自 {provider.upper()} 的项目仓库 {owner}/{repo}（{parsed['url']}），围绕 {role_hint or 'AI 工程与后端系统'} 进行架构设计、核心代码实现与工程化部署。"
-        elif provider == "linkedin":
-            fetched_text = f"# {owner or 'LinkedIn'} 职业经历档案\n在线职业档案：{parsed['url']}，聚焦 {role_hint or '核心岗位经验与量化项目成果'}。"
+        if parsed["category"] == "code_repo" and owner and repo:
+            fetched_text = (
+                f"# {repo}\n来自 {meta['label_zh']} 的项目仓库 {owner}/{repo}（{parsed['url']}），"
+                f"暂未实时拉取到仓库正文，待补充 Token、重新同步或上传源码包。"
+            )
         else:
-            slug = re.sub(r"[^A-Za-z0-9\u4e00-\u9fff_-]+", " ", parsed["host"]).strip()
-            fetched_text = f"# {repo or owner or slug}\n在线作品集与项目主页：{parsed['url']}，展示 {role_hint or '端到端项目交付与技术沉淀'}。"
+            fetched_text = (
+                f"# {name_hint}\n来源链接：{parsed['url']}（{meta['label_zh']}）。"
+                f"{bundle.get('fetch_warning') or ''}"
+            )
 
-    default_name = repo or (f"{owner} ({provider})" if owner else parsed["host"])
-    return _distill_dossier(
-        name=_infer_project_name(default_name, fetched_text, [], fallback_name=repo or ""),
-        text=fetched_text, file_tree=[], source_kind="url_scan", file_kind=provider, role_hint=role_hint,
-        extra={"provider": provider, "owner": owner, "repo": repo, "repo_url": parsed["url"], "fetch_mode": fetch_mode, **extra_meta},
+    inferred_name = repo or name_hint or _infer_project_name(parsed["host"], fetched_text, file_tree)
+    dossier = _distill_dossier(
+        name=inferred_name,
+        text=fetched_text,
+        file_tree=file_tree,
+        source_kind="url_scan",
+        file_kind=provider,
+        role_hint=role_hint,
+        extra={
+            "provider": provider,
+            "platform_label": meta["label_zh"],
+            "category": parsed["category"],
+            "owner": owner,
+            "repo": repo,
+            "branch": parsed.get("branch") or bundle.get("default_branch") or "",
+            "default_branch": bundle.get("default_branch") or parsed.get("branch") or "",
+            "repo_url": parsed["url"],
+            "fetch_mode": fetch_mode,
+            "fetch_status": fetch_status,
+            "fetch_warning": str(bundle.get("fetch_warning") or ""),
+            "platform_guidance": str(bundle.get("platform_guidance") or ""),
+            "fallback_actions": list(bundle.get("fallback_actions") or []),
+            "needs_manual_supplement": bool(bundle.get("needs_manual_supplement", fetch_status != "live")),
+            "raw_excerpt": fetched_text[:10000],
+            **extra_meta,
+        },
     )
+    if stack_hints:
+        merged_stack = list(dict.fromkeys([*dossier["stack"], *stack_hints]))[:12]
+        dossier["stack"] = merged_stack
+        dossier["profile"]["stack"] = ", ".join(merged_stack)
+    return dossier
 
 
 async def enrich_dossier_with_llm(

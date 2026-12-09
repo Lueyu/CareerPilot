@@ -413,16 +413,16 @@ export const BUILTIN_SKILLS: readonly BuiltinSkillSpec[] = [
     icon: "folder-git",
     titleZh: "背景与项目扫描",
     titleEn: "Profile & Project Scanner",
-    descriptionZh: "引导导入 GitHub 链接或本地简历/代码包，零表单沉淀结构化项目档案与长期记忆。",
+    descriptionZh: "支持 GitHub/Gitee/GitLab/GitCode、LinkedIn/Boss直聘/猎聘/脉脉文本或简历 PDF/ZIP 零表单导入项目档案与长期记忆。",
     descriptionEn:
-      "Guided URL or ephemeral local resume/ZIP analysis to build Project Dossiers and Long-Term Memory.",
+      "Import projects from GitHub/Gitee/GitLab/GitCode, LinkedIn/job-site text, or local resume/ZIP into Project Dossiers & Long-Term Memory.",
     defaultRole: "resume",
     defaultAction: "project",
     panelIntent: null,
     featuredEmptyState: false,
-    defaultPromptZh: "请带我完成背景与核心项目扫描，我会提供 GitHub 链接或本地简历/代码包，请帮我沉淀结构化档案。",
+    defaultPromptZh: "请带我导入我的项目档案，我可以提供 GitHub/Gitee/GitLab 仓库链接、粘贴 LinkedIn/Boss直聘/简历项目经历，或上传 PDF/ZIP。",
     defaultPromptEn:
-      "Guide me through scanning my background and core projects from a GitHub URL or local resume/ZIP to build structured dossiers.",
+      "Help me import my projects via a GitHub/Gitee/GitLab URL, pasted LinkedIn/resume experience text, or an uploaded PDF/ZIP.",
     params: [
       {
         key: "scan_mode",

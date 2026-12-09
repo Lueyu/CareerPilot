@@ -279,12 +279,74 @@ async def _fetch_generic_url_preview(url: str) -> dict[str, Any] | None:
     }
 
 
+_TEST_TRANSPORT: Any = None
+
+
+async def _fetch_multi_source_inline_preview(url: str) -> dict[str, Any] | None:
+    from app.domains.project.source_ingest import classify_project_source_url, fetch_external_source_bundle
+
+    try:
+        parsed = classify_project_source_url(url)
+    except ValueError:
+        return None
+    provider = parsed["provider"]
+    label_prefix = parsed["platform_label"]
+    owner, repo = parsed["owner"], parsed["repo"]
+    try:
+        bundle = await fetch_external_source_bundle(parsed, transport=_TEST_TRANSPORT)
+    except ValueError:
+        return None
+    except Exception:
+        logger.debug("inline_url_multi_fetch_failed url=%s", url, exc_info=True)
+        return None
+
+    fetch_status = str(bundle.get("fetch_status") or "fetch_failed")
+    if fetch_status == "live" and bundle.get("text"):
+        slug_label = f"{owner}/{repo}" if (owner and repo) else (bundle.get("name_hint") or parsed["host"])
+        kind_label = f"外部仓库预览·未验证：{slug_label}" if parsed["category"] == "code_repo" else f"外部网页·未验证：{slug_label}"
+        body = str(bundle["text"])[:_MAX_URL_EXCERPT_CHARS]
+        return {
+            "kind": "inline_url_context",
+            "id": f"url:{provider}:{slug_label[:64]}",
+            "label": kind_label,
+            "text": f"{_UNTRUSTED_WRAPPER}\n来源：{url}（{label_prefix}）\n\n{body}",
+            "provenance": "inline_url",
+            "source_authority": _UNTRUSTED_AUTHORITY,
+            "untrusted": True,
+        }
+
+    if fetch_status in ("auth_required", "anti_bot_blocked"):
+        notice = (
+            f"外部链接来源：{url}（{label_prefix}）\n"
+            f"抓取状态：{fetch_status} — {bundle.get('fetch_warning') or '站点需要登录或触发反爬拦截'}\n"
+            f"建议替代导入方式：{bundle.get('platform_guidance') or '请引导用户直接粘贴项目经历文本或上传导出的 PDF/DOCX 简历。'}"
+        )
+        return {
+            "kind": "inline_url_context",
+            "id": f"url:{provider}:blocked",
+            "label": f"外部链接受限：{label_prefix}",
+            "text": f"{_UNTRUSTED_WRAPPER}\n\n{notice}",
+            "provenance": "inline_url",
+            "source_authority": _UNTRUSTED_AUTHORITY,
+            "untrusted": True,
+        }
+    return None
+
+
+_MULTI_SOURCE_INLINE_PROVIDERS = frozenset({
+    "gitee", "gitlab", "gitcode", "bitbucket",
+    "linkedin", "zhipin", "liepin", "maimai", "lagou", "zhaopin", "51job", "nowcoder",
+})
+
+
 async def fetch_inline_url_sources(
     question: str,
     *,
     skip_repo_urls: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch bounded SSRF-safe previews for public URLs mentioned directly in chat text."""
+    from app.domains.project.source_ingest import classify_project_source_url
+
     urls = extract_inline_urls(question)
     if not urls:
         return []
@@ -295,8 +357,16 @@ async def fetch_inline_url_sources(
         if norm in skip:
             continue
         gh = _GITHUB_REPO_RE.match(url)
-        if gh:
+        if gh and _TEST_TRANSPORT is None:
             coros.append(_fetch_github_preview(gh.group(1), gh.group(2), url))
+            continue
+        provider = "portfolio"
+        try:
+            provider = classify_project_source_url(url)["provider"]
+        except ValueError:
+            pass
+        if _TEST_TRANSPORT is not None or provider in _MULTI_SOURCE_INLINE_PROVIDERS:
+            coros.append(_fetch_multi_source_inline_preview(url))
         else:
             coros.append(_fetch_generic_url_preview(url))
     if not coros:

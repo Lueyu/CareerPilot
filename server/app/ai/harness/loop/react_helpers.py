@@ -57,6 +57,7 @@ class ReActStepRecord:
     idempotency_key: str | None = None
     arguments_preview: str = ""
     memory_event: dict[str, Any] | None = None
+    project_import: dict[str, Any] | None = None
 
 
 @dataclass
@@ -72,6 +73,7 @@ class BoundedReActOutcome:
     visual_warnings: list[str] = field(default_factory=list)
     proposal_blocks: list[dict[str, Any]] = field(default_factory=list)
     memory_events: list[dict[str, Any]] = field(default_factory=list)
+    project_import: dict[str, Any] | None = None
     messages_history: list[dict[str, Any]] = field(default_factory=list)
     non_visual_tool_calls_executed: int = 0
 
@@ -225,6 +227,7 @@ async def execute_single_agent_tool(
     elapsed = round((time.monotonic() - t0) * 1000.0, 2)
     proposal_block = raw_out.pop("_ui_proposal_block", None) if isinstance(raw_out, dict) else None
     memory_event = raw_out.pop("_ui_memory_event", None) if isinstance(raw_out, dict) else None
+    project_import_payload = raw_out.pop("_ui_project_import", None) if isinstance(raw_out, dict) else None
     status = str(raw_out.get("status") or ("ok" if raw_out.get("ok", True) else "error"))
     error_code = str(raw_out["error_code"]) if isinstance(raw_out, dict) and raw_out.get("error_code") else None
 
@@ -251,6 +254,7 @@ async def execute_single_agent_tool(
             idempotency_key=idem_key,
             arguments_preview=arg_preview,
             memory_event=memory_event if isinstance(memory_event, dict) else None,
+            project_import=project_import_payload if isinstance(project_import_payload, dict) else None,
         ),
         proposal_block,
     )
