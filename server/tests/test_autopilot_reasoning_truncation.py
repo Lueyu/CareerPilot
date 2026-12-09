@@ -29,10 +29,29 @@ def _make_runtime() -> RuntimeContext:
     )
 
 
-def test_default_output_reserve_tokens_accommodates_reasoning_models():
-    """Default autopilot output_reserve_tokens must give reasoning models headroom beyond 4000 tokens."""
-    rt = _make_runtime()
-    assert rt.output_reserve_tokens >= 8192
+@pytest.mark.asyncio
+async def test_output_limit_expands_for_reasoning_or_truncation_retry_without_bloating_standard(monkeypatch):
+    """Non-reasoning calls keep compact 4000 reserve; reasoning-capable or OUTPUT_TRUNCATED repair expands to 8192."""
+    seen_limits: list[int] = []
+
+    async def _ok(self, messages, *, cfg=None, **kwargs):
+        seen_limits.append(int((cfg or {}).get("output_limit") or 0))
+        return LLMCallResult(ok=True, content='{"modules":[{"name":"m","purpose":"p","paths":["a.py"]}]}')
+
+    monkeypatch.setattr(model_client._pkg().AgentAdapter, "complete", _ok)
+
+    standard_rt = _make_runtime()
+    await model_client._ask("plan_modules", {"entries": []}, PlanResponse, standard_rt)
+
+    reasoning_rt = _make_runtime()
+    reasoning_rt.llm_config = {**reasoning_rt.llm_config, "capabilities": {"reasoning": True}}
+    await model_client._ask("plan_modules", {"entries": []}, PlanResponse, reasoning_rt)
+
+    retry_rt = _make_runtime()
+    retry_rt.repair_diagnostic = "OUTPUT_TRUNCATED"
+    await model_client._ask("plan_modules", {"entries": []}, PlanResponse, retry_rt)
+
+    assert seen_limits == [4000, 8192, 8192]
 
 
 @pytest.mark.asyncio

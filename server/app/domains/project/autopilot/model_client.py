@@ -105,7 +105,14 @@ async def _ask(task, payload, model, runtime):
             'stage_timeout_seconds': stage_timeout}
     if contract is not None:
         meta.update(input_contract_version=contract, task_prompt_version=contract)
-    if len(system) + len(user) > runtime.input_chars or (runtime.context_tokens and estimate + runtime.output_reserve_tokens > runtime.context_tokens):
+    is_reasoning_capable = bool(cfg.get("reasoning") or (cfg.get("capabilities") or {}).get("reasoning"))
+    repair_after_truncation = "OUTPUT_TRUNCATED" in str(runtime.repair_diagnostic or "")
+    effective_output_limit = (
+        max(runtime.output_reserve_tokens, 8192)
+        if (is_reasoning_capable or repair_after_truncation)
+        else runtime.output_reserve_tokens
+    )
+    if len(system) + len(user) > runtime.input_chars or (runtime.context_tokens and estimate + effective_output_limit > runtime.context_tokens):
         raise StageError('INPUT_TOO_LARGE', '阶段请求超过输入预算，需要拆分；未重复发送或静默截断', usage={'known': False}, request_meta=meta)
     adapter = _pkg().AgentAdapter()
     call_meta: dict = {}
@@ -118,7 +125,7 @@ async def _ask(task, payload, model, runtime):
         result = await asyncio.wait_for(
             adapter.complete(
                 prompt_messages(system, user),
-                cfg={**cfg, "output_limit": runtime.output_reserve_tokens},
+                cfg={**cfg, "output_limit": effective_output_limit},
                 json_mode=True,
                 billing_scope=BillingScope(runtime.workspace_id, f"project:{runtime.project_id}:{task}"),
                 timeout=runtime.request_timeout,
@@ -157,8 +164,8 @@ async def _ask(task, payload, model, runtime):
             int(response_meta.get('reasoning_chars') or 0) > 0
             or (
                 isinstance(usage.get('completion_tokens'), int)
-                and runtime.output_reserve_tokens > 0
-                and usage['completion_tokens'] >= runtime.output_reserve_tokens
+                and effective_output_limit > 0
+                and usage['completion_tokens'] >= effective_output_limit
             )
         )
     )
