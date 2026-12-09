@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "bundle_count": 24,
-  "manifest_sha256": "5a3034a6df38d26ccfda5c00183d59a8fed58b16067326a8dd78500ea611205f",
+  "manifest_sha256": "500f2e51ee77b9377de38fc1302c1a53e54954e8543b1661933a234a03b5207d",
   "bundles": [
     {
       "bundle_id": "answer.reference_gen",
@@ -400,7 +400,7 @@
         "A4",
         "auto_quality"
       ],
-      "bundle_sha256": "a807e5b080c3f8b887a36c907f141995b63f5b4ffcf24190b139d7db22b3d2fa",
+      "bundle_sha256": "4c411fd63fc8f06c6c42ac6add29c60ec081c95d5ba3c455e645505e8ae67a6b",
       "prompt_hashes": {
         "en:blocks.instructions": "61be4702f00e9d49a6187a0a049789215145b5d8f88503bfedd65ac23e9ef471",
         "en:blocks.proactive": "43ca010648b6a7a6ab365a42424ba30f46b14b49a88c0d6607e32736100039cd",
@@ -426,22 +426,22 @@
         "zh-CN:blocks.proactive": "c1b3dcb8c12021c5b37ed0d335731ea2d3ac05050aca733cbbd163952d4eefaa",
         "zh-CN:blocks.text_only": "03587af525c14a2f03811da0088721c971fd3fbe28473f8aab8b06742faf243e",
         "zh-CN:study_chat.artifact_repair": "e2c766368ba1213e1747e6781973f89d708bf5f7ed352435135d606db23b4c20",
-        "zh-CN:study_chat.context_contract": "dc6a0f4508e55191fe68bac576d2870871c4ac8c9550c0270d827377e1cf770c",
+        "zh-CN:study_chat.context_contract": "376709590230552c2508b8e27e72a39ae06db42a9e8999d2a0140d57b47a26c0",
         "zh-CN:study_chat.current_turn": "87a2b7d8d98788fd0c7b0ede240b3085fd57717a9240f7884e518bf68e71a4a4",
         "zh-CN:study_chat.output_language": "370dd5db8976ee724bedf19a09e6edf0ce64d0815288487a71ae0526bf841c39",
-        "zh-CN:teaching.critique": "ac95d1d54d7825a3ec8f112b539621d76a5db21a3534e413cb35b102bb30a1b5",
-        "zh-CN:teaching.demo": "e25006f8444f555e779b384d1957fc861fc2b3451bdfe6cdc8f02fa455c6ae36",
-        "zh-CN:teaching.diagram": "093031f0bd65aac274e851ae506d8f143c95574c0a4612e5b7f0b6d4e957a47a",
-        "zh-CN:teaching.example": "f6baed4d6def3d8543c8a96cc48ae4c9c92ed8b2897adfd20ae6b0271cef7842",
-        "zh-CN:teaching.explain": "f1cb1591972eb013d8493f47ba1f51def9f1112652e0cfdbf8e84bb0029049b8",
-        "zh-CN:teaching.improve": "baf59dd216dbf33e14dfae5fde4672b3052341c590f001488cbb9616e34202dc",
+        "zh-CN:teaching.critique": "6ebbd1afdc98fb992ce655c62426e28cb57b78e9b925be11b157ba79c17e52c0",
+        "zh-CN:teaching.demo": "a0da0d0a7e8e3f5af0f5ece6fa002b0ffda5ad056a05495f8db30dbad539b21a",
+        "zh-CN:teaching.diagram": "071bc81d7a590cacf0f1342421569b64045e16ee51e77f35e815d44aa39a9676",
+        "zh-CN:teaching.example": "3a007cd837e8e17d8f084b870ed8f377942b5cb44acddc28077dc81b0824e780",
+        "zh-CN:teaching.explain": "4c45ec848d1cc3b6956d99048836c878ed8585ee4d9ea189f59f57ba4dc5908b",
+        "zh-CN:teaching.improve": "ef5f79b0b4a21767b356772f176b9052fa24f159953485a85bb3df8fa9cfd873",
         "zh-CN:teaching.interview": "32d4cd562ef461e2b149e716c7c1fab7e75d7e122741b44f74e79d8833ecc92b",
         "zh-CN:teaching.interview_question": "3380149177151ddcdc1aa41bfce66581ae9425a58f6f4e25d5aed8de14ac1ca5",
-        "zh-CN:teaching.jd": "53ff18e7b9cfc23bb91b3e4787f7b24e076e229c987d201d65185c778a59f443",
-        "zh-CN:teaching.mechanism": "08c61adbc3feaa3ea9c7d0580d32acb178b8058cfc80423905389d2a99488a0a",
-        "zh-CN:teaching.project": "245d7f0507bd2cba8ffbcb60a1f1fc774542042bc339b85cdd692b0d6a0357a5",
-        "zh-CN:teaching.simplify": "1b54c2bf69d7e29dc2d591871adfbde080e1e059da4f181dd1d491d01a3dd6ce",
-        "zh-CN:teaching.why": "d349d5c4a6206cd075e3b1a9294406c5bd435869f5b4854f3cb3a8495052bed6"
+        "zh-CN:teaching.jd": "8846bd3205583eb93f8e6a701183e4d1508eb1b12a97ac9a7529e0bcb4f3fe34",
+        "zh-CN:teaching.mechanism": "6693a3baa9407c963f71312215d4623c60c749e26d2f306488681adca8528280",
+        "zh-CN:teaching.project": "443216bb78eded3dce8faee619627f1ced027099b6816f6d76b506fe5abb87f4",
+        "zh-CN:teaching.simplify": "3039ca6913ba9cb77c4e8c51d514da5911f036a744083301dc28d27f2f871595",
+        "zh-CN:teaching.why": "0bc499edb9dcfdd94e3b2a7ff26596961166efbe5b6a1df511cb3f1f90a7bf8f"
       },
       "tool_schema_sha256": null
     },
@@ -453,10 +453,10 @@
       "eval_gates": [
         "auto_quality"
       ],
-      "bundle_sha256": "da1c67069de9ef6918d4d05af88b57214eb7149e0d92c5058ae5ea60b4c96dc7",
+      "bundle_sha256": "6620c89ae299c8da036b85fa3098757be697401a65192e38a2c8c87cccf4b879",
       "prompt_hashes": {
-        "en": "7873d7e5243ae8f694bebce128d2c6fd22bf674372efccf46f2e9f6421e022c4",
-        "zh-CN": "bde057b6103afb44f678c2fb8d4dd0bbf8691cf1041c81b2108c893a8523a652"
+        "en": "8ee32d48a312e3e3e11aa5521815ff3a695c53b0488e9fe5aec1c69a181cb2c9",
+        "zh-CN": "a9e59640fff5f724036aebb2b78b16409560c6bf94979e0e157791845c5f929b"
       },
       "tool_schema_sha256": "f0359c06b40e0ff39c4231c2c27c405d94808126794355319b06ba607a957bf1"
     },

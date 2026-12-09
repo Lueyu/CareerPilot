@@ -36,9 +36,10 @@ class BoundedReActBudget:
     max_total_tokens: int = 16_000
     per_tool_timeout_seconds: float = 8.0
     min_remaining_wall_seconds: float = 3.0
-    max_visual_followup_retries: int = 1
+    max_visual_followup_retries: int = 0
     max_same_tool_calls_per_turn: int = 3
     max_visual_schema_retries: int = 1
+    max_visual_blocks_per_turn: int = 3
 
 
 DEFAULT_REACT_BUDGET = BoundedReActBudget()
@@ -88,8 +89,8 @@ LLMCaller = Callable[
 ]
 
 _VISUAL_FOLLOWUP_GUIDANCE = (
-    "Visual teaching blocks captured. Now deliver the prose explanation directly "
-    "without calling more visual tools unless essential facts are missing."
+    "已生成视觉卡片，本轮禁止再调用任何 `render_*` 工具；"
+    "请直接输出简明导读与核心结论，不要在正文中重复复述卡片已展示的表格或代码。"
 )
 _BUDGET_EXHAUSTED_GUIDANCE = (
     "Tool or round budget reached. Synthesize the final prose answer directly now "
