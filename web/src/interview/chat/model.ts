@@ -559,6 +559,33 @@ export interface GrillSessionState {
   } | null;
 }
 
+export interface ProjectImportItem {
+  id: number;
+  name: string;
+  provider?: string;
+  platform_label?: string;
+  stack?: string[];
+  summary?: string;
+  repo_url?: string;
+  file_tree_count?: number;
+  can_deep_scan?: boolean;
+}
+
+export interface ProjectImportPayload {
+  imported: boolean;
+  fetch_status?: string;
+  source_platform?: string;
+  platform_label?: string;
+  source_url?: string;
+  fetch_warning?: string;
+  platform_guidance?: string;
+  fallback_actions?: string[];
+  projects?: ProjectImportItem[];
+  memories_count?: number;
+  deep_scan_run_id?: number | null;
+  consent_required?: boolean;
+}
+
 export interface Message {
   workflow?: WorkflowMessageScope;
   feedback?: MessageFeedbackData | null;
@@ -584,6 +611,7 @@ export interface Message {
   active_skill?: string | null;
   active_skills?: string[] | null;
   pressure_control?: PressureControlPayload | null;
+  project_import?: ProjectImportPayload | null;
   context_attachments?: ContextAttachment[] | null;
   nl_bound_project?: { id: number; name: string } | null;
   exam_review?: Record<string, unknown> | null;

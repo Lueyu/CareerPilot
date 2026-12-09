@@ -392,6 +392,8 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     coach["tool_proposals"] = proposal_blocks
                 if react_outcome is not None and getattr(react_outcome, "memory_events", None):
                     coach["memory_events"] = list(react_outcome.memory_events)
+                if react_outcome is not None and getattr(react_outcome, "project_import", None):
+                    coach["project_import"] = dict(react_outcome.project_import)
                 final_content = strip_dsml_markup(content)[0]
                 turn["final_content"] = final_content
                 finalize_study_trajectory(turn, final_text=final_content, react_outcome=react_outcome)

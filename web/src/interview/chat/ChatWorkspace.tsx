@@ -49,6 +49,7 @@ import {
 } from "./DataCards";
 import { InlinePressureCard } from "./InlinePressureCard";
 import { InlineReferenceCard, isQuestionLinkedReply } from "./InlineReferenceCard";
+import { ProjectImportCard } from "./ProjectImportCard";
 import { CitationSourceItem } from "./CitationSourceItem";
 import { GrillProgressBar } from "./GrillProgressBar";
 import { JdCard, MaterialCard, SaveNote } from "./MaterialCards";
@@ -2471,6 +2472,13 @@ function Conversation({
                         messageId={message.id}
                       />
                     )}
+
+                    {message.status !== "generating" && message.project_import ? (
+                      <ProjectImportCard
+                        payload={message.project_import}
+                        onImported={() => void refresh().catch(() => {})}
+                      />
+                    ) : null}
 
                     {showInlineReference && (
                       <InlineReferenceCard message={message} isDeveloper={isDeveloper} />

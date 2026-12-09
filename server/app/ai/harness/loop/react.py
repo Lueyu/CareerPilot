@@ -83,6 +83,8 @@ async def run_bounded_react_loop(
     registry = get_agent_tool_registry(
         include_proposal_tools=include_proposal_tools,
         include_deep_dive_subagent=bool(allowed_tool_names and "deep_dive_project_source" in allowed_tool_names),
+        include_project_import_tools=True,
+        include_web_search_tools=True,
     )
     if allowed_tool_names is not None:
         registry = {k: v for k, v in registry.items() if k in allowed_tool_names}
@@ -112,6 +114,7 @@ async def run_bounded_react_loop(
     visual_warnings: list[str] = []
     proposal_blocks: list[dict[str, Any]] = []
     memory_events: list[dict[str, Any]] = []
+    project_import_payload: dict[str, Any] | None = None
     seen_visual_keys: set[tuple[str, str]] = set()
     seen_tool_signatures: set[tuple[str, str]] = set()
     tool_name_counts: dict[str, int] = {}
@@ -394,6 +397,8 @@ async def run_bounded_react_loop(
                 proposal_blocks.append(prop_blk)
             if step_rec.memory_event is not None:
                 memory_events.append(step_rec.memory_event)
+            if step_rec.project_import is not None:
+                project_import_payload = step_rec.project_import
 
         working_messages.extend(tool_wire_msgs)
         if trajectory_capture is not None:
@@ -506,6 +511,7 @@ async def run_bounded_react_loop(
         visual_warnings=visual_warnings,
         proposal_blocks=proposal_blocks,
         memory_events=memory_events,
+        project_import=project_import_payload,
         messages_history=_strip_transient_reasoning(masker.mask_messages(working_messages)),
         non_visual_tool_calls_executed=non_visual_tool_calls_executed,
     )
