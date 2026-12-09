@@ -54,6 +54,14 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     active_skill_ids, fast_skill_decision = resolve_turn_skills(coach, question)
     existing_grill = (row.context or {}).get("grill_state") if isinstance(row.context, dict) else None
     active_skill_ids, explicit_grill_invoked = apply_persisted_grill_skill(active_skill_ids, coach, existing_grill, question)
+    if not active_skill_ids and fast_skill_decision is None:
+        from app.domains.study.chat.nl_skill_turn import apply_nl_skill_trigger_for_turn
+
+        active_skill_ids, fast_skill_decision, explicit_grill_invoked = await apply_nl_skill_trigger_for_turn(
+            coach=coach, trace=trace, question=question, reply_action=reply.action,
+            active_skill_ids=active_skill_ids, fast_skill_decision=fast_skill_decision,
+            explicit_grill_invoked=explicit_grill_invoked, workspace_id=row.workspace_id, allow_live_llm=False,
+        )
     if fast_skill_decision is not None:
         hybrid_decision = fast_skill_decision
         action = reply.action if reply.action != "explain" else fast_skill_decision.action
