@@ -168,6 +168,16 @@ def _publication_state(run):
     return deepcopy((run.meta or {}).get('publication') or {'attempt_count':0,'attempts':[]})
 
 
+async def _finalize_non_success_trace(session, run, *, fail_reason: str | None = None):
+    if not getattr(run, 'trace_id', None):
+        return
+    trace = await session.get(Trace, run.trace_id)
+    if trace is None or trace.status != 'RUNNING':
+        return
+    from app.ai.telemetry.tracing import finish_trace
+    await finish_trace(session, trace, 'FAILED', fail_reason=fail_reason)
+
+
 def _stop_publication(run,exam,state):
     state.update(status='FAILED',next_retry_at=None,lease_expires_at=None,token=None)
     run.meta={**(run.meta or {}),'publication':state}
@@ -212,6 +222,7 @@ async def _record_publication_failure(factory,run_id,token):
             if a.get('token')==token else a for a in state.get('attempts',[])]
         if state['attempt_count']>=PUBLICATION_MAX_ATTEMPTS:
             _stop_publication(run,exam,state)
+            await _finalize_non_success_trace(session, run, fail_reason=run.error)
         else:
             retry=at+timedelta(seconds=min(120,5*2**state['attempt_count']))
             state.update(status='RETRY_WAIT',next_retry_at=retry.isoformat(),token=None,lease_expires_at=None)
@@ -232,9 +243,11 @@ async def _publish(factory,run_id,token):
                 or datetime.fromisoformat(publication['lease_expires_at'])<=jobs.now()):return
         if run.mode not in ('OFFICIAL', 'PRACTICE'):
             run.status='NEEDS_REVIEW';run.error_category='NON_OFFICIAL_PUBLICATION'
-            run.error=localized_message('errors.non_official_publication_no_auto_publish');await session.commit();return
+            run.error=localized_message('errors.non_official_publication_no_auto_publish')
+            await _finalize_non_success_trace(session, run, fail_reason=run.error);await session.commit();return
         if exam.active_scoring_run_id!=run.id or exam.scoring_generation!=run.generation or exam.status=='ABORTED':
-            run.status='CANCELLED';await session.commit();return
+            run.status='CANCELLED'
+            await _finalize_non_success_trace(session, run, fail_reason='CANCELLED');await session.commit();return
         rows=(await session.scalars(select(ScoringStep).where(ScoringStep.run_id==run.id)
             .order_by(ScoringStep.order_no).with_for_update())).all()
         if not rows or any(s.status!='SUCCEEDED' for s in rows):return
@@ -320,9 +333,11 @@ async def reconcile(factory):
             if not run or run.status not in jobs.ACTIVE:continue
             if run.mode not in ('OFFICIAL', 'PRACTICE'):
                 run.status='NEEDS_REVIEW';run.error_category='NON_OFFICIAL_PUBLICATION'
-                run.error=localized_message('errors.non_official_publication_no_auto_publish');await session.commit();continue
+                run.error=localized_message('errors.non_official_publication_no_auto_publish')
+                await _finalize_non_success_trace(session, run, fail_reason=run.error);await session.commit();continue
             if exam.active_scoring_run_id!=run.id or exam.scoring_generation!=run.generation or exam.status=='ABORTED':
-                run.status='CANCELLED';await session.commit();continue
+                run.status='CANCELLED'
+                await _finalize_non_success_trace(session, run, fail_reason='CANCELLED');await session.commit();continue
             rows=(await session.scalars(select(ScoringStep).where(ScoringStep.run_id==run.id)
                 .order_by(ScoringStep.order_no).with_for_update())).all()
             if not rows:continue
@@ -343,6 +358,7 @@ async def reconcile(factory):
                 ws_id=run.workspace_id
                 run_code=str(run.id)
                 err_cat=str(failed[0].error_category or 'SCORING_FAILED')
+                await _finalize_non_success_trace(session, run, fail_reason=run.error or err_cat)
                 await session.commit()
                 try:
                     from app.ai.telemetry.diagnostics import record_diagnostic
@@ -375,6 +391,8 @@ async def reconcile(factory):
                     pass
                 continue
             publication_token=_begin_publication(run,exam)
+            if publication_token is None and run.status == 'FAILED':
+                await _finalize_non_success_trace(session, run, fail_reason=run.error)
             await session.commit()
         if publication_token:
             try:
