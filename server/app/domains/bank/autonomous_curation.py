@@ -5,6 +5,7 @@ import asyncio
 import datetime as dt
 import hashlib
 import json
+import logging
 import re
 from contextlib import suppress
 from typing import Any, Iterable
@@ -33,6 +34,35 @@ from app.models.workspace import Workspace
 
 TASK_KIND_IMPORT_NOTES = "import_interview_notes"
 _ACTIVE_CURATION_TASKS: dict[str, asyncio.Task[Any]] = {}
+logger = logging.getLogger(__name__)
+_PG_UNSAFE_CHARS_RE = re.compile(r"[\x00\ud800-\udfff]")
+
+
+def _sanitize_pg_text(value: str | None) -> str:
+    """Strip NUL bytes and lone UTF-16 surrogates rejected by PostgreSQL TEXT/JSONB."""
+    return _PG_UNSAFE_CHARS_RE.sub("", value) if value else ""
+
+
+def _sanitize_pg_json(value: Any) -> Any:
+    """Recursively sanitize nested JSON payloads before PostgreSQL JSONB persistence."""
+    if isinstance(value, str):
+        return _sanitize_pg_text(value)
+    if isinstance(value, dict):
+        return {_sanitize_pg_text(str(k)): _sanitize_pg_json(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_pg_json(item) for item in value]
+    if isinstance(value, tuple):
+        return [_sanitize_pg_json(item) for item in value]
+    return value
+
+
+def _safe_curation_error_message(exc: Exception) -> str:
+    """Return a concise user-facing curation error without leaking SQL statements or driver internals."""
+    raw = _sanitize_pg_text(str(exc)).strip()
+    low = raw.lower()
+    if any(marker in low for marker in ("[sql:", "sqlalchemy", "asyncpg", "insert into", "update ", "select ", "psycopg")):
+        return "面经解析结果写入数据库时发生异常，请重试或换用纯文本/Markdown 导入。"
+    return (raw[:200] or "面经智能导入与筛选执行失败，请稍后重试。")
 
 _NOISE_PATTERNS = re.compile(
     r"(自我介绍|反问环节|你有什么想问|期望薪资|薪资福利|什么时候入职|能实习几个月|为什么离职|个人爱好|办公地点|hr\s*面|谈薪|加班怎么看)", re.I
@@ -88,20 +118,22 @@ def _wipe_files_mem(files_mem: list[tuple[str, bytearray]]) -> None:
 
 
 def _extract_candidates_from_text(text: str, *, company: str | None = None, role: str | None = None) -> list[dict[str, Any]]:
-    raw = (text or "").strip()
+    raw = _sanitize_pg_text(text).strip()
+    clean_company = _sanitize_pg_text(company).strip() or None
+    clean_role = _sanitize_pg_text(role).strip() or None
     if not raw:
         return []
     seen: set[str] = set()
     candidates: list[dict[str, Any]] = []
 
     def _add(title: str, answer: str = "", conf: float = 0.75) -> None:
-        clean = re.sub(r"^\s*(?:[-*•]+|\d+[.、)])\s*", "", title).strip()
+        clean = re.sub(r"^\s*(?:[-*•]+|\d+[.、)])\s*", "", _sanitize_pg_text(title)).strip()
         clean = re.sub(r"^\s*(?:问|问题|Q\d*|q\d*)\s*[:：]\s*", "", clean).strip()
         norm = normalized_title(clean)
         if len(clean) < 4 or not norm or norm in seen:
             return
         seen.add(norm)
-        candidates.append({"title": clean[:240], "answer": (answer or "").strip()[:4000], "confidence": conf, "company": company, "role": role})
+        candidates.append({"title": clean[:240], "answer": _sanitize_pg_text(answer).strip()[:4000], "confidence": conf, "company": clean_company, "role": clean_role})
 
     for item in extract_structured_questions(raw, include_numbered_answers=True):
         _add(item.get("title") or "", item.get("answer") or "", float(item.get("confidence") or 0.75))
@@ -211,25 +243,27 @@ async def admit_question_from_trace(
     session: AsyncSession, ws: Workspace, trace: CurationDecisionTrace, *, eval_result: dict[str, Any] | None = None,
 ) -> Question:
     """Create and link an admitted Question from a CurationDecisionTrace (used by curation & salvage)."""
-    raw_q, ev = trace.raw_question_json or {}, eval_result or {}
-    title = str(ev.get("adapted_title") or raw_q.get("title") or "未命名面经题").strip()[:240]
-    skill_key = str(ev.get("suggested_skill_key") or _infer_skill_key(title))
+    raw_q, ev = _sanitize_pg_json(trace.raw_question_json or {}), _sanitize_pg_json(eval_result or {})
+    title = _sanitize_pg_text(str(ev.get("adapted_title") or raw_q.get("title") or "未命名面经题")).strip()[:240]
+    skill_key = _sanitize_pg_text(str(ev.get("suggested_skill_key") or _infer_skill_key(title)))
     skills = {s.key: s for s in (await session.scalars(select(Skill))).all()}
     matched_skill = skills.get(skill_key) or skills.get("agent") or next(iter(skills.values()), None)
-    matched_project, adapted_prompt = ev.get("matched_project_name"), str(ev.get("adapted_prompt") or "")
+    matched_project = _sanitize_pg_text(str(ev.get("matched_project_name") or "")).strip() or None
+    adapted_prompt = _sanitize_pg_text(str(ev.get("adapted_prompt") or ""))
+    rationale = _sanitize_pg_text(trace.rationale or "AI 自主收编面经题")
     q = Question(
         short_code=f"Q-CUR-{uuid4().hex[:8].upper()}", workspace_id=ws.id, title=title,
-        qtype=str(raw_q.get("qtype") or "open")[:24], topic=SKILL_TOPIC.get(skill_key, "harness"),
+        qtype=_sanitize_pg_text(str(raw_q.get("qtype") or "open"))[:24], topic=SKILL_TOPIC.get(skill_key, "harness"),
         skill_id=matched_skill.id if matched_skill else None, difficulty=int(raw_q.get("difficulty") or 3),
-        answer_html=_build_answer_markdown(str(raw_q.get("answer") or ""), title, adapted_prompt, trace.rationale or "AI 自主收编面经题"),
+        answer_html=_build_answer_markdown(_sanitize_pg_text(str(raw_q.get("answer") or "")), title, adapted_prompt, rationale),
         rubric={"points": [{"title": "核心结论与项目取舍", "keywords": [skill_key]}], "max_points": 5.0, "source": "interview_curation"},
-        company=str(raw_q.get("company") or "面经精选")[:160], role=str(raw_q.get("role") or ws.target_role or "")[:120] or None,
+        company=_sanitize_pg_text(str(raw_q.get("company") or "面经精选"))[:160], role=_sanitize_pg_text(str(raw_q.get("role") or ws.target_role or ""))[:120] or None,
         source_type=SOURCE_PRIVATE, tags=[t for t in (skill_key, matched_project, trace.ai_action.lower()) if t], is_demo=ws.is_demo,
-        generation_meta={
-            "source": "interview_curation", "ai_rationale": trace.rationale, "curation_action": trace.ai_action,
+        generation_meta=_sanitize_pg_json({
+            "source": "interview_curation", "ai_rationale": rationale, "curation_action": trace.ai_action,
             "curation_trace_id": trace.id, "matched_project": matched_project, "adapted_prompt": adapted_prompt,
             "confidence": trace.confidence, "archived": False,
-        },
+        }),
     )
     session.add(q)
     await session.flush()
@@ -291,7 +325,7 @@ async def _run_curation_background_task(
             _publish(task_id, "progress", serialize_background_task(row))
 
             projects, memories, target_jd, existing_titles = await _load_workspace_context(session, ws)
-            ctx_snap = {"target_role": target_jd.get("role"), "project_names": [p["name"] for p in projects], "memory_count": len(memories), "jd_keywords": list(target_jd.get("keywords") or [])[:12]}
+            ctx_snap = _sanitize_pg_json({"target_role": target_jd.get("role"), "project_names": [p["name"] for p in projects], "memory_count": len(memories), "jd_keywords": list(target_jd.get("keywords") or [])[:12]})
             ctx_digest = hashlib.sha256(json.dumps(ctx_snap, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
             row.stage, row.progress_pct, row.stages_json, row.updated_at = "结合你的项目与 JD 评估", 75, _stage_payload(2), _utc_now()
@@ -300,18 +334,19 @@ async def _run_curation_background_task(
             admitted_cnt = adapted_cnt = skipped_cnt = 0
             trace_ids: list[int] = []
             for cand in candidates:
-                ev = await evaluate_question_for_curation(cand, projects=projects, memories=memories, target_jd=target_jd, existing_titles=existing_titles)
+                clean_cand = _sanitize_pg_json(cand)
+                ev = _sanitize_pg_json(await evaluate_question_for_curation(clean_cand, projects=projects, memories=memories, target_jd=target_jd, existing_titles=existing_titles))
                 trace = CurationDecisionTrace(
                     workspace_id=ws.id, task_id=task_id, source_kind=source_kind, context_digest=ctx_digest,
-                    context_snapshot_json=ctx_snap, raw_question_json=cand, ai_action=ev["ai_action"],
-                    confidence=float(ev["confidence"]), rationale=ev["rationale"], explicit_reward=0, implicit_signals_json={},
+                    context_snapshot_json=ctx_snap, raw_question_json=clean_cand, ai_action=ev["ai_action"],
+                    confidence=float(ev["confidence"]), rationale=_sanitize_pg_text(str(ev.get("rationale") or ""))[:400], explicit_reward=0, implicit_signals_json={},
                 )
                 session.add(trace)
                 await session.flush()
                 trace_ids.append(trace.id)
                 if ev["ai_action"] in (CurationDecisionTrace.ACTION_ADMIT, CurationDecisionTrace.ACTION_ADAPT):
                     q = await admit_question_from_trace(session, ws, trace, eval_result=ev)
-                    existing_titles.extend((q.title, cand["title"]))
+                    existing_titles.extend((q.title, clean_cand["title"]))
                     admitted_cnt += 1
                     adapted_cnt += int(ev["ai_action"] == CurationDecisionTrace.ACTION_ADAPT)
                 else:
@@ -329,12 +364,13 @@ async def _run_curation_background_task(
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001
+        logger.warning("Curation background task %s failed (%s): %s", task_id, type(exc).__name__, _sanitize_pg_text(str(exc))[:240])
         with suppress(Exception):
             async with app_db.SessionLocal() as err_session:
                 if (row := await err_session.get(BackgroundTask, task_id)) is not None:
                     now = _utc_now()
                     row.status, row.stage, row.updated_at, row.finished_at = BackgroundTask.STATUS_FAILED, "failed", now, now
-                    row.error_detail = {"code": "CURATION_FAILED", "message": str(exc)[:240]}
+                    row.error_detail = {"code": "CURATION_FAILED", "message": _safe_curation_error_message(exc)}
                     await err_session.commit()
                     _publish(task_id, "failed", serialize_background_task(row))
     finally:
@@ -351,13 +387,16 @@ async def enqueue_interview_note_import_task(
     norm_source = {"upload": "file", "file": "file", "url": "url", "text": "text", "chat": "chat"}.get((source_kind or "").lower())
     norm_source = norm_source or ("file" if owned_files else ("url" if (url or "").strip() else "text"))
 
+    clean_pasted = _sanitize_pg_text(pasted_text or "")
+    clean_company = _sanitize_pg_text(company).strip() or None
+    clean_role = _sanitize_pg_text(role).strip() or None
     task_id, now = f"task_{uuid4().hex[:16]}", _utc_now()
     title_suffix = f" · {len(owned_files)} 个文件" if owned_files else (" · 链接解析" if url else "")
     row = BackgroundTask(
         id=task_id, workspace_id=ws.id, kind=TASK_KIND_IMPORT_NOTES, status=BackgroundTask.STATUS_QUEUED,
         title=f"面经智能导入与筛选{title_suffix}"[:200], target_count=0, completed_count=0, retry_round=0,
         max_retry_rounds=1, timeout_seconds=180, stage="queued", progress_pct=5,
-        config_json={"task_type": TASK_KIND_IMPORT_NOTES, "source_kind": norm_source, "has_url": bool(url and url.strip()), "file_count": len(owned_files), "company": company, "role": role},
+        config_json=_sanitize_pg_json({"task_type": TASK_KIND_IMPORT_NOTES, "source_kind": norm_source, "has_url": bool(url and url.strip()), "file_count": len(owned_files), "company": clean_company, "role": clean_role}),
         stages_json=_stage_payload(0), thinking_log=[], created_at=now, updated_at=now,
     )
     session.add(row)
@@ -365,7 +404,7 @@ async def enqueue_interview_note_import_task(
     await session.refresh(row)
 
     runner = asyncio.create_task(
-        _run_curation_background_task(task_id, ws.id, pasted_text=pasted_text or "", url=url, files_mem=owned_files, source_kind=norm_source, company=company, role=role),
+        _run_curation_background_task(task_id, ws.id, pasted_text=clean_pasted, url=url, files_mem=owned_files, source_kind=norm_source, company=clean_company, role=clean_role),
         name=f"curation-{task_id}",
     )
     _ACTIVE_CURATION_TASKS[task_id] = runner
