@@ -15,6 +15,7 @@ from app.ai.memory.long_term.conflict import _default_rank_memories
 from app.ai.memory.long_term.taxonomy import (
     BANK_REVIEW_FEEDBACK_TYPE,
     CHAT_MEMORY_TYPES,
+    CORE_DEFAULT_TYPES,
     CORE_MEMORY_TOKEN_BUDGET,
     MEMORY_RECALL_MIN_SCORE,
     PROJECT_TYPES,
@@ -322,9 +323,17 @@ async def build_layered_memory_context(
         }
     active_projects_map, _ = await _load_active_project_names(session, workspace_id)
 
-    # Layer 1: Global Core (strict budget, sorted by importance desc, id asc for stable KV-Cache prefix)
+    # Layer 1: Global Core (strict budget, sorted by importance desc, id asc for stable KV-Cache prefix).
+    # Pin only strict unconditional anchor types (`Identity`, `StandingRule`) into always-on Core;
+    # `CareerGoal` / `Preference` / schedule items marked `tier=core` still enter Layer 2 recall
+    # (retaining their core `tier_boost`) so they require topical relevance on query turns.
     core_rows = sorted(
-        [r for r in rows if getattr(r, "tier", None) == MemoryItem.TIER_CORE],
+        [
+            r
+            for r in rows
+            if getattr(r, "tier", None) == MemoryItem.TIER_CORE
+            and r.mtype in CORE_DEFAULT_TYPES
+        ],
         key=lambda r: (-float(getattr(r, "importance", 0.8) or 0.8), int(r.id or 0)),
     )
     core_memories: list[dict[str, Any]] = []
@@ -382,7 +391,7 @@ async def build_layered_memory_context(
                     }
                 )
             continue
-        if has_query and float(score) < MEMORY_RECALL_MIN_SCORE:
+        if has_query and row.mtype not in CORE_DEFAULT_TYPES and float(score) < MEMORY_RECALL_MIN_SCORE:
             filtered_out_count += 1
             if len(filtered_samples) < 12:
                 filtered_samples.append(

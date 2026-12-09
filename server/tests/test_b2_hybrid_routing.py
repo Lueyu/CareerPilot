@@ -291,6 +291,19 @@ async def test_b2_study_chat_production_flash_wiring_read_only_load_and_observat
             return await _fake_get_llm_config()
 
         async def complete_structured(self, messages, schema, **kwargs):
+            if kwargs.get("prompt_bundle") == "study_chat.nl_skill_trigger":
+                from app.domains.study.skill_trigger_spec import FlashSkillTriggerClassification
+
+                return SimpleNamespace(
+                    ok=True,
+                    parsed=FlashSkillTriggerClassification(
+                        skill_id=None,
+                        confidence=0.60,
+                        rationale="General project framing turn; no explicit skill activation.",
+                    ),
+                    raw_content="{}",
+                    usage={"total_tokens": 32},
+                )
             flash_calls.append(kwargs)
             return SimpleNamespace(
                 ok=True,

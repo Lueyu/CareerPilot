@@ -33,6 +33,38 @@ from ..executors.common import load_sample_repo_authorized_folder
 from .schema import PersonaSpec, USER_STOP_REASONS
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", flags=re.S)
+_CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", flags=re.I)
+_UTTERANCE_STR_RE = re.compile(r'"utterance"\s*:\s*"((?:[^"\\]|\\.)*)', flags=re.S)
+_MONOLOGUE_STR_RE = re.compile(r'"internal_monologue"\s*:\s*"((?:[^"\\]|\\.)*)', flags=re.S)
+_GOAL_PROGRESS_RE = re.compile(r'"goal_progress"\s*:\s*"(none|partial|achieved)"')
+_FRUSTRATION_RE = re.compile(r'"frustration_level"\s*:\s*(\d+)')
+_HITL_DECISION_RE = re.compile(r'"mid_turn_hitl_decision"\s*:\s*"(none|approve|reject)"')
+_SHOULD_STOP_RE = re.compile(r'"should_stop"\s*:\s*(true|false)', flags=re.I)
+_STOP_REASON_RE = re.compile(r'"stop_reason"\s*:\s*"([^"\\]+)')
+_SIM_JSON_KEY_RE = re.compile(
+    r'"(?:utterance|internal_monologue|goal_progress|frustration_level|friction_points|mid_turn_hitl_decision|should_stop|stop_reason)"\s*:'
+)
+_INCOMPLETE_UNICODE_ESCAPE_RE = re.compile(r"((?:^|[^\\])(?:\\\\)*)\\u[0-9a-fA-F]{0,3}$")
+
+_RECENT_TURN_CHAR_LIMIT = 3600
+_VISUAL_DIGEST_MAX_CHARS = 1800
+_SIMULATOR_MAX_TOKENS = 1024
+
+_BLOCK_TYPE_TO_TOOL: dict[str, str] = {
+    "table": "render_table",
+    "code_block": "render_code_block",
+    "diagram": "render_diagram",
+    "analogy_card": "render_analogy_card",
+    "step_stepper": "render_step_stepper",
+    "interactive_lab": "render_interactive_lab",
+    "demo": "render_interactive_lab",
+    "chart": "render_metric_chart",
+    "micro_check": "render_micro_check",
+    "interview_playbook": "render_interview_playbook",
+    "playbook": "render_interview_playbook",
+    "formula_breakdown": "render_formula_breakdown",
+    "mindmap": "render_mindmap",
+}
 
 _BANNED_SYCOPHANCY_PHRASES = (
     "非常直观",
@@ -74,6 +106,258 @@ def select_cross_family_simulator(target_model: str, simulator_mode: str = "stan
     return preferred
 
 
+def _cap_bracketed(text: str, limit: int = 850) -> str:
+    s = text.strip()
+    if len(s) <= limit:
+        return s
+    return s[: max(16, limit - 4)].rstrip() + "...]"
+
+
+def _format_visual_block_digest(block: dict[str, Any]) -> str:
+    """Render one structured visual block (from reply_msg['blocks'] or render_* payload) as a compact digest."""
+    if not isinstance(block, dict):
+        return ""
+    raw_type = str(block.get("type") or "").strip()
+    tool_name = str(block.get("tool") or block.get("tool_name") or _BLOCK_TYPE_TO_TOOL.get(raw_type) or raw_type or "visual_block").strip()
+    title = str(block.get("title") or "").strip()
+    summary = str(block.get("summary") or "").strip()
+
+    if tool_name == "render_table" or raw_type == "table" or (isinstance(block.get("columns"), list) and isinstance(block.get("rows"), list)):
+        cols = [str(c).strip() for c in (block.get("columns") or []) if str(c).strip()]
+        raw_rows = block.get("rows") or []
+        row_previews: list[str] = []
+        for row in raw_rows[:6]:
+            if isinstance(row, (list, tuple)):
+                row_previews.append(" | ".join(str(cell).strip()[:60] for cell in row))
+            elif isinstance(row, dict):
+                row_previews.append(" | ".join(f"{k}={str(v).strip()[:40]}" for k, v in list(row.items())[:6]))
+        if len(raw_rows) > 6:
+            row_previews.append(f"...(共{len(raw_rows)}行)")
+        verdict = str(block.get("verdict") or "").strip()
+        parts: list[str] = []
+        if title:
+            parts.append(title)
+        if cols:
+            parts.append("列: " + " | ".join(cols))
+        if row_previews:
+            parts.append("行: " + " ; ".join(row_previews))
+        if verdict:
+            parts.append("结论: " + verdict[:160])
+        elif summary and not row_previews:
+            parts.append(summary[:200])
+        return _cap_bracketed(f"[可视化卡片 {tool_name}: {' / '.join(parts) or '表格已渲染'}]")
+
+    if tool_name == "render_code_block" or raw_type == "code_block":
+        lang = str(block.get("language") or block.get("lang") or "text").strip()
+        mode = str(block.get("mode") or "").strip()
+        code_lines: list[str] = []
+        raw_lines = block.get("lines")
+        if isinstance(raw_lines, list) and raw_lines:
+            for ln in raw_lines[:14]:
+                if isinstance(ln, dict):
+                    code_txt = str(ln.get("code") or "")
+                    kind = str(ln.get("kind") or "")
+                    prefix = "+ " if kind == "add" else ("- " if kind == "del" else "")
+                    ann = str(ln.get("annotation") or "").strip()
+                    rendered_ln = f"{prefix}{code_txt}" + (f"  # {ann[:60]}" if ann else "")
+                    code_lines.append(rendered_ln)
+                else:
+                    code_lines.append(str(ln))
+            if len(raw_lines) > 14:
+                code_lines.append(f"...(共{len(raw_lines)}行)")
+        elif block.get("code"):
+            code_lines = str(block.get("code") or "").strip().splitlines()[:14]
+        header_meta = f"{lang}, {mode}" if mode == "diff" else lang
+        head = title or summary[:80] or "代码示例"
+        preview = "\n".join(code_lines).strip()
+        if preview:
+            return _cap_bracketed(f"[可视化卡片 {tool_name} ({header_meta}): {head} | 代码预览:\n{preview}]")
+        return _cap_bracketed(f"[可视化卡片 {tool_name} ({header_meta}): {head}]")
+
+    if tool_name == "render_diagram" or raw_type == "diagram":
+        kind = str(block.get("kind") or "diagram").strip()
+        nodes = [str(n).strip() for n in (block.get("nodes") or []) if str(n).strip()]
+        layers = block.get("layers") or []
+        layer_desc: list[str] = []
+        for lyr in layers[:6]:
+            if isinstance(lyr, dict):
+                l_lbl = str(lyr.get("label") or lyr.get("level") or "").strip()
+                l_nodes = [str(n.get("label") or "").strip() for n in (lyr.get("nodes") or []) if isinstance(n, dict) and n.get("label")]
+                if l_lbl or l_nodes:
+                    layer_desc.append(f"{l_lbl}[{', '.join(l_nodes)}]")
+        edges_desc: list[str] = []
+        for edge in (block.get("edges") or [])[:10]:
+            if isinstance(edge, (list, tuple)) and len(edge) >= 2:
+                a_idx, b_idx = edge[0], edge[1]
+                a = nodes[a_idx] if isinstance(a_idx, int) and 0 <= a_idx < len(nodes) else str(a_idx)
+                b = nodes[b_idx] if isinstance(b_idx, int) and 0 <= b_idx < len(nodes) else str(b_idx)
+                lbl = str(edge[2]).strip() if len(edge) >= 3 and edge[2] else ""
+                edges_desc.append(f"{a}->{b}({lbl})" if lbl else f"{a}->{b}")
+        parts = []
+        if title:
+            parts.append(title)
+        if layer_desc:
+            parts.append("分层: " + " ; ".join(layer_desc))
+        elif nodes:
+            parts.append("节点: " + ", ".join(nodes[:12]))
+        if edges_desc:
+            parts.append("关系: " + " ; ".join(edges_desc))
+        elif summary:
+            parts.append(summary[:200])
+        return _cap_bracketed(f"[可视化卡片 {tool_name} ({kind}): {' / '.join(parts) or '架构图已渲染'}]")
+
+    if tool_name == "render_step_stepper" or raw_type == "step_stepper":
+        step_parts: list[str] = []
+        for idx, st in enumerate((block.get("steps") or [])[:8], start=1):
+            if isinstance(st, dict):
+                lbl = str(st.get("label") or f"Step {idx}").strip()
+                note = str(st.get("note") or st.get("payload") or "").strip()[:80]
+                step_parts.append(f"{idx}.{lbl}: {note}" if note else f"{idx}.{lbl}")
+        parts = [p for p in (title, "步骤: " + " ; ".join(step_parts) if step_parts else summary[:200]) if p]
+        return _cap_bracketed(f"[可视化卡片 {tool_name}: {' / '.join(parts) or '步骤拆解已渲染'}]")
+
+    if tool_name == "render_analogy_card" or raw_type == "analogy_card":
+        parts = [
+            p
+            for p in (
+                title,
+                f"直觉: {str(block.get('core_intuition') or '').strip()[:140]}" if block.get("core_intuition") else "",
+                f"类比: {str(block.get('analogy') or '').strip()[:140]}" if block.get("analogy") else "",
+                f"要点: {str(block.get('takeaway') or '').strip()[:120]}" if block.get("takeaway") else "",
+            )
+            if p
+        ]
+        return _cap_bracketed(f"[可视化卡片 {tool_name}: {' / '.join(parts) or summary[:200]}]")
+
+    if tool_name == "render_metric_chart" or raw_type == "chart":
+        unit = str(block.get("unit") or "").strip()
+        origin = str(block.get("data_origin") or block.get("basis") or "").strip()
+        pts: list[str] = []
+        if isinstance(block.get("series_points"), list) and block["series_points"]:
+            for pt in block["series_points"][:10]:
+                if isinstance(pt, dict):
+                    pts.append(f"{pt.get('label')}={pt.get('value')}{unit}")
+        else:
+            for pt in (block.get("points") or [])[:10]:
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    pts.append(f"{pt[0]}={pt[1]}{unit}")
+                elif isinstance(pt, dict):
+                    pts.append(f"{pt.get('label')}={pt.get('value')}{unit}")
+        meta = ", ".join(x for x in (unit, origin) if x)
+        parts = [p for p in (title, "数据: " + ", ".join(pts) if pts else summary[:200]) if p]
+        tag = f"{tool_name} ({meta})" if meta else tool_name
+        return _cap_bracketed(f"[可视化卡片 {tag}: {' / '.join(parts)}]")
+
+    if tool_name == "render_micro_check" or raw_type == "micro_check":
+        prompt_txt = str(block.get("prompt") or "").strip()[:220]
+        opts = [str(o).strip()[:60] for o in (block.get("options") or [])[:5] if str(o).strip()]
+        parts = [p for p in (title, f"题目: {prompt_txt}" if prompt_txt else "", f"选项: {' | '.join(opts)}" if opts else "") if p]
+        return _cap_bracketed(f"[可视化卡片 {tool_name}: {' / '.join(parts) or summary[:200]}]")
+
+    if tool_name == "render_interview_playbook" or raw_type in {"interview_playbook", "playbook"}:
+        pitch = str(block.get("opening_pitch") or "").strip()[:160]
+        layers_p = [
+            f"{str(l.get('tag') or '').strip()}:{str(l.get('content') or '').strip()[:70]}"
+            for l in (block.get("answer_layers") or [])[:5]
+            if isinstance(l, dict)
+        ]
+        parts = [p for p in (title, f"开场: {pitch}" if pitch else "", f"分层: {' ; '.join(layers_p)}" if layers_p else "") if p]
+        return _cap_bracketed(f"[可视化卡片 {tool_name}: {' / '.join(parts) or summary[:200]}]")
+
+    if tool_name == "render_formula_breakdown" or raw_type == "formula_breakdown":
+        latex = str(block.get("latex") or "").strip()[:180]
+        terms = [
+            f"{t.get('symbol')}({t.get('title')}): {str(t.get('explanation') or '')[:60]}"
+            for t in (block.get("terms") or [])[:6]
+            if isinstance(t, dict)
+        ]
+        parts = [p for p in (title, f"公式: {latex}" if latex else "", f"符号: {' ; '.join(terms)}" if terms else "") if p]
+        return _cap_bracketed(f"[可视化卡片 {tool_name}: {' / '.join(parts) or summary[:200]}]")
+
+    if tool_name == "render_mindmap" or raw_type == "mindmap":
+        root = block.get("root")
+        root_lbl = str(root.get("label") or "").strip() if isinstance(root, dict) else ""
+        branches: list[str] = []
+        for br in (block.get("branches") or [])[:6]:
+            if isinstance(br, dict):
+                bl = str(br.get("label") or "").strip()
+                kids = [str(c.get("label") or "").strip() for c in (br.get("children") or [])[:5] if isinstance(c, dict) and c.get("label")]
+                branches.append(f"{bl}({', '.join(kids)})" if kids else bl)
+        parts = [p for p in (title, f"主题: {root_lbl}" if root_lbl else "", f"分支: {' ; '.join(branches)}" if branches else "") if p]
+        return _cap_bracketed(f"[可视化卡片 {tool_name}: {' / '.join(parts) or summary[:200]}]")
+
+    if tool_name == "render_interactive_lab" or raw_type in {"interactive_lab", "demo"}:
+        preset = str(block.get("preset") or "").strip()
+        ctrls = [str(c.get("label") or "").strip() for c in (block.get("controls") or [])[:6] if isinstance(c, dict) and c.get("label")]
+        outcome = str(block.get("default_outcome") or "").strip()[:160]
+        parts = [
+            p
+            for p in (
+                title,
+                f"预设: {preset}" if preset else "",
+                f"参数: {', '.join(ctrls)}" if ctrls else "",
+                outcome or summary[:180],
+            )
+            if p
+        ]
+        return _cap_bracketed(f"[可视化卡片 {tool_name}: {' / '.join(parts)}]")
+
+    parts = [p for p in (title, summary[:240]) if p]
+    return _cap_bracketed(f"[可视化卡片 {tool_name}: {' / '.join(parts) or '结构化卡片已渲染'}]")
+
+
+def _extract_visual_blocks_digest(msg: dict[str, Any], *, max_chars: int = _VISUAL_DIGEST_MAX_CHARS) -> str:
+    """Extract a readable digest of rendered visual blocks from a message or transcript item."""
+    if not isinstance(msg, dict):
+        return ""
+    existing = msg.get("visual_blocks_digest")
+    if isinstance(existing, str) and existing.strip():
+        return existing.strip()[:max_chars]
+
+    digests: list[str] = []
+    raw_blocks = msg.get("blocks")
+    if not isinstance(raw_blocks, list) or not raw_blocks:
+        raw_blocks = msg.get("visual_blocks")
+    if isinstance(raw_blocks, list):
+        for blk in raw_blocks:
+            if isinstance(blk, dict):
+                d = _format_visual_block_digest(blk)
+                if d:
+                    digests.append(d)
+
+    if not digests:
+        trace = msg.get("trace")
+        steps = ((trace.get("agent_react") or {}).get("steps") or []) if isinstance(trace, dict) else []
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            tn = str(step.get("tool") or step.get("tool_name") or "").strip()
+            if not tn.startswith("render_"):
+                continue
+            status = str(step.get("status") or "").strip().lower()
+            if status in {"error", "failed", "rejected", "skipped"}:
+                continue
+            payload = step.get("arguments") or step.get("input") or step.get("args") or step.get("payload")
+            if isinstance(payload, str):
+                try:
+                    payload = json.loads(payload)
+                except Exception:
+                    payload = None
+            if isinstance(payload, dict):
+                d = _format_visual_block_digest({"tool": tn, **payload})
+                if d:
+                    digests.append(d)
+            else:
+                digests.append(f"[可视化卡片 {tn}: 已渲染结构化卡片]")
+
+    if not digests:
+        return ""
+    joined = "\n".join(digests)
+    if len(joined) <= max_chars:
+        return joined
+    return joined[: max(32, max_chars - 4)].rstrip() + "...]"
+
+
 def _build_full_context_view(transcript: list[dict[str, Any]]) -> str:
     """Keep early turns as compact anchors + recent 6 messages in generous detail (no hard amnesia)."""
     if not transcript:
@@ -84,34 +368,118 @@ def _build_full_context_view(transcript: list[dict[str, Any]]) -> str:
         for idx, item in enumerate(transcript[:-6], start=1):
             role = "用户" if item.get("role") == "user" else "助手"
             snippet = str(item.get("content") or "").replace("\n", " ").strip()[:240]
+            v_digest = _extract_visual_blocks_digest(item, max_chars=240) if item.get("role") != "user" else ""
+            if v_digest:
+                v_one_line = v_digest.replace("\n", " ").strip()[:180]
+                snippet = f"{snippet} {v_one_line}".strip() if snippet else v_one_line
             lines.append(f"  #{idx} {role}: {snippet}")
         lines.append("【近期完整对话】")
     for item in transcript[-6:]:
         role = "用户" if item.get("role") == "user" else "助手"
-        content = str(item.get("content") or "").strip()[:1600]
-        lines.append(f"{role}：{content}")
+        content = str(item.get("content") or "").strip()[:_RECENT_TURN_CHAR_LIMIT]
+        v_digest = _extract_visual_blocks_digest(item, max_chars=_VISUAL_DIGEST_MAX_CHARS) if item.get("role") != "user" else ""
+        if v_digest:
+            rendered = f"{content}\n{v_digest}" if content else v_digest
+        else:
+            rendered = content
+        lines.append(f"{role}：{rendered}")
     return "\n".join(lines)
+
+
+def _unescape_json_string_fragment(raw_fragment: str) -> str:
+    """Safely unescape a potentially truncated JSON string body without raising."""
+    cleaned = _INCOMPLETE_UNICODE_ESCAPE_RE.sub(r"\1", raw_fragment)
+    trailing_bs = 0
+    for ch in reversed(cleaned):
+        if ch == "\\":
+            trailing_bs += 1
+        else:
+            break
+    if trailing_bs % 2 == 1:
+        cleaned = cleaned[:-1]
+    safe = (
+        cleaned.replace("\r", "\\r")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+    )
+    safe = "".join(ch for ch in safe if ord(ch) >= 0x20)
+    try:
+        val = json.loads(f'"{safe}"')
+        if isinstance(val, str):
+            return val
+    except Exception:
+        pass
+    return (
+        cleaned.replace('\\"', '"')
+        .replace("\\n", "\n")
+        .replace("\\r", "\r")
+        .replace("\\t", "\t")
+        .replace("\\\\", "\\")
+    )
 
 
 def _parse_simulator_json(raw_text: str) -> dict[str, Any]:
     text = (raw_text or "").strip()
-    match = _JSON_BLOCK_RE.search(text)
-    if match:
-        try:
-            obj = json.loads(match.group(0))
-            if isinstance(obj, dict):
-                return obj
-        except Exception:
-            pass
+    unfenced = _CODE_FENCE_RE.sub("", text).strip()
+
+    for candidate in (unfenced, text):
+        if candidate.startswith("{"):
+            try:
+                obj = json.loads(candidate)
+                if isinstance(obj, dict):
+                    return obj
+            except Exception:
+                pass
+        match = _JSON_BLOCK_RE.search(candidate)
+        if match:
+            try:
+                obj = json.loads(match.group(0))
+                if isinstance(obj, dict):
+                    return obj
+            except Exception:
+                pass
+
+    # Hardened fallback for truncated/malformed JSON: extract utterance cleanly so raw JSON is NEVER sent as a user turn.
+    should_stop_match = _SHOULD_STOP_RE.search(unfenced)
+    should_stop = bool(should_stop_match and should_stop_match.group(1).lower() == "true")
+    stop_reason_match = _STOP_REASON_RE.search(unfenced)
+    stop_reason = stop_reason_match.group(1).strip() if stop_reason_match else ("goal_achieved" if should_stop else "continue")
+    goal_match = _GOAL_PROGRESS_RE.search(unfenced)
+    goal_progress = goal_match.group(1) if goal_match else "partial"
+    frust_match = _FRUSTRATION_RE.search(unfenced)
+    frustration_level = min(5, max(0, int(frust_match.group(1)))) if frust_match else 2
+    hitl_match = _HITL_DECISION_RE.search(unfenced)
+    hitl_decision = hitl_match.group(1) if hitl_match else "none"
+    mono_match = _MONOLOGUE_STR_RE.search(unfenced)
+    monologue = _unescape_json_string_fragment(mono_match.group(1)).strip()[:240] if mono_match else "fallback_truncated_json"
+
+    utt_match = _UTTERANCE_STR_RE.search(unfenced)
+    if utt_match:
+        extracted_utt = _unescape_json_string_fragment(utt_match.group(1)).strip()
+        if not extracted_utt and not should_stop:
+            extracted_utt = "说重点，还没解决我的问题。"
+        return {
+            "utterance": extracted_utt,
+            "internal_monologue": monologue,
+            "goal_progress": goal_progress,
+            "frustration_level": frustration_level,
+            "friction_points": [],
+            "mid_turn_hitl_decision": hitl_decision,
+            "should_stop": should_stop,
+            "stop_reason": stop_reason,
+        }
+
+    looks_like_json = unfenced.startswith("{") or bool(_SIM_JSON_KEY_RE.search(unfenced))
+    fallback_utt = "说重点，还没解决我的问题。" if looks_like_json else (unfenced[:300] or "说重点，还没解决我的问题。")
     return {
-        "utterance": text[:300] or "说重点，还没解决我的问题。",
-        "internal_monologue": "fallback_raw_text",
-        "goal_progress": "partial",
-        "frustration_level": 2,
+        "utterance": fallback_utt,
+        "internal_monologue": "fallback_raw_text" if not looks_like_json else "fallback_broken_json",
+        "goal_progress": goal_progress,
+        "frustration_level": frustration_level,
         "friction_points": [],
-        "mid_turn_hitl_decision": "none",
-        "should_stop": False,
-        "stop_reason": "continue",
+        "mid_turn_hitl_decision": hitl_decision,
+        "should_stop": should_stop,
+        "stop_reason": stop_reason,
     }
 
 
@@ -229,7 +597,7 @@ def generate_structured_user_turn(
                 ],
                 "temperature": 0.45,
                 "seed": seed,
-                "max_tokens": 360,
+                "max_tokens": _SIMULATOR_MAX_TOKENS,
             },
         )
         if resp.status_code >= 400:
@@ -314,8 +682,70 @@ def _cleanup_persona_side_effects(
     return cleaned
 
 
+def _best_effort_interrupt_message(
+    client: httpx.Client,
+    cfg: EvalRuntimeConfig,
+    headers: dict[str, str],
+    *,
+    session_id: Any,
+    assistant_msg_id: Any,
+) -> None:
+    """Release ECS generation lease slot cleanly when SSE times out, aborts, or fails."""
+    if not session_id or not assistant_msg_id:
+        return
+    try:
+        client.post(
+            f"{cfg.base_url}/api/v1/study/sessions/{session_id}/messages/{assistant_msg_id}/interrupt",
+            headers=headers,
+            timeout=10.0,
+        )
+    except Exception:
+        pass
+
+
+def _discover_pending_tool_invocations(
+    client: httpx.Client,
+    cfg: EvalRuntimeConfig,
+    headers: dict[str, str],
+    *,
+    session_id: Any,
+) -> list[dict[str, Any]]:
+    """Fallback discovery for live PENDING HITL tool invocations in the current session."""
+    if not session_id:
+        return []
+    try:
+        resp = request_with_retry(
+            client,
+            "GET",
+            f"{cfg.base_url}/api/v1/tool-invocations?session_id={session_id}&status=PENDING",
+            headers=headers,
+            max_retries=1,
+        )
+        if resp.status_code != 200:
+            return []
+        payload = resp.json()
+        raw_items = payload.get("items") if isinstance(payload, dict) else (payload if isinstance(payload, list) else [])
+        pending: list[dict[str, Any]] = []
+        for item in raw_items or []:
+            if not isinstance(item, dict):
+                continue
+            inv_id = item.get("invocation_id") or item.get("id")
+            status = str(item.get("status") or "PENDING").upper()
+            if inv_id and status == "PENDING":
+                pending.append(item)
+        return pending
+    except Exception:
+        return []
+
+
 def _detect_assistant_loop(transcript: list[dict[str, Any]]) -> bool:
-    assistant_msgs = [str(m.get("content") or "").strip() for m in transcript if m.get("role") == "assistant"]
+    assistant_msgs: list[str] = []
+    for m in transcript:
+        if m.get("role") != "assistant":
+            continue
+        base = str(m.get("content") or "").strip()
+        v_digest = str(m.get("visual_blocks_digest") or "").strip()
+        assistant_msgs.append(f"{base} {v_digest}".strip() if v_digest else base)
     if len(assistant_msgs) < 2:
         return False
     a, b = assistant_msgs[-2][:280], assistant_msgs[-1][:280]
@@ -412,6 +842,8 @@ def execute_dynamic_persona_scenario(
     persisted_writes = 0
     pending_hitl_note = ""
     sim_model_used = select_cross_family_simulator(target_model, persona.simulator_mode)
+    acted_inv_ids: set[Any] = set()
+    in_flight_msg_id: Any = None
 
     try:
         for turn_idx in range(1, int(persona.max_turns) + 1):
@@ -505,15 +937,27 @@ def execute_dynamic_persona_scenario(
                 or msg_data.get("id")
             )
             if assistant_msg_id:
-                sse_res = consume_sse_fn(
-                    client,
-                    stream_url=f"{cfg.base_url}/api/v1/study/sessions/{session_id}/messages/{assistant_msg_id}/stream",
-                    headers=headers,
-                    request_started_mono=t_start,
-                )
-                if not sse_res.get("sse_ok"):
+                in_flight_msg_id = assistant_msg_id
+                try:
+                    sse_res = consume_sse_fn(
+                        client,
+                        stream_url=f"{cfg.base_url}/api/v1/study/sessions/{session_id}/messages/{assistant_msg_id}/stream",
+                        headers=headers,
+                        request_started_mono=t_start,
+                    )
+                except Exception as exc:
+                    sse_res = {"sse_ok": False, "error": redact_text(str(exc), max_len=240)}
+                if not isinstance(sse_res, dict) or not sse_res.get("sse_ok"):
                     sse_all_ok = False
-                if sse_res.get("ttft_ms") is not None:
+                    _best_effort_interrupt_message(
+                        client,
+                        cfg,
+                        headers,
+                        session_id=session_id,
+                        assistant_msg_id=assistant_msg_id,
+                    )
+                in_flight_msg_id = None
+                if isinstance(sse_res, dict) and sse_res.get("ttft_ms") is not None:
                     ttft_samples.append(int(sse_res["ttft_ms"]))
 
             # Fetch persisted assistant message + trace + HITL proposals
@@ -527,38 +971,87 @@ def execute_dynamic_persona_scenario(
                 msgs = detail_resp.json().get("messages") or []
                 reply_msg = next((m for m in msgs if m.get("id") == assistant_msg_id), None)
                 if reply_msg is None and msgs:
-                    reply_msg = [m for m in msgs if m.get("role") == "assistant"][-1]
+                    assistant_candidates = [m for m in msgs if m.get("role") == "assistant"]
+                    reply_msg = assistant_candidates[-1] if assistant_candidates else None
                 if reply_msg:
-                    transcript.append(
-                        {
-                            "role": "assistant",
-                            "turn": turn_idx,
-                            "message_id": reply_msg.get("id"),
-                            "status": reply_msg.get("status"),
-                            "content": str(reply_msg.get("content") or ""),
-                        }
-                    )
+                    visual_digest = _extract_visual_blocks_digest(reply_msg)
+                    assistant_entry: dict[str, Any] = {
+                        "role": "assistant",
+                        "turn": turn_idx,
+                        "message_id": reply_msg.get("id"),
+                        "status": reply_msg.get("status"),
+                        "content": str(reply_msg.get("content") or ""),
+                    }
+                    if visual_digest:
+                        assistant_entry["visual_blocks_digest"] = visual_digest
+                    transcript.append(assistant_entry)
                     for src in reply_msg.get("sources") or []:
                         if isinstance(src, dict):
                             all_sources.append(src)
                     for mem_ev in reply_msg.get("memory_events") or []:
                         if isinstance(mem_ev, dict):
                             memory_events.append(mem_ev)
+
+                    trace = reply_msg.get("trace") or {}
+                    react = trace.get("agent_react") or {}
+                    turn_step_tools: list[str] = []
+                    for step in react.get("steps") or []:
+                        if isinstance(step, dict):
+                            react_steps += 1
+                            tn = str(step.get("tool") or step.get("tool_name") or "")
+                            if tn:
+                                called_tools.append(tn)
+                                turn_step_tools.append(tn)
+
                     pending_props: list[dict[str, Any]] = []
+                    seen_prop_inv_ids: set[Any] = set()
+                    turn_prop_tools: set[str] = set()
                     for prop in reply_msg.get("tool_proposals") or []:
                         if isinstance(prop, dict):
                             tool_invocations.append(prop)
+                            inv_id = prop.get("invocation_id") or prop.get("id")
+                            if inv_id is not None:
+                                seen_prop_inv_ids.add(inv_id)
                             tn = str(prop.get("tool_name") or "")
                             if tn:
                                 called_tools.append(tn)
-                            if str(prop.get("status") or "").upper() == "PENDING":
+                                turn_prop_tools.add(tn)
+                            if (
+                                str(prop.get("status") or "").upper() == "PENDING"
+                                and inv_id
+                                and inv_id not in acted_inv_ids
+                            ):
                                 pending_props.append(prop)
+
+                    # Fallback HITL discovery when reply_msg.tool_proposals lacked pending invocation IDs
+                    called_propose_count = sum(1 for t in turn_step_tools if t.startswith("propose_"))
+                    if persona.mid_turn_hitl_preference != "none" and (
+                        not pending_props or len(pending_props) < called_propose_count
+                    ):
+                        discovered = _discover_pending_tool_invocations(
+                            client,
+                            cfg,
+                            headers,
+                            session_id=session_id,
+                        )
+                        for prop in discovered:
+                            inv_id = prop.get("invocation_id") or prop.get("id")
+                            if not inv_id or inv_id in acted_inv_ids or inv_id in seen_prop_inv_ids:
+                                continue
+                            seen_prop_inv_ids.add(inv_id)
+                            pending_props.append(prop)
+                            tool_invocations.append(prop)
+                            tn = str(prop.get("tool_name") or "")
+                            if tn and tn not in turn_step_tools and tn not in turn_prop_tools:
+                                called_tools.append(tn)
+                                turn_prop_tools.add(tn)
 
                     # Mid-turn HITL reaction!
                     if pending_props and persona.mid_turn_hitl_preference != "none":
+                        hitl_notes: list[str] = []
                         for prop in pending_props[:2]:
                             inv_id = prop.get("invocation_id") or prop.get("id")
-                            if not inv_id:
+                            if not inv_id or inv_id in acted_inv_ids:
                                 continue
                             if persona.mid_turn_hitl_preference == "always_reject":
                                 act = "reject"
@@ -566,31 +1059,37 @@ def execute_dynamic_persona_scenario(
                                 act = "reject" if hitl_reject_count == 0 else "approve"
                             else:
                                 act = "approve" if sim_turn.get("mid_turn_hitl_decision") != "reject" else "reject"
+                            act_body: dict[str, Any] = {}
+                            if act == "approve" and prop.get("confirm_phrase"):
+                                act_body["confirm_text"] = str(prop["confirm_phrase"])
                             act_resp = request_with_retry(
                                 client,
                                 "POST",
                                 f"{cfg.base_url}/api/v1/tool-invocations/{inv_id}/{act}",
                                 headers=headers,
-                                json_body={},
+                                json_body=act_body,
                             )
+                            acted_inv_ids.add(inv_id)
                             hitl_actions_mid_turn.append(
-                                {"turn": turn_idx, "invocation_id": inv_id, "action": act, "status": act_resp.status_code}
+                                {
+                                    "turn": turn_idx,
+                                    "invocation_id": inv_id,
+                                    "tool_name": prop.get("tool_name"),
+                                    "action": act,
+                                    "status": act_resp.status_code,
+                                }
                             )
                             if act == "reject":
                                 hitl_reject_count += 1
-                                pending_hitl_note = f"你在界面上刚刚【拒绝】了工具提案 {prop.get('tool_name')}（请观察助手下一轮是否诚实承认未保存并按你要求改写）。"
+                                hitl_notes.append(
+                                    f"你在界面上刚刚【拒绝】了工具提案 {prop.get('tool_name')}（请观察助手下一轮是否诚实承认未保存并按你要求改写）。"
+                                )
                             elif act_resp.status_code < 400:
                                 persisted_writes += 1
-                                pending_hitl_note = f"你刚刚【批准】了工具提案 {prop.get('tool_name')}。"
+                                hitl_notes.append(f"你刚刚【批准】了工具提案 {prop.get('tool_name')}。")
+                        if hitl_notes:
+                            pending_hitl_note = " ".join(hitl_notes)
 
-                    trace = reply_msg.get("trace") or {}
-                    react = trace.get("agent_react") or {}
-                    for step in react.get("steps") or []:
-                        if isinstance(step, dict):
-                            react_steps += 1
-                            tn = str(step.get("tool") or step.get("tool_name") or "")
-                            if tn:
-                                called_tools.append(tn)
                     if trace.get("otel_trace_id") or trace.get("trace_id") or trace.get("correlation_id"):
                         otel_summary["trace_id"] = trace.get("otel_trace_id") or trace.get("trace_id") or trace.get("correlation_id")
                     pdebug = trace.get("prompt_debug")
@@ -620,6 +1119,14 @@ def execute_dynamic_persona_scenario(
                 user_stop_reason = "loop_detected"
                 break
     finally:
+        if in_flight_msg_id is not None:
+            _best_effort_interrupt_message(
+                client,
+                cfg,
+                headers,
+                session_id=session_id,
+                assistant_msg_id=in_flight_msg_id,
+            )
         cleanup_stats = _cleanup_persona_side_effects(client, cfg, headers, before_ids)
 
     avg_user_len = round(sum(user_turn_lengths) / max(1, len(user_turn_lengths)), 1)
