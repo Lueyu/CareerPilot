@@ -7,6 +7,7 @@ import {
   currentFeedbackRoute,
   currentFeedbackViewport,
   feedbackCompareUrl,
+  feedbackDeliveryChannel,
   feedbackForkUrl,
   feedbackResult,
   feedbackWasSent,
@@ -19,7 +20,8 @@ import './feedbackDialog.css';
 
 const tabs = ['shell.feedback', 'shell.openPr'] as const;
 type FeedbackState =
-  | { kind: 'idle' | 'sending' | 'sent' }
+  | { kind: 'idle' | 'sending' }
+  | { kind: 'sent'; delivery: 'inbox' | 'email' }
   | { kind: 'error'; status: number };
 
 export default function FeedbackDialog({
@@ -103,7 +105,7 @@ export default function FeedbackDialog({
       }
       submissions.current.delete(message);
       setDraft('');
-      setState({ kind: 'sent' });
+      setState({ kind: 'sent', delivery: feedbackDeliveryChannel(result) });
       const route = currentFeedbackRoute();
       const viewport = currentFeedbackViewport();
       void submitFeedbackSnapshot({
@@ -114,6 +116,7 @@ export default function FeedbackDialog({
         viewport,
         note: message,
         context_summary: {
+          submission_id: submissionId,
           theme:
             typeof document !== 'undefined'
               ? (document.documentElement?.dataset?.theme ?? null)
@@ -175,7 +178,11 @@ export default function FeedbackDialog({
           <button className="btn btn-primary" type="submit" disabled={busy || length < 1 || length > 2000}>
             {busy ? t('shell.feedbackSending') : t('shell.sendFeedback')}
           </button>
-          {state.kind === 'sent' && <p role="status">{t('shell.feedbackSent')}</p>}
+          {state.kind === 'sent' && (
+            <p role="status">
+              {state.delivery === 'inbox' ? t('shell.feedbackSentInbox') : t('shell.feedbackSent')}
+            </p>
+          )}
           {state.kind === 'error' && <p role="alert">{feedbackResult(state.status, t)}</p>}
         </form>
       </div>

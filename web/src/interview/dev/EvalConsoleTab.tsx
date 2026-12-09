@@ -1506,7 +1506,10 @@ export function EvalConsoleTab({ days, onToast, onBadgeCountChange }: EvalConsol
                 <option value="all">全部状态</option>
                 <option value="NEW">NEW</option>
                 <option value="TRIAGED">TRIAGED</option>
+                <option value="IN_PROGRESS">IN_PROGRESS</option>
+                <option value="RESOLVED">RESOLVED</option>
                 <option value="PROMOTED">PROMOTED</option>
+                <option value="DISMISSED">DISMISSED</option>
               </select>
             </div>
 
@@ -1518,11 +1521,20 @@ export function EvalConsoleTab({ days, onToast, onBadgeCountChange }: EvalConsol
                   <article key={sn.id} className="cp-dev-eval-snap-card">
                     <div className="cp-dev-eval-snap-head">
                       <span className="cp-dev-eval-chip">{sn.source_kind}</span>
+                      <span className={`cp-dev-status-pill${sn.status === 'RESOLVED' || sn.status === 'PROMOTED' ? ' is-ok' : sn.status === 'NEW' ? ' is-warn' : ''}`}>
+                        {sn.status}
+                      </span>
                       {sn.reason_tag && <span className="cp-dev-status-pill is-warn">{sn.reason_tag}</span>}
                       {sn.is_eval && <span className="cp-dev-status-pill">is_eval</span>}
                       <span className="cp-dev-card-sub cp-dev-tabular">{fmtShortTime(sn.created_at)}</span>
                     </div>
                     {sn.note && <p className="cp-dev-eval-snap-note">{sn.note}</p>}
+                    {sn.resolved_run_id && (
+                      <div className="cp-dev-eval-snap-meta cp-dev-tabular">
+                        <span>resolved_run: {sn.resolved_run_id}</span>
+                        {sn.resolved_note && <span>{sn.resolved_note}</span>}
+                      </div>
+                    )}
                     <div className="cp-dev-eval-snap-meta cp-dev-tabular">
                       <span>route: {sn.route}</span>
                       <span>viewport: {sn.viewport}</span>

@@ -111,6 +111,7 @@
   "feedbackRateLimited": "已达到发送限额，请稍后重试。",
   "feedbackSending": "正在发送…",
   "feedbackSent": "反馈已交给邮件服务器。",
+  "feedbackSentInbox": "反馈已提交并进入系统改进池，感谢你的建议。",
   "feedbackTooLong": "反馈最多 2000 字，请缩短后发送。",
   "feedbackUnauthorized": "当前会话无权发送反馈，请检查登录状态。",
   "feedbackUnavailable": "反馈服务暂不可用，请稍后重试。",

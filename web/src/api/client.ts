@@ -340,11 +340,14 @@ async function parseApiErrorResponse(res: Response): Promise<ApiError> {
 
 export const sendLocalFeedback: SendFeedback = async (submission, signal) => {
   if (hasRegisteredSession || registeredBuild) throw new ApiError(401, t('shell.sessionClosed'));
+  const acct = localAccountScope();
+  const hasPatToken = Boolean(globalThis.sessionStorage?.getItem?.('cp-login-token'));
+  const isCookieSession = Boolean((acct && acct !== 'pat') || !hasPatToken);
   const response = await localFetch('/product-feedback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(submission),
-    credentials: 'omit',
+    credentials: isCookieSession ? 'include' : 'omit',
     redirect: 'error',
     cache: 'no-store',
     signal,

@@ -148,6 +148,10 @@ def serialize_feedback_snapshot(row: EvalFeedbackSnapshot) -> dict[str, Any]:
         "context_summary": dict(row.context_summary or {}),
         "linked_ticket_id": row.linked_ticket_id,
         "status": row.status,
+        "resolved_run_id": row.resolved_run_id,
+        "resolved_branch": row.resolved_branch,
+        "resolved_note": row.resolved_note,
+        "resolved_at": _iso(row.resolved_at),
         "created_at": _iso(row.created_at),
     }
 

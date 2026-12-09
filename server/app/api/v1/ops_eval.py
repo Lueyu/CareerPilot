@@ -20,6 +20,7 @@ from app.domains.eval.service import (
     get_eval_run_detail,
     get_eval_ticket_detail,
     list_eval_feedback_snapshots,
+    patch_eval_feedback_snapshot_status,
     patch_eval_ticket_status,
     reset_workspace_for_eval,
     serialize_ticket,
@@ -299,6 +300,13 @@ async def eval_calibration_submit(body: EvalCalibrationIn, session: Db):
     )
 
 
+class EvalFeedbackSnapshotPatchIn(StrictEvalInput):
+    status: Literal["NEW", "TRIAGED", "IN_PROGRESS", "RESOLVED", "PROMOTED", "DISMISSED"]
+    resolved_run_id: str | None = Field(default=None, max_length=64)
+    resolved_branch: str | None = Field(default=None, max_length=128)
+    resolved_note: str | None = Field(default=None, max_length=2000)
+
+
 @router.get("/feedback-snapshots")
 async def eval_feedback_snapshots_list(
     session: Db,
@@ -306,3 +314,19 @@ async def eval_feedback_snapshots_list(
     limit: int = Query(50, ge=1, le=200),
 ):
     return await list_eval_feedback_snapshots(session, status=status, limit=limit)
+
+
+@router.patch("/feedback-snapshots/{snapshot_id}")
+async def eval_feedback_snapshot_patch(
+    snapshot_id: int,
+    body: EvalFeedbackSnapshotPatchIn,
+    session: Db,
+):
+    return await patch_eval_feedback_snapshot_status(
+        session,
+        snapshot_id=snapshot_id,
+        status=body.status,
+        resolved_run_id=body.resolved_run_id,
+        resolved_branch=body.resolved_branch,
+        resolved_note=body.resolved_note,
+    )

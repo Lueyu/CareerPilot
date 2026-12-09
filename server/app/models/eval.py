@@ -282,7 +282,7 @@ class EvalFeedbackSnapshot(Base):
             name="ck_eval_fb_snap_source_kind",
         ),
         CheckConstraint(
-            "status IN ('NEW', 'TRIAGED', 'PROMOTED', 'DISMISSED')",
+            "status IN ('NEW', 'TRIAGED', 'IN_PROGRESS', 'RESOLVED', 'PROMOTED', 'DISMISSED')",
             name="ck_eval_fb_snap_status",
         ),
         Index("ix_eval_fb_snap_created", "is_eval", "status", desc("created_at")),
@@ -309,6 +309,10 @@ class EvalFeedbackSnapshot(Base):
         Integer, ForeignKey("eval_defect_tickets.id", ondelete="SET NULL"), nullable=True
     )
     status: Mapped[str] = mapped_column(String(24), default="NEW", server_default="NEW", nullable=False)
+    resolved_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    resolved_branch: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    resolved_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
