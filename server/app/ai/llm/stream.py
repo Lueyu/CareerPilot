@@ -26,7 +26,7 @@ __all__ = [
     "strip_dsml_markup",
 ]
 
-_REASONING_STALL_TIMEOUT_SECONDS = 30.0
+_REASONING_STALL_TIMEOUT_SECONDS = 60.0
 
 
 @dataclass(frozen=True)
@@ -370,9 +370,9 @@ class ChatCompletionStream:
                         and "first_tool_call_ms" not in self.meta
                     ):
                         if "first_reasoning_ms" in self.meta:
-                            stall_limit = min(
+                            stall_limit = max(
                                 _REASONING_STALL_TIMEOUT_SECONDS,
-                                max(self.first_content_timeout * 2.5, self.first_content_timeout),
+                                float(self.first_content_timeout),
                             )
                             last_ms = (
                                 self._last_reasoning_ms
@@ -444,6 +444,8 @@ class ChatCompletionStream:
                             out: dict[str, Any] = {"content": content if (content or not assembled_tools) else None}
                             if assembled_tools:
                                 out["tool_calls"] = assembled_tools
+                                if self.finish == "tool_calls" and self.reasoning_parts:
+                                    out["reasoning_content"] = "".join(self.reasoning_parts)
                             if self.usage:
                                 out["usage"] = self.usage
                             return out

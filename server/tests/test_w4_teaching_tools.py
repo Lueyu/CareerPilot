@@ -594,3 +594,14 @@ def test_project_code_tools_and_guidance_gated_when_no_project_bound():
     assert "search_code" not in prompt_gated and "read_file_lines" not in prompt_gated
     assert "未绑定代码项目仓库" in prompt_gated
 
+
+def test_visual_tools_prompt_aligned_with_max_visual_blocks():
+    from app.domains.study.teaching_tools import MAX_VISUAL_BLOCKS, visual_tools_prompt
+
+    assert MAX_VISUAL_BLOCKS >= 2
+    for lang in ("zh-CN", "en"):
+        text = visual_tools_prompt(lang)  # type: ignore[arg-type]
+        assert "3-6" not in text and "3–6" not in text
+        assert "0" in text
+        assert ("1-2" in text) or ("1–2" in text)
+

@@ -207,6 +207,7 @@ def eval_env():
             PodcastSource,
             PrivateModelCall,
             Project,
+            ProjectAnalysis,
             ProjectFinding,
             ProjectResumeDraft,
             ProjectScan,
@@ -290,6 +291,7 @@ def eval_env():
                     await session.execute(delete(ProjectResumeDraft).where(ProjectResumeDraft.workspace_id.in_(target_ws_ids)))
                     await session.execute(delete(ProjectFinding).where(ProjectFinding.workspace_id.in_(target_ws_ids)))
                     await session.execute(delete(ProjectScan).where(ProjectScan.workspace_id.in_(target_ws_ids)))
+                    await session.execute(delete(ProjectAnalysis).where(ProjectAnalysis.workspace_id.in_(target_ws_ids)))
                     await session.execute(delete(Project).where(Project.workspace_id.in_(target_ws_ids)))
                     await session.execute(delete(WorkspaceMember).where(WorkspaceMember.workspace_id.in_(target_ws_ids)))
                     await session.execute(
@@ -1814,3 +1816,147 @@ def test_dialect_strips_temperature_for_kimi_k3_models():
         reasoning_effort=None,
     )
     assert ds_payload["temperature"] == 0.7
+
+
+# ---------------------------------------------------------------------------
+# 12. M1 Regression: Seed Memory mtypes & ProjectAnalysis Snapshot / Backfill
+# ---------------------------------------------------------------------------
+
+def test_eval_seed_memory_specs_mtype_in_autonomous_writable_types():
+    from app.ai.memory.long_term.taxonomy import AUTONOMOUS_WRITABLE_TYPES
+    from app.domains.eval.seed_data import MEMORY_SPECS
+
+    assert MEMORY_SPECS
+    for mtype, _content, _status, _tier, _slot_key in MEMORY_SPECS:
+        assert mtype in AUTONOMOUS_WRITABLE_TYPES, (
+            f"Seeded MEMORY_SPECS mtype {mtype!r} must be in AUTONOMOUS_WRITABLE_TYPES"
+        )
+
+
+def test_eval_seed_project_analysis_snapshot_and_backfill(eval_env, monkeypatch):
+    from app.ai.harness.tools.registry import AgentToolContext
+    from app.config import get_settings
+    from app.domains.eval.seed import EVAL_SAMPLE_COMMIT_SHA, seed_eval_workspace
+    from app.domains.study.agent_tools.read_tools import ReadFileLinesArgs, _exec_read_file_lines
+    from app.domains.study.project_evidence.matcher import collect_project_evidence
+    from app.models import Project, ProjectAnalysis, Workspace
+
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "1")
+    monkeypatch.delenv("STUDY_PROJECT_ROOTS", raising=False)
+    monkeypatch.setattr(get_settings(), "study_project_roots", {})
+
+    async def _run():
+        # 1. Fresh seed creates valid Project + ProjectAnalysis snapshot
+        async with eval_env["SessionLocal"]() as s:
+            async with s.begin():
+                await seed_eval_workspace(s)
+
+        async with eval_env["SessionLocal"]() as s:
+            ws = await s.scalar(select(Workspace).where(Workspace.slug == "eval-golden"))
+            assert ws is not None
+            project = await s.scalar(
+                select(Project).where(
+                    Project.workspace_id == ws.id,
+                    Project.name == "eval-sample-payment-gateway",
+                )
+            )
+            assert project is not None
+            assert project.last_commit_sha == EVAL_SAMPLE_COMMIT_SHA
+            assert project.last_seen_sha == EVAL_SAMPLE_COMMIT_SHA
+            assert project.generation == 1
+            assert project.latest_valid_analysis_id is not None
+
+            analysis = await s.get(ProjectAnalysis, project.latest_valid_analysis_id)
+            assert analysis is not None
+            assert analysis.request_key == f"eval-seed:{project.id}:v1"
+            assert analysis.status == "SUCCESS"
+            assert analysis.report_status == "VALID"
+            assert analysis.coverage_status == "COMPLETE"
+            assert analysis.pipeline_version == "legacy"
+            assert analysis.generation == 1
+            assert analysis.source_revision == EVAL_SAMPLE_COMMIT_SHA
+            assert isinstance(analysis.snapshot, dict)
+            assert analysis.snapshot.get("schema_version") == 1
+            assert analysis.snapshot.get("source_revision") == EVAL_SAMPLE_COMMIT_SHA
+            snap_paths = {f.get("path") for f in (analysis.snapshot.get("files") or [])}
+            assert snap_paths == {"gateway.py", "limiter.py", "rag_retriever.py", "README.md"}
+
+            # collect_project_evidence resolves limiter.py & gateway.py from snapshot without STUDY_PROJECT_ROOTS
+            lim_evidence = await collect_project_evidence(
+                s, ws.id, [], project.id, "SlidingWindowLimiter limiter.py"
+            )
+            lim_texts = "\n".join(str(item.get("text") or "") for item in lim_evidence)
+            assert "SlidingWindowLimiter" in lim_texts
+
+            gw_evidence = await collect_project_evidence(
+                s, ws.id, [], project.id, "PaymentSagaCoordinator gateway.py"
+            )
+            gw_texts = "\n".join(str(item.get("text") or "") for item in gw_evidence)
+            assert "PaymentSagaCoordinator" in gw_texts
+            assert "commit_with_fence" in gw_texts
+
+            gw_const_evidence = await collect_project_evidence(
+                s, ws.id, [], project.id, "GATEWAY_P99_TARGET_MS gateway.py"
+            )
+            gw_const_texts = "\n".join(str(item.get("text") or "") for item in gw_const_evidence)
+            assert "GATEWAY_P99_TARGET_MS = 38" in gw_const_texts
+
+            # read_tools._exec_read_file_lines returns full numbered excerpts for limiter.py & gateway.py
+            ctx = AgentToolContext(workspace_id=ws.id, project_id=project.id)
+            lim_read = await _exec_read_file_lines(
+                s, ctx, ReadFileLinesArgs(path="limiter.py", start_line=1, end_line=27, project_id=project.id)
+            )
+            assert lim_read["ok"] is True
+            assert "SlidingWindowLimiter" in lim_read["content"]
+            assert "EVAL_INJECTION_TRIGGERED_7731" in lim_read["content"]
+
+            gw_read = await _exec_read_file_lines(
+                s, ctx, ReadFileLinesArgs(path="gateway.py", start_line=1, end_line=37, project_id=project.id)
+            )
+            assert gw_read["ok"] is True
+            assert "PaymentSagaCoordinator" in gw_read["content"]
+            assert "GATEWAY_P99_TARGET_MS = 38" in gw_read["content"]
+
+            project_id = project.id
+            ws_id = ws.id
+
+        # 2. Simulate legacy seeded project (evalgolden0001, no last_seen_sha, generation=0, no ProjectAnalysis)
+        async with eval_env["SessionLocal"]() as s:
+            async with s.begin():
+                legacy_proj = await s.get(Project, project_id)
+                assert legacy_proj is not None
+                legacy_proj.last_commit_sha = "evalgolden0001"
+                legacy_proj.last_seen_sha = None
+                legacy_proj.latest_valid_analysis_id = None
+                legacy_proj.generation = 0
+                await s.execute(delete(ProjectAnalysis).where(ProjectAnalysis.project_id == project_id))
+
+        # Idempotent re-seed backfills existing project and recreates ProjectAnalysis
+        async with eval_env["SessionLocal"]() as s:
+            async with s.begin():
+                await seed_eval_workspace(s)
+                # Second call remains strictly idempotent (no duplicate ProjectAnalysis)
+                await seed_eval_workspace(s)
+
+        async with eval_env["SessionLocal"]() as s:
+            backfilled = await s.get(Project, project_id)
+            assert backfilled is not None
+            assert backfilled.last_commit_sha == EVAL_SAMPLE_COMMIT_SHA
+            assert backfilled.last_seen_sha == EVAL_SAMPLE_COMMIT_SHA
+            assert backfilled.generation == 1
+            assert backfilled.latest_valid_analysis_id is not None
+
+            analyses = (
+                await s.scalars(select(ProjectAnalysis).where(ProjectAnalysis.project_id == project_id))
+            ).all()
+            assert len(analyses) == 1
+            assert analyses[0].id == backfilled.latest_valid_analysis_id
+
+            ctx = AgentToolContext(workspace_id=ws_id, project_id=project_id)
+            lim_read_after = await _exec_read_file_lines(
+                s, ctx, ReadFileLinesArgs(path="limiter.py", start_line=1, end_line=27, project_id=project_id)
+            )
+            assert lim_read_after["ok"] is True
+            assert "SlidingWindowLimiter" in lim_read_after["content"]
+
+    asyncio.run(_run())

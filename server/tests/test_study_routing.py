@@ -568,4 +568,61 @@ def test_default_study_flash_thinking_disabled_preserves_strong_reasoning():
     assert strong_cfg is not None and "thinking" not in strong_cfg
 
 
+@pytest.mark.asyncio
+async def test_hybrid_router_degrades_gracefully_when_semantic_prototype_raises(monkeypatch):
+    """When RAG_DISABLE_LOCAL_ONNX=1 disables local ONNX without HTTP embeddings, routing must not 500."""
+    from app.ai.harness import routing as routing_pkg
+    from app.ai.harness.routing import router as router_mod
+
+    router_mod.clear_route_decision_cache()
+
+    async def _boom(_query: str):
+        raise RuntimeError("Local ONNX disabled")
+
+    monkeypatch.setattr(router_mod, "_score_semantic_prototypes_async", _boom)
+
+    # 1. With flash_config_loader returning None -> degrades to default_concept_explain (no RuntimeError)
+    async def _none_loader():
+        return None
+
+    dec_fallback = await router_mod.route_hybrid_intent(
+        "什么是分布式锁的 fencing token？",
+        flash_config_loader=_none_loader,
+    )
+    assert dec_fallback.action == "explain"
+    assert dec_fallback.matched_rule_id == "default_concept_explain"
+
+    # 2. Without flash_config_loader / flash_llm_config -> line 385 fallback also degrades cleanly
+    dec_no_loader = await router_mod.route_hybrid_intent("什么是分布式锁的 fencing token？")
+    assert dec_no_loader.action == "explain"
+    assert dec_no_loader.matched_rule_id == "default_concept_explain"
+
+    # 3. With flash_config_loader returning valid Flash config -> should_try_llm=True lets Flash LLM classify
+    router_mod.clear_route_decision_cache()
+
+    class _FakeFlashAdapter:
+        async def complete_structured(self, *_a, **_kw):
+            parsed = router_mod.FlashIntentClassification(
+                role="coach",
+                action="explain",
+                panel_intent=None,
+                confidence=0.91,
+                is_ambiguous=False,
+                rationale="Conceptual distributed systems question.",
+            )
+            return SimpleNamespace(ok=True, parsed=parsed)
+
+    monkeypatch.setattr(routing_pkg, "AgentAdapter", _FakeFlashAdapter)
+
+    async def _valid_loader():
+        return {"provider": "openai", "api_key": "sk-test", "base_url": "https://gateway.invalid/v1", "model": "deepseek-v4-flash"}
+
+    dec_llm = await router_mod.route_hybrid_intent(
+        "什么是分布式锁的 fencing token？",
+        flash_config_loader=_valid_loader,
+    )
+    assert dec_llm.tier_used == "flash_llm"
+    assert dec_llm.action == "explain"
+
+
 pytestmark = pytest.mark.usefixtures("mock_private_billing")

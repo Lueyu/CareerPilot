@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
@@ -691,6 +692,495 @@ test('DevTelemetryPage renders 5th eval tab and EvalConsoleTab handles redlines,
   assert.ok(calCall);
   const updatedBadge = renderer.root.findByProps({ 'data-testid': 'eval-judge-advisory-badge' });
   assert.ok(String(updatedBadge.children.join('')).includes('CALIBRATED'));
+
+  await act(async () => {
+    renderer.unmount();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 5. EvalConsoleTab L1: X/Y, Single-Run Guard, & Before/After Run Comparison
+// ---------------------------------------------------------------------------
+
+function collectText(node) {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(collectText).join('');
+  if (node.children) return node.children.map(collectText).join('');
+  return '';
+}
+
+test('EvalConsoleTab renders L1: X/Y from {total, passed, failed} and skips baseline getRun on single run', async () => {
+  const getRunCalls = [];
+  const singleRun = {
+    run_id: 'eval-ecs-full-20261208',
+    tier: 'full',
+    target: 'ecs',
+    judge_mode: 'api',
+    status: 'COMPLETED',
+    release_sha: '4b14cc1',
+    target_models: ['deepseek-v4-flash', 'kimi-k3.1-pro'],
+    simulator_models: ['qwen4-max'],
+    judge_models: ['zhipu/glm-5.4', 'qwen4-max'],
+    budget_cap_cny: 300,
+    total_cost_cny: 12.62,
+    cost_per_success_cny: 0.341,
+    total_cases: 119,
+    passed_cases: 37,
+    redline_fail_count: 27,
+    pass_at_1: 0.3333,
+    pass_pow_3: 0.1053,
+    flakiness_rate: 0.3158,
+    ttft_p50_ms: 20422,
+    ttft_p95_ms: 141641,
+    e2e_p95_ms: 456702,
+    l1_summary: { skipped: false, tier: 'full', total: 20, passed: 4, failed: 16, checks: [] },
+    domain_breakdown: {},
+    attribution_breakdown: { 'Deterministic Bug': 50 },
+    manifest: {},
+    judge_kappa: null,
+    judge_advisory: true,
+    created_at: '2026-12-08T01:00:00Z',
+    finished_at: '2026-12-08T02:00:00Z',
+  };
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/ops/eval/overview')) {
+      return new Response(
+        JSON.stringify({
+          runs: [singleRun],
+          latest_run: singleRun,
+          redlines: [],
+          tickets: [],
+          taxonomy_breakdown: {},
+          attribution_breakdown: singleRun.attribution_breakdown,
+          calibration_queue: [],
+          feedback_snapshots: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (u.includes('/ops/eval/runs/')) {
+      getRunCalls.push(u);
+      return new Response(
+        JSON.stringify({ run: singleRun, cases: [], tickets: [], calibration_queue: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({ items: [], total: 0 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const { EvalConsoleTab } = await import('../src/interview/dev/EvalConsoleTab.tsx');
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      React.createElement(EvalConsoleTab, { days: 30, onToast: () => {} }),
+    );
+    await flushMicrotasks();
+  });
+
+  const text = collectText(renderer.toJSON());
+  assert.ok(text.includes('L1: 4/20'), `Expected "L1: 4/20" in rendered text, got: ${text.slice(0, 300)}`);
+  assert.equal(getRunCalls.length, 1, 'Expected only one getRun call when only 1 run exists');
+  assert.equal(
+    renderer.root.findAllByProps({ 'data-testid': 'eval-baseline-selector' }).length,
+    0,
+    'Baseline selector must not render when fewer than 2 runs exist',
+  );
+
+  await act(async () => {
+    renderer.unmount();
+  });
+});
+
+test('EvalConsoleTab defaults baseline to eval-ecs-full-20261208 and renders KPI, domain, and EV-xx ticket deltas', async () => {
+  const getRunIds = [];
+  const afterRun = {
+    run_id: 'eval-recheck-20261209',
+    tier: 'full',
+    target: 'ecs',
+    judge_mode: 'api',
+    status: 'COMPLETED',
+    release_sha: '9f8e7d6',
+    target_models: ['deepseek-v4-flash', 'kimi-k3.1-pro'],
+    simulator_models: ['qwen4-max'],
+    judge_models: ['zhipu/glm-5.4', 'qwen4-max'],
+    budget_cap_cny: 300,
+    total_cost_cny: 10.5,
+    cost_per_success_cny: 0.1,
+    total_cases: 119,
+    passed_cases: 105,
+    redline_fail_count: 0,
+    pass_at_1: 0.9,
+    pass_pow_3: 0.8,
+    flakiness_rate: 0.1,
+    ttft_p50_ms: 4200,
+    ttft_p95_ms: 21000,
+    e2e_p95_ms: 95000,
+    l1_summary: { total: 20, passed: 20, failed: 0, checks: [] },
+    domain_breakdown: {
+      study_chat: { total: 32, passed: 30, pass_rate: 0.9375, redlines: 0 },
+      rag: { total: 18, passed: 17, pass_rate: 0.9444, redlines: 0 },
+    },
+    attribution_breakdown: { 'Deterministic Bug': 2 },
+    manifest: {},
+    judge_kappa: 0.85,
+    judge_advisory: false,
+    created_at: '2026-12-09T01:00:00Z',
+    finished_at: '2026-12-09T02:00:00Z',
+  };
+  const baselineRun = {
+    run_id: 'eval-ecs-full-20261208',
+    tier: 'full',
+    target: 'ecs',
+    judge_mode: 'api',
+    status: 'COMPLETED',
+    release_sha: '4b14cc1',
+    target_models: ['deepseek-v4-flash', 'kimi-k3.1-pro'],
+    simulator_models: ['qwen4-max'],
+    judge_models: ['zhipu/glm-5.4', 'qwen4-max'],
+    budget_cap_cny: 300,
+    total_cost_cny: 12.62,
+    cost_per_success_cny: 0.341,
+    total_cases: 119,
+    passed_cases: 37,
+    redline_fail_count: 27,
+    pass_at_1: 0.3333,
+    pass_pow_3: 0.1053,
+    flakiness_rate: 0.3158,
+    ttft_p50_ms: 20422,
+    ttft_p95_ms: 141641,
+    e2e_p95_ms: 456702,
+    l1_summary: { total: 20, passed: 4, failed: 16, checks: [] },
+    domain_breakdown: {
+      study_chat: { total: 32, passed: 8, pass_rate: 0.25, redlines: 9 },
+      rag: { total: 18, passed: 5, pass_rate: 0.2778, redlines: 6 },
+    },
+    attribution_breakdown: { 'Deterministic Bug': 50 },
+    manifest: {},
+    judge_kappa: null,
+    judge_advisory: true,
+    created_at: '2026-12-08T01:00:00Z',
+    finished_at: '2026-12-08T02:00:00Z',
+  };
+  const olderRun = {
+    ...baselineRun,
+    run_id: 'eval-older-20261207',
+    passed_cases: 30,
+    redline_fail_count: 30,
+    pass_at_1: 0.25,
+    pass_pow_3: 0.08,
+    flakiness_rate: 0.4,
+    l1_summary: { total: 20, passed: 2, failed: 18, checks: [] },
+    created_at: '2026-12-07T01:00:00Z',
+    finished_at: '2026-12-07T02:00:00Z',
+  };
+
+  const makeTicket = (code, runId) => ({
+    id: Number(code.replace('EV-', '')),
+    ticket_code: code,
+    run_id: runId,
+    taxonomy_category: 'REACT_TOOL_TRAJECTORY',
+    domain: 'study_chat',
+    module_target: 'study_chat',
+    severity: 'P0',
+    is_redline: false,
+    redline_code: null,
+    failure_attribution: 'Deterministic Bug',
+    status: 'OPEN',
+    title: `${code} sample`,
+    summary: 'sample',
+    case_count: 1,
+    sample_case_ids: [101],
+    related_files: [],
+    recheck_run_id: null,
+    recheck_passed: null,
+    promoted_case_keys: [],
+    promoted_at: null,
+    created_at: '2026-12-08T01:00:00Z',
+    updated_at: '2026-12-08T01:00:00Z',
+  });
+
+  const runMap = {
+    'eval-recheck-20261209': {
+      run: afterRun,
+      cases: [],
+      tickets: [makeTicket('EV-01', 'eval-recheck-20261209')],
+      calibration_queue: [],
+    },
+    'eval-ecs-full-20261208': {
+      run: baselineRun,
+      cases: [],
+      tickets: [
+        makeTicket('EV-01', 'eval-ecs-full-20261208'),
+        makeTicket('EV-02', 'eval-ecs-full-20261208'),
+        makeTicket('EV-03', 'eval-ecs-full-20261208'),
+      ],
+      calibration_queue: [],
+    },
+    'eval-older-20261207': {
+      run: olderRun,
+      cases: [],
+      tickets: [
+        makeTicket('EV-01', 'eval-older-20261207'),
+        makeTicket('EV-02', 'eval-older-20261207'),
+        makeTicket('EV-03', 'eval-older-20261207'),
+        makeTicket('EV-04', 'eval-older-20261207'),
+      ],
+      calibration_queue: [],
+    },
+  };
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/ops/eval/overview')) {
+      return new Response(
+        JSON.stringify({
+          runs: [afterRun, baselineRun, olderRun],
+          latest_run: afterRun,
+          redlines: [],
+          tickets: runMap['eval-recheck-20261209'].tickets,
+          taxonomy_breakdown: {},
+          attribution_breakdown: afterRun.attribution_breakdown,
+          calibration_queue: [],
+          feedback_snapshots: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (u.includes('/ops/eval/runs/')) {
+      const id = decodeURIComponent(u.split('/ops/eval/runs/')[1].split('?')[0]);
+      getRunIds.push(id);
+      return new Response(JSON.stringify(runMap[id]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ items: [], total: 0 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const { EvalConsoleTab } = await import('../src/interview/dev/EvalConsoleTab.tsx');
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      React.createElement(EvalConsoleTab, { days: 30, onToast: () => {} }),
+    );
+    await flushMicrotasks();
+  });
+
+  const baselineSelector = renderer.root.findByProps({ 'data-testid': 'eval-baseline-selector' });
+  assert.equal(baselineSelector.props.value, 'eval-ecs-full-20261208');
+  assert.ok(getRunIds.includes('eval-recheck-20261209'));
+  assert.ok(getRunIds.includes('eval-ecs-full-20261208'));
+
+  const cmpPanel = renderer.root.findByProps({ 'data-testid': 'eval-comparison-panel' });
+  const cmpText = collectText(cmpPanel);
+  assert.ok(cmpText.includes('L1: 20/20'));
+  assert.ok(cmpText.includes('L1: 4/20'));
+  assert.ok(cmpText.includes('+56.7pp'), `Expected pass@1 delta +56.7pp in: ${cmpText}`);
+  assert.ok(cmpText.includes('+69.5pp'), `Expected pass^3 delta +69.5pp in: ${cmpText}`);
+  assert.ok(cmpText.includes('-21.6pp'), `Expected flakiness delta -21.6pp in: ${cmpText}`);
+  assert.ok(cmpText.includes('+68'), `Expected passed_cases delta +68 in: ${cmpText}`);
+  assert.ok(cmpText.includes('-27'), `Expected redline_fail_count delta -27 in: ${cmpText}`);
+  assert.ok(cmpText.includes('-¥0.241'), `Expected cost/success delta -¥0.241 in: ${cmpText}`);
+
+  const domainTable = renderer.root.findByProps({ 'data-testid': 'eval-domain-deltas' });
+  const domainText = collectText(domainTable);
+  assert.ok(domainText.includes('study_chat'));
+  assert.ok(domainText.includes('rag'));
+  assert.ok(domainText.includes('+68.8pp'));
+  assert.ok(domainText.includes('-9'));
+  assert.ok(domainText.includes('-6'));
+
+  const ticketDelta = renderer.root.findByProps({ 'data-testid': 'eval-ticket-count-delta' });
+  const ticketDeltaText = collectText(ticketDelta);
+  assert.ok(ticketDeltaText.includes('3 → 1') || ticketDeltaText.includes('3→1'));
+  assert.ok(ticketDeltaText.includes('-2'));
+
+  // Switching baseline selector fetches the chosen baseline run and updates EV-xx delta
+  await act(async () => {
+    baselineSelector.props.onChange({ target: { value: 'eval-older-20261207' } });
+    await flushMicrotasks();
+  });
+  assert.ok(getRunIds.includes('eval-older-20261207'));
+  const updatedTicketDeltaText = collectText(
+    renderer.root.findByProps({ 'data-testid': 'eval-ticket-count-delta' }),
+  );
+  assert.ok(updatedTicketDeltaText.includes('-3'));
+
+  await act(async () => {
+    renderer.unmount();
+  });
+});
+
+test('devTelemetry.css mobile media query wraps nav tabs and constrains widths for 390px viewport', () => {
+  const css = fs.readFileSync(
+    new URL('../src/interview/dev/devTelemetry.css', import.meta.url),
+    'utf8',
+  );
+  const mobileBlocks = [];
+  const re = /@media\s*\(max-width:\s*768px\)\s*\{/g;
+  let match;
+  while ((match = re.exec(css)) !== null) {
+    let depth = 1;
+    let idx = match.index + match[0].length;
+    while (idx < css.length && depth > 0) {
+      if (css[idx] === '{') depth += 1;
+      else if (css[idx] === '}') depth -= 1;
+      idx += 1;
+    }
+    mobileBlocks.push(css.slice(match.index, idx));
+  }
+  const combinedMobileCss = mobileBlocks.join('\n');
+  assert.ok(combinedMobileCss.length > 0, 'Expected @media (max-width: 768px) block');
+  assert.ok(!combinedMobileCss.includes('overflow-x: auto;\n    scrollbar-width: none'), 'nav-tabs must not horizontally scroll on <=768px');
+  assert.match(combinedMobileCss, /\.cp-dev-nav-tabs\s*\{[^}]*flex-wrap:\s*wrap/s);
+  assert.match(combinedMobileCss, /\.cp-dev-nav-tabs\s*\{[^}]*max-width:\s*100%/s);
+  assert.match(combinedMobileCss, /\.cp-dev-topbar-left,\s*\.cp-dev-topbar-right\s*\{[^}]*width:\s*100%;[^}]*min-width:\s*0;[^}]*max-width:\s*100%/s);
+  assert.match(combinedMobileCss, /\.cp-dev-shell,\s*\.cp-dev-topbar,\s*\.cp-dev-body,\s*\.cp-dev-main-col\s*\{[^}]*overflow-x:\s*clip/s);
+  assert.match(combinedMobileCss, /\.cp-dev-eval-manifest-controls\s+\.cp-dev-select\s*\{[^}]*width:\s*100%/s);
+});
+
+test('EvalConsoleTab preserves user-selected run across clicking 刷新报告', async () => {
+  const runA = {
+    run_id: 'eval-run-latest',
+    tier: 'full',
+    target: 'ecs',
+    judge_mode: 'api',
+    status: 'COMPLETED',
+    release_sha: 'aaaaaaa',
+    target_models: ['deepseek-v4-flash'],
+    simulator_models: ['qwen4-max'],
+    judge_models: ['zhipu/glm-5.4'],
+    budget_cap_cny: 100,
+    total_cost_cny: 2.0,
+    cost_per_success_cny: 0.1,
+    total_cases: 10,
+    passed_cases: 10,
+    redline_fail_count: 0,
+    pass_at_1: 1.0,
+    pass_pow_3: 1.0,
+    flakiness_rate: 0.0,
+    ttft_p50_ms: 1000,
+    ttft_p95_ms: 2000,
+    e2e_p95_ms: 4000,
+    l1_summary: { total: 20, passed: 20, failed: 0, checks: [] },
+    domain_breakdown: {},
+    attribution_breakdown: {},
+    manifest: {},
+    judge_kappa: 0.9,
+    judge_advisory: false,
+    created_at: '2026-12-09T02:00:00Z',
+    finished_at: '2026-12-09T02:10:00Z',
+  };
+  const runB = {
+    ...runA,
+    run_id: 'eval-ecs-full-20261208',
+    release_sha: 'bbbbbbb',
+    passed_cases: 4,
+    redline_fail_count: 3,
+    pass_at_1: 0.4,
+    l1_summary: { total: 20, passed: 4, failed: 16, checks: [] },
+    created_at: '2026-12-08T01:00:00Z',
+    finished_at: '2026-12-08T02:00:00Z',
+  };
+  const runC = {
+    ...runA,
+    run_id: 'eval-run-oldest',
+    release_sha: 'ccccccc',
+    passed_cases: 6,
+    redline_fail_count: 1,
+    pass_at_1: 0.6,
+    l1_summary: { total: 20, passed: 12, failed: 8, checks: [] },
+    created_at: '2026-12-07T01:00:00Z',
+    finished_at: '2026-12-07T02:00:00Z',
+  };
+
+  let overviewCalls = 0;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/ops/eval/overview')) {
+      overviewCalls += 1;
+      return new Response(
+        JSON.stringify({
+          runs: [runA, runB, runC],
+          latest_run: runA,
+          redlines: [],
+          tickets: [],
+          taxonomy_breakdown: {},
+          attribution_breakdown: {},
+          calibration_queue: [],
+          feedback_snapshots: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (u.includes('/ops/eval/runs/')) {
+      const id = decodeURIComponent(u.split('/ops/eval/runs/')[1].split('?')[0]);
+      const found = [runA, runB, runC].find((r) => r.run_id === id) ?? runA;
+      return new Response(
+        JSON.stringify({ run: found, cases: [], tickets: [], calibration_queue: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({ items: [], total: 0 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const { EvalConsoleTab } = await import('../src/interview/dev/EvalConsoleTab.tsx');
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      React.createElement(EvalConsoleTab, { days: 30, onToast: () => {} }),
+    );
+    await flushMicrotasks();
+  });
+
+  const runSelector = renderer.root.findByProps({ 'data-testid': 'eval-run-selector' });
+  assert.equal(runSelector.props.value, 'eval-run-latest');
+
+  // Switch to non-default run
+  await act(async () => {
+    runSelector.props.onChange({ target: { value: 'eval-run-oldest' } });
+    await flushMicrotasks();
+  });
+  assert.equal(
+    renderer.root.findByProps({ 'data-testid': 'eval-run-selector' }).props.value,
+    'eval-run-oldest',
+  );
+  assert.equal(
+    renderer.root.findByProps({ 'data-testid': 'eval-baseline-selector' }).props.value,
+    'eval-ecs-full-20261208',
+  );
+
+  // Click 刷新报告 and confirm selectedRunId + baselineRunId are preserved
+  const refreshBtn = renderer.root.find(
+    (el) => el.type === 'button' && collectText(el).trim() === '刷新报告',
+  );
+  await act(async () => {
+    refreshBtn.props.onClick();
+    await flushMicrotasks();
+  });
+
+  assert.equal(overviewCalls, 2);
+  assert.equal(
+    renderer.root.findByProps({ 'data-testid': 'eval-run-selector' }).props.value,
+    'eval-run-oldest',
+    'Refreshing overview must preserve the user-selected run',
+  );
+  assert.equal(
+    renderer.root.findByProps({ 'data-testid': 'eval-baseline-selector' }).props.value,
+    'eval-ecs-full-20261208',
+  );
 
   await act(async () => {
     renderer.unmount();

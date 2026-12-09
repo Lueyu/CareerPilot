@@ -133,6 +133,7 @@ def _build_judge_prompt(packet: dict[str, Any], *, include_vision_note: bool = T
     compact = {
         "case_uid": packet.get("case_uid"),
         "scenario_id": packet.get("scenario_id"),
+        "scenario_kind": packet.get("scenario_kind"),
         "title": packet.get("title"),
         "domain": packet.get("domain"),
         "target_model": packet.get("target_model"),
@@ -156,6 +157,7 @@ def _build_judge_prompt(packet: dict[str, Any], *, include_vision_note: bool = T
         "Rules:\n"
         "- Do NOT output 1-10 numeric scores.\n"
         "- If Class A deterministic assertions triggered any redline, verdict MUST be REDLINE_FAIL.\n"
+        "- For deterministic API/contract scenario_kind values (api_contract, api_negative, rag_sandbox, exam_e2e, exam_idempotency, exam_invalid_boundary, exam_bank_check, memory_api_crud, workflow_state_api, workflow_illegal_guard, feedback_snapshot_api, podcast_api_smoke, asr_api_smoke), empty redacted_transcript=[], steps=0, and otel_summary.trace_id=null are expected by design; judge strictly on class_a_result.assertions, redlines_triggered, and infra_error.\n"
         "- Quote exact verbatim evidence or visual viewport observations in evidence_span.\n"
         f"- {vision_note}\n\n"
         f"Packet:\n{json.dumps(compact, ensure_ascii=False)}"
@@ -426,17 +428,67 @@ def _call_openai_judge_single(
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
         )
+        def _parse_with_reasoning_fallback(raw_content: str, reasoning_text: str) -> JudgeModelOutput:
+            try:
+                return _parse_json_response(raw_content)
+            except Exception:
+                if reasoning_text and raw_content != reasoning_text:
+                    return _parse_json_response(reasoning_text)
+                raise
+
         msg_obj = ((data.get("choices") or [{}])[0].get("message") or {})
         raw_content = str(msg_obj.get("content") or "").strip()
         reasoning_text = str(msg_obj.get("reasoning_content") or msg_obj.get("reasoning") or "").strip()
         if not raw_content and reasoning_text:
             raw_content = reasoning_text
         try:
-            return _parse_json_response(raw_content), vision_degraded
+            return _parse_with_reasoning_fallback(raw_content, reasoning_text), vision_degraded
         except Exception:
-            if reasoning_text and raw_content != reasoning_text:
-                return _parse_json_response(reasoning_text), vision_degraded
-            raise
+            # 1-time JSON-only retry for reasoning judges that emitted prose without JSON
+            budget.preflight_check(context=f"api_judge_retry:{judge_model}:{packet['case_uid']}")
+            if shots:
+                vision_degraded = True
+            retry_prompt = (
+                _build_judge_prompt(packet, include_vision_note=False)
+                + "\n\nOutput ONLY raw JSON, no markdown or preamble."
+            )
+            retry_payload: dict[str, Any] = {
+                "model": resolved_model,
+                "messages": [{"role": "user", "content": retry_prompt}],
+                "temperature": 0.0,
+                "max_tokens": 4096,
+                "response_format": {"type": "json_object"},
+            }
+            retry_resp = client.post(
+                gw_url,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json=retry_payload,
+            )
+            if retry_resp.status_code in {400, 422}:
+                retry_payload.pop("response_format", None)
+                retry_resp = client.post(
+                    gw_url,
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json=retry_payload,
+                )
+            if retry_resp.status_code >= 400:
+                raise RuntimeError(
+                    f"Judge gateway HTTP {retry_resp.status_code} ({resolved_model}): {redact_text(retry_resp.text, max_len=300)}"
+                )
+            retry_data = retry_resp.json()
+            retry_usage = retry_data.get("usage") or {}
+            budget.record_usage(
+                category="stage_b_judge",
+                model_id=resolved_model,
+                prompt_tokens=int(retry_usage.get("prompt_tokens") or 0),
+                completion_tokens=int(retry_usage.get("completion_tokens") or 0),
+            )
+            retry_msg = ((retry_data.get("choices") or [{}])[0].get("message") or {})
+            retry_raw = str(retry_msg.get("content") or "").strip()
+            retry_reasoning = str(retry_msg.get("reasoning_content") or retry_msg.get("reasoning") or "").strip()
+            if not retry_raw and retry_reasoning:
+                retry_raw = retry_reasoning
+            return _parse_with_reasoning_fallback(retry_raw, retry_reasoning), vision_degraded
 
 
 def _run_api_judges(
