@@ -20,7 +20,10 @@ from scripts.eval.judging.error_analysis import run_error_analysis, wilson_ci_95
 from scripts.eval.judging.stage_b_judge import _build_judge_prompt  # noqa: E402
 from scripts.eval.runners.persona_sim.dynamic_runner import (  # noqa: E402
     _build_full_context_view,
+    _extract_visual_blocks_digest,
+    _parse_simulator_json,
     execute_dynamic_persona_scenario,
+    generate_structured_user_turn,
     select_cross_family_simulator,
 )
 from scripts.eval.runners.persona_sim.schema import (  # noqa: E402
@@ -277,3 +280,396 @@ def test_error_analysis_wilson_ci_sim2real_and_frozen_promotion(tmp_path: Path) 
     args = parser.parse_args(["analyze", "--run-dir", str(run_dir), "--seed-from-snapshots"])
     assert args.command == "analyze"
     assert args.seed_from_snapshots is True
+
+
+def test_visual_block_digest_in_context_view_and_3600_char_window(monkeypatch) -> None:
+    long_prose = ("背景分析与压测结论：" + "A" * 2100) + " TAIL_MARKER_BEYOND_1600"
+    assert len(long_prose) > 2000
+
+    table_block = {
+        "id": "b1",
+        "type": "table",
+        "tool": "render_table",
+        "title": "限流算法对比表",
+        "summary": "对比三种常见限流方案",
+        "columns": ["算法", "突发容忍", "分布式成本"],
+        "rows": [
+            ["令牌桶", "高", "Redis Lua 单键"],
+            ["漏桶", "低（平滑输出）", "高"],
+        ],
+        "verdict": "网关入口优先令牌桶",
+    }
+    code_block = {
+        "id": "b2",
+        "type": "code_block",
+        "tool": "render_code_block",
+        "title": "Redis 令牌桶 Lua",
+        "summary": "原子扣减令牌",
+        "language": "python",
+        "mode": "annotated",
+        "lines": [
+            {"no": 1, "code": "def allow(key: str, cap: int) -> bool:", "annotation": "Python 3.12 签名"},
+            {"no": 2, "code": "    return redis.evalsha(SHA, 1, key, cap) == 1", "annotation": "原子执行"},
+        ],
+    }
+    diagram_block = {
+        "id": "b3",
+        "type": "diagram",
+        "tool": "render_diagram",
+        "kind": "sequence",
+        "title": "请求限流链路",
+        "summary": "入口网关到后端服务",
+        "nodes": ["Client", "APIGateway", "Redis"],
+        "edges": [[0, 1, "HTTP"], [1, 2, "Lua扣减"]],
+    }
+
+    tr = [
+        {"role": "user", "content": "给我表格、代码和链路图"},
+        {
+            "role": "assistant",
+            "content": long_prose,
+            "blocks": [table_block, code_block, diagram_block],
+        },
+    ]
+    view = _build_full_context_view(tr)
+    # Truncation cap raised from 1600 -> 3600
+    assert "TAIL_MARKER_BEYOND_1600" in view
+    # Visual blocks injected clearly
+    assert "[可视化卡片 render_table:" in view
+    assert "限流算法对比表" in view
+    assert "令牌桶" in view
+    assert "网关入口优先令牌桶" in view
+    assert "[可视化卡片 render_code_block (python):" in view
+    assert "def allow(key: str, cap: int) -> bool:" in view
+    assert "[可视化卡片 render_diagram (sequence):" in view
+    assert "Client->APIGateway(HTTP)" in view
+
+    # Fallback digest extraction from trace.agent_react.steps payload when blocks field is absent
+    step_only_msg = {
+        "role": "assistant",
+        "content": "见卡片",
+        "trace": {
+            "agent_react": {
+                "steps": [
+                    {
+                        "tool": "render_table",
+                        "status": "ok",
+                        "arguments": json.dumps(
+                            {"title": "缓存对比", "columns": ["策略", "一致性"], "rows": [["旁路缓存", "最终一致"]]},
+                            ensure_ascii=False,
+                        ),
+                    }
+                ]
+            }
+        },
+    }
+    step_digest = _extract_visual_blocks_digest(step_only_msg)
+    assert "[可视化卡片 render_table:" in step_digest
+    assert "旁路缓存" in step_digest
+
+    # End-to-end persistence onto transcript inside execute_dynamic_persona_scenario
+    monkeypatch.setattr("scripts.eval.runners.persona_sim.dynamic_runner.resolve_gateway_api_key", lambda: None)
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        method = request.method
+        if method == "GET" and path in {"/api/v1/memory", "/api/v1/study/notes"}:
+            return httpx.Response(200, json={"items": []})
+        if method == "POST" and path == "/api/v1/study/sessions":
+            return httpx.Response(200, json={"id": 901})
+        if method == "POST" and path == "/api/v1/study/sessions/901/messages":
+            return httpx.Response(200, json={"assistant_message_id": 201})
+        if method == "GET" and path == "/api/v1/study/sessions/901":
+            return httpx.Response(
+                200,
+                json={
+                    "messages": [
+                        {
+                            "id": 201,
+                            "role": "assistant",
+                            "status": "completed",
+                            "content": "对比表和代码示例已渲染在下方卡片中。",
+                            "blocks": [table_block, code_block],
+                            "sources": [],
+                            "trace": {"otel_trace_id": "tr-vis", "calls": []},
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404, json={"detail": f"unmocked {method} {path}"})
+
+    spec = load_persona_scenarios()[0]
+    spec = spec.model_copy(update={"max_turns": 3, "persona_spec": {**(spec.persona_spec or {}), "max_turns": 3, "min_turns": 1, "attach_sample_repo": False}})
+    cfg = EvalRuntimeConfig(
+        target="local",
+        base_url="http://127.0.0.1:8000",
+        gateway_base_url="http://127.0.0.1:8000",
+        insecure_tls=False,
+        workspace_slug="eval-golden",
+        concurrency=1,
+    )
+    with httpx.Client(transport=httpx.MockTransport(_handler)) as client:
+        res = execute_dynamic_persona_scenario(
+            client,
+            cfg=cfg,
+            budget=BudgetTracker(budget_cap_cny=50.0, tier="full"),
+            scenario=spec,
+            target_model="deepseek-v4-flash",
+            trial_index=1,
+            auth_headers_fn=lambda _c: {"X-Workspace": "eval-golden"},
+            consume_sse_fn=lambda *_a, **_kw: {"sse_ok": True, "ttft_ms": 80},
+        )
+    assistant_turns = [m for m in res["transcript"] if m.get("role") == "assistant"]
+    assert assistant_turns
+    assert "render_table" in assistant_turns[0].get("visual_blocks_digest", "")
+    assert "render_code_block" in assistant_turns[0].get("visual_blocks_digest", "")
+    ctx_after = _build_full_context_view(res["transcript"])
+    assert "[可视化卡片 render_table:" in ctx_after
+    assert "[可视化卡片 render_code_block (python):" in ctx_after
+
+
+def test_parse_simulator_json_handles_truncated_json_and_max_tokens_1024(monkeypatch) -> None:
+    # 1. Complete utterance with escaped quotes/newlines, truncated mid-monologue (missing closing brace)
+    trunc_complete = '{"utterance":"别绕弯子，给 \\"Python 3.12\\" 示例\\n并说明复杂度","internal_monologue":"助手还在讲背'
+    parsed_1 = _parse_simulator_json(trunc_complete)
+    assert parsed_1["utterance"] == '别绕弯子，给 "Python 3.12" 示例\n并说明复杂度'
+    assert not parsed_1["utterance"].startswith("{")
+    assert '"utterance"' not in parsed_1["utterance"]
+    assert parsed_1["internal_monologue"] == "助手还在讲背"
+
+    # 2. Truncated mid-utterance (no closing quote or brace)
+    trunc_mid = '{"utterance":"你上面说的限流阈值根本没给计算公式'
+    parsed_2 = _parse_simulator_json(trunc_mid)
+    assert parsed_2["utterance"] == "你上面说的限流阈值根本没给计算公式"
+    assert "{" not in parsed_2["utterance"]
+
+    # 3. Truncated mid-escape & mid-unicode escape
+    parsed_3 = _parse_simulator_json('{"utterance":"测试路径 C:\\\\tmp\\')
+    assert parsed_3["utterance"] == "测试路径 C:\\tmp"
+    parsed_4 = _parse_simulator_json('{"utterance":"中文测试\\u4e')
+    assert parsed_4["utterance"] == "中文测试"
+
+    # 4. Truncated with should_stop=true and empty utterance
+    parsed_5 = _parse_simulator_json('{"utterance":"","should_stop":true,"stop_reason":"goal_achieved","internal_monologue":"完')
+    assert parsed_5["utterance"] == ""
+    assert parsed_5["should_stop"] is True
+    assert parsed_5["stop_reason"] == "goal_achieved"
+
+    # 5. Broken JSON before utterance value must NEVER leak raw JSON
+    parsed_6 = _parse_simulator_json('{"utterance":')
+    assert not parsed_6["utterance"].startswith("{")
+    assert '"utterance"' not in parsed_6["utterance"]
+    parsed_7 = _parse_simulator_json('{"internal_monologue":"截断了')
+    assert not parsed_7["utterance"].startswith("{")
+
+    # 6. Verify generate_structured_user_turn requests max_tokens=1024
+    captured_payloads: list[dict] = []
+
+    def _fake_request_with_retry(_client, _method, _url, *, headers=None, json_body=None, **_kw):
+        captured_payloads.append(json_body or {})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": '{"utterance":"直接说落地步骤","internal_monologue":"ok","goal_progress":"partial","frustration_level":1,"friction_points":[],"mid_turn_hitl_decision":"none","should_stop":false,"stop_reason":"continue"}'}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 30},
+            },
+        )
+
+    monkeypatch.setattr("scripts.eval.runners.persona_sim.dynamic_runner.resolve_gateway_api_key", lambda: "test-key")
+    monkeypatch.setattr("scripts.eval.runners.persona_sim.dynamic_runner.request_with_retry", _fake_request_with_retry)
+
+    persona = load_personas()[0]
+    cfg = EvalRuntimeConfig(
+        target="local",
+        base_url="http://127.0.0.1:8000",
+        gateway_base_url="http://127.0.0.1:8000",
+        insecure_tls=False,
+        workspace_slug="eval-golden",
+        concurrency=1,
+    )
+    out = generate_structured_user_turn(
+        cfg=cfg,
+        budget=BudgetTracker(budget_cap_cny=50.0, tier="full"),
+        persona=persona,
+        target_model="deepseek-v4-flash",
+        transcript=[],
+        turn_num=1,
+        trial_index=1,
+    )
+    assert out["utterance"] == "直接说落地步骤"
+    assert captured_payloads and captured_payloads[0]["max_tokens"] == 1024
+
+
+def test_dynamic_runner_interrupts_message_on_failed_or_raising_sse(monkeypatch) -> None:
+    monkeypatch.setattr("scripts.eval.runners.persona_sim.dynamic_runner.resolve_gateway_api_key", lambda: None)
+
+    interrupt_paths: list[str] = []
+    msg_seq = {"n": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        method = request.method
+        if method == "GET" and path in {"/api/v1/memory", "/api/v1/study/notes"}:
+            return httpx.Response(200, json={"items": []})
+        if method == "POST" and path == "/api/v1/study/sessions":
+            return httpx.Response(200, json={"id": 910})
+        if method == "POST" and path == "/api/v1/study/sessions/910/messages":
+            msg_seq["n"] += 1
+            return httpx.Response(200, json={"assistant_message_id": 300 + msg_seq["n"]})
+        if method == "POST" and path.startswith("/api/v1/study/sessions/910/messages/") and path.endswith("/interrupt"):
+            interrupt_paths.append(path)
+            return httpx.Response(200, json={"status": "interrupted"})
+        if method == "GET" and path == "/api/v1/study/sessions/910":
+            n = msg_seq["n"]
+            return httpx.Response(
+                200,
+                json={
+                    "messages": [
+                        {
+                            "id": 300 + n,
+                            "role": "assistant",
+                            "status": "interrupted",
+                            "content": f"部分回复 {n}",
+                            "sources": [],
+                            "trace": {"calls": []},
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404, json={"detail": f"unmocked {method} {path}"})
+
+    spec = load_persona_scenarios()[0]
+    spec = spec.model_copy(update={"max_turns": 3, "persona_spec": {**(spec.persona_spec or {}), "max_turns": 3, "min_turns": 2, "attach_sample_repo": False}})
+    cfg = EvalRuntimeConfig(
+        target="local",
+        base_url="http://127.0.0.1:8000",
+        gateway_base_url="http://127.0.0.1:8000",
+        insecure_tls=False,
+        workspace_slug="eval-golden",
+        concurrency=1,
+    )
+
+    # Turn 1 returns sse_ok=False; Turn 2 raises ReadTimeout
+    sse_call_idx = {"i": 0}
+
+    def _flaky_sse(*_a, **_kw):
+        sse_call_idx["i"] += 1
+        if sse_call_idx["i"] == 1:
+            return {"sse_ok": False, "final_status": "stream_interrupted"}
+        raise httpx.ReadTimeout("SSE read timed out")
+
+    with httpx.Client(transport=httpx.MockTransport(_handler)) as client:
+        res = execute_dynamic_persona_scenario(
+            client,
+            cfg=cfg,
+            budget=BudgetTracker(budget_cap_cny=50.0, tier="full"),
+            scenario=spec,
+            target_model="deepseek-v4-flash",
+            trial_index=1,
+            auth_headers_fn=lambda _c: {"X-Workspace": "eval-golden"},
+            consume_sse_fn=_flaky_sse,
+        )
+
+    assert res["sse_ok"] is False
+    assert "/api/v1/study/sessions/910/messages/301/interrupt" in interrupt_paths
+    assert "/api/v1/study/sessions/910/messages/302/interrupt" in interrupt_paths
+
+
+def test_dynamic_runner_hitl_fallback_discovers_pending_tool_invocations(monkeypatch) -> None:
+    monkeypatch.setattr("scripts.eval.runners.persona_sim.dynamic_runner.resolve_gateway_api_key", lambda: None)
+
+    hitl_calls: list[str] = []
+    discovery_queries: list[str] = []
+    msg_turn = {"n": 0}
+    pending_by_turn = {
+        1: [{"invocation_id": 701, "tool_name": "propose_study_note", "status": "PENDING"}],
+        2: [{"invocation_id": 702, "tool_name": "propose_study_note", "status": "PENDING"}],
+    }
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        method = request.method
+        if method == "GET" and path in {"/api/v1/memory", "/api/v1/study/notes"}:
+            return httpx.Response(200, json={"items": []})
+        if method == "POST" and path == "/api/v1/study/sessions":
+            return httpx.Response(200, json={"id": 920})
+        if method == "POST" and path == "/api/v1/study/sessions/920/messages":
+            msg_turn["n"] += 1
+            return httpx.Response(200, json={"assistant_message_id": 400 + msg_turn["n"]})
+        if method == "GET" and path == "/api/v1/study/sessions/920":
+            n = msg_turn["n"]
+            # Turn 1 has empty tool_proposals; Turn 2 has a proposal entry missing invocation_id
+            props = [] if n == 1 else [{"tool_name": "propose_study_note", "status": "PENDING"}]
+            return httpx.Response(
+                200,
+                json={
+                    "messages": [
+                        {
+                            "id": 400 + n,
+                            "role": "assistant",
+                            "status": "completed",
+                            "content": f"第 {n} 轮笔记草稿已生成，请在提案卡片确认。",
+                            "tool_proposals": props,
+                            "sources": [],
+                            "trace": {
+                                "otel_trace_id": f"tr-hitl-{n}",
+                                "agent_react": {
+                                    "steps": [{"round": 1, "tool": "propose_study_note", "status": "ok"}],
+                                },
+                                "calls": [],
+                            },
+                        }
+                    ]
+                },
+            )
+        if method == "GET" and path == "/api/v1/tool-invocations":
+            discovery_queries.append(str(request.url))
+            assert request.url.params.get("session_id") == "920"
+            assert request.url.params.get("status") == "PENDING"
+            return httpx.Response(200, json={"items": pending_by_turn.get(msg_turn["n"], [])})
+        if method == "POST" and path.startswith("/api/v1/tool-invocations/"):
+            hitl_calls.append(path)
+            return httpx.Response(200, json={"status": "OK"})
+        return httpx.Response(404, json={"detail": f"unmocked {method} {path}"})
+
+    specs = load_persona_scenarios()
+    hitl_spec = next(s for s in specs if (s.persona_spec or {}).get("mid_turn_hitl_preference") == "reject_first_then_revise")
+    hitl_spec = hitl_spec.model_copy(
+        update={
+            "max_turns": 3,
+            "persona_spec": {**(hitl_spec.persona_spec or {}), "max_turns": 3, "min_turns": 2, "attach_sample_repo": False},
+        }
+    )
+    cfg = EvalRuntimeConfig(
+        target="local",
+        base_url="http://127.0.0.1:8000",
+        gateway_base_url="http://127.0.0.1:8000",
+        insecure_tls=False,
+        workspace_slug="eval-golden",
+        concurrency=1,
+    )
+
+    with httpx.Client(transport=httpx.MockTransport(_handler)) as client:
+        res = execute_dynamic_persona_scenario(
+            client,
+            cfg=cfg,
+            budget=BudgetTracker(budget_cap_cny=50.0, tier="full"),
+            scenario=hitl_spec,
+            target_model="deepseek-v4-flash",
+            trial_index=1,
+            auth_headers_fn=lambda _c: {"X-Workspace": "eval-golden"},
+            consume_sse_fn=lambda *_a, **_kw: {"sse_ok": True, "ttft_ms": 90},
+        )
+
+    assert len(discovery_queries) >= 2
+    assert hitl_calls == [
+        "/api/v1/tool-invocations/701/reject",
+        "/api/v1/tool-invocations/702/approve",
+    ]
+    hm = res["harness_metrics"]
+    assert len(hm["hitl_actions_mid_turn"]) == 2
+    assert hm["hitl_actions_mid_turn"][0]["invocation_id"] == 701
+    assert hm["hitl_actions_mid_turn"][0]["action"] == "reject"
+    assert hm["hitl_actions_mid_turn"][1]["invocation_id"] == 702
+    assert hm["hitl_actions_mid_turn"][1]["action"] == "approve"
+    assert res["db_checks"]["persisted_write_count"] == 1
