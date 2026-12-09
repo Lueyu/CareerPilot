@@ -27,7 +27,7 @@ pytestmark = pytest.mark.asyncio
 
 def _load_rsi_cli():
     cli_path = Path(__file__).resolve().parents[2] / "scripts" / "rsi" / "rsi_cli.py"
-    spec = importlib.util.spec_from_file_location("careerpilot_rsi_cli_fb_test", cli_path)
+    spec = importlib.util.spec_from_file_location("interviewbuddy_rsi_cli_fb_test", cli_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

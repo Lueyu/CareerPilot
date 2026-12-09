@@ -355,7 +355,7 @@ G2_SPEC = {
         ],
     },
     "honest_boundaries": [
-        "原 G2 仅汇总 API 单进程内存 Counter；第 8 波 G11 已通过共享 PostgreSQL 跨进程聚合打通独立 Worker 进程的 7 项 `careerpilot_worker_llm_*` 指标（实测双 OS 进程验证非零且 0 重复计数，见 `docs/benchmarks/g11-multiprocess-metrics-20261207.json`），同时将 `/metrics` 鉴权升级为 `require_developer_or_owner` 并验过完整 8 态吊销矩阵。",
+        "原 G2 仅汇总 API 单进程内存 Counter；第 8 波 G11 已通过共享 PostgreSQL 跨进程聚合打通独立 Worker 进程的 7 项 `interviewbuddy_worker_llm_*` 指标（实测双 OS 进程验证非零且 0 重复计数，见 `docs/benchmarks/g11-multiprocess-metrics-20261207.json`），同时将 `/metrics` 鉴权升级为 `require_developer_or_owner` 并验过完整 8 态吊销矩阵。",
         "公开环境虽然已开放 `/metrics` 并接入白名单测试，实际抓取仍需要运维配置正确的 Owner 或未吊销 Developer 凭证（刻意不开放匿名与普通用户抓取）。",
     ],
 }

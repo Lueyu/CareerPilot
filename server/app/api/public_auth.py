@@ -1,4 +1,4 @@
-"""Session-cookie authentication for the public CareerPilot entry point."""
+"""Session-cookie authentication for the public InterviewBuddy entry point."""
 
 import re
 import secrets

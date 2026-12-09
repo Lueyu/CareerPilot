@@ -22,7 +22,7 @@ def restrict_private(path: Path) -> None:
         script = r"""
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1')
-$path = $env:CAREERPILOT_PRIVATE_PATH
+$path = $env:INTERVIEWBUDDY_PRIVATE_PATH
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $item = Get-Item -LiteralPath $path
 $info = if ($item.PSIsContainer) { [IO.DirectoryInfo]::new($path) } else { [IO.FileInfo]::new($path) }
@@ -38,7 +38,7 @@ $actual = Get-Acl -LiteralPath $path
 $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
 if (-not $actual.AreAccessRulesProtected -or $actual.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $sid.Value -or $rules[0].IsInherited -or $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl') { throw 'Private credential ACL could not be verified' }
 """
-        env = dict(os.environ, CAREERPILOT_PRIVATE_PATH=str(path.resolve()))
+        env = dict(os.environ, INTERVIEWBUDDY_PRIVATE_PATH=str(path.resolve()))
         result = subprocess.run([shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
                                 env=env, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
         if result.returncode:
@@ -84,7 +84,7 @@ def initialize(path: Path, *, host="127.0.0.1", port=5432, user="careerpilot", d
     url = URL.create("postgresql+asyncpg", username=user, password=password,
                      host=host, port=port, database=database).render_as_string(hide_password=False)
     body = (f"API_TOKEN={secrets.token_urlsafe(32)}\nPOSTGRES_PASSWORD={password}\n"
-            f"DATABASE_URL={url}\nCAREERPILOT_SECRETS_KEY={Fernet.generate_key().decode()}\n"
+            f"DATABASE_URL={url}\nINTERVIEWBUDDY_SECRETS_KEY={Fernet.generate_key().decode()}\n"
             f"PG_HOST_PORT=127.0.0.1:{port}\nAPI_HOST_PORT=127.0.0.1:8000\nWEB_HOST_PORT=127.0.0.1:5173\n")
     if not path.parent.exists():
         try:
@@ -115,23 +115,27 @@ def initialize(path: Path, *, host="127.0.0.1", port=5432, user="careerpilot", d
 
 
 def ensure_secrets_key(path: Path) -> bool:
-    """Idempotently append CAREERPILOT_SECRETS_KEY to an existing env file if missing or blank."""
+    """Idempotently append INTERVIEWBUDDY_SECRETS_KEY to an existing env file if missing or blank (preserving legacy CAREERPILOT_SECRETS_KEY)."""
     if not path.exists():
         raise FileNotFoundError(f"Env file not found: {path}")
     values = dotenv_values(path)
-    existing = (values.get("CAREERPILOT_SECRETS_KEY") or "").strip()
-    if existing:
-        try:
-            Fernet(existing.encode("ascii"))
-            return False
-        except Exception:
-            raise RuntimeError(
-                "CAREERPILOT_SECRETS_KEY in env file is malformed; refusing to overwrite existing key to protect encrypted credentials."
-            ) from None
+    for key_name in ("INTERVIEWBUDDY_SECRETS_KEY", "CAREERPILOT_SECRETS_KEY"):
+        existing = (values.get(key_name) or "").strip()
+        if existing:
+            try:
+                Fernet(existing.encode("ascii"))
+                return False
+            except Exception:
+                raise RuntimeError(
+                    f"{key_name} in env file is malformed; refusing to overwrite existing key to protect encrypted credentials."
+                ) from None
     raw = path.read_text(encoding="utf-8")
     key = Fernet.generate_key().decode("ascii")
-    lines = [line for line in raw.splitlines() if not line.strip().startswith("CAREERPILOT_SECRETS_KEY=")]
-    lines.append(f"CAREERPILOT_SECRETS_KEY={key}")
+    lines = [
+        line for line in raw.splitlines()
+        if not line.strip().startswith(("INTERVIEWBUDDY_SECRETS_KEY=", "CAREERPILOT_SECRETS_KEY="))
+    ]
+    lines.append(f"INTERVIEWBUDDY_SECRETS_KEY={key}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return True
 
@@ -148,7 +152,7 @@ def main() -> int:
     commands.add_parser("check", help="validate resolved env before any database operation")
     private = commands.add_parser("create-private-file", help="exclusively create and verify an empty private deployment artifact")
     private.add_argument("--output", type=Path, required=True)
-    ensure_key = commands.add_parser("ensure-secrets-key", help="idempotently append CAREERPILOT_SECRETS_KEY to an existing env file if missing")
+    ensure_key = commands.add_parser("ensure-secrets-key", help="idempotently append INTERVIEWBUDDY_SECRETS_KEY to an existing env file if missing")
     ensure_key.add_argument("--env-file", type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -160,7 +164,7 @@ def main() -> int:
             print("Empty private deployment artifact created and permissions verified.")
         elif args.command == "ensure-secrets-key":
             added = ensure_secrets_key(args.env_file)
-            print("CAREERPILOT_SECRETS_KEY provisioned." if added else "CAREERPILOT_SECRETS_KEY already present.")
+            print("INTERVIEWBUDDY_SECRETS_KEY provisioned." if added else "Secrets key already present.")
         else:
             get_settings().require_secure_personal_startup()
             print("Personal credential preflight passed.")

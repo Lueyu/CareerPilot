@@ -16,12 +16,12 @@ test("old bookmarks retain the relevant record and open the new workbench", () =
     ["/podcasts?playlist=8", "/library/podcasts?playlist=8"],
   ];
   for (const [original, expected] of pairs) {
-    const location = new URL(original, "http://careerpilot.local");
+    const location = new URL(original, "http://interviewbuddy.local");
     assert.equal(interviewLocation(location), expected, original);
   }
 });
 
 test("invalid legacy exam IDs cannot become new route segments", () => {
   const path = interviewLocation({ pathname: "/exam/diagnosis/report", search: "?id=../../bank" });
-  assert.equal(new URL(path, "http://careerpilot.local").pathname, "/chat/exam");
+  assert.equal(new URL(path, "http://interviewbuddy.local").pathname, "/chat/exam");
 });

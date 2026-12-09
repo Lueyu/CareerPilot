@@ -55,7 +55,7 @@ def powershell(script, *args, env=None, ok=True):
 
 
 def test_backup_requires_external_recipient_before_dump(tmp_path):
-    env = {key: value for key, value in os.environ.items() if key != 'CAREERPILOT_BACKUP_RECIPIENTS'}
+    env = {key: value for key, value in os.environ.items() if key not in ('INTERVIEWBUDDY_BACKUP_RECIPIENTS', 'CAREERPILOT_BACKUP_RECIPIENTS')}
     result = powershell('backup.ps1', '-Database', 'fixture_test', '-OutDir', tmp_path, env=env, ok=False)
     assert 'external age recipients file is required before pg_dump' in result.stderr
     assert not list(tmp_path.rglob('*.dump'))
@@ -80,10 +80,11 @@ async def test_actual_encrypted_drill_and_controlled_standby(db_session, test_wo
     if not os.environ.get('AGE_BIN') or not os.environ.get('AGE_KEYGEN_BIN'):
         pytest.fail('Explicit verified real age tools required', pytrace=False)
     key = Fernet.generate_key().decode()
-    monkeypatch.setenv('CAREERPILOT_SECRETS_KEY', key)
+    monkeypatch.delenv('CAREERPILOT_SECRETS_KEY', raising=False)
+    monkeypatch.setenv('INTERVIEWBUDDY_SECRETS_KEY', key)
     secret = 'f6-synthetic-original-secret-9911'
     env = os.environ.copy()
-    url = make_url(os.environ['CAREERPILOT_TEST_DATABASE_URL'])
+    url = make_url(os.environ.get('INTERVIEWBUDDY_TEST_DATABASE_URL') or os.environ['CAREERPILOT_TEST_DATABASE_URL'])
     assert url.database.endswith('_test')
     env.update(PGHOST=url.host, PGPORT=str(url.port or 5432), PGUSER=url.username, PGPASSWORD=url.password or '')
     for name in ['LLM_API_KEY', 'GITHUB_TOKEN', 'GITCODE_TOKEN', 'SEED_MODEL_KEY']:
@@ -237,13 +238,15 @@ async def test_actual_encrypted_drill_and_controlled_standby(db_session, test_wo
                '-ReceiptFile', RUN / 'lost-ack-inspect.json', *common, env=env)
     inspect = json.loads((RUN / 'lost-ack-inspect.json').read_text(encoding='utf-8-sig'))
     assert json.loads(inspect['control'])['access_state'] == 'QUARANTINED'
-    monkeypatch.setenv('CAREERPILOT_SECRETS_KEY', Fernet.generate_key().decode())
+    monkeypatch.delenv('CAREERPILOT_SECRETS_KEY', raising=False)
+    monkeypatch.setenv('INTERVIEWBUDDY_SECRETS_KEY', Fernet.generate_key().decode())
     with pytest.raises(SecretStorageError):
         open_setting('llm', json.loads(raw))
-    monkeypatch.delenv('CAREERPILOT_SECRETS_KEY')
+    monkeypatch.delenv('INTERVIEWBUDDY_SECRETS_KEY', raising=False)
+    monkeypatch.delenv('CAREERPILOT_SECRETS_KEY', raising=False)
     with pytest.raises(SecretStorageError):
         open_setting('llm', json.loads(raw))
-    monkeypatch.setenv('CAREERPILOT_SECRETS_KEY', key)
+    monkeypatch.setenv('INTERVIEWBUDDY_SECRETS_KEY', key)
     # Existing target, wrong key and altered authenticated metadata create no new DB.
     powershell('restore.ps1', '-BackupFile', bundle, '-TargetDatabase', target, '-ReceiptFile', RUN / 'existing.json',
                '-ConsumersIsolated', '-PythonBin', sys.executable, *common, env=env, ok=False)
@@ -255,7 +258,8 @@ async def test_actual_encrypted_drill_and_controlled_standby(db_session, test_wo
         if fault == 'wrong-age':
             fault_env['CAREERPILOT_BACKUP_IDENTITY'] = str(wrong)
         elif fault == 'wrong-g5':
-            fault_env['CAREERPILOT_SECRETS_KEY'] = Fernet.generate_key().decode()
+            fault_env.pop('CAREERPILOT_SECRETS_KEY', None)
+            fault_env['INTERVIEWBUDDY_SECRETS_KEY'] = Fernet.generate_key().decode()
         elif fault == 'corrupt':
             with (altered / 'database.dump.age').open('ab') as file:
                 file.write(b'corrupt')

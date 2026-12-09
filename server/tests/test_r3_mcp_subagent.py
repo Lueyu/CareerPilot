@@ -178,7 +178,7 @@ async def test_r3_mcp_stdio_transport_lists_and_executes_tool(db_session) -> Non
     server_dir = Path(__file__).resolve().parents[1]
     env = os.environ.copy()
     env["PYTHONPATH"] = str(server_dir)
-    env["CAREERPILOT_MCP_WORKSPACE_ID"] = str(ws_id)
+    env["INTERVIEWBUDDY_MCP_WORKSPACE_ID"] = str(ws_id)
 
     params = StdioServerParameters(
         command=sys.executable,

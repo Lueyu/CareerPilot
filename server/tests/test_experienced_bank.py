@@ -62,7 +62,7 @@ def test_tutorials_are_bound_to_the_published_question():
     guides = published_guides()
     assert authored <= guides.keys() <= authored | originals.keys()
     assert answer_guides.beginner_examples().keys() == originals.keys()
-    assert {g.project.name for g in guides.values()} == {"AIDR", "Squabble", "CareerPilot"}
+    assert {g.project.name for g in guides.values()} == {"AIDR", "Squabble", "InterviewBuddy"}
     code = "rag-001"
     title, topic = originals[code]
     row = Question(short_code=code, title=title, topic=topic, qtype="open",

@@ -53,7 +53,7 @@ def _identity(project):
 
 
 def _headers(kind, credentials, raw=False):
-    headers = {'User-Agent': 'CareerPilot-Local', 'Accept': 'application/vnd.github.raw+json' if raw else 'application/json'}
+    headers = {'User-Agent': 'InterviewBuddy-Local', 'Accept': 'application/vnd.github.raw+json' if raw else 'application/json'}
     token = (credentials or {}).get(f'{kind}_token')
     if token:
         headers['Authorization' if kind == 'github' else 'PRIVATE-TOKEN'] = f'Bearer {token}' if kind == 'github' else token

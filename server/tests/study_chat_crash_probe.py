@@ -30,7 +30,7 @@ MODEL = "fixture-flash"
 PARTIAL = "Durable first sentence."
 FINAL = "Manual retry completed."
 
-database_url = os.environ.get("CAREERPILOT_TEST_DATABASE_URL")
+database_url = os.environ.get("INTERVIEWBUDDY_TEST_DATABASE_URL") or os.environ.get("CAREERPILOT_TEST_DATABASE_URL")
 database = make_url(database_url) if database_url else None
 pytestmark = pytest.mark.skipif(
     database is None
@@ -105,7 +105,7 @@ async def test_api_kill_restart_with_shared_database(db_session, test_workspace,
         ]
         child_env = {
             **{name: value for name, value in os.environ.items() if not name.startswith("UVICORN_")},
-            "DATABASE_URL": os.environ["CAREERPILOT_TEST_DATABASE_URL"],
+            "DATABASE_URL": os.environ.get("INTERVIEWBUDDY_TEST_DATABASE_URL") or os.environ["CAREERPILOT_TEST_DATABASE_URL"],
             "API_TOKEN": TOKEN,
             "WORKSPACE_TOKEN_HASHES": "{}",
             "DEFAULT_WORKSPACE_SLUG": test_workspace.slug,

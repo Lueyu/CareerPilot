@@ -1950,6 +1950,7 @@ def test_m4_l1_runner_isolation_flags_and_receipt_restore(tmp_path: Path, monkey
         return _Proc()
 
     monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("INTERVIEWBUDDY_TEST_DATABASE_URL", raising=False)
     monkeypatch.delenv("CAREERPILOT_TEST_DATABASE_URL", raising=False)
     monkeypatch.delenv("PYTHONPATH", raising=False)
     monkeypatch.setattr("scripts.eval.core.l1_runner.subprocess.run", _fake_subprocess_run)

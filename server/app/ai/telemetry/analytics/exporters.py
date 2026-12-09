@@ -97,7 +97,7 @@ async def export_diagnostics_bundle(
     tpl = _TEMPLATE_META.get(template, _TEMPLATE_META["optimize_prompt"])
 
     bundle_obj: dict[str, Any] = {
-        "schema": "careerpilot.dev_telemetry_bundle.v1",
+        "schema": "interviewbuddy.dev_telemetry_bundle.v1",
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "window_days": days,
         "filters": {"model": model or "all", "category": category or "all"},
@@ -134,11 +134,11 @@ async def export_diagnostics_bundle(
 
     if fmt == "json":
         text = json.dumps(safe_bundle, ensure_ascii=False, indent=2)
-        return text, "application/json; charset=utf-8", f"careerpilot-telemetry-{date_tag}.json"
+        return text, "application/json; charset=utf-8", f"interviewbuddy-telemetry-{date_tag}.json"
 
     # Markdown Agent-Ready Prompt Pack
     lines: list[str] = [
-        f"# CareerPilot 开发者遥测诊断导出包（{tpl['title']}）",
+        f"# InterviewBuddy 开发者遥测诊断导出包（{tpl['title']}）",
         "",
         f"> 导出时间：{safe_bundle['exported_at']} · 统计窗口：最近 {days} 天 · 脱敏状态：已脱敏（无 API Key / Token）",
         "",
@@ -259,7 +259,7 @@ async def export_diagnostics_bundle(
             ])
 
     md_text = redact_sensitive_text("\n".join(lines) + "\n")
-    return md_text, "text/markdown; charset=utf-8", f"careerpilot-agent-brief-{date_tag}.md"
+    return md_text, "text/markdown; charset=utf-8", f"interviewbuddy-agent-brief-{date_tag}.md"
 
 
 async def export_single_diagnostic(
@@ -307,7 +307,7 @@ async def export_single_diagnostic(
 
     if fmt == "json":
         obj = {
-            "schema": "careerpilot.dev_diagnostic_repro.v1",
+            "schema": "interviewbuddy.dev_diagnostic_repro.v1",
             "id": detail["id"],
             "created_at": detail["created_at"],
             "category": detail["category"],
@@ -336,7 +336,7 @@ async def export_single_diagnostic(
         ]
         sample_item = failed_items[0] if failed_items else {"format": "single_choice", "title": "TODO: paste raw item"}
         py_src = (
-            f'"""Auto-exported regression test from CareerPilot Diagnostic #{diag_id} ({detail.get("error_code") or detail.get("outcome")})."""\n'
+            f'"""Auto-exported regression test from InterviewBuddy Diagnostic #{diag_id} ({detail.get("error_code") or detail.get("outcome")})."""\n'
             "from types import SimpleNamespace\n\n"
             "from app.domains.assessment.exams import (\n"
             "    InterviewExamConfig,\n"
@@ -370,7 +370,7 @@ async def export_single_diagnostic(
     # Default: Markdown single-incident repro prompt pack
     attr = detail["attribution"]
     lines = [
-        f"# CareerPilot 单条故障 4 层复现包 · Diagnostic #{detail['id']}",
+        f"# InterviewBuddy 单条故障 4 层复现包 · Diagnostic #{detail['id']}",
         "",
         f"- **错误码 / 结果**：`{detail['error_code'] or detail['outcome']}`（category=`{detail['category']}` / severity=`{detail['severity']}`）",
         f"- **时间**：{detail['created_at']} · **模型**：`{detail['provider'] or '-'}` / `{detail['model'] or '-'}`",

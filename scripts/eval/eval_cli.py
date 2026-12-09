@@ -1,4 +1,4 @@
-"""Unified CLI for CareerPilot Full-Stack Centralized Evaluation System (`scripts/eval/eval_cli.py`)."""
+"""Unified CLI for InterviewBuddy Full-Stack Centralized Evaluation System (`scripts/eval/eval_cli.py`)."""
 from __future__ import annotations
 
 import argparse
@@ -59,7 +59,7 @@ def _make_runtime_config(args: argparse.Namespace) -> EvalRuntimeConfig:
         workspace_slug=EVAL_WORKSPACE_SLUG,
         concurrency=concurrency,
         gateway_base_url=gateway_base_url,
-        token_env=str(getattr(args, "token_env", "CAREERPILOT_OWNER_TOKEN") or "CAREERPILOT_OWNER_TOKEN"),
+        token_env=str(getattr(args, "token_env", "INTERVIEWBUDDY_OWNER_TOKEN") or "INTERVIEWBUDDY_OWNER_TOKEN"),
     )
 
 
@@ -764,9 +764,9 @@ def cmd_recheck(args: argparse.Namespace) -> int:
 
 def _add_common_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--target", choices=["local", "ecs"], default="local")
-    p.add_argument("--base-url", default=None, help="Explicit CareerPilot API base URL")
+    p.add_argument("--base-url", default=None, help="Explicit InterviewBuddy API base URL")
     p.add_argument("--gateway-base-url", default=None, help="Override OpenAI-compatible gateway base URL")
-    p.add_argument("--token-env", default="CAREERPILOT_OWNER_TOKEN")
+    p.add_argument("--token-env", default="INTERVIEWBUDDY_OWNER_TOKEN")
     p.add_argument("--judge-mode", choices=["antigravity", "api"], default="antigravity")
     p.add_argument("--antigravity-transport", choices=["auto", "genai", "handoff"], default="auto")
     p.add_argument("--ingest", default=None, help="Path to external judge_verdicts_raw.jsonl to ingest")
@@ -789,7 +789,7 @@ def _add_common_flags(p: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="eval_cli.py",
-        description="CareerPilot Full-Stack Centralized Evaluation CLI (Stage A / Stage B / Stage C).",
+        description="InterviewBuddy Full-Stack Centralized Evaluation CLI (Stage A / Stage B / Stage C).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

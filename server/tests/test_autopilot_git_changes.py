@@ -42,7 +42,7 @@ class LocalGit:
 
     def commit(self, message):
         self.run('add', '--all')
-        self.run('-c', 'user.name=CareerPilot Fixture', '-c', 'user.email=fixture@local.invalid',
+        self.run('-c', 'user.name=InterviewBuddy Fixture', '-c', 'user.email=fixture@local.invalid',
             '-c', 'commit.gpgsign=false', 'commit', '-m', message)
         revision = self.run('rev-parse', 'HEAD')
         self.commits.append(revision)

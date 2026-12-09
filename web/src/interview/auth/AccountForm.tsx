@@ -329,8 +329,8 @@ export default function AccountForm({
       <div className="cp-auth-card-head">
         <h2>
           {mode === 'login'
-            ? text('欢迎回到 CareerPilot', 'Welcome back to CareerPilot')
-            : text('创建 CareerPilot 账号', 'Create your CareerPilot account')}
+            ? text('欢迎回到 InterviewBuddy', 'Welcome back to InterviewBuddy')
+            : text('创建 InterviewBuddy 账号', 'Create your InterviewBuddy account')}
         </h2>
         <p>
           {mode === 'login'

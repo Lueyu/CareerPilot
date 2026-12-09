@@ -1,13 +1,13 @@
 """Industrial Multi-Format Hybrid RAG v2 Benchmark & Dev/Blind-Test Evaluator (A1 + A4 v2).
 
-Evaluates CareerPilot's permissive multi-format ingestion (`pdfplumber` + `MarkItDown` + AST) and
+Evaluates InterviewBuddy's permissive multi-format ingestion (`pdfplumber` + `MarkItDown` + AST) and
 pure read-only 4-stage Small-to-Big Hybrid RAG (`Okapi BM25` + `bge-small-zh-v1.5` 512d HNSW
 `iterative_scan` + `RRF(k=60)` + `bge-reranker-base` Cross-Encoder + Pre-RAG Query Rewrite):
 
 - Corpus: 160 multi-format documents (>= 1,500 child chunks) across 10 engineering & industry domains
   (`.pdf`, `.pptx` with speaker notes, `.docx`, `.xlsx`, `.csv`, `.html`, `.ipynb`, `.py`, `.sql`, `.md`),
   plus foreign-workspace trap documents (`foreign_workspace_leak_count == 0`).
-- Zero self-referential CareerPilot `KNOWN_ISSUES` word lists or manual `_CONCEPT_AXES`.
+- Zero self-referential InterviewBuddy `KNOWN_ISSUES` word lists or manual `_CONCEPT_AXES`.
 - Strict split hygiene:
   1. `dev_split` (40 queries: 32 positive + 8 OOD) calibrates `(tau_answerable, tau_keep)`.
   2. `blind_test_split` (100 queries across 6 strata, SHA-256 locked) is evaluated in a single pass
@@ -1127,7 +1127,7 @@ async def run_industrial_benchmark_v2(session) -> dict[str, Any]:
             )
 
     return {
-        "benchmark": "careerpilot-rag-industrial-v2",
+        "benchmark": "interviewbuddy-rag-industrial-v2",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "models": {
             "bi_encoder": embedder.model_id,
@@ -1144,7 +1144,7 @@ async def run_industrial_benchmark_v2(session) -> dict[str, Any]:
             "foreign_trap_documents": len(foreign_doc_ids),
             "formats_distribution": format_counts,
             "ingest_wall_seconds": ingest_seconds,
-            "careerpilot_self_referential_leakage": False,
+            "interviewbuddy_self_referential_leakage": False,
         },
         "split_protocol": {
             "dev_query_count": len(dev_queries),

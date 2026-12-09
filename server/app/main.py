@@ -1,4 +1,4 @@
-"""CareerPilot 后端入口: app 组装 + CORS + lifespan 建表。"""
+"""InterviewBuddy 后端入口: app 组装 + CORS + lifespan 建表。"""
 from __future__ import annotations
 
 import asyncio
@@ -185,7 +185,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="CareerPilot API",
+    title="InterviewBuddy API",
     version="0.1.0",
     description="Evidence-driven career growth platform for AI engineers",
     lifespan=lifespan,
@@ -252,12 +252,12 @@ app.include_router(metrics_api.router)
 
 @app.get("/healthz")
 async def healthz():
-    return {"ok": True, "service": "careerpilot-api", "scorer_model": get_settings().scorer_model_version}
+    return {"ok": True, "service": "interviewbuddy-api", "scorer_model": get_settings().scorer_model_version}
 
 
 @app.get("/readyz")
 async def readyz():
-    return await readiness_response("careerpilot-api")
+    return await readiness_response("interviewbuddy-api")
 
 
 # 可选静态托管（生产部署：STATIC_DIR 指向前端构建产物目录，如 web/dist）。

@@ -198,7 +198,7 @@ def test_json_logging_binds_context_for_structlog_and_stdlib_without_clobbering_
     with redirect_stderr(buffer), caplog.at_level(logging.INFO):
         obs.configure_logging(_settings(), force=True)
         with obs.bind_correlation_context("corr-1", "trace-1"):
-            structlog.get_logger("careerpilot.test").info("sample.event", answer=42)
+            structlog.get_logger("interviewbuddy.test").info("sample.event", answer=42)
             logging.getLogger("legacy.stdlib").warning("legacy message %s", "arg")
 
     events = [json.loads(line) for line in buffer.getvalue().splitlines() if line.strip()]
@@ -246,13 +246,13 @@ def test_configure_logging_is_idempotent(restored_logging):
     settings = _settings()
     obs.configure_logging(settings, force=True)
     root = logging.getLogger()
-    installed = sum(1 for h in root.handlers if getattr(h, "_careerpilot_handler", False))
+    installed = sum(1 for h in root.handlers if getattr(h, "_interviewbuddy_handler", False))
     obs.configure_logging(settings)
-    assert sum(1 for h in root.handlers if getattr(h, "_careerpilot_handler", False)) == installed
+    assert sum(1 for h in root.handlers if getattr(h, "_interviewbuddy_handler", False)) == installed
 
 
 def test_rotating_file_handler_rotates_by_size_and_emits_json(tmp_path, restored_logging):
-    target = tmp_path / "nested" / "careerpilot.log"
+    target = tmp_path / "nested" / "interviewbuddy.log"
     settings = Settings(
         _env_file=None,
         log_file=str(target),
@@ -263,7 +263,7 @@ def test_rotating_file_handler_rotates_by_size_and_emits_json(tmp_path, restored
     obs.configure_logging(settings, force=True)
     with obs.bind_correlation_context("rotate-corr-1"):
         for idx in range(30):
-            structlog.get_logger("careerpilot.rotate").info(
+            structlog.get_logger("interviewbuddy.rotate").info(
                 "rotation.probe", seq=idx, padding="x" * 64
             )
     for handler in logging.getLogger().handlers:
@@ -271,13 +271,13 @@ def test_rotating_file_handler_rotates_by_size_and_emits_json(tmp_path, restored
             handler.flush()
 
     assert target.is_file()
-    assert (tmp_path / "nested" / "careerpilot.log.1").is_file()
-    assert (tmp_path / "nested" / "careerpilot.log.2").is_file()
-    assert not (tmp_path / "nested" / "careerpilot.log.3").exists()
+    assert (tmp_path / "nested" / "interviewbuddy.log.1").is_file()
+    assert (tmp_path / "nested" / "interviewbuddy.log.2").is_file()
+    assert not (tmp_path / "nested" / "interviewbuddy.log.3").exists()
 
     lines = [
         json.loads(line)
-        for path in (target, tmp_path / "nested" / "careerpilot.log.1")
+        for path in (target, tmp_path / "nested" / "interviewbuddy.log.1")
         for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]

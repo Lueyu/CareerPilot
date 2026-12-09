@@ -447,7 +447,7 @@ async def run_watchdog_once(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="CareerPilot RSI Guardrail Watchdog")
+    parser = argparse.ArgumentParser(description="InterviewBuddy RSI Guardrail Watchdog")
     parser.add_argument("--once", action="store_true", help="Run one evaluation pass and exit")
     parser.add_argument("--dry-run", action="store_true", help="Pass -DryRun to Tier 2 rollback script")
     parser.add_argument("--rollback-script", type=Path, default=None)

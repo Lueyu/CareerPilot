@@ -1,4 +1,4 @@
-"""CareerPilot v5 伴学教练 Agent 工具：Layer-2 只读按需拉取工具 + 压力控制 / 计划排程 / 目标 JD 交互工具。"""
+"""InterviewBuddy v5 伴学教练 Agent 工具：Layer-2 只读按需拉取工具 + 压力控制 / 计划排程 / 目标 JD 交互工具。"""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone

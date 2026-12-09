@@ -39,7 +39,7 @@ REQUIRED_SECURITY_FLAG_PREFIXES = (
     "--security-opt=no-new-privileges",
     "--user=65534:65534",
     "--tmpfs=/tmp:",
-    "--label=careerpilot.sandbox=true",
+    "--label=interviewbuddy.sandbox=true",
 )
 
 
@@ -247,7 +247,7 @@ async def test_r2_real_docker_escape_probes_and_warm_pool_when_daemon_reachable(
 
     leaked = subprocess.run(
         sandbox.docker_cmd(
-            "ps", "-a", "--filter", "label=careerpilot.sandbox=true", "--format", "{{.ID}} {{.Names}} {{.Status}}"
+            "ps", "-a", "--filter", "label=interviewbuddy.sandbox=true", "--format", "{{.ID}} {{.Names}} {{.Status}}"
         ),
         capture_output=True,
         text=True,

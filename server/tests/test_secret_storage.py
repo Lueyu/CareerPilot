@@ -35,7 +35,8 @@ CONFIG = {"provider": "synthetic", "base_url": "https://g5.invalid/v1", "model":
 
 @pytest_asyncio.fixture
 async def storage(db_session, monkeypatch):
-    monkeypatch.setenv("CAREERPILOT_SECRETS_KEY", Fernet.generate_key().decode())
+    monkeypatch.delenv("CAREERPILOT_SECRETS_KEY", raising=False)
+    monkeypatch.setenv("INTERVIEWBUDDY_SECRETS_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr(llm, "_CACHE", None)
     cfg = get_settings()
     for field, value in CONFIG.items():
@@ -128,7 +129,8 @@ async def test_workspace_credentials_and_all_nested_variants(storage, test_works
 
 
 def test_envelope_binds_row_field_and_list_position(monkeypatch):
-    monkeypatch.setenv("CAREERPILOT_SECRETS_KEY", Fernet.generate_key().decode())
+    monkeypatch.delenv("CAREERPILOT_SECRETS_KEY", raising=False)
+    monkeypatch.setenv("INTERVIEWBUDDY_SECRETS_KEY", Fernet.generate_key().decode())
     original = {"api_key": "synthetic-main", "strong_api_key": "synthetic-strong",
                 "profiles": [{"api_key": "synthetic-first"}, {"api_key": "synthetic-second"}]}
     sealed = seal_setting("llm:1", original)
@@ -173,9 +175,11 @@ async def test_actual_callers_fail_closed_before_network(storage, test_workspace
     if fault == "legacy":
         sealed = value
     elif fault == "missing":
-        monkeypatch.delenv("CAREERPILOT_SECRETS_KEY")
+        monkeypatch.delenv("INTERVIEWBUDDY_SECRETS_KEY", raising=False)
+        monkeypatch.delenv("CAREERPILOT_SECRETS_KEY", raising=False)
     elif fault == "wrong":
-        monkeypatch.setenv("CAREERPILOT_SECRETS_KEY", Fernet.generate_key().decode())
+        monkeypatch.delenv("CAREERPILOT_SECRETS_KEY", raising=False)
+        monkeypatch.setenv("INTERVIEWBUDDY_SECRETS_KEY", Fernet.generate_key().decode())
     elif fault == "tamper":
         sealed[field]["ciphertext"] = sealed[field]["ciphertext"][:25] + "AAAA"
     elif fault == "version":
@@ -253,16 +257,17 @@ async def test_migration_real_postgres_rollback_retry_idempotence_and_cli(storag
         assert await migrate_legacy(migration) == {"checked_rows": 2, "changed_rows": 0}
     async with factory() as check:
         assert await check.scalar(text("SELECT jsonb_object_agg(key, value)::text FROM app_settings")) == before
-    env = {**os.environ, "G5_MIGRATION_TEST_URL": os.environ["CAREERPILOT_TEST_DATABASE_URL"]}
+    env = {**os.environ, "G5_MIGRATION_TEST_URL": os.environ.get("INTERVIEWBUDDY_TEST_DATABASE_URL") or os.environ["CAREERPILOT_TEST_DATABASE_URL"]}
     command = [sys.executable, "migrate_secrets.py", "--database-url-env", "G5_MIGRATION_TEST_URL", "--apply"]
     result = await asyncio.to_thread(subprocess.run, command, env=env, capture_output=True, text=True)
     assert result.returncode == 0 and json.loads(result.stdout)["changed_rows"] == 0
-    env["CAREERPILOT_SECRETS_KEY"] = Fernet.generate_key().decode()
+    env.pop("CAREERPILOT_SECRETS_KEY", None)
+    env["INTERVIEWBUDDY_SECRETS_KEY"] = Fernet.generate_key().decode()
     result = await asyncio.to_thread(subprocess.run, command, env=env, capture_output=True, text=True)
     assert result.returncode == 1
     assert result.stdout == ""
     assert CONFIG["api_key"] not in result.stdout + result.stderr
-    assert env["CAREERPILOT_SECRETS_KEY"] not in result.stdout + result.stderr
+    assert env["INTERVIEWBUDDY_SECRETS_KEY"] not in result.stdout + result.stderr
 
 
 @pytest.mark.asyncio
@@ -306,7 +311,8 @@ async def test_authenticated_http_mask_export_and_missing_key(storage, test_work
         exported = await client.get("/settings/export", headers=headers)
         assert exported.status_code == 200, exported.text
         assert "app_settings" not in exported.text and CONFIG["api_key"] not in exported.text
-        monkeypatch.delenv("CAREERPILOT_SECRETS_KEY")
+        monkeypatch.delenv("INTERVIEWBUDDY_SECRETS_KEY", raising=False)
+        monkeypatch.delenv("CAREERPILOT_SECRETS_KEY", raising=False)
         response = await client.get("/settings/llm", headers=headers)
         assert response.status_code == 503
         assert CONFIG["api_key"] not in response.text + caplog.text
@@ -315,7 +321,8 @@ async def test_authenticated_http_mask_export_and_missing_key(storage, test_work
 @pytest.mark.asyncio
 async def test_missing_key_write_is_not_persisted(storage, monkeypatch):
     session, _ = storage
-    monkeypatch.delenv("CAREERPILOT_SECRETS_KEY")
+    monkeypatch.delenv("INTERVIEWBUDDY_SECRETS_KEY", raising=False)
+    monkeypatch.delenv("CAREERPILOT_SECRETS_KEY", raising=False)
     with pytest.raises(SecretStorageError):
         await api.update_llm(api.LlmUpdate(**CONFIG), session)
     await session.rollback()

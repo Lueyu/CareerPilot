@@ -35,7 +35,8 @@ _CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 def resolve_fastembed_cache_dir() -> str:
     """Resolve a stable, temp-override-immune directory for ONNX weights."""
     explicit = (
-        os.environ.get("CAREERPILOT_FASTEMBED_CACHE")
+        os.environ.get("INTERVIEWBUDDY_FASTEMBED_CACHE")
+        or os.environ.get("CAREERPILOT_FASTEMBED_CACHE")
         or os.environ.get("FASTEMBED_CACHE_PATH")
         or ""
     ).strip()
@@ -46,6 +47,7 @@ def resolve_fastembed_cache_dir() -> str:
     candidates = [
         home / ".cache" / "fastembed",
         home / "AppData" / "Local" / "Temp" / "fastembed_cache",
+        Path("/opt/interviewbuddy/models/fastembed"),
         Path("/opt/careerpilot/models/fastembed"),
     ]
     for cand in candidates:

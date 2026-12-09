@@ -1,5 +1,5 @@
 {
-  "dataset_id": "careerpilot-agent-trajectory-v1",
+  "dataset_id": "interviewbuddy-agent-trajectory-v1",
   "version": "1.1.0",
   "frozen_at": "2026-12-02",
   "description": "20-task multi-step Bounded ReAct & HITL Trajectory Evaluation Suite (Wave 3 K1)",

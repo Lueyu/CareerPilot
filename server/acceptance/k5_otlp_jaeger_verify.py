@@ -1,7 +1,7 @@
 """K5 Real Jaeger OTLP/HTTP Roundtrip Verification (with isolated PG16 *_test DB).
 
 Spins up an ephemeral `jaegertracing/all-in-one:latest` container with OTLP/HTTP enabled
-(`127.0.0.1:4318` + query UI `127.0.0.1:16686`), persists a realistic multi-battle CareerPilot
+(`127.0.0.1:4318` + query UI `127.0.0.1:16686`), persists a realistic multi-battle InterviewBuddy
 Trace (root + all 7 Battle 1-3 child spans + `gen_ai.chat` + 1 ERROR span) into an isolated
 PG16 `*_test` database, exports via `export_trace_otlp`, pushes via `push_trace_otlp_http` to
 `/v1/traces`, and queries Jaeger's `/api/traces/{trace_id}` API to verify 100% fidelity of:
@@ -109,7 +109,7 @@ async def _wait_for_jaeger_ready(timeout_seconds: float = 45.0) -> bool:
 async def _create_isolated_db(base_url: str) -> tuple[str, str, str]:
     url = make_url(base_url)
     admin_db = "postgres"
-    iso_db = f"careerpilot_k5_verify_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
+    iso_db = f"interviewbuddy_k5_verify_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
     admin_dsn = (
         f"postgresql://{url.username}:{url.password}@{url.host}:{url.port or 5432}/{admin_db}"
     )
@@ -385,7 +385,7 @@ def _verify_jaeger_trace(
 async def run_verification(receipt_path: Path = DEFAULT_RECEIPT_PATH) -> dict[str, Any]:
     base_db_url = os.environ.get(
         "DATABASE_URL",
-        "postgresql+asyncpg://careerpilot:cp_waves58_isolated_pg16_test_9a8b7c6d5e4f3a2b@127.0.0.1:55488/careerpilot",
+        "postgresql+asyncpg://interviewbuddy:cp_waves58_isolated_pg16_test_9a8b7c6d5e4f3a2b@127.0.0.1:55488/interviewbuddy",
     )
     admin_dsn, iso_db, iso_url = await _create_isolated_db(base_db_url)
     started_container = False
@@ -395,7 +395,7 @@ async def run_verification(receipt_path: Path = DEFAULT_RECEIPT_PATH) -> dict[st
         # Static OTLP schema sanity assertions
         rs = otlp_payload["resourceSpans"][0]
         res_attrs = {a["key"]: a["value"] for a in rs["resource"]["attributes"]}
-        assert res_attrs["service.name"] == {"stringValue": "careerpilot-server"}
+        assert res_attrs["service.name"] == {"stringValue": "interviewbuddy-server"}
         assert "service.version" in res_attrs
         assert rs["scopeSpans"][0]["scope"]["version"] == "k5-v2"
         for sp in rs["scopeSpans"][0]["spans"]:

@@ -449,7 +449,7 @@ function homePage(locale) {
   <div class="cp-cta">
     <h2 style="margin:0 0 10px">${esc(copy.careerTitle)}</h2>
     <p style="color:var(--text2);max-width:560px;margin:0 auto 20px">${esc(copy.careerDescription)}</p>
-    <a class="btn primary" href="${url('/about/')}">${esc(copy.aboutCareerPilot)}</a>
+    <a class="btn primary" href="${url('/about/')}">${esc(copy.aboutInterviewBuddy)}</a>
   </div>
 </section>
 </div>`;

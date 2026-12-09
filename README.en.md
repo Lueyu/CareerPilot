@@ -1,10 +1,10 @@
-# CareerPilot
+# InterviewBuddy
 
-[简体中文](README.md) · **[Run locally (Chinese guide)](docs/getting-started.md)** · [Hosted service status](#cloud) · [Discussions](https://github.com/Lueyu/CareerPilot/discussions)
+[简体中文](README.md) · **[Run locally (Chinese guide)](docs/getting-started.md)** · [Hosted service status](#cloud) · [Discussions](https://github.com/Lueyu/InterviewBuddy/discussions)
 
 Practice for interviews with questions you have actually been asked and projects you have worked on. Answer a question on your own, review the points you missed, then work through the gap with an AI tutor. Come back to a different question to see whether you can explain the idea without a hint.
 
-![CareerPilot workspace showing skill gaps, a recent retest and interview questions waiting for review. The interface is in Chinese.](docs/images/workspace.png)
+![InterviewBuddy workspace showing skill gaps, a recent retest and interview questions waiting for review. The interface is in Chinese.](docs/images/workspace.png)
 
 ## A question to try
 
@@ -25,8 +25,8 @@ In the included workspace, Lin Zhou proposes a unique request key and describes 
 To start a fresh local workspace, install Git, Docker Compose and Python 3.12. In a dedicated Python environment, run:
 
 ```shell
-git clone https://github.com/Lueyu/CareerPilot.git
-cd CareerPilot
+git clone https://github.com/Lueyu/InterviewBuddy.git
+cd InterviewBuddy
 python -m pip install pydantic-settings sqlalchemy cryptography
 python server/personal_credentials.py init --output personal/runtime/personal.env
 docker compose --env-file personal/runtime/personal.env up -d --build postgres
@@ -37,10 +37,10 @@ docker compose --env-file personal/runtime/personal.env up -d --build --wait
 
 These commands are for a new volume only. Preserve existing personal environment files, roles, passwords and data. Register only a verified new/known installation; restored databases remain quarantined. Init creates random credentials once and never overwrites an existing file. Open [your local workspace](http://127.0.0.1:5173/), enter workspace personal and the API_TOKEN from your private environment file in WorkspaceLogin. Credentials are supplied at browser runtime, never through VITE_API_TOKEN. Choose English or 简体中文 in the language selector. Live AI conversations require a configured model provider. [Local setup guide](docs/getting-started.md)
 
-Domain setup for the hosted service is in progress. Its launch address is [interview-buddy.com](https://interview-buddy.com/). In the meantime, you can run CareerPilot locally or ask about availability in [Discussions](https://github.com/Lueyu/CareerPilot/discussions/categories/q-a).
+Domain setup for the hosted service is in progress. Its launch address is [interview-buddy.com](https://interview-buddy.com/). In the meantime, you can run InterviewBuddy locally or ask about availability in [Discussions](https://github.com/Lueyu/InterviewBuddy/discussions/categories/q-a).
 
 ## Get involved
 
-Bring an original interview question from your field, suggest another valid answer, or tell us where you got stuck. Discussions are public. Use examples you have permission to share and leave out personal details and company material. [Start a discussion](https://github.com/Lueyu/CareerPilot/discussions) · [Report a problem](https://github.com/Lueyu/CareerPilot/issues/new/choose) · [Contributor guide](CONTRIBUTING.md)
+Bring an original interview question from your field, suggest another valid answer, or tell us where you got stuck. Discussions are public. Use examples you have permission to share and leave out personal details and company material. [Start a discussion](https://github.com/Lueyu/InterviewBuddy/discussions) · [Report a problem](https://github.com/Lueyu/InterviewBuddy/issues/new/choose) · [Contributor guide](CONTRIBUTING.md)
 
 Original project code is available under the [MIT License](LICENSE). Third-party questions, articles and other materials retain their respective rights and licenses.

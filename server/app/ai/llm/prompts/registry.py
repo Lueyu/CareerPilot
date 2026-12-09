@@ -351,7 +351,7 @@ def diff_manifests(base: Mapping[str, Any], head: Mapping[str, Any]) -> dict[str
 def _cli(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m app.ai.llm.prompts.registry",
-        description="Snapshot or diff the CareerPilot Prompt & Tool Schema Registry.",
+        description="Snapshot or diff the InterviewBuddy Prompt & Tool Schema Registry.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

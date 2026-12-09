@@ -19,7 +19,7 @@ from app.domains.assessment.versions import digest
 from app.ai.eval.rubric_judge import JUDGE_PROMPT_VERSION, LEGACY_JUDGE_PROMPT_VERSION
 from app.domains.project.autopilot.config import model_fingerprint
 
-log = logging.getLogger("careerpilot.grading_cache")
+log = logging.getLogger("interviewbuddy.grading_cache")
 
 
 def build_grading_cache_key(

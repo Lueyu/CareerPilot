@@ -1,5 +1,5 @@
 {
-  "dataset_id": "careerpilot-agent-trajectory-v2",
+  "dataset_id": "interviewbuddy-agent-trajectory-v2",
   "version": "2.0.0",
   "frozen_at": "2026-12-07",
   "description": "26-task cross-industry multi-step Bounded ReAct, Knowledge Base v2 & HITL Trajectory Evaluation Suite (Wave 7 K4)",

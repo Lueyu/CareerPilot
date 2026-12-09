@@ -20,7 +20,7 @@
     },
     "example": "合成工单 T9 写退款 12.90 元。正常结果是工单号 T9、退款 1290 分、币种 CNY，校验通过才写库。如果模型只写了 12.90 这个浮点数，字段名即使正确也应拒收。缺金额时按契约返回 null，避免把未知金额当 0。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/question_generation.py",
       "application": "可从补题响应生成和校验入口做类比。假设新增难度与评分项的结构化输出，可用固定响应验证少字段或错类型时草稿如何留待处理。"
     },
@@ -81,7 +81,7 @@
     },
     "example": "将历史压到 2,500 token、保留 9,000 token 材料，整单含输出共用 16,300 token。实际序列化若另外增加 180 token，就超 96 token。若有 200 token 的重复附录页眉可去掉，删完剩 104 token 余量，再核对供应商计数才发送。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/project_context.py",
       "application": "假设一次补题需要比较多份项目材料，可以在项目上下文组装后加目标模型分词检查，用合成文本验证保留出处、裁旧摘要和显式提示证据缺口。"
     },
@@ -141,7 +141,7 @@
     },
     "example": "合成回放每秒到 12 份文档，自托管持续只有 10 份每秒，若持续 60 秒，积压约增加 120 份。另一个月账例，自托管 6,000 元出 30,000 份合格结果，即 0.20 元每份；托管含重试 4,800 元出 20,000 份，即 0.24 元每份。两者都得分别过峰时与质量门槛才谈价格。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm.py",
       "application": "假设为补题增加内网模型路线，可以从统一模型请求入口做同格式的合成文档基准，观察每条路线的合格率、队列和限额。"
     },
@@ -172,7 +172,7 @@
     },
     "example": "假设请求只剩 1.2 秒，首选建议 3 秒后再试。备用能处理工具定义和当前窗口，且预计可在时限内首响，可在出字前换路。若已显示部分文字则发中断事件。若订单工具已收到操作号 O8，再请求时先查 O8，避免新增订单。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/llm_stream.py",
       "application": "流式解析器提供了检查结束状态的入口。假设补题调用新增备用端点，可用本地固定事件回放首段前限流和半截流，记录是否产生多次完整请求。"
     },

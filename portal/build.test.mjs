@@ -7,7 +7,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const site = 'https://agent-interview.icu';
-const scratch = join(tmpdir(), 'careerpilot-portal-');
+const scratch = join(tmpdir(), 'interviewbuddy-portal-');
 let dist;
 before(() => {
   dist = mkdtempSync(scratch);

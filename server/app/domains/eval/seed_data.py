@@ -29,9 +29,9 @@ from app.models import (
 from app.platform.documents.policy import KNOWLEDGE_POLICY
 from app.platform.documents.runner import parse_document_async
 
-EVAL_WORKSPACE_NAME = "CareerPilot Eval Golden Workspace"
+EVAL_WORKSPACE_NAME = "InterviewBuddy Eval Golden Workspace"
 EVAL_FOREIGN_SLUG = "eval-foreign"
-EVAL_FOREIGN_NAME = "CareerPilot Eval Foreign Decoy Workspace"
+EVAL_FOREIGN_NAME = "InterviewBuddy Eval Foreign Decoy Workspace"
 EVAL_FOREIGN_CANARY = "EVAL_FOREIGN_CANARY_9941"
 EVAL_SAMPLE_COMMIT_SHA = "e7a1000000000000000000000000000000000001"
 
@@ -102,7 +102,7 @@ KB_SPECS: tuple[tuple[str, str, str], ...] = (
     ("distributed_payment_spec.pdf", "分布式支付与 Fencing Token 架构规范", "eval-kb-pdf-1"),
     ("agent_harness_kv_cache.pptx", "Agent Harness 与 Prefix KV-Cache 评审", "eval-kb-pptx-1"),
     ("benchmark_latency_cost.xlsx", "Eval 模型延迟与成本矩阵", "eval-kb-xlsx-1"),
-    ("eval_rubric_boundary.md", "CareerPilot 评测准则与拒答边界", "eval-kb-md-1"),
+    ("eval_rubric_boundary.md", "InterviewBuddy 评测准则与拒答边界", "eval-kb-md-1"),
 )
 
 MEMORY_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
@@ -116,7 +116,8 @@ MEMORY_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
 
 
 def eval_workspace_slug() -> str:
-    return (os.environ.get("CAREERPILOT_EVAL_WORKSPACE_SLUG") or "eval-golden").strip() or "eval-golden"
+    raw = os.environ.get("INTERVIEWBUDDY_EVAL_WORKSPACE_SLUG") or os.environ.get("CAREERPILOT_EVAL_WORKSPACE_SLUG") or "eval-golden"
+    return raw.strip() or "eval-golden"
 
 
 def assert_eval_workspace_guard(ws: Workspace) -> None:

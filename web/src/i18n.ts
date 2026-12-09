@@ -23,13 +23,14 @@ const catalogs: Record<Locale, Catalog> = {
   'zh-CN': { bank: bankZh, study: studyZh, projects: projectsZh, progress: progressZh, registered: registeredZh, shell: shellZh, core: coreZh, interview: interviewZh },
   en: { bank: bankEn, study: studyEn, projects: projectsEn, progress: progressEn, registered: registeredEn, shell: shellEn, core: coreEn, interview: interviewEn },
 };
-const preferenceKey = 'careerpilot.locale';
+const preferenceKey = 'interviewbuddy.locale';
+const legacyPreferenceKey = 'careerpilot.locale';
 const listeners = new Set<() => void>();
 
 function preferredLocale(): Locale {
   if (typeof window === 'undefined') return 'zh-CN';
   try {
-    const saved = window.localStorage?.getItem(preferenceKey);
+    const saved = window.localStorage?.getItem(preferenceKey) ?? window.localStorage?.getItem(legacyPreferenceKey);
     if (saved === 'en' || saved === 'zh-CN') return saved;
   } catch { /* Storage is optional in private browsing. */ }
   const languages = window.navigator?.languages ?? [window.navigator?.language];

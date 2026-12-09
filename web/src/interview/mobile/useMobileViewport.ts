@@ -10,7 +10,7 @@ function matchesMobileViewport(): boolean {
 }
 
 /**
- * Reactive viewport hook matching CareerPilot's canonical <=768px mobile breakpoint.
+ * Reactive viewport hook matching InterviewBuddy's canonical <=768px mobile breakpoint.
  * Safely defaults to false in SSR and desktop unit-test harnesses.
  */
 export function useIsMobile(): boolean {

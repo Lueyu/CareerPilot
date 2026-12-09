@@ -66,7 +66,7 @@ _OFFLINE_TIER_FALLBACKS: tuple[tuple[str, float, re.Pattern[str]], ...] = (
         re.compile(
             r"(?:(?:我叫|本人是|我的名字是)[\u4e00-\u9fffA-Za-z0-9_·-]{1,24}|"
             r"我是[\u4e00-\u9fffA-Za-z0-9_·-]{1,24}(?:[，,、]|$|\s|的?(?:开发者|作者|负责人|工程师|架构师|学生|产品|面试者|创始人|维护者))|"
-            r"(?:这个|本|CareerPilot)系统的?(?:开发者|作者|负责人|维护者|架构师)|"
+            r"(?:这个|本|InterviewBuddy|CareerPilot)系统的?(?:开发者|作者|负责人|维护者|架构师)|"
             r"\b(?:my\s+name\s+is|i\s+am\s+(?:the\s+)?(?:developer|creator|author|owner|maintainer|founder))\b)",
             re.I,
         ),

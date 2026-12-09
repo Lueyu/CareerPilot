@@ -19,7 +19,7 @@ export default function MobileTabBar({ onMore, moreActive }: { onMore: () => voi
   const { pathname } = useLocation();
   const t = useT();
   return (
-    <nav className="mobile-tabbar" aria-label={t('shell.careerPilotNav')}>
+    <nav className="mobile-tabbar" aria-label={t('shell.interviewBuddyNav')}>
       {TABS.map((tab) =>
         tab.more ? (
           <button

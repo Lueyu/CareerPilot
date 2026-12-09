@@ -32,7 +32,7 @@ test("MemoryWritePill renders autonomous writes, expands details, and calls POST
   const calls = [];
 
   globalThis.sessionStorage = createMemoryStorage();
-  globalThis.localStorage = createMemoryStorage({ "careerpilot.locale": "zh-CN" });
+  globalThis.localStorage = createMemoryStorage({ "interviewbuddy.locale": "zh-CN" });
   globalThis.window = {
     location: { origin: "http://127.0.0.1:5173", pathname: "/chat/13", search: "" },
     dispatchEvent: (ev) => {
@@ -62,7 +62,7 @@ test("MemoryWritePill renders autonomous writes, expands details, and calls POST
         mtype: "Identity",
         tier: "core",
         slot_key: "user_identity",
-        content: "用户名为王猎宇，是 CareerPilot 系统的开发者",
+        content: "用户名为王猎宇，是 InterviewBuddy 系统的开发者",
         superseded_id: 500,
         superseded_preview: "旧身份描述",
       },

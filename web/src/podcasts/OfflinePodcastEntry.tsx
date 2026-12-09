@@ -33,7 +33,7 @@ function SavedPlaylists({ identity }: { identity: PodcastIdentity }) {
   }, [identity]);
 
   return <main className="podcast-standalone">
-    <header><div><p>CareerPilot</p><h1>离线播客</h1></div><a href={libraryPath}>返回节目库</a></header>
+    <header><div><p>InterviewBuddy</p><h1>离线播客</h1></div><a href={libraryPath}>返回节目库</a></header>
     {error && <p role="alert">无法读取已保存的节目。</p>}
     {!library && !error && <p role="status">正在打开离线节目…</p>}
     {library && (library.playlists.length ? <>

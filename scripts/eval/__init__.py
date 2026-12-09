@@ -1,4 +1,4 @@
-"""CareerPilot Centralized Full-Stack Evaluation System (Stage A & Stage B)."""
+"""InterviewBuddy Centralized Full-Stack Evaluation System (Stage A & Stage B)."""
 from __future__ import annotations
 
 __version__ = "2.0.0"

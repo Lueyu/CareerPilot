@@ -141,7 +141,7 @@
     },
     "example": "有一题要用保修总则和电池例外。新版前五条只有总则，仍算命中，答案却错；将两段都交给同一个生成器后答对，就优先查例外条款在哪层丢掉。若试点约定独立留样的正确引用率至少 72%、无答案错答最多 20%，题给新版指标已经提示暂缓，等修复后在留样上实际验收。",
     "project": {
-      "name": "CareerPilot",
+      "name": "InterviewBuddy",
       "anchor": "server/app/services/assessment_rubric.py",
       "application": "可借结构化评分项的设计做合成 RAG 评分，将证据命中、结论正确和引用成立分项记录，方便按同题定位哪项退步。"
     },

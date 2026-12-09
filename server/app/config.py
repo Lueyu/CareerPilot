@@ -1,4 +1,4 @@
-"""CareerPilot 后端配置。
+"""InterviewBuddy 后端配置。
 
 所有配置来自环境变量或 .env 文件; 生产环境绝不使用默认密码。
 """
@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     # 应用
-    app_name: str = "CareerPilot API"
+    app_name: str = "InterviewBuddy API"
     api_v1_prefix: str = "/api/v1"
     debug: bool = False
 
@@ -67,7 +67,7 @@ class Settings(BaseSettings):
     # log_file 为空时只输出 stdout(容器日志), 其余项仍保留给显式文件部署。
     # 默认不信任外部 X-Request-ID/X-Trace-ID(保持 E3/F7 反反射安全契约), 仅受信网关显式开启。
     log_level: str = "INFO"
-    log_file: str = "logs/careerpilot.log"
+    log_file: str = "logs/interviewbuddy.log"
     log_max_bytes: int = 10 * 1024 * 1024
     log_backup_count: int = 5
     trust_request_id_header: bool = False
@@ -208,7 +208,7 @@ class Settings(BaseSettings):
 
 def require_secret(value: str, field: str, *, minimum: int) -> None:
     # This catches known defaults and placeholders, not a claim to measure entropy.
-    placeholders = ("cp-dev-token", "careerpilot_dev", "postgres", "password", "changeme",
+    placeholders = ("ib-dev-token", "interviewbuddy_dev", "cp-dev-token", "careerpilot_dev", "postgres", "password", "changeme",
                     "change-me", "replace", "example", "your-", "your_", "test-token")
     periodic = any(value == (value[:size] * ((len(value) + size - 1) // size))[:len(value)]
                    for size in range(1, min(17, len(value) // 2 + 1)))
@@ -224,4 +224,5 @@ def require_secret(value: str, field: str, *, minimum: int) -> None:
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings(_env_file=os.environ.get("CAREERPILOT_ENV_FILE", ".env"))
+    env_file = os.environ.get("INTERVIEWBUDDY_ENV_FILE") or os.environ.get("CAREERPILOT_ENV_FILE") or ".env"
+    return Settings(_env_file=env_file)

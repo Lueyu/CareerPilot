@@ -615,12 +615,12 @@ def render_tutorial_v2(
         else f'<a class="pill" href="{esc(hub_href)}">🎉 全册通关 · 返回总控台 →</a>'
     )
     pager = f'<div class="pager">{pager_left}{pager_right}</div>'
-    footer = "<footer>CareerPilot 技术精讲讲义 (tech-tutor v2) · 100% 离线零外链 · 代码路径与指标严格锚定仓库真实源码</footer>"
+    footer = "<footer>InterviewBuddy 技术精讲讲义 (tech-tutor v2) · 100% 离线零外链 · 代码路径与指标严格锚定仓库真实源码</footer>"
 
     return (
         '<!doctype html><html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{esc(spec['id'])} · {esc(spec['title'])} | CareerPilot 精讲</title>"
+        f"<title>{esc(spec['id'])} · {esc(spec['title'])} | InterviewBuddy 精讲</title>"
         f"{THEME_BOOT_SCRIPT}<style>{STYLE}</style></head><body><main>"
         f"{nav}{hero}{sec1}{sec2}{sec3}{sec4}{sec5}{pager}{footer}"
         f"</main>{PAGE_INTERACTION_SCRIPT}</body></html>\n"
@@ -806,7 +806,7 @@ def render_wave4_hub_index(
         f'<title>{esc(project_title)}</title>'
         f'{THEME_BOOT_SCRIPT}<style>{STYLE}</style></head><body><main>'
         f'{nav}'
-        f'<header class="hero"><span class="eyebrow">CareerPilot 第 4 波（工程化纵深与可观测进阶）· 9 堂图文精讲</span>'
+        f'<header class="hero"><span class="eyebrow">InterviewBuddy 第 4 波（工程化纵深与可观测进阶）· 9 堂图文精讲</span>'
         f'<h1>{esc(project_title)}</h1>'
         f'<div class="summary-box"><b>核心总纲：</b>{rich(pack_soul)}</div></header>'
         f'<section class="block"><h2><span class="step-num">🗺️</span>全波次架构全景图</h2>'
@@ -814,6 +814,6 @@ def render_wave4_hub_index(
         f'<div class="diagram-box">{roadmap_svg}'
         f'<div class="diagram-caption">{esc(roadmap_caption)}</div></div></section>'
         f'{chapters_html}'
-        '<footer>CareerPilot 技术精讲讲义 (tech-tutor v2) · 100% 离线零外链 · 代码与实验数据严格来自仓库真实资产</footer>'
+        '<footer>InterviewBuddy 技术精讲讲义 (tech-tutor v2) · 100% 离线零外链 · 代码与实验数据严格来自仓库真实资产</footer>'
         f'</main>{PAGE_INTERACTION_SCRIPT}</body></html>\n'
     )

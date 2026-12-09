@@ -1,4 +1,4 @@
-"""Grounded one-question exercises using CareerPilot's practice and official assessment paths."""
+"""Grounded one-question exercises using InterviewBuddy's practice and official assessment paths."""
 import re
 from datetime import datetime, timezone
 

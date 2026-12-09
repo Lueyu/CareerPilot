@@ -30,7 +30,7 @@ if not os.environ.get("API_TOKEN"):
 
 
 def _resolve_test_db_url() -> str:
-    candidate = os.environ.get("CAREERPILOT_TEST_DATABASE_URL", "").strip()
+    candidate = (os.environ.get("INTERVIEWBUDDY_TEST_DATABASE_URL") or os.environ.get("CAREERPILOT_TEST_DATABASE_URL") or "").strip()
     if candidate:
         url = make_url(candidate)
         assert url.database and url.database.endswith("_test"), (
@@ -59,9 +59,9 @@ def eval_env():
 
     from cryptography.fernet import Fernet
 
-    orig_secrets_key = os.environ.get("CAREERPILOT_SECRETS_KEY")
+    orig_secrets_key = os.environ.get("INTERVIEWBUDDY_SECRETS_KEY") or os.environ.get("CAREERPILOT_SECRETS_KEY")
     if not orig_secrets_key:
-        os.environ["CAREERPILOT_SECRETS_KEY"] = Fernet.generate_key().decode("ascii")
+        os.environ["INTERVIEWBUDDY_SECRETS_KEY"] = Fernet.generate_key().decode("ascii")
 
     test_url = _resolve_test_db_url()
     orig_engine = app_db.engine
@@ -351,9 +351,10 @@ def eval_env():
         rate_limits_mod.SessionLocal = orig_rl_session_local
         billing_pkg.SessionLocal = orig_billing_session_local
         if orig_secrets_key is None:
+            os.environ.pop("INTERVIEWBUDDY_SECRETS_KEY", None)
             os.environ.pop("CAREERPILOT_SECRETS_KEY", None)
         else:
-            os.environ["CAREERPILOT_SECRETS_KEY"] = orig_secrets_key
+            os.environ["INTERVIEWBUDDY_SECRETS_KEY"] = orig_secrets_key
 
 
 def _owner_headers(env: dict, workspace: str | None = None) -> dict[str, str]:

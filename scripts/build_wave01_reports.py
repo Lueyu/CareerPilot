@@ -68,7 +68,7 @@ def render_hub_index(specs: list[dict]) -> str:
 
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>专属老师大白话精讲 · CareerPilot 第 0+1 波 10 堂通关私教课</title>
+<title>专属老师大白话精讲 · InterviewBuddy 第 0+1 波 10 堂通关私教课</title>
 <style>{STYLE}
 a.jargon-card:hover {{ border-color: var(--brand); transform: translateY(-2px); box-shadow: 0 8px 20px rgba(15,23,42,0.07); }}
 </style></head><body><main>
@@ -79,7 +79,7 @@ a.jargon-card:hover {{ border-color: var(--brand); transform: translateY(-2px); 
 </nav>
 <header class="hero">
   <span class="eyebrow">🎧 车载听书级白话 · 每一个术语跟人话翻译 · 30 秒背诵卡直接上考场</span>
-  <h1>CareerPilot 第 0 波 + 第 1 波（Agent 底座）10 堂通关私教课</h1>
+  <h1>InterviewBuddy 第 0 波 + 第 1 波（Agent 底座）10 堂通关私教课</h1>
   <div class="soul-box">
     <b>🎯 全册一句话总纲：</b>这 10 堂课其实就干了两件大事——<b>上半场（第 0 波）把家里假布景拆掉、装上监控探头和质检线，保证绝不穿帮；下半场（第 1 波）把老式传声筒彻底换成支持多轮角色、流式拼工具、不断流连接池、精确算账、防呆填表和自动叠旧档案的现代工业级 Agent 发动机！</b>
   </div>
@@ -107,14 +107,14 @@ a.jargon-card:hover {{ border-color: var(--brand); transform: translateY(-2px); 
   <div class="jargon-grid" style="grid-template-columns:1fr">{''.join(wave1_cards)}</div>
 </section>
 
-<footer>CareerPilot 专属技术老师大白话精讲 · 离线零外链构建</footer>
+<footer>InterviewBuddy 专属技术老师大白话精讲 · 离线零外链构建</footer>
 </main></body></html>
 """
 
 
 def render_markdown_guide(specs: list[dict]) -> str:
     lines: list[str] = [
-        "# 🎧 CareerPilot 第 0 波 + 第 1 波：专属技术老师白话通关总讲义",
+        "# 🎧 InterviewBuddy 第 0 波 + 第 1 波：专属技术老师白话通关总讲义",
         "",
         "> **阅读/听书指南**：这份文档把全部 10 堂私教课串成了一本连续的「老友唠嗑讲义」。每一个专业词后面都紧跟人话翻译；核心概念用「生活比喻 + 翻车故事 + 工程总结」连讲三遍；最后附带直接能背的 **30 秒面试稿** 和 **连环追问拆解**。",
         "> 网页图文版（含 SVG 架构图）：`docs/known-issues/reports/wave01/index.html`（本地预览：`http://127.0.0.1:18863/reports/wave01/index.html`）",

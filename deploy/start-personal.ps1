@@ -11,7 +11,8 @@ $serverDir = Join-Path $projectDir 'server'
 $webDir = Join-Path $projectDir 'web'
 $pythonPath = Resolve-CareerPilotPython $serverDir $PythonPath
 $runtimeDir = Join-Path $projectDir 'personal\runtime'
-$savedEnvFile = $env:CAREERPILOT_ENV_FILE
+$savedEnvFile = $env:INTERVIEWBUDDY_ENV_FILE
+$savedLegacyEnvFile = $env:CAREERPILOT_ENV_FILE
 $savedWorkspace = $env:DEFAULT_WORKSPACE_SLUG
 $savedEncoding = $env:PYTHONIOENCODING
 $savedApiBase = $env:VITE_API_BASE
@@ -25,15 +26,20 @@ try {
     Push-Location $serverDir
     try {
         if ($EnvFile) {
-            $env:CAREERPILOT_ENV_FILE = [IO.Path]::GetFullPath($EnvFile)
-            if (-not (Test-Path -LiteralPath $env:CAREERPILOT_ENV_FILE -PathType Leaf)) { throw 'Explicit EnvFile does not exist; initialize it first with personal_credentials.py init' }
-        } elseif (-not $env:CAREERPILOT_ENV_FILE) {
+            $env:INTERVIEWBUDDY_ENV_FILE = [IO.Path]::GetFullPath($EnvFile)
+            $env:CAREERPILOT_ENV_FILE = $env:INTERVIEWBUDDY_ENV_FILE
+            if (-not (Test-Path -LiteralPath $env:INTERVIEWBUDDY_ENV_FILE -PathType Leaf)) { throw 'Explicit EnvFile does not exist; initialize it first with personal_credentials.py init' }
+        } elseif (-not $env:INTERVIEWBUDDY_ENV_FILE -and -not $env:CAREERPILOT_ENV_FILE) {
             $existingEnv = Join-Path $serverDir '.env'
             $generatedEnv = Join-Path $runtimeDir 'personal.env'
-            if (Test-Path -LiteralPath $existingEnv) { $env:CAREERPILOT_ENV_FILE = $existingEnv }
+            if (Test-Path -LiteralPath $existingEnv) {
+                $env:INTERVIEWBUDDY_ENV_FILE = $existingEnv
+                $env:CAREERPILOT_ENV_FILE = $existingEnv
+            }
             elseif ((Test-Path -LiteralPath $generatedEnv) -or (-not $env:DATABASE_URL -and -not $env:API_TOKEN)) {
                 & $pythonPath personal_credentials.py init --output $generatedEnv
                 if ($LASTEXITCODE -ne 0) { throw 'Private credential initialization failed; no services started' }
+                $env:INTERVIEWBUDDY_ENV_FILE = $generatedEnv
                 $env:CAREERPILOT_ENV_FILE = $generatedEnv
             }
         }
@@ -135,7 +141,8 @@ try {
     }
     throw $startupError
 } finally {
-    $env:CAREERPILOT_ENV_FILE = $savedEnvFile
+    $env:INTERVIEWBUDDY_ENV_FILE = $savedEnvFile
+    $env:CAREERPILOT_ENV_FILE = $savedLegacyEnvFile
     $env:DEFAULT_WORKSPACE_SLUG = $savedWorkspace
     $env:PYTHONIOENCODING = $savedEncoding
     [Environment]::SetEnvironmentVariable($webApiKey, $savedWebApi, "Process")

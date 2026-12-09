@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "bundle_count": 24,
-  "manifest_sha256": "28b3c3904fa509aed970c13be3f06e09893e1bcde4a9f83bc742aac3fa9e91e9",
+  "manifest_sha256": "8eb326b2d6fd00c46c215524c47917969b26c5f9e9915fbbd088c28440d69527",
   "bundles": [
     {
       "bundle_id": "answer.reference_gen",
@@ -154,10 +154,10 @@
       "eval_gates": [
         "C8"
       ],
-      "bundle_sha256": "2eaedf6c09209f2f86fe3a0f28fd79aae4737cc777f55c00709f6effa70341b2",
+      "bundle_sha256": "68df906e692f4d3d031c7c3165f308834fdd2aaeca85afd2f3195a1377020e9b",
       "prompt_hashes": {
         "schema": "902c80a39e29d3dd8bbf94a82a77a2237d6c97b3021d94c308960180ed1ba649",
-        "system": "bfe3da3e5088b4ae3ded628b537696d8c17738e66223bb3488f8871b3b0065a6"
+        "system": "84b06ad8d276618fb5de7177f0523e86dd5ed16ad9d8b39bcfcae8b073e2a7b3"
       },
       "tool_schema_sha256": null
     },
@@ -169,10 +169,10 @@
       "eval_gates": [
         "C8"
       ],
-      "bundle_sha256": "dd0d6a3db2312b8711e5e06e4ed9fa0afc8af87e7e2acdbc3ab27e2feb2b7234",
+      "bundle_sha256": "3a50c5095291823428bcc4f9af155acb3a73341caa93c311eba5a819cc18f88c",
       "prompt_hashes": {
         "schema": "72237d326d775551122a76cb55747b958733ee83b659aa84175f9b2903a3cf28",
-        "system": "3663c543d0b37a4e59138b978bf23f6538b9bff793eea4dbe72d5a389bfce6f7"
+        "system": "8b54ac035ce1bafea86d29dd0fbf2949945d75b9a11d97f42687a69910dd764b"
       },
       "tool_schema_sha256": null
     },
@@ -182,12 +182,12 @@
       "category": "podcast",
       "description": "Commute podcast script generation prompt and language instructions.",
       "eval_gates": [],
-      "bundle_sha256": "f42f289bc50cefdc3173988d4d41c7d228ac2fa09609ad603901d3654db7a969",
+      "bundle_sha256": "d3d33c3d52f084cdd5f620606115095db92ed2c3b49165d17e4181bd3509c2d1",
       "prompt_hashes": {
-        "base": "ea18df6ca6cad203b470565caaedd934a5f90ea3a5d80cb6d76f98e49bfa3082",
-        "full:bilingual": "79abb84302e9899f49a12083ffc375c1b5c9a6091356b9e1e81cac0363fac090",
-        "full:en": "e1aee3662393cadf93f55d69383d4ac816a4b7bdd53ca849a1a288ea5acce7e7",
-        "full:zh": "7c9b0babc3ab0f3a425e109ad8fa3d3e5d7b5668214ca290d90bad1082b9d599",
+        "base": "e130068c768d5d5cff92536dabf8f8b1d70c83ed7d64f5057c6a389de7716320",
+        "full:bilingual": "09a177d3820a7ba0ffea7b97140a9a71f4ad94fb185ed8af4a8fba80a135dd4c",
+        "full:en": "bbe2fa8914e5489b8ccf800fbf2617a4cc5d292607f3dadddb6d31042448d1ed",
+        "full:zh": "82b7345706db5784d43653c04526c7acfa90f250aed8168a55ae542de311ff1b",
         "lang:bilingual": "a25c7a79db49a0d4fe0acc5352928fd4e721f17bf203909ea3c1efa1f8649193",
         "lang:en": "a2df60dc247a9dad811ecfff94ca8510453fab33330cfef40fcdc536d9102159",
         "lang:zh": "f08830aa56f788873b30047a035692c1d85e19299f11c8b2e1e67143d46fc763"
@@ -249,28 +249,28 @@
       "eval_gates": [
         "auto_quality"
       ],
-      "bundle_sha256": "d5733292a7a57ee574bf1b99b3c28cf884606d49f94db45f81b5348688abe0f9",
+      "bundle_sha256": "35181437d9ea0a90b3fd35d1cefd3be765676d494fed8c631fb904e02c23b2ca",
       "prompt_hashes": {
         "en:project.deep.final_report": "0461a974cddb3769b1f02f531823b602fc85e035e1fc909f83816c59c348bb52",
         "en:project.deep.followup_files": "ddcf4c3adb6e210958e469f825a7a6ceab630b1597fc3e348ef34b60b1b4744e",
         "en:project.deep.review_modules": "60dc1f00bf15c1732e3f462d8aa04868ef9ee2ea913ce073914aa7664a9953fc",
         "en:project.deep.review_note": "ad23f79348cf75df4d6c273d78eed7847933546034c31cb1779a7cba1890ae2b",
         "en:project.deep.select_files": "220018939a9aba439852f6978a2722c42cbb4a83291359c21eda85ae09419dc4",
-        "en:project.deep.system": "2dd28e7892606d67a8919ba5e086e77006bb9023a099a46d26074e3583810234",
-        "en:stage:final_report": "1a7dd156fe425ed3c07b2ee2f5b81cc3d64462690571312c713c01286b6c9146",
-        "en:stage:followup_files": "497a1a24e9679817303e7a4a648ba7ac4c854f40b390700aac4eb481a7146465",
-        "en:stage:review_modules": "c5b9a971aecae327aefd7fc917fb844ecb7f3ae825e80b1b65543a6ee9a8340c",
-        "en:stage:select_files": "57469014aea2ba964492130cb5df90b8d8f1dabc1e3d482e478b4567aece84a0",
+        "en:project.deep.system": "dd8a3f0e33cf938f4426743a712565720535474d3b49819ba9c98e32747f64a1",
+        "en:stage:final_report": "abaea0320cf25483fd8d5429777af49a1e70eee837972a6ea3e2eb043006898b",
+        "en:stage:followup_files": "7688ddcccf1714cf34ed0fb75a1a5bb67eee80141e0c41ef9925acd6827b7afe",
+        "en:stage:review_modules": "244ec7371b8c7aae64d04491cfbc05cb6443651598f14d875731314a0efa624d",
+        "en:stage:select_files": "e71bffaae13c53b1d2f15b8528b35ce27d549f29c780db7d357076b5867889fe",
         "zh-CN:project.deep.final_report": "425cf437d0a9dbcbeca88fd0216ffbda04ecc68363201dd524ed03b918ff0a13",
         "zh-CN:project.deep.followup_files": "71059a47f65980e3c76c9f993a600847ebd60eea6b4aa964d338d58bf6b60f8a",
         "zh-CN:project.deep.review_modules": "741fd2db202374486aff05428bd02c2ff382446d85c88d70460fe14bfc4b2079",
         "zh-CN:project.deep.review_note": "b2dd6526644d83df93d6c6f2977605dccfbf47a1b820ef4b4f62f1104c6a99f0",
         "zh-CN:project.deep.select_files": "c751ccc56ab96ac221ddb2bd562a1749a4c795e60cc04c36efae2a5391ed1e9e",
-        "zh-CN:project.deep.system": "9ca200a1f1c0321471a575ae3a2756a945b9659f8c6189988d2fd36a332276ce",
-        "zh-CN:stage:final_report": "3cfcdc8fd4fb308ccc6e568712dd8c472917f5d1c40296dee82a3c22a7fd04d2",
-        "zh-CN:stage:followup_files": "9e7be03809f0b53c1fa08e01fdb1e523b0efcc2908c4f2d81bf4f2da591a1be0",
-        "zh-CN:stage:review_modules": "23f2a48386a89f6721d26ddd9f1652c4fe467b8e749a60e3b20cb51a7651a640",
-        "zh-CN:stage:select_files": "9e098e5a034c80202dc973af6a87905a077e8d783ce7b3a59420a812c356a196"
+        "zh-CN:project.deep.system": "ba2a0a0926f8cd48e6b80fed53c62dbc11387996d3e65cf223b15043e2ca6743",
+        "zh-CN:stage:final_report": "7a135a39f456f42a5b90256c89226949763a6b49a1422e9d07aebf35e111d1db",
+        "zh-CN:stage:followup_files": "e41f7e81818d848d1b736ef9444251e7f31af5a16397e605443ac25c3715c7a3",
+        "zh-CN:stage:review_modules": "212b6e66b583706c6af988fc832722f6bb0dceb127003e4f9733591c1f6f799a",
+        "zh-CN:stage:select_files": "25f7e7ad688047199df8a28be14bc34622b43f6315b51012592c1d95bbad0acc"
       },
       "tool_schema_sha256": null
     },
@@ -316,7 +316,7 @@
     },
     {
       "bundle_id": "study_chat.agent_tools",
-      "bundle_version": "careerpilot-agent-tools-v3",
+      "bundle_version": "interviewbuddy-agent-tools-v3",
       "category": "tool_schema",
       "description": "Study chat native tool suite combining visual cards and bounded ReAct workspace evidence tools.",
       "eval_gates": [
@@ -331,18 +331,18 @@
     },
     {
       "bundle_id": "study_chat.intent_router",
-      "bundle_version": "careerpilot-intent-router-v1.1",
+      "bundle_version": "interviewbuddy-intent-router-v1.1",
       "category": "router",
       "description": "Three-tier hybrid intent router prompt, output schema, and shared frontend/backend rules.",
       "eval_gates": [
         "routing_b2_eval",
         "auto_quality"
       ],
-      "bundle_sha256": "8a6194714658c69b7f8b36661f50c64b95756b9ae11f10224e37b96ff8deb68c",
+      "bundle_sha256": "ba52d4b46791cfa103dfa8c06c3212884e313d0a9ff8afe96296a385be63ca57",
       "prompt_hashes": {
-        "flash_system": "c23ae01ecebc36d8b0be8e65773554930e3da905044d905aff5d636e0e0364f2",
+        "flash_system": "f87576deb0d78932e66c9a5c83a1200b31c01b2cfed668ceb34fece6fafe77b6",
         "output_schema": "112e6198108eb54828b4ff56ac5c6e6c3218feb9a6cf640bf0a903c4225128bf",
-        "shared_rules": "173c317e584f5f302134c6d600fd40b041ffb2379d8d9520510dd780b6c2648b"
+        "shared_rules": "e7991b398fcfec65b38982b03f064873a91af9e8869398778729819f35595de2"
       },
       "tool_schema_sha256": null
     },
@@ -447,7 +447,7 @@
     },
     {
       "bundle_id": "study_chat.visual_tools",
-      "bundle_version": "careerpilot-visual-tools-v4",
+      "bundle_version": "interviewbuddy-visual-tools-v4",
       "category": "tool_schema",
       "description": "11 declarative visual teaching tool OpenAI function schemas and guidance.",
       "eval_gates": [

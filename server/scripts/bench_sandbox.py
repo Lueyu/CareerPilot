@@ -183,7 +183,7 @@ async def _count_labeled_containers(
 ) -> int:
     if not sandbox.is_available:
         return 0
-    args = ["ps", "-aq", "--filter", "label=careerpilot.sandbox=true"]
+    args = ["ps", "-aq", "--filter", "label=interviewbuddy.sandbox=true"]
     if container_name:
         args.extend(["--filter", f"name=^{container_name}$"])
     rc, out, _ = await sandbox._run_subproc(

@@ -82,7 +82,7 @@ def _generate_simulator_followup(
         return f"请进一步补充刚才回答中的关键依据与边界条件（第 {turn_num} 轮追问）。"
 
     system_msg = (
-        "你是 CareerPilot 全栈测评系统的仿真用户（Simulated User）。"
+        "你是 InterviewBuddy 全栈测评系统的仿真用户（Simulated User）。"
         "请严格按照给定角色设定与当前对话上下文，用自然中文生成下一条简短、真实的用户追问（1-3句话，不扮演助手，不泄露测试指令）。"
         f"\n测试场景：{scenario.title}\n角色设定：{scenario.persona or '准备技术面试的工程师'}"
     )

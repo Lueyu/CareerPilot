@@ -91,7 +91,7 @@ async def test_record_span_sets_finished_at_and_duration_on_failed_autopilot_tra
         short_code="TR-AUTOPILOT-FAIL",
         workspace_id=test_workspace.id,
         kind="project_autopilot",
-        title="理解项目：CareerPilot",
+        title="理解项目：InterviewBuddy",
         status="RUNNING",
         duration_ms=0,
         started_at=started,

@@ -24,7 +24,7 @@ from app.models.public_auth import PublicAuthThrottle
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 _PLACEHOLDER_PREFIXES = (
     "changeme", "replaceme", "yourrandomsecret", "insecure", "example", "development",
-    "defaultsecret", "secretkey", "cpdevtoken", "careerpilotdev", "0123456789", "1234567890",
+    "defaultsecret", "secretkey", "ibdevtoken", "interviewbuddydev", "cpdevtoken", "careerpilotdev", "0123456789", "1234567890",
 )
 _HASH_WORKERS = CapacityLimiter(2)
 _DUMMY_PASSWORD_HASH = f"{'0' * 32}:{'0' * 64}"

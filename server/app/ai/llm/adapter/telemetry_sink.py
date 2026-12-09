@@ -8,7 +8,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-_EVAL_CONTEXT: ContextVar[bool] = ContextVar("careerpilot_eval_context", default=False)
+_EVAL_CONTEXT: ContextVar[bool] = ContextVar("interviewbuddy_eval_context", default=False)
 
 
 def current_eval_context() -> bool:

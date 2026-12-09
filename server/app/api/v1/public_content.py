@@ -431,7 +431,7 @@ async def publish_draft(
 
         # 5) PR
         title = f"content: {d.title}"
-        body = f"由 CareerPilot 发布\n\n- 内容: {d.title}\n- slug: {d.slug}\n- 草稿: {d.short_code}\n- 工作空间: {ws.slug}\n"
+        body = f"由 InterviewBuddy 发布\n\n- 内容: {d.title}\n- slug: {d.slug}\n- 草稿: {d.short_code}\n- 工作空间: {ws.slug}\n"
         pr = await publisher.create_pr(repo, branch, base_branch, title, body)
         if not dry_run:
             pub.pr_number = pr.get("number")

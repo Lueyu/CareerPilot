@@ -195,7 +195,7 @@ test("DevTelemetryPage renders KPIs, exam funnel, Zero-LLM insights, 4-layer Rep
     }
     if (u.pathname.endsWith("/ops/diagnostics/export")) {
       exportCalls.push(u.pathname + u.search);
-      return new Response("# CareerPilot 开发者遥测诊断导出包\n- TTFT P95: 920ms\n", {
+      return new Response("# InterviewBuddy 开发者遥测诊断导出包\n- TTFT P95: 920ms\n", {
         status: 200,
         headers: { "Content-Type": "text/markdown; charset=utf-8" },
       });
@@ -309,7 +309,7 @@ test("DevTelemetryPage renders KPIs, exam funnel, Zero-LLM insights, 4-layer Rep
     });
     assert.equal(exportCalls.length, 1);
     assert.match(exportCalls[0], /\/ops\/diagnostics\/export/);
-    assert.match(env.copiedTexts[0], /CareerPilot 开发者遥测诊断导出包/);
+    assert.match(env.copiedTexts[0], /InterviewBuddy 开发者遥测诊断导出包/);
 
     // Switch to View 2: 4-Layer Repro Inspector + User Disposal Tag + Agent Repro Bundle Builder
     await act(async () => {

@@ -1,4 +1,4 @@
--- CareerPilot v4.7 Unified Auth, OAuth 2.0 PKCE Identities & Throttles (Idempotent)
+-- InterviewBuddy v4.7 Unified Auth, OAuth 2.0 PKCE Identities & Throttles (Idempotent)
 
 CREATE TABLE IF NOT EXISTS auth_accounts (
     id SERIAL PRIMARY KEY,

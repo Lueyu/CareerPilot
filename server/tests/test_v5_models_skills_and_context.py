@@ -219,7 +219,7 @@ def test_three_layer_progressive_context_gating_and_kv_prefix_stability():
     ]
     plan_payload = {"deadline": "2027-01-15", "today": ["完成 2 题 RAG 检索专项练习", "复测混合召回"], "weekly_attainment": "3/5"}
     gap_payload = {"top_gaps": [{"domain": "eval", "gap": 1.4}, {"domain": "rag", "gap": 0.9}]}
-    dossier_payload = {"project": "CareerPilot", "summary": "FastAPI + pgvector + ReAct Agent 架构"}
+    dossier_payload = {"project": "InterviewBuddy", "summary": "FastAPI + pgvector + ReAct Agent 架构"}
     jd_payload = {"title": "高级 Agent 工程师", "requirements": ["精通 RAG 与 Tool Use"]}
     memories = [
         {"id": 1, "mtype": "LearningPreference", "tier": "long_term", "content": "偏好先给直觉再给数学公式", "score": 0.88},
@@ -231,7 +231,7 @@ def test_three_layer_progressive_context_gating_and_kv_prefix_stability():
 
     # 1. Single-question conceptual turn -> skips study_plan & unrelated project_dossier, caps memories to top-3 >= 0.62
     r_single = assemble_progressive_context(
-        base_system_prompt="You are CareerPilot coach.",
+        base_system_prompt="You are InterviewBuddy coach.",
         core_memories=core,
         route_role="coach",
         route_action="why",
@@ -253,7 +253,7 @@ def test_three_layer_progressive_context_gating_and_kv_prefix_stability():
 
     # 2. Planning turn -> injects study_plan_snapshot + competency_gap_summary, while keeping IDENTICAL Layer 0 prefix_sha256!
     r_plan = assemble_progressive_context(
-        base_system_prompt="You are CareerPilot coach.",
+        base_system_prompt="You are InterviewBuddy coach.",
         core_memories=core,
         route_role="coach",
         route_action="explain",
@@ -270,7 +270,7 @@ def test_three_layer_progressive_context_gating_and_kv_prefix_stability():
 
     # 3. Mock/Grill turn -> injects project_dossier + target_jd + pressure_directive, STILL skipping daily study calendar!
     r_grill = assemble_progressive_context(
-        base_system_prompt="You are CareerPilot coach.",
+        base_system_prompt="You are InterviewBuddy coach.",
         core_memories=core,
         route_role="interviewer",
         route_action="interview",
@@ -321,10 +321,10 @@ async def test_pressure_deterministic_routing_and_v5_coach_tools(db_session, tes
     study_sess = StudySession(workspace_id=test_workspace.id, title="Pressure Test", context={})
     proj = Project(
         workspace_id=test_workspace.id,
-        name="CareerPilot",
-        repo_url="https://github.com/example/careerpilot",
+        name="InterviewBuddy",
+        repo_url="https://github.com/example/interviewbuddy",
         owner="example",
-        repo="careerpilot",
+        repo="interviewbuddy",
         meta={"description": "AI Interview Coach"},
     )
     db_session.add_all([study_sess, proj])
@@ -362,8 +362,8 @@ async def test_pressure_deterministic_routing_and_v5_coach_tools(db_session, tes
     assert gap_out["status"] == "ok" and gap_out["total_domains"] >= 1
 
     dos_spec = registry["get_project_dossier"]
-    dos_out = await dos_spec.handler(db_session, ctx, dos_spec.args_model.model_validate({"query": "CareerPilot"}))
-    assert dos_out["status"] == "ok" and dos_out["count"] == 1 and dos_out["dossiers"][0]["name"] == "CareerPilot"
+    dos_out = await dos_spec.handler(db_session, ctx, dos_spec.args_model.model_validate({"query": "InterviewBuddy"}))
+    assert dos_out["status"] == "ok" and dos_out["count"] == 1 and dos_out["dossiers"][0]["name"] == "InterviewBuddy"
 
 
 @pytest.mark.asyncio

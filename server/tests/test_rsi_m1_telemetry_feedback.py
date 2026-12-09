@@ -141,10 +141,10 @@ async def test_m1_worker_metric_rollups_exposed_on_prometheus_scrape(db_session)
 
     payload, _ = await render_prometheus_metrics(db_session)
     text_out = payload.decode("utf-8")
-    assert "careerpilot_worker_llm_requests_total" in text_out
+    assert "interviewbuddy_worker_llm_requests_total" in text_out
     assert 'kind="assessment.score"' in text_out
-    assert "careerpilot_worker_llm_tokens_total" in text_out
-    assert "careerpilot_worker_llm_errors_total" in text_out
+    assert "interviewbuddy_worker_llm_tokens_total" in text_out
+    assert "interviewbuddy_worker_llm_errors_total" in text_out
     assert 'error_kind="timeout"' in text_out
 
 

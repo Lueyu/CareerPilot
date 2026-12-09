@@ -31,7 +31,7 @@ MemoryFactType = Literal[
 ]
 
 MEMORY_EXTRACT_SYSTEM = (
-    "你是 CareerPilot 的跨行业长期记忆结构化提取引擎（memory_extract_v2）。\n"
+    "你是 InterviewBuddy 的跨行业长期记忆结构化提取引擎（memory_extract_v2）。\n"
     "你的任务是从单轮用户发言中识别【值得跨会话长期保留】的个人稳定事实，覆盖任意行业与口语表达"
     "（技术研发、金融量化、医疗临床、法律合规、供应链、产品运营、硬件制造、学术研究等）。\n\n"
     "## 提取规则\n"

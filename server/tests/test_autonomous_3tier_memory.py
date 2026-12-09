@@ -34,7 +34,7 @@ def _sse_body(reply_text: str) -> Body:
 
 def test_deterministic_extractor_captures_developer_identity_standing_rule_and_working_focus():
     text = (
-        "我是王猎宇，CareerPilot 这个系统的开发者。"
+        "我是王猎宇，InterviewBuddy 这个系统的开发者。"
         "最近两周我在重点重构记忆库和面经导入链路。"
         "以后回答直接给架构结论，少说客套。"
     )
@@ -55,7 +55,7 @@ async def test_autonomous_write_tiers_ttl_auto_promote_and_rollback(db_session, 
         db_session,
         test_workspace.id,
         mtype="Identity",
-        content="用户名为王猎宇，是 CareerPilot 系统的开发者",
+        content="用户名为王猎宇，是 InterviewBuddy 系统的开发者",
         source="AI_AUTO",
         embed=False,
     )
@@ -71,7 +71,7 @@ async def test_autonomous_write_tiers_ttl_auto_promote_and_rollback(db_session, 
         db_session,
         test_workspace.id,
         mtype="Identity",
-        content="用户名为王猎宇，是 CareerPilot 的架构师与作者",
+        content="用户名为王猎宇，是 InterviewBuddy 的架构师与作者",
         source="AI_AUTO",
         embed=False,
     )
@@ -221,7 +221,7 @@ async def test_agent_memory_tools_save_update_forget(db_session, test_workspace)
     save_spec = reg["memory_save"]
     args = save_spec.args_model.model_validate(
         {
-            "content": "用户名为王猎宇，是 CareerPilot 系统的开发者",
+            "content": "用户名为王猎宇，是 InterviewBuddy 系统的开发者",
             "mtype": "Identity",
             "tier": "core",
             "reason": "用户明确自我介绍",
@@ -235,7 +235,7 @@ async def test_agent_memory_tools_save_update_forget(db_session, test_workspace)
 
     upd_spec = reg["memory_update"]
     upd_args = upd_spec.args_model.model_validate(
-        {"memory_id": mem_id, "content": "用户名为王猎宇，是 CareerPilot 的核心开发者与架构负责人"}
+        {"memory_id": mem_id, "content": "用户名为王猎宇，是 InterviewBuddy 的核心开发者与架构负责人"}
     )
     upd_out = await upd_spec.handler(db_session, ctx, upd_args)
     assert upd_out["ok"] is True

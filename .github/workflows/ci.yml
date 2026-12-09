@@ -1,4 +1,4 @@
-# CareerPilot CI gate — KNOWN_ISSUES F3 (Wave 0-A, zero-exemption full gate).
+# InterviewBuddy CI gate — KNOWN_ISSUES F3 (Wave 0-A, zero-exemption full gate).
 #
 # Gate contract (2026-11-30, post-Wave 1 alignment):
 #   REQUIRED   backend: full isolated pytest suite (`run_isolated_tests.py tests`)
@@ -106,8 +106,8 @@ jobs:
                   pass
           "
           mkdir -p "$HOME/.cache/fastembed"
-          echo "CAREERPILOT_FASTEMBED_CACHE=$HOME/.cache/fastembed" >> "$GITHUB_ENV"
-          CAREERPILOT_FASTEMBED_CACHE="$HOME/.cache/fastembed" python -m app.scripts.preload_rag_models
+          echo "INTERVIEWBUDDY_FASTEMBED_CACHE=$HOME/.cache/fastembed" >> "$GITHUB_ENV"
+          INTERVIEWBUDDY_FASTEMBED_CACHE="$HOME/.cache/fastembed" python -m app.scripts.preload_rag_models
       - name: Isolated backend tests (100% suite, zero exemptions)
         env:
           LLM_PROVIDER: ""

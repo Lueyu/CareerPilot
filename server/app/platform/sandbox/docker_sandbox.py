@@ -160,7 +160,7 @@ class DockerSandbox:
         )
 
     async def reap_labeled_containers(self, *, name_prefix: str | None = None) -> int:
-        """清理所有带有 careerpilot.sandbox=true 标签的残留容器。"""
+        """清理所有带有 interviewbuddy.sandbox=true 标签的残留容器。"""
         if not self.is_available:
             probe = await self.probe()
             if not probe["docker_available"]:

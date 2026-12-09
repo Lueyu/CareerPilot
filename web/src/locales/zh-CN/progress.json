@@ -404,7 +404,7 @@
   "learningHelpSimplify": "解释得更简单",
   "learningHelpSimplifyAnswer": "把「证据驱动评估」讲得简单一点：就像体检报告——不是靠感觉说你健康，而是量血压、测血糖，用数据说话。你的每次诊断、面经、实践就是一次\"体检项目\"。",
   "learningHelpAnalogy": "换个类比",
-  "learningHelpAnalogyAnswer": "CareerPilot 像一个懂行的健身教练：先测你的力量基线（独立诊断），再按短板安排训练（学习任务），隔几天复测确认进步（1/3/7 天复测），最后把你的训练记录整理成简历素材（职业资产）。",
+  "learningHelpAnalogyAnswer": "InterviewBuddy 像一个懂行的健身教练：先测你的力量基线（独立诊断），再按短板安排训练（学习任务），隔几天复测确认进步（1/3/7 天复测），最后把你的训练记录整理成简历素材（职业资产）。",
   "learningHelpStillConfused": "我还是没理解",
   "learningHelpStillConfusedAnswer": "没关系，可以把具体困惑发给我，我会换一个角度重新讲解，或直接生成一道例题带你过一遍。请在具体任务中使用学习帮助。",
   "learningHelpDiagram": "画流程图",

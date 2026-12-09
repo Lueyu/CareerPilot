@@ -1,5 +1,5 @@
 [Unit]
-Description=Run the CareerPilot public beta backup daily
+Description=Run the InterviewBuddy public beta backup daily
 
 [Timer]
 OnCalendar=*-*-* 03:00:00 Asia/Shanghai

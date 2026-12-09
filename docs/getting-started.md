@@ -1,4 +1,4 @@
-# 第一次运行 CareerPilot
+# 第一次运行 InterviewBuddy
 
 准备Git、Python3.12和带Compose v2的Docker，Windows/macOS可使用Docker Desktop。以下python指专用Python环境的解释器。本流程只用于全新PG卷；已有个人.env、PG角色、密码和数据应保留，旧弱凭据由操作者在维护窗口迁移。
 
@@ -7,8 +7,8 @@
 在新目录下载代码并安装初始化器依赖：
 
 ```shell
-git clone https://github.com/Lueyu/CareerPilot.git
-cd CareerPilot
+git clone https://github.com/Lueyu/InterviewBuddy.git
+cd InterviewBuddy
 python -m pip install pydantic-settings sqlalchemy cryptography
 python server/personal_credentials.py init --output personal/runtime/personal.env
 ```

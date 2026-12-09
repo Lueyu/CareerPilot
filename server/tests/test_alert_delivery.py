@@ -132,7 +132,7 @@ async def test_actual_tls_accept_concurrent_dedup_restart_and_one_recovery(alert
         await alerts.deliver(alert_db, cfg, 'heartbeat')
         assert len(sink.messages) == 2
         mails = [BytesParser(policy=policy.default).parsebytes(raw) for raw in sink.messages]
-        assert [str(mail['Subject']) for mail in mails] == ['CareerPilot ALERT heartbeat', 'CareerPilot RECOVERY heartbeat']
+        assert [str(mail['Subject']) for mail in mails] == ['InterviewBuddy ALERT heartbeat', 'InterviewBuddy RECOVERY heartbeat']
         assert all(mail['To'] == 'capture@example.invalid' and mail['Message-ID'] for mail in mails)
         assert 'smtp_password' not in ''.join(mail.get_content() for mail in mails)
 

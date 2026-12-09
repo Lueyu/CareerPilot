@@ -10,7 +10,7 @@ Verifies:
 - Unauthenticated GET /metrics -> 401
 - Standard user cookie -> 403 DEVELOPER_TIER_REQUIRED
 - Developer user (cookie + Bearer token) -> 200, Cache-Control: no-store, exact non-zero worker metrics
-- Owner PAT -> 200, identical non-zero worker metrics, zero double-counting in web `careerpilot_llm_*`
+- Owner PAT -> 200, identical non-zero worker metrics, zero double-counting in web `interviewbuddy_llm_*`
 - Revoked developer token -> 403 DEV_TOKEN_REVOKED (and purged developer cookie -> 401)
 """
 from __future__ import annotations
@@ -108,7 +108,7 @@ async def main() -> None:
             cache_savings_cny=0.0006,
         )
         web_samples = [
-            s for metric in LLM_REQUESTS_TOTAL.collect() for s in metric.samples if s.name == "careerpilot_llm_requests_total"
+            s for metric in LLM_REQUESTS_TOTAL.collect() for s in metric.samples if s.name == "interviewbuddy_llm_requests_total"
         ]
         if web_samples:
             raise RuntimeError(f"Expected 0 web-counter increments inside worker, got {web_samples}")
@@ -156,7 +156,7 @@ def _assert_expected_worker_metrics(samples: dict[str, list[dict[str, Any]]]) ->
     observed = {
         "requests_assessment_grade_ok": _find_sample(
             samples,
-            "careerpilot_worker_llm_requests_total",
+            "interviewbuddy_worker_llm_requests_total",
             provider="deepseek",
             model="deepseek-chat",
             kind="assessment_grade",
@@ -164,7 +164,7 @@ def _assert_expected_worker_metrics(samples: dict[str, list[dict[str, Any]]]) ->
         ),
         "requests_assessment_grade_error": _find_sample(
             samples,
-            "careerpilot_worker_llm_requests_total",
+            "interviewbuddy_worker_llm_requests_total",
             provider="deepseek",
             model="deepseek-chat",
             kind="assessment_grade",
@@ -172,7 +172,7 @@ def _assert_expected_worker_metrics(samples: dict[str, list[dict[str, Any]]]) ->
         ),
         "requests_project_analysis_ok": _find_sample(
             samples,
-            "careerpilot_worker_llm_requests_total",
+            "interviewbuddy_worker_llm_requests_total",
             provider="deepseek",
             model="deepseek-chat",
             kind="project_analysis",
@@ -180,7 +180,7 @@ def _assert_expected_worker_metrics(samples: dict[str, list[dict[str, Any]]]) ->
         ),
         "requests_knowledge_index_ok": _find_sample(
             samples,
-            "careerpilot_worker_llm_requests_total",
+            "interviewbuddy_worker_llm_requests_total",
             provider="zhipu",
             model="glm-4-flash",
             kind="knowledge_index",
@@ -188,83 +188,83 @@ def _assert_expected_worker_metrics(samples: dict[str, list[dict[str, Any]]]) ->
         ),
         "tokens_deepseek_prompt": _find_sample(
             samples,
-            "careerpilot_worker_llm_tokens_total",
+            "interviewbuddy_worker_llm_tokens_total",
             provider="deepseek",
             model="deepseek-chat",
             token_type="prompt",
         ),
         "tokens_deepseek_completion": _find_sample(
             samples,
-            "careerpilot_worker_llm_tokens_total",
+            "interviewbuddy_worker_llm_tokens_total",
             provider="deepseek",
             model="deepseek-chat",
             token_type="completion",
         ),
         "tokens_deepseek_cached": _find_sample(
             samples,
-            "careerpilot_worker_llm_tokens_total",
+            "interviewbuddy_worker_llm_tokens_total",
             provider="deepseek",
             model="deepseek-chat",
             token_type="cached",
         ),
         "tokens_zhipu_prompt": _find_sample(
             samples,
-            "careerpilot_worker_llm_tokens_total",
+            "interviewbuddy_worker_llm_tokens_total",
             provider="zhipu",
             model="glm-4-flash",
             token_type="prompt",
         ),
         "duration_ms_sum_deepseek": _find_sample(
             samples,
-            "careerpilot_worker_llm_duration_ms_sum",
+            "interviewbuddy_worker_llm_duration_ms_sum",
             provider="deepseek",
             model="deepseek-chat",
         ),
         "duration_ms_sum_zhipu": _find_sample(
             samples,
-            "careerpilot_worker_llm_duration_ms_sum",
+            "interviewbuddy_worker_llm_duration_ms_sum",
             provider="zhipu",
             model="glm-4-flash",
         ),
         "ttft_ms_sum_deepseek": _find_sample(
             samples,
-            "careerpilot_worker_llm_ttft_ms_sum",
+            "interviewbuddy_worker_llm_ttft_ms_sum",
             provider="deepseek",
             model="deepseek-chat",
         ),
         "ttft_count_deepseek": _find_sample(
             samples,
-            "careerpilot_worker_llm_ttft_count",
+            "interviewbuddy_worker_llm_ttft_count",
             provider="deepseek",
             model="deepseek-chat",
         ),
         "ttft_ms_sum_zhipu": _find_sample(
             samples,
-            "careerpilot_worker_llm_ttft_ms_sum",
+            "interviewbuddy_worker_llm_ttft_ms_sum",
             provider="zhipu",
             model="glm-4-flash",
         ),
         "ttft_count_zhipu": _find_sample(
             samples,
-            "careerpilot_worker_llm_ttft_count",
+            "interviewbuddy_worker_llm_ttft_count",
             provider="zhipu",
             model="glm-4-flash",
         ),
         "errors_deepseek_timeout": _find_sample(
             samples,
-            "careerpilot_worker_llm_errors_total",
+            "interviewbuddy_worker_llm_errors_total",
             provider="deepseek",
             error_kind="timeout",
         ),
         "cache_savings_cny_deepseek": _find_sample(
             samples,
-            "careerpilot_worker_llm_cache_savings_cny_total",
+            "interviewbuddy_worker_llm_cache_savings_cny_total",
             provider="deepseek",
             model="deepseek-chat",
         ),
         "cache_savings_cny_zhipu": _find_sample(
             samples,
-            "careerpilot_worker_llm_cache_savings_cny_total",
+            "interviewbuddy_worker_llm_cache_savings_cny_total",
             provider="zhipu",
             model="glm-4-flash",
         ),
@@ -288,14 +288,14 @@ def _assert_expected_worker_metrics(samples: dict[str, list[dict[str, Any]]]) ->
     assert abs(observed["cache_savings_cny_deepseek"] - 0.0072) < 1e-9
     assert abs(observed["cache_savings_cny_zhipu"] - 0.0006) < 1e-9
 
-    web_llm_samples = samples.get("careerpilot_llm_requests_total", [])
+    web_llm_samples = samples.get("interviewbuddy_llm_requests_total", [])
     assert len(web_llm_samples) == 0, f"Expected zero web LLM samples (no double counting), got {web_llm_samples}"
     return observed
 
 
 async def _prepare_isolated_db(base_database_url: str, owner_pat: str) -> tuple[str, str]:
     source = make_url(base_database_url)
-    db_name = f"careerpilot_g11_verify_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
+    db_name = f"interviewbuddy_g11_verify_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}_test"
     admin_dsn = source.set(database="postgres").render_as_string(hide_password=False).replace("+asyncpg", "")
     conn = await asyncpg.connect(admin_dsn)
     try:
@@ -345,7 +345,7 @@ async def run_verification(
     base_database_url: str | None = None,
     output_path: Path | None = DEFAULT_RECEIPT_PATH,
 ) -> dict[str, Any]:
-    base_url = base_database_url or os.environ.get("DATABASE_URL") or os.environ.get("CAREERPILOT_TEST_DATABASE_URL")
+    base_url = base_database_url or os.environ.get("DATABASE_URL") or os.environ.get("INTERVIEWBUDDY_TEST_DATABASE_URL")
     if not base_url:
         raise RuntimeError("DATABASE_URL must be set to a PostgreSQL 16 connection URL")
 

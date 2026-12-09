@@ -2,6 +2,7 @@ x-backend-build: &backend-build ./server
 x-backend-environment: &backend-environment
   DATABASE_URL: postgresql+asyncpg://careerpilot:${POSTGRES_PASSWORD:?initialize a private environment file first}@postgres:5432/careerpilot
   API_TOKEN: ${API_TOKEN:?initialize a private environment file first}
+  INTERVIEWBUDDY_SECRETS_KEY: ${INTERVIEWBUDDY_SECRETS_KEY:-}
   CAREERPILOT_SECRETS_KEY: ${CAREERPILOT_SECRETS_KEY:-}
   DEFAULT_WORKSPACE_SLUG: ${DEFAULT_WORKSPACE_SLUG:-personal}
   LLM_PROVIDER: ${LLM_PROVIDER:-}
@@ -9,7 +10,7 @@ x-backend-environment: &backend-environment
   LLM_BASE_URL: ${LLM_BASE_URL:-}
   LLM_MODEL: ${LLM_MODEL:-}
   GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-  PORTAL_TARGET_REPO: ${PORTAL_TARGET_REPO:-Lueyu/agent-interview}
+  PORTAL_TARGET_REPO: ${PORTAL_TARGET_REPO:-Lueyu/InterviewBuddy}
   PORTAL_BASE_BRANCH: ${PORTAL_BASE_BRANCH:-master}
   PORTAL_CONTENT_DIR: ${PORTAL_CONTENT_DIR:-portal/content}
   PORTAL_AUTO_MERGE: ${PORTAL_AUTO_MERGE:-false}
@@ -22,7 +23,7 @@ services:
 
   postgres:
     image: pgvector/pgvector:pg16
-    container_name: careerpilot-db
+    container_name: interviewbuddy-db
     environment:
       POSTGRES_USER: careerpilot
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?initialize a private environment file first}
@@ -42,7 +43,7 @@ services:
 
   server:
     build: *backend-build
-    container_name: careerpilot-api
+    container_name: interviewbuddy-api
     volumes:
       - ./web/src/data/bank.json:/web/src/data/bank.json:ro
     environment:
@@ -72,7 +73,7 @@ services:
 
   worker:
     build: *backend-build
-    container_name: careerpilot-worker
+    container_name: interviewbuddy-worker
     environment: *backend-environment
     command: ["python", "-m", "app.entrypoints.workers.project_worker"]
     stop_grace_period: 35s
@@ -87,7 +88,7 @@ services:
       dockerfile: web/Dockerfile
       args:
         VITE_API_BASE: /api/v1
-    container_name: careerpilot-web
+    container_name: interviewbuddy-web
     volumes:
       - ./web/nginx.local.conf:/etc/nginx/conf.d/default.conf:ro
     ports:

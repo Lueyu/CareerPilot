@@ -43,7 +43,7 @@ def main_worktree():
     first, _, _ = git("worktree", "list", "--porcelain", "-z", cwd=CHECKOUT).partition("\0")
     root = Path(first.removeprefix("worktree ")).resolve(strict=True)
     if Path(git("rev-parse", "--show-toplevel", cwd=root)).resolve() != root:
-        raise ValueError("The main CareerPilot checkout is unavailable.")
+        raise ValueError("The main InterviewBuddy checkout is unavailable.")
     return root
 
 
@@ -617,7 +617,7 @@ def stage_publication(db, row, state, directory, tree, repo):
     if not isinstance(binding, dict) or not binding:
         raise ValueError("The project verifier did not return a delivery binding.")
     delivery = dict(binding)
-    if project == "careerpilot":
+    if project in ("careerpilot", "interviewbuddy"):
         delivery["strict_receipt"] = accepted_attempt(directory, tree, state, repo)
     if (directory / "change.patch").read_bytes() != patch or candidate_patch(tree, state, repo) != patch:
         raise ValueError("The candidate changed during delivery verification.")
@@ -650,7 +650,7 @@ def publish_task(db, row, repo, directory, claimed_at):
 def record_dev_delivery(db, row, state, args, repo, directory):
     if state["permissions"] != "verified-pr-to-dev":
         raise ValueError("Run claim --dev as the current owner before recording a dev delivery.")
-    slug = {"careerpilot": "Lueyu/CareerPilot", "squabble": "Lueyu/squabble"}.get(state["project"].casefold())
+    slug = {"careerpilot": "Lueyu/InterviewBuddy", "interviewbuddy": "Lueyu/InterviewBuddy", "squabble": "Lueyu/squabble"}.get(state["project"].casefold())
     match = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/pull/([1-9][0-9]*)", args.pr)
     if not slug or not match or match[1].casefold() != slug.casefold():
         raise ValueError("The pull request must belong to the approved project's GitHub repository.")

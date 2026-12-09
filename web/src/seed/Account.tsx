@@ -118,7 +118,7 @@ export default function Account({ onStart, onFinish }: { onStart: () => void; on
 
   return (
     <section className="card account-card" aria-labelledby={titleId}>
-      <h2 id={titleId}>{mode === 'register' ? t('registered.createCareerPilotAccount') : mode === 'recover' ? t('registered.recoverCareerPilotAccount') : t('registered.loginToCareerPilot')}</h2>
+      <h2 id={titleId}>{mode === 'register' ? t('registered.createInterviewBuddyAccount') : mode === 'recover' ? t('registered.recoverInterviewBuddyAccount') : t('registered.loginToInterviewBuddy')}</h2>
       <div className="account-modes" role="group" aria-label={t('registered.accountActions')}>
         {modes.map(({ mode: candidate, labelKey }) => (
           <button

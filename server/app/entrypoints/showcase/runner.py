@@ -18,7 +18,7 @@ from app.entrypoints.showcase.study import seed_study
 from app.entrypoints.showcase.training import seed_training
 
 SLUG = "linzhou"
-OWNER_EMAIL = "linzhou@careerpilot.invalid"
+OWNER_EMAIL = "linzhou@interviewbuddy.invalid"
 
 ROLES = (
     ("知识平台 · AI 应用后端工程师", "AI 应用后端工程师", 13,

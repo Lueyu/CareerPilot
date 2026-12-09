@@ -1,4 +1,4 @@
-# CareerPilot 全栈评测与仿真中心 (`scripts/eval/`)
+# InterviewBuddy 全栈评测与仿真中心 (`scripts/eval/`)
 
 所有全栈离线门禁、12 域 307 端到端场景、100% 前端真实点击闭环、轨道二视觉审计，以及 50 正交动态非合作 Persona 用户仿真与归纳式 Error Analysis，全部统一归拢在本目录中，按职责分为 5 层清晰子包。
 

@@ -277,7 +277,7 @@ async def test_f1_real_subprocess_kill9_zero_double_pay(db_session, test_workspa
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
 
-    test_db_url = os.environ.get("CAREERPILOT_TEST_DATABASE_URL") or os.environ["DATABASE_URL"]
+    test_db_url = os.environ.get("INTERVIEWBUDDY_TEST_DATABASE_URL") or os.environ["DATABASE_URL"]
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setenv("LLM_MODEL", "fixture-f1-model")
     monkeypatch.setenv("LLM_API_KEY", "fixture-not-a-live-key")
@@ -311,7 +311,7 @@ async def test_f1_real_subprocess_kill9_zero_double_pay(db_session, test_workspa
         child_env = {
             **os.environ,
             "DATABASE_URL": test_db_url,
-            "CAREERPILOT_TEST_DATABASE_URL": test_db_url,
+            "INTERVIEWBUDDY_TEST_DATABASE_URL": test_db_url,
             "LLM_PROVIDER": "openai",
             "LLM_MODEL": "fixture-f1-model",
             "LLM_API_KEY": "fixture-not-a-live-key",
@@ -329,7 +329,7 @@ async def test_f1_real_subprocess_kill9_zero_double_pay(db_session, test_workspa
             "get_settings.cache_clear()\n"
             "from app.domains.assessment import jobs, worker\n"
             "async def main():\n"
-            "    eng = create_async_engine(os.environ['CAREERPILOT_TEST_DATABASE_URL'], poolclass=NullPool)\n"
+            "    eng = create_async_engine(os.environ['INTERVIEWBUDDY_TEST_DATABASE_URL'], poolclass=NullPool)\n"
             "    fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)\n"
             "    try:\n"
             "        orig_complete = jobs.complete_step\n"
@@ -392,7 +392,7 @@ async def test_f1_real_subprocess_kill9_zero_double_pay(db_session, test_workspa
             "get_settings.cache_clear()\n"
             "from app.domains.assessment import jobs, worker\n"
             "async def main():\n"
-            "    eng = create_async_engine(os.environ['CAREERPILOT_TEST_DATABASE_URL'], poolclass=NullPool)\n"
+            "    eng = create_async_engine(os.environ['INTERVIEWBUDDY_TEST_DATABASE_URL'], poolclass=NullPool)\n"
             "    fac = async_sessionmaker(eng, expire_on_commit=False, autoflush=False)\n"
             "    try:\n"
             "        async with fac() as session:\n"

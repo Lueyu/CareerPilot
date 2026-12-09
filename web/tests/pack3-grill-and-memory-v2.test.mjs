@@ -19,8 +19,8 @@ function collectText(node) {
 
 test("chatPromptLink forwards optional project_id and import_id query params cleanly", () => {
   assert.equal(
-    chatPromptLink("/grill CareerPilot", { projectId: 7 }),
-    "/chat?prompt=%2Fgrill+CareerPilot&project_id=7",
+    chatPromptLink("/grill InterviewBuddy", { projectId: 7 }),
+    "/chat?prompt=%2Fgrill+InterviewBuddy&project_id=7",
   );
   assert.equal(
     chatPromptLink("/grill 字节面经", { importId: 12 }),
@@ -38,7 +38,7 @@ test("GrillProgressBar renders AI Agent 3-layer project stepper and interview-ex
           target: "project",
           rubric_pack_id: "tech_ai_agent",
           rubric_pack_label_zh: "AI Agent 社招 · 三层法",
-          project_name: "CareerPilot",
+          project_name: "InterviewBuddy",
           current_stage_index: 1,
           stalled_this_turn: true,
           stages: [
@@ -53,7 +53,7 @@ test("GrillProgressBar renders AI Agent 3-layer project stepper and interview-ex
   });
   const projText = collectText(projTree.toJSON());
   assert.match(projText, /GRILL · 项目深挖/);
-  assert.match(projText, /CareerPilot/);
+  assert.match(projText, /InterviewBuddy/);
   assert.match(projText, /AI Agent 社招 · 三层法/);
   assert.match(projText, /已触发图示\/代码拆解与复测/);
   assert.match(projText, /1\. 功能层/);

@@ -45,7 +45,7 @@ class FailureCode(StrEnum):
 
 MAX_COUNT = 2**31 - 1
 _counts = dict.fromkeys(FailureCode, 0)
-_log = logging.getLogger('careerpilot.failures')
+_log = logging.getLogger('interviewbuddy.failures')
 
 
 def record_failure(code: FailureCode) -> None:
