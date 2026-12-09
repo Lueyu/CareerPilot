@@ -212,11 +212,19 @@ def _matches_language(episode: _EpisodeOutput, language: PodcastLanguage) -> boo
     )
 
 
+def _strip_json_fence(content: str | None) -> str | None:
+    if not isinstance(content, str):
+        return content
+    text = content.strip()
+    fence = re.fullmatch(r"```(?:json)?\s*\n?(.*?)\n?```", text, re.S | re.I)
+    return fence.group(1).strip() if fence else text
+
+
 def _read_drafts(
     content: str | None, series: bool, allowed_urls: list[str], language: PodcastLanguage
 ) -> list[PodcastScript]:
     try:
-        batch = _DraftOutput.model_validate_json(content)
+        batch = _DraftOutput.model_validate_json(_strip_json_fence(content))
     except (TypeError, ValidationError):
         raise PodcastScriptError("模型没有返回完整的播客讲稿，请重试。") from None
 
@@ -286,6 +294,7 @@ async def make_scripts(
 
     ws_override: dict | None = None
     global_override: dict | None = None
+    is_owner_workspace = True
     allow_owner_llm = True
     shared_limit_cny: str | None = None
     try:
@@ -315,12 +324,14 @@ async def make_scripts(
                     select(AuthAccount).where(AuthAccount.workspace_id == workspace_id)
                 )
             if acct_row is not None and not acct_row.is_owner:
+                is_owner_workspace = False
                 allow_owner_llm = False
                 sharing_row = await session.get(AppSetting, "llm_sharing")
                 if sharing_row is not None and isinstance(sharing_row.value, dict) and bool(sharing_row.value.get("enabled")):
                     allow_owner_llm = True
                     shared_limit_cny = str(sharing_row.value.get("per_workspace_daily_limit_cny") or "5")
             elif ws_row is not None and ws_row.slug.startswith("u-"):
+                is_owner_workspace = False
                 allow_owner_llm = False
 
         if ws_override is None and allow_owner_llm:
@@ -343,6 +354,34 @@ async def make_scripts(
             config = {**config, "source": "shared", "daily_limit_cny": shared_limit_cny}
     else:
         config = {"provider": "", "api_key": "", "base_url": "", "model": "", "source": "none"}
+
+    # Fallback to v5 Model Registry when no legacy per-workspace override was set.
+    if (
+        isinstance(session, AsyncSession)
+        and ws_override is None
+        and not all(str(config.get(field) or "").strip() for field in ("provider", "api_key", "base_url", "model"))
+    ):
+        try:
+            from app.ai.llm.model_registry import resolve_effective_llm_config
+
+            v5_cfg = await resolve_effective_llm_config(
+                workspace_id,
+                slot="primary",
+                is_owner=is_owner_workspace,
+                session=session,
+            )
+            v5_source = str((v5_cfg or {}).get("source") or "")
+            if (
+                isinstance(v5_cfg, dict)
+                and all(str(v5_cfg.get(field) or "").strip() for field in ("provider", "api_key", "base_url", "model"))
+                and (v5_source == "byok" or is_owner_workspace or allow_owner_llm)
+            ):
+                config = {**config, **{k: v for k, v in v5_cfg.items() if v is not None}}
+                if not is_owner_workspace and v5_source != "byok" and shared_limit_cny is not None:
+                    config = {**config, "source": "shared", "daily_limit_cny": shared_limit_cny}
+        except SQLAlchemyError:
+            raise PodcastScriptError("无法读取模型配置，请重试。") from None
+
     if not all(str(config.get(field) or "").strip() for field in ("provider", "api_key", "base_url", "model")):
         raise PodcastScriptError("请先在 CareerPilot 设置里配置可用的语言模型。")
 
