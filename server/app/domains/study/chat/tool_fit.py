@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import hashlib
 import json
 from typing import Any, Callable
 
@@ -9,6 +10,50 @@ from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
 from app.domains.study.chat.capacity import select_turn_tool_flags
 from app.domains.study.chat.channels import _messages_tokens, fit_messages
 from app.platform.i18n.core import Locale
+
+LAYER2_PULL_TOOL_NAMES: tuple[str, ...] = (
+    "get_study_plan_status",
+    "get_competency_gaps",
+    "get_project_dossier",
+    "search_bank",
+    "search_knowledge",
+    "search_code",
+    "read_file_lines",
+    "get_user_memory",
+    "list_recent_exams",
+    "get_exam_detail",
+)
+
+
+def _count_tok(text: str, *, provider: str | None = None, model: str | None = None) -> int:
+    clean = str(text or "").strip()
+    if not clean:
+        return 0
+    return int(DEFAULT_TOKEN_COUNTER.count_text(clean, provider=provider, model=model).tokens)
+
+
+def _classify_turn_profile(
+    *,
+    route_role: str,
+    route_action: str,
+    panel_intent: str | None,
+    active_skill: str | None,
+    project_relevant: bool,
+    has_explicit_attachments: bool,
+) -> str:
+    skill = str(active_skill or "").strip().lower()
+    panel = str(panel_intent or "").strip().lower()
+    action = str(route_action or "").strip().lower()
+    role = str(route_role or "").strip().lower()
+    if skill in ("plan", "benchmark") or panel in ("plan", "benchmark"):
+        return "planning"
+    if skill in ("grill", "mock") or role == "interviewer" or action == "interview":
+        return "interview_grill"
+    if skill in ("project", "star", "sysdesign", "postmortem", "resume") or project_relevant or role == "resume" or action in ("project", "improve"):
+        return "project_deep_dive"
+    if has_explicit_attachments or action in ("explain", "why", "how", "example", "simplify"):
+        return "single_question"
+    return "general_coaching"
 
 
 def new_fit_meta() -> dict[str, object]:
@@ -170,21 +215,14 @@ def refresh_prompt_assembly_snapshot(
     fit_meta: dict[str, object] | None = None,
     react_outcome: Any = None,
 ) -> dict[str, Any] | None:
-    """Compute an honest `prompt_assembly_snapshot` from the real fitted messages & tools."""
-    from app.ai.harness.context.progressive_assembler import (
-        DEFAULT_LAYER2_TOOLS,
-        assemble_progressive_context,
-    )
-
+    """Compute an honest `prompt_assembly_snapshot` directly from the real fitted wire messages & tools."""
     cfg = getattr(selected, "config", None) or {}
     provider = cfg.get("provider")
     model = cfg.get("model")
 
     sys_texts = [_extract_msg_text(m) for m in (messages or []) if isinstance(m, Mapping) and m.get("role") == "system"]
     full_system_raw = "\n\n".join(t for t in sys_texts if t)
-    base_instruction = str(turn.get("instruction") or "").strip() or full_system_raw
 
-    core_memories = [m for m in (turn.get("core_memories") or []) if isinstance(m, Mapping)]
     sources = turn.get("sources") if isinstance(turn.get("sources"), list) else []
     semantic_memories = _extract_semantic_memories_from_sources(sources)
 
@@ -232,61 +270,15 @@ def refresh_prompt_assembly_snapshot(
                 }
             )
 
-    dossier_val = (
-        turn.get("project_dossier_summary")
-        or request_data.get("project_dossier_summary")
-        or ctx.get("project_dossier_summary")
-    )
     proj_relevant = bool(
         turn.get("project_relevant")
         or turn.get("project_id") is not None
         or turn.get("nl_bound_project_id") is not None
     )
-
     att_list = coach.get("context_attachments")
     safe_attachments = att_list if isinstance(att_list, (list, tuple)) else ()
-    try:
-        prog = assemble_progressive_context(
-            base_system_prompt=base_instruction,
-            core_memories=core_memories,
-            tool_schemas_signature=tools_signature,
-            route_role=str(getattr(hd_obj, "role", None) or trace.get("agent_role") or trace.get("role") or "coach"),
-            route_action=str(getattr(hd_obj, "action", None) or turn.get("action") or "explain"),
-            panel_intent=str(getattr(hd_obj, "panel_intent", None) or "") or None,
-            active_skill=str(coach.get("active_skill") or "") or None,
-            skill_directive=str(turn_directives.get("active_skill_directive") or ""),
-            explicit_attachments=safe_attachments,
-            semantic_memories=semantic_memories,
-            study_plan_snapshot=ctx.get("study_plan_snapshot"),
-            project_dossier=dossier_val,
-            project_relevant=proj_relevant,
-            pressure_directive=coach.get("pressure_directive"),
-            layer2_available_tools=[name for name in DEFAULT_LAYER2_TOOLS if name in active_tool_name_set],
-            layer2_tool_pulls=layer2_pulls,
-            provider=provider,
-            model=model,
-        )
-        snap = dict(prog.snapshot)
-    except Exception:
-        snap = {
-            "total_tokens": 0,
-            "prefix_cache_tokens": 0,
-            "prefix_sha256": "",
-            "turn_profile": "general_coaching",
-            "layer0_blocks": [
-                {
-                    "kind": "base_system_prompt",
-                    "label": "核心系统角色与安全契约",
-                    "tokens": int(DEFAULT_TOKEN_COUNTER.count_text(base_instruction, provider=provider, model=model).tokens) if base_instruction else 0,
-                    "cache_stable": True,
-                }
-            ] if base_instruction else [],
-            "layer1_injected": [],
-            "layer2_available_tools": [name for name in DEFAULT_LAYER2_TOOLS if name in active_tool_name_set],
-            "layer2_tool_pulls": layer2_pulls,
-            "skipped_blocks": [],
-        }
-    system_tokens = int(DEFAULT_TOKEN_COUNTER.count_text(full_system_raw, provider=provider, model=model).tokens) if full_system_raw else 0
+
+    system_tokens = _count_tok(full_system_raw, provider=provider, model=model)
     if not active_tools_list:
         tools_tokens = 0
     else:
@@ -300,7 +292,8 @@ def refresh_prompt_assembly_snapshot(
             except Exception:
                 tools_tokens = 0
             if tools_tokens <= 0:
-                tools_tokens = int(DEFAULT_TOKEN_COUNTER.count_text(tools_signature, provider=provider, model=model).tokens)
+                tools_tokens = _count_tok(tools_signature, provider=provider, model=model)
+
     try:
         real_prompt_tokens = int(_messages_tokens(messages or [], tools=active_tools_list or None, provider=provider, model=model))
     except Exception:
@@ -309,19 +302,42 @@ def refresh_prompt_assembly_snapshot(
         real_prompt_tokens = system_tokens + tools_tokens
     history_tokens = max(0, real_prompt_tokens - system_tokens - tools_tokens)
 
-    updated_l0: list[dict[str, Any]] = []
-    saw_tool_schemas_blk = False
-    for blk in snap.get("layer0_blocks") or []:
-        entry = dict(blk)
-        if entry.get("kind") == "tool_schemas":
-            if not active_tools_list:
-                continue
-            entry["tokens"] = tools_tokens
-            entry["tool_count"] = len(active_tools_list)
-            saw_tool_schemas_blk = True
-        updated_l0.append(entry)
-    if not saw_tool_schemas_blk and active_tools_list:
-        updated_l0.append(
+    # Layer 0 blocks derived strictly from the real system prompt and active tool schemas
+    layer0_blocks: list[dict[str, Any]] = []
+    if full_system_raw:
+        mem_marker = "<session_memory>"
+        if mem_marker in full_system_raw:
+            base_part, _, mem_rest = full_system_raw.partition(mem_marker)
+            mem_tok = min(system_tokens, _count_tok(mem_marker + mem_rest, provider=provider, model=model))
+            base_tok = max(0, system_tokens - mem_tok)
+            if base_tok > 0 or base_part.strip():
+                layer0_blocks.append(
+                    {
+                        "kind": "base_system_prompt",
+                        "label": "核心系统角色与安全契约",
+                        "tokens": base_tok,
+                        "cache_stable": True,
+                    }
+                )
+            layer0_blocks.append(
+                {
+                    "kind": "core_identity_rules",
+                    "label": "核心身份与常驻规则",
+                    "tokens": mem_tok,
+                    "cache_stable": True,
+                }
+            )
+        else:
+            layer0_blocks.append(
+                {
+                    "kind": "base_system_prompt",
+                    "label": "核心系统角色与安全契约",
+                    "tokens": system_tokens,
+                    "cache_stable": True,
+                }
+            )
+    if active_tools_list:
+        layer0_blocks.append(
             {
                 "kind": "tool_schemas",
                 "label": "工具协议契约",
@@ -330,14 +346,144 @@ def refresh_prompt_assembly_snapshot(
                 "cache_stable": True,
             }
         )
-    snap["layer0_blocks"] = updated_l0
-    snap["prefix_cache_tokens"] = system_tokens + tools_tokens
-    snap["system_tokens"] = system_tokens
-    snap["tool_schemas_tokens"] = tools_tokens
-    snap["tool_schema_tokens"] = tools_tokens
-    snap["history_tokens"] = history_tokens
-    snap["total_tokens"] = real_prompt_tokens
-    snap["active_tool_count"] = len(active_tools_list)
+
+    # Layer 1 injected items reflecting what was actually passed in request_data / sources / directives
+    layer1_injected: list[dict[str, Any]] = []
+    for idx, att in enumerate(safe_attachments[:8]):
+        if not isinstance(att, Mapping):
+            continue
+        att_text = str(att.get("content") or att.get("summary") or att.get("label") or "")
+        if not att_text.strip():
+            continue
+        layer1_injected.append(
+            {
+                "kind": "explicit_context",
+                "label": str(att.get("label") or att.get("kind") or f"显式上下文 #{idx + 1}"),
+                "attachment_kind": str(att.get("kind") or "attachment"),
+                "source_id": str(att.get("ref_id") or att.get("id") or "") or None,
+                "tokens": _count_tok(att_text, provider=provider, model=model),
+                "pinned": True,
+            }
+        )
+    skill_directive = str(turn_directives.get("active_skill_directive") or "").strip()
+    if skill_directive:
+        layer1_injected.append(
+            {
+                "kind": "active_skill_directive",
+                "label": f"技能指令 ({coach.get('active_skill') or 'active'})",
+                "tokens": _count_tok(skill_directive, provider=provider, model=model),
+                "pinned": True,
+            }
+        )
+    pressure_dir = str(turn_directives.get("pressure_directive") or coach.get("pressure_directive") or "").strip()
+    if pressure_dir:
+        layer1_injected.append(
+            {
+                "kind": "pressure_directive",
+                "label": "面试官压力档位指令",
+                "tokens": _count_tok(pressure_dir, provider=provider, model=model),
+                "pinned": True,
+            }
+        )
+    for mem in semantic_memories[:8]:
+        content = str(mem.get("content") or "").strip()
+        if not content:
+            continue
+        layer1_injected.append(
+            {
+                "kind": "semantic_memory",
+                "label": str(mem.get("mtype") or "长期记忆"),
+                "mtype": str(mem.get("mtype") or "EpisodicNote"),
+                "tier": str(mem.get("tier") or "long_term"),
+                "score": mem.get("score"),
+                "source_id": str(mem.get("id") or "") or None,
+                "tokens": _count_tok(content, provider=provider, model=model),
+            }
+        )
+    if request_data.get("project_dossier_summary"):
+        dossier_txt = json.dumps(request_data["project_dossier_summary"], ensure_ascii=False, default=str)
+        layer1_injected.append(
+            {
+                "kind": "project_dossier",
+                "label": "当前项目档案摘要",
+                "tokens": _count_tok(dossier_txt, provider=provider, model=model),
+            }
+        )
+    if request_data.get("study_plan_snapshot"):
+        plan_txt = json.dumps(request_data["study_plan_snapshot"], ensure_ascii=False, default=str)
+        layer1_injected.append(
+            {
+                "kind": "study_plan_snapshot",
+                "label": "学习计划快照",
+                "tokens": _count_tok(plan_txt, provider=provider, model=model),
+            }
+        )
+
+    # Skipped blocks derived strictly from real omitted context or pruned tools
+    skipped_blocks: list[dict[str, Any]] = []
+    saved_tool_tokens = int((fit_meta or {}).get("saved_tool_tokens_est") or 0)
+    if saved_tool_tokens > 0:
+        skipped_blocks.append(
+            {
+                "kind": "pruned_tools",
+                "label": "受上下文余量裁剪的工具协议",
+                "reason": str((fit_meta or {}).get("tools_pruned_reason") or "headroom_guard"),
+                "saved_tokens": saved_tool_tokens,
+            }
+        )
+    if ctx.get("study_plan_snapshot") and not request_data.get("study_plan_snapshot"):
+        plan_saved = _count_tok(json.dumps(ctx["study_plan_snapshot"], ensure_ascii=False, default=str), provider=provider, model=model)
+        if plan_saved > 0:
+            skipped_blocks.append(
+                {
+                    "kind": "study_plan",
+                    "label": "学习计划（按需通过工具拉取）",
+                    "reason": "on_demand_layer2_tool",
+                    "saved_tokens": plan_saved,
+                }
+            )
+    if ctx.get("project_dossier_summary") and not request_data.get("project_dossier_summary"):
+        dossier_saved = _count_tok(json.dumps(ctx["project_dossier_summary"], ensure_ascii=False, default=str), provider=provider, model=model)
+        if dossier_saved > 0:
+            skipped_blocks.append(
+                {
+                    "kind": "project_dossier",
+                    "label": "项目档案摘要（本轮未绑定注入）",
+                    "reason": "not_bound_this_turn",
+                    "saved_tokens": dossier_saved,
+                }
+            )
+
+    prefix_sha256 = hashlib.sha256(
+        f"{full_system_raw}\n--TOOLS--\n{tools_signature}".encode("utf-8")
+    ).hexdigest()[:16]
+    route_role = str(getattr(hd_obj, "role", None) or trace.get("agent_role") or trace.get("role") or "coach")
+    route_action = str(getattr(hd_obj, "action", None) or turn.get("action") or "explain")
+    turn_profile = _classify_turn_profile(
+        route_role=route_role,
+        route_action=route_action,
+        panel_intent=str(getattr(hd_obj, "panel_intent", None) or "") or None,
+        active_skill=str(coach.get("active_skill") or "") or None,
+        project_relevant=proj_relevant,
+        has_explicit_attachments=bool(safe_attachments),
+    )
+
+    snap: dict[str, Any] = {
+        "total_tokens": real_prompt_tokens,
+        "prefix_cache_tokens": system_tokens + tools_tokens,
+        "prefix_sha256": prefix_sha256,
+        "turn_profile": turn_profile,
+        "system_tokens": system_tokens,
+        "tool_schemas_tokens": tools_tokens,
+        "tool_schema_tokens": tools_tokens,
+        "history_tokens": history_tokens,
+        "active_tool_count": len(active_tools_list),
+        "layer0_blocks": layer0_blocks,
+        "layer1_injected": layer1_injected,
+        "layer2_available_tools": [name for name in LAYER2_PULL_TOOL_NAMES if name in active_tool_name_set],
+        "layer2_tool_pulls": layer2_pulls,
+        "skipped_blocks": skipped_blocks,
+    }
     trace["prompt_assembly_snapshot"] = snap
     return snap
 

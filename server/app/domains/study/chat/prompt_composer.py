@@ -418,45 +418,28 @@ def _compose_request(turn, trace, language: Locale):
         )
     if turn_directives:
         request_data["turn_directives"] = turn_directives
-    try:
-        from app.ai.harness.context.progressive_assembler import assemble_progressive_context
-        from app.domains.study.chat.tool_fit import _extract_semantic_memories_from_sources
-
-        hd_obj = turn.get("hybrid_decision")
-        tools_sig = ""
-        if not TEXT_ONLY.search(question) and not coach.get("workflow") and not clarification_active:
-            try:
-                active_tools_preview = get_study_chat_native_tools(**tool_flags)
-                tools_sig = json.dumps(active_tools_preview, ensure_ascii=False, sort_keys=True) if active_tools_preview else ""
-            except Exception:
-                tools_sig = ""
-        prog = assemble_progressive_context(
-            base_system_prompt=instruction,
-            core_memories=[m for m in core_memories if isinstance(m, dict) and m.get("tier") == "core"],
-            tool_schemas_signature=tools_sig,
-            route_role=str(getattr(hd_obj, "role", None) or agent_role or "coach"),
-            route_action=str(getattr(hd_obj, "action", None) or action or "explain"),
-            panel_intent=getattr(hd_obj, "panel_intent", None),
-            active_skill=str(coach.get("active_skill") or "") or None,
-            skill_directive=str(turn_directives.get("active_skill_directive") or ""),
-            explicit_attachments=coach.get("context_attachments") or (),
-            semantic_memories=_extract_semantic_memories_from_sources(sources),
-            study_plan_snapshot=context.get("study_plan_snapshot"),
-            project_dossier=dossier_summary,
-            project_relevant=bool(turn.get("project_relevant") or project_id is not None),
-            pressure_directive=coach.get("pressure_directive"),
-        )
-        trace["prompt_assembly_snapshot"] = prog.snapshot
-    except Exception:
-        pass
     artifact = action if action in ("diagram", "demo") and not TEXT_ONLY.search(question) and not clarification_active else None
-    intent = tutoring_intent(action, question, turn["prior"], sources, artifact, proactive_diagram, project_id)
-    aligned_role = str(getattr(turn.get("hybrid_decision"), "role", None) or agent_role or "coach")
+    canonical_role = str(
+        trace.get("agent_role")
+        or getattr(turn.get("hybrid_decision"), "role", None)
+        or agent_role
+        or "coach"
+    )
+    intent = tutoring_intent(
+        action,
+        question,
+        turn["prior"],
+        sources,
+        artifact,
+        proactive_diagram,
+        project_id,
+        canonical_role=canonical_role,
+    )
     trace.update(
         policy_version=POLICY_VERSION, action=action, mode=mode, project_id=project_id,
         message_ids=[m.id for m in reversed(history[:12])],
         preferred_tier=intent.preferred_tier if mode == "auto" else mode,
-        role=intent.role, agent_role=trace.get("agent_role") or aligned_role,
+        role=canonical_role, agent_role=canonical_role, project_turn=intent.project_turn,
         reason_codes=[code for code, _ in intent.reasons],
         reason=localized_message("route.separator").join(reason for _, reason in intent.reasons) if mode == "auto" else localized_message("route.manual"),
         evidence={"status": intent.evidence, "code_files": intent.code_files},

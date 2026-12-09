@@ -65,7 +65,7 @@ def _git_release_sha(repo_root: Path = REPO_ROOT) -> str | None:
 
 def _prompt_registry_sha256(repo_root: Path = REPO_ROOT) -> str | None:
     candidates = [
-        repo_root / "server" / "app" / "ai" / "prompts" / "registry.py",
+        repo_root / "server" / "app" / "ai" / "llm" / "prompts" / "registry.py",
         repo_root / "server" / "app" / "domains" / "study" / "chat" / "prompt_composer.py",
     ]
     h = hashlib.sha256()
