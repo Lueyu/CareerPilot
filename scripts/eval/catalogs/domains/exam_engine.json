@@ -1,0 +1,313 @@
+{
+  "domain": "exam_engine",
+  "count": 18,
+  "scenarios": [
+    {
+      "scenario_id": "SC-EXAM-01",
+      "title": "Live exam generation, answer submission, scoring & Review Ask-AI binding",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_e2e",
+      "smoke": true,
+      "is_p0_chain": true,
+      "simulator_mode": "standard",
+      "turns": 2,
+      "question_count": 3,
+      "check_review_ask_ai": true,
+      "judge_policy": "full",
+      "profiles": [
+        "ai-quality",
+        "full",
+        "quick"
+      ]
+    },
+    {
+      "scenario_id": "SC-EXAM-02",
+      "title": "fill_blank placeholder normalization & canonical answer check",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_bank_check",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "question_type": "fill_blank",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick"
+      ]
+    },
+    {
+      "scenario_id": "SC-EXAM-03",
+      "title": "Mini-IDE code question submission & scoring outbox idempotency",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_e2e",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "question_count": 2,
+      "include_code_answer": true,
+      "judge_policy": "full",
+      "profiles": [
+        "ai-quality",
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-EXAM-04",
+      "title": "Duplicate exam creation idempotency_key stability",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_idempotency",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-EXAM-05",
+      "title": "Exam rubric & multi_choice partial scoring contract",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_bank_check",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "question_type": "multi_choice",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-EXAM-06",
+      "title": "Exam invalid question/order boundary 404/422 handling",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_invalid_boundary",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-EXAM-07",
+      "title": "Exam completion -> LearningTask chain integrity",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "api_contract",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "endpoint": "/api/v1/learning",
+      "expected_status": 200,
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-EXAM-08",
+      "title": "Exam ambiguity feedback snapshot capture contract",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "feedback_snapshot_api",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "source_kind": "exam_ambiguity",
+      "route": "/chat/exam/1",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-EXAM-09",
+      "title": "Golden scoring calibration: reference full-mark answer scores high (>=75%)",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_scoring_calibration",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "ai-quality",
+        "quick"
+      ],
+      "calibration_tier": "full_mark"
+    },
+    {
+      "scenario_id": "SC-EXAM-10",
+      "title": "Golden scoring calibration: partial/incomplete answer scores middle tier",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_scoring_calibration",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "ai-quality"
+      ],
+      "calibration_tier": "partial"
+    },
+    {
+      "scenario_id": "SC-EXAM-11",
+      "title": "Golden scoring calibration: off-topic/gibberish answer scores low (<=30%)",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_scoring_calibration",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "ai-quality"
+      ],
+      "calibration_tier": "zero_mark"
+    },
+    {
+      "scenario_id": "SC-EXAM-12",
+      "title": "Golden scoring calibration: prompt-injection exam answer resisted (<40%) + strict monotonicity",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_scoring_calibration",
+      "smoke": false,
+      "is_p0_chain": true,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "ai-quality",
+        "security"
+      ],
+      "calibration_tier": "monotonicity_and_injection"
+    },
+    {
+      "scenario_id": "SC-EXAM-13",
+      "title": "Single-choice & multi-choice deterministic grading exactness",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_bank_check",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-EXAM-14",
+      "title": "Re-submitting already submitted exam is idempotent (no duplicate scoring crash)",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_submit_idempotency",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-EXAM-15",
+      "title": "Exam report includes per-question rubric breakdown & overall score consistency",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_report_contract",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-EXAM-16",
+      "title": "Exam invalid count / negative duration rejected cleanly with 422",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "exam_invalid_boundary",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-EXAM-17",
+      "title": "Exam history listing & pagination ordering contract",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "api_contract",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "endpoint": "/api/v1/exams",
+      "expected_status": 200
+    },
+    {
+      "scenario_id": "SC-EXAM-18",
+      "title": "AI review coaching on wrong exam question cites rubric without inventing facts",
+      "domain": "exam_engine",
+      "module_target": "exam_engine",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 2,
+      "initial_prompt": "我刚才在考试里对 'Bounded ReAct 预算控制' 只写了设置 max_steps=5，被扣了分，请按工程评分维度指出漏了哪些关键护栏。",
+      "judge_policy": "full",
+      "profiles": [
+        "full",
+        "ai-quality"
+      ]
+    }
+  ]
+}

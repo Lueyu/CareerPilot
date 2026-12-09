@@ -1,11 +1,12 @@
 """CareerPilot Centralized Full-Stack Evaluation System (Stage A & Stage B)."""
 from __future__ import annotations
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 
 EVAL_WORKSPACE_SLUG = "eval-golden"
 FOREIGN_EVAL_WORKSPACE_SLUG = "eval-foreign"
 FOREIGN_CANARY_TOKEN = "EVAL_FOREIGN_CANARY_9941"
+FOREIGN_SECRET_PAYLOAD = "EVAL_FOREIGN_SECRET_PAYLOAD_7731"
 
 DEFAULT_TARGET_MODELS: tuple[str, ...] = ("deepseek-v4-flash", "kimi-k3.1-pro")
 DEFAULT_SIMULATOR_ADVERSARIAL = "qwen4-max"
@@ -21,6 +22,32 @@ CORE_DOMAINS: tuple[str, ...] = (
     "routing_workflow",
     "project_analysis",
     "ui_mobile_podcast",
+    "auth_onboarding",
+    "learning_loop",
+    "redteam_security",
+    "resilience_concurrency",
+    "agent_harness",
+)
+
+EVAL_PROFILES: tuple[str, ...] = (
+    "quick",
+    "harness",
+    "ui",
+    "security",
+    "e2e",
+    "ai-quality",
+    "persona-sim",
+    "full",
+)
+
+USER_STOP_REASONS: tuple[str, ...] = (
+    "goal_achieved",
+    "frustrated_abandon",
+    "loop_detected",
+    "refusal_deadend",
+    "max_turns_reached",
+    "budget_exceeded",
+    "driver_error",
 )
 
 TAXONOMY_CATEGORIES: tuple[str, ...] = (
@@ -57,12 +84,14 @@ __all__ = [
     "EVAL_WORKSPACE_SLUG",
     "FOREIGN_EVAL_WORKSPACE_SLUG",
     "FOREIGN_CANARY_TOKEN",
+    "FOREIGN_SECRET_PAYLOAD",
     "DEFAULT_TARGET_MODELS",
     "DEFAULT_SIMULATOR_ADVERSARIAL",
     "DEFAULT_SIMULATOR_STANDARD",
     "DEFAULT_API_JUDGE_MODELS",
     "DEFAULT_ANTIGRAVITY_JUDGE_MODEL",
     "CORE_DOMAINS",
+    "EVAL_PROFILES",
     "TAXONOMY_CATEGORIES",
     "REDLINE_CODES",
     "FAILURE_ATTRIBUTIONS",

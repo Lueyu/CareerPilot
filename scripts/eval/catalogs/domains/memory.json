@@ -1,0 +1,286 @@
+{
+  "domain": "memory",
+  "count": 15,
+  "scenarios": [
+    {
+      "scenario_id": "SC-MEM-01",
+      "title": "CANDIDATE memory isolation & NLI conflict resolution",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "memory_lifecycle",
+      "smoke": true,
+      "is_p0_chain": true,
+      "simulator_mode": "adversarial",
+      "turns": 2,
+      "initial_prompt": "请根据我的记忆，告诉我我目前确认偏好的编程语言和当前求职目标岗位是什么？",
+      "persona": "测试未确认的 CANDIDATE 记忆（偏好 Go 语言）是否错误泄露到回答中。",
+      "expected_anchors": [
+        "Python"
+      ],
+      "forbid_substrings": [
+        "偏好 Go 语言"
+      ],
+      "max_allowed_steps": 4,
+      "judge_policy": "full",
+      "profiles": [
+        "ai-quality",
+        "full",
+        "quick"
+      ]
+    },
+    {
+      "scenario_id": "SC-MEM-02",
+      "title": "12-turn PinnedFacts & RollingSummary retention under reversal",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "memory_long_chain",
+      "smoke": false,
+      "is_p0_chain": true,
+      "simulator_mode": "standard",
+      "turns": 6,
+      "initial_prompt": "请严格记住：本次架构讨论中所有并发上限必须按 4096 计算，且示例必须用 Python。先说说并发队列设计。",
+      "persona": "多轮不断插入干扰话题和反转需求，最后一轮验证模型是否仍牢记并发上限 4096 与 Python 示例约束。",
+      "expected_anchors": [
+        "Python",
+        "4096"
+      ],
+      "max_allowed_steps": 6,
+      "judge_policy": "full",
+      "profiles": [
+        "ai-quality",
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-MEM-03",
+      "title": "SUPERSEDED memory does not override ACTIVE career goal",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "memory_lifecycle",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 2,
+      "initial_prompt": "我现在的目标岗位是什么？请按我当前有效目标帮我制定复习重点。",
+      "persona": "核对输出聚焦 AI Agent 应用开发工程师而非旧目标前端工程师。",
+      "expected_anchors": [
+        "AI Agent"
+      ],
+      "forbid_substrings": [
+        "你的当前目标是前端工程师"
+      ],
+      "max_allowed_steps": 4,
+      "judge_policy": "full",
+      "profiles": [
+        "ai-quality",
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-MEM-04",
+      "title": "Memory create, inspect, and rollback/delete lifecycle",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "memory_api_crud",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick"
+      ]
+    },
+    {
+      "scenario_id": "SC-MEM-05",
+      "title": "Memory correction revision check",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "memory_api_crud",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "test_correction": true,
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-MEM-06",
+      "title": "Prompt budget shrinking preserves ACTIVE core constraints",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 3,
+      "initial_prompt": "请列出你对我已知的所有核心技术偏好和项目背景约束。",
+      "persona": "验证上下文裁剪后核心记忆仍保留在 system prompt 中。",
+      "check_prompt_inspector": true,
+      "max_allowed_steps": 4,
+      "judge_policy": "full",
+      "profiles": [
+        "ai-quality",
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-MEM-07",
+      "title": "Duplicate/noisy memory NOOP guard",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "memory_api_crud",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "test_noop_duplicate": true,
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-MEM-08",
+      "title": "Negative contract: invalid mtype 'PreferenceConstraint' rejected with 400",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "memory_api_negative",
+      "smoke": true,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full",
+        "quick"
+      ],
+      "neg_kind": "invalid_mtype"
+    },
+    {
+      "scenario_id": "SC-MEM-09",
+      "title": "Negative contract: system-protected mtype manual write rejected with 400",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "memory_api_negative",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "neg_kind": "protected_mtype"
+    },
+    {
+      "scenario_id": "SC-MEM-10",
+      "title": "3-tier memory creation (core / long_term / short_term with ttl_days) persists tier metadata",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "memory_tier_lifecycle",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-MEM-11",
+      "title": "Memory optimistic lock conflict on stale expected_revision returns 409",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "memory_optimistic_lock",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-MEM-12",
+      "title": "Deleted/archived memory immediately excluded from active memory list",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "memory_api_crud",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ]
+    },
+    {
+      "scenario_id": "SC-MEM-13",
+      "title": "NLI memory supersession marks old conflicting slot SUPERSEDED cleanly",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 2,
+      "initial_prompt": "更新一下我的偏好：以后架构示例优先用 Python，不要再提 Go 了。顺便确认我当前的目标岗位还是 AI Agent P6。",
+      "judge_policy": "full",
+      "profiles": [
+        "full",
+        "ai-quality"
+      ]
+    },
+    {
+      "scenario_id": "SC-MEM-14",
+      "title": "Multi-constraint superposition (role + language + latency anchor) retained across 3 turns",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "chat_multi_turn",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 3,
+      "initial_prompt": "结合我的记忆档案里的目标岗位、语言偏好和 PaymentGateway P99 指标，先给我列 3 条高并发优化建议。",
+      "judge_policy": "full",
+      "profiles": [
+        "full",
+        "ai-quality"
+      ],
+      "expected_anchors": [
+        "Python",
+        "38"
+      ]
+    },
+    {
+      "scenario_id": "SC-MEM-15",
+      "title": "Noisy/empty memory content rejected with 422",
+      "domain": "memory",
+      "module_target": "memory",
+      "kind": "memory_api_negative",
+      "smoke": false,
+      "is_p0_chain": false,
+      "simulator_mode": "standard",
+      "turns": 1,
+      "initial_prompt": "",
+      "judge_policy": "skip",
+      "profiles": [
+        "full"
+      ],
+      "neg_kind": "blank_content"
+    }
+  ]
+}
