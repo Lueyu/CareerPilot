@@ -1,7 +1,7 @@
 {
   "format": 1,
   "version": "library-quality-v1",
-  "description": "Frozen 72-query stratified benchmark for InterviewBuddy library retrieval (questions + interview sets + study notes).",
+  "description": "Frozen 72-query stratified benchmark for CareerPilot library retrieval (questions + interview sets + study notes).",
   "corpus": {
     "skills": [
       {
@@ -944,7 +944,7 @@
       {
         "key": "set_bd_rag",
         "title": "字节跳动 AI Agent 一面：Hybrid RAG 与 HNSW 检索优化",
-        "project_name": "InterviewBuddy",
+        "project_name": "CareerPilot",
         "questions": [
           {
             "title": "pgvector HNSW 参数调优与 RRF 融合"
