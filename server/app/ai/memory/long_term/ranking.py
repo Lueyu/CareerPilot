@@ -59,8 +59,9 @@ _DECAY_PROFILE: dict[str, tuple[float, float]] = {
     "WorkingFocus": (14.0, 0.35),
 }
 
-_IDENTITY_ANCHOR_TYPES: frozenset[str] = frozenset(
-    {"Identity", "StandingRule", "CareerGoal", "Preference", "LearningPreference"}
+_IDENTITY_ANCHOR_TYPES: frozenset[str] = frozenset({"Identity", "StandingRule"})
+_PROFILE_PREFERENCE_TYPES: frozenset[str] = frozenset(
+    {"CareerGoal", "Preference", "LearningPreference"}
 )
 
 _BGE_ISOTROPIC_FLOOR = 0.36
@@ -113,7 +114,11 @@ def memory_relevance(
 ) -> float:
     clean_q = (query or "").strip()
     if not clean_q:
-        return 0.70 if row.mtype in _IDENTITY_ANCHOR_TYPES else 0.55
+        if row.mtype in _IDENTITY_ANCHOR_TYPES:
+            return 0.70
+        if row.mtype in _PROFILE_PREFERENCE_TYPES:
+            return 0.62
+        return 0.55
 
     embedder = get_embedding_provider()
     vec_q = list(q_vec) if q_vec is not None else embedder.embed_query_sync(clean_q)
@@ -147,8 +152,9 @@ def memory_relevance(
     if row.mtype in ("ProjectUnderstanding", "ProjectDecision") and _PROJECT_QUERY_RE.search(clean_q):
         raw_rel = max(raw_rel, 0.22)
 
-    floor = 0.26 if row.mtype in _IDENTITY_ANCHOR_TYPES else 0.12
-    if raw_rel > 0.08:
+    floor = 0.26 if row.mtype in _IDENTITY_ANCHOR_TYPES else 0.05
+    rel_gate = 0.14 if row.mtype in _PROFILE_PREFERENCE_TYPES else 0.08
+    if raw_rel > rel_gate:
         return round(min(1.0, max(floor, 0.26 + raw_rel)), 6)
     return round(floor, 6)
 
@@ -202,16 +208,16 @@ def rank_memories_hybrid(
             if q_tokens
             else 0.0
         )
-        floor = 0.26 if only.mtype in _IDENTITY_ANCHOR_TYPES else 0.12
+        floor = 0.26 if only.mtype in _IDENTITY_ANCHOR_TYPES else 0.05
         is_proj_item = only.mtype in (*PROJECT_TYPES, "ProjectDecision")
         if tok_cov > 0.0:
             rel = round(min(1.0, max(floor, 0.26 + 0.30 * tok_cov)), 6)
+        elif only.mtype in _IDENTITY_ANCHOR_TYPES:
+            rel = round(max(floor, 0.55), 6)
         elif is_proj_item and _PROJECT_QUERY_RE.search(clean_q):
             rel = 0.55
-        elif is_proj_item:
-            rel = floor
         else:
-            rel = round(max(floor, 0.55 if only.mtype in _IDENTITY_ANCHOR_TYPES else 0.40), 6)
+            rel = floor
         score = round(rel * memory_importance(only) * memory_time_decay(only, now=ref_now), 6)
         return [(only, score)]
 
