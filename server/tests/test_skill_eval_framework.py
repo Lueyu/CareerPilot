@@ -51,7 +51,7 @@ def test_nl_trigger_330_dataset_integrity_and_zero_prototype_leakage():
         assert per_skill_neg[sid] == 10, f"{sid} negatives={per_skill_neg[sid]}"
 
 
-@pytest.mark.parametrize("skill", ["drill", "star", "postmortem", "grill"])
+@pytest.mark.parametrize("skill", list(ALLOWED_SKILL_IDS))
 def test_pilot_skill_50_datasets_and_prompt_builder(skill: str):
     skill_dir = SKILL_EVAL_ROOT / skill
     assert (skill_dir / "standard.md").is_file()
@@ -247,4 +247,33 @@ def test_capacity_exposes_gap_and_memory_tools_for_drill_and_postmortem():
 
     pm_flags = select_turn_tool_flags({"row": SimpleNamespace(context={}), "coach": {"active_skills": ["postmortem"]}}, "复盘今天的面试")
     assert pm_flags["include_memory_tools"] is True
+
+    profile_flags = select_turn_tool_flags({"row": SimpleNamespace(context={}), "coach": {"active_skills": ["profile"]}}, "导入我的项目")
+    assert profile_flags["include_project_import_tools"] is True
+
+
+def test_mock_tool_gating_and_safe_whitelist():
+    from app.domains.study.builtin_skills import MOCK_SAFE_TOOL_NAMES, filter_tools_for_mock
+    from app.domains.study.chat.prompt_composer import resolve_turn_tool_gating
+
+    clarification_active, is_grill_active, allow_native_tools = resolve_turn_tool_gating(
+        {"action": "interview", "coach": {"active_skills": ["mock"]}},
+        "换成高压模式继续拷打",
+    )
+    assert clarification_active is False
+    assert is_grill_active is False
+    assert allow_native_tools is True
+
+    sample_tools = [
+        {"type": "function", "function": {"name": "adjust_interviewer_pressure"}},
+        {"type": "function", "function": {"name": "get_project_dossier"}},
+        {"type": "function", "function": {"name": "render_diagram"}},
+        {"type": "function", "function": {"name": "render_interview_playbook"}},
+    ]
+    filtered = filter_tools_for_mock(sample_tools)
+    assert filtered is not None
+    kept_names = {t["function"]["name"] for t in filtered}
+    assert kept_names == {"adjust_interviewer_pressure", "get_project_dossier"}
+    assert kept_names.issubset(MOCK_SAFE_TOOL_NAMES)
+
 

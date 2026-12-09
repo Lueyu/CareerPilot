@@ -199,7 +199,7 @@ def select_turn_tool_flags(
         turn.get("project_relevant")
         or action in ("project", "improve")
         or session_mode == "project"
-        or bool(active_skill_set & {"grill", "project", "star", "sysdesign", "postmortem", "resume"})
+        or bool(active_skill_set & {"grill", "project", "star", "sysdesign", "postmortem", "resume", "profile"})
         or _PROJECT_DISCOVERY_CUE_RE.search(proj_probe)
     )
     include_project_discovery = bool(has_unarchived_projects and (has_bound_project or has_project_cue))
