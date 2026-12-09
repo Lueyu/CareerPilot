@@ -488,4 +488,8 @@ async def record_span(session,run,step,status):
                 'input_hash':step.input_hash,'usage':step.usage,'request_meta':step.request_meta,
                 'error_category':step.error_category,'cost_known':False})
         if run.status in ('BLOCKED','PAUSED_BUDGET'):
-            trace.status='FAILED';trace.fail_reason=run.error
+            now=utcnow()
+            trace.status='FAILED';trace.fail_reason=run.error;trace.finished_at=now
+            if trace.started_at is not None:
+                started=trace.started_at if trace.started_at.tzinfo is not None else trace.started_at.replace(tzinfo=timezone.utc)
+                trace.duration_ms=max(0,int((now-started).total_seconds()*1000))

@@ -151,7 +151,18 @@ async def _ask(task, payload, model, runtime):
     raw_text = result.content
     if isinstance(raw_text, str):
         meta.update(output_chars=len(raw_text), output_bytes=len(raw_text.encode()), output_sha256=hashlib.sha256(raw_text.encode()).hexdigest())
-    if response_meta.get('finish_reason') == 'length':
+    reasoning_exhausted = (
+        response_meta.get('stream_error') == 'empty_content'
+        and (
+            int(response_meta.get('reasoning_chars') or 0) > 0
+            or (
+                isinstance(usage.get('completion_tokens'), int)
+                and runtime.output_reserve_tokens > 0
+                and usage['completion_tokens'] >= runtime.output_reserve_tokens
+            )
+        )
+    )
+    if response_meta.get('finish_reason') == 'length' or reasoning_exhausted:
         raise StageError('OUTPUT_TRUNCATED', '模型输出被服务端截断，未用不完整结果继续分析', request_id=response_meta.get('request_id'), usage=usage, request_meta=meta)
     if not result.ok or not isinstance(raw_text, str):
         error = result.error or {}

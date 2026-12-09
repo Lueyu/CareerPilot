@@ -53,7 +53,7 @@ class RuntimeContext:
     input_chars: int = 40000
     max_source_bytes: int | None = None
     context_tokens: int | None = None
-    output_reserve_tokens: int = 4000
+    output_reserve_tokens: int = 8192
     repair_diagnostic: str | None = None
     transport_mode: str = 'json'
     stage_timeout: float | None = None
