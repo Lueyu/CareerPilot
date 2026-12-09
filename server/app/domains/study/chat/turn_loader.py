@@ -252,8 +252,8 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             has_unarchived_projects
             and not nl_ambiguous_projects
             and re.search(
-                r"项目|经历|经验|简历|深挖|拷打|架构|系统设计|源码|仓库|模块|负责|主导|"
-                r"\b(?:star|project|experience|resume|architecture|repo(?:sitory)?|dossier)\b",
+                r"项目|经历|简历|深挖|拷打|我的架构|项目架构|源码|仓库|项目模块|我负责|我主导|"
+                r"\b(?:star|my\s+project|project\s+experience|project\s+architecture|resume|repo(?:sitory)?|dossier)\b",
                 proj_probe,
                 re.I,
             )
