@@ -2,18 +2,17 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-import hashlib
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.rsi.attribution import build_rsi_overview
 from app.ai.rsi.context import get_release_sha
+from app.ai.rsi.user_feedback import collect_user_feedback_items
 from app.ai.telemetry.diagnostics import compute_error_fingerprint, redact_sensitive_payload
 from app.models import TelemetryEvent, Workspace
 from app.models.background_task import BackgroundTask
-from app.models.eval import EvalFeedbackSnapshot
 from app.models.podcast import PodcastEpisode
 from app.models.project_analysis import ProjectAnalysis
 from app.models.rsi import MessageFeedback, RsiEvalJob, RsiOnlineEval
@@ -27,8 +26,6 @@ _ERROR_CLUSTER_EXCLUDED_CATEGORIES = frozenset({
 })
 
 _UX_REASON_TAGS = frozenset({"context_lost", "ux_friction"})
-_FEEDBACK_SNAPSHOT_ACTIONABLE_KINDS = ("global_feedback", "chat_dislike", "exam_ambiguity")
-_FEEDBACK_SNAPSHOT_OPEN_STATUSES = ("NEW", "TRIAGED", "IN_PROGRESS")
 _UX_FRICTION_EVENT_NAMES = (
     "ux_report_chat_bounce",
     "ux_report_question_ask",
@@ -438,90 +435,15 @@ async def build_rsi_pull_bundle(
     ).all()
     ux_friction_counts = {str(event): int(cnt) for event, cnt in friction_counts_rows}
 
-    # Pull user feedback snapshots ("提意见" global_feedback, chat_dislike, exam_ambiguity).
-    # Always include OPEN/unresolved rows regardless of cursor cutoff so unfixed feedback is never
-    # dropped when the incremental cursor advances, plus recently updated/resolved rows in window.
-    snapshot_rows = (
-        await session.scalars(
-            select(EvalFeedbackSnapshot)
-            .where(
-                EvalFeedbackSnapshot.is_eval.is_(False),
-                EvalFeedbackSnapshot.source_kind.in_(_FEEDBACK_SNAPSHOT_ACTIONABLE_KINDS),
-                or_(
-                    EvalFeedbackSnapshot.reason_tag.is_(None),
-                    EvalFeedbackSnapshot.reason_tag != "eval_smoke_probe",
-                ),
-                or_(
-                    EvalFeedbackSnapshot.status.in_(_FEEDBACK_SNAPSHOT_OPEN_STATUSES),
-                    EvalFeedbackSnapshot.created_at >= cutoff,
-                    EvalFeedbackSnapshot.resolved_at >= cutoff,
-                ),
-            )
-            .order_by(EvalFeedbackSnapshot.created_at.desc(), EvalFeedbackSnapshot.id.desc())
-            .limit(capped_limit * 2)
-        )
-    ).all()
+    user_feedback, ux_feedback = await collect_user_feedback_items(
+        session,
+        cutoff=cutoff,
+        limit=capped_limit,
+        down_fb_rows=down_fb_rows,
+    )
 
     bad_cases: list[dict[str, Any]] = []
-    ux_feedback: list[dict[str, Any]] = []
     positive_goldens: list[dict[str, Any]] = []
-    user_feedback_by_key: dict[str, dict[str, Any]] = {}
-    snap_message_ids: set[int] = set()
-
-    def _fb_content_fp(source_kind: str, route: str | None, note: str | None) -> str:
-        raw = f"{source_kind}|{(route or '').strip()}|{' '.join((note or '').strip().lower().split())}"
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
-
-    for snap in snapshot_rows:
-        if snap.source_kind == "chat_dislike" and snap.message_id is not None:
-            fb_key = f"fb:msg:{snap.message_id}"
-            snap_message_ids.add(snap.message_id)
-        else:
-            fb_key = f"fb:snap:{snap.id}"
-
-        existing = user_feedback_by_key.get(fb_key)
-        if existing is not None:
-            if snap.id not in existing["all_snapshot_ids"]:
-                existing["all_snapshot_ids"].append(snap.id)
-            continue
-
-        entry = {
-            "feedback_key": fb_key,
-            "snapshot_id": snap.id,
-            "all_snapshot_ids": [snap.id],
-            "source_kind": snap.source_kind,
-            "status": snap.status,
-            "workspace_id": snap.workspace_id,
-            "session_id": snap.session_id,
-            "message_id": snap.message_id,
-            "trace_id": snap.trace_id,
-            "route": snap.route,
-            "viewport": snap.viewport,
-            "reason_tag": snap.reason_tag,
-            "note": snap.note,
-            "context_summary": dict(snap.context_summary or {}),
-            "content_fingerprint": _fb_content_fp(snap.source_kind, snap.route, snap.note),
-            "resolved_run_id": snap.resolved_run_id,
-            "resolved_branch": snap.resolved_branch,
-            "resolved_note": snap.resolved_note,
-            "resolved_at": snap.resolved_at.isoformat() if snap.resolved_at else None,
-            "created_at": snap.created_at.isoformat() if snap.created_at else None,
-        }
-        user_feedback_by_key[fb_key] = entry
-        if snap.source_kind in ("global_feedback", "exam_ambiguity") and snap.status in _FEEDBACK_SNAPSHOT_OPEN_STATUSES:
-            ux_feedback.append({
-                "source": "product_feedback" if snap.source_kind == "global_feedback" else snap.source_kind,
-                "case_key": fb_key,
-                "snapshot_id": snap.id,
-                "session_id": snap.session_id,
-                "message_id": snap.message_id,
-                "route": snap.route,
-                "reason_tag": snap.reason_tag,
-                "note": snap.note,
-                "status": snap.status,
-                "created_at": snap.created_at.isoformat() if snap.created_at else None,
-                "track": "product_suggestion" if snap.source_kind == "global_feedback" else "exam_ambiguity",
-            })
     for ev, snap in low_eval_rows:
         bad_cases.append({
             "source": "online_judge",
@@ -590,33 +512,6 @@ async def build_rsi_pull_bundle(
                 **item,
                 "track": "ux_product" if fb.reason_tag in _UX_REASON_TAGS else "agent_with_note",
             })
-        if fb.message_id not in snap_message_ids and (bool((fb.note or "").strip()) or bool(fb.reason_tag)):
-            fb_key = f"fb:msg:{fb.message_id}"
-            user_feedback_by_key.setdefault(
-                fb_key,
-                {
-                    "feedback_key": fb_key,
-                    "snapshot_id": None,
-                    "all_snapshot_ids": [],
-                    "source_kind": "chat_dislike",
-                    "status": "NEW",
-                    "workspace_id": fb.workspace_id,
-                    "session_id": fb.session_id,
-                    "message_id": fb.message_id,
-                    "trace_id": None,
-                    "route": f"/chat/{fb.session_id}" if fb.session_id else "/chat",
-                    "viewport": None,
-                    "reason_tag": fb.reason_tag,
-                    "note": fb.note,
-                    "context_summary": {},
-                    "content_fingerprint": _fb_content_fp("chat_dislike", f"/chat/{fb.session_id}" if fb.session_id else "/chat", fb.note),
-                    "resolved_run_id": None,
-                    "resolved_branch": None,
-                    "resolved_note": None,
-                    "resolved_at": None,
-                    "created_at": fb.created_at.isoformat() if fb.created_at else None,
-                },
-            )
 
     for fb in up_fb_rows:
         positive_goldens.append({
@@ -632,9 +527,6 @@ async def build_rsi_pull_bundle(
             "created_at": fb.created_at.isoformat() if fb.created_at else None,
         })
 
-    user_feedback = list(user_feedback_by_key.values())
-    user_feedback.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
-
     bundle = {
         "schema": "careerpilot.rsi_pull_bundle.v1",
         "pulled_at": now.isoformat(),
@@ -646,7 +538,7 @@ async def build_rsi_pull_bundle(
         "rsi_overview": overview,
         "bad_cases": bad_cases[:capped_limit * 2],
         "error_clusters": error_clusters[:50],
-        "user_feedback": user_feedback[:capped_limit * 2],
+        "user_feedback": user_feedback,
         "ux_feedback": ux_feedback[:capped_limit],
         "ux_friction_counts": ux_friction_counts,
         "positive_goldens": positive_goldens[:capped_limit],
