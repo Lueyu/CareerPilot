@@ -15,9 +15,10 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import Workspace
+from app.models import AppSetting, Workspace
 from app.models.auth import AuthAccount, OAuthState, UserIdentity
 from app.platform.auth.registration import _create_account_record
+from app.platform.auth.secret_storage import seal_setting
 from app.platform.auth.security import auth_digest
 
 _STATE_TTL = timedelta(minutes=10)
@@ -41,6 +42,8 @@ class OAuthUserProfile:
     name: str
     email: str | None = None
     avatar_url: str | None = None
+    access_token: str | None = None
+    login: str | None = None
 
 
 def list_oauth_providers(*, include_disabled: bool = False) -> list[dict]:
@@ -108,9 +111,11 @@ async def begin_oauth_flow(
     redirect_to: str | None = None,
 ) -> dict:
     pid = _require_enabled_provider(provider)
-    if intent not in {"login", "link"}:
+    if intent not in {"login", "link", "github_repo"}:
         raise HTTPException(status_code=422, detail="非法的 OAuth 意图参数。")
-    if intent == "link" and account_id is None:
+    if intent == "github_repo" and pid != "github":
+        raise HTTPException(status_code=422, detail="仅 GitHub 支持仓库授权模式。")
+    if intent in {"link", "github_repo"} and account_id is None:
         raise HTTPException(status_code=401, detail="请先登录后再绑定第三方账号。")
 
     now = datetime.now(timezone.utc)
@@ -157,10 +162,11 @@ async def begin_oauth_flow(
         })
         auth_url = f"https://open.weixin.qq.com/connect/qrconnect?{params}#wechat_redirect"
     else:  # github
+        gh_scope = "read:user user:email repo" if intent == "github_repo" else "read:user user:email"
         params = urlencode({
             "client_id": cfg.github_client_id.strip(),
             "redirect_uri": redirect_uri,
-            "scope": "read:user user:email",
+            "scope": gh_scope,
             "state": raw_state,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
@@ -289,6 +295,8 @@ async def _fetch_provider_profile(
             name=(data.get("name") or data.get("login") or "GitHub User")[:120],
             email=data.get("email"),
             avatar_url=data.get("avatar_url"),
+            access_token=str(access_token),
+            login=(str(data.get("login") or "").strip()[:120] or None),
         )
     finally:
         if owns_client:
@@ -356,7 +364,7 @@ async def complete_oauth_callback(
         )
     )
 
-    if intent == "link":
+    if intent in {"link", "github_repo"}:
         if link_account_id is None:
             raise HTTPException(status_code=401, detail="绑定会话已失效，请重新登录。")
         account = await session.get(AuthAccount, link_account_id)
@@ -387,11 +395,27 @@ async def complete_oauth_callback(
                         avatar_url=profile.avatar_url,
                     )
                 )
+        if pid == "github" and intent == "github_repo" and profile.access_token:
+            setting_key = f"github:oauth:{account.id}"
+            sealed = seal_setting(
+                setting_key,
+                {
+                    "token": profile.access_token,
+                    "github_login": profile.login or profile.name,
+                    "scope": "read:user user:email repo",
+                    "connected_at": now.isoformat(),
+                },
+            )
+            existing_setting = await session.get(AppSetting, setting_key)
+            if existing_setting is None:
+                session.add(AppSetting(key=setting_key, value=sealed))
+            else:
+                existing_setting.value = sealed
         workspace = await session.get(Workspace, account.workspace_id)
         if workspace is None:
             raise HTTPException(status_code=404, detail="关联工作区不存在。")
         await session.flush()
-        return account, workspace, False, "link", redirect_to
+        return account, workspace, False, intent, redirect_to
 
     # Login or auto-register
     if existing_identity is not None:

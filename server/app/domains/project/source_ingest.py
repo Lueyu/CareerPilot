@@ -307,8 +307,23 @@ async def safe_fetch_external_url(
         return FetchOutcome(ok=False, final_url=current_url, error_kind="network_error", error_detail=type(exc).__name__)
 
 
-async def _resolve_github_token() -> str:
+async def _resolve_github_token(
+    *,
+    workspace_id: int | None = None,
+    account_id: int | None = None,
+    is_owner: bool = False,
+) -> str:
     try:
+        if workspace_id is not None or account_id is not None:
+            from app.domains.config_control.github_access import resolve_scoped_github_token
+
+            tok, _src, _meta = await resolve_scoped_github_token(
+                workspace_id=workspace_id,
+                account_id=account_id,
+                is_owner=is_owner,
+            )
+            if tok:
+                return tok
         from app.platform.repos.github_write import get_github_token
         return (await get_github_token() or "").strip()
     except Exception:
@@ -334,11 +349,20 @@ async def fetch_external_source_bundle(
     parsed: dict[str, Any],
     *,
     transport: httpx.AsyncBaseTransport | None = None,
+    workspace_id: int | None = None,
+    account_id: int | None = None,
+    is_owner: bool = False,
 ) -> dict[str, Any]:
     """Fetch structured source content across code hosts, recruitment sites, and portfolios."""
     provider = parsed["provider"]
     if provider == "github":
-        return await _fetch_github_bundle(parsed, transport=transport)
+        return await _fetch_github_bundle(
+            parsed,
+            transport=transport,
+            workspace_id=workspace_id,
+            account_id=account_id,
+            is_owner=is_owner,
+        )
     if provider == "gitee":
         return await _fetch_gitee_bundle(parsed, transport=transport)
     if provider == "gitlab":

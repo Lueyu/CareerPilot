@@ -12,11 +12,22 @@ from app.domains.project.sources import is_safe_source_path, redact_source
 _MANIFEST_CANDIDATES = ("package.json", "pyproject.toml", "requirements.txt", "go.mod", "Cargo.toml", "pom.xml")
 
 
-async def _fetch_github_bundle(parsed: dict[str, Any], *, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
+async def _fetch_github_bundle(
+    parsed: dict[str, Any],
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    workspace_id: int | None = None,
+    account_id: int | None = None,
+    is_owner: bool = False,
+) -> dict[str, Any]:
     from app.domains.project import source_ingest as _si
 
     owner, repo, branch = parsed["owner"], parsed["repo"], parsed["branch"]
-    token = await _si._resolve_github_token()
+    token = await _si._resolve_github_token(
+        workspace_id=workspace_id,
+        account_id=account_id,
+        is_owner=is_owner,
+    )
     gh_headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     if token:
         gh_headers["Authorization"] = f"Bearer {token}"

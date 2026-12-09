@@ -89,6 +89,18 @@ _WEB_SEARCH_CUE_RE = re.compile(
     r"\b(?:web[_\s]?search|search\s+(?:the\s+)?web|google\s+it|find\s+repo)\b",
     re.I,
 )
+_CONFIG_CONTROL_CUE_RE = re.compile(
+    r"配置|设置|切换.{0,8}(?:模型|主题|语言|工作区|深色|浅色|暗黑|英文|中文)|"
+    r"(?:模型|api\s*key|token|密钥|预算|配额|额度|路由|思考模式|输出长度|max_tokens|asr|语音识别)|"
+    r"(?:连接|授权|绑定|解绑|查看).{0,8}(?:github|gitcode|仓库)|(?:私有仓库|私人仓库)|"
+    r"(?:反馈|提意见|提建议|报\s*bug|吐槽|点赞|点踩|不好用)|"
+    r"(?:资料库|知识库|文档|题库|播客|笔记|收藏|标签|合并题目|上传.{0,6}(?:文档|资料|简历))|"
+    r"(?:能力对标|能力维度|能力域|权重|目标职级|目标岗位|目标线|考察侧重点|评分标准|rubric|入门题包|学习任务)|"
+    r"(?:工作区|昵称|邮箱|主题|暗色|亮色|音效|触感|撤销|审计|改密码|删除工作区|开发者令牌)|"
+    r"\b(?:config(?:ure)?|settings?|model|token|api[_\s]?key|budget|routing|thinking|github|gitcode|"
+    r"feedback|bug\s*report|knowledge\s*base|podcast|benchmark|competency|rubric|workspace|theme|locale|undo)\b",
+    re.I,
+)
 _PROPOSAL_CUE_RE = re.compile(
     r"笔记|记下来|保存(?:到|进)?|存(?:到|进)?(?:笔记|题库|记忆)|"
     r"出.{0,6}题|练习题|刷题|测验|记忆提案|发起.{0,6}提案|待审批|审批卡片|"
@@ -236,6 +248,12 @@ def select_turn_tool_flags(
         bool(_WEB_SEARCH_CUE_RE.search(q_str))
         or (include_project_import_tools and bool(re.search(r"搜|找|查|search|github|开源", q_str, re.I)))
     )
+    include_config_tools = bool(
+        coach.get("secret_redacted")
+        or include_project_import_tools
+        or panel_intent in ("benchmark", "jd", "plan", "import")
+        or bool(_CONFIG_CONTROL_CUE_RE.search(q_str))
+    )
 
     return {
         "include_proposal_tools": include_proposal_tools,
@@ -251,6 +269,7 @@ def select_turn_tool_flags(
         "include_niche_visual_tools": include_niche_visual_tools,
         "include_project_import_tools": include_project_import_tools,
         "include_web_search_tools": include_web_search_tools,
+        "include_config_tools": include_config_tools,
     }
 
 

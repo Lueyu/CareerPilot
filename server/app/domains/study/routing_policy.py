@@ -173,14 +173,18 @@ def tutoring_intent(
 def profile(base, tier, settings=None):
     if settings is None:
         settings = get_settings()
-    inherited = {k: v for k, v in base.items() if k != "thinking"}
+    explicit_thinking = base.get("thinking_override") if base.get("thinking_override") in ("disabled", "enabled") else None
+    inherited = {k: v for k, v in base.items() if k not in ("thinking", "thinking_override")}
     if base.get("override_applied"):
         if not (isinstance(inherited.get("model"), str) and inherited["model"].strip()):
             return None
-        return dict(inherited)
+        out = dict(inherited)
+        if explicit_thinking:
+            out["thinking"] = explicit_thinking
+        return out
     if tier == "flash":
         flash = {**inherited, "model": settings.study_flash_model or base.get("model")}
-        thinking = getattr(settings, "study_flash_thinking", None)
+        thinking = explicit_thinking or getattr(settings, "study_flash_thinking", None)
         if thinking in ("disabled", "enabled"):
             flash["thinking"] = thinking
         return flash
@@ -190,9 +194,15 @@ def profile(base, tier, settings=None):
     if any((settings.study_strong_base_url, settings.study_strong_api_key, settings.study_strong_provider)):
         if not (settings.study_strong_base_url and settings.study_strong_api_key):
             return None
-        return {"model": settings.study_strong_model, "provider": settings.study_strong_provider or "compatible",
-                "base_url": settings.study_strong_base_url, "api_key": settings.study_strong_api_key}
-    return {**inherited, "model": settings.study_strong_model}
+        out = {"model": settings.study_strong_model, "provider": settings.study_strong_provider or "compatible",
+               "base_url": settings.study_strong_base_url, "api_key": settings.study_strong_api_key}
+        if explicit_thinking:
+            out["thinking"] = explicit_thinking
+        return out
+    out = {**inherited, "model": settings.study_strong_model}
+    if explicit_thinking:
+        out["thinking"] = explicit_thinking
+    return out
 
 
 @dataclass(frozen=True)

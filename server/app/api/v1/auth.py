@@ -392,7 +392,7 @@ async def oauth_start(
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     account_id: int | None = None
-    if intent == "link":
+    if intent in {"link", "github_repo"}:
         principal = await require_auth(
             request=request,
             authorization=request.headers.get("authorization"),
@@ -444,14 +444,20 @@ async def oauth_callback(
         return RedirectResponse(f"{target}?{urlencode({'oauth_error': msg, 'provider': provider})}", status_code=302)
 
     existing_dev_token_id: int | None = None
-    if intent == "link":
+    if intent in {"link", "github_repo"}:
         raw_sess = read_session_cookie(request)
         if raw_sess:
             cur_sess = await session.get(AuthSession, auth_digest("session", raw_sess))
             if cur_sess is not None:
                 existing_dev_token_id = cur_sess.developer_token_id
 
-    dest = "/settings?linked=" + provider if intent == "link" else ("/onboarding" if is_new else redirect_to)
+    if intent == "github_repo":
+        sep = "&" if "?" in redirect_to else "?"
+        dest = f"{redirect_to}{sep}github_connected=1"
+    elif intent == "link":
+        dest = "/settings?linked=" + provider
+    else:
+        dest = "/onboarding" if is_new else redirect_to
     redirect_resp = RedirectResponse(dest, status_code=302, headers={"Cache-Control": "no-store"})
     await issue_browser_session(
         session,

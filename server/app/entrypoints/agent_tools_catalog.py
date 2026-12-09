@@ -21,6 +21,10 @@ from app.domains.study.agent_tools import (
     WEB_SEARCH_TOOL_SPECS,
     _commit_study_note_proposal,
 )
+from app.domains.study.agent_tools.config_tools import (
+    CONFIG_CONTROL_TOOL_SPECS,
+    CONFIG_HITL_COMMITTERS,
+)
 from app.domains.study.agent_tools.folder_tools import FOLDER_READ_TOOL_SPECS
 from app.domains.study.agent_tools.import_tools import IMPORT_STAGING_TOOL_SPECS
 from app.domains.study.teaching_tools import MAX_VISUAL_BLOCKS, TEACHING_VISUAL_TOOLS, validate_visual_tool_call
@@ -45,8 +49,12 @@ def register_default_agent_tools() -> None:
         register_agent_tool(spec)
     for spec in WEB_SEARCH_TOOL_SPECS:
         register_agent_tool(spec)
+    for spec in CONFIG_CONTROL_TOOL_SPECS:
+        register_agent_tool(spec)
     for spec in HITL_PROPOSAL_TOOL_SPECS:
         register_agent_tool(spec)
     register_hitl_committer('propose_study_note', _commit_study_note_proposal)
     register_hitl_committer('propose_memory_candidate', _commit_memory_proposal)
     register_hitl_committer('propose_practice_question', commit_practice_question_wrapper)
+    for tool_name, committer in CONFIG_HITL_COMMITTERS.items():
+        register_hitl_committer(tool_name, committer)

@@ -204,6 +204,8 @@ async def _exec_import_project(
             target_url,
             role_hint=eff_role,
             workspace_id=ws.id,
+            account_id=ctx.account_id,
+            is_owner=ctx.is_owner,
             transport=transport,
         )
     except ValueError as exc:
