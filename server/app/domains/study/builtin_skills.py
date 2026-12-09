@@ -490,3 +490,29 @@ def match_pressure_control_intent(content: str) -> dict[str, Any] | None:
         "requested_mode": requested_mode,
         "rule_id": "v5_pressure_control",
     }
+
+
+MOCK_SAFE_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "adjust_interviewer_pressure",
+        "get_project_dossier",
+        "search_code",
+        "read_file_lines",
+        "get_user_memory",
+    }
+)
+
+
+def filter_tools_for_mock(tools: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    """Keep live /mock interviews clean (no visual card spam) while allowing pressure control & grounded lookups."""
+    if not tools:
+        return None
+    kept = [
+        t
+        for t in tools
+        if isinstance(t, Mapping)
+        and str(((t.get("function") or {}) if isinstance(t.get("function"), Mapping) else {}).get("name") or "")
+        in MOCK_SAFE_TOOL_NAMES
+    ]
+    return kept or None
+

@@ -420,7 +420,7 @@ async def run_grader(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run SkillOpt-ready Skill Eval grader.")
-    parser.add_argument("--skill", required=True, choices=["nl_trigger", "drill", "star", "postmortem", "grill"])
+    parser.add_argument("--skill", required=True, choices=["nl_trigger", *ALLOWED_SKILL_IDS])
     parser.add_argument("--version", default="v1-baseline")
     parser.add_argument("--cases", type=Path, default=None)
     parser.add_argument("--split", default="all", choices=["all", "train", "val", "regression", "blind"])

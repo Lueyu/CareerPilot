@@ -2,7 +2,7 @@
 
 面向能力进化的垂直 Skill 独立评测体系，紧扣两大核心目标：
 1. **自然语言触发准确率（`nl_trigger`）**：覆盖全部 11 个内置 `/skill`（每个 20 正例 + 10 专属易混淆负例 = **330 条**），校验正则 + 向量 + Flash LLM 三层触发器能否"对的语言正常触发，不相关的语言与 NL 配置控制面意图绝不误触"。
-2. **垂直 Skill 任务完成度与用户好评度（首期 4 试点 × 50 条 = 200 条）**：覆盖 `/drill`（概念教明白+微测）、`/star`（高分话术精修）、`/postmortem`（真面复盘+记忆沉淀）、`/grill`（多轮极限追问+卡壳救场工具），采用 **确定性硬约束（工具/结构/红线）+ 跨家族用户视角 LLM Judge（完成度 + 讲透可用 + 模拟用户好评度 ≥ 4.0/5.0）** 双轨评分。
+2. **垂直 Skill 任务完成度与用户好评度（全量 11 个内置 Skill × 50 条 = 550 条，含 NL 触发共 880 条）**：覆盖 `/drill`、`/star`、`/postmortem`、`/grill`（Wave 1 试点 4 项）与 `/feynman`、`/mock`、`/sysdesign`、`/exam`、`/plan`、`/profile`、`/jd`（Wave 2 全量 7 项），采用 **确定性硬约束（工具/结构/红线）+ 跨家族用户视角 LLM Judge（完成度 + 讲透可用 + 模拟用户好评度 ≥ 4.0/5.0）** 双轨评分。
 
 ## 目录结构
 
@@ -20,6 +20,13 @@ server/acceptance/skill_eval/
   star/            # /star 高分话术精修（50 条）
   postmortem/      # /postmortem 真面复盘诊脉（50 条）
   grill/           # /grill 极限追问拷打 2.0 多轮节点快照（50 条）
+  feynman/         # /feynman 费曼反讲检验（50 条）
+  mock/            # /mock 真实模拟面试与压力挡位控制（50 条）
+  sysdesign/       # /sysdesign 四阶段系统设计白板推演（50 条）
+  exam/            # /exam AI 实时诊断卷与深度判卷复盘（50 条）
+  plan/            # /plan 冲刺备战计划制定与动态重排（50 条）
+  profile/         # /profile 背景与项目扫描建档（50 条）
+  jd/              # /jd 目标岗位拆解与权重短板校准（50 条）
 ```
 
 ## 快速运行
@@ -46,6 +53,6 @@ python server/acceptance/skill_eval/compare.py --before .agent-runs/skill_eval/s
   ```
 - **外部通用基准无退化门控（SearchQA + LiveMathematicianBench）**：
   ```powershell
-  python -m acceptance.skill_eval.general_guardrail --searchqa-items <searchqa_split/test/items.json> --lmb-items <livemathematicianbench_split/test/items.json> --skill-file drill=server/app/domains/study/skill_directives/drill.md --skill-file star=server/app/domains/study/skill_directives/star.md --skill-file postmortem=server/app/domains/study/skill_directives/postmortem.md --skill-file grill=server/app/domains/study/skill_directives/grill.md --out .agent-runs/skillopt/general_guardrail.json
+  python -m acceptance.skill_eval.general_guardrail --searchqa-items <searchqa_split/test/items.json> --lmb-items <livemathematicianbench_split/test/items.json> --skill-file drill=server/app/domains/study/skill_directives/drill.md --skill-file star=server/app/domains/study/skill_directives/star.md --skill-file postmortem=server/app/domains/study/skill_directives/postmortem.md --skill-file grill=server/app/domains/study/skill_directives/grill.md --skill-file feynman=server/app/domains/study/skill_directives/feynman.md --skill-file mock=server/app/domains/study/skill_directives/mock.md --skill-file sysdesign=server/app/domains/study/skill_directives/sysdesign.md --skill-file exam=server/app/domains/study/skill_directives/exam.md --skill-file plan=server/app/domains/study/skill_directives/plan.md --skill-file profile=server/app/domains/study/skill_directives/profile.md --skill-file jd=server/app/domains/study/skill_directives/jd.md --out .agent-runs/skillopt/general_guardrail.json
   ```
 - 通过全部门控的 `best_skill.md` 落盘至 `server/app/domains/study/skill_directives/<skill_id>.md`，由 `builtin_skills.py::build_skill_directive()` 自动加载生效。
