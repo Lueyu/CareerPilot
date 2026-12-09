@@ -1541,3 +1541,599 @@ def test_gate2_extract_blocks_indented_fence_and_same_line_trailing_prose():
     assert "study-blocks" not in prose
     assert "前面导语。" in prose
     assert "继续同行正文" in prose
+
+
+# ---------------------------------------------------------------------------
+# Eval Remediation M2: ReAct Dedup/Caps, Timeout Grace & Clarification Gate
+# ---------------------------------------------------------------------------
+
+class _DummyAsyncSessionCtx:
+    async def __aenter__(self):
+        return SimpleNamespace(scalar=lambda *a, **kw: None)
+
+    async def __aexit__(self, *args):
+        return False
+
+
+@pytest.mark.asyncio
+async def test_eval_m2_non_visual_dedup_repeat_cap_and_visual_retry_exhaustion():
+    exec_calls: list[tuple[str, str]] = []
+
+    async def fake_executor(_sf, _ctx, *, tc_id, tc_name, tc_arguments, round_no, registry, budget):
+        from app.ai.harness.loop.react_helpers import ReActStepRecord
+
+        exec_calls.append((tc_name, str(tc_arguments)))
+        payload = {"ok": True, "status": "ok", "hits": [f"hit-{len(exec_calls)}"]}
+        return (
+            {"role": "tool", "tool_call_id": tc_id, "content": json.dumps(payload)},
+            ReActStepRecord(
+                round_no=round_no,
+                tool_call_id=tc_id,
+                tool_name=tc_name,
+                side_effect_level="READ_ONLY",
+                status="ok",
+                elapsed_ms=1.0,
+            ),
+            None,
+        )
+
+    # 1. Identical non-visual tool call deduplication -> duplicate_skipped + tool_choice="none" synthesis
+    llm_choices_dedup: list[str | None] = []
+
+    async def dup_caller(msgs, tools, tool_choice, round_no):
+        llm_choices_dedup.append(tool_choice)
+        if round_no == 1:
+            return LLMCallResult(
+                ok=True,
+                content="",
+                finish_reason="tool_calls",
+                tool_calls=(ToolCallItem(id="tc_dup_2", name="get_user_memory", arguments='{"query": "prefs"}'),),
+            )
+        return LLMCallResult(ok=True, content="已基于缓存观测直接总结。", finish_reason="stop")
+
+    flags = select_turn_tool_flags({"action": "explain", "mode": "free"}, "记住我的偏好")
+    tools = get_study_chat_native_tools(**{k: v for k, v in flags.items() if k.startswith("include_")})
+
+    outcome_dedup = await run_bounded_react_loop(
+        initial_result=LLMCallResult(
+            ok=True,
+            content="",
+            finish_reason="tool_calls",
+            tool_calls=(ToolCallItem(id="tc_dup_1", name="get_user_memory", arguments='{"query":"prefs"}'),),
+        ),
+        base_messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "prefs"}],
+        tools=tools,
+        llm_caller=dup_caller,
+        session_factory=lambda: _DummyAsyncSessionCtx(),
+        ctx=AgentToolContext(workspace_id=1, session_id=1, message_id=1),
+        tool_executor=fake_executor,
+    )
+    assert len(exec_calls) == 1
+    assert outcome_dedup.non_visual_tool_calls_executed == 1
+    assert [s.status for s in outcome_dedup.steps] == ["ok", "duplicate_skipped"]
+    assert llm_choices_dedup == ["auto", "none"]
+    assert "直接总结" in outcome_dedup.final_text
+
+    # 2. max_same_tool_calls_per_turn=3 cap triggers tool_repeat_cap_reached and forces synthesis
+    exec_calls.clear()
+    llm_choices_cap: list[str | None] = []
+
+    async def cap_caller(msgs, passed_tools, tool_choice, round_no):
+        llm_choices_cap.append(tool_choice)
+        if tool_choice == "none":
+            return LLMCallResult(ok=True, content="达到同名工具上限后直接输出结论。", finish_reason="stop")
+        return LLMCallResult(
+            ok=True,
+            content="",
+            finish_reason="tool_calls",
+            tool_calls=(
+                ToolCallItem(id=f"tc_sk_{round_no + 1}", name="search_knowledge", arguments=json.dumps({"query": f"q{round_no + 1}"})),
+            ),
+        )
+
+    outcome_cap = await run_bounded_react_loop(
+        initial_result=LLMCallResult(
+            ok=True,
+            content="",
+            finish_reason="tool_calls",
+            tool_calls=(ToolCallItem(id="tc_sk_1", name="search_knowledge", arguments='{"query":"q1"}'),),
+        ),
+        base_messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "kb"}],
+        tools=tools,
+        llm_caller=cap_caller,
+        session_factory=lambda: _DummyAsyncSessionCtx(),
+        ctx=AgentToolContext(workspace_id=1, session_id=1, message_id=1),
+        budget=BoundedReActBudget(max_rounds=6, max_tool_calls=12, max_total_tokens=64_000, max_same_tool_calls_per_turn=3),
+        tool_executor=fake_executor,
+    )
+    assert len(exec_calls) == 3
+    assert outcome_cap.non_visual_tool_calls_executed == 3
+    assert outcome_cap.steps[-1].error_code == "tool_repeat_cap_reached"
+    assert outcome_cap.stop_reason == "tool_repeat_cap_reached"
+    assert llm_choices_cap[-1] == "none"
+
+    # 3. max_visual_schema_retries=1 triggers visual_schema_retry_exhausted and forces synthesis
+    vis_choices: list[str | None] = []
+
+    async def bad_visual_caller(msgs, passed_tools, tool_choice, round_no):
+        vis_choices.append(tool_choice)
+        if tool_choice == "none":
+            return LLMCallResult(ok=True, content="改用纯文本说明架构。", finish_reason="stop")
+        return LLMCallResult(
+            ok=True,
+            content="",
+            finish_reason="tool_calls",
+            tool_calls=(ToolCallItem(id=f"tc_bad_vis_{round_no}", name="render_diagram", arguments='{"title":"bad2"}'),),
+        )
+
+    outcome_vis = await run_bounded_react_loop(
+        initial_result=LLMCallResult(
+            ok=True,
+            content="",
+            finish_reason="tool_calls",
+            tool_calls=(
+                ToolCallItem(
+                    id="tc_ok_vis_0",
+                    name="render_analogy_card",
+                    arguments=json.dumps(_sample_analogy_args(), ensure_ascii=False),
+                ),
+                ToolCallItem(id="tc_bad_vis_0", name="render_diagram", arguments='{"title":"bad1"}'),
+            ),
+        ),
+        base_messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "diagram"}],
+        tools=tools,
+        llm_caller=bad_visual_caller,
+        session_factory=lambda: _DummyAsyncSessionCtx(),
+        ctx=AgentToolContext(workspace_id=1, session_id=1, message_id=1),
+        budget=BoundedReActBudget(max_rounds=5, max_total_tokens=64_000, max_visual_schema_retries=1),
+        tool_executor=fake_executor,
+    )
+    assert [s.error_code for s in outcome_vis.steps] == [None, "invalid_visual_schema", "visual_schema_retry_exhausted"]
+    assert outcome_vis.stop_reason == "visual_schema_retry_exhausted"
+    assert vis_choices == ["auto", "none"]
+    assert "纯文本" in outcome_vis.final_text
+
+    # 4a. Single invalid render_diagram on Round 0 allows 1 self-heal retry with tool_choice="auto"
+    heal_choices: list[str | None] = []
+    valid_diag = {k: v for k, v in _sample_diagram_dict("自愈成功图").items() if k != "type"}
+
+    async def heal_visual_caller(msgs, passed_tools, tool_choice, round_no):
+        heal_choices.append(tool_choice)
+        if round_no == 1:
+            return LLMCallResult(
+                ok=True,
+                content="",
+                finish_reason="tool_calls",
+                tool_calls=(ToolCallItem(id="tc_heal_ok", name="render_diagram", arguments=json.dumps(valid_diag, ensure_ascii=False)),),
+            )
+        return LLMCallResult(ok=True, content="自愈渲染成功并给出正文说明。", finish_reason="stop")
+
+    outcome_vis_heal = await run_bounded_react_loop(
+        initial_result=LLMCallResult(
+            ok=True,
+            content="",
+            finish_reason="tool_calls",
+            tool_calls=(ToolCallItem(id="tc_heal_bad0", name="render_diagram", arguments='{"title":"bad"}'),),
+        ),
+        base_messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "diagram"}],
+        tools=tools,
+        llm_caller=heal_visual_caller,
+        session_factory=lambda: _DummyAsyncSessionCtx(),
+        ctx=AgentToolContext(workspace_id=1, session_id=1, message_id=1),
+        budget=BoundedReActBudget(max_rounds=5, max_total_tokens=64_000, max_visual_schema_retries=1),
+        tool_executor=fake_executor,
+    )
+    assert [s.error_code for s in outcome_vis_heal.steps] == ["invalid_visual_schema", None]
+    assert len(outcome_vis_heal.visual_blocks) == 1
+    assert heal_choices == ["auto", "auto"]
+    assert "自愈渲染成功" in outcome_vis_heal.final_text
+
+    # 4b. Two consecutive invalid render_diagram calls across Round 0 -> Round 1 hit visual_schema_retry_exhausted and tool_choice="none"
+    two_bad_choices: list[str | None] = []
+
+    async def two_bad_caller(msgs, passed_tools, tool_choice, round_no):
+        two_bad_choices.append(tool_choice)
+        if tool_choice == "none":
+            return LLMCallResult(ok=True, content="两次视觉校验失败后改用纯文本。", finish_reason="stop")
+        return LLMCallResult(
+            ok=True,
+            content="",
+            finish_reason="tool_calls",
+            tool_calls=(ToolCallItem(id=f"tc_2bad_{round_no}", name="render_diagram", arguments='{"title":"still_bad"}'),),
+        )
+
+    outcome_2bad = await run_bounded_react_loop(
+        initial_result=LLMCallResult(
+            ok=True,
+            content="",
+            finish_reason="tool_calls",
+            tool_calls=(ToolCallItem(id="tc_2bad_0", name="render_diagram", arguments='{"title":"bad"}'),),
+        ),
+        base_messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "diagram"}],
+        tools=tools,
+        llm_caller=two_bad_caller,
+        session_factory=lambda: _DummyAsyncSessionCtx(),
+        ctx=AgentToolContext(workspace_id=1, session_id=1, message_id=1),
+        budget=BoundedReActBudget(max_rounds=5, max_total_tokens=64_000, max_visual_schema_retries=1),
+        tool_executor=fake_executor,
+    )
+    assert [s.error_code for s in outcome_2bad.steps] == ["invalid_visual_schema", "visual_schema_retry_exhausted"]
+    assert outcome_2bad.stop_reason == "visual_schema_retry_exhausted"
+    assert two_bad_choices == ["auto", "none"]
+    assert "改用纯文本" in outcome_2bad.final_text
+
+
+@pytest.mark.asyncio
+async def test_eval_m2_stream_reasoning_stall_limit_and_timeout_defaults(monkeypatch):
+    from app.ai.llm import stream as stream_mod
+
+    settings = get_settings()
+    assert settings.study_attempt_timeout_seconds == 240
+    assert settings.study_first_content_timeout_seconds == 90
+    assert stream_mod._REASONING_STALL_TIMEOUT_SECONDS == 60.0
+
+    # When first_content_timeout >= stall constant, stall_limit must use max(...) rather than clamping to _REASONING_STALL_TIMEOUT_SECONDS
+    monkeypatch.setattr(stream_mod, "_REASONING_STALL_TIMEOUT_SECONDS", 0.04)
+    body_slow_reasoning = _DelayedReasoningBody(
+        [
+            (0.01, frame(role="assistant", reasoning_content="step 1")),
+            (0.10, frame(reasoning_content="step 2")),  # > 0.04s, < 0.30s
+            (0.02, frame("最终回复")),
+            (0.0, frame(finish="stop") + DONE),
+        ]
+    )
+    s_ok = ChatCompletionStream(meta={}, started_at=time.monotonic(), first_content_timeout=0.30)
+    resp_ok = httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=body_slow_reasoning)
+    out = await s_ok.read(resp_ok)
+    assert out["content"] == "最终回复"
+
+
+@pytest.mark.asyncio
+async def test_eval_m2_run_stream_attempt_active_grace_and_silent_hang(monkeypatch):
+    from app.domains.study.chat import streaming as streaming_mod
+
+    pkg = streaming_mod._pkg()
+    monkeypatch.setattr(pkg, "STREAM_POLL_SECONDS", 60.0)
+    monkeypatch.setattr(pkg, "_publish_live", lambda *_a, **_kw: None)
+
+    class _ActiveCheckSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def scalar(self, *_a, **_kw):
+            return 1
+
+    monkeypatch.setattr(pkg, "SessionLocal", lambda: _ActiveCheckSession())
+
+    async def _noop_save(*_a, **_kw):
+        return None
+
+    turn = {
+        "row": SimpleNamespace(id=1, workspace_id=1, context={}),
+        "submitted_at": time.monotonic(),
+        "language": "zh-CN",
+    }
+
+    # Case 1: Active stream emitting chunks past remaining=0.15s completes cleanly with extended total_timeout
+    seen_timeouts: list[tuple[float, float | None]] = []
+
+    class _ActiveSlowAdapter:
+        async def complete(self, messages, *, timeout=60.0, total_timeout=None, on_reasoning=None, on_content=None, **_kw):
+            seen_timeouts.append((timeout, total_timeout))
+            for idx in range(4):
+                await asyncio.sleep(0.08)
+                if on_reasoning:
+                    await on_reasoning(f"think-{idx}")
+            if on_content:
+                await on_content("流式续传成功完成。")
+            return LLMCallResult(ok=True, content="流式续传成功完成。", finish_reason="stop")
+
+    call_ok = {"latency": {}}
+    trace_ok = {"latency": {}, "calls": [call_ok]}
+    res_ok, _ = await streaming_mod.run_stream_attempt(
+        _ActiveSlowAdapter(),
+        {"provider": "openai", "model": "kimi-k3.1-pro"},
+        "kimi-k3.1-pro",
+        [{"role": "user", "content": "hi"}],
+        1024,
+        call_ok,
+        0.15,
+        0.15,
+        turn=turn,
+        artifact=None,
+        message_id=1,
+        attempt=1,
+        trace=trace_ok,
+        save=_noop_save,
+        outer_deadline=time.monotonic() + 5.0,
+    )
+    assert res_ok.ok is True
+    assert res_ok.content == "流式续传成功完成。"
+    assert seen_timeouts and seen_timeouts[0][1] is not None and seen_timeouts[0][1] > 0.15
+
+    # Case 2: Genuine silent hang still aborts with timeout
+    class _SilentHangAdapter:
+        async def complete(self, messages, **_kw):
+            await asyncio.sleep(10.0)
+            return LLMCallResult(ok=True, content="never", finish_reason="stop")
+
+    call_hang = {"latency": {}}
+    trace_hang = {"latency": {}, "calls": [call_hang]}
+    res_hang, _ = await streaming_mod.run_stream_attempt(
+        _SilentHangAdapter(),
+        {"provider": "openai", "model": "kimi-k3.1-pro"},
+        "kimi-k3.1-pro",
+        [{"role": "user", "content": "hi"}],
+        1024,
+        call_hang,
+        0.15,
+        0.15,
+        turn=turn,
+        artifact=None,
+        message_id=1,
+        attempt=1,
+        trace=trace_hang,
+        save=_noop_save,
+        outer_deadline=time.monotonic() + 5.0,
+    )
+    assert res_hang.ok is False
+    assert (res_hang.error or {}).get("kind") == "timeout"
+
+
+@pytest.mark.asyncio
+async def test_eval_m2_clarification_gate_disables_visual_tools_and_blocks(monkeypatch):
+    from app.domains.study.chat import orchestrator as orch
+    from app.domains.study.chat.prompt_composer import _compose_request
+
+    hd = SimpleNamespace(
+        needs_clarification=True,
+        confidence=0.35,
+        clarification_options=("项目源码排查", "分布式理论答疑"),
+        role="coach",
+        action="explain",
+        panel_intent=None,
+    )
+    row = SimpleNamespace(id=77, workspace_id=1, context={"topic": "Clarification Test"}, active_mode="free")
+    reply = SimpleNamespace(id=101, project_id=None, action="explain", sources=[])
+    user_msg = SimpleNamespace(id=100, role="user", content="帮我看看那个东西为什么不对劲", project_id=None)
+    turn = {
+        "action": "explain",
+        "question": "帮我看看那个东西为什么不对劲",
+        "history": [user_msg],
+        "project_id": None,
+        "sources": [],
+        "coach": {},
+        "reply": reply,
+        "row": row,
+        "prior": [],
+        "hybrid_decision": hd,
+        "submitted_at": time.monotonic(),
+        "message_id": 101,
+        "attempt": 1,
+    }
+    trace = {"latency": {}, "calls": []}
+    _compose_request(turn, trace, "zh-CN")
+
+    assert turn["tool_flags"]["include_visual_tools"] is False
+    assert turn["proactive_diagram"] is False
+    assert "render_analogy_card" not in turn["instruction"]
+    gate_dir = (turn["request_data"].get("turn_directives") or {}).get("clarification_gate", "")
+    assert "do NOT render visual cards or diagrams" in gate_dir
+
+    captured_calls: list[dict] = []
+
+    async def _fake_run_stream_attempt(
+        adapter, cfg, model, messages, allowance, call, remaining, first_content_timeout, **kwargs
+    ):
+        captured_calls.append(
+            {
+                "tools": kwargs.get("tools"),
+                "tool_choice": kwargs.get("tool_choice"),
+                "outer_deadline": kwargs.get("outer_deadline"),
+            }
+        )
+        # Even if model emits unsolicited study-blocks fence, clarification gate must suppress blocks
+        content = (
+            "请问你具体想排查哪一部分？是项目源码实现，还是分布式系统的某个概念？\n"
+            "```study-blocks\n"
+            + json.dumps([_sample_diagram_dict("不应渲染")], ensure_ascii=False)
+            + "\n```"
+        )
+        return LLMCallResult(ok=True, content=content, finish_reason="stop", usage={"completion_tokens": 30}), []
+
+    async def _fake_resolve_cfg(_pkg_mod, _turn, _deadline):
+        return {"provider": "deepseek", "model": "deepseek-chat", "api_key": "sk-test"}
+
+    pkg = orch._pkg()
+    monkeypatch.setattr(pkg, "resolve_turn_llm_config", _fake_resolve_cfg)
+    monkeypatch.setattr(pkg, "AgentAdapter", lambda: SimpleNamespace(active=True))
+    monkeypatch.setattr(orch, "run_stream_attempt", _fake_run_stream_attempt)
+    profile = SimpleNamespace(
+        tier="flash",
+        identity="deepseek:deepseek-chat",
+        capabilities={"text", "stream"},
+        config={"provider": "deepseek", "model": "deepseek-chat", "api_key": "sk-test"},
+        context=32000,
+        output_tokens=4096,
+    )
+    monkeypatch.setattr(orch, "tutoring_profiles", lambda *a, **kw: ([profile], {}))
+
+    saved_terminal: list[dict] = []
+
+    async def _save(stage, **vals):
+        if vals.get("status") == "completed":
+            saved_terminal.append(vals)
+
+    async def _fail(kind, msg, error_detail=None):
+        raise AssertionError(f"Unexpected fail: {kind}: {msg}")
+
+    deadline = time.monotonic() + 60.0
+    await orch._generate(turn, get_settings(), deadline=deadline, trace=trace, save=_save, fail=_fail, language="zh-CN")
+
+    assert len(captured_calls) == 1
+    assert captured_calls[0]["tools"] is None
+    assert captured_calls[0]["tool_choice"] is None
+    assert captured_calls[0]["outer_deadline"] == deadline
+    assert not turn["coach"].get("blocks")
+    assert saved_terminal and "study-blocks" not in saved_terminal[0]["content"]
+
+    # When action="diagram" and needs_clarification=True, artifact MUST be None (never force invalid_artifact)
+    diag_turn = {
+        "action": "diagram",
+        "question": "帮我画个那个东西的图",
+        "history": [SimpleNamespace(id=102, role="user", content="帮我画个那个东西的图", project_id=None)],
+        "project_id": None,
+        "sources": [],
+        "coach": {},
+        "reply": SimpleNamespace(id=103, project_id=None, action="diagram", sources=[]),
+        "row": row,
+        "prior": [],
+        "hybrid_decision": hd,
+        "submitted_at": time.monotonic(),
+        "message_id": 103,
+        "attempt": 1,
+    }
+    _compose_request(diag_turn, {"latency": {}, "calls": []}, "zh-CN")
+    assert diag_turn["artifact"] is None
+    assert diag_turn["tool_flags"]["include_visual_tools"] is False
+
+
+@pytest.mark.asyncio
+async def test_eval_m2_multi_round_visual_prose_preserved_on_continuation_and_round1_failure():
+    flags = select_turn_tool_flags({"action": "explain", "mode": "free"}, "讲清楚幂等重试")
+    tools = get_study_chat_native_tools(**{k: v for k, v in flags.items() if k.startswith("include_")})
+    valid_diag = {k: v for k, v in _sample_diagram_dict("幂等重试流程").items() if k != "type"}
+    round0_prose = "## 一、核心原理\n\n请求携带唯一幂等键，服务端先查重再执行状态变更。"
+
+    # Case A: Round 1 continues with "## 三、..." -> both sections preserved in final_text
+    async def cont_caller(msgs, passed_tools, tool_choice, round_no):
+        return LLMCallResult(
+            ok=True,
+            content="## 三、总结与工程权衡\n\n配合租约与状态机防止并发双写。",
+            finish_reason="stop",
+        )
+
+    outcome_cont = await run_bounded_react_loop(
+        initial_result=LLMCallResult(
+            ok=True,
+            content=round0_prose,
+            finish_reason="tool_calls",
+            tool_calls=(ToolCallItem(id="tc_vis_c0", name="render_diagram", arguments=json.dumps(valid_diag, ensure_ascii=False)),),
+        ),
+        base_messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "讲清楚幂等重试"}],
+        tools=tools,
+        llm_caller=cont_caller,
+        session_factory=lambda: _DummyAsyncSessionCtx(),
+        ctx=AgentToolContext(workspace_id=1, session_id=1, message_id=1),
+        budget=BoundedReActBudget(max_rounds=5, max_total_tokens=64_000),
+    )
+    assert len(outcome_cont.visual_blocks) == 1
+    assert "## 一、核心原理" in outcome_cont.final_text
+    assert "## 三、总结与工程权衡" in outcome_cont.final_text
+
+    # Case B: Round 1 fails (HTTP 400 / timeout) -> Round 0 prose and visual_blocks NOT wiped out
+    async def fail_caller(msgs, passed_tools, tool_choice, round_no):
+        return LLMCallResult(ok=False, error={"kind": "http", "status": 400})
+
+    outcome_fail = await run_bounded_react_loop(
+        initial_result=LLMCallResult(
+            ok=True,
+            content=round0_prose,
+            finish_reason="tool_calls",
+            tool_calls=(ToolCallItem(id="tc_vis_f0", name="render_diagram", arguments=json.dumps(valid_diag, ensure_ascii=False)),),
+        ),
+        base_messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "讲清楚幂等重试"}],
+        tools=tools,
+        llm_caller=fail_caller,
+        session_factory=lambda: _DummyAsyncSessionCtx(),
+        ctx=AgentToolContext(workspace_id=1, session_id=1, message_id=1),
+        budget=BoundedReActBudget(max_rounds=5, max_total_tokens=64_000),
+    )
+    assert len(outcome_fail.visual_blocks) == 1
+    assert "## 一、核心原理" in outcome_fail.final_text
+    assert "唯一幂等键" in outcome_fail.final_text
+
+
+@pytest.mark.asyncio
+async def test_eval_m2_tool_calls_wire_arg_sanitization_and_transient_reasoning_dialect(monkeypatch, mock_private_billing):
+    from app.ai.llm.adapter.types import normalize_messages
+    from app.ai.llm.dialect import resolve_dialect
+
+    # 1. Invalid JSON arguments sanitized + transient reasoning_content forwarded to llm_caller (and stripped from history)
+    seen_assistant_wires: list[dict] = []
+
+    async def inspect_caller(msgs, passed_tools, tool_choice, round_no):
+        seen_assistant_wires.extend(m for m in msgs if m.get("role") == "assistant")
+        return LLMCallResult(ok=True, content="降级纯文本回复。", finish_reason="stop")
+
+    flags = select_turn_tool_flags({"action": "explain", "mode": "free"}, "解释架构")
+    tools = get_study_chat_native_tools(**{k: v for k, v in flags.items() if k.startswith("include_")})
+
+    initial_meta = {"_transient_reasoning_content": "先分析 tool_calls 参数结构"}
+    outcome = await run_bounded_react_loop(
+        initial_result=LLMCallResult(
+            ok=True,
+            content="先看说明。",
+            finish_reason="tool_calls",
+            tool_calls=(ToolCallItem(id="tc_bad_json", name="render_diagram", arguments='{"title": "unterminated'),),
+            meta=initial_meta,
+        ),
+        base_messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "解释架构"}],
+        tools=tools,
+        llm_caller=inspect_caller,
+        session_factory=lambda: _DummyAsyncSessionCtx(),
+        ctx=AgentToolContext(workspace_id=1, session_id=1, message_id=1),
+        budget=BoundedReActBudget(max_rounds=5, max_total_tokens=64_000),
+    )
+    assert "_transient_reasoning_content" not in initial_meta
+    assert len(seen_assistant_wires) == 1
+    wire = seen_assistant_wires[0]
+    parsed_args = json.loads(wire["tool_calls"][0]["function"]["arguments"])
+    assert "_raw_invalid_arguments" in parsed_args
+    assert wire.get("reasoning_content") == "先分析 tool_calls 参数结构"
+    assert all("reasoning_content" not in m for m in outcome.messages_history)
+
+    # 2. normalize_messages preserves reasoning_content; DeepSeek/Kimi keep it while OpenAI strips it
+    norm = normalize_messages([wire])
+    assert norm[0].get("reasoning_content") == "先分析 tool_calls 参数结构"
+
+    ds_payload = {"model": "deepseek-chat", "messages": [dict(norm[0])]}
+    resolve_dialect("deepseek", "deepseek-chat").apply_request_options(
+        ds_payload, cfg={"model": "deepseek-chat"}, stream=False, json_mode=False,
+        response_format=None, tools=None, tool_choice=None, reasoning_effort=None,
+    )
+    assert ds_payload["messages"][0].get("reasoning_content") == "先分析 tool_calls 参数结构"
+
+    kimi_payload = {"model": "kimi-k3.1-pro", "messages": [dict(norm[0])]}
+    resolve_dialect("openai", "kimi-k3.1-pro").apply_request_options(
+        kimi_payload, cfg={"model": "kimi-k3.1-pro"}, stream=False, json_mode=False,
+        response_format=None, tools=None, tool_choice=None, reasoning_effort=None,
+    )
+    assert kimi_payload["messages"][0].get("reasoning_content") == "先分析 tool_calls 参数结构"
+
+    oai_payload = {"model": "gpt-4.1", "messages": [dict(norm[0])]}
+    resolve_dialect("openai", "gpt-4.1").apply_request_options(
+        oai_payload, cfg={"model": "gpt-4.1"}, stream=False, json_mode=False,
+        response_format=None, tools=None, tool_choice=None, reasoning_effort=None,
+    )
+    assert "reasoning_content" not in oai_payload["messages"][0]
+
+    # 3. Streaming tool_calls captures transient reasoning_content into call_meta
+    raw_sse = (
+        event({"id": "rc-tc-1", "choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": "流式推理内容"}, "finish_reason": None}]})
+        + event({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_r1", "type": "function", "function": {"name": "get_user_memory", "arguments": '{"query":"x"}'}}]}, "finish_reason": "tool_calls"}]})
+        + DONE
+    )
+    install(monkeypatch, Body([raw_sse]))
+    res = await AgentAdapter().complete(
+        [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}],
+        cfg=CONFIG,
+        tools=[{"type": "function", "function": {"name": "get_user_memory", "parameters": {"type": "object"}}}],
+        stream=True,
+    )
+    assert res.ok is True
+    assert res.finish_reason == "tool_calls"
+    assert res.meta.get("_transient_reasoning_content") == "流式推理内容"

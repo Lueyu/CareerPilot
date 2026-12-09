@@ -402,22 +402,22 @@ def normalize_v4_block(raw: dict[str, Any], sources: list[dict[str, Any]], posit
 
 
 def visual_tools_prompt(language: Locale | None = None) -> str:
-    """Static cache-friendly prompt instructing LLM when to invoke 0..N visual tools."""
+    """Static cache-friendly prompt instructing LLM when to invoke 0..2 visual tools."""
     if language == "en":
         return (
-            "Visual Teaching Tools (0..N on demand): You have 11 declarative visual tools "
+            "Visual Teaching Tools (0..2 max per turn): You have 11 declarative visual tools "
             "(render_analogy_card, render_diagram, render_table, render_step_stepper, render_interactive_lab, "
             "render_code_block, render_metric_chart, render_micro_check, render_interview_playbook, "
-            "render_formula_breakdown, render_mindmap). Call 0 tools for simple factual replies, 1-2 tools "
-            "for targeted explanations, and 3-6 tools for deep conceptual lessons. Never emit Mermaid fences "
+            "render_formula_breakdown, render_mindmap). Call 0 tools for simple factual or clarification replies, "
+            "and at most 1-2 tools per turn when structured visuals genuinely clarify. Never emit Mermaid fences "
             "or raw executable JS. In render_metric_chart, set data_origin='teaching' for illustrative figures "
             "and use data_origin='observed' only when values exactly match cited message sources."
         )
     return (
-        "视觉教学工具（按需自主调用 0..N 项）：你拥有 11 项声明式视觉教学工具"
+        "视觉教学工具（每轮按需最多调用 0–2 项）：你拥有 11 项声明式视觉教学工具"
         "（render_analogy_card / render_diagram / render_table / render_step_stepper / render_interactive_lab / "
         "render_code_block / render_metric_chart / render_micro_check / render_interview_playbook / "
-        "render_formula_breakdown / render_mindmap）。简单问答可不调用工具（0 项），单点答疑可按需调用 1–2 项，"
-        "深度系统概念精讲可组合 3–6 项。禁止输出 Mermaid 代码块或可执行 JS；调用 render_metric_chart 时，"
+        "render_formula_breakdown / render_mindmap）。简单问答或澄清追问可不调用工具（0 项），确有需要时每轮最多调用 1–2 项。"
+        "禁止输出 Mermaid 代码块或可执行 JS；调用 render_metric_chart 时，"
         "教学示意数字必须声明 data_origin='teaching'，仅当数值严格来自本轮消息引用来源时才允许使用 'observed'。"
     )

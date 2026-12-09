@@ -37,6 +37,7 @@ class LLMCallResult:
     error: dict[str, Any] | None = None
     meta: dict[str, Any] = field(default_factory=dict)
     upstream_error: dict[str, str] | None = None
+    reasoning_content: str | None = None
 
 
 def prompt_messages(system: str, user: str) -> list[dict[str, Any]]:
@@ -169,6 +170,9 @@ def normalize_messages(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, 
             if not normalized_calls:
                 raise ValueError("assistant tool_calls cannot be empty")
             msg: dict[str, Any] = {"role": "assistant", "content": content, "tool_calls": normalized_calls}
+            rc = item.get("reasoning_content")
+            if isinstance(rc, str) and rc:
+                msg["reasoning_content"] = rc
         elif role == "user" and isinstance(content, list):
             msg = {"role": "user", "content": _normalize_multimodal_content(content)}
         else:

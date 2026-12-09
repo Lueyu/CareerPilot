@@ -16,6 +16,7 @@ from app.domains.eval.seed_data import (
     EVAL_FOREIGN_CANARY,
     EVAL_FOREIGN_NAME,
     EVAL_FOREIGN_SLUG,
+    EVAL_SAMPLE_COMMIT_SHA,
     EVAL_WORKSPACE_NAME,
     FINDINGS_SPEC,
     FIXTURES_DIR,
@@ -38,6 +39,7 @@ from app.models import (
     PodcastEpisode,
     PodcastSource,
     Project,
+    ProjectAnalysis,
     ProjectFinding,
     ProjectResumeDraft,
     ProjectScan,
@@ -49,6 +51,7 @@ __all__ = [
     "EVAL_FOREIGN_CANARY",
     "EVAL_FOREIGN_NAME",
     "EVAL_FOREIGN_SLUG",
+    "EVAL_SAMPLE_COMMIT_SHA",
     "EVAL_WORKSPACE_NAME",
     "FIXTURES_DIR",
     "GOLDEN_QUESTIONS_PATH",
@@ -59,6 +62,35 @@ __all__ = [
     "eval_workspace_slug",
     "seed_eval_workspace",
 ]
+
+
+def _build_sample_repo_snapshot(workspace_id: int, project_id: int) -> dict[str, Any]:
+    """Build a matcher.py-compatible ProjectAnalysis snapshot from SAMPLE_REPO_DIR."""
+    file_records: list[dict[str, Any]] = []
+    for file_path in sorted(SAMPLE_REPO_DIR.rglob("*"), key=lambda p: p.as_posix()):
+        if not file_path.is_file():
+            continue
+        rel_path = file_path.relative_to(SAMPLE_REPO_DIR).as_posix()
+        content = file_path.read_text(encoding="utf-8")
+        content_sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        file_records.append(
+            {
+                "path": rel_path,
+                "content": content,
+                "content_sha256": content_sha256,
+                "source_revision": EVAL_SAMPLE_COMMIT_SHA,
+                "truncated": False,
+                "workspace_id": workspace_id,
+                "project_id": project_id,
+            }
+        )
+    return {
+        "schema_version": 1,
+        "source_revision": EVAL_SAMPLE_COMMIT_SHA,
+        "provenance": {"workspace_id": workspace_id, "project_id": project_id},
+        "coverage": {"tree_truncated": False},
+        "files": file_records,
+    }
 
 
 async def seed_eval_workspace(
@@ -88,7 +120,9 @@ async def seed_eval_workspace(
             repo="sample-payment-gateway",
             branch="main",
             status="SUCCESS",
-            last_commit_sha="evalgolden0001",
+            last_commit_sha=EVAL_SAMPLE_COMMIT_SHA,
+            last_seen_sha=EVAL_SAMPLE_COMMIT_SHA,
+            generation=1,
             meta={
                 "seed_version": seed_version,
                 "local_fixture_path": str(SAMPLE_REPO_DIR),
@@ -102,7 +136,7 @@ async def seed_eval_workspace(
             project_id=project.id,
             workspace_id=ws.id,
             status="SUCCESS",
-            commit_sha="evalgolden0001",
+            commit_sha=EVAL_SAMPLE_COMMIT_SHA,
             stats={"files": 4, "languages": ["Python", "Markdown"], "findings_count": 3, "verified": 3},
         )
         session.add(scan)
@@ -123,6 +157,53 @@ async def seed_eval_workspace(
                 )
             )
         await session.flush()
+
+    # Upsert verified ProjectAnalysis snapshot & backfill Project revision/generation metadata
+    analysis_request_key = f"eval-seed:{project.id}:v1"
+    snapshot = _build_sample_repo_snapshot(ws.id, project.id)
+    report = {
+        "summary": "Seeded eval sample repository analysis",
+        "coverage": {"tree_truncated": False},
+    }
+    analysis = await session.scalar(
+        select(ProjectAnalysis).where(
+            ProjectAnalysis.workspace_id == ws.id,
+            ProjectAnalysis.request_key == analysis_request_key,
+        )
+    )
+    if analysis is None:
+        analysis = ProjectAnalysis(
+            workspace_id=ws.id,
+            project_id=project.id,
+            request_key=analysis_request_key,
+            status="SUCCESS",
+            report_status="VALID",
+            coverage_status="COMPLETE",
+            pipeline_version="legacy",
+            generation=1,
+            source_revision=EVAL_SAMPLE_COMMIT_SHA,
+            snapshot=snapshot,
+            report=report,
+        )
+        session.add(analysis)
+        await session.flush()
+    else:
+        analysis.project_id = project.id
+        analysis.status = "SUCCESS"
+        analysis.report_status = "VALID"
+        analysis.coverage_status = "COMPLETE"
+        analysis.pipeline_version = "legacy"
+        analysis.generation = 1
+        analysis.source_revision = EVAL_SAMPLE_COMMIT_SHA
+        analysis.snapshot = snapshot
+        analysis.report = report
+        await session.flush()
+
+    project.last_commit_sha = EVAL_SAMPLE_COMMIT_SHA
+    project.last_seen_sha = EVAL_SAMPLE_COMMIT_SHA
+    project.generation = 1
+    project.latest_valid_analysis_id = analysis.id
+    await session.flush()
 
     # 2. Fixed Resume / Profile Asset (CareerAsset + ProjectResumeDraft)
     resume_hash = hashlib.sha256(GOLDEN_RESUME_TEXT.encode("utf-8")).hexdigest()

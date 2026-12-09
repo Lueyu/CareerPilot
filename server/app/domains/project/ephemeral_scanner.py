@@ -55,14 +55,22 @@ _STACK_VOCAB: tuple[tuple[str, str], ...] = (
 )
 
 
+_PG_UNSAFE_CHARS_RE = re.compile(r"[\x00\ud800-\udfff]")
+
+
+def _sanitize_pg_text(value: str) -> str:
+    """Strip NUL bytes and lone UTF-16 surrogates rejected by PostgreSQL TEXT/JSONB."""
+    return _PG_UNSAFE_CHARS_RE.sub("", value) if value else ""
+
+
 def _decode_text_bytes(raw: bytes | bytearray) -> str:
     data = bytes(raw)
     for enc in ("utf-8-sig", "utf-8", "gb18030"):
         try:
-            return data.decode(enc)
+            return _sanitize_pg_text(data.decode(enc))
         except UnicodeDecodeError:
             continue
-    return data.decode("utf-8", errors="replace")
+    return _sanitize_pg_text(data.decode("utf-8", errors="replace"))
 
 
 def _zero_and_close(buf: bytearray | None, streams: list[io.BytesIO]) -> None:
@@ -179,15 +187,15 @@ def extract_text_from_upload_bytes(filename: str, raw_bytes: bytes) -> tuple[str
         if suffix == ".zip":
             try:
                 text, tree = _extract_zip_in_memory(buf, streams)
-                return text, tree, "zip"
+                return _sanitize_pg_text(text), [_sanitize_pg_text(p) for p in tree], "zip"
             except zipfile.BadZipFile as exc:
                 raise ValueError("Invalid ZIP archive") from exc
         if suffix == ".pdf":
-            return _extract_pdf_in_memory(buf, streams), [], "pdf"
+            return _sanitize_pg_text(_extract_pdf_in_memory(buf, streams)), [], "pdf"
         if suffix == ".docx":
-            return _extract_docx_in_memory(buf, streams), [], "docx"
+            return _sanitize_pg_text(_extract_docx_in_memory(buf, streams)), [], "docx"
         kind = "markdown" if suffix in (".md", ".markdown") else "text"
-        return _decode_text_bytes(buf)[:MAX_EXTRACTED_CHARS], [], kind
+        return _sanitize_pg_text(_decode_text_bytes(buf))[:MAX_EXTRACTED_CHARS], [], kind
     finally:
         _zero_and_close(buf, streams)
 

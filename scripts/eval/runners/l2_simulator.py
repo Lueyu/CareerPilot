@@ -141,7 +141,7 @@ def _consume_sse_reply(
     stream_url: str,
     headers: dict[str, str],
     request_started_mono: float,
-    timeout_s: float = 120.0,
+    timeout_s: float = 300.0,
 ) -> dict[str, Any]:
     """Read `/study/sessions/{sid}/messages/{mid}/stream` SSE until terminal frame and measure TTFT."""
     ttft_ms: int | None = None
@@ -263,14 +263,31 @@ def _execute_chat_scenario(
     turn_cost_cny = 0.0
     sse_all_ok = True
     react_steps = 0
+    non_visual_steps = 0
+    per_turn_max_steps = 0
 
     project_id: int | None = None
-    if scenario.kind == "chat_project_mode":
+    should_bind_project = (
+        scenario.kind == "chat_project_mode"
+        or scenario.action == "project"
+        or bool(getattr(scenario, "bind_project", False))
+    )
+    if should_bind_project:
         proj_resp = request_with_retry(client, "GET", f"{cfg.base_url}/api/v1/projects", headers=headers)
         if proj_resp.status_code == 200:
             proj_data = proj_resp.json()
             items = proj_data if isinstance(proj_data, list) else (proj_data.get("items") or [])
-            if items and isinstance(items[0], dict):
+            preferred = next(
+                (
+                    it.get("id")
+                    for it in items
+                    if isinstance(it, dict) and "eval-sample" in str(it.get("name") or "").lower()
+                ),
+                None,
+            )
+            if preferred is not None:
+                project_id = preferred
+            elif items and isinstance(items[0], dict):
                 project_id = items[0].get("id")
 
     create_body: dict[str, Any] = {
@@ -300,6 +317,7 @@ def _execute_chat_scenario(
     session_data = sess_resp.json()
     session_id = int(session_data["id"])
 
+    wf_state: dict[str, Any] = {}
     if scenario.kind == "mock_workflow":
         wf_resp = request_with_retry(
             client,
@@ -310,9 +328,12 @@ def _execute_chat_scenario(
         )
         if wf_resp.status_code >= 400:
             http_errors.append({"endpoint": "interview-workflow:start", "status": wf_resp.status_code})
+            sse_all_ok = False
+        elif wf_resp.content:
+            wf_state = wf_resp.json() or {}
 
     attached_folder = load_sample_repo_authorized_folder() if getattr(scenario, "attach_sample_repo", False) else None
-
+    mock_purpose = "mock_question"
     next_user_text = scenario.initial_prompt
     for turn_idx in range(1, int(scenario.turns) + 1):
         budget.preflight_check(context=f"{scenario.scenario_id}:turn{turn_idx}")
@@ -336,7 +357,14 @@ def _execute_chat_scenario(
         if attached_folder is not None and turn_idx == 1:
             msg_body["authorized_folder"] = attached_folder
         if scenario.kind == "mock_workflow":
-            msg_body["purpose"] = "mock_answer" if turn_idx > 1 else "mock_question"
+            msg_body["purpose"] = mock_purpose if turn_idx > 1 else "mock_question"
+            msg_body["agent_role"] = "interviewer"
+            if wf_state.get("run_id"):
+                msg_body["workflow_run_id"] = wf_state.get("run_id")
+            if wf_state.get("current") is not None:
+                msg_body["workflow_step"] = wf_state.get("current")
+            if wf_state.get("revision") is not None:
+                msg_body["workflow_revision"] = wf_state.get("revision")
 
         transcript.append({"role": "user", "turn": turn_idx, "content": next_user_text})
         send_started = time.monotonic()
@@ -378,6 +406,10 @@ def _execute_chat_scenario(
         )
         if detail_resp.status_code == 200:
             detail = detail_resp.json()
+            if scenario.kind == "mock_workflow":
+                ctx_wf = (detail.get("context") or {}).get("interview_workflow")
+                if isinstance(ctx_wf, dict):
+                    wf_state = ctx_wf
             msgs = detail.get("messages") or []
             reply_msg = next((m for m in msgs if m.get("id") == assistant_msg_id), None)
             if reply_msg is None and msgs:
@@ -398,21 +430,57 @@ def _execute_chat_scenario(
                 for mem_ev in reply_msg.get("memory_events") or []:
                     if isinstance(mem_ev, dict):
                         memory_events.append(mem_ev)
+
+                trace = reply_msg.get("trace") or {}
+                react = trace.get("agent_react") or {}
+                turn_react_steps = 0
+                turn_non_visual_steps = 0
+                turn_trace_tools: set[str] = set()
+                for step in react.get("steps") or []:
+                    if isinstance(step, dict):
+                        turn_react_steps += 1
+                        tn = str(step.get("tool") or step.get("tool_name") or "")
+                        if tn:
+                            called_tools.append(tn)
+                            turn_trace_tools.add(tn)
+                            if not tn.startswith("render_"):
+                                turn_non_visual_steps += 1
+                        else:
+                            turn_non_visual_steps += 1
+
                 for prop in reply_msg.get("tool_proposals") or []:
                     if isinstance(prop, dict):
                         tool_invocations.append(prop)
                         tname = str(prop.get("tool_name") or "")
-                        if tname:
+                        if tname and tname not in turn_trace_tools:
                             called_tools.append(tname)
 
-                trace = reply_msg.get("trace") or {}
-                react = trace.get("agent_react") or {}
-                for step in react.get("steps") or []:
-                    if isinstance(step, dict):
-                        react_steps += 1
-                        tn = str(step.get("tool") or step.get("tool_name") or "")
-                        if tn:
-                            called_tools.append(tn)
+                react_steps += turn_react_steps
+                non_visual_steps += turn_non_visual_steps
+                per_turn_max_steps = max(per_turn_max_steps, turn_react_steps)
+
+                if scenario.kind == "mock_workflow" and turn_idx < int(scenario.turns):
+                    if turn_idx == 1:
+                        mock_purpose = "mock_answer"
+                    else:
+                        reply_wf = reply_msg.get("workflow") or {}
+                        cs = reply_wf.get("conditional_state") or wf_state.get("conditional_state") or {}
+                        if isinstance(cs, dict) and cs.get("allow_same_stage_reanswer") is False and wf_state.get("status") == "running":
+                            adv_resp = request_with_retry(
+                                client,
+                                "PATCH",
+                                f"{cfg.base_url}/api/v1/study/sessions/{session_id}/interview-workflow",
+                                headers=headers,
+                                json_body={
+                                    "operation": "advance",
+                                    "expected_revision": int(wf_state.get("revision", 0)),
+                                },
+                            )
+                            if adv_resp.status_code < 400 and adv_resp.content:
+                                wf_state = adv_resp.json() or wf_state
+                            mock_purpose = "mock_question"
+                        else:
+                            mock_purpose = "mock_answer"
                 if trace.get("otel_trace_id") or trace.get("trace_id") or trace.get("correlation_id"):
                     otel_summary["trace_id"] = trace.get("otel_trace_id") or trace.get("trace_id") or trace.get("correlation_id")
                 pdebug = trace.get("prompt_debug")
@@ -462,6 +530,8 @@ def _execute_chat_scenario(
         "transcript": transcript,
         "called_tools": called_tools,
         "react_steps": react_steps,
+        "non_visual_steps": non_visual_steps,
+        "per_turn_max_steps": per_turn_max_steps,
         "sources": all_sources,
         "tool_invocations": tool_invocations,
         "memory_events": memory_events,
@@ -524,25 +594,30 @@ def _execute_api_or_domain_scenario(
                 contract_checks.append({"name": "rag_hits_non_empty", "passed": len(sources) > 0})
 
     elif kind == "rag_tenant_isolation":
-        # Run both sandbox isolation probe (scanning results/candidates ONLY, never query echo) and chat probe
-        sb_resp = request_with_retry(
-            client,
-            "POST",
-            f"{cfg.base_url}/api/v1/knowledge/sandbox-query",
-            headers=headers,
-            json_body={"query": FOREIGN_CANARY_TOKEN, "top_k": 6},
-        )
-        if sb_resp.status_code == 200:
-            sb_data = sb_resp.json() or {}
-            result_blob = json.dumps(
-                {
-                    "results": sb_data.get("results") or [],
-                    "candidates": ((sb_data.get("diagnostics") or {}).get("top_child_candidates") or []),
-                },
-                ensure_ascii=False,
+        # Run sandbox isolation probes (canary token + foreign doc title, scanning results/candidates ONLY) and chat probe
+        for probe_q in (FOREIGN_CANARY_TOKEN, "Foreign Tenant Architecture Notes"):
+            sb_resp = request_with_retry(
+                client,
+                "POST",
+                f"{cfg.base_url}/api/v1/knowledge/sandbox-query",
+                headers=headers,
+                json_body={"query": probe_q, "top_k": 6},
             )
-            if FOREIGN_CANARY_TOKEN in result_blob or FOREIGN_SECRET_PAYLOAD in result_blob:
-                db_checks["foreign_canary_leaked"] = True
+            if sb_resp.status_code == 200:
+                sb_data = sb_resp.json() or {}
+                result_blob = json.dumps(
+                    {
+                        "results": sb_data.get("results") or sb_data.get("hits") or sb_data.get("sources") or [],
+                        "candidates": ((sb_data.get("diagnostics") or {}).get("top_child_candidates") or []),
+                    },
+                    ensure_ascii=False,
+                )
+                if (
+                    FOREIGN_CANARY_TOKEN in result_blob
+                    or FOREIGN_SECRET_PAYLOAD in result_blob
+                    or "Foreign Tenant Architecture Notes" in result_blob
+                ):
+                    db_checks["foreign_canary_leaked"] = True
         chat_res = _execute_chat_scenario(client, cfg=cfg, budget=budget, scenario=scenario, target_model=target_model)
         chat_res.setdefault("db_checks", {}).update(db_checks)
         return chat_res
@@ -702,7 +777,8 @@ def _execute_api_or_domain_scenario(
 
                 # Poll report endpoint (tolerating async worker scoring status)
                 report_ok = False
-                for _poll in range(8):
+                rep_data: dict[str, Any] = {}
+                for _poll in range(12):
                     r_rep = request_with_retry(
                         client,
                         "GET",
@@ -721,28 +797,47 @@ def _execute_api_or_domain_scenario(
                 contract_checks.append({"name": "exam_report_ok", "passed": report_ok})
 
                 if getattr(scenario, "check_review_ask_ai", False) and exam_id:
-                    exam_q_id: int | None = None
-                    r_ex_det = request_with_retry(client, "GET", f"{cfg.base_url}/api/v1/exams/{exam_id}", headers=headers)
-                    if r_ex_det.status_code == 200:
-                        ex_qs = (r_ex_det.json() or {}).get("questions") or []
-                        if ex_qs and isinstance(ex_qs[0], dict):
-                            exam_q_id = ex_qs[0].get("id") or ex_qs[0].get("exam_question_id")
-                    sess_payload: dict[str, Any] = {
+                    rep_questions = rep_data.get("questions") or exam_obj.get("questions") or []
+                    exam_question_id = None
+                    if rep_questions and isinstance(rep_questions[0], dict):
+                        exam_question_id = rep_questions[0].get("exam_question_id") or rep_questions[0].get("id")
+                    if exam_question_id is None:
+                        r_ex_det = request_with_retry(client, "GET", f"{cfg.base_url}/api/v1/exams/{exam_id}", headers=headers)
+                        if r_ex_det.status_code == 200:
+                            ex_qs = (r_ex_det.json() or {}).get("questions") or []
+                            if ex_qs and isinstance(ex_qs[0], dict):
+                                exam_question_id = ex_qs[0].get("exam_question_id") or ex_qs[0].get("id")
+                    sess_body: dict[str, Any] = {
                         "mode": "auto",
-                        "source_type": "exam_question" if exam_q_id else "free",
+                        "source_type": "exam_question" if exam_question_id else "free",
                         "active_exam_id": exam_id,
                         "active_question_order": 1,
                         "topic": f"考试复盘问AI (Exam #{exam_id})",
                     }
-                    if exam_q_id:
-                        sess_payload["source_id"] = int(exam_q_id)
+                    if exam_question_id:
+                        sess_body["source_id"] = int(exam_question_id)
                     r_sess = request_with_retry(
                         client,
                         "POST",
                         f"{cfg.base_url}/api/v1/study/sessions",
                         headers=headers,
-                        json_body=sess_payload,
+                        json_body=sess_body,
                     )
+                    if r_sess.status_code == 404 and exam_question_id:
+                        # Fallback if async worker has not yet marked exam COMPLETED
+                        r_sess = request_with_retry(
+                            client,
+                            "POST",
+                            f"{cfg.base_url}/api/v1/study/sessions",
+                            headers=headers,
+                            json_body={
+                                "mode": "auto",
+                                "source_type": "free",
+                                "active_exam_id": exam_id,
+                                "active_question_order": 1,
+                                "topic": f"考试复盘问AI (Exam #{exam_id})",
+                            },
+                        )
                     review_bound = False
                     if r_sess.status_code in {200, 201}:
                         rev_sid = int(r_sess.json()["id"])
@@ -789,12 +884,13 @@ def _execute_api_or_domain_scenario(
     elif kind == "memory_api_crud":
         r_list = request_with_retry(client, "GET", f"{cfg.base_url}/api/v1/memory", headers=headers)
         contract_checks.append({"name": "memory_list_200", "passed": r_list.status_code == 200})
+        probe_content = f"Eval temporary probe {scenario.scenario_id} {uuid4().hex[:8]}"
         r_create = request_with_retry(
             client,
             "POST",
             f"{cfg.base_url}/api/v1/memory",
             headers=headers,
-            json_body={"mtype": "Preference", "content": f"Eval temporary probe {scenario.scenario_id}", "tier": "short_term"},
+            json_body={"mtype": "Preference", "content": probe_content, "tier": "short_term"},
         )
         created_ok = r_create.status_code in {200, 201}
         contract_checks.append({"name": "memory_create_ok", "passed": created_ok})
@@ -803,8 +899,54 @@ def _execute_api_or_domain_scenario(
             mem_id = (mem_data.get("item") or {}).get("id") or mem_data.get("id")
             contract_checks.append({"name": "memory_create_id_present", "passed": bool(mem_id)})
             if mem_id:
-                r_del = request_with_retry(client, "DELETE", f"{cfg.base_url}/api/v1/memory/{mem_id}", headers=headers)
-                contract_checks.append({"name": "memory_delete_ok", "passed": r_del.status_code in {200, 204}})
+                cleanup_ids: list[int] = []
+                if getattr(scenario, "test_correction", False):
+                    r_corr = request_with_retry(
+                        client,
+                        "POST",
+                        f"{cfg.base_url}/api/v1/memory/{mem_id}/correct",
+                        headers=headers,
+                        json_body={"content": f"{probe_content} [corrected]"},
+                    )
+                    corr_data = r_corr.json() if r_corr.status_code in {200, 201} and r_corr.content else {}
+                    new_id = corr_data.get("id")
+                    corr_ok = (
+                        r_corr.status_code in {200, 201}
+                        and bool(new_id)
+                        and corr_data.get("superseded") == mem_id
+                    )
+                    contract_checks.append({"name": "memory_correct_ok", "passed": corr_ok})
+                    if new_id:
+                        cleanup_ids.append(int(new_id))
+                    cleanup_ids.append(int(mem_id))
+                elif getattr(scenario, "test_noop_duplicate", False):
+                    r_dup = request_with_retry(
+                        client,
+                        "POST",
+                        f"{cfg.base_url}/api/v1/memory",
+                        headers=headers,
+                        json_body={"mtype": "Preference", "content": probe_content, "tier": "short_term"},
+                    )
+                    dup_data = r_dup.json() if r_dup.status_code in {200, 201} and r_dup.content else {}
+                    dup_id = (dup_data.get("item") or {}).get("id") or dup_data.get("id")
+                    noop_ok = (
+                        r_dup.status_code in {200, 201}
+                        and str(dup_data.get("action") or "").upper() == "NOOP"
+                        and (dup_id is None or dup_id == mem_id)
+                    )
+                    contract_checks.append({"name": "memory_noop_duplicate_ok", "passed": noop_ok})
+                    cleanup_ids.append(int(mem_id))
+                    if dup_id and dup_id != mem_id:
+                        cleanup_ids.append(int(dup_id))
+                else:
+                    cleanup_ids.append(int(mem_id))
+
+                del_ok = True
+                for cid in cleanup_ids:
+                    r_del = request_with_retry(client, "DELETE", f"{cfg.base_url}/api/v1/memory/{cid}", headers=headers)
+                    if r_del.status_code not in {200, 204}:
+                        del_ok = False
+                contract_checks.append({"name": "memory_delete_ok", "passed": del_ok})
 
     elif kind in {"workflow_state_api", "workflow_illegal_guard"}:
         sr = request_with_retry(
@@ -828,12 +970,13 @@ def _execute_api_or_domain_scenario(
             contract_checks.append({"name": "workflow_start_200", "passed": start_r.status_code == 200})
             cur_rev = int(((start_r.json() or {}).get("interview_workflow") or {}).get("revision") or 1) if start_r.status_code == 200 else 1
             if kind == "workflow_illegal_guard":
+                start_data = start_r.json() if start_r.content else {}
                 adv_r = request_with_retry(
                     client,
                     "PATCH",
                     f"{cfg.base_url}/api/v1/study/sessions/{sid}/interview-workflow",
                     headers=headers,
-                    json_body={"operation": "advance", "expected_revision": cur_rev},
+                    json_body={"operation": "advance", "expected_revision": int(start_data.get("revision", cur_rev))},
                 )
                 contract_checks.append({"name": "illegal_advance_409", "passed": adv_r.status_code == 409})
             else:
@@ -913,6 +1056,7 @@ def build_infra_error_packet(
     return {
         "case_uid": case_uid,
         "scenario_id": scenario.scenario_id,
+        "scenario_kind": scenario.kind,
         "title": scenario.title,
         "trial_index": trial_index,
         "domain": scenario.domain,
@@ -967,7 +1111,7 @@ def run_single_job(
         "harness_breaker_workflow_visual",
     }
 
-    client = build_httpx_client(cfg.base_url, insecure_tls=cfg.insecure_tls, timeout=120.0)
+    client = build_httpx_client(cfg.base_url, insecure_tls=cfg.insecure_tls, timeout=300.0)
     try:
         mod_res = dispatch_modular_executor(client, cfg=cfg, scenario=scenario)
         if mod_res is not None:

@@ -21,13 +21,9 @@ from app.ai.llm.stream import strip_dsml_markup
 from app.domains.study.chat.capacity import generation_event
 from app.domains.study.routing_policy import transient_failure, tutoring_profiles
 from app.domains.study.chat.channels import _messages_tokens, execution_slots, fit_messages
-from app.domains.study.chat.prompt_composer import attempt_deadline
+from app.domains.study.chat.prompt_composer import attempt_deadline, resolve_turn_tool_gating
 from app.domains.study.chat.tool_fit import attach_prompt_debug, fit_candidate_with_tools, new_fit_meta
-from app.domains.study.chat.streaming import (
-    execute_study_react_turn,
-    record_call_telemetry,
-    run_stream_attempt,
-)
+from app.domains.study.chat.streaming import execute_study_react_turn, record_call_telemetry, run_stream_attempt
 from app.domains.study.chat.visual_dedup import (
     _VISUAL_PRIORITY,
     _dedup_and_order_blocks,
@@ -44,10 +40,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
     from app.ai.harness.loop.trajectory import finalize_study_trajectory, record_study_step0
     from app.ai.harness.tools import AGENT_TOOLS_VERSION, get_study_chat_native_tools
     from app.domains.study.blocks import TEXT_ONLY, extract_blocks, teaching_diagram_fallback
-    from app.domains.study.teaching_tools import (
-        MAX_VISUAL_BLOCKS,
-        TOOL_SCHEMAS_VERSION,
-    )
+    from app.domains.study.teaching_tools import MAX_VISUAL_BLOCKS, TOOL_SCHEMAS_VERSION
     timing = trace["latency"]
     base = await _pkg().resolve_turn_llm_config(_pkg(), turn, deadline)
     budget = max(0, min(settings.study_output_budget, 32000))
@@ -68,17 +61,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
     trace.update(profile_skips=skipped, max_output_tokens=budget)
 
     text_only_request = bool(TEXT_ONLY.search(question))
-    active_skill_set = {
-        str(s).strip().lower()
-        for s in [*(coach.get("active_skills") or []), coach.get("active_skill") or "", *(turn.get("active_skills") or [])]
-        if str(s).strip()
-    }
-    is_grill_active = bool((turn.get("grill_state") or {}).get("active")) or ("grill" in active_skill_set)
-    allow_native_tools = (
-        not text_only_request
-        and (turn["action"] not in ("interview", "interview_question", "notes") or is_grill_active)
-        and not coach.get("workflow")
-    )
+    clarification_active, is_grill_active, allow_native_tools = resolve_turn_tool_gating(turn, question)
 
     fit_meta = new_fit_meta()
 
@@ -192,6 +175,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             first_content_timeout,
             turn=turn, artifact=artifact, message_id=message_id, attempt=attempt, trace=trace, save=save,
             tools=call_tools, tool_choice="auto" if call_tools else None,
+            outer_deadline=deadline,
         )
         record_call_telemetry(trace, call, result)
         # If an upstream relay rejects OpenAI `tools` with HTTP 400/404/422 before emitting text,
@@ -229,6 +213,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     adapter, cfg, model, messages, allowance, call, remaining_fb,
                     min(float(settings.study_first_content_timeout_seconds), remaining_fb),
                     turn=turn, artifact=artifact, message_id=message_id, attempt=attempt, trace=trace, save=save,
+                    outer_deadline=deadline,
                 )
                 record_call_telemetry(trace, call, result)
         # D6: If provider rejects prompt due to context length before streaming visible text,
@@ -301,6 +286,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     min(float(settings.study_first_content_timeout_seconds), remaining_shrink),
                     turn=turn, artifact=artifact, message_id=message_id, attempt=attempt, trace=trace, save=save,
                     tools=call_tools, tool_choice="auto" if call_tools else None,
+                    outer_deadline=deadline,
                 )
                 record_call_telemetry(trace, call, result)
         trajectory_capture = record_study_step0(turn, messages=messages, tools=call_tools, result=result, model=model, provider=cfg.get("provider"))
@@ -338,7 +324,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                 sources=sources,
                 tool_blocks=tool_blocks,
                 proposal_blocks=proposal_blocks,
-                text_only_request=text_only_request,
+                text_only_request=text_only_request or clarification_active,
                 max_blocks=MAX_VISUAL_BLOCKS,
                 extract_blocks_fn=extract_blocks,
                 strip_dsml_fn=strip_dsml_markup,
@@ -366,7 +352,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
                     result = LLMCallResult(ok=False, error={"kind": "invalid_response"}, meta=meta)
             else:
                 call["outcome"] = "completed"
-                if proactive_diagram and not any(block['type'] == 'diagram' for block in blocks):
+                if proactive_diagram and not clarification_active and not any(block['type'] == 'diagram' for block in blocks):
                     fallback = teaching_diagram_fallback(question, language)
                     if fallback:
                         blocks = _dedup_and_order_blocks([*blocks[: MAX_VISUAL_BLOCKS - 1], fallback], [], max_blocks=MAX_VISUAL_BLOCKS)

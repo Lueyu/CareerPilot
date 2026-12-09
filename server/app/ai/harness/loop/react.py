@@ -26,6 +26,7 @@ from app.ai.harness.context.masking import ObservationMasker
 from app.ai.harness.loop.trajectory import TrajectoryCapture, build_tool_observation_entry
 from app.ai.harness.loop.react_helpers import (
     _BUDGET_EXHAUSTED_GUIDANCE,
+    _READ_ONLY_REPEAT_CAPPED_TOOLS,
     _VISUAL_FOLLOWUP_GUIDANCE,
     DEFAULT_REACT_BUDGET,
     PER_TOOL_OUTPUT_BUDGET,
@@ -33,11 +34,14 @@ from app.ai.harness.loop.react_helpers import (
     BoundedReActOutcome,
     LLMCaller,
     ReActStepRecord,
+    _append_synthetic_observation,
     _canonical_tool_signature,
     _estimate_turn_tokens,
     _extract_allowed_tool_names,
     _extract_visual_dedup_key,
     _normalize_visual_title,
+    _sanitize_tool_call_wire,
+    _strip_transient_reasoning,
     execute_single_agent_tool,
 )
 from app.ai.harness.tools import (
@@ -110,21 +114,33 @@ async def run_bounded_react_loop(
     memory_events: list[dict[str, Any]] = []
     seen_visual_keys: set[tuple[str, str]] = set()
     seen_tool_signatures: set[tuple[str, str]] = set()
+    tool_name_counts: dict[str, int] = {}
+    visual_schema_errors_by_tool: dict[str, int] = {}
+    visual_round_prose_parts: list[str] = []
     stop_reason = "completed"
 
     while current_result.ok and current_result.tool_calls:
         rounds_used += 1
         clean_assistant_content, _ = strip_dsml_markup(current_result.content or "")
-        assistant_wire = {
+        assistant_wire: dict[str, Any] = {
             "role": "assistant",
             "content": clean_assistant_content,
-            "tool_calls": [tc.to_wire() for tc in current_result.tool_calls],
+            "tool_calls": [_sanitize_tool_call_wire(tc) for tc in current_result.tool_calls],
         }
+        rc = getattr(current_result, "reasoning_content", None)
+        if not rc and isinstance(getattr(current_result, "meta", None), Mapping):
+            rc = current_result.meta.pop("_transient_reasoning_content", None)
+        if isinstance(rc, str) and rc:
+            assistant_wire["reasoning_content"] = rc
         working_messages.append(assistant_wire)
 
         tool_wire_msgs: list[dict[str, Any]] = []
         step_observations: list[dict[str, Any]] = []
         budget_hit_mid_round = False
+        round_new_info_count = 0
+        round_repeat_cap_hit = False
+        round_visual_exhausted = False
+        round_recoverable_visual_retry = False
 
         only_visual_calls = all(tc.name.startswith("render_") for tc in current_result.tool_calls)
         for tc in current_result.tool_calls:
@@ -134,188 +150,197 @@ async def run_bounded_react_loop(
                 v_key = _extract_visual_dedup_key(tc.name, tc.arguments)
                 if v_key in seen_visual_keys:
                     tool_calls_executed += 1
-                    dup_content = json.dumps(
-                        {
+                    _append_synthetic_observation(
+                        tool_wire_msgs=tool_wire_msgs,
+                        steps=steps,
+                        step_observations=step_observations,
+                        round_no=rounds_used,
+                        tc_id=tc.id,
+                        tc_name=tc.name,
+                        side_effect_level="UI_RENDER",
+                        step_status="rendered",
+                        obs_status="duplicate_skipped",
+                        payload={
                             "status": "duplicate_skipped",
                             "tool": tc.name,
                             "message": "Visual block already rendered; deliver prose explanation directly.",
-                        }
+                        },
+                        on_step=on_step,
                     )
-                    tool_wire_msgs.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.id,
-                            "content": dup_content,
-                        }
-                    )
-                    v_step = ReActStepRecord(
+                    continue
+                if visual_schema_errors_by_tool.get(tc.name, 0) > budget.max_visual_schema_retries:
+                    round_visual_exhausted = True
+                    visual_warnings.append(f"visual_schema_retry_exhausted:{tc.name}")
+                    _append_synthetic_observation(
+                        tool_wire_msgs=tool_wire_msgs,
+                        steps=steps,
+                        step_observations=step_observations,
                         round_no=rounds_used,
-                        tool_call_id=tc.id,
-                        tool_name=tc.name,
+                        tc_id=tc.id,
+                        tc_name=tc.name,
                         side_effect_level="UI_RENDER",
-                        status="rendered",
-                        elapsed_ms=0.0,
+                        step_status="error",
+                        obs_status="error",
+                        error_code="visual_schema_retry_exhausted",
+                        payload={
+                            "status": "rejected",
+                            "error_code": "visual_schema_retry_exhausted",
+                            "tool": tc.name,
+                            "recovery_hint": "Visual schema retry limit reached; deliver prose explanation directly without calling this visual tool again.",
+                        },
+                        on_step=on_step,
                     )
-                    steps.append(v_step)
-                    step_observations.append(
-                        build_tool_observation_entry(
-                            tool_call_id=tc.id,
-                            tool_name=tc.name,
-                            side_effect_level="UI_RENDER",
-                            status="duplicate_skipped",
-                            error_code=None,
-                            truncated=False,
-                            elapsed_ms=0.0,
-                            content=dup_content,
-                        )
-                    )
-                    if on_step is not None:
-                        on_step(v_step)
                     continue
                 if allow_visual_tools and visual_validator is not None and len(visual_blocks) < max_visual_blocks:
                     tool_calls_executed += 1
                     block, warn = visual_validator(tc.name, tc.arguments, list(sources), len(visual_blocks))
                     if block is not None:
+                        round_new_info_count += 1
                         seen_visual_keys.add(v_key)
                         seen_tool_signatures.add(tc_sig)
                         block_title_key = _normalize_visual_title(block.get("title"))
                         if block_title_key:
                             seen_visual_keys.add((str(block.get("type") or tc.name), block_title_key))
                         visual_blocks.append(block)
-                        rendered_content = json.dumps({"status": "rendered", "card_id": block["id"], "type": block["type"]})
-                        tool_wire_msgs.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc.id,
-                                "content": rendered_content,
-                            }
-                        )
-                        v_step = ReActStepRecord(
+                        _append_synthetic_observation(
+                            tool_wire_msgs=tool_wire_msgs,
+                            steps=steps,
+                            step_observations=step_observations,
                             round_no=rounds_used,
-                            tool_call_id=tc.id,
-                            tool_name=tc.name,
+                            tc_id=tc.id,
+                            tc_name=tc.name,
                             side_effect_level="UI_RENDER",
-                            status="rendered",
+                            step_status="rendered",
+                            obs_status="rendered",
                             elapsed_ms=0.1,
+                            payload={"status": "rendered", "card_id": block["id"], "type": block["type"]},
+                            on_step=on_step,
                         )
-                        steps.append(v_step)
-                        step_observations.append(
-                            build_tool_observation_entry(
-                                tool_call_id=tc.id,
-                                tool_name=tc.name,
-                                side_effect_level="UI_RENDER",
-                                status="rendered",
-                                error_code=None,
-                                truncated=False,
-                                elapsed_ms=0.1,
-                                content=rendered_content,
-                            )
-                        )
-                        if on_step is not None:
-                            on_step(v_step)
                     else:
-                        visual_warnings.append(warn or f"validation_failed:{tc.name}")
-                        rej_content = json.dumps({"status": "rejected", "error_code": "invalid_visual_schema", "reason": warn or "invalid_schema"})
-                        tool_wire_msgs.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc.id,
-                                "content": rej_content,
+                        visual_schema_errors_by_tool[tc.name] = visual_schema_errors_by_tool.get(tc.name, 0) + 1
+                        if visual_schema_errors_by_tool[tc.name] <= budget.max_visual_schema_retries:
+                            round_recoverable_visual_retry = True
+                            err_code = "invalid_visual_schema"
+                            visual_warnings.append(warn or f"validation_failed:{tc.name}")
+                            rej_payload = {"status": "rejected", "error_code": err_code, "reason": warn or "invalid_schema"}
+                        else:
+                            round_visual_exhausted = True
+                            err_code = "visual_schema_retry_exhausted"
+                            visual_warnings.append(f"visual_schema_retry_exhausted:{tc.name}")
+                            rej_payload = {
+                                "status": "rejected",
+                                "error_code": err_code,
+                                "tool": tc.name,
+                                "recovery_hint": "Visual schema retry limit reached; deliver prose explanation directly without calling this visual tool again.",
                             }
-                        )
-                        steps.append(
-                            ReActStepRecord(
-                                round_no=rounds_used,
-                                tool_call_id=tc.id,
-                                tool_name=tc.name,
-                                side_effect_level="UI_RENDER",
-                                status="error",
-                                elapsed_ms=0.1,
-                                error_code="invalid_visual_schema",
-                            )
-                        )
-                        step_observations.append(
-                            build_tool_observation_entry(
-                                tool_call_id=tc.id,
-                                tool_name=tc.name,
-                                side_effect_level="UI_RENDER",
-                                status="error",
-                                error_code="invalid_visual_schema",
-                                truncated=False,
-                                elapsed_ms=0.1,
-                                content=rej_content,
-                            )
+                        _append_synthetic_observation(
+                            tool_wire_msgs=tool_wire_msgs,
+                            steps=steps,
+                            step_observations=step_observations,
+                            round_no=rounds_used,
+                            tc_id=tc.id,
+                            tc_name=tc.name,
+                            side_effect_level="UI_RENDER",
+                            step_status="error",
+                            obs_status="error",
+                            error_code=err_code,
+                            elapsed_ms=0.1,
+                            payload=rej_payload,
                         )
                 else:
-                    skip_content = json.dumps({"status": "skipped", "reason": "visual_tools_disabled_or_full"})
-                    tool_wire_msgs.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.id,
-                            "content": skip_content,
-                        }
+                    _append_synthetic_observation(
+                        tool_wire_msgs=tool_wire_msgs,
+                        steps=steps,
+                        step_observations=step_observations,
+                        round_no=rounds_used,
+                        tc_id=tc.id,
+                        tc_name=tc.name,
+                        side_effect_level="UI_RENDER",
+                        step_status=None,
+                        obs_status="skipped",
+                        payload={"status": "skipped", "reason": "visual_tools_disabled_or_full"},
                     )
-                    step_observations.append(
-                        build_tool_observation_entry(
-                            tool_call_id=tc.id,
-                            tool_name=tc.name,
-                            side_effect_level="UI_RENDER",
-                            status="skipped",
-                            error_code=None,
-                            truncated=False,
-                            elapsed_ms=0.0,
-                            content=skip_content,
-                        )
-                    )
+                continue
+
+            if tc_sig in seen_tool_signatures:
+                dup_side_effect = registry[tc.name].side_effect_level if tc.name in registry else "READ_ONLY"
+                _append_synthetic_observation(
+                    tool_wire_msgs=tool_wire_msgs,
+                    steps=steps,
+                    step_observations=step_observations,
+                    round_no=rounds_used,
+                    tc_id=tc.id,
+                    tc_name=tc.name,
+                    side_effect_level=dup_side_effect,
+                    step_status="duplicate_skipped",
+                    obs_status="duplicate_skipped",
+                    payload={
+                        "ok": True,
+                        "status": "duplicate_skipped",
+                        "tool": tc.name,
+                        "recovery_hint": "Identical tool call already executed this turn; reuse prior observation and synthesize answer.",
+                    },
+                    on_step=on_step,
+                )
                 continue
 
             if non_visual_tool_calls_executed >= budget.max_tool_calls:
                 budget_hit_mid_round = True
                 stop_reason = "tool_budget_exhausted"
-                budget_content = json.dumps(
-                    {
+                _append_synthetic_observation(
+                    tool_wire_msgs=tool_wire_msgs,
+                    steps=steps,
+                    step_observations=step_observations,
+                    round_no=rounds_used,
+                    tc_id=tc.id,
+                    tc_name=tc.name,
+                    side_effect_level="BUDGET_GATE",
+                    step_status="error",
+                    obs_status="error",
+                    error_code="tool_call_budget_exhausted",
+                    payload={
                         "ok": False,
                         "status": "error",
                         "error_code": "tool_call_budget_exhausted",
                         "max_tool_calls": budget.max_tool_calls,
                         "recovery_hint": "Tool call budget reached; synthesize final answer from gathered observations now.",
-                    }
+                    },
                 )
-                tool_wire_msgs.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": tc.id,
-                        "content": budget_content,
-                    }
-                )
-                steps.append(
-                    ReActStepRecord(
-                        round_no=rounds_used,
-                        tool_call_id=tc.id,
-                        tool_name=tc.name,
-                        side_effect_level="BUDGET_GATE",
-                        status="error",
-                        elapsed_ms=0.0,
-                        error_code="tool_call_budget_exhausted",
-                    )
-                )
-                step_observations.append(
-                    build_tool_observation_entry(
-                        tool_call_id=tc.id,
-                        tool_name=tc.name,
-                        side_effect_level="BUDGET_GATE",
-                        status="error",
-                        error_code="tool_call_budget_exhausted",
-                        truncated=False,
-                        elapsed_ms=0.0,
-                        content=budget_content,
-                    )
+                continue
+
+            if (
+                tc.name in _READ_ONLY_REPEAT_CAPPED_TOOLS
+                and tool_name_counts.get(tc.name, 0) >= budget.max_same_tool_calls_per_turn
+            ):
+                round_repeat_cap_hit = True
+                _append_synthetic_observation(
+                    tool_wire_msgs=tool_wire_msgs,
+                    steps=steps,
+                    step_observations=step_observations,
+                    round_no=rounds_used,
+                    tc_id=tc.id,
+                    tc_name=tc.name,
+                    side_effect_level="BUDGET_GATE",
+                    step_status="error",
+                    obs_status="error",
+                    error_code="tool_repeat_cap_reached",
+                    payload={
+                        "ok": False,
+                        "status": "error",
+                        "error_code": "tool_repeat_cap_reached",
+                        "tool": tc.name,
+                        "max_same_tool_calls_per_turn": budget.max_same_tool_calls_per_turn,
+                        "recovery_hint": "Maximum calls for this retrieval tool reached; synthesize the final answer immediately from gathered observations.",
+                    },
+                    on_step=on_step,
                 )
                 continue
 
             tool_calls_executed += 1
             non_visual_tool_calls_executed += 1
+            tool_name_counts[tc.name] = tool_name_counts.get(tc.name, 0) + 1
             seen_tool_signatures.add(tc_sig)
+            round_new_info_count += 1
             existing_tb = get_active_tree_budget()
             if existing_tb is None:
                 active_tb = TreeBudget(
@@ -394,11 +419,22 @@ async def run_bounded_react_loop(
         elif total_tokens >= budget.max_total_tokens:
             stop_reason = "token_budget_exhausted"
             hard_budget_stop = True
+        elif round_new_info_count == 0 and not round_recoverable_visual_retry:
+            if round_repeat_cap_hit:
+                stop_reason = "tool_repeat_cap_reached"
+            elif round_visual_exhausted:
+                stop_reason = "visual_schema_retry_exhausted"
+            else:
+                stop_reason = "duplicate_or_rejected_round"
+            hard_budget_stop = True
 
         if hard_budget_stop:
             working_messages.append({"role": "user", "content": _BUDGET_EXHAUSTED_GUIDANCE})
         elif only_visual_calls:
             working_messages.append({"role": "user", "content": _VISUAL_FOLLOWUP_GUIDANCE})
+
+        if (only_visual_calls or round_recoverable_visual_retry) and clean_assistant_content.strip():
+            visual_round_prose_parts.append(clean_assistant_content.strip())
 
         masked_for_llm = masker.mask_messages(working_messages)
         # Normal multi-round ReAct (including only_visual_calls) keeps tool_choice="auto"
@@ -412,7 +448,7 @@ async def run_bounded_react_loop(
             trajectory_capture.record_step(
                 step_index=current_step_index,
                 round_no=current_step_index + 1,
-                messages=masked_for_llm,
+                messages=_strip_transient_reasoning(masked_for_llm),
                 tools=tools,
                 tool_choice=next_tool_choice,
                 result=next_result,
@@ -440,8 +476,18 @@ async def run_bounded_react_loop(
                 break
             visual_followup_retries += 1
 
-    final_text, _ = strip_dsml_markup(current_result.content or "")
-    final_text = final_text.strip()
+    tail_text, _ = strip_dsml_markup(current_result.content or "")
+    tail_text = tail_text.strip()
+    if visual_round_prose_parts:
+        prior_prose = "\n\n".join(visual_round_prose_parts)
+        if not current_result.ok or not tail_text:
+            final_text = prior_prose
+        elif visual_round_prose_parts[-1][:80] not in tail_text:
+            final_text = f"{prior_prose}\n\n{tail_text}"
+        else:
+            final_text = tail_text
+    else:
+        final_text = tail_text
 
     if trajectory_capture is not None:
         trajectory_capture.stop_reason = stop_reason
@@ -460,6 +506,6 @@ async def run_bounded_react_loop(
         visual_warnings=visual_warnings,
         proposal_blocks=proposal_blocks,
         memory_events=memory_events,
-        messages_history=masker.mask_messages(working_messages),
+        messages_history=_strip_transient_reasoning(masker.mask_messages(working_messages)),
         non_visual_tool_calls_executed=non_visual_tool_calls_executed,
     )

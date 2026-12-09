@@ -128,6 +128,8 @@ class ScenarioSpec(BaseModel):
     attach_sample_repo: bool = False
     check_verbal_persist_consistency: bool = False
     check_review_ask_ai: bool = False
+    test_correction: bool = False
+    test_noop_duplicate: bool = False
     method: str = "GET"
     request_body: dict[str, Any] | None = None
     resource_kind: str | None = None

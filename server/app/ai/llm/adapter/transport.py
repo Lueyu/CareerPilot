@@ -162,6 +162,9 @@ async def execute_transport_call(
                         tool_calls_out = _parse_response_tool_calls(raw_stream_tools)
                 if call_meta.get("finish_reason") == "tool_calls" and not tool_calls_out:
                     raise ValueError("finish_reason=tool_calls without tool_calls")
+                stream_rc = stream_result.get("reasoning_content")
+                if isinstance(stream_rc, str) and stream_rc and call_meta.get("finish_reason") == "tool_calls":
+                    call_meta["_transient_reasoning_content"] = stream_rc
                 ok = True
             finally:
                 validated_usage = reader.usage
@@ -214,6 +217,9 @@ async def execute_transport_call(
                         tool_calls_out = _parse_response_tool_calls(raw_msg_tools)
                 if finish == "tool_calls" and not tool_calls_out:
                     raise ValueError("finish_reason=tool_calls without tool_calls")
+                msg_rc = message_obj.get("reasoning_content")
+                if isinstance(msg_rc, str) and msg_rc and finish == "tool_calls":
+                    call_meta["_transient_reasoning_content"] = msg_rc
                 content = message_obj.get("content")
                 if isinstance(content, str):
                     call_meta.update(

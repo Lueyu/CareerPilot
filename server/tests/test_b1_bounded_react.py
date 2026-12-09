@@ -392,18 +392,19 @@ async def test_b1_error_self_healing_observation_masking_and_triple_budgets(db_s
     assert outcome_tok.stop_reason == "token_budget_exhausted"
     assert seen_choices_no_usage == ["none"]
 
-    # Case C: Infinite-looping model capped at max_rounds=5 with forced `tool_choice="none"`
+    # Case C: Infinite-looping model (using distinct non-repeat-capped queries/tools) capped at max_rounds=5 with forced `tool_choice="none"`
     infinite_choices: list[str | None] = []
 
     async def runaway_caller(msgs, tools, tool_choice, round_no):
         infinite_choices.append(tool_choice)
         if tool_choice == "none":
             return LLMCallResult(ok=True, content="达到 5 轮硬上限后收敛总结。", finish_reason="stop", usage={"total_tokens": 100})
+        tool_name = "get_user_memory" if round_no < 3 else "search_bank"
         return LLMCallResult(
             ok=True,
             content="",
             finish_reason="tool_calls",
-            tool_calls=(ToolCallItem(id=f"loop-{round_no}", name="get_user_memory", arguments='{"query":"loop"}'),),
+            tool_calls=(ToolCallItem(id=f"loop-{round_no}", name=tool_name, arguments=json.dumps({"query": f"loop-{round_no}"})),),
             usage={"total_tokens": 100},
         )
 
@@ -412,7 +413,7 @@ async def test_b1_error_self_healing_observation_masking_and_triple_budgets(db_s
             ok=True,
             content="",
             finish_reason="tool_calls",
-            tool_calls=(ToolCallItem(id="loop-0", name="get_user_memory", arguments='{"query":"loop"}'),),
+            tool_calls=(ToolCallItem(id="loop-0", name="get_user_memory", arguments='{"query":"loop-0"}'),),
             usage={"total_tokens": 100},
         ),
         base_messages=[{"role": "user", "content": "loop forever"}],
@@ -425,6 +426,42 @@ async def test_b1_error_self_healing_observation_masking_and_triple_budgets(db_s
     assert outcome_b.rounds_used == 5
     assert outcome_b.stop_reason == "max_rounds_reached"
     assert infinite_choices == ["auto", "auto", "auto", "auto", "none"]
+
+    # Case D: Identical repeated non-visual call triggers `duplicate_skipped` and immediate synthesis (`tool_choice="none"`)
+    dup_choices: list[str | None] = []
+
+    async def dup_caller(msgs, tools, tool_choice, round_no):
+        dup_choices.append(tool_choice)
+        if tool_choice == "none":
+            return LLMCallResult(ok=True, content="重复调用去重后直接总结。", finish_reason="stop", usage={"total_tokens": 80})
+        return LLMCallResult(
+            ok=True,
+            content="",
+            finish_reason="tool_calls",
+            tool_calls=(ToolCallItem(id=f"dup-{round_no}", name="get_user_memory", arguments='{"query":"loop"}'),),
+            usage={"total_tokens": 80},
+        )
+
+    outcome_dup = await run_bounded_react_loop(
+        initial_result=LLMCallResult(
+            ok=True,
+            content="",
+            finish_reason="tool_calls",
+            tool_calls=(ToolCallItem(id="dup-0", name="get_user_memory", arguments='{"query":"loop"}'),),
+            usage={"total_tokens": 80},
+        ),
+        base_messages=[{"role": "user", "content": "loop same"}],
+        tools=[s.to_openai_schema() for s in READ_ONLY_TOOL_SPECS],
+        llm_caller=dup_caller,
+        session_factory=factory,
+        ctx=ctx,
+        budget=BoundedReActBudget(max_rounds=5, max_tool_calls=12, max_total_tokens=16_000),
+    )
+    assert outcome_dup.rounds_used == 2
+    assert outcome_dup.non_visual_tool_calls_executed == 1
+    assert [s.status for s in outcome_dup.steps] == ["ok", "duplicate_skipped"]
+    assert dup_choices == ["auto", "none"]
+    assert "直接总结" in outcome_dup.final_text
 
 
 @pytest.mark.asyncio
