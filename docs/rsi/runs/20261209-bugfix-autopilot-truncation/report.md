@@ -5,8 +5,7 @@
 - **目标错误指纹**：`17ff395c65d7c476`（`project_analysis / PROJECT_ANALYSIS_FAILED`）
 - **分支 / PR**：`rsi/20261209-bugfix-autopilot-truncation` → `dev`
 - **改动文件与 Diff 要点**：
-  - `server/app/domains/project/autopilot/schemas.py`：将 `RuntimeContext.output_reserve_tokens` 默认值由 `4000` 提升至 `8192`，为推理模型在结构化 JSON 阶段留出充足思考 + 正文输出空间（不引入任何模型名启发式覆写）。
-  - `server/app/domains/project/autopilot/model_client.py`：在 `_ask()` 中识别推理耗尽导致的空正文截断（`stream_error == 'empty_content'` 且 `reasoning_chars > 0` 或 `completion_tokens >= output_reserve_tokens`），归类为 `OUTPUT_TRUNCATED` 而非 `INVALID_SCHEMA`，使拆分恢复机制与错误提示准确生效。
+  - `server/app/domains/project/autopilot/model_client.py`：在 `_ask()` 中识别推理耗尽导致的空正文截断（`stream_error == 'empty_content'` 且 `reasoning_chars > 0` 或 `completion_tokens >= effective_output_limit`），归类为 `OUTPUT_TRUNCATED` 而非 `INVALID_SCHEMA`；同时仅对显式声明推理能力（`capabilities.reasoning` / `reasoning`）的模型或 `OUTPUT_TRUNCATED` 修复重试将 `output_limit` 扩容至 `8192`，普通非推理模型维持 `4000` 预留以避免拉高计费准入预留额。
   - `server/app/domains/project/jobs.py`：在 `record_span()` 中，当 `run.status in ('BLOCKED', 'PAUSED_BUDGET')` 将 `Trace` 置为 `FAILED` 时同步补写 `trace.finished_at` 与 `trace.duration_ms`，修复 Trace 36 与 Trace 330 失败后 `finished_at=None / duration_ms=0` 的观测缺失。
   - `server/tests/test_autopilot_reasoning_truncation.py`：新增 3 条 Red→Green 回归测试，覆盖默认输出预留、Trace 36 span 451 推理耗尽精确载荷复现，以及失败 Trace `finished_at`/`duration_ms` 写入验证。
 
