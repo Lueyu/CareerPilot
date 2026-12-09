@@ -163,6 +163,11 @@ class Settings(BaseSettings):
     github_api_url: str = "https://api.github.com"
     github_token: str = ""                          # 环境变量 GITHUB_TOKEN(gh auth token)
     gitcode_token: str = ""                         # 环境变量 GITCODE_TOKEN(gitcode 个人访问令牌)
+    # 可选全网搜索提供方(空 = 降级为免 Key 的 GitHub 公开仓库搜索)
+    bocha_api_key: str = ""
+    tavily_api_key: str = ""
+    brave_search_api_key: str = ""
+    searxng_base_url: str = ""
     portal_target_repo: str = "Lueyu/agent-interview"   # 内容仓库 owner/repo
     portal_base_branch: str = "master"              # 发布目标默认分支
     portal_content_dir: str = "portal/content"      # 仓库内内容目录

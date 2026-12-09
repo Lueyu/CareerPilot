@@ -17,8 +17,13 @@ from app.models.project_resume import ProjectResumeDraft
 from app.models.workspace import Workspace
 from app.domains.project.ephemeral_scanner import (
     enrich_dossier_with_llm,
+    extract_text_from_upload_bytes,
     scan_ephemeral_upload_bytes,
     scan_external_project_url,
+)
+from app.domains.project.source_ingest import (
+    enrich_multi_projects_with_llm,
+    extract_projects_from_text,
 )
 from app.domains.project.static_analyzer import coverage_for_scan
 from app.domains.project.context import project_kind, project_profile
@@ -287,6 +292,15 @@ class ProjectScanUrlIn(BaseModel):
     acknowledge_source_transfer: bool = False
 
 
+class ProjectImportTextIn(BaseModel):
+    text: str = Field(min_length=20, max_length=60000)
+    source_platform: str = Field(default="pasted_text", max_length=40)
+    role_hint: str | None = Field(default=None, max_length=160)
+    name: str | None = Field(default=None, max_length=120)
+    source_url: str | None = Field(default=None, max_length=2048)
+    split_multiple: bool = True
+
+
 class ProjectResyncIn(BaseModel):
     acknowledge_source_transfer: bool = False
 
@@ -347,7 +361,13 @@ async def _upsert_scanned_project_and_memories(
         "source_filename": dossier.get("source_filename"),
         "source_url": repo_url or existing_meta.get("source_url"),
         "file_kind": dossier.get("file_kind"),
+        "platform_label": dossier.get("platform_label") or existing_meta.get("platform_label"),
         "fetch_mode": dossier.get("fetch_mode"),
+        "fetch_status": dossier.get("fetch_status") or existing_meta.get("fetch_status") or "live",
+        "fetch_warning": dossier.get("fetch_warning") or "",
+        "platform_guidance": dossier.get("platform_guidance") or "",
+        "fallback_actions": list(dossier.get("fallback_actions") or []),
+        "needs_manual_supplement": bool(dossier.get("needs_manual_supplement", False)),
         "raw_file_persisted": False,
     }
     if p is None:
@@ -501,15 +521,23 @@ async def scan_ephemeral_upload(
     file: UploadFile = File(...),
     role_hint: str | None = Form(default=None),
     project_id: int | None = Form(default=None),
+    source_platform: str | None = Form(default=None),
+    split_multiple: bool = Form(default=True),
     ws: Workspace = Depends(get_workspace),
     session: AsyncSession = Depends(get_session),
 ):
     raw_buf: bytearray | None = None
     excerpt_for_llm = ""
+    raw_extracted_text = ""
+    file_kind = "text"
     try:
         raw_bytes = await file.read()
         raw_buf = bytearray(raw_bytes)
         del raw_bytes
+        raw_extracted_text, _tree, file_kind = extract_text_from_upload_bytes(
+            file.filename or "upload.txt",
+            bytes(raw_buf),
+        )
         dossier = scan_ephemeral_upload_bytes(
             file.filename or "upload.txt",
             bytes(raw_buf),
@@ -532,17 +560,123 @@ async def scan_ephemeral_upload(
             raw_buf.clear()
         await file.close()
 
+    eff_role = role_hint or ws.target_role
+    multi_dossiers: list[dict] = []
+    if project_id is None and split_multiple and file_kind != "zip" and len(raw_extracted_text.strip()) >= 80:
+        try:
+            candidate_dossiers = extract_projects_from_text(
+                raw_extracted_text,
+                source_platform=(source_platform or "resume"),
+                role_hint=eff_role,
+                split_multiple=True,
+            )
+            if len(candidate_dossiers) >= 2:
+                multi_dossiers = await enrich_multi_projects_with_llm(
+                    raw_extracted_text,
+                    candidate_dossiers,
+                    workspace_id=ws.id,
+                    source_platform=(source_platform or "resume"),
+                    role_hint=eff_role,
+                    split_multiple=True,
+                )
+        except ValueError:
+            multi_dossiers = []
+
+    if multi_dossiers:
+        imported_projects: list[dict] = []
+        all_memories: list[dict] = []
+        for item_dossier in multi_dossiers:
+            item_dossier["source_kind"] = "ephemeral_upload"
+            item_dossier["source_filename"] = dossier.get("source_filename")
+            item_dossier["file_kind"] = file_kind
+            proj, mems = await _upsert_scanned_project_and_memories(
+                session,
+                ws,
+                item_dossier,
+                kind=(source_platform or "ephemeral_upload"),
+            )
+            imported_projects.append(_project_view(proj))
+            all_memories.extend(mems)
+        return {
+            "imported": True,
+            "project": imported_projects[0],
+            "projects": imported_projects,
+            "dossier": multi_dossiers[0],
+            "dossiers": multi_dossiers,
+            "memories_updated": all_memories,
+            "raw_file_persisted": False,
+        }
+
     dossier = await enrich_dossier_with_llm(
-        dossier, excerpt_for_llm, workspace_id=ws.id, role_hint=role_hint or ws.target_role
+        dossier, excerpt_for_llm, workspace_id=ws.id, role_hint=eff_role
     )
+    if source_platform:
+        dossier["provider"] = source_platform
     project, memories_updated = await _upsert_scanned_project_and_memories(
-        session, ws, dossier, project_id=project_id, kind="ephemeral_upload",
+        session, ws, dossier, project_id=project_id, kind=(source_platform or "ephemeral_upload"),
     )
+    pv = _project_view(project)
     return {
-        "project": _project_view(project),
+        "imported": True,
+        "project": pv,
+        "projects": [pv],
         "dossier": dossier,
+        "dossiers": [dossier],
         "memories_updated": memories_updated,
         "raw_file_persisted": False,
+    }
+
+
+@router.post("/projects/import-text")
+async def import_project_text(
+    body: ProjectImportTextIn,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    eff_role = body.role_hint or ws.target_role
+    try:
+        base_dossiers = extract_projects_from_text(
+            body.text,
+            source_platform=body.source_platform,
+            role_hint=eff_role,
+            name_override=body.name,
+            source_url=(body.source_url or "").strip() or None,
+            split_multiple=body.split_multiple,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    dossiers = await enrich_multi_projects_with_llm(
+        body.text,
+        base_dossiers,
+        workspace_id=ws.id,
+        source_platform=body.source_platform,
+        role_hint=eff_role,
+        source_url=(body.source_url or "").strip() or None,
+        split_multiple=body.split_multiple and not (body.name or "").strip(),
+    )
+    imported_projects: list[dict] = []
+    all_memories: list[dict] = []
+    for item_dossier in dossiers:
+        prov = str(item_dossier.get("provider") or body.source_platform or "pasted_text")
+        proj, mems = await _upsert_scanned_project_and_memories(
+            session,
+            ws,
+            item_dossier,
+            repo_url=(body.source_url or "").strip() if len(dossiers) == 1 else "",
+            kind=prov,
+            name_override=body.name if len(dossiers) == 1 else None,
+        )
+        imported_projects.append(_project_view(proj))
+        all_memories.extend(mems)
+    return {
+        "imported": True,
+        "source_platform": body.source_platform,
+        "project": imported_projects[0],
+        "projects": imported_projects,
+        "dossier": dossiers[0],
+        "dossiers": dossiers,
+        "memories_updated": all_memories,
     }
 
 
@@ -562,10 +696,32 @@ async def scan_project_url(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     provider = str(dossier.get("provider") or "portfolio")
-    if provider not in ("github", "gitcode"):
+    category = str(dossier.get("category") or ("code_repo" if provider in ("github", "gitcode", "gitee", "gitlab", "bitbucket") else "showcase"))
+    fetch_status = str(dossier.get("fetch_status") or ("live" if dossier.get("fetch_mode") == "live" else "fetch_failed"))
+
+    # Never pollute the workspace with fake empty records when LinkedIn / CN job sites hit auth-wall or anti-bot WAF.
+    if fetch_status in ("auth_required", "anti_bot_blocked") and category != "code_repo":
+        return {
+            "imported": False,
+            "project": None,
+            "projects": [],
+            "dossier": dossier,
+            "memories_updated": [],
+            "deep_scan_run_id": None,
+            "autopilot": None,
+            "fetch_status": fetch_status,
+            "fetch_warning": str(dossier.get("fetch_warning") or ""),
+            "platform_guidance": str(dossier.get("platform_guidance") or ""),
+            "fallback_actions": list(dossier.get("fallback_actions") or ["paste_text", "upload_resume"]),
+        }
+
+    if fetch_status == "live":
+        excerpt = str(dossier.get("raw_excerpt") or "").strip() or "\n".join(
+            [str(dossier.get("summary") or ""), *(str(h) for h in (dossier.get("key_highlights") or []))]
+        )
         dossier = await enrich_dossier_with_llm(
             dossier,
-            "\n".join([str(dossier.get("summary") or ""), *(str(h) for h in (dossier.get("key_highlights") or []))]),
+            excerpt,
             workspace_id=ws.id,
             role_hint=body.role_hint or ws.target_role,
         )
@@ -588,11 +744,17 @@ async def scan_project_url(
     )
     proj_view = {**_project_view(project), "autopilot": autopilot}
     return {
+        "imported": True,
         "project": proj_view,
+        "projects": [proj_view],
         "dossier": dossier,
         "memories_updated": memories_updated,
         "deep_scan_run_id": run_id,
         "autopilot": autopilot,
+        "fetch_status": fetch_status,
+        "fetch_warning": str(dossier.get("fetch_warning") or ""),
+        "platform_guidance": str(dossier.get("platform_guidance") or ""),
+        "fallback_actions": list(dossier.get("fallback_actions") or []),
     }
 
 
@@ -615,6 +777,18 @@ async def resync_project(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    fetch_status = str(dossier.get("fetch_status") or ("live" if dossier.get("fetch_mode") == "live" else "fetch_failed"))
+    if fetch_status == "live":
+        excerpt = str(dossier.get("raw_excerpt") or "").strip() or "\n".join(
+            [str(dossier.get("summary") or ""), *(str(h) for h in (dossier.get("key_highlights") or []))]
+        )
+        dossier = await enrich_dossier_with_llm(
+            dossier,
+            excerpt,
+            workspace_id=ws.id,
+            role_hint=ws.target_role,
+        )
 
     project, memories_updated = await _upsert_scanned_project_and_memories(
         session,
@@ -641,6 +815,10 @@ async def resync_project(
         "memories_updated": memories_updated,
         "deep_scan_run_id": run_id,
         "autopilot": autopilot,
+        "fetch_status": fetch_status,
+        "fetch_warning": str(dossier.get("fetch_warning") or ""),
+        "platform_guidance": str(dossier.get("platform_guidance") or ""),
+        "fallback_actions": list(dossier.get("fallback_actions") or []),
     }
 
 

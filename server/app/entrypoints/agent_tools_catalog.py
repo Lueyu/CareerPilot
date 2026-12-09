@@ -14,9 +14,11 @@ from app.domains.learning.hitl_proposals import (
     commit_practice_question_wrapper,
 )
 from app.domains.study.agent_tools import (
+    PROJECT_IMPORT_TOOL_SPECS,
     READ_ONLY_TOOL_SPECS as DEFAULT_READ_ONLY_SPECS,
     V5_ACTION_TOOL_SPECS,
     V5_READ_ONLY_TOOL_SPECS,
+    WEB_SEARCH_TOOL_SPECS,
     _commit_study_note_proposal,
 )
 from app.domains.study.agent_tools.folder_tools import FOLDER_READ_TOOL_SPECS
@@ -38,6 +40,10 @@ def register_default_agent_tools() -> None:
     for spec in FOLDER_READ_TOOL_SPECS:
         register_agent_tool(spec)
     for spec in V5_ACTION_TOOL_SPECS:
+        register_agent_tool(spec)
+    for spec in PROJECT_IMPORT_TOOL_SPECS:
+        register_agent_tool(spec)
+    for spec in WEB_SEARCH_TOOL_SPECS:
         register_agent_tool(spec)
     for spec in HITL_PROPOSAL_TOOL_SPECS:
         register_agent_tool(spec)

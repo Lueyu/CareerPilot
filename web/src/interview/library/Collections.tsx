@@ -37,6 +37,11 @@ type ProjectDossierMeta = {
   source_url?: string | null;
   source_kind?: string | null;
   source_filename?: string | null;
+  platform_label?: string | null;
+  fetch_status?: string | null;
+  fetch_warning?: string | null;
+  platform_guidance?: string | null;
+  needs_manual_supplement?: boolean;
   raw_file_persisted?: boolean;
   profile_updated_at?: string | null;
 };
@@ -49,18 +54,64 @@ type EnrichedProject = Omit<ProjectRecord, "meta"> & {
 };
 
 type ProjectScanResponse = {
-  project: EnrichedProject;
+  imported?: boolean;
+  project?: EnrichedProject | null;
+  projects?: EnrichedProject[];
   dossier?: {
     name?: string;
     summary?: string;
     stack?: string[];
     key_highlights?: string[];
     interview_probes?: string[];
+    provider?: string;
+    platform_label?: string;
   };
   memories_updated?: Array<{ id: number; content: string; mtype: string }>;
   raw_file_persisted?: boolean;
   deep_scan_run_id?: number | null;
   autopilot?: ProjectAutopilotStatus | null;
+  fetch_status?: string;
+  fetch_warning?: string;
+  platform_guidance?: string;
+  fallback_actions?: string[];
+};
+
+const PASTE_SOURCE_PLATFORMS: Array<{ value: string; label: string }> = [
+  { value: "pasted_text", label: "简历 / 自由文本" },
+  { value: "linkedin", label: "LinkedIn" },
+  { value: "zhipin", label: "Boss直聘" },
+  { value: "liepin", label: "猎聘" },
+  { value: "maimai", label: "脉脉" },
+  { value: "lagou", label: "拉勾" },
+  { value: "zhaopin", label: "智联招聘" },
+  { value: "51job", label: "前程无忧" },
+  { value: "nowcoder", label: "牛客" },
+  { value: "portfolio", label: "个人作品集 / 博客" },
+];
+
+const KIND_BADGE_LABELS: Record<string, string> = {
+  github: "GitHub 链接",
+  gitcode: "GitCode 链接",
+  gitee: "Gitee 码云",
+  gitlab: "GitLab 链接",
+  bitbucket: "Bitbucket 链接",
+  linkedin: "LinkedIn 经历",
+  zhipin: "Boss直聘简历",
+  liepin: "猎聘简历",
+  maimai: "脉脉档案",
+  lagou: "拉勾简历",
+  zhaopin: "智联招聘",
+  "51job": "前程无忧",
+  nowcoder: "牛客",
+  juejin: "掘金",
+  csdn: "CSDN",
+  zhihu: "知乎",
+  yuque: "语雀",
+  notion: "Notion",
+  feishu: "飞书文档",
+  pasted_text: "文本导入",
+  resume: "简历解析",
+  ephemeral_upload: "零落盘解析",
 };
 
 function extractStackPills(project: EnrichedProject): string[] {
@@ -90,14 +141,26 @@ function projectSourceUrl(project: EnrichedProject): string {
 }
 
 function projectSourceBadge(project: EnrichedProject): string {
+  const kind = (project.meta?.kind || project.kind || "").toLowerCase();
+  if (project.meta?.platform_label) return project.meta.platform_label;
+  if (kind && KIND_BADGE_LABELS[kind]) return KIND_BADGE_LABELS[kind];
   const url = projectSourceUrl(project);
   if (url) {
     if (/github\.com/i.test(url)) return "GitHub 链接";
+    if (/gitee\.com/i.test(url)) return "Gitee 码云";
     if (/gitlab\.com/i.test(url)) return "GitLab 链接";
+    if (/gitcode\.com/i.test(url)) return "GitCode 链接";
     if (/linkedin\.com/i.test(url)) return "LinkedIn 经历";
+    if (/zhipin\.com/i.test(url)) return "Boss直聘简历";
+    if (/liepin\.com/i.test(url)) return "猎聘简历";
+    if (/maimai\.cn/i.test(url)) return "脉脉档案";
+    if (/lagou\.com/i.test(url)) return "拉勾简历";
+    if (/zhaopin\.com/i.test(url)) return "智联招聘";
+    if (/51job\.com/i.test(url)) return "前程无忧";
+    if (/nowcoder\.com/i.test(url)) return "牛客";
     return "在线链接";
   }
-  if (project.meta?.raw_file_persisted === false || project.kind === "ephemeral_upload") {
+  if (project.meta?.raw_file_persisted === false || kind === "ephemeral_upload") {
     return "零落盘解析";
   }
   return "项目档案";
@@ -106,10 +169,15 @@ function projectSourceBadge(project: EnrichedProject): string {
 export function Projects() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("recent");
+  const [ingestTab, setIngestTab] = useState<"url" | "paste">("url");
   const [scanUrl, setScanUrl] = useState("");
   const [scanConsent, setScanConsent] = useState(false);
+  const [pastePlatform, setPastePlatform] = useState("pasted_text");
+  const [pasteText, setPasteText] = useState("");
+  const [pasteSplitMulti, setPasteSplitMulti] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [scanStatus, setScanStatus] = useState("");
+  const [scanWarning, setScanWarning] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editSummary, setEditSummary] = useState("");
   const [editStack, setEditStack] = useState("");
@@ -149,6 +217,7 @@ export function Projects() {
     event.preventDefault();
     const trimmed = scanUrl.trim();
     if (!trimmed) return;
+    setScanWarning("");
     setScanStatus("正在通过在线链接抓取与分析项目架构、技术栈并同步长期记忆…");
     void scanAction.run(async () => {
       try {
@@ -156,8 +225,24 @@ export function Projects() {
           url: trimmed,
           acknowledge_source_transfer: scanConsent,
         });
+        if (res.imported === false) {
+          const detectedProvider = res.dossier?.provider || "";
+          if (PASTE_SOURCE_PLATFORMS.some((p) => p.value === detectedProvider)) {
+            setPastePlatform(detectedProvider);
+          }
+          setIngestTab("paste");
+          setScanStatus("");
+          setScanWarning(
+            [res.fetch_warning, res.platform_guidance].filter(Boolean).join(" ") ||
+              "该站点受登录墙或反爬限制，已自动切换为粘贴经历文本模式，可直接复制项目段落或拖入导出 PDF 简历。",
+          );
+          return;
+        }
         const memCount = res.memories_updated?.length ?? 0;
         setScanUrl("");
+        if (res.fetch_warning) {
+          setScanWarning([res.fetch_warning, res.platform_guidance].filter(Boolean).join(" "));
+        }
         setScanStatus(
           res.deep_scan_run_id
             ? `已登记「${res.project?.name || "项目"}」并启动 9 阶段源码深度扫描（任务 #${res.deep_scan_run_id}），后台将逐模块精读代码并生成架构报告。`
@@ -173,9 +258,38 @@ export function Projects() {
     });
   }
 
+  function handlePasteImport() {
+    const trimmed = pasteText.trim();
+    if (trimmed.length < 20 || scanAction.busy) return;
+    setScanWarning("");
+    setScanStatus("正在拆解粘贴的项目/简历经历并同步长期记忆…");
+    void scanAction.run(async () => {
+      try {
+        const res = await api.post<ProjectScanResponse>("/projects/import-text", {
+          text: trimmed,
+          source_platform: pastePlatform,
+          split_multiple: pasteSplitMulti,
+        });
+        const count = res.projects?.length || (res.project ? 1 : 0);
+        const memCount = res.memories_updated?.length ?? 0;
+        const label =
+          PASTE_SOURCE_PLATFORMS.find((p) => p.value === pastePlatform)?.label || "粘贴文本";
+        setPasteText("");
+        setScanStatus(
+          `已从「${label}」导入 ${count} 个项目档案${memCount ? `，同步 ${memCount} 条长期记忆` : ""}。`,
+        );
+        resource.reload();
+      } catch (err) {
+        setScanStatus("");
+        throw err;
+      }
+    });
+  }
+
   function handleEphemeralUpload(fileList: FileList | null) {
     const file = fileList?.[0];
     if (!file || scanAction.busy) return;
+    setScanWarning("");
     setScanStatus(`正在内存流瞬时分析「${file.name}」，不落盘原文件…`);
     void scanAction.run(async () => {
       try {
@@ -183,8 +297,11 @@ export function Projects() {
         form.append("file", file);
         const res = await api.upload<ProjectScanResponse>("/projects/scan-ephemeral-upload", form);
         const memCount = res.memories_updated?.length ?? 0;
+        const count = res.projects?.length || (res.project ? 1 : 0);
         setScanStatus(
-          `已瞬时解析「${res.project?.name || file.name}」并同步 ${memCount} 条长期记忆（原文件未落盘）。`,
+          count > 1
+            ? `已从「${file.name}」自动拆出 ${count} 个项目档案并同步 ${memCount} 条长期记忆（原文件未落盘）。`
+            : `已瞬时解析「${res.project?.name || file.name}」并同步 ${memCount} 条长期记忆（原文件未落盘）。`,
         );
         resource.reload();
       } catch (err) {
@@ -259,57 +376,133 @@ export function Projects() {
 
       <section className="ial-panel cp-proj-ingest-panel" aria-label="AI 扫描与本地零落盘分析区">
         <div className="cp-proj-ingest-grid">
-          <form className="cp-proj-url-box" onSubmit={handleUrlScan}>
-            <div className="cp-proj-box-head">
-              <h3>在线链接扫描</h3>
-              <span className="cp-proj-hint-pill">GitHub · GitLab · LinkedIn · 作品集</span>
-            </div>
-            <p className="cp-proj-box-desc">
-              粘贴仓库或在线简历链接，自动联网解析核心架构、量化成果与面试追问点。
-            </p>
-            <div className="cp-proj-url-row">
-              <input
-                type="url"
-                aria-label="项目或在线简历链接"
-                data-testid="project-url-input"
-                placeholder="https://github.com/owner/repo 或在线简历 / 作品集 URL"
-                value={scanUrl}
-                disabled={scanAction.busy}
-                onChange={(event) => setScanUrl(event.target.value)}
-              />
-              <button
-                type="submit"
-                className="ial-button ial-primary"
-                data-testid="project-url-submit"
-                disabled={scanAction.busy || !scanUrl.trim()}
+          {ingestTab === "url" ? (
+            <form className="cp-proj-url-box" onSubmit={handleUrlScan}>
+              <div className="cp-proj-box-head">
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <h3>在线链接扫描</h3>
+                  <button
+                    type="button"
+                    className="ial-button"
+                    data-testid="project-switch-paste-tab"
+                    onClick={() => setIngestTab("paste")}
+                    style={{ fontSize: 12, padding: "2px 8px" }}
+                  >
+                    粘贴 LinkedIn / 招聘站经历
+                  </button>
+                </div>
+                <span className="cp-proj-hint-pill">GitHub · Gitee · GitLab · LinkedIn · 招聘站 · 作品集</span>
+              </div>
+              <p className="cp-proj-box-desc">
+                支持 GitHub/Gitee/GitLab/GitCode 仓库、个人作品集或在线简历链接（遇 LinkedIn/Boss直聘登录墙将自动引导粘贴或上传 PDF）。
+              </p>
+              <div className="cp-proj-url-row">
+                <input
+                  type="url"
+                  aria-label="项目或在线简历链接"
+                  data-testid="project-url-input"
+                  placeholder="https://github.com/owner/repo · Gitee/GitLab · 作品集或在线简历 URL"
+                  value={scanUrl}
+                  disabled={scanAction.busy}
+                  onChange={(event) => setScanUrl(event.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="ial-button ial-primary"
+                  data-testid="project-url-submit"
+                  disabled={scanAction.busy || !scanUrl.trim()}
+                >
+                  {scanAction.busy ? "扫描中…" : "扫描链接"}
+                </button>
+              </div>
+              <label
+                className="cp-proj-consent-check"
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 8,
+                  marginTop: 8,
+                  fontSize: 12,
+                  color: "var(--cp-text-muted)",
+                  cursor: "pointer",
+                }}
               >
-                {scanAction.busy ? "扫描中…" : "扫描链接"}
-              </button>
-            </div>
-            <label
-              className="cp-proj-consent-check"
-              style={{
-                display: "flex",
-                alignItems: "flex-start",
-                gap: 8,
-                marginTop: 8,
-                fontSize: 12,
-                color: "var(--cp-text-muted)",
-                cursor: "pointer",
-              }}
-            >
-              <input
-                type="checkbox"
-                data-testid="project-scan-consent-checkbox"
-                checked={scanConsent}
+                <input
+                  type="checkbox"
+                  data-testid="project-scan-consent-checkbox"
+                  checked={scanConsent}
+                  disabled={scanAction.busy}
+                  onChange={(event) => setScanConsent(event.target.checked)}
+                />
+                <span>
+                  确认将仓库源码片段发送给已配置的 LLM 以启动 9 阶段深度源码扫描（未勾选仅同步仓库摘要与 README）
+                </span>
+              </label>
+            </form>
+          ) : (
+            <div className="cp-proj-url-box" data-testid="project-paste-box">
+              <div className="cp-proj-box-head">
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <h3>粘贴经历文本导入</h3>
+                  <button
+                    type="button"
+                    className="ial-button"
+                    data-testid="project-switch-url-tab"
+                    onClick={() => setIngestTab("url")}
+                    style={{ fontSize: 12, padding: "2px 8px" }}
+                  >
+                    返回链接扫描
+                  </button>
+                </div>
+                <select
+                  aria-label="经历来源平台"
+                  data-testid="project-paste-platform"
+                  value={pastePlatform}
+                  disabled={scanAction.busy}
+                  onChange={(event) => setPastePlatform(event.target.value)}
+                >
+                  {PASTE_SOURCE_PLATFORMS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <p className="cp-proj-box-desc">
+                直接复制 LinkedIn、Boss直聘、猎聘、脉脉、拉勾、智联、前程无忧或简历中的项目段落，自动提取技术栈、量化指标并支持一次拆分多个项目。
+              </p>
+              <textarea
+                rows={4}
+                aria-label="项目或简历经历文本"
+                data-testid="project-paste-textarea"
+                placeholder="粘贴 1~6 段项目经历（例如：1. 智能客服 Agent 平台 ... 2. 实时风控网关 ...），至少 20 字"
+                value={pasteText}
                 disabled={scanAction.busy}
-                onChange={(event) => setScanConsent(event.target.checked)}
+                onChange={(event) => setPasteText(event.target.value)}
+                style={{ width: "100%", padding: 8, borderRadius: 8, fontSize: 13 }}
               />
-              <span>
-                确认将仓库源码片段发送给已配置的 LLM 以启动 9 阶段深度源码扫描（未勾选仅同步仓库摘要与 README）
-              </span>
-            </label>
-          </form>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--cp-text-muted)" }}>
+                  <input
+                    type="checkbox"
+                    checked={pasteSplitMulti}
+                    disabled={scanAction.busy}
+                    onChange={(event) => setPasteSplitMulti(event.target.checked)}
+                  />
+                  <span>自动识别并拆分为多个独立项目</span>
+                </label>
+                <button
+                  type="button"
+                  className="ial-button ial-primary"
+                  data-testid="project-paste-submit"
+                  disabled={scanAction.busy || pasteText.trim().length < 20}
+                  onClick={handlePasteImport}
+                >
+                  {scanAction.busy ? "解析中…" : "解析并导入项目"}
+                </button>
+              </div>
+            </div>
+          )}
 
           <div
             className={`cp-proj-dropzone${dragging ? " is-dragging" : ""}`}
@@ -332,15 +525,17 @@ export function Projects() {
               hidden
               data-testid="project-ephemeral-file"
               aria-label="选择本地简历或项目压缩包"
-              accept=".pdf,.docx,.md,.markdown,.txt,.zip"
+              accept=".pdf,.docx,.html,.htm,.md,.markdown,.txt,.json,.zip"
               onChange={(event) => handleEphemeralUpload(event.target.files)}
             />
             <div className="cp-proj-drop-title">
               {scanAction.busy
                 ? "正在内存流瞬时分析文件…"
-                : "拖拽本地简历 / 项目 .zip 到此处，或点击上传分析"}
+                : "拖拽 LinkedIn/招聘站导出简历 或 项目 .zip 到此处上传"}
             </div>
-            <p className="cp-proj-drop-formats">支持 PDF · DOCX · Markdown · .zip 项目压缩包</p>
+            <p className="cp-proj-drop-formats">
+              支持 PDF · DOCX · HTML · JSON Resume · Markdown · .zip（简历支持自动拆分多项目）
+            </p>
             <div className="cp-privacy-badge" data-testid="ephemeral-privacy-badge">
               🔒 仅在内存流瞬时分析并提炼项目与长期记忆，绝不存储用户原文件
             </div>
@@ -349,6 +544,11 @@ export function Projects() {
 
         <QueryState error={scanAction.error} errorDetail={scanAction.errorDetail} />
         <QueryState error={cardAction.error} errorDetail={cardAction.errorDetail} />
+        {scanWarning && (
+          <p className="cp-status-toast" role="alert" data-testid="project-scan-warning" style={{ color: "var(--cp-warning-text, #b45309)" }}>
+            {scanWarning}
+          </p>
+        )}
         {scanStatus && (
           <p className="cp-status-toast" role="status">
             {scanStatus}
@@ -459,6 +659,19 @@ export function Projects() {
                     </form>
                   ) : (
                     <>
+                      {project.meta?.needs_manual_supplement && project.meta?.fetch_warning ? (
+                        <p
+                          style={{
+                            margin: "0 0 6px",
+                            fontSize: 12,
+                            color: "var(--cp-warning-text, #b45309)",
+                          }}
+                        >
+                          ⚠ {project.meta.fetch_warning}
+                          {project.meta.platform_guidance ? ` ${project.meta.platform_guidance}` : ""}
+                        </p>
+                      ) : null}
+
                       <p className="cp-proj-summary">
                         {summary || "AI 已记录该项目基础信息，可在聊天中进一步深挖个人核心贡献。"}
                       </p>

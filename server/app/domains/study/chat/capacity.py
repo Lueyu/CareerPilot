@@ -75,6 +75,20 @@ _IMPORT_NOTES_CUE_RE = re.compile(
     r"\bimport[_\s]+(?:interview|notes)\b|https?://",
     re.I,
 )
+_PROJECT_IMPORT_CUE_RE = re.compile(
+    r"(?:导入|添加|录入|同步|绑定|扫描).{0,10}(?:项目|仓库|代码|简历|经历|档案|主页|作品集)|"
+    r"(?:项目|仓库|简历).{0,8}(?:导入|扫描|录入|入库)|"
+    r"https?://|github\.com|gitee\.com|gitlab\.com|gitcode\.com|bitbucket\.org|"
+    r"linkedin\.com|zhipin\.com|liepin\.com|maimai\.cn|lagou\.com|zhaopin\.com|51job\.com|nowcoder\.com|"
+    r"boss直聘|领英|猎聘|脉脉|拉勾|智联招聘|前程无忧|"
+    r"\b(?:import[_\s]+project|scan[_\s]+repo|github|gitee|gitlab|linkedin)\b",
+    re.I,
+)
+_WEB_SEARCH_CUE_RE = re.compile(
+    r"联网(?:搜|查)|全网搜|搜索一下|查一下|找一下.{0,12}(?:开源|项目|资料|文档|论文|仓库)|"
+    r"\b(?:web[_\s]?search|search\s+(?:the\s+)?web|google\s+it|find\s+repo)\b",
+    re.I,
+)
 _PROPOSAL_CUE_RE = re.compile(
     r"笔记|记下来|保存(?:到|进)?|存(?:到|进)?(?:笔记|题库|记忆)|"
     r"出.{0,6}题|练习题|刷题|测验|记忆提案|发起.{0,6}提案|待审批|审批卡片|"
@@ -214,6 +228,14 @@ def select_turn_tool_flags(
         or bool(active_skill_set & {"demo", "benchmark"})
         or _NICHE_VISUAL_CUE_RE.search(q_str)
     )
+    include_project_import_tools = bool(
+        "profile" in active_skill_set
+        or bool(_PROJECT_IMPORT_CUE_RE.search(q_str))
+    )
+    include_web_search_tools = bool(
+        bool(_WEB_SEARCH_CUE_RE.search(q_str))
+        or (include_project_import_tools and bool(re.search(r"搜|找|查|search|github|开源", q_str, re.I)))
+    )
 
     return {
         "include_proposal_tools": include_proposal_tools,
@@ -227,6 +249,8 @@ def select_turn_tool_flags(
         "include_memory_tools": include_memory_tools,
         "include_plan_gap_tools": include_plan_gap_tools,
         "include_niche_visual_tools": include_niche_visual_tools,
+        "include_project_import_tools": include_project_import_tools,
+        "include_web_search_tools": include_web_search_tools,
     }
 
 
