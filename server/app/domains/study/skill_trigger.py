@@ -37,6 +37,7 @@ from app.domains.study.skill_trigger_spec import (
     FLASH_SKILL_TRIGGER_SYSTEM,
     FlashSkillTriggerClassification,
     MULTI_SKILL_HESITATION_RE,
+    SKILL_DOMAIN_CUE_BOOSTS,
     SKILL_TRIGGER_VERSION,
     SKILL_VECTOR_PROTOTYPES,
     TIER1_SKILL_RULES,
@@ -186,18 +187,24 @@ def _get_prototype_vectors(provider: EmbeddingProvider) -> list[tuple[str, list[
 
 def _score_vector_prototypes_sync(query: str) -> list[tuple[str, float]]:
     provider = get_embedding_provider()
-    if _is_http_embedding_provider(provider):
-        # Avoid remote HTTP round-trip in Tier-2 vector gating; let Tier-3 handle gray zone directly.
+    scores: dict[str, float] = {}
+    if not _is_http_embedding_provider(provider):
+        q_vec = provider.embed_query_sync(query[:400])
+        if q_vec:
+            proto_groups = _get_prototype_vectors(provider)
+            for skill_id, p_vecs in proto_groups:
+                best_cos = max((cosine_similarity(q_vec, pv) for pv in p_vecs), default=0.0)
+                # Mirror B10 `vector_tier.py` bge-small-zh-v1.5 calibration: map raw cosine
+                # [0.53, 0.83] -> [0.0, 0.88] so ordinary concept/applied Q&A stays below 0.55.
+                scores[skill_id] = min(0.88, max(0.0, (float(best_cos) - 0.53) / 0.30))
+
+    for skill_id, pat, boost in SKILL_DOMAIN_CUE_BOOSTS:
+        if pat.search(query):
+            scores[skill_id] = min(0.95, max(scores.get(skill_id, 0.0), 0.28) + boost)
+
+    if not scores:
         return []
-    q_vec = provider.embed_query_sync(query[:400])
-    if not q_vec:
-        return []
-    proto_groups = _get_prototype_vectors(provider)
-    scored: list[tuple[str, float]] = []
-    for skill_id, p_vecs in proto_groups:
-        best = max((cosine_similarity(q_vec, pv) for pv in p_vecs), default=0.0)
-        scored.append((skill_id, float(best)))
-    scored.sort(key=lambda item: item[1], reverse=True)
+    scored = sorted(scores.items(), key=lambda item: item[1], reverse=True)
     return scored
 
 
@@ -306,7 +313,7 @@ async def resolve_nl_skill_trigger(
     second_score: float | None = None
     escalate_to_llm = True
 
-    if enable_vector_tier and not _is_mostly_ascii(clean_q):
+    if enable_vector_tier:
         try:
             ranked = await score_skill_vector_prototypes(clean_q)
             if ranked:
@@ -340,6 +347,18 @@ async def resolve_nl_skill_trigger(
                         elapsed_ms=(time.perf_counter() - t0) * 1000.0,
                     )
                 escalate_to_llm = True
+            elif flash_llm_config is None:
+                # HTTP/disabled ONNX provider + no generic skill-family cue matched -> fast-reject
+                # ordinary Q&A in production study_chat without an extra Flash LLM round-trip.
+                return SkillTriggerDecision(
+                    skill_id=None,
+                    tier_used="vector_reject",
+                    confidence=0.9,
+                    matched_rule_id="vector:no_cue_no_onnx",
+                    rationale="No skill-family cue matched while local ONNX embeddings are disabled.",
+                    route_mode="vector_reject",
+                    elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                )
         except Exception as exc:
             logger.warning("skill_trigger vector tier failed (%s); escalating to Tier-3", type(exc).__name__)
             escalate_to_llm = True

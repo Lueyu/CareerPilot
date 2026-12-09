@@ -137,9 +137,9 @@ async def test_tier2_vector_direct_reject_and_gray_zone(monkeypatch):
     assert dec_margin.skill_id is None
     assert dec_margin.tier_used == "vector_gray_no_llm"
 
-    # Case 3: Below gray floor (< 0.50) -> fast vector reject (no LLM call)
+    # Case 3: Below gray floor (< VECTOR_GRAY_FLOOR) -> fast vector reject (no LLM call)
     async def _low_score(_q: str):
-        return [("drill", 0.34), ("mock", 0.28)]
+        return [("drill", 0.15), ("mock", 0.10)]
 
     monkeypatch.setattr(mod, "score_skill_vector_prototypes", _low_score)
     dec_low = await resolve_nl_skill_trigger("今天天气不错适合散步")
@@ -337,5 +337,42 @@ def test_unified_cooperation_with_nl_config_control_plane():
     flags_prof = select_turn_tool_flags({"action": "project", "active_skills": ["profile"]}, "帮我扫描GitHub项目档案")
     assert flags_prof["include_project_import_tools"] is True
     assert flags_prof["include_config_tools"] is True
+
+
+@pytest.mark.asyncio
+async def test_ordinary_qa_fast_rejects_without_flash_llm_call():
+    """Ordinary concept/applied Q&A must stay below VECTOR_GRAY_FLOOR so study_chat incurs 0 extra LLM calls."""
+    clear_skill_trigger_cache()
+    llm_called = False
+
+    class _NoCallAdapter:
+        async def complete_structured(self, *args, **kwargs):
+            nonlocal llm_called
+            llm_called = True
+            raise AssertionError("Flash LLM must not be called for ordinary Q&A")
+
+    fake_cfg = {"provider": "deepseek", "model": "deepseek-v4-flash", "base_url": "https://api.example.com/v1", "api_key": "k"}
+    ordinary_queries = [
+        "Explain vector retrieval",
+        "What is a vector?",
+        "解释一下 KV Cache。",
+        "讲一下 RAG 召回评估指标。",
+        "什么是注意力缩放因子？",
+        "在线上高并发环境下，既要保证吞吐又要控制尾延迟，如何排查故障窗口并设计幂等恢复架构？",
+        "请用两句话说说如何确定岗位最看重的能力。",
+        "请完整讲清楚这三项服务的架构、交互、调用顺序和各自职责，再举一个有代表性的例子。",
+        "One supplier can ship today but the batch is uninspected. What would you do first?",
+    ]
+    for q in ordinary_queries:
+        dec = await resolve_nl_skill_trigger(
+            q,
+            flash_llm_config=fake_cfg,
+            use_cache=False,
+            adapter_factory=_NoCallAdapter,
+        )
+        assert dec.skill_id is None, f"Unexpected trigger on {q!r}: {dec}"
+        assert dec.tier_used in ("vector_reject", "negative_guard"), f"Expected fast local reject on {q!r}, got {dec.tier_used}"
+    assert llm_called is False
+
 
 

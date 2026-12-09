@@ -43,10 +43,10 @@ AllowedSkillId = Literal[
     "jd",
 ]
 
-# Calibrated Q17 thresholds
+# Calibrated Q17 thresholds (aligned with B10 `vector_tier.py` bge-small-zh calibration)
 VECTOR_DIRECT_THRESHOLD = 0.80
 VECTOR_MARGIN_MIN = 0.06
-VECTOR_GRAY_FLOOR = 0.50
+VECTOR_GRAY_FLOOR = 0.28
 FLASH_CONFIDENCE_FLOOR = 0.75
 
 # ---------------------------------------------------------------------------
@@ -346,6 +346,23 @@ SKILL_VECTOR_PROTOTYPES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
 )
 
+# Generic bilingual skill-family cue boosts (mirrors B10 `vector_tier._DOMAIN_CUE_BOOSTS`;
+# lifts genuine paraphrases into the [0.55, 0.80) gray zone for Tier-3 Flash verification while
+# keeping ordinary concept/applied Q&A below VECTOR_GRAY_FLOOR = 0.55 with 0 extra LLM calls).
+SKILL_DOMAIN_CUE_BOOSTS: tuple[tuple[str, re.Pattern[str], float], ...] = (
+    ("mock", re.compile(r"(?:模拟面试|扮演.{0,6}面试官|当.{0,4}面试官|来场面试|面我一下|模拟.{0,4}(?:一面|二面|三面|终面)|mock\s+interview|interview\s+me)", re.I), 0.36),
+    ("grill", re.compile(r"(?:拷打|深挖|压力(?:面|测试)|连环追问|往死里问|挑(?:我|这段).{0,6}(?:刺|毛病|漏洞)|审问|drill\s+down\s+on\s+my|grill\s+me|devil'?s\s+advocate|probe\s+my)", re.I), 0.36),
+    ("exam", re.compile(r"(?:闭卷|限时.{0,6}(?:测|考|卷)|摸底.{0,6}(?:测|考|卷)|组(?:套|份|个).{0,4}卷|出(?:套|份).{0,6}(?:卷|题)|诊断(?:测|考|卷)|模考|timed\s+(?:exam|test)|closed[- ]book|diagnostic\s+exam)", re.I), 0.36),
+    ("sysdesign", re.compile(r"(?:系统设计|白板.{0,8}(?:设计|演练|架构)|容量估算|QPS.{0,8}估算|设计一个.{0,14}(?:系统|平台|服务|架构)|system\s+design|whiteboard\s+(?:design|walkthrough))", re.I), 0.36),
+    ("star", re.compile(r"(?:(?<![A-Za-z0-9_])STAR(?![A-Za-z0-9_])|电梯演讲|项目(?:话术|包装|润色|改写)|改写.{0,10}(?:经历|项目|回答)|润色.{0,10}(?:经历|项目|回答)|怎么讲.{0,8}(?:这个)?项目|30秒.{0,8}介绍|两分钟.{0,8}讲|elevator\s+pitch|rewrite.{0,16}(?:project|story|experience))", re.I), 0.36),
+    ("feynman", re.compile(r"(?:费曼|反讲|角色反转|我来讲|我来说|听我讲|考考我(?:懂没懂|讲得)|我用白话.{0,8}讲|帮我检验.{0,8}懂没懂|feynman|teach[- ]back|let\s+me\s+explain.{0,16}(?:check|quiz|critique))", re.I), 0.36),
+    ("postmortem", re.compile(r"(?:面试复盘|真面复盘|面完.{0,10}(?:复盘|帮我看|分析|挂了)|刚面完|昨天面完|面经.{0,10}(?:复盘|分析|拆解)|潜台词|面挂|哪里失分|复盘一下.{0,10}面|postmortem|interview\s+debrief|failed\s+(?:an?|my)\s+interview)", re.I), 0.36),
+    ("drill", re.compile(r"(?:薄弱项|弱项|短板|专项(?:突破|训练|练习|攻坚)|随堂微测|微测|帮我(?:攻克|吃透|学透|搞懂|讲透)|总(?:搞混|记不住|答不好)|老是卡壳|weakness\s+drill|targeted\s+drill|help\s+me\s+master)", re.I), 0.36),
+    ("plan", re.compile(r"(?:备战计划|冲刺计划|复习计划|学习计划|备考(?:计划|日程|排期|安排)|复习路线|怎么排.{0,8}(?:复习|学习|备战)|离面试还有|每天.{0,6}(?:分钟|小时).{0,12}(?:学|复习|备战|冲刺)|study\s+plan|prep\s+(?:plan|sprint)|study\s+roadmap)", re.I), 0.36),
+    ("profile", re.compile(r"(?:背景.{0,4}扫描|项目档案|扫描.{0,8}(?:简历|仓库|GitHub)|建档|解析.{0,8}(?:我的)?简历|简历.{0,10}(?:提炼|拆解|扫描|梳理)|GitHub.{0,10}(?:扫描|梳理|提取|分析)|project\s+dossier|scan\s+my\s+(?:resume|profile|repo))", re.I), 0.36),
+    ("jd", re.compile(r"(?:(?<![A-Za-z0-9_])JD(?![A-Za-z0-9_])|职位描述|岗位描述|岗位校准|目标岗位校准|任职资格.{0,10}(?:拆解|对标|匹配)|招聘要求.{0,10}(?:拆解|对标|匹配)|job\s+description|calibrate.{0,12}target\s+role)", re.I), 0.36),
+)
+
 # ---------------------------------------------------------------------------
 # Tier-3 Flash LLM Structured Classifier Schema & Prompt
 # ---------------------------------------------------------------------------
@@ -393,6 +410,7 @@ __all__ = [
     "FLASH_SKILL_TRIGGER_SYSTEM",
     "FlashSkillTriggerClassification",
     "MULTI_SKILL_HESITATION_RE",
+    "SKILL_DOMAIN_CUE_BOOSTS",
     "SKILL_TRIGGER_VERSION",
     "SKILL_VECTOR_PROTOTYPES",
     "TIER1_SKILL_RULES",
