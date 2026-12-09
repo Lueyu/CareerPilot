@@ -833,7 +833,7 @@ async def send(session_id: int, body: NewMessage, tasks: BackgroundTasks, sessio
     sources.extend(library["sources"])
     library_trace = library_retrieval_trace(library["sources"], library_started_ms, library_finished_ms)
     inventory = library["inventory"]
-    admission = await admit_generation(session, ws.id) if inventory is None else None
+    admission = await admit_generation(session, ws.id, is_eval=bool(getattr(ws, "is_eval", False))) if inventory is None else None
     project_id = body.project_id if body.project_id is not None else row.context.get("project_id")
     if not project_id and teaching_action(body.action, body.content) in ("project", "improve"):
         available = (await session.execute(select(Project.id, Project.name).where(
@@ -1107,7 +1107,7 @@ async def retry(
     if await session.scalar(select(StudyMessage.id).where(
             StudyMessage.session_id == row.id, StudyMessage.id > reply.id).limit(1)):
         raise HTTPException(409, localized_message("errors.the_conversation_has_moved_on_send_a_new_message"))
-    admission = await admit_generation(session, ws.id)
+    admission = await admit_generation(session, ws.id, is_eval=bool(getattr(ws, "is_eval", False)))
     # A practice attempt could have started since the interrupted generation.
     question_text = await session.scalar(select(StudyMessage.content).where(StudyMessage.id == user_id))
     if not (reply.coach or {}).get("workflow"):
@@ -1800,7 +1800,7 @@ async def import_chat_materials(
     language = negotiated_language(accept_language) if accept_language else request_language()
     corr_id = current_correlation_id()
     trace_hdr = current_trace_id()
-    admission = await admit_generation(session, ws.id)
+    admission = await admit_generation(session, ws.id, is_eval=bool(getattr(ws, "is_eval", False)))
     coach: dict = {
         "mode": mode,
         "response_language": language,
