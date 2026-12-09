@@ -45,7 +45,7 @@
 
 .ia-shell {
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-columns: 244px minmax(0, 1fr);
   min-height: 100dvh;
   transition: grid-template-columns var(--cp-dur-base) var(--cp-spring);
 }
@@ -83,7 +83,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   width: 100%;
 }
@@ -107,15 +107,16 @@
 }
 
 .ia-brand {
-  font-size: 18px;
-  letter-spacing: -0.03em;
-  font-weight: 750;
+  gap: 8px;
+  font-size: 15.5px;
+  letter-spacing: -0.025em;
+  font-weight: 700;
   color: var(--cp-text-primary);
 }
 
 .ia-brand > span:first-child {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   flex: none;
   display: grid;
   place-items: center;
@@ -148,6 +149,11 @@
     background-color var(--cp-dur-fast) var(--cp-ease-out),
     border-color var(--cp-dur-fast) var(--cp-ease-out),
     color var(--cp-dur-fast) var(--cp-ease-out);
+}
+
+.ia-rail-toggle {
+  width: 28px;
+  height: 28px;
 }
 
 .ia-rail-toggle:hover,
