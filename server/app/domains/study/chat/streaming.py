@@ -87,13 +87,26 @@ def _visible_stream_text(raw_body: str) -> str:
 async def run_stream_attempt(
     adapter, cfg, model, messages, allowance, call, remaining,
     first_content_timeout, *, turn, artifact, message_id, attempt, trace, save,
-    tools=None, tool_choice=None,
+    tools=None, tool_choice=None, outer_deadline: float | None = None, live_prefix: str = "",
 ):
         fragments = []
         reasoning_parts = []
         attempt_meta: dict = {}
         dsml_filter = DsmlStreamFilter()
         started = time.monotonic()
+        last_activity_at = started
+        last_db_check = started
+        outer_remaining = (
+            max(1.0, outer_deadline - started)
+            if outer_deadline is not None
+            else float(remaining) + 120.0
+        )
+        extended_cap = max(
+            1.0,
+            min(outer_remaining, float(remaining) + 120.0, float(MAX_STUDY_TIMEOUT_SECONDS)),
+        )
+        hard_deadline = started + extended_cap
+        idle_grace = min(30.0, max(0.05, float(remaining)))
         last_publish = last_push = float("-inf")
         dirty_draft: list[str | None] = [None]
         flush_signal = asyncio.Event()
@@ -101,9 +114,16 @@ async def run_stream_attempt(
         flusher_interrupted = False
         operation: asyncio.Task | None = None
 
+        def _merged_visible() -> str:
+            vis = "" if artifact else _visible_stream_text("".join(fragments))
+            if not artifact and live_prefix:
+                if vis and live_prefix[:80] not in vis:
+                    return f"{live_prefix}\n\n{vis}"
+                return vis or live_prefix
+            return vis
+
         def live_snapshot():
-            visible = "" if artifact else _visible_stream_text("".join(fragments))
-            return {"id": message_id, "status": "generating", "content": visible,
+            return {"id": message_id, "status": "generating", "content": _merged_visible(),
                     "model": model, "attempt": attempt, "error": None, "stage": "generating",
                     "reasoning": "".join(reasoning_parts) or None}
 
@@ -144,7 +164,8 @@ async def run_stream_attempt(
                     logging.getLogger(__name__).warning("study draft flush skipped for message %s", message_id)
 
         async def partial(text):
-            nonlocal last_publish, last_push
+            nonlocal last_publish, last_push, last_activity_at
+            last_activity_at = time.monotonic()
             cleaned_chunk = dsml_filter.feed(text)
             if not cleaned_chunk:
                 return
@@ -152,7 +173,7 @@ async def run_stream_attempt(
             if artifact:
                 return
             now = time.monotonic()
-            visible = _visible_stream_text("".join(fragments))
+            visible = _merged_visible()
             first_body = False
             if "first_visible_body_ms" not in call and visible.strip():
                 first_body = True
@@ -172,9 +193,11 @@ async def run_stream_attempt(
                     flush_signal.set()
 
         async def thinking(text):
+            nonlocal last_activity_at
             # Reasoning 只用于实时展示, 不落库、不进 trace, 进程重启后由数据库最终状态收敛。
+            last_activity_at = time.monotonic()
             reasoning_parts.append(text)
-            push_live(time.monotonic())
+            push_live(last_activity_at)
 
         call["provider_start_ms"] = round((started - turn["submitted_at"]) * 1000, 2)
         trace["latency"].setdefault("provider_start_ms", call["provider_start_ms"])
@@ -190,7 +213,7 @@ async def run_stream_attempt(
                 on_content=partial,
                 on_reasoning=thinking,
                 timeout=remaining,
-                total_timeout=remaining,
+                total_timeout=extended_cap,
                 first_content_timeout=first_content_timeout,
                 billing_scope=BillingScope(turn["row"].workspace_id, f"study_message:{message_id}:attempt:{attempt}"),
                 meta_sink=attempt_meta,
@@ -199,19 +222,35 @@ async def run_stream_attempt(
         )
         timed_out = False
         try:
-            async with asyncio.timeout(remaining):
-                while not operation.done():
-                    done, _ = await asyncio.wait({operation}, timeout=1.0)
-                    if not done:
+            while not operation.done():
+                now = time.monotonic()
+                if now >= hard_deadline:
+                    raise TimeoutError
+                if (now - started) >= float(remaining) and (now - last_activity_at) >= idle_grace:
+                    raise TimeoutError
+                wait_slice = min(1.0, max(0.01, hard_deadline - now))
+                if (now - started) < float(remaining):
+                    wait_slice = min(wait_slice, max(0.01, float(remaining) - (now - started)))
+                else:
+                    wait_slice = min(wait_slice, max(0.01, idle_grace - (now - last_activity_at)))
+                done, _ = await asyncio.wait({operation}, timeout=wait_slice)
+                if not done:
+                    now = time.monotonic()
+                    if now >= hard_deadline:
+                        raise TimeoutError
+                    if (now - started) >= float(remaining) and (now - last_activity_at) >= idle_grace:
+                        raise TimeoutError
+                    if (now - last_db_check) >= 1.0:
+                        last_db_check = now
                         async with _pkg().SessionLocal() as checking:
                             active = await checking.scalar(select(StudyMessage.id).where(StudyMessage.id == message_id,
                                 StudyMessage.status == "generating", StudyMessage.attempt == attempt,
                                 StudyMessage.expires_at > func.now()))
                         if not active:
                             raise InterruptedError
-                if flusher_interrupted:
-                    raise InterruptedError
-                result = operation.result()
+            if flusher_interrupted:
+                raise InterruptedError
+            result = operation.result()
         except asyncio.CancelledError:
             if flusher_interrupted:
                 raise InterruptedError from None
@@ -335,6 +374,7 @@ async def execute_study_react_turn(
         if "thinking" in cfg:
             fu_call["thinking_mode"] = cfg["thinking"]
         trace["calls"].append(fu_call)
+        stream_prefix = "\n\n".join(prior_visual_stream) if prior_visual_stream else ""
         fu_result, _fu_frags = await run_stream_attempt(
             adapter, cfg, model, react_messages, fu_output, fu_call,
             min(rem_follow, float(settings.study_attempt_timeout_seconds)),
@@ -342,6 +382,8 @@ async def execute_study_react_turn(
             turn=turn, artifact=artifact, message_id=message_id, attempt=attempt, trace=trace, save=save,
             tools=react_tools,
             tool_choice=react_tool_choice if react_tools else None,
+            outer_deadline=deadline,
+            live_prefix=stream_prefix,
         )
         record_call_telemetry(trace, fu_call, fu_result)
         if not fu_result.ok and is_context_length_result(fu_result) and (deadline - time.monotonic()) > 2.0:
@@ -376,6 +418,8 @@ async def execute_study_react_turn(
                     turn=turn, artifact=artifact, message_id=message_id, attempt=attempt, trace=trace, save=save,
                     tools=react_tools,
                     tool_choice=react_tool_choice if react_tools else None,
+                    outer_deadline=deadline,
+                    live_prefix=stream_prefix,
                 )
                 record_call_telemetry(trace, fu_call, fu_result)
                 fu_output = sh_fu_output
@@ -384,7 +428,13 @@ async def execute_study_react_turn(
         clean_fu_content, _ = strip_dsml_markup(fu_result.content or "")
         vis_fu_content = _visible_stream_text(clean_fu_content)
         if vis_fu_content:
-            live_content_state[0] = vis_fu_content
+            if prior_visual_stream and prior_visual_stream[-1][:80] not in vis_fu_content:
+                live_content_state[0] = "\n\n".join([*prior_visual_stream, vis_fu_content])
+            else:
+                live_content_state[0] = vis_fu_content
+            if fu_result.tool_calls and all(tc.name.startswith("render_") for tc in fu_result.tool_calls):
+                if vis_fu_content.strip():
+                    prior_visual_stream.append(vis_fu_content.strip())
         if fu_result.ok and (bool(clean_fu_content.strip()) or bool(fu_result.tool_calls)):
             fu_call["outcome"] = "completed"
         else:
@@ -414,6 +464,8 @@ async def execute_study_react_turn(
 
     live_tool_steps: list[dict] = []
     live_content_state = [_visible_stream_text(strip_dsml_markup(result.content or "")[0])]
+    has_visual_initial = bool(result.tool_calls) and all(tc.name.startswith("render_") for tc in result.tool_calls)
+    prior_visual_stream = [live_content_state[0].strip()] if (has_visual_initial and live_content_state[0].strip()) else []
 
     def _publish_tool_step(step_rec) -> None:
         live_tool_steps.append(

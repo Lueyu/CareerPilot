@@ -88,15 +88,25 @@ def _compose_request(turn, trace, language: Locale):
     from app.domains.study.chat.capacity import select_turn_tool_flags
     from app.ai.harness.tools import agent_tools_prompt, get_study_chat_native_tools
 
+    hd = turn.get("hybrid_decision")
+    clarification_active = bool(
+        hd is not None
+        and getattr(hd, "needs_clarification", False)
+        and not coach.get("workflow")
+        and action != "interview"
+    )
     tool_flags = select_turn_tool_flags(turn, question)
+    if clarification_active:
+        tool_flags = {**tool_flags, "include_visual_tools": False}
     use_visual_tools = bool(
         tool_flags["include_visual_tools"]
         and not bool(coach.get("workflow"))
         and not TEXT_ONLY.search(question)
+        and not clarification_active
     )
     bp_kwargs: dict[str, Any] = {
         "language": language,
-        "include_visual_tools": tool_flags["include_visual_tools"] and not bool(coach.get("workflow")),
+        "include_visual_tools": use_visual_tools,
         "include_project_tools": tool_flags["include_project_tools"],
     }
     if "omit_fence_instructions" in inspect.signature(block_prompt).parameters:
@@ -128,19 +138,16 @@ def _compose_request(turn, trace, language: Locale):
         raw_block_prompt,
     ))
     turn_directives: dict[str, Any] = {}
-    hd = turn.get("hybrid_decision")
-    if (
-        hd is not None
-        and getattr(hd, "needs_clarification", False)
-        and not coach.get("workflow")
-        and action != "interview"
-    ):
+    if clarification_active:
         opts = " / ".join(getattr(hd, "clarification_options", ())[:3])
         # Keep volatile per-turn confidence floats out of messages[0] system prefix so KV-Cache stays hot.
         turn_directives["clarification_gate"] = (
             f"The user's request is ambiguous or underspecified (router confidence={hd.confidence}). "
-            f"Ask ONE concise, polite clarifying question presenting these options: [{opts}], "
-            f"and do NOT invoke write-proposal tools or assume an unstated target."
+            f"Ask ONE concise, polite clarifying question presenting 2-3 concrete options: [{opts}]. "
+            f"Keep the clarification reply concise (3-5 sentences), offer 2-3 concrete options, "
+            f"do NOT write multi-section essays, do NOT render visual cards or diagrams, "
+            f"do NOT invoke write-proposal tools or assume an unstated target, "
+            f"and do NOT reference unverified user memories or past confirmations as established facts."
         )
     agent_role = turn.get("effective_agent_role") or coach.get("agent_role")
     if agent_role in ROLE_INSTRUCTIONS:
@@ -231,7 +238,7 @@ def _compose_request(turn, trace, language: Locale):
             "signals": proj_eval.signals,
         }
         turn_directives["project_conditional_directive"] = proj_eval.prompt_directive
-    proactive_diagram = wants_teaching_diagram(action, question)
+    proactive_diagram = wants_teaching_diagram(action, question) and not clarification_active
     if proactive_diagram:
         msg_key = "blocks.proactive_tools" if use_visual_tools else "blocks.proactive"
         turn_directives["proactive_diagram"] = localized_message(msg_key, language)
@@ -417,7 +424,7 @@ def _compose_request(turn, trace, language: Locale):
 
         hd_obj = turn.get("hybrid_decision")
         tools_sig = ""
-        if not TEXT_ONLY.search(question) and not coach.get("workflow"):
+        if not TEXT_ONLY.search(question) and not coach.get("workflow") and not clarification_active:
             try:
                 active_tools_preview = get_study_chat_native_tools(**tool_flags)
                 tools_sig = json.dumps(active_tools_preview, ensure_ascii=False, sort_keys=True) if active_tools_preview else ""
@@ -442,7 +449,7 @@ def _compose_request(turn, trace, language: Locale):
         trace["prompt_assembly_snapshot"] = prog.snapshot
     except Exception:
         pass
-    artifact = action if action in ("diagram", "demo") and not TEXT_ONLY.search(question) else None
+    artifact = action if action in ("diagram", "demo") and not TEXT_ONLY.search(question) and not clarification_active else None
     intent = tutoring_intent(action, question, turn["prior"], sources, artifact, proactive_diagram, project_id)
     aligned_role = str(getattr(turn.get("hybrid_decision"), "role", None) or agent_role or "coach")
     trace.update(
@@ -468,9 +475,38 @@ def _compose_request(turn, trace, language: Locale):
     except Exception:
         pass
     tool_flags = select_turn_tool_flags(turn, question)
+    if clarification_active:
+        tool_flags = {**tool_flags, "include_visual_tools": False}
     trace["tool_flags"] = dict(tool_flags)
     turn.update(mode=mode, intent=intent, artifact=artifact, request_data=request_data,
                 instruction=instruction, proactive_diagram=proactive_diagram, tool_flags=tool_flags)
+
+
+def resolve_turn_tool_gating(turn: dict, question: str) -> tuple[bool, bool, bool]:
+    """Compute `(clarification_active, is_grill_active, allow_native_tools)` for orchestrator."""
+    from app.domains.study.blocks import TEXT_ONLY
+
+    coach = turn.get("coach") if isinstance(turn.get("coach"), dict) else {}
+    hd = turn.get("hybrid_decision")
+    clarification_active = bool(
+        hd is not None
+        and getattr(hd, "needs_clarification", False)
+        and not coach.get("workflow")
+        and turn.get("action") != "interview"
+    )
+    active_skill_set = {
+        str(s).strip().lower()
+        for s in [*(coach.get("active_skills") or []), coach.get("active_skill") or "", *(turn.get("active_skills") or [])]
+        if str(s).strip()
+    }
+    is_grill_active = bool((turn.get("grill_state") or {}).get("active")) or ("grill" in active_skill_set)
+    allow_native_tools = (
+        not bool(TEXT_ONLY.search(question))
+        and not clarification_active
+        and (turn.get("action") not in ("interview", "interview_question", "notes") or is_grill_active)
+        and not coach.get("workflow")
+    )
+    return clarification_active, is_grill_active, allow_native_tools
 
 
 from app.domains.study.chat.turn_model_config import attempt_deadline, resolve_turn_llm_config  # noqa: E402,F401

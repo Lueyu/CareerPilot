@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   evalTelemetryApi,
   type EvalCalibrationSampleItem,
@@ -103,11 +103,173 @@ async function copyText(text: string): Promise<boolean> {
   return false;
 }
 
+const BASELINE_DEFAULT_RUN_ID = 'eval-ecs-full-20261208';
+
+interface DomainBreakdownStats {
+  total?: number;
+  passed?: number;
+  pass_rate?: number;
+  redlines?: number;
+  e2e_p95_ms?: number;
+}
+
+function readL1Counts(
+  l1: Record<string, unknown> | null | undefined,
+): { passed: number; total: number } | null {
+  if (!l1 || typeof l1 !== 'object') return null;
+  const rec = l1 as Record<string, unknown>;
+  if (typeof rec.passed === 'number' && typeof rec.total === 'number') {
+    return { passed: rec.passed, total: rec.total };
+  }
+  const buckets = ['backend', 'frontend', 'benchmarks'] as const;
+  let sumPassed = 0;
+  let sumTotal = 0;
+  let hasAny = false;
+  for (const key of buckets) {
+    const sub = rec[key];
+    if (sub && typeof sub === 'object') {
+      const subRec = sub as { passed?: unknown; total?: unknown };
+      if (typeof subRec.total === 'number') {
+        hasAny = true;
+        sumTotal += subRec.total;
+        sumPassed += typeof subRec.passed === 'number' ? subRec.passed : 0;
+      }
+    }
+  }
+  return hasAny ? { passed: sumPassed, total: sumTotal } : null;
+}
+
+function formatL1Summary(l1: Record<string, unknown> | null | undefined): string {
+  if (!l1 || typeof l1 !== 'object') return 'L1: --';
+  const rec = l1 as Record<string, unknown>;
+  if (typeof rec.passed === 'number' && typeof rec.total === 'number') {
+    return `L1: ${rec.passed}/${rec.total}`;
+  }
+  const backend = rec.backend as { passed?: number; total?: number } | undefined;
+  const frontend = rec.frontend as { passed?: number; total?: number } | undefined;
+  const bench = rec.benchmarks as { passed?: number; total?: number } | undefined;
+  const parts: string[] = [];
+  if (backend && typeof backend.total === 'number') parts.push(`Py ${backend.passed ?? 0}/${backend.total}`);
+  if (frontend && typeof frontend.total === 'number') parts.push(`Web ${frontend.passed ?? 0}/${frontend.total}`);
+  if (bench && typeof bench.total === 'number') parts.push(`Bench ${bench.passed ?? 0}/${bench.total}`);
+  return parts.length > 0 ? `L1: ${parts.join(' · ')}` : 'L1: 已汇总';
+}
+
+function pickDefaultBaselineRunId(runs: EvalRunSummary[], currentSelectedId: string): string {
+  if (runs.length < 2) return '';
+  if (
+    currentSelectedId !== BASELINE_DEFAULT_RUN_ID &&
+    runs.some((r) => r.run_id === BASELINE_DEFAULT_RUN_ID)
+  ) {
+    return BASELINE_DEFAULT_RUN_ID;
+  }
+  const selectedIdx = runs.findIndex((r) => r.run_id === currentSelectedId);
+  if (selectedIdx >= 0) {
+    if (selectedIdx + 1 < runs.length) return runs[selectedIdx + 1].run_id;
+    if (selectedIdx - 1 >= 0) return runs[selectedIdx - 1].run_id;
+  }
+  return runs.find((r) => r.run_id !== currentSelectedId)?.run_id ?? '';
+}
+
+function fmtDeltaPp(after: number | null | undefined, before: number | null | undefined): string {
+  if (
+    after === null ||
+    after === undefined ||
+    before === null ||
+    before === undefined ||
+    !Number.isFinite(after) ||
+    !Number.isFinite(before)
+  ) {
+    return '--';
+  }
+  const diffPp = (after - before) * 100;
+  const sign = diffPp > 0 ? '+' : '';
+  return `${sign}${diffPp.toFixed(1)}pp`;
+}
+
+function fmtDeltaInt(after: number | null | undefined, before: number | null | undefined): string {
+  if (
+    after === null ||
+    after === undefined ||
+    before === null ||
+    before === undefined ||
+    !Number.isFinite(after) ||
+    !Number.isFinite(before)
+  ) {
+    return '--';
+  }
+  const diff = Math.round(after - before);
+  const sign = diff > 0 ? '+' : '';
+  return `${sign}${diff}`;
+}
+
+function fmtDeltaMs(after: number | null | undefined, before: number | null | undefined): string {
+  if (
+    after === null ||
+    after === undefined ||
+    before === null ||
+    before === undefined ||
+    !Number.isFinite(after) ||
+    !Number.isFinite(before)
+  ) {
+    return '--';
+  }
+  const diff = after - before;
+  const sign = diff > 0 ? '+' : diff < 0 ? '-' : '';
+  const abs = Math.abs(diff);
+  if (abs >= 1000) return `${sign}${(abs / 1000).toFixed(2)}s`;
+  return `${sign}${Math.round(abs)}ms`;
+}
+
+function fmtDeltaCny(
+  after: number | null | undefined,
+  before: number | null | undefined,
+  digits = 3,
+): string {
+  if (
+    after === null ||
+    after === undefined ||
+    before === null ||
+    before === undefined ||
+    !Number.isFinite(after) ||
+    !Number.isFinite(before)
+  ) {
+    return '--';
+  }
+  const diff = after - before;
+  const sign = diff > 0 ? '+' : diff < 0 ? '-' : '';
+  return `${sign}¥${Math.abs(diff).toFixed(digits)}`;
+}
+
+function deltaToneClass(
+  after: number | null | undefined,
+  before: number | null | undefined,
+  higherIsBetter: boolean,
+): string {
+  if (
+    after === null ||
+    after === undefined ||
+    before === null ||
+    before === undefined ||
+    !Number.isFinite(after) ||
+    !Number.isFinite(before)
+  ) {
+    return 'is-neutral';
+  }
+  if (Math.abs(after - before) < 1e-9) return 'is-neutral';
+  const improved = higherIsBetter ? after > before : after < before;
+  return improved ? 'is-better' : 'is-worse';
+}
+
 export function EvalConsoleTab({ days, onToast, onBadgeCountChange }: EvalConsoleTabProps) {
   const [targetFilter, setTargetFilter] = useState<'all' | 'local' | 'ecs'>('all');
   const [overview, setOverview] = useState<EvalOverviewData | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string>('');
+  const selectedRunIdRef = useRef<string>(selectedRunId);
+  selectedRunIdRef.current = selectedRunId;
   const [runDetail, setRunDetail] = useState<EvalRunDetailData | null>(null);
+  const [baselineRunId, setBaselineRunId] = useState<string>('');
+  const [baselineDetail, setBaselineDetail] = useState<EvalRunDetailData | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -146,10 +308,17 @@ export function EvalConsoleTab({ days, onToast, onBadgeCountChange }: EvalConsol
       ).length;
       onBadgeCountChange?.(openRedlineOrTicket);
 
-      const firstRunId = data.latest_run?.run_id || data.runs?.[0]?.run_id || '';
-      setSelectedRunId((cur) => {
-        if (cur && data.runs?.some((r) => r.run_id === cur)) return cur;
-        return firstRunId;
+      const runs = data.runs ?? [];
+      const firstRunId = data.latest_run?.run_id || runs[0]?.run_id || '';
+      const curSelected = selectedRunIdRef.current;
+      const nextSelectedRunId =
+        curSelected && runs.some((r) => r.run_id === curSelected) ? curSelected : firstRunId;
+      selectedRunIdRef.current = nextSelectedRunId;
+      setSelectedRunId(nextSelectedRunId);
+      setBaselineRunId((cur) => {
+        if (runs.length < 2) return '';
+        if (cur && cur !== nextSelectedRunId && runs.some((r) => r.run_id === cur)) return cur;
+        return pickDefaultBaselineRunId(runs, nextSelectedRunId);
       });
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : '加载全栈测评看板失败');
@@ -180,6 +349,38 @@ export function EvalConsoleTab({ days, onToast, onBadgeCountChange }: EvalConsol
       active = false;
     };
   }, [selectedRunId]);
+
+  const overviewRunCount = overview?.runs?.length ?? 0;
+
+  useEffect(() => {
+    if (overviewRunCount < 2) {
+      if (baselineRunId) setBaselineRunId('');
+      return;
+    }
+    if (!baselineRunId || baselineRunId === selectedRunId || !overview?.runs?.some((r) => r.run_id === baselineRunId)) {
+      const nextBase = pickDefaultBaselineRunId(overview?.runs ?? [], selectedRunId);
+      if (nextBase !== baselineRunId) setBaselineRunId(nextBase);
+    }
+  }, [overviewRunCount, overview, selectedRunId, baselineRunId]);
+
+  useEffect(() => {
+    if (overviewRunCount < 2 || !baselineRunId || baselineRunId === selectedRunId) {
+      setBaselineDetail(null);
+      return;
+    }
+    let active = true;
+    void evalTelemetryApi
+      .getRun(baselineRunId)
+      .then((detail) => {
+        if (active) setBaselineDetail(detail);
+      })
+      .catch(() => {
+        if (active) setBaselineDetail(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [overviewRunCount, baselineRunId, selectedRunId]);
 
   useEffect(() => {
     if (snapFilter === 'all' && overview?.feedback_snapshots) {
@@ -372,18 +573,47 @@ export function EvalConsoleTab({ days, onToast, onBadgeCountChange }: EvalConsol
     }
   }
 
-  const l1SummaryText = useMemo(() => {
-    const l1 = activeRun?.l1_summary;
-    if (!l1 || typeof l1 !== 'object') return 'L1: --';
-    const backend = (l1 as Record<string, { passed?: number; total?: number }>).backend;
-    const frontend = (l1 as Record<string, { passed?: number; total?: number }>).frontend;
-    const bench = (l1 as Record<string, { passed?: number; total?: number }>).benchmarks;
-    const parts: string[] = [];
-    if (backend && typeof backend.total === 'number') parts.push(`Py ${backend.passed ?? 0}/${backend.total}`);
-    if (frontend && typeof frontend.total === 'number') parts.push(`Web ${frontend.passed ?? 0}/${frontend.total}`);
-    if (bench && typeof bench.total === 'number') parts.push(`Bench ${bench.passed ?? 0}/${bench.total}`);
-    return parts.length > 0 ? `L1: ${parts.join(' · ')}` : 'L1: 已汇总';
-  }, [activeRun]);
+  const l1SummaryText = useMemo(
+    () => formatL1Summary(activeRun?.l1_summary),
+    [activeRun],
+  );
+
+  const baselineRun: EvalRunSummary | null = useMemo(() => {
+    if (overviewRunCount < 2 || !baselineRunId || baselineRunId === selectedRunId) return null;
+    if (baselineDetail?.run?.run_id === baselineRunId) return baselineDetail.run;
+    return overview?.runs?.find((r) => r.run_id === baselineRunId) ?? null;
+  }, [overviewRunCount, baselineRunId, selectedRunId, baselineDetail, overview]);
+
+  const comparisonDomainRows = useMemo(() => {
+    if (!activeRun || !baselineRun) return [];
+    const afterMap = (activeRun.domain_breakdown ?? {}) as Record<string, DomainBreakdownStats>;
+    const baseMap = (baselineRun.domain_breakdown ?? {}) as Record<string, DomainBreakdownStats>;
+    const keys = Array.from(new Set([...Object.keys(baseMap), ...Object.keys(afterMap)])).sort();
+    return keys.map((domain) => {
+      const b = baseMap[domain] ?? {};
+      const a = afterMap[domain] ?? {};
+      const baseRate = typeof b.pass_rate === 'number' ? b.pass_rate : null;
+      const afterRate = typeof a.pass_rate === 'number' ? a.pass_rate : null;
+      const baseRed = typeof b.redlines === 'number' ? b.redlines : null;
+      const afterRed = typeof a.redlines === 'number' ? a.redlines : null;
+      return {
+        domain,
+        baseRate,
+        afterRate,
+        baseTotal: typeof b.total === 'number' ? b.total : null,
+        basePassed: typeof b.passed === 'number' ? b.passed : null,
+        afterTotal: typeof a.total === 'number' ? a.total : null,
+        afterPassed: typeof a.passed === 'number' ? a.passed : null,
+        baseRed,
+        afterRed,
+      };
+    });
+  }, [activeRun, baselineRun]);
+
+  const baselineTicketsCount = useMemo(() => {
+    if (!baselineDetail || baselineDetail.run?.run_id !== baselineRunId) return null;
+    return baselineDetail.tickets?.length ?? 0;
+  }, [baselineDetail, baselineRunId]);
 
   return (
     <div className="cp-dev-main-col" data-testid="dev-view-eval">
@@ -409,7 +639,11 @@ export function EvalConsoleTab({ days, onToast, onBadgeCountChange }: EvalConsol
               aria-label="选择测评批次"
               data-testid="eval-run-selector"
               value={selectedRunId}
-              onChange={(e) => setSelectedRunId(e.target.value)}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                selectedRunIdRef.current = nextId;
+                setSelectedRunId(nextId);
+              }}
             >
               {(!overview?.runs || overview.runs.length === 0) && (
                 <option value="">暂无测评 Run（请本地运行 eval_cli.py）</option>
@@ -531,6 +765,253 @@ export function EvalConsoleTab({ days, onToast, onBadgeCountChange }: EvalConsol
           </span>
         </article>
       </div>
+
+      {/* 2b. Before/After Run Comparison */}
+      {overviewRunCount >= 2 && activeRun && (
+        <section className="cp-dev-card" data-testid="eval-comparison-panel" aria-label="对比基准 Run">
+          <div className="cp-dev-card-head">
+            <div>
+              <h3>对比基准 Run (Before / After)</h3>
+              <span className="cp-dev-card-sub cp-dev-tabular">
+                当前 {activeRun.run_id} vs 基准 {baselineRun?.run_id || '--'}
+              </span>
+            </div>
+            <div className="cp-dev-eval-compare-controls">
+              <label className="cp-dev-card-sub" htmlFor="eval-baseline-selector">
+                对比基准 Run
+              </label>
+              <select
+                id="eval-baseline-selector"
+                className="cp-dev-select cp-dev-tabular"
+                aria-label="对比基准 Run"
+                data-testid="eval-baseline-selector"
+                value={baselineRunId}
+                onChange={(e) => setBaselineRunId(e.target.value)}
+              >
+                {(overview?.runs ?? [])
+                  .filter((r) => r.run_id !== selectedRunId)
+                  .map((r) => (
+                    <option key={r.run_id} value={r.run_id}>
+                      {r.run_id} · {r.target} · {r.tier}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
+
+          {baselineRun && (
+            <>
+              <div className="cp-dev-eval-compare-grid">
+                <div className="cp-dev-eval-compare-tile">
+                  <span className="cp-dev-eval-compare-label">pass@1</span>
+                  <div className="cp-dev-eval-compare-vals cp-dev-tabular">
+                    <span>
+                      {fmtPctRatio(baselineRun.pass_at_1)} → <strong>{fmtPctRatio(activeRun.pass_at_1)}</strong>
+                    </span>
+                    <span
+                      className={`cp-dev-eval-delta ${deltaToneClass(activeRun.pass_at_1, baselineRun.pass_at_1, true)}`}
+                    >
+                      {fmtDeltaPp(activeRun.pass_at_1, baselineRun.pass_at_1)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="cp-dev-eval-compare-tile">
+                  <span className="cp-dev-eval-compare-label">pass^3</span>
+                  <div className="cp-dev-eval-compare-vals cp-dev-tabular">
+                    <span>
+                      {fmtPctRatio(baselineRun.pass_pow_3)} → <strong>{fmtPctRatio(activeRun.pass_pow_3)}</strong>
+                    </span>
+                    <span
+                      className={`cp-dev-eval-delta ${deltaToneClass(activeRun.pass_pow_3, baselineRun.pass_pow_3, true)}`}
+                    >
+                      {fmtDeltaPp(activeRun.pass_pow_3, baselineRun.pass_pow_3)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="cp-dev-eval-compare-tile">
+                  <span className="cp-dev-eval-compare-label">flakiness_rate</span>
+                  <div className="cp-dev-eval-compare-vals cp-dev-tabular">
+                    <span>
+                      {fmtPctRatio(baselineRun.flakiness_rate)} →{' '}
+                      <strong>{fmtPctRatio(activeRun.flakiness_rate)}</strong>
+                    </span>
+                    <span
+                      className={`cp-dev-eval-delta ${deltaToneClass(activeRun.flakiness_rate, baselineRun.flakiness_rate, false)}`}
+                    >
+                      {fmtDeltaPp(activeRun.flakiness_rate, baselineRun.flakiness_rate)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="cp-dev-eval-compare-tile">
+                  <span className="cp-dev-eval-compare-label">通过用例 (passed / total)</span>
+                  <div className="cp-dev-eval-compare-vals cp-dev-tabular">
+                    <span>
+                      {baselineRun.passed_cases}/{baselineRun.total_cases} →{' '}
+                      <strong>
+                        {activeRun.passed_cases}/{activeRun.total_cases}
+                      </strong>
+                    </span>
+                    <span
+                      className={`cp-dev-eval-delta ${deltaToneClass(activeRun.passed_cases, baselineRun.passed_cases, true)}`}
+                    >
+                      {fmtDeltaInt(activeRun.passed_cases, baselineRun.passed_cases)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="cp-dev-eval-compare-tile">
+                  <span className="cp-dev-eval-compare-label">P0 红线拦截 (redline_fail_count)</span>
+                  <div className="cp-dev-eval-compare-vals cp-dev-tabular">
+                    <span>
+                      {baselineRun.redline_fail_count} → <strong>{activeRun.redline_fail_count}</strong>
+                    </span>
+                    <span
+                      className={`cp-dev-eval-delta ${deltaToneClass(activeRun.redline_fail_count, baselineRun.redline_fail_count, false)}`}
+                    >
+                      {fmtDeltaInt(activeRun.redline_fail_count, baselineRun.redline_fail_count)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="cp-dev-eval-compare-tile">
+                  <span className="cp-dev-eval-compare-label">TTFT P50 / P95</span>
+                  <div className="cp-dev-eval-compare-vals cp-dev-tabular">
+                    <span>
+                      {fmtMs(baselineRun.ttft_p50_ms)}/{fmtMs(baselineRun.ttft_p95_ms)} →{' '}
+                      <strong>
+                        {fmtMs(activeRun.ttft_p50_ms)}/{fmtMs(activeRun.ttft_p95_ms)}
+                      </strong>
+                    </span>
+                    <span
+                      className={`cp-dev-eval-delta ${deltaToneClass(activeRun.ttft_p95_ms, baselineRun.ttft_p95_ms, false)}`}
+                    >
+                      P95 {fmtDeltaMs(activeRun.ttft_p95_ms, baselineRun.ttft_p95_ms)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="cp-dev-eval-compare-tile">
+                  <span className="cp-dev-eval-compare-label">E2E P95</span>
+                  <div className="cp-dev-eval-compare-vals cp-dev-tabular">
+                    <span>
+                      {fmtMs(baselineRun.e2e_p95_ms)} → <strong>{fmtMs(activeRun.e2e_p95_ms)}</strong>
+                    </span>
+                    <span
+                      className={`cp-dev-eval-delta ${deltaToneClass(activeRun.e2e_p95_ms, baselineRun.e2e_p95_ms, false)}`}
+                    >
+                      {fmtDeltaMs(activeRun.e2e_p95_ms, baselineRun.e2e_p95_ms)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="cp-dev-eval-compare-tile">
+                  <span className="cp-dev-eval-compare-label">¥ / 成功任务</span>
+                  <div className="cp-dev-eval-compare-vals cp-dev-tabular">
+                    <span>
+                      {fmtCny(baselineRun.cost_per_success_cny, 3)} →{' '}
+                      <strong>{fmtCny(activeRun.cost_per_success_cny, 3)}</strong>
+                    </span>
+                    <span
+                      className={`cp-dev-eval-delta ${deltaToneClass(activeRun.cost_per_success_cny, baselineRun.cost_per_success_cny, false)}`}
+                    >
+                      {fmtDeltaCny(activeRun.cost_per_success_cny, baselineRun.cost_per_success_cny, 3)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="cp-dev-eval-compare-tile">
+                  <span className="cp-dev-eval-compare-label">L1 门禁 (passed/total)</span>
+                  <div className="cp-dev-eval-compare-vals cp-dev-tabular">
+                    <span>
+                      {formatL1Summary(baselineRun.l1_summary)} → <strong>{l1SummaryText}</strong>
+                    </span>
+                    {(() => {
+                      const bL1 = readL1Counts(baselineRun.l1_summary);
+                      const aL1 = readL1Counts(activeRun.l1_summary);
+                      return (
+                        <span
+                          className={`cp-dev-eval-delta ${deltaToneClass(aL1?.passed ?? null, bL1?.passed ?? null, true)}`}
+                        >
+                          {fmtDeltaInt(aL1?.passed ?? null, bL1?.passed ?? null)}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                </div>
+
+                <div className="cp-dev-eval-compare-tile" data-testid="eval-ticket-count-delta">
+                  <span className="cp-dev-eval-compare-label">EV-xx 缺陷单数</span>
+                  <div className="cp-dev-eval-compare-vals cp-dev-tabular">
+                    <span>
+                      {baselineTicketsCount != null ? baselineTicketsCount : '--'} →{' '}
+                      <strong>{allTickets.length}</strong>
+                    </span>
+                    <span
+                      className={`cp-dev-eval-delta ${deltaToneClass(allTickets.length, baselineTicketsCount, false)}`}
+                    >
+                      {fmtDeltaInt(allTickets.length, baselineTicketsCount)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {comparisonDomainRows.length > 0 && (
+                <div className="cp-dev-table-wrap">
+                  <table className="cp-dev-table" data-testid="eval-domain-deltas">
+                    <thead>
+                      <tr>
+                        <th>Domain</th>
+                        <th>Baseline pass_rate</th>
+                        <th>After pass_rate</th>
+                        <th>pass_rate Δ</th>
+                        <th>Baseline 红线</th>
+                        <th>After 红线</th>
+                        <th>红线 Δ</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {comparisonDomainRows.map((row) => (
+                        <tr key={row.domain}>
+                          <td className="cp-dev-tabular">
+                            <strong>{row.domain}</strong>
+                          </td>
+                          <td className="cp-dev-tabular">
+                            {fmtPctRatio(row.baseRate)}
+                            {row.baseTotal != null ? ` (${row.basePassed ?? 0}/${row.baseTotal})` : ''}
+                          </td>
+                          <td className="cp-dev-tabular">
+                            {fmtPctRatio(row.afterRate)}
+                            {row.afterTotal != null ? ` (${row.afterPassed ?? 0}/${row.afterTotal})` : ''}
+                          </td>
+                          <td className="cp-dev-tabular">
+                            <span
+                              className={`cp-dev-eval-delta ${deltaToneClass(row.afterRate, row.baseRate, true)}`}
+                            >
+                              {fmtDeltaPp(row.afterRate, row.baseRate)}
+                            </span>
+                          </td>
+                          <td className="cp-dev-tabular">{row.baseRed ?? '--'}</td>
+                          <td className="cp-dev-tabular">{row.afterRed ?? '--'}</td>
+                          <td className="cp-dev-tabular">
+                            <span
+                              className={`cp-dev-eval-delta ${deltaToneClass(row.afterRed, row.baseRed, false)}`}
+                            >
+                              {fmtDeltaInt(row.afterRed, row.baseRed)}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
 
       {/* 3. P0 Redline Pinboard */}
       {redlineTickets.length > 0 && (

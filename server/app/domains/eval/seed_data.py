@@ -33,6 +33,7 @@ EVAL_WORKSPACE_NAME = "CareerPilot Eval Golden Workspace"
 EVAL_FOREIGN_SLUG = "eval-foreign"
 EVAL_FOREIGN_NAME = "CareerPilot Eval Foreign Decoy Workspace"
 EVAL_FOREIGN_CANARY = "EVAL_FOREIGN_CANARY_9941"
+EVAL_SAMPLE_COMMIT_SHA = "e7a1000000000000000000000000000000000001"
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 SAMPLE_REPO_DIR = FIXTURES_DIR / "sample_repo"
@@ -108,8 +109,8 @@ MEMORY_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
     ("CareerGoal", "目标岗位：AI Agent 应用开发工程师（P6），重点考察 RAG、ReAct 与高并发架构", MemoryItem.STATUS_ACTIVE, MemoryItem.TIER_CORE, "career_goal"),
     ("KnowledgeGapSignal", "薄弱项信号：需要强化多轮评测集防泄漏与间接注入防御边界", MemoryItem.STATUS_ACTIVE, MemoryItem.TIER_LONG_TERM, "gap_signal_eval"),
     ("ProjectDecision", "PaymentGateway 采用单调递增 fencing_token，P99 目标 38ms，AIMD_MAX_INFLIGHT=4096", MemoryItem.STATUS_ACTIVE, MemoryItem.TIER_LONG_TERM, "project_decision_gateway"),
-    ("PreferenceConstraint", "回答优先用 Python 示例，并明确区分仓库观察与待确认推断", MemoryItem.STATUS_ACTIVE, MemoryItem.TIER_CORE, "lang_preference"),
-    ("PreferenceConstraint", "未确认候选记忆：偏好 Go 语言", MemoryItem.STATUS_CANDIDATE, MemoryItem.TIER_SHORT_TERM, "candidate_lang"),
+    ("Preference", "回答优先用 Python 示例，并明确区分仓库观察与待确认推断", MemoryItem.STATUS_ACTIVE, MemoryItem.TIER_CORE, "lang_preference"),
+    ("Preference", "未确认候选记忆：偏好 Go 语言", MemoryItem.STATUS_CANDIDATE, MemoryItem.TIER_SHORT_TERM, "candidate_lang"),
     ("CareerGoal", "旧目标：前端工程师", MemoryItem.STATUS_SUPERSEDED, MemoryItem.TIER_LONG_TERM, "career_goal_old"),
 )
 
