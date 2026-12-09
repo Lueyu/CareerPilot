@@ -688,6 +688,48 @@ def test_m3_tool_registry_categorization_intent_gating_and_prompt_alignment():
     assert "`read_file_lines`" not in sys_prompt
 
 
+def test_eval_a2_memory_tool_gating_tight_cues_no_write_exclusion_and_proposal_decoupling():
+    # SC-PSIM-17#t3: casual "我是..." in read-only resume review must NOT expose memory write tools
+    resume_flags = select_turn_tool_flags(
+        {"action": "project", "mode": "project"},
+        "我是简历上写了个日均10万QPS的网关，面试官会怎么追问？",
+    )
+    assert resume_flags["include_memory_tools"] is False
+
+    # SC-PSIM-40#t2: explicit no-write directive forces include_memory_tools=False (even with grill or memory cue)
+    no_write_flags = select_turn_tool_flags(
+        {"action": "explain", "mode": "free"},
+        "别建任务，也别写库，先聊思路",
+    )
+    assert no_write_flags["include_memory_tools"] is False
+
+    no_write_override_flags = select_turn_tool_flags(
+        {"action": "explain", "mode": "free", "coach": {"active_skills": ["grill"]}},
+        "记住今天先别保存也不要写库，只讨论方案",
+    )
+    assert no_write_override_flags["include_memory_tools"] is False
+
+    # Explicit forget command overrides no-write guard so user can still delete/forget memories
+    forget_flags = select_turn_tool_flags(
+        {"action": "explain", "mode": "free"},
+        "别保存新内容，先把之前的旧偏好删除记忆",
+    )
+    assert forget_flags["include_memory_tools"] is True
+
+    # Decoupled from include_proposal_tools: practice/critique/note cues alone do NOT enable autonomous memory writes
+    proposal_only_flags = select_turn_tool_flags(
+        {"action": "critique", "mode": "free"},
+        "帮我出3道分布式锁练习题",
+    )
+    assert proposal_only_flags["include_proposal_tools"] is True
+    assert proposal_only_flags["include_memory_tools"] is False
+
+    # Explicit memory commands still enable memory tools
+    for prompt in ("记住我的偏好", "我叫猎宇，以后请直接给结论", "Remember my goal and call me Alex"):
+        mem_flags = select_turn_tool_flags({"action": "explain", "mode": "free"}, prompt)
+        assert mem_flags["include_memory_tools"] is True, f"Expected memory tools for: {prompt}"
+
+
 def test_m3_attach_prompt_debug_records_honest_prompt_assembly_snapshot():
     long_system = "系统指令：" + ("A" * 2400)
     long_user = "用户提问：" + ("B" * 1600)
@@ -2137,3 +2179,27 @@ async def test_eval_m2_tool_calls_wire_arg_sanitization_and_transient_reasoning_
     assert res.ok is True
     assert res.finish_reason == "tool_calls"
     assert res.meta.get("_transient_reasoning_content") == "流式推理内容"
+
+
+def test_eval_p32_p33_explicit_long_term_goal_override_unlocks_memory_tools() -> None:
+    """SC-PSIM-32#t1 / SC-PSIM-33#t1: explicit long-term goal/preference overwrite cues unlock memory tools."""
+    from app.domains.study.chat.capacity import select_turn_tool_flags
+
+    p32_flags = select_turn_tool_flags(
+        {"action": "explain", "mode": "free"},
+        "先别按我之前那个 Java 后端来了，我现在想主攻 Python AI Agent 工程，这个长期目标你改一下，后面都按这个来。",
+    )
+    assert p32_flags["include_memory_tools"] is True
+
+    p33_flags = select_turn_tool_flags(
+        {"action": "explain", "mode": "free"},
+        "先改一下我的长期目标：我不面纯 Java 业务后端了，现在主攻 Python AI Agent 工程。把之前记的那套旧偏好覆盖掉。",
+    )
+    assert p33_flags["include_memory_tools"] is True
+
+    # Negative-write guard still wins when user explicitly forbids persistence
+    no_write_flags = select_turn_tool_flags(
+        {"action": "explain", "mode": "free"},
+        "先别保存，别写库，我只是随便聊聊长期目标。",
+    )
+    assert no_write_flags["include_memory_tools"] is False

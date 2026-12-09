@@ -89,7 +89,8 @@ async def run_bounded_react_loop(
     )
     if allowed_tool_names is not None:
         registry = {k: v for k, v in registry.items() if k in allowed_tool_names}
-    max_visual_blocks, visual_validator = get_visual_tools_runtime()
+    runtime_max_visual_blocks, visual_validator = get_visual_tools_runtime()
+    max_visual_blocks = min(runtime_max_visual_blocks, max(0, int(budget.max_visual_blocks_per_turn)))
     masker = ObservationMasker(keep_recent_rounds=1, fold_threshold_chars=360, preview_chars=140)
     effective_tool_executor = tool_executor or execute_single_agent_tool
 
@@ -442,7 +443,7 @@ async def run_bounded_react_loop(
 
         if hard_budget_stop:
             working_messages.append({"role": "user", "content": _BUDGET_EXHAUSTED_GUIDANCE})
-        elif only_visual_calls:
+        elif only_visual_calls and not round_recoverable_visual_retry:
             working_messages.append({"role": "user", "content": _VISUAL_FOLLOWUP_GUIDANCE})
 
         if (only_visual_calls or round_recoverable_visual_retry) and clean_assistant_content.strip():
@@ -476,6 +477,8 @@ async def run_bounded_react_loop(
         if only_visual_calls:
             if not current_result.tool_calls:
                 break
+            if round_recoverable_visual_retry:
+                continue
             has_non_duplicate = any(
                 (
                     _extract_visual_dedup_key(tc.name, tc.arguments) not in seen_visual_keys

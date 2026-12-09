@@ -10,7 +10,7 @@ from app.platform.i18n.core import request_language
 from app.models.study_chat import StudyMessage, StudySession
 
 
-async def admit_generation(session, workspace_id):
+async def admit_generation(session, workspace_id, *, is_eval: bool = False):
     """Caller holds the Workspace row lock until its turn is committed."""
     settings = get_settings()
     await session.execute(select(func.pg_advisory_xact_lock(20261128, 1101)))
@@ -23,14 +23,16 @@ async def admit_generation(session, workspace_id):
     total, workspace = (await session.execute(select(
         func.count(), func.count().filter(active.c.workspace_id == workspace_id),
     ).select_from(active))).one()
-    if workspace >= settings.study_generation_workspace_limit or total >= settings.study_generation_global_limit:
+    ws_limit = settings.study_generation_eval_workspace_limit if is_eval else settings.study_generation_workspace_limit
+    global_limit = settings.study_generation_eval_global_limit if is_eval else settings.study_generation_global_limit
+    if workspace >= ws_limit or total >= global_limit:
         detail = ("学习回复正在生成，请稍后重试。" if request_language() == "zh-CN"
                   else "Study generation capacity is full. Retry shortly.")
         raise HTTPException(429, detail, headers={"Retry-After": "2"})
     return {
         "workspace_id": workspace_id,
-        "workspace_limit": settings.study_generation_workspace_limit,
-        "global_accepted_limit": settings.study_generation_global_limit,
+        "workspace_limit": ws_limit,
+        "global_accepted_limit": global_limit,
     }
 
 
@@ -108,11 +110,19 @@ _PROPOSAL_CUE_RE = re.compile(
     re.I,
 )
 _MEMORY_CUE_RE = re.compile(
-    r"我叫|我是|我在|我目前|我负责|我主导|我的(?:背景|目标|岗位|偏好|习惯|薄弱|职责)|"
-    r"以后(?:请|都|不要|别)|记住|记下|帮我记|更新记忆|修改记忆|忘掉|忘记|删除记忆|"
-    r"\b(?:my\s+name|i\s+am|i'm|i\s+work|i\s+prefer|remember|forget|update\s+memory)\b",
+    r"记住|记下|帮我记|存(?:入|进)记忆|写入记忆|更新记忆|修改记忆|忘掉|忘记|删除记忆|"
+    r"(?:改|修改|更新|替换|覆盖|调整)(?:一下|掉)?(?:我的|这个|那套|之前(?:记的)?|旧)?(?:长期)?(?:目标|偏好|档案|设定)|"
+    r"(?:长期目标|旧偏好|旧设定).{0,8}(?:改|更新|替换|覆盖)|(?:以后|后面)都按这个来|"
+    r"以后(?:请|都|不要|别)|每次(?:都|请)|长期(?:偏好|规则)|我叫|叫我|称呼我|"
+    r"\b(?:remember|forget|update\s+memory|save\s+(?:to\s+)?memory|from\s+now\s+on|my\s+name\s+is|call\s+me)\b",
     re.I,
 )
+_NO_WRITE_CUE_RE = re.compile(
+    r"别写库|不要写库|不写库|别建任务|别保存|不要保存|先别存|不用存|别落库|不要落库|别存入|"
+    r"\b(?:do\s+not\s+save|don['’]t\s+save|no\s+write)\b",
+    re.I,
+)
+_FORGET_MEMORY_CUE_RE = re.compile(r"删除记忆|忘掉|忘记")
 _NICHE_VISUAL_CUE_RE = re.compile(
     r"交互|演示|模拟|沙盒|调参|图表|柱状图|折线图|曲线|指标|对比数据|延迟分布|吞吐|评分|"
     r"公式|推导|数学|概率|损失函数|思维导图|脑图|知识图谱|知识体系|知识树|全景|"
@@ -220,11 +230,11 @@ def select_turn_tool_flags(
         or _PROPOSAL_CUE_RE.search(q_str)
     )
 
+    has_no_write_cue = bool(_NO_WRITE_CUE_RE.search(q_str))
+    has_forget_cue = bool(_FORGET_MEMORY_CUE_RE.search(q_str))
     include_memory_tools = bool(
-        grill_active
-        or "postmortem" in active_skill_set
-        or include_proposal_tools
-        or _MEMORY_CUE_RE.search(q_str)
+        (grill_active or "postmortem" in active_skill_set or _MEMORY_CUE_RE.search(q_str))
+        and (not has_no_write_cue or has_forget_cue)
     )
 
     include_visual_tools = not bool(coach.get("workflow"))

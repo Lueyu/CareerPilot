@@ -50,11 +50,17 @@ _SELF_SIGNAL_RE = re.compile(
     r"(?:最近|近期|这周|这两周|本周|接下来)(?:[一二两三几\d]{0,2}[天周月])?(?:我在|我准备|在准备|在做|重点|主要)|"
     r"以后(?:回答|回复|讲解|沟通)?(?:请|都|直接|不要|别)|回答时请|回复时请|直接给(?:架构|代码|结论)|少说客套|别说套话|"
     r"我的(?:名字|身份|角色|背景|目标|求职|岗位|方向|城市|薪资|偏好|习惯|薄弱|短板|职责|分工|项目)|"
-    r"更正一下|纠正一下|记住我|记住这|帮我记住|补充一下我的|我们项目(?:选了|用了|决定|采用|改成)|面试官(?:反馈|建议我|说我)|"
+    r"更正一下|纠正一下|别按|不要按|不用按|不要套用|别提我的|别讲我|不是问|我不是要|跟.{0,12}无关|"
+    r"记住我|记住这|帮我记住|补充一下我的|我们项目(?:选了|用了|决定|采用|改成)|面试官(?:反馈|建议我|说我)|"
     r"\b(?:my\s+name\s+is|i\s+am\s+(?:the\s+)?(?:developer|author|creator|owner|maintainer|engineer)|"
     r"my\s+(?:target\s+role|goal|preference|responsibility|weakness|role|focus)|"
     r"i\s+(?:prefer|am\s+targeting|am\s+aiming\s+for|work\s+on|am\s+working\s+on|am\s+responsible\s+for)|"
     r"remember\s+(?:that|me)|always\s+respond|correction:))",
+    re.I,
+)
+
+_USER_OVERRIDE_SIGNAL_RE = re.compile(
+    r"(?:别按|不要按|不用按|不要套用|别提我的|别讲我|不是问|我不是要|跟.{0,12}无关|更正一下|纠正一下)",
     re.I,
 )
 
@@ -278,6 +284,8 @@ def is_pure_study_question(user_text: str) -> bool:
     text = (user_text or "").strip()
     if not text:
         return True
+    if _USER_OVERRIDE_SIGNAL_RE.search(text):
+        return False
     raw_clauses = [c.strip() for c in re.findall(r"[^。！？!\n；;]+[。！？!\n；;]?", text) if c and c.strip()]
     if not raw_clauses:
         return True

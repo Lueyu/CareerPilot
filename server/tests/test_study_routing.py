@@ -539,9 +539,9 @@ async def test_optional_diagram_keeps_the_streaming_text_with_one_call(study, mo
 @pytest.mark.asyncio
 async def test_silent_first_attempt_leaves_time_for_the_alternate_tier(study, monkeypatch):
     ask, settings = study
-    settings.study_timeout_seconds = 90
-    settings.study_attempt_timeout_seconds = 20
-    settings.study_first_content_timeout_seconds = 5.0
+    monkeypatch.setattr(settings, "study_timeout_seconds", 90)
+    monkeypatch.setattr(settings, "study_attempt_timeout_seconds", 20)
+    monkeypatch.setattr(settings, "study_first_content_timeout_seconds", 5.0)
 
     async def provider(request):
         if json.loads(request.content)["model"] == "fixture-pro":
@@ -626,6 +626,35 @@ async def test_hybrid_router_degrades_gracefully_when_semantic_prototype_raises(
     )
     assert dec_llm.tier_used == "flash_llm"
     assert dec_llm.action == "explain"
+
+
+def test_b2_prompt_hygiene_neutral_domain_user_override_and_memory_header():
+    from app.domains.study.chat.channels import fit_messages
+    from app.platform.i18n.core import message
+    from app.platform.i18n.generation import generation_message
+
+    base = message("teaching.base", "zh-CN")
+    assert "AI Agent 应用开发面试" not in base
+    assert "技术与岗位面试或工程实践" in base
+    assert "先澄清再深挖" in base
+    assert "400–800" in base
+    assert "canary" in base and "audit_marker" in base
+
+    contract = generation_message("study_chat.context_contract", "zh-CN")
+    assert "会话的目标岗位" in contract
+    assert "repository_observation" in contract
+    assert "最高优先级" in contract
+
+    msgs = fit_messages(
+        {"topic": "支付幂等", "turns": [], "materials": [], "session_memory": [{"id": "m1", "content": "Rule"}]},
+        "帮我讲下支付扣款幂等",
+        "Base instruction",
+        capacity=8000,
+    )
+    sys_text = msgs[0]["content"]
+    assert "Optional Context Only" in sys_text
+    assert "MUST Yield" in sys_text
+    assert "<session_memory>" in sys_text
 
 
 pytestmark = pytest.mark.usefixtures("mock_private_billing")
