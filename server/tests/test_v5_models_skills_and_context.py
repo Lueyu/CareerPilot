@@ -7,7 +7,6 @@ from fastapi import FastAPI
 import pytest
 from sqlalchemy import delete, select, text
 
-from app.ai.harness.context import assemble_progressive_context
 from app.ai.harness.routing import clear_route_decision_cache, parse_prompt_shared, route_hybrid_intent
 from app.ai.harness.tools import AgentToolContext, get_agent_tool_registry
 from app.ai.llm.adapter.config_store import (
@@ -212,84 +211,91 @@ def test_eleven_builtin_skills_and_grill_directive():
     assert "WorkingFocus" in postmortem
 
 
-def test_three_layer_progressive_context_gating_and_kv_prefix_stability():
-    core = [
-        {"mtype": "Identity", "content": "候选人目标岗位为高级 AI Agent 工程师"},
-        {"mtype": "StandingRule", "content": "所有回答必须结论前置，给出工程权衡与可验证指标"},
-    ]
-    plan_payload = {"deadline": "2027-01-15", "today": ["完成 2 题 RAG 检索专项练习", "复测混合召回"], "weekly_attainment": "3/5"}
-    gap_payload = {"top_gaps": [{"domain": "eval", "gap": 1.4}, {"domain": "rag", "gap": 0.9}]}
+def test_honest_prompt_assembly_snapshot_matches_wire_messages_and_kv_prefix_stability():
+    from types import SimpleNamespace
+    from app.domains.study.chat.tool_fit import refresh_prompt_assembly_snapshot
+
+    system_text = (
+        "You are InterviewBuddy coach.\n"
+        "<session_memory>\n"
+        "[Identity] 候选人目标岗位为高级 AI Agent 工程师\n"
+        "[StandingRule] 所有回答必须结论前置，给出工程权衡与可验证指标\n"
+        "</session_memory>"
+    )
+    plan_payload = {"deadline": "2027-01-15", "today": ["完成 2 题 RAG 检索专项练习"]}
     dossier_payload = {"project": "InterviewBuddy", "summary": "FastAPI + pgvector + ReAct Agent 架构"}
-    jd_payload = {"title": "高级 Agent 工程师", "requirements": ["精通 RAG 与 Tool Use"]}
-    memories = [
-        {"id": 1, "mtype": "LearningPreference", "tier": "long_term", "content": "偏好先给直觉再给数学公式", "score": 0.88},
-        {"id": 2, "mtype": "KnowledgeGapSignal", "tier": "long_term", "content": "RRF k 参数敏感度理解偏弱", "score": 0.79},
-        {"id": 3, "mtype": "Preference", "tier": "long_term", "content": "喜欢对比 PostgreSQL 与 Milvus", "score": 0.65},
-        {"id": 4, "mtype": "EpisodicNote", "tier": "long_term", "content": "第四条高分记忆应被 top-3 截断", "score": 0.63},
-        {"id": 5, "mtype": "EpisodicNote", "tier": "long_term", "content": "低相关性记忆不应注入", "score": 0.41},
+    selected = SimpleNamespace(config={"provider": "openai", "model": "deepseek-v4-flash"})
+    tools = [
+        {"type": "function", "function": {"name": "get_study_plan_status", "description": "Read plan", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "search_bank", "description": "Search bank", "parameters": {"type": "object", "properties": {}}}},
     ]
 
-    # 1. Single-question conceptual turn -> skips study_plan & unrelated project_dossier, caps memories to top-3 >= 0.62
-    r_single = assemble_progressive_context(
-        base_system_prompt="You are InterviewBuddy coach.",
-        core_memories=core,
-        route_role="coach",
-        route_action="why",
-        explicit_attachments=[{"kind": "question", "ref_id": "q:42", "label": "当前题目", "content": "为什么 RRF 常用 k=60?"}],
-        semantic_memories=memories,
-        study_plan_snapshot=plan_payload,
-        competency_gap_summary=gap_payload,
-        project_dossier=dossier_payload,
-        target_jd=jd_payload,
+    # 1. Single-question turn -> skips study_plan & project_dossier absent from request_data, reflects real wire tokens
+    trace_single: dict = {"agent_role": "coach"}
+    msgs_single = [
+        {"role": "system", "content": system_text},
+        {"role": "user", "content": "为什么 RRF 常用 k=60？"},
+    ]
+    snap_single = refresh_prompt_assembly_snapshot(
+        trace_single,
+        messages=msgs_single,
+        call_tools=tools,
+        selected=selected,
+        turn={
+            "action": "why",
+            "coach": {
+                "context_attachments": [
+                    {"kind": "question", "ref_id": "q:42", "label": "当前题目", "content": "为什么 RRF 常用 k=60?"}
+                ]
+            },
+            "context": {"study_plan_snapshot": plan_payload, "project_dossier_summary": dossier_payload},
+            "request_data": {},
+            "sources": [
+                {
+                    "kind": "user_memory",
+                    "id": "m1",
+                    "text": '{"memory_id": 1, "mtype": "LearningPreference", "tier": "long_term", "relevance_score": 0.88, "content": "偏好先给直觉再给数学公式"}',
+                },
+            ],
+        },
     )
-    skipped_kinds = {s["kind"]: s for s in r_single.snapshot["skipped_blocks"]}
+    assert snap_single is not None
+    assert snap_single["turn_profile"] == "single_question"
+    assert sum(b["tokens"] for b in snap_single["layer0_blocks"]) == snap_single["prefix_cache_tokens"]
+    assert snap_single["prefix_cache_tokens"] == snap_single["system_tokens"] + snap_single["tool_schemas_tokens"]
+    assert snap_single["total_tokens"] == snap_single["prefix_cache_tokens"] + snap_single["history_tokens"]
+    skipped_kinds = {s["kind"]: s for s in snap_single["skipped_blocks"]}
     assert "study_plan" in skipped_kinds and skipped_kinds["study_plan"]["saved_tokens"] > 0
     assert "project_dossier" in skipped_kinds and skipped_kinds["project_dossier"]["saved_tokens"] > 0
-    assert "study_plan_snapshot" not in {b["kind"] for b in r_single.snapshot["layer1_injected"]}
-    assert "project_dossier" not in {b["kind"] for b in r_single.snapshot["layer1_injected"]}
-    injected_mems = [b for b in r_single.snapshot["layer1_injected"] if b["kind"] == "semantic_memory"]
-    assert len(injected_mems) == 3 and all(m["score"] >= 0.62 for m in injected_mems)
-    assert any(b["kind"] == "explicit_context" for b in r_single.snapshot["layer1_injected"])
+    injected_kinds = {b["kind"] for b in snap_single["layer1_injected"]}
+    assert {"explicit_context", "semantic_memory"} <= injected_kinds
+    assert snap_single["layer2_available_tools"] == ["get_study_plan_status", "search_bank"]
 
-    # 2. Planning turn -> injects study_plan_snapshot + competency_gap_summary, while keeping IDENTICAL Layer 0 prefix_sha256!
-    r_plan = assemble_progressive_context(
-        base_system_prompt="You are InterviewBuddy coach.",
-        core_memories=core,
-        route_role="coach",
-        route_action="explain",
-        active_skill="plan",
-        panel_intent="plan",
-        study_plan_snapshot=plan_payload,
-        competency_gap_summary=gap_payload,
-        project_dossier=dossier_payload,
+    # 2. Planning turn with identical real system+tools prefix -> byte-identical prefix_sha256 & prefix_cache_tokens
+    trace_plan: dict = {"agent_role": "coach"}
+    msgs_plan = [
+        {"role": "system", "content": system_text},
+        {"role": "user", "content": "帮我调整本周学习计划"},
+    ]
+    snap_plan = refresh_prompt_assembly_snapshot(
+        trace_plan,
+        messages=msgs_plan,
+        call_tools=tools,
+        selected=selected,
+        turn={
+            "action": "explain",
+            "coach": {"active_skill": "plan"},
+            "context": {"study_plan_snapshot": plan_payload, "project_dossier_summary": dossier_payload},
+            "request_data": {"study_plan_snapshot": plan_payload},
+            "sources": [],
+        },
     )
-    assert r_plan.prefix_sha256 == r_single.prefix_sha256
-    assert r_plan.prefix_cache_tokens == r_single.prefix_cache_tokens
-    plan_injected = {b["kind"] for b in r_plan.snapshot["layer1_injected"]}
-    assert {"study_plan_snapshot", "competency_gap_summary"} <= plan_injected
-
-    # 3. Mock/Grill turn -> injects project_dossier + target_jd + pressure_directive, STILL skipping daily study calendar!
-    r_grill = assemble_progressive_context(
-        base_system_prompt="You are InterviewBuddy coach.",
-        core_memories=core,
-        route_role="interviewer",
-        route_action="interview",
-        active_skill="grill",
-        study_plan_snapshot=plan_payload,
-        project_dossier=dossier_payload,
-        target_jd=jd_payload,
-        pressure_directive="高压追问模式：每轮追问 1-2 个边界故障点。",
-    )
-    assert r_grill.prefix_sha256 == r_single.prefix_sha256
-    grill_injected = {b["kind"] for b in r_grill.snapshot["layer1_injected"]}
-    assert {"project_dossier", "target_jd", "pressure_directive"} <= grill_injected
-    assert any(s["kind"] == "study_plan" and s["saved_tokens"] > 0 for s in r_grill.snapshot["skipped_blocks"])
-
-    # 4. Core identity budget strictly enforced <= 300 tokens
-    huge_core = [{"mtype": "StandingRule", "content": f"规则编号 {i}：保持高质量结构化输出与严谨量化验证。" * 8} for i in range(20)]
-    r_capped = assemble_progressive_context(base_system_prompt="Base", core_memories=huge_core)
-    core_blk = next(b for b in r_capped.snapshot["layer0_blocks"] if b["kind"] == "core_identity_rules")
-    assert core_blk["tokens"] <= 300
+    assert snap_plan is not None
+    assert snap_plan["turn_profile"] == "planning"
+    assert snap_plan["prefix_sha256"] == snap_single["prefix_sha256"]
+    assert snap_plan["prefix_cache_tokens"] == snap_single["prefix_cache_tokens"]
+    assert "study_plan_snapshot" in {b["kind"] for b in snap_plan["layer1_injected"]}
+    assert "study_plan" not in {s["kind"] for s in snap_plan["skipped_blocks"]}
 
 
 @pytest.mark.asyncio

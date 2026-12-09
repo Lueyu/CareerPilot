@@ -268,18 +268,21 @@ async def test_ordinary_questions_choose_roles_in_chinese_without_a_classifier(s
 
     requests = install(monkeypatch, None, handler=complete)
     cases = [
-        ("explain", "什么是幂等和重试？", "tutor", "flash", "解决什么问题"),
-        ("why", "为什么要比较两种确认策略的失败分支？", "tutor", "strong", "备选方案"),
+        ("explain", "什么是幂等和重试？", "coach", "flash", "解决什么问题"),
+        ("why", "为什么要比较两种确认策略的失败分支？", "coach", "strong", "备选方案"),
         ("interview", "开始模拟面试", "interviewer", "flash", "一次只问一个"),
-        ("critique", "点评我的回答：确认发生在保存之后。", "answer_reviewer", "flash", "没有原答"),
-        ("jd", "根据岗位描述给我复习建议。", "jd_coach", "flash", "没有 JD"),
-        ("project", "结合我的项目说说怎么实现。", "project_coach", "flash", "缺资料"),
+        ("critique", "点评我的回答：确认发生在保存之后。", "coach", "flash", "没有原答"),
+        ("jd", "根据岗位描述给我复习建议。", "coach", "flash", "没有 JD"),
+        ("project", "结合我的项目说说怎么实现。", "coach", "flash", "缺资料"),
     ]
     for action, question, role, tier, prompt_phrase in cases:
         reply = await ask(question, action=action)
         route = reply["trace"]
         assert reply["status"] == "completed", route.get("error_kind")
-        assert (route["policy_version"], route["role"], route["tier"]) == ("study-auto-v2.2", role, tier)
+        assert (route["policy_version"], route["role"], route["agent_role"], route["tier"]) == (
+            "study-auto-v2.2", role, role, tier,
+        )
+        assert route.get("project_turn") is (action == "project")
         assert len(route["calls"]) == 1
         assert prompt_phrase in requests[-1]["messages"][0]["content"]
     assert [r["model"] for r in requests] == [
