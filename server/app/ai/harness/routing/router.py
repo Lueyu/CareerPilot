@@ -246,9 +246,14 @@ async def route_hybrid_intent(
     ranked_pre: list[tuple[tuple[str, str, str | None], float]] | None = None
     should_try_llm = flash_llm_config is not None
     if not should_try_llm and flash_config_loader is not None:
-        ranked_pre = await _score_semantic_prototypes_async(clean_q)
-        top_proto_score = ranked_pre[0][1] if ranked_pre else 0.0
-        should_try_llm = CLARIFICATION_CONFIDENCE_FLOOR <= top_proto_score < 0.78
+        try:
+            ranked_pre = await _score_semantic_prototypes_async(clean_q)
+            top_proto_score = ranked_pre[0][1] if ranked_pre else 0.0
+            should_try_llm = CLARIFICATION_CONFIDENCE_FLOOR <= top_proto_score < 0.78
+        except Exception as exc:
+            logger.warning("intent_router semantic prototype pre-scoring failed (%s)", type(exc).__name__)
+            ranked_pre = []
+            should_try_llm = True
 
     cache_key = _normalize_cache_key(clean_q, locked_role)
     if should_try_llm:
@@ -382,7 +387,14 @@ async def route_hybrid_intent(
     proto_fallback_mode = "http_prototype_fallback" if is_http_proto else "offline_onnx_fallback"
     proto_desc = "HTTP semantic prototype" if is_http_proto else "offline local ONNX"
 
-    ranked = ranked_pre if ranked_pre is not None else await _score_semantic_prototypes_async(clean_q)
+    if ranked_pre is not None:
+        ranked = ranked_pre
+    else:
+        try:
+            ranked = await _score_semantic_prototypes_async(clean_q)
+        except Exception as exc:
+            logger.warning("intent_router semantic prototype scoring failed (%s)", type(exc).__name__)
+            ranked = []
     if ranked and ranked[0][1] >= CLARIFICATION_CONFIDENCE_FLOOR:
         best_key, best_score = ranked[0]
         second_score = ranked[1][1] if len(ranked) > 1 else 0.0

@@ -10,18 +10,16 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.ai.harness.context.masking import (
-    ToolOutputBudget,
-    bound_tool_output,
-)
+from app.ai.harness.context.masking import ToolOutputBudget, bound_tool_output
 from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
 from app.ai.harness.context.untrusted_envelope import source_json
-from app.ai.harness.tools import (
-    AgentToolContext,
-    AgentToolSpec,
-    validate_tool_arguments,
-)
+from app.ai.harness.loop.trajectory import build_tool_observation_entry
+from app.ai.harness.tools import AgentToolContext, AgentToolSpec, validate_tool_arguments
 from app.ai.llm.adapter.types import LLMCallResult
+
+_READ_ONLY_REPEAT_CAPPED_TOOLS = frozenset(
+    {"search_knowledge", "search_bank", "get_user_memory", "search_code", "read_file_lines"}
+)
 
 PER_TOOL_OUTPUT_BUDGET = ToolOutputBudget(
     max_chars=3_600,
@@ -39,6 +37,8 @@ class BoundedReActBudget:
     per_tool_timeout_seconds: float = 8.0
     min_remaining_wall_seconds: float = 3.0
     max_visual_followup_retries: int = 1
+    max_same_tool_calls_per_turn: int = 3
+    max_visual_schema_retries: int = 1
 
 
 DEFAULT_REACT_BUDGET = BoundedReActBudget()
@@ -50,7 +50,7 @@ class ReActStepRecord:
     tool_call_id: str
     tool_name: str
     side_effect_level: str
-    status: str  # "ok" | "error" | "pending_approval" | "rendered"
+    status: str  # "ok" | "error" | "pending_approval" | "rendered" | "duplicate_skipped"
     elapsed_ms: float
     truncated: bool = False
     error_code: str | None = None
@@ -324,3 +324,68 @@ def _extract_allowed_tool_names(tools: Sequence[Mapping[str, Any]]) -> set[str]:
         elif isinstance(item.get("name"), str) and item["name"]:
             names.add(item["name"])
     return names
+
+
+def _append_synthetic_observation(
+    *,
+    tool_wire_msgs: list[dict[str, Any]],
+    steps: list[ReActStepRecord],
+    step_observations: list[dict[str, Any]],
+    round_no: int,
+    tc_id: str,
+    tc_name: str,
+    side_effect_level: str,
+    step_status: str | None,
+    obs_status: str,
+    payload: Mapping[str, Any],
+    error_code: str | None = None,
+    elapsed_ms: float = 0.0,
+    on_step: Callable[[ReActStepRecord], None] | None = None,
+) -> None:
+    content = json.dumps(dict(payload), ensure_ascii=False)
+    tool_wire_msgs.append({"role": "tool", "tool_call_id": tc_id, "content": content})
+    step_rec: ReActStepRecord | None = None
+    if step_status is not None:
+        step_rec = ReActStepRecord(
+            round_no=round_no,
+            tool_call_id=tc_id,
+            tool_name=tc_name,
+            side_effect_level=side_effect_level,
+            status=step_status,
+            elapsed_ms=elapsed_ms,
+            error_code=error_code,
+        )
+        steps.append(step_rec)
+    step_observations.append(
+        build_tool_observation_entry(
+            tool_call_id=tc_id,
+            tool_name=tc_name,
+            side_effect_level=side_effect_level,
+            status=obs_status,
+            error_code=error_code,
+            truncated=False,
+            elapsed_ms=elapsed_ms,
+            content=content,
+        )
+    )
+    if step_rec is not None and on_step is not None:
+        on_step(step_rec)
+
+
+def _sanitize_tool_call_wire(tc: Any) -> dict[str, Any]:
+    wire = tc.to_wire()
+    fn = wire.get("function") if isinstance(wire, dict) else None
+    raw_args = fn.get("arguments") if isinstance(fn, dict) else None
+    if isinstance(raw_args, str):
+        try:
+            json.loads(raw_args)
+        except Exception:
+            fn["arguments"] = json.dumps({"_raw_invalid_arguments": raw_args[:500]}, ensure_ascii=False)
+    return wire
+
+
+def _strip_transient_reasoning(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        ({k: v for k, v in m.items() if k != "reasoning_content"} if "reasoning_content" in m else dict(m))
+        for m in messages
+    ]

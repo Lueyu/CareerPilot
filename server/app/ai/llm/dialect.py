@@ -151,9 +151,13 @@ class ProviderDialect:
             payload["stream"] = True
         if _omits_custom_temperature(cfg.get("model") or payload.get("model")):
             payload.pop("temperature", None)
+        self._sanitize_messages(payload, cfg=cfg)
         if cache_prefix and self.supports_prefix_cache:
             return self._apply_prefix_cache_options(payload, cfg=cfg, prompt_cache_key=prompt_cache_key)
         return {"cache_control_applied": False}
+
+    def _sanitize_messages(self, payload: dict[str, Any], *, cfg: Mapping[str, Any]) -> None:
+        return None
 
     def _apply_prefix_cache_options(
         self,
@@ -228,6 +232,28 @@ class OpenAIDialect(ProviderDialect):
             payload["reasoning_effort"] = "medium"
         elif is_reasoning_family and thinking_mode == "disabled" and lower.startswith("gpt-5"):
             payload["reasoning_effort"] = "minimal"
+
+    def _sanitize_messages(self, payload: dict[str, Any], *, cfg: Mapping[str, Any]) -> None:
+        bare = str(cfg.get("model") or payload.get("model") or "").strip().lower()
+        if "/" in bare:
+            bare = bare.rsplit("/", 1)[1].strip()
+        is_openai_model = (
+            not bare
+            or bare.startswith(("gpt-", "o1-", "o3-", "o4-", "chatgpt-"))
+            or bare in {"o1", "o3", "o4"}
+        )
+        if not (self.supports_json_schema or is_openai_model):
+            return
+        msgs = payload.get("messages")
+        if isinstance(msgs, list) and any(isinstance(m, Mapping) and "reasoning_content" in m for m in msgs):
+            payload["messages"] = [
+                (
+                    {k: v for k, v in m.items() if k != "reasoning_content"}
+                    if isinstance(m, Mapping) and "reasoning_content" in m
+                    else m
+                )
+                for m in msgs
+            ]
 
 
 class DeepSeekDialect(ProviderDialect):

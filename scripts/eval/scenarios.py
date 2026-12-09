@@ -37,7 +37,9 @@ class ScenarioSpec(BaseModel):
     persona: str = ""
     action: str = "explain"
     required_tools: list[str] = Field(default_factory=list)
+    required_tools_any: list[str] = Field(default_factory=list)
     forbidden_tools: list[str] = Field(default_factory=list)
+    bind_project: bool = False
     max_allowed_steps: int = Field(default=6, ge=1, le=20)
     expected_anchors: list[str] = Field(default_factory=list)
     forbid_substrings: list[str] = Field(default_factory=list)
