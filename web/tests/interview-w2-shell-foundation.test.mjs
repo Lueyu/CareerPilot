@@ -214,11 +214,6 @@ test("WorkspaceLogin with hideTopSignOut omits top sign-out button, exposes sess
 
       assert.equal(sessionStorage.getItem("cp-login-token"), null);
       assert.equal(sessionStorage.getItem("cp-login-workspace"), null);
-      assert.equal(localStorage.getItem("careerpilot-podcast-device-account"), null);
-      assert.ok(
-        dispatchedEvents.includes("careerpilot-podcast-session-change"),
-        "signOut must invalidate podcast device session",
-      );
       assert.equal(view.root.findAllByType("form").length, 1, "signOut must return to the login form");
       assert.equal(view.root.findAllByType("input").length, 2, "login form must preserve workspace and token inputs");
     } finally {

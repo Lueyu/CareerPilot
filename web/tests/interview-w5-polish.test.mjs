@@ -480,7 +480,7 @@ test("usePodcastAudio clamps playbackRate, persists across load/play/replay/rese
   assert.equal(hook.duration, 0);
 });
 
-test("Podcasts 26-tick RotaryKnob maps all 6 detents 1:1, handles Arrow/PageUp/PageDown, disables waveform scrub on zero duration, and syncs mini-bar", async (t) => {
+test("Podcasts online player renders crisp speed radio pills, hides offline/ZIP controls, disables waveform scrub on zero duration, and syncs mini-bar", async (t) => {
   setupEnv(t, { withDocument: true });
   const fakeAudio = makeFakeAudio();
   const fakeDialog = makeFakeDialog();
@@ -524,57 +524,53 @@ test("Podcasts 26-tick RotaryKnob maps all 6 detents 1:1, handles Arrow/PageUp/P
     },
   });
 
-  // Verify all 6 detent buttons on the 26-tick RotaryKnob map 1:1 to exact speeds
-  const detentBtns = view.root
-    .findAllByType("button")
-    .filter((b) => String(b.props.className ?? "").includes("cp-knob-detent-btn"));
-  const expectedDetents = [
-    ["0.75×", "0.75× 倍速"],
-    ["1.0×", "1.00× 倍速"],
-    ["1.25×", "1.25× 倍速"],
-    ["1.5×", "1.50× 倍速"],
-    ["1.75×", "1.75× 倍速"],
-    ["2.0×", "2.00× 倍速"],
+  // Offline download / ZIP export / device copies UI must be completely removed
+  const fullText = collectText(view.toJSON());
+  assert.doesNotMatch(fullText, /下载与设备副本|保存音频到此设备|查看设备副本|导出当前范围 MP3/);
+
+  // Verify crisp speed radio pills map 1:1 to exact speeds
+  const speedGroup = view.root.findByProps({ "data-testid": "podcast-speed-pills" });
+  assert.equal(speedGroup.props.role, "radiogroup");
+  const expectedPills = [
+    ["0.8x", "0.8x 倍速"],
+    ["1.0x", "1.0x 倍速"],
+    ["1.25x", "1.25x 倍速"],
+    ["1.5x", "1.5x 倍速"],
   ];
-  assert.equal(detentBtns.length, 6, "26-tick speed dial must have 6 evenly-spaced 0.25x detents");
-  for (const [shortLabel, expectedReadout] of expectedDetents) {
-    const btn = view.root
-      .findAllByType("button")
-      .filter((b) => String(b.props.className ?? "").includes("cp-knob-detent-btn"))
-      .find((b) => collectText(b).trim() === shortLabel);
-    assert.ok(btn, `detent button ${shortLabel} must exist`);
+  const speedRadios = () => speedGroup.findAllByProps({ role: "radio" });
+  assert.equal(speedRadios().length, 4, "Speed radio group must expose 4 presets");
+  for (const [label, expectedReadout] of expectedPills) {
+    const btn = speedRadios().find((b) => collectText(b).trim() === label);
+    assert.ok(btn, `speed pill ${label} must exist`);
     await act(async () => {
       btn.props.onClick();
     });
     const readout = collectText(view.root.findByProps({ className: "cp-pod-speed-readout" }));
     assert.equal(readout.trim(), expectedReadout);
+    assert.equal(
+      speedRadios().find((b) => collectText(b).trim() === label)?.props["aria-checked"],
+      true,
+    );
   }
 
-  // Test ArrowLeft / ArrowRight (0.05x micro-step) and PageDown / PageUp (0.25x major jump)
-  const knobDial = view.root.findByProps({ role: "slider", "aria-label": "精密倍速拨盘" });
+  // Keyboard navigation wraps cleanly across presets
+  const maxBtn = speedRadios().find((b) => collectText(b).trim() === "1.5x");
   await act(async () => {
-    knobDial.props.onKeyDown({ key: "ArrowLeft", preventDefault() {} });
+    maxBtn.props.onKeyDown({ key: "ArrowLeft", preventDefault() {} });
   });
   assert.equal(
     collectText(view.root.findByProps({ className: "cp-pod-speed-readout" })).trim(),
-    "1.95× 倍速",
+    "1.25x 倍速",
   );
   await act(async () => {
-    knobDial.props.onKeyDown({ key: "PageDown", preventDefault() {} });
+    speedRadios()[2].props.onKeyDown({ key: "End", preventDefault() {} });
   });
   assert.equal(
     collectText(view.root.findByProps({ className: "cp-pod-speed-readout" })).trim(),
-    "1.75× 倍速",
-  );
-  await act(async () => {
-    knobDial.props.onKeyDown({ key: "PageUp", preventDefault() {} });
-  });
-  assert.equal(
-    collectText(view.root.findByProps({ className: "cp-pod-speed-readout" })).trim(),
-    "2.00× 倍速",
+    "1.5x 倍速",
   );
 
-  // Close player -> mini-bar shows synced title & speed cycle includes 2.00x -> 0.75x
+  // Close player -> mini-bar shows synced title & speed cycle wraps 1.5x -> 0.8x
   const collapseBtn = view.root
     .findAllByType("button")
     .find((b) => collectText(b).trim() === "收起播放器");
@@ -585,11 +581,11 @@ test("Podcasts 26-tick RotaryKnob maps all 6 detents 1:1, handles Arrow/PageUp/P
   const miniBar = view.root.findByProps({ "aria-label": "播客迷你播放器" });
   assert.match(collectText(miniBar), /RAG 重排架构详解/);
   const speedCycleBtn = view.root.findByProps({ "aria-label": "切换倍速" });
-  assert.equal(collectText(speedCycleBtn).trim(), "2.00×");
+  assert.equal(collectText(speedCycleBtn).trim(), "1.5x");
   await act(async () => {
     speedCycleBtn.props.onClick();
   });
-  assert.equal(collectText(view.root.findByProps({ "aria-label": "切换倍速" })).trim(), "0.75×");
+  assert.equal(collectText(view.root.findByProps({ "aria-label": "切换倍速" })).trim(), "0.8x");
 
   // Audio error while mini-bar is collapsed must surface exactly one alert
   await act(async () => {
@@ -679,8 +675,8 @@ test("InterviewNotes renders untrusted XSS strictly as escaped text and keeps RL
     .findAllByProps({ role: "status" })
     .map((n) => collectText(n).trim());
   assert.ok(
-    statusNotices.some((msg) => msg.includes("RL -1")),
-    "RL feedback status notice must remain visible",
+    statusNotices.some((msg) => msg.includes("不适合我")),
+    "Dismiss feedback status notice must remain visible",
   );
 });
 

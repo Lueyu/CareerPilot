@@ -1,7 +1,6 @@
 import { t, useLocale } from '../i18n';
 import type { ReactNode } from 'react';
 import type { ProjectMemory } from '../lib/projectIntelligence';
-import '../pages/memory.css';
 
 export type MemoryEntry = ProjectMemory & { eligible_for_bank_generation?: boolean };
 

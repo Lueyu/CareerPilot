@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, normalizeError, type StructuredError } from "../../api/client";
-import { sanitizeReviewAnswer } from "../../pages/BankReviewQueue";
+import { sanitizeReviewAnswer } from "../../lib/sanitizeReviewAnswer";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { UnifiedProse } from "../kit/UnifiedProse";
 import arrow from "./assets/arrow.svg";

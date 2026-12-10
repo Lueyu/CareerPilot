@@ -44,7 +44,7 @@ const sections = [
   {
     id: "notes",
     title: "面经素材库",
-    description: "AI 自主入库真题、RL 过滤捞回与异步导入",
+    description: "AI 筛选真题、误筛找回与批量导入",
     unit: "条真题",
     Component: InterviewNotes,
   },
@@ -118,7 +118,7 @@ function LibraryHome() {
   const badgeFor = (id: string): { label: string; tone: "pass" | "partial" | "neutral" } | null => {
     if (id === "memory") {
       return coreMemoryCount > 0
-        ? { label: `${coreMemoryCount} 条 Core 置顶`, tone: "pass" }
+        ? { label: `${coreMemoryCount} 条核心置顶`, tone: "pass" }
         : { label: "直接编辑", tone: "neutral" };
     }
     if (id === "projects") {
@@ -128,7 +128,7 @@ function LibraryHome() {
       return { label: "已审核题库", tone: "pass" };
     }
     if (id === "notes") {
-      return { label: "AI 筛选 · RL", tone: "neutral" };
+      return { label: "智能筛选", tone: "neutral" };
     }
     if (id === "materials") {
       if (resumed) {

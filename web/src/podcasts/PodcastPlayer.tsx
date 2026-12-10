@@ -1,9 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
+import { getWorkspace } from '../api/client';
 import { podcastApi } from '../api/podcasts';
 import { PodcastPlaybackProvider } from './PodcastPlayback';
-import { currentPodcastIdentity, downloadPlaylist, saveOffline } from './podcastOffline';
-import { identityIsCurrent } from './podcastOfflineIdentity';
 
 export { usePodcastPlayer } from './PodcastPlayback';
 
@@ -19,14 +18,19 @@ export function WorkspacePodcastPlayer({ children }: { children: ReactNode }) {
 }
 
 export function PodcastPlayerProvider({ children }: { children: ReactNode }) {
-  const identity = currentPodcastIdentity();
-  return <PodcastPlaybackProvider identity={identity} access={{
-    isCurrent: () => identityIsCurrent(identity) && currentPodcastIdentity().workspace === identity.workspace,
-    library: podcastApi.library,
-    script: podcastApi.script,
-    audio: podcastApi.audio,
-    update: podcastApi.update,
-    save: saveOffline,
-    export: downloadPlaylist,
-  }}>{children}</PodcastPlaybackProvider>;
+  const workspace = getWorkspace();
+  return (
+    <PodcastPlaybackProvider
+      workspace={workspace}
+      access={{
+        isCurrent: () => getWorkspace() === workspace,
+        library: podcastApi.library,
+        script: podcastApi.script,
+        audio: podcastApi.audio,
+        update: podcastApi.update,
+      }}
+    >
+      {children}
+    </PodcastPlaybackProvider>
+  );
 }

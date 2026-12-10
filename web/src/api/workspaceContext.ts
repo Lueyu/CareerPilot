@@ -156,7 +156,7 @@ export function createWorkspaceApi(workspaceId: number, onSessionInvalid: () => 
   return { request, response, send, events, signal: lifetime.signal, close: () => lifetime.abort() };
 }
 
-type WorkspaceApi = ReturnType<typeof createWorkspaceApi>;
+export type WorkspaceApi = ReturnType<typeof createWorkspaceApi>;
 export const WorkspaceApiContext = createContext<WorkspaceApi | null>(null);
 
 export function useWorkspaceApi() {

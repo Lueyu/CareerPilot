@@ -27,12 +27,6 @@ import {
   switchLocalWorkspace,
 } from '../../api/localTransport';
 import { useLocale, useT } from '../../i18n';
-import {
-  invalidatePodcastDeviceSession,
-  podcastDeviceLoginState,
-  recordAuthenticatedDeviceSession,
-  recordPodcastDeviceLogin,
-} from '../../podcasts/podcastOfflineIdentity';
 import { InterviewAppearance } from '../appearance';
 import { BrandEmblem } from '../kit/BrandEmblem';
 import '../styles/tokens-v4.css';
@@ -135,9 +129,7 @@ function hasStoredPatSession(): boolean {
     const acct = globalThis.sessionStorage?.getItem?.('cp-login-account');
     if (acct && acct !== 'pat') return false;
     const token = globalThis.sessionStorage?.getItem?.('cp-login-token');
-    if (!token) return false;
-    const secure = typeof globalThis.isSecureContext === 'boolean' ? globalThis.isSecureContext : false;
-    return !secure || podcastDeviceLoginState() === 'active';
+    return Boolean(token);
   } catch {
     return false;
   }
@@ -247,13 +239,8 @@ function AuthGateCore({
         (resp.auth_method === 'pat' ? globalThis.sessionStorage?.getItem?.('cp-login-token') || '' : '');
       if (existingPat) {
         beginLocalSession(slug, existingPat);
-        if (rawPat) void recordPodcastDeviceLogin(rawPat).catch(() => undefined);
       } else {
         beginCookieWorkspace(slug, resp.account?.id ?? null);
-        const key = resp.account
-          ? `account:${resp.account.id}:${resp.workspace.id}`
-          : `pat:${resp.workspace.id}`;
-        recordAuthenticatedDeviceSession(key);
       }
       setActiveWorkspace(localWorkspace());
       setAccountScope(localAccountScope());
@@ -325,11 +312,7 @@ function AuthGateCore({
     if (!requiresLocalLogin) return;
     void authApi.logout().catch(() => undefined);
     try {
-      try {
-        clearLocalSession();
-      } finally {
-        invalidatePodcastDeviceSession();
-      }
+      clearLocalSession();
     } finally {
       setSession(null);
       setPendingRecovery(null);

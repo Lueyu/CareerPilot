@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import {act,create} from 'react-test-renderer';
-import {MemoryRouter,Route,Routes} from 'react-router-dom';
-import LearningTask from '../src/pages/LearningTask.tsx';
-import {AppStateProvider} from '../src/components/AppState.tsx';
+import {MemoryRouter} from 'react-router-dom';
 
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const text=tree=>JSON.stringify(tree.toJSON());
@@ -26,12 +24,6 @@ async function close(tree){await act(async()=>tree.unmount());}
 test('learning path keeps reading free of model calls and prepares activities only on explicit action',async()=>{
  const calls=[];globalThis.fetch=async(url,o={})=>{const p=new URL(url).pathname;calls.push([p,o.method||'GET']);return Response.json(p.endsWith('/prepare')?path:{task_id:77,goal:null,activities:[],submissions:[],learning_content:null});};
  const tree=await mount();try{assert.deepEqual(calls,[['/api/v1/learning/tasks/77/path','GET']]);await act(async()=>{await button(tree,'准备练习').props.onClick();await flush();});assert.ok(calls.some(([p,m])=>p.endsWith('/prepare')&&m==='POST'));assert.match(text(tree),/Independently explain/);assert.match(text(tree),/Explain why repeating/);assert.match(text(tree),/不代表独立复测|不是独立复测/);}finally{await close(tree);}
-});
-
-test('the existing task route opens the learning path and never silently generates another lesson',async()=>{
- const calls=[];globalThis.fetch=async(url)=>{const p=new URL(url).pathname;calls.push(p);if(p.endsWith('/path'))return Response.json(path);return Response.json(task);};
- let tree;await act(async()=>{tree=create(React.createElement(MemoryRouter,{initialEntries:['/learning/task/77'],future:{v7_startTransition:true,v7_relativeSplatPath:true}},React.createElement(AppStateProvider,null,React.createElement(Routes,null,React.createElement(Route,{path:'/learning/task/:id',element:React.createElement(LearningTask)})))));await flush();await flush();});
- try{assert.match(text(tree),/当前学习目标/);assert.match(text(tree),/Explain why repeating/);assert.ok(calls.every(p=>!p.endsWith('/content')));assert.ok(button(tree,'打开原教学内容'));}finally{await close(tree);}
 });
 
 test('a practice submission freezes the local revision and stays pending until its own feedback exists',async()=>{
