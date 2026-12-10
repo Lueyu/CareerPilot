@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+import inspect
 import json
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Union
 
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
@@ -260,3 +262,126 @@ async def run_stdio_server(
             write_stream,
             server.create_initialization_options(),
         )
+
+
+HarnessContextResolver = Callable[..., Union[Awaitable["AgentToolContext"], "AgentToolContext"]]
+HarnessContextInput = Union["AgentToolContext", HarnessContextResolver, None]
+
+
+async def _resolve_harness_context(
+    server: Server,
+    session: AsyncSession,
+    context: HarnessContextInput,
+) -> "AgentToolContext":
+    from app.ai.harness.tools.registry import AgentToolContext
+
+    if isinstance(context, AgentToolContext):
+        return context
+    if callable(context):
+        sig = inspect.signature(context)
+        if len(sig.parameters) >= 2:
+            maybe = context(server, session)
+        elif len(sig.parameters) == 1:
+            maybe = context(server)
+        else:
+            maybe = context()
+        resolved = await maybe if inspect.isawaitable(maybe) else maybe
+        if not isinstance(resolved, AgentToolContext):
+            raise TypeError("Harness MCP context resolver must return AgentToolContext")
+        return resolved
+    env_ctx = _extract_stdio_context()
+    if env_ctx is not None:
+        return env_ctx
+    raise PermissionError("MCP caller context requires workspace_id")
+
+
+def create_harness_mcp_server(
+    *,
+    name: str = "interviewbuddy-harness",
+    context: HarnessContextInput = None,
+    session: AsyncSession | None = None,
+) -> Server:
+    """Create full Wave-5 MCP Server backed 100% by HarnessRegistry & ToolsetComposer."""
+    from mcp.server.lowlevel.helper_types import ReadResourceContents
+
+    from app.ai.harness.mcp.prompts_bridge import get_prompt_for_context, list_prompts_for_context
+    from app.ai.harness.mcp.resources_bridge import (
+        list_resource_templates_for_context,
+        list_resources_for_context,
+        read_resource_for_context,
+    )
+    from app.ai.harness.mcp.tools_bridge import (
+        execute_harness_mcp_tool,
+        list_mcp_tools_for_context,
+    )
+
+    server = Server(name)
+
+    @asynccontextmanager
+    async def _session_and_ctx(*, write_tx: bool) -> AsyncIterator[tuple[AsyncSession, "AgentToolContext"]]:
+        if session is not None:
+            ctx = await _resolve_harness_context(server, session, context)
+            yield session, ctx
+            return
+
+        from app import db
+
+        async with db.SessionLocal() as own_session:
+            try:
+                ctx = await _resolve_harness_context(server, own_session, context)
+                yield own_session, ctx
+                if write_tx:
+                    await own_session.commit()
+                else:
+                    await own_session.rollback()
+            except Exception:
+                await own_session.rollback()
+                raise
+
+    @server.list_tools()
+    async def _list_tools() -> list[mcp_types.Tool]:
+        async with _session_and_ctx(write_tx=False) as (_s, ctx):
+            return list_mcp_tools_for_context(ctx)
+
+    @server.call_tool(validate_input=False)
+    async def _call_tool(tool_name: str, arguments: dict[str, Any] | None) -> mcp_types.CallToolResult:
+        async with _session_and_ctx(write_tx=True) as (active_session, ctx):
+            return await execute_harness_mcp_tool(
+                server,
+                active_session,
+                ctx,
+                name=tool_name,
+                arguments=arguments,
+            )
+
+    @server.list_resources()
+    async def _list_resources() -> list[mcp_types.Resource]:
+        async with _session_and_ctx(write_tx=False) as (active_session, ctx):
+            return await list_resources_for_context(active_session, ctx)
+
+    @server.list_resource_templates()
+    async def _list_resource_templates() -> list[mcp_types.ResourceTemplate]:
+        return list_resource_templates_for_context()
+
+    @server.read_resource()
+    async def _read_resource(uri: Any) -> list[ReadResourceContents]:
+        async with _session_and_ctx(write_tx=False) as (active_session, ctx):
+            return await read_resource_for_context(active_session, ctx, str(uri))
+
+    @server.list_prompts()
+    async def _list_prompts() -> list[mcp_types.Prompt]:
+        async with _session_and_ctx(write_tx=False) as (active_session, ctx):
+            return await list_prompts_for_context(active_session, ctx)
+
+    @server.get_prompt()
+    async def _get_prompt(prompt_name: str, arguments: dict[str, str] | None) -> mcp_types.GetPromptResult:
+        async with _session_and_ctx(write_tx=False) as (active_session, ctx):
+            return await get_prompt_for_context(
+                active_session,
+                ctx,
+                name=prompt_name,
+                arguments=arguments,
+            )
+
+    return server
+
