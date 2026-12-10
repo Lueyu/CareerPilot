@@ -28,7 +28,7 @@
     "default_title": "InterviewBuddy Capture"
   },
   "background": {
-    "service_worker": "src/background.js",
+    "service_worker": "dist/background.js",
     "type": "module"
   }
 }

@@ -552,9 +552,24 @@ async def put_authored_doc_endpoint(
     ws: Workspace = Depends(_authored_write_ws),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
+    from app.domains.config_control.audit import record_config_audit
+
     store = get_authored_store(session)
     try:
-        doc = await store.put(ws.id, doc_path, body.content, expected_version=body.base_version)
+        norm = validate_authored_path(doc_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if norm.startswith(("skills/", "packs/", "profile_docs/")):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "WEB_HITL_APPROVAL_REQUIRED",
+                "message": "skills/*、packs/* 与 profile_docs/* 需经由 PolicyEngine 策略审批并在 Web 端批准。",
+            },
+        )
+    before_doc = await store.get(ws.id, norm)
+    try:
+        doc = await store.put(ws.id, norm, body.content, expected_version=body.base_version)
     except AuthoredSecretRejectedError as exc:
         raise HTTPException(status_code=422, detail={"code": "RAW_SECRET_REJECTED", "message": str(exc)}) from exc
     except AuthoredVersionConflictError as exc:
@@ -570,6 +585,18 @@ async def put_authored_doc_endpoint(
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await record_config_audit(
+        session,
+        workspace_id=ws.id,
+        domain="authoring",
+        action="authored_profile_sync",
+        risk_tier="T1",
+        target_ref=doc.path,
+        summary=f"同步工作区指令文档 {doc.path} (v{doc.version})",
+        before={"path": before_doc.path, "version": before_doc.version, "sha256": before_doc.content_sha256} if before_doc else None,
+        after={"path": doc.path, "version": doc.version, "sha256": doc.content_sha256},
+        undo_supported=False,
+    )
     await session.commit()
     return {
         "path": doc.path,

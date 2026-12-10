@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +13,8 @@ from app.db import get_session
 from app.models import Workspace
 from app.models.tool_invocation import ToolInvocation
 from app.platform.auth.local_credentials import AuthenticatedPrincipal
+from app.platform.auth.security import read_session_cookie, verify_csrf_origin
+from app.platform.auth.sessions import authenticate_cookie_session
 from app.ai.harness.tools import approve_tool_invocation, reject_tool_invocation, serialize_invocation
 
 Db = Annotated[AsyncSession, Depends(get_session)]
@@ -59,13 +61,27 @@ async def approve_endpoint(
     session: Db,
     ws: Owner,
     body: ApproveInvocationBody | None = None,
+    request: Request = None,  # type: ignore[assignment]
     principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
     x_interviewbuddy_channel: Annotated[str, Header(alias="X-InterviewBuddy-Channel")] = "web",
 ):
     resolved_p = principal if isinstance(principal, AuthenticatedPrincipal) else getattr(ws, "_auth_principal", None)
-    is_owner = bool(resolved_p.is_owner) if isinstance(resolved_p, AuthenticatedPrincipal) else True
+    has_http_request = isinstance(request, Request)
+    cookie_principal = None
+    if has_http_request and read_session_cookie(request):
+        verify_csrf_origin(request)
+        cookie_principal = await authenticate_cookie_session(request)
+        if cookie_principal is not None and not cookie_principal.is_owner and cookie_principal.workspace_id != ws.id:
+            raise HTTPException(status_code=403, detail={"code": "WORKSPACE_ACCESS_FORBIDDEN"})
+    effective_p = cookie_principal or resolved_p
+    is_owner = bool(effective_p.is_owner) if isinstance(effective_p, AuthenticatedPrincipal) else True
     is_demo = bool(getattr(ws, "is_demo", False))
-    channel = (body.channel if body is not None and body.channel else None) or x_interviewbuddy_channel or "web"
+    requested_channel = (body.channel if body is not None and body.channel else None) or x_interviewbuddy_channel or "web"
+    # On real HTTP requests, never allow non-cookie API/CLI/MCP callers to spoof channel="web".
+    if has_http_request and cookie_principal is None:
+        channel = "cli" if requested_channel == "web" else requested_channel
+    else:
+        channel = requested_channel
     rev = body.expected_revision if body is not None else None
     confirm_text = body.confirm_text if body is not None else None
     return await approve_tool_invocation(
@@ -77,9 +93,9 @@ async def approve_endpoint(
         confirm_text=confirm_text,
         channel=channel,
         is_demo=is_demo,
-        account_id=resolved_p.account_id if isinstance(resolved_p, AuthenticatedPrincipal) else None,
-        account_tier=resolved_p.account_tier if isinstance(resolved_p, AuthenticatedPrincipal) else "standard",
-        auth_method=resolved_p.auth_method if isinstance(resolved_p, AuthenticatedPrincipal) else "pat",
+        account_id=effective_p.account_id if isinstance(effective_p, AuthenticatedPrincipal) else None,
+        account_tier=effective_p.account_tier if isinstance(effective_p, AuthenticatedPrincipal) else "standard",
+        auth_method=effective_p.auth_method if isinstance(effective_p, AuthenticatedPrincipal) else "pat",
     )
 
 

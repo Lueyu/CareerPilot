@@ -614,7 +614,7 @@ function Conversation({
     Promise.all([
       packsApi.list().catch(() => null),
       api
-        .get<{ workspace?: { pack_id?: string | null; industry_key?: string | null } }>("/onboarding")
+        .get<{ workspace?: { pack_id?: string | null; industry_key?: string | null } }>("/onboarding/state")
         .catch(() => null),
     ]).then(([packsRes, onboardRes]) => {
       if (cancelled) return;

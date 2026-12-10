@@ -7,6 +7,6 @@
   "scripts": {
     "test": "node --import ../../web/tests/register.mjs --test tests/*.test.mjs",
     "typecheck": "node ../../web/node_modules/typescript/bin/tsc --noEmit --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM --strict src/background.ts src/popup.ts",
-    "build": "node ../../web/node_modules/typescript/bin/tsc --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM --strict src/background.ts src/popup.ts"
+    "build": "node scripts/build.mjs"
   }
 }

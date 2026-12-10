@@ -69,6 +69,7 @@ class EditSession(Input):
     status: Literal["active", "ended"] | None = None
     active_exam_id: PositiveId | None = None
     active_question_order: PositiveId | None = None
+    voice_mock: dict[str, Any] | None = None
 
 
 class InterviewQuestionRequest(Input):
@@ -517,6 +518,8 @@ async def edit(
         row.title = body.title
     if body.status is not None:
         row.status = body.status
+    if body.voice_mock is not None:
+        row.context = {**row.context, "voice_mock": body.voice_mock}
     row.updated_at = datetime.now(timezone.utc)
     await session.commit()
     return session_item(row, is_developer=_is_developer_principal(principal, ws))

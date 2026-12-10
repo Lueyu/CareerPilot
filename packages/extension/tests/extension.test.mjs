@@ -117,7 +117,7 @@ test("manifest.json follows MV3 least-privilege contract", () => {
   assert.ok(manifest.externally_connectable?.matches?.includes("http://localhost/*"));
   assert.ok(manifest.externally_connectable?.matches?.some((m) => m.includes("interview-buddy.com")));
   assert.equal(manifest.action?.default_popup, "src/popup.html");
-  assert.equal(manifest.background?.service_worker, "src/background.js");
+  assert.equal(manifest.background?.service_worker, "dist/background.js");
 });
 
 test("rejects external messages missing capture_id or from non-allowlisted origins", async () => {
@@ -355,4 +355,14 @@ test("capture flow requests host permission, uploads payload, and always closes 
   const bg = registerExtensionListeners(chromeMock, okFetch);
   assert.equal(typeof bg.onExternal, "function");
   assert.equal(chromeMock.runtime.onMessageExternal ? true : false, true);
+
+  // Built MV3 ESM bundles referenced by manifest.json & popup.html exist cleanly
+  const manifest = JSON.parse(readFileSync(resolve(EXT_ROOT, "manifest.json"), "utf8"));
+  const popupHtml = readFileSync(resolve(EXT_ROOT, manifest.action.default_popup), "utf8");
+  const swBundle = readFileSync(resolve(EXT_ROOT, manifest.background.service_worker), "utf8");
+  const popupMatch = popupHtml.match(/<script\s+type="module"\s+src="([^"]+)"/);
+  assert.ok(popupMatch, "popup.html must declare module script");
+  const popupBundle = readFileSync(resolve(EXT_ROOT, "src", popupMatch[1]), "utf8");
+  assert.ok(swBundle.length > 200 && popupBundle.length > 200);
+  assert.equal(/(?:from|import)\s+["']\.\/[^"']*(?<!\.js|\.mjs|\.json)["']/.test(swBundle), false);
 });

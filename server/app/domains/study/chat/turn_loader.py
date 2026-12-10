@@ -52,14 +52,20 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     row = await session.get(StudySession, reply.session_id)
     ws_row = await session.get(Workspace, row.workspace_id)
     sess_ctx = dict(row.context or {}) if isinstance(row.context, dict) else {}
-    from app.ai.harness.registry import ensure_plugins_bootstrapped
+    from app.ai.harness.registry import ensure_plugins_bootstrapped, get_harness_registry
     from app.ai.packs import resolve_pack_contract as _resolve_pack_contract, resolve_pack_id_for_workspace
+    from app.domains.authoring.plugin import _hydrate_workspace_overlays, resolve_workspace_authored_pack_contract
 
     ensure_plugins_bootstrapped()
+    await _hydrate_workspace_overlays(session, ws_row.id)
     pinned_pack = sess_ctx.get("pinned_pack_id")
     pack_id = str(pinned_pack) if isinstance(pinned_pack, str) and pinned_pack else resolve_pack_id_for_workspace(ws_row)
     pinned_pack_id_to_save = None if isinstance(pinned_pack, str) and pinned_pack else pack_id
-    pack_contract = _resolve_pack_contract(pack_id, industry_key=getattr(ws_row, "industry_key", None))
+    pack_contract = (
+        get_harness_registry().packs.get(pack_id)
+        or resolve_workspace_authored_pack_contract(int(ws_row.id), pack_id)
+        or _resolve_pack_contract(pack_id, industry_key=getattr(ws_row, "industry_key", None))
+    )
     history = await branch_history(session, reply)
     question = history[0].content
     active_skill_ids, fast_skill_decision = resolve_turn_skills(coach, question, pack_id=pack_id)

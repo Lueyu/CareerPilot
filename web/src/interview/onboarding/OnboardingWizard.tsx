@@ -187,6 +187,8 @@ export function OnboardingWizard() {
   ]);
   const [customDirectionInput, setCustomDirectionInput] = useState('');
   const [savingStep2, setSavingStep2] = useState(false);
+  const profileTouchedRef = useRef(false);
+  const hydratedWorkspaceIdRef = useRef<number | null>(null);
 
   // Step 3 BYOK state
   const presets = state?.llm?.presets?.length ? state.llm.presets : FALLBACK_PRESETS;
@@ -219,42 +221,52 @@ export function OnboardingWizard() {
 
   useEffect(() => {
     if (!state) return;
-    if (state.workspace?.industry_key) {
-      const norm = normalizeIndustryKey(state.workspace.industry_key, industries);
-      setIndustryKey(norm);
-      const matchedPack = resolveActivePack(packCatalog, {
-        packId: state.workspace.pack_id,
-        industryKey: norm,
-        showRepoConnector: state.workspace.show_repo_connector,
-      });
-      if (matchedPack.tracks.length > 0) {
-        setSelectedTrackId((prev) =>
-          matchedPack.tracks.some((t) => t.id === prev) ? prev : matchedPack.tracks[0].id,
-        );
+    const wsId = state.workspace?.id ?? null;
+    if (wsId !== hydratedWorkspaceIdRef.current) {
+      const switchedWorkspace = hydratedWorkspaceIdRef.current !== null;
+      hydratedWorkspaceIdRef.current = wsId;
+      if (switchedWorkspace) {
+        profileTouchedRef.current = false;
       }
     }
-    if (state.workspace?.target_role) setTargetRole(state.workspace.target_role);
-    if (state.workspace?.target_level) {
-      const lvl = state.workspace.target_level;
-      const mapped =
-        lvl === 'P5'
-          ? 'junior_1_3'
-          : lvl === 'P6'
-            ? 'senior_3_5'
-            : lvl === 'P7'
-              ? 'staff_5_plus'
-              : lvl === 'P8'
-                ? 'lead_mgmt'
-                : lvl;
-      setTargetLevel(mapped);
-    }
-    if (state.onboarding.custom_level_label) setCustomLevelLabel(state.onboarding.custom_level_label);
-    if (state.onboarding.jd_excerpt) {
-      setJdExcerpt(state.onboarding.jd_excerpt);
-      setShowJdBox(true);
-    }
-    if (state.onboarding.focus_domains.length > 0) {
-      setFocusDomains(state.onboarding.focus_domains);
+    if (!profileTouchedRef.current) {
+      if (state.workspace?.industry_key) {
+        const norm = normalizeIndustryKey(state.workspace.industry_key, industries);
+        setIndustryKey(norm);
+        const matchedPack = resolveActivePack(packCatalog, {
+          packId: state.workspace.pack_id,
+          industryKey: norm,
+          showRepoConnector: state.workspace.show_repo_connector,
+        });
+        if (matchedPack.tracks.length > 0) {
+          setSelectedTrackId((prev) =>
+            matchedPack.tracks.some((t) => t.id === prev) ? prev : matchedPack.tracks[0].id,
+          );
+        }
+      }
+      if (state.workspace?.target_role) setTargetRole(state.workspace.target_role);
+      if (state.workspace?.target_level) {
+        const lvl = state.workspace.target_level;
+        const mapped =
+          lvl === 'P5'
+            ? 'junior_1_3'
+            : lvl === 'P6'
+              ? 'senior_3_5'
+              : lvl === 'P7'
+                ? 'staff_5_plus'
+                : lvl === 'P8'
+                  ? 'lead_mgmt'
+                  : lvl;
+        setTargetLevel(mapped);
+      }
+      if (state.onboarding.custom_level_label) setCustomLevelLabel(state.onboarding.custom_level_label);
+      if (state.onboarding.jd_excerpt) {
+        setJdExcerpt(state.onboarding.jd_excerpt);
+        setShowJdBox(true);
+      }
+      if (state.onboarding.focus_domains.length > 0) {
+        setFocusDomains(state.onboarding.focus_domains);
+      }
     }
     const matched = presets.find((p) => p.id === state.llm?.preset_id) ?? presets[0];
     if (matched) {
@@ -274,6 +286,7 @@ export function OnboardingWizard() {
   const totalSteps = repoScanEnabled ? 5 : 4;
 
   function handleSelectIndustry(ind: IndustryCategoryItem) {
+    profileTouchedRef.current = true;
     setIndustryKey(ind.key);
     const packForInd = resolveActivePack(packCatalog, { industryKey: ind.key });
     if (packForInd.tracks.length > 0) {
@@ -288,6 +301,7 @@ export function OnboardingWizard() {
   }
 
   function handleSelectTrack(track: PackTrackItem) {
+    profileTouchedRef.current = true;
     setSelectedTrackId(track.id);
     const roleLabel = english
       ? track.en_name || track.name
@@ -301,6 +315,7 @@ export function OnboardingWizard() {
   }
 
   function toggleDomain(label: string) {
+    profileTouchedRef.current = true;
     setFocusDomains((prev) =>
       prev.includes(label) ? prev.filter((item) => item !== label) : [...prev, label].slice(0, 8),
     );
@@ -309,6 +324,7 @@ export function OnboardingWizard() {
   function handleAddCustomDirection() {
     const val = customDirectionInput.trim();
     if (!val) return;
+    profileTouchedRef.current = true;
     if (!focusDomains.includes(val) && focusDomains.length < 8) {
       setFocusDomains((prev) => [...prev, val]);
     }
@@ -335,6 +351,7 @@ export function OnboardingWizard() {
           ? focusDomains
           : activeIndustry.focus_directions.slice(0, 3).map((d) => (english ? d.en : d.zh));
       await saveProfile({
+        pack_id: activePack.id,
         industry_key: normalizeIndustryKey(industryKey, industries),
         target_role: targetRole.trim() || fallbackRole,
         target_level: targetLevel || 'senior_3_5',
@@ -769,7 +786,10 @@ export function OnboardingWizard() {
                       key={preset.en}
                       type="button"
                       className={`cp-ob-chip${active ? ' is-active' : ''}`}
-                      onClick={() => setTargetRole(val)}
+                      onClick={() => {
+                        profileTouchedRef.current = true;
+                        setTargetRole(val);
+                      }}
                     >
                       {val}
                     </button>
@@ -781,7 +801,10 @@ export function OnboardingWizard() {
                 aria-label={text('自定义目标岗位', 'Custom target role')}
                 className="cp-auth-input"
                 value={targetRole}
-                onChange={(e) => setTargetRole(e.target.value)}
+                onChange={(e) => {
+                  profileTouchedRef.current = true;
+                  setTargetRole(e.target.value);
+                }}
                 placeholder={text('输入具体目标岗位，如：AI Agent 工程师 / 后端架构师 / 管理咨询顾问', 'e.g. AI Agent Engineer / Management Consultant')}
               />
               <button
@@ -817,7 +840,10 @@ export function OnboardingWizard() {
                     role="radio"
                     aria-checked={targetLevel === lvl.id}
                     className={targetLevel === lvl.id ? 'is-active' : ''}
-                    onClick={() => setTargetLevel(lvl.id)}
+                    onClick={() => {
+                      profileTouchedRef.current = true;
+                      setTargetLevel(lvl.id);
+                    }}
                   >
                     {text(lvl.zh, lvl.en)}
                   </button>

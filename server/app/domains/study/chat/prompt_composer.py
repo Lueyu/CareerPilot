@@ -126,13 +126,17 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
         pinned_action = action
         turn["pinned_prompt_action_to_save"] = pinned_action
 
+    from app.ai.harness.registry import get_harness_registry
     from app.ai.packs import resolve_pack_contract as _resolve_pack_contract
     from app.domains.authoring.plugin import resolve_workspace_authored_pack_contract
 
-    workspace_id = getattr(row, "workspace_id", None)
+    workspace_id = getattr(row, "workspace_id", None) or turn.get("workspace_id")
     pack_id = str(turn.get("pack_id") or context.get("pinned_pack_id") or "ai-engineering")
-    pack_contract = turn.get("pack_contract") or _resolve_pack_contract(pack_id) or (
-        resolve_workspace_authored_pack_contract(int(workspace_id), pack_id) if workspace_id is not None else None
+    pack_contract = (
+        turn.get("pack_contract")
+        or get_harness_registry().packs.get(pack_id)
+        or (resolve_workspace_authored_pack_contract(int(workspace_id), pack_id) if workspace_id is not None else None)
+        or _resolve_pack_contract(pack_id)
     )
     trace["pack_id"] = pack_id
     pack_allows_code = True if pack_contract is None else bool((pack_contract.ui_capabilities or {}).get("repo_scan", True))

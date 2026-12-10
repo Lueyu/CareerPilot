@@ -577,3 +577,168 @@ async def test_authoring_self_hosted_local_file_store_and_cold_reload(
     await undo_config_audit(db_session, test_workspace, audit_id)
     assert not local_file.exists()
     assert await local_store.get(test_workspace.id, "skills/bytedance-agent.md") is None
+
+
+@pytest.mark.asyncio
+async def test_custom_authored_pack_hydrates_on_turn_load_and_http_gates_enforce_cookie_web_hitl(
+    db_session, test_workspace, enrolled_default_owner
+) -> None:
+    from datetime import datetime, timedelta, timezone
+    import json as _json
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import select
+    from app.domains.authoring.plugin import clear_authoring_overlays, resolve_workspace_authored_pack_contract
+    from app.domains.study.chat import prompt_composer, tool_fit, turn_loader
+    from app.main import app
+    from app.models import LocalCredential, StudyMessage, StudySession
+    from app.models.auth import AuthSession
+    from app.platform.auth.security import SESSION_COOKIE_PLAIN, auth_digest
+
+    bootstrap_all_plugins(reset=True)
+    ctx = AgentToolContext(workspace_id=test_workspace.id, is_owner=True, channel="web")
+    pack_manifest = _valid_pack_manifest(
+        "custom-consulting-lab",
+        industry_key="general",
+        allowed_tools=["describe_capabilities", "load_skill", "query_resources", "get_resource"],
+        pack_skills=[],
+        system_prompt_zh="CUSTOM_LAB_SYS_PROMPT_MARKER",
+        system_prompt_en="CUSTOM_LAB_SYS_PROMPT_MARKER_EN",
+        ui_capabilities={
+            "code_ide": False,
+            "repo_scan": False,
+            "docker_sandbox": False,
+            "sandbox": False,
+            "case_exhibit": True,
+            "pptx_redaction": False,
+            "voice_asr": True,
+            "online_podcast": True,
+        },
+    )
+    pack_json = _json.dumps(pack_manifest, ensure_ascii=False)
+    prop = await propose_resource_change_tool(
+        db_session,
+        ctx,
+        ProposeResourceChangeArgs(kind="pack", op="create", params={"pack_id": "custom-consulting-lab", "manifest": pack_manifest}),
+    )
+    assert prop["ok"] is True, prop
+    inv_id = int(prop["invocation_id"])
+    await db_session.commit()
+
+    # Create a second pending proposal to test HTTP channel spoofing vs cookie Web session
+    prop_http = await propose_resource_change_tool(
+        db_session,
+        ctx,
+        ProposeResourceChangeArgs(
+            kind="skill",
+            op="create",
+            params={"name": "http-gated-skill", "content": _VALID_SKILL_MD.replace("bytedance-agent", "http-gated-skill")},
+        ),
+    )
+    assert prop_http["ok"] is True
+    http_inv_id = int(prop_http["invocation_id"])
+    await db_session.commit()
+
+    # Non-cookie API token with spoofed channel="web" MUST fail with 403!
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"X-Api-Token": enrolled_default_owner, "X-Workspace": test_workspace.slug},
+    ) as api_client:
+        spoof_resp = await api_client.post(
+            f"/api/v1/tool-invocations/{inv_id}/approve",
+            headers={"X-InterviewBuddy-Channel": "web"},
+            json={"channel": "web"},
+        )
+        assert spoof_resp.status_code == 403, spoof_resp.text
+
+        # Direct PUT to governed skills/* / packs/* / profile_docs/* paths MUST return 403!
+        for forbidden_path, body_text in (
+            ("skills/hijack.md", _VALID_SKILL_MD),
+            ("packs/custom-consulting-lab/pack.json", pack_json),
+            ("profile_docs/custom.md", "# bypass"),
+        ):
+            r_put = await api_client.put(f"/api/v1/authored/{forbidden_path}", json={"content": body_text, "base_version": 0})
+            assert r_put.status_code == 403, f"expected 403 for {forbidden_path}, got {r_put.status_code}"
+
+    # Real Web cookie session approves pack creation cleanly
+    raw_sess_tok = "web_cookie_e2e_test_token_wave4_safe_12345"
+    cred = await db_session.scalar(select(LocalCredential).limit(1))
+    assert cred is not None
+    sess_row = AuthSession(
+        token_hash=auth_digest("session", raw_sess_tok),
+        account_id=None,
+        workspace_slug=test_workspace.slug,
+        workspace_id=test_workspace.id,
+        is_owner=True,
+        auth_method="pat",
+        credential_id=cred.id,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    db_session.add(sess_row)
+    await db_session.commit()
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Origin": "http://test", "X-Workspace": test_workspace.slug},
+        cookies={SESSION_COOKIE_PLAIN: raw_sess_tok},
+    ) as web_client:
+        r_ok = await web_client.post(f"/api/v1/tool-invocations/{inv_id}/approve", json={})
+        assert r_ok.status_code == 200, r_ok.text
+        r_http_ok = await web_client.post(f"/api/v1/tool-invocations/{http_inv_id}/approve", json={})
+        assert r_http_ok.status_code == 200, r_http_ok.text
+
+    # Activate custom pack on workspace whose legacy industry_key is "general" (ai-engineering alias)
+    test_workspace.pack_id = "custom-consulting-lab"
+    test_workspace.industry_key = "general"
+    study_sess = StudySession(workspace_id=test_workspace.id, title="Custom Pack Turn", context={"topic": "Custom Pack Turn"})
+    db_session.add(study_sess)
+    await db_session.flush()
+    msg_u = StudyMessage(session_id=study_sess.id, request_id="r-custom-pack", role="user", action="explain", content="Hi", status="completed")
+    msg_a = StudyMessage(
+        session_id=study_sess.id,
+        request_id="r-custom-pack",
+        role="assistant",
+        action="explain",
+        content="",
+        status="generating",
+        attempt=1,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+    )
+    db_session.add_all([msg_u, msg_a])
+    await db_session.commit()
+
+    # Clear overlays to simulate cold process start -> turn_loader MUST hydrate and prefer custom pack over industry fallback
+    clear_authoring_overlays()
+    loaded_turn = await turn_loader._load_turn(db_session, msg_a.id, 1, {}, {})
+    assert loaded_turn is not None
+    assert loaded_turn["pack_id"] == "custom-consulting-lab"
+    assert loaded_turn["pack_contract"] is not None
+    assert loaded_turn["pack_contract"].id == "custom-consulting-lab"
+    assert resolve_workspace_authored_pack_contract(test_workspace.id, "custom-consulting-lab") is not None
+
+    # Also verify standalone prompt_composer & tool_fit resolve custom pack cleanly when pack_contract isn't pre-populated
+    from types import SimpleNamespace
+    turn_copy = dict(loaded_turn)
+    turn_copy.pop("pack_contract", None)
+    turn_copy["workspace_id"] = test_workspace.id
+    trace_out: dict[str, Any] = {}
+    prompt_composer._compose_request(turn_copy, trace_out, "zh-CN")
+    assert "CUSTOM_LAB_SYS_PROMPT_MARKER" in str(turn_copy["instruction"])
+    _, _, fitted_tools = tool_fit.fit_candidate_with_tools(
+        SimpleNamespace(config={"provider": "deepseek", "model": "deepseek-chat"}, context=32000, output_tokens=2048),
+        turn_copy["instruction"],
+        2048,
+        turn=turn_copy,
+        request_data=turn_copy["request_data"],
+        question=turn_copy["question"],
+        coach=turn_copy["coach"],
+        artifact=turn_copy["artifact"],
+        proactive_diagram=bool(turn_copy.get("proactive_diagram")),
+        text_only_request=False,
+        language="zh-CN",
+        use_tools=True,
+        fit_meta=tool_fit.new_fit_meta(),
+    )
+    fitted_names = {t["function"]["name"] for t in (fitted_tools or [])}
+    assert "describe_capabilities" in fitted_names and "run_readonly_command" not in fitted_names
