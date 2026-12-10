@@ -19,7 +19,7 @@ import { TeachingLayoutComposer } from "../teaching/TeachingLayoutComposer";
 import { setLocale, useLocale, useT } from "../../i18n";
 import { useOptionalInterviewAppearance } from "../appearance";
 import { setTactileSoundEnabled } from "../kit/tactileFeedback";
-import { ConfigCard } from "./ConfigCard";
+import { PolicyDecisionCard } from "./PolicyDecisionCard";
 import { applyClientEffects, detectDirectUploadIntent } from "./clientEffects";
 import { useScrollbarGutter } from "../../lib/useScrollbarGutter";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
@@ -98,7 +98,6 @@ import { Flashcards, PracticeCard } from "./PracticeCards";
 import { ConditionalWorkflowBanner } from "./ConditionalWorkflowBanner";
 import { MessageFeedbackBar } from "./MessageFeedbackBar";
 import { setLastActiveTraceId } from "../../api/feedback";
-import { ToolProposalCard } from "./ToolProposalCard";
 import { ExamReviewPane, type ExamReviewAskPayload } from "../exam/ExamReviewPane";
 import { HoldToTalkButton } from "../voice/HoldToTalkButton";
 import {
@@ -303,6 +302,14 @@ function Conversation({
         },
         switchWorkspace,
         refreshSession,
+        navigate: (target, hl) => {
+          navigate(target);
+          if (hl) {
+            setTimeout(() => {
+              applyClientEffects([{ type: "highlight", target: hl }], {}, `nav-hl:${target}:${hl}:${Date.now()}`);
+            }, 180);
+          }
+        },
       },
       dedupKey,
     );
@@ -2590,10 +2597,23 @@ function Conversation({
                       />
                     ) : null}
 
+                    {message.status !== "generating" && message.policy_cards?.length ? (
+                      <div className="cp-cfg-stack">
+                        {message.policy_cards.map((pCard, pIdx) => (
+                          <PolicyDecisionCard
+                            key={`${message.id}-pdc-${pIdx}`}
+                            card={pCard}
+                            disabled={unavailable}
+                            onClientEffects={(effs) => dispatchChatClientEffects(effs)}
+                            onMutated={() => void refresh().catch(() => {})}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
                     {message.status !== "generating" && message.config_cards?.length ? (
                       <div className="cp-cfg-stack">
                         {message.config_cards.map((cfgCard, cfgIdx) => (
-                          <ConfigCard
+                          <PolicyDecisionCard
                             key={`${message.id}-cfg-${cfgIdx}`}
                             card={cfgCard}
                             disabled={unavailable}
@@ -2635,7 +2655,7 @@ function Conversation({
                     {message.status === "completed" && message.tool_proposals?.length ? (
                       <div className="cp-hitl-stack">
                         {message.tool_proposals.map((prop) => (
-                          <ToolProposalCard
+                          <PolicyDecisionCard
                             key={prop.invocation_id}
                             proposal={prop}
                             disabled={unavailable}

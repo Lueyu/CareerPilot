@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createElement as h } from "react";
 import { act, create } from "react-test-renderer";
 import { beginLocalSession } from "../src/api/localTransport.ts";
-import { ToolProposalCard } from "../src/interview/chat/ToolProposalCard.tsx";
+import { PolicyDecisionCard } from "../src/interview/chat/PolicyDecisionCard.tsx";
 
 function createMemoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -76,7 +76,7 @@ test("ToolProposalCard renders Pending, Approves idempotently, and Rejects clean
   try {
     let updatedPayload = null;
     const view = renderEl(
-      h(ToolProposalCard, {
+      h(PolicyDecisionCard, {
         proposal: SAMPLE_PENDING_PROPOSAL,
         onUpdated: (next) => {
           updatedPayload = next;
@@ -102,7 +102,7 @@ test("ToolProposalCard renders Pending, Approves idempotently, and Rejects clean
     const afterApproveText = JSON.stringify(view.toJSON());
     assert.match(afterApproveText, /#77/);
 
-    const viewReject = renderEl(h(ToolProposalCard, { proposal: SAMPLE_PENDING_PROPOSAL }));
+    const viewReject = renderEl(h(PolicyDecisionCard, { proposal: SAMPLE_PENDING_PROPOSAL }));
     const rejectBtns = viewReject.root.findAllByType("button");
     await act(async () => {
       rejectBtns[0].props.onClick({ currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0 }) } });

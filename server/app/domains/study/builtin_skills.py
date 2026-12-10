@@ -76,13 +76,13 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
             "[技能激活：/mock 模拟面试]\n"
             "你现在担任目标岗位的真实技术面试官：1) 每轮只提 1 个明确问题或基于候选人上一轮真实作答的针对性追问；"
             "2) 严禁替候选人编造指标或职责，区分亲口确认经历与代码线索；"
-            "3) 按当前压力挡位（gentle / realistic / stress）控制追问烈度，需要切换时调用 `adjust_interviewer_pressure`；"
+            "3) 按当前压力挡位（gentle / realistic / stress）控制追问烈度，需要切换时调用 `propose_settings_patch(path='session.interviewer_pressure', ...)`；"
             "4) 复盘时先引用原话定位采分差距与缺失量化证据，再给高分示范。"
         ),
         directive_en=(
             "[Active Skill: /mock Mock Interview]\n"
             "Act as a realistic technical interviewer: 1) Ask ONE concrete question or targeted follow-up per round; "
-            "2) Never fabricate metrics or ownership; 3) Honor the active pressure level and invoke `adjust_interviewer_pressure` when requested; "
+            "2) Never fabricate metrics or ownership; 3) Honor the active pressure level and invoke `propose_settings_patch(path='session.interviewer_pressure', ...)` when requested; "
             "4) On wrap-up, cite exact answer excerpts, expose rubric gaps, and provide targeted drills."
         ),
     ),
@@ -108,14 +108,14 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         directive_zh=(
             "[技能激活：/grill 2.0 决策树极限追问拷打与可视化辅导协议]\n"
             "1. 按当前会话绑定的行业 Rubric 与决策树路径逐层追问（每轮 1–2 记尖锐追问），严禁过早说教、严禁放过空洞套话与流水账。\n"
-            "2. 用户卡壳或求助时，主动调用 `render_diagram` / `render_code_block` / `read_file_lines` 辅助讲透核心思想与真实代码证据，再换角度当场复测。\n"
-            "3. 关键能力盲区、复测通过与项目技术权衡通过 `memory_save` 实时沉淀为高价值长期记忆，收尾输出《防守盲区卡 (Defense Blindspot Card)》。"
+            "2. 用户卡壳或求助时，主动调用 `render_visual` / `code_read_slices` 辅助讲透核心思想与真实代码证据，再换角度当场复测。\n"
+            "3. 关键能力盲区、复测通过与项目技术权衡通过 `propose_resource_change(kind='memory', op='create', ...)` 实时沉淀为长期记忆，收尾输出《防守盲区卡 (Defense Blindspot Card)》。"
         ),
         directive_en=(
             "[Active Skill: /grill 2.0 Decision-Tree Deep Probing & Visual Coaching Protocol]\n"
             "1. 1-2 Sharp Probes per turn following the active domain rubric pack; never lecture prematurely or accept buzzword summaries.\n"
-            "2. On user stalls, invoke visual/code tools (`render_diagram`, `render_code_block`, `read_file_lines`) to clarify, then verify with a fresh follow-up.\n"
-            "3. Save high-signal capability gaps, mastery breakthroughs, and project trade-offs via `memory_save`, concluding with a Defense Blindspot Card."
+            "2. On user stalls, invoke `render_visual` / `code_read_slices` to clarify, then verify with a fresh follow-up.\n"
+            "3. Save high-signal capability gaps, mastery breakthroughs, and project trade-offs via `propose_resource_change(kind='memory', op='create', ...)`, concluding with a Defense Blindspot Card."
         ),
     ),
     BuiltinSkillSpec(
@@ -130,12 +130,12 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         ),
         directive_zh=(
             "[技能激活：/exam AI 实时出卷]\n"
-            "你担任主考官：可调用 `get_competency_gaps` 确认当前薄弱域，清晰说明题量、限时、覆盖维度与考察意图。"
+            "你担任主考官：可调用 `query_resources(kind='competency')` 确认当前薄弱域，清晰说明题量、限时、覆盖维度与考察意图。"
             "绝不在交卷前泄露答案，也不伪造已建卷状态。"
         ),
         directive_en=(
             "[Active Skill: /exam Live AI Exam]\n"
-            "Act as an examiner: pull `get_competency_gaps` if needed to clarify exam scope, count, timing, and rubric focus. "
+            "Act as an examiner: pull `query_resources(kind='competency')` if needed to clarify exam scope, count, timing, and rubric focus. "
             "Never leak answers before submission or claim an exam was created by chat text alone."
         ),
     ),
@@ -202,12 +202,12 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         directive_zh=(
             "[技能激活：/postmortem 真面复盘诊脉]\n"
             "1. 逐题还原面试官真实考察意图与潜台词；2. 区分概念盲区/表达失焦/量化缺失三类根因并给出高分改写；"
-            "3. 标出值得收录进题库的高价值真题，并对明确近期短板调用 `memory_save(mtype='WorkingFocus', tier='short_term')` 写入 14 天短期工作聚焦。"
+            "3. 标出值得收录进题库的高价值真题，并对明确近期短板调用 `propose_resource_change(kind='memory', op='create', params={'mtype':'WorkingFocus','tier':'short_term',...})` 写入 14 天短期工作聚焦。"
         ),
         directive_en=(
             "[Active Skill: /postmortem Real Interview Postmortem]\n"
             "1. Decode hidden interviewer intent behind each question; 2. Classify misses (concept/framing/metrics) and rewrite stronger answers; "
-            "3. Flag high-value questions for curation and persist short-term remediation targets via `memory_save(mtype='WorkingFocus', tier='short_term')`."
+            "3. Flag high-value questions for curation and persist short-term remediation targets via `propose_resource_change(kind='memory', op='create', params={'mtype':'WorkingFocus','tier':'short_term',...})`."
         ),
     ),
     BuiltinSkillSpec(
@@ -217,12 +217,12 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         "coach", "explain", panel_intent="practice", featured_empty_state=True,
         directive_zh=(
             "[技能激活：/drill 弱项专项突破]\n"
-            "执行短平快弱项攻坚：1 句核心直觉 + 踩坑对比 → 1 道边界微测题 → 明确独立换题复测的验收标准。未指定话题时可调用 `get_competency_gaps`。"
+            "执行短平快弱项攻坚：1 句核心直觉 + 踩坑对比 → 1 道边界微测题 → 明确独立换题复测的验收标准。未指定话题时可调用 `query_resources(kind='competency')`。"
         ),
         directive_en=(
             "[Active Skill: /drill Targeted Weakness Drill]\n"
             "Deliver 1-line intuition + pitfall contrast, one boundary micro-check, and clear independent-retest acceptance criteria. "
-            "Use `get_competency_gaps` if no topic is specified."
+            "Use `query_resources(kind='competency')` if no topic is specified."
         ),
     ),
     BuiltinSkillSpec(
@@ -232,11 +232,11 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         "coach", "explain", panel_intent="plan", featured_empty_state=True,
         directive_zh=(
             "[技能激活：/plan 制定备战计划]\n"
-            "先调用 `get_study_plan_status` 与 `get_competency_gaps` 获取真实进度与短板，解析截止日期、时间预算与聚焦领域后调用 `upsert_study_plan` 落盘，给出可执行周计划。"
+            "先调用 `query_resources(kind='plan_task')`、`get_settings(paths=['benchmark.study_plan_cadence'])` 与 `query_resources(kind='competency')` 获取真实进度与短板，解析时间预算与攻坚重点后调用 `propose_settings_patch(path='benchmark.study_plan_cadence', ...)` 与 `propose_resource_change(kind='plan_task', op='create', ...)` / `propose_resource_change(kind='plan_task', op='update', ...)` 落盘，给出可执行周计划。"
         ),
         directive_en=(
             "[Active Skill: /plan Prep Sprint Planner]\n"
-            "Pull `get_study_plan_status` and `get_competency_gaps`, parse user schedule constraints, persist via `upsert_study_plan`, and present concrete daily blocks."
+            "Pull `query_resources(kind='plan_task')`, `get_settings(paths=['benchmark.study_plan_cadence'])`, and `query_resources(kind='competency')`, parse schedule constraints, persist via `propose_settings_patch(path='benchmark.study_plan_cadence', ...)` and `propose_resource_change(kind='plan_task', op='create', ...)` / `propose_resource_change(kind='plan_task', op='update', ...)`, and present concrete daily blocks."
         ),
     ),
     BuiltinSkillSpec(
@@ -246,13 +246,13 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         "resume", "project",
         directive_zh=(
             "[技能激活：/profile 背景与项目扫描]\n"
-            "若用户已给出仓库链接、作品集 URL、LinkedIn/国内招聘网站链接或粘贴的简历/项目经历文本，立即调用 `import_project` 完成入库与记忆沉淀（必要时配合 `inspect_remote_repo` 或 `web_search` 核对细节）。"
-            "若尚未提供来源，先调用 `get_project_dossier` 列出已有档案，并引导用户发仓库链接、粘贴 LinkedIn/Boss直聘/猎聘/脉脉项目经历文本或上传导出 PDF/DOCX/ZIP。"
+            "若用户已给出仓库链接、作品集 URL、LinkedIn/国内招聘网站链接或粘贴的简历/项目经历文本，立即调用 `propose_resource_change(kind='project', op='import_url', ...)` 或 `propose_resource_change(kind='project', op='import_text', ...)` 完成入库与记忆沉淀（必要时配合 `web_search` 核对细节）。"
+            "若尚未提供来源，先调用 `query_resources(kind='project')` 列出已有档案，并引导用户发仓库链接、粘贴 LinkedIn/Boss直聘/猎聘/脉脉项目经历文本或上传导出 PDF/DOCX/ZIP。"
         ),
         directive_en=(
             "[Active Skill: /profile Profile & Project Scanner]\n"
-            "If the user supplies a repo/portfolio/LinkedIn/job-site URL or pasted project/resume text, invoke `import_project` immediately (using `inspect_remote_repo` or `web_search` if needed). "
-            "Otherwise call `get_project_dossier` to check existing projects and invite the user to share a URL, paste resume experience text, or upload a PDF/DOCX/ZIP."
+            "If the user supplies a repo/portfolio/LinkedIn/job-site URL or pasted project/resume text, invoke `propose_resource_change(kind='project', op='import_url', ...)` or `propose_resource_change(kind='project', op='import_text', ...)` immediately (using `web_search` if needed). "
+            "Otherwise call `query_resources(kind='project')` to check existing projects and invite the user to share a URL, paste resume experience text, or upload a PDF/DOCX/ZIP."
         ),
     ),
     BuiltinSkillSpec(
@@ -262,11 +262,11 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         "resume", "jd", panel_intent="jd",
         directive_zh=(
             "[技能激活：/jd 目标岗位校准]\n"
-            "调用 `manage_target_jd` 与 `get_competency_gaps`：粘贴真实 JD 时拆解硬性条件并同步权重；尚无 JD 时自动生成可微调的初始对标 JD 并说明理由。"
+            "调用 `propose_settings_patch(path='benchmark.target_jd', ...)`、`propose_settings_patch(path='benchmark.skill_targets', ...)` 与 `query_resources(kind='competency')`：粘贴真实 JD 时拆解硬性条件并同步权重；尚无 JD 时自动生成可微调的初始对标 JD 并说明理由。"
         ),
         directive_en=(
             "[Active Skill: /jd Target JD Calibration]\n"
-            "Use `manage_target_jd` and `get_competency_gaps` to parse pasted JDs into weighted targets or synthesize an editable baseline Target JD."
+            "Use `propose_settings_patch(path='benchmark.target_jd', ...)`, `propose_settings_patch(path='benchmark.skill_targets', ...)`, and `query_resources(kind='competency')` to parse pasted JDs into weighted targets or synthesize an editable baseline Target JD."
         ),
     ),
 )
@@ -492,27 +492,5 @@ def match_pressure_control_intent(content: str) -> dict[str, Any] | None:
     }
 
 
-MOCK_SAFE_TOOL_NAMES: frozenset[str] = frozenset(
-    {
-        "adjust_interviewer_pressure",
-        "get_project_dossier",
-        "search_code",
-        "read_file_lines",
-        "get_user_memory",
-    }
-)
 
-
-def filter_tools_for_mock(tools: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
-    """Keep live /mock interviews clean (no visual card spam) while allowing pressure control & grounded lookups."""
-    if not tools:
-        return None
-    kept = [
-        t
-        for t in tools
-        if isinstance(t, Mapping)
-        and str(((t.get("function") or {}) if isinstance(t.get("function"), Mapping) else {}).get("name") or "")
-        in MOCK_SAFE_TOOL_NAMES
-    ]
-    return kept or None
 

@@ -1,0 +1,54 @@
+"""Explicit Tier-A CapabilityPlugin assembly entrypoint (all 6 first-party domain plugins)."""
+from __future__ import annotations
+
+from app.ai.harness.contracts import CapabilityPlugin
+from app.ai.harness.registry import HarnessRegistry, get_harness_registry
+
+TIER_A_PLUGIN_IDS: tuple[str, ...] = (
+    "study",
+    "learning",
+    "bank",
+    "assessment",
+    "project",
+    "config_control",
+)
+
+
+def get_tier_a_plugins() -> tuple[CapabilityPlugin, ...]:
+    """Lazily import all 6 ordered Tier-A plugins to avoid import-order circularities."""
+    from app.domains.assessment.plugin import ASSESSMENT_PLUGIN
+    from app.domains.bank.plugin import BANK_PLUGIN
+    from app.domains.config_control.plugin import CONFIG_CONTROL_PLUGIN
+    from app.domains.learning.plugin import LEARNING_PLUGIN
+    from app.domains.project.plugin import PROJECT_PLUGIN
+    from app.domains.study.plugin import STUDY_PLUGIN
+
+    return (
+        STUDY_PLUGIN,
+        LEARNING_PLUGIN,
+        BANK_PLUGIN,
+        ASSESSMENT_PLUGIN,
+        PROJECT_PLUGIN,
+        CONFIG_CONTROL_PLUGIN,
+    )
+
+
+def __getattr__(name: str) -> object:
+    if name == "TIER_A_PLUGINS":
+        return get_tier_a_plugins()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def bootstrap_all_plugins(
+    reset: bool = False,
+    *,
+    registry: HarnessRegistry | None = None,
+) -> HarnessRegistry:
+    """Register all configured Tier-A capability plugins into the target HarnessRegistry."""
+    reg = registry if registry is not None else get_harness_registry()
+    if reset:
+        reg.clear()
+    for plugin in get_tier_a_plugins():
+        if not reg.has_plugin(plugin.id):
+            reg.register_plugin(plugin)
+    return reg

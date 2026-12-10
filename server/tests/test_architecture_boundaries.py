@@ -98,3 +98,86 @@ def test_legacy_services_dissolved_and_root_clean() -> None:
             if "app.services" in txt:
                 legacy_refs.append(str(py_file.relative_to(SERVER_ROOT)))
     assert not legacy_refs, "Residual 'app.services' references found:\n" + "\n".join(legacy_refs)
+
+
+def test_deployment_profile_confined_to_platform_runtime(monkeypatch) -> None:
+    from app.platform.runtime import DeploymentProfile, get_deployment_profile
+
+    assert DeploymentProfile is not None
+    monkeypatch.delenv("DEPLOYMENT_PROFILE", raising=False)
+    assert get_deployment_profile() == "cloud"
+    monkeypatch.setenv("DEPLOYMENT_PROFILE", "self_hosted")
+    assert get_deployment_profile() == "self_hosted"
+    monkeypatch.setenv("DEPLOYMENT_PROFILE", "invalid_mode")
+    try:
+        get_deployment_profile()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Expected ValueError for invalid DEPLOYMENT_PROFILE")
+
+    env_violations: list[str] = []
+    call_violations: list[str] = []
+    restricted_layers = {"ai", "domains", "api", "entrypoints"}
+
+    for py_file in sorted(APP_ROOT.rglob("*.py")):
+        if "__pycache__" in py_file.parts:
+            continue
+        rel = py_file.relative_to(APP_ROOT)
+        if rel.parts[:2] == ("platform", "runtime"):
+            continue
+        src = py_file.read_text(encoding="utf-8-sig")
+        if "DEPLOYMENT_PROFILE" in src:
+            env_violations.append(f"{rel} references DEPLOYMENT_PROFILE outside app/platform/runtime/")
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and "DEPLOYMENT_PROFILE" in node.value:
+                env_violations.append(f"{rel}:{node.lineno} literal references DEPLOYMENT_PROFILE")
+            elif isinstance(node, ast.Attribute) and node.attr == "deployment_profile":
+                env_violations.append(f"{rel}:{node.lineno} accesses .deployment_profile")
+            if len(rel.parts) == 1 or rel.parts[0] in restricted_layers:
+                if isinstance(node, ast.ImportFrom) and node.module and any(
+                    a.name == "get_deployment_profile" for a in node.names
+                ):
+                    call_violations.append(f"{rel}:{node.lineno} imports get_deployment_profile")
+                elif isinstance(node, ast.Name) and node.id == "get_deployment_profile":
+                    call_violations.append(f"{rel}:{node.lineno} references get_deployment_profile")
+
+    assert not env_violations, "DEPLOYMENT_PROFILE boundary violations:\n" + "\n".join(env_violations)
+    assert not call_violations, "Business/API/AI layers must not branch on get_deployment_profile:\n" + "\n".join(
+        call_violations
+    )
+
+
+def test_no_cue_gating_regexes_in_study_capacity() -> None:
+    cap_path = APP_ROOT / "domains" / "study" / "chat" / "capacity.py"
+    src = cap_path.read_text(encoding="utf-8-sig")
+    tree = ast.parse(src)
+
+    cue_names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "select_turn_tool_flags":
+            cue_names.append(f"function:{node.name}")
+        elif isinstance(node, ast.Name) and node.id.endswith("_CUE_RE"):
+            cue_names.append(f"var:{node.id}")
+    assert not cue_names, f"Cue-gating regexes or select_turn_tool_flags still exist in capacity.py: {cue_names}"
+
+    removed_modules = (
+        APP_ROOT / "domains" / "study" / "skill_trigger.py",
+        APP_ROOT / "domains" / "study" / "skill_trigger_spec.py",
+        APP_ROOT / "domains" / "study" / "chat" / "nl_skill_turn.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "read_tools.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "v5_coach_tools.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "import_tools.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "external_tools.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "external_repo.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "folder_tools.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "exam_tools.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "note_proposal.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "config_tools",
+        APP_ROOT / "domains" / "learning" / "autonomous_memory_tools.py",
+        APP_ROOT / "domains" / "learning" / "hitl_proposals.py",
+    )
+    still_present = [str(p.relative_to(APP_ROOT)) for p in removed_modules if p.exists()]
+    assert not still_present, f"Legacy tool/trigger modules must be removed: {still_present}"
+

@@ -15,7 +15,6 @@ from app.api.v1 import study_chat as chat_api
 from app.domains.study.grill_engine import (
     advance_grill_session_state,
     build_grill_turn_directive,
-    filter_tools_for_grill,
     normalize_grill_params,
     select_grill_rubric_pack,
 )
@@ -87,8 +86,8 @@ def test_grill_state_persists_detects_stall_visual_teach_and_exits():
     assert s2["stalled_this_turn"] is True
     assert s2["stall_count"] == 1
     directive = build_grill_turn_directive(s2, has_project_evidence=True)
-    assert "render_diagram" in directive and "render_code_block" in directive
-    assert "memory_save" in directive
+    assert "render_visual" in directive and "code_read_slices" in directive
+    assert "propose_resource_change" in directive
 
     # Turn 3: explicit stage transition -> advances to Design layer
     s3 = advance_grill_session_state(
@@ -112,19 +111,6 @@ def test_grill_state_persists_detects_stall_visual_teach_and_exits():
         session_context={"topic": "InterviewBuddy"},
     )
     assert s4["active"] is False
-
-
-def test_grill_tool_whitelist_keeps_read_visual_memory_and_drops_unrelated():
-    sample_tools = [
-        {"type": "function", "function": {"name": "read_file_lines"}},
-        {"type": "function", "function": {"name": "render_diagram"}},
-        {"type": "function", "function": {"name": "memory_save"}},
-        {"type": "function", "function": {"name": "advance_import_question"}},
-        {"type": "function", "function": {"name": "upsert_study_plan"}},
-        {"type": "function", "function": {"name": "manage_target_jd"}},
-    ]
-    kept = [t["function"]["name"] for t in filter_tools_for_grill(sample_tools)]
-    assert kept == ["read_file_lines", "render_diagram", "memory_save", "advance_import_question"]
 
 
 def test_memory_noise_detection_and_four_class_grouping():

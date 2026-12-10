@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from app.ai.harness.context.token_counter import DEFAULT_TOKEN_COUNTER
+from app.ai.harness.tools.toolset import ToolsetComposer
 
 PROMPT_DEBUG_VERSION = "prompt_debug_v2"
 MAX_PROMPT_DEBUG_BYTES = 122_880  # 120 KiB hard ceiling
@@ -436,6 +437,7 @@ def build_prompt_debug_payload(
             "active_count": len(active_names),
             "total_available_count": total_avail,
             "active_names": active_names,
+            "tools_signature": ToolsetComposer.toolset_fingerprint(active_tools_list) if active_tools_list else None,
             "skipped_count": skipped_count,
             "skipped_reason": tools_pruned_reason,
             "tokens": tools_tokens,

@@ -115,24 +115,24 @@ async def test_immersive_chat_import_staging_guided_progression_and_selective_co
     assert dup_item["is_duplicate_of"] == dup_q.id
     assert dup_item["selected_to_save"] is False
 
-    # Agent tools: read checklist + advance to Q2 + open commit card
+    # Generic agent tools check + session staging inspection/progression via HarnessRegistry fixture
     reg = get_agent_tool_registry(include_proposal_tools=True)
+    assert "get_session_import_checklist" not in reg
+    assert "advance_import_question" not in reg
+    assert {"query_resources", "propose_resource_change"} <= set(reg.keys())
     ctx = AgentToolContext(workspace_id=test_workspace.id, session_id=sid, message_id=1)
 
-    read_out = await reg["get_session_import_checklist"].handler(
-        db_session, ctx, reg["get_session_import_checklist"].args_model()
-    )
-    assert read_out["has_import"] is True
-    assert read_out["total"] == 3
-    assert read_out["active_question_number"] == 1
+    initial_checklist = await hydrate_import_staging(db_session, test_workspace.id, study_row)
+    assert initial_checklist is not None
+    assert len(initial_checklist["items"]) == 3
+    assert initial_checklist["items"][0]["teach_status"] == "teaching"
 
-    adv_out = await reg["advance_import_question"].handler(
-        db_session,
-        ctx,
-        reg["advance_import_question"].args_model.model_validate({"mark_current_covered": True}),
+    adv_out = await update_import_staging(
+        db_session, test_workspace.id, study_row, active_index=1, mark_covered_index=0
     )
-    assert adv_out["ok"] is True
-    assert adv_out["active_question_number"] == 2
+    assert adv_out["active_index"] == 1
+    assert adv_out["items"][0]["teach_status"] == "covered"
+    assert adv_out["items"][1]["teach_status"] == "teaching"
 
     # Inline edit Q1 title and toggle open commit card via update_import_staging
     q1_id = staging["items"][0]["item_id"]

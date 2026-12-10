@@ -28,6 +28,7 @@ from app.ai.harness.mcp import (
 from app.ai.harness.mcp.server import create_mcp_evidence_server
 from app.ai.harness.subagents import (
     PROJECT_DEEP_DIVE_TOOL_SPEC,
+    SUBAGENT_READ_ONLY_TOOL_NAMES,
     ProjectDeepDiveSummary,
     SubagentBudgetError,
     TreeBudget,
@@ -41,7 +42,6 @@ from app.ai.harness.workflow.mock_graph import evaluate_mock_turn_signals
 from app.ai.harness.workflow.project_graph import evaluate_project_subagent_signals
 from app.ai.harness.workflow.session_mode import resolve_session_mode_on_send
 from app.ai.llm.adapter.types import LLMCallResult
-from app.domains.study.grill_engine import GRILL_SAFE_TOOL_WHITELIST
 from app.models.memory import MemoryItem
 from app.models.project import Project
 from app.models.question import Question
@@ -328,8 +328,8 @@ async def test_r3_tree_budget_subagent_isolation_and_timeout_override(db_session
         allocate_child_budget(exhausted_parent)
     assert exc_exhausted.value.error_code == "parent_budget_exhausted"
 
-    # 2. Only ONE subagent tool registered, opt-in via include_deep_dive_subagent=True (default False preserves legacy toolset)
-    assert "deep_dive_project_source" in GRILL_SAFE_TOOL_WHITELIST
+    # 2. Only ONE subagent tool registered, opt-in via include_deep_dive_subagent=True (default False preserves constant generic toolset)
+    assert {"code_search_text", "code_read_slices", "get_resource"} <= SUBAGENT_READ_ONLY_TOOL_NAMES
     assert PROJECT_DEEP_DIVE_TOOL_SPEC.side_effect_level == "READ_ONLY"
     assert PROJECT_DEEP_DIVE_TOOL_SPEC.timeout_seconds == 20.0
 
@@ -389,7 +389,7 @@ async def test_r3_tree_budget_subagent_isolation_and_timeout_override(db_session
 
     async def _subagent_llm(messages, tools, tool_choice, round_no):
         tool_names = {t["function"]["name"] for t in (tools or [])}
-        assert tool_names <= {"search_code", "read_file_lines", "get_project_dossier"}
+        assert tool_names <= SUBAGENT_READ_ONLY_TOOL_NAMES
         summary_payload = {
             "schema_version": 1,
             "status": "ok",

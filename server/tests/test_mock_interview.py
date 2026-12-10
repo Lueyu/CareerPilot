@@ -150,11 +150,12 @@ async def test_pause_skip_restart_and_final_report_are_durable(db_session, test_
         await change(db, ws, sid, run, "advance")
     loaded = await worker._load_turn(db, report["assistant_message_id"], 1, {}, {})
     worker._compose_request(loaded, {}, "en")
-    assert "interview report" in loaded["instruction"]
+    wf_dir = loaded["request_data"]["turn_directives"]["workflow_directive"]
+    assert "interview report" in wf_dir
     evidence = loaded["request_data"]["mock_interview_turn"]
     assert evidence["skipped_steps"] == [1]
     assert len(evidence["saved_answers"]) == 4
-    assert "Do not ask another question" in loaded["instruction"]
+    assert "Do not ask another question" in wf_dir
     assert run["status"] == "running"
     await finish(db, report, content="Final report grounded in the four saved answers.")
     run = await change(db, ws, sid, run, "advance")
@@ -209,7 +210,7 @@ async def test_stale_generation_and_question_prompt_are_bound_to_step(db_session
     _, question, _ = await send(db, ws, sid, run, "mock_question")
     loaded = await worker._load_turn(db, question["assistant_message_id"], 1, {}, {})
     worker._compose_request(loaded, {}, "en")
-    assert "Ask exactly ONE question" in loaded["instruction"]
+    assert "Ask exactly ONE question" in loaded["request_data"]["turn_directives"]["workflow_directive"]
     assert loaded["request_data"]["mock_interview_turn"]["purpose"] == "mock_question"
     with pytest.raises(HTTPException, match="409"):
         await change(db, ws, sid, run, "skip")
@@ -240,7 +241,7 @@ async def test_model_lifecycle_preserves_scope_and_failure_never_advances(monkey
         await queue()
     saved = (await api.detail(sid, db, ws))["messages"][-1]
     assert saved["status"] == "completed" and saved["workflow"]["purpose"] == "mock_question"
-    assert "Ask exactly ONE question" in requests[0]["messages"][0]["content"]
+    assert "Ask exactly ONE question" in requests[0]["messages"][-1]["content"]
     _, answer, queue = await send(db, ws, sid, run, "mock_answer", "AI Agent engineer, focusing on system design.")
     with monkeypatch.context() as transport:
         install(transport, Body([frame("Incomplete feedback")]))

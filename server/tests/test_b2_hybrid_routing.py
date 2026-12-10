@@ -311,19 +311,6 @@ async def test_b2_study_chat_production_flash_wiring_read_only_load_and_observat
             return await _fake_get_llm_config()
 
         async def complete_structured(self, messages, schema, **kwargs):
-            if kwargs.get("prompt_bundle") == "study_chat.nl_skill_trigger":
-                from app.domains.study.skill_trigger_spec import FlashSkillTriggerClassification
-
-                return SimpleNamespace(
-                    ok=True,
-                    parsed=FlashSkillTriggerClassification(
-                        skill_id=None,
-                        confidence=0.60,
-                        rationale="General project framing turn; no explicit skill activation.",
-                    ),
-                    raw_content="{}",
-                    usage={"total_tokens": 32},
-                )
             flash_calls.append(kwargs)
             return SimpleNamespace(
                 ok=True,
@@ -341,7 +328,8 @@ async def test_b2_study_chat_production_flash_wiring_read_only_load_and_observat
 
         async def complete(self, messages, *, on_content=None, **kwargs):
             sys_txt = "\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "system")
-            captured_sys.append(sys_txt)
+            all_txt = "\n".join(str(m.get("content", "")) for m in messages)
+            captured_sys.append((sys_txt, all_txt))
             reply_txt = "我们可以按 STAR 结构提炼异步调度器的租约围栏与幂等重放贡献。"
             if on_content:
                 await on_content(reply_txt)
@@ -405,7 +393,7 @@ async def test_b2_study_chat_production_flash_wiring_read_only_load_and_observat
     assert hr_trace["role"] == "resume"
     assert hr_trace["action"] == "project"
     assert trace.get("agent_role") == "resume"
-    assert "Behave as a resume adviser" in captured_sys[0]
+    assert captured_sys and "Behave as a resume adviser" in captured_sys[-1][1]
 
     rec = await db_session.scalar(
         select(DecisionRecord).where(DecisionRecord.id == hr_trace["decision_record_id"])

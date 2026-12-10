@@ -83,8 +83,8 @@ async def post_undo_config_audit(
     ws: Owner,
     principal: AuthenticatedPrincipal | None = Depends(get_workspace_principal),
 ):
-    is_owner, _account_id = _resolve_principal(ws, principal)
-    return await undo_config_audit(session, ws, audit_id, is_owner=is_owner)
+    is_owner, account_id = _resolve_principal(ws, principal)
+    return await undo_config_audit(session, ws, audit_id, is_owner=is_owner, account_id=account_id)
 
 
 @router.get("/settings/llm-runtime")

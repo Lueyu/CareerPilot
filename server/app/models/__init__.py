@@ -3,6 +3,7 @@ from app.db import Base  # noqa: F401
 from app.models.alert import AlertChannel, AlertCondition, AlertDelivery  # noqa: F401
 from app.models.api_rate_limit import ApiRateBucket  # noqa: F401
 from app.models.app_setting import AppSetting  # noqa: F401
+from app.models.authored_document import AuthoredDocument  # noqa: F401
 from app.models.assessment import (  # noqa: F401
     AnswerRevision,
     AssessmentJudgeCache,
@@ -89,7 +90,7 @@ from app.models.workspace import User, Workspace, WorkspaceMember  # noqa: F401
 from app.models.workspace_skill import WorkspaceSkill  # noqa: F401
 
 __all__ = [
-    "Base", "User", "Workspace", "WorkspaceMember", "WorkspaceSkill", "AppSetting",
+    "Base", "User", "Workspace", "WorkspaceMember", "WorkspaceSkill", "AppSetting", "AuthoredDocument",
     "Skill", "JobStandard", "JobStandardTarget", "SkillState",
     "Question", "ImportSession", "ImportItem", "RetestCriterionMapping",
     "Evidence", "Exam", "ExamQuestion", "ExamAnswer",

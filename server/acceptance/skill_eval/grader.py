@@ -32,8 +32,9 @@ from acceptance.skill_eval.schema import (  # noqa: E402
     sha256_text,
 )
 from acceptance.skill_eval.sut import run_nl_trigger_sut, run_skill_task_sut  # noqa: E402
-from app.domains.study.builtin_skills import get_skill_spec  # noqa: E402
-from app.domains.study.skill_trigger_spec import ALLOWED_SKILL_IDS  # noqa: E402
+from app.domains.study.builtin_skills import SKILL_SPECS_BY_ID, get_skill_spec  # noqa: E402
+
+ALLOWED_SKILL_IDS = tuple(SKILL_SPECS_BY_ID.keys())
 
 SKILL_EVAL_ROOT = Path(__file__).resolve().parent
 

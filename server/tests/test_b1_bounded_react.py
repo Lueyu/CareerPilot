@@ -24,33 +24,33 @@ from app.models.study_chat import StudyMessage, StudySession
 from app.models.study_notes import StudyNote, StudyNoteVersion
 from app.domains.study import chat as worker
 from app.ai.harness.loop import BoundedReActBudget, execute_single_agent_tool, run_bounded_react_loop
-from app.ai.harness.tools import AGENT_TOOLS_VERSION, READ_ONLY_TOOL_SPECS, AgentToolContext, AgentToolSpec, StrictToolArgs, agent_tools_prompt, get_agent_tool_registry, validate_tool_arguments
+from app.ai.harness.tools import AGENT_TOOLS_VERSION, AgentToolContext, AgentToolSpec, StrictToolArgs, agent_tools_prompt, get_agent_tool_registry, validate_tool_arguments
+from app.ai.harness.tools.generic import GENERIC_TOOL_SPECS
 from app.ai.llm.adapter import LLMCallResult, ToolCallItem
 from app.ai.rag.knowledge_indexer import delete_knowledge_document_index, ingest_knowledge_document_bytes
 from app.models import KnowledgeDocument
 
 
 def test_b1_five_read_only_tools_whitelist_and_idempotency():
-    names = [spec.name for spec in READ_ONLY_TOOL_SPECS]
-    assert names == [
-        "search_bank",
+    names = [spec.name for spec in GENERIC_TOOL_SPECS]
+    assert {
+        "describe_capabilities",
+        "get_settings",
+        "query_resources",
+        "get_resource",
         "search_knowledge",
-        "read_note",
-        "search_code",
-        "read_file_lines",
-        "get_user_memory",
-        "list_recent_exams",
-        "get_exam_detail",
-        "get_study_plan_status",
-        "get_competency_gaps",
-        "get_project_dossier",
-    ]
+        "web_search",
+        "code_list_tree",
+        "code_read_skeletons",
+        "code_read_slices",
+        "code_search_text",
+    } <= set(names)
     assert AGENT_TOOLS_VERSION == "k4-v2"
     for lang in ("zh-CN", "en"):
         for include_proj in (True, False):
             assert "search_knowledge" in agent_tools_prompt(lang, include_project_tools=include_proj)
-    for spec in READ_ONLY_TOOL_SPECS:
-        assert spec.side_effect_level == "READ_ONLY"
+    for spec in GENERIC_TOOL_SPECS:
+        assert spec.side_effect_level in ("READ_ONLY", "PROPOSAL_WRITE")
         schema = spec.to_openai_schema()
         assert schema["type"] == "function"
         assert schema["function"]["name"] == spec.name
@@ -73,30 +73,29 @@ def test_b1_five_read_only_tools_whitelist_and_idempotency():
         )
 
     ctx = AgentToolContext(workspace_id=7, session_id=11, message_id=19)
-    spec_bank = get_agent_tool_registry()["search_bank"]
-    parsed1, err1 = validate_tool_arguments(spec_bank, '{"query":"RRF 融合","limit":4}')
-    parsed2, err2 = validate_tool_arguments(spec_bank, '{"limit":4,"query":"RRF 融合"}')
+    spec_kb = get_agent_tool_registry()["search_knowledge"]
+    parsed1, err1 = validate_tool_arguments(spec_kb, '{"query":"RRF 融合","top_k":4}')
+    parsed2, err2 = validate_tool_arguments(spec_kb, '{"top_k":4,"query":"RRF 融合"}')
     assert err1 is None and err2 is None and parsed1 is not None and parsed2 is not None
-    assert spec_bank.compute_idempotency_key(ctx, parsed1) == spec_bank.compute_idempotency_key(ctx, parsed2)
+    assert spec_kb.compute_idempotency_key(ctx, parsed1) == spec_kb.compute_idempotency_key(ctx, parsed2)
 
-    _, bool_err = validate_tool_arguments(spec_bank, '{"query":"rag","limit":true}')
+    _, bool_err = validate_tool_arguments(spec_kb, '{"query":"rag","top_k":true}')
     assert bool_err is not None and bool_err["error_code"] == "invalid_tool_arguments"
 
-    _, nan_err = validate_tool_arguments(spec_bank, '{"query":"rag","limit":NaN}')
+    _, nan_err = validate_tool_arguments(spec_kb, '{"query":"rag","top_k":NaN}')
     assert nan_err is not None and nan_err["error_code"] == "malformed_json_arguments"
 
-    spec_lines = get_agent_tool_registry()["read_file_lines"]
-    for unsafe in ("../.env", "config/.env.local", "secrets/private_key.pem", "app/main.py\x00"):
-        _, path_err = validate_tool_arguments(spec_lines, json.dumps({"path": unsafe, "start_line": 1, "end_line": 10}))
-        assert path_err is not None and path_err["error_code"] == "invalid_tool_arguments"
-
-    _, span_err = validate_tool_arguments(spec_lines, '{"path":"app/worker.py","start_line":1,"end_line":200}')
+    spec_slices = get_agent_tool_registry()["code_read_slices"]
+    _, span_err = validate_tool_arguments(
+        spec_slices,
+        json.dumps({"slices": [{"path": "app/worker.py", "start_line": 1, "end_line": 200}]}),
+    )
     assert span_err is not None and span_err["error_code"] == "invalid_tool_arguments"
 
     spec_kb = get_agent_tool_registry(include_project_tools=False)["search_knowledge"]
     parsed_kb, err_kb = validate_tool_arguments(spec_kb, '{"query":"支付网关容灾","top_k":4}')
     assert err_kb is None and parsed_kb is not None
-    for bad_kb in ('{"query":"a","top_k":4}', '{"query":"valid query","top_k":9}', '{"query":"valid query","top_k":true}', '{"query":"valid query","extra":1}'):
+    for bad_kb in ('{"query":"","top_k":4}', '{"query":"valid query","top_k":99}', '{"query":"valid query","top_k":true}', '{"query":"valid query","extra":1}'):
         _, kb_err = validate_tool_arguments(spec_kb, bad_kb)
         assert kb_err is not None and kb_err["error_code"] == "invalid_tool_arguments"
 
@@ -211,54 +210,62 @@ async def test_b1_five_tools_execution_symlink_defense_and_workspace_isolation(
         db_session.add(mem)
         await db_session.commit()
 
+        from app.ai.harness.mcp import McpEvidenceClient
+
         factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
         ctx = AgentToolContext(workspace_id=test_workspace.id, project_id=proj.id)
         reg = get_agent_tool_registry(include_proposal_tools=False)
         budget = BoundedReActBudget()
+        mcp_client = McpEvidenceClient()
 
-        # 1. search_bank with source_kinds=['library_note'] pre-filters before limit
-        w_bank, s_bank, _ = await execute_single_agent_tool(
-            factory, ctx, tc_id="c1", tc_name="search_bank",
-            tc_arguments={"query": "HNSW efSearch RRF", "source_kinds": ["library_note"], "limit": 2},
+        # 1. Generic search_knowledge escapes `<` / `>` via source_json & isolates workspaces
+        w_kb, s_kb, _ = await execute_single_agent_tool(
+            factory, ctx, tc_id="c1", tc_name="search_knowledge",
+            tc_arguments={"query": "HNSW efSearch RRF", "scope": "notes", "top_k": 3},
             round_no=1, registry=reg, budget=budget,
         )
-        # Verify H3 source_json escapes `<` / `>` in raw wire content while json.loads decodes cleanly
-        assert "<system>" not in w_bank["content"] and "\\u003csystem\\u003e" in w_bank["content"]
-        bank_obs = json.loads(w_bank["content"])
-        assert s_bank.status == "ok" and bank_obs["returned"] >= 1
-        assert all(it["kind"] == "library_note" for it in bank_obs["items"])
-        assert all("TOP_SECRET_FOREIGN" not in json.dumps(it) for it in bank_obs["items"])
+        assert "<system>" not in w_kb["content"] and "\\u003csystem\\u003e" in w_kb["content"]
+        kb_obs = json.loads(w_kb["content"])
+        assert s_kb.status == "ok" and kb_obs["returned"] >= 1
+        assert all("TOP_SECRET_FOREIGN" not in json.dumps(it) for it in kb_obs["hits"])
 
-        # 2. read_note (own succeeds; foreign blocked!)
-        w_note, s_note, _ = await execute_single_agent_tool(
-            factory, ctx, tc_id="c2", tc_name="read_note",
-            tc_arguments={"note_id": own_note.id, "offset_chars": 0, "max_chars": 300},
-            round_no=1, registry=reg, budget=budget,
+        bank_obs = await mcp_client.call_evidence_tool(
+            db_session, ctx, "search_bank",
+            {"query": "HNSW efSearch RRF", "source_kinds": ["library_note"], "limit": 2},
+            transport_mode="memory",
         )
-        assert s_note.status == "ok" and "efSearch" in json.loads(w_note["content"])["content"]
+        assert bank_obs["ok"] is True and bank_obs["returned"] >= 1
 
-        w_for, s_for, _ = await execute_single_agent_tool(
-            factory, ctx, tc_id="c3", tc_name="read_note",
-            tc_arguments={"note_id": foreign_note.id}, round_no=1, registry=reg, budget=budget,
+        # 2. MCP read_note (own succeeds; foreign blocked!)
+        note_obs = await mcp_client.call_evidence_tool(
+            db_session, ctx, "read_note",
+            {"note_id": own_note.id, "offset_chars": 0, "max_chars": 300},
+            transport_mode="memory",
         )
-        assert s_for.status == "error" and json.loads(w_for["content"])["error_code"] == "note_not_found"
+        assert note_obs["ok"] is True and "efSearch" in note_obs["content"]
 
-        # 3. search_code returns verified snapshot code evidence (`returned >= 1`)
-        w_code, s_code, _ = await execute_single_agent_tool(
-            factory, ctx, tc_id="c4", tc_name="search_code",
-            tc_arguments={"query": "verify_target"}, round_no=1, registry=reg, budget=budget,
+        for_obs = await mcp_client.call_evidence_tool(
+            db_session, ctx, "read_note",
+            {"note_id": foreign_note.id},
+            transport_mode="memory",
         )
-        code_obs = json.loads(w_code["content"])
-        assert s_code.status == "ok" and code_obs["returned"] >= 1
+        assert for_obs["ok"] is False and for_obs["error_code"] == "note_not_found"
 
-        # 4. read_file_lines redacts BOTH sk-* and Bearer/JWT tokens identically to study_project_evidence
-        w_lines, s_lines, _ = await execute_single_agent_tool(
-            factory, ctx, tc_id="c5", tc_name="read_file_lines",
-            tc_arguments={"path": "server/gateway/egress.py", "start_line": 1, "end_line": 5},
-            round_no=1, registry=reg, budget=budget,
+        # 3. MCP search_code returns verified snapshot code evidence (`returned >= 1`)
+        code_obs = await mcp_client.call_evidence_tool(
+            db_session, ctx, "search_code",
+            {"query": "verify_target", "project_id": proj.id},
+            transport_mode="memory",
         )
-        lines_obs = json.loads(w_lines["content"])
-        assert s_lines.status == "ok"
+        assert code_obs["ok"] is True and code_obs["returned"] >= 1
+
+        # 4. MCP read_file_lines redacts BOTH sk-* and Bearer/JWT tokens identically
+        lines_obs = await mcp_client.call_evidence_tool(
+            db_session, ctx, "read_file_lines",
+            {"path": "server/gateway/egress.py", "start_line": 1, "end_line": 5, "project_id": proj.id},
+            transport_mode="memory",
+        )
+        assert lines_obs["ok"] is True
         assert "verify_target" in lines_obs["content"]
         assert "sk-1234567890abcdefghijklmnop" not in lines_obs["content"]
         assert "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" not in lines_obs["content"]
@@ -274,29 +281,28 @@ async def test_b1_five_tools_execution_symlink_defense_and_workspace_isolation(
             os.symlink(env_secret, link_path)
             symlink_created = True
         except OSError:
-            # Windows without Developer Mode symlink privilege: skip symlink creation cleanly
             symlink_created = False
         if symlink_created:
             monkeypatch.setenv(
                 "STUDY_PROJECT_ROOTS",
                 json.dumps({f"{test_workspace.id}:{proj.id}": str(repo_dir)}),
             )
-            w_sym, s_sym, _ = await execute_single_agent_tool(
-                factory, ctx, tc_id="c5-sym", tc_name="read_file_lines",
-                tc_arguments={"path": "src/ref.py", "start_line": 1, "end_line": 5},
-                round_no=1, registry=reg, budget=budget,
+            sym_obs = await mcp_client.call_evidence_tool(
+                db_session, ctx, "read_file_lines",
+                {"path": "src/ref.py", "start_line": 1, "end_line": 5, "project_id": proj.id},
+                transport_mode="memory",
             )
-            assert s_sym.status == "error"
-            assert "super_secret_123" not in w_sym["content"]
+            assert sym_obs["ok"] is False
+            assert "super_secret_123" not in json.dumps(sym_obs)
             monkeypatch.delenv("STUDY_PROJECT_ROOTS", raising=False)
 
-        # 5. get_user_memory
-        w_mem, s_mem, _ = await execute_single_agent_tool(
-            factory, ctx, tc_id="c6", tc_name="get_user_memory",
-            tc_arguments={"query": "Agent 工具幂等", "limit": 5}, round_no=1, registry=reg, budget=budget,
+        # 5. MCP get_user_memory
+        mem_obs = await mcp_client.call_evidence_tool(
+            db_session, ctx, "get_user_memory",
+            {"query": "Agent 工具幂等", "limit": 5},
+            transport_mode="memory",
         )
-        mem_obs = json.loads(w_mem["content"])
-        assert s_mem.status == "ok" and any("有界 ReAct" in m["content"] for m in mem_obs["items"])
+        assert mem_obs["ok"] is True and any("有界 ReAct" in m["content"] for m in mem_obs["items"])
     finally:
         await db_session.execute(delete(Workspace).where(Workspace.id == foreign_ws.id))
         await db_session.commit()
@@ -316,9 +322,9 @@ async def test_b1_error_self_healing_observation_masking_and_triple_budgets(db_s
             # Emit transitional text WITH finish_reason="stop" + tool_calls (Gemini/Qwen relay behavior!)
             return LLMCallResult(
                 ok=True,
-                content="我先改用合法参数查询记忆：",
+                content="我先改用合法参数查询能力目录：",
                 finish_reason="stop",
-                tool_calls=(ToolCallItem(id="tc2", name="get_user_memory", arguments='{"query":"RRF","limit":5}'),),
+                tool_calls=(ToolCallItem(id="tc2", name="describe_capabilities", arguments='{"scope":"all"}'),),
                 usage={"total_tokens": 300},
             )
         if round_no == 2:
@@ -326,7 +332,7 @@ async def test_b1_error_self_healing_observation_masking_and_triple_budgets(db_s
                 ok=True,
                 content="",
                 finish_reason="tool_calls",
-                tool_calls=(ToolCallItem(id="tc3", name="search_bank", arguments='{"query":"HNSW","limit":3}'),),
+                tool_calls=(ToolCallItem(id="tc3", name="search_knowledge", arguments='{"query":"HNSW","top_k":3}'),),
                 usage={"total_tokens": 350},
             )
         tool_msgs = [m for m in msgs if m["role"] == "tool"]
@@ -340,15 +346,12 @@ async def test_b1_error_self_healing_observation_masking_and_triple_budgets(db_s
         tool_calls=(
             ToolCallItem(
                 id="tc1",
-                name="read_file_lines",
+                name="search_knowledge",
                 arguments=json.dumps({
-                    "path": "../secret/.env",
-                    "start_line": 50,
-                    "end_line": 10,
+                    "query": "",
+                    "top_k": 99,
                     "extra_bad_1": "x",
                     "extra_bad_2": "y",
-                    "extra_bad_3": "z",
-                    "extra_bad_4": "w",
                 }),
             ),
         ),
@@ -357,7 +360,7 @@ async def test_b1_error_self_healing_observation_masking_and_triple_budgets(db_s
     outcome_a = await run_bounded_react_loop(
         initial_result=initial_bad,
         base_messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "q"}],
-        tools=[s.to_openai_schema() for s in READ_ONLY_TOOL_SPECS],
+        tools=[s.to_openai_schema() for s in GENERIC_TOOL_SPECS],
         llm_caller=self_heal_caller,
         session_factory=factory,
         ctx=ctx,
@@ -379,11 +382,11 @@ async def test_b1_error_self_healing_observation_masking_and_triple_budgets(db_s
             ok=True,
             content="",
             finish_reason="tool_calls",
-            tool_calls=(ToolCallItem(id="nu-1", name="get_user_memory", arguments='{"query":"loop"}'),),
+            tool_calls=(ToolCallItem(id="nu-1", name="search_knowledge", arguments='{"query":"loop"}'),),
             usage=None,
         ),
         base_messages=[{"role": "user", "content": "long prompt " * 80}],
-        tools=[s.to_openai_schema() for s in READ_ONLY_TOOL_SPECS],
+        tools=[s.to_openai_schema() for s in GENERIC_TOOL_SPECS],
         llm_caller=no_usage_caller,
         session_factory=factory,
         ctx=ctx,
@@ -399,12 +402,13 @@ async def test_b1_error_self_healing_observation_masking_and_triple_budgets(db_s
         infinite_choices.append(tool_choice)
         if tool_choice == "none":
             return LLMCallResult(ok=True, content="达到 5 轮硬上限后收敛总结。", finish_reason="stop", usage={"total_tokens": 100})
-        tool_name = "get_user_memory" if round_no < 3 else "search_bank"
+        tool_name = "describe_capabilities" if round_no < 3 else "search_knowledge"
+        arg_json = json.dumps({"query": f"loop-{round_no}"}) if tool_name == "search_knowledge" else json.dumps({"query": f"cap-{round_no}"})
         return LLMCallResult(
             ok=True,
             content="",
             finish_reason="tool_calls",
-            tool_calls=(ToolCallItem(id=f"loop-{round_no}", name=tool_name, arguments=json.dumps({"query": f"loop-{round_no}"})),),
+            tool_calls=(ToolCallItem(id=f"loop-{round_no}", name=tool_name, arguments=arg_json),),
             usage={"total_tokens": 100},
         )
 
@@ -413,11 +417,11 @@ async def test_b1_error_self_healing_observation_masking_and_triple_budgets(db_s
             ok=True,
             content="",
             finish_reason="tool_calls",
-            tool_calls=(ToolCallItem(id="loop-0", name="get_user_memory", arguments='{"query":"loop-0"}'),),
+            tool_calls=(ToolCallItem(id="loop-0", name="describe_capabilities", arguments='{"query":"loop-0"}'),),
             usage={"total_tokens": 100},
         ),
         base_messages=[{"role": "user", "content": "loop forever"}],
-        tools=[s.to_openai_schema() for s in READ_ONLY_TOOL_SPECS],
+        tools=[s.to_openai_schema() for s in GENERIC_TOOL_SPECS],
         llm_caller=runaway_caller,
         session_factory=factory,
         ctx=ctx,
@@ -438,7 +442,7 @@ async def test_b1_error_self_healing_observation_masking_and_triple_budgets(db_s
             ok=True,
             content="",
             finish_reason="tool_calls",
-            tool_calls=(ToolCallItem(id=f"dup-{round_no}", name="get_user_memory", arguments='{"query":"loop"}'),),
+            tool_calls=(ToolCallItem(id=f"dup-{round_no}", name="search_knowledge", arguments='{"query":"loop"}'),),
             usage={"total_tokens": 80},
         )
 
@@ -447,11 +451,11 @@ async def test_b1_error_self_healing_observation_masking_and_triple_budgets(db_s
             ok=True,
             content="",
             finish_reason="tool_calls",
-            tool_calls=(ToolCallItem(id="dup-0", name="get_user_memory", arguments='{"query":"loop"}'),),
+            tool_calls=(ToolCallItem(id="dup-0", name="search_knowledge", arguments='{"query":"loop"}'),),
             usage={"total_tokens": 80},
         ),
         base_messages=[{"role": "user", "content": "loop same"}],
-        tools=[s.to_openai_schema() for s in READ_ONLY_TOOL_SPECS],
+        tools=[s.to_openai_schema() for s in GENERIC_TOOL_SPECS],
         llm_caller=dup_caller,
         session_factory=factory,
         ctx=ctx,
@@ -508,8 +512,8 @@ async def test_b1_study_chat_end_to_end_and_interview_workflow_isolation(monkeyp
                     tool_calls=(
                         ToolCallItem(
                             id="react-1",
-                            name="search_bank",
-                            arguments=json.dumps({"query": "Outbox 事务发件箱", "source_kinds": ["library_note"], "limit": 3}, ensure_ascii=False),
+                            name="search_knowledge",
+                            arguments=json.dumps({"query": "Outbox 事务发件箱", "scope": "notes", "top_k": 3}, ensure_ascii=False),
                         ),
                     ),
                     usage={"prompt_tokens": 300, "completion_tokens": 50, "total_tokens": 350},
@@ -522,8 +526,8 @@ async def test_b1_study_chat_end_to_end_and_interview_workflow_isolation(monkeyp
                     tool_calls=(
                         ToolCallItem(
                             id="react-2",
-                            name="read_note",
-                            arguments=json.dumps({"note_id": note.id, "offset_chars": 0, "max_chars": 500}),
+                            name="describe_capabilities",
+                            arguments=json.dumps({"scope": "all"}),
                         ),
                     ),
                     usage={"prompt_tokens": 420, "completion_tokens": 45, "total_tokens": 465},
@@ -557,9 +561,12 @@ async def test_b1_study_chat_end_to_end_and_interview_workflow_isolation(monkeyp
     assert react_trace["rounds_used"] == 2
     assert react_trace["tool_calls_executed"] == 2
     assert react_trace["stop_reason"] == "completed"
-    assert [s["tool"] for s in react_trace["steps"]] == ["search_bank", "read_note"]
+    assert [s["tool"] for s in react_trace["steps"]] == ["search_knowledge", "describe_capabilities"]
+    first_turn_tools = seen_tools_per_turn[0]
+    assert first_turn_tools is not None and len(first_turn_tools) >= 11
 
-    # Explicit workflow isolation assertion: interview action NEVER exposes agent/visual tools
+    # Explicit workflow isolation + constant session toolset assertion:
+    # `action="interview"` keeps byte-identical tool schemas for KV-Cache while never entering mock workflow mode.
     seen_tools_per_turn.clear()
     step_idx["n"] = 99
     sent_iv = await api.send(
@@ -570,7 +577,10 @@ async def test_b1_study_chat_end_to_end_and_interview_workflow_isolation(monkeyp
         test_workspace,
     )
     await worker.generate_reply(sent_iv["assistant_message_id"], 1)
-    assert seen_tools_per_turn == [None]
+    assert seen_tools_per_turn == [first_turn_tools]
+    row_iv = await db_session.scalar(select(StudyMessage).where(StudyMessage.id == sent_iv["assistant_message_id"]))
+    assert row_iv is not None and row_iv.status == "completed"
+    assert ((row_iv.coach or {}).get("trace") or {}).get("conditional_workflow") is None
 
 
 @pytest.mark.asyncio

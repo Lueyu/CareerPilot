@@ -428,34 +428,3 @@ async def test_remote_rag_enforces_outbound_ssrf_policy() -> None:
     with pytest.raises(RemoteRagUnavailableError, match="outbound policy"):
         rr.rerank_sync("q", ["doc"])
 
-
-@pytest.mark.asyncio
-async def test_skill_trigger_escalates_to_flash_without_local_onnx(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.domains.study import skill_trigger as st_mod
-
-    st_mod.clear_skill_trigger_cache()
-
-    class _FakeSkillFlash:
-        async def complete_structured(self, *_a, **_kw):
-            return SimpleNamespace(
-                ok=True,
-                parsed=st_mod.FlashSkillTriggerClassification(
-                    skill_id="star",
-                    confidence=0.91,
-                    rationale="User wants STAR polish for project story.",
-                ),
-            )
-
-    dec = await st_mod.resolve_nl_skill_trigger(
-        "帮我把这段上线排障过程润色得更有条理一点",
-        flash_llm_config={
-            "provider": "openai",
-            "api_key": "sk-test",
-            "base_url": "https://gateway.invalid/v1",
-            "model": "deepseek-v4-flash",
-        },
-        use_cache=False,
-        adapter_factory=_FakeSkillFlash,
-    )
-    assert dec.skill_id == "star"
-    assert dec.tier_used == "flash_llm"

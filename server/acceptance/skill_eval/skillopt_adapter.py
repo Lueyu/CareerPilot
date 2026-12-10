@@ -50,8 +50,9 @@ from acceptance.skill_eval.schema import (
     resolve_eval_llm_configs,
 )
 from acceptance.skill_eval.sut import run_skill_task_sut
-from app.domains.study.builtin_skills import get_skill_spec
-from app.domains.study.skill_trigger_spec import ALLOWED_SKILL_IDS
+from app.domains.study.builtin_skills import SKILL_SPECS_BY_ID, get_skill_spec
+
+ALLOWED_SKILL_IDS = tuple(SKILL_SPECS_BY_ID.keys())
 
 SKILL_EVAL_ROOT = Path(__file__).resolve().parent
 

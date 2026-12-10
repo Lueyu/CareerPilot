@@ -226,8 +226,8 @@ def test_honest_prompt_assembly_snapshot_matches_wire_messages_and_kv_prefix_sta
     dossier_payload = {"project": "InterviewBuddy", "summary": "FastAPI + pgvector + ReAct Agent 架构"}
     selected = SimpleNamespace(config={"provider": "openai", "model": "deepseek-v4-flash"})
     tools = [
-        {"type": "function", "function": {"name": "get_study_plan_status", "description": "Read plan", "parameters": {"type": "object", "properties": {}}}},
-        {"type": "function", "function": {"name": "search_bank", "description": "Search bank", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "query_resources", "description": "Read plan/resources", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "search_knowledge", "description": "Search knowledge/bank", "parameters": {"type": "object", "properties": {}}}},
     ]
 
     # 1. Single-question turn -> skips study_plan & project_dossier absent from request_data, reflects real wire tokens
@@ -269,7 +269,7 @@ def test_honest_prompt_assembly_snapshot_matches_wire_messages_and_kv_prefix_sta
     assert "project_dossier" in skipped_kinds and skipped_kinds["project_dossier"]["saved_tokens"] > 0
     injected_kinds = {b["kind"] for b in snap_single["layer1_injected"]}
     assert {"explicit_context", "semantic_memory"} <= injected_kinds
-    assert snap_single["layer2_available_tools"] == ["get_study_plan_status", "search_bank"]
+    assert snap_single["layer2_available_tools"] == ["query_resources", "search_knowledge"]
 
     # 2. Planning turn with identical real system+tools prefix -> byte-identical prefix_sha256 & prefix_cache_tokens
     trace_plan: dict = {"agent_role": "coach"}
@@ -299,7 +299,7 @@ def test_honest_prompt_assembly_snapshot_matches_wire_messages_and_kv_prefix_sta
 
 
 @pytest.mark.asyncio
-async def test_pressure_deterministic_routing_and_v5_coach_tools(db_session, test_workspace):
+async def test_pressure_deterministic_routing_and_v5_coach_tools(monkeypatch, db_session, test_workspace):
     from app.domains.study.builtin_skills import match_pressure_control_intent
 
     m_open = match_pressure_control_intent("调整面试官压力挡位")
@@ -314,15 +314,16 @@ async def test_pressure_deterministic_routing_and_v5_coach_tools(db_session, tes
     assert match_pressure_control_intent("请解释一下 Raft 共识算法") is None
 
     registry = get_agent_tool_registry(include_proposal_tools=True)
-    expected_tools = {
+    for removed in (
         "get_study_plan_status",
         "get_competency_gaps",
         "get_project_dossier",
         "adjust_interviewer_pressure",
         "upsert_study_plan",
         "manage_target_jd",
-    }
-    assert expected_tools <= set(registry.keys())
+    ):
+        assert removed not in registry
+    assert {"get_settings", "propose_settings_patch", "query_resources", "propose_resource_change"} <= set(registry.keys())
 
     study_sess = StudySession(workspace_id=test_workspace.id, title="Pressure Test", context={})
     proj = Project(
@@ -335,41 +336,120 @@ async def test_pressure_deterministic_routing_and_v5_coach_tools(db_session, tes
     )
     db_session.add_all([study_sess, proj])
     await db_session.flush()
-    ctx = AgentToolContext(workspace_id=test_workspace.id, session_id=study_sess.id)
+    ctx = AgentToolContext(workspace_id=test_workspace.id, session_id=study_sess.id, is_owner=True, channel="web")
 
-    # 1. adjust_interviewer_pressure
-    p_spec = registry["adjust_interviewer_pressure"]
-    p_out = await p_spec.handler(db_session, ctx, p_spec.args_model.model_validate({"mode": "stress", "allow_interrupt": True}))
-    assert p_out["status"] == "ok" and p_out["ui_widget"] == "pressure_control"
-    assert p_out["mode"] == "stress" and p_out["allow_interrupt"] is True
-    assert study_sess.context["interviewer_pressure"] == {"mode": "stress", "allow_interrupt": True}
+    from pydantic import BaseModel
+    from app.ai.harness.contracts import CapabilityPlugin, OpSpec, ResourceKind, SettingSpec
+    from app.ai.harness.registry import bootstrap as reg_bootstrap, get_harness_registry
 
-    # 2. upsert_study_plan + get_study_plan_status
-    target_day = (date.today() + timedelta(days=30)).isoformat()
-    u_spec = registry["upsert_study_plan"]
-    u_out = await u_spec.handler(
-        db_session, ctx, u_spec.args_model.model_validate({"deadline": target_day, "daily_minutes": 90, "focus_domains": ["rag", "eval"]})
-    )
-    assert u_out["status"] == "ok" and u_out["deadline"] == target_day and u_out["daily_minutes"] == 90
+    class _PlanArgs(BaseModel):
+        deadline: str
+        daily_minutes: int
+        focus_domains: list[str]
 
-    s_spec = registry["get_study_plan_status"]
-    s_out = await s_spec.handler(db_session, ctx, s_spec.args_model.model_validate({"include_upcoming_days": 5}))
-    assert s_out["status"] == "ok" and s_out["deadline"] == target_day and s_out["focus_domains"] == ["rag", "eval"]
+    class _ProjectItem(BaseModel):
+        id: int
+        name: str
 
-    # 3. manage_target_jd + get_competency_gaps + get_project_dossier
-    jd_spec = registry["manage_target_jd"]
-    jd_out = await jd_spec.handler(
-        db_session, ctx, jd_spec.args_model.model_validate({"action": "synthesize", "role": "AI Agent 工程师", "level": "P6"})
-    )
-    assert jd_out["status"] == "ok" and jd_out["source_type"] == "ai_synthesized"
+    saved_plan: dict = {}
 
-    gap_spec = registry["get_competency_gaps"]
-    gap_out = await gap_spec.handler(db_session, ctx, gap_spec.args_model.model_validate({"limit": 4}))
-    assert gap_out["status"] == "ok" and gap_out["total_domains"] >= 1
+    async def _set_pressure(sess, tool_ctx, value):
+        row = await sess.get(StudySession, tool_ctx.session_id)
+        before = dict((row.context or {}).get("interviewer_pressure") or {})
+        row.context = {**(row.context or {}), "interviewer_pressure": value}
+        await sess.flush()
+        return {"before": before, "after": value, "value": value, "summary": "更新压力档位"}
 
-    dos_spec = registry["get_project_dossier"]
-    dos_out = await dos_spec.handler(db_session, ctx, dos_spec.args_model.model_validate({"query": "InterviewBuddy"}))
-    assert dos_out["status"] == "ok" and dos_out["count"] == 1 and dos_out["dossiers"][0]["name"] == "InterviewBuddy"
+    async def _get_pressure(sess, tool_ctx):
+        row = await sess.get(StudySession, tool_ctx.session_id)
+        return (row.context or {}).get("interviewer_pressure") or {"mode": "normal", "allow_interrupt": False}
+
+    async def _upsert_plan(_sess, _tool_ctx, params):
+        saved_plan.update(params.model_dump())
+        return {"status": "ok", **saved_plan}
+
+    async def _list_projects(sess, tool_ctx, filters=None, limit=20):
+        rows = (await sess.scalars(select(Project).where(Project.workspace_id == tool_ctx.workspace_id))).all()
+        q = str((filters or {}).get("query") or "").lower()
+        return [{"id": r.id, "name": r.name} for r in rows if not q or q in r.name.lower()][:limit]
+
+    async def _list_plan(*_a, **_kw):
+        return [dict(saved_plan)] if saved_plan else []
+
+    async def _get_none(*_a, **_kw):
+        return None
+
+    hreg = get_harness_registry()
+    hreg.clear()
+    monkeypatch.setattr(reg_bootstrap, "_PLUGINS_BOOTSTRAPPED", True)
+    try:
+        hreg.register_plugin(
+            CapabilityPlugin(
+                id="test_v5_coach_plugin",
+                description="Fixture plugin for generic v5 coach tools.",
+                settings=(
+                    SettingSpec(
+                        path="study.interviewer_pressure",
+                        scope="session",
+                        value_model=dict,
+                        description="Interviewer pressure setting",
+                        risk="T1",
+                        getter=_get_pressure,
+                        setter=_set_pressure,
+                    ),
+                ),
+                resources=(
+                    ResourceKind(
+                        kind="study_plan",
+                        description="Study Plan",
+                        item_model=_PlanArgs,
+                        list_handler=_list_plan,
+                        get_handler=_get_none,
+                        ops={"upsert": OpSpec(name="upsert", args_model=_PlanArgs, risk="T1", handler=_upsert_plan)},
+                    ),
+                    ResourceKind(
+                        kind="project",
+                        description="Workspace Projects",
+                        item_model=_ProjectItem,
+                        list_handler=_list_projects,
+                        get_handler=_get_none,
+                        readonly=True,
+                    ),
+                ),
+            )
+        )
+
+        # 1. Generic propose_settings_patch updates StudySession interviewer_pressure
+        p_spec = registry["propose_settings_patch"]
+        p_out = await p_spec.handler(
+            db_session,
+            ctx,
+            p_spec.args_model.model_validate({"path": "study.interviewer_pressure", "value": {"mode": "stress", "allow_interrupt": True}}),
+        )
+        assert p_out["status"] == "applied" and study_sess.context["interviewer_pressure"] == {"mode": "stress", "allow_interrupt": True}
+
+        # 2. Generic propose_resource_change + query_resources for study_plan
+        target_day = (date.today() + timedelta(days=30)).isoformat()
+        rc_spec = registry["propose_resource_change"]
+        u_out = await rc_spec.handler(
+            db_session,
+            ctx,
+            rc_spec.args_model.model_validate(
+                {"kind": "study_plan", "op": "upsert", "params": {"deadline": target_day, "daily_minutes": 90, "focus_domains": ["rag", "eval"]}}
+            ),
+        )
+        assert u_out["status"] == "applied"
+        q_spec = registry["query_resources"]
+        s_out = await q_spec.handler(db_session, ctx, q_spec.args_model.model_validate({"kind": "study_plan"}))
+        assert s_out["status"] == "ok" and s_out["items"][0]["deadline"] == target_day
+
+        # 3. Generic query_resources for project dossier
+        dos_out = await q_spec.handler(
+            db_session, ctx, q_spec.args_model.model_validate({"kind": "project", "filters": {"query": "InterviewBuddy"}})
+        )
+        assert dos_out["status"] == "ok" and dos_out["count"] == 1 and dos_out["items"][0]["name"] == "InterviewBuddy"
+    finally:
+        hreg.clear()
 
 
 @pytest.mark.asyncio

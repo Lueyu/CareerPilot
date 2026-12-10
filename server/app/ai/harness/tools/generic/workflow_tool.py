@@ -1,0 +1,160 @@
+"""Generic workflow dispatch tool (`run_workflow`) gated by PolicyEngine."""
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import Field, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.harness.policy import PolicyEngine
+from app.ai.harness.registry.settings import describe_type_schema
+from app.ai.harness.tools.generic.errors import (
+    build_deny_response,
+    build_policy_principal,
+    build_runtime_capabilities,
+    build_secret_form_response,
+    contains_raw_secret,
+    persist_policy_proposal,
+    resolve_harness_registry,
+    resolve_pack_contract,
+    summarize_value,
+    teaching_error,
+    write_config_audit_log,
+)
+from app.ai.harness.tools.registry import AgentToolContext, AgentToolSpec, StrictToolArgs
+
+
+class RunWorkflowArgs(StrictToolArgs):
+    workflow: str = Field(min_length=1, max_length=64, description="Registered WorkflowSpec name (e.g. mock, grill, import, exam, project_deep_dive).")
+    action: str = Field(min_length=1, max_length=64, description="Action declared on WorkflowSpec.actions.")
+    params: dict[str, Any] = Field(default_factory=dict, description="Typed action parameters matching OpSpec.args_model.")
+
+
+async def run_workflow_tool(
+    session: AsyncSession,
+    ctx: AgentToolContext,
+    args: RunWorkflowArgs,
+) -> dict[str, Any]:
+    reg = resolve_harness_registry()
+    wf = reg.workflows.get(args.workflow)
+    if wf is None:
+        return teaching_error(
+            "UNKNOWN_WORKFLOW",
+            f"未知工作流：{args.workflow!r}",
+            expected_schema={"workflow": list(reg.workflows.names()), "action": "string", "params": "object"},
+            suggestions=list(reg.workflows.names()),
+        )
+
+    op = wf.actions.get(args.action)
+    if op is None:
+        return teaching_error(
+            "UNKNOWN_WORKFLOW_ACTION",
+            f"工作流 {wf.name!r} 不支持动作 {args.action!r}",
+            expected_schema={"workflow": wf.name, "action": list(wf.actions.keys()), "params": "object"},
+            suggestions=list(wf.actions.keys()),
+        )
+
+    try:
+        parsed_params = op.args_model.model_validate(args.params)
+    except ValidationError as exc:
+        return teaching_error(
+            "INVALID_WORKFLOW_PARAMS",
+            f"{wf.name}.{op.name} 参数校验失败：{exc.errors()[0].get('msg', 'invalid')}",
+            expected_schema=describe_type_schema(op.args_model),
+            suggestions=[f"检查 {op.args_model.__name__} 参数字段"],
+        )
+
+    dumped_params = parsed_params.model_dump(mode="json")
+    if not op.secret and contains_raw_secret(dumped_params):
+        return teaching_error(
+            "RAW_SECRET_REJECTED",
+            "检测到明文密钥或 Token，工作流参数严禁携带明文密钥。",
+            suggestions=[op.ui_navigate or "/settings"],
+        )
+
+    principal = build_policy_principal(ctx)
+    runtime = build_runtime_capabilities(ctx)
+    pack = resolve_pack_contract(ctx)
+    decision = PolicyEngine().decide(principal, runtime, pack, (wf, op), payload=dumped_params)
+
+    if decision.kind == "deny":
+        return build_deny_response(decision, expected_schema=describe_type_schema(op.args_model))
+    if decision.kind == "secret_form":
+        return build_secret_form_response(
+            decision,
+            setting_path=f"{wf.name}.{op.name}",
+            default_nav=op.ui_navigate or "/settings",
+        )
+    if decision.kind in ("hitl", "confirm_phrase"):
+        diff_fields = [
+            {"label": k, "before": "—", "after": summarize_value(v)}
+            for k, v in list(dumped_params.items())[:6]
+        ]
+        return await persist_policy_proposal(
+            session,
+            ctx=ctx,
+            tool_name="run_workflow",
+            decision=decision,
+            title=f"{wf.name}.{op.name}",
+            summary=op.description or f"执行工作流 {wf.name}.{op.name}",
+            arguments={"workflow": wf.name, "action": op.name, "params": dumped_params},
+            diff_fields=diff_fields,
+            required_role=op.required_role,
+            extra_meta={"workflow": wf.name, "workflow_action": op.name},
+        )
+
+    raw_res = await op.handler(session, ctx, parsed_params)
+    res_dict = dict(raw_res) if isinstance(raw_res, dict) else {"result": raw_res}
+    client_effects = (
+        [e for e in res_dict.get("client_effects", []) if isinstance(e, dict)]
+        if isinstance(res_dict.get("client_effects"), list)
+        else []
+    )
+    if isinstance(res_dict.get("_client_effects"), list):
+        client_effects.extend(e for e in res_dict["_client_effects"] if isinstance(e, dict) and e not in client_effects)
+
+    audit_id: int | None = None
+    if op.undo is not None:
+        before_data = res_dict.get("before") if isinstance(res_dict.get("before"), dict) else dumped_params
+        after_data = res_dict.get("after") if isinstance(res_dict.get("after"), dict) else dumped_params
+        audit_row = await write_config_audit_log(
+            session,
+            ctx=ctx,
+            domain=wf.name,
+            action=f"{wf.name}.{op.name}",
+            summary=str(res_dict.get("summary") or op.description or f"{wf.name}.{op.name}"),
+            risk_tier=decision.risk_tier,
+            target_ref=str(res_dict.get("target_ref") or f"{wf.name}:{op.name}"),
+            before={
+                "_undo_kind": "workflow_op",
+                "_workflow": wf.name,
+                "_action": op.name,
+                "before": before_data,
+            },
+            after=after_data,
+            undo_supported=True,
+        )
+        audit_id = audit_row.id
+
+    out: dict[str, Any] = {
+        "ok": bool(res_dict.get("ok", True)),
+        "status": str(res_dict.get("status") or ("ok" if res_dict.get("ok", True) else "error")),
+        "workflow": wf.name,
+        "action": op.name,
+        **{k: v for k, v in res_dict.items() if k not in ("ok", "status", "_client_effects")},
+    }
+    if audit_id is not None:
+        out["audit_id"] = audit_id
+        out["undo_supported"] = True
+    if client_effects:
+        out["_client_effects"] = client_effects
+    return out
+
+
+RUN_WORKFLOW_SPEC = AgentToolSpec(
+    name="run_workflow",
+    description="Start or advance a deterministic domain workflow (mock, grill, import, exam, project_deep_dive) via PolicyEngine.",
+    args_model=RunWorkflowArgs,
+    side_effect_level="PROPOSAL_WRITE",
+    handler=run_workflow_tool,
+)

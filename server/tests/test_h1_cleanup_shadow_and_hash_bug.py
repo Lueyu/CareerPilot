@@ -55,7 +55,7 @@ def test_honest_prompt_assembly_snapshot_exact_wire_accounting():
         {
             "type": "function",
             "function": {
-                "name": "search_code",
+                "name": "code_search_text",
                 "description": "Search indexed code.",
                 "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
             },
@@ -77,7 +77,7 @@ def test_honest_prompt_assembly_snapshot_exact_wire_accounting():
     assert sum(b["tokens"] for b in snap["layer0_blocks"]) == snap["prefix_cache_tokens"]
     assert [b["kind"] for b in snap["layer0_blocks"]] == ["base_system_prompt", "core_identity_rules", "tool_schemas"]
     assert snap["active_tool_count"] == 1
-    assert snap["layer2_available_tools"] == ["search_code"]
+    assert snap["layer2_available_tools"] == ["code_search_text"]
 
 
 def test_routing_policy_has_no_duplicate_role_map_and_preserves_project_followup():

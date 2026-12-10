@@ -5,6 +5,7 @@ from app.ai.harness.routing.router import (
     RouteDecisionCache,
     align_decision_with_effective_turn,
     clear_route_decision_cache,
+    format_router_tail_hint,
     route_hybrid_intent,
 )
 from app.ai.harness.routing.spec_loader import (
@@ -43,6 +44,7 @@ __all__ = [
     "_SEMANTIC_PROTOTYPES",
     "align_decision_with_effective_turn",
     "clear_route_decision_cache",
+    "format_router_tail_hint",
     "load_shared_intent_spec",
     "parse_prompt_shared",
     "record_routing_decision",

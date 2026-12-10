@@ -39,10 +39,12 @@ from app.ai.harness.loop.react_helpers import (
     _estimate_turn_tokens,
     _extract_allowed_tool_names,
     _extract_visual_dedup_key,
+    _is_readonly_unlock_blocked,
     _normalize_visual_title,
     _sanitize_tool_call_wire,
     _strip_transient_reasoning,
     execute_single_agent_tool,
+    execute_visual_render_call,
 )
 from app.ai.harness.tools import (
     AgentToolContext,
@@ -124,6 +126,7 @@ async def run_bounded_react_loop(
     tool_name_counts: dict[str, int] = {}
     visual_schema_errors_by_tool: dict[str, int] = {}
     visual_round_prose_parts: list[str] = []
+    readonly_violation_seen = False
     stop_reason = "completed"
 
     while current_result.ok and current_result.tool_calls:
@@ -198,9 +201,15 @@ async def run_bounded_react_loop(
                         on_step=on_step,
                     )
                     continue
-                if allow_visual_tools and visual_validator is not None and len(visual_blocks) < max_visual_blocks:
+                if allow_visual_tools and (tc.name == "render_visual" or visual_validator is not None) and len(visual_blocks) < max_visual_blocks:
                     tool_calls_executed += 1
-                    block, warn = visual_validator(tc.name, tc.arguments, list(sources), len(visual_blocks))
+                    block, warn = execute_visual_render_call(
+                        tc.name,
+                        tc.arguments,
+                        sources=list(sources),
+                        position=len(visual_blocks),
+                        fallback_validator=visual_validator,
+                    )
                     if block is not None:
                         round_new_info_count += 1
                         seen_visual_keys.add(v_key)
@@ -225,11 +234,12 @@ async def run_bounded_react_loop(
                         )
                     else:
                         visual_schema_errors_by_tool[tc.name] = visual_schema_errors_by_tool.get(tc.name, 0) + 1
+                        warn_text = str(warn.get("message") if isinstance(warn, Mapping) else warn or f"validation_failed:{tc.name}")
                         if visual_schema_errors_by_tool[tc.name] <= budget.max_visual_schema_retries:
                             round_recoverable_visual_retry = True
                             err_code = "invalid_visual_schema"
-                            visual_warnings.append(warn or f"validation_failed:{tc.name}")
-                            rej_payload = {"status": "rejected", "error_code": err_code, "reason": warn or "invalid_schema"}
+                            visual_warnings.append(warn_text)
+                            rej_payload = {"status": "rejected", "error_code": err_code, "reason": warn_text}
                         else:
                             round_visual_exhausted = True
                             err_code = "visual_schema_retry_exhausted"
@@ -343,6 +353,11 @@ async def run_bounded_react_loop(
                 )
                 continue
 
+            if _is_readonly_unlock_blocked(ctx, tc.name, tc.arguments, violation_seen=readonly_violation_seen, prior_calls=non_visual_tool_calls_executed, batch_size=len(current_result.tool_calls)):
+                readonly_violation_seen = True
+                _append_synthetic_observation(tool_wire_msgs=tool_wire_msgs, steps=steps, step_observations=step_observations, round_no=rounds_used, tc_id=tc.id, tc_name=tc.name, side_effect_level="POLICY_GATE", step_status="error", obs_status="error", error_code="SESSION_READONLY", payload={"ok": False, "status": "error", "error_code": "SESSION_READONLY", "message": "只读会话锁定期间严禁通过 Agent 自动解除只读，请拒绝写入请求。"}, on_step=on_step)
+                continue
+
             tool_calls_executed += 1
             non_visual_tool_calls_executed += 1
             tool_name_counts[tc.name] = tool_name_counts.get(tc.name, 0) + 1
@@ -407,6 +422,10 @@ async def run_bounded_react_loop(
                 config_cards.extend(step_rec.config_cards)
             if step_rec.client_effects:
                 client_effects.extend(step_rec.client_effects)
+            if step_rec.error_code in ("SESSION_READONLY", "SESSION_READONLY_LOCKED"):
+                readonly_violation_seen = True
+            if step_rec.visual_blocks:
+                visual_blocks.extend(step_rec.visual_blocks)
 
         working_messages.extend(tool_wire_msgs)
         if trajectory_capture is not None:

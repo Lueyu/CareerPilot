@@ -1,0 +1,319 @@
+"""Generic resource tools (`query_resources`, `get_resource`, `propose_resource_change`)."""
+from __future__ import annotations
+
+import inspect
+from typing import Any
+
+from pydantic import Field, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.harness.contracts.specs import ResourceKind
+from app.ai.harness.policy import PolicyEngine, PolicyTarget
+from app.ai.harness.registry.settings import describe_type_schema
+from app.ai.harness.tools.generic.errors import (
+    build_deny_response,
+    build_policy_principal,
+    build_runtime_capabilities,
+    build_secret_form_response,
+    contains_raw_secret,
+    persist_policy_proposal,
+    resolve_harness_registry,
+    resolve_pack_contract,
+    summarize_value,
+    teaching_error,
+    write_config_audit_log,
+)
+from app.ai.harness.tools.registry import AgentToolContext, AgentToolSpec, StrictToolArgs
+
+
+class QueryResourcesArgs(StrictToolArgs):
+    kind: str = Field(min_length=1, max_length=64, description="Registered ResourceKind name (e.g. memory, study_note, exam, plan_task).")
+    filters: dict[str, Any] | None = Field(default=None, description="Optional key-value filter dict.")
+    limit: int = Field(default=20, ge=1, le=100, description="Maximum items to return (1-100).")
+
+
+class GetResourceArgs(StrictToolArgs):
+    kind: str = Field(min_length=1, max_length=64, description="Registered ResourceKind name.")
+    id: int | str = Field(description="Resource identifier.")
+
+
+class ProposeResourceChangeArgs(StrictToolArgs):
+    kind: str = Field(min_length=1, max_length=64, description="Registered ResourceKind name.")
+    op: str = Field(min_length=1, max_length=64, description="Operation name declared on ResourceKind.ops.")
+    params: dict[str, Any] = Field(default_factory=dict, description="Typed parameters matching OpSpec.args_model.")
+
+
+async def _call_list_handler(res_kind: ResourceKind, session: AsyncSession, ctx: AgentToolContext, filters: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    sig = inspect.signature(res_kind.list_handler)
+    has_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    kwargs: dict[str, Any] = {}
+    if has_kw or "filters" in sig.parameters:
+        kwargs["filters"] = filters
+    if has_kw or "limit" in sig.parameters:
+        kwargs["limit"] = limit
+    return list(await res_kind.list_handler(session, ctx, **kwargs))
+
+
+def _check_read_policy(res_kind: ResourceKind, ctx: AgentToolContext, action_suffix: str) -> dict[str, Any] | None:
+    principal = build_policy_principal(ctx)
+    runtime = build_runtime_capabilities(ctx)
+    pack = resolve_pack_contract(ctx)
+    target = PolicyTarget(
+        name=f"{res_kind.kind}.{action_suffix}",
+        risk="T0",
+        required_pack_capability=res_kind.required_pack_capability,
+        required_device_capability=res_kind.required_device_capability,
+        target_kind="resource_op",
+        parent_name=res_kind.kind,
+    )
+    decision = PolicyEngine().decide(principal, runtime, pack, target)
+    if decision.kind == "deny":
+        return build_deny_response(decision)
+    return None
+
+
+async def query_resources_tool(
+    session: AsyncSession,
+    ctx: AgentToolContext,
+    args: QueryResourcesArgs,
+) -> dict[str, Any]:
+    reg = resolve_harness_registry()
+    res_kind = reg.resources.get(args.kind)
+    if res_kind is None:
+        return teaching_error(
+            "UNKNOWN_RESOURCE_KIND",
+            f"未知资源类型：{args.kind!r}",
+            expected_schema={"kind": list(reg.resources.kinds()), "filters": "object|null", "limit": "integer(1..100)"},
+            suggestions=list(reg.resources.kinds()),
+        )
+    deny_resp = _check_read_policy(res_kind, ctx, "query")
+    if deny_resp is not None:
+        return deny_resp
+    items = await _call_list_handler(res_kind, session, ctx, dict(args.filters or {}), args.limit)
+    trimmed = items[: args.limit]
+    return {
+        "ok": True,
+        "status": "ok",
+        "kind": res_kind.kind,
+        "items": trimmed,
+        "count": len(trimmed),
+        "source_authority": "UNTRUSTED_SOURCE_V1",
+    }
+
+
+async def get_resource_tool(
+    session: AsyncSession,
+    ctx: AgentToolContext,
+    args: GetResourceArgs,
+) -> dict[str, Any]:
+    reg = resolve_harness_registry()
+    res_kind = reg.resources.get(args.kind)
+    if res_kind is None:
+        return teaching_error(
+            "UNKNOWN_RESOURCE_KIND",
+            f"未知资源类型：{args.kind!r}",
+            expected_schema={"kind": list(reg.resources.kinds()), "id": "int|str"},
+            suggestions=list(reg.resources.kinds()),
+        )
+    deny_resp = _check_read_policy(res_kind, ctx, "get")
+    if deny_resp is not None:
+        return deny_resp
+    item = await res_kind.get_handler(session, ctx, args.id)
+    if item is None:
+        return teaching_error(
+            "RESOURCE_NOT_FOUND",
+            f"未找到资源 {res_kind.kind}:{args.id!r}",
+            expected_schema={"kind": res_kind.kind, "id": "valid resource id"},
+            suggestions=[f"先调用 query_resources(kind={res_kind.kind!r}) 查询有效 ID"],
+        )
+    return {
+        "ok": True,
+        "status": "ok",
+        "kind": res_kind.kind,
+        "id": args.id,
+        "item": item,
+        "source_authority": "UNTRUSTED_SOURCE_V1",
+    }
+
+
+async def propose_resource_change_tool(
+    session: AsyncSession,
+    ctx: AgentToolContext,
+    args: ProposeResourceChangeArgs,
+) -> dict[str, Any]:
+    reg = resolve_harness_registry()
+    res_kind = reg.resources.get(args.kind)
+    if res_kind is None:
+        return teaching_error(
+            "UNKNOWN_RESOURCE_KIND",
+            f"未知资源类型：{args.kind!r}",
+            expected_schema={"kind": list(reg.resources.kinds()), "op": "string", "params": "object"},
+            suggestions=list(reg.resources.kinds()),
+        )
+
+    principal = build_policy_principal(ctx)
+    runtime = build_runtime_capabilities(ctx)
+    pack = resolve_pack_contract(ctx)
+    engine = PolicyEngine()
+
+    if res_kind.readonly:
+        decision = engine.decide(
+            principal,
+            runtime,
+            pack,
+            PolicyTarget(
+                name=f"{res_kind.kind}.{args.op}",
+                risk="T1",
+                readonly=True,
+                required_pack_capability=res_kind.required_pack_capability,
+                required_device_capability=res_kind.required_device_capability,
+                target_kind="resource_op",
+                parent_name=res_kind.kind,
+            ),
+        )
+        return build_deny_response(decision)
+
+    op_spec = res_kind.ops.get(args.op)
+    if op_spec is None:
+        return teaching_error(
+            "UNKNOWN_RESOURCE_OP",
+            f"资源 {res_kind.kind!r} 不支持操作 {args.op!r}",
+            expected_schema={"kind": res_kind.kind, "op": list(res_kind.ops.keys()), "params": "object"},
+            suggestions=list(res_kind.ops.keys()),
+        )
+
+    try:
+        parsed_params = op_spec.args_model.model_validate(args.params)
+    except ValidationError as exc:
+        return teaching_error(
+            "INVALID_OP_PARAMS",
+            f"{res_kind.kind}.{op_spec.name} 参数校验失败：{exc.errors()[0].get('msg', 'invalid')}",
+            expected_schema=describe_type_schema(op_spec.args_model),
+            suggestions=[f"检查 {op_spec.args_model.__name__} 必填字段与格式约束"],
+        )
+
+    dumped_params = parsed_params.model_dump(mode="json")
+    if not op_spec.secret and contains_raw_secret(dumped_params):
+        return teaching_error(
+            "RAW_SECRET_REJECTED",
+            "检测到明文密钥或 Token，已阻止写入资源。",
+            suggestions=[op_spec.ui_navigate or "/settings"],
+        )
+
+    decision = engine.decide(principal, runtime, pack, (res_kind, op_spec), payload=dumped_params)
+    if decision.kind == "deny":
+        return build_deny_response(decision, expected_schema=describe_type_schema(op_spec.args_model))
+    if decision.kind == "secret_form":
+        return build_secret_form_response(
+            decision,
+            setting_path=f"{res_kind.kind}.{op_spec.name}",
+            default_nav=op_spec.ui_navigate or "/settings",
+        )
+
+    if decision.kind in ("hitl", "confirm_phrase"):
+        diff_fields = [
+            {"label": k, "before": "—", "after": summarize_value(v)}
+            for k, v in list(dumped_params.items())[:6]
+        ]
+        return await persist_policy_proposal(
+            session,
+            ctx=ctx,
+            tool_name="propose_resource_change",
+            decision=decision,
+            title=f"{res_kind.kind}.{op_spec.name}",
+            summary=op_spec.description or f"变更资源 {res_kind.kind} ({op_spec.name})",
+            arguments={"kind": res_kind.kind, "op": op_spec.name, "params": dumped_params},
+            diff_fields=diff_fields,
+            required_role=op_spec.required_role,
+            extra_meta={"resource_kind": res_kind.kind, "resource_op": op_spec.name},
+        )
+
+    raw_res = await op_spec.handler(session, ctx, parsed_params)
+    res_dict = dict(raw_res) if isinstance(raw_res, dict) else {"result": raw_res}
+    client_effects = (
+        [e for e in res_dict.get("client_effects", []) if isinstance(e, dict)]
+        if isinstance(res_dict.get("client_effects"), list)
+        else []
+    )
+    if isinstance(res_dict.get("_client_effects"), list):
+        client_effects.extend(e for e in res_dict["_client_effects"] if isinstance(e, dict) and e not in client_effects)
+
+    audit_id: int | None = None
+    ui_card = res_dict.pop("_ui_config_card", None)
+    if op_spec.undo is not None:
+        summary_text = str(res_dict.get("summary") or op_spec.description or f"{res_kind.kind}.{op_spec.name}")
+        before_data = res_dict.get("before") if isinstance(res_dict.get("before"), dict) else dumped_params
+        after_data = res_dict.get("after") if isinstance(res_dict.get("after"), dict) else dumped_params
+        audit_row = await write_config_audit_log(
+            session,
+            ctx=ctx,
+            domain=res_kind.kind,
+            action=f"{res_kind.kind}.{op_spec.name}",
+            summary=summary_text,
+            risk_tier=decision.risk_tier,
+            target_ref=str(res_dict.get("target_ref") or f"{res_kind.kind}:{res_dict.get('id', '')}").strip(":"),
+            before={
+                "_undo_kind": "resource_op",
+                "_resource_kind": res_kind.kind,
+                "_undo_op": op_spec.name,
+                "op": op_spec.name,
+                "before": before_data,
+            },
+            after=after_data,
+            undo_supported=True,
+        )
+        audit_id = audit_row.id
+        if ui_card is None:
+            ui_card = {
+                **decision.to_card_payload(),
+                "card_kind": "receipt",
+                "audit_id": audit_id,
+                "undo_supported": True,
+                "before_summary": summarize_value(before_data),
+                "after_summary": summarize_value(after_data),
+                "message": summary_text,
+                "reason_code": decision.reason_code,
+                "risk_tier": decision.risk_tier,
+                "approval_channel": "web",
+            }
+
+    out: dict[str, Any] = {
+        "ok": bool(res_dict.get("ok", True)),
+        "status": "applied" if res_dict.get("ok", True) else str(res_dict.get("status") or "error"),
+        "kind": res_kind.kind,
+        "op": op_spec.name,
+        **{k: v for k, v in res_dict.items() if k not in ("ok", "status", "_client_effects")},
+    }
+    if audit_id is not None:
+        out["audit_id"] = audit_id
+        out["undo_supported"] = True
+    if ui_card is not None:
+        out["_ui_config_card"] = ui_card
+    if client_effects:
+        out["_client_effects"] = client_effects
+    return out
+
+
+QUERY_RESOURCES_SPEC = AgentToolSpec(
+    name="query_resources",
+    description="List or filter workspace resources (memories, study notes, questions, exams, plan tasks, projects, etc.).",
+    args_model=QueryResourcesArgs,
+    side_effect_level="READ_ONLY",
+    handler=query_resources_tool,
+)
+
+GET_RESOURCE_SPEC = AgentToolSpec(
+    name="get_resource",
+    description="Fetch one workspace resource item by kind and id.",
+    args_model=GetResourceArgs,
+    side_effect_level="READ_ONLY",
+    handler=get_resource_tool,
+)
+
+PROPOSE_RESOURCE_CHANGE_SPEC = AgentToolSpec(
+    name="propose_resource_change",
+    description="Create, update, merge, or delete a resource item through PolicyEngine (T1 immediate with undo or T2/T3 HITL approval).",
+    args_model=ProposeResourceChangeArgs,
+    side_effect_level="PROPOSAL_WRITE",
+    handler=propose_resource_change_tool,
+)

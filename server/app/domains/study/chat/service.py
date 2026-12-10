@@ -306,7 +306,7 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                         from sqlalchemy import text as sql_text
 
                         async with _pkg().SessionLocal() as proj_session:
-                            await proj_session.execute(sql_text("SET LOCAL lock_timeout = '1s'"))
+                            await proj_session.execute(sql_text("SET LOCAL lock_timeout = '150ms'"))
                             ctx_expr = func.coalesce(StudySession.context, literal({}, type_=JSONB))
                             if turn.get("project_conditional_state") is not None:
                                 ctx_expr = func.jsonb_set(
@@ -347,7 +347,9 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                             await proj_session.commit()
                     except Exception as proj_exc:
                         logging.getLogger(__name__).warning(
-                            "session context metadata persistence skipped (%s)", type(proj_exc).__name__
+                            "session context metadata persistence skipped (%s: %s)",
+                            type(proj_exc).__name__,
+                            str(proj_exc)[:240],
                         )
                 timing["context_ready_ms"] = since_submit(time.monotonic())
                 timing["routing_started_ms"] = timing["context_ready_ms"]
@@ -375,6 +377,10 @@ async def _execute_reply(message_id: int, attempt: int, *, submitted_at=None, ac
                 coach=coach,
                 notify_stream_fn=notify_stream,
             )
+        else:
+            from app.domains.study.chat.post_turn import persist_session_prefix_pins
+
+            await persist_session_prefix_pins(_pkg(), turn)
     except InterruptedError:
         return
     except asyncio.CancelledError:

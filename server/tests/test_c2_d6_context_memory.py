@@ -512,18 +512,22 @@ async def test_d6_react_followup_context_overflow_shrinks_tool_outputs(monkeypat
     _wire_study_chat(monkeypatch, db_session, max_context=12000)
     sess = await chat_api.create(chat_api.StartSession(mode="flash"), db_session, test_workspace)
 
-    async def fake_search_bank(session, ctx, args):
+    from app.ai.harness.tools.generic import search_tool as generic_search_tool
+
+    async def fake_retrieve_knowledge_v2(*_args, **_kwargs):
         return {
-            "ok": True,
-            "query": args.query,
-            "matches": [{"short_code": f"Q-{i}", "excerpt": "VERY_LONG_OBSERVATION " * 35} for i in range(5)],
+            "results": [
+                {
+                    "source_kind": "library_question",
+                    "source_id": str(i),
+                    "title": f"Q-{i}",
+                    "excerpt": "VERY_LONG_OBSERVATION " * 35,
+                }
+                for i in range(5)
+            ]
         }
 
-    monkeypatch.setattr(
-        agent_tools,
-        "READ_ONLY_TOOL_SPECS",
-        tuple(replace(s, handler=fake_search_bank) if s.name == "search_bank" else s for s in agent_tools.READ_ONLY_TOOL_SPECS),
-    )
+    monkeypatch.setattr(generic_search_tool, "retrieve_knowledge_v2", fake_retrieve_knowledge_v2)
     calls: list[dict] = []
 
     def react_handler(req: httpx.Request) -> httpx.Response:
@@ -540,7 +544,7 @@ async def test_d6_react_followup_context_overflow_shrinks_tool_outputs(monkeypat
         idx = len(calls)
         if idx == 1:
             sse = (
-                'data: {"id":"d6-r1","model":"deepseek-chat","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"tc1","type":"function","function":{"name":"search_bank","arguments":"{\\"query\\":\\"pgvector\\"}"}}]}}]}\n\n'
+                'data: {"id":"d6-r1","model":"deepseek-chat","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"tc1","type":"function","function":{"name":"search_knowledge","arguments":"{\\"query\\":\\"pgvector\\",\\"scope\\":\\"bank\\",\\"top_k\\":5}"}}]}}]}\n\n'
                 'data: {"id":"d6-r1","model":"deepseek-chat","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":120,"completion_tokens":20,"total_tokens":140}}\n\n'
                 "data: [DONE]\n\n"
             ).encode("utf-8")

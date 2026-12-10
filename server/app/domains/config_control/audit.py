@@ -1,13 +1,18 @@
-"""Unified ConfigAuditLog recording & atomic Undo for supported workspace config & learning goal actions."""
+"""Unified ConfigAuditLog recording & registry-driven atomic Undo."""
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timezone
+import inspect
 from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.harness.contracts import Channel, PackContract, PolicyPrincipal, RuntimeCapabilities
+from app.ai.harness.policy import PolicyEngine, PolicyTarget
+from app.ai.harness.registry import ensure_plugins_bootstrapped, get_harness_registry
 from app.ai.telemetry.diagnostics import redact_sensitive_payload
 from app.models import ConfigAuditLog, StudySession, Workspace
 from app.models.workspace_skill import WorkspaceSkill
@@ -104,14 +109,278 @@ async def _restore_workspace_skill_targets(
             sk.description = prev.get("focus_notes") or None
 
 
+async def _undo_legacy_llm_runtime(
+    session: AsyncSession, ws: Workspace, row: ConfigAuditLog, before: dict[str, Any]
+) -> None:
+    scope = str(before.get("scope") or "workspace")
+    restore_val = {
+        "thinking_mode": before.get("thinking_mode", "auto"),
+        "output_budget_preset": before.get("output_budget_preset", "standard"),
+        "max_output_tokens": before.get("max_output_tokens"),
+    }
+    if scope == "session" and row.session_id:
+        srow = await session.get(StudySession, row.session_id)
+        if srow is not None and srow.workspace_id == ws.id:
+            srow.context = {**(srow.context or {}), "llm_runtime": restore_val}
+    else:
+        ws.preferences = {**(ws.preferences or {}), "llm_runtime": restore_val}
+
+
+async def _undo_legacy_benchmark_profile(
+    session: AsyncSession, ws: Workspace, _row: ConfigAuditLog, before: dict[str, Any]
+) -> None:
+    ws.target_role = before.get("target_role") or ws.target_role
+    ws.target_level = before.get("target_level") or ws.target_level
+    if "industry_key" in before and hasattr(ws, "industry_key"):
+        ws.industry_key = before["industry_key"]
+    if "onboarding" in before:
+        ws.preferences = {**(ws.preferences or {}), "onboarding": before["onboarding"]}
+    prev_skills = before.get("skills")
+    if isinstance(prev_skills, list) and prev_skills:
+        await _restore_workspace_skill_targets(session, ws.id, prev_skills)
+
+
+async def _undo_legacy_benchmark_targets(
+    session: AsyncSession, ws: Workspace, _row: ConfigAuditLog, before: dict[str, Any]
+) -> None:
+    await _restore_workspace_skill_targets(session, ws.id, list(before.get("skills") or []))
+
+
+LegacyUndoHandler = Callable[[AsyncSession, Workspace, ConfigAuditLog, dict[str, Any]], Awaitable[None]]
+
+_LEGACY_UNDO_HANDLERS: dict[str, LegacyUndoHandler] = {
+    "set_llm_runtime": _undo_legacy_llm_runtime,
+    "update_learning_direction": _undo_legacy_benchmark_profile,
+    "update_benchmark_profile": _undo_legacy_benchmark_profile,
+    "update_benchmark_targets": _undo_legacy_benchmark_targets,
+}
+
+
+def _merge_client_effects(base: list[dict[str, Any]], extra: Any, fallback_effect: str | None = None) -> None:
+    raw_effects = extra.get("client_effects") if isinstance(extra, dict) else (extra if isinstance(extra, list) else None)
+    if isinstance(raw_effects, list):
+        for eff in raw_effects:
+            if isinstance(eff, dict) and eff not in base:
+                base.append(eff)
+        return
+    if fallback_effect:
+        eff = {"type": fallback_effect}
+        if eff not in base:
+            base.append(eff)
+
+
+def _extract_setting_restore_value(before: dict[str, Any]) -> Any:
+    if "value" in before:
+        return before["value"]
+    if "before" in before:
+        return before["before"]
+    return {k: v for k, v in before.items() if not k.startswith("_") and k != "path"}
+
+
+def _extract_resource_before_payload(before: dict[str, Any]) -> dict[str, Any]:
+    nested = before.get("before")
+    base = {k: v for k, v in before.items() if not k.startswith("_") and k != "before"}
+    if isinstance(nested, dict):
+        return {**base, **nested}
+    return base
+
+
+def _enforce_undo_policy(
+    principal: PolicyPrincipal,
+    runtime: RuntimeCapabilities,
+    pack: PackContract | None,
+    target: Any,
+    payload: Mapping[str, Any] | None = None,
+) -> None:
+    decision = PolicyEngine().decide(principal, runtime, pack, target, payload=payload or {}, op_risk="T1")
+    if decision.outcome != "allow":
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": decision.reason_code or "POLICY_DENIED",
+                "message": decision.message,
+                "ui_navigate": decision.ui_navigate,
+            },
+        )
+
+
+def _build_undo_context(
+    ws: Workspace,
+    row: ConfigAuditLog,
+    *,
+    principal: PolicyPrincipal,
+    runtime: RuntimeCapabilities,
+    pack: PackContract | None,
+) -> Any:
+    from app.ai.harness.tools.registry import AgentToolContext
+
+    return AgentToolContext(
+        workspace_id=ws.id,
+        session_id=row.session_id,
+        message_id=row.message_id,
+        is_owner=principal.is_owner,
+        account_id=principal.account_id,
+        channel=principal.channel,
+        is_demo=principal.is_demo,
+        session_write_mode=runtime.session_write_mode,
+        spend_fuse_tripped=runtime.spend_fuse_tripped,
+        paired_devices=runtime.paired_devices,
+        settings_values=runtime.settings_values,
+        pack_id=pack.id if pack else None,
+        pack_contract=pack,
+    )
+
+
+async def _invoke_op_undo(undo_fn: Callable[..., Awaitable[Any]], session: AsyncSession, ctx: Any, payload: dict[str, Any]) -> Any:
+    try:
+        sig = inspect.signature(undo_fn)
+        pos_count = sum(
+            1
+            for p in sig.parameters.values()
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        )
+        has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+    except (TypeError, ValueError):
+        pos_count, has_varargs = 3, False
+    if not has_varargs and pos_count == 2:
+        return await undo_fn(ctx, payload)
+    return await undo_fn(session, ctx, payload)
+
+
+async def _dispatch_setting_undo(
+    session: AsyncSession,
+    ws: Workspace,
+    row: ConfigAuditLog,
+    before: dict[str, Any],
+    *,
+    principal: PolicyPrincipal,
+    runtime: RuntimeCapabilities,
+    pack: PackContract | None,
+    client_effects: list[dict[str, Any]],
+) -> None:
+    setting_path = str(before.get("path") or before.get("_setting_path") or row.target_ref or "").strip()
+    reg = get_harness_registry()
+    spec = reg.settings.get(setting_path)
+    if spec is None:
+        ensure_plugins_bootstrapped()
+        spec = reg.settings.get(setting_path)
+    if spec is None:
+        _enforce_undo_policy(principal, runtime, pack, PolicyTarget(name=setting_path or row.action, risk="T1"))
+        raise HTTPException(409, f"暂不支持撤销设置项：{setting_path or row.action}")
+    restore_val = _extract_setting_restore_value(before)
+    _enforce_undo_policy(principal, runtime, pack, spec, payload={"value": restore_val})
+    if spec.setter is None:
+        raise HTTPException(409, f"暂不支持撤销设置项：{setting_path or row.action}")
+
+    ctx = _build_undo_context(ws, row, principal=principal, runtime=runtime, pack=pack)
+    res = await spec.setter(session, ctx, restore_val)
+    _merge_client_effects(client_effects, res, fallback_effect=spec.client_effect)
+
+
+async def _dispatch_resource_op_undo(
+    session: AsyncSession,
+    ws: Workspace,
+    row: ConfigAuditLog,
+    before: dict[str, Any],
+    *,
+    principal: PolicyPrincipal,
+    runtime: RuntimeCapabilities,
+    pack: PackContract | None,
+    client_effects: list[dict[str, Any]],
+) -> None:
+    kind = str(before.get("_resource_kind") or before.get("kind") or "").strip()
+    op_name = str(before.get("_undo_op") or before.get("op") or "").strip()
+    if (not kind or not op_name) and "." in row.action:
+        a_kind, a_op = row.action.split(".", 1)
+        kind = kind or a_kind.strip()
+        op_name = op_name or a_op.strip()
+    if not kind and row.target_ref and ":" in row.target_ref:
+        kind = row.target_ref.split(":", 1)[0].strip()
+    kind = kind or row.domain.strip()
+    op_name = op_name or row.action.strip()
+
+    reg = get_harness_registry()
+    res_kind = reg.resources.get(kind)
+    op_spec = reg.resources.get_op(kind, op_name)
+    if res_kind is None or op_spec is None:
+        ensure_plugins_bootstrapped()
+        res_kind = reg.resources.get(kind)
+        op_spec = reg.resources.get_op(kind, op_name)
+    before_payload = _extract_resource_before_payload(before)
+    if res_kind is None or op_spec is None:
+        _enforce_undo_policy(
+            principal,
+            runtime,
+            pack,
+            PolicyTarget(name=f"{kind}.{op_name}", risk="T1", readonly=bool(res_kind and res_kind.readonly)),
+            payload=before_payload,
+        )
+        raise HTTPException(409, f"暂不支持撤销资源操作：{kind}.{op_name}")
+    _enforce_undo_policy(principal, runtime, pack, (res_kind, op_spec), payload=before_payload)
+    if op_spec.undo is None:
+        raise HTTPException(409, f"暂不支持撤销资源操作：{kind}.{op_name}")
+
+    ctx = _build_undo_context(ws, row, principal=principal, runtime=runtime, pack=pack)
+    res = await _invoke_op_undo(op_spec.undo, session, ctx, before_payload)
+    _merge_client_effects(client_effects, res)
+
+
+async def _dispatch_workflow_op_undo(
+    session: AsyncSession,
+    ws: Workspace,
+    row: ConfigAuditLog,
+    before: dict[str, Any],
+    *,
+    principal: PolicyPrincipal,
+    runtime: RuntimeCapabilities,
+    pack: PackContract | None,
+    client_effects: list[dict[str, Any]],
+) -> None:
+    wf_name = str(before.get("_workflow") or before.get("workflow") or "").strip()
+    act_name = str(before.get("_action") or before.get("action") or "").strip()
+    if (not wf_name or not act_name) and "." in row.action:
+        a_wf, a_act = row.action.split(".", 1)
+        wf_name = wf_name or a_wf.strip()
+        act_name = act_name or a_act.strip()
+    if (not wf_name or not act_name) and row.target_ref and ":" in row.target_ref:
+        t_wf, t_act = row.target_ref.split(":", 1)
+        wf_name = wf_name or t_wf.strip()
+        act_name = act_name or t_act.strip()
+    wf_name = wf_name or row.domain.strip()
+    act_name = act_name or row.action.strip()
+
+    reg = get_harness_registry()
+    wf_spec = reg.workflows.get(wf_name)
+    wf_op = reg.workflows.get_op(wf_name, act_name)
+    if wf_spec is None or wf_op is None:
+        ensure_plugins_bootstrapped()
+        wf_spec = reg.workflows.get(wf_name)
+        wf_op = reg.workflows.get_op(wf_name, act_name)
+    before_payload = _extract_resource_before_payload(before)
+    if wf_spec is None or wf_op is None:
+        _enforce_undo_policy(principal, runtime, pack, PolicyTarget(name=f"{wf_name}.{act_name}", risk="T1"), payload=before_payload)
+        raise HTTPException(409, f"暂不支持撤销工作流操作：{wf_name}.{act_name}")
+    _enforce_undo_policy(principal, runtime, pack, (wf_spec, wf_op), payload=before_payload)
+    if wf_op.undo is None:
+        raise HTTPException(409, f"暂不支持撤销工作流操作：{wf_name}.{act_name}")
+
+    ctx = _build_undo_context(ws, row, principal=principal, runtime=runtime, pack=pack)
+    res = await _invoke_op_undo(wf_op.undo, session, ctx, before_payload)
+    _merge_client_effects(client_effects, res)
+
+
 async def undo_config_audit(
     session: AsyncSession,
     ws: Workspace,
     audit_id: int,
     *,
     is_owner: bool = False,
+    account_id: int | None = None,
+    channel: Channel = "web",
+    spend_fuse_tripped: bool = False,
+    pack_id: str | None = None,
+    pack: PackContract | None = None,
 ) -> dict[str, Any]:
-    del is_owner
     row = await session.scalar(
         select(ConfigAuditLog)
         .where(ConfigAuditLog.id == audit_id, ConfigAuditLog.workspace_id == ws.id)
@@ -124,38 +393,63 @@ async def undo_config_audit(
     if not row.undo_supported:
         raise HTTPException(409, "该配置变更不支持一键撤销。")
 
+    sess_ctx: dict[str, Any] = {}
+    if row.session_id is not None:
+        srow = await session.get(StudySession, row.session_id)
+        if srow is not None and srow.workspace_id == ws.id and isinstance(srow.context, Mapping):
+            sess_ctx = dict(srow.context)
+
+    ws_prefs = ws.preferences if isinstance(ws.preferences, Mapping) else {}
+    mem_prefs = ws_prefs.get("memory") if isinstance(ws_prefs.get("memory"), Mapping) else {}
+    write_mode = (
+        "readonly"
+        if (sess_ctx.get("write_mode") == "readonly" or sess_ctx.get("session_write_mode") == "readonly")
+        else "normal"
+    )
+    fuse_tripped = bool(spend_fuse_tripped or sess_ctx.get("spend_fuse_tripped") or ws_prefs.get("spend_fuse_tripped"))
+    paired_devs = tuple(str(d) for d in (sess_ctx.get("paired_devices") or ()) if d)
+
+    principal = PolicyPrincipal(
+        is_owner=bool(is_owner),
+        is_demo=bool(getattr(ws, "is_demo", False) or ws.slug == "demo"),
+        channel=channel,
+        account_id=account_id if account_id is not None else row.actor_account_id,
+        workspace_id=ws.id,
+    )
+    runtime = RuntimeCapabilities(
+        paired_devices=paired_devs,
+        spend_fuse_tripped=fuse_tripped,
+        session_write_mode=write_mode,
+        settings_values={
+            "memory.edit_approval": str(mem_prefs.get("edit_approval") or "required").strip().lower(),
+            "session.write_mode": write_mode,
+        },
+    )
+    reg = get_harness_registry()
+    packs_reg = getattr(reg, "packs", None)
+    resolved_pack = pack if pack is not None else (packs_reg.get(pack_id) if (pack_id and packs_reg is not None) else None)
+
     before = dict(row.before_json or {})
     client_effects: list[dict[str, Any]] = [{"type": "refresh_context"}]
+    undo_kind = before.get("_undo_kind")
 
-    if row.action == "set_llm_runtime":
-        scope = str(before.get("scope") or "workspace")
-        restore_val = {
-            "thinking_mode": before.get("thinking_mode", "auto"),
-            "output_budget_preset": before.get("output_budget_preset", "standard"),
-            "max_output_tokens": before.get("max_output_tokens"),
-        }
-        if scope == "session" and row.session_id:
-            srow = await session.get(StudySession, row.session_id)
-            if srow is not None and srow.workspace_id == ws.id:
-                srow.context = {**(srow.context or {}), "llm_runtime": restore_val}
-        else:
-            ws.preferences = {**(ws.preferences or {}), "llm_runtime": restore_val}
-
-    elif row.action in ("update_learning_direction", "update_benchmark_profile"):
-        ws.target_role = before.get("target_role") or ws.target_role
-        ws.target_level = before.get("target_level") or ws.target_level
-        if "industry_key" in before and hasattr(ws, "industry_key"):
-            ws.industry_key = before["industry_key"]
-        if "onboarding" in before:
-            ws.preferences = {**(ws.preferences or {}), "onboarding": before["onboarding"]}
-        prev_skills = before.get("skills")
-        if isinstance(prev_skills, list) and prev_skills:
-            await _restore_workspace_skill_targets(session, ws.id, prev_skills)
-
-    elif row.action == "update_benchmark_targets":
-        await _restore_workspace_skill_targets(session, ws.id, list(before.get("skills") or []))
-
+    if undo_kind == "setting":
+        await _dispatch_setting_undo(
+            session, ws, row, before, principal=principal, runtime=runtime, pack=resolved_pack, client_effects=client_effects
+        )
+    elif undo_kind == "resource_op":
+        await _dispatch_resource_op_undo(
+            session, ws, row, before, principal=principal, runtime=runtime, pack=resolved_pack, client_effects=client_effects
+        )
+    elif undo_kind == "workflow_op":
+        await _dispatch_workflow_op_undo(
+            session, ws, row, before, principal=principal, runtime=runtime, pack=resolved_pack, client_effects=client_effects
+        )
+    elif undo_kind is None and row.action in _LEGACY_UNDO_HANDLERS:
+        _enforce_undo_policy(principal, runtime, resolved_pack, PolicyTarget(name=f"legacy.{row.action}", risk="T1"), payload=before)
+        await _LEGACY_UNDO_HANDLERS[row.action](session, ws, row, before)
     else:
+        _enforce_undo_policy(principal, runtime, resolved_pack, PolicyTarget(name=row.action or "unknown", risk="T1"))
         raise HTTPException(409, f"暂不支持撤销操作类型：{row.action}")
 
     row.undone_at = datetime.now(timezone.utc)
