@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "InterviewBuddy Capture",
+  "version": "0.1.0",
+  "description": "Consent-gated InterviewBuddy page capture helper for login-protected career profiles and job descriptions.",
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "storage",
+    "scripting"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "externally_connectable": {
+    "matches": [
+      "http://localhost/*",
+      "http://127.0.0.1/*",
+      "https://interview-buddy.com/*",
+      "https://*.interview-buddy.com/*",
+      "https://careerpilot.icu/*",
+      "https://*.careerpilot.icu/*"
+    ]
+  },
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_title": "InterviewBuddy Capture"
+  },
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  }
+}
