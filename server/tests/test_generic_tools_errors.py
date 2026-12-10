@@ -328,8 +328,10 @@ def fake_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         code_bridge=bridge,
     )
     reg.register_plugin(plugin)
-    yield {"registry": reg, "state": state, "bridge": bridge}
-    reg.clear()
+    try:
+        yield {"registry": reg, "state": state, "bridge": bridge}
+    finally:
+        reg.clear()
 
 
 @pytest.mark.asyncio
@@ -632,6 +634,7 @@ async def test_skill_visual_navigate_search_and_code_bridge_tools(
     assert off_res["ok"] is False and off_res["error_code"] == "DEVICE_OFFLINE"
     assert off_res["ui_navigate"] == "/settings/devices"
 
-    fake_harness["registry"].clear()
+    fake_harness["registry"]._code_bridge = None
+    fake_harness["registry"]._code_bridge_owner = None
     no_src = await code_list_tree_tool(db_session, AgentToolContext(workspace_id=test_workspace.id), CodeListTreeArgs())
     assert no_src["ok"] is False and no_src["error_code"] == "NO_CODE_SOURCE"

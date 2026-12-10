@@ -313,8 +313,9 @@ async def test_r1_frozen_tool_executor_policies_and_step_k_fork_diff(db_session)
             {"role": "user", "content": "Find RAG notes"},
         ],
         tools=[
-            {"type": "function", "function": {"name": "search_bank"}},
-            {"type": "function", "function": {"name": "read_note"}},
+            {"type": "function", "function": {"name": "query_resources"}},
+            {"type": "function", "function": {"name": "get_resource"}},
+            {"type": "function", "function": {"name": "propose_resource_change"}},
         ],
         tool_choice="auto",
         model="deepseek-chat",
@@ -323,14 +324,14 @@ async def test_r1_frozen_tool_executor_policies_and_step_k_fork_diff(db_session)
             {
                 "id": "call_s0",
                 "type": "function",
-                "name": "search_bank",
-                "arguments": '{"query": "RAG"}',
+                "name": "query_resources",
+                "arguments": '{"kind": "question", "filters": {"query": "RAG"}}',
             }
         ],
         tool_observations=[
             {
                 "tool_call_id": "call_s0",
-                "tool_name": "search_bank",
+                "tool_name": "query_resources",
                 "side_effect_level": "READ_ONLY",
                 "status": "ok",
                 "error_code": None,
@@ -356,7 +357,7 @@ async def test_r1_frozen_tool_executor_policies_and_step_k_fork_diff(db_session)
                     {
                         "id": "call_s0",
                         "type": "function",
-                        "function": {"name": "search_bank", "arguments": '{"query": "RAG"}'},
+                        "function": {"name": "query_resources", "arguments": '{"kind": "question", "filters": {"query": "RAG"}}'},
                     }
                 ],
             },
@@ -385,8 +386,8 @@ async def test_r1_frozen_tool_executor_policies_and_step_k_fork_diff(db_session)
         app_db.SessionLocal,
         ctx,
         tc_id="call_s0",
-        tc_name="search_bank",
-        tc_arguments='{"query":"RAG"}',  # canonical whitespace difference should still match
+        tc_name="query_resources",
+        tc_arguments='{"filters":{"query":"RAG"},"kind":"question"}',  # canonical key/whitespace difference still matches
         round_no=1,
         registry=registry,
         budget=budget,
@@ -398,8 +399,8 @@ async def test_r1_frozen_tool_executor_policies_and_step_k_fork_diff(db_session)
         app_db.SessionLocal,
         ctx,
         tc_id="call_new",
-        tc_name="propose_study_note",
-        tc_arguments='{"title":"Should not write"}',
+        tc_name="propose_resource_change",
+        tc_arguments='{"kind":"note","op":"propose","params":{"title":"Should not write","body_markdown":"body"}}',
         round_no=2,
         registry=registry,
         budget=budget,
@@ -409,14 +410,14 @@ async def test_r1_frozen_tool_executor_policies_and_step_k_fork_diff(db_session)
     assert miss_body["error_code"] == "frozen_replay_tool_miss"
     assert miss_rec.error_code == "frozen_replay_tool_miss"
 
-    # frozen_or_readonly still blocks PROPOSAL_WRITE / AUTONOMOUS_MEMORY_WRITE on miss
+    # frozen_or_readonly still blocks PROPOSAL_WRITE (propose_resource_change / propose_settings_patch) on miss
     ro_executor = FrozenToolExecutor([s0, s1], policy="frozen_or_readonly")
     write_wire, write_rec, _ = await ro_executor.execute_tool(
         app_db.SessionLocal,
         ctx,
         tc_id="call_write",
-        tc_name="memory_save",
-        tc_arguments='{"content":"mutate"}',
+        tc_name="propose_resource_change",
+        tc_arguments='{"kind":"memory","op":"create","params":{"mtype":"Preference","content":"mutate"}}',
         round_no=2,
         registry=registry,
         budget=budget,

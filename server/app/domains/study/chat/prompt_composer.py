@@ -333,8 +333,13 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
             if q_order
             else f"Focused on full Exam #{exam_review['exam_id']} report summary"
         )
+        mode_guidance = (
+            "Use Socratic review mode: ask a targeted guiding question before revealing the full fix. "
+            if rmode.lower() == "socratic"
+            else ""
+        )
         turn_directives["exam_review_directive"] = (
-            f"{focus_note} (review_mode={rmode}). Frozen exam evidence is attached in sources; "
+            f"{focus_note} (review_mode={rmode}). {mode_guidance}Frozen exam evidence is attached in sources; "
             "never fabricate unrecorded answers and respect `NOT_EXECUTED` boundaries; use `render_visual` when helpful."
         )
 

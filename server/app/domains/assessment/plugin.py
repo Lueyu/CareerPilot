@@ -14,7 +14,11 @@ from app.ai.telemetry.tracing import add_span, emit_event, finish_trace, start_t
 from app.domains.assessment.versions import question_snapshot
 from app.domains.bank.selection import select_questions_for_exam
 from app.domains.project.assessment_freeze import freeze_assessment
-from app.domains.study.exam_context import build_exam_overview_dict, load_exam_with_questions
+from app.domains.study.exam_context import (
+    build_exam_overview_dict,
+    build_question_detail_dict,
+    load_exam_with_questions,
+)
 from app.models import Exam, ExamQuestion, JobStandard, JobStandardTarget, Workspace
 
 _EXAM_TITLES: dict[str, str] = {
@@ -80,14 +84,31 @@ async def list_exams_res(session: AsyncSession, ctx: Any, filters: dict[str, Any
 
 
 async def get_exam_res(session: AsyncSession, ctx: Any, resource_id: Any) -> dict[str, Any] | None:
+    raw_id = str(resource_id or "").strip()
+    order_no: int | None = None
     try:
-        eid = int(resource_id)
+        if ":" in raw_id:
+            eid_str, order_str = raw_id.split(":", 1)
+            eid = int(eid_str)
+            order_no = int(order_str)
+        else:
+            eid = int(raw_id)
     except (TypeError, ValueError):
         return None
     exam, skill_names = await load_exam_with_questions(session, _ws_id(ctx), eid)
     if exam is None:
         return None
-    return build_exam_overview_dict(exam, skill_names)
+    overview = build_exam_overview_dict(exam, skill_names)
+    overview["user_answer_provenance"] = "user_statement"
+    if order_no is not None:
+        eq = next((x for x in exam.questions if x.order_no == order_no), None)
+        if eq is None:
+            return None
+        overview["question"] = build_question_detail_dict(eq, skill_names)
+    elif exam.questions:
+        first_eq = min(exam.questions, key=lambda x: x.order_no)
+        overview["question"] = build_question_detail_dict(first_eq, skill_names)
+    return overview
 
 
 async def create_exam_wf(session: AsyncSession, ctx: Any, params: Any) -> dict[str, Any]:

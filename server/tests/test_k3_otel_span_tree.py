@@ -276,7 +276,7 @@ async def test_k3_runtime_study_chat_emits_live_span_tree_with_react_and_healed_
         idx = len(calls)
         if idx == 1:
             sse = (
-                'data: {"id":"k3-r1","model":"deepseek-chat","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"tc1","type":"function","function":{"name":"search_knowledge","arguments":"{\\"query\\":\\"pgvector\\",\\"scope\\":\\"bank\\"}"}}]}}]}\n\n'
+                'data: {"id":"k3-r1","model":"deepseek-chat","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"tc1","type":"function","function":{"name":"query_resources","arguments":"{\\"kind\\":\\"question\\",\\"filters\\":{\\"query\\":\\"pgvector\\"},\\"limit\\":5}"}}]}}]}\n\n'
                 'data: {"id":"k3-r1","model":"deepseek-chat","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":140,"completion_tokens":24,"total_tokens":164}}\n\n'
                 "data: [DONE]\n\n"
             ).encode("utf-8")
@@ -324,8 +324,8 @@ async def test_k3_runtime_study_chat_emits_live_span_tree_with_react_and_healed_
     assert by_name["router.hybrid"]["span_kind"] == "ROUTER"
     assert by_name["rag.parallel_gather"]["parent_span_id"] == root_sid
     assert by_name["rag.memory_context"]["parent_span_id"] == by_name["rag.parallel_gather"]["otel_span_id"]
-    assert "tool.search_bank" in by_name
-    assert by_name["tool.search_bank"]["span_kind"] == "TOOL"
+    assert "tool.query_resources" in by_name
+    assert by_name["tool.query_resources"]["span_kind"] == "TOOL"
 
     healed_spans = [s for s in inline_spans if s["status"] == TraceSpan.STATUS_HEALED]
     assert len(healed_spans) == 1

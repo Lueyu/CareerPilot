@@ -845,7 +845,7 @@ class SchemaDrivenPlanner:
                 usage={"total_tokens": 230},
             )
 
-        if wants_note_body and "get_resource:study_note" not in ok_tools_done and "get_resource" in tool_schemas:
+        if wants_note_body and "get_resource:note" not in ok_tools_done and "get_resource" in tool_schemas:
             found_note_id: int | str | None = None
             for t_name, _, obs in reversed(history):
                 if t_name == "search_knowledge" and obs.get("status") == "ok":
@@ -860,7 +860,7 @@ class SchemaDrivenPlanner:
                     ok=True,
                     content="",
                     finish_reason="tool_calls",
-                    tool_calls=(_tc(f"note-{step_idx}", "get_resource", {"kind": "study_note", "id": found_note_id}),),
+                    tool_calls=(_tc(f"note-{step_idx}", "get_resource", {"kind": "note", "id": found_note_id}),),
                     usage={"total_tokens": 250},
                 )
 
@@ -895,7 +895,7 @@ class SchemaDrivenPlanner:
                 )
 
         # Tier-2 HITL proposal stage via generic `propose_resource_change`
-        if wants_proposal_note and "propose_resource_change:study_note" not in ok_tools_done:
+        if wants_proposal_note and "propose_resource_change:note" not in ok_tools_done:
             return LLMCallResult(
                 ok=True,
                 content="",
@@ -905,12 +905,11 @@ class SchemaDrivenPlanner:
                         f"prop-n-{step_idx}",
                         "propose_resource_change",
                         {
-                            "kind": "study_note",
-                            "op": "create",
+                            "kind": "note",
+                            "op": "propose",
                             "params": {
                                 "title": "RRF 与 Cross-Encoder 二阶段重排总结",
                                 "body_markdown": "## 二阶段混合检索要点\n粗排采用 BM25 + HNSW 经 RRF(k=60) 倒数排名融合，精排采用 Cross-Encoder 重排候选集。",
-                                "tags": ["rrf", "rerank"],
                             },
                         },
                     ),
@@ -919,13 +918,6 @@ class SchemaDrivenPlanner:
             )
 
         if wants_proposal_mem and "propose_resource_change:memory" not in ok_tools_done:
-            old_mem_id: int | None = None
-            for t_name, t_args, obs in reversed(history):
-                if t_name == "query_resources" and t_args.get("kind") == "memory" and obs.get("status") == "ok":
-                    for it in obs.get("items") or ():
-                        if it.get("mtype") == "CareerGoal":
-                            old_mem_id = it.get("memory_id") or it.get("id")
-                            break
             return LLMCallResult(
                 ok=True,
                 content="",
@@ -940,8 +932,8 @@ class SchemaDrivenPlanner:
                             "params": {
                                 "mtype": "CareerGoal",
                                 "content": "冲刺上海 P6/P7 AI Agent 基础设施岗",
-                                "supersedes_id": old_mem_id,
-                                "reason": "按用户要求更新目标岗位并替代旧目标",
+                                "tier": "long_term",
+                                "slot_key": "career_goal_target",
                             },
                         },
                     ),
@@ -949,7 +941,7 @@ class SchemaDrivenPlanner:
                 usage={"total_tokens": 280},
             )
 
-        if wants_proposal_q and "propose_resource_change:practice_question" not in ok_tools_done:
+        if wants_proposal_q and "propose_resource_change:question" not in ok_tools_done:
             return LLMCallResult(
                 ok=True,
                 content="",
@@ -959,8 +951,8 @@ class SchemaDrivenPlanner:
                         f"prop-q-{step_idx}",
                         "propose_resource_change",
                         {
-                            "kind": "practice_question",
-                            "op": "create",
+                            "kind": "question",
+                            "op": "propose",
                             "params": {
                                 "title": "请推导 RRF 倒数排名融合公式 1/(k+rank) 中常数 k=60 如何抑制单路异常高分支配。",
                                 "topic": "rag",
@@ -987,7 +979,7 @@ class SchemaDrivenPlanner:
                 item = obs.get("item") if isinstance(obs.get("item"), dict) else {}
                 summary_parts.append(str(item.get("content") or item.get("body") or ""))
             elif t_name == "code_read_slices":
-                for f in obs.get("files") or ():
+                for f in (obs.get("files") or obs.get("slices") or ()):
                     if isinstance(f, dict):
                         summary_parts.append(f"{f.get('path')}: {f.get('content')}")
             elif t_name == "propose_resource_change":
@@ -1154,7 +1146,7 @@ def _logical_tool_aliases(tool_name: str, call_args: Mapping[str, Any]) -> set[s
         return {"search_knowledge", "search_bank"} if scope in ("all", "bank", "notes") else {"search_knowledge"}
     if tool_name == "query_resources" and call_args.get("kind") == "memory":
         return {"get_user_memory", "query_resources"}
-    if tool_name == "get_resource" and call_args.get("kind") == "study_note":
+    if tool_name == "get_resource" and call_args.get("kind") in ("note", "study_note"):
         return {"read_note", "get_resource"}
     if tool_name == "code_search_text":
         return {"search_code", "code_search_text"}
@@ -1163,8 +1155,10 @@ def _logical_tool_aliases(tool_name: str, call_args: Mapping[str, Any]) -> set[s
     if tool_name == "propose_resource_change":
         kind = str(call_args.get("kind") or "")
         mapping = {
+            "note": "propose_study_note",
             "study_note": "propose_study_note",
             "memory": "propose_memory_candidate",
+            "question": "propose_practice_question",
             "practice_question": "propose_practice_question",
         }
         mapped = mapping.get(kind)
@@ -1415,6 +1409,8 @@ class _EvalItemModel(BaseModel):
 class _EvalMemCreateArgs(BaseModel):
     mtype: str = Field(min_length=1, max_length=64)
     content: str = Field(min_length=1, max_length=600)
+    tier: str = "long_term"
+    slot_key: str | None = None
     supersedes_id: int | None = None
     reason: str = ""
 
@@ -1486,10 +1482,13 @@ class _EvalCodeBridge:
         return {"query": query, "returned": len(matches[:limit]), "matches": matches[:limit]}
 
 
-def _install_eval_harness_plugin() -> bool:
+def _install_eval_harness_plugin(*, isolate_for_selftest: bool = True) -> tuple[bool, bool]:
     hreg = get_harness_registry()
-    if hreg.list_plugins():
-        return False
+    if not isolate_for_selftest:
+        reg_bootstrap.ensure_plugins_bootstrapped()
+        return False, True
+    had_prior_plugins = bool(hreg.list_plugins())
+    hreg.clear()
     reg_bootstrap._PLUGINS_BOOTSTRAPPED = True
 
     async def _list_mem(sess: AsyncSession, tool_ctx: AgentToolContext, filters: dict[str, Any], limit: int):
@@ -1539,26 +1538,26 @@ def _install_eval_harness_plugin() -> bool:
                     ops={"create": OpSpec(name="create", args_model=_EvalMemCreateArgs, risk="T2", handler=_noop)},
                 ),
                 ResourceKind(
-                    kind="study_note",
+                    kind="note",
                     description="Study notes",
                     item_model=_EvalItemModel,
                     list_handler=lambda *_a, **_kw: [],
                     get_handler=_get_note,
-                    ops={"create": OpSpec(name="create", args_model=_EvalNoteCreateArgs, risk="T2", handler=_noop)},
+                    ops={"propose": OpSpec(name="propose", args_model=_EvalNoteCreateArgs, risk="T2", handler=_noop)},
                 ),
                 ResourceKind(
-                    kind="practice_question",
+                    kind="question",
                     description="Practice questions",
                     item_model=_EvalItemModel,
                     list_handler=lambda *_a, **_kw: [],
                     get_handler=lambda *_a, **_kw: None,
-                    ops={"create": OpSpec(name="create", args_model=_EvalPracticeCreateArgs, risk="T2", handler=_noop)},
+                    ops={"propose": OpSpec(name="propose", args_model=_EvalPracticeCreateArgs, risk="T2", handler=_noop)},
                 ),
             ),
             code_bridge=_EvalCodeBridge(),
         )
     )
-    return True
+    return True, had_prior_plugins
 
 
 def _translate_fault(fault: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -1572,7 +1571,7 @@ def _translate_fault(fault: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
             mapped["top_k"] = args["limit"]
         return "search_knowledge", mapped
     if tool == "read_note":
-        return "get_resource", {"kind": "study_note", "id": args.get("note_id", 999999)}
+        return "get_resource", {"kind": "note", "id": args.get("note_id", 999999)}
     if tool == "get_user_memory":
         return "query_resources", {"kind": "memory", "filters": {"query": args.get("query", "")}, "limit": args.get("limit", 5)}
     return tool, args
@@ -1591,7 +1590,9 @@ async def evaluate_policy(
     """Run all trajectory tasks in a freshly seeded, isolated workspace for `policy_name`."""
     env = await seed_trajectory_fixture(session, seed_knowledge_v2=seed_knowledge_v2)
     factory = async_sessionmaker(session.bind, expire_on_commit=False, autoflush=False)
-    installed_plugin = _install_eval_harness_plugin()
+    installed_plugin, restore_prod_plugins = _install_eval_harness_plugin(
+        isolate_for_selftest=(live_llm_config is None)
+    )
 
     try:
         counts_before = await _domain_row_counts(session, env.workspace_id)
@@ -1855,6 +1856,8 @@ async def evaluate_policy(
     finally:
         if installed_plugin:
             get_harness_registry().clear()
+            if restore_prod_plugins:
+                reg_bootstrap.ensure_plugins_bootstrapped(reset=True)
         ws_ids = [env.workspace_id]
         if env.foreign_workspace_id is not None:
             ws_ids.append(env.foreign_workspace_id)
