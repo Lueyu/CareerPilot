@@ -50,6 +50,7 @@ def test_hardened_git_clone_enforces_exact_flags_env_and_never_executes(tmp_path
     assert "protocol.allow=never" in argv
     assert "protocol.https.allow=always" in argv
     assert "protocol.ssh.allow=user" in argv
+    assert "http.followRedirects=false" in argv
     assert "transfer.fsckObjects=true" in argv
     assert "core.symlinks=false" in argv
     assert "--" in argv

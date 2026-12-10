@@ -32,7 +32,7 @@ test("IngestProgressCard renders awaiting_user_auth code & safe link, Top-3 repo
     else Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
   });
 
-  // 1. awaiting_user_auth via PolicyDecisionCard dispatch
+  // 1. awaiting_user_auth via PolicyDecisionCard dispatch + string DeviceTask ID polling via IngestProgressCard
   let authTree;
   await act(async () => {
     authTree = create(
@@ -45,6 +45,7 @@ test("IngestProgressCard renders awaiting_user_auth code & safe link, Top-3 repo
             stage: "awaiting_user_auth",
             title: "GitHub 设备码授权",
             url: "https://github.com/Lueyu/private-repo",
+            task_id: "dt_test_poll_99",
             user_code: "WDJB-MJHT",
             verification_uri: "https://github.com/login/device",
           },
@@ -55,6 +56,37 @@ test("IngestProgressCard renders awaiting_user_auth code & safe link, Top-3 repo
   const authText = collectText(authTree.toJSON());
   assert.match(authText, /WDJB-MJHT/);
   assert.match(authText, /打开授权页/);
+  assert.match(authText, /刷新进度/);
+
+  const polledIds = [];
+  let directAuthTree;
+  await act(async () => {
+    directAuthTree = create(
+      h(
+        MemoryRouter,
+        null,
+        h(IngestProgressCard, {
+          card: {
+            card_kind: "ingest_progress",
+            stage: "awaiting_user_auth",
+            title: "GitHub 设备码授权",
+            url: "https://github.com/Lueyu/private-repo",
+            task_id: "dt_test_poll_99",
+            user_code: "WDJB-MJHT",
+            verification_uri: "https://github.com/login/device",
+          },
+          onPollTask: async (tid) => {
+            polledIds.push(tid);
+          },
+        }),
+      ),
+    );
+  });
+  const pollBtn = directAuthTree.root.find((n) => n.type === "button" && collectText(n).includes("刷新"));
+  await act(async () => {
+    await pollBtn.props.onClick();
+  });
+  assert.deepEqual(polledIds, ["dt_test_poll_99"]);
   const authLink = authTree.root.find((n) => n.type === "a" && collectText(n).includes("打开授权页"));
   assert.equal(authLink.props.href, "https://github.com/login/device");
   assert.equal(authLink.props.target, "_blank");

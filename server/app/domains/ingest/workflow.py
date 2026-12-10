@@ -39,7 +39,7 @@ class IngestSelectReposArgs(BaseModel):
 
 class IngestPollArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    task_id: int = Field(gt=0)
+    task_id: str = Field(min_length=4, max_length=64)
 
 
 def _ws_id(ctx: Any) -> int:
@@ -130,38 +130,38 @@ async def _lookup_workspace_device(session: AsyncSession, workspace_id: int, *, 
     return {"paired": True, "online": online_row is not None, "device_id": getattr(chosen, "id", None)}
 
 
-def _create_device_task_row(
-    session: AsyncSession, *, workspace_id: int, account_id: int | None,
-    device_id: int | None, kind: str, params_json: dict[str, Any],
+async def _enqueue_ingest_device_task(
+    session: AsyncSession,
+    *,
+    workspace_id: int,
+    account_id: int | None,
+    device_id: int | None,
+    decision: IngestRouteDecision,
 ) -> Any:
-    task_model = getattr(models, "DeviceTask", None)
-    if task_model is None:
-        return None
-    kwargs: dict[str, Any] = {"kind": kind, "params_json": params_json, "status": "queued"}
-    if hasattr(task_model, "workspace_id"):
-        kwargs["workspace_id"] = workspace_id
-    if hasattr(task_model, "account_id") and account_id is not None:
-        kwargs["account_id"] = account_id
-    if hasattr(task_model, "device_id") and device_id is not None:
-        kwargs["device_id"] = device_id
-    if hasattr(task_model, "expires_at"):
-        kwargs["expires_at"] = datetime.now(timezone.utc) + timedelta(hours=24)
-    row = task_model(**kwargs)
-    session.add(row)
-    return row
+    from app.domains.devices.service import enqueue_device_task
+
+    params: dict[str, Any] = {"url": decision.url}
+    if decision.focus_path:
+        params["focus_path"] = decision.focus_path
+    if decision.branch:
+        params["branch"] = decision.branch
+    return await enqueue_device_task(
+        session,
+        workspace_id=workspace_id,
+        account_id=account_id,
+        kind="source.import_url",
+        params=params,
+        device_id=device_id,
+    )
 
 
-async def _load_device_task_row(session: AsyncSession, workspace_id: int, task_id: int) -> Any:
-    task_model = getattr(models, "DeviceTask", None)
-    if task_model is None:
-        return None
-    stmt = select(task_model).where(task_model.id == task_id)
-    if hasattr(task_model, "workspace_id"):
-        stmt = stmt.where(task_model.workspace_id == workspace_id)
-    return await session.scalar(stmt.limit(1))
+async def _load_device_task_row(session: AsyncSession, workspace_id: int, task_id: str) -> dict[str, Any] | None:
+    from app.domains.devices.service import get_device_task
+
+    return await get_device_task(session, workspace_id=workspace_id, task_id=task_id)
 
 
-async def _create_placeholder_project(session: AsyncSession, ws: Workspace, decision: IngestRouteDecision, *, task_id: int | None) -> Project:
+async def _create_placeholder_project(session: AsyncSession, ws: Workspace, decision: IngestRouteDecision, *, task_id: str | None) -> Project:
     slug = f"{decision.owner}/{decision.repo}".strip("/") or decision.host
     existing = await session.scalar(
         select(Project).where(Project.workspace_id == ws.id, Project.repo_url == decision.url, Project.archived_at.is_(None)).limit(1)
@@ -285,21 +285,17 @@ async def _handle_code_ingest(
             return {"ok": True, "status": "shallow_ready", "route": decision.to_dict(), "repo_choices": top_repos, "card": card}
 
     dev_state = await _lookup_workspace_device(session, ws.id, device_id=device_id)
-    task_id: int | None = None
+    task_id: str | None = None
     if dev_state["paired"]:
-        task_row = _create_device_task_row(
-            session, workspace_id=ws.id, account_id=getattr(ctx, "account_id", None) or getattr(ws, "owner_account_id", None),
-            device_id=dev_state["device_id"], kind="source.import_url",
-            params_json={
-                "url": decision.url, "link_type": decision.link_type, "provider": decision.provider,
-                "owner": decision.owner, "repo": decision.repo, "branch": decision.branch,
-                "focus_path": decision.focus_path, "focus_ref": decision.focus_ref,
-                "archive_format": decision.archive_format, "workspace_id": ws.id,
-            },
+        task_row = await _enqueue_ingest_device_task(
+            session,
+            workspace_id=ws.id,
+            account_id=getattr(ctx, "account_id", None) or getattr(ws, "owner_account_id", None),
+            device_id=dev_state["device_id"],
+            decision=decision,
         )
         if task_row is not None:
-            await session.flush()
-            task_id = getattr(task_row, "id", None)
+            task_id = getattr(task_row, "id", None) or (task_row.get("id") if isinstance(task_row, dict) else None)
 
     if dev_state["paired"] and dev_state["online"] and task_id is not None:
         card = _build_progress_card(
@@ -386,22 +382,33 @@ async def ingest_poll_wf(session: AsyncSession, ctx: Any, params: Any) -> dict[s
     if row is None:
         return {"ok": False, "status": "failed", "task_id": args.task_id, "card": _build_progress_card(stage="failed", title="未找到导入任务", summary=f"任务 #{args.task_id} 不存在。", task_id=args.task_id, error="TASK_NOT_FOUND")}
 
-    status = str(getattr(row, "status", "queued") or "queued")
-    pjson = dict(getattr(row, "params_json", None) or {})
-    rjson = dict(getattr(row, "result_json", None) or {})
+    if isinstance(row, dict):
+        status = str(row.get("status") or "queued")
+        pjson = dict(row.get("params") or row.get("params_json") or {})
+        prog_json = dict(row.get("progress") or row.get("progress_json") or {})
+        rjson = dict(row.get("result") or row.get("result_json") or {})
+        err_msg = row.get("error_message")
+    else:
+        status = str(getattr(row, "status", "queued") or "queued")
+        pjson = dict(getattr(row, "params_json", None) or {})
+        prog_json = dict(getattr(row, "progress_json", None) or {})
+        rjson = dict(getattr(row, "result_json", None) or {})
+        err_msg = getattr(row, "error_message", None)
+    merged_meta = {**prog_json, **rjson}
     stage_map = {
-        "queued": "queued_offline", "leased": str(rjson.get("stage") or "cloning"),
+        "queued": "queued_offline", "leased": str(merged_meta.get("stage") or "cloning"),
         "awaiting_local_approval": "analyzing_url", "awaiting_user_auth": "awaiting_user_auth",
         "done": "done", "failed": "failed", "rejected": "failed", "expired": "failed",
     }
     stage = stage_map.get(status, "analyzing_url")
     title = "请在授权页输入设备码完成 GitHub 授权" if stage == "awaiting_user_auth" else ("项目深度卡导入完成" if stage == "done" else f"任务状态：{status}")
-    summary = _scrub(str(rjson.get("summary") or rjson.get("error") or title))
+    summary = _scrub(str(merged_meta.get("summary") or merged_meta.get("error") or err_msg or title))
+    raw_err = merged_meta.get("error") or err_msg
     card = _build_progress_card(
         stage=stage, title=title, summary=summary, url=str(pjson.get("url") or ""), task_id=args.task_id,
         project_id=rjson.get("project_id"), resource_id=rjson.get("card_id") or rjson.get("project_id"),
-        verification_uri=str(rjson.get("verification_uri") or ""), user_code=str(rjson.get("user_code") or ""),
-        error=_scrub(str(rjson.get("error"))) if stage == "failed" and rjson.get("error") else None,
+        verification_uri=str(merged_meta.get("verification_uri") or ""), user_code=str(merged_meta.get("user_code") or ""),
+        error=_scrub(str(raw_err)) if stage == "failed" and raw_err else None,
     )
     return {"ok": stage != "failed", "status": status, "task_id": args.task_id, "card": card}
 

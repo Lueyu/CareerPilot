@@ -1,8 +1,9 @@
 """TDD suite for Track W3-F: Ingest router, INGEST_PLUGIN (`jd`, `profile_experience`, `ingest`), and recruitment scraping removal."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from uuid import uuid4
 import httpx
 import pytest
 from sqlalchemy import select
@@ -231,7 +232,7 @@ async def test_ingest_plugin_resources_jd_profile_experience_and_workflow(db_ses
     from app.domains.ingest import INGEST_PLUGIN
     from app.domains.ingest import workflow as ingest_wf
     from app.domains.project import source_ingest
-    from app.models import JdSource, MemoryItem
+    from app.models import Device, DeviceTask, JdSource, MemoryItem
 
     reg = HarnessRegistry()
     reg.register_plugin(INGEST_PLUGIN)
@@ -344,21 +345,19 @@ async def test_ingest_plugin_resources_jd_profile_experience_and_workflow(db_ses
     assert static_res["card"]["stage"] == "done"
     assert static_res["resource_kind"] == "jd"
 
-    # 5. Workflow: code repo with fake paired Device/DeviceTask creates DeviceTask(kind="source.import_url")
-    created_tasks: list[dict] = []
-
-    class _FakeDeviceTask:
-        def __init__(self, **kwargs):
-            self.id = 901
-            for k, v in kwargs.items():
-                setattr(self, k, v)
-            created_tasks.append(kwargs)
-
-    async def _fake_lookup(session, ws_id, *, device_id=None):
-        return {"paired": True, "online": True, "device_id": 7}
-
-    monkeypatch.setattr(ingest_wf, "_lookup_workspace_device", _fake_lookup)
-    monkeypatch.setattr(ingest_wf, "_create_device_task_row", lambda session, **kw: _FakeDeviceTask(**kw))
+    # 5. Workflow: code repo with real DB paired Device creates real DeviceTask(kind="source.import_url", id="dt_...")
+    dev = Device(
+        workspace_id=test_workspace.id,
+        name="ingest-mbp",
+        token_prefix=f"ib_dev_{uuid4().hex[:8]}",
+        token_hash=uuid4().hex * 2,
+        scopes_json=["tasks:poll", "cards:write"],
+        capabilities_json=["git"],
+        repos_json=[],
+        last_seen_at=datetime.now(timezone.utc),
+    )
+    db_session.add(dev)
+    await db_session.flush()
 
     code_res = await run_workflow_tool(
         db_session,
@@ -370,17 +369,22 @@ async def test_ingest_plugin_resources_jd_profile_experience_and_workflow(db_ses
         ),
     )
     assert code_res["ok"] is True
-    assert code_res["task_id"] == 901
+    real_task_id = code_res["task_id"]
+    assert isinstance(real_task_id, str) and real_task_id.startswith("dt_")
     assert code_res["card"]["card_kind"] == "ingest_progress"
     assert code_res["card"]["stage"] in ("analyzing_url", "cloning")
-    assert created_tasks[0]["kind"] == "source.import_url"
-    assert created_tasks[0]["params_json"]["focus_path"] == "server/app/main.py"
+    task_row = await db_session.get(DeviceTask, real_task_id)
+    assert task_row is not None
+    assert task_row.kind == "source.import_url"
+    assert task_row.params_json == {
+        "url": "https://github.com/Lueyu/CareerPilot/blob/dev/server/app/main.py",
+        "focus_path": "server/app/main.py",
+        "branch": "dev",
+    }
 
     # 6. Offline cloud-reachable GitHub repo -> shallow card + queued offline
-    async def _fake_offline_lookup(session, ws_id, *, device_id=None):
-        return {"paired": True, "online": False, "device_id": 7}
-
-    monkeypatch.setattr(ingest_wf, "_lookup_workspace_device", _fake_offline_lookup)
+    dev.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=15)
+    await db_session.flush()
     def _gh_shallow_handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/repos/Lueyu/demo":
             return httpx.Response(200, json={"name": "demo", "description": "Shallow demo", "language": "Python", "default_branch": "main"})
@@ -398,30 +402,22 @@ async def test_ingest_plugin_resources_jd_profile_experience_and_workflow(db_ses
     assert off_res["ok"] is True
     assert off_res["card"]["stage"] == "shallow_ready"
     assert off_res["card"]["queued_offline"] is True
-    assert off_res["task_id"] == 901
+    assert isinstance(off_res["task_id"], str) and off_res["task_id"].startswith("dt_")
 
-    # 7. Poll maps DeviceTask awaiting_user_auth -> verification_uri + user_code
-    async def _fake_load_task(session, ws_id, task_id):
-        return SimpleNamespace(
-            id=task_id,
-            workspace_id=ws_id,
-            kind="source.import_url",
-            status="awaiting_user_auth",
-            params_json={"url": "https://github.com/Lueyu/private-repo"},
-            result_json={
-                "verification_uri": "https://github.com/login/device",
-                "user_code": "WDJB-MJHT",
-            },
-            created_at=datetime.now(timezone.utc),
-        )
-
-    monkeypatch.setattr(ingest_wf, "_load_device_task_row", _fake_load_task)
+    # 7. Poll maps real DB DeviceTask awaiting_user_auth progress_json -> verification_uri + user_code
+    task_row.status = "awaiting_user_auth"
+    task_row.progress_json = {
+        "verification_uri": "https://github.com/login/device",
+        "user_code": "WDJB-MJHT",
+    }
+    await db_session.flush()
     poll_res = await run_workflow_tool(
         db_session,
         ctx,
-        RunWorkflowArgs(workflow="ingest", action="poll", params={"task_id": 901}),
+        RunWorkflowArgs(workflow="ingest", action="poll", params={"task_id": real_task_id}),
     )
     assert poll_res["ok"] is True
+    assert poll_res["task_id"] == real_task_id
     assert poll_res["card"]["stage"] == "awaiting_user_auth"
     assert poll_res["card"]["user_code"] == "WDJB-MJHT"
     assert poll_res["card"]["verification_uri"] == "https://github.com/login/device"
@@ -463,7 +459,7 @@ async def test_ingest_plugin_resources_jd_profile_experience_and_workflow(db_ses
         ),
     )
     assert sel_res["ok"] is True
-    assert sel_res["task_ids"] == [901]
+    assert len(sel_res["task_ids"]) == 1 and str(sel_res["task_ids"][0]).startswith("dt_")
 
     # 9. Undo support for jd & profile_experience T1 create
     from app.domains.ingest.plugin import undo_create_jd, undo_create_profile_experience

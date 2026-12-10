@@ -304,6 +304,8 @@ def hardened_git_clone(
         "-c",
         "protocol.ssh.allow=user",
         "-c",
+        "http.followRedirects=false",
+        "-c",
         "transfer.fsckObjects=true",
         "-c",
         "core.symlinks=false",

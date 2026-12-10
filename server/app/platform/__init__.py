@@ -3,4 +3,4 @@
 依赖边界：仅允许依赖 `app.models`、`app.config`、`app.db`；严禁导入 `app.ai`、`app.domains`、`app.api` 或 `app.entrypoints`。
 """
 
-__all__ = ["asr", "auth", "documents", "errors", "i18n", "repos", "runtime", "security", "tts", "workspace"]
+__all__ = ["asr", "auth", "documents", "errors", "i18n", "repos", "runtime", "security", "storage", "tts", "workspace"]

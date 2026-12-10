@@ -37,7 +37,7 @@ export interface IngestProgressCardPayload {
   platform_label?: string;
   execution_location?: string;
   target_resource_kind?: string;
-  task_id?: number | null;
+  task_id?: string | number | null;
   project_id?: number | null;
   resource_kind?: string | null;
   resource_id?: number | string | null;
@@ -58,7 +58,7 @@ export interface IngestProgressCardProps {
   card: IngestProgressCardPayload;
   disabled?: boolean;
   onSelectRepos?: (urls: string[]) => void | Promise<void>;
-  onPollTask?: (taskId: number) => void | Promise<void>;
+  onPollTask?: (taskId: string) => void | Promise<void>;
   onUploadScreenshots?: (files: FileList) => void | Promise<void>;
   onClientEffects?: (effects: ClientEffect[]) => void;
   onMutated?: () => void;
@@ -158,9 +158,9 @@ export function IngestProgressCard({
     setErrorMsg(null);
     try {
       if (onPollTask) {
-        await onPollTask(card.task_id);
+        await onPollTask(String(card.task_id));
       } else {
-        await api.get(`/devices/tasks/${card.task_id}`);
+        await api.get(`/devices/tasks/${encodeURIComponent(String(card.task_id))}`);
       }
       onMutated?.();
     } catch (err) {

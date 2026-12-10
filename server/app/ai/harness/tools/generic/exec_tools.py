@@ -42,6 +42,7 @@ from codekit.sources import is_safe_source_path  # noqa: E402
 _REPO_UNSAFE_RE = re.compile(r"[;\|\&\>\<`]|[\x00-\x1f]|\$\(")
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _CMD_UNSAFE_RE = re.compile(r"[;\|\&\>\<`]|[\x00-\x1f]|\$\(")
+_COMMAND_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _RESERVED_SANDBOX_FILES = frozenset({"runner.py", "payload.json"})
 _MAX_SANDBOX_FILES = 20
 _MAX_SANDBOX_TOTAL_BYTES = 256_000
@@ -121,6 +122,13 @@ def _validate_sandbox_spec(args: SandboxRunArgs) -> str | None:
             return repo_err
     has_code = bool((args.code or "").strip())
     has_cmd = args.command is not None
+    clean_cmd_key = (args.command_key or "").strip() if args.command_key is not None else ""
+    if args.command_key is not None:
+        if not _COMMAND_KEY_RE.fullmatch(clean_cmd_key):
+            return f"Invalid pre-registered command_key: {args.command_key!r}"
+    if clean_cmd_key and not args.repo:
+        return "command_key requires a registered `repo` alias"
+    has_repo_cmd_key = bool(args.repo and clean_cmd_key)
     if has_cmd:
         if not args.command or len(args.command) > 20:
             return "command must contain 1..20 tokens"
@@ -129,8 +137,8 @@ def _validate_sandbox_spec(args: SandboxRunArgs) -> str | None:
                 return "Each command token must be a non-empty string"
             if _CMD_UNSAFE_RE.search(tok) or ".." in re.split(r"[/\\:]", tok):
                 return f"Unsafe token rejected in sandbox command: {tok!r}"
-    if not has_code and not has_cmd:
-        return "Provide either `code` or `command` for sandbox_run"
+    if not has_code and not has_cmd and not has_repo_cmd_key:
+        return "Provide either `code`, `command`, or `repo` + `command_key` for sandbox_run"
     if len(args.files) > _MAX_SANDBOX_FILES:
         return f"files count {len(args.files)} exceeds limit {_MAX_SANDBOX_FILES}"
     total_bytes = 0
@@ -359,7 +367,7 @@ async def run_readonly_command_tool(
 
 
 def _sandbox_task_kind(args_dict: dict[str, Any]) -> str:
-    if args_dict.get("repo") and args_dict.get("command"):
+    if args_dict.get("repo") and (args_dict.get("command") or args_dict.get("command_key")):
         return "sandbox.run_repo_tests"
     return "sandbox.verify_code"
 

@@ -127,5 +127,24 @@ async def test_exec_tools_enqueue_real_device_tasks_with_valid_params(db_session
     assert sbx_row.kind == "sandbox.verify_code"
     assert sbx_row.params_json["read_only_files"]["helper.py"].strip() == "X = 2"
 
+    # Also verify pre-registered command_key without raw command works cleanly end-to-end
+    prop_repo = await sandbox_run_tool(
+        db_session,
+        ctx,
+        SandboxRunArgs(repo="agent-interview", command_key="unit"),
+    )
+    assert prop_repo["ok"] is True
+    repo_inv_id = prop_repo["_ui_proposal_block"]["invocation_id"]
+    await db_session.commit()
+    approved_repo = await approve_tool_invocation(db_session, test_workspace.id, repo_inv_id, channel="web")
+    assert approved_repo["status"] == "EXECUTED"
+    repo_task_id = approved_repo["result"]["task_id"]
+    assert isinstance(repo_task_id, str) and repo_task_id.startswith("dt_")
+    repo_row = await db_session.get(DeviceTask, repo_task_id)
+    assert repo_row is not None
+    assert repo_row.kind == "sandbox.run_repo_tests"
+    assert repo_row.params_json["repo"] == "agent-interview"
+    assert repo_row.params_json["command_key"] == "unit"
+
     all_tasks = (await db_session.scalars(select(DeviceTask).where(DeviceTask.workspace_id == test_workspace.id))).all()
-    assert len(all_tasks) == 2
+    assert len(all_tasks) == 3
