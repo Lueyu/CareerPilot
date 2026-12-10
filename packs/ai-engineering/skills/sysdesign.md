@@ -3,6 +3,7 @@ name: sysdesign
 command: /sysdesign
 title: "系统设计白板推演 (System Design Whiteboard)"
 description: "四阶段系统设计白板推演：需求与 SLA 澄清 → 容量估算 → 核心架构与单图拓扑 → 瓶颈压测与多活容灾。"
+description_en: "Four-stage system design whiteboard: SLA clarification, capacity estimation, topology architecture, and bottleneck/failover drill."
 tags:
   - system-design
   - architecture

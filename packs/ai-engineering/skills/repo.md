@@ -3,6 +3,7 @@ name: repo
 command: /repo
 title: "代码仓库与项目深度扫描 (Repo & Project Scanner)"
 description: "导入仓库/简历/经历，按 11 维面试维度矩阵扫描源码证据、深挖调用链、核验一致性并反向访谈补齐缺口（兼容原 /profile 意图）。"
+description_en: "Scan repositories, resumes, and project dossiers across 11 interview dimensions, trace call chains, verify claims, and probe gaps."
 tags:
   - repo
   - project

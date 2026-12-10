@@ -212,7 +212,7 @@ def _pack_skill_to_spec(entry: Any) -> BuiltinSkillSpec:
         title_zh=entry.title or entry.name,
         title_en=entry.title or entry.name,
         description_zh=entry.description,
-        description_en=entry.description,
+        description_en=(getattr(entry, "description_en", "") or entry.description),
         default_role=role,
         default_action=action,
         directive_zh=body,

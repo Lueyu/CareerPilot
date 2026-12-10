@@ -651,3 +651,15 @@ def test_real_builtin_packs_include_twin_coaching_contract_assets_and_consulting
     )
     with pytest.raises(PackValidationError):
         PackRegistry().load_from_dir(traversal_dir)
+
+
+def test_english_compact_skill_index_emits_zero_cjk_across_loaded_packs() -> None:
+    from app.ai.harness.registry import ensure_plugins_bootstrapped, get_harness_registry
+    from app.domains.study.chat.prompt_composer import _compact_skill_index_prompt
+
+    ensure_plugins_bootstrapped()
+    get_harness_registry().packs.load_default_packs()
+    for pack_id in ("ai-engineering", "management-consulting"):
+        idx = _compact_skill_index_prompt("en", pack_id=pack_id)
+        leaked = [ch for ch in idx if "\u4e00" <= ch <= "\u9fff"]
+        assert not leaked, f"{pack_id} EN skill index leaked CJK {leaked}: {idx}"

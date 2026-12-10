@@ -192,6 +192,7 @@ class SkillIndexEntry:
     command: str | None = None
     tags: tuple[str, ...] = ()
     pack_id: str | None = None
+    description_en: str = ""
 
 
 @dataclass(frozen=True)

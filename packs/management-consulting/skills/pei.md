@@ -1,3 +1,15 @@
+---
+name: pei
+command: /pei
+title: "咨询 PEI 个人经历深挖与高管叙事精修 (Consulting PEI Audit)"
+description: "咨询 PEI 个人经历高压深挖：剥离模糊我们、拷问利益相关方破局与量化增量归因审计。"
+description_en: "Rigorous consulting PEI and strategy behavioral audit: strip vague 'we', probe stakeholder pushback, and verify causal attribution."
+tags:
+  - pei
+  - behavioral
+  - leadership
+  - management-consulting
+---
 # InterviewBuddy Skill: /pei (咨询 PEI 个人经历深挖与高管叙事精修 / Consulting PEI Audit)
 
 ## 中文执行指令 (Chinese Protocol)

@@ -49,6 +49,7 @@ def parse_skill_markdown(
 
     title = str(meta.get("title") or heading_title or name).strip()
     description = str(meta.get("description") or first_prose or title).strip()
+    description_en = str(meta.get("description_en") or "").strip()
     raw_command = meta.get("command")
     if isinstance(raw_command, str) and raw_command.strip():
         command: str | None = raw_command.strip()
@@ -68,6 +69,7 @@ def parse_skill_markdown(
         command=command,
         tags=tags,
         pack_id=pack_id,
+        description_en=description_en,
     )
 
 

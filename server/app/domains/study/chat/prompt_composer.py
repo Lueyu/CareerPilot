@@ -47,31 +47,23 @@ def _compact_skill_index_prompt(
         raw_cmd = (sk.command or sk.name or "").strip()
         cmd = raw_cmd if raw_cmd.startswith("/") else f"/{raw_cmd}"
         raw_desc = (sk.description or sk.title or "").strip().replace("\n", " ")
-        is_authored = str(getattr(sk, "plugin_id", "") or "").startswith("authored:")
-        builtin_sp = None if (getattr(sk, "pack_id", None) or is_authored) else get_skill_spec(sk.name)
-        if is_en and builtin_sp is not None and any("\u4e00" <= c <= "\u9fff" for c in raw_desc):
-            desc = builtin_sp.description_en.strip().replace("\n", " ")
-        elif not is_en and builtin_sp is not None and raw_desc.startswith("["):
+        explicit_en = str(getattr(sk, "description_en", "") or "").strip().replace("\n", " ")
+        builtin_sp = None if str(getattr(sk, "plugin_id", "") or "").startswith("authored:") else get_skill_spec(sk.name)
+        if is_en:
+            en_fallback = explicit_en or (builtin_sp.description_en.strip().replace("\n", " ") if builtin_sp else "")
+            desc = en_fallback or (f"Specialized coaching skill {cmd}." if any("\u4e00" <= c <= "\u9fff" for c in raw_desc) else raw_desc)
+        elif builtin_sp is not None and raw_desc.startswith("["):
             desc = builtin_sp.description_zh.strip().replace("\n", " ")
         else:
             desc = raw_desc
         if raw_cmd and desc:
             entries.append((cmd, desc[:140]))
-
     if not entries:
-        for sp in SKILL_SPECS:
-            desc = (sp.description_en if is_en else sp.description_zh).strip().replace("\n", " ")
-            entries.append((sp.command, desc[:140]))
-
+        entries = [(sp.command, (sp.description_en if is_en else sp.description_zh).strip().replace("\n", " ")[:140]) for sp in SKILL_SPECS]
     if not entries:
         return ""
-    header = (
-        "[Skill Index] Call `load_skill(name)` when specialized guidance applies:"
-        if is_en
-        else "[可用专项技能索引] 需要专项教学流程时调用 `load_skill(name)` 展开详细指令："
-    )
-    lines = [header, *[f"- {cmd}: {desc}" for cmd, desc in entries]]
-    return "\n".join(lines)
+    header = "[Skill Index] Call `load_skill(name)` when specialized guidance applies:" if is_en else "[可用专项技能索引] 需要专项教学流程时调用 `load_skill(name)` 展开详细指令："
+    return "\n".join([header, *[f"- {cmd}: {desc}" for cmd, desc in entries]])
 
 
 def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Locale) -> None:

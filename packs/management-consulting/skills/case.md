@@ -1,3 +1,15 @@
+---
+name: case
+command: /case
+title: "管理咨询 Case 拆解与大厂战略推演 (Consulting Case & BA Drill)"
+description: "四阶段商业案例实战状态机：问题澄清 → MECE/北极星拆解 → 定量心算与图表解读 → 金字塔电梯汇报。"
+description_en: "Four-stage consulting case & strategy BA drill: clarify metrics, build MECE issue tree, analyze exhibits/math, and synthesize."
+tags:
+  - case
+  - consulting
+  - strategy
+  - management-consulting
+---
 # InterviewBuddy Skill: /case (管理咨询 Case 拆解与大厂战略推演 / Consulting Case & BA Drill)
 
 ## 中文执行指令 (Chinese Protocol)
