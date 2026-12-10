@@ -2,8 +2,11 @@
 
 __all__ = [
     "context",
+    "contracts",
     "loop",
+    "policy",
+    "registry",
     "routing",
     "tools",
-    "workflow"
+    "workflow",
 ]
