@@ -24,6 +24,7 @@ from app.domains.study.builtin_skills import (
     SKILL_SPECS,
     build_skill_directive,
     get_skill_spec,
+    resolve_skill_alias,
     serialize_skill_catalog,
 )
 from app.models import AppSetting, Project, StudySession
@@ -186,29 +187,33 @@ async def test_model_registry_encrypted_persistence_routing_and_api(
     await db_session.commit()
 
 
-def test_eleven_builtin_skills_and_grill_directive():
-    expected_ids = ["mock", "grill", "exam", "sysdesign", "star", "feynman", "postmortem", "drill", "plan", "profile", "jd"]
+def test_five_core_builtin_skills_aliases_and_grill_directive():
+    expected_ids = ["exam", "grill", "mianjing", "review", "plan"]
     assert [s.id for s in SKILL_SPECS] == expected_ids
 
     catalog_zh = serialize_skill_catalog("zh-CN")
     catalog_en = serialize_skill_catalog("en")
-    assert len(catalog_zh) == 11 and len(catalog_en) == 11
+    assert len(catalog_zh) == 5 and len(catalog_en) == 5
     assert get_skill_spec("/grill") is not None
     assert get_skill_spec("exam").params[0].key == "count"
+
+    assert resolve_skill_alias("star") == ("review", {"mode": "star"})
+    assert resolve_skill_alias("mock") == ("grill", {"mode": "mock"})
+    assert resolve_skill_alias("jd") == ("plan", {"mode": "jd"})
 
     grill_zh = build_skill_directive("grill", {"focus": "project", "intensity": "hardcore"}, locale="zh-CN")
     assert "决策树" in grill_zh and "1–2" in grill_zh and "严禁过早说教" in grill_zh and "防守盲区卡" in grill_zh
     grill_en = build_skill_directive("grill", {"focus": "architecture"}, locale="en")
-    assert "1-2 Sharp Probes" in grill_en and "Defense Blindspot Card" in grill_en
+    assert "1-2 sharp probes" in grill_en.lower() and "defense blindspot card" in grill_en.lower()
 
-    sysdesign = build_skill_directive("sysdesign", locale="zh-CN")
-    assert "Phase 1" in sysdesign and "Phase 4" in sysdesign
     star = build_skill_directive("star", locale="zh-CN")
     assert "30 秒" in star and "2 分钟" in star
     feynman = build_skill_directive("feynman", locale="zh-CN")
     assert "角色反转" in feynman
     postmortem = build_skill_directive("postmortem", locale="zh-CN")
     assert "WorkingFocus" in postmortem
+    mock = build_skill_directive("mock", locale="zh-CN")
+    assert "mock" in mock.lower() or "模拟面试" in mock
 
 
 def test_honest_prompt_assembly_snapshot_matches_wire_messages_and_kv_prefix_stability():

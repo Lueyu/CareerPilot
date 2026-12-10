@@ -10,9 +10,22 @@ from acceptance.skill_eval.compare import compare_reports, render_compare_markdo
 from acceptance.skill_eval.grader import render_review_sheet_markdown
 from acceptance.skill_eval.schema import VALID_SPLITS, grade_case_response, load_eval_cases
 from acceptance.skill_eval.sut import build_skill_turn_prompt
-from app.domains.study.builtin_skills import SKILL_SPECS_BY_ID
+from app.domains.study.builtin_skills import SKILL_SPECS_BY_ID, resolve_skill_alias
 
-ALLOWED_SKILL_IDS = tuple(SKILL_SPECS_BY_ID.keys())
+HISTORICAL_DATASET_SKILL_IDS = (
+    "mock",
+    "grill",
+    "exam",
+    "sysdesign",
+    "star",
+    "feynman",
+    "postmortem",
+    "drill",
+    "plan",
+    "profile",
+    "jd",
+)
+ALLOWED_SKILL_IDS = HISTORICAL_DATASET_SKILL_IDS
 
 SKILL_EVAL_ROOT = Path(__file__).resolve().parents[1] / "acceptance" / "skill_eval"
 
@@ -66,6 +79,9 @@ def test_pilot_skill_50_datasets_and_prompt_builder(skill: str):
     for c in cases:
         assert c.get("checks"), f"Missing checks on {c['id']}"
         assert any(ch.get("type") == "llm_rubric" for ch in c["checks"]), f"Missing llm_rubric on {c['id']}"
+
+    assert set(SKILL_SPECS_BY_ID.keys()) == {"exam", "grill", "mianjing", "review", "plan"}
+    assert resolve_skill_alias(skill)[0] is not None
 
     # Verify real production prompt assembly + --skill-file override injection hook
     sample = cases[0]

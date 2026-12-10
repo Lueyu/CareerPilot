@@ -15,13 +15,16 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.harness.registry import get_harness_registry
+from app.ai.packs import LoadedPack
 from app.config import get_settings
 from app.models import Evidence, JobStandard, JobStandardTarget, Question, Skill, Workspace
 from app.models.workspace_skill import WorkspaceSkill
 
-INDUSTRIES: tuple[dict[str, Any], ...] = (
+_FALLBACK_INDUSTRIES: tuple[dict[str, Any], ...] = (
     {
         "key": "tech_ai",
+        "pack_id": "ai-engineering",
         "zh_name": "互联网技术 / AI",
         "en_name": "Tech & AI Engineering",
         "zh_desc": "后端、全栈、AI Agent、大模型应用、数据与算法研发",
@@ -32,7 +35,6 @@ INDUSTRIES: tuple[dict[str, Any], ...] = (
             {"zh": "AI Agent 应用开发工程师", "en": "AI Agent Application Engineer"},
             {"zh": "后端 / 分布式系统工程师", "en": "Backend & Distributed Systems Engineer"},
             {"zh": "全栈 / 前端研发工程师", "en": "Full-Stack / Frontend Engineer"},
-            {"zh": "数据工程 / 算法工程师", "en": "Data / ML Engineer"},
         ],
         "focus_directions": [
             {"zh": "系统架构与高并发设计", "en": "System Architecture & Concurrency"},
@@ -40,11 +42,11 @@ INDUSTRIES: tuple[dict[str, Any], ...] = (
             {"zh": "Agent 编排与工具调用", "en": "Agent Orchestration & Tooling"},
             {"zh": "核心代码实现与工程质量", "en": "Code Implementation & Quality"},
             {"zh": "评估体系与线上可观测", "en": "Evaluation & Observability"},
-            {"zh": "生产稳定性与故障排障", "en": "Reliability & Troubleshooting"},
         ],
     },
     {
         "key": "management_consulting",
+        "pack_id": "management-consulting",
         "zh_name": "管理咨询",
         "en_name": "Management Consulting",
         "zh_desc": "战略与管理咨询、MECE 商业案例拆解、市场规模测算、财务经营分析与高管汇报",
@@ -54,20 +56,63 @@ INDUSTRIES: tuple[dict[str, Any], ...] = (
         "role_suggestions": [
             {"zh": "管理咨询顾问", "en": "Management Consultant"},
             {"zh": "战略与商业分析顾问", "en": "Strategy & Business Analyst"},
-            {"zh": "企业数字化转型顾问", "en": "Digital Transformation Consultant"},
-            {"zh": "投行 / PE / 商业尽调分析师", "en": "IB / PE / Commercial DD Analyst"},
         ],
         "focus_directions": [
             {"zh": "MECE 商业案例拆解", "en": "MECE Case Structuring"},
             {"zh": "市场规模测算 (Sizing)", "en": "Market Sizing & Estimation"},
             {"zh": "财务三表与估值建模", "en": "Financial Statements & Valuation"},
-            {"zh": "行业竞争格局与终局研判", "en": "Competitive Landscape & Moat"},
             {"zh": "商业尽调与增长诊断", "en": "Commercial DD & Growth Diagnosis"},
             {"zh": "高管汇报与金字塔表达", "en": "Executive Synthesis & Pyramid Principle"},
         ],
     },
 )
 
+
+def _pack_to_industry_meta(loaded: LoadedPack) -> dict[str, Any]:
+    m = loaded.manifest
+    role_suggestions = list(m.role_suggestions) if m.role_suggestions else [
+        {"zh": t.target_role_zh or t.name_zh, "en": t.target_role_en or t.name_en}
+        for t in m.tracks
+    ]
+    focus_directions = list(m.focus_directions) if m.focus_directions else [
+        {
+            "zh": d.name_zh or d.name or str(d.key or d.id or ""),
+            "en": d.name_en or d.name or str(d.key or d.id or ""),
+        }
+        for d in loaded.competencies.domains
+    ]
+    return {
+        "key": m.industry_key,
+        "pack_id": m.id,
+        "zh_name": m.name_zh,
+        "en_name": m.name_en,
+        "zh_desc": m.description_zh,
+        "en_desc": m.description_en,
+        "default_practical_format": m.default_practical_format,
+        "show_repo_connector": bool(m.ui_capabilities.repo_scan),
+        "ui_capabilities": m.ui_capabilities.model_dump(),
+        "tracks": [t.model_dump() for t in m.tracks],
+        "legacy_aliases": list(m.legacy_industry_aliases),
+        "role_suggestions": role_suggestions,
+        "focus_directions": focus_directions,
+    }
+
+
+def get_industries() -> tuple[dict[str, Any], ...]:
+    """Return industry vertical metadata sourced dynamically from PackRegistry (with minimal test fallback)."""
+    packs_reg = get_harness_registry().packs
+    if not packs_reg.all():
+        try:
+            packs_reg.load_default_packs()
+        except Exception:
+            pass
+    loaded = packs_reg.all()
+    if loaded:
+        return tuple(_pack_to_industry_meta(p) for p in loaded)
+    return _FALLBACK_INDUSTRIES
+
+
+INDUSTRIES: tuple[dict[str, Any], ...] = get_industries()
 INDUSTRY_BY_KEY: dict[str, dict[str, Any]] = {item["key"]: item for item in INDUSTRIES}
 
 # Backward-compatibility aliases so historical workspaces created under the legacy 8-sector
@@ -109,16 +154,28 @@ _LEVEL_TARGET_MAP: dict[str, float] = {
 
 def normalize_industry_key(raw: str | None) -> str:
     cleaned = (raw or "").strip().lower()
-    if cleaned in INDUSTRY_BY_KEY:
-        return cleaned
+    items = get_industries()
+    by_key = {item["key"].lower(): item["key"] for item in items}
+    if cleaned in by_key:
+        return by_key[cleaned]
+    for item in items:
+        if str(item.get("pack_id") or "").lower() == cleaned:
+            return item["key"]
+        for alias in item.get("legacy_aliases") or ():
+            if str(alias).strip().lower() == cleaned:
+                return item["key"]
     if cleaned in LEGACY_INDUSTRY_KEY_ALIASES:
-        return LEGACY_INDUSTRY_KEY_ALIASES[cleaned]
-    return "tech_ai"
+        target = LEGACY_INDUSTRY_KEY_ALIASES[cleaned]
+        return by_key.get(target.lower(), target)
+    return items[0]["key"] if items else "tech_ai"
 
 
 def get_industry_meta(industry_key: str | None) -> dict[str, Any]:
     key = normalize_industry_key(industry_key)
-    return INDUSTRY_BY_KEY[key]
+    for item in get_industries():
+        if item["key"] == key:
+            return item
+    return _FALLBACK_INDUSTRIES[0]
 
 
 def target_level_float(level_code: str | None) -> float:

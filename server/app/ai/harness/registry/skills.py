@@ -107,11 +107,57 @@ class SkillIndexRegistry:
     def get(self, name: str) -> SkillIndexEntry | None:
         return self._items.get(name)
 
+    def resolve_for_pack(
+        self,
+        name: str,
+        *,
+        pack_id: str | None = None,
+        pack_registry: Any = None,
+    ) -> SkillIndexEntry | None:
+        clean = (name or "").strip().lstrip("/").lower()
+        if not clean:
+            return None
+        if pack_id and pack_registry is not None:
+            pack_entry = pack_registry.resolve_skill(clean, pack_id=pack_id)
+            if pack_entry is not None:
+                return pack_entry
+        direct = self._items.get(clean)
+        if direct is not None:
+            return direct
+        for candidate in self._items.values():
+            if candidate.name.lower() == clean or (candidate.command or "").lstrip("/").lower() == clean:
+                return candidate
+        return None
+
+    def merged_entries(
+        self,
+        *,
+        pack_id: str | None = None,
+        pack_registry: Any = None,
+    ) -> tuple[SkillIndexEntry, ...]:
+        merged: dict[str, SkillIndexEntry] = dict(self._items)
+        if pack_id and pack_registry is not None:
+            for entry in pack_registry.list_skills_for_pack(pack_id):
+                merged[entry.name] = entry
+        return tuple(merged.values())
+
     def read_content(self, name: str) -> str | None:
         entry = self._items.get(name)
         if entry is None or not entry.path.is_file():
             return None
         return entry.path.read_text(encoding="utf-8")
+
+    def read_content_for_pack(
+        self,
+        name: str,
+        *,
+        pack_id: str | None = None,
+        pack_registry: Any = None,
+    ) -> tuple[SkillIndexEntry | None, str | None]:
+        entry = self.resolve_for_pack(name, pack_id=pack_id, pack_registry=pack_registry)
+        if entry is None or not entry.path.is_file():
+            return entry, None
+        return entry, entry.path.read_text(encoding="utf-8")
 
     def names(self) -> tuple[str, ...]:
         return tuple(self._items.keys())
@@ -122,10 +168,21 @@ class SkillIndexRegistry:
     def clear(self) -> None:
         self._items.clear()
 
-    def describe(self, query: str | None = None) -> list[dict[str, Any]]:
+    def describe(
+        self,
+        query: str | None = None,
+        *,
+        pack_id: str | None = None,
+        pack_registry: Any = None,
+    ) -> list[dict[str, Any]]:
         q = (query or "").strip().lower()
         out: list[dict[str, Any]] = []
-        for entry in self._items.values():
+        source = (
+            self.merged_entries(pack_id=pack_id, pack_registry=pack_registry)
+            if (pack_id and pack_registry is not None)
+            else self._items.values()
+        )
+        for entry in source:
             if q and not (
                 q in entry.name.lower()
                 or q in entry.title.lower()
@@ -141,6 +198,7 @@ class SkillIndexRegistry:
                     "command": entry.command,
                     "tags": list(entry.tags),
                     "plugin_id": entry.plugin_id,
+                    "pack_id": entry.pack_id,
                 }
             )
         return out

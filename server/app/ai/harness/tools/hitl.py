@@ -420,7 +420,8 @@ async def approve_tool_invocation(
     )
     reg = resolve_harness_registry()
     packs_reg = getattr(reg, "packs", None)
-    pack = packs_reg.get(pack_id) if (pack_id and packs_reg is not None) else None
+    effective_pack_id = pack_id or getattr(ws, "pack_id", None)
+    pack = packs_reg.get(effective_pack_id) if (effective_pack_id and packs_reg is not None) else None
 
     if inv.tool_name in _GENERIC_PROPOSAL_TOOLS:
         committed_result = await _commit_generic_invocation(

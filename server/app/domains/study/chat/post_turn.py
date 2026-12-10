@@ -21,6 +21,7 @@ async def _apply_prefix_pins(session: Any, turn: dict[str, Any]) -> None:
         turn.get("authored_agent_md_to_pin") is None
         and turn.get("toolset_pins_to_save") is None
         and turn.get("pinned_prompt_action_to_save") is None
+        and turn.get("pinned_pack_id_to_save") is None
     ):
         return
     from sqlalchemy import text as sql_text
@@ -31,6 +32,8 @@ async def _apply_prefix_pins(session: Any, turn: dict[str, Any]) -> None:
         pin_expr = func.jsonb_set(pin_expr, array(["authored_agent_md"]), literal(turn["authored_agent_md_to_pin"], type_=JSONB), True)
     if turn.get("pinned_prompt_action_to_save") is not None:
         pin_expr = func.jsonb_set(pin_expr, array(["pinned_prompt_action"]), literal(turn["pinned_prompt_action_to_save"], type_=JSONB), True)
+    if turn.get("pinned_pack_id_to_save") is not None:
+        pin_expr = func.jsonb_set(pin_expr, array(["pinned_pack_id"]), literal(turn["pinned_pack_id_to_save"], type_=JSONB), True)
     if turn.get("toolset_pins_to_save") is not None:
         p_flags, p_fp = turn["toolset_pins_to_save"]
         pin_expr = func.jsonb_set(pin_expr, array(["toolset_pinned_flags"]), literal(p_flags, type_=JSONB), True)
@@ -44,6 +47,7 @@ async def persist_session_prefix_pins(pkg: Any, turn: dict[str, Any]) -> None:
         turn.get("authored_agent_md_to_pin") is None
         and turn.get("toolset_pins_to_save") is None
         and turn.get("pinned_prompt_action_to_save") is None
+        and turn.get("pinned_pack_id_to_save") is None
     ):
         return
     try:
@@ -80,6 +84,7 @@ async def run_post_turn_memory_consolidation(
             turn.get("authored_agent_md_to_pin") is not None
             or turn.get("toolset_pins_to_save") is not None
             or turn.get("pinned_prompt_action_to_save") is not None
+            or turn.get("pinned_pack_id_to_save") is not None
         )
         clean_text = (effective_user_text or "").strip()
         needs_memory_consolidation = (

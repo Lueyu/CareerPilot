@@ -20,7 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.study.builtin_skills import (
     normalize_compatible_skills,
-    parse_inline_slash_skills,
+    parse_inline_slash_skills_with_params,
+    resolve_skill_alias,
     resolve_skills_primary_route,
 )
 from app.models.project import Project
@@ -85,19 +86,24 @@ def resolve_turn_skills(
     question: str,
     *,
     trace: dict[str, Any] | None = None,
+    pack_id: str | None = None,
 ) -> tuple[list[str], FastSkillRouteDecision | None]:
-    """Merge explicit `active_skills` / `active_skill` and leading `/skill` commands with compatibility enforcement."""
+    """Merge explicit `active_skills` / `active_skill` and leading `/skill` commands with alias & compatibility enforcement."""
     raw_ids: list[str] = []
-    for item in coach.get("active_skills") or []:
+    alias_params_map: dict[str, dict[str, str]] = {}
+    for item in [*(coach.get("active_skills") or []), *([coach.get("active_skill")] if isinstance(coach.get("active_skill"), str) else [])]:
         if isinstance(item, str) and item.strip():
-            raw_ids.append(item.strip().lstrip("/").lower())
-    single = coach.get("active_skill")
-    if isinstance(single, str) and single.strip():
-        raw_ids.append(single.strip().lstrip("/").lower())
-    inline_ids, _cleaned = parse_inline_slash_skills(question)
+            target_id, default_p = resolve_skill_alias(item, pack_id=pack_id)
+            if target_id:
+                raw_ids.append(target_id)
+                if default_p:
+                    alias_params_map.setdefault(target_id, {}).update(default_p)
+    inline_ids, inline_params, _cleaned = parse_inline_slash_skills_with_params(question, pack_id=pack_id)
     raw_ids.extend(inline_ids)
+    for sid, p_dict in inline_params.items():
+        alias_params_map.setdefault(sid, {}).update(p_dict)
 
-    skill_ids, dropped = normalize_compatible_skills(raw_ids)
+    skill_ids, dropped = normalize_compatible_skills(raw_ids, pack_id=pack_id)
     if dropped:
         target_trace = trace if isinstance(trace, dict) else (coach.get("trace") if isinstance(coach.get("trace"), dict) else None)
         if target_trace is not None:
@@ -108,7 +114,19 @@ def resolve_turn_skills(
 
     coach["active_skills"] = list(skill_ids)
     coach["active_skill"] = skill_ids[0]
-    role, action, panel_intent = resolve_skills_primary_route(skill_ids)
+    if alias_params_map:
+        existing_map = dict(coach.get("skill_params_map") or {}) if isinstance(coach.get("skill_params_map"), dict) else {}
+        for sid in skill_ids:
+            if sid in alias_params_map:
+                merged_p = {**alias_params_map[sid], **(existing_map.get(sid) or {})}
+                existing_map[sid] = merged_p
+        if existing_map:
+            coach["skill_params_map"] = existing_map
+        primary_sid = skill_ids[0]
+        if primary_sid in alias_params_map:
+            cur_single = dict(coach.get("skill_params") or {}) if isinstance(coach.get("skill_params"), dict) else {}
+            coach["skill_params"] = {**alias_params_map[primary_sid], **cur_single}
+    role, action, panel_intent = resolve_skills_primary_route(skill_ids, pack_id=pack_id)
     decision = FastSkillRouteDecision(
         role=role or "coach",
         action=action or "explain",

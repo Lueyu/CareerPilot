@@ -71,6 +71,9 @@ from app.platform.auth.local_credentials import AuthenticatedPrincipal, tenant_w
 from app.platform.security.outbound import validate_model_url
 from app.ai.llm.billing import BILLING_SETTING_KEY, CHINA, NANO_CNY, BillingOverride, BillingScope, billing_today_spent_cny, money, resolve_model_billing
 from app.platform.auth.secret_storage import open_setting, seal_setting
+from app.ai.harness.registry import get_harness_registry
+from app.ai.packs import industry_key_for_pack, pack_id_for_industry, resolve_pack_id_for_workspace
+from app.domains.bank.taxonomy import normalize_industry_key
 from app.platform.workspace.setup import ensure_personal_workspace
 
 router = APIRouter()
@@ -81,17 +84,30 @@ def _iso(dt: datetime | None) -> str | None:
 
 
 def _workspace_view(ws: Workspace) -> dict:
-    return {
+    packs_reg = get_harness_registry().packs
+    if not packs_reg.all():
+        try:
+            packs_reg.load_default_packs()
+        except Exception:
+            pass
+    pack_id = resolve_pack_id_for_workspace(ws, registry=packs_reg)
+    loaded = packs_reg.get_loaded(pack_id)
+    ui_caps = loaded.manifest.ui_capabilities.model_dump() if loaded is not None else None
+    out = {
         "id": ws.id,
         "name": ws.name,
         "slug": ws.slug,
         "target_role": ws.target_role,
         "target_level": ws.target_level,
         "industry_key": getattr(ws, "industry_key", None) or "general",
+        "pack_id": pack_id,
         "is_demo": ws.is_demo,
         "read_only": bool(ws.is_demo or ws.slug == "demo"),
         "created_at": _iso(ws.created_at),
     }
+    if ui_caps is not None:
+        out["ui_capabilities"] = ui_caps
+    return out
 
 
 @router.get("/settings/workspaces")
@@ -216,6 +232,34 @@ class WorkspaceCreate(BaseModel):
     target_role: str | None = None
     target_level: str | None = None
     industry_key: str | None = None
+    pack_id: str | None = None
+
+
+def _sync_workspace_pack_and_industry(
+    *,
+    pack_id: str | None,
+    industry_key: str | None,
+    fallback_industry: str = "general",
+) -> tuple[str, str]:
+    packs_reg = get_harness_registry().packs
+    if not packs_reg.all():
+        try:
+            packs_reg.load_default_packs()
+        except Exception:
+            pass
+    if pack_id and pack_id.strip():
+        clean_pack = pack_id.strip()
+        if packs_reg.all() and packs_reg.get_loaded(clean_pack) is None:
+            raise HTTPException(status_code=422, detail={"code": "UNKNOWN_PACK_ID", "message": f"Unknown pack_id: {clean_pack}"})
+        resolved_industry = (
+            normalize_industry_key(industry_key)
+            if (industry_key and industry_key.strip())
+            else industry_key_for_pack(clean_pack, registry=packs_reg)
+        )
+        return clean_pack, resolved_industry
+    raw_ind = (industry_key or "").strip() or fallback_industry
+    resolved_pack = pack_id_for_industry(raw_ind, registry=packs_reg)
+    return resolved_pack, raw_ind
 
 
 async def _allocate_slug(session: AsyncSession, name: str) -> str:
@@ -370,7 +414,11 @@ async def create_workspace(
     if not name:
         raise HTTPException(status_code=422, detail=localized_message("errors.enter_a_workspace_name"))
 
-    industry_key = (body.industry_key or "").strip() or "general"
+    pack_id, industry_key = _sync_workspace_pack_and_industry(
+        pack_id=body.pack_id,
+        industry_key=body.industry_key,
+        fallback_industry="general",
+    )
 
     if scope.account_id is not None:
         await session.execute(
@@ -403,6 +451,7 @@ async def create_workspace(
             target_role=(body.target_role or "").strip() or "AI Agent 应用开发工程师",
             target_level=(body.target_level or "").strip() or "P6",
             industry_key=industry_key,
+            pack_id=pack_id,
             owner_account_id=scope.account_id,
             is_demo=False,
             preferences={"onboarding": _default_onboarding_prefs(force_wizard=False)},
@@ -426,6 +475,7 @@ async def create_workspace(
         target_role=body.target_role,
         target_level=body.target_level,
         industry_key=industry_key,
+        pack_id=pack_id,
         is_demo=False,
     )
     session.add(ws)
@@ -447,6 +497,14 @@ async def update_workspace_by_id(
     data = body.model_dump(exclude_none=True)
     if not data:
         raise HTTPException(status_code=422, detail=localized_message("errors.there_are_no_fields_to_update"))
+    if "pack_id" in data or "industry_key" in data:
+        new_pack, new_ind = _sync_workspace_pack_and_industry(
+            pack_id=data.get("pack_id"),
+            industry_key=data.get("industry_key"),
+            fallback_industry=getattr(ws, "industry_key", None) or "general",
+        )
+        data["pack_id"] = new_pack
+        data["industry_key"] = new_ind
     for k, v in data.items():
         setattr(ws, k, v)
     await session.commit()
@@ -573,6 +631,7 @@ class WorkspaceUpdate(BaseModel):
     target_role: str | None = None
     target_level: str | None = None
     industry_key: str | None = None
+    pack_id: str | None = None
 
 
 @router.patch("/settings/workspace")
@@ -584,6 +643,14 @@ async def update_workspace(
     data = body.model_dump(exclude_none=True)
     if not data:
         raise HTTPException(status_code=422, detail=localized_message("errors.there_are_no_fields_to_update"))
+    if "pack_id" in data or "industry_key" in data:
+        new_pack, new_ind = _sync_workspace_pack_and_industry(
+            pack_id=data.get("pack_id"),
+            industry_key=data.get("industry_key"),
+            fallback_industry=getattr(ws, "industry_key", None) or "general",
+        )
+        data["pack_id"] = new_pack
+        data["industry_key"] = new_ind
     for k, v in data.items():
         setattr(ws, k, v)
     await session.commit()

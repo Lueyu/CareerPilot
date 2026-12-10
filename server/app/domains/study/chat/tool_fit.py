@@ -47,11 +47,11 @@ def _classify_turn_profile(
     panel = str(panel_intent or "").strip().lower()
     action = str(route_action or "").strip().lower()
     role = str(route_role or "").strip().lower()
-    if skill in ("plan", "benchmark") or panel in ("plan", "benchmark"):
+    if skill in ("plan", "benchmark", "jd") or panel in ("plan", "benchmark"):
         return "planning"
-    if skill in ("grill", "mock") or role == "interviewer" or action == "interview":
+    if skill in ("grill", "mock", "case", "pei") or role == "interviewer" or action == "interview":
         return "interview_grill"
-    if skill in ("project", "star", "sysdesign", "postmortem", "resume") or project_relevant or role == "resume" or action in ("project", "improve"):
+    if skill in ("project", "star", "sysdesign", "postmortem", "resume", "review", "repo", "mianjing") or project_relevant or role == "resume" or action in ("project", "improve"):
         return "project_deep_dive"
     if has_explicit_attachments or action in ("explain", "why", "how", "example", "simplify"):
         return "single_question"
@@ -102,14 +102,8 @@ def fit_candidate_with_tools(
         msgs = fit_messages_fn(
             data,
             question,
-            system,
-            candidate.context,
-            tools=active_tools,
-            language=language,
-            provider=provider,
-            model=model,
-            shrink_ratio=shrink_ratio,
-            target_prompt_limit=target_prompt_limit,
+            system, candidate.context, tools=active_tools, language=language,
+            provider=provider, model=model, shrink_ratio=shrink_ratio, target_prompt_limit=target_prompt_limit,
         )
         prompt_tokens = messages_tokens_fn(msgs, tools=active_tools, provider=provider, model=model)
         available = candidate.context - prompt_tokens - 64
@@ -131,14 +125,17 @@ def fit_candidate_with_tools(
             spend_fuse_tripped=bool(turn.get("spend_fuse_tripped")),
             settings_values=dict(turn.get("settings_values") or {}),
         )
-        raw_full_tools, fp = ToolsetComposer().pin_session_toolset(sess_ctx, runtime)
+        pack_contract = turn.get("pack_contract")
+        if pack_contract is None:
+            from app.ai.packs import resolve_pack_contract
+
+            pack_id = str(turn.get("pack_id") or sess_ctx.get("pinned_pack_id") or "ai-engineering")
+            pack_contract = resolve_pack_contract(pack_id)
+        raw_full_tools, fp = ToolsetComposer().pin_session_toolset(sess_ctx, runtime, pack=pack_contract)
         turn["toolset_fingerprint"] = fp
         if row is not None and isinstance(getattr(row, "context", None), dict):
             if row.context.get("toolset_fingerprint") != fp or "toolset_pinned_flags" not in row.context:
-                turn["toolset_pins_to_save"] = (
-                    sess_ctx["toolset_pinned_flags"],
-                    fp,
-                )
+                turn["toolset_pins_to_save"] = (sess_ctx["toolset_pinned_flags"], fp)
         full_tools = tool_filter(raw_full_tools) if tool_filter is not None else raw_full_tools
         fit_meta["total_available_tools"] = len(full_tools or [])
         fit_meta["tools_pruned_reason"] = tool_filter_reason

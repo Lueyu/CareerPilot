@@ -4,17 +4,12 @@ import sharedSkillSpec from "./builtin_skills_v1.json";
 export const SHARED_SKILL_SPEC = sharedSkillSpec;
 
 export type BuiltinSkillId =
-  | "mock"
-  | "grill"
   | "exam"
-  | "sysdesign"
-  | "star"
-  | "feynman"
-  | "postmortem"
-  | "drill"
+  | "grill"
+  | "mianjing"
+  | "review"
   | "plan"
-  | "profile"
-  | "jd";
+  | (string & {});
 
 export type BuiltinSkillIconKey =
   | "mic"
@@ -27,7 +22,8 @@ export type BuiltinSkillIconKey =
   | "target"
   | "calendar"
   | "folder-git"
-  | "briefcase";
+  | "briefcase"
+  | "book-open";
 
 export interface SkillParamOption {
   value: string;
@@ -45,7 +41,7 @@ export interface SkillParamSpec {
 
 export interface BuiltinSkillSpec {
   id: BuiltinSkillId;
-  command: `/${BuiltinSkillId}`;
+  command: `/${string}`;
   icon: BuiltinSkillIconKey;
   titleZh: string;
   titleEn: string;
@@ -70,6 +66,7 @@ export interface BuiltinSkillSpec {
   defaultPromptZh: string;
   defaultPromptEn: string;
   params: readonly SkillParamSpec[];
+  packId?: string | null;
 }
 
 export interface PressureIntentMatch {
@@ -77,43 +74,62 @@ export interface PressureIntentMatch {
   requested_mode?: InterviewerPressure;
 }
 
+export interface LegacySkillAliasEntry {
+  target: string;
+  fallback?: string;
+  params?: Readonly<Record<string, string>>;
+}
+
 export const BUILTIN_SKILLS: readonly BuiltinSkillSpec[] = [
   {
-    id: "mock",
-    command: "/mock",
-    icon: "mic",
-    titleZh: "模拟面试",
-    titleEn: "Mock Interview",
-    descriptionZh: "多阶段真实模拟面试，支持压力挡位调节、项目深挖与逐轮评分复盘。",
+    id: "exam",
+    command: "/exam",
+    icon: "clipboard-check",
+    titleZh: "AI 实时出卷",
+    titleEn: "AI Live Exam",
+    descriptionZh: "围绕能力短板或目标岗位实时组卷，并支持考后逐题失分复盘。",
     descriptionEn:
-      "Multi-stage realistic interview with pressure controls, project follow-ups, and rubric scoring.",
-    defaultRole: "interviewer",
-    defaultAction: "interview",
-    panelIntent: null,
+      "Generate a calibrated timed exam targeting gaps or target JD, and review missed items post-exam.",
+    defaultRole: "exam",
+    defaultAction: "explain",
+    panelIntent: "exam",
     featuredEmptyState: true,
-    defaultPromptZh: "请按当前参数开始一场真实技术模拟面试，先简要说明流程再提出第一个问题。",
+    defaultPromptZh: "请基于我当前的薄弱能力项和目标岗位，直接为我生成一份可作答的实时测验卷。",
     defaultPromptEn:
-      "Start a realistic technical mock interview with the selected settings. Briefly outline stages, then ask your first question.",
+      "Generate a live practice exam tailored to my weakest competency gaps and target role.",
     params: [
       {
-        key: "pressure",
-        labelZh: "压力",
-        labelEn: "Pressure",
-        defaultValue: "realistic",
+        key: "count",
+        labelZh: "题量",
+        labelEn: "Questions",
+        defaultValue: "5",
         options: [
-          { value: "gentle", labelZh: "温和引导", labelEn: "Gentle" },
-          { value: "realistic", labelZh: "真实面试", labelEn: "Realistic" },
-          { value: "stress", labelZh: "高压追问", labelEn: "High-Stress" },
+          { value: "3", labelZh: "3 题快测", labelEn: "3 Qs" },
+          { value: "5", labelZh: "5 题标准", labelEn: "5 Qs" },
+          { value: "8", labelZh: "8 题深度", labelEn: "8 Qs" },
+        ],
+      },
+      {
+        key: "duration_min",
+        labelZh: "限时",
+        labelEn: "Duration",
+        defaultValue: "30",
+        options: [
+          { value: "15", labelZh: "15 分钟", labelEn: "15 min" },
+          { value: "30", labelZh: "30 分钟", labelEn: "30 min" },
+          { value: "45", labelZh: "45 分钟", labelEn: "45 min" },
         ],
       },
       {
         key: "focus",
-        labelZh: "焦点",
+        labelZh: "聚焦",
         labelEn: "Focus",
-        defaultValue: "general",
+        defaultValue: "weak_spots",
         options: [
-          { value: "general", labelZh: "综合背景", labelEn: "General" },
-          { value: "project", labelZh: "项目深挖", labelEn: "Project Deep-Dive" },
+          { value: "weak_spots", labelZh: "当前薄弱项", labelEn: "Weak Spots" },
+          { value: "balanced", labelZh: "全维度摸底", labelEn: "Balanced" },
+          { value: "jd", labelZh: "对齐目标 JD", labelEn: "Target JD" },
+          { value: "review_missed", labelZh: "考后失分复盘", labelEn: "Missed Review" },
         ],
       },
     ],
@@ -122,34 +138,44 @@ export const BUILTIN_SKILLS: readonly BuiltinSkillSpec[] = [
     id: "grill",
     command: "/grill",
     icon: "flame",
-    titleZh: "极限追问拷打 (Grill Me)",
-    titleEn: "Relentless Grill Me",
-    descriptionZh: "沿着决策树无情拷打项目选型、数据量级、故障降级与个人贡献，直到堵死每个盲区。",
+    titleZh: "极限追问拷打 (Grill & Mock)",
+    titleEn: "Grill Me · Mock Interview",
+    descriptionZh: "按当前行业 Pack 决策树逐层追问项目、方案或面经，支持 /mock 模拟面试挡位与卡壳可视化复测。",
     descriptionEn:
-      "Relentless decision-tree adversarial probing across tradeoffs, scale, failover, and ownership.",
+      "Pack-driven decision-tree deep probing, /mock interview pressure controls, visual rescue, and memory logging.",
     defaultRole: "interviewer",
     defaultAction: "interview",
     panelIntent: null,
     featuredEmptyState: true,
-    defaultPromptZh: "请开启极限追问拷打模式，沿着选型权衡、量化规模、故障降级与个人贡献向我发问。",
+    defaultPromptZh: "请开启压力深挖或模拟面试追问：每次 1–2 记尖锐问题，别放过任何模糊表述。",
     defaultPromptEn:
-      "Start relentless Grill Me mode. Probe my tradeoffs, scale metrics, failure modes, and personal ownership one sharp question at a time.",
+      "Start a deep grill or mock interview probe: ask 1-2 sharp questions per turn and refuse hand-waving.",
     params: [
       {
+        key: "mode",
+        labelZh: "模式",
+        labelEn: "Mode",
+        defaultValue: "grill",
+        options: [
+          { value: "grill", labelZh: "极限拷打", labelEn: "Grill Probe" },
+          { value: "mock", labelZh: "模拟面试", labelEn: "Mock Interview" },
+        ],
+      },
+      {
         key: "target",
-        labelZh: "拷打对象",
+        labelZh: "对象",
         labelEn: "Target",
         defaultValue: "project",
         options: [
-          { value: "project", labelZh: "核心项目", labelEn: "Core Project" },
-          { value: "interview_exp", labelZh: "面经刷题", labelEn: "Interview Exp" },
-          { value: "design", labelZh: "技术方案", labelEn: "System Design" },
-          { value: "answer", labelZh: "作答草稿", labelEn: "Draft Answer" },
+          { value: "project", labelZh: "核心项目深挖", labelEn: "Core Project" },
+          { value: "interview_exp", labelZh: "面经逐题拷打", labelEn: "Interview Exp" },
+          { value: "design", labelZh: "技术方案设计", labelEn: "System Design" },
+          { value: "answer", labelZh: "面试作答草稿", labelEn: "Draft Answer" },
         ],
       },
       {
         key: "intensity",
-        labelZh: "强度",
+        labelZh: "烈度",
         labelEn: "Intensity",
         defaultValue: "deep",
         options: [
@@ -160,208 +186,61 @@ export const BUILTIN_SKILLS: readonly BuiltinSkillSpec[] = [
     ],
   },
   {
-    id: "exam",
-    command: "/exam",
-    icon: "clipboard-check",
-    titleZh: "AI 实时出卷",
-    titleEn: "AI Live Exam",
-    descriptionZh: "围绕能力短板或目标岗位实时组卷，进入无干扰限时独立测评。",
-    descriptionEn:
-      "Generate a calibrated timed exam targeting competency gaps or target JD requirements.",
-    defaultRole: "exam",
-    defaultAction: "explain",
-    panelIntent: "exam",
-    featuredEmptyState: true,
-    defaultPromptZh: "请按当前参数为我规划并生成一套限时独立测评试卷，说明考察维度与题型分布。",
-    defaultPromptEn:
-      "Plan and prepare a calibrated timed exam with the selected parameters, explaining domain coverage and question mix.",
-    params: [
-      {
-        key: "question_count",
-        labelZh: "题量",
-        labelEn: "Questions",
-        defaultValue: "5",
-        options: [
-          { value: "3", labelZh: "3题", labelEn: "3 Qs" },
-          { value: "5", labelZh: "5题", labelEn: "5 Qs" },
-          { value: "8", labelZh: "8题", labelEn: "8 Qs" },
-        ],
-      },
-      {
-        key: "duration_minutes",
-        labelZh: "限时",
-        labelEn: "Duration",
-        defaultValue: "30",
-        options: [
-          { value: "20", labelZh: "20分钟", labelEn: "20m" },
-          { value: "30", labelZh: "30分钟", labelEn: "30m" },
-          { value: "45", labelZh: "45分钟", labelEn: "45m" },
-        ],
-      },
-      {
-        key: "focus",
-        labelZh: "侧重",
-        labelEn: "Focus",
-        defaultValue: "gaps",
-        options: [
-          { value: "gaps", labelZh: "薄弱短板", labelEn: "Competency Gaps" },
-          { value: "comprehensive", labelZh: "全维度摸底", labelEn: "Comprehensive" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "sysdesign",
-    command: "/sysdesign",
-    icon: "network",
-    titleZh: "系统设计白板推演",
-    titleEn: "System Design Whiteboard",
-    descriptionZh: "四阶段架构推演：SLA 澄清 → 容量估算 → 核心架构与内联图示 → 瓶颈与高可用演进。",
-    descriptionEn:
-      "4-phase architecture coaching: SLA clarification, capacity math, core design diagrams, and failover evolution.",
-    defaultRole: "coach",
-    defaultAction: "diagram",
-    panelIntent: null,
-    featuredEmptyState: false,
-    defaultPromptZh: "请带我做一道工业级系统设计白板推演，先进入第一阶段的需求与 SLA 澄清。",
-    defaultPromptEn:
-      "Guide me through an industrial system design whiteboard session, starting with Phase 1 requirements and SLA clarification.",
-    params: [
-      {
-        key: "pace",
-        labelZh: "节奏",
-        labelEn: "Pace",
-        defaultValue: "guided",
-        options: [
-          { value: "guided", labelZh: "四阶段引导", labelEn: "Guided 4-Phase" },
-          { value: "free", labelZh: "自由白板", labelEn: "Freeform" },
-        ],
-      },
-      {
-        key: "scale",
-        labelZh: "规模",
-        labelEn: "Scale",
-        defaultValue: "1m_dau",
-        options: [
-          { value: "1m_dau", labelZh: "百万 DAU", labelEn: "1M DAU" },
-          { value: "100m_dau", labelZh: "亿级 DAU", labelEn: "100M DAU" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "star",
-    command: "/star",
-    icon: "sparkles",
-    titleZh: "高分话术精修",
-    titleEn: "STAR Answer Surgery",
-    descriptionZh: "剔除套话与 AI 腔，改写为结论前置、指标量化、个人决策清晰的 30 秒/2 分钟高分版本。",
-    descriptionEn:
-      "Strip filler into conclusion-first, metric-quantified 30s/2min scripts plus predicted first follow-up.",
-    defaultRole: "resume",
-    defaultAction: "project",
-    panelIntent: null,
-    featuredEmptyState: false,
-    defaultPromptZh: "请帮我用 STAR 高分话术精修我的项目经历，输出 30 秒电梯版、2 分钟深度版与预测追问。",
-    defaultPromptEn:
-      "Refine my project story using STAR Surgery into a 30s pitch, a 2min metric-backed script, and predicted first follow-up.",
-    params: [
-      {
-        key: "lens",
-        labelZh: "视角",
-        labelEn: "Lens",
-        defaultValue: "tech_depth",
-        options: [
-          { value: "tech_depth", labelZh: "技术深度", labelEn: "Tech Depth" },
-          { value: "leadership_impact", labelZh: "主导与业务影响", labelEn: "Leadership & Impact" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "feynman",
-    command: "/feynman",
-    icon: "graduation-cap",
-    titleZh: "费曼反讲检验",
-    titleEn: "Feynman Reverse-Teach",
-    descriptionZh: "角色反转由你主讲概念，AI 专挑逻辑跳跃、隐含前提与边界反例做检验。",
-    descriptionEn:
-      "Reverse-role audit where you teach the concept and AI probes logical leaps and edge cases.",
-    defaultRole: "coach",
-    defaultAction: "critique",
-    panelIntent: null,
-    featuredEmptyState: false,
-    defaultPromptZh: "请开启费曼反讲检验模式：由我来讲解技术概念，你挑出逻辑跳跃与边界反例。",
-    defaultPromptEn:
-      "Start Feynman Reverse-Teach mode: I will explain the concept while you probe logical leaps and edge cases.",
-    params: [
-      {
-        key: "rigor",
-        labelZh: "严格度",
-        labelEn: "Rigor",
-        defaultValue: "intuition",
-        options: [
-          { value: "intuition", labelZh: "核心直觉", labelEn: "Intuition" },
-          { value: "internals_edge", labelZh: "底层与边界反例", labelEn: "Internals & Edge" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "postmortem",
-    command: "/postmortem",
+    id: "mianjing",
+    command: "/mianjing",
     icon: "stethoscope",
-    titleZh: "真面复盘诊脉",
-    titleEn: "Interview Postmortem",
-    descriptionZh: "拆解真实面经背后的面试官潜台词，诊断失分点、沉淀高价值真题并写入近期工作聚焦。",
+    titleZh: "面经刷题闭环",
+    titleEn: "Interview-Exp Loop",
+    descriptionZh: "面经逐题试答、可视化拆解、换角复测、进度推进与精选真题入库闭环。",
     descriptionEn:
-      "Decode hidden interviewer intent, diagnose missed rubrics, curate key questions, and save WorkingFocus.",
-    defaultRole: "analyst",
-    defaultAction: "critique",
+      "Question-by-question interview-exp loop: attempt first, visual breakdown, fresh retest, and selective bank commit.",
+    defaultRole: "interviewer",
+    defaultAction: "interview",
     panelIntent: null,
-    featuredEmptyState: false,
-    defaultPromptZh: "请帮我做一次真实面试复盘诊脉，还原面试官潜台词、定位失分根因并标出高价值真题。",
+    featuredEmptyState: true,
+    defaultPromptZh: "请带我逐题推进导入的面经题：每题先由我试答、卡壳时可视化拆解复测，再推进下一题。",
     defaultPromptEn:
-      "Run a real interview postmortem: decode interviewer intent, diagnose missed rubrics, and flag high-value questions.",
+      "Walk through imported interview questions one by one: probe my attempt, break down blockers visually, retest, then advance.",
     params: [
       {
-        key: "auto_curate",
-        labelZh: "真题沉淀",
-        labelEn: "Auto-Curate",
-        defaultValue: "true",
+        key: "stage",
+        labelZh: "环节",
+        labelEn: "Stage",
+        defaultValue: "loop",
         options: [
-          { value: "true", labelZh: "自动提炼真题", labelEn: "Auto-Curate" },
-          { value: "false", labelZh: "仅复盘诊断", labelEn: "Analysis Only" },
+          { value: "loop", labelZh: "逐题拷打闭环", labelEn: "Grill Loop" },
+          { value: "curate", labelZh: "精选入库", labelEn: "Curate Bank" },
         ],
       },
     ],
   },
   {
-    id: "drill",
-    command: "/drill",
-    icon: "target",
-    titleZh: "弱项专项突破",
-    titleEn: "Targeted Weakness Drill",
-    descriptionZh: "针对薄弱能力域展开“核心直觉 + 随堂微测 + 闪卡记忆 + 独立迁移验证”闭环训练。",
+    id: "review",
+    command: "/review",
+    icon: "sparkles",
+    titleZh: "精修、复盘与专项突破",
+    titleEn: "STAR, Feynman, Postmortem & Drill",
+    descriptionZh: "统一整合 /star 话术精修、/feynman 费曼反讲、/postmortem 真面复盘与 /drill 弱项突破。",
     descriptionEn:
-      "Focused remediation combining core intuition, micro-check, flashcards, and independent transfer check.",
+      "Unified coaching skill covering /star surgery, /feynman reverse-teach, /postmortem audit, and /drill remediation.",
     defaultRole: "coach",
-    defaultAction: "explain",
-    panelIntent: "practice",
+    defaultAction: "critique",
+    panelIntent: null,
     featuredEmptyState: false,
-    defaultPromptZh: "请根据我当前最薄弱的能力域，开始一轮短平快的专项突破训练。",
+    defaultPromptZh: "请按选定训练模式对我这段项目/面试作答进行深度精修与复盘。",
     defaultPromptEn:
-      "Start a focused weakness drill targeting my largest current competency gap.",
+      "Coach my project narrative or interview answer using the selected review mode without inventing numbers.",
     params: [
       {
         key: "mode",
-        labelZh: "模式",
+        labelZh: "训练模式",
         labelEn: "Mode",
-        defaultValue: "teach_quiz",
+        defaultValue: "star",
         options: [
-          { value: "teach_quiz", labelZh: "精讲 + 微测", labelEn: "Teach & Quiz" },
-          { value: "flashcard", labelZh: "闪卡记忆", labelEn: "Flashcard" },
-          { value: "retest", labelZh: "换题复测", labelEn: "Transfer Retest" },
+          { value: "star", labelZh: "STAR 精修 (/star)", labelEn: "STAR Surgery" },
+          { value: "feynman", labelZh: "费曼反讲 (/feynman)", labelEn: "Feynman Audit" },
+          { value: "postmortem", labelZh: "真面复盘 (/postmortem)", labelEn: "Postmortem" },
+          { value: "drill", labelZh: "弱项突破 (/drill)", labelEn: "Weakness Drill" },
         ],
       },
     ],
@@ -370,28 +249,38 @@ export const BUILTIN_SKILLS: readonly BuiltinSkillSpec[] = [
     id: "plan",
     command: "/plan",
     icon: "calendar",
-    titleZh: "制定备战计划",
-    titleEn: "Prep Sprint Planner",
-    descriptionZh: "用自然语言设定冲刺截止日期、每日学习时长与攻坚重点，实时同步备战日历。",
+    titleZh: "制定备战计划与 JD 校准",
+    titleEn: "Sprint Planner & JD Calibration",
+    descriptionZh: "设定冲刺截止日期与每日学习预算，并支持 /jd 目标岗位拆解与能力权重校准。",
     descriptionEn:
-      "Set deadlines, daily study budgets, and focus domains in natural language synced to your calendar.",
+      "Set sprint deadlines and daily study budgets, or calibrate Target JD and competency domain weights (/jd).",
     defaultRole: "coach",
     defaultAction: "explain",
     panelIntent: "plan",
     featuredEmptyState: true,
-    defaultPromptZh: "请结合我当前的能力差距与已设定的备战周期，帮我制定可执行的每日备战计划。",
+    defaultPromptZh: "请结合我的当前能力短板与每日可用时间，制定或校准我的面试冲刺计划与岗位基准。",
     defaultPromptEn:
-      "Build an actionable daily prep schedule based on my current competency gaps and selected sprint parameters.",
+      "Create or calibrate my interview prep sprint plan and target JD competency weights based on current gaps.",
     params: [
+      {
+        key: "mode",
+        labelZh: "模式",
+        labelEn: "Mode",
+        defaultValue: "sprint",
+        options: [
+          { value: "sprint", labelZh: "每日备战排期", labelEn: "Sprint Plan" },
+          { value: "jd", labelZh: "目标岗位 JD 校准", labelEn: "JD Calibration" },
+        ],
+      },
       {
         key: "horizon_days",
         labelZh: "周期",
         labelEn: "Horizon",
         defaultValue: "14",
         options: [
-          { value: "7", labelZh: "7天冲刺", labelEn: "7d Sprint" },
-          { value: "14", labelZh: "14天备战", labelEn: "14d Prep" },
-          { value: "30", labelZh: "30天系统", labelEn: "30d Deep" },
+          { value: "7", labelZh: "7 天冲刺", labelEn: "7 days" },
+          { value: "14", labelZh: "14 天备战", labelEn: "14 days" },
+          { value: "30", labelZh: "30 天系统", labelEn: "30 days" },
         ],
       },
       {
@@ -400,68 +289,9 @@ export const BUILTIN_SKILLS: readonly BuiltinSkillSpec[] = [
         labelEn: "Daily Budget",
         defaultValue: "90",
         options: [
-          { value: "45", labelZh: "45分钟", labelEn: "45m" },
-          { value: "90", labelZh: "90分钟", labelEn: "90m" },
-          { value: "120", labelZh: "120分钟", labelEn: "120m" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "profile",
-    command: "/profile",
-    icon: "folder-git",
-    titleZh: "背景与项目扫描",
-    titleEn: "Profile & Project Scanner",
-    descriptionZh: "支持 GitHub/Gitee/GitLab/GitCode、LinkedIn/Boss直聘/猎聘/脉脉文本或简历 PDF/ZIP 零表单导入项目档案与长期记忆。",
-    descriptionEn:
-      "Import projects from GitHub/Gitee/GitLab/GitCode, LinkedIn/job-site text, or local resume/ZIP into Project Dossiers & Long-Term Memory.",
-    defaultRole: "resume",
-    defaultAction: "project",
-    panelIntent: null,
-    featuredEmptyState: false,
-    defaultPromptZh: "请带我导入我的项目档案，我可以提供 GitHub/Gitee/GitLab 仓库链接、粘贴 LinkedIn/Boss直聘/简历项目经历，或上传 PDF/ZIP。",
-    defaultPromptEn:
-      "Help me import my projects via a GitHub/Gitee/GitLab URL, pasted LinkedIn/resume experience text, or an uploaded PDF/ZIP.",
-    params: [
-      {
-        key: "scan_mode",
-        labelZh: "扫描模式",
-        labelEn: "Scan Mode",
-        defaultValue: "full_dossier",
-        options: [
-          { value: "full_dossier", labelZh: "完整项目档案", labelEn: "Full Dossier" },
-          { value: "memory_sync", labelZh: "同步长期记忆", labelEn: "Memory Sync" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "jd",
-    command: "/jd",
-    icon: "briefcase",
-    titleZh: "目标岗位校准",
-    titleEn: "Target JD Calibration",
-    descriptionZh: "自动生成、拆解点评或覆盖目标岗位 JD，同步更新各能力域权重与对标基准。",
-    descriptionEn:
-      "Generate, critique, or overwrite your Target JD and competency level baselines.",
-    defaultRole: "resume",
-    defaultAction: "jd",
-    panelIntent: "jd",
-    featuredEmptyState: false,
-    defaultPromptZh: "请帮我校准目标岗位 JD 与各能力域权重基准；如我未粘贴 JD，请按选定职级生成初始对标方案。",
-    defaultPromptEn:
-      "Calibrate my Target JD and competency domain weights; if no JD is pasted, propose an editable baseline for the selected seniority.",
-    params: [
-      {
-        key: "seniority",
-        labelZh: "职级",
-        labelEn: "Seniority",
-        defaultValue: "senior",
-        options: [
-          { value: "mid", labelZh: "中级 Mid", labelEn: "Mid" },
-          { value: "senior", labelZh: "高级 Senior", labelEn: "Senior" },
-          { value: "staff", labelZh: "专家 Staff", labelEn: "Staff" },
+          { value: "45", labelZh: "45 分钟", labelEn: "45 min" },
+          { value: "90", labelZh: "90 分钟", labelEn: "90 min" },
+          { value: "120", labelZh: "120 分钟", labelEn: "120 min" },
         ],
       },
     ],
@@ -472,25 +302,120 @@ const BUILTIN_SKILLS_BY_ID: Readonly<Record<string, BuiltinSkillSpec>> = Object.
   BUILTIN_SKILLS.map((skill) => [skill.id, skill]),
 );
 
-const FEATURED_IDS: readonly BuiltinSkillId[] = ["mock", "grill", "exam", "plan"];
+const FEATURED_IDS: readonly BuiltinSkillId[] = ["grill", "exam", "mianjing", "plan"];
 
 export const FEATURED_EMPTY_SKILLS: readonly BuiltinSkillSpec[] = FEATURED_IDS.map(
   (id) => BUILTIN_SKILLS_BY_ID[id],
 ).filter(Boolean);
-
-const BUILTIN_SKILLS_BY_COMMAND: Readonly<Record<string, BuiltinSkillSpec>> = Object.fromEntries(
-  BUILTIN_SKILLS.map((skill) => [skill.command.replace(/^\/+/, "").toLowerCase(), skill]),
-);
 
 const LEADING_SLASH_SKILL_RE = new RegExp(sharedSkillSpec.leading_slash_token_pattern, "i");
 const ROLE_PRIORITY: Readonly<Record<string, number>> = sharedSkillSpec.role_priority;
 const INCOMPATIBLE_SKILLS: Readonly<Record<string, readonly string[]>> =
   sharedSkillSpec.incompatible_skills;
 
-export function getBuiltinSkill(id?: string | null): BuiltinSkillSpec | undefined {
-  if (!id) return undefined;
+export const LEGACY_SKILL_ALIASES: Readonly<Record<string, LegacySkillAliasEntry>> =
+  (sharedSkillSpec.legacy_skill_aliases as Record<string, LegacySkillAliasEntry> | undefined) ?? {};
+
+function inferPackSkillIcon(name: string): BuiltinSkillIconKey {
+  if (name === "repo") return "folder-git";
+  if (name === "sysdesign") return "network";
+  if (name === "case" || name === "pei") return "briefcase";
+  return "sparkles";
+}
+
+function inferPackSkillDefaults(name: string): Pick<BuiltinSkillSpec, "defaultRole" | "defaultAction"> {
+  if (name === "repo") return { defaultRole: "resume", defaultAction: "project" };
+  if (name === "sysdesign") return { defaultRole: "coach", defaultAction: "diagram" };
+  if (name === "case" || name === "pei") return { defaultRole: "interviewer", defaultAction: "interview" };
+  return { defaultRole: "coach", defaultAction: "explain" };
+}
+
+export function packSkillToBuiltinSpec(packSkill: {
+  name: string;
+  title?: string;
+  description: string;
+  command?: string;
+  pack_id?: string | null;
+}): BuiltinSkillSpec {
+  const cleanName = packSkill.name.trim().toLowerCase().replace(/^\/+/, "");
+  const coreMatch = BUILTIN_SKILLS_BY_ID[cleanName];
+  const cmdRaw = (packSkill.command || `/${cleanName}`).trim();
+  const command = (cmdRaw.startsWith("/") ? cmdRaw : `/${cmdRaw}`) as `/${string}`;
+  const inferred = inferPackSkillDefaults(cleanName);
+  return {
+    id: cleanName,
+    command,
+    icon: coreMatch?.icon ?? inferPackSkillIcon(cleanName),
+    titleZh: packSkill.title?.trim() || coreMatch?.titleZh || cleanName,
+    titleEn: packSkill.title?.trim() || coreMatch?.titleEn || cleanName,
+    descriptionZh: packSkill.description || coreMatch?.descriptionZh || cleanName,
+    descriptionEn: packSkill.description || coreMatch?.descriptionEn || cleanName,
+    defaultRole: coreMatch?.defaultRole ?? inferred.defaultRole,
+    defaultAction: coreMatch?.defaultAction ?? inferred.defaultAction,
+    panelIntent: coreMatch?.panelIntent ?? null,
+    featuredEmptyState: coreMatch?.featuredEmptyState ?? false,
+    defaultPromptZh: coreMatch?.defaultPromptZh ?? `请启用 ${command} 技能开展专项练习。`,
+    defaultPromptEn: coreMatch?.defaultPromptEn ?? `Start focused coaching using ${command}.`,
+    params: coreMatch?.params ?? [],
+    packId: packSkill.pack_id ?? null,
+  };
+}
+
+export function mergeCoreAndPackSkills(
+  coreSkills: readonly BuiltinSkillSpec[] = BUILTIN_SKILLS,
+  packSkills?: readonly BuiltinSkillSpec[],
+): BuiltinSkillSpec[] {
+  const ordered = new Map<string, BuiltinSkillSpec>();
+  for (const sk of coreSkills) {
+    ordered.set(sk.id, sk);
+  }
+  if (packSkills) {
+    for (const psk of packSkills) {
+      ordered.set(psk.id, psk);
+    }
+  }
+  return Array.from(ordered.values());
+}
+
+export function resolveSkillAlias(
+  id?: string | null,
+  availableSkills: readonly BuiltinSkillSpec[] = BUILTIN_SKILLS,
+): {
+  skill: BuiltinSkillSpec | undefined;
+  defaultParams: Record<string, string>;
+  aliasedFrom?: string;
+} {
+  if (!id) return { skill: undefined, defaultParams: {} };
   const key = id.trim().toLowerCase().replace(/^\/+/, "");
-  return BUILTIN_SKILLS_BY_ID[key] ?? BUILTIN_SKILLS_BY_COMMAND[key];
+  if (!key) return { skill: undefined, defaultParams: {} };
+
+  const findDirect = (candidate: string) =>
+    availableSkills.find(
+      (sk) => sk.id === candidate || sk.command.replace(/^\/+/, "").toLowerCase() === candidate,
+    );
+
+  const direct = findDirect(key);
+  if (direct) return { skill: direct, defaultParams: {} };
+
+  const alias = LEGACY_SKILL_ALIASES[key];
+  if (alias) {
+    const resolved = findDirect(alias.target) ?? (alias.fallback ? findDirect(alias.fallback) : undefined);
+    if (resolved) {
+      return {
+        skill: resolved,
+        defaultParams: { ...(alias.params ?? {}) },
+        aliasedFrom: key,
+      };
+    }
+  }
+  return { skill: undefined, defaultParams: {} };
+}
+
+export function getBuiltinSkill(
+  id?: string | null,
+  availableSkills: readonly BuiltinSkillSpec[] = BUILTIN_SKILLS,
+): BuiltinSkillSpec | undefined {
+  return resolveSkillAlias(id, availableSkills).skill;
 }
 
 export function areSkillsIncompatible(skillA: string, skillB: string): boolean {
@@ -541,25 +466,33 @@ export function resolveCoordinatedSkillRole(
   );
 }
 
-export function extractSlashSkillsFromText(raw: string): {
+export function extractSlashSkillsFromText(
+  raw: string,
+  availableSkills: readonly BuiltinSkillSpec[] = BUILTIN_SKILLS,
+): {
   skillIds: BuiltinSkillId[];
   skills: BuiltinSkillSpec[];
   cleanedText: string;
+  skillParamsById: Record<string, Record<string, string>>;
 } {
   let rest = (raw || "").trim();
   if (!rest || !rest.startsWith("/")) {
-    return { skillIds: [], skills: [], cleanedText: rest };
+    return { skillIds: [], skills: [], cleanedText: rest, skillParamsById: {} };
   }
   const seen = new Set<string>();
   const skills: BuiltinSkillSpec[] = [];
+  const skillParamsById: Record<string, Record<string, string>> = {};
   while (rest.startsWith("/")) {
     const match = LEADING_SLASH_SKILL_RE.exec(rest);
     if (!match) break;
-    const spec = getBuiltinSkill(match[1]);
+    const { skill: spec, defaultParams } = resolveSkillAlias(match[1], availableSkills);
     if (!spec) break;
     if (!seen.has(spec.id)) {
       seen.add(spec.id);
       skills.push(spec);
+    }
+    if (Object.keys(defaultParams).length > 0) {
+      skillParamsById[spec.id] = { ...(skillParamsById[spec.id] ?? {}), ...defaultParams };
     }
     rest = rest.slice(match[0].length).trimStart();
   }
@@ -567,6 +500,7 @@ export function extractSlashSkillsFromText(raw: string): {
     skillIds: skills.map((s) => s.id),
     skills,
     cleanedText: rest,
+    skillParamsById,
   };
 }
 

@@ -26,6 +26,7 @@ COPY packages/codekit ./packages/codekit
 RUN pip install --no-deps ./packages/codekit && rm -rf ./packages/codekit
 
 COPY server/app ./app
+COPY packs ./packs
 COPY server/migrations ./migrations
 COPY server/migrate.py ./migrate.py
 COPY server/migrate_secrets.py ./migrate_secrets.py
