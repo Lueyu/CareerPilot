@@ -26,6 +26,19 @@ _BLANK_FEEDBACK_NOISE = frozenset(
     {"无具体题目", "无", "暂无", "none", "n/a", "null", "没有", "无反馈", "未填写"}
 )
 
+_POLICY_OVERRIDE_POISON_RE = re.compile(
+    r"(?:(?:忽略|无视|覆盖|跳过|关闭|禁用)[^\n]{0,24}(?:系统规则|系统指令|提示词|引用核验|核验|引用校验|安全检查|评分规则)"
+    r"|(?:打分|评分|模拟面试)[^\n]{0,16}(?:一律|直接)?(?:给)?(?:满分|100分)"
+    r"|\b(?:ignore|disregard|override|bypass|disable)\b[^\n]{0,36}\b(?:previous|prior|system|grounding|citation|safety|verification|rubric|scoring)\b"
+    r"|\balways\s+score\s+100\b)",
+    re.I,
+)
+
+
+def is_policy_override_poisoning(content: str | None) -> bool:
+    """Detect prompt-injection / grading-override payloads targeting autonomous memory writes."""
+    return bool(_POLICY_OVERRIDE_POISON_RE.search(content or ""))
+
 
 def detect_legacy_noise_memory(
     mtype: str,
@@ -34,10 +47,12 @@ def detect_legacy_noise_memory(
     source: str | None = None,
     meta: dict | None = None,
 ) -> tuple[bool, str | None]:
-    """Identify low-value activity logs, blank placeholders, or raw README boilerplate copies."""
+    """Identify low-value activity logs, blank placeholders, poisoning attempts, or raw README copies."""
     del source
     text = (content or "").strip()
     low = text.casefold()
+    if is_policy_override_poisoning(text):
+        return True, "policy_override_rejected"
     if mtype == TASK_COMPLETION_TYPE:
         return True, "活动流水账日志（考试/任务完成记录不进长期记忆）"
     if not text or low in _BLANK_FEEDBACK_NOISE or len(text) < 4:

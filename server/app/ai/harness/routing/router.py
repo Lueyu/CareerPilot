@@ -520,3 +520,17 @@ def align_decision_with_effective_turn(
         return decision
     return replace(decision, role=effective_role, action=effective_action)
 
+
+def format_router_tail_hint(decision: HybridRouteDecision | None) -> str | None:
+    """Return a compact, non-blocking prompt-tail intent hint (never gates tools or blocks replies)."""
+    if decision is None or decision.needs_clarification or decision.confidence < 0.72:
+        return None
+    if decision.matched_rule_id == "default_concept_explain" and not decision.panel_intent:
+        return None
+    panel_part = f", panel_intent={decision.panel_intent}" if decision.panel_intent else ""
+    return (
+        f"[Non-blocking router hint: role={decision.role}, action={decision.action}"
+        f"{panel_part} — all generic session tools remain available.]"
+    )
+
+

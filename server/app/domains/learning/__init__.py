@@ -5,7 +5,6 @@ __all__ = [
     "evolution",
     "exposure",
     "feedback",
-    "hitl_proposals",
     "loop",
     "memory",
     "personal_daily_plan",

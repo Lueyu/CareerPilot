@@ -18,7 +18,23 @@ from app.ai.harness.tools import AgentToolContext, AgentToolSpec, validate_tool_
 from app.ai.llm.adapter.types import LLMCallResult
 
 _READ_ONLY_REPEAT_CAPPED_TOOLS = frozenset(
-    {"search_knowledge", "search_bank", "get_user_memory", "search_code", "read_file_lines"}
+    {
+        "describe_capabilities",
+        "get_settings",
+        "query_resources",
+        "get_resource",
+        "load_skill",
+        "search_knowledge",
+        "web_search",
+        "code_list_tree",
+        "code_read_skeletons",
+        "code_read_slices",
+        "code_search_text",
+        "search_bank",
+        "get_user_memory",
+        "search_code",
+        "read_file_lines",
+    }
 )
 
 PER_TOOL_OUTPUT_BUDGET = ToolOutputBudget(
@@ -61,6 +77,7 @@ class ReActStepRecord:
     project_import: dict[str, Any] | None = None
     config_cards: list[dict[str, Any]] = field(default_factory=list)
     client_effects: list[dict[str, Any]] = field(default_factory=list)
+    visual_blocks: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -79,6 +96,7 @@ class BoundedReActOutcome:
     project_import: dict[str, Any] | None = None
     config_cards: list[dict[str, Any]] = field(default_factory=list)
     client_effects: list[dict[str, Any]] = field(default_factory=list)
+    visual_blocks: list[dict[str, Any]] = field(default_factory=list)
     messages_history: list[dict[str, Any]] = field(default_factory=list)
     non_visual_tool_calls_executed: int = 0
 
@@ -174,7 +192,9 @@ async def execute_single_agent_tool(
                         raw_out = await spec.handler(tool_session, call_ctx, parsed_args)
                 else:
                     raw_out = await spec.handler(tool_session, call_ctx, parsed_args)
-                if spec.side_effect_level in ("PROPOSAL_WRITE", "AUTONOMOUS_MEMORY_WRITE"):
+                if spec.side_effect_level in ("PROPOSAL_WRITE", "AUTONOMOUS_MEMORY_WRITE") and not (
+                    isinstance(raw_out, Mapping) and raw_out.get("status") == "error"
+                ):
                     await tool_session.commit()
                 else:
                     await tool_session.rollback()
@@ -241,6 +261,12 @@ async def execute_single_agent_tool(
     )
     raw_effects = raw_out.pop("_client_effects", None) if isinstance(raw_out, dict) else None
     client_effects = [e for e in raw_effects if isinstance(e, dict)] if isinstance(raw_effects, list) else []
+    raw_vis = raw_out.pop("_ui_visual_block", None) if isinstance(raw_out, dict) else None
+    visual_blocks = (
+        [v for v in raw_vis if isinstance(v, dict)]
+        if isinstance(raw_vis, list)
+        else ([raw_vis] if isinstance(raw_vis, dict) else [])
+    )
     status = str(raw_out.get("status") or ("ok" if raw_out.get("ok", True) else "error"))
     error_code = str(raw_out["error_code"]) if isinstance(raw_out, dict) and raw_out.get("error_code") else None
 
@@ -270,6 +296,7 @@ async def execute_single_agent_tool(
             project_import=project_import_payload if isinstance(project_import_payload, dict) else None,
             config_cards=cfg_cards,
             client_effects=client_effects,
+            visual_blocks=visual_blocks,
         ),
         proposal_block,
     )
@@ -326,10 +353,57 @@ def _extract_visual_dedup_key(tc_name: str, tc_arguments: str | Mapping[str, Any
         except Exception:
             args_dict = None
     if args_dict is not None:
+        if tc_name == "render_visual":
+            kind = str(args_dict.get("kind") or "").strip()
+            spec = args_dict.get("spec") if isinstance(args_dict.get("spec"), Mapping) else {}
+            norm_title = _normalize_visual_title(spec.get("title") if isinstance(spec, Mapping) else "")
+            if norm_title:
+                return (f"render_visual:{kind}", norm_title)
+            return (f"render_visual:{kind}", _canonical_tool_signature(tc_name, tc_arguments)[1])
         norm_title = _normalize_visual_title(args_dict.get("title"))
         if norm_title:
             return (tc_name, norm_title)
     return _canonical_tool_signature(tc_name, tc_arguments)
+
+
+def execute_visual_render_call(
+    tc_name: str,
+    tc_arguments: str | Mapping[str, Any],
+    *,
+    sources: Sequence[Mapping[str, Any]],
+    position: int,
+    fallback_validator: Callable[..., tuple[dict[str, Any] | None, str | None]] | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | str | None]:
+    """Validate and materialize either generic `render_visual(kind, spec)` or legacy `render_*` calls."""
+    if tc_name == "render_visual":
+        from app.ai.harness.tools.generic.visual_tool import validate_render_visual_call
+
+        parsed: Mapping[str, Any] | None = None
+        if isinstance(tc_arguments, Mapping):
+            parsed = tc_arguments
+        elif isinstance(tc_arguments, str):
+            try:
+                loaded = json.loads(tc_arguments)
+                if isinstance(loaded, Mapping):
+                    parsed = loaded
+            except Exception:
+                return None, "invalid_json_arguments"
+        if not isinstance(parsed, Mapping):
+            return None, "invalid_visual_arguments"
+        kind = str(parsed.get("kind") or "").strip()
+        raw_spec = parsed.get("spec")
+        if not isinstance(raw_spec, Mapping):
+            return None, "spec must be an object"
+        return validate_render_visual_call(
+            kind,
+            raw_spec,
+            list(sources),
+            position,
+            fallback_validator=fallback_validator,
+        )
+    if fallback_validator is None:
+        return None, f"visual_validator_unavailable:{tc_name}"
+    return fallback_validator(tc_name, tc_arguments, list(sources), position)
 
 
 def _extract_allowed_tool_names(tools: Sequence[Mapping[str, Any]]) -> set[str]:

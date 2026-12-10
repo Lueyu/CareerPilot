@@ -3,8 +3,8 @@
 Layer 1 (Universal):
 - Persistent `StudySession.context["grill_state"]` across turns (target=project | interview_exp | design | answer)
 - Unified frontend/backend parameter aliases (`target`/`focus`, `intensity=deep|devil|standard|hardcore`)
-- Stall detection -> automatic visual/code breakdown (`render_diagram` / `render_code_block` / `read_file_lines`) -> fresh re-test loop
-- Strict safe tool whitelist (`GRILL_SAFE_TOOL_WHITELIST`) so Grill has read/visual/memory/import tools without bloating tokens
+- Stall detection -> automatic visual/code breakdown (`render_visual` / `code_read_slices`) -> fresh re-test loop
+- Constant session generic toolset (zero per-turn tool filtering; guidance via prompt directives)
 
 Layer 2 (Pluggable Domain Rubric Packs):
 - `tech_ai_agent`: Activated ONLY when user role/industry/project indicates AI Agent / LLM / RAG / Copilot.
@@ -18,36 +18,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 from typing import Any
-
-GRILL_SAFE_TOOL_WHITELIST: frozenset[str] = frozenset(
-    {
-        # Project & authorized folder read-only tools
-        "get_project_dossier",
-        "search_code",
-        "read_file_lines",
-        "deep_dive_project_source",
-        "list_authorized_folder",
-        "search_authorized_folder",
-        "read_authorized_folder_file",
-        # Visual & conceptual teaching tools
-        "render_diagram",
-        "render_code_block",
-        "render_table",
-        "render_analogy_card",
-        "render_step_stepper",
-        "render_micro_check",
-        "render_mindmap",
-        "render_interview_playbook",
-        # Capability & ownership memory tools
-        "get_user_memory",
-        "memory_save",
-        "memory_update",
-        # Interview experience checklist tools
-        "get_session_import_checklist",
-        "advance_import_question",
-        "search_bank",
-    }
-)
 
 _AI_AGENT_SIGNAL_RE = re.compile(
     r"(?:ai\s*agent|agent\s*(?:开发|应用|架构|工程|系统)|llm|大模型|rag|langgraph|langchain|llamaindex|dify|mcp|function\s*call|copilot|prompt\s*eng|提示词|智能体|工作流编排)",
@@ -185,15 +155,15 @@ INTERVIEW_EXP_RUBRIC_PACK = GrillRubricPack(
         "【面经 Grill 闭环协议】\n"
         "1. 每次严格聚焦**当前 1 道面经题**，绝不一次性把所有题答案全倾倒出来。\n"
         "2. 结合面经原备注里的真实面试节奏（如快速追问/打断），先抛题让用户尝试回答并深挖 1-2 轮。\n"
-        "3. 当用户卡壳或要求讲解时，立即用「核心第一性原理 + 关联概念图（调用 `render_diagram` / `render_table` / `render_analogy_card`）+ 常见踩坑」把底层思想讲透，再换一个面试官追问角度当场复测。\n"
-        "4. 用户掌握当前题或要求换题时，必须先调用 `advance_import_question` 更新进度条；全部刷完或用户要求保存时，调用 `advance_import_question(open_commit_card=True)` 让用户自主勾选入库（绝不自动污染题库）。"
+        "3. 当用户卡壳或要求讲解时，立即用「核心第一性原理 + 关联概念图（调用 `render_visual`）+ 常见踩坑」把底层思想讲透，再换一个面试官追问角度当场复测。\n"
+        "4. 用户掌握当前题或要求换题时，必须先调用 `run_workflow(workflow='interview_import', action='advance', ...)` 更新进度条；全部刷完或用户要求保存时，传入 `open_commit_card=True` 让用户自主勾选入库（绝不自动污染题库）。"
     ),
     rubric_en=(
         "[Interview Experience Grill Loop]\n"
         "1. Focus strictly on ONE question at a time; never dump answers for the entire list.\n"
         "2. Ask the candidate to answer first and follow up 1-2 rounds.\n"
-        "3. When stalled or asked to explain, teach core intuition + invoke visual tools (`render_diagram`/`render_table`/`render_analogy_card`), then verify with a fresh scenario follow-up.\n"
-        "4. Call `advance_import_question` when moving on, and `advance_import_question(open_commit_card=True)` for selective bank commit."
+        "3. When stalled or asked to explain, teach core intuition + invoke `render_visual`, then verify with a fresh scenario follow-up.\n"
+        "4. Call `run_workflow(workflow='interview_import', action='advance', ...)` when moving on, with `open_commit_card=True` for selective bank commit."
     ),
 )
 
@@ -246,18 +216,6 @@ def select_grill_rubric_pack(
     if _TECH_SIGNAL_RE.search(combined):
         return TECH_GENERAL_RUBRIC_PACK
     return NON_TECH_GENERAL_RUBRIC_PACK
-
-
-def filter_tools_for_grill(tools: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    if not tools:
-        return []
-    out: list[dict[str, Any]] = []
-    for tool in tools:
-        fn = tool.get("function") if isinstance(tool, dict) else None
-        name = str(fn.get("name") or "") if isinstance(fn, dict) else ""
-        if name in GRILL_SAFE_TOOL_WHITELIST:
-            out.append(tool)
-    return out
 
 
 def is_grill_exit_request(text: str) -> bool:
@@ -420,19 +378,19 @@ def build_grill_turn_directive(
         if stalled:
             parts.append(
                 "[STALL DETECTED -> VISUAL TEACH & RETEST LOOP]: The candidate is stuck or explicitly asked for help. "
-                "Do NOT just lecture in plain text: (1) If a project is bound, read actual code via `search_code`/`read_file_lines`/`get_project_dossier` "
-                "and show a real snippet via `render_code_block`; (2) Call `render_diagram` or `render_table` to clarify the architecture/trade-off visually; "
+                "Do NOT just lecture in plain text: (1) If a project is bound, read actual code via `code_search_text`/`code_read_slices`/`query_resources(kind='project_dossier')` "
+                "and show a real snippet via `render_visual(kind='code_block', ...)`; (2) Call `render_visual(kind='diagram'|'table', ...)` to clarify the architecture/trade-off visually; "
                 "(3) Immediately end with ONE concrete 60-second re-test question from a fresh angle to verify real mastery."
             )
         elif has_project_evidence:
             parts.append(
-                "A real project is bound: ground your follow-ups in actual modules/files using `get_project_dossier`, `search_code`, `read_file_lines`, "
-                "and invoke `render_diagram` / `render_code_block` whenever visual anchoring sharpens understanding."
+                "A real project is bound: ground your follow-ups in actual modules/files using `query_resources(kind='project_dossier')`, `code_search_text`, `code_read_slices`, "
+                "and invoke `render_visual` whenever visual anchoring sharpens understanding."
             )
         parts.append(
             "[CAPABILITY MEMORY PROTOCOL]: Whenever the candidate either (a) exposes a concrete technical/conceptual blindspot, "
             "(b) demonstrates clear mastery on a re-test, or (c) clarifies a real project trade-off/ownership decision, "
-            "proactively call `memory_save` with high-signal concise facts (`KnowledgeGapSignal` / `ProjectDecision` / `Feedback`). "
+            "proactively call `propose_resource_change(kind='memory', op='create', ...)` with high-signal concise facts (`KnowledgeGapSignal` / `ProjectDecision` / `Feedback`). "
             "Never save generic logs or vague praise."
         )
     else:
@@ -449,17 +407,17 @@ def build_grill_turn_directive(
             parts.append(
                 "【检测到用户卡壳/求助 → 触发「可视化拆解 + 当场复测」闭环】：\n"
                 "1. 先精准点出卡壳的本质缺口；\n"
-                "2. **必须辅以视觉工具帮助理解**：优先调用 `render_diagram`（画架构/决策边界/概念关联图）或 `render_table`（做技术选型对比矩阵）；"
-                "若已绑定项目代码，先用 `search_code` / `read_file_lines` / `get_project_dossier` 定位真实源码并用 `render_code_block` 亮出代码证据；\n"
+                "2. **必须辅以视觉工具帮助理解**：优先调用 `render_visual`（画 `diagram` 架构/决策边界图或 `table` 技术选型对比矩阵）；"
+                "若已绑定项目代码，先用 `code_search_text` / `code_read_slices` / `query_resources(kind='project_dossier')` 定位真实源码并用 `render_visual(kind='code_block', ...)` 亮出代码证据；\n"
                 "3. 讲透后**立刻换一个角度或要求 60 秒压缩复述**，当场检验用户是否真正消化，而非停留在“看懂了”。"
             )
         elif has_project_evidence:
             parts.append(
-                "【已绑定真实项目】：追问前可调用 `get_project_dossier` / `search_code` / `read_file_lines` 核对真实代码链路，"
-                "必要时用 `render_diagram` / `render_code_block` 辅助用户理清自己项目的架构与取舍。"
+                "【已绑定真实项目】：追问前可调用 `query_resources(kind='project_dossier')` / `code_search_text` / `code_read_slices` 核对真实代码链路，"
+                "必要时用 `render_visual` 辅助用户理清自己项目的架构与取舍。"
             )
         parts.append(
-            "【实时能力记忆沉淀规则】：当本轮对话出现以下高价值信号之一时，主动调用 `memory_save` 记录：\n"
+            "【实时能力记忆沉淀规则】：当本轮对话出现以下高价值信号之一时，主动调用 `propose_resource_change(kind='memory', op='create', ...)` 记录：\n"
             "- 暴露明确的能力盲区/薄弱点 → `mtype='KnowledgeGapSignal'`（写明具体卡点与场景）\n"
             "- 通过复测证明某项能力已掌握/进步 → `mtype='Feedback'`（使用同一 `slot_key` 覆盖旧短板，形成能力演进）\n"
             "- 明确个人项目归属或核心技术权衡/代价 → `mtype='ProjectDecision'`\n"

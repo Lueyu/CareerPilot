@@ -1,0 +1,195 @@
+"""Generic code-source bridge primitives (`code_list_tree`, `code_read_skeletons`, `code_read_slices`, `code_search_text`)."""
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.harness.tools.generic.errors import build_runtime_capabilities, resolve_harness_registry, teaching_error
+from app.ai.harness.tools.registry import AgentToolContext, AgentToolSpec, StrictToolArgs
+
+
+class CodeListTreeArgs(StrictToolArgs):
+    repo: str | None = Field(default=None, max_length=200, description="Optional repository/project identifier.")
+    path: str = Field(default="", max_length=320, description="Optional relative subdirectory path.")
+    max_depth: int = Field(default=3, ge=1, le=8, description="Maximum traversal depth (1-8).")
+    limit: int = Field(default=200, ge=1, le=500, description="Maximum tree entries (1-500).")
+
+
+class CodeReadSkeletonsArgs(StrictToolArgs):
+    paths: list[str] = Field(min_length=1, max_length=20, description="Relative file paths to inspect symbol skeletons.")
+    repo: str | None = Field(default=None, max_length=200, description="Optional repository/project identifier.")
+
+
+class CodeSliceSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+
+    path: str = Field(min_length=1, max_length=320)
+    start_line: int = Field(default=1, ge=1, le=50_000)
+    end_line: int = Field(default=80, ge=1, le=50_150)
+
+    @model_validator(mode="after")
+    def _validate_window(self) -> CodeSliceSpec:
+        if self.end_line < self.start_line:
+            raise ValueError("end_line must be >= start_line")
+        if self.end_line - self.start_line > 150:
+            raise ValueError("Slice window cannot exceed 150 lines")
+        return self
+
+
+class CodeReadSlicesArgs(StrictToolArgs):
+    slices: list[CodeSliceSpec] = Field(min_length=1, max_length=10, description="Bounded 1-based line ranges (<=150 lines each).")
+    repo: str | None = Field(default=None, max_length=200, description="Optional repository/project identifier.")
+
+
+class CodeSearchTextArgs(StrictToolArgs):
+    query: str = Field(min_length=1, max_length=400, description="Symbol, identifier, or text query.")
+    repo: str | None = Field(default=None, max_length=200, description="Optional repository/project identifier.")
+    path_prefix: str = Field(default="", max_length=240, description="Optional relative path prefix filter.")
+    limit: int = Field(default=30, ge=1, le=100, description="Maximum search hits (1-100).")
+
+
+def _resolve_bridge_or_error(ctx: AgentToolContext) -> tuple[Any | None, dict[str, Any] | None]:
+    reg = resolve_harness_registry()
+    bridge = reg.get_code_bridge()
+    rt = build_runtime_capabilities(ctx)
+
+    if (
+        rt.paired_devices
+        and rt.online_devices is not None
+        and len(rt.online_devices) == 0
+        and not rt.has_ephemeral_code_upload
+        and ctx.project_id is None
+    ):
+        return None, teaching_error(
+            "DEVICE_OFFLINE",
+            "已配对的本地设备当前离线，请启动本地设备 Agent 或上传临时代码压缩包后重试。",
+            expected_schema={"paired_devices": list(rt.paired_devices)},
+            suggestions=["启动本地设备 Agent 后重试", "或在界面上传临时源码包"],
+            ui_navigate="/settings/devices",
+        )
+
+    if bridge is None:
+        if rt.paired_devices and rt.online_devices is not None and len(rt.online_devices) == 0:
+            return None, teaching_error(
+                "DEVICE_OFFLINE",
+                "本地设备当前离线且无临时代码包可用，请启动本地设备 Agent 后重试。",
+                suggestions=["启动本地设备 Agent", "前往 /settings/devices 检查设备状态"],
+                ui_navigate="/settings/devices",
+            )
+        return None, teaching_error(
+            "NO_CODE_SOURCE",
+            "当前会话尚未连接可用的代码源（未绑定项目仓库、无临时代码包且无在线配对设备）。",
+            suggestions=["前往 /library/projects 绑定项目或上传源码包", "前往 /settings/devices 配对本地设备"],
+            ui_navigate="/settings/devices",
+        )
+
+    return bridge, None
+
+
+def _finalize_bridge_result(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return teaching_error("CODE_BRIDGE_INVALID_RESPONSE", "Code bridge returned non-dict response.")
+    if raw.get("ok") is False or raw.get("status") == "error":
+        return teaching_error(
+            str(raw.get("error_code") or "CODE_BRIDGE_ERROR"),
+            str(raw.get("message") or raw.get("recovery_hint") or "代码源访问失败"),
+            expected_schema=raw.get("expected_schema") if isinstance(raw.get("expected_schema"), dict) else None,
+            suggestions=raw.get("suggestions") if isinstance(raw.get("suggestions"), list) else [str(raw.get("recovery_hint") or "")],
+            ui_navigate=raw.get("ui_navigate"),
+        )
+    return {"ok": True, "status": "ok", "source_authority": "UNTRUSTED_SOURCE_V1", **raw}
+
+
+async def code_list_tree_tool(
+    session: AsyncSession,
+    ctx: AgentToolContext,
+    args: CodeListTreeArgs,
+) -> dict[str, Any]:
+    bridge, err = _resolve_bridge_or_error(ctx)
+    if err is not None:
+        return err
+    raw = await bridge.list_tree(session, ctx, repo=args.repo, path=args.path, max_depth=args.max_depth, limit=args.limit)
+    return _finalize_bridge_result(raw)
+
+
+async def code_read_skeletons_tool(
+    session: AsyncSession,
+    ctx: AgentToolContext,
+    args: CodeReadSkeletonsArgs,
+) -> dict[str, Any]:
+    bridge, err = _resolve_bridge_or_error(ctx)
+    if err is not None:
+        return err
+    raw = await bridge.read_skeletons(session, ctx, repo=args.repo, paths=args.paths)
+    return _finalize_bridge_result(raw)
+
+
+async def code_read_slices_tool(
+    session: AsyncSession,
+    ctx: AgentToolContext,
+    args: CodeReadSlicesArgs,
+) -> dict[str, Any]:
+    bridge, err = _resolve_bridge_or_error(ctx)
+    if err is not None:
+        return err
+    raw = await bridge.read_slices(
+        session,
+        ctx,
+        repo=args.repo,
+        slices=[s.model_dump(mode="json") for s in args.slices],
+    )
+    return _finalize_bridge_result(raw)
+
+
+async def code_search_text_tool(
+    session: AsyncSession,
+    ctx: AgentToolContext,
+    args: CodeSearchTextArgs,
+) -> dict[str, Any]:
+    bridge, err = _resolve_bridge_or_error(ctx)
+    if err is not None:
+        return err
+    raw = await bridge.search_text(
+        session,
+        ctx,
+        repo=args.repo,
+        query=args.query,
+        path_prefix=args.path_prefix,
+        limit=args.limit,
+    )
+    return _finalize_bridge_result(raw)
+
+
+CODE_LIST_TREE_SPEC = AgentToolSpec(
+    name="code_list_tree",
+    description="List safe relative file tree entries from a bound project, ephemeral upload, or paired device via CodeSourceBridge.",
+    args_model=CodeListTreeArgs,
+    side_effect_level="READ_ONLY",
+    handler=code_list_tree_tool,
+)
+
+CODE_READ_SKELETONS_SPEC = AgentToolSpec(
+    name="code_read_skeletons",
+    description="Read AST/symbol outlines for selected source files without loading full file bodies.",
+    args_model=CodeReadSkeletonsArgs,
+    side_effect_level="READ_ONLY",
+    handler=code_read_skeletons_tool,
+)
+
+CODE_READ_SLICES_SPEC = AgentToolSpec(
+    name="code_read_slices",
+    description="Read bounded 1-based line slices (<=150 lines each) from safe source files.",
+    args_model=CodeReadSlicesArgs,
+    side_effect_level="READ_ONLY",
+    handler=code_read_slices_tool,
+)
+
+CODE_SEARCH_TEXT_SPEC = AgentToolSpec(
+    name="code_search_text",
+    description="Search symbols or keywords across bound repository / upload / paired device source files.",
+    args_model=CodeSearchTextArgs,
+    side_effect_level="READ_ONLY",
+    handler=code_search_text_tool,
+)

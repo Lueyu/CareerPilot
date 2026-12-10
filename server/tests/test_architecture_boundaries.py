@@ -147,3 +147,37 @@ def test_deployment_profile_confined_to_platform_runtime(monkeypatch) -> None:
     assert not call_violations, "Business/API/AI layers must not branch on get_deployment_profile:\n" + "\n".join(
         call_violations
     )
+
+
+def test_no_cue_gating_regexes_in_study_capacity() -> None:
+    cap_path = APP_ROOT / "domains" / "study" / "chat" / "capacity.py"
+    src = cap_path.read_text(encoding="utf-8-sig")
+    tree = ast.parse(src)
+
+    cue_names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "select_turn_tool_flags":
+            cue_names.append(f"function:{node.name}")
+        elif isinstance(node, ast.Name) and node.id.endswith("_CUE_RE"):
+            cue_names.append(f"var:{node.id}")
+    assert not cue_names, f"Cue-gating regexes or select_turn_tool_flags still exist in capacity.py: {cue_names}"
+
+    removed_modules = (
+        APP_ROOT / "domains" / "study" / "skill_trigger.py",
+        APP_ROOT / "domains" / "study" / "skill_trigger_spec.py",
+        APP_ROOT / "domains" / "study" / "chat" / "nl_skill_turn.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "read_tools.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "v5_coach_tools.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "import_tools.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "external_tools.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "external_repo.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "folder_tools.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "exam_tools.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "note_proposal.py",
+        APP_ROOT / "domains" / "study" / "agent_tools" / "config_tools",
+        APP_ROOT / "domains" / "learning" / "autonomous_memory_tools.py",
+        APP_ROOT / "domains" / "learning" / "hitl_proposals.py",
+    )
+    still_present = [str(p.relative_to(APP_ROOT)) for p in removed_modules if p.exists()]
+    assert not still_present, f"Legacy tool/trigger modules must be removed: {still_present}"
+

@@ -166,7 +166,7 @@ async def test_durable_stream_replay_failure_interrupt_retry_fences_stale_attemp
     assert requests[0]["messages"][1]["content"] == body.content
     assert requests[0]["messages"][2]["content"] == "成功恢复"
     assert followup.content in requests[0]["messages"][-1]["content"]
-    assert "换一个不同" in requests[0]["messages"][0]["content"]
+    assert "换一个不同" in requests[0]["messages"][-1]["content"]
     assert await db.scalar(select(func.count()).select_from(SkillState).where(SkillState.workspace_id == ws.id)) == 0
 
 

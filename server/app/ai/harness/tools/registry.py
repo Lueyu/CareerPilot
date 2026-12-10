@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import importlib
 import json
@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.harness.contracts.specs import Channel, PackContract, WriteMode
 from app.ai.harness.tools.prompts import (  # noqa: F401
     _AGENT_REACT_GUIDANCE_EN,
     _AGENT_REACT_GUIDANCE_NO_PROJECT_EN,
@@ -63,6 +64,19 @@ class AgentToolContext:
     account_id: int | None = None
     account_tier: str = "standard"
     auth_method: str = "pat"
+    channel: Channel = "web"
+    client_name: str | None = None
+    is_demo: bool = False
+    session_write_mode: WriteMode = "normal"
+    spend_fuse_tripped: bool = False
+    paired_devices: tuple[str, ...] = ()
+    online_devices: tuple[str, ...] | None = None
+    device_capabilities: frozenset[str] = frozenset()
+    pack_id: str | None = None
+    pack_contract: PackContract | None = None
+    settings_values: Mapping[str, Any] = field(default_factory=dict)
+    has_ephemeral_code_upload: bool = False
+    web_search_enabled: bool = False
 
 
 class StrictToolArgs(BaseModel):
@@ -182,57 +196,54 @@ def get_agent_tool_registry(
     include_config_tools: bool = True,
 ) -> dict[str, AgentToolSpec]:
     ensure_default_tools_bootstrapped()
-    reg = {
-        spec.name: spec
-        for spec in _pkg().READ_ONLY_TOOL_SPECS
-        if (include_project_tools or spec.name not in PROJECT_BOUND_TOOL_NAMES)
-        and (include_project_discovery or spec.name not in PROJECT_DISCOVERY_TOOL_NAMES)
-        and (include_exam_tools or spec.name not in EXAM_READ_TOOL_NAMES)
-        and (include_plan_gap_tools or spec.name not in PLAN_GAP_READ_TOOL_NAMES)
-        and (include_import_tools or spec.name not in IMPORT_STAGING_TOOL_NAMES)
-        and (include_folder_tools or spec.name not in FOLDER_READ_TOOL_NAMES)
-        and (include_config_tools or spec.name not in CONFIG_CONTROL_TOOL_NAMES)
-    }
-    for name, spec in _EXTRA_TOOL_SPECS.items():
-        if name in HITL_PROPOSAL_TOOL_NAMES:
-            if not include_proposal_tools:
-                continue
-        elif name in AUTONOMOUS_MEMORY_TOOL_NAMES:
-            if not include_memory_tools:
-                continue
-        elif name in IMPORT_STAGING_TOOL_NAMES:
-            if not include_import_tools:
-                continue
-        elif name in FOLDER_READ_TOOL_NAMES:
-            if not include_folder_tools:
-                continue
-        elif name in V5_ACTION_TOOL_NAMES:
-            if not include_v5_action_tools:
-                continue
-        elif name in PROJECT_IMPORT_TOOL_NAMES:
-            if not include_project_import_tools:
-                continue
-        elif name in WEB_SEARCH_TOOL_NAMES:
-            if not include_web_search_tools:
-                continue
-        elif name in CONFIG_CONTROL_TOOL_NAMES:
-            if not include_config_tools:
-                continue
-        elif name in PROJECT_BOUND_TOOL_NAMES:
-            if not include_project_tools:
-                continue
-        elif name in PROJECT_DISCOVERY_TOOL_NAMES:
-            if not include_project_discovery:
-                continue
-        elif name in EXAM_READ_TOOL_NAMES:
-            if not include_exam_tools:
-                continue
-        elif name in PLAN_GAP_READ_TOOL_NAMES:
-            if not include_plan_gap_tools:
-                continue
-        elif not include_proposal_tools:
+    from app.ai.harness.tools.generic import CODE_GENERIC_TOOL_SPECS, GENERIC_TOOL_SPECS
+
+    code_names = {s.name for s in CODE_GENERIC_TOOL_SPECS}
+    reg: dict[str, AgentToolSpec] = {}
+    for spec in GENERIC_TOOL_SPECS:
+        if spec.name == "web_search" and not include_web_search_tools:
             continue
-        reg[name] = spec
+        if spec.name in code_names and not include_project_tools:
+            continue
+        reg[spec.name] = spec
+
+    for spec in _pkg().READ_ONLY_TOOL_SPECS:
+        if (include_project_tools or spec.name not in PROJECT_BOUND_TOOL_NAMES) and (
+            include_project_discovery or spec.name not in PROJECT_DISCOVERY_TOOL_NAMES
+        ) and (include_exam_tools or spec.name not in EXAM_READ_TOOL_NAMES) and (
+            include_plan_gap_tools or spec.name not in PLAN_GAP_READ_TOOL_NAMES
+        ) and (include_import_tools or spec.name not in IMPORT_STAGING_TOOL_NAMES) and (
+            include_folder_tools or spec.name not in FOLDER_READ_TOOL_NAMES
+        ) and (include_config_tools or spec.name not in CONFIG_CONTROL_TOOL_NAMES):
+            reg.setdefault(spec.name, spec)
+
+    for name, spec in _EXTRA_TOOL_SPECS.items():
+        if name in HITL_PROPOSAL_TOOL_NAMES and not include_proposal_tools:
+            continue
+        if name in AUTONOMOUS_MEMORY_TOOL_NAMES and not include_memory_tools:
+            continue
+        if name in IMPORT_STAGING_TOOL_NAMES and not include_import_tools:
+            continue
+        if name in FOLDER_READ_TOOL_NAMES and not include_folder_tools:
+            continue
+        if name in V5_ACTION_TOOL_NAMES and not include_v5_action_tools:
+            continue
+        if name in PROJECT_IMPORT_TOOL_NAMES and not include_project_import_tools:
+            continue
+        if name in WEB_SEARCH_TOOL_NAMES and not include_web_search_tools:
+            continue
+        if name in CONFIG_CONTROL_TOOL_NAMES and not include_config_tools:
+            continue
+        if name in PROJECT_BOUND_TOOL_NAMES and not include_project_tools:
+            continue
+        if name in PROJECT_DISCOVERY_TOOL_NAMES and not include_project_discovery:
+            continue
+        if name in EXAM_READ_TOOL_NAMES and not include_exam_tools:
+            continue
+        if name in PLAN_GAP_READ_TOOL_NAMES and not include_plan_gap_tools:
+            continue
+        reg.setdefault(name, spec)
+
     if include_deep_dive_subagent and include_project_tools:
         sub_mod = importlib.import_module("app.ai.harness.subagents.project_deep_dive")
         deep_dive_spec = sub_mod.PROJECT_DEEP_DIVE_TOOL_SPEC
@@ -256,22 +267,30 @@ def get_agent_openai_tools(
     include_web_search_tools: bool = False,
     include_config_tools: bool = True,
 ) -> list[dict[str, Any]]:
-    reg = get_agent_tool_registry(
-        include_proposal_tools=include_proposal_tools,
-        include_project_tools=include_project_tools,
-        include_import_tools=include_import_tools,
-        include_folder_tools=include_folder_tools,
-        include_project_discovery=include_project_discovery,
-        include_exam_tools=include_exam_tools,
-        include_v5_action_tools=include_v5_action_tools,
-        include_memory_tools=include_memory_tools,
-        include_plan_gap_tools=include_plan_gap_tools,
-        include_deep_dive_subagent=include_deep_dive_subagent,
-        include_project_import_tools=include_project_import_tools,
-        include_web_search_tools=include_web_search_tools,
-        include_config_tools=include_config_tools,
+    del (
+        include_proposal_tools,
+        include_import_tools,
+        include_folder_tools,
+        include_project_discovery,
+        include_exam_tools,
+        include_v5_action_tools,
+        include_memory_tools,
+        include_plan_gap_tools,
+        include_project_import_tools,
+        include_config_tools,
     )
-    return [spec.to_openai_schema() for spec in reg.values()]
+    from app.ai.harness.contracts.specs import RuntimeCapabilities
+    from app.ai.harness.tools.toolset import ToolsetComposer
+
+    runtime = RuntimeCapabilities(
+        web_search_enabled=bool(include_web_search_tools),
+        bound_project_id=1 if include_project_tools else None,
+    )
+    tools = ToolsetComposer().compose(runtime)
+    if include_deep_dive_subagent and include_project_tools:
+        sub_mod = importlib.import_module("app.ai.harness.subagents.project_deep_dive")
+        tools.append(sub_mod.PROJECT_DEEP_DIVE_TOOL_SPEC.to_openai_schema())
+    return tools
 
 
 def get_study_chat_native_tools(
@@ -292,35 +311,24 @@ def get_study_chat_native_tools(
     include_web_search_tools: bool = False,
     include_config_tools: bool = True,
 ) -> list[dict[str, Any]]:
-    """Return static ordered OpenAI tool list combining visual teaching tools + bounded agent tools."""
+    """Return constant ordered OpenAI tool list composed by `ToolsetComposer`."""
+    del include_visual_tools, include_niche_visual_tools
     ensure_default_tools_bootstrapped()
-    if include_visual_tools:
-        visual = [
-            s
-            for s in _VISUAL_TOOLS_SCHEMAS
-            if include_niche_visual_tools
-            or ((s.get("function") or {}).get("name") not in NICHE_VISUAL_TOOL_NAMES)
-        ]
-    else:
-        visual = []
-    return [
-        *visual,
-        *get_agent_openai_tools(
-            include_proposal_tools=include_proposal_tools,
-            include_project_tools=include_project_tools,
-            include_import_tools=include_import_tools,
-            include_folder_tools=include_folder_tools,
-            include_project_discovery=include_project_discovery,
-            include_exam_tools=include_exam_tools,
-            include_v5_action_tools=include_v5_action_tools,
-            include_memory_tools=include_memory_tools,
-            include_plan_gap_tools=include_plan_gap_tools,
-            include_deep_dive_subagent=include_deep_dive_subagent,
-            include_project_import_tools=include_project_import_tools,
-            include_web_search_tools=include_web_search_tools,
-            include_config_tools=include_config_tools,
-        ),
-    ]
+    return get_agent_openai_tools(
+        include_proposal_tools=include_proposal_tools,
+        include_project_tools=include_project_tools,
+        include_import_tools=include_import_tools,
+        include_folder_tools=include_folder_tools,
+        include_project_discovery=include_project_discovery,
+        include_exam_tools=include_exam_tools,
+        include_v5_action_tools=include_v5_action_tools,
+        include_memory_tools=include_memory_tools,
+        include_plan_gap_tools=include_plan_gap_tools,
+        include_deep_dive_subagent=include_deep_dive_subagent,
+        include_project_import_tools=include_project_import_tools,
+        include_web_search_tools=include_web_search_tools,
+        include_config_tools=include_config_tools,
+    )
 
 
 from app.ai.harness.tools.validation import (  # noqa: E402,F401

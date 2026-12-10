@@ -1,4 +1,4 @@
-"""Agent 工具注册表协议与 Tier-1 HITL 提案审批执行框架（B1 / K2）。"""
+"""Agent 工具注册表协议、常量工具集与 Tier-1 HITL 提案审批执行框架（W2-B）。"""
 from app.ai.harness.tools.hitl import (
     _persist_proposal_idempotent,
     approve_tool_invocation,
@@ -25,6 +25,13 @@ from app.ai.harness.tools.registry import (
     register_visual_tools_provider,
     validate_tool_arguments,
 )
+from app.ai.harness.tools.toolset import (
+    CODE_TOOL_ORDER,
+    CORE_TOOL_ORDER,
+    MAX_TOOLS_PER_SESSION,
+    WEB_TOOL_NAME,
+    ToolsetComposer,
+)
 
 READ_ONLY_TOOL_SPECS: tuple[AgentToolSpec, ...] = ()
 ensure_default_tools_bootstrapped()
@@ -33,11 +40,16 @@ __all__ = [
     "AGENT_TOOLS_VERSION",
     "AgentToolContext",
     "AgentToolSpec",
+    "CODE_TOOL_ORDER",
+    "CORE_TOOL_ORDER",
+    "MAX_TOOLS_PER_SESSION",
     "READ_ONLY_TOOL_SPECS",
     "SideEffectLevel",
     "StrictToolArgs",
     "ToolHandler",
+    "ToolsetComposer",
     "VALID_SIDE_EFFECT_LEVELS",
+    "WEB_TOOL_NAME",
     "_persist_proposal_idempotent",
     "agent_tools_prompt",
     "approve_tool_invocation",

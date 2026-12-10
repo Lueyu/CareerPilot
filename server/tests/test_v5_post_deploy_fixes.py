@@ -35,7 +35,7 @@ from app.domains.study.builtin_skills import (
     parse_inline_slash_skills,
     resolve_skills_primary_route,
 )
-from app.domains.study.chat.capacity import salvage_truncated_stream_result, select_turn_tool_flags
+from app.domains.study.chat.capacity import salvage_truncated_stream_result
 from app.domains.study.chat import nl_context_resolver as nl_mod
 from app.domains.study.chat.nl_context_resolver import (
     NlProjectResolution,
@@ -127,31 +127,15 @@ def test_leading_slash_skills_compatibility_and_session_state_tool_flags():
     assert "主执行技能" in directive
     assert "协同视角修饰" in directive
 
-    # Problem 1: tool flags are pure session-state driven (visual tools NOT pruned by /grill or missing keyword)
-    fake_turn = {
-        "row": SimpleNamespace(context={}),
-        "coach": {"active_skills": ["grill"]},
-        "has_bound_project": True,
-    }
-    flags = select_turn_tool_flags(fake_turn)
-    assert flags["include_visual_tools"] is True
-    assert flags["include_project_tools"] is True
-    assert flags["include_import_tools"] is False
-    assert flags["include_folder_tools"] is False
+    from app.ai.harness.contracts.specs import RuntimeCapabilities
+    from app.ai.harness.tools import ToolsetComposer
 
-    # Visual tools disabled only when structured workflow is active
-    wf_turn = {
-        "row": SimpleNamespace(context={}),
-        "coach": {"workflow": {"run_id": "r1", "purpose": "mock_question"}},
-        "has_bound_project": False,
-    }
-    wf_flags = select_turn_tool_flags(wf_turn)
-    assert wf_flags["include_visual_tools"] is False
-    assert wf_flags["include_project_tools"] is False
-
-    pruned_tools = get_study_chat_native_tools(**wf_flags)
-    default_tools = get_study_chat_native_tools()
-    assert len(pruned_tools) < len(default_tools)
+    composer = ToolsetComposer()
+    unpaired_tools = composer.compose(RuntimeCapabilities(web_search_enabled=False))
+    bound_tools = composer.compose(RuntimeCapabilities(web_search_enabled=False, bound_project_id=1))
+    assert len(unpaired_tools) == 11
+    assert len(bound_tools) == 15
+    assert "render_visual" in {(t.get("function") or {}).get("name") for t in unpaired_tools}
 
 
 def test_b3_ensure_secrets_key_refuses_to_overwrite_malformed(tmp_path):
@@ -232,38 +216,12 @@ def test_authorized_folder_security_redaction_ttl_and_shared_filters(tmp_path, m
     assert not stale_file.exists()
     assert has_authorized_folder(99, 123) is True
 
-    reg = get_agent_tool_registry(include_folder_tools=True)
-    assert "list_authorized_folder" in reg
-    assert "search_authorized_folder" in reg
-    assert "read_authorized_folder_file" in reg
+    reg = get_agent_tool_registry(include_project_tools=True)
+    assert {"code_list_tree", "code_read_skeletons", "code_read_slices", "code_search_text"} <= set(reg.keys())
 
     assert delete_authorized_folder(99, 123) is True
     assert has_authorized_folder(99, 123) is False
     assert list_authorized_folder_files(99, 123)["ok"] is False
-
-
-@pytest.mark.asyncio
-async def test_b9_read_tools_unified_folder_fallback(db_session, test_workspace, tmp_path, monkeypatch):
-    monkeypatch.setenv("INTERVIEWBUDDY_AUTHORIZED_FOLDER_DIR", str(tmp_path))
-    reg = get_agent_tool_registry(include_project_tools=True, include_folder_tools=True)
-    ctx = AgentToolContext(workspace_id=test_workspace.id, session_id=777, project_id=None)
-
-    # Without bound project OR mounted folder -> unified project_not_bound hint
-    r_search = await reg["search_code"].handler(db_session, ctx, reg["search_code"].args_model(query="handle_turn"))
-    r_read = await reg["read_file_lines"].handler(db_session, ctx, reg["read_file_lines"].args_model(path="src/main.py"))
-    assert r_search["error_code"] == "project_not_bound"
-    assert r_read["error_code"] == "project_not_bound"
-    assert "list_authorized_folder" in r_search["recovery_hint"]
-    assert r_search["recovery_hint"] == r_read["recovery_hint"]
-
-    # With mounted folder -> both delegate cleanly and preserve exact folder errors
-    save_authorized_folder(test_workspace.id, 777, "demo-dir", [{"path": "src/main.py", "content": "def handle_turn():\n    return 1\n"}])
-    ok_search = await reg["search_code"].handler(db_session, ctx, reg["search_code"].args_model(query="handle_turn"))
-    assert ok_search["ok"] is True and ok_search["returned"] >= 1
-    ok_read = await reg["read_file_lines"].handler(db_session, ctx, reg["read_file_lines"].args_model(path="src/main.py"))
-    assert ok_read["ok"] is True and "handle_turn" in ok_read["content"]
-    missing_read = await reg["read_file_lines"].handler(db_session, ctx, reg["read_file_lines"].args_model(path="src/missing.py"))
-    assert missing_read["error_code"] == "file_not_found"
 
 
 @pytest.mark.asyncio

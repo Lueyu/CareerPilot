@@ -1,0 +1,291 @@
+"""Generic declarative setting tools (`get_settings`, `propose_settings_patch`) gated by PolicyEngine."""
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import Field, TypeAdapter, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.harness.contracts.specs import SettingSpec
+from app.ai.harness.policy import PolicyEngine
+from app.ai.harness.registry.settings import describe_type_schema
+from app.ai.harness.tools.generic.errors import (
+    build_deny_response,
+    build_policy_principal,
+    build_runtime_capabilities,
+    build_secret_form_response,
+    contains_raw_secret,
+    persist_policy_proposal,
+    resolve_harness_registry,
+    resolve_pack_contract,
+    summarize_value,
+    teaching_error,
+    write_config_audit_log,
+)
+from app.ai.harness.tools.registry import AgentToolContext, AgentToolSpec, StrictToolArgs
+
+
+class GetSettingsArgs(StrictToolArgs):
+    paths: list[str] | None = Field(
+        default=None,
+        max_length=25,
+        description="Optional list of dot-separated setting paths (e.g. ['ui.theme', 'llm_runtime.thinking_mode']).",
+    )
+    scope: Literal["session", "workspace", "account", "global"] | None = Field(
+        default=None,
+        description="Optional scope filter: session | workspace | account | global.",
+    )
+
+
+class ProposeSettingsPatchArgs(StrictToolArgs):
+    path: str = Field(min_length=1, max_length=120, description="Target SettingSpec dot path.")
+    value: Any = Field(default=None, description="Typed new value for the setting (never pass raw secrets).")
+    reason: str = Field(default="", max_length=400, description="Brief explanation for the setting change.")
+
+
+def _validate_and_coerce_setting(spec: SettingSpec, raw_value: Any) -> Any:
+    if isinstance(raw_value, bool) and spec.value_model is not bool:
+        raise ValueError(f"Boolean value cannot coerce to {spec.value_model!r}")
+    return TypeAdapter(spec.value_model).validate_python(raw_value)
+
+
+async def get_settings_tool(
+    session: AsyncSession,
+    ctx: AgentToolContext,
+    args: GetSettingsArgs,
+) -> dict[str, Any]:
+    reg = resolve_harness_registry()
+    available_paths = list(reg.settings.paths())
+
+    selected: list[SettingSpec] = []
+    if args.paths:
+        unknown = [p for p in args.paths if reg.settings.get(p) is None]
+        if unknown:
+            return teaching_error(
+                "UNKNOWN_SETTING_PATH",
+                f"未知设置项：{', '.join(unknown)}",
+                expected_schema={"paths": available_paths[:12], "scope": ["session", "workspace", "account", "global"]},
+                suggestions=available_paths[:10],
+            )
+        for p in args.paths:
+            spec = reg.settings.get(p)
+            if spec is not None and (args.scope is None or spec.scope == args.scope):
+                selected.append(spec)
+    else:
+        for spec in reg.settings.all():
+            if args.scope is None or spec.scope == args.scope:
+                selected.append(spec)
+
+    items: list[dict[str, Any]] = []
+    for spec in selected:
+        if spec.secret:
+            items.append(
+                {
+                    "path": spec.path,
+                    "scope": spec.scope,
+                    "value": "***REDACTED***",
+                    "secret": True,
+                    "readonly": spec.readonly,
+                    "secret_field": spec.secret_field or spec.path,
+                    "ui_navigate": spec.ui_navigate,
+                    "description": spec.description,
+                }
+            )
+            continue
+        val = await spec.getter(session, ctx)
+        if contains_raw_secret(val):
+            val = "***REDACTED***"
+        items.append(
+            {
+                "path": spec.path,
+                "scope": spec.scope,
+                "value": val,
+                "secret": False,
+                "readonly": spec.readonly,
+                "risk": spec.risk if isinstance(spec.risk, str) else "dynamic",
+                "ui_navigate": spec.ui_navigate,
+                "description": spec.description,
+            }
+        )
+
+    return {
+        "ok": True,
+        "status": "ok",
+        "settings": items,
+        "count": len(items),
+        "_ui_config_card": {
+            "card_kind": "status_card",
+            "reason_code": "SETTINGS_READ",
+            "message": f"已读取 {len(items)} 项设置。",
+            "risk_tier": "T0",
+            "approval_channel": "web",
+            "scope": args.scope or "all",
+            "settings_count": len(items),
+            "paths": [it["path"] for it in items[:10]],
+        },
+    }
+
+
+async def propose_settings_patch_tool(
+    session: AsyncSession,
+    ctx: AgentToolContext,
+    args: ProposeSettingsPatchArgs,
+) -> dict[str, Any]:
+    reg = resolve_harness_registry()
+    spec = reg.settings.get(args.path)
+    if spec is None:
+        return teaching_error(
+            "UNKNOWN_SETTING_PATH",
+            f"未知设置项：{args.path!r}",
+            expected_schema={"path": "dot.separated.setting", "value": "typed value", "reason": "string"},
+            suggestions=list(reg.settings.paths())[:12],
+        )
+
+    principal = build_policy_principal(ctx)
+    runtime = build_runtime_capabilities(ctx)
+    pack = resolve_pack_contract(ctx)
+    engine = PolicyEngine()
+
+    if spec.secret:
+        decision = engine.decide(principal, runtime, pack, spec, payload={"value": None})
+        if decision.kind == "deny":
+            return build_deny_response(decision)
+        return build_secret_form_response(decision, setting_path=spec.path, default_nav=spec.ui_navigate or "/settings")
+
+    if contains_raw_secret(args.value):
+        return teaching_error(
+            "RAW_SECRET_REJECTED",
+            "检测到明文密钥或 Token，严禁在对话或普通设置中存储，请通过安全掩码表单提交并轮换泄露密钥。",
+            ui_navigate=spec.ui_navigate or "/settings",
+            suggestions=[spec.ui_navigate or "/settings"],
+        )
+
+    if spec.readonly:
+        decision = engine.decide(principal, runtime, pack, spec, payload={"value": args.value})
+        return build_deny_response(decision, expected_schema=describe_type_schema(spec.value_model))
+
+    try:
+        coerced_val = _validate_and_coerce_setting(spec, args.value)
+    except (ValidationError, ValueError, TypeError) as exc:
+        if principal.is_demo:
+            decision = engine.decide(principal, runtime, pack, spec, payload={"value": None})
+            return build_deny_response(decision)
+        return teaching_error(
+            "INVALID_SETTING_VALUE",
+            f"设置 {spec.path!r} 的参数值校验失败：{exc}",
+            expected_schema=describe_type_schema(spec.value_model),
+            suggestions=[f"请先调用 describe_capabilities(scope='settings', query={spec.path!r}) 查看类型约束"],
+        )
+
+    decision = engine.decide(principal, runtime, pack, spec, payload={"value": coerced_val})
+    if decision.kind == "deny":
+        return build_deny_response(decision, expected_schema=describe_type_schema(spec.value_model))
+    if decision.kind == "secret_form":
+        return build_secret_form_response(decision, setting_path=spec.path, default_nav=spec.ui_navigate or "/settings")
+
+    before_val = await spec.getter(session, ctx)
+
+    if decision.kind in ("hitl", "confirm_phrase"):
+        diff_fields = [
+            {
+                "label": spec.description or spec.path,
+                "before": summarize_value(before_val),
+                "after": summarize_value(coerced_val),
+            }
+        ]
+        domain = spec.path.split(".", 1)[0]
+        return await persist_policy_proposal(
+            session,
+            ctx=ctx,
+            tool_name="propose_settings_patch",
+            decision=decision,
+            title=f"修改设置：{spec.path}",
+            summary=args.reason or f"将 {spec.path} 修改为 {summarize_value(coerced_val)}",
+            arguments={"path": spec.path, "value": coerced_val, "reason": args.reason},
+            diff_fields=diff_fields,
+            required_role=spec.required_role,
+            extra_meta={"setting_path": spec.path, "domain": domain},
+        )
+
+    assert spec.setter is not None
+    setter_res = await spec.setter(session, ctx, coerced_val)
+    actual_before = setter_res.get("before", before_val) if isinstance(setter_res, dict) else before_val
+    actual_after = (
+        setter_res.get("after", setter_res.get("value", coerced_val))
+        if isinstance(setter_res, dict)
+        else coerced_val
+    )
+    summary_text = (
+        str(setter_res.get("summary"))
+        if isinstance(setter_res, dict) and setter_res.get("summary")
+        else f"已更新设置 {spec.path}：{summarize_value(actual_before)} → {summarize_value(actual_after)}"
+    )
+    client_effects = (
+        [e for e in setter_res.get("client_effects", []) if isinstance(e, dict)]
+        if isinstance(setter_res, dict) and isinstance(setter_res.get("client_effects"), list)
+        else []
+    )
+    if not client_effects and spec.client_effect:
+        client_effects = [{"type": spec.client_effect, "value": actual_after}]
+
+    domain = spec.path.split(".", 1)[0]
+    audit_row = await write_config_audit_log(
+        session,
+        ctx=ctx,
+        domain=domain,
+        action="propose_settings_patch",
+        summary=summary_text,
+        risk_tier=decision.risk_tier,
+        target_ref=spec.path,
+        before={
+            "_undo_kind": "setting",
+            "_setting_path": spec.path,
+            "path": spec.path,
+            "value": actual_before,
+        },
+        after={"path": spec.path, "value": actual_after},
+        undo_supported=True,
+    )
+
+    card = {
+        **decision.to_card_payload(),
+        "card_kind": "receipt",
+        "audit_id": audit_row.id,
+        "undo_supported": True,
+        "setting_path": spec.path,
+        "before_summary": summarize_value(actual_before),
+        "after_summary": summarize_value(actual_after),
+        "message": summary_text,
+        "reason_code": decision.reason_code,
+        "risk_tier": decision.risk_tier,
+        "approval_channel": "web",
+    }
+    return {
+        "ok": True,
+        "status": "applied",
+        "path": spec.path,
+        "before": actual_before,
+        "after": actual_after,
+        "audit_id": audit_row.id,
+        "undo_supported": True,
+        "summary": summary_text,
+        "_ui_config_card": card,
+        "_client_effects": client_effects,
+    }
+
+
+GET_SETTINGS_SPEC = AgentToolSpec(
+    name="get_settings",
+    description="Read current values of workspace, session, account, or global settings (secrets always masked).",
+    args_model=GetSettingsArgs,
+    side_effect_level="READ_ONLY",
+    handler=get_settings_tool,
+)
+
+PROPOSE_SETTINGS_PATCH_SPEC = AgentToolSpec(
+    name="propose_settings_patch",
+    description="Change or propose changing a setting through PolicyEngine (T1 immediate with undo receipt, T2/T3 HITL approval, secrets via masked form).",
+    args_model=ProposeSettingsPatchArgs,
+    side_effect_level="PROPOSAL_WRITE",
+    handler=propose_settings_patch_tool,
+)

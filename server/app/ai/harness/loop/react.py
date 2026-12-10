@@ -43,6 +43,7 @@ from app.ai.harness.loop.react_helpers import (
     _sanitize_tool_call_wire,
     _strip_transient_reasoning,
     execute_single_agent_tool,
+    execute_visual_render_call,
 )
 from app.ai.harness.tools import (
     AgentToolContext,
@@ -198,9 +199,15 @@ async def run_bounded_react_loop(
                         on_step=on_step,
                     )
                     continue
-                if allow_visual_tools and visual_validator is not None and len(visual_blocks) < max_visual_blocks:
+                if allow_visual_tools and (tc.name == "render_visual" or visual_validator is not None) and len(visual_blocks) < max_visual_blocks:
                     tool_calls_executed += 1
-                    block, warn = visual_validator(tc.name, tc.arguments, list(sources), len(visual_blocks))
+                    block, warn = execute_visual_render_call(
+                        tc.name,
+                        tc.arguments,
+                        sources=list(sources),
+                        position=len(visual_blocks),
+                        fallback_validator=visual_validator,
+                    )
                     if block is not None:
                         round_new_info_count += 1
                         seen_visual_keys.add(v_key)
@@ -225,11 +232,12 @@ async def run_bounded_react_loop(
                         )
                     else:
                         visual_schema_errors_by_tool[tc.name] = visual_schema_errors_by_tool.get(tc.name, 0) + 1
+                        warn_text = str(warn.get("message") if isinstance(warn, Mapping) else warn or f"validation_failed:{tc.name}")
                         if visual_schema_errors_by_tool[tc.name] <= budget.max_visual_schema_retries:
                             round_recoverable_visual_retry = True
                             err_code = "invalid_visual_schema"
-                            visual_warnings.append(warn or f"validation_failed:{tc.name}")
-                            rej_payload = {"status": "rejected", "error_code": err_code, "reason": warn or "invalid_schema"}
+                            visual_warnings.append(warn_text)
+                            rej_payload = {"status": "rejected", "error_code": err_code, "reason": warn_text}
                         else:
                             round_visual_exhausted = True
                             err_code = "visual_schema_retry_exhausted"
@@ -407,6 +415,8 @@ async def run_bounded_react_loop(
                 config_cards.extend(step_rec.config_cards)
             if step_rec.client_effects:
                 client_effects.extend(step_rec.client_effects)
+            if step_rec.visual_blocks:
+                visual_blocks.extend(step_rec.visual_blocks)
 
         working_messages.extend(tool_wire_msgs)
         if trajectory_capture is not None:

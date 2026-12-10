@@ -87,30 +87,6 @@ async def _resolve_turn_hybrid_routing(turn, trace, settings):
         turn["hybrid_decision"] = initial
         turn["effective_agent_role"] = effective_role
 
-        if not initial.needs_clarification and not turn.get("active_skills"):
-            from app.domains.study.chat.nl_skill_turn import upgrade_turn_nl_skill_trigger
-
-            nl_dec = await upgrade_turn_nl_skill_trigger(
-                turn,
-                trace,
-                workspace_id=row.workspace_id,
-                billing_scope=BillingScope(row.workspace_id, f"skill_trigger:{message_id}:attempt:{attempt}"),
-                flash_config_loader=_load_flash_cfg,
-                adapter_factory=_pkg().AgentAdapter,
-            )
-            if nl_dec and nl_dec.skill_id == "grill" and not (turn.get("grill_state") or {}).get("active"):
-                from app.domains.study.grill_engine import advance_grill_session_state
-
-                turn["grill_state"] = advance_grill_session_state(
-                    (row.context or {}).get("grill_state") if isinstance(row.context, dict) else None,
-                    explicit_grill_invoked=True,
-                    skill_params=None,
-                    user_text=question,
-                    session_context=row.context if isinstance(row.context, dict) else {},
-                    project_id=turn.get("project_id"),
-                    project_name=turn.get("nl_bound_project_name"),
-                )
-
     decision_id = await record_routing_decision_isolated(
         workspace_id=row.workspace_id,
         message_id=message_id,

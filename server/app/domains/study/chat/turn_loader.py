@@ -54,14 +54,6 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     active_skill_ids, fast_skill_decision = resolve_turn_skills(coach, question)
     existing_grill = (row.context or {}).get("grill_state") if isinstance(row.context, dict) else None
     active_skill_ids, explicit_grill_invoked = apply_persisted_grill_skill(active_skill_ids, coach, existing_grill, question)
-    if not active_skill_ids and fast_skill_decision is None:
-        from app.domains.study.chat.nl_skill_turn import apply_nl_skill_trigger_for_turn
-
-        active_skill_ids, fast_skill_decision, explicit_grill_invoked = await apply_nl_skill_trigger_for_turn(
-            coach=coach, trace=trace, question=question, reply_action=reply.action,
-            active_skill_ids=active_skill_ids, fast_skill_decision=fast_skill_decision,
-            explicit_grill_invoked=explicit_grill_invoked, workspace_id=row.workspace_id, allow_live_llm=False,
-        )
     if fast_skill_decision is not None:
         hybrid_decision = fast_skill_decision
         action = reply.action if reply.action != "explain" else fast_skill_decision.action
@@ -307,6 +299,29 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         if isinstance(trace.get("hybrid_router"), dict):
             trace["hybrid_router"]["role"] = hybrid_decision.role
             trace["hybrid_router"]["action"] = hybrid_decision.action
+    sess_ctx = dict(row.context or {}) if isinstance(row.context, dict) else {}
+    authored_agent_md = sess_ctx.get("authored_agent_md")
+    authored_agent_md_to_pin: str | None = None
+    if authored_agent_md is None:
+        try:
+            from app.platform.workspace.authored_store import get_authored_store
+
+            doc = await get_authored_store(session).get(row.workspace_id, "agent.md")
+            authored_agent_md = (doc.content or "").strip() if doc is not None else ""
+        except Exception:
+            authored_agent_md = ""
+        authored_agent_md_to_pin = str(authored_agent_md)
+    rt_settings = get_settings()
+    web_search_enabled = bool(
+        getattr(rt_settings, "tavily_api_key", "")
+        or getattr(rt_settings, "bocha_api_key", "")
+        or getattr(rt_settings, "brave_search_api_key", "")
+        or getattr(rt_settings, "searxng_base_url", "")
+        or sess_ctx.get("web_search_enabled")
+    )
+    paired_devices = tuple(str(d) for d in (sess_ctx.get("paired_devices") or []) if d)
+    has_ephemeral_code_upload = bool(sess_ctx.get("ephemeral_code_upload") or sess_ctx.get("authorized_folder"))
+    session_write_mode = "readonly" if sess_ctx.get("session_write_mode") == "readonly" else "normal"
     return {"message_id": message_id, "attempt": attempt, "reply": reply, "row": row,
             "history": history, "question": question, "action": action, "prior": prior,
             "project_id": resolved_project_id, "has_bound_project": has_bound_project,
@@ -320,7 +335,14 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             "exam_review": exam_review,
             "sources": sources, "coach": coach,
             "report_evidence": report_evidence, "hybrid_decision": hybrid_decision,
-            "effective_agent_role": effective_role}
+            "effective_agent_role": effective_role,
+            "authored_agent_md": str(authored_agent_md or ""),
+            "authored_agent_md_to_pin": authored_agent_md_to_pin,
+            "web_search_enabled": web_search_enabled,
+            "paired_devices": paired_devices,
+            "has_ephemeral_code_upload": has_ephemeral_code_upload,
+            "session_write_mode": session_write_mode,
+            "is_demo": bool(sess_ctx.get("is_demo", False))}
 
 
 from app.domains.study.chat.turn_memory import (

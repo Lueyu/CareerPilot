@@ -50,6 +50,7 @@ def block_prompt(
     language: Locale | None = None,
     include_visual_tools: bool = True,
     include_project_tools: bool = True,
+    include_web_search_tools: bool = False,
     omit_fence_instructions: bool = False,
 ):
     if TEXT_ONLY.search(question):
@@ -61,7 +62,11 @@ def block_prompt(
         tools_tail = (
             visual_tools_prompt(language)
             + "\n"
-            + agent_tools_prompt(language, include_project_tools=include_project_tools)
+            + agent_tools_prompt(
+                language,
+                include_project_tools=include_project_tools,
+                include_web_search_tools=include_web_search_tools,
+            )
         )
         return tools_tail if omit_fence_instructions else (base + "\n" + tools_tail)
     return base

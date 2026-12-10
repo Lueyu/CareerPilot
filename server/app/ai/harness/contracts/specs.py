@@ -48,6 +48,7 @@ class RuntimeCapabilities:
     session_write_mode: WriteMode = "normal"
     web_search_enabled: bool = False
     has_ephemeral_code_upload: bool = False
+    bound_project_id: int | None = None
     settings_values: Mapping[str, Any] = field(default_factory=dict)
 
 

@@ -101,9 +101,9 @@ async def run_benchmark() -> dict:
         return await _fake_search_code(_session, _ctx, args)
 
     with (
-        patch("app.domains.study.agent_tools.read_tools._resolve_owned_project", AsyncMock(return_value=fake_project)),
-        patch("app.domains.study.agent_tools.read_tools._exec_search_code", side_effect=_patched_search_code),
-        patch("app.domains.study.agent_tools.read_tools._sync_read_checkout_lines", side_effect=_fake_read_checkout),
+        patch("app.entrypoints.mcp_evidence_server._resolve_owned_project", AsyncMock(return_value=fake_project)),
+        patch("app.entrypoints.mcp_evidence_server._exec_search_code", side_effect=_patched_search_code),
+        patch("app.entrypoints.mcp_evidence_server._sync_read_checkout_lines", side_effect=_fake_read_checkout),
     ):
         async with session_factory() as s:
             raw_search = await mcp_client.call_evidence_tool(

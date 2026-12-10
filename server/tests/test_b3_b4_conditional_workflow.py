@@ -176,8 +176,8 @@ async def test_b3_b9_mock_semantic_signals_multi_pair_report_early_converge_and_
             return await self._effective()
 
         async def complete(self, messages, *, on_content=None, **kwargs):
-            sys_txt = "\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "system")
-            captured_prompts.append(sys_txt)
+            full_txt = "\n".join(str(m.get("content", "")) for m in messages)
+            captured_prompts.append(full_txt)
             reply = "收到，请继续围绕实验分组与核心指标取舍展开。"
             if on_content:
                 await on_content(reply)

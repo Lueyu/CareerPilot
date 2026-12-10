@@ -38,9 +38,9 @@ def _pkg():
 async def _generate(turn, settings, deadline, trace, save, fail, language: Locale):
     """Run the selected profile and at most one pre-publication retry."""
     from app.ai.harness.loop.trajectory import finalize_study_trajectory, record_study_step0
-    from app.ai.harness.tools import AGENT_TOOLS_VERSION, get_study_chat_native_tools
+    from app.ai.harness.tools import AGENT_TOOLS_VERSION
     from app.domains.study.blocks import TEXT_ONLY, extract_blocks, teaching_diagram_fallback
-    from app.domains.study.teaching_tools import MAX_VISUAL_BLOCKS, TOOL_SCHEMAS_VERSION
+    from app.domains.study.teaching_tools import MAX_VISUAL_BLOCKS
     timing = trace["latency"]
     from app.domains.study.chat.turn_model_config import resolve_turn_runtime_prefs
 
@@ -69,7 +69,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
     trace.update(profile_skips=skipped, max_output_tokens=budget)
 
     text_only_request = bool(TEXT_ONLY.search(question))
-    clarification_active, is_grill_active, allow_native_tools = resolve_turn_tool_gating(turn, question)
+    clarification_active, _is_grill_active, allow_native_tools = resolve_turn_tool_gating(turn, question)
 
     fit_meta = new_fit_meta()
 
@@ -82,14 +82,6 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         shrink_ratio: float | None = None,
         target_prompt_limit: int | None = None,
     ):
-        tool_filter = None
-        tool_filter_reason = None
-        if is_grill_active:
-            from app.domains.study.grill_engine import filter_tools_for_grill
-            tool_filter, tool_filter_reason = filter_tools_for_grill, "grill_safe_whitelist"
-        elif "mock" in [str(s).lower() for s in [*(coach.get("active_skills") or []), coach.get("active_skill") or ""]]:
-            from app.domains.study.builtin_skills import filter_tools_for_mock
-            tool_filter, tool_filter_reason = filter_tools_for_mock, "mock_safe_whitelist"
         return fit_candidate_with_tools(
             candidate,
             system,
@@ -106,8 +98,6 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             fit_meta=fit_meta,
             shrink_ratio=shrink_ratio,
             target_prompt_limit=target_prompt_limit,
-            tool_filter=tool_filter,
-            tool_filter_reason=tool_filter_reason,
             fit_messages_fn=fit_messages,
             messages_tokens_fn=_messages_tokens,
         )
@@ -146,8 +136,9 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         trace["reason"] += localized_message("route.separator") + explanation
 
     if selected_tools is not None:
-        trace["visual_tools_schema_version"] = TOOL_SCHEMAS_VERSION
         trace["agent_tools_schema_version"] = AGENT_TOOLS_VERSION
+        if turn.get("toolset_fingerprint"):
+            trace["toolset_fingerprint"] = turn["toolset_fingerprint"]
     tools_enabled_for_call = selected_tools is not None
     max_calls = 2 if mode == "auto" and (alternate or artifact) else 1
 
