@@ -2,11 +2,11 @@
 
 Replaces the fragmented MaterialCard -> /library/notes jump with an end-to-end in-chat loop:
 1. Dual-track parsing:
-   - PDF / DOCX / MD / TXT / Office docs use `KNOWLEDGE_POLICY` (`structured_markdown=True`,
-     scanned-PDF OCR fallback) in bounded subprocesses (ADR 0010 H4).
-   - Images prefer native Vision LLM extraction when the configured model supports Vision
-     (bounded inline base64 + deterministic 1200-token/image billing reserve), automatically
-     falling back to bounded subprocess RapidOCR otherwise.
+   - PDF / DOCX / MD / TXT / Office docs use `KNOWLEDGE_POLICY` (`structured_markdown=True`)
+     in bounded subprocesses (ADR 0010 H4).
+   - Images route through native Vision LLM extraction when the configured model supports Vision
+     (bounded inline base64 + deterministic 1200-token/image billing reserve); when Vision is
+     unavailable, bounded document parsing returns a structured OCR-unavailable hint.
 2. Fast extract -> persisted `ImportSession(REVIEW)` + `ImportItem(DRAFT)` bound to
    `StudySession.context["interview_import"]` (skipping slow upfront 8-way answer pre-generation).
 3. Interactive 1-by-1 guided teaching with live progress (`pending` -> `teaching` -> `covered`)
@@ -208,7 +208,7 @@ async def parse_and_stage_chat_materials(
     attachments_meta: list[dict[str, Any]] = []
     parse_modes: set[str] = set()
 
-    # 1. Images: prefer Vision LLM if supported; automatic fallback to bounded RapidOCR
+    # 1. Images: route through Vision LLM when supported; fallback parser returns structured OCR hint otherwise
     if image_items:
         vision_ok = False
         if model_supports_vision(cfg):

@@ -227,8 +227,19 @@ def _score_with_query_vec(
     return sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
 
 
+def _score_domain_cues_only(question: str) -> list[tuple[tuple[str, str, str | None], float]]:
+    scores: dict[tuple[str, str, str | None], float] = {}
+    for pat, key, boost in _DOMAIN_CUE_BOOSTS:
+        if pat.search(question):
+            scores[key] = min(0.95, max(scores.get(key, 0.0), 0.28) + boost)
+    return sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
+
+
 def _score_semantic_prototypes(question: str) -> list[tuple[tuple[str, str, str | None], float]]:
-    embedder = get_embedding_provider()
+    try:
+        embedder = get_embedding_provider()
+    except Exception:
+        return _score_domain_cues_only(question)
     proto_vecs = _prototype_vectors(embedder)
     q_vec = embedder.embed_query_sync(question)
     return _score_with_query_vec(question, q_vec, proto_vecs)
@@ -237,7 +248,10 @@ def _score_semantic_prototypes(question: str) -> list[tuple[tuple[str, str, str 
 async def _score_semantic_prototypes_async(
     question: str,
 ) -> list[tuple[tuple[str, str, str | None], float]]:
-    embedder = get_embedding_provider()
+    try:
+        embedder = get_embedding_provider()
+    except Exception:
+        return _score_domain_cues_only(question)
     proto_vecs = await asyncio.to_thread(_prototype_vectors, embedder)
     q_vec = await embedder.embed_query(question)
     return _score_with_query_vec(question, q_vec, proto_vecs)

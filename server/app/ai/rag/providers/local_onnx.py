@@ -122,15 +122,26 @@ class RerankProvider(Protocol):
 _DEFAULT_ONNX_THREADS = max(2, min(4, (os.cpu_count() or 4) // 2))
 
 
+_FALSY_ENV_VALUES = frozenset({"0", "false", "no", "off"})
+
+
 def _is_truthy_env(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def is_local_onnx_disabled() -> bool:
+    """Return True unless local ONNX (`fastembed`) is explicitly opted in via `RAG_DISABLE_LOCAL_ONNX=0`."""
+    raw = os.environ.get("RAG_DISABLE_LOCAL_ONNX")
+    if raw is None or not raw.strip():
+        return True
+    return raw.strip().lower() not in _FALSY_ENV_VALUES
+
+
 def _assert_local_onnx_allowed() -> None:
-    if _is_truthy_env("RAG_DISABLE_LOCAL_ONNX"):
+    if is_local_onnx_disabled():
         raise RuntimeError(
             "Local ONNX RAG models are disabled (RAG_DISABLE_LOCAL_ONNX=1); "
-            "configure remote HTTP RAG_EMBEDDING_PROVIDER / RAG_RERANK_PROVIDER."
+            "configure SILICONFLOW_API_KEY / remote HTTP RAG providers or set RAG_DISABLE_LOCAL_ONNX=0."
         )
 
 

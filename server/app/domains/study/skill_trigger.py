@@ -186,9 +186,12 @@ def _get_prototype_vectors(provider: EmbeddingProvider) -> list[tuple[str, list[
 
 
 def _score_vector_prototypes_sync(query: str) -> list[tuple[str, float]]:
-    provider = get_embedding_provider()
+    try:
+        provider: EmbeddingProvider | None = get_embedding_provider()
+    except Exception:
+        provider = None
     scores: dict[str, float] = {}
-    if not _is_http_embedding_provider(provider):
+    if provider is not None and not _is_http_embedding_provider(provider):
         q_vec = provider.embed_query_sync(query[:400])
         if q_vec:
             proto_groups = _get_prototype_vectors(provider)
@@ -347,9 +350,9 @@ async def resolve_nl_skill_trigger(
                         elapsed_ms=(time.perf_counter() - t0) * 1000.0,
                     )
                 escalate_to_llm = True
-            elif flash_llm_config is None:
+            else:
                 # HTTP/disabled ONNX provider + no generic skill-family cue matched -> fast-reject
-                # ordinary Q&A in production study_chat without an extra Flash LLM round-trip.
+                # ordinary Q&A without an extra Flash LLM round-trip.
                 return SkillTriggerDecision(
                     skill_id=None,
                     tier_used="vector_reject",

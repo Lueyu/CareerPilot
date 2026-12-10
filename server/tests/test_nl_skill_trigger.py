@@ -304,13 +304,20 @@ async def test_turn_priority_and_two_phase_upgrade(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_real_local_onnx_vector_tier_scores_cleanly():
+async def test_real_local_onnx_vector_tier_scores_cleanly(monkeypatch):
+    pytest.importorskip("fastembed")
+    from app.ai.rag.providers import reset_default_rag_providers
     from app.domains.study.skill_trigger import score_skill_vector_prototypes
 
-    ranked = await score_skill_vector_prototypes("帮我把刚面完的真实面试题目拆解下失分原因和考官意图")
-    assert len(ranked) == 11
-    assert ranked[0][1] >= ranked[-1][1]
-    assert ranked[0][1] > 0.50
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
+    reset_default_rag_providers()
+    try:
+        ranked = await score_skill_vector_prototypes("帮我把刚面完的真实面试题目拆解下失分原因和考官意图")
+        assert len(ranked) == 11
+        assert ranked[0][1] >= ranked[-1][1]
+        assert ranked[0][1] > 0.50
+    finally:
+        reset_default_rag_providers()
 
 
 def test_unified_cooperation_with_nl_config_control_plane():

@@ -129,9 +129,13 @@ async def _replace_document_chunks(
         vectors = list(precomputed_vectors)
         embed_model_id = precomputed_model_id
     else:
-        embedder = get_embedding_provider()
-        vectors = await embedder.embed_documents([c.chunk_text for c in children]) if children else []
-        embed_model_id = embedder.model_id
+        try:
+            embedder = get_embedding_provider()
+            vectors = await embedder.embed_documents([c.chunk_text for c in children]) if children else []
+            embed_model_id = embedder.model_id
+        except Exception:
+            vectors = [[0.0] * 512 for _ in children]
+            embed_model_id = "bm25-lexical-fallback"
 
     src_kind = source_kind_override or (
         "knowledge_doc" if doc.source_kind == "uploaded_file" else doc.source_kind
@@ -234,7 +238,7 @@ async def _replace_document_chunks(
         await session.flush()
         inserted_ids_and_vecs.append((c_row.id, vec))
 
-    if inserted_ids_and_vecs:
+    if inserted_ids_and_vecs and embed_model_id != "bm25-lexical-fallback":
         if len(inserted_ids_and_vecs[0][1]) == 512 and has_vec512:
             for cid, vec in inserted_ids_and_vecs:
                 await session.execute(
