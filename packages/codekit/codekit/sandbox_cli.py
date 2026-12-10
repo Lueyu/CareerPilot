@@ -1,13 +1,13 @@
-"""Docker CLI 探测、WSL2 适配、安全参数构造与容器生命周期命令工具（R2）。"""
+"""Docker CLI probe, WSL2 path translation, security flags, and container runner script."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import shutil
 import sys
-from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.platform.sandbox.types import SandboxConfig
+from codekit.sandbox_types import SandboxConfig
 
 SubprocRunner = Callable[..., Awaitable[tuple[int, str, str]]]
 
@@ -79,6 +79,11 @@ def main():
     code = payload.get("code") or ""
     test_cases = payload.get("test_cases") or []
     max_out = int(payload.get("max_output_bytes") or 16384)
+    if payload.get("has_repo_dir") and os.path.isdir("/repo"):
+        if "/repo" not in sys.path:
+            sys.path.insert(0, "/repo")
+        if not payload.get("has_readonly_files"):
+            os.chdir("/repo")
     if payload.get("has_readonly_files") and os.path.isdir("/work/files"):
         os.chdir("/work/files")
         if "/work/files" not in sys.path:
@@ -189,7 +194,7 @@ if __name__ == "__main__":
 
 
 def build_runner_script() -> str:
-    """返回沙箱容器内执行的隔离 Python runner 脚本源码。"""
+    """Return the isolated Python runner script executed inside cold/warm containers."""
     return RUNNER_SOURCE
 
 
@@ -211,7 +216,7 @@ def _truncate_str(text: str, limit: int) -> str:
 
 
 def build_security_flags(config: SandboxConfig) -> list[str]:
-    """构造强制容器隔离参数列表（无网络、只读根、UID 65534、资源/PID 硬限制）。"""
+    """Construct mandatory container hardening flags (networkless, read-only rootfs, UID 65534, PID/mem caps)."""
     return [
         "--network=none",
         "--read-only",
@@ -228,6 +233,8 @@ def build_security_flags(config: SandboxConfig) -> list[str]:
         "PYTHONDONTWRITEBYTECODE=1",
         "-e",
         "HOME=/tmp",
+        "-e",
+        "TMPDIR=/tmp",
     ]
 
 
@@ -286,7 +293,7 @@ async def probe_docker_daemon(
     *,
     runner: SubprocRunner = run_subproc,
 ) -> tuple[str, dict[str, Any]]:
-    """探测 Docker daemon（Windows 优先原生 docker，不可达时探测 WSL2 Docker）。"""
+    """Probe native Docker daemon or WSL2 Docker daemon on Windows."""
     errors: list[str] = []
     if shutil.which("docker"):
         try:
@@ -421,3 +428,21 @@ async def reap_labeled_containers(
     except Exception:
         pass
     return len(ids)
+
+
+__all__ = [
+    "RUNNER_SOURCE",
+    "SubprocRunner",
+    "_decode_output",
+    "_truncate_str",
+    "build_runner_script",
+    "build_security_flags",
+    "check_image",
+    "docker_cmd",
+    "force_kill_and_remove",
+    "force_remove_container",
+    "probe_docker_daemon",
+    "reap_labeled_containers",
+    "run_subproc",
+    "to_mount_path",
+]

@@ -1,15 +1,18 @@
-"""Docker 预热容器池（R2）：毫秒级容器获取、stdin 多路复用隔离、单次用完即毁与自动补池。"""
+"""Single-use Docker warm container pool for codekit.sandbox."""
 from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Iterable, Mapping
 import json
+from pathlib import Path
 import time
 from typing import Any
 from uuid import uuid4
 
-from app.platform.sandbox.docker_sandbox import RUNNER_SOURCE, DockerSandbox, _decode_output
-from app.platform.sandbox.types import SandboxConfig, SandboxExecRequest, SandboxExecResult
+from codekit.sandbox import DockerSandbox
+from codekit.sandbox_cli import RUNNER_SOURCE, _decode_output
+from codekit.sandbox_types import SandboxConfig, SandboxExecRequest, SandboxExecResult
 
 _STDIN_BOOTSTRAP = (
     "import json,sys;"
@@ -20,14 +23,9 @@ _STDIN_BOOTSTRAP = (
 
 
 class DockerWarmPool:
-    """单次使用即毁的 Docker 预热容器池。"""
+    """Single-use Docker warm container pool."""
 
-    def __init__(
-        self,
-        config: SandboxConfig | None = None,
-        *,
-        sandbox: DockerSandbox | None = None,
-    ) -> None:
+    def __init__(self, config: SandboxConfig | None = None, *, sandbox: DockerSandbox | None = None) -> None:
         self.sandbox = sandbox or DockerSandbox(config)
         self.config = self.sandbox.config
         self._ready: deque[str] = deque()
@@ -43,7 +41,6 @@ class DockerWarmPool:
         return len(self._ready)
 
     async def start(self) -> dict[str, Any]:
-        """探测 Docker 并预热至 warm_pool_size；Docker 不可达时 fail-closed 不抛错。"""
         self._closed = False
         probe = await self.sandbox.probe()
         self._started = True
@@ -57,30 +54,16 @@ class DockerWarmPool:
             return None
         cname = f"cp-sandbox-warm-{uuid4().hex[:12]}"
         sec_flags = self.sandbox.security_flags()
-        docker_args = [
-            "run",
-            "-d",
-            "--name",
-            cname,
-            *sec_flags,
-            "--entrypoint",
-            "sleep",
-            self.config.image,
-            "infinity",
-        ]
+        docker_args = ["run", "-d", "--name", cname, *sec_flags, "--entrypoint", "sleep", self.config.image, "infinity"]
         self._owned_containers.add(cname)
         self._container_flags[cname] = docker_args
         try:
-            rc, _out, _err = await self.sandbox._run_subproc(
-                self.sandbox.docker_cmd(*docker_args),
-                timeout=8.0,
-            )
+            rc, _out, _err = await self.sandbox._run_subproc(self.sandbox.docker_cmd(*docker_args), timeout=8.0)
             if rc == 0 and not self._closed:
                 async with self._pool_lock:
                     if not self._closed and len(self._ready) < self.config.warm_pool_size:
                         self._ready.append(cname)
                         return cname
-            # Pool already full, closed, or spawn failed -> destroy immediately
             await self.sandbox.force_remove_container(cname)
             self._owned_containers.discard(cname)
             self._container_flags.pop(cname, None)
@@ -97,7 +80,6 @@ class DockerWarmPool:
             return None
 
     async def replenish(self) -> int:
-        """同步补足预热容器至 warm_pool_size。"""
         if self._closed or not self.sandbox.is_available or self.config.warm_pool_size <= 0:
             return 0
         async with self._pool_lock:
@@ -121,28 +103,27 @@ class DockerWarmPool:
         task.add_done_callback(self._replenish_tasks.discard)
 
     async def acquire(self) -> tuple[str | None, float]:
-        """从预热池出队一个容器并返回 (container_name, acquire_ms)。"""
         t0 = time.perf_counter()
         async with self._pool_lock:
             cname = self._ready.popleft() if self._ready else None
-        acquire_ms = (time.perf_counter() - t0) * 1000.0
-        return cname, acquire_ms
+        return cname, (time.perf_counter() - t0) * 1000.0
 
-    async def execute_warm(self, req: SandboxExecRequest) -> SandboxExecResult:
-        """优先从预热池执行（stdin 多路复用），用完即毁；有只读文件或池空时自动走冷启动。"""
-        block_reason = self.sandbox.validate_request(req)
+    async def execute_warm(
+        self,
+        req: SandboxExecRequest,
+        *,
+        registered_repos: Mapping[str, str | Path] | Iterable[str | Path] | None = None,
+    ) -> SandboxExecResult:
+        """Execute via warm pool when no /repo or /work files are mounted; otherwise cold-start."""
+        block_reason = self.sandbox.validate_request(req, registered_repos=registered_repos)
         sec_flags = self.sandbox.security_flags()
         if block_reason is not None:
             return SandboxExecResult(
-                ok=False,
-                status="security_blocked",
-                stderr=block_reason,
-                cleaned_up=True,
-                docker_args_audit=sec_flags,
+                ok=False, status="security_blocked", stderr=block_reason, cleaned_up=True, docker_args_audit=sec_flags
             )
 
-        if req.read_only_files:
-            return await self.sandbox.execute_cold(req)
+        if req.read_only_files or req.repo_dir or req.command:
+            return await self.sandbox.execute_cold(req, registered_repos=registered_repos)
 
         if not self.sandbox.is_available:
             probe = await self.sandbox.probe()
@@ -159,11 +140,10 @@ class DockerWarmPool:
         cname, acquire_ms = await self.acquire()
         if cname is None:
             self._schedule_replenish()
-            return await self.sandbox.execute_cold(req)
+            return await self.sandbox.execute_cold(req, registered_repos=registered_repos)
 
         effective_timeout = max(
-            0.5,
-            min(15.0, req.timeout_seconds if req.timeout_seconds is not None else self.config.timeout_seconds),
+            0.5, min(15.0, req.timeout_seconds if req.timeout_seconds is not None else self.config.timeout_seconds)
         )
         run_flags = self._container_flags.pop(cname, sec_flags)
         exec_args = ["exec", "-i", cname, "python", "-I", "-c", _STDIN_BOOTSTRAP]
@@ -241,13 +221,11 @@ class DockerWarmPool:
             self._schedule_replenish()
 
     async def reap_all(self) -> int:
-        """回收本池创建的所有容器及任何残留 interviewbuddy.sandbox=true 容器。"""
         removed = 0
         async with self._pool_lock:
             queued = list(self._ready)
             self._ready.clear()
-        targets = set(queued) | set(self._owned_containers)
-        for cname in targets:
+        for cname in set(queued) | set(self._owned_containers):
             if await self.sandbox.force_remove_container(cname):
                 removed += 1
             self._owned_containers.discard(cname)
@@ -256,7 +234,6 @@ class DockerWarmPool:
         return removed
 
     async def shutdown(self) -> None:
-        """关闭预热池：取消后台补池任务、等待退出后再回收全部沙箱容器。"""
         self._closed = True
         tasks = list(self._replenish_tasks)
         self._replenish_tasks.clear()
@@ -272,13 +249,11 @@ _WARM_POOL_LOOP: asyncio.AbstractEventLoop | None = None
 
 
 def get_warm_pool(config: SandboxConfig | None = None) -> DockerWarmPool:
-    """获取进程级 DockerWarmPool 单例（若事件循环切换则安全重建）。"""
     global _WARM_POOL, _WARM_POOL_LOOP
     try:
         current_loop = asyncio.get_running_loop()
     except RuntimeError:
         current_loop = None
-
     if _WARM_POOL is None or _WARM_POOL._closed:
         _WARM_POOL = DockerWarmPool(config)
         _WARM_POOL_LOOP = current_loop
@@ -290,10 +265,16 @@ def get_warm_pool(config: SandboxConfig | None = None) -> DockerWarmPool:
 
 
 async def shutdown_warm_pool() -> None:
-    """关闭并回收全局 DockerWarmPool 单例。"""
     global _WARM_POOL, _WARM_POOL_LOOP
     pool = _WARM_POOL
     _WARM_POOL = None
     _WARM_POOL_LOOP = None
     if pool is not None:
         await pool.shutdown()
+
+
+__all__ = [
+    "DockerWarmPool",
+    "get_warm_pool",
+    "shutdown_warm_pool",
+]

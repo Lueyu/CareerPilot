@@ -18,10 +18,13 @@ from typing import Any
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = SERVER_DIR.parent
+CODEKIT_DIR = REPO_ROOT / "packages" / "codekit"
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
+if CODEKIT_DIR.is_dir() and str(CODEKIT_DIR) not in sys.path:
+    sys.path.insert(0, str(CODEKIT_DIR))
 
-from app.platform.sandbox import (  # noqa: E402
+from codekit.sandbox import (  # noqa: E402
     CodeTestCase,
     DockerSandbox,
     DockerWarmPool,

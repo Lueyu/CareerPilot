@@ -20,6 +20,14 @@ from app.ai.harness.tools.generic.describe import (
     describe_capabilities_tool,
 )
 from app.ai.harness.tools.generic.errors import teaching_error
+from app.ai.harness.tools.generic.exec_tools import (
+    RUN_READONLY_COMMAND_SPEC,
+    SANDBOX_RUN_SPEC,
+    RunReadonlyCommandArgs,
+    SandboxRunArgs,
+    run_readonly_command_tool,
+    sandbox_run_tool,
+)
 from app.ai.harness.tools.generic.navigate_tool import (
     UI_NAVIGATE_SPEC,
     UiNavigateArgs,
@@ -95,9 +103,15 @@ CODE_GENERIC_TOOL_SPECS = (
     CODE_SEARCH_TEXT_SPEC,
 )
 
+EXEC_GENERIC_TOOL_SPECS = (
+    RUN_READONLY_COMMAND_SPEC,
+    SANDBOX_RUN_SPEC,
+)
+
 GENERIC_TOOL_SPECS = (
     *CORE_WITH_WEB_TOOL_SPECS,
     *CODE_GENERIC_TOOL_SPECS,
+    *EXEC_GENERIC_TOOL_SPECS,
 )
 
 __all__ = [
@@ -115,6 +129,7 @@ __all__ = [
     "CodeSliceSpec",
     "DESCRIBE_CAPABILITIES_SPEC",
     "DescribeCapabilitiesArgs",
+    "EXEC_GENERIC_TOOL_SPECS",
     "GENERIC_TOOL_SPECS",
     "GET_RESOURCE_SPEC",
     "GET_SETTINGS_SPEC",
@@ -129,10 +144,14 @@ __all__ = [
     "QUERY_RESOURCES_SPEC",
     "QueryResourcesArgs",
     "RENDER_VISUAL_SPEC",
+    "RUN_READONLY_COMMAND_SPEC",
     "RUN_WORKFLOW_SPEC",
     "RenderVisualArgs",
+    "RunReadonlyCommandArgs",
     "RunWorkflowArgs",
+    "SANDBOX_RUN_SPEC",
     "SEARCH_KNOWLEDGE_SPEC",
+    "SandboxRunArgs",
     "SearchKnowledgeArgs",
     "UI_NAVIGATE_SPEC",
     "UiNavigateArgs",
@@ -150,7 +169,9 @@ __all__ = [
     "propose_settings_patch_tool",
     "query_resources_tool",
     "render_visual_tool",
+    "run_readonly_command_tool",
     "run_workflow_tool",
+    "sandbox_run_tool",
     "search_knowledge_tool",
     "teaching_error",
     "ui_navigate_tool",
