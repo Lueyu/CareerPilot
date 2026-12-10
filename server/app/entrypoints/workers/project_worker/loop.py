@@ -194,7 +194,22 @@ async def serve(
                 )
                 if rsi_ran:
                     await _flush_metrics_now()
+                if _stopping():
+                    return
+                if rsi_ran and once:
+                    return
+                dream_ran = False
                 if not (kb_ran or rsi_ran):
+                    from app.entrypoints.workers.dream_jobs import process_next_dream_job
+                    dream_ran = await _run_drainable(
+                        process_next_dream_job(factory, worker_id),
+                        stop_event,
+                        drain_timeout_seconds,
+                        force_cancel_event,
+                    )
+                    if dream_ran:
+                        await _flush_metrics_now()
+                if not (kb_ran or rsi_ran or dream_ran):
                     await _sleep_or_stop(poll_seconds, stop_event)
     finally:
         if stop_watcher is not None:
