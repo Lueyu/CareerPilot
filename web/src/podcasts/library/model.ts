@@ -35,6 +35,13 @@ export function isProducing(episode: PodcastEpisode) {
   return episode.status === "generating" || episode.status === "synthesizing";
 }
 
+export function isEpisodeAudioExpired(episode: PodcastEpisode): boolean {
+  if (episode.audio_expired) return true;
+  if (!episode.audio_expires_at) return false;
+  const ts = Date.parse(episode.audio_expires_at);
+  return Number.isFinite(ts) && ts <= Date.now();
+}
+
 export function canPreview(episode: PodcastEpisode) {
   return ["draft", "synthesizing", "ready", "audio_failed"].includes(episode.status);
 }

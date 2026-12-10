@@ -11,10 +11,19 @@ import httpx
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.harness.contracts.specs import RuntimeCapabilities
+from app.ai.harness.policy import PolicyEngine, PolicyTarget
+from app.ai.harness.tools.generic.errors import (
+    build_deny_response,
+    build_policy_principal,
+    build_runtime_capabilities,
+    resolve_pack_contract,
+)
 from app.ai.harness.tools.registry import AgentToolContext, AgentToolSpec, StrictToolArgs
 from app.ai.rag import retrieve_knowledge_v2, search_bank_paginated
 from app.ai.rag.indexer import _ensure_unindexed_fixtures_mirrored_if_needed
 from app.config import get_settings
+from app.platform.runtime.spend_fuse import is_spend_fuse_tripped
 from app.platform.security.outbound import ModelOutboundPolicy, model_client, vetted_target
 
 logger = logging.getLogger(__name__)
@@ -58,6 +67,13 @@ async def search_knowledge_tool(
         if args.scope == "bank"
         else None
     )
+    fuse_tripped = bool(getattr(ctx, "spend_fuse_tripped", False))
+    if not fuse_tripped and session is not None:
+        try:
+            fuse_tripped = await is_spend_fuse_tripped(session)
+        except Exception:
+            fuse_tripped = False
+    rag_mode = "bm25_only" if fuse_tripped else None
     rag_out = await retrieve_knowledge_v2(
         session,
         workspace_id=ctx.workspace_id,
@@ -65,6 +81,7 @@ async def search_knowledge_tool(
         include_public=False,
         include_debug=False,
         source_kinds=scope_kinds,
+        mode=rag_mode,
         top_k_docs=args.top_k,
         allow_llm_rewrite=False,
     )
@@ -77,6 +94,7 @@ async def search_knowledge_tool(
             include_public=False,
             include_debug=False,
             source_kinds=scope_kinds,
+            mode=rag_mode,
             top_k_docs=args.top_k,
             allow_llm_rewrite=False,
         )
@@ -253,6 +271,34 @@ async def web_search_tool(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
+    fuse_tripped = bool(getattr(_ctx, "spend_fuse_tripped", False))
+    if not fuse_tripped and _session is not None:
+        try:
+            fuse_tripped = await is_spend_fuse_tripped(_session)
+        except Exception:
+            fuse_tripped = False
+
+    base_rt = build_runtime_capabilities(_ctx)
+    effective_rt = RuntimeCapabilities(
+        paired_devices=base_rt.paired_devices,
+        online_devices=base_rt.online_devices,
+        device_capabilities=base_rt.device_capabilities,
+        spend_fuse_tripped=fuse_tripped,
+        session_write_mode=base_rt.session_write_mode,
+        web_search_enabled=bool(base_rt.web_search_enabled and not fuse_tripped),
+        has_ephemeral_code_upload=base_rt.has_ephemeral_code_upload,
+        bound_project_id=base_rt.bound_project_id,
+        settings_values=base_rt.settings_values,
+    )
+    decision = PolicyEngine().decide(
+        build_policy_principal(_ctx),
+        effective_rt,
+        resolve_pack_contract(_ctx),
+        PolicyTarget(name="web_search", risk="T0", quota_gated=True),
+    )
+    if decision.kind != "allow":
+        return build_deny_response(decision)
+
     keys = _configured_search_keys()
     if args.focus == "github":
         gh_hits = await _search_github_repos(args.query, args.max_results, transport=transport)

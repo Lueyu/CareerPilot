@@ -14,6 +14,7 @@ from app.ai.rag.knowledge_indexer import extract_query_terms
 from app.ai.rag.knowledge_v2 import retrieve_knowledge_v2
 from app.models import ImportSession, KnowledgeDocument, Question, SearchChunk, Skill, StudyNote
 from app.platform.documents.markdown import strip_internal_locators
+from app.platform.runtime.spend_fuse import is_spend_fuse_tripped
 
 async def retrieve_library_hybrid(
     session: AsyncSession,
@@ -34,6 +35,7 @@ async def retrieve_library_hybrid(
     from app.platform.runtime.excerpts import excerpt
 
     effective_public = bool(include_public and await is_shared_public_bank_allowed(session, workspace_id))
+    spend_fuse_tripped = await is_spend_fuse_tripped(session)
     await _ensure_unindexed_fixtures_mirrored_if_needed(
         session, workspace_id, include_public=effective_public
     )
@@ -76,6 +78,7 @@ async def retrieve_library_hybrid(
             include_public=effective_public,
             include_debug=True,
             source_kinds=source_kinds,
+            mode="bm25_only" if spend_fuse_tripped else None,
             top_k_docs=max(limit, 24),
         )
         hits = rag_out["results"]
@@ -247,7 +250,11 @@ async def retrieve_library_hybrid(
         summary["提示"] = "资料库中未找到与检索词匹配的条目。可以上传资料文档、导入面经或在题库添加相关题目后再问。"
     sources.insert(0, excerpt("library_summary", 0, "资料库检索结果", summary, "scope"))
     out: dict[str, Any] = {"sources": sources, "inventory": None}
+    if spend_fuse_tripped:
+        out["spend_fuse_tripped"] = True
     if "rag_diag_summary" in locals() and rag_diag_summary is not None:
+        if spend_fuse_tripped:
+            rag_diag_summary["degraded_by_spend_fuse"] = True
         out["rag_diagnostics"] = rag_diag_summary
     return out
 

@@ -377,6 +377,11 @@ async def test_series_partial_retry_playlist_audio_and_exposure(db_session, test
         assert response.content == MP3
         assert response.headers["content-type"] == "audio/mpeg"
         assert response.headers["cache-control"] == "private, no-store"
+        ready_list = (await library(api))["episodes"]
+        ready_second = next(row for row in ready_list if row["id"] == second)
+        assert ready_second["audio_expired"] is False
+        assert ready_second["audio_expires_at"] is not None
+        assert not hasattr(PodcastEpisode, "audio")
         patched = await api.patch(
             f"{ROOT}/episodes/{second}",
             json={

@@ -53,6 +53,8 @@ export interface WorkspaceSessionValue {
   sessionNamespaceKey: string;
   switchWorkspace: (slug: string) => void;
   refreshSession: () => Promise<void>;
+  requireAccount?: boolean;
+  demoReadonly?: boolean;
 }
 
 export interface PromptDiagnosticsAccessInput {
@@ -83,6 +85,8 @@ export const WorkspaceSessionContext = createContext<WorkspaceSessionValue>({
   sessionNamespaceKey: 'anon:personal',
   switchWorkspace: () => {},
   refreshSession: async () => {},
+  requireAccount: false,
+  demoReadonly: false,
 });
 
 export function WorkspaceSessionProviderForTest({
@@ -170,7 +174,7 @@ function SafeRouterBridge({
   return <>{children({ pathname, search, go })}</>;
 }
 
-export default function AuthGate({
+export function AuthGate({
   children,
   hideTopSignOut = false,
 }: {
@@ -187,6 +191,8 @@ export default function AuthGate({
     </SafeRouterBridge>
   );
 }
+
+export default AuthGate;
 
 function AuthGateCore({
   children,
@@ -270,11 +276,28 @@ function AuthGateCore({
   }, [syncWorkspaceAndPodcast]);
 
   useEffect(() => {
+    let active = true;
     if (!requiresLocalLogin) {
       setChecking(false);
-      return;
+      void (async () => {
+        try {
+          const [prov, me] = await Promise.all([
+            authApi.providers().catch(() => null),
+            authApi.me().catch(() => null),
+          ]);
+          if (!active) return;
+          if (prov) setProviders(prov);
+          if (me && (me.workspace || me.account || me.demo_readonly !== undefined)) {
+            setSession(me);
+          }
+        } catch {
+          /* best-effort topology probe on local dev */
+        }
+      })();
+      return () => {
+        active = false;
+      };
     }
-    let active = true;
     void (async () => {
       try {
         const me = await authApi.me();
@@ -334,6 +357,9 @@ function AuthGateCore({
     return `${who}:${activeWorkspace}`;
   }, [accountScope, session?.account?.id, session?.auth_method, activeWorkspace]);
 
+  const requireAccount = Boolean(session?.require_account ?? providers?.require_account ?? false);
+  const demoReadonly = Boolean(session?.demo_readonly ?? providers?.demo_readonly ?? false);
+
   const contextValue = useMemo<WorkspaceSessionValue>(
     () => ({
       canSignOut: requiresLocalLogin,
@@ -348,6 +374,8 @@ function AuthGateCore({
       sessionNamespaceKey,
       switchWorkspace,
       refreshSession,
+      requireAccount,
+      demoReadonly,
     }),
     [
       session,
@@ -359,6 +387,8 @@ function AuthGateCore({
       sessionNamespaceKey,
       switchWorkspace,
       refreshSession,
+      requireAccount,
+      demoReadonly,
     ],
   );
 
@@ -373,9 +403,33 @@ function AuthGateCore({
     );
   }
 
+  const isDemoWorkspace =
+    Boolean(session?.workspace?.is_demo) ||
+    session?.workspace?.kind === 'demo' ||
+    activeWorkspace === 'demo';
+
   if (ready && !pendingRecovery) {
     return (
       <WorkspaceSessionContext.Provider value={contextValue}>
+        {isDemoWorkspace && demoReadonly && !session?.authenticated && (
+          <div
+            className="cp-demo-readonly-banner"
+            role="status"
+            style={{
+              padding: '6px 14px',
+              fontSize: '12px',
+              background: 'var(--cp-accent-tint, rgba(37, 99, 235, 0.08))',
+              color: 'var(--cp-accent-text, inherit)',
+              borderBottom: '1px solid var(--cp-border-subtle, rgba(148, 163, 184, 0.2))',
+              textAlign: 'center',
+            }}
+          >
+            {text(
+              '当前处于 Demo 只读体验工作区 — 注册或登录个人账号后可保存练习与诊断记录。',
+              'Demo read-only mode — register or sign in to save your workspace data.',
+            )}
+          </div>
+        )}
         {requiresLocalLogin && !hideTopSignOut && (
           <button type="button" className="btn btn-outline" onClick={signOut}>
             {t('shell.signOutWorkspace')}

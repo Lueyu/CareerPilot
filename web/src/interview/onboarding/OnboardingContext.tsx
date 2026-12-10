@@ -27,7 +27,10 @@ interface OnboardingContextValue {
   tourOpen: boolean;
   refresh: () => Promise<void>;
   saveProfile: (payload: SaveProfilePayload) => Promise<void>;
-  completeWizard: () => Promise<void>;
+  markExperienceImported: () => Promise<void>;
+  initDevicePair: () => Promise<void>;
+  skipDevicePair: () => Promise<void>;
+  completeWizard: (destination?: string) => Promise<void>;
   skipWizard: () => Promise<void>;
   completeTour: () => Promise<void>;
   skipTour: () => Promise<void>;
@@ -43,6 +46,9 @@ const OnboardingContext = createContext<OnboardingContextValue>({
   tourOpen: false,
   refresh: async () => {},
   saveProfile: async () => {},
+  markExperienceImported: async () => {},
+  initDevicePair: async () => {},
+  skipDevicePair: async () => {},
   completeWizard: async () => {},
   skipWizard: async () => {},
   completeTour: async () => {},
@@ -119,12 +125,30 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const completeWizard = useCallback(async () => {
-    const next = await authApi.patchOnboarding({ action: 'complete_wizard' });
+  const markExperienceImported = useCallback(async () => {
+    const next = await authApi.patchOnboarding({ action: 'mark_experience_imported' });
     setState(next);
-    setTourOpen(Boolean(next.onboarding.should_show_tour));
-    navigate('/chat', { replace: true });
-  }, [navigate]);
+  }, []);
+
+  const initDevicePair = useCallback(async () => {
+    const next = await authApi.patchOnboarding({ action: 'init_device_pair' });
+    setState(next);
+  }, []);
+
+  const skipDevicePair = useCallback(async () => {
+    const next = await authApi.patchOnboarding({ action: 'skip_device_pair' });
+    setState(next);
+  }, []);
+
+  const completeWizard = useCallback(
+    async (destination = '/chat') => {
+      const next = await authApi.patchOnboarding({ action: 'complete_wizard' });
+      setState(next);
+      setTourOpen(Boolean(next.onboarding.should_show_tour));
+      navigate(destination, { replace: true });
+    },
+    [navigate],
+  );
 
   const skipWizard = useCallback(async () => {
     const next = await authApi.patchOnboarding({ action: 'skip_wizard' });
@@ -181,6 +205,9 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       tourOpen,
       refresh,
       saveProfile,
+      markExperienceImported,
+      initDevicePair,
+      skipDevicePair,
       completeWizard,
       skipWizard,
       completeTour,
@@ -196,6 +223,9 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       tourOpen,
       refresh,
       saveProfile,
+      markExperienceImported,
+      initDevicePair,
+      skipDevicePair,
       completeWizard,
       skipWizard,
       completeTour,

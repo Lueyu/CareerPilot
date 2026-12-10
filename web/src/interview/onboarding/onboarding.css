@@ -1088,3 +1088,61 @@
     max-width: 100%;
   }
 }
+
+/* ==================== W3-A 5-STEP ACCOUNT, EXPERIENCE & DEVICE PAIRING ==================== */
+.cp-ob-account-strip {
+  padding: 10px 14px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+  font-size: 13px;
+  color: var(--cp-text-secondary);
+}
+
+.cp-ob-exp-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.cp-ob-exp-saved {
+  font-size: 12px;
+  color: var(--cp-success, #16a34a);
+}
+
+.cp-ob-pairing-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--cp-radius-md);
+  border: 1px solid var(--cp-border-default);
+  background: var(--cp-bg-surface);
+}
+
+.cp-ob-pairing-code-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cp-ob-pairing-code {
+  font-family: var(--cp-font-mono);
+  font-size: 22px;
+  letter-spacing: 0.2em;
+  padding: 6px 12px;
+  border-radius: var(--cp-radius-sm, 6px);
+  background: var(--cp-bg-well);
+}
+
+.cp-ob-cli-cmd {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--cp-radius-sm, 6px);
+  background: var(--cp-bg-well);
+  font-family: var(--cp-font-mono);
+  font-size: 12px;
+  overflow-x: auto;
+}

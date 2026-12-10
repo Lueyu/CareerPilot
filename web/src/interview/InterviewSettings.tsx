@@ -23,6 +23,7 @@ import AccountSecuritySection, {
   OnboardingReplayCard,
 } from "./settings/AccountSecuritySection";
 import ModelsRegistryPanel from "./settings/ModelsRegistryPanel";
+import { StorageQuotaCard } from "./settings/StorageQuotaCard";
 
 type Label = (zh: string, en: string) => string;
 
@@ -740,6 +741,7 @@ export default function InterviewSettings() {
 
           {activeTab === "account" && (
             <div className="ia-settings-panel-stack">
+              <StorageQuotaCard />
               <AccountSecuritySection showOnboarding={false} />
               <AccountForm label={label} />
             </div>

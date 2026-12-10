@@ -327,7 +327,9 @@ async def test_r2_coding_snapshot_and_sandbox_http_endpoints(db_session) -> None
         r_status = await client.get("/api/v1/sandbox/status", headers=headers)
         assert r_status.status_code == 200
         status_body = r_status.json()
-        assert "docker_available" in status_body
+        assert status_body["server_exec"] is False
+        assert status_body["device_required"] is True
+        assert status_body["docker_available"] is False
         assert "security_flags" in status_body
         assert "--network=none" in " ".join(status_body["security_flags"])
 
@@ -351,10 +353,19 @@ async def test_r2_coding_snapshot_and_sandbox_http_endpoints(db_session) -> None
         )
         assert r_bad_verify.status_code in {400, 422}
 
-        # Valid coding question run-code returns structured response (or 503/unavailable if disabled/no daemon)
+        # Server never executes untrusted code -> 403 DEVICE_REQUIRED when no paired device
         r_code = await client.post(
             f"/api/v1/exams/{exam_id}/questions/1/run-code",
             headers=headers,
             json={"code": "def add(a, b):\n    return a + b\n", "language": "python"},
         )
-        assert r_code.status_code in {200, 503}
+        assert r_code.status_code == 403
+        assert r_code.json()["code"] == "DEVICE_REQUIRED"
+
+        r_verify = await client.post(
+            "/api/v1/sandbox/verify",
+            headers=headers,
+            json={"purpose": "snippet_verify", "code": "print(1)"},
+        )
+        assert r_verify.status_code == 403
+        assert r_verify.json()["code"] == "DEVICE_REQUIRED"
