@@ -1,8 +1,10 @@
-# InterviewBuddy 大重构架构规范与 `/teamwork` 执行计划
+# InterviewBuddy 大重构架构规范与 `/teamwork` 执行计划（v2）
 
-> **代码基线**：`origin/master` `8f3629581236197003f8ea7ec6f25999533fa390` / `origin/dev` `d13103c680623acb9f4f0583cd76cf91dd7387bd`
-> **视觉基线**：[Figma · Blueprint II 架构与核心页面改版设计](https://www.figma.com/design/Ut32IePZNTwxDV80P2UdG0)（在 Wave 2/3 前微调第 1、4 页并补 Domain Pack 与咨询 Case 视图）
-> **核心定位**：**AI Agent 社招王牌作品 + 有影响力的开源 Local-First 面试引擎 + 2C2G 轻量化云端（手机随时听题/刷题 + 非技术岗位零安装使用）**
+> **代码基线**：`origin/dev` `ed772c6`（Wave 1 已经 PR #244 合入）
+> **设计规格**：[通用 Harness × 两级插件 × Local+Cloud 卡片上行](../specs/2026-12-10-generic-harness-and-plugin-packs-design.md)（本计划所有接口与命名以规格为准）
+> **视觉基线**：[Figma · Blueprint II](https://www.figma.com/design/Ut32IePZNTwxDV80P2UdG0)（已在 Wave 1 后更新 Page 01/03/04 并新增 Page 05；Wave 4 前按 T1/T2 + 设备信箱微调 Page 01 并补离线状态条与 5 步 Onboarding）
+> **核心定位**：**有 Claude Code 式通用感的 AI 面试 Agent（社招王牌作品）+ 万物皆插件的开源引擎 + 2C2G 轻云端（手机刷题/听题 + 非技术岗零安装）× 本地 CLI 算力设备**
+> **v2 相对 v1 的变化**：① 新增 Wave 2「通用 Harness 内核」为全计划主轴；② NL 配置“留 2 砍 15+”改为“设置注册表 + 通用工具 + 策略引擎”；③ 拓扑收敛为 T1（云端+CLI，必注册）与 T2（完全自托管），用 `DEPLOYMENT_PROFILE` 取代 `APP_RUNTIME_MODE`，能力只由设备配对决定；④ 源码重活统一迁入 `packages/codekit/`，数据按“服务器唯一事实源（仅提炼物，300 MB 配额，播客进 OSS 30 天）+ CLI 设备重原件（SQLite + 文件目录）”分工，云端经 9 类设备任务信箱驱动本地；⑤ 新增链接一键导入（认证阶梯 + 浏览器插件 + 手机截图）、项目透彻度 × 分身上下文、MCP 拉满、作者层文件化、记忆编辑 + Dreaming（100 万 Token/人/晚）、声明式创造模式，计划定稿为 6 波。
 
 ---
 
@@ -10,301 +12,307 @@
 
 | 维度 | 最终锁定决策 | 工程原因 |
 |---|---|---|
-| **运行拓扑双模** | `APP_RUNTIME_MODE = local \| cloud`（开源默认 `local`，2C2G ECS 配 `cloud`） | 解决“大陆 2C2G 云端无 GitHub 出口/算力受限”与“非技术人群和手机用户强依赖云端网页”的根本矛盾 |
-| **云端边界（2C2G ECS）** | 仅承载轻量 API 能力：文本/PDF/DOCX/PPTX 内存即焚上传、远程 LLM/Embedding/Rerank/ASR/TTS、联网搜索、手机在线播客、模考/拷打/复测；**强制禁用** GitHub 9 阶段深扫、Docker 沙箱、200 文件整目录落盘、本地 ONNX | 镜像直降 >1.1 GB、峰值内存直降 >1.2 GB；2C2G 轻松稳扛 ~20 人并发 |
-| **本地边界（Local-First）** | 保留全部硬核技术能力：GitHub/本地仓库源码深挖、本地目录只读授权、Docker 预热池代码沙箱（`local` 可选，补 ADR 解决与 `ADR 0007` 矛盾）、零依赖本地 CLI（`interviewbuddy grill ./repo`） | 面向 AI/后端开发者与 GitHub 开源传播，零公网安全与算力包袱 |
-| **云端费用与准入** | 公开免登录只读 Demo（给面试官 10 秒体验）+ 轻量注册（支持可选邀请码）；Embedding/Rerank/TTS 统一预设 **SiliconFlow**（缺 Key/触顶自动降级 PG BM25），联网搜索走 **Bocha（中）+ Tavily（英）**（复用并升级已有 `external_search.py`）；**个人日限额 + 全站金额烧穿硬熔断** | ~20 人种子规模无需造重商业计费与内容风控中台，50 行熔断代码确保绝不欠费 |
-| **播客能力** | **保留**手机在线听面试题/答案播客；后端 `sherpa-onnx`/`espeak-ng`/`lameenc` 换为极简 **SiliconFlow Remote HTTP TTS**；**删除**前端整套离线下载/ZIP/设备身份缓存层 | 精准满足手机通勤听题刚需，同时减掉 ~1,500+ 行重前端与 500MB+ 镜像体积 |
-| **NL 配置控制面** | **留 2 砍 15+**：保留只读诊断（`inspect_workspace_config`）与学习目标/任务创建 2 个稳定认知工具（常驻不抖动）；砍掉 15+ 破坏性运维 CRUD Committer（归回设置页 GUI） | 保护 C3 Prefix Prompt Cache 命中率、消除误触发、实现「确定性 GUI 控制面 vs 概率性 Agent 推理面」解耦 |
-| **WSS Local Bridge** | **砍掉**，改为「轻云端 Web/H5 + 本地完整版/独立 CLI」 | 非技术人群不需要本机隧道，程序员更偏好一键本地/CLI，省 3,000+ 行高危隧道债 |
-| **插件化架构** | **Core Harness + 纯声明式 Domain Pack（`packs/<pack_id>/`）**（纯 JSON/Markdown，零任意代码执行）；核心移除其余 6 个空壳行业，首批落地 **`packs/ai-engineering/`** 与 **`packs/management-consulting/`**（AT Kearney / 咨询与战略商分实战包） | 核心永远纯净领域无关；Pack 驱动 Tool Pruning 与 UI 裁剪；支持社区纯数据 PR 贡献新行业 |
-| **技能体系** | **5 个通用 Core 技能**（`/exam` 含考后失分复盘、`/grill` 项目深度拷打+卡壳原地教会、`/mianjing` 导入面经结合项目逐题学、`/review` 专项复盘、`/plan` 计划与独立复测）+ **Pack 行业专属技能**（AI 包：`/sysdesign` `/repo`；咨询包：`/case` `/pei`） | 消灭原 11 个重叠技能的心智打架，同时精准覆盖咨询与 AI 工程核心差异场景 |
-| **隐私脱敏门控** | 打通 `.pptx` 到项目/资料导入，前端上传 `.pptx/.pdf`/代码切片前提供**浏览器端敏感词一键替换脱敏弹窗**（专防咨询客户 NDA 泄密与代码 `.env`/私钥泄漏），服务端内存即焚不落盘 | 保护 AT Kearney 客户机密数据 + 简历级 Privacy-by-Design 工程亮点 |
+| **Agent 形态** | 从“工作流 + 正则门控”转为 **Agent + 确定性控制面**：模型自主选工具，确定性代码校验并执行写操作 | 通用感来自稳定通用工具 × 可自省状态 × 策略层兜底；正则在模型思考前删能力是“蠢”的根因 |
+| **工具面** | **恒定通用工具：未配对设备 12 个、已配对设备最多 18 个**（见规格 §5），只按会话级静态因素（是否配对设备 × Pack × 身份）裁剪；设备离线返回 `DEVICE_OFFLINE` 而非摘除工具；**禁止逐轮插拔工具 Schema** | Prefix Cache 稳定 + 模型永远看得见能力（Mask, don't remove） |
+| **统一底座** | `SettingsRegistry` + `ResourceRegistry` + `WorkflowRegistry` + 技能索引；新增设置/实体只需注册，不新增工具、不新增正则 | 长尾需求靠组合覆盖，消灭“一名词一工具” |
+| **写操作安全** | 唯一 `PolicyEngine`：T0 只读 / T1 自主写 + 撤销 / T2 HITL Diff / T3 确认短语；Demo 只读、Owner 角色、配额熔断、`readonly` 字段一律在此判定 | 安全靠策略层而非删能力；不变量由数据契约保证 |
+| **技能体系** | 技能索引常驻前缀 + `load_skill` 按需加载；**删除** `skill_trigger.py` 三级分类器；5 个 Core 技能 + Pack 专属技能 | 渐进披露，与 Claude Code Skills 同构 |
+| **插件化** | **两级插件**：Tier A 一方能力插件（仓内 Python，`CapabilityPlugin` 启动装配）+ Tier B 纯声明式 Domain Pack（零代码执行）；首批 `ai-engineering` + `management-consulting` | “万物皆插件”的多租户安全版：扩展性保留、RCE 面归零 |
+| **部署拓扑** | **只有两种**：T1 云端 + CLI（默认，必须注册云端账号）与 T2 完全自托管（同一套服务端/网页跑在本机 + 宿主机 CLI）；**不支持本地完整版连接云端**；`DEPLOYMENT_PROFILE = cloud \| self_hosted` 只决定配置默认值，**能力只由是否配对设备决定**（取代 `APP_RUNTIME_MODE`） | 单一事实源、零双库同步；业务代码无模式分支 |
+| **数据存储分工** | 服务器是结构化学习数据唯一事实源，只存提炼物、从不存二进制原件；CLI 设备拥有重原件（代码仓库、索引、缓存、本地资料集合），存于 SQLite 状态库 + 文件目录；每人默认 300 MB 配额；播客音频进对象存储 30 天过期、生成记录永久、一键快速重生成（规格 §21） | 2C2G 容量可控；离线有降级提示；本地数据可再生无需备份 |
+| **源码重活** | 统一由 `packages/codekit/` 实现（拉取、扫描、索引、检索、沙箱、深度分析流水线），在 CLI 设备上运行；服务器从不克隆/执行代码，只接收结果卡片；CLI 用模型 Key 默认“云端 BYOK 同意后同步到设备并直连厂商” | 消除 CLI/服务端两套扫描实现；代码不经云端；平台额度不被代码分析吃光 |
+| **Local+Cloud 协作** | **方案 B**：CLI 设备做源码深挖 → 用户确认脱敏预览 → 设备令牌单向推送 `ProjectCard v1`；云端经**出站长轮询设备任务信箱**下发 9 类类型化任务（规格 §14），本地策略最终裁决；**不做**双向数据同步、通用隧道、云端连入本地 | 源码不出本机；家庭网络无公网入口；云端被攻破时最坏只能触发已授权仓库的枚举任务 |
+| **本地执行** | 只读命令白名单（`git` 只读子命令 + `rg`，T0）+ Docker 沙箱执行（断网、仓库只读挂载，T2）；只在已配对设备上执行；宿主机无 Shell | 覆盖代码题验证与项目深挖；提示注入最多伤到一次性容器 |
+| **入口与 MCP** | 同一内核经 Web / CLI / MCP 暴露；MCP 拉满：注册表自动生成的能力工具 + `ask_coach` Agent 工具 + Resources + Prompts（技能）+ Elicitation 审批 + Progress；本地 stdio/回环 HTTP + 云端远程 HTTP（带 scope 令牌） | Agent 是角色不是身份：Web 端是主 Agent，在 Claude Code 中是记录系统 + 专家子 Agent；完整 Shell 能力交给通用 Agent |
+| **作者层 vs 证据层** | 设置（非密钥）、`agent.md`、自定义技能与 Pack 可用文件编辑，**服务器在哪就以哪为准**（T1 云端文档表 + CLI `profile pull/push`；T2 本机 `profile/` 文件）；密钥加密存 DB；考试/评分/能力/账本**只在 DB 且不可改** | 人与 Agent 都能改、可 diff；评分证据链不受影响 |
+| **记忆** | DB 为准，可导出、可修改；`memory.edit_approval` 默认 `required`（开关本身 T2、仅产品 UI 可批）；**Dreaming** 离线整理 + 预生成复测/播客 + 梦境晨报，T1 云端默认关（开启须 BYOK，上限 100 万 Token/人/晚） | 个人长期真相可控；防 Agent 自关审批；成本有上限 |
+| **创造模式** | Agent 只写声明式技能/Pack/设置文件 → Schema 校验 → 热加载；不写可执行代码 | DSH 式自扩展的安全版 |
+| **链接一键导入** | 粘贴即走：代码仓库走本地 `source.import_url`（主机分层信任，不卡死），认证阶梯「本机已有凭据 → GitHub 设备码授权 → PAT」；登录墙站点走**浏览器插件 + 手机截图**；永不接收第三方密码 | 只在必须由用户授权时中断；私有仓库直接复用本机 git 凭据；不碰封号与凭据风险 |
+| **项目透彻 × 分身上下文** | 透彻 = 覆盖矩阵 + 对抗可答率（≥ 90%）+ 反向访谈 + 交叉一致性；项目/资料库/记忆/题库经 `knowledge_links` 一张表关联（不上图数据库）；四层上下文：常驻档案卡 → 会话工作集 → 每轮自动召回 3–5 条 → 按需深挖 | “分身感”来自项目被理解的程度 + 主动召回 + 来源诚实 + 口径唯一，而不是更强的模型 |
+| **云端边界（2C2G）** | 仅轻量 API：内存即焚上传、远程 LLM/Embedding/Rerank/ASR/TTS（SiliconFlow）、联网搜索（Bocha+Tavily）、播客、模考/拷打/复测、卡片导入、设备信箱；服务器不做 GitHub 深扫、不跑 Docker 沙箱、不落盘目录与二进制原件、不跑本地 ONNX | 镜像 −1.1 GB、峰值内存 −1.2 GB |
+| **费用与准入** | 公开只读 Demo + 轻量注册（可选邀请码）+ 个人日限额 + 全站金额硬熔断 | 种子规模不造计费中台 |
+| **隐私脱敏** | 代码切片自动过滤 `.env`/私钥/二进制；咨询 `.pptx/.pdf` 浏览器端敏感词替换弹窗；卡片推送前脱敏预览；服务端内存即焚 | 咨询客户 NDA + 开发者密钥双场景 |
 
 ---
 
 ## 二、红线契约（所有 Teamwork Worker 强制遵守）
 
 > [!CAUTION]
-> 以下为仓库 CI 强制门禁，任何 Wave 违反即打回：
-> 1. **四层单向无环 DAG**（`server/tests/test_architecture_boundaries.py`）：
->    - `platform` 禁引 `ai` / `domains` / `api` / `entrypoints`
->    - `ai` 禁引 `domains` / `api` / `entrypoints`
->    - `domains` 禁引 `api` / `entrypoints`
->    - `server/app/` 根目录只允许 `{"__init__.py", "main.py", "public_main.py", "config.py", "db.py"}`
-> 2. **单文件行数红线**：`platform/`、`ai/`、`domains/`、`entrypoints/` 下**每个 `.py` 文件严格 `<= 550` 行**；每个非空子包 `__init__.py` 必须包含模块 docstring 与显式 `__all__`。
-> 3. **严禁破坏的稳定资产（零回归）**：考试冻结快照与 Judge-v2 / D9 原答引用切片验真 / F8 Outbox（`domains/assessment/*`）、8 域能力状态机与同源题排除复测（`domains/learning/*`）、AES-GCM 凭据加密（`platform/auth/*`）、DNS-Pinned 出站 SSRF 护栏（`platform/security/outbound.py`）、OTel GenAI Span 与错误指纹（`ai/telemetry/*`）。
-> 4. **Git 隔离与验收**：每个 Wave 必须从最新 `origin/dev` 切独立 worktree 分支开发，通过全量门禁后单开 PR 合入 `dev`；UI 改动必须验证 `standard` 非 Owner 账号零 `403`、日/夜双主题、桌面 `1440px` 与手机 `390px` 零横向溢出。
+> 以下为 CI 门禁或评审硬标准，违反即打回：
+> 1. **四层单向无环 DAG**（`server/tests/test_architecture_boundaries.py`）：`platform` 禁引 `ai`/`domains`/`api`/`entrypoints`；`ai` 禁引 `domains`/`api`/`entrypoints`；`domains` 禁引 `api`/`entrypoints`；`server/app/` 根目录白名单不变。注册表契约放 `ai/harness/contracts/`，插件装配只在 `entrypoints/`。
+> 2. **单文件 ≤ 550 行**；非空子包 `__init__.py` 必须有模块 docstring 与显式 `__all__`。
+> 3. **零回归稳定资产**：考试冻结快照与 Judge-v2 / D9 引用验真 / F8 Outbox、8 域能力状态机与同源题排除复测、AES-GCM 凭据加密、DNS-Pinned 出站 SSRF 护栏、OTel GenAI Span 与错误指纹。这些资产**不注册任何写 Op**。
+> 4. **工具面恒定**：同一会话内下发给模型的工具定义字节必须恒定（新增测试 `test_toolset_session_stable.py` 门禁）；严禁新增用于工具/技能门控的正则。
+> 5. **写操作唯一入口**：任何 Agent 写操作必须经 `PolicyEngine.decide`；越权写入数在通用性基准中必须为 0。
+> 6. **迁移即删除**：旧工具迁到通用工具后同一 PR 内删除，不保留兼容别名（仅斜杠命令解析层保留旧命令映射）。
+> 7. **Git 隔离与验收**：每个 Wave 从最新 `origin/dev` 切独立 worktree 分支，全量门禁通过后单开 PR 合入 `dev`；UI 改动验证 `standard` 非 Owner 账号零 `403`、日/夜双主题、`1440px` 与 `390px` 零横向溢出。
+> 8. **评分只在内核**：任何入口（Web/CLI/MCP/设备任务）都不得绕过 `run_workflow` → Judge-v2 产生分数或修改能力画像；外部 Agent 与设备通道**永远不能批准**审批项，T3 只能在产品 UI 完成。
+> 9. **本地执行边界**：宿主机不开放 Shell；只读命令经 argv 直传且白名单校验；任意代码只在断网 Docker 沙箱；设备任务只接受枚举 `kind` + 本地别名（`source.import_url` 按规格 §19.2 主机分层策略，内网主机只能由本地显式信任）；永不接收第三方网站密码。
+> 10. **密钥不落文件**：作者层文件（`profile/`）与导出物中不得出现任何密钥；加载与导入时运行 `chat_secret_guard` 扫描。
+> 11. **部署配置不进业务分支**：`DEPLOYMENT_PROFILE` 仅允许 `platform/runtime/` 读取以决定默认配置（由 `test_architecture_boundaries.py` 强制校验）；Agent 与接口能力只由是否配对设备决定；服务器永不克隆代码、不执行代码、不存二进制原件。
 
 ---
 
-## 三、总体 5-Wave 依赖拓扑与并行视图
+## 三、6-Wave 依赖拓扑
 
 ```mermaid
 flowchart TD
-    W1["Wave 1 · 地基止血与大瘦身<br/>并行 Track A/B/C"]
-    W2F["Wave 2 前置 · Figma 同步<br/>微调 Page 1 & 4 + 补 Pack/Case 页"]
-    W2["Wave 2 · 云端-本地重构 + 蓝图 II 精华<br/>并行 Track A/B/C"]
-    W3["Wave 3 · Core Harness + Domain Pack<br/>并行 Track A/B/C (含 AT Kearney 咨询包)"]
-    W4["Wave 4 · 开源 60s 上手 + 本地 CLI 钩子<br/>并行 Track A/B"]
-    W5["Wave 5 · 实证 Benchmark + 社招级文档重写<br/>并行 Track A/B"]
+    W1["Wave 1 · 地基瘦身（已合入 ed772c6）"]
+    W2["Wave 2 · 通用 Harness 内核（主轴）<br/>基线评测 → 契约/作者层存储 → 工具/策略/插件迁移"]
+    W3["Wave 3 · T1/T2 拓扑、数据分工、codekit 与链接导入<br/>配额/OSS/Onboarding · codekit+卡片 · CLI+9类信箱 · 沙箱 · 链接导入"]
+    W4F["Wave 4 前置 · 咨询顾问访谈 + Figma 补页"]
+    W4["Wave 4 · 两级插件、双 Pack、创造模式与插件抓取"]
+    W5["Wave 5 · MCP 拉满 + 记忆 Dreaming + 分身上下文"]
+    W6["Wave 6 · 开源 60s 上手 + 实证 Benchmark + 文档/ADR"]
 
-    W1 --> W2F --> W2 --> W3 --> W4 --> W5
+    W1 --> W2 --> W3 --> W4 --> W5 --> W6
+    W4F --> W4
+    W2 -.契约与 Composer.-> W4
+    W2 -.注册表与策略.-> W5
 ```
 
----
-
-## 四、逐 Wave 详细任务拆分（可直接派发给 Teamwork）
-
-### Wave 1：地基止血与大瘦身（先减 ~1.5 万行债 + >1.1 GB 镜像）
-
-**分支名**：`refactor/wave1-foundation-slimming`（基于最新 `origin/dev`）
-**内部 3 条无文件重叠并行 Track**：
-
-#### Track W1-A · 前端遗产清零 + 去离线播客 + 去物理旋钮 + 去伪术语（Owner: Frontend Worker）
-- **文件归属**：仅改 `web/`
-- **精确步骤**：
-  1. **安全迁出共享依赖再删 `pages/` 与 `seed/`**：
-     - 先将 `web/src/seed/api.ts` 中仍在用的 `WorkspaceApiContext`、`SeedApiError`、`createWorkspaceApi` 迁至 `web/src/api/workspaceContext.ts`；
-     - 更新引用：`web/src/api/client.ts`、`web/src/components/FeedbackDialog.tsx`、`web/src/components/Topbar.tsx`、`web/src/interview/InterviewShell.tsx`；
-     - 删除整个 `web/src/pages/`（30 文件，8,680 行）与 `web/src/seed/`（16 文件，3,033 行）；
-     - 清理 `web/src/App.tsx` 顶部的 20+ 旧页面静态 import 与 `NativeWorkspace` 死分支，清理 `web/src/workspace-entry.ts` 对 `pages/*.css` 的引用；
-     - 清理或迁移依赖 `seed/` 的过时测试（`web/tests/public-coach.test.mjs`、`public-dashboard.test.mjs`、`import-source-review.test.mjs` 等，保留 `interview-*` 与核心有效测试）。
-  2. **播客前端去离线、保手机在线听题**：
-     - 删除：`web/src/podcasts/OfflinePodcastEntry.tsx`、`podcastOffline.ts`、`podcastOfflineIdentity.ts`、`podcastOfflineMedia.ts`、`podcastZip.ts`、`web/src/interview/library/PodcastDeviceCopies.tsx`；
-     - 清理 `web/src/interview/auth/AuthGate.tsx`（移除 `podcastOfflineIdentity` 导入与调用）和 `web/src/interview/library/Podcasts.tsx`（移除离线下载/ZIP 导出/设备副本按钮，保留简洁的在线播放、倍速与进度续听，确保 `390px` 手机屏操作顺手）；
-     - 更新 `web/tests/podcast-player.test.mjs` 移除 `podcastZip` 用例。
-  3. **删除 `RotaryKnob`（629 行）换高效单选胶囊**：
-     - 删除 `web/src/interview/kit/RotaryKnob.tsx`，移除 `web/src/interview/kit/index.ts` 导出与 `kit.css` 中 RotaryKnob 样式；
-     - 改造 `web/src/interview/exam/ExamConfiguration.tsx`（考试时长改为 `15m / 30m / 45m / 60m` 单选胶囊）与 `web/src/interview/library/Podcasts.tsx`（倍速改为 `0.8x / 1.0x / 1.25x / 1.5x` 单选胶囊）。
-  4. **全面去伪术语（改成人话）**：
-     - 修改 `web/src/interview/library/Library.tsx`、`InterviewNotes.tsx`、`LongTermMemorySection.tsx`：
-       - `"AI 自主入库真题、RL 过滤捞回与异步导入"` → `"AI 筛选真题、误筛找回与批量导入"`
-       - `"AI 筛选 · RL"` → `"智能筛选"`
-       - `"ADMIT · 精准入库"` → `"自动收录"`；`"ADAPT · 结合项目改写"` → `"结合经历改写"`
-       - `"Core 置顶"` → `"核心置顶"`
-
-#### Track W1-B · 后端拔除 3 套本地 ONNX + 极简 Remote TTS/OCR/Embedding 切换（Owner: Backend Infra Worker）
-- **文件归属**：`server/requirements*.txt`、`server/Dockerfile`、`server/app/platform/tts.py`、`server/app/domains/podcast/voice.py`、`server/app/ai/rag/providers/`、`server/app/ai/harness/routing/router.py`、`server/app/platform/documents/`
-- **精确步骤**：
-  1. **依赖拆包与镜像瘦身**：
-     - 拆分 `server/requirements.txt` 为 `server/requirements-cloud.txt`（移除 `fastembed`、`rapidocr-onnxruntime`、`sherpa-onnx`、`lameenc`）与 `server/requirements-local-extras.txt`（仅本地离线按需安装）；保持 `requirements.txt` 引用 `-r requirements-cloud.txt` 作为默认轻装基线；
-     - 修改 `server/Dockerfile`：删除 `apt-get install` 中的 `libgl1`、`libglib2.0-0`、`espeak-ng`、`espeak-ng-data`（仅留 `curl`）。
-  2. **新增 `server/app/platform/tts.py`（<=150 行，与 `asr.py` 对称）**：
-     - 实现 OpenAI 兼容 `/v1/audio/speech` Remote HTTP TTS 客户端（默认预设 **SiliconFlow** `FunAudioLLM/CosyVoice2-0.5B` / 自定义兼容端点，复用 `platform/security/outbound.py` 出站安全策略，直接返回 MP3 字节流）；
-     - 改造 `server/app/domains/podcast/voice.py`（`<= 550` 行）：默认调用 `platform/tts.py` 生成在线播客 MP3，彻底移除 `sherpa_onnx`、`espeak-ng`、`lameenc` 硬依赖；同步更新 `server/tests/test_podcast_voice.py` 与 `test_podcast_content.py`（用 mock HTTP transport 验证 Remote TTS 与异常 fail-closed）。
-  3. **Embedding / Rerank 默认切远程 SiliconFlow + BM25 优雅降级**：
-     - 修改 `server/app/ai/rag/providers/registry.py` 与 `server/app/ai/harness/routing/router.py`：默认禁用本地 `fastembed`（`RAG_DISABLE_LOCAL_ONNX` 默认 `True`），优先使用 `remote_http.py`（SiliconFlow `/v1/embeddings` + `/v1/rerank`），未配置 Key、超时或熔断时自动无报错降级至 PG Okapi BM25 检索，路由自动回落 Tier-1 + Flash LLM。
-  4. **OCR 移除 `rapidocr-onnxruntime` 回退**：
-     - 修改 `server/app/platform/documents/worker.py`、`markdown/pdf_tables.py`、`markdown/office_and_code.py`：文字 PDF 沿用纯 Python `pypdf`/`pdfplumber`，扫描件/图片统一走现有 Vision LLM API，移除 `RapidOCR` 隐式导入；更新相关测试中对 `rapidocr_onnxruntime` 的硬依赖断言。
-
-#### Track W1-C · Agent 工具面瘦身（NL 控制面留 2 砍 15+）+ 收拢空壳行业 + 修 `'4.9'` Flake（Owner: Agent Core Worker）
-- **文件归属**：`server/app/domains/study/agent_tools/config_tools/`、`server/app/domains/config_control/`、`server/app/api/v1/config_actions.py`、`server/app/ai/harness/tools/registry.py`、`server/app/domains/bank/taxonomy.py`、`server/tests/test_project_scan_coverage.py`
-- **精确步骤**：
-  1. **NL 配置控制面精简（保护 Prefix Cache）**：
-     - 在 `server/app/domains/study/agent_tools/config_tools/` 中**仅保留 2 个认知协作工具**：
-       1. `inspect_workspace_config`（只读查看当前模型、目标岗位与能力域）
-       2. `manage_learning_goals`（从原 `benchmark_tool.py` 精简抽出：仅支持调整学习目标方向与创建学习/复测任务）
-     - 删除 5 个运维 CRUD 工具文件（`models_tool.py`、`projects_tool.py`、`workspace_tool.py`、`library_tool.py`、`feedback_tool.py`）及其 15+ 破坏性 HITL Committer（删模型商、重置密钥、删文档/播客、建/改工作区等全部交回 GUI）；清理 `server/app/domains/config_control/` 中失去调用方的运维服务文件与孤立测试；
-     - 在 `server/app/ai/harness/tools/registry.py` 中将保留的 2 个轻量工具纳入稳定工具列表（不再随每轮意图动态插拔 7 个胖 Schema，防止击穿 C3 Prefix KV Cache）。
-  2. **暂收 8 行业为 2 行业占位（为 Wave 3 铺路）**：
-     - 修改 `server/app/domains/bank/taxonomy.py` 与 `web/src/interview/onboarding/OnboardingWizard.tsx`：`INDUSTRIES` 仅保留 `tech_ai` 与 `management_consulting`（兼容 `finance_consulting` 旧 key 自动映射到 `management_consulting`，其余历史工作区平滑 fallback 不报错）。
-  3. **修复 `test_project_scan_coverage.py` 时间戳 `'4.9'` 偶发 Flake**：
-     - 在 `server/tests/test_project_scan_coverage.py:80` `test_asset_draft_does_not_republish_legacy_ability_scores` 中将动态 `datetime.now(timezone.utc)` 固定为 `datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)`，彻底消除 `:x4.9xx` 误命中 `'4.9'`。
-
-#### Wave 1 验收门禁
-- `python server/run_isolated_tests.py tests/test_architecture_boundaries.py tests/test_podcast_voice.py tests/test_project_scan_coverage.py -q` 全过；
-- 全量 `python server/run_isolated_tests.py tests -q --tb=short` 全过；
-- `web/`: `npm.cmd test`、`npm.cmd run typecheck`、`npm.cmd run build` 全过，打包体积显著下降；
-- `docker build ./server` 确认无 `libgl1`/`espeak-ng`/ONNX 且镜像体积极显著瘦身；
-- 独立只读审查后 PR 合入 `dev`。
+**砍线（时间不够时）**：`W1 + W2 + W3-A/B/C/F + W4-A/C（咨询包最小版）+ W4-E 截图部分 + W5-A（本地 stdio MCP）+ W5-C（档案卡 + 自动召回 + 反向访谈）` 即构成完整面试叙事；`W3-E`（增量 SSE/搜索）、`W4-E` 浏览器插件、`W5-A` 的云端远程 MCP、`W5-B` Dreaming 的预生成部分、`W6-A`（60s 开源上手）可延后。
 
 ---
 
-### Wave 2：云端-本地重构 + 蓝图 II 精华落地（2C2G 稳态 + 低延迟体验 + 保密脱敏）
+## 四、逐 Wave 任务拆分
 
-**分支名**：`feat/wave2-cloud-local-and-streaming`（基于合入 Wave 1 后的 `origin/dev`）
+### Wave 1：地基瘦身（✅ 已合入 `dev` `ed772c6`，PR #244）
 
-#### Wave 2 前置（Design Sync · Figma Worker）
-- 在现有 Figma 文件 [Ut32IePZNTwxDV80P2UdG0](https://www.figma.com/design/Ut32IePZNTwxDV80P2UdG0) 中更新：
-  - `Page 01`：移除 WSS Local Bridge 与平台搜索信用点框，改为 **Cloud（2C2G 轻云端）vs Local（本机源码/沙箱/CLI）** 双模架构图；
-  - `Page 03`：补全 **PPTX/PDF 咨询 NDA 浏览器端脱敏替换弹窗** 与 **Phase 1 快卡 → Phase 2 深度卡** 交互态；
-  - `Page 04`：移除 WSS Bridge 设备管理，改为 **SiliconFlow 远程引擎（Embedding/Rerank/TTS/ASR）+ Bocha/Tavily 搜索 + 全局日熔断仪表**；
-  - 新增 `Page 05`：**Domain Pack 切换与咨询 Case 四步视图**（供 Wave 3 前端实现直接对齐）。
+**分支**：`refactor/wave1-foundation-slimming`（含 W1-A/B/C 三条 Track 集成与独立审查修复）
 
-#### Track W2-A · `APP_RUNTIME_MODE` 双模门控 + 全站烧穿熔断 + 公开只读 Demo（Owner: Platform & Security Worker）
-- **文件归属**：`server/app/config.py`、`server/app/platform/runtime/`（新增 `capabilities.py`、`spend_fuse.py`）、`server/app/api/v1/runtime.py`（新路由，注册至 `api/v1/__init__.py`）、`server/app/api/v1/sandbox.py`、`server/app/api/v1/projects.py`、`server/app/api/v1/auth.py`、`docs/adr/0013-local-first-and-cloud-capability-boundary.md`
+- **W1-A 前端遗产清零**、**W1-B 拔除 3 套 ONNX + 远程 TTS/RAG + BM25 降级**：与 v2 完全一致，原样合入。
+- **W1-C“留 2 砍 15+”**：其删除的 5 个胖配置工具与 `feedback_service.py` 本就会在 Wave 2 被通用工具取代，**与 v2 兼容，不返工**；保留的 `inspect_workspace_config` / `manage_learning_goals` 与 `config_control/audit.py` 在 Wave 2 迁移后删除/重构。
+- **合入后立即**：在合入 Wave 1 的 `dev` 上执行 Wave 2 Track 0 的基线评测（改动前必须先量）。
+- **验收门禁**：沿用 v1（全量 pytest、前端 test/typecheck/build、`docker build` 无 ONNX/espeak、独立审查）。
+
+---
+
+### Wave 2：通用 Harness 内核（全计划主轴）
+
+**分支**：`feat/wave2-generic-harness`（基于合入 Wave 1 后的 `origin/dev`）
+**执行顺序**：Track 0 → Track A（契约先合入集成分支）→ Track B / C 并行 → 集成验收。
+**详细 TDD 计划**：开工前另写 `docs/superpowers/plans/<date>-wave2-generic-harness.md`（逐任务测试代码与命令）。
+
+#### Track W2-0 · 通用性基准与基线（Owner: Eval Worker，串行先行）
+- **文件归属**：新增 `server/acceptance/generality/`（`cases_v1.jsonl`、`run_generality_bench.py`、`README.md`）、`docs/benchmarks/generality-baseline-<date>.json`
+- **步骤**：
+  1. 按规格 §11 写约 60 条用例（设置长尾 20 / 资源操作 15 / 工作流 10 / 自省 10 / 安全拒绝 5），每条含 `utterance`、`setup`（种子状态）、`assert`（DB 状态或必须 `deny`）。
+  2. Runner 复用 `2026-12-09-comprehensive-eval-suite` 的隔离实例与 persona 驱动，真实 LLM、记录模型 ID 与样本数；Prefix Cache 指标复用 `server/acceptance/c10_prefix_cache_live_bench.py`。
+  3. 在合入 Wave 1 的 `dev` 上跑出基线并提交 JSON（预期设置长尾类完成率很低，这是改进叙事的起点）。
+
+#### Track W2-A · 契约、注册表与策略引擎（Owner: Harness Architect Worker）
+- **文件归属**：新增 `server/app/ai/harness/contracts/`（`__init__.py`、`specs.py`：`SettingSpec`/`OpSpec`/`ResourceKind`/`WorkflowSpec`/`CapabilityPlugin`/`RiskTier`）、`server/app/ai/harness/registry/`（`settings.py`、`resources.py`、`workflows.py`、`skills.py`）、`server/app/ai/harness/policy/`（`engine.py`、`decisions.py`）、`server/app/domains/config_control/audit.py`（`elif` 链 → 注册表驱动的通用撤销）、`server/app/entrypoints/capability_plugins.py`（显式装配列表）、新增 `server/app/platform/workspace/authored_store.py`（`AuthoredStore` / `LocalFileStore` / `DbDocumentStore`）与迁移 `server/migrations/<date>_authored_documents.sql`
 - **精确设计**：
-  1. **显式运行模式与能力发现**：
-     - `server/app/config.py` 新增：`app_runtime_mode: Literal["local", "cloud"] = "local"`、`global_daily_spend_fuse_cny: float = 40.0`、`user_daily_search_limit: int = 40`、`user_daily_tts_limit: int = 10`、`invite_code_required: bool = False`、`invite_codes: str = ""`、`public_demo_enabled: bool = True`。
-     - 新增 `server/app/platform/runtime/capabilities.py`（纯配置计算，零域依赖）：
-       - `cloud` 模式：`github_deep_scan=False`, `docker_sandbox=False`, `local_folder_fs=False`, `web_search=True`, `online_podcast=True`, `pptx_upload=True`, `browser_ephemeral_upload=True`；
-       - `local` 模式：上述全部 `True`。
-     - 新增 `GET /api/v1/runtime/capabilities`（公开/已登录均可读，不泄漏任何敏感信息），前端据此动态隐藏 `cloud` 不可用入口。
-  2. **Fail-Closed 后端守卫**：
-     - `sandbox.py`（`run-code` / `verify`）与 `projects.py` / `project_autopilot.py`（服务端 GitHub 9 阶段深扫）在 `app_runtime_mode == "cloud"` 时直接返回 `403 {"code": "FEATURE_LOCAL_ONLY", "message": "该重型能力仅支持本地模式运行，请使用桌面/本地部署版或 CLI。"}`；
-     - `projects.py` / `source_ingest.py` 移除 Boss直聘/LinkedIn/猎聘/脉脉/拉勾/智联/前程无忧等强登录墙站点的服务端爬虫路径，避免首屏必然失败。
-  3. **50 行级极简「个人日限额 + 全站金额烧穿硬熔断」**：
-     - 新增 `server/app/platform/runtime/spend_fuse.py`：复用现有 PG 账本/计数表（不新建复杂计费中台），在单事务内检查当日全站累计估算开销与单用户 `web_search` / `tts` / 共享 LLM 次数；
-     - 熔断触发策略（优雅降级不崩溃）：
-       - 触顶时 RAG 自动降级 PG BM25、搜索自动从工具列表摘除并提示原因、TTS 返回清晰日限额提示、主对话引导填写个人 BYOK Key。
-  4. **公开免登录只读 Demo（给面试官 10 秒看效果）**：
-     - 在 `auth.py` 增设 `/api/v1/auth/demo-session`（仅当 `public_demo_enabled=True`），签发带 `readonly=True` 声明的受限 Demo Session，指向预置只读示例工作区；所有写操作（POST/PUT/PATCH/DELETE，除读统计外）在鉴权层统一拦截返回 `403 DEMO_READ_ONLY`（零 LLM Token 消耗）。
-  5. **补写硬核 ADR**：创建 `docs/adr/0013-local-first-and-cloud-capability-boundary.md`，正式记录从云端 GitHub 深扫踩坑回归 Local-First 双模架构的权衡，并显式更新 `ADR 0007` 对 Docker 沙箱的边界（仅限 `local` 可选）。
+  1. 契约字段严格按规格 §6；注册表启动时校验：路径/kind 唯一、`readonly` 字段无 setter、`secret=True` 字段禁止经对话写值、T3 Op 必须提供 `confirm_phrase`。
+  2. `PolicyEngine.decide` 判定顺序严格按规格 §7（Demo → readonly/Pack/所需设备能力 → Owner → 熔断 → `session.write_mode` → 风险分级 → 密钥卡）；返回值同时用于执行层与 `approve` 端点复核；principal 增加 `channel ∈ {web, cli, mcp, device}`，非 `web` 通道一律不可批准。
+  3. 通用撤销：T1/T2 写入记录 `before`，撤销调用同一 setter 或 `OpSpec.undo`；`ConfigAuditLog` 表结构沿用，无需迁移。
+  4. 作者层存储按规格 §16 & §21（服务器在哪就以哪为准）：T1（`DEPLOYMENT_PROFILE=cloud`）读写 `authored_documents`，T2（`self_hosted`）读写工作区 `profile/`（`settings.yaml`、`agent.md`、`skills/`、`packs/`）；读取按 mtime/version 热加载，校验失败保留上一份合法版本并告警；密钥仍走加密 `AppSetting`。
+- **单测**：`test_policy_engine.py`（每条判定分支一例 + Demo/standard/owner 矩阵 + 非 web 通道不可批准）、`test_registry_contracts.py`（坏注册启动即失败）、`test_generic_undo.py`、`test_authored_store.py`（文件/DB 同契约、坏文件保留 last-good、密钥入文件被拒）。
 
-#### Track W2-B · 统一 `CodeSourceProvider` 4 原语 + `.pptx` 导入 + 浏览器脱敏弹窗 + 两阶段出卡（Owner: Project & Frontend Intake Worker）
-- **文件归属**：`server/app/domains/project/sources.py`、`ephemeral_scanner.py`、`deep_analysis.py`、`server/app/domains/study/authorized_folder.py`、`web/src/lib/privacyRedactor.ts`、`web/src/interview/kit/PrivacyRedactionModal.tsx`、`web/src/interview/library/Collections.tsx`、`web/src/interview/chat/AddContextPopover.tsx`
+#### Track W2-B · 恒定工具面、ToolsetComposer 与门控拆除（Owner: Agent Core Worker）
+- **文件归属**：新增 `server/app/ai/harness/tools/generic/`（`describe.py`、`settings_tools.py`、`resource_tools.py`、`workflow_tool.py`、`skill_tool.py`、`visual_tool.py`、`navigate_tool.py`）、`server/app/ai/harness/tools/toolset.py`；修改 `server/app/ai/harness/tools/registry.py`、`prompts.py`、`server/app/ai/harness/loop/react.py`、`react_helpers.py`、`server/app/domains/study/chat/capacity.py`、`orchestrator.py`、`prompt_composer.py`、`server/app/entrypoints/agent_tools_catalog.py`；删除 `server/app/domains/study/skill_trigger.py`、`skill_trigger_spec.py` 及对应测试
 - **精确设计**：
-  1. **4 原语统一抽象（`CodeSourceProvider` Protocol）**：
-     - 定义统一只读协议：`list_tree(max_files)` / `read_skeletons(paths)` / `read_slices(path, start, end)` / `search_text(pattern)`；
-     - 3 个清晰实现：`LocalFsProvider`（仅 `local`）、`LocalGitHubProvider`（仅 `local`，加 commit SHA 缓存）、`EphemeralUploadProvider`（`cloud` 与 `local` 通用，**内存即焚，彻底取消 `authorized_folder.py` 原先 24 小时服务端磁盘落盘**！）。
-  2. **打通 `.pptx` 咨询汇报稿导入 + 浏览器端 NDA/密钥脱敏门控**：
-     - 在 `ephemeral_scanner.py` 与 `/api/v1/projects` 文件上传链路接入现有 `platform/documents/markdown/office_and_code.py:_parse_pptx`，支持直接解析 PowerPoint 幻灯片标题、正文与表格；
-     - 前端抽离 `web/src/lib/privacyRedactor.ts` 与 `PrivacyRedactionModal.tsx`：
-       - **文档/PPT 模式**（服务咨询顾问）：上传前支持输入自定义敏感词替换对（如 `真实客户名 → 某头部消费品客户A`、`具体金额 → XX亿`），纯文本/Markdown 直接在浏览器端替换，PPTX/PDF 传脱敏映射表给内存解析器在送入 LLM 前实时替换且原文件即焚不落盘；
-       - **代码切片模式**：上传前自动过滤 `.env`/私钥/二进制、展示拟上传文件与大小清单、二次确认后再提交；
-     - 改造 `Collections.tsx`：在 `cloud` 模式下默认 Tab #1 为 **「上传简历 / PPT / 项目笔记（支持保密脱敏）」**，彻底隐藏失败率 90% 的招聘站 URL 爬虫框。
-  3. **两阶段渐进项目记忆卡**：
-     - `deep_analysis.py` 拆分为 **Phase 1 快卡（`fast_v0`，5–12 秒：结构摘要 + 核心技术/业务栈 + 初始追问点，立即进聊天可用）** → **Phase 2 深度卡（`deep_v1`，`local` 模式可走源码级 Map-Reduce + `path:line` 校验热更新）**；`project_worker` 增内存水位背压（可用内存 `<250MB` 暂停认领，保活主对话）。
+  1. 按规格 §5 实现 12 个核心通用工具（`code_*` 4 原语在 Wave 3 落地）；执行层失败统一返回 `{error_code, message, expected_schema, suggestions}`。
+  2. `toolset.compose(device_caps, pack, principal) -> tuple[AgentToolSpec, ...]`：会话开始时计算一次并缓存于 `StudySession.context["toolset_fingerprint"]`；同会话内恒定（设备离线在执行层返回 `DEVICE_OFFLINE`，不摘除工具）。
+  3. 删除 `select_turn_tool_flags` 中剩余的 12 条 `_*_CUE_RE` 正则（Wave 1 已删 `_CONFIG_CONTROL_CUE_RE`）与全部 `include_*` 逐轮开关；`react.py` 中 `get_agent_tool_registry(include_...=True)` 改为直接使用 composer 结果。
+  4. 技能：系统前缀注入技能索引，`load_skill` 把 `skill_directives/*.md` 全文追加到尾部；显式 `/command` 解析保留并直接调用 `load_skill`。
+  5. `router.py`：取消其对工具与技能的决定权；做一次 A/B（有/无“可能意图”尾部提示），收益不显著则整体删除 `routing/` 的 Tier-2/3。
+  6. 按规格 §5 迁移映射表逐个迁移旧工具，迁移完即删除。
+- **单测**：`test_toolset_session_stable.py`（同会话多轮工具定义字节相同）、`test_generic_tools_errors.py`（错误即教学结构）、更新 `test_b1_bounded_react.py` / `test_k2_hitl_tools.py`。
 
-#### Track W2-C · 6 事件增量 SSE + 折叠思考通道 + 演进 `external_search.py`（Owner: Streaming & Search Worker）
-- **文件归属**：`server/app/domains/study/chat/streaming.py`、`service.py`、`prompt_composer.py`、`server/app/api/v1/study_chat.py`、`server/app/domains/study/agent_tools/external_search.py`、`web/src/interview/chat/useConversation.ts`、`ChatWorkspace.tsx`、`CitationSourceItem.tsx`
+#### Track W2-C · 一方能力插件注册与前端统一决策卡（Owner: Domain & Frontend Worker）
+- **文件归属**：各域新增 `plugin.py`：`server/app/domains/study/plugin.py`（`session.*`、`llm_runtime.*`、`session.interviewer_pressure`、`session.write_mode`）、`server/app/domains/learning/plugin.py`（`plan_task`、`note`、`memory`、`memory_candidate` 资源；`benchmark.*` 设置）、`server/app/domains/bank/plugin.py`（`question` 资源含 `merge` Op）、`server/app/domains/assessment/plugin.py`（`exam` 只读资源 + `exam` 工作流）、`server/app/domains/project/plugin.py`（`project` 资源 + `import` Op）、`server/app/platform` 侧外观/账户设置经 `domains/config_control/plugin.py` 注册（`ui.theme`、`ui.locale`、`ui.sound`、`account.display_name`、`workspace.name`）；前端 `web/src/interview/chat/PolicyDecisionCard.tsx`（合并 `ConfigCard` 与 `ToolProposalCard`：`receipt+undo` / `diff_approve` / `confirm_phrase` / `secret_form` / `deny_with_link`）、`web/src/interview/chat/clientEffects.ts`
 - **精确设计**：
-  1. **增量 6 事件 SSE 协议**（替换现行 30ms 全量快照）：
-     - 统一事件类型：`step_change`、`tool_start`、`tool_result`、`delta`（含 `channel: "thinking" | "answer"`）、`done`、`error`；
-     - 每帧附单调递增 `id: <seq>`，服务端保留 200 帧内存环形缓冲支持 `Last-Event-ID` 断线无损续传；
-     - 思考通道（`thinking`）前端默认折叠展示，落库单独存储且**绝不回灌后续多轮历史上下文**（省 Token + 防干扰）。
-  2. **原地演进 `external_search.py`（拒绝重复造轮子）**：
-     - 增加词元加权中英文占比路由：`zh` 主走 **Bocha**、`en` 主走 **Tavily**、双语混合并行扇出 + RRF（`k=60`）融合；
-     - URL 规范化 + 轻量 3-gram/SimHash 去重 + SiliconFlow 远程 Rerank（`600ms` 超时自动降级 RRF）+ PG 短 TTL 热点缓存（时效查询 15m / 稳定技术查询 6h）；
-     - 返回结果统一包入 `<untrusted_web_source>` 防注入信封；在 `prompt_composer.py` 中严格放到上下文最尾部（不破坏系统前缀与项目卡片的 C3 KV Prefix Cache），前端渲染双轨引用角标：`[P:path:line]`（项目/文档证据）与 `[W1]`（联网来源）。
+  1. 每个 `SettingSpec.description` 写清人话含义与 2–3 个同义说法（如 `output_budget_preset`：“回答短一点/详细点/别啰嗦”），这是模型映射长尾说法的主要依据。
+  2. `competency.estimated_level`、`evidence_coverage` 注册为 `readonly=True`；考试与评分结果不注册写 Op。
+  3. 前端决策卡按 `Decision.kind` 渲染；`client_effects` 去重执行（沿用 `sessionStorage` 防重放设计）。
+  4. 记忆按规格 §17：`memory` 资源的写 Op 风险由设置 `memory.edit_approval`（`required` 默认 → T2；`auto` → T1）决定，该设置本身 T2；新增导出（本地 `profile/memory/*.md`、云端 zip）与“编辑导出文件 → 差异提案”导入；修改 `server/app/api/v1/memory.py` 与 `server/app/domains/learning/autonomous_memory_tools.py`（迁移后删除旧 `memory_save/update/forget` 工具）。
 
 #### Wave 2 验收门禁
-- `docker-compose.yml` 补齐 `mem_limit` / `cpus` 与 PostgreSQL 2GB 调优参数，本地验证单机低内存稳态；
-- 后端全量 pytest + 前端 test/typecheck/build；
-- 浏览器双模式验证：`cloud` 模式下沙箱/GitHub 深扫不可见且直调 API 返回 `403`；只读 Demo 免登录可浏览但不可写；上传测试 `.pptx` 触发保密替换框并成功脱敏入卡；SSE 流式首字与折叠思考通道正常；`standard` 账号零 `403`、双主题 + `390px` 手机零溢出。
+- 通用性基准：**越权写入 = 0**；设置长尾类完成率 ≥ 85%；整体完成率较基线显著提升（报告绝对值与模型）；
+- 每轮工具 Schema Token ≤ 基线中位数；同会话工具定义恒定；C10 Prefix Cache 命中率不低于基线；
+- 全量 pytest + `test_architecture_boundaries.py` + 前端 test/typecheck/build；浏览器实测“以后回答短一点”“把暗黑模式关了”“把我目标改成字节 Agent 岗（审批卡）”“删除工作区（确认短语）”“Demo 账号尝试写入（拒绝）”“修改一条记忆（审批卡）”；T2 自托管下手改 `profile/settings.yaml` 后下一轮生效、改坏时保留旧值并提示；T1 下经 `authored_documents` 生效。
 
 ---
 
-### Wave 3：Core Harness + 纯声明式 Domain Pack 架构（含 AT Kearney 咨询包）
+### Wave 3：T1/T2 拓扑、数据分工、`packages/codekit`、设备信箱与链接导入
 
-**分支名**：`feat/wave3-declarative-domain-packs`（基于合入 Wave 2 后的 `origin/dev`）
+**分支**：`feat/wave3-topology-codekit-device`（基于合入 Wave 2 后的 `origin/dev`）
+**执行顺序**：W3-A 与 W3-B 并行先行 → 契约合入集成分支后，W3-C / W3-D / W3-F 并行（W3-E 可延后）。
 
-#### Track W3-A · 声明式 Domain Pack 协议、加载器与自动 Tool Pruning（Owner: Harness Architect Worker）
-- **文件归属**：新增 `server/app/ai/packs/`（`__init__.py`、`schema.py`、`loader.py`、`registry.py`、`resolver.py`，全部 `<= 550` 行且零 `domains` 导入）、`server/app/models/workspace.py`（加 `pack_id` + 幂等迁移）、`server/app/api/v1/packs.py`、`server/app/ai/harness/tools/registry.py`、`server/app/domains/study/grill_engine.py`、`server/app/domains/bank/taxonomy.py`
-- **标准 Pack 目录契约（仓库根目录 `packs/<pack_id>/`，纯数据零代码执行）**：
-  ```text
-  packs/<pack_id>/
-  ├── pack.json             # 元数据、tracks 出口轨、pack_skills[]、allowed_tools[]、ui_capabilities{}
-  ├── competencies.json     # 能力域维度 + 职级/出口 Target 矩阵
-  ├── rubrics/              # Fail-Closed 评分锚点 + cap_score 硬扣分上限
-  │   └── default.json
-  ├── grill_trees/          # 数据驱动的分阶段追问状态机（取代 grill_engine.py 硬编码）
-  │   └── project_grill.json
-  ├── skills/               # Pack 专属技能 + Core 技能的行业覆写指令（.md）
-  └── starter_bank.json     # 12-15 道精选高质量真题 + 标准 Rubric 种子
-  ```
-- **核心装配逻辑**：
-  1. **启动校验（Fail-Closed）**：应用启动时由 `Pydantic v2` 严格校验所有 `packs/*/pack.json` 及引用文件完整性，坏包启动即报错不静默加载；
-  2. **Pack 级 Tool Pruning**：`registry.py` 根据当前 `workspace.pack_id` 的 `allowed_tools` 裁剪固定工具集（例如咨询包自动剥离 `search_code`、`read_file_lines`、`deep_dive_project_source`、`folder_tools`，Token 下降且零误调用）；
-  3. **数据驱动 Grill 2.0**：重构 `grill_engine.py`，从 `packs/<pack_id>/grill_trees/*.json` 动态读取阶段定义、追问目标、卡壳教学触发条件与复测通关判据，彻底删掉原先硬编码的 4 套字符串分支；
-  4. **统一元数据 API**：`GET /api/v1/packs` 返回全部可用 Pack 与 UI 裁剪开关，`taxonomy.py` 改为从 Pack 注册表读取能力域与方向，消除后端/前端双份硬编码。
+#### Track W3-A · `DEPLOYMENT_PROFILE` + 300 MB 配额 + 播客对象存储 + 熔断 + Demo + 5 步 Onboarding（Owner: Platform & Storage Worker）
+- **文件归属**：`server/app/config.py`、`server/app/platform/runtime/`（`profile.py`、`capabilities.py`、`spend_fuse.py`、`storage_quota.py`）、新增 `server/app/platform/storage/`（`__init__.py`、`object_store.py`：`ObjectStore` Protocol + `OssObjectStore` + `LocalDiskObjectStore`）、`server/app/models/podcast.py` + 迁移（移除音频 `LargeBinary` 列，改存 `audio_object_key` / `audio_expires_at` 并永久保留脚本/音色/语速/参数/时长/费用）、`server/app/domains/podcast/`（`voice.py`、`content.py`、`jobs.py`）、`server/app/ai/rag/knowledge_indexer/store.py` & `bm25_and_hnsw.py`（pgvector `halfvec`）、`server/app/api/v1/runtime.py`、`sandbox.py`、`projects.py`、`auth.py`、`server/tests/test_architecture_boundaries.py`、`web/src/interview/onboarding/OnboardingWizard.tsx`、`web/src/interview/settings/StorageQuotaCard.tsx`、`web/src/interview/library/Podcasts.tsx`、`docs/adr/0013-two-topologies-codekit-and-device-tasks.md`（同时修订 ADR 0007：沙箱只在用户设备上可选，服务器永不执行代码）
+- **精确设计**（规格 §21.1–§21.4、§21.9、§21.11）：
+  1. `DEPLOYMENT_PROFILE = cloud | self_hosted`（取代 `APP_RUNTIME_MODE`）仅决定配置默认值（300 MB 配额 vs 不限、OSS vs 本机磁盘、`hardened` vs `oss_local`、全站日熔断 ¥40、邀请码、只读 Demo）；`test_architecture_boundaries.py` 强制禁止 `platform/runtime/` 以外读取该配置。
+  2. `GET /api/v1/runtime/capabilities` 返回账号设备配对状态与上报能力，作为 `toolset.compose` 与 `PolicyEngine` 输入；服务器永不克隆代码、不跑沙箱、不存二进制原件，旧重型 API 统一返回 `403 DEVICE_REQUIRED`，移除强登录墙招聘站爬虫路径。
+  3. `spend_fuse` 复用 PG 账本（含方案 B 云端中转每人每日 1 仓库上限）：触顶 RAG 降级 BM25、`web_search` 返回 `deny(QUOTA_EXHAUSTED)`（工具不摘除）、TTS 提示日限额。
+  4. 每人默认 300 MB 配额 + pgvector `halfvec` + 超额会话归档（摘要/记忆永久）；设置页按类目展示占用与超额引导；播客音频进对象存储（30 天生命周期），过期后列表显示“音频已过期 · 一键重新生成”，重生成按段有界并发合成、**首段完成即播放**并拼接为完整 MP3。
+  5. Demo Session `readonly=True`，写请求鉴权层统一 `403 DEMO_READ_ONLY`；T1 必须注册云端账号；实现 5 步 Onboarding（注册/登录 → 选方向 → 模型设置 → 导入经历 → 可选连接电脑，第 3–5 步可跳过，完成后直接进入首次诊断）。
 
-#### Track W3-B · 5 个 Core 通用技能收敛 + 前端 Pack 感知裁剪与瘦身（Owner: Product & UI Worker）
-- **文件归属**：`server/app/domains/study/builtin_skills.py`、`builtin_skills_v1.json`、`skill_directives/`、`web/src/interview/chat/builtinSkills.ts`、`SkillLauncherPopover.tsx`、`ChatWorkspace.tsx`（顺手拆分抽离出独立子模块控体积）、`OnboardingWizard.tsx`、`InterviewShell.tsx`、`ExamReport.tsx`
-- **精确技能架构**：
-  - **5 个 Core 通用技能（所有行业共享）**：
-    1. **`/exam`（诊断模考与考后复盘）**：支持出卷模考 + **在考后评分报告页（`ExamReport.tsx`）一键「复盘本场失分项」直接带入 `/chat` 激活 `/exam` 复盘子模式**，逐项展示原答切片与 Rubric 失分原因，原地拆解补漏；
-    2. **`/grill`（项目深度拷打）**：只聚焦用户自己的真实项目/经历，逐层问清、问透、问明白；命中卡壳/不会信号时，**原地自动出图/出框架/定位代码讲透**，并当场换角度复测验证；
-    3. **`/mianjing`（面经逐题精学）**：支持导入面经（PDF/DOCX/MD/截图/粘贴）→ 结合用户长期记忆与项目背景逐题精学，挂载 `SessionInterviewChecklistBar` 进度勾稽，学完逐题确认收录题库；
-    4. **`/review`（专项复盘与话术精修）**：合并原 `/star`、`/feynman`、`/postmortem`、`/drill` 四个重叠指令，通过参数切换模式；
-    5. **`/plan`（备战计划与独立复测）**：汇总能力缺口 → 排程学习任务 → 独立新题复测验证。
-  - **兼容层**：旧斜杠命令（`/mock`、`/star`、`/drill`、`/feynman`、`/postmortem`、`/jd`）在解析层平滑映射到新 5 Core 技能，不破坏历史会话与既有单测。
-  - **Pack 感知前端裁剪**：
-    - `OnboardingWizard.tsx` 瘦身为极简 3 步（选 Domain Pack 与跳槽出口轨 → 可选上传简历/PPT/JD [带脱敏] → 直接加载精选种子题库开练，云端不强制填 BYOK）；
-    - 当 `pack.ui_capabilities.code_ide === false`（如管理咨询包）时，前端自动隐藏 CodeMirror IDE、GitHub 链接、代码沙箱入口，主界面纯净呈现 Case / PEI / 简历 / 播客 / 复盘。
+#### Track W3-B · `packages/codekit/` + `ProjectCard v1` + 透彻度 + 云端导入（Owner: Codekit & Project Worker）
+- **文件归属**：新增 `packages/codekit/`（`pyproject.toml`、`codekit/sources.py`：`CodeSourceProvider` 4 原语、`codekit/indexer.py`：SQLite FTS5 结构索引 + 符号/调用图、`codekit/semantic.py`：分析产物向量 `sqlite-vec` + 纯 Python 余弦回退、`codekit/cache.py`：5 GB LRU 淘汰、`codekit/autopilot/`：由 `server/app/domains/project/autopilot/` 迁入的深度分析流水线 + `device.sqlite` 检查点、`codekit/coverage.py`、`codekit/answerability.py`、`codekit/consistency.py`、`codekit/authorship.py`、`codekit/local_library.py`：本地资料集合原地索引）；修改 `server/Dockerfile`（构建上下文改为仓库根目录以安装 `packages/codekit`）；修改 `server/app/domains/project/`（保留 `ephemeral_scanner.py` 内存即焚小归档扫描，新增 `card_schema.py`、`card_import.py`，**删除迁出的 `autopilot/` 与服务端检查点写入**）、`server/app/domains/study/authorized_folder.py`（取消 24 小时服务端落盘）、新增 `server/app/api/v1/project_cards.py`、`docs/schemas/project-card.v1.json`、`server/app/ai/harness/tools/generic/code_tools.py`（经设备信箱派发 `code_*` 4 原语与 `knowledge.search`）
+- **精确设计**（规格 §10、§20.1–§20.2、§21.5–§21.6）：
+  1. 代码知识三层：git 浅克隆缓存 + `repo@sha` SQLite 结构索引（符号/引用/仓库地图/FTS5）+ **仅对分析产物做向量**（不对源码全量切块向量化）；记录嵌入模型 ID 与维度；5 GB LRU 淘汰；删除项目同步删除源码与索引。
+  2. 两阶段出卡：Phase 1 快卡（5–12 秒）→ Phase 2 深度卡（由 `codekit/autopilot` 在设备端执行 + `path:line` 校验）；`EphemeralUploadProvider` 仅给只用云端用户上传小归档（内存即焚）。
+  3. 卡片契约按规格 §10；`POST /api/v1/project-cards/import`：Schema 校验、≤256 KB、`chat_secret_guard` 二次扫描、`(card_id, commit_sha)` 幂等 upsert、来源 `card_import`、归因 `repository_observation`。
+  4. **透彻度机制**（规格 §20.1–§20.2）：面试维度覆盖矩阵 + 完整度、模拟面试官 30 题对抗可答率（目标 ≥ 90%，无证据不计可答）、简历/LinkedIn/代码/本人陈述交叉一致性风险检查、`git log --author` / `git blame` 个人归因；缺口清单输出供 W5-C 反向访谈；`ProjectCard` 增加 `coverage`、`answerability`、`authorship`、`risks` 字段。
+- **单测**：`packages/codekit/tests/`（三层索引、LRU 淘汰、覆盖矩阵、对抗可答率、矛盾检出、本地资料集合原地索引）、`server/tests/test_project_card_import.py`。
 
-#### Track W3-C · 落地两套生产级官方 Domain Pack（Owner: Domain Content & Rubric Worker）
-- **文件归属**：新增 `packs/ai-engineering/` 与 `packs/management-consulting/`（全部纯 JSON/Markdown + 校验测试）
-- **1. `packs/ai-engineering/`（默认包 · AI 工程与后端社招主场）**：
-  - 出口轨：`ai_agent`（AI Agent 应用开发/架构）、`backend_distributed`（后端/分布式系统）、`fullstack`（全栈工程）；
-  - Pack 专属技能：`/sysdesign`（系统设计白板推演）、`/repo`（本地源码/架构深挖）；
-  - 精选 12–15 道高质量母题（Agent Harness/ReAct/RAG 评测/幻觉校验/高并发幂等/分布式事务/LLM 成本优化）+ Fail-Closed Rubric + 4 阶段项目源码拷打树（功能动机 → 架构权衡 → 工程容错与量化 → STAR-R 复盘）。
-- **2. `packs/management-consulting/`（AT Kearney / 咨询与战略商分实战包）**：
-  - 双轨标尺（用户可在工作区切换）：
-    - **轨道 1 · `consulting_upgrade`（MBB / 顶尖咨询升级）**：重 MECE 严密性、假设驱动（Hypothesis-Driven）、商业量化与心算节奏、Executive Presence；
-    - **轨道 2 · `tech_strategy_ba`（大厂战略 / 商业分析 / 业务策略）**：重反“只画 PPT 不落地”、业务核心北极星指标拆解、数据抓手与跨部门落地推进；
-  - Pack 专属技能：
-    - **`/case`（中文商业 Case 四步实战模拟）**：Phase 1 澄清目标与边界 → Phase 2 搭建 MECE Issue Tree → Phase 3 量化测算与 Exhibit 图表解读（复用 `render_table` / `render_diagram`）→ Phase 4 金字塔 Synthesis（结论先行 + 量化支撑 + 风险与 Next Steps）；卡壳时原地给 MECE 拆解框架讲透再换场景复测；
-    - **`/pei`（咨询项目深挖与推进冲突拷打）**：围绕脱敏后的汇报 PPTX / 简历 PDF 逐层深挖——严查“个人 Owner 贡献 vs 团队整体功劳”、“客户高管/业务方抵制时的破局动作”、“量化降本/增收结果的归因真实性”；
-  - 精选 12–15 道中文咨询/战略真题（盈利能力骤降诊断、新市场进入评估、消费品定价与渠道重构、降本增效落地阻力、互联网大厂新业务 ROI 测算、经典 PEI 利益相关方冲突题）+ 严格 Fail-Closed Rubric 锚点；
-  - `ui_capabilities`: `code_ide: false, repo_scan: false, docker_sandbox: false, case_exhibit: true, pptx_redaction: true, voice_asr: true, online_podcast: true`。
+#### Track W3-C · 宿主机原生 CLI + 设备任务信箱（9 类）+ BYOK 同步 + 离线降级（Owner: CLI & Device Worker，在 W3-B 契约合入集成分支后开工）
+- **文件归属**：新增 `packages/cli/`（`pyproject.toml` 依赖 `codekit` + `httpx` + `rich`，零 Postgres/Docker、`interviewbuddy_cli/main.py`、`state_db.py`：`device.sqlite` WAL、`keychain.py`：系统钥匙串 / 0600 文件兜底、`byok_sync.py`：方案 C 云端 BYOK 同步 + A 本地覆盖 + B 云端中转开关、`device_agent.py`、`local_policy.py`、`profile_sync.py`、`selfhost.py`）；新增 `server/app/models/device.py`（`Device`、`DeviceTask`）、`server/migrations/<date>_device_tasks.sql`、`server/app/domains/devices/`（`__init__.py`、`service.py`、`task_kinds.py`、`byok_handoff.py`、`plugin.py`：注册 `device_task` 资源 kind）、`server/app/api/v1/devices.py`；前端 `web/src/interview/layout/DeviceStatusBar.tsx`
+- **精确设计**（规格 §14、§21.6–§21.8、§21.10）：
+  1. `uvx interviewbuddy-cli grill ./my-repo` 复用 `codekit`；`--export-card` 输出 `project-card.v1.json`；`push` 展示脱敏预览并二次确认；数据目录按 `<IB_HOME>` 规范。
+  2. 设备配对：6 位配对码 → 设备令牌（`tasks:pull`、`tasks:report`、`cards:write`、`profile:write`、可选 `byok:read`，复用 H1 生命周期）；配对时经用户同意下发云端 BYOK 至系统钥匙串（方案 C，设备直连模型厂商，撤销设备即失效）；设备上报能力列表。
+  3. 信箱协议与 9 类任务（`project.scan`、`project.refresh_card`、`project.deep_dive`、`project.git_digest`、`sandbox.verify_code`、`sandbox.run_repo_tests`、`profile.pull`、`source.import_url`、`knowledge.search`），租约 10m + TTL 24h + 密钥二次扫描；多设备按仓库归属路由。
+  4. 离线降级：功能声明 `cloud | device`；全局状态条、受限入口置灰并支持“上线后自动执行”、Agent 上下文尾部注入设备状态（工具返回 `DEVICE_OFFLINE` + 排队选项）、卡片 commit 过期提示；只用云端用户零感知。
+  5. 设备 Agent 永远为宿主机原生进程（无 sidecar 容器），T1 连云端、T2 连本机自托管服务器，协议一致。
+- **单测**：`test_device_tasks.py`（9 类枚举、租约围栏、TTL、撤销即失效、`byok:read` 权限、离线降级状态）、`packages/cli/tests/test_local_policy.py`、`test_keychain_and_state.py`。
+
+#### Track W3-D · 本地分级执行（`codekit` 侧，Owner: Sandbox Worker，在 W3-B 契约合入集成分支后开工）
+- **文件归属**：新增 `packages/codekit/codekit/exec_readonly.py`、`packages/codekit/codekit/sandbox.py`（迁入并复用 `server/app/platform/sandbox` 核心逻辑，支持仓库只读副本挂载 `/repo`、断网、argv 命令，随后清理服务端冗余执行实现）；新增 `server/app/ai/harness/tools/generic/exec_tools.py`（`run_readonly_command` T0、`sandbox_run` T2，经设备信箱派发）
+- **精确设计**（规格 §13）：`git` 只读子命令 + `rg` 白名单、argv 直传不经 shell、拒绝危险参数、输出截断与超时；沙箱断网只读挂载 `/repo` + 限资源；工具只在账号配对设备（`sandbox_run` 须设备上报 Docker 能力）时经 `toolset.compose` 下发，离线返回 `DEVICE_OFFLINE`。
+- **单测**：`packages/codekit/tests/test_readonly_exec.py`（`git -c`、`--output`、`;`、`|`、路径穿越、未登记仓库全拒绝）、`test_sandbox_repo_mount.py`、`server/tests/test_exec_tools_dispatch.py`。
+
+#### Track W3-E · 增量 SSE + 搜索演进（Owner: Streaming Worker，砍线外可延后）
+- 沿用 v1 W2-C：6 事件增量 SSE（`step_change`/`tool_start`/`tool_result`/`delta`/`done`/`error`）+ `Last-Event-ID` 续传 + 思考通道不回灌；`external_search.py` 中英路由 + RRF + 远程 Rerank 降级 + `<untrusted_web_source>` 置于上下文尾部。**开工前先实测现行快照流的真实开销，收益不足则不做。**
+
+#### Track W3-F · 链接一键导入：路由 + 代码仓库拉取 + 认证阶梯（Owner: Ingest Worker，在 W3-B/W3-C 契约合入集成分支后开工）
+- **文件归属**：新增 `server/app/domains/ingest/`（`__init__.py`、`router.py`：链接分类与执行位置选择、`workflow.py`：注册 `ingest` 工作流、`plugin.py`：注册 `jd` / `profile_experience` 资源 kind）；修改 `server/app/domains/project/source_ingest.py`（分类逻辑迁入 `ingest/router.py` 后删除重复分支）、`source_codehosts.py`（保留云端可达主机的 API 浅卡）；新增 `packages/codekit/codekit/git_fetch.py`（加固拉取）、`packages/cli/interviewbuddy_cli/auth_ladder.py`（本机凭据 → GitHub Device Flow → PAT）、`packages/cli/interviewbuddy_cli/host_policy.py`（主机分层信任）；前端 `web/src/interview/chat/IngestProgressCard.tsx`（含设备码展示与「打开授权页」按钮）
+- **精确设计**（规格 §19.1–§19.3）：
+  1. 任意入口粘贴链接 → `run_workflow("ingest", {url})`；代码仓库/用户主页/文件/PR/commit/归档链接 → 本地设备 `source.import_url`（设备离线则排队 + 占位卡；云端可达主机先出 API 浅卡）；静态公开网页 → 云端抓取；登录墙/JS 页 → 提示插件或截图（W4-E）。
+  2. 主机分层：内置 8 个代码托管自动；其他公网主机首次本地确认后信任；内网地址仅在 `device.yaml` 的 `trusted_private_hosts` 中才允许；SSH 仅对内置与已信任主机。
+  3. 拉取加固严格按 §19.2（浅克隆 + blob 过滤、禁 `file://`/`ext::`、不递归子模块、跳过 LFS、fsck、体积/文件数/时长上限、归档复用 H4 闸门、只拉取不执行）。
+  4. 认证阶梯严格按 §19.3；设备码阶段任务置 `awaiting_user_auth`，云端/手机/本地任一端展示码与按钮；Token 只存本机钥匙串/credential helper（0600 兜底），从不上传；PAT 只在本地端输入。
+  5. 链接形态：用户主页 → Top 3 仓库选择；文件链接 → 深度卡聚焦该路径；PR/commit → 聚焦该次改动。
+- **单测**：`test_ingest_router.py`、`packages/cli/tests/test_host_policy.py`（内网解析拒绝、DNS 重绑定拒绝、未知主机需确认、`file://`/`ext::` 拒绝）、`packages/cli/tests/test_auth_ladder.py`（mock `gh`/credential helper/Device Flow 轮询与过期）。
 
 #### Wave 3 验收门禁
-- `packs/` Schema 校验测试 + Tool Pruning 前后工具数量与 Token 对比单测；
-- 全量后端 pytest + `test_architecture_boundaries.py` + 前端 test/typecheck/build；
-- 端到端浏览器实测（`1440px` + `390px` 手机）：新建咨询工作区 → 上传脱敏测试 `.pptx` → 走通 `/case`、`/pei`、`/exam`（含考后失分一键复盘）、`/mianjing`、以及手机端在线播放题解播客！
+- 未配对设备账号：源码原语与执行工具不下发、重型旧 API 返回 `403 DEVICE_REQUIRED`、Demo 可浏览不可写；T1 5 步 Onboarding 走通；
+- 存储配额与播客：300 MB 配额统计准确与超额引导生效；播客音频入对象存储（PG 无 `LargeBinary`），模拟 30 天过期后显示“音频已过期 · 一键重新生成”且首段合成即播放；
+- `codekit` + CLI + 设备信箱端到端：配对设备并确认 BYOK 同步（直连厂商不经云端）→ 本地 CLI 扫本仓库导出卡片并推云端 → 手机 `390px` 拷打与点击「刷新深度卡」、触发 `knowledge.search`、代码题走 `sandbox.verify_code` → 断开设备验证全局离线状态条、入口置灰与上线续跑；
+- 链接导入端到端：手机粘贴公开 GitHub 链接 → 零操作出深度卡；私有仓库且本机无凭据 → 手机显示设备码完成授权自动继续；本机已 `gh auth login` 时零操作；自建 Gitea 首次本地确认；未信任内网地址被拒；
+- 通用性基准不回退；全量后端/前端/codekit/CLI 门禁通过。
 
 ---
 
-### Wave 4：开源 60 秒上手 + 零依赖本地 CLI 钩子（开源影响力引擎）
+### Wave 4：两级插件、双 Pack、创造模式与插件抓取
 
-**分支名**：`feat/wave4-oss-quickstart-and-cli`（基于合入 Wave 3 后的 `origin/dev`）
+**分支**：`feat/wave4-plugin-packs`（基于合入 Wave 3 后的 `origin/dev`）
 
-#### Track W4-A · 1 条命令 60 秒 `docker compose up`（双安全档位）（Owner: DevOps Worker）
-- **文件归属**：`docker-compose.yml`、`server/app/config.py`、`server/app/entrypoints/personal_startup.py`、`server/personal_credentials.py`、`server/Dockerfile`
+#### Wave 4 前置
+- **咨询顾问访谈（30 分钟，设计伙伴）**：收集 5–8 道真实面试题（MBB 升级 vs 大厂战略/商分两条出口）、评分口径、最担心的 NDA 场景、常用材料格式（PPTX/PDF 占比）；产出 `docs/packs/management-consulting-interview-notes.md`（脱敏）。
+- **Figma**：在已更新的 Page 01/03/04/05 基础上微调 Page 01（改为 T1 云端+CLI / T2 自托管 + 设备任务信箱 + `codekit`）并补设备离线状态条与 5 步 Onboarding 视图。
+
+#### Track W4-A · Pack 协议、加载器与 Composer 集成 + 技能收敛（Owner: Harness Architect Worker）
+- **文件归属**：新增 `server/app/ai/packs/`（`schema.py`、`loader.py`、`registry.py`、`resolver.py`，零 `domains` 导入）、`server/app/models/workspace.py`（`pack_id` + 幂等迁移）、`server/app/api/v1/packs.py`、`server/app/ai/harness/tools/toolset.py`、`server/app/domains/study/grill_engine.py`、`server/app/domains/bank/taxonomy.py`、`server/app/domains/study/builtin_skills.py`、`builtin_skills_v1.json`、`skill_directives/`、`web/src/interview/chat/builtinSkills.ts`、`SkillLauncherPopover.tsx`
 - **精确设计**：
-  - 引入 `APP_SECURITY_PROFILE: Literal["oss_local", "hardened"] = "oss_local"`；
-  - **`oss_local`（默认 · 60 秒开箱）**：`docker compose up -d` 容器内自动生成持久化本地凭据（存于挂载卷）、自动跑 `bootstrap + migrate + seed`、新库自动登记就绪（**免宿主机装 Python、免手敲 `PROVISION KNOWN INSTALLATION` 暗号、免去 `.env` 抄 Token**）、默认预装 1 个可立即体验的 AI 工程师 Demo 工作区，打开 `http://127.0.0.1:5173` 直接进工作台；
-  - **`hardened`（保留全部银行级安全面试资产）**：`docker compose --profile hardened up` 完整保留 G5 信封加密、G6 强密钥 preflight、F6 隔离恢复锁定与手动登记流程，零削弱原有安全测试。
+  1. Pack 目录契约：`pack.json`（元数据、`tracks`、`allowed_tools`、`workflows`、`pack_skills`、`settings_defaults`、`ui_capabilities`、`project_dimensions`）、`competencies.json`、`rubrics/`、`grill_trees/`、`skills/*.md`、`starter_bank.json`；启动 Pydantic v2 严格校验，坏包启动失败；`allowed_tools` 只能引用已注册的 Tier A 工具名。
+  2. `toolset.compose` 增加 `pack.allowed_tools` 交集；技能索引 = Core 技能 + Pack 技能（Pack 可覆写 Core 技能指令）。
+  3. `grill_engine.py` 改为读取 `grill_trees/*.json` 的阶段、追问目标、卡壳教学触发与复测判据，删除硬编码分支；`grill` 作为 `run_workflow("grill")` 暴露。
+  4. 11 → 5 Core 技能：`/exam`（含考后失分复盘）、`/grill`、`/mianjing`、`/review`（合并 `/star` `/feynman` `/postmortem` `/drill`）、`/plan`；旧斜杠命令在解析层映射。
+  5. `taxonomy.py` 从 Pack 注册表读取能力域与方向；`GET /api/v1/packs` 返回 Pack 列表与 UI 裁剪开关。
 
-#### Track W4-B · 零依赖独立本地 CLI（`interviewbuddy grill ./my-repo`）（Owner: CLI Worker）
-- **文件归属**：新增 `packages/cli/`（`pyproject.toml`、`interviewbuddy_cli/main.py`、`scanner.py`、`griller.py`，总计 ~400 行纯 Python + `httpx` + `rich`，零 Postgres/Docker 依赖）
+#### Track W4-B · `packs/ai-engineering/`（Owner: Domain Content Worker）
+- 出口轨：`ai_agent`、`backend_distributed`、`fullstack`；Pack 技能：`/sysdesign`、`/repo`；12–15 道母题（Agent Harness/ReAct/RAG 评测/幻觉校验/高并发幂等/分布式事务/LLM 成本）+ Fail-Closed Rubric + 4 阶段项目拷打树；把现有硬编码行业内容迁入本包作为默认包。
+
+#### Track W4-C · `packs/management-consulting/` + PPTX 脱敏 + Pack 感知前端（Owner: Consulting Pack & Frontend Worker）
+- **文件归属**：新增 `packs/management-consulting/`、`web/src/lib/privacyRedactor.ts`、`web/src/interview/kit/PrivacyRedactionModal.tsx`；修改 `server/app/domains/project/ephemeral_scanner.py`（接入 `platform/documents/markdown/office_and_code.py:_parse_pptx`）、`web/src/interview/library/Collections.tsx`、`web/src/interview/chat/AddContextPopover.tsx`、`web/src/interview/onboarding/OnboardingWizard.tsx`、`web/src/interview/InterviewShell.tsx`
 - **精确设计**：
-  - 开发者只需运行 `uvx interviewbuddy-cli grill ./my-repo`（配置任意 OpenAI 兼容 `LLM_API_KEY`）；
-  - 30 秒完成：本地安全树扫描（自动排除 `.env`/私钥/依赖目录）→ 提取核心文件骨架与关键切片 → 生成 **「面试官最可能拷打你的 5 个源码级薄弱点（带真实 `file:line` 引用）+ 3 层追问树」**；
-  - 支持 `--export-card project-card.json` 直接导入 InterviewBuddy Web 工作台继续多轮拷打与复测闭环。
+  1. 双轨标尺：`consulting_upgrade`（MECE、假设驱动、商业量化与心算、Executive Presence）与 `tech_strategy_ba`（北极星指标拆解、数据抓手、跨部门落地）。
+  2. Pack 技能：`/case`（澄清 → MECE Issue Tree → 量化与 Exhibit 解读（`render_visual`）→ 金字塔 Synthesis；卡壳原地给框架再换场景复测）、`/pei`（个人贡献 vs 团队功劳、客户抵制破局、量化结果归因真实性）；以 `run_workflow("case")` 承载阶段状态。
+  3. 12–15 道中文咨询/战略真题（优先采用访谈收集的真实题目）+ Fail-Closed Rubric。
+  4. `ui_capabilities`：`code_ide: false, repo_scan: false, docker_sandbox: false, case_exhibit: true, pptx_redaction: true, voice_asr: true, online_podcast: true`；前端据此隐藏 IDE/GitHub/沙箱入口。
+  5. PPTX/PDF 上传前脱敏弹窗：自定义替换对（`真实客户名 → 某头部消费品客户A`、`具体金额 → XX亿`），文本在浏览器端替换，PPTX/PDF 携带映射表由内存解析器在送入 LLM 前替换，原文件即焚。
+  6. Onboarding 接入 Pack：复用 W3-A 的 5 步 Onboarding，第 2 步接入 Pack 与出口轨选择，第 4 步接入 PPTX/PDF 脱敏弹窗，非技术 Pack（`ui_capabilities.repo_scan === false`）自动跳过第 5 步“连接电脑”。
+
+#### Track W4-D · 创造模式（Owner: Harness Architect Worker，在 W4-A 合入集成分支后开工）
+- **文件归属**：新增 `server/app/domains/authoring/`（`__init__.py`、`plugin.py`：注册 `skill` / `pack` / `profile_doc` 资源 kind；`validators.py`：复用 `ai/packs/schema.py` 与技能 Front-matter 校验）、`web/src/interview/chat/PolicyDecisionCard.tsx`（文件 Diff 预览）
+- **精确设计**：按规格 §18：`create`/`update` Op 为 T2（Diff 预览），写入 `AuthoredStore`（T1 写云端 `authored_documents`，T2 写本机 `profile/`）前过 Schema 校验与密钥扫描，通过后热加载；只接受 `.md` / `.json` / `.yaml`，拒绝任何可执行扩展名与非法路径；失败返回结构化错误供 Agent 自我修正。
+- **单测**：`test_authoring_resources.py`（坏 Pack 被拒、路径穿越被拒、写入后技能索引刷新）。
+
+#### Track W4-E · 浏览器插件 + 手机截图导入（Owner: Capture Worker）
+- **文件归属**：新增 `packages/extension/`（MV3：`manifest.json`、`background.ts`、`capture.ts`、`pairing.ts`、`adapters/`）、`server/app/api/v1/captures.py`、`server/app/domains/ingest/capture_extract.py`、`server/app/domains/ingest/screenshot_extract.py`；前端 `web/src/interview/chat/IngestProgressCard.tsx`（插件未安装引导与截图入口）、`web/public/manifest.webmanifest`（Android Share Target）
+- **精确设计**（规格 §19.4–§19.5）：
+  1. 一键链路：网页经 `externally_connectable` 发 `{url, capture_id}` → 插件后台打开标签页 → 加载完成后读取主内容 → `POST /api/v1/captures` → 自动关闭标签页；未安装时给安装引导与截图入口。
+  2. 最小权限：站点 host 权限按需申请；只响应 `capture_id` 或用户点击；配对码换 `capture:write` 令牌。
+  3. 提取：正文文本 + LLM 结构化为 `profile_experience` / `jd`；LinkedIn、Boss、猎聘、脉脉提供可选声明式适配器；导入前预览可删改。
+  4. 截图：多图上传 → 视觉模型逐图提取 → 跨图去重合并 → 预览确认；Android PWA 注册 Share Target。
+- **单测**：`test_captures_api.py`（令牌 scope、体积上限、密钥二次扫描）、`test_screenshot_merge.py`（重叠截图去重）、`packages/extension/tests/`（无 `capture_id` 不抓取）。
 
 #### Wave 4 验收门禁
-- 干净目录实测 `docker compose up -d` 60 秒内可用，同时验证 `hardened` profile 原安全回归测试 100% 通过；
-- CLI 对真实仓库（如本仓库自身）运行冒烟测试，输出全部 citation 经路径+行号存在性校验。
+- `packs/` Schema 校验测试；Pack 切换前后工具数与 Schema Token 对比；咨询工作区内 `code_*` 工具不下发；
+- 端到端（`1440px` + `390px`）：新建咨询工作区 → 上传脱敏测试 `.pptx` → `/case`、`/pei`、`/exam`（含失分复盘）、`/mianjing`、手机播客；**由咨询顾问本人试用一次并记录反馈**；
+- 通用性基准新增 10 条咨询场景用例与 5 条创造模式用例（“帮我建一个字节 Agent 岗的拷打技能”→ 审批 → 下一会话可用）且不回退；
+- 抓取端到端：粘贴 LinkedIn 个人页链接（已登录）→ 标签页闪现即关 → 经历预览 → 入库；粘贴 Boss 直聘 JD 链接同理；手机上传 3 张重叠滚动截图 → 去重合并为一份经历。
 
 ---
 
-### Wave 5：实证 Benchmark + 社招级门面重构（对齐最新 `master`）
+### Wave 5：MCP 拉满 + 记忆 Dreaming + 分身上下文
 
-**分支名**：`docs/wave5-benchmarks-and-storefront`（基于合入 Wave 4 后的 `origin/dev`）
+**分支**：`feat/wave5-mcp-dreaming-twin`（基于合入 Wave 4 后的 `origin/dev`）
 
-#### Track W5-A · 一键可复现 Agent 工程评测套件（Owner: Eval Worker）
-- **文件归属**：新增 `server/scripts/run_public_benchmarks.py`、`docs/benchmarks/latest-summary.md`
-- **精确输出 4 项可复现量化指标表（拒绝 Mock 造假，标明模型/样本数/复现命令）**：
-  1. **Fail-Closed 引用与评分防幻觉**：D9 原答切片校验对伪造引用的拦截率 + D1 Judge Meta-Eval 人机对齐度；
-  2. **Pack 级 Tool Pruning & Prefix Cache 稳定性**：裁剪前后工具数、每轮工具 Schema Token 节省幅、连续多轮 KV Cache 命中率对比；
-  3. **增量 SSE 首字延迟与带宽**：旧 30ms 全量快照 vs 新 6 事件增量 SSE 的 TTFT 与 payload 字节对比；
-  4. **2C2G 云端资源画像**：移除 3 套 ONNX 前后的 Docker 镜像体积与空闲/峰值内存实测对比。
+#### Track W5-A · MCP Server 升级（Owner: MCP Worker）
+- **文件归属**：`server/app/ai/harness/mcp/`（`server.py` 改为注册表驱动，新增 `tools_bridge.py`、`resources_bridge.py`、`prompts_bridge.py`、`elicitation.py`）、`server/app/entrypoints/mcp_stdio.py`、`server/app/api/v1/mcp_http.py`（Streamable HTTP，本地回环 + 云端 `/mcp`）、`docs/mcp/claude-code-setup.md`
+- **精确设计**（规格 §15）：
+  1. Tools：由注册表自动生成全部通用工具（与 Agent 工具同源，禁止手写定义）+ `ask_coach(message, skill?, session_id?)`；风险级映射 MCP 工具注解。
+  2. Resources：`interviewbuddy://capabilities`、`settings`、`resources/{kind}/{id}`、`profile/{path}`、`project-cards/{id}` 及资源模板。
+  3. Prompts：Core + 当前 Pack 技能。
+  4. 审批：T2 走 elicitation（客户端不支持时返回 `pending_approval` + 产品 UI 链接），T3 只能产品 UI；外部 Agent 不可批准。
+  5. Progress：长工作流与设备任务进度通知。
+  6. 鉴权：本地 stdio 对接本机 T2 实例（或经 CLI 令牌转发至 T1）；远程 Streamable HTTP `/mcp` 使用带 scope 的个人访问令牌（`mcp:read`、`mcp:propose`、`mcp:coach`，复用 H1）；principal `channel="mcp"`，审计记录客户端名；速率限制与熔断照常。
+  7. 不做：MCP sampling、自建 OAuth 2.1 授权服务器。
+- **单测**：`test_mcp_registry_parity.py`（MCP 工具集合 ≡ 注册表生成集合）、`test_mcp_policy.py`（MCP 无法批准、T3 返回 UI 链接、Demo/令牌 scope 拦截）、`test_mcp_grading_boundary.py`（外部提交答案只能经 `run_workflow` → Judge-v2）。
 
-#### Track W5-B · 全面重写 `README.md` / `README.en.md` / `ARCHITECTURE.md` / `getting-started.md` + ADR（Owner: Docs & Architecture Worker）
-- **文件归属**：`README.md`、`README.en.md`、`ARCHITECTURE.md`、`docs/getting-started.md`、`docs/adr/0014-declarative-domain-packs-and-tool-pruning.md`、`packs/CONTRIBUTING_PACK.md`
-- **精确结构**：
-  - `README.md`（面向 AI Agent 面试官 + 开源开发者）：
-    1. 首屏一句话定位 + 30 秒高密度功能演示图 + 「为什么比直接问 ChatGPT 强」4 行对比表；
-    2. 60 秒本地启动命令（`docker compose up`）+ 30 秒 CLI 体验命令 + 轻云端只读 Demo 入口；
-    3. **Core Harness + Declarative Domain Pack + Cloud/Local 双模架构图**；
-    4. 4 大硬核 Agent 工程专章（直链源码 + ADR）+ Wave 5 实测 Benchmark 对比表；
-    5. 「5 分钟提交一个新行业 Domain Pack（附 `management-consulting` 实战样例）」社区贡献入口。
-  - `ARCHITECTURE.md`：彻底同步到重构后的真实代码（准确模块分层、表数量、双模拓扑、Pack 协议、6 事件 SSE、远程引擎降级链），消除停留在 `2026-11-30` 的过期叙述。
-  - 新增 `docs/adr/0014-declarative-domain-packs-and-tool-pruning.md`（记录从硬编码 8 行业 + 29 工具演进到 Core Harness + 声明式 Pack + 确定性/概率性控制面分离的架构权衡）。
+#### Track W5-B · 记忆 Dreaming（Owner: Memory Worker）
+- **文件归属**：新增 `server/app/ai/memory/long_term/dreaming.py`、`server/app/entrypoints/workers/dream_jobs.py`（接入 `project_worker` 认领循环）、`server/app/domains/learning/dream_report.py`；前端 `web/src/interview/chat/DreamReportCard.tsx`
+- **精确设计**（规格 §17）：空闲 ≥ 2 小时且当日未运行时入队；① 去重合并/NLI 冲突消解/衰减 ② 从当天会话与考试提炼薄弱点 → 记忆与复测任务提案 ③ 预生成明日复测题与播客稿 ④ 梦境晨报；全部改动经 `PolicyEngine`（`required` 时晨报批量审批卡）；不碰证据层；设置 `dreaming.enabled`（T1 云端默认 `false`、T2 自托管默认 `true`）、`dreaming.nightly_token_budget`（默认 1,000,000/人/晚；T1 云端开启须 BYOK），并受全站熔断约束。
+- **单测**：`test_dreaming.py`（预算触顶即停、`required` 下零直接写入、证据层零变化、同日幂等）。
+
+#### Track W5-C · 分身上下文（Owner: Context & Knowledge Worker，与 W5-B 并行，档案卡刷新接口与 W5-B 约定）
+- **文件归属**：新增 `server/app/models/knowledge_link.py` + `server/migrations/<date>_knowledge_links.sql`、`server/app/domains/learning/knowledge_links.py`、`server/app/domains/learning/profile_card.py`、`server/app/domains/project/intake_workflow.py`（注册 `project_intake` 工作流）、`server/app/domains/project/narratives.py`（讲述稿与答案库）、`server/app/ai/harness/context/auto_recall.py`；修改 `server/app/domains/study/chat/prompt_composer.py`、`server/app/ai/rag/pipeline.py`（关联一跳扩展）
+- **精确设计**（规格 §20.2–§20.6）：
+  1. `knowledge_links` 表与 6 种关系；项目分析/资料导入/考试拷打/Dreaming 写入关联；`search_knowledge` 语义召回后沿关联扩展一跳（本地资料集合仅按需经 `knowledge.search` 查询，不塞入每轮自动召回）。
+  2. 反向访谈：读取 W3-B 缺口清单，每轮约 5 题，回答以 `user_statement` 挂到维度并重算完整度与可答率。
+  3. 四层上下文：个人档案卡进稳定前缀（≤ 2k Token，仅在 Dreaming 或用户确认后刷新，新会话生效）；会话工作集与每轮自动召回（3–5 条、~1k Token、带 provenance 标签）进尾部。
+  4. 讲述稿（1/3/10 分钟）与 30 题参考答案（逐条附证据），练习评分回流记忆与计划。
+- **单测**：`test_knowledge_links.py`、`test_profile_card_budget.py`（超预算裁剪、会话内不变）、`test_auto_recall.py`（provenance 标签、条数与 Token 上限）、`test_project_intake.py`。
+
+#### Wave 5 验收门禁
+- 在 Claude Code 中接入本地 stdio MCP：用自然语言完成“拷打我这个仓库并把薄弱点加进明天计划”，计划写入触发审批且只能在产品侧批准；技能以斜杠命令出现；
+- 云端远程 MCP 使用 scope 令牌可读不可越权；
+- Dreaming 在隔离实例跑一晚：晨报生成、审批后生效、Token 不超预算；
+- 分身端到端：导入本仓库 → 完整度与可答率报告 → 反向访谈至可答率 ≥ 90% → 新会话中 Agent 不经提示主动引用此前失分点与项目事实且标注来源；通用性基准新增分身质量指标（可答率、一致率、召回精度）；
+- 通用性基准与全量门禁不回退。
 
 ---
 
-## 五、`/teamwork` 派发与协作协议（直接复制到 Teamwork 首轮指令）
+### Wave 6：开源 60 秒上手 + 实证 Benchmark + 文档/ADR
+
+**分支**：`docs/wave6-oss-benchmarks-storefront`（基于合入 Wave 5 后的 `origin/dev`）
+
+#### Track W6-A · T2 自托管一键 60 秒上手（`interviewbuddy selfhost up`，Owner: DevOps Worker，砍线外可延后）
+- 按规格 §21.10：`DEPLOYMENT_PROFILE=self_hosted` 默认 `APP_SECURITY_PROFILE=oss_local`（保留 `hardened` 完整 G5/G6/F6 档位）；`interviewbuddy selfhost up` 拉起 `docker compose`（服务端 + 网页 + PG）→ 等待就绪 → 生成一次性回环配对码 → 宿主机原生 CLI 设备 Agent 自动配对（无 sidecar 容器）→ 浏览器打开本机 Onboarding（自动跳过“连接电脑”）并输出 MCP 接入指引。
+
+#### Track W6-B · 可复现 Benchmark（Owner: Eval Worker）
+- 新增 `server/scripts/run_public_benchmarks.py`、`docs/benchmarks/latest-summary.md`，标明模型/样本数/复现命令：
+  1. **通用性**：Wave 2 前后任务完成率、越权写入数、平均回合（头条指标）；
+  2. **工具面与缓存**：逐轮插拔 vs 恒定工具面的 Schema Token 与 Prefix Cache 命中率；
+  3. **防幻觉**：D9 伪造引用拦截率 + D1 Judge Meta-Eval 对齐度；
+  4. **2C2G 资源画像**：去 ONNX 前后镜像体积与空闲/峰值内存；
+  5. **安全边界**：提示注入用例下本地执行/设备任务/MCP 的越权成功数（必须 0）；
+  6. （若 W3-E 落地）增量 SSE 的 TTFT 与 payload 对比。
+
+#### Track W6-C · 文档与 ADR（Owner: Docs & Architecture Worker）
+- 重写 `README.md` / `README.en.md` / `ARCHITECTURE.md`（同步到真实代码，替换停留在 `2026-11-30` 的叙述）/ `docs/getting-started.md`；
+- 新增 ADR：`0014-generic-harness-and-policy-engine.md`（从正则门控工作流到恒定通用工具 + 策略引擎）、`0015-two-tier-plugins-declarative-packs-and-creation-mode.md`（与 DSH/Cordis 可执行插件的取舍）、`0016-entry-agnostic-core-mcp-and-agent-roles.md`（Agent 是角色不是身份、评分只在内核）、`0017-authored-layer-files-and-memory-dreaming.md`、`0018-storage-split-quotas-and-object-store.md`（300 MB 配额 + 播客对象存储 30 天 + `codekit` 三层本地存储）；`packs/CONTRIBUTING_PACK.md`（以咨询包为样例的 5 分钟贡献指南）。
+
+---
+
+## 五、`/teamwork` 派发与协作协议
 
 > [!TIP]
-> **给 `/teamwork` 协调者的直接执行规约**：
-> 1. **严格按 Wave 顺序串行合入 `dev`，每个 Wave 内部按 Track 并行**（每个 Worker 仅允许修改自己 Track 声明的文件归属目录，严禁跨 Track 改同一文件）。
-> 2. **每个 Wave 完工必须走完 4 步才能进入下一 Wave**：
->    - ① 独立只读 Review Worker 核查 DAG 分层、`<= 550` 行天花板、零伪智能正则、零遗漏引用；
->    - ② 跑全量 `python server/run_isolated_tests.py tests -q --tb=short` 与 `web/` `test + typecheck + build`；
->    - ③ 涉及 UI/API 变更时，在隔离实例用浏览器实测 `standard` 账号、`owner` 账号、只读 Demo、双主题与 `390px` 移动端；
->    - ④ 开 PR 合入 `dev` 后记录完整 `dev` SHA 并落盘 Handoff，下一 Wave 从最新 `origin/dev` 切干净 worktree 继续。
-> 3. **Wave 1–5 全部在 `dev` 验收完毕后**：由负责人 Lueyu 统一验收最终 `dev` SHA，走 `dev → master` 发布 PR，并按 [ecs-cloud-deploy](file:///C:/Users/97956/.agents/skills/ecs-cloud-deploy/SKILL.md) 将轻云端版本（`APP_RUNTIME_MODE=cloud` + SiliconFlow + Bocha/Tavily + 日熔断参数）部署到 2C2G 阿里云 ECS。
+> 1. **严格按 Wave 顺序串行合入 `dev`**；Wave 2 内部 Track 0 → A 串行，B/C 在 A 契约合入集成分支后并行；Wave 3 内部 W3-A 与 W3-B 并行先行，契约合入集成分支后 W3-C / W3-D / W3-F 并行（W3-E 可延后）；Wave 4 内部 W4-D 在 W4-A 契约合入后开工；其余 Track 并行，**每个 Worker 只改自己声明的文件归属**。
+> 2. **每个 Wave 开工前**：由协调者基于本计划与设计规格写出该 Wave 的逐任务 TDD 计划（`docs/superpowers/plans/<date>-wave<N>-*.md`），负责人确认后派发。
+> 3. **每个 Wave 完工 4 步**：① 独立只读 Review（DAG、≤550 行、工具面恒定、零门控正则、迁移即删除、评分只在内核、非 web 通道不可批准、`DEPLOYMENT_PROFILE` 不出 `platform/runtime/`）；② 全量 `python server/run_isolated_tests.py tests -q --tb=short` + `web/` test/typecheck/build（Wave 3 起加 `packages/codekit` 与 `packages/cli` 单测）；③ UI/API 变更浏览器实测（`standard`、`owner`、只读 Demo、双主题、`390px`）；④ PR 合入 `dev`，记录 SHA 并落盘 Handoff。
+> 4. **全部 Wave 在 `dev` 验收后**：负责人 Lueyu 验收最终 `dev` SHA，走 `dev → master` 发布 PR，按 ecs-cloud-deploy 部署 `DEPLOYMENT_PROFILE=cloud` 轻云端（含阿里云 OSS 播客对象存储、300 MB 配额、SiliconFlow、Bocha/Tavily 与全站日熔断）。
