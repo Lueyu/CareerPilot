@@ -1,0 +1,49 @@
+{
+  "id": "interview_exp_loop",
+  "label_zh": "咨询面经 · 拷打教学闭环",
+  "label_en": "Consulting Interview Exp · Grill & Mastery Loop",
+  "stages": [
+    {
+      "id": "probe",
+      "label_zh": "1. 当场拆解",
+      "label_en": "1. Probe",
+      "hint_zh": "先独立拆解当前面经 Case 或 PEI 题，暴露结构或心算盲区",
+      "hint_en": "Attempt current consulting prompt first to expose framing or math gaps",
+      "probes": [
+        "请先独立给出你的澄清问题、MECE 框架或 PEI 个人决策主线。"
+      ]
+    },
+    {
+      "id": "teach",
+      "label_zh": "2. 框架图示教学",
+      "label_en": "2. Visual Framework Teach",
+      "hint_zh": "用 mindmap / table 讲透商业逻辑与常见误区",
+      "hint_en": "Teach core commercial intuition via mindmap/table visuals",
+      "probes": [
+        "对比常见误区与高分拆解树，锁定决策瓶颈。"
+      ]
+    },
+    {
+      "id": "retest",
+      "label_zh": "3. 换变量复测",
+      "label_en": "3. Scenario Twist Retest",
+      "hint_zh": "改变客群、定价或通道约束进行当场二次推演",
+      "hint_en": "Retest under a fresh commercial constraint or channel mix",
+      "probes": [
+        "如果市场预算砍半或渠道结构反转，你的优先分支与定量结论如何调整？"
+      ]
+    },
+    {
+      "id": "commit",
+      "label_zh": "4. 择优入库",
+      "label_en": "4. Selective Commit",
+      "hint_zh": "完成后勾选高价值面经题目入工作区题库",
+      "hint_en": "Selectively commit high-signal prompts to workspace bank",
+      "probes": [
+        "确认要入库的精选真题与考察标签。"
+      ]
+    }
+  ],
+  "rubric_zh": "【咨询面经闭环协议】\n每次聚焦 1 道真题，先考后讲再换变量复测；结合 render_visual 输出框架图与盈亏对比表，最后调用 run_workflow('import', 'advance') 推进进度。",
+  "rubric_en": "[Consulting Interview Exp Loop]\nFocus on one question at a time: probe -> visual framework teach -> scenario twist retest -> advance import workflow."
+}

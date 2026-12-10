@@ -1,0 +1,71 @@
+{
+  "pack_id": "management-consulting",
+  "competencies": [
+    {
+      "key": "mc-mece-structuring",
+      "name": "MECE 商业案例拆解",
+      "zh_name": "MECE 商业案例拆解",
+      "en_name": "MECE Case Structuring",
+      "description": "面对盈利下滑、市场进入、商业尽调与竞争应对等开放式商业问题，构建互斥穷举、假设驱动的 Issue Tree 并锁定优先排查分支。",
+      "dimensions": ["问题澄清与约束界定", "MECE 互斥穷举", "假设优先级排序", "场景适配性"],
+      "weight_pct": 20,
+      "target_level": 4.0,
+      "tracks": ["consulting_upgrade", "tech_strategy_ba"]
+    },
+    {
+      "key": "mc-market-sizing-quant",
+      "name": "市场规模测算与商业心算",
+      "zh_name": "市场规模测算 (Sizing)",
+      "en_name": "Market Sizing & Mental Math",
+      "description": "运用自上而下与自下而上双口径拆解 TAM/SAM/SOM 与单店单元经济（Unit Economics），保持公式、单位换算与敏感性边界零失误。",
+      "dimensions": ["人口/场景漏斗拆解", "心算与量级自洽", "交叉验算与敏感性", "商业含义提炼"],
+      "weight_pct": 18,
+      "target_level": 3.9,
+      "tracks": ["consulting_upgrade", "tech_strategy_ba"]
+    },
+    {
+      "key": "mc-financial-valuation",
+      "name": "财务三表与商业尽调估值",
+      "zh_name": "财务三表与估值建模",
+      "en_name": "Financial Statements & Commercial DD",
+      "description": "识别一次性损益、关联交易、EBITDA 口径调整与营运资金（Working Capital）变动，评估定价、盈利修复与并购估值合理性。",
+      "dimensions": ["口径穿透与异常识别", "单店/产品毛利归因", "估值倍数与 ROI", "风险边界对冲"],
+      "weight_pct": 16,
+      "target_level": 3.8,
+      "tracks": ["consulting_upgrade"]
+    },
+    {
+      "key": "mc-north-star-data-levers",
+      "name": "北极星指标拆解与数据抓手",
+      "zh_name": "北极星指标拆解与增长杠杆",
+      "en_name": "North Star Decomposition & Data Levers",
+      "description": "在大厂增长、双边平台与商业化变现场景下，将业务北极星拆解为可干预的漏斗/留存/LTV 算式，并用因果归因排除混杂因子。",
+      "dimensions": ["北极星算式树", "护栏指标设计", "因果归因与实验", "补贴/变现 ROI"],
+      "weight_pct": 16,
+      "target_level": 3.8,
+      "tracks": ["tech_strategy_ba"]
+    },
+    {
+      "key": "mc-competitive-moat",
+      "name": "行业竞争格局与终局研判",
+      "zh_name": "行业竞争格局与终局研判",
+      "en_name": "Competitive Landscape & Endgame",
+      "description": "结合供需结构、成本曲线、转换成本与网络效应，判断行业整合终局并设计差异化渠道、定价与反制动作。",
+      "dimensions": ["供给曲线与壁垒", "价值链利润池迁移", "渠道冲突治理", "动态博弈推演"],
+      "weight_pct": 15,
+      "target_level": 3.7,
+      "tracks": ["consulting_upgrade", "tech_strategy_ba"]
+    },
+    {
+      "key": "mc-synthesis-pei-landing",
+      "name": "金字塔汇报、PEI 与跨部门落地",
+      "zh_name": "高管汇报、PEI 个人影响与跨部门落地",
+      "en_name": "Executive Synthesis, PEI & Cross-Functional Landing",
+      "description": "在 30 秒内结论先行、数据支撑、风险兜底；在 PEI 追问中剥离模糊团队叙事，说清个人拍板、抵制破局与可验证量化影响。",
+      "dimensions": ["结论先行金字塔", "PEI 个人决策边界", "利益相关方对齐", "90 天落地路线图"],
+      "weight_pct": 15,
+      "target_level": 4.0,
+      "tracks": ["consulting_upgrade", "tech_strategy_ba"]
+    }
+  ]
+}

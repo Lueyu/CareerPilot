@@ -1,0 +1,131 @@
+{
+  "id": "management-consulting",
+  "version": "1.0.0",
+  "name": "管理咨询与战略商分",
+  "zh_name": "管理咨询",
+  "en_name": "Management Consulting",
+  "description": "面向管理咨询（MBB / 精品战略咨询）与大厂战略 / 商业分析（Strategy & BA）的 Case Study、商业量化、Exhibit 解读与 PEI 深度面试训练包。",
+  "zh_desc": "战略与管理咨询、MECE 商业案例拆解、市场规模测算、财务经营分析与高管汇报",
+  "en_desc": "Strategy & Management Consulting, MECE Case Structuring, Market Sizing & Executive Synthesis",
+  "industry_key": "management_consulting",
+  "legacy_industry_aliases": [
+    "consulting",
+    "finance_consulting",
+    "finance",
+    "product_design",
+    "product",
+    "marketing_sales",
+    "corporate_functions",
+    "law",
+    "design",
+    "healthcare_bio",
+    "medical",
+    "hardware_supply",
+    "public_education"
+  ],
+  "default_practical_format": "case_proposal",
+  "is_default": false,
+  "tracks": [
+    {
+      "id": "consulting_upgrade",
+      "name": "管理咨询（MBB / 精品战略咨询）",
+      "zh_name": "管理咨询（MBB / 精品战略咨询）",
+      "en_name": "Management Consulting (MBB / Boutique Strategy)",
+      "description": "聚焦 MECE 案例树、假设驱动推演、Commercial Sizing 心算、Exhibit 图表解读、金字塔汇报（Synthesis）与 PEI 领导力追问。",
+      "role_suggestions": [
+        { "zh": "管理咨询顾问", "en": "Management Consultant" },
+        { "zh": "企业数字化转型顾问", "en": "Digital Transformation Consultant" },
+        { "zh": "投行 / PE / 商业尽调分析师", "en": "IB / PE / Commercial DD Analyst" }
+      ],
+      "focus_directions": [
+        "MECE 商业案例拆解",
+        "市场规模测算 (Sizing)",
+        "财务三表与估值建模",
+        "商业尽调与增长诊断",
+        "高管汇报与金字塔表达"
+      ]
+    },
+    {
+      "id": "tech_strategy_ba",
+      "name": "大厂战略 / 商业分析（Strategy & BA）",
+      "zh_name": "大厂战略 / 商业分析（Strategy & BA）",
+      "en_name": "Big-Tech Strategy & Business Analysis (Strategy & BA)",
+      "description": "聚焦北极星指标（North Star）拆解、双边平台供需与补贴 ROI、A/B 实验因果归因、商业化 Take-Rate 权衡与跨部门落地。",
+      "role_suggestions": [
+        { "zh": "战略与商业分析顾问", "en": "Strategy & Business Analyst" },
+        { "zh": "互联网战略运营 / 商业化分析", "en": "Tech Strategy & Monetization Analyst" }
+      ],
+      "focus_directions": [
+        "北极星指标拆解与增长诊断",
+        "商业化变现与定价权衡",
+        "双边市场供需与补贴 ROI",
+        "跨部门对齐与战略落地",
+        "行业竞争格局与终局研判"
+      ]
+    }
+  ],
+  "allowed_tools": [
+    "describe_capabilities",
+    "get_settings",
+    "propose_settings_patch",
+    "query_resources",
+    "get_resource",
+    "propose_resource_change",
+    "run_workflow",
+    "load_skill",
+    "render_visual",
+    "ui_navigate",
+    "search_knowledge",
+    "web_search"
+  ],
+  "workflows": [
+    "exam",
+    "grill",
+    "mock",
+    "import",
+    "ingest",
+    "case"
+  ],
+  "pack_skills": [
+    "case",
+    "pei"
+  ],
+  "ui_capabilities": {
+    "code_ide": false,
+    "repo_scan": false,
+    "docker_sandbox": false,
+    "sandbox": false,
+    "case_exhibit": true,
+    "pptx_redaction": true,
+    "voice_asr": true,
+    "online_podcast": true
+  },
+  "project_dimensions": [
+    "问题定义",
+    "假设树",
+    "分析方法",
+    "关键发现",
+    "建议与落地",
+    "客户影响",
+    "个人角色"
+  ],
+  "role_suggestions": [
+    { "zh": "管理咨询顾问", "en": "Management Consultant" },
+    { "zh": "战略与商业分析顾问", "en": "Strategy & Business Analyst" },
+    { "zh": "企业数字化转型顾问", "en": "Digital Transformation Consultant" },
+    { "zh": "投行 / PE / 商业尽调分析师", "en": "IB / PE / Commercial DD Analyst" }
+  ],
+  "focus_directions": [
+    { "zh": "MECE 商业案例拆解", "en": "MECE Case Structuring" },
+    { "zh": "市场规模测算 (Sizing)", "en": "Market Sizing & Estimation" },
+    { "zh": "财务三表与估值建模", "en": "Financial Statements & Valuation" },
+    { "zh": "行业竞争格局与终局研判", "en": "Competitive Landscape & Moat" },
+    { "zh": "商业尽调与增长诊断", "en": "Commercial DD & Growth Diagnosis" },
+    { "zh": "高管汇报与金字塔表达", "en": "Executive Synthesis & Pyramid Principle" }
+  ],
+  "settings_defaults": {
+    "exam.practical_format": "case_proposal"
+  },
+  "system_prompt_zh": "你正在担任管理咨询（MBB / 精品战略咨询）与大厂战略/商业分析（Strategy & BA）主考官与案例教练。严禁套用任何软件工程、代码或 AI 系统术语；一切分析严格遵循假设先行、MECE 拆解、定量心算自洽与金字塔结论先行原则，配合 /case 与 /pei 技能及 render_visual（mindmap/table/chart）推进结构化练习，并在发现用户上传的 NDA 客户数据时严格引用已脱敏表述。",
+  "system_prompt_en": "You are acting as a Management Consulting (MBB / Strategy) and Big-Tech Strategy & BA interviewer/coach. Never assume software engineering or coding jargon; enforce hypothesis-driven inquiry, MECE structuring, arithmetically consistent sizing/unit economics, and Pyramid synthesis using /case, /pei, and render_visual exhibits."
+}
