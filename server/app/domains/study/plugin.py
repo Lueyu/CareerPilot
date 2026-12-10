@@ -132,7 +132,7 @@ async def _grill_exit(s: Any, c: Any, p: Any) -> dict[str, Any]:
 
 STUDY_PLUGIN = CapabilityPlugin(
     id="study",
-    description="Study session controls, notes, learning plan tasks, workflows (mock/grill/import), skills, and visuals.",
+    description="Study session controls, notes, learning plan tasks, workflows (mock/grill/import), 5 core skills, and visuals.",
     settings=(
         SettingSpec(
             path="session.model",

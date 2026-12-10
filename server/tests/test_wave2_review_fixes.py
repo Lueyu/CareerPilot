@@ -491,7 +491,7 @@ def test_f4_skill_directives_and_prompts_align_with_harness_registry() -> None:
 
     directives_dir = SERVER_ROOT / "app" / "domains" / "study" / "skill_directives"
     md_files = sorted(directives_dir.glob("*.md"))
-    assert len(md_files) >= 11
+    assert [p.stem for p in md_files] == ["exam", "grill", "mianjing", "plan", "review"]
 
     scan_targets = [
         *md_files,

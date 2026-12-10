@@ -12,7 +12,9 @@ from pathlib import Path
 import time
 from typing import Any
 
+from app.ai.harness.registry import ensure_plugins_bootstrapped
 from app.ai.harness.tools import agent_tools_prompt, get_study_chat_native_tools
+from app.ai.packs import resolve_pack_contract
 from app.ai.llm.adapter.transport import build_transport_hooks, execute_transport_call
 from app.ai.llm.adapter.types import LLMCallResult, normalize_messages
 from app.ai.llm.dialect import resolve_dialect
@@ -21,6 +23,7 @@ from app.domains.study.blocks import block_prompt
 from app.domains.study.builtin_skills import (
     build_multi_skill_directive,
     get_skill_spec,
+    resolve_skill_alias,
     resolve_skills_primary_route,
 )
 from app.domains.study.grill_engine import (
@@ -344,20 +347,28 @@ def build_skill_turn_prompt(
     skill_override_text: str | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]] | None]:
     """Assemble production-faithful `(system_prompt, messages, openai_tools)` for a Skill case."""
+    ensure_plugins_bootstrapped()
     lang_raw = str(case.get("language") or "zh-CN")
     language = "en" if lang_raw.lower().startswith("en") else "zh-CN"
-    spec = get_skill_spec(skill_id)
-    role, action, panel_intent = resolve_skills_primary_route([skill_id])
+    fixture = case.get("fixture") if isinstance(case.get("fixture"), Mapping) else {}
+    pack_id = str(case.get("pack_id") or fixture.get("pack_id") or "ai-engineering")
+    pack_contract = resolve_pack_contract(pack_id, industry_key=str(fixture.get("industry") or "") or None)
+    pack_allows_code = True if pack_contract is None else bool(pack_contract.ui_capabilities.repo_scan)
+
+    canonical_id, alias_params = resolve_skill_alias(skill_id, pack_id=pack_id)
+    effective_skill_id = canonical_id or skill_id
+    spec = get_skill_spec(effective_skill_id, pack_id=pack_id)
+    role, action, panel_intent = resolve_skills_primary_route([effective_skill_id], pack_id=pack_id)
     role = role or "coach"
     action = action or "explain"
 
     question = str(case.get("input") or "")
-    fixture = case.get("fixture") if isinstance(case.get("fixture"), Mapping) else {}
     has_bound_project = bool(fixture.get("project_dossier") or fixture.get("code_files"))
-    skill_params = case.get("skill_params") if isinstance(case.get("skill_params"), Mapping) else None
+    raw_params = case.get("skill_params") if isinstance(case.get("skill_params"), Mapping) else {}
+    skill_params: dict[str, Any] | None = {**alias_params, **{str(k): v for k, v in raw_params.items()}} or None
 
     grill_state: dict[str, Any] | None = None
-    if skill_id == "grill":
+    if effective_skill_id == "grill":
         existing_grill = fixture.get("grill_state") if isinstance(fixture.get("grill_state"), Mapping) else None
         grill_state = advance_grill_session_state(
             dict(existing_grill) if existing_grill else None,
@@ -370,22 +381,25 @@ def build_skill_turn_prompt(
             project_stack=" ".join(str(x) for x in ((fixture.get("project_dossier") or {}).get("stack") or [])),
             target_role=str(fixture.get("target_role") or "AI Agent / 后端工程师"),
             industry=str(fixture.get("industry") or ""),
+            pack_id=pack_id,
+            track_id=str(fixture.get("track_id") or "") or None,
         )
 
     turn_stub: dict[str, Any] = {
         "action": action,
         "question": question,
-        "coach": {"active_skills": [skill_id], "active_skill": skill_id},
-        "active_skills": [skill_id],
+        "pack_id": pack_id,
+        "coach": {"active_skills": [effective_skill_id], "active_skill": effective_skill_id},
+        "active_skills": [effective_skill_id],
         "grill_state": grill_state,
         "project_id": 1 if has_bound_project else None,
         "has_bound_project": has_bound_project,
         "has_unarchived_projects": has_bound_project or bool(fixture.get("existing_projects")),
-        "project_relevant": has_bound_project or (skill_id == "profile"),
+        "project_relevant": has_bound_project or (effective_skill_id in ("repo", "review")),
         "context": {},
     }
     tool_flags = {
-        "include_project_tools": has_bound_project,
+        "include_project_tools": has_bound_project and pack_allows_code,
         "include_visual_tools": True,
         "include_web_search_tools": bool(fixture.get("web_search_enabled")),
     }
@@ -409,15 +423,22 @@ def build_skill_turn_prompt(
 
     if skill_override_text is not None:
         skill_directive = skill_override_text.strip()
-    elif skill_id == "grill" and grill_state:
+    elif effective_skill_id == "grill" and grill_state:
         skill_directive = build_grill_turn_directive(
             grill_state,
             has_project_evidence=has_bound_project,
             import_staging=fixture.get("import_staging") if isinstance(fixture.get("import_staging"), dict) else None,
             language=language,
+            allow_code_tools=pack_allows_code,
         )
     else:
-        skill_directive = build_multi_skill_directive([skill_id], {skill_id: skill_params} if skill_params else None, None, language)
+        skill_directive = build_multi_skill_directive(
+            [effective_skill_id],
+            {effective_skill_id: skill_params} if skill_params else None,
+            None,
+            language,
+            pack_id=pack_id,
+        )
 
     # Production tools prompt alignment
     tools_guidance = agent_tools_prompt(
@@ -459,12 +480,13 @@ def build_skill_turn_prompt(
     messages.append({"role": "user", "content": question})
 
     # Constant generic tool schemas pinned per session
-    allow_tools = (action not in ("interview", "interview_question", "notes")) or (skill_id in ("grill", "mock"))
+    allow_tools = (action not in ("interview", "interview_question", "notes")) or (effective_skill_id == "grill")
     openai_tools: list[dict[str, Any]] | None = None
     if allow_tools:
         openai_tools = get_study_chat_native_tools(
             include_project_tools=tool_flags["include_project_tools"],
             include_web_search_tools=tool_flags["include_web_search_tools"],
+            pack=pack_contract,
         )
         if not openai_tools:
             openai_tools = None
@@ -606,9 +628,11 @@ async def run_nl_trigger_sut(
     text = str(case.get("input") or "").strip()
     pred = None
     if text.startswith("/"):
+        ensure_plugins_bootstrapped()
         cmd = text[1:].split()[0].lower()
-        if get_skill_spec(cmd) is not None:
-            pred = cmd
+        canonical, _ = resolve_skill_alias(cmd)
+        if canonical is not None:
+            pred = canonical
     return {
         "predicted_skill": pred,
         "triggered": pred is not None,

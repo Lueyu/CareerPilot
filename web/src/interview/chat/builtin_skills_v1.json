@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
   "leading_slash_token_pattern": "^/([a-z][a-z0-9_-]{1,24})(?=\\s|$)",
   "role_priority": {
     "interviewer": 4,
@@ -10,9 +10,63 @@
     "coach": 1
   },
   "incompatible_skills": {
-    "mock": ["grill", "exam", "plan", "profile", "jd"],
-    "grill": ["mock", "exam"],
-    "exam": ["mock", "grill"]
+    "grill": ["exam"],
+    "exam": ["grill", "mock"],
+    "mock": ["exam", "plan", "profile", "jd"]
+  },
+  "legacy_skill_aliases": {
+    "mock": {
+      "target": "grill",
+      "fallback": "grill",
+      "params": {
+        "mode": "mock"
+      }
+    },
+    "star": {
+      "target": "review",
+      "fallback": "review",
+      "params": {
+        "mode": "star"
+      }
+    },
+    "feynman": {
+      "target": "review",
+      "fallback": "review",
+      "params": {
+        "mode": "feynman"
+      }
+    },
+    "postmortem": {
+      "target": "review",
+      "fallback": "review",
+      "params": {
+        "mode": "postmortem"
+      }
+    },
+    "drill": {
+      "target": "review",
+      "fallback": "review",
+      "params": {
+        "mode": "drill"
+      }
+    },
+    "jd": {
+      "target": "plan",
+      "fallback": "plan",
+      "params": {
+        "mode": "jd"
+      }
+    },
+    "profile": {
+      "target": "repo",
+      "fallback": "grill",
+      "params": {}
+    },
+    "sysdesign": {
+      "target": "sysdesign",
+      "fallback": "review",
+      "params": {}
+    }
   },
   "folder_filter": {
     "ignored_dirs": [

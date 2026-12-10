@@ -266,6 +266,7 @@ def get_agent_openai_tools(
     include_project_import_tools: bool = False,
     include_web_search_tools: bool = False,
     include_config_tools: bool = True,
+    pack: PackContract | None = None,
 ) -> list[dict[str, Any]]:
     del (
         include_proposal_tools,
@@ -286,7 +287,7 @@ def get_agent_openai_tools(
         web_search_enabled=bool(include_web_search_tools),
         bound_project_id=1 if include_project_tools else None,
     )
-    tools = ToolsetComposer().compose(runtime)
+    tools = ToolsetComposer().compose(runtime, pack=pack)
     if include_deep_dive_subagent and include_project_tools:
         sub_mod = importlib.import_module("app.ai.harness.subagents.project_deep_dive")
         tools.append(sub_mod.PROJECT_DEEP_DIVE_TOOL_SPEC.to_openai_schema())
@@ -310,6 +311,7 @@ def get_study_chat_native_tools(
     include_project_import_tools: bool = False,
     include_web_search_tools: bool = False,
     include_config_tools: bool = True,
+    pack: PackContract | None = None,
 ) -> list[dict[str, Any]]:
     """Return constant ordered OpenAI tool list composed by `ToolsetComposer`."""
     del include_visual_tools, include_niche_visual_tools
@@ -328,6 +330,7 @@ def get_study_chat_native_tools(
         include_project_import_tools=include_project_import_tools,
         include_web_search_tools=include_web_search_tools,
         include_config_tools=include_config_tools,
+        pack=pack,
     )
 
 

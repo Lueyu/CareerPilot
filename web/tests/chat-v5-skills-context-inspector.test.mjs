@@ -124,17 +124,18 @@ const MODELS_REGISTRY_FIXTURE = {
 // 1. All 11 Built-in Skills, /grill Quick Params, & Payload Wiring
 // ============================================================================
 
-test("All 11 built-in skills render in bar launcher with zero clutter, mount /grill quick-params, and wire active_skill/skill_params/model_id", async () => {
-  assert.equal(BUILTIN_SKILLS.length, 11);
+test("All 5 Core built-in skills render in bar launcher with zero clutter, mount /grill quick-params, and wire active_skill/skill_params/model_id", async () => {
+  assert.equal(BUILTIN_SKILLS.length, 5);
   assert.deepEqual(
     BUILTIN_SKILLS.map((s) => s.id),
-    ["mock", "grill", "exam", "sysdesign", "star", "feynman", "postmortem", "drill", "plan", "profile", "jd"],
+    ["exam", "grill", "mianjing", "review", "plan"],
   );
   assert.deepEqual(
     FEATURED_EMPTY_SKILLS.map((s) => s.id),
-    ["mock", "grill", "exam", "plan"],
+    ["grill", "exam", "mianjing", "plan"],
   );
   assert.equal(getBuiltinSkill("/GRILL")?.id, "grill");
+  assert.equal(getBuiltinSkill("/star")?.id, "review");
   assert.deepEqual(matchPressureIntent("调整面试官压力挡位"), { open_widget: true });
   assert.deepEqual(matchPressureIntent("把面试官压力调成高压追问"), {
     open_widget: true,
@@ -171,12 +172,12 @@ test("All 11 built-in skills render in bar launcher with zero clutter, mount /gr
       await new Promise((r) => setTimeout(r, 25));
     });
 
-    // Open [/ 技能] launcher -> all 11 built-in skills, zero .ia-minimal-secondary-row
+    // Open [/ 技能] launcher -> all 5 Core skills, zero .ia-minimal-secondary-row
     await act(async () => {
       view.root.findByProps({ "data-testid": "composer-skills-trigger" }).props.onClick();
     });
     const popover = view.root.findByProps({ "data-testid": "composer-trigger-popover" });
-    assert.equal(popover.findAllByProps({ role: "option" }).length, 11);
+    assert.equal(popover.findAllByProps({ role: "option" }).length, 5);
     assert.equal(
       popover.findAll((n) => String(n.props?.className ?? "").includes("ia-minimal-secondary-row")).length,
       0,
@@ -207,7 +208,7 @@ test("All 11 built-in skills render in bar launcher with zero clutter, mount /gr
 
     assert.equal(postedMessages.length, 1);
     assert.equal(postedMessages[0].active_skill, "grill");
-    assert.deepEqual(postedMessages[0].skill_params, { target: "design", intensity: "devil" });
+    assert.deepEqual(postedMessages[0].skill_params, { mode: "grill", target: "design", intensity: "devil" });
     assert.equal(postedMessages[0].model_id, "gemini::gemini-2.5-pro");
   } finally {
     if (view) await act(async () => view.unmount());
@@ -318,7 +319,7 @@ test("Add Context reflects live multimodal status bar, offers local docs/folder/
     });
     await act(async () => {
       view.root.findByProps({ "data-testid": "composer-tool-grill" }).props.onClick();
-      view.root.findByProps({ "data-testid": "composer-tool-star" }).props.onClick();
+      view.root.findByProps({ "data-testid": "composer-tool-review" }).props.onClick();
     });
     await act(async () => {
       view.root.findByProps({ "aria-label": "聊天输入" }).props.onChange({ target: { value: "拷打 InterviewBuddy 并精修回答" } });
@@ -330,7 +331,7 @@ test("Add Context reflects live multimodal status bar, offers local docs/folder/
 
     assert.equal(posted.length, 1);
     assert.equal(posted[0].model_id, "deepseek::deepseek-chat");
-    assert.deepEqual(posted[0].active_skills, ["grill", "star"]);
+    assert.deepEqual(posted[0].active_skills, ["grill", "review"]);
 
     // Attaching an image while text-only DeepSeek model is active emits inline vision warning
     const imgFile = new File(["fake-png"], "diagram.png", { type: "image/png" });
@@ -686,11 +687,56 @@ test("ChatWorkspace renders InlinePressureCard on pressure intent, InlineReferen
 test("Dynamic Empty-State Hero adapts between cold-start /profile CTA and personalized Live Prep Capsule, and intent_routing_v1.json remains untouched", async () => {
   const env = setupEnv();
 
-  // Cold-start workspace: zero projects, zero JD, zero tasks
+  // Cold-start workspace: zero projects, zero JD, zero tasks (with Pack repo skill injected)
   globalThis.fetch = async (url) => {
     const path = new URL(String(url), "http://localhost").pathname;
+    if (path.endsWith("/packs")) {
+      return Response.json({
+        default_pack_id: "ai-engineering",
+        packs: [
+          {
+            id: "ai-engineering",
+            version: "1.0.0",
+            name_zh: "AI Engineering",
+            name_en: "AI Engineering",
+            description_zh: "AI",
+            description_en: "AI",
+            industry_key: "tech_ai",
+            legacy_industry_aliases: [],
+            default_practical_format: "code",
+            is_default: true,
+            tracks: [],
+            allowed_tools: [],
+            workflows: [],
+            pack_skills: ["repo"],
+            skills: [
+              {
+                name: "repo",
+                title: "背景与项目扫描",
+                description: "Scan repository or resume",
+                command: "/repo",
+                tags: [],
+                pack_id: "ai-engineering",
+              },
+            ],
+            ui_capabilities: {
+              code_ide: true,
+              repo_scan: true,
+              docker_sandbox: true,
+              sandbox: true,
+              case_exhibit: false,
+              pptx_redaction: false,
+              voice_asr: true,
+              online_podcast: true,
+            },
+            project_dimensions: [],
+            settings_defaults: {},
+          },
+        ],
+      });
+    }
     if (path.endsWith("/dashboard")) {
-      return Response.json({ workspace: { target_role: "" }, stats: { evidence_total: 0 }, domains: [], today_tasks: [] });
+      return Response.json({ workspace: { target_role: "", pack_id: "ai-engineering" }, stats: { evidence_total: 0 }, domains: [], today_tasks: [] });
     }
     return Response.json({ items: [] });
   };

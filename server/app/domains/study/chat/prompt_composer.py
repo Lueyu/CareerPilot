@@ -20,20 +20,25 @@ def _pkg():
     return sys.modules[__package__]
 
 
-def _compact_skill_index_prompt(language: Locale) -> str:
+def _compact_skill_index_prompt(language: Locale, *, pack_id: str | None = None) -> str:
     """Return compact skill index (command + short description only, never full bodies)."""
     from app.ai.harness.registry import ensure_plugins_bootstrapped, get_harness_registry
     from app.domains.study.builtin_skills import SKILL_SPECS, get_skill_spec
 
     ensure_plugins_bootstrapped()
-    reg_skills = get_harness_registry().skills.all()
+    reg = get_harness_registry()
+    reg_skills = (
+        reg.skills.merged_entries(pack_id=pack_id, pack_registry=getattr(reg, "packs", None))
+        if hasattr(reg.skills, "merged_entries")
+        else reg.skills.all()
+    )
     is_en = language == "en"
     entries: list[tuple[str, str]] = []
     for sk in reg_skills:
         raw_cmd = (sk.command or sk.name or "").strip()
         cmd = raw_cmd if raw_cmd.startswith("/") else f"/{raw_cmd}"
         raw_desc = (sk.description or sk.title or "").strip().replace("\n", " ")
-        builtin_sp = get_skill_spec(sk.name)
+        builtin_sp = None if getattr(sk, "pack_id", None) else get_skill_spec(sk.name)
         if is_en and builtin_sp is not None and any("\u4e00" <= c <= "\u9fff" for c in raw_desc):
             desc = builtin_sp.description_en.strip().replace("\n", " ")
         elif not is_en and builtin_sp is not None and raw_desc.startswith("["):
@@ -111,37 +116,36 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
         pinned_action = action
         turn["pinned_prompt_action_to_save"] = pinned_action
 
+    from app.ai.packs import resolve_pack_contract as _resolve_pack_contract
+
+    pack_id = str(turn.get("pack_id") or context.get("pinned_pack_id") or "ai-engineering")
+    pack_contract = turn.get("pack_contract") or _resolve_pack_contract(pack_id)
+    trace["pack_id"] = pack_id
+    pack_allows_code = True if pack_contract is None else bool(pack_contract.ui_capabilities.repo_scan)
+
     pinned_flags = context.get("toolset_pinned_flags")
     if isinstance(pinned_flags, dict) and "code" in pinned_flags and "web" in pinned_flags:
-        has_code_pinned = bool(pinned_flags["code"])
+        has_code_pinned = bool(pinned_flags["code"]) and pack_allows_code
         web_pinned = bool(pinned_flags["web"])
     else:
         has_code_pinned = bool(
-            turn.get("has_ephemeral_code_upload")
-            or (project_id is not None)
-            or bool(turn.get("paired_devices"))
-        )
+            turn.get("has_ephemeral_code_upload") or (project_id is not None) or bool(turn.get("paired_devices"))
+        ) and pack_allows_code
         web_pinned = bool(turn.get("web_search_enabled"))
 
     base_tools_prompt = block_prompt(
-        pinned_action,
-        "",
-        sources,
-        language=language,
-        include_visual_tools=True,
-        include_project_tools=has_code_pinned,
-        include_web_search_tools=web_pinned,
-        omit_fence_instructions=True,
+        pinned_action, "", sources, language=language,
+        include_visual_tools=True, include_project_tools=has_code_pinned,
+        include_web_search_tools=web_pinned, omit_fence_instructions=True,
     )
-    prefix_parts = [
-        teaching_prompt(pinned_action, language),
-        generation_message("study_chat.context_contract", language),
-        base_tools_prompt,
-    ]
+    prefix_parts = [teaching_prompt(pinned_action, language), generation_message("study_chat.context_contract", language), base_tools_prompt]
+    pack_sys = (pack_contract.system_prompt_en if language == "en" else pack_contract.system_prompt_zh) if pack_contract is not None else ""
+    if pack_sys and pack_sys.strip():
+        prefix_parts.append(f'<domain_pack id="{pack_id}">\n{pack_sys.strip()}\n</domain_pack>')
     authored_agent_md = str(turn.get("authored_agent_md") or context.get("authored_agent_md") or "").strip()
     if authored_agent_md:
         prefix_parts.append(f"<workspace_agent_instructions>\n{authored_agent_md}\n</workspace_agent_instructions>")
-    skill_index = _compact_skill_index_prompt(language)
+    skill_index = _compact_skill_index_prompt(language, pack_id=pack_id)
     if skill_index:
         prefix_parts.append(skill_index)
     instruction = "\n".join(p for p in prefix_parts if p)
@@ -365,21 +369,15 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
         if grill_state and grill_state.get("active"):
             from app.domains.study.grill_engine import build_grill_turn_directive
 
-            skill_parts.append(
-                build_grill_turn_directive(
-                    grill_state,
-                    has_project_evidence=bool(project_id or turn.get("has_bound_project")),
-                    import_staging=import_staging if isinstance(import_staging, dict) else None,
-                    language=language,
-                )
-            )
+            skill_parts.append(build_grill_turn_directive(
+                grill_state, has_project_evidence=bool(project_id or turn.get("has_bound_project")),
+                import_staging=import_staging if isinstance(import_staging, dict) else None,
+                language=language, allow_code_tools=pack_allows_code,
+            ))
             request_data["grill_state"] = {
-                "target": grill_state.get("target"),
-                "intensity": grill_state.get("intensity"),
-                "rubric_pack_id": grill_state.get("rubric_pack_id"),
-                "current_stage_index": grill_state.get("current_stage_index"),
-                "round_in_stage": grill_state.get("round_in_stage"),
-                "stalled_this_turn": grill_state.get("stalled_this_turn"),
+                "target": grill_state.get("target"), "intensity": grill_state.get("intensity"),
+                "rubric_pack_id": grill_state.get("rubric_pack_id"), "current_stage_index": grill_state.get("current_stage_index"),
+                "round_in_stage": grill_state.get("round_in_stage"), "stalled_this_turn": grill_state.get("stalled_this_turn"),
                 "project_name": grill_state.get("project_name"),
             }
             trace["grill_state"] = grill_state
@@ -388,7 +386,7 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
                 non_grill_skills,
                 coach.get("skill_params_map") if isinstance(coach.get("skill_params_map"), dict) else None,
                 coach.get("skill_params") if isinstance(coach.get("skill_params"), dict) else None,
-                language,
+                language, pack_id=pack_id,
             )
             if extra_dir:
                 skill_parts.append(extra_dir)

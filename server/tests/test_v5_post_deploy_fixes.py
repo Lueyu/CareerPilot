@@ -97,9 +97,9 @@ def test_default_study_context_and_b7_sentence_boundary_salvage():
 
 
 def test_leading_slash_skills_compatibility_and_session_state_tool_flags():
-    # Leading consecutive commands only
+    # Leading consecutive commands only (legacy /star maps cleanly to review)
     sids, cleaned = parse_inline_slash_skills("/grill /star InterviewBuddy 项目架构")
-    assert sids == ["grill", "star"]
+    assert sids == ["grill", "review"]
     assert cleaned == "InterviewBuddy 项目架构"
 
     # Non-leading commands, paths, URLs must NOT trigger skills
@@ -107,16 +107,19 @@ def test_leading_slash_skills_compatibility_and_session_state_tool_flags():
     assert parse_inline_slash_skills("请对比 /mock 和 /grill 的区别") == ([], "请对比 /mock 和 /grill 的区别")
     assert parse_inline_slash_skills("参考 https://example.com/mock/api") == ([], "参考 https://example.com/mock/api")
 
-    # Mutual exclusion: mock + grill drops grill and records dropped_incompatible_skills
-    kept, dropped = normalize_compatible_skills(["mock", "grill", "star"])
-    assert kept == ["mock", "star"]
+    # Alias deduplication (/mock + /grill -> grill) and mutual exclusion (exam + grill)
+    kept_alias, dropped_alias = normalize_compatible_skills(["mock", "grill", "star"])
+    assert kept_alias == ["grill", "review"]
+    assert dropped_alias == []
+    kept, dropped = normalize_compatible_skills(["exam", "grill", "star"])
+    assert kept == ["exam", "review"]
     assert dropped == ["grill"]
 
     trace: dict = {}
-    coach: dict = {"active_skills": ["mock", "grill"], "trace": trace}
-    resolved_ids, decision = resolve_turn_skills(coach, "/exam 帮我准备面试")
-    assert resolved_ids == ["mock"]
-    assert set(trace["dropped_incompatible_skills"]) == {"grill", "exam"}
+    coach: dict = {"active_skills": ["exam", "grill"], "trace": trace}
+    resolved_ids, decision = resolve_turn_skills(coach, "/plan 帮我准备面试")
+    assert resolved_ids == ["exam", "plan"]
+    assert set(trace["dropped_incompatible_skills"]) == {"grill"}
     assert decision is not None and decision.tier_used == "explicit_skill"
 
     role, _action, _ = resolve_skills_primary_route(["star", "grill"])

@@ -1,5 +1,6 @@
 import type { MutableRefObject, RefObject } from "react";
 import {
+  BookOpen,
   Briefcase,
   Calendar,
   Check,
@@ -52,6 +53,10 @@ export function SkillIcon({
       return <FolderGit2 {...common} />;
     case "briefcase":
       return <Briefcase {...common} />;
+    case "book-open":
+      return <BookOpen {...common} />;
+    default:
+      return <Sparkles {...common} />;
   }
 }
 

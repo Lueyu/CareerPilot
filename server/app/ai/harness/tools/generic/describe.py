@@ -9,13 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.harness.tools.generic.errors import build_runtime_capabilities, resolve_harness_registry, teaching_error
 from app.ai.harness.tools.registry import AgentToolContext, AgentToolSpec, StrictToolArgs
 
-_VALID_SCOPES = ("all", "settings", "resources", "workflows", "skills", "visuals")
+_VALID_SCOPES = ("all", "settings", "resources", "workflows", "skills", "visuals", "packs")
 
 
 class DescribeCapabilitiesArgs(StrictToolArgs):
-    scope: Literal["all", "settings", "resources", "workflows", "skills", "visuals"] = Field(
+    scope: Literal["all", "settings", "resources", "workflows", "skills", "visuals", "packs"] = Field(
         default="all",
-        description="Capability category to inspect: all | settings | resources | workflows | skills | visuals.",
+        description="Capability category to inspect: all | settings | resources | workflows | skills | visuals | packs.",
     )
     query: str | None = Field(
         default=None,
@@ -38,6 +38,10 @@ async def describe_capabilities_tool(
         )
     reg = resolve_harness_registry()
     desc = reg.describe(scope=args.scope, query=args.query)
+    if ctx.pack_id and args.scope in ("all", "skills"):
+        packs_reg = getattr(reg, "packs", None)
+        if packs_reg is not None:
+            desc["skills"] = reg.skills.describe(args.query, pack_id=ctx.pack_id, pack_registry=packs_reg)
     rt = build_runtime_capabilities(ctx)
     return {
         "ok": True,
@@ -47,6 +51,7 @@ async def describe_capabilities_tool(
         "runtime": {
             "channel": ctx.channel,
             "is_demo": ctx.is_demo,
+            "pack_id": ctx.pack_id,
             "session_write_mode": rt.session_write_mode,
             "paired_devices": list(rt.paired_devices),
             "web_search_enabled": rt.web_search_enabled,

@@ -22,7 +22,18 @@ from app.models import (
     StudySession,
     Workspace,
 )
-from app.domains.bank.taxonomy import INDUSTRIES, SENIORITY_LEVELS, ensure_workspace_skills, get_industry_meta, normalize_industry_key, serialize_workspace_skills, sync_workspace_skills_from_profile
+from app.ai.harness.registry import get_harness_registry
+from app.ai.packs import industry_key_for_pack, pack_id_for_industry, resolve_pack_id_for_workspace
+from app.api.v1.packs import serialize_pack_summary
+from app.domains.bank.taxonomy import (
+    SENIORITY_LEVELS,
+    ensure_workspace_skills,
+    get_industries,
+    get_industry_meta,
+    normalize_industry_key,
+    serialize_workspace_skills,
+    sync_workspace_skills_from_profile,
+)
 from app.ai.llm.adapter import get_workspace_llm_config
 from app.ai.llm.presets import detect_preset_id, serialize_presets
 from app.platform.auth.local_credentials import AuthenticatedPrincipal
@@ -141,7 +152,27 @@ async def _build_state_payload(
 
     ws_skills = await ensure_workspace_skills(session, ws)
     starter_items = await list_starter_pack_items(session, ws.id)
-    industry_meta = get_industry_meta(ws.industry_key)
+    packs_reg = get_harness_registry().packs
+    if not packs_reg.all():
+        packs_reg.load_default_packs()
+    active_pack_id = resolve_pack_id_for_workspace(ws, registry=packs_reg)
+    loaded_pack = packs_reg.get_loaded(active_pack_id)
+    industry_meta = get_industry_meta(ws.industry_key or industry_key_for_pack(active_pack_id, registry=packs_reg))
+    industries_list = list(get_industries())
+    ui_capabilities = (
+        loaded_pack.manifest.ui_capabilities.model_dump()
+        if loaded_pack is not None
+        else {
+            "code_ide": bool(industry_meta["show_repo_connector"]),
+            "repo_scan": bool(industry_meta["show_repo_connector"]),
+            "docker_sandbox": bool(industry_meta["show_repo_connector"]),
+            "sandbox": bool(industry_meta["show_repo_connector"]),
+            "case_exhibit": not bool(industry_meta["show_repo_connector"]),
+            "pptx_redaction": not bool(industry_meta["show_repo_connector"]),
+            "voice_asr": True,
+            "online_podcast": True,
+        }
+    )
     starter_status = str(ob.get("starter_pack_status") or ("ready" if starter_items else "idle"))
     if starter_items:
         starter_status = "ready"
@@ -189,9 +220,11 @@ async def _build_state_payload(
             "id": ws.id,
             "slug": ws.slug,
             "name": ws.name,
+            "pack_id": active_pack_id,
             "industry_key": industry_meta["key"],
             "default_practical_format": industry_meta["default_practical_format"],
             "show_repo_connector": industry_meta["show_repo_connector"],
+            "ui_capabilities": ui_capabilities,
             "target_role": ws.target_role,
             "target_level": ws.target_level,
             "custom_level_label": ob.get("custom_level_label"),
@@ -199,7 +232,8 @@ async def _build_state_payload(
             "has_existing_profile": bool(session_count > 0 or exam_count > 0 or (ws.target_role or "").strip()),
         },
         "workspace_skills": serialize_workspace_skills(ws_skills),
-        "industries": list(INDUSTRIES),
+        "industries": industries_list,
+        "packs": [serialize_pack_summary(p) for p in packs_reg.all()],
         "seniority_levels": list(SENIORITY_LEVELS),
         "llm": {
             "configured": llm_ready,
@@ -235,6 +269,7 @@ class OnboardingPatchBody(BaseModel):
         "replay_tour",
         "reset_all",
     ]
+    pack_id: str | None = Field(default=None, max_length=64)
     industry_key: str | None = Field(default=None, max_length=48)
     target_role: str | None = Field(default=None, max_length=160)
     target_level: str | None = Field(default=None, max_length=32)
@@ -269,8 +304,17 @@ async def patch_onboarding_state(
     now = _iso_now()
 
     if body.action == "save_profile":
-        if body.industry_key is not None and body.industry_key.strip():
+        packs_reg = get_harness_registry().packs
+        if not packs_reg.all():
+            packs_reg.load_default_packs()
+        if body.pack_id is not None and body.pack_id.strip():
+            clean_pack_id = body.pack_id.strip()
+            ws.pack_id = clean_pack_id
+            synced_industry = body.industry_key.strip() if (body.industry_key and body.industry_key.strip()) else industry_key_for_pack(clean_pack_id, registry=packs_reg)
+            ws.industry_key = normalize_industry_key(synced_industry)
+        elif body.industry_key is not None and body.industry_key.strip():
             ws.industry_key = normalize_industry_key(body.industry_key)
+            ws.pack_id = pack_id_for_industry(ws.industry_key, registry=packs_reg)
         if body.target_role is not None and body.target_role.strip():
             ws.target_role = body.target_role.strip()[:160]
         if body.target_level is not None and body.target_level.strip():
