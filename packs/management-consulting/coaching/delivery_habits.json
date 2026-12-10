@@ -1,0 +1,45 @@
+{
+  "version": "1.0.0",
+  "habits": [
+    {
+      "id": "no_top_down_conclusion",
+      "title_zh": "无顶层结论",
+      "title_en": "Missing Top-Down Conclusion",
+      "detect_rule_zh": "开场汇报、Case Synthesis 或建议收口时前 2 句（语音前 30 秒 / 文字前 80 字）未给出拍板建议或核心假设，先流水账交代调研过程。",
+      "applies_to": ["case_answer", "synthesis", "behavioral"],
+      "fix_hint_zh": "第一句话必须用决策动词亮明建议（建议选 A / 暂缓 B），随后用 2–3 条量化论据支撑并附兜底风险。"
+    },
+    {
+      "id": "non_mece_or_template_framework",
+      "title_zh": "框架不 MECE 或套模板",
+      "title_en": "Non-MECE or Cookie-Cutter Framework",
+      "detect_rule_zh": "拆解商业问题时各分支存在交叉重叠或遗漏核心驱动因子，或者生硬背诵 4P/波特五力/盈利公式而未贴合题目具体商业模式与已知约束。",
+      "applies_to": ["case_answer", "issue_tree"],
+      "fix_hint_zh": "紧扣题目目标函数先写互斥穷举树（如 堂食 vs 外卖 双渠道单杯经济），并直接标出最高优先排查分支。"
+    },
+    {
+      "id": "silent_mental_math",
+      "title_zh": "心算不出声",
+      "title_en": "Silent Mental Math",
+      "detect_rule_zh": "Sizing 或 Exhibit 定量计算时沉默超 8 秒或只报最终数字不念算式与量级单位，导致面试官无法跟踪推演过程。",
+      "applies_to": ["quant_exhibit", "case_answer"],
+      "fix_hint_zh": "边算边结构化出声：“先列算式 A×B÷C → 逐项带入量级（万/亿）→ 给出结论及敏感性边界”。"
+    },
+    {
+      "id": "pei_team_credit_blur",
+      "title_zh": "PEI 混谈团队功劳",
+      "title_en": "PEI Team Credit Blur",
+      "detect_rule_zh": "PEI 领导力与冲突解决故事中用“我们团队/项目组一致认为”替代个人判断、冲突对齐动作与一手取证过程。",
+      "applies_to": ["behavioral", "pei"],
+      "fix_hint_zh": "聚焦“对方具体诉求冲突是什么、我个人做了哪 2 个破局动作、对方态度如何转折”。"
+    },
+    {
+      "id": "chart_read_missing_so_what",
+      "title_zh": "读图表缺 So What",
+      "title_en": "Exhibit Read Without So What",
+      "detect_rule_zh": "读 Exhibit 图表时只机械复述行列表面数字或最高/最低值，未提炼异常拐点背后的商业含义（So What）与下一步排查假设。",
+      "applies_to": ["quant_exhibit", "case_answer"],
+      "fix_hint_zh": "按“异常数据拐点 + 背后商业因果（So What）+ 下一步要验证哪条分支”三段式读表。"
+    }
+  ]
+}

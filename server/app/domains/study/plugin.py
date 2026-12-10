@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
+from pydantic import Field
 from app.ai.harness.contracts import (
     CapabilityPlugin,
     OpSpec,
@@ -12,6 +13,8 @@ from app.ai.harness.contracts import (
     VisualKindSpec,
     WorkflowSpec,
 )
+from app.models import Workspace
+from app.platform.runtime.profile import get_profile_defaults
 from app.domains.study.case_workflow import CASE_WORKFLOW_SPEC
 from app.domains.study.plugin_helpers import (
     EmptyWorkflowArgs,
@@ -131,6 +134,56 @@ async def _grill_exit(s: Any, c: Any, p: Any) -> dict[str, Any]:
     return await grill_wf_action("exit", s, c, p)
 
 
+DEFAULT_VOICE_DAILY_MOCK_LIMIT = 2
+VoiceDailyMockLimitValue = Annotated[int, Field(ge=1, le=50)]
+
+
+async def get_voice_daily_mock_limit(session: Any, ctx: Any) -> int:
+    ws = await session.get(Workspace, int(getattr(ctx, "workspace_id")))
+    prefs = ws.preferences if ws is not None and isinstance(ws.preferences, dict) else {}
+    voice_cfg = prefs.get("voice") if isinstance(prefs.get("voice"), dict) else {}
+    raw = voice_cfg.get("daily_mock_limit")
+    if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 50:
+        return raw
+    return DEFAULT_VOICE_DAILY_MOCK_LIMIT
+
+
+async def set_voice_daily_mock_limit(session: Any, ctx: Any, value: Any) -> dict[str, Any]:
+    if isinstance(value, bool):
+        raise ValueError("voice.daily_mock_limit 必须为 1..50 的整数。")
+    try:
+        limit = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("voice.daily_mock_limit 必须为 1..50 的整数。") from exc
+    if not (1 <= limit <= 50):
+        raise ValueError("voice.daily_mock_limit 须在 1 到 50 之间。")
+    ws = await session.get(Workspace, int(getattr(ctx, "workspace_id")))
+    if ws is None:
+        raise ValueError("工作区不存在。")
+    prev = await get_voice_daily_mock_limit(session, ctx)
+    prefs = dict(ws.preferences or {}) if isinstance(ws.preferences, dict) else {}
+    voice_cfg = dict(prefs.get("voice") or {}) if isinstance(prefs.get("voice"), dict) else {}
+    voice_cfg["daily_mock_limit"] = limit
+    prefs["voice"] = voice_cfg
+    ws.preferences = prefs
+    await session.flush()
+    topology = get_profile_defaults().topology
+    return {
+        "ok": True,
+        "before": prev,
+        "after": limit,
+        "value": limit,
+        "policy": {
+            "platform_quota_default": DEFAULT_VOICE_DAILY_MOCK_LIMIT,
+            "byok_unlimited": True,
+            "self_hosted_unlimited": True,
+            "topology": topology,
+        },
+        "summary": f"已将每日语音模拟面试平台额度上限设为 {limit} 场（BYOK 与 self_hosted 默认不限）。",
+        "client_effects": [{"type": "refresh_context"}],
+    }
+
+
 STUDY_PLUGIN = CapabilityPlugin(
     id="study",
     description="Study session controls, notes, learning plan tasks, workflows (mock/grill/import), 5 core skills, and visuals.",
@@ -192,6 +245,20 @@ STUDY_PLUGIN = CapabilityPlugin(
             readonly=True,
             ui_navigate="/competency",
             synonyms=("证据覆盖度", "实证覆盖率", "evidence coverage"),
+        ),
+        SettingSpec(
+            path="voice.daily_mock_limit",
+            scope="workspace",
+            value_model=VoiceDailyMockLimitValue,
+            description=(
+                "平台额度用户每日语音模拟面试场次上限（整数 1..50，默认 2）；"
+                "BYOK 用户与 self_hosted 部署模式默认不限（unlimited）。"
+            ),
+            risk="T1",
+            getter=get_voice_daily_mock_limit,
+            setter=set_voice_daily_mock_limit,
+            ui_navigate="/settings",
+            synonyms=("每日语音模拟面上限", "语音模拟面配额", "daily mock limit", "voice quota", "BYOK", "self_hosted"),
         ),
     ),
     resources=(

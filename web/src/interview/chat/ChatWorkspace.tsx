@@ -105,6 +105,13 @@ import { MessageFeedbackBar } from "./MessageFeedbackBar";
 import { setLastActiveTraceId } from "../../api/feedback";
 import { ExamReviewPane, type ExamReviewAskPayload } from "../exam/ExamReviewPane";
 import { HoldToTalkButton } from "../voice/HoldToTalkButton";
+import { useSentenceTts } from "../voice/useSentenceTts";
+import {
+  VoiceCallPod,
+  type VoiceCallPodExhibit,
+  type VoiceMockCheckpoint,
+} from "../voice/VoiceCallPod";
+import "../voice/voice.css";
 import {
   trackReportChatBounce,
   trackReportQuestionAsk,
@@ -456,6 +463,19 @@ function Conversation({
   const [boundExamTitle, setBoundExamTitle] = useState<string>("");
   const [splitDismissed, setSplitDismissed] = useState<boolean>(false);
   const [mobileSplitTab, setMobileSplitTab] = useState<"report" | "chat">("report");
+  const [voiceCallOpen, setVoiceCallOpen] = useState<boolean>(false);
+  const [speakingMessageId, setSpeakingMessageId] = useState<number | null>(null);
+  const chatTts = useSentenceTts({ speed: pressure === "stress" ? 1.12 : 1.0 });
+  const wasChatSpeakingRef = useRef(false);
+
+  useEffect(() => {
+    if (chatTts.state.speaking) {
+      wasChatSpeakingRef.current = true;
+    } else if (wasChatSpeakingRef.current) {
+      wasChatSpeakingRef.current = false;
+      setSpeakingMessageId(null);
+    }
+  }, [chatTts.state.speaking]);
 
   const {
     tasks: allWorkspaceTasks,
@@ -2051,6 +2071,72 @@ function Conversation({
     }
   }
 
+  function handleToggleMessageTts(messageId: number, spokenText: string) {
+    if (speakingMessageId === messageId) {
+      wasChatSpeakingRef.current = false;
+      chatTts.bargeInStop();
+      setSpeakingMessageId(null);
+      return;
+    }
+    wasChatSpeakingRef.current = false;
+    chatTts.unlockAudio();
+    setSpeakingMessageId(messageId);
+    void chatTts.speakOnce(spokenText);
+  }
+
+  const latestAssistantMsg = [...messages].reverse().find((m) => m.role === "assistant");
+  const rawExhibitBlock = [...(latestAssistantMsg?.blocks ?? [])]
+    .reverse()
+    .find((b) => b.type === "table" || b.type === "chart" || b.type === "code_block");
+  const latestVoiceExhibit: VoiceCallPodExhibit | null = rawExhibitBlock
+    ? ({
+        type: rawExhibitBlock.type,
+        title: rawExhibitBlock.title,
+        summary: rawExhibitBlock.summary,
+        ...(rawExhibitBlock as unknown as Record<string, unknown>),
+      } as VoiceCallPodExhibit)
+    : null;
+
+  async function handleSendVoicePodTranscript(transcript: string) {
+    const clean = transcript.trim();
+    if (!clean || unavailable || generating) return;
+    if (run?.id === "mock" && run.status === "running") {
+      await sendMessage(clean, "interviewer", {
+        modelId: selectedModel?.id,
+        mock: { run, purpose: "mock_answer" },
+      });
+      return;
+    }
+    await sendMessage(clean, "interviewer", { modelId: selectedModel?.id });
+  }
+
+  function handleVoicePodStuck() {
+    if (unavailable || generating) return;
+    const hintPrompt = english
+      ? "I'm stuck. Give me a non-spoiler thinking hint without revealing the final answer."
+      : "我卡住了，请给我一条不剧透结论的思考提示。";
+    if (run?.id === "mock" && run.status === "running") {
+      void sendMessage(hintPrompt, "interviewer", {
+        modelId: selectedModel?.id,
+        mock: { run, purpose: "mock_answer" },
+      });
+      return;
+    }
+    void sendMessage(hintPrompt, "interviewer", { modelId: selectedModel?.id });
+  }
+
+  function handleVoicePodFinish() {
+    setVoiceCallOpen(false);
+    if (run?.id === "mock" && run.status === "running") {
+      void updateWorkflow({ operation: "converge" });
+    }
+  }
+
+  function handleSaveVoiceCheckpoint(checkpoint: VoiceMockCheckpoint) {
+    if (!sessionId) return;
+    void api.patch(sessionPath(sessionId), { voice_mock: checkpoint }).catch(() => {});
+  }
+
   const isSplitExamOpen = Boolean(activeReportId);
 
   return (
@@ -2150,6 +2236,14 @@ function Conversation({
               {!isMinimalEmpty && (
                 <header className="ia-chat-heading ia-chat-heading--minimal">
                   <h1>{session?.title || t("interview.heading")}</h1>
+                  <button
+                    type="button"
+                    className="cp-voice-pod-launch-btn"
+                    data-testid="open-voice-call-pod-btn"
+                    onClick={() => setVoiceCallOpen(true)}
+                  >
+                    <span>🎙️ {label("语音通话舱", "Voice Call")}</span>
+                  </button>
                 </header>
               )}
 
@@ -2362,6 +2456,14 @@ function Conversation({
                         </button>
                       ))}
                     </div>
+                    <button
+                      type="button"
+                      className="cp-voice-pod-launch-btn"
+                      data-testid="hero-voice-call-pod-btn"
+                      onClick={() => setVoiceCallOpen(true)}
+                    >
+                      <span>🎙️ {label("启动语音模拟面", "Start Voice Mock")}</span>
+                    </button>
                   </section>
                 );
               })()}
@@ -2828,6 +2930,24 @@ function Conversation({
                                   ? label("已复制", "Copied")
                                   : label("复制", "Copy")}
                               </span>
+                            </button>
+                          )}
+                          {text && message.status === "completed" && (
+                            <button
+                              type="button"
+                              className={`ia-minimal-action-btn cp-chat-tts-btn${speakingMessageId === message.id ? " is-speaking" : ""}`}
+                              data-testid={`message-tts-toggle-${message.id}`}
+                              aria-pressed={speakingMessageId === message.id}
+                              onClick={() => handleToggleMessageTts(message.id, text)}
+                            >
+                              <span>
+                                {speakingMessageId === message.id
+                                  ? label("⏹ 停止播报", "⏹ Stop")
+                                  : label("🔊 听口语要点", "🔊 Listen")}
+                              </span>
+                              {speakingMessageId === message.id && chatTts.state.degradedToBrowser && (
+                                <span className="cp-chat-tts-badge">{label("浏览器语音", "Browser TTS")}</span>
+                              )}
                             </button>
                           )}
                           {text && !message.workflow && message.status === "completed" && sessionId && (
@@ -3318,6 +3438,31 @@ function Conversation({
           }}
         />
       </div>
+      {voiceCallOpen && (
+        <VoiceCallPod
+          sessionId={sessionId}
+          pressure={pressure}
+          packId={activePack?.id}
+          packCapabilities={activePack?.ui_capabilities}
+          exhibit={latestVoiceExhibit}
+          interviewerText={
+            latestAssistantMsg
+              ? stripDsmlMarkup(
+                  latestAssistantMsg.content.split(/(?:^|\n)```study-blocks\s*(?:\n|$)/, 1)[0],
+                ).trim()
+              : ""
+          }
+          interviewerTurnId={latestAssistantMsg?.id ?? null}
+          interviewerStreaming={Boolean(generating)}
+          busy={busy || unavailable}
+          english={english}
+          onSendTranscript={handleSendVoicePodTranscript}
+          onStuck={handleVoicePodStuck}
+          onFinish={handleVoicePodFinish}
+          onClose={() => setVoiceCallOpen(false)}
+          onSaveCheckpoint={handleSaveVoiceCheckpoint}
+        />
+      )}
     </section>
   );
 }

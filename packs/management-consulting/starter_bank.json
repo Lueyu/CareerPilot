@@ -42,7 +42,47 @@
         "case_proposal",
         "profitability",
         "consulting_upgrade"
-      ]
+      ],
+      "exhibit": {
+        "type": "table",
+        "title": "Exhibit 1：华东区单店月均盈亏与渠道拆解对比表",
+        "summary": "对比去年同期与近 6 月单店月均收入、渠道占比、原材料、平台佣金及固定费用结构。",
+        "columns": ["指标（单店月均）", "去年同期（基期）", "近 6 月（本期）", "同比变化"],
+        "rows": [
+          ["门店数量（华东区）", "320 家", "320 家", "持平"],
+          ["月总出杯量", "10,000 杯", "12,500 杯", "+25.0%"],
+          ["堂食 / 外卖占比", "62% / 38%", "46% / 54%", "外卖 +16.0pct"],
+          ["加权实收客单价", "19.0 元", "16.5 元", "-2.5 元 (-13.2%)"],
+          ["单店月实收营收", "190,000 元", "206,250 元", "+16,250 元 (+8.6%)"],
+          ["原材料与包材成本", "50,000 元 (5.00元/杯)", "64,875 元 (5.19元/杯)", "+14,875 元"],
+          ["平台佣金及配送补贴", "10,450 元 (5.5%)", "20,625 元 (10.0%)", "+10,175 元 (+4.5pct)"],
+          ["门店固定人工与租金", "89,550 元", "89,550 元", "持平"],
+          ["单店月度净利润", "40,000 元", "31,200 元", "-8,800 元 (-22.0%)"]
+        ],
+        "highlight_row": 8,
+        "verdict": "以价换量拉高杯量 +25%，但客单降 2.5 元叠加外卖佣金补贴 +4.5pct 吞噬毛利，致单店净利同比下降 22.0%。"
+      },
+      "answer_key": {
+        "kind": "profitability_exhibit",
+        "base_revenue_cny": 190000,
+        "current_revenue_cny": 206250,
+        "base_cogs_cny": 50000,
+        "current_cogs_cny": 64875,
+        "base_platform_fee_cny": 10450,
+        "current_platform_fee_cny": 20625,
+        "fixed_cost_cny": 89550,
+        "base_net_profit_cny": 40000,
+        "current_net_profit_cny": 31200,
+        "profit_change_pct": -22.0,
+        "platform_fee_delta_pct": 4.5,
+        "required_checks": [
+          "10000 * 19.0 == 190000",
+          "12500 * 16.5 == 206250",
+          "190000 - 50000 - 10450 - 89550 == 40000",
+          "206250 - 64875 - 20625 - 89550 == 31200",
+          "(31200 - 40000) / 40000 == -0.22"
+        ]
+      }
     },
     {
       "short_code": "MC-CASE-02",
@@ -84,7 +124,37 @@
         "case_proposal",
         "market_entry",
         "consulting_upgrade"
-      ]
+      ],
+      "exhibit": {
+        "type": "table",
+        "title": "Exhibit 2：R 国市场进入方式单车经济与盈亏平衡测算表",
+        "summary": "整车进口（CBU）vs 本地散件组装（CKD）单台税负、毛利差与产线先期投入对比。",
+        "columns": ["测算维度", "整车进口 (CBU)", "本地 CKD 组装", "方案差额 (CKD - CBU)"],
+        "rows": [
+          ["终端心理锚定售价", "18.0 万元/台", "18.0 万元/台", "0"],
+          ["离岸车辆成本", "12.0 万元/台", "12.0 万元/台", "0"],
+          ["进口关税率", "40%", "5%", "-35pct"],
+          ["单台关税支出", "4.8 万元/台", "0.6 万元/台", "-4.2 万元/台"],
+          ["单台税前边际毛利", "1.2 万元/台", "5.4 万元/台", "+4.2 万元/台"],
+          ["先期产线改造 CapEx", "0 万元", "24,000 万元 (2.4亿元)", "+24,000 万元"]
+        ],
+        "highlight_row": 4,
+        "verdict": "CKD 单台关税节省 4.2 万元；覆盖 2.4 亿元产线改造的盈亏平衡销量 = 24,000 ÷ 4.2 ≈ 5,715 台。"
+      },
+      "answer_key": {
+        "kind": "breakeven_exhibit",
+        "cbu_tariff_wan": 4.8,
+        "ckd_tariff_wan": 0.6,
+        "tariff_saving_per_unit_wan": 4.2,
+        "capex_wan": 24000,
+        "breakeven_units": 5715,
+        "required_checks": [
+          "12.0 * 0.40 == 4.8",
+          "12.0 * 0.05 == 0.6",
+          "4.8 - 0.6 == 4.2",
+          "math.ceil(24000 / 4.2) == 5715"
+        ]
+      }
     },
     {
       "short_code": "MC-CASE-03",
@@ -121,7 +191,37 @@
         "spot_bug",
         "commercial_dd",
         "consulting_upgrade"
-      ]
+      ],
+      "exhibit": {
+        "type": "table",
+        "title": "Exhibit 3：拟收购口腔连锁标的《Adjusted EBITDA 核实表》（单位：万元）",
+        "summary": "对比买方尽调真实口径与卖方注水口径下的常态化 EBITDA 及 12x 估值差异。",
+        "columns": ["财务口径项目", "金额（万元）", "调整方向说明", "买方尽调判定"],
+        "rows": [
+          ["账面净利润 + 折旧摊销 + 税息", "4,000", "2,600 + 900 + 500", "账面基准 EBITDA"],
+          ["① 一次性高新区迁址补贴", "1,200", "卖方错误加回 (+1,200)", "不可持续，应扣减 (-1,200)"],
+          ["② 新开 15 家店首年亏损", "1,800", "卖方错误加回 (+1,800)", "扩张常态代价，不得加回 (0)"],
+          ["卖方宣称常态化 EBITDA", "7,000", "4,000 + 1,200 + 1,800", "按 12x 作价 8.4 亿元（虚高）"],
+          ["买方核实常态化 EBITDA", "2,800", "4,000 - 1,200", "按 12x 合理作价 3.36 亿元"]
+        ],
+        "highlight_row": 4,
+        "verdict": "卖方两项调整反向虚增 EBITDA 3,000 万元，剔除一次性补贴后真实常态化 EBITDA 仅 2,800 万元。"
+      },
+      "answer_key": {
+        "kind": "dd_valuation_exhibit",
+        "reported_ebitda_wan": 4000,
+        "seller_overstatement_wan": 3000,
+        "claimed_adjusted_ebitda_wan": 7000,
+        "normalized_ebitda_wan": 2800,
+        "multiple": 12,
+        "normalized_ev_yi": 3.36,
+        "required_checks": [
+          "2600 + 900 + 500 == 4000",
+          "4000 + 1200 + 1800 == 7000",
+          "4000 - 1200 == 2800",
+          "2800 * 12 / 10000 == 3.36"
+        ]
+      }
     },
     {
       "short_code": "MC-CASE-04",
@@ -209,7 +309,35 @@
         "fill_blank",
         "sizing",
         "consulting_upgrade"
-      ]
+      ],
+      "exhibit": {
+        "type": "table",
+        "title": "Exhibit 4：一线城市工作日通勤现磨咖啡 Market Sizing 漏斗表",
+        "summary": "自上而下人口基数、渗透率、消费频次与实付客单价漏斗参数。",
+        "columns": ["漏斗层级", "参数取值", "逐层推算公式", "本层结果"],
+        "rows": [
+          ["城市常住总人口", "2,000 万人", "基数", "2,000 万人"],
+          ["22–45 岁写字楼通勤占比", "35%", "2,000 万 × 35%", "700 万人"],
+          ["工作日现磨咖啡渗透率", "40%", "700 万 × 40%", "280 万人"],
+          ["年工作日人均总杯数", "0.6 杯/日 × 250 天", "280 万 × 150 杯", "4.2 亿杯/年"],
+          ["平均实付客单价与市场规模", "20 元/杯", "4.2 亿杯 × 20 元", "84 亿元/年"]
+        ],
+        "highlight_row": 4,
+        "verdict": "目标人群 700 万人，活跃饮用者 280 万人，年杯量 4.2 亿杯，年化市场规模 84 亿元。"
+      },
+      "answer_key": {
+        "kind": "market_sizing_exhibit",
+        "target_population_wan": 700,
+        "active_drinkers_wan": 280,
+        "annual_cups_yi": 4.2,
+        "annual_market_cny_yi": 84,
+        "required_checks": [
+          "2000 * 0.35 == 700",
+          "700 * 0.40 == 280",
+          "280 * 0.6 * 250 / 10000 == 4.2",
+          "4.2 * 20 == 84"
+        ]
+      }
     },
     {
       "short_code": "MC-CASE-06",
@@ -373,7 +501,34 @@
         "case_proposal",
         "growth",
         "tech_strategy_ba"
-      ]
+      ],
+      "exhibit": {
+        "type": "chart",
+        "title": "Exhibit 5：近两季度中视频社区新客激活与留存漏斗指标",
+        "summary": "日均新增稳定在 45 万，但首日消费时长与 7 日有效完播（Aha Moment）大幅下行拖累次留与 DAU。",
+        "data_origin": "teaching",
+        "chart_kind": "bar",
+        "unit": "% / 分钟",
+        "points": [
+          {"label": "前季首日消费时长(分)", "value": 28, "delta": "基期"},
+          {"label": "本季首日消费时长(分)", "value": 19, "delta": "-9分钟 (-32.1%)"},
+          {"label": "前季7日完播≥3条占比(%)", "value": 52, "delta": "Aha 基线"},
+          {"label": "本季7日完播≥3条占比(%)", "value": 39, "delta": "-13.0pct"}
+        ],
+        "footnote": "同期 DAU 停滞 3,200 万，日均新登保持 45 万，次日留存环比下滑 3.2pct。"
+      },
+      "answer_key": {
+        "kind": "ba_north_star_exhibit",
+        "dau_wan": 3200,
+        "daily_new_users_wan": 45,
+        "duration_drop_min": 9,
+        "activation_drop_pct": 13,
+        "retention_drop_pct": 3.2,
+        "required_checks": [
+          "28 - 19 == 9",
+          "52 - 39 == 13"
+        ]
+      }
     },
     {
       "short_code": "MC-BA-10",

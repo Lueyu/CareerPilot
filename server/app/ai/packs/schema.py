@@ -61,6 +61,133 @@ class PackTrackSpec(BaseModel):
         return clean
 
 
+class VoiceMockAgendaBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=64)
+    title_zh: str = Field(min_length=1, max_length=160)
+    title_en: str = Field(default="", max_length=160)
+    target_minutes: int = Field(ge=1, le=90)
+
+    @field_validator("id")
+    @classmethod
+    def _validate_block_id(cls, value: str) -> str:
+        clean = value.strip()
+        if not _SAFE_ID_RE.match(clean):
+            raise ValueError(f"Invalid agenda block id: {value!r}")
+        return clean
+
+
+class VoiceMockBlueprint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    duration_options_minutes: list[int] = Field(min_length=1, max_length=8)
+    default_duration_minutes: int = Field(ge=5, le=120)
+    min_questions: int = Field(ge=1, le=30)
+    per_question_probe_safety_cap: int = Field(ge=1, le=20)
+    safety_max_turns: int = Field(ge=1, le=100)
+    calibration_question_count: int = Field(ge=0, le=10)
+    supports_inline_exhibit: bool = False
+    agenda_blocks: list[VoiceMockAgendaBlock] = Field(min_length=1, max_length=12)
+
+    @field_validator("duration_options_minutes")
+    @classmethod
+    def _validate_durations(cls, opts: list[int]) -> list[int]:
+        out: list[int] = []
+        for val in opts:
+            if type(val) is not int or not (5 <= val <= 120):
+                raise ValueError(f"Invalid duration option (5..120 int required): {val!r}")
+            if val not in out:
+                out.append(val)
+        return out
+
+    @model_validator(mode="after")
+    def _validate_blueprint(self) -> "VoiceMockBlueprint":
+        if self.default_duration_minutes not in self.duration_options_minutes:
+            raise ValueError(
+                f"default_duration_minutes={self.default_duration_minutes} must be in {self.duration_options_minutes}"
+            )
+        seen: set[str] = set()
+        for blk in self.agenda_blocks:
+            if blk.id in seen:
+                raise ValueError(f"Duplicate agenda block id: {blk.id!r}")
+            seen.add(blk.id)
+        return self
+
+
+class DeliveryHabitSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=64)
+    title_zh: str = Field(min_length=1, max_length=160)
+    title_en: str = Field(default="", max_length=160)
+    detect_rule_zh: str = Field(min_length=1, max_length=600)
+    applies_to: list[str] = Field(min_length=1, max_length=12)
+    fix_hint_zh: str = Field(min_length=1, max_length=600)
+
+    @field_validator("id")
+    @classmethod
+    def _validate_habit_id(cls, value: str) -> str:
+        clean = value.strip()
+        if not _SAFE_ID_RE.match(clean):
+            raise ValueError(f"Invalid delivery habit id: {value!r}")
+        return clean
+
+    @field_validator("applies_to")
+    @classmethod
+    def _validate_applies_to(cls, scenes: list[str]) -> list[str]:
+        cleaned = [s.strip() for s in scenes if isinstance(s, str) and s.strip()]
+        if not cleaned:
+            raise ValueError("applies_to must contain at least one non-empty scenario key")
+        return list(dict.fromkeys(cleaned))
+
+
+class DeliveryHabitsFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: str = Field(default="1.0.0", min_length=1, max_length=32)
+    habits: list[DeliveryHabitSpec] = Field(min_length=1, max_length=24)
+
+    @model_validator(mode="after")
+    def _unique_habits(self) -> "DeliveryHabitsFile":
+        seen: set[str] = set()
+        for h in self.habits:
+            if h.id in seen:
+                raise ValueError(f"Duplicate delivery habit id: {h.id!r}")
+            seen.add(h.id)
+        return self
+
+
+def _validate_safe_rel_path(value: str) -> str:
+    clean = value.strip().replace("\\", "/")
+    if not clean or clean.startswith("/") or ".." in clean.split("/"):
+        raise ValueError(f"Unsafe relative coaching path: {value!r}")
+    return clean
+
+
+class TwinCoachingContract(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    primary_evidence_kinds: list[str] = Field(min_length=1, max_length=12)
+    delivery_habits_file: str = Field(min_length=1, max_length=200)
+    asr_hotwords_file: str = Field(min_length=1, max_length=200)
+    interviewer_reply_max_chars: int = Field(ge=40, le=600)
+    voice_mock_blueprint: VoiceMockBlueprint
+
+    @field_validator("primary_evidence_kinds")
+    @classmethod
+    def _clean_evidence_kinds(cls, kinds: list[str]) -> list[str]:
+        cleaned = [k.strip() for k in kinds if isinstance(k, str) and k.strip()]
+        if not cleaned:
+            raise ValueError("primary_evidence_kinds must not be empty")
+        return list(dict.fromkeys(cleaned))
+
+    @field_validator("delivery_habits_file", "asr_hotwords_file")
+    @classmethod
+    def _check_rel_path(cls, value: str) -> str:
+        return _validate_safe_rel_path(value)
+
+
 class PackManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -87,6 +214,7 @@ class PackManifest(BaseModel):
     allowed_resources: list[str] | None = None
     role_suggestions: list[dict[str, str]] = Field(default_factory=list)
     focus_directions: list[dict[str, str]] = Field(default_factory=list)
+    twin_coaching: TwinCoachingContract | None = None
 
     @field_validator("id")
     @classmethod
@@ -237,6 +365,31 @@ class PackStarterQuestionSpec(BaseModel):
     rubric: Any = None
     key_points: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
+    exhibit: dict[str, Any] | None = None
+    answer_key: dict[str, Any] | None = None
+
+    @field_validator("exhibit")
+    @classmethod
+    def _validate_exhibit(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        kind = str(value.get("type") or value.get("kind") or "").strip()
+        if kind not in ("table", "chart"):
+            raise ValueError(f"exhibit.type must be 'table' or 'chart', got {kind!r}")
+        if not str(value.get("title") or "").strip():
+            raise ValueError("exhibit requires non-empty title")
+        if kind == "table":
+            cols = value.get("columns")
+            rows = value.get("rows")
+            if not isinstance(cols, list) or len(cols) < 2 or not isinstance(rows, list) or not rows:
+                raise ValueError("table exhibit requires >=2 columns and >=1 row")
+            if any(not isinstance(r, list) or len(r) != len(cols) for r in rows):
+                raise ValueError("table exhibit row widths must match columns length")
+        else:
+            points = value.get("points")
+            if not isinstance(points, list) or not points:
+                raise ValueError("chart exhibit requires non-empty points list")
+        return value
 
 
 class PackStarterBankFile(BaseModel):
@@ -257,6 +410,8 @@ class LoadedPack:
     grill_trees: tuple[PackGrillTree, ...]
     starter_bank: PackStarterBankFile
     skills: dict[str, SkillIndexEntry] = field(default_factory=dict)
+    delivery_habits: DeliveryHabitsFile | None = None
+    asr_hotwords: tuple[str, ...] = ()
     contract: PackContract = field(init=False)
 
     def __post_init__(self) -> None:
@@ -286,6 +441,8 @@ class LoadedPack:
 
 
 __all__ = [
+    "DeliveryHabitSpec",
+    "DeliveryHabitsFile",
     "LoadedPack",
     "PackCompetenciesFile",
     "PackCompetencyDomain",
@@ -299,5 +456,8 @@ __all__ = [
     "PackTrackSpec",
     "PackUiCapabilities",
     "PackValidationError",
+    "TwinCoachingContract",
     "VALID_TIER_A_TOOL_NAMES",
+    "VoiceMockAgendaBlock",
+    "VoiceMockBlueprint",
 ]

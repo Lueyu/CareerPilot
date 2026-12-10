@@ -1,0 +1,45 @@
+{
+  "version": "1.0.0",
+  "habits": [
+    {
+      "id": "no_governing_thought",
+      "title_zh": "结论后置",
+      "title_en": "Buried Governing Conclusion",
+      "detect_rule_zh": "回答前 2 句（语音约前 30 秒 / 文字前 80 字）未给出核心架构结论、根因判断或主选型结论，直接陷入背景铺陈。",
+      "applies_to": ["project_intro", "sysdesign_answer", "tech_qa", "behavioral"],
+      "fix_hint_zh": "先用 1 句话亮出核心结论或架构决策，再按 2–3 个技术支点展开。"
+    },
+    {
+      "id": "we_instead_of_i",
+      "title_zh": "满口“我们”",
+      "title_en": "Team Credit Blur (We Instead of I)",
+      "detect_rule_zh": "描述核心模块设计、线上故障定位或关键重构时反复使用“我们做了/团队推进”，未明确交代个人独立决策边界与亲手实现的组件。",
+      "applies_to": ["project_intro", "behavioral"],
+      "fix_hint_zh": "把“我们”拆成“我主导了 X、拍板了 Y 取舍、亲手写了 Z 模块”，与上下游协作边界切分清楚。"
+    },
+    {
+      "id": "no_tradeoff_or_cost",
+      "title_zh": "不谈代价",
+      "title_en": "Missing Trade-offs & Cost",
+      "detect_rule_zh": "只罗列采用的新技术或方案优点（如引入缓存、异步队列、Cross-Encoder 重排），未说明引入的延迟、一致性窗口、复杂度或成本代价。",
+      "applies_to": ["project_intro", "sysdesign_answer", "tech_qa"],
+      "fix_hint_zh": "每讲一个选型都要补一句“为此付出的代价是 X，我们在 Y 边界内接受/兜底”。"
+    },
+    {
+      "id": "missing_quant_metrics",
+      "title_zh": "有数据不报",
+      "title_en": "Omitted Quantified Evidence",
+      "detect_rule_zh": "仅使用“明显提升、大幅降本、高并发”等定性形容词，未报出明确基线与改动后指标（如 P99 延迟、QPS、召回率、Token 成本、命中率）。",
+      "applies_to": ["project_intro", "sysdesign_answer", "behavioral"],
+      "fix_hint_zh": "用“优化前 X → 优化后 Y（样本规模/口径）”替换空洞形容词；若无实测数据则诚实标明口径边界。"
+    },
+    {
+      "id": "cave_under_probe",
+      "title_zh": "一被反问就改口",
+      "title_en": "Premature Pivot Under Pushback",
+      "detect_rule_zh": "面对面试官质疑或反例追问时未经分析就立刻否定自己原方案并顺从附和，没有先界定约束条件与适用边界。",
+      "applies_to": ["sysdesign_answer", "tech_qa", "project_intro"],
+      "fix_hint_zh": "先确认反问指向的新约束条件（如 QPS 放大 10 倍或强一致要求），说明原方案在旧约束下成立、在新约束下应如何演进。"
+    }
+  ]
+}
