@@ -40,6 +40,7 @@ from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.platform.workspace.authored_store import (
     AuthoredSecretRejectedError,
     AuthoredVersionConflictError,
+    ensure_no_authored_secrets,
     get_authored_store,
     validate_authored_path,
 )
@@ -551,56 +552,68 @@ async def put_authored_doc_endpoint(
     body: AuthoredPutBody,
     ws: Workspace = Depends(_authored_write_ws),
     session: AsyncSession = Depends(get_session),
-) -> dict[str, Any]:
-    from app.domains.config_control.audit import record_config_audit
+) -> Response:
+    from fastapi.responses import JSONResponse as _JSONResponse
+    from app.ai.harness.registry import ensure_plugins_bootstrapped
+    from app.ai.harness.tools import AgentToolContext
+    from app.ai.harness.tools.generic import ProposeResourceChangeArgs, propose_resource_change_tool
+    from app.domains.authoring.validators import AuthoringValidationError, validate_profile_doc_payload
 
     store = get_authored_store(session)
     try:
         norm = validate_authored_path(doc_path)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if norm.startswith(("skills/", "packs/", "profile_docs/")):
+    if norm.startswith(("skills/", "packs/")):
         raise HTTPException(
             status_code=403,
             detail={
                 "code": "WEB_HITL_APPROVAL_REQUIRED",
-                "message": "skills/*、packs/* 与 profile_docs/* 需经由 PolicyEngine 策略审批并在 Web 端批准。",
+                "message": "skills/* 与 packs/* 需经由聊天工作区创作并由 Web 端审批批准。",
             },
         )
-    before_doc = await store.get(ws.id, norm)
     try:
-        doc = await store.put(ws.id, norm, body.content, expected_version=body.base_version)
+        ensure_no_authored_secrets(body.content)
+        validate_profile_doc_payload(file_path=norm, content=body.content)
     except AuthoredSecretRejectedError as exc:
         raise HTTPException(status_code=422, detail={"code": "RAW_SECRET_REJECTED", "message": str(exc)}) from exc
-    except AuthoredVersionConflictError as exc:
+    except AuthoringValidationError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.error_code, "message": str(exc)}) from exc
+
+    before_doc = await store.get(ws.id, norm)
+    actual_ver = before_doc.version if before_doc is not None else 0
+    if body.base_version is not None and body.base_version != actual_ver:
         raise HTTPException(
             status_code=409,
             detail={
                 "code": "VERSION_CONFLICT",
-                "message": str(exc),
-                "path": exc.path,
-                "expected_version": exc.expected_version,
-                "actual_version": exc.actual_version,
+                "message": f"Version conflict on {norm!r}: expected {body.base_version}, actual {actual_ver}",
+                "path": norm,
+                "expected_version": body.base_version,
+                "actual_version": actual_ver,
             },
-        ) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    await record_config_audit(
+        )
+    ensure_plugins_bootstrapped()
+    op = "create" if before_doc is None else "update"
+    ctx = AgentToolContext(workspace_id=ws.id, is_owner=False, is_demo=bool(ws.is_demo), channel="cli")
+    prop = await propose_resource_change_tool(
         session,
-        workspace_id=ws.id,
-        domain="authoring",
-        action="authored_profile_sync",
-        risk_tier="T1",
-        target_ref=doc.path,
-        summary=f"同步工作区指令文档 {doc.path} (v{doc.version})",
-        before={"path": before_doc.path, "version": before_doc.version, "sha256": before_doc.content_sha256} if before_doc else None,
-        after={"path": doc.path, "version": doc.version, "sha256": doc.content_sha256},
-        undo_supported=False,
+        ctx,
+        ProposeResourceChangeArgs(kind="profile_doc", op=op, params={"file_path": norm, "content": body.content}),
     )
+    if not prop.get("ok"):
+        code = str(prop.get("error_code") or "POLICY_DENIED")
+        status_code = 403 if code in {"DEMO_READONLY", "POLICY_DENIED", "READONLY_SESSION"} else 422
+        raise HTTPException(status_code=status_code, detail={"code": code, "message": str(prop.get("error") or code)})
     await session.commit()
-    return {
-        "path": doc.path,
-        "version": doc.version,
-        "content_sha256": doc.content_sha256,
-        "updated_at": doc.updated_at.isoformat() if doc.updated_at else None,
-    }
+    return _JSONResponse(
+        status_code=202,
+        content={
+            "status": "pending_approval",
+            "invocation_id": prop.get("invocation_id"),
+            "path": norm,
+            "base_version": actual_ver,
+            "pending_version": actual_ver + 1,
+            "message": "变更提案已进入 PolicyEngine 审批队列，请在 Web 端批准生效。",
+        },
+    )

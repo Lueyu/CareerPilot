@@ -134,7 +134,7 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
     pack_id = str(turn.get("pack_id") or context.get("pinned_pack_id") or "ai-engineering")
     pack_contract = (
         turn.get("pack_contract")
-        or get_harness_registry().packs.get(pack_id)
+        or get_harness_registry().packs.get_exact(pack_id)
         or (resolve_workspace_authored_pack_contract(int(workspace_id), pack_id) if workspace_id is not None else None)
         or _resolve_pack_contract(pack_id)
     )

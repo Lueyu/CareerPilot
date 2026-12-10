@@ -62,7 +62,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
     pack_id = str(pinned_pack) if isinstance(pinned_pack, str) and pinned_pack else resolve_pack_id_for_workspace(ws_row)
     pinned_pack_id_to_save = None if isinstance(pinned_pack, str) and pinned_pack else pack_id
     pack_contract = (
-        get_harness_registry().packs.get(pack_id)
+        get_harness_registry().packs.get_exact(pack_id)
         or resolve_workspace_authored_pack_contract(int(ws_row.id), pack_id)
         or _resolve_pack_contract(pack_id, industry_key=getattr(ws_row, "industry_key", None))
     )

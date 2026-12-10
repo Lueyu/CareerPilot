@@ -359,7 +359,12 @@ async def test_devices_plugin_policy_engine_and_authored_sync(
     d_t2_web = engine.decide(web_p, rt, None, (res_kind, res_kind.ops["create"]), {"kind": "profile.pull", "params": {}})
     assert d_t2_web.kind == "hitl" and d_t2_web.can_approve is True
 
-    # Authored sync API (/api/v1/authored) w/ profile:write device token, base_version conflict, & secret guard
+    # Authored sync API (/api/v1/authored) w/ profile:write device token -> PolicyEngine T2 pending_approval + Web cookie HITL
+    from datetime import datetime, timedelta, timezone
+    from app.models import LocalCredential
+    from app.models.auth import AuthSession
+    from app.platform.auth.security import SESSION_COOKIE_PLAIN, auth_digest
+
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test",
@@ -374,21 +379,52 @@ async def test_devices_plugin_policy_engine_and_authored_sync(
         ).json()["device_token"]
         hdr = {"Authorization": f"Bearer {dev_tok}"}
 
+        # CLI device PUT queues PolicyEngine T2 proposal (202) WITHOUT mutating AuthoredStore directly
         r_put1 = await client.put("/api/v1/authored/agent.md", headers=hdr, json={"content": "# Agent\nBe concise.", "base_version": 0})
-        assert r_put1.status_code == 200, r_put1.text
-        assert r_put1.json()["version"] == 1
+        assert r_put1.status_code == 202, r_put1.text
+        body1 = r_put1.json()
+        assert body1["status"] == "pending_approval" and body1["invocation_id"]
+        assert (await client.get("/api/v1/authored/agent.md", headers=hdr)).status_code == 404
+
+        # Malformed YAML & raw secrets rejected before queuing (422)
+        r_bad_yaml = await client.put("/api/v1/authored/settings.yaml", headers=hdr, json={"content": "foo: [unclosed", "base_version": 0})
+        assert r_bad_yaml.status_code == 422
+        r_secret = await client.put(
+            "/api/v1/authored/agent.md",
+            headers=hdr,
+            json={"content": "api_key=sk-proj-secret1234567890abcdefgh", "base_version": 0},
+        )
+        assert r_secret.status_code == 422
+
+        # Approve via real Web cookie session -> persists v1 & audit log
+        raw_sess = "device_tasks_web_cookie_wave4_safe_12345"
+        cred = await db_session.scalar(select(LocalCredential).limit(1))
+        assert cred is not None
+        db_session.add(
+            AuthSession(
+                token_hash=auth_digest("session", raw_sess),
+                account_id=None,
+                workspace_slug=test_workspace.slug,
+                workspace_id=test_workspace.id,
+                is_owner=True,
+                auth_method="pat",
+                credential_id=cred.id,
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        )
+        await db_session.commit()
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Origin": "http://test", "X-Workspace": test_workspace.slug},
+            cookies={SESSION_COOKIE_PLAIN: raw_sess},
+        ) as web_client:
+            r_app = await web_client.post(f"/api/v1/tool-invocations/{body1['invocation_id']}/approve", json={})
+            assert r_app.status_code == 200, r_app.text
 
         # Stale base_version -> 409 conflict
         r_conflict = await client.put("/api/v1/authored/agent.md", headers=hdr, json={"content": "# Agent\nEdit", "base_version": 0})
         assert r_conflict.status_code == 409
-
-        # Raw secret rejected
-        r_secret = await client.put(
-            "/api/v1/authored/agent.md",
-            headers=hdr,
-            json={"content": "api_key=sk-proj-secret1234567890abcdefgh", "base_version": 1},
-        )
-        assert r_secret.status_code == 422
 
         r_list = await client.get("/api/v1/authored", headers=hdr)
         assert r_list.status_code == 200 and any(it["path"] == "agent.md" for it in r_list.json()["items"])

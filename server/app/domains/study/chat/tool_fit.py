@@ -134,7 +134,7 @@ def fit_candidate_with_tools(
             ws_id = getattr(row, "workspace_id", None) or turn.get("workspace_id")
             pack_id = str(turn.get("pack_id") or sess_ctx.get("pinned_pack_id") or "ai-engineering")
             authored_pack = resolve_workspace_authored_pack_contract(int(ws_id), pack_id) if ws_id is not None else None
-            pack_contract = get_harness_registry().packs.get(pack_id) or authored_pack or resolve_pack_contract(pack_id)
+            pack_contract = get_harness_registry().packs.get_exact(pack_id) or authored_pack or resolve_pack_contract(pack_id)
         raw_full_tools, fp = ToolsetComposer().pin_session_toolset(sess_ctx, runtime, pack=pack_contract)
         turn["toolset_fingerprint"] = fp
         if row is not None and isinstance(getattr(row, "context", None), dict):

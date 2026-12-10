@@ -66,6 +66,13 @@ class PackRegistry:
         loaded = self.get_loaded(pack_id)
         return loaded.contract if loaded is not None else None
 
+    def get_exact(self, pack_id: str | None) -> PackContract | None:
+        """Return PackContract only on exact registered Pack ID match (no industry alias fallback)."""
+        if not pack_id:
+            return None
+        loaded = self._packs.get(str(pack_id).strip())
+        return loaded.contract if loaded is not None else None
+
     def get_loaded(self, pack_id: str | None) -> LoadedPack | None:
         if not pack_id:
             return None

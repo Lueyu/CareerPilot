@@ -644,21 +644,28 @@ async def test_custom_authored_pack_hydrates_on_turn_load_and_http_gates_enforce
         base_url="http://test",
         headers={"X-Api-Token": enrolled_default_owner, "X-Workspace": test_workspace.slug},
     ) as api_client:
-        spoof_resp = await api_client.post(
-            f"/api/v1/tool-invocations/{inv_id}/approve",
-            headers={"X-InterviewBuddy-Channel": "web"},
-            json={"channel": "web"},
-        )
-        assert spoof_resp.status_code == 403, spoof_resp.text
+        for spoof_hdr, spoof_body in (
+            ({"X-InterviewBuddy-Channel": "web"}, {"channel": "web"}),
+            ({"X-InterviewBuddy-Channel": "WEB"}, {}),
+            ({}, {"channel": "Web"}),
+        ):
+            spoof_resp = await api_client.post(
+                f"/api/v1/tool-invocations/{inv_id}/approve",
+                headers=spoof_hdr,
+                json=spoof_body,
+            )
+            assert spoof_resp.status_code == 403, spoof_resp.text
 
-        # Direct PUT to governed skills/* / packs/* / profile_docs/* paths MUST return 403!
+        # Direct PUT to governed skills/* / packs/* MUST return 403 and agent.md/docs/* MUST NOT commit before Web approval!
         for forbidden_path, body_text in (
             ("skills/hijack.md", _VALID_SKILL_MD),
             ("packs/custom-consulting-lab/pack.json", pack_json),
-            ("profile_docs/custom.md", "# bypass"),
         ):
             r_put = await api_client.put(f"/api/v1/authored/{forbidden_path}", json={"content": body_text, "base_version": 0})
             assert r_put.status_code == 403, f"expected 403 for {forbidden_path}, got {r_put.status_code}"
+        r_doc_put = await api_client.put("/api/v1/authored/agent.md", json={"content": "# Pending Only", "base_version": 0})
+        assert r_doc_put.status_code == 202 and r_doc_put.json()["status"] == "pending_approval"
+        assert (await api_client.get("/api/v1/authored/agent.md")).status_code == 404
 
     # Real Web cookie session approves pack creation cleanly
     raw_sess_tok = "web_cookie_e2e_test_token_wave4_safe_12345"

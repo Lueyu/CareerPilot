@@ -77,11 +77,12 @@ async def approve_endpoint(
     is_owner = bool(effective_p.is_owner) if isinstance(effective_p, AuthenticatedPrincipal) else True
     is_demo = bool(getattr(ws, "is_demo", False))
     requested_channel = (body.channel if body is not None and body.channel else None) or x_interviewbuddy_channel or "web"
-    # On real HTTP requests, never allow non-cookie API/CLI/MCP callers to spoof channel="web".
+    normalized_req = requested_channel.strip().lower()
+    # On real HTTP requests, never allow non-cookie API/CLI/MCP callers to spoof channel="web" (case-insensitive).
     if has_http_request and cookie_principal is None:
-        channel = "cli" if requested_channel == "web" else requested_channel
+        channel = normalized_req if normalized_req in {"cli", "mcp", "device"} else "cli"
     else:
-        channel = requested_channel
+        channel = normalized_req or "web"
     rev = body.expected_revision if body is not None else None
     confirm_text = body.confirm_text if body is not None else None
     return await approve_tool_invocation(
