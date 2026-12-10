@@ -13,8 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_auth, require_local_owner, resolve_principal_workspace_stmt
 from app.config import get_settings
 from app.db import get_session
-from app.models import Workspace
+from app.models import AppSetting, Workspace
 from app.models.auth import AuthAccount, AuthSession
+from app.platform.runtime.profile import get_profile_defaults
 from app.platform.auth.developer_tokens import (
     issue_developer_token,
     list_developer_tokens,
@@ -43,6 +44,18 @@ class RegisterBody(BaseModel):
     remember_me: bool = False
     account_tier: Literal["standard", "developer"] = "standard"
     developer_token: str | None = Field(default=None, max_length=256)
+    invite_code: str | None = Field(default=None, max_length=64)
+
+
+async def _read_invite_policy(session: AsyncSession) -> dict:
+    row = await session.get(AppSetting, "auth_invite")
+    val = row.value if row is not None and isinstance(row.value, dict) else {}
+    codes = [str(c).strip() for c in (val.get("codes") or []) if str(c).strip()]
+    return {
+        "enabled": bool(val.get("enabled", True)),
+        "required": bool(val.get("required", False)),
+        "codes": codes,
+    }
 
 
 class LoginBody(BaseModel):
@@ -97,10 +110,16 @@ async def get_auth_providers(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     _no_store(response)
+    defaults = get_profile_defaults()
+    invite_policy = await _read_invite_policy(session)
     return {
         "registration_enabled": bool(get_settings().auth_allow_registration),
         "has_any_account": await has_any_registered_account(session),
         "oauth": list_oauth_providers(include_disabled=False),
+        "require_account": defaults.require_account,
+        "demo_readonly": defaults.demo_readonly,
+        "invite_code_enabled": invite_policy["enabled"] and defaults.invite_code_optional,
+        "invite_code_required": invite_policy["required"],
         "password_rules": {
             "min_length": 8,
             "max_length": 128,
@@ -117,6 +136,20 @@ async def register(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     _no_store(response)
+    invite_policy = await _read_invite_policy(session)
+    supplied_invite = (body.invite_code or "").strip()
+    if invite_policy["required"]:
+        if not supplied_invite or (invite_policy["codes"] and supplied_invite not in invite_policy["codes"]):
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "INVALID_INVITE_CODE", "message": "邀请码无效或已过期。"},
+            )
+    elif supplied_invite and invite_policy["codes"] and supplied_invite not in invite_policy["codes"]:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "INVALID_INVITE_CODE", "message": "邀请码无效或已过期。"},
+        )
+
     payload, recovery_code = await register_account(
         session,
         request,
@@ -271,10 +304,13 @@ async def get_me(
         else:
             active_ws = default_ws
         identities = await list_account_identities(session, account.id)
+        defaults = get_profile_defaults()
         return {
             "authenticated": True,
             "auth_method": principal.auth_method,
             "is_owner": account.is_owner,
+            "require_account": defaults.require_account,
+            "demo_readonly": defaults.demo_readonly,
             "account": {
                 "id": account.id,
                 "username": account.username,
@@ -299,10 +335,13 @@ async def get_me(
     ws = (await session.execute(resolve_principal_workspace_stmt(principal, explicit_x_ws))).scalar_one_or_none()
     if ws is None:
         raise HTTPException(status_code=404, detail="workspace not found")
+    defaults = get_profile_defaults()
     return {
         "authenticated": True,
         "auth_method": "pat",
         "is_owner": principal.is_owner,
+        "require_account": defaults.require_account,
+        "demo_readonly": defaults.demo_readonly,
         "account": None,
         "workspace": {
             "id": ws.id,

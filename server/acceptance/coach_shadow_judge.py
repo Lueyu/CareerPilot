@@ -6,7 +6,7 @@ from app.models import Workspace, ScoringRun, ScoringStep
 from app.db import SessionLocal,engine
 from app.domains.assessment.jobs import scoring_config, scoring_route
 from app.domains.assessment.worker import evaluate
-from app.domains.project.autopilot.config import runtime_config
+from app.domains.project.runtime_cfg import runtime_config
 from types import SimpleNamespace
 
 async def main(out):

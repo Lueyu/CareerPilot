@@ -119,11 +119,14 @@ def fit_candidate_with_tools(
         row = turn.get("row")
         row_ctx = getattr(row, "context", None) if row is not None else None
         sess_ctx = dict(row_ctx) if isinstance(row_ctx, dict) else {}
+        online_raw = turn.get("online_devices")
         runtime = RuntimeCapabilities(
             web_search_enabled=bool(turn.get("web_search_enabled")),
             has_ephemeral_code_upload=bool(turn.get("has_ephemeral_code_upload")),
             bound_project_id=turn.get("project_id"),
             paired_devices=tuple(turn.get("paired_devices") or ()),
+            online_devices=tuple(online_raw) if online_raw is not None else None,
+            device_capabilities=frozenset(turn.get("device_capabilities") or ()),
             session_write_mode="readonly" if turn.get("session_write_mode") == "readonly" else "normal",
             spend_fuse_tripped=bool(turn.get("spend_fuse_tripped")),
             settings_values=dict(turn.get("settings_values") or {}),

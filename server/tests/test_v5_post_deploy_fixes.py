@@ -19,7 +19,7 @@ from app.ai.llm.adapter import LLMCallResult
 from app.config import get_settings
 from app.db import get_session
 from app.domains.project import ephemeral_scanner
-from app.domains.project.autopilot import config as autopilot_config
+from app.domains.project import runtime_cfg as autopilot_config
 from app.domains.study.authorized_folder import (
     delete_authorized_folder,
     has_authorized_folder,
@@ -361,26 +361,14 @@ async def test_b5_consent_gate_and_issue2_nl_project_disambiguation(
             assert d0["deep_scan_run_id"] is None
             assert d0["autopilot"]["consent_required"] is True
 
-            # B5: Resync without consent also does not forge consent
+            # B5 / Wave 3 Topology: Server-side repo resync is gated behind paired local device -> 403 DEVICE_REQUIRED
             pid = d0["project"]["id"]
             resp_resync_no = await client.post(f"/api/v1/projects/{pid}/resync", headers=headers)
-            assert resp_resync_no.status_code == 200
-            assert resp_resync_no.json()["deep_scan_run_id"] is None
-
-            # B5: Explicit acknowledge_source_transfer=True enqueues & records consent
-            resp_consented = await client.post(
-                f"/api/v1/projects/{pid}/resync",
-                json={"acknowledge_source_transfer": True},
-                headers=headers,
-            )
-            assert resp_consented.status_code == 200
-            d1 = resp_consented.json()
-            assert d1["deep_scan_run_id"] is not None
-            run = await db_session.scalar(
-                select(ProjectAnalysis).where(ProjectAnalysis.id == d1["deep_scan_run_id"])
-            )
-            assert run is not None
-            assert (run.result_meta or {}).get("source_transfer_consent") == autopilot_config.CONSENT_VERSION
+            assert resp_resync_no.status_code == 403
+            resync_detail = resp_resync_no.json().get("detail") or resp_resync_no.json()
+            assert resync_detail["code"] == "DEVICE_REQUIRED"
+            assert resync_detail["ui_navigate"] == "/settings/devices"
+            assert autopilot_config.CONSENT_VERSION == "source-analysis-v1"
 
         # Issue #2: Single unambiguous match binds
         res_one = await match_project_by_natural_language(db_session, test_workspace.id, "/grill InterviewBuddy")

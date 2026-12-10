@@ -5,10 +5,14 @@ import { PodcastIcon } from "./PodcastUi";
 export function EpisodeList({
   episodes,
   onPlay,
+  onRegenerate,
+  regeneratingId,
   menu,
 }: {
   episodes: PodcastEpisode[];
   onPlay: (episode: PodcastEpisode) => void;
+  onRegenerate?: (episode: PodcastEpisode) => void;
+  regeneratingId?: number | null;
   menu?: {
     openId: number | undefined;
     onToggle: (id: number) => void;
@@ -55,6 +59,20 @@ export function EpisodeList({
             </span>
             <PodcastIcon name="chevron" />
           </button>
+          {episode.audio_expired && (
+            <button
+              type="button"
+              className="podlib-button podlib-neutral podlib-regenerate-btn"
+              disabled={regeneratingId === episode.id}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (onRegenerate) onRegenerate(episode);
+                else onPlay(episode);
+              }}
+            >
+              {regeneratingId === episode.id ? "生成中..." : "音频已过期 · 一键重新生成"}
+            </button>
+          )}
           {menu && (
             <div
               className="podlib-more"

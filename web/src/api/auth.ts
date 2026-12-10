@@ -30,10 +30,12 @@ export interface DeveloperTokenItem {
 }
 
 export interface AuthWorkspaceInfo {
-  id: number;
+  id?: number;
   slug: string;
-  name: string;
-  is_demo: boolean;
+  name?: string;
+  title?: string;
+  kind?: string;
+  is_demo?: boolean;
 }
 
 export interface LinkedIdentity {
@@ -54,6 +56,10 @@ export interface OAuthProviderOption {
 export interface AuthProvidersResponse {
   registration_enabled: boolean;
   has_any_account: boolean;
+  require_account?: boolean;
+  demo_readonly?: boolean;
+  invite_code_enabled?: boolean;
+  invite_code_required?: boolean;
   oauth: OAuthProviderOption[];
   password_rules: {
     min_length: number;
@@ -71,6 +77,8 @@ export interface AuthSessionResponse {
   identities?: LinkedIdentity[];
   recovery_code?: string;
   requires_onboarding?: boolean;
+  require_account?: boolean;
+  demo_readonly?: boolean;
 }
 
 export interface OAuthStartPayload {
@@ -160,6 +168,8 @@ export interface StarterPackPayload {
 export interface OnboardingStatePayload {
   onboarding: {
     version: number;
+    total_steps?: number;
+    steps_status?: Record<string, boolean>;
     wizard_completed_at: string | null;
     wizard_skipped_at: string | null;
     tour_completed_at: string | null;
@@ -173,6 +183,10 @@ export interface OnboardingStatePayload {
     should_show_wizard: boolean;
     should_show_tour: boolean;
     show_checklist: boolean;
+    account_registered?: boolean;
+    experience_imported?: boolean;
+    device_paired?: boolean;
+    pairing_code?: string | null;
   };
   workspace: {
     id: number;
@@ -310,6 +324,7 @@ export const authApi = {
     remember_me?: boolean;
     account_tier?: AccountTier;
     developer_token?: string;
+    invite_code?: string;
   }) => authJson<AuthSessionResponse>('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
   login: (body: { username: string; password: string; remember_me?: boolean; developer_token?: string }) =>
     authJson<AuthSessionResponse>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
@@ -354,6 +369,9 @@ export const authApi = {
   patchOnboarding: (body: {
     action:
       | 'save_profile'
+      | 'mark_experience_imported'
+      | 'init_device_pair'
+      | 'skip_device_pair'
       | 'complete_wizard'
       | 'skip_wizard'
       | 'complete_tour'

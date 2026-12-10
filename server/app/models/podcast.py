@@ -6,8 +6,9 @@ from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.types import BigInteger, Double, LargeBinary, String, Text
+from sqlalchemy.types import BigInteger, Double, String, Text
 
 from app.db import Base
 
@@ -84,7 +85,14 @@ class PodcastEpisode(Base):
     title: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16))
     script: Mapped[str | None] = mapped_column(Text, deferred=True)
-    audio: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    audio_object_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    audio_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tts_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    tts_voice: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    tts_speed: Mapped[float | None] = mapped_column(Double, nullable=True)
+    tts_params_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    cost_cny: Mapped[float | None] = mapped_column(Double, nullable=True)
+    generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_seconds: Mapped[float] = mapped_column(Double, server_default="0")
     position_seconds: Mapped[float] = mapped_column(Double, server_default="0")
     familiarity: Mapped[str] = mapped_column(String(16), server_default=Familiarity.UNMARKED)

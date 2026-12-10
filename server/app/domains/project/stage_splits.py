@@ -22,7 +22,11 @@ def row_fingerprint(value):
 
 def _require(condition):
     if not condition:
-        from app.domains.project.autopilot import StageError
+        from app.domains.project.sources import _ensure_codekit
+
+        _ensure_codekit()
+        from codekit.autopilot import StageError
+
         raise StageError('CONFIG_CHANGED', '源码拆分恢复计划、冻结输入或来源检查点不一致；原阶段保留，不能继续或发布')
 
 
@@ -76,7 +80,10 @@ def _validate_shape(plan):
 
 def create_plan(context, parent_row_dict, groups, *, artifacts):
     """Seal a first-level partition before any module assembly; no mutation."""
-    from app.domains.project.autopilot import StageError
+    from app.domains.project.sources import _ensure_codekit
+
+    _ensure_codekit()
+    from codekit.autopilot import StageError
     try:
         identity = _identity(context); row = parent_row_dict
         _require(all(row.get(k) == identity[k] for k in ('run_id', 'workspace_id', 'project_id')))
@@ -141,7 +148,10 @@ def _merged(plan, spec, artifacts):
 
 
 def validate_plan(plan, context, artifacts):
-    from app.domains.project.autopilot import StageError, _validate_refs
+    from app.domains.project.sources import _ensure_codekit
+
+    _ensure_codekit()
+    from codekit.autopilot import StageError, _validate_refs
     try:
         _validate_shape(plan)
         _require(plan['identity'] == _identity(context))

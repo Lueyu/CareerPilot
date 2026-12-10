@@ -24,6 +24,8 @@ type Source = {
 
 type AudioOptions = {
   load: (id: number, signal: AbortSignal) => Promise<Blob>;
+  regenerate?: (id: number, signal: AbortSignal) => Promise<Blob>;
+  onRegenerated?: (id: number) => void;
   progress: (id: number, position: number, flush: boolean) => void;
   ended: () => void;
 };
@@ -107,7 +109,28 @@ export function usePodcastAudio(options: AudioOptions) {
     setLoading(true);
     setError("");
     try {
-      const blob = await callbacks.current.load(source.episode.id, source.controller.signal);
+      let blob: Blob;
+      if (source.episode.audio_expired && callbacks.current.regenerate) {
+        blob = await callbacks.current.regenerate(source.episode.id, source.controller.signal);
+        callbacks.current.onRegenerated?.(source.episode.id);
+      } else {
+        try {
+          blob = await callbacks.current.load(source.episode.id, source.controller.signal);
+        } catch (loadErr) {
+          const errObj =
+            loadErr && typeof loadErr === "object"
+              ? (loadErr as { status?: number; code?: string })
+              : null;
+          const isExpired =
+            errObj?.status === 410 || errObj?.code === "PODCAST_AUDIO_EXPIRED";
+          if (isExpired && callbacks.current.regenerate) {
+            blob = await callbacks.current.regenerate(source.episode.id, source.controller.signal);
+            callbacks.current.onRegenerated?.(source.episode.id);
+          } else {
+            throw loadErr;
+          }
+        }
+      }
       if (source.controller.signal.aborted || active.current !== source || !element.current) return;
       if (!blob.size) throw new Error("节目音频为空");
       source.url = URL.createObjectURL(blob);

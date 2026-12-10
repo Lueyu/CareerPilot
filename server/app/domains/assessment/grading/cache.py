@@ -17,7 +17,7 @@ from app.models.assessment import AssessmentJudgeCache
 from app.ai.eval.rubric_contract import JUDGE_VERSION, AssessmentJudgeError, CriterionScore, DetectedError, Judgement, validate_judgement, validate_rubric
 from app.domains.assessment.versions import digest
 from app.ai.eval.rubric_judge import JUDGE_PROMPT_VERSION, LEGACY_JUDGE_PROMPT_VERSION
-from app.domains.project.autopilot.config import model_fingerprint
+from app.domains.project.runtime_cfg import model_fingerprint
 
 log = logging.getLogger("interviewbuddy.grading_cache")
 

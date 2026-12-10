@@ -127,7 +127,27 @@ async def test_onboarding_wizard_tour_and_checklist_lifecycle(db_session, clean_
         d0 = s0.json()
         assert d0["onboarding"]["should_show_wizard"] is True
         assert d0["onboarding"]["should_show_tour"] is False
+        assert d0["onboarding"]["total_steps"] == 5
+        assert d0["onboarding"]["account_registered"] is True
+        assert d0["onboarding"]["steps_status"]["account"] is True
         assert d0["checklist"]["total_count"] == 4
+
+        # Step 4 / 5 metadata transitions: experience import & optional device pairing code
+        s_exp = await client.patch(
+            "/api/v1/onboarding/state",
+            json={"action": "mark_experience_imported", "experience_summary": "RAG Gateway Repo"},
+        )
+        assert s_exp.status_code == 200
+        assert s_exp.json()["onboarding"]["experience_imported"] is True
+
+        s_pair = await client.patch("/api/v1/onboarding/state", json={"action": "init_device_pair"})
+        assert s_pair.status_code == 200
+        pair_code = s_pair.json()["onboarding"]["pairing_code"]
+        assert isinstance(pair_code, str) and len(pair_code) == 6 and pair_code.isdigit()
+
+        s_skip_dev = await client.patch("/api/v1/onboarding/state", json={"action": "skip_device_pair"})
+        assert s_skip_dev.status_code == 200
+        assert s_skip_dev.json()["onboarding"]["device_step_skipped_at"] is not None
 
         # Step 2: Save target role, level & focus domains
         s1 = await client.patch(

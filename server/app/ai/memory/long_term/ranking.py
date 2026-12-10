@@ -291,16 +291,20 @@ def rank_memories_hybrid(
     return scored
 
 
-async def _has_memory_vec512(session: AsyncSession) -> bool:
-    row = (
+async def _memory_vec512_type(session: AsyncSession) -> str | None:
+    udt = (
         await session.execute(
             text(
-                "SELECT 1 FROM information_schema.columns "
+                "SELECT udt_name FROM information_schema.columns "
                 "WHERE table_schema = 'public' AND table_name = 'memory_items' AND column_name = 'embedding_512'"
             )
         )
     ).scalar_one_or_none()
-    return row is not None
+    return str(udt) if udt in ("halfvec", "vector") else None
+
+
+async def _has_memory_vec512(session: AsyncSession) -> bool:
+    return (await _memory_vec512_type(session)) is not None
 
 
 async def ensure_memory_embeddings(session: AsyncSession, items: Sequence[MemoryItem]) -> int:
@@ -331,17 +335,17 @@ async def ensure_memory_embeddings(session: AsyncSession, items: Sequence[Memory
         vectors = await embedder.embed_documents([str(it.content or "") for it in stale])
     except Exception:
         return 0
-    has_v512 = embedder.dim == 512 and await _has_memory_vec512(session)
+    vec_type = await _memory_vec512_type(session) if embedder.dim == 512 else None
     for it, vec in zip(stale, vectors):
         it.embedding_model = embedder.model_id
         it.embedding_json = vec
     await session.flush()
 
-    if has_v512:
+    if vec_type:
         for it, vec in zip(stale, vectors):
             vec_lit = "[" + ",".join(f"{float(v):.6f}" for v in vec) + "]"
             await session.execute(
-                text("UPDATE memory_items SET embedding_512 = CAST(:v AS vector) WHERE id = :mid"),
+                text(f"UPDATE memory_items SET embedding_512 = CAST(:v AS {vec_type}) WHERE id = :mid"),
                 {"v": vec_lit, "mid": it.id},
             )
     sess_info = getattr(session, "info", None)
@@ -454,7 +458,8 @@ async def query_workspace_memories_pgvector(
 
     try:
         embedder = get_embedding_provider()
-        if embedder.dim == 512 and await _has_memory_vec512(session):
+        vec_type = await _memory_vec512_type(session) if embedder.dim == 512 else None
+        if vec_type:
             q_vec = await embedder.embed_query(clean_q)
             vec_lit = "[" + ",".join(f"{float(v):.6f}" for v in q_vec) + "]"
             eligible_ids = [r.id for r in eligible_rows if r.id is not None]
@@ -466,7 +471,7 @@ async def query_workspace_memories_pgvector(
                             text(
                                 "SELECT id FROM memory_items "
                                 "WHERE workspace_id = :ws AND id = ANY(:ids) AND embedding_512 IS NOT NULL "
-                                "ORDER BY embedding_512 <=> CAST(:qvec AS vector) "
+                                f"ORDER BY embedding_512 <=> CAST(:qvec AS {vec_type}) "
                                 "LIMIT :lim"
                             ),
                             {"ws": workspace_id, "ids": eligible_ids, "qvec": vec_lit, "lim": limit},

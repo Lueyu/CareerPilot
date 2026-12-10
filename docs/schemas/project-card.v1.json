@@ -1,0 +1,314 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://interviewbuddy.local/schemas/project-card.v1.json",
+  "title": "ProjectCard v1",
+  "description": "Privacy-safe, evidence-grounded upward project card contract shared by local codekit CLI and cloud API.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "card_id",
+    "schema_version",
+    "phase",
+    "generated_at",
+    "repo",
+    "summary",
+    "modules",
+    "decisions",
+    "weak_points",
+    "coverage",
+    "answerability",
+    "authorship",
+    "risks",
+    "redaction_report",
+    "provenance"
+  ],
+  "properties": {
+    "card_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "schema_version": {
+      "const": "project-card.v1"
+    },
+    "phase": {
+      "type": "string",
+      "enum": ["fast", "deep"]
+    },
+    "generated_at": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "repo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "commit_sha", "languages"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "commit_sha": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "branch": { "type": ["string", "null"], "maxLength": 160 },
+        "languages": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "maxItems": 32
+        },
+        "file_count": { "type": "integer", "minimum": 0 },
+        "symbol_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8000
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "purpose", "paths"],
+        "properties": {
+          "key": { "type": "string", "maxLength": 64 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "purpose": { "type": "string", "minLength": 1, "maxLength": 2000 },
+          "paths": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1, "maxLength": 512 },
+            "maxItems": 200
+          },
+          "dependencies": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1, "maxLength": 512 },
+            "maxItems": 200
+          }
+        }
+      },
+      "maxItems": 120
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "rationale"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+          "rationale": { "type": "string", "minLength": 1, "maxLength": 2000 },
+          "tradeoff": { "type": ["string", "null"], "maxLength": 1500 },
+          "citations": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/evidence_ref" },
+            "maxItems": 12
+          },
+          "provenance": {
+            "type": "string",
+            "enum": ["repository_observation", "user_statement", "inferred"]
+          }
+        }
+      },
+      "maxItems": 80
+    },
+    "weak_points": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["claim", "followups", "evidence"],
+        "properties": {
+          "claim": { "type": "string", "minLength": 1, "maxLength": 2000 },
+          "kind": {
+            "type": "string",
+            "enum": ["CODE_OBSERVED", "INFERRED", "DOC_CLAIM", "UNASSESSED"]
+          },
+          "followups": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1, "maxLength": 600 },
+            "minItems": 1,
+            "maxItems": 8
+          },
+          "evidence": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/evidence_ref" },
+            "maxItems": 12
+          },
+          "provenance": {
+            "type": "string",
+            "enum": ["repository_observation", "user_statement", "inferred"]
+          }
+        }
+      },
+      "maxItems": 100
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dimensions", "score", "gaps"],
+      "properties": {
+        "dimensions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["dimension", "status", "evidence_count"],
+            "properties": {
+              "dimension": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "status": {
+                "type": "string",
+                "enum": ["code_evidenced", "user_stated", "unknown"]
+              },
+              "evidence_count": { "type": "integer", "minimum": 0 },
+              "notes": { "type": ["string", "null"], "maxLength": 600 }
+            }
+          }
+        },
+        "score": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["dimension", "suggested_question"],
+            "properties": {
+              "dimension": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "suggested_question": { "type": "string", "minLength": 1, "maxLength": 600 }
+            }
+          }
+        }
+      }
+    },
+    "answerability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question_count", "answerable_count", "rate", "target_rate", "passed", "gaps"],
+      "properties": {
+        "question_count": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "answerable_count": { "type": "integer", "minimum": 0 },
+        "rate": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "target_rate": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "passed": { "type": "boolean" },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question", "reason"],
+            "properties": {
+              "question": { "type": "string", "minLength": 1, "maxLength": 600 },
+              "dimension": { "type": ["string", "null"], "maxLength": 120 },
+              "reason": { "type": "string", "minLength": 1, "maxLength": 400 }
+            }
+          }
+        }
+      }
+    },
+    "authorship": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "available",
+        "total_commits",
+        "matching_commits",
+        "commit_share",
+        "provenance"
+      ],
+      "properties": {
+        "available": { "type": "boolean" },
+        "author_filter": { "type": ["string", "null"], "maxLength": 200 },
+        "total_commits": { "type": "integer", "minimum": 0 },
+        "matching_commits": { "type": "integer", "minimum": 0 },
+        "commit_share": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "blame_lines_total": { "type": ["integer", "null"], "minimum": 0 },
+        "blame_lines_authored": { "type": ["integer", "null"], "minimum": 0 },
+        "blame_share": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 },
+        "primary_paths": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 512 },
+          "maxItems": 30
+        },
+        "contributors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["author", "commits"],
+            "properties": {
+              "author": { "type": "string", "maxLength": 200 },
+              "commits": { "type": "integer", "minimum": 0 }
+            }
+          },
+          "maxItems": 30
+        },
+        "provenance": { "const": "repository_observation" }
+      }
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "severity", "summary", "provenance"],
+        "properties": {
+          "kind": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+          "summary": { "type": "string", "minLength": 1, "maxLength": 1500 },
+          "resume_or_stated": { "type": ["string", "null"], "maxLength": 1000 },
+          "code_evidence": { "type": ["string", "null"], "maxLength": 1000 },
+          "advice": { "type": ["string", "null"], "maxLength": 1000 },
+          "provenance": { "const": "repository_observation" }
+        }
+      },
+      "maxItems": 60
+    },
+    "narratives": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "one_min": { "type": ["string", "null"], "maxLength": 3000 },
+        "three_min": { "type": ["string", "null"], "maxLength": 8000 },
+        "ten_min": { "type": ["string", "null"], "maxLength": 16000 }
+      }
+    },
+    "redaction_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "secrets_redacted_count",
+        "patterns_matched",
+        "excerpts_included",
+        "max_excerpt_lines",
+        "byte_size"
+      ],
+      "properties": {
+        "secrets_redacted_count": { "type": "integer", "minimum": 0 },
+        "patterns_matched": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 120 },
+          "maxItems": 50
+        },
+        "excerpts_included": { "type": "boolean" },
+        "max_excerpt_lines": { "type": "integer", "minimum": 0, "maximum": 12 },
+        "byte_size": { "type": "integer", "minimum": 1, "maximum": 262144 }
+      }
+    },
+    "provenance": {
+      "const": "repository_observation"
+    }
+  },
+  "$defs": {
+    "evidence_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "line_start", "line_end"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "line_start": { "type": "integer", "minimum": 1 },
+        "line_end": { "type": "integer", "minimum": 1 },
+        "excerpt": {
+          "type": ["string", "null"],
+          "maxLength": 2400
+        }
+      }
+    }
+  }
+}

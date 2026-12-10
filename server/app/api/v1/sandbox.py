@@ -1,6 +1,7 @@
-"""受控代码执行沙箱 API 路由（R2）：状态探针、面试编码题跑用例与受限片段/只读单测验真。"""
+"""Server sandbox boundary API: server never probes or executes local Docker; delegates to paired device."""
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,24 +10,40 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_workspace
+from app.api.deps import get_workspace, require_auth
 from app.config import get_settings
 from app.db import get_session
-from app.domains.assessment.grading.sandbox_runner import (
-    is_coding_question,
-    run_code_for_question,
-)
+from app.domains.devices.service import enqueue_device_task
+from app.domains.devices.task_kinds import DeviceTaskKind
 from app.models import Exam, Workspace
-from app.platform.sandbox import (
-    CodeTestCase,
-    DockerSandbox,
-    SandboxConfig,
-    SandboxExecRequest,
-    get_warm_pool,
-)
-from app.platform.sandbox import warm_pool as warm_pool_mod
+from app.platform.auth.local_credentials import AuthenticatedPrincipal
+from app.platform.runtime.capabilities import resolve_runtime_capabilities
 
 router = APIRouter()
+
+_SANDBOX_SECURITY_FLAGS: tuple[str, ...] = (
+    "--network=none",
+    "--read-only",
+    "--pids-limit=32",
+    "--memory=128m",
+    "--memory-swap=128m",
+    "--cpus=0.5",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--user=65534:65534",
+    "--tmpfs=/tmp:rw,noexec,nosuid,size=16m",
+    "--label=interviewbuddy.sandbox=true",
+)
+
+
+class CodeTestCaseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(default="case", max_length=120)
+    input_code: str = Field(default="", max_length=16_000)
+    stdin: str | None = Field(default=None, max_length=16_000)
+    expected_stdout: str | None = Field(default=None, max_length=16_000)
+    assert_expr: str | None = Field(default=None, max_length=4_000)
 
 
 class RunExamCodeReq(BaseModel):
@@ -35,8 +52,9 @@ class RunExamCodeReq(BaseModel):
     code: str = Field(min_length=1, max_length=64_000)
     language: Literal["python"] = "python"
     stdin: str | None = Field(default=None, max_length=16_000)
-    test_cases: list[CodeTestCase] | None = Field(default=None, max_length=20)
+    test_cases: list[CodeTestCaseIn] | None = Field(default=None, max_length=20)
     timeout_seconds: float | None = Field(default=None, ge=0.5, le=15.0)
+    queue_if_offline: bool = False
 
 
 class SandboxVerifyReq(BaseModel):
@@ -45,33 +63,125 @@ class SandboxVerifyReq(BaseModel):
     purpose: Literal["snippet_verify", "readonly_unittest"]
     language: Literal["python"] = "python"
     code: str = Field(min_length=1, max_length=128_000)
-    test_cases: list[CodeTestCase] = Field(default_factory=list, max_length=20)
+    test_cases: list[CodeTestCaseIn] = Field(default_factory=list, max_length=20)
     read_only_files: dict[str, str] | None = None
     timeout_seconds: float | None = Field(default=None, ge=0.5, le=15.0)
     stdin: str | None = Field(default=None, max_length=16_000)
+    queue_if_offline: bool = False
+
+
+def _is_coding_question(eq: Any) -> bool:
+    snap = getattr(eq, "frozen_snapshot", None) or getattr(eq, "creation_snapshot", None) or {}
+    q = getattr(eq, "question", None)
+    fmt = snap.get("answer_format") or snap.get("qtype") or (getattr(q, "qtype", "") if q is not None else "")
+    return fmt in ("code", "coding")
+
+
+def _validate_read_only_files(files: dict[str, str] | None) -> str | None:
+    if not files:
+        return None
+    if len(files) > 16:
+        return "Too many read_only_files (max 16)"
+    for rel_path in files:
+        if not rel_path or "\x00" in rel_path or "\\" in rel_path or rel_path.startswith("/"):
+            return f"Invalid read-only file path: {rel_path!r}"
+        parts = PurePosixPath(rel_path).parts
+        if not parts or any(p in ("", ".", "..") or ":" in p for p in parts):
+            return f"Path traversal rejected: {rel_path!r}"
+    return None
+
+
+def _device_required_response(message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=403,
+        content={
+            "ok": False,
+            "code": "DEVICE_REQUIRED",
+            "device_required": True,
+            "server_exec": False,
+            "message": message,
+            "ui_navigate": "/settings?tab=devices",
+        },
+    )
+
+
+def _device_offline_response(message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=403,
+        content={
+            "ok": False,
+            "code": "DEVICE_OFFLINE",
+            "device_required": True,
+            "device_offline": True,
+            "queue_supported": True,
+            "server_exec": False,
+            "message": message,
+            "ui_navigate": "/settings?tab=devices",
+        },
+    )
+
+
+async def _dispatch_sandbox_verify_task(
+    session: AsyncSession,
+    *,
+    ws: Workspace,
+    principal: AuthenticatedPrincipal,
+    params: dict[str, Any],
+    online: bool,
+) -> JSONResponse:
+    task = await enqueue_device_task(
+        session,
+        workspace_id=ws.id,
+        account_id=principal.account_id,
+        kind=DeviceTaskKind.SANDBOX_VERIFY_CODE,
+        params=params,
+    )
+    await session.commit()
+    return JSONResponse(
+        status_code=202,
+        content={
+            "ok": True,
+            "dispatched": online,
+            "queued": not online,
+            "device_offline": not online,
+            "status": task.status,
+            "task_id": task.id,
+            "kind": task.kind,
+            "device_id": task.device_id,
+            "transport": "device_mailbox",
+            "server_exec": False,
+        },
+    )
 
 
 @router.get("/sandbox/status")
 async def get_sandbox_status(
     ws: Workspace = Depends(get_workspace),
+    principal: AuthenticatedPrincipal = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """返回沙箱启用状态、Docker 连通性、预热池就绪数与安全参数审计列表。"""
-    _ = ws
-    cfg = SandboxConfig.from_settings(get_settings())
-    sandbox = DockerSandbox(cfg)
-    probe = await sandbox.probe()
-    active_pool = warm_pool_mod._WARM_POOL
-    pool_ready = active_pool.ready_count if active_pool is not None and not active_pool._closed else 0
+    """Report server sandbox capabilities without probing local Docker on the server."""
+    caps = await resolve_runtime_capabilities(
+        session,
+        workspace_id=ws.id,
+        account_id=principal.account_id,
+        is_demo=bool(ws.is_demo),
+    )
+    device_docker = bool(caps.online_devices and "docker" in caps.device_capabilities)
     return {
-        "enabled": cfg.enabled,
-        "docker_available": bool(probe.get("docker_available")),
-        "transport": probe.get("transport", "unavailable"),
-        "server_version": probe.get("server_version"),
-        "image": cfg.image,
-        "image_available": bool(probe.get("image_available")),
-        "warm_pool_size": cfg.warm_pool_size,
-        "pool_ready": pool_ready,
-        "security_flags": sandbox.security_flags(),
+        "enabled": False,
+        "server_exec": False,
+        "device_required": True,
+        "paired_devices": list(caps.paired_devices),
+        "online_devices": list(caps.online_devices or ()),
+        "docker_available": device_docker,
+        "transport": "device_mailbox" if caps.paired_devices else "device_required",
+        "server_version": None,
+        "image": get_settings().sandbox_docker_image,
+        "image_available": False,
+        "warm_pool_size": 0,
+        "pool_ready": 0,
+        "security_flags": list(_SANDBOX_SECURITY_FLAGS),
     }
 
 
@@ -81,13 +191,12 @@ async def run_exam_question_code(
     order_no: int,
     req: RunExamCodeReq,
     ws: Workspace = Depends(get_workspace),
+    principal: AuthenticatedPrincipal = Depends(require_auth),
     session: AsyncSession = Depends(get_session),
 ) -> Any:
-    """针对当前工作空间考试中的编码题执行受控沙箱代码与测试用例。"""
+    """Validate coding question ownership and dispatch to paired device sandbox via DeviceTask mailbox."""
     exam = (
-        await session.execute(
-            select(Exam).where(Exam.id == exam_id, Exam.workspace_id == ws.id)
-        )
+        await session.execute(select(Exam).where(Exam.id == exam_id, Exam.workspace_id == ws.id))
     ).scalar_one_or_none()
     if exam is None:
         raise HTTPException(status_code=404, detail="exam not found")
@@ -96,44 +205,51 @@ async def run_exam_question_code(
     if eq is None:
         raise HTTPException(status_code=404, detail="question not found in exam")
 
-    if not is_coding_question(eq):
+    if not _is_coding_question(eq):
         raise HTTPException(
             status_code=400,
             detail="Only coding questions support sandbox code execution",
         )
 
-    result = await run_code_for_question(
-        eq,
-        code=req.code,
-        language=req.language,
-        stdin=req.stdin,
-        test_cases=req.test_cases,
-        timeout_seconds=req.timeout_seconds,
+    caps = await resolve_runtime_capabilities(
+        session,
+        workspace_id=ws.id,
+        account_id=principal.account_id,
+        is_demo=bool(ws.is_demo),
     )
-    if result.get("status") == "security_blocked":
-        return JSONResponse(status_code=400, content=result)
-    return result
+    if not caps.paired_devices:
+        return _device_required_response(
+            "服务端不直接执行用户代码；请先配对并启动本地设备后，在本地 Docker 沙箱中运行。"
+        )
+    online = bool(caps.online_devices)
+    if not online and not req.queue_if_offline:
+        return _device_offline_response(
+            "已配对的本地设备当前离线，可启动本地设备 Agent 或勾选「离线排队」等待上线后执行。"
+        )
+    params = {
+        "purpose": "coding_question",
+        "language": req.language,
+        "code": req.code,
+        "test_cases": [tc.model_dump(mode="json") for tc in (req.test_cases or ())],
+        "timeout_seconds": req.timeout_seconds,
+        "stdin": req.stdin,
+        "exam_id": exam_id,
+        "order_no": order_no,
+    }
+    return await _dispatch_sandbox_verify_task(
+        session, ws=ws, principal=principal, params=params, online=online
+    )
 
 
 @router.post("/sandbox/verify")
 async def verify_code_sandbox(
     req: SandboxVerifyReq,
     ws: Workspace = Depends(get_workspace),
+    principal: AuthenticatedPrincipal = Depends(require_auth),
+    session: AsyncSession = Depends(get_session),
 ) -> Any:
-    """受限代码片段验真或只读单元测试核验（严格限定 snippet_verify / readonly_unittest）。"""
-    _ = ws
-    cfg = SandboxConfig.from_settings(get_settings())
-    sandbox = DockerSandbox(cfg)
-    exec_req = SandboxExecRequest(
-        purpose=req.purpose,
-        language=req.language,
-        code=req.code,
-        test_cases=req.test_cases,
-        read_only_files=req.read_only_files,
-        timeout_seconds=req.timeout_seconds,
-        stdin=req.stdin,
-    )
-    block_reason = sandbox.validate_request(exec_req)
+    """Validate path safety and enforce DEVICE_REQUIRED boundary on server sandbox verification."""
+    block_reason = _validate_read_only_files(req.read_only_files)
     if block_reason is not None:
         return JSONResponse(
             status_code=400,
@@ -145,31 +261,34 @@ async def verify_code_sandbox(
                 "passed_count": 0,
                 "total_count": len(req.test_cases),
                 "test_results": [],
-                "docker_args_audit": sandbox.security_flags(),
+                "docker_args_audit": list(_SANDBOX_SECURITY_FLAGS),
             },
         )
 
-    if not cfg.enabled:
-        return {
-            "ok": False,
-            "status": "unavailable",
-            "exit_code": None,
-            "stdout": "",
-            "stderr": "Sandbox execution is disabled",
-            "duration_ms": 0.0,
-            "acquire_ms": 0.0,
-            "exec_mode": "cold",
-            "container_name": None,
-            "cleaned_up": True,
-            "passed_count": 0,
-            "total_count": len(req.test_cases),
-            "test_results": [],
-            "docker_args_audit": sandbox.security_flags(),
-        }
-
-    pool = get_warm_pool(cfg)
-    result = await pool.execute_warm(exec_req)
-    payload = result.model_dump()
-    if result.status == "security_blocked":
-        return JSONResponse(status_code=400, content=payload)
-    return payload
+    caps = await resolve_runtime_capabilities(
+        session,
+        workspace_id=ws.id,
+        account_id=principal.account_id,
+        is_demo=bool(ws.is_demo),
+    )
+    if not caps.paired_devices:
+        return _device_required_response(
+            "服务端不运行 Docker 代码沙箱；请配对并保持本地设备在线后在本地沙箱运行。"
+        )
+    online = bool(caps.online_devices)
+    if not online and not req.queue_if_offline:
+        return _device_offline_response(
+            "已配对的本地设备当前离线，可启动本地设备 Agent 或勾选「离线排队」等待上线后执行验证。"
+        )
+    params = {
+        "purpose": req.purpose,
+        "language": req.language,
+        "code": req.code,
+        "test_cases": [tc.model_dump(mode="json") for tc in req.test_cases],
+        "read_only_files": req.read_only_files,
+        "timeout_seconds": req.timeout_seconds,
+        "stdin": req.stdin,
+    }
+    return await _dispatch_sandbox_verify_task(
+        session, ws=ws, principal=principal, params=params, online=online
+    )

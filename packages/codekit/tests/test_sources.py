@@ -1,0 +1,134 @@
+"""Tests for codekit.sources: CodeSourceProvider, LocalRepoSourceProvider, EphemeralUploadProvider, and redaction."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from codekit.sources import (
+    CodeSourceProvider,
+    EphemeralUploadProvider,
+    LocalRepoSourceProvider,
+    is_safe_source_path,
+    redact_source,
+    redact_value,
+)
+
+
+def test_safe_source_path_and_redaction_preserves_lines():
+    assert is_safe_source_path("src/app.py") is True
+    assert is_safe_source_path("README.md") is True
+    assert is_safe_source_path(".env") is False
+    assert is_safe_source_path(".env.production") is False
+    assert is_safe_source_path("../escape.py") is False
+    assert is_safe_source_path("node_modules/pkg/index.js") is False
+    assert is_safe_source_path("secrets/token.txt") is False
+
+    raw = (
+        'OPENAI_API_KEY="sk-1234567890abcdefghijklmnop"\n'
+        "def ok():\n"
+        "    return 42\n"
+        'GITHUB_TOKEN="ghp_1234567890abcdefghijklmnop"\n'
+    )
+    redacted = redact_source(raw)
+    assert len(redacted.splitlines()) == len(raw.splitlines())
+    assert "sk-1234567890" not in redacted
+    assert "ghp_1234567890" not in redacted
+    assert "[REDACTED]" in redacted
+    assert "def ok():" in redacted
+
+    obj = {"api_key": "raw-val", "nested": ["sk-abcdefghijklmnopqrstuvwxyz1234"]}
+    safe_obj = redact_value(obj)
+    assert safe_obj["api_key"] == "[REDACTED]"
+    assert "sk-abcdefghijklmnopqrstuvwxyz" not in safe_obj["nested"][0]
+
+
+def test_local_repo_source_provider_primitives_and_symlink_safety(tmp_path: Path):
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / ".git").mkdir()
+    (repo / ".git" / "config").write_text("secret=1", encoding="utf-8")
+    (repo / ".env").write_text("API_KEY=sk-1234567890abcdefghijklmnop", encoding="utf-8")
+    (repo / "src" / "main.py").write_text(
+        'API_KEY = "sk-1234567890abcdefghijklmnop"\n'
+        "class Engine:\n"
+        "    def run(self, item: str) -> int:\n"
+        "        return len(item)\n\n"
+        "def helper(x: int) -> int:\n"
+        "    return x + 1\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "handler.ts").write_text(
+        "export async function handleTurn(req: Request): Promise<void> {\n"
+        "  return;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    outside = tmp_path / "outside.py"
+    outside.write_text("SECRET = 'outside'\n", encoding="utf-8")
+    link = repo / "src" / "escape.py"
+    try:
+        os.symlink(outside, link)
+    except OSError:
+        pass
+
+    provider = LocalRepoSourceProvider(repo)
+    assert isinstance(provider, CodeSourceProvider)
+
+    tree = provider.list_tree(limit=50)
+    assert tree["ok"] is True
+    paths = [e["path"] for e in tree["entries"]]
+    assert "src/main.py" in paths
+    assert "src/handler.ts" in paths
+    assert ".env" not in paths
+    assert ".git/config" not in paths
+    assert "src/escape.py" not in paths
+
+    skels = provider.read_skeletons(paths=["src/main.py", "src/handler.ts"])
+    assert skels["ok"] is True
+    py_skel = next(s for s in skels["skeletons"] if s["path"] == "src/main.py")
+    assert any(sym["name"] == "Engine" and "run" in sym["methods"] for sym in py_skel["symbols"])
+    assert any(sym["name"] == "helper" for sym in py_skel["symbols"])
+    ts_skel = next(s for s in skels["skeletons"] if s["path"] == "src/handler.ts")
+    assert any(sym["name"] == "handleTurn" for sym in ts_skel["symbols"])
+
+    slices = provider.read_slices(slices=[{"path": "src/main.py", "start_line": 1, "end_line": 4}])
+    assert slices["ok"] is True
+    sl = slices["slices"][0]
+    assert sl["found"] is True
+    assert "1: " in sl["content"] and "4: " in sl["content"]
+    assert "sk-1234567890" not in sl["content"]
+    assert "[REDACTED]" in sl["content"]
+
+    with pytest.raises(ValueError):
+        provider.read_slices(slices=[{"path": "src/main.py", "start_line": 1, "end_line": 200}])
+    with pytest.raises(ValueError):
+        provider.read_slices(slices=[{"path": "../outside.py", "start_line": 1, "end_line": 2}])
+
+    hits = provider.search_text(query="helper")
+    assert hits["ok"] is True
+    assert any(m["path"] == "src/main.py" and "helper" in m["excerpt"] for m in hits["matches"])
+
+    secret_hits = provider.search_text(query="API_KEY")
+    assert secret_hits["ok"] is True
+    assert all("sk-1234567890" not in m["excerpt"] for m in secret_hits["matches"])
+
+
+def test_ephemeral_upload_provider_implements_four_primitives():
+    files = {
+        "app/worker.py": "def process_job(job_id: int) -> bool:\n    return job_id > 0\n",
+        ".env": "SECRET=abc",
+        "docs/readme.md": "# Worker\nHandles background jobs.\n",
+    }
+    provider = EphemeralUploadProvider(files)
+    assert isinstance(provider, CodeSourceProvider)
+    tree = provider.list_tree()
+    assert [e["path"] for e in tree["entries"]] == ["app/worker.py", "docs/readme.md"]
+    skels = provider.read_skeletons(paths=["app/worker.py"])
+    assert skels["skeletons"][0]["symbols"][0]["name"] == "process_job"
+    slices = provider.read_slices(slices=[{"path": "app/worker.py", "start_line": 1, "end_line": 2}])
+    assert "process_job" in slices["slices"][0]["content"]
+    hits = provider.search_text(query="background jobs")
+    assert hits["matches"][0]["path"] == "docs/readme.md"

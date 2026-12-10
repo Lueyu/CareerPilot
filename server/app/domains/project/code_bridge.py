@@ -10,7 +10,13 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domains.project.sources import is_safe_source_path
+from app.domains.devices.service import enqueue_device_task
+from app.domains.devices.task_kinds import DeviceTaskKind
+from app.domains.project.sources import (
+    extract_generic_skeleton as _extract_generic_skeleton,
+    extract_python_skeleton as _extract_python_skeleton,
+    is_safe_source_path,
+)
 from app.domains.study.authorized_folder import (
     has_authorized_folder,
     list_authorized_folder_files,
@@ -19,11 +25,7 @@ from app.domains.study.authorized_folder import (
 )
 from app.domains.study.project_evidence import Search, _allowed_path, _snapshot_files, _source_lines
 from app.models import Project, ProjectAnalysis
-
-_SYM_DEF_RE = re.compile(
-    r"^\s*(?:(?:export|default|public|private|static|pub|async)\s+)*"
-    r"(?:def|class|function|fn|func|struct|interface|type)\s+([A-Za-z_]\w*)"
-)
+from app.platform.runtime.capabilities import resolve_runtime_capabilities
 
 
 def _norm_safe_path(raw: str) -> str:
@@ -31,33 +33,6 @@ def _norm_safe_path(raw: str) -> str:
     if not norm or ".." in norm.split("/") or not is_safe_source_path(norm) or not _allowed_path(norm):
         raise ValueError(f"不安全或受限制的代码路径：{raw!r}")
     return norm
-
-
-def _extract_python_skeleton(text: str) -> list[dict[str, Any]]:
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return []
-    items: list[dict[str, Any]] = []
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            args = [a.arg for a in node.args.args[:6]]
-            items.append({"kind": "function", "name": node.name, "line": node.lineno, "signature": f"def {node.name}({', '.join(args)})"})
-        elif isinstance(node, ast.ClassDef):
-            methods = [n.name for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))][:10]
-            items.append({"kind": "class", "name": node.name, "line": node.lineno, "methods": methods})
-    return items[:40]
-
-
-def _extract_generic_skeleton(lines: list[str]) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    for idx, line in enumerate(lines, start=1):
-        m = _SYM_DEF_RE.match(line)
-        if m:
-            items.append({"kind": "symbol", "name": m.group(1), "line": idx, "signature": line.strip()[:140]})
-            if len(items) >= 40:
-                break
-    return items
 
 
 async def _resolve_project_and_analysis(
@@ -116,6 +91,58 @@ def _load_snapshot_lines_map(analysis: ProjectAnalysis, proj: Project, query_ter
     return out
 
 
+async def _dispatch_via_device_mailbox(
+    session: AsyncSession,
+    ctx: Any,
+    *,
+    repo: str | None,
+    proj: Project | None,
+    params: dict[str, Any],
+    fallback_error_code: str,
+    empty_key: str,
+) -> dict[str, Any]:
+    ws_id = int(getattr(ctx, "workspace_id"))
+    acct_id = getattr(ctx, "account_id", None)
+    caps = await resolve_runtime_capabilities(session, workspace_id=ws_id, account_id=acct_id)
+    if not caps.paired_devices:
+        return {"ok": False, "error_code": fallback_error_code, empty_key: [], "ui_navigate": "/settings?tab=devices"}
+    resolved_repo = (repo or (proj.repo or proj.name if proj is not None else None) or "").strip() or None
+    task_params = {**params, **({"repo": resolved_repo} if resolved_repo else {})}
+    if not caps.online_devices:
+        return {
+            "ok": False,
+            "error_code": "DEVICE_OFFLINE",
+            "message": "已配对的本地设备当前离线，可排队等待设备上线后自动执行。",
+            "queue_supported": True,
+            "queue_kind": DeviceTaskKind.KNOWLEDGE_SEARCH.value,
+            "queue_params": task_params,
+            "paired_devices": list(caps.paired_devices),
+            "suggestions": [
+                "启动本地设备 Agent (interviewbuddy agent)",
+                "或通过 propose_resource_change(kind='device_task', op='create', ...) 排队执行",
+            ],
+            "ui_navigate": "/settings?tab=devices",
+            empty_key: [],
+        }
+    task = await enqueue_device_task(
+        session,
+        workspace_id=ws_id,
+        account_id=acct_id,
+        kind=DeviceTaskKind.KNOWLEDGE_SEARCH,
+        params=task_params,
+    )
+    return {
+        "ok": True,
+        "dispatched": True,
+        "transport": "device_mailbox",
+        "task_id": task.id,
+        "device_id": task.device_id,
+        "kind": task.kind,
+        "status": task.status,
+        empty_key: [],
+    }
+
+
 class ProjectCodeSourceBridge:
     """Safe read-only CodeSourceBridge over DB ProjectAnalysis snapshots & authorized folders."""
 
@@ -129,7 +156,9 @@ class ProjectCodeSourceBridge:
         max_depth: int = 3,
         limit: int = 200,
     ) -> dict[str, Any]:
-        del max_depth
+        prefix = path.replace("\\", "/").strip().lstrip("/")
+        if prefix and (".." in prefix.split("/") or not is_safe_source_path(prefix + "/a.py")):
+            raise ValueError(f"不安全路径前缀：{path!r}")
         proj, analysis = await _resolve_project_and_analysis(session, ctx, repo=repo)
         if proj is None:
             ws_id = int(getattr(ctx, "workspace_id"))
@@ -137,16 +166,23 @@ class ProjectCodeSourceBridge:
             if has_authorized_folder(ws_id, sid):
                 res = list_authorized_folder_files(ws_id, sid, prefix=path or None, limit=limit)
                 return {"ok": True, "entries": [{"path": p} for p in res.get("files", [])]}
-            return {"ok": False, "error_code": "project_not_bound", "entries": []}
-        prefix = path.replace("\\", "/").strip().lstrip("/")
-        if prefix and (".." in prefix.split("/") or not is_safe_source_path(prefix + "/a.py")):
-            raise ValueError(f"不安全路径前缀：{path!r}")
+            return await _dispatch_via_device_mailbox(
+                session, ctx, repo=repo, proj=None,
+                params={"op": "list_tree", "path": prefix, "max_depth": max_depth, "limit": limit},
+                fallback_error_code="project_not_bound", empty_key="entries",
+            )
         paths: list[str] = []
         if analysis is not None:
             fmap = await asyncio.to_thread(_load_snapshot_lines_map, analysis, proj)
             paths = sorted(fmap.keys())
         elif isinstance(proj.meta, dict) and isinstance(proj.meta.get("file_tree_sample"), list):
             paths = [str(p) for p in proj.meta["file_tree_sample"] if isinstance(p, str) and _allowed_path(p)]
+        else:
+            return await _dispatch_via_device_mailbox(
+                session, ctx, repo=repo, proj=proj,
+                params={"op": "list_tree", "path": prefix, "max_depth": max_depth, "limit": limit},
+                fallback_error_code="snapshot_unavailable", empty_key="entries",
+            )
         if prefix:
             paths = [p for p in paths if p.startswith(prefix)]
         return {"ok": True, "project_id": proj.id, "entries": [{"path": p} for p in paths[: max(1, min(limit, 500))]]}
@@ -162,7 +198,11 @@ class ProjectCodeSourceBridge:
         clean_paths = [_norm_safe_path(p) for p in paths][:20]
         proj, analysis = await _resolve_project_and_analysis(session, ctx, repo=repo)
         if proj is None or analysis is None:
-            return {"ok": False, "error_code": "snapshot_unavailable", "skeletons": []}
+            return await _dispatch_via_device_mailbox(
+                session, ctx, repo=repo, proj=proj,
+                params={"op": "read_skeletons", "paths": clean_paths},
+                fallback_error_code="snapshot_unavailable", empty_key="skeletons",
+            )
         fmap = await asyncio.to_thread(_load_snapshot_lines_map, analysis, proj)
         skeletons: list[dict[str, Any]] = []
         for p in clean_paths:
@@ -198,9 +238,17 @@ class ProjectCodeSourceBridge:
             if has_authorized_folder(ws_id, sid):
                 out = [read_authorized_folder_lines(ws_id, sid, path=p, start_line=s, end_line=e) for p, s, e in validated]
                 return {"ok": True, "slices": out}
-            return {"ok": False, "error_code": "project_not_bound", "slices": []}
+            return await _dispatch_via_device_mailbox(
+                session, ctx, repo=repo, proj=None,
+                params={"op": "read_slices", "slices": [{"path": p, "start_line": s, "end_line": e} for p, s, e in validated]},
+                fallback_error_code="project_not_bound", empty_key="slices",
+            )
         if analysis is None:
-            return {"ok": False, "error_code": "snapshot_unavailable", "slices": []}
+            return await _dispatch_via_device_mailbox(
+                session, ctx, repo=repo, proj=proj,
+                params={"op": "read_slices", "slices": [{"path": p, "start_line": s, "end_line": e} for p, s, e in validated]},
+                fallback_error_code="snapshot_unavailable", empty_key="slices",
+            )
         fmap = await asyncio.to_thread(_load_snapshot_lines_map, analysis, proj)
         out_slices: list[dict[str, Any]] = []
         for p, s_ln, e_ln in validated:
@@ -240,9 +288,17 @@ class ProjectCodeSourceBridge:
         if proj is None:
             if has_authorized_folder(ws_id, sid):
                 return search_authorized_folder_files(ws_id, sid, query=q, path_prefix=prefix or None, max_results=limit)
-            return {"ok": False, "error_code": "project_not_bound", "matches": []}
+            return await _dispatch_via_device_mailbox(
+                session, ctx, repo=repo, proj=None,
+                params={"op": "search_text", "query": q, "path_prefix": prefix, "limit": limit},
+                fallback_error_code="project_not_bound", empty_key="matches",
+            )
         if analysis is None:
-            return {"ok": False, "error_code": "snapshot_unavailable", "matches": []}
+            return await _dispatch_via_device_mailbox(
+                session, ctx, repo=repo, proj=proj,
+                params={"op": "search_text", "query": q, "path_prefix": prefix, "limit": limit},
+                fallback_error_code="snapshot_unavailable", empty_key="matches",
+            )
         fmap = await asyncio.to_thread(_load_snapshot_lines_map, analysis, proj)
         q_low = q.lower()
         matches: list[dict[str, Any]] = []

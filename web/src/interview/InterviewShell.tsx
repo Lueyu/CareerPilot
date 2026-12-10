@@ -12,6 +12,7 @@ import { BrandEmblem } from "./kit/BrandEmblem";
 import { Icon } from "./kit/Icon";
 import { Keycap } from "./kit/TactileControls";
 import GettingStartedChecklist from "./onboarding/GettingStartedChecklist";
+import { DeviceStatusBar } from "./layout/DeviceStatusBar";
 import { useOnboarding } from "./onboarding/OnboardingContext";
 import { TaskCenterProvider, useTaskCenter } from "./tasks/TaskCenterContext";
 import { TaskCenterDrawer } from "./tasks/TaskCenterDrawer";
@@ -781,6 +782,7 @@ function InterviewShellInner() {
             </div>
           </div>
         </header>
+        <DeviceStatusBar />
         <main className="ia-stage" data-page={page?.icon}>
           <Outlet />
         </main>

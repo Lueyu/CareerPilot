@@ -49,14 +49,23 @@ def sandbox(tmp_path):
         shutil.copy2(script, deploy / script.name)
     server = tmp_path / 'server'
     app = server / 'app'
-    app.mkdir(parents=True)
+    entrypoints = app / 'entrypoints'
+    workers = entrypoints / 'workers'
+    workers.mkdir(parents=True)
     (tmp_path / 'web').mkdir()
-    for path in [server / 'bootstrap.py', server / 'migrate.py', app / '__init__.py', app / 'seed.py']:
+    for path in [
+        server / 'bootstrap.py',
+        server / 'migrate.py',
+        app / '__init__.py',
+        entrypoints / '__init__.py',
+        entrypoints / 'seed.py',
+        workers / '__init__.py',
+    ]:
         path.write_text('', encoding='utf-8')
     # Run the actual credential guard before fake lifecycle modules start.
     shutil.copy2(ROOT / "server/personal_credentials.py", server / "personal_credentials.py")
     shutil.copy2(ROOT / "server/app/config.py", app / "config.py")
-    (app / 'project_worker.py').write_text('''import json,os,sys,time
+    (workers / 'project_worker.py').write_text('''import json,os,sys,time
 from pathlib import Path
 Path('worker.started.json').write_text(json.dumps({'pid':os.getpid(),'cwd':str(Path.cwd()),'workspace':os.getenv('DEFAULT_WORKSPACE_SLUG'),'args':sys.argv[1:],'started':time.time()}))
 if os.getenv('FIXTURE_WORKER_FAIL'):

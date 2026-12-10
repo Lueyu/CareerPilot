@@ -83,8 +83,13 @@ async def _make_project_run(session, workspace_id: int, step_keys: list[str], *,
 
 
 @pytest.mark.asyncio
-async def test_f4_worker_drains_fast_inflight_project_step_and_skips_next(db_session, test_workspace, monkeypatch):
-    _, _, steps = await _make_project_run(db_session, test_workspace.id, ["map:first", "map:second"])
+async def test_f4_worker_drains_fast_inflight_scoring_step_and_skips_next(db_session, test_workspace, monkeypatch):
+    from test_assessment_reliability import prepared
+
+    _, run, config = await prepared(db_session, test_workspace, monkeypatch, count=2)
+    steps = (
+        await db_session.scalars(select(ScoringStep).where(ScoringStep.run_id == run.id).order_by(ScoringStep.id))
+    ).all()
     step1_id, step2_id = steps[0].id, steps[1].id
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
 
@@ -93,33 +98,25 @@ async def test_f4_worker_drains_fast_inflight_project_step_and_skips_next(db_ses
     stop = asyncio.Event()
 
     async def fake_cfg(*_a, **_kw):
-        return (
-            {
-                "provider": "openai",
-                "model": "fixture-f4",
-                "base_url": "https://fixture.invalid/v1",
-                "api_key": "fixture-f4-key",
-            },
-            {},
-            {},
-        )
+        return (dict(config), {}, {})
 
-    async def fake_stage(_stage, inputs, _runtime):
+    async def fake_eval(claim, _cfg, _repair=None):
         entered.set()
         await finish_gate.wait()
-        return {"artifact": {"summary": "drained clean", "key": inputs["payload"]["module"]}, "usage": {"known": True}}
+        from app.domains.assessment.worker.evaluator import _format_rule_result
 
-    monkeypatch.setattr(worker, "runtime_config", fake_cfg)
-    monkeypatch.setattr(worker, "context_for", lambda *_a, **_kw: _async_val(({}, {})))
-    monkeypatch.setattr(worker, "assert_compatible", lambda *_a, **_kw: None)
-    monkeypatch.setattr(worker.analysis, "execute_stage", fake_stage)
-    monkeypatch.setattr(worker, "reconcile", lambda *_a, **_kw: _async_val(None))
+        return _format_rule_result(
+            claim.payload,
+            {"verdict": "PARTIAL", "points": 4.0, "hits": ["Mechanism"], "misses": []},
+            reasoning="drained clean",
+        )
+
+    monkeypatch.setattr(assessment_worker, "runtime_config", fake_cfg)
+    monkeypatch.setattr(assessment_worker, "evaluate", fake_eval)
     monkeypatch.setattr(assessment_worker, "reconcile", lambda *_a, **_kw: _async_val(None))
     monkeypatch.setattr(assessment_worker, "sweep_outbox", lambda *_a, **_kw: _async_val(0))
     from app.domains.study import notes as study_notes
-    from app.domains.project import scheduler as project_scheduler
 
-    monkeypatch.setattr(project_scheduler, "tick", lambda *_a, **_kw: _async_val(None))
     monkeypatch.setattr(study_notes, "process_next_note_job", lambda *_a, **_kw: _async_val(False))
 
     runner = asyncio.create_task(
@@ -139,8 +136,8 @@ async def test_f4_worker_drains_fast_inflight_project_step_and_skips_next(db_ses
     await asyncio.wait_for(runner, timeout=10)
 
     db_session.expire_all()
-    s1 = await db_session.get(AnalysisStep, step1_id)
-    s2 = await db_session.get(AnalysisStep, step2_id)
+    s1 = await db_session.get(ScoringStep, step1_id)
+    s2 = await db_session.get(ScoringStep, step2_id)
     assert s1.status == "SUCCEEDED"
     assert s1.lease_owner is None
     assert s2.status == "QUEUED", "Second queued step must not be claimed after stop signal"
@@ -154,37 +151,30 @@ async def _async_val(v):
 
 
 @pytest.mark.asyncio
-async def test_f4_worker_releases_slow_step_lease_immediately_on_drain_timeout(db_session, test_workspace, monkeypatch):
-    _, _, steps = await _make_project_run(db_session, test_workspace.id, ["map:slow"])
-    step_id = steps[0].id
+async def test_f4_worker_releases_slow_scoring_step_lease_immediately_on_drain_timeout(db_session, test_workspace, monkeypatch):
+    from test_assessment_reliability import prepared
+
+    _, run, config = await prepared(db_session, test_workspace, monkeypatch, count=1)
+    step_id = (await db_session.scalar(select(ScoringStep.id).where(ScoringStep.run_id == run.id)))
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
 
     entered = asyncio.Event()
     stop = asyncio.Event()
 
     async def fake_cfg(*_a, **_kw):
-        return (
-            {"provider": "openai", "model": "fixture-f4", "base_url": "https://fixture.invalid/v1", "api_key": "k"},
-            {},
-            {},
-        )
+        return (dict(config), {}, {})
 
-    async def slow_stage(_stage, _inputs, _runtime):
+    async def slow_eval(*_a, **_kw):
         entered.set()
         await asyncio.sleep(60)
-        return {"artifact": {}}
+        return {}
 
-    monkeypatch.setattr(worker, "runtime_config", fake_cfg)
-    monkeypatch.setattr(worker, "context_for", lambda *_a, **_kw: _async_val(({}, {})))
-    monkeypatch.setattr(worker, "assert_compatible", lambda *_a, **_kw: None)
-    monkeypatch.setattr(worker.analysis, "execute_stage", slow_stage)
-    monkeypatch.setattr(worker, "reconcile", lambda *_a, **_kw: _async_val(None))
+    monkeypatch.setattr(assessment_worker, "runtime_config", fake_cfg)
+    monkeypatch.setattr(assessment_worker, "evaluate", slow_eval)
     monkeypatch.setattr(assessment_worker, "reconcile", lambda *_a, **_kw: _async_val(None))
     monkeypatch.setattr(assessment_worker, "sweep_outbox", lambda *_a, **_kw: _async_val(0))
     from app.domains.study import notes as study_notes
-    from app.domains.project import scheduler as project_scheduler
 
-    monkeypatch.setattr(project_scheduler, "tick", lambda *_a, **_kw: _async_val(None))
     monkeypatch.setattr(study_notes, "process_next_note_job", lambda *_a, **_kw: _async_val(False))
 
     t0 = time.monotonic()
@@ -205,10 +195,10 @@ async def test_f4_worker_releases_slow_step_lease_immediately_on_drain_timeout(d
     assert elapsed < 4.0, f"Worker took too long ({elapsed:.2f}s) instead of draining within budget"
 
     db_session.expire_all()
-    step = await db_session.get(AnalysisStep, step_id)
+    step = await db_session.get(ScoringStep, step_id)
     assert step.lease_owner is None
     assert step.lease_expires_at is None
-    assert step.status == "BLOCKED"
+    assert step.status == "FAILED"
     assert step.error_category == "OUTCOME_UNKNOWN"
 
 

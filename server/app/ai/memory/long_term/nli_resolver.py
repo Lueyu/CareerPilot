@@ -14,7 +14,7 @@ from app.ai.harness.context.untrusted_envelope import SOURCE_AUTHORITY_CONTRACT,
 from app.ai.llm.adapter import AgentAdapter, prompt_messages
 from app.ai.llm.billing import BillingScope, BudgetPolicyError
 from app.ai.llm.structured_output import run_structured_completion
-from app.ai.memory.long_term.ranking import _has_memory_vec512, ensure_memory_embeddings
+from app.ai.memory.long_term.ranking import _memory_vec512_type, ensure_memory_embeddings
 from app.ai.memory.long_term.taxonomy import (
     BANK_REVIEW_FEEDBACK_TYPE,
     LEARNING_TYPES,
@@ -92,11 +92,14 @@ async def persist_memory_vector_512(
     session: AsyncSession, memory_id: int, vector: Sequence[float]
 ) -> bool:
     """Write a 512-d vector literal into `memory_items.embedding_512` when available."""
-    if len(vector) != 512 or not await _has_memory_vec512(session):
+    if len(vector) != 512:
+        return False
+    vec_type = await _memory_vec512_type(session)
+    if not vec_type:
         return False
     vec_lit = "[" + ",".join(f"{float(v):.6f}" for v in vector) + "]"
     await session.execute(
-        text("UPDATE memory_items SET embedding_512 = CAST(:v AS vector) WHERE id = :mid"),
+        text(f"UPDATE memory_items SET embedding_512 = CAST(:v AS {vec_type}) WHERE id = :mid"),
         {"v": vec_lit, "mid": memory_id},
     )
     return True
@@ -152,7 +155,8 @@ async def find_similar_active_memories_pgvector(
 
     row_by_id = {r.id: r for r in active_rows if r.id is not None}
     active_ids = list(row_by_id.keys())
-    if embedder.dim == 512 and active_ids and await _has_memory_vec512(session):
+    vec_type = await _memory_vec512_type(session) if (embedder.dim == 512 and active_ids) else None
+    if vec_type:
         vec_lit = "[" + ",".join(f"{float(v):.6f}" for v in q_vec) + "]"
         try:
             async with session.begin_nested():
@@ -160,10 +164,10 @@ async def find_similar_active_memories_pgvector(
                 rows = (
                     await session.execute(
                         text(
-                            "SELECT id, 1.0 - (embedding_512 <=> CAST(:qvec AS vector)) AS sim "
+                            f"SELECT id, 1.0 - (embedding_512 <=> CAST(:qvec AS {vec_type})) AS sim "
                             "FROM memory_items "
                             "WHERE workspace_id = :ws AND id = ANY(:ids) AND embedding_512 IS NOT NULL "
-                            "ORDER BY embedding_512 <=> CAST(:qvec AS vector) "
+                            f"ORDER BY embedding_512 <=> CAST(:qvec AS {vec_type}) "
                             "LIMIT :lim"
                         ),
                         {"ws": workspace_id, "ids": active_ids, "qvec": vec_lit, "lim": int(limit)},

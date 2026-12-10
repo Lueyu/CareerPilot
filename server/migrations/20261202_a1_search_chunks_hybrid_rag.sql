@@ -45,9 +45,12 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN
         ALTER TABLE search_chunks
             ADD COLUMN IF NOT EXISTS embedding vector(256);
-        CREATE INDEX IF NOT EXISTS ix_search_chunks_embedding_hnsw
-            ON search_chunks USING hnsw (embedding vector_cosine_ops)
-            WITH (m = 16, ef_construction = 64);
+        IF (SELECT udt_name FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'search_chunks' AND column_name = 'embedding') = 'vector' THEN
+            CREATE INDEX IF NOT EXISTS ix_search_chunks_embedding_hnsw
+                ON search_chunks USING hnsw (embedding vector_cosine_ops)
+                WITH (m = 16, ef_construction = 64);
+        END IF;
     END IF;
 END
 $do$;

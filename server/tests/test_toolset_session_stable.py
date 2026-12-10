@@ -230,6 +230,59 @@ def test_toolset_composer_counts_ordering_and_intra_session_byte_stability() -> 
     assert session_ctx["toolset_fingerprint"] == fingerprints[0]
 
 
+def test_toolset_composer_exec_tools_pinning_and_18_tool_cap() -> None:
+    from app.ai.harness.tools.toolset import EXEC_TOOL_ORDER, MAX_TOOLS_PER_SESSION, ToolsetComposer
+
+    assert EXEC_TOOL_ORDER == ("run_readonly_command", "sandbox_run")
+    assert MAX_TOOLS_PER_SESSION == 18
+    composer = ToolsetComposer()
+
+    # Paired without docker -> +1 exec tool (16 without web, 17 with web)
+    rt_no_docker = RuntimeCapabilities(
+        web_search_enabled=True,
+        paired_devices=("mbp-1",),
+        device_capabilities=frozenset(),
+    )
+    names_no_docker = [t["function"]["name"] for t in composer.compose(rt_no_docker)]
+    assert len(names_no_docker) == 17
+    assert "run_readonly_command" in names_no_docker
+    assert "sandbox_run" not in names_no_docker
+
+    # Paired + docker + web_search -> exact 18 tools
+    rt_full = RuntimeCapabilities(
+        web_search_enabled=True,
+        paired_devices=("mbp-1",),
+        device_capabilities=frozenset({"docker"}),
+    )
+    full_tools = composer.compose(rt_full)
+    full_names = [t["function"]["name"] for t in full_tools]
+    assert len(full_tools) == MAX_TOOLS_PER_SESSION == 18
+    assert full_names[-2:] == ["run_readonly_command", "sandbox_run"]
+
+    # Pinning keeps tool schemas byte-identical even if device unpairs / goes offline / drops docker mid-session
+    session_ctx: dict[str, Any] = {}
+    turn_runtimes = [
+        rt_full,
+        RuntimeCapabilities(web_search_enabled=True, paired_devices=("mbp-1",), online_devices=(), device_capabilities=frozenset({"docker"})),
+        RuntimeCapabilities(web_search_enabled=False, paired_devices=(), device_capabilities=frozenset()),
+    ]
+    turn_bytes: list[bytes] = []
+    turn_fps: list[str] = []
+    for rt in turn_runtimes:
+        t_list, fp = composer.pin_session_toolset(session_ctx, rt)
+        turn_bytes.append(json.dumps(t_list, ensure_ascii=False, sort_keys=False).encode("utf-8"))
+        turn_fps.append(fp)
+
+    assert len(set(turn_bytes)) == 1
+    assert len(set(turn_fps)) == 1
+    assert session_ctx["toolset_pinned_flags"] == {
+        "web": True,
+        "code": True,
+        "paired": True,
+        "docker": True,
+    }
+
+
 @pytest.mark.asyncio
 async def test_hitl_channel_guard_policy_reevaluation_and_generic_dispatch(
     db_session, test_workspace, b2_fake_harness

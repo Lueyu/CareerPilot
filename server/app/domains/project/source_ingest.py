@@ -1,16 +1,21 @@
-"""Multi-source project ingestion engine facade: platform classification, SSRF-safe fetching, and dispatch."""
+"""Multi-source project ingestion engine facade: delegates URL routing to `domains/ingest/router.py`."""
 from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
-import ipaddress
 import logging
-import re
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 import httpx
 
+from app.domains.ingest.router import (
+    LOGIN_WALL_PROVIDERS,
+    PLATFORM_META,
+    _check_metadata_or_private_literal,
+    classify_ingest_url,
+    normalize_ingest_url,
+)
 from app.domains.project.source_codehosts import (
     _fetch_bitbucket_bundle,
     _fetch_gitcode_bundle,
@@ -30,7 +35,7 @@ from app.domains.project.source_text import (
     extract_structured_html,
     format_json_resume_to_text,
 )
-from app.platform.security.outbound import ModelOutboundPolicy, OutboundPolicyError, parse_endpoint, vetted_target
+from app.platform.security.outbound import ModelOutboundPolicy, OutboundPolicyError, vetted_target
 
 logger = logging.getLogger(__name__)
 
@@ -41,118 +46,6 @@ _DEFAULT_HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
 }
-
-PLATFORM_META: dict[str, dict[str, Any]] = {
-    "github": {
-        "label_zh": "GitHub",
-        "category": "code_repo",
-        "guidance_zh": "若是私有仓库或触发限流，请在设置页配置 GitHub Token，或打包项目源码 ZIP 零落盘上传。",
-        "fallback_actions": ["configure_token", "upload_zip", "paste_text"],
-    },
-    "gitcode": {
-        "label_zh": "GitCode",
-        "category": "code_repo",
-        "guidance_zh": "若是私有仓库或触发限流，请在设置页配置 GitCode Token，或上传代码 ZIP 包。",
-        "fallback_actions": ["configure_token", "upload_zip", "paste_text"],
-    },
-    "gitee": {
-        "label_zh": "Gitee 码云",
-        "category": "code_repo",
-        "guidance_zh": "若是私有仓库，请上传项目代码 ZIP 包，或直接复制 README 与核心架构描述粘贴导入。",
-        "fallback_actions": ["upload_zip", "paste_text"],
-    },
-    "gitlab": {
-        "label_zh": "GitLab",
-        "category": "code_repo",
-        "guidance_zh": "若是私有 GitLab 仓库，请上传代码 ZIP 包或粘贴 README/项目架构说明。",
-        "fallback_actions": ["upload_zip", "paste_text"],
-    },
-    "bitbucket": {
-        "label_zh": "Bitbucket",
-        "category": "code_repo",
-        "guidance_zh": "若是私有 Bitbucket 仓库，请上传代码 ZIP 包或粘贴项目介绍文本。",
-        "fallback_actions": ["upload_zip", "paste_text"],
-    },
-    "linkedin": {
-        "label_zh": "LinkedIn",
-        "category": "recruitment",
-        "guidance_zh": "LinkedIn 个人页默认受登录墙与反爬保护（HTTP 999）。请在 LinkedIn 个人主页点击「更多 -> 保存为 PDF」导出后直接上传，或直接复制工作/项目经历文本粘贴导入（支持自动拆分多个项目）。",
-        "fallback_actions": ["paste_text", "upload_resume"],
-    },
-    "zhipin": {
-        "label_zh": "Boss直聘",
-        "category": "recruitment",
-        "guidance_zh": "Boss直聘在线简历受登录态与安全验证保护。请在 Boss直聘导出「附件简历 PDF/Word」拖入上传，或直接复制项目经历文本粘贴导入（支持一次拆分多个项目）。",
-        "fallback_actions": ["paste_text", "upload_resume"],
-    },
-    "liepin": {
-        "label_zh": "猎聘",
-        "category": "recruitment",
-        "guidance_zh": "猎聘简历页需要本人登录态。请从猎聘导出 PDF/DOCX 简历直接上传，或复制项目经历文本粘贴导入。",
-        "fallback_actions": ["paste_text", "upload_resume"],
-    },
-    "maimai": {
-        "label_zh": "脉脉",
-        "category": "recruitment",
-        "guidance_zh": "脉脉个人档案受登录态限制。请复制你在脉脉中的职业与项目经历文本粘贴导入，或上传本地简历 PDF/DOCX。",
-        "fallback_actions": ["paste_text", "upload_resume"],
-    },
-    "lagou": {
-        "label_zh": "拉勾",
-        "category": "recruitment",
-        "guidance_zh": "拉勾简历页受登录墙限制。请导出 PDF/DOCX 简历上传，或直接复制项目经历文本粘贴导入。",
-        "fallback_actions": ["paste_text", "upload_resume"],
-    },
-    "zhaopin": {
-        "label_zh": "智联招聘",
-        "category": "recruitment",
-        "guidance_zh": "智联招聘简历页需登录后访问。请导出 Word/PDF 简历上传，或直接粘贴项目经历文本导入。",
-        "fallback_actions": ["paste_text", "upload_resume"],
-    },
-    "51job": {
-        "label_zh": "前程无忧",
-        "category": "recruitment",
-        "guidance_zh": "前程无忧（51job）简历页受登录与风控限制。请导出简历 PDF/DOCX 上传，或复制项目经历文本粘贴导入。",
-        "fallback_actions": ["paste_text", "upload_resume"],
-    },
-    "nowcoder": {
-        "label_zh": "牛客",
-        "category": "recruitment",
-        "guidance_zh": "若该牛客页面需要登录才能查看完整内容，请直接复制页面正文粘贴导入，或上传导出的简历文件。",
-        "fallback_actions": ["paste_text", "upload_resume"],
-    },
-    "juejin": {"label_zh": "掘金", "category": "showcase", "guidance_zh": "若文章抓取不完整，可直接复制正文粘贴导入。", "fallback_actions": ["paste_text"]},
-    "csdn": {"label_zh": "CSDN", "category": "showcase", "guidance_zh": "若博客受登录拦截，可直接复制项目介绍正文粘贴导入。", "fallback_actions": ["paste_text"]},
-    "zhihu": {"label_zh": "知乎", "category": "showcase", "guidance_zh": "知乎部分专栏需登录查看，可直接复制正文粘贴导入。", "fallback_actions": ["paste_text"]},
-    "yuque": {"label_zh": "语雀", "category": "showcase", "guidance_zh": "若语雀文档非公开，请导出 Markdown/PDF 上传或复制粘贴。", "fallback_actions": ["paste_text", "upload_resume"]},
-    "notion": {"label_zh": "Notion", "category": "showcase", "guidance_zh": "请确认页面已开启 Public Web 发布，或导出 Markdown/PDF 上传。", "fallback_actions": ["paste_text", "upload_resume"]},
-    "feishu": {"label_zh": "飞书文档", "category": "showcase", "guidance_zh": "飞书内部文档无法公开访问，请导出 PDF/DOCX/Markdown 上传或直接粘贴文本。", "fallback_actions": ["paste_text", "upload_resume"]},
-    "portfolio": {"label_zh": "作品集 / 网页", "category": "showcase", "guidance_zh": "若站点为纯前端渲染或无法直连，请直接粘贴项目介绍或上传 Markdown/PDF。", "fallback_actions": ["paste_text", "upload_resume"]},
-    "resume": {"label_zh": "简历文档", "category": "recruitment", "guidance_zh": "支持 PDF/DOCX/HTML/Markdown/JSON Resume 零落盘解析。", "fallback_actions": ["upload_resume", "paste_text"]},
-    "pasted_text": {"label_zh": "文本导入", "category": "recruitment", "guidance_zh": "支持直接粘贴项目或简历经历并自动拆分多个项目。", "fallback_actions": ["paste_text"]},
-}
-
-_HOST_PROVIDER_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("github.com",), "github"),
-    (("gitcode.com",), "gitcode"),
-    (("gitee.com",), "gitee"),
-    (("gitlab.com",), "gitlab"),
-    (("bitbucket.org",), "bitbucket"),
-    (("linkedin.com", "lnkd.in"), "linkedin"),
-    (("zhipin.com",), "zhipin"),
-    (("liepin.com",), "liepin"),
-    (("maimai.cn",), "maimai"),
-    (("lagou.com",), "lagou"),
-    (("zhaopin.com",), "zhaopin"),
-    (("51job.com",), "51job"),
-    (("nowcoder.com",), "nowcoder"),
-    (("juejin.cn",), "juejin"),
-    (("csdn.net",), "csdn"),
-    (("zhihu.com",), "zhihu"),
-    (("yuque.com",), "yuque"),
-    (("notion.so", "notion.site"), "notion"),
-    (("feishu.cn", "larkoffice.com"), "feishu"),
-)
 
 
 @dataclass
@@ -166,91 +59,17 @@ class FetchOutcome:
     error_detail: str = ""
 
 
-def _host_matches(host: str, suffix: str) -> bool:
-    return host == suffix or host.endswith("." + suffix)
-
-
 def normalize_project_url_or_repo(raw: str) -> str:
-    val = (raw or "").strip()
-    if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", val):
-        return f"https://github.com/{val}"
-    return val
+    return normalize_ingest_url(raw)
 
 
 def classify_project_source_url(url: str) -> dict[str, Any]:
-    """Validate external http/https project URL against SSRF rules and classify platform/provider."""
-    raw = normalize_project_url_or_repo(url)
-    if not raw or len(raw) > 2048 or any(ord(c) <= 32 or ord(c) == 127 for c in raw) or "\\" in raw:
-        raise ValueError("Invalid project URL")
-    parts = urlsplit(raw)
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+    """Validate public http/https URL against SSRF rules via `classify_ingest_url`."""
+    decision = classify_ingest_url(url)
+    if decision.scheme not in ("http", "https") or decision.endpoint is None:
         raise ValueError("Only public http/https URLs without credentials are allowed")
-    host = parts.hostname.lower()
-    if host in ("localhost", "localhost.localdomain") or host.endswith((".local", ".internal")):
-        raise ValueError("Local or internal hostnames are not allowed")
-    port = parts.port or (443 if parts.scheme == "https" else 80)
-    origin_url = f"{parts.scheme}://{host}" + (f":{port}" if parts.port else "")
-    try:
-        endpoint = parse_endpoint(origin_url)
-    except OutboundPolicyError as exc:
-        raise ValueError("Unsafe or malformed URL host") from exc
-    policy = ModelOutboundPolicy(frozenset())
-    try:
-        policy.check_address(endpoint.origin, ipaddress.ip_address(host))
-    except ValueError:
-        pass
-    except OutboundPolicyError as exc:
-        raise ValueError("Private, loopback, or metadata IP addresses are blocked") from exc
-
-    provider = "portfolio"
-    for suffixes, key in _HOST_PROVIDER_RULES:
-        if any(_host_matches(host, s) for s in suffixes):
-            provider = key
-            break
-
-    segs = [s for s in parts.path.strip("/").split("/") if s]
-    owner, repo, branch = "", "", ""
-    meta = PLATFORM_META[provider]
-    category = str(meta["category"])
-
-    if provider in ("github", "gitee", "gitcode", "bitbucket"):
-        if len(segs) >= 2 and segs[0].lower() not in ("orgs", "topics", "search", "explore", "settings", "login", "signup"):
-            owner = segs[0]
-            repo = segs[1].removesuffix(".git")
-            if len(segs) >= 4 and segs[2] in ("tree", "blob", "src"):
-                branch = segs[3]
-        elif len(segs) == 1 and segs[0].lower() not in ("explore", "search", "login", "signup", "topics"):
-            owner = segs[0]
-            category = "code_profile"
-    elif provider == "gitlab":
-        clean_segs = list(segs)
-        if "-" in clean_segs:
-            dash_idx = clean_segs.index("-")
-            tail = clean_segs[dash_idx + 1 :]
-            if len(tail) >= 2 and tail[0] in ("tree", "blob"):
-                branch = tail[1]
-            clean_segs = clean_segs[:dash_idx]
-        if len(clean_segs) >= 2:
-            repo = clean_segs[-1].removesuffix(".git")
-            owner = "/".join(clean_segs[:-1])
-        elif len(clean_segs) == 1:
-            owner = clean_segs[0]
-            category = "code_profile"
-    elif provider == "linkedin":
-        owner = segs[1] if len(segs) >= 2 and segs[0] == "in" else (segs[0] if segs else "")
-
-    return {
-        "url": raw,
-        "origin_url": origin_url,
-        "endpoint": endpoint,
-        "host": host,
-        "provider": provider,
-        "platform_label": meta["label_zh"],
-        "category": category,
-        "owner": owner,
-        "repo": repo,
-        "branch": branch,
-    }
+    _check_metadata_or_private_literal(decision.host, allow_private=False)
+    return decision.to_legacy_parsed_dict()
 
 
 async def _vet_url_hop(url: str, *, timeout: float = 4.0) -> str:
@@ -353,8 +172,19 @@ async def fetch_external_source_bundle(
     account_id: int | None = None,
     is_owner: bool = False,
 ) -> dict[str, Any]:
-    """Fetch structured source content across code hosts, recruitment sites, and portfolios."""
-    provider = parsed["provider"]
+    """Fetch cloud-reachable codehost API bundles or static webpages; never scrape login-wall sites."""
+    provider = str(parsed.get("provider") or "portfolio")
+    category = str(parsed.get("category") or "")
+
+    # Login-wall recruitment & JS-heavy workspace pages: zero remote HTTP scraping (Spec §19.1)
+    if category == "recruitment" or provider in LOGIN_WALL_PROVIDERS:
+        label = str(parsed.get("platform_label") or PLATFORM_META.get(provider, PLATFORM_META["portfolio"])["label_zh"])
+        return _failed_bundle(
+            parsed,
+            "login_wall_requires_capture",
+            f"{label} 为登录墙/客户端渲染页面，不进行远程抓取，请使用浏览器插件或手机截图导入。",
+        )
+
     if provider == "github":
         return await _fetch_github_bundle(
             parsed,

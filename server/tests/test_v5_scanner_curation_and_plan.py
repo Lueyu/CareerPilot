@@ -130,8 +130,10 @@ async def test_ephemeral_zip_and_markdown_upload_zero_disk_persistence_and_url_s
 
         pid = udata["project"]["id"]
         resync = await client.post(f"/projects/{pid}/resync")
-        assert resync.status_code == 200, resync.text
-        assert resync.json()["project"]["meta"]["profile_version"] >= 2
+        assert resync.status_code == 403, resync.text
+        detail = resync.json().get("detail") or resync.json()
+        assert detail["code"] == "DEVICE_REQUIRED"
+        assert detail["ui_navigate"] == "/settings/devices"
 
 
 @pytest.mark.asyncio

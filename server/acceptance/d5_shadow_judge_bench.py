@@ -248,7 +248,7 @@ async def _run_workspace_shadow_benchmark() -> dict:
 
             with (
                 patch.object(model_outbound, "PinnedModelTransport", lambda endpoint, policy: httpx.MockTransport(mock_judge)),
-                patch("app.domains.project.autopilot.config.runtime_config", fake_cfg),
+                patch("app.domains.project.runtime_cfg.runtime_config", fake_cfg),
                 patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]),
             ):
                 review = await run_shadow_exam_review(

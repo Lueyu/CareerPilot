@@ -117,9 +117,10 @@ async def test_repeated_expired_source_leases_eventually_require_user_recovery(d
 
 @pytest.mark.asyncio
 async def test_new_manual_full_after_cancel_does_not_leave_an_extra_pending_full(db_session, test_workspace, monkeypatch):
-    from app.domains.project import autopilot as engine
+    from app.domains.project.sources import _ensure_codekit; _ensure_codekit()
+    from codekit import autopilot as engine
     from app.domains.project import scheduler
-    from app.domains.project.autopilot.config import model_fingerprint
+    from app.domains.project.runtime_cfg import model_fingerprint
 
     jobs, project, old = await setup_run(db_session, test_workspace)
     await jobs.enqueue(db_session, project, 'old-pending-manual-full', mode='full')

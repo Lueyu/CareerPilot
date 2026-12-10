@@ -23,7 +23,7 @@ from app.domains.assessment import worker
 from app.ai.eval.rubric_contract import JUDGE_VERSION, AssessmentJudgeError
 from app.domains.assessment.versions import question_snapshot
 from app.platform.runtime.failure_signals import failure_snapshot
-from app.domains.project.autopilot.config import model_fingerprint, runtime_config
+from app.domains.project.runtime_cfg import model_fingerprint, runtime_config
 
 
 async def _prepare_fixture(session, workspace, cfg: dict):

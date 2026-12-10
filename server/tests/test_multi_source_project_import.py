@@ -212,7 +212,7 @@ async def test_linkedin_and_zhipin_authwall_detected_honestly_without_fake_text(
 
     li = await ephemeral_scanner.scan_external_project_url("https://www.linkedin.com/in/zhangsan/", transport=transport)
     assert li["provider"] == "linkedin"
-    assert li["fetch_status"] in ("auth_required", "anti_bot_blocked")
+    assert li["fetch_status"] in ("auth_required", "anti_bot_blocked", "login_wall_requires_capture")
     assert li["needs_manual_supplement"] is True
     assert "PDF" in li["platform_guidance"]
     assert "paste_text" in li["fallback_actions"]
@@ -220,7 +220,7 @@ async def test_linkedin_and_zhipin_authwall_detected_honestly_without_fake_text(
 
     zp = await ephemeral_scanner.scan_external_project_url("https://www.zhipin.com/web/geek/resume", transport=transport)
     assert zp["provider"] == "zhipin"
-    assert zp["fetch_status"] in ("auth_required", "anti_bot_blocked")
+    assert zp["fetch_status"] in ("auth_required", "anti_bot_blocked", "login_wall_requires_capture")
     assert zp["needs_manual_supplement"] is True
     assert "Boss" in zp["platform_guidance"] or "粘贴" in zp["platform_guidance"]
 
