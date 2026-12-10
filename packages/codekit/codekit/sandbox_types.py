@@ -1,4 +1,4 @@
-"""受控代码执行沙箱类型与资源配置契约（R2）。"""
+"""Sandbox configuration, test-case, execution request, and audit result schemas."""
 from __future__ import annotations
 
 import os
@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class SandboxConfig(BaseModel):
-    """Docker 沙箱与预热池边界配置。"""
+    """Docker sandbox & warm-pool boundary configuration."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -69,14 +69,7 @@ class SandboxConfig(BaseModel):
 
     @classmethod
     def from_settings(cls, settings: Any = None) -> SandboxConfig:
-        """从 Settings 实例安全读取配置；未配置字段回退到 SPEC 契约默认值。"""
-        if settings is None:
-            try:
-                from app.config import get_settings
-
-                settings = get_settings()
-            except Exception:
-                settings = None
+        """Build SandboxConfig from an optional settings-like object or defaults."""
         if settings is None:
             return cls(wsl_distro=os.environ.get("SANDBOX_WSL_DISTRO", "Ubuntu"))
         return cls(
@@ -102,7 +95,7 @@ class SandboxConfig(BaseModel):
 
 
 class CodeTestCase(BaseModel):
-    """单个编程题 / 代码片段测试用例。"""
+    """Single coding question or snippet verification test case."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -126,21 +119,23 @@ SandboxStatus = Literal[
 
 
 class SandboxExecRequest(BaseModel):
-    """沙箱执行请求。"""
+    """Sandbox execution specification (strictly networkless, optional /repo:ro mount)."""
 
     model_config = ConfigDict(extra="forbid")
 
     purpose: SandboxPurpose = "coding_question"
     language: Literal["python"] = "python"
-    code: str
+    code: str = ""
     test_cases: list[CodeTestCase] = Field(default_factory=list, max_length=20)
     read_only_files: dict[str, str] | None = None
+    repo_dir: str | None = None
+    command: list[str] | None = None
     timeout_seconds: float | None = Field(default=None, ge=0.5, le=15.0)
     stdin: str | None = Field(default=None, max_length=16_000)
 
 
 class SandboxExecResult(BaseModel):
-    """沙箱执行结果与审计元信息。"""
+    """Structured sandbox execution result and Docker CLI audit metadata."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -158,3 +153,13 @@ class SandboxExecResult(BaseModel):
     total_count: int = 0
     test_results: list[dict[str, Any]] = Field(default_factory=list)
     docker_args_audit: list[str] = Field(default_factory=list)
+
+
+__all__ = [
+    "CodeTestCase",
+    "SandboxConfig",
+    "SandboxExecRequest",
+    "SandboxExecResult",
+    "SandboxPurpose",
+    "SandboxStatus",
+]

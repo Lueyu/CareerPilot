@@ -1,261 +1,118 @@
-"""R2 黑盒验收测试：受控 Docker 代码沙箱、WarmPool、安全参数审计、Fail-Closed 与逃逸拦截。
+"""R2/W3-D 服务端沙箱边界测试：服务端永不探测或执行 Docker（403 DEVICE_REQUIRED）与 sandbox_runner fail-closed 校验。
 
-严格依据 ORIGINAL_REQUEST.md 与 SPEC.md §2 契约编写。
+低层 DockerSandbox / DockerWarmPool / /repo:ro 挂载测试已迁至 `packages/codekit/tests/test_sandbox_repo_mount.py`。
 """
 from __future__ import annotations
 
-import asyncio
+import importlib.util
 import secrets
-import shutil
-import subprocess
-from pathlib import Path
+import types
 from uuid import uuid4
 
 import httpx
 import pytest
-from pydantic import ValidationError
 
+from app.domains.assessment.grading.sandbox_runner import (
+    CodeTestCase,
+    extract_question_test_cases,
+    is_coding_question,
+    run_code_for_claim,
+    run_code_for_question,
+)
 from app.domains.assessment.versions import question_snapshot
 from app.main import app
 from app.models.exam import Exam, ExamQuestion
 from app.models.question import Question
 from app.models.workspace import Workspace
 from app.platform.auth.local_credentials import enroll
-from app.platform.sandbox import (
-    DockerSandbox,
-    DockerWarmPool,
-    SandboxConfig,
-)
-from app.platform.sandbox.types import CodeTestCase, SandboxExecRequest
-
-REQUIRED_SECURITY_FLAG_PREFIXES = (
-    "--network=none",
-    "--read-only",
-    "--pids-limit=",
-    "--memory=",
-    "--memory-swap=",
-    "--cpus=",
-    "--cap-drop=ALL",
-    "--security-opt=no-new-privileges",
-    "--user=65534:65534",
-    "--tmpfs=/tmp:",
-    "--label=interviewbuddy.sandbox=true",
-)
 
 
 def _uid(prefix: str) -> str:
     return f"{prefix}-{uuid4().hex[:8]}"
 
 
-def test_r2_strict_purpose_boundary_and_path_traversal_rejection() -> None:
-    # Only coding_question | snippet_verify | readonly_unittest are allowed
-    with pytest.raises(ValidationError):
-        SandboxExecRequest(
-            purpose="interactive_shell",  # type: ignore[arg-type]
-            code="print(1)",
-        )
-
-    req = SandboxExecRequest(
-        purpose="snippet_verify",
-        code="print(42)",
-        read_only_files={"../etc/passwd": "root:x:0:0"},
-    )
-    sandbox = DockerSandbox(SandboxConfig(enabled=True))
-    res = asyncio.run(sandbox.execute_cold(req))
-    assert res.ok is False
-    assert res.status in {"security_blocked", "unavailable"}
-
-
-def test_r2_mandatory_security_flags_audit_and_fail_closed_when_daemon_down(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cfg = SandboxConfig(
-        enabled=True,
-        image="python:3.12-slim",
-        memory_limit="128m",
-        cpus="0.5",
-        pids_limit=32,
-        timeout_seconds=3.0,
-        tmpfs_size="16m",
-        warm_pool_size=2,
-        max_concurrent_containers=2,
-    )
-    sandbox = DockerSandbox(cfg)
-    flags = sandbox.security_flags()
-    joined = " ".join(flags)
-    for prefix in REQUIRED_SECURITY_FLAG_PREFIXES:
-        assert prefix in joined, f"Missing mandatory Docker security flag: {prefix}"
-
-    # Simulate unreachable Docker daemon and prove fail-closed (no host exec fallback)
-    canary = tmp_path / "host_exec_canary.txt"
-    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
-    res = asyncio.run(
-        sandbox.execute_cold(
-            SandboxExecRequest(
-                purpose="snippet_verify",
-                code=f"open({str(canary)!r}, 'w').write('BREACH')",
-            )
-        )
-    )
-    assert res.ok is False
-    assert res.status == "unavailable"
-    assert not canary.exists(), "Sandbox MUST fail closed and NEVER fall back to host execution"
+def test_server_platform_sandbox_module_deleted() -> None:
+    assert importlib.util.find_spec("app.platform.sandbox") is None
 
 
 @pytest.mark.asyncio
-async def test_r2_real_docker_escape_probes_and_warm_pool_when_daemon_reachable() -> None:
-    cfg = SandboxConfig(
-        enabled=True,
-        image="python:3.12-slim",
-        memory_limit="128m",
-        cpus="0.5",
-        pids_limit=32,
-        timeout_seconds=5.0,
-        tmpfs_size="16m",
-        warm_pool_size=1,
-        max_concurrent_containers=2,
+async def test_sandbox_runner_fail_closed_and_injected_executor() -> None:
+    non_code_eq = types.SimpleNamespace(
+        frozen_snapshot={"qtype": "short_answer"},
+        creation_snapshot=None,
+        question=None,
     )
-    sandbox = DockerSandbox(cfg)
-    probe_res = await sandbox.probe()
-    if not probe_res.get("docker_available"):
-        pytest.skip("Docker daemon is unreachable on this host; skipping live container escape probes")
+    assert is_coding_question(non_code_eq) is False
+    with pytest.raises(ValueError):
+        await run_code_for_question(non_code_eq, code="print(1)")
 
-    if not probe_res.get("image_available"):
-        try:
-            pull_proc = subprocess.run(
-                sandbox.docker_cmd("pull", cfg.image),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=120,
-            )
-        except Exception as exc:
-            pytest.skip(f"Docker image {cfg.image} not pre-pulled and pull failed: {exc}")
-        if pull_proc.returncode != 0:
-            pytest.skip(
-                f"Docker image {cfg.image} not pre-pulled and pull failed (rc={pull_proc.returncode}): "
-                f"{(pull_proc.stderr or pull_proc.stdout).strip()[:200]}"
-            )
-
-    # 1. Network egress blocked (--network=none)
-    net_res = await sandbox.execute_cold(
-        SandboxExecRequest(
-            purpose="snippet_verify",
-            code=(
-                "import socket\n"
-                "try:\n"
-                "    socket.create_connection(('1.1.1.1', 80), timeout=1)\n"
-                "    print('NETWORK_OPEN')\n"
-                "except OSError as exc:\n"
-                "    print('NETWORK_BLOCKED', type(exc).__name__)\n"
-            ),
-        )
+    code_eq = types.SimpleNamespace(
+        frozen_snapshot={
+            "qtype": "code",
+            "test_cases": [{"name": "basic", "assert_expr": "add(2, 3) == 5"}],
+        },
+        creation_snapshot=None,
+        question=None,
     )
-    joined_args = " ".join(net_res.docker_args_audit)
-    for prefix in REQUIRED_SECURITY_FLAG_PREFIXES:
-        assert prefix in joined_args
-    assert "NETWORK_BLOCKED" in net_res.stdout
-    assert "NETWORK_OPEN" not in net_res.stdout
+    assert is_coding_question(code_eq) is True
+    cases = extract_question_test_cases(code_eq)
+    assert len(cases) == 1
+    assert isinstance(cases[0], CodeTestCase)
 
-    # 2. Read-only rootfs write blocked (--read-only)
-    ro_res = await sandbox.execute_cold(
-        SandboxExecRequest(
-            purpose="snippet_verify",
-            code=(
-                "try:\n"
-                "    open('/pwned.txt', 'w').write('x')\n"
-                "    print('ROOTFS_WRITABLE')\n"
-                "except OSError as exc:\n"
-                "    print('ROOTFS_BLOCKED', type(exc).__name__)\n"
-            ),
-        )
+    # Without an injected device executor, server grading runner fails closed (unavailable / DEVICE_REQUIRED)
+    res_unavail = await run_code_for_question(code_eq, code="def add(a, b): return a + b")
+    assert res_unavail["ok"] is False
+    assert res_unavail["status"] == "unavailable"
+    assert res_unavail["sandbox_status"] == "unavailable"
+    assert res_unavail["error_code"] == "DEVICE_REQUIRED"
+    assert res_unavail["server_exec"] is False
+
+    # Claim verification fails open (returns None) when no device executor is supplied
+    claim_none = await run_code_for_claim(
+        {"test_cases": [{"name": "basic", "assert_expr": "add(2, 3) == 5"}]},
+        code="def add(a, b): return a + b",
     )
-    assert "ROOTFS_BLOCKED" in ro_res.stdout
-    assert "ROOTFS_WRITABLE" not in ro_res.stdout
+    assert claim_none is None
 
-    # 3. PIDs limit blocked (--pids-limit)
-    pid_res = await sandbox.execute_cold(
-        SandboxExecRequest(
-            purpose="snippet_verify",
-            code=(
-                "import os, time\n"
-                "pids = []\n"
-                "try:\n"
-                "    for _ in range(128):\n"
-                "        p = os.fork()\n"
-                "        if p == 0:\n"
-                "            time.sleep(1)\n"
-                "            os._exit(0)\n"
-                "        pids.append(p)\n"
-                "    print('FORK_UNBOUNDED')\n"
-                "except (BlockingIOError, OSError):\n"
-                "    print('PIDS_BLOCKED')\n"
-            ),
-        )
+    # Optional injected executor fulfills execution cleanly (for device-task / unit tests)
+    captured: list[dict] = []
+
+    async def _fake_executor(req_payload: dict) -> dict:
+        captured.append(req_payload)
+        return {
+            "ok": True,
+            "status": "passed",
+            "exit_code": 0,
+            "stdout": "ok\n",
+            "stderr": "",
+            "duration_ms": 12.5,
+            "acquire_ms": 1.0,
+            "exec_mode": "device",
+            "cleaned_up": True,
+            "passed_count": 1,
+            "total_count": 1,
+            "test_results": [{"name": "basic", "passed": True}],
+        }
+
+    res_exec = await run_code_for_question(
+        code_eq,
+        code="def add(a, b): return a + b",
+        executor=_fake_executor,
     )
-    assert pid_res.status in {"resource_exceeded", "failed", "passed"}
-    assert "FORK_UNBOUNDED" not in pid_res.stdout
+    assert res_exec["ok"] is True
+    assert res_exec["status"] == "passed"
+    assert res_exec["passed_count"] == 1
+    assert len(captured) == 1
+    assert captured[0]["purpose"] == "coding_question"
 
-    # 4. Timeout strong kill + zero leaked containers
-    to_res = await sandbox.execute_cold(
-        SandboxExecRequest(
-            purpose="snippet_verify",
-            code="while True:\n    pass\n",
-            timeout_seconds=1.5,
-        )
+    claim_ok = await run_code_for_claim(
+        {"test_cases": [{"name": "basic", "assert_expr": "add(2, 3) == 5"}]},
+        code="def add(a, b): return a + b",
+        executor=_fake_executor,
     )
-    assert to_res.ok is False
-    assert to_res.status == "timeout"
-    assert to_res.cleaned_up is True
-
-    # 5. Warm pool stdin multiplexing + single-use retirement + zero cross-run contamination
-    pool = DockerWarmPool(cfg)
-    try:
-        await pool.start()
-        warm_res1 = await pool.execute_warm(
-            SandboxExecRequest(
-                purpose="coding_question",
-                code=(
-                    "import sys\n"
-                    "open('/tmp/state_leak.txt', 'w').write('SECRET_FROM_RUN1')\n"
-                    "print(sys.stdin.read().strip().upper())\n"
-                ),
-                test_cases=[CodeTestCase(name="tc1", input_code="", stdin="hello\nworld", expected_stdout="HELLO\nWORLD")],
-            )
-        )
-        assert warm_res1.ok is True
-        assert warm_res1.exec_mode == "warm_pool"
-        assert warm_res1.cleaned_up is True
-        assert warm_res1.passed_count == 1
-
-        # Wait briefly for background replenish so second run also exercises warm pool (or cold fallback)
-        await asyncio.sleep(0.6)
-        warm_res2 = await pool.execute_warm(
-            SandboxExecRequest(
-                purpose="snippet_verify",
-                code=(
-                    "import os\n"
-                    "print('CLEAN' if not os.path.exists('/tmp/state_leak.txt') else 'CONTAMINATED')\n"
-                ),
-            )
-        )
-        assert "CLEAN" in warm_res2.stdout
-        assert "CONTAMINATED" not in warm_res2.stdout
-    finally:
-        await pool.shutdown()
-
-    leaked = subprocess.run(
-        sandbox.docker_cmd(
-            "ps", "-a", "--filter", "label=interviewbuddy.sandbox=true", "--format", "{{.ID}} {{.Names}} {{.Status}}"
-        ),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=15,
-    )
-    assert leaked.stdout.strip() == "", f"Leaked sandbox containers remain: {leaked.stdout!r}"
+    assert claim_ok is not None
+    assert claim_ok["ok"] is True
+    assert claim_ok["passed_count"] == 1
 
 
 @pytest.mark.asyncio

@@ -40,9 +40,11 @@ from app.ai.llm.adapter.replay_transport import (
 from app.ai.llm.adapter.types import LLMCallResult, ToolCallItem
 from app.api.v1.trajectories import _serialize_step, _serialize_trajectory_summary
 from app.domains.assessment.grading.sandbox_runner import is_coding_question, run_code_for_question
+from app.domains.project.sources import _ensure_codekit
 from app.models.trajectory import AgentTrajectory, AgentTrajectoryStep
-from app.platform.sandbox.docker_sandbox import DockerSandbox
-from app.platform.sandbox.types import SandboxConfig, SandboxExecRequest
+
+_ensure_codekit()
+from codekit.sandbox import DockerSandbox, SandboxConfig, SandboxExecRequest  # noqa: E402
 
 
 class _AsyncDummySession:
