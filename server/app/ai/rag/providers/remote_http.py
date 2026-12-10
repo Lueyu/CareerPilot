@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-import os
+import threading
+import time
 from typing import Any
 
 import httpx
@@ -20,6 +21,46 @@ _QWEN3_QUERY_INSTRUCTION = (
 )
 _SILICONFLOW_DEFAULT_BASE_URL = "https://api.siliconflow.cn/v1"
 _RETRYABLE_HTTP_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+_DEFAULT_CIRCUIT_FAILURE_THRESHOLD = 3
+_DEFAULT_CIRCUIT_RECOVERY_SECONDS = 30.0
+
+
+class RemoteRagUnavailableError(RuntimeError):
+    """Raised when a remote RAG provider is unconfigured, failing, or circuit-broken."""
+
+
+class _CircuitBreaker:
+    """Thread-safe consecutive-failure circuit breaker for remote RAG HTTP endpoints."""
+
+    def __init__(self, *, failure_threshold: int = _DEFAULT_CIRCUIT_FAILURE_THRESHOLD, recovery_seconds: float = _DEFAULT_CIRCUIT_RECOVERY_SECONDS):
+        self._threshold = max(1, int(failure_threshold))
+        self._recovery = max(0.1, float(recovery_seconds))
+        self._lock = threading.Lock()
+        self._failures = 0
+        self._opened_until = 0.0
+
+    def ensure_closed(self, label: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if self._opened_until > now:
+                raise RemoteRagUnavailableError(f"Remote RAG {label} circuit breaker is open; degrading to BM25.")
+
+    def record_success(self) -> None:
+        with self._lock:
+            self._failures = 0
+            self._opened_until = 0.0
+
+    def record_failure(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._failures += 1
+            if self._failures >= self._threshold:
+                self._opened_until = now + self._recovery
+
+    @property
+    def is_open(self) -> bool:
+        with self._lock:
+            return self._opened_until > time.monotonic()
 
 
 class OpenAICompatibleEmbeddingProvider:
@@ -34,6 +75,8 @@ class OpenAICompatibleEmbeddingProvider:
         dim: int = 512,
         batch_size: int = 24,
         timeout: float = 20.0,
+        failure_threshold: int = _DEFAULT_CIRCUIT_FAILURE_THRESHOLD,
+        recovery_seconds: float = _DEFAULT_CIRCUIT_RECOVERY_SECONDS,
     ):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
@@ -42,6 +85,12 @@ class OpenAICompatibleEmbeddingProvider:
         self.batch_size = max(1, min(64, int(batch_size)))
         self.timeout = timeout
         self._send_dimensions = dim in (512, 1024)
+        self._breaker = _CircuitBreaker(failure_threshold=failure_threshold, recovery_seconds=recovery_seconds)
+
+    def _ensure_ready(self) -> None:
+        if not self.api_key and "siliconflow" in self.base_url.lower():
+            raise RemoteRagUnavailableError("SiliconFlow API key is missing; degrading to BM25.")
+        self._breaker.ensure_closed("embedding")
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -75,8 +124,7 @@ class OpenAICompatibleEmbeddingProvider:
         return [_l2_normalize(item["embedding"][: self.dim]) for item in ordered]
 
     def _post_batch_sync(self, client: httpx.Client, batch: list[str]) -> list[list[float]]:
-        import time
-
+        self._ensure_ready()
         url = f"{self.base_url}/embeddings"
         for attempt in range(3):
             include_dim = self._send_dimensions
@@ -94,15 +142,23 @@ class OpenAICompatibleEmbeddingProvider:
                     time.sleep(0.5 * (attempt + 1))
                     continue
                 resp.raise_for_status()
-                return self._parse_batch(resp.json())
-            except httpx.TransportError:
+                parsed = self._parse_batch(resp.json())
+                self._breaker.record_success()
+                return parsed
+            except httpx.HTTPStatusError:
+                self._breaker.record_failure()
+                raise
+            except (httpx.TransportError, ValueError):
                 if attempt < 2:
                     time.sleep(0.5 * (attempt + 1))
                     continue
+                self._breaker.record_failure()
                 raise
-        raise RuntimeError("Unreachable embedding retry exhaustion")
+        self._breaker.record_failure()
+        raise RemoteRagUnavailableError("Embedding retry exhaustion")
 
     async def _post_batch_async(self, client: httpx.AsyncClient, batch: list[str]) -> list[list[float]]:
+        self._ensure_ready()
         url = f"{self.base_url}/embeddings"
         for attempt in range(3):
             include_dim = self._send_dimensions
@@ -120,13 +176,20 @@ class OpenAICompatibleEmbeddingProvider:
                     await asyncio.sleep(0.5 * (attempt + 1))
                     continue
                 resp.raise_for_status()
-                return self._parse_batch(resp.json())
-            except httpx.TransportError:
+                parsed = self._parse_batch(resp.json())
+                self._breaker.record_success()
+                return parsed
+            except httpx.HTTPStatusError:
+                self._breaker.record_failure()
+                raise
+            except (httpx.TransportError, ValueError):
                 if attempt < 2:
                     await asyncio.sleep(0.5 * (attempt + 1))
                     continue
+                self._breaker.record_failure()
                 raise
-        raise RuntimeError("Unreachable embedding retry exhaustion")
+        self._breaker.record_failure()
+        raise RemoteRagUnavailableError("Embedding retry exhaustion")
 
     def embed_documents_sync(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
@@ -174,12 +237,20 @@ class HttpRerankProvider:
         model_id: str,
         batch_size: int = 64,
         timeout: float = 18.0,
+        failure_threshold: int = _DEFAULT_CIRCUIT_FAILURE_THRESHOLD,
+        recovery_seconds: float = _DEFAULT_CIRCUIT_RECOVERY_SECONDS,
     ):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model_id = model_id
         self.batch_size = max(1, min(128, int(batch_size)))
         self.timeout = timeout
+        self._breaker = _CircuitBreaker(failure_threshold=failure_threshold, recovery_seconds=recovery_seconds)
+
+    def _ensure_ready(self) -> None:
+        if not self.api_key and "siliconflow" in self.base_url.lower():
+            raise RemoteRagUnavailableError("SiliconFlow API key is missing; degrading to BM25.")
+        self._breaker.ensure_closed("rerank")
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -199,8 +270,7 @@ class HttpRerankProvider:
         return scores
 
     def _rerank_batch_sync(self, client: httpx.Client, q: str, batch: list[str]) -> list[float]:
-        import time
-
+        self._ensure_ready()
         url = f"{self.base_url}/rerank"
         payload = {"model": self.model_id, "query": q, "documents": batch}
         for attempt in range(3):
@@ -210,15 +280,23 @@ class HttpRerankProvider:
                     time.sleep(0.5 * (attempt + 1))
                     continue
                 resp.raise_for_status()
-                return self._extract_scores(resp.json(), len(batch))
-            except httpx.TransportError:
+                scores = self._extract_scores(resp.json(), len(batch))
+                self._breaker.record_success()
+                return scores
+            except httpx.HTTPStatusError:
+                self._breaker.record_failure()
+                raise
+            except (httpx.TransportError, ValueError):
                 if attempt < 2:
                     time.sleep(0.5 * (attempt + 1))
                     continue
+                self._breaker.record_failure()
                 raise
-        raise RuntimeError("Unreachable rerank retry exhaustion")
+        self._breaker.record_failure()
+        raise RemoteRagUnavailableError("Rerank retry exhaustion")
 
     async def _rerank_batch_async(self, client: httpx.AsyncClient, q: str, batch: list[str]) -> list[float]:
+        self._ensure_ready()
         url = f"{self.base_url}/rerank"
         payload = {"model": self.model_id, "query": q, "documents": batch}
         for attempt in range(3):
@@ -228,13 +306,20 @@ class HttpRerankProvider:
                     await asyncio.sleep(0.5 * (attempt + 1))
                     continue
                 resp.raise_for_status()
-                return self._extract_scores(resp.json(), len(batch))
-            except httpx.TransportError:
+                scores = self._extract_scores(resp.json(), len(batch))
+                self._breaker.record_success()
+                return scores
+            except httpx.HTTPStatusError:
+                self._breaker.record_failure()
+                raise
+            except (httpx.TransportError, ValueError):
                 if attempt < 2:
                     await asyncio.sleep(0.5 * (attempt + 1))
                     continue
+                self._breaker.record_failure()
                 raise
-        raise RuntimeError("Unreachable rerank retry exhaustion")
+        self._breaker.record_failure()
+        raise RemoteRagUnavailableError("Rerank retry exhaustion")
 
     def rerank_sync(self, query: str, documents: Sequence[str]) -> list[float]:
         q = (query or "").strip()[:1000]

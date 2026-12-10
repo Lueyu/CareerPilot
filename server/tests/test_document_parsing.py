@@ -141,23 +141,30 @@ def test_pixel_gate_before_conversion_or_ocr(monkeypatch):
     assert parse_document(".png", stream.getvalue(), PERSONAL_POLICY).kind == ErrorKind.PIXELS
 
 
-def test_optional_ocr_and_decoder_are_distinct(monkeypatch):
-    import sys
+def test_optional_ocr_and_decoder_are_distinct():
     stream = io.BytesIO()
     Image.new("RGB", (20, 20)).save(stream, "PNG")
-    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", None)
-    assert worker.extract(".png", stream.getvalue(), PERSONAL_POLICY).kind == ErrorKind.OCR
+    res = worker.extract(".png", stream.getvalue(), PERSONAL_POLICY)
+    assert res.kind == ErrorKind.OCR
+    assert "Vision LLM" in res.error
     assert parse_document(".png", b"not an image", PERSONAL_POLICY).kind == ErrorKind.DECODER
 
 
-def test_actual_optional_ocr():
-    pytest.importorskip("rapidocr_onnxruntime")
-    image = Image.new("RGB", (1000, 200), "white")
-    ImageDraw.Draw(image).text((30, 50), "HELLO DOCUMENT 123", fill="black", font=ImageFont.load_default(size=50))
+def test_image_parsing_rejects_local_ocr_and_directs_to_vision_llm():
+    from app.platform.documents.policy import KNOWLEDGE_POLICY
+
+    image = Image.new("RGB", (400, 120), "white")
+    ImageDraw.Draw(image).text((20, 30), "HELLO DOCUMENT 123", fill="black", font=ImageFont.load_default(size=32))
     stream = io.BytesIO()
     image.save(stream, "PNG")
-    result = parse_document(".png", stream.getvalue(), PERSONAL_POLICY)
-    assert result.ok and "123" in result.text, result
+
+    res_personal = worker.extract(".png", stream.getvalue(), PERSONAL_POLICY)
+    assert not res_personal.ok and res_personal.kind == ErrorKind.OCR
+    assert "Vision LLM" in res_personal.error
+
+    res_kb = worker.extract(".png", stream.getvalue(), KNOWLEDGE_POLICY)
+    assert not res_kb.ok and res_kb.kind == ErrorKind.OCR
+    assert "Vision LLM" in res_kb.error
 
 
 def test_actual_read_budget(monkeypatch):

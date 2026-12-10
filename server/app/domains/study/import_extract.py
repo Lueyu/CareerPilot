@@ -256,7 +256,7 @@ async def extract_questions_via_vision(
                 res.error,
             )
     except Exception as exc:
-        logger.warning("Vision extraction failed, will fall back to RapidOCR (%s)", type(exc).__name__)
+        logger.warning("Vision extraction failed (%s)", type(exc).__name__)
     return (None, meta_entries, []) if return_notes else (None, meta_entries)
 
 

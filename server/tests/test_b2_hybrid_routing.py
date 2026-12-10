@@ -136,10 +136,10 @@ async def test_b2_three_tier_router_billing_scope_and_role_override_safety(monke
     assert t1.cache_hit is False
     assert (t1.role, t1.action, t1.panel_intent, t1.confidence) == ("resume", "jd", "jd", 1.0)
 
-    # Technical tradeoff questions MUST NOT trigger clarification gate (offline fallback)
+    # Technical tradeoff questions MUST NOT trigger clarification gate (default deterministic fallback when ONNX disabled)
     tech_q = await route_hybrid_intent("写操作时不知道是先更新数据库还是先删缓存？", selected_role="coach")
     assert tech_q.needs_clarification is False
-    assert tech_q.route_mode == "offline_onnx_fallback"
+    assert tech_q.route_mode == "deterministic_fallback"
     assert (tech_q.role, tech_q.action, tech_q.panel_intent) == ("coach", "explain", None)
 
     # Active workflow turn MUST NOT trigger clarification gate even on hesitant phrasing
@@ -227,27 +227,45 @@ async def test_b2_three_tier_router_billing_scope_and_role_override_safety(monke
         )
     assert exc_info.value.code == "RECOVERY_QUARANTINED"
 
-    # Non-quarantine LLM error honestly falls back to offline ONNX prototype mode
+    # Non-quarantine LLM error honestly falls back to deterministic fallback by default (ONNX disabled)
     async def _failing_structured(self, messages, schema, **kwargs):
         raise RuntimeError("upstream timeout")
 
     monkeypatch.setattr(router_mod.AgentAdapter, "complete_structured", _failing_structured)
-    t2_degraded = await route_hybrid_intent(
+    t2_degraded_default = await route_hybrid_intent(
         "换一种入门新手也能立刻听明白的浅显方式讲一下",
         selected_role="coach",
         flash_llm_config=flash_cfg,
     )
-    assert t2_degraded.tier_used == "onnx_prototype_fallback"
-    assert t2_degraded.route_mode == "offline_onnx_fallback"
-    assert t2_degraded.cache_hit is False
-    assert (t2_degraded.role, t2_degraded.action) == ("coach", "simplify")
+    assert t2_degraded_default.tier_used == "rule_default_fallback"
+    assert t2_degraded_default.route_mode == "deterministic_fallback"
+    assert t2_degraded_default.cache_hit is False
 
-    # Tier 2b: Offline local ONNX prototype fallback without any LLM config
-    t2_proto = await route_hybrid_intent("换一种入门新手也能立刻听明白的浅显方式讲一下", selected_role="coach")
-    assert t2_proto.tier_used == "onnx_prototype_fallback"
-    assert t2_proto.route_mode == "offline_onnx_fallback"
-    assert t2_proto.cache_hit is False
-    assert (t2_proto.role, t2_proto.action) == ("coach", "simplify")
+    # Opt-in local ONNX prototype fallback (`RAG_DISABLE_LOCAL_ONNX=0`)
+    from app.ai.rag.providers import reset_default_rag_providers
+
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
+    reset_default_rag_providers()
+    try:
+        t2_degraded = await route_hybrid_intent(
+            "换一种入门新手也能立刻听明白的浅显方式讲一下",
+            selected_role="coach",
+            flash_llm_config=flash_cfg,
+        )
+        assert t2_degraded.tier_used == "onnx_prototype_fallback"
+        assert t2_degraded.route_mode == "offline_onnx_fallback"
+        assert t2_degraded.cache_hit is False
+        assert (t2_degraded.role, t2_degraded.action) == ("coach", "simplify")
+
+        # Tier 2b: Offline local ONNX prototype fallback without any LLM config
+        t2_proto = await route_hybrid_intent("换一种入门新手也能立刻听明白的浅显方式讲一下", selected_role="coach")
+        assert t2_proto.tier_used == "onnx_prototype_fallback"
+        assert t2_proto.route_mode == "offline_onnx_fallback"
+        assert t2_proto.cache_hit is False
+        assert (t2_proto.role, t2_proto.action) == ("coach", "simplify")
+    finally:
+        monkeypatch.delenv("RAG_DISABLE_LOCAL_ONNX", raising=False)
+        reset_default_rag_providers()
 
     # Tier 3: Pronoun-only underspecified utterance triggers Clarification Gate
     t3 = await route_hybrid_intent("帮我弄一下刚才那个。")

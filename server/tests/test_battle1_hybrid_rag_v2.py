@@ -10,11 +10,21 @@ from sqlalchemy import event
 
 from app.ai.rag import retrieve_knowledge_v2
 from app.ai.rag.knowledge_indexer import ingest_knowledge_document_bytes
+from app.ai.rag.providers import reset_default_rag_providers
 from app.ai.rag.query_rewriter import rewrite_conversational_query
 from app.main import app
 from app.models import Workspace
 from app.platform.auth.developer_tokens import issue_developer_token
 from credential_fixtures import enroll_token
+
+
+@pytest.fixture(autouse=True)
+def _opt_in_local_onnx(monkeypatch: pytest.MonkeyPatch):
+    pytest.importorskip("fastembed")
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
+    reset_default_rag_providers()
+    yield
+    reset_default_rag_providers()
 
 
 @pytest.mark.asyncio

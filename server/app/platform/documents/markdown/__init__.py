@@ -1,4 +1,4 @@
-"""多格式结构化 Markdown 解析底座（PDF 版面/双栏/表格+RapidOCR、Office、源码 AST 与 ZIP 防炸弹校验）。"""
+"""多格式结构化 Markdown 解析底座（PDF 版面/双栏/表格、Office、源码 AST 与 ZIP 防炸弹校验）。"""
 from app.platform.documents.markdown.office_and_code import (
     extract_outline_from_markdown,
     parse_knowledge_bytes_in_process,

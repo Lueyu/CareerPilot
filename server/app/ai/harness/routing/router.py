@@ -95,14 +95,15 @@ def clear_route_decision_cache() -> None:
     _ROUTE_DECISION_CACHE.clear()
 
 
-def _is_http_embedding_provider() -> bool:
+def _semantic_prototype_mode() -> str:
+    """Return active semantic prototype backend: `'http'`, `'onnx'`, or `'disabled'`."""
     try:
         from app.ai.rag.providers import get_embedding_provider
 
         provider = get_embedding_provider()
         cls_name = type(provider).__name__.lower()
         if "onnx" in cls_name or "fastembed" in cls_name:
-            return False
+            return "onnx"
         if (
             "http" in cls_name
             or "openai" in cls_name
@@ -110,9 +111,18 @@ def _is_http_embedding_provider() -> bool:
             or "remote" in cls_name
             or bool(getattr(provider, "base_url", None))
         ):
-            return True
+            return "http"
+        return "http"
     except Exception:
-        pass
+        return "disabled"
+
+
+def _is_http_embedding_provider() -> bool:
+    mode = _semantic_prototype_mode()
+    if mode == "http":
+        return True
+    if mode == "onnx":
+        return False
     kind = os.environ.get("RAG_EMBEDDING_PROVIDER", "").strip().lower()
     return kind in {"http", "siliconflow"}
 
@@ -240,9 +250,10 @@ async def route_hybrid_intent(
 
     # Tier 2a: Check bounded TTL+LRU cache & invoke live lightweight Flash LLM.
     # - Explicit `flash_llm_config` always invokes live Flash (benchmarks & direct callers).
-    # - Lazy `flash_config_loader` (production study_chat) gates on the local ONNX prototype
-    #   gray zone [CLARIFICATION_CONFIDENCE_FLOOR=0.55, 0.78) so ordinary concept/applied Q&A
-    #   (including English prompts whose bge-small-zh baseline sits in 0.28..0.53) incur 0 extra LLM calls.
+    # - Lazy `flash_config_loader` (production study_chat) gates on semantic prototypes / lexical domain cues
+    #   in the gray zone [CLARIFICATION_CONFIDENCE_FLOOR=0.55, 0.78) so ordinary concept/applied Q&A
+    #   incurs 0 extra LLM calls, while remote prototype failures escalate cleanly to Flash LLM.
+    proto_mode = _semantic_prototype_mode()
     ranked_pre: list[tuple[tuple[str, str, str | None], float]] | None = None
     should_try_llm = flash_llm_config is not None
     if not should_try_llm and flash_config_loader is not None:
@@ -378,14 +389,28 @@ async def route_hybrid_intent(
             except Exception as exc:
                 logger.warning("intent_router flash_llm degraded to semantic prototype fallback (%s)", type(exc).__name__)
 
-    # Tier 2b: Honest Semantic Prototype Fallback (HTTP embedding provider or offline local ONNX)
-    is_http_proto = _is_http_embedding_provider()
-    proto_source_label = "http_prototype_fallback" if is_http_proto else "onnx_prototype_fallback"
-    proto_match_tier = "http_prototype_match" if is_http_proto else "onnx_prototype_fallback"
-    proto_match_mode = "http_prototype_match" if is_http_proto else "offline_onnx_fallback"
-    proto_fallback_tier = "http_prototype_fallback" if is_http_proto else "onnx_prototype_fallback"
-    proto_fallback_mode = "http_prototype_fallback" if is_http_proto else "offline_onnx_fallback"
-    proto_desc = "HTTP semantic prototype" if is_http_proto else "offline local ONNX"
+    # Tier 2b: Honest Semantic Prototype Fallback (HTTP embedding provider, opt-in local ONNX, or deterministic fallback)
+    if proto_mode == "http":
+        proto_source_label = "http_prototype_fallback"
+        proto_match_tier = "http_prototype_match"
+        proto_match_mode = "http_prototype_match"
+        proto_fallback_tier = "http_prototype_fallback"
+        proto_fallback_mode = "http_prototype_fallback"
+        proto_desc = "HTTP semantic prototype"
+    elif proto_mode == "onnx":
+        proto_source_label = "onnx_prototype_fallback"
+        proto_match_tier = "onnx_prototype_fallback"
+        proto_match_mode = "offline_onnx_fallback"
+        proto_fallback_tier = "onnx_prototype_fallback"
+        proto_fallback_mode = "offline_onnx_fallback"
+        proto_desc = "offline local ONNX"
+    else:
+        proto_source_label = "rule_default_fallback"
+        proto_match_tier = "rule_default_fallback"
+        proto_match_mode = "deterministic_fallback"
+        proto_fallback_tier = "rule_default_fallback"
+        proto_fallback_mode = "deterministic_fallback"
+        proto_desc = "rule default (no embedding provider)"
 
     if ranked_pre is not None:
         ranked = ranked_pre

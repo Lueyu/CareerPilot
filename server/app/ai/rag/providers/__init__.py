@@ -8,11 +8,14 @@ from app.ai.rag.providers.local_onnx import (
     FastEmbedOnnxReranker,
     RerankProvider,
     cosine_similarity,
+    is_local_onnx_disabled,
     resolve_fastembed_cache_dir,
     sigmoid_prob,
 )
 from app.ai.rag.providers.registry import (
     get_embedding_provider,
+    get_optional_embedding_provider,
+    get_optional_rerank_provider,
     get_rerank_provider,
     reset_default_rag_providers,
     using_rag_providers,
@@ -20,6 +23,7 @@ from app.ai.rag.providers.registry import (
 from app.ai.rag.providers.remote_http import (
     HttpRerankProvider,
     OpenAICompatibleEmbeddingProvider,
+    RemoteRagUnavailableError,
 )
 
 __all__ = [
@@ -31,10 +35,14 @@ __all__ = [
     "FastEmbedOnnxReranker",
     "HttpRerankProvider",
     "OpenAICompatibleEmbeddingProvider",
+    "RemoteRagUnavailableError",
     "RerankProvider",
     "cosine_similarity",
     "get_embedding_provider",
+    "get_optional_embedding_provider",
+    "get_optional_rerank_provider",
     "get_rerank_provider",
+    "is_local_onnx_disabled",
     "local_onnx",
     "registry",
     "remote_http",

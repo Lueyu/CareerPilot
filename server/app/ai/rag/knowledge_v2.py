@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import logging
 import re
 import sys
 import time
@@ -33,6 +34,9 @@ from app.ai.rag.providers import (
 from app.ai.rag.query_rewriter import rewrite_conversational_query
 from app.models import KnowledgeDocument, KnowledgeParentChunk, SearchChunk
 from app.platform.documents.markdown import strip_internal_locators
+
+
+logger = logging.getLogger(__name__)
 
 
 def _rag_cfg():
@@ -94,20 +98,27 @@ async def retrieve_knowledge_v2(
         )
     timings["bm25_ms"] = round((time.perf_counter() - t1a) * 1000.0, 3)
 
-    # Stage 1b: Neural 512d Dense + pgvector HNSW iterative_scan (skip embedding if corpus is empty)
+    # Stage 1b: Neural 512d Dense + pgvector HNSW iterative_scan (gracefully degrades to PG BM25)
     t1b = time.perf_counter()
     dense_list: list[dict[str, Any]] = []
-    embedder = get_embedding_provider()
+    embed_model_id = "bm25_degraded"
+    degraded_dense = False
     if total_chunks > 0 and active_mode not in {"bm25_only", "chunked_bm25", "lexical"}:
-        q_vec = await embedder.embed_query(effective_q)
-        dense_list = await _stage1b_pgvector_hnsw(
-            session,
-            workspace_id=workspace_id,
-            include_public=include_public,
-            query_vec=q_vec,
-            document_id=document_id,
-            source_kinds=source_kinds,
-        )
+        try:
+            embedder = get_embedding_provider()
+            embed_model_id = embedder.model_id
+            q_vec = await embedder.embed_query(effective_q)
+            dense_list = await _stage1b_pgvector_hnsw(
+                session,
+                workspace_id=workspace_id,
+                include_public=include_public,
+                query_vec=q_vec,
+                document_id=document_id,
+                source_kinds=source_kinds,
+            )
+        except Exception as exc:
+            degraded_dense = True
+            logger.warning("rag_dense_degraded_to_bm25 (%s)", type(exc).__name__)
     timings["dense_ms"] = round((time.perf_counter() - t1b) * 1000.0, 3)
 
     # Stage 2: MaxP Document-Rank Reciprocal Rank Fusion (k=20)
@@ -280,14 +291,23 @@ async def retrieve_knowledge_v2(
         entry["rrf_rank"] = idx
     timings["rrf_ms"] = round((time.perf_counter() - t2) * 1000.0, 3)
 
-    # Stage 3: Neural Cross-Encoder Reranking & Calibrated Refusal Gate
+    # Stage 3: Neural Cross-Encoder Reranking & Calibrated Refusal Gate (graceful BM25/RRF fallback)
     t3 = time.perf_counter()
-    reranker = get_rerank_provider()
+    rerank_model_id = "bm25_degraded"
+    degraded_rerank = False
     surviving_children: list[dict[str, Any]] = []
     if fused:
+        probs: list[float] | None = None
         if active_mode == "hybrid_rrf_rerank":
-            ce_texts = [str(e["row"].chunk_text)[:390] for e in fused]
-            probs = await reranker.rerank(effective_q, ce_texts)
+            try:
+                reranker = get_rerank_provider()
+                rerank_model_id = reranker.model_id
+                ce_texts = [str(e["row"].chunk_text)[:390] for e in fused]
+                probs = await reranker.rerank(effective_q, ce_texts)
+            except Exception as exc:
+                degraded_rerank = True
+                logger.warning("rag_rerank_degraded_to_bm25 (%s)", type(exc).__name__)
+        if probs is not None:
             max_rrf = 2.0 / (RRF_K + 1)
             for entry, prob in zip(fused, probs):
                 ce_p = float(prob)
@@ -339,17 +359,20 @@ async def retrieve_knowledge_v2(
                     ):
                         surviving_children.append(e)
         else:
-            # Ablation stage without Cross-Encoder gating (`bm25_only`, `dense_only`, `hybrid_rrf`)
+            # Ablation stage or graceful BM25/RRF degradation when reranker is unavailable
+            use_bm25 = active_mode in {"bm25_only", "chunked_bm25"} or (degraded_dense and not dense_list)
             for entry in fused:
                 entry["ce_eff_prob"] = 1.0
                 entry["ce_score"] = round(
                     float(
                         entry["bm25_score"]
-                        if active_mode in {"bm25_only", "chunked_bm25"}
+                        if use_bm25
                         else (entry["dense_sim"] if active_mode == "dense_only" else entry["rrf_score"])
                     ),
                     6,
                 )
+            if degraded_rerank:
+                fused.sort(key=lambda x: (x["ce_score"], x["rrf_score"]), reverse=True)
             surviving_children = fused
     timings["rerank_ms"] = round((time.perf_counter() - t3) * 1000.0, 3)
 
@@ -489,8 +512,9 @@ async def retrieve_knowledge_v2(
                 "rerank_passed": len(surviving_children),
                 "documents_returned": len(results),
             },
-            "embedding_model": embedder.model_id,
-            "rerank_model": reranker.model_id,
+            "embedding_model": embed_model_id,
+            "rerank_model": rerank_model_id,
+            "degraded": degraded_dense or degraded_rerank,
             "stage_timings_ms": timings,
             "top_child_candidates": [
                 {

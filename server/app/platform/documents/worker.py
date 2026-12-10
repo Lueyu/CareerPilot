@@ -91,18 +91,11 @@ def from_image(raw: bytes, policy: ParserPolicy) -> str:
             if (width <= 0 or height <= 0 or max(width, height) > policy.image_edge
                     or width * height > policy.image_pixels):
                 raise ParseRejected(ErrorKind.PIXELS, "图片尺寸或像素超过限制，请缩小后上传。")
-            try:
-                import numpy as np
-                from rapidocr_onnxruntime import RapidOCR
-            except ImportError as exc:
-                raise ParseRejected(ErrorKind.OCR, "服务端未安装图片 OCR 依赖，请改用文本粘贴。") from exc
-            engine = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
-            result, _ = engine(np.array(image.convert("RGB")))
+    except ParseRejected:
+        raise
     except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
         raise ParseRejected(ErrorKind.PIXELS, "图片尺寸或像素超过限制，请缩小后上传。") from exc
-    if not result:
-        raise ParseRejected(ErrorKind.EMPTY, "图片中未识别到文字，请改用清晰图片或文本粘贴。")
-    return clean("\n".join(str(line[1]).strip() for line in result if len(line) > 1))
+    raise ParseRejected(ErrorKind.OCR, "图片与扫描件请使用支持视觉理解的 Vision LLM 模型解析，或改用文本粘贴。")
 
 
 def extract(suffix: str, raw: bytes, policy: ParserPolicy) -> ParseResult:

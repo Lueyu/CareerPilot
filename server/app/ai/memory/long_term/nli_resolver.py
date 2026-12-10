@@ -131,12 +131,24 @@ async def find_similar_active_memories_pgvector(
         return []
 
     await ensure_memory_embeddings(session, active_rows)
-    embedder = get_embedding_provider()
-    q_vec = (
-        list(candidate_embedding)
-        if candidate_embedding is not None and len(candidate_embedding) == embedder.dim
-        else (await embedder.embed_documents([clean_content]))[0]
-    )
+    try:
+        embedder = get_embedding_provider()
+        q_vec = (
+            list(candidate_embedding)
+            if candidate_embedding is not None and len(candidate_embedding) == embedder.dim
+            else (await embedder.embed_documents([clean_content]))[0]
+        )
+    except Exception:
+        from app.ai.rag.knowledge_indexer import extract_query_terms
+
+        q_terms = set(extract_query_terms(clean_content))
+        lex_scored = []
+        for row in active_rows:
+            r_terms = set(extract_query_terms(str(row.content or "")))
+            overlap = (len(q_terms & r_terms) / len(q_terms | r_terms)) if (q_terms and r_terms) else 0.0
+            lex_scored.append((row, round(overlap, 6)))
+        lex_scored.sort(key=lambda pair: (pair[1], pair[0].id or 0), reverse=True)
+        return lex_scored[:limit]
 
     row_by_id = {r.id: r for r in active_rows if r.id is not None}
     active_ids = list(row_by_id.keys())
