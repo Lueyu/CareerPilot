@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api, normalizeError } from "../../api/client";
 import { useLocale } from "../../i18n";
+import { IngestProgressCard, type IngestProgressCardPayload } from "./IngestProgressCard";
 import type {
   ClientEffect,
   GithubRepoItem,
@@ -115,6 +116,16 @@ export function PolicyDecisionCard({
   const [scanningRepo, setScanningRepo] = useState<string | null>(null);
 
   const kind = resolveCardKind(card, hitlState);
+  if (kind === "ingest_progress" && card) {
+    return (
+      <IngestProgressCard
+        card={card as unknown as IngestProgressCardPayload}
+        disabled={disabled}
+        onClientEffects={onClientEffects}
+        onMutated={onMutated}
+      />
+    );
+  }
   const title = hitlState?.title || card?.title || copy("策略确认", "Policy Decision");
   const summaryText = hitlState?.summary || card?.message || card?.summary || "";
   const navLink = card?.ui_navigate ?? card?.link_to ?? null;
