@@ -184,8 +184,8 @@ def _fast_extraction_cfg(cfg: dict[str, Any] | None) -> dict[str, Any]:
     base["thinking"] = "disabled"
     base["enable_thinking"] = False
     base["reasoning_effort"] = "none"
-    existing_out = int(base.get("output_limit") or 2400)
-    base["output_limit"] = min(max(existing_out, 1200), 3000)
+    existing_out = int(base.get("output_limit") or 4096)
+    base["output_limit"] = min(max(existing_out, 1200), 8000)
     return base
 
 
@@ -238,7 +238,7 @@ async def extract_questions_via_vision(
             cfg=_fast_extraction_cfg(cfg),
             json_mode=True,
             billing_scope=billing_scope,
-            timeout=40.0,
+            timeout=120.0,
         )
         if res.ok and res.content:
             parsed, notes = parse_llm_extracted_questions(res.content, return_notes=True)
@@ -297,7 +297,7 @@ async def extract_questions_from_text(
                     cfg=fast_cfg,
                     json_mode=True,
                     billing_scope=billing_scope,
-                    timeout=20.0,
+                    timeout=60.0,
                 )
                 if res.ok and res.content:
                     parsed_q, parsed_notes = parse_llm_extracted_questions(res.content, return_notes=True)

@@ -137,7 +137,7 @@ async def execute_claim(claim, worker_id, factory=None, lease_seconds=45, heartb
         http_trace = getattr(claim, 'http_trace_id', '') or run_meta.get('http_trace_id') or current_trace_id()
         runtime=analysis.RuntimeContext(workspace_id=claim.workspace_id,project_id=claim.project_id,
             llm_config=config,credentials=credentials,max_source_bytes=run.budget.get('max_source_bytes'),
-            request_timeout=run.budget.get('request_timeout',180),input_chars=run.budget.get('input_chars',40000),
+            request_timeout=run.budget.get('request_timeout',180),input_chars=run.budget.get('input_chars',80000),
             transport_mode=run_meta.get('transport_mode','json'),
             stage_timeout=run_meta.get('stage_timeout_seconds'),
             language=saved_language(run_meta['generation_language']) if 'generation_language' in run_meta else None)

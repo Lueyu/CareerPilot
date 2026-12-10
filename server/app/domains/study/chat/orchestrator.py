@@ -46,7 +46,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
 
     base = await _pkg().resolve_turn_llm_config(_pkg(), turn, deadline)
     rt_prefs = await resolve_turn_runtime_prefs(_pkg(), turn, settings)
-    budget = max(0, min(int(rt_prefs.get("effective_max_output_tokens") or settings.study_output_budget), 32000))
+    budget = max(0, min(int(rt_prefs.get("effective_max_output_tokens") or settings.study_output_budget), 64000))
     rt_thinking = rt_prefs.get("thinking_mode")
     if rt_thinking in ("enabled", "disabled"):
         base = {**base, "thinking_override": rt_thinking}

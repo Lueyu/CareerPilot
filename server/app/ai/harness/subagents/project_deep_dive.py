@@ -123,14 +123,14 @@ def _default_llm_caller_for_ctx(ctx: AgentToolContext, wall_deadline: float | No
         tool_choice: str | None,
         _round_no: int,
     ) -> LLMCallResult:
-        rem = (wall_deadline - time.monotonic()) if wall_deadline is not None else 18.0
+        rem = (wall_deadline - time.monotonic()) if wall_deadline is not None else 90.0
         if rem < 1.5:
             return LLMCallResult(ok=False, error={"kind": "timeout"})
         return await adapter.complete(
             msgs,
             tools=tools,
             tool_choice=tool_choice,
-            timeout=min(18.0, max(1.5, rem)),
+            timeout=min(90.0, max(1.5, rem)),
             billing_scope=BillingScope(ctx.workspace_id, f"subagent:{SUBAGENT_NAME}:{ctx.session_id or 0}"),
             cache_prefix=True,
         )
@@ -283,9 +283,9 @@ def _read_subagent_wall_seconds() -> float:
     try:
         from app.config import get_settings
 
-        return float(getattr(get_settings(), "subagent_deep_dive_timeout_seconds", 20.0))
+        return float(getattr(get_settings(), "subagent_deep_dive_timeout_seconds", 90.0))
     except Exception:
-        return 20.0
+        return 90.0
 
 
 async def run_project_deep_dive_subagent(
@@ -361,7 +361,7 @@ async def run_project_deep_dive_subagent(
                 elif initial_res.tool_calls:
                     react_budget = BoundedReActBudget(
                         max_rounds=child_budget.max_rounds, max_tool_calls=child_budget.max_tool_calls,
-                        max_total_tokens=child_budget.max_tokens, per_tool_timeout_seconds=8.0, min_remaining_wall_seconds=1.5,
+                        max_total_tokens=child_budget.max_tokens, per_tool_timeout_seconds=20.0, min_remaining_wall_seconds=1.5,
                     )
                     outcome = await run_bounded_react_loop(
                         initial_result=initial_res, base_messages=private_messages, tools=subagent_tools,

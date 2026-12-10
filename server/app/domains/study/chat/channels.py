@@ -262,7 +262,7 @@ async def branch_history(session, reply):
         StudyMessage.project_id.is_not_distinct_from(reply.project_id), StudyMessage.status == "completed")
     previous = reply
     history = []
-    for _ in range(24):
+    for _ in range(80):
         meta = previous.coach or {}
         if "parent_message_id" in meta:
             if not meta["parent_message_id"]:

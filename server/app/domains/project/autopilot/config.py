@@ -8,8 +8,8 @@ from app.platform.repos.credentials import repository_credentials
 from app.platform.auth.secret_storage import open_setting
 
 CONSENT_VERSION='source-analysis-v1'
-DEFAULT_BUDGET={'max_model_calls': 40, 'max_source_bytes': 2_000_000}
-SOURCE_NOTICE='启用后，本空间已导入但尚无报告的仓库，以及以后新导入的仓库，会逐个自动分析；必要源码片段将发送给你当前配置的模型服务。不会执行仓库代码；报告自动保存，长期记忆需你确认。单次分析默认最多 40 次模型调用、读取 200 万字节，达到上限时暂停；每次模型请求还受私有模型每日货币预算约束。'
+DEFAULT_BUDGET={'max_model_calls': 120, 'max_source_bytes': 10_000_000}
+SOURCE_NOTICE='启用后，本空间已导入但尚无报告的仓库，以及以后新导入的仓库，会逐个自动分析；必要源码片段将发送给你当前配置的模型服务。不会执行仓库代码；报告自动保存，长期记忆需你确认。单次分析默认最多 120 次模型调用、读取 1000 万字节，达到上限时暂停；每次模型请求还受私有模型每日货币预算约束。'
 
 async def settings_for(session,workspace_id):
     row=await session.get(AppSetting,f'project-autopilot:{workspace_id}')

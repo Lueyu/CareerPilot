@@ -141,10 +141,10 @@ async def session_override(db_session, enrolled_default_owner, monkeypatch):
 
 
 def test_dynamic_timeout_and_batch_planning():
-    assert live_exam_tasks.dynamic_timeout_seconds(1) == 120
-    assert live_exam_tasks.dynamic_timeout_seconds(2) == 120
-    assert live_exam_tasks.dynamic_timeout_seconds(5) == 300
-    assert live_exam_tasks.dynamic_timeout_seconds(20) == 1200
+    assert live_exam_tasks.dynamic_timeout_seconds(1) == 180
+    assert live_exam_tasks.dynamic_timeout_seconds(2) == 180
+    assert live_exam_tasks.dynamic_timeout_seconds(5) == 450
+    assert live_exam_tasks.dynamic_timeout_seconds(20) == 1800
 
     batches = live_exam_tasks.plan_batches(
         {"single_choice": 8, "fill_blank": 6, "open": 6},
@@ -286,7 +286,7 @@ async def test_async_live_exam_streams_thinking_and_persists_exam(
         assert created_res.status_code == 202, created_res.text
         task = created_res.json()
         task_id = task["id"]
-        assert task["timeout_seconds"] == 120
+        assert task["timeout_seconds"] == 180
         assert task["target_count"] == 2
         assert task["origin_session_id"] == study.id
 
@@ -403,7 +403,7 @@ async def test_partial_success_auto_recovery_retains_valid_and_regenerates_missi
         )
         assert res.status_code == 202
         task_id = res.json()["id"]
-        assert res.json()["timeout_seconds"] == 360
+        assert res.json()["timeout_seconds"] == 540
 
         # Wait for background task to complete
         bg = live_exam_tasks._ACTIVE_TASKS.get(task_id)

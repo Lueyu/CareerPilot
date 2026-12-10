@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from html.parser import HTMLParser
 from typing import TypedDict
@@ -21,7 +22,8 @@ from app.ai.llm.billing import BillingScope
 from app.platform.auth.secret_storage import open_setting
 
 MAX_EPISODES = 4
-_MAX_SCRIPT = 12000
+_MAX_SCRIPT = 24000
+logger = logging.getLogger(__name__)
 _SOURCE_HEADING = "\n\n参考资料（不朗读）\n"
 _ENGLISH_SOURCE_HEADING = "\n\nReferences (not spoken)\n"
 _ENGLISH_WORD = re.compile(r"\b[A-Za-z]+(?:['’\-][A-Za-z]+)*\b")
@@ -86,17 +88,17 @@ class PodcastScript(TypedDict):
 
 
 class _EpisodeOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
 
-    title: str = Field(min_length=1, max_length=160)
-    opening: str = Field(min_length=1, max_length=1400)
-    explanation: str = Field(min_length=1, max_length=8000)
-    interview_answer: str = Field(min_length=1, max_length=1800)
-    source_urls: list[str] = Field(max_length=12)
+    title: str = Field(min_length=1, max_length=240)
+    opening: str = Field(min_length=1, max_length=3000)
+    explanation: str = Field(min_length=1, max_length=16000)
+    interview_answer: str = Field(min_length=1, max_length=4000)
+    source_urls: list[str] = Field(default_factory=list, max_length=64)
 
 
 class _DraftOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     episodes: list[_EpisodeOutput] = Field(max_length=MAX_EPISODES)
 
@@ -217,7 +219,19 @@ def _strip_json_fence(content: str | None) -> str | None:
         return content
     text = content.strip()
     fence = re.fullmatch(r"```(?:json)?\s*\n?(.*?)\n?```", text, re.S | re.I)
-    return fence.group(1).strip() if fence else text
+    if fence:
+        return fence.group(1).strip()
+    fenced_inner = re.search(r"```(?:json)?\s*\n?(.*?)\n?```", text, re.S | re.I)
+    if fenced_inner:
+        candidate = fenced_inner.group(1).strip()
+        if candidate.startswith("{") and candidate.endswith("}"):
+            return candidate
+    if not text.startswith("{"):
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            return text[start : end + 1].strip()
+    return text
 
 
 def _read_drafts(
@@ -225,7 +239,15 @@ def _read_drafts(
 ) -> list[PodcastScript]:
     try:
         batch = _DraftOutput.model_validate_json(_strip_json_fence(content))
-    except (TypeError, ValidationError):
+    except (TypeError, ValidationError) as exc:
+        if isinstance(exc, ValidationError):
+            locs = [
+                f"{'.'.join(str(p) for p in err.get('loc', ()))}:{err.get('type', 'invalid')}"
+                for err in exc.errors()[:5]
+            ]
+            logger.warning("Podcast draft schema validation failed (%s)", ", ".join(locs))
+        else:
+            logger.warning("Podcast draft parsing failed (%s)", type(exc).__name__)
         raise PodcastScriptError("模型没有返回完整的播客讲稿，请重试。") from None
 
     if not batch.episodes:
@@ -293,9 +315,11 @@ async def make_scripts(
     }
 
     ws_override: dict | None = None
+    legacy_ws_override: dict | None = None
     global_override: dict | None = None
     is_owner_workspace = True
     allow_owner_llm = True
+    ws_is_eval = False
     shared_limit_cny: str | None = None
     try:
         if isinstance(session, AsyncSession):
@@ -307,7 +331,8 @@ async def make_scripts(
             legacy_ws_key = f"llm:{workspace_id}"
             legacy_ws_row = await session.get(AppSetting, legacy_ws_key)
             if legacy_ws_row is not None and isinstance(legacy_ws_row.value, dict):
-                ws_override = open_setting(legacy_ws_key, legacy_ws_row.value)
+                legacy_ws_override = open_setting(legacy_ws_key, legacy_ws_row.value)
+                ws_override = legacy_ws_override
 
         if isinstance(session, AsyncSession):
             from sqlalchemy import or_, select
@@ -316,6 +341,7 @@ async def make_scripts(
             from app.models.auth import AuthAccount
 
             ws_row = await session.get(Workspace, workspace_id)
+            ws_is_eval = bool(getattr(ws_row, "is_eval", False)) if ws_row is not None else False
             acct_row = None
             if ws_row is not None and ws_row.owner_account_id is not None:
                 acct_row = await session.get(AuthAccount, ws_row.owner_account_id)
@@ -329,7 +355,7 @@ async def make_scripts(
                 sharing_row = await session.get(AppSetting, "llm_sharing")
                 if sharing_row is not None and isinstance(sharing_row.value, dict) and bool(sharing_row.value.get("enabled")):
                     allow_owner_llm = True
-                    shared_limit_cny = str(sharing_row.value.get("per_workspace_daily_limit_cny") or "5")
+                    shared_limit_cny = str(sharing_row.value.get("per_workspace_daily_limit_cny") or "100")
             elif ws_row is not None and ws_row.slug.startswith("u-"):
                 is_owner_workspace = False
                 allow_owner_llm = False
@@ -344,30 +370,19 @@ async def make_scripts(
 
     await require_normal(session)
     settings = get_settings()
-    if ws_override and ws_override.get("provider") and ws_override.get("api_key"):
-        config = resolve_llm_config(settings, ws_override)
-        config["source"] = "byok"
-    elif allow_owner_llm:
-        merged_override = ws_override if ws_override is not None else global_override
-        config = resolve_llm_config(settings, merged_override)
-        if shared_limit_cny is not None:
-            config = {**config, "source": "shared", "daily_limit_cny": shared_limit_cny}
-    else:
-        config = {"provider": "", "api_key": "", "base_url": "", "model": "", "source": "none"}
+    config: dict = {"provider": "", "api_key": "", "base_url": "", "model": "", "source": "none"}
 
-    # Fallback to v5 Model Registry when no legacy per-workspace override was set.
-    if (
-        isinstance(session, AsyncSession)
-        and ws_override is None
-        and not all(str(config.get(field) or "").strip() for field in ("provider", "api_key", "base_url", "model"))
-    ):
+    # Prefer v5 Model Registry on real AsyncSession so Owner's active global `llm_registry`
+    # is never shadowed by a stale legacy `ws:<id>:llm` row, while non-owner and eval
+    # workspaces preserve strict BYOK / workspace isolation.
+    if isinstance(session, AsyncSession) and legacy_ws_override is None:
         try:
             from app.ai.llm.model_registry import resolve_effective_llm_config
 
             v5_cfg = await resolve_effective_llm_config(
                 workspace_id,
                 slot="primary",
-                is_owner=is_owner_workspace,
+                is_owner=is_owner_workspace and not ws_is_eval,
                 session=session,
             )
             v5_source = str((v5_cfg or {}).get("source") or "")
@@ -383,18 +398,32 @@ async def make_scripts(
             raise PodcastScriptError("无法读取模型配置，请重试。") from None
 
     if not all(str(config.get(field) or "").strip() for field in ("provider", "api_key", "base_url", "model")):
+        if ws_override and ws_override.get("provider") and ws_override.get("api_key"):
+            config = resolve_llm_config(settings, ws_override)
+            config["source"] = "byok"
+        elif allow_owner_llm:
+            merged_override = ws_override if ws_override is not None else global_override
+            config = resolve_llm_config(settings, merged_override)
+            if shared_limit_cny is not None:
+                config = {**config, "source": "shared", "daily_limit_cny": shared_limit_cny}
+        else:
+            config = {"provider": "", "api_key": "", "base_url": "", "model": "", "source": "none"}
+
+    if not all(str(config.get(field) or "").strip() for field in ("provider", "api_key", "base_url", "model")):
         raise PodcastScriptError("请先在 InterviewBuddy 设置里配置可用的语言模型。")
 
     total_timeout = settings.podcast_script_timeout_seconds
     first_content_timeout = min(settings.podcast_first_content_timeout_seconds, total_timeout)
     from app.ai.llm.adapter import prompt_messages
 
+    is_reasoning = bool(config.get("reasoning") or (config.get("capabilities") or {}).get("reasoning"))
+    output_limit = 20000 if series else (16000 if is_reasoning else 12000)
     adapter = AgentAdapter()
     result = await adapter.complete(
         prompt_messages(_PROMPT + "\n\n" + _LANGUAGE_INSTRUCTIONS[language], json.dumps(payload, ensure_ascii=False)),
-        cfg={**config, "output_limit": 11000 if series else 4500, "report_usage": True},
+        cfg={**config, "output_limit": output_limit, "report_usage": True},
         json_mode=True,
-        timeout=min(120, total_timeout),
+        timeout=total_timeout,
         stream=True,
         total_timeout=total_timeout,
         first_content_timeout=first_content_timeout,
@@ -417,7 +446,7 @@ async def make_scripts(
 async def synthesize_mp3(script: str, language: PodcastLanguage = "zh") -> tuple[bytes, float]:
     text = script.partition(_SOURCE_HEADING)[0].partition(_ENGLISH_SOURCE_HEADING)[0].strip()
     if len(text) > _MAX_SCRIPT or "\x00" in text:
-        raise PodcastAudioError("请确认讲稿长度不超过一万两千字且包含有效内容。")
+        raise PodcastAudioError("请确认讲稿长度不超过两万四千字且包含有效内容。")
     if language == "zh":
         if not _HAN.search(text):
             raise PodcastAudioError("请确认讲稿包含有效的中文。")

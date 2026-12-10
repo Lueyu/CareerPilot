@@ -198,7 +198,9 @@ def _extract_slot_tuple(
     return None
 
 
-async def _load_registry_from_session(session: AsyncSession, workspace_id: int | None) -> dict[str, Any]:
+async def _load_registry_from_session_with_origin(
+    session: AsyncSession, workspace_id: int | None
+) -> tuple[dict[str, Any], Literal["registry", "legacy", "env", "empty"]]:
     from app.models import AppSetting
 
     storage_key = LLM_REGISTRY_SETTING_KEY if workspace_id is None else workspace_llm_registry_key(workspace_id)
@@ -206,7 +208,7 @@ async def _load_registry_from_session(session: AsyncSession, workspace_id: int |
     if row is not None:
         if not isinstance(row.value, dict):
             raise SecretStorageError()
-        return normalize_llm_registry_payload(open_setting(_seal_context_key(storage_key), row.value))
+        return normalize_llm_registry_payload(open_setting(_seal_context_key(storage_key), row.value)), "registry"
 
     legacy_key = "llm" if workspace_id is None else _legacy_ws_llm_key(workspace_id)
     legacy_row = (await session.execute(select(AppSetting).where(AppSetting.key == legacy_key))).scalar_one_or_none()
@@ -216,13 +218,18 @@ async def _load_registry_from_session(session: AsyncSession, workspace_id: int |
         opened_legacy = open_setting(legacy_key, legacy_row.value)
         if workspace_id is None:
             opened_legacy = resolve_llm_config(get_settings(), opened_legacy)
-        return normalize_llm_registry_payload(opened_legacy)
+        return normalize_llm_registry_payload(opened_legacy), "legacy"
 
     if workspace_id is None:
         env_cfg = resolve_llm_config(get_settings())
         if env_cfg.get("provider") and (env_cfg.get("api_key") or env_cfg.get("model")):
-            return normalize_llm_registry_payload(env_cfg)
-    return normalize_llm_registry_payload(None)
+            return normalize_llm_registry_payload(env_cfg), "env"
+    return normalize_llm_registry_payload(None), "empty"
+
+
+async def _load_registry_from_session(session: AsyncSession, workspace_id: int | None) -> dict[str, Any]:
+    reg, _ = await _load_registry_from_session_with_origin(session, workspace_id)
+    return reg
 
 
 async def get_llm_registry(workspace_id: int | None = None, *, session: AsyncSession | None = None) -> dict[str, Any]:
@@ -301,19 +308,33 @@ async def resolve_effective_llm_config(
 ) -> dict[str, Any]:
     """Resolve effective LLM credentials + capabilities for primary/fast slot or per-turn override."""
     ws_reg: dict[str, Any] | None = None
+    ws_origin: Literal["registry", "legacy", "env", "empty"] = "empty"
     if workspace_id is not None:
-        ws_reg = await get_llm_registry(workspace_id=workspace_id, session=session)
+        if session is not None:
+            ws_reg, ws_origin = await _load_registry_from_session_with_origin(session, workspace_id)
+        else:
+            from app.db import SessionLocal
+
+            async with SessionLocal() as owned:
+                ws_reg, ws_origin = await _load_registry_from_session_with_origin(owned, workspace_id)
 
     global_reg: dict[str, Any] | None = None
+    global_origin: Literal["registry", "legacy", "env", "empty"] = "empty"
     global_source: str | None = None
     global_extra: dict[str, Any] | None = None
 
     async def _ensure_global() -> tuple[dict[str, Any] | None, str | None, dict[str, Any] | None]:
-        nonlocal global_reg, global_source, global_extra
+        nonlocal global_reg, global_origin, global_source, global_extra
         if global_reg is not None or global_source == "denied":
             return (None if global_source == "denied" else global_reg), global_source, global_extra
         if workspace_id is None or is_owner:
-            global_reg = await get_llm_registry(workspace_id=None, session=session)
+            if session is not None:
+                global_reg, global_origin = await _load_registry_from_session_with_origin(session, None)
+            else:
+                from app.db import SessionLocal
+
+                async with SessionLocal() as owned:
+                    global_reg, global_origin = await _load_registry_from_session_with_origin(owned, None)
             global_source = "db" if workspace_id is None else "owner_default"
             return global_reg, global_source, None
         from app.ai.llm.adapter.config_store import get_llm_sharing_config
@@ -322,7 +343,13 @@ async def resolve_effective_llm_config(
         if not sharing["enabled"]:
             global_source = "denied"
             return None, "denied", None
-        global_reg = await get_llm_registry(workspace_id=None, session=session)
+        if session is not None:
+            global_reg, global_origin = await _load_registry_from_session_with_origin(session, None)
+        else:
+            from app.db import SessionLocal
+
+            async with SessionLocal() as owned:
+                global_reg, global_origin = await _load_registry_from_session_with_origin(owned, None)
         global_source = "shared"
         global_extra = {"daily_limit_cny": sharing["per_workspace_daily_limit_cny"]}
         return global_reg, global_source, global_extra
@@ -348,6 +375,14 @@ async def resolve_effective_llm_config(
                 if g_reg is not None and g_src not in (None, "denied"):
                     if (hit := _find_entry(g_reg, clean_override, require_api_key=True, allow_bare_fallback=True)) is not None:
                         return _format_effective_config(hit[0], hit[1], slot=slot, source=g_src, extra=g_extra)
+
+    # Owner's v5 Settings UI writes to global `llm_registry`; do not let a stale
+    # pre-v5 `ws:<owner_ws>:llm` row shadow the Owner's explicit global `llm_registry`.
+    if is_owner and workspace_id is not None and ws_origin == "legacy":
+        g_reg, g_src, g_extra = await _ensure_global()
+        if g_reg is not None and global_origin == "registry" and g_src not in (None, "denied"):
+            if (hit := _extract_slot_tuple(g_reg, slot=slot, override_model_id=None, require_api_key=True)) is not None:
+                return _format_effective_config(hit[0], hit[1], slot=slot, source=g_src, extra=g_extra)
 
     if ws_reg is not None:
         if (hit := _extract_slot_tuple(ws_reg, slot=slot, override_model_id=None, require_api_key=True)) is not None:

@@ -70,12 +70,12 @@ async def read_json(system, payload, schema, *, config=None, billing_scope=None,
                 schema,
                 cfg=cfg,
                 repair_shots=repair_shots,
-                timeout=90,
+                timeout=180,
                 stream=True,
-                total_timeout=95,
+                total_timeout=210,
                 billing_scope=billing_scope,
             ),
-            timeout=100,
+            timeout=220,
         )
         if not structured.ok or structured.parsed is None:
             raise GenerationError(localized_message("errors.the_model_returned_incomplete_content_try_again"))

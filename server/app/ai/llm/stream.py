@@ -26,7 +26,7 @@ __all__ = [
     "strip_dsml_markup",
 ]
 
-_REASONING_STALL_TIMEOUT_SECONDS = 60.0
+_REASONING_STALL_TIMEOUT_SECONDS = 120.0
 
 
 @dataclass(frozen=True)
