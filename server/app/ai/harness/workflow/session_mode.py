@@ -5,8 +5,8 @@ from collections.abc import Mapping
 import re
 from typing import Any, Literal
 
-SessionActiveMode = Literal["free", "interview", "mock", "project"]
-VALID_ACTIVE_MODES: frozenset[str] = frozenset({"free", "interview", "mock", "project"})
+SessionActiveMode = Literal["free", "interview", "mock", "project", "voice_mock"]
+VALID_ACTIVE_MODES: frozenset[str] = frozenset({"free", "interview", "mock", "project", "voice_mock"})
 
 MockTransition = Literal[
     "HOLD_FOR_CLARIFICATION",

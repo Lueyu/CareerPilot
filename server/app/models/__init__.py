@@ -25,6 +25,7 @@ from app.models.knowledge import (  # noqa: F401
     SearchTermDf,
     SearchWorkspaceStats,
 )
+from app.models.knowledge_link import KnowledgeLink  # noqa: F401
 from app.models.background_task import BackgroundTask  # noqa: F401
 from app.models.competency import CompetencySnapshot  # noqa: F401
 from app.models.config_audit import ConfigAuditLog  # noqa: F401
@@ -96,7 +97,7 @@ __all__ = [
     "Skill", "JobStandard", "JobStandardTarget", "SkillState",
     "Question", "ImportSession", "ImportItem", "RetestCriterionMapping",
     "Evidence", "Exam", "ExamQuestion", "ExamAnswer",
-    "LearningTask", "MemoryItem",
+    "LearningTask", "MemoryItem", "KnowledgeLink",
     "Trace", "TraceSpan", "DecisionRecord", "Event", "TelemetryEvent", "AgentMetric", "SystemDiagnostic",
     "PublicContentSource", "PublicContentDraft", "ContentPublication",
     "ContentPublicationRule", "ContentReleaseAudit",

@@ -157,6 +157,7 @@ class OpSpec:
     secret: bool = False
     secret_field: str | None = None
     readonly: bool = False
+    idempotent: bool = False
     description: str = ""
 
 

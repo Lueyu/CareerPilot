@@ -64,7 +64,7 @@ class StartSession(Input):
 class EditSession(Input):
     project_id: PositiveId | None = None
     mode: Mode | None = None
-    active_mode: Literal["free", "interview", "mock", "project"] | None = None
+    active_mode: Literal["free", "interview", "mock", "project", "voice_mock"] | None = None
     title: str | None = Field(default=None, min_length=1, max_length=160)
     status: Literal["active", "ended"] | None = None
     active_exam_id: PositiveId | None = None

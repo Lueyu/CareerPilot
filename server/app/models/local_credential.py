@@ -2,6 +2,7 @@
 from datetime import datetime
 
 from sqlalchemy import CheckConstraint, DateTime, Float, String
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -32,6 +33,9 @@ class LocalCredential(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    scopes_json: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    account_id: Mapped[int | None] = mapped_column(nullable=True)
 
 
 class LocalAuthFailure(Base):
