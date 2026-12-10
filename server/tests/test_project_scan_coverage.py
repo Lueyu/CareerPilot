@@ -84,7 +84,7 @@ def test_asset_draft_does_not_republish_legacy_ability_scores():
     from app.models.project_analysis import ProjectAnalysis
     from app.domains.public.asset_pipeline import _render_markdown, repository_observations
     project = Project(name="Repository", owner="example", repo="repo", repo_url="https://github.com/example/repo")
-    report = ProjectAnalysis(report_published_at=datetime.now(timezone.utc), report={
+    report = ProjectAnalysis(report_published_at=datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc), report={
         "matrix": [{"key": "backend", "level": 4.9, "findings": 9}],
         "claims": [{"kind": "CODE_OBSERVED", "title": "入口", "text": "调用路由",
                     "citations": [{"path": "main.py", "start_line": 4, "end_line": 5}]}]})

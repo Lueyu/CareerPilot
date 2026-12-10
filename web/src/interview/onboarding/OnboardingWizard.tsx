@@ -47,167 +47,55 @@ const FALLBACK_INDUSTRIES: IndustryCategoryItem[] = [
     ],
   },
   {
-    key: 'product_design',
-    zh_name: '产品 / 运营 / 设计',
-    en_name: 'Product, Growth & Design',
-    zh_desc: 'B/C 端产品经理、AI 产品、增长策略运营、UX/交互设计',
-    en_desc: 'Product Management, Growth Ops, Commercialization & UX Design',
-    default_practical_format: 'case_proposal',
-    show_repo_connector: false,
-    role_suggestions: [
-      { zh: 'B端 / SaaS 产品经理', en: 'B2B / SaaS Product Manager' },
-      { zh: 'AI 产品经理', en: 'AI Product Manager' },
-      { zh: '增长与策略运营', en: 'Growth & Strategy Operations' },
-      { zh: 'UX / 交互设计师', en: 'UX / Interaction Designer' },
-    ],
-    focus_directions: [
-      { zh: '需求洞察与产品定义', en: 'User Insight & Product Definition' },
-      { zh: '指标体系与 A/B 实验', en: 'Metrics & A/B Experimentation' },
-      { zh: '商业模式与增长漏斗', en: 'Business Model & Growth Funnel' },
-      { zh: '业务场景拆解与竞品分析', en: 'Scenario Teardown & Competitive Analysis' },
-      { zh: '用户体验与信息架构', en: 'UX & Information Architecture' },
-      { zh: '跨团队推进与复盘归因', en: 'Cross-functional Execution & Retro' },
-    ],
-  },
-  {
-    key: 'finance_consulting',
-    zh_name: '金融 / 投行 / 咨询',
-    en_name: 'Finance, IB & Consulting',
-    zh_desc: '管理咨询、投行/PE/VC、行研券商、风控与量化分析',
-    en_desc: 'Management Consulting, Investment Banking, PE/VC, Research & Risk',
+    key: 'management_consulting',
+    zh_name: '管理咨询',
+    en_name: 'Management Consulting',
+    zh_desc: '战略与管理咨询、MECE 商业案例拆解、市场规模测算、财务经营分析与高管汇报',
+    en_desc: 'Strategy & Management Consulting, MECE Case Structuring, Market Sizing & Executive Synthesis',
     default_practical_format: 'case_proposal',
     show_repo_connector: false,
     role_suggestions: [
       { zh: '管理咨询顾问', en: 'Management Consultant' },
-      { zh: '投行 / PE / VC 分析师', en: 'IB / PE / VC Analyst' },
-      { zh: '行业研究员（券商/买方）', en: 'Equity / Industry Researcher' },
-      { zh: '金融风控与策略分析师', en: 'Financial Risk & Strategy Analyst' },
+      { zh: '战略与商业分析顾问', en: 'Strategy & Business Analyst' },
+      { zh: '企业数字化转型顾问', en: 'Digital Transformation Consultant' },
+      { zh: '投行 / PE / 商业尽调分析师', en: 'IB / PE / Commercial DD Analyst' },
     ],
     focus_directions: [
       { zh: 'MECE 商业案例拆解', en: 'MECE Case Structuring' },
-      { zh: '财务三表与估值建模', en: 'Financial Statements & Valuation' },
       { zh: '市场规模测算 (Sizing)', en: 'Market Sizing & Estimation' },
+      { zh: '财务三表与估值建模', en: 'Financial Statements & Valuation' },
       { zh: '行业竞争格局与终局研判', en: 'Competitive Landscape & Moat' },
-      { zh: '投融资交易与尽职调查', en: 'Deal Structuring & Due Diligence' },
+      { zh: '商业尽调与增长诊断', en: 'Commercial DD & Growth Diagnosis' },
       { zh: '高管汇报与金字塔表达', en: 'Executive Synthesis & Pyramid Principle' },
     ],
   },
-  {
-    key: 'marketing_sales',
-    zh_name: '市场 / 销售 / 快消',
-    en_name: 'Marketing, Sales & FMCG',
-    zh_desc: '品牌市场、大客户销售 (KA/ToB)、快消管培、电商与内容营销',
-    en_desc: 'Brand Marketing, Enterprise KA Sales, FMCG MT & E-commerce',
-    default_practical_format: 'case_proposal',
-    show_repo_connector: false,
-    role_suggestions: [
-      { zh: '大客户销售经理 (ToB/KA)', en: 'Enterprise Account Executive' },
-      { zh: '品牌与整合营销经理', en: 'Brand & Integrated Marketing Manager' },
-      { zh: '快消管培生', en: 'FMCG Management Trainee' },
-      { zh: '电商经营与投放负责人', en: 'E-commerce & Performance Lead' },
-    ],
-    focus_directions: [
-      { zh: '品牌定位与新品 GTM 方案', en: 'Brand Positioning & Go-To-Market' },
-      { zh: '大客户商机推进 (SPIN/MEDDIC)', en: 'Enterprise Deal Execution (SPIN/MEDDIC)' },
-      { zh: '渠道盘点与销量增长拆解', en: 'Channel Strategy & Revenue Breakdown' },
-      { zh: '投放 ROI 测算与转化归因', en: 'Campaign ROI & Attribution' },
-      { zh: '商务谈判与客户异议处理', en: 'Negotiation & Objection Handling' },
-      { zh: '公关传播与危机应对', en: 'PR Strategy & Crisis Response' },
-    ],
-  },
-  {
-    key: 'public_education',
-    zh_name: '公考 / 事业编 / 教师',
-    en_name: 'Civil Service & Education',
-    zh_desc: '公务员/选调生结构化与申论、事业单位综合、高校与 K12 教招',
-    en_desc: 'Civil Service Structured Interview, Policy Writing & Teaching',
-    default_practical_format: 'case_proposal',
-    show_repo_connector: false,
-    role_suggestions: [
-      { zh: '公务员 / 选调生综合岗', en: 'Civil Service Officer' },
-      { zh: '事业单位综合管理岗', en: 'Public Institution Specialist' },
-      { zh: 'K12 / 高校学科教师', en: 'K12 / University Educator' },
-      { zh: '国央企行政与党建综合岗', en: 'SOE Policy & Administration' },
-    ],
-    focus_directions: [
-      { zh: '综合分析与政策理解', en: 'Policy Analysis & Synthesis' },
-      { zh: '申论对策与公文方案写作', en: 'Policy Proposal & Official Writing' },
-      { zh: '组织协调与活动统筹', en: 'Organization & Coordination' },
-      { zh: '应急处突与现场应变', en: 'Emergency Response & Contingency' },
-      { zh: '人际沟通与群众工作', en: 'Public Communication & Service' },
-      { zh: '教学设计与试讲答辩', en: 'Instructional Design & Demo Lesson' },
-    ],
-  },
-  {
-    key: 'healthcare_bio',
-    zh_name: '医疗 / 医药 / 生科',
-    en_name: 'Healthcare, Pharma & Biotech',
-    zh_desc: '临床研究 CRA/PM、医学事务 MSL、创新药械研发、临床与公卫',
-    en_desc: 'Clinical Research, Medical Affairs (MSL), Biotech R&D & Healthcare',
-    default_practical_format: 'case_proposal',
-    show_repo_connector: false,
-    role_suggestions: [
-      { zh: '临床研究监查员 / 项目经理 (CRA/CPM)', en: 'Clinical Research Associate / PM' },
-      { zh: '医学联络官 (MSL)', en: 'Medical Science Liaison (MSL)' },
-      { zh: '创新药 / 医疗器械研发', en: 'Biopharma / MedTech R&D' },
-      { zh: '医院临床医师 / 公共卫生', en: 'Clinical Physician / Public Health' },
-    ],
-    focus_directions: [
-      { zh: '临床试验设计与 GCP 合规', en: 'Clinical Trial Design & GCP Compliance' },
-      { zh: '疾病机制与循证医学文献解读', en: 'Disease Mechanism & EBM Literature' },
-      { zh: '学术传递与 KOL 专家协作', en: 'Scientific Exchange & KOL Engagement' },
-      { zh: '药物警戒与质量偏差处理 (CAPA)', en: 'Pharmacovigilance & CAPA' },
-      { zh: '真实世界研究与生物统计基础', en: 'Real-World Evidence & Biostatistics' },
-      { zh: '医患沟通与临床伦理决策', en: 'Patient Communication & Clinical Ethics' },
-    ],
-  },
-  {
-    key: 'hardware_supply',
-    zh_name: '硬件 / 制造 / 供应链',
-    en_name: 'Hardware, Mfg & Supply Chain',
-    zh_desc: '嵌入式硬件、新能源/车企系统、供应链计划采购、精益与质量',
-    en_desc: 'Embedded Hardware, EV/Auto Systems, Supply Chain & Quality Eng',
-    default_practical_format: 'case_proposal',
-    show_repo_connector: false,
-    role_suggestions: [
-      { zh: '供应链计划与采购经理', en: 'Supply Chain Planning & Procurement' },
-      { zh: '嵌入式 / 硬件研发工程师', en: 'Embedded / Hardware Engineer' },
-      { zh: '质量工程与精益制造 (QE/IE)', en: 'Quality & Industrial Engineer' },
-      { zh: '智能汽车 / 新能源系统工程师', en: 'Smart EV Systems Engineer' },
-    ],
-    focus_directions: [
-      { zh: '产销协同 (S&OP) 与库存周转优化', en: 'S&OP & Inventory Optimization' },
-      { zh: '良率爬坡与 8D 质量根因分析', en: 'Yield Ramp & 8D Root-Cause Analysis' },
-      { zh: 'BOM 成本控制与供应商寻源管理', en: 'BOM Costing & Supplier Management' },
-      { zh: '硬件电路原理与可靠性验证', en: 'Hardware Design & Reliability Validation' },
-      { zh: '车规 / 工业安全标准合规', en: 'Automotive / Industrial Safety Standards' },
-      { zh: '跨厂区交付排期与断供风险应对', en: 'Multi-plant Delivery & Supply Continuity' },
-    ],
-  },
-  {
-    key: 'corporate_functions',
-    zh_name: '职能 / 财会 / 法务 / 人力',
-    en_name: 'Finance, Legal, HR & PMO',
-    zh_desc: '财务 BP/审计税务、公司法务合规、HRBP/OD、项目管理 PMO',
-    en_desc: 'FP&A / Audit, Corporate Legal & Compliance, HRBP/OD & PMO',
-    default_practical_format: 'case_proposal',
-    show_repo_connector: false,
-    role_suggestions: [
-      { zh: '财务 BP / 经营分析专家', en: 'Finance BP / FP&A Specialist' },
-      { zh: '公司法务 / 数据合规顾问', en: 'Corporate Counsel / Compliance' },
-      { zh: 'HRBP / 组织发展专家 (OD)', en: 'HRBP / Organization Development' },
-      { zh: '战略项目管理专家 (PMO)', en: 'Strategic PMO Lead' },
-    ],
-    focus_directions: [
-      { zh: '业财融合与预算经营偏差分析', en: 'FP&A & Variance Analysis' },
-      { zh: '合同架构审查与合规风险防控', en: 'Contract Review & Compliance Risk' },
-      { zh: '组织诊断、人才盘点与绩效激励', en: 'Org Diagnosis, Talent Review & Comp' },
-      { zh: '内控审计闭环与流程治理', en: 'Internal Controls & Process Governance' },
-      { zh: '劳动用工合规与复杂员工关系', en: 'Labor Law & Employee Relations' },
-      { zh: '跨部门重点项目治理与干系人协同', en: 'Cross-org PMO & Stakeholder Alignment' },
-    ],
-  },
 ];
+
+const LEGACY_INDUSTRY_ALIASES: Record<string, string> = {
+  finance_consulting: 'management_consulting',
+  finance: 'management_consulting',
+  consulting: 'management_consulting',
+  product_design: 'management_consulting',
+  product: 'management_consulting',
+  marketing_sales: 'management_consulting',
+  public_education: 'management_consulting',
+  healthcare_bio: 'management_consulting',
+  medical: 'management_consulting',
+  hardware_supply: 'management_consulting',
+  corporate_functions: 'management_consulting',
+  law: 'management_consulting',
+  design: 'management_consulting',
+  general: 'tech_ai',
+};
+
+function normalizeIndustryKey(raw: string | null | undefined, available: IndustryCategoryItem[]): string {
+  const cleaned = (raw || '').trim().toLowerCase();
+  const mapped = LEGACY_INDUSTRY_ALIASES[cleaned] ?? cleaned;
+  if (available.some((ind) => ind.key === mapped)) {
+    return mapped;
+  }
+  return available[0]?.key ?? 'tech_ai';
+}
 
 const FALLBACK_SENIORITY: SeniorityLevelItem[] = [
   { id: 'intern_grad', zh: '实习 / 应届校招', en: 'Intern / New Grad', target_level: 2.5 },
@@ -242,7 +130,11 @@ export default function OnboardingWizard() {
   const navigate = useNavigate();
   const { state, refresh, saveProfile, completeWizard, skipWizard } = useOnboarding();
 
-  const industries = state?.industries?.length ? state.industries : FALLBACK_INDUSTRIES;
+  const rawIndustries = state?.industries?.length ? state.industries : FALLBACK_INDUSTRIES;
+  const supportedIndustries = rawIndustries.filter(
+    (ind) => ind.key === 'tech_ai' || ind.key === 'management_consulting',
+  );
+  const industries = supportedIndustries.length > 0 ? supportedIndustries : FALLBACK_INDUSTRIES;
   const seniorityLevels = state?.seniority_levels?.length ? state.seniority_levels : FALLBACK_SENIORITY;
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -280,7 +172,7 @@ export default function OnboardingWizard() {
   useEffect(() => {
     if (!state) return;
     if (state.workspace.industry_key) {
-      setIndustryKey(state.workspace.industry_key);
+      setIndustryKey(normalizeIndustryKey(state.workspace.industry_key, industries));
     }
     if (state.workspace.target_role) setTargetRole(state.workspace.target_role);
     if (state.workspace.target_level) {
@@ -360,7 +252,7 @@ export default function OnboardingWizard() {
           ? focusDomains
           : activeIndustry.focus_directions.slice(0, 3).map((d) => (english ? d.en : d.zh));
       await saveProfile({
-        industry_key: industryKey,
+        industry_key: normalizeIndustryKey(industryKey, industries),
         target_role: targetRole.trim() || fallbackRole,
         target_level: targetLevel || 'senior_3_5',
         custom_level_label: customLevelLabel.trim() || null,
@@ -528,8 +420,8 @@ export default function OnboardingWizard() {
               </h1>
               <p>
                 {text(
-                  '无论你备战技术研发、产品运营、金融咨询、公考教招还是医药职能，每一分能力坐标都建立在真实作答证据之上。',
-                  'Whether preparing for Tech, Product, Consulting, Civil Service, or Healthcare — every competency score is backed by verifiable answer evidence.',
+                  '无论是技术研发 / AI 还是管理咨询赛道，每一分能力坐标都建立在真实作答证据之上。',
+                  'Whether preparing for Tech & AI Engineering or Management Consulting — every competency score is backed by verifiable answer evidence.',
                 )}
               </p>
             </div>
@@ -614,7 +506,7 @@ export default function OnboardingWizard() {
             </div>
 
             <div className="cp-ob-section">
-              <span className="cp-ob-section-label">{text('1. 选择行业赛道（8 大全行业覆盖）', '1. Choose industry vertical (8 sectors)')}</span>
+              <span className="cp-ob-section-label">{text('1. 选择行业赛道', '1. Choose industry vertical')}</span>
               <div className="cp-ob-industry-grid" role="radiogroup" aria-label={text('行业赛道', 'Industry sector')}>
                 {industries.map((ind) => {
                   const active = ind.key === industryKey;

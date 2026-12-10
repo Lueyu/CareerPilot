@@ -64,7 +64,7 @@ async def test_starter_pack_gracefully_degrades_when_llm_unconfigured_and_genera
         )
         assert save.status_code == 200
         state_data = save.json()
-        assert len(state_data["industries"]) == 8
+        assert len(state_data["industries"]) == 2
         assert len(state_data["seniority_levels"]) == 5
 
         # Before BYOK is configured -> Step 4 starter-pack/generate degrades gracefully (no 500, 0 static questions)
