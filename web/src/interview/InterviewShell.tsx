@@ -1,5 +1,13 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  authApi,
+  FALLBACK_DOMAIN_PACKS,
+  fetchDomainPacksCatalog,
+  resolveActivePack,
+  type DomainPackItem,
+  type PacksCatalogResult,
+} from "../api/auth";
 import { api, getWorkspace, sendLocalFeedback, workspaceStorageKey, type SettingsOverview } from "../api/client";
 import { useAppState } from "../components/AppState";
 import FeedbackDialog from "../components/FeedbackDialog";
@@ -216,13 +224,27 @@ function InterviewShellInner() {
   const { dark, setPreference } = useInterviewAppearance();
   const { wsOpen, setWsOpen } = useAppState();
   const { canSignOut, signOut, account, isOwner, isDeveloper, accountTier, activeWorkspace } = useWorkspaceSession();
-  const { replayWizard, replayTour, markCompetencyVisited } = useOnboarding();
+  const {
+    state: onboardingState,
+    refresh: refreshOnboarding,
+    replayWizard,
+    replayTour,
+    markCompetencyVisited,
+  } = useOnboarding();
   const t = useT();
   const workspaceApi = useContext(WorkspaceApiContext);
   const workspace = activeWorkspace || getWorkspace();
   const railStorageKey = workspaceStorageKey("cp-rail-collapsed");
 
   const [overview, setOverview] = useState<SettingsOverview>();
+  const [packCatalog, setPackCatalog] = useState<PacksCatalogResult>({
+    packs: [...FALLBACK_DOMAIN_PACKS],
+    activePackId: null,
+    fromApi: false,
+  });
+  const [packMenuOpen, setPackMenuOpen] = useState(false);
+  const [switchingPack, setSwitchingPack] = useState(false);
+  const packSwitcherRef = useRef<HTMLDivElement>(null);
   const [recent, setRecent] = useState<Recent[]>([]);
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() =>
     readRailCollapsed(railStorageKey),
@@ -359,13 +381,93 @@ function InterviewShellInner() {
         })
         .catch(() => {});
     }
+    function refreshPacks() {
+      void fetchDomainPacksCatalog().then((res) => {
+        if (current) setPackCatalog(res);
+      });
+    }
     refresh();
+    refreshPacks();
     window.addEventListener("interview-context-changed", refresh);
+    window.addEventListener("interview-context-changed", refreshPacks);
+    window.addEventListener("interview-pack-changed", refreshPacks);
     return () => {
       current = false;
       window.removeEventListener("interview-context-changed", refresh);
+      window.removeEventListener("interview-context-changed", refreshPacks);
+      window.removeEventListener("interview-pack-changed", refreshPacks);
     };
   }, [workspace]);
+
+  useEffect(() => {
+    if (!packMenuOpen || typeof document === "undefined" || typeof document.addEventListener !== "function") {
+      return;
+    }
+    const onPointerDown = (event: Event) => {
+      const target = event.target as Node | null;
+      if (packSwitcherRef.current && target && !packSwitcherRef.current.contains(target)) {
+        setPackMenuOpen(false);
+      }
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPackMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onEscape);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onEscape);
+    };
+  }, [packMenuOpen]);
+
+  const ovWs = overview?.workspace as Record<string, unknown> | undefined;
+  const activePack = resolveActivePack(packCatalog.packs, {
+    packId:
+      onboardingState?.workspace?.pack_id ??
+      (typeof ovWs?.pack_id === "string" ? ovWs.pack_id : null),
+    activePackId: packCatalog.activePackId,
+    industryKey:
+      (typeof ovWs?.industry_key === "string" ? ovWs.industry_key : null) ??
+      onboardingState?.workspace?.industry_key ??
+      null,
+    showRepoConnector: onboardingState?.workspace?.show_repo_connector ?? null,
+  });
+  const isDemoWorkspace = Boolean(overview?.workspace?.is_demo || onboardingState?.workspace?.is_demo);
+
+  async function handleSelectPack(pack: DomainPackItem) {
+    if (switchingPack || isDemoWorkspace) {
+      setPackMenuOpen(false);
+      return;
+    }
+    setPackMenuOpen(false);
+    setPackCatalog((prev) => ({ ...prev, activePackId: pack.id }));
+    setSwitchingPack(true);
+    try {
+      const firstTrack = pack.tracks[0];
+      const defaultRole = english
+        ? firstTrack?.en_name || firstTrack?.name || pack.en_name || pack.name
+        : firstTrack?.zh_name || firstTrack?.name || pack.zh_name || pack.name;
+      const defaultFocus = firstTrack?.focus_directions?.slice(0, 4);
+      await authApi.patchOnboarding({
+        action: "save_profile",
+        industry_key: pack.industry_key,
+        pack_id: pack.id,
+        track_id: firstTrack?.id,
+        target_role: defaultRole,
+        target_level: overview?.workspace?.target_level || onboardingState?.workspace?.target_level || "senior_3_5",
+        ...(defaultFocus && defaultFocus.length > 0 ? { focus_domains: defaultFocus } : {}),
+      });
+      await refreshOnboarding();
+      window.dispatchEvent(new CustomEvent("interview-pack-changed", { detail: { packId: pack.id } }));
+      window.dispatchEvent(new Event("interview-context-changed"));
+    } catch {
+      /* non-blocking: refresh packs to restore server truth */
+      const fresh = await fetchDomainPacksCatalog();
+      setPackCatalog(fresh);
+    } finally {
+      setSwitchingPack(false);
+    }
+  }
 
   useEffect(() => {
     let current = true;
@@ -660,6 +762,69 @@ function InterviewShellInner() {
             {overview?.workspace?.is_demo && (
               <span className="ia-demo">{label("演示数据", "Demo")}</span>
             )}
+            <div className="cp-pack-switcher" ref={packSwitcherRef}>
+              <button
+                type="button"
+                className={`cp-pack-pill${packMenuOpen ? " is-open" : ""}`}
+                data-testid="shell-pack-switcher"
+                aria-expanded={packMenuOpen}
+                aria-haspopup="menu"
+                aria-label={label("切换行业能力包", "Switch domain pack")}
+                title={
+                  isDemoWorkspace
+                    ? label("演示工作区为只读（不可切换能力包）", "Demo workspace is read-only")
+                    : label("切换行业能力包 (Domain Pack)", "Switch Domain Pack")
+                }
+                disabled={switchingPack}
+                onClick={() => setPackMenuOpen((open) => !open)}
+              >
+                <Icon name="layers" size={13} />
+                <span className="cp-pack-pill-label">
+                  {english
+                    ? activePack.en_name || activePack.name
+                    : activePack.zh_name || activePack.name}
+                </span>
+                <Icon name="chevron" size={12} />
+              </button>
+              {packMenuOpen && (
+                <div
+                  className="cp-pack-menu"
+                  role="menu"
+                  data-testid="shell-pack-menu"
+                  aria-label={label("可用行业能力包", "Available domain packs")}
+                >
+                  {packCatalog.packs.map((pack) => {
+                    const selected = pack.id === activePack.id;
+                    const capTag = pack.ui_capabilities.case_exhibit
+                      ? label("Case · PPTX脱敏", "Case · NDA Redaction")
+                      : label("代码沙箱 · 仓库深扫", "Code IDE · Repo Scan");
+                    return (
+                      <button
+                        key={pack.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        disabled={isDemoWorkspace || switchingPack}
+                        data-testid={`shell-pack-option-${pack.id}`}
+                        className={`cp-pack-menu-item${selected ? " is-selected" : ""}`}
+                        onClick={() => void handleSelectPack(pack)}
+                      >
+                        <div className="cp-pack-menu-title">
+                          <strong>{english ? pack.en_name || pack.name : pack.zh_name || pack.name}</strong>
+                          {selected && <Icon name="check" size={13} />}
+                        </div>
+                        <small>{capTag}</small>
+                      </button>
+                    );
+                  })}
+                  {isDemoWorkspace && (
+                    <div className="cp-pack-menu-note">
+                      {label("演示工作区为只读，登录后可自由切换。", "Demo workspace is read-only.")}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
           <div className="ia-top-tools">
             {canInspectPrompt && isChat && location.pathname !== "/chat/exam" && (
