@@ -52,7 +52,7 @@ async def test_explicit_total_changes_execution_only_not_model_or_prompt(monkeyp
     _, _, meta = await api._ask('verify_cross_module', {'claims': []}, api.CrossResponse, rt)
     assert calls[0][:3] == calls[1][:3]
     assert calls[1][3] == {'json_mode': True, 'timeout': 180, 'stream': True, 'total_timeout': total, 'billing_scope': BillingScope(1, 'project:2:verify_cross_module')}
-    assert rt.llm_config == original_config and rt.request_timeout == 180 and rt.input_chars == 40000
+    assert rt.llm_config == original_config and rt.request_timeout == 180 and rt.input_chars == 80000
     assert meta['io_timeout_seconds'] == 180 and meta['stage_timeout_seconds'] == total
     assert meta['prompt_version'] == api.PROMPT_BUNDLE_VERSION
 
@@ -60,7 +60,7 @@ async def test_explicit_total_changes_execution_only_not_model_or_prompt(monkeyp
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode,total,io', [
     ('json', 300, 180), ('sse-v1', 0, 180), ('sse-v1', -1, 180),
-    ('sse-v1', 600.01, 180), ('sse-v1', float('inf'), 180), ('sse-v1', float('nan'), 180),
+    ('sse-v1', 1200.01, 180), ('sse-v1', float('inf'), 180), ('sse-v1', float('nan'), 180),
     ('sse-v1', '300', 180), ('sse-v1', True, 180), ('sse-v1', {}, 180),
     ('sse-v1', 179.99, 180), ('sse-v1', 300, '180'), ('sse-v1', 300, float('inf')),
 ])

@@ -1810,9 +1810,9 @@ async def test_eval_m2_stream_reasoning_stall_limit_and_timeout_defaults(monkeyp
     from app.ai.llm import stream as stream_mod
 
     settings = get_settings()
-    assert settings.study_attempt_timeout_seconds == 240
-    assert settings.study_first_content_timeout_seconds == 90
-    assert stream_mod._REASONING_STALL_TIMEOUT_SECONDS == 60.0
+    assert settings.study_attempt_timeout_seconds == 360
+    assert settings.study_first_content_timeout_seconds == 180
+    assert stream_mod._REASONING_STALL_TIMEOUT_SECONDS == 120.0
 
     # When first_content_timeout >= stall constant, stall_limit must use max(...) rather than clamping to _REASONING_STALL_TIMEOUT_SECONDS
     monkeypatch.setattr(stream_mod, "_REASONING_STALL_TIMEOUT_SECONDS", 0.04)

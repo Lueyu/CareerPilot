@@ -284,3 +284,186 @@ async def test_podcast_job_preserves_podcast_script_error_detail(db_session, tes
     assert refreshed is not None
     assert refreshed.status == EpisodeStatus.SCRIPT_FAILED
     assert refreshed.error == "模型长时间没有生成播客正文，请重试或调低讲稿长度。"
+
+
+@pytest.mark.asyncio
+async def test_make_scripts_accepts_more_than_12_source_urls_extra_fields_and_prose_wrapped_json(
+    db_session, test_workspace, monkeypatch
+):
+    """Real bank questions (e.g. rag-001) have 14-26 URLs; schema must not crash at >12 or benign extra keys."""
+    monkeypatch.setenv("CAREERPILOT_SECRETS_KEY", Fernet.generate_key().decode("ascii"))
+    ws_id = test_workspace.id
+    await _cleanup_llm_settings(db_session, ws_id)
+    try:
+        await save_llm_registry(
+            {
+                "version": 1,
+                "default_model_id": "gateway::kimi-k3.1-pro",
+                "fast_model_id": "gateway::deepseek-v4-flash",
+                "providers": [
+                    {
+                        "id": "gateway",
+                        "provider": "gateway",
+                        "name": "Gateway",
+                        "base_url": "https://gateway.example.test/v1",
+                        "api_key": "sk-v5-podcast-urls-key",
+                        "models": [
+                            {
+                                "id": "gateway::kimi-k3.1-pro",
+                                "model": "kimi-k3.1-pro",
+                                "label": "Kimi K3.1 Pro",
+                                "enabled": True,
+                                "capabilities": {"reasoning": True},
+                            }
+                        ],
+                    }
+                ],
+            },
+            workspace_id=None,
+            session=db_session,
+        )
+        await db_session.commit()
+
+        urls = [f"https://docs.example.com/rag/ref-{i}" for i in range(1, 27)]
+        answer = "参考资料：" + "\n".join(urls)
+        payload = _valid_episode_dict()
+        payload["episodes"][0]["source_urls"] = urls
+        payload["episodes"][0]["summary_note"] = "benign extra field should be ignored"
+        wrapped = "以下是按要求生成的讲稿：\n```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+
+        seen_calls: list[dict] = []
+
+        async def _fake_complete(self, messages, *, cfg=None, **kwargs):
+            seen_calls.append({"cfg": dict(cfg or {}), **kwargs})
+            return LLMCallResult(ok=True, content=wrapped)
+
+        monkeypatch.setattr(podcast_content.AgentAdapter, "complete", _fake_complete)
+
+        scripts = await podcast_content.make_scripts(
+            db_session,
+            ws_id,
+            title="设计日均100万查询的企业级RAG系统",
+            answer=answer,
+            topic="rag",
+            series=False,
+            source="题库",
+            language="zh",
+        )
+        assert len(scripts) == 1
+        assert all(u in scripts[0]["script"] for u in urls)
+        assert seen_calls[0]["cfg"]["output_limit"] >= 16000
+        assert seen_calls[0]["timeout"] == seen_calls[0]["total_timeout"]
+
+        # Invented URL not present in answer must still be rejected.
+        bad_payload = _valid_episode_dict()
+        bad_payload["episodes"][0]["source_urls"] = ["https://evil.example.com/hallucinated"]
+
+        async def _fake_bad(self, messages, *, cfg=None, **kwargs):
+            return LLMCallResult(ok=True, content=json.dumps(bad_payload, ensure_ascii=False))
+
+        monkeypatch.setattr(podcast_content.AgentAdapter, "complete", _fake_bad)
+        with pytest.raises(podcast_content.PodcastScriptError, match="引用与素材不符"):
+            await podcast_content.make_scripts(
+                db_session,
+                ws_id,
+                title="设计日均100万查询的企业级RAG系统",
+                answer=answer,
+                topic="rag",
+                series=False,
+                source="题库",
+                language="zh",
+            )
+    finally:
+        await _cleanup_llm_settings(db_session, ws_id)
+
+
+@pytest.mark.asyncio
+async def test_owner_v5_registry_takes_precedence_over_stale_legacy_ws_llm(
+    db_session, test_workspace, monkeypatch
+):
+    """A stale pre-v5 ws:<id>:llm row must NOT shadow Owner's active global v5 llm_registry."""
+    from app.ai.llm.model_registry import resolve_effective_llm_config
+    from app.platform.auth.secret_storage import seal_setting
+
+    monkeypatch.setenv("CAREERPILOT_SECRETS_KEY", Fernet.generate_key().decode("ascii"))
+    ws_id = test_workspace.id
+    await _cleanup_llm_settings(db_session, ws_id)
+    try:
+        # Simulate pre-v5 stale workspace legacy row.
+        db_session.add(
+            AppSetting(
+                key=f"ws:{ws_id}:llm",
+                value=seal_setting(
+                    f"ws:{ws_id}:llm",
+                    {
+                        "provider": "deepseek",
+                        "base_url": "https://api.deepseek.com",
+                        "api_key": "sk-stale-legacy-deepseek-key",
+                        "model": "deepseek-chat",
+                    },
+                ),
+            )
+        )
+        # Active global v5 registry configured by Owner.
+        await save_llm_registry(
+            {
+                "version": 1,
+                "default_model_id": "gateway::kimi-k3.1-pro",
+                "fast_model_id": "gateway::deepseek-v4-flash",
+                "providers": [
+                    {
+                        "id": "gateway",
+                        "provider": "gateway",
+                        "name": "Gateway",
+                        "base_url": "https://gateway.example.test/v1",
+                        "api_key": "sk-active-owner-v5-key",
+                        "models": [
+                            {
+                                "id": "gateway::kimi-k3.1-pro",
+                                "model": "kimi-k3.1-pro",
+                                "label": "Kimi K3.1 Pro",
+                                "enabled": True,
+                                "capabilities": {"reasoning": True},
+                            },
+                            {
+                                "id": "gateway::deepseek-v4-flash",
+                                "model": "deepseek-v4-flash",
+                                "label": "DeepSeek V4 Flash",
+                                "enabled": True,
+                            },
+                        ],
+                    }
+                ],
+            },
+            workspace_id=None,
+            session=db_session,
+        )
+        await db_session.commit()
+
+        eff = await resolve_effective_llm_config(ws_id, slot="primary", is_owner=True, session=db_session)
+        assert eff is not None
+        assert eff["model"] == "kimi-k3.1-pro"
+        assert eff["api_key"] == "sk-active-owner-v5-key"
+
+        seen_cfgs: list[dict] = []
+
+        async def _fake_complete(self, messages, *, cfg=None, **kwargs):
+            seen_cfgs.append(dict(cfg or {}))
+            return LLMCallResult(ok=True, content=json.dumps(_valid_episode_dict(), ensure_ascii=False))
+
+        monkeypatch.setattr(podcast_content.AgentAdapter, "complete", _fake_complete)
+        scripts = await podcast_content.make_scripts(
+            db_session,
+            ws_id,
+            title="设计日均100万查询的企业级RAG系统",
+            answer="采用混合检索与倒数排名融合方案。",
+            topic="rag",
+            series=False,
+            source="题库",
+            language="zh",
+        )
+        assert len(scripts) == 1
+        assert seen_cfgs[0]["model"] == "kimi-k3.1-pro"
+        assert seen_cfgs[0]["api_key"] == "sk-active-owner-v5-key"
+    finally:
+        await _cleanup_llm_settings(db_session, ws_id)

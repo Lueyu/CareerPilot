@@ -189,7 +189,7 @@ def messages_input_ceiling(
     model: str | None = None,
 ) -> int:
     """Compute a conservative token ceiling across a native messages list (C1 + ADR 0008)."""
-    if not isinstance(messages, Sequence) or isinstance(messages, (str, bytes)) or not 1 <= len(messages) <= 256:
+    if not isinstance(messages, Sequence) or isinstance(messages, (str, bytes)) or not 1 <= len(messages) <= 512:
         raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
     if tools is not None and (not isinstance(tools, Sequence) or isinstance(tools, (str, bytes))):
         raise BudgetPolicyError("BILLING_CONFIGURATION", status=503)
@@ -246,7 +246,7 @@ def resolve_model_billing(
     model = str(cfg.get("model") or "").strip()
 
     ui_daily = ui_billing.get("daily_budget_cny") if isinstance(ui_billing, Mapping) else None
-    daily_budget_cny = str(getattr(settings, "private_llm_daily_budget_cny", "10"))
+    daily_budget_cny = str(getattr(settings, "private_llm_daily_budget_cny", "100"))
     if isinstance(ui_daily, str) and ui_daily.strip():
         daily_budget_cny = ui_daily.strip()
     if override and isinstance(override.daily_budget_cny, str) and override.daily_budget_cny.strip():

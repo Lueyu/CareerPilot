@@ -74,9 +74,9 @@ def test_tier1_overrides_bucketing_dev_only_and_safety_clamping():
                     status=RsiExperiment.STATUS_FULL_100,
                     traffic_pct=100,
                     override_payload={
-                        "max_rounds": 99,  # must clamp to 8
+                        "max_rounds": 99,  # must clamp to 16
                         "max_tool_calls": 0,  # must clamp to 1
-                        "max_total_tokens": 500000,  # must clamp to 32000
+                        "max_total_tokens": 500000,  # must clamp to 128000
                         "per_tool_timeout_seconds": 0.5,  # must clamp to 2.0
                     },
                 ),
@@ -111,9 +111,9 @@ def test_tier1_overrides_bucketing_dev_only_and_safety_clamping():
 
         # Hook 2: ReAct budget clamped to safe ceilings/floors
         budget, b_attr = resolve_react_budget(_FakeBudget(), workspace_id=7)
-        assert budget.max_rounds == 8
+        assert budget.max_rounds == 16
         assert budget.max_tool_calls == 1
-        assert budget.max_total_tokens == 32000
+        assert budget.max_total_tokens == 128000
         assert budget.per_tool_timeout_seconds == 2.0
         assert b_attr is not None and b_attr.experiment_id == 102 and b_attr.variant == "canary"
 

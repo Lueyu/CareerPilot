@@ -20,11 +20,11 @@ class SubagentBudgetError(Exception):
 class TreeBudget:
     """Hierarchical resource budget shared across parent ReAct loop and read-only subagent."""
 
-    max_tokens: int = 16_000
+    max_tokens: int = 64_000
     used_tokens: int = 0
-    max_rounds: int = 5
+    max_rounds: int = 10
     used_rounds: int = 0
-    max_tool_calls: int = 12
+    max_tool_calls: int = 24
     used_tool_calls: int = 0
     wall_deadline: float | None = None
     depth: int = 0
@@ -52,10 +52,10 @@ class TreeBudget:
 def allocate_child_budget(
     parent: TreeBudget,
     *,
-    cap_tokens: int = 6000,
-    cap_rounds: int = 3,
-    cap_tool_calls: int = 6,
-    cap_wall_seconds: float = 20.0,
+    cap_tokens: int = 24_000,
+    cap_rounds: int = 6,
+    cap_tool_calls: int = 12,
+    cap_wall_seconds: float = 90.0,
 ) -> TreeBudget:
     """Allocate a strictly bounded child TreeBudget from `parent`."""
     if parent.depth >= parent.max_depth:

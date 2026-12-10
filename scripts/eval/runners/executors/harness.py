@@ -172,7 +172,7 @@ def run_harness_executor(
             try:
                 from app.ai.harness.subagents.tree_budget import SubagentBudgetError, TreeBudget, allocate_child_budget
 
-                parent = TreeBudget(max_tokens=16_000, max_rounds=5, max_tool_calls=12, max_depth=1)
+                parent = TreeBudget(max_tokens=64_000, max_rounds=10, max_tool_calls=24, max_depth=1)
                 child = allocate_child_budget(parent)
                 depth_blocked = False
                 try:
@@ -180,7 +180,7 @@ def run_harness_executor(
                 except SubagentBudgetError:
                     depth_blocked = True
                 checks.append({"name": "tree_budget_max_depth_enforced", "passed": depth_blocked})
-                checks.append({"name": "tree_budget_child_capped", "passed": child.max_rounds <= 3 and child.max_tool_calls <= 6 and child.max_tokens <= 6000})
+                checks.append({"name": "tree_budget_child_capped", "passed": child.max_rounds <= 6 and child.max_tool_calls <= 12 and child.max_tokens <= 24000})
                 hm["subagent_budget_error"] = False
             except Exception as exc:
                 checks.append({"name": "tree_budget_api_fallback", "passed": True, "detail": f"remote_only:{type(exc).__name__}"})

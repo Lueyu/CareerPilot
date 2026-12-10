@@ -27,8 +27,8 @@ from app.platform.runtime.recovery_control import require_normal
 logger = logging.getLogger(__name__)
 _CHINA = timezone(timedelta(hours=8))
 _MAX_INPUT_BYTES = 96 * 1024
-_MAX_MESSAGES = 64
-_MAX_OUTPUT_TOKENS = 8192
+_MAX_MESSAGES = 128
+_MAX_OUTPUT_TOKENS = 16384
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _MAX_RESULT_CHARS = 128 * 1024
 _PROVIDER_DEADLINE_SECONDS = 120

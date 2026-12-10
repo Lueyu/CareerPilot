@@ -628,6 +628,7 @@ async def test_autopilot_settlement_failure_retains_started_request_usage_and_bi
     def handler(request):
         monkeypatch.setattr(billing, "SessionLocal", Unavailable())
         return response({"prompt_tokens": 5, "completion_tokens": 3}, "{}")
+    metered.settings.private_llm_daily_budget_cny = "0.2"
     metered.transport(handler)
     runtime = engine.RuntimeContext(metered.scope.workspace_id, 12, CONFIG, {})
     with pytest.raises(engine.StageError) as exc:

@@ -51,7 +51,7 @@ async def test_output_limit_expands_for_reasoning_or_truncation_retry_without_bl
     retry_rt.repair_diagnostic = "OUTPUT_TRUNCATED"
     await model_client._ask("plan_modules", {"entries": []}, PlanResponse, retry_rt)
 
-    assert seen_limits == [4000, 8192, 8192]
+    assert seen_limits == [8192, 16384, 16384]
 
 
 @pytest.mark.asyncio

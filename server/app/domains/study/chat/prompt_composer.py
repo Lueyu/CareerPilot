@@ -64,11 +64,11 @@ def _compose_request(turn, trace, language: Locale):
     if (reply.project_id is not None and not any(m.role == "assistant" for m in history)) or reply.project_id != row.context.get("project_id") or any(
         m.project_id != reply.project_id for m in history):
         context["topic"] = question
-    recent = list(reversed(history[:12]))
+    recent = list(reversed(history[:24]))
     request_data = json.loads(render_conversation(context, recent, sources))
-    if history[12:]:
+    if history[24:]:
         request_data["earlier_excerpts"] = [{"id":m.id,"speaker":m.role,"excerpt":m.content[:200]}
-            for m in reversed(history[12:])]
+            for m in reversed(history[24:])]
     # Put the current turn at the very end. The session title and copied
     # conversation are context, never the request to answer again.
     request_data["turns"] = request_data["turns"][:-1]
@@ -457,7 +457,7 @@ def _compose_request(turn, trace, language: Locale):
     )
     trace.update(
         policy_version=POLICY_VERSION, action=action, mode=mode, project_id=project_id,
-        message_ids=[m.id for m in reversed(history[:12])],
+        message_ids=[m.id for m in reversed(history[:24])],
         preferred_tier=intent.preferred_tier if mode == "auto" else mode,
         role=canonical_role, agent_role=canonical_role, project_turn=intent.project_turn,
         reason_codes=[code for code, _ in intent.reasons],

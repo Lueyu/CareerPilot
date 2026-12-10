@@ -9,7 +9,7 @@ from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api.v1 import study_chat as api
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.models import Workspace
 from app.models.study_chat import StudyMessage, StudySession
 from app.domains.study import chat as worker
@@ -42,8 +42,8 @@ async def accepted(db, ws, key=None):
 @pytest.mark.asyncio
 async def test_workspace_full_refuses_before_any_message_or_session_mutation(db_session, test_workspace):
     db, ws = db_session, test_workspace
-    await accepted(db, ws)
-    await accepted(db, ws)
+    for _ in range(get_settings().study_generation_workspace_limit):
+        await accepted(db, ws)
     sid = (await api.create(api.StartSession(), db, ws))["id"]
     before = await db.get(StudySession, sid)
     original = (before.title, before.context, before.updated_at)
@@ -63,18 +63,23 @@ async def test_workspace_full_refuses_before_any_message_or_session_mutation(db_
 @pytest.mark.asyncio
 async def test_distinct_workspaces_share_global_admission_cap(db_session, test_workspace):
     db, ws = db_session, test_workspace
-    others = [Workspace(slug=uuid4().hex, name="Synthetic workspace") for _ in range(2)]
+    cfg = get_settings()
+    ws_cap = cfg.study_generation_workspace_limit
+    global_cap = cfg.study_generation_global_limit
+    needed_extra = (global_cap + ws_cap - 1) // ws_cap  # enough distinct workspaces to saturate global cap + 1 overflow
+    others = [Workspace(slug=uuid4().hex, name="Synthetic workspace") for _ in range(needed_extra)]
     db.add_all(others)
     await db.commit()
     ids = [w.id for w in others]
     try:
-        await accepted(db, ws)
-        await accepted(db, ws)
-        await accepted(db, others[0])
-        await accepted(db, others[0])
-        sid = (await api.create(api.StartSession(), db, others[1]))["id"]
+        filled = 0
+        for candidate in [ws, *others[:-1]]:
+            for _ in range(min(ws_cap, global_cap - filled)):
+                await accepted(db, candidate)
+                filled += 1
+        sid = (await api.create(api.StartSession(), db, others[-1]))["id"]
         with pytest.raises(HTTPException) as refused:
-            await api.send(sid, api.NewMessage(request_id="global-full", content="解释原子性"), BackgroundTasks(), db, others[1])
+            await api.send(sid, api.NewMessage(request_id="global-full", content="解释原子性"), BackgroundTasks(), db, others[-1])
         assert refused.value.status_code == 429
     finally:
         await db.rollback()
@@ -426,9 +431,9 @@ async def test_eval_workspace_uses_eval_capacity_limits_while_production_stays_c
     await db.commit()
     eval_ws_id = eval_ws.id
     try:
-        # Non-eval production workspace remains strictly capped at workspace_limit=2
-        await accepted(db, prod_ws)
-        await accepted(db, prod_ws)
+        # Non-eval production workspace remains strictly capped at study_generation_workspace_limit
+        for _ in range(get_settings().study_generation_workspace_limit):
+            await accepted(db, prod_ws)
         prod_sid = (await api.create(api.StartSession(), db, prod_ws))["id"]
         with pytest.raises(HTTPException) as prod_refused:
             await api.send(

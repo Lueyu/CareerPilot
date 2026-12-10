@@ -317,8 +317,8 @@ async def enrich_multi_projects_with_llm(
         )
         res = await AgentAdapter().complete(
             prompt_messages(sys_prompt, user_prompt),
-            cfg={**cfg, "output_limit": 2400},
-            timeout=25.0,
+            cfg={**cfg, "output_limit": 4096},
+            timeout=90.0,
             billing_scope=BillingScope(workspace_id, "project:multi_source_synthesis") if workspace_id else None,
         )
         if not res.ok or not (res.content or "").strip():
