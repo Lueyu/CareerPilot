@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "interviewbuddy-cli"
+version = "0.1.0"
+description = "Host-native InterviewBuddy CLI device agent, local policy evaluator, keychain BYOK sync, and ProjectCard grill."
+requires-python = ">=3.12"
+dependencies = [
+    "interviewbuddy-codekit",
+    "httpx>=0.28",
+    "rich>=13",
+    "pydantic>=2",
+]
+
+[project.scripts]
+interviewbuddy = "interviewbuddy_cli.main:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["interviewbuddy_cli*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

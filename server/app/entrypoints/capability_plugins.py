@@ -1,4 +1,4 @@
-"""Explicit Tier-A CapabilityPlugin assembly entrypoint (all 6 first-party domain plugins)."""
+"""Explicit Tier-A CapabilityPlugin assembly entrypoint (7 first-party domain plugins)."""
 from __future__ import annotations
 
 from app.ai.harness.contracts import CapabilityPlugin
@@ -11,14 +11,16 @@ TIER_A_PLUGIN_IDS: tuple[str, ...] = (
     "assessment",
     "project",
     "config_control",
+    "devices",
 )
 
 
 def get_tier_a_plugins() -> tuple[CapabilityPlugin, ...]:
-    """Lazily import all 6 ordered Tier-A plugins to avoid import-order circularities."""
+    """Lazily import all 7 ordered Tier-A plugins to avoid import-order circularities."""
     from app.domains.assessment.plugin import ASSESSMENT_PLUGIN
     from app.domains.bank.plugin import BANK_PLUGIN
     from app.domains.config_control.plugin import CONFIG_CONTROL_PLUGIN
+    from app.domains.devices.plugin import DEVICES_PLUGIN
     from app.domains.learning.plugin import LEARNING_PLUGIN
     from app.domains.project.plugin import PROJECT_PLUGIN
     from app.domains.study.plugin import STUDY_PLUGIN
@@ -30,6 +32,7 @@ def get_tier_a_plugins() -> tuple[CapabilityPlugin, ...]:
         ASSESSMENT_PLUGIN,
         PROJECT_PLUGIN,
         CONFIG_CONTROL_PLUGIN,
+        DEVICES_PLUGIN,
     )
 
 

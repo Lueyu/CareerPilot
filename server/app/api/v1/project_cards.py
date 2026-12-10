@@ -1,16 +1,18 @@
 """HTTP endpoints for upward ProjectCard v1 import and read access."""
 from __future__ import annotations
 
+import inspect
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_workspace
+from app.api.deps import get_workspace, require_auth
 from app.db import get_session
+from app.domains.devices.service import DEVICE_TOKEN_PREFIX, authenticate_device_token
 from app.domains.project.card_import import import_project_card
 from app.domains.project.card_schema import CardPayloadTooLargeError, validate_card_payload_bytes
 from app.models import ProjectCard, Workspace
@@ -39,12 +41,38 @@ def _card_summary_view(row: ProjectCard) -> dict[str, Any]:
     }
 
 
+async def _resolve_card_import_target(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_api_token: str | None = Header(default=None),
+    x_workspace: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
+) -> tuple[Workspace, int | None]:
+    bearer = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else None
+    if bearer and bearer.startswith(DEVICE_TOKEN_PREFIX):
+        device = await authenticate_device_token(session, bearer, required_scope="cards:write")
+        ws = await session.get(Workspace, device.workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="workspace not found")
+        if ws.is_demo or ws.slug == "demo":
+            raise HTTPException(status_code=403, detail="演示工作区仅支持只读浏览。")
+        return ws, device.id
+    ws_override = request.app.dependency_overrides.get(get_workspace)
+    if ws_override is not None:
+        ws = await ws_override() if inspect.iscoroutinefunction(ws_override) else ws_override()
+        return ws, None
+    principal = await require_auth(request=request, authorization=authorization, x_api_token=x_api_token)
+    ws = await get_workspace(request=request, session=session, _auth=principal, x_workspace=x_workspace)
+    return ws, None
+
+
 @router.post("/project-cards/import")
 async def import_project_card_endpoint(
     request: Request,
-    ws: Workspace = Depends(get_workspace),
+    target: tuple[Workspace, int | None] = Depends(_resolve_card_import_target),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
+    ws, device_id = target
     if ws.is_demo or ws.slug == "demo":
         raise HTTPException(status_code=403, detail="演示工作区仅支持只读浏览。")
 
@@ -63,7 +91,7 @@ async def import_project_card_endpoint(
         raise HTTPException(status_code=422, detail="ProjectCard 必须是 JSON 对象")
 
     try:
-        return await import_project_card(session, ws, payload)
+        return await import_project_card(session, ws, payload, device_id=device_id)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except CardPayloadTooLargeError as exc:

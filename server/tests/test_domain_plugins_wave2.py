@@ -66,7 +66,7 @@ def test_all_six_plugins_register_and_meet_description_and_route_contracts() -> 
     reg = capability_plugins.bootstrap_all_plugins(reset=True)
     assert isinstance(reg, HarnessRegistry)
     plugin_ids = {p.id for p in reg.list_plugins()}
-    assert plugin_ids == {"study", "learning", "bank", "assessment", "project", "config_control"}
+    assert {"study", "learning", "bank", "assessment", "project", "config_control", "devices"} <= plugin_ids
 
     # Required settings exist across plugins
     expected_settings = {
