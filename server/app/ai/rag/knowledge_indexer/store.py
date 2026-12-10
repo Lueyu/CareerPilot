@@ -26,26 +26,33 @@ from app.platform.documents.policy import KNOWLEDGE_POLICY
 from app.platform.documents.runner import parse_document_async
 
 _PGVECTOR_COL_CACHE: dict[tuple[str, str, str], bool] = {}
+_PGVECTOR_COL_TYPE_CACHE: dict[tuple[str, str, str], str] = {}
 
 
-async def _has_pgvector_column(session: AsyncSession, table_name: str, column_name: str) -> bool:
+async def _pgvector_column_type(session: AsyncSession, table_name: str, column_name: str) -> str | None:
     bind = session.get_bind()
     cache_key = (str(getattr(bind, "url", id(bind))), table_name, column_name)
-    if _PGVECTOR_COL_CACHE.get(cache_key) is True:
-        return True
-    row = (
+    cached = _PGVECTOR_COL_TYPE_CACHE.get(cache_key)
+    if cached in ("halfvec", "vector"):
+        return cached
+    udt = (
         await session.execute(
             text(
-                "SELECT 1 FROM information_schema.columns "
+                "SELECT udt_name FROM information_schema.columns "
                 "WHERE table_schema = 'public' AND table_name = :tbl AND column_name = :col"
             ),
             {"tbl": table_name, "col": column_name},
         )
     ).scalar_one_or_none()
-    present = row is not None
-    if present:
+    if udt in ("halfvec", "vector"):
+        _PGVECTOR_COL_TYPE_CACHE[cache_key] = str(udt)
         _PGVECTOR_COL_CACHE[cache_key] = True
-    return present
+        return str(udt)
+    return None
+
+
+async def _has_pgvector_column(session: AsyncSession, table_name: str, column_name: str) -> bool:
+    return (await _pgvector_column_type(session, table_name, column_name)) is not None
 
 
 def _format_pgvector_literal(vec: Sequence[float]) -> str:
@@ -202,8 +209,8 @@ async def _replace_document_chunks(
         await session.flush()
         parent_id_by_idx[p_spec.parent_index] = p_row.id
 
-    has_vec512 = await _has_pgvector_column(session, "search_chunks", "embedding_512")
-    has_vec1024 = await _has_pgvector_column(session, "search_chunks", "embedding_1024")
+    vec_type_512 = await _pgvector_column_type(session, "search_chunks", "embedding_512")
+    vec_type_1024 = await _pgvector_column_type(session, "search_chunks", "embedding_1024")
 
     inserted_ids_and_vecs: list[tuple[int, list[float]]] = []
     for c_spec, vec in zip(children, vectors):
@@ -239,16 +246,16 @@ async def _replace_document_chunks(
         inserted_ids_and_vecs.append((c_row.id, vec))
 
     if inserted_ids_and_vecs and embed_model_id != "bm25-lexical-fallback":
-        if len(inserted_ids_and_vecs[0][1]) == 512 and has_vec512:
+        if len(inserted_ids_and_vecs[0][1]) == 512 and vec_type_512:
             for cid, vec in inserted_ids_and_vecs:
                 await session.execute(
-                    text("UPDATE search_chunks SET embedding_512 = CAST(:v AS vector) WHERE id = :cid"),
+                    text(f"UPDATE search_chunks SET embedding_512 = CAST(:v AS {vec_type_512}) WHERE id = :cid"),
                     {"v": _format_pgvector_literal(vec), "cid": cid},
                 )
-        elif len(inserted_ids_and_vecs[0][1]) == 1024 and has_vec1024:
+        elif len(inserted_ids_and_vecs[0][1]) == 1024 and vec_type_1024:
             for cid, vec in inserted_ids_and_vecs:
                 await session.execute(
-                    text("UPDATE search_chunks SET embedding_1024 = CAST(:v AS vector) WHERE id = :cid"),
+                    text(f"UPDATE search_chunks SET embedding_1024 = CAST(:v AS {vec_type_1024}) WHERE id = :cid"),
                     {"v": _format_pgvector_literal(vec), "cid": cid},
                 )
 

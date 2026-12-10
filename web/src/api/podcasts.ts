@@ -1,4 +1,5 @@
-import { api, downloadNativeBlob } from './client';
+import { api, ApiError, downloadNativeBlob } from './client';
+import { localFetch } from './localTransport';
 
 export type PodcastLanguage = 'zh' | 'en' | 'bilingual';
 
@@ -22,6 +23,13 @@ export interface PodcastEpisode extends PodcastSource {
   position_seconds: number;
   familiarity: Familiarity;
   error: string | null;
+  audio_expired?: boolean;
+  audio_expires_at?: string | null;
+  tts_model?: string | null;
+  tts_voice?: string | null;
+  tts_speed?: number | null;
+  cost_cny?: number | null;
+  generated_at?: string | null;
 }
 
 export interface PodcastPlaylist {
@@ -62,4 +70,32 @@ export const podcastApi = {
     api.patch<PodcastPlaylist>(playlist(id), changes),
   removePlaylist: (id: number) => api.del(playlist(id)),
   audio: (id: number, signal?: AbortSignal) => downloadNativeBlob(episode(id) + '/audio', signal),
+  regenerateStream: async (id: number, signal?: AbortSignal): Promise<Blob> => {
+    const res = await localFetch(episode(id) + '/regenerate-stream', { method: 'POST', signal });
+    if (!res.ok) {
+      let code = `HTTP_${res.status}`;
+      let message = `播客重新生成失败 (${res.status})`;
+      try {
+        const data = await res.json();
+        code = data?.code || data?.detail?.code || data?.error?.code || code;
+        message = data?.message || data?.detail?.message || data?.error?.message || message;
+      } catch {
+        // fallback message
+      }
+      throw new ApiError(res.status, message, {
+        code,
+        category: res.status === 429 ? 'quota' : 'client',
+        title: message,
+        message,
+        hint: '',
+        action: null,
+        retryable: res.status >= 500 || res.status === 429,
+        retry_after: null,
+        status: res.status,
+        details: {},
+        request_id: null,
+      });
+    }
+    return await res.blob();
+  },
 };

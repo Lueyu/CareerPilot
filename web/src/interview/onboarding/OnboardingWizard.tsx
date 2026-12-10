@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   authApi,
@@ -8,6 +8,7 @@ import {
   type StarterPackPayload,
 } from '../../api/auth';
 import { useLocale } from '../../i18n';
+import { WorkspaceSessionContext } from '../auth/AuthGate';
 import { BrandEmblem } from '../kit/BrandEmblem';
 import { EvidenceGauge, type GaugeDomain } from '../kit/EvidenceGauge';
 import { Icon } from '../kit/Icon';
@@ -124,11 +125,21 @@ const FORMAT_BADGE_LABELS: Record<string, { zh: string; en: string }> = {
   case_proposal: { zh: '案例推演 / 方案', en: 'Case & Proposal' },
 };
 
-export default function OnboardingWizard() {
+export function OnboardingWizard() {
   const english = useLocale() === 'en';
   const text = (zh: string, en: string) => (english ? en : zh);
   const navigate = useNavigate();
-  const { state, refresh, saveProfile, completeWizard, skipWizard } = useOnboarding();
+  const session = useContext(WorkspaceSessionContext);
+  const {
+    state,
+    refresh,
+    saveProfile,
+    markExperienceImported,
+    initDevicePair,
+    skipDevicePair,
+    completeWizard,
+    skipWizard,
+  } = useOnboarding();
 
   const rawIndustries = state?.industries?.length ? state.industries : FALLBACK_INDUSTRIES;
   const supportedIndustries = rawIndustries.filter(
@@ -137,7 +148,10 @@ export default function OnboardingWizard() {
   const industries = supportedIndustries.length > 0 ? supportedIndustries : FALLBACK_INDUSTRIES;
   const seniorityLevels = state?.seniority_levels?.length ? state.seniority_levels : FALLBACK_SENIORITY;
 
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [experienceDraft, setExperienceDraft] = useState('');
+  const [experienceSaved, setExperienceSaved] = useState(false);
+  const [pairingLoading, setPairingLoading] = useState(false);
   const [industryKey, setIndustryKey] = useState<string>('tech_ai');
   const [targetRole, setTargetRole] = useState('AI Agent 应用开发工程师');
   const [targetLevel, setTargetLevel] = useState('senior_3_5');
@@ -153,7 +167,7 @@ export default function OnboardingWizard() {
   const [savingStep2, setSavingStep2] = useState(false);
 
   // Step 3 BYOK state
-  const presets = state?.llm.presets?.length ? state.llm.presets : FALLBACK_PRESETS;
+  const presets = state?.llm?.presets?.length ? state.llm.presets : FALLBACK_PRESETS;
   const [selectedPreset, setSelectedPreset] = useState<string>('deepseek');
   const [baseUrl, setBaseUrl] = useState('https://api.deepseek.com/v1');
   const [modelName, setModelName] = useState('deepseek-chat');
@@ -171,11 +185,11 @@ export default function OnboardingWizard() {
 
   useEffect(() => {
     if (!state) return;
-    if (state.workspace.industry_key) {
+    if (state.workspace?.industry_key) {
       setIndustryKey(normalizeIndustryKey(state.workspace.industry_key, industries));
     }
-    if (state.workspace.target_role) setTargetRole(state.workspace.target_role);
-    if (state.workspace.target_level) {
+    if (state.workspace?.target_role) setTargetRole(state.workspace.target_role);
+    if (state.workspace?.target_level) {
       const lvl = state.workspace.target_level;
       const mapped =
         lvl === 'P5'
@@ -197,11 +211,11 @@ export default function OnboardingWizard() {
     if (state.onboarding.focus_domains.length > 0) {
       setFocusDomains(state.onboarding.focus_domains);
     }
-    const matched = presets.find((p) => p.id === state.llm.preset_id) ?? presets[0];
+    const matched = presets.find((p) => p.id === state.llm?.preset_id) ?? presets[0];
     if (matched) {
       setSelectedPreset(matched.id);
-      setBaseUrl(state.llm.base_url || matched.base_url);
-      setModelName(state.llm.model || matched.default_model);
+      setBaseUrl(state.llm?.base_url || matched.base_url);
+      setModelName(state.llm?.model || matched.default_model);
     }
   }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -305,7 +319,7 @@ export default function OnboardingWizard() {
     }
   }
 
-  const llmConfigured = Boolean(state?.llm.configured || (state?.llm as { ready?: boolean } | undefined)?.ready);
+  const llmConfigured = Boolean(state?.llm?.configured || (state?.llm as { ready?: boolean } | undefined)?.ready);
 
   async function triggerStarterPackGeneration(force = false) {
     setGeneratingPack(true);
@@ -338,32 +352,60 @@ export default function OnboardingWizard() {
     }
   }, [step, llmConfigured]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  async function handleStep4Next(skipExperience = false) {
+    if (!skipExperience && experienceDraft.trim()) {
+      try {
+        await markExperienceImported();
+        setExperienceSaved(true);
+      } catch {
+        /* non-blocking */
+      }
+    }
+    setStep(5);
+    if (!state?.onboarding?.pairing_code) {
+      setPairingLoading(true);
+      try {
+        await initDevicePair();
+      } catch {
+        /* non-blocking */
+      } finally {
+        setPairingLoading(false);
+      }
+    }
+  }
+
+  async function handleRefreshPairingCode() {
+    setPairingLoading(true);
+    try {
+      await initDevicePair();
+    } finally {
+      setPairingLoading(false);
+    }
+  }
+
   async function handleFinish(destination?: string) {
     setFinishing(true);
     try {
-      await completeWizard();
-      if (destination) {
-        navigate(destination, { replace: true });
-      }
+      await completeWizard(destination);
     } finally {
       setFinishing(false);
     }
   }
 
   const llmSourceLabel =
-    state?.llm.source === 'shared'
+    state?.llm?.source === 'shared'
       ? text(
-          `来源：实例共享默认模型（${state.llm.model || state.llm.provider}）· 账号每日共享额度 ¥${state.llm.daily_limit_cny || '10.00'}`,
-          `Source: Shared default (${state.llm.model || state.llm.provider}) · Account daily budget ¥${state.llm.daily_limit_cny || '10.00'}`,
+          `来源：实例共享默认模型（${state.llm?.model || state.llm?.provider}）· 账号每日共享额度 ¥${state.llm?.daily_limit_cny || '10.00'}`,
+          `Source: Shared default (${state.llm?.model || state.llm?.provider}) · Account daily budget ¥${state.llm?.daily_limit_cny || '10.00'}`,
         )
-      : state?.llm.source === 'byok'
+      : state?.llm?.source === 'byok'
         ? text(
-            `来源：工作区专属 BYOK（${state.llm.model || state.llm.provider}）· Fernet 路径加密`,
-            `Source: Workspace BYOK (${state.llm.model || state.llm.provider}) · Fernet encrypted`,
+            `来源：工作区专属 BYOK（${state.llm?.model || state.llm?.provider}）· Fernet 路径加密`,
+            `Source: Workspace BYOK (${state.llm?.model || state.llm?.provider}) · Fernet encrypted`,
           )
         : text(
-            `来源：已有全局模型配置（${state?.llm.model || state?.llm.provider || 'ready'}）`,
-            `Source: Existing owner model (${state?.llm.model || state?.llm.provider || 'ready'})`,
+            `来源：已有全局模型配置（${state?.llm?.model || state?.llm?.provider || 'ready'}）`,
+            `Source: Existing owner model (${state?.llm?.model || state?.llm?.provider || 'ready'})`,
           );
 
   const candidateDirections = activeIndustry.focus_directions.map((d) =>
@@ -381,10 +423,11 @@ export default function OnboardingWizard() {
 
         <nav className="cp-ob-stepper" aria-label={text('新手向导步骤', 'Onboarding steps')}>
           {[
-            { n: 1 as const, zh: '认识闭环', en: 'Honest Loop' },
+            { n: 1 as const, zh: '账号与闭环', en: 'Account & Loop' },
             { n: 2 as const, zh: '行业与方向', en: 'Industry & Role' },
-            { n: 3 as const, zh: '模型就绪', en: 'Model Setup' },
-            { n: 4 as const, zh: '专属母题包', en: 'Starter Pack' },
+            { n: 3 as const, zh: '模型设置', en: 'Model Setup' },
+            { n: 4 as const, zh: '导入经历', en: 'Experience & Pack' },
+            { n: 5 as const, zh: '连接电脑', en: 'Connect PC' },
           ].map((item) => (
             <button
               key={item.n}
@@ -409,8 +452,26 @@ export default function OnboardingWizard() {
         {step === 1 && (
           <>
             <span className="cp-ob-step-tag">
-              {text('实证备战向导 · Step 1 / 4', 'Evidence-Driven Setup · Step 1 / 4')}
+              {text('实证备战向导 · Step 1 / 5', 'Evidence-Driven Setup · Step 1 / 5')}
             </span>
+            <div className="cp-ob-account-strip" data-testid="cp-ob-account-strip">
+              <span>
+                {session.account
+                  ? text(
+                      `当前账号：${session.account.display_name || session.account.username} · 隔离工作区 ${session.activeWorkspace}`,
+                      `Account: ${session.account.display_name || session.account.username} · Workspace ${session.activeWorkspace}`,
+                    )
+                  : session.requireAccount
+                    ? text(
+                        '云端账号已就绪检查 · Demo 工作区支持只读浏览，注册后可保存个人诊断档案与邀请码激活',
+                        'Cloud account check · Browse Demo read-only or register with optional invite code',
+                      )
+                    : text(
+                        `当前工作区：${session.activeWorkspace}（本地自部署无需注册，可直接继续）`,
+                        `Workspace: ${session.activeWorkspace} (self-hosted local mode)`,
+                      )}
+              </span>
+            </div>
             <div className="cp-ob-hero">
               <h1>
                 {text(
@@ -496,6 +557,9 @@ export default function OnboardingWizard() {
         {step === 2 && (
           <section className="cp-ob-card" aria-label={text('选择行业、目标岗位与学习方向', 'Select industry, target role & learning directions')}>
             <div className="cp-ob-card-head">
+              <span className="cp-ob-step-tag">
+                {text('Step 2 / 5 · 行业与目标方向', 'Step 2 / 5 · Track & Focus')}
+              </span>
               <h2>{text('选择所属行业赛道、目标岗位与学习内容方向', 'Select your industry, target role & study directions')}</h2>
               <p>
                 {text(
@@ -679,9 +743,12 @@ export default function OnboardingWizard() {
         {step === 3 && (
           <section className="cp-ob-card" aria-label={text('AI 模型就绪配置', 'AI model readiness')}>
             <div className="cp-ob-card-head">
+              <span className="cp-ob-step-tag">
+                {text('Step 3 / 5 · 模型设置（可跳过）', 'Step 3 / 5 · Model Setup (Skippable)')}
+              </span>
               <h2>
                 {llmConfigured
-                  ? text('AI 模型已就绪，下一步为你实时生成专属母题包', 'AI model ready — next we generate your tailored starter pack')
+                  ? text('AI 模型已就绪，下一步导入经历与生成专属母题包', 'AI model ready — next import experience & generate starter pack')
                   : text('连接你的 AI 模型密钥，开启专属母题生成与实时面试官', 'Connect your AI model key to unlock live starter pack generation')}
               </h2>
               <p>
@@ -808,9 +875,12 @@ export default function OnboardingWizard() {
         )}
 
         {step === 4 && (
-          <section className="cp-ob-card" data-testid="cp-starter-pack-step" aria-label={text('AI 实时生成专属母题包', 'Tailored AI starter pack')}>
+          <section className="cp-ob-card" data-testid="cp-starter-pack-step" aria-label={text('导入经历与专属母题包', 'Import experience & starter pack')}>
             <div className="cp-ob-card-head">
               <div className="cp-ob-pack-summary-pills">
+                <span className="cp-ob-step-tag">
+                  {text('Step 4 / 5 · 导入经历（可跳过）', 'Step 4 / 5 · Import Experience (Skippable)')}
+                </span>
                 <span className="cp-ob-step-tag">
                   {english ? activeIndustry.en_name : activeIndustry.zh_name}
                 </span>
@@ -887,6 +957,28 @@ export default function OnboardingWizard() {
               </div>
             )}
 
+            <div className="cp-ob-exp-box">
+              <label className="cp-ob-section-label" htmlFor="cp-ob-exp-input">
+                {text('粘贴简历 / 项目经历摘要或代码仓库说明（可选）', 'Paste resume/project highlights or repo note (optional)')}
+              </label>
+              <textarea
+                id="cp-ob-exp-input"
+                className="cp-auth-input"
+                rows={3}
+                value={experienceDraft}
+                onChange={(e) => setExperienceDraft(e.target.value)}
+                placeholder={text(
+                  '例如：主导 RAG 多路召回系统，PG halfvec 降内存 50%……（稍后也可在工作台上传 PDF 或绑定本地代码仓）',
+                  'e.g., Built multi-stage RAG retrieval pipeline with halfvec...',
+                )}
+              />
+              {experienceSaved && (
+                <span className="cp-ob-exp-saved">
+                  {text('已记录初始经历上下文', 'Experience note recorded')}
+                </span>
+              )}
+            </div>
+
             {!generatingPack && llmConfigured && (
               <div className="cp-ob-pack-actions">
                 <button
@@ -897,18 +989,47 @@ export default function OnboardingWizard() {
                   <Icon name="sparkles" size={14} />
                   <span>{text('按当前方向再生成一批', 'Generate another batch')}</span>
                 </button>
-                {starterPack?.items && starterPack.items.length > 0 && (
-                  <button
-                    type="button"
-                    className="cp-auth-secondary-btn"
-                    onClick={() => void handleFinish('/chat/exam')}
-                  >
-                    <Icon name="target" size={14} />
-                    <span>{text('立即前往考场实战 →', 'Start a practice exam now →')}</span>
-                  </button>
-                )}
               </div>
             )}
+          </section>
+        )}
+
+        {step === 5 && (
+          <section className="cp-ob-card" data-testid="cp-ob-device-step" aria-label={text('可选连接本地电脑', 'Optional local device pairing')}>
+            <div className="cp-ob-card-head">
+              <span className="cp-ob-step-tag">
+                {text('Step 5 / 5 · 可选连接电脑（可跳过）', 'Step 5 / 5 · Connect Computer (Optional)')}
+              </span>
+              <h2>{text('可选连接你的本地电脑（解锁真代码执行与私有目录索引）', 'Optionally connect your local computer')}</h2>
+              <p>
+                {text(
+                  '云端不直接运行用户不可信代码，也不上传整仓源码；在本地终端运行下方 CLI 命令并输入 6 位配对码即可双向授权。没有本地电脑现在也能直接开始答题诊断。',
+                  'Code runs only on your paired local machine. Run the CLI command below with the 6-digit pairing code, or skip straight to your first diagnosis.',
+                )}
+              </p>
+            </div>
+
+            <div className="cp-ob-pairing-box">
+              <div className="cp-ob-pairing-code-row">
+                <span className="cp-ob-section-label">{text('6 位一次性配对码', '6-digit pairing code')}</span>
+                <strong className="cp-ob-pairing-code" data-testid="cp-ob-pairing-code">
+                  {pairingLoading ? '......' : state?.onboarding?.pairing_code || '------'}
+                </strong>
+                <button
+                  type="button"
+                  className="cp-auth-secondary-btn"
+                  disabled={pairingLoading}
+                  onClick={() => void handleRefreshPairingCode()}
+                >
+                  {text('刷新配对码', 'Refresh code')}
+                </button>
+              </div>
+              <pre className="cp-ob-cli-cmd">
+                <code>
+                  {`pip install interviewbuddy-cli && interviewbuddy pair --code ${state?.onboarding?.pairing_code || '<6位配对码>'}`}
+                </code>
+              </pre>
+            </div>
           </section>
         )}
       </main>
@@ -916,13 +1037,13 @@ export default function OnboardingWizard() {
       <footer className={`cp-ob-footer${step > 1 ? ' is-narrow' : ''}`}>
         {step === 1 ? (
           <span className="cp-ob-footer-hint">
-            {text('全程可跳过，随时可在 ⌘K 或设置页切换行业、重跑向导与生成新方向母题', 'Skippable anytime · Switch industries or regenerate starter packs anytime')}
+            {text('全程可跳过，随时可在 ⌘K 或设置页切换行业、重跑向导与连接设备', 'Skippable anytime · Switch industries or pair devices anytime')}
           </span>
         ) : (
           <button
             type="button"
             className="cp-auth-secondary-btn"
-            onClick={() => setStep((s) => (s === 4 ? 3 : s === 3 ? 2 : 1))}
+            onClick={() => setStep((s) => (s === 5 ? 4 : s === 4 ? 3 : s === 3 ? 2 : 1))}
           >
             {text('← 上一步', '← Back')}
           </button>
@@ -949,30 +1070,70 @@ export default function OnboardingWizard() {
               <button
                 type="button"
                 className="cp-auth-secondary-btn"
-                disabled={finishing}
-                onClick={() => void handleFinish()}
+                onClick={() => setStep(4)}
               >
-                {text('跳过生成，直接进工作台', 'Skip pack & enter workspace')}
+                {text('跳过模型设置', 'Skip model setup')}
               </button>
               <button type="button" className="cp-ob-cta-btn" onClick={() => setStep(4)}>
-                {text('下一步：AI 生成专属母题包 →', 'Next: Generate AI starter pack →')}
+                {text('下一步：导入经历与专属母题 →', 'Next: Experience & starter pack →')}
               </button>
             </>
           )}
           {step === 4 && (
-            <button
-              type="button"
-              className="cp-ob-cta-btn"
-              disabled={finishing || generatingPack}
-              onClick={() => void handleFinish()}
-            >
-              {finishing
-                ? text('正在进入工作台…', 'Entering workspace…')
-                : text('完成向导，开启工作台导览 →', 'Finish & enter workspace →')}
-            </button>
+            <>
+              <button
+                type="button"
+                className="cp-auth-secondary-btn"
+                disabled={generatingPack}
+                onClick={() => void handleStep4Next(true)}
+              >
+                {text('跳过导入，进入连接设备', 'Skip import →')}
+              </button>
+              <button
+                type="button"
+                className="cp-ob-cta-btn"
+                disabled={generatingPack}
+                onClick={() => void handleStep4Next(false)}
+              >
+                {text('下一步：可选连接电脑 →', 'Next: Optional device setup →')}
+              </button>
+            </>
+          )}
+          {step === 5 && (
+            <>
+              <button
+                type="button"
+                className="cp-auth-secondary-btn"
+                disabled={finishing}
+                onClick={() =>
+                  void (async () => {
+                    try {
+                      await skipDevicePair();
+                    } catch {
+                      /* non-blocking */
+                    }
+                    await handleFinish('/chat/exam');
+                  })()
+                }
+              >
+                {text('跳过连接，直接开启首次诊断', 'Skip & launch first diagnosis')}
+              </button>
+              <button
+                type="button"
+                className="cp-ob-cta-btn"
+                disabled={finishing}
+                onClick={() => void handleFinish('/chat/exam')}
+              >
+                {finishing
+                  ? text('正在进入首次诊断…', 'Launching diagnosis…')
+                  : text('完成并开启首次诊断 →', 'Finish & start diagnosis →')}
+              </button>
+            </>
           )}
         </div>
       </footer>
     </div>
   );
 }
+
+export default OnboardingWizard;

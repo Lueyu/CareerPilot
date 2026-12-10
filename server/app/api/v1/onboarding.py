@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import secrets
 from typing import Literal
 
 from fastapi import APIRouter, Depends
@@ -25,12 +26,13 @@ from app.domains.bank.taxonomy import INDUSTRIES, SENIORITY_LEVELS, ensure_works
 from app.ai.llm.adapter import get_workspace_llm_config
 from app.ai.llm.presets import detect_preset_id, serialize_presets
 from app.platform.auth.local_credentials import AuthenticatedPrincipal
+from app.platform.runtime.capabilities import resolve_runtime_capabilities
 from app.domains.bank.starter_pack import _serialize_starter_question, generate_tailored_starter_pack, list_starter_pack_items
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
 
 _DEFAULT_PREFS = {
-    "version": 2,
+    "version": 3,
     "wizard_completed_at": None,
     "wizard_skipped_at": None,
     "tour_completed_at": None,
@@ -41,6 +43,10 @@ _DEFAULT_PREFS = {
     "jd_excerpt": None,
     "starter_pack_status": "idle",
     "starter_pack_count": 0,
+    "experience_imported_at": None,
+    "experience_summary": None,
+    "device_step_skipped_at": None,
+    "pairing_code": None,
     "force_wizard": False,
 }
 
@@ -97,6 +103,12 @@ async def _build_state_payload(
 
     llm_cfg = await get_workspace_llm_config(ws.id, is_owner=scope.is_owner)
     llm_ready = bool(llm_cfg.get("provider") and llm_cfg.get("api_key"))
+    runtime_caps = await resolve_runtime_capabilities(
+        session,
+        workspace_id=ws.id,
+        account_id=scope.account_id,
+        is_demo=bool(ws.is_demo),
+    )
 
     wizard_done = bool(ob.get("wizard_completed_at") or ob.get("wizard_skipped_at"))
     tour_done = bool(ob.get("tour_completed_at") or ob.get("tour_skipped_at"))
@@ -115,6 +127,8 @@ async def _build_state_payload(
     role_configured = bool((ws.target_role or "").strip() and (ws.target_level or "").strip())
     first_practice_done = (session_count + exam_count + practice_count) > 0
     material_or_competency = (material_count + competency_count) > 0 or bool(ob.get("competency_visited_at"))
+    experience_imported = material_count > 0 or bool(ob.get("experience_imported_at"))
+    device_paired = bool(runtime_caps.paired_devices)
 
     checklist = {
         "role_configured": role_configured,
@@ -134,7 +148,8 @@ async def _build_state_payload(
 
     return {
         "onboarding": {
-            "version": int(ob.get("version") or 2),
+            "version": int(ob.get("version") or 3),
+            "total_steps": 5,
             "wizard_completed_at": ob.get("wizard_completed_at"),
             "wizard_skipped_at": ob.get("wizard_skipped_at"),
             "tour_completed_at": ob.get("tour_completed_at"),
@@ -145,9 +160,30 @@ async def _build_state_payload(
             "jd_excerpt": ob.get("jd_excerpt"),
             "starter_pack_status": starter_status,
             "starter_pack_count": len(starter_items),
+            "account_registered": bool(scope.account_id is not None),
+            "experience_imported": experience_imported,
+            "experience_summary": ob.get("experience_summary"),
+            "device_paired": device_paired,
+            "device_online": bool(runtime_caps.online_devices),
+            "paired_devices": list(runtime_caps.paired_devices),
+            "pairing_code": ob.get("pairing_code"),
+            "device_step_skipped_at": ob.get("device_step_skipped_at"),
+            "first_diagnosis_ready": bool(first_practice_done or starter_items),
+            "steps_status": {
+                "account": bool(scope.account_id is not None),
+                "track": role_configured,
+                "model": llm_ready,
+                "experience": experience_imported,
+                "device": device_paired,
+            },
             "should_show_wizard": should_show_wizard,
             "should_show_tour": should_show_tour,
             "show_checklist": (not ws.is_demo) and (not bool(ob.get("checklist_dismissed", False))) and (not all_checklist_done),
+        },
+        "runtime": {
+            "topology": runtime_caps.topology,
+            "require_account": runtime_caps.require_account,
+            "demo_readonly": runtime_caps.demo_readonly,
         },
         "workspace": {
             "id": ws.id,
@@ -192,6 +228,9 @@ class OnboardingPatchBody(BaseModel):
         "skip_tour",
         "dismiss_checklist",
         "mark_competency_visited",
+        "mark_experience_imported",
+        "init_device_pair",
+        "skip_device_pair",
         "replay_wizard",
         "replay_tour",
         "reset_all",
@@ -202,6 +241,7 @@ class OnboardingPatchBody(BaseModel):
     custom_level_label: str | None = Field(default=None, max_length=48)
     jd_excerpt: str | None = Field(default=None, max_length=4000)
     focus_domains: list[str] | None = None
+    experience_summary: str | None = Field(default=None, max_length=500)
 
 
 class StarterPackGenerateBody(BaseModel):
@@ -261,6 +301,15 @@ async def patch_onboarding_state(
         ob["checklist_dismissed"] = True
     elif body.action == "mark_competency_visited":
         ob["competency_visited_at"] = now
+    elif body.action == "mark_experience_imported":
+        ob["experience_imported_at"] = now
+        if body.experience_summary is not None:
+            ob["experience_summary"] = body.experience_summary.strip()[:500] or None
+    elif body.action == "init_device_pair":
+        if not ob.get("pairing_code"):
+            ob["pairing_code"] = f"{secrets.randbelow(900000) + 100000}"
+    elif body.action == "skip_device_pair":
+        ob["device_step_skipped_at"] = now
     elif body.action == "replay_wizard":
         ob["wizard_completed_at"] = None
         ob["wizard_skipped_at"] = None

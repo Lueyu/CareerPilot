@@ -110,6 +110,10 @@ export default function Podcasts() {
 
   const audio = usePodcastAudio({
     load: podcastApi.audio,
+    regenerate: podcastApi.regenerateStream,
+    onRegenerated: () => {
+      resource.reload();
+    },
     progress: persistProgress,
     ended: () => {
       if (mode === "repeat") {

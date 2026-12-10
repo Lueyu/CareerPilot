@@ -23,6 +23,7 @@ from app.ai.rag.knowledge_indexer import (
 from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.platform.documents.markdown import extract_outline_from_markdown, strip_internal_locators
 from app.platform.documents.policy import KNOWLEDGE_POLICY, KNOWLEDGE_SUFFIXES
+from app.platform.runtime.storage_quota import StorageQuotaExceededError, enforce_storage_quota
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 
@@ -161,9 +162,7 @@ async def upload_knowledge_documents(
         raise HTTPException(status_code=422, detail=f"单次最多同时导入 {MAX_FILES_PER_UPLOAD} 个文件。")
 
     include_debug = principal.can_view_developer_diagnostics(ws.id)
-    created_rows: list[KnowledgeDocument] = []
-    pending_jobs: list[tuple[int, bytes, int]] = []
-
+    buffered_files: list[tuple[str, bytes]] = []
     for upload in files:
         fname = Path(upload.filename or "document.md").name
         ext = Path(fname).suffix.lower() or ".md"
@@ -174,7 +173,18 @@ async def upload_knowledge_documents(
             raise HTTPException(status_code=422, detail=f"文件 {fname} 内容为空。")
         if len(raw) > KNOWLEDGE_POLICY.input_bytes:
             raise HTTPException(status_code=413, detail=f"文件 {fname} 超过 50 MB 大小上限。")
+        buffered_files.append((fname, raw))
 
+    total_incoming_bytes = sum(len(raw) for _, raw in buffered_files)
+    try:
+        await enforce_storage_quota(session, ws.id, incoming_bytes=total_incoming_bytes)
+    except StorageQuotaExceededError as exc:
+        raise HTTPException(status_code=413, detail=exc.to_detail()) from None
+
+    created_rows: list[KnowledgeDocument] = []
+    pending_jobs: list[tuple[int, bytes, int]] = []
+
+    for fname, raw in buffered_files:
         if sync:
             doc = await ingest_knowledge_document_bytes(
                 session,

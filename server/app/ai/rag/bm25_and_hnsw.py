@@ -181,23 +181,32 @@ async def _stage1a_okapi_bm25(
     return scored[:limit]
 
 
-async def _has_search_vec_col(session: AsyncSession, col_name: str) -> bool:
+_SEARCH_VEC_TYPE_CACHE: dict[tuple[str, str], str] = {}
+
+
+async def _search_vec_col_type(session: AsyncSession, col_name: str) -> str | None:
     bind = session.get_bind()
     cache_key = (str(getattr(bind, "url", id(bind))), col_name)
-    if cache_key in _VEC_COL_CACHE:
-        return _VEC_COL_CACHE[cache_key]
-    row = (
+    if cache_key in _SEARCH_VEC_TYPE_CACHE:
+        return _SEARCH_VEC_TYPE_CACHE[cache_key]
+    udt = (
         await session.execute(
             text(
-                "SELECT 1 FROM information_schema.columns "
+                "SELECT udt_name FROM information_schema.columns "
                 "WHERE table_schema = 'public' AND table_name = 'search_chunks' AND column_name = :col"
             ),
             {"col": col_name},
         )
     ).scalar_one_or_none()
-    present = row is not None
-    _VEC_COL_CACHE[cache_key] = present
-    return present
+    if udt in ("halfvec", "vector"):
+        _SEARCH_VEC_TYPE_CACHE[cache_key] = str(udt)
+        _VEC_COL_CACHE[cache_key] = True
+        return str(udt)
+    return None
+
+
+async def _has_search_vec_col(session: AsyncSession, col_name: str) -> bool:
+    return (await _search_vec_col_type(session, col_name)) is not None
 
 
 async def _stage1b_pgvector_hnsw(
@@ -212,7 +221,8 @@ async def _stage1b_pgvector_hnsw(
 ) -> list[dict[str, Any]]:
     dim = len(query_vec)
     col_name = "embedding_512" if dim == 512 else ("embedding_1024" if dim == 1024 else "")
-    if col_name and await _has_search_vec_col(session, col_name):
+    vec_type = await _search_vec_col_type(session, col_name) if col_name else None
+    if col_name and vec_type:
         vec_lit = "[" + ",".join(f"{float(v):.6f}" for v in query_vec) + "]"
         where_parts = [
             "(workspace_id = :ws_id OR workspace_id IS NULL)" if include_public else "workspace_id = :ws_id",
@@ -227,9 +237,9 @@ async def _stage1b_pgvector_hnsw(
             params["skinds"] = list(source_kinds)
 
         sql = (
-            f"SELECT id, 1.0 - ({col_name} <=> CAST(:qvec AS vector)) AS sim "
+            f"SELECT id, 1.0 - ({col_name} <=> CAST(:qvec AS {vec_type})) AS sim "
             f"FROM search_chunks WHERE {' AND '.join(where_parts)} "
-            f"ORDER BY {col_name} <=> CAST(:qvec AS vector) LIMIT :lim"
+            f"ORDER BY {col_name} <=> CAST(:qvec AS {vec_type}) LIMIT :lim"
         )
         try:
             async with session.begin_nested():

@@ -149,6 +149,24 @@ def test_deployment_profile_confined_to_platform_runtime(monkeypatch) -> None:
     )
 
 
+def test_app_runtime_mode_banned_across_server_and_web() -> None:
+    repo_root = SERVER_ROOT.parent
+    scan_roots = (APP_ROOT, repo_root / "web" / "src")
+    hits: list[str] = []
+    for root in scan_roots:
+        if not root.exists():
+            continue
+        for file_path in sorted(root.rglob("*")):
+            if not file_path.is_file() or "__pycache__" in file_path.parts:
+                continue
+            if file_path.suffix not in {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs"}:
+                continue
+            txt = file_path.read_text(encoding="utf-8-sig")
+            if "APP_RUNTIME_MODE" in txt:
+                hits.append(str(file_path.relative_to(repo_root)))
+    assert not hits, "Deprecated APP_RUNTIME_MODE must not appear in server/app or web/src:\n" + "\n".join(hits)
+
+
 def test_no_cue_gating_regexes_in_study_capacity() -> None:
     cap_path = APP_ROOT / "domains" / "study" / "chat" / "capacity.py"
     src = cap_path.read_text(encoding="utf-8-sig")

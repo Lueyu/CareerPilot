@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 import os
 import re
 from typing import Any
@@ -165,6 +165,101 @@ def _voice_for_language(spoken_language: str, resolved_cfg: dict[str, str]) -> s
     env_key = "TTS_VOICE_EN" if spoken_language == "en" else "TTS_VOICE_ZH"
     override = os.environ.get(env_key, "").strip()
     return override or resolved_cfg["voice"]
+
+
+def strip_secondary_id3v2(segment_index: int, chunk: bytes) -> bytes:
+    """Strip ID3v2 header on segments after index 0 so concatenated MP3 frames stay seamless."""
+    if segment_index > 0:
+        strip_len = _id3v2_header_size(chunk)
+        if strip_len:
+            return chunk[strip_len:]
+    return chunk
+
+
+def estimate_tts_metadata(
+    text: str,
+    language: str = "zh",
+    *,
+    cfg: dict[str, Any] | None = None,
+    speed: float = 1.0,
+) -> dict[str, Any]:
+    resolved_cfg = resolve_tts_config(cfg)
+    spoken = "en" if language == "en" else "zh"
+    eff_voice = _voice_for_language(spoken, resolved_cfg)
+    eff_speed = max(0.5, min(2.0, float(speed)))
+    char_count = len((text or "").strip())
+    return {
+        "tts_model": resolved_cfg["model"],
+        "tts_voice": eff_voice,
+        "tts_speed": eff_speed,
+        "tts_params_json": {
+            "provider": resolved_cfg["provider"],
+            "language": language,
+            "response_format": "mp3",
+            "speed": eff_speed,
+        },
+        "cost_cny": round(char_count * 0.000015, 6),
+    }
+
+
+async def synthesize_segments_streaming(
+    text: str,
+    language: str = "zh",
+    *,
+    cfg: dict[str, Any] | None = None,
+    max_concurrency: int = 3,
+    speed: float = 1.0,
+    synthesize_fn: Callable[..., Awaitable[bytes]] | None = None,
+) -> AsyncIterator[bytes]:
+    """Synthesize script segments with bounded concurrency, yielding segment 0 ASAP as clean MP3."""
+    _validate_request(text, language)
+    segments = _group_tts_segments(text, language)
+    if not segments:
+        raise PodcastAudioError("讲稿没有可朗读的文字。")
+
+    resolved_cfg = resolve_tts_config(cfg)
+    deadline = min(_MAX_SYNTHESIS_TIMEOUT, _SYNTHESIS_TIMEOUT + max(0, len(segments) - 1) * 45.0)
+    sem = asyncio.Semaphore(max(1, min(int(max_concurrency), 4)))
+    synth = synthesize_fn or synthesize_speech
+
+    async def _run_seg(seg_text: str, spoken_lang: str) -> bytes:
+        seg_voice = _voice_for_language(spoken_lang, resolved_cfg)
+        async with sem:
+            return await synth(
+                seg_text,
+                cfg=resolved_cfg,
+                voice=seg_voice,
+                speed=max(0.5, min(2.0, float(speed))),
+                timeout=min(_PER_SEGMENT_TIMEOUT, deadline),
+            )
+
+    tasks: list[asyncio.Task[bytes]] = []
+    total_bytes = 0
+    try:
+        async with asyncio.timeout(deadline):
+            for seg_text, spoken_lang in segments:
+                tasks.append(asyncio.create_task(_run_seg(seg_text, spoken_lang)))
+            for idx, task in enumerate(tasks):
+                raw_chunk = await task
+                chunk = strip_secondary_id3v2(idx, raw_chunk)
+                if idx == 0 and not _has_mp3_frame(chunk):
+                    raise PodcastAudioError("云端语音服务未返回可播放的 MP3 音频，请重试。")
+                total_bytes += len(chunk)
+                if total_bytes > _MAX_MP3_BYTES:
+                    raise PodcastAudioError(_OUTPUT_TOO_LARGE)
+                yield chunk
+    except PodcastAudioError:
+        raise
+    except TtsError as exc:
+        raise PodcastAudioError(exc.message) from None
+    except TimeoutError:
+        raise PodcastAudioError("在线语音合成超时，请缩短讲稿后重试。") from None
+    finally:
+        pending = [t for t in tasks if not t.done()]
+        for t in pending:
+            t.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
 
 
 async def render_mp3_in_worker(

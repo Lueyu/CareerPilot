@@ -1,0 +1,186 @@
+"""Runtime capability resolver combining profile defaults, PG spend fuse, storage quota, and device hook."""
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+import os
+from typing import Any, Literal
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.platform.runtime.profile import DeploymentProfile, ObjectStoreBackend, SecurityTier, get_profile_defaults
+from app.platform.runtime.spend_fuse import SpendFuseStatus, get_spend_fuse_status
+from app.platform.runtime.storage_quota import get_workspace_storage_quota
+
+WriteMode = Literal["normal", "readonly"]
+DeviceLookupResult = (
+    Mapping[str, Any]
+    | tuple[tuple[str, ...], tuple[str, ...] | None, frozenset[str]]
+)
+DeviceLookupHook = Callable[
+    [AsyncSession | None, int | None, int | None],
+    Awaitable[DeviceLookupResult],
+]
+
+_DEVICE_LOOKUP_HOOK: DeviceLookupHook | None = None
+
+
+def set_device_lookup_hook(hook: DeviceLookupHook | None) -> None:
+    """Register (or clear) the device-lookup callback wired by Track W3-C after merge."""
+    global _DEVICE_LOOKUP_HOOK
+    _DEVICE_LOOKUP_HOOK = hook
+
+
+def get_device_lookup_hook() -> DeviceLookupHook | None:
+    return _DEVICE_LOOKUP_HOOK
+
+
+@dataclass(frozen=True)
+class RuntimeCapabilities:
+    """Unified platform capability snapshot consumed by Harness PolicyEngine, API routes, and UI."""
+
+    topology: DeploymentProfile = "cloud"
+    paired_devices: tuple[str, ...] = ()
+    online_devices: tuple[str, ...] | None = ()
+    device_capabilities: frozenset[str] = frozenset()
+    devices: tuple[dict[str, Any], ...] = ()
+    spend_fuse_tripped: bool = False
+    spend_fuse: SpendFuseStatus | None = None
+    session_write_mode: WriteMode = "normal"
+    web_search_enabled: bool = False
+    has_ephemeral_code_upload: bool = False
+    bound_project_id: int | None = None
+    settings_values: Mapping[str, Any] = field(default_factory=dict)
+    server_exec_enabled: bool = False
+    require_account: bool = True
+    demo_readonly: bool = True
+    demo_mode: bool = False
+    object_store_backend: ObjectStoreBackend = "oss"
+    security_tier: SecurityTier = "hardened"
+    dreaming_default_enabled: bool = False
+    device_relay_repo_daily_limit: int | None = 1
+    storage_quota_bytes: int | None = None
+    storage_used_bytes: int = 0
+    storage_quota_exceeded: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "topology": self.topology,
+            "paired_devices": list(self.paired_devices),
+            "online_devices": list(self.online_devices) if self.online_devices is not None else None,
+            "device_capabilities": sorted(self.device_capabilities),
+            "devices": [dict(d) for d in self.devices],
+            "spend_fuse_tripped": self.spend_fuse_tripped,
+            "spend_fuse": self.spend_fuse.to_dict() if self.spend_fuse is not None else None,
+            "session_write_mode": self.session_write_mode,
+            "web_search_enabled": self.web_search_enabled,
+            "has_ephemeral_code_upload": self.has_ephemeral_code_upload,
+            "bound_project_id": self.bound_project_id,
+            "server_exec_enabled": self.server_exec_enabled,
+            "require_account": self.require_account,
+            "demo_readonly": self.demo_readonly,
+            "demo_mode": self.demo_mode,
+            "object_store_backend": self.object_store_backend,
+            "security_tier": self.security_tier,
+            "dreaming_default_enabled": self.dreaming_default_enabled,
+            "device_relay_repo_daily_limit": self.device_relay_repo_daily_limit,
+            "storage_quota_bytes": self.storage_quota_bytes,
+            "storage_used_bytes": self.storage_used_bytes,
+            "storage_quota_exceeded": self.storage_quota_exceeded,
+        }
+
+
+def _has_configured_web_search_keys() -> bool:
+    s = get_settings()
+    return bool(
+        (getattr(s, "bocha_api_key", "") or os.environ.get("BOCHA_API_KEY") or "").strip()
+        or (getattr(s, "tavily_api_key", "") or os.environ.get("TAVILY_API_KEY") or "").strip()
+        or (getattr(s, "brave_search_api_key", "") or os.environ.get("BRAVE_SEARCH_API_KEY") or "").strip()
+        or (getattr(s, "searxng_base_url", "") or os.environ.get("SEARXNG_BASE_URL") or "").strip()
+    )
+
+
+async def resolve_runtime_capabilities(
+    session: AsyncSession | None = None,
+    *,
+    workspace_id: int | None = None,
+    account_id: int | None = None,
+    is_demo: bool = False,
+    session_write_mode: WriteMode = "normal",
+    bound_project_id: int | None = None,
+    has_ephemeral_code_upload: bool = False,
+    settings_values: Mapping[str, Any] | None = None,
+    web_search_configured: bool | None = None,
+    include_storage_quota: bool = False,
+) -> RuntimeCapabilities:
+    """Resolve authoritative runtime capabilities from profile defaults, PG state, and device hook."""
+    defaults = get_profile_defaults()
+
+    paired_devices: tuple[str, ...] = ()
+    online_devices: tuple[str, ...] | None = ()
+    device_capabilities: frozenset[str] = frozenset()
+    devices: tuple[dict[str, Any], ...] = ()
+
+    hook = _DEVICE_LOOKUP_HOOK
+    if hook is not None:
+        raw = await hook(session, workspace_id, account_id)
+        if isinstance(raw, Mapping):
+            paired_devices = tuple(str(d) for d in (raw.get("paired_devices") or ()) if d)
+            raw_online = raw.get("online_devices")
+            online_devices = tuple(str(d) for d in raw_online if d) if raw_online is not None else None
+            device_capabilities = frozenset(str(c) for c in (raw.get("device_capabilities") or ()) if c)
+            devices = tuple(dict(item) for item in (raw.get("devices") or ()) if isinstance(item, Mapping))
+        elif isinstance(raw, tuple) and len(raw) == 3:
+            p, o, c = raw
+            paired_devices = tuple(str(d) for d in (p or ()) if d)
+            online_devices = tuple(str(d) for d in o if d) if o is not None else None
+            device_capabilities = frozenset(str(x) for x in (c or ()) if x)
+
+    fuse_status = await get_spend_fuse_status(session)
+    has_search = _has_configured_web_search_keys() if web_search_configured is None else bool(web_search_configured)
+    web_search_enabled = bool(has_search and not fuse_status.tripped)
+
+    storage_used = 0
+    storage_exceeded = False
+    if include_storage_quota and session is not None and workspace_id is not None:
+        q_report = await get_workspace_storage_quota(session, workspace_id)
+        storage_used = q_report.used_bytes
+        storage_exceeded = q_report.exceeded
+
+    return RuntimeCapabilities(
+        topology=defaults.topology,
+        paired_devices=paired_devices,
+        online_devices=online_devices,
+        device_capabilities=device_capabilities,
+        devices=devices,
+        spend_fuse_tripped=fuse_status.tripped,
+        spend_fuse=fuse_status,
+        session_write_mode=session_write_mode if session_write_mode in ("normal", "readonly") else "normal",
+        web_search_enabled=web_search_enabled,
+        has_ephemeral_code_upload=bool(has_ephemeral_code_upload),
+        bound_project_id=bound_project_id,
+        settings_values=dict(settings_values or {}),
+        server_exec_enabled=False,
+        require_account=defaults.require_account,
+        demo_readonly=defaults.demo_readonly,
+        demo_mode=bool(is_demo),
+        object_store_backend=defaults.object_store_backend,
+        security_tier=defaults.security_tier,
+        dreaming_default_enabled=defaults.dreaming_default_enabled,
+        device_relay_repo_daily_limit=defaults.device_relay_repo_daily_limit,
+        storage_quota_bytes=defaults.storage_quota_bytes,
+        storage_used_bytes=storage_used,
+        storage_quota_exceeded=storage_exceeded,
+    )
+
+
+__all__ = [
+    "DeviceLookupHook",
+    "DeviceLookupResult",
+    "RuntimeCapabilities",
+    "WriteMode",
+    "get_device_lookup_hook",
+    "resolve_runtime_capabilities",
+    "set_device_lookup_hook",
+]
