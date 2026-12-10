@@ -83,7 +83,7 @@ def redact_folder_text(text: str) -> str:
 
 def _sweep_ram_locked(now_ts: float, ttl_seconds: int) -> int:
     ttl = min(MAX_RAM_TTL_SECONDS, max(0, int(ttl_seconds)))
-    expired = [k for k, v in _RAM_FOLDERS.items() if now_ts - float(v.get("stored_at", 0.0)) >= ttl]
+    expired = [k for k, v in _RAM_FOLDERS.items() if ttl <= 0 or (now_ts - float(v.get("stored_at", 0.0))) >= ttl]
     for key in expired:
         _RAM_FOLDERS.pop(key, None)
     return len(expired)
@@ -99,7 +99,7 @@ def _sweep_legacy_disk(ttl_seconds: int) -> int:
     try:
         for entry in legacy_root.glob("ws_*_sess_*.json"):
             try:
-                if entry.stat().st_mtime <= cutoff:
+                if ttl_seconds <= 0 or entry.stat().st_mtime <= cutoff:
                     entry.unlink(missing_ok=True)
                     removed += 1
             except OSError:
