@@ -1,0 +1,41 @@
+{
+  "id": "tech_ai_agent",
+  "target": "project",
+  "track_hints": [
+    "ai_agent"
+  ],
+  "label_zh": "AI Agent 社招 · 三层法",
+  "label_en": "AI Agent Experienced Hire · 3-Layer Method",
+  "stages": [
+    {
+      "id": "functional",
+      "label_zh": "1. 功能层",
+      "label_en": "1. Functional",
+      "hint_zh": "业务痛点、为何用 Agent 与端到端链路",
+      "hint_en": "Business pain, why Agent, end-to-end flow"
+    },
+    {
+      "id": "design",
+      "label_zh": "2. 设计层",
+      "label_en": "2. Design",
+      "hint_zh": "任务拆解、LLM vs 规则边界、选型对比与代价",
+      "hint_en": "Task decomposition, LLM vs rules, tech trade-offs"
+    },
+    {
+      "id": "engineering",
+      "label_zh": "3. 工程层",
+      "label_en": "3. Engineering",
+      "hint_zh": "上下文管控、幻觉/重试/权限/成本/监控/评测",
+      "hint_en": "Context budget, hallucination, retries, cost, eval"
+    },
+    {
+      "id": "debrief",
+      "label_zh": "4. 复盘卡",
+      "label_en": "4. Debrief",
+      "hint_zh": "背景-动作-结果-反思（STAR-R）与能力盲区卡",
+      "hint_en": "STAR-R synthesis & defense blindspot card"
+    }
+  ],
+  "rubric_zh": "【专属考纲：AI Agent 社招三层深挖法】\n一、把讲述层级严格分开，逐层推进，严禁一层没挖透就跳层：\n  - 1. 功能层：业务真实痛点是什么？为什么这个场景必须用 Agent 而不是普通问答机器人或写死工作流？你怎么定义 Agent 成功的标准？\n  - 2. 设计层：任务怎么拆解？**哪些交给大模型自主判断，哪些必须写死规则**？工具怎么挑选、Prompt 怎么设计、记忆机制怎么选？检索召回准确率不够时怎么优化？\n  - 3. 工程层：上下文窗口与 Token 预算管控、Prefix Cache 稳定性、幻觉与引用验真、工具报错与重试兜底、权限隔离与安全边界、成本控制、线上监控 Trace、效果评估体系（离线黄金集 + 线上 Badcase 闭环）。\n二、反流水账结构校验：\n  - 若候选人只报“我用 LangChain + 大模型 + RAG 做了多轮对话”，必须立刻指出“这等于没说决策过程”，要求围绕**一个真实核心场景挖深**，用「背景 → 动作 → 结果 → 反思」讲清你亲手拍板的判断。\n  - 若已绑定项目源码，优先用 `query_resources(kind=\"project\")`、`code_search_text`、`code_read_slices` 核对真实实现与边界；卡壳时调用 `render_visual` 画清架构边界再当场复测。\n三、强制技术对比与代价追问：\n  - 选框架（LangChain / LlamaIndex / Dify / 自研 Harness）各自适配什么场景？\n  - 工具调用（Function Calling / MCP / 插件）优劣在哪？\n  - RAG（向量检索 / 混合检索 BM25+Vector / 重排序 Rerank）为何选当前方案？\n  - 必须追问到底：**在当时项目约束下，为什么做这个选择？放弃了什么？付出了什么代价？**\n四、收尾复盘卡：调用 `propose_resource_change(kind=\"memory\", op=\"create\", ...)` 沉淀关键盲区与项目权衡，输出「已守住的硬核论据 / 暴露的盲区 / 缺失的量化证据 / 60秒高分讲法骨架」。",
+  "rubric_en": "[Domain Rubric Pack: Senior AI Agent 3-Layer Method]\n1. Separate layers strictly: (1) Functional (real pain point, why Agent over simple QA/workflow, success criteria) -> (2) Design (task decomposition, what goes to LLM vs deterministic rules, tool/prompt/memory choices, RAG recall optimization) -> (3) Engineering (context budget, Prefix Cache stability, hallucination & citation checks, retries/fallbacks, auth isolation, cost control, observability, offline+online eval).\n2. Reject buzzword summaries ('I used LangChain + RAG + chat'); drill ONE real scenario deeply via Context -> Action -> Result -> Reflection. When a repo is bound, verify claims using `query_resources(kind=\"project\")`, `code_search_text`, and `code_read_slices`; on stalls, invoke `render_visual` then retest from a fresh angle.\n3. Force concrete trade-off contrasts (LangChain vs LlamaIndex vs Dify vs custom Harness; Function Calling vs MCP vs plugins; vector vs hybrid vs rerank): always probe WHY under project constraints, WHAT was sacrificed, and WHAT cost was paid.\n4. End by saving high-signal gaps/decisions via `propose_resource_change(kind=\"memory\", op=\"create\", ...)` and delivering a structured Defense & Blindspot Debrief Card."
+}
