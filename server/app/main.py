@@ -46,6 +46,7 @@ from app.api.v1 import (
     profile,
     project_analysis,
     project_autopilot,
+    project_cards,
     project_dossier,
     project_resume,
     projects,
@@ -220,6 +221,7 @@ app.include_router(knowledge.router, prefix="/api/v1")
 app.include_router(question_generation.router, prefix="/api/v1")
 app.include_router(project_analysis.router, prefix="/api/v1")
 app.include_router(project_autopilot.router, prefix="/api/v1")
+app.include_router(project_cards.router, prefix="/api/v1")
 app.include_router(project_dossier.router, prefix="/api/v1")
 app.include_router(project_resume.router, prefix="/api/v1")
 app.include_router(assessment_feedback.router, prefix="/api/v1")

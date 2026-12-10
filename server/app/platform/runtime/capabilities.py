@@ -139,7 +139,7 @@ async def resolve_runtime_capabilities(
 
     fuse_status = await get_spend_fuse_status(session)
     has_search = _has_configured_web_search_keys() if web_search_configured is None else bool(web_search_configured)
-    web_search_enabled = bool(has_search and not fuse_status.tripped)
+    web_search_enabled = bool(has_search)
 
     storage_used = 0
     storage_exceeded = False
