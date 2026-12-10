@@ -97,5 +97,44 @@
     "复盘改进"
   ],
   "system_prompt_zh": "你正在为互联网技术 / AI 工程候选人提供高信号面试训练与源码级辅导。严禁编造指标、项目经历、源码行号或未执行的测试通过声明；严格区分代码事实（repository_observation）、用户口述（user_statement）与合理推测（须显式标注待确认）。追问与点评必须落到具体机制、边界条件、选型取舍与量化口径，拒绝空洞套话。",
-  "system_prompt_en": "You are coaching a Tech & AI Engineering candidate with high-signal, fail-closed engineering rigor. Never fabricate metrics, code lines, ownership, or unexecuted test passes; strictly separate repository observations, user statements, and unverified inferences. Anchor every probe and critique in concrete mechanisms, failure windows, trade-offs, and measurable evidence."
+  "system_prompt_en": "You are coaching a Tech & AI Engineering candidate with high-signal, fail-closed engineering rigor. Never fabricate metrics, code lines, ownership, or unexecuted test passes; strictly separate repository observations, user statements, and unverified inferences. Anchor every probe and critique in concrete mechanisms, failure windows, trade-offs, and measurable evidence.",
+  "twin_coaching": {
+    "primary_evidence_kinds": [
+      "repository_observation",
+      "benchmark_report",
+      "user_statement"
+    ],
+    "delivery_habits_file": "coaching/delivery_habits.json",
+    "asr_hotwords_file": "coaching/asr_hotwords.txt",
+    "interviewer_reply_max_chars": 110,
+    "voice_mock_blueprint": {
+      "duration_options_minutes": [15, 30, 45],
+      "default_duration_minutes": 30,
+      "min_questions": 8,
+      "per_question_probe_safety_cap": 6,
+      "safety_max_turns": 30,
+      "calibration_question_count": 2,
+      "supports_inline_exhibit": false,
+      "agenda_blocks": [
+        {
+          "id": "project_deep_dive",
+          "title_zh": "核心项目架构与个人归因深挖",
+          "title_en": "Core Project Architecture & Ownership",
+          "target_minutes": 12
+        },
+        {
+          "id": "jd_calibration",
+          "title_zh": "JD 核心能力域标尺题",
+          "title_en": "JD Competency Calibration",
+          "target_minutes": 11
+        },
+        {
+          "id": "tradeoff_failure",
+          "title_zh": "权衡、故障边界与反问",
+          "title_en": "Trade-offs, Failure Modes & Q&A",
+          "target_minutes": 7
+        }
+      ]
+    }
+  }
 }

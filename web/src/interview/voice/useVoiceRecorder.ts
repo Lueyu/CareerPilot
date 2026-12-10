@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type AsrTranscribeResult } from "../../api/client";
+import { api, ApiError, type AsrHotwordCorrection, type AsrTranscribeResult } from "../../api/client";
 import { getLocale } from "../../i18n";
 import { isSpeechSupported, useSpeechRecognition } from "../../lib/speech";
 
@@ -11,9 +11,24 @@ export type VoiceRecorderPhase =
   | "fallback_listening"
   | "error";
 
+export const MAX_VOICE_RECORDING_SECONDS = 180;
+export const VOICE_OPUS_BITRATE = 24_000;
+export const HANDS_FREE_LOCK_THRESHOLD_PX = 48;
+
+export function shouldTriggerHandsFreeLock(deltaY: number): boolean {
+  return deltaY >= HANDS_FREE_LOCK_THRESHOLD_PX;
+}
+
+export interface VoiceTranscriptMeta {
+  provider: string;
+  model?: string;
+  rawTranscript?: string;
+  corrections?: AsrHotwordCorrection[];
+}
+
 export interface VoiceRecorderOptions {
   maxSeconds?: number;
-  onTranscript: (text: string, meta?: { provider: string; model?: string }) => void;
+  onTranscript: (text: string, meta?: VoiceTranscriptMeta) => void;
   english?: boolean;
 }
 
@@ -21,16 +36,20 @@ export interface VoiceRecorderHandle {
   phase: VoiceRecorderPhase;
   elapsedSeconds: number;
   maxSeconds: number;
+  locked: boolean;
   levels: number[];
   error: string | null;
   notice: string | null;
   canUseBrowserFallback: boolean;
   needsAsrConfig: boolean;
   browserInterim: string;
+  lastResult: AsrTranscribeResult | null;
   startRecording: () => Promise<void>;
   stopAndTranscribe: () => void;
   cancelRecording: () => void;
   setCancelling: (next: boolean) => void;
+  lockHandsFree: () => void;
+  setLocked: (next: boolean) => void;
   startBrowserFallback: () => void;
   stopBrowserFallback: () => void;
   clearFeedback: () => void;
@@ -73,12 +92,15 @@ export function useVoiceRecorder({
   onTranscript,
   english = false,
 }: VoiceRecorderOptions): VoiceRecorderHandle {
+  const effectiveMaxSeconds = Math.max(5, Math.min(MAX_VOICE_RECORDING_SECONDS, Math.floor(maxSeconds)));
   const [phase, setPhase] = useState<VoiceRecorderPhase>("idle");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [locked, setLocked] = useState(false);
   const [levels, setLevels] = useState<number[]>(DEFAULT_BARS);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [needsAsrConfig, setNeedsAsrConfig] = useState(false);
+  const [lastResult, setLastResult] = useState<AsrTranscribeResult | null>(null);
 
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
@@ -188,9 +210,15 @@ export function useVoiceRecorder({
         form.append("language", locale === "en" ? "en" : "zh");
         const res = await api.upload<AsrTranscribeResult>("/audio/transcribe", form);
         if (!mountedRef.current) return;
-        const text = (res.text || "").trim();
+        const text = (res.transcript || res.text || "").trim();
+        setLastResult(res);
         if (text) {
-          onTranscriptRef.current(text, { provider: res.provider, model: res.model });
+          onTranscriptRef.current(text, {
+            provider: res.provider,
+            model: res.model,
+            rawTranscript: res.raw_transcript ?? text,
+            corrections: res.corrections ?? [],
+          });
           setPhase("idle");
         } else {
           setPhase("idle");
@@ -242,6 +270,7 @@ export function useVoiceRecorder({
       return;
     }
     cancelledRef.current = false;
+    setLocked(false);
     try {
       rec.stop();
     } catch {
@@ -253,10 +282,12 @@ export function useVoiceRecorder({
   const cancelRecording = useCallback(() => {
     if (phaseRef.current === "fallback_listening") {
       speechFallback.stop();
+      setLocked(false);
       setPhase("idle");
       return;
     }
     cancelledRef.current = true;
+    setLocked(false);
     const rec = recorderRef.current;
     if (rec && rec.state !== "inactive") {
       try {
@@ -306,6 +337,7 @@ export function useVoiceRecorder({
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
+          channelCount: 1,
         },
       });
       if (!mountedRef.current) {
@@ -316,10 +348,17 @@ export function useVoiceRecorder({
       streamRef.current = stream;
       chunksRef.current = [];
       cancelledRef.current = false;
+      setLocked(false);
       const mimeType = pickMimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      const recOpts: MediaRecorderOptions = mimeType
+        ? { mimeType, audioBitsPerSecond: VOICE_OPUS_BITRATE }
+        : { audioBitsPerSecond: VOICE_OPUS_BITRATE };
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream, recOpts);
+      } catch {
+        recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      }
       recorderRef.current = recorder;
 
       recorder.ondataavailable = (ev) => {
@@ -391,7 +430,7 @@ export function useVoiceRecorder({
       tickTimerRef.current = setInterval(() => {
         const sec = Math.floor((Date.now() - startedAtRef.current) / 1000);
         setElapsedSeconds(sec);
-        if (sec >= maxSeconds) {
+        if (sec >= effectiveMaxSeconds) {
           if (tickTimerRef.current) {
             clearInterval(tickTimerRef.current);
             tickTimerRef.current = null;
@@ -418,13 +457,18 @@ export function useVoiceRecorder({
       }
       setPhase("error");
     }
-  }, [cleanupMedia, english, maxSeconds, speechFallback, stopAndTranscribe, uploadAudioBlob]);
+  }, [cleanupMedia, effectiveMaxSeconds, english, speechFallback, stopAndTranscribe, uploadAudioBlob]);
 
   const setCancelling = useCallback((next: boolean) => {
     setPhase((cur) => {
       if (cur !== "recording" && cur !== "cancelling") return cur;
       return next ? "cancelling" : "recording";
     });
+  }, []);
+
+  const lockHandsFree = useCallback(() => {
+    setLocked(true);
+    setPhase((cur) => (cur === "cancelling" ? "recording" : cur));
   }, []);
 
   const startBrowserFallback = useCallback(() => {
@@ -451,17 +495,21 @@ export function useVoiceRecorder({
   return {
     phase,
     elapsedSeconds,
-    maxSeconds,
+    maxSeconds: effectiveMaxSeconds,
+    locked,
     levels,
     error,
     notice,
     canUseBrowserFallback: isSpeechSupported(),
     needsAsrConfig,
     browserInterim: speechFallback.interim,
+    lastResult,
     startRecording,
     stopAndTranscribe,
     cancelRecording,
     setCancelling,
+    lockHandsFree,
+    setLocked,
     startBrowserFallback,
     stopBrowserFallback,
     clearFeedback,

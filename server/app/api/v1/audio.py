@@ -1,15 +1,21 @@
-"""Workspace-scoped Cloud ASR audio transcription endpoint (Hold-to-Talk)."""
+"""Workspace-scoped Cloud ASR audio transcription and sentence-level Cloud TTS speech endpoints."""
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.harness.registry import get_harness_registry
+from app.ai.packs import resolve_pack_id_for_workspace
 from app.api.deps import get_workspace
 from app.db import get_session
-from app.models import Workspace
+from app.models import Project, ProjectCard, Workspace
 from app.platform.asr import (
     ALLOWED_AUDIO_CONTENT_TYPES,
     ALLOWED_AUDIO_EXTENSIONS,
@@ -18,8 +24,129 @@ from app.platform.asr import (
     resolve_asr_config,
     transcribe_audio_bytes,
 )
+from app.platform.runtime.spend_fuse import SpendFuseTrippedError, require_spend_fuse_clear
+from app.platform.tts import TtsError, resolve_tts_config, synthesize_speech
 
-router = APIRouter(prefix="/audio", tags=["语音转写"])
+router = APIRouter(prefix="/audio", tags=["语音转写与合成"])
+
+MAX_TTS_SPOKEN_CHARS = 1200
+
+_FENCED_CODE_RE = re.compile(r"```[\s\S]*?(?:```|$)")
+_TAG_BLOCK_RE = re.compile(
+    r"<(untrusted_[a-zA-Z0-9_-]*|system|context|tool_call|dsml[^>\s]*)[^>]*>[\s\S]*?</\1>",
+    re.IGNORECASE,
+)
+_ANY_XML_TAG_RE = re.compile(r"<[^>]+>")
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\((?:https?://|/)[^)]+\)")
+_URL_RE = re.compile(r"https?://[^\s<>()]+")
+_CITATION_RE = re.compile(r"\[\^?\d+(?:\s*,\s*\d+)*\]")
+_TABLE_LINE_RE = re.compile(r"^\s*\|.*\|\s*$")
+_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$")
+_INLINE_CODE_RE = re.compile(r"`([^`\n]{1,80})`")
+_MD_HEADING_OR_QUOTE_RE = re.compile(r"^\s*(?:#{1,6}\s+|>\s+|[-*•]\s+)", re.MULTILINE)
+_MD_EMPHASIS_RE = re.compile(r"(?:\*\*|__|~~|\*)")
+_MULTI_NL_RE = re.compile(r"\n{2,}")
+_MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
+
+
+class SpeechSynthesisRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=1, max_length=4000)
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    voice: str | None = Field(default=None, max_length=160)
+
+
+def strip_for_speech(text: str) -> str:
+    """Clean markdown code blocks, tables, citations, URLs, and untrusted/system tags before TTS."""
+    if not text:
+        return ""
+    cleaned = _FENCED_CODE_RE.sub(" ", text)
+    cleaned = _TAG_BLOCK_RE.sub(" ", cleaned)
+    cleaned = _ANY_XML_TAG_RE.sub(" ", cleaned)
+    cleaned = _MARKDOWN_LINK_RE.sub(r"\1", cleaned)
+    cleaned = _URL_RE.sub("", cleaned)
+    cleaned = _CITATION_RE.sub("", cleaned)
+
+    lines: list[str] = []
+    for raw_line in cleaned.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if _TABLE_LINE_RE.match(line) or _TABLE_SEP_RE.match(line):
+            continue
+        if re.fullmatch(r"[-*_]{3,}", line):
+            continue
+        lines.append(line)
+    cleaned = "\n".join(lines)
+    cleaned = _INLINE_CODE_RE.sub(r"\1", cleaned)
+    cleaned = cleaned.replace("`", "")
+    cleaned = _MD_HEADING_OR_QUOTE_RE.sub("", cleaned)
+    cleaned = _MD_EMPHASIS_RE.sub("", cleaned)
+    cleaned = _MULTI_SPACE_RE.sub(" ", cleaned)
+    cleaned = _MULTI_NL_RE.sub("\n", cleaned)
+    return cleaned.strip()
+
+
+async def _collect_workspace_hotwords(session: AsyncSession, ws: Workspace) -> list[str]:
+    """Union active Pack hotwords and workspace ProjectCard/Project identifiers."""
+    words: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw: object) -> None:
+        if not isinstance(raw, str):
+            return
+        val = raw.strip()
+        if len(val) < 2 or len(val) > 64:
+            return
+        low = val.lower()
+        if low not in seen:
+            seen.add(low)
+            words.append(val)
+
+    reg = get_harness_registry().packs
+    if not reg.all():
+        try:
+            reg.load_default_packs()
+        except Exception:
+            pass
+    pack_id = resolve_pack_id_for_workspace(ws, registry=reg)
+    loaded_pack = reg.get_loaded(pack_id)
+    if loaded_pack is not None:
+        for hw in loaded_pack.asr_hotwords:
+            _add(hw)
+
+    cards = (
+        await session.scalars(
+            select(ProjectCard)
+            .where(ProjectCard.workspace_id == ws.id)
+            .order_by(ProjectCard.id.desc())
+            .limit(20)
+        )
+    ).all()
+    for card in cards:
+        _add(card.repo_name)
+        cj = card.card_json if isinstance(card.card_json, dict) else {}
+        repo = cj.get("repo") if isinstance(cj.get("repo"), dict) else {}
+        _add(repo.get("name"))
+        for mod in cj.get("modules") or ():
+            if isinstance(mod, dict):
+                _add(mod.get("key"))
+                _add(mod.get("name"))
+
+    projects = (
+        await session.scalars(
+            select(Project)
+            .where(Project.workspace_id == ws.id, Project.archived_at.is_(None))
+            .order_by(Project.id.desc())
+            .limit(20)
+        )
+    ).all()
+    for proj in projects:
+        _add(proj.name)
+        _add(proj.repo)
+
+    return words
 
 
 @router.post("/transcribe")
@@ -29,7 +156,7 @@ async def transcribe_audio(
     ws: Workspace = Depends(get_workspace),
     session: AsyncSession = Depends(get_session),
 ):
-    """Receive recorded audio (<=5MB) and transcribe via configured Cloud ASR (SiliconFlow SenseVoiceSmall)."""
+    """Receive recorded audio (<=5MB) and transcribe via configured Cloud ASR + deterministic hotword normalization."""
     filename = Path(file.filename or "voice.webm").name[:120]
     ext = Path(filename).suffix.lower()
     raw_ct = (file.content_type or "audio/webm").split(";")[0].strip().lower()
@@ -49,7 +176,7 @@ async def transcribe_audio(
         if total > MAX_ASR_AUDIO_BYTES:
             raise HTTPException(
                 413,
-                {"code": "ASR_AUDIO_TOO_LARGE", "message": "单次录音不能超过 5MB（约 60 秒）。"},
+                {"code": "ASR_AUDIO_TOO_LARGE", "message": "单次录音不能超过 5MB（约 180 秒 24kbps Opus）。"},
             )
         chunks.append(chunk)
 
@@ -61,6 +188,7 @@ async def transcribe_audio(
         )
 
     cfg = await resolve_asr_config(session, ws.id)
+    hotwords = await _collect_workspace_hotwords(session, ws)
     try:
         return await transcribe_audio_bytes(
             cfg,
@@ -68,6 +196,56 @@ async def transcribe_audio(
             content_type=raw_ct or "audio/webm",
             data=data,
             language=language,
+            hotwords=hotwords,
         )
     except AsrError as exc:
         raise HTTPException(exc.status_code, {"code": exc.code, "message": exc.message}) from exc
+
+
+@router.post("/speech")
+async def synthesize_speech_audio(
+    body: SpeechSynthesisRequest,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    """Synthesize a single cleaned spoken sentence via Cloud TTS (returns MP3 bytes)."""
+    if ws.is_demo or ws.slug == "demo":
+        raise HTTPException(
+            403,
+            {"code": "DEMO_READ_ONLY", "message": "演示工作区仅支持只读浏览。"},
+        )
+
+    spoken = strip_for_speech(body.text)
+    if not spoken:
+        raise HTTPException(
+            422,
+            {"code": "TTS_EMPTY_INPUT", "message": "清洗后待合成口语内容为空。"},
+        )
+    if len(spoken) > MAX_TTS_SPOKEN_CHARS:
+        raise HTTPException(
+            422,
+            {
+                "code": "TTS_TEXT_TOO_LONG",
+                "message": f"单次语音合成文本不能超过 {MAX_TTS_SPOKEN_CHARS} 字，请分段发送。",
+            },
+        )
+
+    try:
+        await require_spend_fuse_clear(session, operation="tts")
+    except SpendFuseTrippedError as exc:
+        raise HTTPException(
+            429,
+            {"code": "SPEND_FUSE_TRIPPED", "message": exc.message},
+        ) from exc
+
+    try:
+        mp3_bytes = await synthesize_speech(
+            spoken,
+            cfg=resolve_tts_config(),
+            voice=body.voice,
+            speed=body.speed,
+        )
+    except TtsError as exc:
+        raise HTTPException(exc.status_code, {"code": exc.code, "message": exc.message}) from exc
+
+    return Response(content=mp3_bytes, media_type="audio/mpeg")

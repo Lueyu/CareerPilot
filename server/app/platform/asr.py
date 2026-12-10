@@ -6,7 +6,9 @@ All outbound calls pass through `app.platform.security.outbound` (SSRF & DNS reb
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 import os
+import re
 import time
 from typing import Any
 
@@ -71,6 +73,194 @@ ALLOWED_AUDIO_CONTENT_TYPES = frozenset({
     "application/octet-stream",
 })
 ALLOWED_AUDIO_EXTENSIONS = frozenset({".webm", ".ogg", ".mp4", ".m4a", ".mp3", ".wav", ".flac", ".opus"})
+
+# Curated CJK/mixed phonetic ASR confusion table -> canonical hotword targets (applied ONLY if target in hotwords).
+_EXPLICIT_PHONETIC_SPECS: tuple[tuple[tuple[str, ...], tuple[str, ...], str], ...] = (
+    (("pgvector",), ("pg 微克脱", "pg微克脱", "pg 维克托", "pg维克托", "皮极微克脱", "皮基微克脱", "皮鸡微克脱"), "cjk_homophone"),
+    (("pgvector",), ("pg vector", "pg-vector", "pg_vector"), "ascii_variant"),
+    (("vector", "pgvector"), ("微克脱", "维克托", "伟克托", "威克托"), "cjk_homophone"),
+    (("幂等",), ("米等", "密等", "觅等", "幂灯", "谜等", "弥等"), "cjk_homophone"),
+    (("EBITDA",), ("伊比达", "一比达", "依比达", "易比达", "亿比达", "e比达"), "cjk_homophone"),
+    (("CAGR",), ("加格", "卡格", "凯格", "开格"), "cjk_homophone"),
+    (("MECE",), ("密西", "米西", "迷西", "蜜西", "咪西"), "cjk_homophone"),
+    (("坪效",), ("平效", "评效", "瓶效", "平校", "凭效"), "cjk_homophone"),
+    (("KV-Cache",), ("kv开取", "kv凯取"), "cjk_homophone"),
+    (("PreVote",), ("普瑞沃特",), "cjk_homophone"),
+    (("FastAPI",), ("法斯特api", "法斯特 api"), "cjk_homophone"),
+    (("ReAct",), ("里艾克特", "瑞艾克特"), "cjk_homophone"),
+    (("BM25",), ("bm二十五",), "cjk_homophone"),
+)
+_EXPLICIT_PHONETIC_ALIASES: tuple[tuple[str, tuple[str, ...], str], ...] = tuple(
+    (alias, targets, reason)
+    for targets, aliases, reason in _EXPLICIT_PHONETIC_SPECS
+    for alias in aliases
+)
+
+_SYLLABLE_GROUPS: tuple[tuple[str, str], ...] = (
+    ("xin", "星新兴欣心辛"), ("chen", "辰晨陈成城程承"), ("lu", "路录陆露鲁鹿"), ("you", "由油游友右优"),
+    ("cha", "茶查察岔"), ("yin", "饮引印银音因"), ("mi", "幂密米觅谜弥迷蜜咪"), ("deng", "等灯登"),
+    ("ping", "坪平评瓶凭"), ("xiao", "效校笑消销小"), ("zhi", "智治制置志知支"), ("suan", "算蒜"),
+    ("wang", "网往忘旺"), ("guan", "关观官冠管"), ("xian", "限线现献先显"), ("liu", "流留刘六"),
+    ("rong", "熔融容荣"), ("duan", "断段端"), ("huan", "缓换环还"), ("cun", "存村寸"),
+    ("bing", "并病冰"), ("fa", "发法罚"), ("jian", "检简减见建键"), ("suo", "索所锁"),
+    ("xiang", "向相象像"), ("liang", "量亮凉"), ("ding", "订定顶"), ("dan", "单丹担"),
+    ("ku", "库酷苦"), ("shu", "数树术述"), ("ju", "据聚巨句"), ("jie", "结节解接"),
+    ("gou", "构购够"), ("mo", "模磨膜"), ("xing", "型行形"), ("fen", "分粉份"),
+    ("xi", "析西息希悉"), ("hu", "户互护"), ("wei", "微维伟威唯"), ("ke", "克科客可"),
+    ("tuo", "脱托拖"), ("yi", "伊一依易亿"), ("bi", "比笔必"), ("da", "达大答"),
+    ("jia", "加佳家嘉"), ("ge", "格哥歌"),
+)
+_CJK_SYLLABLE_MAP: dict[str, str] = {
+    ch: key for key, chars in _SYLLABLE_GROUPS for ch in chars
+}
+_CJK_RE = re.compile(r"^[\u4e00-\u9fff]+$")
+_ASCII_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{4,}")
+_ASCII_SPLIT_RE = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?=[A-Z][a-z]|$)")
+
+
+def _ascii_variant_regex(hotword: str) -> re.Pattern[str] | None:
+    if not re.search(r"[A-Za-z]", hotword) or re.search(r"[\u4e00-\u9fff]", hotword):
+        return None
+    parts = [p for part in re.split(r"[\s_-]+", hotword) for p in _ASCII_SPLIT_RE.findall(part) if p]
+    if not parts:
+        return None
+    if len(parts) == 1 and len(parts[0]) >= 3 and parts[0].isupper():
+        spaced = r"\s*".join(re.escape(ch) for ch in parts[0])
+        pat = rf"(?<![A-Za-z0-9_])(?:{re.escape(parts[0])}|{spaced})(?![A-Za-z0-9_])"
+        return re.compile(pat, re.IGNORECASE)
+    joined = r"[\s_-]*".join(re.escape(p) for p in parts)
+    return re.compile(rf"(?<![A-Za-z0-9_]){joined}(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
+def _levenshtein_le1(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(1 for x, y in zip(a, b) if x != y) <= 1
+    if len(a) > len(b):
+        a, b = b, a
+    i = j = diffs = 0
+    while i < len(a) and j < len(b):
+        if a[i] == b[j]:
+            i += 1
+            j += 1
+        else:
+            diffs += 1
+            if diffs > 1:
+                return False
+            j += 1
+    return True
+
+
+def normalize_hotwords(
+    raw_transcript: str,
+    hotwords: Sequence[str] = (),
+) -> tuple[str, list[dict[str, str]]]:
+    """Deterministically normalize phonetic/ASR variants strictly to entries present in `hotwords`."""
+    if not raw_transcript or not hotwords:
+        return raw_transcript, []
+
+    ordered_hw: list[str] = []
+    hw_by_lower: dict[str, str] = {}
+    for raw_hw in hotwords:
+        hw = str(raw_hw or "").strip()
+        if len(hw) < 2:
+            continue
+        low = hw.lower()
+        if low not in hw_by_lower:
+            hw_by_lower[low] = hw
+            ordered_hw.append(hw)
+    if not ordered_hw:
+        return raw_transcript, []
+
+    candidates: list[tuple[int, int, str, str, str]] = []
+
+    # 1. Explicit CJK/mixed phonetic dictionary constrained to active hotwords
+    for alias, targets, reason in _EXPLICIT_PHONETIC_ALIASES:
+        canonical = next((hw_by_lower[t.lower()] for t in targets if t.lower() in hw_by_lower), None)
+        if canonical is None:
+            continue
+        is_ascii = alias.isascii()
+        flags = re.IGNORECASE if is_ascii else 0
+        pat = (
+            re.compile(rf"(?<![A-Za-z0-9_]){re.escape(alias)}(?![A-Za-z0-9_])", flags)
+            if is_ascii
+            else re.compile(re.escape(alias), re.IGNORECASE)
+        )
+        for m in pat.finditer(raw_transcript):
+            raw_slice = m.group(0)
+            if raw_slice != canonical:
+                candidates.append((m.start(), m.end(), raw_slice, canonical, reason))
+
+    # 2. ASCII case/spacing/hyphen variants constrained to active hotwords
+    for hw in ordered_hw:
+        vpat = _ascii_variant_regex(hw)
+        if vpat is None:
+            continue
+        for m in vpat.finditer(raw_transcript):
+            raw_slice = m.group(0)
+            if raw_slice != hw:
+                candidates.append((m.start(), m.end(), raw_slice, hw, "ascii_variant"))
+
+    # 3. CJK syllable-equivalence sliding window for CJK hotwords (e.g. ProjectCard identifiers)
+    for hw in ordered_hw:
+        if not _CJK_RE.match(hw) or len(hw) < 2:
+            continue
+        target_syls = [_CJK_SYLLABLE_MAP.get(ch) for ch in hw]
+        if any(s is None for s in target_syls):
+            continue
+        n = len(hw)
+        for idx in range(0, len(raw_transcript) - n + 1):
+            window = raw_transcript[idx : idx + n]
+            if window == hw or not _CJK_RE.match(window):
+                continue
+            if [_CJK_SYLLABLE_MAP.get(ch) for ch in window] == target_syls:
+                candidates.append((idx, idx + n, window, hw, "pinyin_homophone"))
+
+    # 4. Bounded ASCII fuzzy phonetic match (edit distance <= 1 on tokens >= 6 chars)
+    ascii_hws = [hw for hw in ordered_hw if hw.isascii() and len(hw) >= 6 and " " not in hw]
+    if ascii_hws:
+        for m in _ASCII_TOKEN_RE.finditer(raw_transcript):
+            tok = m.group(0)
+            low = tok.lower()
+            if low in hw_by_lower:
+                continue
+            matches = [hw for hw in ascii_hws if _levenshtein_le1(low, hw.lower())]
+            if len(matches) == 1:
+                candidates.append((m.start(), m.end(), tok, matches[0], "ascii_fuzzy"))
+
+    if not candidates:
+        return raw_transcript, []
+
+    # Longest match at earliest position wins; single-pass non-overlapping apply
+    candidates.sort(key=lambda item: (item[0], -(item[1] - item[0])))
+    selected: list[tuple[int, int, str, str, str]] = []
+    cursor = 0
+    for start, end, raw_slice, canonical, reason in candidates:
+        if start < cursor:
+            continue
+        selected.append((start, end, raw_slice, canonical, reason))
+        cursor = end
+
+    parts_out: list[str] = []
+    corrections: list[dict[str, str]] = []
+    pos = 0
+    for start, end, raw_slice, canonical, reason in selected:
+        parts_out.append(raw_transcript[pos:start])
+        parts_out.append(canonical)
+        pos = end
+        corrections.append(
+            {
+                "raw": raw_slice,
+                "replaced": canonical,
+                "hotword": canonical,
+                "reason": reason,
+            }
+        )
+    parts_out.append(raw_transcript[pos:])
+    return "".join(parts_out), corrections
 
 
 class AsrError(RuntimeError):
@@ -206,6 +396,7 @@ async def transcribe_audio_bytes(
     content_type: str,
     data: bytes,
     language: str | None = None,
+    hotwords: Sequence[str] = (),
 ) -> dict[str, Any]:
     api_key = str(cfg.get("api_key") or "").strip()
     if not api_key:
@@ -265,8 +456,12 @@ async def transcribe_audio_bytes(
     except ValueError:
         text_val = resp.text.strip()
 
+    normalized_text, corrections = normalize_hotwords(text_val, hotwords)
     return {
-        "text": text_val,
+        "text": normalized_text,
+        "raw_transcript": text_val,
+        "transcript": normalized_text,
+        "corrections": corrections,
         "model": model,
         "provider": provider,
         "duration_ms": duration_ms,

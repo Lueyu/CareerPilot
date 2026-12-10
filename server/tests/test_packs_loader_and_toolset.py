@@ -499,3 +499,155 @@ def test_five_core_skills_aliases_and_pack_prompt_composer(tmp_path: Path, monke
         assert "/repo:" in idx_prompt
     finally:
         reg.clear()
+
+
+def test_real_builtin_packs_include_twin_coaching_contract_assets_and_consulting_exhibit(
+    tmp_path: Path,
+) -> None:
+    from app.ai.packs import PackRegistry, PackValidationError
+    from app.ai.packs.schema import (
+        DeliveryHabitsFile,
+        DeliveryHabitSpec,
+        TwinCoachingContract,
+        VoiceMockAgendaBlock,
+        VoiceMockBlueprint,
+    )
+    from app.domains.assessment.exams import LiveExamQuestionSchema
+    from app.platform.security.chat_secret_guard import scrub_chat_secrets
+
+    assert TwinCoachingContract is not None
+    assert VoiceMockBlueprint is not None
+    assert VoiceMockAgendaBlock is not None
+    assert DeliveryHabitsFile is not None
+    assert DeliveryHabitSpec is not None
+
+    reg = PackRegistry()
+    loaded = reg.load_from_dir(REPO_ROOT / "packs")
+    assert len(loaded) >= 2
+
+    ai = reg.get_loaded("ai-engineering")
+    mc = reg.get_loaded("management-consulting")
+    assert ai is not None and mc is not None
+
+    # 1. ai-engineering twin_coaching + 5 habits + hotwords
+    assert ai.manifest.twin_coaching is not None
+    assert ai.manifest.twin_coaching.interviewer_reply_max_chars == 110
+    assert ai.manifest.twin_coaching.voice_mock_blueprint.supports_inline_exhibit is False
+    assert [b.id for b in ai.manifest.twin_coaching.voice_mock_blueprint.agenda_blocks] == [
+        "project_deep_dive",
+        "jd_calibration",
+        "tradeoff_failure",
+    ]
+    assert ai.delivery_habits is not None
+    assert len(ai.delivery_habits.habits) == 5
+    ai_habit_titles = [h.title_zh for h in ai.delivery_habits.habits]
+    assert ai_habit_titles == ["结论后置", "满口“我们”", "不谈代价", "有数据不报", "一被反问就改口"]
+    for hw in ("pgvector", "HNSW", "PreVote", "幂等", "KV-Cache", "ReAct", "MCP", "RAG", "BM25", "FastAPI"):
+        assert hw in ai.asr_hotwords
+
+    # 2. management-consulting twin_coaching + 5 habits + hotwords
+    assert mc.manifest.twin_coaching is not None
+    assert mc.manifest.twin_coaching.interviewer_reply_max_chars == 250
+    assert mc.manifest.twin_coaching.voice_mock_blueprint.supports_inline_exhibit is True
+    assert [(b.id, b.target_minutes) for b in mc.manifest.twin_coaching.voice_mock_blueprint.agenda_blocks] == [
+        ("pei_deep_dive", 10),
+        ("case_with_exhibit", 20),
+    ]
+    assert mc.delivery_habits is not None
+    assert len(mc.delivery_habits.habits) == 5
+    mc_habit_titles = [h.title_zh for h in mc.delivery_habits.habits]
+    assert mc_habit_titles == [
+        "无顶层结论",
+        "框架不 MECE 或套模板",
+        "心算不出声",
+        "PEI 混谈团队功劳",
+        "读图表缺 So What",
+    ]
+    for hw in ("MECE", "CAGR", "EBITDA", "Unit Economics", "坪效", "GTM", "SOP", "NPV", "ROI"):
+        assert hw in mc.asr_hotwords
+
+    # 3. Consulting starter_bank preserves 14 items & LiveExamQuestionSchema, and scored Cases carry pre-built Exhibit + answer_key
+    mc_starter = json.loads((REPO_ROOT / "packs" / "management-consulting" / "starter_bank.json").read_text(encoding="utf-8"))
+    questions = mc_starter["questions"]
+    assert len(questions) == 14
+    schema_fields = set(LiveExamQuestionSchema.model_fields.keys())
+    for q in questions:
+        LiveExamQuestionSchema.model_validate({k: v for k, v in q.items() if k in schema_fields})
+
+    exhibit_questions = [q for q in questions if q.get("exhibit") and q.get("answer_key")]
+    assert len(exhibit_questions) >= 2
+    by_code = {q.get("short_code"): q for q in questions}
+    q1 = by_code["MC-CASE-01"]
+    assert q1["exhibit"]["type"] in ("table", "chart")
+    assert len(q1["exhibit"]["columns"]) >= 3 and len(q1["exhibit"]["rows"]) >= 3
+    ak1 = q1["answer_key"]
+    assert ak1["base_net_profit_cny"] == 40000
+    assert ak1["current_net_profit_cny"] == 31200
+    assert round((ak1["current_net_profit_cny"] - ak1["base_net_profit_cny"]) / ak1["base_net_profit_cny"], 4) == -0.22
+
+    q2 = by_code["MC-CASE-02"]
+    assert q2["exhibit"]["type"] in ("table", "chart")
+    ak2 = q2["answer_key"]
+    assert ak2["tariff_saving_per_unit_wan"] == 4.2
+    assert ak2["breakeven_units"] == 5715
+
+    # 4. Secret scan clean across all files in packs/*/
+    for pack_file in (REPO_ROOT / "packs").rglob("*"):
+        if pack_file.is_file():
+            raw = pack_file.read_text(encoding="utf-8")
+            assert scrub_chat_secrets(raw).redacted is False, f"Secret detected in {pack_file}"
+
+    # 5. Fail-closed validation when twin_coaching files are missing or escape root
+    bad_dir = tmp_path / "bad_twin"
+    _write_pack_bundle(
+        bad_dir,
+        pack_id="bad-twin",
+        industry_key="tech_ai",
+        extra_manifest={
+            "twin_coaching": {
+                "primary_evidence_kinds": ["repository_observation"],
+                "delivery_habits_file": "coaching/missing_habits.json",
+                "asr_hotwords_file": "coaching/asr_hotwords.txt",
+                "interviewer_reply_max_chars": 110,
+                "voice_mock_blueprint": {
+                    "duration_options_minutes": [30],
+                    "default_duration_minutes": 30,
+                    "min_questions": 8,
+                    "per_question_probe_safety_cap": 6,
+                    "safety_max_turns": 30,
+                    "calibration_question_count": 2,
+                    "supports_inline_exhibit": False,
+                    "agenda_blocks": [{"id": "deep", "title_zh": "深挖", "target_minutes": 30}],
+                },
+            }
+        },
+    )
+    with pytest.raises(PackValidationError):
+        PackRegistry().load_from_dir(bad_dir)
+
+    traversal_dir = tmp_path / "bad_traversal"
+    _write_pack_bundle(
+        traversal_dir,
+        pack_id="bad-traversal",
+        industry_key="tech_ai",
+        extra_manifest={
+            "twin_coaching": {
+                "primary_evidence_kinds": ["repository_observation"],
+                "delivery_habits_file": "../escape.json",
+                "asr_hotwords_file": "coaching/asr_hotwords.txt",
+                "interviewer_reply_max_chars": 110,
+                "voice_mock_blueprint": {
+                    "duration_options_minutes": [30],
+                    "default_duration_minutes": 30,
+                    "min_questions": 8,
+                    "per_question_probe_safety_cap": 6,
+                    "safety_max_turns": 30,
+                    "calibration_question_count": 2,
+                    "supports_inline_exhibit": False,
+                    "agenda_blocks": [{"id": "deep", "title_zh": "深挖", "target_minutes": 30}],
+                },
+            }
+        },
+    )
+    with pytest.raises(PackValidationError):
+        PackRegistry().load_from_dir(traversal_dir)

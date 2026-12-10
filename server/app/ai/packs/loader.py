@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from app.ai.harness.contracts.specs import SkillIndexEntry
 from app.ai.packs.schema import (
+    DeliveryHabitsFile,
     LoadedPack,
     PackCompetenciesFile,
     PackGrillTree,
@@ -196,6 +197,62 @@ def load_pack_dir(pack_dir: Path) -> LoadedPack:
                 )
             skill_entries[skill_name] = entry
 
+    delivery_habits: DeliveryHabitsFile | None = None
+    asr_hotwords: tuple[str, ...] = ()
+    if manifest.twin_coaching is not None:
+        tc = manifest.twin_coaching
+        root_resolved = pack_dir.resolve()
+
+        def _resolve_coaching_file(rel: str) -> Path:
+            cand = (root_resolved / rel).resolve()
+            try:
+                cand.relative_to(root_resolved)
+            except ValueError as exc:
+                raise PackValidationError(
+                    f"Pack {manifest.id!r} twin_coaching path escapes bundle root: {rel!r}"
+                ) from exc
+            if not cand.is_file():
+                raise PackValidationError(
+                    f"Pack {manifest.id!r} twin_coaching missing file: {rel!r}"
+                )
+            return cand
+
+        habits_path = _resolve_coaching_file(tc.delivery_habits_file)
+        habits_raw = _read_json_file(habits_path, pack_label=manifest.id)
+        try:
+            delivery_habits = DeliveryHabitsFile.model_validate(habits_raw)
+        except ValidationError as exc:
+            raise PackValidationError(
+                f"Pack {manifest.id!r} invalid {tc.delivery_habits_file}: {exc}"
+            ) from exc
+
+        hotwords_path = _resolve_coaching_file(tc.asr_hotwords_file)
+        hotwords_raw = _read_clean_text(hotwords_path, pack_label=manifest.id)
+        parsed_words: list[str] = []
+        seen_words: set[str] = set()
+        for raw_line in hotwords_raw.splitlines():
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped not in seen_words:
+                seen_words.add(stripped)
+                parsed_words.append(stripped)
+        if not parsed_words:
+            raise PackValidationError(
+                f"Pack {manifest.id!r} {tc.asr_hotwords_file} must contain at least one hotword"
+            )
+        asr_hotwords = tuple(parsed_words)
+
+        if tc.voice_mock_blueprint.supports_inline_exhibit:
+            has_exhibit_case = any(
+                q.exhibit is not None and q.answer_key is not None
+                for q in starter_bank.questions
+            )
+            if not has_exhibit_case:
+                raise PackValidationError(
+                    f"Pack {manifest.id!r} sets supports_inline_exhibit=True but starter_bank.json lacks a scored Case question with exhibit and answer_key"
+                )
+
     return LoadedPack(
         manifest=manifest,
         root_dir=pack_dir.resolve(),
@@ -204,6 +261,8 @@ def load_pack_dir(pack_dir: Path) -> LoadedPack:
         grill_trees=tuple(trees_out),
         starter_bank=starter_bank,
         skills=skill_entries,
+        delivery_habits=delivery_habits,
+        asr_hotwords=asr_hotwords,
     )
 
 
