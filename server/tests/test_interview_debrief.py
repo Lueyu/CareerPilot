@@ -1,0 +1,263 @@
+"""TDD tests for W5-C2: Post-Interview Debrief (`interview_debrief`) & KnowledgeLink(`asked_in`)."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from app.ai.harness.tools import approve_tool_invocation
+from app.models import KnowledgeLink, LearningTask, MemoryItem, ProjectCard, Question, TelemetryEvent, ToolInvocation
+
+
+@pytest.mark.asyncio
+async def test_debrief_redaction_quick_notes_swap_speakers_three_color_audit_and_batch_commit(
+    db_session, test_workspace
+) -> None:
+    from app.domains.project import debrief_workflow as dw
+
+    # Seed verifiable workspace evidence: ProjectCard + MemoryItem
+    card = ProjectCard(
+        workspace_id=test_workspace.id,
+        card_id="rag-gateway-v2",
+        commit_sha="abc12345",
+        repo_name="agent-rag-gateway",
+        summary="基于 RRF 混合检索 + Cross-Encoder 重排将召回率从 68% 提升至 91%，P99 控制在 180ms。",
+        card_json={
+            "highlights": ["RRF 混合检索将 Recall@5 从 68% 提升到 91%", "通过语义缓存命中率 42% 降低 LLM 成本 35%"],
+            "tradeoffs": ["Cross-Encoder 精排增加 45ms P99 延迟，通过 top-30 截断与异步降级兜底"],
+        },
+        coverage_json={"architecture": 0.95},
+        answerability_score=0.92,
+        authorship_json={"author_pct": 85},
+        risks_json=[],
+        redaction_report={"clean": True},
+    )
+    mem = MemoryItem(
+        workspace_id=test_workspace.id,
+        mtype="ProjectDecision",
+        content="在 agent-rag-gateway 中采用 Small-to-Big 父子分块（256/1024 token）解决长文档上下文断裂。",
+        tier="long_term",
+        source="USER",
+        status=MemoryItem.STATUS_ACTIVE,
+    )
+    db_session.add_all([card, mem])
+    await db_session.commit()
+
+    ctx = SimpleNamespace(workspace_id=test_workspace.id, is_owner=True, is_demo=False, channel="web")
+
+    # 1. Raw secret MUST be rejected fail-closed (never persisted)
+    secret_res = await dw.run_debrief_action(
+        "import_transcript",
+        db_session,
+        ctx,
+        {
+            "entry_type": "transcript",
+            "transcript": "面试官：密钥是什么？\n我：sk-proj-1234567890abcdefghijklmnop",
+        },
+    )
+    assert secret_res["ok"] is False
+    assert secret_res["error_code"] == "RAW_SECRET_REJECTED"
+
+    # 2. Raw audio payload MUST be rejected (zero raw audio persisted)
+    audio_res = await dw.run_debrief_action(
+        "import_transcript",
+        db_session,
+        ctx,
+        {
+            "entry_type": "transcript",
+            "transcript": "面试官：请介绍项目。",
+            "raw_audio_bytes": "UklGRiQAAABXQVZF",
+        },
+    )
+    assert audio_res["ok"] is False
+    assert audio_res["error_code"] == "RAW_AUDIO_FORBIDDEN"
+
+    # 3. Quick notes > 180s MUST be rejected
+    long_note_res = await dw.run_debrief_action(
+        "import_transcript",
+        db_session,
+        ctx,
+        {
+            "entry_type": "quick_notes",
+            "quick_notes": [{"text": "面试官问了检索优化", "duration_seconds": 210}],
+        },
+    )
+    assert long_note_res["ok"] is False
+    assert long_note_res["error_code"] == "VOICE_QUICK_NOTE_TOO_LONG"
+
+    # 4. Valid Entry A redacted transcript import (with intentionally swapped speaker labels to test swap_speakers)
+    imported = await dw.run_debrief_action(
+        "import_transcript",
+        db_session,
+        ctx,
+        {
+            "entry_type": "transcript",
+            "company": "某头部AI公司",
+            "role": "AI Agent 工程师",
+            "round_label": "技术一面",
+            "transcript": (
+                "我：请介绍一下你在 agent-rag-gateway 项目里做了什么优化，以及遇到的取舍？\n"
+                "面试官：我们当时就加了个向量库做检索，效果还不错，其他细节记不清了。\n"
+                "我：那如果模型幻觉率太高怎么处理？\n"
+                "面试官：这题我当时卡住了，不太清楚怎么评测忠实度。"
+            ),
+        },
+    )
+    assert imported["ok"] is True
+    debrief_id = imported["debrief_id"]
+    assert len(imported["turns"]) == 4
+
+    # 5. Swap speakers -> candidate & interviewer roles flip cleanly
+    swapped = await dw.run_debrief_action("swap_speakers", db_session, ctx, {"debrief_id": debrief_id})
+    assert swapped["ok"] is True
+    assert swapped["turns"][0]["speaker"] == "interviewer"
+    assert swapped["turns"][1]["speaker"] == "candidate"
+    assert len(swapped["qa_items"]) == 2
+
+    # 6. Audit -> 3-color audit with verifiable evidence_links & 90s scripts on Missed Flex
+    audited = await dw.run_debrief_action("audit", db_session, ctx, {"debrief_id": debrief_id})
+    assert audited["ok"] is True
+    audit_items = audited["audit_items"]
+    colors = {it["color"] for it in audit_items}
+    assert "yellow" in colors  # Missed Flex (omitted RRF Recall@5=91%, P99=180ms, Small-to-Big)
+    assert "red" in colors     # Blindspot ("卡住了 / 不太清楚忠实度评测")
+    yellow_item = next(it for it in audit_items if it["color"] == "yellow")
+    assert len(yellow_item["evidence_links"]) >= 1
+    assert any(lnk["kind"] in ("project_card", "memory") for lnk in yellow_item["evidence_links"])
+    assert len(yellow_item["script_90s"].strip()) >= 20
+
+    # 7. User clicks "准" ("accurate") on Missed Flex -> TelemetryEvent("debrief.flex_feedback")
+    fb = await dw.run_debrief_action(
+        "feedback",
+        db_session,
+        ctx,
+        {"debrief_id": debrief_id, "item_id": yellow_item["id"], "rating": "accurate"},
+    )
+    assert fb["ok"] is True
+    ev_row = await db_session.scalar(
+        select(TelemetryEvent)
+        .where(TelemetryEvent.event == "debrief.flex_feedback")
+        .order_by(TelemetryEvent.id.desc())
+        .limit(1)
+    )
+    assert ev_row is not None and ev_row.props["rating"] == "accurate"
+
+    # 8. Commit -> creates ONE PolicyDecisionCard ToolInvocation (T2); non-web NEVER approves!
+    selected_ids = [it["id"] for it in audit_items]
+    commit_res = await dw.run_debrief_action(
+        "commit",
+        db_session,
+        ctx,
+        {
+            "debrief_id": debrief_id,
+            "selected_item_ids": selected_ids,
+            "company": "某头部AI公司",
+            "role": "AI Agent 工程师",
+            "round_label": "技术一面",
+        },
+    )
+    assert commit_res["ok"] is True
+    assert commit_res["status"] == "pending_approval"
+    inv_id = commit_res["invocation_id"]
+
+    # MCP channel cannot approve T2
+    with pytest.raises(HTTPException) as exc_mcp:
+        await approve_tool_invocation(db_session, test_workspace.id, inv_id, channel="mcp", is_owner=True)
+    assert exc_mcp.value.status_code == 403
+
+    # Web channel approves -> Question bank + KnowledgeLink(relation="asked_in") + LearningTask RETEST!
+    approved = await approve_tool_invocation(db_session, test_workspace.id, inv_id, channel="web", is_owner=True)
+    assert approved["status"] == ToolInvocation.STATUS_EXECUTED
+
+    questions = (
+        await db_session.scalars(
+            select(Question).where(
+                Question.workspace_id == test_workspace.id,
+                Question.company == "某头部AI公司",
+            )
+        )
+    ).all()
+    assert len(questions) >= 2
+    assert any("技术一面" in (q.tags or []) for q in questions)
+
+    links = (
+        await db_session.scalars(
+            select(KnowledgeLink).where(
+                KnowledgeLink.workspace_id == test_workspace.id,
+                KnowledgeLink.relation == "asked_in",
+            )
+        )
+    ).all()
+    assert len(links) >= 1
+    assert any(lnk.src_kind == "question" for lnk in links)
+
+    retests = (
+        await db_session.scalars(
+            select(LearningTask).where(
+                LearningTask.workspace_id == test_workspace.id,
+                LearningTask.kind == LearningTask.KIND_RETEST,
+            )
+        )
+    ).all()
+    assert len(retests) >= 3  # 1, 3, 7d RETEST chain
+
+
+@pytest.mark.asyncio
+async def test_debrief_entry_c_voice_quick_notes(db_session, test_workspace) -> None:
+    from app.domains.project import debrief_workflow as dw
+
+    ctx = SimpleNamespace(workspace_id=test_workspace.id, is_owner=True, is_demo=False, channel="web")
+    res = await dw.run_debrief_action(
+        "import_transcript",
+        db_session,
+        ctx,
+        {
+            "entry_type": "quick_notes",
+            "company": "咨询精品所",
+            "role": "管理咨询顾问",
+            "round_label": "Case 面",
+            "quick_notes": [
+                {"text": "面试官问华东现制茶饮单店利润为什么下降 22%，我先按堂食和外卖拆了客单价。", "duration_seconds": 95},
+                {"text": "后面追问如果补贴收缩后老客复购怎么稳住，我只说了发券，没讲具体 ROI。", "duration_seconds": 80},
+            ],
+        },
+    )
+    assert res["ok"] is True
+    assert res["entry_type"] == "quick_notes"
+    assert len(res["qa_items"]) >= 1
+
+
+@pytest.mark.asyncio
+async def test_debrief_api_router_and_demo_guard(db_session, test_workspace) -> None:
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from app.api.deps import get_workspace
+    from app.api.v1.debrief import router as debrief_router
+    from app.db import get_session
+    from app.models import Workspace
+
+    app = FastAPI()
+    app.include_router(debrief_router, prefix="/api/v1")
+    app.dependency_overrides[get_workspace] = lambda: test_workspace
+    app.dependency_overrides[get_session] = lambda: db_session
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        imp = await client.post(
+            "/api/v1/debrief/import",
+            json={"entry_type": "transcript", "transcript": "面试官：请介绍高并发设计\n我：使用异步队列与限流熔断"},
+        )
+        assert imp.status_code == 200 and imp.json()["ok"] is True
+        did = imp.json()["debrief_id"]
+
+        aud = await client.post(f"/api/v1/debrief/{did}/audit")
+        assert aud.status_code == 200 and len(aud.json()["audit_items"]) == 1
+
+        demo_ws = Workspace(slug="demo-debrief", name="Demo", is_demo=True, industry_key="ai_engineering", pack_id="ai-engineering")
+        db_session.add(demo_ws)
+        await db_session.flush()
+        app.dependency_overrides[get_workspace] = lambda: demo_ws
+        blocked = await client.post("/api/v1/debrief/import", json={"entry_type": "transcript", "transcript": "test"})
+        assert blocked.status_code == 403

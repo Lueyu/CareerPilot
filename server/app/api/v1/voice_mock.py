@@ -1,0 +1,165 @@
+"""REST API endpoints for M2 Elastic 30-Min Voice Mock & Battle Report."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_workspace, get_workspace_principal
+from app.db import get_session
+from app.domains.study.voice_mock_workflow import (
+    build_retest_batch_proposal,
+    build_voice_mock_battle_report,
+    run_voice_mock_action,
+)
+from app.models import Exam, StudySession, Workspace
+
+Db = Annotated[AsyncSession, Depends(get_session)]
+Owner = Annotated[Workspace, Depends(get_workspace)]
+
+router = APIRouter(prefix="/voice-mock", tags=["voice-mock"])
+
+
+def _build_ctx(ws: Workspace) -> SimpleNamespace:
+    principal = getattr(ws, "_auth_principal", None)
+    is_owner = bool(principal.is_owner) if principal is not None else bool(ws.owner_account_id is None)
+    return SimpleNamespace(
+        workspace_id=ws.id,
+        is_owner=is_owner,
+        is_demo=bool(ws.is_demo or ws.slug == "demo"),
+        channel="web",
+        pack_id=getattr(ws, "pack_id", None),
+        account_tier=getattr(principal, "account_tier", "standard") if principal is not None else "standard",
+    )
+
+
+def _guard_mutating(ws: Workspace) -> None:
+    if ws.is_demo or ws.slug == "demo":
+        raise HTTPException(status_code=403, detail="演示工作区仅支持只读浏览。")
+
+
+class VoiceMockStartBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    session_id: int | None = None
+    duration_minutes: int | None = Field(default=None, ge=10, le=60)
+    pressure: Literal["gentle", "normal", "realistic"] = "normal"
+    fast_8q: bool = False
+    calibration_question_count: int | None = Field(default=None, ge=0, le=5)
+
+
+class VoiceMockTurnBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    transcript: str = Field(default="", max_length=12000)
+    raw_transcript: str = Field(default="", max_length=12000)
+    corrections: list[dict[str, Any]] = Field(default_factory=list)
+    elapsed_seconds: float = Field(default=0.0, ge=0.0)
+    asr_seconds: float = Field(default=0.0, ge=0.0)
+    tts_chars: int = Field(default=0, ge=0)
+
+
+class VoiceMockPauseBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    elapsed_seconds: float = Field(default=0.0, ge=0.0)
+
+
+class VoiceMockConfirmBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmations: list[dict[str, Any]] = Field(default_factory=list)
+
+
+async def _dispatch_with_http_errors(action: str, session: AsyncSession, ws: Workspace, payload: dict[str, Any]) -> dict[str, Any]:
+    _guard_mutating(ws)
+    try:
+        res = await run_voice_mock_action(action, session, _build_ctx(ws), payload)
+        await session.commit()
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/start")
+async def start_voice_mock(body: VoiceMockStartBody, ws: Owner, session: Db) -> dict[str, Any]:
+    return await _dispatch_with_http_errors("start", session, ws, body.model_dump())
+
+
+@router.post("/{session_id}/turn")
+async def voice_mock_turn(session_id: int, body: VoiceMockTurnBody, ws: Owner, session: Db) -> dict[str, Any]:
+    return await _dispatch_with_http_errors("turn", session, ws, {"session_id": session_id, **body.model_dump()})
+
+
+@router.post("/{session_id}/stuck")
+async def voice_mock_stuck(session_id: int, ws: Owner, session: Db) -> dict[str, Any]:
+    return await _dispatch_with_http_errors("stuck", session, ws, {"session_id": session_id})
+
+
+@router.post("/{session_id}/extend")
+async def voice_mock_extend(session_id: int, ws: Owner, session: Db) -> dict[str, Any]:
+    return await _dispatch_with_http_errors("extend", session, ws, {"session_id": session_id})
+
+
+@router.post("/{session_id}/pause")
+async def voice_mock_pause(session_id: int, ws: Owner, session: Db, body: VoiceMockPauseBody | None = None) -> dict[str, Any]:
+    return await _dispatch_with_http_errors(
+        "pause", session, ws, {"session_id": session_id, "elapsed_seconds": body.elapsed_seconds if body else 0.0}
+    )
+
+
+@router.post("/{session_id}/resume")
+async def voice_mock_resume(session_id: int, ws: Owner, session: Db) -> dict[str, Any]:
+    return await _dispatch_with_http_errors("resume", session, ws, {"session_id": session_id})
+
+
+@router.post("/{session_id}/finish")
+async def voice_mock_finish(session_id: int, ws: Owner, session: Db) -> dict[str, Any]:
+    return await _dispatch_with_http_errors("finish", session, ws, {"session_id": session_id})
+
+
+@router.post("/{session_id}/confirm-transcript")
+async def voice_mock_confirm_transcript(
+    session_id: int, body: VoiceMockConfirmBody, ws: Owner, session: Db
+) -> dict[str, Any]:
+    return await _dispatch_with_http_errors(
+        "confirm_transcript", session, ws, {"session_id": session_id, "confirmations": body.confirmations}
+    )
+
+
+@router.get("/{session_id}/status")
+async def voice_mock_status(session_id: int, ws: Owner, session: Db) -> dict[str, Any]:
+    try:
+        return await run_voice_mock_action("status", session, _build_ctx(ws), {"session_id": session_id})
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/{session_id}/report")
+async def voice_mock_report(session_id: int, ws: Owner, session: Db) -> dict[str, Any]:
+    sess_row = await session.get(StudySession, session_id)
+    if sess_row is None or sess_row.workspace_id != ws.id:
+        raise HTTPException(status_code=404, detail="Voice mock session not found")
+    vm = (sess_row.context or {}).get("voice_mock") or {}
+    if isinstance(vm.get("battle_report"), dict):
+        return {"ok": True, "battle_report": vm["battle_report"]}
+    exam_row = await session.get(Exam, int(vm.get("exam_id") or 0))
+    if exam_row is None or exam_row.workspace_id != ws.id:
+        raise HTTPException(status_code=404, detail="Linked voice mock exam not found")
+    report = await build_voice_mock_battle_report(session, ws, sess_row, exam_row)
+    return {"ok": True, "battle_report": report}
+
+
+@router.post("/{session_id}/retest-batch")
+async def voice_mock_retest_batch(session_id: int, ws: Owner, session: Db) -> dict[str, Any]:
+    _guard_mutating(ws)
+    sess_row = await session.get(StudySession, session_id)
+    if sess_row is None or sess_row.workspace_id != ws.id:
+        raise HTTPException(status_code=404, detail="Voice mock session not found")
+    vm = (sess_row.context or {}).get("voice_mock") or {}
+    exam_row = await session.get(Exam, int(vm.get("exam_id") or 0))
+    if exam_row is None or exam_row.workspace_id != ws.id:
+        raise HTTPException(status_code=404, detail="Linked voice mock exam not found")
+    report = vm.get("battle_report") or await build_voice_mock_battle_report(session, ws, sess_row, exam_row)
+    proposal = report.get("retest_batch_proposal") or await build_retest_batch_proposal(session, _build_ctx(ws), sess_row, exam_row, report)
+    await session.commit()
+    return {"ok": True, "retest_batch_proposal": proposal}

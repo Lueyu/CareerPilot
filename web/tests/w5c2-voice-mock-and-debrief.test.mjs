@@ -1,0 +1,372 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createElement as h } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { act, create } from "react-test-renderer";
+
+import { api } from "../src/api/client.ts";
+import { setLocale } from "../src/i18n.ts";
+import { DebriefPanel } from "../src/interview/chat/DebriefPanel.tsx";
+import { VoiceCallPod } from "../src/interview/voice/VoiceCallPod.tsx";
+
+function textOf(node) {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join(" ");
+  if (typeof node === "object" && "children" in node && node.children) {
+    return textOf(node.children);
+  }
+  return "";
+}
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+    clear: () => map.clear(),
+  };
+}
+
+function setupBrowserEnv(t) {
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    localStorage: globalThis.localStorage,
+    sessionStorage: globalThis.sessionStorage,
+    Audio: globalThis.Audio,
+    AudioContext: globalThis.AudioContext,
+    SpeechSynthesisUtterance: globalThis.SpeechSynthesisUtterance,
+    fetch: globalThis.fetch,
+  };
+  const ls = createMemoryStorage();
+  const ss = createMemoryStorage();
+  const win = Object.assign(new EventTarget(), {
+    localStorage: ls,
+    sessionStorage: ss,
+    innerWidth: 390,
+    innerHeight: 844,
+    location: { origin: "http://localhost:5173", pathname: "/chat", search: "", assign() {} },
+    navigator: { language: "zh-CN", languages: ["zh-CN"] },
+    speechSynthesis: { speak(u) { setTimeout(() => u.onend?.(), 2); }, cancel() {} },
+    AudioContext: class {
+      state = "suspended";
+      async resume() { this.state = "running"; }
+      createBuffer() { return {}; }
+      createBufferSource() { return { buffer: null, connect() {}, start() {} }; }
+    },
+    Audio: class {
+      paused = true;
+      async play() { this.paused = false; setTimeout(() => this.onended?.(), 5); }
+      pause() { this.paused = true; }
+    },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+  });
+  globalThis.window = win;
+  globalThis.document = {
+    documentElement: { dataset: {}, style: {}, lang: "zh-CN" },
+    body: { style: {}, dataset: {} },
+    visibilityState: "visible",
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector: () => null,
+  };
+  globalThis.localStorage = ls;
+  globalThis.sessionStorage = ss;
+  globalThis.Audio = win.Audio;
+  globalThis.AudioContext = win.AudioContext;
+  globalThis.SpeechSynthesisUtterance = class { constructor(txt) { this.text = txt; } };
+  globalThis.fetch = async () => new Response(new Uint8Array([0xff, 0xfb]), { status: 200, headers: { "content-type": "audio/mpeg" } });
+
+  t.after(() => {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete globalThis[k];
+      else globalThis[k] = v;
+    }
+  });
+}
+
+test("VoiceCallPod managed voice_mock flow handles start, extend +10m, stuck, finish -> transcript confirm -> battle report with cost & PolicyDecisionCard", async (t) => {
+  setupBrowserEnv(t);
+  setLocale("zh-CN");
+  const apiCalls = [];
+
+  t.mock.method(api, "post", async (path, body) => {
+    apiCalls.push({ path, body });
+    if (path === "/voice-mock/start") {
+      return {
+        ok: true,
+        session_id: 301,
+        exam_id: 401,
+        duration_minutes: 30,
+        interviewer_text: "请先拆解华东单店净利润下降 22% 的原因。",
+        exhibit: {
+          type: "table",
+          title: "Exhibit 1：单店盈亏表",
+          columns: ["指标", "本期"],
+          rows: [["单店净利", "31,200 元"]],
+        },
+      };
+    }
+    if (path === "/voice-mock/301/extend") {
+      return { ok: true, duration_minutes: 40 };
+    }
+    if (path === "/voice-mock/301/stuck") {
+      return { ok: true, assisted: true, hint: "先看堂食与外卖的实收客单价与佣金差异。" };
+    }
+    if (path === "/voice-mock/301/finish") {
+      return {
+        ok: true,
+        status: "SUBMITTED",
+        calibration_questions: [
+          {
+            order_no: 1,
+            title: "标尺 Case 1",
+            raw_transcript: "外卖占比提升拉低了毛利",
+            transcript: "外卖占比提升拉低了毛利率",
+            corrections: [{ raw: "毛利", replaced: "毛利率", hotword: "毛利率" }],
+            assisted: true,
+          },
+        ],
+      };
+    }
+    if (path === "/voice-mock/301/confirm-transcript") {
+      return {
+        ok: true,
+        status: "COMPLETED",
+        battle_report: {
+          exam_id: 401,
+          session_id: 301,
+          jd_match: { score_pct: 78, summary: "结构拆解扎实，定量边界待加强" },
+          block_breakdown: [{ block_id: "case_with_exhibit", title: "Case 推演", turns: 4 }],
+          calibration_results: [{ order_no: 1, title: "标尺 Case 1", assisted: true, score: 4.0, max_points: 5.0, verdict: "CORRECT" }],
+          habit_hits: [{ habit_id: "no_top_down_conclusion", title_zh: "无顶层结论", quote: "我们来看一下表格" }],
+          scripts_90s: [{ title: "90秒结构化嘴替", script: "结论：先缩减高佣金外卖满减..." }],
+          cost_summary: { total_cost_cny: 0.14, llm_cost_cny: 0.11, asr_cost_cny: 0.02, tts_cost_cny: 0.01 },
+          retest_batch_proposal: {
+            invocation_id: 901,
+            tool_name: "voice_mock_retest_batch",
+            side_effect_level: "PROPOSAL_WRITE",
+            idempotency_key: "vm-retest-301",
+            status: "PENDING_APPROVAL",
+            risk_tier: "T2",
+            title: "批量排入 1/3/7 天复测任务",
+            summary: "将本次薄弱项排入 RETEST 计划",
+            diff_fields: [{ label: "1/3/7d RETEST", before: "无", after: "3 条复测任务" }],
+            revision: 1,
+          },
+        },
+      };
+    }
+    return { ok: true };
+  });
+
+  let view;
+  try {
+    await act(async () => {
+      view = create(
+        h(
+          MemoryRouter,
+          null,
+          h(VoiceCallPod, {
+            voiceMockEnabled: true,
+            packId: "management-consulting",
+            pressure: "normal",
+          }),
+        ),
+      );
+    });
+
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "voice-pod-start-btn" }).props.onClick();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.ok(apiCalls.some((c) => c.path === "/voice-mock/start"));
+    assert.ok(view.root.findByProps({ "data-testid": "voice-pod-exhibit-card" }));
+
+    // Extend +10 min
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "voice-pod-extend-btn" }).props.onClick();
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.ok(apiCalls.some((c) => c.path === "/voice-mock/301/extend"));
+
+    // Stuck
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "voice-pod-stuck-btn" }).props.onClick();
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.ok(apiCalls.some((c) => c.path === "/voice-mock/301/stuck"));
+
+    // Finish -> Confirm Transcript UI -> Submit -> Battle Report w/ cost & PolicyDecisionCard
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "voice-pod-finish-btn" }).props.onClick();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.ok(view.root.findByProps({ "data-testid": "voice-pod-confirm-panel" }));
+
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "voice-pod-confirm-submit-btn" }).props.onClick();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.ok(apiCalls.some((c) => c.path === "/voice-mock/301/confirm-transcript"));
+    const reportEl = view.root.findByProps({ "data-testid": "voice-pod-battle-report" });
+    assert.match(textOf(reportEl), /0\.14/);
+    assert.ok(view.root.findByProps({ "data-testid": "voice-pod-cost-summary" }));
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
+
+test("DebriefPanel shows compliance disclaimer, redacts via PrivacyRedactionModal before upload, swaps speakers, audits 3 colors, records feedback, and renders PolicyDecisionCard", async (t) => {
+  setupBrowserEnv(t);
+  setLocale("zh-CN");
+  const apiCalls = [];
+
+  t.mock.method(api, "post", async (path, body) => {
+    apiCalls.push({ path, body });
+    if (path === "/debrief/import") {
+      return {
+        ok: true,
+        debrief_id: 701,
+        entry_type: "transcript",
+        turns: [
+          { turn_index: 0, speaker: "interviewer", text: "请介绍某客户企业A的项目" },
+          { turn_index: 1, speaker: "candidate", text: "我们优化了检索" },
+        ],
+        qa_items: [
+          { id: "qa-1", question: "请介绍某客户企业A的项目", answer: "我们优化了检索", followups: [] },
+        ],
+      };
+    }
+    if (path === "/debrief/701/swap-speakers") {
+      return {
+        ok: true,
+        debrief_id: 701,
+        turns: [
+          { turn_index: 0, speaker: "candidate", text: "请介绍某客户企业A的项目" },
+          { turn_index: 1, speaker: "interviewer", text: "我们优化了检索" },
+        ],
+        qa_items: [
+          { id: "qa-1", question: "我们优化了检索", answer: "请介绍某客户企业A的项目", followups: [] },
+        ],
+      };
+    }
+    if (path === "/debrief/701/audit") {
+      return {
+        ok: true,
+        debrief_id: 701,
+        audit_items: [
+          {
+            id: "qa-1",
+            color: "yellow",
+            status: "missed_flex",
+            question: "请介绍项目",
+            answer: "我们优化了检索",
+            reason: "未提及实测召回率 91%",
+            evidence_links: [{ kind: "project_card", id: 1, ref: "project_card:rag-v2", title: "rag-v2", excerpt: "Recall@5 91%" }],
+            script_90s: "90秒嘴替：在 rag-v2 中通过 RRF 将召回提升到 91%...",
+            feedback: null,
+          },
+        ],
+      };
+    }
+    if (path === "/debrief/701/feedback") {
+      return { ok: true, item_id: "qa-1", rating: body.rating };
+    }
+    if (path === "/debrief/701/commit") {
+      return {
+        ok: true,
+        status: "pending_approval",
+        invocation_id: 808,
+        tool_name: "debrief_batch_commit",
+        side_effect_level: "PROPOSAL_WRITE",
+        idempotency_key: "debrief-701",
+        risk_tier: "T2",
+        title: "批量入库真题与排入 RETEST",
+        summary: "保存 1 道面经真题并写入 asked_in 关联",
+        diff_fields: [{ label: "面经入库", before: "0", after: "1 题 + asked_in + RETEST" }],
+        revision: 1,
+      };
+    }
+    return { ok: true };
+  });
+
+  let view;
+  try {
+    await act(async () => {
+      view = create(
+        h(MemoryRouter, null, h(DebriefPanel, { sessionId: 50 })),
+      );
+    });
+
+    // 1. Compliance banner must be present
+    const banner = view.root.findByProps({ "data-testid": "debrief-compliance-banner" });
+    assert.match(textOf(banner), /当地法律/);
+
+    // 2. Paste transcript containing sensitive company name -> open PrivacyRedactionModal BEFORE server upload
+    const textarea = view.root.findByProps({ "data-testid": "debrief-transcript-input" });
+    await act(async () => {
+      textarea.props.onChange({
+        target: { value: "面试官：请介绍星辰科技有限公司的项目\n我：我们优化了检索" },
+      });
+    });
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "debrief-open-redaction-btn" }).props.onClick();
+    });
+    const modal = view.root.findByProps({ "data-testid": "privacy-redaction-modal" });
+    assert.ok(modal);
+
+    // Add redaction rule & confirm -> server MUST NOT receive "星辰科技有限公司"
+    const findInput = view.root.findByProps({ "data-testid": "privacy-rule-find-0" });
+    const replaceInput = view.root.findByProps({ "data-testid": "privacy-rule-replace-0" });
+    await act(async () => {
+      findInput.props.onChange({ target: { value: "星辰科技有限公司" } });
+      replaceInput.props.onChange({ target: { value: "某客户企业A" } });
+    });
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "privacy-redaction-confirm" }).props.onClick();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const importCall = apiCalls.find((c) => c.path === "/debrief/import");
+    assert.ok(importCall);
+    assert.ok(!importCall.body.transcript.includes("星辰科技有限公司"));
+    assert.ok(importCall.body.transcript.includes("某客户企业A"));
+
+    // 3. Swap speakers
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "debrief-swap-speakers-btn" }).props.onClick();
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.ok(apiCalls.some((c) => c.path === "/debrief/701/swap-speakers"));
+
+    // 4. Run 3-color audit -> Missed Flex + evidence link + "准/不准" feedback
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "debrief-run-audit-btn" }).props.onClick();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const auditCard = view.root.findByProps({ "data-testid": "debrief-audit-item-qa-1" });
+    assert.match(textOf(auditCard), /91%/);
+
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "debrief-feedback-accurate-qa-1" }).props.onClick();
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.ok(apiCalls.some((c) => c.path === "/debrief/701/feedback" && c.body.rating === "accurate"));
+
+    // 5. Commit -> renders PolicyDecisionCard
+    await act(async () => {
+      view.root.findByProps({ "data-testid": "debrief-commit-btn" }).props.onClick();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.ok(apiCalls.some((c) => c.path === "/debrief/701/commit"));
+    assert.ok(view.root.findByProps({ "data-testid": "debrief-policy-card" }));
+  } finally {
+    if (view) await act(async () => view.unmount());
+  }
+});
