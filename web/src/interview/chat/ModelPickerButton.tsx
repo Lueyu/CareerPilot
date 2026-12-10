@@ -264,8 +264,8 @@ export function ModelPickerButton({
           : undefined;
 
       const picked =
-        findModel(savedId) ||
         findModel(sessionModelId) ||
+        findModel(savedId) ||
         (sessionId !== undefined && !sessionModelId ? findModel(selectedModelRef.current?.id) : undefined) ||
         findModel(defaultId) ||
         resolvedList[0];
