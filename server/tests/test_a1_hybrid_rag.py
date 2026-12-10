@@ -11,7 +11,8 @@ from acceptance.rag_ablation_a1 import run_four_stage_ablation_in_session
 from app.models import Question, SearchChunk, StudyNote, StudyNoteVersion, StudySession, Workspace
 from app.ai.rag import chunk_markdown_document, chunk_source_line_ranges, search_bank_paginated, sync_workspace_library_chunks
 from app.ai.rag.providers import reset_default_rag_providers
-from app.domains.project.autopilot import StageError, _split_source
+from app.domains.project.sources import _ensure_codekit; _ensure_codekit()
+from codekit.autopilot import StageError, _split_source
 from app.domains.study.context_snapshot import library_sources
 
 

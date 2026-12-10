@@ -9,14 +9,14 @@ from dataclasses import replace
 import httpx
 import pytest
 
-from app.platform.i18n.core import message
-from app.ai.llm.adapter import LLMCallResult
+from codekit.autopilot.i18n import _LANGUAGE_FOOTER
+from codekit.autopilot import LLMCallResult
 
 SHA = 'a' * 40
 
 
 def engine():
-    name = 'app.domains.project.autopilot'
+    name = 'codekit.autopilot'
     assert importlib.util.find_spec(name), 'Autopilot requires a resumable stage graph'
     return importlib.import_module(name)
 
@@ -58,7 +58,7 @@ async def fixture_pipeline(monkeypatch, count=24):
         elif task == 'verify_cross_module':
             response = {'observations': [{'text': 'The listed modules expose code entry points.', 'claim_ids': [value['claims'][0]['id']]}], 'conflicts': [], 'unknowns': []}
         elif task == 'explain_project_section':
-            prose = 'See the citations for the entry point and its behavior.' if message('language', 'en') in system else '项目提供源码中的处理入口，具体行为见引用。'
+            prose = 'See the citations for the entry point and its behavior.' if _LANGUAGE_FOOTER['en'] in system else '项目提供源码中的处理入口，具体行为见引用。'
             response = {'paragraphs': [{'text': prose, 'claim_ids': [value['claims'][0]['id']]}], 'unknowns': []}
         elif task == 'extract_memory_candidates':
             response = {'candidates': [{'fact_key': 'entry', 'kind': 'architecture', 'content': '项目包含代码入口。', 'claim_ids': [value['claims'][0]['id']], 'fact_type': 'CODE_OBSERVED'}]}
@@ -143,7 +143,7 @@ async def test_project_model_requests_use_one_language_and_preserve_source(monke
     for task, (system, _) in prompts.items():
         if language == 'en':
             assert not re.search(r'[\u3400-\u9fff]', system), task
-        assert message('language', language) in system
+        assert _LANGUAGE_FOOTER[language or 'zh-CN'] in system
     repair = prompts['analyze_change_impact'][1]['repair_request']
     assert repair['previous_validation_error'] == 'ORIGINAL_VALIDATION_ERROR'
     if language == 'en':
@@ -230,7 +230,7 @@ async def test_invalid_source_version_or_outside_chunk_line_is_rejected(monkeypa
 
 @pytest.mark.asyncio
 async def test_adapter_adds_safe_metadata_without_changing_legacy_return(monkeypatch):
-    from app.ai.llm.adapter import AgentAdapter, prompt_messages
+    from codekit.autopilot import AgentAdapter, prompt_messages
     original = httpx.AsyncClient
     responses = [httpx.Response(200, json={'choices': [{'message': {'content': '{"x":1}'}, 'finish_reason': 'length'}]}, headers={'x-request-id': 'request-1'}),
                  httpx.Response(429, text='private response body', headers={'retry-after': '9', 'x-request-id': 'request-2'})]
@@ -264,7 +264,7 @@ async def test_incremental_reuses_unaffected_module_with_original_source_version
     async def separate(self, messages, *, cfg=None, **kwargs):
         system, user = messages[0]['content'], messages[1]['content']
         value = json.loads(user)
-        english = message('language', 'en') in system
+        english = _LANGUAGE_FOOTER['en'] in system
         if value['task'] == 'plan_modules':
             return LLMCallResult(ok=True, content=json.dumps({'modules': [{'name': e['path'], 'purpose': 'Inspect module' if english else '检查模块', 'paths': [e['path']]} for e in value['entries']]}))
         response = await original_chat(self, messages, cfg=cfg, **kwargs)
@@ -766,4 +766,3 @@ async def test_project_auto_repair_and_missing_profile(monkeypatch, task, repair
     _, _, meta = await api._ask(task, {}, api.CandidateResponse, rt)
     assert (meta['requested_tier'], meta['tier'], meta['routing_policy']) == (preferred, served, 'project-stage-v2')
 
-pytestmark = pytest.mark.usefixtures("mock_private_billing")

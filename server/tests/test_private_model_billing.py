@@ -353,7 +353,7 @@ async def test_each_fallback_and_repair_has_distinct_real_reservation(metered):
 
 @pytest.mark.asyncio
 async def test_legacy_empty_project_budget_merges_enforced_fields(metered):
-    from app.domains.project.autopilot.config import DEFAULT_BUDGET, SOURCE_NOTICE, settings_for
+    from app.domains.project.runtime_cfg import DEFAULT_BUDGET, SOURCE_NOTICE, settings_for
     async with metered.factory() as db:
         db.add(AppSetting(key=f"project-autopilot:{metered.scope.workspace_id}", value={"budget": {}}))
         await db.commit()
@@ -437,7 +437,8 @@ async def test_paid_service_paths_reach_real_gate_with_trusted_scope(metered, mo
     from app.domains.bank import answer_gen
     from app.domains.bank import rewrite as interview_rewrite
     from app.domains.podcast import content as podcast_content
-    from app.domains.project import autopilot as project_autopilot_engine
+    from app.domains.project.sources import _ensure_codekit; _ensure_codekit()
+    from codekit import autopilot as project_autopilot_engine
     from app.domains.project import deep_analysis as project_deep_analysis
     from app.domains.bank import question_generation
     from app.ai.eval import rubric_judge as llm_judge
@@ -491,6 +492,9 @@ async def test_paid_service_paths_reach_real_gate_with_trusted_scope(metered, mo
             elif path == "project_analysis":
                 await project_deep_analysis._ask_model(CONFIG, "synthetic", "synthetic instruction", {}, [], scope)
             elif path == "autopilot":
+                from codekit.autopilot import model_client as _mc
+                monkeypatch.setattr(project_autopilot_engine, "AgentAdapter", AgentAdapter)
+                monkeypatch.setattr(_mc, "BillingScope", billing.BillingScope)
                 runtime = project_autopilot_engine.RuntimeContext(scope.workspace_id, 12, CONFIG, {})
                 await project_autopilot_engine._ask("plan_modules", {}, project_autopilot_engine.PlanResponse, runtime)
         except Exception as exc:
@@ -622,7 +626,11 @@ async def test_slow_real_billing_admission_does_not_consume_provider_first_conte
 async def test_autopilot_settlement_failure_retains_started_request_usage_and_billing_id(metered, monkeypatch):
     from sqlalchemy.exc import OperationalError
 
-    from app.domains.project import autopilot as engine
+    from app.domains.project.sources import _ensure_codekit; _ensure_codekit()
+    from codekit import autopilot as engine
+    from codekit.autopilot import model_client as _mc
+    monkeypatch.setattr(engine, "AgentAdapter", AgentAdapter)
+    monkeypatch.setattr(_mc, "BillingScope", billing.BillingScope)
     class Unavailable:
         def begin(self): raise OperationalError("synthetic", {}, Exception("synthetic"))
     def handler(request):

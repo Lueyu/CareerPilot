@@ -6,15 +6,18 @@ from sqlalchemy import or_, select, text
 
 from app.platform.i18n.generation import saved_language
 from app.models import Project, ProjectAnalysis
-from app.domains.project.autopilot.config import model_fingerprint, runtime_config, settings_for
-from app.domains.project.autopilot.sources import probe_repository
 from app.domains.project.context import project_kind
 from app.domains.project.jobs import OPEN, enqueue, utcnow
+from app.domains.project.runtime_cfg import model_fingerprint, runtime_config, settings_for
+from app.domains.project.sources import _ensure_codekit
+
+_ensure_codekit()
+from codekit.autopilot.sources import probe_repository
 
 
 def versions():
-    from app.domains.project.autopilot import PIPELINE_VERSION, PROMPT_BUNDLE_VERSION
-    return PIPELINE_VERSION,PROMPT_BUNDLE_VERSION
+    from codekit.autopilot import PIPELINE_VERSION, PROMPT_BUNDLE_VERSION
+    return PIPELINE_VERSION, PROMPT_BUNDLE_VERSION
 
 async def check_project(session,project_id,workspace_id,now=None):
     now=now or utcnow()
@@ -43,7 +46,7 @@ async def check_project(session,project_id,workspace_id,now=None):
     project.branch=head['branch']
     baseline=await session.get(ProjectAnalysis,project.latest_valid_analysis_id) if project.latest_valid_analysis_id else None
     pipeline,prompt=versions();fp=model_fingerprint(config)
-    from app.domains.project.autopilot import SAFETY_POLICY_VERSION, SCHEMA_VERSION
+    from codekit.autopilot import SAFETY_POLICY_VERSION, SCHEMA_VERSION
     provenance=((baseline.snapshot or {}).get('provenance') or {}) if baseline else {}
     # The card-layout release adds optional evidence fields and Auto routing.
     # Updating the app alone should not launch a paid rescan of unchanged v2 reports.
@@ -74,22 +77,11 @@ async def check_project(session,project_id,workspace_id,now=None):
     await session.commit()
     return {'status':run.status,'run_id':run.id}
 
-async def tick(factory,limit=10):
+async def tick(factory, limit=10):
+    """Server no longer polls remote GitHub/GitCode repos directly; local devices push ProjectCard updates."""
     from app.platform.runtime.recovery_control import require_normal
-    now=utcnow()
+
+    _ = limit
     async with factory() as session:
         await require_normal(session)
-        # Claim a due check with a persisted short reservation. Multiple workers
-        # don't all poll the same repo, and a crashed check becomes due again.
-        rows=(await session.scalars(select(Project).where(Project.archived_at.is_(None),
-            or_(Project.next_check_at.is_(None),Project.next_check_at<=now)).order_by(Project.id)
-            .limit(limit).with_for_update(skip_locked=True))).all()
-        ids=[]
-        for p in rows:
-            s=await settings_for(session,p.workspace_id)
-            p.next_check_at=now+timedelta(minutes=5)
-            if s['enabled'] and project_kind(p)!='manual':ids.append((p.id,p.workspace_id))
-        await session.commit()
-    for pid,wsid in ids:
-        async with factory() as session:
-            await check_project(session,pid,wsid,now)
+    return None

@@ -121,7 +121,7 @@ async def run_shadow_exam_review(
     from app.models import Exam, ExamQuestion, ScoringRun
     from app.domains.assessment.versions import ensure_revision
     from app.domains.assessment.worker import evaluate
-    from app.domains.project.autopilot.config import model_fingerprint, runtime_config
+    from app.domains.project.runtime_cfg import model_fingerprint, runtime_config
     from app.ai.telemetry.tracing import add_span, finish_trace, start_trace
 
     exam = await session.scalar(

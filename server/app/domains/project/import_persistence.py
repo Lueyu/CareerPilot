@@ -8,8 +8,8 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.project import jobs as project_jobs
-from app.domains.project.autopilot.config import CONSENT_VERSION, model_fingerprint, runtime_config, settings_for
 from app.domains.project.context import project_kind, project_profile
+from app.domains.project.runtime_cfg import CONSENT_VERSION, has_paired_device, model_fingerprint, runtime_config, settings_for
 from app.domains.project.scheduler import versions
 from app.models import AnalysisStep, MemoryItem, Project, Workspace
 
@@ -185,9 +185,11 @@ async def enqueue_deep_repo_analysis_domain(
     force_new: bool = False,
     acknowledge_source_transfer: bool = False,
 ) -> tuple[int | None, bool]:
-    """Enqueue 9-stage ProjectAutopilot deep source analysis for GitHub/GitCode repos; returns `(run_id, consent_required)`."""
+    """Server never clones repos or queues unpinned local autopilot scans without a paired device."""
     settings = await settings_for(session, ws.id)
     consent_required = not settings["enabled"] or settings.get("consent_version") != CONSENT_VERSION
+    if not await has_paired_device(session, ws.id):
+        return None, False
     if project_kind(project) not in ("github", "gitcode") or not (project.owner and project.repo):
         return None, consent_required
     try:

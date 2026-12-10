@@ -6,15 +6,15 @@ from copy import deepcopy
 from dataclasses import replace
 
 import pytest
-from test_project_autopilot_engine import context, drive, fixture_pipeline, runtime
+from test_autopilot_engine import context, drive, fixture_pipeline, runtime
 
-from app.ai.llm.adapter import LLMCallResult
+from codekit.autopilot import LLMCallResult
 
 CONTRACT = 'source-registry-v1'
 
 
 def codec():
-    name = 'app.domains.project.claim_registry'
+    name = 'codekit.autopilot.claim_registry'
     assert importlib.util.find_spec(name), 'The opt-in lossless claim codec is missing'
     return importlib.import_module(name)
 

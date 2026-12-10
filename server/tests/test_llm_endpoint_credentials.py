@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 from app import db
 from app.api.v1 import settings
-from app.domains.project.autopilot import config as project_autopilot_config
+from app.domains.project import runtime_cfg as project_autopilot_config
 from app.ai.llm import adapter as llm
 from app.platform.auth.secret_storage import open_setting
 

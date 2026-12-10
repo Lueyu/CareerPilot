@@ -14,7 +14,7 @@ from app.ai.eval.rubric_contract import JUDGE_VERSION
 from app.domains.assessment.versions import digest, ensure_revision, question_snapshot
 from app.domains.bank.practice import is_bank_practice_snapshot
 from app.ai.eval.rubric_judge import JUDGE_PROMPT_VERSION
-from app.domains.project.autopilot.config import model_fingerprint, runtime_config
+from app.domains.project.runtime_cfg import model_fingerprint, runtime_config
 from app.ai.telemetry.tracing import emit_event, start_trace
 
 ACTIVE=('QUEUED','RUNNING','RETRY_WAIT')

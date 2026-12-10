@@ -16,7 +16,15 @@ from app.platform.i18n.core import request_language
 from app.models import AnalysisStep, AppSetting, MemoryItem, Project, ProjectAnalysis, WorkerHeartbeat, Workspace
 from app.domains.project import candidates as project_candidates
 from app.domains.project import jobs as project_jobs
-from app.domains.project.autopilot.config import CONSENT_VERSION, SOURCE_NOTICE, model_fingerprint, runtime_config, settings_for
+from app.domains.project.runtime_cfg import (
+    CONSENT_VERSION,
+    DEVICE_REQUIRED_DETAIL,
+    SOURCE_NOTICE,
+    has_paired_device,
+    model_fingerprint,
+    runtime_config,
+    settings_for,
+)
 from app.domains.project.context import project_kind
 from app.domains.project.memory import PROJECT_TYPES, source_excerpts
 from app.domains.project.report_i18n import report_message
@@ -214,14 +222,14 @@ async def put_settings(req: SettingsIn, ws: Workspace = Depends(get_workspace), 
         session.add(AppSetting(key=f'project-autopilot:{ws.id}', value=value))
     # Imported-but-not-consented runs carry provisional defaults. Persist the
     # explicitly accepted budget before enabling the worker to claim those runs.
-    if req.enabled and not before['enabled']:
+    if req.enabled and not before['enabled'] and await has_paired_device(session, ws.id):
         pending_runs = (await session.scalars(select(ProjectAnalysis).where(ProjectAnalysis.workspace_id == ws.id,
             ProjectAnalysis.pipeline_version != 'legacy', ProjectAnalysis.status.in_(project_jobs.OPEN)))).all()
         for pending in pending_runs:
             if (pending.result_meta or {}).get('source_transfer_consent') != CONSENT_VERSION:
                 pending.budget = dict(value['budget'])
     await session.commit()
-    if req.enabled and not before['enabled']:
+    if req.enabled and not before['enabled'] and await has_paired_device(session, ws.id):
         config, _, _ = await runtime_config(session, ws.id)
         pipeline, prompt = versions()
         projects = (await session.scalars(select(Project).where(Project.workspace_id == ws.id, Project.archived_at.is_(None)))).all()
@@ -293,6 +301,8 @@ async def reanalyze(project_id: int, req: ReanalyzeIn, ws: Workspace = Depends(g
     project = await owned_project(session, ws.id, project_id)
     if project_kind(project) == 'manual':
         raise HTTPException(409, localized_message("errors.this_manual_project_has_no_repository_to_analyze_you"))
+    if not await has_paired_device(session, ws.id):
+        raise HTTPException(status_code=403, detail=DEVICE_REQUIRED_DETAIL)
     try:
         config, _, settings = await runtime_config(session, ws.id, require_consent=not req.acknowledge_source_transfer)
         await session.execute(text('SELECT pg_advisory_xact_lock(20261117, 0)'))
@@ -319,6 +329,8 @@ async def check_updates(project_id: int, ws: Workspace = Depends(get_workspace),
     project = await owned_project(session, ws.id, project_id)
     if project_kind(project) == 'manual':
         raise HTTPException(409, localized_message("errors.this_manual_project_has_no_remote_repository"))
+    if not await has_paired_device(session, ws.id):
+        raise HTTPException(status_code=403, detail=DEVICE_REQUIRED_DETAIL)
     settings = await settings_for(session, ws.id)
     if not settings['enabled'] or settings.get('consent_version') != CONSENT_VERSION:
         raise HTTPException(409, localized_message("errors.confirm_the_source_transfer_scope_and_enable_automatic_analysis"))
@@ -372,6 +384,39 @@ async def get_report(project_id: int, analysis_id: int | None = None, ws: Worksp
             'report':normalized_report(row.report), 'source_excerpts':list(unique.values()),
             'active_issue_ids':old.get('active_issue_ids',[]) if eligible else [], 'issue_memories':old.get('issue_memories',[]),
             'generations':old.get('generations',[]), 'coverage':(row.snapshot or {}).get('coverage',{})}
+    else:
+        from app.models import ProjectCard
+
+        card_row = await session.scalar(
+            select(ProjectCard)
+            .where(ProjectCard.workspace_id == ws.id, ProjectCard.project_id == project_id)
+            .order_by(ProjectCard.updated_at.desc(), ProjectCard.id.desc())
+            .limit(1)
+        )
+        if card_row is not None:
+            card_json = card_row.card_json or {}
+            report = {
+                'id': card_row.id,
+                'card_id': card_row.card_id,
+                'as_of': (card_row.updated_at or card_row.created_at).isoformat(),
+                'summary': card_row.summary,
+                'source_revision': card_row.commit_sha,
+                'coverage_status': 'COMPLETE' if card_row.phase == 'deep' else 'FAST',
+                'freshness': 'CURRENT',
+                'is_latest_valid': True,
+                'report': {
+                    'summary': card_row.summary,
+                    'modules': card_json.get('modules') or [],
+                    'decisions': card_json.get('decisions') or [],
+                    'weak_points': card_json.get('weak_points') or [],
+                    'risks': card_json.get('risks') or [],
+                    'coverage': card_row.coverage_json,
+                    'answerability': card_json.get('answerability') or {},
+                    'authorship': card_row.authorship_json,
+                },
+                'coverage': card_row.coverage_json,
+                'source': 'card_import',
+            }
     partial = None
     if current and current.coverage_status != 'COMPLETE':
         modules = (await session.scalars(select(AnalysisStep).where(AnalysisStep.run_id == current.id,

@@ -160,7 +160,7 @@ async def _seed_scoring_step(fac, cfg: dict) -> tuple[int, int, int, dict]:
     from app.models import Exam, ExamAnswer, ExamQuestion, Question, ScoringStep, Skill, Workspace
     from app.domains.assessment import jobs
     from app.domains.assessment.versions import question_snapshot
-    from app.domains.project.autopilot.config import model_fingerprint
+    from app.domains.project.runtime_cfg import model_fingerprint
 
     async with fac() as session:
         ws = Workspace(slug=f"f1f4-{uuid4().hex[:8]}", name="F1F4 Bench Workspace", is_demo=False)
@@ -266,7 +266,7 @@ async def run_benchmark() -> dict:
             cfg1 = {**base_cfg, "base_url": f"{origin1}/v1"}
             async with fac() as s:
                 from app.models import ScoringRun
-                from app.domains.project.autopilot.config import model_fingerprint
+                from app.domains.project.runtime_cfg import model_fingerprint
                 st1 = await s.get(ScoringStep, step1_id)
                 run1 = await s.get(ScoringRun, st1.run_id)
                 run1.model_fingerprint = model_fingerprint(cfg1)
@@ -387,7 +387,7 @@ async def run_benchmark() -> dict:
         cfg2 = {**base_cfg, "base_url": f"{origin2}/v1"}
         async with fac() as s:
             from app.models import ScoringRun
-            from app.domains.project.autopilot.config import model_fingerprint
+            from app.domains.project.runtime_cfg import model_fingerprint
             st2 = await s.get(ScoringStep, step2_id)
             run2 = await s.get(ScoringRun, st2.run_id)
             run2.model_fingerprint = model_fingerprint(cfg2)
@@ -442,7 +442,7 @@ async def run_benchmark() -> dict:
         cfg3 = {**base_cfg, "base_url": f"{origin3}/v1"}
         async with fac() as s:
             from app.models import ScoringRun
-            from app.domains.project.autopilot.config import model_fingerprint
+            from app.domains.project.runtime_cfg import model_fingerprint
             st3 = await s.get(ScoringStep, step3_id)
             run3 = await s.get(ScoringRun, st3.run_id)
             run3.model_fingerprint = model_fingerprint(cfg3)

@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from app.domains.project import autopilot as api
+from codekit import autopilot as api
 
 SHA = 'a' * 40
 
@@ -65,7 +65,7 @@ def test_unrelated_reviews_and_absent_reviews_do_not_change_other_modules():
 @pytest.mark.asyncio
 @pytest.mark.parametrize('language', ['zh-CN', 'en'])
 async def test_reviewed_claim_cannot_reappear_in_report_or_memory_generation(monkeypatch, language):
-    from test_project_autopilot_engine import context, drive, fixture_pipeline, runtime
+    from test_autopilot_engine import context, drive, fixture_pipeline, runtime
     engine, _ = await fixture_pipeline(monkeypatch, count=2)
     ctx = {**context(), 'generation_language': language}
     artifacts, _ = await drive(engine, ctx, runtime(engine))

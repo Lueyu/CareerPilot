@@ -7,7 +7,8 @@ import httpx
 import pytest
 from model_transport_fixtures import install_model_transport
 
-from app.domains.project import autopilot as engine
+from app.domains.project.sources import _ensure_codekit; _ensure_codekit()
+from codekit import autopilot as engine
 from app.ai.llm.adapter import AgentAdapter, prompt_messages
 
 CONFIG = {'provider':'fixture','model':'unchanged-model','base_url':'https://fixture.invalid/v1','api_key':'SECRET_KEY'}
@@ -56,6 +57,7 @@ async def test_outer_deadline_preserves_already_received_headers(monkeypatch,hea
         return httpx.Response(200,headers={'x-request-id':'outer-deadline','content-type':'application/json',
             'set-cookie':'SECRET_COOKIE'},stream=InterruptedBody(stall=True))
     transport(monkeypatch,handler)
+    monkeypatch.setattr(engine, 'AgentAdapter', AgentAdapter)
     runtime=engine.RuntimeContext(1,2,CONFIG,{},request_timeout=0.03)
     with pytest.raises(engine.StageError) as error:
         await engine._ask('plan_modules',{'entries':[]},engine.PlanResponse,runtime)

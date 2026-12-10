@@ -1,18 +1,26 @@
-"""无数据库状态、可检查点恢复的项目深度分析阶段 DAG 引擎（Autopilot）。"""
-from app.ai.llm.adapter import AgentAdapter
-from app.domains.project import stage_splits
-from app.domains.project.autopilot import config, sources
-from app.domains.project.autopilot.dag import plan_steps
-from app.domains.project.autopilot.model_client import (
+"""Pure local-first checkpointable project stage DAG engine for codekit."""
+from __future__ import annotations
+
+from codekit.autopilot import checkpoint, chunking, claim_registry, i18n, prompts, sources, stage_splits
+from codekit.autopilot.checkpoint import AutopilotCheckpointStore, default_device_db_path
+from codekit.autopilot.dag import plan_steps
+from codekit.autopilot.model_client import (
+    AgentAdapter,
+    BillingScope,
+    BudgetPolicyError,
+    LLMCallResult,
+    OutboundPolicyError,
     _apply_claim_reviews,
     _ask,
     _impact_input,
     _reusable_module,
     _split_source,
     _validate_refs,
+    prompt_messages,
 )
-from app.domains.project.autopilot.runner import _module_fingerprint, execute_stage
-from app.domains.project.autopilot.schemas import (
+from codekit.autopilot.prompts import PROMPT_BUNDLE_VERSION, system_prompt
+from codekit.autopilot.runner import _module_fingerprint, execute_stage
+from codekit.autopilot.schemas import (
     MODEL_STAGES,
     PIPELINE_VERSION,
     SAFETY_POLICY_VERSION,
@@ -43,10 +51,12 @@ from app.domains.project.autopilot.schemas import (
     _read_key,
     fingerprint,
 )
-from app.domains.project.prompts import PROMPT_BUNDLE_VERSION
 
 __all__ = [
     "AgentAdapter",
+    "AutopilotCheckpointStore",
+    "BillingScope",
+    "BudgetPolicyError",
     "Candidate",
     "CandidateResponse",
     "Claim",
@@ -55,9 +65,11 @@ __all__ = [
     "FactType",
     "ImpactResponse",
     "Issue",
+    "LLMCallResult",
     "MODEL_STAGES",
     "ModulePlan",
     "ModuleResponse",
+    "OutboundPolicyError",
     "PIPELINE_VERSION",
     "PROMPT_BUNDLE_VERSION",
     "PathReason",
@@ -83,10 +95,17 @@ __all__ = [
     "_reusable_module",
     "_split_source",
     "_validate_refs",
-    "config",
+    "checkpoint",
+    "chunking",
+    "claim_registry",
+    "default_device_db_path",
     "execute_stage",
     "fingerprint",
+    "i18n",
     "plan_steps",
+    "prompt_messages",
+    "prompts",
     "sources",
-    "stage_splits"
+    "stage_splits",
+    "system_prompt",
 ]

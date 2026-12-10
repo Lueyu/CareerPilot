@@ -57,6 +57,7 @@ from app.models.project import (  # noqa: F401
     ProjectScan,
 )
 from app.models.project_analysis import AnalysisStep, ProjectAnalysis, WorkerHeartbeat  # noqa: F401
+from app.models.project_card import ProjectCard  # noqa: F401
 from app.models.project_resume import ProjectResumeDraft
 from app.models.public_content import (  # noqa: F401
     ContentPublication,
@@ -98,7 +99,7 @@ __all__ = [
     "Trace", "TraceSpan", "DecisionRecord", "Event", "TelemetryEvent", "AgentMetric", "SystemDiagnostic",
     "PublicContentSource", "PublicContentDraft", "ContentPublication",
     "ContentPublicationRule", "ContentReleaseAudit",
-    "Project", "ProjectScan", "ProjectFinding", "ProjectAnalysis", "ProjectResumeDraft", "CareerAsset", "AssetUpdateRun",
+    "Project", "ProjectScan", "ProjectFinding", "ProjectAnalysis", "ProjectCard", "ProjectResumeDraft", "CareerAsset", "AssetUpdateRun",
     "EvolutionCandidate", "EvolutionRun", "CompetencySnapshot", "ConfigAuditLog", "CurationDecisionTrace", "JdSource",
     "ToolInvocation", "MessageFeedback", "WorkerMetricRollup", "RsiEvalJob", "RsiOnlineEval",
     "RsiExperiment", "RsiExperimentEvent",
