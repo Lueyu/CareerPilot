@@ -31,6 +31,8 @@ const BLOCK_VISUAL_PRIORITY: Record<string, number> = {
   demo: 3,
   interview_playbook: 4,
   micro_check: 5,
+  coach_retake_card: 6,
+  jd_battleground_card: 7,
 };
 
 function sortBlocksVisualFirst(blocks: TeachingBlock[]): TeachingBlock[] {

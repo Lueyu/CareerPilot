@@ -1,0 +1,382 @@
+"""Digital Twin (/api/v1/twin/*) API endpoints with PolicyEngine, ConfigAuditLog, and ASSISTED isolation."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.harness.contracts.specs import PolicyPrincipal, RuntimeCapabilities
+from app.ai.harness.policy.engine import PolicyEngine, PolicyTarget
+from app.ai.telemetry.tracing import emit_event
+from app.api.deps import get_session, get_workspace, get_workspace_principal
+from app.domains.config_control.audit import record_config_audit, undo_config_audit
+from app.domains.learning.agent_md_sections import (
+    parse_agent_md_sections,
+    update_agent_md_dual_track,
+)
+from app.domains.learning.delivery_habits import dismiss_habit_observation, list_delivery_habits
+from app.domains.learning.plugin_helpers import invalidate_memory_dependents
+from app.domains.learning.profile_card import build_profile_card
+from app.domains.project.intake_workflow import IntakeAnswerItem, run_cold_start_flow
+from app.domains.study.coach_contract import build_jd_battleground_card, validate_coach_retake_card
+from app.models import MemoryItem, StudyMessage, StudySession, Workspace
+from app.platform.workspace.authored_store import (
+    AuthoredSecretRejectedError,
+    ensure_no_authored_secrets,
+    get_authored_store,
+)
+
+router = APIRouter(prefix="/twin", tags=["twin"])
+
+
+class CorrectFactBody(BaseModel):
+    memory_id: int
+    corrected_content: str = Field(..., min_length=1, max_length=2000)
+
+
+class UpdateAgentMdBody(BaseModel):
+    explain_items: list[str] | None = None
+    exam_items: list[str] | None = None
+    mode: Literal["merge", "replace"] = "merge"
+    summary: str = Field(default="通过分身设置页更新 agent.md", max_length=160)
+
+
+class UndoAuditBody(BaseModel):
+    audit_id: int
+
+
+class ColdStartBody(BaseModel):
+    project_id: int | None = None
+    answers: list[IntakeAnswerItem] = Field(default_factory=list, max_length=12)
+    explain_style_preference: str | None = Field(default=None, max_length=240)
+
+
+class JdBattlegroundBody(BaseModel):
+    jd_id: int | None = None
+    duration_minutes: Literal[15, 30, 45] = 30
+
+
+class RetakeBody(BaseModel):
+    session_id: int | None = None
+    question: str = Field(default="", max_length=600)
+    user_answer: str = Field(..., min_length=1, max_length=4000)
+    covered_mode: bool = False
+    force_retake: bool = True
+    evidence_anchors: list[str] = Field(default_factory=list, max_length=8)
+    content_points: list[str] = Field(default_factory=list, max_length=6)
+    habit_id: str | None = Field(default=None, max_length=64)
+    user_quote: str | None = Field(default=None, max_length=240)
+
+
+@router.get("/profile")
+async def get_twin_profile(
+    session: AsyncSession = Depends(get_session),
+    ws: Workspace = Depends(get_workspace),
+) -> dict[str, Any]:
+    card = await build_profile_card(session, ws.id)
+    facts_rows = (
+        await session.scalars(
+            select(MemoryItem)
+            .where(
+                MemoryItem.workspace_id == ws.id,
+                MemoryItem.status == MemoryItem.STATUS_ACTIVE,
+                MemoryItem.slot_key.is_distinct_from("twin:friction_signals"),
+                ~MemoryItem.slot_key.like("delivery_habit:%"),
+            )
+            .order_by(MemoryItem.updated_at.desc(), MemoryItem.id.desc())
+            .limit(40)
+        )
+    ).all()
+    habits = await list_delivery_habits(session, ws.id)
+    doc = await get_authored_store(session).get(ws.id, "agent.md")
+    md_text = doc.content if doc is not None else ""
+    parsed_md = parse_agent_md_sections(md_text)
+    return {
+        **card.to_dict(),
+        "facts": [
+            {
+                "id": m.id,
+                "mtype": m.mtype,
+                "content": m.content,
+                "source": m.source,
+                "provenance": (m.meta or {}).get("provenance") or m.source,
+                "updated_at": m.updated_at.isoformat() if m.updated_at else None,
+            }
+            for m in facts_rows
+        ],
+        "habits": habits,
+        "agent_md": {
+            "content": md_text,
+            "version": doc.version if doc is not None else 0,
+            **parsed_md,
+        },
+    }
+
+
+@router.post("/facts/correct")
+async def correct_twin_fact(
+    body: CorrectFactBody,
+    session: AsyncSession = Depends(get_session),
+    ws: Workspace = Depends(get_workspace),
+    principal: PolicyPrincipal = Depends(get_workspace_principal),
+) -> dict[str, Any]:
+    try:
+        ensure_no_authored_secrets(body.corrected_content)
+    except (AuthoredSecretRejectedError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    decision = PolicyEngine().decide(
+        principal,
+        RuntimeCapabilities(),
+        None,
+        PolicyTarget(name="twin.facts.correct", risk="T1", undo_supported=True, target_kind="resource_op"),
+    )
+    if decision.kind != "allow":
+        raise HTTPException(status_code=403, detail=decision.reason)
+
+    old_mem = await session.scalar(
+        select(MemoryItem).where(MemoryItem.id == body.memory_id, MemoryItem.workspace_id == ws.id)
+    )
+    if old_mem is None:
+        raise HTTPException(status_code=404, detail="Memory fact not found")
+
+    now = datetime.now(timezone.utc)
+    clean_content = body.corrected_content.strip()
+    new_mem = MemoryItem(
+        workspace_id=ws.id,
+        mtype=old_mem.mtype,
+        content=clean_content,
+        tier=old_mem.tier,
+        slot_key=None,
+        source="user_statement",
+        source_ref=f"correction:{old_mem.id}",
+        status=MemoryItem.STATUS_ACTIVE,
+        supersedes_id=old_mem.id,
+        meta={**(old_mem.meta or {}), "provenance": "user_statement", "corrected": True},
+        confirmed_at=now,
+        freshness="CURRENT",
+    )
+    session.add(new_mem)
+    await session.flush()
+
+    prev_status = old_mem.status
+    old_mem.status = MemoryItem.STATUS_SUPERSEDED
+    old_mem.superseded_by = new_mem.id
+    old_mem.updated_at = now
+    await invalidate_memory_dependents(session, ws.id, old_mem.id, reason="user_fact_correction")
+
+    audit = await record_config_audit(
+        session,
+        workspace_id=ws.id,
+        domain="twin",
+        action="twin.facts.correct",
+        summary=f"纠正分身记忆 #{old_mem.id}",
+        risk_tier="T1",
+        target_ref=f"memory:{old_mem.id}",
+        before={"memory_id": old_mem.id, "status": prev_status, "content": old_mem.content},
+        after={"memory_id": new_mem.id, "status": new_mem.status, "content": new_mem.content},
+        undo_supported=True,
+        actor_account_id=principal.account_id,
+    )
+    await session.commit()
+    return {
+        "old_memory_id": old_mem.id,
+        "new_memory_id": new_mem.id,
+        "content": new_mem.content,
+        "provenance": "user_statement",
+        "audit_id": audit.id,
+    }
+
+
+@router.post("/habits/{memory_id}/dismiss")
+async def dismiss_twin_habit(
+    memory_id: int,
+    session: AsyncSession = Depends(get_session),
+    ws: Workspace = Depends(get_workspace),
+    principal: PolicyPrincipal = Depends(get_workspace_principal),
+) -> dict[str, Any]:
+    try:
+        out = await dismiss_habit_observation(
+            session,
+            ws.id,
+            memory_id,
+            principal=principal,
+            runtime=RuntimeCapabilities(),
+            pack_id=str(getattr(ws, "pack_id", "") or "ai-engineering"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    await session.commit()
+    return out
+
+
+@router.put("/agent-md")
+async def put_twin_agent_md(
+    body: UpdateAgentMdBody,
+    session: AsyncSession = Depends(get_session),
+    ws: Workspace = Depends(get_workspace),
+    principal: PolicyPrincipal = Depends(get_workspace_principal),
+) -> dict[str, Any]:
+    try:
+        res = await update_agent_md_dual_track(
+            session,
+            ws.id,
+            explain_items=body.explain_items,
+            exam_items=body.exam_items,
+            mode=body.mode,
+            principal=principal,
+            runtime=RuntimeCapabilities(),
+            summary=body.summary,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    await session.commit()
+    return res
+
+
+@router.post("/agent-md/undo")
+async def undo_twin_agent_md(
+    body: UndoAuditBody,
+    session: AsyncSession = Depends(get_session),
+    ws: Workspace = Depends(get_workspace),
+) -> dict[str, Any]:
+    res = await undo_config_audit(session, ws, body.audit_id)
+    await session.commit()
+    return res
+
+
+@router.post("/cold-start")
+async def post_twin_cold_start(
+    body: ColdStartBody,
+    session: AsyncSession = Depends(get_session),
+    ws: Workspace = Depends(get_workspace),
+) -> dict[str, Any]:
+    try:
+        res = await run_cold_start_flow(
+            session,
+            ws.id,
+            project_id=body.project_id,
+            intake_answers=[a.model_dump() for a in body.answers],
+            explain_style_preference=body.explain_style_preference,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await session.commit()
+    return res
+
+
+@router.post("/jd-battleground")
+async def post_jd_battleground(
+    body: JdBattlegroundBody,
+    session: AsyncSession = Depends(get_session),
+    ws: Workspace = Depends(get_workspace),
+) -> dict[str, Any]:
+    try:
+        card = await build_jd_battleground_card(
+            session,
+            ws.id,
+            jd_id=body.jd_id,
+            duration_minutes=body.duration_minutes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return card
+
+
+@router.post("/retake")
+async def post_coach_retake(
+    body: RetakeBody,
+    session: AsyncSession = Depends(get_session),
+    ws: Workspace = Depends(get_workspace),
+) -> dict[str, Any]:
+    """Handle coach retake / covered practice ('遮住重说'); never mutates SkillState."""
+    assistance = "ASSISTED" if body.covered_mode else "INDEPENDENT"
+    pack_id = str(getattr(ws, "pack_id", "") or "ai-engineering")
+    points = body.content_points or ["先给出核心结论与量化依据，再展开关键取舍与边界条件"]
+    delivery_issue = None
+    if body.habit_id and body.user_quote:
+        delivery_issue = {
+            "habit_id": body.habit_id,
+            "user_quote": body.user_quote,
+            "coach_tip": "请对照上文提示直接复述优化后的结构化表达。",
+        }
+
+    card, err = validate_coach_retake_card(
+        {
+            "content_points": points,
+            "script_90s": body.user_answer if body.evidence_anchors else None,
+            "evidence_anchors": body.evidence_anchors,
+            "delivery_issue": delivery_issue,
+            "force_retake": body.force_retake,
+        },
+        user_answer=body.user_answer,
+        pack_id=pack_id,
+        coach_feedback="on",
+        auto_retake_count=0,
+        force_retake=True,
+    )
+    if err:
+        raise HTTPException(status_code=400, detail=err)
+
+    if body.session_id is not None:
+        sess = await session.scalar(
+            select(StudySession).where(StudySession.id == body.session_id, StudySession.workspace_id == ws.id)
+        )
+        if sess is not None:
+            ctx = dict(sess.context or {})
+            entries = list(ctx.get("retake_attempts") or [])
+            entries.append(
+                {
+                    "question": body.question[:200],
+                    "user_answer": body.user_answer[:600],
+                    "assistance": assistance,
+                    "covered_mode": body.covered_mode,
+                    "at": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+            ctx["retake_attempts"] = entries[-20:]
+            sess.context = ctx
+            session.add(
+                StudyMessage(
+                    session_id=sess.id,
+                    request_id=f"retake-{uuid4().hex[:12]}",
+                    role="user",
+                    content=body.user_answer,
+                    status="completed",
+                    action="retake",
+                    sources=[{"kind": "retake_practice", "assistance": assistance, "covered_mode": body.covered_mode}],
+                )
+            )
+
+    await emit_event(
+        session,
+        ws.id,
+        "twin.retake_submitted",
+        {
+            "session_id": body.session_id,
+            "assistance": assistance,
+            "covered_mode": body.covered_mode,
+            "skill_state_mutated": False,
+        },
+        "study_session",
+        body.session_id,
+    )
+    await session.commit()
+    return {
+        "assistance": assistance,
+        "covered_mode": body.covered_mode,
+        "skill_state_mutated": False,
+        "card": card,
+    }
+
+
+__all__ = ["router"]

@@ -1,0 +1,510 @@
+"""Dual-mode coach contract, coach_retake_card validator, JD battleground builder, and Twin prompt helpers."""
+from __future__ import annotations
+
+from functools import lru_cache
+import re
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.harness.context.auto_recall import build_turn_auto_recall
+from app.ai.harness.contracts.specs import SettingSpec, VisualKindSpec
+from app.ai.packs.loader import load_packs_from_dir, resolve_packs_root
+from app.domains.config_control.audit import record_config_audit
+from app.domains.learning.delivery_habits import pop_retired_habit_notices
+from app.domains.learning.profile_card import build_profile_card
+from app.models import JdSource, MemoryItem, ProjectCard, Skill, SkillState, StudySession
+
+MAX_AUTO_RETAKE_CARDS_PER_SESSION = 3
+
+DUAL_MODE_COACH_CONTRACT_ZH = """<digital_twin_coach_contract>
+你在学习与练习对话中严格执行双模式切换：
+1. 【Scenario A — 技术追问 / 概念解释 / 为什么问】
+   - 若用户在问技术原理、选型依据或项目某机制为什么这样做，必须优先结合「项目底牌」与真实记忆事实作答（显式标注来源 [code_ast]/[repository_observation]/[user_statement]）。
+   - 主动点出该项目在当前考点上的已知短板，以及面试官可能发起的 Pushback 追问和防御口径。
+   - 严禁在此类回合弹出表达习惯批评或 coach_retake_card 改口重练卡。
+2. 【Scenario B — 模拟作答 / 试讲演练】
+   - 若用户在试答项目介绍、系统设计、算法或行为题，先执行防虚张声势核查：对照已知证据锚点核验量化数据与个人归因，禁止帮用户编造未实测的 QPS/延迟或团队功劳。
+   - 当本轮需要给改口示范且会话允许教练反馈（未达每会话 3 张自动上限且 coach_feedback=on）时，才可输出 1 张 `coach_retake_card`：每次最多附带 1 条 `delivery_issue`（且 `user_quote` 必须与用户本轮原话一字不差），缺乏用户真实项目/事实锚点时禁止生成完整 `script_90s` 代答逐字稿，仅保留 `content_points` 骨架。
+</digital_twin_coach_contract>"""
+
+DUAL_MODE_COACH_CONTRACT_EN = """<digital_twin_coach_contract>
+Follow strict dual-mode switching across Study Chat turns:
+1. [Scenario A - Conceptual / Why-Design Inquiry]
+   - Cite the user's grounded project facts with provenance ([code_ast]/[repository_observation]/[user_statement]), proactively flag known project limitations, and prepare pushback defense points.
+   - NEVER emit critique or a coach_retake_card in Scenario A turns.
+2. [Scenario B - Answer Drill / Practice Delivery]
+   - Run anti-bluff checks against verified evidence anchors without inventing metrics or ownership.
+   - Emit at most one coach_retake_card only when coach_feedback is on and session auto-card count < 3 (unless user explicitly asks to retake). Include at most 1 delivery_issue with an exact verbatim user_quote from this turn; omit script_90s whenever evidence_anchors are empty.
+</digital_twin_coach_contract>"""
+
+
+@lru_cache(maxsize=1)
+def _pack_habit_ids_map() -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for loaded in load_packs_from_dir(resolve_packs_root()):
+        ids = {h.id for h in loaded.delivery_habits.habits} if loaded.delivery_habits else set()
+        out[loaded.manifest.id] = ids
+    return out
+
+
+async def _get_session_coach_feedback(session: AsyncSession, ctx: Any) -> str:
+    sess_id = getattr(ctx, "session_id", None) if not isinstance(ctx, dict) else ctx.get("session_id")
+    if not sess_id:
+        return "on"
+    row = await session.get(StudySession, int(sess_id))
+    if row is None or not isinstance(row.context, dict):
+        return "on"
+    val = str(row.context.get("coach_feedback") or "on").strip().lower()
+    return "off" if val == "off" else "on"
+
+
+async def _set_session_coach_feedback(session: AsyncSession, ctx: Any, value: Any) -> str:
+    norm = "off" if str(value or "").strip().lower() == "off" else "on"
+    sess_id = getattr(ctx, "session_id", None) if not isinstance(ctx, dict) else ctx.get("session_id")
+    ws_id = getattr(ctx, "workspace_id", None) if not isinstance(ctx, dict) else ctx.get("workspace_id")
+    if not sess_id:
+        return norm
+    row = await session.get(StudySession, int(sess_id))
+    if row is None:
+        return norm
+    prev_ctx = dict(row.context or {})
+    prev_val = str(prev_ctx.get("coach_feedback") or "on")
+    prev_ctx["coach_feedback"] = norm
+    row.context = prev_ctx
+    await session.flush()
+    if ws_id:
+        await record_config_audit(
+            session,
+            workspace_id=int(ws_id),
+            session_id=row.id,
+            domain="study",
+            action="session.coach_feedback",
+            summary=f"切换会话实时表达复盘与教练提示开关 ({prev_val} -> {norm})",
+            risk_tier="T1",
+            target_ref=f"study_session:{row.id}",
+            before={"coach_feedback": prev_val},
+            after={"coach_feedback": norm},
+            undo_supported=True,
+            actor_account_id=getattr(ctx, "account_id", None) if not isinstance(ctx, dict) else ctx.get("account_id"),
+        )
+    return norm
+
+
+SESSION_COACH_FEEDBACK_SETTING = SettingSpec(
+    path="session.coach_feedback",
+    scope="session",
+    value_model=Literal["on", "off"],
+    description="控制会话中的实时表达复盘与教练提示开关（coach_feedback），用于在作答回合开启或静默改口重练卡片。",
+    risk="T1",
+    getter=_get_session_coach_feedback,
+    setter=_set_session_coach_feedback,
+    ui_navigate="/chat",
+    synonyms=("实时表达复盘", "教练提示", "coach_feedback", "改口重练"),
+)
+
+
+class DeliveryIssuePayload(BaseModel):
+    habit_id: str = Field(..., min_length=1, max_length=64)
+    user_quote: str = Field(..., min_length=1, max_length=240)
+    coach_tip: str = Field(..., min_length=1, max_length=320)
+    dismiss_action: str = Field(default="这条不准", max_length=40)
+
+
+class CoachRetakeCardArgs(BaseModel):
+    title: str = Field(default="改口重练建议", max_length=120)
+    content_points: list[str] = Field(default_factory=list, max_length=6)
+    script_90s: str | None = Field(default=None, max_length=2400)
+    evidence_anchors: list[str] = Field(default_factory=list, max_length=8)
+    delivery_issue: DeliveryIssuePayload | list[DeliveryIssuePayload] | None = None
+    force_retake: bool = False
+    covered_mode_available: bool = True
+
+
+class JdBattlegroundZoneItem(BaseModel):
+    requirement: str = Field(..., min_length=1, max_length=240)
+    evidence: str = Field(default="", max_length=240)
+    reason: str = Field(default="", max_length=240)
+
+
+class JdBattlegroundCardArgs(BaseModel):
+    jd_id: int | None = None
+    jd_title: str = Field(default="", max_length=160)
+    company: str = Field(default="", max_length=120)
+    duration_minutes: Literal[15, 30, 45] = 30
+    green_home: list[JdBattlegroundZoneItem] = Field(default_factory=list, max_length=12)
+    yellow_defense: list[JdBattlegroundZoneItem] = Field(default_factory=list, max_length=12)
+    red_danger: list[JdBattlegroundZoneItem] = Field(default_factory=list, max_length=12)
+    start_mock_action: dict[str, Any] = Field(default_factory=dict)
+
+
+def validate_coach_retake_card(
+    payload: dict[str, Any],
+    *,
+    user_answer: str = "",
+    pack_id: str = "ai-engineering",
+    coach_feedback: str = "on",
+    auto_retake_count: int = 0,
+    force_retake: bool = False,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Validate & sanitize coach_retake_card payload against strict anti-hallucination rules."""
+    is_forced = bool(force_retake or payload.get("force_retake"))
+    if not is_forced:
+        if str(coach_feedback or "on").strip().lower() == "off":
+            return None, None
+        if int(auto_retake_count or 0) >= MAX_AUTO_RETAKE_CARDS_PER_SESSION:
+            return None, None
+
+    points = [str(p).strip() for p in (payload.get("content_points") or []) if str(p).strip()][:5]
+    if not points:
+        return None, "coach_retake_card requires at least 1 content point"
+
+    anchors = [str(a).strip() for a in (payload.get("evidence_anchors") or []) if str(a).strip()][:6]
+    raw_script = str(payload.get("script_90s") or "").strip()
+    script_90s: str | None = raw_script if (raw_script and len(anchors) >= 1) else None
+
+    raw_issue = payload.get("delivery_issue")
+    if isinstance(raw_issue, list):
+        raw_issue = raw_issue[0] if raw_issue else None
+
+    clean_issue: dict[str, Any] | None = None
+    if isinstance(raw_issue, dict):
+        hid = str(raw_issue.get("habit_id") or "").strip()
+        quote = str(raw_issue.get("user_quote") or "").strip()
+        tip = str(raw_issue.get("coach_tip") or "").strip()
+        valid_habits = _pack_habit_ids_map().get(pack_id) or _pack_habit_ids_map().get("ai-engineering") or set()
+        if hid and hid in valid_habits and quote and tip and user_answer and quote in user_answer:
+            clean_issue = {
+                "habit_id": hid,
+                "user_quote": quote[:240],
+                "coach_tip": tip[:320],
+                "dismiss_action": str(raw_issue.get("dismiss_action") or "这条不准")[:40],
+            }
+
+    return {
+        "card_type": "coach_retake_card",
+        "title": str(payload.get("title") or "改口重练建议")[:120],
+        "content_points": points,
+        "script_90s": script_90s,
+        "evidence_anchors": anchors,
+        "delivery_issue": clean_issue,
+        "force_retake": is_forced,
+        "covered_mode_available": bool(payload.get("covered_mode_available", True)),
+    }, None
+
+
+def validate_coach_retake_visual_call(
+    args: CoachRetakeCardArgs | dict[str, Any],
+    sources: list[dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    raw = args.model_dump() if isinstance(args, BaseModel) else dict(args)
+    ctx_src: dict[str, Any] = {}
+    for s in sources or ():
+        if isinstance(s, dict) and s.get("kind") in ("coach_context", "turn_context"):
+            ctx_src = s
+            break
+    cleaned, err = validate_coach_retake_card(
+        raw,
+        user_answer=str(ctx_src.get("user_answer") or ""),
+        pack_id=str(ctx_src.get("pack_id") or "ai-engineering"),
+        coach_feedback=str(ctx_src.get("coach_feedback") or "on"),
+        auto_retake_count=int(ctx_src.get("auto_retake_count") or 0),
+        force_retake=bool(ctx_src.get("force_retake") or raw.get("force_retake")),
+    )
+    if err:
+        return None, err
+    if cleaned is None:
+        return None, "suppressed"
+    return cleaned, None
+
+
+def validate_jd_battleground_visual_call(
+    args: JdBattlegroundCardArgs | dict[str, Any],
+    sources: list[dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    raw = args.model_dump() if isinstance(args, BaseModel) else dict(args)
+    if not (raw.get("green_home") or raw.get("yellow_defense") or raw.get("red_danger")):
+        return None, "jd_battleground_card requires at least one zoned requirement"
+    return raw, None
+
+
+COACH_RETAKE_VISUAL_SPEC = VisualKindSpec(
+    kind="coach_retake_card",
+    description="渲染模拟作答后的「改口重练建议」卡片（含要点骨架、证据锚点、90 秒参考逐字稿及单条真实原话习惯提醒）。",
+    args_model=CoachRetakeCardArgs,
+    validator=validate_coach_retake_visual_call,
+    aliases=("retake_card",),
+)
+
+JD_BATTLEGROUND_VISUAL_SPEC = VisualKindSpec(
+    kind="jd_battleground_card",
+    description="渲染「在投 JD 战况图」卡片，将 JD 要求划分为 🟢 主场 / 🟡 防守 / 🔴 高危 并挂载 15/30/45 分钟模拟面入口。",
+    args_model=JdBattlegroundCardArgs,
+    validator=validate_jd_battleground_visual_call,
+    aliases=("jd_battleground",),
+)
+
+
+def _tokenize(text: str) -> set[str]:
+    words = {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9_.-]{1,24}", str(text or ""))}
+    for seg in re.findall(r"[\u4e00-\u9fff]{2,8}", str(text or "")):
+        words.add(seg)
+        for i in range(max(0, len(seg) - 1)):
+            words.add(seg[i : i + 2])
+    return words
+
+
+async def build_jd_battleground_card(
+    session: AsyncSession,
+    workspace_id: int,
+    *,
+    jd_id: int | None = None,
+    duration_minutes: int = 30,
+) -> dict[str, Any]:
+    """Deterministically partition active JD requirements into 🟢/🟡/🔴 zones."""
+    dur = duration_minutes if duration_minutes in (15, 30, 45) else 30
+    stmt = select(JdSource).where(JdSource.workspace_id == workspace_id)
+    if jd_id is not None:
+        stmt = stmt.where(JdSource.id == jd_id)
+    else:
+        stmt = stmt.where(JdSource.status == "active").order_by(JdSource.id.desc())
+    jd = await session.scalar(stmt.limit(1))
+    if jd is None:
+        raise ValueError(f"No JD found in workspace {workspace_id}")
+
+    parsed = jd.parsed if isinstance(jd.parsed, dict) else {}
+    raw_reqs = parsed.get("requirements") or parsed.get("must_have") or []
+    reqs: list[tuple[str, str]] = []
+    for item in raw_reqs:
+        if isinstance(item, dict):
+            txt = str(item.get("text") or item.get("title") or "").strip()
+            topic = str(item.get("topic") or "").strip()
+            if txt:
+                reqs.append((txt, topic))
+        else:
+            txt = str(item or "").strip()
+            if txt:
+                reqs.append((txt, ""))
+    if not reqs and jd.raw_text:
+        for line in str(jd.raw_text).splitlines()[:8]:
+            clean = line.strip("- *•\t ")
+            if clean:
+                reqs.append((clean[:180], ""))
+
+    cards = (await session.scalars(select(ProjectCard).where(ProjectCard.workspace_id == workspace_id).limit(8))).all()
+    mems = (
+        await session.scalars(
+            select(MemoryItem).where(MemoryItem.workspace_id == workspace_id, MemoryItem.status == MemoryItem.STATUS_ACTIVE).limit(40)
+        )
+    ).all()
+    skill_rows = (
+        await session.execute(
+            select(Skill.name, SkillState.status, SkillState.estimated_level)
+            .join(Skill, Skill.id == SkillState.skill_id)
+            .where(SkillState.workspace_id == workspace_id)
+        )
+    ).all()
+
+    evidence_blobs: list[tuple[str, set[str]]] = []
+    for c in cards:
+        blob = f"{c.repo_name} {c.summary} {c.card_json}"
+        evidence_blobs.append((f"ProjectCard:{c.repo_name}", _tokenize(blob)))
+    for m in mems:
+        evidence_blobs.append((f"Memory:{m.id}", _tokenize(m.content or "")))
+
+    skill_blobs = [(f"Skill:{name}(L{lvl})", status, _tokenize(name)) for name, status, lvl in skill_rows]
+
+    green_home: list[dict[str, str]] = []
+    yellow_defense: list[dict[str, str]] = []
+    red_danger: list[dict[str, str]] = []
+
+    for req_text, topic_hint in reqs[:12]:
+        req_toks = _tokenize(f"{req_text} {topic_hint}")
+        best_ev, best_overlap = "", 0
+        for label, etoks in evidence_blobs:
+            overlap = len(req_toks & etoks)
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_ev = label
+        best_sk, best_sk_status, sk_overlap = "", "", 0
+        for slabel, sstatus, stoks in skill_blobs:
+            overlap = len(req_toks & stoks)
+            if overlap > sk_overlap:
+                sk_overlap = overlap
+                best_sk, best_sk_status = slabel, sstatus
+
+        if best_overlap >= 2 or (best_overlap >= 1 and best_sk_status in (SkillState.STATUS_ABOVE_TARGET, SkillState.STATUS_MEETS_TARGET)):
+            green_home.append({"requirement": req_text, "evidence": best_ev or best_sk, "reason": "已有扎实项目与能力证据"})
+        elif best_overlap >= 1 or (sk_overlap >= 1 and best_sk_status in (SkillState.STATUS_MEETS_TARGET, SkillState.STATUS_NEEDS_VALIDATION, SkillState.STATUS_BELOW_TARGET)):
+            yellow_defense.append({"requirement": req_text, "evidence": best_ev or best_sk, "reason": "有初步覆盖，需补深机制或量化边界"})
+        else:
+            red_danger.append({"requirement": req_text, "evidence": "", "reason": "当前缺少直接项目证据与独立测评支撑"})
+
+    return {
+        "card_type": "jd_battleground_card",
+        "jd_id": jd.id,
+        "jd_title": jd.title,
+        "company": jd.company or "",
+        "duration_minutes": dur,
+        "green_home": green_home,
+        "yellow_defense": yellow_defense,
+        "red_danger": red_danger,
+        "start_mock_action": {"workflow": "voice_mock", "action": "start", "duration_minutes": dur, "jd_id": jd.id},
+    }
+
+
+async def load_twin_session_pins(
+    session: AsyncSession,
+    row: StudySession,
+    sess_ctx: dict[str, Any],
+    *,
+    pack_id: str,
+) -> dict[str, Any]:
+    """Load or freeze session-1 authored_agent_md, pinned_profile_card, and coach flags."""
+    authored_agent_md = sess_ctx.get("authored_agent_md")
+    authored_agent_md_to_pin: str | None = None
+    if authored_agent_md is None:
+        try:
+            from app.platform.workspace.authored_store import get_authored_store
+
+            doc = await get_authored_store(session).get(row.workspace_id, "agent.md")
+            authored_agent_md = (doc.content or "").strip() if doc is not None else ""
+        except Exception:
+            authored_agent_md = ""
+        authored_agent_md_to_pin = str(authored_agent_md)
+
+    pinned_card = sess_ctx.get("pinned_profile_card")
+    pinned_card_to_save: str | None = None
+    if not isinstance(pinned_card, str):
+        card = await build_profile_card(session, row.workspace_id, pack_id=pack_id)
+        pinned_card = card.to_prompt_text()
+        pinned_card_to_save = pinned_card
+
+    coach_feedback = str(sess_ctx.get("coach_feedback") or "on").strip().lower()
+    return {
+        "authored_agent_md": str(authored_agent_md or ""),
+        "authored_agent_md_to_pin": authored_agent_md_to_pin,
+        "pinned_profile_card": pinned_card,
+        "pinned_profile_card_to_save": pinned_card_to_save,
+        "coach_feedback": "off" if coach_feedback == "off" else "on",
+        "auto_retake_cards_count": int(sess_ctx.get("auto_retake_cards_count") or 0),
+    }
+
+
+async def load_twin_turn_tail_context(
+    session: AsyncSession,
+    row: StudySession,
+    question: str,
+) -> dict[str, Any]:
+    """Fetch per-turn tail auto-recall and pending retired habit notices without touching prefix."""
+    recall = await build_turn_auto_recall(
+        session,
+        row.workspace_id,
+        question,
+        session_created_at=row.created_at,
+        limit_memories=5,
+        max_tokens=550,
+    )
+    retired = await pop_retired_habit_notices(session, row.workspace_id)
+    return {
+        "auto_recall_text": recall.to_directive_text(),
+        "auto_recall_updates": recall.mid_session_updates,
+        "retired_habit_notices": retired,
+    }
+
+
+def append_twin_prefix_parts(
+    prefix_parts: list[str],
+    turn: dict[str, Any],
+    context: dict[str, Any],
+    language: str,
+) -> None:
+    """Append byte-constant Dual-Mode Coach contract and session-pinned ProfileCard to messages[0]."""
+    contract = DUAL_MODE_COACH_CONTRACT_EN if language == "en" else DUAL_MODE_COACH_CONTRACT_ZH
+    prefix_parts.append(contract)
+    pinned_card = str(turn.get("pinned_profile_card") or context.get("pinned_profile_card") or "").strip()
+    if pinned_card:
+        prefix_parts.append(pinned_card)
+
+
+def append_twin_turn_directives(
+    turn_directives: dict[str, Any],
+    turn: dict[str, Any],
+    context: dict[str, Any],
+) -> None:
+    """Append per-turn dynamic auto-recall, mid-session deltas, and habit retirement notices to tail."""
+    if auto_recall := str(turn.get("auto_recall_text") or "").strip():
+        turn_directives["auto_recall"] = auto_recall
+    if mid_updates := turn.get("auto_recall_updates"):
+        turn_directives["mid_session_updates"] = mid_updates
+    if retired := turn.get("retired_habit_notices"):
+        turn_directives["retired_habit_notices"] = [str(n.get("message") or n.get("habit_id") or "") for n in retired]
+    coach_fb = str(turn.get("coach_feedback") or context.get("coach_feedback") or "on")
+    auto_count = int(turn.get("auto_retake_cards_count") or context.get("auto_retake_cards_count") or 0)
+    turn_directives["coach_feedback"] = coach_fb
+    turn_directives["auto_retake_remaining"] = max(0, MAX_AUTO_RETAKE_CARDS_PER_SESSION - auto_count)
+
+
+def append_twin_prefix_and_directives(
+    prefix_parts: list[str],
+    turn_directives: dict[str, Any],
+    turn: dict[str, Any],
+    context: dict[str, Any],
+    language: str,
+) -> None:
+    """Inject static contract + pinned profile card into messages[0], dynamic recall into turn_directives."""
+    append_twin_prefix_parts(prefix_parts, turn, context, language)
+    append_twin_turn_directives(turn_directives, turn, context)
+
+
+def apply_device_status_context(turn: dict[str, Any], request_data: dict[str, Any], turn_directives: dict[str, Any]) -> None:
+    """Format paired device status notice cleanly for prompt_composer."""
+    paired_devices = tuple(turn.get("paired_devices") or ())
+    if not paired_devices:
+        return
+    online_devices = turn.get("online_devices")
+    is_dev_online = bool(online_devices) if online_devices is not None else False
+    dev_caps = sorted(str(c) for c in (turn.get("device_capabilities") or ()) if c)
+    queued_cnt = int(turn.get("queued_device_tasks_count") or 0)
+    request_data["device_status"] = {
+        "paired_count": len(paired_devices),
+        "online_count": len(online_devices or ()),
+        "online": is_dev_online,
+        "capabilities": dev_caps,
+        "queued_tasks_count": queued_cnt,
+    }
+    if not is_dev_online:
+        turn_directives["device_status_notice"] = (
+            f"Paired local devices are OFFLINE (paired={len(paired_devices)}, queued_tasks={queued_cnt}). "
+            "Local code/sandbox tools will return DEVICE_OFFLINE; offer to queue a task with "
+            "`propose_resource_change(kind='device_task', op='create', params=...)` or ask the user to start `interviewbuddy agent`."
+        )
+    else:
+        turn_directives["device_status_notice"] = (
+            f"Paired local device ONLINE (online={len(online_devices or ())}, capabilities={dev_caps}, queued_tasks={queued_cnt})."
+        )
+
+
+__all__ = [
+    "COACH_RETAKE_VISUAL_SPEC",
+    "CoachRetakeCardArgs",
+    "DUAL_MODE_COACH_CONTRACT_EN",
+    "DUAL_MODE_COACH_CONTRACT_ZH",
+    "DeliveryIssuePayload",
+    "JD_BATTLEGROUND_VISUAL_SPEC",
+    "JdBattlegroundCardArgs",
+    "MAX_AUTO_RETAKE_CARDS_PER_SESSION",
+    "SESSION_COACH_FEEDBACK_SETTING",
+    "append_twin_prefix_and_directives",
+    "append_twin_prefix_parts",
+    "append_twin_turn_directives",
+    "apply_device_status_context",
+    "build_jd_battleground_card",
+    "load_twin_session_pins",
+    "load_twin_turn_tail_context",
+    "validate_coach_retake_card",
+    "validate_coach_retake_visual_call",
+    "validate_jd_battleground_visual_call",
+]
