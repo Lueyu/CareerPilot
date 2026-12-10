@@ -9,7 +9,7 @@ import InterviewShell from '../src/interview/InterviewShell.tsx';
 import InterviewSettings from '../src/interview/InterviewSettings.tsx';
 import ChatWorkspace from '../src/interview/chat/ChatWorkspace.tsx';
 import { api } from '../src/api/client.ts';
-import { createWorkspaceApi } from '../src/seed/api.ts';
+import { createWorkspaceApi } from '../src/api/workspaceContext.ts';
 import { getLocale, setLocale } from '../src/i18n.ts';
 
 test('header and settings switch chat controls immediately and preserve drafts and saved messages', async () => {

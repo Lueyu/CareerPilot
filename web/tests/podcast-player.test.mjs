@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { adjacentEpisode, scopeEpisodes, shuffleRound } from '../src/podcasts/podcastQueue';
-import { safeFileName, zipMp3Files } from '../src/podcasts/podcastZip';
 
 const episodes = [
   { id: 1, topic: 'Agent', status: 'ready', familiarity: 'unfamiliar' },
@@ -49,39 +48,4 @@ test('the current card stays anchored if marked familiar while listening', () =>
   assert.equal(adjacentEpisode(order, available, 2, -1)?.id, 1);
   assert.equal(adjacentEpisode(order, available, 2, 1)?.id, 4);
   assert.equal(adjacentEpisode(order, available, 4, 1), undefined);
-});
-
-test('playlist ZIP uses UTF-8 filenames, ordered files and the MP3 bytes', async () => {
-  const names = ['01 - ' + safeFileName('检索/评估') + '.mp3', '02 - 工作区.mp3'];
-  const payloads = ['123456789', 'second MP3 file'];
-  const zip = await zipMp3Files(names.map((name, index) => ({ name, audio: new Blob([payloads[index]]) })));
-  const bytes = new Uint8Array(await zip.arrayBuffer());
-  const view = new DataView(bytes.buffer);
-  const decoder = new TextDecoder();
-  let offset = 0;
-  const localOffsets = [];
-  names.forEach((name, index) => {
-    localOffsets.push(offset);
-    assert.equal(view.getUint32(offset, true), 0x04034b50);
-    assert.equal(view.getUint16(offset + 6, true), 0x800);
-    assert.equal(view.getUint16(offset + 8, true), 0);
-    if (index === 0) assert.equal(view.getUint32(offset + 14, true), 0xcbf43926);
-    const size = view.getUint32(offset + 18, true);
-    const nameLength = view.getUint16(offset + 26, true);
-    const audioStart = offset + 30 + nameLength;
-    assert.equal(decoder.decode(bytes.slice(offset + 30, audioStart)), name);
-    assert.equal(decoder.decode(bytes.slice(audioStart, audioStart + size)), payloads[index]);
-    offset = audioStart + size;
-  });
-  const directoryStart = offset;
-  names.forEach((name, index) => {
-    assert.equal(view.getUint32(offset, true), 0x02014b50);
-    assert.equal(view.getUint32(offset + 42, true), localOffsets[index]);
-    const nameLength = view.getUint16(offset + 28, true);
-    assert.equal(decoder.decode(bytes.slice(offset + 46, offset + 46 + nameLength)), name);
-    offset += 46 + nameLength;
-  });
-  assert.equal(view.getUint32(offset, true), 0x06054b50);
-  assert.equal(view.getUint16(offset + 10, true), names.length);
-  assert.equal(view.getUint32(offset + 16, true), directoryStart);
 });

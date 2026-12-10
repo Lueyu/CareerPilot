@@ -10,7 +10,6 @@ import GenAISpanTree, {
 import ContextInspector from "../src/interview/chat/ContextInspector.tsx";
 import Sidebar from "../src/components/Sidebar.tsx";
 import { WorkspaceSessionProviderForTest } from "../src/interview/auth/AuthGate.tsx";
-import Observatory from "../src/pages/Observatory.tsx";
 import { getLocale, setLocale } from "../src/i18n.ts";
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -216,103 +215,6 @@ test("K3 ContextInspector renders OTel GenAI Span Tree in trace tab with English
   } finally {
     if (tree) await act(async () => tree.unmount());
     setLocale(prevLocale);
-  }
-});
-
-test("K3 Observatory expands a trace into interactive GenAISpanTree and hits /otlp endpoint on export", async () => {
-  const prevFetch = globalThis.fetch;
-  const requestedUrls = [];
-  globalThis.fetch = async (url) => {
-    const pathname = new URL(String(url), "http://localhost").pathname;
-    requestedUrls.push(pathname);
-    if (pathname.endsWith("/observatory")) {
-      return Response.json({
-        stats: { total_runs: 1, success_rate: 100, avg_latency_ms: 1120, cost_cny: 0.0024, failures: 0 },
-        cache_summary: { cache_hit_rate: 0.72, cached_tokens: 1786, cache_savings_cny: 0.0042, healed_count: 1 },
-        engines: [],
-        recent_failures: [],
-      });
-    }
-    if (pathname.endsWith("/observatory/traces")) {
-      return Response.json({
-        items: [
-          {
-            id: 7,
-            short_code: "TR-LIVE07",
-            otel_trace_id: "b".repeat(32),
-            kind: "study_chat",
-            title: "Study Chat Turn",
-            status: "SUCCESS",
-            duration_ms: 1120,
-            cost_cny: 0.0024,
-            span_count: 4,
-            cache_hit_rate: 0.72,
-          },
-        ],
-      });
-    }
-    if (pathname.endsWith("/observatory/traces/7")) {
-      return Response.json({
-        id: 7,
-        short_code: "TR-LIVE07",
-        otel_trace_id: "b".repeat(32),
-        kind: "study_chat",
-        title: "Study Chat Turn",
-        status: "SUCCESS",
-        duration_ms: 1120,
-        cost_cny: 0.0024,
-        spans: SAMPLE_SPANS,
-      });
-    }
-    if (pathname.endsWith("/observatory/traces/7/otlp")) {
-      return Response.json({ resourceSpans: [{ scopeSpans: [{ spans: [] }] }] });
-    }
-    if (pathname.endsWith("/observatory/decisions")) {
-      return Response.json({ items: [] });
-    }
-    return Response.json({
-      users: { total: 1, active_1d: 1, active_7d: 1, active_30d: 1 },
-      events_total: 0,
-      top_events: [],
-      top_pages: [],
-      devices: [],
-      regions: [],
-      locales: [],
-      trend: [],
-    });
-  };
-  let tree;
-  try {
-    await act(async () => {
-      tree = create(
-        React.createElement(
-          MemoryRouter,
-          { future: { v7_startTransition: true, v7_relativeSplatPath: true } },
-          React.createElement(Observatory),
-        ),
-      );
-      await flush();
-    });
-    const traceRow = tree.root.findAllByProps({ className: "list-row" }).find((el) =>
-      textOf(el).includes("TR-LIVE07"),
-    );
-    assert.ok(traceRow, "Expected TR-LIVE07 row in Observatory");
-    await act(async () => {
-      traceRow.props.onClick();
-      await flush();
-    });
-    const treeNode = tree.root.findByProps({ "data-testid": "genai-span-tree" });
-    assert.match(textOf(treeNode), /TR-LIVE07/);
-
-    const exportBtn = tree.root.findByProps({ className: "cp-otel-export-btn" });
-    await act(async () => {
-      exportBtn.props.onClick();
-      await flush();
-    });
-    assert.ok(requestedUrls.includes("/api/v1/observatory/traces/7/otlp"));
-  } finally {
-    if (tree) await act(async () => tree.unmount());
-    globalThis.fetch = prevFetch;
   }
 });
 

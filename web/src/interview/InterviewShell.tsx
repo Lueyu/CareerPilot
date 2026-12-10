@@ -4,7 +4,7 @@ import { api, getWorkspace, sendLocalFeedback, workspaceStorageKey, type Setting
 import { useAppState } from "../components/AppState";
 import FeedbackDialog from "../components/FeedbackDialog";
 import { canInspectPromptDiagnostics, useWorkspaceSession } from "../components/WorkspaceLogin";
-import { WorkspaceApiContext } from "../seed/api";
+import { WorkspaceApiContext } from "../api/workspaceContext";
 import { useLocale, useT } from "../i18n";
 import CommandPalette from "./CommandPalette";
 import { useInterviewAppearance } from "./appearance";

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ApiError,
@@ -10,7 +10,6 @@ import {
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon, type IconName } from "../kit/Icon";
 import { PrecisionStepper } from "../kit/PrecisionControls";
-import { RotaryKnob } from "../kit/RotaryKnob";
 import { MobileStepper } from "../mobile/MobileStepper";
 import { useIsMobile } from "../mobile/useMobileViewport";
 import { LiquidSegmented, TactileButton } from "../kit/TactileControls";
@@ -129,12 +128,7 @@ function minutesToStep(minutes: number): number {
   );
 }
 
-const DURATION_DETENTS = [
-  { value: 15, label: "15m", shortLabel: "15m", step: minutesToStep(15) },
-  { value: 30, label: "30m", shortLabel: "30m", step: minutesToStep(30) },
-  { value: 45, label: "45m", shortLabel: "45m", step: minutesToStep(45) },
-  { value: 60, label: "60m", shortLabel: "60m", step: minutesToStep(60) },
-] as const;
+const DURATION_PRESETS = [15, 30, 45, 60] as const;
 
 export function ExamConfiguration({
   sessionId,
@@ -604,7 +598,7 @@ export function ExamConfiguration({
             </div>
           </div>
 
-          <div className="cp-exam-knob-block">
+          <div className="cp-exam-duration-block">
             {isMobile ? (
               <MobileStepper
                 title={copy("考试倒计时", "Exam duration")}
@@ -618,27 +612,63 @@ export function ExamConfiguration({
                 incrementLabel={copy("增加 5 分钟", "Increase 5 minutes")}
                 disabled={starting}
                 testId="mobile-exam-duration-stepper"
-                presets={[15, 30, 45, 60].map((presetMin) => ({
+                presets={DURATION_PRESETS.map((presetMin) => ({
                   label: copy(`${presetMin} 分`, `${presetMin}m`),
                   active: minutes === presetMin,
-                  onSelect: () => setDurationStep(Math.round((presetMin - DURATION_MIN) / DURATION_STEP)),
+                  onSelect: () => setDurationStep(minutesToStep(presetMin)),
                 }))}
               />
             ) : (
-              <RotaryKnob<number>
-                title={copy("模考限时", "EXAM DURATION")}
-                value={minutes}
-                detents={DURATION_DETENTS}
-                precisionSteps={DURATION_GEAR_STEPS}
-                fineStep={durationStep}
-                size={112}
-                accentTone="indigo"
-                muteSoundLabel={copy("静音机械刻度声", "Mute tactile click sound")}
-                enableSoundLabel={copy("开启机械刻度声", "Enable tactile click sound")}
-                onFineStepChange={(step) => setDurationStep(step)}
-                onChange={() => {}}
-                formatValue={(_detent, step) => `${stepToMinutes(step)} min`}
-              />
+              <div className="cp-exam-side-block">
+                <span className="cp-exam-field-label" id="cp-exam-duration-label">
+                  {copy("模考限时", "Exam duration")}
+                </span>
+                <div
+                  className="cp-exam-duration-pills"
+                  role="radiogroup"
+                  aria-labelledby="cp-exam-duration-label"
+                  data-testid="exam-duration-pills"
+                >
+                  {DURATION_PRESETS.map((preset, idx) => {
+                    const checked = minutes === preset;
+                    const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+                      if (starting) return;
+                      let nextIdx = -1;
+                      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                        nextIdx = (idx + 1) % DURATION_PRESETS.length;
+                      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                        nextIdx = (idx - 1 + DURATION_PRESETS.length) % DURATION_PRESETS.length;
+                      } else if (event.key === "Home") {
+                        nextIdx = 0;
+                      } else if (event.key === "End") {
+                        nextIdx = DURATION_PRESETS.length - 1;
+                      }
+                      if (nextIdx >= 0) {
+                        event.preventDefault();
+                        triggerTactile("segment");
+                        setDurationStep(minutesToStep(DURATION_PRESETS[nextIdx]));
+                      }
+                    };
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        role="radio"
+                        aria-checked={checked}
+                        disabled={starting}
+                        className={`cp-exam-pill cp-tabular${checked ? " is-active" : ""}`}
+                        onKeyDown={onKeyDown}
+                        onClick={() => {
+                          triggerTactile("segment");
+                          setDurationStep(minutesToStep(preset));
+                        }}
+                      >
+                        {`${preset}m`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
         </fieldset>

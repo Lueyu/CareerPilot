@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, normalizeError } from "../../api/client";
 import ShadowJudgePanel from "../../components/ShadowJudgePanel";
-import { sanitizeReviewAnswer } from "../../pages/BankReviewQueue";
+import { sanitizeReviewAnswer } from "../../lib/sanitizeReviewAnswer";
 import { ErrorNotice, type ErrorLike } from "../kit/ErrorNotice";
 import { Icon } from "../kit/Icon";
 import { TactileButton } from "../kit/TactileControls";

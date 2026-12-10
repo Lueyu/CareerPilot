@@ -82,9 +82,9 @@ function formatConfidence(confidence?: number | null): string | null {
 }
 
 function actionLabel(action: string): string {
-  if (action === "ADAPT") return "ADAPT · 结合项目改写";
-  if (action === "ADMIT") return "ADMIT · 精准入库";
-  return action || "ADMIT";
+  if (action === "ADAPT") return "结合经历改写";
+  if (action === "ADMIT") return "自动收录";
+  return action || "自动收录";
 }
 
 function AsyncImportModal({
@@ -317,7 +317,7 @@ export default function InterviewNotes() {
     void feedbackAction.run(async () => {
       await api.post(`/bank/curation/${item.trace_id}/feedback`, { action: "dismiss" });
       setDismissedIds((prev) => new Set(prev).add(item.trace_id));
-      setToast("已标记「不适合我」(RL -1)，后续 AI 将降低同类题目的入库权重。");
+      setToast("已标记「不适合我」，后续 AI 将降低同类题目的收录权重。");
       admitted.reload();
     });
   }
@@ -326,7 +326,7 @@ export default function InterviewNotes() {
     void feedbackAction.run(async () => {
       await api.post(`/bank/curation/${item.trace_id}/feedback`, { action: "salvage" });
       setSalvagedIds((prev) => new Set(prev).add(item.trace_id));
-      setToast("已捞回入库 (RL +1)，题目已加入面经素材库并同步增强召回偏好。");
+      setToast("已找回并收录，题目已加入面经素材库并同步调整推荐偏好。");
       admitted.reload();
       filtered.reload();
     });
@@ -336,7 +336,7 @@ export default function InterviewNotes() {
     <>
       <PageTitle
         title="面经素材库"
-        intro="AI 自主筛选与项目定制改写高价值真题；不合适一键负反馈（RL -1），误杀随时在 30 天过滤池一键捞回（RL +1）。"
+        intro="AI 智能筛选并结合经历改写高价值真题；不合适可一键移除，误筛题目随时在 30 天过滤池一键找回。"
       >
         <button
           type="button"
@@ -375,8 +375,8 @@ export default function InterviewNotes() {
             onChange={(event) => setActionFilter(event.target.value)}
           >
             <option value="all">全部入库真题</option>
-            <option value="ADAPT">ADAPT · 项目定制改写</option>
-            <option value="ADMIT">ADMIT · 精准入库</option>
+            <option value="ADAPT">结合经历改写</option>
+            <option value="ADMIT">自动收录</option>
           </select>
           <span className="ial-spacer" />
           <small className="cp-tabular">
@@ -460,7 +460,7 @@ export default function InterviewNotes() {
                       disabled={feedbackAction.busy}
                       onClick={() => handleDismiss(item)}
                     >
-                      👎 不适合我 (RL -1)
+                      👎 不适合我
                     </button>
                   </div>
                 </li>
@@ -584,7 +584,7 @@ export default function InterviewNotes() {
                       disabled={feedbackAction.busy}
                       onClick={() => handleSalvage(item)}
                     >
-                      捞回入库 (RL +1)
+                      找回并收录
                     </button>
                   </li>
                 ))}

@@ -1,9 +1,10 @@
-.podcast-mini, .podcast-dialog, .podcast-standalone {
+.podcast-mini, .podcast-dialog {
   --podcast-ink: #f2f4ff;
   --podcast-muted: #b9bfd5;
   --podcast-surface: #202745;
   --podcast-line: #465371;
   --podcast-accent: #a9bdff;
+  box-sizing: border-box;
   color: var(--podcast-ink);
   color-scheme: dark;
 }
@@ -25,7 +26,7 @@
   z-index: 55;
 }
 
-.podcast-mini button, .podcast-dialog button, .podcast-dialog select, .podcast-standalone button {
+.podcast-mini button, .podcast-dialog button, .podcast-dialog select {
   background: var(--podcast-surface);
   border: 1px solid var(--podcast-line);
   border-radius: 11px;
@@ -37,7 +38,7 @@
 }
 
 .podcast-mini button:disabled, .podcast-dialog button:disabled { cursor: default; opacity: .45; }
-.podcast-mini button:focus-visible, .podcast-dialog :is(button, select, input, a):focus-visible, .podcast-standalone :is(button, a):focus-visible {
+.podcast-mini button:focus-visible, .podcast-dialog :is(button, select, input, a):focus-visible {
   outline: 2px solid #b9caff;
   outline-offset: 3px;
 }
@@ -82,11 +83,12 @@
 }
 .podcast-dialog::backdrop { background: #030615b8; }
 .podcast-dialog > button { width: 100%; margin-block: 10px; }
-.podcast-player-header, .podcast-progress > div, .podcast-pack, .podcast-standalone > header {
+.podcast-player-header, .podcast-progress > div {
   align-items: center;
   display: flex;
   justify-content: space-between;
 }
+.podcast-header-spacer { width: 44px; flex: none; }
 .podcast-player-header h2 { font-size: 1.03rem; margin: 0; }
 .podcast-mini .podcast-icon, .podcast-dialog .podcast-icon {
   align-items: center;
@@ -169,34 +171,28 @@
   height: 65px;
   width: 65px;
 }
+.podcast-speed-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+.podcast-speed-pills button {
+  min-width: 60px;
+  font-variant-numeric: tabular-nums;
+}
 .podcast-familiarity, .podcast-modes { align-items: center; display: flex; flex-wrap: wrap; gap: 7px; justify-content: center; }
 .podcast-familiarity > span { color: var(--podcast-muted); margin-inline-end: 2px; }
-.podcast-dialog button[aria-pressed="true"] { background: #344e83; border-color: #aec3ff; }
-.podcast-settings, .podcast-offline-options { border-top: 1px solid var(--podcast-line); display: grid; gap: 9px; padding-top: 12px; }
+.podcast-dialog button[aria-pressed="true"],
+.podcast-dialog button[role="radio"][aria-checked="true"] { background: #344e83; border-color: #aec3ff; }
+.podcast-settings { border-top: 1px solid var(--podcast-line); display: grid; gap: 9px; padding-top: 12px; }
 .podcast-settings label { align-items: center; display: flex; font-size: .9rem; gap: 8px; justify-content: space-between; }
 .podcast-settings select { flex: 1; min-width: 0; }
 .podcast-modes > button { flex: 1; }
-.podcast-offline-options { margin-top: 12px; }
-.podcast-pack { gap: 10px; overflow-wrap: anywhere; }
-.podcast-offline-options a, .podcast-standalone a { align-content: center; color: var(--podcast-accent); min-height: 44px; text-decoration: underline; }
 .podcast-transcript { background: #131b32; border: 1px solid var(--podcast-line); border-radius: 12px; margin-bottom: 10px; padding: 10px 13px; }
 .podcast-transcript p { color: var(--podcast-ink); line-height: 1.65; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .podcast-status, .podcast-empty { color: var(--podcast-muted); font-size: .86rem; margin: 9px 0 0; }
-.podcast-standalone {
-  background: #0e152a;
-  margin: 0 auto;
-  max-width: 660px;
-  min-height: 100vh;
-  padding: 24px 20px 104px;
-}
-.podcast-standalone h1, .podcast-standalone header p { margin: 0; }
-.podcast-standalone header p { color: var(--podcast-muted); }
-.podcast-standalone > button { margin-block: 18px 4px; }
-.podcast-standalone section { border-top: 1px solid var(--podcast-line); margin-top: 16px; padding-top: 12px; }
-.podcast-standalone h2 { font-size: 1.11rem; }
-.podcast-standalone ol { display: grid; gap: 8px; list-style: none; margin: 11px 0; padding: 0; }
-.podcast-standalone li button { align-items: center; display: flex; gap: 12px; justify-content: space-between; text-align: left; width: 100%; }
-.podcast-standalone li small { color: var(--podcast-muted); flex: none; }
 @media (max-width: 760px) {
   .podcast-mini-online {
     bottom: calc(10px + env(safe-area-inset-bottom, 0px) + var(--ia-mobile-nav-height, var(--tabbar-h, 58px)));

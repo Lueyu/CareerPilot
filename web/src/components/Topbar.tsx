@@ -2,7 +2,7 @@ import { useT } from '../i18n';
 import { getWorkspace, sendLocalFeedback, workspaceStorageKey } from '../api/client';
 import React, { useContext, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { WorkspaceApiContext } from '../seed/api';
+import { WorkspaceApiContext } from '../api/workspaceContext';
 import FeedbackDialog from './FeedbackDialog';
 import LanguageSelector from './LanguageSelector';
 

@@ -12,13 +12,6 @@ export {
   SkeletonCard,
 } from "./MotionFeedback";
 export { PrecisionStepper, VernierSlider } from "./PrecisionControls";
-export {
-  RotaryKnob,
-  anchorStepForDetent,
-  detentAngleForIndex,
-  detentIndexForGearStep,
-  type KnobDetent,
-} from "./RotaryKnob";
 export { HardwareToggle, Keycap, LiquidSegmented, TactileButton } from "./TactileControls";
 export {
   getTactileSoundEnabled,

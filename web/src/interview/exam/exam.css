@@ -340,7 +340,8 @@
 }
 
 .interview-app .cp-exam-source-pills,
-.interview-app .cp-exam-diff-pills {
+.interview-app .cp-exam-diff-pills,
+.interview-app .cp-exam-duration-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -371,13 +372,10 @@
   font-weight: 600;
 }
 
-.interview-app .cp-exam-knob-block {
+.interview-app .cp-exam-duration-block {
   display: flex;
-  justify-content: center;
-}
-
-.interview-app .cp-exam-knob-block .cp-knob {
-  width: 100%;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .interview-app .cp-exam-alert {

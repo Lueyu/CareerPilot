@@ -1,5 +1,5 @@
 import { t } from '../i18n';
-import { SeedApiError, type createWorkspaceApi } from '../seed/api';
+import { SeedApiError, type createWorkspaceApi } from './workspaceContext';
 
 // InterviewBuddy API client — 后端 FastAPI (127.0.0.1:8000)
 // 认证: X-Api-Token; 工作空间: X-Workspace (默认 personal)
