@@ -182,6 +182,16 @@ def evaluate_task_policy(
         alias, repo_path, entry = resolved
         if params.get("path") is not None and not _is_safe_rel_path(str(params["path"])):
             return _reject("UNSAFE_PATH", "Path traversal rejected")
+        if kind == "project.git_digest" and params.get("argv") is not None:
+            from codekit.exec_readonly import validate_readonly_argv
+
+            ok_argv, argv_err = validate_readonly_argv(
+                repo_path,
+                list(params["argv"]),
+                registered_repos=[repo_path],
+            )
+            if not ok_argv:
+                return _reject("DISALLOWED_READONLY_COMMAND", argv_err or "Disallowed readonly argv")
         allow_excerpts = bool(entry.get("allow_excerpts", False))
         scope_key = f"repo:{alias}"
         action = _resolve_approval_action(task_id=task_id, kind=kind, scope_key=scope_key, mode=mode, state_db=state_db)

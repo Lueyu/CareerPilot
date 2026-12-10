@@ -67,6 +67,7 @@ export default function InterviewWorkspace() {
                 <Route path="/competency" element={<Competency />} />
                 <Route path="/settings" element={<InterviewSettings />} />
                 <Route path="/settings/account" element={<InterviewSettings />} />
+                <Route path="/settings/devices" element={<Navigate replace to="/settings?tab=devices" />} />
               </Route>
               <Route
                 path="/chat/exam/:attemptId"

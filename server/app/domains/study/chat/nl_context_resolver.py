@@ -315,7 +315,7 @@ async def _fetch_multi_source_inline_preview(url: str) -> dict[str, Any] | None:
             "untrusted": True,
         }
 
-    if fetch_status in ("auth_required", "anti_bot_blocked"):
+    if fetch_status in ("auth_required", "anti_bot_blocked", "login_wall_requires_capture"):
         notice = (
             f"外部链接来源：{url}（{label_prefix}）\n"
             f"抓取状态：{fetch_status} — {bundle.get('fetch_warning') or '站点需要登录或触发反爬拦截'}\n"

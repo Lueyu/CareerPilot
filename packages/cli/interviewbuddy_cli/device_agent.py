@@ -1,23 +1,39 @@
 """Outbound long-poll device agent worker with lease renewal, local policy gate, and task handler registry."""
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
+import hashlib
 from pathlib import Path
+import re
 import subprocess
 import threading
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 from codekit import (
+    CodeTestCase,
+    DockerSandbox,
     LocalLibraryIndex,
     LocalRepoSourceProvider,
     RepoStructuralIndex,
+    SandboxConfig,
+    SandboxExecRequest,
     build_deep_card,
     build_fast_card,
+    run_readonly_command,
+)
+from codekit.git_fetch import (
+    GitFetchError,
+    hardened_archive_fetch,
+    hardened_git_clone,
 )
 import httpx
 
+from interviewbuddy_cli.auth_ladder import resolve_git_auth
+from interviewbuddy_cli.host_policy import evaluate_host_policy
 from interviewbuddy_cli.keychain import KeychainStore
 from interviewbuddy_cli.local_policy import LocalPolicyDecision, evaluate_task_policy
 from interviewbuddy_cli.profile_sync import list_local_profile_docs
@@ -132,12 +148,28 @@ def _handle_project_deep_dive(task: dict[str, Any], decision: LocalPolicyDecisio
 def _handle_project_git_digest(task: dict[str, Any], decision: LocalPolicyDecision, _ctx: DeviceTaskContext) -> dict[str, Any]:
     repo_path = decision.resolved_repo_path
     assert repo_path is not None
+    params = task.get("params") or {}
+    if params.get("argv"):
+        cmd_res = run_readonly_command(
+            repo_path,
+            list(params["argv"]),
+            registered_repos=[repo_path],
+        )
+        return {
+            "latest_sha": "",
+            "ok": bool(cmd_res.get("ok")),
+            "exit_code": cmd_res.get("exit_code"),
+            "stdout": str(cmd_res.get("stdout") or ""),
+            "stderr": str(cmd_res.get("stderr") or ""),
+            "summary": str(cmd_res.get("stdout") or cmd_res.get("stderr") or "")[:2000],
+            "changed_files": [],
+            "behind": False,
+        }
     if not (repo_path / ".git").exists():
         return {"latest_sha": "workspace-local", "summary": "Directory is not a git repository.", "changed_files": [], "behind": False}
     head = subprocess.run(["git", "-C", str(repo_path), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10, shell=False)
     latest_sha = head.stdout.strip() if head.returncode == 0 else ""
-    since_sha = str((task.get("params") or {}).get("since_sha") or "").strip()
-    rev_range = f"{since_sha}..HEAD" if since_sha else "-n 10"
+    since_sha = str(params.get("since_sha") or "").strip()
     args = ["git", "-C", str(repo_path), "log", "--oneline", "--name-only"]
     args.extend([f"{since_sha}..HEAD"] if since_sha else ["-n", "10"])
     log_proc = subprocess.run(args, capture_output=True, text=True, timeout=15, shell=False)
@@ -204,12 +236,162 @@ def _handle_profile_pull(task: dict[str, Any], _decision: LocalPolicyDecision, c
     return {"docs": docs, "summary": f"Prepared {len(docs)} authored document(s)."}
 
 
-def _handle_sandbox_stub(_task: dict[str, Any], _decision: LocalPolicyDecision, _ctx: DeviceTaskContext) -> dict[str, Any]:
-    raise RuntimeError("Sandbox handler requires W3-D `codekit.sandbox` registration.")
+def _create_local_sandbox() -> DockerSandbox:
+    return DockerSandbox(SandboxConfig.from_settings())
 
 
-def _handle_import_url_stub(_task: dict[str, Any], _decision: LocalPolicyDecision, _ctx: DeviceTaskContext) -> dict[str, Any]:
-    raise RuntimeError("source.import_url handler requires W3-F `codekit.git_fetch` registration.")
+def _run_local_sandbox(
+    req: SandboxExecRequest,
+    *,
+    registered_repos: list[Path] | None = None,
+) -> dict[str, Any]:
+    sandbox = _create_local_sandbox()
+    res = asyncio.run(sandbox.execute_cold(req, registered_repos=registered_repos))
+    return {
+        "ok": res.ok,
+        "status": res.status,
+        "exit_code": res.exit_code,
+        "stdout": res.stdout,
+        "stderr": res.stderr,
+        "duration_ms": res.duration_ms,
+        "passed_count": res.passed_count,
+        "total_count": res.total_count,
+        "test_results": list(res.test_results),
+        "cleaned_up": res.cleaned_up,
+    }
+
+
+def _handle_sandbox_verify_code(task: dict[str, Any], _decision: LocalPolicyDecision, _ctx: DeviceTaskContext) -> dict[str, Any]:
+    params = task.get("params") or {}
+    cases = [CodeTestCase.model_validate(tc) for tc in (params.get("test_cases") or ())]
+    raw_timeout = params.get("timeout_seconds")
+    req = SandboxExecRequest(
+        purpose=str(params.get("purpose") or "snippet_verify"),  # type: ignore[arg-type]
+        language="python",
+        code=str(params.get("code") or ""),
+        test_cases=cases,
+        read_only_files=params.get("read_only_files"),
+        timeout_seconds=min(15.0, float(raw_timeout)) if raw_timeout is not None else None,
+        stdin=params.get("stdin"),
+    )
+    return _run_local_sandbox(req)
+
+
+def _handle_sandbox_run_repo_tests(task: dict[str, Any], decision: LocalPolicyDecision, _ctx: DeviceTaskContext) -> dict[str, Any]:
+    repo_path = decision.resolved_repo_path
+    cmd = decision.test_command
+    if repo_path is None or not cmd:
+        raise RuntimeError("Pre-registered repo path and test command are required for sandbox.run_repo_tests")
+    params = task.get("params") or {}
+    raw_timeout = params.get("timeout_seconds")
+    req = SandboxExecRequest(
+        purpose="readonly_unittest",
+        language="python",
+        repo_dir=str(repo_path),
+        command=list(cmd),
+        timeout_seconds=min(15.0, float(raw_timeout)) if raw_timeout is not None else None,
+    )
+    return _run_local_sandbox(req, registered_repos=[repo_path])
+
+
+def _safe_clone_slug(url: str) -> str:
+    digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:10]
+    tail = (urlsplit(url).path or "repo").strip("/").split("/")[-1] or "repo"
+    clean_tail = re.sub(r"[^A-Za-z0-9._-]+", "-", tail).removesuffix(".git")[:40] or "repo"
+    return f"{clean_tail}-{digest}"
+
+
+def _extract_host_for_url(url: str) -> str:
+    clean = str(url or "").strip()
+    if clean.lower().startswith("git@") and ":" in clean:
+        return clean.split("@", 1)[1].split(":", 1)[0].strip().lower()
+    return (urlsplit(clean).hostname or "").strip().lower()
+
+
+def _handle_source_import_url(task: dict[str, Any], decision: LocalPolicyDecision, ctx: DeviceTaskContext) -> dict[str, Any]:
+    params = task.get("params") or {}
+    url = str(params.get("url") or "").strip()
+    branch = str(params.get("branch") or "").strip() or None
+    cfg_path = ctx.ib_home / "device.yaml"
+    trusted_pub = list(ctx.policy.get("trusted_public_hosts") or ()) + list(ctx.policy.get("trusted_hosts") or ())
+    host = _extract_host_for_url(url)
+    if host and host not in trusted_pub and decision.scope_key == f"host:{host}":
+        # If local_policy approved a confirm_required/trusted host, propagate trust to codekit.git_fetch
+        if decision.allowed:
+            trusted_pub.append(host)
+    trusted_priv = list(ctx.policy.get("trusted_private_hosts") or ())
+    host_dec = evaluate_host_policy(
+        url,
+        trusted_hosts=trusted_pub,
+        trusted_private_hosts=trusted_priv,
+        config_path=cfg_path,
+    )
+    if not host_dec.allowed:
+        raise RuntimeError(f"Host blocked by local trust policy ({host_dec.reason_code}): {host_dec.message}")
+
+    dest_dir = ctx.ib_home / "repos" / _safe_clone_slug(url)
+    is_archive = urlsplit(url).path.lower().endswith((".zip", ".tar.gz", ".tgz"))
+    cred_path = Path.home() / ".interviewbuddy" / "credentials"
+
+    def _do_fetch(token: str | None) -> Any:
+        if is_archive:
+            return hardened_archive_fetch(
+                url,
+                dest_dir,
+                auth_token=token,
+                trusted_hosts=trusted_pub,
+                trusted_private_hosts=trusted_priv,
+                config_path=cfg_path,
+            )
+        return hardened_git_clone(
+            url,
+            dest_dir,
+            branch=branch,
+            auth_token=token,
+            trusted_hosts=trusted_pub,
+            trusted_private_hosts=trusted_priv,
+            config_path=cfg_path,
+        )
+
+    try:
+        fetch_res = _do_fetch(None)
+    except GitFetchError:
+        def _status_cb(payload: dict[str, Any]) -> None:
+            try:
+                safe_prog = {k: v for k, v in payload.items() if k != "token"}
+                ctx.report_progress(
+                    status="awaiting_user_auth" if payload.get("status") == "awaiting_user_auth" else "leased",
+                    progress=safe_prog,
+                )
+            except Exception:
+                pass
+
+        auth = resolve_git_auth(host_dec.host, credentials_path=cred_path, status_callback=_status_cb)
+        if not auth.ok or not auth.token:
+            raise RuntimeError(f"Git authentication failed for {host_dec.host}: {auth.message or auth.status}")
+        fetch_res = _do_fetch(auth.token)
+
+    idx_path = ctx.ib_home / "index" / f"{dest_dir.name}.sqlite"
+    card = build_deep_card(
+        fetch_res.local_path,
+        allow_excerpts=decision.allow_excerpts,
+        index_db_path=idx_path,
+    )
+    if ctx.server_url and ctx.device_token:
+        try:
+            ctx.client.post(
+                "/api/v1/project-cards/import",
+                headers={"Authorization": f"Bearer {ctx.device_token}"},
+                json=card,
+            )
+        except Exception:
+            pass
+    return {
+        "card_id": card["card_id"],
+        "commit_sha": card["repo"]["commit_sha"],
+        "summary": card["summary"],
+        "project_card": card,
+    }
 
 
 def _install_default_handlers() -> None:
@@ -220,9 +402,9 @@ def _install_default_handlers() -> None:
         "project.git_digest": _handle_project_git_digest,
         "knowledge.search": _handle_knowledge_search,
         "profile.pull": _handle_profile_pull,
-        "sandbox.verify_code": _handle_sandbox_stub,
-        "sandbox.run_repo_tests": _handle_sandbox_stub,
-        "source.import_url": _handle_import_url_stub,
+        "sandbox.verify_code": _handle_sandbox_verify_code,
+        "sandbox.run_repo_tests": _handle_sandbox_run_repo_tests,
+        "source.import_url": _handle_source_import_url,
     }
     for kind, fn in defaults.items():
         _TASK_HANDLERS.setdefault(kind, fn)

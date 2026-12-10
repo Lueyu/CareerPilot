@@ -74,6 +74,11 @@ class SandboxRunArgs(StrictToolArgs):
         max_length=20,
         description="Optional command argv to execute inside the networkless sandbox.",
     )
+    command_key: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Pre-registered test command key in device.yaml for repo test runs.",
+    )
     repo: str | None = Field(
         default=None,
         max_length=200,
@@ -146,6 +151,43 @@ def _pick_target_device(rt: RuntimeCapabilities) -> str | None:
     return None
 
 
+def _to_device_task_params(task_kind: str, task_payload: dict[str, Any]) -> dict[str, Any]:
+    """Project exec tool payloads onto strict 9-kind DeviceTask parameter schemas."""
+    if task_kind == "sandbox.verify_code":
+        out: dict[str, Any] = {
+            "purpose": "snippet_verify",
+            "language": str(task_payload.get("language") or "python"),
+            "code": str(task_payload.get("code") or ""),
+            "test_cases": list(task_payload.get("test_cases") or ()),
+        }
+        if task_payload.get("files"):
+            out["read_only_files"] = dict(task_payload["files"])
+        return out
+    if task_kind == "sandbox.run_repo_tests":
+        return {
+            "repo": str(task_payload.get("repo") or "").strip(),
+            "command_key": str(task_payload.get("command_key") or "default").strip() or "default",
+        }
+    return dict(task_payload)
+
+
+def _assign_device_id(raw_args: dict[str, Any], op_spec: Any, device_id: str | None) -> None:
+    if device_id is None:
+        return
+    fields = getattr(op_spec.args_model, "model_fields", {})
+    if "device_id" in fields:
+        dev_field = fields["device_id"]
+        expects_int = "int" in str(dev_field.annotation)
+        clean = str(device_id).strip()
+        if expects_int:
+            if clean.isdigit() and int(clean) > 0:
+                raw_args["device_id"] = int(clean)
+        else:
+            raw_args["device_id"] = clean
+    elif "device_name" in fields:
+        raw_args["device_name"] = device_id
+
+
 async def _dispatch_device_task(
     session: AsyncSession,
     ctx: AgentToolContext,
@@ -161,20 +203,17 @@ async def _dispatch_device_task(
     if dt_kind is not None and "create" in dt_kind.ops:
         op_spec = dt_kind.ops["create"]
         fields = set(getattr(op_spec.args_model, "model_fields", {}).keys())
+        task_params = _to_device_task_params(task_kind, task_payload)
         raw_args: dict[str, Any] = {}
         if "kind" in fields:
             raw_args["kind"] = task_kind
         elif "task_kind" in fields:
             raw_args["task_kind"] = task_kind
         if "params" in fields:
-            raw_args["params"] = task_payload
+            raw_args["params"] = task_params
         elif "payload" in fields:
-            raw_args["payload"] = task_payload
-        if device_id is not None:
-            if "device_id" in fields:
-                raw_args["device_id"] = device_id
-            elif "device_name" in fields:
-                raw_args["device_name"] = device_id
+            raw_args["payload"] = task_params
+        _assign_device_id(raw_args, op_spec, device_id)
         try:
             parsed = op_spec.args_model.model_validate(raw_args)
             res = await op_spec.handler(session, ctx, parsed)

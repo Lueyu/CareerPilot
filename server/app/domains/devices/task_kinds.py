@@ -114,11 +114,31 @@ class ProjectDeepDiveParams(_StrictModel):
 class ProjectGitDigestParams(_StrictModel):
     repo: str = Field(min_length=1, max_length=120)
     since_sha: str | None = Field(default=None, max_length=64)
+    argv: list[str] | None = Field(default=None, min_length=1, max_length=20)
+    exec_mode: Literal["git_digest", "readonly_exec"] | None = None
 
     @field_validator("repo")
     @classmethod
     def _val_repo(cls, v: str) -> str:
         return _check_repo_alias(v)
+
+    @field_validator("argv")
+    @classmethod
+    def _val_argv(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        clean = [str(tok) for tok in v]
+        if any(not tok or len(tok) > 512 or "\x00" in tok for tok in clean):
+            raise ValueError("Invalid token in readonly argv")
+        try:
+            from codekit.exec_readonly import validate_readonly_argv_syntax
+
+            ok, reason = validate_readonly_argv_syntax(clean)
+            if not ok:
+                raise ValueError(reason or "Disallowed readonly argv")
+        except ImportError:
+            pass
+        return clean
 
 
 class SandboxTestCaseParam(_StrictModel):
