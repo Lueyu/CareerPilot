@@ -1,0 +1,368 @@
+"""Resource handlers (`note`, `plan_task`, `competency`) for STUDY_PLUGIN."""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.domains.config_control.benchmark_targets import inspect_benchmark_state
+from app.domains.study import note_store
+from app.models import LearningTask, Skill, StudyNote, StudyNoteVersion, StudySession, Workspace
+
+_LOCAL_TZ = timezone(timedelta(hours=8))
+
+
+def _ctx_ws(ctx: Any) -> int:
+    return int(getattr(ctx, "workspace_id"))
+
+
+def _ctx_sid(ctx: Any) -> int | None:
+    sid = getattr(ctx, "session_id", None)
+    return int(sid) if sid is not None else None
+
+
+class NoteItemModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int
+    title: str
+    version_id: int | None = None
+    updated_at: str | None = None
+
+
+class NoteProposeArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=2, max_length=160)
+    body_markdown: str = Field(min_length=10, max_length=12_000)
+    tags: list[str] = Field(default_factory=list, max_length=8)
+
+
+class PlanTaskItemModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int
+    title: str
+    kind: str
+    status: str
+    est_minutes: int
+    due_date: str | None = None
+
+
+class PlanTaskCreateArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=2, max_length=200)
+    kind: Literal["UNDERSTAND", "PRACTICE", "RETEST"] = "PRACTICE"
+    skill_key: str | None = Field(default=None, max_length=64)
+    why: str | None = Field(default=None, max_length=500)
+    est_minutes: int = Field(default=25, ge=5, le=240)
+    due_in_days: int = Field(default=2, ge=0, le=90)
+    acceptance: str | None = Field(default=None, max_length=500)
+
+
+class PlanTaskUpdateArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: int = Field(gt=0)
+    title: str | None = Field(default=None, min_length=2, max_length=200)
+    kind: Literal["UNDERSTAND", "PRACTICE", "RETEST"] | None = None
+    est_minutes: int | None = Field(default=None, ge=5, le=240)
+    why: str | None = Field(default=None, max_length=500)
+    due_date: str | None = Field(default=None, max_length=32)
+    acceptance: str | None = Field(default=None, max_length=500)
+    status: Literal["PENDING", "IN_PROGRESS", "DONE"] | None = None
+
+
+class PlanTaskCompleteArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: int = Field(gt=0)
+
+
+class CompetencyItemModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str
+    name: str
+    weight_pct: int
+    target_level: float
+    measured_level: float | None = None
+    evidence_coverage: int = 0
+    measured_status: str = "UNKNOWN"
+
+
+async def list_notes_res(session: AsyncSession, ctx: Any, filters: dict[str, Any] | None = None, **_kw: Any) -> list[dict[str, Any]]:
+    q = str((filters or {}).get("query") or (filters or {}).get("q") or "")
+    res = await note_store.list_notes(session, _ctx_ws(ctx), q=q)
+    return [
+        {
+            "id": it["id"],
+            "title": it["title"],
+            "version_id": it["version_id"],
+            "session_ids": it["session_ids"],
+            "updated_at": it["updated_at"].isoformat() if it.get("updated_at") else None,
+        }
+        for it in res.get("items", [])
+    ]
+
+
+async def get_note_res(session: AsyncSession, ctx: Any, resource_id: Any) -> dict[str, Any] | None:
+    try:
+        nid = int(resource_id)
+    except (TypeError, ValueError):
+        return None
+    try:
+        data = await note_store.get_note(session, _ctx_ws(ctx), nid)
+    except Exception:
+        return None
+    return {
+        "id": data["id"],
+        "title": data["title"],
+        "version_id": data["version_id"],
+        "body": data["body"],
+        "updated_at": data["updated_at"].isoformat() if data.get("updated_at") else None,
+    }
+
+
+async def propose_note_op(session: AsyncSession, ctx: Any, params: Any) -> dict[str, Any]:
+    args = params if isinstance(params, NoteProposeArgs) else NoteProposeArgs.model_validate(params)
+    ws_id = _ctx_ws(ctx)
+    now = datetime.now(timezone.utc)
+    origin_sid = _ctx_sid(ctx)
+    lineage: list[int] = [origin_sid] if origin_sid else []
+    if origin_sid is not None:
+        occupied = await session.scalar(
+            select(StudyNote.id).where(StudyNote.workspace_id == ws_id, StudyNote.origin_session_id == origin_sid)
+        )
+        if occupied is not None:
+            origin_sid = None
+    created_anchor_sid: int | None = None
+    if origin_sid is None:
+        anchor = StudySession(
+            workspace_id=ws_id,
+            title=args.title[:80],
+            hidden_at=now,
+            context={"origin": "plugin_note_proposal", "parent_session_id": _ctx_sid(ctx)},
+        )
+        session.add(anchor)
+        await session.flush()
+        origin_sid = anchor.id
+        created_anchor_sid = anchor.id
+        if not lineage:
+            lineage.append(origin_sid)
+    note = StudyNote(workspace_id=ws_id, origin_session_id=origin_sid, title=args.title, updated_at=now)
+    session.add(note)
+    await session.flush()
+    body = args.body_markdown
+    if args.tags:
+        body = f"{body}\n\n---\nTags: " + ", ".join(f"`{t}`" for t in args.tags)
+    ver = StudyNoteVersion(
+        note_id=note.id, title=args.title, body=body, author="HITL_APPROVED", model="plugin",
+        sources=[], session_ids=lineage, coverage=[],
+    )
+    session.add(ver)
+    await session.flush()
+    note.current_version_id = ver.id
+    await session.flush()
+    return {
+        "ok": True,
+        "summary": f"已保存学习笔记《{note.title}》",
+        "target_ref": f"note:{note.id}",
+        "before": {"note_id": note.id, "anchor_session_id": created_anchor_sid},
+        "after": {"note_id": note.id, "version_id": ver.id, "title": note.title},
+        "client_effects": [{"type": "refresh_context"}],
+    }
+
+
+async def undo_note_propose(session: AsyncSession, ctx: Any, before: dict[str, Any]) -> dict[str, Any]:
+    nid = before.get("note_id")
+    if nid:
+        row = await session.scalar(select(StudyNote).where(StudyNote.id == int(nid), StudyNote.workspace_id == _ctx_ws(ctx)))
+        if row is not None:
+            await session.delete(row)
+    anchor_sid = before.get("anchor_session_id")
+    if anchor_sid:
+        srow = await session.scalar(select(StudySession).where(StudySession.id == int(anchor_sid), StudySession.workspace_id == _ctx_ws(ctx)))
+        if srow is not None:
+            await session.delete(srow)
+    await session.flush()
+    return {"ok": True, "client_effects": [{"type": "refresh_context"}]}
+
+
+def _serialize_task(row: LearningTask) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "title": row.title,
+        "kind": row.kind,
+        "status": row.status,
+        "est_minutes": row.est_minutes,
+        "due_date": row.due_date.isoformat() if row.due_date else None,
+        "why": row.why,
+        "acceptance": row.acceptance,
+        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+    }
+
+
+async def list_plan_tasks(session: AsyncSession, ctx: Any, filters: dict[str, Any] | None = None, **_kw: Any) -> list[dict[str, Any]]:
+    f = filters or {}
+    stmt = select(LearningTask).where(LearningTask.workspace_id == _ctx_ws(ctx))
+    if f.get("status"):
+        stmt = stmt.where(LearningTask.status == str(f["status"]).upper())
+    if f.get("kind"):
+        stmt = stmt.where(LearningTask.kind == str(f["kind"]).upper())
+    rows = (await session.scalars(stmt.order_by(LearningTask.id.desc()).limit(50))).all()
+    return [_serialize_task(r) for r in rows]
+
+
+async def get_plan_task(session: AsyncSession, ctx: Any, resource_id: Any) -> dict[str, Any] | None:
+    try:
+        tid = int(resource_id)
+    except (TypeError, ValueError):
+        return None
+    row = await session.scalar(select(LearningTask).where(LearningTask.id == tid, LearningTask.workspace_id == _ctx_ws(ctx)))
+    return _serialize_task(row) if row is not None else None
+
+
+async def create_plan_task_op(session: AsyncSession, ctx: Any, params: Any) -> dict[str, Any]:
+    args = params if isinstance(params, PlanTaskCreateArgs) else PlanTaskCreateArgs.model_validate(params)
+    ws_id = _ctx_ws(ctx)
+    skill_id: int | None = None
+    if args.skill_key:
+        skill_id = await session.scalar(select(Skill.id).where(Skill.key == args.skill_key.strip()).limit(1))
+    due_dt = (datetime.now(_LOCAL_TZ) + timedelta(days=args.due_in_days)).date()
+    row = LearningTask(
+        workspace_id=ws_id,
+        skill_id=skill_id,
+        title=args.title,
+        kind=args.kind,
+        why=args.why,
+        est_minutes=args.est_minutes,
+        due_date=due_dt,
+        acceptance=args.acceptance or "完成训练并记录复盘结论。",
+        status=LearningTask.STATUS_PENDING,
+    )
+    session.add(row)
+    await session.flush()
+    return {
+        "ok": True,
+        "summary": f"新增学习任务：{row.title}",
+        "target_ref": f"plan_task:{row.id}",
+        "before": {"op": "create", "task_id": row.id},
+        "after": _serialize_task(row),
+        "client_effects": [{"type": "refresh_context"}],
+    }
+
+
+async def undo_create_plan_task(session: AsyncSession, ctx: Any, before: dict[str, Any]) -> dict[str, Any]:
+    tid = before.get("task_id")
+    if tid:
+        row = await session.scalar(select(LearningTask).where(LearningTask.id == int(tid), LearningTask.workspace_id == _ctx_ws(ctx)))
+        if row is not None:
+            await session.delete(row)
+            await session.flush()
+    return {"ok": True, "client_effects": [{"type": "refresh_context"}]}
+
+
+async def update_plan_task_op(session: AsyncSession, ctx: Any, params: Any) -> dict[str, Any]:
+    args = params if isinstance(params, PlanTaskUpdateArgs) else PlanTaskUpdateArgs.model_validate(params)
+    row = await session.scalar(
+        select(LearningTask).where(LearningTask.id == args.task_id, LearningTask.workspace_id == _ctx_ws(ctx)).with_for_update(of=LearningTask)
+    )
+    if row is None:
+        raise ValueError(f"学习任务 #{args.task_id} 不存在。")
+    before = {
+        "task_id": row.id, "title": row.title, "kind": row.kind, "est_minutes": row.est_minutes,
+        "why": row.why, "due_date": row.due_date.isoformat() if row.due_date else None,
+        "acceptance": row.acceptance, "status": row.status,
+    }
+    if args.title is not None:
+        row.title = args.title
+    if args.kind is not None:
+        row.kind = args.kind
+    if args.est_minutes is not None:
+        row.est_minutes = args.est_minutes
+    if args.why is not None:
+        row.why = args.why
+    if args.due_date is not None:
+        row.due_date = date.fromisoformat(args.due_date)
+    if args.acceptance is not None:
+        row.acceptance = args.acceptance
+    if args.status is not None:
+        row.status = args.status
+        row.completed_at = datetime.now(timezone.utc) if args.status == LearningTask.STATUS_DONE else None
+    await session.flush()
+    return {
+        "ok": True,
+        "summary": f"更新学习任务：{row.title}",
+        "target_ref": f"plan_task:{row.id}",
+        "before": before,
+        "after": _serialize_task(row),
+        "client_effects": [{"type": "refresh_context"}],
+    }
+
+
+async def undo_update_plan_task(session: AsyncSession, ctx: Any, before: dict[str, Any]) -> dict[str, Any]:
+    tid = before.get("task_id")
+    if tid:
+        row = await session.scalar(select(LearningTask).where(LearningTask.id == int(tid), LearningTask.workspace_id == _ctx_ws(ctx)))
+        if row is not None:
+            row.title = before.get("title", row.title)
+            row.kind = before.get("kind", row.kind)
+            row.est_minutes = int(before.get("est_minutes", row.est_minutes))
+            row.why = before.get("why")
+            row.due_date = date.fromisoformat(before["due_date"]) if before.get("due_date") else None
+            row.acceptance = before.get("acceptance")
+            row.status = before.get("status", LearningTask.STATUS_PENDING)
+            if row.status != LearningTask.STATUS_DONE:
+                row.completed_at = None
+            await session.flush()
+    return {"ok": True, "client_effects": [{"type": "refresh_context"}]}
+
+
+async def complete_plan_task_op(session: AsyncSession, ctx: Any, params: Any) -> dict[str, Any]:
+    args = params if isinstance(params, PlanTaskCompleteArgs) else PlanTaskCompleteArgs.model_validate(params)
+    row = await session.scalar(
+        select(LearningTask).where(LearningTask.id == args.task_id, LearningTask.workspace_id == _ctx_ws(ctx)).with_for_update(of=LearningTask)
+    )
+    if row is None:
+        raise ValueError(f"学习任务 #{args.task_id} 不存在。")
+    before = {
+        "task_id": row.id,
+        "prev_status": row.status,
+        "prev_completed_at": row.completed_at.isoformat() if row.completed_at else None,
+    }
+    row.status = LearningTask.STATUS_DONE
+    row.completed_at = datetime.now(timezone.utc)
+    await session.flush()
+    return {
+        "ok": True,
+        "summary": f"已完成学习任务：{row.title}",
+        "target_ref": f"plan_task:{row.id}",
+        "before": before,
+        "after": _serialize_task(row),
+        "client_effects": [{"type": "refresh_context"}],
+    }
+
+
+async def undo_complete_plan_task(session: AsyncSession, ctx: Any, before: dict[str, Any]) -> dict[str, Any]:
+    tid = before.get("task_id")
+    if tid:
+        row = await session.scalar(select(LearningTask).where(LearningTask.id == int(tid), LearningTask.workspace_id == _ctx_ws(ctx)))
+        if row is not None:
+            row.status = str(before.get("prev_status") or LearningTask.STATUS_PENDING)
+            prev_ts = before.get("prev_completed_at")
+            row.completed_at = datetime.fromisoformat(prev_ts) if prev_ts else None
+            await session.flush()
+    return {"ok": True, "client_effects": [{"type": "refresh_context"}]}
+
+
+async def list_competency_res(session: AsyncSession, ctx: Any, filters: dict[str, Any] | None = None, **_kw: Any) -> list[dict[str, Any]]:
+    del filters
+    ws = await session.get(Workspace, _ctx_ws(ctx))
+    if ws is None:
+        return []
+    bm = await inspect_benchmark_state(session, ws)
+    return list(bm.get("skills") or [])
+
+
+async def get_competency_res(session: AsyncSession, ctx: Any, resource_id: Any) -> dict[str, Any] | None:
+    items = await list_competency_res(session, ctx)
+    key = str(resource_id or "").strip().lower()
+    return next((it for it in items if str(it.get("key") or "").lower() == key), None)

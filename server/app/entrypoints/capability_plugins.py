@@ -1,11 +1,24 @@
-"""Explicit Tier-A CapabilityPlugin assembly entrypoint (populated by domain plugins in W2-C)."""
+"""Explicit Tier-A CapabilityPlugin assembly entrypoint (all 6 first-party domain plugins)."""
 from __future__ import annotations
 
 from app.ai.harness.contracts import CapabilityPlugin
 from app.ai.harness.registry import HarnessRegistry, get_harness_registry
+from app.domains.assessment.plugin import ASSESSMENT_PLUGIN
+from app.domains.bank.plugin import BANK_PLUGIN
+from app.domains.config_control.plugin import CONFIG_CONTROL_PLUGIN
+from app.domains.learning.plugin import LEARNING_PLUGIN
+from app.domains.project.plugin import PROJECT_PLUGIN
+from app.domains.study.plugin import STUDY_PLUGIN
 
 # Explicit ordered Tier-A plugin assembly list (no dynamic module scanning).
-TIER_A_PLUGINS: tuple[CapabilityPlugin, ...] = ()
+TIER_A_PLUGINS: tuple[CapabilityPlugin, ...] = (
+    STUDY_PLUGIN,
+    LEARNING_PLUGIN,
+    BANK_PLUGIN,
+    ASSESSMENT_PLUGIN,
+    PROJECT_PLUGIN,
+    CONFIG_CONTROL_PLUGIN,
+)
 
 
 def bootstrap_all_plugins(

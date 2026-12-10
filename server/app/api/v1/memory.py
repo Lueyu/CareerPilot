@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import io
 import re
+import zipfile
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,8 +43,77 @@ from app.ai.memory.long_term.taxonomy import (
     detect_legacy_noise_memory,
 )
 from app.ai.harness.context.untrusted_envelope import SOURCE_AUTHORITY_CONTRACT, source_json
+from app.domains.learning.memory_export import (
+    MEMORY_TIERS,
+    execute_memory_import_diff,
+    export_memory_bundle,
+)
+from app.platform.workspace.authored_store import get_authored_store
 
 router = APIRouter()
+
+
+@router.get("/memory/export")
+async def export_memory(
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    store = get_authored_store(session)
+    zip_bytes, _files = await export_memory_bundle(session, ws, authored_store=store)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="workspace-{ws.id}-memory.zip"'},
+    )
+
+
+def _tier_from_filename(name: str, default_tier: str) -> str:
+    clean = str(name or "").replace("\\", "/").lower()
+    for tier in MEMORY_TIERS:
+        if clean.endswith(f"{tier}.md"):
+            return tier
+    return default_tier if default_tier in MEMORY_TIERS else "long_term"
+
+
+@router.post("/memory/import-diff")
+async def import_memory_diff(
+    request: Request,
+    ws: Workspace = Depends(get_workspace),
+    session: AsyncSession = Depends(get_session),
+):
+    ct = (request.headers.get("content-type") or "").lower()
+    docs_by_tier: dict[str, str] = {}
+    if "multipart/form-data" in ct:
+        form = await request.form()
+        default_tier = str(form.get("tier") or "long_term").strip()
+        if isinstance(form.get("markdown"), str):
+            docs_by_tier[_tier_from_filename("", default_tier)] = str(form["markdown"])
+        upload = form.get("file")
+        if upload is not None and hasattr(upload, "read"):
+            raw_bytes = await upload.read()
+            fname = str(getattr(upload, "filename", "") or "")
+            if fname.lower().endswith(".zip"):
+                with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+                    for name in sorted(zf.namelist()):
+                        if name.lower().endswith(".md"):
+                            docs_by_tier[_tier_from_filename(name, default_tier)] = zf.read(name).decode("utf-8")
+            else:
+                docs_by_tier[_tier_from_filename(fname, default_tier)] = raw_bytes.decode("utf-8")
+    else:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="请求体须为 JSON 对象。")
+        default_tier = str(payload.get("tier") or "long_term").strip()
+        if isinstance(payload.get("files"), dict):
+            for fname, md_text in payload["files"].items():
+                if isinstance(md_text, str):
+                    docs_by_tier[_tier_from_filename(str(fname), default_tier)] = md_text
+        elif isinstance(payload.get("markdown"), str):
+            docs_by_tier[_tier_from_filename("", default_tier)] = payload["markdown"]
+
+    if not docs_by_tier:
+        raise HTTPException(status_code=400, detail="请提供待导入的 Markdown 内容或文件。")
+    return await execute_memory_import_diff(session, ws, docs_by_tier=docs_by_tier)
 
 
 class CorrectReq(BaseModel):
