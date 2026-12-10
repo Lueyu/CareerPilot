@@ -43,12 +43,7 @@ WEB_SEARCH_TOOL_NAMES = frozenset({"web_search"})
 CONFIG_CONTROL_TOOL_NAMES = frozenset(
     {
         "inspect_workspace_config",
-        "configure_models_and_tokens",
-        "manage_projects_and_github",
-        "submit_user_feedback",
-        "manage_library_content",
-        "manage_competency_benchmark",
-        "configure_workspace_and_preferences",
+        "manage_learning_goals",
     }
 )
 HITL_PROPOSAL_TOOL_NAMES = frozenset(
@@ -259,7 +254,7 @@ def get_agent_openai_tools(
     include_deep_dive_subagent: bool = False,
     include_project_import_tools: bool = False,
     include_web_search_tools: bool = False,
-    include_config_tools: bool = False,
+    include_config_tools: bool = True,
 ) -> list[dict[str, Any]]:
     reg = get_agent_tool_registry(
         include_proposal_tools=include_proposal_tools,
@@ -295,7 +290,7 @@ def get_study_chat_native_tools(
     include_deep_dive_subagent: bool = False,
     include_project_import_tools: bool = False,
     include_web_search_tools: bool = False,
-    include_config_tools: bool = False,
+    include_config_tools: bool = True,
 ) -> list[dict[str, Any]]:
     """Return static ordered OpenAI tool list combining visual teaching tools + bounded agent tools."""
     ensure_default_tools_bootstrapped()

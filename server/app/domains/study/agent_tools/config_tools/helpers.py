@@ -1,4 +1,4 @@
-"""Shared helpers for NL configuration tools (idempotent HITL T2/T3 proposals, diffs & T1 audit receipts)."""
+"""Shared helpers for lightweight workspace config & learning goal tools."""
 from __future__ import annotations
 
 import hashlib
@@ -61,26 +61,6 @@ async def persist_config_proposal(
         args_dict=arguments,
         summary_meta=summary_meta,
     )
-
-
-def build_audit_receipt_card(
-    *,
-    audit_id: int | None,
-    domain: str,
-    title: str,
-    summary: str,
-    details: list[dict[str, str]] | None = None,
-    undo_supported: bool = True,
-) -> dict[str, Any]:
-    return {
-        "kind": "audit_receipt",
-        "domain": domain,
-        "audit_id": audit_id,
-        "title": title,
-        "summary": summary,
-        "details": details or [],
-        "undo_supported": bool(undo_supported and audit_id is not None),
-    }
 
 
 def build_status_card(

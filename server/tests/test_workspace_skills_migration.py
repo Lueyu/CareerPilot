@@ -26,29 +26,51 @@ def _client() -> httpx.AsyncClient:
 
 
 @pytest.mark.asyncio
-async def test_industry_taxonomy_has_eight_industries_and_five_seniority_tiers():
-    from app.domains.bank.taxonomy import INDUSTRIES, SENIORITY_LEVELS, get_industry_meta
+async def test_industry_taxonomy_has_two_placeholders_and_legacy_fallback():
+    from app.domains.bank.taxonomy import (
+        INDUSTRIES,
+        SENIORITY_LEVELS,
+        get_industry_meta,
+        normalize_industry_key,
+    )
 
-    assert len(INDUSTRIES) == 8
-    expected_keys = {
-        "tech_ai",
-        "product_design",
-        "finance_consulting",
-        "marketing_sales",
-        "public_education",
-        "healthcare_bio",
-        "hardware_supply",
-        "corporate_functions",
-    }
+    assert len(INDUSTRIES) == 2
+    expected_keys = {"tech_ai", "management_consulting"}
     assert {item["key"] for item in INDUSTRIES} == expected_keys
     assert len(SENIORITY_LEVELS) == 5
 
     tech = get_industry_meta("tech_ai")
-    fin = get_industry_meta("finance_consulting")
+    mc = get_industry_meta("management_consulting")
     assert tech["default_practical_format"] == "code"
     assert tech["show_repo_connector"] is True
-    assert fin["default_practical_format"] == "case_proposal"
-    assert fin["show_repo_connector"] is False
+    assert mc["default_practical_format"] == "case_proposal"
+    assert mc["show_repo_connector"] is False
+
+    # Backward compatibility: legacy `finance_consulting` maps cleanly to `management_consulting`
+    assert normalize_industry_key("finance_consulting") == "management_consulting"
+    assert get_industry_meta("finance_consulting")["key"] == "management_consulting"
+    assert get_industry_meta("finance_consulting")["default_practical_format"] == "case_proposal"
+
+    # Other historical industry keys smoothly fallback without raising errors
+    for legacy_non_tech in (
+        "finance",
+        "product",
+        "product_design",
+        "marketing_sales",
+        "public_education",
+        "healthcare_bio",
+        "medical",
+        "hardware_supply",
+        "corporate_functions",
+        "law",
+        "design",
+    ):
+        assert normalize_industry_key(legacy_non_tech) == "management_consulting"
+        assert get_industry_meta(legacy_non_tech)["key"] == "management_consulting"
+
+    for default_key in (None, "", "general", "unknown_future_key"):
+        assert normalize_industry_key(default_key) == "tech_ai"
+        assert get_industry_meta(default_key)["key"] == "tech_ai"
 
 
 @pytest.mark.asyncio
@@ -168,7 +190,7 @@ async def test_non_ai_workspace_gets_isolated_custom_competency_tree_without_pol
         assert r1.status_code == 201
         fin_slug = r1.json()["workspace"]["slug"]
 
-        # Save Finance Consulting profile with custom learning directions
+        # Legacy `finance_consulting` normalizes cleanly to `management_consulting`
         p1 = await fin_c.patch(
             "/api/v1/onboarding/state",
             headers={"X-Workspace": fin_slug},
@@ -181,7 +203,7 @@ async def test_non_ai_workspace_gets_isolated_custom_competency_tree_without_pol
             },
         )
         assert p1.status_code == 200
-        assert p1.json()["workspace"]["industry_key"] == "finance_consulting"
+        assert p1.json()["workspace"]["industry_key"] == "management_consulting"
 
         r2 = await edu_c.post(
             "/api/v1/auth/register",

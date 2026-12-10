@@ -1,4 +1,4 @@
-"""Unified ConfigAuditLog recording & atomic one-click Undo across reversible config domains."""
+"""Unified ConfigAuditLog recording & atomic Undo for supported workspace config & learning goal actions."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -9,9 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.telemetry.diagnostics import redact_sensitive_payload
-from app.models import ConfigAuditLog, Project, Question, StudySession, Workspace
-from app.models.auth import AuthAccount
-from app.models.workspace import User
+from app.models import ConfigAuditLog, StudySession, Workspace
 from app.models.workspace_skill import WorkspaceSkill
 
 
@@ -87,6 +85,25 @@ async def list_config_audits(
     return [serialize_audit(r) for r in rows]
 
 
+async def _restore_workspace_skill_targets(
+    session: AsyncSession,
+    workspace_id: int,
+    prev_skills: list[Any],
+) -> None:
+    by_key = {str(s.get("key") or "").lower(): s for s in prev_skills if isinstance(s, dict)}
+    if not by_key:
+        return
+    rows = (
+        await session.scalars(select(WorkspaceSkill).where(WorkspaceSkill.workspace_id == workspace_id))
+    ).all()
+    for sk in rows:
+        prev = by_key.get(sk.key.lower())
+        if prev:
+            sk.weight_pct = int(prev.get("weight_pct", sk.weight_pct))
+            sk.target_level = float(prev.get("target_level", sk.target_level))
+            sk.description = prev.get("focus_notes") or None
+
+
 async def undo_config_audit(
     session: AsyncSession,
     ws: Workspace,
@@ -94,6 +111,7 @@ async def undo_config_audit(
     *,
     is_owner: bool = False,
 ) -> dict[str, Any]:
+    del is_owner
     row = await session.scalar(
         select(ConfigAuditLog)
         .where(ConfigAuditLog.id == audit_id, ConfigAuditLog.workspace_id == ws.id)
@@ -123,100 +141,19 @@ async def undo_config_audit(
         else:
             ws.preferences = {**(ws.preferences or {}), "llm_runtime": restore_val}
 
-    elif row.action == "set_session_model":
-        prev_model = before.get("model_id")
-        if row.session_id:
-            srow = await session.get(StudySession, row.session_id)
-            if srow is not None and srow.workspace_id == ws.id:
-                srow.context = {**(srow.context or {}), "active_model_id": prev_model}
-        client_effects.append({"type": "set_session_model", "model_id": prev_model or ""})
-
-    elif row.action == "update_model_routing":
-        from app.ai.llm.model_registry import get_llm_registry, save_llm_registry
-
-        scope_ws_id = None if (is_owner and before.get("registry_scope") == "global") else ws.id
-        if before.get("registry_scope") == "global" and not is_owner:
-            raise HTTPException(403, "仅管理员可撤销全局模型路由变更。")
-        reg = await get_llm_registry(workspace_id=scope_ws_id, session=session)
-        reg["default_model_id"] = before.get("default_model_id")
-        reg["fast_model_id"] = before.get("fast_model_id")
-        await save_llm_registry(reg, workspace_id=scope_ws_id, session=session)
-
-    elif row.action == "update_project_profile":
-        pid = int(before.get("project_id") or 0)
-        proj = await session.scalar(select(Project).where(Project.id == pid, Project.workspace_id == ws.id))
-        if proj is None:
-            raise HTTPException(404, "目标项目不存在，无法撤销。")
-        meta = dict(proj.meta or {})
-        meta["profile"] = dict(before.get("profile") or {})
-        proj.meta = meta
-
-    elif row.action == "bind_session_project":
-        if row.session_id:
-            srow = await session.get(StudySession, row.session_id)
-            if srow is not None and srow.workspace_id == ws.id:
-                srow.context = {**(srow.context or {}), "project_id": before.get("project_id")}
-
-    elif row.action == "update_benchmark_profile":
+    elif row.action in ("update_learning_direction", "update_benchmark_profile"):
         ws.target_role = before.get("target_role") or ws.target_role
         ws.target_level = before.get("target_level") or ws.target_level
         if "industry_key" in before and hasattr(ws, "industry_key"):
             ws.industry_key = before["industry_key"]
         if "onboarding" in before:
             ws.preferences = {**(ws.preferences or {}), "onboarding": before["onboarding"]}
+        prev_skills = before.get("skills")
+        if isinstance(prev_skills, list) and prev_skills:
+            await _restore_workspace_skill_targets(session, ws.id, prev_skills)
 
     elif row.action == "update_benchmark_targets":
-        prev_skills = before.get("skills") or []
-        by_key = {str(s.get("key") or "").lower(): s for s in prev_skills if isinstance(s, dict)}
-        rows = (
-            await session.scalars(select(WorkspaceSkill).where(WorkspaceSkill.workspace_id == ws.id))
-        ).all()
-        for sk in rows:
-            prev = by_key.get(sk.key.lower())
-            if prev:
-                sk.weight_pct = int(prev.get("weight_pct", sk.weight_pct))
-                sk.target_level = float(prev.get("target_level", sk.target_level))
-                sk.description = prev.get("focus_notes") or None
-
-    elif row.action == "update_question_meta":
-        code = str(before.get("short_code") or "")
-        qrow = await session.scalar(
-            select(Question).where(Question.short_code == code, Question.workspace_id == ws.id)
-        )
-        if qrow is None:
-            raise HTTPException(404, "目标题目不存在，无法撤销。")
-        if "title" in before:
-            qrow.title = before["title"]
-        if "topic" in before:
-            qrow.topic = before["topic"]
-        if "difficulty" in before:
-            qrow.difficulty = before["difficulty"]
-        if "tags" in before:
-            qrow.tags = before["tags"]
-
-    elif row.action == "rename_workspace":
-        ws.name = str(before.get("name") or ws.name)
-        client_effects.append({"type": "refresh_session"})
-
-    elif row.action == "update_account_profile":
-        if row.actor_account_id:
-            acct = await session.get(AuthAccount, row.actor_account_id)
-            if acct is not None:
-                acct.display_name = str(before.get("display_name") or acct.display_name)
-                u = await session.get(User, acct.user_id)
-                if u is not None:
-                    u.display_name = acct.display_name
-                    if "email" in before:
-                        u.email = before["email"]
-        client_effects.append({"type": "refresh_session"})
-
-    elif row.action == "set_appearance":
-        if before.get("theme"):
-            client_effects.append({"type": "set_theme", "value": before["theme"]})
-        if before.get("locale"):
-            client_effects.append({"type": "set_locale", "value": before["locale"]})
-        if before.get("tactile_sound") is not None:
-            client_effects.append({"type": "set_tactile_sound", "enabled": bool(before["tactile_sound"])})
+        await _restore_workspace_skill_targets(session, ws.id, list(before.get("skills") or []))
 
     else:
         raise HTTPException(409, f"暂不支持撤销操作类型：{row.action}")
