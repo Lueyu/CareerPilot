@@ -20,6 +20,7 @@ from app.ai.llm.structured_output import run_structured_completion
 from app.domains.study.blocks import block_prompt
 from app.domains.study.builtin_skills import (
     build_multi_skill_directive,
+    filter_tools_for_mock,
     get_skill_spec,
     resolve_skills_primary_route,
 )
@@ -214,12 +215,92 @@ def _execute_fixture_tool(
         return {"status": "ok", "memories": mems}
 
     if name == "get_project_dossier":
+        if fixture.get("existing_projects") is not None:
+            return {"status": "ok", "projects": fixture["existing_projects"]}
         dossier = fixture.get("project_dossier") or {
             "name": "PaymentGateway",
             "summary": "高并发异步支付与对账网关，基于 Saga 编排与 Fencing Token 防重。",
             "stack": ["Go", "Kafka", "PostgreSQL", "Redis"],
         }
         return {"status": "ok", "dossier": dossier}
+
+    if name == "adjust_interviewer_pressure":
+        return {
+            "status": "ok",
+            "ui_widget": "pressure_control",
+            "mode": arguments.get("mode") or "realistic",
+            "allow_interrupt": bool(arguments.get("allow_interrupt", False)),
+        }
+
+    if name == "upsert_study_plan":
+        return {
+            "status": "ok",
+            "saved": True,
+            "plan": {
+                "deadline": arguments.get("deadline") or arguments.get("target_date") or "14d",
+                "daily_minutes": arguments.get("daily_minutes") or 60,
+                "focus_domains": arguments.get("focus_domains") or arguments.get("focus_topics") or [],
+            },
+        }
+
+    if name == "manage_target_jd":
+        return {
+            "status": "ok",
+            "action": arguments.get("action") or "upsert",
+            "jd": fixture.get("target_jd") or {
+                "role": arguments.get("role") or arguments.get("title") or "Senior AI Agent / Backend Engineer",
+                "saved": True,
+                "weights_updated": True,
+            },
+        }
+
+    if name == "import_project":
+        return {
+            "status": "ok",
+            "imported": True,
+            "project_id": 42,
+            "name": arguments.get("name") or arguments.get("repo_url") or "ImportedProject",
+            "source_type": arguments.get("source_type") or "url_or_text",
+            "memory_synced": True,
+        }
+
+    if name == "inspect_remote_repo":
+        return {
+            "status": "ok",
+            "repo": fixture.get("remote_repo") or {
+                "url": arguments.get("url") or arguments.get("repo_url") or "",
+                "language": "Python / TypeScript",
+                "stars": 128,
+                "key_modules": ["agent/planner.py", "rag/hybrid_retriever.py", "eval/benchmark.py"],
+                "readme_excerpt": "Production multi-agent workflow engine with hybrid BM25+vector retrieval and eval harness.",
+            },
+        }
+
+    if name == "web_search":
+        return {
+            "status": "ok",
+            "results": fixture.get("web_results") or [
+                {"title": "Repository Overview", "snippet": "Public engineering repository details retrieved via search."}
+            ],
+        }
+
+    if name == "list_recent_exams":
+        return {
+            "status": "ok",
+            "exams": fixture.get("recent_exams") or [
+                {"exam_id": 101, "title": "分布式与 RAG 诊断卷 #1", "score": 68, "weak_domains": ["distributed_systems", "llm_rag_engineering"]}
+            ],
+        }
+
+    if name == "get_exam_detail":
+        return {
+            "status": "ok",
+            "exam": fixture.get("exam_detail") or {
+                "exam_id": arguments.get("exam_id") or 101,
+                "score": 68,
+                "missed_topics": ["Raft 脑裂与 Fencing Token", "RRF 权重与 Rerank P99 预算"],
+            },
+        }
 
     if name == "search_code":
         files = fixture.get("code_files") or {}
@@ -303,8 +384,8 @@ def build_skill_turn_prompt(
         "grill_state": grill_state,
         "project_id": 1 if has_bound_project else None,
         "has_bound_project": has_bound_project,
-        "has_unarchived_projects": has_bound_project,
-        "project_relevant": has_bound_project,
+        "has_unarchived_projects": has_bound_project or bool(fixture.get("existing_projects")),
+        "project_relevant": has_bound_project or (skill_id == "profile"),
         "context": {},
     }
     tool_flags = select_turn_tool_flags(turn_stub, question)
@@ -388,7 +469,7 @@ def build_skill_turn_prompt(
     messages.append({"role": "user", "content": question})
 
     # Real OpenAI tool schemas matching production `select_turn_tool_flags`
-    allow_tools = (action not in ("interview", "interview_question", "notes")) or (skill_id == "grill")
+    allow_tools = (action not in ("interview", "interview_question", "notes")) or (skill_id in ("grill", "mock"))
     openai_tools: list[dict[str, Any]] | None = None
     if allow_tools:
         openai_tools = get_study_chat_native_tools(
@@ -408,6 +489,8 @@ def build_skill_turn_prompt(
         )
         if skill_id == "grill":
             openai_tools = filter_tools_for_grill(openai_tools)
+        elif skill_id == "mock":
+            openai_tools = filter_tools_for_mock(openai_tools)
         if not openai_tools:
             openai_tools = None
 

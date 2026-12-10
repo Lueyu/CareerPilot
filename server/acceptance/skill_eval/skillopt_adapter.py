@@ -51,6 +51,7 @@ from acceptance.skill_eval.schema import (
 )
 from acceptance.skill_eval.sut import run_skill_task_sut
 from app.domains.study.builtin_skills import get_skill_spec
+from app.domains.study.skill_trigger_spec import ALLOWED_SKILL_IDS
 
 SKILL_EVAL_ROOT = Path(__file__).resolve().parent
 
@@ -313,7 +314,7 @@ class InterviewBuddySkillOptAdapter(EnvAdapter):
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - live CLI entrypoint
     parser = argparse.ArgumentParser(description="Run official Microsoft SkillOpt on an InterviewBuddy vertical Skill.")
-    parser.add_argument("--skill", required=True, choices=["drill", "star", "postmortem", "grill"])
+    parser.add_argument("--skill", required=True, choices=list(ALLOWED_SKILL_IDS))
     parser.add_argument("--skillopt-repo", type=Path, default=None, help="Optional path to local microsoft/SkillOpt checkout")
     parser.add_argument("--before-report", type=Path, default=None, help="Optional baseline grader JSON for compare.py")
     parser.add_argument("--out-root", type=Path, required=True)

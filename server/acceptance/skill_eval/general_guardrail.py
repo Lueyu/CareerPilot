@@ -29,6 +29,7 @@ from acceptance.skill_eval.schema import (
 )
 from acceptance.skill_eval.sut import DirectEvalLLMAdapter, run_nl_trigger_sut
 from app.domains.study.builtin_skills import get_skill_spec
+from app.domains.study.skill_trigger_spec import ALLOWED_SKILL_IDS
 
 SEARCHQA_SYSTEM_TEMPLATE = (
     "You are an expert question answering agent.\n\n"
@@ -262,10 +263,12 @@ def _build_skill_bundle(skill_files: dict[str, Path], *, mode: str) -> str:
         "interview prep. Only apply a vertical skill when the user's request actually matches that "
         "skill; otherwise answer the user's task directly following the Task Format and Answer Format."
     ]
-    for sid in ("drill", "star", "postmortem", "grill"):
+    target_ids = [sid for sid in ALLOWED_SKILL_IDS if sid in skill_files] or ["drill", "star", "postmortem", "grill"]
+    per_skill_limit = 1100 if len(target_ids) > 6 else 2200
+    for sid in target_ids:
         if mode == "v2_skillopt" and sid in skill_files and skill_files[sid].is_file():
             text = skill_files[sid].read_text(encoding="utf-8-sig").strip()
-            blocks.append(f"### Optional Skill /{sid}\n{text[:2200]}")
+            blocks.append(f"### Optional Skill /{sid}\n{text[:per_skill_limit]}")
         else:
             spec = get_skill_spec(sid)
             if spec is not None:

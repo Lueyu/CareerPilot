@@ -503,10 +503,11 @@ def resolve_turn_tool_gating(turn: dict, question: str) -> tuple[bool, bool, boo
         if str(s).strip()
     }
     is_grill_active = bool((turn.get("grill_state") or {}).get("active")) or ("grill" in active_skill_set)
+    is_mock_active = "mock" in active_skill_set
     allow_native_tools = (
         not bool(TEXT_ONLY.search(question))
         and not clarification_active
-        and (turn.get("action") not in ("interview", "interview_question", "notes") or is_grill_active)
+        and (turn.get("action") not in ("interview", "interview_question", "notes") or is_grill_active or is_mock_active)
         and not coach.get("workflow")
     )
     return clarification_active, is_grill_active, allow_native_tools

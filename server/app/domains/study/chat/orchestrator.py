@@ -83,9 +83,13 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
         target_prompt_limit: int | None = None,
     ):
         tool_filter = None
+        tool_filter_reason = None
         if is_grill_active:
             from app.domains.study.grill_engine import filter_tools_for_grill
-            tool_filter = filter_tools_for_grill
+            tool_filter, tool_filter_reason = filter_tools_for_grill, "grill_safe_whitelist"
+        elif "mock" in [str(s).lower() for s in [*(coach.get("active_skills") or []), coach.get("active_skill") or ""]]:
+            from app.domains.study.builtin_skills import filter_tools_for_mock
+            tool_filter, tool_filter_reason = filter_tools_for_mock, "mock_safe_whitelist"
         return fit_candidate_with_tools(
             candidate,
             system,
@@ -103,7 +107,7 @@ async def _generate(turn, settings, deadline, trace, save, fail, language: Local
             shrink_ratio=shrink_ratio,
             target_prompt_limit=target_prompt_limit,
             tool_filter=tool_filter,
-            tool_filter_reason="grill_safe_whitelist" if is_grill_active else None,
+            tool_filter_reason=tool_filter_reason,
             fit_messages_fn=fit_messages,
             messages_tokens_fn=_messages_tokens,
         )
