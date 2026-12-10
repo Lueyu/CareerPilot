@@ -151,6 +151,8 @@ async def test_memory_import_diff_approval_modes_secret_guard_and_protected_type
             assert len(data["diff"]["added"]) == 1
             inv = await db_session.get(ToolInvocation, data["invocation_id"])
             assert inv is not None and inv.status == ToolInvocation.STATUS_PENDING
+            assert inv.tool_name == "propose_resource_change"
+            assert inv.arguments_json.get("kind") == "memory" and inv.arguments_json.get("op") == "import_diff"
             assert len(inv.summary_json.get("diff_fields") or []) >= 2
 
             # 4. edit_approval == "auto" -> applies immediately & logs ConfigAuditLog with undo

@@ -22,36 +22,37 @@ def _pkg():
 
 def _compact_skill_index_prompt(language: Locale) -> str:
     """Return compact skill index (command + short description only, never full bodies)."""
-    entries: list[tuple[str, str]] = []
-    try:
-        from app.ai.harness.registry import ensure_plugins_bootstrapped, get_harness_registry
+    from app.ai.harness.registry import ensure_plugins_bootstrapped, get_harness_registry
+    from app.domains.study.builtin_skills import SKILL_SPECS, get_skill_spec
 
-        ensure_plugins_bootstrapped()
-        reg_skills = get_harness_registry().skills.list_all()
-        for sk in reg_skills:
-            desc = (sk.description or "").strip().replace("\n", " ")
-            cmd = sk.name if sk.name.startswith("/") else f"/{sk.name}"
-            if cmd and desc:
-                entries.append((cmd, desc[:140]))
-    except Exception:
-        entries = []
+    ensure_plugins_bootstrapped()
+    reg_skills = get_harness_registry().skills.all()
+    is_en = language == "en"
+    entries: list[tuple[str, str]] = []
+    for sk in reg_skills:
+        raw_cmd = (sk.command or sk.name or "").strip()
+        cmd = raw_cmd if raw_cmd.startswith("/") else f"/{raw_cmd}"
+        raw_desc = (sk.description or sk.title or "").strip().replace("\n", " ")
+        builtin_sp = get_skill_spec(sk.name)
+        if is_en and builtin_sp is not None and any("\u4e00" <= c <= "\u9fff" for c in raw_desc):
+            desc = builtin_sp.description_en.strip().replace("\n", " ")
+        elif not is_en and builtin_sp is not None and raw_desc.startswith("["):
+            desc = builtin_sp.description_zh.strip().replace("\n", " ")
+        else:
+            desc = raw_desc
+        if raw_cmd and desc:
+            entries.append((cmd, desc[:140]))
 
     if not entries:
-        try:
-            from app.domains.study.builtin_skills import SKILL_SPECS
-
-            is_en = language == "en"
-            for sp in SKILL_SPECS:
-                desc = (sp.description_en if is_en else sp.description_zh).strip().replace("\n", " ")
-                entries.append((sp.command, desc[:140]))
-        except Exception:
-            entries = []
+        for sp in SKILL_SPECS:
+            desc = (sp.description_en if is_en else sp.description_zh).strip().replace("\n", " ")
+            entries.append((sp.command, desc[:140]))
 
     if not entries:
         return ""
     header = (
         "[Skill Index] Call `load_skill(name)` when specialized guidance applies:"
-        if language == "en"
+        if is_en
         else "[可用专项技能索引] 需要专项教学流程时调用 `load_skill(name)` 展开详细指令："
     )
     lines = [header, *[f"- {cmd}: {desc}" for cmd, desc in entries]]
@@ -312,13 +313,13 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
                 turn_directives["interview_import_coach"] = (
                     f"The user just imported an interview checklist ({len(staged_items)} questions) in this chat. "
                     "Present the numbered extracted questions 1..N cleanly (noting duplicates) and ask how they want to proceed. "
-                    "Use `run_workflow(workflow='interview_import', action='advance', ...)` when advancing questions or opening the commit card."
+                    "Use `run_workflow(workflow='import', action='advance', ...)` when advancing questions or opening the commit card."
                 )
             else:
                 turn_directives["interview_import_coach"] = (
                     f"Active extracted checklist ({len(staged_items)} questions), focused on #{active_idx + 1}: {active_q.get('title')!r}. "
                     "Walk through ONLY this question in depth; use `render_visual(kind, spec)` when diagrams or comparisons help, "
-                    "and `run_workflow(workflow='interview_import', action='advance', ...)` when moving questions or saving to bank."
+                    "and `run_workflow(workflow='import', action='advance', ...)` when moving questions or saving to bank."
                 )
 
     exam_review = turn.get("exam_review") if isinstance(turn.get("exam_review"), dict) else None
@@ -398,7 +399,7 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
             "folder_name": auth_folder.get("folder_name"),
             "file_count": auth_folder.get("file_count"),
             "sample_paths": (auth_folder.get("sample_paths") or [])[:40],
-            "note": "Read-only local folder granted; inspect via `query_resources(kind='authorized_folder')` or `code_*` primitives.",
+            "note": "Read-only local folder granted; inspect via `code_list_tree`, `code_search_text`, and `code_read_slices`.",
         }
     if isinstance(coach.get("context_attachments"), list) and coach["context_attachments"]:
         request_data["explicit_contexts"] = coach["context_attachments"][:16]
@@ -426,7 +427,7 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
     if turn.get("is_project_import_turn"):
         turn_directives["project_import_mode"] = (
             "The user wants to import a project or provided a repo/profile URL or pasted experience text. "
-            "Invoke `run_workflow(workflow='project', action='import', params=...)` when source content is present, "
+            "Invoke `propose_resource_change(kind='project', op='import_url', params=...)` or `propose_resource_change(kind='project', op='import_text', params=...)` when source content is present, "
             "or guide them to share a URL, pasted text, or upload in `/library/projects`."
         )
 

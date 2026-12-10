@@ -34,6 +34,10 @@ class PolicyDecision:
     undo_supported: bool = False
     extra: Mapping[str, Any] = field(default_factory=dict)
 
+    @property
+    def outcome(self) -> DecisionKind:
+        return self.kind
+
     def to_card_payload(self) -> dict[str, Any]:
         card_kind = "deny_with_link" if (self.kind == "deny" and self.ui_navigate) else _CARD_KIND_MAP[self.kind]
         payload: dict[str, Any] = {

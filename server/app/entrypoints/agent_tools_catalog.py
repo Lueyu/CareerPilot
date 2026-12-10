@@ -20,9 +20,6 @@ def register_default_agent_tools() -> None:
     )
     register_default_mcp_evidence_tools()
     ensure_plugins_bootstrapped()
-    from app.domains.learning.memory_export import _ensure_import_committer_registered
-
-    _ensure_import_committer_registered()
 
 
 __all__ = ["register_default_agent_tools"]

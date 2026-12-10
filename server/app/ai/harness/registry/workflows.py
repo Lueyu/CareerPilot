@@ -40,6 +40,9 @@ class WorkflowRegistry:
             return None
         return wf.actions.get(action)
 
+    def get_op(self, name: str, action: str) -> OpSpec | None:
+        return self.get_action(name, action)
+
     def names(self) -> tuple[str, ...]:
         return tuple(self._items.keys())
 

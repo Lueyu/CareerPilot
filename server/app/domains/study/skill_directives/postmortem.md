@@ -28,13 +28,13 @@ Use these explicit labels (required wording, not paraphrases):
 Then two separate closing sections:
 4. **值得收录的高价值真题 — bank-worthy questions**: write the question text plus what it tests directly in prose, even if you also proposed it via a tool or it is pending approval.
 
-- If you spend your one optional call, prefer `propose_resource_change(kind="practice_question", op="create", ...)` on this exact question so curation actually happens; then state the true status (已提交待审核 / 未入库，建议手动收录). Never imply it is already in the bank without a tool returning ok.
+- If you spend your one optional call, prefer `propose_resource_change(kind="question", op="propose", ...)` on this exact question so curation actually happens; then state the true status (已提交待审核 / 未入库，建议手动收录). Never imply it is already in the bank without a tool returning ok.
 5. **短期聚焦已写入 — short-term focus saved**: restate in 1–2 lines the actual content persisted via `propose_resource_change(kind="memory", op="create", ...)`.
 
 ## Tool Budget & Call Order (hard cap: 5 total tool calls per turn)
-- Plan the whole turn before the first call. Recommended sequence: ≤1 `query_resources(kind="memory")` + ≤1 `query_resources(kind="bank")` (optional context) → **`propose_resource_change(kind="memory", op="create", ...)` (mandatory, execute early)** → ≤1 optional `render_visual` → full written debrief. That is ≤4 calls, leaving 1 spare.
+- Plan the whole turn before the first call. Recommended sequence: ≤1 `query_resources(kind="memory")` + ≤1 `query_resources(kind="question")` (optional context) → **`propose_resource_change(kind="memory", op="create", ...)` (mandatory, execute early)** → ≤1 optional `render_visual` → full written debrief. That is ≤4 calls, leaving 1 spare.
 - Never repeat the same tool with a reworded query, and never chain `query_resources` / `search_knowledge` hunting for "more context". Empty or irrelevant retrieval results are the signal to proceed with a pure conceptual postmortem based on the user's recall — not to search again.
-- Optional extras (`render_visual`, `propose_resource_change(kind="practice_question", ...)`) are nice-to-have: pick **at most one**, only after the memory write returned ok. They must never consume the budget needed for the memory write or for finishing the answer.
+- Optional extras (`render_visual`, `propose_resource_change(kind="question", op="propose", ...)`) are nice-to-have: pick **at most one**, only after the memory write returned ok. They must never consume the budget needed for the memory write or for finishing the answer.
 - Keep every tool payload short (content/summary ≲300 characters, key_points ≤4 short bullets) so arguments are never truncated mid-JSON; put the detailed reasoning in the final prose, not in tool arguments.
 
 ### Restraint: no questions/answers yet (venting or empty request)

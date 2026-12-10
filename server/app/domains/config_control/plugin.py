@@ -331,14 +331,42 @@ async def get_workspace_res(session: AsyncSession, ctx: Any, resource_id: Any) -
 
 async def delete_workspace_op(session: AsyncSession, ctx: Any, params: Any) -> dict[str, Any]:
     args = params if isinstance(params, WorkspaceDeleteArgs) else WorkspaceDeleteArgs.model_validate(params or {})
-    target_ws_id = args.workspace_id or _ws_id(ctx)
+    active_ws_id = _ws_id(ctx)
+    if args.workspace_id is not None and int(args.workspace_id) != active_ws_id:
+        raise PermissionError("禁止跨工作区删除：仅允许操作当前激活的工作区。")
+    target_ws_id = active_ws_id
     ws = await session.scalar(select(Workspace).where(Workspace.id == target_ws_id).with_for_update())
     if ws is None:
         raise ValueError("目标工作区不存在。")
+    is_owner = bool(getattr(ctx, "is_owner", False))
+    raw_acct = getattr(ctx, "account_id", None)
+    acct_id = int(raw_acct) if isinstance(raw_acct, int) and not isinstance(raw_acct, bool) else None
+    ws_owner_id = getattr(ws, "owner_account_id", None)
+    if acct_id is not None and ws_owner_id is not None and int(ws_owner_id) != acct_id:
+        raise PermissionError("无权删除其他账号所属的工作区。")
+    if not (is_owner or (acct_id is not None and ws_owner_id is not None and int(ws_owner_id) == acct_id)):
+        raise PermissionError("当前身份无权删除该工作区。")
     if ws.is_demo or ws.slug == "demo":
         raise ValueError("Demo 工作区不允许删除。")
     if ws.slug == "personal":
         raise ValueError("主工作区 personal 不允许直接删除。")
+    if args.slug is not None and args.slug.strip() != ws.slug:
+        raise ValueError(f"工作区标识不匹配：请求 slug {args.slug!r} 与当前工作区 {ws.slug!r} 不一致。")
+    if args.confirm_slug is not None and args.confirm_slug.strip() != ws.slug:
+        raise ValueError(f"确认标识不匹配：confirm_slug {args.confirm_slug!r} 与当前工作区 {ws.slug!r} 不一致。")
+    if acct_id is not None:
+        acct = await session.get(AuthAccount, acct_id)
+        if acct is not None and acct.workspace_id == ws.id:
+            fb_id = await session.scalar(
+                select(Workspace.id)
+                .where(Workspace.owner_account_id == acct_id, Workspace.id != ws.id, Workspace.is_demo.is_(False))
+                .order_by(Workspace.id)
+                .limit(1)
+            )
+            if fb_id is None:
+                raise ValueError("至少需保留 1 个自有求职工作区。")
+            acct.workspace_id = int(fb_id)
+            await session.flush()
     before = _ws_view(ws)
     await session.delete(ws)
     await session.flush()
@@ -346,10 +374,16 @@ async def delete_workspace_op(session: AsyncSession, ctx: Any, params: Any) -> d
 
 
 def _workspace_delete_confirm_phrase(params: Any) -> str:
-    slug = str((params or {}).get("slug") or (params or {}).get("confirm_slug") or "").strip()
-    if slug:
-        return slug
-    wid = (params or {}).get("workspace_id")
+    p = params if isinstance(params, dict) else {}
+    raw_slug, raw_confirm = p.get("slug"), p.get("confirm_slug")
+    if (raw_slug is not None and not str(raw_slug).strip()) or (raw_confirm is not None and not str(raw_confirm).strip()):
+        return ""
+    s1, s2 = str(raw_slug or "").strip(), str(raw_confirm or "").strip()
+    if s1 and s2 and s1 != s2:
+        return ""
+    if s1 or s2:
+        return s1 or s2
+    wid = p.get("workspace_id")
     return f"DELETE workspace {wid}" if wid else "DELETE WORKSPACE"
 
 

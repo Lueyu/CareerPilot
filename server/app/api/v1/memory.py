@@ -75,6 +75,76 @@ def _tier_from_filename(name: str, default_tier: str) -> str:
     return default_tier if default_tier in MEMORY_TIERS else "long_term"
 
 
+MAX_IMPORT_UPLOAD_BYTES = 2 * 1024 * 1024
+MAX_IMPORT_ZIP_ENTRIES = 16
+MAX_IMPORT_UNCOMPRESSED_BYTES = 4 * 1024 * 1024
+
+
+async def _read_bounded_upload(upload: Any, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(min(65536, max_bytes + 1 - total))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"导入文件体积超过上限（最大 {max_bytes} 字节）。",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _extract_bounded_zip_markdown(raw_bytes: bytes, default_tier: str) -> dict[str, str]:
+    import zlib
+
+    docs: dict[str, str] = {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_IMPORT_ZIP_ENTRIES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"ZIP 压缩包条目数超过上限（最多 {MAX_IMPORT_ZIP_ENTRIES} 项）。",
+                )
+            total_uncompressed = 0
+            for info in sorted(infos, key=lambda i: i.filename):
+                if info.file_size < 0 or total_uncompressed + info.file_size > MAX_IMPORT_UNCOMPRESSED_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"ZIP 解压后总大小超过上限（最大 {MAX_IMPORT_UNCOMPRESSED_BYTES} 字节）。",
+                    )
+                if info.is_dir() or not info.filename.lower().endswith(".md"):
+                    continue
+                remaining = MAX_IMPORT_UNCOMPRESSED_BYTES - total_uncompressed
+                with zf.open(info, "r") as entry_fp:
+                    entry_chunks: list[bytes] = []
+                    entry_read = 0
+                    while True:
+                        piece = entry_fp.read(min(65536, remaining + 1 - entry_read))
+                        if not piece:
+                            break
+                        entry_read += len(piece)
+                        if entry_read > remaining:
+                            raise HTTPException(
+                                status_code=413,
+                                detail=f"ZIP 解压后实际数据超过上限（最大 {MAX_IMPORT_UNCOMPRESSED_BYTES} 字节）。",
+                            )
+                        entry_chunks.append(piece)
+                    entry_bytes = b"".join(entry_chunks)
+                total_uncompressed += len(entry_bytes)
+                docs[_tier_from_filename(info.filename, default_tier)] = entry_bytes.decode("utf-8")
+    except HTTPException:
+        raise
+    except (zipfile.BadZipFile, zlib.error) as exc:
+        raise HTTPException(status_code=400, detail="无效或已损坏的 ZIP 压缩包。") from exc
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail="导入文件须为有效的 UTF-8 编码文本。") from exc
+    return docs
+
+
 @router.post("/memory/import-diff")
 async def import_memory_diff(
     request: Request,
@@ -90,27 +160,31 @@ async def import_memory_diff(
             docs_by_tier[_tier_from_filename("", default_tier)] = str(form["markdown"])
         upload = form.get("file")
         if upload is not None and hasattr(upload, "read"):
-            raw_bytes = await upload.read()
+            raw_bytes = await _read_bounded_upload(upload, MAX_IMPORT_UPLOAD_BYTES)
             fname = str(getattr(upload, "filename", "") or "")
             if fname.lower().endswith(".zip"):
-                with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
-                    for name in sorted(zf.namelist()):
-                        if name.lower().endswith(".md"):
-                            docs_by_tier[_tier_from_filename(name, default_tier)] = zf.read(name).decode("utf-8")
+                docs_by_tier.update(_extract_bounded_zip_markdown(raw_bytes, default_tier))
             else:
-                docs_by_tier[_tier_from_filename(fname, default_tier)] = raw_bytes.decode("utf-8")
+                try:
+                    docs_by_tier[_tier_from_filename(fname, default_tier)] = raw_bytes.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise HTTPException(status_code=400, detail="导入文件须为有效的 UTF-8 编码文本。") from exc
     else:
         payload = await request.json()
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="请求体须为 JSON 对象。")
         default_tier = str(payload.get("tier") or "long_term").strip()
         if isinstance(payload.get("files"), dict):
+            if len(payload["files"]) > MAX_IMPORT_ZIP_ENTRIES:
+                raise HTTPException(status_code=413, detail=f"导入文件条目数超过上限（最多 {MAX_IMPORT_ZIP_ENTRIES} 项）。")
             for fname, md_text in payload["files"].items():
                 if isinstance(md_text, str):
                     docs_by_tier[_tier_from_filename(str(fname), default_tier)] = md_text
         elif isinstance(payload.get("markdown"), str):
             docs_by_tier[_tier_from_filename("", default_tier)] = payload["markdown"]
 
+    if sum(len(v.encode("utf-8")) for v in docs_by_tier.values()) > MAX_IMPORT_UNCOMPRESSED_BYTES:
+        raise HTTPException(status_code=413, detail=f"导入文本总大小超过上限（最大 {MAX_IMPORT_UNCOMPRESSED_BYTES} 字节）。")
     if not docs_by_tier:
         raise HTTPException(status_code=400, detail="请提供待导入的 Markdown 内容或文件。")
     return await execute_memory_import_diff(session, ws, docs_by_tier=docs_by_tier)

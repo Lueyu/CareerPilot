@@ -227,7 +227,12 @@ async def _commit_generic_invocation(
             raise HTTPException(status_code=422, detail=f"Invalid params for {kind}.{op}: {exc}") from exc
         decision = engine.decide(principal, runtime, pack, (res_kind, op_spec), payload=params)
         _enforce_approval_decision(decision, confirm_text, summary)
-        res = await op_spec.handler(session, tool_ctx, parsed)
+        try:
+            res = await op_spec.handler(session, tool_ctx, parsed)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail={"code": "FORBIDDEN", "message": str(exc)}) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         effects = _collect_effects(res, getattr(op_spec, "client_effect", None))
         audit_id: int | None = None
         if op_spec.undo is not None and not (isinstance(res, Mapping) and res.get("status") == "error"):
@@ -275,10 +280,35 @@ async def _commit_generic_invocation(
         raise HTTPException(status_code=422, detail=f"Invalid workflow params: {exc}") from exc
     decision = engine.decide(principal, runtime, pack, (wf_spec, op_spec), payload=params)
     _enforce_approval_decision(decision, confirm_text, summary)
-    res = await op_spec.handler(session, tool_ctx, parsed)
+    try:
+        res = await op_spec.handler(session, tool_ctx, parsed)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail={"code": "FORBIDDEN", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     effects = _collect_effects(res, getattr(op_spec, "client_effect", None))
+    audit_id: int | None = None
+    if op_spec.undo is not None and not (isinstance(res, Mapping) and res.get("status") == "error"):
+        before_snap = dict(res.get("before") or {}) if isinstance(res, Mapping) else {}
+        after_snap = dict(res.get("after") or {}) if isinstance(res, Mapping) else {}
+        audit = await write_config_audit_log(
+            session,
+            ctx=tool_ctx,
+            domain=wf_spec.name,
+            action=f"{wf_spec.name}.{op_spec.name}",
+            summary=str(res.get("summary") if isinstance(res, Mapping) and res.get("summary") else f"{wf_spec.name}.{op_spec.name}"),
+            risk_tier=decision.risk_tier,
+            target_ref=str(res.get("target_ref") or f"{wf_spec.name}:{op_spec.name}") if isinstance(res, Mapping) else f"{wf_spec.name}:{op_spec.name}",
+            before={"_undo_kind": "workflow_op", "_workflow": wf_spec.name, "_action": op_spec.name, "before": before_snap},
+            after=after_snap,
+            undo_supported=True,
+        )
+        audit_id = audit.id
     out = dict(res) if isinstance(res, Mapping) else {"ok": True, "result": res}
     out["client_effects"] = effects
+    if audit_id is not None:
+        out["audit_id"] = audit_id
+        out["undo_supported"] = True
     return out
 
 
@@ -373,8 +403,9 @@ async def approve_tool_invocation(
     effective_owner = True if is_owner is None else bool(is_owner)
     principal = PolicyPrincipal(
         account_id=account_id,
+        workspace_id=workspace_id,
         is_owner=effective_owner,
-        is_demo=bool(is_demo),
+        is_demo=bool(is_demo or getattr(ws, "is_demo", False)),
         channel="web",
         auth_method=auth_method,
         account_tier=account_tier,
@@ -388,7 +419,8 @@ async def approve_tool_invocation(
         },
     )
     reg = resolve_harness_registry()
-    pack = reg.packs.get(pack_id) if pack_id else None
+    packs_reg = getattr(reg, "packs", None)
+    pack = packs_reg.get(pack_id) if (pack_id and packs_reg is not None) else None
 
     if inv.tool_name in _GENERIC_PROPOSAL_TOOLS:
         committed_result = await _commit_generic_invocation(
@@ -410,6 +442,19 @@ async def approve_tool_invocation(
         committed_result = await committer(session, inv, datetime.now(timezone.utc))
 
     now = datetime.now(timezone.utc)
+    if await session.scalar(select(Workspace.id).where(Workspace.id == workspace_id)) is None:
+        snap = serialize_invocation(inv)
+        snap.update(
+            status=ToolInvocation.STATUS_EXECUTED,
+            result=committed_result,
+            result_json=committed_result,
+            approved_at=now.isoformat(),
+            executed_at=now.isoformat(),
+            revision=(inv.revision or 1) + 1,
+        )
+        session.expunge(inv)
+        await session.commit()
+        return {**snap, "already_executed": False}
     inv.status = ToolInvocation.STATUS_EXECUTED
     inv.result_json = committed_result
     inv.approved_at = now

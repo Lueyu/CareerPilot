@@ -156,14 +156,14 @@ INTERVIEW_EXP_RUBRIC_PACK = GrillRubricPack(
         "1. 每次严格聚焦**当前 1 道面经题**，绝不一次性把所有题答案全倾倒出来。\n"
         "2. 结合面经原备注里的真实面试节奏（如快速追问/打断），先抛题让用户尝试回答并深挖 1-2 轮。\n"
         "3. 当用户卡壳或要求讲解时，立即用「核心第一性原理 + 关联概念图（调用 `render_visual`）+ 常见踩坑」把底层思想讲透，再换一个面试官追问角度当场复测。\n"
-        "4. 用户掌握当前题或要求换题时，必须先调用 `run_workflow(workflow='interview_import', action='advance', ...)` 更新进度条；全部刷完或用户要求保存时，传入 `open_commit_card=True` 让用户自主勾选入库（绝不自动污染题库）。"
+        "4. 用户掌握当前题或要求换题时，必须先调用 `run_workflow(workflow='import', action='advance', ...)` 更新进度条；全部刷完或用户要求保存时，传入 `open_commit_card=True` 让用户自主勾选入库（绝不自动污染题库）。"
     ),
     rubric_en=(
         "[Interview Experience Grill Loop]\n"
         "1. Focus strictly on ONE question at a time; never dump answers for the entire list.\n"
         "2. Ask the candidate to answer first and follow up 1-2 rounds.\n"
         "3. When stalled or asked to explain, teach core intuition + invoke `render_visual`, then verify with a fresh scenario follow-up.\n"
-        "4. Call `run_workflow(workflow='interview_import', action='advance', ...)` when moving on, with `open_commit_card=True` for selective bank commit."
+        "4. Call `run_workflow(workflow='import', action='advance', ...)` when moving on, with `open_commit_card=True` for selective bank commit."
     ),
 )
 
@@ -378,13 +378,13 @@ def build_grill_turn_directive(
         if stalled:
             parts.append(
                 "[STALL DETECTED -> VISUAL TEACH & RETEST LOOP]: The candidate is stuck or explicitly asked for help. "
-                "Do NOT just lecture in plain text: (1) If a project is bound, read actual code via `code_search_text`/`code_read_slices`/`query_resources(kind='project_dossier')` "
+                "Do NOT just lecture in plain text: (1) If a project is bound, read actual code via `code_search_text`/`code_read_slices`/`query_resources(kind='project')` "
                 "and show a real snippet via `render_visual(kind='code_block', ...)`; (2) Call `render_visual(kind='diagram'|'table', ...)` to clarify the architecture/trade-off visually; "
                 "(3) Immediately end with ONE concrete 60-second re-test question from a fresh angle to verify real mastery."
             )
         elif has_project_evidence:
             parts.append(
-                "A real project is bound: ground your follow-ups in actual modules/files using `query_resources(kind='project_dossier')`, `code_search_text`, `code_read_slices`, "
+                "A real project is bound: ground your follow-ups in actual modules/files using `query_resources(kind='project')`, `code_search_text`, `code_read_slices`, "
                 "and invoke `render_visual` whenever visual anchoring sharpens understanding."
             )
         parts.append(
@@ -408,12 +408,12 @@ def build_grill_turn_directive(
                 "【检测到用户卡壳/求助 → 触发「可视化拆解 + 当场复测」闭环】：\n"
                 "1. 先精准点出卡壳的本质缺口；\n"
                 "2. **必须辅以视觉工具帮助理解**：优先调用 `render_visual`（画 `diagram` 架构/决策边界图或 `table` 技术选型对比矩阵）；"
-                "若已绑定项目代码，先用 `code_search_text` / `code_read_slices` / `query_resources(kind='project_dossier')` 定位真实源码并用 `render_visual(kind='code_block', ...)` 亮出代码证据；\n"
+                "若已绑定项目代码，先用 `code_search_text` / `code_read_slices` / `query_resources(kind='project')` 定位真实源码并用 `render_visual(kind='code_block', ...)` 亮出代码证据；\n"
                 "3. 讲透后**立刻换一个角度或要求 60 秒压缩复述**，当场检验用户是否真正消化，而非停留在“看懂了”。"
             )
         elif has_project_evidence:
             parts.append(
-                "【已绑定真实项目】：追问前可调用 `query_resources(kind='project_dossier')` / `code_search_text` / `code_read_slices` 核对真实代码链路，"
+                "【已绑定真实项目】：追问前可调用 `query_resources(kind='project')` / `code_search_text` / `code_read_slices` 核对真实代码链路，"
                 "必要时用 `render_visual` 辅助用户理清自己项目的架构与取舍。"
             )
         parts.append(

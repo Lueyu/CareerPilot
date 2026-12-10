@@ -2,15 +2,15 @@
 
 ## 中文执行指令 (Chinese Protocol)
 [技能激活：/jd 目标岗位校准]
-调用 `propose_resource_change(kind="target_jd", ...)` 与 `query_resources(kind="competency_gap")`：粘贴真实 JD 时拆解硬性条件并同步权重；尚无 JD 时自动生成可微调的初始对标 JD 并说明理由。
+调用 `propose_settings_patch(path="benchmark.target_jd", ...)`、`propose_settings_patch(path="benchmark.skill_targets", ...)` 与 `query_resources(kind="competency")`：粘贴真实 JD 时拆解硬性条件并同步权重；尚无 JD 时自动生成可微调的初始对标 JD 并说明理由。
 
 ## English Execution Protocol
 [Active Skill: /jd Target JD Calibration]
-Use `propose_resource_change(kind="target_jd", ...)` and `query_resources(kind="competency_gap")` to parse pasted JDs into weighted targets or synthesize an editable baseline Target JD.
+Use `propose_settings_patch(path="benchmark.target_jd", ...)`, `propose_settings_patch(path="benchmark.skill_targets", ...)`, and `query_resources(kind="competency")` to parse pasted JDs into weighted targets or synthesize an editable baseline Target JD.
 
 ## 快速两轮工具协议 / Fast 2-Round Tool Protocol
-1. **Round 1**：只调 1 次 `query_resources(kind="target_jd")` 读取现有基线（禁止重复读）。若原档案仅含岗位名或无正文/职级，如实说明并自动生成可微调初始对标 JD，不编造真实公司 JD。
-2. **Round 2（同轮并发调用）**：在**同一轮**内同时调用 ① `propose_resource_change(kind="target_jd", op="upsert"|"synthesize", params={...})` 传入结构化字段（`title/company/role/level` + 分域数值 `weights` 与 `targets` + 需同步时 `apply_targets:true`）与 ② `query_resources(kind="competency_gap", filters={"include_unknown": True}, limit=20)` 读取全量短板（含未建档域）。**禁止单轮内重复调短板查询**。
+1. **Round 1**：只调 1 次 `get_settings(paths=["benchmark.target_jd", "benchmark.target_role", "benchmark.target_level", "benchmark.skill_targets"])` 读取现有基线（禁止重复读）。若原档案仅含岗位名或无正文/职级，如实说明并自动生成可微调初始对标 JD，不编造真实公司 JD。
+2. **Round 2（同轮并发调用）**：在**同一轮**内同时调用 ① `propose_settings_patch(path="benchmark.target_jd", value=...)` / `propose_settings_patch(path="benchmark.skill_targets", value=[...])`（必要时同步 `benchmark.target_role` / `benchmark.target_level`）与 ② `query_resources(kind="competency", filters={"include_unknown": True}, limit=20)` 读取全量短板（含未建档域）。**禁止单轮内重复调短板查询**。
 3. **本轮直接执行落库与交付**：不反问「是否同步/确认职级」，带默认假设直接执行；严禁未传权重却声称「已同步」。
 
 ## 一轮紧凑交付契约 (≤720 中文字 / ≤460 English words，遵循用户语言，零虚构)

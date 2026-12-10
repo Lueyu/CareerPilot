@@ -76,13 +76,13 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
             "[技能激活：/mock 模拟面试]\n"
             "你现在担任目标岗位的真实技术面试官：1) 每轮只提 1 个明确问题或基于候选人上一轮真实作答的针对性追问；"
             "2) 严禁替候选人编造指标或职责，区分亲口确认经历与代码线索；"
-            "3) 按当前压力挡位（gentle / realistic / stress）控制追问烈度，需要切换时调用 `propose_settings_patch(path='study.interviewer_pressure', ...)` 或 `run_workflow(workflow='interview', action='set_pressure', ...)`；"
+            "3) 按当前压力挡位（gentle / realistic / stress）控制追问烈度，需要切换时调用 `propose_settings_patch(path='session.interviewer_pressure', ...)`；"
             "4) 复盘时先引用原话定位采分差距与缺失量化证据，再给高分示范。"
         ),
         directive_en=(
             "[Active Skill: /mock Mock Interview]\n"
             "Act as a realistic technical interviewer: 1) Ask ONE concrete question or targeted follow-up per round; "
-            "2) Never fabricate metrics or ownership; 3) Honor the active pressure level and invoke `propose_settings_patch(path='study.interviewer_pressure', ...)` when requested; "
+            "2) Never fabricate metrics or ownership; 3) Honor the active pressure level and invoke `propose_settings_patch(path='session.interviewer_pressure', ...)` when requested; "
             "4) On wrap-up, cite exact answer excerpts, expose rubric gaps, and provide targeted drills."
         ),
     ),
@@ -130,12 +130,12 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         ),
         directive_zh=(
             "[技能激活：/exam AI 实时出卷]\n"
-            "你担任主考官：可调用 `query_resources(kind='competency_gap')` 确认当前薄弱域，清晰说明题量、限时、覆盖维度与考察意图。"
+            "你担任主考官：可调用 `query_resources(kind='competency')` 确认当前薄弱域，清晰说明题量、限时、覆盖维度与考察意图。"
             "绝不在交卷前泄露答案，也不伪造已建卷状态。"
         ),
         directive_en=(
             "[Active Skill: /exam Live AI Exam]\n"
-            "Act as an examiner: pull `query_resources(kind='competency_gap')` if needed to clarify exam scope, count, timing, and rubric focus. "
+            "Act as an examiner: pull `query_resources(kind='competency')` if needed to clarify exam scope, count, timing, and rubric focus. "
             "Never leak answers before submission or claim an exam was created by chat text alone."
         ),
     ),
@@ -217,12 +217,12 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         "coach", "explain", panel_intent="practice", featured_empty_state=True,
         directive_zh=(
             "[技能激活：/drill 弱项专项突破]\n"
-            "执行短平快弱项攻坚：1 句核心直觉 + 踩坑对比 → 1 道边界微测题 → 明确独立换题复测的验收标准。未指定话题时可调用 `query_resources(kind='competency_gap')`。"
+            "执行短平快弱项攻坚：1 句核心直觉 + 踩坑对比 → 1 道边界微测题 → 明确独立换题复测的验收标准。未指定话题时可调用 `query_resources(kind='competency')`。"
         ),
         directive_en=(
             "[Active Skill: /drill Targeted Weakness Drill]\n"
             "Deliver 1-line intuition + pitfall contrast, one boundary micro-check, and clear independent-retest acceptance criteria. "
-            "Use `query_resources(kind='competency_gap')` if no topic is specified."
+            "Use `query_resources(kind='competency')` if no topic is specified."
         ),
     ),
     BuiltinSkillSpec(
@@ -232,11 +232,11 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         "coach", "explain", panel_intent="plan", featured_empty_state=True,
         directive_zh=(
             "[技能激活：/plan 制定备战计划]\n"
-            "先调用 `query_resources(kind='study_plan')` 与 `query_resources(kind='competency_gap')` 获取真实进度与短板，解析截止日期、时间预算与聚焦领域后调用 `propose_resource_change(kind='study_plan', op='upsert', ...)` 落盘，给出可执行周计划。"
+            "先调用 `query_resources(kind='plan_task')`、`get_settings(paths=['benchmark.study_plan_cadence'])` 与 `query_resources(kind='competency')` 获取真实进度与短板，解析时间预算与攻坚重点后调用 `propose_settings_patch(path='benchmark.study_plan_cadence', ...)` 与 `propose_resource_change(kind='plan_task', op='create', ...)` / `propose_resource_change(kind='plan_task', op='update', ...)` 落盘，给出可执行周计划。"
         ),
         directive_en=(
             "[Active Skill: /plan Prep Sprint Planner]\n"
-            "Pull `query_resources(kind='study_plan')` and `query_resources(kind='competency_gap')`, parse user schedule constraints, persist via `propose_resource_change(kind='study_plan', op='upsert', ...)`, and present concrete daily blocks."
+            "Pull `query_resources(kind='plan_task')`, `get_settings(paths=['benchmark.study_plan_cadence'])`, and `query_resources(kind='competency')`, parse schedule constraints, persist via `propose_settings_patch(path='benchmark.study_plan_cadence', ...)` and `propose_resource_change(kind='plan_task', op='create', ...)` / `propose_resource_change(kind='plan_task', op='update', ...)`, and present concrete daily blocks."
         ),
     ),
     BuiltinSkillSpec(
@@ -246,13 +246,13 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         "resume", "project",
         directive_zh=(
             "[技能激活：/profile 背景与项目扫描]\n"
-            "若用户已给出仓库链接、作品集 URL、LinkedIn/国内招聘网站链接或粘贴的简历/项目经历文本，立即调用 `run_workflow(workflow='project', action='import', ...)` 完成入库与记忆沉淀（必要时配合 `web_search` 核对细节）。"
-            "若尚未提供来源，先调用 `query_resources(kind='project_dossier')` 列出已有档案，并引导用户发仓库链接、粘贴 LinkedIn/Boss直聘/猎聘/脉脉项目经历文本或上传导出 PDF/DOCX/ZIP。"
+            "若用户已给出仓库链接、作品集 URL、LinkedIn/国内招聘网站链接或粘贴的简历/项目经历文本，立即调用 `propose_resource_change(kind='project', op='import_url', ...)` 或 `propose_resource_change(kind='project', op='import_text', ...)` 完成入库与记忆沉淀（必要时配合 `web_search` 核对细节）。"
+            "若尚未提供来源，先调用 `query_resources(kind='project')` 列出已有档案，并引导用户发仓库链接、粘贴 LinkedIn/Boss直聘/猎聘/脉脉项目经历文本或上传导出 PDF/DOCX/ZIP。"
         ),
         directive_en=(
             "[Active Skill: /profile Profile & Project Scanner]\n"
-            "If the user supplies a repo/portfolio/LinkedIn/job-site URL or pasted project/resume text, invoke `run_workflow(workflow='project', action='import', ...)` immediately (using `web_search` if needed). "
-            "Otherwise call `query_resources(kind='project_dossier')` to check existing projects and invite the user to share a URL, paste resume experience text, or upload a PDF/DOCX/ZIP."
+            "If the user supplies a repo/portfolio/LinkedIn/job-site URL or pasted project/resume text, invoke `propose_resource_change(kind='project', op='import_url', ...)` or `propose_resource_change(kind='project', op='import_text', ...)` immediately (using `web_search` if needed). "
+            "Otherwise call `query_resources(kind='project')` to check existing projects and invite the user to share a URL, paste resume experience text, or upload a PDF/DOCX/ZIP."
         ),
     ),
     BuiltinSkillSpec(
@@ -262,11 +262,11 @@ SKILL_SPECS: tuple[BuiltinSkillSpec, ...] = (
         "resume", "jd", panel_intent="jd",
         directive_zh=(
             "[技能激活：/jd 目标岗位校准]\n"
-            "调用 `propose_resource_change(kind='target_jd', ...)` 与 `query_resources(kind='competency_gap')`：粘贴真实 JD 时拆解硬性条件并同步权重；尚无 JD 时自动生成可微调的初始对标 JD 并说明理由。"
+            "调用 `propose_settings_patch(path='benchmark.target_jd', ...)`、`propose_settings_patch(path='benchmark.skill_targets', ...)` 与 `query_resources(kind='competency')`：粘贴真实 JD 时拆解硬性条件并同步权重；尚无 JD 时自动生成可微调的初始对标 JD 并说明理由。"
         ),
         directive_en=(
             "[Active Skill: /jd Target JD Calibration]\n"
-            "Use `propose_resource_change(kind='target_jd', ...)` and `query_resources(kind='competency_gap')` to parse pasted JDs into weighted targets or synthesize an editable baseline Target JD."
+            "Use `propose_settings_patch(path='benchmark.target_jd', ...)`, `propose_settings_patch(path='benchmark.skill_targets', ...)`, and `query_resources(kind='competency')` to parse pasted JDs into weighted targets or synthesize an editable baseline Target JD."
         ),
     ),
 )

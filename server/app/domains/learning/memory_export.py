@@ -13,6 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.harness.contracts import PackContract, PolicyPrincipal, RuntimeCapabilities
+from app.ai.harness.policy import PolicyEngine
+from app.ai.harness.registry import ensure_plugins_bootstrapped, get_harness_registry
 from app.ai.memory.long_term import (
     AUTONOMOUS_WRITABLE_TYPES,
     SYSTEM_PROTECTED_TYPES,
@@ -38,6 +41,7 @@ class MemoryImportDiffArgs(BaseModel):
     tier: str = Field(default="long_term")
     markdown: str | None = Field(default=None)
     files: dict[str, str] | None = Field(default=None)
+    diff: dict[str, Any] | None = Field(default=None)
 
 
 def _assert_no_secrets(text: str) -> None:
@@ -296,26 +300,47 @@ async def apply_memory_import_diff(
     return {"steps": undo_steps, "summary": f"应用 Markdown 记忆变更：新增 {len(diff.get('added') or ())}、修改 {len(diff.get('modified') or ())}、移除 {len(diff.get('removed') or ())}"}
 
 
+def _validate_precomputed_diff(raw_diff: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    added = list(raw_diff.get("added") or [])
+    modified = list(raw_diff.get("modified") or [])
+    removed = list(raw_diff.get("removed") or [])
+    for item in added:
+        if str(item.get("mtype") or "") in SYSTEM_PROTECTED_TYPES:
+            raise ValueError(f"系统受保护记忆类型 {item.get('mtype')} 不允许直接导入。")
+        _assert_no_secrets(str(item.get("content") or ""))
+    for item in modified:
+        if str(item.get("mtype") or "") in SYSTEM_PROTECTED_TYPES:
+            raise ValueError(f"系统受保护记忆类型 {item.get('mtype')} 不允许直接导入修改。")
+        _assert_no_secrets(str(item.get("after_content") or ""))
+    for item in removed:
+        if str(item.get("mtype") or "") in SYSTEM_PROTECTED_TYPES:
+            raise ValueError(f"系统受保护记忆类型 {item.get('mtype')} 不允许通过导入移除。")
+    return {"added": added, "modified": modified, "removed": removed}
+
+
 async def import_diff_memory_op(session: AsyncSession, ctx: Any, params: Any) -> dict[str, Any]:
     args = params if isinstance(params, MemoryImportDiffArgs) else MemoryImportDiffArgs.model_validate(params)
     ws_id = int(getattr(ctx, "workspace_id"))
     ws = await session.get(Workspace, ws_id)
     if ws is None:
         raise ValueError(f"Workspace #{ws_id} not found")
-    docs: dict[str, str] = {}
-    if args.files:
-        for path, text in args.files.items():
-            tier_name = "long_term"
-            for candidate in MEMORY_TIERS:
-                if path.endswith(f"{candidate}.md"):
-                    tier_name = candidate
-                    break
-            docs[tier_name] = text
-    elif args.markdown is not None:
-        t = args.tier if args.tier in VALID_MEMORY_TIERS else "long_term"
-        docs[t] = args.markdown
-    diff = await compute_memory_import_diff(session, ws, docs_by_tier=docs)
-    diff.pop("diff_fields", None)
+    if args.diff is not None:
+        diff = _validate_precomputed_diff(args.diff)
+    else:
+        docs: dict[str, str] = {}
+        if args.files:
+            for path, text in args.files.items():
+                tier_name = "long_term"
+                for candidate in MEMORY_TIERS:
+                    if path.endswith(f"{candidate}.md"):
+                        tier_name = candidate
+                        break
+                docs[tier_name] = text
+        elif args.markdown is not None:
+            t = args.tier if args.tier in VALID_MEMORY_TIERS else "long_term"
+            docs[t] = args.markdown
+        diff = await compute_memory_import_diff(session, ws, docs_by_tier=docs)
+        diff.pop("diff_fields", None)
     applied = await apply_memory_import_diff(session, ws_id, diff)
     return {
         "ok": True,
@@ -350,58 +375,102 @@ async def undo_memory_import_diff(session: AsyncSession, ctx: Any, before: dict[
     return {"ok": True, "client_effects": [{"type": "refresh_context"}]}
 
 
-async def _commit_memory_import_diff(session: AsyncSession, inv: ToolInvocation, _now: dt.datetime) -> dict[str, Any]:
-    diff = dict((inv.arguments_json or {}).get("diff") or {})
-    applied = await apply_memory_import_diff(session, inv.workspace_id, diff)
-    audit = await record_config_audit(
-        session,
-        workspace_id=inv.workspace_id,
-        domain="learning",
-        action="memory.import_diff",
-        risk_tier="T2",
-        target_ref=f"memory:batch:{inv.workspace_id}",
-        summary=applied["summary"],
-        before={"_undo_kind": "resource_op", "_resource_kind": "memory", "_undo_op": "import_diff", "before": {"steps": applied["steps"]}},
-        after={"added": len(diff.get("added") or ()), "modified": len(diff.get("modified") or ()), "removed": len(diff.get("removed") or ())},
-        undo_supported=True,
-    )
-    return {"ok": True, "audit_id": audit.id, "summary": applied["summary"], "client_effects": [{"type": "refresh_context"}]}
-
-
-def _ensure_import_committer_registered() -> None:
-    from app.ai.harness.tools.hitl import register_hitl_committer
-
-    register_hitl_committer("memory.import_diff", _commit_memory_import_diff)
-
-
 async def execute_memory_import_diff(
     session: AsyncSession,
     ws: Workspace,
     *,
     docs_by_tier: dict[str, str],
+    principal: PolicyPrincipal | None = None,
+    runtime: RuntimeCapabilities | None = None,
+    pack: PackContract | None = None,
 ) -> dict[str, Any]:
     diff = await compute_memory_import_diff(session, ws, docs_by_tier=docs_by_tier)
     diff_fields = diff.pop("diff_fields", [])
+
+    ws_prefs = ws.preferences if isinstance(ws.preferences, dict) else {}
+    approval_mode = str(((ws_prefs.get("memory") or {}) if isinstance(ws_prefs.get("memory"), dict) else {}).get("edit_approval") or "required").strip().lower()
+    auth_p = getattr(ws, "_auth_principal", None)
+    is_demo = bool(getattr(ws, "is_demo", False) or ws.slug == "demo" or (principal.is_demo if principal else False))
+    eff_principal = (
+        PolicyPrincipal(
+            is_owner=principal.is_owner,
+            is_demo=is_demo,
+            channel=principal.channel,
+            account_id=principal.account_id,
+            workspace_id=principal.workspace_id or ws.id,
+            auth_method=principal.auth_method,
+            account_tier=principal.account_tier,
+        )
+        if principal is not None
+        else PolicyPrincipal(
+            is_owner=bool(getattr(auth_p, "is_owner", ws.owner_account_id is None)),
+            is_demo=is_demo,
+            channel="web",
+            account_id=getattr(auth_p, "account_id", ws.owner_account_id),
+            workspace_id=ws.id,
+            auth_method=str(getattr(auth_p, "auth_method", "pat") or "pat"),
+            account_tier=str(getattr(auth_p, "account_tier", "standard") or "standard"),
+        )
+    )
+    eff_runtime = (
+        RuntimeCapabilities(
+            paired_devices=runtime.paired_devices,
+            online_devices=runtime.online_devices,
+            device_capabilities=runtime.device_capabilities,
+            spend_fuse_tripped=runtime.spend_fuse_tripped,
+            session_write_mode=runtime.session_write_mode,
+            web_search_enabled=runtime.web_search_enabled,
+            has_ephemeral_code_upload=runtime.has_ephemeral_code_upload,
+            bound_project_id=runtime.bound_project_id,
+            settings_values={"memory.edit_approval": approval_mode, **dict(runtime.settings_values)},
+        )
+        if runtime is not None
+        else RuntimeCapabilities(
+            spend_fuse_tripped=bool(ws_prefs.get("spend_fuse_tripped")),
+            settings_values={"memory.edit_approval": approval_mode},
+        )
+    )
+
+    reg = get_harness_registry()
+    res_kind = reg.resources.get("memory")
+    if res_kind is None or "import_diff" not in res_kind.ops:
+        ensure_plugins_bootstrapped()
+        res_kind = reg.resources.get("memory")
+    if res_kind is None or "import_diff" not in res_kind.ops:
+        raise HTTPException(status_code=500, detail="memory.import_diff resource op is not registered.")
+    op_spec = res_kind.ops["import_diff"]
+    decision = PolicyEngine().decide(eff_principal, eff_runtime, pack, (res_kind, op_spec), payload={"diff": diff})
+
+    if decision.outcome in ("deny", "secret_form"):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": decision.reason_code or "POLICY_DENIED",
+                "message": decision.message,
+                "ui_navigate": decision.ui_navigate,
+            },
+        )
+
     if not (diff["added"] or diff["modified"] or diff["removed"]):
         return {"status": "noop", "applied": False, "diff": diff, "diff_fields": []}
 
-    approval_mode = str(((ws.preferences or {}).get("memory") or {}).get("edit_approval") or "required").strip().lower()
-    if approval_mode == "required":
-        _ensure_import_committer_registered()
+    if decision.outcome in ("hitl", "confirm_phrase"):
         inv = ToolInvocation(
             workspace_id=ws.id,
             tool_call_id=f"memory_import_diff:{uuid4().hex[:12]}",
-            tool_name="memory.import_diff",
+            tool_name="propose_resource_change",
             side_effect_level="PROPOSAL_WRITE",
             idempotency_key=f"memory_import_diff:{ws.id}:{uuid4().hex}",
             status=ToolInvocation.STATUS_PENDING,
-            arguments_json={"diff": diff},
+            arguments_json={"kind": "memory", "op": "import_diff", "params": {"diff": diff}},
             summary_json={
                 "title": "确认 Markdown 记忆变更",
                 "summary": f"待审批变更：新增 {len(diff['added'])}、修改 {len(diff['modified'])}、移除 {len(diff['removed'])}",
-                "risk_tier": "T2",
+                "resource_kind": "memory",
+                "resource_op": "import_diff",
                 "diff_fields": diff_fields,
                 "diff": diff,
+                **decision.to_card_payload(),
             },
         )
         session.add(inv)
@@ -419,9 +488,10 @@ async def execute_memory_import_diff(
     audit = await record_config_audit(
         session,
         workspace_id=ws.id,
+        actor_account_id=eff_principal.account_id,
         domain="learning",
         action="memory.import_diff",
-        risk_tier="T1",
+        risk_tier=decision.risk_tier,
         target_ref=f"memory:batch:{ws.id}",
         summary=applied["summary"],
         before={"_undo_kind": "resource_op", "_resource_kind": "memory", "_undo_op": "import_diff", "before": {"steps": applied["steps"]}},

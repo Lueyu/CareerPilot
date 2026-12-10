@@ -96,7 +96,6 @@ class BoundedReActOutcome:
     project_import: dict[str, Any] | None = None
     config_cards: list[dict[str, Any]] = field(default_factory=list)
     client_effects: list[dict[str, Any]] = field(default_factory=list)
-    visual_blocks: list[dict[str, Any]] = field(default_factory=list)
     messages_history: list[dict[str, Any]] = field(default_factory=list)
     non_visual_tool_calls_executed: int = 0
 

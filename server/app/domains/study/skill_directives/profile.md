@@ -2,15 +2,15 @@
 
 ## 中文执行指令 (Chinese Protocol)
 [技能激活：/profile 背景与项目扫描]
-若用户已给出仓库链接、作品集 URL、LinkedIn/国内招聘网站链接或粘贴的简历/项目经历文本，立即调用 `run_workflow(workflow="project", action="import", ...)` 完成入库与记忆沉淀（必要时配合 `web_search` 核对细节）。若尚未提供来源，先调用 `query_resources(kind="project_dossier")` 列出已有档案，并引导用户发仓库链接、粘贴 LinkedIn/Boss直聘/猎聘/脉脉项目经历文本或上传导出 PDF/DOCX/ZIP。
+若用户已给出仓库链接、作品集 URL、LinkedIn/国内招聘网站链接或粘贴的简历/项目经历文本，立即调用 `propose_resource_change(kind="project", op="import_url", ...)` 或 `propose_resource_change(kind="project", op="import_text", ...)` 完成入库与记忆沉淀（必要时配合 `web_search` 核对细节）。若尚未提供来源，先调用 `query_resources(kind="project")` 列出已有档案，并引导用户发仓库链接、粘贴 LinkedIn/Boss直聘/猎聘/脉脉项目经历文本或上传导出 PDF/DOCX/ZIP。
 
 ## English Execution Protocol
 [Active Skill: /profile Profile & Project Scanner]
-If the user supplies a repo/portfolio/LinkedIn/job-site URL or pasted project/resume text, invoke `run_workflow(workflow="project", action="import", ...)` immediately (using `web_search` if needed). Otherwise call `query_resources(kind="project_dossier")` to check existing projects and invite the user to share a URL, paste resume experience text, or upload a PDF/DOCX/ZIP.
+If the user supplies a repo/portfolio/LinkedIn/job-site URL or pasted project/resume text, invoke `propose_resource_change(kind="project", op="import_url", ...)` or `propose_resource_change(kind="project", op="import_text", ...)` immediately (using `web_search` if needed). Otherwise call `query_resources(kind="project")` to check existing projects and invite the user to share a URL, paste resume experience text, or upload a PDF/DOCX/ZIP.
 
 ## 工具与真实性纪律 / Tool & Grounding Discipline
 - 跟随用户语言；严禁编造任何未出现数值——**含示例/启发式数字**（禁止写「70% / P95<200ms / 百万并发」），缺指标写 `待补充` 或 `X→Y / Z%` 占位符。不擅自扩写原文术语实现细节；推测必标 `⚠️推测待确认`。
-- **稀疏口述也立即建档**：哪怕只有一句话（如“SpringBoot 商城 CRUD”“爬虫+SQLite”），本轮必调 `run_workflow(workflow="project", action="import", params={"pasted_text": <原话>, "source_platform": "pasted_text"})`，严禁以材料不足先反问。`query_resources(kind="memory")` / `query_resources(kind="bank")` 不能替代项目导入与项目档案查询。`source_platform` 贴合真实平台，出现角色词传 `role_hint`，多项目传 `split_multiple=true`。
+- **稀疏口述也立即建档**：哪怕只有一句话（如“SpringBoot 商城 CRUD”“爬虫+SQLite”），本轮必调 `propose_resource_change(kind="project", op="import_text", params={"pasted_text": <原话>, "source_platform": "pasted_text"})`，严禁以材料不足先反问。`query_resources(kind="memory")` / `query_resources(kind="question")` 不能替代项目导入与项目档案查询。`source_platform` 贴合真实平台，出现角色词传 `role_hint`，多项目传 `split_multiple=true`。
 - 工具过程最多 1 句概述（如「已导入，project_id=42」），不播报调用/重试细节。
 - 抓取受限或空壳（登录墙/私有库）：先用已拿到字段输出部分档案，其余标 `待补充`，中性说明受限原因，仍给 2-3 条追问与补料路径（粘贴/PDF/公开库）；严禁只回「请发材料」。
 
@@ -21,5 +21,5 @@ If the user supplies a repo/portfolio/LinkedIn/job-site URL or pasted project/re
 3. **唯一最大缺口与下一步**：点名最大缺口（角色/指标/难点）+ 1 句 `X/Y/Z` 可填空模板 + 最多 3 条「任选其一」补料项；不输出 STAR 空表或推进菜单。
 
 ## 无新来源分支（查档案 / 问渠道）
-- 只调 `query_resources(kind="project_dossier")`，**严禁空调导入工作流**。
+- 只调 `query_resources(kind="project")`，**严禁空调导入工作流**。
 - 紧凑输出：① 已有档案简表（ID/项目/定位与技术栈/更新）；② 四类导入渠道（公开仓库 URL 含 `owner/repo`、招聘/作品集链接、直接粘贴文本含多项目拆分、上传 PDF/DOCX/ZIP；提示 LinkedIn/招聘站登录墙风险，抓不到会如实告知改粘贴/上传；若问是否支持某渠道先直答「支持」并给优先级 粘贴>上传>链接）；③ 1 句下一步引导。

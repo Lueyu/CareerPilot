@@ -115,6 +115,8 @@ async def run_workflow_tool(
 
     audit_id: int | None = None
     if op.undo is not None:
+        before_data = res_dict.get("before") if isinstance(res_dict.get("before"), dict) else dumped_params
+        after_data = res_dict.get("after") if isinstance(res_dict.get("after"), dict) else dumped_params
         audit_row = await write_config_audit_log(
             session,
             ctx=ctx,
@@ -122,9 +124,14 @@ async def run_workflow_tool(
             action=f"{wf.name}.{op.name}",
             summary=str(res_dict.get("summary") or op.description or f"{wf.name}.{op.name}"),
             risk_tier=decision.risk_tier,
-            target_ref=f"{wf.name}:{op.name}",
-            before=res_dict.get("before") if isinstance(res_dict.get("before"), dict) else dumped_params,
-            after=res_dict.get("after") if isinstance(res_dict.get("after"), dict) else dumped_params,
+            target_ref=str(res_dict.get("target_ref") or f"{wf.name}:{op.name}"),
+            before={
+                "_undo_kind": "workflow_op",
+                "_workflow": wf.name,
+                "_action": op.name,
+                "before": before_data,
+            },
+            after=after_data,
             undo_supported=True,
         )
         audit_id = audit_row.id
