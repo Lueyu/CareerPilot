@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, Check, ChevronDown, Cpu } from "lucide-react";
+import { authApi } from "../../api/auth";
 import { api, workspaceStorageKey } from "../../api/client";
+import { useWorkspaceSession } from "../../components/WorkspaceLogin";
 import { useLocale } from "../../i18n";
 import type { ModelCapabilities, ModelOption } from "./model";
 
@@ -36,8 +38,8 @@ interface RawModelsRegistryResponse {
 }
 
 interface RawLegacyLlmResponse {
-  provider?: string;
-  model?: string;
+  provider?: string | null;
+  model?: string | null;
   active?: boolean;
   api_key_set?: boolean;
 }
@@ -173,6 +175,7 @@ export function ModelPickerButton({
 }: ModelPickerButtonProps) {
   const english = useLocale() === "en";
   const label = (zh: string, en: string) => (english ? en : zh);
+  const { isOwner } = useWorkspaceSession();
   const storageKey = workspaceStorageKey(`cp-chat-model:${sessionId ?? "new"}`);
 
   const [open, setOpen] = useState(false);
@@ -211,18 +214,22 @@ export function ModelPickerButton({
     const loadModels = async () => {
       let resolvedList: ModelOption[] = [];
       let defaultId: string | null = null;
+      let registryLoaded = false;
       try {
         const reg = await api.get<RawModelsRegistryResponse>("/settings/models", ctrl?.signal);
+        registryLoaded = true;
         const norm = normalizeModelList(reg);
         resolvedList = norm.models;
         defaultId = norm.defaultModelId;
       } catch {
-        // Fallback below
+        // Fallback below only when v5 registry endpoint is unavailable
       }
 
-      if (resolvedList.length === 0) {
+      if (!registryLoaded && resolvedList.length === 0) {
         try {
-          const legacy = await api.get<RawLegacyLlmResponse>("/settings/llm", ctrl?.signal);
+          const legacy: RawLegacyLlmResponse | null = isOwner
+            ? await api.get<RawLegacyLlmResponse>("/settings/llm", ctrl?.signal)
+            : await authApi.workspaceLlm();
           if (legacy?.model) {
             const prov = legacy.provider || "default";
             const entry: ModelOption = {
@@ -240,7 +247,7 @@ export function ModelPickerButton({
             defaultId = entry.id;
           }
         } catch {
-          // Graceful empty state
+          // Graceful empty state without owner-only 403 noise
         }
       }
 
@@ -273,7 +280,7 @@ export function ModelPickerButton({
       active = false;
       ctrl?.abort();
     };
-  }, [storageKey, sessionModelId, reloadTick]);
+  }, [storageKey, sessionModelId, reloadTick, isOwner]);
 
   // Document-level click-outside dismissal + Escape dismissal
   useEffect(() => {

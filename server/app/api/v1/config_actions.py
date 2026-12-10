@@ -1,4 +1,4 @@
-"""REST endpoints for NL Configuration Control Plane (audit/undo, LLM runtime, workspace GitHub PAT & repos, skill targets)."""
+"""REST endpoints for workspace configuration actions (audit/undo, LLM runtime, workspace GitHub PAT & repos, skill targets)."""
 from __future__ import annotations
 
 from typing import Annotated, Literal

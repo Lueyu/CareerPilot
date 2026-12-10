@@ -25,6 +25,7 @@ from app.ai.memory.long_term import (
     resolve_memory_conflict_nli,
 )
 from app.ai.memory.long_term import conflict as conflict_mod
+from app.ai.rag.providers import reset_default_rag_providers
 from app.api.v1 import study_chat as chat_api
 from app.api.v1.memory import ImportDialogReq, confirm_memory, delete_memory, import_dialog, list_memory
 from app.domains.bank.review_memory import record_review_feedback
@@ -43,6 +44,15 @@ from app.models import (
 )
 from app.models.study_chat import StudyMessage
 from app.platform.auth.local_credentials import AuthenticatedPrincipal
+
+
+@pytest.fixture(autouse=True)
+def _opt_in_local_onnx(monkeypatch: pytest.MonkeyPatch):
+    pytest.importorskip("fastembed")
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
+    reset_default_rag_providers()
+    yield
+    reset_default_rag_providers()
 
 
 def _sse_body(reply_text: str) -> Body:

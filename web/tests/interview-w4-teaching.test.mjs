@@ -528,7 +528,13 @@ test("W4 >25-step knob preserves intermediate step across major detent boundary 
     act(() => {
       slider.props.onKeyDown({ key: "ArrowRight", preventDefault() {} });
     });
-    // Must land on 25% (fineStep 6/24), NOT overwritten to major detent 50%
+    // VernierSlider honors exact step=1 (21% -> 22%) instead of quantizing to coarse detents
+    assert.equal(slider.props["aria-valuetext"], "22%");
+    for (let i = 0; i < 3; i += 1) {
+      act(() => {
+        slider.props.onKeyDown({ key: "ArrowRight", preventDefault() {} });
+      });
+    }
     assert.equal(slider.props["aria-valuetext"], "25%");
     assert.ok(textOf(view.root).includes("平滑步进到 25%"));
 

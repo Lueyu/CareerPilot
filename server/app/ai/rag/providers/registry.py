@@ -16,10 +16,12 @@ from app.ai.rag.providers.local_onnx import (
     FastEmbedOnnxReranker,
     RerankProvider,
     _assert_local_onnx_allowed,
+    is_local_onnx_disabled,
 )
 from app.ai.rag.providers.remote_http import (
     HttpRerankProvider,
     OpenAICompatibleEmbeddingProvider,
+    RemoteRagUnavailableError,
     _SILICONFLOW_DEFAULT_BASE_URL,
 )
 
@@ -49,13 +51,26 @@ def get_embedding_provider() -> EmbeddingProvider:
             if _DEFAULT_EMBEDDER is None:
                 kind = os.environ.get("RAG_EMBEDDING_PROVIDER", "").strip().lower()
                 sf_key = os.environ.get("SILICONFLOW_API_KEY", "").strip()
+                embed_key = os.environ.get("RAG_EMBEDDING_API_KEY", "").strip()
+                api_key = embed_key or sf_key
                 base_url = os.environ.get("RAG_EMBEDDING_BASE_URL", "").strip()
                 if not kind:
-                    kind = "siliconflow" if sf_key else "onnx"
+                    if api_key:
+                        kind = "siliconflow" if not base_url or "siliconflow" in base_url.lower() else "http"
+                    elif base_url:
+                        kind = "http"
+                    elif not is_local_onnx_disabled():
+                        kind = "onnx"
+                    else:
+                        _assert_local_onnx_allowed()
                 if kind in {"http", "siliconflow"}:
                     resolved_url = base_url or (_SILICONFLOW_DEFAULT_BASE_URL if (kind == "siliconflow" or sf_key) else "")
                     if not resolved_url:
                         raise RuntimeError("RAG_EMBEDDING_BASE_URL is required when RAG_EMBEDDING_PROVIDER=http")
+                    if "siliconflow" in resolved_url.lower() and not api_key:
+                        raise RemoteRagUnavailableError(
+                            "SILICONFLOW_API_KEY or RAG_EMBEDDING_API_KEY is required for SiliconFlow embeddings."
+                        )
                     default_model = (
                         "Qwen/Qwen3-Embedding-0.6B"
                         if "siliconflow" in resolved_url.lower() or kind == "siliconflow"
@@ -63,7 +78,7 @@ def get_embedding_provider() -> EmbeddingProvider:
                     )
                     _DEFAULT_EMBEDDER = OpenAICompatibleEmbeddingProvider(
                         base_url=resolved_url,
-                        api_key=os.environ.get("RAG_EMBEDDING_API_KEY", "").strip() or sf_key,
+                        api_key=api_key,
                         model_id=os.environ.get("RAG_EMBEDDING_MODEL", default_model).strip() or default_model,
                         dim=int(os.environ.get("RAG_EMBEDDING_DIM", "512")),
                         batch_size=int(os.environ.get("RAG_EMBEDDING_BATCH_SIZE", "24")),
@@ -87,23 +102,35 @@ def get_rerank_provider() -> RerankProvider:
             if _DEFAULT_RERANKER is None:
                 kind = os.environ.get("RAG_RERANK_PROVIDER", "").strip().lower()
                 sf_key = os.environ.get("SILICONFLOW_API_KEY", "").strip()
+                api_key = (
+                    os.environ.get("RAG_RERANK_API_KEY", "").strip()
+                    or os.environ.get("RAG_EMBEDDING_API_KEY", "").strip()
+                    or sf_key
+                )
                 base_url = (
                     os.environ.get("RAG_RERANK_BASE_URL", "").strip()
-                    or (os.environ.get("RAG_EMBEDDING_BASE_URL", "").strip() if kind in {"http", "siliconflow"} else "")
+                    or os.environ.get("RAG_EMBEDDING_BASE_URL", "").strip()
                 )
                 if not kind:
-                    kind = "siliconflow" if sf_key else "onnx"
+                    if api_key:
+                        kind = "siliconflow" if not base_url or "siliconflow" in base_url.lower() else "http"
+                    elif base_url:
+                        kind = "http"
+                    elif not is_local_onnx_disabled():
+                        kind = "onnx"
+                    else:
+                        _assert_local_onnx_allowed()
                 if kind in {"http", "siliconflow"}:
                     resolved_url = base_url or (_SILICONFLOW_DEFAULT_BASE_URL if (kind == "siliconflow" or sf_key) else "")
                     if not resolved_url:
                         raise RuntimeError("RAG_RERANK_BASE_URL is required when RAG_RERANK_PROVIDER=http")
+                    if "siliconflow" in resolved_url.lower() and not api_key:
+                        raise RemoteRagUnavailableError(
+                            "SILICONFLOW_API_KEY or RAG_RERANK_API_KEY is required for SiliconFlow reranking."
+                        )
                     _DEFAULT_RERANKER = HttpRerankProvider(
                         base_url=resolved_url,
-                        api_key=(
-                            os.environ.get("RAG_RERANK_API_KEY", "").strip()
-                            or os.environ.get("RAG_EMBEDDING_API_KEY", "").strip()
-                            or sf_key
-                        ),
+                        api_key=api_key,
                         model_id=os.environ.get("RAG_RERANK_MODEL", "BAAI/bge-reranker-v2-m3").strip()
                         or "BAAI/bge-reranker-v2-m3",
                         batch_size=int(os.environ.get("RAG_RERANK_BATCH_SIZE", "64")),
@@ -114,6 +141,22 @@ def get_rerank_provider() -> RerankProvider:
                         model_name=os.environ.get("RAG_RERANK_MODEL", DEFAULT_LOCAL_RERANK_MODEL),
                     )
     return _DEFAULT_RERANKER
+
+
+def get_optional_embedding_provider() -> EmbeddingProvider | None:
+    """Return active embedding provider or None when disabled/unconfigured (allows PG BM25 fallback)."""
+    try:
+        return get_embedding_provider()
+    except Exception:
+        return None
+
+
+def get_optional_rerank_provider() -> RerankProvider | None:
+    """Return active rerank provider or None when disabled/unconfigured (allows BM25/RRF fallback)."""
+    try:
+        return get_rerank_provider()
+    except Exception:
+        return None
 
 
 @contextmanager

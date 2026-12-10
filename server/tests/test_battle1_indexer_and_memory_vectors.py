@@ -18,8 +18,17 @@ from app.ai.rag.knowledge_indexer import (
     reindex_knowledge_document,
     scope_key_for_workspace,
 )
-from app.ai.rag.providers import get_embedding_provider, get_rerank_provider
+from app.ai.rag.providers import get_embedding_provider, get_rerank_provider, reset_default_rag_providers
 from app.models import KnowledgeDocument, KnowledgeParentChunk, MemoryItem, SearchChunk, SearchTermDf, SearchWorkspaceStats
+
+
+@pytest.fixture(autouse=True)
+def _opt_in_local_onnx(monkeypatch: pytest.MonkeyPatch):
+    pytest.importorskip("fastembed")
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
+    reset_default_rag_providers()
+    yield
+    reset_default_rag_providers()
 
 
 def test_real_onnx_embedding_and_cross_encoder_reranker_contracts():

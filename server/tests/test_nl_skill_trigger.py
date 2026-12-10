@@ -304,13 +304,20 @@ async def test_turn_priority_and_two_phase_upgrade(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_real_local_onnx_vector_tier_scores_cleanly():
+async def test_real_local_onnx_vector_tier_scores_cleanly(monkeypatch):
+    pytest.importorskip("fastembed")
+    from app.ai.rag.providers import reset_default_rag_providers
     from app.domains.study.skill_trigger import score_skill_vector_prototypes
 
-    ranked = await score_skill_vector_prototypes("帮我把刚面完的真实面试题目拆解下失分原因和考官意图")
-    assert len(ranked) == 11
-    assert ranked[0][1] >= ranked[-1][1]
-    assert ranked[0][1] > 0.50
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
+    reset_default_rag_providers()
+    try:
+        ranked = await score_skill_vector_prototypes("帮我把刚面完的真实面试题目拆解下失分原因和考官意图")
+        assert len(ranked) == 11
+        assert ranked[0][1] >= ranked[-1][1]
+        assert ranked[0][1] > 0.50
+    finally:
+        reset_default_rag_providers()
 
 
 def test_unified_cooperation_with_nl_config_control_plane():
@@ -340,39 +347,48 @@ def test_unified_cooperation_with_nl_config_control_plane():
 
 
 @pytest.mark.asyncio
-async def test_ordinary_qa_fast_rejects_without_flash_llm_call():
-    """Ordinary concept/applied Q&A must stay below VECTOR_GRAY_FLOOR so study_chat incurs 0 extra LLM calls."""
-    clear_skill_trigger_cache()
-    llm_called = False
+async def test_ordinary_qa_fast_rejects_without_flash_llm_call(monkeypatch: pytest.MonkeyPatch):
+    """Ordinary concept/applied Q&A must stay below VECTOR_GRAY_FLOOR when local ONNX is enabled."""
+    pytest.importorskip("fastembed")
+    from app.ai.rag.providers import reset_default_rag_providers
 
-    class _NoCallAdapter:
-        async def complete_structured(self, *args, **kwargs):
-            nonlocal llm_called
-            llm_called = True
-            raise AssertionError("Flash LLM must not be called for ordinary Q&A")
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
+    reset_default_rag_providers()
+    try:
+        clear_skill_trigger_cache()
+        llm_called = False
 
-    fake_cfg = {"provider": "deepseek", "model": "deepseek-v4-flash", "base_url": "https://api.example.com/v1", "api_key": "k"}
-    ordinary_queries = [
-        "Explain vector retrieval",
-        "What is a vector?",
-        "解释一下 KV Cache。",
-        "讲一下 RAG 召回评估指标。",
-        "什么是注意力缩放因子？",
-        "在线上高并发环境下，既要保证吞吐又要控制尾延迟，如何排查故障窗口并设计幂等恢复架构？",
-        "请用两句话说说如何确定岗位最看重的能力。",
-        "请完整讲清楚这三项服务的架构、交互、调用顺序和各自职责，再举一个有代表性的例子。",
-        "One supplier can ship today but the batch is uninspected. What would you do first?",
-    ]
-    for q in ordinary_queries:
-        dec = await resolve_nl_skill_trigger(
-            q,
-            flash_llm_config=fake_cfg,
-            use_cache=False,
-            adapter_factory=_NoCallAdapter,
-        )
-        assert dec.skill_id is None, f"Unexpected trigger on {q!r}: {dec}"
-        assert dec.tier_used in ("vector_reject", "negative_guard"), f"Expected fast local reject on {q!r}, got {dec.tier_used}"
-    assert llm_called is False
+        class _NoCallAdapter:
+            async def complete_structured(self, *args, **kwargs):
+                nonlocal llm_called
+                llm_called = True
+                raise AssertionError("Flash LLM must not be called for ordinary Q&A")
+
+        fake_cfg = {"provider": "deepseek", "model": "deepseek-v4-flash", "base_url": "https://api.example.com/v1", "api_key": "k"}
+        ordinary_queries = [
+            "Explain vector retrieval",
+            "What is a vector?",
+            "解释一下 KV Cache。",
+            "讲一下 RAG 召回评估指标。",
+            "什么是注意力缩放因子？",
+            "在线上高并发环境下，既要保证吞吐又要控制尾延迟，如何排查故障窗口并设计幂等恢复架构？",
+            "请用两句话说说如何确定岗位最看重的能力。",
+            "请完整讲清楚这三项服务的架构、交互、调用顺序和各自职责，再举一个有代表性的例子。",
+            "One supplier can ship today but the batch is uninspected. What would you do first?",
+        ]
+        for q in ordinary_queries:
+            dec = await resolve_nl_skill_trigger(
+                q,
+                flash_llm_config=fake_cfg,
+                use_cache=False,
+                adapter_factory=_NoCallAdapter,
+            )
+            assert dec.skill_id is None, f"Unexpected trigger on {q!r}: {dec}"
+            assert dec.tier_used in ("vector_reject", "negative_guard"), f"Expected fast local reject on {q!r}, got {dec.tier_used}"
+        assert llm_called is False
+    finally:
+        monkeypatch.undo()
+        reset_default_rag_providers()
 
 
 

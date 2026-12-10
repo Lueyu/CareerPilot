@@ -124,19 +124,28 @@ def test_metric_math_recall_mrr_ndcg_leaks_and_aggregation():
 
 
 @pytest.mark.asyncio
-async def test_evaluate_library_suite_against_isolated_pg(db_session):
-    fixture = lq.read_fixture()
-    result = await lq.evaluate_library_suite(db_session, fixture)
-    overall = result["metrics"]["overall"]
-    by_stratum = result["metrics"]["by_stratum"]
+async def test_evaluate_library_suite_against_isolated_pg(db_session, monkeypatch: pytest.MonkeyPatch):
+    pytest.importorskip("fastembed")
+    from app.ai.rag.providers import reset_default_rag_providers
 
-    assert overall["count"] == 72
-    assert overall["positives"] == 58
-    assert overall["unanswerable"] == 14
-    assert overall["foreign_workspace_leak_count"] == 0
-    assert overall["unanswerable_empty_precision"] >= 0.85
-    assert by_stratum["exact_term"]["recall_at"]["12"]["macro"] >= 0.85
-    assert overall["mrr"] > 0.5
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
+    reset_default_rag_providers()
+    try:
+        fixture = lq.read_fixture()
+        result = await lq.evaluate_library_suite(db_session, fixture)
+        overall = result["metrics"]["overall"]
+        by_stratum = result["metrics"]["by_stratum"]
+
+        assert overall["count"] == 72
+        assert overall["positives"] == 58
+        assert overall["unanswerable"] == 14
+        assert overall["foreign_workspace_leak_count"] == 0
+        assert overall["unanswerable_empty_precision"] >= 0.85
+        assert by_stratum["exact_term"]["recall_at"]["12"]["macro"] >= 0.85
+        assert overall["mrr"] > 0.5
+    finally:
+        monkeypatch.undo()
+        reset_default_rag_providers()
 
 
 def test_committed_baseline_report_matches_frozen_fixture():

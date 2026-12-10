@@ -45,20 +45,20 @@ type CategoryKey = "all" | "capability" | "core" | "career" | "project" | "prefe
 const CATEGORIES: { id: CategoryKey; label: string }[] = [
   { id: "all", label: "全部" },
   { id: "capability", label: "能力与短板" },
-  { id: "core", label: "身份底线 Core" },
+  { id: "core", label: "核心置顶" },
   { id: "career", label: "求职目标" },
   { id: "project", label: "项目认知" },
   { id: "preference", label: "学习偏好" },
 ];
 
 const CREATABLE_MTYPES: { value: string; label: string; defaultTier: "core" | "long_term" }[] = [
-  { value: "Identity", label: "身份底线（Identity）", defaultTier: "core" },
-  { value: "StandingRule", label: "长期原则（StandingRule）", defaultTier: "core" },
-  { value: "CareerGoal", label: "求职目标（CareerGoal）", defaultTier: "long_term" },
-  { value: "ProjectDecision", label: "项目认知（ProjectDecision）", defaultTier: "long_term" },
-  { value: "LearningPreference", label: "学习偏好（LearningPreference）", defaultTier: "long_term" },
-  { value: "Preference", label: "通用偏好（Preference）", defaultTier: "long_term" },
-  { value: "EpisodicNote", label: "长期备忘（EpisodicNote）", defaultTier: "long_term" },
+  { value: "Identity", label: "身份背景（核心置顶）", defaultTier: "core" },
+  { value: "StandingRule", label: "长期原则（核心置顶）", defaultTier: "core" },
+  { value: "CareerGoal", label: "求职目标", defaultTier: "long_term" },
+  { value: "ProjectDecision", label: "项目认知", defaultTier: "long_term" },
+  { value: "LearningPreference", label: "学习偏好", defaultTier: "long_term" },
+  { value: "Preference", label: "通用偏好", defaultTier: "long_term" },
+  { value: "EpisodicNote", label: "长期备忘", defaultTier: "long_term" },
 ];
 
 const SYSTEM_PROTECTED_TYPES = new Set([
@@ -257,7 +257,7 @@ export default function LongTermMemorySection() {
     const nextTier = resolveMemoryTier(item) === "core" ? "long_term" : "core";
     void action.run(async () => {
       await api.patch(`/memory/${item.id}`, { tier: nextTier });
-      setNotice(nextTier === "core" ? "已置顶为 Core 身份底线。" : "已取消 Core 置顶，转为长期记忆。");
+      setNotice(nextTier === "core" ? "已设为核心置顶。" : "已取消核心置顶，转为长期记忆。");
       resource.reload();
     });
   }
@@ -278,7 +278,7 @@ export default function LongTermMemorySection() {
     <>
       <PageTitle
         title="长期记忆"
-        intro="管理个人身份底线、求职目标、项目认知与学习偏好；所有条目支持直接编辑与 Core 置顶。"
+        intro="管理个人身份底线、求职目标、项目认知与学习偏好；所有条目支持直接编辑与核心置顶。"
       >
         <button
           type="button"
@@ -298,17 +298,17 @@ export default function LongTermMemorySection() {
           <strong>长期记忆专管</strong>
           <span>
             {canInspectPrompt
-              ? "短期会话记忆（WorkingFocus）由聊天页「Prompt 透视」自动流转与清理；此处仅保留可跨会话复用的长期记忆与 Core 身份底线。"
-              : "此处集中管理可跨会话复用的长期记忆与 Core 身份底线，随时可新增、编辑或清理。"}
+              ? "短期会话记忆（WorkingFocus）由聊天页「Prompt 透视」自动流转与清理；此处仅保留可跨会话复用的长期记忆与核心置顶记忆。"
+              : "此处集中管理可跨会话复用的长期记忆与核心置顶记忆，随时可新增、编辑或清理。"}
           </span>
         </div>
         <div className="cp-ltm-banner-meta">
           {coreBudget ? (
             <span className="cp-ltm-budget-pill cp-tabular">
-              Core 预算 {coreBudget.used_tokens} / {coreBudget.limit_tokens} tokens
+              核心置顶额度 {coreBudget.used_tokens} / {coreBudget.limit_tokens} tokens
             </span>
           ) : (
-            <span className="cp-ltm-budget-pill cp-tabular">Core 置顶 {coreCount} 条</span>
+            <span className="cp-ltm-budget-pill cp-tabular">核心置顶 {coreCount} 条</span>
           )}
           {canInspectPrompt && <ButtonLink to="/chat?memory=1">查看 Prompt 透视</ButtonLink>}
         </div>
@@ -395,11 +395,11 @@ export default function LongTermMemorySection() {
                 <span className="cp-ltm-checkbox-row">
                   <input
                     type="checkbox"
-                    aria-label="置顶为 Core 身份底线"
+                    aria-label="设为核心置顶"
                     checked={newTier === "core"}
                     onChange={(event) => setNewTier(event.target.checked ? "core" : "long_term")}
                   />
-                  <span>📌 置顶为 Core 身份底线（每次对话稳定注入）</span>
+                  <span>📌 设为核心置顶（每次对话稳定注入）</span>
                 </span>
               </label>
             </div>
@@ -468,7 +468,7 @@ export default function LongTermMemorySection() {
                   <div className="cp-ltm-card-head">
                     <div className="cp-ltm-badges">
                       <span className={`cp-ltm-tier-badge${isCore ? " is-core" : ""}`}>
-                        {isCore ? "📌 Core 置顶" : "长期记忆"}
+                        {isCore ? "📌 核心置顶" : "长期记忆"}
                       </span>
                       <span className="cp-ltm-type-badge">{mtypeLabel(item.mtype)}</span>
                       <span className="cp-ltm-source-badge">{sourceLabel(item.source)}</span>
@@ -523,7 +523,7 @@ export default function LongTermMemorySection() {
                       <p className="cp-ltm-content">{item.content}</p>
                       {item.superseded_preview && (
                         <div className="cp-ltm-supersede-trail" data-testid={`ltm-supersede-${item.id}`}>
-                          <span className="cp-ltm-supersede-badge">SUPERSEDE 演进</span>
+                          <span className="cp-ltm-supersede-badge">已更新演进</span>
                           <small>{`替代旧记录：${item.superseded_preview}`}</small>
                         </div>
                       )}
@@ -547,7 +547,7 @@ export default function LongTermMemorySection() {
                           data-testid={`ltm-pin-${item.id}`}
                           onClick={() => handleToggleCore(item)}
                         >
-                          {isCore ? "取消置顶" : "📌 置顶 Core"}
+                          {isCore ? "取消置顶" : "📌 核心置顶"}
                         </button>
                         <button
                           type="button"

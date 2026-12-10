@@ -14,7 +14,6 @@ export default defineConfig({
     rollupOptions: {
       input: [
         fileURLToPath(new URL('./index.html', import.meta.url)),
-        fileURLToPath(new URL('./podcast-offline.html', import.meta.url)),
       ],
       output: {
         manualChunks(id) {

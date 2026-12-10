@@ -391,9 +391,15 @@ async def test_e2e_developer_identity_injected_in_system_prompt_and_survives_shr
 
 @pytest.mark.asyncio
 async def test_layered_memory_blocks_core_career_goal_and_schedule_bleed_on_off_topic_query(
-    db_session, test_workspace
+    db_session, test_workspace, monkeypatch, request
 ):
     """Fix C1: Only Identity/StandingRule stay always-on in Core; CareerGoal/schedule require relevance."""
+    pytest.importorskip("fastembed")
+    from app.ai.rag.providers import reset_default_rag_providers
+
+    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
+    reset_default_rag_providers()
+    request.addfinalizer(lambda: (monkeypatch.undo(), reset_default_rag_providers()))
     now = dt.datetime.now(dt.timezone.utc)
     m_identity = MemoryItem(
         workspace_id=test_workspace.id,

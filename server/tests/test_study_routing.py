@@ -600,8 +600,13 @@ async def test_hybrid_router_degrades_gracefully_when_semantic_prototype_raises(
     assert dec_no_loader.action == "explain"
     assert dec_no_loader.matched_rule_id == "default_concept_explain"
 
-    # 3. With flash_config_loader returning valid Flash config -> should_try_llm=True lets Flash LLM classify
+    # 3. When semantic prototype provider is configured (e.g. SiliconFlow HTTP) and raises,
+    #    flash_config_loader escalates cleanly to Flash LLM
+    from app.ai.rag.providers import reset_default_rag_providers
+
     router_mod.clear_route_decision_cache()
+    monkeypatch.setenv("SILICONFLOW_API_KEY", "sk-sf-failing")
+    reset_default_rag_providers()
 
     class _FakeFlashAdapter:
         async def complete_structured(self, *_a, **_kw):
@@ -620,12 +625,16 @@ async def test_hybrid_router_degrades_gracefully_when_semantic_prototype_raises(
     async def _valid_loader():
         return {"provider": "openai", "api_key": "sk-test", "base_url": "https://gateway.invalid/v1", "model": "deepseek-v4-flash"}
 
-    dec_llm = await router_mod.route_hybrid_intent(
-        "什么是分布式锁的 fencing token？",
-        flash_config_loader=_valid_loader,
-    )
-    assert dec_llm.tier_used == "flash_llm"
-    assert dec_llm.action == "explain"
+    try:
+        dec_llm = await router_mod.route_hybrid_intent(
+            "什么是分布式锁的 fencing token？",
+            flash_config_loader=_valid_loader,
+        )
+        assert dec_llm.tier_used == "flash_llm"
+        assert dec_llm.action == "explain"
+    finally:
+        monkeypatch.undo()
+        reset_default_rag_providers()
 
 
 def test_b2_prompt_hygiene_neutral_domain_user_override_and_memory_header():

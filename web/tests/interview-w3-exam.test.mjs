@@ -92,7 +92,7 @@ test("examState handles all 6 question formats, structured answers, and inline b
   );
 });
 
-test("ExamConfiguration renders all 7 format cards with PrecisionSteppers, AI Live source, and duration RotaryKnob", () => {
+test("ExamConfiguration renders all 7 format cards with PrecisionSteppers, AI Live source, and duration radio pills", () => {
   const view = renderElement(h(MemoryRouter, null, h(ExamConfiguration, { topic: "Agent 幂等" })));
   try {
     const cards = view.root.findAll((n) => typeof n.props?.["data-format"] === "string");
@@ -102,8 +102,14 @@ test("ExamConfiguration renders all 7 format cards with PrecisionSteppers, AI Li
     );
     const steppers = view.root.findAllByProps({ role: "spinbutton" });
     assert.equal(steppers.length, 7);
-    const knob = view.root.findByProps({ role: "slider" });
-    assert.equal(knob.props["aria-valuetext"], "30 min");
+    const durationGroup = view.root.findByProps({ "data-testid": "exam-duration-pills" });
+    assert.equal(durationGroup.props.role, "radiogroup");
+    const radios = durationGroup.findAllByProps({ role: "radio" });
+    assert.deepEqual(
+      radios.map((r) => r.children.join("").trim()),
+      ["15m", "30m", "45m", "60m"],
+    );
+    assert.equal(radios.find((r) => r.props["aria-checked"] === true)?.children.join("").trim(), "30m");
     const mixFieldset = view.root.findByProps({ "aria-labelledby": "cp-exam-mix-heading" });
     assert.equal(mixFieldset.type, "fieldset");
     assert.equal(view.root.findAllByType("legend").length, 0);
@@ -112,144 +118,36 @@ test("ExamConfiguration renders all 7 format cards with PrecisionSteppers, AI Li
   }
 });
 
-test("ExamConfiguration duration RotaryKnob steps monotonically across 5-90m, maps presets 1:1, and highlights only exact presets", () => {
-  const listeners = new Map();
-  const view = renderElement(h(MemoryRouter, null, h(ExamConfiguration, { topic: "Agent 幂等" })), {
-    createNodeMock(element) {
-      if (
-        element.type === "div" &&
-        typeof element.props?.className === "string" &&
-        element.props.className.includes("cp-knob-dial")
-      ) {
-        return {
-          addEventListener(type, fn) {
-            listeners.set(type, fn);
-          },
-          removeEventListener(type) {
-            listeners.delete(type);
-          },
-        };
-      }
-      return null;
-    },
-  });
+test("ExamConfiguration duration radio pills switch cleanly across 15m / 30m / 45m / 60m via click and keyboard", () => {
+  const view = renderElement(h(MemoryRouter, null, h(ExamConfiguration, { topic: "Agent 幂等" })));
   try {
-    const dial = () => view.root.findByProps({ role: "slider" });
-    const detentButtons = () =>
-      view.root
-        .findAllByType("button")
-        .filter((b) => String(b.props.className ?? "").includes("cp-knob-detent-btn"));
-    const detentByLabel = (label) => {
-      const btn = detentButtons().find((b) => b.children.join("").trim() === label);
-      assert.ok(btn, `Expected detent button ${label}`);
+    const group = () => view.root.findByProps({ "data-testid": "exam-duration-pills" });
+    const radioButtons = () => group().findAllByProps({ role: "radio" });
+    const radioByLabel = (label) => {
+      const btn = radioButtons().find((b) => b.children.join("").trim() === label);
+      assert.ok(btn, `Expected radio pill ${label}`);
       return btn;
     };
-    const activeLabels = () =>
-      detentButtons()
-        .filter((b) => b.props["aria-pressed"] === true)
+    const checkedLabels = () =>
+      radioButtons()
+        .filter((b) => b.props["aria-checked"] === true)
         .map((b) => b.children.join("").trim());
 
-    // Default 30 min with only 30m highlighted
-    assert.equal(dial().props["aria-valuetext"], "30 min");
-    assert.deepEqual(activeLabels(), ["30m"]);
+    assert.deepEqual(checkedLabels(), ["30m"]);
 
-    // Clicking each preset button once AND a second time stays locked to exact duration
-    for (const [label, expected] of [
-      ["30m", "30 min"],
-      ["15m", "15 min"],
-      ["45m", "45 min"],
-      ["60m", "60 min"],
-    ]) {
-      act(() => detentByLabel(label).props.onClick());
-      assert.equal(dial().props["aria-valuetext"], expected);
-      assert.deepEqual(activeLabels(), [label]);
-      act(() => detentByLabel(label).props.onClick());
-      assert.equal(dial().props["aria-valuetext"], expected);
-      assert.deepEqual(activeLabels(), [label]);
+    for (const label of ["15m", "30m", "45m", "60m"]) {
+      act(() => radioByLabel(label).props.onClick());
+      assert.deepEqual(checkedLabels(), [label]);
     }
 
-    // Home -> 5 min, then ArrowRight traverses every 5m increment monotonically through 90 min
-    act(() => dial().props.onKeyDown({ key: "Home", preventDefault() {} }));
-    assert.equal(dial().props["aria-valuetext"], "5 min");
-    assert.deepEqual(activeLabels(), []);
-
-    const visitedUp = [dial().props["aria-valuetext"]];
-    for (let i = 0; i < 17; i += 1) {
-      act(() => dial().props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
-      visitedUp.push(dial().props["aria-valuetext"]);
-    }
-    assert.deepEqual(
-      visitedUp,
-      Array.from({ length: 18 }, (_, idx) => `${5 + idx * 5} min`),
-    );
-
-    // ArrowLeft traverses every 5m increment monotonically back down to 5 min
-    const visitedDown = [dial().props["aria-valuetext"]];
-    for (let i = 0; i < 17; i += 1) {
-      act(() => dial().props.onKeyDown({ key: "ArrowLeft", preventDefault() {} }));
-      visitedDown.push(dial().props["aria-valuetext"]);
-    }
-    assert.deepEqual(
-      visitedDown,
-      Array.from({ length: 18 }, (_, idx) => `${90 - idx * 5} min`),
-    );
-
-    // Non-preset value 20 min must NOT falsely highlight 15m, and clicking 15m snaps to 15 min (not 5 min)
-    act(() => detentByLabel("15m").props.onClick());
-    act(() => dial().props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
-    assert.equal(dial().props["aria-valuetext"], "20 min");
-    assert.deepEqual(activeLabels(), []);
-    act(() => detentByLabel("15m").props.onClick());
-    assert.equal(dial().props["aria-valuetext"], "15 min");
-    assert.deepEqual(activeLabels(), ["15m"]);
-
-    // Wheel scrolling up from 30 min crosses 40 min -> 45 min -> 50 min without snapping back
-    act(() => detentByLabel("30m").props.onClick());
-    const wheel = listeners.get("wheel");
-    assert.equal(typeof wheel, "function");
-    for (const expected of ["35 min", "40 min", "45 min", "50 min"]) {
-      act(() => wheel({ deltaY: -40, preventDefault() {} }));
-      assert.equal(dial().props["aria-valuetext"], expected);
-    }
-
-    // PageUp / PageDown jump cleanly across anchors 5 <-> 15 <-> 30 <-> 45 <-> 60 <-> 90
-    act(() => dial().props.onKeyDown({ key: "Home", preventDefault() {} }));
-    for (const expected of ["15 min", "30 min", "45 min", "60 min", "90 min"]) {
-      act(() => dial().props.onKeyDown({ key: "PageUp", preventDefault() {} }));
-      assert.equal(dial().props["aria-valuetext"], expected);
-    }
-    for (const expected of ["60 min", "45 min", "30 min", "15 min", "5 min"]) {
-      act(() => dial().props.onKeyDown({ key: "PageDown", preventDefault() {} }));
-      assert.equal(dial().props["aria-valuetext"], expected);
-    }
-
-    // Vertical and horizontal pointer drags advance smoothly past 40 min -> 45 min+
-    act(() => detentByLabel("30m").props.onClick());
-    act(() =>
-      dial().props.onPointerDown({
-        pointerId: 10,
-        button: 0,
-        clientX: 100,
-        clientY: 100,
-        currentTarget: {},
-      }),
-    );
-    act(() => dial().props.onPointerMove({ pointerId: 10, clientX: 100, clientY: 73 })); // +3 steps -> 45 min
-    assert.equal(dial().props["aria-valuetext"], "45 min");
-    act(() => dial().props.onPointerUp({ pointerId: 10, currentTarget: {} }));
-
-    act(() =>
-      dial().props.onPointerDown({
-        pointerId: 11,
-        button: 0,
-        clientX: 100,
-        clientY: 100,
-        currentTarget: {},
-      }),
-    );
-    act(() => dial().props.onPointerMove({ pointerId: 11, clientX: 127, clientY: 100 })); // +3 steps right -> 60 min
-    assert.equal(dial().props["aria-valuetext"], "60 min");
-    act(() => dial().props.onPointerUp({ pointerId: 11, currentTarget: {} }));
+    act(() => radioByLabel("60m").props.onKeyDown({ key: "Home", preventDefault() {} }));
+    assert.deepEqual(checkedLabels(), ["15m"]);
+    act(() => radioByLabel("15m").props.onKeyDown({ key: "ArrowRight", preventDefault() {} }));
+    assert.deepEqual(checkedLabels(), ["30m"]);
+    act(() => radioByLabel("30m").props.onKeyDown({ key: "End", preventDefault() {} }));
+    assert.deepEqual(checkedLabels(), ["60m"]);
+    act(() => radioByLabel("60m").props.onKeyDown({ key: "ArrowLeft", preventDefault() {} }));
+    assert.deepEqual(checkedLabels(), ["45m"]);
   } finally {
     act(() => view.unmount());
   }

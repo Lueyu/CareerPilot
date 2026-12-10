@@ -1,15 +1,14 @@
-"""End-to-end tests for InterviewBuddy Natural-Language Configuration Control Plane."""
+"""End-to-end tests for streamlined workspace config & learning goals tools (Keep 2, Cut 15+)."""
 from __future__ import annotations
 
+import hashlib
 import json
-import os
-from datetime import datetime, timezone
 from uuid import uuid4
 
 import httpx
 import pytest
 from cryptography.fernet import Fernet
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -20,40 +19,49 @@ from app.ai.harness.tools import (
     get_agent_tool_registry,
     get_study_chat_native_tools,
 )
+from app.ai.harness.tools.registry import CONFIG_CONTROL_TOOL_NAMES
 from app.api.v1 import config_actions as cfg_api
 from app.api.v1 import study_chat as chat_api
 from app.domains.config_control import (
-    get_github_connection_status,
     list_github_repos_for_user,
     resolve_effective_turn_runtime,
     save_workspace_github_pat,
     undo_config_audit,
 )
+from app.domains.study.agent_tools.config_tools import (
+    CONFIG_CONTROL_TOOL_SPECS,
+    CONFIG_HITL_COMMITTERS,
+)
 from app.domains.study.chat.capacity import select_turn_tool_flags
 from app.domains.study.routing_policy import profile as routing_profile
 from app.models import (
     AppSetting,
-    ConfigAuditLog,
-    EvalFeedbackSnapshot,
-    KnowledgeDocument,
-    MessageFeedback,
-    Project,
-    Question,
+    LearningTask,
     Skill,
     SkillState,
     StudyMessage,
-    StudySession,
-    Workspace,
 )
-from app.models.auth import AuthAccount, UserIdentity
+from app.models.auth import AuthAccount
 from app.models.workspace import User
+from app.models.workspace_skill import WorkspaceSkill
 from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.platform.auth.oauth import begin_oauth_flow, complete_oauth_callback
 from app.platform.auth.secret_storage import open_setting
 from app.platform.security.chat_secret_guard import scrub_chat_secrets
 
+DELETED_OPS_TOOL_NAMES = frozenset(
+    {
+        "configure_models_and_tokens",
+        "manage_projects_and_github",
+        "submit_user_feedback",
+        "manage_library_content",
+        "manage_competency_benchmark",
+        "configure_workspace_and_preferences",
+    }
+)
 
-def test_secret_guard_and_tool_cue_gating():
+
+def test_secret_guard_and_stable_two_tool_surface():
     raw_openai = "sk-proj-1234567890abcdefghijklmnop"
     raw_gh = "ghp_1234567890abcdefghijklmnop1234"
     res = scrub_chat_secrets(f"帮我配一下 key {raw_openai} 和 github {raw_gh}")
@@ -66,34 +74,40 @@ def test_secret_guard_and_tool_cue_gating():
     clean = scrub_chat_secrets("解释一下 Raft 共识算法")
     assert clean.redacted is False
 
-    # Pure conceptual turn should NOT inject config tools
-    concept_flags = select_turn_tool_flags({"coach": {}, "action": "explain"}, "解释一下 Transformer 的自注意力机制")
-    assert concept_flags["include_config_tools"] is False
+    # Exactly 2 lightweight cognitive tools & 2 learning-goal HITL committers remain
+    assert [spec.name for spec in CONFIG_CONTROL_TOOL_SPECS] == [
+        "inspect_workspace_config",
+        "manage_learning_goals",
+    ]
+    assert CONFIG_CONTROL_TOOL_NAMES == frozenset({"inspect_workspace_config", "manage_learning_goals"})
+    assert set(CONFIG_HITL_COMMITTERS.keys()) == {
+        "propose_update_learning_direction",
+        "propose_create_learning_task",
+    }
 
-    # Config cues MUST enable config tools
+    # C3 Prefix KV Cache: both tools stay permanently in the stable tool list (not toggled per turn)
     for prompt in (
-        "帮我连接 GitHub 导入私有仓库",
-        "把输出 token 调成精简模式并关闭思考模式",
-        "我要提一个产品反馈意见",
-        "帮我修改能力对标权重和考察侧重点",
-        "把界面切换成深色主题并改成英文",
+        "解释一下 Transformer 的自注意力机制",
+        "查看当前工作区模型与能力域",
+        "帮我调整学习目标方向并新建一个复测任务",
+        "把界面切换成深色主题",
     ):
         flags = select_turn_tool_flags({"coach": {}, "action": "explain"}, prompt)
-        assert flags["include_config_tools"] is True, f"Expected config tools enabled for: {prompt}"
+        assert flags["include_config_tools"] is True, f"Expected stable include_config_tools=True for: {prompt}"
 
-    # Default native tools omit config tools so prompt manifest stays stable
-    default_names = {t["function"]["name"] for t in get_study_chat_native_tools()}
-    assert "configure_models_and_tokens" not in default_names
-    cfg_names = {t["function"]["name"] for t in get_study_chat_native_tools(include_config_tools=True)}
-    assert {
-        "inspect_workspace_config",
-        "configure_models_and_tokens",
-        "manage_projects_and_github",
-        "submit_user_feedback",
-        "manage_library_content",
-        "manage_competency_benchmark",
-        "configure_workspace_and_preferences",
-    } <= cfg_names
+    default_tools = get_study_chat_native_tools()
+    default_names = {t["function"]["name"] for t in default_tools}
+    assert {"inspect_workspace_config", "manage_learning_goals"} <= default_names
+    assert default_names.isdisjoint(DELETED_OPS_TOOL_NAMES)
+
+    reg = get_agent_tool_registry()
+    assert {"inspect_workspace_config", "manage_learning_goals"} <= set(reg.keys())
+    assert set(reg.keys()).isdisjoint(DELETED_OPS_TOOL_NAMES)
+
+    # Deterministic ordering across calls (KV Cache prefix hash stability)
+    sha1 = hashlib.sha256(json.dumps(default_tools, sort_keys=False).encode("utf-8")).hexdigest()
+    sha2 = hashlib.sha256(json.dumps(get_study_chat_native_tools(), sort_keys=False).encode("utf-8")).hexdigest()
+    assert sha1 == sha2
 
 
 @pytest.mark.asyncio
@@ -128,7 +142,6 @@ async def test_chat_ingress_scrubs_pasted_api_key_before_db_persistence(db_sessi
     assert raw_key not in json.dumps(user_msg.coach or {})
     assert "[REDACTED_SECRET:openai_api_key]" in user_msg.content
     assert (reply_msg.coach or {}).get("secret_redacted", {}).get("suggested_card_kind") == "llm_provider"
-    # _principal is captured internally for ReAct, NEVER leaked by message_item()
     assert (reply_msg.coach or {}).get("_principal", {}).get("is_owner") is True
     public_view = chat_api.message_item(reply_msg)
     assert "_principal" not in public_view
@@ -136,62 +149,14 @@ async def test_chat_ingress_scrubs_pasted_api_key_before_db_persistence(db_sessi
 
 
 @pytest.mark.asyncio
-async def test_models_runtime_budget_override_and_undo_plus_rbac_t3_guard(
-    db_session, test_workspace, monkeypatch
-):
-    sess = await chat_api.create(chat_api.StartSession(topic="模型配置测试"), db_session, test_workspace)
-    sid = sess["id"]
-    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
-    reg = get_agent_tool_registry(include_config_tools=True)
-    budget = BoundedReActBudget()
-
-    std_ctx = AgentToolContext(
-        workspace_id=test_workspace.id,
-        session_id=sid,
-        is_owner=False,
-        account_id=None,
+async def test_llm_runtime_rest_api_override_and_undo(db_session, test_workspace):
+    updated = await cfg_api.put_workspace_llm_runtime(
+        cfg_api.LlmRuntimeUpdateBody(thinking_mode="disabled", output_budget_preset="concise"),
+        db_session,
+        test_workspace,
+        principal=None,
     )
-    owner_ctx = AgentToolContext(
-        workspace_id=test_workspace.id,
-        session_id=sid,
-        is_owner=True,
-        account_id=None,
-    )
-
-    # 1. Masked secret card opens without accepting plaintext key
-    w_card, step_card, _ = await execute_single_agent_tool(
-        factory,
-        std_ctx,
-        tc_id="tc-card",
-        tc_name="configure_models_and_tokens",
-        tc_arguments={"action": "open_provider_key_card", "provider": "deepseek"},
-        round_no=1,
-        registry=reg,
-        budget=budget,
-    )
-    assert step_card.status == "card_opened"
-    assert step_card.config_cards[0]["kind"] == "secret_form"
-    assert step_card.config_cards[0]["secret_target"] == "llm_provider"
-    assert "_ui_config_card" not in w_card["content"]
-
-    # 2. T1 set_runtime_budget takes effect in routing_policy & is reversible via Undo
-    _, step_rt, _ = await execute_single_agent_tool(
-        factory,
-        std_ctx,
-        tc_id="tc-rt",
-        tc_name="configure_models_and_tokens",
-        tc_arguments={
-            "action": "set_runtime_budget",
-            "thinking_mode": "disabled",
-            "output_budget_preset": "concise",
-            "scope": "workspace",
-        },
-        round_no=1,
-        registry=reg,
-        budget=budget,
-    )
-    assert step_rt.status == "applied"
-    audit_id = step_rt.config_cards[0]["audit_id"]
+    audit_id = updated["audit_id"]
     assert isinstance(audit_id, int)
 
     await db_session.refresh(test_workspace)
@@ -213,54 +178,12 @@ async def test_models_runtime_budget_override_and_undo_plus_rbac_t3_guard(
     )
     assert prof is not None and prof["thinking"] == "disabled"
 
-    # Undo runtime override
     undo_res = await undo_config_audit(db_session, test_workspace, audit_id, is_owner=False)
     assert undo_res["ok"] is True
     await db_session.refresh(test_workspace)
     eff_after_undo = resolve_effective_turn_runtime(test_workspace.preferences, None, server_budget=8192)
     assert eff_after_undo["thinking_mode"] == "auto"
     assert eff_after_undo["effective_max_output_tokens"] == 4096
-
-    # 3. Non-owner blocked on owner-only global budget update
-    w_deny, step_deny, _ = await execute_single_agent_tool(
-        factory,
-        std_ctx,
-        tc_id="tc-deny",
-        tc_name="configure_models_and_tokens",
-        tc_arguments={"action": "propose_budget_update", "daily_budget_cny": 50.0},
-        round_no=1,
-        registry=reg,
-        budget=budget,
-    )
-    assert step_deny.error_code == "owner_required"
-
-    # 4. Owner creates T3 reset proposal -> non-owner approve rejected 403, wrong confirm_phrase rejected 422, exact phrase executes!
-    _, step_t3, prop_t3 = await execute_single_agent_tool(
-        factory,
-        owner_ctx,
-        tc_id="tc-t3",
-        tc_name="configure_models_and_tokens",
-        tc_arguments={"action": "propose_reset_llm"},
-        round_no=1,
-        registry=reg,
-        budget=budget,
-    )
-    assert step_t3.status == "pending_approval"
-    assert prop_t3 is not None
-    assert prop_t3["risk_tier"] == "T3"
-    assert prop_t3["confirm_phrase"] == "RESET-LLM"
-    inv_id = prop_t3["invocation_id"]
-
-    with pytest.raises(HTTPException) as exc_403:
-        await approve_tool_invocation(db_session, test_workspace.id, inv_id, is_owner=False, confirm_text="RESET-LLM")
-    assert exc_403.value.status_code == 403
-
-    with pytest.raises(HTTPException) as exc_422:
-        await approve_tool_invocation(db_session, test_workspace.id, inv_id, is_owner=True, confirm_text="WRONG")
-    assert exc_422.value.status_code == 422
-
-    approved = await approve_tool_invocation(db_session, test_workspace.id, inv_id, is_owner=True, confirm_text="RESET-LLM")
-    assert approved["status"] == "EXECUTED"
 
 
 @pytest.mark.asyncio
@@ -276,7 +199,6 @@ async def test_github_oauth_repo_scope_and_workspace_pat_and_repo_listing(
     monkeypatch.setattr(settings, "github_client_id", "gh-client-id")
     monkeypatch.setattr(settings, "github_client_secret", "gh-client-secret")
 
-    # Create an AuthAccount linked to test_workspace
     u = User(display_name="GH Tester", email=f"gh_{uuid4().hex[:6]}@example.com")
     db_session.add(u)
     await db_session.flush()
@@ -294,7 +216,6 @@ async def test_github_oauth_repo_scope_and_workspace_pat_and_repo_listing(
     setting_key = f"github:oauth:{acct.id}"
     ws_pat_key = f"github:ws:{test_workspace.id}"
     try:
-        # Begin github_repo OAuth flow
         started = await begin_oauth_flow(
             db_session,
             "github",
@@ -305,7 +226,6 @@ async def test_github_oauth_repo_scope_and_workspace_pat_and_repo_listing(
         )
         assert "scope=read%3Auser+user%3Aemail+repo" in started["authorize_url"]
 
-        # Mock GitHub token exchange & user profile
         def _gh_handler(request: httpx.Request) -> httpx.Response:
             if request.url.host == "github.com" and request.url.path == "/login/oauth/access_token":
                 return httpx.Response(200, json={"access_token": "gho_test_repo_oauth_token_1234567890"})
@@ -346,7 +266,6 @@ async def test_github_oauth_repo_scope_and_workspace_pat_and_repo_listing(
         assert ret_intent == "github_repo"
         assert ret_redir == "/chat/349"
 
-        # Verify token stored Fernet-encrypted in AppSetting("github:oauth:{account_id}")
         row = await db_session.get(AppSetting, setting_key)
         assert row is not None
         assert "gho_test_repo_oauth_token_1234567890" not in json.dumps(row.value)
@@ -354,7 +273,6 @@ async def test_github_oauth_repo_scope_and_workspace_pat_and_repo_listing(
         assert opened["token"] == "gho_test_repo_oauth_token_1234567890"
         assert opened["github_login"] == "octo-dev"
 
-        # List user's GitHub repos via scoped token
         listed = await list_github_repos_for_user(
             db_session,
             workspace_id=test_workspace.id,
@@ -368,7 +286,6 @@ async def test_github_oauth_repo_scope_and_workspace_pat_and_repo_listing(
         assert listed["repos"][0]["full_name"] == "octo-dev/private-agent"
         assert listed["repos"][0]["private"] is True
 
-        # Also test workspace PAT saving & masking
         pat_res = await save_workspace_github_pat(db_session, test_workspace.id, "github_pat_1234567890abcdef")
         assert pat_res["connected"] is True
         assert "1234567890" not in pat_res["token_hint"]
@@ -382,23 +299,9 @@ async def test_github_oauth_repo_scope_and_workspace_pat_and_repo_listing(
 
 
 @pytest.mark.asyncio
-async def test_feedback_library_benchmark_and_workspace_nl_tools(db_session, test_workspace):
-    sess = await chat_api.create(chat_api.StartSession(topic="全配置测试"), db_session, test_workspace)
+async def test_inspect_workspace_config_and_manage_learning_goals_end_to_end(db_session, test_workspace):
+    sess = await chat_api.create(chat_api.StartSession(topic="学习目标协作测试"), db_session, test_workspace)
     sid = sess["id"]
-    # Add a completed assistant message so message_rating feedback has a target
-    msg = StudyMessage(
-        session_id=sid,
-        role="assistant",
-        action="explain",
-        content="这是测试回复",
-        request_id=f"msg-{uuid4().hex[:8]}",
-        status="completed",
-        coach={},
-    )
-    db_session.add(msg)
-
-    # Seed a private question, clean workspace skills, and a measured SkillState (to assert immutability!)
-    from app.models.workspace_skill import WorkspaceSkill
 
     skill = await db_session.scalar(select(Skill).limit(1))
     if skill is None:
@@ -441,80 +344,163 @@ async def test_feedback_library_benchmark_and_workspace_nl_tools(db_session, tes
         status=SkillState.STATUS_BELOW_TARGET,
     )
     db_session.add(sk_state)
-    q = Question(
-        workspace_id=test_workspace.id,
-        short_code=f"Q-{uuid4().hex[:6].upper()}",
-        title="RAG 混合检索如何调优？",
-        topic="RAG",
-        skill_id=skill.id,
-        difficulty=3,
-        tags=["rag"],
-    )
-    db_session.add(q)
     await db_session.commit()
 
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
-    reg = get_agent_tool_registry(include_config_tools=True)
+    reg = get_agent_tool_registry()
     budget = BoundedReActBudget()
     ctx = AgentToolContext(workspace_id=test_workspace.id, session_id=sid, is_owner=True)
 
-    # 1. Submit product feedback -> lands in EvalFeedbackSnapshot RSI inbox
-    _, st_fb, _ = await execute_single_agent_tool(
-        factory,
-        ctx,
-        tc_id="tc-fb",
-        tc_name="submit_user_feedback",
-        tc_arguments={"kind": "product", "message": "希望自然语言支持批量导入 GitHub 仓库"},
-        round_no=1,
-        registry=reg,
-        budget=budget,
-    )
-    assert st_fb.status == "sent"
-    snaps = (
-        await db_session.scalars(
-            select(EvalFeedbackSnapshot).where(EvalFeedbackSnapshot.workspace_id == test_workspace.id)
+    # 1. inspect_workspace_config (overview / models / benchmark) — read-only, secrets masked
+    for dom in ("overview", "models", "benchmark"):
+        wire, step, _ = await execute_single_agent_tool(
+            factory,
+            ctx,
+            tc_id=f"tc-insp-{dom}",
+            tc_name="inspect_workspace_config",
+            tc_arguments={"domain": dom},
+            round_no=1,
+            registry=reg,
+            budget=budget,
         )
-    ).all()
-    assert any("批量导入 GitHub" in (s.note or "") for s in snaps)
+        assert step.status == "ok"
+        assert step.config_cards and step.config_cards[0]["kind"] == "status_card"
+        assert "_ui_config_card" not in wire["content"]
+        payload = json.loads(wire["content"])
+        assert payload["ok"] is True
+        if dom == "overview":
+            assert "workspace" in payload and "model" in payload and "competency_domains" in payload
+            assert len(payload["competency_domains"]) == 2
 
-    # 2. Library tag update (T1) + Undo
-    _, st_tag, _ = await execute_single_agent_tool(
+    # 2a. manage_learning_goals -> propose_update_learning_direction (role + skill_updates + SkillState immutability + Undo)
+    _, step_dir, prop_dir = await execute_single_agent_tool(
         factory,
         ctx,
-        tc_id="tc-tag",
-        tc_name="manage_library_content",
-        tc_arguments={"action": "update_question_tags", "short_code": q.short_code, "tags": ["rag", "hybrid", "rrf"]},
+        tc_id="tc-dir",
+        tc_name="manage_learning_goals",
+        tc_arguments={
+            "action": "propose_update_learning_direction",
+            "target_role": "AI Agent 架构师",
+            "skill_updates": [
+                {
+                    "skill": skill.key,
+                    "target_level": 4.4,
+                    "weight_pct": 65,
+                    "focus_notes": "重点演练端到端边界追问与系统评测",
+                }
+            ],
+        },
         round_no=1,
         registry=reg,
         budget=budget,
     )
-    assert st_tag.status == "applied"
-    tag_audit_id = st_tag.config_cards[0]["audit_id"]
-    await db_session.refresh(q)
-    assert q.tags == ["rag", "hybrid", "rrf"]
-    await undo_config_audit(db_session, test_workspace, tag_audit_id, is_owner=True)
-    await db_session.refresh(q)
-    assert q.tags == ["rag"]
+    assert step_dir.status == "pending_approval"
+    assert prop_dir is not None and prop_dir["tool_name"] == "propose_update_learning_direction"
 
-    # 3. Competency benchmark customization (T2 HITL) -> normalizes weights, saves focus_notes, NEVER alters SkillState!
-    _, st_bm_insp, _ = await execute_single_agent_tool(
+    approved_dir = await approve_tool_invocation(
+        db_session,
+        test_workspace.id,
+        prop_dir["invocation_id"],
+        is_owner=True,
+    )
+    assert approved_dir["status"] == "EXECUTED"
+    result_dir = approved_dir["result"]
+    assert result_dir["target_role"] == "AI Agent 架构师"
+    assert sum(s["weight_pct"] for s in result_dir["skills"]) == 100
+    assert any("端到端边界追问" in s["focus_notes"] for s in result_dir["skills"])
+
+    # Evidence integrity strictly preserved!
+    await db_session.refresh(sk_state)
+    assert sk_state.estimated_level == 2.7
+
+    # Undo reverts learning direction cleanly
+    undo_dir = await undo_config_audit(db_session, test_workspace, result_dir["audit_id"], is_owner=True)
+    assert undo_dir["ok"] is True
+    await db_session.refresh(test_workspace)
+    assert test_workspace.target_role != "AI Agent 架构师"
+
+    # 2b. Legacy industry alias `finance_consulting` normalizes cleanly to `management_consulting`
+    _, step_ind, prop_ind = await execute_single_agent_tool(
         factory,
         ctx,
-        tc_id="tc-bmi",
-        tc_name="manage_competency_benchmark",
-        tc_arguments={"action": "inspect"},
+        tc_id="tc-ind",
+        tc_name="manage_learning_goals",
+        tc_arguments={
+            "action": "propose_update_learning_direction",
+            "target_role": "管理咨询顾问",
+            "industry_key": "finance_consulting",
+            "focus_domains": ["MECE 商业案例拆解", "市场规模测算 (Sizing)"],
+        },
         round_no=1,
         registry=reg,
         budget=budget,
     )
-    assert st_bm_insp.status == "ok"
+    assert step_ind.status == "pending_approval"
+    assert prop_ind is not None
+    approved_ind = await approve_tool_invocation(
+        db_session,
+        test_workspace.id,
+        prop_ind["invocation_id"],
+        is_owner=True,
+    )
+    assert approved_ind["status"] == "EXECUTED"
+    assert approved_ind["result"]["industry_key"] == "management_consulting"
+    assert {"MECE 商业案例拆解", "市场规模测算 (Sizing)"}.issubset(
+        {s["name"] for s in approved_ind["result"]["skills"]}
+    )
+    await db_session.refresh(sk_state)
+    assert sk_state.estimated_level == 2.7
 
-    # Use first workspace skill name/key
+    # 3. manage_learning_goals -> propose_create_learning_task (both PRACTICE & RETEST)
+    for idx, (kind, title) in enumerate(
+        (
+            ("PRACTICE", "手写 Hybrid RRF 召回与评测脚本"),
+            ("RETEST", "同域复测：RAG 召回质量与延迟权衡"),
+        ),
+        start=1,
+    ):
+        _, step_task, prop_task = await execute_single_agent_tool(
+            factory,
+            ctx,
+            tc_id=f"tc-task-{idx}",
+            tc_name="manage_learning_goals",
+            tc_arguments={
+                "action": "propose_create_learning_task",
+                "task_title": title,
+                "task_kind": kind,
+                "task_skill_key": skill.key,
+                "task_why": "针对上一轮失分点专项巩固",
+                "task_est_minutes": 25,
+                "task_due_in_days": 3,
+            },
+            round_no=1,
+            registry=reg,
+            budget=budget,
+        )
+        assert step_task.status == "pending_approval"
+        assert prop_task is not None and prop_task["tool_name"] == "propose_create_learning_task"
+
+        approved_task = await approve_tool_invocation(
+            db_session,
+            test_workspace.id,
+            prop_task["invocation_id"],
+            is_owner=True,
+        )
+        assert approved_task["status"] == "EXECUTED"
+        task_id = approved_task["result"]["task_id"]
+        task_row = await db_session.get(LearningTask, task_id)
+        assert task_row is not None
+        assert task_row.title == title
+        assert task_row.kind == kind
+        assert task_row.status == LearningTask.STATUS_PENDING
+        assert task_row.retest_round == (1 if kind == "RETEST" else 0)
+
+    # 4. REST PATCH /benchmark/skills/targets keeps working & preserves SkillState immutability
     ws_bm = await cfg_api.patch_benchmark_skill_targets(
         cfg_api.SkillTargetsPatchBody(
             updates=[
                 cfg_api.SkillTargetPatchItem(
-                    skill=skill.key,
+                    skill="MECE 商业案例拆解",
                     target_level=4.5,
                     weight_pct=35,
                     focus_notes="重点考察生产级 ReAct 容错、幂等审批与压测指标",
@@ -528,33 +514,4 @@ async def test_feedback_library_benchmark_and_workspace_nl_tools(db_session, tes
     assert sum(s["weight_pct"] for s in ws_bm["skills"]) == 100
     assert any("生产级 ReAct 容错" in s["focus_notes"] for s in ws_bm["skills"])
     await db_session.refresh(sk_state)
-    assert sk_state.estimated_level == 2.7  # Evidence integrity strictly preserved!
-
-    # 4. Appearance client_effects + Category C Guarded Link
-    _, st_app, _ = await execute_single_agent_tool(
-        factory,
-        ctx,
-        tc_id="tc-app",
-        tc_name="configure_workspace_and_preferences",
-        tc_arguments={"action": "set_appearance", "theme": "dark", "locale": "en"},
-        round_no=1,
-        registry=reg,
-        budget=budget,
-    )
-    assert st_app.status == "applied"
-    assert {"type": "set_theme", "value": "dark"} in st_app.client_effects
-    assert {"type": "set_locale", "value": "en"} in st_app.client_effects
-
-    _, st_guard, _ = await execute_single_agent_tool(
-        factory,
-        ctx,
-        tc_id="tc-guard",
-        tc_name="configure_workspace_and_preferences",
-        tc_arguments={"action": "open_guarded_setting", "guarded_topic": "delete_workspace"},
-        round_no=1,
-        registry=reg,
-        budget=budget,
-    )
-    assert st_guard.status == "guarded"
-    assert st_guard.config_cards[0]["kind"] == "guarded_link"
-    assert st_guard.config_cards[0]["link_to"] == "/settings?tab=account"
+    assert sk_state.estimated_level == 2.7

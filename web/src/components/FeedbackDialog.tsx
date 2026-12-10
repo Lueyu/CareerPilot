@@ -1,7 +1,7 @@
 import { useT } from '../i18n';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { ApiError } from '../api/client';
-import { SeedApiError } from '../seed/api';
+import { SeedApiError } from '../api/workspaceContext';
 import {
   createFeedbackId,
   currentFeedbackRoute,

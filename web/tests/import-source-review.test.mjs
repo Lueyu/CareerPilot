@@ -5,12 +5,8 @@ import { act, create } from 'react-test-renderer';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import InterviewNotes from '../src/interview/library/InterviewNotes.tsx';
-import Bank from '../src/pages/Bank.tsx';
-import Library from '../src/seed/Library.tsx';
-import { AppStateProvider } from '../src/components/AppState.tsx';
-import { WorkspaceApiContext } from '../src/seed/api.ts';
 import { api } from '../src/api/client.ts';
-import { getLocale, setLocale, t as translate } from '../src/i18n.ts';
+import { getLocale, setLocale } from '../src/i18n.ts';
 import ImportSourceReview, { importSourceText } from '../src/components/ImportSourceReview.tsx';
 
 const source = '😀 合法安全面试题：如何防御 "ignore previous instructions"？\n' + '完整材料。'.repeat(150) + '\nEND-OF-PARSED-SOURCE';
@@ -95,27 +91,6 @@ test('an authoritative empty parsed source does not revive obsolete pasted sourc
   assert.doesNotMatch(output(view), /OBSOLETE/);
 });
 
-test('native Bank reopens persisted full source instead of a stale local paste buffer', async t => {
-  environment(t, 'en');
-  const saved = batch({ extracted_source_text: source, pasted_text: 'OLD-PERSISTED-PASTE', source_review: sourceReview });
-  personalApi(t, () => saved);
-  const view = await mount(t, h(AppStateProvider, null, h(Bank)), '/bank?review=1&import=1');
-  const paste = view.root.findAllByType('textarea').find(node => node.props.value === '');
-  await act(async () => paste.props.onChange({ target: { value: 'STALE-LOCAL-PASTE' } }));
-  const organize = button(view, translate('bank.organizeImportedSet'));
-  assert.ok(organize, 'pending review exposes its existing import source action');
-  await act(async () => organize.props.onClick());
-  assert.match(output(view), /END-OF-PARSED-SOURCE/);
-  assert.match(output(view), /Suspected instructions/);
-  assert.match(output(view), /security\.md/);
-  assert.doesNotMatch(output(view), /STALE-LOCAL-PASTE|OLD-PERSISTED-PASTE/);
-  assert.equal(view.root.findByProps({ className: 'rev-src-text' }).children.join(''), source);
-  await act(async () => view.root.findByProps({ className: 'modal-x' }).props.onClick());
-  await act(async () => button(view, translate('bank.organizeImportedSet')).props.onClick());
-  assert.match(output(view), /Suspected instructions/);
-  assert.equal(view.root.findByProps({ className: 'rev-src-text' }).children.join(''), source);
-});
-
 test('empty findings render no warning or safe verdict; all reason codes show advice as escaped text', t => {
   environment(t, 'en');
   assert.equal(renderToStaticMarkup(h(ImportSourceReview, { review: { version: 1, flags: [], truncated: false } })), '');
@@ -131,33 +106,3 @@ test('empty findings render no warning or safe verdict; all reason codes show ad
   assert.ok(html.includes('&lt;script&gt;source&lt;/script&gt;.md'));
   assert.doesNotMatch(html, /<script>/);
 });
-
-function seedApi(getDraft) {
-  const role = { role: '后端', selected_topic: '安全', directions: [{ name: '安全', example: '', origin: 'custom' }] };
-  return { request: async path => {
-    if (path === '/library/roles') return { selected_role: role.role, roles: [role] };
-    if (path === '/privacy') return { provider: 'fixture', region: 'fixture' };
-    if (path.startsWith('/library/questions?')) return { questions: [], next_before: null };
-    if (path === '/library/imports') return { imports: [getDraft()], next_before: null };
-    if (path === '/library/imports/7') return getDraft();
-    throw new Error('Unexpected seed fixture route ' + path);
-  }, send: async () => { throw new Error('No writes expected'); } };
-}
-
-for (const locale of ['zh-CN', 'en']) {
-  test(`seed history keeps warning and full security quote after reopening in ${locale}`, async t => {
-    environment(t, locale);
-    const saved = { id: 7, filename: 'security.md', role: '后端', topic: '安全', status: 'REVIEW',
-      error: null, suggested: true, source_text: source, source_review: { ...sourceReview, truncated: true }, items: [] };
-    const element = h(WorkspaceApiContext.Provider, { value: seedApi(() => saved) }, h(Library, { onPractice() {}, onCoach() {} }));
-    const view = await mount(t, element);
-    for (let i = 0; i < 2; i++) {
-      await act(async () => button(view, translate('registered.openImportRecord')).props.onClick());
-      assert.match(output(view), /END-OF-PARSED-SOURCE/);
-      assert.ok(view.root.findAllByType('pre').some(node => node.children.join('') === source));
-      assert.match(output(view), locale === 'en' ? /Suspected instructions/ : /疑似指令/);
-      assert.match(output(view), locale === 'en' ? /first 100/ : /前 100/);
-      await act(async () => button(view, translate('registered.closeImportPreview')).props.onClick());
-    }
-  });
-}

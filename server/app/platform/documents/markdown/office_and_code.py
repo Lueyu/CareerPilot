@@ -20,7 +20,6 @@ from app.platform.documents.markdown.pdf_tables import (
     _LOCATOR_COMMENT_RE,
     _ZIP_CONTAINER_SUFFIXES,
     _clean_markdown,
-    _get_ocr_engine,
     _parse_pdf,
     _rows_to_gfm_table,
     check_zip_archive,
@@ -298,7 +297,6 @@ def _parse_structured_data(suffix: str, raw: bytes) -> tuple[str, dict[str, Any]
 
 
 def _parse_image(raw: bytes, policy: ParserPolicy) -> tuple[str, dict[str, Any]]:
-    import numpy as np
     from PIL import Image
 
     try:
@@ -306,20 +304,12 @@ def _parse_image(raw: bytes, policy: ParserPolicy) -> tuple[str, dict[str, Any]]
             width, height = image.size
             if width <= 0 or height <= 0 or max(width, height) > policy.image_edge or width * height > policy.image_pixels:
                 raise ParseRejected(ErrorKind.PIXELS, "图片尺寸或像素超过限制，请缩小后上传。")
-            ocr = _get_ocr_engine()
-            result, _ = ocr(np.array(image.convert("RGB")))
     except ParseRejected:
         raise
     except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
         raise ParseRejected(ErrorKind.PIXELS, "图片尺寸或像素超过限制，请缩小后上传。") from exc
 
-    if not result:
-        raise ParseRejected(ErrorKind.EMPTY, "图片中未识别到文字。")
-    lines = [str(item[1]).strip() for item in result if len(item) > 1 and str(item[1]).strip()]
-    md = _clean_markdown("\n".join(lines))
-    if not md:
-        raise ParseRejected(ErrorKind.EMPTY, "图片中未识别到文字。")
-    return f"<!-- cp:loc=图片 OCR -->\n{md}", {"parser": "rapidocr-image", "page_count": 1, "ocr_pages": 1}
+    raise ParseRejected(ErrorKind.OCR, "图片内容需通过支持视觉理解的 Vision LLM 模型解析，请改用视觉模型或粘贴文本。")
 
 
 def _parse_legacy_office(suffix: str, raw: bytes, policy: ParserPolicy) -> tuple[str, dict[str, Any]]:
