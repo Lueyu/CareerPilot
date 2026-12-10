@@ -8,6 +8,7 @@ import type {
   GithubRepoItem,
   PolicyDecisionCardPayload,
   ToolProposalBlock,
+  ToolProposalFileDiff,
 } from "./model";
 
 export interface PolicyDecisionCardProps {
@@ -60,6 +61,64 @@ function extractResultEntityId(result: Record<string, unknown> | null | undefine
   return null;
 }
 
+const AUTHORED_RESOURCE_KINDS = new Set(["skill", "pack", "profile_doc"]);
+
+function resolveFileDiff(
+  card?: PolicyDecisionCardPayload | null,
+  hitlState?: ToolProposalBlock | null,
+): ToolProposalFileDiff | null {
+  const resultObj = hitlState?.result ?? null;
+  const direct =
+    hitlState?.file_diff ??
+    card?.file_diff ??
+    (resultObj && typeof resultObj.file_diff === "object" ? (resultObj.file_diff as ToolProposalFileDiff) : null);
+  if (direct && typeof direct.file_path === "string" && typeof direct.after === "string") {
+    return direct;
+  }
+  const args = hitlState?.arguments;
+  if (!args || typeof args !== "object") return null;
+  const kind = typeof args.kind === "string" ? args.kind.trim() : "";
+  if (!AUTHORED_RESOURCE_KINDS.has(kind)) return null;
+  const op = typeof args.op === "string" ? args.op.trim() : "update";
+  const params = args.params && typeof args.params === "object" ? (args.params as Record<string, unknown>) : {};
+  const rawPath =
+    hitlState?.file_path ||
+    card?.file_path ||
+    (typeof params.file_path === "string" ? params.file_path : null) ||
+    (typeof params.path === "string" ? params.path : null) ||
+    (kind === "skill" && typeof params.name === "string" ? `skills/${params.name.replace(/^\/+/, "")}.md` : null) ||
+    (kind === "pack" && typeof params.pack_id === "string" ? `packs/${params.pack_id}/pack.json` : null);
+  if (!rawPath) return null;
+  const afterText =
+    typeof params.content === "string"
+      ? params.content
+      : params.manifest && typeof params.manifest === "object"
+        ? JSON.stringify(params.manifest, null, 2)
+        : "";
+  if (!afterText) return null;
+  const matchingDiff = (hitlState?.diff_fields || card?.diff_fields || []).find((d) => d.label === rawPath);
+  const beforeRaw = matchingDiff?.before;
+  const beforeText =
+    op === "create" || !beforeRaw || beforeRaw === "—" || beforeRaw === "（新建文件）" ? null : beforeRaw;
+  return {
+    file_path: rawPath,
+    resource_kind: kind,
+    op,
+    before: beforeText,
+    after: afterText,
+  };
+}
+
+function clipPreviewText(text: string, expanded: boolean): { text: string; clipped: boolean } {
+  if (expanded) return { text, clipped: false };
+  const lines = text.split("\n");
+  if (lines.length <= 28 && text.length <= 1800) {
+    return { text, clipped: false };
+  }
+  const sliced = lines.slice(0, 28).join("\n").slice(0, 1800);
+  return { text: `${sliced}\n…`, clipped: true };
+}
+
 export function PolicyDecisionCard({
   card,
   proposal,
@@ -93,7 +152,12 @@ export function PolicyDecisionCard({
   const [hitlState, setHitlState] = useState<ToolProposalBlock | null>(initialProposal);
   const [confirmInput, setConfirmInput] = useState("");
   const [undone, setUndone] = useState(false);
-  const [undoAuditId, setUndoAuditId] = useState<number | null>(card?.audit_id ?? null);
+  const [undoAuditId, setUndoAuditId] = useState<number | null>(
+    card?.audit_id ??
+      proposal?.audit_id ??
+      (typeof proposal?.result?.audit_id === "number" ? proposal.result.audit_id : null),
+  );
+  const [diffExpanded, setDiffExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(card?.error ?? null);
@@ -134,7 +198,14 @@ export function PolicyDecisionCard({
   const riskTier = hitlState?.risk_tier || card?.risk_tier || (hitlState ? "TIER-1" : null);
   const canApprove = card?.can_approve !== false;
 
-  const diffRows = hitlState?.diff_fields || card?.diff_fields || [];
+  const fileDiff = resolveFileDiff(card, hitlState);
+  const filePathBadge =
+    fileDiff?.file_path ||
+    hitlState?.file_path ||
+    card?.file_path ||
+    (typeof hitlState?.result?.file_path === "string" ? hitlState.result.file_path : null);
+  const rawDiffRows = hitlState?.diff_fields || card?.diff_fields || [];
+  const diffRows = fileDiff ? rawDiffRows.filter((row) => row.label !== fileDiff.file_path) : rawDiffRows;
   const previewRows = hitlState?.preview_fields || [];
   const infoRows = [...(card?.items || []), ...(card?.details || [])];
 
@@ -389,6 +460,68 @@ export function PolicyDecisionCard({
             </div>
           ))}
         </dl>
+      ) : null}
+
+      {fileDiff || filePathBadge ? (
+        <div className="cp-pdc-file-diff" aria-label={copy("声明式文件变更预览", "File diff preview")}>
+          <div className="cp-pdc-file-diff__head">
+            {filePathBadge ? <code className="cp-pdc-file-path-badge">{filePathBadge}</code> : null}
+            {fileDiff?.resource_kind || fileDiff?.op ? (
+              <span className="cp-pdc-file-diff__op">
+                {[fileDiff.resource_kind, fileDiff.op].filter(Boolean).join(" · ")}
+              </span>
+            ) : null}
+            {fileDiff?.before_version || fileDiff?.after_version ? (
+              <span className="cp-pdc-file-diff__op">
+                {fileDiff.before_version
+                  ? `v${fileDiff.before_version} → v${fileDiff.after_version ?? fileDiff.before_version + 1}`
+                  : `v${fileDiff.after_version ?? 1}`}
+              </span>
+            ) : null}
+          </div>
+          {fileDiff ? (() => {
+            const beforeView = fileDiff.before ? clipPreviewText(fileDiff.before, diffExpanded) : null;
+            const afterView = clipPreviewText(fileDiff.after, diffExpanded);
+            const canToggle = Boolean(beforeView?.clipped || afterView.clipped || diffExpanded);
+            return (
+              <>
+                <div className="cp-pdc-file-diff__panes">
+                  <div className="cp-pdc-file-diff__pane cp-pdc-file-diff__pane--before">
+                    <div className="cp-pdc-file-diff__pane-label">
+                      {copy("变更前 (Before)", "Before")}
+                    </div>
+                    {beforeView ? (
+                      <pre className="cp-pdc-file-diff__code cp-pdc-file-diff__code--before">
+                        {beforeView.text}
+                      </pre>
+                    ) : (
+                      <div className="cp-pdc-file-diff__empty">
+                        {copy("（新建文件，此前不存在）", "(New file — did not exist)")}
+                      </div>
+                    )}
+                  </div>
+                  <div className="cp-pdc-file-diff__pane cp-pdc-file-diff__pane--after">
+                    <div className="cp-pdc-file-diff__pane-label">
+                      {copy("变更后 (After)", "After")}
+                    </div>
+                    <pre className="cp-pdc-file-diff__code cp-pdc-file-diff__code--after">
+                      {afterView.text}
+                    </pre>
+                  </div>
+                </div>
+                {canToggle ? (
+                  <button
+                    type="button"
+                    className="cp-cfg-card__ghost cp-pdc-file-diff__toggle"
+                    onClick={() => setDiffExpanded((v) => !v)}
+                  >
+                    {diffExpanded ? copy("收起全文", "Collapse diff") : copy("展开全文", "Show full diff")}
+                  </button>
+                ) : null}
+              </>
+            );
+          })() : null}
+        </div>
       ) : null}
 
       {diffRows.length > 0 ? (

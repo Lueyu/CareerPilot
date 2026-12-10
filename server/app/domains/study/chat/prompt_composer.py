@@ -20,25 +20,35 @@ def _pkg():
     return sys.modules[__package__]
 
 
-def _compact_skill_index_prompt(language: Locale, *, pack_id: str | None = None) -> str:
+def _compact_skill_index_prompt(
+    language: Locale,
+    *,
+    pack_id: str | None = None,
+    workspace_id: int | None = None,
+) -> str:
     """Return compact skill index (command + short description only, never full bodies)."""
     from app.ai.harness.registry import ensure_plugins_bootstrapped, get_harness_registry
     from app.domains.study.builtin_skills import SKILL_SPECS, get_skill_spec
 
     ensure_plugins_bootstrapped()
     reg = get_harness_registry()
-    reg_skills = (
+    reg_skills = list(
         reg.skills.merged_entries(pack_id=pack_id, pack_registry=getattr(reg, "packs", None))
         if hasattr(reg.skills, "merged_entries")
         else reg.skills.all()
     )
+    if workspace_id is not None:
+        from app.domains.authoring.plugin import overlay_workspace_skills
+
+        reg_skills = overlay_workspace_skills(reg_skills, int(workspace_id), pack_id=pack_id)
     is_en = language == "en"
     entries: list[tuple[str, str]] = []
     for sk in reg_skills:
         raw_cmd = (sk.command or sk.name or "").strip()
         cmd = raw_cmd if raw_cmd.startswith("/") else f"/{raw_cmd}"
         raw_desc = (sk.description or sk.title or "").strip().replace("\n", " ")
-        builtin_sp = None if getattr(sk, "pack_id", None) else get_skill_spec(sk.name)
+        is_authored = str(getattr(sk, "plugin_id", "") or "").startswith("authored:")
+        builtin_sp = None if (getattr(sk, "pack_id", None) or is_authored) else get_skill_spec(sk.name)
         if is_en and builtin_sp is not None and any("\u4e00" <= c <= "\u9fff" for c in raw_desc):
             desc = builtin_sp.description_en.strip().replace("\n", " ")
         elif not is_en and builtin_sp is not None and raw_desc.startswith("["):
@@ -117,9 +127,13 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
         turn["pinned_prompt_action_to_save"] = pinned_action
 
     from app.ai.packs import resolve_pack_contract as _resolve_pack_contract
+    from app.domains.authoring.plugin import resolve_workspace_authored_pack_contract
 
+    workspace_id = getattr(row, "workspace_id", None)
     pack_id = str(turn.get("pack_id") or context.get("pinned_pack_id") or "ai-engineering")
-    pack_contract = turn.get("pack_contract") or _resolve_pack_contract(pack_id)
+    pack_contract = turn.get("pack_contract") or _resolve_pack_contract(pack_id) or (
+        resolve_workspace_authored_pack_contract(int(workspace_id), pack_id) if workspace_id is not None else None
+    )
     trace["pack_id"] = pack_id
     pack_allows_code = True if pack_contract is None else bool(pack_contract.ui_capabilities.repo_scan)
 
@@ -145,7 +159,7 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
     authored_agent_md = str(turn.get("authored_agent_md") or context.get("authored_agent_md") or "").strip()
     if authored_agent_md:
         prefix_parts.append(f"<workspace_agent_instructions>\n{authored_agent_md}\n</workspace_agent_instructions>")
-    skill_index = _compact_skill_index_prompt(language, pack_id=pack_id)
+    skill_index = _compact_skill_index_prompt(language, pack_id=pack_id, workspace_id=workspace_id)
     if skill_index:
         prefix_parts.append(skill_index)
     instruction = "\n".join(p for p in prefix_parts if p)

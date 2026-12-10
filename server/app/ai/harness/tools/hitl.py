@@ -22,13 +22,21 @@ from app.ai.harness.tools.registry import AgentToolContext, ensure_default_tools
 from app.models import StudySession, ToolInvocation, Workspace
 
 HitlCommitter = Callable[[AsyncSession, ToolInvocation, datetime], Awaitable[dict[str, Any]]]
+WorkspacePackResolver = Callable[[int, str], PackContract | None]
 _HITL_COMMITTERS: dict[str, HitlCommitter] = {}
+_WORKSPACE_PACK_RESOLVER: WorkspacePackResolver | None = None
 
 _GENERIC_PROPOSAL_TOOLS = frozenset({"propose_settings_patch", "propose_resource_change", "run_workflow"})
 
 
 def register_hitl_committer(tool_name: str, committer: HitlCommitter) -> None:
     _HITL_COMMITTERS[tool_name] = committer
+
+
+def register_workspace_pack_resolver(resolver: WorkspacePackResolver) -> None:
+    """Register workspace-scoped PackContract resolver without importing domains."""
+    global _WORKSPACE_PACK_RESOLVER
+    _WORKSPACE_PACK_RESOLVER = resolver
 
 
 def serialize_invocation(row: ToolInvocation) -> dict[str, Any]:
@@ -58,16 +66,24 @@ def serialize_invocation(row: ToolInvocation) -> dict[str, Any]:
         "executed_at": row.executed_at.isoformat() if row.executed_at else None,
         "rejected_at": row.rejected_at.isoformat() if row.rejected_at else None,
     }
-    for key in ("risk_tier", "required_role", "confirm_phrase", "reason_code", "ui_navigate"):
+    for key in ("risk_tier", "required_role", "confirm_phrase", "reason_code", "ui_navigate", "file_path"):
         if summary.get(key):
             out[key] = summary[key]
     if isinstance(summary.get("diff_fields"), list):
         out["diff_fields"] = summary["diff_fields"]
+    if isinstance(summary.get("file_diff"), dict):
+        out["file_diff"] = summary["file_diff"]
     if result_obj:
         if result_obj.get("audit_id") is not None:
             out["audit_id"] = result_obj["audit_id"]
         if isinstance(result_obj.get("client_effects"), list):
             out["client_effects"] = result_obj["client_effects"]
+        if "file_path" not in out and result_obj.get("file_path"):
+            out["file_path"] = result_obj["file_path"]
+        if "file_diff" not in out and isinstance(result_obj.get("file_diff"), dict):
+            out["file_diff"] = result_obj["file_diff"]
+        if "diff_fields" not in out and isinstance(result_obj.get("diff_fields"), list):
+            out["diff_fields"] = result_obj["diff_fields"]
     return out
 
 
@@ -222,7 +238,7 @@ async def _commit_generic_invocation(
             raise HTTPException(status_code=400, detail={"code": "UNKNOWN_RESOURCE_OP", "message": f"Unknown {kind}.{op}"})
         op_spec = res_kind.ops[op]
         try:
-            parsed = op_spec.args_model(**params)
+            parsed = op_spec.args_model.model_validate(params)
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=f"Invalid params for {kind}.{op}: {exc}") from exc
         decision = engine.decide(principal, runtime, pack, (res_kind, op_spec), payload=params)
@@ -422,6 +438,8 @@ async def approve_tool_invocation(
     packs_reg = getattr(reg, "packs", None)
     effective_pack_id = pack_id or getattr(ws, "pack_id", None)
     pack = packs_reg.get(effective_pack_id) if (effective_pack_id and packs_reg is not None) else None
+    if pack is None and effective_pack_id and _WORKSPACE_PACK_RESOLVER is not None:
+        pack = _WORKSPACE_PACK_RESOLVER(workspace_id, str(effective_pack_id))
 
     if inv.tool_name in _GENERIC_PROPOSAL_TOOLS:
         committed_result = await _commit_generic_invocation(

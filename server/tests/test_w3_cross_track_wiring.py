@@ -1,4 +1,4 @@
-"""Cross-track Wave 3 wiring tests: 8 plugins, ToolsetComposer caps propagation, real DB DeviceTask dispatch."""
+"""Cross-track Wave 3/4 wiring tests: 9 Tier-A plugins, ToolsetComposer caps propagation, real DB DeviceTask dispatch."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -17,7 +17,7 @@ from app.models import Device, DeviceTask, StudySession
 def test_all_eight_plugins_register_including_ingest() -> None:
     reg = bootstrap_all_plugins(reset=True)
     ids = {p.id for p in reg.list_plugins()}
-    assert ids == {"study", "learning", "bank", "assessment", "project", "config_control", "devices", "ingest"}
+    assert ids == {"study", "learning", "bank", "assessment", "project", "config_control", "devices", "ingest", "authoring"}
 
 
 def test_fit_candidate_with_tools_propagates_device_capabilities_and_pins_sandbox_run() -> None:
