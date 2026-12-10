@@ -314,17 +314,9 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         if isinstance(trace.get("hybrid_router"), dict):
             trace["hybrid_router"]["role"] = hybrid_decision.role
             trace["hybrid_router"]["action"] = hybrid_decision.action
-    authored_agent_md = sess_ctx.get("authored_agent_md")
-    authored_agent_md_to_pin: str | None = None
-    if authored_agent_md is None:
-        try:
-            from app.platform.workspace.authored_store import get_authored_store
+    from app.domains.study.coach_contract import load_twin_session_pins
 
-            doc = await get_authored_store(session).get(row.workspace_id, "agent.md")
-            authored_agent_md = (doc.content or "").strip() if doc is not None else ""
-        except Exception:
-            authored_agent_md = ""
-        authored_agent_md_to_pin = str(authored_agent_md)
+    twin_pins = await load_twin_session_pins(session, row, sess_ctx, pack_id=pack_id)
     rt_settings = get_settings()
     web_search_enabled = bool(
         getattr(rt_settings, "tavily_api_key", "")
@@ -359,7 +351,7 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             "sources": sources, "coach": coach, "report_evidence": report_evidence,
             "hybrid_decision": hybrid_decision, "effective_agent_role": effective_role,
             "pack_id": pack_id, "pack_contract": pack_contract, "pinned_pack_id_to_save": pinned_pack_id_to_save,
-            "authored_agent_md": str(authored_agent_md or ""), "authored_agent_md_to_pin": authored_agent_md_to_pin,
+            **twin_pins,
             "web_search_enabled": web_search_enabled, "has_ephemeral_code_upload": has_ephemeral_code_upload,
             "session_write_mode": session_write_mode, "settings_values": settings_values, "is_demo": is_demo_ws, **dev_ctx}
 
@@ -465,7 +457,12 @@ async def _gather_sources(session, turn, timeout, save):
         finally:
             branch_timings[branch_key] = round((time.perf_counter() - t0) * 1000, 2)
 
-    tasks: dict[str, Any] = {"memory": _timed_branch("memory", _fetch_memory())}
+    from app.domains.study.coach_contract import load_twin_turn_tail_context
+
+    tasks: dict[str, Any] = {
+        "memory": _timed_branch("memory", _fetch_memory()),
+        "twin_tail": _timed_branch("twin_tail", load_twin_turn_tail_context(session, row, question)),
+    }
     if need_project_fetch:
         tasks["project"] = _timed_branch("project", _fetch_project())
     if need_dossier_fetch:
@@ -542,6 +539,8 @@ async def _gather_sources(session, turn, timeout, save):
         turn["project_dossier_summary"] = results["dossier"]
     if "inline_urls" in results and results["inline_urls"]:
         sources.extend(results["inline_urls"])
+    if isinstance(results.get("twin_tail"), dict):
+        turn.update(results["twin_tail"])
     gather_ms = round((time.perf_counter() - gather_started) * 1000, 2)
     trace_obj.setdefault("latency", {})["gather_sources_ms"] = gather_ms
     trace_obj["gather_mode"] = "parallel" if use_parallel else "single"

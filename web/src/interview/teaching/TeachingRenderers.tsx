@@ -4,6 +4,8 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { getWorkspace } from "../../api/client";
 import { useLocale } from "../../i18n";
 import { parseBlankSegments } from "../exam/examState";
+import { CoachRetakeCard } from "../chat/CoachRetakeCard";
+import { JdBattlegroundCard } from "../chat/JdBattlegroundCard";
 import { Icon } from "../kit/Icon";
 import { VernierSlider } from "../kit/PrecisionControls";
 import { HardwareToggle, LiquidSegmented, TactileButton } from "../kit/TactileControls";
@@ -1533,5 +1535,9 @@ export function TeachingBlockBody({
       return <FormulaBreakdownView key={resetKey} block={block} copy={copy} />;
     case "mindmap":
       return <MindmapView key={resetKey} block={block} copy={copy} />;
+    case "coach_retake_card":
+      return <CoachRetakeCard key={resetKey} block={block} />;
+    case "jd_battleground_card":
+      return <JdBattlegroundCard key={resetKey} block={block} />;
   }
 }
