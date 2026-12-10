@@ -245,7 +245,7 @@ async def _semantic_fill_blank_matches(claim, cfg, payload, blanks, unmatched_in
             ),
             BlankCheck,
             cfg=cfg,
-            timeout=30,
+            timeout=60,
             billing_scope=BillingScope(claim.workspace_id, f"assessment:{claim.run_id}:step:{claim.step_id}:blank"),
         )
         if res.ok and res.parsed is not None:
@@ -339,7 +339,7 @@ async def evaluate(claim, cfg, repair=None, *, use_cache: bool = True):
         rubric=payload['rubric'],
         text=submitted.get('text_answer'),
         llm_config=cfg,
-        timeout=90,
+        timeout=180,
         repair_diagnostic=repair,
         billing_scope=BillingScope(claim.workspace_id, f"assessment:{claim.run_id}:step:{claim.step_id}"),
         language=lang,

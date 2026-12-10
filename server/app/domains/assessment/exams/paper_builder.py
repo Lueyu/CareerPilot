@@ -260,7 +260,7 @@ async def generate_ai_live_paper(
         LiveExamPaperSchema,
         cfg=cfg,
         repair_shots=1,
-        timeout=90.0,
+        timeout=180.0,
         billing_scope=BillingScope(workspace_id, f"ai_live_exam:{uuid4().hex[:10]}"),
     )
     if not result.ok or result.parsed is None:

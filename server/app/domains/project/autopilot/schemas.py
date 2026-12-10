@@ -50,10 +50,10 @@ class RuntimeContext:
     llm_config: dict = field(repr=False)
     credentials: dict = field(repr=False)
     request_timeout: float = 180
-    input_chars: int = 40000
+    input_chars: int = 80000
     max_source_bytes: int | None = None
     context_tokens: int | None = None
-    output_reserve_tokens: int = 4000
+    output_reserve_tokens: int = 8192
     repair_diagnostic: str | None = None
     transport_mode: str = 'json'
     stage_timeout: float | None = None

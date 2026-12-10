@@ -66,7 +66,7 @@ async def get_llm_sharing_config() -> dict[str, Any]:
     cfg = _pkg().get_settings()
     default = {
         "enabled": False,
-        "per_workspace_daily_limit_cny": str(cfg.private_llm_daily_budget_cny or "10"),
+        "per_workspace_daily_limit_cny": str(cfg.private_llm_daily_budget_cny or "100"),
     }
     try:
         from app.db import SessionLocal

@@ -12,10 +12,10 @@ VALID_THINKING_MODES: frozenset[str] = frozenset({"auto", "enabled", "disabled"}
 OUTPUT_BUDGET_PRESETS: dict[str, int] = {
     "concise": 2048,
     "standard": 4096,
-    "detailed": 8192,
+    "detailed": 12000,
 }
 MIN_OUTPUT_TOKENS = 512
-MAX_RUNTIME_OUTPUT_TOKENS = 16000
+MAX_RUNTIME_OUTPUT_TOKENS = 32000
 
 
 def _server_hard_cap(server_budget: int | None = None) -> int:

@@ -22,23 +22,23 @@ _READ_ONLY_REPEAT_CAPPED_TOOLS = frozenset(
 )
 
 PER_TOOL_OUTPUT_BUDGET = ToolOutputBudget(
-    max_chars=3_600,
-    max_lines=120,
-    head_lines=85,
-    tail_lines=25,
+    max_chars=8_000,
+    max_lines=220,
+    head_lines=160,
+    tail_lines=45,
 )
 
 
 @dataclass(frozen=True)
 class BoundedReActBudget:
-    max_rounds: int = 5
-    max_tool_calls: int = 12
-    max_total_tokens: int = 16_000
-    per_tool_timeout_seconds: float = 8.0
+    max_rounds: int = 10
+    max_tool_calls: int = 24
+    max_total_tokens: int = 64_000
+    per_tool_timeout_seconds: float = 20.0
     min_remaining_wall_seconds: float = 3.0
     max_visual_followup_retries: int = 0
-    max_same_tool_calls_per_turn: int = 3
-    max_visual_schema_retries: int = 1
+    max_same_tool_calls_per_turn: int = 8
+    max_visual_schema_retries: int = 2
     max_visual_blocks_per_turn: int = 3
 
 

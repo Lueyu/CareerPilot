@@ -27,9 +27,9 @@ class ApiCategoryQuota(BaseModel):
 class ApiRatePolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    read: ApiCategoryQuota = ApiCategoryQuota(burst=120, per_minute=600, daily=20000)
-    write: ApiCategoryQuota = ApiCategoryQuota(burst=30, per_minute=120, daily=3000)
-    llm: ApiCategoryQuota = ApiCategoryQuota(burst=5, per_minute=10, daily=300)
+    read: ApiCategoryQuota = ApiCategoryQuota(burst=300, per_minute=1200, daily=100000)
+    write: ApiCategoryQuota = ApiCategoryQuota(burst=100, per_minute=300, daily=20000)
+    llm: ApiCategoryQuota = ApiCategoryQuota(burst=20, per_minute=60, daily=3000)
 
 
 class Settings(BaseSettings):
@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     # Operator-declared private billing. Empty prices fail closed, including connection tests.
     private_llm_prices: list[dict] = []
     # Deployment-wide UTC+8 daily cap shared by every private workspace.
-    private_llm_daily_budget_cny: str = "10"
+    private_llm_daily_budget_cny: str = "100"
     private_llm_max_output_tokens: int = Field(default=4096, ge=1, le=32000)
 
     # Flash inherits the active connection and model unless explicitly overridden.
@@ -99,18 +99,18 @@ class Settings(BaseSettings):
     study_strong_api_key: str = ""
     study_strong_provider: str = ""
     study_relay_same_upstream: bool = False
-    study_output_budget: int = 24000
+    study_output_budget: int = 48000
     # 单档最大输出 token。reasoning 模型会把思考 token 计入 max_tokens,
     # 预算过小会导致思考阶段就触顶截断, 触发不必要的档位升级重跑。
-    study_flash_output_tokens: int = 8192
-    study_strong_output_tokens: int = 16000
+    study_flash_output_tokens: int = 12000
+    study_strong_output_tokens: int = 24000
     # 用户可调; 默认给足 30 分钟(上限 MAX_STUDY_TIMEOUT_SECONDS)。
     study_timeout_seconds: int = Field(default=MAX_STUDY_TIMEOUT_SECONDS, ge=1, le=MAX_STUDY_TIMEOUT_SECONDS)
-    study_generation_workspace_limit: int = Field(default=2, ge=1, le=100)
-    study_generation_global_limit: int = Field(default=4, ge=1, le=100)
+    study_generation_workspace_limit: int = Field(default=4, ge=1, le=100)
+    study_generation_global_limit: int = Field(default=12, ge=1, le=100)
     study_generation_eval_workspace_limit: int = Field(default=6, ge=1, le=100)
-    study_generation_eval_global_limit: int = Field(default=8, ge=1, le=200)
-    study_generation_wait_seconds: float = Field(default=5, gt=0, le=30)
+    study_generation_eval_global_limit: int = Field(default=16, ge=1, le=200)
+    study_generation_wait_seconds: float = Field(default=10, gt=0, le=60)
     study_flash_context: int = 64000
     study_strong_context: int = 128000
     # Deployment-declared capabilities. Text and stream are required for chat.
@@ -120,16 +120,16 @@ class Settings(BaseSettings):
     study_project_roots: dict[str, str] = {}
     # Frozen onto each new AI scan. Streaming may keep working while the model
     # reasons, with a bounded wall-clock deadline independent of scan budgets.
-    project_scan_stage_timeout_seconds: int = Field(default=600, ge=180, le=600)
+    project_scan_stage_timeout_seconds: int = Field(default=600, ge=180, le=1200)
     # Podcast script generation: wall-clock cutoff and a guard that aborts a
     # stream which never emits a first visible token. Both are user-tunable.
-    podcast_script_timeout_seconds: int = Field(default=150, ge=30, le=600)
-    podcast_first_content_timeout_seconds: int = Field(default=90, ge=5, le=300)
+    podcast_script_timeout_seconds: int = Field(default=300, ge=30, le=900)
+    podcast_first_content_timeout_seconds: int = Field(default=180, ge=5, le=600)
     # Study chat: cap one attempt so Auto keeps a real second chance, and cut
     # a provider that never emits visible body text. The overall turn deadline
     # (study_timeout_seconds) stays the outer bound.
-    study_attempt_timeout_seconds: int = Field(default=240, ge=10, le=MAX_STUDY_TIMEOUT_SECONDS)
-    study_first_content_timeout_seconds: int = Field(default=90, ge=5, le=600)
+    study_attempt_timeout_seconds: int = Field(default=360, ge=10, le=MAX_STUDY_TIMEOUT_SECONDS)
+    study_first_content_timeout_seconds: int = Field(default=180, ge=5, le=600)
 
     # 评分引擎
     scorer_model_version: str = "rule-v1"
@@ -143,10 +143,10 @@ class Settings(BaseSettings):
     sandbox_cpus: str = "0.5"
     sandbox_pids_limit: int = Field(default=32, ge=8, le=128)
     sandbox_timeout_seconds: float = Field(default=5.0, ge=0.5, le=15.0)
-    mcp_tool_timeout_seconds: float = Field(default=8.0, ge=1.0, le=30.0)
-    mcp_circuit_failure_threshold: int = Field(default=3, ge=1, le=20)
-    mcp_circuit_recovery_seconds: float = Field(default=30.0, ge=1.0, le=300.0)
-    subagent_deep_dive_timeout_seconds: float = Field(default=20.0, ge=5.0, le=60.0)
+    mcp_tool_timeout_seconds: float = Field(default=20.0, ge=1.0, le=60.0)
+    mcp_circuit_failure_threshold: int = Field(default=5, ge=1, le=20)
+    mcp_circuit_recovery_seconds: float = Field(default=15.0, ge=1.0, le=300.0)
+    subagent_deep_dive_timeout_seconds: float = Field(default=90.0, ge=5.0, le=300.0)
 
     # RSI 100% 异步在线评判引擎 (M2/M5): 独立异构裁判配置与异常防刷三闸保险丝
     rsi_online_judge_enabled: bool = True
@@ -154,10 +154,10 @@ class Settings(BaseSettings):
     rsi_judge_model: str = ""
     rsi_judge_base_url: str = ""
     rsi_judge_api_key: str = ""
-    rsi_judge_hourly_max_calls: int = Field(default=200, ge=1, le=50000)
-    rsi_judge_daily_max_cny: float = Field(default=30.0, ge=0.1, le=5000.0)
-    rsi_judge_daily_max_tokens: int = Field(default=2_000_000, ge=10_000, le=500_000_000)
-    rsi_judge_output_limit: int = Field(default=2048, ge=256, le=8192)
+    rsi_judge_hourly_max_calls: int = Field(default=500, ge=1, le=50000)
+    rsi_judge_daily_max_cny: float = Field(default=100.0, ge=0.1, le=5000.0)
+    rsi_judge_daily_max_tokens: int = Field(default=5_000_000, ge=10_000, le=500_000_000)
+    rsi_judge_output_limit: int = Field(default=4096, ge=256, le=16384)
     rsi_judge_input_price_cny_per_million: float = Field(default=0.0, ge=0.0, le=1000.0)
     rsi_judge_output_price_cny_per_million: float = Field(default=0.0, ge=0.0, le=1000.0)
 

@@ -452,11 +452,13 @@ async def execute_study_react_turn(
         return fu_result
 
     base_react_budget = BoundedReActBudget(
-        max_rounds=5,
-        max_tool_calls=12,
-        max_total_tokens=max(12_000, min(64_000, selected.context)),
-        per_tool_timeout_seconds=8.0,
+        max_rounds=10,
+        max_tool_calls=24,
+        max_total_tokens=max(48_000, min(128_000, selected.context)),
+        per_tool_timeout_seconds=20.0,
         min_remaining_wall_seconds=3.0,
+        max_same_tool_calls_per_turn=8,
+        max_visual_schema_retries=2,
     )
     try:
         from app.ai.rsi.overrides import resolve_react_budget

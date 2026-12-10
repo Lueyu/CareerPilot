@@ -562,13 +562,18 @@ def test_b3_b9_deterministic_evaluators_honest_cap_clarify_limit_and_project_sub
     assert c1.transition == "HOLD_FOR_CLARIFICATION" and c1.clarify_count == 1
     assert "条件分支" not in c1.coach_title_zh and "确定性信号" not in c1.coach_reason_zh
 
+    from app.ai.harness.workflow.session_mode import (
+        MAX_STAGE_CLARIFICATIONS,
+        MAX_STAGE_FOLLOWUPS,
+        MAX_STAGE_HINTS,
+    )
     c2 = evaluate_mock_turn_signals(
         "请问这里的目标范围和前提约束是什么？",
         step_index=2,
         step_name="技术问答",
-        clarify_count=1,
-        hints_given=1,
-        followup_count=2,
+        clarify_count=MAX_STAGE_CLARIFICATIONS,
+        hints_given=MAX_STAGE_HINTS,
+        followup_count=MAX_STAGE_FOLLOWUPS,
     )
     assert c2.transition == "STAGE_CAP_REACHED"
     assert c2.allow_same_stage_reanswer is False
@@ -578,8 +583,8 @@ def test_b3_b9_deterministic_evaluators_honest_cap_clarify_limit_and_project_sub
         "还是不太清楚怎么做。",
         step_index=2,
         step_name="技术问答",
-        hints_given=1,
-        followup_count=2,
+        hints_given=MAX_STAGE_HINTS,
+        followup_count=MAX_STAGE_FOLLOWUPS,
     )
     assert cap_ev.transition == "STAGE_CAP_REACHED"
     assert cap_ev.badge_code == "CAP -> ADVANCE"

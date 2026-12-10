@@ -49,7 +49,7 @@ class ManageProjectsAndGithubArgs(StrictToolArgs):
     outcomes: str | None = Field(default=None, max_length=3000)
     boundaries: str | None = Field(default=None, max_length=2000)
     autopilot_enabled: bool | None = Field(default=None)
-    max_model_calls: int | None = Field(default=None, ge=1, le=50)
+    max_model_calls: int | None = Field(default=None, ge=1, le=500)
     check_interval_hours: int | None = Field(default=None, ge=1, le=720)
 
 
@@ -270,7 +270,7 @@ async def _exec_manage_projects_and_github(
         if args.autopilot_enabled is not None:
             diffs.append(build_diff_row("自动巡检深扫开关", cur.get("enabled", False), args.autopilot_enabled))
         if args.max_model_calls is not None:
-            diffs.append(build_diff_row("单次最大模型调用数", (cur.get("budget") or {}).get("max_model_calls", 12), args.max_model_calls))
+            diffs.append(build_diff_row("单次最大模型调用数", (cur.get("budget") or {}).get("max_model_calls", 120), args.max_model_calls))
         if args.check_interval_hours is not None:
             diffs.append(build_diff_row("巡检间隔(小时)", cur.get("check_interval_hours", 24), args.check_interval_hours))
         if not diffs:

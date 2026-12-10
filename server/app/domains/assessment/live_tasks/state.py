@@ -57,7 +57,7 @@ async def _lazy_run_live_exam_task(*args: Any, **kwargs: Any) -> None:
     await _run_live_exam_task(*args, **kwargs)
 
 MAX_CONCURRENT_LIVE_EXAM_TASKS = 3
-MAX_AUTO_RECOVERY_ROUNDS = 3
+MAX_AUTO_RECOVERY_ROUNDS = 5
 BATCH_SIZE = 4
 MAX_THINKING_ENTRIES = 160
 
@@ -101,8 +101,8 @@ _SUBSCRIBERS: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
 
 
 def dynamic_timeout_seconds(target_count: int) -> int:
-    """1 minute per question, minimum 120s."""
-    return max(120, int(target_count) * 60)
+    """90 seconds per question, minimum 180s."""
+    return max(180, int(target_count) * 90)
 
 
 def _utc_now() -> dt.datetime:

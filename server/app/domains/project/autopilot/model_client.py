@@ -52,7 +52,7 @@ async def _ask(task, payload, model, runtime):
     if runtime.stage_timeout is not None:
         total, io = runtime.stage_timeout, runtime.request_timeout
         if (runtime.transport_mode != 'sse-v1' or type(total) not in (int, float)
-                or not 0 < total <= 600 or not math.isfinite(total)
+                or not 0 < total <= 1200 or not math.isfinite(total)
                 or type(io) not in (int, float) or not 0 < io <= total or not math.isfinite(io)):
             raise StageError('CONFIG_CHANGED', '阶段总时限配置无效；需显式流式模式且总时限不小于网络闲置时限，未发起请求')
         stage_timeout = total
@@ -108,7 +108,7 @@ async def _ask(task, payload, model, runtime):
     is_reasoning_capable = bool(cfg.get("reasoning") or (cfg.get("capabilities") or {}).get("reasoning"))
     repair_after_truncation = "OUTPUT_TRUNCATED" in str(runtime.repair_diagnostic or "")
     effective_output_limit = (
-        max(runtime.output_reserve_tokens, 8192)
+        max(runtime.output_reserve_tokens, 16384)
         if (is_reasoning_capable or repair_after_truncation)
         else runtime.output_reserve_tokens
     )
