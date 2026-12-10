@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_workspace, require_auth
 from app.config import get_settings
 from app.db import get_session
+from app.domains.devices.service import enqueue_device_task
+from app.domains.devices.task_kinds import DeviceTaskKind
 from app.models import Exam, Workspace
 from app.platform.auth.local_credentials import AuthenticatedPrincipal
 from app.platform.runtime.capabilities import resolve_runtime_capabilities
@@ -52,6 +54,7 @@ class RunExamCodeReq(BaseModel):
     stdin: str | None = Field(default=None, max_length=16_000)
     test_cases: list[CodeTestCaseIn] | None = Field(default=None, max_length=20)
     timeout_seconds: float | None = Field(default=None, ge=0.5, le=15.0)
+    queue_if_offline: bool = False
 
 
 class SandboxVerifyReq(BaseModel):
@@ -64,6 +67,7 @@ class SandboxVerifyReq(BaseModel):
     read_only_files: dict[str, str] | None = None
     timeout_seconds: float | None = Field(default=None, ge=0.5, le=15.0)
     stdin: str | None = Field(default=None, max_length=16_000)
+    queue_if_offline: bool = False
 
 
 def _is_coding_question(eq: Any) -> bool:
@@ -96,7 +100,56 @@ def _device_required_response(message: str) -> JSONResponse:
             "device_required": True,
             "server_exec": False,
             "message": message,
-            "ui_navigate": "/settings/devices",
+            "ui_navigate": "/settings?tab=devices",
+        },
+    )
+
+
+def _device_offline_response(message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=403,
+        content={
+            "ok": False,
+            "code": "DEVICE_OFFLINE",
+            "device_required": True,
+            "device_offline": True,
+            "queue_supported": True,
+            "server_exec": False,
+            "message": message,
+            "ui_navigate": "/settings?tab=devices",
+        },
+    )
+
+
+async def _dispatch_sandbox_verify_task(
+    session: AsyncSession,
+    *,
+    ws: Workspace,
+    principal: AuthenticatedPrincipal,
+    params: dict[str, Any],
+    online: bool,
+) -> JSONResponse:
+    task = await enqueue_device_task(
+        session,
+        workspace_id=ws.id,
+        account_id=principal.account_id,
+        kind=DeviceTaskKind.SANDBOX_VERIFY_CODE,
+        params=params,
+    )
+    await session.commit()
+    return JSONResponse(
+        status_code=202,
+        content={
+            "ok": True,
+            "dispatched": online,
+            "queued": not online,
+            "device_offline": not online,
+            "status": task.status,
+            "task_id": task.id,
+            "kind": task.kind,
+            "device_id": task.device_id,
+            "transport": "device_mailbox",
+            "server_exec": False,
         },
     )
 
@@ -141,8 +194,7 @@ async def run_exam_question_code(
     principal: AuthenticatedPrincipal = Depends(require_auth),
     session: AsyncSession = Depends(get_session),
 ) -> Any:
-    """Validate coding question ownership and reject server execution unless dispatched to a paired device."""
-    del req
+    """Validate coding question ownership and dispatch to paired device sandbox via DeviceTask mailbox."""
     exam = (
         await session.execute(select(Exam).where(Exam.id == exam_id, Exam.workspace_id == ws.id))
     ).scalar_one_or_none()
@@ -165,12 +217,27 @@ async def run_exam_question_code(
         account_id=principal.account_id,
         is_demo=bool(ws.is_demo),
     )
-    if not caps.paired_devices or not caps.online_devices:
+    if not caps.paired_devices:
         return _device_required_response(
             "服务端不直接执行用户代码；请先配对并启动本地设备后，在本地 Docker 沙箱中运行。"
         )
-    return _device_required_response(
-        "请通过设备任务队列（sandbox.run）在已配对的本地设备 Docker 沙箱中执行代码。"
+    online = bool(caps.online_devices)
+    if not online and not req.queue_if_offline:
+        return _device_offline_response(
+            "已配对的本地设备当前离线，可启动本地设备 Agent 或勾选「离线排队」等待上线后执行。"
+        )
+    params = {
+        "purpose": "coding_question",
+        "language": req.language,
+        "code": req.code,
+        "test_cases": [tc.model_dump(mode="json") for tc in (req.test_cases or ())],
+        "timeout_seconds": req.timeout_seconds,
+        "stdin": req.stdin,
+        "exam_id": exam_id,
+        "order_no": order_no,
+    }
+    return await _dispatch_sandbox_verify_task(
+        session, ws=ws, principal=principal, params=params, online=online
     )
 
 
@@ -204,10 +271,24 @@ async def verify_code_sandbox(
         account_id=principal.account_id,
         is_demo=bool(ws.is_demo),
     )
-    if not caps.paired_devices or not caps.online_devices:
+    if not caps.paired_devices:
         return _device_required_response(
             "服务端不运行 Docker 代码沙箱；请配对并保持本地设备在线后在本地沙箱运行。"
         )
-    return _device_required_response(
-        "请通过设备任务队列（sandbox.run）在已配对的本地设备 Docker 沙箱中执行验证。"
+    online = bool(caps.online_devices)
+    if not online and not req.queue_if_offline:
+        return _device_offline_response(
+            "已配对的本地设备当前离线，可启动本地设备 Agent 或勾选「离线排队」等待上线后执行验证。"
+        )
+    params = {
+        "purpose": req.purpose,
+        "language": req.language,
+        "code": req.code,
+        "test_cases": [tc.model_dump(mode="json") for tc in req.test_cases],
+        "read_only_files": req.read_only_files,
+        "timeout_seconds": req.timeout_seconds,
+        "stdin": req.stdin,
+    }
+    return await _dispatch_sandbox_verify_task(
+        session, ws=ws, principal=principal, params=params, online=online
     )

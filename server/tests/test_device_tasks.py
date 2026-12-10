@@ -1,0 +1,499 @@
+"""TDD tests for Wave 3 Track W3-C: 9-kind Device Task Mailbox, pairing, BYOK sync, fencing, and offline degradation."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+from types import SimpleNamespace
+from uuid import uuid4
+
+from httpx import ASGITransport, AsyncClient
+import pytest
+import pytest_asyncio
+from sqlalchemy import delete, select
+
+from app.ai.harness.contracts import PackContract, PolicyPrincipal, RuntimeCapabilities
+from app.ai.harness.policy import PolicyEngine
+from app.config import get_settings
+from app.models import Exam, ExamQuestion, Project, ProjectCard, Question, StudyMessage, StudySession, Workspace
+from app.models.question import SOURCE_PRIVATE
+
+
+def _auth_headers(ws_slug: str) -> dict[str, str]:
+    return {"X-Workspace": ws_slug, "X-Api-Token": get_settings().api_token}
+
+
+def _uid(prefix: str) -> str:
+    return f"{prefix}-{uuid4().hex[:8]}"
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _isolated_db_and_hook(monkeypatch):
+    from app import db, main
+    from app.domains.devices.service import lookup_workspace_devices
+    from app.platform.runtime.capabilities import set_device_lookup_hook
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(db, "SessionLocal", factory)
+    monkeypatch.setattr(main, "engine", engine)
+    set_device_lookup_hook(lookup_workspace_devices)
+    try:
+        yield
+    finally:
+        await engine.dispose()
+
+
+def test_nine_task_kinds_and_strict_param_validation() -> None:
+    from pydantic import ValidationError
+
+    from app.domains.devices.task_kinds import DEVICE_TASK_KINDS, DeviceTaskKind, validate_task_params
+
+    assert len(DEVICE_TASK_KINDS) == 9
+    expected = {
+        "project.scan",
+        "project.refresh_card",
+        "project.deep_dive",
+        "project.git_digest",
+        "sandbox.verify_code",
+        "sandbox.run_repo_tests",
+        "profile.pull",
+        "source.import_url",
+        "knowledge.search",
+    }
+    assert {k.value for k in DeviceTaskKind} == expected
+
+    # Valid params pass across all 9 kinds
+    assert validate_task_params("project.scan", {"repo": "my-repo"})["repo"] == "my-repo"
+    assert validate_task_params("project.refresh_card", {"repo": "my-repo", "phase": "deep"})["phase"] == "deep"
+    assert validate_task_params("project.deep_dive", {"repo": "my-repo", "question": "trace retry"})["repo"] == "my-repo"
+    assert validate_task_params("project.git_digest", {"repo": "my-repo"})["repo"] == "my-repo"
+    assert validate_task_params("sandbox.verify_code", {"code": "print(1)", "language": "python"})["language"] == "python"
+    assert validate_task_params("sandbox.run_repo_tests", {"repo": "my-repo", "command_key": "unit"})["command_key"] == "unit"
+    assert validate_task_params("profile.pull", {"paths": ["agent.md"]})["paths"] == ["agent.md"]
+    assert validate_task_params("source.import_url", {"url": "https://github.com/org/repo"})["url"].startswith("https://")
+    assert validate_task_params("knowledge.search", {"query": "retriever", "repo": "my-repo"})["query"] == "retriever"
+
+    # Reject unknown kind, traversal, extra arbitrary fields, file:// / ext:: URLs, arbitrary argv
+    with pytest.raises((ValueError, ValidationError)):
+        validate_task_params("shell.exec", {"cmd": "rm -rf /"})
+    with pytest.raises((ValueError, ValidationError)):
+        validate_task_params("project.scan", {"repo": "../etc/passwd"})
+    with pytest.raises((ValueError, ValidationError)):
+        validate_task_params("sandbox.run_repo_tests", {"repo": "my-repo", "command_key": "unit", "argv": ["sh", "-c", "id"]})
+    with pytest.raises((ValueError, ValidationError)):
+        validate_task_params("source.import_url", {"url": "file:///etc/passwd"})
+    with pytest.raises((ValueError, ValidationError)):
+        validate_task_params("source.import_url", {"url": "ext::sh -c id"})
+
+
+@pytest.mark.asyncio
+async def test_pairing_scopes_card_import_revocation_and_byok_handoff(
+    db_session, test_workspace, enrolled_default_owner, secrets_key
+) -> None:
+    from app.ai.llm.model_registry import save_llm_registry
+    from app.main import app
+    from app.models.device import Device
+
+    # Seed workspace BYOK key (Plan C source)
+    await save_llm_registry(
+        {
+            "version": 2,
+            "default_model_id": "deepseek::deepseek-chat",
+            "fast_model_id": "deepseek::deepseek-chat",
+            "providers": [
+                {
+                    "id": "deepseek",
+                    "provider": "deepseek",
+                    "name": "DeepSeek",
+                    "base_url": "https://api.deepseek.com/v1",
+                    "api_key": "sk-byok-workspace-test-secret-123456",
+                    "models": [{"id": "deepseek::deepseek-chat", "model": "deepseek-chat", "enabled": True}],
+                }
+            ],
+        },
+        workspace_id=test_workspace.id,
+        session=db_session,
+        commit=True,
+    )
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers=_auth_headers(test_workspace.slug),
+    ) as client:
+        # 1. Start pairing WITH byok_sync_consented=True -> 6-digit code
+        r_start = await client.post("/api/v1/devices/pair/start", json={"byok_sync_consented": True})
+        assert r_start.status_code == 200, r_start.text
+        pair_data = r_start.json()
+        code = pair_data["pairing_code"]
+        assert len(code) == 6 and code.isdigit()
+
+        # 2. Complete pairing (unauthenticated user session, uses 6-digit pairing code)
+        r_comp = await client.post(
+            "/api/v1/devices/pair/complete",
+            json={
+                "code": code,
+                "device_name": "MacBook-Pro",
+                "capabilities": ["codekit", "docker", "git", "rg"],
+                "repos": [{"alias": "rag-demo", "repo_url": "https://github.com/acme/rag-demo"}],
+            },
+        )
+        assert r_comp.status_code == 200, r_comp.text
+        dev_info = r_comp.json()
+        dev_token = dev_info["device_token"]
+        dev_id = dev_info["device_id"]
+        assert dev_token.startswith("ib_dev_")
+        assert set(dev_info["scopes"]) >= {"tasks:pull", "tasks:report", "cards:write", "profile:write", "byok:read"}
+
+        # Reusing consumed 6-digit code must fail
+        r_reuse = await client.post(
+            "/api/v1/devices/pair/complete",
+            json={"code": code, "device_name": "EvilBox", "capabilities": []},
+        )
+        assert r_reuse.status_code in {400, 403, 404, 410}
+
+        # 3. Device token fetches BYOK bundle (Plan C)
+        dev_headers = {"Authorization": f"Bearer {dev_token}"}
+        r_byok = await client.get("/api/v1/devices/byok", headers=dev_headers)
+        assert r_byok.status_code == 200, r_byok.text
+        byok_body = r_byok.json()
+        assert byok_body["sync_enabled"] is True
+        assert byok_body["providers"][0]["api_key"] == "sk-byok-workspace-test-secret-123456"
+
+        # 4. Device token can push ProjectCard v1 via `cards:write` scope
+        card_payload = {
+            "card_id": "card-w3c-01",
+            "schema_version": "project-card.v1",
+            "phase": "fast",
+            "generated_at": "2026-12-10T12:00:00Z",
+            "repo": {"name": "rag-demo", "commit_sha": "c" * 40, "branch": "main", "languages": ["python"], "file_count": 3, "symbol_count": 5},
+            "summary": "Device pushed fast card.",
+            "modules": [],
+            "decisions": [],
+            "weak_points": [],
+            "coverage": {"dimensions": [], "score": 0.5, "gaps": []},
+            "answerability": {"question_count": 1, "answerable_count": 1, "rate": 1.0, "target_rate": 0.9, "passed": True, "gaps": []},
+            "authorship": {"available": False, "total_commits": 0, "matching_commits": 0, "commit_share": 0.0, "primary_paths": [], "contributors": [], "provenance": "repository_observation"},
+            "risks": [],
+            "redaction_report": {"secrets_redacted_count": 0, "patterns_matched": [], "excerpts_included": False, "max_excerpt_lines": 0, "byte_size": 512},
+            "provenance": "repository_observation",
+        }
+        r_card = await client.post("/api/v1/project-cards/import", headers=dev_headers, json=card_payload)
+        assert r_card.status_code == 200, r_card.text
+        imported_card = await db_session.scalar(select(ProjectCard).where(ProjectCard.card_id == "card-w3c-01"))
+        assert imported_card is not None and imported_card.device_id == dev_id
+
+        # 5. Revoke device -> immediately invalidates token & clears BYOK consent
+        r_rev = await client.post(f"/api/v1/devices/{dev_id}/revoke")
+        assert r_rev.status_code == 200, r_rev.text
+        assert r_rev.json()["revoked_at"] is not None
+        assert r_rev.json()["byok_sync_consented"] is False
+
+        r_byok_after = await client.get("/api/v1/devices/byok", headers=dev_headers)
+        assert r_byok_after.status_code == 403
+        r_poll_after = await client.get("/api/v1/devices/tasks/next?wait=0", headers=dev_headers)
+        assert r_poll_after.status_code == 403
+        r_card_after = await client.post("/api/v1/project-cards/import", headers=dev_headers, json=card_payload)
+        assert r_card_after.status_code == 403
+
+        # 6. Pairing without BYOK consent must NOT grant `byok:read`
+        r_start_no = await client.post("/api/v1/devices/pair/start", json={"byok_sync_consented": False})
+        code_no = r_start_no.json()["pairing_code"]
+        r_comp_no = await client.post(
+            "/api/v1/devices/pair/complete",
+            json={"code": code_no, "device_name": "Linux-Box", "capabilities": ["codekit"]},
+        )
+        assert r_comp_no.status_code == 200
+        tok_no = r_comp_no.json()["device_token"]
+        assert "byok:read" not in r_comp_no.json()["scopes"]
+        r_byok_denied = await client.get("/api/v1/devices/byok", headers={"Authorization": f"Bearer {tok_no}"})
+        assert r_byok_denied.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_mailbox_lease_fencing_ttl_expiry_secret_scrub_and_multi_device_routing(
+    db_session, test_workspace, enrolled_default_owner
+) -> None:
+    from app.domains.devices.service import expire_stale_tasks
+    from app.main import app
+    from app.models.device import Device, DeviceTask
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers=_auth_headers(test_workspace.slug),
+    ) as client:
+        # Pair Device A (repo-a) and Device B (repo-b)
+        c_a = (await client.post("/api/v1/devices/pair/start", json={})).json()["pairing_code"]
+        dev_a = (
+            await client.post(
+                "/api/v1/devices/pair/complete",
+                json={"code": c_a, "device_name": "DevA", "capabilities": ["codekit"], "repos": [{"alias": "repo-a"}]},
+            )
+        ).json()
+        c_b = (await client.post("/api/v1/devices/pair/start", json={})).json()["pairing_code"]
+        dev_b = (
+            await client.post(
+                "/api/v1/devices/pair/complete",
+                json={"code": c_b, "device_name": "DevB", "capabilities": ["codekit"], "repos": [{"alias": "repo-b"}]},
+            )
+        ).json()
+
+        hdr_a = {"Authorization": f"Bearer {dev_a['device_token']}"}
+        hdr_b = {"Authorization": f"Bearer {dev_b['device_token']}"}
+
+        # Multi-device routing: task for repo-b MUST route to DevB, so DevA polling gets None
+        r_enq = await client.post(
+            "/api/v1/devices/tasks",
+            json={"kind": "project.git_digest", "params": {"repo": "repo-b"}},
+        )
+        assert r_enq.status_code == 200, r_enq.text
+        task_b = r_enq.json()
+        assert task_b["device_id"] == dev_b["device_id"]
+
+        r_poll_a = await client.get("/api/v1/devices/tasks/next?wait=0", headers=hdr_a)
+        assert r_poll_a.status_code == 200 and r_poll_a.json()["task"] is None
+
+        r_poll_b = await client.get("/api/v1/devices/tasks/next?wait=0", headers=hdr_b)
+        assert r_poll_b.status_code == 200
+        claimed = r_poll_b.json()["task"]
+        assert claimed is not None and claimed["id"] == task_b["id"]
+        assert claimed["fencing_token"] == 1
+        assert claimed["attempt"] == 1
+        lease_tok_1 = claimed["lease_token"]
+
+        # Progress heartbeat (awaiting_user_auth with device flow code)
+        r_prog = await client.post(
+            f"/api/v1/devices/tasks/{claimed['id']}/progress",
+            headers=hdr_b,
+            json={
+                "lease_token": lease_tok_1,
+                "fencing_token": 1,
+                "status": "awaiting_user_auth",
+                "progress": {"verification_uri": "https://github.com/login/device", "user_code": "ABCD-1234"},
+            },
+        )
+        assert r_prog.status_code == 200, r_prog.text
+        assert r_prog.json()["status"] == "awaiting_user_auth"
+
+        # Simulate expired 10m lease -> reclaimed with incremented fencing_token=2 & attempt=2
+        row_b = await db_session.get(DeviceTask, claimed["id"])
+        assert row_b is not None
+        row_b.lease_until = datetime.now(timezone.utc) - timedelta(seconds=10)
+        await db_session.commit()
+
+        r_reclaim = await client.get("/api/v1/devices/tasks/next?wait=0", headers=hdr_b)
+        claimed2 = r_reclaim.json()["task"]
+        assert claimed2 is not None and claimed2["fencing_token"] == 2 and claimed2["attempt"] == 2
+        lease_tok_2 = claimed2["lease_token"]
+
+        # Old fencing_token=1 MUST fail with 409 conflict
+        r_stale = await client.post(
+            f"/api/v1/devices/tasks/{claimed['id']}/complete",
+            headers=hdr_b,
+            json={"lease_token": lease_tok_1, "fencing_token": 1, "result": {"latest_sha": "abc", "summary": "ok"}},
+        )
+        assert r_stale.status_code == 409
+
+        # Valid complete MUST scrub accidental raw secrets via scrub_chat_secrets
+        leaked_secret = "sk-proj-testsecretkey1234567890abcdef"
+        r_done = await client.post(
+            f"/api/v1/devices/tasks/{claimed['id']}/complete",
+            headers=hdr_b,
+            json={
+                "lease_token": lease_tok_2,
+                "fencing_token": 2,
+                "result": {"latest_sha": "abc123", "summary": f"Changed auth using {leaked_secret}"},
+            },
+        )
+        assert r_done.status_code == 200, r_done.text
+        done_body = r_done.json()
+        assert done_body["status"] == "done"
+        assert leaked_secret not in json.dumps(done_body)
+        assert "[REDACTED_SECRET:" in json.dumps(done_body["result"])
+
+        # 24h TTL expiration sweep marks queued tasks past expires_at as expired
+        r_enq_ttl = await client.post(
+            "/api/v1/devices/tasks",
+            json={"kind": "project.scan", "params": {"repo": "repo-a"}},
+        )
+        ttl_id = r_enq_ttl.json()["id"]
+        ttl_row = await db_session.get(DeviceTask, ttl_id)
+        assert ttl_row is not None
+        ttl_row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        await db_session.commit()
+
+        await expire_stale_tasks(db_session)
+        await db_session.commit()
+        await db_session.refresh(ttl_row)
+        assert ttl_row.status == "expired"
+
+
+@pytest.mark.asyncio
+async def test_devices_plugin_policy_engine_and_authored_sync(
+    db_session, test_workspace, enrolled_default_owner
+) -> None:
+    from app.entrypoints import capability_plugins
+    from app.main import app
+
+    reg = capability_plugins.bootstrap_all_plugins(reset=True)
+    res_kind = reg.resources.get("device_task")
+    assert res_kind is not None
+    assert "create" in res_kind.ops and "cancel" in res_kind.ops
+
+    engine = PolicyEngine()
+    web_p = PolicyPrincipal(channel="web", is_owner=False, is_demo=False)
+    cli_p = PolicyPrincipal(channel="cli", is_owner=False, is_demo=False)
+    demo_p = PolicyPrincipal(channel="web", is_owner=False, is_demo=True)
+    rt = RuntimeCapabilities(paired_devices=("1",), online_devices=("1",), device_capabilities=frozenset({"codekit", "docker"}))
+
+    # Demo workspace blocked
+    d_demo = engine.decide(demo_p, rt, None, (res_kind, res_kind.ops["create"]), {"kind": "project.scan", "params": {"repo": "a"}})
+    assert d_demo.kind == "deny" and d_demo.reason_code == "DEMO_READ_ONLY"
+
+    # sandbox.run_repo_tests / profile.pull are T2 -> HITL on web, non-approvable on non-web
+    d_t2_cli = engine.decide(cli_p, rt, None, (res_kind, res_kind.ops["create"]), {"kind": "sandbox.run_repo_tests", "params": {"repo": "a", "command_key": "unit"}})
+    assert d_t2_cli.kind == "hitl" and d_t2_cli.risk_tier == "T2" and d_t2_cli.can_approve is False
+    d_t2_web = engine.decide(web_p, rt, None, (res_kind, res_kind.ops["create"]), {"kind": "profile.pull", "params": {}})
+    assert d_t2_web.kind == "hitl" and d_t2_web.can_approve is True
+
+    # Authored sync API (/api/v1/authored) w/ profile:write device token, base_version conflict, & secret guard
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers=_auth_headers(test_workspace.slug),
+    ) as client:
+        code = (await client.post("/api/v1/devices/pair/start", json={})).json()["pairing_code"]
+        dev_tok = (
+            await client.post(
+                "/api/v1/devices/pair/complete",
+                json={"code": code, "device_name": "SyncDev", "capabilities": ["codekit"]},
+            )
+        ).json()["device_token"]
+        hdr = {"Authorization": f"Bearer {dev_tok}"}
+
+        r_put1 = await client.put("/api/v1/authored/agent.md", headers=hdr, json={"content": "# Agent\nBe concise.", "base_version": 0})
+        assert r_put1.status_code == 200, r_put1.text
+        assert r_put1.json()["version"] == 1
+
+        # Stale base_version -> 409 conflict
+        r_conflict = await client.put("/api/v1/authored/agent.md", headers=hdr, json={"content": "# Agent\nEdit", "base_version": 0})
+        assert r_conflict.status_code == 409
+
+        # Raw secret rejected
+        r_secret = await client.put(
+            "/api/v1/authored/agent.md",
+            headers=hdr,
+            json={"content": "api_key=sk-proj-secret1234567890abcdefgh", "base_version": 1},
+        )
+        assert r_secret.status_code == 422
+
+        r_list = await client.get("/api/v1/authored", headers=hdr)
+        assert r_list.status_code == 200 and any(it["path"] == "agent.md" for it in r_list.json()["items"])
+        r_get = await client.get("/api/v1/authored/agent.md", headers=hdr)
+        assert r_get.status_code == 200 and r_get.json()["version"] == 1
+
+
+@pytest.mark.asyncio
+async def test_offline_degradation_across_turn_loader_code_bridge_and_sandbox(
+    db_session, test_workspace, enrolled_default_owner
+) -> None:
+    from app.domains.project.code_bridge import ProjectCodeSourceBridge
+    from app.domains.study.chat import prompt_composer, turn_loader
+    from app.main import app
+    from app.models.device import Device, DeviceTask
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers=_auth_headers(test_workspace.slug),
+    ) as client:
+        code = (await client.post("/api/v1/devices/pair/start", json={})).json()["pairing_code"]
+        dev = (
+            await client.post(
+                "/api/v1/devices/pair/complete",
+                json={"code": code, "device_name": "ThinkPad", "capabilities": ["codekit", "docker"], "repos": [{"alias": "demo"}]},
+            )
+        ).json()
+        dev_row = await db_session.get(Device, dev["device_id"])
+        assert dev_row is not None
+
+        # 1. Online device dispatches /sandbox/verify to DeviceTask(sandbox.verify_code)
+        r_verify_on = await client.post("/api/v1/sandbox/verify", json={"purpose": "snippet_verify", "code": "print(123)"})
+        assert r_verify_on.status_code in {200, 202}, r_verify_on.text
+        v_body = r_verify_on.json()
+        assert v_body["kind"] == "sandbox.verify_code" and v_body["task_id"]
+
+        # CodeSourceBridge routes online device via knowledge.search task
+        bridge = ProjectCodeSourceBridge()
+        ctx = SimpleNamespace(workspace_id=test_workspace.id, session_id=None, project_id=None, account_id=None)
+        cb_on = await bridge.search_text(db_session, ctx, repo="demo", query="main")
+        assert cb_on["ok"] is True and cb_on["transport"] == "device_mailbox" and cb_on["task_id"]
+
+        # 2. Mark device offline (>60s ago)
+        dev_row.last_seen_at = datetime.now(timezone.utc) - timedelta(seconds=180)
+        await db_session.commit()
+
+        # /sandbox/verify -> 403 DEVICE_OFFLINE (and queue_if_offline=True queues task)
+        r_verify_off = await client.post("/api/v1/sandbox/verify", json={"purpose": "snippet_verify", "code": "print(123)"})
+        assert r_verify_off.status_code == 403
+        assert r_verify_off.json()["code"] == "DEVICE_OFFLINE"
+        assert r_verify_off.json()["queue_supported"] is True
+
+        r_verify_q = await client.post(
+            "/api/v1/sandbox/verify",
+            json={"purpose": "snippet_verify", "code": "print(123)", "queue_if_offline": True},
+        )
+        assert r_verify_q.status_code == 202 and r_verify_q.json()["queued"] is True
+
+        # CodeSourceBridge offline -> structured DEVICE_OFFLINE + queue option
+        cb_off = await bridge.list_tree(db_session, ctx, repo="demo")
+        assert cb_off["ok"] is False and cb_off["error_code"] == "DEVICE_OFFLINE" and cb_off["queue_supported"] is True
+
+        # turn_loader + prompt_composer inject offline status into dynamic tail ONLY (stable prefix untouched!)
+        sess = StudySession(
+            workspace_id=test_workspace.id,
+            title="Offline check",
+            context={"topic": "请帮我看下项目代码"},
+        )
+        db_session.add(sess)
+        await db_session.flush()
+        u_msg = StudyMessage(session_id=sess.id, role="user", action="explain", content="请帮我看下项目代码", request_id=_uid("u"), status="completed")
+        a_msg = StudyMessage(
+            session_id=sess.id,
+            role="assistant",
+            action="explain",
+            content="",
+            request_id=_uid("a"),
+            status="generating",
+            attempt=1,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        )
+        db_session.add_all([u_msg, a_msg])
+        await db_session.commit()
+
+        coach_off: dict = {}
+        trace_off: dict = {"calls": [], "latency": {}}
+        turn_off = await turn_loader._load_turn(db_session, a_msg.id, 1, coach_off, trace_off)
+        assert turn_off is not None
+        assert len(turn_off["paired_devices"]) >= 1
+        assert turn_off["online_devices"] == ()
+        assert turn_off["queued_device_tasks_count"] >= 1
+        prompt_composer._compose_request(turn_off, trace_off, "zh-CN")
+        prefix_off = turn_off["instruction"]
+        tail_off = turn_off["request_data"]
+        assert tail_off["device_status"]["online"] is False
+        assert "device_status_notice" in tail_off.get("turn_directives", {})
+
+        # Bring device back online -> prefix MUST remain byte-identical, tail updates cleanly!
+        dev_row.last_seen_at = datetime.now(timezone.utc)
+        await db_session.commit()
+        coach_on: dict = {}
+        trace_on: dict = {"calls": [], "latency": {}}
+        turn_on = await turn_loader._load_turn(db_session, a_msg.id, 1, coach_on, trace_on)
+        assert turn_on is not None and len(turn_on["online_devices"]) >= 1
+        prompt_composer._compose_request(turn_on, trace_on, "zh-CN")
+        assert turn_on["instruction"] == prefix_off
+        assert turn_on["request_data"]["device_status"]["online"] is True

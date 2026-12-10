@@ -3,15 +3,20 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 import os
 from typing import Any, Literal
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.models.device import Device
 from app.platform.runtime.profile import DeploymentProfile, ObjectStoreBackend, SecurityTier, get_profile_defaults
 from app.platform.runtime.spend_fuse import SpendFuseStatus, get_spend_fuse_status
 from app.platform.runtime.storage_quota import get_workspace_storage_quota
+
+DEVICE_ONLINE_WINDOW_SECONDS = 60
 
 WriteMode = Literal["normal", "readonly"]
 DeviceLookupResult = (
@@ -23,7 +28,58 @@ DeviceLookupHook = Callable[
     Awaitable[DeviceLookupResult],
 ]
 
-_DEVICE_LOOKUP_HOOK: DeviceLookupHook | None = None
+async def default_device_lookup_hook(
+    session: AsyncSession | None,
+    workspace_id: int | None,
+    account_id: int | None,
+) -> dict[str, Any]:
+    """Query active Device rows (`revoked_at IS NULL`) without crossing into domains layer."""
+    if session is None or not hasattr(session, "scalars") or (workspace_id is None and account_id is None):
+        return {"paired_devices": (), "online_devices": (), "device_capabilities": frozenset(), "devices": []}
+
+    stmt = select(Device).where(Device.revoked_at.is_(None))
+    if workspace_id is not None:
+        stmt = stmt.where(Device.workspace_id == workspace_id)
+    elif account_id is not None:
+        stmt = stmt.where(Device.account_id == account_id)
+
+    rows = (await session.scalars(stmt.order_by(Device.id.asc()))).all()
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(seconds=DEVICE_ONLINE_WINDOW_SECONDS)
+    paired = tuple(str(d.id) for d in rows)
+    online_ids: list[str] = []
+    dev_views: list[dict[str, Any]] = []
+    online_caps: set[str] = set()
+    all_caps: set[str] = set()
+    for d in rows:
+        seen = d.last_seen_at
+        if seen is not None and seen.tzinfo is None:
+            seen = seen.replace(tzinfo=timezone.utc)
+        is_online = bool(seen is not None and seen >= cutoff)
+        caps_list = [str(c) for c in (d.capabilities_json or ()) if c]
+        all_caps.update(caps_list)
+        if is_online:
+            online_ids.append(str(d.id))
+            online_caps.update(caps_list)
+        dev_views.append(
+            {
+                "id": d.id,
+                "name": d.name,
+                "online": is_online,
+                "last_seen_at": d.last_seen_at.isoformat() if d.last_seen_at else None,
+                "capabilities": caps_list,
+                "repos": list(d.repos_json or ()),
+            }
+        )
+    return {
+        "paired_devices": paired,
+        "online_devices": tuple(online_ids),
+        "device_capabilities": frozenset(online_caps if online_ids else all_caps),
+        "devices": dev_views,
+    }
+
+
+_DEVICE_LOOKUP_HOOK: DeviceLookupHook | None = default_device_lookup_hook
 
 
 def set_device_lookup_hook(hook: DeviceLookupHook | None) -> None:
@@ -176,10 +232,12 @@ async def resolve_runtime_capabilities(
 
 
 __all__ = [
+    "DEVICE_ONLINE_WINDOW_SECONDS",
     "DeviceLookupHook",
     "DeviceLookupResult",
     "RuntimeCapabilities",
     "WriteMode",
+    "default_device_lookup_hook",
     "get_device_lookup_hook",
     "resolve_runtime_capabilities",
     "set_device_lookup_hook",

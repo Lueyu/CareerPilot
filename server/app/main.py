@@ -27,6 +27,7 @@ from app.api.v1 import (
     config_actions,
     curation,
     dashboard,
+    devices,
     evolution,
     exams,
     feedback,
@@ -76,9 +77,11 @@ from app.ai.rag.knowledge_indexer import (
 from app.ai.telemetry.http_middleware import RequestContextMiddleware, configure_logging
 from app.domains.assessment.live_tasks import recover_interrupted as recover_live_exam_tasks
 from app.domains.assessment.live_tasks import shutdown_active_tasks as shutdown_live_exam_tasks
+from app.domains.devices.service import lookup_workspace_devices
 from app.domains.podcast.jobs import run_worker as run_podcast_worker
 from app.domains.study.chat import recover_interrupted as recover_study_chat
 from app.domains.study.chat import shutdown_active_generations
+from app.platform.runtime.capabilities import set_device_lookup_hook
 from app.platform.runtime.readiness import readiness_response
 from app.platform.runtime.recovery_control import RecoveryBlocked, require_normal
 from app.platform.security.outbound import close_model_clients
@@ -109,6 +112,7 @@ async def lifespan(app: FastAPI):
     rsi_override_refresher = None
     rag_warmup_task = None
     try:
+        set_device_lookup_hook(lookup_workspace_devices)
         get_settings().require_secure_personal_startup()
         # 模型定义用于启动建表；部署入口也会执行 migrations/*.sql。
         async with engine.begin() as conn:
@@ -241,7 +245,9 @@ app.include_router(feedback_snapshot.router, prefix="/api/v1")
 app.include_router(trajectories.router, prefix="/api/v1")
 app.include_router(sandbox.router, prefix="/api/v1")
 app.include_router(runtime.router, prefix="/api/v1")
+app.include_router(devices.router, prefix="/api/v1")
 app.include_router(metrics_api.router)
+set_device_lookup_hook(lookup_workspace_devices)
 
 
 @app.get("/healthz")

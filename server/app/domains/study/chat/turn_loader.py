@@ -320,13 +320,18 @@ async def _load_turn(session, message_id, attempt, coach, trace):
         or getattr(rt_settings, "searxng_base_url", "")
         or sess_ctx.get("web_search_enabled")
     )
-    paired_devices = tuple(str(d) for d in (sess_ctx.get("paired_devices") or []) if d)
+    from app.domains.devices.service import load_turn_device_context
+
     has_ephemeral_code_upload = bool(sess_ctx.get("ephemeral_code_upload") or sess_ctx.get("authorized_folder"))
     session_write_mode = "readonly" if (sess_ctx.get("write_mode") == "readonly" or sess_ctx.get("session_write_mode") == "readonly") else "normal"
     ws_row = await session.get(Workspace, row.workspace_id)
     ws_prefs = ws_row.preferences if ws_row is not None and isinstance(ws_row.preferences, dict) else {}
     mem_prefs = ws_prefs.get("memory") if isinstance(ws_prefs.get("memory"), dict) else {}
     is_demo_ws = bool((ws_row.is_demo if ws_row is not None else False) or sess_ctx.get("is_demo", False))
+    principal_meta = coach.get("_principal") if isinstance(coach.get("_principal"), dict) else {}
+    dev_ctx = await load_turn_device_context(
+        session, workspace_id=row.workspace_id, account_id=principal_meta.get("account_id"), is_demo=is_demo_ws, sess_ctx=sess_ctx
+    )
     settings_values = {
         "memory.edit_approval": str(mem_prefs.get("edit_approval") or "required").strip().lower(),
         "session.write_mode": session_write_mode,
@@ -342,9 +347,8 @@ async def _load_turn(session, message_id, attempt, coach, trace):
             "sources": sources, "coach": coach, "report_evidence": report_evidence,
             "hybrid_decision": hybrid_decision, "effective_agent_role": effective_role,
             "authored_agent_md": str(authored_agent_md or ""), "authored_agent_md_to_pin": authored_agent_md_to_pin,
-            "web_search_enabled": web_search_enabled, "paired_devices": paired_devices,
-            "has_ephemeral_code_upload": has_ephemeral_code_upload, "session_write_mode": session_write_mode,
-            "settings_values": settings_values, "is_demo": is_demo_ws}
+            "web_search_enabled": web_search_enabled, "has_ephemeral_code_upload": has_ephemeral_code_upload,
+            "session_write_mode": session_write_mode, "settings_values": settings_values, "is_demo": is_demo_ws, **dev_ctx}
 
 
 from app.domains.study.chat.turn_memory import (

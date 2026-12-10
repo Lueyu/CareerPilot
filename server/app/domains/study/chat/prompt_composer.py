@@ -436,6 +436,30 @@ def _compose_request(turn: dict[str, Any], trace: dict[str, Any], language: Loca
             "or guide them to share a URL, pasted text, or upload in `/library/projects`."
         )
 
+    paired_devices = tuple(turn.get("paired_devices") or ())
+    if paired_devices:
+        online_devices = turn.get("online_devices")
+        is_dev_online = bool(online_devices) if online_devices is not None else False
+        dev_caps = sorted(str(c) for c in (turn.get("device_capabilities") or ()) if c)
+        queued_cnt = int(turn.get("queued_device_tasks_count") or 0)
+        request_data["device_status"] = {
+            "paired_count": len(paired_devices),
+            "online_count": len(online_devices or ()),
+            "online": is_dev_online,
+            "capabilities": dev_caps,
+            "queued_tasks_count": queued_cnt,
+        }
+        if not is_dev_online:
+            turn_directives["device_status_notice"] = (
+                f"Paired local devices are OFFLINE (paired={len(paired_devices)}, queued_tasks={queued_cnt}). "
+                "Local code/sandbox tools will return DEVICE_OFFLINE; offer to queue a task with "
+                "`propose_resource_change(kind='device_task', op='create', params=...)` or ask the user to start `interviewbuddy agent`."
+            )
+        else:
+            turn_directives["device_status_notice"] = (
+                f"Paired local device ONLINE (online={len(online_devices or ())}, capabilities={dev_caps}, queued_tasks={queued_cnt})."
+            )
+
     if turn_directives:
         request_data["turn_directives"] = turn_directives
 
