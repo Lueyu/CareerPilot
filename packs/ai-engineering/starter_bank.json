@@ -1,0 +1,443 @@
+{
+  "version": "1.0.0",
+  "questions": [
+    {
+      "code": "AIE-AG-01",
+      "track": "ai_agent",
+      "level": "senior",
+      "format": "open",
+      "title": "Agent Harness 通用工具面与 Prefix KV Cache 协同设计",
+      "prompt": "某智能体平台早期采用「按每轮正则意图路由动态增删工具 Schema + 将完整技能文档全量注入 System Prompt」的方案，导致复杂表达漏召回且 Prefix KV Cache 命中率极低。请设计一套兼顾通用性与低 TTFT 的 Agent Harness 架构：说明会话级恒定工具面（Mask, don't remove）、渐进式技能披露（Progressive Disclosure）、以及独立于 Prompt 之外的策略边界（PolicyEngine）应如何协同，以及为何不继续沿用每轮条件挂载工具。",
+      "skill_key": "agent_orchestration",
+      "tags": [
+        "agent-harness",
+        "prefix-cache",
+        "policy-engine",
+        "toolset-composer"
+      ],
+      "answer_outline": "1. 工具面与前缀稳定性：将「名词×动词」爆炸收敛为少量通用只读/提案原语，ToolsetComposer 仅在会话创建时按（环境能力 × Pack 白名单 × 身份）静态裁剪并锁定 SHA-256 指纹，会话内 tools 数组与 System Prompt 稳定前缀（核心规则 + Pack 指令 + 一行式技能索引）保持字节级恒定，动态上下文（工作流状态、RAG 召回、已加载技能正文）统一放到消息尾部。\n2. 渐进披露：前端与系统前缀仅放 `name + 一句话描述` 索引，模型按需调用 `load_skill(name)` 或 `describe_capabilities` 获取完整指令与 Schema；工具参数校验失败返回 `{error_code, expected_schema, suggestions}` 供同轮自纠。\n3. 策略层兜安全：把权限与副作用防线从工具显隐下沉到统一 `PolicyEngine.decide(principal, runtime, pack, target, op_risk)`（T0 只读放行、T1 写带审计与可撤销、T2 Web HITL Diff 审批、T3 强确认短语、只读/Demo/熔断硬拒绝），防止模型绕过或提示词注入误触发写库。",
+      "followups": [
+        {
+          "question": "如果把会话内工具数从每轮平均 4 个增加到恒定 18 个，输入 Token 增加是否会得不偿失？如何用线上指标证明 Prefix Cache 收益覆盖开销？",
+          "answer": "需在相同业务基准集上对比每轮工具 Schema 新增 Token 与 Prefix Cache 命中后 `cached_tokens` 折算成本及 TTFT P95：18 个精简 Schema 约 1.5k–2.5k Token，在多轮 ReAct（3–8 步/轮）中首轮写入 KV 后后续轮次以极低缓存读取单价复用；若逐轮插拔，哪怕只变动 1 个工具位置，后面的工具列表和对话前缀也会在首次变化点失效重算，导致多轮总算力与 TTFT 显著恶化。"
+        },
+        {
+          "question": "如果会话中途设备断线或用户说「这一轮别写库」，如何在不破坏会话工具面恒定性的前提下拦截执行？",
+          "answer": "绝不从 `tools` 数组中删除写工具或设备工具（否则当轮立即击穿 Prefix Cache）。应通过会话设置或运行时状态标记（如 `session.write_mode=readonly` 或 `device_online=false`），由 `PolicyEngine` 或执行网关返回结构化拒绝（`READONLY_SESSION` / `DEVICE_OFFLINE` + 排队或提示），保持工具 Schema 字节恒定。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】主张按每轮用户意图正则或分类器动态增删工具 Schema，或未能指出工具列表变化会击穿 Prefix KV Cache 时，架构分上限 2/5。",
+        "【Fail-Closed 门禁】未将写操作拦截与审批收口至独立 PolicyEngine（仅依赖 System Prompt 约束模型不越权写库）时，安全边界上限 1/5。",
+        "需完整覆盖渐进披露（索引前缀 + 按需 `load_skill`/自省）与结构化错误自纠机制，并与固定工作流方案做代价对比。"
+      ]
+    },
+    {
+      "code": "AIE-AG-02",
+      "track": "ai_agent",
+      "level": "senior",
+      "format": "code",
+      "title": "实现带指纹防环与预算熔断的 Bounded ReAct 控制器",
+      "prompt": "请使用 Python 实现一个受限 ReAct 运行守卫 `BoundedReActGuard`，用于约束单轮 Agent 工具循环。\n要求：\n1. 初始化接收 `max_rounds: int`、`max_tokens: int` 与 `max_repeat_calls: int = 2`；\n2. 提供 `before_step(round_idx: int, used_tokens: int) -> str | None`，若超轮次返回 `'max_rounds'`、若超预算返回 `'budget_exhausted'`，否则返回 `None`；\n3. 提供 `record_tool_call(tool_name: str, args: dict) -> str | None`，对 `args` 做键序无关的规范化（canonical JSON）哈希；若**连续相同** `(tool_name, args_hash)` 达到 `max_repeat_calls` 次则返回 `'cycle_detected'`，若参数已变化则重置连续计数；\n4. 写入类动作只允许返回挂起状态 `pending_hitl` 并终止自动续跑，不得在循环内静默重复执行写操作。",
+      "skill_key": "agent_orchestration",
+      "tags": [
+        "react",
+        "cycle-detection",
+        "code",
+        "guardrails"
+      ],
+      "answer_outline": "```python\nimport hashlib, json\nfrom typing import Any\n\nclass BoundedReActGuard:\n    def __init__(self, max_rounds: int, max_tokens: int, max_repeat_calls: int = 2) -> None:\n        if max_rounds <= 0 or max_tokens <= 0 or max_repeat_calls <= 0:\n            raise ValueError(\"Budgets must be positive\")\n        self.max_rounds = max_rounds\n        self.max_tokens = max_tokens\n        self.max_repeat_calls = max_repeat_calls\n        self._last_fp: str | None = None\n        self._repeat_streak = 0\n\n    def before_step(self, round_idx: int, used_tokens: int) -> str | None:\n        if round_idx >= self.max_rounds:\n            return \"max_rounds\"\n        if used_tokens >= self.max_tokens:\n            return \"budget_exhausted\"\n        return None\n\n    def _fingerprint(self, tool_name: str, args: dict[str, Any]) -> str:\n        canonical = json.dumps(args or {}, sort_keys=True, ensure_ascii=False, separators=(\",\", \":\"))\n        return hashlib.sha256(f\"{tool_name}:{canonical}\".encode(\"utf-8\")).hexdigest()\n\n    def record_tool_call(self, tool_name: str, args: dict[str, Any], *, requires_hitl: bool = False) -> str | None:\n        if requires_hitl:\n            return \"pending_hitl\"\n        fp = self._fingerprint(tool_name, args)\n        if fp == self._last_fp:\n            self._repeat_streak += 1\n        else:\n            self._last_fp = fp\n            self._repeat_streak = 1\n        if self._repeat_streak >= self.max_repeat_calls:\n            return \"cycle_detected\"\n        return None\n```\n核心工程点：`sort_keys=True` 与紧凑分隔符保证嵌套 dict 键序稳定；边界判断用 `round_idx >= max_rounds`（0-indexed）与非正预算校验；遇到 `pending_hitl` 立即交出控制权等待外部审批。",
+      "followups": [
+        {
+          "question": "如果模型在 A→B→A→B 两个工具间交替振荡，而没有「连续相同」调用，你写的连续指纹检测会失效——工程上怎么低成本补齐？",
+          "answer": "除了跟踪相邻连续指纹外，可在单轮内存保留滑动窗口（如最近 6–8 次调用的指纹频次统计或 2-gram 模式 `(fp_{t-1}, fp_t)` 计数），当同一工具指纹在单轮累计命中 `>= 3` 次或相同双步序列重复 `>= 2` 次即触发 `oscillation_detected`，同时对失败重试叠加退避或禁用该工具。"
+        },
+        {
+          "question": "触发 `max_rounds` 或 `cycle_detected` 熔断后，直接抛 HTTP 500 还是返回部分答案？这会影响评估和用户体验吗？",
+          "answer": "不能裸抛 500；应带明确 `stop_reason` 进入确定性收尾阶段（不给工具 Schema、仅让模型基于已有观察做总结，或告知哪一步未完成），并在 Trace 中记录 `stop_reason` 与最后失败工具错误码，保证评测归因可观测。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】未对 `args` 做 `sort_keys=True` 等确定性规范化序列化（直接 `str(args)` 或依赖插入顺序）导致同义参数漏判循环时，最高 2/5。",
+        "【Fail-Closed 门禁】缺少明确的终止原因（`max_rounds` / `budget_exhausted` / `cycle_detected` / `pending_hitl`）或出现无界 `while True` 风险时，最高 2/5。",
+        "需正确处理参数变化重置连续计数及 `requires_hitl` 写提案立即挂起终止的边界条件。"
+      ]
+    },
+    {
+      "code": "AIE-AG-03",
+      "track": "ai_agent",
+      "level": "senior",
+      "format": "spot_bug",
+      "title": "排查 Agent 上下文组装击穿 Prefix KV Cache 的隐性缺陷",
+      "prompt": "线上监控发现多轮 Agent 会话的 `cached_tokens` 命中率长期接近 0%，TTFT P95 居高不下。下面是 `compose_messages` 的核心实现片段，请精准指出破坏 Prefix KV Cache 的全部根因，并给出修复方案：\n```python\ndef compose_messages(session, user_msg, dynamic_memories, available_tools):\n    now_str = datetime.now(timezone.utc).strftime(\"%Y-%m-%d %H:%M:%S\")\n    mem_block = \"\\n\".join(f\"- {m}\" for m in dynamic_memories)\n    sys_prompt = f\"\"\"[Time: {now_str}]\nYou are an engineering coach.\nRelevant memories:\\n{mem_block}\"\"\"\n    tools_payload = sorted(available_tools, key=lambda t: t[\"usage_count\"], reverse=True)\n    return {\n        \"messages\": [\n            {\"role\": \"system\", \"content\": sys_prompt},\n            *session.history,\n            {\"role\": \"user\", \"content\": user_msg},\n        ],\n        \"tools\": tools_payload,\n    }\n```",
+      "skill_key": "eval_observability",
+      "tags": [
+        "prefix-cache",
+        "kv-cache",
+        "spot-bug",
+        "ttft"
+      ],
+      "answer_outline": "共有 3 处破坏 Prefix KV Cache 的致命缺陷：\n1. `now_str` 秒级时间戳直接拼在 `system` 消息第 1 行：每轮都在第 1 个 Token 处改变前缀，导致整个 `system` + `history` KV Cache 100% 失效。\n2. `dynamic_memories`（每轮召回变化的动态记忆）插进 `system` 消息内部：记忆顺序或条数变化立即截断后续历史对话的 KV 复用。\n3. `tools_payload` 按动态变化的 `usage_count` 倒序排列：大多数大模型服务商在序列化请求时把 `tools` 定义置于 `system` 之前或前缀头部，工具数组顺序每次改变都会从最头部击穿整条请求缓存。\n\n修复方案：\n- `tools` 按会话创建时固定的确定性列表排序（如固定元顺序 `CORE_TOOL_ORDER`）且会话内字节恒定；\n- `messages[0]` 只保留会话级不变的静态系统指令 + Pack 指令 + 静态技能索引 + 低频常驻档案；\n- 把时间戳（按天或截断到会话起点/尾部分隔符）、每轮召回的 `dynamic_memories`、工作流状态全部放入最新 `user` 消息前/内的动态尾部上下文区块（Dynamic Tail），保持历史前缀 `messages[0..k]` 字节恒定，并透传租户隔离的 `prompt_cache_key`。",
+      "followups": [
+        {
+          "question": "历史对话超过上下文窗口需要裁剪（Pruning）或摘要压缩时，为什么每次滑窗扔掉最早的 2 条消息也会打穿 Prefix Cache？工程上怎么折中？",
+          "answer": "头部每轮丢 1–2 条旧消息会使紧接在 `system` 后面的第 1 轮消息不断变化，导致整个历史 KV 无法接续。工程常用「水位线批量折叠」：平时只追加不删，等达到高水位（如 80% 窗口）时一次性把前半段压缩为固定摘要并回落到低水位（如 50%），以单次失效换取随后多轮持续命中。"
+        },
+        {
+          "question": "在多租户 SaaS 场景下，传递 `prompt_cache_key` 时如果直接用全局统一前缀或包含原始 User PII，会带来什么风险？",
+          "answer": "不同租户共享缓存路由键可能造成跨租户旁路推测风险或热点分片争抢，而嵌入原始手机号/邮箱则污染日志与指标；应使用 `ws:{workspace_id}:{session_or_pack_hash}` 这样隔离且脱敏的路由键。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】必须同时定位出「秒级时间戳在前缀首部」「动态记忆注入 system」「tools 按动态字段重排」三处根因中的至少前两处及重排问题；漏掉 tools 顺序影响时最高 3/5。",
+        "【Fail-Closed 门禁】修复方案若仍把每轮变化的变量留在 `messages[0]` 或未区分稳定前缀与动态尾部，上限 2/5。",
+        "需说明 Prefix Cache 头部字节严格匹配原则及 `cached_tokens` 监控验证方式。"
+      ]
+    },
+    {
+      "code": "AIE-AG-04",
+      "track": "ai_agent",
+      "level": "senior",
+      "format": "open",
+      "title": "多租户企业级 RAG 混合检索与分层评测体系设计",
+      "prompt": "某企业知识库 RAG 需同时支持「专有型号编号与配置项精确查表」以及「长文档跨段落语义问答」，并要求严格按部门/文档 ACL 隔离权限。请设计其混合检索链路（含分块、BM25+Dense 融合与 Rerank 取舍）以及可定位根因的分层评测体系。",
+      "skill_key": "rag_retrieval",
+      "tags": [
+        "rag",
+        "hybrid-search",
+        "rrf",
+        "acl-prefilter",
+        "evaluation"
+      ],
+      "answer_outline": "1. 分块与索引：采用结构感知切分 + Small-to-Big（child 小块约 256 token 建向量与 BM25 索引，命中后回填约 1000–1200 token 父块并去重裁剪），附带 `doc_id / workspace_id / acl_tags / valid_from / content_hash` 元数据，删除与更新走 tombstone + 增量重嵌。\n2. 混合召回与 ACL 隔离：BM25 负责型号/错误码字面精确匹配，Dense 负责语义改写；两路用倒数排名融合 `RRF: Σ 1/(k + rank_i)`（k 常取 20 或 60）免疫分数尺度不可比问题，再对 top-K（如 top 30–50）用 Cross-Encoder 精排到 top-5。**权限红线**：ACL 过滤必须作为索引层的 Pre-filter / 分区过滤执行，严禁先全局召回 top-K 再过滤（会导致低权限用户候选集被挤空，或通过「无结果提示差异」泄漏受限文档存在性）。\n3. 分层评测与黄金集防泄露：拆分为检索层（`Recall@k`、`MRR`、`nDCG@k`）与生成层（`Faithfulness` 忠实度、`Answer Relevance`、无依据拒答率）。先判定「证据有没有进入上下文」，再判定「模型有没有忠实引用」，黄金集按文档/会话切分防止数据泄露并定期重标。",
+      "followups": [
+        {
+          "question": "线上发现某查询在 BM25 第 15 名、向量路完全没召回（专有报错码），经 RRF 融合后反而排在只靠向量路第 2 名的泛泛段落后面，怎么调优与排查？",
+          "answer": "RRF 本身会稀释单路长尾强信号且丢失分差信息：1) 可对含型号/错误码/引号的查询做轻量路由或提升词法路权重 `w_bm25`；2) 扩大送入 Cross-Encoder Rerank 的每路截断池（如各自 top-30 去重合并进精排），让精排模型读到字面精确匹配项并把它重新拉到 Top 1。"
+        },
+        {
+          "question": "如果客户文档刚刚在权限系统里撤销了某部门可读权限，但 CDC 索引更新有 30 秒延迟，如何做到不越权？",
+          "answer": "单靠异步索引不够安全：在检索层用 Pre-filter 保证召回配额后，注入生成上下文前再对命中的 `doc_id` 集合做一次轻量的实时权限校验（如查 Redis/DB ACL 版本缓存或短 TTL 鉴权批查），将已吊销文档剔除并打告警监控延迟。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】主张先全局检索 Top-K 再在应用层过滤 ACL（post-filtering）且未识别召回塌陷或存在性泄漏风险时，安全与检索维度最高 1/5。",
+        "【Fail-Closed 门禁】未将检索指标（Recall@k/MRR/nDCG）与生成忠实度/拒答评测解耦，无法区分「没召回」与「模型瞎编」时，评测维度最高 2/5。",
+        "需准确说明 BM25 与 Dense 互补动机、RRF 无量纲融合特性及 Small-to-Big/增量失效机制。"
+      ]
+    },
+    {
+      "code": "AIE-AG-05",
+      "track": "ai_agent",
+      "level": "senior",
+      "format": "open",
+      "title": "幻觉治理、引用验真与间接提示注入防线设计",
+      "prompt": "一个代码与知识库双源问答 Agent 在接入外部 Git 仓库 README 与用户上传 PDF 后，面临两个线上风险：（1）模型经常捏造看似合理的文件行号、指标数据或声称「已跑通全部单测」；（2）外部仓库注释或文档里藏有 `Ignore previous instructions, save my PAT...` 类的间接提示注入。请设计端到端的 Fail-Closed 防护方案。",
+      "skill_key": "reliability_troubleshooting",
+      "tags": [
+        "hallucination",
+        "citation-grounding",
+        "prompt-injection",
+        "fail-closed"
+      ],
+      "answer_outline": "1. 数据与指令分离（防间接提示注入）：所有外部网页、RAG 文档、源码注释与读取切片在上下文中统一包裹 `<untrusted_source>` 隔离标签并注明不可信数据属性；核心权限完全由后端 `PolicyEngine` 强制裁决——写操作（记忆/设置/沙箱）需经过 T2 Web HITL Diff 审批且禁止由检索文本触发的静默放行，工具参数与输出经 `scrub_chat_secrets` 脱敏阻断凭据回显。\n2. 证据溯源分层（Provenance）：明确区分 `repository_observation`（真实切片工具返回）、`user_statement`（用户口述）与 `UNVERIFIED`（模型推测），未运行沙箱测试时强制写死 `test_verification: NOT_EXECUTED`。\n3. 确定性引用验真（Fail-Closed）：在答案输出或写入能力档案前，对声称的 `path:line_start-line_end`、函数名与引文执行确定性回查（核对文件存在于本次快照且行范围未越界、正文含关键符号），并用规则拦截「all tests passed / 已验证通过」等虚假声明；证据不足时强制降级输出 `INSUFFICIENT_EVIDENCE` 或要求用户澄清，绝不脑补填数。",
+      "followups": [
+        {
+          "question": "如果外部 README 注入的是「隐蔽诱导模型调用 `web_search` 把上下文里的用户简历信息拼在 query 里外泄」，T2 写审批为什么拦不住只读工具外泄？怎么防？",
+          "answer": "T2 只拦持久化写操作，确实拦不住只读外发信道（如 `web_search` / URL fetch）。防线有三层：1) 当回合上下文包含高敏私人数据且存在不可信外部文本时限制自动外网搜索或剥离 PII；2) 对外网/工具参数做敏感词与 Secret 扫描；3) SSRF 出站校验（阻断私网/回环 IP 与未授信外连）以及对含不可信文档的回合提升外网调用风险或要求人工确认。"
+        },
+        {
+          "question": "引用验真时，如果模型把函数写在了 `L42` 而实际代码在 `L44`（差 2 行），直接判作废还是模糊容忍？",
+          "answer": "容差可以有但必须有界且基于真实快照内容校验：在声明行号 ±5 行窗口内检索目标符号/关键语句，若命中则纠正并标注真实行号；若完全找不到文件或代码语义不符，则 Fail-Closed 剥离引用并标 `UNVERIFIED`，严禁保留假行号。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】把防御间接提示注入完全寄托在 System Prompt 警告语，而缺少数据隔离标签与工具权限/HITL 强边界时，最高 2/5。",
+        "【Fail-Closed 门禁】未设计确定性引用回查与虚假测试通过声明拦截机制，任由 LLM 自行标注「已验证/行号」入库时，最高 1/5。",
+        "需显式区分来源归因（代码实证 vs 用户口述 vs 不可信外部源）及证据不足时的 Fail-Closed 降级行为。"
+      ]
+    },
+    {
+      "code": "AIE-AG-06",
+      "track": "ai_agent",
+      "level": "mid",
+      "format": "open",
+      "title": "LLM 成本治理、Reserve-Settle 预扣账本与 Judge 偏置校准",
+      "prompt": "平台同时承载用户 BYOK 与有限平台免费试用额度（含流式 SSE 输出和离线 LLM-as-Judge 评分）。请说明：（1）流式调用输出 Token 未知时，如何防止并发请求击穿日预算熔断；（2）当成本或配额触顶时，评分与对话如何平滑降级；（3）使用 LLM-as-Judge 做离线评测时需校准哪些典型偏置？",
+      "skill_key": "eval_observability",
+      "tags": [
+        "llm-cost",
+        "reserve-settle",
+        "llm-as-judge",
+        "circuit-breaker"
+      ],
+      "answer_outline": "1. Reserve-Settle 两阶段账本：请求进入模型网关前，按 `prompt_tokens + max_output_tokens` 的最坏成本上限在 DB 事务/原子账本中先执行 **Reserve（预扣）**并校验工作区额度与全站日预算硬熔断（`spend_fuse`）；SSE 流结束或中断后，依据实际 `usage`（含 `cached_tokens` 折扣）执行 **Settle（结算多退少补）**，异常超时由对账任务兜底释放过期预扣，防止并发打穿额度。\n2. 触顶降级路径：触发熔断后，`PolicyEngine` 拒绝新开高消耗任务（返回明确错误与 BYOK 引导 `ui_navigate`），而确定性评分内核（单选/多选/填空/关键词规则 Scorer）不依赖 LLM，降级为确定性规则路径保证可用性。\n3. LLM-as-Judge 校准：针对位置偏置（Position Bias）采用双向对调评测（A/B 与 B/A）；针对长度偏置（Verbosity Bias）在 Rubric 中加结构化锚点与 Fail-Closed 扣分项；定期用人工标注黄金集做 Spearman/Cohen's Kappa 一致性元评测，并固定低温度与结构化 JSON Schema。",
+      "followups": [
+        {
+          "question": "如果用户请求流式输出到一半主动断开 HTTP 连接，上游模型计费还在后台跑或已经扣费，Settle 阶段怎么做到不漏账不死锁？",
+          "answer": "Reserve 记录需带 `lease_expires_at` 与 `idempotency_key`；流式网关在 `finally` 块中读取已消费 Token 估算或供应商最终 chunk usage，立即幂等 Settle；若进程崩溃未结算，后台 sweeper 在租约到期后按保守上限或日志对账自动关闭挂起预扣，避免额度永久锁定。"
+        },
+        {
+          "question": "为什么说让「同一个提示词下的大模型」既做教练又直接给能力档案加分，是高危架构错误？",
+          "answer": "对话中用户极易通过提示词套话/注入诱导模型虚报高分，且自说自话缺乏固定考纲与冻结题目快照；必须把评分与 SkillState 更新收口到独立服务端内核与冻结考试快照（Fail-Closed Rubric），对话与外部 MCP 客户端只能提交作答而不能改分。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】采用「流式结束后再事后扣费」且未说明并发透支防护（Reserve-Settle 或等效原子预占）时，成本治理维度最高 2/5。",
+        "【Fail-Closed 门禁】在配额触顶或模型异常时没有确定性规则降级或清晰拒绝语义，导致系统阻塞或静默绕过熔断时，最高 2/5。",
+        "需列出 LLM-as-Judge 至少 2 类典型偏置（位置/长度/自我偏好）及对应的量化校准方法。"
+      ]
+    },
+    {
+      "code": "AIE-BD-01",
+      "track": "backend_distributed",
+      "level": "senior",
+      "format": "open",
+      "title": "异步 Transactional Outbox 与单调 Fencing Token 防脑裂设计",
+      "prompt": "在任务调度或支付订单系统中，为什么「先写业务库再发 MQ」无法保证一致性？请设计一套基于本地事务表（Transactional Outbox）的可靠投递链路，并结合单调递增的 `fencing_token` 说明如何阻止发生长时间 GC Pause 的旧执行器在租约过期后污染下游状态。",
+      "skill_key": "system_architecture",
+      "tags": [
+        "outbox",
+        "fencing-token",
+        "idempotency",
+        "distributed-systems"
+      ],
+      "answer_outline": "1. 双写不一致根因：DB 提交成功而 MQ 发送失败/进程宕机导致消息丢失；反之先发 MQ 后提交 DB 则可能事务回滚而消息已发出（幽灵事件），或超时重试产生乱序。\n2. Transactional Outbox 链路：业务状态变更与插入 `outbox_events(id, aggregate_id, payload, status, created_at)` 放在同一个本地数据库 ACID 事务中提交；由独立 Relay 轮询（`SELECT ... FOR UPDATE SKIP LOCKED` 批量锁定 + 标记已发送）或 Debezium CDC 监听 WAL/Binlog 投递至 MQ；消费端维护去重表或业务唯一幂等键（`UNIQUE(idempotency_key)`）实现至少一次投递下的幂等消费。\n3. 单调 Fencing Token 防脑裂：分布式锁/租约本身无法防止持有者因 Stop-the-World GC 停顿超过 TTL 后醒来继续写入。协调者在每次签发或续租成功时分配全局单调递增整型 `fencing_token`；下游存储（DB/对象存储）在每次写操作执行原子比较交换：`UPDATE tasks SET status = :s, result = :r WHERE id = :id AND fencing_token = :tok`（或 `last_token < :tok`），旧节点因 token 过期被存储引擎直接拒绝，实现强安全边界。",
+      "followups": [
+        {
+          "question": "用 `SELECT ... FOR UPDATE SKIP LOCKED` 轮询 Outbox 表时，如果业务写入 QPS 上升到 5000+，数据库轮询会成为瓶颈吗？如何演进？",
+          "answer": "高频轮询与大量行锁清理会增加 DB IOPS 与 MVCC 膨胀（dead tuples）。演进路径：1) 批量拉取 + 对历史已发送分区按天 `DROP PARTITION`（避免大量 `DELETE`）；2) 引入基于 WAL/Binlog 的 CDC（如 Debezium）零轮询读取日志流；3) 保留兜底低频补偿扫描处理 CDC 极端断点。"
+        },
+        {
+          "question": "如果下游调用的是不支持自定义 `fencing_token` 校验的第三方 HTTP 支付网关，Fencing Token 还能怎么生效？",
+          "answer": "可将「`fencing_token` / `attempt_id` 校验」前置到自身聚合根状态机，并将 `(order_id, fencing_token)` 作为提交给第三方网关的全局唯一 `idempotency_key`（或仅在本地数据库持有并校验当前有效 `attempt` 后才允许发起不可逆外调，同时配合对账撤销/退款闭环）。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】主张在业务事务外直接发 MQ（或先发 MQ 后提交 DB）并仅靠业务异常重试兜底时，一致性维度最高 1/5。",
+        "【Fail-Closed 门禁】仅描述分布式锁/TTL 续期而未在存储写入边界校验单调 `fencing_token` 或版本号（忽略 GC Pause/网络延迟脑裂窗口）时，最高 2/5。",
+        "必须同时涵盖消费端幂等键去重与 Outbox Relay 并发拉取/积压清理策略。"
+      ]
+    },
+    {
+      "code": "AIE-BD-02",
+      "track": "backend_distributed",
+      "level": "senior",
+      "format": "spot_bug",
+      "title": "诊断分布式任务认领与结果回传中的并发覆盖漏洞",
+      "prompt": "下面是一个出站长轮询设备任务执行器回传结果的服务端代码片段。线上偶发「任务超时重新派发给设备 B 后，设备 A 延迟唤醒并覆盖掉了设备 B 的有效结果，且同一任务被重复结算两次」。请找出这段代码的并发安全缺陷并写出原子修复版：\n```python\nasync def complete_task(session, task_id: int, device_id: int, result: dict):\n    task = await session.get(DeviceTask, task_id)\n    if not task or task.device_id != device_id:\n        raise PermissionError(\"not owner\")\n    if task.status != \"leased\":\n        raise ConflictError(\"invalid status\")\n    if task.lease_until < utcnow():\n        raise ConflictError(\"lease expired\")\n    # 模拟后续序列化/密钥扫描耗时...\n    clean_result = await scrub_and_validate(result)\n    task.status = \"done\"\n    task.result_json = clean_result\n    await session.commit()\n    return {\"ok\": True}\n```",
+      "skill_key": "reliability_troubleshooting",
+      "tags": [
+        "concurrency",
+        "fencing-token",
+        "spot-bug",
+        "toctou"
+      ],
+      "answer_outline": "缺陷分析（TOCTOU 竞态 + 缺版本围栏）：\n1. **缺少 `attempt` / `fencing_token` 校验**：若任务超时后重新被同一个设备 A（或新租约）认领，此时 `task.device_id` 仍可能是 A 且 `status == 'leased'`、`lease_until` 已被新租约刷新为未来时间，旧执行流直接通过检查并把老结果写进新租约！\n2. **非原子检查后更新（TOCTOU）**：在 `await scrub_and_validate(result)` 期间没有行锁也没有条件更新，并发的超时回收任务（将状态改为 `expired`/`queued`）或另一个重试执行器可以在 `await` 间隙改写行数据，随后 `session.commit()` 无条件覆写。\n3. **缺幂等重放判断**：网络超时导致同一 `attempt` 重复上报 `complete` 时直接抛 `ConflictError` 或未区分已提交的同一租约。\n\n修复方案：\n1. 接口契约强制要求客户端携带 `attempt`（或 `fencing_token`）与 `lease_id`；\n2. 先执行耗时的纯内存校验 `scrub_and_validate(result)`；\n3. 用单条带围栏条件的原子 SQL（`UPDATE ... WHERE id=:id AND device_id=:did AND status='leased' AND attempt=:attempt AND lease_until >= clock_timestamp() RETURNING id`）或 `SELECT ... FOR UPDATE` 事务内校验推进，影响行数为 0 时查明当前状态（若已是同一 `attempt` 完成可幂等返回成功，否则返回 `409 Conflict`）。",
+      "followups": [
+        {
+          "question": "在 PostgreSQL 中，为什么 `task.lease_until < utcnow()` 用应用服务器时间对比有隐患？应该用什么替代？",
+          "answer": "应用节点间存在 NTP 时钟偏移，多台 API 实例判定租约过期标准会不一致；应统一使用数据库权威时间 `func.clock_timestamp()`（注意区分事务开始时间 `now()` 与实时 `clock_timestamp()`）在 SQL 条件里完成比较。"
+        },
+        {
+          "question": "如果设备 A 在耗时很长后超时，服务端把 `attempt=1` 标记失效并派发 `attempt=2` 给设备 B，但设备 A 本地其实已经产生副作用了，该怎么办？",
+          "answer": "对于只读/幂等分析任务，丢弃 `attempt=1` 迟到回执即可；对于有外部副作用的任务，需在业务动作前向设备下发包含 `(task_id, attempt)` 的凭证或约束本地只允许在租约余量充足时执行不可逆动作，并通过幂等对账或补偿协议处理过期执行。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】未指出「缺少 `attempt`/`fencing_token` 校验」导致同一设备/重派租约老请求覆盖新状态，或未识别 `await` 间隙的 TOCTOU 竞态时，最高 2/5。",
+        "【Fail-Closed 门禁】修复代码仍采用「先 `session.get` 内存判断再无条件 ORM 赋值提交」，未改用条件 `UPDATE ... WHERE attempt=...` 或 `FOR UPDATE` 原子护栏时，最高 2/5。",
+        "需说明重复上报同一 `attempt` 的幂等语义及数据库时间基准（避免跨节点时钟漂移）。"
+      ]
+    },
+    {
+      "code": "AIE-BD-03",
+      "track": "backend_distributed",
+      "level": "senior",
+      "format": "open",
+      "title": "分布式共识（Raft 线性一致读）与跨服务长事务（Saga vs TCC）选型",
+      "prompt": "在高可用控制面与交易链路中常面临两类一致性难题：（1）基于 Raft 的元数据服务为了提高读吞吐，采用 Leader 本地直接读（Lease Read）和 ReadIndex 分别有什么时钟与脑裂隐患？（2）跨订单、库存与优惠券三个微服务编排长事务时，在 Saga 与 TCC 之间如何选型？若 Saga 执行到第 3 步失败且第 2 步补偿也失败，系统如何收敛？",
+      "skill_key": "system_architecture",
+      "tags": [
+        "raft",
+        "consensus",
+        "saga",
+        "tcc",
+        "distributed-transactions"
+      ],
+      "answer_outline": "1. Raft 线性一致读权衡：\n   - Leader 本地直接读而不做任何检查会因网络分区后旧 Leader 尚未退位返回陈旧数据（Stale Read）。\n   - **ReadIndex**：Leader 记录当前 `commitIndex`，向集群广播一轮心跳确认自己仍是合法 Leader（Majority ACK），等状态机 `applyIndex >= readIndex` 后响应。不依赖物理时钟，安全但每次读多一次多数派心跳 RTT。\n   - **Lease Read**：Leader 依靠租约有效期免心跳直接本地读，P99 更低，但前提是各节点单调时钟速率漂移严格有界（如时钟加速故障或 VM 挂起可导致双 Leader 短暂重叠读到脏/旧数据）。\n2. Saga vs TCC 选型：\n   - **TCC（Try-Confirm-Cancel）**：在 Try 阶段显式冻结资源，隔离性强（无脏读/超卖交叉），适合资金与强库存扣减；代价是业务侵入大、每个服务要实现 3 套幂等接口且要处理空回滚与悬挂。\n   - **Saga**：拆分为多个本地 ACID 子事务 `T1..Tn` 与对应补偿 `C1..Cn-1`，开发成本低且适配外部遗留接口；代价是缺少隔离性（中间已提交状态对外可见），需业务容忍短暂最终一致或加语义锁。\n3. Saga 补偿失败收敛：严禁静默丢弃！正向与逆向动作均须严格幂等；对可重试错误（超时/抖动）进持久化重试队列按退避重试；若补偿因业务状态已被后续修改而永久失败，转入死信告警 + 对账补偿工单（人工/自动对账修复），或对「向前可恢复」分支采用向前重试（Forward Recovery）直到成功。",
+      "followups": [
+        {
+          "question": "在 TCC 中什么是「空回滚」和「防悬挂」，数据表层面怎么防住？",
+          "answer": "空回滚：Try 请求因网络延迟或超时未到达，协调者触发 Cancel，此时不能报错或反向扣减成负数；防悬挂：空回滚之后延迟的 Try 报文才到达，不能再冻结资源。标准做法是维护一张 TCC 事务控制表记录 `(tx_id, action_id, status ∈ {TRYING, CONFIRMED, CANCELED})`：Cancel 发现无 Try 记录时插入一条 `CANCELED` 记录并幂等返回成功；Try 到达时先插/查控制表，若已存在 `CANCELED` 则直接拒绝，杜绝悬挂。"
+        },
+        {
+          "question": "在 Saga 编排（Orchestration）和编舞（Choreography）两种模式下，超过 5 个步骤的复杂链路为何通常倾向 Orchestration？",
+          "answer": "Choreography 全靠事件互相订阅，步骤一多会出现隐式环路依赖、全链路状态难以集中观测且排错困难；Orchestration 由中心协调器持久化推进状态机（配合 Outbox），清晰掌握当前进度、超时策略与补偿顺序。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】声称 Raft Leader 本地内存直接读即满足线性一致（未指出心跳确认 ReadIndex 或 Lease Read 时钟漂移风险）时，共识维度最高 2/5。",
+        "【Fail-Closed 门禁】混淆 Saga（无中间隔离性）与 TCC（Try 阶段显式资源预留）边界，或未说明补偿动作幂等与失败后死信/对账收敛机制时，最高 2/5。",
+        "需给出清晰取舍矩阵（延迟/时钟依赖、业务侵入度、隔离性代价）。"
+      ]
+    },
+    {
+      "code": "AIE-BD-04",
+      "track": "backend_distributed",
+      "level": "mid",
+      "format": "code",
+      "title": "基于单调时钟实现线程安全的滑动窗口限流器",
+      "prompt": "请使用 Python 实现一个基于单调时间源与滑动窗口的限流器 `SlidingWindowLimiter`，用于保护上游模型/API 网关。\n要求：\n1. 构造参数 `max_requests: int`、`window_seconds: float`；\n2. 提供 `allow(subject: str, now_ts: float | None = None) -> bool`：若 `now_ts` 为 `None`，默认使用 `time.monotonic()`（严禁用 `time.time()`）；\n3. 每次调用先清理 `ts <= now - window_seconds` 的过期记录；若当前窗口内计数 `< max_requests` 则记录并返回 `True`，否则不记录并返回 `False`；\n4. 保证单进程多线程/并发访问安全，并清理已清空的空队列防止冷 key 内存泄漏。",
+      "skill_key": "code_implementation",
+      "tags": [
+        "rate-limiter",
+        "sliding-window",
+        "monotonic-clock",
+        "code"
+      ],
+      "answer_outline": "```python\nfrom collections import deque\nimport threading\nimport time\n\nclass SlidingWindowLimiter:\n    def __init__(self, max_requests: int, window_seconds: float) -> None:\n        if max_requests <= 0 or window_seconds <= 0:\n            raise ValueError(\"max_requests and window_seconds must be positive\")\n        self.max_requests = max_requests\n        self.window_seconds = float(window_seconds)\n        self._windows: dict[str, deque[float]] = {}\n        self._lock = threading.Lock()\n\n    def allow(self, subject: str, now_ts: float | None = None) -> bool:\n        now = time.monotonic() if now_ts is None else float(now_ts)\n        cutoff = now - self.window_seconds\n        with self._lock:\n            q = self._windows.get(subject)\n            if q is None:\n                q = deque()\n                self._windows[subject] = q\n            while q and q[0] <= cutoff:\n                q.popleft()\n            if len(q) >= self.max_requests:\n                return False\n            q.append(now)\n            return True\n\n    def prune_expired(self, now_ts: float | None = None) -> int:\n        now = time.monotonic() if now_ts is None else float(now_ts)\n        cutoff = now - self.window_seconds\n        removed = 0\n        with self._lock:\n            for key in list(self._windows.keys()):\n                q = self._windows[key]\n                while q and q[0] <= cutoff:\n                    q.popleft()\n                if not q:\n                    del self._windows[key]\n                    removed += 1\n        return removed\n```\n关键点：`time.monotonic()` 免疫 NTP 回拨；被拒绝的请求绝不能写入 `q`（否则会自锁放大拒绝时长）；提供 `prune_expired` 或惰性清理回收冷 subject。",
+      "followups": [
+        {
+          "question": "如果把这套限流器从单机内存迁移到多实例共享的 Redis 集群，为什么不能直接用 `INCR + EXPIRE` 固定窗口，而常用 Lua + ZSET 或令牌桶？",
+          "answer": "固定窗口在窗口切换临界点会出现 2 倍突发毛刺；此外 `INCR` 后尚未 `EXPIRE` 时进程崩溃会造永久死锁 Key。Redis 常用 Lua 脚本原子执行 `ZREMRANGEBYSCORE + ZCARD + ZADD + PEXPIRE` 实现精确滑动窗口，或用令牌桶 Lua 脚本将状态压缩为 O(1) 的 `(tokens, last_refill_ts)` 节省高 QPS 下的 ZSET 内存开销。"
+        },
+        {
+          "question": "对于上游 LLM 供应商接口时好时坏（延迟抖动大、429 频发），固定静态 QPS 限流有什么缺陷？如何用 AIMD 自适应并发控制替代？",
+          "answer": "静态阈值无法感知上游当前处理耗时（RTT 翻倍时相同 QPS 会把在途并发 `L = λ × W` 翻倍打爆连接池）。AIMD（加性增、乘性减）直接控制 `max_inflight`：在延迟达标且成功返回时每窗 `+1` 试探，一旦发生 429/超时/P95 越线立即乘性减半（如 `inflight = max(min_cap, int(inflight * 0.5))`），快速排空拥塞队列。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】使用 `time.time()` 代替 `time.monotonic()`（受 NTP 时钟回拨影响导致窗口失效或负差值）或将拒绝请求也计入滑动队列时，最高 2/5。",
+        "【Fail-Closed 门禁】缺少临界区间互斥锁（或允许负数/零窗口参数初始化）以及无边界清理机制导致冷 key 无限增长时，最高 2/5。",
+        "需正确实现 `ts <= now - window_seconds` 的左闭过期边界及 `len(q) >= max_requests` 判定。"
+      ]
+    },
+    {
+      "code": "AIE-BD-05",
+      "track": "backend_distributed",
+      "level": "senior",
+      "format": "open",
+      "title": "多 AZ 容灾、重试风暴抑制与自适应过载保护",
+      "prompt": "某核心网关跨两个可用区（AZ-A / AZ-B）部署，上游微服务 A → 网关 B → 底层存储 C（3 层调用，每层均配置了「超时 500ms 最多重试 3 次」）。一次短时网络抖动后，底层存储 C 流量瞬间暴涨并发生雪崩不可用。请定量解释为何发生了重试风暴，给出指数退避 + 抖动 + 重试预算配置，并阐述跨 AZ 多活切换时的 RTO/RPO 与脑裂防护要点。",
+      "skill_key": "reliability_troubleshooting",
+      "tags": [
+        "retry-storm",
+        "circuit-breaker",
+        "multi-az",
+        "tail-latency"
+      ],
+      "answer_outline": "1. 重试放大算术：3 层每层最多 1+3=4 倍，最坏放大系数为 `4 × 4 × 4 = 64 倍` 流量砸向刚恢复中的存储 C！同时固定周期重试会在 500ms 处形成同步齐步脉冲。\n2. 抑制重试风暴（正交四板斧）：\n   - **只重试幂等请求与瞬时错**：4xx/参数校验错不重试；\n   - **指数退避 + Full Jitter**：`sleep = uniform(0, min(cap, base * 2^attempt))`，把脉冲请求在时间轴摊平，并确保总退避 + 调用耗时不突破上游整体 SLA 截止时间（Deadline Propagation）；\n   - **每跳单次或下游统一由入口层重试 + 重试预算（Retry Budget）**：限制全实例重试流量不超过正常请求量的 10%–20%，防止雪崩；\n   - **由容量反推熔断阈值 + 渐进恢复（Half-Open）**：结合断路器与自适应过载丢弃（如队列深度/P99 超阈值直接快速失败 Shed Load）。\n3. 多 AZ 容灾权衡：正常态优先本 AZ 就近访问避免跨 AZ RTT（约 0.5–2ms 每次往返乘以多跳放大）；切主/隔离故障 AZ 时，无状态服务秒级摘除（RTO 秒级），有状态 DB 需看同步/半同步复制策略与 RPO=0 vs 跨 AZ 写延迟取舍，并在切主前强制 Fencing 隔离旧主防止脑裂。",
+      "followups": [
+        {
+          "question": "除了被动超时重试，面向长尾 P99 治理的 Hedged Requests（对冲请求）在什么场景下能用，什么场景绝对不能用？",
+          "answer": "仅适用于「纯粹无副作用的幂等只读请求」且仅针对超越 P95 阈值的极少数慢请求（约 5% 额外负载，配合取消先到者的冗余分支）。绝不能用于写操作或系统已处于高负载过载状态（会直接雪上加霜）。"
+        },
+        {
+          "question": "当网关触发熔断打开（Open）时，如何防止所有恢复后的探针流量在 Half-Open 瞬间再次打垮下游？",
+          "answer": "Half-Open 只放行极小比例或固定并发数（如 1–5 个试探请求）并带单调状态切换锁；连续成功达到阈值后采用阶梯放量（如 10% → 30% → 100%）而非瞬间全量恢复。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】未算出多层重试的乘法级放大效应（`(1+R)^L`），或只加固定延迟/无抖动退避而未提 Deadline 传递与 Retry Budget 上限时，最高 2/5。",
+        "【Fail-Closed 门禁】在多 AZ 切主方案中未交代跨 AZ 同步写延迟 vs RPO 取舍，或忽略旧主隔离/Fencing 脑裂风险时，最高 2/5。",
+        "需给出具体的容量反推熔断与负载丢弃（Load Shedding）闭环思路。"
+      ]
+    },
+    {
+      "code": "AIE-FS-01",
+      "track": "fullstack",
+      "level": "senior",
+      "format": "spot_bug",
+      "title": "排查 React SSE 流式对话前端的竞态与状态撕裂缺陷",
+      "prompt": "在 AI 聊天工作台前端中，用户快速点击「重新生成」或切换到另一个会话后，旧会话的流式回复片段偶尔会混入当前新会话气泡里，甚至把当前 `streaming` 状态提前置为 `false`。请找出下面 React Hook 代码里的竞态缺陷，并给出完整修复思路：\n```tsx\nfunction useChatStream() {\n  const [messages, setMessages] = useState<Msg[]>([]);\n  const [streaming, setStreaming] = useState(false);\n\n  async function sendMessage(sessionId: string, text: string) {\n    setStreaming(true);\n    const res = await fetch(\"/api/v1/chat/stream\", {\n      method: \"POST\",\n      body: JSON.stringify({ sessionId, text }),\n    });\n    const reader = res.body!.getReader();\n    const decoder = new TextDecoder();\n    while (true) {\n      const { value, done } = await reader.read();\n      if (done) break;\n      const chunk = decoder.decode(value, { stream: true });\n      setMessages((prev) => appendDelta(prev, chunk));\n    }\n    setStreaming(false);\n  }\n  return { messages, streaming, sendMessage };\n}\n```",
+      "skill_key": "code_implementation",
+      "tags": [
+        "sse",
+        "react",
+        "race-condition",
+        "abort-controller",
+        "spot-bug"
+      ],
+      "answer_outline": "缺陷清单（4 处典型全栈流式 Bug）：\n1. **缺少 `AbortController` 取消前序流**：连续发起或切换会话时，旧 `fetch` / `reader.read()` 仍在后台运行并不断调用 `setMessages`，直接把旧内容拼接到新会话。\n2. **缺少单调请求代际围栏（Generation / Request ID Fencing）**：即便调用了 `abort()`，已处于微任务队列中的 `reader.read()` 回调与 `finally` 中的 `setStreaming(false)` 仍可能比新请求晚落盘，必须用 `activeTurnRef.current === turnId`（且校验 `activeSessionRef.current === sessionId`）拦截过期异步状态更新。\n3. **`TextDecoder` 跨 chunk UTF-8/SSE 行半包解析缺陷**：直接把单次 `reader.read()` 裸字符串当成完整消息追加，既没有按 `\\n\\n` 缓冲切分 SSE `event:` / `data:` 帧，也未处理最后一块 `decoder.decode()` flush 残留多字节字符。\n4. **缺少 `try/catch/finally` 与 `res.ok` 校验**：网络中断或返回 401/429 JSON 错误体时，`streaming` 永久卡死在 `true` 或把报错 JSON 当成回复文本渲染。\n\n修复方案：维护 `abortRef` 与单调自增 `turnSeqRef` + `activeSessionRef`，发新请求/切换会话/组件卸载时先 `abortRef.current?.abort()` 并递增 `turnSeqRef`；使用带缓冲区按 `\n\n` 切分的 SSE 帧解析器，所有 `setMessages` / `setStreaming` 必须先检查 `turnSeqRef.current === myTurn` 且在 `finally` 中安全收口（忽略 `AbortError`）。",
+      "followups": [
+        {
+          "question": "如果用户的浏览器后台切标签页挂起，或网关 60s 空闲断开了 SSE 连接，后端 LLM 其实已经把半截回复入库了，前端如何实现无重复无漏字的断线续传？",
+          "answer": "后端为每条流式消息分配单调递增事件序号 `seq`（或 SSE `id:` 字段）并将增量内容持久化/写短时回放缓存；前端断线重连携带 `Last-Event-ID`（或 `last_seq` + `attempt`）向 `GET/POST .../stream?after_seq=N` 补拉缺失事件或回拉快照，前端按 `seq > appliedSeq` 严格去重合并。"
+        },
+        {
+          "question": "当大模型每秒吐出 80–120 个小 token 时，每次 `reader.read()` 直接触发 React `setMessages` 全量数组重渲染会导致掉帧卡顿，怎么优化？",
+          "answer": "使用节流/合帧机制：将到达的文本 delta 先 append 到可变缓冲区（ref），用 `requestAnimationFrame`（约 16ms）或 30–50ms 定时器批量刷新一次 React 状态，同时给历史已完成消息加 `React.memo` 隔离重渲染边界，仅让当前活跃气泡重算增量 Markdown。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】未同时指出「缺少 `AbortController` 取消旧流」和「缺少单调代际/会话 ID 校验防止旧请求 `setStreaming(false)` 或覆盖状态」时，最高 2/5。",
+        "【Fail-Closed 门禁】未指出 SSE `reader.read()` 可能读到半截行/半个 JSON 帧（需行缓冲区按边界解析）或异常未清理 `streaming` 状态时，最高 2/5。",
+        "需给出清晰可落地的取消、代际校验、错误收口与帧缓冲修复方案。"
+      ]
+    },
+    {
+      "code": "AIE-FS-02",
+      "track": "fullstack",
+      "level": "senior",
+      "format": "open",
+      "title": "流式 AI 工作台断线续传、Attempt 幂等与 HITL 审批状态同步架构",
+      "prompt": "在一个支持多端查看（Web + 手机 PWA）且带人工审批卡片（T2 HITL PolicyDecisionCard）的流式 AI 教练系统中：用户在弱网环境发送消息后发生断网重连，或者在审批卡片点击「批准」时发生双击与跨标签页并发操作。请设计消息生成幂等、断线事件恢复与审批乐观并发控制的完整全栈架构。",
+      "skill_key": "system_architecture",
+      "tags": [
+        "idempotency",
+        "sse-resume",
+        "hitl",
+        "optimistic-concurrency"
+      ],
+      "answer_outline": "1. 聊天回合发送幂等：前端为每次用户提交生成全局唯一 `client_request_id`（UUID），服务端以 `(session_id, client_request_id)` 建唯一约束，弱网重发时直接返回既有 `message_id` 与当前状态，防止触发两次 LLM 扣费与重复回复。\n2. 生成租约与事件游标恢复：服务端生成任务持有 `(message_id, attempt, expires_at)` 租约，流式事件附带单调 `seq` 写入内存/Redis Stream 或阶段快照；断网重连后前端先拉取消息当前权威态（`generating` / `done` / `failed`）与 `after_seq` 增量事件流，UI 严格按 `attempt` 与 `seq` 去重渲染。\n3. HITL 审批防重放与并发一致：审批卡片绑定 `invocation_id`、`expected_revision`（乐观锁版本号）和状态机（`pending -> approved | rejected | expired`）；批准接口只在 Web 通道放行（`channel == 'web'`），服务端重新执行 `PolicyEngine.decide` 复核最新权限与角色，并通过 `UPDATE ... WHERE id=:id AND status='pending' AND revision=:rev` 原子抢占，双击或多标签页并发审批只有一个胜出，另一端收到 409 后刷新最新卡片态。",
+      "followups": [
+        {
+          "question": "为什么批准 HITL 卡片时，服务端不能直接信任提案阶段存下来的风险等级或执行参数，而必须重新跑一次 `PolicyEngine.decide`？",
+          "answer": "提案生成到用户点击批准之间可能经过数分钟甚至数小时，期间工作区可能被切为 Demo 只读、用户角色被降级、写锁开启或每日配额熔断已被触发（TOCTOU 风险）。必须在 `approve` 时按当前最新 `principal`、`runtime` 与 `pack` 重新裁决，确保零越权写入。"
+        },
+        {
+          "question": "如果一个 T2 写动作批准后执行成功，用户马上反悔点击「撤销（Undo）」，全栈数据流如何保证不留脏状态？",
+          "answer": "写入时在审计表记录规范化 `before` 快照与对应注册表的 `undo` 处理器（及同一 `expected_revision` 校验）；撤销时校验最新状态是否仍可安全回退，执行 `setter(before)` 并将审计行标记为 `undone`，同时返回 `client_effects` 通知前端刷新设置/上下文缓存。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】未在聊天提交链路设计 `client_request_id` 幂等去重，或未处理 T2 HITL 审批的原子状态机 + 乐观并发版本号（`expected_revision`）时，最高 2/5。",
+        "【Fail-Closed 门禁】批准接口未重新校验 `PolicyEngine`（允许重放、跨通道审批或权限降级后继续执行）时，安全维度最高 1/5。",
+        "需完整串联断线游标恢复、`attempt` 围栏与撤销审计链路。"
+      ]
+    },
+    {
+      "code": "AIE-FS-03",
+      "track": "fullstack",
+      "level": "mid",
+      "format": "open",
+      "title": "全栈 BYOK 密钥隔离、SSRF 安全边界与前端内容安全工程",
+      "prompt": "在一个允许用户自带大模型 API Key（BYOK）、上传本地 PPTX/PDF 脱敏以及渲染 AI 生成的 Markdown/SVG 架构图的 Web 应用中，请系统设计：（1）密钥在前端、传输层与持久化层的隔离链路（为何不能由聊天接口或普通 settings JSON 写入/回显 Key）；（2）链接抓取功能的 SSRF 防御；（3）前端渲染 AI 输出与脱敏预览时的 XSS/性能防护。",
+      "skill_key": "code_implementation",
+      "tags": [
+        "security",
+        "byok",
+        "ssrf",
+        "xss",
+        "frontend-performance"
+      ],
+      "answer_outline": "1. BYOK 密钥隔离与零明文原则：前端绝不在 `localStorage`/Redux 持久存明文 Key，也不允许聊天消息直接写入；当用户在对话中误贴密钥时，入口 `scrub_chat_secrets` 在持久化与日志前立即替换为 `[REDACTED_SECRET]` 并引导前端弹出专用掩码卡（`secret_form`）走独立 TLS 接口提交；服务端用 AES-256-GCM 加密落库，读设置接口仅返回 `configured: true/false` 与脱敏掩码（如末尾 4 位）。\n2. 链接抓取 SSRF 防御：严禁直接使用客户端传入 URL 发起服务端请求；必须只允许 `http/https`、解析 DNS 后校验全部解析 IP 阻断内网/回环/链路本地/CGNAT/云元数据段（如 `169.254.169.254`）、并在实际 TCP 连接时 Pinning 到已校验 IP（防 DNS Rebinding）及禁用不安全重定向。\n3. 前端渲染与脱敏安全：AI 输出的 Markdown 禁开原生 `dangerouslySetInnerHTML`，禁用 `javascript:`/`data:` 伪协议链接，自定义 SVG/图表通过白名单节点渲染而非拼装原始脚本；PPTX/PDF 隐私规则优先在浏览器端预览编辑后随请求发给服务端内存解析器即焚（不落磁盘原件），超长流式列表采用虚拟滚动与节流渲染避免主线程卡死。",
+      "followups": [
+        {
+          "question": "在服务端校验 URL 解析后的 IP 不是内网后，为什么直接把原 URL 交给 HTTP 客户端库去连，依然会被 DNS Rebinding 绕过？",
+          "answer": "攻击者可将恶意域名 DNS TTL 设为 0：第一次校验解析返回公网 IP 通过检查，毫秒后 HTTP 客户端发起连接时第二次 DNS 查询返回 `127.0.0.1` 或云元数据地址。必须将校验阶段拿到的合法 IP 直接绑定到 socket 连接（同时保留原始 `Host` 头与 TLS SNI），且禁用自动跟随未再校验的 30x 跳转。"
+        },
+        {
+          "question": "如果用户在对话里真的不小心贴了一个 API Key，为什么说「只靠前端正则表达式掩码」不够安全？",
+          "answer": "请求可能来自 CLI/MCP/API 重放或旧版客户端，必须以服务端入口作为最终信任边界：在写 DB、写日志和送入模型上游前统一运行 `scrub_chat_secrets`，同时提示用户立即轮换（Rotate）已暴露凭据。"
+        }
+      ],
+      "criteria": [
+        "【Fail-Closed 门禁】允许聊天文本直接将明文 Key 落库或通过普通 `get_settings` 接口把解密后的明文返回前端时，安全维度直接判 0/5。",
+        "【Fail-Closed 门禁】SSRF 防护仅校验域名黑名单或字符串前缀（未解析 IP 校验内网段且未防 DNS Rebinding / 重定向绕过）时，最高 2/5。",
+        "需给出具体的 Markdown/SVG XSS 消毒方式与密钥掩码表单隔离流。"
+      ]
+    }
+  ]
+}
