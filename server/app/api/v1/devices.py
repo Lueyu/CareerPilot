@@ -154,6 +154,7 @@ class CompletePairBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     code: str = Field(min_length=6, max_length=12)
     device_name: str = Field(default="Local Device", min_length=1, max_length=120)
+    client_type: Literal["cli", "extension"] = "cli"
     capabilities: list[str] = Field(default_factory=list, max_length=32)
     repos: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
 
@@ -245,6 +246,7 @@ async def pair_complete_endpoint(
             capabilities=body.capabilities,
             repos=body.repos,
             client_key=client_key,
+            client_type=body.client_type,
         )
         await session.commit()
         return out

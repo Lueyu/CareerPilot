@@ -142,6 +142,8 @@ jobs:
         run: npm ci
       - name: Unit & component tests
         run: npm test
+      - name: Extension · MV3 unit tests
+        run: node --import ./tests/register.mjs --test ../packages/extension/tests/*.test.mjs
       - name: TypeScript typecheck
         run: npm run typecheck
       - name: Production bundle build
