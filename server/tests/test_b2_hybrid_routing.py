@@ -241,31 +241,33 @@ async def test_b2_three_tier_router_billing_scope_and_role_override_safety(monke
     assert t2_degraded_default.route_mode == "deterministic_fallback"
     assert t2_degraded_default.cache_hit is False
 
-    # Opt-in local ONNX prototype fallback (`RAG_DISABLE_LOCAL_ONNX=0`)
+    # Opt-in local ONNX prototype fallback (`RAG_DISABLE_LOCAL_ONNX=0`, only when fastembed extra is installed)
+    import importlib.util
     from app.ai.rag.providers import reset_default_rag_providers
 
-    monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
-    reset_default_rag_providers()
-    try:
-        t2_degraded = await route_hybrid_intent(
-            "换一种入门新手也能立刻听明白的浅显方式讲一下",
-            selected_role="coach",
-            flash_llm_config=flash_cfg,
-        )
-        assert t2_degraded.tier_used == "onnx_prototype_fallback"
-        assert t2_degraded.route_mode == "offline_onnx_fallback"
-        assert t2_degraded.cache_hit is False
-        assert (t2_degraded.role, t2_degraded.action) == ("coach", "simplify")
-
-        # Tier 2b: Offline local ONNX prototype fallback without any LLM config
-        t2_proto = await route_hybrid_intent("换一种入门新手也能立刻听明白的浅显方式讲一下", selected_role="coach")
-        assert t2_proto.tier_used == "onnx_prototype_fallback"
-        assert t2_proto.route_mode == "offline_onnx_fallback"
-        assert t2_proto.cache_hit is False
-        assert (t2_proto.role, t2_proto.action) == ("coach", "simplify")
-    finally:
-        monkeypatch.delenv("RAG_DISABLE_LOCAL_ONNX", raising=False)
+    if importlib.util.find_spec("fastembed") is not None:
+        monkeypatch.setenv("RAG_DISABLE_LOCAL_ONNX", "0")
         reset_default_rag_providers()
+        try:
+            t2_degraded = await route_hybrid_intent(
+                "换一种入门新手也能立刻听明白的浅显方式讲一下",
+                selected_role="coach",
+                flash_llm_config=flash_cfg,
+            )
+            assert t2_degraded.tier_used == "onnx_prototype_fallback"
+            assert t2_degraded.route_mode == "offline_onnx_fallback"
+            assert t2_degraded.cache_hit is False
+            assert (t2_degraded.role, t2_degraded.action) == ("coach", "simplify")
+
+            # Tier 2b: Offline local ONNX prototype fallback without any LLM config
+            t2_proto = await route_hybrid_intent("换一种入门新手也能立刻听明白的浅显方式讲一下", selected_role="coach")
+            assert t2_proto.tier_used == "onnx_prototype_fallback"
+            assert t2_proto.route_mode == "offline_onnx_fallback"
+            assert t2_proto.cache_hit is False
+            assert (t2_proto.role, t2_proto.action) == ("coach", "simplify")
+        finally:
+            monkeypatch.delenv("RAG_DISABLE_LOCAL_ONNX", raising=False)
+            reset_default_rag_providers()
 
     # Tier 3: Pronoun-only underspecified utterance triggers Clarification Gate
     t3 = await route_hybrid_intent("帮我弄一下刚才那个。")
@@ -277,7 +279,7 @@ async def test_b2_three_tier_router_billing_scope_and_role_override_safety(monke
 
 @pytest.mark.asyncio
 async def test_b2_study_chat_production_flash_wiring_read_only_load_and_observatory_schema(
-    monkeypatch, db_session, test_workspace
+    monkeypatch, db_session, test_workspace, request
 ):
     clear_route_decision_cache()
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, autoflush=False)
@@ -347,6 +349,18 @@ async def test_b2_study_chat_production_flash_wiring_read_only_load_and_observat
 
     monkeypatch.setattr(worker, "AgentAdapter", ProductionWiredAdapter)
     monkeypatch.setattr(router_mod, "AgentAdapter", ProductionWiredAdapter)
+    # Activate remote semantic prototype gray-zone gating (works in cloud baseline without local ONNX)
+    from app.ai.harness.routing import router as router_impl
+    from app.ai.rag.providers import reset_default_rag_providers
+
+    monkeypatch.setenv("SILICONFLOW_API_KEY", "sk-sf-grayzone-test")
+    reset_default_rag_providers()
+
+    async def _gray_zone_proto(_q: str):
+        return [(("resume", "project", None), 0.64)]
+
+    monkeypatch.setattr(router_impl, "_score_semantic_prototypes_async", _gray_zone_proto)
+    request.addfinalizer(lambda: (monkeypatch.undo(), reset_default_rag_providers()))
 
     sid = (await api.create(api.StartSession(topic="混合路由全链路测试"), db_session, test_workspace))["id"]
     sent = await api.send(
